@@ -123,7 +123,12 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 	const { execIp, fileUploadIp } = ctx.limiters;
 	// ── Session routes ──────────────────────────────────────────────────────
 
-	router.post("/sessions", async (req: Request, res: Response) => {
+	// The whole handler is wrapped: the steps before its own try blocks (the
+	// agent-name and project lookups, the validators' rethrows) reach D1 too.
+	router.post("/sessions", (req: Request, res: Response) =>
+		createSession(req, res).catch((err) => handleSessionError(err, res)),
+	);
+	const createSession = async (req: Request, res: Response): Promise<void> => {
 		const { userId } = req as AuthedRequest;
 		const { name, cols, rows, envVars, config, externalRef, ownerUserId, acpAgent } = req.body as {
 			acpAgent?: unknown;
@@ -622,7 +627,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				res.status(500).json({ error: (err as Error).message });
 			}
 		});
-	});
+	};
 
 	// GET /quotas (#202 / 202b) — the caller's OWN effective quotas +
 	// current usage, powering the create-form headroom hint. Outside the
