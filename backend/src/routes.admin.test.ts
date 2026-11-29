@@ -226,6 +226,9 @@ describe("GET /api/admin/stats (#241a)", () => {
 					maxMemBytes: number;
 					defaultCpuNanos: number;
 					defaultMemBytes: number;
+					minPidsLimit: number;
+					maxPidsLimit: number;
+					defaultPidsLimit: number;
 				};
 			};
 		};
@@ -281,6 +284,11 @@ describe("GET /api/admin/stats (#241a)", () => {
 		expect(body.resources.limits.maxMemBytes).toBeGreaterThan(0);
 		expect(body.resources.limits.defaultCpuNanos).toBeGreaterThan(0);
 		expect(body.resources.limits.defaultMemBytes).toBeGreaterThan(0);
+		expect(body.resources.limits).toMatchObject({
+			minPidsLimit: 256,
+			maxPidsLimit: 8192,
+			defaultPidsLimit: 1024,
+		});
 	});
 
 	it("returns 403 when requireAdmin denies the request (non-admin user)", async () => {
