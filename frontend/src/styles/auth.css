@@ -41,7 +41,8 @@
 .auth-card input:focus {
   border-color: var(--c-accent);
 }
-.auth-card button[type="submit"] {
+.auth-card button[type="submit"],
+#auth-retry {
   width: 100%;
   padding: 0.6rem;
   background: var(--c-ok-bg);
@@ -72,4 +73,25 @@
 #auth-toggle a {
   color: var(--c-accent);
   text-decoration: none;
+}
+/* The server cannot say who is signed in (main.ts showUnavailable): only the
+   notice and its retry, never the login or the registration. */
+#auth-unavailable {
+  display: none;
+  text-align: center;
+}
+#auth-view.unavailable #auth-unavailable {
+  display: block;
+}
+#auth-view.unavailable :is(#auth-title, #auth-form, #auth-toggle) {
+  display: none;
+}
+#auth-unavailable p {
+  margin-bottom: 0.8rem;
+  font-size: 0.9rem;
+  color: var(--c-muted);
+}
+#auth-retry:disabled {
+  opacity: 0.6;
+  cursor: default;
 }

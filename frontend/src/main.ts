@@ -16,6 +16,7 @@ import "./styles/index.css";
 import "./actions.js";
 import { openAdminModal } from "./admin.js";
 import {
+	AuthStatusError,
 	checkAuthStatus,
 	InviteRequiredError,
 	isAdmin,
@@ -84,6 +85,7 @@ const authError = document.getElementById("auth-error")!;
 const authUsername = document.getElementById("auth-username") as HTMLInputElement;
 const authPassword = document.getElementById("auth-password") as HTMLInputElement;
 const authInviteCode = document.getElementById("auth-invite-code") as HTMLInputElement;
+const authRetryBtn = document.getElementById("auth-retry") as HTMLButtonElement;
 const authSubmitBtn = document.getElementById("auth-submit") as HTMLButtonElement;
 
 const userDisplay = document.getElementById("user-display")!;
@@ -297,14 +299,36 @@ async function initAuth() {
 			isBootstrapRegister = true;
 			updateAuthUI();
 		}
-	} catch {
+	} catch (err) {
+		// The server is up but cannot say who is signed in: a login (or a
+		// registration asking for an invite) would be wrong.
+		if (err instanceof AuthStatusError && err.status >= 500) {
+			showUnavailable();
+			return;
+		}
 		// Backend probably not running — show login anyway
 	}
 
 	showAuth();
 }
 
+function showUnavailable() {
+	authView.classList.add("unavailable");
+	authView.style.display = "flex";
+	appView.style.display = "none";
+	authRetryBtn.focus();
+}
+
+authRetryBtn.addEventListener("click", async () => {
+	authRetryBtn.disabled = true;
+	await initAuth();
+	authRetryBtn.disabled = false;
+	// Disabling it dropped the focus; still here means it failed again.
+	if (authView.classList.contains("unavailable")) authRetryBtn.focus();
+});
+
 function showAuth() {
+	authView.classList.remove("unavailable");
 	authView.style.display = "flex";
 	appView.style.display = "none";
 	authUsername.focus();
@@ -333,6 +357,7 @@ export function setServerReachable(ok: boolean): void {
 
 function showApp() {
 	authView.style.display = "none";
+	authView.classList.remove("unavailable");
 	appView.style.display = "flex";
 	userDisplay.textContent = "●";
 	sidebarUserDisplay.textContent = userDisplay.textContent;
