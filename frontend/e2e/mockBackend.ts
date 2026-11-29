@@ -34,6 +34,8 @@ export interface MockSession {
 	createdAt: string;
 	/** Reported memory use of a running session, in % (default 12.5). */
 	memPercent?: number;
+	/** The admin-set process cap (default: none). */
+	pidsLimit?: number;
 }
 
 interface FsDir {
@@ -347,6 +349,8 @@ export class MockBackend {
 	/** Which push/notification shape the server reports. */
 	pushEnabled = false;
 	requests: Array<{ method: string; path: string }> = [];
+	/** Bodies of `PATCH /admin/sessions/:id/resources`. */
+	resourcePatches: Array<Record<string, unknown>> = [];
 	terminalSockets: TerminalSocket[] = [];
 	/** Set by a test to answer any route itself before the built-ins. */
 	override: ((method: string, path: string, route: Route) => Promise<boolean>) | null = null;
@@ -1282,6 +1286,14 @@ export class MockBackend {
 					})),
 				);
 			}
+			const caps = path.match(/^\/admin\/sessions\/([^/]+)\/resources$/);
+			const capped = caps && this.session(caps[1]!);
+			if (capped && method === "PATCH") {
+				const body = req.postDataJSON() as { pidsLimit?: number };
+				this.resourcePatches.push(body);
+				if (body.pidsLimit !== undefined) capped.pidsLimit = body.pidsLimit;
+				return json(204, null);
+			}
 			if (path === "/admin/users") {
 				return json(
 					200,
@@ -1551,6 +1563,7 @@ export class MockBackend {
 			envVars: {},
 			cpuLimit: null,
 			memLimit: null,
+			pidsLimit: s.pidsLimit ?? null,
 			usage:
 				s.status === "running"
 					? {
@@ -1610,6 +1623,9 @@ export class MockBackend {
 					maxMemBytes: 17_179_869_184,
 					defaultCpuNanos: 2e9,
 					defaultMemBytes: 2_147_483_648,
+					minPidsLimit: 256,
+					maxPidsLimit: 8192,
+					defaultPidsLimit: 1024,
 				},
 			},
 		};

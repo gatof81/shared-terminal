@@ -39,6 +39,7 @@ import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { formatBytes, formatCpuCores, formatCpuPercent } from "./format.js";
 import { openObserveModalFor } from "./observeModal.js";
+import { type CapsForm, capsPatch } from "./resourceCaps.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────
 const adminModal = document.getElementById("admin-modal")!;
@@ -635,26 +636,30 @@ function formatRowResources(s: AdminSession): string {
 		memBytes === null
 			? "?"
 			: `${formatBytes(memBytes)}${s.memLimit === null ? " (por defecto)" : ""}`;
+	const pids = s.pidsLimit ?? limits?.defaultPidsLimit ?? null;
+	const pidsLabel =
+		pids === null ? "?" : `${pids} procesos${s.pidsLimit === null ? " (por defecto)" : ""}`;
+	const caps = `límite: ${cpuLabel} · ${memLabel} · ${pidsLabel}`;
 	if (s.status !== "running") {
-		return `límite: ${cpuLabel} · ${memLabel}`;
+		return caps;
 	}
 	// Truthy check covers both null (intentional "no stats") and
 	// undefined (a SessionInfo that came back from a non-list endpoint
 	// before #271's serializeMeta defaults landed); without this the
 	// `.cpuPercent` access on the next line throws on undefined.
 	if (!s.usage) {
-		return `límite: ${cpuLabel} · ${memLabel} · uso: —`;
+		return `${caps} · uso: —`;
 	}
 	const cpuUsedCores = s.usage.cpuPercent / 100;
 	return (
-		`límite: ${cpuLabel} · ${memLabel}` +
+		caps +
 		` · cpu: ${formatCpuCores(cpuUsedCores)} núcleos (${formatCpuPercent(s.usage.cpuPercent)})` +
 		` · memoria: ${formatBytes(s.usage.memBytes)} (${s.usage.memPercent.toFixed(0)}%)`
 	);
 }
 
-/** Build the inline "Edit caps" form for one row. Two inputs (CPU
- *  cores + memory MiB) with min/max wired from the server-supplied
+/** Build the inline "Edit caps" form for one row. Three inputs (CPU
+ *  cores, memory MiB, processes) with min/max wired from the server-supplied
  *  limits. Save → PATCH → on 409, the cgroup-rejected branch surfaces
  *  the backend's "free memory first" message. */
 function buildEditCapsForm(
@@ -666,8 +671,8 @@ function buildEditCapsForm(
 
 	// Default the inputs to the CURRENT effective cap so a single-
 	// field edit is intuitive. If the field is null on the row (uses
-	// spawn default), prefill with that default so the admin sees
-	// what the form would submit if they just press Save.
+	// spawn default), prefill with that default; an unedited field is
+	// never sent (capsPatch), so Save does not pin it.
 	const cpuCoresInitial = (s.cpuLimit ?? limits.defaultCpuNanos) / 1_000_000_000;
 	const memMibInitial = (s.memLimit ?? limits.defaultMemBytes) / (1024 * 1024);
 
@@ -691,6 +696,24 @@ function buildEditCapsForm(
 	memInput.value = String(memMibInitial);
 	memLabel.appendChild(memInput);
 
+	const pidsLabel = document.createElement("label");
+	pidsLabel.textContent = "Procesos (PIDs)";
+	const pidsInput = document.createElement("input");
+	pidsInput.type = "number";
+	pidsInput.step = "1";
+	pidsInput.min = String(limits.minPidsLimit);
+	pidsInput.max = String(limits.maxPidsLimit);
+	pidsInput.value = String(s.pidsLimit ?? limits.defaultPidsLimit);
+	pidsLabel.appendChild(pidsInput);
+
+	const read = (): CapsForm => ({
+		cpuCores: cpuInput.value,
+		memMib: memInput.value,
+		pids: pidsInput.value,
+	});
+	// Read back from the inputs: the browser normalises what it is given.
+	const initial = read();
+
 	const saveBtn = document.createElement("button");
 	saveBtn.type = "submit";
 	saveBtn.textContent = "Guardar";
@@ -704,29 +727,25 @@ function buildEditCapsForm(
 
 	form.appendChild(cpuLabel);
 	form.appendChild(memLabel);
+	form.appendChild(pidsLabel);
 	form.appendChild(saveBtn);
 	form.appendChild(cancelBtn);
 
 	form.addEventListener("submit", async (e) => {
 		e.preventDefault();
-		const cores = Number(cpuInput.value);
-		const mib = Number(memInput.value);
-		if (!Number.isFinite(cores) || !Number.isFinite(mib)) {
-			showToast("Escribí valores válidos de CPU y memoria", true);
+		const patch = capsPatch(initial, read(), limits);
+		if ("error" in patch) {
+			showToast(patch.error, true);
+			return;
+		}
+		if (Object.keys(patch).length === 0) {
+			form.hidden = true;
 			return;
 		}
 		saveBtn.disabled = true;
 		cancelBtn.disabled = true;
 		try {
-			await adminUpdateResources(s.sessionId, {
-				// Send BOTH fields. The backend ignores no-op equality, so
-				// re-sending the current value of the unchanged field is
-				// cheap and matches the "Save submits everything in the
-				// form" mental model. Math.round on cores → integer
-				// nano-CPUs (zod will reject a float).
-				cpuLimit: Math.round(cores * 1_000_000_000),
-				memLimit: Math.round(mib) * 1024 * 1024,
-			});
+			await adminUpdateResources(s.sessionId, patch);
 			showToast(`Límites de «${s.name}» actualizados`);
 			await refreshAdmin();
 		} catch (err) {

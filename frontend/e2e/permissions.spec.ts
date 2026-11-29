@@ -40,6 +40,39 @@ test.describe("permissions", () => {
 		await expect(modal).not.toHaveClass(/open/);
 	});
 
+	test("an admin edits a session's process cap: only that field is sent", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("admin");
+		await app.appMenu("admin");
+		const row = page.locator("#admin-sessions-list .admin-session-row", { hasText: "bob-api" });
+		await expect(row).toContainText("1024 procesos (por defecto)");
+		await row.getByRole("button", { name: "Editar límites" }).click();
+		const pids = row.getByLabel("Procesos (PIDs)");
+		await expect(pids).toHaveValue("1024");
+		const save = row.getByRole("button", { name: "Guardar" });
+
+		await pids.fill("9000");
+		await save.click();
+		expect(await pids.evaluate((el: HTMLInputElement) => el.validity.rangeOverflow)).toBe(true);
+		expect(backend.resourcePatches).toEqual([]);
+
+		await pids.fill("4096");
+		await save.click();
+		await expect(row).toContainText("4096 procesos");
+		await expect(row).not.toContainText("procesos (por defecto)");
+		expect(backend.resourcePatches).toEqual([{ pidsLimit: 4096 }]);
+
+		// Saved untouched: closes the form, sends nothing.
+		await row.getByRole("button", { name: "Editar límites" }).click();
+		await expect(pids).toHaveValue("4096");
+		await save.click();
+		await expect(pids).toBeHidden();
+		expect(backend.resourcePatches).toHaveLength(1);
+	});
+
 	test("a lead sees My groups and the observable member session in the sidebar", async ({
 		app,
 		page,

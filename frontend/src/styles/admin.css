@@ -276,6 +276,11 @@
   margin-top: 0.4rem;
   border-top: 1px dashed var(--c-border-soft);
 }
+/* `display: flex` above would win over the UA rule for [hidden]: Cancel and the
+   toggle would leave the form on screen. */
+.admin-session-edit-caps[hidden] {
+  display: none;
+}
 .admin-session-edit-caps label {
   display: flex;
   flex-direction: column;

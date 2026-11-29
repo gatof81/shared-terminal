@@ -9,11 +9,14 @@ import { logger } from "../logger.js";
 import * as observeLog from "../observeLog.js";
 import { getDispatcherStats } from "../portDispatcher.js";
 import {
+	DEFAULT_PIDS_LIMIT,
 	EFFECTIVE_CPU_NANO_MAX,
 	EFFECTIVE_CPU_NANO_MIN,
 	EFFECTIVE_MEM_BYTES_MAX,
 	EFFECTIVE_MEM_BYTES_MIN,
 	listResourceCaps,
+	PIDS_LIMIT_MAX,
+	PIDS_LIMIT_MIN,
 	ResourceCapsPatchSchema,
 	updateResourceLimits,
 } from "../sessionConfig.js";
@@ -575,6 +578,9 @@ interface ResourceSnapshot {
 		maxMemBytes: number;
 		defaultCpuNanos: number;
 		defaultMemBytes: number;
+		minPidsLimit: number;
+		maxPidsLimit: number;
+		defaultPidsLimit: number;
 	};
 }
 
@@ -652,6 +658,9 @@ async function collectResourceSnapshot(
 			maxMemBytes: EFFECTIVE_MEM_BYTES_MAX,
 			defaultCpuNanos: DEFAULT_NANO_CPUS,
 			defaultMemBytes: DEFAULT_MEMORY_BYTES,
+			minPidsLimit: PIDS_LIMIT_MIN,
+			maxPidsLimit: PIDS_LIMIT_MAX,
+			defaultPidsLimit: DEFAULT_PIDS_LIMIT,
 		},
 	};
 }

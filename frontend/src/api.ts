@@ -1144,6 +1144,9 @@ export interface AdminStats {
 			maxMemBytes: number;
 			defaultCpuNanos: number;
 			defaultMemBytes: number;
+			minPidsLimit: number;
+			maxPidsLimit: number;
+			defaultPidsLimit: number;
 		};
 	};
 }
@@ -1154,11 +1157,12 @@ export interface AdminStats {
 export interface AdminSession extends SessionInfo {
 	userId: string;
 	ownerUsername: string;
-	// #270: per-row caps + live usage. cpuLimit/memLimit `null` means
+	// #270: per-row caps + live usage. cpuLimit/memLimit/pidsLimit `null` means
 	// "no explicit cap was set — the session is running with the spawn
 	// default" (which the resources.limits block exposes for display).
 	cpuLimit: number | null;
 	memLimit: number | null;
+	pidsLimit: number | null;
 	usage: {
 		cpuPercent: number;
 		memBytes: number;
@@ -1202,15 +1206,18 @@ export async function adminForceDelete(sessionId: string, hard: boolean): Promis
 	}
 }
 
-/** Live-edit CPU / RAM caps on a session via #270. Backend persists
+export interface ResourceCaps {
+	cpuLimit?: number;
+	memLimit?: number;
+	pidsLimit?: number;
+}
+
+/** Live-edit CPU / RAM / process caps on a session via #270. Backend persists
  *  the new values AND (when the session is running) calls
  *  `docker update` to push them to cgroup. 409 → cgroup rejected the
  *  memory drop because current usage exceeds the new cap; the caller
  *  should surface a "free memory first" toast. */
-export async function adminUpdateResources(
-	sessionId: string,
-	caps: { cpuLimit?: number; memLimit?: number },
-): Promise<void> {
+export async function adminUpdateResources(sessionId: string, caps: ResourceCaps): Promise<void> {
 	const res = await apiFetch(`/admin/sessions/${encodeURIComponent(sessionId)}/resources`, {
 		method: "PATCH",
 		headers: { "Content-Type": "application/json" },
