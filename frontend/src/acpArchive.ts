@@ -379,12 +379,13 @@ async function emptyHere(): Promise<void> {
 	const name = agent ? `@${agent}` : project;
 	const keeps =
 		"Lo que está en curso queda: los mensajes pendientes o en curso, los que tienen una pregunta abierta y el resto de su cadena de consultas.";
+	const interrupted = "Las interrupciones sin revisar también se borran y salen de Pendientes.";
 	const ok = await confirmDialog({
 		cancelLabel: "Cancelar",
 		title: agent ? `Vaciar el chat individual de @${agent}` : "Vaciar el Project Chat anterior",
 		message: agent
-			? `Se borra el historial de su chat individual: lo que le escribiste, sus respuestas y los mensajes directos entre @${agent} y otros agentes, que también desaparecen del chat individual de esos agentes.\n\nNo se tocan los mensajes de los proyectos ni de sus temas.\n\n${keeps}\n\nNo se puede deshacer desde la app.`
-			: `Se borran los mensajes del Project Chat anterior de «${project}», los que no están en ningún tema. Los temas no se tocan.\n\n${keeps}\n\nNo se puede deshacer desde la app.`,
+			? `Se borra el historial de su chat individual: lo que le escribiste, sus respuestas y los mensajes directos entre @${agent} y otros agentes, que también desaparecen del chat individual de esos agentes.\n\nNo se tocan los mensajes de los proyectos ni de sus temas.\n\n${interrupted}\n\n${keeps}\n\nNo se puede deshacer desde la app.`
+			: `Se borran los mensajes del Project Chat anterior de «${project}», los que no están en ningún tema. Los temas no se tocan.\n\n${interrupted}\n\n${keeps}\n\nNo se puede deshacer desde la app.`,
 		confirmLabel: "Vaciar",
 		requireText: { expected: name, label: `Escribí «${name}» para confirmar` },
 	}).catch(() => false);

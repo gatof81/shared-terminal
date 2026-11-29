@@ -431,7 +431,7 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 			input.spellcheck = false;
 			// A phone's keyboard must not change what is typed (iOS capitalises
 			// «dev», "corrects" a title): the button would never enable.
-			input.setAttribute("autocapitalize", "none");
+			input.setAttribute("autocapitalize", "off");
 			input.setAttribute("autocorrect", "off");
 			field.appendChild(input);
 			b.body.appendChild(field);

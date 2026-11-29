@@ -35,6 +35,7 @@ test.describe("definitive deletion", () => {
 		await page.getByRole("menuitem", { name: "Eliminar definitivamente…" }).click();
 		await expect(dialog(page)).toContainText("Eliminar el tema definitivamente");
 		await expect(dialog(page)).toContainText("No se puede deshacer desde la app.");
+		await expect(dialog(page)).toContainText("salen de Pendientes");
 		const confirm = dialog(page).locator(".modal-danger-action");
 		await expect(confirm).toBeDisabled();
 		const field = dialog(page).locator(".dialog-require input");
@@ -60,6 +61,7 @@ test.describe("definitive deletion", () => {
 	}) => {
 		const c = backend.acpConversations.find((x) => x.id === CONV_IDS.ci)!;
 		c.archivedAt = "2026-10-31T11:00:00Z";
+		backend.convInUse = ["question-open", "work-open", "task-open"];
 		await app.login("alice", `#/projects/${HZ}`);
 		await rail(page).getByRole("button", { name: "Conversaciones archivadas" }).click();
 		await archivedRow(page, "Optimización de CI")
@@ -70,7 +72,15 @@ test.describe("definitive deletion", () => {
 		await dialog(page).locator(".modal-danger-action").click();
 		// The reasons stay on screen, in a dialog.
 		await expect(dialog(page)).toContainText("Todavía no se puede eliminar");
-		await expect(dialog(page)).toContainText("· mensajes pendientes o en curso");
+		await expect(dialog(page).locator(".modal-hint")).toHaveText([
+			"«Optimización de CI» tiene cosas en curso:",
+			"· mensajes pendientes o en curso",
+			"· preguntas sin responder (están en Pendientes)",
+			"· un trabajo sin limpiar",
+			"· una tarea sin terminar",
+			"Cuando terminen, volvé a intentarlo.",
+		]);
+		await expect(dialog(page).locator(".modal-actions button")).toHaveText(["Entendido"]);
 		await dialog(page).getByRole("button", { name: "Entendido" }).click();
 		expect(backend.acpConversations.some((x) => x.id === CONV_IDS.ci)).toBe(true);
 		await expect(archivedRow(page, "Optimización de CI")).toHaveCount(1);
@@ -86,18 +96,24 @@ test.describe("definitive deletion", () => {
 			body: "Sigue en curso",
 			state: "running",
 		});
+		// Interrupted and not reviewed: in Pendientes until it is deleted.
+		backend.addAcpMessage({ to_id: "arq", body: "Se cortó", state: "uncertain" });
 		await app.login("alice", `#/projects/${HZ}/archive/@arq`);
+		const inbox = page.locator("#inbox-btn .inbox-count");
+		await expect(inbox).toHaveText("1");
 		await page.getByRole("button", { name: "Vaciar…" }).click();
 		await expect(dialog(page)).toContainText("Vaciar el chat individual de @arq");
 		await expect(dialog(page)).toContainText("mensajes directos entre @arq y otros agentes");
+		await expect(dialog(page)).toContainText("salen de Pendientes");
 		const confirm = dialog(page).locator(".modal-danger-action");
 		await dialog(page).locator(".dialog-require input").fill("arq");
 		await expect(confirm).toBeDisabled();
 		await dialog(page).locator(".dialog-require input").fill("@arq");
 		await confirm.click();
 		await expect(page.locator("#toast")).toContainText(
-			"Se borraron 2 mensajes. Quedó 1 en curso: podés vaciar de nuevo cuando terminen.",
+			"Se borraron 3 mensajes. Quedó 1 en curso: podés vaciar de nuevo cuando terminen.",
 		);
+		await expect(inbox).toBeHidden();
 		const thread = page.locator("#project-view .ps-archive .acp-chat-thread");
 		await expect(thread).not.toContainText("OAuth con PKCE");
 		await expect(thread).toContainText("Sigue en curso");
@@ -114,10 +130,13 @@ test.describe("definitive deletion", () => {
 		await app.login("alice", `#/projects/${HZ}/archive/project`);
 		await page.getByRole("button", { name: "Vaciar…" }).click();
 		await expect(dialog(page)).toContainText("Vaciar el Project Chat anterior");
-		await expect(dialog(page).locator(".dialog-require input")).toHaveAttribute(
-			"autocapitalize",
-			"none",
-		);
+		// A phone's keyboard must not change what is typed.
+		for (const [name, value] of [
+			["autocapitalize", "off"],
+			["autocorrect", "off"],
+			["spellcheck", "false"],
+		] as const)
+			await expect(dialog(page).locator(".dialog-require input")).toHaveAttribute(name, value);
 		await dialog(page).locator(".dialog-require input").fill("Educación HZ");
 		await dialog(page).locator(".modal-danger-action").click();
 		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/archive$`));

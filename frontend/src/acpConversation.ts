@@ -18,7 +18,7 @@ import {
 	acpRenameConversation,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
-import { confirmDialog, promptDialog } from "./components/dialog.js";
+import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
@@ -410,7 +410,7 @@ export async function deleteTopic(c: AcpConversation): Promise<boolean> {
 	const ok = await confirmDialog({
 		cancelLabel: "Cancelar",
 		title: "Eliminar el tema definitivamente",
-		message: `Se borran todos los mensajes de «${c.title}»: los tuyos, las respuestas de los agentes y las consultas entre agentes, con sus preguntas y las interrupciones sin revisar.\n\nSe conservan las tareas y su historial, los trabajos (worktrees y ramas) y los transcripts de los agentes.\n\nNo se puede deshacer desde la app.`,
+		message: `Se borran todos los mensajes de «${c.title}»: los tuyos, las respuestas de los agentes y las consultas entre agentes, con sus preguntas. Las interrupciones sin revisar también se borran y salen de Pendientes.\n\nSe conservan las tareas y su historial, los trabajos (worktrees y ramas) y los transcripts de los agentes.\n\nNo se puede deshacer desde la app.`,
 		confirmLabel: "Eliminar definitivamente",
 		requireText: { expected: c.title, label: `Escribí «${c.title}» para confirmar` },
 	}).catch(() => false);
@@ -425,16 +425,15 @@ export async function deleteTopic(c: AcpConversation): Promise<boolean> {
 		const e = err as { code?: string; body?: { reasons?: string[] } };
 		if (e.code === "in-use") {
 			const why = (e.body?.reasons ?? []).map((r) => `· ${IN_USE.get(r) ?? r}`);
-			await confirmDialog({
+			await alertDialog({
 				title: "Todavía no se puede eliminar",
 				message: [
 					`«${c.title}» tiene cosas en curso:`,
 					...why,
 					"Cuando terminen, volvé a intentarlo.",
 				].join("\n\n"),
-				confirmLabel: "Entendido",
-				cancelLabel: "Cerrar",
-			}).catch(() => false);
+				okLabel: "Entendido",
+			});
 		} else if (e.code === "not-archived") showToast("Archivá el tema primero.", true);
 		else showToast(refusal(err, "No se pudo eliminar"), true);
 		return false;

@@ -381,6 +381,8 @@ export class MockBackend {
 	acpMessages: MockAcpMessage[] = [];
 	/** Open/answered questions the feeds return (AcpQuestion rows). */
 	acpQuestions: Array<Record<string, unknown>> = [];
+	/** Reasons of the next topic deletions' 409 `in-use` (besides a message in course). */
+	convInUse: string[] = [];
 	/** Activity events per message id the feeds return. */
 	acpActivity: Record<string, Array<Record<string, unknown>>> = {};
 	acpSockets: WebSocketRoute[] = [];
@@ -718,13 +720,16 @@ export class MockBackend {
 		if (one[2] === undefined && method === "DELETE") {
 			// Definitive deletion (#13): an archived topic with nothing in course.
 			const mine = this.acpMessages.filter((m) => m.conversation_id === c.id);
+			const reasons = [...this.convInUse];
+			if (mine.some((m) => m.state === "pending" || m.state === "running"))
+				reasons.unshift("message-active");
 			if (!c.archivedAt) await json(409, { error: "not-archived" });
-			else if (mine.some((m) => m.state === "pending" || m.state === "running"))
-				await json(409, { error: "in-use", reasons: ["message-active"] });
+			else if (reasons.length) await json(409, { error: "in-use", reasons });
 			else {
 				this.acpMessages = this.acpMessages.filter((m) => m.conversation_id !== c.id);
 				this.acpConversations = this.acpConversations.filter((x) => x.id !== c.id);
 				await json(204, null);
+				this.pushAcp({ type: "deleted", conversationId: c.id, projectId: c.projectId });
 			}
 			return true;
 		}
@@ -973,6 +978,7 @@ export class MockBackend {
 				deleted: before - this.acpMessages.length,
 				kept: this.acpMessages.filter(inScope).length,
 			});
+			this.pushAcp({ type: "deleted", [empty[1] === "projects" ? "projectId" : "agent"]: key });
 			return true;
 		}
 		const feed = /^\/acp\/agents\/([^/]+)\/feed$/.exec(path);
