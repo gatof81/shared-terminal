@@ -681,8 +681,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		}),
 	);
 
-	// POST /tasks/:id/scope-approved {version, questionId?} — the goal's scope
-	// approved by the person through a question (acp/tasks.ts scopeApproved).
+	// POST /tasks/:id/scope-approved {version, questionId? | messageId?} — the goal's
+	// scope approved by the person, answering a question or in a message (acp/tasks.ts scopeApproved).
 	router.post(
 		"/tasks/:id/scope-approved",
 		taskRoute(async (owner, actor, req, res) => {

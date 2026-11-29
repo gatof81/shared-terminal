@@ -785,7 +785,7 @@ export class AcpTasks {
 	}
 
 	/**
-	 * POST /tasks/:id/scope-approved {version, questionId?} — the person approved
+	 * POST /tasks/:id/scope-approved {version, questionId? | messageId?} — the person approved
 	 * the goal's scope (#794, precisions §4). There is no state for it: the
 	 * coordinator asks with a question to the person (AskUserQuestion →
 	 * agent_questions, in Pendientes) and, once the person has answered it, records
@@ -803,6 +803,12 @@ export class AcpTasks {
 	 * when the goal has one); without `questionId`, its latest answered one on
 	 * the message it is running. The person may name any of their questions.
 	 * Once per question.
+	 *
+	 * Or the person approved in a message (`messageId`): the backend verifies that
+	 * the message is the person's and of this goal — its project, and its
+	 * conversation when the goal has one — and the event keeps its text. Whether
+	 * that text approves is, again, the coordinator's declaration. Once per message
+	 * (a post to several agents is one message, whichever of its rows is named).
 	 */
 	async scopeApproved(ownerUserId: string, actor: TaskActor, id: unknown, body: unknown) {
 		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
@@ -812,6 +818,11 @@ export class AcpTasks {
 		const t = await this.mustSee(ownerUserId, actor, id);
 		if (t.parent_id !== null) throw new TaskError(400, "not-a-root", { rootId: t.parent_id });
 		if (t.version !== version) throw await this.staleOrGone(ownerUserId, t.id);
+		if (b.messageId !== undefined && b.messageId !== null) {
+			if (b.questionId !== undefined && b.questionId !== null)
+				throw new TaskError(400, "question-or-message");
+			return this.scopeApprovedByMessage(ownerUserId, actor, t, b.messageId);
+		}
 		const qid = b.questionId === undefined || b.questionId === null ? null : Number(b.questionId);
 		if (qid !== null && !Number.isSafeInteger(qid)) throw new TaskError(400, "bad-question");
 		type Q = {
@@ -885,6 +896,43 @@ export class AcpTasks {
 		return {
 			recorded: Boolean(r.results[0]),
 			question: q?.id ?? null,
+			task: await this.view(ownerUserId, t),
+		};
+	}
+
+	private async scopeApprovedByMessage(
+		ownerUserId: string,
+		actor: TaskActor,
+		t: TaskRow,
+		messageId: unknown,
+	) {
+		if (typeof messageId !== "number" || !Number.isSafeInteger(messageId))
+			throw new TaskError(400, "bad-message");
+		if (actor.kind === "agent" && actor.agent.name !== t.coordinator)
+			throw new TaskError(403, "not-coordinator", { coordinator: t.coordinator });
+		const m = await this.acp.message(ownerUserId, messageId);
+		// A direct message or another project's is the same 404 as a missing one:
+		// an agent does not learn what exists outside its project.
+		if (!m || m.project_id !== t.project_id) throw new TaskError(404, "message-not-found");
+		if (m.from_id !== "owner" || m.kind !== "request")
+			throw new TaskError(409, "message-not-person", { message: m.id, from: m.from_id });
+		if (t.conversation_id !== null && m.conversation_id !== t.conversation_id)
+			throw new TaskError(409, "message-other-conversation", { message: m.id });
+		const r = await d1Query<EventRow>(
+			`INSERT INTO task_events (owner_user_id, task_id, actor, kind, data)
+			 SELECT ?1, ?2, ?3, 'scope-approved', json_object('message', ?4, 'answer', ?5)
+			 WHERE NOT EXISTS (SELECT 1 FROM task_events e WHERE e.owner_user_id = ?1 AND e.task_id = ?2
+				AND e.kind = 'scope-approved' AND (json_extract(e.data, '$.message') = ?4
+					OR json_extract(e.data, '$.message') IN
+						(SELECT s.id FROM agent_messages s WHERE s.owner_user_id = ?1 AND s.client_id = ?6)))
+			 RETURNING *`,
+			[ownerUserId, t.id, actorName(actor), m.id, m.body.slice(0, 1000), m.client_id],
+		);
+		if (r.results[0]) this.publish(t);
+		return {
+			recorded: Boolean(r.results[0]),
+			question: null,
+			message: m.id,
 			task: await this.view(ownerUserId, t),
 		};
 	}
