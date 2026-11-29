@@ -84,6 +84,23 @@ describe("login state", () => {
 		expect(api.isLoggedIn()).toBe(false);
 	});
 
+	it.each([503, 429])("checkAuthStatus throws on a %i and keeps the mirror", async (status) => {
+		const api = await loadApi();
+		fetchSpy.mockResolvedValueOnce(
+			mockFetchResponse({
+				json: { needsSetup: false, authenticated: true, isAdmin: true },
+			}),
+		);
+		await api.checkAuthStatus();
+
+		fetchSpy.mockResolvedValueOnce(
+			mockFetchResponse({ status, json: { error: "Service temporarily unavailable" } }),
+		);
+		await expect(api.checkAuthStatus()).rejects.toMatchObject({ name: "AuthStatusError", status });
+		expect(api.isLoggedIn()).toBe(true);
+		expect(api.isAdmin()).toBe(true);
+	});
+
 	it("login flips isLoggedIn to true on success", async () => {
 		const api = await loadApi();
 		fetchSpy.mockResolvedValueOnce(mockFetchResponse({ json: { userId: "u1", isAdmin: false } }));

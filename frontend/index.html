@@ -34,6 +34,11 @@
     <!-- Auth view -->
     <div id="auth-view">
       <div class="auth-card">
+        <div id="auth-unavailable" role="alert">
+          <h2>Servicio no disponible</h2>
+          <p>El servidor no puede responder en este momento.</p>
+          <button type="button" id="auth-retry">Reintentar</button>
+        </div>
         <h2 id="auth-title">Entrar</h2>
         <form id="auth-form">
           <input
