@@ -59,6 +59,22 @@ const CORS_ORIGINS = parseCorsOrigins(process.env.CORS_ORIGINS);
 // because Express then picks the leftmost (attacker-controlled) XFF entry.
 const TRUST_PROXY_RAW = process.env.TRUST_PROXY;
 
+// ── Unhandled rejections ──────────────────────────────────────────────────────
+
+// Node ends the process on an unhandled rejection, and Express 4 turns every
+// async handler that rejects into one (it never reaches the error handler).
+// So one request could take the backend down for everybody: on 2026-11-27,
+// with D1's daily quota spent, a GET /auth/status did (#794). Log and go on —
+// that request gets no answer, the rest keep working. Not a replacement for
+// catching: a handler must still answer its own errors. Failures of the boot
+// itself still end the process (`start().catch` below); uncaughtException is
+// deliberately left to Node's default.
+process.on("unhandledRejection", (reason) => {
+	logger.error(
+		`[server] unhandled rejection: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}`,
+	);
+});
+
 // ── Validate config ───────────────────────────────────────────────────────────
 
 validateD1Config();

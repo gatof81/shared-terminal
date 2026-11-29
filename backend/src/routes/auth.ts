@@ -69,9 +69,11 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		// Run all three lookups in parallel — they have no data
 		// dependency, and CLAUDE.md flags D1 round-trips as the
 		// expensive thing on hot paths. Admin + lead lookups catch
-		// their own errors (surface as false); hasAnyUsers throwing
-		// is a real boot-state failure and propagates to the 500
-		// handler.
+		// their own errors (surface as false); a failed hasAnyUsers
+		// (null) is a 503: guessing would show "create the first
+		// account" or the login on a D1 outage. It is caught here
+		// because Express 4 does not route an async handler's
+		// rejection to the error handler.
 		const [adminLookup, leadLookup, anyUsers] = await Promise.all([
 			payload
 				? d1Query<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [
@@ -79,8 +81,15 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 					]).catch(() => null)
 				: Promise.resolve(null),
 			payload ? groups.isUserLead(payload.sub).catch(() => false) : Promise.resolve(false),
-			hasAnyUsers(),
+			hasAnyUsers().catch((err: unknown) => {
+				logger.error(`[auth] status failed: ${(err as Error).message}`);
+				return null;
+			}),
 		]);
+		if (anyUsers === null) {
+			res.status(503).json({ error: "Service temporarily unavailable" });
+			return;
+		}
 		const isAdmin = adminLookup?.results[0]?.is_admin === 1;
 		const isLead = leadLookup === true;
 		// #200: surface the effective per-session resource caps so the
@@ -115,7 +124,14 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 			password?: string;
 			inviteCode?: string;
 		};
-		if (!username || !password || password.length < 6) {
+		// `typeof` too: a non-string username would make `.trim()` throw outside
+		// any try, i.e. reject the handler (Express 4 leaves it unhandled).
+		if (
+			typeof username !== "string" ||
+			typeof password !== "string" ||
+			!username ||
+			password.length < 6
+		) {
 			res.status(400).json({ error: "username and password (min 6 chars) required" });
 			return;
 		}
@@ -191,7 +207,8 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 
 	router.post("/auth/login", loginIp, async (req: Request, res: Response) => {
 		const { username, password } = req.body as { username?: string; password?: string };
-		if (!username || !password) {
+		// `typeof` for the same reason as in register.
+		if (typeof username !== "string" || typeof password !== "string" || !username || !password) {
 			res.status(400).json({ error: "username and password required" });
 			return;
 		}

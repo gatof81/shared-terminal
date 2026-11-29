@@ -324,3 +324,36 @@ describe("POST /auth/login — input validation + error mapping", () => {
 		expect(authStubs.setAuthCookie).toHaveBeenCalledWith(expect.anything(), "tok");
 	});
 });
+
+describe("GET /auth/status — D1 failure", () => {
+	it("answers a generic 503 and leaves no unhandled rejection", async () => {
+		const unhandled = vi.fn();
+		process.on("unhandledRejection", unhandled);
+		try {
+			await spinUp();
+			authStubs.hasAnyUsers.mockRejectedValueOnce(new Error("D1 query failed: daily quota"));
+			const res = await fetch(`${baseUrl}/api/auth/status`, { signal: AbortSignal.timeout(2000) });
+			expect(res.status).toBe(503);
+			expect(await res.json()).toEqual({ error: "Service temporarily unavailable" });
+			await new Promise((r) => setImmediate(r));
+			expect(unhandled).not.toHaveBeenCalled();
+		} finally {
+			process.off("unhandledRejection", unhandled);
+		}
+	});
+});
+
+describe("non-string credentials", () => {
+	it.each(["/auth/register", "/auth/login"])("400s on POST %s", async (path) => {
+		await spinUp();
+		for (const body of [
+			{ username: 123, password: "secret-pw" },
+			{ username: "alice", password: { length: 9 } },
+		]) {
+			const res = await post(path, body);
+			expect(res.status).toBe(400);
+		}
+		expect(authStubs.registerUser).not.toHaveBeenCalled();
+		expect(authStubs.loginUser).not.toHaveBeenCalled();
+	});
+});

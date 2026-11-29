@@ -608,3 +608,33 @@ describe("POST /sessions — create-on-behalf (#420)", () => {
 		);
 	});
 });
+
+describe("POST /sessions — a D1 failure before the create's own try", () => {
+	it("answers 500 without rejecting the handler", async () => {
+		const unhandled = vi.fn();
+		process.on("unhandledRejection", unhandled);
+		try {
+			dbStubs.d1Query.mockReset();
+			const { sessions, docker, spies } = makeFakes();
+			const acp = {
+				nameTaken: vi.fn(async () => {
+					throw new Error("D1 query failed: daily quota");
+				}),
+			} as unknown as NonNullable<Parameters<typeof buildRouter>[5]>["acp"];
+			await spinUp(sessions, docker, { acp });
+			const res = await fetch(`${baseUrl}/api/sessions`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ name: "test", acpAgent: { name: "agent-x" } }),
+				signal: AbortSignal.timeout(2000),
+			});
+			expect(res.status).toBe(500);
+			expect(await res.json()).toEqual({ error: "Internal server error" });
+			expect(spies.create).not.toHaveBeenCalled();
+			await new Promise((r) => setImmediate(r));
+			expect(unhandled).not.toHaveBeenCalled();
+		} finally {
+			process.off("unhandledRejection", unhandled);
+		}
+	});
+});
