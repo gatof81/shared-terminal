@@ -122,7 +122,7 @@ const container = {
 	},
 };
 const realFetch = globalThis.fetch;
-/** While set, every single-statement SELECT or DELETE sent to D1 (its SQL and params). */
+/** While set, every single-statement SELECT, DELETE or task_events INSERT sent to D1 (its SQL and params). */
 let captured: Array<{ sql: string; params: unknown[] }> | null = null;
 /** The next statement matching it fails as a lost D1 call would (then it clears). */
 let failOnce: RegExp | null = null;
@@ -196,7 +196,7 @@ beforeAll(async () => {
 					),
 				);
 			}
-			if (captured && /^\s*(SELECT|DELETE)\b/i.test(body.sql))
+			if (captured && /^\s*(SELECT|DELETE|INSERT INTO task_events)\b/i.test(body.sql))
 				captured.push({ sql: body.sql, params: body.params ?? [] });
 			if (failOnce?.test(body.sql)) {
 				failOnce = null;
@@ -3158,6 +3158,22 @@ describe("ACP tasks (v29)", () => {
 		expect(show.out).toMatch("enlace pr: 812");
 		expect(show.out).toMatch(/@qa2 approved/);
 		expect((await st("dev2", "task", "list")).out).toMatch(/— terminadas recientes —[\s\S]*Medir/);
+		// The board says what each open task still waits for: a done dependency is not a wait.
+		const waits = await st("coord", "task", "new", "Validar", "--parent", gid, "--assign", "@dev2");
+		const wid = /#(\d+)/.exec(waits.out)?.[1] as string;
+		const dep = await st("coord", "task", "new", "Preparar", "--parent", gid);
+		const did = /#(\d+)/.exec(dep.out)?.[1] as string;
+		const dep2 = await st("coord", "task", "new", "Acordar", "--parent", gid);
+		const did2 = /#(\d+)/.exec(dep2.out)?.[1] as string;
+		for (const d of [cid, did, did2])
+			expect((await st("coord", "task", "link", wid, "dep", d)).code).toBe(0);
+		const lineOf = async (id: string) =>
+			(await st("dev2", "task", "list")).out.split("\n").find((l) => l.startsWith(`#${id} `));
+		expect(await lineOf(wid)).toBe(
+			`#${wid} (de #${gid}) [todo] Validar · @dev2 · v4 · espera a #${did} · espera a #${did2}`,
+		);
+		expect(await lineOf(did)).toBe(`#${did} (de #${gid}) [todo] Preparar · v1`);
+		expect(await lineOf(cid)).not.toMatch(/espera/);
 		const sent = await st("coord", "send", "@dev2", "--task", cid, "mirá", "esto");
 		expect(sent.code).toBe(0);
 		const last = db
@@ -3243,6 +3259,145 @@ describe("ACP tasks (v29)", () => {
 		expect((await approve(as("coord"), { version: g.version, questionId: q3.id })).body.error).toBe(
 			"question-other-request",
 		);
+		await finish("coord");
+	});
+
+	it("scope approval by message: the person's, of the goal's project and conversation; once per message", async () => {
+		const rows = await teamRequest("team-scope-msg1", ["coord"]);
+		const g = (await call(as("coord"), "POST", "/tasks", { goal: true, title: "Por mensaje" }))
+			.body;
+		const approve = (who: Who, messageId: unknown, extra: Record<string, unknown> = {}) =>
+			call(who, "POST", `/tasks/${g.id}/scope-approved`, {
+				version: g.version,
+				messageId,
+				...extra,
+			});
+		const post = async (body: Record<string, unknown>) => {
+			const r = await call(owner, "POST", "/messages", body);
+			expect(r.status).toBe(201);
+			return (r.body.messages?.[0] ?? r.body) as MessageRowT;
+		};
+		const refused = async (id: unknown, status: number, error: string) => {
+			const r = await approve(as("coord"), id);
+			expect([r.status, r.body.error]).toEqual([status, error]);
+		};
+		const long = `dale, aprobado. ${"x".repeat(2000)}`;
+		const ok = await post({ to: "dev2", body: long, conversationId: conv });
+
+		// Not the person's: an agent's request, its reply, a system report.
+		const fromAgent = await call(as("coord"), "POST", "/messages", { to: "dev2", body: "¿va?" });
+		await refused(fromAgent.body.id, 409, "message-not-person");
+		const ins = db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, reply_to)
+			 VALUES (?, ?, 'coord', ?, 'apruebo', 'done', ?, ?, ?)`,
+		);
+		const system = ins.run(OWNER, "system", "request", PT, conv, null).lastInsertRowid;
+		await refused(Number(system), 409, "message-not-person");
+		const reply = ins.run(OWNER, "dev2", "reply", PT, conv, fromAgent.body.id).lastInsertRowid;
+		await refused(Number(reply), 409, "message-not-person");
+		// Another project's, a direct one, another owner's and a missing one: the same 404.
+		const other = ins.run(OWNER, "owner", "request", "p-2", null, null).lastInsertRowid;
+		await refused(Number(other), 404, "message-not-found");
+		const direct = await post({ to: "coord", body: "apruebo" });
+		await refused(direct.id, 404, "message-not-found");
+		const foreign = ins.run("u-otro", "owner", "request", PT, conv, null).lastInsertRowid;
+		await refused(Number(foreign), 404, "message-not-found");
+		await refused(9_999_999, 404, "message-not-found");
+		// Another topic of the same project.
+		const conv2 = (
+			await call(owner, "POST", "/conversations", {
+				projectId: PT,
+				title: "Otro tema",
+				clientRequestId: "f0000000-0000-4000-8000-0000000000a2",
+			})
+		).body.id;
+		const elsewhere = await post({ to: "dev2", body: "apruebo", conversationId: conv2 });
+		await refused(elsewhere.id, 409, "message-other-conversation");
+		for (const bad of ["12", 1.5, {}]) await refused(bad, 400, "bad-message");
+		expect((await approve(as("coord"), ok.id, { questionId: 1 })).body.error).toBe(
+			"question-or-message",
+		);
+		expect((await approve(as("dev2"), ok.id)).body.error).toBe("not-coordinator");
+		expect((await approve(as("coord"), ok.id, { version: g.version - 1 })).body.error).toBe(
+			"stale",
+		);
+
+		const { execFile } = await import("node:child_process");
+		const cli = (...args: string[]) =>
+			new Promise<string>((resolve) =>
+				execFile(
+					process.execPath,
+					[
+						new URL("../../../acp-runtime/bin/st", import.meta.url).pathname,
+						...["task", "scope-approved", String(g.id), ...args],
+					],
+					{
+						env: {
+							...process.env,
+							ST_URL: base.replace(/\/api\/acp$/, ""),
+							ST_TOKEN: tokens.coord,
+						},
+					},
+					(_e, out, err) => resolve(`${out}${err}`),
+				),
+			);
+		const events = async () =>
+			(await call(owner, "GET", `/tasks/${g.id}`)).body.events
+				.filter((e: { kind: string }) => e.kind === "scope-approved")
+				.map((e: { actor: string; data: unknown }) => [e.actor, e.data]);
+		// An id that is not one is never sent (it would read as «not given»).
+		expect(await cli("--message", "abc")).toMatch(/^uso:/);
+		expect(await cli("--message", String(ok.id), "--question", "1")).toMatch(/^uso:/);
+		expect(await events()).toEqual([]);
+		expect(await cli("--message", String(ok.id))).toMatch(
+			`registrado: alcance aprobado del objetivo #${g.id} (mensaje #${ok.id})`,
+		);
+		const again = await approve(as("coord"), ok.id);
+		expect(again.status).toBe(200);
+		expect(again.body).toMatchObject({ recorded: false, message: ok.id, question: null });
+		expect(await events()).toEqual([["coord", { message: ok.id, answer: long.slice(0, 1000) }]]);
+		// One post to several agents is one message, whichever row is named.
+		expect(rows.length).toBeGreaterThan(1);
+		expect((await approve(as("coord"), rows[0].id)).status).toBe(201);
+		expect((await approve(as("coord"), rows[1].id)).body.recorded).toBe(false);
+		expect((await events()).length).toBe(2);
+
+		// Its statements go by key: the message by id, its post by client_id, the history by the task.
+		const got: Array<{ sql: string; params: unknown[] }> = [];
+		captured = got;
+		try {
+			await approve(as("coord"), rows[0].id);
+		} finally {
+			captured = null;
+		}
+		const planOf = (re: RegExp) => {
+			const q = got.filter((x) => re.test(x.sql));
+			expect(q.length).toBe(1);
+			return (
+				db.prepare(`EXPLAIN QUERY PLAN ${q[0].sql}`).all(...bindOf(q[0].params)) as Array<{
+					detail: string;
+				}>
+			).map((r) => r.detail);
+		};
+		// Without statistics (an earlier case may have left some) and with them.
+		const noStats = "DROP TABLE IF EXISTS sqlite_stat1; ANALYZE sqlite_schema";
+		for (const stats of [noStats, "ANALYZE"]) {
+			db.exec(stats);
+			const read = planOf(/^SELECT \* FROM agent_messages WHERE owner_user_id = \? AND id = \?/);
+			expect(read).toEqual([
+				expect.stringMatching(/SEARCH agent_messages USING INTEGER PRIMARY KEY/),
+			]);
+			const insert = planOf(/'scope-approved', json_object\('message'/);
+			expect(insert.filter((l) => /^SCAN (e|s|task_events|agent_messages)\b/.test(l))).toEqual([]);
+			expect(insert.join("\n")).toMatch(
+				/SEARCH e USING INDEX \w+ \(owner_user_id=\? AND task_id=\?/,
+			);
+			expect(insert.join("\n")).toMatch(
+				/SEARCH s USING (COVERING )?INDEX idx_agent_messages_client \(owner_user_id=\? AND client_id=\?/,
+			);
+		}
+		// Statistics of these near-empty tables would mislead the later plan cases.
+		db.exec(noStats);
 		await finish("coord");
 	});
 
