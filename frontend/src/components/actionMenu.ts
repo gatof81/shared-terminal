@@ -53,6 +53,8 @@ export interface ActionMenuOptions {
 	 * room below.
 	 */
 	anchorAlign?: "end";
+	/** With `"end"`, on a phone: whole over its anchor rather than cut by the room beside it. */
+	mayCover?: boolean;
 	/** Anchored menus: a small caption above the items (the menu's name for a screen reader). */
 	caption?: string;
 	/** Runs after the menu closed with the chosen item (never for a dismissal). */
@@ -184,7 +186,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 	const expands = opts.opener instanceof HTMLElement ? opts.opener : null;
 	const place = (): void => {
 		if (!anchor) return;
-		if (opts.anchorAlign === "end") placeAtEnd(card, anchor);
+		if (opts.anchorAlign === "end") placeAtEnd(card, anchor, opts.mayCover === true);
 		else placeAnchored(card, anchor);
 	};
 	const vv = typeof window !== "undefined" ? window.visualViewport : null;
@@ -240,7 +242,7 @@ function placeAnchored(card: HTMLElement, anchor: HTMLElement): void {
 }
 
 /** `anchorAlign: "end"` (see ActionMenuOptions): under the anchor, or above it with no room below. */
-function placeAtEnd(card: HTMLElement, anchor: HTMLElement): void {
+function placeAtEnd(card: HTMLElement, anchor: HTMLElement, mayCover: boolean): void {
 	const s = card.style;
 	const box = anchor.getBoundingClientRect();
 	// Above or below the whole row the anchor sits in (a row's ⋯), never over it.
@@ -262,7 +264,10 @@ function placeAtEnd(card: HTMLElement, anchor: HTMLElement): void {
 	// (re-placed with that, it grew back over the row once the cap moved).
 	s.maxHeight = "none";
 	const h = card.offsetHeight;
-	if (h > below && above > below) {
+	if (phone && mayCover && h > below && h > above - 4) {
+		s.maxHeight = `${Math.round(vh - 16)}px`;
+		s.top = `${Math.round(Math.max(8, vh - 8 - h))}px`;
+	} else if (h > below && above > below) {
 		// What does not fit scrolls inside; the bottom stays 4 px over the row.
 		const room = Math.max(0, Math.round(above - 4));
 		s.maxHeight = `${room}px`;

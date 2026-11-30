@@ -500,6 +500,14 @@
   .tb-act:has(.tb-cta) {
     align-items: center;
   }
+  /* The 44 px are the finger's: the line keeps its own height, and two in a
+     row stay far enough apart not to share them. */
+  .tb-act > .tb-cta {
+    margin-block: -10px;
+  }
+  .tb-act:has(.tb-cta) + .tb-act:has(.tb-cta) {
+    margin-top: 16px;
+  }
 }
 
 /* ── A task's detail (taskDetail.ts) ── */
@@ -891,7 +899,16 @@
   }
   .tb-link-go {
     min-height: 44px;
+    margin-block: -7px;
     line-height: 44px;
+  }
+  .acp-task-chip {
+    position: relative;
+  }
+  button.acp-task-chip::after {
+    content: "";
+    position: absolute;
+    inset: -14px 0;
   }
   .ps-goal-pill {
     min-height: 44px;
@@ -1160,5 +1177,19 @@ button.tb-decl:focus-visible,
   }
   .tb-fields .tb-link {
     padding: 0 6px;
+  }
+  .tb-fields {
+    row-gap: 0;
+  }
+  .tb-fields dd {
+    min-height: 44px;
+  }
+  .tb-fields .tb-open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .tb-conflict-acts .btn {
+    min-height: 44px;
   }
 }

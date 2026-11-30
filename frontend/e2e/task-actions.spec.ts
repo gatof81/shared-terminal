@@ -193,6 +193,125 @@ test.describe("task actions", () => {
 		expect(backend.taskWrites.map((w) => w.version)).toEqual([1, 2]);
 	});
 
+	test("approving by keyboard leaves the focus on the task: its card's link, its detail's title", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page);
+		await card(page, 41).getByRole("button", { name: "Aprobar" }).focus();
+		await page.keyboard.press("Enter");
+		await expect(inColumn(page, 41, "Terminado")).toBeVisible();
+		await expect(card(page, 41).getByRole("link")).toBeFocused();
+		// The detail: saved.
+		backend.updateTask(41, { status: "review" });
+		await expect(inColumn(page, 41, "En revisión")).toBeVisible();
+		await page.keyboard.press("Enter");
+		const approve = page.locator(".tb-detail-state .tb-approve");
+		await approve.focus();
+		await page.keyboard.press("Enter");
+		await expect(page.locator(".tb-decl")).toContainText("Terminado");
+		await expect(approve).toHaveCount(0);
+		await expect(page.locator(".tb-detail-title")).toBeFocused();
+		// The detail: lost to another change (409).
+		backend.updateTask(41, { status: "review" });
+		await approve.focus();
+		changedElsewhere(backend, 41, { status: "doing" });
+		await page.keyboard.press("Enter");
+		await expect(page.locator(".tb-conflict")).toBeInViewport();
+		await expect(page.locator(".tb-detail-title")).toBeFocused();
+		// The notice in the detail says it: no toast over it.
+		await expect(app.toast(/No se aplicó/)).toHaveCount(0);
+	});
+
+	test("the focus survives a card rebuilt under the dialog that asks", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page);
+		await card(page, 21)
+			.getByRole("button", { name: /^Acciones de #21/ })
+			.click();
+		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
+		const ask = page.getByRole("dialog", { name: "¿Marcar Terminado con trabajo activo?" });
+		await expect(ask).toBeVisible();
+		// Its derived part only: the version stays, the card's elements do not.
+		const m = backend.addAcpMessage({
+			id: 950,
+			to_id: "arq",
+			body: "@arq mirá esto",
+			state: "running",
+			started_at: new Date().toISOString(),
+			project_id: HZ,
+			conversation_id: CONV_IDS.ui,
+			task_id: 21,
+		});
+		backend.pushAcp({ type: "message", message: m });
+		await expect(card(page, 21)).toContainText("@arq trabajando");
+		await ask.getByRole("button", { name: "Marcar Terminado igual" }).click();
+		await expect(inColumn(page, 21, "Terminado")).toBeVisible();
+		await expect(card(page, 21).getByRole("link")).toBeFocused();
+	});
+
+	test("a conflict shows at once, wherever the detail was scrolled to", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await page.setViewportSize({ width: app.mobile ? 390 : 1280, height: 420 });
+		await open(app, backend, page, `${BOARD}/23`);
+		changedElsewhere(backend, 23, { status: "doing" });
+		const alta = page
+			.getByRole("group", { name: "Prioridad" })
+			.getByRole("button", { name: "Alta" });
+		await page.locator(".tb-detail-body").evaluate((b) => {
+			b.scrollTop = 120;
+		});
+		await alta.evaluate((b) => (b as HTMLButtonElement).click());
+		await expect(page.locator(".tb-conflict strong")).toBeInViewport();
+	});
+
+	test("a phone: 44 px to touch, and the ⋯ menu whole", async ({ app, backend, page }) => {
+		test.skip(!app.mobile, "the phone's targets");
+		await open(app, backend, page);
+		// In the middle of the screen there is no room for it on either side.
+		const more = card(page, 21).getByRole("button", { name: /^Acciones de #21/ });
+		await more.evaluate((b) => b.scrollIntoView({ block: "center" }));
+		await more.click();
+		const box = await menu(page).evaluate((m) => {
+			const r = m.getBoundingClientRect();
+			return { cut: m.scrollHeight - m.clientHeight, top: r.top, under: innerHeight - r.bottom };
+		});
+		expect(box.cut).toBe(0);
+		expect(box.top).toBeGreaterThanOrEqual(0);
+		expect(box.under).toBeGreaterThanOrEqual(0);
+		await page.keyboard.press("Escape");
+
+		changedElsewhere(backend, 41, { status: "doing" });
+		await card(page, 41).getByRole("button", { name: "Aprobar" }).click();
+		for (const b of await page.locator(".tb-conflict-acts .btn").all())
+			expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		for (const b of await page.locator(".tb-fields .tb-open, .tb-fields dd").all())
+			expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		await page.evaluate((h) => {
+			location.hash = h;
+		}, `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		const chip = page.locator("button.acp-task-chip").first();
+		await expect(chip).toBeVisible();
+		await chip.evaluate((c) => c.scrollIntoView({ block: "center" }));
+		// 12 px over and under its text's line is still the chip.
+		const hits = await chip.evaluate((c) => {
+			const r = c.getBoundingClientRect();
+			const x = r.left + r.width / 2;
+			return [r.top - 12, r.bottom + 12].map((y) => document.elementFromPoint(x, y) === c);
+		});
+		expect(hits).toEqual([true, true]);
+		expect(
+			await chip.evaluate((c) => c.getBoundingClientRect().height + 2 * 14),
+		).toBeGreaterThanOrEqual(44);
+	});
+
 	test("a double click on «Aprobar» that loses does not repeat itself", async ({
 		app,
 		backend,
@@ -249,7 +368,9 @@ test.describe("task actions", () => {
 		page,
 	}) => {
 		await open(app, backend, page);
-		await card(page, 40).getByRole("button", { name: /^Acciones de #40/ }).click();
+		await card(page, 40)
+			.getByRole("button", { name: /^Acciones de #40/ })
+			.click();
 		await expect(menu(page)).toBeVisible();
 		backend.addTaskEvent(40, "dev", "assigned", { assignee: ["arq", "dev"] });
 		backend.updateTask(40, { assignee: "dev" });
@@ -297,7 +418,9 @@ test.describe("task actions", () => {
 			await route.abort();
 			return true;
 		};
-		await card(page, 40).getByRole("button", { name: /^Acciones de #40/ }).click();
+		await card(page, 40)
+			.getByRole("button", { name: /^Acciones de #40/ })
+			.click();
 		await menu(page).getByRole("menuitemradio", { name: "En progreso" }).click();
 		await expect(app.toast(/No se pudo confirmar «Mover a En progreso»/)).toBeVisible();
 		await page.waitForTimeout(500);
@@ -390,9 +513,7 @@ test.describe("task actions", () => {
 		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
 		await d.getByRole("radio", { name: "+25 pedidos" }).check();
 		await d.getByRole("button", { name: "Ampliar +25" }).click();
-		await expect(d).toContainText(
-			"No sabemos si se amplió: antes el tope era 150 y ahora es 175.",
-		);
+		await expect(d).toContainText("No sabemos si se amplió: antes el tope era 150 y ahora es 175.");
 		await expect(d).toContainText("Usados 150 de 175");
 		await expect(d.getByRole("button", { name: "Ampliar" })).toBeDisabled();
 		for (const r of await d.getByRole("radio").all()) await expect(r).not.toBeChecked();

@@ -107,6 +107,8 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let written: AcpTask | null = null;
 let dueOnShow = false;
 let focusDue = false;
+/** When the conflict on screen showed (0: none). */
+let conflictAt = 0;
 
 /** The detail of task `taskId` is open (`from`: what opened it, when it was opened now). */
 export function showDetail(
@@ -155,6 +157,10 @@ document.addEventListener("keydown", (e) => {
 	e.preventDefault();
 	closeDetail();
 });
+
+export function focusDetail(): void {
+	titleEl.focus({ preventScroll: true });
+}
 
 let headerInPanel = true;
 /** A write went out or came back (taskActions.ts). */
@@ -402,8 +408,12 @@ function render(p: string): void {
 				),
 			);
 	}
-	keepFocus(body, () => syncChildren(body, parts));
+	keepFocus(body, titleEl, () => syncChildren(body, parts));
 	syncChildren(detailEl, headerInPanel ? [detailHeader, body] : [body]);
+	// A conflict is said here and nowhere else: never above what is in sight.
+	const at = t ? (conflictOf(t.id)?.at ?? 0) : 0;
+	if (at > conflictAt) body.scrollTop = 0;
+	conflictAt = at;
 	if (focusDue && detailEl.isConnected && (t || failed)) {
 		focusDue = false;
 		titleEl.focus({ preventScroll: true });

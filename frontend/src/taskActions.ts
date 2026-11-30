@@ -60,12 +60,15 @@ const conflicts = new Map<number, Conflict>();
 const busy = new Set<number>();
 /** Bumped at logout: an answer for a previous account changes nothing. */
 let gen = 0;
-let hooks: { changed: () => void; flash: (id: number) => void } = {
-	changed: () => {},
-	flash: () => {},
-};
+interface Hooks {
+	changed: () => void;
+	flash: (id: number) => void;
+	/** A write of this task ended, whatever its answer. */
+	settled: (id: number) => void;
+}
+let hooks: Hooks = { changed: () => {}, flash: () => {}, settled: () => {} };
 
-export function configureActions(h: typeof hooks): void {
+export function configureActions(h: Hooks): void {
 	hooks = h;
 }
 
@@ -138,10 +141,8 @@ async function write(
 				at?.page === "tasks" &&
 				at.projectId === t.projectId &&
 				(at.taskId === undefined || at.taskId === t.id || at.taskId === from);
-			if (here) {
-				navigateProject(route, { replace: at.taskId !== undefined });
-				showToast("No se aplicó: la tarea cambió antes. Mirá el detalle.", true);
-			} else
+			if (here) navigateProject(route, { replace: at.taskId !== undefined });
+			else
 				showToastEx({
 					message: `No se aplicó «${label}»: la tarea #${t.id} cambió antes.`,
 					kind: "error",
@@ -163,6 +164,7 @@ async function write(
 		if (g === gen) {
 			busy.delete(t.id);
 			hooks.changed();
+			hooks.settled(t.id);
 		}
 	}
 }
@@ -267,6 +269,7 @@ export function openMoveMenu(t: AcpTask, opener: HTMLElement): void {
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
+		mayCover: true,
 		items: moveItems(t),
 		onPick: (id) => pick(t, id),
 	});
@@ -280,6 +283,7 @@ export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false):
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
+		mayCover: true,
 		items: [
 			...moveItems(t),
 			...PRIORITIES.map((p, i) => ({
