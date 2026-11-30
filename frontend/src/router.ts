@@ -120,7 +120,7 @@ export function readRoute(): Route | null {
  *                                  read-only chats — <k> = `project` (the
  *                                  previous Project Chat) or `@<agent>` (an
  *                                  agent's previous direct messages)
- *   #/projects/<pid>/tasks         the task board (4B)
+ *   #/projects/<pid>/tasks[/<id>]  the task board (4B), a task's detail over it
  *   #/projects/<pid>[/c/<cid>]/tools/<agent>/<ws>/<tool>[/<detail>]
  *                                  Herramientas (3B F4): an agent's Files, Git
  *                                  or Terminal, over the topic it was opened
@@ -152,6 +152,8 @@ export interface ProjectRoute {
 	conversationId?: string;
 	/** For `page: "tools"`. */
 	tools?: ToolsTarget;
+	/** For `page: "tasks"`: the task whose detail is open over the board. */
+	taskId?: number;
 	/** For `page: "archive"`: which of its chats (`project` or `@<agent>`); absent = the list. */
 	archive?: string;
 }
@@ -183,20 +185,22 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 			tools: { agent, work: ws === PRINCIPAL ? null : ws, tool: tool as ToolName, detail },
 		};
 	}
-	const m = /^#\/projects\/([^/?#]+)(?:\/(tasks|archive(?:\/([^/?#]+))?|c\/([^/?#]+)))?$/.exec(
-		hash,
-	);
+	const m =
+		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)))?$/.exec(
+			hash,
+		);
 	if (!m) return null;
 	const projectId = decode(m[1]!);
 	if (projectId === null || projectId === "") return null;
 	if (m[2] === undefined) return { projectId, page: "home" };
-	if (m[2] === "tasks") return { projectId, page: "tasks" };
+	if (m[2].startsWith("tasks"))
+		return { projectId, page: "tasks", ...(m[3] ? { taskId: Number(m[3]) } : {}) };
 	if (m[2].startsWith("archive")) {
-		if (m[3] === undefined) return { projectId, page: "archive" };
-		const archive = decode(m[3]);
+		if (m[4] === undefined) return { projectId, page: "archive" };
+		const archive = decode(m[4]);
 		return archive && isArchiveKey(archive) ? { projectId, page: "archive", archive } : null;
 	}
-	const conversationId = decode(m[4]!);
+	const conversationId = decode(m[5]!);
 	if (conversationId === null || conversationId === "") return null;
 	return { projectId, page: "conversation", conversationId };
 }
@@ -214,7 +218,7 @@ export function projectRouteHash(route: ProjectRoute): string {
 		return route.archive && isArchiveKey(route.archive)
 			? `${base}/archive/${route.archive}`
 			: `${base}/archive`;
-	if (page === "tasks") return `${base}/tasks`;
+	if (page === "tasks") return `${base}/tasks${route.taskId ? `/${route.taskId}` : ""}`;
 	if (page === "tools" && route.tools) {
 		const t = route.tools;
 		const from = route.conversationId ? `/c/${encodeURIComponent(route.conversationId)}` : "";

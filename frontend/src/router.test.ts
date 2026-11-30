@@ -187,6 +187,16 @@ describe("project routes", () => {
 			page: "archive",
 		});
 		expect(parseProjectRoute(`#/projects/${PID}/tasks`)).toEqual({ projectId: PID, page: "tasks" });
+		expect(parseProjectRoute(`#/projects/${PID}/tasks/21`)).toEqual({
+			projectId: PID,
+			page: "tasks",
+			taskId: 21,
+		});
+		expect(projectRouteHash({ projectId: PID, page: "tasks", taskId: 21 })).toBe(
+			`#/projects/${PID}/tasks/21`,
+		);
+		for (const bad of ["x", "-1", "1/2", ""])
+			expect(parseProjectRoute(`#/projects/${PID}/tasks/${bad}`)).toBeNull();
 		expect(projectRouteHash({ projectId: PID, page: "tasks" })).toBe(`#/projects/${PID}/tasks`);
 		expect(parseProjectRoute(`#/projects/${PID}/archive/@dev`)).toEqual({
 			projectId: PID,

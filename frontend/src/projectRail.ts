@@ -128,6 +128,11 @@ export function railConversations(): readonly AcpConversation[] | null {
 	return convsRead === "ok" ? convs : null;
 }
 
+/** The shown project has open tasks, as last read. */
+export function railTasksOpen(): boolean {
+	return (summary?.open ?? 0) > 0;
+}
+
 /** A topic of the shown project as its list says (live or archived), if known. */
 export function railConversation(id: string): AcpConversation | null {
 	return convs.find((c) => c.id === id) ?? archived?.find((c) => c.id === id) ?? null;

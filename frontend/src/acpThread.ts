@@ -54,6 +54,7 @@ import {
 } from "./api.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import { ChatEndButton, END_SLACK, firstRowInView } from "./chatScroll.js";
+import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
 
 /**
@@ -307,6 +308,10 @@ export class AcpThread {
 			liveMark: () => this.liveTick,
 			onChanged: (row, mark) => this.applyRow(row, mark),
 		});
+	/** What a task is called and whether it is a goal, as far as it is known (4B). */
+	taskOf: (id: number) => { title: string; goal: boolean } | null = () => null;
+	/** A message's task chip leads to the task on the board; null: it only names it. */
+	onOpenTask: ((id: number) => void) | null = null;
 	/**
 	 * Where `⎇ <work>` leads (Herramientas, 3B F4). Until something is
 	 * plugged in here the chip only says which work a message runs in.
@@ -1437,6 +1442,7 @@ export class AcpThread {
 				m.note,
 				m.reviewed_at ?? null,
 				m.context ?? null,
+				m.task_id ? [m.task_id, this.taskOf(m.task_id)] : null,
 				m.team ?? null,
 				m.created_at,
 				m.finished_at,
@@ -1449,6 +1455,7 @@ export class AcpThread {
 			]),
 			it.kind === "reply" ? (it.consult?.id ?? null) : null,
 			this.onOpenWork !== null,
+			this.onOpenTask !== null,
 		]);
 	}
 
@@ -1484,10 +1491,7 @@ export class AcpThread {
 			who.append(team);
 		} else who.append(`→ ${names}`);
 		head.append(who);
-		for (const m of ms) {
-			const w = this.workChip(m);
-			if (w) head.append(w);
-		}
+		for (const m of ms) head.append(...this.placeChips(m, head));
 		head.append(el("span", "acp-msg-time", time(first.created_at)));
 		said.append(head, el("pre", "acp-msg-body", first.body), this.statusEl(ms));
 		art.append(said);
@@ -1559,8 +1563,7 @@ export class AcpThread {
 		agentVoice(said, m.from_id);
 		const head = el("div", "acp-msg-head");
 		head.append(agentId(m.from_id), el("span", "acp-msg-to", `consulta a @${m.to_id}`));
-		const w = this.workChip(m);
-		if (w) head.append(w);
+		head.append(...this.placeChips(m));
 		head.append(el("span", "acp-msg-time", time(m.created_at)));
 		said.append(head, agentText(m.body));
 		if (m.result_text) {
@@ -1647,14 +1650,51 @@ export class AcpThread {
 		const head = el("div", "acp-msg-head");
 		head.append(agentId(m.to_id));
 		if (m.recovery_of) head.append(el("span", "acp-tag", "informe de interrupción"));
-		const w = this.workChip(m);
-		if (w) head.append(w);
+		head.append(...this.placeChips(m));
 		head.append(el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)));
 		const res = el("div", "acp-msg-result");
 		res.append(markdownBlock(m.result_text ?? ""));
 		said.append(head, res);
 		art.append(said);
 		return art;
+	}
+
+	/** What a message belongs to: its work and its task (one chip per task in `head`). */
+	private placeChips(m: AcpMessage, head?: HTMLElement): HTMLElement[] {
+		const out: HTMLElement[] = [];
+		const w = this.workChip(m);
+		if (w) out.push(w);
+		const id = m.task_id;
+		if (id && !head?.querySelector(`.acp-task-chip[data-task="${id}"]`))
+			out.push(this.taskChip(id));
+		return out;
+	}
+
+	/** `▦ #21 título` (a goal: `◆`): the task a message belongs to; it opens on the board (4B). */
+	private taskChip(id: number): HTMLElement {
+		const t = this.taskOf(id);
+		const said = `#${id}${t ? ` ${t.title}` : ""}`;
+		const open = this.onOpenTask;
+		const chip = el(open ? "button" : "span", "acp-work-chip acp-task-chip");
+		chip.dataset.task = String(id);
+		if (t?.goal) chip.append("◆ ");
+		else chip.append(icon("board"));
+		chip.append(el("span", "acp-task-chip-text", said));
+		chip.title = `${t?.goal ? "Objetivo" : "Tarea"} ${said}`;
+		if (open && chip instanceof HTMLButtonElement) {
+			chip.type = "button";
+			chip.setAttribute(
+				"aria-label",
+				`${t?.goal ? "Objetivo" : "Tarea"} ${said}: abrir en el tablero`,
+			);
+			chip.addEventListener("click", () => open(id));
+		}
+		return chip;
+	}
+
+	/** Whether a message shown belongs to a task (its title is then worth reading). */
+	hasTasks(): boolean {
+		return this.messages.some((m) => m.task_id);
 	}
 
 	/** `⎇ <work>`: the work a message runs in (its Herramientas: onOpenWork, 3B F4). */

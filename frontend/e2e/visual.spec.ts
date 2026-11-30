@@ -290,6 +290,38 @@ test.describe("visual", () => {
 		await shot(page, "task-board");
 	});
 
+	const withDetails = (backend: MockBackend) => {
+		backend.enableConversations();
+		backend.enableTasks();
+		backend.enableWorks();
+		backend.enableTaskDetails();
+	};
+
+	test("a task's detail", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await expect(page.locator(".tb-history li")).toHaveCount(5);
+		await expect(page.locator(".tb-links")).toContainText("Herramientas");
+		await expect(page.locator(".tb-links")).toContainText("Mejoras del backend");
+		await shot(page, "task-detail");
+	});
+
+	test("a goal's detail", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
+		await expect(page.locator(".tb-child")).toHaveCount(3);
+		await expect(page.locator(".tb-links")).toContainText("Optimización de CI");
+		await shot(page, "task-goal");
+	});
+
+	test("topic: a task's chip and the goal", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await expect(page.locator(".acp-task-chip")).toContainText("Callback OAuth");
+		await expect(page.locator(".ps-goal-pill")).toContainText("1/5");
+		await shot(page, "topic-tasks");
+	});
+
 	test("the Archive's list", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableArchive();

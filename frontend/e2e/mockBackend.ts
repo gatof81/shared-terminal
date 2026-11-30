@@ -441,6 +441,9 @@ export class MockBackend {
 	acpTasks: MockTask[] = [];
 	/** Done tasks a page of the board carries (the real page: 50). */
 	taskDonePage = 50;
+	/** A task's history, oldest first (default: its creation). */
+	taskEvents = new Map<number, Array<Record<string, unknown>>>();
+	private eventSeq = 0;
 	private taskSeq = 19;
 	private convCreations = new Map<string, string>();
 	private convSeq = 10;
@@ -894,6 +897,66 @@ export class MockBackend {
 		});
 	}
 
+	/** Histories, an origin and a work the rail knows, for a task's detail (after `enableWorks`). */
+	enableTaskDetails(): void {
+		this.addTaskEvent(21, "dev", "status", { status: ["todo", "doing"] });
+		this.addTaskEvent(21, "dev", "link", { kind: "work", ref: "oauth-callback" });
+		this.addTaskEvent(21, "arq", "updated", { priority: ["normal", "high"] });
+		this.addTaskEvent(21, "dev", "blocked", { blockedReason: [null, "falta el dominio"] });
+		this.addTaskEvent(21, "dev", "unblocked", { blockedReason: ["falta el dominio", null] });
+		this.addTaskEvent(30, "dev", "budget-exhausted", {
+			budget: "goal",
+			limit: 150,
+			used: 150,
+			task: 32,
+		});
+		const asked = this.addAcpMessage({
+			to_id: "arq",
+			body: "@arq necesito login con OAuth y migrar las sesiones. Coordinalo vos.",
+			state: "done",
+			result_text: "Armé el objetivo con 5 tareas; coordino yo.",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			finished_at: iso(640),
+		});
+		this.acpTasks.find((t) => t.id === 20)!.originMessageId = asked.id;
+		const run = this.addAcpMessage({
+			id: 900,
+			from_id: "arq",
+			to_id: "dev",
+			body: "Hacé el callback en un trabajo aparte.",
+			state: "running",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			depth: 1,
+			started_at: iso(660),
+			task_id: 21,
+		});
+		this.acpSeq = Math.max(this.acpSeq, run.id);
+		this.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = iso(1799);
+		this.acpWorks.push(
+			{ ...this.acpWorks[0]!, id: "oauth-callback", branch: "work/oauth-callback", conversationId: CONV_IDS.backend },
+			{ ...this.acpWorks[0]!, id: "sesiones-v2", branch: "work/sesiones-v2", conversationId: CONV_IDS.backend },
+		);
+	}
+
+	private createdEvent(t: MockTask): Record<string, unknown> {
+		return {
+			id: t.id * 1000,
+			actor: t.createdBy,
+			kind: "created",
+			data: { assignee: t.assignee, status: "todo" },
+			at: t.createdAt,
+		};
+	}
+
+	addTaskEvent(id: number, actor: string, kind: string, data: Record<string, unknown>): void {
+		const t = this.acpTasks.find((x) => x.id === id)!;
+		const list = this.taskEvents.get(id) ?? [this.createdEvent(t)];
+		list.push({ id: id * 1000 + ++this.eventSeq, actor, kind, data, at: iso(1200 + this.eventSeq * 10) });
+		this.taskEvents.set(id, list);
+	}
+
 	/** The declared part of a task, as `/ws/acp` pushes it on every write. */
 	pushTask(id: number): void {
 		const t = this.acpTasks.find((x) => x.id === id);
@@ -965,6 +1028,19 @@ export class MockBackend {
 				blocked: open.filter((t) => t.blockedReason !== null).length,
 				awaitingOwner: open.filter((t) => t.status === "review" && t.reviewer === null).length,
 			});
+			return true;
+		}
+		const one = /^\/acp\/tasks\/(\d+)$/.exec(path);
+		if (one && method === "GET") {
+			const t = this.acpTasks.find((x) => x.id === Number(one[1]));
+			if (!t) await json(404, { error: "task-not-found" });
+			else
+				await json(200, {
+					task: t,
+					parent: this.acpTasks.find((x) => x.id === t.parentId) ?? null,
+					children: this.acpTasks.filter((x) => x.parentId === t.id),
+					events: this.taskEvents.get(t.id) ?? [this.createdEvent(t)],
+				});
 			return true;
 		}
 		return false;
