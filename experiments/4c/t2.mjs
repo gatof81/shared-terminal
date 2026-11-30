@@ -902,7 +902,7 @@ for (const w of wanted) {
 		await SECTIONS[w]();
 	} catch (err) {
 		failures++;
-		console.log(`FAIL [${((Date.now() - t0) / 1000).toFixed(0)}s] ${w} aborted: ${err instanceof Abort ? err.message : err.stack}`);
+		console.log(`FAIL [${((Date.now() - t0) / 1000).toFixed(0)}s] ${w} aborted: ${err instanceof Abort ? err.message : `${err.stack}${err.code ? ` [${err.code}]` : ""}${err.cause ? ` cause: ${err.cause.code ?? ""} ${err.cause.message ?? err.cause}` : ""}`}`);
 	}
 }
 console.log(failures ? `${failures} FAILED` : "ALL PASS");
