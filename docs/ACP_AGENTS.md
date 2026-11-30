@@ -634,7 +634,7 @@ session.
   every 20 s, a claim with nothing queued is one `SELECT` that reads 0 rows (an `UPDATE` that matches
   nothing counts 4 in D1), and a missed wake costs at most 20 s, never a message. A slot
   whose session a task holds does not wait (what frees it is local). While waiting the runner counts
-  as seen; a runner that left gets nothing claimed for it; shutdown answers every waiting claim.
+  as seen; a runner that left gets nothing claimed for it; shutdown answers every waiting claim and, from then on, no claim takes a message.
 - **Launch.** On every container start and at backend boot, the backend `docker exec`s the runner
   under `flock -n` inside a restart loop: two runners for one agent cannot run.
 - **Watchdog.** Every `ACP_WATCHDOG_MS`, each running agent's loop is checked through its processes

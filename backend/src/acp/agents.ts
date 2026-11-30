@@ -1107,12 +1107,14 @@ export class AcpAgents {
 		onlyConversation?: string | null,
 	): Promise<MessageRow | null> {
 		this.touch(agent.agent_id);
+		if (this.waitingClosed) return null;
 		const queued = await d1Query(
 			`SELECT 1 FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'pending'
 			 AND context IS ${slot === 1 ? "NULL" : "NOT NULL"} LIMIT 1`,
 			[agent.owner_user_id, agent.name],
 		);
-		if (!queued.results.length) return null;
+		// Again: the shutdown may have started during the SELECT.
+		if (!queued.results.length || this.waitingClosed) return null;
 		const r = await d1Query<MessageRow>(
 			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, started_at = ${NOW}, slot = ?3
 			 WHERE id = (SELECT m.id FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending'
@@ -1632,10 +1634,17 @@ export class AcpAgents {
 		this.wakeWhere((a) => full || own(a));
 	}
 
-	/** Shutdown: every waiting claim answers now (and nothing new waits). */
+	/**
+	 * Shutdown, for good: every waiting claim answers now, nothing new waits and
+	 * no claim takes a message (it would be left `running` with nobody on it).
+	 */
 	stopWaiting(): void {
 		this.waitingClosed = true;
 		for (const w of [...this.waiters]) w.wake(false);
+	}
+
+	get waitingStopped(): boolean {
+		return this.waitingClosed;
 	}
 
 	get waitingClaims(): number {

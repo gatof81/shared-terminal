@@ -1118,7 +1118,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 				res.on("close", () => gone.abort());
 				const woken = await acp.waitForWork(agent, slot, mark, CLAIM_WAIT_MS, gone.signal);
 				if (gone.signal.aborted) return;
-				res.setHeader("X-ST-Waited", "1");
+				// Not at shutdown: a runner claims again at once after a wait that ran,
+				// and this one did not (it would loop as fast as the backend answers).
+				if (!acp.waitingStopped) res.setHeader("X-ST-Waited", "1");
 				if (woken) msg = await claim();
 			}
 			// Nothing read before the wait is used after it: what the answer says about

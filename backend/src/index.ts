@@ -28,6 +28,7 @@ import { BootstrapBroadcaster, drainInFlightBootstraps } from "./bootstrap.js";
 import { onBootstrapReleased } from "./bootstrapHold.js";
 import { closeDb, migrateDb, openDb } from "./db.js";
 import { DockerManager } from "./dockerManager.js";
+import { prepareDrain } from "./httpDrain.js";
 import { IdleSweeper, listRunningSessionIds } from "./idleSweeper.js";
 import { logger } from "./logger.js";
 import { createPortDispatcher, validatePortProxyBaseDomain } from "./portDispatcher.js";
@@ -361,6 +362,7 @@ app.get("/health", (_req, res) => res.json({ ok: true }));
 // ── HTTP + WebSocket server ───────────────────────────────────────────────────
 
 const server = http.createServer(app);
+const startDrain = prepareDrain(server);
 // Auth lands via the request's Cookie header (#18) — no protocol selection
 // is needed for auth purposes, so handleProtocols is dropped along with
 // the `auth.bearer.<jwt>` subprotocol convention.
@@ -533,8 +535,11 @@ function shutdown() {
 		}
 	}
 	wss.close();
+	// Connected runners never stop asking: without this their keep-alive
+	// connections outlive server.close() and the watchdog fires before closeDb.
+	startDrain();
 	// Idle runners' claims held open (long-poll): answer them now, or
-	// server.close() would wait up to their 20 s.
+	// server.close() would wait up to their 20 s. No claim takes anything after.
 	acpAgents.stopWaiting();
 
 	// #348 — abort in-flight bootstraps and await their failure teardown

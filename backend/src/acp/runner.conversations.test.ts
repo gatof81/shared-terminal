@@ -35,6 +35,7 @@ import path from "node:path";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { prepareDrain } from "../httpDrain.js";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 
 vi.mock("../auth.js", async (orig) => {
@@ -61,6 +62,8 @@ const realFetch = globalThis.fetch;
 let db: DatabaseSyncT;
 let testDb: TestDb;
 let server: http.Server;
+let acp: import("./agents.js").AcpAgents;
+let startDrain: () => void;
 let url = "";
 let tmp = "";
 const tokens: Record<string, string> = {};
@@ -153,7 +156,7 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { AcpWorks } = await import("./works.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
-	const acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
+	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	tmp = mkdtempSync(path.join(tmpdir(), "st-runner-conv-"));
 	writeFileSync(
 		path.join(tmp, "agent"),
@@ -171,6 +174,7 @@ beforeAll(async () => {
 	const app = express();
 	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
 	server = app.listen(0, "127.0.0.1");
+	startDrain = prepareDrain(server);
 	await new Promise((ok) => server.once("listening", ok));
 	url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	const conv = async (n: number, title: string) =>
@@ -421,5 +425,20 @@ describe("runner: shared skills and the protocol of a resumed session (4A)", () 
 		await settled((await post("rc", "en B otra vez", B)).id);
 		await settled((await post("rc", "en A otra vez", A)).id);
 		expect(updates()).toBe(1);
+	}, 60_000);
+});
+
+// Last in the file: it closes the server, as index.ts does on SIGTERM.
+describe("backend shutdown with runners connected", () => {
+	it("server.close() ends well before the 10 s watchdog, one runner idle and one working", async () => {
+		const busy = await post("rc", "esperá 30", A);
+		await until("busy running", () => msg(busy.id).state === "running");
+		await until("rd waiting", () => acp.waitingClaims === 1);
+		const t0 = Date.now();
+		startDrain();
+		acp.stopWaiting();
+		await new Promise((ok) => server.close(ok));
+		expect(Date.now() - t0).toBeLessThan(4_000);
+		expect(msg(busy.id).state).toBe("running"); // untouched: its runner goes on
 	}, 60_000);
 });

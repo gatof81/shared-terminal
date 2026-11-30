@@ -4314,7 +4314,19 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		acp.stopWaiting();
 		const res = await pending;
 		expect(res.status).toBe(204);
+		// Not a wait that ran out: the runner would claim again at once.
+		expect(res.headers.get("x-st-waited")).toBeNull();
 		expect(acp.waitingClaims).toBe(0);
+		// For good: a claim that arrives later takes nothing and does not wait.
+		const sent = await call(owner, "POST", "/messages", { to: "espera", body: "tarde" });
+		const t0 = Date.now();
+		const late = await claimWait();
+		expect(late.status).toBe(204);
+		expect(late.headers.get("x-st-waited")).toBeNull();
+		expect(Date.now() - t0).toBeLessThan(2_000);
+		expect(
+			db.prepare("SELECT state, attempts FROM agent_messages WHERE id = ?").get(sent.body.id),
+		).toEqual({ state: "pending", attempts: 0 });
 	});
 });
 
