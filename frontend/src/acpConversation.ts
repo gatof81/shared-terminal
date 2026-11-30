@@ -14,14 +14,16 @@ import {
 	type AcpConversation,
 	acpArchiveConversation,
 	acpCreateConversation,
+	acpDeleteConversation,
 	acpRenameConversation,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
-import { confirmDialog, promptDialog } from "./components/dialog.js";
+import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
 	agentState,
+	dropConversation,
 	onRailChange,
 	patchConversation,
 	railAgents,
@@ -388,6 +390,53 @@ async function archiveTopic(c: AcpConversation): Promise<void> {
 		if (cid === c.id && pid) upToProject(pid);
 	} catch (err) {
 		showToast(refusal(err, "No se pudo archivar"), true);
+	}
+}
+
+/** What keeps a topic from being deleted (409 `in-use`), in the person's words. */
+const IN_USE = new Map([
+	["message-active", "mensajes pendientes o en curso"],
+	["question-open", "preguntas sin responder (están en Pendientes)"],
+	["work-open", "un trabajo sin limpiar"],
+	["task-open", "una tarea sin terminar"],
+]);
+
+/**
+ * «Eliminar definitivamente» an ARCHIVED topic (#13): never one tap — the
+ * person types its title. Nothing in course is touched: the server refuses
+ * with the reasons, which stay on screen in a dialog. True when deleted.
+ */
+export async function deleteTopic(c: AcpConversation): Promise<boolean> {
+	const ok = await confirmDialog({
+		cancelLabel: "Cancelar",
+		title: "Eliminar el tema definitivamente",
+		message: `Se borran todos los mensajes de «${c.title}»: los tuyos, las respuestas de los agentes y las consultas entre agentes, con sus preguntas. Las interrupciones sin revisar también se borran y salen de Pendientes.\n\nSe conservan las tareas y su historial, los trabajos (worktrees y ramas) y los transcripts de los agentes.\n\nNo se puede deshacer desde la app.`,
+		confirmLabel: "Eliminar definitivamente",
+		requireText: { expected: c.title, label: `Escribí «${c.title}» para confirmar` },
+	}).catch(() => false);
+	if (!ok) return false;
+	try {
+		await acpDeleteConversation(c.id);
+		dropConversation(c.id);
+		showToast(`Se eliminó «${c.title}».`);
+		if (cid === c.id && pid) upToProject(pid);
+		return true;
+	} catch (err) {
+		const e = err as { code?: string; body?: { reasons?: string[] } };
+		if (e.code === "in-use") {
+			const why = (e.body?.reasons ?? []).map((r) => `· ${IN_USE.get(r) ?? r}`);
+			await alertDialog({
+				title: "Todavía no se puede eliminar",
+				message: [
+					`«${c.title}» tiene cosas en curso:`,
+					...why,
+					"Cuando terminen, volvé a intentarlo.",
+				].join("\n\n"),
+				okLabel: "Entendido",
+			});
+		} else if (e.code === "not-archived") showToast("Archivá el tema primero.", true);
+		else showToast(refusal(err, "No se pudo eliminar"), true);
+		return false;
 	}
 }
 

@@ -59,6 +59,8 @@ export interface RailActions {
 	openWork: (work: AcpWork) => void;
 	/** Pendientes (acpInbox.ts), from the attention row. */
 	openInbox: (opener: HTMLElement) => void;
+	/** An archived topic's ⋯ «Eliminar definitivamente» (acpConversation.ts). */
+	deleteTopic: (c: AcpConversation) => Promise<boolean>;
 }
 
 let actions: RailActions | null = null;
@@ -355,6 +357,25 @@ export function patchConversation(c: AcpConversation): void {
 	render();
 }
 
+/** The ⋯'s deletion: then the focus goes to the next archived row, or the toggle. */
+async function deleteFromRail(c: AcpConversation): Promise<void> {
+	const list = archived ?? [];
+	const i = list.findIndex((x) => x.id === c.id);
+	const next = list[i + 1] ?? list[i - 1] ?? null;
+	if (!(await actions?.deleteTopic(c))) return;
+	const row = next
+		? document.querySelector<HTMLElement>(`.rail-conv[data-conversation="${next.id}"]`)
+		: null;
+	(row ?? archivedToggle).focus();
+}
+
+/** A topic deleted for good: off both lists at once. */
+export function dropConversation(id: string): void {
+	convs = convs.filter((x) => x.id !== id);
+	if (archived) archived = archived.filter((x) => x.id !== id);
+	render();
+}
+
 /**
  * «Seguir…» / «Recientes» (recentTopics.ts) follow the project's live topics
  * as soon as they are known — not on the next paint, which a switch of
@@ -510,6 +531,10 @@ function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 			soon("convs");
 			return;
 		}
+		case "deleted":
+			if (ev.conversationId) dropConversation(ev.conversationId);
+			if (ev.projectId === pid) soon("convs", 0);
+			return;
 		case "activity":
 			return;
 	}
@@ -680,6 +705,26 @@ function convRow(p: string, c: AcpConversation, isArchived: boolean): HTMLElemen
 			navigateProject({ projectId: p, page: "conversation", conversationId: c.id });
 		});
 		li.append(a);
+		if (isArchived) {
+			// Its ⋯, a sibling of the link (as an Equipo row's): the definitive deletion.
+			li.className = "rail-agent-item";
+			const more = el("button", "rail-agent-more", "⋯");
+			more.type = "button";
+			more.setAttribute("aria-label", `Más acciones de «${c.title}»`);
+			more.setAttribute("aria-haspopup", "menu");
+			more.title = `Más acciones de «${c.title}»`;
+			more.addEventListener("click", () =>
+				openActionMenu({
+					title: c.title,
+					opener: more,
+					items: [
+						{ id: "delete", label: "Eliminar definitivamente…", kind: "danger", sepBefore: true },
+					],
+					onPick: () => void deleteFromRail(c),
+				}),
+			);
+			li.append(more);
+		}
 		return li;
 	});
 }

@@ -18,8 +18,17 @@
 
 import { newTopicDialog, writeInTopic } from "./acpConversation.js";
 import { openInbox } from "./acpInbox.js";
+import { emptiedText } from "./acpModel.js";
 import { AcpThread, type ThreadState } from "./acpThread.js";
-import { type AcpMessage, acpFeed, acpProjectFeed } from "./api.js";
+import {
+	type AcpMessage,
+	acpEmptyAgentArchive,
+	acpEmptyProjectArchive,
+	acpFeed,
+	acpProjectFeed,
+} from "./api.js";
+import { confirmDialog } from "./components/dialog.js";
+import { showToast } from "./components/toast.js";
 import { projectName } from "./projectDirectory.js";
 import { onRailChange, railAgents } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
@@ -77,6 +86,7 @@ const strip = el("div", "ps-readonly");
 strip.append(
 	el("span", "ps-readonly-text", "Archivo · solo lectura"),
 	button("Continuar en una conversación nueva", "btn sm ps-continue", () => void continueHere()),
+	button("Vaciar…", "btn sm danger ps-empty", () => void emptyHere()),
 );
 
 // An agent's avatar or name opens its menu, as in a topic.
@@ -351,6 +361,54 @@ async function continueHere(): Promise<void> {
 	// An agent's chat continues with that agent in «Para:»; the Project Chat, with nobody.
 	if (k.startsWith("@")) writeInTopic(p, c.id, k.slice(1));
 	else navigateProject({ projectId: p, page: "conversation", conversationId: c.id });
+}
+
+// ── Vaciar (#13) ────────────────────────────────────────────────────────────
+
+/**
+ * Deletes this Archive chat for good, but what is still in course (a
+ * pending or running message, an open question, the rest of its chain):
+ * never one tap — the person types its name.
+ */
+async function emptyHere(): Promise<void> {
+	const p = pid;
+	const k = key;
+	if (!p || !k) return;
+	const agent = k.startsWith("@") ? k.slice(1) : null;
+	const project = projectName(p) ?? p;
+	const name = agent ? `@${agent}` : project;
+	const keeps =
+		"Lo que está en curso queda: los mensajes pendientes o en curso, los que tienen una pregunta abierta y el resto de su cadena de consultas.";
+	const interrupted = "Las interrupciones sin revisar también se borran y salen de Pendientes.";
+	const ok = await confirmDialog({
+		cancelLabel: "Cancelar",
+		title: agent ? `Vaciar el chat individual de @${agent}` : "Vaciar el Project Chat anterior",
+		message: agent
+			? `Se borra el historial de su chat individual: lo que le escribiste, sus respuestas y los mensajes directos entre @${agent} y otros agentes, que también desaparecen del chat individual de esos agentes.\n\nNo se tocan los mensajes de los proyectos ni de sus temas.\n\n${interrupted}\n\n${keeps}\n\nNo se puede deshacer desde la app.`
+			: `Se borran los mensajes del Project Chat anterior de «${project}», los que no están en ningún tema. Los temas no se tocan.\n\n${interrupted}\n\n${keeps}\n\nNo se puede deshacer desde la app.`,
+		confirmLabel: "Vaciar",
+		requireText: { expected: name, label: `Escribí «${name}» para confirmar` },
+	}).catch(() => false);
+	if (!ok) return;
+	try {
+		const r = agent ? await acpEmptyAgentArchive(agent) : await acpEmptyProjectArchive(p);
+		showToast(emptiedText(r.deleted, r.kept));
+		if (pid !== p || key !== k) return;
+		void loadList(p);
+		// An entry left without messages is not listed: back to the list.
+		if (r.kept) thread.forget();
+		else navigateProject({ projectId: p, page: "archive" }, { replace: true });
+	} catch (err) {
+		const e = err as { status?: number };
+		showToast(
+			e.status === undefined
+				? "No se pudo conectar. Volvé a intentar."
+				: e.status === 404
+					? "Ya no existe."
+					: `No se pudo vaciar (${e.status}).`,
+			true,
+		);
+	}
 }
 
 // ── Going to a message from elsewhere (Pendientes) ──────────────────────────
