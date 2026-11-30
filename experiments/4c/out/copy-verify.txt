@@ -1,0 +1,7 @@
+copy b 22474888ee4c write/read version bytes [ 2, 2 ]
+to DELETE: delete ok
+after b 43998ba3c388
+read-only check: ok
+after b 43998ba3c388
+URI immutable opens: 0
+URL mode=rw on a missing file: 14 unable to open database file created: false

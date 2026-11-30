@@ -1,0 +1,181 @@
+
+## constraint-unique
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":2067,"errstr":"constraint failed","message":"UNIQUE constraint failed: t.u"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## constraint-fk-deferred-in-autocommit
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":787,"errstr":"constraint failed","message":"FOREIGN KEY constraint failed"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## constraint-fk-deferred-at-COMMIT
+   {"note":"isTransaction after failed COMMIT","v":true}
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":787,"errstr":"constraint failed","message":"FOREIGN KEY constraint failed"}}
+   {"sameConnection":"applied","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## multi-row-second-fails
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":275,"errstr":"constraint failed","message":"CHECK constraint failed: n<10"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## multi-row-OR-FAIL
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":275,"errstr":"constraint failed","message":"CHECK constraint failed: n<10"}}
+   {"sameConnection":"applied","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## bind-boolean
+   {"call":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"Provided value cannot be bound to SQLite parameter 1."}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## toobig
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":18,"errstr":"string or blob too big","message":"string or blob too big"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## RETURNING-int-too-big(.all)
+   {"call":{"name":"RangeError","code":"ERR_OUT_OF_RANGE","message":"Value is too large to be represented as a JavaScript number: 9007199254740993"}}
+   {"sameConnection":"applied","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## RETURNING-int-too-big(.get)
+   {"call":{"name":"RangeError","code":"ERR_OUT_OF_RANGE","message":"Value is too large to be represented as a JavaScript number: 9007199254740993"}}
+   {"sameConnection":"applied","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## RETURNING-.iterate-first-only
+   {"call":{"ok":true,"r":"X"}}
+   {"sameConnection":"applied","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## run()-with-RETURNING
+   {"call":{"ok":true,"r":1}}
+   {"sameConnection":"applied","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## busy-other-writer
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":5,"errstr":"database is locked","message":"database is locked"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## busy-snapshot(read txn upgraded)
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":517,"errstr":"database is locked","message":"database is locked"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## readonly-connection
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":8,"errstr":"attempt to write a readonly database","message":"attempt to write a readonly database"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## closed-connection
+   {"call":{"name":"Error","code":"ERR_INVALID_STATE","message":"database is not open"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## full-max_page_count
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":13,"errstr":"database or disk is full","message":"database or disk is full"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## ENOSPC-tmpfs-nothing-left
+   {"statfs_free":0}
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":13,"errstr":"database or disk is full","message":"database or disk is full"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## ENOSPC-tmpfs-partial-64K-left
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":13,"errstr":"database or disk is full","message":"database or disk is full"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## ENOSPC-tmpfs-in-explicit-COMMIT
+   {"note":"isTransaction after failed COMMIT","v":false}
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":13,"errstr":"database or disk is full","message":"database or disk is full"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## ENOSPC-tmpfs-only-at-autocheckpoint
+   {"before":{"db":20480,"wal":5191232},"after":{"db":20480,"wal":5191232},"checkpointAsked":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":13,"errstr":"database or disk is full","message":"database or disk is full"}}
+   {"call":{"ok":true,"r":1}}
+   {"sameConnection":"applied","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## EIO-write-wal-first-frame
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":778,"errstr":"disk I/O error","message":"disk I/O error"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## EIO-write-wal-mid (3 frames pass)
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":778,"errstr":"disk I/O error","message":"disk I/O error"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## EIO-fsync-wal-at-commit .run
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":1034,"errstr":"disk I/O error","message":"disk I/O error"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## EIO-fsync-wal-at-commit .all RETURNING
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":1034,"errstr":"disk I/O error","message":"disk I/O error"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## EIO-fsync-wal-at-commit .get RETURNING
+   {"call":{"ok":true,"r":{"id":"X"}}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## ENOSPC-fsync-wal-at-commit (delayed allocation)
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":1034,"errstr":"disk I/O error","message":"disk I/O error"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## EIO-fsync-wal, then next write on same connection
+   {"nextWrite":{"ok":true,"r":1},"Z":"applied","X":"absent"}
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":1034,"errstr":"disk I/O error","message":"disk I/O error"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## EIO-read-db
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":11,"errstr":"database disk image is malformed","message":"database disk image is malformed"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## EIO-fsync-db-at-checkpoint (autocheckpoint=1)
+   {"checkpointAsked":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":1034,"errstr":"disk I/O error","message":"disk I/O error"}}
+   {"call":{"ok":true,"r":1}}
+   {"sameConnection":"applied","integrity":"ok"}
+   after SIGKILL + new process: {"X":"applied","integrity":"ok"}
+
+## EROFS/readonly file (dir 0555, file 0444, new process)
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":1544,"errstr":"attempt to write a readonly database","message":"attempt to write a readonly database"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## cantopen (no dir)
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":14,"errstr":"unable to open database file","message":"unable to open database file"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## open a missing file (default options)
+   {"call":{"ok":true,"r":0,"createdOnDisk":true}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## notadb
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":26,"errstr":"file is not a database","message":"file is not a database"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}
+
+## corrupt page
+   {"call":{"name":"Error","code":"ERR_SQLITE_ERROR","errcode":11,"errstr":"database disk image is malformed","message":"database disk image is malformed","read":{"ok":true,"r":{"count(*)":51}}}}
+   {"sameConnection":"read error ERR_INVALID_STATE"}
+   after SIGKILL + new process: {"X":"absent","integrity":"*** in database main ***\nTree 2 page 2: btreeInitPage() returns error code 11\nPage 6: neve"}
+
+## interrupted (not exposed)
+   {"call":{"interruptMethod":"undefined"}}
+   {"sameConnection":"absent","integrity":"ok"}
+   after SIGKILL + new process: {"X":"absent","integrity":"ok"}

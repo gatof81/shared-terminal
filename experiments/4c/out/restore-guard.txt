@@ -1,0 +1,98 @@
+node v22.23.5 sqlite 3.54.1
+
+## nobody
+   files: db.sqlite
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"journal_mode":"delete"},"beginExclusive":"got it","verdict":"FREE"}
+   /proc/locks of the holder after the guard: []
+   /proc fd scan sees the file open: false
+
+## idle writer (pragmas + one write done)
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398328 128 128","db.sqlite POSIX ADVISORY READ 7398325 1073741826 1073742335"]
+   /proc fd scan sees the file open: true
+
+## opened, pragmas that do not read, no statement
+   files: db.sqlite
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"journal_mode":"delete"},"beginExclusive":"got it","verdict":"FREE"}
+   /proc/locks of the holder after the guard: []
+   /proc fd scan sees the file open: true
+
+## opened, no statement at all
+   files: db.sqlite
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"journal_mode":"delete"},"beginExclusive":"got it","verdict":"FREE"}
+   /proc/locks of the holder after the guard: []
+   /proc fd scan sees the file open: true
+
+## opened + journal_mode=WAL only (PR1's pragmas)
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398325 128 128","db.sqlite POSIX ADVISORY READ 7398328 1073741826 1073742335"]
+   /proc fd scan sees the file open: true
+
+## read-only, one read done
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398325 128 128","db.sqlite POSIX ADVISORY READ 7398330 1073741826 1073742335"]
+   /proc fd scan sees the file open: true
+
+## read transaction open
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398325 123 123","db.sqlite-shm POSIX ADVISORY READ 7398325 128 128","db.sqlite POSIX ADVISORY READ 7398328 1073741826 1073742335"]
+   /proc fd scan sees the file open: true
+
+## write transaction open
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":1,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":{"errcode":5,"message":"database is locked"},"verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY WRITE 7398325 120 120","db.sqlite-shm POSIX ADVISORY READ 7398325 123 123","db.sqlite-shm POSIX ADVISORY READ 7398325 128 128","db.sqlite POSIX ADVISORY READ 7398330 1073741826 1073742335"]
+   /proc fd scan sees the file open: true
+
+## idle writer whose process then read the file with fs (sha256, copy…)
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398325 128 128"]
+   /proc fd scan sees the file open: true
+
+## idle writer in a Worker; the main thread read the file with fs
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398325 128 128"]
+   /proc fd scan sees the file open: true
+
+## idle writer in a Worker
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398325 128 128","db.sqlite POSIX ADVISORY READ 7398328 1073741826 1073742335"]
+   /proc fd scan sees the file open: true
+
+## idle writer that had a SECOND connection of its own and closed it
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398325 128 128","db.sqlite POSIX ADVISORY READ 7398330 1073741826 1073742335"]
+   /proc fd scan sees the file open: true
+
+## idle writer whose process then read db, -wal AND -shm with fs
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"journal_mode":"delete"},"beginExclusive":"got it","verdict":"FREE"}
+   /proc/locks of the holder after the guard: []
+   /proc fd scan sees the file open: true
+
+## SIGSTOPped writer
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"errcode":5,"message":"database is locked"},"beginExclusive":"got it","verdict":"IN USE"}
+   /proc/locks of the holder after the guard: ["db.sqlite-shm POSIX ADVISORY READ 7398325 128 128","db.sqlite POSIX ADVISORY READ 7398330 1073741826 1073742335"]
+   /proc fd scan sees the file open: true
+
+## killed (-9) writer: only its -wal/-shm remain
+   files: db.sqlite db.sqlite-shm db.sqlite-wal
+   {"checkpoint":{"busy":0,"log":0,"checkpointed":0},"journal_mode":{"journal_mode":"delete"},"beginExclusive":"got it","verdict":"FREE"}
+   /proc/locks of the holder after the guard: []
+   /proc fd scan sees the file open: false
+
+## late arrival while the guard keeps BEGIN EXCLUSIVE
+   refused 5 database is locked; read refused 5
+   after the rename a new connection opens the NEW file: true
+
+## the installed base is not a database
+   {"checkpoint":{"errcode":26,"message":"file is not a database"},"journal_mode":{"errcode":26,"message":"file is not a database"},"beginExclusive":{"errcode":26,"message":"file is not a database"},"verdict":"IN USE"}

@@ -1,0 +1,66 @@
+node v22.23.5 sqlite 3.54.1; source 24.8 MB on 794c7630
+node v22.23.5 sqlite 3.54.1; source 24.8 MB on 794c7630
+
+## default rate (100 pages), writer flat out
+   result  NOT FINISHED after 10 s; 10000 ms; progress calls 50605, restarts seen 16558; event loop blocked ≤ 1 ms; writer: 20424 txns, worst 3.2 ms, wal 6.1 MB
+   copied at most 1100 pages
+   (pending backup abandoned with its connection)
+
+## read-only connection alone, WAL base: opens [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+   after close: [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+
+node v22.23.5 sqlite 3.54.1; source 24.8 MB on 794c7630
+
+## default rate, writer every 20 ms
+   result 6078; 750 ms; progress calls 1788, restarts seen 34; event loop blocked ≤ 0 ms; writer: 62 txns, worst 2.6 ms, wal 0.8 MB
+   copy: files copy.sqlite; integrity ok; fk violations 0; m=12061 e=12061 (source had 12027 at the start); journal_mode wal
+   files left after closing the copy: copy.sqlite,copy.sqlite-shm,copy.sqlite-wal
+   host python: 3.45.1 ok
+
+## read-only connection alone, WAL base: opens [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+   after close: [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+
+node v22.23.5 sqlite 3.54.1; source 24.8 MB on 794c7630
+
+## rate 1e9 (one step), writer flat out
+   result 6625; 38 ms; progress calls 0, restarts seen 0; event loop blocked ≤ 1 ms; writer: 1208 txns, worst 8.7 ms, wal 4.1 MB
+   copy: files copy.sqlite; integrity ok; fk violations 0; m=13147 e=13147 (source had 13145 at the start); journal_mode wal
+   files left after closing the copy: copy.sqlite,copy.sqlite-shm,copy.sqlite-wal
+   host python: 3.45.1 ok
+
+## read-only connection alone, WAL base: opens [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+   after close: [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+
+node v22.23.5 sqlite 3.54.1; source 24.8 MB on 794c7630
+
+## rate -1, writer flat out
+   result 6570; 37 ms; progress calls 0, restarts seen 0; event loop blocked ≤ 0 ms; writer: 1100 txns, worst 8.0 ms, wal 4.1 MB
+   copy: files copy.sqlite; integrity ok; fk violations 0; m=13040 e=13040 (source had 13038 at the start); journal_mode wal
+   files left after closing the copy: copy.sqlite,copy.sqlite-shm,copy.sqlite-wal
+   host python: 3.45.1 ok
+
+## read-only connection alone, WAL base: opens [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+   after close: [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+
+node v22.23.5 sqlite 3.54.1; source 24.8 MB on 794c7630
+
+## default rate + BEGIN held on the ro connection, writer flat out
+   result 6634; 45 ms; progress calls 66, restarts seen 0; event loop blocked ≤ 0 ms; writer: 1244 txns, worst 6.9 ms, wal 4.1 MB
+   copy: files copy.sqlite; integrity ok; fk violations 0; m=13166 e=13166 (source had 13166 at the start); journal_mode wal
+   files left after closing the copy: copy.sqlite,copy.sqlite-shm,copy.sqlite-wal
+   host python: 3.45.1 ok
+
+## read-only connection alone, WAL base: opens [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+   after close: [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+
+node v22.23.5 sqlite 3.54.1; source 24.8 MB on 794c7630
+
+## VACUUM INTO (read-only connection), writer flat out
+   result ok; 45 ms; progress calls 0, restarts seen 0; event loop blocked ≤ 40 ms; writer: 1314 txns, worst 8.1 ms, wal 4.1 MB
+   copy: files copy.sqlite; integrity ok; fk violations 0; m=13222 e=13222 (source had 13220 at the start); journal_mode delete
+   files left after closing the copy: copy.sqlite
+   host python: 3.45.1 ok
+
+## read-only connection alone, WAL base: opens [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+   after close: [ 'db.sqlite', 'db.sqlite-shm', 'db.sqlite-wal' ]
+

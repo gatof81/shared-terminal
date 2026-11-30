@@ -1,0 +1,84 @@
+node v22.23.5
+=== tsc
+ok
+=== node dist/index.js
+execArgv []
+(node:328413) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+self-contained worker: {"sqlite":"3.54.1","file":"dist/dbWorker.js","row":[{"a":7}],"proto":true,"errAcrossThread":{"isError":true},"plain":{"message":"UNIQUE constraint failed: t.a","code":"ERR_SQLITE_ERROR","errcode":2067}}
+worker with ./dep.js import: dep ok
+worker with ./dep.js import + execArgv tsx: dep ok
+worker with import "node:sqlite": 3.54.1
+=== node --disable-warning dist/index.js
+0
+=== tsx src/index.ts
+execArgv ["--require","<repo>/backend/node_modules/tsx/dist/preflight.cjs","--import","file://<repo>/backend/node_modules/tsx/dist/loader.mjs"]
+(node:328460) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/4c-wk-WlXX/src/dbWorker.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/4c-wk-WlXX/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:328460) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+self-contained worker: {"sqlite":"3.54.1","file":"src/dbWorker.ts","row":[{"a":7}],"proto":true,"errAcrossThread":{"isError":true},"plain":{"message":"UNIQUE constraint failed: t.a","code":"ERR_SQLITE_ERROR","errcode":2067}}
+worker with ./dep.js import: FAIL Cannot find module '/tmp/4c-wk-WlXX/src/dep.js' imported from /tmp/4c-wk-WlXX/src/dbWorkerImports.ts
+worker with ./dep.js import + execArgv tsx: FAIL Cannot find module '/tmp/4c-wk-WlXX/src/dep.js' imported from /tmp/4c-wk-WlXX/src/dbWorkerImports.ts
+worker with import "node:sqlite": 3.54.1
+=== vitest run
+(node:328536) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/4c-wk-WlXX/src/dbWorker.ts is not specified and it doesn't parse as CommonJS.
+(node:328536) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+stdout | src/db.test.ts > self-contained worker
+{"sqlite":"3.54.1","file":"src/dbWorker.ts","row":[{"a":7}],"proto":true,"errAcrossThread":{"isError":true},"plain":{"message":"UNIQUE constraint failed: t.a","code":"ERR_SQLITE_ERROR","errcode":2067}}
+stdout | src/db.test.ts > worker with ./dep.js import
+FAIL Cannot find module '/tmp/4c-wk-WlXX/src/dep.js' imported from /tmp/4c-wk-WlXX/src/dbWorkerImports.ts
+stdout | src/db.test.ts > worker with import "node:sqlite"
+3.54.1
+(node:328536) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/4c-wk-WlXX/src/dbWorkerImport.ts is not specified and it doesn't parse as CommonJS.
+(node:328536) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+stdout | src/db.test.ts > ./dep.js import + execArgv tsx
+FAIL Cannot find module '/tmp/4c-wk-WlXX/src/dep.js' imported from /tmp/4c-wk-WlXX/src/dbWorkerImports.ts
+ ✓ src/db.test.ts (4 tests) 272ms
+      Tests  4 passed (4)
+=== tsx watch: edit the importer, then ONLY the worker file
+[start]
+1
+[after index.ts edit]
+2
+[after dbWorker.ts edit]
+2
+execArgv ["--require","<repo>/backend/node_modules/tsx/dist/preflight.cjs","--import","file://<repo>/backend/node_modules/tsx/dist/loader.mjs"]
+(node:328789) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/4c-wk-WlXX/src/dbWorker.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/4c-wk-WlXX/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:328789) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+self-contained worker: {"sqlite":"3.54.1","file":"src/dbWorker.ts","row":[{"a":7}],"proto":true,"errAcrossThread":{"isError":true},"plain":{"message":"UNIQUE constraint failed: t.a","code":"ERR_SQLITE_ERROR","errcode":2067}}
+worker with ./dep.js import: FAIL Cannot find module '/tmp/4c-wk-WlXX/src/dep.js' imported from /tmp/4c-wk-WlXX/src/dbWorkerImports.ts
+worker with ./dep.js import + execArgv tsx: FAIL Cannot find module '/tmp/4c-wk-WlXX/src/dep.js' imported from /tmp/4c-wk-WlXX/src/dbWorkerImports.ts
+worker with import "node:sqlite": 3.54.1
+STAY pid 328789
+(node:328789) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/4c-wk-WlXX/src/dbWorker.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/4c-wk-WlXX/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:328789) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+4:08:20 PM [tsx] change in ./src/index.ts Restarting...
+SIGTERM
+execArgv ["--require","<repo>/backend/node_modules/tsx/dist/preflight.cjs","--import","file://<repo>/backend/node_modules/tsx/dist/loader.mjs"]
+(node:328808) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/4c-wk-WlXX/src/dbWorker.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/4c-wk-WlXX/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:328808) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+self-contained worker: {"sqlite":"3.54.1","file":"src/dbWorker.ts","errAcrossThread":{"isError":true},"plain":{"message":"UNIQUE constraint failed: t.a","code":"ERR_SQLITE_ERROR","errcode":2067}}
+worker with ./dep.js import: FAIL Cannot find module '/tmp/4c-wk-WlXX/src/dep.js' imported from /tmp/4c-wk-WlXX/src/dbWorkerImports.ts
+worker with ./dep.js import + execArgv tsx: FAIL Cannot find module '/tmp/4c-wk-WlXX/src/dep.js' imported from /tmp/4c-wk-WlXX/src/dbWorkerImports.ts
+worker with import "node:sqlite": 3.54.1
+STAY pid 328808
+(node:328808) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/4c-wk-WlXX/src/dbWorker.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/4c-wk-WlXX/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:328808) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+pid 328789 gone
+pid 328808 alive
+[processes with the db open]
+1

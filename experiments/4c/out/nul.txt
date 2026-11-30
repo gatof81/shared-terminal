@@ -1,0 +1,10 @@
+v22.23.5 sqlite 3.54.1 [
+  [Object: null prototype] {
+    a: 'a',
+    len: 1,
+    bytes: 3,
+    hex: '610062',
+    jq: '"a\\u0000b"',
+    b: Uint8Array(3) [ 97, 0, 98 ]
+  }
+]
