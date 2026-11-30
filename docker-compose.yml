@@ -12,7 +12,18 @@ services:
     volumes:
       - ${WORKSPACE_ROOT:-/var/shared-terminal/workspaces}:/var/shared-terminal/workspaces
       - /var/run/docker.sock:/var/run/docker.sock
+      # The database's directory: local disk, outside WORKSPACE_ROOT. Docker must
+      # not create a missing one — an empty directory would look like a new install.
+      - type: bind
+        source: ${DB_DIR:?DB_DIR must be set in .env (see .env.example)}
+        target: /var/lib/shared-terminal/db
+        bind:
+          create_host_path: false
+    # db.ts aborts when its worker is stuck; a core would hold the process memory.
+    ulimits:
+      core: 0
     environment:
+      - DB_PATH=/var/lib/shared-terminal/db/db.sqlite
       - PORT=3001
       # Marks this as a production deploy so validateJwtSecret()
       # treats the insecure-default signing key as a hard error.
@@ -71,6 +82,7 @@ services:
       # `:-` defaults keep an .env-less dev boot byte-identical.
       - MAX_SESSION_CPU=${MAX_SESSION_CPU:-}
       - MAX_SESSION_MEM=${MAX_SESSION_MEM:-}
+      # Only for the one-off D1 import (#865); the backend does not read them.
       - CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}
       - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN}
       - D1_DATABASE_ID=${D1_DATABASE_ID}
@@ -127,10 +139,8 @@ services:
     # stayed "running" forever with no signal. /health is a static
     # in-process JSON route (backend/src/index.ts), so this probes
     # exactly the two things that wedge — the event loop and the HTTP
-    # stack — and deliberately NOT D1, which has its own timeout and
-    # whose brown-outs must not read as "backend unhealthy" (that would
-    # turn an upstream blip into restart churn if an auto-restarter is
-    # attached). Docker itself only FLAGS unhealthy (docker ps, events);
+    # stack — and deliberately NOT the database: db.ts ends the process
+    # itself when its worker is stuck or broken. Docker itself only FLAGS unhealthy (docker ps, events);
     # pair with an autoheal sidecar or alerting if auto-recycle is
     # wanted. node -e fetch avoids a curl/wget dependency in the image.
     healthcheck:

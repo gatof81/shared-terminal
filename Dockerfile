@@ -1,7 +1,10 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Backend-only container. Frontend is deployed to Cloudflare Pages.
 # ──────────────────────────────────────────────────────────────────────────────
-FROM node:22-slim AS build
+# Pinned: the backend's database engine is this Node's own SQLite (node:sqlite).
+# This digest is Node v22.23.5 with SQLite 3.54.1, verified in #865; db.ts
+# refuses to start on a SQLite older than 3.53.0. Both stages move together.
+FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build
 WORKDIR /build
 COPY backend/package.json backend/package-lock.json ./
 RUN npm ci
@@ -12,7 +15,7 @@ COPY backend/tsconfig.json ./
 COPY backend/src ./src
 RUN npm run build
 
-FROM node:22-slim AS runtime
+FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runtime
 # No Docker CLI in the runtime stage on purpose: the backend talks to
 # /var/run/docker.sock through dockerode (HTTP over the unix socket), not
 # through the `docker` CLI. The previous `apt-get install docker.io` line
@@ -31,4 +34,4 @@ COPY --from=build /build/dist ./dist
 COPY acp-runtime /acp-runtime
 
 EXPOSE 3001
-CMD ["node", "dist/index.js"]
+CMD ["node", "--disable-warning=ExperimentalWarning", "dist/index.js"]

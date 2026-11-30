@@ -117,7 +117,7 @@ flowchart LR
       C2["Traditional session<br/>tmux"]
     end
   end
-  D1[("Cloudflare D1<br/>sessions, users, projects,<br/>agent messages")]
+  D1[("SQLite<br/>sessions, users, projects,<br/>agent messages")]
   BE -- "docker exec / attach" --> C1
   BE -- "docker exec / attach" --> C2
   C1 -- "message API (claim, results, st send)" --> BE
@@ -125,7 +125,7 @@ flowchart LR
   C1 -. "bind mounts" .- FS
 ```
 
-- **Backend** (`backend/`): Express + WebSocket. Stateless: persistence is Cloudflare D1 plus the
+- **Backend** (`backend/`): Express + WebSocket. Stateless: persistence is one local SQLite file plus the
   workspaces on the host disk.
 - **Frontend** (`frontend/`): vanilla TypeScript SPA, deployed as static files (Cloudflare Pages).
 - **Session image** (`session-image/`): Ubuntu 24.04, Node 22, Git, GitHub CLI, tmux, and the Claude
@@ -137,12 +137,12 @@ The developer deep dive is [CLAUDE.md](./CLAUDE.md).
 
 ## Installation
 
-Requirements: a Linux host with Docker, Node 22+, and a Cloudflare account (D1; Tunnel and Pages
+Requirements: a Linux host with Docker, Node 22+, and a Cloudflare account (Tunnel and Pages
 for production). Configuration lives in [`.env.example`](./.env.example). The full walkthrough is
 [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
 ```bash
-cp .env.example .env    # Cloudflare/D1 values, JWT_SECRET, SECRETS_ENCRYPTION_KEY
+cp .env.example .env    # DB_DIR, JWT_SECRET, SECRETS_ENCRYPTION_KEY
 
 # Session image (first install; later rebuilds go through scripts/build-session-image.sh)
 docker build -t shared-terminal-session ./session-image

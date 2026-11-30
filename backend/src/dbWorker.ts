@@ -1,0 +1,164 @@
+/**
+ * dbWorker.ts — the one thread that holds the SQLite connection (db.ts talks
+ * to it). One connection, one statement at a time, in arrival order.
+ *
+ * No relative imports and only erasable TypeScript: in dev and in the tests
+ * Node itself loads this file (type stripping, as ESM); in dist it is
+ * CommonJS. `import`, never `require`, works in both.
+ */
+
+import { DatabaseSync } from "node:sqlite";
+import { parentPort, workerData } from "node:worker_threads";
+
+type Request = { id: number; sql: string; params: unknown[] } | { id: number; close: true };
+type Row = Record<string, unknown>;
+
+/**
+ * Base result codes SQLite gives only for a statement it did not apply: ERROR,
+ * READONLY, TOOBIG, CONSTRAINT, MISMATCH, RANGE. An allowlist: every other
+ * code (I/O, FULL, BUSY, CORRUPT, …) leaves the outcome unknown — an fsync
+ * that fails at commit (1034) reads as "absent" on this connection and as
+ * applied after a restart (#865, T0).
+ */
+const NOT_APPLIED = new Set([1, 8, 18, 19, 20, 25]);
+
+const port = parentPort;
+if (!port) throw new Error("dbWorker runs only as a worker thread");
+const { url, create } = workerData as { url: string; create: boolean };
+
+function open(): DatabaseSync {
+	// `url` carries mode=rw (rwc only for db:init): a missing file is an error
+	// and nothing is created.
+	const db = new DatabaseSync(new URL(url));
+	const pragma = (sql: string) => db.prepare(`PRAGMA ${sql}`).all()[0] as Row | undefined;
+	// Must stay the first statement: it takes the locks the restore's guard
+	// looks for (a connection that has read nothing yet is invisible to it).
+	const mode = pragma("journal_mode = WAL")?.journal_mode;
+	if (mode !== "wal") throw new Error(`journal_mode is ${String(mode)}, expected wal`);
+	pragma("synchronous = FULL");
+	pragma("foreign_keys = ON");
+	pragma("busy_timeout = 5000");
+	if (
+		!create &&
+		db
+			.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
+			.all().length === 0
+	)
+		throw new Error("the file is not an initialised database (no schema_migrations table)");
+	return db;
+}
+
+let db: DatabaseSync;
+try {
+	db = open();
+	port.postMessage({ ready: true });
+	serve();
+} catch (err) {
+	// Not listening on the port, so the thread ends here.
+	port.postMessage({ openError: (err as Error).message });
+}
+
+/** Integers come back as bigint so that none is lost or thrown on silently; past 2^53 it is an error. */
+function toNumbers(row: Row): Row {
+	for (const k in row) {
+		const v = row[k];
+		if (typeof v !== "bigint") continue;
+		const n = Number(v);
+		if (!Number.isSafeInteger(n)) throw new Error(`integer out of the safe range in column ${k}`);
+		row[k] = n;
+	}
+	return row;
+}
+
+function serve(): void {
+	const counters = db.prepare(
+		"SELECT total_changes() AS total, changes() AS changes, last_insert_rowid() AS last",
+	);
+	const read = () => counters.all()[0] as { total: number; changes: number; last: number };
+
+	const answer = (id: number, sql: string, params: unknown[]): void => {
+		let stmt: ReturnType<DatabaseSync["prepare"]>;
+		try {
+			stmt = db.prepare(sql);
+		} catch (err) {
+			fail(id, err, true, false);
+			return;
+		}
+		let rows: Row[];
+		let before: ReturnType<typeof read>;
+		let after: ReturnType<typeof read>;
+		const started = performance.now();
+		try {
+			stmt.setReadBigInts(true);
+			before = read();
+			// Only all() and run(): get() and iterate() do not run the statement to
+			// its end, so a commit that failed is reported as a success (#865, T0).
+			if (stmt.columns().length > 0) rows = stmt.all(...params) as Row[];
+			else {
+				stmt.run(...params);
+				rows = [];
+			}
+			after = read();
+		} catch (err) {
+			const errcode = (err as { errcode?: number }).errcode;
+			const notApplied = errcode !== undefined && NOT_APPLIED.has(errcode & 255);
+			fail(id, err, notApplied, !notApplied);
+			return;
+		}
+		let results: Row[];
+		try {
+			results = rows.map(toNumbers);
+		} catch (err) {
+			// It ran, and the connection is sound: only its answer cannot be given.
+			fail(id, err, false, false);
+			return;
+		}
+		// `changes()` keeps the previous write's count across reads and DDL.
+		const wrote = after.total !== before.total;
+		port!.postMessage({
+			id,
+			results,
+			meta: {
+				changes: wrote ? after.changes : 0,
+				duration: performance.now() - started,
+				last_row_id: wrote ? after.last : 0,
+			},
+		});
+	};
+
+	// An Error loses `code` and `errcode` when it crosses the thread.
+	const fail = (id: number, err: unknown, notApplied: boolean, fatal: boolean): void => {
+		const e = err as Error & { code?: string; errcode?: number };
+		port!.postMessage({
+			id,
+			error: { message: e.message, code: e.code, errcode: e.errcode, notApplied, fatal },
+		});
+		// Nothing more may run on this connection: a write after a commit that
+		// failed at fsync decides that commit's fate. The process exits and the
+		// restart's recovery settles it once.
+		if (!fatal) return;
+		stopped = true;
+		port!.close();
+	};
+
+	// close() alone still delivers what is already in the port.
+	let stopped = false;
+	port!.on("message", (m: Request) => {
+		if (stopped) return;
+		if ("sql" in m) {
+			answer(m.id, m.sql, m.params);
+			return;
+		}
+		// Every accepted statement was sent before this, so it has been answered.
+		let note: string | null = null;
+		try {
+			const r = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").all()[0] as { busy: number };
+			if (r.busy) note = "checkpoint busy (another connection is open)";
+			db.close();
+		} catch (err) {
+			note = (err as Error).message;
+		}
+		port!.postMessage({ id: m.id, closed: true, note });
+		port!.close();
+	});
+}

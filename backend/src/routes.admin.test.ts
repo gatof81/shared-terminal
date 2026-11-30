@@ -67,11 +67,7 @@ const dbStubs = vi.hoisted(() => ({
 	// test pins JSON shape, not specific counter values; per-call
 	// counter behaviour is exercised in `db.test.ts`.
 	getD1CallsSinceBoot: vi.fn(() => 0),
-	getD1RowsRead: vi.fn(() => ({
-		rowsReadSinceBoot: 1234,
-		topStatements: [{ statement: "SELECT 1 #abcdef01", queries: 2, rowsRead: 1234 }],
-	})),
-	__resetD1CallsForTests: vi.fn(),
+	getWalBytes: vi.fn(async () => 4096),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -209,8 +205,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 			};
 			d1: {
 				callsSinceBoot: number;
-				rowsReadSinceBoot: number;
-				topStatements: Array<{ statement: string; queries: number; rowsRead: number }>;
+				walBytes: number | null;
 			};
 			resources: {
 				runningCount: number;
@@ -270,8 +265,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 		});
 		expect(body.d1).toEqual({
 			callsSinceBoot: 0,
-			rowsReadSinceBoot: 1234,
-			topStatements: [{ statement: "SELECT 1 #abcdef01", queries: 2, rowsRead: 1234 }],
+			walBytes: 4096,
 		});
 		// #270: resources block is always present. Empty list of running
 		// sessions → all totals zero, but the `limits` block still
@@ -329,37 +323,6 @@ describe("GET /api/admin/stats (#241a)", () => {
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toBe("Internal server error");
 		expect(body.error).not.toContain("D1 transient");
-	});
-
-	it("?top= sizes the rows-read breakdown: 10 by default, 1–200, anything else 400", async () => {
-		const countByStatus = vi.fn(async () => ({ running: 0, stopped: 0, terminated: 0, failed: 0 }));
-		await spinUp(countByStatus);
-		dbStubs.getD1RowsRead.mockClear();
-		for (const [q, top] of [
-			["", 10],
-			["?top=1", 1],
-			["?top=200", 200],
-		] as const) {
-			const res = await fetch(`${baseUrl}/api/admin/stats${q}`);
-			expect(res.status).toBe(200);
-			expect(dbStubs.getD1RowsRead).toHaveBeenLastCalledWith(top);
-		}
-		const calls = dbStubs.getD1RowsRead.mock.calls.length;
-		for (const q of [
-			"top=0",
-			"top=201",
-			"top=1.5",
-			"top=-1",
-			"top=abc",
-			"top=1000",
-			"top=5&top=6",
-		]) {
-			const res = await fetch(`${baseUrl}/api/admin/stats?${q}`);
-			expect(res.status, q).toBe(400);
-		}
-		// Refused before any D1 read.
-		expect(dbStubs.getD1RowsRead.mock.calls.length).toBe(calls);
-		expect(countByStatus).toHaveBeenCalledTimes(3);
 	});
 });
 

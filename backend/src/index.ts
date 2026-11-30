@@ -2,7 +2,7 @@
  * index.ts — Server entry point.
  *
  * Backend-only server.  Frontend is hosted on Cloudflare Pages.
- * Database is Cloudflare D1 (accessed via HTTP API).
+ * Database is a local SQLite file (db.ts).
  */
 
 import { promises as fs } from "node:fs";
@@ -26,7 +26,7 @@ import {
 import { BellSweeper } from "./bellSweeper.js";
 import { BootstrapBroadcaster, drainInFlightBootstraps } from "./bootstrap.js";
 import { onBootstrapReleased } from "./bootstrapHold.js";
-import { migrateDb, validateD1Config } from "./db.js";
+import { closeDb, migrateDb, openDb } from "./db.js";
 import { DockerManager } from "./dockerManager.js";
 import { IdleSweeper, listRunningSessionIds } from "./idleSweeper.js";
 import { logger } from "./logger.js";
@@ -77,10 +77,9 @@ process.on("unhandledRejection", (reason) => {
 
 // ── Validate config ───────────────────────────────────────────────────────────
 
-validateD1Config();
 validateJwtSecret();
 // Refuse to start without SECRETS_ENCRYPTION_KEY (#186). Mirrors the
-// validateD1Config / validateJwtSecret pattern: better to crash on
+// validateJwtSecret pattern: better to crash on
 // boot with a clear error than to start, accept a `secret`-typed env
 // var via POST /sessions, fail to encrypt at persist time, and either
 // store the plaintext (data leak) or 500 the create. Operator runbook
@@ -430,6 +429,7 @@ async function warnLeftoverRecreations(workspaceRoot: string): Promise<void> {
 }
 
 async function start() {
+	await openDb();
 	await migrateDb();
 	// #355 — configure Web Push from VAPID env (or warn + disable). Must run
 	// AFTER migrateDb so the push_subscriptions table exists before any
@@ -484,7 +484,6 @@ async function start() {
 		logger.info(`[server] listening on http://localhost:${PORT}`);
 		logger.info(`[server] WebSocket: ws://localhost:${PORT}/ws/sessions/:id`);
 		logger.info(`[server] CORS origins: ${CORS_ORIGINS.join(", ")}`);
-		logger.info(`[server] Database: Cloudflare D1`);
 	});
 }
 
@@ -564,9 +563,12 @@ function shutdown() {
 		// under the drain's in-flight D1 writes. `finally` (not `then`):
 		// drainInFlightBootstraps never rejects today (Promise.allSettled
 		// inside), but the exit must not hinge on that staying true.
-		void Promise.allSettled([bootstrapsDrained]).finally(() => {
-			clearTimeout(watchdog);
-			process.exit(0);
-		});
+		void Promise.allSettled([bootstrapsDrained])
+			.then(closeDb)
+			.catch((err: Error) => logger.error(`[db] close failed: ${err.message}`))
+			.finally(() => {
+				clearTimeout(watchdog);
+				process.exit(0);
+			});
 	});
 }
