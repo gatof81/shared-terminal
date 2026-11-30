@@ -270,3 +270,8 @@ dialog .row-end { display: flex; justify-content: flex-end; gap: 8px; margin-top
 	#proto { left: auto; right: 8px; bottom: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .card.flash { animation: none; } }
+
+/* Ampliar presupuesto */
+.spent-text { color: var(--c-err-soft); font-weight: 600; }
+dialog .budget-sum { padding: 8px 10px; border-radius: var(--r-s); background: var(--c-bg); border: 1px solid var(--c-border-soft); }
+@media (max-width: 720px) { .fields .link { min-height: 44px; } dialog .opt { min-height: 44px; } }

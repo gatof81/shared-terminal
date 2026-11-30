@@ -284,7 +284,7 @@ function lane(g, tasks) {
 					h("span", { class: "muted mono" }, `#${g.id}`),
 				),
 				goalMeta(g),
-				g.budget.used >= g.budget.limit && h("button", { class: "btn sm", onclick: () => budgetDlg(g) }, "Ampliar"),
+				g.budget.used >= g.budget.limit && h("button", { class: "btn sm", onclick: () => budgetDlg(g, "goal") }, "Ampliar"),
 				h("button", { class: "tog", onclick: (e) => goalMenu(g, e.currentTarget), "aria-label": `Acciones del objetivo ${g.title}`, "aria-haspopup": "menu" }, "⋯"),
 			)
 		: h("div", { class: "lane-h" }, h("span", { class: "gt" }, "Sin objetivo"), h("span", { class: "meta" }, "tareas sueltas"));
@@ -352,6 +352,8 @@ function flags(t, inDetail) {
 		const d = T(id);
 		if (d && d.status !== "done") out.push(h("div", { class: "flag dep" }, h("span", { class: "i" }, ic("dep")), h("span", {}, `Depende de #${id} ${inDetail ? `«${d.title}» ` : ""}(${ST[d.status].toLowerCase()})`)));
 	}
+	if (!t.goal && !t.parent && t.budget && t.budget.used >= t.budget.limit)
+		out.push(h("div", { class: "flag spent" }, h("span", { class: "i" }, ic("budget")), h("span", {}, `Presupuesto de la raíz agotado (${t.budget.used}/${t.budget.limit})`)));
 	if (t.req && t.req.used >= t.req.limit)
 		out.push(h("div", { class: "flag spent" }, h("span", { class: "i" }, ic("budget")), h("span", {}, `Presupuesto de la tarea agotado (${t.req.used}/${t.req.limit})`)));
 	return out;
@@ -562,7 +564,14 @@ function renderDetail() {
 	);
 	if (!t.goal) row("Objetivo", g ? h("button", { class: "link", onclick: () => openTask(g.id) }, `◆ ${g.title}`) : h("span", { class: "muted" }, "Sin objetivo"));
 	if (g) row("Coordina", who(g.coordinator));
-	if (t.req) row("Pedidos", h("span", { class: t.req.used >= t.req.limit ? "" : "muted" }, `${t.req.used} de ${t.req.limit} de esta tarea`));
+	if (t.req)
+		row(
+			t.goal ? "Pedidos propios" : "Pedidos",
+			h("span", { class: t.req.used >= t.req.limit ? "spent-text" : "muted" }, `${t.req.used} de ${t.req.limit}${t.goal ? " fuera de sus tareas" : " de esta tarea"}`),
+			h("button", { class: "link small", onclick: () => budgetDlg(t, "task") }, "Ampliar"),
+		);
+	if (!t.goal && t.budget && t.budget.used >= t.budget.limit)
+		row("Tope de raíz", h("span", { class: "spent-text" }, `${t.budget.used} de ${t.budget.limit}`), h("button", { class: "link small", onclick: () => budgetDlg(t, "goal") }, "Ampliar"));
 	body.append(h("section", { class: "d-sec" }, dl));
 
 	if (t.goal) {
@@ -575,12 +584,12 @@ function renderDetail() {
 				h(
 					"div",
 					{ class: "budget" },
-					h("div", { class: `meter${full ? " full" : ""}`, role: "img", "aria-label": `${t.budget.used} de ${t.budget.limit}` }, h("i", { style: `width:${Math.min(100, (t.budget.used / t.budget.limit) * 100)}%` })),
+					h("div", { class: `meter${full ? " full" : ""}`, role: "img", "aria-label": `${t.budget.used} de ${t.budget.limit}` }, h("i", { style: `width:${t.budget.limit ? Math.min(100, (t.budget.used / t.budget.limit) * 100) : 100}%` })),
 					h(
 						"div",
 						{ style: "display:flex;align-items:center;gap:8px" },
 						h("span", { class: "grow small" }, full ? `Agotado: ${t.budget.used} de ${t.budget.limit}. Los pedidos nuevos entre agentes se rechazan.` : `${t.budget.used} de ${t.budget.limit} usados`),
-						h("button", { class: `btn sm${full ? " primary" : ""}`, onclick: () => budgetDlg(t) }, "Ampliar"),
+						h("button", { class: `btn sm${full ? " primary" : ""}`, onclick: () => budgetDlg(t, "goal") }, "Ampliar"),
 					),
 				),
 			),
@@ -785,6 +794,7 @@ function taskMenu(t, a) {
 		...["high", "normal", "low"].map((p) => ({ label: PRIO[p], x: t.prio === p ? "actual" : null, disabled: t.prio === p, do: () => apply(t, `Prioridad ${PRIO[p]}`, () => (t.prio = p), `cambiaste la prioridad a ${PRIO[p]}`) })),
 		"-",
 		{ label: "Reasignar…", do: () => (closeMenu(), reassignDlg(t)) },
+		{ label: "Ampliar pedidos de la tarea…", do: () => (closeMenu(), budgetDlg(t, "task")) },
 		{ label: "Abrir detalle", do: () => (closeMenu(), openTask(t.id)) },
 	]);
 }
@@ -793,7 +803,7 @@ function goalMenu(g, a) {
 		...moveItems(g),
 		"-",
 		{ label: "Cambiar coordinador…", do: () => (closeMenu(), coordDlg(g)) },
-		{ label: "Ampliar presupuesto…", do: () => (closeMenu(), budgetDlg(g)) },
+		{ label: "Ampliar presupuesto…", do: () => (closeMenu(), budgetDlg(g, "goal")) },
 		{ label: "Abrir detalle", do: () => (closeMenu(), openTask(g.id)) },
 	]);
 }
@@ -881,24 +891,63 @@ function coordDlg(g) {
 		true,
 	);
 }
-function budgetDlg(g) {
-	let add = 20;
-	const full = g.budget.used >= g.budget.limit;
-	dialog(
-		`Ampliar el presupuesto de «${g.title}»`,
+// POST /tasks/:id/budget {add, scope}: solo suma (entero 1–10000), sin versión: no hay 409 `stale`.
+// `scope` va siempre explícito: el default de una raíz es "goal".
+function budgetDlg(t, scope) {
+	const isGoal = scope === "goal";
+	const cur = isGoal ? t.budget : t.req;
+	const full = cur.used >= cur.limit;
+	const what = isGoal ? "del objetivo" : "de la tarea";
+	let add = null;
+	const root = goalOf(t) || t;
+	const sum = h("p", { class: "budget-sum", role: "status" }, "Elegí cuánto sumar.");
+	const notes = [];
+	if (!isGoal && root.budget && root.budget.used >= root.budget.limit)
+		notes.push(h("div", { class: "warnbox" }, `«${root.title}» también está agotado (${root.budget.used}/${root.budget.limit}): ampliar solo ${root === t ? "los pedidos propios" : "esta tarea"} no alcanza.`));
+	const capped = isGoal ? [t, ...kids(t)].filter((c) => c.req && c.req.used >= c.req.limit) : [];
+	if (capped.length)
+		notes.push(h("div", { class: "warnbox" }, `${capped.map((c) => `#${c.id}`).join(", ")} ${capped.length > 1 ? "tienen" : "tiene"} además su propio tope agotado: se amplía aparte, en cada tarea.`));
+	const ui = dialog(
+		`Ampliar el presupuesto ${what}`,
 		[
-			h("p", {}, `Usados ${g.budget.used} de ${g.budget.limit} pedidos entre agentes.`),
+			h("p", { class: "small" }, `#${t.id} ${t.title}`),
+			h("p", {}, h("strong", {}, `Usados ${cur.used} de ${cur.limit}`), ` pedidos entre agentes${full ? " (agotado)" : ""}.`),
 			h(
 				"div",
-				{ class: "opts", role: "radiogroup" },
-				[10, 20, 40].map((n) =>
-					h("label", { class: "opt" }, h("input", { type: "radio", name: "bg", value: n, checked: n === add, onchange: () => (add = n) }), `+${n} pedidos`, h("span", { class: "muted small grow", style: "text-align:right" }, `tope ${g.budget.limit + n}`)),
+				{ class: "opts", role: "radiogroup", "aria-label": "Cuánto sumar" },
+				(isGoal ? [25, 50, 100] : [10, 20, 40]).map((n) =>
+					h(
+						"label",
+						{ class: "opt" },
+						h("input", {
+							type: "radio",
+							name: "bg",
+							value: n,
+							onchange: () => {
+								add = n;
+								sum.replaceChildren(`Suma ${n}: el tope pasa de ${cur.limit} a `, h("strong", {}, cur.limit + n), `; quedan ${cur.limit + n - cur.used} pedidos.`);
+								ui.ok.disabled = false;
+								ui.ok.textContent = `Ampliar +${n}`;
+							},
+						}),
+						`+${n} pedidos`,
+					),
 				),
 			),
-			full && h("p", { class: "small muted" }, "Los pedidos que se rechazaron no se reintentan solos: el coordinador los vuelve a hacer cuando lo necesite."),
+			sum,
+			...notes,
+			h("p", { class: "small muted" }, "Los pedidos rechazados no se reintentan solos: quien los hizo tiene que volver a hacerlos. Una ampliación no se puede restar."),
 		],
 		"Ampliar",
-		() => apply(g, `Ampliar presupuesto +${add}`, () => (g.budget.limit += add), `ampliaste el presupuesto en ${add} pedidos`),
+		() => {
+			cur.limit += add;
+			const txt = `ampliaste el presupuesto ${what} en ${add}: de ${cur.limit - add} a ${cur.limit}`;
+			t.history.push(["ahora", "owner", txt]);
+			flashId = t.id;
+			route();
+			toast(`#${t.id}: tope ${cur.limit}, quedan ${cur.limit - cur.used} pedidos`);
+		},
+		true,
 	);
 }
 function legend() {
