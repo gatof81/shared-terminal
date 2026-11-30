@@ -1,0 +1,14 @@
+import { test, expect } from "./fixtures.js";
+import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+const B = `#/projects/${PROJECT_IDS.hz}/tasks`;
+const full = (b: MockBackend) => { b.enableConversations(); b.enableTasks(); b.enableWorks(); b.enableTaskDetails(); const arq = b.acpAgents.find((a) => a.name === "arq")!; b.acpAgents.push({ ...arq, name: "qa" }); };
+for (const h of [664, 844]) for (const id of [21, 22, 23, 24, 31, 32, 40, 41, 25]) for (const off of [0, 120]) test(`dbl ${h} ${id} +${off}`, async ({ app, backend, page }) => {
+  await page.setViewportSize({ width: 390, height: h }); full(backend); await app.login("alice", B); await page.waitForTimeout(700);
+  const k = page.getByRole("button", { name: new RegExp(`^Acciones de #${id}`) }).first();
+  await k.evaluate((e, o) => { const s = document.querySelector(".tb-scroll")!; s.scrollTop += e.getBoundingClientRect().top - (innerHeight / 2 + o); }, off); await page.waitForTimeout(150);
+  const b = (await k.boundingBox())!; const x = b.x + b.width / 2, y = b.y + b.height / 2;
+  await page.touchscreen.tap(x, y); await page.waitForTimeout(120);
+  const under = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x!, y!)?.closest("[role^=menuitem]"); return e?.textContent ?? "-"; }, [x, y]);
+  await page.touchscreen.tap(x, y); await page.waitForTimeout(500);
+  console.log("DBL", h, id, off, "y", Math.round(y), "under:", under, "writes:", JSON.stringify(backend.taskWrites), "dialog:", await page.locator("[role=dialog]:visible").count(), "url", page.url().slice(-9), "menu:", await page.locator("[role=menu].action-menu").count());
+});
