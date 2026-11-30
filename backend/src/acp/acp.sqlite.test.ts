@@ -122,7 +122,7 @@ const container = {
 	},
 };
 const realFetch = globalThis.fetch;
-/** While set, every single-statement SELECT, DELETE or task_events INSERT sent to D1 (its SQL and params). */
+/** While set, every single-statement SELECT, DELETE, claim or task_events INSERT sent to D1 (its SQL and params). */
 let captured: Array<{ sql: string; params: unknown[] }> | null = null;
 /** The next statement matching it fails as a lost D1 call would (then it clears). */
 let failOnce: RegExp | null = null;
@@ -196,7 +196,12 @@ beforeAll(async () => {
 					),
 				);
 			}
-			if (captured && /^\s*(SELECT|DELETE|INSERT INTO task_events)\b/i.test(body.sql))
+			if (
+				captured &&
+				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running)\b/i.test(
+					body.sql,
+				)
+			)
 				captured.push({ sql: body.sql, params: body.params ?? [] });
 			if (failOnce?.test(body.sql)) {
 				failOnce = null;
@@ -2559,6 +2564,55 @@ describe("D1 reads: the hot reads go by index, never through the owner's whole h
 			}
 		});
 
+		it("an empty claim is one indexed SELECT and no UPDATE (D1 counts 4 rows for one that matches nothing) (R25)", async () => {
+			const idle = {
+				owner_user_id: OWNER,
+				name: "nadie",
+				agent_id: "x",
+			} as import("./agents.js").AgentRow;
+			for (const slot of [1, 2]) {
+				const plans = await plansOf(async () => {
+					expect(await acp.claim(idle, slot)).toBeNull();
+				});
+				expect(plans).toHaveLength(1);
+				expect(plans[0].sql).toMatch(/^SELECT 1 FROM agent_messages/);
+				expect(plans[0].plan).toHaveLength(1);
+				expect(plans[0].plan[0]).toMatch(
+					/^SEARCH agent_messages USING INDEX idx_agent_messages_(inbox|running) \(\w+=\? AND \w+=\? AND \w+=\?\)$/,
+				);
+			}
+		});
+
+		it("the claim of a candidate goes through the agent's history twice, not once per message of it (R25)", async () => {
+			const d1 = (state: string, slot: number | null, at: string | null) =>
+				db
+					.prepare(
+						"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, context, slot, started_at) VALUES (?, 'owner', 'largo', 'request', 'x', ?, 'w', ?, ?)",
+					)
+					.run(OWNER, state, slot, at);
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES ('s-largo', ?, 'largo', 'st-largo', 'running')",
+			).run(OWNER);
+			const largo = await acp.create("s-largo", OWNER, "largo");
+			await acp.setMaxConcurrency(OWNER, "largo", 3);
+			for (let k = 0; k < 3_000; k++) d1("done", 2, "2026-01-01T00:00:00.000Z");
+			d1("pending", null, null);
+			const plans = await plansOf(async () => {
+				// Slot 2 holds `w`: slot 3 leaves it. Squared, 9·10^6 rows (seconds).
+				const t0 = Date.now();
+				expect(await acp.claim(largo, 3)).toBeNull();
+				expect(Date.now() - t0).toBeLessThan(1_000);
+			});
+			const update = plans.find((p) => /^UPDATE/.test(p.sql));
+			const history = (update?.plan ?? []).filter((l) =>
+				/ \(owner_user_id=\? AND to_id=\?\)$/.test(l),
+			);
+			expect(history).toHaveLength(2);
+			expect((await acp.claim(largo, 2))?.context).toBe("w");
+			db.prepare("DELETE FROM agent_messages WHERE to_id = 'largo'").run();
+			db.prepare("DELETE FROM sessions WHERE session_id = 's-largo'").run();
+		});
+
 		it("a request's reply is found by reply_to, not through the owner's history", () => {
 			for (const sql of [
 				"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
@@ -4010,6 +4064,188 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			state: "done",
 			text: "ok",
 		});
+	});
+
+	// ── What ends a wait (R25) ───────────────────────────────────────────────
+	// Claims sent, per agent and slot, as the probe D1 receives.
+	async function claimsDuring(fn: () => Promise<unknown>): Promise<number> {
+		const got: Array<{ sql: string; params: unknown[] }> = [];
+		captured = got;
+		try {
+			await fn();
+		} finally {
+			captured = null;
+		}
+		return got.filter((q) => /^SELECT 1 FROM agent_messages WHERE owner_user_id/.test(q.sql))
+			.length;
+	}
+	const waitAs = (agent: string, slot = 1) =>
+		realFetch(`${base}/runner/claim`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${tokens[agent]}`, "content-type": "application/json" },
+			body: JSON.stringify({ wait: true, slot }),
+		});
+	const settle = (agent: string, id: number) =>
+		call(as(agent), "POST", `/runner/messages/${id}/result`, { state: "done", text: "." });
+	const quick = (p: Promise<Response>, ms = 2_000) =>
+		Promise.race([p, new Promise<null>((ok) => setTimeout(() => ok(null), ms))]);
+	const newAgent = async (name: string, sid: string, slots: number) => {
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+		).run(sid, OWNER, name, `st-${name}`);
+		const a = await acp.create(sid, OWNER, name);
+		tokens[name] = acp.tokenFor(a.agent_id);
+		if (slots > 1) await acp.setMaxConcurrency(OWNER, name, slots);
+		return a;
+	};
+	const queue = (to: string, context: string | null) =>
+		Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, context) VALUES (?, 'owner', ?, 'request', 'x', 'pending', ?)",
+				)
+				.run(OWNER, to, context).lastInsertRowid,
+		);
+
+	it("a wait that runs out costs no second claim", async () => {
+		const real = acp.waitForWork.bind(acp);
+		const spy = vi
+			.spyOn(acp, "waitForWork")
+			.mockImplementation((a, slot, mark, _ms, signal) => real(a, slot, mark, 150, signal));
+		const n = await claimsDuring(async () => {
+			const res = await claimWait();
+			expect(res.status).toBe(204);
+			expect(res.headers.get("x-st-waited")).toBe("1");
+		});
+		spy.mockRestore();
+		expect(n).toBe(1);
+	});
+
+	it("a message that lands between the empty claim and the wait is not missed", async () => {
+		const real = acp.runningInSlot.bind(acp);
+		let id = 0;
+		const spy = vi.spyOn(acp, "runningInSlot").mockImplementationOnce(async (a, slot) => {
+			id = (await call(owner, "POST", "/messages", { to: "espera", body: "justo" })).body.id;
+			return real(a, slot);
+		});
+		const res = await quick(claimWait());
+		spy.mockRestore();
+		expect(res?.status).toBe(200);
+		expect(((await res?.json()) as { id: number }).id).toBe(id);
+		await settle("espera", id);
+	});
+
+	it("a message wakes the recipient's slot of its kind and no other waiting slot", async () => {
+		await newAgent("otro-a", "e4000000-0000-4000-8000-00000000000a", 3);
+		await newAgent("otro-b", "e4000000-0000-4000-8000-00000000000b", 1);
+		const all = [
+			claimWait(),
+			waitAs("otro-a", 1),
+			waitAs("otro-a", 2),
+			waitAs("otro-a", 3),
+			waitAs("otro-b"),
+		];
+		await until(() => acp.waitingClaims === 5);
+		const n = await claimsDuring(async () => {
+			const sent = await call(owner, "POST", "/messages", { to: "otro-a", body: "solo slot 1" });
+			const res = await quick(all[1]);
+			expect(((await res?.json()) as { id: number }).id).toBe(sent.body.id);
+			// Its end frees otro-a's cap: its two waiting slots look again, nobody else.
+			await settle("otro-a", sent.body.id);
+			await until(() => acp.waitingClaims === 2);
+		});
+		expect(n).toBe(3);
+		expect(acp.waitingClaims).toBe(2);
+		// The agent's own change ends only its waits.
+		await call(owner, "PATCH", "/agents/espera", { effort: "low" });
+		expect((await quick(all[0]))?.status).toBe(204);
+		expect(acp.waitingClaims).toBe(1);
+		await call(owner, "PATCH", "/agents/otro-b", { effort: "low" });
+		await Promise.all(all);
+	});
+
+	it("a slot the agent's cap kept out claims when a run ends", async () => {
+		await newAgent("tope", "e4000000-0000-4000-8000-00000000000c", 3);
+		const [w1, w2] = [queue("tope", "w1"), queue("tope", "w2")];
+		expect((await call(as("tope"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(w1);
+		expect((await call(as("tope"), "POST", "/runner/claim", { slot: 3 })).body.id).toBe(w2);
+		await acp.setMaxConcurrency(OWNER, "tope", 2);
+		const d = queue("tope", null);
+		const pending = waitAs("tope", 1);
+		await until(() => acp.waitingClaims === 1);
+		expect(acp.waitingClaims).toBe(1);
+		await settle("tope", w1);
+		const res = await quick(pending);
+		expect(((await res?.json()) as { id: number } | undefined)?.id).toBe(d);
+		for (const id of [w2, d]) await settle("tope", id);
+	});
+
+	it("a release (back to pending) frees the agent's cap for a slot of the other kind", async () => {
+		await newAgent("suelta", "e4000000-0000-4000-8000-00000000000d", 2);
+		const w = queue("suelta", "w");
+		expect((await call(as("suelta"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(w);
+		await acp.setMaxConcurrency(OWNER, "suelta", 1);
+		const d = queue("suelta", null);
+		const pending = waitAs("suelta", 1);
+		await until(() => acp.waitingClaims === 1);
+		expect(acp.waitingClaims).toBe(1);
+		await call(as("suelta"), "POST", `/runner/messages/${w}/release`, { note: "x" });
+		const res = await quick(pending);
+		expect(((await res?.json()) as { id: number } | undefined)?.id).toBe(d);
+		await settle("suelta", d);
+	});
+
+	it("a slot that moves to another context hands the one it held to a slot that waits (affinity)", async () => {
+		await newAgent("muda", "e4000000-0000-4000-8000-00000000000e", 3);
+		const c1 = queue("muda", "c");
+		expect((await call(as("muda"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(c1);
+		await settle("muda", c1);
+		const pending = waitAs("muda", 3);
+		await until(() => acp.waitingClaims === 1);
+		// Queued with no event of their own: only slot 2's claim of `e` can wake slot 3.
+		const e = queue("muda", "e");
+		const c2 = queue("muda", "c");
+		expect((await call(as("muda"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(e);
+		const res = await quick(pending);
+		expect(((await res?.json()) as { id: number } | undefined)?.id).toBe(c2);
+		for (const id of [e, c2]) await settle("muda", id);
+	});
+
+	it("with the backend at ACP_MAX_RUNNING, any run that ends wakes the other agents; under it, it does not", async () => {
+		const cap = acp.config.maxRunning;
+		// Boot: what was already running counts (the stub has no containers to check).
+		await acp.ensureAllRunning();
+		const busy = queue("otro-b", null);
+		expect((await call(as("otro-b"), "POST", "/runner/claim")).body.id).toBe(busy);
+		const running = (
+			db.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE state = 'running'").get() as {
+				n: number;
+			}
+		).n;
+		try {
+			acp.config.maxRunning = running;
+			const held = queue("espera", null);
+			const pending = claimWait();
+			await until(() => acp.waitingClaims === 1);
+			expect(acp.waitingClaims).toBe(1);
+			await settle("otro-b", busy);
+			const res = await quick(pending);
+			expect(((await res?.json()) as { id: number } | undefined)?.id).toBe(held);
+			await settle("espera", held);
+
+			acp.config.maxRunning = 1_000;
+			const again = queue("otro-b", null);
+			expect((await call(as("otro-b"), "POST", "/runner/claim")).body.id).toBe(again);
+			const idle = claimWait();
+			await until(() => acp.waitingClaims === 1);
+			await settle("otro-b", again);
+			await new Promise((ok) => setTimeout(ok, 100));
+			expect(acp.waitingClaims).toBe(1);
+			await call(owner, "PATCH", "/agents/espera", { effort: "medium" });
+			await idle;
+		} finally {
+			acp.config.maxRunning = cap;
+		}
 	});
 
 	it("another owner's message does not wake it; at shutdown every waiting claim answers 204", async () => {

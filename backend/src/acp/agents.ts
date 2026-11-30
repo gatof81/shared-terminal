@@ -360,9 +360,18 @@ const RUN_GUARD = `NOT EXISTS (SELECT 1 FROM agent_messages y WHERE y.owner_user
 	AND (SELECT COUNT(*) FROM agent_messages y WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.state = 'running')
 		< (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)
 	AND (SELECT COUNT(*) FROM agent_messages y WHERE y.state = 'running') < ?5`;
-// The slot that last started a message of the claim's candidate `m`'s context.
-const LAST_SLOT = `(SELECT x.slot FROM agent_messages x WHERE x.owner_user_id = ?1 AND x.to_id = ?2
-	AND x.context = m.context AND x.slot IS NOT NULL ORDER BY x.started_at DESC, x.id DESC LIMIT 1)`;
+// Affinity (AcpAgents.claim): the candidate `m`'s context belongs to a slot
+// other than ?3 — L, the one that last started a message of it, still under
+// the cap, which has started no other context since. L is worked out ONCE per
+// candidate: naming it as a scalar inside the search of L's later messages
+// re-ran it for every message of the agent (its history squared, ~10^6 rows
+// per claim at 1,000 messages — R25).
+const HELD_ELSEWHERE = `EXISTS (SELECT 1 FROM (SELECT x.slot, x.started_at, x.id FROM agent_messages x
+		WHERE x.owner_user_id = ?1 AND x.to_id = ?2 AND x.context = m.context AND x.slot IS NOT NULL
+		ORDER BY x.started_at DESC, x.id DESC LIMIT 1) l
+	WHERE l.slot <> ?3 AND l.slot <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)
+	AND NOT EXISTS (SELECT 1 FROM agent_messages y WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.slot = l.slot
+		AND y.context IS NOT m.context AND (y.started_at, y.id) > (l.started_at, l.id)))`;
 const ACTIVITY_MAX = 500;
 /** Agent → agent hops allowed below one person's message (ACP_MAX_DEPTH). */
 export const DEFAULT_MAX_DEPTH = 6;
@@ -393,7 +402,7 @@ export class AcpAgents {
 	}
 
 	private publish(ownerUserId: string, ev: AcpEvent): void {
-		if (ev.type === "message" || ev.type === "agents") this.wakeWaiters(ownerUserId, ev);
+		if (ev.type === "message") this.wakeForMessage(ev.message);
 		for (const fn of this.listeners) {
 			try {
 				fn(ownerUserId, ev);
@@ -552,6 +561,7 @@ export class AcpAgents {
 		const row = r.results[0] ?? null;
 		if (row) {
 			this.byId.set(row.agent_id, row);
+			this.wakeAgent(row);
 			this.publish(ownerUserId, { type: "agents" });
 			logger.info(`[acp] @${name} model → ${model} (applied by its runner when idle)`);
 		}
@@ -576,6 +586,7 @@ export class AcpAgents {
 		const row = r.results[0] ?? null;
 		if (row) {
 			this.byId.set(row.agent_id, row);
+			this.wakeAgent(row);
 			this.publish(ownerUserId, { type: "agents" });
 			logger.info(
 				`[acp] @${name} effort → ${effort ?? "default"} (applied by its runner when idle)`,
@@ -778,7 +789,7 @@ export class AcpAgents {
 
 	runnerSeenAt(agentId: string): string | null {
 		// A runner waiting in a claim is there right now.
-		for (const w of this.waiters) if (w.agentId === agentId) return new Date().toISOString();
+		for (const w of this.waiters) if (w.agent.agent_id === agentId) return new Date().toISOString();
 		const a = this.activity.get(agentId);
 		return a?.seenAt ? new Date(a.seenAt).toISOString() : null;
 	}
@@ -1091,6 +1102,11 @@ export class AcpAgents {
 	 *   takes it. Any other slot takes C when C never ran, L moved on to another
 	 *   context, or L is past the cap (it claims nothing more);
 	 * - the agent's running count < max_concurrency and the backend's < maxRunning.
+	 *
+	 * The SELECT first decides nothing: D1 counts 4 rows for an UPDATE …
+	 * RETURNING that matches none and 0 for this one, and nearly every claim is
+	 * an idle slot's (R25). It is exactly the UPDATE's first conditions, so what
+	 * it lets through the UPDATE still judges whole.
 	 */
 	async claim(
 		agent: AgentRow,
@@ -1099,6 +1115,12 @@ export class AcpAgents {
 		onlyConversation?: string | null,
 	): Promise<MessageRow | null> {
 		this.touch(agent.agent_id);
+		const queued = await d1Query(
+			`SELECT 1 FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'pending'
+			 AND context IS ${slot === 1 ? "NULL" : "NOT NULL"} LIMIT 1`,
+			[agent.owner_user_id, agent.name],
+		);
+		if (!queued.results.length) return null;
 		const r = await d1Query<MessageRow>(
 			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, started_at = ${NOW}, slot = ?3
 			 WHERE id = (SELECT m.id FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending'
@@ -1106,10 +1128,7 @@ export class AcpAgents {
 				AND (?4 IS NULL OR m.context = ?4)
 				AND (?6 = 0 OR m.conversation_id IS ?7)
 				AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = ?1 AND x.to_id = ?2 AND x.state = 'running' AND x.context IS m.context)
-				AND (m.context IS NULL OR ${LAST_SLOT} IS NULL OR ${LAST_SLOT} = ?3
-					OR ${LAST_SLOT} > (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)
-					OR (SELECT y.context FROM agent_messages y WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.slot = ${LAST_SLOT}
-						ORDER BY y.started_at DESC, y.id DESC LIMIT 1) IS NOT m.context)
+				AND (m.context IS NULL OR NOT ${HELD_ELSEWHERE})
 				ORDER BY m.id LIMIT 1)
 			 AND ${RUN_GUARD}
 			 RETURNING *`,
@@ -1165,6 +1184,7 @@ export class AcpAgents {
 		const row = r.results[0] ?? null;
 		if (row) {
 			this.byId.set(row.agent_id, row);
+			this.wakeAgent(row);
 			this.publish(ownerUserId, { type: "agents" });
 			logger.info(`[acp] @${name} max_concurrency → ${n}`);
 			// Raising it launches the new slots now (the probe never doubles one);
@@ -1531,48 +1551,99 @@ export class AcpAgents {
 	}
 
 	// ── Idle runners: the claim waits for work ─────────────────────────────
-	// An idle slot used to claim every 2 s: one UPDATE (with its subqueries)
-	// read from D1 each time, per slot, all day. Now a claim that finds nothing
-	// waits here (≤ CLAIM_WAIT_MS) and claims once more when something that can
-	// make a message claimable happens. Every write goes through this object,
-	// so its events are complete: any message row of the same owner written or
-	// changed (a new one, a release, a requeue, a run that ends and frees the
-	// agent's cap) or an agent change (its slots); a run of ANY owner that ends
-	// frees the backend-wide cap (ACP_MAX_RUNNING). A missed wake costs at
+	// A claim that finds nothing waits here (≤ CLAIM_WAIT_MS) and claims once
+	// more only if something that can make a message claimable BY IT happened
+	// meanwhile; a wait that just ran out answers empty and the runner's next
+	// claim is the check. Every write goes through this object, so its events are
+	// complete (what each one can free: wakeForMessage). A missed wake costs at
 	// most CLAIM_WAIT_MS, never a message.
 
-	private readonly waiters = new Set<{ agentId: string; owner: string; wake: () => void }>();
+	private readonly waiters = new Set<{
+		agent: AgentRow;
+		slot: number;
+		wake: (woken: boolean) => void;
+	}>();
 	private waitingClosed = false;
+	private wakes = 0;
+	/** Messages running on this backend as its events tell (a cost hint, never the cap itself). */
+	private readonly runningIds = new Set<number>();
 
-	waitForWork(agent: AgentRow, ms: number, signal?: AbortSignal): Promise<void> {
-		if (this.waitingClosed || signal?.aborted) return Promise.resolve();
+	/** Taken before a claim and given to waitForWork: what happens in between ends the wait at once. */
+	wakeMark(): number {
+		return this.wakes;
+	}
+
+	/** True: something happened since `mark`, claim again. False: the time ran out (or the runner left, or shutdown). */
+	waitForWork(
+		agent: AgentRow,
+		slot: number,
+		mark: number,
+		ms: number,
+		signal?: AbortSignal,
+	): Promise<boolean> {
+		if (this.waitingClosed || signal?.aborted) return Promise.resolve(false);
+		if (mark !== this.wakes) return Promise.resolve(true);
 		return new Promise((resolve) => {
+			const onAbort = () => w.wake(false);
 			const w = {
-				agentId: agent.agent_id,
-				owner: agent.owner_user_id,
-				wake: () => {
+				agent,
+				slot,
+				wake: (woken: boolean) => {
 					clearTimeout(timer);
 					this.waiters.delete(w);
-					signal?.removeEventListener("abort", w.wake);
-					resolve();
+					signal?.removeEventListener("abort", onAbort);
+					resolve(woken);
 				},
 			};
-			const timer = setTimeout(w.wake, ms);
-			signal?.addEventListener("abort", w.wake, { once: true });
+			const timer = setTimeout(() => w.wake(false), ms);
+			signal?.addEventListener("abort", onAbort, { once: true });
 			this.waiters.add(w);
 		});
 	}
 
-	private wakeWaiters(ownerUserId: string, ev: AcpEvent): void {
-		const freesGlobal =
-			ev.type === "message" && ev.message.state !== "pending" && ev.message.state !== "running";
-		for (const w of [...this.waiters]) if (w.owner === ownerUserId || freesGlobal) w.wake();
+	private wakeWhere(match: (agent: AgentRow, slot: number) => boolean): void {
+		this.wakes++;
+		for (const w of [...this.waiters]) if (match(w.agent, w.slot)) w.wake(true);
+	}
+
+	/** The agent's own row changed (model, effort, slots): its waiting claims answer with it. */
+	private wakeAgent(row: AgentRow): void {
+		this.wakeWhere((a) => a.agent_id === row.agent_id);
+	}
+
+	/**
+	 * Who a message row just written can let claim something. Over-waking costs
+	 * one claim; the cases, per claim's conditions:
+	 * - queued for the first time: the recipient's slots of its kind (slot 1 the
+	 *   default context, the others a named one);
+	 * - started: in a named context, its slot moved to that context and no
+	 *   longer holds the one before (affinity), so the agent's other slots may
+	 *   take that one;
+	 * - stopped running (ended, or back to pending — `attempts` says it had
+	 *   started): the slot, the context and the agent's cap are free for any of
+	 *   the agent's slots; the backend's cap for every agent, if it was reached.
+	 */
+	private wakeForMessage(m: MessageRow): void {
+		const own = (a: AgentRow) => a.owner_user_id === m.owner_user_id && a.name === m.to_id;
+		const kind = (slot: number) => (slot === 1) === (m.context === null);
+		if (m.state === "running") {
+			this.runningIds.add(m.id);
+			if (m.context !== null) this.wakeWhere((a, slot) => own(a) && slot !== 1);
+			return;
+		}
+		if (m.state === "pending" && m.attempts === 0) {
+			this.wakeWhere((a, slot) => own(a) && kind(slot));
+			return;
+		}
+		const full = this.runningIds.size >= this.config.maxRunning;
+		this.runningIds.delete(m.id);
+		this.wakeWhere((a) => full || own(a));
 	}
 
 	/** Shutdown: every waiting claim answers now (and nothing new waits). */
 	stopWaiting(): void {
 		this.waitingClosed = true;
-		for (const w of [...this.waiters]) w.wake();
+		for (const w of [...this.waiters]) w.wake(false);
 	}
 
 	get waitingClaims(): number {
@@ -1792,6 +1863,11 @@ export class AcpAgents {
 			"SELECT a.* FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE s.status = 'running'",
 		);
 		for (const row of r.results) this.byId.set(row.agent_id, row);
+		// What already runs counts towards the cap (wakeForMessage).
+		const running = await d1Query<{ id: number }>(
+			"SELECT id FROM agent_messages WHERE state = 'running'",
+		);
+		for (const m of running.results) this.runningIds.add(m.id);
 		// Through the same probe as the watchdog: a backend restart does not kill
 		// runners, and one alive without its loop must not get a twin.
 		await this.watchdogTick();
