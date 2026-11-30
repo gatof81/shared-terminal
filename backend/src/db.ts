@@ -1192,10 +1192,10 @@ export const MIGRATIONS: readonly Migration[] = [
  * - `updated_by`: the actor of the last write — what the history trigger records.
  * - `task_events` is append-only and written ONLY by these triggers, in the
  *   statement that made the change (D1 over HTTP has no transaction across
- *   calls). It has no FK and restores BEFORE `tasks` (backup.ts): the triggers
- *   skip a creation or link whose event already exists, so replaying a backup
- *   (INSERTs, which fire no UPDATE trigger) neither duplicates history nor
- *   bumps a restored version. A new task id never has events (AUTOINCREMENT).
+ *   calls). It has no FK, and the triggers skip a creation or link whose event
+ *   already exists, so rows written again into an empty schema after their
+ *   events neither duplicate history nor bump a version. A new task id never
+ *   has events (AUTOINCREMENT).
  * - A link is added by `INSERT … SELECT … WHERE version = ?`: its trigger bumps
  *   the task's version, so two concurrent writes on one version cannot both land.
  */
@@ -1335,8 +1335,7 @@ export const ACP_TASKS_DDL: readonly string[] = [
 	// The budgets (§5): an agent's request in a task counts against that task
 	// (`requests_used`) and its root (`budget_used`), in the INSERT itself. The
 	// person's and the system's messages, and replies, count nothing. Counters
-	// are not declared state: no version bump, no event. A restore replays the
-	// messages BEFORE the tasks (backup.ts), which then land with their own counts.
+	// are not declared state: no version bump, no event.
 	`CREATE TRIGGER IF NOT EXISTS trg_task_request_counted
 	AFTER INSERT ON agent_messages
 	WHEN NEW.task_id IS NOT NULL AND NEW.kind = 'request' AND NEW.from_id NOT IN ('owner', 'system')
@@ -1662,9 +1661,7 @@ export const ACP_AGENTS_DDL: readonly string[] = [
  *   trigger inside its statement: any failure (a RAISE, the handle UNIQUE,
  *   the live-session index) rolls back the record, the agent and the
  *   binding together. There is no state "agent without its binding".
- *   The trigger's WHEN skips an agent that already exists, so a restore
- *   (which replays the agents and bindings before this table) inserts the
- *   records without re-running the creation.
+ *   The trigger's WHEN skips an agent that already exists.
  *
  * - Removing an agent is likewise one statement: the UPDATE that sets
  *   `removed_at` fires `trg_project_agent_removed`, which retires its live

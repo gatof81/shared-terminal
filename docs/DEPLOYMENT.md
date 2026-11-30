@@ -437,13 +437,12 @@ production's rows without them leaving the host and without touching the live da
      st-backend:migrate-check npm run -s db:migrate-check -- /backup
    ```
 
-It builds a temporary SQLite file (inside the container) at the backup's schema through the real
-`migrateDb()` ledger path, loads every table as `restore` would, applies the
-pending migrations and prints, per table, the row count and a SHA-256 of the
-pre-existing columns before → after, the ledger (every pending migration
+It verifies the backup's `db.sqlite` against its manifest, copies it to a temporary file (inside the
+container), runs the real `migrateDb()` on the copy and prints, per table, the row count and a SHA-256 of
+the pre-existing columns before → after, the ledger (every pending migration
 recorded), `foreign_key_check` and `integrity_check`. The last line is
 `PASS` (exit 0) or `FAIL` (exit 1, with the reasons); a refusal (no
-manifest, a backup already at the current schema) exits 2. It
+manifest, a database that is not the manifest's, a backup already at the current schema) exits 2. It
 prints counts, hashes and verdicts only — never a row or a value — needs no
 credential, never opens `DB_PATH`, and makes no network call. Delete the image
 afterwards if you like (`docker rmi st-backend:migrate-check`).
@@ -482,8 +481,7 @@ Always on. A project only groups ACP agents and gives them Project Chat. The leg
 conversation (`project_agents`, `agent_bindings`, `project_agent_creations`) and the
 `<WORKSPACE_ROOT>/.projects` directory are no longer read or written. Leave them in place: removing
 them is a separate, owner-approved data step (planned migration v23), after a fresh backup is on the
-NAS. New backups do not carry `.projects`. Restoring an older backup prints where its
-`projects/<pid>.tar.gz` are and does not restore them.
+NAS. New backups do not carry `.projects`.
 
 ## ACP agents (`docs/ACP_AGENTS.md`)
 
@@ -503,45 +501,56 @@ session-image rebuild. Runners reach the backend over `SESSIONS_NETWORK` at `ACP
 
 - **Setup** (variables, adapter install, login): [ACP_AGENTS.md → Setup](./ACP_AGENTS.md#8-setup).
 - **Recovery behaviour:** [→ Operation](./ACP_AGENTS.md#9-operation-and-recovery).
-- **Backups:** `npm run backup` includes the three tables, and the workspaces include each runner's
+- **Backups:** `npm run backup` copies the whole database, and the workspaces include each runner's
   state.
 - **Stopping an agent:** stop its session; nothing of it runs while the container is down.
 
 ## Backup & restore (#240)
 
 Operator-level, host-shell only (deliberately not API surface — a dump
-carries every credential hash and secret ciphertext). Both run inside the
-backend container so they see the same env (D1 credentials,
-`WORKSPACE_ROOT`, `SECRETS_ENCRYPTION_KEY`) the server runs with:
+carries every credential hash and secret ciphertext). The backup runs inside
+the running backend container; the restore replaces the database file, so it
+runs in a container of its own **with the backend stopped** (same env:
+`DB_PATH`, `WORKSPACE_ROOT`, `SECRETS_ENCRYPTION_KEY`):
 
 ```bash
 # Backup → <WORKSPACE_ROOT>/.backups/<timestamp>/ (default), or name a dir:
 docker compose exec app npm run backup
 docker compose exec app npm run backup -- /var/shared-terminal/workspaces/.backups/pre-migration
 
-# Restore into the CURRENT env's D1 + WORKSPACE_ROOT:
-docker compose exec app npm run restore -- <backupDir>
-docker compose exec app npm run restore -- <backupDir> --force   # non-empty target
+# Restore into the CURRENT env's DB_PATH + WORKSPACE_ROOT (no db:init needed on a new host):
+docker compose stop app
+docker compose run --rm --no-deps app npm run restore -- <backupDir>
+docker compose run --rm --no-deps app npm run restore -- <backupDir> --force   # REPLACES an existing database
+docker compose up -d app
 ```
+
+`--force` replaces the database: no row of the previous one stays (it is not a
+merge). Take a backup of it first if it holds anything you may want. Workspaces
+are extracted over what is there, as always.
+
+**Backups from before the local database** (`<table>.jsonl` files, manifest
+`version: 1`) are not restored by this code. The last commit that can restore
+them is tagged `pre-4c` (it restores into D1). Those backups are kept.
 
 Restore brings back what the backup holds, including what was **deleted for good** after it was taken
 (an archived topic, an emptied Archive: docs/ACP_AGENTS.md §4b): restoring an older backup undoes those
 deletions.
 
-A backup made before 2026-11-18 may hold the retired project conversations (`manifest.projects`,
-`projects/<pid>.tar.gz`). Restore does not restore them: nothing reads them any more. It prints where
-they are, as plain `.tar.gz` of `.projects/<pid>`, for anyone who wants to inspect them by hand.
+Everything that the backup's own files and the environment can tell is decided before the first
+write, and each of these stops the restore with nothing changed:
 
-The backup's own files are checked the same way, before the first write: a
-workspace tarball that is missing, truncated, not named after a session of the
-manifest, holding paths outside that session, holding a hard link to anything
-but an earlier file of that session's own content in the same tarball, or not the size and entry count the
-manifest recorded for it (an older copy under the same name), and a table dump that is not
-valid JSONL or does not have the rows the manifest counted (cut short, or
-missing), each stop the restore with nothing restored. What only the
-destination can tell (a non-empty D1 without `--force`, a
-`SECRETS_ENCRYPTION_KEY` that does not decrypt the backup) is still decided
-after D1 was migrated to the current schema, and before any row is inserted.
+- a `db.sqlite` that is not the one the manifest describes (size, sha256, schema, rows per table), that
+  fails `integrity_check` or `foreign_key_check`, or whose schema is newer than this code's;
+- a workspace tarball that is missing, truncated, not named after a session of the manifest, holding
+  paths outside that session, holding a hard link to anything but an earlier file of that session's own
+  content in the same tarball, or not the size and entry count the manifest recorded for it;
+- a `SECRETS_ENCRYPTION_KEY` that does not decrypt the backup's secrets (no override);
+- an existing database without `--force`;
+- **another connection to that database, `--force` included** (see below).
+
+Then the workspaces are extracted and the database is installed **last**, by a rename: a restore cut short
+on a new host leaves no database, and the backend does not start without one; run the same command again.
 
 **Who can read a backup (#562).** A dump holds password and token hashes,
 secret ciphertext, conversation titles and every workspace, including a
@@ -628,23 +637,22 @@ mirror has to go through it.
   - check the NAS side separately: its share's ACLs decide who can read it there.
 - **Restore** runs as root, so it reads both modes.
 
-A backup dir holds one `<table>.jsonl` per table (deterministic order —
-two backups of identical data are diffable), `workspaces/<sid>.tar.gz`
+A backup dir holds `db.sqlite`, `workspaces/<sid>.tar.gz`
 (workspace + uploads dir, gzip because the image already ships it), and
 `manifest.json` written last — restore refuses a dir without it, so an
 interrupted backup can't be replayed by accident.
 
-A table created by a migration newer than the source D1's schema (e.g.
-`claude_conversations`, v16, when backing up a pre-Phase-3 deployment
-before upgrading) is skipped and absent from `tables`; restore treats it
-as empty. At or past that version a missing table fails the backup.
+`db.sqlite` is the whole database at one instant (SQLite's backup API, from a
+read-only connection, while the server works), in rollback-journal mode: a
+single file. It is checked when it is written — `integrity_check`,
+`foreign_key_check` — and the manifest keeps its sha256, size, schema version
+and rows per table. If any of it fails there is no manifest. To read one by
+hand, open the copy read-only and immutable
+(`sqlite3 'file:db.sqlite?mode=ro&immutable=1'`); **never open the live file
+with the host's tools**. `ops/backup/st-backup-nas.sh` checks it that way
+before publishing it.
 
-**Web Push subscriptions (#560).** `push_subscriptions` is backed up
-from v14 on. Backups taken before #560 do not have it: restore logs
-`no push_subscriptions.jsonl although the backup is schema vN`, and every
-browser has to subscribe again, as before.
-
-What a row is worth to someone who reads the backup:
+**Web Push subscriptions (#560).** What a row is worth to someone who reads the backup:
 - **Outside the deployment, nothing that pushes.** The frontend always
   subscribes with this deployment's `applicationServerKey`, and push
   services only accept a message signed with `VAPID_PRIVATE_KEY`. That key
@@ -666,8 +674,7 @@ Restore still restores the rows, but warns when the target's key differs
 (push services answer 403, which is not a "gone" status, so nothing prunes
 the rows) or is unset (nothing is sent). Two ways out:
 - install the source's `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`; or
-- clear the rows (`DELETE FROM push_subscriptions` on the D1, or only the
-  rows created before the restore) and have each user turn notifications
+- clear the rows (`DELETE FROM push_subscriptions`) and have each user turn notifications
   **off and then on**. Turning them on while the browser still holds a
   subscription for the old key fails, and `GET /api/push/status` keeps
   answering `subscribed: true` while a row exists.
@@ -675,27 +682,23 @@ the rows) or is unset (nothing is sent). Two ways out:
 A backup taken while push was not configured records no key; its rows are
 restored without the warning.
 
-On `--force`, `push_subscriptions` is replayed with `ON CONFLICT DO
-NOTHING`, unlike the other tables: when the target has a newer row for the
-same endpoint (a browser that switched accounts), the target's row wins,
-and the log line counts it (`N kept from the target`). A malformed row
-still fails the restore.
-
-**File permissions.** `push_subscriptions.jsonl` gets the same modes as every
-other file in the backup: 0640 in the `BACKUP_GROUP_GID` group in a daily
-`20*` backup, 0600 everywhere else (see "Who can read a backup (#562)" above).
-
 Restore guards:
 
-- **Non-empty target** (any `users`/`sessions` rows) refuses without
-  `--force`. Replays use `INSERT OR REPLACE` (`ON CONFLICT DO
-  NOTHING` for `push_subscriptions`, see above), so a `--force` re-run over a
-  partial restore converges.
+- **Existing database** (or a leftover `-wal`/`-shm`/`-journal` of one)
+  refuses without `--force`.
+- **Nothing else may have the database open**, `--force` included. The restore
+  takes it out of WAL mode, which fails while any other connection exists, and
+  holds an exclusive lock until the rename. A refusal changes nothing: stop the
+  backend and repeat. If the installed file is not a database, or is damaged,
+  the restore cannot tell and says so (`errcode 26`): make sure the backend is
+  stopped, move `db.sqlite` and any `db.sqlite-wal`/`-shm`/`-journal` somewhere
+  else by hand, and run it again.
 - **`SECRETS_ENCRYPTION_KEY` mismatch aborts before any write** and has
   NO `--force` override — a wrong key silently corrupts every secret with
   no rotation path (see docs/SECRETS_ENCRYPTION_KEY.md). The check is one
-  decrypt round-trip on a sample blob from the dump; the key must travel
+  decrypt round-trip on a sample blob of the snapshot; the key must travel
   to the destination separately from the backup itself.
+- An older schema is restored as it is; the backend migrates it when it starts.
 - Workspace tarballs are entry-checked before extraction (paths must stay
   under `<sid>/`, `.uploads/<sid>/`, `.conversations/<sid>/` or
   `.st-control/<sid>/` — no traversal).
@@ -705,7 +708,7 @@ Restore guards:
   Restore keeps them out of the live extraction, stages them under
   `<WORKSPACE_ROOT>/.restore-evidence/<backup>-<random>/` (0700, never read
   by the backend; remove it by hand when no longer needed) and installs
-  nothing of them. Old and new backups are both accepted.
+  nothing of them.
 - **Tampered backups.** Every `workspaces/<name>.tar.gz` must be named
   after a session listed in that backup's manifest (refused before any
   write otherwise); a session's root dirs must be directories, and nothing
@@ -744,8 +747,8 @@ nothing else:
 What that backup is: a complete, restorable archive of every workspace, in
 which the listed files may hold a mix of old and new content, a
 zero-padded tail (`shrank`), or be missing (`removed`); files not listed
-are as of the moment tar read them, and different workspaces and the D1
-rows are not from the same instant. It is a recovery point, not a
+are as of the moment tar read them, and different workspaces and the
+database are not from the same instant. It is a recovery point, not a
 consistent snapshot. Check the manifest:
 
 ```bash

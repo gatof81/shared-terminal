@@ -4,20 +4,16 @@
  *
  *   npm run db:migrate-check -- <backupDir>
  *
- * `<backupDir>` is a directory written by `npm run backup` (one
- * `<table>.jsonl` per table + `manifest.json`). The check:
+ * `<backupDir>` is a directory written by `npm run backup`. The check:
  *
- *   1. builds a fresh temporary SQLite file (removed at the end) at the
- *      backup's schema version through the real `migrateDb()`, i.e. the
- *      same ledger path a deployment runs, stopped at that version;
- *   2. loads every table of `backup.ts`'s TABLES list, in its order, with
- *      explicit-column INSERTs (as `restore` does);
- *   3. records, per table, the row count and a SHA-256 over every row's
- *      pre-existing columns in the table's backup ORDER BY;
- *   4. runs `migrateDb()` again, which applies the pending migrations;
- *   5. checks: counts and hashes unchanged, every pending migration in
- *      `schema_migrations`, new tables empty, no foreign key violation,
- *      `integrity_check` ok.
+ *   1. verifies its `db.sqlite` against the manifest, as `restore` does;
+ *   2. copies it to a private temporary file (removed at the end);
+ *   3. records, per table, the row count and a SHA-256 over every row;
+ *   4. runs the real `migrateDb()` on the copy, which applies the pending
+ *      migrations;
+ *   5. checks: counts and hashes (of the pre-existing columns) unchanged,
+ *      every pending migration in `schema_migrations`, new tables empty, no
+ *      foreign key violation, `integrity_check` ok.
  *
  * Output is counts, hashes and verdicts ONLY — never a row, a column value
  * or an SQLite error that could echo one (`env_vars`, secret blobs and
@@ -29,34 +25,12 @@
 
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-
-// ── node:sqlite, typed narrowly (the repo's @types/node predates it) ────────
-
-interface SqliteStatement {
-	all(...params: unknown[]): unknown[];
-	get(...params: unknown[]): unknown;
-	run(...params: unknown[]): { changes: number | bigint };
-}
-interface SqliteDb {
-	prepare(sql: string): SqliteStatement;
-	exec(sql: string): void;
-	close(): void;
-}
-
-function openLocalDb(file: string): SqliteDb {
-	// Any absolute path anchors createRequire; builtins resolve the same.
-	const req = createRequire(path.join(process.cwd(), "migrate-check.js"));
-	let mod: { DatabaseSync: new (p: string) => SqliteDb };
-	try {
-		mod = req("node:sqlite") as typeof mod;
-	} catch {
-		throw new RefusedError("node:sqlite is not available in this Node.js (needs ≥ 22.13)");
-	}
-	return new mod.DatabaseSync(file);
-}
+import type { DatabaseSync } from "node:sqlite";
+import { readManifest, verifyBackupDatabase } from "./backup.js";
+import { closeDb, MIGRATIONS, migrateDb, openDb } from "./db.js";
+import { fkViolations, integrityOk, openSnapshot, quoteIdent, tableNames } from "./dbSnapshot.js";
 
 // ── Report ──────────────────────────────────────────────────────────────────
 
@@ -69,10 +43,6 @@ export class RefusedError extends Error {
 
 export interface TableCheck {
 	name: string;
-	/** Lines in `<table>.jsonl`; null when the file is absent. */
-	jsonlRows: number | null;
-	/** What the manifest says was exported; null when it does not list the table. */
-	manifestRows: number | null;
 	rowsBefore: number;
 	rowsAfter: number;
 	hashBefore: string;
@@ -89,307 +59,177 @@ export interface CheckReport {
 	/** Tables that did not exist at the backup's schema, with their row count after the migration (must be 0). */
 	newTables: Array<{ name: string; rows: number }>;
 	ledger: { versions: number; max: number };
-	foreignKeys: { before: number; after: number };
+	foreignKeys: number;
 	integrity: string;
 	failures: string[];
-}
-
-interface Manifest {
-	version: number;
-	createdAt: string;
-	schemaVersion: number;
-	tables: Record<string, number>;
-}
-
-const SAFE_COL = /^\w+$/;
-
-function quoteIdent(name: string): string {
-	if (!SAFE_COL.test(name)) throw new RefusedError("unsafe identifier in the schema or backup");
-	return `"${name}"`;
 }
 
 // ── The check ───────────────────────────────────────────────────────────────
 
 export interface CheckOptions {
-	/** The migration run after loading; defaults to the real `migrateDb`. Tests inject one. */
+	/** The migration run on the copy; defaults to the real `migrateDb`. Tests inject one. */
 	migrate?: () => Promise<void>;
 }
+
+/** The ledger is judged apart: it must change. */
+const LEDGER = "schema_migrations";
 
 export async function runMigrateCheck(
 	backupDir: string,
 	opts: CheckOptions = {},
 ): Promise<CheckReport> {
-	const manifest = await readManifest(backupDir);
-	// A private temporary file (0700 directory), gone at the end: `migrateDb()`
-	// runs in db.ts's worker, so the rows this connection loads must be in a
-	// file both can open. Never `DB_PATH`.
-	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "st-migrate-check-db-"));
-	const file = path.join(tmp, "db.sqlite");
-	const { MIGRATIONS, closeDb, migrateDb, openDb } = await import("./db.js");
-	let db: SqliteDb | null = null;
-	try {
-		await openDb({ path: file, create: true });
-		db = openLocalDb(file);
-		db.exec("PRAGMA synchronous = OFF");
-		const { TABLES } = await import("./backup.js");
-		const latest = Math.max(...MIGRATIONS.map((m) => m.version));
-		// The gate is for whatever this build adds over the backup: a backup
-		// already at the build's latest version has nothing to prove.
-		if (manifest.schemaVersion >= latest) {
-			throw new RefusedError(
-				`backup is already at schema v${manifest.schemaVersion} (≥ v${latest}, this build's latest): take the backup BEFORE deploying the migration`,
-			);
-		}
-
-		// 1. The backup's schema, through the real ledger path: the versions
-		//    above it are pre-recorded so `migrateDb()` stops there, then removed.
-		db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
-			version     INTEGER PRIMARY KEY,
-			description TEXT NOT NULL,
-			applied_at  TEXT NOT NULL DEFAULT (datetime('now'))
-		)`);
-		const hold = db.prepare("INSERT INTO schema_migrations (version, description) VALUES (?, ?)");
-		for (const m of MIGRATIONS) if (m.version > manifest.schemaVersion) hold.run(m.version, "held");
-		await migrateDb();
-		db.prepare("DELETE FROM schema_migrations WHERE version > ?").run(manifest.schemaVersion);
-
-		// 2. The rows. Foreign keys off while loading (D1 enforces them; any
-		//    violation in the data is reported by foreign_key_check below).
-		db.exec("PRAGMA foreign_keys = OFF");
-		const failures: string[] = [];
-		const present = new Set(
-			(
-				db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
-					name: string;
-				}>
-			).map((r) => r.name),
+	const { manifest, snapshot } = await readBackup(backupDir);
+	const latest = Math.max(...MIGRATIONS.map((m) => m.version));
+	// The gate is for whatever this build adds over the backup: a backup
+	// already at the build's latest version has nothing to prove.
+	if (manifest.schemaVersion >= latest) {
+		throw new RefusedError(
+			`backup is already at schema v${manifest.schemaVersion} (≥ v${latest}, this build's latest): take the backup BEFORE deploying the migration`,
 		);
-		const loaded: Array<{ name: string; orderBy: string; cols: string[]; check: TableCheck }> = [];
-		for (const t of TABLES) {
-			const lines = await readJsonlLines(backupDir, t.name);
-			const manifestRows =
-				typeof manifest.tables?.[t.name] === "number" ? manifest.tables[t.name] : null;
-			if (!present.has(t.name)) {
-				if (lines !== null && lines.length > 0) {
-					failures.push(
-						`${t.name}: rows in the backup for a table schema v${manifest.schemaVersion} does not have`,
-					);
-				}
-				continue;
-			}
-			const check: TableCheck = {
-				name: t.name,
-				jsonlRows: lines?.length ?? null,
-				manifestRows,
-				rowsBefore: 0,
+	}
+	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "st-migrate-check-db-"));
+	let db: DatabaseSync | null = null;
+	try {
+		const file = path.join(tmp, "db.sqlite");
+		await fs.copyFile(snapshot, file);
+		await fs.chmod(file, 0o600);
+
+		// Before.
+		db = openSnapshot(file);
+		const columns = new Map<string, string[]>();
+		const tables: TableCheck[] = [];
+		for (const name of tableNames(db)) {
+			const cols = columnsOf(db, name);
+			columns.set(name, cols);
+			if (name === LEDGER) continue;
+			const { rows, hash } = digest(db, name, cols);
+			tables.push({
+				name,
+				rowsBefore: rows,
 				rowsAfter: 0,
-				hashBefore: "",
+				hashBefore: hash,
 				hashAfter: "",
 				ok: true,
-			};
-			if (manifestRows !== null && (lines?.length ?? 0) !== manifestRows) {
-				failures.push(
-					`${t.name}: ${lines?.length ?? 0} row(s) in the file, manifest says ${manifestRows}`,
-				);
-				check.ok = false;
-			}
-			for (const [i, line] of (lines ?? []).entries()) {
-				const err = insertRow(db, t.name, line);
-				if (err) {
-					failures.push(`${t.name}: row ${i + 1} not loaded (${err})`);
-					check.ok = false;
-				}
-			}
-			loaded.push({ name: t.name, orderBy: t.orderBy, cols: columnsOf(db, t.name), check });
+			});
+		}
+		db.close();
+		db = null;
+
+		// The migration under test, as a deployment runs it.
+		await openDb({ path: file });
+		try {
+			await (opts.migrate ?? migrateDb)();
+		} finally {
+			await closeDb(); // checkpoints: the file alone is the whole database again
 		}
 
-		// 3. Before.
-		for (const l of loaded) {
-			const s = snapshot(db, l.name, l.cols, l.orderBy);
-			l.check.rowsBefore = s.rows;
-			l.check.hashBefore = s.hash;
+		// After.
+		db = openSnapshot(file);
+		const failures: string[] = [];
+		const after = new Set(tableNames(db));
+		for (const t of tables) {
+			if (!after.has(t.name)) {
+				t.ok = false;
+				failures.push(`${t.name}: the table is gone`);
+				continue;
+			}
+			const kept = columnsOf(db, t.name);
+			if (!columns.get(t.name)!.every((c) => kept.includes(c))) {
+				t.ok = false;
+				failures.push(`${t.name}: a pre-existing column is gone`);
+				continue;
+			}
+			const { rows, hash } = digest(db, t.name, columns.get(t.name)!);
+			t.rowsAfter = rows;
+			t.hashAfter = hash;
+			if (rows !== t.rowsBefore || hash !== t.hashBefore) {
+				t.ok = false;
+				failures.push(`${t.name}: content of the pre-existing columns changed`);
+			}
 		}
-		const fkBefore = fkViolations(db);
-
-		// 4. The migration under test, as a deployment runs it.
-		await (opts.migrate ?? migrateDb)();
-
 		// Tables the pending migrations create start empty: a migration that
 		// copied or invented rows would show up here.
 		const newTables: Array<{ name: string; rows: number }> = [];
-		for (const r of db
-			.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-			.all() as Array<{
-			name: string;
-		}>) {
-			if (present.has(r.name) || r.name.startsWith("sqlite_")) continue;
-			const rows = count(db, `SELECT COUNT(*) AS n FROM ${quoteIdent(r.name)}`);
-			newTables.push({ name: r.name, rows });
-			if (rows !== 0) failures.push(`${r.name}: new table has ${rows} row(s) after the migration`);
-		}
-
-		// 5. After.
-		for (const l of loaded) {
-			const s = snapshot(db, l.name, l.cols, l.orderBy);
-			l.check.rowsAfter = s.rows;
-			l.check.hashAfter = s.hash;
-			if (s.rows !== l.check.rowsBefore || s.hash !== l.check.hashBefore) {
-				l.check.ok = false;
-				failures.push(`${l.name}: content of the pre-existing columns changed`);
-			}
-			if (l.check.jsonlRows !== null && l.check.rowsBefore !== l.check.jsonlRows)
-				l.check.ok = false;
+		for (const name of after) {
+			if (columns.has(name)) continue;
+			const [r] = db.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`).all() as Array<{
+				n: number;
+			}>;
+			const rows = r?.n ?? 0;
+			newTables.push({ name, rows });
+			if (rows !== 0) failures.push(`${name}: new table has ${rows} row(s) after the migration`);
 		}
 		const versions = (
-			db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as Array<{
-				version: number;
-			}>
+			db.prepare(`SELECT version FROM ${LEDGER}`).all() as Array<{ version: number }>
 		).map((r) => r.version);
-		const ledger = {
-			versions: versions.length,
-			max: versions.length > 0 ? Math.max(...versions) : 0,
-		};
 		for (const m of MIGRATIONS)
 			if (m.version > manifest.schemaVersion && !versions.includes(m.version))
 				failures.push(`schema_migrations: v${m.version} not recorded`);
-		const fkAfter = fkViolations(db);
-		if (fkAfter > 0)
-			failures.push(`foreign_key_check: ${fkAfter} violation(s) after the migration`);
-		const integrity = String(
-			(db.prepare("PRAGMA integrity_check").get() as Record<string, unknown>)?.integrity_check ??
-				"unknown",
-		);
+		const foreignKeys = fkViolations(db);
+		if (foreignKeys > 0)
+			failures.push(`foreign_key_check: ${foreignKeys} violation(s) after the migration`);
+		const integrity = integrityOk(db) ? "ok" : "not ok";
 		if (integrity !== "ok") failures.push("integrity_check: not ok");
 
+		const ledger = { versions: versions.length, max: Math.max(0, ...versions) };
 		return {
 			ok: failures.length === 0,
 			backupCreatedAt: manifest.createdAt,
 			schemaFrom: manifest.schemaVersion,
 			schemaTo: ledger.max,
-			tables: loaded.map((l) => l.check),
+			tables,
 			newTables,
 			ledger,
-			foreignKeys: { before: fkBefore, after: fkAfter },
-			integrity: integrity === "ok" ? "ok" : "not ok",
+			foreignKeys,
+			integrity,
 			failures,
 		};
 	} finally {
 		db?.close();
-		await closeDb();
 		await fs.rm(tmp, { recursive: true, force: true });
 	}
 }
 
-async function readManifest(dir: string): Promise<Manifest> {
-	let raw: string;
+/** Every reason here is made of names, counts and versions, never of a value. */
+async function readBackup(dir: string) {
 	try {
-		raw = await fs.readFile(path.join(dir, "manifest.json"), "utf8");
-	} catch {
-		throw new RefusedError(
-			`${dir} has no readable manifest.json — not a complete backup (interrupted run?)`,
-		);
-	}
-	let m: Manifest;
-	try {
-		m = JSON.parse(raw) as Manifest;
-	} catch {
-		throw new RefusedError("manifest.json is not valid JSON");
-	}
-	if (m?.version !== 1 || !Number.isInteger(m.schemaVersion) || typeof m.createdAt !== "string") {
-		throw new RefusedError("manifest.json is not a backup manifest this tool understands");
-	}
-	return m;
-}
-
-async function readJsonlLines(dir: string, table: string): Promise<string[] | null> {
-	let raw: string;
-	try {
-		raw = await fs.readFile(path.join(dir, `${table}.jsonl`), "utf8");
+		const manifest = await readManifest(dir);
+		return { manifest, snapshot: await verifyBackupDatabase(dir, manifest) };
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-		throw new RefusedError(`${table}.jsonl is not readable`);
-	}
-	return raw.split("\n").filter((l) => l.trim() !== "");
-}
-
-/**
- * One row, by explicit column list (as `restore`). Returns a reason on
- * failure — built from column NAMES and SQLite's error class only, never
- * from a value: SQLite messages can quote one (a CHECK, a datatype
- * mismatch), so they are not passed through.
- */
-function insertRow(db: SqliteDb, table: string, line: string): string | null {
-	let row: Record<string, unknown>;
-	try {
-		row = JSON.parse(line) as Record<string, unknown>;
-	} catch {
-		return "not JSON";
-	}
-	if (!row || typeof row !== "object" || Array.isArray(row)) return "not an object";
-	const cols = Object.keys(row);
-	for (const c of cols) if (!SAFE_COL.test(c)) return "unsafe column name";
-	const values: Array<string | number | null> = [];
-	for (const c of cols) {
-		const v = row[c];
-		if (v === null || typeof v === "string" || typeof v === "number") values.push(v);
-		else if (typeof v === "boolean") values.push(v ? 1 : 0);
-		else return `non-scalar value in column ${c}`;
-	}
-	try {
-		db.prepare(
-			`INSERT INTO ${quoteIdent(table)} (${cols.map(quoteIdent).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
-		).run(...values);
-		return null;
-	} catch (err) {
-		const msg = (err as Error).message;
-		// Constraint and schema errors name columns; anything else is summarised.
-		const unknown = /no column named (\w+)/.exec(msg);
-		if (unknown) return `unknown column ${unknown[1]}`;
-		if (/UNIQUE constraint failed/.test(msg)) return "UNIQUE constraint failed";
-		if (/NOT NULL constraint failed/.test(msg)) return "NOT NULL constraint failed";
-		if (/CHECK constraint failed/.test(msg)) return "CHECK constraint failed";
-		return "rejected by SQLite";
+		throw new RefusedError((err as Error).message);
 	}
 }
 
-function columnsOf(db: SqliteDb, table: string): string[] {
+function columnsOf(db: DatabaseSync, table: string): string[] {
 	return (db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all() as Array<{ name: string }>)
 		.map((c) => c.name)
 		.sort();
 }
 
-function count(db: SqliteDb, sql: string): number {
-	return Number((db.prepare(sql).get() as { n: number }).n);
-}
-
-/** Rows and a SHA-256 over the given columns, in the backup's deterministic order. */
-function snapshot(
-	db: SqliteDb,
-	table: string,
-	cols: string[],
-	orderBy: string,
-): { rows: number; hash: string } {
-	const order = orderBy
-		.split(",")
-		.map((c) => quoteIdent(c.trim()))
-		.join(", ");
+/**
+ * Rows and a SHA-256 over the given columns, in an order that depends on them
+ * alone. Type and bytes of each value: node:sqlite reads a TEXT only up to its
+ * first NUL, and an integer past 2^53 not at all.
+ */
+function digest(db: DatabaseSync, table: string, cols: string[]): { rows: number; hash: string } {
+	const values = cols.flatMap((c) => [
+		`typeof(${quoteIdent(c)})`,
+		`CAST(${quoteIdent(c)} AS BLOB)`,
+	]);
 	const rows = db
 		.prepare(
-			`SELECT ${cols.map(quoteIdent).join(", ")} FROM ${quoteIdent(table)} ORDER BY ${order}`,
+			`SELECT ${values.map((v, i) => `${v} AS v${i}`).join(", ")} FROM ${quoteIdent(table)} ORDER BY ${values.map((_, i) => i + 1).join(", ")}`,
 		)
-		.all() as Array<Record<string, unknown>>;
+		.all() as Array<Record<string, string | Uint8Array | null>>;
 	const h = createHash("sha256");
 	h.update(`${table}\n${cols.join(",")}\n`);
-	for (const r of rows) {
-		// Typed: a number and the same digits as a string hash differently.
-		h.update(JSON.stringify(cols.map((c) => [typeof r[c], r[c]])));
-		h.update("\n");
-	}
+	for (const r of rows)
+		for (const [i] of values.entries()) {
+			const v = r[`v${i}`] ?? "";
+			h.update(`${v.length}:`);
+			h.update(v);
+		}
 	return { rows: rows.length, hash: h.digest("hex") };
-}
-
-function fkViolations(db: SqliteDb): number {
-	return db.prepare("PRAGMA foreign_key_check").all().length;
 }
 
 // ── Output ──────────────────────────────────────────────────────────────────
@@ -401,19 +241,15 @@ export function formatReport(dir: string, r: CheckReport): string {
 	out.push(`  backup of ${r.backupCreatedAt}, schema v${r.schemaFrom} → v${r.schemaTo}`);
 	const w = Math.max(...r.tables.map((t) => t.name.length), 5);
 	for (const t of r.tables) {
-		const src =
-			t.manifestRows === null
-				? `file ${t.jsonlRows ?? "absent"}`
-				: `file ${t.jsonlRows ?? "absent"}, manifest ${t.manifestRows}`;
 		out.push(
-			`  ${t.name.padEnd(w)}  rows ${t.rowsBefore} → ${t.rowsAfter} (${src})  sha256 ${t.hashBefore} → ${t.hashAfter === t.hashBefore ? "same" : t.hashAfter}  ${t.ok ? "OK" : "FAIL"}`,
+			`  ${t.name.padEnd(w)}  rows ${t.rowsBefore} → ${t.rowsAfter}  sha256 ${t.hashBefore} → ${t.hashAfter === t.hashBefore ? "same" : t.hashAfter}  ${t.ok ? "OK" : "FAIL"}`,
 		);
 	}
 	out.push(`  schema_migrations: ${r.ledger.versions} version(s), max v${r.ledger.max}`);
 	for (const t of r.newTables)
 		out.push(`  new table ${t.name}: ${t.rows} row(s)  ${t.rows === 0 ? "OK" : "FAIL"}`);
 	out.push(
-		`  foreign_key_check: ${r.foreignKeys.after} violation(s) after (${r.foreignKeys.before} before)  ${r.foreignKeys.after === 0 ? "OK" : "FAIL"}`,
+		`  foreign_key_check: ${r.foreignKeys} violation(s) after  ${r.foreignKeys === 0 ? "OK" : "FAIL"}`,
 	);
 	out.push(`  integrity_check: ${r.integrity}  ${r.integrity === "ok" ? "OK" : "FAIL"}`);
 	for (const f of r.failures) out.push(`  - ${f}`);
@@ -423,7 +259,6 @@ export function formatReport(dir: string, r: CheckReport): string {
 
 /* c8 ignore start — argv shell, exercised by hand on the host */
 if (typeof require !== "undefined" && require.main === module) {
-	process.env.LOG_LEVEL ??= "warn";
 	const dir = process.argv[2];
 	if (!dir || process.argv.length > 3) {
 		process.stderr.write("usage: npm run db:migrate-check -- <backupDir>\n");

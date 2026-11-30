@@ -409,7 +409,7 @@ transaction across calls, and a requeue or a runner's write can land between two
   scope whose request was deleted (shown without it); a topic link answers «La conversación ya no existe».
 - `/ws/acp` sends `{type: "deleted", conversationId, projectId}` or `{type: "deleted", projectId}` /
   `{type: "deleted", agent}`; open tabs reload.
-- **A backup taken before the deletion brings it back on restore** (backup format unchanged).
+- **A backup taken before the deletion brings it back on restore**.
 - **An archived project** is out of reach: the three verbs answer 404 for it (`ownsProject` and the topic
   read require `archived_at IS NULL`), so neither its topics nor its Archive can be deleted — archived projects
   are not touched (#13's approved scope).
@@ -658,7 +658,7 @@ session.
   message from its log — re-posting a result whose answer was lost, releasing one that never reached
   the prompt, `uncertain` otherwise.
 - **Logs:** `/tmp/st-acp-runner.log` in the container; backend lines prefixed `[acp]`.
-- **Backup & restore** include `acp_agents`, `agent_messages` and `agent_questions`, and the
+- **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
 - **Deleting.** A soft delete keeps the agent (restartable). A hard delete of an agent's session:
