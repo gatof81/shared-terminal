@@ -2120,6 +2120,23 @@ export interface AcpTaskPage {
 	nextDone: string | null;
 }
 
+/** One entry of a task's history: `data` per kind (the v29 triggers). */
+export interface TaskEvent {
+	id: number;
+	actor: string;
+	kind: string;
+	data: Record<string, unknown> | null;
+	at: string;
+}
+
+/** GET /api/acp/tasks/:id: its root (a child's) or its tasks (a root's), and its latest history. */
+export interface AcpTaskShow {
+	task: AcpTask;
+	parent: AcpTask | null;
+	children: AcpTask[];
+	events: TaskEvent[];
+}
+
 export interface AcpTaskSummary {
 	open: number;
 	blocked: number;
@@ -2253,6 +2270,7 @@ export const acpTasks = (
 	if (cursor.doneBefore !== undefined) q.set("doneBefore", cursor.doneBefore);
 	return acpJson<AcpTaskPage>(`/tasks?${q}`);
 };
+export const acpTask = (id: number) => acpJson<AcpTaskShow>(`/tasks/${id}`);
 export const acpTaskSummary = (projectId: string) =>
 	acpJson<AcpTaskSummary>(`/tasks/summary?project=${encodeURIComponent(projectId)}`);
 export const acpSetProject = (name: string, projectId: string | null) =>

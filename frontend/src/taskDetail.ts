@@ -1,0 +1,631 @@
+// taskDetail.ts — a task's (or a goal's) detail, over the board (4B F2): a
+// 440 px panel where there is room, a screen of its own on a phone.
+//
+// Its row is the board's (taskStore.ts), so it lives with it; its history,
+// the rest of its family and a task of a page not read come from one read of
+// their own (GET /api/acp/tasks/:id), made again — debounced — when a frame
+// says the task, its goal or one of its tasks changed, and after a reconnect.
+
+import { revealInTopic } from "./acpConversation.js";
+import { onInbox } from "./acpInboxStore.js";
+import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
+import { type AcpTask, type AcpTaskShow, acpTask, type TaskLink } from "./api.js";
+import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
+import { railWorks, topicTitle } from "./projectRail.js";
+import { depth, navigateProject, projectRouteHash } from "./router.js";
+import { icon } from "./taskIcons.js";
+import {
+	type ActivityLine,
+	type Board,
+	childrenOf,
+	declaredBy,
+	eventText,
+	type Flag,
+	GROUPS,
+	goalIds,
+	joined,
+	newest,
+	PRIORITY,
+	STATUS,
+	when,
+} from "./taskModel.js";
+import { activityEl, flagEl, prLabel, signalsOf, taskLink, who } from "./taskParts.js";
+import { boardNow, onTasks, tasksNow } from "./taskStore.js";
+import { openTools } from "./toolsView.js";
+import { button, el, syncChildren } from "./ui.js";
+
+const REREAD_MS = 400;
+/** History entries shown until «Ver todo». */
+const SHORT_HISTORY = 5;
+
+// ── Elements ────────────────────────────────────────────────────────────────
+
+export const detailHeader = el("div", "pv-header ps-topic-head tb-detail-head");
+const back = el("a", "btn btn-icon tb-detail-back", "‹");
+const close = button("✕", "btn btn-icon tb-detail-close", () => closeDetail(), "Cerrar el detalle");
+const crumb = el("p", "tb-crumb");
+detailHeader.append(back, close, crumb);
+
+export const detailEl = el("aside", "tb-detail");
+const titleEl = el("h2", "tb-detail-title");
+titleEl.id = "tb-detail-title";
+titleEl.tabIndex = -1;
+detailEl.setAttribute("aria-labelledby", titleEl.id);
+const body = el("div", "tb-detail-body");
+// A scroller with, at times, nothing in it to focus.
+body.tabIndex = 0;
+body.setAttribute("role", "group");
+body.setAttribute("aria-labelledby", titleEl.id);
+
+back.addEventListener("click", (e) => {
+	if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+	e.preventDefault();
+	if (opener !== "other" && depth() > 0) history.back();
+	else closeDetail();
+});
+
+// ── State ───────────────────────────────────────────────────────────────────
+
+let pid: string | null = null;
+let id: number | null = null;
+let opener: "board" | "topic" | "other" = "other";
+/** The detail's own read (null: not read yet). */
+let shown: AcpTaskShow | null = null;
+let failed: "" | "missing" | "error" = "";
+let allHistory = false;
+let gen = 0;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let dueOnShow = false;
+let focusDue = false;
+
+/** The detail of task `taskId` is open (`from`: what opened it, when it was opened now). */
+export function showDetail(
+	projectId: string,
+	taskId: number,
+	from: "board" | "topic" | "other",
+): void {
+	if (pid === projectId && id === taskId) return;
+	// From one detail to another (its goal, a task of it): the way back stays.
+	if (id === null) opener = from;
+	gen++;
+	pid = projectId;
+	id = taskId;
+	shown = null;
+	failed = "";
+	allHistory = false;
+	focusDue = true;
+	if (timer) clearTimeout(timer);
+	timer = null;
+	body.scrollTop = 0;
+	void load();
+	paint();
+}
+
+export function hideDetail(): void {
+	gen++;
+	pid = null;
+	id = null;
+	shown = null;
+	if (timer) clearTimeout(timer);
+	timer = null;
+	dueOnShow = false;
+	detailEl.remove();
+}
+
+/** ✕, Esc: the board, with the focus on the card (taskBoard.ts). */
+function closeDetail(): void {
+	if (!pid) return;
+	if (opener === "board" && depth() > 0) history.back();
+	else navigateProject({ projectId: pid, page: "tasks" }, { replace: true });
+}
+
+document.addEventListener("keydown", (e) => {
+	if (e.key !== "Escape" || id === null || !detailEl.isConnected) return;
+	if (escapeHandledByDialog(e) || isAnyDialogOpen()) return;
+	e.preventDefault();
+	closeDetail();
+});
+
+let headerInPanel = true;
+/** Where the header row goes: on top of the panel (wide) or in the app's header (a phone). */
+export function placeDetailHeader(inPanel: boolean): void {
+	headerInPanel = inPanel;
+	if (!inPanel && detailHeader.parentElement === detailEl) detailHeader.remove();
+	paint();
+}
+
+// ── Data ────────────────────────────────────────────────────────────────────
+
+async function load(): Promise<void> {
+	if (id === null) return;
+	const g = gen;
+	try {
+		const r = await acpTask(id);
+		if (g !== gen) return;
+		// A link to another project's task is not one of this board.
+		if (r.task.projectId !== pid) failed = "missing";
+		else {
+			shown = r;
+			failed = "";
+		}
+	} catch (err) {
+		if (g !== gen) return;
+		const { status } = err as { status?: number };
+		if (status === 404) failed = "missing";
+		// What was read stays; the next frame or «Reintentar» reads again.
+		else if (!shown) failed = "error";
+	}
+	paint();
+}
+
+function soon(): void {
+	if (timer || id === null) return;
+	const g = gen;
+	timer = setTimeout(() => {
+		timer = null;
+		if (g !== gen) return;
+		if (document.hidden) dueOnShow = true;
+		else void load();
+	}, REREAD_MS);
+}
+
+watchAcpEvents((ev: AcpLiveEvent) => {
+	if (id === null) return;
+	if (ev.type === "open") soon();
+	else if (ev.type === "task") {
+		const t = ev.task;
+		if (t.id === id || t.parentId === id || t.id === shown?.task.parentId) soon();
+	} else if (ev.type === "message" && ev.message.task_id === id && !onBoard()) soon();
+});
+document.addEventListener("visibilitychange", () => {
+	if (document.hidden || !dueOnShow) return;
+	dueOnShow = false;
+	void load();
+});
+onTasks(() => paint());
+onInbox(() => paint());
+
+function onBoard(): boolean {
+	return id !== null && boardNow(pid)?.tasks.has(id) === true;
+}
+
+/** Everything known around the task: the board's rows and this read's. */
+function family(): Board {
+	const extra = shown
+		? [shown.task, ...(shown.parent ? [shown.parent] : []), ...shown.children]
+		: [];
+	return joined(boardNow(pid), extra);
+}
+
+/** The task on screen as last known. */
+export function detailTask(): AcpTask | null {
+	if (id === null) return null;
+	return newest(boardNow(pid)?.tasks.get(id), shown?.task);
+}
+
+// ── Rendering ───────────────────────────────────────────────────────────────
+
+let queued = false;
+function paint(): void {
+	if (queued || id === null) return;
+	queued = true;
+	requestAnimationFrame(() => {
+		queued = false;
+		if (id !== null && pid !== null) render(pid);
+	});
+}
+
+/** Sections kept while what they show does not change (focus, selection, scroll). */
+const kept = new Map<string, { sig: string; el: HTMLElement }>();
+function part(key: string, sig: unknown, build: () => HTMLElement): HTMLElement {
+	const s = JSON.stringify([id, sig]);
+	let r = kept.get(key);
+	if (r?.sig !== s) {
+		r = { sig: s, el: build() };
+		kept.set(key, r);
+	}
+	return r.el;
+}
+
+function render(p: string): void {
+	const t = failed === "missing" ? null : detailTask();
+	const b = family();
+	const goal = t !== null && t.parentId === null && goalIds(b).has(t.id);
+	const parent = t?.parentId ? (b.tasks.get(t.parentId) ?? null) : null;
+	const fromTopic = opener === "topic" && depth() > 0;
+	const where = fromTopic ? "Volver a la conversación" : "Volver al tablero";
+	back.href = projectRouteHash({ projectId: p, page: "tasks" });
+	back.setAttribute("aria-label", where);
+	back.title = where;
+	const said = !t ? "" : goal ? "Objetivo" : parent ? `◆ ${parent.title}` : "Sin objetivo";
+	if (crumb.textContent !== said) crumb.textContent = said;
+	crumb.title = said;
+
+	const parts: HTMLElement[] = [];
+	if (!t) {
+		titleEl.textContent =
+			failed === "missing"
+				? "Esta tarea ya no existe"
+				: failed === "error"
+					? "No se pudo cargar la tarea"
+					: "Cargando…";
+		parts.push(titleEl);
+		if (failed === "missing")
+			parts.push(
+				part("missing", 0, () => {
+					const box = el("div");
+					box.append(button("Volver al tablero", "btn sm", () => closeDetail()));
+					return box;
+				}),
+			);
+		else if (failed === "error")
+			parts.push(
+				part("error", 0, () => {
+					const box = el("div");
+					box.append(
+						button("Reintentar", "btn sm primary", () => {
+							failed = "";
+							paint();
+							void load();
+						}),
+					);
+					return box;
+				}),
+			);
+	} else {
+		const heading = `#${t.id} ${goal ? "◆ " : ""}${t.title}`;
+		if (titleEl.dataset.said !== heading) {
+			titleEl.dataset.said = heading;
+			titleEl.replaceChildren(el("span", "tb-id", `#${t.id}`), ` ${goal ? "◆ " : ""}${t.title}`);
+		}
+		const stamp = shown && declaredBy(shown.events);
+		parts.push(
+			titleEl,
+			part("state", [t.status, stamp], () => {
+				const box = el("div", "tb-detail-state");
+				box.append(el("span", `tb-decl is-${t.status}`, STATUS[t.status]));
+				if (stamp)
+					box.append(
+						el(
+							"span",
+							"tb-detail-stamp",
+							`declarado por ${stamp.actor === "owner" ? "vos" : `@${stamp.actor}`} · ${when(stamp.at, Date.now())}`,
+						),
+					);
+				return box;
+			}),
+		);
+		const signals = signalsOf(t, b);
+		const declared = signals.flags.filter((f) => f.kind !== "contra");
+		if (declared.length || signals.approve)
+			parts.push(
+				part("flags", [declared, signals.approve], () => {
+					const box = el("div", "tb-signals tb-detail-flags");
+					for (const f of declared) box.append(flagEl(f));
+					if (signals.approve) box.append(el("p", "tb-flag is-approve", "Espera tu aprobación"));
+					return box;
+				}),
+			);
+		const contra = signals.flags.find((f) => f.kind === "contra");
+		// A goal's «Ahora» only when there is something: its tasks have theirs.
+		if (!goal || contra || signals.lines.length) parts.push(now(p, contra, signals.lines));
+		parts.push(fields(p, t, goal, parent));
+		if (goal) {
+			const spent = budget(t);
+			if (spent) parts.push(spent);
+			parts.push(children(p, t, b));
+		}
+		if (t.description)
+			parts.push(
+				part("desc", t.description, () =>
+					section("Descripción", el("div", "tb-desc", t.description)),
+				),
+			);
+		const links = linksSection(p, t, parent, b);
+		if (links) parts.push(links);
+		parts.push(history_(goal));
+		if (tasksNow().stale)
+			parts.push(
+				part("stale", 0, () =>
+					el(
+						"p",
+						"tb-detail-note",
+						"Los cambios en vivo están en pausa: el tablero no se pudo actualizar.",
+					),
+				),
+			);
+	}
+	syncChildren(body, parts);
+	syncChildren(detailEl, headerInPanel ? [detailHeader, body] : [body]);
+	if (focusDue && detailEl.isConnected && (t || failed)) {
+		focusDue = false;
+		titleEl.focus({ preventScroll: true });
+	}
+}
+
+function section(title: string, ...nodes: Array<HTMLElement | null>): HTMLElement {
+	const s = el("section", "tb-sec");
+	s.append(el("h3", "tb-sec-h", title));
+	for (const n of nodes) if (n) s.append(n);
+	return s;
+}
+
+function small(s: HTMLElement, text: string): HTMLElement {
+	s.querySelector("h3")?.append(" ", el("small", undefined, text));
+	return s;
+}
+
+/** «Ahora»: what the messages and works say; it never changes the declared state. */
+function now(p: string, contra: Flag | undefined, lines: ActivityLine[]): HTMLElement {
+	// The question's words come with Pendientes, read apart.
+	const built = lines.map((l) => activityEl(l, { go: (x) => leadsTo(p, x) }));
+	return part("now", [contra, lines, built.map((x) => x.textContent)], () => {
+		const box = el("div", "tb-now");
+		if (contra)
+			box.append(
+				flagEl({
+					kind: "contra",
+					text: `${contra.text}. El estado no se corrige solo: decidí si vuelve a En progreso o si eso se cierra.`,
+				}),
+			);
+		box.append(...built);
+		if (!box.childNodes.length)
+			box.append(el("p", "tb-detail-note", "Nadie está trabajando en esta tarea ahora."));
+		return small(section("Ahora", box), "según mensajes y trabajos · no cambia el estado");
+	});
+}
+
+/** Where a line of «Ahora» leads: its message in the topic, or the work's Herramientas. */
+function leadsTo(p: string, l: ActivityLine): { label: string; run: () => void } | null {
+	const { conversationId, messageId, workId, agent } = l.activity;
+	if (l.kind === "work" && workId)
+		return {
+			label: "Herramientas",
+			run: () => openTools({ agent, work: workId, tool: "git" }),
+		};
+	if (l.kind === "running" && conversationId && messageId)
+		return {
+			label: "Ver en el tema",
+			run: () => revealInTopic(p, conversationId, messageId, false),
+		};
+	return null;
+}
+
+function fields(p: string, t: AcpTask, goal: boolean, parent: AcpTask | null): HTMLElement {
+	const sig = [
+		t.assignee,
+		t.reviewer,
+		t.priority,
+		t.coordinator,
+		goal,
+		parent && [parent.id, parent.title, parent.coordinator],
+		t.parentId,
+		t.taskBudget,
+	];
+	return part("fields", sig, () => {
+		const dl = el("dl", "tb-fields");
+		const add = (k: string, ...v: Array<Node | string>) => {
+			const dd = el("dd");
+			dd.append(...v);
+			dl.append(el("dt", undefined, k), dd);
+		};
+		const nobody = () => el("span", "tb-detail-note", "nadie");
+		if (!goal) {
+			add("Responsable", t.assignee ? who(t.assignee) : nobody());
+			add("Revisa", t.reviewer ? who(t.reviewer) : "vos");
+		}
+		const coordinator = goal || t.parentId === null ? t.coordinator : parent?.coordinator;
+		if (goal || coordinator) add("Coordina", coordinator ? who(coordinator) : nobody());
+		add("Prioridad", PRIORITY[t.priority]);
+		if (!goal)
+			add(
+				"Objetivo",
+				t.parentId === null
+					? el("span", "tb-detail-note", "Sin objetivo")
+					: taskLink(p, t.parentId, `◆ ${parent?.title ?? `#${t.parentId}`}`),
+			);
+		const b = t.taskBudget;
+		if (!goal && b)
+			add("Pedidos", `${b.used}${b.limit === null ? "" : ` de ${b.limit}`} de esta tarea`);
+		return section("Datos", dl);
+	});
+}
+
+/** A goal's budget of agent requests. */
+function budget(t: AcpTask): HTMLElement | null {
+	const b = t.budget;
+	if (!b || b.limit === null) return null;
+	const { used, limit, exhausted } = b;
+	return part("budget", b, () => {
+		const meter = el("div", `tb-meter${exhausted ? " is-full" : ""}`);
+		meter.setAttribute("aria-hidden", "true");
+		const fill = el("i");
+		fill.style.width = `${limit > 0 ? Math.min(100, (used / limit) * 100) : 100}%`;
+		meter.append(fill);
+		const text = el(
+			"p",
+			"tb-budget-text",
+			exhausted
+				? `Agotado: ${used} de ${limit}. Los pedidos nuevos entre agentes se rechazan.`
+				: `${used} de ${limit} usados`,
+		);
+		return small(section("Presupuesto", meter, text), "pedidos entre agentes");
+	});
+}
+
+/** A goal's tasks, in the order one supervises. */
+function children(p: string, t: AcpTask, b: Board): HTMLElement {
+	const list = childrenOf(b, t.id);
+	const done = list.filter((c) => c.status === "done").length;
+	// All of them are here once this read answered (a goal's read has every task).
+	const far = shown ? `${done}/${list.length} terminadas` : "";
+	const sorted = GROUPS.flatMap((s) => list.filter((c) => c.status === s));
+	const sig = sorted.map((c) => [
+		c.id,
+		c.title,
+		c.status,
+		c.assignee,
+		c.blockedReason !== null,
+		c.contradiction,
+	]);
+	return part("children", [sig, far], () => {
+		const ul = el("ul", "tb-children");
+		for (const c of sorted) {
+			const li = el("li", "tb-child");
+			const main = el("span", "tb-child-main");
+			main.append(taskLink(p, c.id, c.title));
+			if (c.assignee) main.append(" ", who(c.assignee));
+			if (c.blockedReason && c.status !== "done")
+				main.append(" ", el("span", "tb-alert", "bloqueada"));
+			if (c.contradiction) main.append(" ", el("span", "tb-warn", "con actividad"));
+			li.append(main, el("span", "tb-child-status", STATUS[c.status]));
+			ul.append(li);
+		}
+		const none = sorted.length ? null : el("p", "tb-detail-note", "Todavía no tiene tareas.");
+		return small(section("Tareas", sorted.length ? ul : null, none), far);
+	});
+}
+
+// ── Links ───────────────────────────────────────────────────────────────────
+
+function linksSection(p: string, t: AcpTask, parent: AcpTask | null, b: Board): HTMLElement | null {
+	const topic = t.conversationId;
+	const origin = t.originMessageId ?? parent?.originMessageId ?? null;
+	const title = topic ? topicTitle(topic) : null;
+	const works = new Map(railWorks().map((w) => [w.id, w]));
+	const links = (t.links ?? []).filter((l) => l.kind !== "external");
+	if (!topic && !links.length) return null;
+	const sig = [
+		topic,
+		origin,
+		title,
+		links.map((l) => [
+			l.kind,
+			l.ref,
+			l.kind === "work" ? [works.get(l.ref)?.agent, works.get(l.ref)?.state] : null,
+			l.kind === "dep" ? depOf(t, b, l) : null,
+		]),
+	];
+	return part("links", sig, () => {
+		const ul = el("ul", "tb-links");
+		if (topic)
+			ul.append(
+				linkRow(
+					"chat",
+					[
+						title ? `«${title}»` : "La conversación",
+						el("span", "tb-detail-note", " · donde se pidió"),
+					],
+					{
+						label: "Abrir ›",
+						name: `Abrir ${title ? `«${title}»` : "la conversación"}, donde se pidió`,
+						run: () =>
+							origin !== null
+								? revealInTopic(p, topic, origin, false)
+								: navigateProject({ projectId: p, page: "conversation", conversationId: topic }),
+					},
+				),
+			);
+		for (const l of links) {
+			if (l.kind === "work") {
+				const w = works.get(l.ref);
+				const gone = w?.state === "cleaned";
+				ul.append(
+					linkRow(
+						"work",
+						[
+							el("span", "rail-mono", `⎇ ${l.ref}`),
+							...(gone ? [el("span", "tb-detail-note", " · limpiado")] : []),
+						],
+						w && !gone
+							? {
+									label: "Herramientas ›",
+									name: `Abrir el trabajo ${l.ref} en Herramientas`,
+									run: () => openTools({ agent: w.agent, work: w.id, tool: "git" }),
+								}
+							: null,
+					),
+				);
+			} else if (l.kind === "pr") {
+				const url = /^https:\/\//.test(l.ref) ? l.ref : null;
+				const li = linkRow("pr", [prLabel(l.ref)], null);
+				if (url) {
+					const github = /^https:\/\/github\.com\//.test(url);
+					const a = el("a", "tb-link-go", github ? "GitHub ↗" : "Abrir ↗");
+					a.href = url;
+					a.target = "_blank";
+					a.rel = "noopener noreferrer";
+					a.setAttribute(
+						"aria-label",
+						`${prLabel(l.ref)} en ${github ? "GitHub" : new URL(url).host} (pestaña nueva)`,
+					);
+					li.append(a);
+				}
+				ul.append(li);
+			} else {
+				const d = depOf(t, b, l);
+				const name = el("span");
+				name.append(
+					"Depende de ",
+					taskLink(p, Number(l.ref), `#${l.ref}${d.title ? ` ${d.title}` : ""}`),
+				);
+				ul.append(
+					linkRow("dep", [name, d.status ? ` (${STATUS[d.status].toLowerCase()})` : ""], null),
+				);
+			}
+		}
+		return section("Enlaces", ul);
+	});
+}
+
+function depOf(t: AcpTask, b: Board, l: TaskLink) {
+	const n = Number(l.ref);
+	const on = b.tasks.get(n);
+	const was = t.dependencies?.find((d) => d.taskId === n);
+	return { title: on?.title ?? was?.title ?? null, status: on?.status ?? was?.status ?? null };
+}
+
+function linkRow(
+	mark: "chat" | "work" | "pr" | "dep",
+	text: Array<Node | string>,
+	go: { label: string; name: string; run: () => void } | null,
+): HTMLElement {
+	const li = el("li", "tb-link-row");
+	const v = el("span", "tb-link-text");
+	v.append(...text);
+	if (mark !== "work") li.append(icon(mark));
+	li.append(v);
+	if (go) {
+		const b = button(go.label, "tb-link-go", go.run);
+		b.setAttribute("aria-label", go.name);
+		li.append(b);
+	}
+	return li;
+}
+
+// ── History ─────────────────────────────────────────────────────────────────
+
+function history_(goal: boolean): HTMLElement {
+	const events = shown ? [...shown.events].reverse() : null;
+	return part("history", [events?.[0]?.id ?? null, events?.length, allHistory, goal], () => {
+		if (!events) return section("Historial", el("p", "tb-detail-note", "Cargando…"));
+		const ol = el("ol", "tb-history");
+		for (const e of allHistory ? events : events.slice(0, SHORT_HISTORY)) {
+			const li = el("li");
+			const time = el("time", undefined, when(e.at, Date.now()));
+			time.dateTime = e.at;
+			const { who: by, text } = eventText(e, goal);
+			li.append(time, el("span", undefined, by ? `${by} ${text}` : text));
+			ol.append(li);
+		}
+		const s = section("Historial", ol);
+		if (!allHistory && events.length > SHORT_HISTORY)
+			s.append(
+				button(`Ver todo (${events.length})`, "tb-link", () => {
+					allHistory = true;
+					paint();
+				}),
+			);
+		return s;
+	});
+}

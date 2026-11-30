@@ -8,7 +8,8 @@
  *   #/projects/<pid>/c/<cid>  a topic (acpConversation.ts), the rail beside it
  *   #/projects/<pid>/archive[/<k>]  the Archive (acpArchive.ts): its list, or
  *                             one of its read-only chats, the rail beside it
- *   #/projects/<pid>/tasks    the task board (taskBoard.ts), the rail beside it
+ *   #/projects/<pid>/tasks[/<id>]  the task board (taskBoard.ts), the rail beside it,
+ *                             a task's detail over it (taskDetail.ts)
  *   #/projects/<pid>[/c/<cid>]/tools/…  Herramientas (toolsView.ts), over the
  *                             topic it was opened from
  *
@@ -106,13 +107,14 @@ import {
 import { renderSessionList, sessionListLoaded } from "./sessionCore.js";
 import { setTitlePage } from "./tabTitle.js";
 import {
-	boardHeader,
+	boardHeaderEl,
 	boardPage,
 	placeBoardHeader,
 	repaintBoard,
 	resetBoard,
 	suspendBoard,
 } from "./taskBoard.js";
+import { resetTasks, stopTasks } from "./taskStore.js";
 import {
 	hideTools,
 	leaveTools,
@@ -317,7 +319,16 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 		place(mainSlot, archivePage(r.projectId, archive, opener));
 	} else if (page === "tasks") {
 		suspendTopic();
-		place(mainSlot, boardPage(r.projectId));
+		// A detail opened by a tap: its way back is where it was opened from.
+		const opener =
+			prevPid !== r.projectId || fromHistory()
+				? "other"
+				: prevPage === "tasks"
+					? "board"
+					: prevPage === "conversation"
+						? "topic"
+						: "other";
+		place(mainSlot, boardPage(r.projectId, r.taskId ?? null, opener));
 	} else {
 		suspendTopic();
 		place(mainSlot, homeEl);
@@ -343,7 +354,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 			: page === "archive"
 				? archiveHeader.querySelector<HTMLElement>(".pv-title")
 				: page === "tasks"
-					? boardHeader.querySelector<HTMLElement>(".pv-title")
+					? boardHeaderEl().querySelector<HTMLElement>(".pv-title")
 					: homeTitle;
 		if (target?.offsetParent) target.focus({ preventScroll: true });
 		if (!projectsLoaded()) void loadProjects();
@@ -446,7 +457,7 @@ function placeSpace(): void {
 					shownPage === "archive"
 						? archiveHeader
 						: shownPage === "tasks"
-							? boardHeader
+							? boardHeaderEl()
 							: shownTopic
 								? topicHeader
 								: railHead,
@@ -483,7 +494,7 @@ function leaveSpace(): void {
 	railSlot.replaceChildren();
 	topicHeader.remove();
 	archiveHeader.remove();
-	boardHeader.remove();
+	stopTasks();
 	document.body.classList.remove("project-space-on", "ps-on-topic", "ps-gone");
 	// The header's project slot is only this space's: emptied AND hidden — an
 	// empty slot left shown covers the session bar's ⋯ on a phone. (Checking
@@ -837,6 +848,7 @@ export function resetProjects(): void {
 	resetTopic();
 	resetArchive();
 	resetBoard();
+	resetTasks();
 	resetTools();
 	resetInboxPanel();
 	resetInbox();

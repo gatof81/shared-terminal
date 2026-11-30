@@ -16,6 +16,7 @@ import type {
 	AcpWork,
 	TaskActivity,
 	TaskBudget,
+	TaskEvent,
 	TaskPriority,
 	TaskStatus,
 } from "./api.js";
@@ -509,4 +510,150 @@ export function summaryText(s: AcpTaskSummary): { text: string; warn: boolean } 
 	if (s.blocked) parts.push(`${s.blocked} ${s.blocked === 1 ? "bloqueada" : "bloqueadas"}`);
 	if (s.awaitingOwner) parts.push(`${s.awaitingOwner} por aprobar`);
 	return { text: parts.join(" · "), warn: s.blocked > 0 || s.awaitingOwner > 0 };
+}
+
+// ── A task's detail ─────────────────────────────────────────────────────────
+
+/** Of two copies of a task, the one that knows more (an equal version: the first). */
+export function newest(a: AcpTask | null | undefined, b: AcpTask | null | undefined) {
+	if (!a) return b ?? null;
+	return b && b.version > a.version ? b : a;
+}
+
+/** `a` with the tasks only a detail's read knows (done long ago, another page). */
+export function joined(b: Board | null, shown: readonly AcpTask[]): Board {
+	const tasks = new Map(shown.map((t) => [t.id, t]));
+	for (const t of b?.tasks.values() ?? []) tasks.set(t.id, newest(t, tasks.get(t.id)) as AcpTask);
+	return { tasks, nextOpen: b?.nextOpen ?? null, nextDone: b?.nextDone ?? null };
+}
+
+/** The declared state's author and time: the last event that set it. */
+export function declaredBy(events: readonly TaskEvent[]): { actor: string; at: string } | null {
+	for (let i = events.length - 1; i >= 0; i--) {
+		const e = events[i]!;
+		if (e.kind === "created" || Array.isArray(e.data?.status)) return { actor: e.actor, at: e.at };
+	}
+	return null;
+}
+
+const at = (n: unknown) => `@${String(n)}`;
+
+/**
+ * A history entry in words: who (`null`: nobody did it) and what they did —
+ * in the second person for the person. One write may have changed several
+ * fields: one phrase each.
+ */
+export function eventText(e: TaskEvent, goal: boolean): { who: string | null; text: string } {
+	const me = e.actor === "owner";
+	const v = (other: string, own: string) => (me ? own : other);
+	const d = e.data ?? {};
+	const what = goal ? "el objetivo" : "la tarea";
+	const said = (text: string) => ({
+		who: me ? "Vos" : e.actor === "system" ? null : at(e.actor),
+		text,
+	});
+	switch (e.kind) {
+		case "created":
+			return said(
+				`${v("creó", "creaste")} ${what}${
+					d.assignee ? ` y la ${v("asignó", "asignaste")} a ${at(d.assignee)}` : ""
+				}`,
+			);
+		case "link": {
+			const ref = String(d.ref ?? "");
+			const named =
+				d.kind === "work"
+					? `el trabajo ⎇ ${ref}`
+					: d.kind === "dep"
+						? `la dependencia de #${ref}`
+						: d.kind === "external"
+							? `una espera externa: «${ref}»`
+							: /^\d+$/.test(ref)
+								? `el PR #${ref}`
+								: `el PR ${ref}`;
+			return said(`${v("enlazó", "enlazaste")} ${named}`);
+		}
+		case "scope-approved":
+			return said(`${v("registró", "registraste")} la aprobación del alcance`);
+		case "budget-exhausted":
+			return {
+				who: null,
+				text: `Presupuesto ${d.budget === "task" ? "de la tarea " : ""}agotado (${String(d.used)}/${String(
+					d.limit,
+				)}): se rechazó un pedido de ${at(e.actor)}`,
+			};
+	}
+	const pair = (k: string): [unknown, unknown] | null => {
+		const x = d[k];
+		return Array.isArray(x) ? [x[0], x[1]] : null;
+	};
+	const out: string[] = [];
+	const st = pair("status");
+	if (st) {
+		const to = STATUS[st[1] as TaskStatus] ?? String(st[1]);
+		out.push(
+			e.kind === "approved"
+				? `${v("aprobó", "aprobaste")}: ${to}`
+				: e.kind === "reopened"
+					? `${v("reabrió", "reabriste")}: ${to}`
+					: `${v("movió", "moviste")} a ${to}`,
+		);
+	}
+	const as = pair("assignee");
+	if (as)
+		out.push(
+			as[1] === null
+				? `${v("quitó", "quitaste")} el responsable (${at(as[0])})`
+				: as[0] === null
+					? `${v("asignó", "asignaste")} a ${at(as[1])}`
+					: `${v("reasignó", "reasignaste")} de ${at(as[0])} a ${at(as[1])}`,
+		);
+	const co = pair("coordinator");
+	if (co)
+		out.push(
+			co[1] === null
+				? `${v("dejó", "dejaste")} ${what} sin coordinador`
+				: `${v("cambió", "cambiaste")} el coordinador${co[0] ? ` de ${at(co[0])}` : ""} a ${at(co[1])}`,
+		);
+	const re = pair("reviewer");
+	if (re)
+		out.push(
+			re[1] === null
+				? `${v("quitó", "quitaste")} el revisor`
+				: `${v("puso", "pusiste")} a ${at(re[1])} como revisor`,
+		);
+	const bl = pair("blockedReason");
+	if (bl)
+		out.push(
+			bl[1] === null
+				? v("desbloqueó la tarea", "desbloqueaste la tarea")
+				: `${v("bloqueó", "bloqueaste")}: «${String(bl[1])}»`,
+		);
+	const pr = pair("priority");
+	if (pr)
+		out.push(
+			`${v("cambió", "cambiaste")} la prioridad a ${PRIORITY[pr[1] as TaskPriority] ?? String(pr[1])}`,
+		);
+	const bu = pair("budgetLimit") ?? pair("requestsLimit");
+	if (bu)
+		out.push(
+			`${v("cambió", "cambiaste")} el presupuesto${bu[0] === null ? "" : ` de ${String(bu[0])}`} a ${String(bu[1])}`,
+		);
+	if (pair("title")) out.push(v("cambió el título", "cambiaste el título"));
+	if (pair("description")) out.push(v("cambió la descripción", "cambiaste la descripción"));
+	return said(out.join("; ") || v("hizo un cambio", "hiciste un cambio"));
+}
+
+/** A topic's goal: the latest in course it originated, else the latest it did. */
+export function topicGoal(b: Board, conversationId: string): AcpTask | null {
+	const ids = goalIds(b);
+	const mine = [...b.tasks.values()]
+		.filter((t) => t.parentId === null && ids.has(t.id) && t.conversationId === conversationId)
+		.sort((x, y) => y.id - x.id);
+	return mine.find((t) => t.status !== "done") ?? mine[0] ?? null;
+}
+
+/** The tasks under goal `id`, as far as they are read. */
+export function childrenOf(b: Board, id: number): AcpTask[] {
+	return [...b.tasks.values()].filter((t) => t.parentId === id).sort(byPlace);
 }

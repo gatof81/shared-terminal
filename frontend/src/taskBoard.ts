@@ -3,53 +3,33 @@
 // (≥ 860 px), else the same tasks as a grouped list. The model — the board
 // as read, the live frames, the words — is taskModel.ts.
 //
-// Data: one read per page of the board (GET /api/acp/tasks), then only what
-// /ws/acp pushes — tasks, message rows, questions — applied to what was read;
-// nothing is polled. A reconnect reads the first page again. The works come
-// with the rail's own list (projectRail.ts), so they cost no request here.
-// When a re-read fails, what was on screen stays, said to be paused: frames
-// missed during the outage would make a board half old and half live.
+// Its data — read once per page, then kept by /ws/acp — is taskStore.ts; a
+// task's detail, over the board (a phone: a screen of its own), taskDetail.ts.
 
-import { openInbox } from "./acpInbox.js";
-import { inboxNow } from "./acpInboxStore.js";
-import { subscribeAcp } from "./acpLive.js";
-import { agentHue } from "./acpModel.js";
-import { openReview } from "./acpReview.js";
-import { type AcpTask, acpTasks, type TaskStatus } from "./api.js";
+import type { AcpTask, TaskStatus } from "./api.js";
 import { createDialog } from "./components/dialog.js";
-import { showToast } from "./components/toast.js";
 import { projectName, projectState } from "./projectDirectory.js";
-import { onRailChange, railWorks, topicTitle } from "./projectRail.js";
 import { navigateProject, projectRouteHash } from "./router.js";
-import { type IconName, icon } from "./taskIcons.js";
+import { detailEl, detailHeader, hideDetail, placeDetailHeader, showDetail } from "./taskDetail.js";
 import {
 	type ActivityLine,
-	activityLines,
-	addPage,
-	applyMessage,
-	applyQuestion,
-	applyTask,
-	applyWorks,
-	awaitsOwner,
 	type Board,
-	boardOf,
 	boardSub,
 	budgetText,
 	byStatus,
 	COLUMNS,
 	countText,
-	type Flag,
-	flags,
 	GROUPS,
 	goalIds,
 	type Lane,
 	lanes,
 	NOTHING,
 	progress,
-	reread,
 	STATUS,
 	when,
 } from "./taskModel.js";
+import { idEl, metaPart, prLabel, signalsEl, signalsOf, taskLink, who } from "./taskParts.js";
+import { loadMoreTasks, needTasks, onTasks, reloadTasks, tasksNow } from "./taskStore.js";
 import { button, el, syncChildren } from "./ui.js";
 
 /** Room for four columns. */
@@ -82,7 +62,7 @@ staleEl.hidden = true;
 const staleText = el("span", "tb-stale-text");
 staleEl.append(
 	staleText,
-	button("Reintentar", "btn sm", () => void load(true)),
+	button("Reintentar", "btn sm", () => void reloadTasks()),
 );
 /** The only scroller: the Kanban, the list or an empty state. Focusable, so a keyboard scrolls it. */
 const scroller = el("div", "tb-scroll");
@@ -98,76 +78,80 @@ back.addEventListener("click", (e) => {
 
 // ── State ───────────────────────────────────────────────────────────────────
 
+/** The project on screen; null: the page is off screen. */
 let pid: string | null = null;
-let board: Board | null = null;
-/** The last read that answered (`Date.now()`). */
-let readAt = 0;
-let status: "loading" | "ok" | "error" | "gone" = "loading";
-/** A re-read failed: the board on screen is as of `readAt` and takes no frames. */
-let stale = false;
-let errorText = "";
-let gen = 0;
-/** Frames that arrive while a read is on its way: applied over its answer. */
-let during: Array<(b: Board) => Board> | null = null;
-/** A reconnect came while a read was on its way: that read may miss what the outage did. */
-let readAgain = false;
-let loadingMore = false;
-let unsubscribe: (() => void) | null = null;
-let loadedSinceSub = false;
-/** A re-read fell due while the tab was hidden. */
-let dueOnShow = false;
+/** The task whose detail is open. */
+let task: number | null = null;
+/** What the rows kept were built for. */
+let builtFor: string | null = null;
 let wide = true;
 /** Where the reader was, per project (leaving the page takes the DOM out). */
 const places = new Map<string, number>();
 
+onTasks(() => paint());
+
 // ── The page (projectsView.ts) ──────────────────────────────────────────────
 
-export function boardPage(projectId: string): HTMLElement {
-	if (pid !== projectId) {
-		suspendBoard();
-		gen++;
-		pid = projectId;
-		board = null;
-		status = "loading";
-		stale = false;
-		during = null;
-		readAgain = false;
-		loadingMore = false;
+/**
+ * The board of `projectId`, with the detail of `taskId` over it. `opener`:
+ * what opened the detail (the way back from it).
+ */
+export function boardPage(
+	projectId: string,
+	taskId: number | null,
+	opener: "board" | "topic" | "other",
+): HTMLElement {
+	const returning = pid !== projectId;
+	if (builtFor !== projectId) {
 		rows.clear();
+		builtFor = projectId;
 	}
+	pid = projectId;
 	back.href = projectRouteHash({ projectId });
-	if (!unsubscribe) {
-		loadedSinceSub = false;
-		unsubscribe = subscribeAcp((ev) => onLive(ev));
+	needTasks(projectId);
+	if (returning) {
 		// The reader's place, once the page is laid out.
 		const y = places.get(projectId);
 		if (y) requestAnimationFrame(() => (scroller.scrollTop = y));
 	}
+	const was = task;
+	task = taskId;
+	// First: the detail takes the focus once it is in the page.
 	paint();
+	if (taskId !== null) showDetail(projectId, taskId, opener);
+	else if (was !== null) {
+		hideDetail();
+		focusCard(was);
+	}
 	return root;
 }
 
-/** Off screen: stop following (what was read stays on screen for a quick return). */
+/** Off screen (what was read stays for a quick return). */
 export function suspendBoard(): void {
-	if (!unsubscribe) return;
-	if (pid) places.set(pid, scroller.scrollTop);
-	unsubscribe();
-	unsubscribe = null;
-	dueOnShow = false;
+	if (pid === null) return;
+	places.set(pid, scroller.scrollTop);
+	pid = null;
+	task = null;
+	hideDetail();
 }
 
 export function resetBoard(): void {
 	suspendBoard();
-	gen++;
-	pid = null;
-	board = null;
-	status = "loading";
-	stale = false;
-	during = null;
-	readAgain = false;
-	loadingMore = false;
+	builtFor = null;
 	places.clear();
 	rows.clear();
+}
+
+/** The header of what is on screen: the board's, or (a phone) the detail's. */
+export function boardHeaderEl(): HTMLElement {
+	return task === null ? boardHeader : detailHeader;
+}
+
+/** Closed: the focus goes to the card the detail was of. */
+function focusCard(id: number): void {
+	requestAnimationFrame(() =>
+		scroller.querySelector<HTMLElement>(`.tb-open[data-task="${id}"]`)?.focus(),
+	);
 }
 
 /** Where the header row goes: on top of the page (wide) or in the app's header (a phone). */
@@ -175,6 +159,7 @@ let headerInPage = true;
 export function placeBoardHeader(inPage: boolean): void {
 	headerInPage = inPage;
 	if (!inPage && boardHeader.parentElement === root) boardHeader.remove();
+	placeDetailHeader(inPage);
 	paint();
 }
 
@@ -190,139 +175,6 @@ new ResizeObserver(() => {
 		paint();
 	}
 }).observe(root);
-
-// ── Data ────────────────────────────────────────────────────────────────────
-
-/** `again`: over a board already shown. */
-async function load(again: boolean): Promise<void> {
-	const p = pid;
-	if (!p) return;
-	if (during) {
-		readAgain = true;
-		return;
-	}
-	readAgain = false;
-	const g = gen;
-	const live: Array<(b: Board) => Board> = [];
-	during = live;
-	loadedSinceSub = true;
-	if (!again || !board) {
-		status = "loading";
-		paint();
-	}
-	try {
-		const page = await acpTasks(p);
-		if (g !== gen) return;
-		let next = board ? reread(board, page) : boardOf(page);
-		for (const apply of live) next = apply(next);
-		board = next;
-		readAt = Date.now();
-		status = "ok";
-		stale = false;
-	} catch (err) {
-		if (g !== gen) return;
-		const e = err as { status?: number };
-		if (e.status === 404) status = "gone";
-		else if (board) stale = true;
-		else {
-			status = "error";
-			errorText = e.status
-				? `El servidor no respondió (${e.status}).`
-				: "No se pudo conectar con el servidor.";
-		}
-	} finally {
-		if (g === gen) during = null;
-	}
-	if (readAgain) void load(true);
-	else paint();
-}
-
-async function loadMore(which: "open" | "done"): Promise<void> {
-	const p = pid;
-	const from = board;
-	if (!p || !from || loadingMore) return;
-	const cursor =
-		which === "open"
-			? { openAfter: from.nextOpen ?? undefined }
-			: { doneBefore: from.nextDone ?? undefined };
-	const g = gen;
-	loadingMore = true;
-	const live: Array<(b: Board) => Board> = [];
-	const mine = during === null;
-	if (mine) during = live;
-	paint();
-	try {
-		const page = await acpTasks(p, cursor);
-		if (g !== gen || !board) return;
-		let next = addPage(board, page, which);
-		for (const apply of live) next = apply(next);
-		board = next;
-	} catch {
-		if (g === gen) showToast("No se pudieron cargar más tareas. Volvé a intentar.", true);
-	} finally {
-		if (g === gen) {
-			loadingMore = false;
-			if (mine) during = null;
-			if (mine && readAgain) void load(true);
-			paint();
-		}
-	}
-}
-
-/** One live frame: to the board now, and to the answer of a read on its way. */
-function apply(fn: (b: Board) => Board): void {
-	during?.push(fn);
-	if (!board || stale) return;
-	const next = fn(board);
-	if (next === board) return;
-	board = next;
-	paint();
-}
-
-function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
-	switch (ev.type) {
-		case "open":
-		case "down":
-		case "slow":
-			// The first signal makes the first load; an `open` after it is a reconnect.
-			if (ev.type !== "open" && loadedSinceSub) return;
-			if (document.hidden && board) dueOnShow = true;
-			else void load(board !== null);
-			return;
-		case "task": {
-			const t = ev.task;
-			if (t.projectId === pid) apply((b) => applyTask(b, t));
-			return;
-		}
-		case "message": {
-			const m = ev.message;
-			apply((b) => applyMessage(b, m));
-			return;
-		}
-		case "question": {
-			const q = ev.question;
-			apply((b) => applyQuestion(b, q));
-			return;
-		}
-		default:
-			return;
-	}
-}
-
-// The rail read its works, topics or agents: the linked works and the topic
-// titles the cards name follow it.
-onRailChange(() => {
-	if (!unsubscribe || !board) return;
-	if (!stale) board = applyWorks(board, railWorks());
-	paint();
-});
-
-if (typeof document !== "undefined")
-	document.addEventListener("visibilitychange", () => {
-		if (document.hidden || !dueOnShow) return;
-		dueOnShow = false;
-		if (unsubscribe) void load(true);
-	});
 
 // ── Rendering ───────────────────────────────────────────────────────────────
 
@@ -354,6 +206,7 @@ function paint(): void {
 
 function render(p: string): void {
 	const name = projectName(p) ?? "";
+	const { board, status, stale, readAt, errorText, loadingMore } = tasksNow();
 	const gone = status === "gone" || projectState(p) === "gone";
 	const b = gone ? null : board;
 	const sub = [name, b ? boardSub(b) : ""].filter(Boolean).join(" · ");
@@ -372,7 +225,7 @@ function render(p: string): void {
 							`error:${errorText}`,
 							"No se pudo cargar el tablero",
 							`${errorText} Las conversaciones siguen funcionando.`,
-							button("Reintentar", "btn sm primary", () => void load(false)),
+							button("Reintentar", "btn sm primary", () => void reloadTasks()),
 						),
 					]
 				: [row("loading", 0, () => el("p", "tb-note", "Cargando…"))]
@@ -386,11 +239,20 @@ function render(p: string): void {
 						),
 					]
 				: wide
-					? kanban(b)
-					: list(b);
+					? kanban(b, loadingMore)
+					: list(b, loadingMore);
 	scroller.classList.toggle("is-kanban", Boolean(b?.tasks.size) && wide);
 	syncChildren(scroller, parts);
-	syncChildren(root, headerInPage ? [boardHeader, staleEl, scroller] : [staleEl, scroller]);
+	// A phone's detail is the screen: what it covers takes no focus.
+	const covered = task !== null && !headerInPage;
+	scroller.inert = covered;
+	staleEl.inert = covered;
+	syncChildren(root, [
+		...(headerInPage ? [boardHeader] : []),
+		staleEl,
+		scroller,
+		...(task !== null && !gone ? [detailEl] : []),
+	]);
 }
 
 function empty(key: string, title: string, text: string, action?: HTMLElement): HTMLElement {
@@ -403,12 +265,16 @@ function empty(key: string, title: string, text: string, action?: HTMLElement): 
 }
 
 /** «Ver … anteriores», while there are pages not read. */
-function more(b: Board): HTMLElement[] {
+function more(b: Board, loadingMore: boolean): HTMLElement[] {
 	const out: HTMLElement[] = [];
 	const one = (which: "open" | "done", label: string) =>
 		row(`more:${which}`, loadingMore, () => {
 			const box = el("div", "tb-more");
-			const btn = button(loadingMore ? "Cargando…" : label, "tb-link", () => void loadMore(which));
+			const btn = button(
+				loadingMore ? "Cargando…" : label,
+				"tb-link",
+				() => void loadMoreTasks(which),
+			);
 			btn.disabled = loadingMore;
 			box.append(btn);
 			return box;
@@ -420,7 +286,7 @@ function more(b: Board): HTMLElement[] {
 
 // ── Kanban ──────────────────────────────────────────────────────────────────
 
-function kanban(b: Board): HTMLElement[] {
+function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
 	const all = byStatus(b);
 	const counts = COLUMNS.map((s) => countText(b, s, all[s].length));
 	const head = row("cols", counts, () => {
@@ -432,7 +298,7 @@ function kanban(b: Board): HTMLElement[] {
 		});
 		return cols;
 	});
-	return [head, ...lanes(b).map((l) => lane(l, b)), ...more(b)];
+	return [head, ...lanes(b).map((l) => lane(l, b)), ...more(b, loadingMore)];
 }
 
 function lane(l: Lane, b: Board): HTMLElement {
@@ -512,13 +378,13 @@ function goalTitle(id: number, g: AcpTask | null): HTMLElement {
 	const h = el("h3", "tb-goal-title");
 	const mark = el("span", "tb-goal-mark", "◆");
 	mark.setAttribute("aria-hidden", "true");
-	h.append(mark, " ", el("span", "tb-goal-name", g?.title ?? "Objetivo"), " ", idEl(id));
+	h.append(mark, " ", taskLink(pid ?? "", id, g?.title ?? "Objetivo"), " ", idEl(id));
 	return h;
 }
 
 // ── List ────────────────────────────────────────────────────────────────────
 
-function list(b: Board): HTMLElement[] {
+function list(b: Board, loadingMore: boolean): HTMLElement[] {
 	const all = byStatus(b);
 	const ids = goalIds(b);
 	const stripes = lanes(b).filter((l) => l.goalId !== null);
@@ -548,7 +414,7 @@ function list(b: Board): HTMLElement[] {
 			),
 		);
 	}
-	return [...out, ...more(b)];
+	return [...out, ...more(b, loadingMore)];
 }
 
 function groupHead(key: string, title: string, count: string): HTMLElement {
@@ -609,32 +475,28 @@ function face(t: AcpTask): unknown[] {
 	return [t.title, t.status, t.assignee, t.priority, t.coordinator, t.budget];
 }
 
-interface Signals {
-	flags: Flag[];
-	lines: ActivityLine[];
-	approve: boolean;
-}
-
-function signalsOf(t: AcpTask, b: Board): Signals {
-	return {
-		flags: flags(t, b),
-		lines: activityLines(t, b, { titleOf: topicTitle, now: Date.now() }),
-		approve: awaitsOwner(t),
-	};
-}
-
 function card(t: AcpTask, b: Board, withGoal: boolean): HTMLElement {
 	const signals = signalsOf(t, b);
 	const goal = t.parentId === null ? null : (b.tasks.get(t.parentId)?.title ?? `#${t.parentId}`);
 	const links = (t.links ?? []).filter((l) => l.kind === "work" || l.kind === "pr");
-	const sig = [face(t), goal, links.map((l) => [l.kind, l.ref]), signals, t.blockedReason !== null];
+	const sig = [
+		face(t),
+		goal,
+		links.map((l) => [l.kind, l.ref]),
+		signals,
+		t.blockedReason !== null,
+		t.id === task,
+	];
 	return row(`card:${t.id}:${withGoal}`, sig, () => {
 		const c = el("article", "tb-card");
 		c.dataset.task = String(t.id);
 		c.setAttribute("aria-label", `#${t.id} ${t.title}, ${STATUS[t.status]}`);
 		if (t.blockedReason && t.status !== "done") c.classList.add("is-blocked");
 		if (t.contradiction) c.classList.add("is-contra");
-		c.append(el("h4", "tb-title", t.title));
+		const title = el("h4", "tb-title");
+		title.append(taskLink(t.projectId, t.id, t.title));
+		c.append(title);
+		c.classList.toggle("is-open", t.id === task);
 		const meta = el("div", "tb-card-meta");
 		meta.append(idEl(t.id));
 		if (t.assignee) meta.append(who(t.assignee));
@@ -658,95 +520,6 @@ function card(t: AcpTask, b: Board, withGoal: boolean): HTMLElement {
 		if (s) c.append(s);
 		return c;
 	});
-}
-
-/** A PR link is a number or an https URL. */
-function prLabel(ref: string): string {
-	if (/^\d+$/.test(ref)) return `PR #${ref}`;
-	const n = /\/pull\/(\d+)/.exec(ref);
-	return n ? `PR #${n[1]}` : "PR";
-}
-
-const FLAG_ICON: Record<Flag["kind"], IconName> = {
-	block: "block",
-	ext: "clock",
-	dep: "dep",
-	spent: "budget",
-	contra: "warn",
-};
-
-/** The signals, or null with nothing to say. */
-function signalsEl(s: Signals): HTMLElement | null {
-	if (!s.flags.length && !s.lines.length && !s.approve) return null;
-	const box = el("div", "tb-signals");
-	for (const f of s.flags) {
-		const line = el("p", `tb-flag is-${f.kind}`);
-		line.append(icon(FLAG_ICON[f.kind]), el("span", undefined, f.text));
-		box.append(line);
-	}
-	for (const l of s.lines) box.append(activityEl(l));
-	if (s.approve) box.append(el("p", "tb-flag is-approve", "Espera tu aprobación"));
-	return box;
-}
-
-/**
- * A line of «Ahora»: a dot and words, never a pill or a column. An
- * interruption leads to its review, a question to Pendientes.
- */
-function activityEl(l: ActivityLine): HTMLElement {
-	const line = el("div", `tb-act is-${l.kind}`);
-	const dot = el("span", "tb-dot");
-	dot.setAttribute("aria-hidden", "true");
-	line.append(dot, el("span", "tb-act-text", l.text));
-	const { messageId } = l.activity;
-	if (l.kind === "uncertain") {
-		const b = button("Revisar", "tb-cta", () => review(messageId ?? 0, b));
-		b.setAttribute("aria-label", `Revisar: ${l.text}`);
-		line.append(b);
-	} else if (l.kind === "waitOwner") {
-		const b = button("Responder", "tb-cta", () => openInbox(b));
-		b.setAttribute("aria-label", `Responder: ${l.text}`);
-		line.append(b);
-	}
-	return line;
-}
-
-/** The interruption's review, with the row Pendientes holds (else Pendientes itself). */
-function review(messageId: number, opener: HTMLElement): void {
-	const m = inboxNow()?.action.interrupted.find((x) => x.id === messageId);
-	if (m)
-		openReview(m, {
-			where: m.conversation_id ? topicTitle(m.conversation_id) : null,
-			report: inboxNow()?.reports.find((r) => r.recovery_of === m.id) ?? null,
-		});
-	else openInbox(opener);
-}
-
-function who(name: string): HTMLElement {
-	const w = el("span", "tb-who");
-	w.style.setProperty("--acp-hue", String(agentHue(name)));
-	const a = el("span", "acp-avatar tb-face", name.slice(0, 1).toUpperCase());
-	a.setAttribute("aria-hidden", "true");
-	w.append(a, el("span", undefined, `@${name}`));
-	return w;
-}
-
-function idEl(id: number): HTMLElement {
-	return el("span", "tb-id", `#${id}`);
-}
-
-/** One more fact of a meta line; its separator wraps with it. */
-function metaPart(line: HTMLElement, ...nodes: Array<Node | string>): void {
-	const part = el("span", "tb-meta-part");
-	if (line.childNodes.length) part.append(sep());
-	part.append(...nodes);
-	line.append(part);
-}
-
-function sep(): HTMLElement {
-	const s = el("span", "tb-sep", " · ");
-	s.setAttribute("aria-hidden", "true");
-	return s;
 }
 
 // ── «Cómo se lee» ───────────────────────────────────────────────────────────

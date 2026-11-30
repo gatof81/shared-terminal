@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AcpMessage, AcpQuestion, AcpTask, AcpTaskPage, AcpWork } from "./api.js";
+import type { AcpMessage, AcpQuestion, AcpTask, AcpTaskPage, AcpWork, TaskEvent } from "./api.js";
 import {
 	activityLines,
 	addPage,
@@ -13,12 +13,18 @@ import {
 	boardSub,
 	budgetText,
 	byStatus,
+	childrenOf,
 	countText,
+	declaredBy,
+	eventText,
 	flags,
+	joined,
 	lanes,
+	newest,
 	progress,
 	reread,
 	summaryText,
+	topicGoal,
 	when,
 } from "./taskModel.js";
 
@@ -419,5 +425,98 @@ describe("what a card says", () => {
 		expect(when("2026-10-31T10:10:00Z", NOW)).toMatch(/^\d\d:\d\d$/);
 		expect(when("2026-10-29T10:10:00Z", NOW)).toMatch(/^\d\d\/10 \d\d:\d\d$/);
 		expect(when(null, NOW)).toBe("");
+	});
+});
+
+describe("a task's detail", () => {
+	const ev = (actor: string, kind: string, data: Record<string, unknown> | null): TaskEvent => ({
+		id: 1,
+		actor,
+		kind,
+		data,
+		at: "2026-10-31T10:00:00.000Z",
+	});
+	const said = (e: TaskEvent, goal = false) => {
+		const { who, text } = eventText(e, goal);
+		return who ? `${who} ${text}` : text;
+	};
+
+	it("the history in words, in the second person for the person", () => {
+		expect(said(ev("arq", "created", { assignee: "dev" }))).toBe(
+			"@arq creó la tarea y la asignó a @dev",
+		);
+		expect(said(ev("arq", "created", { assignee: null }), true)).toBe("@arq creó el objetivo");
+		expect(said(ev("dev", "status", { status: ["todo", "review"] }))).toBe(
+			"@dev movió a En revisión",
+		);
+		expect(said(ev("owner", "approved", { status: ["review", "done"] }))).toBe(
+			"Vos aprobaste: Terminado",
+		);
+		expect(said(ev("owner", "reopened", { status: ["done", "doing"] }))).toBe(
+			"Vos reabriste: En progreso",
+		);
+		expect(said(ev("owner", "assigned", { assignee: ["dev", "qa"] }))).toBe(
+			"Vos reasignaste de @dev a @qa",
+		);
+		expect(said(ev("arq", "assigned", { assignee: [null, "qa"] }))).toBe("@arq asignó a @qa");
+		expect(said(ev("arq", "coordinator", { coordinator: ["arq", "dev"] }))).toBe(
+			"@arq cambió el coordinador de @arq a @dev",
+		);
+		expect(said(ev("dev", "blocked", { blockedReason: [null, "falta X"] }))).toBe(
+			"@dev bloqueó: «falta X»",
+		);
+		expect(said(ev("dev", "unblocked", { blockedReason: ["falta X", null] }))).toBe(
+			"@dev desbloqueó la tarea",
+		);
+		expect(said(ev("owner", "budget", { budgetLimit: [150, 170] }))).toBe(
+			"Vos cambiaste el presupuesto de 150 a 170",
+		);
+		expect(said(ev("owner", "budget", { requestsLimit: [null, 60] }))).toBe(
+			"Vos cambiaste el presupuesto a 60",
+		);
+		expect(
+			said(ev("dev", "budget-exhausted", { budget: "goal", limit: 40, used: 40, task: 21 })),
+		).toBe("Presupuesto agotado (40/40): se rechazó un pedido de @dev");
+		expect(said(ev("dev", "link", { kind: "work", ref: "w" }))).toBe("@dev enlazó el trabajo ⎇ w");
+		expect(said(ev("dev", "link", { kind: "pr", ref: "812" }))).toBe("@dev enlazó el PR #812");
+		expect(said(ev("arq", "scope-approved", { message: 3 }))).toBe(
+			"@arq registró la aprobación del alcance",
+		);
+		// One write, several fields: one phrase each. An unknown kind still says something.
+		expect(said(ev("owner", "updated", { priority: ["normal", "high"], title: ["a", "b"] }))).toBe(
+			"Vos cambiaste la prioridad a Alta; cambiaste el título",
+		);
+		expect(said(ev("dev", "whatever", null))).toBe("@dev hizo un cambio");
+	});
+
+	it("who declared the state: the last event that set it", () => {
+		expect(
+			declaredBy([
+				ev("arq", "created", {}),
+				ev("dev", "status", { status: ["todo", "doing"] }),
+				ev("arq", "updated", { priority: ["low", "high"] }),
+			]),
+		).toMatchObject({ actor: "dev" });
+		expect(declaredBy([ev("arq", "updated", {})])).toBeNull();
+	});
+
+	it("the board's row unless the detail's read is newer; what only the read knows is added", () => {
+		const old = task(1, { version: 2 });
+		const read = task(1, { version: 3, title: "new" });
+		expect(newest(old, read)).toBe(read);
+		expect(newest(read, old)).toBe(read);
+		expect(newest(null, old)).toBe(old);
+		const b = joined(board(old), [read, task(9, { status: "done", parentId: 1 })]);
+		expect(b.tasks.get(1)!.title).toBe("new");
+		expect(childrenOf(b, 1).map((t) => t.id)).toEqual([9]);
+	});
+
+	it("a topic's goal: the latest in course, else the latest", () => {
+		const g = (id: number, t: Partial<AcpTask> = {}) =>
+			task(id, { originKey: `m:${id}`, conversationId: "c1", ...t });
+		expect(topicGoal(board(g(1), g(2, { status: "done" })), "c1")!.id).toBe(1);
+		expect(topicGoal(board(g(1, { status: "done" }), g(2, { status: "done" })), "c1")!.id).toBe(2);
+		expect(topicGoal(board(g(1)), "c2")).toBeNull();
+		expect(topicGoal(board(task(1, { conversationId: "c1" })), "c1")).toBeNull();
 	});
 });
