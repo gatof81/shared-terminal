@@ -566,6 +566,17 @@ expect_out "^step verify: OK$" "verify recorded"
 expect_out "^step acceptance: OK$" "acceptance recorded"
 expect_out "^chain: done" "chain done"
 expect_rc 2 "chain on a closed request" st qa chain "$idF"
+# verify on a closed request (R24): refused before the kit runs, rc ≠ a verification FAIL, the record untouched. fail-05
+# proves the kit is not reached: it would answer rc 1 and record FAIL.
+stepsum() { (cd "$ST_OPS_STATE/requests/$1/steps" && find . -type f -exec sha256sum {} + | sort); }
+stepsF=$(stepsum "$idF"); callsF=$(wc -l <"$T/kit.log")
+touch "$T/fail-05"
+expect_rc 2 "verify on a closed request" st qa verify "$idF"
+rm "$T/fail-05"
+expect_out "^ERROR closed: pedido cerrado \(closed done\): verify ya corrió antes del cierre; resultado registrado: OK$" "closed verify names the recorded outcome"
+expect_no "RESULT" "closed verify prints no kit result"
+[[ $(wc -l <"$T/kit.log") == "$callsF" ]] && ok || ko "verify on a closed request called the kit"
+[[ $(stepsum "$idF") == "$stepsF" ]] && ok || ko "verify on a closed request changed the steps' records"
 grep -q "ident=qa verb=chain args=\[$idF\] rc=0" "$T/audit.log" && ok || ko "the chain is audited as the caller's identity"
 
 # A failed verify stops the chain: acceptance does not run; the operator's verbs take over.
@@ -598,6 +609,23 @@ mv "$T/keep-result" "$logH/04-deploy.result"
 expect_rc 0 "chain H again once deploy is readable" st qa chain "$idH"
 expect_rc 0 "result H done" st qa result "$idH"
 expect_out "^state: closed done$" "H done"
+
+# verify on a cancelled request: the same refusal, whatever was recorded (a FAIL, or nothing).
+expect_rc 0 "propose J" propose "$base" "$two"
+idJ=$(new_id)
+expect_rc 0 "deploy J" upto_deploy "$idJ"
+touch "$T/fail-05"
+expect_rc 1 "verify J FAIL" st qa verify "$idJ"
+rm "$T/fail-05"
+expect_rc 0 "cancel J" st qa cancel "$idJ"
+stepsJ=$(stepsum "$idJ"); callsJ=$(wc -l <"$T/kit.log")
+expect_rc 2 "verify on a cancelled request" st qa verify "$idJ"
+expect_out "^ERROR closed: pedido cerrado \(cancelled\): .*resultado registrado: FAIL rc=1$" "cancelled verify names the recorded FAIL"
+[[ $(wc -l <"$T/kit.log") == "$callsJ" && $(stepsum "$idJ") == "$stepsJ" ]] && ok || ko "verify on a cancelled request left a trace"
+rm "$ST_OPS_STATE/requests/$idJ/steps/verify"
+expect_rc 2 "verify on a closed request it never ran for" st qa verify "$idJ"
+expect_out "^ERROR closed: .*verify no corrió antes del cierre" "closed verify with no record"
+[[ ! -e $ST_OPS_STATE/requests/$idJ/steps/verify ]] && ok || ko "a refused verify recorded an outcome"
 
 # A failed deploy: no verify; and a unit that cannot be created is reported, the deploy launch is not undone.
 expect_rc 0 "propose I" propose "$base" "$two"
