@@ -537,51 +537,43 @@ export class AcpAgents {
 		return row;
 	}
 
-	/** The agent's row as this process last wrote or read it (setModel and the
-	 *  other setters keep it), without a D1 read: a long-held request (the
+	/** The agent's row as this process last wrote or read it (the
+	 *  setters keep it), without a D1 read: a long-held request (the
 	 *  claim's wait) answers with what is true now, not when it arrived. */
 	current(agent: AgentRow): AgentRow {
 		return this.byId.get(agent.agent_id) ?? agent;
 	}
 
 	/**
-	 * Changes the model the agent's runner asks its adapter for. Nothing is
-	 * restarted here: the runner reads the requested model with every claim and
-	 * switches the live ACP session (`session/set_config_option`) while it is
-	 * idle — a message being worked on finishes on the model it started with —
-	 * and re-applies it after every adapter (re)start, so a resume never goes
-	 * back to the launch-time ANTHROPIC_MODEL. What the adapter confirmed comes
-	 * back through `setModelApplied`.
+	 * Changes the model and/or the reasoning effort (NULL = "default") the
+	 * agent's runner asks its adapter for. Nothing is restarted here: the runner
+	 * reads both with every claim and switches the live ACP session
+	 * (`session/set_config_option`) while it is idle — a message being worked on
+	 * finishes on what it started with — and re-applies them after every adapter
+	 * (re)start, so a resume never goes back to the launch-time ANTHROPIC_MODEL.
+	 * What the adapter confirmed (a level may not exist for the model) comes back
+	 * through `setModelApplied` / `setEffortApplied`.
 	 */
-	async setModel(ownerUserId: string, name: string, model: string): Promise<AgentRow | null> {
-		const r = await d1Query<AgentRow>(
-			"UPDATE acp_agents SET model = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
-			[model, ownerUserId, name],
-		);
-		const row = r.results[0] ?? null;
-		if (row) {
-			this.byId.set(row.agent_id, row);
-			this.wakeAgent(row);
-			this.publish(ownerUserId, { type: "agents" });
-			logger.info(`[acp] @${name} model → ${model} (applied by its runner when idle)`);
-		}
-		return row;
-	}
-
-	/**
-	 * Changes the reasoning effort, the same way as `setModel`: the runner
-	 * applies it while idle and re-applies it after every adapter (re)start and
-	 * model switch. NULL = "default". Whether the level exists for the agent's
-	 * model is the adapter's answer, reported through `setEffortApplied`.
-	 */
-	async setEffort(
+	async setModelEffort(
 		ownerUserId: string,
 		name: string,
-		effort: string | null,
+		change: { model?: string; effort?: string | null },
 	): Promise<AgentRow | null> {
+		// One statement for both: the write wakes the agent's waiting claim, which
+		// answers at once and must carry the two.
+		const sets: string[] = [];
+		const params: Array<string | null> = [];
+		if (change.model !== undefined) {
+			sets.push("model = ?");
+			params.push(change.model);
+		}
+		if (change.effort !== undefined) {
+			sets.push("effort = ?");
+			params.push(change.effort);
+		}
 		const r = await d1Query<AgentRow>(
-			"UPDATE acp_agents SET effort = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
-			[effort, ownerUserId, name],
+			`UPDATE acp_agents SET ${sets.join(", ")} WHERE owner_user_id = ? AND name = ? RETURNING *`,
+			[...params, ownerUserId, name],
 		);
 		const row = r.results[0] ?? null;
 		if (row) {
@@ -589,7 +581,7 @@ export class AcpAgents {
 			this.wakeAgent(row);
 			this.publish(ownerUserId, { type: "agents" });
 			logger.info(
-				`[acp] @${name} effort → ${effort ?? "default"} (applied by its runner when idle)`,
+				`[acp] @${name} model → ${row.model ?? "default"}, effort → ${row.effort ?? "default"} (applied by its runner when idle)`,
 			);
 		}
 		return row;

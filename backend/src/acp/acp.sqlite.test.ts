@@ -3973,15 +3973,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		const res = await pending;
 		expect(res.status).toBe(204);
 		expect(res.headers.get("x-st-model")).toBe("claude-opus-5-5");
-		// Two writes: the first one ends the wait, so this answer can leave before
-		// the effort is written. The next claim carries both.
-		const next = await realFetch(`${base}/runner/claim`, {
-			method: "POST",
-			headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
-			body: "{}",
-		});
-		expect(next.headers.get("x-st-model")).toBe("claude-opus-5-5");
-		expect(next.headers.get("x-st-effort")).toBe("high");
+		expect(res.headers.get("x-st-effort")).toBe("high");
 	});
 
 	it("a message queued right after the change is claimed with the new model, never the old one", async () => {
