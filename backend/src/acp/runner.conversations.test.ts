@@ -362,6 +362,90 @@ describe("runner: what the adapter does on its own (#757)", () => {
 	}, 60_000);
 });
 
+describe("runner: the log under a message's id may be another message's (a restore reuses ids)", () => {
+	const CREATED = "2026-11-30T12:00:00.000Z";
+	const OTHER = "2026-11-29T12:00:00.000Z";
+	const logDir = () => path.join(stateOf("rd"), "log");
+	const oldResult = { state: "done", text: "respuesta vieja", stopReason: "end_turn", note: null };
+	/** A message `running` in rd's slot with nobody on it, and the log found under its id; then rd starts. */
+	async function found(
+		prompt: Record<string, unknown>,
+		rest: unknown[] = [{ settled: oldResult }],
+		cut = "",
+	) {
+		runners.get("rd")?.kill("SIGKILL");
+		await new Promise((ok) => setTimeout(ok, 300));
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, created_at, started_at, slot)
+					 VALUES (?, 'owner', 'rd', 'request', 'pedido nuevo', 'running', 1, ?, ?, 1)`,
+				)
+				.run(OWNER, CREATED, CREATED).lastInsertRowid,
+		);
+		mkdirSync(logDir(), { recursive: true });
+		const file = path.join(logDir(), `m-${id}.ndjson`);
+		const text = `${[{ prompt: id, ...prompt }, ...rest].map((l) => `${JSON.stringify(l)}\n`).join("")}${cut}`;
+		writeFileSync(file, text);
+		startRunner("rd");
+		return { m: await settled(id), file, text };
+	}
+
+	it("another message's settled log: released, run as new, and that log kept under another name", async () => {
+		const { m, file, text } = await found({ createdAt: OTHER });
+		expect(m).toMatchObject({ state: "done", attempts: 2 });
+		expect(m.result_text).toContain("pedido nuevo");
+		expect(m.result_text).not.toContain("respuesta vieja");
+		const own = readFileSync(file, "utf8");
+		expect(JSON.parse(own.split("\n")[0])).toMatchObject({ prompt: m.id, createdAt: CREATED });
+		expect(own).not.toContain("respuesta vieja");
+		const kept = readdirSync(logDir()).filter((f) => f.startsWith(`m-${m.id}.other-`));
+		expect(kept).toHaveLength(1);
+		expect(readFileSync(path.join(logDir(), kept[0]), "utf8")).toBe(text);
+	}, 60_000);
+
+	it("another message's log with no settle: released too, never uncertain", async () => {
+		const { m } = await found({ createdAt: OTHER }, [{ promptResult: "end_turn" }]);
+		expect(m).toMatchObject({ state: "done", attempts: 2 });
+	}, 60_000);
+
+	it("its own settled log: posted again as written", async () => {
+		const { m, file, text } = await found({ createdAt: CREATED });
+		expect(m).toMatchObject({ state: "done", attempts: 1, result_text: "respuesta vieja" });
+		expect(readFileSync(file, "utf8")).toBe(text);
+	}, 60_000);
+
+	it("a log that cannot be read (a line cut short): uncertain, whatever the rest says, and the runner goes on", async () => {
+		// Cut after a settle, and the prompt's own line cut (skipping it would release and rerun).
+		for (const [rest, cut] of [
+			[[{ settled: oldResult }], '{"t":1,"upd'],
+			[[{ released: "x" }], '{"t":1,"prom\n{"t":2,"promptResult":"end_turn"}\n'],
+			[[], "\0\0\0"],
+		] as Array<[unknown[], string]>) {
+			const { m } = await found({ createdAt: CREATED }, rest, cut);
+			expect(m).toMatchObject({ state: "uncertain", attempts: 1, result_text: null });
+			expect(m.note).toContain("log cannot be read");
+			const report = await until(
+				"report",
+				() =>
+					db
+						.prepare(
+							"SELECT * FROM agent_messages WHERE recovery_of = ? AND state IN ('done', 'failed', 'uncertain')",
+						)
+						.get(m.id) as Msg | undefined,
+			);
+			expect(report.state).toBe("done");
+		}
+	}, 90_000);
+
+	it("a log with no date (an earlier runner's) is its own", async () => {
+		const { m } = await found({});
+		expect(m).toMatchObject({ state: "done", attempts: 1, result_text: "respuesta vieja" });
+		const u = await found({}, []);
+		expect(u.m).toMatchObject({ state: "uncertain", attempts: 1 });
+	}, 60_000);
+});
+
 describe("runner: shared skills and the protocol of a resumed session (4A)", () => {
 	const rcAgent = async () =>
 		(await call("GET", "/agents")).body.find((x: { name: string }) => x.name === "rc") as {
