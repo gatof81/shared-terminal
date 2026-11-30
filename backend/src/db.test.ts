@@ -71,15 +71,22 @@ describe("parameters and results", () => {
 		await d1Query("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b)");
 	});
 
-	it("binds as D1: numbers as REAL, integers too, booleans as 1/0, undefined as NULL", async () => {
+	it("binds as D1: numbers as REAL, integers too, undefined as NULL", async () => {
 		const { results } = await d1Query(
-			"SELECT typeof(?) AS i, ? AS n, ? AS t, ? AS f, typeof(?) AS u, typeof(?) AS s, 7 / ? AS d",
-			[5, 5, true, false, undefined, "x", 2],
+			"SELECT typeof(?) AS i, ? AS n, typeof(?) AS u, typeof(?) AS s, 7 / ? AS d",
+			[5, 5, undefined, "x", 2],
 		);
-		expect(results).toEqual([{ i: "real", n: 5, t: 1, f: 0, u: "null", s: "text", d: 3.5 }]);
+		expect(results).toEqual([{ i: "real", n: 5, u: "null", s: "text", d: 3.5 }]);
 		await d1Query("INSERT INTO t (a, id) VALUES (?, ?)", [5, 7]);
 		expect((await d1Query("SELECT a, id, typeof(id) AS ty FROM t")).results).toEqual([
 			{ a: "5.0", id: 7, ty: "integer" },
+		]);
+	});
+
+	it("replaces U+0000 in text with ␀, in what is written and in what is searched", async () => {
+		await d1Query("INSERT INTO t (a, b) VALUES (?, ?)", ["a\0b", "\0\0"]);
+		expect((await d1Query("SELECT a, b FROM t WHERE a = ?", ["a\0b"])).results).toEqual([
+			{ a: "a␀b", b: "␀␀" },
 		]);
 	});
 
@@ -122,8 +129,8 @@ describe("parameters and results", () => {
 		expect((await d1Query("SELECT b FROM t")).results).toEqual([{ b: 2 }]);
 	});
 
-	it("refuses a parameter that is not a scalar, or too many, as not applied", async () => {
-		for (const params of [[{ a: 1 }], [[1]], [BigInt(1)], [new Uint8Array(1)]])
+	it("refuses a boolean, a parameter that is not a scalar, or too many, as not applied", async () => {
+		for (const params of [[true], [false], [{ a: 1 }], [[1]], [BigInt(1)], [new Uint8Array(1)]])
 			expect(await failure(d1Query("INSERT INTO t (a) VALUES (?)", params))).toBeInstanceOf(
 				D1StatementError,
 			);
