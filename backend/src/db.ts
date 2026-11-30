@@ -348,11 +348,12 @@ async function checkWal(c: Connection): Promise<void> {
 // ── Queries ─────────────────────────────────────────────────────────────────
 
 /**
- * Parameters as D1 took them, in this one place: JSON (undefined ⇒ NULL),
- * booleans ⇒ 1/0, safe integers ⇒ INTEGER (node:sqlite binds a JS number as
- * REAL, which a TEXT column would store as '5.0').
+ * Parameters as D1 took them, in this one place: JSON (undefined ⇒ NULL) and
+ * booleans ⇒ 1/0. A number is bound as REAL, integers too, as D1 does: an
+ * INTEGER column stores it as an integer, but a TEXT one stores '5.0' and
+ * `7 / ?` is not an integer division (#865, OPS-RESULT 2).
  */
-function normaliseParams(params: unknown[]): Array<string | number | bigint | null> {
+function normaliseParams(params: unknown[]): Array<string | number | null> {
 	let values: unknown[];
 	try {
 		values = JSON.parse(JSON.stringify(params)) as unknown[];
@@ -360,9 +361,8 @@ function normaliseParams(params: unknown[]): Array<string | number | bigint | nu
 		throw new D1StatementError(`D1 query failed: parameters: ${(err as Error).message}`);
 	}
 	return values.map((v, i) => {
-		if (typeof v === "boolean") return v ? BigInt(1) : BigInt(0);
-		if (typeof v === "number") return Number.isSafeInteger(v) ? BigInt(v) : v;
-		if (v === null || typeof v === "string") return v;
+		if (typeof v === "boolean") return v ? 1 : 0;
+		if (v === null || typeof v === "string" || typeof v === "number") return v;
 		throw new D1StatementError(`D1 query failed: parameter ${i + 1} is not a scalar`);
 	});
 }

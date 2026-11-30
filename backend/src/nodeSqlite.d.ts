@@ -4,6 +4,7 @@ declare module "node:sqlite" {
 		all(...params: unknown[]): unknown[];
 		run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
 		columns(): Array<{ name: string }>;
+		readonly sourceSQL: string;
 		setReadBigInts(on: boolean): void;
 	}
 	export class DatabaseSync {

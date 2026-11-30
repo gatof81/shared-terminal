@@ -22,6 +22,9 @@ type Row = Record<string, unknown>;
  */
 const NOT_APPLIED = new Set([1, 8, 18, 19, 20, 25]);
 
+/** Statements whose parameter count is remembered. */
+const COUNTS_MAX = 1000;
+
 const port = parentPort;
 if (!port) throw new Error("dbWorker runs only as a worker thread");
 const { url, create } = workerData as { url: string; create: boolean };
@@ -76,12 +79,45 @@ function serve(): void {
 	);
 	const read = () => counters.all()[0] as { total: number; changes: number; last: number };
 
+	/**
+	 * How many parameters the statement reads. node:sqlite binds a missing one
+	 * as NULL and does not expose the count; EXPLAIN shows each read as a
+	 * `Variable` opcode with its number, never above the real count, so this
+	 * may miss one the optimiser dropped and cannot refuse a complete call.
+	 */
+	const counts = new Map<string, number>();
+	const parametersOf = (sql: string): number => {
+		if (!/[?:@$]/.test(sql)) return 0;
+		let n = counts.get(sql);
+		if (n !== undefined) return n;
+		n = 0;
+		try {
+			for (const op of db.prepare(`EXPLAIN ${sql}`).all() as Array<{ opcode: string; p1: number }>)
+				if (op.opcode === "Variable") n = Math.max(n, op.p1);
+		} catch {
+			// No plan to read (an EXPLAIN itself): nothing to check.
+		}
+		if (counts.size >= COUNTS_MAX) counts.clear();
+		counts.set(sql, n);
+		return n;
+	};
+
 	const answer = (id: number, sql: string, params: unknown[]): void => {
 		let stmt: ReturnType<DatabaseSync["prepare"]>;
 		try {
 			stmt = db.prepare(sql);
 		} catch (err) {
 			fail(id, err, true, false);
+			return;
+		}
+		// prepare() keeps the first statement and drops the rest without a word.
+		if (sql.slice(stmt.sourceSQL.length).trim() !== "") {
+			fail(id, new Error("more than one statement"), true, false);
+			return;
+		}
+		const wanted = parametersOf(sql);
+		if (params.length < wanted) {
+			fail(id, new Error(`${params.length} parameter(s) for ${wanted}`), true, false);
 			return;
 		}
 		let rows: Row[];
@@ -113,6 +149,7 @@ function serve(): void {
 			fail(id, err, false, false);
 			return;
 		}
+		// Rows its triggers wrote are not in `changes` (D1 counted them).
 		// `changes()` keeps the previous write's count across reads and DDL.
 		const wrote = after.total !== before.total;
 		port!.postMessage({

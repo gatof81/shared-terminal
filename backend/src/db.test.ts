@@ -71,16 +71,55 @@ describe("parameters and results", () => {
 		await d1Query("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b)");
 	});
 
-	it("binds safe integers as INTEGER, booleans as 1/0, undefined as NULL, decimals and text as they are", async () => {
+	it("binds as D1: numbers as REAL, integers too, booleans as 1/0, undefined as NULL", async () => {
 		const { results } = await d1Query(
-			"SELECT typeof(?) AS i, typeof(?) AS b, ? AS t, ? AS f, typeof(?) AS u, typeof(?) AS r, typeof(?) AS s, 7 / ? AS d",
-			[5, true, true, false, undefined, 1.5, "x", 2],
+			"SELECT typeof(?) AS i, ? AS n, ? AS t, ? AS f, typeof(?) AS u, typeof(?) AS s, 7 / ? AS d",
+			[5, 5, true, false, undefined, "x", 2],
 		);
-		expect(results).toEqual([
-			{ i: "integer", b: "integer", t: 1, f: 0, u: "null", r: "real", s: "text", d: 3 },
+		expect(results).toEqual([{ i: "real", n: 5, t: 1, f: 0, u: "null", s: "text", d: 3.5 }]);
+		await d1Query("INSERT INTO t (a, id) VALUES (?, ?)", [5, 7]);
+		expect((await d1Query("SELECT a, id, typeof(id) AS ty FROM t")).results).toEqual([
+			{ a: "5.0", id: 7, ty: "integer" },
 		]);
-		await d1Query("INSERT INTO t (a) VALUES (?)", [5]);
-		expect((await d1Query("SELECT a FROM t")).results).toEqual([{ a: "5" }]);
+	});
+
+	it("refuses a missing parameter as not applied, and no complete call", async () => {
+		const short: Array<[string, unknown[]]> = [
+			["INSERT INTO t (a, b) VALUES (?, ?)", ["x"]],
+			["INSERT INTO t (a) SELECT ? WHERE ? IN (?, ?)", ["x", 1, 1]],
+			["INSERT INTO t (a, b) VALUES (?2, ?1)", ["x"]],
+			["SELECT * FROM t LIMIT ? OFFSET ?", [1]],
+			["SELECT ?", []],
+		];
+		for (const [sql, params] of short) {
+			expect(await failure(d1Query(sql, params)), sql).toBeInstanceOf(D1StatementError);
+			// Once more: the count is remembered.
+			expect(await failure(d1Query(sql, params)), sql).toBeInstanceOf(D1StatementError);
+		}
+		expect((await d1Query("SELECT * FROM t")).results).toEqual([]);
+		const complete: Array<[string, unknown[]]> = [
+			["SELECT ?1 AS a, ?1 AS b WHERE ?2 = ?2", ["x", 1]],
+			["SELECT '?:@$' AS a", []],
+			["SELECT 1 WHERE 0 AND ? = 1", [1]],
+			["SELECT a FROM t WHERE a LIKE ? AND id IN (?, ?) LIMIT ?", ["x%", 1, 2, 5]],
+			["SELECT value FROM json_each(?)", ["[1]"]],
+			["INSERT INTO t (id, a) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET a = ?", [1, "x", "y"]],
+			["UPDATE t SET a = ? WHERE id = (SELECT MAX(id) FROM t WHERE b IS ?)", ["z", null]],
+			["EXPLAIN QUERY PLAN SELECT * FROM t WHERE id = ?", [1]],
+		];
+		for (const [sql, params] of complete)
+			await expect(d1Query(sql, params), sql).resolves.toMatchObject({ success: true });
+	});
+
+	it("refuses a second statement whole: neither is applied; a trigger's body is one", async () => {
+		const two = "INSERT INTO t (a) VALUES ('1'); INSERT INTO t (a) VALUES ('2')";
+		expect(await failure(d1Query(two))).toBeInstanceOf(D1StatementError);
+		expect((await d1Query("SELECT * FROM t")).results).toEqual([]);
+		await d1Query(
+			"CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET b = 1; UPDATE t SET b = 2; END;",
+		);
+		await d1Query("  INSERT INTO t (a) VALUES ('1') ;  ");
+		expect((await d1Query("SELECT b FROM t")).results).toEqual([{ b: 2 }]);
 	});
 
 	it("refuses a parameter that is not a scalar, or too many, as not applied", async () => {
