@@ -8,6 +8,7 @@
  *   #/projects/<pid>/c/<cid>  a topic (acpConversation.ts), the rail beside it
  *   #/projects/<pid>/archive[/<k>]  the Archive (acpArchive.ts): its list, or
  *                             one of its read-only chats, the rail beside it
+ *   #/projects/<pid>/tasks    the task board (taskBoard.ts), the rail beside it
  *   #/projects/<pid>[/c/<cid>]/tools/…  Herramientas (toolsView.ts), over the
  *                             topic it was opened from
  *
@@ -105,6 +106,14 @@ import {
 import { renderSessionList, sessionListLoaded } from "./sessionCore.js";
 import { setTitlePage } from "./tabTitle.js";
 import {
+	boardHeader,
+	boardPage,
+	placeBoardHeader,
+	repaintBoard,
+	resetBoard,
+	suspendBoard,
+} from "./taskBoard.js";
+import {
 	hideTools,
 	leaveTools,
 	openAgentMenu,
@@ -148,6 +157,7 @@ async function loadProjects(): Promise<void> {
 	paintSpace();
 	repaintRail();
 	repaintTopic();
+	repaintBoard();
 	renderRecents();
 }
 
@@ -272,15 +282,20 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	shownTopic = topic;
 	shownArchive = archive;
 	if (!pageEl) return;
+	// Before anything below hides it: its place is read as it leaves.
+	if (page !== "tasks") suspendBoard();
 	if (page === "tools") liftPageEl();
 	else {
 		hideTools({ fromHistory: fromHistory() });
 		showPageEl();
 	}
 	document.body.classList.add("project-space-on");
-	// A phone's stack: the project's screen (the rail) → a topic / the Archive.
-	document.body.classList.toggle("ps-on-topic", topic !== null || page === "archive");
-	showRail(r.projectId, topic, page === "archive");
+	// A phone's stack: the project's screen (the rail) → a topic / the board / the Archive.
+	document.body.classList.toggle(
+		"ps-on-topic",
+		topic !== null || page === "archive" || page === "tasks",
+	);
+	showRail(r.projectId, topic, page === "archive" || page === "tasks" ? page : null);
 	if (topic) rememberTopic(r.projectId, topic);
 	// «Seguir donde estabas» (recentTopics.ts): a topic or Herramientas.
 	if (page === "conversation" || page === "tools")
@@ -300,6 +315,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 				? "list"
 				: "other";
 		place(mainSlot, archivePage(r.projectId, archive, opener));
+	} else if (page === "tasks") {
+		suspendTopic();
+		place(mainSlot, boardPage(r.projectId));
 	} else {
 		suspendTopic();
 		place(mainSlot, homeEl);
@@ -324,7 +342,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 			? topicHeader.querySelector<HTMLElement>(".pv-title")
 			: page === "archive"
 				? archiveHeader.querySelector<HTMLElement>(".pv-title")
-				: homeTitle;
+				: page === "tasks"
+					? boardHeader.querySelector<HTMLElement>(".pv-title")
+					: homeTitle;
 		if (target?.offsetParent) target.focus({ preventScroll: true });
 		if (!projectsLoaded()) void loadProjects();
 	}
@@ -406,7 +426,8 @@ function paintSpace(): void {
 	// sessions, and a phone shows this line instead of an empty project screen.
 	document.body.classList.toggle("ps-gone", gone);
 	// A topic's or the Archive's title is its own page's.
-	if (!shownTopic && shownPage !== "archive") setTitlePage(name ?? "Proyecto");
+	if (shownPage === "tasks") setTitlePage("Tablero");
+	else if (!shownTopic && shownPage !== "archive") setTitlePage(name ?? "Proyecto");
 }
 
 function placeSpace(): void {
@@ -422,12 +443,19 @@ function placeSpace(): void {
 			if (shownPage === "tools") slot.replaceChildren();
 			else
 				slot.replaceChildren(
-					shownPage === "archive" ? archiveHeader : shownTopic ? topicHeader : railHead,
+					shownPage === "archive"
+						? archiveHeader
+						: shownPage === "tasks"
+							? boardHeader
+							: shownTopic
+								? topicHeader
+								: railHead,
 				);
 			slot.hidden = shownPage === "tools";
 		}
 		placeTopicHeader(false);
 		placeArchiveHeader(false);
+		placeBoardHeader(false);
 	} else {
 		railSlot.replaceChildren();
 		if (railEl.firstChild !== railHead || railEl.childNodes.length !== 3)
@@ -439,6 +467,7 @@ function placeSpace(): void {
 		}
 		placeTopicHeader(true);
 		placeArchiveHeader(true);
+		placeBoardHeader(true);
 	}
 }
 
@@ -449,10 +478,12 @@ function leaveSpace(): void {
 	hideRail();
 	suspendTopic();
 	suspendArchive();
+	suspendBoard();
 	railEl.remove();
 	railSlot.replaceChildren();
 	topicHeader.remove();
 	archiveHeader.remove();
+	boardHeader.remove();
 	document.body.classList.remove("project-space-on", "ps-on-topic", "ps-gone");
 	// The header's project slot is only this space's: emptied AND hidden — an
 	// empty slot left shown covers the session bar's ⋯ on a phone. (Checking
@@ -805,6 +836,7 @@ export function resetProjects(): void {
 	resetRail();
 	resetTopic();
 	resetArchive();
+	resetBoard();
 	resetTools();
 	resetInboxPanel();
 	resetInbox();

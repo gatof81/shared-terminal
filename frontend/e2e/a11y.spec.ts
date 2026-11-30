@@ -74,6 +74,17 @@ test.describe("accessibility — axe on the main views", () => {
 		await expectClean(page, "topic");
 	});
 
+	test("the task board: its list or Kanban, and «Cómo se lee»", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableTasks();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await expect(page.locator(".tb-card")).toHaveCount(10);
+		await expectClean(page, "task board");
+		await page.getByRole("button", { name: "Cómo se lee el tablero" }).click();
+		await expect(page.locator(".tb-legend")).toBeVisible();
+		await expectClean(page, "the board's legend", [".tb-legend"]);
+	});
+
 	test("sidebar tree and a project page", async ({ app, backend, page }) => {
 		backend.enableProjects();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);

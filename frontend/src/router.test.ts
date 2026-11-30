@@ -186,6 +186,8 @@ describe("project routes", () => {
 			projectId: PID,
 			page: "archive",
 		});
+		expect(parseProjectRoute(`#/projects/${PID}/tasks`)).toEqual({ projectId: PID, page: "tasks" });
+		expect(projectRouteHash({ projectId: PID, page: "tasks" })).toBe(`#/projects/${PID}/tasks`);
 		expect(parseProjectRoute(`#/projects/${PID}/archive/@dev`)).toEqual({
 			projectId: PID,
 			page: "archive",
