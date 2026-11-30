@@ -109,6 +109,29 @@ test.describe("accessibility — axe on the main views", () => {
 		await expectClean(page, "topic with a task chip and its goal");
 	});
 
+	test("the board's menus and dialogs, and a conflict", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableTasks();
+		backend.enableWorks();
+		backend.enableTaskDetails();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await expect(page.locator(".tb-history li")).toHaveCount(5);
+		await page.getByRole("button", { name: "Acciones de la tarea" }).click();
+		await expectClean(page, "task menu", [".action-menu"]);
+		await page.keyboard.press("Escape");
+		await page.getByRole("button", { name: "Reasignar" }).click();
+		await expectClean(page, "reassign", [".tb-dialog"]);
+		await page.keyboard.press("Escape");
+		await page.locator(".tb-fields").getByRole("button", { name: "Ampliar" }).click();
+		await page.getByRole("radio", { name: "+20 pedidos" }).check();
+		await expectClean(page, "budget", [".tb-dialog"]);
+		await page.keyboard.press("Escape");
+		backend.acpTasks.find((t) => t.id === 21)!.version++;
+		await page.getByRole("group", { name: "Prioridad" }).getByRole("button", { name: "Baja" }).click();
+		await expect(page.locator(".tb-conflict")).toBeVisible();
+		await expectClean(page, "conflict", [".tb-detail"]);
+	});
+
 	test("sidebar tree and a project page", async ({ app, backend, page }) => {
 		backend.enableProjects();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);

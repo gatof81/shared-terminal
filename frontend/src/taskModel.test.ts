@@ -469,10 +469,10 @@ describe("a task's detail", () => {
 			"@dev desbloqueó la tarea",
 		);
 		expect(said(ev("owner", "budget", { budgetLimit: [150, 170] }))).toBe(
-			"Vos cambiaste el presupuesto de 150 a 170",
+			"Vos ampliaste el presupuesto de 150 a 170",
 		);
 		expect(said(ev("owner", "budget", { requestsLimit: [null, 60] }))).toBe(
-			"Vos cambiaste el presupuesto a 60",
+			"Vos ampliaste el presupuesto de la tarea a 60",
 		);
 		expect(
 			said(ev("dev", "budget-exhausted", { budget: "goal", limit: 40, used: 40, task: 21 })),

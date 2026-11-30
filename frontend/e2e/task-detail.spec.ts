@@ -161,7 +161,7 @@ test.describe("task detail", () => {
 		await expect(d.locator(".tb-history li").first()).toContainText("desbloqueó");
 		backend.addTaskEvent(21, "dev", "status", { status: ["doing", "review"] });
 		backend.updateTask(21, { status: "review" });
-		await expect(d.locator(".tb-decl")).toHaveText("En revisión");
+		await expect(d.locator(".tb-decl")).toContainText("En revisión");
 		await expect(d.locator(".tb-history li").first()).toContainText("@dev movió a En revisión");
 	});
 

@@ -198,8 +198,14 @@ function apply(fn: (b: Board) => Board, paused = false): void {
  * it): also on a paused board — it is what the person just did.
  */
 export function patchTask(t: AcpTask): void {
-	if (t.projectId !== s.projectId) return;
-	apply((b) => applyTask(b, t), true);
+	if (t.projectId === s.projectId) apply((b) => applyTask(b, t), true);
+	for (const l of [...writtenListeners]) l(t);
+}
+
+const writtenListeners = new Set<(t: AcpTask) => void>();
+/** Told every task an answer brought (the detail's own copy follows it). */
+export function onTaskWritten(fn: (t: AcpTask) => void): void {
+	writtenListeners.add(fn);
 }
 
 function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {

@@ -113,8 +113,8 @@ test.describe("task board", () => {
 		await expect(card(page, 32)).toContainText("Presupuesto de la tarea agotado (40/40)");
 		await expect(card(page, 41)).toContainText("Espera tu aprobación");
 		await expect(card(page, 22)).not.toContainText("Espera tu aprobación");
-		// Read-only: only «Responder» and «Revisar», which lead elsewhere.
-		await expect(page.locator(".tb-scroll button")).toHaveCount(2);
+		// «Responder» and «Revisar» lead elsewhere; the rest is its ⋯, «Aprobar» and «Ampliar».
+		await expect(page.locator(".tb-scroll .tb-cta")).toHaveCount(2);
 	});
 
 	test("live: frames move the card, add one, and a run never changes its column", async ({

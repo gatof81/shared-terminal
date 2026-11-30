@@ -13,6 +13,18 @@ import { type AcpTask, type AcpTaskShow, acpTask, type TaskLink } from "./api.js
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
+import {
+	conflictOf,
+	dropConflict,
+	isBusy,
+	moveTask,
+	openBudget,
+	openCoordinator,
+	openMoveMenu,
+	openReassign,
+	openTaskMenu,
+	setPriority,
+} from "./taskActions.js";
 import { icon } from "./taskIcons.js";
 import {
 	type ActivityLine,
@@ -29,12 +41,23 @@ import {
 	STATUS,
 	when,
 } from "./taskModel.js";
-import { activityEl, flagEl, prLabel, signalsOf, taskLink, who } from "./taskParts.js";
-import { boardNow, onTasks, tasksNow } from "./taskStore.js";
+import {
+	activityEl,
+	approveEl,
+	flagEl,
+	kebab,
+	keepFocus,
+	prLabel,
+	signalsOf,
+	taskLink,
+	who,
+} from "./taskParts.js";
+import { boardNow, onTasks, onTaskWritten, tasksNow } from "./taskStore.js";
 import { openTools } from "./toolsView.js";
 import { button, el, syncChildren } from "./ui.js";
 
 const REREAD_MS = 400;
+const REPEAT_GUARD_MS = 500;
 /** History entries shown until «Ver todo». */
 const SHORT_HISTORY = 5;
 
@@ -44,7 +67,11 @@ export const detailHeader = el("div", "pv-header ps-topic-head tb-detail-head");
 const back = el("a", "btn btn-icon tb-detail-back", "‹");
 const close = button("✕", "btn btn-icon tb-detail-close", () => closeDetail(), "Cerrar el detalle");
 const crumb = el("p", "tb-crumb");
-detailHeader.append(back, close, crumb);
+const menuBtn = kebab("Acciones de la tarea", (opener) => {
+	const t = detailTask();
+	if (t) openTaskMenu(t, opener, true);
+});
+detailHeader.append(back, close, crumb, menuBtn);
 
 export const detailEl = el("aside", "tb-detail");
 const titleEl = el("h2", "tb-detail-title");
@@ -127,6 +154,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 let headerInPanel = true;
+/** A write went out or came back (taskActions.ts). */
+export function repaintDetail(): void {
+	paint();
+}
+
 /** Where the header row goes: on top of the panel (wide) or in the app's header (a phone). */
 export function placeDetailHeader(inPanel: boolean): void {
 	headerInPanel = inPanel;
@@ -184,6 +216,13 @@ document.addEventListener("visibilitychange", () => {
 });
 onTasks(() => paint());
 onInbox(() => paint());
+onTaskWritten((t) => {
+	if (shown?.task.id === t.id && t.version >= shown.task.version) shown = { ...shown, task: t };
+	if (t.id !== id) return;
+	// Its history has one more entry (the person's, or whose write came first).
+	soon();
+	paint();
+});
 
 function onBoard(): boolean {
 	return id !== null && boardNow(pid)?.tasks.has(id) === true;
@@ -240,6 +279,7 @@ function render(p: string): void {
 	const said = !t ? "" : goal ? "Objetivo" : parent ? `◆ ${parent.title}` : "Sin objetivo";
 	if (crumb.textContent !== said) crumb.textContent = said;
 	crumb.title = said;
+	menuBtn.hidden = !t;
 
 	const parts: HTMLElement[] = [];
 	if (!t) {
@@ -280,10 +320,21 @@ function render(p: string): void {
 		}
 		const stamp = shown && declaredBy(shown.events);
 		parts.push(
+			...conflict(t),
 			titleEl,
-			part("state", [t.status, stamp], () => {
+			part("state", [t.status, stamp, isBusy(t.id)], () => {
 				const box = el("div", "tb-detail-state");
-				box.append(el("span", `tb-decl is-${t.status}`, STATUS[t.status]));
+				const pill = button(STATUS[t.status], `tb-decl is-${t.status}`, () => {
+					const now = detailTask();
+					if (now) openMoveMenu(now, pill);
+				});
+				pill.setAttribute("aria-label", `Estado: ${STATUS[t.status]}. Mover a…`);
+				pill.setAttribute("aria-haspopup", "menu");
+				pill.dataset.focus = "state";
+				const caret = el("span", "tb-caret", "▾");
+				caret.setAttribute("aria-hidden", "true");
+				pill.append(" ", caret);
+				box.append(pill);
 				if (stamp)
 					box.append(
 						el(
@@ -292,6 +343,16 @@ function render(p: string): void {
 							`declarado por ${stamp.actor === "owner" ? "vos" : `@${stamp.actor}`} · ${when(stamp.at, Date.now())}`,
 						),
 					);
+				if (t.status === "review")
+					box.append(
+						act(
+							"Aprobar · Terminado",
+							"btn sm tb-approve",
+							"approve",
+							(now) => void moveTask(now, "done"),
+						),
+					);
+				if (isBusy(t.id)) box.append(el("span", "tb-detail-note", "Guardando…"));
 				return box;
 			}),
 		);
@@ -302,7 +363,7 @@ function render(p: string): void {
 				part("flags", [declared, signals.approve], () => {
 					const box = el("div", "tb-signals tb-detail-flags");
 					for (const f of declared) box.append(flagEl(f));
-					if (signals.approve) box.append(el("p", "tb-flag is-approve", "Espera tu aprobación"));
+					if (signals.approve) box.append(approveEl());
 					return box;
 				}),
 			);
@@ -335,12 +396,64 @@ function render(p: string): void {
 				),
 			);
 	}
-	syncChildren(body, parts);
+	keepFocus(body, () => syncChildren(body, parts));
 	syncChildren(detailEl, headerInPanel ? [detailHeader, body] : [body]);
 	if (focusDue && detailEl.isConnected && (t || failed)) {
 		focusDue = false;
 		titleEl.focus({ preventScroll: true });
 	}
+}
+
+/** A control of the detail: acts on the task as it is when it is used. */
+function act(
+	label: string,
+	cls: string,
+	focus: string,
+	run: (t: AcpTask) => void,
+): HTMLButtonElement {
+	const b = button(label, cls, () => {
+		const t = detailTask();
+		if (t) run(t);
+	});
+	b.dataset.focus = focus;
+	return b;
+}
+
+/** A 409: who changed it first, and the change that was not applied — to repeat or leave. */
+function conflict(t: AcpTask): HTMLElement[] {
+	const c = conflictOf(t.id);
+	if (!c) return [];
+	return [
+		part("conflict", [c.what, c.tried], () => {
+			const box = el("div", "tb-conflict");
+			box.setAttribute("role", "alert");
+			const acts = el("div", "tb-conflict-acts");
+			acts.append(
+				act(`Repetir: ${c.tried}`, "btn sm", "repeat", (now) => {
+					const again = conflictOf(now.id);
+					// The second click of a double one on what was here before.
+					if (!again || performance.now() - again.at < REPEAT_GUARD_MS) return;
+					dropConflict(now.id);
+					titleEl.focus({ preventScroll: true });
+					again.repeat(now);
+				}),
+				act("Dejarlo así", "btn sm", "leave", (now) => {
+					dropConflict(now.id);
+					titleEl.focus({ preventScroll: true });
+				}),
+			);
+			box.append(
+				el("strong", undefined, "La tarea cambió antes de guardar tu cambio"),
+				el(
+					"p",
+					undefined,
+					`${c.what ? `${c.what}. ` : ""}Tu cambio («${c.tried}») no se aplicó. Esto que ves ya es lo actual.`,
+				),
+				acts,
+			);
+			return box;
+		}),
+	];
 }
 
 function section(title: string, ...nodes: Array<HTMLElement | null>): HTMLElement {
@@ -401,6 +514,7 @@ function fields(p: string, t: AcpTask, goal: boolean, parent: AcpTask | null): H
 		parent && [parent.id, parent.title, parent.coordinator],
 		t.parentId,
 		t.taskBudget,
+		t.budget,
 	];
 	return part("fields", sig, () => {
 		const dl = el("dl", "tb-fields");
@@ -411,12 +525,30 @@ function fields(p: string, t: AcpTask, goal: boolean, parent: AcpTask | null): H
 		};
 		const nobody = () => el("span", "tb-detail-note", "nadie");
 		if (!goal) {
-			add("Responsable", t.assignee ? who(t.assignee) : nobody());
+			add(
+				"Responsable",
+				t.assignee ? who(t.assignee) : nobody(),
+				act(t.assignee ? "Reasignar" : "Asignar", "tb-link", "assign", openReassign),
+			);
 			add("Revisa", t.reviewer ? who(t.reviewer) : "vos");
 		}
 		const coordinator = goal || t.parentId === null ? t.coordinator : parent?.coordinator;
-		if (goal || coordinator) add("Coordina", coordinator ? who(coordinator) : nobody());
-		add("Prioridad", PRIORITY[t.priority]);
+		if (goal)
+			add(
+				"Coordina",
+				coordinator ? who(coordinator) : nobody(),
+				act("Cambiar", "tb-link", "coord", openCoordinator),
+			);
+		else if (coordinator) add("Coordina", who(coordinator));
+		const seg = el("span", "tb-seg");
+		seg.setAttribute("role", "group");
+		seg.setAttribute("aria-label", "Prioridad");
+		for (const prio of ["low", "normal", "high"] as const) {
+			const opt = act(PRIORITY[prio], "", `prio-${prio}`, (now) => setPriority(now, prio));
+			opt.setAttribute("aria-pressed", String(t.priority === prio));
+			seg.append(opt);
+		}
+		add("Prioridad", seg);
 		if (!goal)
 			add(
 				"Objetivo",
@@ -425,8 +557,23 @@ function fields(p: string, t: AcpTask, goal: boolean, parent: AcpTask | null): H
 					: taskLink(p, t.parentId, `◆ ${parent?.title ?? `#${t.parentId}`}`),
 			);
 		const b = t.taskBudget;
-		if (!goal && b)
-			add("Pedidos", `${b.used}${b.limit === null ? "" : ` de ${b.limit}`} de esta tarea`);
+		if (b && b.limit !== null)
+			add(
+				goal ? "Pedidos propios" : "Pedidos",
+				el(
+					"span",
+					b.exhausted ? "tb-alert" : "tb-detail-note",
+					`${b.used} de ${b.limit}${goal ? " fuera de sus tareas" : " de esta tarea"}`,
+				),
+				act("Ampliar", "tb-link", "budget-task", (now) => openBudget(now, "task")),
+			);
+		const root = t.budget;
+		if (!goal && t.parentId === null && root?.exhausted)
+			add(
+				"Tope de raíz",
+				el("span", "tb-alert", `${root.used} de ${root.limit}`),
+				act("Ampliar", "tb-link", "budget-goal", (now) => openBudget(now, "goal")),
+			);
 		return section("Datos", dl);
 	});
 }
@@ -449,7 +596,12 @@ function budget(t: AcpTask): HTMLElement | null {
 				? `Agotado: ${used} de ${limit}. Los pedidos nuevos entre agentes se rechazan.`
 				: `${used} de ${limit} usados`,
 		);
-		return small(section("Presupuesto", meter, text), "pedidos entre agentes");
+		const line = el("div", "tb-budget-line");
+		line.append(
+			text,
+			act("Ampliar", "btn sm", "budget-goal", (now) => openBudget(now, "goal")),
+		);
+		return small(section("Presupuesto", meter, line), "pedidos entre agentes");
 	});
 }
 

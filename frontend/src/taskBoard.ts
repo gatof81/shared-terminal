@@ -10,7 +10,15 @@ import type { AcpTask, TaskStatus } from "./api.js";
 import { createDialog } from "./components/dialog.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
-import { detailEl, detailHeader, hideDetail, placeDetailHeader, showDetail } from "./taskDetail.js";
+import { configureActions, moveTask, openBudget, openTaskMenu } from "./taskActions.js";
+import {
+	detailEl,
+	detailHeader,
+	hideDetail,
+	placeDetailHeader,
+	repaintDetail,
+	showDetail,
+} from "./taskDetail.js";
 import {
 	type ActivityLine,
 	type Board,
@@ -28,7 +36,17 @@ import {
 	STATUS,
 	when,
 } from "./taskModel.js";
-import { idEl, metaPart, prLabel, signalsEl, signalsOf, taskLink, who } from "./taskParts.js";
+import {
+	idEl,
+	kebab,
+	keepFocus,
+	metaPart,
+	prLabel,
+	signalsEl,
+	signalsOf,
+	taskLink,
+	who,
+} from "./taskParts.js";
 import { loadMoreTasks, needTasks, onTasks, reloadTasks, tasksNow } from "./taskStore.js";
 import { button, el, syncChildren } from "./ui.js";
 
@@ -154,6 +172,39 @@ function focusCard(id: number): void {
 	);
 }
 
+/** The card to mark for a moment: what the person just changed, where it is now. */
+let flashDue: number | null = null;
+configureActions({
+	changed: () => {
+		paint();
+		repaintDetail();
+	},
+	flash: (id) => {
+		flashDue = id;
+		paint();
+	},
+});
+
+/** The task as the board has it now (a card's handlers outlive many renders). */
+function now(id: number): AcpTask | null {
+	return tasksNow().board?.tasks.get(id) ?? null;
+}
+
+/** The ⋯ of a card or a goal. */
+function menuOf(t: AcpTask): HTMLButtonElement {
+	return kebab(`Acciones de #${t.id} ${t.title}`, (opener) => {
+		const cur = now(t.id);
+		if (cur) openTaskMenu(cur, opener);
+	});
+}
+
+function approve(id: number): () => void {
+	return () => {
+		const cur = now(id);
+		if (cur) void moveTask(cur, "done");
+	};
+}
+
 /** Where the header row goes: on top of the page (wide) or in the app's header (a phone). */
 let headerInPage = true;
 export function placeBoardHeader(inPage: boolean): void {
@@ -216,33 +267,45 @@ function render(p: string): void {
 	const said = `No se pudo actualizar. Mostrando lo cargado a las ${when(new Date(readAt).toISOString(), Date.now())}; los cambios en vivo están en pausa.`;
 	if (stale && staleText.textContent !== said) staleText.textContent = said;
 
-	const parts = gone
-		? [empty("gone", "Proyecto no encontrado", "No existe o fue archivado.")]
-		: !b
-			? status === "error"
-				? [
-						empty(
-							`error:${errorText}`,
-							"No se pudo cargar el tablero",
-							`${errorText} Las conversaciones siguen funcionando.`,
-							button("Reintentar", "btn sm primary", () => void reloadTasks()),
-						),
-					]
-				: [row("loading", 0, () => el("p", "tb-note", "Cargando…"))]
-			: b.tasks.size === 0
-				? [
-						empty(
-							"none",
-							"Todavía no hay tareas en este proyecto",
-							"Las crean los agentes cuando un pedido tuyo necesita varios pasos o varias personas. Los pedidos simples se resuelven en la conversación, sin tareas.",
-							button("Ir a las conversaciones", "btn sm", () => navigateProject({ projectId: p })),
-						),
-					]
-				: wide
-					? kanban(b, loadingMore)
-					: list(b, loadingMore);
+	const parts = () =>
+		gone
+			? [empty("gone", "Proyecto no encontrado", "No existe o fue archivado.")]
+			: !b
+				? status === "error"
+					? [
+							empty(
+								`error:${errorText}`,
+								"No se pudo cargar el tablero",
+								`${errorText} Las conversaciones siguen funcionando.`,
+								button("Reintentar", "btn sm primary", () => void reloadTasks()),
+							),
+						]
+					: [row("loading", 0, () => el("p", "tb-note", "Cargando…"))]
+				: b.tasks.size === 0
+					? [
+							empty(
+								"none",
+								"Todavía no hay tareas en este proyecto",
+								"Las crean los agentes cuando un pedido tuyo necesita varios pasos o varias personas. Los pedidos simples se resuelven en la conversación, sin tareas.",
+								button("Ir a las conversaciones", "btn sm", () =>
+									navigateProject({ projectId: p }),
+								),
+							),
+						]
+					: wide
+						? kanban(b, loadingMore)
+						: list(b, loadingMore);
 	scroller.classList.toggle("is-kanban", Boolean(b?.tasks.size) && wide);
-	syncChildren(scroller, parts);
+	keepFocus(scroller, () => syncChildren(scroller, parts()));
+	const marked =
+		flashDue === null
+			? null
+			: scroller.querySelector<HTMLElement>(`.tb-card[data-task="${flashDue}"]`);
+	if (marked) {
+		flashDue = null;
+		marked.classList.add("is-flash");
+		setTimeout(() => marked.classList.remove("is-flash"), 1_800);
+	}
 	// A phone's detail is the screen: what it covers takes no focus.
 	const covered = task !== null && !headerInPage;
 	scroller.inert = covered;
@@ -353,6 +416,7 @@ function laneHead(l: Lane, b: Board, key: string): HTMLElement {
 	const signals = g ? signalsOf(g, b) : null;
 	return row(`lane-h:${key}`, [g && face(g), far.text, signals], () => {
 		const h = el("div", "tb-lane-h");
+		h.dataset.row = `goal:${id}`;
 		h.append(goalTitle(id, g));
 		const meta = el("span", "tb-meta");
 		const add = (...n: Array<Node | string>) => {
@@ -366,8 +430,18 @@ function laneHead(l: Lane, b: Board, key: string): HTMLElement {
 		const budget = g ? budgetText(g.budget) : null;
 		if (budget) add(el("span", budget.spent ? "tb-alert" : "", budget.text));
 		h.append(meta);
+		if (g && budget?.spent) {
+			const raise = button("Ampliar", "btn sm", () => {
+				const cur = now(id);
+				if (cur) openBudget(cur, "goal");
+			});
+			raise.setAttribute("aria-label", `Ampliar el presupuesto de «${g.title}»`);
+			raise.dataset.focus = "budget";
+			h.append(raise);
+		}
+		if (g) h.append(menuOf(g));
 		if (signals) {
-			const box = signalsEl(signals);
+			const box = signalsEl(signals, approve(id));
 			if (box) h.append(box);
 		}
 		return h;
@@ -443,7 +517,11 @@ function goalRow(l: Lane, b: Board): HTMLElement {
 	const signals = g ? signalsOf(g, b) : null;
 	return row(`goal:${id}`, [g && face(g), far, signals], () => {
 		const box = el("article", "tb-goal-row");
-		box.append(goalTitle(id, g));
+		box.dataset.row = `goal:${id}`;
+		const top = el("div", "tb-card-top");
+		top.append(goalTitle(id, g));
+		if (g) top.append(menuOf(g));
+		box.append(top);
 		// A bar only for a whole count (a page of the done ones may be missing).
 		if (far.total) {
 			const bar = el("span", "tb-progress");
@@ -461,7 +539,7 @@ function goalRow(l: Lane, b: Board): HTMLElement {
 		if (budget?.spent) metaPart(line, el("span", "tb-alert", budget.text));
 		box.append(line);
 		if (signals) {
-			const s = signalsEl(signals);
+			const s = signalsEl(signals, approve(id));
 			if (s) box.append(s);
 		}
 		return box;
@@ -490,12 +568,15 @@ function card(t: AcpTask, b: Board, withGoal: boolean): HTMLElement {
 	return row(`card:${t.id}:${withGoal}`, sig, () => {
 		const c = el("article", "tb-card");
 		c.dataset.task = String(t.id);
+		c.dataset.row = String(t.id);
 		c.setAttribute("aria-label", `#${t.id} ${t.title}, ${STATUS[t.status]}`);
 		if (t.blockedReason && t.status !== "done") c.classList.add("is-blocked");
 		if (t.contradiction) c.classList.add("is-contra");
 		const title = el("h4", "tb-title");
 		title.append(taskLink(t.projectId, t.id, t.title));
-		c.append(title);
+		const top = el("div", "tb-card-top");
+		top.append(title, menuOf(t));
+		c.append(top);
 		c.classList.toggle("is-open", t.id === task);
 		const meta = el("div", "tb-card-meta");
 		meta.append(idEl(t.id));
@@ -516,7 +597,7 @@ function card(t: AcpTask, b: Board, withGoal: boolean): HTMLElement {
 		}
 		c.append(meta);
 		if (withGoal) c.append(el("p", "tb-goal-line", goal === null ? "Sin objetivo" : `◆ ${goal}`));
-		const s = signalsEl(signals);
+		const s = signalsEl(signals, approve(t.id));
 		if (s) c.append(s);
 		return c;
 	});
