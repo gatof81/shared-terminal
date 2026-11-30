@@ -280,6 +280,16 @@ test.describe("visual", () => {
 		await shot(page, "review");
 	});
 
+	test("task board", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableTasks();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await expect(page.locator(".tb-card")).toHaveCount(10);
+		// The rail's works and topics, and the titles the cards name, are read.
+		await expect(page.locator(".tb-card", { hasText: "Mejoras del backend" })).toHaveCount(1);
+		await shot(page, "task-board");
+	});
+
 	test("the Archive's list", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableArchive();

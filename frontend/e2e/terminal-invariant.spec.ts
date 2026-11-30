@@ -125,6 +125,52 @@ test.describe("terminal invariant", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("the task board ⇄ a topic ⇄ the terminal: nothing touches the terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.enableTasks();
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sockets = backend.terminalSockets.length;
+		const sock = backend.terminalSockets[0]!;
+		const framesBefore = sock.sent.length;
+		const rowsBefore = await page.locator(".tab-pane.active .xterm-rows > div").count();
+
+		await app.openSidebar();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.locator(".rail-board-row").click();
+		await expect(page.locator(".tb-card")).toHaveCount(10);
+		const place = await page.locator(".tb-scroll").evaluate((e) => {
+			e.scrollTop = 200;
+			return e.scrollTop;
+		});
+		expect(place).toBe(200);
+		await page.getByRole("button", { name: "Cómo se lee el tablero" }).click();
+		await page.keyboard.press("Escape");
+		if (app.mobile) await page.locator("#header-project .ps-back").click();
+		await page.locator(".rail-conv", { hasText: "Optimización de CI" }).click();
+		await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
+		if (app.mobile) await page.locator("#header-project .ps-back").click();
+		await page.locator(".rail-board-row").click();
+		// Where it was being read.
+		await expect.poll(() => page.locator(".tb-scroll").evaluate((e) => e.scrollTop)).toBe(place);
+		if (app.mobile) await page.locator("#header-project .ps-back").click();
+		await page.locator(".rail-back").click();
+		if (app.mobile) await app.sessionRow("my-project").locator(".session-select").click();
+		await expect(page.locator("#project-view")).toBeHidden();
+		await page.waitForTimeout(400);
+
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.closed, "the attach stayed open").toBe(false);
+		expect(sock.sent.length - framesBefore, "no frame of any kind (no resize)").toBe(0);
+		expect(await page.locator(".tab-pane.active .xterm-rows > div").count()).toBe(rowsBefore);
+	});
+
 	test("Archive ⇄ an archived chat ⇄ «Continuar…» ⇄ back: nothing touches the terminal", async ({
 		app,
 		backend,

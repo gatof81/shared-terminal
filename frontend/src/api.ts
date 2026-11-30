@@ -1901,6 +1901,8 @@ export interface AcpMessage {
 	reviewed_at?: string | null;
 	/** A runner's recovery report: the interrupted message it reports on. */
 	recovery_of?: number | null;
+	/** The task it belongs to (v29), if any. */
+	task_id?: number | null;
 }
 
 export interface AcpAgentInfo {
@@ -2044,6 +2046,87 @@ export interface AcpWork {
 	closedAt: string | null;
 }
 
+export type TaskStatus = "todo" | "doing" | "review" | "done";
+export type TaskPriority = "low" | "normal" | "high";
+
+/** What really happens around a task, derived on read (docs/ACP_AGENTS.md §4c). */
+export interface TaskActivity {
+	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work";
+	agent: string;
+	conversationId: string | null;
+	since: string | null;
+	messageId?: number;
+	questionId?: number;
+	workId?: string;
+}
+
+export interface TaskLink {
+	kind: "work" | "pr" | "dep" | "external";
+	ref: string;
+	createdBy: string;
+	createdAt: string;
+}
+
+export interface TaskBudget {
+	used: number;
+	limit: number | null;
+	exhausted?: boolean;
+}
+
+/**
+ * A task as a read answers it. A live frame (`{type: "task"}`) carries the
+ * declared part only — none of the optional fields, or just `links`.
+ */
+export interface AcpTask {
+	id: number;
+	projectId: string;
+	parentId: number | null;
+	title: string;
+	description: string;
+	assignee: string | null;
+	reviewer: string | null;
+	coordinator: string | null;
+	priority: TaskPriority;
+	status: TaskStatus;
+	blockedReason: string | null;
+	version: number;
+	originKey: string | null;
+	originMessageId: number | null;
+	conversationId: string | null;
+	/** A root's (the goal's) budget of agent requests; null on a child. */
+	budget: TaskBudget | null;
+	requestsUsed: number;
+	createdBy: string;
+	updatedBy: string;
+	createdAt: string;
+	updatedAt: string;
+	doneAt: string | null;
+	doneBy: string | null;
+	links?: TaskLink[];
+	activity?: TaskActivity[];
+	contradiction?: string | null;
+	dependencies?: Array<{ taskId: number; title: string | null; status: TaskStatus | null }>;
+	previousRunActive?: Array<{ messageId: number; agent: string }>;
+	/** This task's own cap of agent requests. */
+	taskBudget?: TaskBudget;
+}
+
+/** GET /api/acp/tasks: one page of a project's board. */
+export interface AcpTaskPage {
+	projectId: string;
+	open: AcpTask[];
+	done: AcpTask[];
+	nextOpen: number | null;
+	nextDone: string | null;
+}
+
+export interface AcpTaskSummary {
+	open: number;
+	blocked: number;
+	/** In review with no reviewer: only the person can approve it. */
+	awaitingOwner: number;
+}
+
 async function acpJson<T>(path: string, init?: RequestInit): Promise<T> {
 	const res = await apiFetch(`/acp${path}`, init);
 	const body = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string };
@@ -2160,6 +2243,18 @@ export const acpPost = (
 	});
 export const acpInbox = () => acpJson<AcpInbox>("/inbox");
 export const acpWorks = () => acpJson<AcpWork[]>("/works");
+/** A page of the project's board: the first, or the next of the open / the done tasks. */
+export const acpTasks = (
+	projectId: string,
+	cursor: { openAfter?: number; doneBefore?: string } = {},
+) => {
+	const q = new URLSearchParams({ projectId });
+	if (cursor.openAfter !== undefined) q.set("openAfter", String(cursor.openAfter));
+	if (cursor.doneBefore !== undefined) q.set("doneBefore", cursor.doneBefore);
+	return acpJson<AcpTaskPage>(`/tasks?${q}`);
+};
+export const acpTaskSummary = (projectId: string) =>
+	acpJson<AcpTaskSummary>(`/tasks/summary?project=${encodeURIComponent(projectId)}`);
 export const acpSetProject = (name: string, projectId: string | null) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
 		method: "PATCH",
