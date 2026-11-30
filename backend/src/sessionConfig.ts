@@ -28,10 +28,10 @@ import { decryptSecret, encryptSecret } from "./secrets.js";
 // ── Resource-cap env overrides (#200) ──────────────────────────────────────
 //
 // Operators on small hosts (a developer laptop, a 4-core VM) can shrink the
-// v1 8-core / 16-GiB ceilings via env vars; on a fat host they can't go
-// past the v1 ceilings (env-var-to-raise is out of scope per #200). The
+// 16-core / 16-GiB ceilings via env vars; on a fat host they can't go
+// past those ceilings (env-var-to-raise is out of scope per #200). The
 // constants below are the effective max used by the Zod schema; the
-// _HARD_MAX names below are the absolute v1 ceilings the env can only
+// _HARD_MAX names below are the absolute ceilings the env can only
 // lower. Floors stay at CPU_NANO_MIN / MEM_BYTES_MIN regardless of the
 // env override — letting the operator set a cap below the floor would
 // make every session-create return 400 with no path to fix.
@@ -49,8 +49,8 @@ import { decryptSecret, encryptSecret } from "./secrets.js";
 // re-applies `Math.min(config cap, EFFECTIVE_*_MAX)`) AND rejects new
 // POST /api/sessions whose `config.cpuLimit` / `memLimit` exceed it, so a
 // session can't stay over-cap past its next stop→start.
-const CPU_NANO_HARD_MAX = 8_000_000_000; // 8 cores — v1 ceiling
-const MEM_BYTES_HARD_MAX = 16 * 1024 * 1024 * 1024; // 16 GiB — v1 ceiling
+const CPU_NANO_HARD_MAX = 16_000_000_000; // 16 cores
+const MEM_BYTES_HARD_MAX = 16 * 1024 * 1024 * 1024; // 16 GiB
 const CPU_NANO_FLOOR = 250_000_000; // 0.25 cores
 const MEM_BYTES_FLOOR = 256 * 1024 * 1024; // 256 MiB
 
@@ -84,7 +84,7 @@ export function parseMaxSessionCpu(raw: string | undefined): number {
 	}
 	if (nano > CPU_NANO_HARD_MAX) {
 		logger.warn(
-			`[sessionConfig] MAX_SESSION_CPU=${cores} cores exceeds the v1 ceiling ` +
+			`[sessionConfig] MAX_SESSION_CPU=${cores} cores exceeds the hard ceiling ` +
 				`(${CPU_NANO_HARD_MAX / 1_000_000_000} cores); clamping. The env var ` +
 				`can only LOWER the cap.`,
 		);
@@ -119,7 +119,7 @@ export function parseMaxSessionMem(raw: string | undefined): number {
 	}
 	if (bytes > MEM_BYTES_HARD_MAX) {
 		logger.warn(
-			`[sessionConfig] MAX_SESSION_MEM=${mib} MiB exceeds the v1 ceiling ` +
+			`[sessionConfig] MAX_SESSION_MEM=${mib} MiB exceeds the hard ceiling ` +
 				`(${MEM_BYTES_HARD_MAX / (1024 * 1024)} MiB); clamping. The env var ` +
 				`can only LOWER the cap.`,
 		);
@@ -136,7 +136,7 @@ export function parseMaxSessionMem(raw: string | undefined): number {
 const MAX_HOOK_LEN = 8 * 1024;
 // Per-session resource bounds:
 //   - CPU: 0.25 cores (floor) → operator-tunable MAX_SESSION_CPU
-//     (default 8 cores, can only LOWER below the v1 ceiling per
+//     (default 16 cores, can only LOWER below the hard ceiling per
 //     #200). Stored as nano-CPUs (Docker's HostConfig unit) to keep
 //     the wire shape integer-only and avoid the float-precision
 //     foot-gun JSON Number has at the high end.

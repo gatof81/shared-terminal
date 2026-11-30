@@ -5,7 +5,7 @@
 // is covered against the live module-load values rather than via
 // resetModules: tests pin the effective max by reading what
 // parseMaxSessionCpu/Mem return for the same env value, so the
-// assertions don't get fragile if the v1 ceiling ever changes.
+// assertions don't get fragile if the hard ceiling ever changes.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "./logger.js";
@@ -21,13 +21,13 @@ describe("parseMaxSessionCpu (#200)", () => {
 		warnSpy.mockRestore();
 	});
 
-	it("defaults to 8 cores (v1 ceiling) when unset", () => {
-		expect(parseMaxSessionCpu(undefined)).toBe(8_000_000_000);
+	it("defaults to 16 cores (hard ceiling) when unset", () => {
+		expect(parseMaxSessionCpu(undefined)).toBe(16_000_000_000);
 		expect(warnSpy).not.toHaveBeenCalled();
 	});
 
-	it("defaults to 8 cores when whitespace-only", () => {
-		expect(parseMaxSessionCpu("   ")).toBe(8_000_000_000);
+	it("defaults to 16 cores when whitespace-only", () => {
+		expect(parseMaxSessionCpu("   ")).toBe(16_000_000_000);
 		expect(warnSpy).not.toHaveBeenCalled();
 	});
 
@@ -42,14 +42,14 @@ describe("parseMaxSessionCpu (#200)", () => {
 		expect(warnSpy).not.toHaveBeenCalled();
 	});
 
-	it("clamps to the v1 ceiling and warns when above 8 cores (env can only LOWER)", () => {
-		expect(parseMaxSessionCpu("16")).toBe(8_000_000_000);
+	it("clamps to the hard ceiling and warns when above 16 cores (env can only LOWER)", () => {
+		expect(parseMaxSessionCpu("32")).toBe(16_000_000_000);
 		expect(warnSpy).toHaveBeenCalledOnce();
-		expect(warnSpy.mock.calls[0]?.[0]).toMatch(/exceeds the v1 ceiling/);
+		expect(warnSpy.mock.calls[0]?.[0]).toMatch(/exceeds the hard ceiling/);
 	});
 
 	it("falls back to default and warns when below the per-session floor (0.25 cores)", () => {
-		expect(parseMaxSessionCpu("0.1")).toBe(8_000_000_000);
+		expect(parseMaxSessionCpu("0.1")).toBe(16_000_000_000);
 		expect(warnSpy).toHaveBeenCalledOnce();
 		expect(warnSpy.mock.calls[0]?.[0]).toMatch(/below the per-session floor/);
 	});
@@ -60,18 +60,18 @@ describe("parseMaxSessionCpu (#200)", () => {
 	});
 
 	it("falls back to default and warns on non-numeric input", () => {
-		expect(parseMaxSessionCpu("two")).toBe(8_000_000_000);
+		expect(parseMaxSessionCpu("two")).toBe(16_000_000_000);
 		expect(warnSpy).toHaveBeenCalledOnce();
 		expect(warnSpy.mock.calls[0]?.[0]).toMatch(/is not a positive number/);
 	});
 
 	it("falls back to default and warns on zero", () => {
-		expect(parseMaxSessionCpu("0")).toBe(8_000_000_000);
+		expect(parseMaxSessionCpu("0")).toBe(16_000_000_000);
 		expect(warnSpy).toHaveBeenCalledOnce();
 	});
 
 	it("falls back to default and warns on negative input", () => {
-		expect(parseMaxSessionCpu("-2")).toBe(8_000_000_000);
+		expect(parseMaxSessionCpu("-2")).toBe(16_000_000_000);
 		expect(warnSpy).toHaveBeenCalledOnce();
 	});
 });
@@ -86,7 +86,7 @@ describe("parseMaxSessionMem (#200)", () => {
 		warnSpy.mockRestore();
 	});
 
-	it("defaults to 16 GiB (v1 ceiling) when unset", () => {
+	it("defaults to 16 GiB (hard ceiling) when unset", () => {
 		expect(parseMaxSessionMem(undefined)).toBe(16 * 1024 * 1024 * 1024);
 		expect(warnSpy).not.toHaveBeenCalled();
 	});
@@ -101,11 +101,11 @@ describe("parseMaxSessionMem (#200)", () => {
 		expect(warnSpy).not.toHaveBeenCalled();
 	});
 
-	it("clamps to the v1 ceiling and warns when above 16 GiB", () => {
+	it("clamps to the hard ceiling and warns when above 16 GiB", () => {
 		// 32 GiB in MiB
 		expect(parseMaxSessionMem("32768")).toBe(16 * 1024 * 1024 * 1024);
 		expect(warnSpy).toHaveBeenCalledOnce();
-		expect(warnSpy.mock.calls[0]?.[0]).toMatch(/exceeds the v1 ceiling/);
+		expect(warnSpy.mock.calls[0]?.[0]).toMatch(/exceeds the hard ceiling/);
 	});
 
 	it("falls back to default and warns when below the 256-MiB floor", () => {
@@ -138,19 +138,19 @@ describe("parseMaxSessionMem (#200)", () => {
 // cap can point users at it.
 
 describe("SessionConfigSchema resource-cap integration (#200)", () => {
-	it("the live module-load CPU cap matches the v1 ceiling when env is unset", async () => {
+	it("the live module-load CPU cap matches the hard ceiling when env is unset", async () => {
 		// In the test environment MAX_SESSION_CPU is unset, so the
-		// effective cap is the v1 ceiling (8 cores). Above rejects,
+		// effective cap is the hard ceiling (16 cores). Above rejects,
 		// at-cap accepts.
 		const { SessionConfigSchema } = await import("./sessionConfig.js");
-		const above = SessionConfigSchema.safeParse({ cpuLimit: 8_000_000_001 });
+		const above = SessionConfigSchema.safeParse({ cpuLimit: 16_000_000_001 });
 		expect(above.success).toBe(false);
 		if (!above.success) {
 			const msg = above.error.issues[0]?.message ?? "";
 			expect(msg).toMatch(/cpuLimit exceeds the per-session cap/);
 			expect(msg).toMatch(/MAX_SESSION_CPU/);
 		}
-		const at = SessionConfigSchema.safeParse({ cpuLimit: 8_000_000_000 });
+		const at = SessionConfigSchema.safeParse({ cpuLimit: 16_000_000_000 });
 		expect(at.success).toBe(true);
 	});
 

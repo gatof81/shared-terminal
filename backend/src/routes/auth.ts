@@ -94,7 +94,7 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		const isLead = leadLookup === true;
 		// #200: surface the effective per-session resource caps so the
 		// frontend's create-session form can advertise the operator-
-		// lowered max instead of the hardcoded v1 ceiling. Without
+		// lowered max instead of the hardcoded ceiling. Without
 		// this, a user on a deployment with MAX_SESSION_CPU=4 still
 		// sees "8 cores" in the hint and an input that accepts 6,
 		// then gets a 400 from the backend with a message that names

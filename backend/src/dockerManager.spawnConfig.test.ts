@@ -21,8 +21,8 @@ vi.mock("./db.js", () => dbStubs);
 
 // #384 — spawn clamps NanoCpus against os.cpus().length. Pin the fake
 // host at 64 cores by default so the pre-existing operator-cap tests
-// (which assert the 8-core EFFECTIVE_CPU_NANO_MAX ceiling) don't start
-// failing on CI runners with fewer than 8 cores; host-clamp tests dial
+// (which assert the 16-core EFFECTIVE_CPU_NANO_MAX ceiling) don't start
+// failing on CI runners with fewer than 16 cores; host-clamp tests dial
 // `osStubs.cpuCount` down per-case.
 const osStubs = vi.hoisted(() => ({ cpuCount: 64 }));
 vi.mock("node:os", async (importOriginal) => {
@@ -715,7 +715,7 @@ describe("DockerManager.updateResources", () => {
 	});
 
 	it("clamps NanoCpus to the host's core count on live edit too (#384)", async () => {
-		// The admin schema validates against the static 8-core ceiling,
+		// The admin schema validates against the static 16-core ceiling,
 		// so on a downsized host an in-bounds value can still exceed the
 		// host; dockerd would reject the update with a message the admin
 		// route's error-mapping doesn't recognise. Memory is untouched —
