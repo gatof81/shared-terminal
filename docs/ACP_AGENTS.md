@@ -658,7 +658,8 @@ session.
   message from its log — re-posting a result whose answer was lost, releasing one that never reached
   the prompt, `uncertain` otherwise. A restored database gives again ids whose logs the workspace still
   has, so the log's `prompt` line carries the message's `created_at`: a log whose last one names another
-  is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`.
+  is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`. A log
+  with a line that does not parse is `uncertain`: the line is never skipped.
 - **Logs:** `/tmp/st-acp-runner.log` in the container; backend lines prefixed `[acp]`.
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the

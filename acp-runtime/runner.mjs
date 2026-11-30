@@ -682,7 +682,8 @@ const lostSession = new Set();
 const logFile = (id) => `${LOG_DIR}/m-${id}.ndjson`;
 const foreignLog = (msg, lines) => {
 	const p = lines.findLast((l) => l.prompt !== undefined);
-	return p?.createdAt !== undefined && p.createdAt !== msg.created_at;
+	// A message with no date proves nothing: discarding its own log would run it twice.
+	return p?.createdAt !== undefined && msg.created_at !== undefined && p.createdAt !== msg.created_at;
 };
 // Another message's log leaves the name before a line of this one is written;
 // it is kept. A line that does not parse decides nothing here.
@@ -837,6 +838,8 @@ function bgCheck(sessionId) {
 // ── Recovery ──────────────────────────────────────────────────────────────
 // A message found `running` with nobody working on it is judged from its own
 // log, on its LAST attempt only:
+// - a line does not parse (cut short by a backup of a live workspace): `uncertain`.
+//   Never skipped: if it was the prompt's, the message would be sent again;
 // - the log is another message's (Message logs): nothing of it counts, so this
 //   one never left;
 // - no prompt since its last release (or none at all): the claim's answer was
@@ -846,7 +849,18 @@ function bgCheck(sessionId) {
 // - anything else: `uncertain`, never resent.
 async function settleInterrupted(msg) {
 	const file = logFile(msg.id);
-	let lines = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+	const uncertain = async (note) => {
+		await api("POST", `/runner/messages/${msg.id}/result`, { state: "uncertain", note });
+		log(`interrupted #${msg.id}: uncertain (${note})`);
+		return note;
+	};
+	let lines;
+	try {
+		lines = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+	} catch (err) {
+		log(`#${msg.id}: ${file}: ${err.message}`);
+		return uncertain("runner restarted: its log cannot be read");
+	}
 	if (foreignLog(msg, lines)) lines = [];
 	const last = (pred) => lines.findLastIndex(pred);
 	const p = last((l) => l.prompt !== undefined);
@@ -869,9 +883,7 @@ async function settleInterrupted(msg) {
 	}
 	const answered = attempt.some((l) => l.promptResult);
 	const note = `runner restarted: ${answered ? "turn answered" : "turn in progress"}${open.size ? `; background open at the time: ${[...open].map(([id, t]) => `${id}(${t})`).join(" ")}` : ""}`;
-	await api("POST", `/runner/messages/${msg.id}/result`, { state: "uncertain", note });
-	log(`interrupted #${msg.id}: uncertain (${note})`);
-	return note;
+	return uncertain(note);
 }
 
 async function main() {

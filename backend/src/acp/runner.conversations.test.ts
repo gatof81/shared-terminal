@@ -371,6 +371,7 @@ describe("runner: the log under a message's id may be another message's (a resto
 	async function found(
 		prompt: Record<string, unknown>,
 		rest: unknown[] = [{ settled: oldResult }],
+		cut = "",
 	) {
 		runners.get("rd")?.kill("SIGKILL");
 		await new Promise((ok) => setTimeout(ok, 300));
@@ -384,7 +385,7 @@ describe("runner: the log under a message's id may be another message's (a resto
 		);
 		mkdirSync(logDir(), { recursive: true });
 		const file = path.join(logDir(), `m-${id}.ndjson`);
-		const text = [{ prompt: id, ...prompt }, ...rest].map((l) => `${JSON.stringify(l)}\n`).join("");
+		const text = `${[{ prompt: id, ...prompt }, ...rest].map((l) => `${JSON.stringify(l)}\n`).join("")}${cut}`;
 		writeFileSync(file, text);
 		startRunner("rd");
 		return { m: await settled(id), file, text };
@@ -413,6 +414,29 @@ describe("runner: the log under a message's id may be another message's (a resto
 		expect(m).toMatchObject({ state: "done", attempts: 1, result_text: "respuesta vieja" });
 		expect(readFileSync(file, "utf8")).toBe(text);
 	}, 60_000);
+
+	it("a log that cannot be read (a line cut short): uncertain, whatever the rest says, and the runner goes on", async () => {
+		// Cut after a settle, and the prompt's own line cut (skipping it would release and rerun).
+		for (const [rest, cut] of [
+			[[{ settled: oldResult }], '{"t":1,"upd'],
+			[[{ released: "x" }], '{"t":1,"prom\n{"t":2,"promptResult":"end_turn"}\n'],
+			[[], "\0\0\0"],
+		] as Array<[unknown[], string]>) {
+			const { m } = await found({ createdAt: CREATED }, rest, cut);
+			expect(m).toMatchObject({ state: "uncertain", attempts: 1, result_text: null });
+			expect(m.note).toContain("log cannot be read");
+			const report = await until(
+				"report",
+				() =>
+					db
+						.prepare(
+							"SELECT * FROM agent_messages WHERE recovery_of = ? AND state IN ('done', 'failed', 'uncertain')",
+						)
+						.get(m.id) as Msg | undefined,
+			);
+			expect(report.state).toBe("done");
+		}
+	}, 90_000);
 
 	it("a log with no date (an earlier runner's) is its own", async () => {
 		const { m } = await found({});
