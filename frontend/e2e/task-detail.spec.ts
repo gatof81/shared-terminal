@@ -215,6 +215,76 @@ test.describe("task detail", () => {
 		await expect(page).toHaveURL(new RegExp(`${BOARD}/20$`));
 	});
 
+	test("the board's first read, naming a topic's chips, does not move its reader", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		let release = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		backend.override = async (_m, path) => {
+			if (/^\/acp\/tasks\?/.test(path)) await held;
+			return false;
+		};
+		await open(app, backend, `#/projects/${HZ}/c/${CONV_IDS.backend}`, () => {
+			// Long titles: on a phone, named chips wrap and their rows grow.
+			backend.acpTasks.find((t) => t.id === 22)!.title =
+				"Pantalla de login, estados de error, sesión vencida y cuenta sin permiso";
+			for (let i = 1; i <= 24; i++)
+				backend.addAcpMessage({
+					from_id: "arq",
+					to_id: "dev",
+					body: `consulta ${i}: ¿lo tomás?`,
+					state: "done",
+					result_text: `respuesta ${i}`,
+					project_id: HZ,
+					conversation_id: CONV_IDS.backend,
+					depth: 1,
+					created_at: at(700 + i),
+					finished_at: at(700 + i),
+					task_id: i % 2 ? 22 : 24,
+				});
+		});
+		const thread = page.locator("#project-view .ps-topic .acp-chat-thread");
+		const row = thread.locator(":scope > *", { hasText: "consulta 14:" });
+		await expect(row.locator(".acp-task-chip")).toHaveText("#24");
+		await row.evaluate((e) => {
+			const t = e.parentElement!;
+			t.style.scrollBehavior = "auto";
+			t.scrollTop += e.getBoundingClientRect().top - t.getBoundingClientRect().top - 20;
+		});
+		const top = () =>
+			row.evaluate((e) =>
+				Math.round(e.getBoundingClientRect().top - e.parentElement!.getBoundingClientRect().top),
+			);
+		await expect.poll(top).toBe(20);
+		await page.waitForTimeout(200);
+		const before = await thread.evaluate((t) => t.scrollHeight);
+		release();
+		await expect(row.locator(".acp-task-chip")).toContainText("#24 Registrar la app");
+		await expect(page.locator(".ps-goal-pill")).toBeVisible();
+		await page.waitForTimeout(300);
+		// The case is real where rows above grew; the reader's row stays put.
+		if (app.mobile)
+			expect(await thread.evaluate((t) => t.scrollHeight)).toBeGreaterThan(before);
+		expect(Math.abs((await top()) - 20)).toBeLessThanOrEqual(1);
+	});
+
+	test("a malformed PR address is only named; the detail still shows", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, `${BOARD}/23`, () =>
+			backend.acpTasks.find((t) => t.id === 23)!.links.push(backend.link("pr", "https://%")),
+		);
+		await expect(page.locator(".tb-links")).toContainText("PR");
+		await expect(page.locator(".tb-links a[target]")).toHaveCount(0);
+		await expect(page.locator(".tb-history li")).toHaveCount(1);
+	});
+
 	test("a project with no tasks reads no board in its topics", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ci}`);

@@ -14,7 +14,6 @@ import {
 	type AcpTask,
 	acpPatchTask,
 	acpRaiseTaskBudget,
-	acpTask,
 	type TaskChange,
 	type TaskEvent,
 	type TaskPriority,
@@ -22,9 +21,9 @@ import {
 } from "./api.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog, createDialog } from "./components/dialog.js";
-import { showToast } from "./components/toast.js";
+import { showToast, showToastEx } from "./components/toast.js";
 import { agentState, railAgents, topicTitle } from "./projectRail.js";
-import { navigateProject } from "./router.js";
+import { navigateProject, readProjectRoute } from "./router.js";
 import {
 	activityLines,
 	type Board,
@@ -38,7 +37,7 @@ import {
 	when,
 } from "./taskModel.js";
 import { who } from "./taskParts.js";
-import { boardNow, patchTask } from "./taskStore.js";
+import { awaitTask, boardNow, rereadTask } from "./taskStore.js";
 import { button, el } from "./ui.js";
 
 const PRIORITIES: readonly TaskPriority[] = ["high", "normal", "low"];
@@ -59,6 +58,8 @@ export interface Conflict {
 const conflicts = new Map<number, Conflict>();
 /** Tasks with a write on its way: the next one waits for its answer. */
 const busy = new Set<number>();
+/** Bumped at logout: an answer for a previous account changes nothing. */
+let gen = 0;
 let hooks: { changed: () => void; flash: (id: number) => void } = {
 	changed: () => {},
 	flash: () => {},
@@ -82,6 +83,7 @@ export function isBusy(id: number): boolean {
 
 /** Logout: nothing of this account stays. */
 export function resetActions(): void {
+	gen++;
 	conflicts.clear();
 	busy.clear();
 }
@@ -101,21 +103,25 @@ async function write(
 	busy.add(t.id);
 	conflicts.delete(t.id);
 	hooks.changed();
+	const g = gen;
+	const from = readProjectRoute()?.taskId;
+	const answer = awaitTask();
 	try {
 		const now = await acpPatchTask(t.id, { version: t.version, ...change });
-		patchTask(now);
+		if (g !== gen) return;
+		answer.take(now);
 		hooks.flash(t.id);
 		showToast(`#${t.id}: ${done}`);
 	} catch (err) {
+		if (g !== gen) return;
 		const e = err as {
 			status?: number;
 			code?: string;
 			body?: { task?: AcpTask; lastEvent?: TaskEvent | null; agent?: string };
 		};
 		if (e.status === 409 && e.code === "stale" && e.body?.task) {
-			const now = e.body.task;
+			const now = answer.take(e.body.task);
 			const last = e.body.lastEvent;
-			patchTask(now);
 			const said = last ? eventText(last, isGoal(now)) : null;
 			conflicts.set(t.id, {
 				what: said ? (said.who ? `${said.who} ${said.text}` : said.text) : null,
@@ -124,12 +130,24 @@ async function write(
 				repeat,
 			});
 			hooks.flash(t.id);
-			// The detail is where the row as it is now and the choice are shown.
-			navigateProject(
-				{ projectId: t.projectId, page: "tasks", taskId: t.id },
-				{ replace: /\/tasks\/\d+$/.test(window.location.hash) },
-			);
-			showToast("No se aplicó: la tarea cambió antes. Mirá el detalle.", true);
+			// The detail is where the row as it is now and the choice are shown —
+			// for a person still on the board; one who went elsewhere stays there.
+			const route = { projectId: t.projectId, page: "tasks" as const, taskId: t.id };
+			const at = readProjectRoute();
+			const here =
+				at?.page === "tasks" &&
+				at.projectId === t.projectId &&
+				(at.taskId === undefined || at.taskId === t.id || at.taskId === from);
+			if (here) {
+				navigateProject(route, { replace: at.taskId !== undefined });
+				showToast("No se aplicó: la tarea cambió antes. Mirá el detalle.", true);
+			} else
+				showToastEx({
+					message: `No se aplicó «${label}»: la tarea #${t.id} cambió antes.`,
+					kind: "error",
+					durationMs: 10_000,
+					action: { label: "Ver", run: () => navigateProject(route) },
+				});
 		} else if (e.status === 404) showToast(`La tarea #${t.id} ya no existe.`, true);
 		else if (e.code === "not-in-project")
 			showToast(`@${e.body?.agent ?? "ese agente"} ya no está en el proyecto.`, true);
@@ -138,21 +156,14 @@ async function write(
 		else {
 			// The answer was lost: it may have been saved. Read it again, never repeat it.
 			showToast(`No se pudo confirmar «${label}». Se vuelve a leer la tarea #${t.id}.`, true);
-			void reread(t.id);
+			void rereadTask(t.id);
 		}
 	} finally {
-		busy.delete(t.id);
-		hooks.changed();
-	}
-}
-
-async function reread(id: number): Promise<AcpTask | null> {
-	try {
-		const r = await acpTask(id);
-		patchTask(r.task);
-		return r.task;
-	} catch {
-		return null;
+		answer.end();
+		if (g === gen) {
+			busy.delete(t.id);
+			hooks.changed();
+		}
 	}
 }
 
@@ -238,15 +249,15 @@ function moveItems(t: AcpTask): MenuItem[] {
 }
 
 function pick(t: AcpTask, id: string): void {
-	const now = latest(t);
 	// A menu left open over a row that changed: the choice was made on the old
-	// one, so its version goes with it and the server says what changed.
+	// one, so its version goes with it and the server says what changed. Only a
+	// budget, which has no version, is raised on the row as it is now.
 	if (id.startsWith("s:")) void moveTask(t, id.slice(2) as TaskStatus);
 	else if (id.startsWith("p:")) setPriority(t, id.slice(2) as TaskPriority);
-	else if (id === "assign") openReassign(now);
-	else if (id === "coord") openCoordinator(now);
-	else if (id === "budget-goal") openBudget(now, "goal");
-	else if (id === "budget-task") openBudget(now, "task");
+	else if (id === "assign") openReassign(t);
+	else if (id === "coord") openCoordinator(t);
+	else if (id === "budget-goal") openBudget(latest(t), "goal");
+	else if (id === "budget-task") openBudget(latest(t), "task");
 	else if (id === "open") navigateProject({ projectId: t.projectId, page: "tasks", taskId: t.id });
 }
 
@@ -492,6 +503,9 @@ export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 	const what = isGoalScope ? "del objetivo" : "de la tarea";
 	let now = t;
 	let add: number | null = null;
+	/** The limit was read again (or could not be): until then nothing is sent. */
+	let ready = false;
+	let unread = false;
 	const c = card(`Ampliar el presupuesto ${what}`, "Ampliar");
 	const used = el("p", "tb-budget-used");
 	const sum = el("p", "tb-budget-sum", "Elegí cuánto sumar.");
@@ -543,7 +557,8 @@ export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 				` pedidos entre agentes${b.used >= limit ? " (agotado)" : ""}.`,
 			);
 		else used.append("Leyendo el tope actual…");
-		c.ok.disabled = add === null || limit === null;
+		if (unread) used.append(" No se pudo releer: es lo último que se leyó.");
+		c.ok.disabled = !ready || add === null || limit === null;
 		c.ok.textContent = add === null ? "Ampliar" : `Ampliar +${add}`;
 		if (add === null || !b || limit === null) sum.replaceChildren("Elegí cuánto sumar.");
 		else
@@ -557,9 +572,11 @@ export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 	// What is on screen may be older than the counters (agents' requests push
 	// no frame): the limit and the uses are read again as the dialog opens.
 	const refresh = async (): Promise<void> => {
-		const r = await reread(t.id);
+		const r = await rereadTask(t.id);
 		if (!c.isOpen()) return;
 		if (r) now = r;
+		unread = !r;
+		ready = true;
 		paint();
 	};
 	c.ok.addEventListener("click", () => void send());
@@ -569,9 +586,9 @@ export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 		c.ok.disabled = true;
 		for (const i of inputs) i.disabled = true;
 		c.setSending(true);
+		const answer = awaitTask();
 		try {
-			const r = await acpRaiseTaskBudget(t.id, n, scope);
-			patchTask(r);
+			const r = answer.take(await acpRaiseTaskBudget(t.id, n, scope));
 			c.setSending(false);
 			c.close();
 			hooks.flash(t.id);
@@ -592,8 +609,9 @@ export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 				// It may have been added: read what is there before offering another try.
 				lost.textContent = "No sabemos si se amplió. Leyendo el tope actual…";
 				lost.hidden = false;
-				const r = await reread(t.id);
+				const r = await rereadTask(t.id);
 				if (r) now = r;
+				unread = !r;
 				const limit = current()?.limit ?? null;
 				lost.textContent =
 					r && limit !== null
@@ -612,6 +630,8 @@ export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 				i.checked = false;
 			}
 			paint();
+		} finally {
+			answer.end();
 		}
 	};
 	paint();

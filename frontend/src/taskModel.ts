@@ -650,6 +650,16 @@ export function eventText(e: TaskEvent, goal: boolean): { who: string | null; te
 	return said(out.join("; ") || v("hizo un cambio", "hiciste un cambio"));
 }
 
+/** A PR link's address, when it is one (a number alone, or a malformed URL, is none). */
+export function prUrl(ref: string): URL | null {
+	if (!/^https:\/\//.test(ref)) return null;
+	try {
+		return new URL(ref);
+	} catch {
+		return null;
+	}
+}
+
 /** A topic's goal: the latest in course it originated, else the latest it did. */
 export function topicGoal(b: Board, conversationId: string): AcpTask | null {
 	const ids = goalIds(b);

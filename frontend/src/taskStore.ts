@@ -9,7 +9,7 @@
 // frames missed during the outage would make it half old and half live.
 
 import { subscribeAcp } from "./acpLive.js";
-import { type AcpTask, acpTasks } from "./api.js";
+import { type AcpTask, acpTask, acpTasks } from "./api.js";
 import { showToast } from "./components/toast.js";
 import { onRailChange, railWorks } from "./projectRail.js";
 import {
@@ -46,8 +46,11 @@ const FRESH: TasksState = {
 };
 let s: TasksState = { ...FRESH };
 let gen = 0;
-/** Frames that arrive while a read is on its way: applied over its answer. */
-let during: Array<(b: Board) => Board> | null = null;
+type Change = (b: Board) => Board;
+/** A read of the board's first page is on its way. */
+let loading = false;
+/** The changes that arrive while an answer is on its way, one list per answer: applied over it. */
+const recording = new Set<Change[]>();
 /** A reconnect came while a read was on its way: that read may miss what the outage did. */
 let readAgain = false;
 let unsubscribe: (() => void) | null = null;
@@ -81,7 +84,8 @@ export function needTasks(projectId: string): void {
 		stopTasks();
 		gen++;
 		s = { ...FRESH, projectId };
-		during = null;
+		loading = false;
+		recording.clear();
 		readAgain = false;
 	}
 	if (unsubscribe) return;
@@ -101,7 +105,8 @@ export function resetTasks(): void {
 	stopTasks();
 	gen++;
 	s = { ...FRESH };
-	during = null;
+	loading = false;
+	recording.clear();
 	readAgain = false;
 }
 
@@ -112,14 +117,15 @@ export function reloadTasks(): Promise<void> {
 async function load(): Promise<void> {
 	const p = s.projectId;
 	if (!p) return;
-	if (during) {
+	if (loading) {
 		readAgain = true;
 		return;
 	}
 	readAgain = false;
 	const g = gen;
-	const live: Array<(b: Board) => Board> = [];
-	during = live;
+	const live: Change[] = [];
+	loading = true;
+	recording.add(live);
 	loadedSinceSub = true;
 	if (!s.board) s.status = "loading";
 	changed();
@@ -144,7 +150,8 @@ async function load(): Promise<void> {
 				: "No se pudo conectar con el servidor.";
 		}
 	} finally {
-		if (g === gen) during = null;
+		recording.delete(live);
+		if (g === gen) loading = false;
 	}
 	if (readAgain) void load();
 	else changed();
@@ -161,9 +168,8 @@ export async function loadMoreTasks(which: "open" | "done"): Promise<void> {
 			: { doneBefore: from.nextDone ?? undefined };
 	const g = gen;
 	s.loadingMore = true;
-	const live: Array<(b: Board) => Board> = [];
-	const mine = during === null;
-	if (mine) during = live;
+	const live: Change[] = [];
+	recording.add(live);
 	changed();
 	try {
 		const page = await acpTasks(p, cursor);
@@ -174,18 +180,17 @@ export async function loadMoreTasks(which: "open" | "done"): Promise<void> {
 	} catch {
 		if (g === gen) showToast("No se pudieron cargar más tareas. Volvé a intentar.", true);
 	} finally {
+		recording.delete(live);
 		if (g === gen) {
 			s.loadingMore = false;
-			if (mine) during = null;
-			if (mine && readAgain) void load();
 			changed();
 		}
 	}
 }
 
 /** One change: to what was read now, and to the answer of a read on its way. */
-function apply(fn: (b: Board) => Board, paused = false): void {
-	during?.push(fn);
+function apply(fn: Change, paused = false): void {
+	for (const list of recording) list.push(fn);
 	if (!s.board || (s.stale && !paused)) return;
 	const next = fn(s.board);
 	if (next === s.board) return;
@@ -194,12 +199,42 @@ function apply(fn: (b: Board) => Board, paused = false): void {
 }
 
 /**
- * A task as a write of this tab just answered it (or a 409 `stale` carried
- * it): also on a paused board — it is what the person just did.
+ * One answer carrying a task (a write's, a 409's, a read of it), from before
+ * it is asked for: `take` puts it on the board with the changes that arrived
+ * meanwhile applied over it — what is derived and a raised limit have no
+ * version that would tell an older answer — and returns the row that results.
+ * Also on a paused board: it is what the person just did.
  */
-export function patchTask(t: AcpTask): void {
-	if (t.projectId === s.projectId) apply((b) => applyTask(b, t), true);
-	for (const l of [...writtenListeners]) l(t);
+export function awaitTask(): { take: (t: AcpTask) => AcpTask; end: () => void } {
+	const g = gen;
+	const live: Change[] = [];
+	recording.add(live);
+	const end = () => {
+		recording.delete(live);
+	};
+	const take = (t: AcpTask): AcpTask => {
+		end();
+		let only: Board = { tasks: new Map([[t.id, t]]), nextOpen: null, nextDone: null };
+		for (const fn of live) only = fn(only);
+		const row = only.tasks.get(t.id) ?? t;
+		if (g !== gen) return row;
+		if (row.projectId === s.projectId) apply((b) => applyTask(b, row), true);
+		for (const l of [...writtenListeners]) l(row);
+		return row;
+	};
+	return { take, end };
+}
+
+/** The task read again, over what is known; null when it could not be read. */
+export async function rereadTask(id: number): Promise<AcpTask | null> {
+	const answer = awaitTask();
+	try {
+		return answer.take((await acpTask(id)).task);
+	} catch {
+		return null;
+	} finally {
+		answer.end();
+	}
 }
 
 const writtenListeners = new Set<(t: AcpTask) => void>();

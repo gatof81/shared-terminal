@@ -38,6 +38,7 @@ import {
 	joined,
 	newest,
 	PRIORITY,
+	prUrl,
 	STATUS,
 	when,
 } from "./taskModel.js";
@@ -102,6 +103,8 @@ let failed: "" | "missing" | "error" = "";
 let allHistory = false;
 let gen = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** The task as a write answered it while this read was on its way. */
+let written: AcpTask | null = null;
 let dueOnShow = false;
 let focusDue = false;
 
@@ -171,13 +174,15 @@ export function placeDetailHeader(inPanel: boolean): void {
 async function load(): Promise<void> {
 	if (id === null) return;
 	const g = gen;
+	written = null;
 	try {
 		const r = await acpTask(id);
 		if (g !== gen) return;
 		// A link to another project's task is not one of this board.
 		if (r.task.projectId !== pid) failed = "missing";
 		else {
-			shown = r;
+			// An answer to a write that landed meanwhile knows more than this read.
+			shown = { ...r, task: newest(written, r.task) ?? r.task };
 			failed = "";
 		}
 	} catch (err) {
@@ -217,6 +222,7 @@ document.addEventListener("visibilitychange", () => {
 onTasks(() => paint());
 onInbox(() => paint());
 onTaskWritten((t) => {
+	if (t.id === id) written = t;
 	if (shown?.task.id === t.id && t.version >= shown.task.version) shown = { ...shown, task: t };
 	if (t.id !== id) return;
 	// Its history has one more entry (the person's, or whose write came first).
@@ -699,17 +705,17 @@ function linksSection(p: string, t: AcpTask, parent: AcpTask | null, b: Board): 
 					),
 				);
 			} else if (l.kind === "pr") {
-				const url = /^https:\/\//.test(l.ref) ? l.ref : null;
+				const url = prUrl(l.ref);
 				const li = linkRow("pr", [prLabel(l.ref)], null);
 				if (url) {
-					const github = /^https:\/\/github\.com\//.test(url);
+					const github = url.host === "github.com";
 					const a = el("a", "tb-link-go", github ? "GitHub ↗" : "Abrir ↗");
-					a.href = url;
+					a.href = url.href;
 					a.target = "_blank";
 					a.rel = "noopener noreferrer";
 					a.setAttribute(
 						"aria-label",
-						`${prLabel(l.ref)} en ${github ? "GitHub" : new URL(url).host} (pestaña nueva)`,
+						`${prLabel(l.ref)} en ${github ? "GitHub" : url.host} (pestaña nueva)`,
 					);
 					li.append(a);
 				}

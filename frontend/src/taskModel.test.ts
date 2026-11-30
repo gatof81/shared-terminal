@@ -22,6 +22,7 @@ import {
 	lanes,
 	newest,
 	progress,
+	prUrl,
 	reread,
 	summaryText,
 	topicGoal,
@@ -509,6 +510,12 @@ describe("a task's detail", () => {
 		const b = joined(board(old), [read, task(9, { status: "done", parentId: 1 })]);
 		expect(b.tasks.get(1)!.title).toBe("new");
 		expect(childrenOf(b, 1).map((t) => t.id)).toEqual([9]);
+	});
+
+	it("a PR link is an address only when it parses as one", () => {
+		expect(prUrl("https://github.com/a/b/pull/8")!.host).toBe("github.com");
+		for (const bad of ["812", "https://%", "https://", "http://x.y", "javascript:1"])
+			expect(prUrl(bad)).toBeNull();
 	});
 
 	it("a topic's goal: the latest in course, else the latest", () => {

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
-import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
 /**
  * What the person does on the board (4B F3): every write carries its version,
@@ -211,6 +211,58 @@ test.describe("task actions", () => {
 		await expect(box).toBeVisible();
 	});
 
+	test("409 after leaving the board: the person stays where they went, the choice waits", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/41`);
+		changedElsewhere(backend, 41, { status: "doing" });
+		let release = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		backend.override = async (method) => {
+			if (method === "PATCH") await held;
+			return false;
+		};
+		await page.locator(".tb-detail-state .tb-approve").click();
+		await page.evaluate((h) => {
+			location.hash = h;
+		}, `#/projects/${HZ}/c/${CONV_IDS.ci}`);
+		await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
+		const entries = await page.evaluate(() => history.length);
+		release();
+		const toast = app.toast("No se aplicó «Aprobar · Terminado»: la tarea #41 cambió antes.");
+		await expect(toast).toBeVisible();
+		await expect(page).toHaveURL(new RegExp(`/c/${CONV_IDS.ci}$`));
+		expect(await page.evaluate(() => history.length)).toBe(entries);
+		await toast.getByRole("button", { name: "Ver" }).click();
+		await expect(page).toHaveURL(new RegExp(`${BOARD}/41$`));
+		await expect(page.locator(".tb-conflict")).toContainText("@qa movió a En progreso");
+		expect(backend.taskWrites).toHaveLength(1);
+	});
+
+	test("«Reasignar» from a menu left open over a change goes with the version it showed", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page);
+		await card(page, 40).getByRole("button", { name: /^Acciones de #40/ }).click();
+		await expect(menu(page)).toBeVisible();
+		backend.addTaskEvent(40, "dev", "assigned", { assignee: ["arq", "dev"] });
+		backend.updateTask(40, { assignee: "dev" });
+		await expect(card(page, 40)).toContainText("@dev");
+		await menu(page).getByRole("menuitem", { name: "Reasignar…" }).click();
+		const d = page.getByRole("dialog", { name: "Reasignar #40" });
+		await d.getByRole("radio", { name: /@qa/ }).check();
+		await d.getByRole("button", { name: "Reasignar" }).click();
+		await expect(page.locator(".tb-conflict")).toContainText("@dev reasignó de @arq a @dev");
+		expect(backend.taskWrites).toEqual([{ id: 40, version: 1, assignee: "qa" }]);
+		expect(backend.acpTasks.find((t) => t.id === 40)!.assignee).toBe("dev");
+	});
+
 	test("409 again on the repeat; then «Dejarlo así» writes nothing", async ({
 		app,
 		backend,
@@ -296,6 +348,28 @@ test.describe("task actions", () => {
 		await d.getByRole("button", { name: "Ampliar +20" }).click();
 		await expect(page.locator(".tb-fields")).toContainText("40 de 60 de esta tarea");
 		expect(backend.taskWrites).toEqual([{ id: 32, add: 20, scope: "task" }]);
+	});
+
+	test("nothing is sent until the limit was read again", async ({ app, backend, page }) => {
+		await open(app, backend, page, `${BOARD}/30`);
+		await expect(page.locator(".tb-child")).toHaveCount(3);
+		let release = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		backend.override = async (method, path) => {
+			if (method === "GET" && path === "/acp/tasks/30") await held;
+			return false;
+		};
+		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
+		await d.getByRole("radio", { name: "+25 pedidos" }).check();
+		const ok = d.getByRole("button", { name: "Ampliar +25" });
+		await expect(ok).toBeDisabled();
+		release();
+		await expect(ok).toBeEnabled();
+		await ok.click();
+		await expect(page.locator(".tb-budget-line")).toContainText("150 de 175");
 	});
 
 	test("a budget whose answer is lost: the limit read again before another try", async ({
