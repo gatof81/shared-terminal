@@ -2,21 +2,21 @@
  * backup.ts — operator-level backup + restore of the whole deployment (#240).
  *
  * A backup is a directory containing:
- *   - <table>.jsonl        one JSON row per line, deterministic PK order
+ *   - db.sqlite            a verified copy of the whole database (dbSnapshot.ts)
  *   - workspaces/<sid>.tar.gz   the session workspace AND its uploads dir
  *                               (paths relative to WORKSPACE_ROOT, so restore
  *                               is a plain untar at the same root)
  *   - manifest.json        written LAST — its presence marks a complete run
  *
- * Restore replays the tables in FK-dependency order into a target D1 that
- * `migrateDb()` has just brought to current schema, then untars workspaces.
- * Two guards:
- *   - refuses a non-empty target unless --force (users OR sessions rows);
+ * Backup runs as a process of its own while the server works. Restore needs
+ * the server stopped (it checks, see lockTarget): it replaces the database
+ * file, it does not merge. Two guards:
+ *   - refuses an existing target database unless --force;
  *   - refuses a SECRETS_ENCRYPTION_KEY that can't decrypt a sample
- *     `secret`-typed blob from the dump — NO --force override, because a
+ *     `secret`-typed blob of the snapshot — NO --force override, because a
  *     mismatched key silently corrupts every secret entry with no rotation
  *     path (see docs/SECRETS_ENCRYPTION_KEY.md). One decrypt round-trip up
- *     front, before any D1 write.
+ *     front, before any write.
  *
  * Both directions are host-shell tools (npm run backup / restore inside the
  * backend container), NOT API surface — dumping every credential hash and
@@ -25,9 +25,9 @@
  * image both ship tar+gzip already, and adding a zstd dependency for the
  * compression delta on code-heavy workspaces isn't worth a new binary.
  *
- * Running sessions are NOT quiesced: rows exported mid-write and workspaces
- * tar'd under load are point-in-time-ish, same caveat every file-level
- * backup has. Files tar reports as changed/removed/shrunk while it read
+ * Running sessions are NOT quiesced: the database is one consistent
+ * instant, but workspaces tar'd under load after it are point-in-time-ish,
+ * same caveat every file-level backup has. Files tar reports as changed/removed/shrunk while it read
  * them are tolerated and listed per workspace in the manifest
  * (`concurrentChanges`) — see createTarball for exactly what is accepted.
  * Restore lands every previously-`running` session as `stopped` with
@@ -37,8 +37,9 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import {
 	backupPerms,
@@ -47,7 +48,17 @@ import {
 	permsForBackup,
 	secure,
 } from "./backupPerms.js";
-import { d1Query, migrateDb } from "./db.js";
+import { assertEngine, MIGRATIONS } from "./db.js";
+import {
+	inspectSnapshot,
+	openDatabase,
+	openSnapshot,
+	SIDECARS,
+	SNAPSHOT_FILE,
+	type SnapshotFacts,
+	takeSnapshot,
+	verifySnapshot,
+} from "./dbSnapshot.js";
 import { logger } from "./logger.js";
 import { decryptSecret, type EncryptedSecret } from "./secrets.js";
 
@@ -67,102 +78,21 @@ const REVOKED_FILE = "REVOKED";
 const LIFTED_FILE = "LIFTED";
 const REVOKED_ALL_FILE = "REVOKED_ALL";
 
-// FK-dependency order — restore replays top to bottom. Each entry names
-// its deterministic ORDER BY so two backups of identical data are
-// byte-identical (diffable).
-//
-// `sinceSchema` = the migration that creates the table. A backup taken
-// from a D1 older than that (the pre-deploy backup of an upgrade) skips
-// it instead of failing on "no such table"; at or past that version a
-// missing table still fails loudly. Restore reads a missing .jsonl as
-// zero rows, and its migrateDb() creates the table on the target; it warns
-// when the manifest's schema says the table should have been exported.
-export const TABLES: ReadonlyArray<{ name: string; orderBy: string; sinceSchema?: number }> = [
-	{ name: "users", orderBy: "id" },
-	// #355 — no FK (user_id is a plain column). Each row is a browser's
-	// PushSubscription: `endpoint` (an unguessable URL) and `p256dh`/`auth`
-	// (the keys that encrypt a payload for that browser). Outside this
-	// deployment they are not enough to push: the frontend always subscribes
-	// with this deployment's applicationServerKey, and a push service only
-	// accepts a message signed with VAPID_PRIVATE_KEY, which lives in the
-	// environment and never in a backup. INSIDE the deployment, though, the
-	// endpoint is the subscription's identity: `POST /api/push/subscribe`
-	// re-assigns an existing endpoint to the caller (the DELETE is
-	// owner-scoped since #566), so a backup reader who also has an account can
-	// point another user's browser at their own notifications, taking the row
-	// away from that user (docs/SECURITY.md, Web Push endpoints). That is why the backup's permissions
-	// matter (#562). Before #560 the table was missing here, so every restore
-	// emptied it.
-	{ name: "push_subscriptions", orderBy: "id", sinceSchema: 14 },
-	{ name: "user_groups", orderBy: "id" },
-	{ name: "user_group_members", orderBy: "group_id, user_id" },
-	{ name: "sessions", orderBy: "session_id" },
-	{ name: "session_configs", orderBy: "session_id" },
-	// FK → sessions. Data of the removed conversation capture, kept as is;
-	// the events files ride the per-session workspace tarball
-	// (`.conversations/<sid>` is added below). `.claude-managed/` (the
-	// generated hooks files) is not backed up.
-	{ name: "claude_conversations", orderBy: "session_id", sinceSchema: 16 },
-	// FK → sessions; owner data (titles, archive flags) of the same capture.
-	{ name: "conversation_user_meta", orderBy: "st_session_id, cid", sinceSchema: 18 },
-	{ name: "sessions_port_mappings", orderBy: "session_id, container_port" },
-	{ name: "templates", orderBy: "id" },
-	{ name: "invite_codes", orderBy: "code_hash" },
-	{ name: "session_observe_log", orderBy: "id" },
-	// P3a — in FK order. `agent_bindings.st_session_id` references no table
-	// (history outlives a hard-deleted session), and the creation records go
-	// LAST: their trigger skips an agent that already exists, so replaying
-	// them after the agents re-creates nothing.
-	{ name: "projects", orderBy: "project_id", sinceSchema: 19 },
-	{ name: "project_agents", orderBy: "agent_id", sinceSchema: 19 },
-	{ name: "agent_bindings", orderBy: "binding_id", sinceSchema: 19 },
-	{ name: "project_agent_creations", orderBy: "owner_user_id, client_request_id", sinceSchema: 19 },
-	// v21 (experimental ACP agents). After users/sessions (FKs). Replaying a
-	// message row is an INSERT, so the reply trigger (UPDATE OF state) never fires.
-	// INVARIANT (v29): agent_messages BEFORE tasks. Replaying a request in a task
-	// fires trg_task_request_counted (AFTER INSERT), which finds no task yet; the
-	// tasks restored after it land with the backup's own counters (and a --force
-	// re-run overwrites them again). Moving tasks above it would count every
-	// request twice. Pinned by backup.tasks.sqlite.test.ts.
-	{ name: "acp_agents", orderBy: "agent_id", sinceSchema: 21 },
-	{ name: "agent_messages", orderBy: "id", sinceSchema: 21 },
-	{ name: "agent_questions", orderBy: "id", sinceSchema: 22 },
-	{ name: "agent_works", orderBy: "owner_user_id, id", sinceSchema: 26 },
-	// v27. AFTER agent_messages although nothing references it from there:
-	// replaying a message INSERT fires the activity trigger, which would move a
-	// restored conversation's last_activity_at — restored after them, the
-	// backup's own value is what stays.
-	{ name: "conversations", orderBy: "owner_user_id, id", sinceSchema: 27 },
-	// v29. INVARIANT: the history FIRST (no FK): trg_task_created and
-	// trg_task_link_added skip a creation or link whose event is already there,
-	// so replaying the rows neither duplicates the history nor bumps a restored
-	// version — restored after tasks/task_links, every task and link would get a
-	// second event and every link a version bump. Then the tasks by id (a
-	// child's parent is older) and their links (FK → tasks). Pinned by
-	// backup.tasks.sqlite.test.ts.
-	{ name: "task_events", orderBy: "id", sinceSchema: 29 },
-	{ name: "tasks", orderBy: "id", sinceSchema: 29 },
-	{ name: "task_links", orderBy: "task_id, kind, ref", sinceSchema: 29 },
-];
-
 export interface BackupManifest {
-	version: 1;
+	version: 2;
 	createdAt: string;
 	schemaVersion: number;
+	/** `db.sqlite`, as verified when it was written. */
+	database: Pick<SnapshotFacts, "sha256" | "bytes">;
+	/** Rows per table of `db.sqlite`. */
 	tables: Record<string, number>;
 	workspaces: Record<string, WorkspaceEntry>;
 	/** `.conversations/REVOKED_ALL` existed: copied to `<backup>/REVOKED_ALL`
 	 *  (inert data; a restore leaves it there). */
 	globalRevocation?: true;
-	/**
-	 * Backups taken before the retired project conversation (D1–D3) carry
-	 * `<backup>/projects/<pid>.tar.gz` (plain tarballs of `.projects/<pid>`).
-	 * Never restored any more: a restore says where they are.
-	 */
-	projects?: Record<string, unknown>;
 	/** VAPID_PUBLIC_KEY when the backup was taken (public; absent = push not
-	 *  configured, or a backup older than #560). The subscriptions only work
-	 *  under the keypair they were created for: restore warns on a mismatch. */
+	 *  configured). The subscriptions only work under the keypair they were
+	 *  created for: restore warns on a mismatch. */
 	vapidPublicKey?: string;
 }
 
@@ -183,6 +113,13 @@ export interface WorkspaceEntry {
 
 export type ConcurrentChangeKind = "changed" | "removed" | "shrank";
 
+/** The database file of this deployment. */
+function dbPath(): string {
+	const p = process.env.DB_PATH ?? "";
+	if (!path.isAbsolute(p)) throw new Error("DB_PATH must be set to the database's absolute path");
+	return p;
+}
+
 // ── Backup ──────────────────────────────────────────────────────────────────
 
 export async function runBackup(outDir: string): Promise<BackupManifest> {
@@ -191,6 +128,8 @@ export async function runBackup(outDir: string): Promise<BackupManifest> {
 	// made for one operation (`pre-*`, …) stays root-only (owner, 2026-11-10).
 	const configured = backupPerms();
 	const perms = permsForBackup(outDir, configured);
+	const source = dbPath();
+	assertEngine();
 	// The parent (normally `.backups`) is secured only when this run creates
 	// it; an existing one is the operator's (hardenBackups brings it in line).
 	const parent = path.dirname(path.resolve(outDir));
@@ -231,48 +170,36 @@ export async function runBackup(outDir: string): Promise<BackupManifest> {
 	await fs.mkdir(path.join(outDir, "workspaces"));
 	await secure(path.join(outDir, "workspaces"), "dir", perms);
 
-	const versionRow = await d1Query<{ v: number | null }>(
-		"SELECT MAX(version) AS v FROM schema_migrations",
+	const dbFile = path.join(outDir, SNAPSHOT_FILE);
+	await takeSnapshot(source, dbFile);
+	await secure(dbFile, "file", perms);
+	// Anything wrong throws here, long before there is a manifest.
+	const { sha256, bytes, schemaVersion, tables } = await inspectSnapshot(dbFile);
+	logger.info(
+		`[backup] ${SNAPSHOT_FILE}: ${bytes} bytes, schema v${schemaVersion}, ` +
+			`${Object.keys(tables).length} table(s), ${Object.values(tables).reduce((a, b) => a + b, 0)} row(s)`,
 	);
-	const schemaVersion = versionRow.results[0]?.v ?? 0;
 
 	const manifest: BackupManifest = {
-		version: 1,
+		version: 2,
 		createdAt: new Date().toISOString(),
 		schemaVersion,
-		tables: {},
+		database: { sha256, bytes },
+		tables,
 		workspaces: {},
 		...(process.env.VAPID_PUBLIC_KEY?.trim()
 			? { vapidPublicKey: process.env.VAPID_PUBLIC_KEY.trim() }
 			: {}),
 	};
 
-	for (const t of TABLES) {
-		if (t.sinceSchema !== undefined && schemaVersion < t.sinceSchema) {
-			logger.info(
-				`[backup] ${t.name}: skipped (source schema v${schemaVersion} predates v${t.sinceSchema})`,
-			);
-			continue;
-		}
-		const rows = await d1Query<Record<string, unknown>>(
-			`SELECT * FROM ${t.name} ORDER BY ${t.orderBy}`,
-		);
-		const lines = rows.results.map((r) => JSON.stringify(r)).join("\n");
-		const jsonl = path.join(outDir, `${t.name}.jsonl`);
-		await fs.writeFile(jsonl, lines === "" ? "" : `${lines}\n`, { mode: perms.fileMode });
-		await secure(jsonl, "file", perms);
-		manifest.tables[t.name] = rows.results.length;
-		logger.info(`[backup] ${t.name}: ${rows.results.length} row(s)`);
-	}
-
 	// Tar every session's workspace (and uploads dir when present) that
 	// exists on disk. Sessions whose dir is gone (hard-deleted out-of-band,
-	// different host) are skipped — the D1 row still travels, and /start
+	// different host) are skipped — the row still travels, and /start
 	// on the restored deployment recreates an empty workspace.
-	const sessionRows = await d1Query<{ session_id: string }>(
+	for (const { session_id } of readSnapshot<{ session_id: string }>(
+		dbFile,
 		"SELECT session_id FROM sessions ORDER BY session_id",
-	);
-	for (const { session_id } of sessionRows.results) {
+	)) {
 		const members: string[] = [];
 		for (const rel of [
 			session_id,
@@ -338,6 +265,15 @@ export async function runBackup(outDir: string): Promise<BackupManifest> {
 	await secure(path.join(outDir, "manifest.json"), "file", perms);
 	logger.info(`[backup] complete → ${outDir}`);
 	return manifest;
+}
+
+function readSnapshot<T>(file: string, sql: string): T[] {
+	const db = openSnapshot(file);
+	try {
+		return db.prepare(sql).all() as T[];
+	} finally {
+		db.close();
+	}
 }
 
 // ── Tar ─────────────────────────────────────────────────────────────────────
@@ -440,36 +376,261 @@ export function findEncryptedBlob(value: unknown): EncryptedSecret | null {
 	return null;
 }
 
-async function readJsonl(dir: string, table: string): Promise<Record<string, unknown>[]> {
-	const raw = await fs.readFile(path.join(dir, `${table}.jsonl`), "utf-8").catch(() => "");
-	return raw
-		.split("\n")
-		.filter((l) => l.trim() !== "")
-		.map((l) => JSON.parse(l) as Record<string, unknown>);
-}
-
-export async function runRestore(inDir: string, opts: { force?: boolean } = {}): Promise<void> {
-	const manifestRaw = await fs.readFile(path.join(inDir, "manifest.json"), "utf-8").catch(() => {
+/** The manifest of a complete backup this code understands; throws otherwise. */
+export async function readManifest(inDir: string): Promise<BackupManifest> {
+	const raw = await fs.readFile(path.join(inDir, "manifest.json"), "utf-8").catch(() => {
 		throw new Error(
-			`${inDir} has no manifest.json — not a complete backup (interrupted run?); refusing`,
+			`${inDir} has no readable manifest.json — not a complete backup (interrupted run?); refusing`,
 		);
 	});
-	const manifest = JSON.parse(manifestRaw) as BackupManifest;
-
-	// The backup's own files first (reads only): a damaged or tampered
-	// tarball or dump found half-way would leave tables restored and
-	// workspaces not.
-	const workspaces = await preflightWorkspaces(inDir, manifest);
-	await preflightDump(inDir, manifest);
-	await restoreAll(inDir, manifest, workspaces, opts);
-	const legacy = Object.keys(manifest.projects ?? {}).length;
-	if (legacy > 0)
-		logger.warn(
-			`[restore] ${legacy} project conversation log(s) of the retired D1–D3 are in ${path.join(inDir, "projects")} ` +
-				"(plain .tar.gz of .projects/<pid>); not restored — nothing reads them any more",
+	let m: BackupManifest;
+	try {
+		m = JSON.parse(raw) as BackupManifest;
+	} catch {
+		throw new Error("manifest.json is not valid JSON");
+	}
+	if ((m as { version?: unknown } | null)?.version === 1) {
+		throw new Error(
+			"this backup was taken before the database became a local file (.jsonl tables): " +
+				"only the code tagged `pre-4c` restores it (docs/DEPLOYMENT.md, Backup & restore)",
 		);
+	}
+	if (
+		m?.version !== 2 ||
+		!Number.isInteger(m.schemaVersion) ||
+		typeof m.createdAt !== "string" ||
+		typeof m.database?.sha256 !== "string" ||
+		typeof m.database.bytes !== "number" ||
+		typeof m.tables !== "object" ||
+		m.tables === null
+	) {
+		throw new Error("manifest.json is not a backup manifest this code understands");
+	}
+	return m;
+}
+
+/** `<dir>/db.sqlite` is intact and the one the manifest describes; throws otherwise. */
+export async function verifyBackupDatabase(inDir: string, m: BackupManifest): Promise<string> {
+	const file = path.join(inDir, SNAPSHOT_FILE);
+	await verifySnapshot(file, {
+		...m.database,
+		schemaVersion: m.schemaVersion,
+		tables: m.tables,
+	}).catch((err: Error) => {
+		throw new Error(`the backup's database was refused: ${err.message}`);
+	});
+	return file;
+}
+
+/**
+ * Everything the backup's own files and the environment can tell is decided
+ * before the first write; then the target is locked, the workspaces are
+ * extracted and the database file is installed LAST: a restore cut short on a
+ * new host leaves no database, and the backend does not start without one.
+ */
+export async function runRestore(inDir: string, opts: { force?: boolean } = {}): Promise<void> {
+	const target = dbPath();
+	assertEngine();
+	const manifest = await readManifest(inDir);
+	const currentVersion = Math.max(...MIGRATIONS.map((m) => m.version));
+	if (manifest.schemaVersion > currentVersion) {
+		throw new Error(
+			`backup schema v${manifest.schemaVersion} is NEWER than this code's v${currentVersion} — ` +
+				"restore with a backend at least as new as the one that produced the backup",
+		);
+	}
+	const workspaces = await preflightWorkspaces(inDir, manifest);
+	const snapshot = await verifyBackupDatabase(inDir, manifest);
+	checkSecretsKey(snapshot);
+
+	const lock = lockTarget(target, opts.force === true);
+	try {
+		const staged = await stageDatabase(snapshot, target, manifest);
+		try {
+			await extractWorkspaces(inDir, manifest, workspaces);
+			await install(staged, target);
+		} finally {
+			await fs.rm(staged, { force: true });
+		}
+	} finally {
+		// The replaced file (now `.replaced-*`): closing it touches nothing of the new one.
+		lock?.close();
+	}
+	warnVapid(manifest);
 	logger.info(`[restore] complete from ${inDir} (backup of ${manifest.createdAt})`);
 }
+
+// ── Restore: the database file ──────────────────────────────────────────────
+
+/**
+ * Nobody else may have the target open, `--force` included: replacing the file
+ * under a live backend would leave it writing to a deleted one. Leaving WAL
+ * mode is what another connection cannot coexist with (SQLITE_BUSY); a
+ * checkpoint or an exclusive transaction alone does not notice an idle one
+ * (#865, T0). The transaction then keeps everyone out until the rename.
+ *
+ * Returns the connection holding it, or null when there is no database yet.
+ * From here to the rename this process must not open the target through `fs`:
+ * closing any descriptor of it drops the lock.
+ */
+function lockTarget(target: string, force: boolean): DatabaseSync | null {
+	const present = [target, ...SIDECARS.map((s) => target + s)].filter((f) => existsSync(f));
+	if (present.length === 0) return null;
+	if (!force) {
+		throw new Error(
+			`the target is not empty (${present.join(", ")}) — pass --force to REPLACE it with the backup's database`,
+		);
+	}
+	if (!existsSync(target)) return null;
+	let db: DatabaseSync | null = null;
+	try {
+		db = openDatabase(target, { mode: "rw" });
+		const mode = (sql: string) =>
+			(db!.prepare(sql).all() as Array<{ journal_mode: string }>)[0]?.journal_mode;
+		const left = mode("PRAGMA journal_mode = DELETE");
+		db.exec("BEGIN EXCLUSIVE");
+		// A backend that started between those two put it back in WAL mode, where
+		// this transaction excludes only writers.
+		if (left !== "delete" || mode("PRAGMA journal_mode") !== "delete") {
+			throw Object.assign(new Error("back in WAL mode"), { errcode: 5 });
+		}
+		return db;
+	} catch (err) {
+		db?.close();
+		const { errcode, message } = err as Error & { errcode?: number };
+		// SQLITE_BUSY, SQLITE_LOCKED.
+		if (errcode !== undefined && [5, 6].includes(errcode & 255)) {
+			throw new Error(
+				`${target} is open in another process — stop the backend (docker compose stop app) and anything ` +
+					"else using it, and run the restore again. Nothing was changed. --force does not skip this check.",
+			);
+		}
+		throw new Error(
+			`cannot tell whether anything has ${target} open (${message}, errcode ${errcode ?? "?"}): it may not be a ` +
+				"database, or be damaged. Nothing was changed. Make sure the backend is stopped, move that file and any " +
+				`${SIDECARS.map((s) => path.basename(target) + s).join(", ")} next to it somewhere else by hand, and run the restore again.`,
+		);
+	}
+}
+
+/** The snapshot, next to the target (same filesystem, so the rename is atomic) and as it will start. */
+async function stageDatabase(
+	snapshot: string,
+	target: string,
+	manifest: BackupManifest,
+): Promise<string> {
+	const staged = `${target}.restoring`;
+	for (const f of [staged, ...SIDECARS.map((s) => staged + s)]) await fs.rm(f, { force: true });
+	try {
+		await fs.copyFile(snapshot, staged);
+		await fs.chmod(staged, 0o600);
+		// What gets installed is this copy, not the file checked above.
+		await verifySnapshot(staged, {
+			...manifest.database,
+			schemaVersion: manifest.schemaVersion,
+			tables: manifest.tables,
+		});
+		const db = openDatabase(staged, { mode: "rw" });
+		try {
+			// The destination host has none of the source's containers — land
+			// previously-running rows exactly where reconcile() would put them.
+			db.prepare(
+				"UPDATE sessions SET status = 'stopped', container_id = NULL WHERE status = 'running'",
+			).run();
+		} finally {
+			db.close();
+		}
+		return staged;
+	} catch (err) {
+		await fs.rm(staged, { force: true });
+		throw err;
+	}
+}
+
+async function install(staged: string, target: string): Promise<void> {
+	// BEFORE the rename: SQLite would replay a leftover -wal (or roll back a
+	// leftover -journal) of the old file into the new one.
+	for (const s of SIDECARS) await fs.rm(target + s, { force: true });
+	// copyFile and chmod reach the disk with this; SQLite synced only the page
+	// it changed, and nothing at all when no session was running.
+	await sync(staged);
+	// The database being replaced stays under another name. A link, because
+	// copying would open it (see lockTarget); it is complete in that one file,
+	// the guard took it out of WAL mode. Only the operator removes it.
+	const kept = `${target}.replaced-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+	const replacing = existsSync(target);
+	if (replacing) await fs.link(target, kept);
+	try {
+		await fs.rename(staged, target);
+	} catch (err) {
+		// Still the live database: a second name for it would change with it.
+		if (replacing) await fs.rm(kept, { force: true });
+		throw err;
+	}
+	await sync(path.dirname(target));
+	if (replacing) logger.info(`[restore] the previous database is kept as ${kept}`);
+	logger.info(`[restore] ${target} installed`);
+}
+
+async function sync(p: string): Promise<void> {
+	const fh = await fs.open(p, "r");
+	try {
+		await fh.sync();
+	} finally {
+		await fh.close();
+	}
+}
+
+// SECRETS_ENCRYPTION_KEY check — NO force override (a wrong key corrupts every
+// secret with no rotation path). One decrypt round-trip on the first encrypted
+// blob found; a backup with no secrets has nothing at stake and skips.
+function checkSecretsKey(snapshot: string): void {
+	const rows = readSnapshot<Record<string, unknown>>(
+		snapshot,
+		"SELECT env_vars_json, auth_json FROM session_configs ORDER BY session_id",
+	);
+	for (const raw of rows.flatMap((r) => [r.env_vars_json, r.auth_json])) {
+		if (typeof raw !== "string" || raw === "") continue;
+		let sample: EncryptedSecret | null = null;
+		try {
+			sample = findEncryptedBlob(JSON.parse(raw));
+		} catch {
+			/* unparseable column — it travels as it is */
+		}
+		if (!sample) continue;
+		try {
+			decryptSecret(sample);
+		} catch {
+			throw new Error(
+				"SECRETS_ENCRYPTION_KEY does not decrypt the backup's secrets — restore aborted " +
+					"before any write. The destination must run the SOURCE deployment's key; see " +
+					"docs/SECRETS_ENCRYPTION_KEY.md. (Deliberately not overridable with --force.)",
+			);
+		}
+		logger.info("[restore] SECRETS_ENCRYPTION_KEY verified against a sample secret");
+		return;
+	}
+}
+
+// Restored either way (the operator may still install the source's keys), but
+// a subscription only accepts pushes signed by the keypair it was created
+// under: another key gets 403 from the push service, which is not a "gone"
+// status, so sendToUser never prunes them on its own.
+function warnVapid(manifest: BackupManifest): void {
+	const here = process.env.VAPID_PUBLIC_KEY?.trim() || undefined;
+	const n = manifest.tables.push_subscriptions ?? 0;
+	if (n === 0 || manifest.vapidPublicKey === undefined || manifest.vapidPublicKey === here) return;
+	logger.warn(
+		`[restore] push_subscriptions: ${n} restored subscription(s) were created for another VAPID key — ` +
+			(here
+				? "this deployment's VAPID_PUBLIC_KEY differs, so push services will refuse them (403, never pruned)"
+				: "VAPID is not configured here, so nothing will be sent to them") +
+			". Install the source's VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY, or clear the rows and have each user " +
+			"turn notifications off and on (docs/DEPLOYMENT.md, Backup & restore)",
+	);
+}
+
+// ── Restore: the workspaces ─────────────────────────────────────────────────
 
 interface WorkspaceTarball {
 	file: string;
@@ -481,8 +642,8 @@ interface WorkspaceTarball {
 
 /**
  * Every check a workspace tarball must pass, for ALL of them, before the
- * restore's first write (`migrateDb` is one). Reads only. The extraction
- * runs later on this verdict, after the tables: the backup directory must
+ * restore's first write. Reads only. The extraction
+ * runs later on this verdict: the backup directory must
  * not change while a restore runs (it is root's, and this is an operator tool).
  */
 async function preflightWorkspaces(
@@ -631,202 +792,11 @@ async function preflightWorkspaces(
 	return out;
 }
 
-/**
- * Every table's dump parses, names only plain columns (see SAFE_COL in
- * restoreAll) and has the rows the manifest counted when it was written.
- */
-async function preflightDump(inDir: string, manifest: BackupManifest): Promise<void> {
-	for (const t of TABLES) {
-		let rows: Record<string, unknown>[];
-		try {
-			rows = await readJsonl(inDir, t.name);
-		} catch (err) {
-			throw new Error(`${t.name}.jsonl is not readable JSONL: ${(err as Error).message}`);
-		}
-		for (const row of rows) {
-			const bad = Object.keys(row).find((c) => !/^\w+$/.test(c));
-			if (bad !== undefined) {
-				throw new Error(
-					`unsafe column name in backup JSONL for ${t.name}: ${JSON.stringify(bad)} — refusing`,
-				);
-			}
-		}
-		// A dump cut at a line boundary, or a missing file, still parses. Only
-		// the tables the manifest names: a backup by an older backend has no
-		// file and no count for the newer ones.
-		const want = manifest.tables?.[t.name];
-		if (want !== undefined && rows.length !== want) {
-			throw new Error(
-				`${t.name}.jsonl has ${rows.length} rows, the manifest says ${want} — refusing`,
-			);
-		}
-	}
-}
-
-async function restoreAll(
+async function extractWorkspaces(
 	inDir: string,
 	manifest: BackupManifest,
 	workspaces: WorkspaceTarball[],
-	opts: { force?: boolean },
 ): Promise<void> {
-	// Bring the target to current schema FIRST — a fresh D1 gets every
-	// table; an existing one no-ops. The dump's rows INSERT by explicit
-	// column list, so columns added by migrations newer than the backup
-	// simply stay NULL (the additive-migration convention).
-	await migrateDb();
-	const versionRow = await d1Query<{ v: number | null }>(
-		"SELECT MAX(version) AS v FROM schema_migrations",
-	);
-	const currentVersion = versionRow.results[0]?.v ?? 0;
-	if (manifest.schemaVersion > currentVersion) {
-		throw new Error(
-			`backup schema v${manifest.schemaVersion} is NEWER than this code's v${currentVersion} — ` +
-				"restore with a backend at least as new as the one that produced the backup",
-		);
-	}
-
-	// Non-empty guard: users OR sessions present means this target is (or
-	// was) a live deployment. --force is the explicit "yes, merge/clobber".
-	const counts = await d1Query<{ u: number; s: number }>(
-		"SELECT (SELECT COUNT(*) FROM users) AS u, (SELECT COUNT(*) FROM sessions) AS s",
-	);
-	const { u = 0, s = 0 } = counts.results[0] ?? {};
-	if ((u > 0 || s > 0) && opts.force !== true) {
-		throw new Error(
-			`target D1 is not empty (${u} user(s), ${s} session(s)) — pass --force to restore anyway`,
-		);
-	}
-
-	// SECRETS_ENCRYPTION_KEY check — NO force override (a wrong key
-	// corrupts every secret with no rotation path). One decrypt
-	// round-trip on the first encrypted blob found in the dump; a dump
-	// with no secrets has nothing at stake and skips.
-	const configRows = await readJsonl(inDir, "session_configs");
-	let sample: EncryptedSecret | null = null;
-	for (const row of configRows) {
-		for (const col of ["env_vars_json", "auth_json"]) {
-			const raw = row[col];
-			if (typeof raw !== "string" || raw === "") continue;
-			try {
-				sample = findEncryptedBlob(JSON.parse(raw));
-			} catch {
-				/* unparseable column — the insert below will carry it verbatim */
-			}
-			if (sample) break;
-		}
-		if (sample) break;
-	}
-	if (sample) {
-		try {
-			decryptSecret(sample);
-			logger.info("[restore] SECRETS_ENCRYPTION_KEY verified against a sample secret");
-		} catch {
-			throw new Error(
-				"SECRETS_ENCRYPTION_KEY does not decrypt the backup's secrets — restore aborted " +
-					"before any write. The destination must run the SOURCE deployment's key; see " +
-					"docs/SECRETS_ENCRYPTION_KEY.md. (Deliberately not overridable with --force.)",
-			);
-		}
-	}
-
-	// Replay in FK order. INSERT OR REPLACE so a --force re-run over a
-	// partially-restored target converges instead of dying on PK dupes.
-	//
-	// Column names come from the DUMP (Object.keys of parsed JSONL) and
-	// are interpolated into the SQL — values ride parameters, names
-	// can't. The same tampered-backup adversary the tarball allowlist
-	// defends against could otherwise smuggle SQL through a key like
-	// `id) SELECT ... --`, firing at the INSERT layer AFTER both the
-	// --force and key guards have passed. Every legitimate column in
-	// this schema is \w+; anything else in a dump is malformed, full stop.
-	const SAFE_COL = /^\w+$/;
-	for (const t of TABLES) {
-		// A table the backup's schema already had but whose .jsonl is absent was
-		// not exported: a backend older than the table took the backup after a
-		// rollback (manifest = the D1 ledger, e.g. v19, while its TABLES list
-		// stops at v18), or one that never exported it (push_subscriptions
-		// before #560). It restores as zero rows; say so instead of hiding it.
-		if (
-			(t.sinceSchema ?? 0) <= manifest.schemaVersion &&
-			!(await fs.stat(path.join(inDir, `${t.name}.jsonl`)).then(
-				() => true,
-				() => false,
-			))
-		) {
-			logger.warn(
-				`[restore] ${t.name}: no ${t.name}.jsonl although the backup is schema v${manifest.schemaVersion} — ` +
-					"taken by a backend that does not export this table; restored as 0 rows",
-			);
-		}
-		const rows = await readJsonl(inDir, t.name);
-		let keptFromTarget = 0;
-		for (const row of rows) {
-			const cols = Object.keys(row);
-			for (const col of cols) {
-				if (!SAFE_COL.test(col)) {
-					throw new Error(
-						`unsafe column name in backup JSONL for ${t.name}: ${JSON.stringify(col)} — refusing`,
-					);
-				}
-			}
-			const placeholders = cols.map(() => "?").join(", ");
-			const values = cols.map((c) => row[c] as string | number | null);
-			if (t.name === "push_subscriptions") {
-				// The target's row wins: the app re-owns a UNIQUE `endpoint` when a
-				// browser switches accounts, and OR REPLACE would hand that browser
-				// back to the backup's owner under --force. ON CONFLICT DO NOTHING,
-				// not OR IGNORE: only a uniqueness conflict is skipped — a NULL or
-				// malformed row still fails the restore. Identical rows (the --force
-				// re-run over a partial restore) converge either way.
-				const r = await d1Query(
-					`INSERT INTO ${t.name} (${cols.join(", ")}) VALUES (${placeholders}) ON CONFLICT DO NOTHING`,
-					values,
-				);
-				if (r.meta.changes === 0) keptFromTarget++;
-				continue;
-			}
-			await d1Query(
-				`INSERT OR REPLACE INTO ${t.name} (${cols.join(", ")}) VALUES (${placeholders})`,
-				values,
-			);
-		}
-		logger.info(
-			`[restore] ${t.name}: ${rows.length} row(s)` +
-				(keptFromTarget > 0
-					? `, ${keptFromTarget} kept from the target (same endpoint or id already there)`
-					: ""),
-		);
-		// Restored either way (the operator may still install the source's keys),
-		// but a subscription only accepts pushes signed by the keypair it was
-		// created under: another key gets 403 from the push service, which is not
-		// a "gone" status, so sendToUser never prunes them on its own.
-		const here = process.env.VAPID_PUBLIC_KEY?.trim() || undefined;
-		// Only the rows this restore inserted: the ones kept from the target
-		// (same endpoint already there) belong to the target's own key.
-		const inserted = rows.length - keptFromTarget;
-		if (
-			t.name === "push_subscriptions" &&
-			inserted > 0 &&
-			manifest.vapidPublicKey !== undefined &&
-			manifest.vapidPublicKey !== here
-		) {
-			logger.warn(
-				`[restore] push_subscriptions: ${inserted} restored subscription(s) were created for another VAPID key — ` +
-					(here
-						? "this deployment's VAPID_PUBLIC_KEY differs, so push services will refuse them (403, never pruned)"
-						: "VAPID is not configured here, so nothing will be sent to them") +
-					". Install the source's VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY, or clear the rows and have each user " +
-					"turn notifications off and on (docs/DEPLOYMENT.md, Backup & restore)",
-			);
-		}
-	}
-
-	// The destination host has none of the source's containers — land
-	// previously-running rows exactly where reconcile() would put them.
-	await d1Query(
-		"UPDATE sessions SET status = 'stopped', container_id = NULL WHERE status = 'running'",
-	);
-
 	// Untar workspaces: every tarball already passed preflightWorkspaces.
 	let evidenceDir: string | undefined;
 	for (const { sid, tarPath, entries } of workspaces) {

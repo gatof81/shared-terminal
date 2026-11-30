@@ -69,22 +69,38 @@ nas_root() {
 
 # ── Local verification ───────────────────────────────────────────────────────
 
-# The backup is whole by its own manifest (written last by `npm run backup`): every table has the
-# rows it says, every workspace tarball has the size it says and is a readable gzip, every project
-# tarball has the size and sha256 it says (the Project Chat log exists nowhere else — not in D1),
-# both sets of tarballs are exactly the manifest's, and REVOKED_ALL is there iff the manifest says so.
+# The backup is whole by its own manifest (written last by `npm run backup`): the database snapshot has
+# the size and sha256 it says, passes SQLite's integrity check and has exactly the tables and rows it
+# says; every workspace tarball has the size it says and is a readable gzip, and the tarballs are exactly
+# the manifest's; REVOKED_ALL is there iff the manifest says so.
+# The snapshot is opened read-only AND immutable: the host's SQLite is older than the backend's, so it
+# may only read a finished copy, and it must create nothing next to it. Never point this at DB_DIR.
 verify_local() {
 	python3 -I - "$1" <<'PY'
-import gzip, hashlib, json, os, sys
+import glob, gzip, hashlib, json, os, sqlite3, sys
+from urllib.parse import quote
 d = sys.argv[1]
 m = json.load(open(os.path.join(d, "manifest.json")))
-assert m.get("version") == 1 and m.get("tables"), "manifest"
+assert m.get("version") == 2 and m.get("tables") and m.get("database"), "manifest"
+db = os.path.join(d, "db.sqlite")
+beside = glob.glob(glob.escape(db) + "-*")
+assert not beside, f"{os.path.basename(beside[0])} is next to the database"
+h, size = hashlib.sha256(), 0
+with open(db, "rb") as f:
+    while b := f.read(1 << 20):
+        h.update(b)
+        size += len(b)
+assert size == m["database"]["bytes"], f"database: {size} bytes, manifest says {m['database']['bytes']}"
+assert h.hexdigest() == m["database"]["sha256"], "database: sha256"
+con = sqlite3.connect(f"file:{quote(os.path.abspath(db))}?mode=ro&immutable=1", uri=True)
+assert con.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "database: integrity_check"
+names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'") if not r[0].startswith("sqlite_")]
+assert sorted(names) == sorted(m["tables"]), "database: tables differ from the manifest"
 for t, n in m["tables"].items():
-    with open(os.path.join(d, f"{t}.jsonl"), encoding="utf-8") as f:
-        rows = [l for l in f.read().split("\n") if l.strip()]
-    for l in rows:
-        json.loads(l)
-    assert len(rows) == n, f"{t}: {len(rows)} rows, manifest says {n}"
+    ident = t.replace('"', '""')
+    rows = con.execute(f'SELECT COUNT(*) FROM "{ident}"').fetchone()[0]
+    assert rows == n, f"{t}: {rows} rows, manifest says {n}"
+con.close()
 ws = os.path.join(d, "workspaces")
 have = sorted(os.listdir(ws)) if os.path.isdir(ws) else []
 assert have == sorted(f"{s}.tar.gz" for s in m.get("workspaces", {})), "workspace tarballs differ from the manifest"
@@ -94,19 +110,8 @@ for sid, w in m.get("workspaces", {}).items():
     with gzip.open(p, "rb") as g:
         while g.read(1 << 20):
             pass
-pj = m.get("projects", {})
-pd = os.path.join(d, "projects")
-have = sorted(os.listdir(pd)) if os.path.isdir(pd) else []
-assert have == sorted(f"{p}.tar.gz" for p in pj), "project tarballs differ from the manifest"
-for pid, e in pj.items():
-    h, size = hashlib.sha256(), 0
-    with open(os.path.join(pd, f"{pid}.tar.gz"), "rb") as f:
-        while b := f.read(1 << 20):
-            h.update(b)
-            size += len(b)
-    assert size == e["tarBytes"] and h.hexdigest() == e["tarSha256"], f"project {pid}: size or sha256"
 assert os.path.isfile(os.path.join(d, "REVOKED_ALL")) == (m.get("globalRevocation") is True), "REVOKED_ALL differs from the manifest"
-print(f"tables {len(m['tables'])} workspaces {len(m.get('workspaces', {}))} projects {len(pj)} schema {m.get('schemaVersion')}")
+print(f"tables {len(m['tables'])} workspaces {len(m.get('workspaces', {}))} schema {m.get('schemaVersion')}")
 PY
 }
 

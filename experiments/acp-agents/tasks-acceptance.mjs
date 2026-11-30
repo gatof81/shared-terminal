@@ -31,7 +31,7 @@
 //       trigger updates tasks by key").
 //   S15 backup (lab A) → restore (lab B: own D1 and WORKSPACE_ROOT, same
 //       SECRETS_ENCRYPTION_KEY and ACP_*_BUDGET) ⇒ tasks, links, events, agent_messages.task_id
-//       1:1; a second restore without --force is refused.
+//       1:1; a restore with lab B up is refused, --force included; stopped, only with --force.
 //   S14 IDLE_MS at rest with idle agents and /ws/acp open: no statement on tasks/task_links/
 //       task_events, total D1 calls (and rows) under the thresholds printed below.
 //
@@ -41,8 +41,8 @@
 //   LAB=$HOME/acp-lab2 LAB_NAME=acplab2 PORT=3102 ENV_FILE=$HOME/acp-lab/backend.env \
 //     ACP_GOAL_BUDGET=150 ACP_TASK_BUDGET=3 ./lab-st.sh up                       # lab B :3102, empty
 //   ST=http://127.0.0.1:3101 LAB_LOGIN=1 node tasks-acceptance.mjs
-// Lab B must be FRESH (no user registered): the restore refuses a non-empty target, which is
-// the point of the second half of S15. Do not log into it before the run. S15 stops it after
+// Lab B must be FRESH (no user registered): do not log into it before the run. The restore
+// replaces its database file, so S15 stops it meanwhile, starts it, and stops it again after
 // comparing (same session ids as A on one Docker daemon); `LAB=$HOME/acp-lab2 LAB_NAME=acplab2
 // ./lab-st.sh down` removes it.
 //
@@ -812,7 +812,10 @@ async function main() {
 		const T = {
 			backup: env.BACKUP_CMD ?? `docker exec -w /app ${A_C} npm run -s backup -- {dir}`,
 			copy: env.COPY_CMD ?? `docker exec ${B_C} mkdir -p ${rootB}/.backups && docker cp ${A_C}:{dir} - | docker cp - ${B_C}:${rootB}/.backups/`,
-			restore: env.RESTORE_CMD ?? `docker exec -w /app ${B_C} npm run -s restore -- {dirB}`,
+			// A container of its own with lab B's image, environment and mounts.
+			restore:
+				env.RESTORE_CMD ??
+				`docker run --rm --volumes-from ${B_C} --env-file <(docker inspect -f '{{range .Config.Env}}{{println .}}{{ end }}' ${B_C}) $(docker inspect -f '{{.Config.Image}}' ${B_C}) npm run -s restore -- {dirB}`,
 			restart: env.RESTART_B_CMD ?? `docker restart ${B_C}`,
 			stop: env.STOP_B_CMD ?? `docker stop ${B_C}`,
 		};
@@ -820,10 +823,13 @@ async function main() {
 		check("S15 backup in lab A", bk.code === 0, short(bk.code === 0 ? bk.out.split("\n").filter((l) => /task|manifest/i.test(l)).join(" | ") : bk.out.trim().split("\n").slice(-3).join(" | "), 300));
 		const cp = sh(fill(T.copy, vars));
 		check("S15 backup copied to lab B", cp.code === 0, short(cp.out) || "ok");
-		const rs = sh(fill(T.restore, vars));
-		check("S15 restore into an empty lab B", rs.code === 0, short(rs.code === 0 ? rs.out.split("\n").filter((l) => /task/i.test(l)).join(" | ") : rs.out.trim().split("\n").slice(-3).join(" | "), 300));
-		const again = sh(fill(T.restore, vars));
-		check("S15 a second restore without --force is refused (target not empty)", again.code !== 0 && /not empty|--force/.test(again.out), short(again.out.split("\n").find((l) => /not empty|--force/.test(l)) ?? again.out, 200));
+		const live = sh(`${fill(T.restore, vars)} --force`);
+		check("S15 a restore with lab B up is refused, --force included", live.code !== 0 && /open in another process/.test(live.out), short(live.out.trim().split("\n").slice(-1)[0], 200));
+		sh(fill(T.stop, vars));
+		const noForce = sh(fill(T.restore, vars));
+		check("S15 a restore over an existing database without --force is refused", noForce.code !== 0 && /not empty/.test(noForce.out), short(noForce.out.trim().split("\n").slice(-1)[0], 200));
+		const rs = sh(`${fill(T.restore, vars)} --force`);
+		check("S15 restore into lab B, stopped, with --force", rs.code === 0, short(rs.out.trim().split("\n").slice(-3).join(" | "), 300));
 		sh(fill(T.restart, vars));
 		// Login only: registering here would make an empty lab B non-empty (and a failed
 		// restore would then be indistinguishable from the refusal checked above).

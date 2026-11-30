@@ -13,4 +13,9 @@ declare module "node:sqlite" {
 		prepare(sql: string): StatementSync;
 		close(): void;
 	}
+	export function backup(
+		source: DatabaseSync,
+		path: string,
+		options?: { rate?: number },
+	): Promise<number>;
 }
