@@ -34,7 +34,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `preflight <id> [<mensaje>]` | `01 --release-file <ruta absoluta de esos datos>`, una vez; registra su `LOG` | no |
 | `approve <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <código>`, escrito después del `propose`, sin vencer, una sola vez | **es la aprobación** |
 | `step <id> <paso> [<mensaje>]` | el siguiente paso, en orden y una vez: `backup` (02), `offhost` (02b `--detach`), `rollback-proof` (03), `deploy` (04 `--detach`), `acceptance` (06) | tras `approve` |
-| `verify <id>` | 05 (solo lectura), después de `deploy` OK; repetible (vale el último), obligatorio antes de `acceptance` | no |
+| `verify <id>` | 05 (solo lectura), después de `deploy` OK; repetible mientras el pedido siga abierto (vale el último), obligatorio antes de `acceptance`. Con el pedido cerrado (`closed …` o `cancelled`) no corre: `ERROR closed: pedido cerrado (…): … resultado registrado: …`, exit 2, sin tocar lo registrado (06 pudo quitar del host el backup que 05 compara) | no |
 | `chain <id>` | lo que `step <id> deploy` arranca solo en una unidad `st-ops-chain-<id>` (`systemd-run`): espera el `.result` de 04 (hasta 2 h), corre `verify` y, solo si dio OK, `acceptance`; corta en el primer resultado que no sea OK y no reintenta, no cancela ni hace rollback. Repetible a mano (solo hace lo que falta, en orden) | tras `approve` |
 | `result <id> [<paso>]` | estado del pedido y de cada paso, y la línea `chain:` (dónde está o dónde paró la cadena); el `.result` de un paso desacoplado | no |
 | `cancel <id>` | cierra un pedido activo, también después de pasos que escriben (no deshace nada; solo deja de aceptar pasos); se niega mientras un paso esté `RUNNING` | no |
@@ -233,4 +233,4 @@ alterada, identidad sin agente o de otro agente, mensaje ya usado por otro pedid
 aprobación por chat), orden y un solo uso, datos y kit cambiados después de aprobar (copia propia y la congelada en
 el LOG), `--exclude-message` (ajeno, de otro agente, identidad sin agente, paso que no lo admite), 07 inalcanzable,
 código de salida del kit, cierre por fallo (también desacoplado y sin línea `RESULT`), `cancel` después de pasos
-que escriben y su rechazo con un paso `RUNNING`, la clave vieja `SIGNED_VERBS` rechazada, e `install.sh` que no concede nada.
+que escriben y su rechazo con un paso `RUNNING`, `verify` sobre un pedido cerrado o cancelado, la clave vieja `SIGNED_VERBS` rechazada, e `install.sh` que no concede nada.

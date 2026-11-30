@@ -446,7 +446,7 @@ st-ops verbs:
   preflight <id> [<message id>]       kit 01 with the request's data; records its LOG
   approve <id> <message id>           the owner's chat message "OK <code>" to this agent; enables the writing steps
   step <id> <step> [<message id>]     next step, in order: backup offhost rollback-proof deploy acceptance
-  verify <id>                         kit 05 (read-only), after deploy OK; repeatable, required before acceptance
+  verify <id>                         kit 05 (read-only), after deploy OK, until the request closes; repeatable, required before acceptance
   chain <id>                          after deploy: wait for it, then verify, then acceptance (step deploy starts it)
   result <id> [<step>]                state of a request; the .result of a detached step
   cancel <id>                         close a request (refused while a step's outcome is unknown)
@@ -691,6 +691,15 @@ verb_verify() {
 	D=$(request_dir "$1")
 	[[ -f $D/request.txt ]] || die request "no such request"
 	[[ $(step_outcome "$D" deploy) == OK ]] || die order "deploy has not finished OK"
+	# 05 reads the release's pre-deploy backup on the host, which 06's retention may have removed: after the request
+	# closed, its FAIL would say nothing about the deploy and would replace the outcome recorded while it could.
+	local st out
+	st=$(request_state "$D")
+	if [[ $st == closed\ * || $st == cancelled ]]; then
+		out=$(step_outcome "$D" verify)
+		[[ $out != NONE ]] || die closed "pedido cerrado ($st): verify no corrió antes del cierre; no hay resultado registrado"
+		die closed "pedido cerrado ($st): verify ya corrió antes del cierre; resultado registrado: $out"
+	fi
 	assert_request_inputs "$D"
 	run_kit "$D" verify
 	if [[ $KIT_OUTCOME == OK ]]; then echo OK >"$D/steps/verify"; else echo "FAIL rc=$STEP_RC" >"$D/steps/verify"; fi
