@@ -105,6 +105,9 @@ let gen = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** The task as a write answered it while this read was on its way. */
 let written: AcpTask | null = null;
+/** The `gen` a read is on its way for (-1: none), and whether another one was asked meanwhile. */
+let loadingFor = -1;
+let readAgain = false;
 let dueOnShow = false;
 let focusDue = false;
 /** When the conflict on screen showed (0: none). */
@@ -180,6 +183,13 @@ export function placeDetailHeader(inPanel: boolean): void {
 async function load(): Promise<void> {
 	if (id === null) return;
 	const g = gen;
+	// One at a time: an older answer landing last would bring back its history.
+	if (loadingFor === g) {
+		readAgain = true;
+		return;
+	}
+	loadingFor = g;
+	readAgain = false;
 	written = null;
 	try {
 		const r = await acpTask(id);
@@ -197,8 +207,11 @@ async function load(): Promise<void> {
 		if (status === 404) failed = "missing";
 		// What was read stays; the next frame or «Reintentar» reads again.
 		else if (!shown) failed = "error";
+	} finally {
+		if (loadingFor === g) loadingFor = -1;
 	}
 	paint();
+	if (readAgain) void load();
 }
 
 function soon(): void {
