@@ -12,6 +12,7 @@ export LAB=${LAB:-$HOME/t2-4c} NAME=${LAB_NAME:-t2-4c} PORT=${PORT:-3151} PROBE_
 export IMG=${IMG:-st-t2-4c:dev} NET=${NET:-$NAME-net} WS=$LAB/ws DB=$LAB/db ENV_FILE=$LAB/backend.env
 NODE_IMG=${NODE_IMG:-shared-terminal-session:latest} # only used as "an image with a shell"
 
+wait_up() { for _ in $(seq 90); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/api/auth/status" 2>/dev/null && return; sleep 1; done; echo "the backend does not answer on $PORT" >&2; return 1; }
 infra() {
 	docker network inspect "$NET" >/dev/null 2>&1 || docker network create --label acp-lab=1 "$NET" >/dev/null
 	mkdir -p "$WS" "$DB"
@@ -45,7 +46,7 @@ up)
 		-e SESSION_IMAGE_PINS=off -e "BACKUP_GROUP_GID=$(id -g)" \
 		-e ACP_TEST_RUNTIME=1 -e ACP_DEFAULT_RUNTIME=st-test-agent -e ACP_MAX_RUNNING=8 \
 		"$IMG" node --disable-warning=ExperimentalWarning --require "$HERE/probe.cjs" --require "$HERE/stall.cjs" dist/index.js >/dev/null
-	for _ in $(seq 90); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/api/auth/status" 2>/dev/null && break; sleep 2; done
+	wait_up
 	docker logs "$NAME-backend" 2>&1 | grep -E "SQLite|migrations complete|listening|rror" | head -5 || true
 	;;
 setup) bench setup ;;
@@ -54,6 +55,7 @@ seed) # nobody else opens the live file: the backend is down while it is written
 	rc=0
 	once node --disable-warning=ExperimentalWarning "$HERE/seed.mjs" history "$(cat "$LAB/state.json")" || rc=$?
 	docker start "$NAME-backend" >/dev/null
+	wait_up
 	exit $rc
 	;;
 run)

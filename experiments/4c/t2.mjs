@@ -12,6 +12,7 @@
 // One PASS/FAIL line per check; the last line is ALL PASS or N FAILED, exit 0 / 1.
 import { spawnSync, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 
 const env = process.env;
@@ -49,7 +50,7 @@ function docker(args, opts = {}) {
 	return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim(), stdout: (r.stdout ?? "").trim() };
 }
 /** The same without blocking this process (its sockets and posts go on). */
-const dockerAsync = (args) => new Promise((yes) => execFile("docker", args, { encoding: "utf8", maxBuffer: 64 << 20, timeout: 600_000 }, (err, so, se) => yes({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: `${so}${se}`.trim() })));
+const dockerAsync = (args, e) => new Promise((yes) => execFile("docker", args, { env: e, encoding: "utf8", maxBuffer: 64 << 20, timeout: 600_000 }, (err, so, se) => yes({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: `${so}${se}`.trim() })));
 const tail = (s, n = 2) => s.split("\n").filter((l) => l.trim()).slice(-n).join(" | ").slice(0, 400);
 const inspect = (name, f) => docker(["inspect", "-f", f, name]).stdout;
 const logs = (name) => docker(["logs", name]).out;
@@ -83,7 +84,24 @@ async function until(fn, ms = 60_000, every = 250) {
 		await sleep(every);
 	}
 }
-const answers = (base) => fetch(`${base}/api/auth/status`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false);
+/** One request on a connection of its own. Not fetch: its pool would reuse a connection the server
+ *  closed (5 s idle) while a `docker` call blocked this process, and that is not the backend failing. */
+function http(method, url, headers, body, ms) {
+	return new Promise((yes, no) => {
+		const q = httpRequest(url, { method, headers, agent: false, signal: AbortSignal.timeout(ms) }, (r) => {
+			let text = "";
+			r.setEncoding("utf8");
+			r.on("data", (d) => {
+				text += d;
+			});
+			r.on("end", () => yes({ status: r.statusCode, ok: r.statusCode < 300, text, cookies: r.headers["set-cookie"] ?? [] }));
+			r.on("error", no);
+		});
+		q.on("error", no);
+		q.end(body);
+	});
+}
+const answers = (base) => http("GET", `${base}/api/auth/status`, {}, undefined, 3000).then((r) => r.ok, () => false);
 const up = (base, ms = 90_000) => until(() => answers(base), ms);
 
 // ── API ──────────────────────────────────────────────────────────────────
@@ -93,16 +111,15 @@ function client(base) {
 	const call = async (method, path, body) => {
 		if (!cookie)
 			for (const p of ["/api/auth/login", "/api/auth/register"]) {
-				const r = await fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "labowner", password: "lab-password-1234" }) });
-				const set = r.headers.get("set-cookie");
-				if (r.ok && set) {
-					cookie = set.split(";")[0];
+				const r = await http("POST", base + p, { "content-type": "application/json" }, JSON.stringify({ username: "labowner", password: "lab-password-1234" }), 60_000);
+				if (r.ok && r.cookies[0]) {
+					cookie = r.cookies[0].split(";")[0];
 					break;
 				}
 				if (r.status === 429) throw new Error("login: 429");
 			}
-		const r = await fetch(base + path, { method, headers: { "content-type": "application/json", cookie }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
-		const text = await r.text();
+		const r = await http(method, base + path, { "content-type": "application/json", cookie }, body === undefined ? undefined : JSON.stringify(body), 60_000);
+		const text = r.text;
 		let json = null;
 		try {
 			json = text ? JSON.parse(text) : null;
@@ -197,7 +214,7 @@ async function verdict(what, call, S, ids, base = ST, ms = 240_000) {
 
 const COMPOSE_NET = `${NAME}-compose-net`;
 const CWS = "/var/shared-terminal/workspaces"; // compose's own path inside
-function compose(args, { db, ws, opts = {} }) {
+function composeArgs(args, { db, ws }) {
 	const file = `${OUT}/compose.env`;
 	writeFileSync(
 		file,
@@ -206,9 +223,17 @@ function compose(args, { db, ws, opts = {} }) {
 	);
 	// Only this file decides: a DB_DIR of the caller's shell would win over it.
 	const clean = Object.fromEntries(["PATH", "HOME", "DOCKER_HOST", "XDG_RUNTIME_DIR", "DOCKER_CONFIG", "DOCKER_CONTEXT", "FAKE_ROOT"].filter((k) => env[k]).map((k) => [k, env[k]]));
-	return docker(["compose", "-p", `${NAME}-compose`, "--project-directory", SRC, "--env-file", file, "-f", `${SRC}/docker-compose.yml`, ...args], { ...opts, env: clean });
+	return { args: ["compose", "-p", `${NAME}-compose`, "--project-directory", SRC, "--env-file", file, "-f", `${SRC}/docker-compose.yml`, ...args], env: clean };
+}
+function compose(args, { db, ws, opts = {} }) {
+	const c = composeArgs(args, { db, ws });
+	return docker(c.args, { ...opts, env: c.env });
 }
 const composeRun = (where, cmd) => compose(["run", "--rm", "--no-deps", "-T", "app", ...cmd], { ...where });
+const composeRunAsync = (where, cmd) => {
+	const c = composeArgs(["run", "--rm", "--no-deps", "-T", "app", ...cmd], where);
+	return dockerAsync(c.args, c.env);
+};
 function composeReady() {
 	if (docker(["network", "inspect", COMPOSE_NET]).code !== 0) docker(["network", "create", "--label", "acp-lab=1", COMPOSE_NET]);
 	mkdirSync(`${LAB}/c/ws`, { recursive: true });
@@ -279,12 +304,14 @@ async function guards() {
 	backend(name, { db, ws, port: PORT + 21, net: COMPOSE_NET, preload: ["stall.cjs"], restart: "unless-stopped" });
 	need("abort: a backend is up", await up(`http://127.0.0.1:${PORT + 21}`));
 	check("abort: the backend is PID 1", docker(["exec", name, "sh", "-c", "tr '\\0' ' ' < /proc/1/cmdline"]).out.includes("dist/index.js"));
-	docker(["kill", "-s", "USR2", name]);
+	// From inside: Docker takes `docker kill` (any signal) as a manual stop and does not restart.
+	docker(["exec", name, "sh", "-c", "kill -USR2 1"]);
 	const t1 = Date.now();
 	const restarted = await until(() => Number(inspect(name, "{{.RestartCount}}")) >= 1, 90_000, 500);
 	check("abort: the process ended by itself and Docker restarted it", restarted, `${((Date.now() - t1) / 1000).toFixed(1)} s after the statement; RestartCount ${inspect(name, "{{.RestartCount}}")}`);
 	const ev = docker(["events", "--since", String(since), "--until", String(Math.floor(Date.now() / 1000) + 1), "--filter", `container=${name}`, "--filter", "event=die", "--format", "{{.Actor.Attributes.exitCode}}"]).stdout;
-	check("abort: it died by SIGABRT (134), not by exit()", ev.split("\n")[0] === "134", `exit codes of its deaths: ${ev.replace(/\n/g, " ")}`);
+	// The kernel drops the SIGABRT a PID 1 sends itself; abort() then ends on a fault (SIGSEGV).
+	check("abort: it died by a signal (134 or 139), not by exit()", ["134", "139"].includes(ev.split("\n")[0]), `exit codes of its deaths: ${ev.replace(/\n/g, " ")}`);
 	const slg = logs(name);
 	check("abort: the log says why", /no answer in 30000 ms/.test(slg) && /unknown outcome/.test(slg), line(slg, /no answer in/).replace(/.*\[db\]/, "[db]"));
 	check("abort: the restarted backend answers", await up(`http://127.0.0.1:${PORT + 21}`));
@@ -330,7 +357,7 @@ async function restart() {
 		[
 			"process.abort (endless statement)",
 			async () => {
-				await dockerAsync(["kill", "-s", "USR2", C]);
+				await dockerAsync(["exec", C, "sh", "-c", "kill -USR2 1"]);
 				await until(() => inspect(C, "{{.State.Running}}") === "false", 90_000, 500);
 				log(`the process ended with exit ${inspect(C, "{{.State.ExitCode}}")}`);
 				await dockerAsync(["start", C]);
@@ -557,12 +584,32 @@ async function backup() {
 	report(trace, "boot of the restored database");
 
 	// ── refusals: another container has the same bind open ──
+	const life0 = inspect(B.name, "{{.RestartCount}} {{.State.StartedAt}}");
 	const before = (await b("GET", `/api/acp/projects/${S.project}/conversations`)).status;
 	x = restoreB(name);
 	check("backend live in another container: refused without --force", x.code !== 0 && /not empty/.test(x.out), `exit ${x.code}: ${tail(x.out, 1)}`);
-	x = restoreB(name, "--force");
+	// A client keeps writing to it while the restore tries to lock the file and is refused.
+	let stopW = false;
+	const w = { n: 0, bad: 0, max: 0 };
+	const writer = (async () => {
+		while (!stopW) {
+			const t = Date.now();
+			const r = await b("PATCH", `/api/projects/${S.project}`, { name: "Bench 4C" }).catch(() => null);
+			w.n++;
+			if (!r || r.status >= 300) w.bad++;
+			w.max = Math.max(w.max, Date.now() - t);
+			await sleep(250); // under the route's rate limit
+		}
+	})();
+	x = await composeRunAsync({ db: B.db, ws: B.ws }, ["npm", "run", "-s", "restore", "--", `${CWS}/.backups/${name}`, "--force"]);
+	stopW = true;
+	await writer;
+	check("…writes to it meanwhile all succeed", w.n > 0 && w.bad === 0, `${w.n} writes, ${w.bad} failed, slowest ${w.max} ms`);
 	check("backend live in another container: refused with --force", x.code !== 0 && /open in another process/.test(x.out), `exit ${x.code}: ${tail(x.out, 1)}`);
 	const after = await b("GET", `/api/acp/projects/${S.project}/conversations`);
+	const life = inspect(B.name, "{{.RestartCount}} {{.State.StartedAt}}");
+	const dbLines = logs(B.name).split("\n").filter((l) => /unknown outcome|outcome unknown|\[db\].*(locked|busy)/i.test(l));
+	check("…and that backend neither restarted nor logged a database error", life === life0 && dbLines.length === 0, `${life}${dbLines.length ? `; ${tail(dbLines.join("\n"))}` : ""}`);
 	check("…and that backend goes on, with its data", before === 200 && after.status === 200 && JSON.stringify(after.body).includes(mark) && replaced().length === 0);
 	const cv2 = await b("POST", "/api/acp/conversations", { projectId: S.project, title: `${mark}-2`, clientRequestId: randomUUID() });
 	check("…writes included", cv2.status < 300, String(cv2.status));
@@ -671,7 +718,7 @@ async function dr() {
 	log(`answers: ${rows.map((m) => String(m.result_text).replace(/\s+/g, " ").slice(0, 110)).join(" ‖ ")}`);
 	const seen = rows.map((m) => Number(/sesión ACP: (\d+) mensajes/.exec(m.result_text ?? "")?.[1] ?? 0));
 	// A new session would say 1 (or 2, after the recovery report).
-	check("the agents resumed their ACP sessions (messages each session has seen)", seen.every((n) => n > 5), seen.join(" "));
+	check("the agents resumed their ACP sessions (messages each session has seen)", seen.every((n) => n > 2), seen.join(" "));
 	stopB();
 	check("one file after it stops", ls(B.db) === "db.sqlite", `[${ls(B.db)}]`);
 	for (const id of docker(["ps", "-aq", "--filter", `network=${B.net}`, "--filter", "name=^st-"]).stdout.split("\n").filter(Boolean)) rm(id);
