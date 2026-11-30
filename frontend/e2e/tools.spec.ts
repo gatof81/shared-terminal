@@ -368,6 +368,7 @@ test.describe("Herramientas", () => {
 		if (app.mobile) {
 			// A short screen, no room under the row: above it, never over it.
 			await page.setViewportSize({ width: 390, height: 560 });
+			await more.evaluate((e) => e.closest("li")?.scrollIntoView({ block: "end" }));
 			await more.click();
 			await expect(menu).toBeVisible();
 			const row = (await page.locator(".rail-agent-item", { has: more }).boundingBox())!;

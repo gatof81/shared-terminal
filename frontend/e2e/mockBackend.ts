@@ -146,6 +146,8 @@ export interface MockAcpMessage {
 	team?: number | null;
 	reviewed_at?: string | null;
 	recovery_of?: number | null;
+	/** v29: the task it belongs to. */
+	task_id?: number | null;
 }
 
 /** A topic of a project (v27, docs/ACP_AGENTS.md §4b). */
@@ -157,6 +159,39 @@ export interface MockConversation {
 	archivedAt: string | null;
 	readAt: string | null;
 	recipients: { agents: string[] } | { team: true } | null;
+}
+
+/** A task as a read answers it (docs/ACP_AGENTS.md §4c), derived state included as data. */
+export interface MockTask {
+	id: number;
+	projectId: string;
+	parentId: number | null;
+	title: string;
+	description: string;
+	assignee: string | null;
+	reviewer: string | null;
+	coordinator: string | null;
+	priority: "low" | "normal" | "high";
+	status: "todo" | "doing" | "review" | "done";
+	blockedReason: string | null;
+	version: number;
+	originKey: string | null;
+	originMessageId: number | null;
+	conversationId: string | null;
+	budget: { used: number; limit: number; exhausted: boolean } | null;
+	requestsUsed: number;
+	createdBy: string;
+	updatedBy: string;
+	createdAt: string;
+	updatedAt: string;
+	doneAt: string | null;
+	doneBy: string | null;
+	links: Array<{ kind: string; ref: string; createdBy: string; createdAt: string }>;
+	activity: Array<Record<string, unknown>>;
+	contradiction: string | null;
+	dependencies: Array<{ taskId: number; title: string | null; status: string | null }>;
+	previousRunActive: Array<{ messageId: number; agent: string }>;
+	taskBudget: { used: number; limit: number; exhausted: boolean };
 }
 
 /** The topics `enableConversations()` seeds in "Educación HZ". */
@@ -402,6 +437,16 @@ export class MockBackend {
 	acpWorks: Array<Record<string, unknown>> = [];
 	/** Every Files / Git request that named a work (`<rest>?work=<id>`), in order. */
 	workReads: string[] = [];
+	/** v29 tasks (none until `enableTasks()`). */
+	acpTasks: MockTask[] = [];
+	/** Done tasks a page of the board carries (the real page: 50). */
+	taskDonePage = 50;
+	/** A task's history, oldest first (default: its creation). */
+	taskEvents = new Map<number, Array<Record<string, unknown>>>();
+	/** Every PATCH / budget body the app sent, in order. */
+	taskWrites: Array<Record<string, unknown>> = [];
+	private eventSeq = 0;
+	private taskSeq = 19;
 	private convCreations = new Map<string, string>();
 	private convSeq = 10;
 
@@ -632,6 +677,441 @@ export class MockBackend {
 		);
 		for (const m of this.acpMessages)
 			if (m.conversation_id === CONV_IDS.ci && m.state === "running") m.context = "ci-cache";
+	}
+
+	addTask(t: Partial<MockTask> & { title: string }): MockTask {
+		const id = t.id ?? ++this.taskSeq;
+		this.taskSeq = Math.max(this.taskSeq, id);
+		const root = (t.parentId ?? null) === null;
+		const row: MockTask = {
+			id,
+			projectId: PROJECT_IDS.hz,
+			parentId: null,
+			description: "",
+			assignee: null,
+			reviewer: null,
+			coordinator: null,
+			priority: "normal",
+			status: "todo",
+			blockedReason: null,
+			version: 1,
+			originKey: null,
+			originMessageId: null,
+			conversationId: null,
+			budget: root ? { used: 0, limit: 150, exhausted: false } : null,
+			requestsUsed: 0,
+			createdBy: "arq",
+			updatedBy: "arq",
+			createdAt: iso(id),
+			updatedAt: iso(id),
+			doneAt: t.status === "done" ? iso(id) : null,
+			doneBy: t.status === "done" ? "arq" : null,
+			links: [],
+			activity: [],
+			contradiction: null,
+			dependencies: [],
+			previousRunActive: [],
+			taskBudget: { used: 0, limit: 40, exhausted: false },
+			...t,
+		};
+		this.acpTasks.push(row);
+		return row;
+	}
+
+	link(kind: string, ref: string) {
+		return { kind, ref, createdBy: "dev", createdAt: iso(600) };
+	}
+
+	/**
+	 * A board with one of each thing a card says (4B, fictional): two goals —
+	 * «Login con OAuth», «Optimización de CI» with its budget spent — and two
+	 * loose tasks, one awaiting the person.
+	 */
+	enableTasks(): void {
+		const at = (min: number) => iso(min * 60);
+		const login = this.addTask({
+			id: 20,
+			title: "Login con OAuth",
+			description: "Iniciar sesión con el proveedor OAuth y migrar las sesiones.",
+			status: "doing",
+			coordinator: "arq",
+			originKey: "m:1",
+			conversationId: CONV_IDS.backend,
+			budget: { used: 31, limit: 150, exhausted: false },
+		});
+		const child = (t: Partial<MockTask> & { title: string }) =>
+			this.addTask({ parentId: login.id, conversationId: CONV_IDS.backend, ...t });
+		child({
+			id: 21,
+			title: "Callback OAuth en el backend",
+			description: "Intercambio del código, validación de state y alta de la sesión.",
+			status: "doing",
+			priority: "high",
+			assignee: "dev",
+			reviewer: "qa",
+			links: [this.link("work", "oauth-callback")],
+			activity: [
+				{
+					kind: "running",
+					agent: "dev",
+					conversationId: CONV_IDS.backend,
+					since: at(11),
+					messageId: 900,
+				},
+				{
+					kind: "work",
+					agent: "dev",
+					conversationId: CONV_IDS.backend,
+					since: at(11),
+					workId: "oauth-callback",
+				},
+			],
+			taskBudget: { used: 6, limit: 40, exhausted: false },
+			requestsUsed: 6,
+		});
+		child({
+			id: 22,
+			title: "Pantalla de login y estados de error",
+			status: "review",
+			assignee: "ux",
+			reviewer: "qa",
+			links: [this.link("pr", "812")],
+			activity: [
+				{
+					kind: "queued",
+					agent: "qa",
+					conversationId: CONV_IDS.backend,
+					since: at(20),
+					messageId: 901,
+				},
+			],
+		});
+		child({
+			id: 23,
+			title: "Tests e2e del login",
+			assignee: "qa",
+			reviewer: "arq",
+			links: [this.link("dep", "21")],
+			dependencies: [{ taskId: 21, title: "Callback OAuth en el backend", status: "doing" }],
+		});
+		child({
+			id: 24,
+			title: "Registrar la app en el proveedor",
+			priority: "high",
+			assignee: "arq",
+			blockedReason: "Falta el client secret de la consola del proveedor.",
+			links: [this.link("external", "Alta de la app en la consola del proveedor")],
+			activity: [
+				{
+					kind: "waitOwner",
+					agent: "arq",
+					conversationId: CONV_IDS.backend,
+					since: at(12),
+					messageId: 902,
+					questionId: 70,
+				},
+			],
+		});
+		child({
+			id: 25,
+			title: "Migrar sesiones al esquema nuevo",
+			status: "done",
+			assignee: "dev",
+			reviewer: "arq",
+			doneAt: at(18),
+			links: [this.link("work", "sesiones-v2"), this.link("pr", "809")],
+			contradiction: "done-with-active-work",
+			activity: [
+				{
+					kind: "work",
+					agent: "dev",
+					conversationId: CONV_IDS.backend,
+					since: at(5),
+					workId: "sesiones-v2",
+				},
+			],
+		});
+		const ci = this.addTask({
+			id: 30,
+			title: "Optimización de CI",
+			status: "doing",
+			coordinator: "dev",
+			originKey: "m:2",
+			conversationId: CONV_IDS.ci,
+			budget: { used: 150, limit: 150, exhausted: true },
+		});
+		this.addTask({
+			id: 31,
+			parentId: ci.id,
+			title: "Cache de dependencias en CI",
+			status: "doing",
+			assignee: "dev",
+			reviewer: "qa",
+			conversationId: CONV_IDS.ci,
+			activity: [
+				{
+					kind: "queued",
+					agent: "dev",
+					conversationId: CONV_IDS.ci,
+					since: at(13),
+					messageId: 903,
+				},
+			],
+		});
+		this.addTask({
+			id: 32,
+			parentId: ci.id,
+			title: "Dividir la suite e2e en shards",
+			status: "doing",
+			priority: "high",
+			assignee: "qa",
+			reviewer: "dev",
+			conversationId: CONV_IDS.ci,
+			requestsUsed: 40,
+			taskBudget: { used: 40, limit: 40, exhausted: true },
+			activity: [
+				{
+					kind: "uncertain",
+					agent: "qa",
+					conversationId: CONV_IDS.ci,
+					since: at(6),
+					messageId: 904,
+				},
+			],
+		});
+		this.addTask({
+			id: 33,
+			parentId: ci.id,
+			title: "Medir tiempos actuales del pipeline",
+			status: "done",
+			priority: "low",
+			assignee: "qa",
+			reviewer: "dev",
+			doneAt: at(2),
+		});
+		this.addTask({ id: 40, title: "Actualizar el README de despliegue", assignee: "arq" });
+		this.addTask({
+			id: 41,
+			title: "Contraste de los chips de estado",
+			status: "review",
+			assignee: "ux",
+			links: [this.link("pr", "815")],
+		});
+	}
+
+	/** Histories, an origin and a work the rail knows, for a task's detail (after `enableWorks`). */
+	enableTaskDetails(): void {
+		this.addTaskEvent(21, "dev", "status", { status: ["todo", "doing"] });
+		this.addTaskEvent(21, "dev", "link", { kind: "work", ref: "oauth-callback" });
+		this.addTaskEvent(21, "arq", "updated", { priority: ["normal", "high"] });
+		this.addTaskEvent(21, "dev", "blocked", { blockedReason: [null, "falta el dominio"] });
+		this.addTaskEvent(21, "dev", "unblocked", { blockedReason: ["falta el dominio", null] });
+		this.addTaskEvent(30, "dev", "budget-exhausted", {
+			budget: "goal",
+			limit: 150,
+			used: 150,
+			task: 32,
+		});
+		const asked = this.addAcpMessage({
+			to_id: "arq",
+			body: "@arq necesito login con OAuth y migrar las sesiones. Coordinalo vos.",
+			state: "done",
+			result_text: "Armé el objetivo con 5 tareas; coordino yo.",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			finished_at: iso(640),
+		});
+		this.acpTasks.find((t) => t.id === 20)!.originMessageId = asked.id;
+		const run = this.addAcpMessage({
+			id: 900,
+			from_id: "arq",
+			to_id: "dev",
+			body: "Hacé el callback en un trabajo aparte.",
+			state: "running",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			depth: 1,
+			started_at: iso(660),
+			task_id: 21,
+		});
+		this.acpSeq = Math.max(this.acpSeq, run.id);
+		this.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = iso(1799);
+		this.acpWorks.push(
+			{ ...this.acpWorks[0]!, id: "oauth-callback", branch: "work/oauth-callback", conversationId: CONV_IDS.backend },
+			{ ...this.acpWorks[0]!, id: "sesiones-v2", branch: "work/sesiones-v2", conversationId: CONV_IDS.backend },
+		);
+	}
+
+	private createdEvent(t: MockTask): Record<string, unknown> {
+		return {
+			id: t.id * 1000,
+			actor: t.createdBy,
+			kind: "created",
+			data: { assignee: t.assignee, status: "todo" },
+			at: t.createdAt,
+		};
+	}
+
+	addTaskEvent(id: number, actor: string, kind: string, data: Record<string, unknown>): void {
+		const t = this.acpTasks.find((x) => x.id === id)!;
+		const list = this.taskEvents.get(id) ?? [this.createdEvent(t)];
+		list.push({ id: id * 1000 + ++this.eventSeq, actor, kind, data, at: iso(1200 + this.eventSeq * 10) });
+		this.taskEvents.set(id, list);
+	}
+
+	/** The declared part of a task, as `/ws/acp` pushes it on every write. */
+	pushTask(id: number): void {
+		const t = this.acpTasks.find((x) => x.id === id);
+		if (!t) throw new Error(`no task ${id}`);
+		const {
+			links: _l,
+			activity: _a,
+			contradiction: _c,
+			dependencies: _d,
+			previousRunActive: _p,
+			taskBudget: _t,
+			...declared
+		} = t;
+		this.pushAcp({
+			type: "task",
+			task: {
+				...declared,
+				budget: t.budget ? { limit: t.budget.limit, used: t.budget.used } : null,
+			},
+		});
+	}
+
+	/** A write of someone else's: the task changes (a version up) and is pushed live. */
+	updateTask(id: number, patch: Partial<MockTask>): MockTask {
+		const t = this.acpTasks.find((x) => x.id === id);
+		if (!t) throw new Error(`no task ${id}`);
+		Object.assign(t, patch, { version: t.version + 1 });
+		this.pushTask(id);
+		return t;
+	}
+
+	private async handleTasks(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		if (!/^\/acp\/tasks(\/|$)/.test(path)) return false;
+		const q = new URL(req.url()).searchParams;
+		const pid = q.get("projectId") ?? q.get("project");
+		const mine = this.acpTasks.filter((t) => t.projectId === pid);
+		const known = this.projects.some((p) => p.projectId === pid && !p.archivedAt);
+		if (path === "/acp/tasks" && method === "GET") {
+			if (!known) {
+				await json(404, { error: "project-not-found" });
+				return true;
+			}
+			const done = mine
+				.filter((t) => t.status === "done")
+				.sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "") || b.id - a.id);
+			const before = Number(/~(\d+)$/.exec(q.get("doneBefore") ?? "")?.[1] ?? 0);
+			const from = before ? done.findIndex((t) => t.id === before) + 1 : 0;
+			const page = done.slice(from, from + this.taskDonePage);
+			const last = page.at(-1);
+			await json(200, {
+				projectId: pid,
+				open: mine.filter((t) => t.status !== "done").sort((a, b) => a.id - b.id),
+				done: page,
+				nextOpen: null,
+				nextDone: last && from + page.length < done.length ? `${last.doneAt}~${last.id}` : null,
+			});
+			return true;
+		}
+		if (path === "/acp/tasks/summary" && method === "GET") {
+			const open = mine.filter((t) => t.status !== "done");
+			await json(known ? 200 : 404, {
+				projectId: pid,
+				open: open.length,
+				blocked: open.filter((t) => t.blockedReason !== null).length,
+				awaitingOwner: open.filter((t) => t.status === "review" && t.reviewer === null).length,
+			});
+			return true;
+		}
+		const one = /^\/acp\/tasks\/(\d+)$/.exec(path);
+		if (one && method === "GET") {
+			const t = this.acpTasks.find((x) => x.id === Number(one[1]));
+			if (!t) await json(404, { error: "task-not-found" });
+			else
+				await json(200, {
+					task: t,
+					parent: this.acpTasks.find((x) => x.id === t.parentId) ?? null,
+					children: this.acpTasks.filter((x) => x.parentId === t.id),
+					events: this.taskEvents.get(t.id) ?? [this.createdEvent(t)],
+				});
+			return true;
+		}
+		if (one && method === "PATCH") {
+			const t = this.acpTasks.find((x) => x.id === Number(one[1]));
+			const b = JSON.parse(req.postData() ?? "{}") as Record<string, unknown>;
+			this.taskWrites.push({ id: Number(one[1]), ...b });
+			if (!t) {
+				await json(404, { error: "task-not-found" });
+				return true;
+			}
+			if (b.version !== t.version) {
+				await json(409, {
+					error: "stale",
+					task: t,
+					lastEvent: this.taskEvents.get(t.id)?.at(-1) ?? null,
+				});
+				return true;
+			}
+			const data: Record<string, unknown> = {};
+			const row = t as unknown as Record<string, unknown>;
+			for (const k of ["status", "priority", "assignee", "coordinator"]) {
+				if (!(k in b) || row[k] === b[k]) continue;
+				data[k] = [row[k], b[k]];
+				row[k] = b[k];
+			}
+			if (b.status === "done") Object.assign(t, { doneAt: iso(1790), doneBy: "owner" });
+			else if (b.status) Object.assign(t, { doneAt: null, doneBy: null });
+			const has = (k: string) => t.activity.some((a) => a.kind === k);
+			t.contradiction =
+				t.status !== "done"
+					? null
+					: has("running")
+						? "done-with-running"
+						: has("work")
+							? "done-with-active-work"
+							: null;
+			t.version++;
+			const kind =
+				b.status === "done"
+					? "approved"
+					: b.status
+						? "status"
+						: b.coordinator
+							? "coordinator"
+							: b.assignee
+								? "assigned"
+								: "updated";
+			this.addTaskEvent(t.id, "owner", kind, data);
+			this.pushTask(t.id);
+			await json(200, t);
+			return true;
+		}
+		const raise = /^\/acp\/tasks\/(\d+)\/budget$/.exec(path);
+		if (raise && method === "POST") {
+			const t = this.acpTasks.find((x) => x.id === Number(raise[1]));
+			const b = JSON.parse(req.postData() ?? "{}") as { add: number; scope?: string };
+			this.taskWrites.push({ id: Number(raise[1]), ...b });
+			const cur = b.scope === "task" ? t?.taskBudget : t?.budget;
+			if (!t || !cur) {
+				await json(404, { error: "task-not-found" });
+				return true;
+			}
+			cur.limit += b.add;
+			cur.exhausted = cur.used >= cur.limit;
+			this.pushTask(t.id);
+			await json(200, t);
+			return true;
+		}
+		return false;
 	}
 
 	private convView(c: MockConversation) {
@@ -898,6 +1378,7 @@ export class MockBackend {
 			await json(200, { default: "claude-acp-0.108.0", available: ["claude-acp-0.108.0"] });
 			return true;
 		}
+		if (await this.handleTasks(method, path, req, json)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.

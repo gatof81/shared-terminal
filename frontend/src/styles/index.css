@@ -31,5 +31,7 @@
 @import "./rail.css";
 /* Herramientas (3B F4): over the session bar, the overlays and the rail. */
 @import "./tools.css";
+/* The task board (4B). */
+@import "./board.css";
 /* A topic's composer, per-recipient states, Pendientes and the review (3B F2/F3). */
 @import "./acp-topic.css";

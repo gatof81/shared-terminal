@@ -28,10 +28,13 @@ import {
 	patchConversation,
 	railAgents,
 	railConversation,
+	railTasksOpen,
 	topicTitle,
 } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
 import { setTitlePage } from "./tabTitle.js";
+import { childrenOf, goalIds, progress, topicGoal } from "./taskModel.js";
+import { boardNow, needTasks, onTasks } from "./taskStore.js";
 import { openAgentMenu, openTools } from "./toolsView.js";
 import { button, el, syncChildren } from "./ui.js";
 
@@ -61,7 +64,16 @@ const menuBtn = button(
 	"Acciones de la conversación",
 );
 menuBtn.setAttribute("aria-haspopup", "menu");
-topicHeader.append(back, titleBox, menuBtn);
+// «◆ objetivo · 1/5»: the goal this topic originated, on the task board (4B).
+const goalPill = el("a", "ps-goal-pill");
+goalPill.hidden = true;
+goalPill.addEventListener("click", (e) => {
+	const id = Number(goalPill.dataset.task);
+	if (!pid || !id || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+	e.preventDefault();
+	navigateProject({ projectId: pid, page: "tasks", taskId: id });
+});
+topicHeader.append(back, titleBox, goalPill, menuBtn);
 root.append(noteEl, thread.root);
 
 let pid: string | null = null;
@@ -80,6 +92,19 @@ thread.root.addEventListener("click", (e) => {
 });
 
 thread.titleOf = topicTitle;
+thread.taskOf = (id) => {
+	const b = boardNow(pid);
+	const t = b?.tasks.get(id);
+	return t && b ? { title: t.title, goal: goalIds(b).has(id) } : null;
+};
+thread.onOpenTask = (id) => {
+	if (pid) navigateProject({ projectId: pid, page: "tasks", taskId: id });
+};
+onTasks(() => {
+	if (!root.isConnected) return;
+	paint();
+	thread.titlesChanged();
+});
 thread.onState = (s) => {
 	state = s;
 	paint();
@@ -217,6 +242,7 @@ function paint(): void {
 		.map((a) => `@${a.name} trabajando`);
 	const sub = [projectName(pid) ?? "", ...here].filter(Boolean).join(" · ");
 	if (subEl.textContent !== sub) subEl.textContent = sub;
+	paintGoal(pid, cid);
 	const isArchived = Boolean(c?.archivedAt);
 	// The topic says nothing of its project: only a project the list confirms
 	// takes messages (#695). Gone (archived, or not there) reads like an
@@ -253,6 +279,32 @@ function paint(): void {
 	}
 	thread.root.hidden = missing;
 	syncChildren(root, headerInPage ? [topicHeader, noteEl, thread.root] : [noteEl, thread.root]);
+}
+
+/**
+ * The tasks are read only for a project that has some to name: open ones
+ * (the rail's counts) or a message here that belongs to one.
+ */
+function paintGoal(p: string, c: string): void {
+	if (root.isConnected && (railTasksOpen() || thread.hasTasks())) needTasks(p);
+	const b = boardNow(p);
+	const g = b && topicGoal(b, c);
+	goalPill.hidden = !g;
+	if (!b || !g) return;
+	const far = progress(b, childrenOf(b, g.id));
+	const count = far.total ? `${far.done}/${far.total}` : "";
+	const said = JSON.stringify([g.id, g.title, count]);
+	if (goalPill.dataset.said === said) return;
+	goalPill.dataset.said = said;
+	goalPill.dataset.task = String(g.id);
+	goalPill.href = projectRouteHash({ projectId: p, page: "tasks", taskId: g.id });
+	goalPill.title = `Objetivo #${g.id} ${g.title}`;
+	goalPill.setAttribute(
+		"aria-label",
+		`Objetivo ${g.title}${count ? `, ${far.text}` : ""}: abrir en el tablero`,
+	);
+	goalPill.replaceChildren("◆ ", el("span", "ps-goal-name", g.title));
+	if (count) goalPill.append(el("span", "ps-goal-sep", " · "), el("span", "ps-goal-count", count));
 }
 
 /**

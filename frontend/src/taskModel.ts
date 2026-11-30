@@ -1,0 +1,675 @@
+// taskModel.ts — the task board's pure part (4B): the board as read plus the
+// live frames of /ws/acp, and the words its cards say. No DOM, no network.
+//
+// Two kinds of state, never mixed (docs/ACP_AGENTS.md §4c): what was DECLARED
+// (status, blocked, priority, people — the `task` frames) and what is DERIVED
+// from messages, questions and works (`activity`, the contradiction — a read,
+// kept current here by the same frames the chats use). Nothing derived ever
+// changes a declared field.
+
+import type {
+	AcpMessage,
+	AcpQuestion,
+	AcpTask,
+	AcpTaskPage,
+	AcpTaskSummary,
+	AcpWork,
+	TaskActivity,
+	TaskBudget,
+	TaskEvent,
+	TaskPriority,
+	TaskStatus,
+} from "./api.js";
+
+export const STATUS: Record<TaskStatus, string> = {
+	todo: "Por hacer",
+	doing: "En progreso",
+	review: "En revisión",
+	done: "Terminado",
+};
+/** The Kanban's columns. */
+export const COLUMNS: readonly TaskStatus[] = ["todo", "doing", "review", "done"];
+/** The list's groups (narrow): in the order one supervises. */
+export const GROUPS: readonly TaskStatus[] = ["doing", "review", "todo", "done"];
+/** A group of the list with nothing in it. */
+export const NOTHING: Record<TaskStatus, string> = {
+	todo: "Nada por hacer",
+	doing: "Nada en progreso",
+	review: "Nada en revisión",
+	done: "Nada terminado",
+};
+export const PRIORITY: Record<TaskPriority, string> = {
+	low: "Baja",
+	normal: "Normal",
+	high: "Alta",
+};
+
+// ── The board ───────────────────────────────────────────────────────────────
+
+export interface Board {
+	tasks: ReadonlyMap<number, AcpTask>;
+	/** Cursors of the next pages; null: everything is here. */
+	nextOpen: number | null;
+	nextDone: string | null;
+}
+
+function withBudget(b: TaskBudget | null | undefined): TaskBudget | null {
+	return b ? { ...b, exhausted: b.limit !== null && b.used >= b.limit } : null;
+}
+
+export function boardOf(page: AcpTaskPage): Board {
+	return {
+		tasks: new Map([...page.open, ...page.done].map((t) => [t.id, t])),
+		nextOpen: page.nextOpen,
+		nextDone: page.nextDone,
+	};
+}
+
+/** `page`, the one after the board's `which` cursor, added (its rows win: they are newer). */
+export function addPage(b: Board, page: AcpTaskPage, which: "open" | "done"): Board {
+	const fresh = boardOf(page);
+	return {
+		tasks: new Map([...b.tasks, ...fresh.tasks]),
+		nextOpen: which === "open" ? page.nextOpen : b.nextOpen,
+		nextDone: which === "done" ? page.nextDone : b.nextDone,
+	};
+}
+
+/**
+ * The board read again (its first page). The older done tasks the person had
+ * paged in stay — they are past the fresh page's end — with their cursor.
+ */
+export function reread(prev: Board, page: AcpTaskPage): Board {
+	const fresh = boardOf(page);
+	const end = /~(\d+)$/.exec(page.nextDone ?? "");
+	const last = page.done.at(-1);
+	if (!end || !last?.doneAt || !prev.tasks.has(last.id)) return fresh;
+	const older = [...prev.tasks.values()].filter(
+		(t) =>
+			!fresh.tasks.has(t.id) &&
+			t.status === "done" &&
+			t.doneAt !== null &&
+			(t.doneAt < last.doneAt! || (t.doneAt === last.doneAt && t.id < last.id)),
+	);
+	if (!older.length) return fresh;
+	return {
+		tasks: new Map([...fresh.tasks, ...older.map((t) => [t.id, t] as const)]),
+		nextOpen: fresh.nextOpen,
+		nextDone: prev.nextDone,
+	};
+}
+
+// ── Live frames ─────────────────────────────────────────────────────────────
+
+const ACTIVITY_ORDER: readonly TaskActivity["kind"][] = [
+	"running",
+	"queued",
+	"uncertain",
+	"waitOwner",
+	"work",
+];
+
+/** The task with another activity: what follows from it (as the backend derives it) with it. */
+function withActivity(t: AcpTask, activity: TaskActivity[]): AcpTask {
+	const list = [...activity].sort(
+		(a, b) =>
+			ACTIVITY_ORDER.indexOf(a.kind) - ACTIVITY_ORDER.indexOf(b.kind) ||
+			(a.messageId ?? 0) - (b.messageId ?? 0),
+	);
+	const has = (k: TaskActivity["kind"]) => list.some((a) => a.kind === k);
+	return {
+		...t,
+		activity: list,
+		contradiction:
+			t.status !== "done"
+				? null
+				: has("running")
+					? "done-with-running"
+					: has("work")
+						? "done-with-active-work"
+						: has("queued")
+							? "done-with-queued"
+							: has("waitOwner")
+								? "done-with-open-question"
+								: null,
+		previousRunActive:
+			t.assignee === null
+				? []
+				: list
+						.filter((a) => a.kind === "running" && a.agent !== t.assignee)
+						.map((a) => ({ messageId: a.messageId as number, agent: a.agent })),
+	};
+}
+
+/** `b` with these tasks in it (the same board when nothing changed). */
+function patched(b: Board, changed: AcpTask[]): Board {
+	if (!changed.length) return b;
+	return { ...b, tasks: new Map([...b.tasks, ...changed.map((t) => [t.id, t] as const)]) };
+}
+
+/**
+ * A task as a write left it: a frame (declared part only: what is derived
+ * stays) or an answer of the API (whole). One older than what is known
+ * changes nothing. A budget raised bumps no version, so an equal one applies.
+ */
+export function applyTask(b: Board, t: AcpTask): Board {
+	const prev = b.tasks.get(t.id);
+	if (prev && t.version < prev.version) return b;
+	const links = t.links ?? prev?.links ?? [];
+	const limit = (own: TaskBudget | null | undefined, was: TaskBudget | null | undefined) =>
+		own?.limit ?? was?.limit ?? null;
+	const next: AcpTask = {
+		...prev,
+		...t,
+		links,
+		budget: t.budget
+			? withBudget({ used: t.budget.used, limit: limit(t.budget, prev?.budget) })
+			: null,
+		taskBudget:
+			withBudget({ used: t.requestsUsed, limit: limit(t.taskBudget, prev?.taskBudget) }) ??
+			undefined,
+		dependencies:
+			t.dependencies ??
+			links
+				.filter((l) => l.kind === "dep")
+				.map((l) => {
+					const id = Number(l.ref);
+					const was = prev?.dependencies?.find((d) => d.taskId === id);
+					const on = b.tasks.get(id);
+					return {
+						taskId: id,
+						title: on?.title ?? was?.title ?? null,
+						status: on?.status ?? was?.status ?? null,
+					};
+				}),
+	};
+	return patched(b, [withActivity(next, t.activity ?? prev?.activity ?? [])]);
+}
+
+/** A message row written: where it stands in its task's activity. */
+export function applyMessage(b: Board, m: AcpMessage): Board {
+	const kind =
+		m.state === "running"
+			? "running"
+			: m.state === "pending"
+				? "queued"
+				: m.state === "uncertain" && !m.reviewed_at
+					? "uncertain"
+					: null;
+	const isRow = (a: TaskActivity) =>
+		a.messageId === m.id && (a.kind === "running" || a.kind === "queued" || a.kind === "uncertain");
+	const changed: AcpTask[] = [];
+	for (const t of b.tasks.values()) {
+		const mine = kind !== null && m.task_id === t.id;
+		const list = t.activity ?? [];
+		if (!mine && !list.some(isRow)) continue;
+		const rest = list.filter((a) => !isRow(a));
+		if (mine)
+			rest.push({
+				kind: kind as "running" | "queued" | "uncertain",
+				agent: m.to_id,
+				conversationId: m.conversation_id ?? null,
+				since: kind === "running" ? m.started_at : kind === "queued" ? m.created_at : m.finished_at,
+				messageId: m.id,
+			});
+		changed.push(withActivity(t, rest));
+	}
+	return patched(b, changed);
+}
+
+/** A question asked or closed: it belongs to the task of the message that asked it. */
+export function applyQuestion(b: Board, q: AcpQuestion): Board {
+	const changed: AcpTask[] = [];
+	for (const t of b.tasks.values()) {
+		const list = t.activity ?? [];
+		const known = list.some((a) => a.kind === "waitOwner" && a.questionId === q.id);
+		const of = list.find((a) => a.kind !== "waitOwner" && a.messageId === q.message_id);
+		const open = q.state === "open" && q.message_id !== null && (known || of !== undefined);
+		if (known === open) continue;
+		const rest = list.filter((a) => !(a.kind === "waitOwner" && a.questionId === q.id));
+		if (open)
+			rest.push({
+				kind: "waitOwner",
+				agent: q.agent,
+				conversationId: of?.conversationId ?? null,
+				since: q.created_at,
+				messageId: q.message_id ?? undefined,
+				questionId: q.id,
+			});
+		changed.push(withActivity(t, rest));
+	}
+	return patched(b, changed);
+}
+
+/** The works as the rail just read them: which linked ones are active. */
+export function applyWorks(b: Board, works: readonly AcpWork[]): Board {
+	const byId = new Map(works.map((w) => [w.id, w]));
+	const changed: AcpTask[] = [];
+	for (const t of b.tasks.values()) {
+		const list = t.activity ?? [];
+		const linked = (t.links ?? []).filter((l) => l.kind === "work" && byId.has(l.ref));
+		const active = linked
+			.map((l) => byId.get(l.ref)!)
+			.filter((w) => w.state === "active" || w.state === "creating");
+		const was = list.filter((a) => a.kind === "work" && a.workId && byId.has(a.workId));
+		if (
+			was.length === active.length &&
+			active.every((w) => was.some((a) => a.workId === w.id && a.agent === w.agent))
+		)
+			continue;
+		const gone = new Set(was.map((a) => a.workId));
+		changed.push(
+			withActivity(t, [
+				...list.filter((a) => a.kind !== "work" || !gone.has(a.workId)),
+				...active.map((w) => ({
+					kind: "work" as const,
+					agent: w.agent,
+					conversationId: w.conversationId,
+					since: w.createdAt,
+					workId: w.id,
+				})),
+			]),
+		);
+	}
+	return patched(b, changed);
+}
+
+// ── What is where ───────────────────────────────────────────────────────────
+
+/**
+ * A goal: a root made for a request of the person, or with tasks under it.
+ * (Any other root is a loose task.)
+ */
+export function goalIds(b: Board): Set<number> {
+	const ids = new Set<number>();
+	for (const t of b.tasks.values()) {
+		if (t.parentId !== null) ids.add(t.parentId);
+		else if (t.originKey !== null) ids.add(t.id);
+	}
+	return ids;
+}
+
+export interface Lane {
+	/** The goal's id; null: the tasks of no goal. */
+	goalId: number | null;
+	/** The goal's row (null when it is not on a page read so far). */
+	goal: AcpTask | null;
+	tasks: AcpTask[];
+	/** Done, with nothing open under it as far as it is read. */
+	finished: boolean;
+}
+
+/** Done last and newest first; the rest by id. */
+function byPlace(a: AcpTask, b: AcpTask): number {
+	if (a.status === "done" && b.status === "done")
+		return (b.doneAt ?? "").localeCompare(a.doneAt ?? "") || b.id - a.id;
+	return a.id - b.id;
+}
+
+/** The board's stripes: the goals in course, the loose tasks, the finished goals (newest first). */
+export function lanes(b: Board): Lane[] {
+	const ids = goalIds(b);
+	const under = new Map<number | null, AcpTask[]>();
+	for (const t of b.tasks.values()) {
+		if (ids.has(t.id)) continue;
+		const list = under.get(t.parentId);
+		if (list) list.push(t);
+		else under.set(t.parentId, [t]);
+	}
+	const goals = [...ids]
+		.sort((x, y) => x - y)
+		.map((id): Lane => {
+			const goal = b.tasks.get(id) ?? null;
+			const tasks = (under.get(id) ?? []).sort(byPlace);
+			return {
+				goalId: id,
+				goal,
+				tasks,
+				finished: (goal?.status ?? "done") === "done" && tasks.every((t) => t.status === "done"),
+			};
+		});
+	const loose = (under.get(null) ?? []).sort(byPlace);
+	return [
+		...goals.filter((l) => !l.finished),
+		...(loose.length ? [{ goalId: null, goal: null, tasks: loose, finished: false }] : []),
+		...goals.filter((l) => l.finished).reverse(),
+	];
+}
+
+/** The tasks that are not goals, by declared status. */
+export function byStatus(b: Board): Record<TaskStatus, AcpTask[]> {
+	const ids = goalIds(b);
+	const out: Record<TaskStatus, AcpTask[]> = { todo: [], doing: [], review: [], done: [] };
+	for (const t of b.tasks.values()) if (!ids.has(t.id)) out[t.status].push(t);
+	for (const s of COLUMNS) out[s].sort(byPlace);
+	return out;
+}
+
+/** A column's count: `50+` while there are pages of it not read. */
+export function countText(b: Board, s: TaskStatus, n: number): string {
+	const more = s === "done" ? b.nextDone !== null : b.nextOpen !== null;
+	return more ? `${n}+` : String(n);
+}
+
+/** The board's line under its title. */
+export function boardSub(b: Board): string {
+	const ids = goalIds(b);
+	let goals = 0;
+	let open = 0;
+	for (const t of b.tasks.values()) {
+		if (t.status === "done") continue;
+		if (ids.has(t.id)) goals++;
+		else open++;
+	}
+	const more = b.nextOpen !== null ? "+" : "";
+	const parts = goals ? [`${goals}${more} ${goals === 1 && !more ? "objetivo" : "objetivos"}`] : [];
+	parts.push(`${open}${more} ${open === 1 && !more ? "tarea abierta" : "tareas abiertas"}`);
+	return parts.join(" · ");
+}
+
+/**
+ * How far a goal is: «1/5 terminadas» only when every task under it is here —
+ * the done ones come in pages, and an incomplete count would read as a fact.
+ */
+export function progress(
+	b: Board,
+	tasks: readonly AcpTask[],
+): { text: string; done: number; total: number | null } {
+	const done = tasks.filter((t) => t.status === "done").length;
+	if (b.nextDone === null && b.nextOpen === null)
+		return { text: `${done}/${tasks.length} terminadas`, done, total: tasks.length };
+	const open = tasks.length - done;
+	return { text: `${open}${b.nextOpen !== null ? "+" : ""} sin terminar`, done, total: null };
+}
+
+// ── What a card says ────────────────────────────────────────────────────────
+
+/** A time: «10:41» today, «30/11 10:41» another day. */
+export function when(iso: string | null, now: number): string {
+	const d = new Date(iso ?? "");
+	if (Number.isNaN(d.getTime())) return "";
+	const two = (n: number) => String(n).padStart(2, "0");
+	const hm = `${two(d.getHours())}:${two(d.getMinutes())}`;
+	return d.toDateString() === new Date(now).toDateString()
+		? hm
+		: `${two(d.getDate())}/${two(d.getMonth() + 1)} ${hm}`;
+}
+
+export interface ActivityLine {
+	kind: TaskActivity["kind"];
+	text: string;
+	activity: TaskActivity;
+}
+
+/**
+ * The derived lines («Ahora»), in the words of 3B's Equipo. A run that waits
+ * on the person says only that it does.
+ */
+export function activityLines(
+	t: AcpTask,
+	b: Board,
+	ctx: { titleOf: (conversationId: string) => string | null; now: number },
+): ActivityLine[] {
+	const list = t.activity ?? [];
+	const asking = new Set(list.filter((a) => a.kind === "waitOwner").map((a) => a.messageId));
+	return list
+		.filter((a) => a.kind !== "running" || !asking.has(a.messageId))
+		.map((a) => ({ kind: a.kind, text: lineText(t, a, b, ctx), activity: a }));
+}
+
+function lineText(
+	t: AcpTask,
+	a: TaskActivity,
+	b: Board,
+	ctx: { titleOf: (conversationId: string) => string | null; now: number },
+): string {
+	switch (a.kind) {
+		case "running": {
+			const topic = a.conversationId ? ctx.titleOf(a.conversationId) : null;
+			const since = when(a.since, ctx.now);
+			return `@${a.agent} trabajando${topic ? ` en «${topic}»` : ""}${since ? ` desde ${since}` : ""}`;
+		}
+		case "queued": {
+			const behind = runningElsewhere(b, t.id, a.agent);
+			return `en cola para @${a.agent}${behind ? `: detrás de #${behind.id} ${behind.title}` : ""}`;
+		}
+		case "uncertain":
+			return `ejecución de @${a.agent} interrumpida`;
+		case "waitOwner":
+			return `@${a.agent} espera tu respuesta`;
+		case "work":
+			return `trabajo ⎇ ${a.workId} activo`;
+	}
+}
+
+/** The task `agent` runs now, other than `id`: what its queue waits behind (as far as it is read). */
+function runningElsewhere(b: Board, id: number, agent: string): AcpTask | null {
+	for (const t of b.tasks.values())
+		if (t.id !== id && t.activity?.some((a) => a.kind === "running" && a.agent === agent)) return t;
+	return null;
+}
+
+export interface Flag {
+	kind: "block" | "ext" | "dep" | "spent" | "contra";
+	text: string;
+}
+
+const CONTRADICTION = new Map([
+	["done-with-running", "Terminado, pero con trabajo activo"],
+	["done-with-active-work", "Terminado, pero con trabajo activo"],
+	["done-with-queued", "Terminado, pero con un mensaje en cola"],
+	["done-with-open-question", "Terminado, pero con una pregunta sin responder"],
+]);
+
+/** The signals that are not activity: declared ones, dependencies, budgets, the contradiction. */
+export function flags(t: AcpTask, b: Board): Flag[] {
+	const out: Flag[] = [];
+	if (t.contradiction)
+		out.push({
+			kind: "contra",
+			text: CONTRADICTION.get(t.contradiction) ?? "Terminado, pero con actividad",
+		});
+	if (t.status === "done") return out;
+	if (t.blockedReason) out.push({ kind: "block", text: `Bloqueada: ${t.blockedReason}` });
+	for (const l of t.links ?? [])
+		if (l.kind === "external") out.push({ kind: "ext", text: `Espera algo externo: ${l.ref}` });
+	for (const d of t.dependencies ?? []) {
+		// The row on the board is newer than what the last read said of it.
+		const status = b.tasks.get(d.taskId)?.status ?? d.status;
+		if (status && status !== "done")
+			out.push({
+				kind: "dep",
+				text: `Depende de #${d.taskId} (${STATUS[status].toLowerCase()})`,
+			});
+	}
+	// A loose task's root limit shows only when it is what stops it (a goal's is in its stripe).
+	if (t.parentId === null && t.budget?.exhausted && !goalIds(b).has(t.id))
+		out.push({
+			kind: "spent",
+			text: `Presupuesto de la raíz agotado (${t.budget.used}/${t.budget.limit})`,
+		});
+	if (t.taskBudget?.exhausted)
+		out.push({
+			kind: "spent",
+			text: `Presupuesto de la tarea agotado (${t.taskBudget.used}/${t.taskBudget.limit})`,
+		});
+	return out;
+}
+
+/** In review with nobody to review it: only the person can approve it. */
+export function awaitsOwner(t: AcpTask): boolean {
+	return t.status === "review" && t.reviewer === null;
+}
+
+/** A goal's budget of agent requests, in its stripe. */
+export function budgetText(b: TaskBudget | null): { text: string; spent: boolean } | null {
+	if (!b || b.limit === null) return null;
+	return b.exhausted
+		? { text: `Presupuesto agotado ${b.used}/${b.limit}`, spent: true }
+		: { text: `${b.used}/${b.limit} pedidos`, spent: false };
+}
+
+/** The rail's line under «Tablero». */
+export function summaryText(s: AcpTaskSummary): { text: string; warn: boolean } {
+	if (s.open === 0) return { text: "Sin tareas abiertas", warn: false };
+	const parts = [`${s.open} ${s.open === 1 ? "abierta" : "abiertas"}`];
+	if (s.blocked) parts.push(`${s.blocked} ${s.blocked === 1 ? "bloqueada" : "bloqueadas"}`);
+	if (s.awaitingOwner) parts.push(`${s.awaitingOwner} por aprobar`);
+	return { text: parts.join(" · "), warn: s.blocked > 0 || s.awaitingOwner > 0 };
+}
+
+// ── A task's detail ─────────────────────────────────────────────────────────
+
+/** Of two copies of a task, the one that knows more (an equal version: the first). */
+export function newest(a: AcpTask | null | undefined, b: AcpTask | null | undefined) {
+	if (!a) return b ?? null;
+	return b && b.version > a.version ? b : a;
+}
+
+/** `a` with the tasks only a detail's read knows (done long ago, another page). */
+export function joined(b: Board | null, shown: readonly AcpTask[]): Board {
+	const tasks = new Map(shown.map((t) => [t.id, t]));
+	for (const t of b?.tasks.values() ?? []) tasks.set(t.id, newest(t, tasks.get(t.id)) as AcpTask);
+	return { tasks, nextOpen: b?.nextOpen ?? null, nextDone: b?.nextDone ?? null };
+}
+
+/** The declared state's author and time: the last event that set it. */
+export function declaredBy(events: readonly TaskEvent[]): { actor: string; at: string } | null {
+	for (let i = events.length - 1; i >= 0; i--) {
+		const e = events[i]!;
+		if (e.kind === "created" || Array.isArray(e.data?.status)) return { actor: e.actor, at: e.at };
+	}
+	return null;
+}
+
+const at = (n: unknown) => `@${String(n)}`;
+
+/**
+ * A history entry in words: who (`null`: nobody did it) and what they did —
+ * in the second person for the person. One write may have changed several
+ * fields: one phrase each.
+ */
+export function eventText(e: TaskEvent, goal: boolean): { who: string | null; text: string } {
+	const me = e.actor === "owner";
+	const v = (other: string, own: string) => (me ? own : other);
+	const d = e.data ?? {};
+	const what = goal ? "el objetivo" : "la tarea";
+	const said = (text: string) => ({
+		who: me ? "Vos" : e.actor === "system" ? null : at(e.actor),
+		text,
+	});
+	switch (e.kind) {
+		case "created":
+			return said(
+				`${v("creó", "creaste")} ${what}${
+					d.assignee ? ` y la ${v("asignó", "asignaste")} a ${at(d.assignee)}` : ""
+				}`,
+			);
+		case "link": {
+			const ref = String(d.ref ?? "");
+			const named =
+				d.kind === "work"
+					? `el trabajo ⎇ ${ref}`
+					: d.kind === "dep"
+						? `la dependencia de #${ref}`
+						: d.kind === "external"
+							? `una espera externa: «${ref}»`
+							: /^\d+$/.test(ref)
+								? `el PR #${ref}`
+								: `el PR ${ref}`;
+			return said(`${v("enlazó", "enlazaste")} ${named}`);
+		}
+		case "scope-approved":
+			return said(`${v("registró", "registraste")} la aprobación del alcance`);
+		case "budget-exhausted":
+			return {
+				who: null,
+				text: `Presupuesto ${d.budget === "task" ? "de la tarea " : ""}agotado (${String(d.used)}/${String(
+					d.limit,
+				)}): se rechazó un pedido de ${at(e.actor)}`,
+			};
+	}
+	const pair = (k: string): [unknown, unknown] | null => {
+		const x = d[k];
+		return Array.isArray(x) ? [x[0], x[1]] : null;
+	};
+	const out: string[] = [];
+	const st = pair("status");
+	if (st) {
+		const to = STATUS[st[1] as TaskStatus] ?? String(st[1]);
+		out.push(
+			e.kind === "approved"
+				? `${v("aprobó", "aprobaste")}: ${to}`
+				: e.kind === "reopened"
+					? `${v("reabrió", "reabriste")}: ${to}`
+					: `${v("movió", "moviste")} a ${to}`,
+		);
+	}
+	const as = pair("assignee");
+	if (as)
+		out.push(
+			as[1] === null
+				? `${v("quitó", "quitaste")} el responsable (${at(as[0])})`
+				: as[0] === null
+					? `${v("asignó", "asignaste")} a ${at(as[1])}`
+					: `${v("reasignó", "reasignaste")} de ${at(as[0])} a ${at(as[1])}`,
+		);
+	const co = pair("coordinator");
+	if (co)
+		out.push(
+			co[1] === null
+				? `${v("dejó", "dejaste")} ${what} sin coordinador`
+				: `${v("cambió", "cambiaste")} el coordinador${co[0] ? ` de ${at(co[0])}` : ""} a ${at(co[1])}`,
+		);
+	const re = pair("reviewer");
+	if (re)
+		out.push(
+			re[1] === null
+				? `${v("quitó", "quitaste")} el revisor`
+				: `${v("puso", "pusiste")} a ${at(re[1])} como revisor`,
+		);
+	const bl = pair("blockedReason");
+	if (bl)
+		out.push(
+			bl[1] === null
+				? v("desbloqueó la tarea", "desbloqueaste la tarea")
+				: `${v("bloqueó", "bloqueaste")}: «${String(bl[1])}»`,
+		);
+	const pr = pair("priority");
+	if (pr)
+		out.push(
+			`${v("cambió", "cambiaste")} la prioridad a ${PRIORITY[pr[1] as TaskPriority] ?? String(pr[1])}`,
+		);
+	const bu = pair("budgetLimit") ?? pair("requestsLimit");
+	if (bu)
+		out.push(
+			`${v("amplió", "ampliaste")} el presupuesto${pair("budgetLimit") ? "" : " de la tarea"}${bu[0] === null ? "" : ` de ${String(bu[0])}`} a ${String(bu[1])}`,
+		);
+	if (pair("title")) out.push(v("cambió el título", "cambiaste el título"));
+	if (pair("description")) out.push(v("cambió la descripción", "cambiaste la descripción"));
+	return said(out.join("; ") || v("hizo un cambio", "hiciste un cambio"));
+}
+
+/** A PR link's address, when it is one (a number alone, or a malformed URL, is none). */
+export function prUrl(ref: string): URL | null {
+	if (!/^https:\/\//.test(ref)) return null;
+	try {
+		return new URL(ref);
+	} catch {
+		return null;
+	}
+}
+
+/** A topic's goal: the latest in course it originated, else the latest it did. */
+export function topicGoal(b: Board, conversationId: string): AcpTask | null {
+	const ids = goalIds(b);
+	const mine = [...b.tasks.values()]
+		.filter((t) => t.parentId === null && ids.has(t.id) && t.conversationId === conversationId)
+		.sort((x, y) => y.id - x.id);
+	return mine.find((t) => t.status !== "done") ?? mine[0] ?? null;
+}
+
+/** The tasks under goal `id`, as far as they are read. */
+export function childrenOf(b: Board, id: number): AcpTask[] {
+	return [...b.tasks.values()].filter((t) => t.parentId === id).sort(byPlace);
+}

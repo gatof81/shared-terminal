@@ -280,6 +280,93 @@ test.describe("visual", () => {
 		await shot(page, "review");
 	});
 
+	test("task board", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableTasks();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await expect(page.locator(".tb-card")).toHaveCount(10);
+		// The rail's works and topics, and the titles the cards name, are read.
+		await expect(page.locator(".tb-card", { hasText: "Mejoras del backend" })).toHaveCount(1);
+		await shot(page, "task-board");
+	});
+
+	const withDetails = (backend: MockBackend) => {
+		backend.enableConversations();
+		backend.enableTasks();
+		backend.enableWorks();
+		backend.enableTaskDetails();
+	};
+
+	test("a task's detail", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await expect(page.locator(".tb-history li")).toHaveCount(5);
+		await expect(page.locator(".tb-links")).toContainText("Herramientas");
+		await expect(page.locator(".tb-links")).toContainText("Mejoras del backend");
+		await shot(page, "task-detail");
+	});
+
+	test("a goal's detail", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
+		await expect(page.locator(".tb-child")).toHaveCount(3);
+		await expect(page.locator(".tb-links")).toContainText("Optimización de CI");
+		await shot(page, "task-goal");
+	});
+
+	test("topic: a task's chip and the goal", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await expect(page.locator(".acp-task-chip")).toContainText("Callback OAuth");
+		await expect(page.locator(".ps-goal-pill")).toContainText("1/5");
+		await shot(page, "topic-tasks");
+	});
+
+	test("a card's menu", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await expect(page.locator(".tb-card", { hasText: "Mejoras del backend" })).toHaveCount(1);
+		await page.getByRole("button", { name: /^Acciones de #21/ }).click();
+		await expect(page.locator(".action-menu")).toBeVisible();
+		await shot(page, "task-menu");
+	});
+
+	test("reassign over a run in course", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await expect(page.locator(".tb-history li")).toHaveCount(5);
+		await page.getByRole("button", { name: "Reasignar" }).click();
+		await page.getByRole("radio", { name: /@arq/ }).check();
+		await shot(page, "task-reassign");
+	});
+
+	test("raise a goal's budget", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
+		await expect(page.locator(".tb-child")).toHaveCount(3);
+		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
+		await page.getByRole("radio", { name: "+50 pedidos" }).check();
+		await expect(page.locator(".tb-budget-sum")).toContainText("200");
+		await shot(page, "task-budget");
+	});
+
+	test("a change that lost to another (409)", async ({ app, backend, page }) => {
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/22`);
+		await expect(page.locator(".tb-history li")).toHaveCount(1);
+		const t = backend.acpTasks.find((x) => x.id === 22)!;
+		Object.assign(t, { status: "doing", version: 2 });
+		backend.addTaskEvent(22, "qa", "status", { status: ["review", "doing"] });
+		await page.getByRole("button", { name: "Aprobar · Terminado" }).click();
+		const ask = page.getByRole("button", { name: "Marcar Terminado igual" });
+		await ask.click();
+		await expect(page.locator(".tb-conflict")).toContainText("@qa movió a En progreso");
+		await expect(page.locator(".tb-history li")).toHaveCount(2);
+		// Its flash is over.
+		await expect(page.locator(".tb-card.is-flash")).toHaveCount(0);
+		await shot(page, "task-conflict");
+	});
+
 	test("the Archive's list", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableArchive();

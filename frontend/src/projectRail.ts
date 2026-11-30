@@ -1,7 +1,7 @@
 // projectRail.ts — the project's rail (3B F1, PROPUESTA §2): the project
 // selector ▾, the attention row (a way into Pendientes, acpInbox.ts — whose
 // icon with its count is the app header's, on every screen), the topics (Conversaciones: create, unread per topic),
-// the team with each agent's state in the seven fixed words (Equipo), the
+// the task board (Tareas: one row with its counts, taskBoard.ts), the team with each agent's state in the seven fixed words (Equipo), the
 // works (Trabajos: active ones; closed ones on demand), the Archive's entry
 // and a foot with the settings. Its head: ‹ back to the main level, and the
 // selector.
@@ -26,8 +26,10 @@ import {
 import {
 	type AcpAgentInfo,
 	type AcpConversation,
+	type AcpTaskSummary,
 	type AcpWork,
 	acpConversations,
+	acpTaskSummary,
 	acpWorks,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
@@ -36,6 +38,8 @@ import { paintProjectSignals, projectSignals } from "./projectSignals.js";
 import { offered, openRecent, recentItem } from "./recentsView.js";
 import { pruneRecents } from "./recentTopics.js";
 import { navigateProject, projectRouteHash } from "./router.js";
+import { icon } from "./taskIcons.js";
+import { summaryText } from "./taskModel.js";
 import { el, syncChildren } from "./ui.js";
 
 const POLL_MS = 15_000;
@@ -74,8 +78,8 @@ export function configureRail(a: RailActions): void {
 let pid: string | null = null;
 /** The topic on screen («trabajando aquí»; its row is the current one). */
 let here: string | null = null;
-/** The Archive is on screen (its row is the current one). */
-let inArchive = false;
+/** The Archive or the task board is on screen (its row is the current one). */
+let page: "archive" | "tasks" | null = null;
 let gen = 0;
 let convs: AcpConversation[] = [];
 let convsRead: "loading" | "ok" | "error" = "loading";
@@ -85,6 +89,9 @@ let agents: AcpAgentInfo[] = [];
 let agentsRead = false;
 let works: AcpWork[] = [];
 let showClosed = false;
+/** The board's counters (Tareas), as last read. */
+let summary: AcpTaskSummary | null = null;
+let summaryFailed = false;
 let unsubscribe: (() => void) | null = null;
 /** Releases the 15 s agents period (acpStatusFeed.ts) while the rail is shown. */
 let unwatch: (() => void) | null = null;
@@ -93,7 +100,7 @@ let loadedSinceSub = false;
 let poll: ReturnType<typeof setInterval> | null = null;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Re-reads that fell due while the tab was hidden: made once it shows. */
-const dueOnShow = new Set<"convs" | "agents" | "works">();
+const dueOnShow = new Set<"convs" | "agents" | "works" | "tasks">();
 const listeners: Array<() => void> = [];
 
 /** Told after every change of what the rail knows (the topic's header uses it). */
@@ -119,6 +126,11 @@ export function railWorks(): readonly AcpWork[] {
 /** The shown project's live topics, most recently active first; null until read. */
 export function railConversations(): readonly AcpConversation[] | null {
 	return convsRead === "ok" ? convs : null;
+}
+
+/** The shown project has open tasks, as last read. */
+export function railTasksOpen(): boolean {
+	return (summary?.open ?? 0) > 0;
 }
 
 /** A topic of the shown project as its list says (live or archived), if known. */
@@ -198,6 +210,9 @@ archivedToggle.addEventListener("click", () => {
 	render();
 });
 
+const tasksHead = sectionHead("Tareas");
+const tasksList = el("ul", "rail-list rail-tasks");
+
 const teamHead = sectionHead("Equipo", "Nueva sesión con agente", () => {
 	if (pid) actions?.newAgent(pid, teamHead.querySelector("button")!);
 });
@@ -236,6 +251,7 @@ const scroll = el("div", "rail-scroll");
 scroll.append(
 	attention,
 	section(convHead, convList, convNote, archivedToggle),
+	section(tasksHead, tasksList),
 	teamSection,
 	worksSection,
 	section(archiveHead, archiveList),
@@ -268,11 +284,15 @@ function sectionHead(title: string, add?: string, onAdd?: () => void): HTMLEleme
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-/** Shows the rail of project `projectId`, with topic `topic` (or the Archive) on screen. */
-export function showRail(projectId: string, topic: string | null, archive = false): void {
+/** Shows the rail of project `projectId`, with topic `topic` (or another page) on screen. */
+export function showRail(
+	projectId: string,
+	topic: string | null,
+	on: "archive" | "tasks" | null = null,
+): void {
 	const changed = projectId !== pid;
 	here = topic;
-	inArchive = archive;
+	page = on;
 	if (changed) {
 		gen++;
 		pid = projectId;
@@ -281,6 +301,8 @@ export function showRail(projectId: string, topic: string | null, archive = fals
 		archived = null;
 		showArchived = false;
 		showClosed = false;
+		summary = null;
+		summaryFailed = false;
 		for (const t of timers.values()) clearTimeout(t);
 		timers.clear();
 		dueOnShow.clear();
@@ -320,7 +342,9 @@ export function resetRail(): void {
 	gen++;
 	pid = null;
 	here = null;
-	inArchive = false;
+	page = null;
+	summary = null;
+	summaryFailed = false;
 	convs = [];
 	convsRead = "loading";
 	archived = null;
@@ -397,9 +421,10 @@ function reloadAll(agents: boolean): void {
 	soon("convs", 0);
 	if (agents || !(acpAgentsList() || acpAgentsReading())) soon("agents", 0);
 	soon("works", 0);
+	soon("tasks", 0);
 }
 
-function soon(what: "convs" | "agents" | "works", delay = LIVE_DEBOUNCE_MS): void {
+function soon(what: "convs" | "agents" | "works" | "tasks", delay = LIVE_DEBOUNCE_MS): void {
 	if (!pid) return;
 	// One read of the tab's shared list, for every view that asks meanwhile.
 	if (what === "agents") {
@@ -426,7 +451,8 @@ function soon(what: "convs" | "agents" | "works", delay = LIVE_DEBOUNCE_MS): voi
 			if (what === "convs") {
 				void loadConvs(p, g);
 				if (showArchived) void loadArchived(p, g);
-			} else void loadWorks(g);
+			} else if (what === "tasks") void loadSummary(p, g);
+			else void loadWorks(g);
 		}, delay),
 	);
 }
@@ -487,6 +513,19 @@ async function loadWorks(g: number): Promise<void> {
 	if (g === gen) render();
 }
 
+async function loadSummary(p: string, g: number): Promise<void> {
+	try {
+		const s = await acpTaskSummary(p);
+		if (g !== gen) return;
+		summary = s;
+		summaryFailed = false;
+	} catch {
+		// A re-read that fails keeps the counts already shown.
+		if (g === gen) summaryFailed = summary === null;
+	}
+	if (g === gen) render();
+}
+
 function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 	switch (ev.type) {
 		case "open":
@@ -531,6 +570,10 @@ function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 			soon("convs");
 			return;
 		}
+		case "task":
+			// The counters are one indexed read: a burst of writes makes one.
+			if (ev.task.projectId === pid) soon("tasks");
+			return;
 		case "deleted":
 			if (ev.conversationId) dropConversation(ev.conversationId);
 			if (ev.projectId === pid) soon("convs", 0);
@@ -611,6 +654,35 @@ function paint(): void {
 	archivedToggle.textContent = showArchived ? "Ocultar archivadas" : "Conversaciones archivadas";
 	archivedToggle.setAttribute("aria-expanded", String(showArchived));
 
+	// Tareas: the board, one row with what waits or is stuck — never a list.
+	const inTasks = page === "tasks";
+	const counts = summary ? summaryText(summary) : null;
+	const line = counts?.text ?? (summaryFailed ? "No se pudo cargar" : "");
+	syncChildren(tasksList, [
+		row(`tasks:${p}`, [p, inTasks, line, counts?.warn], () => {
+			const li = el("li");
+			const a = el("a", "rail-row rail-board-row");
+			a.href = projectRouteHash({ projectId: p, page: "tasks" });
+			if (inTasks) a.setAttribute("aria-current", "page");
+			const face = el("span", "rail-board-icon");
+			face.append(icon("board"));
+			const text = el("span", "rail-row-text");
+			text.append(el("span", "rail-row-title", "Tablero"));
+			// The line's height is kept while its counts are on their way.
+			const sub = el("span", `rail-row-sub${counts?.warn ? " tone-warn" : ""}`, line || "\u00a0");
+			sub.title = line;
+			text.append(" ", sub);
+			a.append(face, text);
+			a.addEventListener("click", (e) => {
+				if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+				e.preventDefault();
+				navigateProject({ projectId: p, page: "tasks" });
+			});
+			li.append(a);
+			return li;
+		}),
+	]);
+
 	// Equipo
 	const team = agents.filter((a) => a.projectId === p);
 	syncChildren(
@@ -648,11 +720,11 @@ function paint(): void {
 
 	// Archivo · solo lectura: what was written before topics (acpArchive.ts).
 	syncChildren(archiveList, [
-		row(`arch:${p}`, [p, inArchive], () => {
+		row(`arch:${p}`, [p, page === "archive"], () => {
 			const li = el("li");
 			const a = el("a", "rail-row rail-archive-row");
 			a.href = projectRouteHash({ projectId: p, page: "archive" });
-			if (inArchive) a.setAttribute("aria-current", "page");
+			if (page === "archive") a.setAttribute("aria-current", "page");
 			const text = el("span", "rail-row-text");
 			text.append(el("span", "rail-row-title", "Project Chat y chats individuales"));
 			a.append(text);

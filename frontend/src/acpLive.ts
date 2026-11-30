@@ -11,7 +11,7 @@
 // what happens until it. Past the wait it gets `slow` and loads over REST at
 // once; the hello that follows is an `open` like any other and reads again.
 
-import type { AcpActivity, AcpConversation, AcpMessage, AcpQuestion } from "./api.js";
+import type { AcpActivity, AcpConversation, AcpMessage, AcpQuestion, AcpTask } from "./api.js";
 import { openAcpSocket } from "./api.js";
 
 export type AcpLiveEvent =
@@ -33,6 +33,8 @@ export type AcpLiveEvent =
 	| { type: "activity"; agent: string; events: AcpActivity[] }
 	| { type: "agents" }
 	| { type: "conversation"; conversation: AcpConversation }
+	/** A task written: its declared part (what is derived comes with a read). */
+	| { type: "task"; task: AcpTask }
 	/** Deleted for good: a topic (`conversationId`), or one part of the Archive (`projectId` | `agent`). */
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string };
 
@@ -116,6 +118,7 @@ function connect(): void {
 			ev.type === "activity" ||
 			ev.type === "agents" ||
 			ev.type === "conversation" ||
+			ev.type === "task" ||
 			ev.type === "deleted"
 		)
 			emit(ev as AcpLiveEvent);
