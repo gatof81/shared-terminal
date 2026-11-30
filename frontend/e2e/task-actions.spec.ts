@@ -1,0 +1,423 @@
+import type { Page } from "@playwright/test";
+import { type App, expect, test } from "./fixtures.js";
+import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+
+/**
+ * What the person does on the board (4B F3): every write carries its version,
+ * a 409 shows the row as it is and never retries by itself, a budget is
+ * raised once per confirmation — and none of them sends a message.
+ */
+const HZ = PROJECT_IDS.hz;
+const BOARD = `#/projects/${HZ}/tasks`;
+const DETAIL = ".tb-detail";
+const card = (page: Page, id: number) => page.locator(`.tb-card[data-task="${id}"]`);
+const menu = (page: Page) => page.locator('[role="menu"].action-menu');
+
+async function open(app: App, backend: MockBackend, page: Page, hash = BOARD): Promise<void> {
+	backend.enableConversations();
+	backend.enableTasks();
+	backend.enableWorks();
+	backend.enableTaskDetails();
+	const arq = backend.acpAgents.find((a) => a.name === "arq")!;
+	backend.acpAgents.push({ ...arq, name: "qa" });
+	await app.login("alice", hash);
+	await expect(card(page, 21)).toBeAttached();
+}
+
+const sends = (backend: MockBackend) =>
+	backend.requests.filter((r) => r.method === "POST" && r.path === "/acp/messages").length;
+/** Both shells name a column / a group by its declared status. */
+const inColumn = (page: Page, id: number, status: string) =>
+	page.getByRole("group", { name: status }).locator(`.tb-card[data-task="${id}"]`);
+
+/** A write of someone else's that no frame told (a paused tab, a lost frame). */
+function changedElsewhere(backend: MockBackend, id: number, patch: Record<string, unknown>): void {
+	const t = backend.acpTasks.find((x) => x.id === id)!;
+	const status = [t.status, patch.status];
+	Object.assign(t, patch, { version: t.version + 1 });
+	backend.addTaskEvent(id, "qa", "status", { status });
+}
+
+test.describe("task actions", () => {
+	test("move from a card's ⋯: the version goes, the card moves, the focus stays", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page);
+		const more = card(page, 40).getByRole("button", { name: /^Acciones de #40/ });
+		await more.click();
+		const items = menu(page).getByRole("menuitemradio");
+		await expect(items).toHaveText([
+			/Por hacer/,
+			/En progreso/,
+			/En revisión/,
+			/Terminado/,
+			/Alta/,
+			/Normal/,
+			/Baja/,
+		]);
+		await menu(page).getByRole("menuitemradio", { name: "En progreso" }).click();
+		await expect(inColumn(page, 40, "En progreso")).toBeVisible();
+		expect(backend.taskWrites).toEqual([{ id: 40, version: 1, status: "doing" }]);
+		await expect(app.toast("#40: moviste a En progreso")).toBeVisible();
+		await expect(card(page, 40).getByRole("button", { name: /^Acciones de #40/ })).toBeFocused();
+		// The ⋯ did not open the card's detail under it.
+		await expect(page.locator(DETAIL)).toHaveCount(0);
+		expect(sends(backend)).toBe(0);
+	});
+
+	test("«Aprobar» on the face of a card that awaits the person", async ({ app, backend, page }) => {
+		await open(app, backend, page);
+		await expect(page.getByRole("button", { name: "Aprobar" })).toHaveCount(1);
+		await card(page, 41).getByRole("button", { name: "Aprobar" }).click();
+		await expect(inColumn(page, 41, "Terminado")).toBeVisible();
+		await expect(app.toast("#41: aprobaste: Terminado")).toBeVisible();
+		expect(backend.taskWrites).toEqual([{ id: 41, version: 1, status: "done" }]);
+		expect(sends(backend)).toBe(0);
+	});
+
+	test("Terminado over active work asks first, and stops nothing", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/21`);
+		const pill = page.getByRole("button", { name: "Estado: En progreso. Mover a…" });
+		await pill.click();
+		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
+		const ask = page.getByRole("dialog", { name: "¿Marcar Terminado con trabajo activo?" });
+		await expect(ask).toContainText("@dev trabajando en «Mejoras del backend»");
+		await expect(ask).toContainText("no detiene nada");
+		await ask.getByRole("button", { name: "Cancelar" }).click();
+		expect(backend.taskWrites).toEqual([]);
+		await pill.click();
+		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
+		await ask.getByRole("button", { name: "Marcar Terminado igual" }).click();
+		await expect(page.locator(".tb-decl")).toContainText("Terminado");
+		// The contradiction stays in sight; nothing else left the page.
+		await expect(page.locator(DETAIL)).toContainText("Terminado, pero con trabajo activo");
+		await expect(page.locator(DETAIL)).toContainText("trabajo ⎇ oauth-callback activo");
+		expect(backend.taskWrites).toEqual([{ id: 21, version: 1, status: "done" }]);
+		expect(sends(backend)).toBe(0);
+	});
+
+	test("a goal with open tasks asks before it ends", async ({ app, backend, page }) => {
+		await open(app, backend, page, `${BOARD}/20`);
+		await page.getByRole("button", { name: "Estado: En progreso. Mover a…" }).click();
+		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
+		const ask = page.getByRole("dialog", { name: "¿Dar el objetivo por terminado?" });
+		await expect(ask).toContainText("Tiene 4 tareas sin terminar, que quedan como están");
+		await ask.getByRole("button", { name: "Terminar el objetivo" }).click();
+		await expect(page.locator(".tb-decl")).toContainText("Terminado");
+		expect(backend.taskWrites).toEqual([{ id: 20, version: 1, status: "done" }]);
+	});
+
+	test("priority, from the detail", async ({ app, backend, page }) => {
+		await open(app, backend, page, `${BOARD}/23`);
+		const prio = page.getByRole("group", { name: "Prioridad" });
+		await expect(prio.getByRole("button", { name: "Normal" })).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await prio.getByRole("button", { name: "Alta" }).click();
+		await expect(prio.getByRole("button", { name: "Alta" })).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await expect(prio.getByRole("button", { name: "Alta" })).toBeFocused();
+		await expect(page.locator(".tb-history li").first()).toContainText(
+			"Vos cambiaste la prioridad a Alta",
+		);
+		expect(backend.taskWrites).toEqual([{ id: 23, version: 1, priority: "high" }]);
+	});
+
+	test("reassign: the team with its states, what goes on, no message", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/21`);
+		await page.getByRole("button", { name: "Reasignar" }).click();
+		const d = page.getByRole("dialog", { name: "Reasignar #21" });
+		const ok = d.getByRole("button", { name: "Reasignar" });
+		await expect(ok).toBeDisabled();
+		await expect(d.getByRole("radio", { name: /@dev/ })).toBeDisabled();
+		await expect(d).toContainText("@dev sigue trabajando en esta tarea");
+		await expect(d).toContainText("Reasignar no la detiene");
+		await expect(d).toContainText("⎇ oauth-callback queda abierto y sigue siendo de @dev");
+		await expect(d).toContainText("Nadie recibe un mensaje");
+		await d.getByRole("radio", { name: /@qa/ }).check();
+		await ok.click();
+		await expect(page.locator(".tb-fields")).toContainText("@qa");
+		// The run that was there goes on, with its name.
+		await expect(page.locator(DETAIL)).toContainText("@dev trabajando");
+		expect(backend.taskWrites).toEqual([{ id: 21, version: 1, assignee: "qa" }]);
+		expect(sends(backend)).toBe(0);
+	});
+
+	test("change a goal's coordinator", async ({ app, backend, page }) => {
+		await open(app, backend, page);
+		await page.getByRole("button", { name: "Acciones de #20 Login con OAuth" }).click();
+		await menu(page).getByRole("menuitem", { name: "Cambiar coordinador…" }).click();
+		const d = page.getByRole("dialog", { name: "Coordinador de #20" });
+		await expect(d).toContainText("El anterior deja de poder hacerlo");
+		await d.getByRole("radio", { name: /@dev/ }).check();
+		await d.getByRole("button", { name: "Cambiar coordinador" }).click();
+		await expect(app.toast("#20: cambiaste el coordinador de @arq a @dev")).toBeVisible();
+		expect(backend.taskWrites).toEqual([{ id: 20, version: 1, coordinator: "dev" }]);
+		expect(sends(backend)).toBe(0);
+	});
+
+	test("409: the row as it is, who changed it; «Repetir» only when asked", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page);
+		changedElsewhere(backend, 41, { status: "doing" });
+		await card(page, 41).getByRole("button", { name: "Aprobar" }).click();
+		const box = page.locator(".tb-conflict");
+		await expect(page).toHaveURL(new RegExp(`${BOARD}/41$`));
+		await expect(box).toContainText("La tarea cambió antes de guardar tu cambio");
+		await expect(box).toContainText("@qa movió a En progreso");
+		await expect(box).toContainText("Tu cambio («Aprobar · Terminado») no se aplicó");
+		await expect(page.locator(".tb-decl")).toContainText("En progreso");
+		// Never by itself.
+		await page.waitForTimeout(800);
+		expect(backend.taskWrites).toHaveLength(1);
+		await expect(page.locator(".tb-history li").first()).toContainText("@qa movió a En progreso");
+		await box.getByRole("button", { name: "Repetir: Aprobar · Terminado" }).click();
+		await expect(page.locator(".tb-decl")).toContainText("Terminado");
+		await expect(box).toHaveCount(0);
+		expect(backend.taskWrites.map((w) => w.version)).toEqual([1, 2]);
+	});
+
+	test("a double click on «Aprobar» that loses does not repeat itself", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/41`);
+		changedElsewhere(backend, 41, { status: "doing" });
+		await page.locator(".tb-detail-state .tb-approve").click();
+		const box = page.locator(".tb-conflict");
+		// At once, as the second click of a double one would land.
+		await box
+			.getByRole("button", { name: /^Repetir/ })
+			.evaluate((b) => (b as HTMLButtonElement).click());
+		await page.waitForTimeout(700);
+		expect(backend.taskWrites).toHaveLength(1);
+		await expect(box).toBeVisible();
+	});
+
+	test("409 after leaving the board: the person stays where they went, the choice waits", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/41`);
+		changedElsewhere(backend, 41, { status: "doing" });
+		let release = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		backend.override = async (method) => {
+			if (method === "PATCH") await held;
+			return false;
+		};
+		await page.locator(".tb-detail-state .tb-approve").click();
+		await page.evaluate((h) => {
+			location.hash = h;
+		}, `#/projects/${HZ}/c/${CONV_IDS.ci}`);
+		await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
+		const entries = await page.evaluate(() => history.length);
+		release();
+		const toast = app.toast("No se aplicó «Aprobar · Terminado»: la tarea #41 cambió antes.");
+		await expect(toast).toBeVisible();
+		await expect(page).toHaveURL(new RegExp(`/c/${CONV_IDS.ci}$`));
+		expect(await page.evaluate(() => history.length)).toBe(entries);
+		await toast.getByRole("button", { name: "Ver" }).click();
+		await expect(page).toHaveURL(new RegExp(`${BOARD}/41$`));
+		await expect(page.locator(".tb-conflict")).toContainText("@qa movió a En progreso");
+		expect(backend.taskWrites).toHaveLength(1);
+	});
+
+	test("«Reasignar» from a menu left open over a change goes with the version it showed", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page);
+		await card(page, 40).getByRole("button", { name: /^Acciones de #40/ }).click();
+		await expect(menu(page)).toBeVisible();
+		backend.addTaskEvent(40, "dev", "assigned", { assignee: ["arq", "dev"] });
+		backend.updateTask(40, { assignee: "dev" });
+		await expect(card(page, 40)).toContainText("@dev");
+		await menu(page).getByRole("menuitem", { name: "Reasignar…" }).click();
+		const d = page.getByRole("dialog", { name: "Reasignar #40" });
+		await d.getByRole("radio", { name: /@qa/ }).check();
+		await d.getByRole("button", { name: "Reasignar" }).click();
+		await expect(page.locator(".tb-conflict")).toContainText("@dev reasignó de @arq a @dev");
+		expect(backend.taskWrites).toEqual([{ id: 40, version: 1, assignee: "qa" }]);
+		expect(backend.acpTasks.find((t) => t.id === 40)!.assignee).toBe("dev");
+	});
+
+	test("409 again on the repeat; then «Dejarlo así» writes nothing", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/23`);
+		changedElsewhere(backend, 23, { status: "doing" });
+		const prio = page.getByRole("group", { name: "Prioridad" });
+		await prio.getByRole("button", { name: "Alta" }).click();
+		const box = page.locator(".tb-conflict");
+		await expect(box).toContainText("Tu cambio («Prioridad Alta») no se aplicó");
+		await page.waitForTimeout(600);
+		changedElsewhere(backend, 23, { status: "review" });
+		await box.getByRole("button", { name: "Repetir: Prioridad Alta" }).click();
+		await expect(box).toContainText("@qa movió a En revisión");
+		await box.getByRole("button", { name: "Dejarlo así" }).click();
+		await expect(box).toHaveCount(0);
+		await expect(page.locator(".tb-detail-title")).toBeFocused();
+		await expect(page.locator(".tb-decl")).toContainText("En revisión");
+		await expect(prio.getByRole("button", { name: "Normal" })).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		expect(backend.taskWrites.map((w) => w.version)).toEqual([1, 2]);
+	});
+
+	test("a lost answer is said, read again and never repeated", async ({ app, backend, page }) => {
+		await open(app, backend, page);
+		backend.override = async (method, path, route) => {
+			if (method !== "PATCH" || path !== "/acp/tasks/40") return false;
+			backend.taskWrites.push({ lost: true });
+			await route.abort();
+			return true;
+		};
+		await card(page, 40).getByRole("button", { name: /^Acciones de #40/ }).click();
+		await menu(page).getByRole("menuitemradio", { name: "En progreso" }).click();
+		await expect(app.toast(/No se pudo confirmar «Mover a En progreso»/)).toBeVisible();
+		await page.waitForTimeout(500);
+		expect(backend.taskWrites).toEqual([{ lost: true }]);
+		expect(
+			backend.requests.filter((r) => r.method === "GET" && r.path === "/acp/tasks/40"),
+		).toHaveLength(1);
+	});
+
+	test("raise a goal's budget: chosen, confirmed, sent once, with its scope", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, app.mobile ? `${BOARD}/30` : BOARD);
+		await (app.mobile
+			? page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" })
+			: page.getByRole("button", { name: "Ampliar el presupuesto de «Optimización de CI»" })
+		).click();
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
+		await expect(d).toContainText("Usados 150 de 150 pedidos entre agentes (agotado)");
+		await expect(d.getByRole("radio")).toHaveCount(3);
+		for (const r of await d.getByRole("radio").all()) await expect(r).not.toBeChecked();
+		await expect(d.getByRole("radio").first()).toBeFocused();
+		await expect(d.getByRole("button", { name: "Ampliar" })).toBeDisabled();
+		await expect(d).toContainText("#32 tiene además su propio tope agotado");
+		await d.getByRole("radio", { name: "+50 pedidos" }).check();
+		await expect(d).toContainText("Suma 50: el tope pasa de 150 a 200; quedan 50 pedidos.");
+		await d.getByRole("button", { name: "Ampliar +50" }).dblclick();
+		await expect(d).toHaveCount(0);
+		await expect(app.toast("#30: tope 200, quedan 50 pedidos")).toBeVisible();
+		expect(backend.taskWrites).toEqual([{ id: 30, add: 50, scope: "goal" }]);
+		expect(sends(backend)).toBe(0);
+	});
+
+	test("raise a task's own budget; its goal, spent too, is said", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/32`);
+		await page.locator(".tb-fields").getByRole("button", { name: "Ampliar" }).click();
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la tarea" });
+		await expect(d).toContainText(
+			"«Optimización de CI» también está agotado (150/150): ampliar solo esta tarea no alcanza.",
+		);
+		await d.getByRole("radio", { name: "+20 pedidos" }).check();
+		await d.getByRole("button", { name: "Ampliar +20" }).click();
+		await expect(page.locator(".tb-fields")).toContainText("40 de 60 de esta tarea");
+		expect(backend.taskWrites).toEqual([{ id: 32, add: 20, scope: "task" }]);
+	});
+
+	test("nothing is sent until the limit was read again", async ({ app, backend, page }) => {
+		await open(app, backend, page, `${BOARD}/30`);
+		await expect(page.locator(".tb-child")).toHaveCount(3);
+		let release = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		backend.override = async (method, path) => {
+			if (method === "GET" && path === "/acp/tasks/30") await held;
+			return false;
+		};
+		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
+		await d.getByRole("radio", { name: "+25 pedidos" }).check();
+		const ok = d.getByRole("button", { name: "Ampliar +25" });
+		await expect(ok).toBeDisabled();
+		release();
+		await expect(ok).toBeEnabled();
+		await ok.click();
+		await expect(page.locator(".tb-budget-line")).toContainText("150 de 175");
+	});
+
+	test("a budget whose answer is lost: the limit read again before another try", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/30`);
+		backend.override = async (method, path, route) => {
+			if (method !== "POST" || path !== "/acp/tasks/30/budget") return false;
+			// It was added; the answer never arrives.
+			backend.acpTasks.find((t) => t.id === 30)!.budget!.limit += 25;
+			backend.taskWrites.push({ lost: true });
+			await route.abort();
+			return true;
+		};
+		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
+		await d.getByRole("radio", { name: "+25 pedidos" }).check();
+		await d.getByRole("button", { name: "Ampliar +25" }).click();
+		await expect(d).toContainText(
+			"No sabemos si se amplió: antes el tope era 150 y ahora es 175.",
+		);
+		await expect(d).toContainText("Usados 150 de 175");
+		await expect(d.getByRole("button", { name: "Ampliar" })).toBeDisabled();
+		for (const r of await d.getByRole("radio").all()) await expect(r).not.toBeChecked();
+		await page.waitForTimeout(400);
+		expect(backend.taskWrites).toEqual([{ lost: true }]);
+		await d.getByRole("button", { name: "Cancelar" }).click();
+		await expect(d).toHaveCount(0);
+	});
+
+	test("the menus and dialogs send nothing to the terminal nor open a topic's message", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/21`);
+		const frames = backend.terminalSockets.flatMap((s) => s.sent).length;
+		await page.getByRole("button", { name: "Acciones de la tarea" }).click();
+		await expect(menu(page)).toBeVisible();
+		await page.keyboard.press("Escape");
+		// That Escape was the menu's: the detail stays.
+		await expect(page.locator(DETAIL)).toBeVisible();
+		await page.getByRole("button", { name: "Reasignar" }).click();
+		await page.keyboard.press("Escape");
+		await expect(page.locator(DETAIL)).toBeVisible();
+		expect(backend.terminalSockets.flatMap((s) => s.sent).length).toBe(frames);
+		expect(backend.taskWrites).toEqual([]);
+	});
+});

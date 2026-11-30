@@ -482,6 +482,12 @@ export function flags(t: AcpTask, b: Board): Flag[] {
 				text: `Depende de #${d.taskId} (${STATUS[status].toLowerCase()})`,
 			});
 	}
+	// A loose task's root limit shows only when it is what stops it (a goal's is in its stripe).
+	if (t.parentId === null && t.budget?.exhausted && !goalIds(b).has(t.id))
+		out.push({
+			kind: "spent",
+			text: `Presupuesto de la raíz agotado (${t.budget.used}/${t.budget.limit})`,
+		});
 	if (t.taskBudget?.exhausted)
 		out.push({
 			kind: "spent",
@@ -637,11 +643,21 @@ export function eventText(e: TaskEvent, goal: boolean): { who: string | null; te
 	const bu = pair("budgetLimit") ?? pair("requestsLimit");
 	if (bu)
 		out.push(
-			`${v("cambió", "cambiaste")} el presupuesto${bu[0] === null ? "" : ` de ${String(bu[0])}`} a ${String(bu[1])}`,
+			`${v("amplió", "ampliaste")} el presupuesto${pair("budgetLimit") ? "" : " de la tarea"}${bu[0] === null ? "" : ` de ${String(bu[0])}`} a ${String(bu[1])}`,
 		);
 	if (pair("title")) out.push(v("cambió el título", "cambiaste el título"));
 	if (pair("description")) out.push(v("cambió la descripción", "cambiaste la descripción"));
 	return said(out.join("; ") || v("hizo un cambio", "hiciste un cambio"));
+}
+
+/** A PR link's address, when it is one (a number alone, or a malformed URL, is none). */
+export function prUrl(ref: string): URL | null {
+	if (!/^https:\/\//.test(ref)) return null;
+	try {
+		return new URL(ref);
+	} catch {
+		return null;
+	}
 }
 
 /** A topic's goal: the latest in course it originated, else the latest it did. */

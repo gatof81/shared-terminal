@@ -2271,6 +2271,18 @@ export const acpTasks = (
 	return acpJson<AcpTaskPage>(`/tasks?${q}`);
 };
 export const acpTask = (id: number) => acpJson<AcpTaskShow>(`/tasks/${id}`);
+export interface TaskChange {
+	status?: TaskStatus;
+	priority?: TaskPriority;
+	assignee?: string | null;
+	coordinator?: string | null;
+}
+/** A change decided on `version`: 409 `stale` with `body.task` (the row now) and `body.lastEvent`. */
+export const acpPatchTask = (id: number, change: TaskChange & { version: number }) =>
+	acpJson<AcpTask>(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify(change) });
+/** Adds to a limit; no version — sent twice, it adds twice. */
+export const acpRaiseTaskBudget = (id: number, add: number, scope: "goal" | "task") =>
+	acpJson<AcpTask>(`/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ add, scope }) });
 export const acpTaskSummary = (projectId: string) =>
 	acpJson<AcpTaskSummary>(`/tasks/summary?project=${encodeURIComponent(projectId)}`);
 export const acpSetProject = (name: string, projectId: string | null) =>

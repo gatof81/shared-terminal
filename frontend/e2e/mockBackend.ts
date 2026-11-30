@@ -443,6 +443,8 @@ export class MockBackend {
 	taskDonePage = 50;
 	/** A task's history, oldest first (default: its creation). */
 	taskEvents = new Map<number, Array<Record<string, unknown>>>();
+	/** Every PATCH / budget body the app sent, in order. */
+	taskWrites: Array<Record<string, unknown>> = [];
 	private eventSeq = 0;
 	private taskSeq = 19;
 	private convCreations = new Map<string, string>();
@@ -1041,6 +1043,72 @@ export class MockBackend {
 					children: this.acpTasks.filter((x) => x.parentId === t.id),
 					events: this.taskEvents.get(t.id) ?? [this.createdEvent(t)],
 				});
+			return true;
+		}
+		if (one && method === "PATCH") {
+			const t = this.acpTasks.find((x) => x.id === Number(one[1]));
+			const b = JSON.parse(req.postData() ?? "{}") as Record<string, unknown>;
+			this.taskWrites.push({ id: Number(one[1]), ...b });
+			if (!t) {
+				await json(404, { error: "task-not-found" });
+				return true;
+			}
+			if (b.version !== t.version) {
+				await json(409, {
+					error: "stale",
+					task: t,
+					lastEvent: this.taskEvents.get(t.id)?.at(-1) ?? null,
+				});
+				return true;
+			}
+			const data: Record<string, unknown> = {};
+			const row = t as unknown as Record<string, unknown>;
+			for (const k of ["status", "priority", "assignee", "coordinator"]) {
+				if (!(k in b) || row[k] === b[k]) continue;
+				data[k] = [row[k], b[k]];
+				row[k] = b[k];
+			}
+			if (b.status === "done") Object.assign(t, { doneAt: iso(1790), doneBy: "owner" });
+			else if (b.status) Object.assign(t, { doneAt: null, doneBy: null });
+			const has = (k: string) => t.activity.some((a) => a.kind === k);
+			t.contradiction =
+				t.status !== "done"
+					? null
+					: has("running")
+						? "done-with-running"
+						: has("work")
+							? "done-with-active-work"
+							: null;
+			t.version++;
+			const kind =
+				b.status === "done"
+					? "approved"
+					: b.status
+						? "status"
+						: b.coordinator
+							? "coordinator"
+							: b.assignee
+								? "assigned"
+								: "updated";
+			this.addTaskEvent(t.id, "owner", kind, data);
+			this.pushTask(t.id);
+			await json(200, t);
+			return true;
+		}
+		const raise = /^\/acp\/tasks\/(\d+)\/budget$/.exec(path);
+		if (raise && method === "POST") {
+			const t = this.acpTasks.find((x) => x.id === Number(raise[1]));
+			const b = JSON.parse(req.postData() ?? "{}") as { add: number; scope?: string };
+			this.taskWrites.push({ id: Number(raise[1]), ...b });
+			const cur = b.scope === "task" ? t?.taskBudget : t?.budget;
+			if (!t || !cur) {
+				await json(404, { error: "task-not-found" });
+				return true;
+			}
+			cur.limit += b.add;
+			cur.exhausted = cur.used >= cur.limit;
+			this.pushTask(t.id);
+			await json(200, t);
 			return true;
 		}
 		return false;

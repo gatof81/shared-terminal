@@ -54,13 +54,53 @@ export function flagEl(f: Flag): HTMLElement {
 	return line;
 }
 
+/** «Espera tu aprobación», with the one action on a card's face. */
+export function approveEl(run?: () => void): HTMLElement {
+	const line = el("div", "tb-flag is-approve");
+	line.append(el("span", undefined, "Espera tu aprobación"));
+	if (run) {
+		const b = button("Aprobar", "btn sm tb-approve", run);
+		b.dataset.focus = "approve";
+		line.append(b);
+	}
+	return line;
+}
+
+/**
+ * A re-render that keeps the focus: where the focused control was rebuilt or
+ * moved, its counterpart (`data-focus`, in the same `data-row`) takes it.
+ */
+export function keepFocus(root: HTMLElement, sync: () => void): void {
+	const ae = document.activeElement;
+	const inside = ae instanceof HTMLElement && root.contains(ae) ? ae : null;
+	const key = inside?.dataset.focus;
+	const row = inside?.closest<HTMLElement>("[data-row]")?.dataset.row;
+	sync();
+	if (!key || document.activeElement === inside) return;
+	root
+		.querySelector<HTMLElement>(
+			`${row ? `[data-row="${CSS.escape(row)}"] ` : ""}[data-focus="${CSS.escape(key)}"]`,
+		)
+		?.focus({ preventScroll: true });
+}
+
+/** The ⋯ of a task, over the card's link. */
+export function kebab(label: string, run: (opener: HTMLElement) => void): HTMLButtonElement {
+	const b = button("⋯", "btn btn-icon tb-kebab", () => run(b));
+	b.setAttribute("aria-label", label);
+	b.title = label;
+	b.setAttribute("aria-haspopup", "menu");
+	b.dataset.focus = "kebab";
+	return b;
+}
+
 /** The signals, or null with nothing to say. */
-export function signalsEl(s: Signals): HTMLElement | null {
+export function signalsEl(s: Signals, approve?: () => void): HTMLElement | null {
 	if (!s.flags.length && !s.lines.length && !s.approve) return null;
 	const box = el("div", "tb-signals");
 	for (const f of s.flags) box.append(flagEl(f));
 	for (const l of s.lines) box.append(activityEl(l));
-	if (s.approve) box.append(el("p", "tb-flag is-approve", "Espera tu aprobación"));
+	if (s.approve) box.append(approveEl(approve));
 	return box;
 }
 
@@ -132,6 +172,7 @@ export function taskLink(projectId: string, id: number, title: string): HTMLAnch
 	const route = { projectId, page: "tasks" as const, taskId: id };
 	a.href = projectRouteHash(route);
 	a.dataset.task = String(id);
+	a.dataset.focus = "open";
 	a.addEventListener("click", (e) => {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 		e.preventDefault();

@@ -22,6 +22,7 @@ import {
 	lanes,
 	newest,
 	progress,
+	prUrl,
 	reread,
 	summaryText,
 	topicGoal,
@@ -469,10 +470,10 @@ describe("a task's detail", () => {
 			"@dev desbloqueó la tarea",
 		);
 		expect(said(ev("owner", "budget", { budgetLimit: [150, 170] }))).toBe(
-			"Vos cambiaste el presupuesto de 150 a 170",
+			"Vos ampliaste el presupuesto de 150 a 170",
 		);
 		expect(said(ev("owner", "budget", { requestsLimit: [null, 60] }))).toBe(
-			"Vos cambiaste el presupuesto a 60",
+			"Vos ampliaste el presupuesto de la tarea a 60",
 		);
 		expect(
 			said(ev("dev", "budget-exhausted", { budget: "goal", limit: 40, used: 40, task: 21 })),
@@ -509,6 +510,12 @@ describe("a task's detail", () => {
 		const b = joined(board(old), [read, task(9, { status: "done", parentId: 1 })]);
 		expect(b.tasks.get(1)!.title).toBe("new");
 		expect(childrenOf(b, 1).map((t) => t.id)).toEqual([9]);
+	});
+
+	it("a PR link is an address only when it parses as one", () => {
+		expect(prUrl("https://github.com/a/b/pull/8")!.host).toBe("github.com");
+		for (const bad of ["812", "https://%", "https://", "http://x.y", "javascript:1"])
+			expect(prUrl(bad)).toBeNull();
 	});
 
 	it("a topic's goal: the latest in course, else the latest", () => {

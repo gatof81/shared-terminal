@@ -106,6 +106,7 @@ import {
 } from "./router.js";
 import { renderSessionList, sessionListLoaded } from "./sessionCore.js";
 import { setTitlePage } from "./tabTitle.js";
+import { resetActions } from "./taskActions.js";
 import {
 	boardHeaderEl,
 	boardPage,
@@ -849,6 +850,7 @@ export function resetProjects(): void {
 	resetArchive();
 	resetBoard();
 	resetTasks();
+	resetActions();
 	resetTools();
 	resetInboxPanel();
 	resetInbox();
