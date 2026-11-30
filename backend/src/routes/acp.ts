@@ -1103,18 +1103,20 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 					typeof only === "string" ? only : null,
 					keepConv as string | null | undefined,
 				);
+			const mark = acp.wakeMark();
 			let msg = await claim();
 			const running = msg ? null : await acp.runningInSlot(agent, slot);
 			// `wait: true` (an idle runner): hold the answer until something may be
-			// claimable, then claim once more (AcpAgents.waitForWork). A runner that
-			// went away meanwhile gets nothing claimed for it.
+			// claimable by it, then claim once more (AcpAgents.waitForWork) — not when
+			// the time just ran out: the runner's next claim is that check. A runner
+			// that went away meanwhile gets nothing claimed for it.
 			if (!msg && !running && (req.body as { wait?: unknown } | undefined)?.wait === true) {
 				const gone = new AbortController();
 				res.on("close", () => gone.abort());
-				await acp.waitForWork(agent, CLAIM_WAIT_MS, gone.signal);
+				const woken = await acp.waitForWork(agent, slot, mark, CLAIM_WAIT_MS, gone.signal);
 				if (gone.signal.aborted) return;
 				res.setHeader("X-ST-Waited", "1");
-				msg = await claim();
+				if (woken) msg = await claim();
 			}
 			// Nothing read before the wait is used after it: what the answer says about
 			// the agent and its work is read here, once, for all three answers. The

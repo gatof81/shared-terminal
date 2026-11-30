@@ -626,9 +626,13 @@ session.
 ## 9. Operation and recovery
 
 - **Idle runners wait in the claim.** A slot with nothing to claim sends `wait: true`; the backend holds
-  the answer (≤ 20 s) until a message row of the same owner is written or changes, an agent changes,
-  or any run ends (the backend-wide cap), then claims once more (`X-ST-Waited: 1`). An idle slot costs
-  one claim every 20 s instead of every 2 s; a missed wake costs at most 20 s, never a message. A slot
+  the answer (≤ 20 s) until something can make a message claimable **by that slot** — a message queued
+  for its agent and kind (slot 1 / named), a run of its agent that ended or went back to pending, another
+  of its slots moving to a named context, its agent's model/effort/slots changed, or, with the backend at
+  `ACP_MAX_RUNNING`, any run that ended — then claims once more (`X-ST-Waited: 1`). A wait that runs out
+  claims nothing: the runner's next claim, sent at once, is the check. So an idle slot costs one claim
+  every 20 s, a claim with nothing queued is one `SELECT` that reads 0 rows (an `UPDATE` that matches
+  nothing counts 4 in D1), and a missed wake costs at most 20 s, never a message. A slot
   whose session a task holds does not wait (what frees it is local). While waiting the runner counts
   as seen; a runner that left gets nothing claimed for it; shutdown answers every waiting claim.
 - **Launch.** On every container start and at backend boot, the backend `docker exec`s the runner
