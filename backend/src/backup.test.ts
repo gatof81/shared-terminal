@@ -82,6 +82,11 @@ const all = (sql: string, file = target) =>
 const newHost = () => {
 	process.env.DB_PATH = target;
 };
+/** Databases a restore replaced and kept. */
+const replaced = async () =>
+	(await fs.readdir(path.dirname(target)))
+		.filter((f) => f.startsWith("db.sqlite.replaced-"))
+		.map((f) => path.join(path.dirname(target), f));
 const manifestOf = async () =>
 	JSON.parse(await fs.readFile(path.join(outDir, "manifest.json"), "utf-8"));
 const patchManifest = async (fn: (m: Awaited<ReturnType<typeof manifestOf>>) => void) => {
@@ -584,8 +589,29 @@ describe("runRestore", () => {
 		await fs.copyFile(template, target);
 		seed("users", [{ id: "other", username: "other" }], target);
 		await noWrites(() => runRestore(outDir), /not empty .* --force/s);
+		const info = vi.spyOn(logger, "info");
 		await runRestore(outDir, { force: true });
+		const logged = info.mock.calls.map((c) => String(c[0])).join("\n");
+		info.mockRestore();
 		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
+		// …in the live file: the replaced one is kept whole, and named.
+		const [kept, ...more] = await replaced();
+		expect(more).toEqual([]);
+		expect(all("SELECT id FROM users", kept)).toEqual([{ id: "other" }]);
+		expect(all("PRAGMA integrity_check", kept)).toEqual([{ integrity_check: "ok" }]);
+		expect(logged).toContain(`kept as ${kept}`);
+	});
+
+	it("a rename that fails leaves the database live, under one name", async () => {
+		await makeBackup();
+		await fs.copyFile(template, target);
+		const rename = vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("EIO"));
+		try {
+			await expect(runRestore(outDir, { force: true })).rejects.toThrow("EIO");
+		} finally {
+			rename.mockRestore();
+		}
+		expect(await fs.readdir(path.dirname(target))).toEqual(["db.sqlite"]);
 	});
 
 	it("leaves nothing of the previous installation: a killed writer's -wal and -shm are gone", async () => {
@@ -598,7 +624,13 @@ describe("runRestore", () => {
 		await stop(writer);
 		expect(existsSync(`${target}-wal`)).toBe(true);
 		await runRestore(outDir, { force: true });
-		expect(await fs.readdir(path.dirname(target))).toEqual(["db.sqlite"]);
+		const [kept] = await replaced();
+		expect((await fs.readdir(path.dirname(target))).sort()).toEqual([
+			"db.sqlite",
+			path.basename(kept!),
+		]);
+		// What was only in the -wal is in the kept file.
+		expect(all("SELECT id FROM users", kept)).toEqual([{ id: "wal" }]);
 		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
 
 		// A -wal with no database beside it would be replayed into the new one.
@@ -610,6 +642,7 @@ describe("runRestore", () => {
 		);
 		await stop(w2);
 		await fs.rm(target);
+		await fs.rm(kept!);
 		await fs.copyFile(`${orphan}-wal`, `${target}-wal`);
 		await noWrites(() => runRestore(outDir), /--force/);
 		await runRestore(outDir, { force: true });

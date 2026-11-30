@@ -453,7 +453,7 @@ export async function runRestore(inDir: string, opts: { force?: boolean } = {}):
 			await fs.rm(staged, { force: true });
 		}
 	} finally {
-		// The replaced file's inode: closing it touches nothing of the new one.
+		// The replaced file (now `.replaced-*`): closing it touches nothing of the new one.
 		lock?.close();
 	}
 	warnVapid(manifest);
@@ -554,8 +554,21 @@ async function install(staged: string, target: string): Promise<void> {
 	// copyFile and chmod reach the disk with this; SQLite synced only the page
 	// it changed, and nothing at all when no session was running.
 	await sync(staged);
-	await fs.rename(staged, target);
+	// The database being replaced stays under another name. A link, because
+	// copying would open it (see lockTarget); it is complete in that one file,
+	// the guard took it out of WAL mode. Only the operator removes it.
+	const kept = `${target}.replaced-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+	const replacing = existsSync(target);
+	if (replacing) await fs.link(target, kept);
+	try {
+		await fs.rename(staged, target);
+	} catch (err) {
+		// Still the live database: a second name for it would change with it.
+		if (replacing) await fs.rm(kept, { force: true });
+		throw err;
+	}
 	await sync(path.dirname(target));
+	if (replacing) logger.info(`[restore] the previous database is kept as ${kept}`);
 	logger.info(`[restore] ${target} installed`);
 }
 

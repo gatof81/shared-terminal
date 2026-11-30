@@ -526,7 +526,8 @@ docker compose up -d app
 ```
 
 `--force` replaces the database: no row of the previous one stays (it is not a
-merge). Take a backup of it first if it holds anything you may want. Workspaces
+merge). The replaced file is kept next to it as `db.sqlite.replaced-<timestamp>`
+(a complete database, named in the log) and never removed automatically: delete it by hand. Workspaces
 are extracted over what is there, as always.
 
 **Backups from before the local database** (`<table>.jsonl` files, manifest
