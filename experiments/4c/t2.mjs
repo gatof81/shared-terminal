@@ -406,6 +406,7 @@ async function backup() {
 	need("8 messages running", await running(api, ids));
 	const conf = `${OUT}/backup.conf`;
 	writeFileSync(conf, `BACKUPS_DIR=${WS}/.backups\nBACKUP_CMD="docker exec -w /app ${NAME}-backend npm run -s backup --"\nNAS_DEST=${LAB}/nas\nNAS_RSH=\nSTATE_DIR=${LAB}/bstate\nMIN_FREE_GB=1\n`);
+	docker(["exec", `${NAME}-backend`, "mkdir", "-p", `${WS}/.backups`]); // the script measures its free space first
 	let slow = 0;
 	let reads = 0;
 	let over = false;
@@ -425,7 +426,7 @@ async function backup() {
 	await load;
 	writeFileSync(`${OUT}/backup.log`, r.out);
 	const name = /published (\S+Z) /.exec(r.out)?.[1];
-	need("backup, local verification (host's SQLite), copy and publication", r.code === 0 && !!name, `${(took / 1000).toFixed(1)} s; ${tail(r.out.split("\n").filter((l) => /local ok|published|FAILED/.test(l)).join("\n"))}`);
+	need("backup, local verification (host's SQLite), copy and publication", r.code === 0 && !!name, `${(took / 1000).toFixed(1)} s; ${tail(r.out.split("\n").filter((l) => /local ok|published|FAILED/.test(l)).join("\n")) || tail(r.out)}`);
 	log(`host's python SQLite: ${spawnSync("python3", ["-I", "-c", "import sqlite3; print(sqlite3.sqlite_version)"], { encoding: "utf8" }).stdout.trim()}`);
 	log(`reads during it: ${reads}, slowest ${slow} ms`);
 	const at = (await Promise.all(ids.map((id) => row(api, id)))).filter((m) => m.state === "running").length;
