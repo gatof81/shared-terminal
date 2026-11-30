@@ -372,7 +372,7 @@ Each session runs in a Docker container based on `session-image/Dockerfile`:
 - **User:** `developer` (UID 1000, unprivileged — no sudo, all Linux capabilities dropped, `no-new-privileges` set)
 - **Workspace:** `/home/developer/workspace` (bind-mounted from `<WORKSPACE_ROOT>/<sessionId>` on the host)
 - **ACP agent sessions** (experimental): the same image; the agent runtime (runner + pinned adapter) is not in it but mounted read-only at `/opt/st-acp` from `<WORKSPACE_ROOT>/.acp-runtime` — see [ACP_AGENTS.md](./ACP_AGENTS.md#2-runtime-independent-of-the-image)
-- **Resources:** Per-session caps come from `session_configs` (`cpu_limit` 0.25–8 cores, `mem_limit` 256 MiB–16 GiB, `idle_ttl_seconds` 60s–24h). Sessions created without explicit caps fall back to the `DEFAULT_NANO_CPUS` (2 cores) / `DEFAULT_MEMORY_BYTES` (2 GiB) constants in `dockerManager.ts`. Idle auto-stop is opt-in (omit `idleTtlSeconds` to disable).
+- **Resources:** Per-session caps come from `session_configs` (`cpu_limit` 0.25–16 cores, `mem_limit` 256 MiB–16 GiB, `idle_ttl_seconds` 60s–24h). Sessions created without explicit caps fall back to the `DEFAULT_NANO_CPUS` (2 cores) / `DEFAULT_MEMORY_BYTES` (2 GiB) constants in `dockerManager.ts`. Idle auto-stop is opt-in (omit `idleTtlSeconds` to disable).
 
 ## Applying a new image to a session
 

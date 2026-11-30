@@ -95,10 +95,10 @@ describe("effectiveSessionAllocation", () => {
 	});
 
 	it("clamps stored caps to the operator max — budgets count real cgroup allocations", () => {
-		// A stored 100-core cap can't exceed EFFECTIVE_CPU_NANO_MAX (8
+		// A stored 100-core cap can't exceed EFFECTIVE_CPU_NANO_MAX (16
 		// cores hard ceiling in this test env), same formula as spawn().
 		const alloc = effectiveSessionAllocation({ cpuLimit: 100e9, memLimit: 1 });
-		expect(alloc.cpuNanos).toBeLessThanOrEqual(8_000_000_000);
+		expect(alloc.cpuNanos).toBeLessThanOrEqual(16_000_000_000);
 		expect(alloc.memBytes).toBe(1);
 	});
 });

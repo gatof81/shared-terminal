@@ -125,8 +125,8 @@ describe("validateSessionConfig", () => {
 		expect(validateSessionConfig({ cpuLimit: 250_000_000 })?.cpuLimit).toBe(250_000_000);
 	});
 
-	it("rejects cpuLimit above the 8-core ceiling", () => {
-		expect(() => validateSessionConfig({ cpuLimit: 8_000_000_001 })).toThrowError(
+	it("rejects cpuLimit above the 16-core ceiling", () => {
+		expect(() => validateSessionConfig({ cpuLimit: 16_000_000_001 })).toThrowError(
 			SessionConfigValidationError,
 		);
 	});

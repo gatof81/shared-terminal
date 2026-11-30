@@ -1121,7 +1121,7 @@ export function collectAdvancedForSubmit(): {
 
 	// Resources sub-section. Each field is optional and only emitted
 	// when it parses to a finite positive number — the backend's
-	// schema enforces the actual bounds (CPU 0.25–8 cores, memory
+	// schema enforces the actual bounds (CPU 0.25–16 cores, memory
 	// 256 MiB–16 GiB, idle TTL 60 s–24 h), so a value at-or-near the
 	// edge gets a precise 400 with the field path. Empty / "Never" /
 	// non-numeric inputs drop through and the field is omitted —

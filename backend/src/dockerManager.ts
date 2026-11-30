@@ -831,7 +831,7 @@ export class DockerManager {
 	): Dockerode.ContainerCreateOptions {
 		const hostname = sanitiseHostname(meta.name, sessionId);
 		// #384 — clamp CPU against the HOST too, not just the operator
-		// ceiling. EFFECTIVE_CPU_NANO_MAX is a static v1 ceiling (8
+		// ceiling. EFFECTIVE_CPU_NANO_MAX is a static ceiling (16
 		// cores); a stored cap that was valid at create time becomes
 		// start-blocking if the host is later downsized (dockerd 400s
 		// the create, which surfaced as an opaque 500 on POST /start —
@@ -2179,7 +2179,7 @@ export class DockerManager {
 		} = {};
 		if (caps.cpuLimit !== undefined) {
 			// #384 — same host clamp as spawn, same rationale: the admin
-			// schema validates against the static 8-core ceiling, so on a
+			// schema validates against the static 16-core ceiling, so on a
 			// downsized host an in-bounds cpuLimit can still exceed the
 			// host and dockerd rejects the live update with a message the
 			// admin route's error-mapping doesn't recognise (generic 500).
