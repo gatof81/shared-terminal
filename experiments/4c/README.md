@@ -33,6 +33,13 @@ D1_ENV_FILE=/home/diego/lab-d1.env ./lab.sh t2 import              # ~6 min
 `t2 import` once per D1 lab: a second one reuses message ids the runners already logged, and its
 "exactly once" check fails for that reason. Then `node bench.mjs compare <d1>.json <sqlite>.json`.
 
+## The T3 step
+
+`t3-boot.sh <DB_DIR> <empty out dir>` (header: what it does and what it touches): after the import's GO
+and before the real start, a boot of the new build on a COPY of the imported database that nobody can
+reach. `t3-verdict.cjs` compares the two files. GO: nothing changed, or only what a boot rebuilds from
+Docker (a session whose container is in fact not running; the port mappings).
+
 ## What the benchmark's numbers are
 
 - Times are the client's, on the same host, to the last byte of the body, nearest-rank percentiles; with
