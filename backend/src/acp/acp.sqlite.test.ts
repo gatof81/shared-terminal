@@ -4248,6 +4248,112 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		}
 	});
 
+	it("one running per context also when the slot running it is past a lowered cap (affinity no longer keeps it)", async () => {
+		await newAgent("unico", "e4000000-0000-4000-8000-00000000000f", 3);
+		const w1 = queue("unico", "w");
+		expect((await call(as("unico"), "POST", "/runner/claim", { slot: 3 })).body.id).toBe(w1);
+		await acp.setMaxConcurrency(OWNER, "unico", 2);
+		const w2 = queue("unico", "w");
+		expect((await call(as("unico"), "POST", "/runner/claim", { slot: 2 })).status).toBe(204);
+		await settle("unico", w1);
+		expect((await call(as("unico"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(w2);
+		await settle("unico", w2);
+	});
+
+	it("slots claiming at once: the caps, one running per context and slot, the order per context; each message once, none left to the clock", async () => {
+		const CAPS: Record<string, number> = { "inv-a": 3, "inv-b": 2, "inv-c": 1 };
+		for (const [k, name] of Object.keys(CAPS).entries())
+			await newAgent(name, `e5000000-0000-4000-8000-00000000000${k}`, CAPS[name]);
+		type Row = { id: number; to_id: string; context: string | null; slot: number };
+		const running = () =>
+			db
+				.prepare("SELECT id, to_id, context, slot FROM agent_messages WHERE state = 'running'")
+				.all() as unknown as Row[];
+		const GLOBAL = 3;
+		const cap = acp.config.maxRunning;
+		await acp.ensureAllRunning();
+		acp.config.maxRunning = running().length + GLOBAL;
+		const taken: Row[] = [];
+		const bad: string[] = [];
+		let peak = 0;
+		const check = (slot: number, m: Row) => {
+			const now = running().filter((r) => r.to_id in CAPS);
+			peak = Math.max(peak, now.length);
+			if (now.length > GLOBAL) bad.push(`backend cap: ${now.length}`);
+			for (const name of Object.keys(CAPS)) {
+				const own = now.filter((r) => r.to_id === name);
+				if (own.length > CAPS[name]) bad.push(`cap of ${name}: ${own.length}`);
+				if (new Set(own.map((r) => r.context)).size !== own.length) bad.push(`context of ${name}`);
+				if (new Set(own.map((r) => r.slot)).size !== own.length) bad.push(`slot of ${name}`);
+			}
+			if ((slot === 1) !== (m.context === null))
+				bad.push(`#${m.id} (${m.context}) in slot ${slot}`);
+		};
+		let on = true;
+		const loops = Object.keys(CAPS).flatMap((name) =>
+			// Two claimers per slot: what a claim retried after a lost answer does.
+			Array.from({ length: 2 * CAPS[name] }, async (_, i) => {
+				const slot = (i % CAPS[name]) + 1;
+				while (on) {
+					const res = await waitAs(name, slot);
+					if (res.status === 409) await new Promise((ok) => setTimeout(ok, 5));
+					if (res.status !== 200) continue;
+					const m = (await res.json()) as Row;
+					taken.push(m);
+					check(slot, m);
+					await new Promise((ok) => setTimeout(ok, 2 + ((m.id * 7) % 11)));
+					await settle(name, m.id);
+				}
+			}),
+		);
+		const contexts: Record<string, Array<string | null>> = {
+			"inv-a": [null, "x", "y", "z"],
+			"inv-b": [null, "x", "y"],
+			"inv-c": [null],
+		};
+		const ids: number[] = [];
+		const t0 = Date.now();
+		try {
+			await until(() => acp.waitingClaims === loops.length);
+			for (let n = 0; n < 90; n++) {
+				const name = Object.keys(CAPS)[n % 3];
+				const id = queue(name, contexts[name][Math.floor(n / 3) % contexts[name].length]);
+				ids.push(id);
+				const message = db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id);
+				acp.emit(OWNER, { type: "message", message: message as unknown as MessageRowT });
+				// Bursts, with gaps that leave slots waiting.
+				if (n % 9 === 8) await new Promise((ok) => setTimeout(ok, 60));
+			}
+			const left = () =>
+				(
+					db
+						.prepare(
+							"SELECT COUNT(*) AS n FROM agent_messages WHERE to_id LIKE 'inv-_' AND state <> 'done'",
+						)
+						.get() as { n: number }
+				).n;
+			for (let i = 0; i < 400 && left() > 0; i++) await new Promise((ok) => setTimeout(ok, 25));
+			expect(left()).toBe(0);
+		} finally {
+			on = false;
+			acp.config.maxRunning = cap;
+			for (const name of Object.keys(CAPS))
+				await call(owner, "PATCH", `/agents/${name}`, { effort: "low" });
+			await Promise.all(loops);
+		}
+		expect(Date.now() - t0).toBeLessThan(12_000);
+		expect(bad).toEqual([]);
+		// The backend's cap was really the limit (the agents' own caps add up to 6).
+		expect(peak).toBe(GLOBAL);
+		expect(taken.map((m) => m.id).sort((x, y) => x - y)).toEqual(ids);
+		for (const name of Object.keys(CAPS))
+			for (const ctx of contexts[name]) {
+				const order = taken.filter((m) => m.to_id === name && m.context === ctx).map((m) => m.id);
+				expect(order).toEqual([...order].sort((x, y) => x - y));
+				expect(order.length).toBeGreaterThan(0);
+			}
+	}, 20_000);
+
 	it("another owner's message does not wake it; at shutdown every waiting claim answers 204", async () => {
 		const pending = claimWait();
 		await until(() => acp.waitingClaims === 1);
