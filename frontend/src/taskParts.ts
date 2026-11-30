@@ -68,20 +68,26 @@ export function approveEl(run?: () => void): HTMLElement {
 
 /**
  * A re-render that keeps the focus: where the focused control was rebuilt or
- * moved, its counterpart (`data-focus`, in the same `data-row`) takes it.
+ * moved, its counterpart (`data-focus`, in the same `data-row`) takes it; one
+ * that is no longer there («Aprobar», once approved) leaves it to its row's
+ * link, or to `home` — never to the page.
  */
-export function keepFocus(root: HTMLElement, sync: () => void): void {
+export function keepFocus(root: HTMLElement, home: HTMLElement, sync: () => void): void {
 	const ae = document.activeElement;
 	const inside = ae instanceof HTMLElement && root.contains(ae) ? ae : null;
 	const key = inside?.dataset.focus;
 	const row = inside?.closest<HTMLElement>("[data-row]")?.dataset.row;
 	sync();
-	if (!key || document.activeElement === inside) return;
-	root
-		.querySelector<HTMLElement>(
-			`${row ? `[data-row="${CSS.escape(row)}"] ` : ""}[data-focus="${CSS.escape(key)}"]`,
-		)
-		?.focus({ preventScroll: true });
+	if (!inside || document.activeElement === inside) return;
+	const at = row ? `[data-row="${CSS.escape(row)}"] ` : "";
+	const find = (k: string) =>
+		root.querySelector<HTMLElement>(`${at}[data-focus="${CSS.escape(k)}"]`);
+	const to =
+		(root.contains(inside) ? inside : null) ??
+		(key ? find(key) : null) ??
+		(row ? find("open") : null) ??
+		home;
+	to.focus({ preventScroll: true });
 }
 
 /** The ⋯ of a task, over the card's link. */

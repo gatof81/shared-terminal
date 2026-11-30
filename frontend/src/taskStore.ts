@@ -146,7 +146,7 @@ async function load(): Promise<void> {
 		else {
 			s.status = "error";
 			s.errorText = e.status
-				? `El servidor no respondió (${e.status}).`
+				? `El servidor respondió con un error (${e.status}).`
 				: "No se pudo conectar con el servidor.";
 		}
 	} finally {

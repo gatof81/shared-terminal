@@ -165,6 +165,40 @@ test.describe("task detail", () => {
 		await expect(d.locator(".tb-history li").first()).toContainText("@dev movió a En revisión");
 	});
 
+	test("a slow read never brings back an older history", async ({ app, backend, page }) => {
+		await open(app, backend, `${BOARD}/21`);
+		const first = page.locator(`${DETAIL} .tb-history li`).first();
+		await expect(first).toContainText("desbloqueó");
+		// What was read before the change, answered after everything else.
+		let release = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		let reads = 0;
+		backend.override = async (method, path, route) => {
+			if (method !== "GET" || path !== "/acp/tasks/21" || ++reads > 1) return false;
+			const old = JSON.stringify({
+				task: backend.acpTasks.find((t) => t.id === 21),
+				parent: backend.acpTasks.find((t) => t.id === 20),
+				children: [],
+				events: backend.taskEvents.get(21),
+			});
+			await held;
+			await route.fulfill({ status: 200, contentType: "application/json", body: old });
+			return true;
+		};
+		backend.updateTask(21, { priority: "low" });
+		await expect.poll(() => reads).toBe(1);
+		backend.addTaskEvent(21, "dev", "status", { status: ["doing", "review"] });
+		backend.updateTask(21, { status: "review" });
+		await page.waitForTimeout(800);
+		release();
+		await expect(first).toContainText("@dev movió a En revisión");
+		await page.waitForTimeout(500);
+		await expect(first).toContainText("@dev movió a En revisión");
+		expect(reads).toBe(2);
+	});
+
 	test("a done task no page has read yet; one that does not exist", async ({
 		app,
 		backend,

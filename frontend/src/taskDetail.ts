@@ -105,8 +105,13 @@ let gen = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** The task as a write answered it while this read was on its way. */
 let written: AcpTask | null = null;
+/** The `gen` a read is on its way for (-1: none), and whether another one was asked meanwhile. */
+let loadingFor = -1;
+let readAgain = false;
 let dueOnShow = false;
 let focusDue = false;
+/** When the conflict on screen showed (0: none). */
+let conflictAt = 0;
 
 /** The detail of task `taskId` is open (`from`: what opened it, when it was opened now). */
 export function showDetail(
@@ -156,6 +161,10 @@ document.addEventListener("keydown", (e) => {
 	closeDetail();
 });
 
+export function focusDetail(): void {
+	titleEl.focus({ preventScroll: true });
+}
+
 let headerInPanel = true;
 /** A write went out or came back (taskActions.ts). */
 export function repaintDetail(): void {
@@ -174,6 +183,13 @@ export function placeDetailHeader(inPanel: boolean): void {
 async function load(): Promise<void> {
 	if (id === null) return;
 	const g = gen;
+	// One at a time: an older answer landing last would bring back its history.
+	if (loadingFor === g) {
+		readAgain = true;
+		return;
+	}
+	loadingFor = g;
+	readAgain = false;
 	written = null;
 	try {
 		const r = await acpTask(id);
@@ -191,8 +207,11 @@ async function load(): Promise<void> {
 		if (status === 404) failed = "missing";
 		// What was read stays; the next frame or «Reintentar» reads again.
 		else if (!shown) failed = "error";
+	} finally {
+		if (loadingFor === g) loadingFor = -1;
 	}
 	paint();
+	if (readAgain) void load();
 }
 
 function soon(): void {
@@ -402,8 +421,12 @@ function render(p: string): void {
 				),
 			);
 	}
-	keepFocus(body, () => syncChildren(body, parts));
+	keepFocus(body, titleEl, () => syncChildren(body, parts));
 	syncChildren(detailEl, headerInPanel ? [detailHeader, body] : [body]);
+	// A conflict is said here and nowhere else: never above what is in sight.
+	const at = t ? (conflictOf(t.id)?.at ?? 0) : 0;
+	if (at > conflictAt) body.scrollTop = 0;
+	conflictAt = at;
 	if (focusDue && detailEl.isConnected && (t || failed)) {
 		focusDue = false;
 		titleEl.focus({ preventScroll: true });

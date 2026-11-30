@@ -14,6 +14,7 @@ import { configureActions, moveTask, openBudget, openTaskMenu } from "./taskActi
 import {
 	detailEl,
 	detailHeader,
+	focusDetail,
 	hideDetail,
 	placeDetailHeader,
 	repaintDetail,
@@ -183,6 +184,17 @@ configureActions({
 		flashDue = id;
 		paint();
 	},
+	// What had the focus may have gone while a menu or dialog was over it.
+	settled: (id) => {
+		requestAnimationFrame(() => {
+			if (pid === null || document.activeElement !== document.body) return;
+			if (task !== null) focusDetail();
+			else
+				scroller
+					.querySelector<HTMLElement>(`.tb-open[data-task="${id}"]`)
+					?.focus({ preventScroll: true });
+		});
+	},
 });
 
 /** The task as the board has it now (a card's handlers outlive many renders). */
@@ -296,7 +308,7 @@ function render(p: string): void {
 						? kanban(b, loadingMore)
 						: list(b, loadingMore);
 	scroller.classList.toggle("is-kanban", Boolean(b?.tasks.size) && wide);
-	keepFocus(scroller, () => syncChildren(scroller, parts()));
+	keepFocus(scroller, scroller, () => syncChildren(scroller, parts()));
 	const marked =
 		flashDue === null
 			? null
