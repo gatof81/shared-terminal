@@ -1,22 +1,16 @@
 /**
- * projects/directory.sqlite.test.ts — projects against a REAL SQLite (D1 is
- * SQLite; `fetch` to the D1 endpoint is answered by an in-memory database),
- * through the real migrations and router: create (idempotent by
+ * projects/directory.sqlite.test.ts — projects on the real
+ * database module (a throwaway SQLite file), through the real migrations and router: create (idempotent by
  * clientRequestId, per-owner limit), list (ACP agent counts, archived hidden),
  * rename, archive (its agents leave it), owner-only.
  */
 
 import type http from "node:http";
-import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { d1LimitViolations } from "../d1Limits.js";
-
-const { DatabaseSync } = createRequire(import.meta.url)(
-	"node:sqlite",
-) as typeof import("node:sqlite");
+import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
@@ -36,67 +30,16 @@ vi.mock("../auth.js", async (orig) => {
 });
 
 let db: DatabaseSyncT;
+let testDb: TestDb;
 const realFetch = globalThis.fetch;
-function run(sql: string, params: unknown[]) {
-	// What real D1 would refuse fails here too, whatever SQLite accepts.
-	const overLimit = d1LimitViolations(sql, params.length);
-	if (overLimit.length)
-		return {
-			success: false,
-			errors: [{ code: 7500, message: `D1 limits: ${overLimit.join("; ")}` }],
-			result: [],
-		};
-	try {
-		const st = db.prepare(sql);
-		const bind = params as Array<string | number | null>;
-		if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(sql) || /\bRETURNING\b/i.test(sql))
-			return {
-				success: true,
-				errors: [],
-				result: [{ results: st.all(...bind), success: true, meta: {} }],
-			};
-		const info = st.run(...bind);
-		return {
-			success: true,
-			errors: [],
-			result: [{ results: [], success: true, meta: { changes: Number(info.changes) } }],
-		};
-	} catch (err) {
-		return { success: false, errors: [{ message: (err as Error).message }], result: [] };
-	}
-}
-
 const OWNER = "u-owner";
 const OTHER = "u-other";
 let base = "";
 let server: http.Server;
 
 beforeAll(async () => {
-	vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acct");
-	vi.stubEnv("CLOUDFLARE_API_TOKEN", "tok");
-	vi.stubEnv("D1_DATABASE_ID", "dbid");
-	db = new DatabaseSync(":memory:");
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string | URL, init?: RequestInit) => {
-			if (!String(url).includes("/d1/database/")) return realFetch(url, init);
-			const body = JSON.parse(String(init?.body)) as
-				| { sql: string; params?: unknown[] }
-				| Array<{ sql: string; params?: unknown[] }>;
-			if (Array.isArray(body)) {
-				const results = body.map((b) => run(b.sql, b.params ?? []));
-				const bad = results.find((r) => !r.success);
-				return new Response(
-					JSON.stringify(
-						bad ?? { success: true, errors: [], result: results.flatMap((r) => r.result) },
-					),
-				);
-			}
-			return new Response(JSON.stringify(run(body.sql, body.params ?? [])));
-		}),
-	);
-	const { migrateDb } = await import("../db.js");
-	await migrateDb();
+	testDb = await openTestDb();
+	db = testDb.db;
 	db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'owner', 'x')").run(OWNER);
 	db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'other', 'x')").run(OTHER);
 	const { ProjectDirectory } = await import("./directory.js");
@@ -114,10 +57,9 @@ beforeAll(async () => {
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 });
 
-afterAll(() => {
+afterAll(async () => {
 	server?.close();
-	vi.unstubAllGlobals();
-	vi.unstubAllEnvs();
+	await testDb?.close();
 });
 
 async function call(user: string | null, method: string, path: string, body?: unknown) {

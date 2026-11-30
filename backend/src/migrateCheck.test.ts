@@ -95,9 +95,7 @@ beforeEach(async () => {
 		netCalls.push(String(url));
 		throw new Error("network used");
 	}) as typeof fetch;
-	vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
-	vi.stubEnv("CLOUDFLARE_API_TOKEN", "");
-	vi.stubEnv("D1_DATABASE_ID", "");
+	vi.stubEnv("DB_PATH", "");
 });
 afterEach(async () => {
 	globalThis.fetch = realFetch;
@@ -128,10 +126,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(by.templates).toMatchObject({ jsonlRows: null, rowsBefore: 0, ok: true });
 		expect(r.foreignKeys).toEqual({ before: 0, after: 0 });
 		expect(r.integrity).toBe("ok");
-		// No network, no D1: the only fetch during the run was the local one,
-		// and the real one (the stub here) was never reached.
 		expect(netCalls).toEqual([]);
-		expect(globalThis.fetch).not.toBe(realFetch); // our stub is back in place
 		const text = formatReport(dir, r);
 		expect(text).toMatch(/\nPASS$/);
 		expect(text).not.toContain(SECRET);

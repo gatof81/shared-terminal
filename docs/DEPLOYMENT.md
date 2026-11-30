@@ -26,41 +26,28 @@ cd backend && npm install && cd ..
 cd frontend && npm install && cd ..
 ```
 
-### 2. Provision Cloudflare D1
+### 2. The database directory
 
-The backend reads and writes all session/user metadata through Cloudflare's D1 HTTP API, so a D1 database must exist before the backend can start. You will end up with three values: `CLOUDFLARE_ACCOUNT_ID`, `D1_DATABASE_ID`, and `CLOUDFLARE_API_TOKEN`.
-
-**a. Create the database with Wrangler**
+The database is one SQLite file on the backend's host, in its own directory:
+local disk (never NFS or another network mount), outside `WORKSPACE_ROOT`.
 
 ```bash
-npm i -g wrangler
-wrangler login                       # opens a browser, authorizes your account
-wrangler d1 create shared-terminal   # prints the database UUID — this is D1_DATABASE_ID
+sudo install -d -m 0700 /var/lib/shared-terminal/db   # = DB_DIR in .env
 ```
 
-If you prefer the dashboard: **Workers & Pages → D1 → Create database**. The database ID is shown on the database's detail page.
+Neither Docker nor the backend creates it: a missing directory or file stops the
+start instead of looking like an empty install. The file itself is created once,
+after the image is built (see below), with `npm run db:init`. Outside Docker set
+`DB_PATH` to the file's absolute path (`cd backend && npm run build && DB_PATH=… npm run db:init`).
 
-**b. Find your account ID**
-
-Run `wrangler whoami`, or open the Cloudflare dashboard — the account ID is in the right sidebar of any Workers & Pages page. This is `CLOUDFLARE_ACCOUNT_ID`.
-
-**c. Create an API token**
-
-Dashboard → **My Profile → API Tokens → Create Token → Create Custom Token**. The token needs:
-
-| Scope   | Permission    |
-| ------- | ------------- |
-| Account | **D1 → Edit** |
-
-Restrict "Account Resources" to the account you just used and save the token — this is `CLOUDFLARE_API_TOKEN`. Cloudflare only shows it once.
-
-No schema migration step is needed — the backend runs `migrateDb()` against the empty D1 database on its first startup.
+While the backend runs, only processes of its image may open the file (the server
+and its command-line tools): never `sqlite3`, `python3` or `cp` on the live file.
 
 ### 3. Configure environment
 
 ```bash
 cp .env.example .env
-# Fill in CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, D1_DATABASE_ID, and JWT_SECRET
+# Fill in DB_DIR, JWT_SECRET and SECRETS_ENCRYPTION_KEY
 ```
 
 ### 4. Build the session image
@@ -166,7 +153,7 @@ Open http://localhost:5173 — on first visit you'll be prompted to create an ac
 ```bash
 # Copy and edit environment variables
 cp .env.example .env
-# IMPORTANT: change JWT_SECRET and fill in CLOUDFLARE_* / D1_DATABASE_ID
+# IMPORTANT: change JWT_SECRET and set DB_DIR
 nano .env
 
 # Build the session image.
@@ -185,6 +172,10 @@ docker build -t shared-terminal-session ./session-image
 # SESSIONS_NETWORK in .env (default `sessions-net`); the compose `networks:`
 # entry declares it `external`, so compose will NOT create it for you.
 docker network create sessions-net
+
+# Create the database (first install only; refuses an existing file)
+docker compose build app
+docker compose run --rm app npm run -s db:init
 
 # Build and start the backend
 docker compose up -d --build
@@ -427,7 +418,7 @@ created from a rebuilt image has no relay.
 ## Release gate: a migration against the real data, on the host
 
 Before deploying a release that adds a migration, prove it on a copy of
-production's rows without them leaving the host and without touching D1:
+production's rows without them leaving the host and without touching the live database:
 
 1. `docker compose exec app npm run backup` (the running backend, still at
    the previous schema) — a directory `<WORKSPACE_ROOT>/.backups/<timestamp>/`.
@@ -446,7 +437,7 @@ production's rows without them leaving the host and without touching D1:
      st-backend:migrate-check npm run -s db:migrate-check -- /backup
    ```
 
-It builds an in-memory SQLite at the backup's schema through the real
+It builds a temporary SQLite file (inside the container) at the backup's schema through the real
 `migrateDb()` ledger path, loads every table as `restore` would, applies the
 pending migrations and prints, per table, the row count and a SHA-256 of the
 pre-existing columns before → after, the ledger (every pending migration
@@ -454,8 +445,7 @@ recorded), `foreign_key_check` and `integrity_check`. The last line is
 `PASS` (exit 0) or `FAIL` (exit 1, with the reasons); a refusal (no
 manifest, a backup already at the current schema) exits 2. It
 prints counts, hashes and verdicts only — never a row or a value — needs no
-credential (it drops the D1 variables before loading anything and never
-calls `validateD1Config`), and makes no network call. Delete the image
+credential, never opens `DB_PATH`, and makes no network call. Delete the image
 afterwards if you like (`docker rmi st-backend:migrate-check`).
 
 ## Projects (`docs/PROJECTS.md`)

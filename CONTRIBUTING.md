@@ -8,7 +8,6 @@ Thanks for your interest in contributing! Here's how to get started.
 
 - Node.js 22+
 - Docker (with the daemon running)
-- A Cloudflare account with D1 enabled (for the database)
 
 ### 1. Clone the repo
 
@@ -28,7 +27,7 @@ cd frontend && npm install && cd ..
 
 ```bash
 cp .env.example .env
-# Fill in your Cloudflare D1 credentials and a JWT secret
+# Set DB_DIR / DB_PATH (docs/DEPLOYMENT.md) and a JWT secret
 ```
 
 ### 4. Build the session container image
@@ -111,7 +110,7 @@ refactor: extract auth middleware
 
 ## Architecture Decisions
 
-- **D1 over local SQLite**: All data on Cloudflare for portability and remote access
+- **Local SQLite**: one file on the backend's host (`backend/src/db.ts`)
 - **Docker containers over node-pty**: Isolation, reproducibility, resource limits
 - **tmux inside containers**: Persistent sessions that survive disconnects
 - **No frontend framework**: Keeps the bundle small (~300KB) and dependencies minimal

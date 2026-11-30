@@ -7,7 +7,7 @@
  * `<backupDir>` is a directory written by `npm run backup` (one
  * `<table>.jsonl` per table + `manifest.json`). The check:
  *
- *   1. builds a fresh in-memory SQLite (node:sqlite — D1 is SQLite) at the
+ *   1. builds a fresh temporary SQLite file (removed at the end) at the
  *      backup's schema version through the real `migrateDb()`, i.e. the
  *      same ledger path a deployment runs, stopped at that version;
  *   2. loads every table of `backup.ts`'s TABLES list, in its order, with
@@ -21,11 +21,8 @@
  *
  * Output is counts, hashes and verdicts ONLY — never a row, a column value
  * or an SQLite error that could echo one (`env_vars`, secret blobs and
- * password hashes are in these tables). No network: `fetch` is replaced
- * for the whole run by a handler that answers the D1 endpoint from the
- * local database and throws on anything else, and the CLI drops the D1
- * credentials from its environment before db.ts is even loaded; it never
- * calls `validateD1Config`. Read-only on the backup directory.
+ * password hashes are in these tables). No network, never `DB_PATH`.
+ * Read-only on the backup directory.
  *
  * Exit: 0 PASS, 1 FAIL, 2 refused (usage, unreadable or unsuitable backup).
  */
@@ -33,6 +30,7 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 
 // ── node:sqlite, typed narrowly (the repo's @types/node predates it) ────────
@@ -48,7 +46,7 @@ interface SqliteDb {
 	close(): void;
 }
 
-function openMemoryDb(): SqliteDb {
+function openLocalDb(file: string): SqliteDb {
 	// Any absolute path anchors createRequire; builtins resolve the same.
 	const req = createRequire(path.join(process.cwd(), "migrate-check.js"));
 	let mod: { DatabaseSync: new (p: string) => SqliteDb };
@@ -57,7 +55,7 @@ function openMemoryDb(): SqliteDb {
 	} catch {
 		throw new RefusedError("node:sqlite is not available in this Node.js (needs ≥ 22.13)");
 	}
-	return new mod.DatabaseSync(":memory:");
+	return new mod.DatabaseSync(file);
 }
 
 // ── Report ──────────────────────────────────────────────────────────────────
@@ -122,13 +120,17 @@ export async function runMigrateCheck(
 	opts: CheckOptions = {},
 ): Promise<CheckReport> {
 	const manifest = await readManifest(backupDir);
-	const db = openMemoryDb();
-	const realFetch = globalThis.fetch;
-	globalThis.fetch = localD1Fetch(db) as typeof fetch;
+	// A private temporary file (0700 directory), gone at the end: `migrateDb()`
+	// runs in db.ts's worker, so the rows this connection loads must be in a
+	// file both can open. Never `DB_PATH`.
+	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "st-migrate-check-db-"));
+	const file = path.join(tmp, "db.sqlite");
+	const { MIGRATIONS, closeDb, migrateDb, openDb } = await import("./db.js");
+	let db: SqliteDb | null = null;
 	try {
-		// Loaded only now (and in the CLI only after the credentials are gone
-		// from the environment): db.ts reads them at module load.
-		const { MIGRATIONS, migrateDb } = await import("./db.js");
+		await openDb({ path: file, create: true });
+		db = openLocalDb(file);
+		db.exec("PRAGMA synchronous = OFF");
 		const { TABLES } = await import("./backup.js");
 		const latest = Math.max(...MIGRATIONS.map((m) => m.version));
 		// The gate is for whatever this build adds over the backup: a backup
@@ -272,8 +274,9 @@ export async function runMigrateCheck(
 			failures,
 		};
 	} finally {
-		globalThis.fetch = realFetch;
-		db.close();
+		db?.close();
+		await closeDb();
+		await fs.rm(tmp, { recursive: true, force: true });
 	}
 }
 
@@ -389,44 +392,6 @@ function fkViolations(db: SqliteDb): number {
 	return db.prepare("PRAGMA foreign_key_check").all().length;
 }
 
-/**
- * `fetch` for the whole run: the D1 REST endpoint is answered from the local
- * database; every other URL throws. Nothing leaves the host.
- */
-function localD1Fetch(db: SqliteDb) {
-	return async (url: string | URL, init?: RequestInit): Promise<Response> => {
-		if (!String(url).includes("/d1/database/")) {
-			throw new Error("migrate-check: network access is disabled");
-		}
-		const { sql, params } = JSON.parse(String(init?.body)) as { sql: string; params?: unknown[] };
-		try {
-			const st = db.prepare(sql);
-			const bind = (params ?? []) as unknown[];
-			if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(sql)) {
-				return json({ results: st.all(...bind), meta: { changes: 0 } });
-			}
-			const info = st.run(...bind);
-			return json({ results: [], meta: { changes: Number(info.changes) } });
-		} catch (err) {
-			return new Response(
-				JSON.stringify({
-					success: false,
-					errors: [{ message: (err as Error).message }],
-					result: [],
-				}),
-				{ status: 200 },
-			);
-		}
-	};
-}
-
-function json(result: { results: unknown[]; meta: { changes: number } }): Response {
-	return new Response(
-		JSON.stringify({ success: true, errors: [], result: [{ ...result, success: true }] }),
-		{ status: 200 },
-	);
-}
-
 // ── Output ──────────────────────────────────────────────────────────────────
 
 /** Counts, hashes and verdicts only. */
@@ -458,11 +423,6 @@ export function formatReport(dir: string, r: CheckReport): string {
 
 /* c8 ignore start — argv shell, exercised by hand on the host */
 if (typeof require !== "undefined" && require.main === module) {
-	// Before db.ts loads (it reads them at module load): this tool never
-	// talks to D1, so it holds no credential at all.
-	for (const k of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "D1_DATABASE_ID"]) {
-		delete process.env[k];
-	}
 	process.env.LOG_LEVEL ??= "warn";
 	const dir = process.argv[2];
 	if (!dir || process.argv.length > 3) {

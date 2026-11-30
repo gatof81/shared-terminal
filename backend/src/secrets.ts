@@ -84,8 +84,8 @@ function getKey(): Buffer {
 
 /**
  * Boot-time check called from `index.ts` so the process refuses to
- * start with no / malformed key — same shape as `validateD1Config`
- * + `validateJwtSecret`. Resets the cache so a test setting the env
+ * start with no / malformed key — same shape as
+ * `validateJwtSecret`. Resets the cache so a test setting the env
  * var afterwards is picked up.
  */
 export function validateSecretsKey(): void {

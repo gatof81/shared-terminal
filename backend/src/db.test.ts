@@ -1,348 +1,416 @@
 /**
- * db.test.ts — call counter tests (#241b).
- *
- * The d1 counter exposed via `getD1CallsSinceBoot()` is what the admin
- * stats endpoint surfaces to operators. The counter is a single
- * `d1CallsSinceBoot++` at the top of `d1Query`, but pinning the
- * behaviour here means a future refactor that moves the increment
- * past an early return (or replaces `d1Query` with a wrapper that
- * forgets to bump) can't silently break the dashboard signal.
+ * db.test.ts — the SQLite engine: parameters and results, what counts as "not
+ * applied" and what as "outcome unknown", the bounded queue, a worker that
+ * dies or stops answering, opening and closing; and the migration ledger.
  */
 
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	__resetD1CallsForTests,
+	__setDieForTests,
+	__workerForTests,
+	assertEngine,
+	closeDb,
+	D1StatementError,
+	d1Query,
+	getD1CallsSinceBoot,
+	getWalBytes,
+	initDb,
+	MIGRATIONS,
+	migrateDb,
+	openDb,
+} from "./db.js";
 
-// Stub fetch globally — the real d1Query hits the Cloudflare HTTP API.
-// Each test installs its own response shape via `mockFetch`.
-let originalFetch: typeof fetch;
+const { DatabaseSync } = createRequire(__filename)("node:sqlite") as typeof import("node:sqlite");
+
+let dir: string;
+let file: string;
+const die = vi.fn<(stuck: boolean) => void>();
 
 beforeEach(() => {
-	originalFetch = globalThis.fetch;
+	dir = mkdtempSync(path.join(tmpdir(), "st-dbtest-"));
+	file = path.join(dir, "db.sqlite");
+	die.mockReset();
+	__setDieForTests(die);
 });
-afterEach(() => {
-	globalThis.fetch = originalFetch;
+afterEach(async () => {
+	await closeDb();
+	vi.unstubAllEnvs();
+	rmSync(dir, { recursive: true, force: true });
 });
 
-function mockFetch(): ReturnType<typeof vi.fn> {
-	const fetchMock = vi.fn(
-		async () =>
-			new Response(
-				JSON.stringify({
-					result: [
-						{ results: [], success: true, meta: { changes: 0, duration: 0, last_row_id: 0 } },
-					],
-					success: true,
-					errors: [],
-				}),
-				{ status: 200 },
-			),
+const create = (opts: { stallMs?: number } = {}) => openDb({ path: file, create: true, ...opts });
+const failure = (p: Promise<unknown>) =>
+	p.then(
+		() => {
+			throw new Error("expected a rejection");
+		},
+		(e: Error & { code?: string; errcode?: number }) => e,
 	);
-	(globalThis as { fetch: unknown }).fetch = fetchMock;
-	return fetchMock;
+/** A second connection, as a restart would see the file. */
+function peek<T = Record<string, unknown>>(sql: string): T[] {
+	const db = new DatabaseSync(file);
+	db.exec("PRAGMA busy_timeout = 5000"); // a thread that is ending may be closing its own
+	try {
+		return db.prepare(sql).all() as T[];
+	} finally {
+		db.close();
+	}
 }
+// Seconds, not for ever: a thread inside SQLite cannot be stopped from outside.
+const LONG =
+	"WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 10000000) SELECT COUNT(*) FROM c";
 
-describe("d1 call counter (#241b)", () => {
-	it("increments on every d1Query call", async () => {
-		const { __resetD1CallsForTests, d1Query, getD1CallsSinceBoot } = await import("./db.js");
-		__resetD1CallsForTests();
-		mockFetch();
-
-		expect(getD1CallsSinceBoot()).toBe(0);
-		await d1Query("SELECT 1");
-		expect(getD1CallsSinceBoot()).toBe(1);
-		await d1Query("SELECT 2");
-		await d1Query("SELECT 3");
-		expect(getD1CallsSinceBoot()).toBe(3);
+describe("parameters and results", () => {
+	beforeEach(async () => {
+		await create();
+		await d1Query("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b)");
 	});
 
-	it("counts even when the query throws (so retried/failed calls are visible)", async () => {
-		const { __resetD1CallsForTests, d1Query, getD1CallsSinceBoot } = await import("./db.js");
-		__resetD1CallsForTests();
-		// Mock fetch to return a non-OK response — d1Query will throw.
-		(globalThis as { fetch: unknown }).fetch = vi.fn(
-			async () => new Response("nope", { status: 500 }),
+	it("binds as D1: numbers as REAL, integers too, booleans as 1/0, undefined as NULL", async () => {
+		const { results } = await d1Query(
+			"SELECT typeof(?) AS i, ? AS n, ? AS t, ? AS f, typeof(?) AS u, typeof(?) AS s, 7 / ? AS d",
+			[5, 5, true, false, undefined, "x", 2],
 		);
-
-		await expect(d1Query("SELECT 1")).rejects.toThrow();
-		// Counter bumped at the TOP of the function, so failures count.
-		// Operator wants to see "100 D1 calls last hour" even if half
-		// of them failed — that's a useful signal, not a regression.
-		expect(getD1CallsSinceBoot()).toBe(1);
-	});
-});
-
-describe("d1 rows read (meta.rows_read)", () => {
-	const answer = (rowsRead: number) =>
-		new Response(
-			JSON.stringify({
-				result: [
-					{
-						results: [],
-						success: true,
-						meta: { changes: 0, duration: 0, last_row_id: 0, rows_read: rowsRead },
-					},
-				],
-				success: true,
-				errors: [],
-			}),
-		);
-
-	it("sums D1's rows_read and ranks statements by it, keyed by normalised text, never params", async () => {
-		const { __resetD1CallsForTests, d1Query, getD1RowsRead } = await import("./db.js");
-		__resetD1CallsForTests();
-		const reads = [5, 7, 100];
-		(globalThis as { fetch: unknown }).fetch = vi.fn(async () => answer(reads.shift() ?? 0));
-		await d1Query("SELECT * FROM a WHERE x = ?", ["secret-1"]);
-		await d1Query("SELECT *\n\t FROM a   WHERE x = ?", ["secret-2"]);
-		await d1Query("SELECT * FROM b", []);
-		const r = getD1RowsRead();
-		expect(r.rowsReadSinceBoot).toBe(112);
-		expect(r.topStatements.map((t) => [t.queries, t.rowsRead])).toEqual([
-			[1, 100],
-			[2, 12],
+		expect(results).toEqual([{ i: "real", n: 5, t: 1, f: 0, u: "null", s: "text", d: 3.5 }]);
+		await d1Query("INSERT INTO t (a, id) VALUES (?, ?)", [5, 7]);
+		expect((await d1Query("SELECT a, id, typeof(id) AS ty FROM t")).results).toEqual([
+			{ a: "5.0", id: 7, ty: "integer" },
 		]);
-		expect(r.topStatements[1].statement).toMatch(/^SELECT \* FROM a WHERE x = \? #[0-9a-f]{8}$/);
-		expect(JSON.stringify(r)).not.toContain("secret");
 	});
 
-	it("statements sharing their first 80 characters stay apart; past 200 keys, one (other) bucket", async () => {
-		const { __resetD1CallsForTests, d1Query, getD1RowsRead } = await import("./db.js");
+	it("refuses a missing parameter as not applied, and no complete call", async () => {
+		const short: Array<[string, unknown[]]> = [
+			["INSERT INTO t (a, b) VALUES (?, ?)", ["x"]],
+			["INSERT INTO t (a) SELECT ? WHERE ? IN (?, ?)", ["x", 1, 1]],
+			["INSERT INTO t (a, b) VALUES (?2, ?1)", ["x"]],
+			["SELECT * FROM t LIMIT ? OFFSET ?", [1]],
+			["SELECT ?", []],
+		];
+		for (const [sql, params] of short) {
+			expect(await failure(d1Query(sql, params)), sql).toBeInstanceOf(D1StatementError);
+			// Once more: the count is remembered.
+			expect(await failure(d1Query(sql, params)), sql).toBeInstanceOf(D1StatementError);
+		}
+		expect((await d1Query("SELECT * FROM t")).results).toEqual([]);
+		const complete: Array<[string, unknown[]]> = [
+			["SELECT ?1 AS a, ?1 AS b WHERE ?2 = ?2", ["x", 1]],
+			["SELECT '?:@$' AS a", []],
+			["SELECT 1 WHERE 0 AND ? = 1", [1]],
+			["SELECT a FROM t WHERE a LIKE ? AND id IN (?, ?) LIMIT ?", ["x%", 1, 2, 5]],
+			["SELECT value FROM json_each(?)", ["[1]"]],
+			["INSERT INTO t (id, a) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET a = ?", [1, "x", "y"]],
+			["UPDATE t SET a = ? WHERE id = (SELECT MAX(id) FROM t WHERE b IS ?)", ["z", null]],
+			["EXPLAIN QUERY PLAN SELECT * FROM t WHERE id = ?", [1]],
+		];
+		for (const [sql, params] of complete)
+			await expect(d1Query(sql, params), sql).resolves.toMatchObject({ success: true });
+	});
+
+	it("refuses a second statement whole: neither is applied; a trigger's body is one", async () => {
+		const two = "INSERT INTO t (a) VALUES ('1'); INSERT INTO t (a) VALUES ('2')";
+		expect(await failure(d1Query(two))).toBeInstanceOf(D1StatementError);
+		expect((await d1Query("SELECT * FROM t")).results).toEqual([]);
+		await d1Query(
+			"CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET b = 1; UPDATE t SET b = 2; END;",
+		);
+		await d1Query("  INSERT INTO t (a) VALUES ('1') ;  ");
+		expect((await d1Query("SELECT b FROM t")).results).toEqual([{ b: 2 }]);
+	});
+
+	it("refuses a parameter that is not a scalar, or too many, as not applied", async () => {
+		for (const params of [[{ a: 1 }], [[1]], [BigInt(1)], [new Uint8Array(1)]])
+			expect(await failure(d1Query("INSERT INTO t (a) VALUES (?)", params))).toBeInstanceOf(
+				D1StatementError,
+			);
+		const extra = await failure(d1Query("INSERT INTO t (a) VALUES (?)", [1, 2]));
+		expect(extra).toBeInstanceOf(D1StatementError);
+		expect(extra.errcode).toBe(25);
+		expect((await d1Query("SELECT * FROM t")).results).toEqual([]);
+	});
+
+	it("reports changes and last_row_id of a write only, RETURNING included", async () => {
+		const ins = await d1Query("INSERT INTO t (a) VALUES (?), (?)", ["x", "y"]);
+		expect(ins).toMatchObject({ success: true, results: [], meta: { changes: 2, last_row_id: 2 } });
+		expect((await d1Query("SELECT COUNT(*) AS n FROM t")).meta.changes).toBe(0);
+		const upd = await d1Query("UPDATE t SET b = 1 WHERE id = 2 RETURNING id, b");
+		expect(upd).toMatchObject({ results: [{ id: 2, b: 1 }], meta: { changes: 1 } });
+		expect((await d1Query("UPDATE t SET b = 1 WHERE id = 99 RETURNING id")).meta.changes).toBe(0);
+		expect((await d1Query("UPDATE t SET b = 1 WHERE id = 99")).meta.changes).toBe(0);
+		expect((await d1Query("CREATE TABLE u (a)")).meta.changes).toBe(0);
+		expect((await d1Query("DELETE FROM t")).meta.changes).toBe(2);
+	});
+
+	it("an integer past 2^53 is an unknown outcome (the write that returned it did apply)", async () => {
+		const err = await failure(d1Query("INSERT INTO t (b) VALUES (9007199254740993) RETURNING b"));
+		expect(err).not.toBeInstanceOf(D1StatementError);
+		expect((await d1Query("SELECT COUNT(*) AS n FROM t")).results).toEqual([{ n: 1 }]);
+		expect(die).not.toHaveBeenCalled();
+	});
+
+	it("counts every call, failed ones included", async () => {
 		__resetD1CallsForTests();
-		(globalThis as { fetch: unknown }).fetch = vi.fn(async () => answer(1));
-		const head = `SELECT ${"c".repeat(90)}`;
-		await d1Query(`${head} FROM one`);
-		await d1Query(`${head} FROM two`);
-		expect(getD1RowsRead().topStatements).toHaveLength(2);
-		for (let i = 0; i < 250; i++) await d1Query(`SELECT ${i}`);
-		const all = getD1RowsRead(1000);
-		expect(all.topStatements).toHaveLength(201);
-		expect(all.topStatements[0]).toEqual({ statement: "(other)", queries: 52, rowsRead: 52 });
-		expect(all.rowsReadSinceBoot).toBe(252);
-	});
-});
-
-// #304: a `success: true` response with an empty `result` array must throw
-// a sourced error at d1Query, not return undefined and surface later as
-// `Cannot read properties of undefined (reading 'results')` in a caller.
-describe("d1Query empty-result guard (#304)", () => {
-	it("throws a sourced error when result[] is empty despite success:true", async () => {
-		const { d1Query } = await import("./db.js");
-		(globalThis as { fetch: unknown }).fetch = vi.fn(
-			async () =>
-				new Response(JSON.stringify({ result: [], success: true, errors: [] }), { status: 200 }),
-		);
-		await expect(d1Query("SELECT * FROM widgets")).rejects.toThrow(
-			/no result set for: SELECT \* FROM widgets/,
-		);
-	});
-
-	it("throws the same sourced error when the result key is absent entirely", async () => {
-		const { d1Query } = await import("./db.js");
-		(globalThis as { fetch: unknown }).fetch = vi.fn(
-			async () => new Response(JSON.stringify({ success: true, errors: [] }), { status: 200 }),
-		);
-		await expect(d1Query("SELECT * FROM gadgets")).rejects.toThrow(
-			/no result set for: SELECT \* FROM gadgets/,
-		);
-	});
-});
-
-// #343: every fetch must carry an abort signal (the 10 s ceiling), and a
-// fired timeout must surface as a sourced D1 error — not undici's generic
-// "The operation was aborted due to timeout", which names neither the
-// dependency nor the statement.
-describe("d1Query timeout (#343)", () => {
-	it("passes an AbortSignal to fetch", async () => {
-		const { d1Query } = await import("./db.js");
-		const fetchMock = mockFetch();
 		await d1Query("SELECT 1");
-		const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
-		expect(init.signal).toBeInstanceOf(AbortSignal);
+		await failure(d1Query("SELECT nope"));
+		expect(getD1CallsSinceBoot()).toBe(2);
 	});
 
-	it("rewraps a fired timeout as a sourced error naming D1 and the query", async () => {
-		const { d1Query } = await import("./db.js");
-		// Simulate undici's rejection shape when AbortSignal.timeout fires.
-		(globalThis as { fetch: unknown }).fetch = vi.fn(async () => {
-			throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-		});
-		await expect(d1Query("SELECT * FROM sessions WHERE session_id = ?")).rejects.toThrow(
-			/D1 API timeout after 10000 ms for: SELECT \* FROM sessions/,
+	it("answers in the order of the calls, with foreign keys on", async () => {
+		const done: number[] = [];
+		await Promise.all(
+			Array.from({ length: 50 }, (_, i) =>
+				d1Query("INSERT INTO t (id) VALUES (?)", [i + 1]).then(() => done.push(i)),
+			),
 		);
+		expect(done).toEqual([...done].sort((a, b) => a - b));
+		expect((await d1Query("PRAGMA foreign_keys")).results).toEqual([{ foreign_keys: 1 }]);
+		expect((await d1Query("PRAGMA synchronous")).results).toEqual([{ synchronous: 2 }]);
+		expect((await d1Query("PRAGMA busy_timeout")).results).toEqual([{ timeout: 5000 }]);
+	});
+});
+
+describe("not applied vs outcome unknown", () => {
+	it("constraint, syntax and missing table are not applied, and carry code and errcode", async () => {
+		await create();
+		await d1Query("CREATE TABLE t (a UNIQUE)");
+		await d1Query("INSERT INTO t VALUES (1)");
+		const cases: Array<[string, number]> = [
+			["INSERT INTO t VALUES (1)", 2067],
+			["INSERT INTO nope VALUES (1)", 1],
+			["INSERT INTO", 1],
+		];
+		for (const [sql, errcode] of cases) {
+			const err = await failure(d1Query(sql));
+			expect(err, sql).toBeInstanceOf(D1StatementError);
+			expect([err.code, err.errcode], sql).toEqual(["ERR_SQLITE_ERROR", errcode]);
+		}
+		expect((await failure(d1Query("INSERT INTO t VALUES (1)"))).message).toMatch(
+			/UNIQUE constraint failed: t\.a/,
+		);
+		expect(die).not.toHaveBeenCalled();
+		expect((await d1Query("SELECT COUNT(*) AS n FROM t")).results).toEqual([{ n: 1 }]);
 	});
 
-	it("rethrows non-timeout fetch failures untouched", async () => {
-		const { d1Query } = await import("./db.js");
-		(globalThis as { fetch: unknown }).fetch = vi.fn(async () => {
-			throw new TypeError("fetch failed");
-		});
-		await expect(d1Query("SELECT 1")).rejects.toThrow(/fetch failed/);
+	it("a full database is unknown: nothing sent after it runs, nothing else is accepted, and the process ends", async () => {
+		await create();
+		await d1Query("CREATE TABLE t (a)");
+		await d1Query("PRAGMA max_page_count = 1");
+		const full = failure(d1Query("INSERT INTO t VALUES (zeroblob(1000000))"));
+		const queued = failure(d1Query("INSERT INTO t VALUES (1)"));
+		const err = await full;
+		expect(err).not.toBeInstanceOf(D1StatementError);
+		expect([err.code, err.errcode]).toEqual(["ERR_SQLITE_ERROR", 13]);
+		expect(await queued).not.toBeInstanceOf(D1StatementError);
+		expect(die).toHaveBeenCalledOnce();
+		expect(die).toHaveBeenCalledWith(false);
+		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+		expect(peek("SELECT * FROM t")).toEqual([]);
+	});
+
+	it("the message names the statement and never a parameter", async () => {
+		await create();
+		await d1Query("CREATE TABLE t (a)");
+		await d1Query("PRAGMA max_page_count = 1");
+		const err = await failure(
+			d1Query("INSERT INTO t VALUES (? || zeroblob(1000000))", ["s3cret-value"]),
+		);
+		expect(err.message).toMatch(/INSERT INTO t/);
+		expect(err.message).not.toContain("s3cret");
+	});
+
+	it("a worker that dies leaves every sent call unknown and ends the process", async () => {
+		await create();
+		const calls = [failure(d1Query(LONG)), failure(d1Query("SELECT 1"))];
+		__workerForTests()?.emit("error", new Error("boom"));
+		for (const err of await Promise.all(calls)) {
+			expect(err).not.toBeInstanceOf(D1StatementError);
+			expect(err.message).toMatch(/outcome unknown/);
+		}
+		expect(die).toHaveBeenCalledOnce();
+		expect(die).toHaveBeenCalledWith(false);
+		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+	});
+
+	it("a worker that ends by itself does too", async () => {
+		await create();
+		await __workerForTests()?.terminate();
+		expect(die).toHaveBeenCalledOnce();
+		expect(die).toHaveBeenCalledWith(false);
+		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+	});
+
+	it("a worker that does not answer does too, as stuck", async () => {
+		await create({ stallMs: 250 });
+		const err = await failure(d1Query(LONG));
+		expect(err).not.toBeInstanceOf(D1StatementError);
+		expect(err.message).toMatch(/no answer in 250 ms/);
+		expect(die).toHaveBeenCalledOnce();
+		expect(die).toHaveBeenCalledWith(true);
+	});
+});
+
+describe("queue", () => {
+	it("past its bound a call is refused before being sent: not applied", async () => {
+		await create();
+		await d1Query("CREATE TABLE t (a)");
+		const sent = Array.from({ length: 1000 }, (_, i) => d1Query("INSERT INTO t VALUES (?)", [i]));
+		const over = await failure(d1Query("INSERT INTO t VALUES (-1)"));
+		expect(over).toBeInstanceOf(D1StatementError);
+		expect(over.message).toMatch(/already waiting/);
+		await Promise.all(sent);
+		expect((await d1Query("SELECT COUNT(*) AS n, MIN(a) AS m FROM t")).results).toEqual([
+			{ n: 1000, m: 0 },
+		]);
+	});
+});
+
+describe("open and close", () => {
+	it("a missing file or directory refuses to open and creates nothing", async () => {
+		await expect(openDb({ path: file })).rejects.toThrow(/cannot open/);
+		expect(readdirSync(dir)).toEqual([]);
+		await expect(openDb({ path: path.join(dir, "no", "db.sqlite") })).rejects.toThrow(
+			/cannot open/,
+		);
+		await expect(openDb({ path: path.join(dir, "no", "db.sqlite"), create: true })).rejects.toThrow(
+			/cannot open/,
+		);
+		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it("so does an empty file: not an initialised database", async () => {
+		writeFileSync(file, "");
+		await expect(openDb({ path: file })).rejects.toThrow(/not an initialised database/);
+	});
+
+	it("DB_PATH must be set and absolute; a call that could not open is not applied", async () => {
+		for (const p of ["", "db.sqlite"]) {
+			vi.stubEnv("DB_PATH", p);
+			await expect(openDb()).rejects.toThrow(/DB_PATH/);
+		}
+		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+	});
+
+	it("db:init creates the whole schema once; a later run and a leftover -wal are refused", async () => {
+		vi.stubEnv("DB_PATH", file);
+		await initDb();
+		expect(readdirSync(dir)).toEqual(["db.sqlite"]);
+		expect(peek("SELECT COUNT(*) AS n FROM schema_migrations")).toEqual([{ n: MIGRATIONS.length }]);
+		const before = statSync(file);
+		await expect(initDb()).rejects.toThrow(/already exists/);
+		expect(statSync(file).mtimeMs).toBe(before.mtimeMs);
+		rmSync(file);
+		writeFileSync(`${file}-wal`, "x");
+		await expect(initDb()).rejects.toThrow(/already exists/);
+		expect(existsSync(file)).toBe(false);
+	});
+
+	it("opens on demand for a command-line tool", async () => {
+		vi.stubEnv("DB_PATH", file);
+		await initDb();
+		// What a new process has: nothing opened, nothing closed.
+		vi.resetModules();
+		const fresh = await import("./db.js");
+		expect((await fresh.d1Query("SELECT 1 AS one")).results).toEqual([{ one: 1 }]);
+		await fresh.closeDb();
+	});
+
+	it("closing answers every call already sent, accepts no more, and leaves one file", async () => {
+		await create();
+		await d1Query("CREATE TABLE t (a)");
+		const sent = Array.from({ length: 200 }, (_, i) => d1Query("INSERT INTO t VALUES (?)", [i]));
+		expect(await getWalBytes()).toBeGreaterThan(0);
+		const closing = closeDb();
+		const late = await failure(d1Query("INSERT INTO t VALUES (-1)"));
+		expect(late).toBeInstanceOf(D1StatementError);
+		await closing;
+		await Promise.all(sent);
+		expect(readdirSync(dir)).toEqual(["db.sqlite"]);
+		expect(peek("SELECT COUNT(*) AS n, MIN(a) AS m FROM t")).toEqual([{ n: 200, m: 0 }]);
+		expect(die).not.toHaveBeenCalled();
+		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+		await closeDb();
+	});
+
+	it("requires a SQLite without the WAL-reset bug, and backup()", () => {
+		expect(() => assertEngine()).not.toThrow();
+		for (const v of ["3.53.0", "3.54.1", "4.0.0"])
+			expect(() => assertEngine(v, true), v).not.toThrow();
+		for (const v of ["3.52.0", "3.51.3", "3.45.1", "", "x.y.z"])
+			expect(() => assertEngine(v, true), v).toThrow(/too old/);
+		expect(() => assertEngine("3.54.1", false)).toThrow(/backup/);
 	});
 });
 
 // ── Migration ledger (#349) ─────────────────────────────────────────────────
-// Pins the bookkeeping, not the DDL: pending migrations run in order and get
-// recorded; recorded versions never re-run. The DDL statements themselves are
-// unchanged pre/post-#349 and stay covered by being exercised on every boot
-// of a real deployment.
 describe("migrateDb ledger (#349)", () => {
-	/** Route the fetch mock by SQL. `handler` returns the `results` array for
-	 *  a statement (default []); every statement is captured in `seen`. */
-	function mockFetchBySql(handler?: (sql: string) => unknown[] | undefined): string[] {
-		const seen: string[] = [];
-		(globalThis as { fetch: unknown }).fetch = vi.fn(async (_url: unknown, init: unknown) => {
-			const { sql } = JSON.parse((init as { body: string }).body) as { sql: string };
-			seen.push(sql);
-			const results = handler?.(sql) ?? [];
-			return new Response(
-				JSON.stringify({
-					result: [{ results, success: true, meta: { changes: 0, duration: 0, last_row_id: 0 } }],
-					success: true,
-					errors: [],
-				}),
-				{ status: 200 },
-			);
-		});
-		return seen;
-	}
+	const recorded = async () =>
+		(
+			await d1Query<{ version: number }>("SELECT version FROM schema_migrations ORDER BY version")
+		).results.map((r) => r.version);
+	const ALL = MIGRATIONS.map((m) => m.version);
+	const forget = (version: number) =>
+		d1Query("DELETE FROM schema_migrations WHERE version = ?", [version]);
 
-	it("applies every migration on a fresh DB and records each in schema_migrations", async () => {
-		const { MIGRATIONS, migrateDb } = await import("./db.js");
-		const seen = mockFetchBySql((sql) => {
-			// Fresh DB: empty ledger; PRAGMA reports the NEW invite shape so
-			// the v11 rebuild no-ops (v1 just created the hashed table).
-			if (sql.startsWith("PRAGMA table_info(invite_codes)")) return [{ name: "code_hash" }];
-			return [];
-		});
+	beforeEach(async () => {
+		await create();
 		await migrateDb();
-		const recorded = seen.filter((s) => s.startsWith("INSERT OR IGNORE INTO schema_migrations"));
-		expect(recorded).toHaveLength(MIGRATIONS.length);
-		// Spot-check the baseline actually ran.
-		expect(seen.some((s) => s.includes("CREATE TABLE IF NOT EXISTS users"))).toBe(true);
 	});
 
-	it("skips everything when the ledger says all versions are applied (2-call steady state)", async () => {
-		const { MIGRATIONS, migrateDb } = await import("./db.js");
-		const seen = mockFetchBySql((sql) => {
-			if (sql.startsWith("SELECT version FROM schema_migrations")) {
-				return MIGRATIONS.map((m) => ({ version: m.version }));
-			}
-			return [];
-		});
+	it("applies every migration on a fresh DB and records each in schema_migrations", async () => {
+		expect(await recorded()).toEqual(ALL);
+	});
+
+	it("skips everything when all versions are applied (2-call steady state)", async () => {
+		__resetD1CallsForTests();
 		await migrateDb();
-		// Steady state: ledger CREATE + ledger SELECT, nothing else — this
-		// is the boot-cost win the refactor exists for.
-		expect(seen).toHaveLength(2);
-		expect(seen.some((s) => s.includes("CREATE TABLE IF NOT EXISTS users"))).toBe(false);
-		expect(seen.some((s) => s.startsWith("INSERT OR IGNORE INTO schema_migrations"))).toBe(false);
+		expect(getD1CallsSinceBoot()).toBe(2);
 	});
 
 	it("applies only the pending suffix when partially recorded", async () => {
-		const { MIGRATIONS, migrateDb } = await import("./db.js");
-		const last = MIGRATIONS[MIGRATIONS.length - 1]!;
-		const lastApplied = vi.spyOn(last, "apply");
-		const seen = mockFetchBySql((sql) => {
-			if (sql.startsWith("SELECT version FROM schema_migrations")) {
-				// Everything applied except the last migration.
-				return MIGRATIONS.slice(0, -1).map((m) => ({ version: m.version }));
-			}
-			if (sql.startsWith("PRAGMA table_info(invite_codes)")) return [{ name: "code_hash" }];
-			return [];
-		});
+		const spies = MIGRATIONS.map((m) => vi.spyOn(m, "apply"));
+		await forget(ALL[ALL.length - 1]!);
 		await migrateDb();
-		const recorded = seen.filter((s) => s.startsWith("INSERT OR IGNORE INTO schema_migrations"));
-		expect(recorded).toHaveLength(1);
-		// The one recorded insert is for the pending (last) version, whose
-		// apply() actually ran rather than being skipped.
-		expect(lastApplied).toHaveBeenCalledTimes(1);
-		lastApplied.mockRestore();
-		// And no earlier migration re-ran.
-		expect(seen.some((s) => s.includes("CREATE TABLE IF NOT EXISTS users"))).toBe(false);
+		expect(spies.map((s) => s.mock.calls.length)).toEqual(
+			ALL.map((_, i) => +(i === ALL.length - 1)),
+		);
+		expect(await recorded()).toEqual(ALL);
+		for (const s of spies) s.mockRestore();
 	});
 
 	// Round-1 BLOCKER regression: a prior v11 crash between DROP and CREATE
 	// leaves invite_codes absent; the re-run must RECREATE it, not skip.
 	it("v11 recreates invite_codes when the table is missing entirely", async () => {
-		const { migrateDb, MIGRATIONS } = await import("./db.js");
-		const seen = mockFetchBySql((sql) => {
-			if (sql.startsWith("SELECT version FROM schema_migrations")) {
-				// Everything recorded except v11 — the crashed run's ledger
-				// INSERT never fired. Filter by version (not "all but the
-				// last") so appending future migrations can't silently
-				// repoint this test at a different migration's apply().
-				return MIGRATIONS.filter((m) => m.version !== 11).map((m) => ({ version: m.version }));
-			}
-			// Table gone: PRAGMA on a missing table returns zero rows.
-			if (sql.startsWith("PRAGMA table_info(invite_codes)")) return [];
-			return [];
-		});
+		await d1Query("DROP TABLE invite_codes");
+		await forget(11);
 		await migrateDb();
-		expect(seen.some((s) => /CREATE TABLE invite_codes/.test(s))).toBe(true);
-		// And no COUNT probe — there is no table to count.
-		expect(seen.some((s) => s.includes("SELECT COUNT(*) AS n FROM invite_codes"))).toBe(false);
-		expect(
-			seen.filter((s) => s.startsWith("INSERT OR IGNORE INTO schema_migrations")),
-		).toHaveLength(1);
+		const cols = (await d1Query<{ name: string }>("PRAGMA table_info(invite_codes)")).results;
+		expect(cols.map((c) => c.name)).toContain("code_hash");
+		expect(await recorded()).toEqual(ALL);
 	});
 
-	// v12's three ALTERs are separate D1 round-trips; a transient between
-	// them leaves the ledger unrecorded with SOME columns present. The
-	// re-run must skip the existing ones and add only the missing ones —
-	// an unguarded re-run dies on "duplicate column" forever.
+	// v12's three ALTERs are separate statements; a failure between them leaves
+	// the ledger unrecorded with SOME columns present. The re-run must add only
+	// the missing ones — an unguarded re-run dies on "duplicate column" forever.
 	it("v12 re-run after a partial application adds only the missing columns", async () => {
-		const { migrateDb, MIGRATIONS } = await import("./db.js");
-		const seen = mockFetchBySql((sql) => {
-			if (sql.startsWith("SELECT version FROM schema_migrations")) {
-				// Everything recorded except v12 (the crashed run).
-				return MIGRATIONS.filter((m) => m.version !== 12).map((m) => ({ version: m.version }));
-			}
-			if (sql.startsWith("PRAGMA table_info(users)")) {
-				// The crashed run got the first ALTER in before dying.
-				return [{ name: "id" }, { name: "username" }, { name: "max_sessions" }];
-			}
-			return [];
-		});
+		await d1Query("ALTER TABLE users DROP COLUMN max_total_cpu");
+		await d1Query("ALTER TABLE users DROP COLUMN max_total_mem");
+		await forget(12);
 		await migrateDb();
-		const alters = seen.filter((s) => s.startsWith("ALTER TABLE users ADD COLUMN"));
-		expect(alters).toEqual([
-			"ALTER TABLE users ADD COLUMN max_total_cpu INTEGER",
-			"ALTER TABLE users ADD COLUMN max_total_mem INTEGER",
-		]);
-		expect(
-			seen.filter((s) => s.startsWith("INSERT OR IGNORE INTO schema_migrations")),
-		).toHaveLength(1);
+		const cols = (await d1Query<{ name: string }>("PRAGMA table_info(users)")).results.map(
+			(c) => c.name,
+		);
+		expect(cols).toEqual(
+			expect.arrayContaining(["max_sessions", "max_total_cpu", "max_total_mem"]),
+		);
+		expect(await recorded()).toEqual(ALL);
 	});
 
-	it("versions are unique and strictly ascending (append-only guard)", async () => {
-		const { MIGRATIONS } = await import("./db.js");
-		const versions = MIGRATIONS.map((m) => m.version);
-		expect(versions).toEqual([...versions].sort((a, b) => a - b));
-		expect(new Set(versions).size).toBe(versions.length);
-	});
-});
-
-// A caller that must know whether a write applied (projects/directory.ts)
-// tells "D1 said the statement failed" (not applied) from everything else
-// (may have applied).
-describe("D1StatementError", () => {
-	it("an answer with success:false is a D1StatementError; a non-2xx or a timeout is not", async () => {
-		const { d1Query, D1StatementError } = await import("./db.js");
-		const realFetch = globalThis.fetch;
-		onTestFinished(() => {
-			globalThis.fetch = realFetch;
-		});
-		(globalThis as { fetch: unknown }).fetch = vi.fn(
-			async () =>
-				new Response(
-					JSON.stringify({ result: [], success: false, errors: [{ code: 1, message: "bad" }] }),
-					{ status: 200 },
-				),
-		);
-		await expect(d1Query("UPDATE x")).rejects.toBeInstanceOf(D1StatementError);
-		(globalThis as { fetch: unknown }).fetch = vi.fn(
-			async () => new Response("bad gateway", { status: 502 }),
-		);
-		const err = await d1Query("UPDATE x").catch((e: unknown) => e);
-		expect(err).toBeInstanceOf(Error);
-		expect(err).not.toBeInstanceOf(D1StatementError);
+	it("versions are unique and strictly ascending (append-only guard)", () => {
+		expect(ALL).toEqual([...ALL].sort((a, b) => a - b));
+		expect(new Set(ALL).size).toBe(ALL.length);
 	});
 });
