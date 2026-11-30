@@ -269,7 +269,6 @@ export function openMoveMenu(t: AcpTask, opener: HTMLElement): void {
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
-		mayCover: true,
 		items: moveItems(t),
 		onPick: (id) => pick(t, id),
 	});
@@ -283,7 +282,6 @@ export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false):
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
-		mayCover: true,
 		items: [
 			...moveItems(t),
 			...PRIORITIES.map((p, i) => ({

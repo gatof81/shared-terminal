@@ -272,22 +272,44 @@ test.describe("task actions", () => {
 		await expect(page.locator(".tb-conflict strong")).toBeInViewport();
 	});
 
-	test("a phone: 44 px to touch, and the ⋯ menu whole", async ({ app, backend, page }) => {
+	test("a phone: a double tap on ⋯ never chooses from the menu it opens", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(!app.mobile, "the phone's menu");
+		test.setTimeout(90_000);
+		await open(app, backend, page);
+		for (const height of [664, 844]) {
+			await page.setViewportSize({ width: 390, height });
+			// The middle of the screen and under it: the least room for the menu.
+			for (const id of [21, 22, 23, 24, 31, 32, 40, 41])
+				for (const off of [0, 120]) {
+					const more = card(page, id).getByRole("button", { name: /^Acciones de/ });
+					await more.evaluate((e, o) => {
+						const s = document.querySelector(".tb-scroll")!;
+						s.scrollTop += e.getBoundingClientRect().top - (innerHeight / 2 + o);
+					}, off);
+					const r = (await more.boundingBox())!;
+					const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+					await page.touchscreen.tap(x, y);
+					await expect(menu(page)).toBeVisible();
+					await page.waitForTimeout(120);
+					await page.touchscreen.tap(x, y);
+					await page.waitForTimeout(150);
+					const at = `#${id} +${off} at ${height}`;
+					expect(backend.taskWrites, at).toEqual([]);
+					await expect(page.locator('[role="dialog"]:visible'), at).toHaveCount(0);
+					await expect(page, at).toHaveURL(new RegExp(`${BOARD}$`));
+					if (await menu(page).count()) await page.keyboard.press("Escape");
+					await expect(menu(page)).toHaveCount(0);
+				}
+		}
+	});
+
+	test("a phone: 44 px to touch", async ({ app, backend, page }) => {
 		test.skip(!app.mobile, "the phone's targets");
 		await open(app, backend, page);
-		// In the middle of the screen there is no room for it on either side.
-		const more = card(page, 21).getByRole("button", { name: /^Acciones de #21/ });
-		await more.evaluate((b) => b.scrollIntoView({ block: "center" }));
-		await more.click();
-		const box = await menu(page).evaluate((m) => {
-			const r = m.getBoundingClientRect();
-			return { cut: m.scrollHeight - m.clientHeight, top: r.top, under: innerHeight - r.bottom };
-		});
-		expect(box.cut).toBe(0);
-		expect(box.top).toBeGreaterThanOrEqual(0);
-		expect(box.under).toBeGreaterThanOrEqual(0);
-		await page.keyboard.press("Escape");
-
 		changedElsewhere(backend, 41, { status: "doing" });
 		await card(page, 41).getByRole("button", { name: "Aprobar" }).click();
 		for (const b of await page.locator(".tb-conflict-acts .btn").all())
