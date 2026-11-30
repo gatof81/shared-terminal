@@ -17,6 +17,7 @@
     "db:init": "node --disable-warning=ExperimentalWarning -e \"require('./dist/db.js').initDb().then(() => console.log('created'), (e) => { console.error(e.message); process.exit(1); })\"",
     "db:migrate": "node --disable-warning=ExperimentalWarning -e \"require('./dist/db.js').migrateDb().then(() => console.log('done'))\"",
     "db:migrate-check": "node --disable-warning=ExperimentalWarning dist/migrateCheck.js",
+    "db:import-d1": "node --disable-warning=ExperimentalWarning dist/importD1.js",
     "backup": "node dist/backup.js backup",
     "images:pins": "node dist/imagePinsCli.js",
     "restore": "node dist/backup.js restore",
