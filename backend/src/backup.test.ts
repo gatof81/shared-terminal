@@ -1,14 +1,12 @@
 /**
- * backup.test.ts — round-trip + guard semantics for #240.
- *
- * D1 is mocked (an in-memory Map of table → rows that the mock serves
- * and records inserts into); tar is REAL (CI runners and dev hosts ship
- * it), exercised against temp dirs so the workspace tarball path — the
- * part unit mocks would fake away — is actually proven.
+ * backup.test.ts — backup and restore against real files: the database
+ * through the real module's schema, tar for the workspaces.
  */
 
-import { execFileSync } from "node:child_process";
-import { promises as fs, mkdtempSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, promises as fs, mkdtempSync } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,87 +24,99 @@ const WORKSPACE_ROOT = vi.hoisted(() => {
 	return dir;
 });
 
-type Row = Record<string, unknown>;
-const dbState = vi.hoisted(() => ({
-	tables: new Map<string, Row[]>(),
-	inserts: [] as Array<{ sql: string; params: unknown[] }>,
-	updates: [] as string[],
-	schemaVersion: 12,
-	selected: [] as string[],
-	missingTables: new Set<string>(),
-	/** Runs before the first query of a backup (the schema read): lets a test look at the disk then. */
-	onSchemaRead: null as null | (() => Promise<void>),
-	/** push_subscriptions endpoints the target already holds: their INSERT changes nothing. */
-	pushConflicts: new Set<string>(),
-}));
-
-vi.mock("./db.js", () => ({
-	migrateDb: vi.fn(async () => undefined),
-	d1Query: vi.fn(async (sql: string, params?: unknown[]) => {
-		const ok = { success: true as const, meta: { changes: 1, duration: 0, last_row_id: 0 } };
-		if (sql.startsWith("SELECT MAX(version)")) {
-			if (dbState.onSchemaRead) await dbState.onSchemaRead();
-			return { ...ok, results: [{ v: dbState.schemaVersion }] };
-		}
-		const selectMatch = /^SELECT \* FROM (\w+) ORDER BY/.exec(sql);
-		if (selectMatch) {
-			dbState.selected.push(selectMatch[1]!);
-			if (dbState.missingTables.has(selectMatch[1]!)) {
-				throw new Error(`D1 query failed: no such table: ${selectMatch[1]}`);
-			}
-			return { ...ok, results: dbState.tables.get(selectMatch[1]!) ?? [] };
-		}
-		if (sql.startsWith("SELECT session_id FROM sessions")) {
-			return { ...ok, results: dbState.tables.get("sessions") ?? [] };
-		}
-		if (sql.startsWith("SELECT (SELECT COUNT(*) FROM users)")) {
-			return {
-				...ok,
-				results: [
-					{
-						u: (dbState.tables.get("users") ?? []).length,
-						s: (dbState.tables.get("sessions") ?? []).length,
-					},
-				],
-			};
-		}
-		if (sql.startsWith("INSERT OR REPLACE") || sql.startsWith("INSERT INTO")) {
-			dbState.inserts.push({ sql, params: params ?? [] });
-			if (
-				/^INSERT INTO push_subscriptions /.test(sql) &&
-				dbState.pushConflicts.has(String(params?.[2]))
-			) {
-				return { ...ok, meta: { ...ok.meta, changes: 0 }, results: [] };
-			}
-			return { ...ok, results: [] };
-		}
-		if (sql.startsWith("UPDATE sessions SET status = 'stopped'")) {
-			dbState.updates.push(sql);
-			return { ...ok, results: [] };
-		}
-		return { ...ok, results: [] };
-	}),
-}));
-
+import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import { classifyTarStderr, findEncryptedBlob, runBackup, runRestore } from "./backup.js";
+import { closeDb, initDb, MIGRATIONS, migrateDb, openDb } from "./db.js";
 import { logger } from "./logger.js";
-import { encryptSecret } from "./secrets.js";
+import { _clearKeyCacheForTesting, encryptSecret } from "./secrets.js";
+
+const { DatabaseSync } = createRequire(__filename)("node:sqlite") as typeof import("node:sqlite");
+const LATEST = Math.max(...MIGRATIONS.map((m) => m.version));
+
+type Row = Record<string, string | number | null>;
+const DEFAULTS: Record<string, (r: Row) => Row> = {
+	users: () => ({ username: "diego", password_hash: "x" }),
+	sessions: (r) => ({
+		user_id: "u1",
+		name: String(r.session_id),
+		container_name: `st-${r.session_id}`,
+		container_id: `c-${r.session_id}`,
+	}),
+};
+
+/** A migrated, empty database; each test works on its own copy. */
+let template: string;
+let dbDir: string;
+/** The database a backup reads. */
+let source: string;
+/** Where a restore installs; nothing there until it does. */
+let target: string;
+
+function withDb<T>(file: string, fn: (db: DatabaseSyncT) => T): T {
+	const db = new DatabaseSync(file);
+	try {
+		return fn(db);
+	} finally {
+		db.close();
+	}
+}
+function seed(table: string, rows: Row[], file = source): void {
+	withDb(file, (db) => {
+		for (const r of rows) {
+			const row: Row = { ...DEFAULTS[table]?.(r), ...r };
+			const cols = Object.keys(row);
+			db.prepare(
+				`INSERT OR IGNORE INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+			).run(...Object.values(row));
+		}
+	});
+}
+const all = (sql: string, file = target) =>
+	withDb(file, (db) =>
+		db
+			.prepare(sql)
+			.all()
+			.map((r) => ({ ...(r as Row) })),
+	);
+/** From here on DB_PATH names a file that does not exist: a new host. */
+const newHost = () => {
+	process.env.DB_PATH = target;
+};
+/** Databases a restore replaced and kept. */
+const replaced = async () =>
+	(await fs.readdir(path.dirname(target)))
+		.filter((f) => f.startsWith("db.sqlite.replaced-"))
+		.map((f) => path.join(path.dirname(target), f));
+const manifestOf = async () =>
+	JSON.parse(await fs.readFile(path.join(outDir, "manifest.json"), "utf-8"));
+const patchManifest = async (fn: (m: Awaited<ReturnType<typeof manifestOf>>) => void) => {
+	const m = await manifestOf();
+	fn(m);
+	await fs.writeFile(path.join(outDir, "manifest.json"), JSON.stringify(m));
+};
 
 let outDir: string;
 
 beforeAll(async () => {
 	await fs.mkdir(WORKSPACE_ROOT, { recursive: true });
+	template = path.join(mkdtempSync(path.join(os.tmpdir(), "st-backup-tpl-")), "db.sqlite");
+	process.env.DB_PATH = template;
+	await initDb();
+});
+
+afterAll(async () => {
+	await fs.rm(path.dirname(template), { recursive: true, force: true });
+	await fs.rm(WORKSPACE_ROOT, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
-	dbState.tables.clear();
-	dbState.inserts.length = 0;
-	dbState.updates.length = 0;
-	dbState.schemaVersion = 12;
-	dbState.selected.length = 0;
-	dbState.missingTables.clear();
-	dbState.onSchemaRead = null;
-	dbState.pushConflicts.clear();
+	dbDir = mkdtempSync(path.join(os.tmpdir(), "st-backup-db-"));
+	source = path.join(dbDir, "source", "db.sqlite");
+	target = path.join(dbDir, "target", "db.sqlite");
+	await fs.mkdir(path.dirname(source));
+	await fs.mkdir(path.dirname(target));
+	await fs.copyFile(template, source);
+	process.env.DB_PATH = source;
 	outDir = mkdtempSync(path.join(os.tmpdir(), "st-backup-out-"));
 	// runBackup requires an EMPTY dir; mkdtemp gives us one, but it must
 	// not pre-create workspaces/ — runBackup does that itself.
@@ -115,6 +125,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	await fs.rm(outDir, { recursive: true, force: true });
+	await fs.rm(dbDir, { recursive: true, force: true });
 	for (const entry of await fs.readdir(WORKSPACE_ROOT)) {
 		await fs.rm(path.join(WORKSPACE_ROOT, entry), { recursive: true, force: true });
 	}
@@ -129,12 +140,40 @@ async function seedWorkspace(sid: string, files: Record<string, string>): Promis
 	void sid;
 }
 
+async function stop(p: ChildProcess): Promise<void> {
+	const gone = p.exitCode !== null || p.signalCode !== null;
+	const exited = new Promise((ok) => p.once("exit", ok));
+	p.kill("SIGKILL");
+	if (!gone) await exited;
+}
+
+/** Another process with `file` open as the backend has it: one write done, idle since. */
+async function holdOpen(file: string, sql: string): Promise<ChildProcess> {
+	const p = spawn(process.execPath, [
+		"--disable-warning=ExperimentalWarning",
+		"-e",
+		`const { DatabaseSync } = require("node:sqlite");
+		const db = new DatabaseSync(process.argv[1]);
+		db.prepare("PRAGMA journal_mode = WAL").all();
+		db.exec(process.argv[2]);
+		console.log("open");
+		setInterval(() => db, 1000);`,
+		file,
+		sql,
+	]);
+	await new Promise((ok, ko) => {
+		p.stdout.once("data", ok);
+		p.once("exit", ko);
+	});
+	return p;
+}
+
 describe("runBackup", () => {
-	it("writes deterministic jsonl per table, tars workspaces + uploads, manifest last", async () => {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("sessions", [
-			{ session_id: "s1", user_id: "u1", status: "running" },
-			{ session_id: "s2", user_id: "u1", status: "stopped" },
+	it("writes a verified database, tars workspaces + uploads, manifest last", async () => {
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [
+			{ session_id: "s1", status: "running" },
+			{ session_id: "s2", status: "stopped" },
 		]);
 		await seedWorkspace("s1", {
 			"s1/hello.txt": "hola",
@@ -145,12 +184,17 @@ describe("runBackup", () => {
 
 		const manifest = await runBackup(outDir);
 
-		expect(manifest.tables.users).toBe(1);
-		expect(manifest.tables.sessions).toBe(2);
-		expect(manifest.schemaVersion).toBe(12);
-		const usersJsonl = await fs.readFile(path.join(outDir, "users.jsonl"), "utf-8");
-		expect(JSON.parse(usersJsonl.trim())).toEqual({ id: "u1", username: "diego" });
-		// s1 tarball exists and counts its entries; s2 absent.
+		const snapshot = path.join(outDir, "db.sqlite");
+		const bytes = await fs.readFile(snapshot);
+		expect(manifest).toMatchObject({
+			version: 2,
+			schemaVersion: LATEST,
+			database: { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") },
+			tables: { users: 1, sessions: 2, templates: 0, schema_migrations: LATEST },
+		});
+		// One file, not in WAL mode (header bytes 18 and 19), nothing beside it.
+		expect([bytes[18], bytes[19]]).toEqual([1, 1]);
+		expect((await fs.readdir(outDir)).sort()).toEqual(["db.sqlite", "manifest.json", "workspaces"]);
 		expect(manifest.workspaces.s1?.fileCount).toBeGreaterThanOrEqual(3);
 		expect(manifest.workspaces.s2).toBeUndefined();
 		const listing = execFileSync("tar", [
@@ -159,26 +203,61 @@ describe("runBackup", () => {
 		]).toString();
 		expect(listing).toContain("s1/hello.txt");
 		expect(listing).toContain(".uploads/s1/file.bin");
-		// Manifest present = complete backup.
-		const m = JSON.parse(await fs.readFile(path.join(outDir, "manifest.json"), "utf-8"));
-		expect(m.version).toBe(1);
+		expect(await manifestOf()).toEqual(manifest);
 	});
 
-	it("skips a table newer than the source schema, but fails on one the schema should have", async () => {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.missingTables.add("claude_conversations");
-		// v12 (the mock default) predates v16 — skipped, never queried.
-		const manifest = await runBackup(outDir);
-		expect(dbState.selected).not.toContain("claude_conversations");
-		expect(manifest.tables.claude_conversations).toBeUndefined();
-		expect(manifest.tables.users).toBe(1);
-		await expect(fs.access(path.join(outDir, "claude_conversations.jsonl"))).rejects.toThrow();
+	it("a database that does not verify fails the backup: no manifest", async () => {
+		seed("users", [{ id: "u1" }]);
+		withDb(source, (db) => {
+			db.exec("PRAGMA foreign_keys = OFF");
+			db.exec("INSERT INTO session_configs (session_id) VALUES ('nobody')");
+		});
+		await expect(runBackup(outDir)).rejects.toThrow(/foreign_key_check: 1 violation/);
+		expect(existsSync(path.join(outDir, "manifest.json"))).toBe(false);
+	});
 
-		// At v16 the table must exist: its absence fails, no manifest.
-		await fs.rm(outDir, { recursive: true });
-		dbState.schemaVersion = 16;
-		await expect(runBackup(outDir)).rejects.toThrow(/no such table: claude_conversations/);
-		await expect(fs.access(path.join(outDir, "manifest.json"))).rejects.toThrow();
+	it("a missing database is an error and is not created", async () => {
+		newHost();
+		await expect(runBackup(outDir)).rejects.toThrow();
+		expect(existsSync(target)).toBe(false);
+		expect(existsSync(path.join(outDir, "manifest.json"))).toBe(false);
+	});
+
+	it("while another process writes without pause: one instant of it, whole", async () => {
+		// Each transaction adds one row to each of two tables.
+		const writer = spawn(process.execPath, [
+			"--disable-warning=ExperimentalWarning",
+			"-e",
+			`const { DatabaseSync } = require("node:sqlite");
+			const db = new DatabaseSync(process.argv[1]);
+			db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000");
+			const u = db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)");
+			const g = db.prepare("INSERT INTO templates (id, owner_user_id, name, config) VALUES (?, ?, 'n', '{}')");
+			for (let i = 0; ; i++) {
+				db.exec("BEGIN IMMEDIATE");
+				u.run("w" + i, "w" + i, "x".repeat(500));
+				g.run("t" + i, "w" + i);
+				db.exec("COMMIT");
+				if (i === 200) console.log("going");
+			}`,
+			source,
+		]);
+		try {
+			await new Promise((ok, ko) => {
+				writer.stdout.once("data", ok);
+				writer.once("exit", ko);
+			});
+			const m1 = await runBackup(outDir);
+			const m2 = await runBackup(path.join(outDir, "..", `${path.basename(outDir)}-2`));
+			for (const m of [m1, m2]) {
+				expect(m.tables.users).toBeGreaterThan(200);
+				expect(m.tables.users).toBe(m.tables.templates);
+			}
+			expect(m2.tables.users).toBeGreaterThan(m1.tables.users!);
+		} finally {
+			await stop(writer);
+			await fs.rm(`${outDir}-2`, { recursive: true, force: true });
+		}
 	});
 
 	it("refuses a non-empty output dir", async () => {
@@ -210,8 +289,8 @@ describe("backup permissions (#562)", () => {
 		return out;
 	}
 	async function fullBackup(dir = outDir): Promise<void> {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("sessions", [{ session_id: "s1", user_id: "u1", status: "stopped" }]);
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: "s1", status: "stopped" }]);
 		await seedWorkspace("s1", { "s1/hello.txt": "hola" });
 		await runBackup(dir);
 	}
@@ -279,7 +358,6 @@ describe("backup permissions (#562)", () => {
 		vi.stubEnv("BACKUP_GROUP_GID", "backup");
 		await expect(runBackup(outDir)).rejects.toThrow(/numeric group id/);
 		await expect(fs.access(outDir)).rejects.toThrow();
-		expect(dbState.selected).toHaveLength(0);
 	});
 
 	it("secures the parent it creates, and leaves an existing parent alone", async () => {
@@ -291,19 +369,6 @@ describe("backup permissions (#562)", () => {
 		await runBackup(path.join(parent, "b"));
 		expect((await fs.lstat(parent)).mode & 0o7777).toBe(0o755);
 		expect((await fs.lstat(path.join(parent, "b"))).mode & 0o7777).toBe(0o700);
-	});
-
-	it("the backup dir is closed before anything is written into it", async () => {
-		vi.stubEnv("BACKUP_GROUP_GID", "");
-		let seen: { mode: number; entries: string[] } | null = null;
-		dbState.onSchemaRead = async () => {
-			seen ??= {
-				mode: (await fs.lstat(outDir)).mode & 0o7777,
-				entries: (await fs.readdir(outDir)).sort(),
-			};
-		};
-		await fullBackup();
-		expect(seen).toEqual({ mode: 0o700, entries: ["workspaces"] });
 	});
 
 	it("refuses an outDir owned by someone else", async () => {
@@ -346,10 +411,10 @@ describe("backup permissions (#562)", () => {
 	it("a secured backup restores as before", async () => {
 		vi.stubEnv("BACKUP_GROUP_GID", "");
 		await fullBackup();
-		dbState.tables.clear();
+		newHost();
 		await fs.rm(path.join(WORKSPACE_ROOT, "s1"), { recursive: true });
 		await runRestore(outDir);
-		expect(dbState.inserts.some((i) => /INTO users /.test(i.sql))).toBe(true);
+		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
 		expect(await fs.readFile(path.join(WORKSPACE_ROOT, "s1", "hello.txt"), "utf-8")).toBe("hola");
 	});
 });
@@ -368,71 +433,22 @@ describe("push_subscriptions (#560)", () => {
 	});
 
 	async function backupWithSub(vapid: string | undefined): Promise<void> {
-		dbState.schemaVersion = 14;
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("push_subscriptions", [SUB]);
+		seed("users", [{ id: "u1" }]);
+		seed("push_subscriptions", [SUB]);
 		vi.stubEnv("VAPID_PUBLIC_KEY", vapid ?? "");
 		await runBackup(outDir);
-		dbState.tables.clear();
+		newHost();
 	}
 	const pushWarnings = (warn: { mock: { calls: unknown[][] } }) =>
 		warn.mock.calls.map((c) => String(c[0])).filter((m) => /another VAPID key/.test(m));
 
-	it("is exported from v14 on, with the backup's VAPID public key in the manifest", async () => {
+	it("round-trips, with the backup's VAPID public key in the manifest", async () => {
 		await backupWithSub("BKeyA");
-		const manifest = JSON.parse(await fs.readFile(path.join(outDir, "manifest.json"), "utf-8"));
-		expect(manifest.tables.push_subscriptions).toBe(1);
-		expect(manifest.vapidPublicKey).toBe("BKeyA");
-		const jsonl = await fs.readFile(path.join(outDir, "push_subscriptions.jsonl"), "utf-8");
-		expect(JSON.parse(jsonl.trim())).toEqual(SUB);
-	});
-
-	it("is skipped before v14 and carries no key when push is not configured", async () => {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		const manifest = await runBackup(outDir); // schema v12
-		expect(dbState.selected).not.toContain("push_subscriptions");
-		expect(manifest.tables.push_subscriptions).toBeUndefined();
-		expect(manifest.vapidPublicKey).toBeUndefined();
-	});
-
-	it("round-trips: restore replays the rows", async () => {
-		await backupWithSub("BKeyA");
-		vi.stubEnv("VAPID_PUBLIC_KEY", "BKeyA");
+		const m = await manifestOf();
+		expect(m.tables.push_subscriptions).toBe(1);
+		expect(m.vapidPublicKey).toBe("BKeyA");
 		await runRestore(outDir);
-		const ins = dbState.inserts.find((i) => /INTO push_subscriptions /.test(i.sql));
-		expect(ins?.sql).toMatch(
-			// ON CONFLICT DO NOTHING: on --force, a target row the app has re-owned
-			// since the backup (same endpoint, another user) is not handed back.
-			/^INSERT INTO push_subscriptions \(id, user_id, endpoint, p256dh, auth, created_at\) VALUES \(\?, \?, \?, \?, \?, \?\) ON CONFLICT DO NOTHING$/,
-		);
-		expect(ins?.params).toEqual([
-			SUB.id,
-			SUB.user_id,
-			SUB.endpoint,
-			SUB.p256dh,
-			SUB.auth,
-			SUB.created_at,
-		]);
-		// After users: no FK today, but the rows belong to them.
-		const order = dbState.inserts.map((i) => /INTO (\w+)/.exec(i.sql)?.[1]);
-		expect(order.indexOf("users")).toBeLessThan(order.indexOf("push_subscriptions"));
-	});
-
-	it("--force onto a target that already holds the endpoint keeps the target's row and says so", async () => {
-		await backupWithSub("BKeyA");
-		vi.stubEnv("VAPID_PUBLIC_KEY", "BKeyA");
-		dbState.pushConflicts.add(SUB.endpoint);
-		const info = vi.spyOn(logger, "info");
-		try {
-			await runRestore(outDir, { force: true });
-			expect(
-				info.mock.calls.some((c) =>
-					/\[restore\] push_subscriptions: 1 row\(s\), 1 kept from the target/.test(String(c[0])),
-				),
-			).toBe(true);
-		} finally {
-			info.mockRestore();
-		}
+		expect(all("SELECT * FROM push_subscriptions")).toEqual([expect.objectContaining(SUB)]);
 	});
 
 	it("warns when the subscriptions were created for another VAPID key, and still restores them", async () => {
@@ -443,7 +459,7 @@ describe("push_subscriptions (#560)", () => {
 			await runRestore(outDir, { force: true });
 			expect(pushWarnings(warn)).toHaveLength(1);
 			expect(pushWarnings(warn)[0]).toMatch(/VAPID_PUBLIC_KEY differs/);
-			expect(dbState.inserts.some((i) => /INTO push_subscriptions /.test(i.sql))).toBe(true);
+			expect(all("SELECT id FROM push_subscriptions")).toEqual([{ id: "p1" }]);
 
 			warn.mockClear();
 			vi.stubEnv("VAPID_PUBLIC_KEY", "");
@@ -461,25 +477,6 @@ describe("push_subscriptions (#560)", () => {
 		}
 	});
 
-	it("the key warning counts only the rows this restore inserted, not those kept from the target", async () => {
-		await backupWithSub("BKeyA");
-		vi.stubEnv("VAPID_PUBLIC_KEY", "BKeyB");
-		dbState.pushConflicts.add(SUB.endpoint); // the only row is already there: nothing inserted
-		const warn = vi.spyOn(logger, "warn");
-		try {
-			await runRestore(outDir, { force: true });
-			expect(pushWarnings(warn)).toHaveLength(0);
-			dbState.pushConflicts.clear();
-			warn.mockClear();
-			await runRestore(outDir, { force: true });
-			expect(pushWarnings(warn)[0]).toMatch(
-				/^\[restore\] push_subscriptions: 1 restored subscription\(s\)/,
-			);
-		} finally {
-			warn.mockRestore();
-		}
-	});
-
 	it("does not warn about keys when the backup recorded none", async () => {
 		await backupWithSub(undefined);
 		const warn = vi.spyOn(logger, "warn");
@@ -491,110 +488,95 @@ describe("push_subscriptions (#560)", () => {
 			warn.mockRestore();
 		}
 	});
-
-	it("an older backup without the table (schema ≥ 14) restores none and says why", async () => {
-		await backupWithSub("BKeyA");
-		// What every backup before #560 looks like: no file, and no count for it.
-		await fs.rm(path.join(outDir, "push_subscriptions.jsonl"));
-		const manifestPath = path.join(outDir, "manifest.json");
-		const manifest = JSON.parse(await fs.readFile(manifestPath, "utf-8"));
-		delete manifest.tables.push_subscriptions;
-		await fs.writeFile(manifestPath, JSON.stringify(manifest));
-		const warn = vi.spyOn(logger, "warn");
-		try {
-			await runRestore(outDir);
-			expect(
-				warn.mock.calls.some((c) =>
-					/push_subscriptions: no push_subscriptions\.jsonl although the backup is schema v14/.test(
-						String(c[0]),
-					),
-				),
-			).toBe(true);
-			expect(dbState.inserts.some((i) => /INTO push_subscriptions /.test(i.sql))).toBe(false);
-		} finally {
-			warn.mockRestore();
-		}
-	});
 });
 
 describe("runRestore", () => {
 	async function makeBackup(): Promise<void> {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("sessions", [{ session_id: "s1", user_id: "u1", status: "running" }]);
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: "s1", status: "running" }]);
 		await seedWorkspace("s1", { "s1/hello.txt": "hola" });
 		await runBackup(outDir);
 		// Wipe the "source" workspace so extraction is observable.
 		await fs.rm(path.join(WORKSPACE_ROOT, "s1"), { recursive: true });
-		dbState.tables.clear();
+		newHost();
 	}
 
-	it("round-trips: replays rows in FK order, flips running→stopped, extracts workspaces", async () => {
-		await makeBackup();
+	it("base and workspaces (.st/acp included) come back together, sessions stopped, and nothing to migrate", async () => {
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [
+			{ session_id: "s1", status: "running" },
+			{ session_id: "s2", status: "terminated" },
+		]);
+		seed("acp_agents", [
+			{
+				agent_id: "a1",
+				session_id: "s1",
+				owner_user_id: "u1",
+				name: "dev",
+				runtime: "r",
+				model: "m",
+			},
+		]);
+		await seedWorkspace("s1", {
+			"s1/hello.txt": "hola",
+			"s1/.st/acp/session.json": '{"id":"x"}',
+			"s1/.st/acp/msg-7.log": "line\n",
+		});
+		// Some history and a deletion: AUTOINCREMENT must not go back.
+		withDb(source, (db) => {
+			const m = db.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state) VALUES ('u1', 'owner', 'dev', 'request', ?, 'done')",
+			);
+			m.run("uno");
+			m.run("dos");
+			db.exec("DELETE FROM agent_messages WHERE id = 2");
+		});
+		await runBackup(outDir);
+		const before = all("SELECT * FROM agent_messages", source);
+		const ledger = all("SELECT * FROM schema_migrations ORDER BY version", source);
+		await fs.rm(path.join(WORKSPACE_ROOT, "s1"), { recursive: true });
+		newHost();
 
 		await runRestore(outDir);
 
-		// users insert precedes sessions insert (FK order).
-		const tablesInOrder = dbState.inserts.map((i) => /INTO (\w+)/.exec(i.sql)?.[1] ?? "?");
-		expect(tablesInOrder.indexOf("users")).toBeLessThan(tablesInOrder.indexOf("sessions"));
-		// INSERT OR REPLACE so a --force re-run converges.
-		expect(dbState.inserts[0]?.sql).toMatch(/^INSERT OR REPLACE INTO users/);
-		expect(dbState.inserts[0]?.params).toEqual(["u1", "diego"]);
-		// Previously-running sessions land stopped.
-		expect(dbState.updates).toHaveLength(1);
-		// Workspace files extracted back under WORKSPACE_ROOT.
-		const restored = await fs.readFile(path.join(WORKSPACE_ROOT, "s1", "hello.txt"), "utf-8");
-		expect(restored).toBe("hola");
+		expect((await fs.readdir(path.dirname(target))).sort()).toEqual(["db.sqlite"]);
+		expect(all("SELECT session_id, status, container_id FROM sessions ORDER BY 1")).toEqual([
+			{ session_id: "s1", status: "stopped", container_id: null },
+			{ session_id: "s2", status: "terminated", container_id: "c-s2" },
+		]);
+		expect(all("SELECT * FROM agent_messages")).toEqual(before);
+		const ws = (f: string) => fs.readFile(path.join(WORKSPACE_ROOT, "s1", f), "utf-8");
+		expect(await ws("hello.txt")).toBe("hola");
+		expect(await ws(".st/acp/session.json")).toBe('{"id":"x"}');
+		expect(await ws(".st/acp/msg-7.log")).toBe("line\n");
+
+		// As the server starts.
+		await openDb({ path: target });
+		try {
+			await migrateDb();
+		} finally {
+			await closeDb();
+		}
+		expect(all("SELECT * FROM schema_migrations ORDER BY version")).toEqual(ledger);
+		expect(all("SELECT seq FROM sqlite_sequence WHERE name = 'agent_messages'")).toEqual([
+			{ seq: 2 },
+		]);
 	});
 
-	it("--without-projects on a backup that has no projects is an ordinary complete restore", async () => {
+	it("refuses a backup newer than this code, a pre-4C one and an unknown manifest", async () => {
 		await makeBackup();
-		const info = vi.spyOn(logger, "info");
-		try {
-			await runRestore(outDir, { withoutProjects: true });
-			expect(info.mock.calls.some((c) => /\[restore\] complete/.test(String(c[0])))).toBe(true);
-		} finally {
-			info.mockRestore();
-		}
-	});
-
-	it("warns for a table the backup's schema has but its files lack (backup by an older backend)", async () => {
-		await makeBackup();
-		// A rollback backend writes the D1 ledger's version (v19) but exports
-		// only the tables it knows. This fixture's source is v12, so the v14,
-		// v16 and v18 tables are absent too: every one of them must be named.
-		const manifestPath = path.join(outDir, "manifest.json");
-		const manifest = JSON.parse(await fs.readFile(manifestPath, "utf-8"));
-		await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, schemaVersion: 19 }));
-		dbState.schemaVersion = 19;
-		const warn = vi.spyOn(logger, "warn");
-		try {
-			await runRestore(outDir);
-			const missing = warn.mock.calls
-				.map((c) => String(c[0]))
-				.filter((m) => /no \w+\.jsonl although/.test(m));
-			expect(missing.map((m) => /\[restore\] (\w+):/.exec(m)?.[1])).toEqual([
-				"push_subscriptions",
-				"claude_conversations",
-				"conversation_user_meta",
-				"projects",
-				"project_agents",
-				"agent_bindings",
-				"project_agent_creations",
-			]);
-		} finally {
-			warn.mockRestore();
-		}
-	});
-
-	it("does not warn for tables newer than the backup's schema", async () => {
-		await makeBackup(); // schema v12: every table since v16+ is legitimately absent
-		const warn = vi.spyOn(logger, "warn");
-		try {
-			await runRestore(outDir);
-			expect(warn.mock.calls.some((c) => /although/.test(String(c[0])))).toBe(false);
-		} finally {
-			warn.mockRestore();
-		}
+		await patchManifest((m) => {
+			m.schemaVersion = LATEST + 1;
+		});
+		await noWrites(() => runRestore(outDir), /is NEWER than this code's/);
+		await patchManifest((m) => {
+			m.version = 1;
+		});
+		await noWrites(() => runRestore(outDir), /tagged `pre-4c`/);
+		await patchManifest((m) => {
+			m.version = 3;
+		});
+		await noWrites(() => runRestore(outDir), /not a backup manifest this code understands/);
 	});
 
 	it("refuses a dir without manifest.json (interrupted backup)", async () => {
@@ -602,63 +584,212 @@ describe("runRestore", () => {
 		await expect(runRestore(outDir)).rejects.toThrow(/manifest\.json/);
 	});
 
-	it("refuses a non-empty target without --force, proceeds with it", async () => {
+	it("an existing database is replaced only with --force: none of its rows stay", async () => {
 		await makeBackup();
-		dbState.tables.set("users", [{ id: "existing", username: "x" }]);
-		await expect(runRestore(outDir)).rejects.toThrow(/--force/);
-		expect(dbState.inserts).toHaveLength(0);
+		await fs.copyFile(template, target);
+		seed("users", [{ id: "other", username: "other" }], target);
+		await noWrites(() => runRestore(outDir), /not empty .* --force/s);
+		const info = vi.spyOn(logger, "info");
 		await runRestore(outDir, { force: true });
-		expect(dbState.inserts.length).toBeGreaterThan(0);
+		const logged = info.mock.calls.map((c) => String(c[0])).join("\n");
+		info.mockRestore();
+		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
+		// …in the live file: the replaced one is kept whole, and named.
+		const [kept, ...more] = await replaced();
+		expect(more).toEqual([]);
+		expect(all("SELECT id FROM users", kept)).toEqual([{ id: "other" }]);
+		expect(all("PRAGMA integrity_check", kept)).toEqual([{ integrity_check: "ok" }]);
+		expect(logged).toContain(`kept as ${kept}`);
+	});
+
+	it("a rename that fails leaves the database live, under one name", async () => {
+		await makeBackup();
+		await fs.copyFile(template, target);
+		const rename = vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("EIO"));
+		try {
+			await expect(runRestore(outDir, { force: true })).rejects.toThrow("EIO");
+		} finally {
+			rename.mockRestore();
+		}
+		expect(await fs.readdir(path.dirname(target))).toEqual(["db.sqlite"]);
+	});
+
+	it("leaves nothing of the previous installation: a killed writer's -wal and -shm are gone", async () => {
+		await makeBackup();
+		await fs.copyFile(template, target);
+		const writer = await holdOpen(
+			target,
+			"INSERT INTO users (id, username, password_hash) VALUES ('wal', 'wal', 'x')",
+		);
+		await stop(writer);
+		expect(existsSync(`${target}-wal`)).toBe(true);
+		await runRestore(outDir, { force: true });
+		const [kept] = await replaced();
+		expect((await fs.readdir(path.dirname(target))).sort()).toEqual([
+			"db.sqlite",
+			path.basename(kept!),
+		]);
+		// What was only in the -wal is in the kept file.
+		expect(all("SELECT id FROM users", kept)).toEqual([{ id: "wal" }]);
+		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
+
+		// A -wal with no database beside it would be replayed into the new one.
+		const orphan = path.join(dbDir, "orphan.sqlite");
+		await fs.copyFile(template, orphan);
+		const w2 = await holdOpen(
+			orphan,
+			"INSERT INTO users (id, username, password_hash) VALUES ('wal', 'wal', 'x')",
+		);
+		await stop(w2);
+		await fs.rm(target);
+		await fs.rm(kept!);
+		await fs.copyFile(`${orphan}-wal`, `${target}-wal`);
+		await noWrites(() => runRestore(outDir), /--force/);
+		await runRestore(outDir, { force: true });
+		expect(await fs.readdir(path.dirname(target))).toEqual(["db.sqlite"]);
+		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
+	});
+
+	it("refuses while another process has the database open, idle, with and without --force", async () => {
+		await makeBackup();
+		await fs.copyFile(template, target);
+		const backend = await holdOpen(
+			target,
+			"INSERT INTO users (id, username, password_hash) VALUES ('live', 'live', 'x')",
+		);
+		try {
+			await noWrites(() => runRestore(outDir), /--force/);
+			await noWrites(() => runRestore(outDir, { force: true }), /is open in another process/);
+			expect(all("SELECT id FROM users")).toEqual([{ id: "live" }]);
+		} finally {
+			await stop(backend);
+		}
+		await runRestore(outDir, { force: true });
+		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
+	});
+
+	it("refuses while the real module has the database open, with --force", async () => {
+		await makeBackup();
+		await fs.copyFile(template, target);
+		await openDb({ path: target });
+		try {
+			await noWrites(() => runRestore(outDir, { force: true }), /is open in another process/);
+		} finally {
+			await closeDb();
+		}
+		await runRestore(outDir, { force: true });
+	});
+
+	it("a target that is not a database: says what to do by hand, with --force too", async () => {
+		await makeBackup();
+		await fs.writeFile(target, "this is not a database ".repeat(100));
+		await noWrites(
+			() => runRestore(outDir, { force: true }),
+			/cannot tell whether .* errcode 26.*move that file .* by hand/s,
+		);
+	});
+
+	it("nobody can open the target while its workspaces are being extracted", async () => {
+		await makeBackup();
+		await fs.copyFile(template, target);
+		const info = vi.spyOn(logger, "info");
+		let seen: unknown = null;
+		info.mockImplementation((m: unknown) => {
+			if (!/^\[restore\] workspace s1/.test(String(m))) return;
+			try {
+				execFileSync(
+					process.execPath,
+					[
+						"-e",
+						'new (require("node:sqlite").DatabaseSync)(process.argv[1]).prepare("PRAGMA journal_mode = WAL").all()',
+						target,
+					],
+					{ stdio: "pipe" },
+				);
+				seen = "opened";
+			} catch (err) {
+				seen = String((err as { stderr: Buffer }).stderr);
+			}
+		});
+		try {
+			await runRestore(outDir, { force: true });
+		} finally {
+			info.mockRestore();
+		}
+		expect(seen).toMatch(/database is locked/);
+	});
+
+	it("a restore that fails while extracting installs no database on a new host", async () => {
+		await makeBackup();
+		// A file where the workspace's directory goes.
+		await fs.writeFile(path.join(WORKSPACE_ROOT, "s1"), "");
+		await fs.chmod(WORKSPACE_ROOT, 0o500);
+		try {
+			await expect(runRestore(outDir)).rejects.toThrow();
+		} finally {
+			await fs.chmod(WORKSPACE_ROOT, 0o700);
+		}
+		expect(await fs.readdir(path.dirname(target))).toEqual([]);
+		// The same command is the way forward.
+		await fs.rm(path.join(WORKSPACE_ROOT, "s1"));
+		await runRestore(outDir);
+		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
+	});
+
+	it.each([
+		[
+			"one byte changed",
+			async (f: string) => {
+				const b = await fs.readFile(f);
+				b[b.length - 10] = (b[b.length - 10]! + 1) & 255;
+				await fs.writeFile(f, b);
+			},
+			/sha256/,
+		],
+		["cut short", (f: string) => fs.truncate(f, 8192), /is 8192 bytes, the manifest says/],
+		["missing", (f: string) => fs.rm(f), /database was refused/],
+		[
+			"with a -wal beside it",
+			(f: string) => fs.writeFile(`${f}-wal`, "x"),
+			/db\.sqlite-wal is next to/,
+		],
+	])("a snapshot that is not the manifest's (%s) refuses before any write", async (_n, damage, error) => {
+		await makeBackup();
+		await damage(path.join(outDir, "db.sqlite"));
+		await noWrites(() => runRestore(outDir), error);
+	});
+
+	it("a manifest that counts other rows refuses before any write", async () => {
+		await makeBackup();
+		await patchManifest((m) => {
+			m.tables.users = 2;
+		});
+		await noWrites(() => runRestore(outDir), /users: 1 row\(s\), the manifest says 2/);
 	});
 
 	it("aborts before any write when the key can't decrypt a sampled secret — even with --force", async () => {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("sessions", [{ session_id: "s1", user_id: "u1", status: "stopped" }]);
-		// A secret encrypted under a DIFFERENT key than the env's.
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: "s1", status: "stopped" }]);
 		const blob = encryptSecret("super-secret");
-		const foreign = { ...blob, tag: Buffer.alloc(16, 1).toString("base64") };
-		dbState.tables.set("session_configs", [
-			{
-				session_id: "s1",
-				env_vars_json: JSON.stringify([{ name: "K", type: "secret", ...foreign }]),
-			},
-		]);
-		await runBackup(outDir);
-		dbState.tables.clear();
-
-		await expect(runRestore(outDir, { force: true })).rejects.toThrow(/SECRETS_ENCRYPTION_KEY/);
-		expect(dbState.inserts).toHaveLength(0);
-	});
-
-	it("passes the key check when the sampled secret decrypts", async () => {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("sessions", [{ session_id: "s1", user_id: "u1", status: "stopped" }]);
-		const blob = encryptSecret("super-secret");
-		dbState.tables.set("session_configs", [
+		seed("session_configs", [
 			{
 				session_id: "s1",
 				env_vars_json: JSON.stringify([{ name: "K", type: "secret", ...blob }]),
 			},
 		]);
 		await runBackup(outDir);
-		dbState.tables.clear();
-
+		newHost();
+		const key = process.env.SECRETS_ENCRYPTION_KEY;
+		process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+		_clearKeyCacheForTesting();
+		try {
+			await noWrites(() => runRestore(outDir, { force: true }), /SECRETS_ENCRYPTION_KEY/);
+		} finally {
+			process.env.SECRETS_ENCRYPTION_KEY = key;
+			_clearKeyCacheForTesting();
+		}
 		await runRestore(outDir);
-		expect(dbState.inserts.length).toBeGreaterThan(0);
-	});
-
-	it("rejects a tampered JSONL row whose column name smuggles SQL", async () => {
-		await makeBackup();
-		// Values are parameterized; column NAMES are interpolated — a key
-		// like this would otherwise become `INSERT INTO users (id) SELECT
-		// ... --) VALUES (?)`, valid SQLite that fires after both the
-		// --force and key guards have passed.
-		await fs.writeFile(
-			path.join(outDir, "users.jsonl"),
-			`${JSON.stringify({ "id) SELECT password_hash FROM users--": "x" })}\n`,
-		);
-		await expect(runRestore(outDir)).rejects.toThrow(/unsafe column name/);
-		expect(dbState.inserts).toHaveLength(0);
+		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
 	});
 
 	it("rejects a tampered workspace tarball with out-of-scope paths", async () => {
@@ -678,21 +809,26 @@ describe("runRestore", () => {
 		await fs.rm(evilDir, { recursive: true, force: true });
 	});
 
-	// AUD-05, the rest of the global preflight: what the backup's own files
-	// can tell is decided before the first write (migrateDb is one), so a
-	// damaged backup never leaves tables restored and workspaces not.
+	// What the backup's own files can tell is decided before the first write,
+	// so a damaged backup never leaves one half restored.
+	const dirState = async () => {
+		const out: string[] = [];
+		for (const d of [path.dirname(target), WORKSPACE_ROOT]) {
+			for (const e of (await fs.readdir(d)).sort()) {
+				const st = await fs.lstat(path.join(d, e));
+				// A reader may touch -wal and -shm; the database and the rest may not change.
+				out.push(/-(wal|shm)$/.test(e) ? e : `${e} ${st.ino} ${st.size} ${st.mtimeMs}`);
+			}
+		}
+		return out;
+	};
 	async function noWrites(run: () => Promise<void>, error: RegExp): Promise<void> {
-		const db = await import("./db.js");
-		vi.mocked(db.d1Query).mockClear();
-		vi.mocked(db.migrateDb).mockClear();
-		dbState.inserts.length = 0;
+		const before = await dirState();
 		await expect(run()).rejects.toThrow(error);
-		expect(db.migrateDb).not.toHaveBeenCalled();
-		expect(db.d1Query).not.toHaveBeenCalled();
-		expect(dbState.inserts).toHaveLength(0);
+		expect(await dirState()).toEqual(before);
 	}
 
-	it("a tampered workspace tarball refuses before any D1 call, migrateDb included", async () => {
+	it("a tampered workspace tarball refuses before any write", async () => {
 		await makeBackup();
 		const evilDir = mkdtempSync(path.join(os.tmpdir(), "st-evil-"));
 		await fs.mkdir(path.join(evilDir, "other"), { recursive: true });
@@ -707,7 +843,7 @@ describe("runRestore", () => {
 		await fs.rm(evilDir, { recursive: true, force: true });
 	});
 
-	it("a truncated workspace tarball refuses before any D1 call", async () => {
+	it("a truncated workspace tarball refuses before any write", async () => {
 		await makeBackup();
 		const tar = path.join(outDir, "workspaces", "s1.tar.gz");
 		const bytes = await fs.readFile(tar);
@@ -715,7 +851,7 @@ describe("runRestore", () => {
 		await noWrites(() => runRestore(outDir), /./);
 	});
 
-	it("a workspace the manifest lists without its tarball refuses before any D1 call", async () => {
+	it("a workspace the manifest lists without its tarball refuses before any write", async () => {
 		await makeBackup();
 		await fs.rm(path.join(outDir, "workspaces", "s1.tar.gz"));
 		await noWrites(
@@ -724,40 +860,10 @@ describe("runRestore", () => {
 		);
 	});
 
-	it("an unsafe column name or a line that is not JSON refuses before any D1 call", async () => {
-		await makeBackup();
-		const users = path.join(outDir, "users.jsonl");
-		const good = await fs.readFile(users, "utf8");
-		await fs.writeFile(users, `${JSON.stringify({ "id) SELECT 1--": "x" })}\n`);
-		await noWrites(() => runRestore(outDir), /unsafe column name/);
-		await fs.writeFile(users, `${good}{"id": \n`);
-		await noWrites(() => runRestore(outDir), /users\.jsonl is not readable JSONL/);
-	});
-
-	it("a dump cut at a line boundary, or missing, refuses before any D1 call", async () => {
-		await makeBackup();
-		const users = path.join(outDir, "users.jsonl");
-		const lines = (await fs.readFile(users, "utf8")).split("\n").filter((l) => l !== "");
-		expect(lines.length).toBeGreaterThan(0);
-		await fs.writeFile(
-			users,
-			lines
-				.slice(0, -1)
-				.map((l) => `${l}\n`)
-				.join(""),
-		);
-		await noWrites(
-			() => runRestore(outDir),
-			new RegExp(`users\\.jsonl has ${lines.length - 1} rows, the manifest says ${lines.length}`),
-		);
-		await fs.rm(users);
-		await noWrites(() => runRestore(outDir), /users\.jsonl has 0 rows, the manifest says/);
-	});
-
 	// tar makes a hard link with link(2) against whatever the target names
 	// under WORKSPACE_ROOT: a member `s1/x link to s2/secret` would put the
 	// OTHER session's file, same inode, inside s1's bind mount.
-	it("a hard link to a file that is not in the tarball refuses before any D1 call, and links nothing", async () => {
+	it("a hard link to a file that is not in the tarball refuses before any write, and links nothing", async () => {
 		await makeBackup();
 		const src = mkdtempSync(path.join(os.tmpdir(), "st-evil-hl-"));
 		await fs.mkdir(path.join(src, "s1"));
@@ -789,7 +895,7 @@ describe("runRestore", () => {
 		[".st-control/s1/recreate-attempt.json"],
 		[".conversations/s1/REVOKED"],
 		[".conversations/s1/c1.events.jsonl"],
-	])("a hard link to %s — a member, but not the session's content — refuses before any D1 call", async (target) => {
+	])("a hard link to %s — a member, but not the session's content — refuses before any write", async (target) => {
 		await makeBackup();
 		const src = mkdtempSync(path.join(os.tmpdir(), "st-evil-hl2-"));
 		await fs.mkdir(path.join(src, "s1"));
@@ -811,8 +917,8 @@ describe("runRestore", () => {
 	});
 
 	it("hard links inside a workspace (files and symlinks) back up and restore still linked", async () => {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("sessions", [{ session_id: "s1", user_id: "u1", status: "stopped" }]);
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: "s1", status: "stopped" }]);
 		await seedWorkspace("s1", {
 			"s1/a.txt": "same",
 			"s1/link to/odd name": "odd",
@@ -826,7 +932,7 @@ describe("runRestore", () => {
 		await fs.link(path.join(ws, "l1"), path.join(ws, "l2"));
 		await runBackup(outDir);
 		await fs.rm(ws, { recursive: true });
-		dbState.tables.clear();
+		newHost();
 		await runRestore(outDir);
 		const ino = async (f: string) => (await fs.lstat(path.join(ws, f))).ino;
 		expect(await ino("b.txt")).toBe(await ino("a.txt"));
@@ -836,7 +942,7 @@ describe("runRestore", () => {
 		expect(await fs.readFile(path.join(ws, "b.txt"), "utf8")).toBe("same");
 	});
 
-	it("a tarball that is not the one the manifest counted refuses before any D1 call", async () => {
+	it("a tarball that is not the one the manifest counted refuses before any write", async () => {
 		await makeBackup();
 		// A valid, in-scope tarball of the same session — just not this backup's.
 		const src = mkdtempSync(path.join(os.tmpdir(), "st-stale-"));
@@ -885,8 +991,8 @@ describe("runBackup with a live workspace", () => {
 
 	beforeEach(async () => {
 		await fs.rm(ctlPath, { force: true });
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("sessions", [{ session_id: "s1", user_id: "u1", status: "running" }]);
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: "s1", status: "running" }]);
 		await seedWorkspace("s1", {
 			"s1/hello.txt": "hola",
 			"s1/.claude/projects/p/log.jsonl": "{}\n",
@@ -923,7 +1029,7 @@ describe("runBackup with a live workspace", () => {
 		});
 		// Restorable: the real tarball round-trips.
 		await fs.rm(path.join(WORKSPACE_ROOT, "s1"), { recursive: true });
-		dbState.tables.clear();
+		newHost();
 		await runRestore(outDir);
 		expect(await fs.readFile(path.join(WORKSPACE_ROOT, "s1", "hello.txt"), "utf-8")).toBe("hola");
 	});
@@ -1037,12 +1143,13 @@ describe("restore of the leftover capture/control data", () => {
 	};
 
 	async function backupThenLoseWorkspaceRoot(): Promise<void> {
-		dbState.tables.set("users", [{ id: "u1", username: "diego" }]);
-		dbState.tables.set("sessions", [{ session_id: SID, user_id: "u1", status: "running" }]);
+		process.env.DB_PATH = source;
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: SID, status: "running" }]);
 		await runBackup(outDir);
 		for (const e of await fs.readdir(WORKSPACE_ROOT))
 			await fs.rm(live(e), { recursive: true, force: true });
-		dbState.tables.clear();
+		newHost();
 	}
 
 	async function seedSource(): Promise<void> {
@@ -1130,7 +1237,7 @@ describe("restore of the leftover capture/control data", () => {
 				planted.split("/").slice(0, 2).join("/"),
 			]);
 			await expect(runRestore(outDir)).rejects.toThrow(/not a plain file or directory/);
-			expect(dbState.inserts).toHaveLength(0);
+			expect(existsSync(target)).toBe(false);
 			expect(await has(live(".st-control", SID))).toBe(false);
 			expect(await has(live(".conversations", SID))).toBe(false);
 			await fs.rm(src, { recursive: true, force: true });
@@ -1189,7 +1296,7 @@ describe("restore of the leftover capture/control data", () => {
 			".conversations",
 		]);
 		await expect(runRestore(outDir)).rejects.toThrow(/not a session of this backup/);
-		expect(dbState.inserts).toHaveLength(0);
+		expect(existsSync(target)).toBe(false);
 		expect(await has(live(".conversations", "victim", "LIFTED"))).toBe(false);
 		await fs.rm(src, { recursive: true, force: true });
 	});

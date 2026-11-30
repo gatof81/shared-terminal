@@ -755,8 +755,11 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			let row = hasProject
 				? await acp.setProject(owner, req.params.name, projectId as string | null)
 				: null;
-			if (hasModel) row = await acp.setModel(owner, req.params.name, model as string);
-			if (hasEffort) row = await acp.setEffort(owner, req.params.name, effort ?? null);
+			if (hasModel || hasEffort)
+				row = await acp.setModelEffort(owner, req.params.name, {
+					...(hasModel ? { model: model as string } : {}),
+					...(hasEffort ? { effort: effort ?? null } : {}),
+				});
 			if (hasSlots) row = await acp.setMaxConcurrency(owner, req.params.name, slots as number);
 			if (!row) return void res.status(404).json({ error: "not-found" });
 			res.json(agentView(row, await acp.loads(owner)));
@@ -1115,13 +1118,15 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 				res.on("close", () => gone.abort());
 				const woken = await acp.waitForWork(agent, slot, mark, CLAIM_WAIT_MS, gone.signal);
 				if (gone.signal.aborted) return;
-				res.setHeader("X-ST-Waited", "1");
+				// Not at shutdown: a runner claims again at once after a wait that ran,
+				// and this one did not (it would loop as fast as the backend answers).
+				if (!acp.waitingStopped) res.setHeader("X-ST-Waited", "1");
 				if (woken) msg = await claim();
 			}
 			// Nothing read before the wait is used after it: what the answer says about
 			// the agent and its work is read here, once, for all three answers. The
-			// model and effort come from the agent's current row (setModel/setEffort
-			// update it and publish {type:"agents"}, which ends the wait), so a change
+			// model and effort come from the agent's current row (setModelEffort
+			// updates it and publishes {type:"agents"}, which ends the wait), so a change
 			// made while the claim waited reaches the runner with this very answer and
 			// it switches while idle, before the next message.
 			const now = acp.current(agent);

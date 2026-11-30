@@ -1,13 +1,14 @@
 /**
- * migrateCheck.ts — the release gate for migration v20 (#627) against a
- * fixture backup directory shaped like `npm run backup`'s output (schema
- * v19): PASS on intact data, FAIL on every check it promises, no network,
- * no D1 credentials, and nothing of a row's content in what it prints.
+ * migrateCheck.ts — the release gate for a migration against a real backup
+ * directory of an older schema: PASS on intact data, FAIL on every check it
+ * promises, no network, and nothing of a row's content in what it prints.
  */
 import { promises as fs } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { inspectSnapshot } from "./dbSnapshot.js";
 import { formatReport, RefusedError, runMigrateCheck } from "./migrateCheck.js";
 
 const SECRET = "SENTINEL-secret-value-0f9e8d7c";
@@ -20,25 +21,44 @@ let dir: string;
 const realFetch = globalThis.fetch;
 let netCalls: string[];
 
-async function writeBackup(
-	tables: Record<string, Array<Record<string, unknown>>>,
-	manifest: Record<string, unknown> = {},
-) {
-	for (const [name, rows] of Object.entries(tables)) {
-		await fs.writeFile(
-			path.join(dir, `${name}.jsonl`),
-			rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length > 0 ? "\n" : ""),
-		);
-	}
+const { DatabaseSync } = createRequire(__filename)("node:sqlite") as typeof import("node:sqlite");
+
+/** A backup of a database at `version`, through the real ledger path, holding these rows. */
+async function writeBackup(tables: Record<string, Array<Record<string, unknown>>>, version = 19) {
+	const { MIGRATIONS, closeDb, migrateDb, openDb } = await import("./db.js");
+	const file = path.join(dir, "db.sqlite");
+	await openDb({ path: file, create: true });
+	const db = new DatabaseSync(file);
+	db.exec(
+		"CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
+	);
+	// Recorded beforehand, the versions above it are not applied.
+	const hold = db.prepare(
+		"INSERT INTO schema_migrations (version, description) VALUES (?, 'held')",
+	);
+	for (const m of MIGRATIONS) if (m.version > version) hold.run(m.version);
+	await migrateDb();
+	db.prepare("DELETE FROM schema_migrations WHERE version > ?").run(version);
+	for (const [name, rows] of Object.entries(tables))
+		for (const r of rows)
+			db.prepare(
+				`INSERT INTO ${name} (${Object.keys(r).join(", ")}) VALUES (${Object.keys(r)
+					.map(() => "?")
+					.join(", ")})`,
+			).run(...Object.values(r));
+	await closeDb();
+	db.exec("PRAGMA journal_mode = DELETE");
+	db.close();
+	const { sha256, bytes, schemaVersion, tables: counts } = await inspectSnapshot(file);
 	await fs.writeFile(
 		path.join(dir, "manifest.json"),
 		JSON.stringify({
-			version: 1,
+			version: 2,
 			createdAt: "2026-11-13T10:00:00.000Z",
-			schemaVersion: 19,
-			tables: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length])),
+			schemaVersion,
+			database: { sha256, bytes },
+			tables: counts,
 			workspaces: {},
-			...manifest,
 		}),
 	);
 }
@@ -95,9 +115,7 @@ beforeEach(async () => {
 		netCalls.push(String(url));
 		throw new Error("network used");
 	}) as typeof fetch;
-	vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
-	vi.stubEnv("CLOUDFLARE_API_TOKEN", "");
-	vi.stubEnv("D1_DATABASE_ID", "");
+	vi.stubEnv("DB_PATH", "");
 });
 afterEach(async () => {
 	globalThis.fetch = realFetch;
@@ -115,8 +133,6 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.schemaTo).toBe(30);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
-			jsonlRows: 2,
-			manifestRows: 2,
 			rowsBefore: 2,
 			rowsAfter: 2,
 			ok: true,
@@ -124,14 +140,11 @@ describe("db:migrate-check (release gate)", () => {
 		expect(by.sessions).toMatchObject({ rowsBefore: 2, rowsAfter: 2, ok: true });
 		expect(by.sessions?.hashAfter).toBe(by.sessions?.hashBefore);
 		expect(by.sessions?.hashBefore).toMatch(/^[0-9a-f]{64}$/);
-		// Tables the backup has no file for load as 0 rows, like restore.
-		expect(by.templates).toMatchObject({ jsonlRows: null, rowsBefore: 0, ok: true });
-		expect(r.foreignKeys).toEqual({ before: 0, after: 0 });
+		expect(by.templates).toMatchObject({ rowsBefore: 0, ok: true });
+		expect(by.schema_migrations).toBeUndefined();
+		expect(r.foreignKeys).toBe(0);
 		expect(r.integrity).toBe("ok");
-		// No network, no D1: the only fetch during the run was the local one,
-		// and the real one (the stub here) was never reached.
 		expect(netCalls).toEqual([]);
-		expect(globalThis.fetch).not.toBe(realFetch); // our stub is back in place
 		const text = formatReport(dir, r);
 		expect(text).toMatch(/\nPASS$/);
 		expect(text).not.toContain(SECRET);
@@ -185,45 +198,51 @@ describe("db:migrate-check (release gate)", () => {
 		);
 	});
 
-	it("FAIL on a foreign-key violation in the data, and on a count that disagrees with the manifest", async () => {
-		const f = fixture();
-		f.sessions_port_mappings.push({
-			session_id: "9f9f9f9f-0000-4000-8000-000000000000",
-			container_port: 8080,
-			host_port: 8080,
-			is_public: 1,
+	it("FAIL when the migration leaves a foreign-key violation, rows in a new table, or drops a table", async () => {
+		await writeBackup(fixture());
+		const { migrateDb, d1Query } = await import("./db.js");
+		const r = await runMigrateCheck(dir, {
+			migrate: async () => {
+				await migrateDb();
+				await d1Query("PRAGMA foreign_keys = OFF");
+				await d1Query(
+					"INSERT INTO agent_works (owner_user_id, id, agent_id, branch, port_base, state, created_by) VALUES ('nobody', 'w', 'a', 'b', 20000, 'active', 'x')",
+				);
+				await d1Query("DROP TABLE templates");
+			},
 		});
-		await writeBackup(f, { tables: { users: 5 } });
-		const r = await runMigrateCheck(dir);
 		expect(r.ok).toBe(false);
-		expect(r.foreignKeys).toEqual({ before: 1, after: 1 });
 		expect(r.failures).toEqual(
 			expect.arrayContaining([
-				"foreign_key_check: 1 violation(s) after the migration",
-				"users: 2 row(s) in the file, manifest says 5",
+				"templates: the table is gone",
+				"agent_works: new table has 1 row(s) after the migration",
+				expect.stringMatching(/^foreign_key_check: \d+ violation/),
 			]),
 		);
 	});
 
-	it("a row that does not load is reported by column NAME and constraint class, never by value", async () => {
+	it("the hash sees what node:sqlite does not read: past a NUL, past 2^53, and the type", async () => {
 		const f = fixture();
-		f.users.push({ id: U1, username: SECRET, password_hash: SECRET, is_admin: 0 }); // duplicate id
-		(f.sessions[0] as Record<string, unknown>).no_such_column = SECRET;
+		(f.sessions[0] as Record<string, unknown>).name = `a\0${SECRET}`;
+		(f.session_configs[0] as Record<string, unknown>).cpu_limit = 2n ** 60n;
 		await writeBackup(f);
-		const r = await runMigrateCheck(dir);
-		expect(r.ok).toBe(false);
-		expect(r.failures).toEqual(
-			expect.arrayContaining([
-				"users: row 3 not loaded (UNIQUE constraint failed)",
-				"sessions: row 1 not loaded (unknown column no_such_column)",
-			]),
-		);
-		expect(formatReport(dir, r)).not.toContain(SECRET);
-		expect(JSON.stringify(r)).not.toContain(SECRET);
+		expect((await runMigrateCheck(dir)).failures).toEqual([]);
+		const { migrateDb, d1Query } = await import("./db.js");
+		const r = await runMigrateCheck(dir, {
+			migrate: async () => {
+				await migrateDb();
+				await d1Query("UPDATE sessions SET name = 'a' || char(0) || 'b' WHERE name LIKE 'a%'");
+				await d1Query("UPDATE session_configs SET cpu_limit = cpu_limit + 1");
+			},
+		});
+		expect(r.failures).toEqual([
+			"session_configs: content of the pre-existing columns changed",
+			"sessions: content of the pre-existing columns changed",
+		]);
 	});
 
 	it("PASS from a v20 backup to the latest (v30): data unchanged, the ACP tables new and empty", async () => {
-		await writeBackup(fixture(), { schemaVersion: 20 });
+		await writeBackup(fixture(), 20);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
@@ -238,15 +257,18 @@ describe("db:migrate-check (release gate)", () => {
 		expect(netCalls).toEqual([]);
 	});
 
-	it("refuses a backup already at the build's latest migration, a directory without a manifest, and a manifest it does not understand", async () => {
-		await writeBackup(fixture(), { schemaVersion: 30 });
+	it("refuses a backup already at the build's latest migration, a directory without a manifest, and a manifest or a database that is not what it says", async () => {
+		await writeBackup(fixture(), 30);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
+		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
+		await expect(runMigrateCheck(dir)).rejects.toThrow(/the manifest says/);
+		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await fs.rm(path.join(dir, "manifest.json"));
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/no readable manifest.json/);
-		await fs.writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 2 }));
+		await fs.writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 3 }));
 		await expect(runMigrateCheck(dir)).rejects.toThrow(
-			/not a backup manifest this tool understands/,
+			/not a backup manifest this code understands/,
 		);
 		expect(netCalls).toEqual([]);
 	});
@@ -283,7 +305,7 @@ describe("db:migrate-check (release gate)", () => {
 				note: "agent not authenticated",
 			},
 		];
-		await writeBackup(t, { schemaVersion: 21 });
+		await writeBackup(t, 21);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);

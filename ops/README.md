@@ -31,7 +31,8 @@ logic, it lands here first, with a test. The copy on the host is then updated fr
 
 `backup/st-backup-nas.sh` replaces the mirror (`rsync --delete` of the host's last seven backups):
 
-1. `run` makes a backup and checks it against its own manifest.
+1. `run` makes a backup and checks it against its own manifest. The database snapshot is opened
+   read-only and immutable: the host's SQLite never opens the live file and creates nothing.
 2. It copies it to the NAS and compares the NAS's checksums with the local files.
 3. Only then it uploads `<name>.COMPLETE`. That marker is the publication: a directory without it
    is reported by `status`, never counted and never removed.

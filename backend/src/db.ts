@@ -1,56 +1,34 @@
 /**
- * db.ts — Cloudflare D1 database client.
+ * db.ts — the backend's database: one local SQLite file (`DB_PATH`).
  *
- * All session & user data lives on Cloudflare D1 (serverless SQLite).
- * Accessed via the D1 HTTP API from the home server backend.
+ * The connection lives in a worker thread (dbWorker.ts): one connection, one
+ * statement at a time, in the order the calls were made. This side normalises
+ * the parameters, bounds the queue and tells a statement that was not applied
+ * from one whose outcome is unknown.
  *
- * Required env vars:
- *   CLOUDFLARE_ACCOUNT_ID
- *   CLOUDFLARE_API_TOKEN
- *   D1_DATABASE_ID
+ * The backend process never opens the database, its `-wal` or its `-shm`
+ * through `fs` — `stat` only. Closing ANY descriptor of those files drops
+ * every POSIX lock SQLite holds on them in the whole process (#865, T0).
  */
 
-import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import { logger } from "./logger.js";
-
-const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID ?? "";
-const API_TOKEN = process.env.CLOUDFLARE_API_TOKEN ?? "";
-const DATABASE_ID = process.env.D1_DATABASE_ID ?? "";
-// Lab/test seam only: points the client at a D1-compatible endpoint (e.g. the
-// SQLite shim in experiments/acp-agents/d1-shim.mjs) so an experimental backend
-// can run without touching a real D1. Unset ⇒ Cloudflare, byte-identical.
-const D1_API_BASE = (process.env.D1_API_BASE ?? "https://api.cloudflare.com").replace(/\/+$/, "");
 
 interface D1QueryResult<T = Record<string, unknown>> {
 	results: T[];
 	success: boolean;
-	meta: { changes: number; duration: number; last_row_id: number; rows_read?: number };
-}
-
-interface D1ApiResponse<T = Record<string, unknown>> {
-	result: D1QueryResult<T>[];
-	success: boolean;
-	errors: Array<{ code: number; message: string }>;
+	meta: { changes: number; duration: number; last_row_id: number };
 }
 
 // Process-local counter of every `d1Query` call, surfaced via
-// `GET /api/admin/stats` (#241). Resets on every backend restart.
-// CLAUDE.md flags D1 round-trips as the expensive thing on hot
-// paths — exposing the count gives operators a way to spot a
-// runaway D1-spammer (e.g. an in-flight request loop) without
-// SSHing the host.
-//
-// Bumped at the top of `d1Query` so retried/failed calls are
-// counted too — a 500 from D1 still consumed quota, and that's
-// what the operator wants to see.
-//
-// Non-zero baseline is EXPECTED on a fresh boot: `migrateDb()`
-// issues its ledger check (and, when migrations are pending, their
-// DDL) before the first operator request lands. Steady-state boots
-// read ~2 (#349 ledger: CREATE IF NOT EXISTS + SELECT); a first boot
-// on a fresh or pre-ledger DB spikes to ~30+ while the recorded
-// migrations apply. Either is the migration baseline, not unexpected
-// activity.
+// `GET /api/admin/stats` (#241). Resets on every backend restart. Bumped at
+// the top of `d1Query` so failed calls are counted too. A fresh boot starts
+// above zero: `migrateDb()` runs its ledger check before the first request.
 let d1CallsSinceBoot = 0;
 
 /** Read-only counter accessor for the admin stats endpoint. */
@@ -62,154 +40,363 @@ export function getD1CallsSinceBoot(): number {
  *  other. Production code never calls this. */
 export function __resetD1CallsForTests(): void {
 	d1CallsSinceBoot = 0;
-	rowsReadSinceBoot = 0;
-	readsByStatement.clear();
 }
 
-// Rows read, as D1 reports them in each answer's `meta.rows_read` — the unit
-// Cloudflare's daily read limit counts, not the number of calls. The total and
-// a per-statement breakdown, process-local like the call counter, are what
-// tell which query spends the quota. Statements are keyed by their normalised
-// text (never params: those can carry secrets): an ~80-char readable prefix
-// plus a short hash of the whole text, since many statements share a prefix
-// (`SELECT c.*, (SELECT COUNT(*) …` is both a topic and the topic list). The
-// map is bounded: past READS_MAX_KEYS a new statement lands in one "(other)"
-// bucket, so a caller building SQL dynamically cannot grow it without limit.
-let rowsReadSinceBoot = 0;
-const READS_MAX_KEYS = 200;
-const READS_OTHER = "(other)";
-const readsByStatement = new Map<string, { queries: number; rowsRead: number }>();
+// ── Errors ──────────────────────────────────────────────────────────────────
 
-function recordRowsRead(sql: string, rowsRead: unknown): void {
-	if (typeof rowsRead !== "number" || !Number.isFinite(rowsRead) || rowsRead < 0) return;
-	rowsReadSinceBoot += rowsRead;
-	const norm = sql.replace(/\s+/g, " ").trim();
-	let key = `${norm.slice(0, 80)} #${createHash("sha1").update(norm).digest("hex").slice(0, 8)}`;
-	if (!readsByStatement.has(key) && readsByStatement.size >= READS_MAX_KEYS) key = READS_OTHER;
-	const e = readsByStatement.get(key) ?? { queries: 0, rowsRead: 0 };
-	e.queries++;
-	e.rowsRead += rowsRead;
-	readsByStatement.set(key, e);
+/** What SQLite said, when it was SQLite. */
+interface SqliteErrorInfo {
+	code?: string;
+	errcode?: number;
 }
-
-/** Rows read since boot and the `top` statements by rows read, for the admin stats endpoint. */
-export function getD1RowsRead(top = 10): {
-	rowsReadSinceBoot: number;
-	topStatements: Array<{ statement: string; queries: number; rowsRead: number }>;
-} {
-	return {
-		rowsReadSinceBoot,
-		topStatements: [...readsByStatement]
-			.map(([statement, e]) => ({ statement, ...e }))
-			.sort((a, b) => b.rowsRead - a.rowsRead)
-			.slice(0, top),
-	};
-}
-
-// Hard ceiling on every D1 round-trip (#343). Without a signal, a
-// hung-but-accepting endpoint (stalled CF edge, half-open TCP — distinct
-// from a fast connection-refused, which fails immediately) pins each call
-// to undici's default header timeout of ~300 s. Everything hot funnels
-// through d1Query — dispatcher lookups, login, ownership-cache misses,
-// the idle sweeper's SELECT — so during a D1 brown-out those requests
-// would hold sockets for minutes instead of failing fast into their
-// callers' existing catch/degrade paths. 10 s is ~2 orders of magnitude
-// above healthy D1 latency (tens of ms) yet short enough that a wedged
-// dependency surfaces as a burst of sourced errors, not a stalled server.
-// The signal also covers the response BODY reads below — undici ties the
-// whole request lifecycle to it, so a body that stalls mid-stream aborts
-// too.
-const D1_TIMEOUT_MS = 10_000;
 
 /**
- * Execute a single SQL statement against D1.
- * Returns the results array for SELECT, or meta for INSERT/UPDATE/DELETE.
- */
-/**
- * D1 answered and said the statement failed: it was not applied. Every
- * other error from `d1Query` (timeout, network, a non-2xx without that
- * answer) leaves it unknown whether the statement ran — callers whose
- * correctness depends on that distinction must treat those as ambiguous.
+ * The statement was NOT applied: SQLite refused it, or it never reached
+ * SQLite. Every other error from `d1Query` leaves it unknown whether the
+ * statement ran — callers whose correctness depends on that distinction must
+ * treat those as ambiguous.
  */
 export class D1StatementError extends Error {
-	constructor(message: string) {
+	readonly code?: string;
+	readonly errcode?: number;
+	constructor(message: string, info: SqliteErrorInfo = {}) {
 		super(message);
 		this.name = "D1StatementError";
+		this.code = info.code;
+		this.errcode = info.errcode;
 	}
 }
 
+// SQL text only — never params, which can carry decrypted secret values on
+// the session_configs paths.
+function outcomeUnknown(why: string, sql: string, info: SqliteErrorInfo = {}): Error {
+	return Object.assign(new Error(`database: outcome unknown (${why}) for: ${sql.slice(0, 120)}`), {
+		code: info.code,
+		errcode: info.errcode,
+	});
+}
+
+// ── Engine ──────────────────────────────────────────────────────────────────
+
+/**
+ * SQLite up to 3.51.2 can corrupt a WAL database that two connections
+ * checkpoint at once (sqlite.org/wal.html §11). 3.53.0 rather than 3.51.3:
+ * 3.52.0 predates that fix in the calendar and was withdrawn.
+ */
+const MIN_SQLITE = [3, 53, 0];
+
+/** Throws unless this Node's SQLite is one the backend may run on. */
+export function assertEngine(
+	version = process.versions.sqlite,
+	hasBackup = typeof (createRequire(__filename)("node:sqlite") as { backup?: unknown }).backup ===
+		"function",
+): void {
+	const v = (version ?? "").split(".").map(Number);
+	const diff = MIN_SQLITE.map((n, i) => (v[i] ?? 0) - n).find((d) => d !== 0) ?? 0;
+	if (!(diff >= 0))
+		throw new Error(`SQLite ${version ?? "?"} is too old: ${MIN_SQLITE.join(".")} or later`);
+	if (!hasBackup) throw new Error("this Node's node:sqlite has no backup()");
+}
+
+// ── Worker connection ───────────────────────────────────────────────────────
+
+/** Calls sent and not answered; past it a call is refused before being sent. */
+const MAX_PENDING = 1000;
+/** No answer for this long, with calls waiting: the worker is stuck. */
+const STALL_MS = 30_000;
+const STALL_TICKS = 5;
+const WAL_WARN_BYTES = 64 * 1024 * 1024;
+const WAL_CHECK_MS = 60_000;
+
+interface Answer {
+	id: number;
+	results?: unknown[];
+	meta?: D1QueryResult["meta"];
+	error?: SqliteErrorInfo & { message: string; notApplied: boolean; fatal: boolean };
+	closed?: true;
+	note?: string | null;
+}
+interface Pending {
+	sql: string;
+	resolve: (a: Answer) => void;
+	reject: (err: Error) => void;
+}
+interface Connection {
+	path: string;
+	worker: Worker;
+	pending: Map<number, Pending>;
+	nextId: number;
+	watch: NodeJS.Timeout | null;
+	walTimer: NodeJS.Timeout;
+	stallMs: number;
+	/** Ticks since the last answer, while a call waits. */
+	quietTicks: number;
+}
+
+let conn: Connection | null = null;
+let opening: Promise<Connection> | null = null;
+/** Why nothing is accepted any more (closed, or the worker failed); null = open on demand. */
+let refused: string | null = null;
+
+/**
+ * The end of the process after a failure that leaves outcomes unknown: Docker
+ * restarts it and the existing recovery settles them. `stuck`: abort, because
+ * `process.exit()` waits for the worker and one inside a SQLite call never
+ * ends; a signal to itself would be ignored, this process being PID 1.
+ */
+let die = (stuck: boolean): void => {
+	if (stuck) process.abort();
+	process.exit(1);
+};
+
+/** Test seam: what happens instead of ending the process. */
+export function __setDieForTests(fn: (stuck: boolean) => void): void {
+	die = fn;
+}
+
+/** Test seam: the live worker. */
+export function __workerForTests(): Worker | null {
+	return conn?.worker ?? null;
+}
+
+// dist has the .js; under tsx and vitest only the .ts exists.
+function workerFile(): string {
+	const js = join(__dirname, "dbWorker.js");
+	return existsSync(js) ? js : join(__dirname, "dbWorker.ts");
+}
+
+export interface OpenOptions {
+	/** Defaults to `DB_PATH`. */
+	path?: string;
+	/** Create the file; refused if it (or a `-wal`/`-shm` of it) exists. Only `db:init` and the tests. */
+	create?: boolean;
+	stallMs?: number;
+}
+
+/**
+ * Open the database. A missing file is an error and nothing is created; the
+ * server calls this first at boot, a CLI may leave it to its first `d1Query`.
+ */
+export function openDb(opts: OpenOptions = {}): Promise<void> {
+	refused = null;
+	opening ??= connect(opts).then(
+		(c) => {
+			conn = c;
+			return c;
+		},
+		(err: unknown) => {
+			opening = null;
+			throw err;
+		},
+	);
+	return opening.then(() => undefined);
+}
+
+async function connect(opts: OpenOptions): Promise<Connection> {
+	const path = opts.path ?? process.env.DB_PATH ?? "";
+	if (!isAbsolute(path)) throw new Error("DB_PATH must be set to the database's absolute path");
+	assertEngine();
+	const create = opts.create === true;
+	if (create)
+		for (const f of [path, `${path}-wal`, `${path}-shm`])
+			if (existsSync(f)) throw new Error(`${f} already exists: nothing was created`);
+	const url = pathToFileURL(path);
+	url.searchParams.set("mode", create ? "rwc" : "rw");
+	const worker = new Worker(workerFile(), { workerData: { url: url.href, create } });
+	await new Promise<void>((resolve, reject) => {
+		const ended = () => reject(new Error("the database worker ended while opening"));
+		worker.once("error", reject);
+		worker.once("exit", ended);
+		worker.once("message", (m: { ready?: true; openError?: string }) => {
+			// One by one: removeAllListeners() would also take the Worker's own.
+			worker.off("error", reject);
+			worker.off("exit", ended);
+			if (m.ready) resolve();
+			else reject(new Error(`cannot open ${path}: ${m.openError ?? "?"}`));
+		});
+	});
+	const c: Connection = {
+		path,
+		worker,
+		pending: new Map(),
+		nextId: 1,
+		watch: null,
+		walTimer: setInterval(() => void checkWal(c), WAL_CHECK_MS).unref(),
+		stallMs: opts.stallMs ?? STALL_MS,
+		quietTicks: 0,
+	};
+	worker.on("message", (a: Answer) => onAnswer(c, a));
+	worker.on("messageerror", (err) => broken(c, `unreadable answer: ${err.message}`, false));
+	worker.on("error", (err) => broken(c, `worker error: ${(err as Error).message}`, false));
+	worker.on("exit", (code) => broken(c, `worker ended (${code})`, false));
+	// Referenced only while a call waits, so a CLI ends by itself.
+	worker.unref();
+	logger.info(`[db] ${path} open (SQLite ${process.versions.sqlite})`);
+	return c;
+}
+
+/**
+ * Stop accepting calls, answer every one already sent, checkpoint and close.
+ * Nothing is accepted afterwards.
+ */
+export async function closeDb(): Promise<void> {
+	refused = "the database is closed";
+	const o = opening;
+	opening = null;
+	const c = await o?.catch(() => null);
+	if (!c || conn !== c) return;
+	const exited = new Promise((ok) => c.worker.once("exit", ok));
+	const a = await send(c, "(close)", { close: true });
+	c.worker.ref();
+	if (a.note) logger.warn(`[db] close: ${a.note}`);
+	await exited;
+}
+
+/** This connection is over: nothing it still emits counts. */
+function release(c: Connection): void {
+	clearInterval(c.walTimer);
+	if (c.watch) clearInterval(c.watch);
+	if (conn === c) {
+		conn = null;
+		opening = null;
+	}
+}
+
+function send(c: Connection, sql: string, body: object): Promise<Answer> {
+	return new Promise((resolve, reject) => {
+		const id = c.nextId++;
+		c.pending.set(id, { sql, resolve, reject });
+		if (c.pending.size === 1) {
+			c.worker.ref();
+			watchAnswers(c);
+		}
+		c.worker.postMessage({ id, ...body });
+	});
+}
+
+/**
+ * Counted in ticks, not by the clock: after this thread (or the whole VM) was
+ * paused, an interval fires once, so the answers waiting in the port are read
+ * before the next tick.
+ */
+function watchAnswers(c: Connection): void {
+	c.quietTicks = 0;
+	c.watch = setInterval(() => {
+		if (++c.quietTicks >= STALL_TICKS) broken(c, `no answer in ${c.stallMs} ms`, true);
+	}, c.stallMs / STALL_TICKS);
+}
+
+function onAnswer(c: Connection, a: Answer): void {
+	const p = c.pending.get(a.id);
+	if (!p) return;
+	c.pending.delete(a.id);
+	c.quietTicks = 0;
+	if (c.pending.size === 0) {
+		if (c.watch) clearInterval(c.watch);
+		c.watch = null;
+		c.worker.unref();
+	}
+	// Now, not when closeDb() resumes: the thread's exit can be the next event.
+	if (a.closed) release(c);
+	const e = a.error;
+	if (!e) p.resolve(a);
+	else if (e.notApplied) p.reject(new D1StatementError(`D1 query failed: ${e.message}`, e));
+	else {
+		p.reject(outcomeUnknown(e.message, p.sql, e));
+		if (e.fatal) broken(c, `${e.message} (errcode ${e.errcode ?? "?"})`, false);
+	}
+}
+
+/** The worker is gone, stuck or must not run anything more: whatever was sent has an unknown outcome. */
+function broken(c: Connection, why: string, stuck: boolean): void {
+	if (conn !== c) return;
+	refused = "the database worker failed";
+	release(c);
+	logger.error(
+		`[db] ${why}: ${c.pending.size} more call(s) with an unknown outcome — ending the process`,
+	);
+	for (const p of c.pending.values()) p.reject(outcomeUnknown(why, p.sql));
+	c.pending.clear();
+	die(stuck);
+}
+
+// ── WAL size ────────────────────────────────────────────────────────────────
+
+/** Bytes in the `-wal` file; null when there is none. */
+export async function getWalBytes(): Promise<number | null> {
+	if (!conn) return null;
+	try {
+		return (await stat(`${conn.path}-wal`)).size;
+	} catch {
+		return null;
+	}
+}
+
+// An automatic checkpoint that fails (disk full, I/O) tells nobody: the
+// statement that triggered it succeeded. A WAL that keeps growing is the sign.
+let walWarned = false;
+async function checkWal(c: Connection): Promise<void> {
+	if (conn !== c) return;
+	const bytes = (await getWalBytes()) ?? 0;
+	if (bytes > WAL_WARN_BYTES && !walWarned)
+		logger.warn(
+			`[db] the WAL is ${bytes} bytes (over ${WAL_WARN_BYTES}): checkpoints may be failing`,
+		);
+	walWarned = bytes > WAL_WARN_BYTES;
+}
+
+// ── Queries ─────────────────────────────────────────────────────────────────
+
+/**
+ * Parameters as D1 took them, in this one place: JSON (undefined ⇒ NULL). A
+ * boolean is refused (D1 stored the text 'true'; no caller sends one). A
+ * number is bound as REAL, integers too, as D1 does: an INTEGER column stores
+ * it as an integer, but a TEXT one stores '5.0' and `7 / ?` is not an integer
+ * division (#865, OPS-RESULT 2). U+0000 becomes the visible U+2400 (␀):
+ * node:sqlite cuts a TEXT there when it reads it (D1 gave it back whole).
+ * Refusing it would fail writes of text nobody controls — an agent's answer,
+ * a command's output — and every parameter gets it, searches included.
+ */
+function normaliseParams(params: unknown[]): Array<string | number | null> {
+	let values: unknown[];
+	try {
+		values = JSON.parse(JSON.stringify(params)) as unknown[];
+	} catch (err) {
+		throw new D1StatementError(`D1 query failed: parameters: ${(err as Error).message}`);
+	}
+	return values.map((v, i) => {
+		if (typeof v === "string") return v.split("\0").join("␀");
+		if (v === null || typeof v === "number") return v;
+		throw new D1StatementError(`D1 query failed: parameter ${i + 1} is not a scalar`);
+	});
+}
+
+/**
+ * Execute a single SQL statement.
+ * Returns the results array for SELECT, or meta for INSERT/UPDATE/DELETE.
+ */
 export async function d1Query<T = Record<string, unknown>>(
 	sql: string,
 	params?: unknown[],
 ): Promise<D1QueryResult<T>> {
 	d1CallsSinceBoot++;
-	const url = `${D1_API_BASE}/client/v4/accounts/${ACCOUNT_ID}/d1/database/${DATABASE_ID}/query`;
-
-	let data: D1ApiResponse<T>;
-	try {
-		const res = await fetch(url, {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${API_TOKEN}`,
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({ sql, params: params ?? [] }),
-			signal: AbortSignal.timeout(D1_TIMEOUT_MS),
-		});
-
-		if (!res.ok) {
-			const text = await res.text();
-			throw new Error(`D1 API error (${res.status}): ${text}`);
+	const bound = normaliseParams(params ?? []);
+	if (!conn && !refused) {
+		try {
+			await openDb();
+		} catch (err) {
+			throw new D1StatementError(`D1 query failed: ${(err as Error).message}`);
 		}
-
-		data = (await res.json()) as D1ApiResponse<T>;
-	} catch (err) {
-		// Rewrap the abort as a sourced error: undici surfaces the fired
-		// timeout signal as a DOMException named "TimeoutError", whose
-		// message ("The operation was aborted due to timeout") says nothing
-		// about D1 or the statement. Callers log err.message, so name the
-		// dependency and the query. SQL text only — never params, which can
-		// carry decrypted secret values on the session_configs paths.
-		if (err instanceof DOMException && err.name === "TimeoutError") {
-			throw new Error(`D1 API timeout after ${D1_TIMEOUT_MS} ms for: ${sql.slice(0, 120)}`);
-		}
-		throw err;
 	}
-
-	if (!data.success) {
-		throw new D1StatementError(`D1 query failed: ${data.errors.map((e) => e.message).join(", ")}`);
-	}
-
-	// Guard the empty/absent result array. D1's `/query` returns one
-	// `D1QueryResult` per statement, so a single-statement query always
-	// yields `result[0]`. But a malformed `success: true` response with an
-	// empty (or entirely absent) `result` would otherwise return `undefined`
-	// — or throw on the absent case — and every caller immediately reads
-	// `.results`, surfacing as an opaque `Cannot read properties of
-	// undefined (reading 'results')` in an unrelated module rather than at
-	// the source. The `?.` covers the absent-key case too. Fail loud and
-	// sourced.
-	// `=== undefined` rather than `!first`: `first` is `D1QueryResult | undefined`
-	// (always an object when present), so the precise absent-check reads right
-	// and won't widen the throw surface if the type ever gains a falsy member.
-	const first = data.result?.[0];
-	if (first === undefined) {
-		throw new Error(`D1 returned no result set for: ${sql}`);
-	}
-	recordRowsRead(sql, first.meta?.rows_read);
-	return first;
+	// Refused here = never sent = not applied.
+	if (refused || !conn) throw new D1StatementError(`D1 query failed: ${refused ?? "not open"}`);
+	if (conn.pending.size >= MAX_PENDING)
+		throw new D1StatementError(`D1 query failed: ${MAX_PENDING} calls already waiting`);
+	const a = await send(conn, sql, { sql, params: bound });
+	return { results: (a.results ?? []) as T[], success: true, meta: a.meta! };
 }
 
-/**
- * Execute multiple SQL statements (for migrations).
- *
- * Sequential one-statement-per-request. The D1 REST `/query` endpoint
- * does have undocumented multi-statement shapes (semicolon-joined SQL,
- * `{ batch: [...] }` body), but neither has been empirically verified
- * here. Five DDL round-trips at cold start is negligible; trading
- * proven reliability for that tiny optimisation regresses the only
- * code path that runs at every boot. See PR #141 review history.
- */
+/** Execute multiple SQL statements (for migrations), one after the other, each on its own. */
 export async function d1Batch(statements: string[]): Promise<void> {
 	for (const sql of statements) {
 		const trimmed = sql.trim();
@@ -1009,10 +1196,10 @@ export const MIGRATIONS: readonly Migration[] = [
  * - `updated_by`: the actor of the last write — what the history trigger records.
  * - `task_events` is append-only and written ONLY by these triggers, in the
  *   statement that made the change (D1 over HTTP has no transaction across
- *   calls). It has no FK and restores BEFORE `tasks` (backup.ts): the triggers
- *   skip a creation or link whose event already exists, so replaying a backup
- *   (INSERTs, which fire no UPDATE trigger) neither duplicates history nor
- *   bumps a restored version. A new task id never has events (AUTOINCREMENT).
+ *   calls). It has no FK, and the triggers skip a creation or link whose event
+ *   already exists, so rows written again into an empty schema after their
+ *   events neither duplicate history nor bump a version. A new task id never
+ *   has events (AUTOINCREMENT).
  * - A link is added by `INSERT … SELECT … WHERE version = ?`: its trigger bumps
  *   the task's version, so two concurrent writes on one version cannot both land.
  */
@@ -1101,7 +1288,7 @@ export const ACP_TASKS_DDL: readonly string[] = [
 	// every changed field as [old, new]. A bare version bump (a link) adds none.
 	// The changed fields come from json_each over [field, old, new] triples, not
 	// from a UNION ALL of one SELECT per field: D1 refuses a compound SELECT of
-	// more than 5 terms (SQLite allows 500 — d1Limits.ts), and that UNION ALL
+	// more than 5 terms (SQLite allows 500), and that UNION ALL
 	// of 10 once stopped the backend at boot on real D1.
 	`CREATE TRIGGER IF NOT EXISTS trg_task_updated
 	AFTER UPDATE ON tasks
@@ -1152,8 +1339,7 @@ export const ACP_TASKS_DDL: readonly string[] = [
 	// The budgets (§5): an agent's request in a task counts against that task
 	// (`requests_used`) and its root (`budget_used`), in the INSERT itself. The
 	// person's and the system's messages, and replies, count nothing. Counters
-	// are not declared state: no version bump, no event. A restore replays the
-	// messages BEFORE the tasks (backup.ts), which then land with their own counts.
+	// are not declared state: no version bump, no event.
 	`CREATE TRIGGER IF NOT EXISTS trg_task_request_counted
 	AFTER INSERT ON agent_messages
 	WHEN NEW.task_id IS NOT NULL AND NEW.kind = 'request' AND NEW.from_id NOT IN ('owner', 'system')
@@ -1479,9 +1665,7 @@ export const ACP_AGENTS_DDL: readonly string[] = [
  *   trigger inside its statement: any failure (a RAISE, the handle UNIQUE,
  *   the live-session index) rolls back the record, the agent and the
  *   binding together. There is no state "agent without its binding".
- *   The trigger's WHEN skips an agent that already exists, so a restore
- *   (which replays the agents and bindings before this table) inserts the
- *   records without re-running the creation.
+ *   The trigger's WHEN skips an agent that already exists.
  *
  * - Removing an agent is likewise one statement: the UPDATE that sets
  *   `removed_at` fires `trg_project_agent_removed`, which retires its live
@@ -1579,7 +1763,7 @@ export const PROJECT_DIRECTORY_DDL: readonly string[] = [
  * replayed statements per boot pre-#349.
  */
 export async function migrateDb(): Promise<void> {
-	logger.info("[db] running D1 migrations…");
+	logger.info("[db] running migrations…");
 	// The ledger itself is the one statement that still replays every
 	// boot — IF NOT EXISTS makes it a cheap no-op after the first.
 	await d1Query(
@@ -1616,11 +1800,9 @@ export async function migrateDb(): Promise<void> {
 	);
 }
 
-/** Validate that D1 credentials are configured. */
-export function validateD1Config(): void {
-	if (!ACCOUNT_ID || !API_TOKEN || !DATABASE_ID) {
-		throw new Error(
-			"Missing Cloudflare D1 config. Set CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, and D1_DATABASE_ID env vars.",
-		);
-	}
+/** `npm run db:init`: create the database file with the whole schema. Refuses an existing one. */
+export async function initDb(): Promise<void> {
+	await openDb({ create: true });
+	await migrateDb();
+	await closeDb();
 }

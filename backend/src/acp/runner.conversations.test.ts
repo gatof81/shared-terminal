@@ -29,17 +29,14 @@ import {
 	writeFileSync,
 } from "node:fs";
 import type http from "node:http";
-import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-const { DatabaseSync } = createRequire(import.meta.url)(
-	"node:sqlite",
-) as typeof import("node:sqlite");
+import { prepareDrain } from "../httpDrain.js";
+import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
@@ -63,35 +60,15 @@ const OWNER = "u-owner";
 const PID = "p-r";
 const realFetch = globalThis.fetch;
 let db: DatabaseSyncT;
+let testDb: TestDb;
 let server: http.Server;
+let acp: import("./agents.js").AcpAgents;
+let startDrain: () => void;
 let url = "";
 let tmp = "";
 const tokens: Record<string, string> = {};
 const runners = new Map<string, ChildProcess>();
 const logs = new Map<string, string>();
-
-function run(sql: string, params: unknown[]) {
-	try {
-		const st = db.prepare(sql);
-		const bind = params.map((p) => (typeof p === "boolean" ? Number(p) : p)) as Array<
-			string | number | null
-		>;
-		if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(sql) || /\bRETURNING\b/i.test(sql))
-			return {
-				success: true,
-				errors: [],
-				result: [{ results: st.all(...bind), success: true, meta: {} }],
-			};
-		const info = st.run(...bind);
-		return {
-			success: true,
-			errors: [],
-			result: [{ results: [], success: true, meta: { changes: Number(info.changes) } }],
-		};
-	} catch (err) {
-		return { success: false, errors: [{ message: (err as Error).message }], result: [] };
-	}
-}
 
 const stateOf = (name: string) => path.join(tmp, name, "state");
 
@@ -169,33 +146,9 @@ let A = "";
 let B = "";
 
 beforeAll(async () => {
-	vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acct");
-	vi.stubEnv("CLOUDFLARE_API_TOKEN", "tok");
-	vi.stubEnv("D1_DATABASE_ID", "dbid");
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
-	db = new DatabaseSync(":memory:");
-	db.exec("PRAGMA foreign_keys = ON");
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (u: string | URL, init?: RequestInit) => {
-			if (!String(u).includes("/d1/database/")) return realFetch(u, init);
-			const body = JSON.parse(String(init?.body)) as
-				| { sql: string; params?: unknown[] }
-				| Array<{ sql: string; params?: unknown[] }>;
-			if (Array.isArray(body)) {
-				const results = body.map((b) => run(b.sql, b.params ?? []));
-				const bad = results.find((r) => !r.success);
-				return new Response(
-					JSON.stringify(
-						bad ?? { success: true, errors: [], result: results.flatMap((r) => r.result) },
-					),
-				);
-			}
-			return new Response(JSON.stringify(run(body.sql, body.params ?? [])));
-		}),
-	);
-	const { migrateDb } = await import("../db.js");
-	await migrateDb();
+	testDb = await openTestDb();
+	db = testDb.db;
 	db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'owner', 'x')").run(OWNER);
 	db.prepare(
 		"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Runner', 'c-r', 'h')",
@@ -203,7 +156,7 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { AcpWorks } = await import("./works.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
-	const acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
+	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	tmp = mkdtempSync(path.join(tmpdir(), "st-runner-conv-"));
 	writeFileSync(
 		path.join(tmp, "agent"),
@@ -221,6 +174,7 @@ beforeAll(async () => {
 	const app = express();
 	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
 	server = app.listen(0, "127.0.0.1");
+	startDrain = prepareDrain(server);
 	await new Promise((ok) => server.once("listening", ok));
 	url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	const conv = async (n: number, title: string) =>
@@ -251,8 +205,8 @@ afterAll(async () => {
 	// The adapters die with their stdin; give them a moment before the dir goes.
 	await new Promise((ok) => setTimeout(ok, 300));
 	server?.close();
+	await testDb?.close();
 	rmSync(tmp, { recursive: true, force: true });
-	vi.unstubAllGlobals();
 	vi.unstubAllEnvs();
 });
 
@@ -408,6 +362,90 @@ describe("runner: what the adapter does on its own (#757)", () => {
 	}, 60_000);
 });
 
+describe("runner: the log under a message's id may be another message's (a restore reuses ids)", () => {
+	const CREATED = "2026-11-30T12:00:00.000Z";
+	const OTHER = "2026-11-29T12:00:00.000Z";
+	const logDir = () => path.join(stateOf("rd"), "log");
+	const oldResult = { state: "done", text: "respuesta vieja", stopReason: "end_turn", note: null };
+	/** A message `running` in rd's slot with nobody on it, and the log found under its id; then rd starts. */
+	async function found(
+		prompt: Record<string, unknown>,
+		rest: unknown[] = [{ settled: oldResult }],
+		cut = "",
+	) {
+		runners.get("rd")?.kill("SIGKILL");
+		await new Promise((ok) => setTimeout(ok, 300));
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, created_at, started_at, slot)
+					 VALUES (?, 'owner', 'rd', 'request', 'pedido nuevo', 'running', 1, ?, ?, 1)`,
+				)
+				.run(OWNER, CREATED, CREATED).lastInsertRowid,
+		);
+		mkdirSync(logDir(), { recursive: true });
+		const file = path.join(logDir(), `m-${id}.ndjson`);
+		const text = `${[{ prompt: id, ...prompt }, ...rest].map((l) => `${JSON.stringify(l)}\n`).join("")}${cut}`;
+		writeFileSync(file, text);
+		startRunner("rd");
+		return { m: await settled(id), file, text };
+	}
+
+	it("another message's settled log: released, run as new, and that log kept under another name", async () => {
+		const { m, file, text } = await found({ createdAt: OTHER });
+		expect(m).toMatchObject({ state: "done", attempts: 2 });
+		expect(m.result_text).toContain("pedido nuevo");
+		expect(m.result_text).not.toContain("respuesta vieja");
+		const own = readFileSync(file, "utf8");
+		expect(JSON.parse(own.split("\n")[0])).toMatchObject({ prompt: m.id, createdAt: CREATED });
+		expect(own).not.toContain("respuesta vieja");
+		const kept = readdirSync(logDir()).filter((f) => f.startsWith(`m-${m.id}.other-`));
+		expect(kept).toHaveLength(1);
+		expect(readFileSync(path.join(logDir(), kept[0]), "utf8")).toBe(text);
+	}, 60_000);
+
+	it("another message's log with no settle: released too, never uncertain", async () => {
+		const { m } = await found({ createdAt: OTHER }, [{ promptResult: "end_turn" }]);
+		expect(m).toMatchObject({ state: "done", attempts: 2 });
+	}, 60_000);
+
+	it("its own settled log: posted again as written", async () => {
+		const { m, file, text } = await found({ createdAt: CREATED });
+		expect(m).toMatchObject({ state: "done", attempts: 1, result_text: "respuesta vieja" });
+		expect(readFileSync(file, "utf8")).toBe(text);
+	}, 60_000);
+
+	it("a log that cannot be read (a line cut short): uncertain, whatever the rest says, and the runner goes on", async () => {
+		// Cut after a settle, and the prompt's own line cut (skipping it would release and rerun).
+		for (const [rest, cut] of [
+			[[{ settled: oldResult }], '{"t":1,"upd'],
+			[[{ released: "x" }], '{"t":1,"prom\n{"t":2,"promptResult":"end_turn"}\n'],
+			[[], "\0\0\0"],
+		] as Array<[unknown[], string]>) {
+			const { m } = await found({ createdAt: CREATED }, rest, cut);
+			expect(m).toMatchObject({ state: "uncertain", attempts: 1, result_text: null });
+			expect(m.note).toContain("log cannot be read");
+			const report = await until(
+				"report",
+				() =>
+					db
+						.prepare(
+							"SELECT * FROM agent_messages WHERE recovery_of = ? AND state IN ('done', 'failed', 'uncertain')",
+						)
+						.get(m.id) as Msg | undefined,
+			);
+			expect(report.state).toBe("done");
+		}
+	}, 90_000);
+
+	it("a log with no date (an earlier runner's) is its own", async () => {
+		const { m } = await found({});
+		expect(m).toMatchObject({ state: "done", attempts: 1, result_text: "respuesta vieja" });
+		const u = await found({}, []);
+		expect(u.m).toMatchObject({ state: "uncertain", attempts: 1 });
+	}, 60_000);
+});
+
 describe("runner: shared skills and the protocol of a resumed session (4A)", () => {
 	const rcAgent = async () =>
 		(await call("GET", "/agents")).body.find((x: { name: string }) => x.name === "rc") as {
@@ -471,5 +509,20 @@ describe("runner: shared skills and the protocol of a resumed session (4A)", () 
 		await settled((await post("rc", "en B otra vez", B)).id);
 		await settled((await post("rc", "en A otra vez", A)).id);
 		expect(updates()).toBe(1);
+	}, 60_000);
+});
+
+// Last in the file: it closes the server, as index.ts does on SIGTERM.
+describe("backend shutdown with runners connected", () => {
+	it("server.close() ends well before the 10 s watchdog, one runner idle and one working", async () => {
+		const busy = await post("rc", "esperá 30", A);
+		await until("busy running", () => msg(busy.id).state === "running");
+		await until("rd waiting", () => acp.waitingClaims === 1);
+		const t0 = Date.now();
+		startDrain();
+		acp.stopWaiting();
+		await new Promise((ok) => server.close(ok));
+		expect(Date.now() - t0).toBeLessThan(4_000);
+		expect(msg(busy.id).state).toBe("running"); // untouched: its runner goes on
 	}, 60_000);
 });

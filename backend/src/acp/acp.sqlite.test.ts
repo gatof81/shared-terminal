@@ -1,8 +1,7 @@
 /**
- * acp/acp.sqlite.test.ts — the ACP message API against a REAL SQLite (D1 is
- * SQLite): `fetch` to the D1 endpoint is answered by an in-memory database,
- * so the real migrations (v1…v25), the v25 reply trigger and indexes and the
- * real router run. Docker is a stub; the caller is `x-test-user` (person) or
+ * acp/acp.sqlite.test.ts — the ACP message API on the real
+ * database module (a throwaway SQLite file): the real migrations, triggers
+ * and indexes and the real router run. Docker is a stub; the caller is `x-test-user` (person) or
  * a real `acp1.` agent token.
  *
  * What it pins: a message's scope (direct vs Project Chat) and who decides
@@ -11,16 +10,11 @@
  */
 
 import type http from "node:http";
-import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { d1LimitViolations } from "../d1Limits.js";
-
-const { DatabaseSync } = createRequire(import.meta.url)(
-	"node:sqlite",
-) as typeof import("node:sqlite");
+import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
@@ -40,6 +34,7 @@ vi.mock("../auth.js", async (orig) => {
 });
 
 let db: DatabaseSyncT;
+let testDb: TestDb;
 
 // The agent containers, for works (acp/works.ts runs three fixed scripts in
 // them): what is on disk per session — directories, old ACP sessions, branches
@@ -122,42 +117,34 @@ const container = {
 	},
 };
 const realFetch = globalThis.fetch;
-/** While set, every single-statement SELECT, DELETE, claim or task_events INSERT sent to D1 (its SQL and params). */
+/** While set, every SELECT, DELETE, claim or task_events INSERT sent to the database (its SQL and params). */
 let captured: Array<{ sql: string; params: unknown[] }> | null = null;
-/** The next statement matching it fails as a lost D1 call would (then it clears). */
+/** The next statement matching it fails with an unknown outcome (then it clears). */
 let failOnce: RegExp | null = null;
 
 const bindOf = (params: unknown[]) =>
 	params.map((p) => (typeof p === "boolean" ? Number(p) : p)) as Array<string | number | null>;
 
-function run(sql: string, params: unknown[]) {
-	// What real D1 would refuse fails here too, whatever SQLite accepts.
-	const overLimit = d1LimitViolations(sql, params.length);
-	if (overLimit.length)
-		return {
-			success: false,
-			errors: [{ code: 7500, message: `D1 limits: ${overLimit.join("; ")}` }],
-			result: [],
-		};
-	try {
-		const st = db.prepare(sql);
-		const bind = bindOf(params);
-		if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(sql) || /\bRETURNING\b/i.test(sql))
-			return {
-				success: true,
-				errors: [],
-				result: [{ results: st.all(...bind), success: true, meta: {} }],
-			};
-		const info = st.run(...bind);
-		return {
-			success: true,
-			errors: [],
-			result: [{ results: [], success: true, meta: { changes: Number(info.changes) } }],
-		};
-	} catch (err) {
-		return { success: false, errors: [{ message: (err as Error).message }], result: [] };
-	}
-}
+vi.mock("../db.js", async (orig) => {
+	const real = (await orig()) as typeof import("../db.js");
+	return {
+		...real,
+		d1Query: (sql: string, params: unknown[] = []) => {
+			if (
+				captured &&
+				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running)\b/i.test(
+					sql,
+				)
+			)
+				captured.push({ sql, params });
+			if (failOnce?.test(sql)) {
+				failOnce = null;
+				return Promise.reject(new Error("database: outcome unknown (test)"));
+			}
+			return real.d1Query(sql, params);
+		},
+	};
+});
 
 const OWNER = "u-owner";
 const OTHER = "u-other";
@@ -174,45 +161,9 @@ const events: Array<{ owner: string; type: string; id?: number }> = [];
 const tokens: Record<string, string> = {};
 
 beforeAll(async () => {
-	vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acct");
-	vi.stubEnv("CLOUDFLARE_API_TOKEN", "tok");
-	vi.stubEnv("D1_DATABASE_ID", "dbid");
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
-	db = new DatabaseSync(":memory:");
-	db.exec("PRAGMA foreign_keys = ON");
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string | URL, init?: RequestInit) => {
-			if (!String(url).includes("/d1/database/")) return realFetch(url, init);
-			const body = JSON.parse(String(init?.body)) as
-				| { sql: string; params?: unknown[] }
-				| Array<{ sql: string; params?: unknown[] }>;
-			if (Array.isArray(body)) {
-				const results = body.map((b) => run(b.sql, b.params ?? []));
-				const bad = results.find((r) => !r.success);
-				return new Response(
-					JSON.stringify(
-						bad ?? { success: true, errors: [], result: results.flatMap((r) => r.result) },
-					),
-				);
-			}
-			if (
-				captured &&
-				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running)\b/i.test(
-					body.sql,
-				)
-			)
-				captured.push({ sql: body.sql, params: body.params ?? [] });
-			if (failOnce?.test(body.sql)) {
-				failOnce = null;
-				return new Response("upstream lost", { status: 502 });
-			}
-			const answer = run(body.sql, body.params ?? []);
-			return new Response(JSON.stringify(answer));
-		}),
-	);
-	const { migrateDb } = await import("../db.js");
-	await migrateDb();
+	testDb = await openTestDb();
+	db = testDb.db;
 	db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'owner', 'x')").run(OWNER);
 	db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'other', 'x')").run(OTHER);
 	for (const [k, sid] of Object.entries(SID))
@@ -247,9 +198,9 @@ beforeAll(async () => {
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 });
 
-afterAll(() => {
+afterAll(async () => {
 	server?.close();
-	vi.unstubAllGlobals();
+	await testDb?.close();
 	vi.unstubAllEnvs();
 });
 
@@ -2397,8 +2348,8 @@ describe("D1 reads: the hot reads go by index, never through the owner's whole h
 				}>
 			).map((r) => r.detail),
 		}));
-		// D1_PLAN_DUMP=1 prints every plan (what the PR shows before/after).
-		if (process.env.D1_PLAN_DUMP)
+		// PLAN_DUMP=1 prints every plan (what the PR shows before/after).
+		if (process.env.PLAN_DUMP)
 			for (const p of plans) console.log(`${p.sql}\n  ${p.plan.join("\n  ")}\n`);
 		return plans;
 	}
@@ -4363,7 +4314,19 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		acp.stopWaiting();
 		const res = await pending;
 		expect(res.status).toBe(204);
+		// Not a wait that ran out: the runner would claim again at once.
+		expect(res.headers.get("x-st-waited")).toBeNull();
 		expect(acp.waitingClaims).toBe(0);
+		// For good: a claim that arrives later takes nothing and does not wait.
+		const sent = await call(owner, "POST", "/messages", { to: "espera", body: "tarde" });
+		const t0 = Date.now();
+		const late = await claimWait();
+		expect(late.status).toBe(204);
+		expect(late.headers.get("x-st-waited")).toBeNull();
+		expect(Date.now() - t0).toBeLessThan(2_000);
+		expect(
+			db.prepare("SELECT state, attempts FROM agent_messages WHERE id = ?").get(sent.body.id),
+		).toEqual({ state: "pending", attempts: 0 });
 	});
 });
 

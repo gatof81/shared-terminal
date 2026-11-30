@@ -409,7 +409,7 @@ transaction across calls, and a requeue or a runner's write can land between two
   scope whose request was deleted (shown without it); a topic link answers «La conversación ya no existe».
 - `/ws/acp` sends `{type: "deleted", conversationId, projectId}` or `{type: "deleted", projectId}` /
   `{type: "deleted", agent}`; open tabs reload.
-- **A backup taken before the deletion brings it back on restore** (backup format unchanged).
+- **A backup taken before the deletion brings it back on restore**.
 - **An archived project** is out of reach: the three verbs answer 404 for it (`ownsProject` and the topic
   read require `archived_at IS NULL`), so neither its topics nor its Archive can be deleted — archived projects
   are not touched (#13's approved scope).
@@ -634,7 +634,7 @@ session.
   every 20 s, a claim with nothing queued is one `SELECT` that reads 0 rows (an `UPDATE` that matches
   nothing counts 4 in D1), and a missed wake costs at most 20 s, never a message. A slot
   whose session a task holds does not wait (what frees it is local). While waiting the runner counts
-  as seen; a runner that left gets nothing claimed for it; shutdown answers every waiting claim.
+  as seen; a runner that left gets nothing claimed for it; shutdown answers every waiting claim and, from then on, no claim takes a message.
 - **Launch.** On every container start and at backend boot, the backend `docker exec`s the runner
   under `flock -n` inside a restart loop: two runners for one agent cannot run.
 - **Watchdog.** Every `ACP_WATCHDOG_MS`, each running agent's loop is checked through its processes
@@ -656,9 +656,12 @@ session.
   event log per message), so it survives runner, container and backend restarts and a container
   re-creation; the runner resumes the same ACP session (same context) and settles an interrupted
   message from its log — re-posting a result whose answer was lost, releasing one that never reached
-  the prompt, `uncertain` otherwise.
+  the prompt, `uncertain` otherwise. A restored database gives again ids whose logs the workspace still
+  has, so the log's `prompt` line carries the message's `created_at`: a log whose last one names another
+  is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`. A log
+  with a line that does not parse is `uncertain`: the line is never skipped.
 - **Logs:** `/tmp/st-acp-runner.log` in the container; backend lines prefixed `[acp]`.
-- **Backup & restore** include `acp_agents`, `agent_messages` and `agent_questions`, and the
+- **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
 - **Deleting.** A soft delete keeps the agent (restartable). A hard delete of an agent's session:

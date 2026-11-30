@@ -22,20 +22,27 @@ d=$1
 mkdir -p "$d/workspaces" "$T_SRC"
 echo "payload $RANDOM $d" >"$T_SRC/file.txt"
 tar -czf "$d/workspaces/sid-1.tar.gz" -C "$T_SRC" file.txt
-echo '{"id":1}' >"$d/users.jsonl"
-rows=${FAKE_ROWS:-1}
-mkdir -p "$d/projects"
-tar -czf "$d/projects/pid-1.tar.gz" -C "$T_SRC" file.txt
-psha=$(sha256sum "$d/projects/pid-1.tar.gz" | cut -d' ' -f1)
-pbytes=$(stat -c %s "$d/projects/pid-1.tar.gz")
-# After the manifest's numbers are taken: a tarball that no longer is the one the manifest names.
-[ -z "${FAKE_PROJECT_DAMAGE:-}" ] || echo damaged >>"$d/projects/pid-1.tar.gz"
-[ "${FAKE_PROJECT_DAMAGE:-}" != missing ] || rm "$d/projects/pid-1.tar.gz"
+python3 -I -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executescript("CREATE TABLE users (id INTEGER, name TEXT); INSERT INTO users VALUES (1, hex(randomblob(5000)));")' "$d/db.sqlite"
+rows=${FAKE_ROWS:-1} tables=
+[ -z "${FAKE_TABLE:-}" ] || tables=",\"$FAKE_TABLE\":0"
+# What integrity_check sees and the sha256 does not: the second page loses its header before both are taken.
+[ "${FAKE_DB:-}" != corrupt ] || printf '\377\377\377\377' | dd of="$d/db.sqlite" bs=1 seek=4096 conv=notrunc status=none
+sha=$(sha256sum "$d/db.sqlite" | cut -d' ' -f1)
+bytes=$(stat -c %s "$d/db.sqlite")
+# After the manifest's numbers are taken: a database that no longer is the one the manifest names.
+case "${FAKE_DB:-}" in
+byte) printf x | dd of="$d/db.sqlite" bs=1 seek=$((bytes - 1)) conv=notrunc status=none ;;
+short) truncate -s 4096 "$d/db.sqlite" ;;
+missing) rm "$d/db.sqlite" ;;
+wal) echo x >"$d/db.sqlite-wal" ;;
+esac
 rev=
 if [ -n "${FAKE_REVOKED:-}" ]; then rev=',"globalRevocation":true'; fi
 [ "${FAKE_REVOKED:-}" != file ] || echo r >"$d/REVOKED_ALL"
-printf '{"version":1,"schemaVersion":20,"tables":{"users":%s},"workspaces":{"sid-1":{"tarBytes":%s,"fileCount":1}},"projects":{"pid-1":{"tarBytes":%s,"tarSha256":"%s"}}%s}\n' \
-	"$rows" "$(stat -c %s "$d/workspaces/sid-1.tar.gz")" "$pbytes" "$psha" "$rev" >"$d/manifest.json"
+printf '{"version":2,"schemaVersion":30,"database":{"sha256":"%s","bytes":%s},"tables":{"users":%s%s},"workspaces":{"sid-1":{"tarBytes":%s,"fileCount":1}}%s}\n' \
+	"$sha" "$bytes" "$rows" "$tables" "$(stat -c %s "$d/workspaces/sid-1.tar.gz")" "$rev" >"$d/manifest.json"
 SH
 chmod +x "$T/fake-backup.sh"
 export T_SRC="$T/src"
@@ -106,16 +113,20 @@ is "a manifest mismatch ends non-zero" "$?" 1
 is "nothing published" "$(published)" 0
 is "nothing reached the NAS" "$(find "$N" -mindepth 1 | wc -l)" 0
 
-# ── The Project Chat log exists only in its tarball: verified like the rest ──
-new_env badproject
-FAKE_PROJECT_DAMAGE=1 run run
-is "a project tarball that is not the manifest's ends non-zero" "$?" 1
-is "…and nothing reached the NAS" "$(find "$N" -mindepth 1 | wc -l)" 0
-if grep -q "project pid-1" "$E/out.txt"; then ok "the log names the project"; else bad "no project line: $(tail -2 "$E/out.txt")"; fi
+# ── The database is the manifest's, whole, and verifying it leaves nothing behind ──
+new_env baddb
+for how in corrupt:integrity_check byte:sha256 short:bytes missing:db.sqlite wal:db.sqlite-wal; do
+	FAKE_DB=${how%%:*} run run
+	is "database ${how%%:*}: ends non-zero" "$?" 1
+	if grep "FAILED" "$E/out.txt" | grep -qiE "${how##*:}|malformed|No such file"; then ok "…and says why"; else bad "unexpected reason: $(tail -2 "$E/out.txt")"; fi
+	sleep 0.01
+done
+FAKE_TABLE=ghost run run
+is "a manifest with a table the database lacks ends non-zero" "$?" 1
 sleep 0.01
-FAKE_PROJECT_DAMAGE="missing" run run
-is "a missing project tarball ends non-zero" "$?" 1
-is "…nothing published" "$(published)" 0
+is "nothing of any of them reached the NAS" "$(find "$N" -mindepth 1 | wc -l)" 0
+is "no -wal, -shm or -journal was created" "$(find "$B" -name 'db.sqlite-*' ! -name '*-wal' | wc -l)" 0
+new_env revoked
 sleep 0.01
 FAKE_REVOKED=1 run run
 is "a manifest that declares REVOKED_ALL without the file ends non-zero" "$?" 1
@@ -152,7 +163,7 @@ cat >"$E/bin/rsync" <<SH
 # The real rsync; after the copy (the only call with -rlt) one file on the "NAS" loses its content.
 $(command -v rsync) "\$@"
 rc=\$?
-for a in "\$@"; do [ "\$a" = "-rlt" ] && find "$N" -name users.jsonl -exec sh -c 'echo "{\"id\":2}" >"\$1"; touch -r "\$2" "\$1"' _ {} "$T/fake-backup.sh" \;; done
+for a in "\$@"; do [ "\$a" = "-rlt" ] && find "$N" -name db.sqlite -exec sh -c 'echo x >>"\$1"; touch -r "\$2" "\$1"' _ {} "$T/fake-backup.sh" \;; done
 exit \$rc
 SH
 chmod +x "$E/bin/rsync"
