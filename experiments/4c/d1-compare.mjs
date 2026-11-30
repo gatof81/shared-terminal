@@ -4,6 +4,7 @@
 //   node d1-compare.mjs run         safe probes (none is expected to fail), then drops its tables
 //   node d1-compare.mjs one <id>    one probe that MAY be refused by D1, alone in its process, then drops its tables
 //   node d1-compare.mjs cleanup     drops the spike_ tables and checks none is left
+//   node d1-compare.mjs spent <read> <written>   what OTHER scripts spent on that D1 today (absolute, no network)
 //   node d1-compare.mjs list        ids of the `one` probes
 //   … --local                       node:sqlite only: no network, no credentials
 //
@@ -11,7 +12,8 @@
 // credentials), shared by all the invocations of the day. Before EVERY request the script refuses to go on at
 // 200.000 read / 10.000 written, or at 450 requests. An answer with no usable meta stays charged 500 read + 100 written.
 // Error 7500: D1 uses that code BOTH for the daily limit and for an ordinary SQL refusal. On any 7500 the process
-// sends nothing else (no retry, no cleanup). Exit 0 only when `one` got SQLite's own refusal text; else exit 3.
+// sends nothing else (no retry, no cleanup). Exit 0 only when the statement probed by `one` was refused: HTTP 400, code 7500, no mention
+// of a limit, quota, "exceeded" or too many requests. Anything else exits 3 and the shell script stops.
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +21,7 @@ import { join } from "node:path";
 
 const args = process.argv.slice(2);
 const LOCAL = args.includes("--local");
-const [cmd, id] = args.filter((a) => a !== "--local");
+const [cmd, id, arg2] = args.filter((a) => a !== "--local");
 const CAP = { read: 200_000, written: 10_000, calls: 450 };
 const MARGIN = { read: 500, written: 100 };
 const BUDGET = process.env.SPIKE_BUDGET_FILE ?? join(tmpdir(), "spike-4c-d1-budget.json");
@@ -27,11 +29,13 @@ const env = process.env;
 
 // ── Budget ──────────────────────────────────────────────────────────────────
 const day = () => new Date().toISOString().slice(0, 10);
+const fresh = () => ({ day: day(), read: 0, written: 0, calls: 0, otherRead: 0, otherWritten: 0 });
 function load() {
-	if (!existsSync(BUDGET)) return { day: day(), read: 0, written: 0, calls: 0 };
+	if (!existsSync(BUDGET)) return fresh();
 	const b = JSON.parse(readFileSync(BUDGET, "utf8")); // unreadable ⇒ throw: never run without a counter
 	for (const k of ["read", "written", "calls"]) if (!Number.isFinite(b[k])) throw new Error("budget file unreadable");
-	return b.day === day() ? b : { day: day(), read: 0, written: 0, calls: 0 };
+	for (const k of ["otherRead", "otherWritten"]) if (b[k] !== undefined && !Number.isFinite(b[k])) throw new Error("budget file unreadable");
+	return b.day === day() ? { ...fresh(), ...b } : fresh();
 }
 function save(b) {
 	writeFileSync(`${BUDGET}.tmp`, JSON.stringify(b));
@@ -44,7 +48,7 @@ let stopped = false;
 async function d1(sql, params) {
 	if (stopped) throw new Stop("already stopped");
 	const b = load();
-	if (b.read + MARGIN.read > CAP.read || b.written + MARGIN.written > CAP.written || b.calls >= CAP.calls) {
+	if (b.read + b.otherRead + MARGIN.read > CAP.read || b.written + b.otherWritten + MARGIN.written > CAP.written || b.calls >= CAP.calls) {
 		stopped = true;
 		throw new Stop(`cap reached: ${JSON.stringify(b)}`);
 	}
@@ -75,8 +79,10 @@ async function d1(sql, params) {
 		const err = new Error("D1 refused");
 		err.shown = { httpStatus: status, errors };
 		err.is7500 = errors.some((e) => e.code === 7500);
-		err.sqlite = errors.length > 0 && errors.every((e) => /SQLITE_(ERROR|CONSTRAINT|AUTH|MISMATCH|RANGE|TOOBIG)|constraint failed|not authorized/.test(e.message)) && !errors.some((e) => /limit|quota|exceeded/i.test(e.message));
-		if (err.is7500 || !err.sqlite) stopped = true;
+		// A refusal of THAT statement: HTTP 400, only 7500s, none of them about a limit. Everything else (429, 5xx,
+		// another code, a limit) stops the run. D1 words some refusals itself ("Wrong number of parameter bindings…").
+		err.refusal = status === 400 && errors.length > 0 && errors.every((e) => e.code === 7500 && !/limit|quota|exceeded|too many requests/i.test(e.message));
+		stopped = true;
 		throw err;
 	}
 	const r = body.result.map(({ results, meta }) => ({
@@ -87,8 +93,9 @@ async function d1(sql, params) {
 }
 
 // ── node:sqlite, as it comes ("raw") and through a candidate normalisation ("norm") ─────────────────────
-// norm = what D1's client does to params anyway (JSON), booleans to 1/0, safe integers as BigInt; results: the
-// BigInts read back as numbers; `changes` from run() or, with rows, from changes().
+// norm = what OPS-RESULT 2 measured on D1: JSON round trip, numbers bound as they come (REAL), booleans as the TEXT
+// 'true'/'false'; results: BigInts as numbers, blobs as arrays; `changes` = total_changes() delta (triggers and
+// cascades included, 0 for a SELECT or DDL).
 function openLocal() {
 	const dir = mkdtempSync(join(tmpdir(), "spike-4c-"));
 	const db = new DatabaseSync(join(dir, "x.sqlite"), {});
@@ -97,23 +104,18 @@ function openLocal() {
 }
 const normIn = (v) => {
 	const j = v === undefined ? null : JSON.parse(JSON.stringify(v));
-	if (typeof j === "boolean") return j ? 1n : 0n;
-	if (typeof j === "number" && Number.isSafeInteger(j)) return BigInt(j);
-	return j;
+	return typeof j === "boolean" ? String(j) : j;
 };
-const show = (v) => (typeof v === "bigint" ? Number(v) : v instanceof Uint8Array ? { Uint8Array: [...v] } : v);
+const show = (v) => (typeof v === "bigint" ? Number(v) : v instanceof Uint8Array ? [...v] : v);
 function local(db, sql, params, norm) {
 	const a = norm ? (params ?? []).map(normIn) : (params ?? []);
+	const total = () => db.prepare("SELECT total_changes() c").get().c;
+	const before = total();
 	const s = db.prepare(sql);
 	if (norm) s.setReadBigInts(true);
-	const hasRows = s.columns().length > 0;
-	if (hasRows) {
-		const rows = s.all(...a);
-		const c = db.prepare("SELECT changes() c, last_insert_rowid() l").get();
-		return { results: rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, show(v)]))), meta: { changes: c.c, last_row_id: c.l } };
-	}
-	const r = s.run(...a);
-	return { results: [], meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
+	const rows = s.all(...a).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, show(v)])));
+	const c = db.prepare("SELECT changes() c, last_insert_rowid() l").get();
+	return { results: rows, meta: { changes: norm ? total() - before : c.c, last_row_id: c.l } };
 }
 
 // ── Probes ──────────────────────────────────────────────────────────────────
@@ -252,7 +254,14 @@ async function cleanup() {
 }
 
 if (cmd === "list") { console.log(Object.keys(RISKY).join("\n")); process.exit(0); }
-if (!["run", "one", "cleanup"].includes(cmd) || (cmd === "one" && !RISKY[id])) { console.error("usage: run | one <id> | cleanup | list  [--local]"); process.exit(2); }
+if (cmd === "spent") {
+	const [r, w] = [id, arg2].map(Number);
+	if (![r, w].every((n) => Number.isSafeInteger(n) && n >= 0) || id === undefined || arg2 === undefined) { console.error("usage: spent <read> <written>"); process.exit(2); }
+	save({ ...load(), otherRead: r, otherWritten: w });
+	console.log(`budget today: ${JSON.stringify(load())}`);
+	process.exit(0);
+}
+if (!["run", "one", "cleanup"].includes(cmd) || (cmd === "one" && !RISKY[id])) { console.error("usage: run | one <id> | cleanup | spent <read> <written> | list  [--local]"); process.exit(2); }
 if (!LOCAL) for (const k of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "D1_DATABASE_ID"]) if (!env[k]) { console.error(`missing ${k}`); process.exit(2); }
 
 const raw = openLocal(), norm = openLocal();
@@ -273,9 +282,9 @@ try {
 			fatal = await compare(p, raw, norm);
 			if (fatal) break;
 		}
-		if (fatal?.is7500 || stopped) {
+		if (fatal || stopped) {
 			console.log(`\nstopped on a refusal (7500=${fatal?.is7500 === true}); nothing else was sent, spike_ tables left in place`);
-			code = cmd === "one" && fatal?.sqlite ? 0 : 3;
+			code = cmd === "one" && fatal?.refusal ? 0 : 3;
 		} else await cleanup();
 	}
 } catch (e) {

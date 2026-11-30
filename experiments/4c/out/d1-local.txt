@@ -3,22 +3,22 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## bind integer 5
    D1   (not run)
    raw  [{"ty":"real","q":"5.0","v":5,"cat":"x5.0","j":"{\"k\":5.0}"}] | changes=0 last=0
-   norm [{"ty":"integer","q":"5","v":5,"cat":"x5","j":"{\"k\":5}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"5.0","v":5,"cat":"x5.0","j":"{\"k\":5.0}"}] | changes=0 last=0
 
 ## bind integer -7
    D1   (not run)
    raw  [{"ty":"real","q":"-7.0","v":-7,"cat":"x-7.0","j":"{\"k\":-7.0}"}] | changes=0 last=0
-   norm [{"ty":"integer","q":"-7","v":-7,"cat":"x-7","j":"{\"k\":-7}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"-7.0","v":-7,"cat":"x-7.0","j":"{\"k\":-7.0}"}] | changes=0 last=0
 
 ## bind zero
    D1   (not run)
    raw  [{"ty":"real","q":"0.0","v":0,"cat":"x0.0","j":"{\"k\":0.0}"}] | changes=0 last=0
-   norm [{"ty":"integer","q":"0","v":0,"cat":"x0","j":"{\"k\":0}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"0.0","v":0,"cat":"x0.0","j":"{\"k\":0.0}"}] | changes=0 last=0
 
 ## bind -0
    D1   (not run)
    raw  [{"ty":"real","q":"0.0","v":0,"cat":"x0.0","j":"{\"k\":0.0}"}] | changes=0 last=0
-   norm [{"ty":"integer","q":"0","v":0,"cat":"x0","j":"{\"k\":0}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"0.0","v":0,"cat":"x0.0","j":"{\"k\":0.0}"}] | changes=0 last=0
 
 ## bind float 5.5
    D1   (not run)
@@ -33,17 +33,17 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## bind 2^31
    D1   (not run)
    raw  [{"ty":"real","q":"2147483648.0","v":2147483648,"cat":"x2147483648.0","j":"{\"k\":2147483648.0}"}] | changes=0 last=0
-   norm [{"ty":"integer","q":"2147483648","v":2147483648,"cat":"x2147483648","j":"{\"k\":2147483648}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"2147483648.0","v":2147483648,"cat":"x2147483648.0","j":"{\"k\":2147483648.0}"}] | changes=0 last=0
 
 ## bind Date.now-like
    D1   (not run)
    raw  [{"ty":"real","q":"1790000000123.0","v":1790000000123,"cat":"x1790000000123.0","j":"{\"k\":1790000000123.0}"}] | changes=0 last=0
-   norm [{"ty":"integer","q":"1790000000123","v":1790000000123,"cat":"x1790000000123","j":"{\"k\":1790000000123}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"1790000000123.0","v":1790000000123,"cat":"x1790000000123.0","j":"{\"k\":1790000000123.0}"}] | changes=0 last=0
 
 ## bind 2^53-1
    D1   (not run)
    raw  [{"ty":"real","q":"9007199254740991.0","v":9007199254740991,"cat":"x9007199254740991.0","j":"{\"k\":9007199254740991.0}"}] | changes=0 last=0
-   norm [{"ty":"integer","q":"9007199254740991","v":9007199254740991,"cat":"x9007199254740991","j":"{\"k\":9007199254740991}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"9007199254740991.0","v":9007199254740991,"cat":"x9007199254740991.0","j":"{\"k\":9007199254740991.0}"}] | changes=0 last=0
 
 ## bind 2^53
    D1   (not run)
@@ -88,7 +88,7 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## stored types, 5
    D1   (not run)
    raw  [{"n":"integer","r":"real","t":"text","qt":"'5.0'","x":"real","qx":"5.0"}] | changes=1 last=1
-   norm [{"n":"integer","r":"real","t":"text","qt":"'5'","x":"integer","qx":"5"}] | changes=1 last=1
+   norm [{"n":"integer","r":"real","t":"text","qt":"'5.0'","x":"real","qx":"5.0"}] | changes=1 last=1
 
 ## stored types, 5.5
    D1   (not run)
@@ -98,97 +98,97 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## compare bound 5 with TEXT '5' (no affinity)
    D1   (not run)
    raw  [{"eq":0,"c":"5.0"}] | changes=1 last=2
-   norm [{"eq":0,"c":"5"}] | changes=1 last=2
+   norm [{"eq":0,"c":"5.0"}] | changes=0 last=2
 
 ## integer division, bound
    D1   (not run)
    raw  [{"d":3.5,"m":1}] | changes=1 last=2
-   norm [{"d":3,"m":1}] | changes=1 last=2
+   norm [{"d":3.5,"m":1}] | changes=0 last=2
 
 ## LIMIT ? OFFSET ?
    D1   (not run)
    raw  [{"value":2}] | changes=1 last=2
-   norm [{"value":2}] | changes=1 last=2
+   norm [{"value":2}] | changes=0 last=2
 
 ## datetime modifier built from a bound number
    D1   (not run)
    raw  [{"d":"2025-12-31 23:58:30"}] | changes=1 last=2
-   norm [{"d":"2025-12-31 23:58:30"}] | changes=1 last=2
+   norm [{"d":"2025-12-31 23:58:30"}] | changes=0 last=2
 
 ## json_each(?) with numbers
    D1   (not run)
    raw  [{"value":1,"ty":"integer"},{"value":1.5,"ty":"real"},{"value":"a","ty":"text"},{"value":null,"ty":"null"},{"value":1,"ty":"integer"}] | changes=1 last=2
-   norm [{"value":1,"ty":"integer"},{"value":1.5,"ty":"real"},{"value":"a","ty":"text"},{"value":null,"ty":"null"},{"value":1,"ty":"integer"}] | changes=1 last=2
+   norm [{"value":1,"ty":"integer"},{"value":1.5,"ty":"real"},{"value":"a","ty":"text"},{"value":null,"ty":"null"},{"value":1,"ty":"integer"}] | changes=0 last=2
 
 ## returned: int / real / real 5.0 / text / null / blob
    D1   (not run)
-   raw  [{"i":5,"r":5.5,"r0":5,"t":"a","n":null,"b":{"Uint8Array":[1,2,255]}}] | changes=1 last=2
-   norm [{"i":5,"r":5.5,"r0":5,"t":"a","n":null,"b":{"Uint8Array":[1,2,255]}}] | changes=1 last=2
+   raw  [{"i":5,"r":5.5,"r0":5,"t":"a","n":null,"b":[1,2,255]}] | changes=1 last=2
+   norm [{"i":5,"r":5.5,"r0":5,"t":"a","n":null,"b":[1,2,255]}] | changes=0 last=2
 
 ## returned: 2^53-1, 2^53
    D1   (not run)
    raw  ERROR {"code":"ERR_OUT_OF_RANGE","message":"Value is too large to be represented as a JavaScript number: 9007199254740992"}
-   norm [{"a":9007199254740991,"b":9007199254740992}] | changes=1 last=2
+   norm [{"a":9007199254740991,"b":9007199254740992}] | changes=0 last=2
 
 ## returned: 1=1 (boolean expr), count, sum, avg
    D1   (not run)
    raw  [{"b":1,"c":2,"s":3,"a":1.5,"t":3}] | changes=1 last=2
-   norm [{"b":1,"c":2,"s":3,"a":1.5,"t":3}] | changes=1 last=2
+   norm [{"b":1,"c":2,"s":3,"a":1.5,"t":3}] | changes=0 last=2
 
 ## returned: 1e999 (Infinity)
    D1   (not run)
    raw  [{"inf":null}] | changes=1 last=2
-   norm [{"inf":null}] | changes=1 last=2
+   norm [{"inf":null}] | changes=0 last=2
 
 ## returned: duplicate column name
    D1   (not run)
    raw  [{"a":2}] | changes=1 last=2
-   norm [{"a":2}] | changes=1 last=2
+   norm [{"a":2}] | changes=0 last=2
 
 ## returned: no rows
    D1   (not run)
    raw  [] | changes=1 last=2
-   norm [] | changes=1 last=2
+   norm [] | changes=0 last=2
 
 ## returned: big int 2^63-1 as TEXT
    D1   (not run)
    raw  [{"a":"9223372036854775807"}] | changes=1 last=2
-   norm [{"a":"9223372036854775807"}] | changes=1 last=2
+   norm [{"a":"9223372036854775807"}] | changes=0 last=2
 
 ## fewer/zero params, statement ends in ';'
    D1   (not run)
    raw  [{"a":1}] | changes=1 last=2
-   norm [{"a":1}] | changes=1 last=2
+   norm [{"a":1}] | changes=0 last=2
 
 ## numbered params out of order, reused
    D1   (not run)
    raw  [{"b":"dos","a":"uno","b2":"dos"}] | changes=1 last=2
-   norm [{"b":"dos","a":"uno","b2":"dos"}] | changes=1 last=2
+   norm [{"b":"dos","a":"uno","b2":"dos"}] | changes=0 last=2
 
 ## INSERT without RETURNING (trigger writes 2 more rows)
    D1   (not run)
    raw  [] | changes=1 last=1
-   norm [] | changes=1 last=1
+   norm [] | changes=3 last=1
 
 ## INSERT … RETURNING (trigger writes 2 more rows)
    D1   (not run)
    raw  [{"id":2,"name":"p2"}] | changes=1 last=2
-   norm [{"id":2,"name":"p2"}] | changes=1 last=2
+   norm [{"id":2,"name":"p2"}] | changes=3 last=2
 
 ## INSERT 2 rows … RETURNING (trigger)
    D1   (not run)
    raw  [{"id":3},{"id":4}] | changes=2 last=4
-   norm [{"id":3},{"id":4}] | changes=2 last=4
+   norm [{"id":3},{"id":4}] | changes=6 last=4
 
 ## UPDATE 1 row (trigger writes 1 more)
    D1   (not run)
    raw  [] | changes=1 last=4
-   norm [] | changes=1 last=4
+   norm [] | changes=2 last=4
 
 ## UPDATE … RETURNING (trigger)
    D1   (not run)
    raw  [{"id":2}] | changes=1 last=4
-   norm [{"id":2}] | changes=1 last=4
+   norm [{"id":2}] | changes=2 last=4
 
 ## UPDATE 0 rows
    D1   (not run)
@@ -203,12 +203,12 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## UPDATE same value
    D1   (not run)
    raw  [] | changes=1 last=4
-   norm [] | changes=1 last=4
+   norm [] | changes=2 last=4
 
 ## SELECT after a write (stale changes?)
    D1   (not run)
    raw  [{"a":1}] | changes=1 last=4
-   norm [{"a":1}] | changes=1 last=4
+   norm [{"a":1}] | changes=0 last=4
 
 ## INSERT child ×2, no trigger
    D1   (not run)
@@ -218,12 +218,12 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## DELETE parent: cascade 2 children + trigger 1
    D1   (not run)
    raw  [] | changes=1 last=2
-   norm [] | changes=1 last=2
+   norm [] | changes=4 last=2
 
 ## DELETE … RETURNING (trigger)
    D1   (not run)
    raw  [{"id":2}] | changes=1 last=2
-   norm [{"id":2}] | changes=1 last=2
+   norm [{"id":2}] | changes=2 last=2
 
 ## DELETE 0 rows
    D1   (not run)
@@ -253,12 +253,12 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## INSERT OR REPLACE on a table with DELETE trigger (recursive_triggers decides)
    D1   (not run)
    raw  [] | changes=1 last=3
-   norm [] | changes=1 last=3
+   norm [] | changes=3 last=3
 
 ## trigger log
    D1   (not run)
    raw  [{"what":"ins1:p1"},{"what":"ins2:p1"},{"what":"ins1:p2"},{"what":"ins2:p2"},{"what":"ins1:p3"},{"what":"ins2:p3"},{"what":"ins1:p4"},{"what":"ins2:p4"},{"what":"upd:p1b"},{"what":"upd:p2b"},{"what":"upd:p3"},{"what":"del:p1b"},{"what":"del:p2b"},{"what":"ins1:p3r"},{"what":"ins2:p3r"}] | changes=1 last=3
-   norm [{"what":"ins1:p1"},{"what":"ins2:p1"},{"what":"ins1:p2"},{"what":"ins2:p2"},{"what":"ins1:p3"},{"what":"ins2:p3"},{"what":"ins1:p4"},{"what":"ins2:p4"},{"what":"upd:p1b"},{"what":"upd:p2b"},{"what":"upd:p3"},{"what":"del:p1b"},{"what":"del:p2b"},{"what":"ins1:p3r"},{"what":"ins2:p3r"}] | changes=1 last=3
+   norm [{"what":"ins1:p1"},{"what":"ins2:p1"},{"what":"ins1:p2"},{"what":"ins2:p2"},{"what":"ins1:p3"},{"what":"ins2:p3"},{"what":"ins1:p4"},{"what":"ins2:p4"},{"what":"upd:p1b"},{"what":"upd:p2b"},{"what":"upd:p3"},{"what":"del:p1b"},{"what":"del:p2b"},{"what":"ins1:p3r"},{"what":"ins2:p3r"}] | changes=0 last=3
 
 ## INSERT into WITHOUT ROWID
    D1   (not run)
@@ -273,57 +273,57 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## CREATE TABLE IF NOT EXISTS, existing
    D1   (not run)
    raw  [] | changes=1 last=3
-   norm [] | changes=1 last=3
+   norm [] | changes=0 last=3
 
 ## ALTER TABLE ADD COLUMN
    D1   (not run)
    raw  [] | changes=1 last=3
-   norm [] | changes=1 last=3
+   norm [] | changes=0 last=3
 
 ## PRAGMA foreign_keys
    D1   (not run)
    raw  [{"foreign_keys":1}] | changes=1 last=3
-   norm [{"foreign_keys":1}] | changes=1 last=3
+   norm [{"foreign_keys":1}] | changes=0 last=3
 
 ## sqlite_master (spike_ objects)
    D1   (not run)
    raw  [{"type":"table","name":"spike_child","tbl_name":"spike_child","sql":"CREATE TABLE spike_child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES spike_parent(id) ON DELETE CASCADE)"},{"type":"table","name":"spike_log","tbl_name":"spike_log","sql":"CREATE TABLE spike_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT)"},{"type":"table","name":"spike_parent","tbl_name":"spike_parent","sql":"CREATE TABLE spike_parent (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)"},{"type":"table","name":"spike_t","tbl_name":"spike_t","sql":"CREATE TABLE spike_t (id TEXT PRIMARY KEY, n INTEGER, r REAL, t TEXT, x, u TEXT UNIQUE, c INTEGER CHECK (c IS NULL OR c < 10), nn TEXT NOT NULL DEFAULT 'd')"},{"type":"table","name":"spike_w","tbl_name":"spike_w","sql":"CREATE TABLE spike_w (id TEXT PRIMARY KEY, v INTEGER, z TEXT) WITHOUT ROWID"},{"type":"trigger","name":"spike_td","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_td AFTER DELETE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('del:' || OLD.name); END"},{"type":"trigger","name":"spike_ti","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_ti AFTER INSERT ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('ins1:' || NEW.name), ('ins2:' || NEW.name); END"},{"type":"trigger","name":"spike_tu","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_tu AFTER UPDATE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('upd:' || NEW.name); END"}] | changes=1 last=3
-   norm [{"type":"table","name":"spike_child","tbl_name":"spike_child","sql":"CREATE TABLE spike_child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES spike_parent(id) ON DELETE CASCADE)"},{"type":"table","name":"spike_log","tbl_name":"spike_log","sql":"CREATE TABLE spike_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT)"},{"type":"table","name":"spike_parent","tbl_name":"spike_parent","sql":"CREATE TABLE spike_parent (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)"},{"type":"table","name":"spike_t","tbl_name":"spike_t","sql":"CREATE TABLE spike_t (id TEXT PRIMARY KEY, n INTEGER, r REAL, t TEXT, x, u TEXT UNIQUE, c INTEGER CHECK (c IS NULL OR c < 10), nn TEXT NOT NULL DEFAULT 'd')"},{"type":"table","name":"spike_w","tbl_name":"spike_w","sql":"CREATE TABLE spike_w (id TEXT PRIMARY KEY, v INTEGER, z TEXT) WITHOUT ROWID"},{"type":"trigger","name":"spike_td","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_td AFTER DELETE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('del:' || OLD.name); END"},{"type":"trigger","name":"spike_ti","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_ti AFTER INSERT ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('ins1:' || NEW.name), ('ins2:' || NEW.name); END"},{"type":"trigger","name":"spike_tu","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_tu AFTER UPDATE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('upd:' || NEW.name); END"}] | changes=1 last=3
+   norm [{"type":"table","name":"spike_child","tbl_name":"spike_child","sql":"CREATE TABLE spike_child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES spike_parent(id) ON DELETE CASCADE)"},{"type":"table","name":"spike_log","tbl_name":"spike_log","sql":"CREATE TABLE spike_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT)"},{"type":"table","name":"spike_parent","tbl_name":"spike_parent","sql":"CREATE TABLE spike_parent (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)"},{"type":"table","name":"spike_t","tbl_name":"spike_t","sql":"CREATE TABLE spike_t (id TEXT PRIMARY KEY, n INTEGER, r REAL, t TEXT, x, u TEXT UNIQUE, c INTEGER CHECK (c IS NULL OR c < 10), nn TEXT NOT NULL DEFAULT 'd')"},{"type":"table","name":"spike_w","tbl_name":"spike_w","sql":"CREATE TABLE spike_w (id TEXT PRIMARY KEY, v INTEGER, z TEXT) WITHOUT ROWID"},{"type":"trigger","name":"spike_td","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_td AFTER DELETE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('del:' || OLD.name); END"},{"type":"trigger","name":"spike_ti","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_ti AFTER INSERT ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('ins1:' || NEW.name), ('ins2:' || NEW.name); END"},{"type":"trigger","name":"spike_tu","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_tu AFTER UPDATE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('upd:' || NEW.name); END"}] | changes=0 last=3
 
 ## sqlite_master, objects per type (D1 has its own)
    D1   (not run)
    raw  [{"type":"index","n":2,"nosql":2},{"type":"table","n":6,"nosql":0},{"type":"trigger","n":3,"nosql":0}] | changes=1 last=3
-   norm [{"type":"index","n":2,"nosql":2},{"type":"table","n":6,"nosql":0},{"type":"trigger","n":3,"nosql":0}] | changes=1 last=3
+   norm [{"type":"index","n":2,"nosql":2},{"type":"table","n":6,"nosql":0},{"type":"trigger","n":3,"nosql":0}] | changes=0 last=3
 
 ## sqlite_master, internal names
    D1   (not run)
    raw  [{"name":"sqlite_sequence"}] | changes=1 last=3
-   norm [{"name":"sqlite_sequence"}] | changes=1 last=3
+   norm [{"name":"sqlite_sequence"}] | changes=0 last=3
 
 ## strftime / unixepoch / julianday types
    D1   (not run)
    raw  [{"a":"text","b":"integer","c":"real"}] | changes=1 last=3
-   norm [{"a":"text","b":"integer","c":"real"}] | changes=1 last=3
+   norm [{"a":"text","b":"integer","c":"real"}] | changes=0 last=3
 
 ## LIKE is case-insensitive / instr / length of emoji
    D1   (not run)
    raw  [{"l":1,"l2":0,"n":1}] | changes=1 last=3
-   norm [{"l":1,"l2":0,"n":1}] | changes=1 last=3
+   norm [{"l":1,"l2":0,"n":1}] | changes=0 last=3
 
 ## bind boolean true
    D1   (not run)
    raw  ERROR {"code":"ERR_INVALID_ARG_TYPE","message":"Provided value cannot be bound to SQLite parameter 1."}
-   norm [{"ty":"integer","q":"1","v":1,"cat":"x1","j":"{\"k\":1}"}] | changes=0 last=0
+   norm [{"ty":"text","q":"'true'","v":"true","cat":"xtrue","j":"{\"k\":\"true\"}"}] | changes=0 last=0
 
 ## bind boolean false
    D1   (not run)
    raw  ERROR {"code":"ERR_INVALID_ARG_TYPE","message":"Provided value cannot be bound to SQLite parameter 1."}
-   norm [{"ty":"integer","q":"0","v":0,"cat":"x0","j":"{\"k\":0}"}] | changes=0 last=0
+   norm [{"ty":"text","q":"'false'","v":"false","cat":"xfalse","j":"{\"k\":\"false\"}"}] | changes=0 last=0
 
 ## boolean stored in INTEGER
    D1   (not run)
    raw  ERROR {"code":"ERR_INVALID_ARG_TYPE","message":"Provided value cannot be bound to SQLite parameter 1."}
-   norm [{"n":"integer","qn":"1","x":"integer","qx":"1"}] | changes=1 last=1
+   norm [{"n":"text","qn":"'true'","x":"text","qx":"'true'"}] | changes=1 last=1
 
 ## bind object
    D1   (not run)
@@ -373,7 +373,7 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## sqlite_sequence (spike_ rows)
    D1   (not run)
    raw  [{"name":"spike_log","seq":4},{"name":"spike_parent","seq":2}] | changes=2 last=2
-   norm [{"name":"spike_log","seq":4},{"name":"spike_parent","seq":2}] | changes=2 last=2
+   norm [{"name":"spike_log","seq":4},{"name":"spike_parent","seq":2}] | changes=0 last=2
 
 ## two statements in one call
    D1   (not run)
@@ -388,7 +388,7 @@ node v22.23.5 sqlite 3.54.1 (local only)
 ## changes(), last_insert_rowid() as a later call
    D1   (not run)
    raw  [{"c":1,"l":1}] | changes=1 last=1
-   norm [{"c":1,"l":1}] | changes=1 last=1
+   norm [{"c":1,"l":1}] | changes=0 last=1
 
 ## PRAGMA table_info
    D1   (not run)

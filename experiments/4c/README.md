@@ -12,3 +12,6 @@ Evidence for the report in issue #865. Nothing here is production code; delete w
 
 `d1-compare-all.sh` against a mock: 250 requests, DDL plus one-row tables. The budget file (numbers only) is
 `$SPIKE_BUDGET_FILE`, default `<tmpdir>/spike-4c-d1-budget.json`.
+
+`out/d1-real-1.txt` is the first run against D1 (OPS-RESULT 2, SHA `1502ae4a`; its `norm` column is the older candidate).
+Rest: `d1-compare.mjs spent <read> <written>` (what other scripts spent today), then `d1-compare-all.sh --from few-params`.

@@ -1,0 +1,374 @@
+node v22.23.5 sqlite 3.54.1 
+
+## bind integer 5 rows:DIFF meta:same
+   D1   [{"ty":"real","q":"5.0","v":5,"cat":"x5.0","j":"{\"k\":5.0}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"5.0","v":5,"cat":"x5.0","j":"{\"k\":5.0}"}] | changes=0 last=0
+   norm [{"ty":"integer","q":"5","v":5,"cat":"x5","j":"{\"k\":5}"}] | changes=0 last=0
+
+## bind integer -7 rows:DIFF meta:same
+   D1   [{"ty":"real","q":"-7.0","v":-7,"cat":"x-7.0","j":"{\"k\":-7.0}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"-7.0","v":-7,"cat":"x-7.0","j":"{\"k\":-7.0}"}] | changes=0 last=0
+   norm [{"ty":"integer","q":"-7","v":-7,"cat":"x-7","j":"{\"k\":-7}"}] | changes=0 last=0
+
+## bind zero rows:DIFF meta:same
+   D1   [{"ty":"real","q":"0.0","v":0,"cat":"x0.0","j":"{\"k\":0.0}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"0.0","v":0,"cat":"x0.0","j":"{\"k\":0.0}"}] | changes=0 last=0
+   norm [{"ty":"integer","q":"0","v":0,"cat":"x0","j":"{\"k\":0}"}] | changes=0 last=0
+
+## bind -0 rows:DIFF meta:same
+   D1   [{"ty":"real","q":"0.0","v":0,"cat":"x0.0","j":"{\"k\":0.0}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"0.0","v":0,"cat":"x0.0","j":"{\"k\":0.0}"}] | changes=0 last=0
+   norm [{"ty":"integer","q":"0","v":0,"cat":"x0","j":"{\"k\":0}"}] | changes=0 last=0
+
+## bind float 5.5 rows:same meta:same
+   D1   [{"ty":"real","q":"5.5","v":5.5,"cat":"x5.5","j":"{\"k\":5.5}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"5.5","v":5.5,"cat":"x5.5","j":"{\"k\":5.5}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"5.5","v":5.5,"cat":"x5.5","j":"{\"k\":5.5}"}] | changes=0 last=0
+
+## bind float 0.1 rows:same meta:same
+   D1   [{"ty":"real","q":"0.1","v":0.1,"cat":"x0.1","j":"{\"k\":0.1}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"0.1","v":0.1,"cat":"x0.1","j":"{\"k\":0.1}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"0.1","v":0.1,"cat":"x0.1","j":"{\"k\":0.1}"}] | changes=0 last=0
+
+## bind 2^31 rows:DIFF meta:same
+   D1   [{"ty":"real","q":"2147483648.0","v":2147483648,"cat":"x2147483648.0","j":"{\"k\":2147483648.0}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"2147483648.0","v":2147483648,"cat":"x2147483648.0","j":"{\"k\":2147483648.0}"}] | changes=0 last=0
+   norm [{"ty":"integer","q":"2147483648","v":2147483648,"cat":"x2147483648","j":"{\"k\":2147483648}"}] | changes=0 last=0
+
+## bind Date.now-like rows:DIFF meta:same
+   D1   [{"ty":"real","q":"1790000000123.0","v":1790000000123,"cat":"x1790000000123.0","j":"{\"k\":1790000000123.0}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"1790000000123.0","v":1790000000123,"cat":"x1790000000123.0","j":"{\"k\":1790000000123.0}"}] | changes=0 last=0
+   norm [{"ty":"integer","q":"1790000000123","v":1790000000123,"cat":"x1790000000123","j":"{\"k\":1790000000123}"}] | changes=0 last=0
+
+## bind 2^53-1 rows:DIFF meta:same
+   D1   [{"ty":"real","q":"9007199254740991.0","v":9007199254740991,"cat":"x9007199254740991.0","j":"{\"k\":9007199254740991.0}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"9007199254740991.0","v":9007199254740991,"cat":"x9007199254740991.0","j":"{\"k\":9007199254740991.0}"}] | changes=0 last=0
+   norm [{"ty":"integer","q":"9007199254740991","v":9007199254740991,"cat":"x9007199254740991","j":"{\"k\":9007199254740991}"}] | changes=0 last=0
+
+## bind 2^53 rows:same meta:same
+   D1   [{"ty":"real","q":"9007199254740992.0","v":9007199254740992,"cat":"x9007199254740992.0","j":"{\"k\":9007199254740992.0}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"9007199254740992.0","v":9007199254740992,"cat":"x9007199254740992.0","j":"{\"k\":9007199254740992.0}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"9007199254740992.0","v":9007199254740992,"cat":"x9007199254740992.0","j":"{\"k\":9007199254740992.0}"}] | changes=0 last=0
+
+## bind 1e21 rows:same meta:same
+   D1   [{"ty":"real","q":"1.0e+21","v":1e+21,"cat":"x1.0e+21","j":"{\"k\":1.0e+21}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"real","q":"1.0e+21","v":1e+21,"cat":"x1.0e+21","j":"{\"k\":1.0e+21}"}] | changes=0 last=0
+   norm [{"ty":"real","q":"1.0e+21","v":1e+21,"cat":"x1.0e+21","j":"{\"k\":1.0e+21}"}] | changes=0 last=0
+
+## bind null rows:same meta:same
+   D1   [{"ty":"null","q":"NULL","v":null,"cat":null,"j":"{\"k\":null}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"null","q":"NULL","v":null,"cat":null,"j":"{\"k\":null}"}] | changes=0 last=0
+   norm [{"ty":"null","q":"NULL","v":null,"cat":null,"j":"{\"k\":null}"}] | changes=0 last=0
+
+## bind undefined rows:same meta:same
+   D1   [{"ty":"null","q":"NULL","v":null,"cat":null,"j":"{\"k\":null}"}] | changes=0 last=0 read=0 wrote=0
+   raw  ERROR {"code":"ERR_INVALID_ARG_TYPE","message":"Provided value cannot be bound to SQLite parameter 1."}
+   norm [{"ty":"null","q":"NULL","v":null,"cat":null,"j":"{\"k\":null}"}] | changes=0 last=0
+
+## bind string rows:same meta:same
+   D1   [{"ty":"text","q":"'ñ€😀'","v":"ñ€😀","cat":"xñ€😀","j":"{\"k\":\"ñ€😀\"}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"text","q":"'ñ€😀'","v":"ñ€😀","cat":"xñ€😀","j":"{\"k\":\"ñ€😀\"}"}] | changes=0 last=0
+   norm [{"ty":"text","q":"'ñ€😀'","v":"ñ€😀","cat":"xñ€😀","j":"{\"k\":\"ñ€😀\"}"}] | changes=0 last=0
+
+## bind empty string rows:same meta:same
+   D1   [{"ty":"text","q":"''","v":"","cat":"x","j":"{\"k\":\"\"}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"text","q":"''","v":"","cat":"x","j":"{\"k\":\"\"}"}] | changes=0 last=0
+   norm [{"ty":"text","q":"''","v":"","cat":"x","j":"{\"k\":\"\"}"}] | changes=0 last=0
+
+## bind numeric string rows:same meta:same
+   D1   [{"ty":"text","q":"'5'","v":"5","cat":"x5","j":"{\"k\":\"5\"}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"text","q":"'5'","v":"5","cat":"x5","j":"{\"k\":\"5\"}"}] | changes=0 last=0
+   norm [{"ty":"text","q":"'5'","v":"5","cat":"x5","j":"{\"k\":\"5\"}"}] | changes=0 last=0
+
+## bind NaN rows:same meta:same
+   D1   [{"ty":"null","q":"NULL","v":null,"cat":null,"j":"{\"k\":null}"}] | changes=0 last=0 read=0 wrote=0
+   raw  [{"ty":"null","q":"NULL","v":null,"cat":null,"j":"{\"k\":null}"}] | changes=0 last=0
+   norm [{"ty":"null","q":"NULL","v":null,"cat":null,"j":"{\"k\":null}"}] | changes=0 last=0
+
+## stored types, 5 rows:DIFF meta:same
+   D1   [{"n":"integer","r":"real","t":"text","qt":"'5.0'","x":"real","qx":"5.0"}] | changes=1 last=1 read=1 wrote=3
+   raw  [{"n":"integer","r":"real","t":"text","qt":"'5.0'","x":"real","qx":"5.0"}] | changes=1 last=1
+   norm [{"n":"integer","r":"real","t":"text","qt":"'5'","x":"integer","qx":"5"}] | changes=1 last=1
+
+## stored types, 5.5 rows:same meta:same
+   D1   [{"n":"real","r":"real","t":"text","qt":"'5.5'","x":"real","qx":"5.5"}] | changes=1 last=2 read=1 wrote=3
+   raw  [{"n":"real","r":"real","t":"text","qt":"'5.5'","x":"real","qx":"5.5"}] | changes=1 last=2
+   norm [{"n":"real","r":"real","t":"text","qt":"'5.5'","x":"real","qx":"5.5"}] | changes=1 last=2
+
+## compare bound 5 with TEXT '5' (no affinity) rows:DIFF meta:DIFF
+   D1   [{"eq":0,"c":"5.0"}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"eq":0,"c":"5.0"}] | changes=1 last=2
+   norm [{"eq":0,"c":"5"}] | changes=1 last=2
+
+## integer division, bound rows:DIFF meta:DIFF
+   D1   [{"d":3.5,"m":1}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"d":3.5,"m":1}] | changes=1 last=2
+   norm [{"d":3,"m":1}] | changes=1 last=2
+
+## LIMIT ? OFFSET ? rows:same meta:DIFF
+   D1   [{"value":2}] | changes=0 last=2 read=1 wrote=0
+   raw  [{"value":2}] | changes=1 last=2
+   norm [{"value":2}] | changes=1 last=2
+
+## datetime modifier built from a bound number rows:same meta:DIFF
+   D1   [{"d":"2025-12-31 23:58:30"}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"d":"2025-12-31 23:58:30"}] | changes=1 last=2
+   norm [{"d":"2025-12-31 23:58:30"}] | changes=1 last=2
+
+## json_each(?) with numbers rows:same meta:DIFF
+   D1   [{"value":1,"ty":"integer"},{"value":1.5,"ty":"real"},{"value":"a","ty":"text"},{"value":null,"ty":"null"},{"value":1,"ty":"integer"}] | changes=0 last=2 read=5 wrote=0
+   raw  [{"value":1,"ty":"integer"},{"value":1.5,"ty":"real"},{"value":"a","ty":"text"},{"value":null,"ty":"null"},{"value":1,"ty":"integer"}] | changes=1 last=2
+   norm [{"value":1,"ty":"integer"},{"value":1.5,"ty":"real"},{"value":"a","ty":"text"},{"value":null,"ty":"null"},{"value":1,"ty":"integer"}] | changes=1 last=2
+
+## returned: int / real / real 5.0 / text / null / blob rows:DIFF meta:DIFF
+   D1   [{"i":5,"r":5.5,"r0":5,"t":"a","n":null,"b":[1,2,255]}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"i":5,"r":5.5,"r0":5,"t":"a","n":null,"b":{"Uint8Array":[1,2,255]}}] | changes=1 last=2
+   norm [{"i":5,"r":5.5,"r0":5,"t":"a","n":null,"b":{"Uint8Array":[1,2,255]}}] | changes=1 last=2
+
+## returned: 2^53-1, 2^53 rows:same meta:DIFF
+   D1   [{"a":9007199254740991,"b":9007199254740992}] | changes=0 last=2 read=0 wrote=0
+   raw  ERROR {"code":"ERR_OUT_OF_RANGE","message":"Value is too large to be represented as a JavaScript number: 9007199254740992"}
+   norm [{"a":9007199254740991,"b":9007199254740992}] | changes=1 last=2
+
+## returned: 1=1 (boolean expr), count, sum, avg rows:same meta:DIFF
+   D1   [{"b":1,"c":2,"s":3,"a":1.5,"t":3}] | changes=0 last=2 read=2 wrote=0
+   raw  [{"b":1,"c":2,"s":3,"a":1.5,"t":3}] | changes=1 last=2
+   norm [{"b":1,"c":2,"s":3,"a":1.5,"t":3}] | changes=1 last=2
+
+## returned: 1e999 (Infinity) rows:same meta:DIFF
+   D1   [{"inf":null}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"inf":null}] | changes=1 last=2
+   norm [{"inf":null}] | changes=1 last=2
+
+## returned: duplicate column name rows:same meta:DIFF
+   D1   [{"a":2}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"a":2}] | changes=1 last=2
+   norm [{"a":2}] | changes=1 last=2
+
+## returned: no rows rows:same meta:DIFF
+   D1   [] | changes=0 last=2 read=0 wrote=0
+   raw  [] | changes=1 last=2
+   norm [] | changes=1 last=2
+
+## returned: big int 2^63-1 as TEXT rows:same meta:DIFF
+   D1   [{"a":"9223372036854775807"}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"a":"9223372036854775807"}] | changes=1 last=2
+   norm [{"a":"9223372036854775807"}] | changes=1 last=2
+
+## fewer/zero params, statement ends in ';' rows:same meta:DIFF
+   D1   [{"a":1}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"a":1}] | changes=1 last=2
+   norm [{"a":1}] | changes=1 last=2
+
+## numbered params out of order, reused rows:same meta:DIFF
+   D1   [{"b":"dos","a":"uno","b2":"dos"}] | changes=0 last=2 read=0 wrote=0
+   raw  [{"b":"dos","a":"uno","b2":"dos"}] | changes=1 last=2
+   norm [{"b":"dos","a":"uno","b2":"dos"}] | changes=1 last=2
+
+## INSERT without RETURNING (trigger writes 2 more rows) rows:same meta:DIFF
+   D1   [] | changes=3 last=1 read=8 wrote=5
+   raw  [] | changes=1 last=1
+   norm [] | changes=1 last=1
+
+## INSERT … RETURNING (trigger writes 2 more rows) rows:same meta:DIFF
+   D1   [{"id":2,"name":"p2"}] | changes=3 last=2 read=12 wrote=5
+   raw  [{"id":2,"name":"p2"}] | changes=1 last=2
+   norm [{"id":2,"name":"p2"}] | changes=1 last=2
+
+## INSERT 2 rows … RETURNING (trigger) rows:same meta:DIFF
+   D1   [{"id":3},{"id":4}] | changes=6 last=4 read=15 wrote=8
+   raw  [{"id":3},{"id":4}] | changes=2 last=4
+   norm [{"id":3},{"id":4}] | changes=2 last=4
+
+## UPDATE 1 row (trigger writes 1 more) rows:same meta:DIFF
+   D1   [] | changes=2 last=4 read=6 wrote=3
+   raw  [] | changes=1 last=4
+   norm [] | changes=1 last=4
+
+## UPDATE … RETURNING (trigger) rows:same meta:DIFF
+   D1   [{"id":2}] | changes=2 last=4 read=7 wrote=3
+   raw  [{"id":2}] | changes=1 last=4
+   norm [{"id":2}] | changes=1 last=4
+
+## UPDATE 0 rows rows:same meta:same
+   D1   [] | changes=0 last=4 read=6 wrote=0
+   raw  [] | changes=0 last=4
+   norm [] | changes=0 last=4
+
+## UPDATE 0 rows … RETURNING rows:same meta:same
+   D1   [] | changes=0 last=4 read=7 wrote=0
+   raw  [] | changes=0 last=4
+   norm [] | changes=0 last=4
+
+## UPDATE same value rows:same meta:DIFF
+   D1   [] | changes=2 last=4 read=6 wrote=3
+   raw  [] | changes=1 last=4
+   norm [] | changes=1 last=4
+
+## SELECT after a write (stale changes?) rows:same meta:DIFF
+   D1   [{"a":1}] | changes=0 last=4 read=0 wrote=0
+   raw  [{"a":1}] | changes=1 last=4
+   norm [{"a":1}] | changes=1 last=4
+
+## INSERT child ×2, no trigger rows:same meta:same
+   D1   [] | changes=2 last=2 read=4 wrote=2
+   raw  [] | changes=2 last=2
+   norm [] | changes=2 last=2
+
+## DELETE parent: cascade 2 children + trigger 1 rows:same meta:DIFF
+   D1   [] | changes=4 last=2 read=14 wrote=5
+   raw  [] | changes=1 last=2
+   norm [] | changes=1 last=2
+
+## DELETE … RETURNING (trigger) rows:same meta:DIFF
+   D1   [{"id":2}] | changes=2 last=2 read=9 wrote=3
+   raw  [{"id":2}] | changes=1 last=2
+   norm [{"id":2}] | changes=1 last=2
+
+## DELETE 0 rows rows:same meta:same
+   D1   [] | changes=0 last=2 read=6 wrote=0
+   raw  [] | changes=0 last=2
+   norm [] | changes=0 last=2
+
+## INSERT OR IGNORE, applied rows:same meta:same
+   D1   [] | changes=1 last=3 read=0 wrote=3
+   raw  [] | changes=1 last=3
+   norm [] | changes=1 last=3
+
+## INSERT OR IGNORE, ignored rows:same meta:same
+   D1   [] | changes=0 last=3 read=0 wrote=0
+   raw  [] | changes=0 last=3
+   norm [] | changes=0 last=3
+
+## upsert DO NOTHING RETURNING, ignored rows:same meta:same
+   D1   [] | changes=0 last=3 read=1 wrote=0
+   raw  [] | changes=0 last=3
+   norm [] | changes=0 last=3
+
+## upsert DO UPDATE rows:same meta:same
+   D1   [] | changes=1 last=3 read=1 wrote=1
+   raw  [] | changes=1 last=3
+   norm [] | changes=1 last=3
+
+## INSERT OR REPLACE on a table with DELETE trigger (recursive_triggers decides) rows:same meta:DIFF
+   D1   [] | changes=3 last=3 read=15 wrote=4
+   raw  [] | changes=1 last=3
+   norm [] | changes=1 last=3
+
+## trigger log rows:same meta:DIFF
+   D1   [{"what":"ins1:p1"},{"what":"ins2:p1"},{"what":"ins1:p2"},{"what":"ins2:p2"},{"what":"ins1:p3"},{"what":"ins2:p3"},{"what":"ins1:p4"},{"what":"ins2:p4"},{"what":"upd:p1b"},{"what":"upd:p2b"},{"what":"upd:p3"},{"what":"del:p1b"},{"what":"del:p2b"},{"what":"ins1:p3r"},{"what":"ins2:p3r"}] | changes=0 last=3 read=15 wrote=0
+   raw  [{"what":"ins1:p1"},{"what":"ins2:p1"},{"what":"ins1:p2"},{"what":"ins2:p2"},{"what":"ins1:p3"},{"what":"ins2:p3"},{"what":"ins1:p4"},{"what":"ins2:p4"},{"what":"upd:p1b"},{"what":"upd:p2b"},{"what":"upd:p3"},{"what":"del:p1b"},{"what":"del:p2b"},{"what":"ins1:p3r"},{"what":"ins2:p3r"}] | changes=1 last=3
+   norm [{"what":"ins1:p1"},{"what":"ins2:p1"},{"what":"ins1:p2"},{"what":"ins2:p2"},{"what":"ins1:p3"},{"what":"ins2:p3"},{"what":"ins1:p4"},{"what":"ins2:p4"},{"what":"upd:p1b"},{"what":"upd:p2b"},{"what":"upd:p3"},{"what":"del:p1b"},{"what":"del:p2b"},{"what":"ins1:p3r"},{"what":"ins2:p3r"}] | changes=1 last=3
+
+## INSERT into WITHOUT ROWID rows:same meta:same
+   D1   [] | changes=1 last=3 read=0 wrote=1
+   raw  [] | changes=1 last=3
+   norm [] | changes=1 last=3
+
+## UPDATE … FROM (CTE) rows:same meta:same
+   D1   [] | changes=1 last=3 read=3 wrote=1
+   raw  [] | changes=1 last=3
+   norm [] | changes=1 last=3
+
+## CREATE TABLE IF NOT EXISTS, existing rows:same meta:DIFF
+   D1   [] | changes=0 last=3 read=0 wrote=0
+   raw  [] | changes=1 last=3
+   norm [] | changes=1 last=3
+
+## ALTER TABLE ADD COLUMN rows:same meta:DIFF
+   D1   [] | changes=0 last=3 read=116 wrote=1
+   raw  [] | changes=1 last=3
+   norm [] | changes=1 last=3
+
+## PRAGMA foreign_keys rows:same meta:DIFF
+   D1   [{"foreign_keys":1}] | changes=0 last=3 read=0 wrote=0
+   raw  [{"foreign_keys":1}] | changes=1 last=3
+   norm [{"foreign_keys":1}] | changes=1 last=3
+
+## sqlite_master (spike_ objects) rows:same meta:DIFF
+   D1   [{"type":"table","name":"spike_child","tbl_name":"spike_child","sql":"CREATE TABLE spike_child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES spike_parent(id) ON DELETE CASCADE)"},{"type":"table","name":"spike_log","tbl_name":"spike_log","sql":"CREATE TABLE spike_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT)"},{"type":"table","name":"spike_parent","tbl_name":"spike_parent","sql":"CREATE TABLE spike_parent (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)"},{"type":"table","name":"spike_t","tbl_name":"spike_t","sql":"CREATE TABLE spike_t (id TEXT PRIMARY KEY, n INTEGER, r REAL, t TEXT, x, u TEXT UNIQUE, c INTEGER CHECK (c IS NULL OR c < 10), nn TEXT NOT NULL DEFAULT 'd')"},{"type":"table","name":"spike_w","tbl_name":"spike_w","sql":"CREATE TABLE spike_w (id TEXT PRIMARY KEY, v INTEGER, z TEXT) WITHOUT ROWID"},{"type":"trigger","name":"spike_td","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_td AFTER DELETE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('del:' || OLD.name); END"},{"type":"trigger","name":"spike_ti","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_ti AFTER INSERT ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('ins1:' || NEW.name), ('ins2:' || NEW.name); END"},{"type":"trigger","name":"spike_tu","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_tu AFTER UPDATE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('upd:' || NEW.name); END"}] | changes=0 last=3 read=122 wrote=0
+   raw  [{"type":"table","name":"spike_child","tbl_name":"spike_child","sql":"CREATE TABLE spike_child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES spike_parent(id) ON DELETE CASCADE)"},{"type":"table","name":"spike_log","tbl_name":"spike_log","sql":"CREATE TABLE spike_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT)"},{"type":"table","name":"spike_parent","tbl_name":"spike_parent","sql":"CREATE TABLE spike_parent (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)"},{"type":"table","name":"spike_t","tbl_name":"spike_t","sql":"CREATE TABLE spike_t (id TEXT PRIMARY KEY, n INTEGER, r REAL, t TEXT, x, u TEXT UNIQUE, c INTEGER CHECK (c IS NULL OR c < 10), nn TEXT NOT NULL DEFAULT 'd')"},{"type":"table","name":"spike_w","tbl_name":"spike_w","sql":"CREATE TABLE spike_w (id TEXT PRIMARY KEY, v INTEGER, z TEXT) WITHOUT ROWID"},{"type":"trigger","name":"spike_td","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_td AFTER DELETE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('del:' || OLD.name); END"},{"type":"trigger","name":"spike_ti","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_ti AFTER INSERT ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('ins1:' || NEW.name), ('ins2:' || NEW.name); END"},{"type":"trigger","name":"spike_tu","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_tu AFTER UPDATE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('upd:' || NEW.name); END"}] | changes=1 last=3
+   norm [{"type":"table","name":"spike_child","tbl_name":"spike_child","sql":"CREATE TABLE spike_child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES spike_parent(id) ON DELETE CASCADE)"},{"type":"table","name":"spike_log","tbl_name":"spike_log","sql":"CREATE TABLE spike_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT)"},{"type":"table","name":"spike_parent","tbl_name":"spike_parent","sql":"CREATE TABLE spike_parent (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)"},{"type":"table","name":"spike_t","tbl_name":"spike_t","sql":"CREATE TABLE spike_t (id TEXT PRIMARY KEY, n INTEGER, r REAL, t TEXT, x, u TEXT UNIQUE, c INTEGER CHECK (c IS NULL OR c < 10), nn TEXT NOT NULL DEFAULT 'd')"},{"type":"table","name":"spike_w","tbl_name":"spike_w","sql":"CREATE TABLE spike_w (id TEXT PRIMARY KEY, v INTEGER, z TEXT) WITHOUT ROWID"},{"type":"trigger","name":"spike_td","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_td AFTER DELETE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('del:' || OLD.name); END"},{"type":"trigger","name":"spike_ti","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_ti AFTER INSERT ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('ins1:' || NEW.name), ('ins2:' || NEW.name); END"},{"type":"trigger","name":"spike_tu","tbl_name":"spike_parent","sql":"CREATE TRIGGER spike_tu AFTER UPDATE ON spike_parent BEGIN INSERT INTO spike_log (what) VALUES ('upd:' || NEW.name); END"}] | changes=1 last=3
+
+## sqlite_master, objects per type (D1 has its own) rows:DIFF meta:DIFF
+   D1   [{"type":"index","n":70,"nosql":29},{"type":"table","n":32,"nosql":0},{"type":"trigger","n":12,"nosql":0}] | changes=0 last=3 read=228 wrote=0
+   raw  [{"type":"index","n":2,"nosql":2},{"type":"table","n":6,"nosql":0},{"type":"trigger","n":3,"nosql":0}] | changes=1 last=3
+   norm [{"type":"index","n":2,"nosql":2},{"type":"table","n":6,"nosql":0},{"type":"trigger","n":3,"nosql":0}] | changes=1 last=3
+
+## sqlite_master, internal names rows:DIFF meta:DIFF
+   D1   [{"name":"_cf_KV"},{"name":"sqlite_sequence"}] | changes=0 last=3 read=116 wrote=0
+   raw  [{"name":"sqlite_sequence"}] | changes=1 last=3
+   norm [{"name":"sqlite_sequence"}] | changes=1 last=3
+
+## strftime / unixepoch / julianday types rows:same meta:DIFF
+   D1   [{"a":"text","b":"integer","c":"real"}] | changes=0 last=3 read=0 wrote=0
+   raw  [{"a":"text","b":"integer","c":"real"}] | changes=1 last=3
+   norm [{"a":"text","b":"integer","c":"real"}] | changes=1 last=3
+
+## LIKE is case-insensitive / instr / length of emoji rows:same meta:DIFF
+   D1   [{"l":1,"l2":0,"n":1}] | changes=0 last=3 read=0 wrote=0
+   raw  [{"l":1,"l2":0,"n":1}] | changes=1 last=3
+   norm [{"l":1,"l2":0,"n":1}] | changes=1 last=3
+
+cleanup: spike_ objects left = 0
+budget today: {"day":"2026-11-30","read":2499,"written":74,"calls":78}
+
+## bind boolean true rows:DIFF meta:DIFF
+   D1   [{"ty":"text","q":"'true'","v":"true","cat":"xtrue","j":"{\"k\":\"true\"}"}] | changes=0 last=3 read=0 wrote=0
+   raw  ERROR {"code":"ERR_INVALID_ARG_TYPE","message":"Provided value cannot be bound to SQLite parameter 1."}
+   norm [{"ty":"integer","q":"1","v":1,"cat":"x1","j":"{\"k\":1}"}] | changes=0 last=0
+budget today: {"day":"2026-11-30","read":2707,"written":74,"calls":81}
+
+## bind boolean false rows:DIFF meta:DIFF
+   D1   [{"ty":"text","q":"'false'","v":"false","cat":"xfalse","j":"{\"k\":\"false\"}"}] | changes=0 last=3 read=0 wrote=0
+   raw  ERROR {"code":"ERR_INVALID_ARG_TYPE","message":"Provided value cannot be bound to SQLite parameter 1."}
+   norm [{"ty":"integer","q":"0","v":0,"cat":"x0","j":"{\"k\":0}"}] | changes=0 last=0
+budget today: {"day":"2026-11-30","read":2915,"written":74,"calls":84}
+
+## boolean stored in INTEGER rows:DIFF meta:same
+   D1   [{"n":"text","qn":"'true'","x":"text","qx":"'true'"}] | changes=1 last=1 read=1 wrote=3
+   raw  ERROR {"code":"ERR_INVALID_ARG_TYPE","message":"Provided value cannot be bound to SQLite parameter 1."}
+   norm [{"n":"integer","qn":"1","x":"integer","qx":"1"}] | changes=1 last=1
+
+cleanup: spike_ objects left = 0
+budget today: {"day":"2026-11-30","read":3342,"written":81,"calls":90}
+
+## bind object rows:DIFF meta:DIFF
+   D1   [{"ty":"text","q":"'[object Object]'","v":"[object Object]","cat":"x[object Object]","j":"{\"k\":\"[object Object]\"}"}] | changes=0 last=1 read=0 wrote=0
+   raw  ERROR {"code":"ERR_INVALID_STATE","message":"Unknown named parameter 'a'"}
+   norm ERROR {"code":"ERR_INVALID_STATE","message":"Unknown named parameter 'a'"}
+budget today: {"day":"2026-11-30","read":3550,"written":81,"calls":93}
+
+## bind array rows:same meta:same
+   D1   ERROR {"httpStatus":400,"errors":[{"code":7500,"message":"JSON cannot hold BLOB values: SQLITE_ERROR"}]}
+   raw  ERROR {"code":"ERR_INVALID_STATE","message":"Unknown named parameter '0'"}
+   norm ERROR {"code":"ERR_INVALID_STATE","message":"Unknown named parameter '0'"}
+
+stopped on a refusal (7500=true); nothing else was sent, spike_ tables left in place
+budget today: {"day":"2026-11-30","read":4154,"written":181,"calls":95}
+
+## bind string with NUL rows:DIFF meta:DIFF
+   D1   [{"ty":"text","q":"'a'","v":"a\^@b","cat":"xa\^@b","j":"{\"k\":\"a\\^@b\"}"}] | changes=0 last=1 read=0 wrote=0
+   raw  [{"ty":"text","q":"'a'","v":"a","cat":"xa","j":"{\"k\":\"a\\^@b\"}"}] | changes=0 last=0
+   norm [{"ty":"text","q":"'a'","v":"a","cat":"xa","j":"{\"k\":\"a\\^@b\"}"}] | changes=0 last=0
+budget today: {"day":"2026-11-30","read":4362,"written":181,"calls":98}
+
+## bind lone surrogate rows:DIFF meta:DIFF
+   D1   [{"ty":"text","q":"'a���b'","v":"a���b","cat":"xa���b","j":"{\"k\":\"a���b\"}"}] | changes=0 last=1 read=0 wrote=0
+   raw  [{"ty":"text","q":"'a�b'","v":"a�b","cat":"xa�b","j":"{\"k\":\"a�b\"}"}] | changes=0 last=0
+   norm [{"ty":"text","q":"'a�b'","v":"a�b","cat":"xa�b","j":"{\"k\":\"a�b\"}"}] | changes=0 last=0
+budget today: {"day":"2026-11-30","read":4570,"written":181,"calls":101}
+
+## returned: 2^53+1 and 2^63-1 rows:same meta:DIFF
+   D1   [{"a":9007199254740992,"b":9223372036854776000}] | changes=0 last=1 read=0 wrote=0
+   raw  ERROR {"code":"ERR_OUT_OF_RANGE","message":"Value is too large to be represented as a JavaScript number: 9007199254740993"}
+   norm [{"a":9007199254740992,"b":9223372036854776000}] | changes=0 last=0
+budget today: {"day":"2026-11-30","read":4778,"written":181,"calls":104}
+
+## missing param rows:DIFF meta:DIFF
+   D1   ERROR {"httpStatus":400,"errors":[{"code":7500,"message":"Wrong number of parameter bindings for SQL query."}]}
+   raw  [{"a":"x","b":null}] | changes=0 last=0
+   norm [{"a":"x","b":null}] | changes=0 last=0
+
+stopped on a refusal (7500=true); nothing else was sent, spike_ tables left in place
+budget today: {"day":"2026-11-30","read":5382,"written":281,"calls":106}
