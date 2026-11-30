@@ -83,6 +83,13 @@ describe("parameters and results", () => {
 		]);
 	});
 
+	it("replaces U+0000 in text with ␀, in what is written and in what is searched", async () => {
+		await d1Query("INSERT INTO t (a, b) VALUES (?, ?)", ["a\0b", "\0\0"]);
+		expect((await d1Query("SELECT a, b FROM t WHERE a = ?", ["a\0b"])).results).toEqual([
+			{ a: "a␀b", b: "␀␀" },
+		]);
+	});
+
 	it("refuses a missing parameter as not applied, and no complete call", async () => {
 		const short: Array<[string, unknown[]]> = [
 			["INSERT INTO t (a, b) VALUES (?, ?)", ["x"]],
@@ -122,17 +129,8 @@ describe("parameters and results", () => {
 		expect((await d1Query("SELECT b FROM t")).results).toEqual([{ b: 2 }]);
 	});
 
-	it("refuses a boolean, text with U+0000, a parameter that is not a scalar, or too many, as not applied", async () => {
-		for (const params of [
-			[true],
-			[false],
-			["a\0b"],
-			["\0"],
-			[{ a: 1 }],
-			[[1]],
-			[BigInt(1)],
-			[new Uint8Array(1)],
-		])
+	it("refuses a boolean, a parameter that is not a scalar, or too many, as not applied", async () => {
+		for (const params of [[true], [false], [{ a: 1 }], [[1]], [BigInt(1)], [new Uint8Array(1)]])
 			expect(await failure(d1Query("INSERT INTO t (a) VALUES (?)", params))).toBeInstanceOf(
 				D1StatementError,
 			);

@@ -349,10 +349,13 @@ async function checkWal(c: Connection): Promise<void> {
 
 /**
  * Parameters as D1 took them, in this one place: JSON (undefined ⇒ NULL). A
- * boolean is refused (D1 stored the text 'true'; no caller sends one), and so
- * is text with U+0000: node:sqlite reads it back cut there. A number is bound as REAL, integers too, as D1 does: an
- * INTEGER column stores it as an integer, but a TEXT one stores '5.0' and
- * `7 / ?` is not an integer division (#865, OPS-RESULT 2).
+ * boolean is refused (D1 stored the text 'true'; no caller sends one). A
+ * number is bound as REAL, integers too, as D1 does: an INTEGER column stores
+ * it as an integer, but a TEXT one stores '5.0' and `7 / ?` is not an integer
+ * division (#865, OPS-RESULT 2). U+0000 becomes the visible U+2400 (␀):
+ * node:sqlite cuts a TEXT there when it reads it (D1 gave it back whole).
+ * Refusing it would fail writes of text nobody controls — an agent's answer,
+ * a command's output — and every parameter gets it, searches included.
  */
 function normaliseParams(params: unknown[]): Array<string | number | null> {
 	let values: unknown[];
@@ -362,9 +365,8 @@ function normaliseParams(params: unknown[]): Array<string | number | null> {
 		throw new D1StatementError(`D1 query failed: parameters: ${(err as Error).message}`);
 	}
 	return values.map((v, i) => {
-		if (typeof v === "string" && v.includes("\0"))
-			throw new D1StatementError(`D1 query failed: parameter ${i + 1} contains U+0000`);
-		if (v === null || typeof v === "string" || typeof v === "number") return v;
+		if (typeof v === "string") return v.split("\0").join("␀");
+		if (v === null || typeof v === "number") return v;
 		throw new D1StatementError(`D1 query failed: parameter ${i + 1} is not a scalar`);
 	});
 }
