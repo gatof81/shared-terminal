@@ -120,6 +120,9 @@ export async function checkAuthStatus(): Promise<AuthStatus> {
 async function fetchAuthStatus(): Promise<AuthStatus> {
 	const epoch = authEpoch;
 	const res = await apiFetch("/auth/status");
+	// An error body says nothing about the account: reading it as a status
+	// would look like "signed out, no setup needed". The mirror stays as it was.
+	if (!res.ok) throw new AuthStatusError(res.status);
 	const data = (await res.json()) as AuthStatus;
 	if (epoch !== authEpoch) {
 		// The mirror changed while this was in flight (a logout, a 401):
@@ -145,6 +148,14 @@ async function fetchAuthStatus(): Promise<AuthStatus> {
 		};
 	}
 	return data;
+}
+
+/** /auth/status answered with an HTTP error: who is signed in is unknown. */
+export class AuthStatusError extends Error {
+	constructor(readonly status: number) {
+		super(`/auth/status answered ${status}`);
+		this.name = "AuthStatusError";
+	}
 }
 
 export class InviteRequiredError extends Error {

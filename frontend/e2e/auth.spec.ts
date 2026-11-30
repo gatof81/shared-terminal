@@ -57,4 +57,28 @@ test.describe("auth", () => {
 			expect(app.toast(/Tu acceso venció/)).toHaveCount(1, { timeout: 10_000 }),
 		]);
 	});
+
+	test("a 503 on the status shows «no disponible» with a retry, never the login", async ({
+		backend,
+		page,
+	}) => {
+		let failing = true;
+		backend.override = async (_method, path, route) => {
+			if (path !== "/auth/status" || !failing) return false;
+			await route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+			return true;
+		};
+		await page.goto("/");
+		const retry = page.locator("#auth-retry");
+		await expect(page.locator("#auth-unavailable")).toBeVisible();
+		await expect(page.locator("#auth-form")).toBeHidden();
+		await expect(page.locator("#auth-toggle")).toBeHidden();
+		await retry.click();
+		await expect(retry).toBeFocused();
+		await expect(page.locator("#auth-form")).toBeHidden();
+		failing = false;
+		await retry.click();
+		await expect(page.locator("#auth-form")).toBeVisible();
+		await expect(page.locator("#auth-unavailable")).toBeHidden();
+	});
 });
