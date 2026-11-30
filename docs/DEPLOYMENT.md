@@ -448,6 +448,34 @@ prints counts, hashes and verdicts only — never a row or a value — needs no
 credential, never opens `DB_PATH`, and makes no network call. Delete the image
 afterwards if you like (`docker rmi st-backend:migrate-check`).
 
+## One-off: importing the D1 database (#865)
+
+`npm run db:import-d1` builds a new SQLite file from the D1 database and checks it.
+It only reads D1 (nothing but single SELECTs leaves the process, about three times
+the number of rows stored), never retries, and needs `DB_PATH`,
+`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `D1_DATABASE_ID` (compose passes them).
+D1 must already be at this build's schema version.
+
+1. Agents idle, backend stopped (`docker compose stop app`): nothing may write to D1
+   until step 3 ends. The last D1 backup is published.
+2. `DB_DIR` exists and has no `db.sqlite`, `db.sqlite-wal` or `db.sqlite-shm`; never run `db:init` here.
+3. `docker compose run --rm --no-deps app npm run -s db:import-d1`
+   (NODE_ENV=production, compose's default: the image has no dev log transport).
+4. Keep the report. It has counts, hashes, object names, schema text and verdicts, never a row's value.
+   - Exit 0, `VERDICT: GO`: the file is at `DB_PATH`. Read the `extra` / `differs` lines of
+     "schema against a fresh migrateDb()": they are D1's own history, copied as it is, and do not
+     decide the verdict; something missing does.
+   - Exit 1, `VERDICT: NO-GO`: there is no file at `DB_PATH`; what was built stays as
+     `db.sqlite.import-<time>`, which the backend never opens. Going back is starting the
+     previous build on D1.
+   - Exit 2, `REFUSED`: nothing was created and D1 was not asked.
+   - `sqlite_sequence: D1 REFUSED the read`: the next ids continue from `MAX(rowid)`, so an id
+     deleted in D1 may be used again. Decide before starting the backend.
+5. Start the new build: `docker compose up -d app`.
+
+A run that is killed also leaves only `db.sqlite.import-<time>` (and maybe its `-journal`);
+delete them and run again.
+
 ## Projects (`docs/PROJECTS.md`)
 
 Always on. A project only groups ACP agents and gives them Project Chat. The legacy tables of the retired P3a directory and D1–D3
