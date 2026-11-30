@@ -9,7 +9,7 @@ holds a step so that a window can be hit (`stall.cjs` on SIGUSR2, `pause.cjs` in
 | `lab.sh` | the lab: `up`, `setup`, `seed`, `run` (benchmark), `t2 <section>…`, `down`, `wipe` |
 | `bench.mjs`, `probe.cjs` | the benchmark of T1, **byte for byte** (branch `work/4c-bench`, the D1 side) |
 | `seed.mjs` | the same 1,000 messages, written into the SQLite file |
-| `t2.mjs` | the sections: `guards`, `restart`, `backup`, `dr`, `import` (what each proves: its header) |
+| `t2.mjs` | the sections: `guards`, `restart`, `logs`, `backup`, `dr`, `import` (what each proves: its header) |
 | `trace.cjs` | every statement that changed the database, and when the server started listening |
 | `dbdiff.cjs` | two closed database files, table by table |
 
@@ -22,6 +22,7 @@ cd experiments/4c
 ./lab.sh up && ./lab.sh setup && ./lab.sh seed && ./lab.sh run     # benchmark, ~8 min
 ./lab.sh t2 guards                                                 # ~3 min
 ./lab.sh t2 restart                                                # ~4 min
+./lab.sh t2 logs                                                   # ~2 min
 ./lab.sh t2 backup                                                 # ~3 min
 ./lab.sh t2 dr                                                     # ~1 min; removes lab A's session containers
 # with the D1 lab of work/4c-bench paused, its own database and containers untouched by the sections above:

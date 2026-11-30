@@ -4,6 +4,7 @@
 //            process.abort() as PID 1 (an endless statement: the real path) and Docker's restart
 //   restart  backend restarted (SIGTERM, SIGKILL, process.abort) with waiting runners and 8
 //            running messages while a client keeps posting: nothing lost, doubled or `uncertain`
+//   logs     message ids given again (a restore), a log with no date, a log cut short
 //   backup   with 8 running: backup, publication to a local directory, restore into a new
 //            destination and over an existing one, every refusal, the two windows of the lock
 //   dr       needs `backup`: the restored database AND workspaces run on their own: agents resume
@@ -383,6 +384,90 @@ async function restart() {
 	for (const l of [...new Set(bad.map((x) => /"msg":"([^"]{0,180})/.exec(x)?.[1] ?? x.slice(0, 180)))].slice(0, 12)) log(`  ${l}`);
 }
 
+// ── logs ─────────────────────────────────────────────────────────────────
+
+/** The runner's log of a message whose id the database gives again, or that a backup cut short. */
+async function logsOfMessages() {
+	const S = state();
+	const C = `${NAME}-backend`;
+	const a = S.agents[0];
+	const dir = `${WS}/${S.sessions[a]}/.st/acp/log`;
+	const ctx = { a, w: null };
+	need("the lab's backend is up", await up(ST, 5000));
+	const stop = () => docker(["stop", "-t", "30", C]);
+	const start = async () => {
+		docker(["start", C]);
+		need("the backend answers", await up(ST));
+	};
+	const js = (code, ...args) => {
+		const r = once([...NODE, "-e", `const{DatabaseSync:D}=require("node:sqlite");${code}`, ...args.map(String)]);
+		if (r.code !== 0) throw new Abort(tail(r.out));
+		return r.out.trim();
+	};
+	stop();
+	sh(`rm -rf ${LAB}/logs; mkdir ${LAB}/logs; cp ${DB}/db.sqlite ${LAB}/logs/pre.sqlite`);
+	await start();
+	const id = await post(api, S, ctx, "hola primera vida");
+	const [m1] = await settled(api, [id], 60_000);
+	need("a message and its log", m1.state === "done" && sh(`test -s ${dir}/m-${id}.ndjson`).code === 0, `#${id} ${m1.result_text}`.slice(0, 120));
+	stop();
+	sh(`cp ${DB}/db.sqlite ${LAB}/logs/life1.sqlite; cp -p ${dir}/m-${id}.ndjson ${LAB}/logs/own.ndjson`);
+	check("the log's prompt line has the message's date", sh(`grep -c '"createdAt":"${m1.created_at}"' ${LAB}/logs/own.ndjson`).out === "1");
+	const db = (from) => sh(`rm -f ${DB}/db.sqlite-wal ${DB}/db.sqlite-shm; cp ${LAB}/logs/${from}.sqlite ${DB}/db.sqlite`);
+	const n = async (f) => Number(sh(`cat ${dir}/${f} 2>/dev/null | grep -c '"prompt":${id}[,}]'`).out);
+	const others = () => sh(`ls ${dir} | grep -c '^m-${id}\\.other-' || true`).out.trim();
+	const newRow = (st) =>
+		js(
+			`const[f,d,id,st]=process.argv.slice(1);const r=new D(f).prepare("SELECT * FROM agent_messages WHERE id=?").get(+id);delete r.id;Object.assign(r,{body:"hola segunda vida",client_id:"t2-"+Date.now(),state:st,attempts:st==="running"?1:0,result_text:null,stop_reason:null,note:null,finished_at:null,started_at:st==="running"?new Date().toISOString():null,slot:st==="running"?1:null,root_id:null,created_at:new Date().toISOString()});const k=Object.keys(r);const x=new D(d);console.log(x.prepare("INSERT INTO agent_messages ("+k+") VALUES ("+k.map(()=>"?")+")").run(...Object.values(r)).lastInsertRowid)`,
+			`${LAB}/logs/life1.sqlite`, `${DB}/db.sqlite`, id, st,
+		);
+	const runningAgain = () => js(`new D(process.argv[1]).prepare("UPDATE agent_messages SET state='running',result_text=NULL,stop_reason=NULL,note=NULL,finished_at=NULL WHERE id=?").run(+process.argv[2])`, `${DB}/db.sqlite`, id);
+
+	// 1. Rewound ids, the new one claimed and its answer lost: the old log must not answer it.
+	db("pre");
+	need("the id is given again", newRow("running") === String(id));
+	await start();
+	let [m] = await settled(api, [id], 90_000);
+	check("another message's log, claim's answer lost: released, run once, with its own answer", m.state === "done" && /segunda vida/.test(m.result_text ?? "") && m.attempts === 2, `${m.state}/${m.attempts} ${String(m.result_text).slice(0, 60)}`);
+	check("…its log has one prompt, the other message's log is kept aside", (await n(`m-${id}.ndjson`)) === 1 && others() === "1", `${await n(`m-${id}.ndjson`)} prompt(s), ${others()} aside`);
+	stop();
+
+	// 2. The same with the new one still pending (the ordinary path).
+	sh(`rm -f ${dir}/m-${id}.*; cp -p ${LAB}/logs/own.ndjson ${dir}/m-${id}.ndjson`);
+	db("pre");
+	need("the id is given again", newRow("pending") === String(id));
+	await start();
+	[m] = await settled(api, [id], 90_000);
+	check("another message's log, pending: run once, the log kept aside", m.state === "done" && /segunda vida/.test(m.result_text ?? "") && (await n(`m-${id}.ndjson`)) === 1 && others() === "1", `${m.state}/${m.attempts}`);
+	stop();
+
+	// 3-6. The message's own log: judged as always, never run again.
+	const cases = [
+		["own log, settled and not posted", "", (x) => x.state === "done" && x.result_text === m1.result_text],
+		["a line with no date, settled and not posted", `sed -i -E 's/,"createdAt":"[^"]*"//'`, (x) => x.state === "done" && x.result_text === m1.result_text],
+		["a line with no date, the turn in progress", `sed -i -E -e 's/,"createdAt":"[^"]*"//' -e '/"settled"|"promptResult"/d'`, (x) => x.state === "uncertain"],
+		["log cut in the middle of its last line", "truncate -s -20", (x) => x.state === "uncertain" && /cannot be read/.test(x.note ?? "")],
+	];
+	for (const [what, edit, want] of cases) {
+		sh(`rm -f ${dir}/m-${id}.*; cp -p ${LAB}/logs/own.ndjson ${dir}/m-${id}.ndjson${edit ? `; ${edit} ${dir}/m-${id}.ndjson` : ""}`);
+		const p0 = await n(`m-${id}.ndjson`);
+		db("life1");
+		runningAgain();
+		await start();
+		[m] = await settled(api, [id], 90_000);
+		check(`${what}: as it must`, want(m), `${m.state}/${m.attempts} ${m.note ?? String(m.result_text).slice(0, 60)}`);
+		const next = await post(api, S, ctx, "hola después");
+		const [x] = await settled(api, [next], 90_000);
+		check("…not sent again, and the runner goes on (a later message is done)", x.state === "done" && (await n(`m-${id}.ndjson`)) === p0, `#${next} ${x.state}; prompts ${p0} → ${await n(`m-${id}.ndjson`)}`);
+		stop();
+	}
+	// The lab goes on from the first life, past every id used here.
+	sh(`rm -f ${dir}/m-${id}.*; cp -p ${LAB}/logs/own.ndjson ${dir}/m-${id}.ndjson`);
+	db("life1");
+	js(`new D(process.argv[1]).prepare("UPDATE sqlite_sequence SET seq = seq + 1000 WHERE name = 'agent_messages'").run()`, `${DB}/db.sqlite`);
+	await start();
+}
+
 // ── backup ───────────────────────────────────────────────────────────────
 
 const B = { db: `${LAB}/b/db`, ws: `${LAB}/b/ws`, name: `${NAME}-b`, net: `${NAME}-b-net`, st: `http://127.0.0.1:${B_PORT}` };
@@ -758,7 +843,7 @@ async function importD1() {
 
 // ── Main ─────────────────────────────────────────────────────────────────
 
-const SECTIONS = { guards, restart, backup, dr, import: importD1 };
+const SECTIONS = { guards, restart, logs: logsOfMessages, backup, dr, import: importD1 };
 const wanted = process.argv.slice(2);
 if (!wanted.length || wanted.some((w) => !SECTIONS[w])) {
 	console.error(`sections: ${Object.keys(SECTIONS).join(" ")}`);
