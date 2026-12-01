@@ -379,8 +379,7 @@ export class ClientIdConflictError extends Error {
 }
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
-// The claim's and the system message's shared guard (?1 owner, ?2 agent, ?3
-// slot, ?5 global cap): the slot is free and exists, the agent is under its
+// The claim's guard (?1 owner, ?2 agent, ?3 slot, ?5 global cap): the slot is free and exists, the agent is under its
 // cap and the backend under ACP_MAX_RUNNING — all in the writing statement.
 // The running rows by their own index, pinned: for a slot the planner prefers
 // idx_agent_messages_slot, i.e. everything the slot ever ran.
@@ -1177,10 +1176,13 @@ export class AcpAgents {
 		return Number(r.results[0]?.n ?? 0);
 	}
 
-	/** The message one slot of this agent took and has not settled (at most one). */
+	/**
+	 * The message one slot of this agent took and has not settled. At most one —
+	 * two only if the backend died inside `interrupt`: the interrupted one first.
+	 */
 	async runningInSlot(agent: AgentRow, slot: number): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
-			"SELECT * FROM agent_messages INDEXED BY idx_agent_messages_running WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND slot = ?",
+			"SELECT * FROM agent_messages INDEXED BY idx_agent_messages_running WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND slot = ? ORDER BY id",
 			[agent.owner_user_id, agent.name, slot],
 		);
 		return r.results[0] ?? null;
@@ -1247,28 +1249,44 @@ export class AcpAgents {
 	}
 
 	/**
-	 * A message from Shared Terminal itself, already `running` in `slot` (the
-	 * runner sends it right away): the controlled continuation after the
-	 * interrupted run of `recoveryOf`, one of this agent's own messages — in the
-	 * ACP session of ITS key, linked to it (`recovery_of`, what "Revisar
-	 * interrupción" shows), in its conversation and scope. Same guards as a claim.
+	 * The runner found `id` running in its slot with nobody working on it: it
+	 * ends `uncertain`, and a message from Shared Terminal itself — the controlled
+	 * continuation, which asks for a report — takes its place, already `running`
+	 * (the runner sends it right away): in the ACP session of its key, linked to
+	 * it (`recovery_of`, what "Revisar interrupción" shows), in its conversation
+	 * and scope. Null when there is nothing to report on.
+	 *
+	 * The report is written BEFORE the interrupted run ends, so the place is
+	 * never free in between: another conversation would take the main checkout,
+	 * or another agent the cap, for as long as its run lasts. No cap and no
+	 * exclusion is judged: what ran is replaced, nothing is added. Until the
+	 * second statement the slot has two running rows, which lets nothing in; a
+	 * backend that dies there is asked again (the runner retries, or restarts and
+	 * finds the interrupted one first) and writes no second report.
 	 */
-	async startSystemMessage(
+	async interrupt(
 		agent: AgentRow,
-		body: string,
+		id: number,
 		slot: number,
-		recoveryOf: number,
+		note: string,
+		body: string,
 	): Promise<MessageRow | null> {
-		const r = await dbQuery<MessageRow>(
+		await dbQuery(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id)
 			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id
-			 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?6
-			 AND NOT ${excluded("o")}
-			 AND ${RUN_GUARD}
-			 RETURNING *`,
-			[agent.owner_user_id, agent.name, slot, body, this.config.maxRunning, recoveryOf],
+			 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?5
+			 AND o.state = 'running' AND o.slot = ?3
+			 AND NOT EXISTS (SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.recovery_of = o.id AND r.state = 'running')`,
+			[agent.owner_user_id, agent.name, slot, body, id],
 		);
-		return this.published(r.results[0]);
+		// Another slot's message is not this slot's to end.
+		const report = await dbQuery<MessageRow>(
+			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND recovery_of = ? AND state = 'running' AND slot = ?",
+			[agent.owner_user_id, agent.name, id, slot],
+		);
+		if (!report.results[0]) return null;
+		await this.settle(agent, id, { state: "uncertain", note });
+		return this.published(report.results[0]);
 	}
 
 	/** Changes how many slots (messages at once) the agent runs; a new slot is launched at once. */

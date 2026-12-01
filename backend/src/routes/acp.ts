@@ -1246,18 +1246,21 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		}),
 	);
 
+	// An interrupted run: `uncertain`, with its report's message already running in its place.
 	router.post(
-		"/runner/system-message",
+		"/runner/messages/:id/interrupted",
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
 			const slot = slotOf(req);
-			const { body, recoveryOf } = (req.body ?? {}) as { body?: unknown; recoveryOf?: unknown };
+			const { note, body } = (req.body ?? {}) as { note?: unknown; body?: unknown };
 			if (slot === null) return void res.status(400).json({ error: "bad-slot" });
-			if (typeof recoveryOf !== "number" || !Number.isInteger(recoveryOf))
-				return void res.status(400).json({ error: "bad-recovery-of" });
-			const msg = await acp.startSystemMessage(agent, String(body ?? ""), slot, recoveryOf);
-			msg ? res.json(await withContext(agent, msg)) : res.status(409).json({ error: "running" });
+			if (typeof note !== "string" || typeof body !== "string" || !body)
+				return void res.status(400).json({ error: "bad-report" });
+			const msg = await acp.interrupt(agent, Number(req.params.id), slot, note, body);
+			msg
+				? res.json(await withContext(agent, msg))
+				: res.status(409).json({ error: "not-running" });
 		}),
 	);
 

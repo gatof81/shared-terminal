@@ -230,8 +230,12 @@ one of another key whose slot had the turn; holding a place for a slot could sto
 does not come. Within a key the order is strict.
 
 Nothing is opened at start: only for a message a slot claims, or for the report about an interrupted one
-(in that message's session, in the slot that ran it; if another slot's run excludes it, it is asked for
-again for 5 min, then the interruption stays with no report). A question orphaned with no interrupted
+(in that message's session, in the slot that ran it). The runner settles an interruption and starts its
+report with one call (`POST /runner/messages/:id/interrupted`): the report is written `running` before the
+interrupted row becomes `uncertain`, so neither the main checkout nor a cap is free in between and no
+other run can keep the report out; it inherits the place, whatever the cap or the option say by then. A
+runner that stops before prompting it sends it back to the queue; a session that cannot be opened ends
+it `failed`. A question orphaned with no interrupted
 run opens nothing: the question says so in Chat.
 
 **Parallel conversations (v31).** `acp_agents.parallel_conversations` (0 by default;

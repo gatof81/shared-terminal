@@ -77,8 +77,6 @@ const SESSION_NOT_FOUND = -32002;
 const AUTH_RETRY_MS = 60_000; // without new credentials, the adapter is restarted anyway after this
 const API_TIMEOUT_MS = 30_000;
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
-const RECOVERY_RETRY_MS = 5_000; // the report about an interrupted run, refused while another slot runs (5 min in all)
-const RECOVERY_TRIES = 60;
 const OPEN_ASK_MS = Number(env.OPEN_ASK_MS ?? 30_000); // how often a slot asks whether its open work is still active
 let openAskedAt = 0;
 const CREDENTIALS = `${env.HOME}/.claude/.credentials.json`;
@@ -889,20 +887,16 @@ function bgCheck(sessionId) {
 //   lost or the runner stopped before prompting — the prompt never left, so it
 //   goes back to pending (`release`), nothing to be uncertain about;
 // - a settle written after the last prompt but not posted: re-posted as written;
-// - anything else: `uncertain`, never resent.
-async function settleInterrupted(msg) {
+// - anything else: `uncertain`, never resent (recover(), below).
+// Null when it settled it; else why it is uncertain.
+async function judgeInterrupted(msg) {
 	const file = logFile(msg.id);
-	const uncertain = async (note) => {
-		await api("POST", `/runner/messages/${msg.id}/result`, { state: "uncertain", note });
-		log(`interrupted #${msg.id}: uncertain (${note})`);
-		return note;
-	};
 	let lines;
 	try {
 		lines = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
 	} catch (err) {
 		log(`#${msg.id}: ${file}: ${err.message}`);
-		return uncertain("runner restarted: its log cannot be read");
+		return "runner restarted: its log cannot be read";
 	}
 	if (foreignLog(msg, lines)) lines = [];
 	const last = (pred) => lines.findLastIndex(pred);
@@ -925,8 +919,53 @@ async function settleInterrupted(msg) {
 		if (u?.sessionUpdate === "async_task_state_update" && TERMINAL.has(u.state)) open.delete(u.asyncTaskId);
 	}
 	const answered = attempt.some((l) => l.promptResult);
-	const note = `runner restarted: ${answered ? "turn answered" : "turn in progress"}${open.size ? `; background open at the time: ${[...open].map(([id, t]) => `${id}(${t})`).join(" ")}` : ""}`;
-	return uncertain(note);
+	return `runner restarted: ${answered ? "turn answered" : "turn in progress"}${open.size ? `; background open at the time: ${[...open].map(([id, t]) => `${id}(${t})`).join(" ")}` : ""}`;
+}
+
+// The controlled continuation of an uncertain run: one message from Shared
+// Terminal, in the session of the interrupted one, sent now (not behind the idle
+// gate — this prompt is what the adapter closes an orphan turn with). It asks
+// for a report, never a redo. The backend puts it in the interrupted run's
+// place in one step, so nothing gets in between; until its prompt leaves it is
+// like any claimed message (a restart releases it to the queue).
+async function recover(msg, questionsOrphaned) {
+	const note = await judgeInterrupted(msg);
+	if (note === null) return;
+	const body = [
+		"[st-recovery] El runner de Shared Terminal se reinició.",
+		`Tu ejecución del mensaje #${msg.id} quedó interrumpida (${note}) y quedó registrada como incierta; no se va a reenviar.`,
+		"Si tenías tareas en segundo plano, pudieron interrumpirse.",
+		questionsOrphaned ? "Habías hecho una pregunta a la persona que quedó sin respuesta entregada; si todavía necesitás esa decisión, volvé a preguntarla." : "",
+		"No repitas automáticamente comandos ni operaciones que puedan haber tenido efectos.",
+		"Revisá el estado actual sin modificarlo y respondé brevemente: qué quedó hecho, qué no, y qué recomendás.",
+	]
+		.filter(Boolean)
+		.join(" ");
+	// Linked to the interrupted message: the report "Revisar interrupción" shows.
+	const sys = await api("POST", `/runner/messages/${msg.id}/interrupted`, { slot: SLOT, note, body });
+	log(`interrupted #${msg.id}: ${sys.status === 200 ? `uncertain (${note}); report #${sys.body.id}` : `not recorded: ${sys.status} ${JSON.stringify(sys.body)}`}`);
+	// Still running here if the backend failed: the claim's 409 brings it back.
+	if (sys.status !== 200) return void (await new Promise((ok) => setTimeout(ok, 2_000)));
+	const { ctx, conv } = sessionOf(sys.body);
+	if (open && open.key !== keyOf(ctx, conv) && holding()) {
+		await releaseMessage(sys.body, "el slot está retenido por una tarea abierta: vuelve a la cola");
+		return;
+	}
+	try {
+		await openSession(sys.body);
+	} catch (err) {
+		log(`report #${sys.body.id}: cannot open the session: ${err.message}`);
+		await api("POST", `/runner/messages/${sys.body.id}/result`, {
+			state: "failed",
+			note: `no se pudo abrir la sesión ACP: ${String(err.message).slice(0, 200)}`,
+		});
+		return;
+	}
+	// What the resume itself sets off (e.g. Claude Code's "didn't finish before
+	// the previous session ended" notification of a killed task, which opens a
+	// turn of its own that only a prompt closes) shows up right after it.
+	await new Promise((ok) => setTimeout(ok, STARTUP_WINDOW_MS));
+	await run(open.sessionId, sys.body);
 }
 
 async function main() {
@@ -947,44 +986,7 @@ async function main() {
 	});
 	if (orphaned.body?.length) log(`${orphaned.body.length} question(s) of the previous run orphaned`);
 	const running = await api("GET", `/runner/running?slot=${SLOT}`);
-	const interrupted = running.status === 200 ? { msg: running.body, note: await settleInterrupted(running.body) } : null;
-	if (interrupted?.note) {
-		// The controlled continuation: one message from Shared Terminal, in the
-		// session of the interrupted one, sent now (not behind the idle gate — this
-		// prompt is what the adapter closes an orphan turn with). It asks for a
-		// report, never a redo.
-		await openSession(interrupted.msg);
-		// What the resume itself sets off (e.g. Claude Code's "didn't finish before
-		// the previous session ended" notification of a killed task, which opens a
-		// turn of its own that only a prompt closes) shows up right after it.
-		await new Promise((ok) => setTimeout(ok, STARTUP_WINDOW_MS));
-		const orphanTurns = [...live].filter(([, t]) => t.taskType === "turn").map(([id]) => id);
-		const body = [
-			"[st-recovery] El runner de Shared Terminal se reinició.",
-			`Tu ejecución del mensaje #${interrupted.msg.id} quedó interrumpida (${interrupted.note}) y quedó registrada como incierta; no se va a reenviar.`,
-			orphanTurns.length ? "Hay una notificación de tareas en segundo plano interrumpidas." : "",
-			orphaned.body?.length ? "Habías hecho una pregunta a la persona que quedó sin respuesta entregada; si todavía necesitás esa decisión, volvé a preguntarla." : "",
-			"No repitas automáticamente comandos ni operaciones que puedan haber tenido efectos.",
-			"Revisá el estado actual sin modificarlo y respondé brevemente: qué quedó hecho, qué no, y qué recomendás.",
-		]
-			.filter(Boolean)
-			.join(" ");
-		// Linked to the interrupted message: the report "Revisar interrupción" shows.
-		// Another slot may run what excludes it meanwhile (the main checkout, a
-		// cap): asked again for a while, then the run stays with no report.
-		for (let left = RECOVERY_TRIES; left > 0; left--) {
-			const sys = await api("POST", "/runner/system-message", { body, slot: SLOT, recoveryOf: interrupted.msg.id });
-			if (sys.status === 200) {
-				await run(open.sessionId, sys.body);
-				break;
-			}
-			if (sys.status !== 409 || left === 1) {
-				log(`no report on #${interrupted.msg.id}: ${sys.status} ${JSON.stringify(sys.body)}`);
-				break;
-			}
-			await new Promise((ok) => setTimeout(ok, RECOVERY_RETRY_MS));
-		}
-	}
+	if (running.status === 200) await recover(running.body, !!orphaned.body?.length);
 	for (;;) {
 		// After "not authenticated", the adapter (and the Claude process it
 		// started without credentials) is replaced: the restart loop relaunches
@@ -1072,7 +1074,7 @@ async function main() {
 			// Something of ours is `running` while we run nothing: our claim
 			// landed but its answer was lost. Judge it like a restart would.
 			const cur = await api("GET", `/runner/running?slot=${SLOT}`);
-			if (cur.status === 200 && !current) await settleInterrupted(cur.body);
+			if (cur.status === 200 && !current) await recover(cur.body, false);
 		} else if (!r.waited) await new Promise((ok) => setTimeout(ok, 2_000));
 	}
 }
