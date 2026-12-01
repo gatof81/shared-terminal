@@ -1,6 +1,6 @@
 # Etapa 4.5 — UI: configuración, motivos de espera, cancelar y editar
 
-T4 (#78). Contratos: issue #841, comentario 7309419458, §1–§3. Implementa T5.
+T4 (#78). Contratos: issue #841, comentario 7309419458, §1–§3, y su adenda 1 (2026-12-01). Implementa T5.
 
 Las capturas de `img/` son un **montaje sobre la app real** (Chromium, Playwright, backend simulado): el hilo, las filas, el menú y el diálogo son los componentes de hoy; los textos nuevos están insertados a mano. No es Safari ni está implementado. Donde una captura y este texto difieran, manda el texto.
 
@@ -39,7 +39,9 @@ Estas filas no encienden la marca del ⋯ de la sesión (`flagWhy`). Los selects
 
 ### 2.1 Una sola fuente
 
-La fila de un `pending` muestra **solo** lo que dice `queue[].wait` de su agente (`GET /agents`), buscado por id de mensaje. El cliente no deduce. Se retiran `busyElsewhere` de `recipientState` y `runningElsewhere` de `taskModel.ts`.
+La fila de un `pending` muestra **solo** lo que dice `queue[].wait` de su agente (`GET /agents`), buscado por id de mensaje. El cliente no deduce. Se eliminan `busyElsewhere` y `runningElsewhere` (`taskModel.ts`).
+
+`by` es `{messageId?, questionId?, conversationId?, work?}`, con todo lo que se sepa.
 
 - Sin `wait` todavía (mensaje recién enviado, lectura en vuelo, agente desconocido): `en cola`, a secas. Nunca un motivo inventado ni el viejo «lo toma en cuanto se libere».
 - `wait` no viaja en los frames de mensajes. Pedir una lectura (`requestAcpAgentsRead`, con su debounce) cuando, para un agente con un pendiente en pantalla: llega un mensaje `pending` nuevo, o un mensaje de **cualquier** agente pasa a `running` o a un estado final (puede ser quien lo frenaba, por el tope global). Con el período de 15 s alcanza para lo demás; sin polling nuevo.
@@ -65,12 +67,13 @@ Forma: `en cola — <motivo>`. `«X»` = título del tema, cortado a 28 caracter
 | `waiting-owner`, en otro tema | `en cola — ocupado en «X», espera tu decisión · ` + enlace `Responder` |
 | `runner-down`, sesión detenida | `en cola — la sesión de @x está detenida` |
 | `runner-down`, sesión en marcha (o desconocida) | `en cola — @x no da señal` |
+| `login-needed` | `esperando login` (la fila de hoy, sin «en cola»; reemplaza a la deducción del cliente en los `pending`) |
 | `starting` | `en cola — por empezar` |
 | desconocido | `en cola` |
 
 `Responder` abre Pendientes (`onOpenInbox`). El número `#N` nunca va en el texto visible: las personas no lo ven en ningún lado del hilo y en el tablero `#N` es una tarea. Va en el `title`.
 
-`esperando login` sigue mandando sobre cualquier motivo, como hoy (§6, C2).
+La precedencia es del backend (adenda 1, C1): el frontend muestra el motivo que llega, sin reordenar.
 
 La fila no cambia de tono: punto hueco y texto atenuado para todo `pending`; los enlaces en acento. No hay chip, ícono ni color por motivo. En teléfono el texto continúa bajo sí mismo (columna 3 de `.acp-rs`), sin truncar.
 
@@ -83,7 +86,7 @@ La fila no cambia de tono: punto hueco y texto atenuado para todo `pending`; los
 | Tema: fila por destinatario, consulta entre agentes, nota de Shared Terminal | §2.2, la misma función |
 | Archivo (`@agente · chat individual`, Project Chat anterior) | Igual: es el mismo hilo en solo lectura. Ya no existe otro chat individual |
 | Equipo, menú `@`, selector `+` | §2.4 |
-| Cuadro de mensaje (chip «ocupado», «Le queda en cola a…») | §2.5 |
+| Cuadro de mensaje | Nada (§2.5) |
 | Tablero y detalle de tarea | §5 |
 
 ### 2.4 Estado del agente (`teamState`)
@@ -100,12 +103,7 @@ El sufijo `· N en cola` y la prioridad (`espera tu decisión` → `ejecución i
 
 ### 2.5 Antes de enviar
 
-El aviso del cuadro de mensaje no puede salir de `wait`: el mensaje todavía no existe. Hoy lo deduce `busyElsewhere`, y con `parallelConversations` mentiría. Regla, según exista `newWait` por agente (§6, C3):
-
-- **Con `newWait`**: si es `null`, o su `by` es una conversación/mensaje de este tema, o su `reason` es `starting` ⇒ nada. Si no: chip `ocupado` (o `espera` para `waiting-owner`, `runner-down`) y la nota de siempre, `Le queda en cola a @x (<motivo de §2.2, sin enlaces>).`
-- **Sin `newWait`**: se quitan el chip y la nota (y `busyElsewhere` entera). La fila dice el motivo apenas se envía. Nunca se mantiene la deducción.
-
-Se conserva el plegado en pantallas táctiles y la variante corta con teclado abierto; ninguna cambia de alto sola.
+Sin aviso. Se quitan el chip `ocupado`/`espera`, la nota «Le queda en cola a…», su variante corta con teclado y su parte del renglón plegado: no pueden salir de `wait` (el mensaje todavía no existe) y deducirlos duplica el claim (adenda 1, C3). El motivo aparece en la fila apenas se envía. Se conservan `Llega a @a, @b, a cada uno por separado.` y su plegado («A cada uno por separado»).
 
 ## 3. Cancelar y editar un pendiente
 
@@ -127,7 +125,7 @@ Un `⋯` al final de la cabecera del mensaje (después de la hora), **solo mient
 | Consulta entre agentes | `Cancelar la consulta…` |
 | Entrega de una respuesta (`reply`), mensaje de `system`, informe de recuperación | sin `⋯` |
 | Tema archivado o Archivo | sin `Editar el mensaje`; cancelar sí |
-| Reencolado (`attempts > 0`) | sin `Editar el mensaje` (la primera ejecución recibió ese texto); cancelar sí |
+| `attempts > 0` (reencolado, o devuelto a la cola) | sin `Editar el mensaje`: una ejecución pudo recibir ese texto; cancelar sí. En un grupo, `Editar` aparece si al menos un pendiente tiene `attempts = 0`, y edita solo a esos |
 
 Un grupo son las filas con el mismo `client_id`. «Cancelar para los N pendientes» manda `{group: true}`; «Cancelar para @a», sin `group`. Los ítems usan tono normal (no `danger`): no interrumpen ni borran nada.
 
@@ -148,6 +146,7 @@ Un grupo son las filas con el mismo `client_id`. «Cancelar para los N pendiente
 | 409, `done` | `respondió`/`terminó` | error: `@x ya terminó: no se canceló` |
 | 409, `uncertain` | `interrumpida` | error: `La ejecución de @x se interrumpió: revisala en Pendientes` |
 | 409, `failed` con `cancelled_at` | cancelada | *(ninguno)* |
+| 409 `not-cancellable` | sin cambios | error: `Este mensaje no se puede cancelar` |
 | 409, `failed` sin `cancelled_at` | `falló` | error: `El mensaje ya había fallado` |
 | 404 | se relee la página | error: `El mensaje ya no existe` |
 | Red / 5xx | vuelve a lo que diga el servidor (releer la página) | error: `No se pudo confirmar si se canceló. Mirá el estado del mensaje.` |
@@ -181,7 +180,7 @@ Diálogo (`createDialog`, tarjeta de `dialog.ts`: centrado en desktop, hoja en t
 - Guardando: `Guardando…`, campo y botones deshabilitados, no se puede cerrar (`canDismiss`).
 - Cerrar con cambios (×, Escape, fondo, `Cerrar`) pregunta: **¿Descartar los cambios?** — `El mensaje queda como estaba.` — `Seguir editando` · `Descartar`.
 - Solo cambia el texto. Los destinatarios no se editan, y las `@menciones` del texto no agregan a nadie.
-- Con varios destinatarios manda `{body, group: true}`: edita a todos los que sigan pendientes. No hay «editar solo para @a».
+- Con varios destinatarios manda `{body, group: true}`: edita a todos los pendientes con `attempts = 0`; el «Para» nombra solo a esos. No hay «editar solo para @a».
 - El `Cerrar` nunca dice «Cancelar»: acá esa palabra es la otra acción.
 
 El diálogo sigue los frames en vivo:
@@ -199,7 +198,8 @@ El diálogo sigue los frames en vivo:
 |---|---|
 | 200 | se cierra; toast `Mensaje editado` |
 | 200 parcial de grupo | se cierra; toast `Editado para @b. @a ya había empezado: recibió el texto anterior.` |
-| 409 / ningún cambio | sigue abierto, con el estado «nadie queda pendiente» de arriba |
+| 409 `not-editable` | sigue abierto: `Este mensaje ya no se puede editar.` + `Pasar al cuadro de mensaje` |
+| 409 `not-pending` / ningún cambio | sigue abierto, con el estado «nadie queda pendiente» de arriba |
 | 404 | sigue abierto: `El mensaje ya no existe.` + `Pasar al cuadro de mensaje` |
 | Red / 5xx | sigue abierto, texto intacto: `No se pudo confirmar el cambio. Volvé a intentar.` (repetir es seguro: fija el mismo texto) |
 
@@ -245,19 +245,14 @@ Después de la hora: `10:01 · editado` (`title`: `Editado a las hh:mm, antes de
 - **Editado**: nada.
 - Leyenda: `en cola (el agente está ocupado)` → `en cola (todavía no empezó)`.
 
-## 6. Contratos: lo que la experiencia necesita
+## 6. Contratos acordados (adenda 1)
 
-Ninguno bloquea empezar T5; cada uno trae qué se muestra si no se toma.
-
-| | Caso concreto | Pedido | Si no |
-|---|---|---|---|
-| **C1** | @qa preguntó algo en el tema A y está `running`; llega otro mensaje al tema A. Por el orden de la tabla gana `session-busy`: `waiting-owner` **no se emite nunca**, y la persona lee «detrás del mensaje anterior» sin saber que la traba es ella. Igual con `checkout-busy` desde el tema B. Y con el runner caído gana `session-busy` por una ejecución que no avanza | Precedencia: `runner-down`, `waiting-owner` (lo que lo frena —misma sesión o checkout— tiene una pregunta abierta), y después el resto como está | Se pierden esas dos filas |
-| **C2** | Sin cuenta conectada el mensaje vuelve a `pending`: `wait` diría `starting` («por empezar») para siempre | Motivo `login-needed`, primero de todos; mismo texto que hoy | El frontend antepone `authRequired`, como hoy |
-| **C3** | Antes de enviar no hay fila en `queue`. Deducirlo en el cliente duplica el claim | `newWait: {reason, by?} \| null` por agente en `GET /agents`: `waitReason` para un mensaje nuevo en una conversación sin nada en curso ni en cola | Se quita el aviso previo (§2.5) |
-| **C4** | La UI tiene que nombrar el tema o el trabajo de quien frena; un id de mensaje suelto no alcanza si no está en pantalla | `by: {messageId?, questionId?, conversationId?, work?}`, con todo lo que se sepa. En `session-busy`, el más cercano anterior de la misma `K` | Se cruza con `runningIn`/`queue` del agente; si no aparece, «otro mensaje» |
-| **C5** | Reencolado y después cancelado: «cancelado antes de empezar: no se ejecutó» es falso (la primera ejecución pudo hacer cosas) | El aviso al agente, con `attempts > 0`: «fue cancelado en la cola; pudo haberse ejecutado antes» | La UI ya lo distingue; el agente leería algo falso |
-| **C6** | Editar una consulta de @arq deja en boca de @arq un texto de la persona. Cancelar un `reply` pendiente deja al agente sin la respuesta que espera, sin aviso | `edit` solo si `from_id = 'owner'`; `cancel` solo para `kind = 'request'` y `from_id ≠ 'system'` | La UI no ofrece ninguno de los dos |
-| **C7** | Con conversaciones en paralelo un agente puede tener dos preguntas abiertas, en dos temas; `question` es una sola: el riel marca «espera tu decisión» en un solo tema | `questions: [...]` en `GET /agents` (o el equivalente); `convStatus` la usa | El otro tema no se marca en el riel (sí en Pendientes) |
+- Precedencia: `runner-down` → `login-needed` → `waiting-owner` → `session-busy` → `checkout-busy` → `agent-full` → `global-full` → `slot-held` → `starting`. `waiting-owner`: la ejecución que frena al mensaje tiene una pregunta abierta.
+- `by` como en §2.1; en `session-busy`, el anterior más cercano de la misma `K`.
+- Sin `newWait` (§2.5).
+- El aviso al agente remitente distingue `attempts = 0` de `attempts > 0`.
+- `edit`: solo `from_id = 'owner'` con `attempts = 0`; `cancel`: solo `kind = 'request'` y `from_id ≠ 'system'`. Lo demás, 409 `not-editable` / `not-cancellable`.
+- `GET /agents` trae `questions: [...]` en lugar de `question`: `convStatus` marca «espera tu decisión» en **cada** tema con una pregunta abierta, y `teamState` si hay al menos una.
 
 ## 7. Lo que no se dibuja
 
