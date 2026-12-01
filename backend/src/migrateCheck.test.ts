@@ -130,7 +130,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(19);
-		expect(r.schemaTo).toBe(30);
+		expect(r.schemaTo).toBe(32);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
 			rowsBefore: 2,
@@ -241,13 +241,13 @@ describe("db:migrate-check (release gate)", () => {
 		]);
 	});
 
-	it("PASS from a v20 backup to the latest (v30): data unchanged, the ACP tables new and empty", async () => {
+	it("PASS from a v20 backup to the latest (v32): data unchanged, the ACP tables new and empty", async () => {
 		await writeBackup(fixture(), 20);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(20);
-		expect(r.schemaTo).toBe(30);
+		expect(r.schemaTo).toBe(32);
 		expect(r.newTables).toEqual(
 			expect.arrayContaining([
 				{ name: "acp_agents", rows: 0 },
@@ -258,7 +258,7 @@ describe("db:migrate-check (release gate)", () => {
 	});
 
 	it("refuses a backup already at the build's latest migration, a directory without a manifest, and a manifest or a database that is not what it says", async () => {
-		await writeBackup(fixture(), 30);
+		await writeBackup(fixture(), 32);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
 		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
@@ -310,7 +310,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(21);
-		expect(r.schemaTo).toBe(30);
+		expect(r.schemaTo).toBe(32);
 		const acp = r.tables.filter((x) => x.name === "acp_agents" || x.name === "agent_messages");
 		expect(
 			acp.map((x) => [x.name, x.rowsBefore, x.rowsAfter, x.hashBefore === x.hashAfter]),

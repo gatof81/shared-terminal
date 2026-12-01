@@ -25,7 +25,7 @@ import {
 	effortOf,
 	MAX_SLOTS,
 	type MessageRow,
-	type OpenQuestion,
+	sessionKey,
 } from "../acp/agents.js";
 import {
 	AcpConversations,
@@ -42,19 +42,23 @@ import { logger } from "../logger.js";
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 /** How long an idle runner's claim waits for work (below the runner's 30 s API timeout). */
 const CLAIM_WAIT_MS = 20_000;
+/**
+ * What a claim and its answer mean, as acp-runtime/runner.mjs sends it
+ * (`CONTRACT`): raise both when a runner of before would misread an answer.
+ */
+const RUNNER_CONTRACT = 2;
 /** Recipients of one post (`to` as a list). */
 const MAX_RECIPIENTS = 16;
 
-// An agent's credential names its context (NULL = default); `runner` = the
-// runner's own token (also the default context's), the only one that reaches
-// the runner routes.
-type Caller =
-	| { kind: "owner"; userId: string }
-	| { kind: "agent"; agent: AgentRow; context: string | null; runner: boolean };
+// An agent's credential names the ACP session it speaks from by its key
+// (agents.ts `sessionKey`). The runner's own token is no caller: it reaches the
+// runner routes and no other, and those read `acpRunner`.
+type Caller = { kind: "owner"; userId: string } | { kind: "agent"; agent: AgentRow; key: string };
 
 declare module "express-serve-static-core" {
 	interface Locals {
 		acpCaller?: Caller;
+		acpRunner?: AgentRow;
 	}
 }
 
@@ -70,7 +74,13 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		if (auth.startsWith("Bearer acp1.")) {
 			const v = await acp.verifyToken(auth.slice(7)).catch(() => null);
 			if (!v) return void res.status(401).json({ error: "bad-agent-token" });
-			res.locals.acpCaller = { kind: "agent", ...v };
+			const runner = req.path.startsWith("/runner/");
+			if (runner !== (v.key === null))
+				return void res
+					.status(403)
+					.json({ error: runner ? "runner-only" : "session-credential-required" });
+			if (v.key === null) res.locals.acpRunner = v.agent;
+			else res.locals.acpCaller = { kind: "agent", agent: v.agent, key: v.key };
 			return next();
 		}
 		requireAuth(req, res, () => {
@@ -83,14 +93,11 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	const caller = (res: Response) => res.locals.acpCaller as Caller;
 	const ownerOf = (c: Caller) => (c.kind === "owner" ? c.userId : c.agent.owner_user_id);
 	const actorOf = (c: Caller): TaskActor =>
-		c.kind === "owner" ? { kind: "owner" } : { kind: "agent", agent: c.agent, context: c.context };
-	const agentOnly = (res: Response): AgentRow | null => {
-		const c = caller(res);
-		if (c.kind !== "agent" || !c.runner) {
-			res.status(403).json({ error: c.kind === "agent" ? "runner-only" : "agent-only" });
-			return null;
-		}
-		return c.agent;
+		c.kind === "owner" ? { kind: "owner" } : { kind: "agent", agent: c.agent, key: c.key };
+	const runnerOnly = (res: Response): AgentRow | null => {
+		const agent = res.locals.acpRunner ?? null;
+		if (!agent) res.status(403).json({ error: "runner-only" });
+		return agent;
 	};
 	// The runner's slot, from `?slot=` or the body's `slot` (1 when absent: a
 	// one-slot agent's runner never sends it).
@@ -101,11 +108,11 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	};
 	// What the runner puts in the prompt's header: where the message was
 	// posted and who else is there (names only).
-	// A named context's message also carries the credential its ACP session
-	// gets (recomputed, never stored): the runner cannot mint one — and the
-	// work it is (branch, directory, ports) for the prompt's header and the
-	// session's environment.
-	// Its conversation (id and title): the runner keys slot 1's ACP session by it.
+	// It also carries the credential its ACP session gets (recomputed, never
+	// stored): the runner cannot mint one — and, in a work, the work it is
+	// (branch, directory, ports) for the prompt's header and the session's
+	// environment. Its conversation (id and title). `sharedCheckout`: the agent's
+	// other messages running in the main checkout, for the header's warning.
 	const withContext = async (agent: AgentRow, msg: MessageRow) => {
 		const work = msg.context === null ? null : await works.get(agent.owner_user_id, msg.context);
 		const conv = msg.conversation_id
@@ -119,7 +126,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			project: msg.project_id
 				? await acp.projectContext(agent.owner_user_id, msg.project_id).catch(() => null)
 				: null,
-			contextToken: msg.context === null ? null : acp.tokenFor(agent.agent_id, msg.context),
+			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
+			sharedCheckout: await acp.othersInCheckout(agent, msg),
 			work: work
 				? { id: work.id, branch: work.branch, dir: workDir(work.id), portBase: work.port_base }
 				: null,
@@ -140,13 +148,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 
 	// The agent's state in the words of the UI (PROPUESTA §4), never slots:
 	// what it runs and where, its queue, what it waits for, its open question.
-	const agentView = (
-		a: AgentRow,
-		loads: Map<string, AgentLoad>,
-		waiting?: Map<string, OpenQuestion[]>,
-	) => ({
-		waitingInput: waiting?.has(a.name) ?? false,
-		question: waiting?.get(a.name)?.[0] ?? null,
+	const agentView = (a: AgentRow, loads: Map<string, AgentLoad>) => ({
+		waitingInput: Boolean(loads.get(a.name)?.questions.length),
+		questions: loads.get(a.name)?.questions ?? [],
 		runningIn: loads.get(a.name)?.runningIn ?? [],
 		queue: loads.get(a.name)?.queue ?? [],
 		waitingFor: loads.get(a.name)?.waitingFor ?? [],
@@ -160,6 +164,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		effort: a.effort ?? null,
 		effortApplied: acp.effortAppliedOf(a.agent_id),
 		maxConcurrency: a.max_concurrency,
+		parallelConversations: a.parallel_conversations === 1,
 		projectId: a.project_id ?? null,
 		runnerSeenAt: acp.runnerSeenAt(a.agent_id),
 		running: loads.get(a.name)?.running ?? [],
@@ -169,6 +174,20 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			.loginMethodsOf(a.agent_id)
 			.map((m) => ({ id: m.id, name: m.name, description: m.description })),
 	});
+	/** The message's text; null = refused (answered). */
+	const bodyOf = (req: Request, res: Response): string | null => {
+		const body = (req.body as { body?: unknown } | undefined)?.body;
+		if (typeof body !== "string" || body.trim() === "") {
+			res.status(400).json({ error: "empty-body" });
+			return null;
+		}
+		const bytes = Buffer.byteLength(body, "utf8");
+		if (bytes > acp.config.maxMessageBytes) {
+			res.status(413).json({ error: "too-large", maxBytes: acp.config.maxMessageBytes, bytes });
+			return null;
+		}
+		return body;
+	};
 	const beforeOf = (req: Request) => {
 		const n = Number(req.query.before);
 		return Number.isInteger(n) && n > 0 ? n : null;
@@ -180,12 +199,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		"/agents",
 		wrap(async (_req, res) => {
 			const owner = ownerOf(caller(res));
-			const [rows, loads, waiting] = await Promise.all([
-				acp.list(owner),
-				acp.loads(owner),
-				acp.waitingAgents(owner),
-			]);
-			res.json(rows.map((a) => agentView(a, loads, waiting)));
+			const [rows, loads] = await Promise.all([acp.list(owner), acp.loads(owner)]);
+			res.json(rows.map((a) => agentView(a, loads)));
 		}),
 	);
 
@@ -212,7 +227,6 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const c = caller(res);
 			const {
 				to,
-				body,
 				projectId,
 				clientId,
 				work,
@@ -231,13 +245,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 						"el campo context ya no existe: usá work (un trabajo creado con POST /api/acp/works)",
 				});
 			const owner = ownerOf(c);
-			if (typeof body !== "string" || body.trim() === "")
-				return void res.status(400).json({ error: "empty-body" });
-			const bytes = Buffer.byteLength(body, "utf8");
-			if (bytes > acp.config.maxMessageBytes)
-				return void res
-					.status(413)
-					.json({ error: "too-large", maxBytes: acp.config.maxMessageBytes, bytes });
+			const body = bodyOf(req, res);
+			if (body === null) return;
 			if (clientId !== undefined && (typeof clientId !== "string" || !CLIENT_ID_RE.test(clientId)))
 				return void res.status(400).json({ error: "bad-client-id" });
 			const isTeam = team === true;
@@ -339,9 +348,6 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 						w.project_id !== target.project_id)
 				)
 					return void res.status(403).json({ error: "work-other-project", work });
-				// Named contexts run in slots ≥ 2 (the cap may have been lowered since).
-				if (target.max_concurrency < 2)
-					return void res.status(400).json({ error: "context-needs-slots", agent: target.name });
 				context = work;
 			}
 			if (c.kind === "owner") {
@@ -355,16 +361,16 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			} else {
 				if (target.name === c.agent.name) return void res.status(400).json({ error: "self" });
 				// The sender is the execution the credential names: the message
-				// running in its context. None ⇒ that execution ended (a process
+				// running in its session. None ⇒ that execution ended (a process
 				// that outlived its message): refused, never re-attributed.
-				const cur = await acp.runningIn(c.agent, c.context);
+				const cur = await acp.runningIn(c.agent, c.key);
 				if (!cur)
 					return void res.status(409).json({
 						error: "execution-ended",
 						message:
 							"the message this process was started for is no longer running: nothing was sent",
 					});
-				fromContext = c.context;
+				fromContext = cur.context;
 				depth = cur.depth + 1;
 				// The chain's root: the person's message it started from (a root
 				// itself, or a system message, has none and is its own).
@@ -486,7 +492,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 				return void res.status(403).json({ error: "work-other-project", agent: target.name });
 			let origin: string | null = null;
 			if (c.kind === "agent")
-				origin = (await acp.runningIn(c.agent, c.context))?.conversation_id ?? null;
+				origin = (await acp.runningIn(c.agent, c.key))?.conversation_id ?? null;
 			else if (conversationId !== undefined && conversationId !== null) {
 				const conv =
 					typeof conversationId === "string"
@@ -711,9 +717,11 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	);
 
 	// PATCH /agents/:name {projectId?: string | null, model?: string,
-	// effort?: string | null, maxConcurrency?: 1..MAX_SLOTS} — join / leave a
-	// project; change the model or the reasoning effort (both applied by the
-	// runner when idle); change how many messages it runs at once (slots).
+	// effort?: string | null, maxConcurrency?: 1..MAX_SLOTS,
+	// parallelConversations?: boolean} — join / leave a project; change the model
+	// or the reasoning effort (both applied by the runner when idle); change how
+	// many messages it runs at once (slots) and whether its conversations may
+	// run at once in its main checkout.
 	router.patch(
 		"/agents/:name",
 		wrap(async (req, res) => {
@@ -724,15 +732,20 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 				model?: unknown;
 				effort?: unknown;
 				maxConcurrency?: unknown;
+				parallelConversations?: unknown;
 			};
 			const hasProject = "projectId" in body;
 			const hasModel = "model" in body;
 			const hasEffort = "effort" in body;
 			const hasSlots = "maxConcurrency" in body;
-			if (!hasProject && !hasModel && !hasEffort && !hasSlots)
-				return void res
-					.status(400)
-					.json({ error: "projectId, model, effort or maxConcurrency is required" });
+			const hasParallel = "parallelConversations" in body;
+			if (!hasProject && !hasModel && !hasEffort && !hasSlots && !hasParallel)
+				return void res.status(400).json({
+					error: "projectId, model, effort, maxConcurrency or parallelConversations is required",
+				});
+			const parallel = body.parallelConversations;
+			if (hasParallel && typeof parallel !== "boolean")
+				return void res.status(400).json({ error: "parallelConversations must be a boolean" });
 			const slots = body.maxConcurrency;
 			if (
 				hasSlots &&
@@ -761,6 +774,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 					...(hasEffort ? { effort: effort ?? null } : {}),
 				});
 			if (hasSlots) row = await acp.setMaxConcurrency(owner, req.params.name, slots as number);
+			if (hasParallel)
+				row = await acp.setParallelConversations(owner, req.params.name, parallel as boolean);
 			if (!row) return void res.status(404).json({ error: "not-found" });
 			res.json(agentView(row, await acp.loads(owner)));
 		}),
@@ -776,13 +791,12 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			if (!owner) return;
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "not-found" });
-			const [messages, loads, waiting] = await Promise.all([
+			const [messages, loads] = await Promise.all([
 				acp.messages(owner, { agentArchive: agent.name }, beforeOf(req)),
 				acp.loads(owner),
-				acp.waitingAgents(owner),
 			]);
 			res.json({
-				agent: agentView(agent, loads, waiting),
+				agent: agentView(agent, loads),
 				questions: await acp.questionsFor(
 					owner,
 					messages.map((m) => m.id),
@@ -807,16 +821,15 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const pid = req.params.pid;
 			const project = await acp.projectContext(owner, pid);
 			if (!project) return void res.status(404).json({ error: "project-not-found" });
-			const [all, loads, messages, waiting] = await Promise.all([
+			const [all, loads, messages] = await Promise.all([
 				acp.list(owner),
 				acp.loads(owner),
 				acp.messages(owner, { projectArchive: pid }, beforeOf(req)),
-				acp.waitingAgents(owner),
 			]);
 			const agents = all.filter((a) => a.project_id === pid);
 			res.json({
 				project: { id: pid, name: project.name },
-				agents: agents.map((a) => agentView(a, loads, waiting)),
+				agents: agents.map((a) => agentView(a, loads)),
 				// Only questions asked while working on a message of this project.
 				questions: await acp.questionsFor(
 					owner,
@@ -855,6 +868,92 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			cur
 				? res.status(409).json({ error: "not-uncertain", state: cur.state })
 				: res.status(404).json({ error: "not-found" });
+		}),
+	);
+
+	// POST /messages/:id/cancel {group?} — a message that still waits, never run
+	// (the person: any; an agent: a request it sent). POST /messages/:id/edit
+	// {body, group?} — its text, the person only. `group`: every message of the
+	// same send (`clientId`). 409 when there was nothing to change, with the state
+	// as it is now: not-pending (the claim won, or it is over), not-cancellable
+	// (a reply, a system message), not-editable (not the person's, or it had an
+	// attempt).
+	const pendingMessage = async (req: Request, res: Response): Promise<MessageRow | null> => {
+		const c = caller(res);
+		const id = Number(req.params.id);
+		const { group } = (req.body ?? {}) as { group?: unknown };
+		if (group !== undefined && typeof group !== "boolean") {
+			res.status(400).json({ error: "bad-group" });
+			return null;
+		}
+		const msg = Number.isSafeInteger(id) ? await acp.message(ownerOf(c), id) : null;
+		if (
+			!msg ||
+			(c.kind === "agent" && msg.to_id !== c.agent.name && msg.from_id !== c.agent.name)
+		) {
+			res.status(404).json({ error: "not-found" });
+			return null;
+		}
+		if (c.kind === "agent" && (msg.from_id !== c.agent.name || msg.kind !== "request")) {
+			res.status(403).json({ error: "not-sender" });
+			return null;
+		}
+		return msg;
+	};
+	const pendingAnswer = (
+		res: Response,
+		group: boolean,
+		id: number,
+		r: { changed: MessageRow[]; notPending: MessageRow[] },
+		refusal: (m: MessageRow) => string,
+	) => {
+		const notPending = r.notPending.map((m) => ({
+			error: refusal(m),
+			id: m.id,
+			to_id: m.to_id,
+			state: m.state,
+			cancelled_at: m.cancelled_at,
+		}));
+		if (group && r.changed.length) return void res.json({ changed: r.changed, notPending });
+		if (r.changed.length) return void res.json(r.changed[0]);
+		const own = notPending.find((m) => m.id === id);
+		// Deleted in between (an archived topic's).
+		if (!own) return void res.status(404).json({ error: "not-found" });
+		res.status(409).json({ ...own, ...(group ? { notPending } : {}) });
+	};
+	router.post(
+		"/messages/:id/cancel",
+		wrap(async (req, res) => {
+			const msg = await pendingMessage(req, res);
+			if (!msg) return;
+			const c = caller(res);
+			const group = req.body?.group === true;
+			// The session that sent it cancels it: it knows, a notice would only
+			// start another run. Any other session of that agent is told.
+			const cur = c.kind === "agent" ? await acp.runningIn(c.agent, c.key) : null;
+			const senderKnows = (m: MessageRow) =>
+				c.kind === "agent" &&
+				cur !== null &&
+				sessionKey({ context: m.from_context, conversation_id: m.conversation_id }) === c.key;
+			pendingAnswer(res, group, msg.id, await acp.cancel(msg, { group, senderKnows }), (m) =>
+				m.kind !== "request" || m.from_id === "system" ? "not-cancellable" : "not-pending",
+			);
+		}),
+	);
+	router.post(
+		"/messages/:id/edit",
+		wrap(async (req, res) => {
+			if (!ownerOnly(res)) return;
+			const body = bodyOf(req, res);
+			if (body === null) return;
+			const msg = await pendingMessage(req, res);
+			if (!msg) return;
+			const group = req.body?.group === true;
+			pendingAnswer(res, group, msg.id, await acp.edit(msg, body, group), (m) =>
+				m.from_id !== "owner" || (m.state === "pending" && m.attempts > 0)
+					? "not-editable"
+					: "not-pending",
+			);
 		}),
 	);
 
@@ -962,17 +1061,16 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		conversationRoute(async (owner, req, res) => {
 			const conv = await conversations.get(owner, req.params.id);
 			if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
-			const [all, loads, messages, waiting, summary] = await Promise.all([
+			const [all, loads, messages, summary] = await Promise.all([
 				acp.list(owner),
 				acp.loads(owner),
 				acp.messages(owner, { conversation: conv.id }, beforeOf(req)),
-				acp.waitingAgents(owner),
 				conversations.summary(owner, conv.id),
 			]);
 			const agents = all.filter((a) => a.project_id === conv.project_id);
 			res.json({
 				conversation: conversationView(summary ?? conv),
-				agents: agents.map((a) => agentView(a, loads, waiting)),
+				agents: agents.map((a) => agentView(a, loads)),
 				questions: await acp.questionsOfPage(
 					owner,
 					messages.map((m) => m.id),
@@ -1050,7 +1148,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.get(
 		"/runner/running",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const slot = slotOf(req);
 			if (slot === null) return void res.status(400).json({ error: "bad-slot" });
@@ -1062,11 +1160,11 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/claim",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const slot = slotOf(req);
 			if (slot === null) return void res.status(400).json({ error: "bad-slot" });
-			// `context`: the slot holds that context's session open (processes the
+			// `context`: the slot holds that work's session open (processes the
 			// agent left running there) and can take only its messages.
 			const only = (req.body as { context?: unknown } | undefined)?.context;
 			if (
@@ -1079,8 +1177,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			// No longer active ⇒ told to close it — the runner does, idle and with no
 			// open task (a process it left wins: the session stays).
 			const open = (req.body as { open?: unknown } | undefined)?.open;
-			// `conversation` (slot 1): the same for the conversation whose session it
-			// holds with processes in it; null = the session of no conversation.
+			// `conversation`: the same for the conversation whose session it holds
+			// with processes in it; null = the session of no conversation.
 			const body = (req.body ?? {}) as { conversation?: unknown };
 			const keepConv = "conversation" in body ? body.conversation : undefined;
 			if (
@@ -1090,38 +1188,55 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			)
 				return void res.status(400).json({ error: "bad-conversation" });
 			// The restriction IS the report of a slot held by a live process.
-			acp.setHeld(
-				agent,
-				slot,
-				keepConv !== undefined
-					? { conversationId: keepConv as string | null, work: null, since: "" }
-					: typeof only === "string"
-						? { conversationId: null, work: only, since: "" }
-						: null,
-			);
-			const claim = () =>
-				acp.claim(
-					agent,
-					slot,
-					typeof only === "string" ? only : null,
-					keepConv as string | null | undefined,
-				);
-			const mark = acp.wakeMark();
+			const held =
+				typeof only === "string"
+					? { conversationId: null, work: only, since: "" }
+					: keepConv !== undefined
+						? { conversationId: keepConv as string | null, work: null, since: "" }
+						: null;
+			acp.setHeld(agent, slot, held);
+			// A runner that outlived a backend upgrade asks before it looks at its own
+			// file: before 4.5 it would open the session without its credential (slot
+			// 2) or with the runner's (slot 1), and whatever the agent's `st` did would
+			// be refused. It gets nothing: told "no work" without `X-ST-Waited`, it
+			// looks again in 2 s, finds the new file and hands over.
+			if ((req.body as { contract?: unknown } | undefined)?.contract !== RUNNER_CONTRACT) {
+				acp.touch(agent.agent_id);
+				return void res.status(204).end();
+			}
+			const onlyKey =
+				held && sessionKey({ context: held.work, conversation_id: held.conversationId });
+			const claim = () => acp.claim(agent, slot, onlyKey);
+			let mark = acp.wakeMark();
 			let msg = await claim();
 			const running = msg ? null : await acp.runningInSlot(agent, slot);
-			// `wait: true` (an idle runner): hold the answer until something may be
-			// claimable by it, then claim once more (AcpAgents.waitForWork) — not when
-			// the time just ran out: the runner's next claim is that check. A runner
+			// `wait: true` (an idle runner): hold the answer until it claims something,
+			// claiming again whenever something may be claimable by it
+			// (AcpAgents.waitForWork) — not when the time just ran out: the runner's next claim is that check. A runner
 			// that went away meanwhile gets nothing claimed for it.
 			if (!msg && !running && (req.body as { wait?: unknown } | undefined)?.wait === true) {
 				const gone = new AbortController();
 				res.on("close", () => gone.abort());
-				const woken = await acp.waitForWork(agent, slot, mark, CLAIM_WAIT_MS, gone.signal);
-				if (gone.signal.aborted) return;
+				// What this answer tells the runner besides a message: a change ends the wait.
+				const told = () => {
+					const a = acp.current(agent);
+					return JSON.stringify([a.model, a.effort, a.max_concurrency]);
+				};
+				const before = told();
+				const end = Date.now() + CLAIM_WAIT_MS;
+				// A claim that lost (another slot took the place) waits on in this same
+				// request: the round trip would leave it behind the slots that just ended.
+				while (!msg && told() === before) {
+					const left = end - Date.now();
+					if (left <= 0 || !(await acp.waitForWork(agent, slot, mark, left, gone.signal))) break;
+					if (gone.signal.aborted) return;
+					mark = acp.wakeMark();
+					msg = await claim();
+				}
+				if (gone.signal.aborted && !msg) return;
 				// Not at shutdown: a runner claims again at once after a wait that ran,
 				// and this one did not (it would loop as fast as the backend answers).
 				if (!acp.waitingStopped) res.setHeader("X-ST-Waited", "1");
-				if (woken) msg = await claim();
 			}
 			// Nothing read before the wait is used after it: what the answer says about
 			// the agent and its work is read here, once, for all three answers. The
@@ -1132,7 +1247,10 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const now = acp.current(agent);
 			res.setHeader("X-ST-Model", now.model ?? acp.config.defaultModel);
 			res.setHeader("X-ST-Effort", now.effort ?? "default");
-			if (typeof open === "string" && CONTEXT_RE.test(open)) {
+			// A slot past a lowered cap claims nothing more, and any slot may take its
+			// key: it closes whatever session it keeps (idle, with no open task).
+			if (slot > now.max_concurrency) res.setHeader("X-ST-Release", "*");
+			else if (typeof open === "string" && CONTEXT_RE.test(open)) {
 				const w = await works.get(agent.owner_user_id, open);
 				if (w?.state !== "active") res.setHeader("X-ST-Release", open);
 			}
@@ -1142,39 +1260,28 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		}),
 	);
 
+	// An interrupted run: `uncertain`, with its report's message already running in its place.
 	router.post(
-		"/runner/system-message",
+		"/runner/messages/:id/interrupted",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const slot = slotOf(req);
-			const { body, context, recoveryOf } = (req.body ?? {}) as {
-				body?: unknown;
-				context?: unknown;
-				recoveryOf?: unknown;
-			};
+			const { note, body } = (req.body ?? {}) as { note?: unknown; body?: unknown };
 			if (slot === null) return void res.status(400).json({ error: "bad-slot" });
-			if (
-				context !== undefined &&
-				context !== null &&
-				(typeof context !== "string" || !CONTEXT_RE.test(context))
-			)
-				return void res.status(400).json({ error: "bad-context" });
-			const msg = await acp.startSystemMessage(
-				agent,
-				String(body ?? ""),
-				slot,
-				typeof context === "string" ? context : null,
-				typeof recoveryOf === "number" && Number.isInteger(recoveryOf) ? recoveryOf : null,
-			);
-			msg ? res.json(await withContext(agent, msg)) : res.status(409).json({ error: "running" });
+			if (typeof note !== "string" || typeof body !== "string" || !body)
+				return void res.status(400).json({ error: "bad-report" });
+			const msg = await acp.interrupt(agent, Number(req.params.id), slot, note, body);
+			msg
+				? res.json(await withContext(agent, msg))
+				: res.status(409).json({ error: "not-running" });
 		}),
 	);
 
 	router.post(
 		"/runner/messages/:id/result",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const s = (req.body ?? {}) as {
 				state?: string;
@@ -1192,12 +1299,14 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/messages/:id/release",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
+			const { note, open } = (req.body ?? {}) as { note?: unknown; open?: unknown };
 			const msg = await acp.release(
 				agent,
 				Number(req.params.id),
-				String((req.body as { note?: unknown })?.note ?? "released"),
+				String(note ?? "released"),
+				open === true,
 			);
 			msg ? res.json(msg) : res.status(409).json({ error: "not-running" });
 		}),
@@ -1208,7 +1317,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/model",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			acp.setModelApplied(agent, req.body);
 			res.status(204).end();
@@ -1219,7 +1328,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/skills",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			acp.setSkillsApplied(agent, req.body);
 			res.status(204).end();
@@ -1230,7 +1339,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/effort",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			acp.setEffortApplied(agent, req.body);
 			res.status(204).end();
@@ -1240,7 +1349,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/auth-methods",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			acp.setLoginMethods(agent, (req.body as { methods?: unknown })?.methods);
 			res.status(204).end();
@@ -1250,7 +1359,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/questions",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const { messageId, request } = (req.body ?? {}) as { messageId?: unknown; request?: unknown };
 			if (typeof request !== "object" || request === null)
@@ -1266,7 +1375,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.get(
 		"/runner/questions/:id",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const q = await acp.runnerQuestion(agent, Number(req.params.id));
 			q ? res.json(q) : res.status(404).json({ error: "not-found" });
@@ -1276,7 +1385,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/questions/:id/:to(delivered|withdrawn)",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const q = await acp.closeQuestion(
 				agent,
@@ -1290,7 +1399,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/questions-orphan",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const note = String((req.body as { note?: unknown })?.note ?? "the agent restarted");
 			const slot = slotOf(req);
@@ -1302,7 +1411,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	router.post(
 		"/runner/activity",
 		wrap(async (req, res) => {
-			const agent = agentOnly(res);
+			const agent = runnerOnly(res);
 			if (!agent) return;
 			const events = (req.body as { events?: unknown })?.events;
 			if (!Array.isArray(events))

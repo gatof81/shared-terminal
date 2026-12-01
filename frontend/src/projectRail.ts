@@ -33,6 +33,7 @@ import {
 	acpWorks,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
+import { sessions } from "./main.js";
 import { projectName, projects } from "./projectDirectory.js";
 import { paintProjectSignals, projectSignals } from "./projectSignals.js";
 import { offered, openRecent, recentItem } from "./recentsView.js";
@@ -151,9 +152,21 @@ onInbox(() => {
 	if (pid) render();
 });
 
+/** Whether an agent's session is known not to be running (`runner-down` says why with it). */
+export function agentStopped(name: string): boolean {
+	const sid = agents.find((a) => a.name === name)?.sessionId;
+	const s = sid ? sessions.find((x) => x.sessionId === sid) : undefined;
+	return s !== undefined && s.status !== "running";
+}
+
 /** An agent's state in the fixed words, as of now, with `here` the topic on screen. */
 export function agentState(a: AcpAgentInfo): TeamState {
-	return teamState(a, { here, titleOf: topicTitle, interrupted: interrupted(a.name) });
+	return teamState(a, {
+		here,
+		titleOf: topicTitle,
+		interrupted: interrupted(a.name),
+		stopped: agentStopped(a.name),
+	});
 }
 
 // ── Elements ────────────────────────────────────────────────────────────────
@@ -545,7 +558,10 @@ function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 			const mineAgent = isTeam(m.to_id) || isTeam(m.from_id);
 			const mineTopic = m.project_id === pid || convs.some((c) => c.id === m.conversation_id);
 			if (mineTopic) soon("convs");
-			if (mineTopic || mineAgent) soon("agents");
+			// Any agent's run that starts or ends may be what a queue here waits
+			// for (the backend-wide cap).
+			const frees = m.state !== "pending" && agents.some((a) => isTeam(a.name) && a.queue?.length);
+			if (mineTopic || mineAgent || frees) soon("agents");
 			if (m.context && mineAgent) soon("works");
 			return;
 		}
@@ -806,7 +822,7 @@ function convRow(p: string, c: AcpConversation, isArchived: boolean): HTMLElemen
  * there, an interruption to review, who works there now; else nothing.
  */
 function convStatus(c: AcpConversation): { label: string; tone: string } | null {
-	if (agents.some((a) => a.question?.conversationId === c.id))
+	if (agents.some((a) => a.questions?.some((q) => q.conversationId === c.id)))
 		return { label: "espera tu decisión", tone: "warn" };
 	if (inboxNow()?.action.interrupted.some((m) => m.conversation_id === c.id))
 		return { label: "ejecución interrumpida", tone: "err" };

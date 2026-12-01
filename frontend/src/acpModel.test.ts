@@ -5,8 +5,13 @@ import {
 	agentStatus,
 	answerText,
 	authFromActivity,
-	busyElsewhere,
+	boardWait,
+	canCancel,
+	cancelledText,
+	canEdit,
 	chipsOf,
+	editedText,
+	editNotice,
 	effortLabel,
 	effortState,
 	emptiedText,
@@ -16,10 +21,13 @@ import {
 	interruptSummary,
 	interruptTitle,
 	isReplyNews,
+	isTeamPost,
 	isUnread,
 	mentionQuery,
 	modelLabel,
 	modelState,
+	notCancelledText,
+	noticeOf,
 	questionForm,
 	recipientState,
 	recipientsOf,
@@ -30,7 +38,7 @@ import {
 	topicTimeline,
 	upsert,
 } from "./acpModel.js";
-import type { AcpActivity, AcpMessage } from "./api.js";
+import type { AcpActivity, AcpMessage, AcpWait } from "./api.js";
 
 const msg = (id: number, over: Partial<AcpMessage> = {}): AcpMessage => ({
 	id,
@@ -363,6 +371,29 @@ describe("teamState (the seven words)", () => {
 			"ocupado",
 		);
 	});
+	it("says how many more places; a queue nothing takes says why (4.5)", () => {
+		const at = (id: number, conversationId: string | null, work: string | null = null) => ({
+			id,
+			conversationId,
+			work,
+		});
+		const label = (a: Parameters<typeof teamState>[0], stopped = false) =>
+			teamState(a, { ...ctx, stopped }).label;
+		expect(label({ runningIn: [at(1, "c1"), at(2, "c2"), at(3, "c9", "w")] })).toBe(
+			"trabajando aquí y en 2 más",
+		);
+		expect(label({ runningIn: [at(1, "c2"), at(2, "c9")], queue: [at(3, "c1")] })).toBe(
+			"ocupado en «Optimización de CI» y 1 más · 1 en cola",
+		);
+		const q = (reason: string) => ({ queue: [{ ...at(1, "c1"), wait: { reason } }] });
+		expect(label(q("runner-down"))).toBe("1 en cola · sin señal");
+		expect(label(q("runner-down"), true)).toBe("1 en cola · sesión detenida");
+		expect(label(q("global-full"))).toBe("1 en cola · espera lugar");
+		expect(label(q("starting"))).toBe("1 en cola");
+		expect(label({ questions: [{ id: 1, messageId: 2, conversationId: "c9" }] })).toBe(
+			"espera tu decisión",
+		);
+	});
 	it("puts what the person must act on first", () => {
 		const busy = { runningIn: [{ id: 1, conversationId: "c1", work: null }] };
 		expect(teamState({ ...busy, waitingInput: true }, ctx).label).toBe("espera tu decisión");
@@ -478,28 +509,187 @@ describe("a topic's timeline (3B F2)", () => {
 describe("recipient rows (3B F2)", () => {
 	const titleOf = (id: string) => (id === "c2" ? "Optimización de CI" : null);
 	const base = { titleOf, asking: false, login: false, activity: null };
-	it("a queue says why: busy in another topic, held by a process, or free soon", () => {
-		const m = msg(1, { conversation_id: "c1" });
-		expect(recipientState(m, base).label).toBe("en cola — lo toma en cuanto se libere");
+	const m = msg(1, { conversation_id: "c1" });
+	const row = (wait: AcpWait | undefined, over: Record<string, unknown> = {}, of = m) =>
+		recipientState(of, {
+			...base,
+			agent: {
+				queue: [{ id: 1, conversationId: "c1", work: null, ...(wait ? { wait } : {}) }],
+				...over,
+			},
+		});
+	const long = "Migración de la base de datos a SQLite";
+	const title = (id: string) => (id === "c2" ? "Optimización de CI" : id === "c3" ? long : null);
+	it("without a wait: «en cola», and nothing made up", () => {
+		expect(recipientState(m, base).label).toBe("en cola");
+		expect(row(undefined).label).toBe("en cola");
+		// Of another message: not this one's.
 		expect(
 			recipientState(m, {
 				...base,
-				agent: { runningIn: [{ id: 9, conversationId: "c2", work: null }] },
+				agent: {
+					queue: [{ id: 2, conversationId: "c1", work: null, wait: { reason: "starting" } }],
+				},
 			}).label,
-		).toBe("en cola — ocupado en «Optimización de CI»");
-		expect(
+		).toBe("en cola");
+		expect(row({ reason: "some-new-reason" }).label).toBe("en cola");
+	});
+	it.each<[string, AcpWait, Record<string, unknown>, string]>([
+		[
+			"session-busy",
+			{ reason: "session-busy", by: { messageId: 12, conversationId: "c1", work: null } },
+			{},
+			"en cola — detrás del mensaje anterior",
+		],
+		[
+			"session-busy in a work",
+			{ reason: "session-busy", by: { messageId: 12, conversationId: "c1", work: "w" } },
+			{},
+			"en cola — detrás del mensaje anterior en ⎇ w",
+		],
+		[
+			"checkout-busy",
+			{ reason: "checkout-busy", by: { messageId: 12, conversationId: "c2", work: null } },
+			{},
+			"en cola — ocupado en «Optimización de CI»",
+		],
+		[
+			"checkout-busy, topic unknown",
+			{ reason: "checkout-busy", by: { messageId: 12, conversationId: "zz", work: null } },
+			{},
+			"en cola — ocupado con otro mensaje",
+		],
+		[
+			"agent-full, one in a topic",
+			{ reason: "agent-full" },
+			{ runningIn: [{ id: 9, conversationId: "c2", work: null }] },
+			"en cola — ocupado en «Optimización de CI»",
+		],
+		[
+			"agent-full, one in a work",
+			{ reason: "agent-full" },
+			{ runningIn: [{ id: 9, conversationId: "c2", work: "w" }] },
+			"en cola — ocupado en ⎇ w",
+		],
+		[
+			"agent-full, one elsewhere",
+			{ reason: "agent-full" },
+			{ runningIn: [{ id: 9, conversationId: null, work: null }] },
+			"en cola — ocupado con otro mensaje",
+		],
+		[
+			"agent-full, several",
+			{ reason: "agent-full" },
+			{
+				runningIn: [
+					{ id: 8, conversationId: "c2", work: null },
+					{ id: 9, conversationId: null, work: "w" },
+				],
+			},
+			"en cola — atiende otros 2 mensajes",
+		],
+		["agent-full, none in course yet", { reason: "agent-full" }, { runningIn: [] }, "en cola"],
+		["global-full", { reason: "global-full" }, {}, "en cola — espera lugar en el servidor"],
+		[
+			"slot-held, a topic",
+			{ reason: "slot-held", by: { conversationId: "c2", work: null } },
+			{},
+			"en cola — ocupado en «Optimización de CI» · proceso en curso",
+		],
+		[
+			"slot-held, a work",
+			{ reason: "slot-held", by: { conversationId: null, work: "w" } },
+			{},
+			"en cola — ocupado en ⎇ w · proceso en curso",
+		],
+		[
+			"slot-held, unknown",
+			{ reason: "slot-held", by: { conversationId: null, work: null } },
+			{},
+			"en cola — ocupado · proceso en curso",
+		],
+		[
+			"waiting-owner here",
+			{ reason: "waiting-owner", by: { questionId: 3, conversationId: "c1", work: null } },
+			{},
+			"en cola — espera tu decisión · Responder",
+		],
+		[
+			"waiting-owner elsewhere",
+			{ reason: "waiting-owner", by: { questionId: 3, conversationId: "c2", work: null } },
+			{},
+			"en cola — ocupado en «Optimización de CI», espera tu decisión · Responder",
+		],
+		["runner-down", { reason: "runner-down" }, {}, "en cola — @dev no da señal"],
+		["login-needed", { reason: "login-needed" }, {}, "esperando login"],
+		["starting", { reason: "starting" }, {}, "en cola — por empezar"],
+	])("%s", (_name, wait, over, label) => {
+		expect(row(wait, over).label).toBe(label);
+	});
+	it("runner-down with the session stopped; a login never deduced for a queue", () => {
+		const agent = {
+			queue: [{ id: 1, conversationId: "c1", work: null, wait: { reason: "runner-down" } }],
+		};
+		expect(recipientState(m, { ...base, agent, stopped: true }).label).toBe(
+			"en cola — la sesión de @dev está detenida",
+		);
+		expect(recipientState(m, { ...base, login: true }).label).toBe("en cola");
+	});
+	it("what the links lead to; the number only in a title; a long title cut", () => {
+		const of = (wait: AcpWait) =>
 			recipientState(m, {
 				...base,
-				agent: { heldBy: [{ conversationId: "c2", work: null, since: "" }] },
-			}).label,
-		).toBe("en cola — ocupado en «Optimización de CI» · proceso en curso");
-		// A work runs in a slot of its own: it does not hold a topic's message back.
-		expect(
-			recipientState(m, {
-				...base,
-				agent: { runningIn: [{ id: 9, conversationId: "c2", work: "w" }] },
-			}).label,
-		).toBe("en cola — lo toma en cuanto se libere");
+				titleOf: title,
+				agent: { queue: [{ id: 1, conversationId: "c1", work: null, wait }] },
+			}).parts!.find((p) => p.go)!;
+		expect(of({ reason: "session-busy", by: { messageId: 12, conversationId: "c1" } })).toEqual({
+			text: "mensaje anterior",
+			title: "Mensaje #12",
+			go: { to: "message", conversationId: "c1", messageId: 12 },
+		});
+		const cut = of({ reason: "checkout-busy", by: { messageId: 12, conversationId: "c3" } });
+		expect(cut.text).toBe("«Migración de la base de dato…»");
+		expect(cut.title).toBe(long);
+		expect(of({ reason: "session-busy", by: { messageId: 12, work: "w" } }).go).toEqual({
+			to: "work",
+			work: "w",
+		});
+		expect(of({ reason: "waiting-owner", by: { conversationId: "c2" } }).go).toMatchObject({
+			to: "message",
+		});
+		expect(of({ reason: "waiting-owner", by: { conversationId: "c1" } }).go).toEqual({
+			to: "inbox",
+		});
+	});
+	it("the state of a frame wins over an older wait; a cancellation in flight", () => {
+		const wait: AcpWait = { reason: "global-full" };
+		const run = msg(1, { conversation_id: "c1", state: "running" });
+		expect(row(wait, {}, run).label).toBe("trabajando");
+		expect(recipientState(m, { ...base, cancelling: true })).toEqual({
+			kind: "pending",
+			label: "cancelando…",
+		});
+		expect(recipientState(run, { ...base, cancelling: true }).label).toBe("trabajando");
+	});
+	it("the board's line: no links, its own words for two reasons", () => {
+		const ctx = {
+			name: "dev",
+			here: "c1",
+			work: null,
+			titleOf: title,
+			stopped: false,
+		};
+		expect(boardWait(undefined, ctx)).toBe("en cola para @dev");
+		expect(boardWait({ reason: "session-busy", by: { messageId: 2, work: "w" } }, ctx)).toBe(
+			"en cola para @dev — detrás de otro mensaje",
+		);
+		expect(boardWait({ reason: "waiting-owner", by: { conversationId: "c2" } }, ctx)).toBe(
+			"en cola para @dev — espera tu decisión",
+		);
+		expect(boardWait({ reason: "checkout-busy", by: { conversationId: "c2" } }, ctx)).toBe(
+			"en cola para @dev — ocupado en «Optimización de CI»",
+		);
+		expect(boardWait({ reason: "login-needed" }, ctx)).toBe("en cola para @dev — esperando login");
 	});
 	it("running, a question, answered, interrupted and reviewed", () => {
 		expect(recipientState(msg(1, { state: "running" }), { ...base, activity: "Edit" }).label).toBe(
@@ -516,13 +706,118 @@ describe("recipient rows (3B F2)", () => {
 			"interrumpida · revisada, no reencolada",
 		);
 	});
-	it("busy before sending: only what holds the topic slot elsewhere", () => {
+});
+
+describe("cancelled and edited (4.5)", () => {
+	const at = "2026-12-01T10:00:00.000Z";
+	const gone = (over = {}) => msg(1, { state: "failed", cancelled_at: at, ...over });
+	it("cancelled is told before failed, and never claims it did not run when it may have", () => {
+		const base = { titleOf: () => null, asking: false, login: false, activity: null };
+		expect(recipientState(gone(), base)).toEqual({
+			kind: "cancelled",
+			label: "cancelado antes de empezar",
+		});
+		expect(recipientState(gone({ attempts: 1 }), base).label).toBe("cancelado en la cola");
+		expect(recipientState(msg(1, { state: "failed" }), base).label).toBe("falló");
+	});
+	it("what may be cancelled or edited", () => {
+		expect(canCancel(msg(1))).toBe(true);
+		expect(canCancel(msg(1, { from_id: "arq" }))).toBe(true);
+		for (const over of [
+			{ state: "running" as const },
+			{ kind: "reply" as const, from_id: "arq" },
+			{ from_id: "system" },
+		])
+			expect(canCancel(msg(1, over))).toBe(false);
+		expect(canEdit(msg(1))).toBe(true);
+		expect(canEdit(msg(1, { attempts: 1 }))).toBe(false);
+		expect(canEdit(msg(1, { from_id: "arq" }))).toBe(false);
+	});
+	it("a send with two texts is two messages, in any order; the team only when whole", () => {
+		const g = (id: number, body: string) => msg(id, { client_id: "k", body, team: 1 });
+		const items = groupThread([g(1, "viejo"), g(2, "nuevo"), g(3, "viejo")]);
 		expect(
-			busyElsewhere({ runningIn: [{ id: 1, conversationId: "c1", work: null }] }, "c1", titleOf),
-		).toBe(null);
+			items.map((i) => (i.kind === "post" ? i.messages.map((m) => m.id) : i.message.id)),
+		).toEqual([[1, 3], 2]);
+		expect(isTeamPost([g(1, "x"), g(2, "x")], 2)).toBe(true);
+		expect(isTeamPost([g(1, "x"), g(2, "x")], 3)).toBe(false);
+	});
+	it("a consult's notice: cancelled, not finished, or a real answer", () => {
+		const reply = (over = {}) =>
+			msg(9, { from_id: "dev", to_id: "arq", kind: "reply", reply_to: 1, created_at: at, ...over });
+		const consult = (over = {}) => msg(1, { from_id: "arq", to_id: "dev", ...over });
+		expect(noticeOf(reply(), consult({ state: "failed", cancelled_at: at }))).toBe("cancelled");
+		// Of an attempt before the cancellation.
 		expect(
-			busyElsewhere({ question: { id: 1, messageId: 2, conversationId: "c2" } }, "c1", titleOf),
-		).toBe("espera tu decisión en «Optimización de CI»");
+			noticeOf(
+				reply({ created_at: "2026-12-01T09:00:00.000Z" }),
+				consult({ state: "failed", cancelled_at: at }),
+			),
+		).toBe("unfinished");
+		expect(noticeOf(reply(), consult({ state: "failed" }))).toBe("unfinished");
+		expect(noticeOf(reply(), consult({ state: "uncertain" }))).toBe("unfinished");
+		expect(noticeOf(reply(), consult({ state: "done" }))).toBeNull();
+		// The consult is on an earlier page.
+		expect(noticeOf(reply({ note: "unfinished:cancelled" }), null)).toBe("cancelled");
+		expect(noticeOf(reply({ note: "unfinished:failed" }), null)).toBe("unfinished");
+		expect(noticeOf(reply(), null)).toBeNull();
+	});
+	it("a group's cancellation in words", () => {
+		const r = (to_id: string, state = "pending") => ({ to_id, state });
+		expect(cancelledText([r("a"), r("b")], []).text).toBe("Cancelado para @a y @b");
+		expect(cancelledText([r("a")], [r("b", "running")]).text).toBe(
+			"Cancelado para @a. @b ya había empezado y sigue.",
+		);
+		expect(cancelledText([r("a")], [r("b", "failed")]).text).toBe(
+			"Cancelado para @a. Para @b ya no estaba pendiente.",
+		);
+		expect(cancelledText([r("a")], [r("c", "done"), r("b", "running")]).text).toBe(
+			"Cancelado para @a. @b ya había empezado y sigue. Para @c ya no estaba pendiente.",
+		);
+		expect(cancelledText([], [])).toEqual({
+			text: "No se canceló: ya no quedaba ninguno pendiente",
+			error: true,
+		});
+	});
+	it("a refused cancellation in words", () => {
+		const no = (over: Parameters<typeof notCancelledText>[1]) =>
+			notCancelledText("x", { error: "not-pending", cancelled_at: null, ...over });
+		expect(no({ state: "running" })).toBe("@x ya empezó: no se canceló");
+		expect(no({ state: "done" })).toBe("@x ya terminó: no se canceló");
+		expect(no({ state: "uncertain" })).toBe(
+			"La ejecución de @x se interrumpió: revisala en Pendientes",
+		);
+		expect(no({ state: "failed" })).toBe("El mensaje ya había fallado");
+		expect(no({ state: "failed", cancelled_at: at })).toBeNull();
+		expect(no({ state: "pending", error: "not-cancellable" })).toBe(
+			"Este mensaje no se puede cancelar",
+		);
+	});
+	it("the editing dialog's notice", () => {
+		const a = (over = {}) => msg(1, { to_id: "a", ...over });
+		const b = (over = {}) => msg(2, { to_id: "b", ...over });
+		expect(editNotice([a(), b()])).toEqual({ text: "", block: false });
+		expect(editNotice([a({ state: "running" }), b()])).toEqual({
+			text: "@a ya empezó con el texto anterior: el cambio no le llega.",
+			block: false,
+		});
+		expect(editNotice([a({ state: "done" })])).toEqual({
+			text: "@a ya empezó: el mensaje no se puede editar.",
+			block: true,
+		});
+		expect(editNotice([a({ state: "running" }), b({ state: "running" })])).toEqual({
+			text: "Ya empezaron todos: el mensaje no se puede editar.",
+			block: true,
+		});
+		// A row that is not known is not a cancelled one.
+		expect(editNotice([])).toEqual({ text: "", block: false });
+		expect(editNotice([gone()])).toEqual({ text: "El mensaje fue cancelado.", block: true });
+	});
+	it("an edit in words", () => {
+		expect(editedText([{ to_id: "b" }], [])).toBe("Mensaje editado");
+		expect(editedText([{ to_id: "b" }], [{ to_id: "a" }])).toBe(
+			"Editado para @b. @a ya había empezado: recibió el texto anterior.",
+		);
 	});
 });
 

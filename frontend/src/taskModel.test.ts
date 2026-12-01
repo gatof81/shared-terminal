@@ -30,7 +30,12 @@ import {
 } from "./taskModel.js";
 
 const NOW = Date.parse("2026-10-31T10:30:00Z");
-const ctx = { titleOf: (id: string) => (id === "c1" ? "Login" : null), now: NOW };
+const ctx = {
+	titleOf: (id: string) => (id === "c1" ? "Login" : null),
+	now: NOW,
+	waitOf: (a: { agent: string; messageId?: number }) =>
+		`en cola para @${a.agent}${a.messageId === 2 ? " — por empezar" : ""}`,
+};
 
 function task(id: number, t: Partial<AcpTask> = {}): AcpTask {
 	return {
@@ -292,7 +297,7 @@ describe("live: declared and derived never mix", () => {
 
 	it("a question waits on the task of its message, until it closes", () => {
 		let b = applyQuestion(board(running), question({}));
-		expect(activityLines(b.tasks.get(21)!, b, ctx).map((l) => l.text)).toEqual([
+		expect(activityLines(b.tasks.get(21)!, ctx).map((l) => l.text)).toEqual([
 			// The run that asks says only that it waits.
 			"@dev espera tu respuesta",
 			"trabajo ⎇ w activo",
@@ -347,26 +352,24 @@ describe("what a card says", () => {
 				],
 			}),
 		);
-		expect(activityLines(b.tasks.get(21)!, b, ctx).map((l) => l.text)).toEqual([
+		expect(activityLines(b.tasks.get(21)!, ctx).map((l) => l.text)).toEqual([
 			`@dev trabajando en «Login» desde ${when("2026-10-31T10:10:00Z", NOW)}`,
 		]);
-		expect(activityLines(b.tasks.get(31)!, b, ctx).map((l) => l.text)).toEqual([
-			"en cola para @dev: detrás de #21 Callback",
+		expect(activityLines(b.tasks.get(31)!, ctx).map((l) => l.text)).toEqual([
+			"en cola para @dev — por empezar",
 			"en cola para @qa",
 			"ejecución de @qa interrumpida",
 		]);
 	});
 
-	it("a queue in the same task is not behind itself", () => {
-		const b = board(
-			task(21, {
-				activity: [
-					{ kind: "running", agent: "dev", conversationId: null, since: null, messageId: 1 },
-					{ kind: "queued", agent: "dev", conversationId: null, since: null, messageId: 2 },
-				],
-			}),
-		);
-		expect(activityLines(b.tasks.get(21)!, b, ctx)[1]!.text).toBe("en cola para @dev");
+	it("a cancelled message leaves no line, and no contradiction", () => {
+		let b = board(task(21, { status: "done" }));
+		b = applyMessage(b, message({ state: "pending", started_at: null }));
+		expect(b.tasks.get(21)!.contradiction).toBe("done-with-queued");
+		b = applyMessage(b, message({ state: "failed", cancelled_at: "2026-10-31T10:20:00.000Z" }));
+		expect(b.tasks.get(21)!.activity).toEqual([]);
+		expect(b.tasks.get(21)!.contradiction).toBeNull();
+		expect(b.tasks.get(21)!.status).toBe("done");
 	});
 
 	it("flags: blocked, external, open dependencies, the task's budget", () => {

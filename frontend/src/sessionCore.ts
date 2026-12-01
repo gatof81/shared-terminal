@@ -12,7 +12,7 @@
 import { onInbox } from "./acpInboxStore.js";
 import { agentHue, sidebarAgentStatus } from "./acpModel.js";
 import { acpAgentsLoaded, acpAgentsReadAt, acpEntry } from "./acpRegistry.js";
-import { readAcpAgents, startAcpStatusFeed } from "./acpStatusFeed.js";
+import { readAcpAgents, requestAcpAgentsRead, startAcpStatusFeed } from "./acpStatusFeed.js";
 import { openObserversModalFor } from "./admin.js";
 import {
 	createTab,
@@ -441,6 +441,15 @@ export function sessionListLoaded(): boolean {
 	return listLoaded;
 }
 
+/** An agent's session is in another state in `now` than in `before` (or in only one of them). */
+function agentSessionChanged(before: readonly SessionInfo[], now: readonly SessionInfo[]): boolean {
+	const was = new Map(before.map((s) => [s.sessionId, s.status]));
+	const is = new Map(now.map((s) => [s.sessionId, s.status]));
+	return [...new Set([...was.keys(), ...is.keys()])].some(
+		(id) => was.get(id) !== is.get(id) && acpEntry(id) !== null,
+	);
+}
+
 export async function refreshSessions() {
 	// Read the checkbox state fresh every time so there's no stale
 	// module-variable to get out of sync with the DOM.
@@ -460,7 +469,11 @@ export async function refreshSessions() {
 		// read it with the first list.
 		if (firstLoad && !acpAgentsLoaded()) void readAcpAgents();
 		setServerReachable(true);
+		const before = sessions;
 		setSessions(list);
+		// A session that stops or starts sends no frame: why its agent's
+		// messages wait (`runner-down`) shows with a read asked for here.
+		if (!firstLoad && agentSessionChanged(before, list)) requestAcpAgentsRead(0);
 		renderSessionList();
 		reattachIfStarted();
 		// A deep link that could not be resolved while the list had never

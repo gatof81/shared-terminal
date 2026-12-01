@@ -55,6 +55,8 @@ export interface ActionMenuOptions {
 	anchorAlign?: "end";
 	/** Anchored menus: a small caption above the items (the menu's name for a screen reader). */
 	caption?: string;
+	/** Runs after the menu closed, by any path (before `onPick`). */
+	onClose?: () => void;
 	/** Runs after the menu closed with the chosen item (never for a dismissal). */
 	onPick: (id: string) => void;
 }
@@ -197,6 +199,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 			vv?.removeEventListener("resize", place);
 			if (anchor) expands?.setAttribute("aria-expanded", "false");
 			root.remove();
+			opts.onClose?.();
 			if (picked !== null) opts.onPick(picked);
 		},
 	});

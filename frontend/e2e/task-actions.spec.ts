@@ -30,12 +30,14 @@ const sends = (backend: MockBackend) =>
 const inColumn = (page: Page, id: number, status: string) =>
 	page.getByRole("group", { name: status }).locator(`.tb-card[data-task="${id}"]`);
 
-/** A write of someone else's that no frame told (a paused tab, a lost frame). */
+/** A write of someone else's that lands just before the person's next one. */
 function changedElsewhere(backend: MockBackend, id: number, patch: Record<string, unknown>): void {
-	const t = backend.acpTasks.find((x) => x.id === id)!;
-	const status = [t.status, patch.status];
-	Object.assign(t, patch, { version: t.version + 1 });
-	backend.addTaskEvent(id, "qa", "status", { status });
+	backend.beforeTaskWrite.set(id, () => {
+		const t = backend.acpTasks.find((x) => x.id === id)!;
+		const status = [t.status, patch.status];
+		Object.assign(t, patch, { version: t.version + 1 });
+		backend.addTaskEvent(id, "qa", "status", { status });
+	});
 }
 
 test.describe("task actions", () => {

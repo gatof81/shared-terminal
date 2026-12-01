@@ -461,7 +461,7 @@ async function main() {
 	const held = await api("POST", `/api/acp/works/${S1}/clean`);
 	check("cleaning s1 with its server alive: cleanup-pending, the process named", held.status === 409 && held.body?.error === "cleanup-pending" && held.body.reasons.some((r) => r.startsWith("proceso")), JSON.stringify(held.body));
 	await execIn(sids[DEV], ["sh", "-c", "pkill -f 'st-work-server$'; true"]);
-	const released = await waitFor("s1's session released", async () => (await execOut(sids[DEV], `grep -h 'released the session of work ${S1}' /tmp/st-acp-runner-*.log`)).code === 0, 90_000);
+	const released = await waitFor("s1's session released", async () => (await execOut(sids[DEV], `grep -h 'released .*session w:${S1}$' /tmp/st-acp-runner*.log`)).code === 0, 90_000);
 	check("…with the server gone, the slot released s1's ACP session", !!released);
 	const cleaned = await api("POST", `/api/acp/works/${S1}/clean`);
 	check("then s1 is cleaned", cleaned.status === 200 && cleaned.body?.state === "cleaned", JSON.stringify(cleaned.body?.state ?? cleaned.body));
@@ -508,8 +508,8 @@ async function main() {
 	const arqState = (await agents()).find((a) => a.name === ARQ);
 	check(
 		"a message to @arq busy in another topic waits pending; the agent's state says where it works and what is queued",
-		(await get(waitB.id)).state === "pending" && arqState?.runningIn?.[0]?.conversationId === TA && arqState?.queue?.some((q) => q.id === waitB.id && q.conversationId === TB) && arqState?.question?.conversationId === TA,
-		JSON.stringify({ runningIn: arqState?.runningIn, queue: arqState?.queue, question: arqState?.question }),
+		(await get(waitB.id)).state === "pending" && arqState?.runningIn?.[0]?.conversationId === TA && arqState?.queue?.some((q) => q.id === waitB.id && q.conversationId === TB) && arqState?.questions?.[0]?.conversationId === TA,
+		JSON.stringify({ runningIn: arqState?.runningIn, queue: arqState?.queue, questions: arqState?.questions }),
 	);
 	await api("POST", `/api/acp/questions/${qA?.id}/answer`, { action: "accept", content: { question_0: "sí" } });
 	const [aDone, bDone] = [await waitMsg(askA.id), await waitMsg(waitB.id)];

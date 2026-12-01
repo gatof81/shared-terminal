@@ -59,13 +59,6 @@
 .acp-chip-name {
 	font-weight: 600;
 }
-.acp-chip-busy {
-	font-size: 11px;
-	color: var(--c-muted);
-}
-.acp-chip-busy::before {
-	content: "· ";
-}
 .acp-chip-stack {
 	display: inline-flex;
 }
@@ -102,7 +95,7 @@
 	border: 1px solid var(--c-border);
 	color: var(--c-text-2);
 }
-/* Under the field: who it reaches and who will queue it. */
+/* Under the field: who it reaches. */
 .acp-to-notes {
 	padding: 0 4px;
 	font-size: 12px;
@@ -112,20 +105,9 @@
 .acp-to-notes[hidden] {
 	display: none;
 }
-/* A phone's keyboard up (main.ts): the band is short — the reach line goes,
-   the queue line is the short one (names only, one line); closed, both full.
-   Nothing queued with the keyboard up: no notes box at all. */
-.acp-to-queue-short,
-html[data-kb="open"] .acp-to-reach,
-html[data-kb="open"] .acp-to-queue,
-html[data-kb="open"] .acp-to-notes:not(:has(.acp-to-queue-short)) {
+/* A phone's keyboard up (main.ts): the band is short, the line goes. */
+html[data-kb="open"] .acp-to-notes {
 	display: none;
-}
-html[data-kb="open"] .acp-to-queue-short {
-	display: block;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
 }
 /* A touch screen (the composer has to stay short there): the notes are one
    line — the same facts, joined — that unfolds them on a tap. Still shown
@@ -320,6 +302,53 @@ button.acp-work-chip:hover {
 .acp-rs-interrupted .acp-rs-label,
 .acp-rs-failed .acp-rs-label {
 	color: var(--c-err-soft);
+}
+/* Cancelled: a grey dash, never red, nothing struck out or dimmed. */
+.acp-rs-dash {
+	display: inline-block;
+	width: 7px;
+	margin-right: 5px;
+	color: var(--c-muted);
+	text-align: center;
+}
+/* A message that waits: its ⋯, after the time. */
+.acp-msg-menu {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 28px;
+	height: 24px;
+	margin: -4px -6px -4px 0;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--c-muted);
+	font: inherit;
+	font-size: 1rem;
+	line-height: 1;
+	cursor: pointer;
+}
+.acp-msg-menu:hover,
+.acp-msg-menu[aria-expanded="true"] {
+	background: rgba(255, 255, 255, 0.08);
+	color: var(--c-text);
+}
+.acp-msg-menu[aria-disabled="true"] {
+	opacity: 0.45;
+	cursor: default;
+}
+.acp-msg-menu:focus-visible {
+	outline: 2px solid var(--c-accent);
+	outline-offset: -2px;
+}
+/* 44 px to the touch: the margins take back what the head would grow. */
+@media (pointer: coarse) {
+	.acp-msg-menu {
+		width: 44px;
+		height: 44px;
+		margin: -14px -12px -14px -4px;
+	}
 }
 .acp-rs-note {
 	grid-column: 3;
@@ -991,4 +1020,70 @@ button.rail-attention:hover {
 .acp-reply-go {
 	color: var(--c-accent);
 	font-weight: 600;
+}
+
+/* ── «Editar mensaje pendiente» (acpEdit.ts) ── */
+.acp-edit-card {
+	width: 520px;
+}
+.acp-edit-form {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+/* The body scrolls: Cerrar / Guardar stay in view with a keyboard up. */
+.acp-edit-body {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	margin-bottom: 0.9rem;
+}
+.acp-edit-body > p {
+	flex: none;
+	margin: 0;
+}
+.acp-edit-text {
+	flex: none;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: calc(5 * 1.4em + 1rem);
+	max-height: max(calc(5 * 1.4em + 1rem), calc(var(--app-vh, 100dvh) * 0.4));
+	field-sizing: content;
+	padding: 0.45rem 0.6rem;
+	border: 1px solid var(--c-border);
+	border-radius: 6px;
+	outline: none;
+	background: var(--c-bg);
+	color: var(--c-text);
+	font: inherit;
+	font-size: 0.9rem;
+	line-height: 1.4;
+	resize: none;
+	overflow-y: auto;
+}
+.acp-edit-text:focus {
+	border-color: var(--c-accent);
+}
+.acp-edit-size {
+	font-size: 0.78rem;
+	color: var(--c-muted);
+}
+.acp-edit-status {
+	font-size: 0.82rem;
+	color: var(--c-warn);
+}
+/* Empty it takes no room, and stays in the accessibility tree. */
+.acp-edit-status:empty {
+	margin-top: -0.6rem;
+}
+.acp-edit .modal-actions {
+	flex: none;
+}
+@media (pointer: coarse) {
+	.acp-edit-text {
+		font-size: 16px;
+	}
 }

@@ -80,6 +80,70 @@ test.describe("agent settings", () => {
 		expect(backend.acpAgents.find((a) => a.name === "arq")?.effort).toBe("extra_high");
 	});
 
+	test("messages at once and parallel conversations: saved apart, with their notes", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const arq = backend.acpAgents.find((a) => a.name === "arq")!;
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		const labels = page.locator(`${DIALOG} .acp-set-label`);
+		await expect(labels).toHaveText([
+			"Runtime",
+			"Modelo",
+			"Esfuerzo",
+			"Mensajes",
+			"En paralelo",
+			"Proyecto",
+		]);
+		const max = page.getByLabel("Mensajes a la vez");
+		const par = page.getByLabel("Conversaciones en paralelo");
+		const maxRow = page.locator(`${DIALOG} .acp-chat-concurrency`);
+		const parRow = page.locator(`${DIALOG} .acp-chat-parallel`);
+		expect(await max.locator("option").allTextContents()).toEqual([
+			"1 a la vez",
+			"2 a la vez",
+			"3 a la vez",
+			"4 a la vez",
+		]);
+		await expect(maxRow.locator(".acp-effort-note")).toHaveCount(0);
+		await expect(parRow).toContainText(
+			"Atiende sus conversaciones de a una. Los trabajos corren aparte.",
+		);
+		const shared =
+			"Sus conversaciones comparten el checkout principal, sin aislamiento: sirve para investigar y coordinar. Los cambios de código van en un trabajo.";
+		// Chosen and not saved: the warning shows already; nothing is sent.
+		await par.selectOption({ label: "Sí" });
+		await expect(parRow.locator(".acp-effort-note")).toHaveText(
+			`${shared} Con 1 mensaje a la vez no tiene efecto.`,
+		);
+		expect(arq.parallelConversations).toBe(false);
+		await parRow.getByRole("button", { name: "Guardar" }).click();
+		await expect.poll(() => arq.parallelConversations).toBe(true);
+		await max.selectOption("2");
+		await maxRow.getByRole("button", { name: "Guardar" }).click();
+		await expect.poll(() => arq.maxConcurrency).toBe(2);
+		await expect(parRow.locator(".acp-effort-note")).toHaveText(shared);
+		expect(
+			backend.requests.filter((r) => r.method === "PATCH" && r.path === "/acp/agents/arq"),
+		).toHaveLength(2);
+		// Nothing of this is flagged on the session's ⋯.
+		await expect(page.locator("#session-menu-btn .bar-menu-flag")).toHaveCount(0);
+	});
+
+	test("more in course than the saved cap: they finish", async ({ app, backend, page }) => {
+		backend.acpAgents.find((a) => a.name === "arq")!.runningIn = [
+			{ id: 1, conversationId: null, work: "a" },
+			{ id: 2, conversationId: null, work: "b" },
+		];
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		await expect(page.locator(`${DIALOG} .acp-chat-concurrency`)).toContainText(
+			"Los que ya están en curso terminan; después respeta el tope.",
+		);
+	});
+
 	test("a refused model or effort is flagged on the ⋯ and said in the dialog", async ({
 		app,
 		backend,
