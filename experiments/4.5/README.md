@@ -1,0 +1,61 @@
+# Etapa 4.5: línea base, plan de pruebas y arnés (#841)
+
+Solo laboratorio, salvo `baseline.mjs` (lee un backup, nunca la base viva) y `resume-cost.mjs` (lee copias).
+Los umbrales de este archivo se fijaron antes de ver resultados del build 4.5.
+
+| Archivo | Qué es |
+|---|---|
+| `baseline.mjs` | T1: esperas y uso de slots desde un snapshot. `baseline.test.mjs`: casos con resultado conocido |
+| `e45.mjs` | T6: escenarios por la API contra un Shared Terminal real, agentes `st-test-agent` |
+| `lab.sh` | levanta el build que se le diga (cualquier ref) con el `test-agent.mjs` de esta rama y corre el arnés |
+| `resume-cost.mjs` | costo de `session/resume` con el adaptador real, por tamaño de transcript |
+
+`acp-runtime/test-agent.mjs` cambia: la sesión se relee del disco al abrirla (antes un adaptador pisaba lo que
+otro había avanzado), registra en `violations.ndjson` si dos adaptadores vivos abren la misma sesión, termina
+cuando su runner muere (como el real) y tiene las directivas `proceso`, `tarea tardía` y `credencial`.
+
+## Cómo se lee
+
+`inv` = invariante, debe cumplirse en los dos builds (PASS/FAIL). `new` = lo que agrega 4.5: en el build anterior
+se imprime como BASE (comportamiento de hoy) y no falla; en 4.5 es PASS/FAIL. Después de cada sección corre el
+auditor sobre todos los mensajes y los adaptadores: I1, I2, I3, I4, I5 e I9.
+
+## Escenarios y umbrales
+
+| Sección | Qué prueba | Umbral |
+|---|---|---|
+| `parallel` | 3 conversaciones a la vez con 3 slots; opción apagada: de a una; misma conversación: de a uno y en orden; apagarla con dos en curso | solapadas y en slots distintos; 0 solapamientos con la opción apagada |
+| `slots` | trabajos en un agente de un slot; dos trabajos con 2 slots; conversación + trabajo; 40 mensajes de 5 sesiones sobre 3 slots | todo terminado; contador de cada sesión +1 por mensaje; cwd y ST_WORK propios; alguna sesión cambió de slot |
+| `held` | proceso ST-PERSISTENT: su slot atiende solo su clave; uno y dos slots retenidos | otras conversaciones en < 25 s por otro slot; los procesos terminan con código 0; el tercero dice `slot-held` |
+| `late` | una tarea aparece con el claim en espera: el mensaje reclamado vuelve a la cola | lo devuelto sale por otro slot en < 25 s; la sesión con la tarea no cambia de slot; la carrera se dio de verdad |
+| `cred` | 18 `st send` simultáneos desde 2 conversaciones y un trabajo con el id de una de ellas; proceso que sobrevive a su mensaje; credencial de sesión | 18/18 atribuidos y 18/18 respuestas en su sesión; el sobreviviente, rechazado; 3 credenciales distintas; 403 en las rutas del runner; adaptador sin ST_TOKEN |
+| `caps` | bajar y subir `max_concurrency` con sesiones abiertas | contadores +1; 0 sesiones abiertas en dos adaptadores |
+| `restart` | backend SIGTERM y SIGKILL con conversaciones en paralelo; un runner muerto; los 3; opción apagada y otra conversación en fila (3 veces); contenedor detenido | todos `done` con un intento; un `uncertain` y un informe por interrumpido, en su conversación, en ≤ 90 s; ningún reenvío |
+| `cancel` | cancelar, editar, grupo, pedido de un agente; 200 rondas cancelar/claim y 200 editar/claim | 0 violaciones de I8; cada final en ≥ 5 % de las rondas; un solo aviso al remitente |
+| `wait` | cada motivo provocado; muestreo cada 250 ms bajo carga contra lo que corre | motivo y `by` correctos; 0 discrepancias; `starting` ≤ 3 s |
+| `load` | 4 agentes (3, 4, 2 y 1 slots), 26 sesiones, 4 rondas, tope global 6 | evitable ≤ 1 % de la espera de los agentes en paralelo; reclamado con capacidad en ≤ 500 ms (p99) y ≤ 3 s (máx); 0 inversiones > 1,5 s; 0 OOM |
+| `idle` | consultas por slot en reposo | ≤ +10 % sobre el build anterior; un mensaje a un agente en reposo, ≤ 1 s |
+| `upgrade-*` | cambio de build sobre la misma base, con un mensaje en curso y otros pendientes | el que corría termina con un intento; las sesiones viejas siguen y reciben la credencial nueva; opción apagada por defecto |
+
+Fuera de `e45.mjs`, sobre el mismo build:
+
+- Regresión: `acp-acceptance.mjs` y `tasks-acceptance.mjs`, completas, 0 FAIL. `slots-pilot.mjs` afirma la reserva del slot 1 (P2, P4, P5): se actualiza o se retira en T2.
+- `EXPLAIN QUERY PLAN` del claim nuevo: `acp.sqlite.test.ts` (@developer), 0 scans.
+- v31 y vuelta atrás (I11): `upgrade-*`, después la imagen anterior sobre la misma base: arranca y lee los mensajes; un cancelado aparece `failed`. Backup y restore del build nuevo: `t2.mjs backup` de `work/4c-t2`.
+- Interfaz (T5): escritorio y móvil, contra los contratos de T3.
+
+### `session/resume` (adaptador real)
+
+| Medida | Umbral |
+|---|---|
+| abrir una sesión existente, cualquier transcript real | ≤ 2 s (p50) y ≤ 5 s (máx) |
+| memoria del adaptador con la sesión abierta | ≤ 600 MiB |
+| caché de prompt al reanudar en otro adaptador (`--prompt`) | leída ≥ 90 % del contexto |
+
+Si se pasa: se informa con el dato y @architect decide; nada se agrega sin él.
+
+### Memoria y CPU con adaptadores reales
+
+Con los límites actuales de los contenedores: `memory.peak` ≤ 75 % de `memory.max` con todos los slots del
+agente trabajando, 0 `oom_kill`, `pids.peak` ≤ 50 % del máximo, y en VM100 ≥ 4 GiB disponibles con
+`ACP_MAX_RUNNING` ejecuciones. Si no se cumple, no se recomienda activar la opción en ese agente.

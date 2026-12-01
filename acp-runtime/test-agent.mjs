@@ -48,7 +48,16 @@
 //   turno huérfano           → answers, and 4 s later (the message settled)
 //                              opens a `turn` task of its own that never ends
 //                              while the session is loaded
+//   proceso <N>              → starts a process that lives N s, declared
+//                              ST-PERSISTENT; how it ended (exit code or signal)
+//                              goes to <state>/test-agent/procs.ndjson
+//   tarea tardía <S> <N>     → answers, and S s later (the message settled, the
+//                              slot idle in its claim) opens a task of N s
+//   credencial               → a hash of the session's credential and what the
+//                              API answers to it (runner routes included)
 //   anything else            → an echo of the first line
+// Two adapters with the same session open are recorded in
+// <state>/test-agent/violations.ndjson (see `holderOf`).
 // With `<state>/test-agent/lose-sessions` present, every prompt drops its
 // session and is refused with -32002 (a session that dies again on reopen).
 // A prompt block starting with "[st-protocolo]" (the runner's protocol update
@@ -65,8 +74,8 @@
 // no model: three, haiku: none — the option is absent, like the real adapter).
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const ME = process.env.ST_AGENT ?? "test";
@@ -95,11 +104,38 @@ const sessions = new Proxy(
 		},
 	},
 );
+// Only the sessions loaded here are written: another slot's adapter may have
+// advanced one this process had open before.
 const save = () => {
 	for (const [id, s] of Object.entries(sessions)) {
-		writeFileSync(`${fileOf(id)}.tmp`, JSON.stringify(s));
-		renameSync(`${fileOf(id)}.tmp`, fileOf(id));
+		if (!loaded.has(id)) continue;
+		writeFileSync(`${fileOf(id)}.tmp-${process.pid}`, JSON.stringify(s));
+		renameSync(`${fileOf(id)}.tmp-${process.pid}`, fileOf(id));
 	}
+};
+// Who has a session open: `open-<id>` names the adapter process (pid and start
+// time, so a pid that came back is not it). Opening one a LIVE process other
+// than this one has open, or being prompted while the file names another, is
+// the invariant the end-to-end tests look for (two adapters on one transcript):
+// it is written to `violations.ndjson`, and the session works on.
+const procStart = (pid) => {
+	try {
+		return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1].split(" ")[19];
+	} catch {
+		return null;
+	}
+};
+const ME_PROC = `${process.pid}:${procStart(process.pid)}`;
+const openOf = (id) => `${DIR}/open-${id}`;
+const holderOf = (id) => {
+	if (!existsSync(openOf(id))) return null;
+	const who = readFileSync(openOf(id), "utf8").trim();
+	const [pid, start] = who.split(":");
+	return who !== ME_PROC && procStart(pid) === start ? who : null;
+};
+const violation = (what, id, other) => appendFileSync(`${DIR}/violations.ndjson`, `${JSON.stringify({ at: new Date().toISOString(), what, session: id, me: ME_PROC, other })}\n`);
+const unmark = (id) => {
+	if (existsSync(openOf(id)) && readFileSync(openOf(id), "utf8").trim() === ME_PROC) rmSync(openOf(id), { force: true });
 };
 
 const out = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
@@ -118,13 +154,25 @@ const ask = (method, params) =>
 
 // Loaded sessions: id → { env, cwd, timers }. Not persisted (a resume brings them again).
 const loaded = new Map();
-const load = (params, sessionId) =>
+const load = (params, sessionId) => {
+	const other = holderOf(sessionId);
+	if (other) violation("opened while open in another adapter", sessionId, other);
+	writeFileSync(openOf(sessionId), ME_PROC);
 	loaded.set(sessionId, { env: params._meta?.claudeCode?.options?.env ?? {}, cwd: params.cwd, timers: new Set(), procs: new Set() });
+};
 /** What a session left running stops with it (close or resume), like the real adapter. */
 const unload = (sessionId) => {
 	const l = loaded.get(sessionId);
 	for (const t of l?.timers ?? []) clearTimeout(t);
 	for (const p of l?.procs ?? []) p.kill();
+	// Read again from disk the next time it is opened here.
+	if (l) unmark(sessionId);
+	if (l) delete sessions[sessionId];
+};
+// The client is gone (its runner died): like claude-agent-acp, so is this.
+const quit = () => {
+	for (const id of loaded.keys()) unload(id);
+	process.exit(0);
 };
 /** `st <args>` with the session's environment and cwd: {code, out}. */
 const stRun = (sessionId, args) =>
@@ -189,6 +237,8 @@ function configOptions(s) {
 }
 
 async function prompt(sessionId, text) {
+	const other = holderOf(sessionId);
+	if (other) violation("prompted while open in another adapter", sessionId, other);
 	const s = sessions[sessionId];
 	s.prompts += 1;
 	save();
@@ -279,6 +329,40 @@ async function prompt(sessionId, text) {
 		});
 		await sleep(500);
 		await say(`Servidor en el puerto ${port} (pid ${srv.pid}). puerto ${port} ${ctx}\nST-PERSISTENT: ${taskId} servidor en ${port}`);
+	} else if ((m = /^proceso (\d+)\s*$/im.exec(body))) {
+		const l = loaded.get(sessionId);
+		const taskId = `proc-${randomUUID().slice(0, 8)}`;
+		const p = spawn("sleep", [m[1]], { stdio: "ignore" });
+		l?.procs.add(p);
+		update(sessionId, { sessionUpdate: "async_task_spawned", asyncTaskId: taskId, taskType: "shell", name: `sleep ${m[1]}` });
+		p.on("exit", (code, signal) => {
+			l?.procs.delete(p);
+			appendFileSync(`${DIR}/procs.ndjson`, `${JSON.stringify({ at: new Date().toISOString(), pid: p.pid, code, signal })}\n`);
+			update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" });
+		});
+		await say(`Proceso pid ${p.pid}. ${ctx}\nST-PERSISTENT: ${taskId} sleep`);
+	} else if ((m = /^tarea tard[ií]a (\d+) (\d+)\s*$/im.exec(body))) {
+		await say(`En ${m[1]} s abro una tarea de ${m[2]} s. ${ctx}`);
+		later(sessionId, Number(m[1]) * 1000, () => {
+			const taskId = `late-${randomUUID().slice(0, 8)}`;
+			update(sessionId, { sessionUpdate: "async_task_spawned", asyncTaskId: taskId, taskType: "shell", name: "tarea tardía" });
+			const p = spawn("sleep", [m[2]], { stdio: "ignore" });
+			loaded.get(sessionId)?.procs.add(p);
+			p.on("exit", (code, signal) => {
+				appendFileSync(`${DIR}/procs.ndjson`, `${JSON.stringify({ at: new Date().toISOString(), pid: p.pid, code, signal, late: true })}\n`);
+				update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" });
+			});
+		});
+	} else if (/^credencial\s*$/im.test(body)) {
+		// What this session's credential can do, and whether the adapter itself has one.
+		const env = { ...process.env, ...loaded.get(sessionId)?.env };
+		const status = (method, path) =>
+			fetch(`${env.ST_URL}/api/acp${path}`, { method, headers: { authorization: `Bearer ${env.ST_TOKEN ?? ""}`, "content-type": "application/json" }, body: method === "POST" ? "{}" : undefined }).then((r) => r.status);
+		const forged = `${(env.ST_TOKEN ?? "").slice(0, -4)}0000`;
+		const bad = await fetch(`${env.ST_URL}/api/acp/agents`, { headers: { authorization: `Bearer ${forged}` } }).then((r) => r.status);
+		await say(
+			`credencial ${createHash("sha256").update(env.ST_TOKEN ?? "").digest("hex").slice(0, 8)} · adaptador ${process.env.ST_TOKEN ? "con" : "sin"} ST_TOKEN · claim ${await status("POST", "/runner/claim")} · running ${await status("GET", "/runner/running")} · agents ${await status("GET", "/agents")} · alterada ${bad} ${ctx}`,
+		);
 	} else if ((m = /rondas (\d+):\s*consult[aá] a @([a-z][a-z0-9-]*):\s*([\s\S]+)$/i.exec(body))) {
 		const [, n, to, text] = m;
 		s.rounds = { to, text: text.trim(), left: Math.max(Number(n) - 1, 0) };
@@ -353,7 +437,7 @@ async function prompt(sessionId, text) {
 	return { stopReason: "end_turn" };
 }
 
-createInterface({ input: process.stdin }).on("line", async (line) => {
+createInterface({ input: process.stdin }).on("close", quit).on("line", async (line) => {
 	let msg;
 	try {
 		msg = JSON.parse(line);
@@ -385,9 +469,9 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 			};
 		else if (method === "session/new") {
 			const sessionId = randomUUID();
+			load(params, sessionId);
 			sessions[sessionId] = { prompts: 0 };
 			save();
-			load(params, sessionId);
 			result = { sessionId, configOptions: configOptions(sessions[sessionId]) };
 		} else if (method === "session/resume") {
 			if (!sessions[params.sessionId]) throw Object.assign(new Error("unknown session"), { code: -32002 });
@@ -425,6 +509,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 			throw Object.assign(new Error("Authentication required"), { code: -32000 });
 		else if (method === "session/prompt" && (!loaded.has(params.sessionId) || existsSync(`${DIR}/lose-sessions`))) {
 			// Like claude-agent-acp's startTurn for a session not in its map.
+			unload(params.sessionId);
 			loaded.delete(params.sessionId);
 			throw Object.assign(new Error("Resource not found"), { code: -32002, data: { sessionId: params.sessionId } });
 		} else if (method === "session/prompt") {
