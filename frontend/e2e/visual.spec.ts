@@ -354,9 +354,10 @@ test.describe("visual", () => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/22`);
 		await expect(page.locator(".tb-history li")).toHaveCount(1);
-		const t = backend.acpTasks.find((x) => x.id === 22)!;
-		Object.assign(t, { status: "doing", version: 2 });
-		backend.addTaskEvent(22, "qa", "status", { status: ["review", "doing"] });
+		backend.beforeTaskWrite.set(22, () => {
+			Object.assign(backend.acpTasks.find((x) => x.id === 22)!, { status: "doing", version: 2 });
+			backend.addTaskEvent(22, "qa", "status", { status: ["review", "doing"] });
+		});
 		await page.getByRole("button", { name: "Aprobar · Terminado" }).click();
 		const ask = page.getByRole("button", { name: "Marcar Terminado igual" });
 		await ask.click();

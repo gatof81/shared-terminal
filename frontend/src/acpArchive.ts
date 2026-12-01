@@ -16,7 +16,7 @@
 // the same dialog as in a topic (acpReview.ts), an open question is answered
 // in Pendientes (acpInbox.ts reads every scope; the card links there).
 
-import { newTopicDialog, writeInTopic } from "./acpConversation.js";
+import { newTopicDialog, openTopicAt, writeInTopic } from "./acpConversation.js";
 import { openInbox } from "./acpInbox.js";
 import { emptiedText } from "./acpModel.js";
 import { AcpThread, type ThreadState } from "./acpThread.js";
@@ -30,7 +30,7 @@ import {
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { projectName } from "./projectDirectory.js";
-import { onRailChange, railAgents } from "./projectRail.js";
+import { agentStopped, onRailChange, railAgents, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
 import { setTitlePage } from "./tabTitle.js";
 import { openAgentMenu } from "./toolsView.js";
@@ -82,6 +82,11 @@ const listNote = el("p", "ps-home-note ps-archive-note");
 const thread = new AcpThread();
 thread.setComposer("off");
 thread.onOpenInbox = (opener) => openInbox(opener);
+thread.titleOf = topicTitle;
+thread.isStopped = agentStopped;
+thread.onOpenTopic = (conversationId, messageId) => {
+	if (pid) openTopicAt(pid, conversationId, messageId);
+};
 const strip = el("div", "ps-readonly");
 strip.append(
 	el("span", "ps-readonly-text", "Archivo · solo lectura"),
@@ -119,6 +124,7 @@ thread.onState = (s) => {
 	revealPending();
 };
 onRailChange(() => {
+	if (key !== null && root.isConnected) thread.titlesChanged();
 	if (pid && root.isConnected && teamKey(pid) !== listAgents) void loadList(pid);
 });
 

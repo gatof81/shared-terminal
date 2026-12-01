@@ -1903,6 +1903,21 @@ export interface AcpMessage {
 	recovery_of?: number | null;
 	/** The task it belongs to (v29), if any. */
 	task_id?: number | null;
+	/** v31: cancelled while it waited (its state is `failed`). */
+	cancelled_at?: string | null;
+	/** v31: its text was changed while it waited. */
+	edited_at?: string | null;
+}
+
+/** Why a queued message waits (docs/ACP_AGENTS.md §4b), derived by the backend. */
+export interface AcpWait {
+	reason: string;
+	by?: {
+		messageId?: number;
+		questionId?: number;
+		conversationId?: string | null;
+		work?: string | null;
+	};
 }
 
 export interface AcpAgentInfo {
@@ -1942,7 +1957,7 @@ export interface AcpAgentInfo {
 	/** v27: what it runs, in which topic (never slots). */
 	runningIn?: AcpMessageRef[];
 	/** v27: its queue, in the order it takes it. */
-	queue?: AcpMessageRef[];
+	queue?: Array<AcpMessageRef & { wait?: AcpWait }>;
 	/** v27: its requests to other agents not answered yet. */
 	waitingFor?: Array<AcpMessageRef & { agent: string }>;
 	/**
@@ -1950,7 +1965,11 @@ export interface AcpAgentInfo {
 	 * there (#761): it cannot take another topic until that process ends.
 	 */
 	heldBy?: Array<{ conversationId: string | null; work: string | null; since: string }>;
-	/** v27: its open question to the person, if any. */
+	/** Messages it takes at once (1–4). */
+	maxConcurrency?: number;
+	/** v31: its conversations run at once, sharing the main checkout. */
+	parallelConversations?: boolean;
+	/** Its open questions to the person, oldest first. */
 	questions?: { id: number; messageId: number | null; conversationId: string | null }[];
 	/** Login methods its adapter advertises (terminal-auth), for "Conectar cuenta". */
 	loginMethods?: Array<{ id: string; name: string; description: string }>;
@@ -2302,6 +2321,18 @@ export const acpSetEffort = (name: string, effort: string | null) =>
 		method: "PATCH",
 		body: JSON.stringify({ effort }),
 	}).then(agentIn);
+/** How many messages it takes at once (1–4). */
+export const acpSetConcurrency = (name: string, maxConcurrency: number) =>
+	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
+		method: "PATCH",
+		body: JSON.stringify({ maxConcurrency }),
+	}).then(agentIn);
+/** Whether its conversations run at once, sharing the main checkout. */
+export const acpSetParallel = (name: string, parallelConversations: boolean) =>
+	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
+		method: "PATCH",
+		body: JSON.stringify({ parallelConversations }),
+	}).then(agentIn);
 export const acpAnswer = (
 	id: number,
 	body: { action: "accept" | "decline"; content?: Record<string, unknown> },
@@ -2323,3 +2354,34 @@ export const acpRequeue = (id: number) =>
 /** «Dar por revisada, sin reencolar»: the interrupted message leaves Pendientes; nothing is sent. */
 export const acpReview = (id: number) =>
 	acpJson<AcpMessage>(`/messages/${id}/review`, { method: "POST" });
+
+/** A message a cancel or an edit did not change, with its state now. */
+export interface AcpNotPending {
+	error: string;
+	id: number;
+	to_id: string;
+	state: AcpMessageState;
+	cancelled_at: string | null;
+}
+/** What a cancel or an edit did; a 409's `body` is an AcpNotPending (with `notPending` for a group). */
+export interface AcpPendingChange {
+	changed: AcpMessage[];
+	notPending: AcpNotPending[];
+}
+const changePending = async (
+	id: number,
+	verb: "cancel" | "edit",
+	body: Record<string, unknown>,
+): Promise<AcpPendingChange> => {
+	const r = await acpJson<AcpMessage | AcpPendingChange>(`/messages/${id}/${verb}`, {
+		method: "POST",
+		body: JSON.stringify(body),
+	});
+	return "changed" in r ? r : { changed: [r], notPending: [] };
+};
+/** Cancels a message that waits; `group`: every one that waits of the same send. */
+export const acpCancel = (id: number, group: boolean) =>
+	changePending(id, "cancel", group ? { group } : {});
+/** Changes the text of the person's message that waits (`group`: of every one of the same send). */
+export const acpEdit = (id: number, body: string, group: boolean) =>
+	changePending(id, "edit", { body, ...(group ? { group } : {}) });

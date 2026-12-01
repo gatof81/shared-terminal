@@ -25,7 +25,6 @@ import { showToast, showToastEx } from "./components/toast.js";
 import { agentState, railAgents, topicTitle } from "./projectRail.js";
 import { navigateProject, readProjectRoute } from "./router.js";
 import {
-	activityLines,
 	type Board,
 	budgetText,
 	COLUMNS,
@@ -36,7 +35,7 @@ import {
 	STATUS,
 	when,
 } from "./taskModel.js";
-import { who } from "./taskParts.js";
+import { linesOf, who } from "./taskParts.js";
 import { awaitTask, boardNow, rereadTask } from "./taskStore.js";
 import { button, el } from "./ui.js";
 
@@ -194,9 +193,7 @@ export async function moveTask(t: AcpTask, to: TaskStatus): Promise<void> {
 	const approving = to === "done" && t.status === "review";
 	if (to === "done") {
 		const b = boardOfTask(t);
-		const live = activityLines(t, b, { titleOf: topicTitle, now: Date.now() }).filter(
-			(l) => l.kind !== "uncertain",
-		);
+		const live = linesOf(t).filter((l) => l.kind !== "uncertain");
 		const open = isGoal(t) ? childrenOf(b, t.id).filter((c) => c.status !== "done").length : 0;
 		const said: string[] = [];
 		if (live.length)
