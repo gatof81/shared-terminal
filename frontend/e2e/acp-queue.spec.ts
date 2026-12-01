@@ -145,6 +145,24 @@ test.describe("why a message waits", () => {
 			"1 en cola · sesión detenida",
 		);
 	});
+
+	test("a session that stops sends no frame: its poll asks for the agents", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const arq = add(backend, { to_id: "arq", body: "seguí con los estados" });
+		backend.queueWait("arq", arq.id, { reason: "starting" });
+		await open(app, page, "seguí con los estados");
+		const row = rs(page, "seguí con los estados", "arq");
+		await expect(row).toContainText("en cola — por empezar");
+		backend.queueWait("arq", arq.id, { reason: "runner-down" });
+		backend.sessions.find((s) => s.sessionId === PROJECT_SESSION_IDS.architect)!.status = "stopped";
+		// The session list read again at once (not its 15 s: the agents' own
+		// period is as long, and would show it too).
+		await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+		await expect(row).toContainText("en cola — la sesión de @arq está detenida");
+	});
 });
 
 test.describe("cancelling", () => {
