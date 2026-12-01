@@ -303,6 +303,10 @@ const SECTIONS = {
 		inv("las tres terminaron", [a, b, c].every((m) => m.state === "done"));
 		neu("tres conversaciones de un agente con 3 slots corren a la vez", overlap(a, b) && overlap(b, c) && overlap(a, c), gap(a, b));
 		neu("…en slots distintos", new Set([a.slot, b.slot, c.slot]).size === 3, [a, b, c].map((m) => m.slot).join(","));
+		const warned = [a, b, c].map((m) => /checkout compartido con ([^)]*)/.exec(m.result_text ?? "")?.[1] ?? null);
+		neu("el encabezado avisa del checkout compartido, con los mensajes que ya corrían", warned.filter(Boolean).length >= 2 && [a, b, c].every((m, i) => !warned[i]?.includes(`#${m.id}`)), [a, b, c].map((m, i) => `#${m.id}: ${warned[i]}`).join(" | "));
+		const solo = await done(await send(P, "hola", A));
+		inv("…y no avisa a quien corre solo", !/checkout compartido/.test(solo.result_text ?? ""));
 		const [s1, s2] = await all([await send(S, "esperá 6", A), await send(S, "esperá 6", B)]);
 		inv("con la opción apagada, dos conversaciones nunca a la vez", !overlap(s1, s2), gap(s1, s2));
 		const [f1, f2, f3] = await all([await send(P, "esperá 3", A), await send(P, "hola", A), await send(P, "hola", A)]);
@@ -350,6 +354,10 @@ const SECTIONS = {
 		}
 		const rs = await all(sent, 300_000);
 		inv("40 mensajes de 5 sesiones sobre 3 slots, todos terminados", rs.every((r) => r.state === "done"), `${rs.filter((r) => r.state === "done").length}/${rs.length}`);
+		// A closed work's session is closed by the slot that holds it, whichever it is.
+		await api("POST", `/api/acp/works/${pw[0]}/close`);
+		const marked = () => exec(P, `s=$(sed -n 's/.*"sessionId":"\\([^"]*\\)".*/\\1/p' /home/developer/workspace/.st/acp/ctx/${pw[0]}.json); test -e ${STATE_DIR}/open-$s && echo open || echo closed`);
+		inv("un trabajo cerrado deja de tener su sesión abierta, en el slot que sea", !!(await waitFor(async () => (await marked()).trim() === "closed", 75_000, 2_000)), (await marked()).trim());
 		const cwdOk = rs.every((r) => {
 			const cwd = /cwd (\S+)/.exec(r.result_text ?? "")?.[1] ?? "?";
 			return r.context ? cwd.endsWith(`/.st/ctx/${r.context}`) : !cwd.includes("/.st/ctx/");
@@ -962,11 +970,13 @@ const SECTIONS = {
 		const ms = [];
 		for (let i = 0; i < 2; i++) ms.push(await send(P, `antes ${i}`, A), await send(P, `antes ${i}`), await send(P, `antes ${i}`, null, w));
 		await all(ms);
+		const V = await use("v", 2, false);
+		await done(await send(V, "hola", A));
 		const long = await send(P, "esperá 90", A);
 		await started(long);
 		// Left pending across the swap: an old runner that is still alive must not run it without a credential.
 		const queued = [await send(P, "credencial", B), await send(P, "hola", A)];
-		writeFileSync(STATE, JSON.stringify({ RUN, known, pid, P, A, B, w, long: long.id, queued: queued.map((m) => m.id) }));
+		writeFileSync(STATE, JSON.stringify({ RUN, known, pid, P, V, A, B, w, long: long.id, queued: queued.map((m) => m.id) }));
 		console.log(`     estado en ${STATE}; cambiá el build dentro de 80 s y corré upgrade-after`);
 		process.env.KEEP = "1";
 	},
@@ -977,8 +987,12 @@ const SECTIONS = {
 		pid = made.project = s.pid;
 		is45 = (await waitFor(() => view(s.P)))?.parallelConversations !== undefined;
 		capsUsed[s.P] = { cap: 2, parallel: false };
+		capsUsed[s.V] = { cap: 2, parallel: false };
 		inv("el build nuevo es 4.5", is45);
 		inv("parallel_conversations apagado en los agentes que ya existían", (await view(s.P)).parallelConversations === false);
+		const V = s.V;
+		const fresh = await done(await send(V, "credencial", s.B));
+		inv("un mensaje enviado apenas vuelve el backend, a un agente en reposo, corre con su credencial", /agents 200/.test(fresh.result_text ?? ""), short(fresh.result_text, 160));
 		const [long, ...q] = await all([{ id: s.long }, ...s.queued.map((id) => ({ id }))], 240_000);
 		inv("lo que corría durante el cambio terminó, un intento", long.state === "done" && long.attempts === 1, `${long.state}/${long.attempts}`);
 		inv("lo pendiente corrió después", q.every((m) => m.state === "done"), q.map((m) => `${m.state}/${m.attempts}`).join(" "));
