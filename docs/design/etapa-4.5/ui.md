@@ -160,7 +160,7 @@ Grupo (`changed[]` / `notPending[]`):
 | Algunos, y otros ya no estaban pendientes por otra causa | `Cancelado para @a. Para @b ya no estaba pendiente.` |
 | Ninguno (409 `not-pending`) | error: `No se canceló: ya no quedaba ninguno pendiente` |
 
-Con las dos causas se dicen las dos, en ese orden. Los toasts llevan `role="status"`, como los de hoy.
+`error` de cada fila de `notPending[]` manda: `not-cancellable` (sigue `pending`) ⇒ `Para @b no se puede cancelar: sigue en cola.` — nunca «ya había empezado». Con varias causas se dicen todas, en ese orden. Los toasts llevan `role="status"`, como los de hoy.
 
 **Foco** al cerrar el menú: el `⋯` si sigue; si ya no hay pendientes, el enlace `usar el texto` de esa fila; si no, el hilo. Nunca el `body`.
 
@@ -198,6 +198,7 @@ El diálogo sigue los frames en vivo:
 |---|---|
 | 200 | se cierra; toast `Mensaje editado` |
 | 200 parcial de grupo | se cierra; toast `Editado para @b. @a ya había empezado: recibió el texto anterior.` |
+| 200 parcial, con una fila `not-editable` (sigue `pending`) | se cierra; toast `Editado para @b. Para @a no se puede editar: sigue en cola con el texto anterior.` |
 | 409 `not-editable` | sigue abierto: `Este mensaje ya no se puede editar.` + `Pasar al cuadro de mensaje` |
 | 409 `not-pending` / ningún cambio | sigue abierto, con el estado «nadie queda pendiente» de arriba |
 | 404 | sigue abierto: `El mensaje ya no existe.` + `Pasar al cuadro de mensaje` |
