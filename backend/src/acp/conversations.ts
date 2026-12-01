@@ -40,7 +40,11 @@ const INBOX_MAX = 200;
  * reads by the v28 indexes from `read_at` on — a topic already read reads ≈ 0
  * rows, not its whole history (these run on every change).
  */
-const UNSEEN_OTHERS = `m.created_at > COALESCE(c.read_at, '') AND m.from_id != 'owner'`;
+// Not the notice of a cancelled request (any reply to it since): nothing
+// happened that the person has to see.
+const UNSEEN_OTHERS = `m.created_at > COALESCE(c.read_at, '') AND m.from_id != 'owner'
+	AND (m.kind = 'request' OR NOT EXISTS (SELECT 1 FROM agent_messages o WHERE o.id = m.reply_to
+		AND o.owner_user_id = m.owner_user_id AND o.cancelled_at <= m.created_at))`;
 const UNSEEN_RESULT = `m.finished_at > COALESCE(c.read_at, '') AND m.from_id = 'owner' AND m.state = 'done' AND m.result_text IS NOT NULL`;
 const UNREAD = `(SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_OTHERS})
 	+ (SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT})`;

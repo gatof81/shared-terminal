@@ -198,9 +198,9 @@ export interface MessageRow {
 	recovery_of: number | null;
 	/** The task (v29) it is part of; NULL = none. */
 	task_id: number | null;
-	/** When it was cancelled before starting (v31; `failed`); NULL = not cancelled. */
+	/** Cancelled while it waited (v31): `failed` without having run from there. */
 	cancelled_at: string | null;
-	/** When its body was last edited while pending (v31). */
+	/** Last time the person changed its text while it waited (v31). */
 	edited_at: string | null;
 }
 
@@ -1277,7 +1277,9 @@ export class AcpAgents {
 	 * `reply_to`, in the request's scope and depth, at most once per request
 	 * and terminal state (an `uncertain` request the person requeues may still
 	 * end `done`, and then the trigger's real reply follows). A person's
-	 * message gets none: the person sees the state in Chat.
+	 * message gets none: the person sees the state in Chat. A cancelled request
+	 * (`failed` + `cancelled_at`) gets the same answer with its own text, once:
+	 * any reply to it since is that notice (its `note` is gone once it has run).
 	 *
 	 * The notice must not become a resend by other means: the requester is a
 	 * model that could simply ask again, repeating effects the interrupted run
@@ -1289,21 +1291,94 @@ export class AcpAgents {
 		const r = await dbQuery<MessageRow>(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, note, context, root_id, conversation_id, task_id)
 			 SELECT m.owner_user_id, m.to_id, m.from_id, 'reply', m.id,
+				CASE WHEN m.cancelled_at IS NOT NULL THEN
+				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' fue cancelado ' ||
+				CASE WHEN m.attempts = 0 THEN 'antes de empezar: no se ejecutó' ELSE 'mientras esperaba otro intento: no se vuelve a ejecutar' END ||
+				', no hay respuesta. No lo reenvíes por tu cuenta: decí en tu respuesta que fue cancelado y seguí solo con lo que no dependa de él.'
+				ELSE
 				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' ||
 				CASE m.state WHEN 'failed' THEN 'falló' ELSE 'se interrumpió y su estado es incierto: pudo haber hecho parte del trabajo' END ||
 				COALESCE(' — ' || m.note, '') || '. No hay respuesta de @' || m.to_id || ' para ese pedido. ' ||
 				'No lo repitas ni lo reenvíes por tu cuenta: puede haber tenido efectos, y si se reintenta lo decide la persona. ' ||
-				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.',
-				'pending', m.project_id, MAX(m.depth - 1, 0), 'unfinished:' || m.state, m.from_context, m.root_id, m.conversation_id, m.task_id
+				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.'
+				END,
+				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || m.state END, m.from_context, m.root_id, m.conversation_id, m.task_id
 			 FROM agent_messages m
 			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND m.state IN ('failed', 'uncertain')
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id
-				AND x.reply_to = m.id AND x.kind = 'reply' AND x.note = 'unfinished:' || m.state)
+				AND x.reply_to = m.id AND x.kind = 'reply'
+				AND CASE WHEN m.cancelled_at IS NOT NULL THEN x.created_at >= m.cancelled_at ELSE x.note = 'unfinished:' || m.state END)
 			 RETURNING *`,
 			[ownerUserId, id],
 		);
 		this.published(r.results[0]);
+	}
+
+	/**
+	 * Cancels message `base` — with `group`, every message of its send (same
+	 * sender and `client_id`) — while `pending`: the claim's own writer and the
+	 * claim's own condition, so a message is either claimed or cancelled, never
+	 * both. Terminal as `failed` + `cancelled_at`: it is not requeued (that
+	 * takes `uncertain`), needs no review, gives no budget back. The rest of the
+	 * group is in `notPending`, as it is now.
+	 *
+	 * An agent whose request is cancelled is told (noticeUnfinished), unless
+	 * `senderKnows`: it is the session that asked for it. Also for a row already
+	 * cancelled: the same call again writes a notice a crash left out.
+	 */
+	async cancel(
+		base: MessageRow,
+		opts: { group: boolean; senderKnows?: (m: MessageRow) => boolean },
+	): Promise<{ changed: MessageRow[]; notPending: MessageRow[] }> {
+		const r = await this.changePending(
+			base,
+			opts.group,
+			`state = 'failed', cancelled_at = ${NOW}, finished_at = ${NOW}`,
+			[],
+		);
+		for (const m of [...r.changed, ...r.notPending])
+			if (m.cancelled_at !== null && m.kind === "request" && !opts.senderKnows?.(m))
+				await this.noticeUnfinished(m.owner_user_id, m.id);
+		return r;
+	}
+
+	/** Changes the text of a message (or its group) while `pending`: same row, same place in the queue. */
+	edit(
+		base: MessageRow,
+		body: string,
+		group: boolean,
+	): Promise<{ changed: MessageRow[]; notPending: MessageRow[] }> {
+		return this.changePending(base, group, `body = ?, edited_at = ${NOW}`, [body]);
+	}
+
+	private async changePending(
+		base: MessageRow,
+		group: boolean,
+		set: string,
+		params: unknown[],
+	): Promise<{ changed: MessageRow[]; notPending: MessageRow[] }> {
+		const whole = group && base.client_id !== null;
+		const where = whole
+			? "owner_user_id = ? AND client_id = ? AND from_id = ?"
+			: "owner_user_id = ? AND id = ?";
+		const key = whole
+			? [base.owner_user_id, base.client_id, base.from_id]
+			: [base.owner_user_id, base.id];
+		const r = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET ${set} WHERE ${where} AND state = 'pending' RETURNING *`,
+			[...params, ...key],
+		);
+		for (const m of r.results) this.published(m);
+		const done = new Set(r.results.map((m) => m.id));
+		const all = await dbQuery<MessageRow>(
+			`SELECT * FROM agent_messages WHERE ${where} ORDER BY id`,
+			key,
+		);
+		return {
+			changed: r.results.sort((a, b) => a.id - b.id),
+			notPending: all.results.filter((m) => !done.has(m.id)),
+		};
 	}
 
 	/** Fails what is still pending or running for `name`, and tells agent senders. */

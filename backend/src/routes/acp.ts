@@ -174,6 +174,20 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			.loginMethodsOf(a.agent_id)
 			.map((m) => ({ id: m.id, name: m.name, description: m.description })),
 	});
+	/** The message's text; null = refused (answered). */
+	const bodyOf = (req: Request, res: Response): string | null => {
+		const body = (req.body as { body?: unknown } | undefined)?.body;
+		if (typeof body !== "string" || body.trim() === "") {
+			res.status(400).json({ error: "empty-body" });
+			return null;
+		}
+		const bytes = Buffer.byteLength(body, "utf8");
+		if (bytes > acp.config.maxMessageBytes) {
+			res.status(413).json({ error: "too-large", maxBytes: acp.config.maxMessageBytes, bytes });
+			return null;
+		}
+		return body;
+	};
 	const beforeOf = (req: Request) => {
 		const n = Number(req.query.before);
 		return Number.isInteger(n) && n > 0 ? n : null;
@@ -217,7 +231,6 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const c = caller(res);
 			const {
 				to,
-				body,
 				projectId,
 				clientId,
 				work,
@@ -236,13 +249,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 						"el campo context ya no existe: usá work (un trabajo creado con POST /api/acp/works)",
 				});
 			const owner = ownerOf(c);
-			if (typeof body !== "string" || body.trim() === "")
-				return void res.status(400).json({ error: "empty-body" });
-			const bytes = Buffer.byteLength(body, "utf8");
-			if (bytes > acp.config.maxMessageBytes)
-				return void res
-					.status(413)
-					.json({ error: "too-large", maxBytes: acp.config.maxMessageBytes, bytes });
+			const body = bodyOf(req, res);
+			if (body === null) return;
 			if (clientId !== undefined && (typeof clientId !== "string" || !CLIENT_ID_RE.test(clientId)))
 				return void res.status(400).json({ error: "bad-client-id" });
 			const isTeam = team === true;
@@ -866,6 +874,83 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			cur
 				? res.status(409).json({ error: "not-uncertain", state: cur.state })
 				: res.status(404).json({ error: "not-found" });
+		}),
+	);
+
+	// POST /messages/:id/cancel {group?} — a message that still waits, never run
+	// (the person: any; an agent: a request it sent). POST /messages/:id/edit
+	// {body, group?} — its text, the person only. `group`: every message of the
+	// same send (`clientId`). 409 not-pending when there was nothing to change:
+	// the claim won, or it is over — with the state as it is now.
+	const pendingMessage = async (req: Request, res: Response): Promise<MessageRow | null> => {
+		const c = caller(res);
+		const id = Number(req.params.id);
+		const { group } = (req.body ?? {}) as { group?: unknown };
+		if (group !== undefined && typeof group !== "boolean") {
+			res.status(400).json({ error: "bad-group" });
+			return null;
+		}
+		const msg = Number.isSafeInteger(id) ? await acp.message(ownerOf(c), id) : null;
+		if (
+			!msg ||
+			(c.kind === "agent" && msg.to_id !== c.agent.name && msg.from_id !== c.agent.name)
+		) {
+			res.status(404).json({ error: "not-found" });
+			return null;
+		}
+		if (c.kind === "agent" && (msg.from_id !== c.agent.name || msg.kind !== "request")) {
+			res.status(403).json({ error: "not-sender" });
+			return null;
+		}
+		return msg;
+	};
+	const pendingAnswer = (
+		res: Response,
+		group: boolean,
+		id: number,
+		r: { changed: MessageRow[]; notPending: MessageRow[] },
+	) => {
+		const notPending = r.notPending.map((m) => ({
+			id: m.id,
+			to_id: m.to_id,
+			state: m.state,
+			cancelled_at: m.cancelled_at,
+		}));
+		if (group && r.changed.length) return void res.json({ changed: r.changed, notPending });
+		if (r.changed.length) return void res.json(r.changed[0]);
+		const own = notPending.find((m) => m.id === id);
+		// Deleted in between (an archived topic's).
+		if (!own) return void res.status(404).json({ error: "not-found" });
+		res.status(409).json({ error: "not-pending", ...own, ...(group ? { notPending } : {}) });
+	};
+	router.post(
+		"/messages/:id/cancel",
+		wrap(async (req, res) => {
+			const msg = await pendingMessage(req, res);
+			if (!msg) return;
+			const c = caller(res);
+			const group = req.body?.group === true;
+			// The session that sent it cancels it: it knows, a notice would only
+			// start another run. Any other session of that agent is told.
+			const cur = c.kind === "agent" ? await acp.runningIn(c.agent, c.context) : null;
+			const senderKnows = (m: MessageRow) =>
+				c.kind === "agent" &&
+				cur !== null &&
+				m.from_context === c.context &&
+				(c.context !== null || m.conversation_id === cur.conversation_id);
+			pendingAnswer(res, group, msg.id, await acp.cancel(msg, { group, senderKnows }));
+		}),
+	);
+	router.post(
+		"/messages/:id/edit",
+		wrap(async (req, res) => {
+			if (!ownerOnly(res)) return;
+			const body = bodyOf(req, res);
+			if (body === null) return;
+			const msg = await pendingMessage(req, res);
+			if (!msg) return;
+			const group = req.body?.group === true;
+			pendingAnswer(res, group, msg.id, await acp.edit(msg, body, group));
 		}),
 	);
 
