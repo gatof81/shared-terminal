@@ -259,6 +259,18 @@ async function audit(names = Object.keys(known)) {
 }
 const capsUsed = {};
 
+// ms of [from, to) in which agent `n` had a slot free and the backend was under ACP_MAX_RUNNING.
+function freeTime(rows, n, from, to) {
+	const runs = rows.filter((m) => m.started_at).map((m) => ({ n: m.to_id, s: Date.parse(m.started_at), f: m.finished_at ? Date.parse(m.finished_at) : Infinity })).filter((r) => r.s < to && r.f > from);
+	const ts = [...new Set([from, to, ...runs.flatMap((r) => [r.s, r.f]).filter((t) => t > from && t < to)])].sort((a, b) => a - b);
+	let ms = 0;
+	for (let i = 0; i + 1 < ts.length; i++) {
+		const on = runs.filter((r) => r.s <= ts[i] && r.f > ts[i]);
+		if (on.length < MAX_RUNNING && on.filter((r) => r.n === n).length < capsUsed[n].cap) ms += ts[i + 1] - ts[i];
+	}
+	return ms;
+}
+
 // What a client feels while the rest runs: a light read and a heavy one every 200 ms, the WAL, the backend's own
 // CPU and memory (STATS prints them, e.g. docker stats of its container). Errors are counted, never retried.
 function latencyProbe(n) {
@@ -914,10 +926,15 @@ const SECTIONS = {
 				const prev = ms.filter((m) => keyOf(m) === keyOf(o) && m.id < o.id).at(-1);
 				const ready = Math.max(Date.parse(o.created_at), prev ? Date.parse(prev.finished_at) : 0);
 				const y = ms.find((m) => m.id > o.id && Date.parse(m.started_at) > ready + T.inversion && Date.parse(m.started_at) + T.inversion < Date.parse(o.started_at));
-				if (y) late.push({ s: (Date.parse(o.started_at) - Date.parse(y.started_at)) / 1000, t: `#${o.id} (slot ${o.slot}) ${((Date.parse(o.started_at) - Date.parse(y.started_at)) / 1000).toFixed(1)} s después de #${y.id} (slot ${y.slot}); su sesión venía del slot ${prev?.slot ?? "-"}` });
+				// Time it could have run and did not: a place free under both caps, its agent's and the backend's.
+				const free = y ? freeTime(rows, n, ready, Date.parse(o.started_at)) : 0;
+				if (y) late.push({ free, s: (Date.parse(o.started_at) - Date.parse(y.started_at)) / 1000, t: `#${o.id} (slot ${o.slot}) ${((Date.parse(o.started_at) - Date.parse(y.started_at)) / 1000).toFixed(1)} s después de #${y.id} (slot ${y.slot}); su sesión venía del slot ${prev?.slot ?? "-"}` });
 			}
 		}
-		neu("FIFO entre elegibles: nadie más nuevo pasa antes", !late.length, late.length ? `${late.length} de ${sent.length}, la mayor ${Math.max(...late.map((x) => x.s)).toFixed(1)} s: ${late.sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.t).join(" | ")}` : "sin inversiones");
+		const unjust = late.filter((x) => x.free > T.inversion);
+		// With the global cap full, order between keys was never promised (@architect, #2833): reported, not failed.
+		if (late.length > unjust.length) console.log(`     con el tope global lleno, ${late.length - unjust.length} de ${sent.length} inversiones entre claves > 1,5 s, la mayor ${Math.max(...late.filter((x) => x.free <= T.inversion).map((x) => x.s)).toFixed(1)} s (documentado)`);
+		neu("con capacidad libre, nadie más nuevo pasa antes de un elegible", !unjust.length, late.length ? `${unjust.length} de ${sent.length}${unjust.length ? `: ${unjust.sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.t).join(" | ")}` : ""}` : "sin inversiones");
 		// No starvation under the global cap: how many places freed (runs started by anyone) an older message let go
 		// by while it could have run — the first of its key, its agent below its cap and its own slot free (affinity).
 		const ran = rows.filter((m) => m.started_at).map((m) => ({ m, s: Date.parse(m.started_at), f: m.finished_at ? Date.parse(m.finished_at) : T1 })).sort((x, y) => x.s - y.s);
