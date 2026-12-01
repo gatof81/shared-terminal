@@ -749,6 +749,9 @@ const SECTIONS = {
 			for (let i = 0; i < 5; i++) keys.push({ n, conv: await conv(`${n} ${i}`) });
 			if (n !== D) for (let i = 0; i < 2; i++) keys.push({ n, work: await work(n, `${n}-w${i}`) });
 		}
+		const cgroup = async (n) => (await exec(n, "cat /sys/fs/cgroup/memory.peak; cat /sys/fs/cgroup/pids.peak; grep '^oom_kill ' /sys/fs/cgroup/memory.events")).trim();
+		const cg = {};
+		for (const n of names) cg[n] = await cgroup(n);
 		await sleep(3_000);
 		const T0 = Date.now();
 		const sent = [];
@@ -784,9 +787,9 @@ const SECTIONS = {
 		neu("FIFO entre elegibles: nadie más nuevo pasa antes", !late.length, late.slice(0, 5).join(" ") || "sin inversiones");
 		console.log(`     duración ${((T1 - T0) / 1000).toFixed(0)} s · espera p50/p90 ${an.total.wait.p50}/${an.total.wait.p90} ms · uso de ACP_MAX_RUNNING ${(100 * an.total.globalUse).toFixed(0)} % · evitable total ${(an.total.avoidableMs / 1000).toFixed(0)} s · recuperable ${(an.total.recoverableSlotMs / 1000).toFixed(0)} s`);
 		for (const n of names) {
-			const out = await exec(n, "cat /sys/fs/cgroup/memory.peak; cat /sys/fs/cgroup/pids.peak; grep -E '^(oom|oom_kill) ' /sys/fs/cgroup/memory.events");
+			const out = await cgroup(n);
 			const [mem, pids] = out.split("\n").map(Number);
-			if (Number.isFinite(mem) && mem) inv(`${n}: sin OOM`, /oom_kill 0/.test(out), `memory.peak ${Math.round(mem / 1048576)} MiB, pids.peak ${pids}`);
+			if (Number.isFinite(mem) && mem) inv(`${n}: sin OOM`, out.split("\n").at(-1) === cg[n].split("\n").at(-1), `memory.peak ${Math.round(mem / 1048576)} MiB, pids.peak ${pids}`);
 		}
 	},
 

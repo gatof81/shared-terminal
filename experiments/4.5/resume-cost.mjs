@@ -47,6 +47,7 @@ function adapter(configDir, cwd) {
 		new Promise((resolve, reject) => {
 			pending.set(++id, { resolve, reject });
 			p.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+			setTimeout(() => reject(new Error(`${method}: no answer in 120 s`)), 120_000).unref();
 		});
 	return { p, request };
 }
@@ -78,7 +79,8 @@ function tree(root) {
 const INIT = { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} }, _meta: { "terminal-auth": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } } };
 const stop = async (a) => {
 	a.p.stdin.end();
-	await Promise.race([new Promise((ok) => a.p.on("exit", ok)), sleep(5_000).then(() => a.p.kill("SIGKILL"))]);
+	await Promise.race([new Promise((ok) => a.p.on("exit", ok)), sleep(5_000)]);
+	a.p.kill("SIGKILL");
 };
 /** The last assistant turn's token usage, from the transcript. */
 function usage(file) {
@@ -91,20 +93,22 @@ const med = (a) => a.sort((x, y) => x - y)[Math.floor(a.length / 2)];
 async function measure(file) {
 	const raw = file ? readFileSync(file, "utf8") : "";
 	const lines = raw.split("\n").filter(Boolean);
-	const cwdIn = lines.map((l) => /"cwd":"([^"]+)"/.exec(l)?.[1]).find(Boolean);
+	// Resumed from a throwaway directory: nothing of the real one (CLAUDE.md, hooks) is read.
 	const sessionId = file ? basename(file, ".jsonl") : null;
 	const res = { file: file ? `${basename(file).slice(0, 8)}…` : "(sesión nueva)", mb: file ? statSync(file).size / 1048576 : 0, lines: lines.length, init: [], open: [], rss: [], cpu: [], close: [], again: [] };
 	for (let i = 0; i < Number(opts.runs); i++) {
 		const dir = mkdtempSync(join(tmpdir(), "resume-"));
-		const cwd = cwdIn ?? dir;
+		let a = null;
+		const cwd = join(dir, "w");
 		const conf = join(dir, "conf");
 		const slug = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+		mkdirSync(cwd);
 		mkdirSync(join(conf, "projects", slug), { recursive: true });
 		const copy = file && join(conf, "projects", slug, basename(file));
 		if (copy) cpSync(file, copy);
 		if (opts.prompt) cpSync(join(process.env.CLAUDE_CONFIG_DIR_AUTH, ".credentials.json"), join(conf, ".credentials.json"));
 		try {
-			const a = adapter(conf, cwd);
+			a = adapter(conf, cwd);
 			let t = now();
 			await a.request("initialize", INIT);
 			res.init.push(now() - t);
@@ -137,10 +141,10 @@ async function measure(file) {
 				await open();
 				res.again.push(now() - t);
 			}
-			await stop(a);
 		} catch (err) {
 			res.error = `${err.code ?? ""} ${err.message}`;
 		} finally {
+			if (a) await stop(a);
 			rmSync(dir, { recursive: true, force: true });
 		}
 	}
