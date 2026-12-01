@@ -7,6 +7,7 @@ Los umbrales de este archivo se fijaron antes de ver resultados del build 4.5.
 |---|---|
 | `baseline.mjs` | T1: esperas y uso de slots desde un snapshot. `baseline.test.mjs`: casos con resultado conocido |
 | `e45.mjs` | T6: escenarios por la API contra un Shared Terminal real, agentes `st-test-agent` |
+| `ops-request-t1.md`, `ops-request-t7.md` | los textos para Claude A |
 | `lab.sh` | levanta el build que se le diga (cualquier ref) con el `test-agent.mjs` de esta rama y corre el arnés |
 | `claim-cost.mjs` | costo de un claim según la historia del agente, con el código del backend que se le diga |
 | `resume-cost.mjs` | costo de `session/resume` con el adaptador real, por tamaño de transcript |
