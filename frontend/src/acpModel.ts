@@ -897,7 +897,8 @@ export function editReach(m: AcpMessage): EditReach {
 export function editNotice(rows: readonly AcpMessage[]): { text: string; block: boolean } {
 	const of = (r: EditReach) => rows.filter((m) => editReach(m) === r).map((m) => m.to_id);
 	const [editable, started, retried] = [of("editable"), of("started"), of("retried")];
-	if (editable.length === 0) {
+	// Nothing known of them: nothing is said (a row that is not here is not cancelled).
+	if (rows.length > 0 && editable.length === 0) {
 		if (started.length === 0)
 			return {
 				text: retried.length ? "Este mensaje ya no se puede editar." : "El mensaje fue cancelado.",

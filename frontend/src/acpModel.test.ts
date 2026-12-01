@@ -809,6 +809,8 @@ describe("cancelled and edited (4.5)", () => {
 			text: "Ya empezaron todos: el mensaje no se puede editar.",
 			block: true,
 		});
+		// A row that is not known is not a cancelled one.
+		expect(editNotice([])).toEqual({ text: "", block: false });
 		expect(editNotice([gone()])).toEqual({ text: "El mensaje fue cancelado.", block: true });
 	});
 	it("an edit in words", () => {

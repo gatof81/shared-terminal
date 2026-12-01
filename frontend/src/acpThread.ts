@@ -2013,16 +2013,22 @@ export class AcpThread {
 	}
 
 	private openEditor(ms: AcpMessage[], key: string): void {
-		const gen = this.gen;
+		const src = this.source;
 		const first = ms.find(canEdit);
-		if (!first) return;
+		if (!first || !src) return;
 		const sent = this.sameSend(first);
 		// A long message went as one attachment per recipient: each its own text.
 		const others = sent.filter((m) => canEdit(m) && m.body !== first.body);
 		const group = sent.length > 1 && others.length === 0;
 		const ids = (group ? sent : [first]).map((m) => m.id);
 		const targets = (group ? sent : [first]).filter(canEdit).map((m) => m.to_id);
-		const rows = () => this.messages.filter((m) => ids.includes(m.id));
+		// As last known: leaving the topic with the dialog open (Back) empties
+		// the page, and a row that is not on it did not change by that.
+		const known = new Map(sent.map((m) => [m.id, m]));
+		const rows = () => {
+			for (const m of this.messages) if (ids.includes(m.id)) known.set(m.id, m);
+			return ids.map((id) => known.get(id)!);
+		};
 		let mark = 0;
 		this.editing = openEdit({
 			id: first.id,
@@ -2035,23 +2041,29 @@ export class AcpThread {
 				mark = this.liveTick;
 			},
 			onChanged: (r) => {
-				if (gen === this.gen) this.layChange(mark, r);
+				this.layChange(mark, r);
 				this.refreshAgentsSoon(0);
 			},
 			onRefused: (r) => {
-				if (gen === this.gen) this.layRefusal(mark, r);
+				for (const n of r.notPending ?? [r]) {
+					const m = known.get(n.id);
+					if (m) known.set(n.id, { ...m, state: n.state, cancelled_at: n.cancelled_at });
+				}
+				this.layRefusal(mark, r);
 			},
 			passOn: (text) => {
-				if (gen === this.gen) this.useText(text, targets, null);
-				else
-					void copyText(text).then((ok) =>
-						showToast(ok ? "Copié el texto al portapapeles" : "No se pudo copiar el texto", !ok),
-					);
+				if (sameChat(this.source, src)) {
+					this.useText(text, targets, null);
+					return;
+				}
+				// In another topic now: to its own topic's draft, after what is there.
+				const draft = this.drafts.get(sourceKey(src));
+				this.saveDraft(src, draft ? `${draft}\n\n${text}` : text);
+				showToast("El texto quedó en el cuadro de mensaje de su tema");
 			},
 			onClose: () => {
 				this.editing = null;
-				if (gen === this.gen && (document.activeElement ?? document.body) === document.body)
-					this.focusMenuOf(key);
+				if ((document.activeElement ?? document.body) === document.body) this.focusMenuOf(key);
 			},
 		});
 	}

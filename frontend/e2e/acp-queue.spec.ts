@@ -553,6 +553,54 @@ test.describe("editing", () => {
 		expect(backend.pendingCalls).toHaveLength(0);
 	});
 
+	test("Back with the dialog open: the message is not said cancelled, the text is kept", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const go = async (id: string, title: string) => {
+			await page.evaluate((h) => {
+				location.hash = h;
+			}, topic(id));
+			await expect(page.locator("#ps-topic-title")).toHaveText(title);
+		};
+		const edit = async (text: string) => {
+			await menuOf(page, text).click();
+			await item(page, "Editar el mensaje").click();
+		};
+		await open(app, page, "revisá los tokens");
+		const m = backend.acpMessages.find((x) => x.body.includes("revisá los tokens"))!;
+		const status = dialog(page).getByRole("status");
+		await go(CONV_IDS.ci, "Optimización de CI");
+		await go(CONV_IDS.ui, "Rediseño de UI/UX");
+		await edit("revisá los tokens");
+		await editor(page).fill("lo que escribí");
+		await page.goBack();
+		await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
+		await expect(post(page, "implementalo en un trabajo aparte")).toBeVisible();
+		await expect(status).toBeEmpty();
+		await expect(dialog(page)).toContainText("Para @dev.");
+		await expect(editor(page)).toHaveValue("lo que escribí");
+		await dialog(page).getByRole("button", { name: "Guardar" }).click();
+		await expect(app.toast("Mensaje editado")).toBeVisible();
+		expect(m.body).toBe("lo que escribí");
+		// Refused while away: the real reason, and the text waits in its topic.
+		await go(CONV_IDS.ui, "Rediseño de UI/UX");
+		await edit("lo que escribí");
+		await editor(page).fill("otra vuelta");
+		await page.goBack();
+		await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
+		await expect(post(page, "implementalo en un trabajo aparte")).toBeVisible();
+		m.state = "running";
+		await dialog(page).getByRole("button", { name: "Guardar" }).click();
+		await expect(status).toHaveText("@dev ya empezó: el mensaje no se puede editar.");
+		await dialog(page).getByRole("button", { name: "Pasar al cuadro de mensaje" }).click();
+		await expect(app.toast("El texto quedó en el cuadro de mensaje de su tema")).toBeVisible();
+		await expect(field(page)).toHaveValue("");
+		await go(CONV_IDS.ui, "Rediseño de UI/UX");
+		await expect(field(page)).toHaveValue("otra vuelta");
+	});
+
 	test("refused, gone, cancelled elsewhere, a lost answer: it stays open with what to do", async ({
 		app,
 		backend,
