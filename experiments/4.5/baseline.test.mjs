@@ -16,7 +16,7 @@ function report(messages, questions, flags) {
 	const dir = mkdtempSync(join(tmpdir(), "e45-"));
 	const file = join(dir, "db.sqlite");
 	try {
-		execFileSync("npm", ["run", "-s", "db:init"], { cwd: `${HERE}../../backend`, env: { ...process.env, DB_PATH: file }, stdio: "ignore" });
+		execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", "-e", "require('./dist/db.js').initDb().then(() => process.exit(0))"], { cwd: `${HERE}../../backend`, env: { ...process.env, DB_PATH: file }, stdio: "ignore", timeout: 30_000 });
 		const db = new DatabaseSync(file);
 		db.exec("PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=OFF;");
 		for (const [n, cap] of [["a", 2], ["b", 2]])
