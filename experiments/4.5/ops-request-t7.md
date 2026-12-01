@@ -1,9 +1,9 @@
 ## OPS-REQUEST 4.5-2: laboratorio con Docker real (T7, #841)
 
-Solo laboratorio en VM100 (redes, `WORKSPACE_ROOT` y base propios, loopback, label `acp-lab=1`). Producción no se toca. Nada de esto es un deploy. Arnés: `work/e45-qa` @ `e87a1fbc2aa85b9b3b662e3d1cfff765d65bd181`; builds `b84c160` (antes) y `138d6d7` (después). Lo corrido en local por @qa usa un Docker simulado: lo que sigue es lo que eso no puede probar.
+Solo laboratorio en VM100 (redes, `WORKSPACE_ROOT` y base propios, loopback, label `acp-lab=1`). Producción no se toca. Nada de esto es un deploy. Arnés: `work/e45-qa` @ `73b5cb0f0e3cf8bbab2c71fd1751c4eab9a113c1`; builds `b84c160` (antes) y `138d6d7` (después). Lo corrido en local por @qa usa un Docker simulado: lo que sigue es lo que eso no puede probar.
 
 ```bash
-git -C <checkout> fetch origin work/e45-qa integration/4.5 && git -C <checkout> worktree add --detach /tmp/e45-qa e87a1fbc2aa85b9b3b662e3d1cfff765d65bd181
+git -C <checkout> fetch origin work/e45-qa integration/4.5 && git -C <checkout> worktree add --detach /tmp/e45-qa 73b5cb0f0e3cf8bbab2c71fd1751c4eab9a113c1
 cd /tmp/e45-qa/experiments/4.5
 # 1. Antes y después, mismos límites y el ACP_MAX_RUNNING real (~25 min cada uno)
 export MAX_RUNNING=<el de producción>
