@@ -1193,22 +1193,36 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const onlyKey =
 				held && sessionKey({ context: held.work, conversation_id: held.conversationId });
 			const claim = () => acp.claim(agent, slot, onlyKey);
-			const mark = acp.wakeMark();
+			let mark = acp.wakeMark();
 			let msg = await claim();
 			const running = msg ? null : await acp.runningInSlot(agent, slot);
-			// `wait: true` (an idle runner): hold the answer until something may be
-			// claimable by it, then claim once more (AcpAgents.waitForWork) — not when
-			// the time just ran out: the runner's next claim is that check. A runner
+			// `wait: true` (an idle runner): hold the answer until it claims something,
+			// claiming again whenever something may be claimable by it
+			// (AcpAgents.waitForWork) — not when the time just ran out: the runner's next claim is that check. A runner
 			// that went away meanwhile gets nothing claimed for it.
 			if (!msg && !running && (req.body as { wait?: unknown } | undefined)?.wait === true) {
 				const gone = new AbortController();
 				res.on("close", () => gone.abort());
-				const woken = await acp.waitForWork(agent, slot, mark, CLAIM_WAIT_MS, gone.signal);
-				if (gone.signal.aborted) return;
+				// What this answer tells the runner besides a message: a change ends the wait.
+				const told = () => {
+					const a = acp.current(agent);
+					return JSON.stringify([a.model, a.effort, a.max_concurrency]);
+				};
+				const before = told();
+				const end = Date.now() + CLAIM_WAIT_MS;
+				// A claim that lost (another slot took the place) waits on in this same
+				// request: the round trip would leave it behind the slots that just ended.
+				while (!msg && told() === before) {
+					const left = end - Date.now();
+					if (left <= 0 || !(await acp.waitForWork(agent, slot, mark, left, gone.signal))) break;
+					if (gone.signal.aborted) return;
+					mark = acp.wakeMark();
+					msg = await claim();
+				}
+				if (gone.signal.aborted && !msg) return;
 				// Not at shutdown: a runner claims again at once after a wait that ran,
 				// and this one did not (it would loop as fast as the backend answers).
 				if (!acp.waitingStopped) res.setHeader("X-ST-Waited", "1");
-				if (woken) msg = await claim();
 			}
 			// Nothing read before the wait is used after it: what the answer says about
 			// the agent and its work is read here, once, for all three answers. The

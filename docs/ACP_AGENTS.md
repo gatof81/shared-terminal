@@ -222,10 +222,12 @@ key starves):
 - *Caps*: the slot is free and exists, the agent under `max_concurrency`, the backend under
   `ACP_MAX_RUNNING`.
 
-Between keys there is no strict order when the backend's cap frees a place: every waiting slot is woken
-and the first claim to arrive takes it, so a message bound by affinity to a slot whose claim arrives
-later may be passed by a younger one of another key. Accepted: holding the place for that slot could
-stop the agent on a slot that does not come; within a key the order is strict.
+A place freed under the backend's cap goes to the **slot that has waited longest** and may use it: waiting
+claims are woken in that order, one that loses waits on in the same request, and its turn (memory) lasts
+through the runner's next request until it claims — so a slot with work is passed at most once by each
+other slot (save a claim already in flight). Between keys there is no strict order: a message bound by affinity may be passed by a younger
+one of another key whose slot had the turn; holding a place for a slot could stop the agent on one that
+does not come. Within a key the order is strict.
 
 Nothing is opened at start: only for a message a slot claims, or for the report about an interrupted one
 (in that message's session, in the slot that ran it; if another slot's run excludes it, it is asked for
@@ -721,7 +723,7 @@ session.
 - **Idle runners wait in the claim.** A slot with nothing to claim sends `wait: true`; the backend holds
   the answer (≤ 20 s) until something may make a message claimable — any change of a message
   of its agent (queued, started by another slot, ended, back to pending), its agent's row (model, effort,
-  slots, parallel conversations), or, with the backend at `ACP_MAX_RUNNING`, any run that ended — then claims once more (`X-ST-Waited: 1`). A wait that runs out
+  slots, parallel conversations), or, with the backend at `ACP_MAX_RUNNING`, any run that ended — then claims again, and waits on if it got nothing (a change of what the answer says — model, effort, slots — answers at once; `X-ST-Waited: 1`). A wait that runs out
   claims nothing: the runner's next claim, sent at once, is the check. So an idle slot costs one claim
   every 20 s, a claim with nothing queued is one `SELECT` that reads 0 rows, and a missed wake costs at most 20 s, never a message. A slot
   whose session a task holds does not wait (what frees it is local). While waiting the runner counts
