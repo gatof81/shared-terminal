@@ -146,7 +146,7 @@ async function raw(base, method, path, body, headers = {}) {
 }
 const A = client(ST);
 const api = A.api;
-/** An agent's own API calls (its runner's token, `Bearer acp1.…`). */
+/** An agent's own API calls (a session's credential, `Bearer acp1.…`). */
 const asAgent = (token) => (method, path, body) => raw(ST, method, `/api/acp${path}`, body, { authorization: `Bearer ${token}` });
 
 // ── ACP helpers (same shapes as acp-acceptance.mjs) ─────────────────────
@@ -314,15 +314,14 @@ async function main() {
 			created.sessions.push(r.body.sessionId);
 		}
 		for (const name of [ARQ, DEV, REV]) check(`runner of @${name} online`, !!(await waitFor(() => runnerOnline(name), 120_000)));
-		// The agent's own credential, as its `st` has it: the default context's token in its
-		// runner's environment (recomputable by the backend, never stored).
+		// The agent's own credential, as its `st` has it: the one of its ACP session of no
+		// conversation, which the test agent leaves in a file on `credencial` (removed here).
 		for (const name of [ARQ, DEV, REV]) {
-			const r = await execOut(
-				sids[name],
-				"for p in /proc/[0-9]*; do tr '\\0' '\\n' < $p/environ 2>/dev/null | grep -m1 -E '^ST_TOKEN=acp1\\.[0-9a-f-]{36}\\.[A-Za-z0-9_-]{43}$'; done | sort -u | head -1",
-			);
-			tok[name] = asAgent(r.out.replace(/^ST_TOKEN=/, ""));
-			check(`token of @${name} read from its runner`, /^ST_TOKEN=acp1\./.test(r.out), r.out ? "acp1.…" : `exit ${r.code}`);
+			await waitMsg((await send(name, "credencial")).id);
+			const f = "/home/developer/workspace/.st/acp/test-agent/st-token";
+			const r = await execOut(sids[name], `cat ${f}; rm -f ${f}`);
+			tok[name] = asAgent(r.out.trim());
+			check(`credential of @${name}'s session`, /^acp1\.[0-9a-f-]{36}\.c\.-\.[A-Za-z0-9_-]{43}$/.test(r.out.trim()), r.out ? "acp1.…" : `exit ${r.code}`);
 		}
 	}
 

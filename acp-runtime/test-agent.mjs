@@ -37,7 +37,7 @@
 //   commit <archivo>: <t>    → writes it, git add + commit + push origin HEAD
 // The st ones answer with the output and `exit <code>`. Every answer ends with
 // the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->` and,
-// when the header says so, `desde el trabajo <id>`.
+// when the header says so, `desde el trabajo <id>` and `checkout compartido con <ids>`.
 //   preguntá: <q> | a | b    → asks the person (ACP elicitation/create, the form
 //                              claude-agent-acp makes of AskUserQuestion) and
 //                              continues with the answer
@@ -54,7 +54,9 @@
 //   tarea tardía <S> <N>     → answers, and S s later (the message settled, the
 //                              slot idle in its claim) opens a task of N s
 //   credencial               → a hash of the session's credential and what the
-//                              API answers to it (runner routes included)
+//                              API answers to it (runner routes included); the
+//                              credential itself goes to <state>/test-agent/st-token
+//                              (0600), for the tests that call the API as the agent
 //   anything else            → an echo of the first line
 // Two adapters with the same session open are recorded in
 // <state>/test-agent/violations.ndjson (see `holderOf`).
@@ -251,7 +253,8 @@ async function prompt(sessionId, text) {
 		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t.slice(half) } });
 	};
 	const fromWork = /desde el trabajo «([^»]+)»/.exec(header)?.[1];
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""})`;
+	const shared = /está usando este checkout \(([^)]+)\)/.exec(header)?.[1];
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;
@@ -358,6 +361,7 @@ async function prompt(sessionId, text) {
 		const env = { ...process.env, ...loaded.get(sessionId)?.env };
 		const status = (method, path) =>
 			fetch(`${env.ST_URL}/api/acp${path}`, { method, headers: { authorization: `Bearer ${env.ST_TOKEN ?? ""}`, "content-type": "application/json" }, body: method === "POST" ? "{}" : undefined }).then((r) => r.status);
+		writeFileSync(`${DIR}/st-token`, env.ST_TOKEN ?? "", { mode: 0o600 });
 		const forged = `${(env.ST_TOKEN ?? "").slice(0, -4)}0000`;
 		const bad = await fetch(`${env.ST_URL}/api/acp/agents`, { headers: { authorization: `Bearer ${forged}` } }).then((r) => r.status);
 		await say(
