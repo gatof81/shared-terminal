@@ -890,6 +890,26 @@ const SECTIONS = {
 			}
 		}
 		neu("FIFO entre elegibles: nadie más nuevo pasa antes", !late.length, late.length ? `${late.length} de ${sent.length}, la mayor ${Math.max(...late.map((x) => x.s)).toFixed(1)} s: ${late.sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.t).join(" | ")}` : "sin inversiones");
+		// No starvation under the global cap: how many places freed (runs started by anyone) an older message let go
+		// by while it could have run — the first of its key, its agent below its cap and its own slot free (affinity).
+		const ran = rows.filter((m) => m.started_at).map((m) => ({ m, s: Date.parse(m.started_at), f: m.finished_at ? Date.parse(m.finished_at) : T1 })).sort((x, y) => x.s - y.s);
+		const total_ = names.reduce((x, n) => x + capsUsed[n].cap, 0);
+		let worst = { n: 0, id: null };
+		for (const n of [P1, P2]) {
+			const mine = ran.filter((r) => r.m.to_id === n && r.m.created_at >= new Date(T0).toISOString());
+			for (const o of mine) {
+				const prev = mine.filter((r) => keyOf(r.m) === keyOf(o.m) && r.m.id < o.m.id).at(-1);
+				const ready = Math.max(Date.parse(o.m.created_at), prev?.f ?? 0);
+				let passed = 0;
+				for (const r of ran) {
+					if (r.s <= ready || r.s >= o.s) continue;
+					const on = mine.filter((x) => x.s < r.s && x.f > r.s);
+					if (on.length < capsUsed[n].cap && !on.some((x) => x.m.slot === o.m.slot)) passed++;
+				}
+				if (passed > worst.n) worst = { n: passed, id: o.m.id };
+			}
+		}
+		neu(`sin inanición: ningún elegible deja pasar más cupos que slots hay (${total_})`, worst.n <= total_, `peor ${worst.n}${worst.id ? ` (#${worst.id})` : ""}`);
 		console.log(`     uso de slots: ${names.map((n) => `${n.split("-")[1]} ${(100 * an.agents[n].slotUse).toFixed(0)} % (pico ${an.agents[n].peak}/${an.agents[n].cap})`).join(" · ")}`);
 		console.log(`     duración ${((T1 - T0) / 1000).toFixed(0)} s · espera p50/p90 ${an.total.wait.p50}/${an.total.wait.p90} ms · uso de ACP_MAX_RUNNING ${(100 * an.total.globalUse).toFixed(0)} % · evitable total ${(an.total.avoidableMs / 1000).toFixed(0)} s · recuperable ${(an.total.recoverableSlotMs / 1000).toFixed(0)} s`);
 		for (const n of names) {
