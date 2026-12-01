@@ -971,6 +971,22 @@ const SECTIONS = {
 		}
 	},
 
+	// The same window with a queue longer than any retry (#887): ~7 min, so only when asked for.
+	async longqueue() {
+		if (!process.argv.includes("longqueue")) return skip("fila de más de 5 min", "solo si se pide");
+		const S = await use("s", 2, false);
+		const [A, B] = [await conv("A"), await conv("B")];
+		const a = await send(S, "esperá 30", A);
+		await inTurn(S, a);
+		const b = await send(S, "esperá 330", B);
+		await killRunners(S, [(await msg(a.id)).slot]);
+		const ad = await done(a, 60_000);
+		const r = await waitFor(async () => (await pages(S)).find((m) => m.recovery_of === a.id && TERMINAL.includes(m.state)), 420_000, 2_000);
+		const bd = await done(b, 420_000);
+		inv("con una ejecución de 5 min y medio en fila, el informe no se pierde", ad.state === "uncertain" && r?.state === "done" && r.conversation_id === A, r ? `#${r.id} ${r.state}` : "sin informe");
+		neu("…y sale antes que ella", !!r && bd.state === "done" && bd.started_at >= r.finished_at, r ? gap(r, bd) : "");
+	},
+
 	// I10: idle slots cost the same as before 4.5 (IDLE_BASE = that number, from the base run).
 	async idle() {
 		const P = await use("p", 3, true);
