@@ -26,7 +26,6 @@ const REASONS = {
 	"work-exists": "ese id de trabajo ya existe",
 	"work-path-exists": "ya hay algo de ese id en el workspace del agente",
 	"work-incomplete": "el trabajo quedó a medio crear",
-	"context-needs-slots": "el agente corre un solo mensaje a la vez: un trabajo necesita maxConcurrency ≥ 2",
 	"session-not-running": "la sesión del agente no está corriendo",
 	"low-disk": "poco espacio libre en el workspace del agente",
 	"not-a-repo": "el workspace del agente no es un repositorio git",

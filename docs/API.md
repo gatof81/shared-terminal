@@ -113,13 +113,13 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | GET    | /api/acp/messages[?agent=&before=] | both | Messages, newest page first returned oldest-first (an agent sees its own) |
 | GET    | /api/acp/messages/:id | both | One message with its result |
 | GET    | /api/acp/runtimes | person | `{default, available}` — installed adapter runtimes |
-| PATCH  | /api/acp/agents/:name | person | `{projectId \| null}` — join or leave a project |
+| PATCH  | /api/acp/agents/:name | person | any of `{projectId \| null}` — join or leave a project; `{model}`, `{effort \| null}`; `{maxConcurrency}` 1–4; `{parallelConversations: boolean}` — conversations at once in the main checkout |
 | GET    | /api/acp/agents/:name/feed[?before=] | person | Individual Chat: messages (any scope), questions, activity |
 | GET    | /api/acp/projects/:pid/feed[?before=] | person | Project Chat: messages posted there, its agents, questions, activity |
 | POST   | /api/acp/messages/:id/requeue | person | `uncertain` → `pending` (409 `not-uncertain`) |
 | POST   | /api/acp/agents/:name/login | person | `{methodId}` — opens a Terminal tab running the adapter's login command |
 | POST   | /api/acp/questions/:id/answer | person | `{action: accept\|decline\|cancel, content?}` — once (409 `not-open`) |
-| *      | /api/acp/runner/… | agent | Runner protocol — internal: `running`, `claim`, `system-message`, `messages/:id/result`, `messages/:id/release`, `auth-methods`, `questions`, `questions/:id`, `questions/:id/{delivered,withdrawn}`, `questions-orphan`, `activity` |
+| *      | /api/acp/runner/… | runner | Runner protocol (the runner's own token; a session's gets 403, and the runner's gets 403 anywhere else) — internal: `running`, `claim`, `system-message`, `messages/:id/result`, `messages/:id/release`, `auth-methods`, `questions`, `questions/:id`, `questions/:id/{delivered,withdrawn}`, `questions-orphan`, `activity` |
 
 ## WebSocket
 

@@ -6,9 +6,9 @@
 //   P2 independent ACP contexts: the default context and a work (v26, its own worktree .st/ctx/<id>) keep their
 //      own ACP session (message count and cwd reported by the test agent), never the other's;
 //   P3 questions: two open at once (default + work), each answered in its own message;
-//   P4 caps refused at the API: maxConcurrency out of range, a work for a one-slot agent, a bad work id;
+//   P4 caps refused at the API: maxConcurrency out of range, a bad work id;
 //   P4b processes: one runner + one adapter per slot (cap 1 → 1, cap 2 → 2);
-//   P5 lowering the cap: after maxConcurrency → 1 a message into a work is refused and the default context keeps working; the
+//   P5 lowering the cap: after maxConcurrency → 1 a work and the default context run in slot 1, in a row; the
 //      idle slot 2 stays until the container restarts (known limit of #744, checked as such);
 //   P7 depth (#746): a recursive chain of consults is cut — 6 nested requests at depths 1..6, the 7th refused
 //      with depth-limit, every request answered at its depth − 1;
@@ -152,8 +152,6 @@ async function main() {
 	}
 
 	// P4. Caps refused at the API.
-	const oneSlot = await api("POST", "/api/acp/works", { agent: A1, id: W[A1] });
-	check("P4 a work for a one-slot agent is refused (400 context-needs-slots)", oneSlot.status === 400 && oneSlot.body?.error === "context-needs-slots", `${oneSlot.status} ${JSON.stringify(oneSlot.body)}`);
 	for (const bad of [0, 5, 1.5, "2"]) {
 		const r = await api("PATCH", `/api/acp/agents/${A1}`, { maxConcurrency: bad });
 		check(`P4 maxConcurrency ${JSON.stringify(bad)} refused`, r.status === 400, String(r.status));
@@ -217,7 +215,7 @@ async function main() {
 	check("P2 the work counts only its own messages", sessionCount(a2.result_text) === sessionCount(a1.result_text) + 1, `${short(a1.result_text, 60)} → ${short(a2.result_text, 60)}`);
 	check("P2 the default context counts only its own", sessionCount(d2.result_text) === sessionCount(d1.result_text) + 1, `${sessionCount(d1.result_text)} → ${sessionCount(d2.result_text)}`);
 	check(`P2 cwd: default = workspace, the work = .st/ctx/${W[A1]}`, cwdOf(d1.result_text) === "/home/developer/workspace" && cwdOf(a1.result_text) === `/home/developer/workspace/.st/ctx/${W[A1]}`, `${cwdOf(d1.result_text)} | ${cwdOf(a1.result_text)}`);
-	check("P2 slots: default in 1, the work in 2", d1.slot === 1 && d2.slot === 1 && a1.slot === 2 && a2.slot === 2, [d1, a1, a2, d2].map((m) => m.slot).join(","));
+	check("P2 slots: the default context stays in one, the work in the other", d1.slot === d2.slot && a1.slot === a2.slot && d1.slot !== a1.slot, [d1, a1, a2, d2].map((m) => m.slot).join(","));
 
 	// P3. Two questions open at once, one per context (default and the work); each answer lands in its own message.
 	const qd = await send(A1, "preguntá: ¿base? | Postgres | SQLite", pid);
@@ -235,11 +233,12 @@ async function main() {
 		check("P3 each answer reached its own run", /Elegiste: SQLite/.test(rd.result_text ?? "") && /Elegiste: verde/.test(ra.result_text ?? ""), `${short(rd.result_text, 40)} | ${short(ra.result_text, 40)}`);
 	}
 
-	// P5. Lowering the cap: slot 2 takes nothing more; a new message into the (still active) work is refused.
+	// P5. Lowering the cap: slot 2 takes nothing more; the (still active) work runs in slot 1.
 	const low = await api("PATCH", `/api/acp/agents/${A1}`, { maxConcurrency: 1 });
 	check("P5 max_concurrency back to 1", low.status === 200 && low.body?.maxConcurrency === 1, String(low.status));
 	const after = await api("POST", "/api/acp/messages", { to: A1, body: "hola", projectId: pid, work: W[A1], clientId: randomUUID() });
-	check("P5 a message into the work is refused once the cap is 1 (400 context-needs-slots)", after.status === 400 && after.body?.error === "context-needs-slots", `${after.status} ${JSON.stringify(after.body)}`);
+	const inOne = after.body?.id ? await waitMsg(after.body.id) : null;
+	check("P5 a message into the work runs in slot 1 once the cap is 1", inOne?.state === "done" && inOne?.slot === 1, `${after.status} ${inOne?.state} slot ${inOne?.slot}`);
 	const dflt = await waitMsg((await send(A1, "hola", pid)).id);
 	check("P5 the default context keeps working in slot 1", dflt.state === "done" && dflt.slot === 1, `${dflt.state} slot ${dflt.slot}`);
 	// #744: lowering the cap leaves the extra slot idle (it claims nothing) until the container restarts — a known

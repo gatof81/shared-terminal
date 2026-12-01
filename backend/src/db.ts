@@ -1174,6 +1174,18 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("session_configs", "pids_limit INTEGER");
 		},
 	},
+	{
+		// Additive: 0 = the main checkout runs one message at a time (what every
+		// agent did); NULL = never cancelled / edited.
+		version: 31,
+		description:
+			"ACP parallel conversations per agent; a pending message's cancellation and edition",
+		apply: async () => {
+			await addColumnIfMissing("acp_agents", "parallel_conversations INTEGER NOT NULL DEFAULT 0");
+			await addColumnIfMissing("agent_messages", "cancelled_at TEXT");
+			await addColumnIfMissing("agent_messages", "edited_at TEXT");
+		},
+	},
 ];
 
 /**
