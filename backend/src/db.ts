@@ -1186,6 +1186,17 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_messages", "edited_at TEXT");
 		},
 	},
+	{
+		// The last message each slot started (the claim's affinity), without the
+		// agent's history. Its own version: databases of the labs already record v31.
+		version: 32,
+		description: "ACP claim index — the last message each slot of an agent started",
+		apply: async () => {
+			await dbQuery(
+				"CREATE INDEX IF NOT EXISTS idx_agent_messages_slot ON agent_messages(owner_user_id, to_id, slot, started_at, id) WHERE slot IS NOT NULL",
+			);
+		},
+	},
 ];
 
 /**

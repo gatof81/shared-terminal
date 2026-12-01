@@ -209,13 +209,19 @@ key starves):
   undoes its mark (`slot`, `started_at`), so it moves nothing. As a second line, each session file
   records the slot that has it open (`slot`, null once closed): a slot whose open session another one
   opened since closes its copy and resumes, and one that takes a key right after its slot moved on
-  waits (≤ 5 s) for that session to be closed.
+  waits (≤ 5 s) for that session to be closed. What each slot last started is one search per slot of
+  `idx_agent_messages_slot` (v32), never the agent's history.
 - *Retention*: `session/close` (and a resume) stops what that session left running, so a slot whose
   session still has an open task (a process declared `ST-PERSISTENT`) keeps that key and takes only
   its messages (`POST /runner/claim {context}` or `{conversation: <id>|null}`) until the task ends.
   The other slots go on with everything else.
 - *Caps*: the slot is free and exists, the agent under `max_concurrency`, the backend under
   `ACP_MAX_RUNNING`.
+
+Between keys there is no strict order when the backend's cap frees a place: every waiting slot is woken
+and the first claim to arrive takes it, so a message bound by affinity to a slot whose claim arrives
+later may be passed by a younger one of another key. Accepted: holding the place for that slot could
+stop the agent on a slot that does not come; within a key the order is strict.
 
 Nothing is opened at start: only for a message a slot claims, or for the report about an interrupted one
 (in that message's session, in the slot that ran it; if another slot's run excludes it, it is asked for

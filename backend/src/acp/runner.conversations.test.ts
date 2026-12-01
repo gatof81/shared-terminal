@@ -652,6 +652,11 @@ describe("runner: interchangeable slots, conversations in parallel (4.5)", () =>
 			from_context: "w-uno",
 		});
 	}, 60_000);
+
+	it("no two adapters ever had the same session open (I2), through all of the above", () => {
+		const seen = path.join(stateOf("rp"), "test-agent", "violations.ndjson");
+		expect(existsSync(seen) ? readFileSync(seen, "utf8") : "").toBe("");
+	});
 });
 
 // Last in the file: it closes the server, as index.ts does on SIGTERM.
