@@ -806,7 +806,7 @@ function convRow(p: string, c: AcpConversation, isArchived: boolean): HTMLElemen
  * there, an interruption to review, who works there now; else nothing.
  */
 function convStatus(c: AcpConversation): { label: string; tone: string } | null {
-	if (agents.some((a) => a.question?.conversationId === c.id))
+	if (agents.some((a) => a.questions?.some((q) => q.conversationId === c.id)))
 		return { label: "espera tu decisión", tone: "warn" };
 	if (inboxNow()?.action.interrupted.some((m) => m.conversation_id === c.id))
 		return { label: "ejecución interrumpida", tone: "err" };

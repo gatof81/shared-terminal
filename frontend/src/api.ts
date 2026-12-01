@@ -1951,7 +1951,7 @@ export interface AcpAgentInfo {
 	 */
 	heldBy?: Array<{ conversationId: string | null; work: string | null; since: string }>;
 	/** v27: its open question to the person, if any. */
-	question?: { id: number; messageId: number | null; conversationId: string | null } | null;
+	questions?: { id: number; messageId: number | null; conversationId: string | null }[];
 	/** Login methods its adapter advertises (terminal-auth), for "Conectar cuenta". */
 	loginMethods?: Array<{ id: string; name: string; description: string }>;
 }

@@ -94,7 +94,7 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
 | `pending` | stored, waiting for the recipient |
 | `running` | claimed by one of the recipient's slots (at most one per agent and session key, §3b) |
 | `done` | the turn ended and every background task it started ended (or was declared persistent) |
-| `failed` | the turn ended with an error |
+| `failed` | the turn ended with an error — or, with `cancelled_at`, it was cancelled while it waited (§3a) |
 | `uncertain` | the run was interrupted (runner, adapter or container died mid-turn) |
 
 - **FIFO, one at a time per agent and session key.** The claim is one conditional UPDATE: the oldest
@@ -125,6 +125,42 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   one root a send is refused with 409 `chain-budget` (“informá el estado y esperá a la persona”). A new
   message from the person starts a new budget.
 - Pending messages survive backend, runner and container restarts: they are rows in the database.
+
+### 3a. Cancelling or editing a message that waits (v31)
+
+Only while `pending`: one conditional UPDATE, the claim's own writer and condition. Either the claim
+takes the message or the change lands, never both.
+
+| Route | Who | |
+| --- | --- | --- |
+| `POST /api/acp/messages/:id/cancel {group?}` | a `request` not from `system`. The person: any; an agent: one it sent (`st cancel <id>`) | `state = 'failed'`, `cancelled_at` = `finished_at` = now |
+| `POST /api/acp/messages/:id/edit {body, group?}` | the person, its own message with `attempts = 0` | `body`, `edited_at` = now; same row, same place in the queue |
+
+Answers:
+
+- `200` with the message row; with `group: true`, `{changed: [rows], notPending: [{error, id, to_id,
+  state, cancelled_at}]}`. The group is every message of the same send: same sender and `client_id` (a message
+  without one is its own group). Both lists in id order.
+- `409 {error, id, to_id, state, cancelled_at}`: nothing was changed, with the state as it is now. `error`:
+  `not-pending` (`running` = the claim won), `not-cancellable` (a reply, a `system` message) or
+  `not-editable` (not the person's, or it waits with an attempt behind it). With `group` it means that
+  not one was changed, and carries `notPending` too. These conditions are in the writing statement.
+- `404 not-found` (foreign or missing; for an agent, also a message it is no end of),
+  `403 not-sender` (an agent, not its request), `403 owner-only` (an agent editing), `400 empty-body` /
+  `bad-group`, `413 too-large`.
+
+A cancelled message is terminal and quiet. A reader tells it by `cancelled_at`, never by `failed` alone.
+It is not requeued (that takes `uncertain`), is in no inbox, unread count or board `activity`, and a
+retry of its send (`client_id`) answers with the cancelled row. It gives no budget back. A `running`
+message is never cancelled. `attempts > 0` on one means an earlier attempt of it was interrupted and
+requeued, or given back before its prompt left, so "it never ran" may not be said of it (the notice says
+«pudo haberse ejecutado antes»). A changed text
+makes a late retry of the original send a `409 client-id-reused`.
+
+An agent whose request is cancelled gets one reply, `note: unfinished:cancelled` until it runs. It says so
+and counts as unread for nobody. There is none when the session that sent the request cancels it (it
+knows) or for a person's message. Repeating the cancel (409) writes a notice that a crash
+between the two statements left out.
 
 > **Provisional.** A background process meant to keep running (a dev server) is declared by the agent
 > writing `ST-PERSISTENT: <task id>` in its answer. It depends on the model writing that line, cannot
@@ -357,7 +393,7 @@ post stores the conversation's `recipients`.
   scope when the recipient is in that project, direct otherwise. A `work` outside the sender's project
   is still `403 work-other-project`. An agent sending `conversationId`, a list or `team` gets
   `400 conversation-inherited`.
-- The reply to a request (trigger) and the notice of an unfinished request (`unfinished:failed|uncertain`)
+- The reply to a request (trigger) and the notice of an unfinished request (`unfinished:failed|uncertain|cancelled`)
   copy the request's conversation.
 - A question to the person belongs to the conversation of the message it was asked from
   (`agent_questions.message_id` → the message).
@@ -442,9 +478,10 @@ PROPUESTA §4 (never slots):
 
 ```json
 { "runningIn":  [{"id": 12, "conversationId": "…", "work": null}],
-  "queue":      [{"id": 15, "conversationId": "…", "work": null}],
+  "queue":      [{"id": 15, "conversationId": "…", "work": null,
+                  "wait": {"reason": "session-busy", "by": {"messageId": 12, "conversationId": "…", "work": null}}}],
   "waitingFor": [{"id": 13, "agent": "qa", "conversationId": "…", "work": null}],
-  "question":   {"id": 4, "messageId": 12, "conversationId": "…"} | null,
+  "questions":  [{"id": 4, "messageId": 12, "conversationId": "…"}],
   "heldBy":     [{"conversationId": "…", "work": null, "since": "…"}],
   "waitingInput": true, "running": [12], "pending": 1 }
 ```
@@ -459,6 +496,29 @@ without it clears it; memory only, not shown past 60 s without a claim. Empty ot
 
 `parallelConversations`: §3b. `queue` is in id order (position = index; the claim takes the oldest its slot may run). `waitingFor` =
 its requests to other agents not finished yet (pending or running), from a run that is open or closed.
+
+`questions` = all its open questions to the person, oldest first.
+
+**Why a message waits** — `queue[].wait {reason, by?}`, always present, derived on read (`acp/waitReason.ts`,
+nothing stored) from the facts the claim judges; if they ever differ, the claim is right. The first that
+applies:
+
+| `reason` | Meaning | `by` |
+| --- | --- | --- |
+| `runner-down` | the agent's session is not running, or nothing runs and no runner has been heard for 90 s | — |
+| `login-needed` | the agent waits for its login | — |
+| `waiting-owner` | the run that holds it back (its session's, else the checkout's) has an open question | `questionId`, and that run |
+| `session-busy` | its session runs, or an older message of it waits: the nearest one ahead | that message |
+| `checkout-busy` | conversations do not run in parallel, and another has the main checkout (or an older message is about to take it) | that message |
+| `agent-full` | every place of the agent is taken (or about to be, by older messages) | — |
+| `global-full` | `ACP_MAX_RUNNING` reached | — |
+| `slot-held` | the only capacity left is held by a process left running somewhere else | `conversationId`, `work` of the holder |
+| `starting` | a slot's next claim may take it | — |
+
+`by` = `{messageId?, questionId?, conversationId?, work?}`: a message comes with its `conversationId` and
+`work` (null = none). It changes with the message, question, activity and `agents` frames of `/ws/acp`, except `runner-down`
+by silence, which no event announces: it shows at the next read. After a backend restart a runner not
+heard yet is given 90 s.
 
 ### Live
 
@@ -572,6 +632,7 @@ Inside an agent session, `st` is on the runner's `PATH` and calls the same API w
 ```
 st agents                  st send @name "text"       st send @name -f file.md
 st list                    st get <id>                st send @name --task <id> "text"
+st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   (§4c)
 ```
 

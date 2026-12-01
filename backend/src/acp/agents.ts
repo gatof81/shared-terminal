@@ -26,6 +26,7 @@ import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
+import { type Wait, waitReasons } from "./waitReason.js";
 
 /** Slots an agent runs: 1..max_concurrency (bounded, whatever the row says). */
 const slotsOf = (agent: AgentRow) =>
@@ -198,9 +199,9 @@ export interface MessageRow {
 	recovery_of: number | null;
 	/** The task (v29) it is part of; NULL = none. */
 	task_id: number | null;
-	/** When it was cancelled before starting (v31; `failed`); NULL = not cancelled. */
+	/** Cancelled while it waited (v31): `failed` without having run from there. */
 	cancelled_at: string | null;
-	/** When its body was last edited while pending (v31). */
+	/** Last time the person changed its text while it waited (v31). */
 	edited_at: string | null;
 }
 
@@ -259,10 +260,12 @@ export interface AgentLoad {
 	pending: number;
 	/** The same running messages, with their conversation and work. */
 	runningIn: MessageRef[];
-	/** Its queue in id order (the claim's order within a context). */
-	queue: MessageRef[];
+	/** Its queue in id order (the claim's order within a key), and why each one waits. */
+	queue: Array<MessageRef & { wait: Wait }>;
 	/** Its requests to other agents not answered yet: what it waits for. */
 	waitingFor: Array<MessageRef & { agent: string }>;
+	/** Its open questions to the person, oldest first. */
+	questions: OpenQuestion[];
 }
 
 /** A slot kept in a conversation (or work) by a process left running there: «proceso en curso». */
@@ -273,6 +276,12 @@ export interface HeldBy {
 	since: string;
 }
 const HELD_TTL_MS = 60_000;
+/**
+ * Without a sign of life for this long (and nothing running: a long turn is
+ * silent) a runner counts as down. Over the 60 s a runner without a login waits
+ * before it exits, so that one reads as `login-needed`.
+ */
+const RUNNER_DOWN_MS = 90_000;
 const sameHeld = (a: HeldBy, b: HeldBy) =>
 	a.conversationId === b.conversationId && a.work === b.work;
 
@@ -635,6 +644,8 @@ export class AcpAgents {
 	 * it does not claim, so an entry older than HELD_TTL_MS is not shown.
 	 */
 	private readonly held = new Map<string, Map<number, HeldBy & { atMs: number }>>();
+	/** Until RUNNER_DOWN_MS after it, a runner this process has not heard yet is not called down. */
+	private readonly bootedAtMs = Date.now();
 
 	setHeld(agent: AgentRow, slot: number, h: HeldBy | null): void {
 		const bySlot = this.held.get(agent.agent_id) ?? new Map();
@@ -651,11 +662,20 @@ export class AcpAgents {
 			this.publish(agent.owner_user_id, { type: "agents" });
 	}
 
-	heldOf(agentId: string): HeldBy[] {
+	/** By slot, what is held now. */
+	private heldSlots(agentId: string): Map<number, HeldBy> {
 		const now = Date.now();
-		return [...(this.held.get(agentId)?.values() ?? [])]
-			.filter((h) => now - h.atMs <= HELD_TTL_MS)
-			.map(({ conversationId, work, since }) => ({ conversationId, work, since }));
+		return new Map(
+			[...(this.held.get(agentId) ?? [])].filter(([, h]) => now - h.atMs <= HELD_TTL_MS),
+		);
+	}
+
+	heldOf(agentId: string): HeldBy[] {
+		return [...this.heldSlots(agentId).values()].map(({ conversationId, work, since }) => ({
+			conversationId,
+			work,
+			since,
+		}));
 	}
 
 	/** The shared skills the runner installed at its last start (memory only, like modelApplied). */
@@ -723,37 +743,96 @@ export class AcpAgents {
 
 	/**
 	 * Every agent's running messages, queue and unanswered requests, with their
-	 * conversation and work (one query: the open rows are few).
+	 * conversation and work (the open rows are few), its open questions, and why
+	 * each message of its queue waits (waitReason.ts).
 	 */
 	async loads(ownerUserId: string): Promise<Map<string, AgentLoad>> {
-		const r = await dbQuery<
-			Pick<
-				MessageRow,
-				"id" | "from_id" | "to_id" | "kind" | "state" | "conversation_id" | "context"
-			>
-		>(
-			`SELECT id, from_id, to_id, kind, state, conversation_id, context FROM agent_messages
-			 WHERE owner_user_id = ? AND state IN ('pending', 'running') ORDER BY id`,
-			[ownerUserId],
-		);
+		const [r, agents, questions] = await Promise.all([
+			dbQuery<
+				Pick<
+					MessageRow,
+					"id" | "from_id" | "to_id" | "kind" | "state" | "conversation_id" | "context" | "slot"
+				>
+			>(
+				`SELECT id, from_id, to_id, kind, state, conversation_id, context, slot FROM agent_messages
+				 WHERE owner_user_id = ? AND state IN ('pending', 'running') ORDER BY id`,
+				[ownerUserId],
+			),
+			dbQuery<AgentRow & { session_status: string }>(
+				`SELECT a.*, s.status AS session_status FROM acp_agents a
+				 CROSS JOIN sessions s ON s.session_id = a.session_id WHERE a.owner_user_id = ? ORDER BY a.name`,
+				[ownerUserId],
+			),
+			this.openQuestions(ownerUserId),
+		]);
 		const out = new Map<string, AgentLoad>();
 		const of = (name: string) => {
 			let l = out.get(name);
 			if (!l) {
-				l = { running: [], pending: 0, runningIn: [], queue: [], waitingFor: [] };
+				l = {
+					running: [],
+					pending: 0,
+					runningIn: [],
+					queue: [],
+					waitingFor: [],
+					questions: questions.get(name) ?? [],
+				};
 				out.set(name, l);
 			}
 			return l;
 		};
+		for (const name of questions.keys()) of(name);
+		const busy = r.results.filter((m) => m.state === "running");
+		const refOf = (m: (typeof r.results)[number]) => ({
+			id: m.id,
+			conversationId: m.conversation_id ?? null,
+			work: m.context ?? null,
+		});
+		const placed = (m: (typeof r.results)[number]) => ({ ...refOf(m), key: sessionKey(m) });
+		// The cap is the backend's: other owners' runs only this process knows of.
+		const globalFree = this.config.maxRunning - Math.max(busy.length, this.runningIds.size);
+		const waits = new Map<number, Wait>();
+		for (const a of agents.results) {
+			const queue = r.results.filter((m) => m.to_id === a.name && m.state === "pending");
+			if (!queue.length) continue;
+			const running = busy.filter((m) => m.to_id === a.name);
+			const asks = questions.get(a.name) ?? [];
+			const seen = Math.max(Date.parse(this.runnerSeenAt(a.agent_id) ?? "") || 0, this.bootedAtMs);
+			const why = waitReasons(queue.map(placed), {
+				runnerDown:
+					a.session_status !== "running" || (!running.length && Date.now() - seen > RUNNER_DOWN_MS),
+				loginNeeded: this.authRequired(a.agent_id),
+				parallelConversations: a.parallel_conversations === 1,
+				maxConcurrency: a.max_concurrency,
+				globalFree,
+				running: running.map((m) => ({
+					...placed(m),
+					slot: m.slot,
+					questionId: asks.find((q) => q.messageId === m.id)?.id ?? null,
+				})),
+				held: new Map(
+					[...this.heldSlots(a.agent_id)].map(([slot, h]) => [
+						slot,
+						{
+							conversationId: h.conversationId,
+							work: h.work,
+							key: sessionKey({ context: h.work, conversation_id: h.conversationId }),
+						},
+					]),
+				),
+			});
+			for (const [i, m] of queue.entries()) waits.set(m.id, why[i]);
+		}
 		for (const m of r.results) {
-			const ref = { id: m.id, conversationId: m.conversation_id ?? null, work: m.context ?? null };
+			const ref = refOf(m);
 			const to = of(m.to_id);
 			if (m.state === "running") {
 				to.running.push(m.id);
 				to.runningIn.push(ref);
 			} else {
 				to.pending++;
-				to.queue.push(ref);
+				// No agent row: it was deleted while this was read.
+				to.queue.push({ ...ref, wait: waits.get(m.id) ?? { reason: "runner-down" } });
 			}
 			// An agent's request not finished yet: its sender waits for the answer.
 			if (m.kind === "request" && m.from_id !== "owner" && m.from_id !== "system")
@@ -1239,6 +1318,8 @@ export class AcpAgents {
 			note?: string | null;
 		},
 	): Promise<MessageRow | null> {
+		// A sign of life: the turn it ends may have been silent for long.
+		this.touch(agent.agent_id);
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = ?, result_text = ?, stop_reason = ?, note = ?, finished_at = ${NOW}
 			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
@@ -1277,7 +1358,9 @@ export class AcpAgents {
 	 * `reply_to`, in the request's scope and depth, at most once per request
 	 * and terminal state (an `uncertain` request the person requeues may still
 	 * end `done`, and then the trigger's real reply follows). A person's
-	 * message gets none: the person sees the state in Chat.
+	 * message gets none: the person sees the state in Chat. A cancelled request
+	 * (`failed` + `cancelled_at`) gets the same answer with its own text, once:
+	 * any reply to it since is that notice (its `note` is gone once it has run).
 	 *
 	 * The notice must not become a resend by other means: the requester is a
 	 * model that could simply ask again, repeating effects the interrupted run
@@ -1289,21 +1372,107 @@ export class AcpAgents {
 		const r = await dbQuery<MessageRow>(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, note, context, root_id, conversation_id, task_id)
 			 SELECT m.owner_user_id, m.to_id, m.from_id, 'reply', m.id,
+				CASE WHEN m.cancelled_at IS NOT NULL THEN
+				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' fue cancelado ' ||
+				CASE WHEN m.attempts = 0 THEN 'antes de empezar: no se ejecutó' ELSE 'en la cola; pudo haberse ejecutado antes' END ||
+				'. No hay respuesta. No lo reenvíes por tu cuenta: decí en tu respuesta que fue cancelado y seguí solo con lo que no dependa de él.'
+				ELSE
 				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' ||
 				CASE m.state WHEN 'failed' THEN 'falló' ELSE 'se interrumpió y su estado es incierto: pudo haber hecho parte del trabajo' END ||
 				COALESCE(' — ' || m.note, '') || '. No hay respuesta de @' || m.to_id || ' para ese pedido. ' ||
 				'No lo repitas ni lo reenvíes por tu cuenta: puede haber tenido efectos, y si se reintenta lo decide la persona. ' ||
-				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.',
-				'pending', m.project_id, MAX(m.depth - 1, 0), 'unfinished:' || m.state, m.from_context, m.root_id, m.conversation_id, m.task_id
+				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.'
+				END,
+				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || m.state END, m.from_context, m.root_id, m.conversation_id, m.task_id
 			 FROM agent_messages m
 			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND m.state IN ('failed', 'uncertain')
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id
-				AND x.reply_to = m.id AND x.kind = 'reply' AND x.note = 'unfinished:' || m.state)
+				AND x.reply_to = m.id AND x.kind = 'reply'
+				AND CASE WHEN m.cancelled_at IS NOT NULL THEN x.created_at >= m.cancelled_at ELSE x.note = 'unfinished:' || m.state END)
 			 RETURNING *`,
 			[ownerUserId, id],
 		);
 		this.published(r.results[0]);
+	}
+
+	/**
+	 * Cancels message `base` — with `group`, every message of its send (same
+	 * sender and `client_id`) — while `pending`: the claim's own writer and the
+	 * claim's own condition, so a message is either claimed or cancelled, never
+	 * both. Terminal as `failed` + `cancelled_at`: it is not requeued (that
+	 * takes `uncertain`), needs no review, gives no budget back. Only a request,
+	 * and not Shared Terminal's own: a cancelled reply would leave its asker
+	 * waiting. The rest of the group is in `notPending`, as it is now.
+	 *
+	 * An agent whose request is cancelled is told (noticeUnfinished), unless
+	 * `senderKnows`: it is the session that asked for it. Also for a row already
+	 * cancelled: the same call again writes a notice a crash left out.
+	 */
+	async cancel(
+		base: MessageRow,
+		opts: { group: boolean; senderKnows?: (m: MessageRow) => boolean },
+	): Promise<{ changed: MessageRow[]; notPending: MessageRow[] }> {
+		const r = await this.changePending(
+			base,
+			opts.group,
+			`state = 'failed', cancelled_at = ${NOW}, finished_at = ${NOW}`,
+			[],
+			"kind = 'request' AND from_id <> 'system'",
+		);
+		for (const m of [...r.changed, ...r.notPending])
+			if (m.cancelled_at !== null && !opts.senderKnows?.(m))
+				await this.noticeUnfinished(m.owner_user_id, m.id);
+		return r;
+	}
+
+	/**
+	 * Changes the text of a person's message (or its group) while `pending`: same
+	 * row, same place in the queue. Never one that had an attempt: the agent may
+	 * have worked on the old text.
+	 */
+	edit(
+		base: MessageRow,
+		body: string,
+		group: boolean,
+	): Promise<{ changed: MessageRow[]; notPending: MessageRow[] }> {
+		return this.changePending(
+			base,
+			group,
+			`body = ?, edited_at = ${NOW}`,
+			[body],
+			"from_id = 'owner' AND attempts = 0",
+		);
+	}
+
+	private async changePending(
+		base: MessageRow,
+		group: boolean,
+		set: string,
+		params: unknown[],
+		only: string,
+	): Promise<{ changed: MessageRow[]; notPending: MessageRow[] }> {
+		const whole = group && base.client_id !== null;
+		const where = whole
+			? "owner_user_id = ? AND client_id = ? AND from_id = ?"
+			: "owner_user_id = ? AND id = ?";
+		const key = whole
+			? [base.owner_user_id, base.client_id, base.from_id]
+			: [base.owner_user_id, base.id];
+		const r = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET ${set} WHERE ${where} AND state = 'pending' AND ${only} RETURNING *`,
+			[...params, ...key],
+		);
+		for (const m of r.results) this.published(m);
+		const done = new Set(r.results.map((m) => m.id));
+		const all = await dbQuery<MessageRow>(
+			`SELECT * FROM agent_messages WHERE ${where} ORDER BY id`,
+			key,
+		);
+		return {
+			changed: r.results.sort((a, b) => a.id - b.id),
+			notPending: all.results.filter((m) => !done.has(m.id)),
+		};
 	}
 
 	/** Fails what is still pending or running for `name`, and tells agent senders. */
@@ -1523,7 +1692,7 @@ export class AcpAgents {
 	}
 
 	/** Agents (of this owner) waiting for the person right now: their open questions, oldest first. */
-	async waitingAgents(ownerUserId: string): Promise<Map<string, OpenQuestion[]>> {
+	private async openQuestions(ownerUserId: string): Promise<Map<string, OpenQuestion[]>> {
 		const r = await dbQuery<{
 			id: number;
 			agent: string;

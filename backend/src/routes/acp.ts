@@ -25,7 +25,6 @@ import {
 	effortOf,
 	MAX_SLOTS,
 	type MessageRow,
-	type OpenQuestion,
 	sessionKey,
 } from "../acp/agents.js";
 import {
@@ -144,13 +143,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 
 	// The agent's state in the words of the UI (PROPUESTA §4), never slots:
 	// what it runs and where, its queue, what it waits for, its open question.
-	const agentView = (
-		a: AgentRow,
-		loads: Map<string, AgentLoad>,
-		waiting?: Map<string, OpenQuestion[]>,
-	) => ({
-		waitingInput: waiting?.has(a.name) ?? false,
-		question: waiting?.get(a.name)?.[0] ?? null,
+	const agentView = (a: AgentRow, loads: Map<string, AgentLoad>) => ({
+		waitingInput: Boolean(loads.get(a.name)?.questions.length),
+		questions: loads.get(a.name)?.questions ?? [],
 		runningIn: loads.get(a.name)?.runningIn ?? [],
 		queue: loads.get(a.name)?.queue ?? [],
 		waitingFor: loads.get(a.name)?.waitingFor ?? [],
@@ -174,6 +169,20 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			.loginMethodsOf(a.agent_id)
 			.map((m) => ({ id: m.id, name: m.name, description: m.description })),
 	});
+	/** The message's text; null = refused (answered). */
+	const bodyOf = (req: Request, res: Response): string | null => {
+		const body = (req.body as { body?: unknown } | undefined)?.body;
+		if (typeof body !== "string" || body.trim() === "") {
+			res.status(400).json({ error: "empty-body" });
+			return null;
+		}
+		const bytes = Buffer.byteLength(body, "utf8");
+		if (bytes > acp.config.maxMessageBytes) {
+			res.status(413).json({ error: "too-large", maxBytes: acp.config.maxMessageBytes, bytes });
+			return null;
+		}
+		return body;
+	};
 	const beforeOf = (req: Request) => {
 		const n = Number(req.query.before);
 		return Number.isInteger(n) && n > 0 ? n : null;
@@ -185,12 +194,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		"/agents",
 		wrap(async (_req, res) => {
 			const owner = ownerOf(caller(res));
-			const [rows, loads, waiting] = await Promise.all([
-				acp.list(owner),
-				acp.loads(owner),
-				acp.waitingAgents(owner),
-			]);
-			res.json(rows.map((a) => agentView(a, loads, waiting)));
+			const [rows, loads] = await Promise.all([acp.list(owner), acp.loads(owner)]);
+			res.json(rows.map((a) => agentView(a, loads)));
 		}),
 	);
 
@@ -217,7 +222,6 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const c = caller(res);
 			const {
 				to,
-				body,
 				projectId,
 				clientId,
 				work,
@@ -236,13 +240,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 						"el campo context ya no existe: usá work (un trabajo creado con POST /api/acp/works)",
 				});
 			const owner = ownerOf(c);
-			if (typeof body !== "string" || body.trim() === "")
-				return void res.status(400).json({ error: "empty-body" });
-			const bytes = Buffer.byteLength(body, "utf8");
-			if (bytes > acp.config.maxMessageBytes)
-				return void res
-					.status(413)
-					.json({ error: "too-large", maxBytes: acp.config.maxMessageBytes, bytes });
+			const body = bodyOf(req, res);
+			if (body === null) return;
 			if (clientId !== undefined && (typeof clientId !== "string" || !CLIENT_ID_RE.test(clientId)))
 				return void res.status(400).json({ error: "bad-client-id" });
 			const isTeam = team === true;
@@ -787,13 +786,12 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			if (!owner) return;
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "not-found" });
-			const [messages, loads, waiting] = await Promise.all([
+			const [messages, loads] = await Promise.all([
 				acp.messages(owner, { agentArchive: agent.name }, beforeOf(req)),
 				acp.loads(owner),
-				acp.waitingAgents(owner),
 			]);
 			res.json({
-				agent: agentView(agent, loads, waiting),
+				agent: agentView(agent, loads),
 				questions: await acp.questionsFor(
 					owner,
 					messages.map((m) => m.id),
@@ -818,16 +816,15 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const pid = req.params.pid;
 			const project = await acp.projectContext(owner, pid);
 			if (!project) return void res.status(404).json({ error: "project-not-found" });
-			const [all, loads, messages, waiting] = await Promise.all([
+			const [all, loads, messages] = await Promise.all([
 				acp.list(owner),
 				acp.loads(owner),
 				acp.messages(owner, { projectArchive: pid }, beforeOf(req)),
-				acp.waitingAgents(owner),
 			]);
 			const agents = all.filter((a) => a.project_id === pid);
 			res.json({
 				project: { id: pid, name: project.name },
-				agents: agents.map((a) => agentView(a, loads, waiting)),
+				agents: agents.map((a) => agentView(a, loads)),
 				// Only questions asked while working on a message of this project.
 				questions: await acp.questionsFor(
 					owner,
@@ -866,6 +863,92 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			cur
 				? res.status(409).json({ error: "not-uncertain", state: cur.state })
 				: res.status(404).json({ error: "not-found" });
+		}),
+	);
+
+	// POST /messages/:id/cancel {group?} — a message that still waits, never run
+	// (the person: any; an agent: a request it sent). POST /messages/:id/edit
+	// {body, group?} — its text, the person only. `group`: every message of the
+	// same send (`clientId`). 409 when there was nothing to change, with the state
+	// as it is now: not-pending (the claim won, or it is over), not-cancellable
+	// (a reply, a system message), not-editable (not the person's, or it had an
+	// attempt).
+	const pendingMessage = async (req: Request, res: Response): Promise<MessageRow | null> => {
+		const c = caller(res);
+		const id = Number(req.params.id);
+		const { group } = (req.body ?? {}) as { group?: unknown };
+		if (group !== undefined && typeof group !== "boolean") {
+			res.status(400).json({ error: "bad-group" });
+			return null;
+		}
+		const msg = Number.isSafeInteger(id) ? await acp.message(ownerOf(c), id) : null;
+		if (
+			!msg ||
+			(c.kind === "agent" && msg.to_id !== c.agent.name && msg.from_id !== c.agent.name)
+		) {
+			res.status(404).json({ error: "not-found" });
+			return null;
+		}
+		if (c.kind === "agent" && (msg.from_id !== c.agent.name || msg.kind !== "request")) {
+			res.status(403).json({ error: "not-sender" });
+			return null;
+		}
+		return msg;
+	};
+	const pendingAnswer = (
+		res: Response,
+		group: boolean,
+		id: number,
+		r: { changed: MessageRow[]; notPending: MessageRow[] },
+		refusal: (m: MessageRow) => string,
+	) => {
+		const notPending = r.notPending.map((m) => ({
+			error: refusal(m),
+			id: m.id,
+			to_id: m.to_id,
+			state: m.state,
+			cancelled_at: m.cancelled_at,
+		}));
+		if (group && r.changed.length) return void res.json({ changed: r.changed, notPending });
+		if (r.changed.length) return void res.json(r.changed[0]);
+		const own = notPending.find((m) => m.id === id);
+		// Deleted in between (an archived topic's).
+		if (!own) return void res.status(404).json({ error: "not-found" });
+		res.status(409).json({ ...own, ...(group ? { notPending } : {}) });
+	};
+	router.post(
+		"/messages/:id/cancel",
+		wrap(async (req, res) => {
+			const msg = await pendingMessage(req, res);
+			if (!msg) return;
+			const c = caller(res);
+			const group = req.body?.group === true;
+			// The session that sent it cancels it: it knows, a notice would only
+			// start another run. Any other session of that agent is told.
+			const cur = c.kind === "agent" ? await acp.runningIn(c.agent, c.key) : null;
+			const senderKnows = (m: MessageRow) =>
+				c.kind === "agent" &&
+				cur !== null &&
+				sessionKey({ context: m.from_context, conversation_id: m.conversation_id }) === c.key;
+			pendingAnswer(res, group, msg.id, await acp.cancel(msg, { group, senderKnows }), (m) =>
+				m.kind !== "request" || m.from_id === "system" ? "not-cancellable" : "not-pending",
+			);
+		}),
+	);
+	router.post(
+		"/messages/:id/edit",
+		wrap(async (req, res) => {
+			if (!ownerOnly(res)) return;
+			const body = bodyOf(req, res);
+			if (body === null) return;
+			const msg = await pendingMessage(req, res);
+			if (!msg) return;
+			const group = req.body?.group === true;
+			pendingAnswer(res, group, msg.id, await acp.edit(msg, body, group), (m) =>
+				m.from_id !== "owner" || (m.state === "pending" && m.attempts > 0)
+					? "not-editable"
+					: "not-pending",
+			);
 		}),
 	);
 
@@ -973,17 +1056,16 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		conversationRoute(async (owner, req, res) => {
 			const conv = await conversations.get(owner, req.params.id);
 			if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
-			const [all, loads, messages, waiting, summary] = await Promise.all([
+			const [all, loads, messages, summary] = await Promise.all([
 				acp.list(owner),
 				acp.loads(owner),
 				acp.messages(owner, { conversation: conv.id }, beforeOf(req)),
-				acp.waitingAgents(owner),
 				conversations.summary(owner, conv.id),
 			]);
 			const agents = all.filter((a) => a.project_id === conv.project_id);
 			res.json({
 				conversation: conversationView(summary ?? conv),
-				agents: agents.map((a) => agentView(a, loads, waiting)),
+				agents: agents.map((a) => agentView(a, loads)),
 				questions: await acp.questionsOfPage(
 					owner,
 					messages.map((m) => m.id),

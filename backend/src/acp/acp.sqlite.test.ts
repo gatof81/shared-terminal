@@ -2349,7 +2349,7 @@ describe("ACP conversations (v27)", () => {
 		const caro = feed.body.agents.find((a: { name: string }) => a.name === "caro");
 		expect(caro).toMatchObject({
 			waitingInput: true,
-			question: { id: q.body.id, messageId: m.id, conversationId: c2 },
+			questions: [{ id: q.body.id, messageId: m.id, conversationId: c2 }],
 			runningIn: [{ id: m.id, conversationId: c2, work: null }],
 		});
 		await call(owner, "POST", `/questions/${q.body.id}/answer`, {
