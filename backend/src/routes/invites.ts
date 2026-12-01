@@ -31,7 +31,7 @@ export function registerInviteRoutes(router: Router, ctx: RouteContext): void {
 	// GET is rate-limited symmetrically with POST/DELETE (issue #47):
 	// a much higher cap because reads are cheap, but the same per-IP
 	// shape so the asymmetry doesn't read as accidental and a runaway
-	// client polling in a loop can't hammer D1 unbounded.
+	// client polling in a loop can't hammer the database unbounded.
 	router.get("/invites", invitesListIp, requireAdmin, async (_req: Request, res: Response) => {
 		try {
 			const invites = await listInvites();
@@ -64,7 +64,7 @@ export function registerInviteRoutes(router: Router, ctx: RouteContext): void {
 		async (req: Request, res: Response) => {
 			const { hash } = req.params;
 			// SHA-256 hex is exactly 64 lowercase hex chars. Reject anything
-			// else before the D1 round-trip — a caller probing arbitrary
+			// else before the database call — a caller probing arbitrary
 			// strings shouldn't reach the database.
 			if (!/^[0-9a-f]{64}$/.test(hash)) {
 				res.status(400).json({ error: "hash must be a 64-char lowercase hex SHA-256 digest" });

@@ -1,5 +1,5 @@
 /**
- * sessionConfig.ts — typed session configuration: Zod schema + D1 persistence.
+ * sessionConfig.ts — typed session configuration: Zod schema + database persistence.
  *
  * Foundation for the session-creation overhaul tracked under epic #184.
  * Each child issue (#186 env vars/secrets, #188 repo clone, #190 ports,
@@ -8,7 +8,7 @@
  *
  *   - the Zod `SessionConfigSchema` is the single source of truth for
  *     what `POST /api/sessions` accepts under `body.config`;
- *   - the `session_configs` D1 table is 1:1 with `sessions.session_id`
+ *   - the `session_configs` table is 1:1 with `sessions.session_id`
  *     and stores the validated payload alongside `bootstrapped_at`
  *     (gating one-shot postCreate hooks — wired up in PR 185b).
  *
@@ -19,8 +19,8 @@
  */
 
 import { z } from "zod";
-import { parseD1Utc } from "./d1Time.js";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
+import { parseDbUtc } from "./dbTime.js";
 import { checkEnvVarSafety, EnvVarValidationError } from "./envVarValidation.js";
 import { logger } from "./logger.js";
 import { decryptSecret, encryptSecret } from "./secrets.js";
@@ -189,7 +189,7 @@ export const EFFECTIVE_MEM_BYTES_MIN = MEM_BYTES_MIN;
 const IDLE_TTL_S_MIN = 60; // 1 minute
 const IDLE_TTL_S_MAX = 24 * 60 * 60; // 24 hours
 // Cap repeating sub-records so a single create can't write a multi-MB
-// JSON blob into D1. Children may lower these when their forms cap by
+// JSON blob into the database. Children may lower these when their forms cap by
 // product UX.
 const MAX_PORTS = 20;
 // #188 — repo + auth bounds. Refs are git refnames (branch, tag, or
@@ -209,16 +209,15 @@ const MAX_KNOWN_HOSTS_LEN = 32 * 1024;
 // over the realistic max). Dotfiles install-script paths use the same
 // shape as repo target. Agent-seed file bodies are user-generated
 // content (settings.json, CLAUDE.md) — 256 KiB matches the env-vars
-// total cap so a single create can't push a multi-MB row to D1.
+// total cap so a single create can't push a multi-MB row to the database.
 const MAX_GIT_NAME_LEN = 256;
 const MAX_GIT_EMAIL_LEN = 256;
 const MAX_DOTFILES_INSTALL_SCRIPT_LEN = 256;
 const MAX_AGENT_SEED_BYTES = 256 * 1024;
 // #186 env-var entry caps. Per-entry value at 16 KiB matches the
 // spec; aggregate budget below caps the whole serialised list so a
-// caller can't blow past D1-friendly sizes by stuffing 64 entries at
-// the per-entry max. Worst-case JSON envelope under 1 MiB, well
-// inside D1 row limits.
+// caller can't blow past reasonable row sizes by stuffing 64 entries at
+// the per-entry max. Worst-case JSON envelope under 1 MiB.
 const MAX_ENV_ENTRIES = 64;
 const MAX_ENV_VALUE_BYTES = 16 * 1024;
 // Aggregate cap on the serialised typed-entry list. 256 KiB lets a
@@ -249,7 +248,7 @@ const MAX_ENV_NAME_LEN = 256;
 //                            Blast radius is the session container, not
 //                            the host, but the product runs the Claude
 //                            CLI inside these containers — material risk.
-// The schema is the right enforcement point: once a row is in D1, the
+// The schema is the right enforcement point: once a row is in the database, the
 // child issue has no obvious place to re-validate without a duplicate
 // codebase. `git+...` variants stay out pending a real reason to need
 // them. If a future deployment needs cleartext intranet mirrors, #188
@@ -367,7 +366,7 @@ const RepoSpec = z
 const KNOWN_HOSTS_DEFAULT_SENTINEL = "default";
 const WireAuthSpec = z
 	.object({
-		// PAT plaintext. AES-256-GCM encrypted before the row hits D1;
+		// PAT plaintext. AES-256-GCM encrypted before the row hits the database;
 		// the storage shape replaces this string with `{ ciphertext, iv,
 		// tag }` (see `encryptAuthCredentials`). 4 KiB ceiling is
 		// generous: GitHub fine-grained PATs are ~93 chars, classic ~40,
@@ -592,7 +591,7 @@ export type PortEntry = z.infer<typeof PortSpec>;
 
 // #186 — typed env-var entries replace the loose Record<string,string>
 // shape. Three variants:
-//   - `plain`       : visible value, stored verbatim in D1.
+//   - `plain`       : visible value, stored verbatim in the database.
 //   - `secret`      : value encrypted before persistence; never returned
 //                     by listing endpoints (see the redact path).
 //   - `secret-slot` : a placeholder a #195 template surfaces to the
@@ -726,7 +725,7 @@ export const SessionConfigSchema = z
 		// the container's default capability set.
 		allowPrivilegedPorts: z.boolean().optional(),
 		// #186 — typed entry list. `plain` values stored verbatim;
-		// `secret` values encrypted before D1 write (see
+		// `secret` values encrypted before database write (see
 		// `encryptSecretEntries`) and redacted in listing endpoints.
 		// `secret-slot` is template-load-only and rejected on POST.
 		envVars: z.array(EnvVarEntry).max(MAX_ENV_ENTRIES).optional(),
@@ -818,7 +817,7 @@ export const KNOWN_HOSTS_DEFAULT = KNOWN_HOSTS_DEFAULT_SENTINEL;
  * Domain shape returned by `getSessionConfig`. Mirrors the schema above
  * plus the row-only `bootstrappedAt` field that the bootstrap runner
  * (PR 185b) writes once postCreate has succeeded — exposed here so the
- * runner can read it without going back through `d1Query` directly.
+ * runner can read it without going back through `dbQuery` directly.
  */
 export interface SessionConfigRecord extends Omit<SessionConfig, "envVars" | "auth"> {
 	sessionId: string;
@@ -957,7 +956,7 @@ export function validateSessionConfig(
 			}
 		}
 		// Aggregate-bytes guard. 64 × 16 KiB worst case is ~1 MiB,
-		// which D1 handles but bloats every list response and ties up
+		// which SQLite handles but bloats every list response and ties up
 		// a row that didn't need to be that large. 256 KiB ceiling
 		// covers any realistic config without letting a hostile
 		// caller pin the column at MB scale. Buffer.byteLength counts
@@ -970,8 +969,8 @@ export function validateSessionConfig(
 		// ~33%, and IV (12 B → 16 chars b64) + tag (16 B → 24 chars
 		// b64) add ~40 chars per secret entry. So 64 secret entries
 		// each at the 16 KiB per-entry cap could yield roughly
-		// 64 × ~22 KiB ≈ 1.4 MiB stored — still inside D1 row limits
-		// but larger than the wire-shape cap. The approximation is
+		// 64 × ~22 KiB ≈ 1.4 MiB stored —
+		// larger than the wire-shape cap. The approximation is
 		// acceptable: the per-entry + count caps cap absolute size,
 		// and moving this check post-encrypt would tie validation to
 		// the route's encryption step. PR #210 round 4 review noted
@@ -1054,7 +1053,7 @@ export function validateSessionConfig(
 				);
 			}
 			// Mirror the `pat` branch: stale unused-credential blobs
-			// in D1 are credential confusion, not a security issue,
+			// in the database are credential confusion, not a security issue,
 			// but expensive to diagnose later (PR #213 round 3 NIT).
 			if (authBlob.pat !== undefined) {
 				throw new SessionConfigValidationError(
@@ -1088,7 +1087,7 @@ export function validateSessionConfig(
  *
  * Caller (route) MUST invoke this between `validateSessionConfig` and
  * `persistSessionConfig`. Encrypting at the route boundary means
- * plaintext is in scope only inside the request handler — the D1
+ * plaintext is in scope only inside the request handler — the database
  * column never sees secret plaintext, and a future serialization
  * mistake leaks ciphertext at worst.
  */
@@ -1118,19 +1117,19 @@ export function encryptSecretEntries(entries: EnvVarEntryInput[]): EnvVarEntrySt
  * single point where plaintext has to be in memory.
  *
  * `decryptSecret` throws on tag mismatch (tampered ciphertext, wrong
- * key after rotation, D1 corruption) — the throw must NOT be
+ * key after rotation, database corruption) — the throw must NOT be
  * swallowed at the call site. Spawn fails loudly rather than starting
  * a container with a missing or wrong-valued env var.
  */
 export function decryptStoredEntries(entries: EnvVarEntryStored[]): Record<string, string> {
-	// `Object.create(null)` so a write-capable D1 attacker can't smuggle
+	// `Object.create(null)` so a write-capable database attacker can't smuggle
 	// a `__proto__` / `constructor` / `prototype` named entry past
 	// `parseEnvVarsColumn` and trip the JS engine's Object.prototype
 	// setter when we assign by name. Concrete risk is low (the polluted
 	// key wouldn't survive the downstream `Object.entries` iteration in
 	// `mergeEnvForSpawn` either), but the WIRE-path denylist in
 	// `checkEnvVarSafety` doesn't fire on the rehydration path; this
-	// closes the defence-in-depth gap at the layer closest to D1.
+	// closes the defence-in-depth gap at the layer closest to the database.
 	// PR #210 round 5 review.
 	const out = Object.create(null) as Record<string, string>;
 	for (const entry of entries) {
@@ -1179,7 +1178,7 @@ export function encryptAuthCredentials(auth: AuthInput | undefined): AuthStored 
 /**
  * Decrypt a stored auth blob into a wire-shape value the 188c+ clone
  * runner can hand to `git clone`. `decryptSecret` throws on tag
- * mismatch (tampered ciphertext, wrong key after rotation, D1
+ * mismatch (tampered ciphertext, wrong key after rotation, database
  * corruption) — clone fails loudly rather than running with an empty
  * credential string, which would silently fall back to anonymous and
  * either leak the URL or 404 on a private repo.
@@ -1224,7 +1223,7 @@ export function redactStoredEntries(entries: EnvVarEntryStored[]): EnvVarEntryPu
 	});
 }
 
-// ── D1 persistence ─────────────────────────────────────────────────────────
+// ── Database persistence ─────────────────────────────────────────────────────────
 
 interface SessionConfigRow {
 	session_id: string;
@@ -1296,7 +1295,7 @@ function rowToRecord(row: SessionConfigRow): SessionConfigRecord {
 			"agent_seed_json",
 			row.agent_seed_json,
 		),
-		bootstrappedAt: row.bootstrapped_at ? parseD1Utc(row.bootstrapped_at, "session_configs") : null,
+		bootstrappedAt: row.bootstrapped_at ? parseDbUtc(row.bootstrapped_at, "session_configs") : null,
 	};
 }
 
@@ -1305,7 +1304,7 @@ function rowToRecord(row: SessionConfigRow): SessionConfigRecord {
  *
  * Rows are only written by `persistSessionConfig` (which uses `JSON.stringify`),
  * so a malformed value would have to come from a direct SQL write, a future
- * migration that rewrites the column, or D1 corruption. Any of those is rare
+ * migration that rewrites the column, or database corruption. Any of those is rare
  * enough that throwing would be a real bug — but a `SyntaxError` bubbling
  * through `getSessionConfig` would crash whatever request triggered the read
  * (and on session-attach paths that's a 500 the user just sees as "session
@@ -1367,11 +1366,11 @@ function parseEnvVarsColumn(
 	if (parsed === undefined) return undefined;
 	if (Array.isArray(parsed)) {
 		// Structurally validate each element rather than blanket-cast
-		// (PR #210 round 3 review). A D1 row hand-edited to carry a
+		// (PR #210 round 3 review). A database row hand-edited to carry a
 		// `secret-slot` row, or a `secret` row missing one of
 		// ciphertext/iv/tag, would otherwise reach `decryptSecret` and
 		// throw on every spawn — an effective DoS for that session
-		// from a write-capable D1 attacker. Per-element filter logs +
+		// from a write-capable database attacker. Per-element filter logs +
 		// drops anything off-shape; the rest of the row stays usable.
 		const out: EnvVarEntryStored[] = [];
 		for (const e of parsed) {
@@ -1461,7 +1460,7 @@ function parseEnvVarsColumn(
  * deliberately MINIMAL — sufficient for 188c's branching to find a
  * valid enum value, NOT sufficient to vouch for `url` / `target` /
  * `ref` having survived the wire-path schema (a row injected by a
- * direct D1 write or a partial-edit code path could carry e.g. a
+ * direct database write or a partial-edit code path could carry e.g. a
  * `file://` URL that the route would have rejected). Treat the shape
  * returned here as "well-typed enough for the runner's switch
  * statement"; do not pass `repo.url` to `git clone` without
@@ -1494,7 +1493,7 @@ function parseRepoColumn(sessionId: string, raw: string | null): SessionConfig["
 	}
 	if (typeof parsed === "object") {
 		// Defence-in-depth against a row written outside `persistSessionConfig`
-		// (direct D1 write during incident response, future code path that
+		// (direct database write during incident response, future code path that
 		// constructs the object partially). The legacy-array branch above
 		// already drops malformed rows with a `logger.warn`; the post-#188
 		// single-object branch should hold the same line. `auth` is the
@@ -1516,7 +1515,7 @@ function parseRepoColumn(sessionId: string, raw: string | null): SessionConfig["
 
 /**
  * Rehydrator for `auth_json`. Same defensive structural validation as
- * `parseEnvVarsColumn`: a write-capable D1 attacker who could tamper
+ * `parseEnvVarsColumn`: a write-capable database attacker who could tamper
  * with this column otherwise feeds garbage straight into
  * `decryptSecret`, which would throw on every spawn (effective DoS for
  * the session). Drop malformed entries with a logger warning instead.
@@ -1586,14 +1585,14 @@ export type PersistableSessionConfig = Omit<SessionConfig, "envVars" | "auth"> &
  *
  * `envVars` (if present) is already in storage shape — secret rows
  * carry `ciphertext` + `iv` + `tag` instead of `value`. The route
- * encrypts before calling here so plaintext never appears in the D1
+ * encrypts before calling here so plaintext never appears in the database
  * column.
  */
 export async function persistSessionConfig(
 	sessionId: string,
 	config: PersistableSessionConfig,
 ): Promise<void> {
-	await d1Query(
+	await dbQuery(
 		`INSERT INTO session_configs
                         (session_id, workspace_strategy, cpu_limit, mem_limit,
                          idle_ttl_seconds, post_create_cmd, post_start_cmd,
@@ -1656,7 +1655,7 @@ export async function persistSessionConfig(
 }
 
 /**
- * Serialise a sub-record column for D1 insertion. Returns null for
+ * Serialise a sub-record column for database insertion. Returns null for
  * undefined and for empty containers (`[]`, `{}`); JSON-stringifies
  * everything else. The bare-truthy form would write `"{}"` for an empty
  * envVars object, which is row bloat with no semantic difference.
@@ -1670,7 +1669,7 @@ function jsonOrNull(value: unknown): string | null {
 
 /** Read the config row for `sessionId`, or `null` if no row exists. */
 export async function getSessionConfig(sessionId: string): Promise<SessionConfigRecord | null> {
-	const result = await d1Query<SessionConfigRow>(
+	const result = await dbQuery<SessionConfigRow>(
 		"SELECT * FROM session_configs WHERE session_id = ?",
 		[sessionId],
 	);
@@ -1740,7 +1739,7 @@ export type ResourceCapsPatch = z.infer<typeof ResourceCapsPatchSchema>;
  * Batched read of the cpu_limit / mem_limit columns for an arbitrary
  * set of session IDs, surfaced via the admin sessions list (#270).
  *
- * One query for the whole list — no N+1 against D1, which is otherwise
+ * One query for the whole list — no N+1 against the database, which is otherwise
  * the obvious mistake on a 500-row admin page. Sessions with no
  * `session_configs` row (legit bare-create) are absent from the
  * returned Map; the caller treats that as "both caps default".
@@ -1748,7 +1747,7 @@ export type ResourceCapsPatch = z.infer<typeof ResourceCapsPatchSchema>;
  * SQL-injection note: the SQL has a fixed shape but the `IN (...)`
  * placeholder count varies with input. We generate `?` placeholders
  * from the array length and bind values via the parameterised
- * `d1Query` call — never string-interpolating the IDs. Empty input
+ * `dbQuery` call — never string-interpolating the IDs. Empty input
  * short-circuits to an empty Map so the SQL never sees `IN ()`,
  * which SQLite rejects.
  */
@@ -1763,7 +1762,7 @@ export async function listResourceCaps(
 	>();
 	if (sessionIds.length === 0) return out;
 	const placeholders = sessionIds.map(() => "?").join(",");
-	const result = await d1Query<{
+	const result = await dbQuery<{
 		session_id: string;
 		cpu_limit: number | null;
 		mem_limit: number | null;
@@ -1813,7 +1812,7 @@ export async function updateResourceLimits(
 	// NULL → rehydrate as `undefined` in `getSessionConfig`, which is
 	// the same shape `persistSessionConfig` would produce for a config
 	// that only set the caps.
-	await d1Query(
+	await dbQuery(
 		`INSERT INTO session_configs (session_id) VALUES (?) ON CONFLICT(session_id) DO NOTHING`,
 		[sessionId],
 	);
@@ -1837,7 +1836,7 @@ export async function updateResourceLimits(
 		// to throw here than to issue a malformed SQL.
 		throw new Error("updateResourceLimits called with no fields to update");
 	}
-	await d1Query(`UPDATE session_configs SET ${sets.join(", ")} WHERE session_id = ?`, [
+	await dbQuery(`UPDATE session_configs SET ${sets.join(", ")} WHERE session_id = ?`, [
 		...params,
 		sessionId,
 	]);
@@ -1890,11 +1889,11 @@ export type PortsPatch = z.infer<typeof PortsPatchSchema>;
  * column, and `getSessionConfig` rehydrates it as `[]` either way.
  */
 export async function updatePorts(sessionId: string, ports: PortsPatch["ports"]): Promise<void> {
-	await d1Query(
+	await dbQuery(
 		`INSERT INTO session_configs (session_id) VALUES (?) ON CONFLICT(session_id) DO NOTHING`,
 		[sessionId],
 	);
-	await d1Query(`UPDATE session_configs SET ports_json = ? WHERE session_id = ?`, [
+	await dbQuery(`UPDATE session_configs SET ports_json = ? WHERE session_id = ?`, [
 		JSON.stringify(ports),
 		sessionId,
 	]);

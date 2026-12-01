@@ -117,11 +117,11 @@ flowchart LR
       C2["Traditional session<br/>tmux"]
     end
   end
-  D1[("SQLite<br/>sessions, users, projects,<br/>agent messages")]
+  DB[("SQLite<br/>sessions, users, projects,<br/>agent messages")]
   BE -- "docker exec / attach" --> C1
   BE -- "docker exec / attach" --> C2
   C1 -- "message API (claim, results, st send)" --> BE
-  BE --> D1
+  BE --> DB
   C1 -. "bind mounts" .- FS
 ```
 
@@ -174,11 +174,11 @@ Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the i
   - recovery without resending after a restart.
 
 **Retired** (2026-11-18): the Composer (typing into a CLI from the Chat), the Composer-based project
-conversation and agent consults (D1–D3), and the earlier project agent directory. Their old D1
+conversation and agent consults, and the earlier project agent directory. Their old
 tables are still present but nothing reads them; removing them is a separate, owner-approved step.
 
 **Retired** (2026-11-22): conversation capture for traditional sessions (their read-only Chat) and
-the administrative container recreation. Their data stays on disk and in D1, unread.
+the administrative container recreation. Their data stays on disk and in the database, unread.
 
 **Planned**
 

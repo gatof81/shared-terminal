@@ -13,7 +13,7 @@
  * `sendToUser` fans a payload to every one of a user's stored
  * subscriptions and prunes any the push service reports as gone (404 /
  * 410) — a browser that cleared its subscription or a stale endpoint
- * must not accumulate in D1 or cost a send every trigger.
+ * must not accumulate in the database or cost a send every trigger.
  */
 
 import webpush from "web-push";
@@ -113,7 +113,7 @@ export interface PushPayload {
  * Send `payload` to every subscription owned by `userId`. Best-effort:
  * per-subscription failures are isolated (one dead endpoint doesn't
  * block the others), and a 404/410 ("gone") prunes that subscription
- * from D1. Never throws — callers (the bell sweeper) fire-and-forget.
+ * from the database. Never throws — callers (the bell sweeper) fire-and-forget.
  * No-op when push is disabled.
  */
 export async function sendToUser(userId: string, payload: PushPayload): Promise<void> {

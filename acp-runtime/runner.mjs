@@ -224,7 +224,7 @@ async function api(method, path, body) {
 	for (;;) {
 		try {
 			// A bounded wait: an answer that never comes (lost on the way, a backend
-			// stuck on D1) must not park the runner forever. A retried POST is safe:
+			// stuck on a query) must not park the runner forever. A retried POST is safe:
 			// every runner route is idempotent or conditional on state.
 			const res = await fetch(API + path, {
 				method,

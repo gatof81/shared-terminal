@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -29,8 +29,8 @@ import {
 } from "./userQuotas.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockResolvedValue({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -169,9 +169,9 @@ describe("computeRunningAllocations", () => {
 				{ sessionId: "s3", status: "running" },
 			]),
 		} as never;
-		// listResourceCaps does one d1Query; return caps for s1 only so s3
+		// listResourceCaps does one dbQuery; return caps for s1 only so s3
 		// exercises the defaults path.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s1", cpu_limit: 1e9, mem_limit: 2 ** 30 }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -188,7 +188,7 @@ describe("computeRunningAllocations", () => {
 		} as never;
 		const totals = await computeRunningAllocations(sessions, "u1");
 		expect(totals).toEqual({ runningSessions: 0, cpuNanos: 0, memBytes: 0 });
-		expect(dbStubs.d1Query).not.toHaveBeenCalled();
+		expect(dbStubs.dbQuery).not.toHaveBeenCalled();
 	});
 });
 
@@ -198,14 +198,14 @@ describe("getUserQuotaRow / updateUserQuotas", () => {
 	});
 
 	it("updates only the supplied columns and reports row existence", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
 		});
 		const ok = await updateUserQuotas("u1", { maxSessions: 5, maxTotalCpu: null });
 		expect(ok).toBe(true);
-		const [sql, params] = dbStubs.d1Query.mock.calls[0] as unknown as [string, unknown[]];
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0] as unknown as [string, unknown[]];
 		expect(sql).toContain("max_sessions = ?");
 		expect(sql).toContain("max_total_cpu = ?");
 		expect(sql).not.toContain("max_total_mem");
@@ -214,7 +214,7 @@ describe("getUserQuotaRow / updateUserQuotas", () => {
 
 	it("empty patch is a no-op returning false", async () => {
 		expect(await updateUserQuotas("u1", {})).toBe(false);
-		expect(dbStubs.d1Query).not.toHaveBeenCalled();
+		expect(dbStubs.dbQuery).not.toHaveBeenCalled();
 	});
 });
 

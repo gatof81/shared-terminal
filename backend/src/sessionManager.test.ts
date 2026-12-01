@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -27,7 +27,7 @@ import {
 } from "./sessionManager.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
+	dbStubs.dbQuery.mockReset();
 });
 
 // Helper: a fully-formed `sessions` row that `rowToMeta` can handle.
@@ -52,12 +52,12 @@ describe("SessionManager.create — quota filter", () => {
 		// First call is the atomic INSERT … WHERE COUNT(*) < cap; second
 		// is the `get` that materialises the inserted row. We only care
 		// about the SQL shape on the first call.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
 		});
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "sess-new",
@@ -80,7 +80,7 @@ describe("SessionManager.create — quota filter", () => {
 		const mgr = new SessionManager();
 		await mgr.create({ userId: "u1", name: "test" });
 
-		const [insertSql] = dbStubs.d1Query.mock.calls[0]!;
+		const [insertSql] = dbStubs.dbQuery.mock.calls[0]!;
 		// `failed` is in the exclusion list — without this, a user with
 		// N typo'd postCreate hooks gets locked out at the cap with no
 		// /start path to recover (the 409 guard refuses failed sessions).
@@ -99,14 +99,14 @@ describe("SessionManager.create — quota filter", () => {
 describe("SessionManager.listAll", () => {
 	it("issues a single JOIN with the users table, newest-first, capped by ADMIN_LIST_LIMIT", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		await mgr.listAll();
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		const [sql, params] = dbStubs.d1Query.mock.calls[0]!;
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
 		// JOIN shape: every session row → owner row via FK.
 		expect(sql).toMatch(/FROM\s+sessions\s+s\s+JOIN\s+users\s+u\s+ON\s+u\.id\s*=\s*s\.user_id/i);
 		// Newest-first ordering for the dashboard.
@@ -120,7 +120,7 @@ describe("SessionManager.listAll", () => {
 
 	it("rehydrates rows into SessionMeta + ownerUsername", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ ...fakeSessionRow("s1", "u1"), username: "alice" }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -134,7 +134,7 @@ describe("SessionManager.listAll", () => {
 
 	it("returns [] when no sessions exist", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -148,14 +148,14 @@ describe("SessionManager.listAll", () => {
 describe("SessionManager.countByStatus", () => {
 	it("issues a single GROUP BY query with no parameters", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		await mgr.countByStatus();
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		const [sql, params] = dbStubs.d1Query.mock.calls[0]!;
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(sql).toMatch(
 			/SELECT\s+status,\s+COUNT\(\*\)\s+AS\s+n\s+FROM\s+sessions\s+GROUP\s+BY\s+status/i,
 		);
@@ -165,7 +165,7 @@ describe("SessionManager.countByStatus", () => {
 
 	it("returns zeros for every status the table has no rows for", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -174,9 +174,9 @@ describe("SessionManager.countByStatus", () => {
 		expect(counts).toEqual({ running: 0, stopped: 0, terminated: 0, failed: 0 });
 	});
 
-	it("rehydrates D1 rows into a fully-populated record", async () => {
+	it("rehydrates database rows into a fully-populated record", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{ status: "running", n: 12 },
 				{ status: "stopped", n: 4 },
@@ -198,7 +198,7 @@ describe("SessionManager.countByStatus", () => {
 		// Don't crash the admin dashboard — silently drop, route layer
 		// surfaces the typed shape.
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{ status: "running", n: 5 },
 				{ status: "creating", n: 2 }, // hypothetical future status
@@ -217,67 +217,67 @@ describe("SessionManager.countByStatus", () => {
 describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 	it("populates the cache on first assertOwnedBy and serves the second from memory", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		await mgr.assertOwnedBy("s-1", "u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		// Second call hits cache — no new D1 round-trip.
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		// Second call hits cache — no new database call.
 		await mgr.assertOwnedBy("s-1", "u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("assertOwnedBy short-circuits foreign-user requests via cache (negative fast path)", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		// Prime the cache with a successful assert.
 		await mgr.assertOwnedBy("s-1", "u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		// Foreign user — should 403 from cache, no D1 call.
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		// Foreign user — should 403 from cache, no database call.
 		await expect(mgr.assertOwnedBy("s-1", "u-foreigner")).rejects.toBeInstanceOf(ForbiddenError);
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("assertOwnership populates the cache as a side effect", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		const meta = await mgr.assertOwnership("s-1", "u-owner");
 		expect(meta.userId).toBe("u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 		// Now an assertOwnedBy for the same session is a cache hit.
 		await mgr.assertOwnedBy("s-1", "u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("assertOwnership short-circuits foreign-user requests via cache without fetching meta", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		await mgr.assertOwnedBy("s-1", "u-owner");
 		// Foreign user via assertOwnership — short-circuits without
-		// the `getOrThrow` D1 call. (The positive case can't
+		// the `getOrThrow` database call. (The positive case can't
 		// short-circuit — caller needs fresh meta — but the negative
 		// case absolutely can.)
 		await expect(mgr.assertOwnership("s-1", "u-foreigner")).rejects.toBeInstanceOf(ForbiddenError);
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("does NOT cache negative results (no row, session never existed)", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValue({
+		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -286,51 +286,51 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		await expect(mgr.assertOwnedBy("s-missing", "u")).rejects.toBeInstanceOf(NotFoundError);
 		// Caching the miss would extend a "session is starting" race
 		// window (a session that just spawned would 404 from cache for
-		// the TTL). Both calls must hit D1.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+		// the TTL). Both calls must hit the database.
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 	});
 
-	it("deleteRow invalidates the cache so the next assert hits D1 with the fresh state", async () => {
+	it("deleteRow invalidates the cache so the next assert hits the database with the fresh state", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		await mgr.assertOwnedBy("s-1", "u-owner");
 		// deleteRow is the only mutator that affects ownership today.
-		// 1 D1 call for the DELETE.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		// 1 database call for the DELETE.
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
 		});
 		await mgr.deleteRow("s-1");
 		// Subsequent assert must re-fetch — and find no row.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		await expect(mgr.assertOwnedBy("s-1", "u-owner")).rejects.toBeInstanceOf(NotFoundError);
 		// 1 (initial) + 1 (DELETE) + 1 (re-fetch) = 3.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(3);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(3);
 	});
 
-	it("expired entry triggers a fresh D1 call and re-populates the cache", async () => {
+	it("expired entry triggers a fresh database call and re-populates the cache", async () => {
 		const mgr = new SessionManager();
 		vi.useFakeTimers();
 		try {
-			dbStubs.d1Query.mockResolvedValue({
+			dbStubs.dbQuery.mockResolvedValue({
 				results: [fakeSessionRow("s-ttl", "u-owner")],
 				success: true,
 				meta: { changes: 0, duration: 0, last_row_id: 0 },
 			});
 			await mgr.assertOwnedBy("s-ttl", "u-owner");
-			expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+			expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 			vi.advanceTimersByTime(OWNERSHIP_CACHE_TTL_MS + 1);
 			await mgr.assertOwnedBy("s-ttl", "u-owner");
-			expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+			expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -340,7 +340,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		const mgr = new SessionManager();
 		vi.useFakeTimers();
 		try {
-			dbStubs.d1Query.mockResolvedValueOnce({
+			dbStubs.dbQuery.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
 				meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -349,13 +349,13 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 			vi.advanceTimersByTime(OWNERSHIP_CACHE_TTL_MS + 1);
 			// After TTL: assertCanObserveBy goes through expired-cleanup,
 			// fetches fresh meta, repopulates cache. Owner positive path.
-			dbStubs.d1Query.mockResolvedValueOnce({
+			dbStubs.dbQuery.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
 				meta: { changes: 0, duration: 0, last_row_id: 0 },
 			});
 			await mgr.assertCanObserveBy("s-1", "u-owner");
-			// Now the cache is fresh — next call hits cache, no D1.
+			// Now the cache is fresh — next call hits cache, no database call.
 			await mgr.assertCanObserveBy("s-1", "u-owner");
 		} finally {
 			vi.useRealTimers();
@@ -365,11 +365,11 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 	it("evicts oldest entry when cap is reached so memory is bounded", async () => {
 		// Fill cache to OWNERSHIP_CACHE_MAX, then add one more — first
 		// inserted must be evicted. We test the eviction by seeing the
-		// evicted session re-issue a D1 call on next assert (i.e. it's
+		// evicted session re-issue a database call on next assert (i.e. it's
 		// no longer in cache).
 		const mgr = new SessionManager();
 		// Prime first session.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-first", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -378,7 +378,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 
 		// Fill the rest with distinct ids; default mock returns the
 		// matching row so we don't need per-call mocks.
-		dbStubs.d1Query.mockImplementation(async (_sql, params) => {
+		dbStubs.dbQuery.mockImplementation(async (_sql, params) => {
 			const sid = (params as unknown[] | undefined)?.[0] as string;
 			return {
 				results: [fakeSessionRow(sid, "u-owner")],
@@ -390,32 +390,32 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 			await mgr.assertOwnedBy(`s-fill-${i}`, "u-owner");
 		}
 		// Initial s-first should now be evicted; assert re-issues a call.
-		const callsBefore = dbStubs.d1Query.mock.calls.length;
+		const callsBefore = dbStubs.dbQuery.mock.calls.length;
 		await mgr.assertOwnedBy("s-first", "u-owner");
-		expect(dbStubs.d1Query.mock.calls.length).toBeGreaterThan(callsBefore);
+		expect(dbStubs.dbQuery.mock.calls.length).toBeGreaterThan(callsBefore);
 	});
 });
 
 // ── assertCanObserve (#201b) ────────────────────────────────────────────────
 
 describe("SessionManager.assertCanObserve", () => {
-	it("returns meta on the owner positive path with one D1 call", async () => {
+	it("returns meta on the owner positive path with one database call", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		const meta = await mgr.assertCanObserve("s-1", "u-owner");
 		expect(meta.userId).toBe("u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("returns meta on the admin positive path (owner != observer, observer is_admin=1)", async () => {
 		const mgr = new SessionManager();
 		// Call 1: getOrThrow returns session owned by u-owner.
 		// Call 2: isUserAdmin(u-admin) → is_admin=1.
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
@@ -429,13 +429,13 @@ describe("SessionManager.assertCanObserve", () => {
 		const meta = await mgr.assertCanObserve("s-1", "u-admin");
 		expect(meta.userId).toBe("u-owner");
 		// isLeadOfUserViaGroup must NOT be called when admin already
-		// authorized — short-circuit ordering matters for D1 cost.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+		// authorized — short-circuit ordering matters for database cost.
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 	});
 
 	it("returns meta on the tech-lead positive path (not owner, not admin, leads owner's group)", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
@@ -453,12 +453,12 @@ describe("SessionManager.assertCanObserve", () => {
 			});
 		const meta = await mgr.assertCanObserve("s-1", "u-lead");
 		expect(meta.userId).toBe("u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(3);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(3);
 	});
 
 	it("throws ForbiddenError when observer is none of owner / admin / lead", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
@@ -479,7 +479,7 @@ describe("SessionManager.assertCanObserve", () => {
 
 	it("throws NotFoundError when the session row is missing", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -489,39 +489,39 @@ describe("SessionManager.assertCanObserve", () => {
 
 	it("populates the ownership cache as a side effect on the owner path", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		await mgr.assertCanObserve("s-1", "u-owner");
-		// Owner-only assertOwnedBy must now hit cache, no extra D1.
+		// Owner-only assertOwnedBy must now hit cache, no extra database call.
 		await mgr.assertOwnedBy("s-1", "u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 });
 
 // ── assertCanObserveBy (#201b void variant) ─────────────────────────────────
 
 describe("SessionManager.assertCanObserveBy", () => {
-	it("short-circuits the cached-owner positive path with zero D1 calls", async () => {
+	it("short-circuits the cached-owner positive path with zero database calls", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		// Prime the cache via assertOwnedBy.
 		await mgr.assertOwnedBy("s-1", "u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		// Observe by the cached owner — zero new D1 calls.
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		// Observe by the cached owner — zero new database calls.
 		await mgr.assertCanObserveBy("s-1", "u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("falls through to admin/lead lookups when observer != cached_owner", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -531,7 +531,7 @@ describe("SessionManager.assertCanObserveBy", () => {
 		// Observer is a different user — cache hit short-circuit doesn't
 		// apply. Fall through: getOrThrow (cached re-fetch happens since
 		// we don't have a meta-cache, just owner-cache) → isUserAdmin → isLead.
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
@@ -544,12 +544,12 @@ describe("SessionManager.assertCanObserveBy", () => {
 			});
 		await mgr.assertCanObserveBy("s-1", "u-admin");
 		// 1 (prime) + 2 (getOrThrow + isUserAdmin) = 3. isLead skipped.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(3);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(3);
 	});
 
 	it("throws ForbiddenError when no positive arm matches and the observer is uncached", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
@@ -574,21 +574,21 @@ describe("SessionManager.assertCanObserveBy", () => {
 // ── assertCanOperate (admin-operate #1) ─────────────────────────────────────
 
 describe("SessionManager.assertCanOperate", () => {
-	it("returns meta on the owner positive path with one D1 call", async () => {
+	it("returns meta on the owner positive path with one database call", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		const meta = await mgr.assertCanOperate("s-1", "u-owner");
 		expect(meta.userId).toBe("u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("returns meta on the admin positive path (owner != caller, caller is_admin=1)", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
@@ -601,12 +601,12 @@ describe("SessionManager.assertCanOperate", () => {
 			});
 		const meta = await mgr.assertCanOperate("s-1", "u-admin");
 		expect(meta.userId).toBe("u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 	});
 
 	it("throws ForbiddenError for a non-admin stranger — NO lead arm (unlike assertCanObserve)", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
@@ -617,16 +617,16 @@ describe("SessionManager.assertCanOperate", () => {
 				success: true,
 				meta: { changes: 0, duration: 0, last_row_id: 0 },
 			});
-		// Exactly 2 D1 calls: getOrThrow + isUserAdmin. A group-lead check
+		// Exactly 2 database calls: getOrThrow + isUserAdmin. A group-lead check
 		// (the 3rd call assertCanObserve would make) must NOT happen —
 		// operate has no lead arm.
 		await expect(mgr.assertCanOperate("s-1", "u-lead")).rejects.toBeInstanceOf(ForbiddenError);
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 	});
 
 	it("throws NotFoundError when the session row is missing", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -636,24 +636,24 @@ describe("SessionManager.assertCanOperate", () => {
 
 	it("populates the ownership cache on the owner path (subsequent assertOwnedBy hits cache)", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		await mgr.assertCanOperate("s-1", "u-owner");
 		await mgr.assertOwnedBy("s-1", "u-owner");
-		// Second call served from cache — still just the one D1 read.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		// Second call served from cache — still just the one database read.
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 });
 
 // ── assertCanOperateBy (admin-operate #1, void variant) ─────────────────────
 
 describe("SessionManager.assertCanOperateBy", () => {
-	it("short-circuits a cached owner hit with zero D1 calls", async () => {
+	it("short-circuits a cached owner hit with zero database calls", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -661,12 +661,12 @@ describe("SessionManager.assertCanOperateBy", () => {
 		// Prime the cache via assertCanOperate.
 		await mgr.assertCanOperate("s-1", "u-owner");
 		await mgr.assertCanOperateBy("s-1", "u-owner");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("authorizes an admin (owner != caller) via getOrThrow + isUserAdmin, no lead lookup", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,
@@ -678,12 +678,12 @@ describe("SessionManager.assertCanOperateBy", () => {
 				meta: { changes: 0, duration: 0, last_row_id: 0 },
 			});
 		await mgr.assertCanOperateBy("s-1", "u-admin");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 	});
 
 	it("throws ForbiddenError for a non-admin stranger", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
 				success: true,

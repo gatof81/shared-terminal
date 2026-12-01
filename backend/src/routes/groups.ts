@@ -9,7 +9,7 @@ import type { RouteContext } from "./shared.js";
 // Upper bound for any `user_id` we accept at the request boundary
 // (group lead / group member). UUIDs are 36 chars; the 128 cap is
 // headroom for any future ID format while keeping the value bounded
-// well below `assertUserExists`'s D1 round-trip cost on malformed
+// well below `assertUserExists`'s database call cost on malformed
 // input. Used by the admin-group routes; see the trim-first
 // validators there. #262 round 6 NIT.
 const USER_ID_MAX_LEN = 128;
@@ -181,7 +181,7 @@ export function registerGroupRoutes(router: Router, ctx: RouteContext): void {
 				// Parallelise the two reads so the outer `getById` fires
 				// concurrently with `listMembers` (which issues its own
 				// internal `getById` for the existence guard + the
-				// member query). D1 call count is the same — three —
+				// member query). The database call count is the same — three —
 				// but the wallclock drops from three serial hops to two
 				// (the outer getById and listMembers' inner getById
 				// finish together, then the member query runs alone).
@@ -302,7 +302,7 @@ export function registerGroupRoutes(router: Router, ctx: RouteContext): void {
 	// ── Lead-side group routes (#201c) ────────────────────────────────────────
 	// Two `/groups/mine[/sessions]` reads. `requireAuth` is provided by the
 	// `/groups` prefix mount above; no admin gate — a non-lead caller just
-	// gets `[]` back (the SQL is user-scoped). Both routes 500 on D1 error
+	// gets `[]` back (the SQL is user-scoped). Both routes 500 on database error
 	// rather than degrading silently to an empty list: the lead's "My
 	// groups" UI hides the entry-point when /groups/mine returns 0 rows,
 	// so silently swallowing a transient would make the UI disappear for

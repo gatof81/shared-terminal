@@ -1,6 +1,6 @@
 // acpStatusFeed.ts — keeps the agents registry (acpRegistry.ts) current
 // without any topic open, for the sidebar. Each read of /api/acp/agents is
-// three D1 queries, so the budget is:
+// three database queries, so the budget is:
 //
 // - The period: the registry is read when it is 30 s old — 15 s while a
 //   project's rail or a thread is on screen (`watchAcpAgents`: runner

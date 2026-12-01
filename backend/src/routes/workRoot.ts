@@ -24,7 +24,7 @@
  */
 
 import { WORK_ID_RE, type WorkRow, workView } from "../acp/works.js";
-import { d1Query } from "../db.js";
+import { dbQuery } from "../db.js";
 import { NotFoundError } from "../sessionManager.js";
 import { workRootExists } from "../workspaceFiles.js";
 
@@ -42,7 +42,7 @@ export async function resolveWorkParam(
 	if (raw === undefined) return undefined;
 	// A repeated param (array) or a malformed id can't name a work.
 	if (typeof raw !== "string" || !WORK_ID_RE.test(raw)) throw new NotFoundError();
-	const r = await d1Query<WorkRow & { agent: string }>(
+	const r = await dbQuery<WorkRow & { agent: string }>(
 		`SELECT w.*, a.name AS agent FROM agent_works w
 		 JOIN acp_agents a ON a.agent_id = w.agent_id
 		 WHERE w.owner_user_id = ? AND w.id = ? AND a.session_id = ? AND a.owner_user_id = w.owner_user_id

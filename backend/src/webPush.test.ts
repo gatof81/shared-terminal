@@ -145,7 +145,7 @@ describe("sendToUser", () => {
 	});
 
 	it("never throws when loading subscriptions fails", async () => {
-		subStubs.listSubscriptionsForUser.mockRejectedValueOnce(new Error("D1 down"));
+		subStubs.listSubscriptionsForUser.mockRejectedValueOnce(new Error("database down"));
 		await expect(
 			sendToUser("u1", { title: "t", body: "b", sessionId: "s1" }),
 		).resolves.toBeUndefined();

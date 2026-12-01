@@ -7,7 +7,7 @@
  * HTTP path is capped, the WS path is not. Without this, a bot sending
  * upgrade frames to `p<port>-<uuid>.<base>` with no `Origin` header
  * (which `isAllowedWsOrigin` allows for non-browser callers) reaches
- * `lookupDispatchTarget` once per attempt — a D1 round-trip per probe.
+ * `lookupDispatchTarget` once per attempt — a database read per probe.
  * Cloudflare WAF can absorb this at the edge but isn't guaranteed to
  * be configured on every deployment.
  *

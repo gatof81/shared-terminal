@@ -51,7 +51,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -295,7 +295,7 @@ describe("PATCH /sessions/:id/env", () => {
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toContain("PATH");
 		// Validation runs before the auth check — a malformed payload never
-		// costs a D1 round-trip.
+		// costs a database call.
 		expect(spies.assertCanOperate).not.toHaveBeenCalled();
 		expect(spies.updateEnvVars).not.toHaveBeenCalled();
 	});

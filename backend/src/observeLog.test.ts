@@ -1,13 +1,13 @@
 /**
  * observeLog.test.ts — unit tests for the observe-mode audit log
- * module (#201d). Stubs d1Query so each case drives the call sequence
+ * module (#201d). Stubs dbQuery so each case drives the call sequence
  * the module issues. Mirrors groups.test.ts / templates.test.ts setup.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -18,8 +18,8 @@ vi.mock("./db.js", () => dbStubs);
 import * as observeLog from "./observeLog.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockImplementation(async () => ({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 
 function mockNextRows(rows: unknown[], changes = 0): void {
-	dbStubs.d1Query.mockImplementationOnce(async () => ({
+	dbStubs.dbQuery.mockImplementationOnce(async () => ({
 		results: rows,
 		success: true,
 		meta: { changes, duration: 0, last_row_id: 0 },
@@ -43,7 +43,7 @@ describe("observeLog.recordObserveStart", () => {
 		// Pin the INSERT shape so a future refactor doesn't silently
 		// drop the denormalised owner column (the audit-fidelity hook
 		// for retention after session hard-delete).
-		const call = dbStubs.d1Query.mock.calls[0]!;
+		const call = dbStubs.dbQuery.mock.calls[0]!;
 		expect(call[0]).toMatch(/^INSERT INTO session_observe_log/);
 		const params = call[1] as string[];
 		expect(params).toHaveLength(5);
@@ -63,22 +63,22 @@ describe("observeLog.recordObserveStart", () => {
 	it("inserts mode='operate' when passed, selecting the column in the INSERT (#admin-operate)", async () => {
 		mockNextRows([], 1);
 		await observeLog.recordObserveStart("u-admin", "s-1", "u-owner", "operate");
-		const call = dbStubs.d1Query.mock.calls[0]!;
+		const call = dbStubs.dbQuery.mock.calls[0]!;
 		expect(call[0]).toMatch(/INSERT INTO session_observe_log .*mode/);
 		const params = call[1] as string[];
 		expect(params).toHaveLength(5);
 		expect(params[4]).toBe("operate");
 	});
 
-	it("propagates a D1 INSERT failure so wsHandler can abort the attach", async () => {
+	it("propagates a database INSERT failure so wsHandler can abort the attach", async () => {
 		// The audit-trail invariant requires every observe to be logged.
 		// Swallowing INSERT failure here would let observe sessions
 		// proceed unaudited — the failure must bubble.
-		dbStubs.d1Query.mockImplementationOnce(async () => {
-			throw new Error("D1 transient");
+		dbStubs.dbQuery.mockImplementationOnce(async () => {
+			throw new Error("database transient");
 		});
 		await expect(observeLog.recordObserveStart("u-lead", "s-1", "u-owner")).rejects.toThrow(
-			"D1 transient",
+			"database transient",
 		);
 	});
 });
@@ -89,7 +89,7 @@ describe("observeLog.recordObserveEnd", () => {
 	it("UPDATEs ended_at with the WHERE-ended-at-IS-NULL idempotency guard", async () => {
 		mockNextRows([], 1);
 		await observeLog.recordObserveEnd("log-1");
-		const call = dbStubs.d1Query.mock.calls[0]!;
+		const call = dbStubs.dbQuery.mock.calls[0]!;
 		// Pin both the SET and the WHERE shapes — the idempotency
 		// contract is "second call on the same id is a no-op", which
 		// the WHERE l.ended_at IS NULL clause enforces. Removing it
@@ -131,7 +131,7 @@ describe("observeLog.listForSession", () => {
 		expect(list[0]?.startedAt).toBeInstanceOf(Date);
 		expect(list[0]?.endedAt).toBeInstanceOf(Date);
 		// Bound parameters: session id only.
-		expect(dbStubs.d1Query.mock.calls[0]![1]).toEqual(["s-1"]);
+		expect(dbStubs.dbQuery.mock.calls[0]![1]).toEqual(["s-1"]);
 	});
 
 	it("surfaces in-progress observers via endedAt: null", async () => {
@@ -157,7 +157,7 @@ describe("observeLog.listForSession", () => {
 	it("issues the ORDER BY started_at DESC + LIMIT clause", async () => {
 		mockNextRows([]);
 		await observeLog.listForSession("s-1");
-		const call = dbStubs.d1Query.mock.calls[0]!;
+		const call = dbStubs.dbQuery.mock.calls[0]!;
 		expect(call[0]).toMatch(/ORDER BY l\.started_at DESC LIMIT 500/);
 	});
 
@@ -185,7 +185,7 @@ describe("observeLog.listForSession", () => {
 			},
 		]);
 		const list = await observeLog.listForSession("s-1");
-		expect(dbStubs.d1Query.mock.calls[0]![0]).toMatch(/l\.mode/);
+		expect(dbStubs.dbQuery.mock.calls[0]![0]).toMatch(/l\.mode/);
 		expect(list[0]?.mode).toBe("operate");
 		// Anything that isn't exactly 'operate' reads as 'observe'.
 		expect(list[1]?.mode).toBe("observe");
@@ -218,7 +218,7 @@ describe("observeLog.listAll", () => {
 		expect(list[0]?.observerUsername).toBe("alice");
 		expect(list[0]?.ownerUsername).toBe("bob");
 		// Pin the JOIN shape — admin view depends on both joins firing.
-		const sql = dbStubs.d1Query.mock.calls[0]![0]!;
+		const sql = dbStubs.dbQuery.mock.calls[0]![0]!;
 		expect(sql).toMatch(/LEFT JOIN users obs/);
 		expect(sql).toMatch(/LEFT JOIN users own/);
 		expect(sql).toMatch(/ORDER BY l\.started_at DESC LIMIT 500/);

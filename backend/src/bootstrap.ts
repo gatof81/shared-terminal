@@ -3,12 +3,12 @@
  *
  * The runner itself lives on `DockerManager` (it needs the
  * Dockerode client + the same `execOneShot` plumbing every other
- * tmux/docker command uses). This module owns the D1 side: the
+ * tmux/docker command uses). This module owns the database side: the
  * atomic `bootstrapped_at` gate that ensures `postCreate` runs
  * exactly once per session, no matter how many concurrent
  * `start()` calls race in.
  *
- * `postStart` has no D1 gate — by design it runs on every container
+ * `postStart` has no database gate — by design it runs on every container
  * start (a daemon that should die with the container, like
  * `npm run dev` or `code tunnel`).
  *
@@ -26,7 +26,7 @@ import { runGitIdentity } from "./bootstrap/gitIdentity.js";
 import { runPortReadinessProbes } from "./bootstrap/portReadiness.js";
 import { runWriteEnvFile } from "./bootstrap/writeEnvFile.js";
 import { releaseBootstrapHold } from "./bootstrapHold.js";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
 import type { DockerManager } from "./dockerManager.js";
 import { logger } from "./logger.js";
 import { decryptStoredEntries, getSessionConfig } from "./sessionConfig.js";
@@ -71,19 +71,19 @@ export const BOOTSTRAP_LOG_MAX_BYTES = 64 * 1024;
  *   - a respawn after a hard-fail can NOT silently re-run the hook
  *     (the row stays at `bootstrapped_at = NULL` until the user
  *     explicitly recreates the session),
- *   - if D1 is briefly unavailable we surface the failure to the
+ *   - if the UPDATE fails we surface the failure to the
  *     caller rather than silently letting two postCreates run.
  *
  * The hook command itself runs BEFORE this UPDATE so a partial run
  * that crashed the backend mid-flight still leaves the gate open
  * for the next attempt — matching the issue-#185 hard-fail
  * semantics ("the row stays so the user can read the streamed
- * log"). Using SQLite-serialised semantics on D1 — same pattern
+ * log"). Using SQLite's serialised semantics — same pattern
  * as the invite-mint and session-quota INSERTs — so the
  * `meta.changes === 1` predicate is the source of truth.
  */
 export async function markBootstrapped(sessionId: string): Promise<boolean> {
-	const result = await d1Query(
+	const result = await dbQuery(
 		"UPDATE session_configs SET bootstrapped_at = datetime('now') " +
 			"WHERE session_id = ? AND bootstrapped_at IS NULL",
 		[sessionId],
@@ -290,7 +290,7 @@ export class BootstrapBroadcaster {
 		if (s.gcTimer) clearTimeout(s.gcTimer);
 		// `unref()` so a pending GC timer never holds the process open
 		// during shutdown. Loss of the entry on shutdown is fine —
-		// nothing in D1 depends on the in-memory replay buffer.
+		// nothing in the database depends on the in-memory replay buffer.
 		s.gcTimer = setTimeout(() => {
 			this.states.delete(sessionId);
 		}, POST_DONE_RETENTION_MS).unref();
@@ -364,7 +364,7 @@ interface BootstrapRunCfg {
 	postCreateCmd?: string;
 	postStartCmd?: string;
 	/** True iff any of {repo, gitIdentity, dotfiles, agentSeed} is
-	 *  configured — the hint that gates the `getSessionConfig` D1
+	 *  configured — the hint that gates the `getSessionConfig` database
 	 *  fetch. Renamed from the older `hasRepo` (#214 round 2)
 	 *  because 191b adds three more stages that all need the
 	 *  config row. The route computes this from `validatedConfig`. */
@@ -511,7 +511,7 @@ async function runBootstrapPipeline(
 	};
 
 	// Persist the accumulated log on a terminal event (success or
-	// failure). Best-effort: if D1 hiccups, we log a warning and let
+	// failure). Best-effort: if the database hiccups, we log a warning and let
 	// the broadcaster's terminal message go out anyway — the WS modal
 	// shows everything regardless, and a missing log column is the
 	// pre-#274 behaviour.
@@ -631,7 +631,7 @@ async function runBootstrapPipeline(
 
 	// Load config once if any stage needs it. The hint gates this so
 	// postCreate-only sessions (the pre-#188 steady-state) don't pay
-	// for the D1 round-trip; it's only "free" for sessions that
+	// for the database call; it's only "free" for sessions that
 	// genuinely have config-driven bootstrap stages to run.
 	let config: Awaited<ReturnType<typeof getSessionConfig>> = null;
 	if (cfg.hasBootstrapConfig) {
@@ -721,7 +721,7 @@ async function runBootstrapPipeline(
 		//   2. The decrypt call lives INSIDE `runStage`'s lambda, not
 		//      hoisted into a const above it. `decryptSecret` throws
 		//      on AES-GCM tag mismatch (tampered ciphertext, wrong
-		//      key after rotation, D1 corruption); the throw must be
+		//      key after rotation, database corruption); the throw must be
 		//      caught by `runStage`'s try/catch so it lands as a
 		//      `fail` broadcast with stage="writeEnvFile" AND
 		//      `failSession` flips status to `failed` + kills the
@@ -779,7 +779,7 @@ async function runBootstrapPipeline(
 	} catch (err) {
 		logger.error(
 			`[bootstrap] markBootstrapped failed for session ${sessionId}: ${(err as Error).message}. ` +
-				"Hook ran successfully but the gate is unset — operator should manually update D1.",
+				"Hook ran successfully but the gate is unset — operator should manually update the database.",
 		);
 	}
 	// The workspace is complete (postCreate included): an ACP agent's runner
@@ -833,7 +833,7 @@ async function runBootstrapPipeline(
 	// Persist the captured log on success too — a user who configured
 	// a postCreate and wants to see what `npm install` printed can
 	// inspect after the modal closes. Same best-effort shape as the
-	// failure branch (warn on D1 hiccup, don't gate the terminal
+	// failure branch (warn on database hiccup, don't gate the terminal
 	// broadcast on it).
 	await persistLog();
 	broadcaster.finish(sessionId, { type: "done", success: true });
@@ -862,7 +862,7 @@ async function failSession(
 	} catch (err) {
 		logger.error(
 			`[bootstrap] CRITICAL: could not flip session ${sessionId} to failed: ${(err as Error).message}. ` +
-				"Container will still be killed below; row likely shows running. Manual D1 update needed.",
+				"Container will still be killed below; row likely shows running. Manual database update needed.",
 		);
 	}
 	await sessionLifecycleLock

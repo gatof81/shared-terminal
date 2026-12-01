@@ -25,29 +25,29 @@
  * deferred table-rebuild ticket.
  */
 
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
 
 // ── Dispatch-target cache (#238) ────────────────────────────────────────────
 //
 // The dispatcher's hot path is `lookupDispatchTarget(sessionId, port)` —
-// called per request to `https://p<port>-<sessionId>.<base>`. CLAUDE.md is
-// explicit that every `d1Query` is an HTTP round-trip to Cloudflare; without
-// a cache, hot-reload spam against a Vite dev server (~one request per file
-// edit, plus all the asset follow-ups) burns one D1 round-trip per asset
-// even though the row hasn't changed.
+// called per request to `https://p<port>-<sessionId>.<base>`. every
+// `dbQuery` waits its turn on the one connection; without a cache,
+// hot-reload spam against a Vite dev server (~one request per file edit,
+// plus all the asset follow-ups) burns one query per asset even though the
+// row hasn't changed.
 //
 // Cache shape: `Map<sessionId, { byContainerPort, expiresAt }>` where
 // `byContainerPort` is the FULL set of dispatch targets for the running
 // session. We populate the whole set on first miss because:
 //   - the SELECT cost of `WHERE session_id = ?` (no port filter) is the
-//     same one round-trip as the per-port shape, and
+//     same one query as the per-port shape, and
 //   - typical dev-loop traffic hits 2–3 ports for the same session in
 //     close succession (app + WS + asset proxy), so per-port caching
-//     would still incur 2–3 D1 hits where per-session caching incurs 1.
+//     would still incur 2–3 database hits where per-session caching incurs 1.
 //
 // Invalidation is event-driven: `setPortMappings` and `clearPortMappings`
 // (the only writers, called from spawn / startContainer / reconcile / kill
-// / stopContainer) call `invalidateCache` before AND after their D1 work.
+// / stopContainer) call `invalidateCache` before AND after their database work.
 // Before-and-after is belt-and-suspenders: a concurrent lookup that lands
 // between the DELETE and the first INSERT in `setPortMappings` would
 // otherwise re-populate the cache from the half-updated table; the
@@ -88,7 +88,7 @@ const cache = new Map<string, CacheEntry>();
 // Monotonic write counter (#299) — see the cache header comment. A single
 // global counter, not per-session: an invalidate for an unrelated session
 // also makes an in-flight lookup skip its populate, but that only costs an
-// occasional extra D1 round-trip (the data wasn't actually stale), and
+// occasional extra database call (the data wasn't actually stale), and
 // writes are session-lifecycle events (spawn / stop / kill / reconcile /
 // PATCH ports) — rare next to dispatch reads. The global counter keeps the
 // bookkeeping to one number with no per-session memory growth.
@@ -147,8 +147,8 @@ export interface DispatchTarget {
 }
 
 /**
- * Replace all mappings for `sessionId` with `mappings`. D1 has no
- * multi-statement transaction primitive on the HTTP API, so this
+ * Replace all mappings for `sessionId` with `mappings`. `dbQuery`
+ * has no transaction across calls, so this
  * sequences DELETE then per-row INSERT — emphatically NOT atomic. A
  * backend crash mid-sequence can leave the table empty (DELETE
  * succeeded, INSERTs didn't); the next spawn / reconcile rewrites it
@@ -156,13 +156,13 @@ export interface DispatchTarget {
  * a torn read from proxying to a stale host port in the meantime.
  */
 export async function setPortMappings(sessionId: string, mappings: PortMapping[]): Promise<void> {
-	// Invalidate before AND after the D1 work — see the cache header
+	// Invalidate before AND after the database work — see the cache header
 	// comment for the concurrent-lookup race this defends against.
 	invalidateCache(sessionId);
 	try {
-		await d1Query("DELETE FROM sessions_port_mappings WHERE session_id = ?", [sessionId]);
+		await dbQuery("DELETE FROM sessions_port_mappings WHERE session_id = ?", [sessionId]);
 		for (const m of mappings) {
-			await d1Query(
+			await dbQuery(
 				"INSERT INTO sessions_port_mappings (session_id, container_port, host_port, is_public) VALUES (?, ?, ?, ?)",
 				[sessionId, m.containerPort, m.hostPort, m.isPublic ? 1 : 0],
 			);
@@ -184,7 +184,7 @@ export async function setPortMappings(sessionId: string, mappings: PortMapping[]
  * adjacent PR. PR #223 round 5 NIT.
  */
 export async function getPortMappings(sessionId: string): Promise<PortMapping[]> {
-	const result = await d1Query<{ container_port: number; host_port: number; is_public: number }>(
+	const result = await dbQuery<{ container_port: number; host_port: number; is_public: number }>(
 		"SELECT container_port, host_port, is_public FROM sessions_port_mappings WHERE session_id = ? ORDER BY container_port",
 		[sessionId],
 	);
@@ -198,7 +198,7 @@ export async function getPortMappings(sessionId: string): Promise<PortMapping[]>
 /** Drop all mappings for `sessionId`. Idempotent — no-op if none exist. */
 export async function clearPortMappings(sessionId: string): Promise<void> {
 	invalidateCache(sessionId);
-	await d1Query("DELETE FROM sessions_port_mappings WHERE session_id = ?", [sessionId]);
+	await dbQuery("DELETE FROM sessions_port_mappings WHERE session_id = ?", [sessionId]);
 	invalidateCache(sessionId);
 }
 
@@ -226,7 +226,7 @@ export async function lookupDispatchTarget(
 		return cached.byContainerPort.get(containerPort) ?? null;
 	}
 	if (cached) {
-		// Expired entry — drop before the await so an empty D1 result
+		// Expired entry — drop before the await so an empty database result
 		// (session stopped, no mappings) leaves a clean map. Without
 		// this, the empty-result branch below returns null without
 		// touching the cache, and the stale expired entry would
@@ -245,8 +245,8 @@ export async function lookupDispatchTarget(
 	// round-trip. Same JOIN as before, minus the per-port WHERE clause —
 	// the per-port lookup is satisfied from the populated map below. This
 	// shape means a follow-up `lookupDispatchTarget(sessionId, otherPort)`
-	// hits the cache instead of issuing a second D1 call.
-	const result = await d1Query<{
+	// hits the cache instead of issuing a second database call.
+	const result = await dbQuery<{
 		container_port: number;
 		container_name: string;
 		is_public: number;
@@ -294,7 +294,7 @@ export async function lookupDispatchTarget(
  * `host_port` is vestigial (the column is kept `NOT NULL` to avoid a
  * destructive table rebuild — see `db.ts`); we write the container port into
  * it so the column stays populated and any legacy reader sees a sane value.
- * Pure helper, no D1.
+ * Pure helper, no database call.
  */
 export function mappingsFromConfig(
 	ports: ReadonlyArray<{ container: number; public: boolean }>,

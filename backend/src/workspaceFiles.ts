@@ -239,7 +239,7 @@ function resolveLexically(
 ): Resolved | WorkspaceFsError {
 	const rootAbs = nodePath.resolve(WORKSPACE_ROOT);
 	const sessionRoot = nodePath.resolve(rootAbs, sessionId);
-	// Defence-in-depth: the session id comes from a D1 row the caller
+	// Defence-in-depth: the session id comes from a database row the caller
 	// already ownership-checked, but a traversal-shaped or dot-prefixed id
 	// must never select `.uploads` / `.tmp-uploads` / another tenant's dir.
 	if (nodePath.dirname(sessionRoot) !== rootAbs || nodePath.basename(sessionRoot).startsWith(".")) {

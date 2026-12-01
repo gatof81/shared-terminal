@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -12,8 +12,8 @@ vi.mock("./db.js", () => dbStubs);
 import { IdleSweeper, listRunningSessionIds } from "./idleSweeper.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockImplementation(async () => ({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -45,7 +45,7 @@ function makeSweeper(opts?: {
 }
 
 function mockRunningWithTtl(rows: { session_id: string; idle_ttl_seconds: number }[]) {
-	dbStubs.d1Query.mockImplementationOnce(async () => ({
+	dbStubs.dbQuery.mockImplementationOnce(async () => ({
 		results: rows,
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -315,7 +315,7 @@ describe("IdleSweeper.getStats", () => {
 
 describe("listRunningSessionIds", () => {
 	it("returns an empty array when no running sessions exist", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -324,7 +324,7 @@ describe("listRunningSessionIds", () => {
 	});
 
 	it("returns the session_id column from the running rows", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ session_id: "a" }, { session_id: "b" }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -334,7 +334,7 @@ describe("listRunningSessionIds", () => {
 
 	it("queries with WHERE status = 'running'", async () => {
 		await listRunningSessionIds();
-		const [sql] = dbStubs.d1Query.mock.calls[0]!;
+		const [sql] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(sql).toMatch(/WHERE status = 'running'/);
 	});
 });

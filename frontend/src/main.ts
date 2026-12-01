@@ -826,7 +826,7 @@ sidebarRefreshBtn.addEventListener("click", async () => {
 const AUTO_POLL_INTERVAL_MS = 5_000;
 // Observables (#394) refresh on every 6th tick (30 s): group membership
 // and member-session churn is far slower than per-container usage
-// stats, and each fetch is an extra D1 JOIN — keep it off the 5 s hot
+// stats, and each fetch is an extra database JOIN — keep it off the 5 s hot
 // path. The in-between ticks still re-RENDER from cache below, because
 // the dedupe against the user's own session list consumes state the
 // 5 s poll just refreshed.
@@ -838,7 +838,7 @@ let autoPollStalled = 0;
 // With every session and the session list covered — a project's space on
 // screen, not its Herramientas — the list is read on every 3rd tick (15 s):
 // nothing on screen shows it but the reachability light, which then reacts
-// that much later (accepted). Each read is a D1 query. Uncovering the list or
+// that much later (accepted). Each read is a database query. Uncovering the list or
 // a session reads at once (watchSessionsInSight).
 const OUT_OF_SIGHT_EVERY_N_TICKS = 3;
 // Timer ticks skipped out of sight since the last read.

@@ -23,7 +23,7 @@
  */
 
 import { z } from "zod";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
 import { DEFAULT_MEMORY_BYTES, DEFAULT_NANO_CPUS } from "./dockerManager.js";
 import { logger } from "./logger.js";
 import {
@@ -116,7 +116,7 @@ export class UserQuotaExceededError extends Error {
 // ── Reads ───────────────────────────────────────────────────────────────────
 
 export async function getUserQuotaRow(userId: string): Promise<UserQuotaRow | null> {
-	const result = await d1Query<UserQuotaRow>(
+	const result = await dbQuery<UserQuotaRow>(
 		"SELECT max_sessions, max_total_cpu, max_total_mem FROM users WHERE id = ?",
 		[userId],
 	);
@@ -148,8 +148,8 @@ export function effectiveSessionAllocation(caps: {
 }
 
 /**
- * Sum of the caller's RUNNING sessions' effective allocations. Two D1
- * round-trips (session list + batched caps read) on top of POST
+ * Sum of the caller's RUNNING sessions' effective allocations. Two database
+ * calls (session list + batched caps read) on top of POST
  * /sessions' existing cost — create is not a hot path.
  */
 export async function computeRunningAllocations(
@@ -157,7 +157,7 @@ export async function computeRunningAllocations(
 	userId: string,
 	// Callers that already hold the user's session list (GET /quotas
 	// needs it for the active count too) pass it in to skip the second
-	// identical D1 round-trip.
+	// identical database call.
 	preloaded?: Array<{ sessionId: string; status: string }>,
 ): Promise<RunningAllocations> {
 	const all = preloaded ?? (await sessions.listForUser(userId));
@@ -268,7 +268,7 @@ export async function updateUserQuotas(userId: string, patch: QuotaPatch): Promi
 	}
 	if (sets.length === 0) return false;
 	params.push(userId);
-	const result = await d1Query(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, params);
+	const result = await dbQuery(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, params);
 	return result.meta.changes === 1;
 }
 
@@ -285,7 +285,7 @@ export interface AdminUserRow {
 /** Cross-user list for the admin dashboard. Bounded like ADMIN_LIST_LIMIT
  *  — a deployment with >500 users has outgrown this dashboard. */
 export async function listUsersWithQuotas(): Promise<AdminUserRow[]> {
-	const result = await d1Query<AdminUserRow>(
+	const result = await dbQuery<AdminUserRow>(
 		`SELECT id, username, is_admin, created_at, max_sessions, max_total_cpu, max_total_mem
                  FROM users ORDER BY created_at ASC LIMIT 500`,
 	);

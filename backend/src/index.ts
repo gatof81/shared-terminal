@@ -65,7 +65,7 @@ const TRUST_PROXY_RAW = process.env.TRUST_PROXY;
 // Node ends the process on an unhandled rejection, and Express 4 turns every
 // async handler that rejects into one (it never reaches the error handler).
 // So one request could take the backend down for everybody: on 2026-11-27,
-// with D1's daily quota spent, a GET /auth/status did (#794). Log and go on —
+// with the database refusing every call, a GET /auth/status did (#794). Log and go on —
 // that request gets no answer, the rest keep working. Not a replacement for
 // catching: a handler must still answer its own errors. Failures of the boot
 // itself still end the process (`start().catch` below); uncaughtException is
@@ -226,7 +226,7 @@ const portDispatcher = createPortDispatcher({
 // this, a bot sending upgrade frames with no Origin header (which
 // `isAllowedWsOrigin` allows for non-browser callers like webhook
 // senders) reaches `lookupDispatchTarget` per attempt — uncapped
-// D1 budget burn. 60/min/IP is tighter than the HTTP 300/min
+// database work. 60/min/IP is tighter than the HTTP 300/min
 // because each upgrade is more expensive and legitimate clients
 // open far fewer. PR #223 round 4 SHOULD-FIX.
 const dispatcherWsUpgradeLimiter = createWsUpgradeRateLimiter({
@@ -252,10 +252,10 @@ if (trustProxyValue !== undefined) {
 	logger.info("[server] trust proxy = unset (req.ip will be the socket address)");
 }
 // #190 PR 190c — in-process rate limit on the dispatcher namespace.
-// The dispatcher costs at minimum one D1 round-trip per request
+// The dispatcher costs at minimum one database read per request
 // (lookupDispatchTarget) and `public: true` ports are intentionally
 // unauthenticated — without a backstop, an attacker who learns the
-// host shape can flood D1 indefinitely (and hammer the container app
+// host shape can flood the database indefinitely (and hammer the container app
 // behind a public port). Cloudflare Tunnel can supply WAF rules at
 // the edge, but this is the in-process belt-and-braces for any
 // deployment without that layer configured. `skip` short-circuits
@@ -265,7 +265,7 @@ if (trustProxyValue !== undefined) {
 // upgrades bypass Express middleware entirely (handled in the
 // `server.on('upgrade')` event below), so this limiter applies only
 // to HTTP — WS rate-limit is a future follow-up if it bites. Mounted
-// BEFORE the dispatcher so a 429 short-circuits before any D1 call.
+// BEFORE the dispatcher so a 429 short-circuits before any database call.
 // PR #223 round 3 SHOULD-FIX.
 const dispatcherLimiter = rateLimit({
 	windowMs: 60 * 1000,
@@ -518,7 +518,7 @@ function shutdown() {
 	// even if `start()` never ran.
 	idleSweeper.stop();
 	// #355 — same reason: stop the bell sweeper so a sweep can't fire a
-	// docker exec / D1 query / push mid-teardown. Null when push disabled
+	// docker exec / database query / push mid-teardown. Null when push disabled
 	// (never started). PR #417 review SHOULD-FIX.
 	bellSweeper?.stop();
 
@@ -548,12 +548,12 @@ function shutdown() {
 	// bootstrap — the normal deploy shape — stranded the session
 	// half-provisioned at status='running' with bootstrapped_at NULL,
 	// a state nothing ever resumes or reports. The drain is a couple of
-	// D1 writes plus a docker kill per run, bounded by the watchdog
+	// database writes plus a docker kill per run, bounded by the watchdog
 	// below. (SIGKILL still strands — no drain can run; documented on
 	// drainInFlightBootstraps.)
 	const bootstrapsDrained = drainInFlightBootstraps();
 	// Watchdog: if a client stalls its close handshake, the bootstrap
-	// drain wedges on Docker/D1, or some other handle keeps the event
+	// drain wedges on Docker or the database, or some other handle keeps the event
 	// loop alive, exit anyway after a grace period instead of hanging
 	// the orchestrator's stop timeout.
 	const watchdog = setTimeout(() => {
@@ -565,7 +565,7 @@ function shutdown() {
 	server.close(() => {
 		// Exit only after BOTH the HTTP server is closed AND the bootstrap
 		// drain has settled — server.close alone would exit(0) out from
-		// under the drain's in-flight D1 writes. `finally` (not `then`):
+		// under the drain's in-flight database writes. `finally` (not `then`):
 		// drainInFlightBootstraps never rejects today (Promise.allSettled
 		// inside), but the exit must not hinge on that staying true.
 		void Promise.allSettled([bootstrapsDrained])

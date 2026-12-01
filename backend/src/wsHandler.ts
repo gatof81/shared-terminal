@@ -185,9 +185,9 @@ export function handleWsConnection(
 	const tabId = rawTab;
 
 	// Optional geometry hint from the client. Used in lieu of
-	// session.cols/rows (the persisted last-good size from D1) so
+	// session.cols/rows (the persisted last-good size from the database) so
 	// capture-pane runs at the actual viewport size on this attach;
-	// otherwise the replay arrives at D1's stored size and the user
+	// otherwise the replay arrives at the database's stored size and the user
 	// sees mis-aligned columns until something fires a frontend
 	// resize. Bounds match POST /sessions (TERMINAL_DIM_MAX shared
 	// from routes.ts so both validators move together).
@@ -296,7 +296,7 @@ export function handleWsConnection(
 		//   - For observe attaches, recordObserveEnd() flips the audit
 		//     row's `ended_at`. The UPDATE is idempotent (WHERE
 		//     ended_at IS NULL), so a duplicate call is a no-op. Errors
-		//     during the D1 UPDATE are logged and swallowed: a transient
+		//     during the database UPDATE are logged and swallowed: a transient
 		//     at close time shouldn't crash teardown or leak via
 		//     uncaughtException.
 		let observeLogId: string | null = null;
@@ -371,7 +371,7 @@ export function handleWsConnection(
 		//     re-throw so the catch block runs ws.close(1011).
 		// Skip the audit-row INSERT if the socket already went away during
 		// attach() — no point recording an observe we'd immediately have to
-		// close, and it avoids a D1 round-trip on a dead connection.
+		// close, and it avoids a database call on a dead connection.
 		if (isAudited && !closedDuringSetup) {
 			const auditMode = isAdminOperating ? "operate" : "observe";
 			try {
@@ -449,7 +449,7 @@ export function handleWsConnection(
 					// in `s.clientSizes` so a resize would already
 					// no-op at the docker layer, but dropping it at
 					// the WS layer matches the input-drop posture and
-					// avoids the unnecessary D1 round-trip via
+					// avoids the unnecessary database call via
 					// `recomputeSize` for a no-op call.
 					if (isObserverNotOwner) break;
 					if (msg.cols > 0 && msg.rows > 0) {

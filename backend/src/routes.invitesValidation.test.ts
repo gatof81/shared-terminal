@@ -5,7 +5,7 @@
  * Pins three route-owned behaviours that no module test covers:
  *   - DELETE /invites/:hash rejects a non-64-lowercase-hex hash with
  *     400 BEFORE any db call (the guard exists so probes never reach
- *     D1 — a regression here silently re-opens that round-trip);
+ *     the database — a regression here silently re-opens that round-trip);
  *   - POST /invites maps InviteQuotaExceededError to 429;
  *   - DELETE maps revokeInvite() === false to a deliberately vague 404
  *     (missing vs already-used must stay indistinguishable on the wire).
@@ -53,7 +53,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -173,7 +173,7 @@ describe("POST /invites — error mapping", () => {
 
 	it("maps an unexpected createInvite throw to a generic 500", async () => {
 		await spinUp();
-		authStubs.createInvite.mockRejectedValue(new Error("D1 detail"));
+		authStubs.createInvite.mockRejectedValue(new Error("database detail"));
 		const res = await fetch(`${baseUrl}/api/invites`, { method: "POST" });
 		expect(res.status).toBe(500);
 		const body = (await res.json()) as { error: string };

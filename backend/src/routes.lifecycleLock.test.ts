@@ -42,7 +42,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },

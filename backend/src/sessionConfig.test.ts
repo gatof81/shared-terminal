@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock d1Query before importing the module under test so the persistence
-// helpers exercise the same code path as production without hitting D1.
+// Mock dbQuery before importing the module under test so the persistence
+// helpers exercise the same code path as production without hitting the database.
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -29,8 +29,8 @@ import {
 } from "./sessionConfig.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockImplementation(async () => ({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -933,7 +933,7 @@ describe("isEmptyConfig", () => {
 	it("returns false when any field is defined", () => {
 		expect(isEmptyConfig({ cpuLimit: 1 })).toBe(false);
 		// An empty array is itself a defined value (jsonOrNull will
-		// collapse it to NULL on the way to D1, but isEmptyConfig is
+		// collapse it to NULL on the way to the database, but isEmptyConfig is
 		// only the "skip the INSERT entirely" predicate).
 		expect(isEmptyConfig({ envVars: [] })).toBe(false);
 	});
@@ -949,8 +949,8 @@ describe("persistSessionConfig", () => {
 			repo: { url: "https://example.com/r", auth: "none" },
 		};
 		await persistSessionConfig("sess-1", config);
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		const [sql, params] = dbStubs.d1Query.mock.calls[0]!;
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(sql).toMatch(/INSERT INTO session_configs/);
 		expect(sql).toMatch(/ON CONFLICT\(session_id\) DO UPDATE/);
 		// First param is the session id; structured fields land as their
@@ -983,7 +983,7 @@ describe("persistSessionConfig", () => {
 	// would silently never fire (a data-loss-class regression).
 	it("must NOT include bootstrapped_at in the INSERT column list", async () => {
 		await persistSessionConfig("sess-bootstrap", { cpuLimit: 1 });
-		const [sql, params] = dbStubs.d1Query.mock.calls[0]!;
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(sql).not.toMatch(/bootstrapped_at/);
 		// Defensive cross-check: the params length must match the column
 		// count, so a future caller adding bootstrapped_at to either side
@@ -994,12 +994,12 @@ describe("persistSessionConfig", () => {
 		expect((params as unknown[]).length).toBe(16);
 	});
 
-	it("collapses empty array sub-records to NULL (no D1 row bloat)", async () => {
+	it("collapses empty array sub-records to NULL (no database row bloat)", async () => {
 		await persistSessionConfig("sess-empty", {
 			ports: [],
 			envVars: [],
 		});
-		const [, params] = dbStubs.d1Query.mock.calls[0]!;
+		const [, params] = dbStubs.dbQuery.mock.calls[0]!;
 		// Position layout (post-#190 PR 190a):
 		//   [7] repos_json, [8] ports_json, [9] allow_privileged_ports,
 		//   [10] env_vars_json, [11] auth_json
@@ -1026,7 +1026,7 @@ describe("persistSessionConfig", () => {
 				},
 			],
 		});
-		const [, params] = dbStubs.d1Query.mock.calls[0]!;
+		const [, params] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(params?.[8]).toBe(JSON.stringify([{ container: 3000, public: false }]));
 		const envJson = JSON.parse(params?.[10] as string) as unknown[];
 		expect(envJson).toHaveLength(2);
@@ -1057,7 +1057,7 @@ describe("persistSessionConfig", () => {
 			},
 			agentSeed: { settings: '{"theme":"dark"}', claudeMd: "# notes" },
 		});
-		const [, params] = dbStubs.d1Query.mock.calls[0]!;
+		const [, params] = dbStubs.dbQuery.mock.calls[0]!;
 		// Post-#190 PR 190a positions:
 		//   git_identity_json [12], dotfiles_json [13], agent_seed_json [14]
 		// (allow_privileged_ports inserted at [9] shifts these by 1).
@@ -1085,20 +1085,20 @@ describe("persistSessionConfig", () => {
 			ports: [{ container: 80, public: true }],
 			allowPrivilegedPorts: true,
 		});
-		expect(dbStubs.d1Query.mock.calls[0]?.[1]?.[9]).toBe(1);
+		expect(dbStubs.dbQuery.mock.calls[0]?.[1]?.[9]).toBe(1);
 
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		await persistSessionConfig("sess-priv-off", {
 			ports: [{ container: 3000, public: false }],
 			allowPrivilegedPorts: false,
 		});
-		expect(dbStubs.d1Query.mock.calls[0]?.[1]?.[9]).toBeNull();
+		expect(dbStubs.dbQuery.mock.calls[0]?.[1]?.[9]).toBeNull();
 
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		await persistSessionConfig("sess-priv-omitted", {
 			ports: [{ container: 3000, public: false }],
 		});
-		expect(dbStubs.d1Query.mock.calls[0]?.[1]?.[9]).toBeNull();
+		expect(dbStubs.dbQuery.mock.calls[0]?.[1]?.[9]).toBeNull();
 	});
 
 	// #275 — mirrors the allowPrivilegedPorts shape: column [15] (last
@@ -1108,21 +1108,21 @@ describe("persistSessionConfig", () => {
 	// bootstrap stage on a respawn.
 	it("persists writeEnvFile as 1 only when explicitly true", async () => {
 		await persistSessionConfig("sess-env-on", { writeEnvFile: true });
-		expect(dbStubs.d1Query.mock.calls[0]?.[1]?.[15]).toBe(1);
+		expect(dbStubs.dbQuery.mock.calls[0]?.[1]?.[15]).toBe(1);
 
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		await persistSessionConfig("sess-env-off", { writeEnvFile: false });
-		expect(dbStubs.d1Query.mock.calls[0]?.[1]?.[15]).toBeNull();
+		expect(dbStubs.dbQuery.mock.calls[0]?.[1]?.[15]).toBeNull();
 
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		await persistSessionConfig("sess-env-omitted", {});
-		expect(dbStubs.d1Query.mock.calls[0]?.[1]?.[15]).toBeNull();
+		expect(dbStubs.dbQuery.mock.calls[0]?.[1]?.[15]).toBeNull();
 	});
 });
 
 describe("getSessionConfig", () => {
 	it("returns null when no row exists", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -1131,7 +1131,7 @@ describe("getSessionConfig", () => {
 	});
 
 	it("rehydrates a stored row into the typed shape", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-3",
@@ -1164,7 +1164,7 @@ describe("getSessionConfig", () => {
 		expect(got?.repo).toEqual({ url: "https://example.com/r", auth: "none" });
 		expect(got?.envVars).toEqual([{ name: "FOO", type: "plain", value: "bar" }]);
 		expect(got?.auth).toBeUndefined();
-		// D1 returns suffix-less UTC; getter must not interpret as local.
+		// The database returns suffix-less UTC; getter must not interpret as local.
 		expect(got?.bootstrappedAt?.toISOString()).toBe("2026-05-08T12:00:00.000Z");
 	});
 
@@ -1174,7 +1174,7 @@ describe("getSessionConfig", () => {
 	// legacy array to a single repo object so any pre-existing row from
 	// a dev DB stays usable.
 	it("promotes a legacy repos_json array to a single repo object", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-legacy-repo",
@@ -1210,12 +1210,12 @@ describe("getSessionConfig", () => {
 	});
 
 	// PR #213 round 3 NIT: `parseRepoColumn` blind-cast a single-object
-	// row even when it lacked the now-required `auth` field. Direct D1
+	// row even when it lacked the now-required `auth` field. Direct database
 	// writes (e.g. incident response) are the realistic source of such
 	// rows. The runner would read `repo.auth: undefined` and silently
 	// fall through every credential branch. Drop with a logger.warn.
 	it("drops single-object repos_json missing the required 'auth' field", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-repo-noauth",
@@ -1226,7 +1226,7 @@ describe("getSessionConfig", () => {
 					post_create_cmd: null,
 					post_start_cmd: null,
 					// Single-object shape but missing `auth` — could
-					// happen via direct D1 write or a partial-edit code
+					// happen via direct database write or a partial-edit code
 					// path that doesn't go through validateSessionConfig.
 					repos_json: JSON.stringify({ url: "https://example.com/r" }),
 					ports_json: null,
@@ -1257,7 +1257,7 @@ describe("getSessionConfig", () => {
 				knownHosts: "default",
 			},
 		};
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-auth",
@@ -1281,12 +1281,12 @@ describe("getSessionConfig", () => {
 		expect(got?.auth).toEqual(encrypted);
 	});
 
-	// Defence-in-depth: a hand-edited D1 row that drops one of
+	// Defence-in-depth: a hand-edited database row that drops one of
 	// ciphertext/iv/tag must NOT reach the decrypt path — that would be
 	// an effective DoS for the session (every spawn throws). Drop the
 	// malformed credential with a logger warn instead.
 	it("drops auth_json entries with missing iv/tag fields", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-auth-bad",
@@ -1317,7 +1317,7 @@ describe("getSessionConfig", () => {
 	// / env_vars_json have). Pin the round-trip so a future column
 	// rename or schema-shape change can't silently drop them.
 	it("rehydrates gitIdentity / dotfiles / agentSeed JSON blobs", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-191",
@@ -1388,21 +1388,21 @@ describe("getSessionConfig", () => {
 			agent_seed_json: null,
 			bootstrapped_at: null,
 		};
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ session_id: "sess-env-1", ...baseRow, write_env_file: 1 }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		}));
 		expect((await getSessionConfig("sess-env-1"))?.writeEnvFile).toBe(true);
 
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ session_id: "sess-env-0", ...baseRow, write_env_file: 0 }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		}));
 		expect((await getSessionConfig("sess-env-0"))?.writeEnvFile).toBeUndefined();
 
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ session_id: "sess-env-null", ...baseRow, write_env_file: null }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -1416,14 +1416,14 @@ describe("getSessionConfig", () => {
 	// EnvVarEntryStored[] and dropped every env var because objects
 	// have no `.length`. Backward-compat shim promotes legacy Records
 	// to typed `plain` entries on the fly.
-	// PR #210 round 3 fix: a hand-crafted D1 row that snuck a
+	// PR #210 round 3 fix: a hand-crafted database row that snuck a
 	// `secret-slot` entry into storage, or a `secret` entry missing
 	// ciphertext/iv/tag, must NOT reach the decrypt path — that
-	// would let a write-capable D1 attacker DoS the session by
+	// would let a write-capable database attacker DoS the session by
 	// causing every spawn to throw. Filter at rehydration; log +
 	// drop the bad entry; keep the good ones.
-	it("filters out structurally-invalid array entries (defence against crafted D1 rows)", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+	it("filters out structurally-invalid array entries (defence against crafted database rows)", async () => {
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-bad-array",
@@ -1470,7 +1470,7 @@ describe("getSessionConfig", () => {
 	});
 
 	it("rehydrates legacy Record<string,string> env_vars_json into typed plain entries", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-legacy",
@@ -1498,7 +1498,7 @@ describe("getSessionConfig", () => {
 	});
 
 	it("skips non-string values in legacy Record env_vars_json without throwing", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-mixed",
@@ -1525,7 +1525,7 @@ describe("getSessionConfig", () => {
 	});
 
 	it("degrades malformed JSON columns to undefined instead of throwing", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-bad-json",
@@ -1557,7 +1557,7 @@ describe("getSessionConfig", () => {
 	});
 
 	it("treats unknown workspace_strategy values as undefined (defence-in-depth)", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-4",
@@ -1584,13 +1584,13 @@ describe("getSessionConfig", () => {
 		expect(got?.workspaceStrategy).toBeUndefined();
 	});
 
-	// #190 PR 190a — round-trip allow_privileged_ports through D1.
+	// #190 PR 190a — round-trip allow_privileged_ports through the database.
 	// Stored 1 → rehydrates as `true`; stored 0 (a possible value if a
 	// future operator runs `UPDATE … SET allow_privileged_ports = 0`)
 	// or NULL both rehydrate as `undefined` so consumers can rely on
 	// `=== true` checks.
 	it("rehydrates allow_privileged_ports: 1 to allowPrivilegedPorts: true", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-priv",
@@ -1620,7 +1620,7 @@ describe("getSessionConfig", () => {
 	});
 
 	it("rehydrates allow_privileged_ports: null to undefined", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-priv-null",
@@ -1649,7 +1649,7 @@ describe("getSessionConfig", () => {
 	});
 
 	it("rehydrates allow_privileged_ports: 0 to undefined (=== true safety)", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{
 					session_id: "sess-priv-zero",

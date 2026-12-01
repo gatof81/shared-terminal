@@ -415,7 +415,7 @@ export function archiveProject(projectId: string): Promise<ProjectAnswer<null>> 
  * backend `EnvVarEntryInput` discriminated union from
  * `backend/src/sessionConfig.ts`. Both `plain` and `secret` carry
  * plaintext `value`; the backend encrypts secret values before they
- * reach D1, so plaintext is in scope only inside the request handler.
+ * reach the database, so plaintext is in scope only inside the request handler.
  * `secret-slot` is template-load-only (#195) and rejected at POST.
  */
 export type EnvVarEntryInput =
@@ -1135,7 +1135,7 @@ export interface AdminStats {
 		responses4xxSinceBoot: number;
 		responses5xxSinceBoot: number;
 	};
-	d1: { callsSinceBoot: number };
+	db: { callsSinceBoot: number };
 	// #270: aggregate live CPU/RAM across running sessions + the bounds
 	// the "Edit caps" form needs to know about. `limits` carries the
 	// per-session min/max/default the backend will validate against, so

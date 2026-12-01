@@ -22,7 +22,7 @@
  * acceptable.
  */
 
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
 import { logger } from "./logger.js";
 
 export interface IdleSweeperDeps {
@@ -94,7 +94,7 @@ export class IdleSweeper {
 	 * on the hot path.
 	 *
 	 * Calling this for a session that's not running is harmless — the
-	 * sweeper only acts on rows whose D1 status is `running`, and
+	 * sweeper only acts on rows whose stored status is `running`, and
 	 * stale Map entries are pruned by `forget()` callers.
 	 */
 	bump(sessionId: string): void {
@@ -126,7 +126,7 @@ export class IdleSweeper {
 		if (this.timer !== null) return;
 		this.timer = setInterval(() => {
 			void this.runSweep().catch((err) => {
-				// Sweep errors are logged-and-swallowed: a transient D1
+				// Sweep errors are logged-and-swallowed: a transient database
 				// failure shouldn't kill the timer (which would silently
 				// disable auto-stop until the next backend restart).
 				logger.warn(`[idle-sweeper] sweep error: ${(err as Error).message}`);
@@ -158,7 +158,7 @@ export class IdleSweeper {
 		// dashboard's "is the sweeper alive" signal is more useful as
 		// "last attempted" than "last successfully completed".
 		this.lastSweepAt = this.now();
-		const result = await d1Query<RunningWithTtlRow>(
+		const result = await dbQuery<RunningWithTtlRow>(
 			"SELECT s.session_id AS session_id, sc.idle_ttl_seconds AS idle_ttl_seconds " +
 				"FROM sessions s " +
 				"JOIN session_configs sc ON sc.session_id = s.session_id " +
@@ -200,7 +200,7 @@ export class IdleSweeper {
 
 	/**
 	 * Read-only snapshot for the admin stats endpoint (#241). Cheap
-	 * (no D1, no async) so the route can call it on the request hot
+	 * (no database call, no async) so the route can call it on the request hot
 	 * path without batching.
 	 */
 	getStats(): IdleSweeperStats {
@@ -228,7 +228,7 @@ export class IdleSweeper {
  * `index.ts` can seed the sweeper without duplicating the SQL.
  */
 export async function listRunningSessionIds(): Promise<string[]> {
-	const result = await d1Query<{ session_id: string }>(
+	const result = await dbQuery<{ session_id: string }>(
 		"SELECT session_id FROM sessions WHERE status = 'running'",
 	);
 	return result.results.map((r) => r.session_id);

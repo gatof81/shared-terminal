@@ -129,7 +129,7 @@ vi.mock("../db.js", async (orig) => {
 	const real = (await orig()) as typeof import("../db.js");
 	return {
 		...real,
-		d1Query: (sql: string, params: unknown[] = []) => {
+		dbQuery: (sql: string, params: unknown[] = []) => {
 			if (
 				captured &&
 				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running)\b/i.test(
@@ -141,7 +141,7 @@ vi.mock("../db.js", async (orig) => {
 				failOnce = null;
 				return Promise.reject(new Error("database: outcome unknown (test)"));
 			}
-			return real.d1Query(sql, params);
+			return real.dbQuery(sql, params);
 		},
 	};
 });
@@ -2274,16 +2274,16 @@ describe("ACP conversations (v27)", () => {
 	});
 });
 
-describe("D1 reads: the hot reads go by index, never through the owner's whole history (v28)", () => {
+describe("indexed reads: the hot reads go by index, never through the owner's whole history (v28)", () => {
 	// Enough rows that the plan is not the one of a near-empty table, and
-	// ANALYZE so the planner has the statistics D1 would have.
-	const PD = "p-d1";
+	// ANALYZE so the planner has statistics.
+	const PD = "p-reads";
 	const convs: string[] = [];
 	const cid = (n: number) => `d1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 	beforeAll(() => {
 		db.prepare(
-			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'D1', 'c-d1', 'h')",
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Reads', 'c-reads', 'h')",
 		).run(PD, OWNER);
 		const conv = db.prepare(
 			"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash, read_at) VALUES (?, ?, ?, ?, ?, 'h', ?)",
@@ -2303,7 +2303,7 @@ describe("D1 reads: the hot reads go by index, never through the owner's whole h
 			const id = cid(n);
 			convs.push(id);
 			// Most topics read up to their end; a few never read.
-			conv.run(id, OWNER, PD, `T${n}`, `cr-d1-${n}`, n % 10 === 0 ? null : t(1_000_000));
+			conv.run(id, OWNER, PD, `T${n}`, `cr-reads-${n}`, n % 10 === 0 ? null : t(1_000_000));
 			for (let k = 0; k < 40; k++, i++) {
 				const mine = k % 2 === 0;
 				const state = k === 7 ? "uncertain" : "done";
@@ -2423,7 +2423,7 @@ describe("D1 reads: the hot reads go by index, never through the owner's whole h
 		] as const)
 			db.prepare(
 				"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, ?, 'Q', ?, 'h')",
-			).run(id, OWNER, PD, `cr-d1-${n}`);
+			).run(id, OWNER, PD, `cr-reads-${n}`);
 		const post = (conv: string) =>
 			Number(
 				db
@@ -2450,8 +2450,8 @@ describe("D1 reads: the hot reads go by index, never through the owner's whole h
 		expect(got).toEqual([own]);
 	});
 
-	// The same plans with no statistics (D1 as deployed: nobody runs ANALYZE)
-	// and with them (were D1 to run PRAGMA optimize): neither may change them.
+	// The same plans with no statistics (as deployed: nobody runs ANALYZE)
+	// and with them (were PRAGMA optimize ever run): neither may change them.
 	describe.each([
 		["without statistics", false],
 		["after ANALYZE", true],
@@ -2515,7 +2515,7 @@ describe("D1 reads: the hot reads go by index, never through the owner's whole h
 			}
 		});
 
-		it("an empty claim is one indexed SELECT and no UPDATE (D1 counts 4 rows for one that matches nothing) (R25)", async () => {
+		it("an empty claim is one indexed SELECT and no UPDATE (R25)", async () => {
 			const idle = {
 				owner_user_id: OWNER,
 				name: "nadie",
@@ -3755,7 +3755,7 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 	});
 });
 
-describe("D1 reads: the board goes by index (v29)", () => {
+describe("indexed reads: the board goes by index (v29)", () => {
 	const PB = "p-board";
 	beforeAll(() => {
 		db.prepare(
@@ -4018,7 +4018,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 	});
 
 	// ── What ends a wait (R25) ───────────────────────────────────────────────
-	// Claims sent, per agent and slot, as the probe D1 receives.
+	// Claims sent, per agent and slot, as the probe the database receives.
 	async function claimsDuring(fn: () => Promise<unknown>): Promise<number> {
 		const got: Array<{ sql: string; params: unknown[] }> = [];
 		captured = got;

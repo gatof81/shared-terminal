@@ -69,8 +69,8 @@ user's session data; scope admin accounts accordingly.
 ## Secrets at rest
 
 `secret`-typed env entries are AES-256-GCM encrypted before they are
-written to D1 (key: `SECRETS_ENCRYPTION_KEY`). The threat model is "a
-compromised D1 export hands an attacker only ciphertext."
+written to the database (key: `SECRETS_ENCRYPTION_KEY`). The threat model is "a
+compromised database export hands an attacker only ciphertext."
 
 **Enabling per-session `.env` materialisation breaks that guarantee for
 the materialised values.** When a session sets `config.writeEnvFile`
@@ -79,7 +79,7 @@ verbatim and `secret` values decrypted — as plaintext `KEY=VALUE` lines
 into `/home/developer/workspace/.env`, which is the bind-mounted
 workspace, host path `<WORKSPACE_ROOT>/<sessionId>/.env`. `chmod 600`
 limits reads inside the container, but the cleartext now lives on the
-host filesystem, not just in encrypted D1.
+host filesystem, not just encrypted in the database.
 
 Three consequences operators should weigh before enabling it:
 
@@ -159,7 +159,7 @@ reason (the workspace bind mount is the persistence boundary):
 - **Anyone with read access to `WORKSPACE_ROOT` on the host sees
   transcripts and the token in the clear.** Neither is covered by
   `SECRETS_ENCRYPTION_KEY` — that only protects `secret`-typed env
-  entries in D1.
+  entries in the database.
 - **The state survives a soft delete.** `DELETE /api/sessions/:id`
   preserves the workspace dir so the session can be restored — the
   transcripts and token persist after the session is "deleted." Use
@@ -340,7 +340,7 @@ identity. `DELETE /api/push/subscribe` deletes only the caller's own row and
 always answers 204, so it neither silences another user's browser nor says
 whether someone else holds the endpoint. `POST /api/push/subscribe` still
 re-assigns an existing endpoint to the caller: that is how a shared browser
-follows whoever is logged in (#355). Someone who has an account and read a D1
+follows whoever is logged in (#355). Someone who has an account and read a database
 export or a backup can therefore point another user's browser at their own
 notifications; backups are protected for that reason (#562). Changing the
 re-assignment rule is a separate decision (#566).
@@ -366,7 +366,7 @@ Always available; a session is an agent only when created with `acpAgent`
 - **Runtime mount.** The runner and adapters are bound read-only at `/opt/st-acp`; an agent cannot
   modify the code that drives it or other agents' runtime. Adapter versions are pinned by directory;
   installing one runs `npm install` of that exact version on the host's workspace volume.
-- **Message content** is stored in D1 (`agent_messages`, and the questions and answers in
+- **Message content** is stored in the database (`agent_messages`, and the questions and answers in
   `agent_questions`) in clear text, like session metadata, and is included in backups. Do not send
   secrets in messages or answers.
 - **Scope is decided by the server.** A person chooses whether a message is direct or posted in a

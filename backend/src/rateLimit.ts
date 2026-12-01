@@ -25,13 +25,13 @@ export interface RateLimitConfig {
 		ipWindowMs: number;
 	};
 	// Caps how often a single IP can list invites. Kept separate from
-	// invitesCreate because reads are cheap (one D1 SELECT, capped at
+	// invitesCreate because reads are cheap (one database SELECT, capped at
 	// INVITE_LIST_LIMIT = 100 rows the caller already owns) and the UI
 	// may legitimately poll the modal — pinning it to the mint rate
 	// would 429 on every other refresh. Mostly here for symmetry with
 	// the other invite endpoints (issue #47): the asymmetry of "POST
 	// and DELETE rate-limited, GET wide open" reads as accidental.
-	// Also bounds runaway client behaviour and D1 read load if a
+	// Also bounds runaway client behaviour and database read load if a
 	// logged-in client tab gets stuck in a tight refresh loop.
 	invitesList: {
 		ipMax: number;
@@ -79,7 +79,7 @@ export interface RateLimitConfig {
 	// on first load, since the auth cookie is httpOnly), but every
 	// call runs hasAnyUsers() and — if a cookie is present — a second
 	// users SELECT for the admin lookup. Unbounded an attacker can
-	// spam D1 reads from a single IP. Sized permissively so legit UI
+	// spam database reads from a single IP. Sized permissively so legit UI
 	// polling never trips, but bounded enough that abuse is capped.
 	// See #148.
 	authStatus: {
@@ -178,7 +178,7 @@ const DEFAULT_FILE_RAW_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
 // 120/min: a status refresh is one request (four parallel git execs),
 // a file click is one more; nobody reviews two files a second for long.
 const DEFAULT_GIT_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
-// A directory page polls one list every few seconds; each hit is ≤ 2 D1 reads.
+// A directory page polls one list every few seconds; each hit is ≤ 2 database reads.
 const DEFAULT_PROJECT_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
 
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
@@ -218,11 +218,10 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
 	},
 	// 60/min per IP for /auth/status. Public-by-design endpoint (it
 	// drives the login-vs-app routing decision when JS can't read the
-	// httpOnly cookie), but it runs two D1 round-trips per call —
+	// httpOnly cookie), but it runs two queries per call —
 	// hasAnyUsers() always plus a users SELECT for the admin lookup if
 	// a cookie is present. Without a limiter an attacker IP can spam
-	// it indefinitely to amplify D1 cost / push the account toward
-	// Cloudflare's per-database query throttle. 60/min ≈ 1/sec
+	// it indefinitely to load the database. 60/min ≈ 1/sec
 	// sustained — well above any realistic UI cadence (the frontend
 	// hits this once on first load), well below sustained abuse rates.
 	// See #148.
@@ -435,12 +434,12 @@ interface FailedAttempts {
 // map unbounded. FIFO eviction (Map preserves insertion order).
 const DEFAULT_MAX_TRACKED_USERNAMES = 10_000;
 
-// Keyed on the literal username string because auth.ts looks up D1 with the
+// Keyed on the literal username string because auth.ts looks users up with the
 // same literal (case-sensitive). If auth.ts ever normalizes, this class must
 // mirror the normalization or the two layers diverge.
 export class UsernameRateLimiter {
 	private attempts = new Map<string, FailedAttempts>();
-	// In-flight attempts (currently waiting on bcrypt or a D1 round-trip).
+	// In-flight attempts (currently waiting on bcrypt or a database call).
 	// Tracked separately from the window-bounded `attempts` map because
 	// in-flight slots are transient: they're released when the attempt
 	// finishes, regardless of the window. Counted against the same `max`
@@ -466,7 +465,7 @@ export class UsernameRateLimiter {
 	// otherwise-synchronous check inside an async handler.
 	//
 	// Does not reserve an in-flight slot — callers doing async verification
-	// (bcrypt, D1) should use beginAttempt/endAttempt instead so the bound
+	// (bcrypt, the database) should use beginAttempt/endAttempt instead so the bound
 	// holds across awaits.
 	//
 	// NOT pure: if the queried username's entry is present but past its

@@ -8,7 +8,7 @@
  * `/start` is bringing a container up on it.
  *
  * In-process only — valid while the deployment runs a single backend
- * (the documented shape). Several backends would need a lock in D1.
+ * (the documented shape). Several backends would need a lock in the database.
  *
  * Two acquisition modes, both FIFO per session:
  *   - `wait`: queue behind the holder for at most `maxWaitMs`, then fail

@@ -10,14 +10,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	__resetD1CallsForTests,
+	__resetDbCallsForTests,
 	__setDieForTests,
 	__workerForTests,
 	assertEngine,
 	closeDb,
-	D1StatementError,
-	d1Query,
-	getD1CallsSinceBoot,
+	DbStatementError,
+	dbQuery,
+	getDbCallsSinceBoot,
 	getWalBytes,
 	initDb,
 	MIGRATIONS,
@@ -68,24 +68,24 @@ const LONG =
 describe("parameters and results", () => {
 	beforeEach(async () => {
 		await create();
-		await d1Query("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b)");
+		await dbQuery("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b)");
 	});
 
-	it("binds as D1: numbers as REAL, integers too, undefined as NULL", async () => {
-		const { results } = await d1Query(
+	it("binds numbers as REAL, integers too, undefined as NULL", async () => {
+		const { results } = await dbQuery(
 			"SELECT typeof(?) AS i, ? AS n, typeof(?) AS u, typeof(?) AS s, 7 / ? AS d",
 			[5, 5, undefined, "x", 2],
 		);
 		expect(results).toEqual([{ i: "real", n: 5, u: "null", s: "text", d: 3.5 }]);
-		await d1Query("INSERT INTO t (a, id) VALUES (?, ?)", [5, 7]);
-		expect((await d1Query("SELECT a, id, typeof(id) AS ty FROM t")).results).toEqual([
+		await dbQuery("INSERT INTO t (a, id) VALUES (?, ?)", [5, 7]);
+		expect((await dbQuery("SELECT a, id, typeof(id) AS ty FROM t")).results).toEqual([
 			{ a: "5.0", id: 7, ty: "integer" },
 		]);
 	});
 
 	it("replaces U+0000 in text with ␀, in what is written and in what is searched", async () => {
-		await d1Query("INSERT INTO t (a, b) VALUES (?, ?)", ["a\0b", "\0\0"]);
-		expect((await d1Query("SELECT a, b FROM t WHERE a = ?", ["a\0b"])).results).toEqual([
+		await dbQuery("INSERT INTO t (a, b) VALUES (?, ?)", ["a\0b", "\0\0"]);
+		expect((await dbQuery("SELECT a, b FROM t WHERE a = ?", ["a\0b"])).results).toEqual([
 			{ a: "a␀b", b: "␀␀" },
 		]);
 	});
@@ -99,11 +99,11 @@ describe("parameters and results", () => {
 			["SELECT ?", []],
 		];
 		for (const [sql, params] of short) {
-			expect(await failure(d1Query(sql, params)), sql).toBeInstanceOf(D1StatementError);
+			expect(await failure(dbQuery(sql, params)), sql).toBeInstanceOf(DbStatementError);
 			// Once more: the count is remembered.
-			expect(await failure(d1Query(sql, params)), sql).toBeInstanceOf(D1StatementError);
+			expect(await failure(dbQuery(sql, params)), sql).toBeInstanceOf(DbStatementError);
 		}
-		expect((await d1Query("SELECT * FROM t")).results).toEqual([]);
+		expect((await dbQuery("SELECT * FROM t")).results).toEqual([]);
 		const complete: Array<[string, unknown[]]> = [
 			["SELECT ?1 AS a, ?1 AS b WHERE ?2 = ?2", ["x", 1]],
 			["SELECT '?:@$' AS a", []],
@@ -115,115 +115,115 @@ describe("parameters and results", () => {
 			["EXPLAIN QUERY PLAN SELECT * FROM t WHERE id = ?", [1]],
 		];
 		for (const [sql, params] of complete)
-			await expect(d1Query(sql, params), sql).resolves.toMatchObject({ success: true });
+			await expect(dbQuery(sql, params), sql).resolves.toMatchObject({ success: true });
 	});
 
 	it("refuses a second statement whole: neither is applied; a trigger's body is one", async () => {
 		const two = "INSERT INTO t (a) VALUES ('1'); INSERT INTO t (a) VALUES ('2')";
-		expect(await failure(d1Query(two))).toBeInstanceOf(D1StatementError);
-		expect((await d1Query("SELECT * FROM t")).results).toEqual([]);
-		await d1Query(
+		expect(await failure(dbQuery(two))).toBeInstanceOf(DbStatementError);
+		expect((await dbQuery("SELECT * FROM t")).results).toEqual([]);
+		await dbQuery(
 			"CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET b = 1; UPDATE t SET b = 2; END;",
 		);
-		await d1Query("  INSERT INTO t (a) VALUES ('1') ;  ");
-		expect((await d1Query("SELECT b FROM t")).results).toEqual([{ b: 2 }]);
+		await dbQuery("  INSERT INTO t (a) VALUES ('1') ;  ");
+		expect((await dbQuery("SELECT b FROM t")).results).toEqual([{ b: 2 }]);
 	});
 
 	it("refuses a boolean, a parameter that is not a scalar, or too many, as not applied", async () => {
 		for (const params of [[true], [false], [{ a: 1 }], [[1]], [BigInt(1)], [new Uint8Array(1)]])
-			expect(await failure(d1Query("INSERT INTO t (a) VALUES (?)", params))).toBeInstanceOf(
-				D1StatementError,
+			expect(await failure(dbQuery("INSERT INTO t (a) VALUES (?)", params))).toBeInstanceOf(
+				DbStatementError,
 			);
-		const extra = await failure(d1Query("INSERT INTO t (a) VALUES (?)", [1, 2]));
-		expect(extra).toBeInstanceOf(D1StatementError);
+		const extra = await failure(dbQuery("INSERT INTO t (a) VALUES (?)", [1, 2]));
+		expect(extra).toBeInstanceOf(DbStatementError);
 		expect(extra.errcode).toBe(25);
-		expect((await d1Query("SELECT * FROM t")).results).toEqual([]);
+		expect((await dbQuery("SELECT * FROM t")).results).toEqual([]);
 	});
 
 	it("reports changes and last_row_id of a write only, RETURNING included", async () => {
-		const ins = await d1Query("INSERT INTO t (a) VALUES (?), (?)", ["x", "y"]);
+		const ins = await dbQuery("INSERT INTO t (a) VALUES (?), (?)", ["x", "y"]);
 		expect(ins).toMatchObject({ success: true, results: [], meta: { changes: 2, last_row_id: 2 } });
-		expect((await d1Query("SELECT COUNT(*) AS n FROM t")).meta.changes).toBe(0);
-		const upd = await d1Query("UPDATE t SET b = 1 WHERE id = 2 RETURNING id, b");
+		expect((await dbQuery("SELECT COUNT(*) AS n FROM t")).meta.changes).toBe(0);
+		const upd = await dbQuery("UPDATE t SET b = 1 WHERE id = 2 RETURNING id, b");
 		expect(upd).toMatchObject({ results: [{ id: 2, b: 1 }], meta: { changes: 1 } });
-		expect((await d1Query("UPDATE t SET b = 1 WHERE id = 99 RETURNING id")).meta.changes).toBe(0);
-		expect((await d1Query("UPDATE t SET b = 1 WHERE id = 99")).meta.changes).toBe(0);
-		expect((await d1Query("CREATE TABLE u (a)")).meta.changes).toBe(0);
-		expect((await d1Query("DELETE FROM t")).meta.changes).toBe(2);
+		expect((await dbQuery("UPDATE t SET b = 1 WHERE id = 99 RETURNING id")).meta.changes).toBe(0);
+		expect((await dbQuery("UPDATE t SET b = 1 WHERE id = 99")).meta.changes).toBe(0);
+		expect((await dbQuery("CREATE TABLE u (a)")).meta.changes).toBe(0);
+		expect((await dbQuery("DELETE FROM t")).meta.changes).toBe(2);
 	});
 
 	it("an integer past 2^53 is an unknown outcome (the write that returned it did apply)", async () => {
-		const err = await failure(d1Query("INSERT INTO t (b) VALUES (9007199254740993) RETURNING b"));
-		expect(err).not.toBeInstanceOf(D1StatementError);
-		expect((await d1Query("SELECT COUNT(*) AS n FROM t")).results).toEqual([{ n: 1 }]);
+		const err = await failure(dbQuery("INSERT INTO t (b) VALUES (9007199254740993) RETURNING b"));
+		expect(err).not.toBeInstanceOf(DbStatementError);
+		expect((await dbQuery("SELECT COUNT(*) AS n FROM t")).results).toEqual([{ n: 1 }]);
 		expect(die).not.toHaveBeenCalled();
 	});
 
 	it("counts every call, failed ones included", async () => {
-		__resetD1CallsForTests();
-		await d1Query("SELECT 1");
-		await failure(d1Query("SELECT nope"));
-		expect(getD1CallsSinceBoot()).toBe(2);
+		__resetDbCallsForTests();
+		await dbQuery("SELECT 1");
+		await failure(dbQuery("SELECT nope"));
+		expect(getDbCallsSinceBoot()).toBe(2);
 	});
 
 	it("answers in the order of the calls, with foreign keys on", async () => {
 		const done: number[] = [];
 		await Promise.all(
 			Array.from({ length: 50 }, (_, i) =>
-				d1Query("INSERT INTO t (id) VALUES (?)", [i + 1]).then(() => done.push(i)),
+				dbQuery("INSERT INTO t (id) VALUES (?)", [i + 1]).then(() => done.push(i)),
 			),
 		);
 		expect(done).toEqual([...done].sort((a, b) => a - b));
-		expect((await d1Query("PRAGMA foreign_keys")).results).toEqual([{ foreign_keys: 1 }]);
-		expect((await d1Query("PRAGMA synchronous")).results).toEqual([{ synchronous: 2 }]);
-		expect((await d1Query("PRAGMA busy_timeout")).results).toEqual([{ timeout: 5000 }]);
+		expect((await dbQuery("PRAGMA foreign_keys")).results).toEqual([{ foreign_keys: 1 }]);
+		expect((await dbQuery("PRAGMA synchronous")).results).toEqual([{ synchronous: 2 }]);
+		expect((await dbQuery("PRAGMA busy_timeout")).results).toEqual([{ timeout: 5000 }]);
 	});
 });
 
 describe("not applied vs outcome unknown", () => {
 	it("constraint, syntax and missing table are not applied, and carry code and errcode", async () => {
 		await create();
-		await d1Query("CREATE TABLE t (a UNIQUE)");
-		await d1Query("INSERT INTO t VALUES (1)");
+		await dbQuery("CREATE TABLE t (a UNIQUE)");
+		await dbQuery("INSERT INTO t VALUES (1)");
 		const cases: Array<[string, number]> = [
 			["INSERT INTO t VALUES (1)", 2067],
 			["INSERT INTO nope VALUES (1)", 1],
 			["INSERT INTO", 1],
 		];
 		for (const [sql, errcode] of cases) {
-			const err = await failure(d1Query(sql));
-			expect(err, sql).toBeInstanceOf(D1StatementError);
+			const err = await failure(dbQuery(sql));
+			expect(err, sql).toBeInstanceOf(DbStatementError);
 			expect([err.code, err.errcode], sql).toEqual(["ERR_SQLITE_ERROR", errcode]);
 		}
-		expect((await failure(d1Query("INSERT INTO t VALUES (1)"))).message).toMatch(
+		expect((await failure(dbQuery("INSERT INTO t VALUES (1)"))).message).toMatch(
 			/UNIQUE constraint failed: t\.a/,
 		);
 		expect(die).not.toHaveBeenCalled();
-		expect((await d1Query("SELECT COUNT(*) AS n FROM t")).results).toEqual([{ n: 1 }]);
+		expect((await dbQuery("SELECT COUNT(*) AS n FROM t")).results).toEqual([{ n: 1 }]);
 	});
 
 	it("a full database is unknown: nothing sent after it runs, nothing else is accepted, and the process ends", async () => {
 		await create();
-		await d1Query("CREATE TABLE t (a)");
-		await d1Query("PRAGMA max_page_count = 1");
-		const full = failure(d1Query("INSERT INTO t VALUES (zeroblob(1000000))"));
-		const queued = failure(d1Query("INSERT INTO t VALUES (1)"));
+		await dbQuery("CREATE TABLE t (a)");
+		await dbQuery("PRAGMA max_page_count = 1");
+		const full = failure(dbQuery("INSERT INTO t VALUES (zeroblob(1000000))"));
+		const queued = failure(dbQuery("INSERT INTO t VALUES (1)"));
 		const err = await full;
-		expect(err).not.toBeInstanceOf(D1StatementError);
+		expect(err).not.toBeInstanceOf(DbStatementError);
 		expect([err.code, err.errcode]).toEqual(["ERR_SQLITE_ERROR", 13]);
-		expect(await queued).not.toBeInstanceOf(D1StatementError);
+		expect(await queued).not.toBeInstanceOf(DbStatementError);
 		expect(die).toHaveBeenCalledOnce();
 		expect(die).toHaveBeenCalledWith(false);
-		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+		expect(await failure(dbQuery("SELECT 1"))).toBeInstanceOf(DbStatementError);
 		expect(peek("SELECT * FROM t")).toEqual([]);
 	});
 
 	it("the message names the statement and never a parameter", async () => {
 		await create();
-		await d1Query("CREATE TABLE t (a)");
-		await d1Query("PRAGMA max_page_count = 1");
+		await dbQuery("CREATE TABLE t (a)");
+		await dbQuery("PRAGMA max_page_count = 1");
 		const err = await failure(
-			d1Query("INSERT INTO t VALUES (? || zeroblob(1000000))", ["s3cret-value"]),
+			dbQuery("INSERT INTO t VALUES (? || zeroblob(1000000))", ["s3cret-value"]),
 		);
 		expect(err.message).toMatch(/INSERT INTO t/);
 		expect(err.message).not.toContain("s3cret");
@@ -231,15 +231,15 @@ describe("not applied vs outcome unknown", () => {
 
 	it("a worker that dies leaves every sent call unknown and ends the process", async () => {
 		await create();
-		const calls = [failure(d1Query(LONG)), failure(d1Query("SELECT 1"))];
+		const calls = [failure(dbQuery(LONG)), failure(dbQuery("SELECT 1"))];
 		__workerForTests()?.emit("error", new Error("boom"));
 		for (const err of await Promise.all(calls)) {
-			expect(err).not.toBeInstanceOf(D1StatementError);
+			expect(err).not.toBeInstanceOf(DbStatementError);
 			expect(err.message).toMatch(/outcome unknown/);
 		}
 		expect(die).toHaveBeenCalledOnce();
 		expect(die).toHaveBeenCalledWith(false);
-		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+		expect(await failure(dbQuery("SELECT 1"))).toBeInstanceOf(DbStatementError);
 	});
 
 	it("a worker that ends by itself does too", async () => {
@@ -247,13 +247,13 @@ describe("not applied vs outcome unknown", () => {
 		await __workerForTests()?.terminate();
 		expect(die).toHaveBeenCalledOnce();
 		expect(die).toHaveBeenCalledWith(false);
-		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+		expect(await failure(dbQuery("SELECT 1"))).toBeInstanceOf(DbStatementError);
 	});
 
 	it("a worker that does not answer does too, as stuck", async () => {
 		await create({ stallMs: 250 });
-		const err = await failure(d1Query(LONG));
-		expect(err).not.toBeInstanceOf(D1StatementError);
+		const err = await failure(dbQuery(LONG));
+		expect(err).not.toBeInstanceOf(DbStatementError);
 		expect(err.message).toMatch(/no answer in 250 ms/);
 		expect(die).toHaveBeenCalledOnce();
 		expect(die).toHaveBeenCalledWith(true);
@@ -263,13 +263,13 @@ describe("not applied vs outcome unknown", () => {
 describe("queue", () => {
 	it("past its bound a call is refused before being sent: not applied", async () => {
 		await create();
-		await d1Query("CREATE TABLE t (a)");
-		const sent = Array.from({ length: 1000 }, (_, i) => d1Query("INSERT INTO t VALUES (?)", [i]));
-		const over = await failure(d1Query("INSERT INTO t VALUES (-1)"));
-		expect(over).toBeInstanceOf(D1StatementError);
+		await dbQuery("CREATE TABLE t (a)");
+		const sent = Array.from({ length: 1000 }, (_, i) => dbQuery("INSERT INTO t VALUES (?)", [i]));
+		const over = await failure(dbQuery("INSERT INTO t VALUES (-1)"));
+		expect(over).toBeInstanceOf(DbStatementError);
 		expect(over.message).toMatch(/already waiting/);
 		await Promise.all(sent);
-		expect((await d1Query("SELECT COUNT(*) AS n, MIN(a) AS m FROM t")).results).toEqual([
+		expect((await dbQuery("SELECT COUNT(*) AS n, MIN(a) AS m FROM t")).results).toEqual([
 			{ n: 1000, m: 0 },
 		]);
 	});
@@ -298,7 +298,7 @@ describe("open and close", () => {
 			vi.stubEnv("DB_PATH", p);
 			await expect(openDb()).rejects.toThrow(/DB_PATH/);
 		}
-		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+		expect(await failure(dbQuery("SELECT 1"))).toBeInstanceOf(DbStatementError);
 	});
 
 	it("db:init creates the whole schema once; a later run and a leftover -wal are refused", async () => {
@@ -321,24 +321,24 @@ describe("open and close", () => {
 		// What a new process has: nothing opened, nothing closed.
 		vi.resetModules();
 		const fresh = await import("./db.js");
-		expect((await fresh.d1Query("SELECT 1 AS one")).results).toEqual([{ one: 1 }]);
+		expect((await fresh.dbQuery("SELECT 1 AS one")).results).toEqual([{ one: 1 }]);
 		await fresh.closeDb();
 	});
 
 	it("closing answers every call already sent, accepts no more, and leaves one file", async () => {
 		await create();
-		await d1Query("CREATE TABLE t (a)");
-		const sent = Array.from({ length: 200 }, (_, i) => d1Query("INSERT INTO t VALUES (?)", [i]));
+		await dbQuery("CREATE TABLE t (a)");
+		const sent = Array.from({ length: 200 }, (_, i) => dbQuery("INSERT INTO t VALUES (?)", [i]));
 		expect(await getWalBytes()).toBeGreaterThan(0);
 		const closing = closeDb();
-		const late = await failure(d1Query("INSERT INTO t VALUES (-1)"));
-		expect(late).toBeInstanceOf(D1StatementError);
+		const late = await failure(dbQuery("INSERT INTO t VALUES (-1)"));
+		expect(late).toBeInstanceOf(DbStatementError);
 		await closing;
 		await Promise.all(sent);
 		expect(readdirSync(dir)).toEqual(["db.sqlite"]);
 		expect(peek("SELECT COUNT(*) AS n, MIN(a) AS m FROM t")).toEqual([{ n: 200, m: 0 }]);
 		expect(die).not.toHaveBeenCalled();
-		expect(await failure(d1Query("SELECT 1"))).toBeInstanceOf(D1StatementError);
+		expect(await failure(dbQuery("SELECT 1"))).toBeInstanceOf(DbStatementError);
 		await closeDb();
 	});
 
@@ -356,11 +356,11 @@ describe("open and close", () => {
 describe("migrateDb ledger (#349)", () => {
 	const recorded = async () =>
 		(
-			await d1Query<{ version: number }>("SELECT version FROM schema_migrations ORDER BY version")
+			await dbQuery<{ version: number }>("SELECT version FROM schema_migrations ORDER BY version")
 		).results.map((r) => r.version);
 	const ALL = MIGRATIONS.map((m) => m.version);
 	const forget = (version: number) =>
-		d1Query("DELETE FROM schema_migrations WHERE version = ?", [version]);
+		dbQuery("DELETE FROM schema_migrations WHERE version = ?", [version]);
 
 	beforeEach(async () => {
 		await create();
@@ -372,9 +372,9 @@ describe("migrateDb ledger (#349)", () => {
 	});
 
 	it("skips everything when all versions are applied (2-call steady state)", async () => {
-		__resetD1CallsForTests();
+		__resetDbCallsForTests();
 		await migrateDb();
-		expect(getD1CallsSinceBoot()).toBe(2);
+		expect(getDbCallsSinceBoot()).toBe(2);
 	});
 
 	it("applies only the pending suffix when partially recorded", async () => {
@@ -391,10 +391,10 @@ describe("migrateDb ledger (#349)", () => {
 	// Round-1 BLOCKER regression: a prior v11 crash between DROP and CREATE
 	// leaves invite_codes absent; the re-run must RECREATE it, not skip.
 	it("v11 recreates invite_codes when the table is missing entirely", async () => {
-		await d1Query("DROP TABLE invite_codes");
+		await dbQuery("DROP TABLE invite_codes");
 		await forget(11);
 		await migrateDb();
-		const cols = (await d1Query<{ name: string }>("PRAGMA table_info(invite_codes)")).results;
+		const cols = (await dbQuery<{ name: string }>("PRAGMA table_info(invite_codes)")).results;
 		expect(cols.map((c) => c.name)).toContain("code_hash");
 		expect(await recorded()).toEqual(ALL);
 	});
@@ -403,11 +403,11 @@ describe("migrateDb ledger (#349)", () => {
 	// the ledger unrecorded with SOME columns present. The re-run must add only
 	// the missing ones — an unguarded re-run dies on "duplicate column" forever.
 	it("v12 re-run after a partial application adds only the missing columns", async () => {
-		await d1Query("ALTER TABLE users DROP COLUMN max_total_cpu");
-		await d1Query("ALTER TABLE users DROP COLUMN max_total_mem");
+		await dbQuery("ALTER TABLE users DROP COLUMN max_total_cpu");
+		await dbQuery("ALTER TABLE users DROP COLUMN max_total_mem");
 		await forget(12);
 		await migrateDb();
-		const cols = (await d1Query<{ name: string }>("PRAGMA table_info(users)")).results.map(
+		const cols = (await dbQuery<{ name: string }>("PRAGMA table_info(users)")).results.map(
 			(c) => c.name,
 		);
 		expect(cols).toEqual(

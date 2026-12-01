@@ -320,7 +320,7 @@ describe("runCloneRepo", () => {
 	});
 
 	// Defence-in-depth: a config where `repo.auth: "pat"` was persisted
-	// but `auth.pat` is missing (e.g. direct D1 write that bypassed the
+	// but `auth.pat` is missing (e.g. direct database write that bypassed the
 	// route's cross-field check) must throw rather than silently fall
 	// back to anonymous.
 	it("PAT auth: throws CloneCredentialMissingError when auth.pat absent", async () => {

@@ -11,7 +11,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -118,8 +118,8 @@ function makeDmWithCreateCapture(): { dm: DockerManager; captured: CapturedCreat
 
 beforeEach(() => {
 	osStubs.cpuCount = 64;
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockResolvedValue({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -205,7 +205,7 @@ describe("buildContainerEnv", () => {
 	// Defence-in-depth: SESSION_ID / SESSION_NAME come after user env in
 	// the precedence chain. The denylist already prevents these names
 	// from arriving in userEnv, but if a future caller bypasses validation
-	// (e.g. a direct D1 write) the infra values still win.
+	// (e.g. a direct database write) the infra values still win.
 	it("SESSION_ID / SESSION_NAME are immutable from user env", () => {
 		const env = buildContainerEnv("sess-x", "my-session", [
 			"SESSION_ID=spoofed",
@@ -230,7 +230,7 @@ describe("buildContainerEnv", () => {
 
 describe("DockerManager.spawn config-applied", () => {
 	it("falls back to default Memory/NanoCpus when no session_configs row exists", async () => {
-		// `beforeEach` already resets d1Query to return `results: []`, so
+		// `beforeEach` already resets dbQuery to return `results: []`, so
 		// this test exercises the no-row path without needing a per-test
 		// mock override.
 		const { dm, captured } = makeDmWithCreateCapture();
@@ -290,7 +290,7 @@ describe("DockerManager.spawn config-applied", () => {
 		[4096, 4096],
 		[null, 1024],
 	])("sets PidsLimit from session_configs.pids_limit (%s → %s)", async (stored, expected) => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "sess-1", cpu_limit: null, mem_limit: null, pids_limit: stored }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -301,7 +301,7 @@ describe("DockerManager.spawn config-applied", () => {
 	});
 
 	it("applies cpu_limit / mem_limit from the session_configs row", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "sess-1",
@@ -335,7 +335,7 @@ describe("DockerManager.spawn config-applied", () => {
 		// must re-clamp it — otherwise the over-cap value lands on the cgroup
 		// on every respawn, silently bypassing the operator cap. Simulate the
 		// post-lowering state with stored caps above the effective max.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "sess-1",
@@ -379,7 +379,7 @@ describe("DockerManager.spawn config-applied", () => {
 	});
 
 	it("merges config.envVars into the docker-run Env (config-wins on collision)", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "sess-1",
@@ -429,7 +429,7 @@ describe("DockerManager.spawn config-applied", () => {
 		const { _clearKeyCacheForTesting, encryptSecret } = await import("./secrets.js");
 		_clearKeyCacheForTesting();
 		const blob = encryptSecret("sk-prod-realvalue");
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "sess-1",
@@ -472,7 +472,7 @@ describe("DockerManager.spawn config-applied", () => {
 	// `?? 0` typo). Pinning the half-and-half case stops a refactor that
 	// loses one of the `?? DEFAULT_*` fallbacks from passing CI.
 	it("falls back to default for any cap that is null on the row", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "sess-1",
@@ -499,10 +499,10 @@ describe("DockerManager.spawn config-applied", () => {
 		expect(hc.Memory).toBe(2 * 1024 * 1024 * 1024); // default, not 0
 	});
 
-	// Availability over correctness for config reads: a transient D1
+	// Availability over correctness for config reads: a transient database
 	// failure shouldn't gate session creation. Logging-only fallback.
 	it("falls back to defaults if session_configs read throws", async () => {
-		dbStubs.d1Query.mockRejectedValueOnce(new Error("D1 transient"));
+		dbStubs.dbQuery.mockRejectedValueOnce(new Error("database transient"));
 		const { dm, captured } = makeDmWithCreateCapture();
 		await expect(dm.spawn("sess-1")).resolves.toBeDefined();
 		const hc = captured.opts.HostConfig as { Memory: number; NanoCpus: number };
@@ -518,7 +518,7 @@ describe("DockerManager.spawn config-applied", () => {
 		ports?: Array<{ container: number; public: boolean }>;
 		allowPrivilegedPorts?: boolean;
 	}): void {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "sess-1",
@@ -616,7 +616,7 @@ describe("DockerManager.spawn config-applied", () => {
 		//   [n]   DELETE FROM sessions_port_mappings WHERE session_id = ?
 		//   [n+1] INSERT INTO sessions_port_mappings (..., 3000, 3000, 0)
 		//   [n+2] INSERT INTO sessions_port_mappings (..., 5500, 5500, 1)
-		const calls = dbStubs.d1Query.mock.calls;
+		const calls = dbStubs.dbQuery.mock.calls;
 		const deleteIdx = calls.findIndex((c) =>
 			(c[0] as string).match(/DELETE FROM sessions_port_mappings/),
 		);
@@ -632,10 +632,10 @@ describe("DockerManager.spawn config-applied", () => {
 		// `config?.ports` is undefined here (no config row at all). The
 		// spawn path should skip the persist branch entirely so a session
 		// that never declares ports doesn't even touch the port-mappings
-		// table — no row writes, no D1 round-trips.
+		// table — no row writes, no database calls.
 		const { dm } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
-		const portMappingCalls = dbStubs.d1Query.mock.calls.filter((c) =>
+		const portMappingCalls = dbStubs.dbQuery.mock.calls.filter((c) =>
 			(c[0] as string).match(/sessions_port_mappings/),
 		);
 		expect(portMappingCalls).toEqual([]);
@@ -645,13 +645,13 @@ describe("DockerManager.spawn config-applied", () => {
 		mockConfigRow({ ports: [{ container: 3000, public: false }] });
 		const { dm } = makeDmWithCreateCapture();
 		// After the config read (queued via mockResolvedValueOnce), make the
-		// port-mapping write fail — a transient D1 hiccup. The container is
+		// port-mapping write fail — a transient database hiccup. The container is
 		// already up, so killing it now would cost the user the bootstrap
 		// pipeline's progress over a recoverable error; spawn must resolve
 		// and reconcile() resyncs on the next backend boot.
-		dbStubs.d1Query.mockImplementation(async (sql: unknown) => {
+		dbStubs.dbQuery.mockImplementation(async (sql: unknown) => {
 			if (/sessions_port_mappings/.test(sql as string)) {
-				throw new Error("d1 unreachable");
+				throw new Error("database unreachable");
 			}
 			return { results: [], success: true, meta: { changes: 0, duration: 0, last_row_id: 0 } };
 		});
@@ -770,7 +770,7 @@ describe("host CPU clamp (#384)", () => {
 		// The 2026-07-14 production shape: cap stored on a bigger host,
 		// host later resized below it. dockerd would 400 the create.
 		osStubs.cpuCount = 4;
-		dbStubs.d1Query.mockResolvedValueOnce(configRow(8_000_000_000));
+		dbStubs.dbQuery.mockResolvedValueOnce(configRow(8_000_000_000));
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
 		const hc = captured.opts.HostConfig as { NanoCpus: number };
@@ -779,7 +779,7 @@ describe("host CPU clamp (#384)", () => {
 
 	it("leaves a cap at the host's core count untouched", async () => {
 		osStubs.cpuCount = 4;
-		dbStubs.d1Query.mockResolvedValueOnce(configRow(4_000_000_000));
+		dbStubs.dbQuery.mockResolvedValueOnce(configRow(4_000_000_000));
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
 		const hc = captured.opts.HostConfig as { NanoCpus: number };
@@ -788,7 +788,7 @@ describe("host CPU clamp (#384)", () => {
 
 	it("skips the host clamp when os.cpus() reports no cores (exotic environments)", async () => {
 		osStubs.cpuCount = 0;
-		dbStubs.d1Query.mockResolvedValueOnce(configRow(4_000_000_000));
+		dbStubs.dbQuery.mockResolvedValueOnce(configRow(4_000_000_000));
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
 		const hc = captured.opts.HostConfig as { NanoCpus: number };

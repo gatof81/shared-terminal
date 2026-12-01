@@ -1,8 +1,8 @@
 /**
  * routes.git.test.ts — Git Changes routes (`GET /sessions/:id/git/*`).
  *
- * Auth + D1 follow routes.files.test.ts: a header-driven requireAuth stub
- * and a D1 stub behind the REAL SessionManager, so the owner-only /
+ * Auth and the database stub follow routes.files.test.ts: a header-driven requireAuth stub
+ * and a database stub behind the REAL SessionManager, so the owner-only /
  * foreign-equals-missing contract runs production code. Docker is a fake
  * whose `execCapture` records every argv and answers from a script — the
  * assertions that matter are about WHAT gets exec'd (fixed argv, client
@@ -84,7 +84,7 @@ const dbStubs = vi.hoisted(() => {
 	}
 	return {
 		sessionRows,
-		d1Query: async (sql: string, params: unknown[] = []) => {
+		dbQuery: async (sql: string, params: unknown[] = []) => {
 			const hit = /FROM sessions WHERE session_id = \?/.test(sql)
 				? sessionRows.get(String(params[0]))
 				: undefined;

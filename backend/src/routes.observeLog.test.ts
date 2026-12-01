@@ -7,7 +7,7 @@
  * Pins the wire shape (Date → ISO, includes/excludes ownerUsername),
  * the auth gates, and the error-mapping. Mocks `observeLog.ts` at
  * the module boundary so the route's serializer + auth wiring is
- * exercised without driving D1 (unit-level D1 call shapes live in
+ * exercised without driving the database (unit-level database call shapes live in
  * `observeLog.test.ts`).
  */
 
@@ -60,18 +60,18 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
 	})),
-	getD1CallsSinceBoot: vi.fn(() => 0),
-	__resetD1CallsForTests: vi.fn(),
+	getDbCallsSinceBoot: vi.fn(() => 0),
+	__resetDbCallsForTests: vi.fn(),
 }));
 vi.mock("./db.js", () => dbStubs);
 
 // Mock the observeLog module so we drive route assertions on the
-// serializer + auth-gate logic without going through D1.
+// serializer + auth-gate logic without going through the database.
 const observeLogStubs = vi.hoisted(() => ({
 	listForSession: vi.fn(async () => [] as unknown[]),
 	listAll: vi.fn(async () => [] as unknown[]),
@@ -245,7 +245,7 @@ describe("GET /api/sessions/:id/observe-log", () => {
 			userId: "u-owner",
 			status: "running",
 		});
-		observeLogStubs.listForSession.mockRejectedValueOnce(new Error("D1 transient"));
+		observeLogStubs.listForSession.mockRejectedValueOnce(new Error("database transient"));
 		await spinUp();
 		const res = await fetch(`${baseUrl}/api/sessions/s-1/observe-log`);
 		expect(res.status).toBe(500);
@@ -397,7 +397,7 @@ describe("GET /api/admin/observe-log", () => {
 	});
 
 	it("returns 500 when the underlying helper throws", async () => {
-		observeLogStubs.listAll.mockRejectedValueOnce(new Error("D1 transient"));
+		observeLogStubs.listAll.mockRejectedValueOnce(new Error("database transient"));
 		await spinUp();
 		const res = await fetch(`${baseUrl}/api/admin/observe-log`);
 		expect(res.status).toBe(500);

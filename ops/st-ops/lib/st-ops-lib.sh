@@ -199,7 +199,7 @@ exclude_args() { # $1 = step, $2 = message id or ''
 }
 
 # Whether ACP message $1 (a validated integer) is `running`, addressed to agent $2, which exists, and owned by the
-# kit's token owner. The dispatcher has no D1 access by design: it asks the kit's read-only `message-info.sh` and
+# kit's token owner. The dispatcher has no database access by design: it asks the kit's read-only `message-info.sh` and
 # believes only an exact answer (contract of kit 17dd041) — anything else (rc ≠ 0, a missing or repeated key, another RESULT) is a refusal.
 message_is_own_running() {
 	local out rc
@@ -235,11 +235,11 @@ approval_code() { # $1 = request file
 	printf '%s-%s' "$rel" "${target:0:7}"
 }
 
-# Clock slack between D1 (which stamps the message) and this host (which stamps the request).
+# Clock slack between the backend (which stamps the message) and this host (which stamps the request).
 APPROVAL_CLOCK_SLACK=120
 
 # Whether ACP message $1 is the owner's approval of request dir $2 for agent $3. Like message_is_own_running, the
-# dispatcher has no D1 access: it asks the kit's read-only `owner-approval.sh` and believes only an exact answer.
+# dispatcher has no database access: it asks the kit's read-only `owner-approval.sh` and believes only an exact answer.
 # What makes it the OWNER's: the backend writes from_id = owner only for a message sent with the owner's login
 # (an agent's `st send` is stored under its own name, and `owner` is a reserved agent name). On top of the kit's
 # own checks, the message must be newer than the request (an "OK" written before the proposal approves nothing)

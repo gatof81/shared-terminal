@@ -28,7 +28,7 @@ import type { RouteContext } from "./shared.js";
 // Bound the subscription fields at the boundary. A browser `endpoint`
 // is a push-service URL (hundreds of chars); the keys are fixed-size
 // base64url. Generous caps that still reject a hostile multi-KB body
-// before it reaches D1.
+// before it reaches the database.
 const ENDPOINT_MAX = 2048;
 const KEY_MAX = 256;
 
@@ -118,7 +118,7 @@ export function registerPushRoutes(router: Router, _ctx: RouteContext): void {
 		}
 		try {
 			// Only the caller's own row (#566): the endpoint is not a secret
-			// to anyone who reads a D1 export or a backup. Always 204 — the
+			// to anyone who reads a database export or a backup. Always 204 — the
 			// answer must not tell whether someone else holds the endpoint.
 			await deleteOwnSubscription(userId, endpoint);
 			logger.info(`[push] user ${userId} unsubscribed an endpoint`);

@@ -55,7 +55,7 @@ export interface ParsedHost {
 // Process-local counters surfaced via `GET /api/admin/stats`. Reset on
 // every backend restart. Durable metrics belong in a separate Prometheus/
 // OTel follow-up; this is the same shape as the IdleSweeper / reconcile /
-// d1 counters that landed in 241b.
+// database counters that landed in 241b.
 //
 // Scope: HTTP requests only. WS upgrade counters are deferred to a future
 // follow-up because the upgrade-success / upgrade-fail signal is a
@@ -471,7 +471,7 @@ export interface DispatcherDeps {
 	nodeEnv?: string;
 	/** Test seam: pure host-header parser. Defaults to `makeHostParser`. */
 	parseHost?: (host: string | undefined) => ParsedHost | null;
-	/** Test seam: target lookup. Defaults to D1-backed `lookupDispatchTarget`. */
+	/** Test seam: target lookup. Defaults to database-backed `lookupDispatchTarget`. */
 	lookupTarget?: typeof lookupDispatchTarget;
 	/**
 	 * Test seam: cookie verifier. Defaults to JWT `verifyJwt`. Typed

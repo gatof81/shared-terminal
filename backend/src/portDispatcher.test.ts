@@ -64,7 +64,7 @@ describe("makeHostParser", () => {
 
 	it("rejects out-of-range ports past TCP max even with valid prefix shape", () => {
 		// `\d{1,5}` accepts 99999. Defence-in-depth — the lookup would
-		// 404 anyway, but failing earlier saves a D1 round-trip on a
+		// 404 anyway, but failing earlier saves a database call on a
 		// probe.
 		expect(parse(`p99999-${SID}.tunnel.example.com`)).toBeNull();
 		expect(parse(`p0-${SID}.tunnel.example.com`)).toBeNull();
@@ -628,7 +628,7 @@ describe("createPortDispatcher (HTTP middleware)", () => {
 			baseDomain: "tunnel.example.com",
 			corsOrigins: [],
 			lookupTarget: vi.fn(async () => {
-				throw new Error("D1 unreachable");
+				throw new Error("database unreachable");
 			}),
 			verifyToken: vi.fn(() => null),
 			proxy: { web: vi.fn(), ws: vi.fn(), on: vi.fn() } as unknown as Parameters<
@@ -811,7 +811,7 @@ describe("createPortDispatcher (WS upgrade)", () => {
 	// browser would attach the victim's cookie, and the proxy
 	// would bridge an authenticated channel into the victim's
 	// container. These tests pin the gate firmly BEFORE authorize()
-	// runs (no cookie validation, no D1 round-trip on a rejected
+	// runs (no cookie validation, no database call on a rejected
 	// origin).
 	it("rejects a cross-origin browser WS even when the cookie would auth", async () => {
 		const lookup = vi.fn(async () => ({
@@ -928,13 +928,13 @@ describe("createPortDispatcher (WS upgrade)", () => {
 		expect(wsSpy).not.toHaveBeenCalled();
 	});
 
-	it("502s a WS upgrade when authorize() throws (D1 unreachable)", async () => {
+	it("502s a WS upgrade when authorize() throws (database unreachable)", async () => {
 		const wsSpy = vi.fn();
 		const dispatcher = createPortDispatcher({
 			baseDomain: "tunnel.example.com",
 			corsOrigins: ["https://app.example.com"],
 			lookupTarget: vi.fn(async () => {
-				throw new Error("D1 unreachable");
+				throw new Error("database unreachable");
 			}),
 			verifyToken: vi.fn(() => null),
 			proxy: { web: vi.fn(), ws: wsSpy, on: vi.fn() } as unknown as Parameters<
@@ -1353,7 +1353,7 @@ describe("dispatcher counters (#241c)", () => {
 			baseDomain: VALID_BASE,
 			corsOrigins: [],
 			lookupTarget: vi.fn(async () => {
-				throw new Error("D1 boom");
+				throw new Error("database boom");
 			}),
 			verifyToken: vi.fn(() => null),
 			parseHost: makeHostParser(VALID_BASE),

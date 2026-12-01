@@ -4,12 +4,12 @@
  * (`<workspace>/.st/ctx/<id>`) and nothing else.
  *
  * Files run the REAL filesystem logic against a throwaway WORKSPACE_ROOT
- * (only auth and D1 are stubbed), like routes.files.test.ts; Git runs the
+ * (only auth and the database are stubbed), like routes.files.test.ts; Git runs the
  * real route + gitReadOnly against a scripted execCapture, like
  * routes.git.test.ts (the real-git side of the worktree check is in
  * gitReadOnly.integration.test.ts).
  *
- * The D1 stub answers the work lookup by evaluating the same predicate the
+ * The database stub answers the work lookup by evaluating the same predicate the
  * SQL states (owner, id, agent of THIS session, not cleaned) over the
  * fixtures below, so every refusal here goes through the production query
  * path, not a stub that returns a canned row.
@@ -129,7 +129,7 @@ const dbStubs = vi.hoisted(() => {
 	return {
 		sessionRows,
 		works,
-		d1Query: async (sql: string, params: unknown[] = []) => {
+		dbQuery: async (sql: string, params: unknown[] = []) => {
 			let results: unknown[] = [];
 			if (/FROM sessions WHERE session_id = \?/.test(sql)) {
 				const hit = sessionRows.get(String(params[0]));

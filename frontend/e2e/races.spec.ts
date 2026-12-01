@@ -74,7 +74,7 @@ test.describe("auth and load races", () => {
 				await route.fulfill({
 					status: 500,
 					contentType: "application/json",
-					body: JSON.stringify({ error: "D1 unavailable" }),
+					body: JSON.stringify({ error: "database unavailable" }),
 				});
 				return true;
 			}

@@ -1,6 +1,6 @@
 # Deployment
 
-This guide covers running shared-terminal locally for development and deploying it for production. The architecture is split: the backend runs on a self-hosted Linux box (typically behind Cloudflare Tunnel), the frontend is a static Vite build deployed to Cloudflare Pages, and all session/user metadata lives in Cloudflare D1.
+This guide covers running shared-terminal locally for development and deploying it for production. The architecture is split: the backend runs on a self-hosted Linux box (typically behind Cloudflare Tunnel), the frontend is a static Vite build deployed to Cloudflare Pages, and all session/user metadata lives in one local SQLite file on the backend's host.
 
 For the security posture you should adopt before exposing the backend to the public internet, read [SECURITY.md](./SECURITY.md) — that's load-bearing, not optional.
 
@@ -11,7 +11,6 @@ For the security posture you should adopt before exposing the backend to the pub
 - Node.js 22+
 - Docker
 - Git
-- A Cloudflare account with a D1 database provisioned (you'll need the account ID, an API token with D1 write permission, and the database ID)
 
 ### 1. Clone and install
 
@@ -137,7 +136,7 @@ sudo chown $USER /var/shared-terminal/workspaces
 ### 6. Start dev servers
 
 ```bash
-# Terminal 1: Backend — will run migrateDb() against D1 on first start
+# Terminal 1: Backend — runs migrateDb() on the database at DB_PATH at every start
 cd backend && npm run dev
 
 # Terminal 2: Frontend
@@ -382,7 +381,7 @@ delete** followed by a start:
    id.
 
 **Kept:** everything under the workspace, including the HOME state symlinked
-into it (Claude CLI state, `~/.ssh`, `~/.npm-global`); the uploads; the D1 row
+into it (Claude CLI state, `~/.ssh`, `~/.npm-global`); the uploads; the session's row
 and config.
 
 **Lost — everything that lived only in the container layer:**
@@ -402,7 +401,7 @@ to the backend, the read-only capture Chat) and the administrative container
 recreation were removed, with their routes, CLIs (`conversation:*`,
 `recreate:*`) and variables (`CONVERSATION_*`, `INGEST_*`, `RECREATE_*`; remove
 them from `.env`). Nothing of their data is deleted: `<WORKSPACE_ROOT>/.conversations/`,
-`<WORKSPACE_ROOT>/.st-control/` and the D1 tables/columns (`claude_conversations`,
+`<WORKSPACE_ROOT>/.st-control/` and the database tables/columns (`claude_conversations`,
 `conversation_user_meta`, `sessions.ingest_token_hash*`, `conversation_requested`,
 `revocation_seq`, `recreate_fence`) stay as inert data that nothing reads.
 A hard delete removes the session's `.conversations/<sid>`, `.st-control/<sid>`
@@ -447,37 +446,9 @@ prints counts, hashes and verdicts only — never a row or a value — needs no
 credential, never opens `DB_PATH`, and makes no network call. Delete the image
 afterwards if you like (`docker rmi st-backend:migrate-check`).
 
-## One-off: importing the D1 database (#865)
-
-`npm run db:import-d1` builds a new SQLite file from the D1 database and checks it.
-It only reads D1 (nothing but single SELECTs leaves the process, about three times
-the number of rows stored), never retries, and needs `DB_PATH`,
-`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `D1_DATABASE_ID` (compose passes them).
-D1 must already be at this build's schema version.
-
-1. Agents idle, backend stopped (`docker compose stop app`): nothing may write to D1
-   until step 3 ends. The last D1 backup is published.
-2. `DB_DIR` exists and has no `db.sqlite`, `db.sqlite-wal` or `db.sqlite-shm`; never run `db:init` here.
-3. `docker compose run --rm --no-deps app npm run -s db:import-d1`
-   (NODE_ENV=production, compose's default: the image has no dev log transport).
-4. Keep the report. It has counts, hashes, object names, schema text and verdicts, never a row's value.
-   - Exit 0, `VERDICT: GO`: the file is at `DB_PATH`. Read the `extra` / `differs` lines of
-     "schema against a fresh migrateDb()": they are D1's own history, copied as it is, and do not
-     decide the verdict; something missing does.
-   - Exit 1, `VERDICT: NO-GO`: there is no file at `DB_PATH`; what was built stays as
-     `db.sqlite.import-<time>`, which the backend never opens. Going back is starting the
-     previous build on D1.
-   - Exit 2, `REFUSED`: nothing was created and D1 was not asked.
-   - `sqlite_sequence: D1 REFUSED the read`: the next ids continue from `MAX(rowid)`, so an id
-     deleted in D1 may be used again. Decide before starting the backend.
-5. Start the new build: `docker compose up -d app`.
-
-A run that is killed also leaves only `db.sqlite.import-<time>` (and maybe its `-journal`);
-delete them and run again.
-
 ## Projects (`docs/PROJECTS.md`)
 
-Always on. A project only groups ACP agents and gives them Project Chat. The legacy tables of the retired P3a directory and D1–D3
+Always on. A project only groups ACP agents and gives them Project Chat. The legacy tables of the retired P3a directory and project
 conversation (`project_agents`, `agent_bindings`, `project_agent_creations`) and the
 `<WORKSPACE_ROOT>/.projects` directory are no longer read or written. Leave them in place: removing
 them is a separate, owner-approved data step (planned migration v23), after a fresh backup is on the
@@ -531,8 +502,8 @@ merge). The replaced file is kept next to it as `db.sqlite.replaced-<timestamp>`
 are extracted over what is there, as always.
 
 **Backups from before the local database** (`<table>.jsonl` files, manifest
-`version: 1`) are not restored by this code. The last commit that can restore
-them is tagged `pre-4c` (it restores into D1). Those backups are kept.
+`version: 1`) are not restored by this code. The last commit that can read
+them is tagged `pre-4c` (it restores into the remote database used then). Those backups are kept.
 
 Restore brings back what the backup holds, including what was **deleted for good** after it was taken
 (an archived topic, an emptied Archive: docs/ACP_AGENTS.md §4b): restoring an older backup undoes those

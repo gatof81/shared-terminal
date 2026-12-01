@@ -1,11 +1,11 @@
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// d1Query is the only direct D1 touch-point in DockerManager (reconcile()).
+// dbQuery is the only direct database touch-point in DockerManager (reconcile()).
 // Every other path is reached through the fake SessionManager. Default to an
 // empty result so tests that don't exercise reconcile aren't affected.
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
+	dbQuery: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -909,12 +909,12 @@ describe("DockerManager.reconcile", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});
-	// d1Query is a module-level mock; reset between tests so a mockResolvedValueOnce
+	// dbQuery is a module-level mock; reset between tests so a mockResolvedValueOnce
 	// from one test can't bleed into the next (or into any future test elsewhere
 	// that touches reconcile).
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
-		dbStubs.d1Query.mockResolvedValue({ results: [], meta: { changes: 0 } });
+		dbStubs.dbQuery.mockReset();
+		dbStubs.dbQuery.mockResolvedValue({ results: [], meta: { changes: 0 } });
 		// The image-pin boot pass (imagePins.ts) has its own tests; these
 		// fakes have no image API and count warns, so it is stubbed here.
 		vi.spyOn(DockerManager.prototype, "pinAllSessionImages").mockResolvedValue(undefined);
@@ -939,7 +939,7 @@ describe("DockerManager.reconcile", () => {
 	it("atomically clears container_id and sets status=stopped on 404", async () => {
 		const err = Object.assign(new Error("No such container"), { statusCode: 404 });
 		const { dm, sessions } = makeDockerWithInspectError(err);
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s1", container_id: "container-123" }],
 			meta: { changes: 0 },
 		});
@@ -956,9 +956,9 @@ describe("DockerManager.reconcile", () => {
 	it("preserves container_id on non-404 inspect failure (transient daemon error)", async () => {
 		// No statusCode — simulates a daemon-unreachable / socket error where
 		// the container may well still be alive. Nulling the id here would
-		// orphan it (no D1 row points at it, so nothing ever cleans it up).
+		// orphan it (no database row points at it, so nothing ever cleans it up).
 		const { dm, sessions } = makeDockerWithInspectError(new Error("ECONNREFUSED"));
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s1", container_id: "container-123" }],
 			meta: { changes: 0 },
 		});
@@ -993,7 +993,7 @@ describe("DockerManager.reconcile", () => {
 			State: { Running: true },
 			HostConfig: { CapDrop: [], SecurityOpt: [] },
 		});
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s1", container_id: "container-old" }],
 			meta: { changes: 0 },
 		});
@@ -1010,7 +1010,7 @@ describe("DockerManager.reconcile", () => {
 
 	it("warns even when the pre-#15 container is stopped at reconcile time", async () => {
 		// reconcile() queries WHERE status = 'running', so this exercises the
-		// case where D1 still says 'running' but the Docker process is down
+		// case where the database still says 'running' but the Docker process is down
 		// (external `docker stop`, OOM kill, host reboot mid-flight). The
 		// warn must fire regardless of Docker's State.Running so the
 		// migration footgun surfaces even on containers that happen to be
@@ -1021,7 +1021,7 @@ describe("DockerManager.reconcile", () => {
 			State: { Running: false },
 			HostConfig: { CapDrop: [], SecurityOpt: [] },
 		});
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s2", container_id: "container-old-stopped" }],
 			meta: { changes: 0 },
 		});
@@ -1040,7 +1040,7 @@ describe("DockerManager.reconcile", () => {
 			State: { Running: true },
 			HostConfig: { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges:true"], Init: true },
 		});
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s3", container_id: "container-new" }],
 			meta: { changes: 0 },
 		});
@@ -1078,13 +1078,13 @@ describe("DockerManager.reconcile", () => {
 			State: { Running: true },
 			HostConfig: { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges:true"], Init: true },
 		});
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s-running", container_id: "container-running" }],
 			meta: { changes: 0 },
 		});
 		// The running branch loads session config (loadConfigForSpawn) to
 		// get the declared ports + per-port public flag.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "s-running",
@@ -1102,7 +1102,7 @@ describe("DockerManager.reconcile", () => {
 
 		// The reconcile path issues setPortMappings → DELETE + 2 INSERTs
 		// against sessions_port_mappings.
-		const portCalls = dbStubs.d1Query.mock.calls.filter((c) =>
+		const portCalls = dbStubs.dbQuery.mock.calls.filter((c) =>
 			(c[0] as string).match(/sessions_port_mappings/),
 		);
 		const deleteCall = portCalls.find((c) =>
@@ -1125,7 +1125,7 @@ describe("DockerManager.reconcile", () => {
 			HostConfig: { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges:true"], Init: true },
 			NetworkSettings: { Ports: {} },
 		});
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s-stopped", container_id: "container-stopped" }],
 			meta: { changes: 0 },
 		});
@@ -1133,7 +1133,7 @@ describe("DockerManager.reconcile", () => {
 		await dm.reconcile();
 
 		expect(sessions.updateStatus).toHaveBeenCalledWith("s-stopped", "stopped");
-		const deleteCall = dbStubs.d1Query.mock.calls.find(
+		const deleteCall = dbStubs.dbQuery.mock.calls.find(
 			(c) =>
 				(c[0] as string).match(/^DELETE FROM sessions_port_mappings/) &&
 				(c[1] as unknown[])?.[0] === "s-stopped",
@@ -1145,7 +1145,7 @@ describe("DockerManager.reconcile", () => {
 		const sessions = makeFakeSessions();
 		const dm = new DockerManager(sessions);
 		(dm as unknown as { docker: unknown }).docker = { getContainer: vi.fn() };
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s-noid", container_id: null }],
 			meta: { changes: 0 },
 		});
@@ -1153,7 +1153,7 @@ describe("DockerManager.reconcile", () => {
 		await dm.reconcile();
 
 		expect(sessions.updateStatus).toHaveBeenCalledWith("s-noid", "stopped");
-		const deleteCall = dbStubs.d1Query.mock.calls.find(
+		const deleteCall = dbStubs.dbQuery.mock.calls.find(
 			(c) =>
 				(c[0] as string).match(/^DELETE FROM sessions_port_mappings/) &&
 				(c[1] as unknown[])?.[0] === "s-noid",
@@ -1164,14 +1164,14 @@ describe("DockerManager.reconcile", () => {
 	it("clears port mappings on the 404-container-gone branch", async () => {
 		const err = Object.assign(new Error("No such container"), { statusCode: 404 });
 		const { dm } = makeDockerWithInspectError(err);
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s-gone", container_id: "container-dead" }],
 			meta: { changes: 0 },
 		});
 
 		await dm.reconcile();
 
-		const deleteCall = dbStubs.d1Query.mock.calls.find(
+		const deleteCall = dbStubs.dbQuery.mock.calls.find(
 			(c) =>
 				(c[0] as string).match(/^DELETE FROM sessions_port_mappings/) &&
 				(c[1] as unknown[])?.[0] === "s-gone",
@@ -1208,7 +1208,7 @@ describe("DockerManager.reconcile", () => {
 			const sessions = makeFakeSessions();
 			const dm = new DockerManager(sessions);
 			(dm as unknown as { docker: unknown }).docker = { getContainer: vi.fn() };
-			dbStubs.d1Query.mockResolvedValueOnce({
+			dbStubs.dbQuery.mockResolvedValueOnce({
 				results: [
 					{ session_id: "s1", container_id: null },
 					{ session_id: "s2", container_id: null },
@@ -1246,7 +1246,7 @@ describe("DockerManager.reconcile", () => {
 				}),
 			})),
 		};
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{ session_id: "s-transient", container_id: "container-1" },
 				{ session_id: "s-gone", container_id: "container-2" },
@@ -1266,7 +1266,7 @@ describe("DockerManager.reconcile", () => {
 		const dm = new DockerManager(sessions);
 		(dm as unknown as { docker: unknown }).docker = { getContainer: vi.fn() };
 		// First reconcile: 2 sessions.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{ session_id: "s1", container_id: null },
 				{ session_id: "s2", container_id: null },
@@ -1277,7 +1277,7 @@ describe("DockerManager.reconcile", () => {
 		expect(dm.getReconcileStats().sessionsCheckedSinceBoot).toBe(2);
 
 		// Second reconcile: 1 session. Counter should be 3 total, not reset.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s3", container_id: null }],
 			meta: { changes: 0 },
 		});
@@ -1325,9 +1325,9 @@ describe("DockerManager.startContainer", () => {
 	it("refreshes sessions_port_mappings from config after restarting a stopped Case-2 container", async () => {
 		const sessions = makeFakeSessions();
 		const dm = new DockerManager(sessions);
-		// Config load (loadConfigForSpawn) is the first D1 call in
+		// Config load (loadConfigForSpawn) is the first database call in
 		// startContainer — seed the declared ports.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
 				{
 					session_id: "s1",
@@ -1356,14 +1356,14 @@ describe("DockerManager.startContainer", () => {
 		expect(inspect).toHaveBeenCalledTimes(1);
 		// setPortMappings → DELETE then INSERT. Args: session_id,
 		// container_port, host_port (vestigial = container port), is_public.
-		const insertCall = dbStubs.d1Query.mock.calls.find((c) =>
+		const insertCall = dbStubs.dbQuery.mock.calls.find((c) =>
 			(c[0] as string).match(/^INSERT INTO sessions_port_mappings/),
 		);
 		expect(insertCall?.[1]).toEqual(["s1", 3000, 3000, 0]);
 	});
 
 	// Sub-branch: container was already running (e.g. operator did
-	// `docker start` out-of-band before the user clicked Start). The D1
+	// `docker start` out-of-band before the user clicked Start). The database
 	// row from the original spawn / last reconcile is still valid;
 	// re-inspecting would be a wasted round-trip.
 	it("does NOT re-inspect when the Case-2 container was already running", async () => {
@@ -1381,16 +1381,16 @@ describe("DockerManager.startContainer", () => {
 			getContainer: vi.fn(() => ({ inspect, start })),
 		};
 
-		// Reset d1Query mock so any leftover reconcile-test calls don't
+		// Reset dbQuery mock so any leftover reconcile-test calls don't
 		// poison the "no port-mapping calls for s1" assertion below.
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 
 		await dm.startContainer("s1");
 
 		expect(start).not.toHaveBeenCalled();
 		expect(inspect).toHaveBeenCalledTimes(1);
-		// No setPortMappings call — the existing D1 row stands.
-		const portMappingCalls = dbStubs.d1Query.mock.calls.filter((c) =>
+		// No setPortMappings call — the existing database row stands.
+		const portMappingCalls = dbStubs.dbQuery.mock.calls.filter((c) =>
 			(c[0] as string).match(/sessions_port_mappings/),
 		);
 		expect(portMappingCalls).toEqual([]);
@@ -1824,11 +1824,11 @@ describe("DockerManager.kill port-mapping cleanup (#309)", () => {
 			e.statusCode = 404;
 			throw e;
 		});
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		await dm.kill("s1");
 		// clearPortMappings issues a DELETE on sessions_port_mappings bound
 		// to the session id — it must fire despite the null container.
-		const del = dbStubs.d1Query.mock.calls.find((c) =>
+		const del = dbStubs.dbQuery.mock.calls.find((c) =>
 			/DELETE FROM sessions_port_mappings/.test(c[0] as string),
 		);
 		expect(del).toBeDefined();
@@ -1842,9 +1842,9 @@ describe("DockerManager.kill port-mapping cleanup (#309)", () => {
 		const sessions = makeFakeSessions();
 		(sessions.get as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
 		const { dm } = makeDocker({ sessions });
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		await dm.kill("s1");
-		const del = dbStubs.d1Query.mock.calls.find((c) =>
+		const del = dbStubs.dbQuery.mock.calls.find((c) =>
 			/DELETE FROM sessions_port_mappings/.test(c[0] as string),
 		);
 		expect(del).toBeDefined();
@@ -2119,7 +2119,7 @@ describe("isRuntimeReady (#393)", () => {
 		});
 		const prefetched = { containerId: "container-123", status: "running" as const };
 		await dm.isRuntimeReady("s1", prefetched);
-		// Exactly one D1 read: execOneShot's own (pre-existing). Without
+		// Exactly one database read: execOneShot's own (pre-existing). Without
 		// prefetched meta this would be two.
 		expect(sessions.getOrThrow).toHaveBeenCalledTimes(1);
 		// Cached positive: zero further reads.

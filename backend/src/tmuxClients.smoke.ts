@@ -19,7 +19,7 @@
  *     ends with exactly one client again.
  *
  * Isolated: a fresh container from the image, a temp workspace, removed on
- * exit. No D1 (the SessionManager is a stub holding one row).
+ * exit. No database (the SessionManager is a stub holding one row).
  */
 
 import { randomUUID } from "node:crypto";

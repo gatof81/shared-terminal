@@ -19,27 +19,27 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { logger } from "./logger.js";
 
-interface D1QueryResult<T = Record<string, unknown>> {
+interface DbQueryResult<T = Record<string, unknown>> {
 	results: T[];
 	success: boolean;
 	meta: { changes: number; duration: number; last_row_id: number };
 }
 
-// Process-local counter of every `d1Query` call, surfaced via
+// Process-local counter of every `dbQuery` call, surfaced via
 // `GET /api/admin/stats` (#241). Resets on every backend restart. Bumped at
-// the top of `d1Query` so failed calls are counted too. A fresh boot starts
+// the top of `dbQuery` so failed calls are counted too. A fresh boot starts
 // above zero: `migrateDb()` runs its ledger check before the first request.
-let d1CallsSinceBoot = 0;
+let dbCallsSinceBoot = 0;
 
 /** Read-only counter accessor for the admin stats endpoint. */
-export function getD1CallsSinceBoot(): number {
-	return d1CallsSinceBoot;
+export function getDbCallsSinceBoot(): number {
+	return dbCallsSinceBoot;
 }
 
 /** Test seam: reset the counter so cases don't bleed into each
  *  other. Production code never calls this. */
-export function __resetD1CallsForTests(): void {
-	d1CallsSinceBoot = 0;
+export function __resetDbCallsForTests(): void {
+	dbCallsSinceBoot = 0;
 }
 
 // ── Errors ──────────────────────────────────────────────────────────────────
@@ -52,16 +52,16 @@ interface SqliteErrorInfo {
 
 /**
  * The statement was NOT applied: SQLite refused it, or it never reached
- * SQLite. Every other error from `d1Query` leaves it unknown whether the
+ * SQLite. Every other error from `dbQuery` leaves it unknown whether the
  * statement ran — callers whose correctness depends on that distinction must
  * treat those as ambiguous.
  */
-export class D1StatementError extends Error {
+export class DbStatementError extends Error {
 	readonly code?: string;
 	readonly errcode?: number;
 	constructor(message: string, info: SqliteErrorInfo = {}) {
 		super(message);
-		this.name = "D1StatementError";
+		this.name = "DbStatementError";
 		this.code = info.code;
 		this.errcode = info.errcode;
 	}
@@ -111,7 +111,7 @@ const WAL_CHECK_MS = 60_000;
 interface Answer {
 	id: number;
 	results?: unknown[];
-	meta?: D1QueryResult["meta"];
+	meta?: DbQueryResult["meta"];
 	error?: SqliteErrorInfo & { message: string; notApplied: boolean; fatal: boolean };
 	closed?: true;
 	note?: string | null;
@@ -175,7 +175,7 @@ export interface OpenOptions {
 
 /**
  * Open the database. A missing file is an error and nothing is created; the
- * server calls this first at boot, a CLI may leave it to its first `d1Query`.
+ * server calls this first at boot, a CLI may leave it to its first `dbQuery`.
  */
 export function openDb(opts: OpenOptions = {}): Promise<void> {
 	refused = null;
@@ -300,7 +300,7 @@ function onAnswer(c: Connection, a: Answer): void {
 	if (a.closed) release(c);
 	const e = a.error;
 	if (!e) p.resolve(a);
-	else if (e.notApplied) p.reject(new D1StatementError(`D1 query failed: ${e.message}`, e));
+	else if (e.notApplied) p.reject(new DbStatementError(`database query failed: ${e.message}`, e));
 	else {
 		p.reject(outcomeUnknown(e.message, p.sql, e));
 		if (e.fatal) broken(c, `${e.message} (errcode ${e.errcode ?? "?"})`, false);
@@ -348,12 +348,12 @@ async function checkWal(c: Connection): Promise<void> {
 // ── Queries ─────────────────────────────────────────────────────────────────
 
 /**
- * Parameters as D1 took them, in this one place: JSON (undefined ⇒ NULL). A
- * boolean is refused (D1 stored the text 'true'; no caller sends one). A
- * number is bound as REAL, integers too, as D1 does: an INTEGER column stores
- * it as an integer, but a TEXT one stores '5.0' and `7 / ?` is not an integer
- * division (#865, OPS-RESULT 2). U+0000 becomes the visible U+2400 (␀):
- * node:sqlite cuts a TEXT there when it reads it (D1 gave it back whole).
+ * Parameters, in this one place: JSON (undefined ⇒ NULL). A boolean is refused
+ * (no caller sends one). A number is bound as REAL, integers too, as every
+ * row already stored was: an INTEGER column stores it as an integer, but a
+ * TEXT one stores '5.0' and `7 / ?` is not an integer division (#865,
+ * OPS-RESULT 2). U+0000 becomes the visible U+2400 (␀): node:sqlite cuts a
+ * TEXT there when it reads it.
  * Refusing it would fail writes of text nobody controls — an agent's answer,
  * a command's output — and every parameter gets it, searches included.
  */
@@ -362,12 +362,12 @@ function normaliseParams(params: unknown[]): Array<string | number | null> {
 	try {
 		values = JSON.parse(JSON.stringify(params)) as unknown[];
 	} catch (err) {
-		throw new D1StatementError(`D1 query failed: parameters: ${(err as Error).message}`);
+		throw new DbStatementError(`database query failed: parameters: ${(err as Error).message}`);
 	}
 	return values.map((v, i) => {
 		if (typeof v === "string") return v.split("\0").join("␀");
 		if (v === null || typeof v === "number") return v;
-		throw new D1StatementError(`D1 query failed: parameter ${i + 1} is not a scalar`);
+		throw new DbStatementError(`database query failed: parameter ${i + 1} is not a scalar`);
 	});
 }
 
@@ -375,33 +375,34 @@ function normaliseParams(params: unknown[]): Array<string | number | null> {
  * Execute a single SQL statement.
  * Returns the results array for SELECT, or meta for INSERT/UPDATE/DELETE.
  */
-export async function d1Query<T = Record<string, unknown>>(
+export async function dbQuery<T = Record<string, unknown>>(
 	sql: string,
 	params?: unknown[],
-): Promise<D1QueryResult<T>> {
-	d1CallsSinceBoot++;
+): Promise<DbQueryResult<T>> {
+	dbCallsSinceBoot++;
 	const bound = normaliseParams(params ?? []);
 	if (!conn && !refused) {
 		try {
 			await openDb();
 		} catch (err) {
-			throw new D1StatementError(`D1 query failed: ${(err as Error).message}`);
+			throw new DbStatementError(`database query failed: ${(err as Error).message}`);
 		}
 	}
 	// Refused here = never sent = not applied.
-	if (refused || !conn) throw new D1StatementError(`D1 query failed: ${refused ?? "not open"}`);
+	if (refused || !conn)
+		throw new DbStatementError(`database query failed: ${refused ?? "not open"}`);
 	if (conn.pending.size >= MAX_PENDING)
-		throw new D1StatementError(`D1 query failed: ${MAX_PENDING} calls already waiting`);
+		throw new DbStatementError(`database query failed: ${MAX_PENDING} calls already waiting`);
 	const a = await send(conn, sql, { sql, params: bound });
 	return { results: (a.results ?? []) as T[], success: true, meta: a.meta! };
 }
 
 /** Execute multiple SQL statements (for migrations), one after the other, each on its own. */
-export async function d1Batch(statements: string[]): Promise<void> {
+export async function dbBatch(statements: string[]): Promise<void> {
 	for (const sql of statements) {
 		const trimmed = sql.trim();
 		if (!trimmed) continue;
-		await d1Query(trimmed);
+		await dbQuery(trimmed);
 	}
 }
 
@@ -410,7 +411,7 @@ export async function d1Batch(statements: string[]): Promise<void> {
 // #349 — versioned, ledger-tracked migrations. Earlier revisions replayed
 // every statement on every boot (CREATE TABLE IF NOT EXISTS + try/catch'd
 // ALTERs). That stayed correct only for as long as every statement was
-// hand-audited to be idempotent, burned ~30 D1 round-trips per boot, and
+// hand-audited to be idempotent, burned ~30 statements per boot, and
 // couldn't distinguish "applied" from "not yet applied" for anything
 // imperative. Each migration now runs once and is recorded in
 // `schema_migrations`.
@@ -422,8 +423,8 @@ export async function d1Batch(statements: string[]): Promise<void> {
 //     pre-ledger deployment upgrading to this code already has the whole
 //     schema in place but an EMPTY ledger, so every one of them re-runs
 //     exactly once against the existing schema before being recorded.
-//   - Keep NEW migrations idempotent too where feasible: D1 over HTTP has
-//     no multi-statement transaction, so a crash between apply() and the
+//   - Keep NEW migrations idempotent too where feasible: `dbQuery` has no
+//     transaction across calls, so a crash between apply() and the
 //     ledger INSERT re-runs that migration on the next boot.
 //
 // The table/column design rationale comments live with the migration that
@@ -441,7 +442,7 @@ interface Migration {
  *  above). Any other error propagates. */
 async function addColumnIfMissing(table: string, columnDef: string): Promise<void> {
 	try {
-		await d1Query(`ALTER TABLE ${table} ADD COLUMN ${columnDef}`);
+		await dbQuery(`ALTER TABLE ${table} ADD COLUMN ${columnDef}`);
 	} catch (err) {
 		if (!/duplicate column name|already exists/i.test((err as Error).message)) {
 			throw err;
@@ -458,11 +459,11 @@ export const MIGRATIONS: readonly Migration[] = [
 		description:
 			"baseline schema: users, sessions, invite_codes, sessions_port_mappings, templates, groups, observe log, session_configs",
 		apply: async () => {
-			await d1Batch([
+			await dbBatch([
 				// `is_admin` (0/1) gates invite-mint and revoke (#50). The
 				// bootstrap-register path INSERTs is_admin=1; every other account
 				// defaults to 0. Auto-promotion of an existing earliest-created
-				// user happens AFTER the d1Batch (see migration block below) so a
+				// user happens AFTER the dbBatch (see migration block below) so a
 				// pre-existing single-user deploy doesn't get locked out of
 				// minting after the column is added.
 				`CREATE TABLE IF NOT EXISTS users (
@@ -474,9 +475,9 @@ export const MIGRATIONS: readonly Migration[] = [
 		                )`,
 				// `sessions` must follow `users` — the FK on user_id references
 				// users(id), and these statements run sequentially. Don't reorder
-				// without also handling deferred-FK semantics on D1.
-				// FK on user_id (#20): D1 enables foreign-key enforcement on every
-				// connection by default, so this is load-bearing once user
+				// without also handling deferred-FK semantics.
+				// FK on user_id (#20): foreign keys are enforced on every
+				// connection, so this is load-bearing once user
 				// deletion lands. ON DELETE CASCADE: deleting a user purges their
 				// sessions atomically, no orphan rows. Pre-existing tables
 				// (created before this migration) won't pick up the FK — SQLite
@@ -600,9 +601,8 @@ export const MIGRATIONS: readonly Migration[] = [
 				// regression guard if a client misbehaves and submits a
 				// template-shape config directly.
 				//
-				// `owner_user_id` has no FK to `users` because cross-table
-				// joins on D1 are HTTP round-trips and the listing endpoint
-				// already filters on `owner_user_id`. A future user-deletion
+				// `owner_user_id` has no FK to `users` because the listing
+				// endpoint already filters on `owner_user_id`. A future user-deletion
 				// path will need to drop owned templates explicitly (same
 				// shape as `session_configs.session_id`'s lack-of-CASCADE in
 				// the early sessions table).
@@ -669,7 +669,7 @@ export const MIGRATIONS: readonly Migration[] = [
 				// own observation history. Without this trail, the role would be
 				// the kind of design that gets called out a year later when an
 				// incident asks "who else was in this user's session?" Cost is
-				// two D1 calls per observe attach (INSERT open, UPDATE close)
+				// two statements per observe attach (INSERT open, UPDATE close)
 				// + the index reads behind the two list endpoints.
 				//
 				// `owner_user_id` is DENORMALISED at insert time — not a FK.
@@ -819,12 +819,12 @@ export const MIGRATIONS: readonly Migration[] = [
 		// first account lands. Behavioural note vs the pre-ledger world:
 		// this used to re-run on EVERY boot; as a recorded migration it
 		// runs once. The only scenario that loses anything is an operator
-		// manually demoting every admin in D1 and expecting a restart to
+		// manually demoting every admin in the database and expecting a restart to
 		// re-promote — which was surprising magic, not a contract.
 		version: 10,
 		description: "auto-promote earliest user to admin when none exists (#50)",
 		apply: async () => {
-			await d1Query(
+			await dbQuery(
 				"UPDATE users SET is_admin = 1 " +
 					"WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1) " +
 					"AND id = (SELECT id FROM users ORDER BY created_at ASC, id ASC LIMIT 1)",
@@ -833,24 +833,24 @@ export const MIGRATIONS: readonly Migration[] = [
 	},
 	{
 		// #49 — pre-existing `invite_codes` tables with the old plaintext
-		// `code` column need a rebuild. Cloudflare D1 has no built-in
+		// `code` column need a rebuild. SQLite has no built-in
 		// sha256(), so a non-empty table can't be migrated purely in SQL:
 		//   - Empty old shape: drop + recreate inline with the new
 		//     (code_hash, code_prefix, …) shape.
 		//   - Non-empty old shape: refuse and log recovery steps. This
 		//     codebase had no production invites at migration time, so the
 		//     loud-fail path is never expected to trip.
-		// `PRAGMA table_info` is SELECT-shaped in SQLite; D1 returns its
-		// rows under `results`.
+		// `PRAGMA table_info` is SELECT-shaped in SQLite: its rows
+		// come under `results`.
 		version: 11,
 		description: "rebuild empty pre-#49 invite_codes to hashed-at-rest shape",
 		apply: async () => {
-			const cols = await d1Query<{ name: string }>("PRAGMA table_info(invite_codes)");
+			const cols = await dbQuery<{ name: string }>("PRAGMA table_info(invite_codes)");
 			const colNames = new Set(cols.results.map((r) => r.name));
 			const isOldShape = colNames.has("code") && !colNames.has("code_hash");
 			// Empty PRAGMA = the table doesn't exist AT ALL. Reachable when a
 			// prior run of this migration crashed between the DROP and the
-			// CREATE below (D1-over-HTTP has no transaction to make them
+			// CREATE below (no transaction makes them
 			// atomic). Pre-ledger, the every-boot baseline replay recreated
 			// the table on the next boot; with the ledger, v1 never re-runs,
 			// so v11 itself must self-heal or invite_codes stays gone forever
@@ -863,7 +863,7 @@ export const MIGRATIONS: readonly Migration[] = [
 					"[db] invite_codes table missing (prior v11 crash between DROP and CREATE?) — recreating",
 				);
 			} else {
-				const rowCount = await d1Query<{ n: number }>("SELECT COUNT(*) AS n FROM invite_codes");
+				const rowCount = await dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM invite_codes");
 				const n = rowCount.results[0]?.n ?? 0;
 				if (n > 0) {
 					throw new Error(
@@ -874,8 +874,8 @@ export const MIGRATIONS: readonly Migration[] = [
 				}
 				logger.warn("[db] migrating empty pre-#49 invite_codes table to hashed-at-rest shape");
 			}
-			await d1Query("DROP TABLE IF EXISTS invite_codes");
-			await d1Query(
+			await dbQuery("DROP TABLE IF EXISTS invite_codes");
+			await dbQuery(
 				`CREATE TABLE invite_codes (
                                 code_hash   TEXT PRIMARY KEY,
                                 code_prefix TEXT NOT NULL,
@@ -886,7 +886,7 @@ export const MIGRATIONS: readonly Migration[] = [
                                 expires_at  TEXT
                         )`,
 			);
-			await d1Query(
+			await dbQuery(
 				"CREATE INDEX IF NOT EXISTS idx_invite_codes_creator ON invite_codes(created_by)",
 			);
 		},
@@ -901,23 +901,23 @@ export const MIGRATIONS: readonly Migration[] = [
 		version: 12,
 		description: "per-user quota override columns on users (#202)",
 		apply: async () => {
-			// PRAGMA-guarded like v11: the three ALTERs are independent D1
-			// round-trips with no transaction, so a transient between them
+			// PRAGMA-guarded like v11: the three ALTERs are independent
+			// calls with no transaction, so a transient between them
 			// leaves the version unrecorded with SOME columns present. An
 			// unguarded re-run would then fail forever on "duplicate
 			// column" — bricking startup until someone hand-repairs the
 			// schema. Skipping the already-present columns makes the
 			// re-run converge instead.
-			const info = await d1Query<{ name: string }>("PRAGMA table_info(users)");
+			const info = await dbQuery<{ name: string }>("PRAGMA table_info(users)");
 			const cols = new Set(info.results.map((c) => c.name));
 			if (!cols.has("max_sessions")) {
-				await d1Query("ALTER TABLE users ADD COLUMN max_sessions INTEGER");
+				await dbQuery("ALTER TABLE users ADD COLUMN max_sessions INTEGER");
 			}
 			if (!cols.has("max_total_cpu")) {
-				await d1Query("ALTER TABLE users ADD COLUMN max_total_cpu INTEGER");
+				await dbQuery("ALTER TABLE users ADD COLUMN max_total_cpu INTEGER");
 			}
 			if (!cols.has("max_total_mem")) {
-				await d1Query("ALTER TABLE users ADD COLUMN max_total_mem INTEGER");
+				await dbQuery("ALTER TABLE users ADD COLUMN max_total_mem INTEGER");
 			}
 		},
 	},
@@ -932,10 +932,10 @@ export const MIGRATIONS: readonly Migration[] = [
 			// row written before this migration was a read-only attach.
 			// PRAGMA-guarded so a re-run after a transient converges instead
 			// of failing forever on duplicate-column (same shape as v12).
-			const info = await d1Query<{ name: string }>("PRAGMA table_info(session_observe_log)");
+			const info = await dbQuery<{ name: string }>("PRAGMA table_info(session_observe_log)");
 			const cols = new Set(info.results.map((c) => c.name));
 			if (!cols.has("mode")) {
-				await d1Query(
+				await dbQuery(
 					"ALTER TABLE session_observe_log ADD COLUMN mode TEXT NOT NULL DEFAULT 'observe'",
 				);
 			}
@@ -951,7 +951,7 @@ export const MIGRATIONS: readonly Migration[] = [
 			// (sends just find no user); the DELETE-on-410 prune keeps it
 			// clean. CREATE TABLE IF NOT EXISTS is idempotent, so a re-run
 			// after a transient is safe.
-			await d1Query(
+			await dbQuery(
 				`CREATE TABLE IF NOT EXISTS push_subscriptions (
 					id         TEXT PRIMARY KEY,
 					user_id    TEXT NOT NULL,
@@ -961,7 +961,7 @@ export const MIGRATIONS: readonly Migration[] = [
 					created_at TEXT NOT NULL DEFAULT (datetime('now'))
 				)`,
 			);
-			await d1Query(
+			await dbQuery(
 				"CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id)",
 			);
 		},
@@ -990,7 +990,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		version: 16,
 		description: "claude_conversations + sessions capture columns (Phase 3 / 3.0b)",
 		apply: async () => {
-			await d1Query(
+			await dbQuery(
 				`CREATE TABLE IF NOT EXISTS claude_conversations (
 					session_id        TEXT PRIMARY KEY,
 					st_session_id     TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
@@ -1015,7 +1015,7 @@ export const MIGRATIONS: readonly Migration[] = [
 					gaps_count        INTEGER NOT NULL DEFAULT 0
 				)`,
 			);
-			await d1Query(
+			await dbQuery(
 				"CREATE INDEX IF NOT EXISTS idx_claude_conv_st ON claude_conversations(st_session_id, last_event_at)",
 			);
 			await addColumnIfMissing("sessions", "ingest_token_hash TEXT");
@@ -1026,7 +1026,7 @@ export const MIGRATIONS: readonly Migration[] = [
 	{
 		// 3.0d audit A1: every revocation (API disable, emergency CLI, `--all`)
 		// increments it in the same statement, and `PATCH {enabled:true}`
-		// writes D1 only if it is still the value it read at its start — so
+		// writes the row only if it is still the value it read at its start — so
 		// a revocation that lands while an enable is in flight is never
 		// overwritten, across processes, without a lock.
 		version: 17,
@@ -1043,7 +1043,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		version: 18,
 		description: "conversation_user_meta — owner rename/archive (contract v1.8 §6.2)",
 		apply: async () => {
-			await d1Query(
+			await dbQuery(
 				`CREATE TABLE IF NOT EXISTS conversation_user_meta (
 					st_session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
 					cid           TEXT NOT NULL,
@@ -1062,7 +1062,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		version: 19,
 		description: "projects, project_agents, agent_bindings (P3a directory)",
 		apply: async () => {
-			for (const sql of PROJECT_DIRECTORY_DDL) await d1Query(sql);
+			for (const sql of PROJECT_DIRECTORY_DDL) await dbQuery(sql);
 		},
 	},
 	{
@@ -1070,9 +1070,9 @@ export const MIGRATIONS: readonly Migration[] = [
 		// The step-4 CAS and the rollback's `casBack` apply only while the row
 		// still carries the generation the attempt recorded BEFORE sending
 		// them, and bump it when they apply. A recovery that must decide
-		// "D1 is still on O, so N can go" first bumps the generation in its
+		// "the row is still on O, so N can go" first bumps the generation in its
 		// own statement: from then on a statement the dead process left in
-		// flight can no longer land, so removing N can never leave D1
+		// flight can no longer land, so removing N can never leave the row
 		// pointing at a removed container. Additive, default 0: an older
 		// backend never reads or writes it (its CAS ignores the fence — the
 		// reason a record it wrote stays blocked, §2.7.7).
@@ -1084,7 +1084,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		// Additive: two new tables, no existing column touched.
 		version: 21,
 		description: "acp_agents + agent_messages — ACP agents and their durable inbox (experimental)",
-		apply: () => d1Batch([...ACP_AGENTS_DDL]),
+		apply: () => dbBatch([...ACP_AGENTS_DDL]),
 	},
 	{
 		// Additive like v21: columns NULL/0 on existing rows mean exactly what
@@ -1096,7 +1096,7 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_messages", "project_id TEXT");
 			await addColumnIfMissing("agent_messages", "depth INTEGER NOT NULL DEFAULT 0");
 			await addColumnIfMissing("agent_messages", "client_id TEXT");
-			await d1Batch([...ACP_PROJECTS_DDL]);
+			await dbBatch([...ACP_PROJECTS_DDL]);
 		},
 	},
 	{
@@ -1118,7 +1118,7 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_messages", "context TEXT");
 			await addColumnIfMissing("agent_messages", "from_context TEXT");
 			await addColumnIfMissing("agent_messages", "slot INTEGER");
-			await d1Batch([...ACP_SLOTS_DDL]);
+			await dbBatch([...ACP_SLOTS_DDL]);
 		},
 	},
 	{
@@ -1130,13 +1130,13 @@ export const MIGRATIONS: readonly Migration[] = [
 			"ACP chains — root message of an agent chain; a reply returns to the asker's depth",
 		apply: async () => {
 			await addColumnIfMissing("agent_messages", "root_id INTEGER");
-			await d1Batch([...ACP_CHAIN_DDL]);
+			await dbBatch([...ACP_CHAIN_DDL]);
 		},
 	},
 	{
 		version: 26,
 		description: "agent_works — a named execution context is a work: worktree, branch, ports",
-		apply: () => d1Batch([...ACP_WORKS_DDL]),
+		apply: () => dbBatch([...ACP_WORKS_DDL]),
 	},
 	{
 		// Additive: NULL conversation_id = what every message was before (the
@@ -1149,14 +1149,14 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_messages", "reviewed_at TEXT");
 			await addColumnIfMissing("agent_messages", "recovery_of INTEGER");
 			await addColumnIfMissing("agent_works", "conversation_id TEXT");
-			await d1Batch([...ACP_CONVERSATIONS_DDL]);
+			await dbBatch([...ACP_CONVERSATIONS_DDL]);
 		},
 	},
 	{
 		version: 28,
 		description:
 			"ACP read indexes — unread, needs-action and open questions without the owner's history",
-		apply: () => d1Batch([...ACP_READ_INDEXES_DDL]),
+		apply: () => dbBatch([...ACP_READ_INDEXES_DDL]),
 	},
 	{
 		// Additive: three new tables; NULL task_id = what every message was before.
@@ -1164,7 +1164,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		description: "ACP tasks — goals, tasks, links and their history; a message's task",
 		apply: async () => {
 			await addColumnIfMissing("agent_messages", "task_id INTEGER");
-			await d1Batch([...ACP_TASKS_DDL]);
+			await dbBatch([...ACP_TASKS_DDL]);
 		},
 	},
 	{
@@ -1195,7 +1195,7 @@ export const MIGRATIONS: readonly Migration[] = [
  *   /`requests_used` those of one task; only the person raises a limit.
  * - `updated_by`: the actor of the last write — what the history trigger records.
  * - `task_events` is append-only and written ONLY by these triggers, in the
- *   statement that made the change (D1 over HTTP has no transaction across
+ *   statement that made the change (`dbQuery` has no transaction across
  *   calls). It has no FK, and the triggers skip a creation or link whose event
  *   already exists, so rows written again into an empty schema after their
  *   events neither duplicate history nor bump a version. A new task id never
@@ -1287,9 +1287,7 @@ export const ACP_TASKS_DDL: readonly string[] = [
 	// One event per write that changed something tracked: its headline kind and
 	// every changed field as [old, new]. A bare version bump (a link) adds none.
 	// The changed fields come from json_each over [field, old, new] triples, not
-	// from a UNION ALL of one SELECT per field: D1 refuses a compound SELECT of
-	// more than 5 terms (SQLite allows 500), and that UNION ALL
-	// of 10 once stopped the backend at boot on real D1.
+	// from a UNION ALL of one SELECT per field.
 	`CREATE TRIGGER IF NOT EXISTS trg_task_updated
 	AFTER UPDATE ON tasks
 	WHEN OLD.title IS NOT NEW.title OR OLD.description IS NOT NEW.description OR OLD.assignee IS NOT NEW.assignee
@@ -1364,8 +1362,8 @@ export const ACP_TASKS_DDL: readonly string[] = [
 ];
 
 /**
- * v28. Indexes only (D1 bills rows READ, and the hot reads walked whole
- * histories). Each serves a read that runs on every change of a message:
+ * v28. Indexes only (the hot reads walked whole histories). Each serves a read
+ * that runs on every change of a message:
  *
  * - `(owner, conversation, created_at)` / `(owner, conversation, finished_at)`:
  *   a topic's unread count (conversations.ts `UNREAD`) is two counts, each a
@@ -1593,7 +1591,7 @@ export const ACP_PROJECTS_DDL: readonly string[] = [
  * and agent → agent alike; the chat and (later) Project Chat read it.
  *
  * - The reply to an agent's request is written by a trigger in the same
- *   statement that records the request's result: D1 over HTTP has no
+ *   statement that records the request's result: `dbQuery` has no
  *   transaction across calls, and a death between two calls would leave a
  *   finished request whose sender never hears back.
  * - "One running message per agent" is the claim statement's own guard
@@ -1651,13 +1649,13 @@ export const ACP_AGENTS_DDL: readonly string[] = [
  *
  * Load-bearing choices (PROJECTS.md §2):
  *
- * - `agent_bindings.st_session_id` has NO foreign key to `sessions`. D1
- *   enforces foreign keys, so a reference would make every hard delete of a
+ * - `agent_bindings.st_session_id` has NO foreign key to `sessions`. They
+ *   are enforced, so a reference would make every hard delete of a
  *   session that was ever bound fail (history is never deleted), and
  *   `ON DELETE CASCADE` would erase the history the agent page shows. The
  *   live-binding guard on hard delete lives in the routes instead.
  *
- * - D1 over HTTP has no transaction across calls, so an agent and its first
+ * - `dbQuery` has no transaction across calls, so an agent and its first
  *   binding are created by ONE statement: the INSERT into
  *   `project_agent_creations` (the durable idempotency record of the
  *   request) fires `trg_project_agent_creation`, which checks the
@@ -1758,7 +1756,7 @@ export const PROJECT_DIRECTORY_DDL: readonly string[] = [
 
 /**
  * Apply every migration not yet recorded in `schema_migrations`.
- * Call once on server startup. Steady-state cost is two D1 round-trips
+ * Call once on server startup. Steady-state cost is two statements
  * (the ledger CREATE IF NOT EXISTS + one SELECT) — down from ~30
  * replayed statements per boot pre-#349.
  */
@@ -1766,14 +1764,14 @@ export async function migrateDb(): Promise<void> {
 	logger.info("[db] running migrations…");
 	// The ledger itself is the one statement that still replays every
 	// boot — IF NOT EXISTS makes it a cheap no-op after the first.
-	await d1Query(
+	await dbQuery(
 		`CREATE TABLE IF NOT EXISTS schema_migrations (
                         version     INTEGER PRIMARY KEY,
                         description TEXT NOT NULL,
                         applied_at  TEXT NOT NULL DEFAULT (datetime('now'))
                 )`,
 	);
-	const appliedRows = await d1Query<{ version: number }>("SELECT version FROM schema_migrations");
+	const appliedRows = await dbQuery<{ version: number }>("SELECT version FROM schema_migrations");
 	const applied = new Set(appliedRows.results.map((r) => r.version));
 	let ran = 0;
 	for (const m of MIGRATIONS) {
@@ -1787,7 +1785,7 @@ export async function migrateDb(): Promise<void> {
 		// see rules above), but the second ledger write would hit the
 		// PRIMARY KEY and crash that process's startup. OR IGNORE turns the
 		// loser's write into a no-op (review round-1 SHOULD-FIX).
-		await d1Query("INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)", [
+		await dbQuery("INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)", [
 			m.version,
 			m.description,
 		]);

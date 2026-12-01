@@ -1,8 +1,8 @@
 import type { Request, Response, Router } from "express";
 import { requireAdmin } from "../auth.js";
 import { invalidateStatsCache } from "../containerStats.js";
-import { parseD1Utc } from "../d1Time.js";
-import { getD1CallsSinceBoot, getWalBytes } from "../db.js";
+import { getDbCallsSinceBoot, getWalBytes } from "../db.js";
+import { parseDbUtc } from "../dbTime.js";
 import type { DockerManager } from "../dockerManager.js";
 import { DEFAULT_MEMORY_BYTES, DEFAULT_NANO_CPUS } from "../dockerManager.js";
 import { logger } from "../logger.js";
@@ -49,7 +49,7 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 	// Counters reported here are in-memory / process-local: this PR
 	// surfaces only `sessions.byStatus` (a single GROUP BY against
 	// the `sessions` table, no boot-time counter wiring). Subsystem
-	// counters (idle sweeper, dispatcher, reconcile, D1 call rate)
+	// counters (idle sweeper, dispatcher, reconcile, database call rate)
 	// land in follow-up PRs so each one can ship independently.
 
 	// SHARES `adminStatsIp` (keyed per-IP) with `GET /admin/sessions`
@@ -98,7 +98,7 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 				idleSweeper: idleSweeperStats,
 				reconcile: reconcileStats,
 				dispatcher: getDispatcherStats(),
-				d1: { callsSinceBoot: getD1CallsSinceBoot(), walBytes: await getWalBytes() },
+				db: { callsSinceBoot: getDbCallsSinceBoot(), walBytes: await getWalBytes() },
 				resources: resourceSnapshot,
 			});
 		} catch (err) {
@@ -135,7 +135,7 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 			// session_configs (NULL → uses spawn default) and live
 			// usage from `docker stats` for running rows. Batched
 			// in two parallel calls so non-running rows don't pay
-			// for the stats fetch and we issue exactly one D1 hit
+			// for the stats fetch and we issue exactly one database hit
 			// for ALL caps (no N+1). gatherStats returns null per
 			// row whose stats fetch failed; the wire shape exposes
 			// that as `usage: null` and the UI renders "—".
@@ -180,7 +180,7 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 		adminActionIp,
 		requireAdmin,
 		async (req: Request, res: Response) => {
-			// Parse + validate first — fast 400 path doesn't touch D1 or
+			// Parse + validate first — fast 400 path doesn't touch the database or
 			// docker. `safeParse` instead of `parse`+try/catch so we
 			// don't allocate a ZodError just to read its first issue.
 			// Strict schema (set in ResourceCapsPatchSchema): unknown
@@ -280,8 +280,8 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 	// caller can update its UI without a second fetch; the admin
 	// path returns 204 because the admin dashboard (#241e) always
 	// re-fetches the full session list after an action (operators
-	// see all sessions, not just the one they touched). Saves a D1
-	// round-trip per action.
+	// see all sessions, not just the one they touched). Saves a database
+	// call per action.
 	router.post(
 		"/admin/sessions/:id/stop",
 		adminActionIp,
@@ -328,7 +328,7 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 
 	// Admin force-delete: mirrors the user-facing `DELETE /sessions/:id`
 	// minus `assertOwnedBy`. `?hard=true` purges workspace files and
-	// drops the D1 row; default is soft-delete (container killed, row
+	// drops the database row; default is soft-delete (container killed, row
 	// flips to terminated, workspace preserved). The owner can still
 	// restore a soft-deleted session via `POST /sessions/:id/start` —
 	// admin force-delete is the same operation the owner could have
@@ -433,7 +433,7 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 	// GET /admin/users — the users panel's data source: raw overrides
 	// (null = deployment default), the resolved effective quotas, and
 	// current usage so the operator can see headroom at a glance. Three
-	// D1 reads total regardless of user count (users list + cross-user
+	// database reads total regardless of user count (users list + cross-user
 	// session list + one batched caps read) — same no-N+1 posture as
 	// the admin sessions list.
 	router.get("/admin/users", adminStatsIp, requireAdmin, async (_req: Request, res: Response) => {
@@ -474,10 +474,10 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 						userId: u.id,
 						username: u.username,
 						isAdmin: u.is_admin === 1,
-						// parseD1Utc, not the raw column: D1's datetime('now') is
+						// parseDbUtc, not the raw column: SQLite's datetime('now') is
 						// suffix-less SQLite UTC and Node would re-parse it as
-						// LOCAL time on the consumer side (see d1Time.ts).
-						createdAt: parseD1Utc(u.created_at, "users.created_at").toISOString(),
+						// LOCAL time on the consumer side (see dbTime.ts).
+						createdAt: parseDbUtc(u.created_at, "users.created_at").toISOString(),
 						quotas: {
 							maxSessions: u.max_sessions,
 							maxTotalCpu: u.max_total_cpu,
@@ -506,7 +506,7 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 	// PATCH /admin/users/:id/quotas — mirrors PATCH /admin/sessions/:id/
 	// resources: at least one field, bounds enforced by the schema,
 	// `null` clears the override back to the deployment default. Pure
-	// D1 write — quotas are evaluated at create time, so there is no
+	// database write — quotas are evaluated at create time, so there is no
 	// running container to poke. 204 because the dashboard re-fetches
 	// the users list after every action anyway.
 	router.patch(
@@ -573,13 +573,13 @@ interface ResourceSnapshot {
  * `/admin/sessions` list, which reuses the same stats fetch) and the
  * route handler should not balloon.
  *
- * Two D1 hits per call: `listAll` + `listResourceCaps` (batched, so
+ * Two database hits per call: `listAll` + `listResourceCaps` (batched, so
  * no N+1 over the cap reads). `GET /admin/sessions` fires its own
  * `listAll` in parallel on the same dashboard refresh — the two are
  * NOT deduplicated, which is fine at v1 scale but a future "share
  * the snapshot across the two endpoints" optimisation is possible.
  * The `gatherStats` TTL cache reduces Docker-stats round-trips but
- * does not deduplicate D1 reads.
+ * does not deduplicate database reads.
  *
  * Failure modes (snapshot-wide):
  *  - `listAll`/`listResourceCaps` errors bubble to the caller's
@@ -594,11 +594,11 @@ async function collectResourceSnapshot(
 ): Promise<ResourceSnapshot> {
 	const all = await sessions.listAll();
 	const running = all.filter((s) => s.status === "running");
-	// `caps` (D1 read) and `stats` (Docker socket call) are both
+	// `caps` (database read) and `stats` (Docker socket call) are both
 	// derived from `running` but independent of each other — fire
 	// them in parallel. The stats leg is the dominant cost on hosts
 	// with many running sessions (each container's 3 s timeout inside
-	// gatherStats sums up); overlapping the cap read shaves the D1
+	// gatherStats sums up); overlapping the cap read shaves the database
 	// hop off the wall-clock for the dashboard's stats panel.
 	const [caps, stats] = await Promise.all([
 		listResourceCaps(running.map((s) => s.sessionId)),

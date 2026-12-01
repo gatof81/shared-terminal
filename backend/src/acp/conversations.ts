@@ -20,9 +20,8 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { d1Query } from "../db.js";
+import { DbStatementError, dbQuery } from "../db.js";
 import { logger } from "../logger.js";
-import { isD1Envelope } from "../projects/directory.js";
 import type { AcpAgents, MessageRow, QuestionRow } from "./agents.js";
 
 export const TITLE_MAX = 120;
@@ -39,7 +38,7 @@ const INBOX_MAX = 200;
  * "Unseen" for a message row `m` of conversation `c` (see the header) is two
  * disjoint cases (by `from_id`), each written with its time range first so it
  * reads by the v28 indexes from `read_at` on — a topic already read reads ≈ 0
- * rows, not its whole history (D1 bills rows read; these run on every change).
+ * rows, not its whole history (these run on every change).
  */
 const UNSEEN_OTHERS = `m.created_at > COALESCE(c.read_at, '') AND m.from_id != 'owner'`;
 const UNSEEN_RESULT = `m.finished_at > COALESCE(c.read_at, '') AND m.from_id = 'owner' AND m.state = 'done' AND m.result_text IS NOT NULL`;
@@ -93,7 +92,7 @@ export type InUseReason = "message-active" | "question-open" | "work-open" | "ta
  *
  * Every statement carries its own guard — a previous read only gives the
  * reasons, it does not protect: a requeue or a runner's write may land
- * between two calls (D1 over HTTP has no transaction across them). Order is
+ * between two calls (`dbQuery` has no transaction across them). Order is
  * questions → messages → the topic's row, LAST: the row is what a retry needs
  * to find the topic again, and it goes only once no message names it; a
  * failure half way leaves a state the same verb finishes.
@@ -199,7 +198,7 @@ export class AcpConversations {
 	/** One of the owner's conversations, with its project still live; archived ones included. */
 	async get(ownerUserId: string, id: string): Promise<ConversationRow | null> {
 		if (!UUID_V4_RE.test(id)) return null;
-		const r = await d1Query<ConversationRow>(
+		const r = await dbQuery<ConversationRow>(
 			`SELECT c.* FROM conversations c JOIN projects p ON p.project_id = c.project_id
 			 WHERE c.id = ? AND c.owner_user_id = ? AND p.owner_user_id = c.owner_user_id AND p.archived_at IS NULL`,
 			[id, ownerUserId],
@@ -209,7 +208,7 @@ export class AcpConversations {
 
 	/** The conversation with its `unread` and `needsAction`. */
 	async summary(ownerUserId: string, id: string): Promise<SummaryRow | null> {
-		const r = await d1Query<SummaryRow>(
+		const r = await dbQuery<SummaryRow>(
 			`SELECT ${SUMMARY} FROM conversations c WHERE c.id = ? AND c.owner_user_id = ?`,
 			[id, ownerUserId],
 		);
@@ -232,7 +231,7 @@ export class AcpConversations {
 			.update(JSON.stringify([projectId, title]))
 			.digest("hex");
 		const readBack = async () => {
-			const r = await d1Query<ConversationRow>(
+			const r = await dbQuery<ConversationRow>(
 				"SELECT * FROM conversations WHERE owner_user_id = ? AND client_request_id = ?",
 				[ownerUserId, crid],
 			);
@@ -243,20 +242,20 @@ export class AcpConversations {
 		};
 		let inserted: ConversationRow | undefined;
 		try {
-			const r = await d1Query<ConversationRow>(
+			const r = await dbQuery<ConversationRow>(
 				`INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash)
 				 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING *`,
 				[randomUUID(), ownerUserId, projectId, title, crid, hash],
 			);
 			inserted = r.results[0];
 		} catch (err) {
-			// Only a refusal D1 itself answered is definite; anything else is resolved by the record.
+			// Only a statement not applied is definite; anything else is resolved by the record.
 			const earlier = await readBack().catch((e) => {
 				if (e instanceof ConversationError) throw e;
 				return null;
 			});
 			if (earlier) return earlier;
-			if (isD1Envelope(err)) throw err;
+			if (err instanceof DbStatementError) throw err;
 			logger.warn(`[acp] conversation create outcome unknown: ${(err as Error).message}`);
 			throw new ConversationError(503, "outcome-unknown");
 		}
@@ -272,7 +271,7 @@ export class AcpConversations {
 
 	/** A project's conversations, most recently active first; archived ones only when asked. */
 	async list(ownerUserId: string, projectId: string, archived: boolean): Promise<SummaryRow[]> {
-		const r = await d1Query<SummaryRow>(
+		const r = await dbQuery<SummaryRow>(
 			`SELECT ${SUMMARY} FROM conversations c
 			 WHERE c.owner_user_id = ? AND c.project_id = ? AND (c.archived_at IS NULL) != ?
 			 ORDER BY c.last_activity_at DESC, c.id`,
@@ -284,7 +283,7 @@ export class AcpConversations {
 	async rename(ownerUserId: string, id: string, body: unknown): Promise<SummaryRow> {
 		const title = cleanTitle((body as { title?: unknown } | null)?.title);
 		if (!UUID_V4_RE.test(id)) throw new ConversationError(404, "conversation-not-found");
-		const r = await d1Query<ConversationRow>(
+		const r = await dbQuery<ConversationRow>(
 			"UPDATE conversations SET title = ? WHERE id = ? AND owner_user_id = ? RETURNING *",
 			[title, id, ownerUserId],
 		);
@@ -295,7 +294,7 @@ export class AcpConversations {
 	/** Archive: leaves the list, takes no new post from the person; its history stays. Idempotent. */
 	async archive(ownerUserId: string, id: string): Promise<SummaryRow> {
 		if (!UUID_V4_RE.test(id)) throw new ConversationError(404, "conversation-not-found");
-		const r = await d1Query<ConversationRow>(
+		const r = await dbQuery<ConversationRow>(
 			`UPDATE conversations SET archived_at = COALESCE(archived_at, ${NOW}) WHERE id = ? AND owner_user_id = ? RETURNING *`,
 			[id, ownerUserId],
 		);
@@ -305,7 +304,7 @@ export class AcpConversations {
 
 	/** What keeps an archived topic from being deleted now (empty: nothing). */
 	async inUse(ownerUserId: string, c: ConversationRow): Promise<InUseReason[]> {
-		const r = await d1Query<Record<InUseReason, number>>(
+		const r = await dbQuery<Record<InUseReason, number>>(
 			`SELECT
 				EXISTS (SELECT 1 FROM agent_messages a WHERE a.owner_user_id = ? AND a.conversation_id = ?
 					AND a.state IN ('pending', 'running')) AS "message-active",
@@ -332,16 +331,16 @@ export class AcpConversations {
 		const busy = await this.inUse(ownerUserId, c);
 		if (busy.length) throw new ConversationError(409, "in-use", { reasons: busy });
 		const free = topicFree(ownerUserId, c.id, c.project_id);
-		await d1Query(
+		await dbQuery(
 			`DELETE FROM agent_questions WHERE owner_user_id = ?
 			 AND message_id IN (SELECT id FROM agent_messages WHERE owner_user_id = ? AND conversation_id = ?) AND ${free.sql}`,
 			[ownerUserId, ownerUserId, c.id, ...free.params],
 		);
-		await d1Query(
+		await dbQuery(
 			`DELETE FROM agent_messages WHERE owner_user_id = ? AND conversation_id = ? AND ${free.sql}`,
 			[ownerUserId, c.id, ...free.params],
 		);
-		const r = await d1Query<{ id: string }>(
+		const r = await dbQuery<{ id: string }>(
 			`DELETE FROM conversations WHERE id = ? AND owner_user_id = ?
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = ? AND x.conversation_id = ?)
 			 AND ${free.sql} RETURNING id`,
@@ -365,17 +364,17 @@ export class AcpConversations {
 		scope: ArchiveScope,
 	): Promise<{ deleted: number; kept: number }> {
 		const s = archiveScope(ownerUserId, scope);
-		await d1Query(
+		await dbQuery(
 			`DELETE FROM agent_questions WHERE owner_user_id = ?
 			 AND message_id IN (SELECT m.id FROM agent_messages m WHERE ${s.sql} AND ${CHAIN_FREE})`,
 			[ownerUserId, ...s.params, ownerUserId, ownerUserId],
 		);
-		const d = await d1Query(`DELETE FROM agent_messages AS m WHERE ${s.sql} AND ${CHAIN_FREE}`, [
+		const d = await dbQuery(`DELETE FROM agent_messages AS m WHERE ${s.sql} AND ${CHAIN_FREE}`, [
 			...s.params,
 			ownerUserId,
 			ownerUserId,
 		]);
-		const k = await d1Query<{ n: number }>(
+		const k = await dbQuery<{ n: number }>(
 			`SELECT COUNT(*) AS n FROM agent_messages m WHERE ${s.sql}`,
 			s.params,
 		);
@@ -391,7 +390,7 @@ export class AcpConversations {
 		if (typeof at !== "string" || !ISO_MS_RE.test(at) || Number.isNaN(Date.parse(at)))
 			throw new ConversationError(400, "invalid-at");
 		if (!UUID_V4_RE.test(id)) throw new ConversationError(404, "conversation-not-found");
-		const r = await d1Query<ConversationRow>(
+		const r = await dbQuery<ConversationRow>(
 			`UPDATE conversations SET read_at = MAX(COALESCE(read_at, ''), MIN(?, ${NOW}))
 			 WHERE id = ? AND owner_user_id = ? RETURNING *`,
 			[at, id, ownerUserId],
@@ -402,7 +401,7 @@ export class AcpConversations {
 
 	/** Who the person's last post in the topic went to (shown again as the next post's). */
 	async setRecipients(ownerUserId: string, id: string, recipients: Recipients): Promise<void> {
-		await d1Query("UPDATE conversations SET recipients = ? WHERE id = ? AND owner_user_id = ?", [
+		await dbQuery("UPDATE conversations SET recipients = ? WHERE id = ? AND owner_user_id = ?", [
 			JSON.stringify(recipients),
 			id,
 			ownerUserId,
@@ -427,18 +426,18 @@ export class AcpConversations {
 	 */
 	async inbox(ownerUserId: string) {
 		const [questions, interrupted, results] = await Promise.all([
-			d1Query<QuestionRow & { conversation_id: string | null; project_id: string | null }>(
+			dbQuery<QuestionRow & { conversation_id: string | null; project_id: string | null }>(
 				`SELECT q.*, m.conversation_id AS conversation_id, m.project_id AS project_id
 				 FROM agent_questions q LEFT JOIN agent_messages m ON m.id = q.message_id AND m.owner_user_id = q.owner_user_id
 				 WHERE q.owner_user_id = ? AND q.state = 'open' ORDER BY q.id LIMIT ?`,
 				[ownerUserId, INBOX_MAX],
 			),
-			d1Query<MessageRow>(
+			dbQuery<MessageRow>(
 				`SELECT * FROM agent_messages WHERE owner_user_id = ? AND state = 'uncertain' AND reviewed_at IS NULL
 				 ORDER BY id LIMIT ?`,
 				[ownerUserId, INBOX_MAX],
 			),
-			d1Query<MessageRow>(
+			dbQuery<MessageRow>(
 				// From the live conversations, each by its result-time range (the
 				// other case of "unseen" cannot be a message of the person's).
 				// CROSS JOIN is SQLite's way to fix that order: never all the
@@ -453,7 +452,7 @@ export class AcpConversations {
 		const ids = interrupted.results.map((m) => m.id);
 		const reports = ids.length
 			? (
-					await d1Query<MessageRow>(
+					await dbQuery<MessageRow>(
 						`SELECT * FROM agent_messages WHERE owner_user_id = ? AND recovery_of IN (SELECT value FROM json_each(?))
 						 ORDER BY id`,
 						[ownerUserId, JSON.stringify(ids)],

@@ -2126,7 +2126,7 @@ export class MockBackend {
 				responses4xxSinceBoot: 0,
 				responses5xxSinceBoot: 0,
 			},
-			d1: { callsSinceBoot: 42 },
+			db: { callsSinceBoot: 42 },
 			resources: {
 				runningCount: by.running,
 				statsAvailable: by.running,

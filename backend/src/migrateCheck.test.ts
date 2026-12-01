@@ -153,11 +153,11 @@ describe("db:migrate-check (release gate)", () => {
 
 	it("FAIL when the migration changes pre-existing content (the hash catches a single value)", async () => {
 		await writeBackup(fixture());
-		const { migrateDb, d1Query } = await import("./db.js");
+		const { migrateDb, dbQuery } = await import("./db.js");
 		const r = await runMigrateCheck(dir, {
 			migrate: async () => {
 				await migrateDb();
-				await d1Query("UPDATE sessions SET status = 'running' WHERE session_id = ?", [S1]);
+				await dbQuery("UPDATE sessions SET status = 'running' WHERE session_id = ?", [S1]);
 			},
 		});
 		expect(r.ok).toBe(false);
@@ -171,11 +171,11 @@ describe("db:migrate-check (release gate)", () => {
 
 	it("FAIL when a row disappears", async () => {
 		await writeBackup(fixture());
-		const { migrateDb, d1Query } = await import("./db.js");
+		const { migrateDb, dbQuery } = await import("./db.js");
 		const r = await runMigrateCheck(dir, {
 			migrate: async () => {
 				await migrateDb();
-				await d1Query("DELETE FROM sessions_port_mappings");
+				await dbQuery("DELETE FROM sessions_port_mappings");
 			},
 		});
 		expect(r.ok).toBe(false);
@@ -200,15 +200,15 @@ describe("db:migrate-check (release gate)", () => {
 
 	it("FAIL when the migration leaves a foreign-key violation, rows in a new table, or drops a table", async () => {
 		await writeBackup(fixture());
-		const { migrateDb, d1Query } = await import("./db.js");
+		const { migrateDb, dbQuery } = await import("./db.js");
 		const r = await runMigrateCheck(dir, {
 			migrate: async () => {
 				await migrateDb();
-				await d1Query("PRAGMA foreign_keys = OFF");
-				await d1Query(
+				await dbQuery("PRAGMA foreign_keys = OFF");
+				await dbQuery(
 					"INSERT INTO agent_works (owner_user_id, id, agent_id, branch, port_base, state, created_by) VALUES ('nobody', 'w', 'a', 'b', 20000, 'active', 'x')",
 				);
-				await d1Query("DROP TABLE templates");
+				await dbQuery("DROP TABLE templates");
 			},
 		});
 		expect(r.ok).toBe(false);
@@ -227,12 +227,12 @@ describe("db:migrate-check (release gate)", () => {
 		(f.session_configs[0] as Record<string, unknown>).cpu_limit = 2n ** 60n;
 		await writeBackup(f);
 		expect((await runMigrateCheck(dir)).failures).toEqual([]);
-		const { migrateDb, d1Query } = await import("./db.js");
+		const { migrateDb, dbQuery } = await import("./db.js");
 		const r = await runMigrateCheck(dir, {
 			migrate: async () => {
 				await migrateDb();
-				await d1Query("UPDATE sessions SET name = 'a' || char(0) || 'b' WHERE name LIKE 'a%'");
-				await d1Query("UPDATE session_configs SET cpu_limit = cpu_limit + 1");
+				await dbQuery("UPDATE sessions SET name = 'a' || char(0) || 'b' WHERE name LIKE 'a%'");
+				await dbQuery("UPDATE session_configs SET cpu_limit = cpu_limit + 1");
 			},
 		});
 		expect(r.failures).toEqual([

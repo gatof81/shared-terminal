@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -139,13 +139,13 @@ function makeDm(
 }
 
 afterEach(() => {
-	dbStubs.d1Query.mockClear();
+	dbStubs.dbQuery.mockClear();
 });
 
 describe("stop recovered by name: the identity must be persisted before the stop counts", () => {
 	it("Docker confirms the stop but setContainerId fails: rejects, status NOT written, container kept", async () => {
 		const { sessions, spies } = makeSessions(null);
-		spies.setContainerId.mockRejectedValue(new Error("D1 unavailable"));
+		spies.setContainerId.mockRejectedValue(new Error("database unavailable"));
 		const live = fake("c-live", {
 			inspect: vi.fn(async () => ({
 				Id: "c-live",
@@ -161,9 +161,9 @@ describe("stop recovered by name: the identity must be persisted before the stop
 		expect(spies.recordContainerGone).not.toHaveBeenCalled();
 	});
 
-	it("retry after D1 recovers: 304 on the already-stopped container, identity persisted, status written once", async () => {
+	it("retry after the database recovers: 304 on the already-stopped container, identity persisted, status written once", async () => {
 		const { sessions, spies } = makeSessions(null);
-		spies.setContainerId.mockRejectedValueOnce(new Error("D1 unavailable"));
+		spies.setContainerId.mockRejectedValueOnce(new Error("database unavailable"));
 		const live = fake("c-live", {
 			stop: vi
 				.fn(async () => undefined)
@@ -178,7 +178,7 @@ describe("stop recovered by name: the identity must be persisted before the stop
 			})),
 		});
 		const { dm } = makeDm(sessions, { "st-s1": live, "c-live": live });
-		await expect(dm.stopContainer("s1")).rejects.toThrow(/D1 unavailable/);
+		await expect(dm.stopContainer("s1")).rejects.toThrow(/database unavailable/);
 		expect(spies.updateStatus).not.toHaveBeenCalled();
 		await expect(dm.stopContainer("s1")).resolves.toBeUndefined();
 		expect(spies.setContainerId).toHaveBeenLastCalledWith("s1", "c-live");
@@ -265,10 +265,10 @@ describe("/start recovers the session's own stopped container by name — never 
 
 	it("the recovered identity cannot be persisted: rejects before starting anything", async () => {
 		const { sessions, spies } = makeSessions(null);
-		spies.setContainerId.mockRejectedValue(new Error("D1 unavailable"));
+		spies.setContainerId.mockRejectedValue(new Error("database unavailable"));
 		const stopped = fake("c-stopped");
 		const { dm, createContainer } = makeDm(sessions, { "st-s1": stopped, "c-stopped": stopped });
-		await expect(dm.startContainer("s1")).rejects.toThrow(/D1 unavailable/);
+		await expect(dm.startContainer("s1")).rejects.toThrow(/database unavailable/);
 		expect(stopped.start).not.toHaveBeenCalled();
 		expect(stopped.remove).not.toHaveBeenCalled();
 		expect(createContainer).not.toHaveBeenCalled();

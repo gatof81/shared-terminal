@@ -63,7 +63,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -254,7 +254,7 @@ describe("POST /auth/register — error mapping", () => {
 
 	it("maps an unexpected throw to a generic 500 (no internal message leak)", async () => {
 		await spinUp();
-		authStubs.registerUser.mockRejectedValue(new Error("D1 exploded: secret detail"));
+		authStubs.registerUser.mockRejectedValue(new Error("database exploded: secret detail"));
 		const res = await post("/auth/register", { username: "alice", password: "secret123" });
 		expect(res.status).toBe(500);
 		const body = (await res.json()) as { error: string };
@@ -325,13 +325,13 @@ describe("POST /auth/login — input validation + error mapping", () => {
 	});
 });
 
-describe("GET /auth/status — D1 failure", () => {
+describe("GET /auth/status — database failure", () => {
 	it("answers a generic 503 and leaves no unhandled rejection", async () => {
 		const unhandled = vi.fn();
 		process.on("unhandledRejection", unhandled);
 		try {
 			await spinUp();
-			authStubs.hasAnyUsers.mockRejectedValueOnce(new Error("D1 query failed: daily quota"));
+			authStubs.hasAnyUsers.mockRejectedValueOnce(new Error("database query failed: daily quota"));
 			const res = await fetch(`${baseUrl}/api/auth/status`, { signal: AbortSignal.timeout(2000) });
 			expect(res.status).toBe(503);
 			expect(await res.json()).toEqual({ error: "Service temporarily unavailable" });

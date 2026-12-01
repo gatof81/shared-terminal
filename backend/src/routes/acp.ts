@@ -190,7 +190,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	);
 
 	// POST /messages {to, body, conversationId?, team?, projectId?, clientId?, work?}
-	// — persisted (D1 INSERT) before the 201. The sender is the credential.
+	// — persisted (database INSERT) before the 201. The sender is the credential.
 	//
 	// The person posts in a CONVERSATION (`conversationId`, v27): the project is
 	// the conversation's, every recipient must take part in it, `to` may name

@@ -15,7 +15,7 @@ const env = vi.hoisted(() => {
 	return { root };
 });
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({ results: [] as unknown[], meta: { changes: 0 } })),
+	dbQuery: vi.fn(async () => ({ results: [] as unknown[], meta: { changes: 0 } })),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -38,8 +38,8 @@ function makeDm() {
 }
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockResolvedValue({ results: [], meta: { changes: 0 } });
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockResolvedValue({ results: [], meta: { changes: 0 } });
 });
 afterAll(async () => {
 	await fs.rm(env.root, { recursive: true, force: true });

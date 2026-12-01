@@ -882,7 +882,7 @@ export function collectRepoForSubmit(): {
 		// load-bearing newlines.
 		const token = repoAuthPatToken.value.trim();
 		// Plaintext token flows into the payload — sent over HTTPS,
-		// encrypted server-side at the route boundary before D1 write.
+		// encrypted server-side at the route boundary before the database write.
 		// Empty token is allowed through here; the backend rejects it
 		// in Zod's `.min(1)` check on `auth.pat` (the cross-field guard
 		// only fires when `auth.pat` is `undefined`, not `""` — PR #216
@@ -1422,7 +1422,7 @@ newSessionForm.addEventListener("submit", async (e) => {
 			showToast(`Plantilla «${name}» guardada`);
 			closeNewSessionModal();
 			// Re-open the templates modal so the user lands back on the
-			// list (with the freshly-saved row at the top via D1's
+			// list (with the freshly-saved row at the top via the list's
 			// `ORDER BY updated_at DESC`). `openTemplatesModal` already
 			// kicks off `refreshTemplatesList` so no separate fetch
 			// is needed here.

@@ -2,7 +2,7 @@
  * routes.files.test.ts — Workspace Explorer routes (`GET /sessions/:id/fs/*`).
  *
  * Like routes.download.test.ts, these exercise the REAL filesystem logic
- * against a throwaway WORKSPACE_ROOT — only auth and D1 are stubbed —
+ * against a throwaway WORKSPACE_ROOT — only auth and the database are stubbed —
  * because the security-critical surface is path containment: the routes
  * read the HOST bind mount with the backend's (typically root) privileges.
  *
@@ -65,7 +65,7 @@ const authStubs = vi.hoisted(() => {
 });
 vi.mock("./auth.js", () => authStubs);
 
-// D1 stub backing the REAL SessionManager: answers its single-row
+// Database stub backing the REAL SessionManager: answers its single-row
 // `SELECT * FROM sessions WHERE session_id = ?` from `sessionRows`, so the
 // ownership checks below run production code (cache, 403-vs-404 contract)
 // rather than a stub that could encode the wrong contract.
@@ -98,7 +98,7 @@ const dbStubs = vi.hoisted(() => {
 	}
 	return {
 		sessionRows,
-		d1Query: async (sql: string, params: unknown[] = []) => {
+		dbQuery: async (sql: string, params: unknown[] = []) => {
 			const hit = /FROM sessions WHERE session_id = \?/.test(sql)
 				? sessionRows.get(String(params[0]))
 				: undefined;
@@ -297,7 +297,7 @@ describe("authentication and authorization", () => {
 		// a nonexistent session id — no existence oracle.
 		// Runs the REAL assertOwnedBy, which throws ForbiddenError (403)
 		// for a foreign session — the route must collapse it. Probed twice
-		// so both the D1 path and the ownership-cache path are covered.
+		// so both the database path and the ownership-cache path are covered.
 		for (let i = 0; i < 2; i++) {
 			const foreign = await call(endpoint, { path: "logo.png", user: "u2" });
 			const missing = await call(endpoint, { path: "logo.png", sessionId: "nope", user: "u2" });
@@ -409,7 +409,7 @@ describe("path validation and traversal", () => {
 	});
 
 	it("rejects a traversal-shaped session id that would select a dot dir", async () => {
-		// The D1 fixture has a `.uploads` row owned by u1, so ownership
+		// The database fixture has a `.uploads` row owned by u1, so ownership
 		// passes and this exercises the fs-layer defence-in-depth.
 		const res = await call("list", { sessionId: ".uploads" });
 		expect(res.status).toBe(404);

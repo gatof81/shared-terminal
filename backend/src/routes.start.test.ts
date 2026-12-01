@@ -8,7 +8,7 @@
  * unbootstrapped state behind a healthy-looking "running" badge.
  *
  * Heavy mocking pattern follows `rateLimit.test.ts`: stub `./auth.js`
- * so routing tests don't touch D1, then exercise the express app via
+ * so routing tests don't touch the database, then exercise the express app via
  * a real HTTP server bound to an ephemeral port.
  */
 
@@ -63,7 +63,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -167,7 +167,7 @@ async function spinUp(sessions: SessionManager, docker: DockerManager) {
 
 describe("POST /sessions/:id/start", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 	});
 
 	it("rejects a `failed` session with 409 and never invokes startContainer", async () => {
@@ -220,7 +220,7 @@ describe("POST /sessions/:id/start", () => {
 	// ── #429: operate-tier start + cross-user audit ──────────────────────
 
 	const observeLogWrites = () =>
-		dbStubs.d1Query.mock.calls.filter((c) => /session_observe_log/i.test(String(c[0])));
+		dbStubs.dbQuery.mock.calls.filter((c) => /session_observe_log/i.test(String(c[0])));
 
 	it("owner start writes NO audit row (caller === owner)", async () => {
 		const sessions = makeFakeSessions("stopped", "u1"); // owner is the caller
@@ -253,7 +253,7 @@ describe("POST /sessions/:id/start", () => {
 		// A row was written (recordObserveStart INSERT, then recordObserveEnd
 		// UPDATE — both touch the observe-log table).
 		expect(observeLogWrites().length).toBeGreaterThanOrEqual(1);
-		const insert = dbStubs.d1Query.mock.calls.find((c) =>
+		const insert = dbStubs.dbQuery.mock.calls.find((c) =>
 			/insert\s+into\s+session_observe_log/i.test(String(c[0])),
 		);
 		expect(insert).toBeDefined();
@@ -264,13 +264,13 @@ describe("POST /sessions/:id/start", () => {
 
 	it("aborts the start with 500 (never spawns) when the cross-user audit INSERT fails", async () => {
 		// The audit IS the security mitigation for widening admin power, so
-		// it's fail-closed: a D1 failure on the observe-log INSERT must abort
+		// it's fail-closed: a database failure on the observe-log INSERT must abort
 		// BEFORE startContainer runs.
 		const sessions = makeFakeSessions("stopped", "owner-2");
 		const { docker, startSpy } = makeFakeDocker();
-		dbStubs.d1Query.mockImplementation(async (sql: string) => {
+		dbStubs.dbQuery.mockImplementation(async (sql: string) => {
 			if (/insert\s+into\s+session_observe_log/i.test(String(sql))) {
-				throw new Error("d1 down");
+				throw new Error("database down");
 			}
 			return {
 				results: [],
@@ -291,16 +291,16 @@ describe("POST /sessions/:id/start", () => {
 
 	it("still starts (200) when only the audit END update fails — fire-and-forget close", async () => {
 		// PR #430 review SHOULD-FIX: recordObserveEnd is fire-and-forget per
-		// its contract. A D1 transient closing the row must NOT abort a start
+		// its contract. A database transient closing the row must NOT abort a start
 		// that already committed its audit INSERT — otherwise the route would
 		// 500 AND leave a permanently-open `ended_at = NULL` row for a start
 		// it aborted.
 		const sessions = makeFakeSessions("stopped", "owner-2");
 		const { docker, startSpy } = makeFakeDocker();
-		dbStubs.d1Query.mockImplementation(async (sql: string) => {
+		dbStubs.dbQuery.mockImplementation(async (sql: string) => {
 			// INSERT (recordObserveStart) succeeds; UPDATE (recordObserveEnd) fails.
 			if (/update\s+session_observe_log/i.test(String(sql))) {
-				throw new Error("d1 transient on close");
+				throw new Error("database transient on close");
 			}
 			return {
 				results: [],

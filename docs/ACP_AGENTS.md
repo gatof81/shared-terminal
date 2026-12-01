@@ -12,7 +12,7 @@
 - A **session** is a Docker container plus a workspace on the host (`<WORKSPACE_ROOT>/<sessionId>`).
   Every session has Terminal (tmux), Files and Git, with or without an agent.
 - An **ACP agent** is a named identity (`@developer`) created together with one session
-  (`acp_agents`, D1 v21; deleted with the session on hard delete). It has its own context (its ACP
+  (`acp_agents`, migration v21; deleted with the session on hard delete). It has its own context (its ACP
   session), its own workspace and repository, and the tools of its container.
 - Inside the container, Shared Terminal's **runner** (`acp-runtime/runner.mjs`) is a direct
   [ACP](https://agentclientprotocol.com) client: JSON-RPC over the stdio of a provider **adapter**.
@@ -22,13 +22,13 @@
 
 ```
 person (web) ──┐                                  ┌── runner ──ACP──▶ adapter ──▶ model
-               ├──▶ POST /api/acp/messages ──▶ D1 ┤   (session container, one message at a time)
+               ├──▶ POST /api/acp/messages ──▶ DB ┤   (session container, one message at a time)
 agent (st send)┘      (stored before the 201)     └── results, replies, questions, activity
                                                         └──▶ /ws/acp ──▶ web
 ```
 
 **Traditional sessions** (no agent) are worked from their Terminal and have no Chat. The Composer —
-typing into a CLI in tmux from the Chat — and the Composer-based project conversation (D1–D3) were
+typing into a CLI in tmux from the Chat — and the Composer-based project conversation were
 **removed** on 2026-11-18; the read-only conversation capture, on 2026-11-22.
 
 ## 2. Runtime independent of the image
@@ -83,7 +83,7 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
 ## 3. Messages
 
 `POST /api/acp/messages {to: "@name", body, projectId?, clientId?}` is the only way to send. The row
-is inserted in D1 **before** the `201`. The sender is always the credential — the person's cookie or
+is inserted in the database **before** the `201`. The sender is always the credential — the person's cookie or
 the agent's token — never a field of the body. Bodies are capped at `ACP_MESSAGE_MAX_BYTES`
 (256 KiB; 413 above). A `clientId` makes the send idempotent per recipient. A retry with the same
 sender, body and scope answers `200` with `replayed: true` and the first row. The same id with
@@ -112,7 +112,7 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   background task it started has ended. Never by a timer.
 - **Replies between agents are automatic.** When an agent's request to another agent ends `done`, the
   result goes back to the sender as a `reply` (`reply_to` = the request, same scope and depth),
-  written by a D1 trigger in the same statement as the result. A reply never produces a reply.
+  written by a trigger in the same statement as the result. A reply never produces a reply.
 - **An unfinished request is answered too.** If it ends `failed` or `uncertain`, the sender gets one
   correlated `reply` (`note: unfinished:<state>`) saying so. The reply tells the agent not to repeat
   or resend the request (it may have had effects) and that a retry is the person's decision. Nothing
@@ -124,7 +124,7 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   `root_id` (the person's message it started from) and past `ACP_MAX_CHAIN` (40) agent requests under
   one root a send is refused with 409 `chain-budget` (“informá el estado y esperá a la persona”). A new
   message from the person starts a new budget.
-- Pending messages survive backend, runner and container restarts: they are rows in D1.
+- Pending messages survive backend, runner and container restarts: they are rows in the database.
 
 > **Provisional.** A background process meant to keep running (a dev server) is declared by the agent
 > writing `ST-PERSISTENT: <task id>` in its answer. It depends on the model writing that line, cannot
@@ -283,7 +283,7 @@ show only those.
 
 | Endpoint | Does |
 | --- | --- |
-| `POST /api/acp/conversations {projectId, title, clientRequestId}` | Creates a topic in a live project of the owner. Idempotent by `clientRequestId` (UUID v4): a retry answers `200 {…, replayed: true}`; the same id with another project/title is `409 idempotency-conflict`; an answer D1 lost and the read-back cannot resolve is `503 outcome-unknown` (retry with the same id). `title`: 1–120 chars, no control chars. |
+| `POST /api/acp/conversations {projectId, title, clientRequestId}` | Creates a topic in a live project of the owner. Idempotent by `clientRequestId` (UUID v4): a retry answers `200 {…, replayed: true}`; the same id with another project/title is `409 idempotency-conflict`; an answer that was lost and the read-back cannot resolve is `503 outcome-unknown` (retry with the same id). `title`: 1–120 chars, no control chars. |
 | `GET /api/acp/projects/:pid/conversations[?archived=1]` | The project's topics (live, or only archived), most recently active first. |
 | `PATCH /api/acp/conversations/:id {title}` | Renames. |
 | `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. |
@@ -304,7 +304,7 @@ A conversation as the API shows it:
   "unread": 3, "needsAction": false }
 ```
 
-- `lastActivityAt` moves (D1 triggers) with every row written in the topic and every result
+- `lastActivityAt` moves (triggers) with every row written in the topic and every result
   (`done`/`failed`/`uncertain`) — the person's posts, the agents' consults and replies, the notices.
 - `recipients`: who the person's last post in this topic went to — the chips the composer shows by
   default. A new topic has `null`: it starts empty.
@@ -385,7 +385,7 @@ clears `reviewed_at` (interrupted again, it needs a new review).
 ### Definitive deletion (#13)
 
 The person only (an agent token is 403, foreign or missing is 404). Nothing in course is ever touched,
-and every statement carries that guard itself (a previous read only produces the reasons): D1 has no
+and every statement carries that guard itself (a previous read only produces the reasons): nothing is a
 transaction across calls, and a requeue or a runner's write can land between two of them.
 
 - **An archived topic** (`DELETE /conversations/:id`) goes whole or not at all. A live topic is
@@ -631,14 +631,13 @@ session.
   of its slots moving to a named context, its agent's model/effort/slots changed, or, with the backend at
   `ACP_MAX_RUNNING`, any run that ended — then claims once more (`X-ST-Waited: 1`). A wait that runs out
   claims nothing: the runner's next claim, sent at once, is the check. So an idle slot costs one claim
-  every 20 s, a claim with nothing queued is one `SELECT` that reads 0 rows (an `UPDATE` that matches
-  nothing counts 4 in D1), and a missed wake costs at most 20 s, never a message. A slot
+  every 20 s, a claim with nothing queued is one `SELECT` that reads 0 rows, and a missed wake costs at most 20 s, never a message. A slot
   whose session a task holds does not wait (what frees it is local). While waiting the runner counts
   as seen; a runner that left gets nothing claimed for it; shutdown answers every waiting claim and, from then on, no claim takes a message.
 - **Launch.** On every container start and at backend boot, the backend `docker exec`s the runner
   under `flock -n` inside a restart loop: two runners for one agent cannot run.
 - **Watchdog.** Every `ACP_WATCHDOG_MS`, each running agent's loop is checked through its processes
-  (no D1 call). Only a loop **proven dead** is relaunched; silence is never taken as death, a probe
+  (no database call). Only a loop **proven dead** is relaunched; silence is never taken as death, a probe
   that cannot answer does nothing, and a runner alive without its loop is left alone (logged once). A
   runner that is alive but stuck is not detected.
 - **Adapter gone.** If the adapter exits mid-message, the message becomes `uncertain` and the runner

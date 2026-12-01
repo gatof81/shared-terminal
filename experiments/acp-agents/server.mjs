@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Durable agent-message inbox (ACP PoC). Zero dependencies: node:http + node:sqlite.
 //
-// The schema is plain SQLite on purpose: the same table can live in D1 when this
-// moves into the backend, so it replaces the project-conversation queue instead of
+// The schema is plain SQLite on purpose: the same table can live in the
+// backend's database when this moves there, so it replaces the project-conversation queue instead of
 // adding a second one.
 //
 // Invariants:

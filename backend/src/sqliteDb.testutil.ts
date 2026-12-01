@@ -22,12 +22,12 @@ export interface TestDb {
 
 /** An empty database, or (`migrate`) one with the whole schema. One at a time: db.ts holds one connection. */
 export async function openTestDb({ migrate = true } = {}): Promise<TestDb> {
-	const { closeDb, d1Query, migrateDb, openDb } = await import("./db.js");
+	const { closeDb, dbQuery, migrateDb, openDb } = await import("./db.js");
 	const dir = mkdtempSync(path.join(tmpdir(), "st-db-"));
 	const file = path.join(dir, "db.sqlite");
 	await openDb({ path: file, create: true });
 	// Nothing here survives a crash anyway.
-	await d1Query("PRAGMA synchronous = OFF");
+	await dbQuery("PRAGMA synchronous = OFF");
 	if (migrate) await migrateDb();
 	const db = new DatabaseSync(file);
 	db.exec("PRAGMA busy_timeout = 5000");

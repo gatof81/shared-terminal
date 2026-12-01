@@ -82,10 +82,6 @@ services:
       # `:-` defaults keep an .env-less dev boot byte-identical.
       - MAX_SESSION_CPU=${MAX_SESSION_CPU:-}
       - MAX_SESSION_MEM=${MAX_SESSION_MEM:-}
-      # Only for the one-off D1 import (#865); the backend does not read them.
-      - CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}
-      - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN}
-      - D1_DATABASE_ID=${D1_DATABASE_ID}
       # Web Push (#355). All three unset → push is silently disabled (the
       # backend logs one warn at boot and never sends). Public key is served
       # to the frontend via GET /api/push/vapid-key so no frontend build-time

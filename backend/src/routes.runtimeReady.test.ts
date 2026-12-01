@@ -48,7 +48,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -145,7 +145,7 @@ describe("GET /sessions/:id runtimeReady (#393)", () => {
 		const body = (await res.json()) as { runtimeReady: boolean | null };
 		expect(body.runtimeReady).toBe(true);
 		// The route passes the meta assertOwnership already fetched so the
-		// probe skips its own D1 read (PR #399 review SHOULD-FIX).
+		// probe skips its own database read (PR #399 review SHOULD-FIX).
 		expect(probeSpy).toHaveBeenCalledWith("sess-1", expect.objectContaining({ status: "running" }));
 	});
 

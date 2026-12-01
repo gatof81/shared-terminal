@@ -5,7 +5,7 @@
  * `DELETE /api/admin/sessions/:id?hard=true` (admin).
  *
  * Pins the fail-closed behaviour the routes SHOULD have: when
- * `purgeWorkspace` rejects, the D1 row must survive (it is the only
+ * `purgeWorkspace` rejects, the database row must survive (it is the only
  * reference that lets a retry purge the workspace, uploads, `.st-control`
  * and `.conversations` dirs later) and the response must not claim
  * success. A retried hard delete after the purge is repaired must
@@ -14,7 +14,7 @@
  * The last two cases run the REAL `DockerManager` over a fake Dockerode
  * whose daemon is unreachable (socket ECONNREFUSED) to show the composed
  * consequence of H1 + H2: a soft or hard delete during a Docker outage
- * answers 204 and rewrites D1 as if the container were gone.
+ * answers 204 and rewrites the database as if the container were gone.
  *
  * Every case here FAILS on main — that is the evidence.
  *
@@ -56,13 +56,13 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
 	})),
-	getD1CallsSinceBoot: vi.fn(() => 0),
-	__resetD1CallsForTests: vi.fn(),
+	getDbCallsSinceBoot: vi.fn(() => 0),
+	__resetDbCallsForTests: vi.fn(),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -170,7 +170,7 @@ async function spinUp(sessions: SessionManager, docker: DockerManager) {
 }
 
 describe("DELETE /sessions/:id?hard=true — purge failure (H1, owner route)", () => {
-	it("a failing purgeWorkspace must NOT drop the D1 row nor answer success", async () => {
+	it("a failing purgeWorkspace must NOT drop the database row nor answer success", async () => {
 		const { sessions, spies } = makeFakeSessions("terminated");
 		const { docker, spies: dockerSpies } = makeFakeDocker();
 		dockerSpies.purgeWorkspace.mockRejectedValue(eacces("/var/shared-terminal/workspaces/sess-1"));
@@ -204,7 +204,7 @@ describe("DELETE /sessions/:id?hard=true — purge failure (H1, owner route)", (
 });
 
 describe("DELETE /admin/sessions/:id?hard=true — purge failure (H1, admin route)", () => {
-	it("a failing purgeWorkspace must NOT drop the D1 row nor answer success", async () => {
+	it("a failing purgeWorkspace must NOT drop the database row nor answer success", async () => {
 		const { sessions, spies } = makeFakeSessions("terminated");
 		const { docker, spies: dockerSpies } = makeFakeDocker();
 		dockerSpies.purgeWorkspace.mockRejectedValue(eacces("/var/shared-terminal/workspaces/sess-1"));

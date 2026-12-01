@@ -632,11 +632,11 @@ export function openTerminalSession(opts: {
 	// be threaded through here. Origin policy (CSWSH protection) is
 	// enforced server-side by isAllowedWsOrigin against CORS_ORIGINS.
 	// Pass the post-fit geometry through the URL so capture-pane on the
-	// backend runs at the actual viewport size, not D1's stored default.
+	// backend runs at the actual viewport size, not the stored default.
 	// Without this, the replay arrives at the wrong cols/rows and renders
 	// mis-aligned in xterm until the next resize event (sidebar toggle,
-	// viewport change). Validated server-side; backend falls back to D1
-	// if the params are missing or out of range. Sending geometry as a
+	// viewport change). Validated server-side; backend falls back to the
+	// stored ones if the params are missing or out of range. Sending geometry as a
 	// WS message after open would be too late: the backend ships the
 	// replay before its `ws.on("message", …)` listener registers, so the
 	// frame would be silently dropped by EventEmitter.
@@ -1615,7 +1615,7 @@ function buildWsUrl(
 	// `.` alone can't escalate a tabId into a different tmux target.
 	if (tabId) params.set("tab", tabId);
 	// Geometry is bounds-checked server-side (1..1024 integer); a missing
-	// or out-of-range value falls back to D1's stored session.cols/rows.
+	// or out-of-range value falls back to the stored session.cols/rows.
 	if (Number.isInteger(cols) && cols > 0) params.set("cols", String(cols));
 	if (Number.isInteger(rows) && rows > 0) params.set("rows", String(rows));
 	// Observe-mode flag (#201e). The backend's parse is strict-equals

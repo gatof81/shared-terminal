@@ -58,7 +58,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -66,7 +66,7 @@ const dbStubs = vi.hoisted(() => ({
 	// Counter accessor added in #241b. Constant zero is fine — this
 	// test pins JSON shape, not specific counter values; per-call
 	// counter behaviour is exercised in `db.test.ts`.
-	getD1CallsSinceBoot: vi.fn(() => 0),
+	getDbCallsSinceBoot: vi.fn(() => 0),
 	getWalBytes: vi.fn(async () => 4096),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -101,13 +101,13 @@ interface AdminSpinUp {
 
 async function spinUp(countByStatus: ReturnType<typeof vi.fn>, overrides: AdminSpinUp = {}) {
 	// Restore a benign default after the per-suite `mockReset()` so the
-	// `/admin/sessions` route's batched `listResourceCaps` D1 read (#270)
+	// `/admin/sessions` route's batched `listResourceCaps` database read (#270)
 	// always has SOMETHING to await — without this the call returns
 	// `undefined` and the route 500s on the `result.results` access.
-	// Tests that need specific D1 behaviour call `mockResolvedValueOnce`
+	// Tests that need specific database behaviour call `mockResolvedValueOnce`
 	// / `mockImplementation` AFTER spinUp to override, so this default
 	// only fires for tests that don't pin per-case behaviour.
-	dbStubs.d1Query.mockResolvedValue({
+	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -167,7 +167,7 @@ async function spinUp(countByStatus: ReturnType<typeof vi.fn>, overrides: AdminS
 
 describe("GET /api/admin/stats (#241a)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		// Dispatcher counters live as module-level state in
 		// `portDispatcher.ts`; reset between cases so a count
 		// from a previous test (or another file in the same
@@ -203,7 +203,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 				responses4xxSinceBoot: number;
 				responses5xxSinceBoot: number;
 			};
-			d1: {
+			db: {
 				callsSinceBoot: number;
 				walBytes: number | null;
 			};
@@ -263,7 +263,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 			responses4xxSinceBoot: 0,
 			responses5xxSinceBoot: 0,
 		});
-		expect(body.d1).toEqual({
+		expect(body.db).toEqual({
 			callsSinceBoot: 0,
 			walBytes: 4096,
 		});
@@ -310,11 +310,11 @@ describe("GET /api/admin/stats (#241a)", () => {
 	});
 
 	it("returns 500 with a generic error body when countByStatus throws", async () => {
-		// D1 transient error path. Don't leak the exception message
+		// database transient error path. Don't leak the exception message
 		// (could include schema details) — generic body, full
 		// detail goes to logger.error.
 		const countByStatus = vi.fn(async () => {
-			throw new Error("D1 transient: connection reset");
+			throw new Error("database transient: connection reset");
 		});
 		await spinUp(countByStatus);
 
@@ -322,7 +322,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 		expect(res.status).toBe(500);
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toBe("Internal server error");
-		expect(body.error).not.toContain("D1 transient");
+		expect(body.error).not.toContain("database transient");
 	});
 });
 
@@ -330,7 +330,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 
 describe("GET /api/admin/sessions (#241d)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		__resetDispatcherStatsForTests();
 	});
 
@@ -389,7 +389,7 @@ describe("GET /api/admin/sessions (#241d)", () => {
 
 	it("returns 500 with a generic body when listAll throws (no detail leak)", async () => {
 		const listAll = vi.fn(async () => {
-			throw new Error("D1 transient: connection reset");
+			throw new Error("database transient: connection reset");
 		});
 		await spinUp(vi.fn(), { sessions: { listAll } as unknown as Partial<SessionManager> });
 
@@ -397,13 +397,13 @@ describe("GET /api/admin/sessions (#241d)", () => {
 		expect(res.status).toBe(500);
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toBe("Internal server error");
-		expect(body.error).not.toContain("D1 transient");
+		expect(body.error).not.toContain("database transient");
 	});
 });
 
 describe("POST /api/admin/sessions/:id/stop (#241d)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		__resetDispatcherStatsForTests();
 	});
 
@@ -491,7 +491,7 @@ describe("POST /api/admin/sessions/:id/stop (#241d)", () => {
 
 describe("DELETE /api/admin/sessions/:id (#241d)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		__resetDispatcherStatsForTests();
 	});
 
@@ -633,7 +633,7 @@ describe("DELETE /api/admin/sessions/:id (#241d)", () => {
 
 describe("GET /admin/stats resources aggregation (#270)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		__resetDispatcherStatsForTests();
 	});
 
@@ -697,7 +697,7 @@ describe("GET /admin/stats resources aggregation (#270)", () => {
 		// no session_configs row at all (typical bare-create shape).
 		// MUST be set AFTER spinUp; spinUp installs a benign empty-result
 		// default that would otherwise clobber this impl.
-		dbStubs.d1Query.mockImplementation(async (sql: string) => {
+		dbStubs.dbQuery.mockImplementation(async (sql: string) => {
 			if (/FROM session_configs/i.test(sql)) {
 				return {
 					results: [
@@ -754,7 +754,7 @@ describe("GET /admin/stats resources aggregation (#270)", () => {
 
 describe("GET /admin/sessions per-row caps + usage (#270)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		__resetDispatcherStatsForTests();
 	});
 
@@ -798,8 +798,8 @@ describe("GET /admin/sessions per-row caps + usage (#270)", () => {
 			sessions: { listAll } as unknown as Partial<SessionManager>,
 			docker: { gatherStats } as unknown as Partial<DockerManager>,
 		});
-		// Per-test D1 impl AFTER spinUp — spinUp's default would clobber.
-		dbStubs.d1Query.mockImplementation(async (sql: string) => ({
+		// Per-test database impl AFTER spinUp — spinUp's default would clobber.
+		dbStubs.dbQuery.mockImplementation(async (sql: string) => ({
 			results: /FROM session_configs/i.test(sql)
 				? [
 						{
@@ -846,7 +846,7 @@ describe("GET /admin/sessions per-row caps + usage (#270)", () => {
 
 describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		__resetDispatcherStatsForTests();
 	});
 
@@ -879,7 +879,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 	it("persists + applies live to the running container, returns 204", async () => {
 		const get = vi.fn(async () => meta());
 		const updateResources = vi.fn(async () => undefined);
-		dbStubs.d1Query.mockResolvedValue({
+		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -901,7 +901,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 	it("does NOT call docker.updateResources for a stopped session (persist-only)", async () => {
 		const get = vi.fn(async () => meta("stopped", null));
 		const updateResources = vi.fn(async () => undefined);
-		dbStubs.d1Query.mockResolvedValue({
+		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -963,7 +963,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 				"Minimum memory limit can not be less than memory reservation limit, see usage. cannot lower memory cap.",
 			);
 		});
-		dbStubs.d1Query.mockResolvedValue({
+		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -999,7 +999,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 			docker: { updateResources } as unknown as Partial<DockerManager>,
 		});
 		// After spinUp — its default would clobber this.
-		dbStubs.d1Query.mockImplementation(async (sql: string) => {
+		dbStubs.dbQuery.mockImplementation(async (sql: string) => {
 			if (/^UPDATE session_configs/.test(sql)) order.push(sql);
 			return { results: [], success: true, meta: { changes: 1, duration: 0, last_row_id: 0 } };
 		});
@@ -1010,7 +1010,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 			"UPDATE session_configs SET pids_limit = ? WHERE session_id = ?",
 			"docker",
 		]);
-		expect(dbStubs.d1Query).toHaveBeenCalledWith(expect.stringMatching(/pids_limit = \?/), [
+		expect(dbStubs.dbQuery).toHaveBeenCalledWith(expect.stringMatching(/pids_limit = \?/), [
 			4096,
 			"s-any",
 		]);
@@ -1022,7 +1022,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 		const updateResources = vi.fn(async () => {
 			throw new Error("daemon said no");
 		});
-		dbStubs.d1Query.mockResolvedValue({
+		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -1034,7 +1034,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 
 		const res = await call({ pidsLimit: 8192 });
 		expect(res.status).toBe(500);
-		expect(dbStubs.d1Query).toHaveBeenCalledWith(expect.stringMatching(/pids_limit = \?/), [
+		expect(dbStubs.dbQuery).toHaveBeenCalledWith(expect.stringMatching(/pids_limit = \?/), [
 			8192,
 			"s-any",
 		]);

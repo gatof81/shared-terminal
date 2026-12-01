@@ -19,7 +19,7 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | GET    | /api/sessions                 | List sessions (append `?all=true` to include terminated)        |
 | GET    | /api/sessions/:id             | Get session details                                             |
 | DELETE | /api/sessions/:id             | Soft delete (container killed, workspace kept, row→terminated)  |
-| DELETE | /api/sessions/:id?hard=true   | Hard delete (also purge workspace dir + drop the D1 row)        |
+| DELETE | /api/sessions/:id?hard=true   | Hard delete (also purge workspace dir + drop the session's row) |
 | POST   | /api/sessions/:id/stop        | Stop container (workspace preserved)                            |
 | POST   | /api/sessions/:id/start       | Restart or respawn stopped container                            |
 | PATCH  | /api/sessions/:id             | Metadata: `{name?, externalRef?}` — rename / set or clear the external ref |
@@ -83,11 +83,11 @@ Cross-user observability + force-actions surfaced to the admin dashboard. All ro
 
 | Method | Path                            | Description                                                                                  |
 | ------ | ------------------------------- | -------------------------------------------------------------------------------------------- |
-| GET    | /api/admin/stats[?top=N]        | Boot time, uptime, sessions by status, idle-sweeper / reconcile / dispatcher / D1 counters; `top` (1–200, default 10) = statements in the D1 rows-read breakdown |
+| GET    | /api/admin/stats                | Boot time, uptime, sessions by status, idle-sweeper / reconcile / dispatcher / `db` (`callsSinceBoot`, `walBytes`) counters |
 | GET    | /api/admin/sessions             | Cross-user session list (capped at 500 rows, includes `userId` + `ownerUsername`)            |
 | POST   | /api/admin/sessions/:id/stop    | Force-stop any session (no ownership gate). Returns 204                                      |
 | DELETE | /api/admin/sessions/:id         | Force soft-delete any session                                                                |
-| DELETE | /api/admin/sessions/:id?hard=true | Force hard-delete (also purges workspace + drops the D1 row)                               |
+| DELETE | /api/admin/sessions/:id?hard=true | Force hard-delete (also purges workspace + drops the session's row)                             |
 | GET    | /api/admin/users                | Users list with quota overrides, effective quotas, and current usage (#202)                  |
 | PATCH  | /api/admin/users/:id/quotas     | Set per-user quota overrides; `null` clears back to the deployment default (#202)            |
 
@@ -109,7 +109,7 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | Method | Path | Caller | Description |
 | ------ | ---- | ------ | ----------- |
 | GET    | /api/acp/agents | both | The owner's agents: `name`, `sessionId`, `runtime`, `model`, `projectId`, `running`, `pending`, `waitingInput`, `authRequired`, `loginMethods`, `runnerSeenAt` |
-| POST   | /api/acp/messages | both | `{to: "@name", body, projectId?, clientId?}` — stored in D1 before the 201 (200 `replayed` for a retried `clientId`). Errors: 400 `empty-body` / `unknown-recipient` / `not-in-project` / `self` / `bad-client-id`, 404 `project-not-found`, 409 `depth-limit` / `client-id-reused`, 413 `too-large` |
+| POST   | /api/acp/messages | both | `{to: "@name", body, projectId?, clientId?}` — stored before the 201 (200 `replayed` for a retried `clientId`). Errors: 400 `empty-body` / `unknown-recipient` / `not-in-project` / `self` / `bad-client-id`, 404 `project-not-found`, 409 `depth-limit` / `client-id-reused`, 413 `too-large` |
 | GET    | /api/acp/messages[?agent=&before=] | both | Messages, newest page first returned oldest-first (an agent sees its own) |
 | GET    | /api/acp/messages/:id | both | One message with its result |
 | GET    | /api/acp/runtimes | person | `{default, available}` — installed adapter runtimes |
