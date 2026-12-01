@@ -1293,8 +1293,8 @@ export class AcpAgents {
 			 SELECT m.owner_user_id, m.to_id, m.from_id, 'reply', m.id,
 				CASE WHEN m.cancelled_at IS NOT NULL THEN
 				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' fue cancelado ' ||
-				CASE WHEN m.attempts = 0 THEN 'antes de empezar: no se ejecutó' ELSE 'mientras esperaba otro intento: no se vuelve a ejecutar' END ||
-				', no hay respuesta. No lo reenvíes por tu cuenta: decí en tu respuesta que fue cancelado y seguí solo con lo que no dependa de él.'
+				CASE WHEN m.attempts = 0 THEN 'antes de empezar: no se ejecutó' ELSE 'en la cola; pudo haberse ejecutado antes' END ||
+				'. No hay respuesta. No lo reenvíes por tu cuenta: decí en tu respuesta que fue cancelado y seguí solo con lo que no dependa de él.'
 				ELSE
 				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' ||
 				CASE m.state WHEN 'failed' THEN 'falló' ELSE 'se interrumpió y su estado es incierto: pudo haber hecho parte del trabajo' END ||
@@ -1320,8 +1320,9 @@ export class AcpAgents {
 	 * sender and `client_id`) — while `pending`: the claim's own writer and the
 	 * claim's own condition, so a message is either claimed or cancelled, never
 	 * both. Terminal as `failed` + `cancelled_at`: it is not requeued (that
-	 * takes `uncertain`), needs no review, gives no budget back. The rest of the
-	 * group is in `notPending`, as it is now.
+	 * takes `uncertain`), needs no review, gives no budget back. Only a request,
+	 * and not Shared Terminal's own: a cancelled reply would leave its asker
+	 * waiting. The rest of the group is in `notPending`, as it is now.
 	 *
 	 * An agent whose request is cancelled is told (noticeUnfinished), unless
 	 * `senderKnows`: it is the session that asked for it. Also for a row already
@@ -1336,20 +1337,31 @@ export class AcpAgents {
 			opts.group,
 			`state = 'failed', cancelled_at = ${NOW}, finished_at = ${NOW}`,
 			[],
+			"kind = 'request' AND from_id <> 'system'",
 		);
 		for (const m of [...r.changed, ...r.notPending])
-			if (m.cancelled_at !== null && m.kind === "request" && !opts.senderKnows?.(m))
+			if (m.cancelled_at !== null && !opts.senderKnows?.(m))
 				await this.noticeUnfinished(m.owner_user_id, m.id);
 		return r;
 	}
 
-	/** Changes the text of a message (or its group) while `pending`: same row, same place in the queue. */
+	/**
+	 * Changes the text of a person's message (or its group) while `pending`: same
+	 * row, same place in the queue. Never one that had an attempt: the agent may
+	 * have worked on the old text.
+	 */
 	edit(
 		base: MessageRow,
 		body: string,
 		group: boolean,
 	): Promise<{ changed: MessageRow[]; notPending: MessageRow[] }> {
-		return this.changePending(base, group, `body = ?, edited_at = ${NOW}`, [body]);
+		return this.changePending(
+			base,
+			group,
+			`body = ?, edited_at = ${NOW}`,
+			[body],
+			"from_id = 'owner' AND attempts = 0",
+		);
 	}
 
 	private async changePending(
@@ -1357,6 +1369,7 @@ export class AcpAgents {
 		group: boolean,
 		set: string,
 		params: unknown[],
+		only: string,
 	): Promise<{ changed: MessageRow[]; notPending: MessageRow[] }> {
 		const whole = group && base.client_id !== null;
 		const where = whole
@@ -1366,7 +1379,7 @@ export class AcpAgents {
 			? [base.owner_user_id, base.client_id, base.from_id]
 			: [base.owner_user_id, base.id];
 		const r = await dbQuery<MessageRow>(
-			`UPDATE agent_messages SET ${set} WHERE ${where} AND state = 'pending' RETURNING *`,
+			`UPDATE agent_messages SET ${set} WHERE ${where} AND state = 'pending' AND ${only} RETURNING *`,
 			[...params, ...key],
 		);
 		for (const m of r.results) this.published(m);

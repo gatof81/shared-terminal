@@ -214,7 +214,7 @@ describe("cancelling a message that waits (v31)", () => {
 			[c.id, "failed"],
 		]);
 		expect(r.body.notPending).toEqual([
-			{ id: b.id, to_id: "beto", state: "running", cancelled_at: null },
+			{ error: "not-pending", id: b.id, to_id: "beto", state: "running", cancelled_at: null },
 		]);
 		expect(row(alone.id).state).toBe("pending");
 		const again = await call("owner", "POST", `/messages/${a.id}/cancel`, { group: true });
@@ -253,7 +253,7 @@ describe("cancelling a message that waits (v31)", () => {
 			depth: 0,
 		});
 		expect(notice.body).toContain(
-			"fue cancelado antes de empezar: no se ejecutó, no hay respuesta",
+			"fue cancelado antes de empezar: no se ejecutó. No hay respuesta",
 		);
 		expect(pushed.some((m) => m.id === notice.id)).toBe(true);
 		expect((await topic()).unread).toBe(before);
@@ -277,7 +277,7 @@ describe("cancelling a message that waits (v31)", () => {
 		const notices = () => repliesTo(req.id).filter((m) => m.note === "unfinished:cancelled");
 		expect(notices()).toHaveLength(1);
 		// An interrupted attempt came before: it does not claim that nothing ran.
-		expect(notices()[0].body).toContain("mientras esperaba otro intento");
+		expect(notices()[0].body).toContain("en la cola; pudo haberse ejecutado antes");
 		expect(notices()[0].body).not.toContain("no se ejecutó");
 		expect((await call("owner", "GET", "/inbox")).body.count).toBe(0);
 		testDb.db.prepare("DELETE FROM agent_messages WHERE id = ?").run(notices()[0].id);
@@ -328,6 +328,32 @@ describe("cancelling a message that waits (v31)", () => {
 		await settle("ana", top.id);
 		expect((await call("ana", "POST", `/messages/${other.id}/cancel`)).status).toBe(200);
 		expect(repliesTo(other.id).map((m) => m.note)).toEqual(["unfinished:cancelled"]);
+	});
+
+	it("a reply is not cancelled or edited; an agent's request and one with an attempt are not edited", async () => {
+		const top = await post("ana");
+		await claim("ana");
+		const req = (await call("ana", "POST", "/messages", { to: "beto", body: "consulta" })).body;
+		const edit = (id: number) =>
+			call("owner", "POST", `/messages/${id}/edit`, { body: "x", group: true });
+		expect((await edit(req.id)).body).toMatchObject({ error: "not-editable", state: "pending" });
+		await claim("beto");
+		await settle("beto", req.id);
+		const [reply] = repliesTo(req.id);
+		for (const who of ["owner", "ana"])
+			expect((await call(who, "POST", `/messages/${reply.id}/cancel`)).status).toBe(
+				who === "owner" ? 409 : 403,
+			);
+		expect((await call("owner", "POST", `/messages/${reply.id}/cancel`)).body.error).toBe(
+			"not-cancellable",
+		);
+		expect((await edit(reply.id)).body.error).toBe("not-editable");
+		expect(row(reply.id)).toEqual(reply);
+		await settle("ana", top.id, "uncertain");
+		await call("owner", "POST", `/messages/${top.id}/requeue`);
+		expect((await edit(top.id)).body).toMatchObject({ error: "not-editable", state: "pending" });
+		expect(row(top.id).body).toBe(top.body);
+		expect((await call("owner", "POST", `/messages/${top.id}/cancel`)).status).toBe(200);
 	});
 
 	it("a cancelled message leaves the board's activity and spends what it spent", async () => {

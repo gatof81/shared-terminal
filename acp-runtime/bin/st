@@ -36,6 +36,7 @@ const REASONS = {
 	"work-not-closed": "primero cerralo (st work close)",
 	"cleanup-pending": "no se limpió: quedó pendiente",
 	"not-pending": "ya no está en cola: no se canceló nada",
+	"not-cancellable": "no es un pedido que se pueda cancelar",
 	"not-sender": "no es un pedido tuyo",
 	"not-found": "no hay un mensaje tuyo con ese id",
 	"no-free-ports": "el agente no tiene bloques de puertos libres: limpiá trabajos viejos",

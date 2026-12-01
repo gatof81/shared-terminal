@@ -150,7 +150,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		waiting?: Map<string, OpenQuestion[]>,
 	) => ({
 		waitingInput: waiting?.has(a.name) ?? false,
-		question: waiting?.get(a.name)?.[0] ?? null,
+		questions: waiting?.get(a.name) ?? [],
 		runningIn: loads.get(a.name)?.runningIn ?? [],
 		queue: loads.get(a.name)?.queue ?? [],
 		waitingFor: loads.get(a.name)?.waitingFor ?? [],
@@ -880,8 +880,10 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	// POST /messages/:id/cancel {group?} — a message that still waits, never run
 	// (the person: any; an agent: a request it sent). POST /messages/:id/edit
 	// {body, group?} — its text, the person only. `group`: every message of the
-	// same send (`clientId`). 409 not-pending when there was nothing to change:
-	// the claim won, or it is over — with the state as it is now.
+	// same send (`clientId`). 409 when there was nothing to change, with the state
+	// as it is now: not-pending (the claim won, or it is over), not-cancellable
+	// (a reply, a system message), not-editable (not the person's, or it had an
+	// attempt).
 	const pendingMessage = async (req: Request, res: Response): Promise<MessageRow | null> => {
 		const c = caller(res);
 		const id = Number(req.params.id);
@@ -909,8 +911,10 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		group: boolean,
 		id: number,
 		r: { changed: MessageRow[]; notPending: MessageRow[] },
+		refusal: (m: MessageRow) => string,
 	) => {
 		const notPending = r.notPending.map((m) => ({
+			error: refusal(m),
 			id: m.id,
 			to_id: m.to_id,
 			state: m.state,
@@ -921,7 +925,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		const own = notPending.find((m) => m.id === id);
 		// Deleted in between (an archived topic's).
 		if (!own) return void res.status(404).json({ error: "not-found" });
-		res.status(409).json({ error: "not-pending", ...own, ...(group ? { notPending } : {}) });
+		res.status(409).json({ ...own, ...(group ? { notPending } : {}) });
 	};
 	router.post(
 		"/messages/:id/cancel",
@@ -938,7 +942,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 				cur !== null &&
 				m.from_context === c.context &&
 				(c.context !== null || m.conversation_id === cur.conversation_id);
-			pendingAnswer(res, group, msg.id, await acp.cancel(msg, { group, senderKnows }));
+			pendingAnswer(res, group, msg.id, await acp.cancel(msg, { group, senderKnows }), (m) =>
+				m.kind !== "request" || m.from_id === "system" ? "not-cancellable" : "not-pending",
+			);
 		}),
 	);
 	router.post(
@@ -950,7 +956,11 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const msg = await pendingMessage(req, res);
 			if (!msg) return;
 			const group = req.body?.group === true;
-			pendingAnswer(res, group, msg.id, await acp.edit(msg, body, group));
+			pendingAnswer(res, group, msg.id, await acp.edit(msg, body, group), (m) =>
+				m.from_id !== "owner" || (m.state === "pending" && m.attempts > 0)
+					? "not-editable"
+					: "not-pending",
+			);
 		}),
 	);
 

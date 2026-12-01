@@ -521,7 +521,7 @@ describe("recipient rows (3B F2)", () => {
 			busyElsewhere({ runningIn: [{ id: 1, conversationId: "c1", work: null }] }, "c1", titleOf),
 		).toBe(null);
 		expect(
-			busyElsewhere({ question: { id: 1, messageId: 2, conversationId: "c2" } }, "c1", titleOf),
+			busyElsewhere({ questions: [{ id: 1, messageId: 2, conversationId: "c2" }] }, "c1", titleOf),
 		).toBe("espera tu decisión en «Optimización de CI»");
 	});
 });

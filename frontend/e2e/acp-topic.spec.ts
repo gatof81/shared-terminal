@@ -895,7 +895,7 @@ test.describe("an open question on an earlier page", () => {
 		arq.running = [asking.id];
 		arq.runningIn = [{ id: asking.id, conversationId: cid, work: null }];
 		arq.waitingInput = true;
-		arq.question = { id: 7, messageId: asking.id, conversationId: cid };
+		arq.questions = [{ id: 7, messageId: asking.id, conversationId: cid }];
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${cid}`);
 		const thread = page.locator("#project-view .ps-topic .acp-chat-thread");
 		await expect(thread.locator(".acp-more")).toBeVisible();

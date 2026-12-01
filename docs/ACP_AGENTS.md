@@ -133,17 +133,18 @@ takes the message or the change lands, never both.
 
 | Route | Who | |
 | --- | --- | --- |
-| `POST /api/acp/messages/:id/cancel {group?}` | the person: any; an agent: a request it sent (`st cancel <id>`) | `state = 'failed'`, `cancelled_at` = `finished_at` = now |
-| `POST /api/acp/messages/:id/edit {body, group?}` | the person | `body`, `edited_at` = now; same row, same place in the queue |
+| `POST /api/acp/messages/:id/cancel {group?}` | a `request` not from `system`. The person: any; an agent: one it sent (`st cancel <id>`) | `state = 'failed'`, `cancelled_at` = `finished_at` = now |
+| `POST /api/acp/messages/:id/edit {body, group?}` | the person, its own message with `attempts = 0` | `body`, `edited_at` = now; same row, same place in the queue |
 
 Answers:
 
-- `200` with the message row; with `group: true`, `{changed: [rows], notPending: [{id, to_id, state,
-  cancelled_at}]}`. The group is every message of the same send: same sender and `client_id` (a message
+- `200` with the message row; with `group: true`, `{changed: [rows], notPending: [{error, id, to_id,
+  state, cancelled_at}]}`. The group is every message of the same send: same sender and `client_id` (a message
   without one is its own group). Both lists in id order.
-- `409 {error: "not-pending", id, to_id, state, cancelled_at}`: nothing was changed, with the state as it
-  is now (`running` = the claim won). With `group` it means that not one was changed, and carries
-  `notPending` too.
+- `409 {error, id, to_id, state, cancelled_at}`: nothing was changed, with the state as it is now. `error`:
+  `not-pending` (`running` = the claim won), `not-cancellable` (a reply, a `system` message) or
+  `not-editable` (not the person's, or it waits with an attempt behind it). With `group` it means that
+  not one was changed, and carries `notPending` too. These conditions are in the writing statement.
 - `404 not-found` (foreign or missing; for an agent, also a message it is no end of),
   `403 not-sender` (an agent, not its request), `403 owner-only` (an agent editing), `400 empty-body` /
   `bad-group`, `413 too-large`.
@@ -152,12 +153,13 @@ A cancelled message is terminal and quiet. A reader tells it by `cancelled_at`, 
 It is not requeued (that takes `uncertain`), is in no inbox, unread count or board `activity`, and a
 retry of its send (`client_id`) answers with the cancelled row. It gives no budget back. A `running`
 message is never cancelled. `attempts > 0` on one means an earlier attempt of it was interrupted and
-requeued, or given back before its prompt left, so "it never ran" may not be said of it. A changed text
+requeued, or given back before its prompt left, so "it never ran" may not be said of it (the notice says
+«pudo haberse ejecutado antes»). A changed text
 makes a late retry of the original send a `409 client-id-reused`.
 
 An agent whose request is cancelled gets one reply, `note: unfinished:cancelled` until it runs. It says so
 and counts as unread for nobody. There is none when the session that sent the request cancels it (it
-knows), for a person's message, or for a reply. Repeating the cancel (409) writes a notice that a crash
+knows) or for a person's message. Repeating the cancel (409) writes a notice that a crash
 between the two statements left out.
 
 > **Provisional.** A background process meant to keep running (a dev server) is declared by the agent
@@ -478,7 +480,7 @@ PROPUESTA §4 (never slots):
 { "runningIn":  [{"id": 12, "conversationId": "…", "work": null}],
   "queue":      [{"id": 15, "conversationId": "…", "work": null}],
   "waitingFor": [{"id": 13, "agent": "qa", "conversationId": "…", "work": null}],
-  "question":   {"id": 4, "messageId": 12, "conversationId": "…"} | null,
+  "questions":  [{"id": 4, "messageId": 12, "conversationId": "…"}],
   "heldBy":     [{"conversationId": "…", "work": null, "since": "…"}],
   "waitingInput": true, "running": [12], "pending": 1 }
 ```

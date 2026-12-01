@@ -413,13 +413,13 @@ export function teamState(
 		| "queue"
 		| "pending"
 		| "waitingFor"
-		| "question"
+		| "questions"
 		| "waitingInput"
 		| "heldBy"
 	>,
 	ctx: { here: string | null; titleOf: (id: string) => string | null; interrupted: boolean },
 ): TeamState {
-	if (a.question || a.waitingInput) return { label: "espera tu decisión", tone: "warn" };
+	if (a.questions?.length || a.waitingInput) return { label: "espera tu decisión", tone: "warn" };
 	if (ctx.interrupted) return { label: "ejecución interrumpida", tone: "err" };
 	const queued = a.queue?.length ?? a.pending ?? 0;
 	const inQueue = queued ? ` · ${queued} en cola` : "";
@@ -545,7 +545,7 @@ export function itemMessages(item: TopicItem): AcpMessage[] {
 }
 
 /** What the agents' facts say about one of them, as far as a message to it in `here` goes. */
-type BusyInput = Pick<AcpAgentInfo, "runningIn" | "heldBy" | "question">;
+type BusyInput = Pick<AcpAgentInfo, "runningIn" | "heldBy" | "questions">;
 
 /**
  * Why a message to `a` in topic `here` would wait for something else, in
@@ -568,8 +568,8 @@ export function busyElsewhere(
 	if (run) return `ocupado${named(run.conversationId)}`;
 	const held = a.heldBy?.find((h) => h.work === null && h.conversationId !== here);
 	if (held) return `ocupado${named(held.conversationId)} · proceso en curso`;
-	const q = a.question;
-	if (q && q.conversationId !== here) return `espera tu decisión${named(q.conversationId)}`;
+	const q = a.questions?.find((x) => x.conversationId !== here);
+	if (q) return `espera tu decisión${named(q.conversationId)}`;
 	return null;
 }
 
