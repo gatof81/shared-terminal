@@ -11,7 +11,7 @@
 //   inv   an invariant: must hold on both builds
 //   new   what 4.5 adds: required on 4.5; before it, printed as BASE (the behaviour of today), never a failure
 // A build is "4.5" when GET /agents carries parallelConversations. Exit 1 on any FAIL.
-import { execSync } from "node:child_process";
+import { exec as execCb, execSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { analyse } from "./baseline.mjs";
@@ -249,6 +249,40 @@ async function audit(names = Object.keys(known)) {
 	return rows;
 }
 const capsUsed = {};
+
+// What a client feels while the rest runs: a light read and a heavy one every 200 ms, the WAL, the backend's own
+// CPU and memory (STATS prints them, e.g. docker stats of its container). Errors are counted, never retried.
+function latencyProbe(n) {
+	const took = { agentes: [], página: [] };
+	let errors = 0;
+	let wal = 0;
+	const stats = [];
+	let on = true;
+	const one = async (k, path) => {
+		const t = performance.now();
+		const r = await api("GET", path).catch(() => ({ status: 0 }));
+		r.status === 200 ? took[k].push(performance.now() - t) : errors++;
+		return r;
+	};
+	const loop = (async () => {
+		for (let i = 0; on; i++) {
+			await one("agentes", "/api/acp/agents");
+			await one("página", `/api/acp/messages?agent=${n}`);
+			if (i % 25 === 0) {
+				wal = Math.max(wal, (await one("agentes", "/api/admin/stats")).body?.db?.walBytes ?? 0);
+				if (process.env.STATS) await new Promise((ok) => execCb(process.env.STATS, (_e, out) => ok(stats.push(short(out, 60)))));
+			}
+			await sleep(200);
+		}
+	})();
+	return async () => {
+		on = false;
+		await loop;
+		const q = (a, p) => [...a].sort((x, y) => x - y)[Math.max(0, Math.ceil((p / 100) * a.length) - 1)]?.toFixed(0);
+		inv("ninguna lectura falla mientras tanto", errors === 0, `${errors} errores en ${took.agentes.length + took.página.length}`);
+		console.log(`     lecturas ${Object.entries(took).map(([k, a]) => `${k} p50/p99/máx ${q(a, 50)}/${q(a, 99)}/${q(a, 100)} ms`).join(" · ")} · WAL ${(wal / 1048576).toFixed(1)} MiB${stats.length ? ` · backend ${[...new Set(stats)].slice(0, 6).join(" ; ")}` : ""}`);
+	};
+}
 const use = async (short_, cap, parallel = false) => {
 	const n = await agent(short_, cap, parallel);
 	const c = (capsUsed[n] ??= { cap, parallel, everParallel: parallel });
@@ -483,7 +517,10 @@ const SECTIONS = {
 			const ms = await batch(15);
 			await sleep(3_000);
 			execSync(cmd, { stdio: "ignore" });
+			const up = Date.now();
 			const during = await all(ms, 180_000);
+			const first = Math.min(...during.map((m) => Date.parse(m.started_at)).filter((t) => t > up));
+			if (Number.isFinite(first)) console.log(`     de vuelta: primer mensaje reclamado a los ${((first - up) / 1000).toFixed(1)} s`);
 			inv(`backend reiniciado (${what}) con conversaciones en curso: todas terminan, un intento`, during.every((m) => m.state === "done" && m.attempts === 1), during.map((m) => `${m.state}/${m.attempts}`).join(" "));
 		}
 		// One runner killed: only its message is interrupted, and the report lands in its conversation.
@@ -492,11 +529,13 @@ const SECTIONS = {
 		for (const k of K) ms.push(await send(P, "esperá 20", k));
 		await Promise.all(ms.slice(0, is45 ? 3 : 1).map((m) => inTurn(P, m)));
 		const victim = await msg(ms[0].id);
+		const killed = Date.now();
 		await killRunners(P, [victim.slot]);
 		const ds = await all(ms, 150_000);
 		inv("runner de un slot muerto: su mensaje queda interrumpido, los otros terminan", ds[0].state === "uncertain" && ds.slice(1).every((m) => m.state === "done"), ds.map((m) => `${m.state}/${m.attempts}`).join(" "));
 		const rep = await reportOf(ms[0].id);
 		inv("…con su informe en la sesión interrumpida", rep?.state === "done" && rep.conversation_id === K[0], rep ? `#${rep.id} ${rep.state} slot ${rep.slot}` : "sin informe");
+		if (rep) console.log(`     recuperación: informe empezado ${((Date.parse(rep.started_at) - killed) / 1000).toFixed(1)} s después de la muerte`);
 		inv("…nunca reenviado", (await msg(ms[0].id)).attempts === 1);
 		const next = await done(await send(P, "hola", K[0]));
 		inv("…y la conversación sigue en la misma sesión", next.state === "done" && (!rep || countOf(next) === countOf(rep) + 1), `${rep ? countOf(rep) : "?"} → ${countOf(next)}`);
@@ -565,34 +604,68 @@ const SECTIONS = {
 		neu("I8 el cancelado nunca empezó", gone.state === "failed" && gone.started_at === null && gone.attempts === 0 && gone.result_text === null);
 		const inbox = JSON.stringify((await get("/api/acp/inbox")).action ?? {});
 		neu("el cancelado no está en Pendientes", !inbox.includes(`"id":${q2.id},`));
+		const row = (await get(`/api/acp/conversations/${A}/feed`)).messages.find((m) => m.id === q2.id);
+		neu("sigue en el historial de su conversación, como cancelado", row?.state === "failed" && !!row?.cancelled_at && row.body === "dos", JSON.stringify(row && { state: row.state, cancelled_at: row.cancelled_at }));
 		neu("ni se reencola", (await api("POST", `/api/acp/messages/${q2.id}/requeue`)).status === 409);
 
 		// The race with the claim: the delay moves towards the point where both outcomes happen.
 		const N = Number(process.env.RACES ?? 200);
 		const lanes = await Promise.all([0, 1, 2, 3].map((i) => conv(`carrera ${i}`)));
+		// A queue per lane. A run of the test agent takes ~2.2 s and its successor is claimed milliseconds after it
+		// ends, so the successor is acted on that long after the run STARTED (its /ws/acp frame), at a moment that moves
+		// towards the point where both outcomes happen. (Acting on a message just sent to an idle agent races nothing:
+		// it is claimed before its own POST answers; and once the end is seen, the claim is already done.)
 		const race = async (act, verify) => {
 			const out = { won: 0, lost: 0, bad: [] };
+			const starts = new Map();
+			const judged = [];
+			const ws = new WebSocket(`${ST.replace(/^http/, "ws")}/ws/acp`, { headers: { cookie, origin: process.env.ORIGIN ?? "http://localhost:5174" } });
+			ws.onmessage = (e) => {
+				const f = JSON.parse(e.data);
+				if (f.type === "message" && f.message.state === "running") starts.set(f.message.id, performance.now());
+			};
+			if (!(await waitFor(() => ws.readyState === 1, 5_000, 100))) throw new Error("no /ws/acp");
 			await Promise.all(
 				lanes.map(async (k, lane) => {
-					let delay = lane;
+					let at = 2_150 + lane * 10;
+					const first = await send(P, "hola", k);
+					const queue = [];
 					for (let i = 0; i < N / 4; i++) {
 						const tag = `carrera-${lane}-${i}-${randomUUID().slice(0, 6)}`;
-						const m = await send(P, tag, k);
-						await sleep(delay);
-						const r = await act(m, tag);
-						if (r.status === 200) {
-							out.won++;
-							delay = Math.min(delay + 1, 20);
-						} else {
-							out.lost++;
-							delay = Math.max(delay - 1, 0);
+						queue.push([await send(P, tag, k), tag]);
+					}
+					let before = first;
+					for (const [m, tag, pass] of queue) {
+						if (pass) {
+							before = m;
+							continue;
 						}
-						const d = await done(m, 60_000);
-						const why = verify(r, d, tag);
-						if (why) out.bad.push(`#${m.id}: ${why}`);
+						const t = await waitFor(() => starts.get(before.id), 30_000, 5);
+						await sleep(Math.max(0, t + at - performance.now()));
+						const r = await act(m, tag);
+						const won = r.status === 200;
+						won ? out.won++ : out.lost++;
+						at += won ? 6 : -6;
+						const cancelled = won && r.body?.state === "failed";
+						// Judged when it ends, not here: the next one is acted on while this one runs.
+						judged.push(
+							done(m, 200_000).then((d) => {
+								const why = verify(r, d, tag);
+								if (why) out.bad.push(`#${m.id}: ${why}`);
+							}),
+						);
+						// A cancelled one never starts: the next is measured from the run before it, late — so it lets one go by.
+						if (cancelled) {
+							const i = queue.findIndex(([q]) => q.id === m.id) + 1;
+							if (queue[i]) queue[i][2] = true;
+							continue;
+						}
+						before = m;
 					}
 				}),
 			);
+			await Promise.all(judged);
+			ws.close();
 			return out;
 		};
 		const r1 = await race(
@@ -602,8 +675,8 @@ const SECTIONS = {
 					? d.state !== "failed" || d.started_at || d.result_text || d.attempts ? `200 y ${d.state}, intentos ${d.attempts}` : null
 					: r.status === 409 && r.body?.error === "not-pending" ? (d.state === "done" && !d.cancelled_at ? null : `409 y ${d.state}`) : `status ${r.status}`,
 		);
-		neu(`I8 carrera cancelar/claim, ${N} rondas: un solo ganador, siempre`, !r1.bad.length, `cancelados ${r1.won}, corrieron ${r1.lost}; ${r1.bad.slice(0, 3).join(" | ")}`);
-		neu("…y se dieron los dos finales", Math.min(r1.won, r1.lost) / N >= T.raceMinShare, `${r1.won}/${r1.lost}`);
+		neu(`I8 carrera cancelar/claim, ${r1.won + r1.lost} rondas: un solo ganador, siempre`, !r1.bad.length, `cancelados ${r1.won}, corrieron ${r1.lost}; ${r1.bad.slice(0, 3).join(" | ")}`);
+		neu("…y se dieron los dos finales", Math.min(r1.won, r1.lost) / (r1.won + r1.lost) >= T.raceMinShare, `${r1.won}/${r1.lost}`);
 		const r2 = await race(
 			(m, tag) => api("POST", `/api/acp/messages/${m.id}/edit`, { body: `editado ${tag}` }),
 			(r, d, tag) => {
@@ -613,8 +686,8 @@ const SECTIONS = {
 				return r.status === 409 && !ranEdited && d.body === tag && !d.edited_at ? null : `${r.status} y corrió ${ranEdited ? "el nuevo" : "el viejo"}`;
 			},
 		);
-		neu(`carrera editar/claim, ${N} rondas: corre exactamente el texto que se informó`, !r2.bad.length, `editados ${r2.won}, ya corrían ${r2.lost}; ${r2.bad.slice(0, 3).join(" | ")}`);
-		neu("…y se dieron los dos finales", Math.min(r2.won, r2.lost) / N >= T.raceMinShare, `${r2.won}/${r2.lost}`);
+		neu(`carrera editar/claim, ${r2.won + r2.lost} rondas: corre exactamente el texto que se informó`, !r2.bad.length, `editados ${r2.won}, ya corrían ${r2.lost}; ${r2.bad.slice(0, 3).join(" | ")}`);
+		neu("…y se dieron los dos finales", Math.min(r2.won, r2.lost) / (r2.won + r2.lost) >= T.raceMinShare, `${r2.won}/${r2.lost}`);
 
 		// Edit keeps its place; empty or too large is refused.
 		const e0 = await send(P, "esperá 5", A);
@@ -679,20 +752,39 @@ const SECTIONS = {
 		const s2 = await send(S, "hola", K[1]);
 		await sleep(1_000);
 		const [r1, r2, r3] = [await reason(P, a2), await reason(P, c), await reason(S, s2)];
-		neu("session-busy, con el mensaje que lo frena", r1?.reason === "session-busy" && r1.by === a.id, JSON.stringify(r1));
+		neu("session-busy, con el mensaje que lo frena", r1?.reason === "session-busy" && r1.by?.messageId === a.id, JSON.stringify(r1));
 		neu("agent-full", r2?.reason === "agent-full", JSON.stringify(r2));
-		neu("checkout-busy, con el mensaje que lo frena", r3?.reason === "checkout-busy" && r3.by === s1.id, JSON.stringify(r3));
+		neu("checkout-busy, con el mensaje que lo frena", r3?.reason === "checkout-busy" && r3.by?.messageId === s1.id, JSON.stringify(r3));
 		await all([a, b, a2, c, s1, s2]);
 		const q = await send(P, "preguntá: ¿base? | Postgres | SQLite", K[0]);
-		const open = await waitFor(async () => (await view(P)).question, 30_000);
+		const open = await waitFor(async () => (await view(P)).questions?.[0], 30_000);
 		const after = await send(P, "hola", K[0]);
 		await sleep(1_500);
 		const r4 = await reason(P, after);
-		neu("waiting-owner, con la pregunta", r4?.reason === "waiting-owner" && r4.by === open?.id, JSON.stringify(r4));
+		neu("waiting-owner, con la pregunta", r4?.reason === "waiting-owner" && r4.by?.questionId === open?.id, JSON.stringify(r4));
 		const free = await done(await send(P, "hola", K[1]), 20_000);
 		neu("una pregunta abierta no frena otra conversación", free.state === "done");
 		if (open) await api("POST", `/api/acp/questions/${open.id}/answer`, { action: "accept", content: { question_0: "SQLite" } });
 		await all([q, after]);
+		// The reason changes when the condition does, and the clients are told (/ws/acp).
+		const O = await use("w2", 2, false);
+		const frames = [];
+		const ws = new WebSocket(`${ST.replace(/^http/, "ws")}/ws/acp`, { headers: { cookie, origin: process.env.ORIGIN ?? "http://localhost:5174" } });
+		ws.onmessage = (e) => frames.push(JSON.parse(e.data).type);
+		await waitFor(() => ws.readyState === 1, 5_000, 100);
+		const l1 = await send(O, "esperá 12", K[0]);
+		await started(l1);
+		const l2 = await send(O, "hola", K[1]);
+		await sleep(1_000);
+		const was = await reason(O, l2);
+		frames.length = 0;
+		await config(O, { parallelConversations: true });
+		const went = await waitFor(async () => (await msg(l2.id)).state !== "pending", 3_000, 200);
+		neu("activar la opción suelta el que esperaba el checkout, y los clientes lo ven", was?.reason === "checkout-busy" && went === true && frames.includes("agents") && frames.includes("message"), `${was?.reason} → ${went ? "corre" : "espera"}; avisos ${[...new Set(frames)]}`);
+		await config(O, { parallelConversations: false });
+		capsUsed[O].everParallel = true;
+		ws.close();
+		await all([l1, l2]);
 		// The global cap: fill it, then a message for an idle agent.
 		const F = [];
 		for (let i = 0; i < Math.ceil(MAX_RUNNING / 4); i++) F.push(await use(`f${i}`, 4, true));
@@ -722,10 +814,10 @@ const SECTIONS = {
 					const K_ = x.work ? `w:${x.work}` : `c:${x.conversationId ?? ""}`;
 					const same = [...v.runningIn, ...v.queue.filter((o) => o.id < x.id)].filter((o) => (o.work ? `w:${o.work}` : `c:${o.conversationId ?? ""}`) === K_);
 					if (!w) bad.push(`#${x.id} sin motivo`);
-					else if (w.reason === "session-busy" && !same.some((o) => o.id === w.by)) bad.push(`#${x.id} session-busy por #${w.by}`);
+					else if (w.reason === "session-busy" && !same.some((o) => o.id === w.by?.messageId)) bad.push(`#${x.id} session-busy por #${w.by?.messageId}`);
 					else if (same.length && w.reason !== "session-busy" && w.reason !== "waiting-owner") bad.push(`#${x.id} ${w.reason} con su sesión ocupada`);
-					else if (w.reason === "agent-full" && v.runningIn.length < v.maxConcurrency) bad.push(`#${x.id} agent-full con ${v.runningIn.length}/${v.maxConcurrency}`);
-					else if (w.reason === "checkout-busy" && (v.parallelConversations || !v.runningIn.some((o) => o.id === w.by && !o.work))) bad.push(`#${x.id} checkout-busy por #${w.by}`);
+					else if (w.reason === "agent-full" && v.runningIn.length + v.queue.filter((o) => o.id < x.id && o.wait?.reason === "starting").length < v.maxConcurrency) bad.push(`#${x.id} agent-full con ${v.runningIn.length}/${v.maxConcurrency}`);
+					else if (w.reason === "checkout-busy" && (v.parallelConversations || ![...v.runningIn, ...v.queue.filter((o) => o.id < x.id && o.wait?.reason === "starting")].some((o) => o.id === w.by?.messageId && !o.work))) bad.push(`#${x.id} checkout-busy por #${w.by?.messageId}`);
 					if (w?.reason === "starting") {
 						if (!since.has(x.id)) since.set(x.id, now);
 						if (now - since.get(x.id) > T.waitStale) bad.push(`#${x.id} starting por ${now - since.get(x.id)} ms`);
@@ -756,12 +848,14 @@ const SECTIONS = {
 		const cg = {};
 		for (const n of names) cg[n] = await cgroup(n);
 		await sleep(3_000);
+		const probe = latencyProbe(names[0]);
 		const T0 = Date.now();
 		const sent = [];
 		const rounds = Number(process.env.ROUNDS ?? 4);
 		for (let r = 0; r < rounds; r++) await Promise.all(keys.map(async (k, i) => sent.push(await send(k.n, `esperá ${1 + ((i + r) % 3)}`, k.conv, k.work))));
 		const rs = await all(sent, 1_200_000);
 		const T1 = Math.max(...rs.map((m) => Date.parse(m.finished_at ?? m.created_at)));
+		await probe();
 		inv(`${sent.length} mensajes, ${keys.length} sesiones, 4 agentes: todos terminan con un intento`, rs.every((m) => m.state === "done" && m.attempts === 1), `${rs.filter((m) => m.state !== "done").map((m) => `#${m.id} ${m.state}`).slice(0, 4).join(" ")}`);
 		const rows = [];
 		for (const n of names) rows.push(...(await pages(n)));
@@ -788,11 +882,56 @@ const SECTIONS = {
 			}
 		}
 		neu("FIFO entre elegibles: nadie más nuevo pasa antes", !late.length, late.length ? `${late.length} de ${sent.length}, la mayor ${Math.max(...late.map((x) => x.s)).toFixed(1)} s: ${late.sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.t).join(" | ")}` : "sin inversiones");
+		console.log(`     uso de slots: ${names.map((n) => `${n.split("-")[1]} ${(100 * an.agents[n].slotUse).toFixed(0)} % (pico ${an.agents[n].peak}/${an.agents[n].cap})`).join(" · ")}`);
 		console.log(`     duración ${((T1 - T0) / 1000).toFixed(0)} s · espera p50/p90 ${an.total.wait.p50}/${an.total.wait.p90} ms · uso de ACP_MAX_RUNNING ${(100 * an.total.globalUse).toFixed(0)} % · evitable total ${(an.total.avoidableMs / 1000).toFixed(0)} s · recuperable ${(an.total.recoverableSlotMs / 1000).toFixed(0)} s`);
 		for (const n of names) {
 			const out = await cgroup(n);
 			const [mem, pids] = out.split("\n").map(Number);
 			if (Number.isFinite(mem) && mem) inv(`${n}: sin OOM`, out.split("\n").at(-1) === cg[n].split("\n").at(-1), `memory.peak ${Math.round(mem / 1048576)} MiB, pids.peak ${pids}`);
+		}
+	},
+
+	// Cancels, a backend restart and a dead runner in the middle of a load: nothing lost, nothing twice.
+	async chaos() {
+		const P = await use("x1", 3, true);
+		const S = await use("x2", 2, false);
+		const keys = [];
+		for (const n of [P, S]) for (let i = 0; i < 4; i++) keys.push({ n, conv: await conv(`${n} ${i}`) });
+		for (const n of [P, S]) keys.push({ n, work: await work(n, `${n}-w`) });
+		const sent = [];
+		for (let r = 0; r < 5; r++) for (const k of keys) sent.push(await send(k.n, `esperá ${1 + (r % 3)}`, k.conv, k.work));
+		const held = await send(P, "proceso 60", keys[0].conv);
+		await sleep(4_000);
+		const cancelled = new Set();
+		const cancelSome = async () => {
+			if (!hasQueue) return;
+			for (const m of sent.filter((_, i) => i % 7 === 3)) {
+				const r = await api("POST", `/api/acp/messages/${m.id}/cancel`, {}).catch(() => null);
+				if (r?.status === 200) cancelled.add(m.id);
+			}
+		};
+		const runs = (async () => {
+			await sleep(6_000);
+			await killRunners(P, [2]);
+			await sleep(6_000);
+			if (process.env.CRASH) execSync(process.env.CRASH, { stdio: "ignore" });
+		})();
+		await cancelSome();
+		await runs;
+		await cancelSome();
+		const ds = await all([...sent, held], 400_000);
+		const lost = ds.filter((m) => !TERMINAL.includes(m.state));
+		const cut = ds.filter((m) => m.state === "uncertain");
+		const ranCancelled = ds.filter((m) => cancelled.has(m.id) && (m.state !== "failed" || m.started_at || m.result_text));
+		const failed = ds.filter((m) => m.state === "failed" && !cancelled.has(m.id));
+		inv(`${sent.length + 1} mensajes con cortes en el medio: ninguno perdido ni fallado`, !lost.length && !failed.length, `${ds.filter((m) => m.state === "done").length} done, ${cancelled.size} cancelados, ${cut.length} interrumpidos${lost.length ? `; sin terminar ${lost.slice(0, 4).map((m) => `#${m.id} ${m.state}`)}` : ""}`);
+		inv("I8 ningún cancelado corrió", !ranCancelled.length, ranCancelled.slice(0, 3).map((m) => `#${m.id} ${m.state}`).join(" "));
+		inv("I7 a lo sumo lo del runner muerto quedó interrumpido, un intento", cut.length <= 1 && cut.every((m) => m.attempts === 1 && m.slot === 2 && m.to_id === P), cut.map((m) => `#${m.id}`).join(" "));
+		// Every prompt that left is one prompt of its session: per runner log, no message was prompted twice.
+		for (const n of [P, S]) {
+			const twice = await exec(n, 'cd /home/developer/workspace/.st/acp/log && for f in m-*.ndjson; do c=$(grep -c "\"prompt\":" "$f"); [ "$c" -gt 1 ] && echo "$f $c"; done; true');
+			const mine = twice.split("\n").filter((l) => ds.some((m) => l.startsWith(`m-${m.id}.ndjson`)));
+			inv(`${n}: ningún mensaje se le mandó dos veces al agente`, !mine.length, mine.join(" "));
 		}
 	},
 

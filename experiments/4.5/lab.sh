@@ -38,6 +38,7 @@ run)
 	out=$LAB/run-$(date -u +%Y%m%dT%H%M%SZ).txt
 	rc=0
 	ST=http://127.0.0.1:$PORT STATE=$LAB/e45-state.json RESTART="docker restart -t 30 $NAME-backend" \
+		STATS="docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' $NAME-backend" ORIGIN=http://localhost:5174 \
 		CRASH="docker kill -s KILL $NAME-backend && sleep 1 && docker start $NAME-backend" \
 		node --disable-warning=ExperimentalWarning "$HERE/e45.mjs" "$@" 2>&1 | tee "$out" || rc=$?
 	echo "salida: $out"

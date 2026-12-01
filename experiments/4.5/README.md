@@ -57,9 +57,10 @@ auditor sobre todos los mensajes y los adaptadores: I1, I2, I3, I4, I5 e I9.
 | `cred` | 18 `st send` simultáneos desde 2 conversaciones y un trabajo con el id de una de ellas; proceso que sobrevive a su mensaje; credencial de sesión | 18/18 atribuidos y 18/18 respuestas en su sesión; el sobreviviente, rechazado; 3 credenciales distintas; 403 en las rutas del runner; adaptador sin ST_TOKEN |
 | `caps` | bajar y subir `max_concurrency` con sesiones abiertas | contadores +1; 0 sesiones abiertas en dos adaptadores |
 | `restart` | backend SIGTERM y SIGKILL con conversaciones en paralelo; un runner muerto; los 3; opción apagada y otra conversación en fila (3 veces); contenedor detenido | todos `done` con un intento; un `uncertain` y un informe por interrumpido, en su conversación, en ≤ 90 s; ningún reenvío |
-| `cancel` | cancelar, editar, grupo, pedido de un agente; 200 rondas cancelar/claim y 200 editar/claim | 0 violaciones de I8; cada final en ≥ 5 % de las rondas; un solo aviso al remitente |
-| `wait` | cada motivo provocado; muestreo cada 250 ms bajo carga contra lo que corre | motivo y `by` correctos; 0 discrepancias; `starting` ≤ 3 s |
+| `cancel` | cancelar, editar, grupo, pedido de un agente; ≥ 100 rondas cancelar/claim y 200 editar/claim | 0 violaciones de I8; cada final en ≥ 5 % de las rondas; un solo aviso al remitente |
+| `wait` | cada motivo provocado; muestreo cada 250 ms bajo carga contra lo que corre; el motivo cambia con la condición y se avisa por `/ws/acp` | motivo y `by` correctos; 0 discrepancias; `starting` ≤ 3 s |
 | `load` | 4 agentes (3, 4, 2 y 1 slots), 26 sesiones, 4 rondas, tope global 6 | evitable ≤ 1 % de la espera de los agentes en paralelo; reclamado con capacidad en ≤ 500 ms (p99) y ≤ 3 s (máx); 0 inversiones > 1,5 s; 0 OOM |
+| `chaos` | 50 mensajes con cancelaciones, un runner muerto, el backend con SIGKILL y un proceso persistente | 0 perdidos, 0 fallados, 0 cancelados que corren, ≤ 1 interrumpido (el del runner muerto), 0 prompts repetidos |
 | `idle` | consultas por slot en reposo | ≤ +10 % sobre el build anterior; un mensaje a un agente en reposo, ≤ 1 s |
 | `upgrade-*` | cambio de build sobre la misma base, con un mensaje en curso y otros pendientes | el que corría termina con un intento; las sesiones viejas siguen y reciben la credencial nueva; opción apagada por defecto |
 
@@ -69,6 +70,31 @@ Fuera de `e45.mjs`, sobre el mismo build:
 - `EXPLAIN QUERY PLAN` del claim nuevo: `acp.sqlite.test.ts` (@developer), 0 scans.
 - v31 y vuelta atrás (I11): `upgrade-*`, después la imagen anterior sobre la misma base: arranca y lee los mensajes; un cancelado aparece `failed`. Backup y restore del build nuevo: `t2.mjs backup` de `work/4c-t2`.
 - Interfaz (T5): escritorio y móvil, contra los contratos de T3.
+
+### Antes y después (§7.5 del pedido)
+
+`load` corre igual en los dos builds e imprime: uso de slots y pico por agente, espera p50/p90, evitable, latencia
+de lecturas, WAL, CPU y memoria del backend, `memory.peak` y `pids.peak` por contenedor. `restart` imprime la
+latencia de recuperación. Sobre el mismo build, el benchmark de 4C (`lab.sh run` de `work/4c-t2`) mide SQLite.
+Umbrales: 0 lecturas fallidas; p99 de lecturas bajo `load` ≤ 2 × el build anterior y ≤ 100 ms; WAL < 64 MiB;
+recuperación ≤ +5 s sobre el build anterior; CPU media del backend ≤ +25 %.
+
+### Cruce con §7 del pedido
+
+| §7 | Dónde |
+|---|---|
+| 7.1 conversaciones a la vez; misma sesión nunca; topes; opción apagada | `parallel`, auditor (I1, I3, I4) |
+| 7.1 orden y contexto de un trabajo; cualquier slot; continuar en otro; aislamiento | `slots`, auditor (I5, I9) |
+| 7.1 un bloqueado no frena a otro; sin bloqueos por afinidad; sin espera indefinida; criterio §8 | `held`, `late`, `load` (evitable, inversiones) |
+| 7.1 dos adaptadores; procesos persistentes | auditor (I2), `held`, `late`, `caps` |
+| 7.2 cancelar y editar bajo claims concurrentes, historial, otros destinatarios | `cancel`, `chaos` |
+| 7.2 motivos y su actualización | `wait`, `held`, `restart` (`runner-down`); la interfaz, con T5 |
+| 7.3 reinicios y fallos; claim y cancelación en SQLite | `restart`, `chaos`, `cancel` |
+| 7.3 migración, backup, restore, release, vuelta atrás | `upgrade-*` y `swap`; `t2.mjs backup`; prueba de imagen por el kit (T8) |
+| 7.3 latencia, contención, recursos | «Antes y después» |
+| 7.4 Project Chat, individuales, ACP, trabajos, tablero, recuperación | `acp-acceptance`, `tasks-acceptance`, completas |
+| 7.4 Terminal, Files, Git, escritorio y móvil, invariantes de terminal | suite Playwright completa (CI, los dos proyectos: un cambio de vista no manda resize ni abre socket) y `acp-ui-check` en el lab |
+| 7.5 capacidad con contextos ocupados; agente lleno; tope global; slots que se liberan; cancelaciones; cortes; sesiones largas y persistentes | `load`, `wait`, `cancel`, `chaos`, `resume-cost`, `held` |
 
 ### `session/resume` (adaptador real)
 
