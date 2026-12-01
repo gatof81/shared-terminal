@@ -1,7 +1,7 @@
 /**
  * acp/works.ts — works (v26 `agent_works`): the only way a named execution
- * context exists. A work `<id>` IS the context `<id>`: its messages run in a
- * slot ≥ 2 with their own ACP session, in the git worktree
+ * context exists. A work `<id>` IS the context `<id>`: its messages run in
+ * their own ACP session (any slot), in the git worktree
  * `<workspace>/.st/ctx/<id>` on branch `work/<id>`, with 100 ports of its own
  * (`port_base` … +99, ST_PORT_BASE in the session's environment).
  *
@@ -225,9 +225,6 @@ export class AcpWorks {
 					reason: "un id de trabajo no se reutiliza",
 				});
 		}
-		// Named contexts run in slots ≥ 2: a one-slot agent would never take one.
-		if (target.max_concurrency < 2)
-			throw new WorkError(400, "context-needs-slots", { agent: target.name });
 		const sh = await this.shell(target);
 		if (!sh) throw new WorkError(409, "session-not-running", { agent: target.name });
 

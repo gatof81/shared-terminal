@@ -118,9 +118,7 @@ export interface EventRow {
 }
 
 /** Who is calling: the person, or an agent (its credential). */
-export type TaskActor =
-	| { kind: "owner" }
-	| { kind: "agent"; agent: AgentRow; context: string | null };
+export type TaskActor = { kind: "owner" } | { kind: "agent"; agent: AgentRow; key: string };
 
 /** A refusal with its HTTP status, error code and what the caller needs to act on it. */
 export class TaskError extends Error {
@@ -416,7 +414,7 @@ export class AcpTasks {
 				});
 			projectId = a.project_id;
 			coordinator = a.name;
-			const cur = await this.acp.runningIn(a, actor.context);
+			const cur = await this.acp.runningIn(a, actor.key);
 			if (b.goal === true) {
 				if (!cur)
 					throw new TaskError(409, "execution-ended", {
@@ -841,7 +839,7 @@ export class AcpTasks {
 				throw new TaskError(403, "not-coordinator", { coordinator: t.coordinator });
 			let r: { results: Q[] };
 			if (qid === null) {
-				const cur = await this.acp.runningIn(actor.agent, actor.context);
+				const cur = await this.acp.runningIn(actor.agent, actor.key);
 				if (!cur)
 					throw new TaskError(409, "execution-ended", {
 						message: "the message this process was started for is no longer running",

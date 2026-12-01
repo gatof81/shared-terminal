@@ -92,15 +92,15 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
 | State | Meaning |
 | --- | --- |
 | `pending` | stored, waiting for the recipient |
-| `running` | claimed by one of the recipient's slots (at most one per agent and context) |
+| `running` | claimed by one of the recipient's slots (at most one per agent and session key, §3b) |
 | `done` | the turn ended and every background task it started ended (or was declared persistent) |
 | `failed` | the turn ended with an error |
 | `uncertain` | the run was interrupted (runner, adapter or container died mid-turn) |
 
-- **FIFO, one at a time per agent and context.** The claim is one conditional UPDATE: the oldest
-  `pending` the claiming slot may run, only if nothing of its context is `running`, the slot is free,
-  the agent is under `max_concurrency` and the backend under `ACP_MAX_RUNNING`. Different agents work
-  in parallel. See §3b.
+- **FIFO, one at a time per agent and session key.** The claim is one conditional UPDATE: the oldest
+  `pending` the claiming slot may run, only if nothing with its key is `running` (nor, by default,
+  anything else in the main checkout), the slot is free, the agent is under `max_concurrency` and the
+  backend under `ACP_MAX_RUNNING`. Different agents work in parallel. See §3b.
 - **Never resent.** An interrupted run becomes `uncertain`; only the person can requeue it
   (`POST /api/acp/messages/:id/requeue`). After a restart the agent receives one `system` message
   asking for a read-only report of what was left done or undone.
@@ -132,64 +132,84 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
 > `running` until the task ends (plus one check question after `BG_CHECK_MS`, 10 min). To be replaced
 > by a structured signal.
 
-### 3b. Slots and contexts (v24)
+### 3b. Slots and session keys (v24, v31)
 
 An agent runs up to `max_concurrency` messages at once (1 by default; `PATCH /api/acp/agents/:name
 {maxConcurrency}`, 1–4), one per **slot**: a copy of the runner loop with its own adapter, lock
 (`/tmp/st-acp-runner-<k>.lock`), log (`/tmp/st-acp-runner-<k>.log`) and process
 (`node --no-warnings /opt/st-acp/st/runner.mjs <k>`), launched and watched one by one. Slot 1 keeps
-the names of always (`/tmp/st-acp-runner.lock`, `/tmp/st-acp-runner.log`, no argument): a one-slot
-agent is exactly the runner it was. Raising the cap launches the new slots at once; lowering it lets
-the extra slots finish and claim nothing more (their processes stay idle until the container
-restarts). `ACP_MAX_RUNNING` (6) caps the whole backend.
+the names of always (`/tmp/st-acp-runner.lock`, `/tmp/st-acp-runner.log`, no argument). Raising the cap
+launches the new slots at once; lowering it lets the extra slots finish and claim nothing more: their
+next claim tells them to close the session they keep (`X-ST-Release: *`; never one with an open
+task), and their processes stay idle until the container restarts. `ACP_MAX_RUNNING` (6) caps the
+whole backend.
 
-A message's **context** says where it runs:
+**Slots are interchangeable**: a slot is only an adapter process. (Slot 1 installs the shared skills;
+nothing else tells them apart.) Where a message runs is its **session key** — `sessionKey` in
+`acp/agents.ts`, `keySql` in the claim, `keyOf` in the runner, the same function:
 
-- `NULL` — the default context: the workspace checkout. Only slot 1 runs it, with **one ACP session per
-  conversation** (v27, below).
-- a name (`^[a-z0-9][a-z0-9-]{0,39}$`) — a **work** (3c): its own git worktree
-  `<workspace>/.st/ctx/<name>/` (the cwd of its own ACP session, `<workspace>/.st/acp/ctx/<name>.json`).
-  Only slots ≥ 2 run it, so an agent with cap 1 never takes one (`400 context-needs-slots`).
+- `w:<work>` when it has a `context` — a **work** (3c): its own git worktree
+  `<workspace>/.st/ctx/<name>/` (the cwd of its own ACP session, `<workspace>/.st/acp/ctx/<name>.json`);
+- else `c:<conversation>` — the **main checkout**, with one ACP session per conversation
+  (`<workspace>/.st/acp/conv/<id>.json`; no conversation: `session.json`, the session of always).
 
-One running message per agent and context: two runs never share a directory or an ACP session.
-A message goes into a work with `POST /api/acp/messages {work}` (`st send @x --work <id>`); without
-it, into the recipient's default context. An agent's **reply** comes back to the context it was sent
-from (`from_context`, taken from the sender's credential).
+A message goes into a work with `POST /api/acp/messages {work}` (`st send @x --work <id>`); it keeps
+its conversation but runs in the work's session. An agent's **reply** comes back to the session its
+request was sent from (`from_context` + the conversation).
 
-A slot ≥ 2 opens (new or resumed) a context's session when it claims a message of it and closes it
-when it claims one of another context. Since it keeps it open in between, the claim has **affinity**: a context's
-message goes to the slot that last started one of that context while that slot's latest message is
-still of it and the slot is within the cap — never to a second slot that would open the same session
-again (two adapters on one transcript, and a stale copy for the next message). Any slot takes a
-context that never ran, one whose slot moved on to another context, or one whose slot is past a
-lowered cap. `session/close` (and a resume) stops what that session left
-running, so a slot whose session still has an open task (a process declared `ST-PERSISTENT`) keeps
-that context and takes only its messages until the task ends.
+**What a claim may take** (one UPDATE, oldest eligible message first — so FIFO within each key, and no
+key starves):
 
-**Slot 1: one ACP session per conversation (v27).** Slot 1 generalizes what slots ≥ 2 do with works:
-its session key is the conversation of the message it takes — `<workspace>/.st/acp/conv/<id>.json`,
-cwd = the main checkout; a message with no conversation uses `session.json`, the session of always.
-Taking a message of another conversation closes the open session (`session/close`) and opens
-(`session/new` or `session/resume`) the new one; model and effort are re-applied as after any resume.
-Nothing is opened at start: only for a message it claims, or for the report about an interrupted one
-(in that message's conversation; a question orphaned with no interrupted run: `session.json`). So at
-most one conversation session is open per agent, and inactive topics hold no process. A session with
-an open task (a process declared `ST-PERSISTENT`) is never closed: slot 1 then claims only that
-conversation's messages (`POST /runner/claim {conversation: <id>|null}`) and the rest wait `pending`
-until the task ends. The claim still keeps one running message in the default context per agent, so
-two runs never share the main checkout; parallel code goes through works. A message with `work` runs
-in its work's session (slot ≥ 2) and keeps its conversation. The runner's protocol tells the agent not
-to leave persistent processes or edit code in parallel from a conversation: that is what a work is for.
+- *Exclusion*: nothing of the agent runs with the same key; and, unless the agent has
+  `parallel_conversations` (below), nothing else runs in the main checkout. A work never waits for
+  the main checkout, nor it for a work.
+- *Affinity*: a slot opens (new or resumed) a key's session when it claims a message of it, and closes
+  it when it claims one of another key. Since it keeps it open in between, a key whose session a slot
+  may still hold — the latest message that slot started is of it, and it is within the cap — goes to
+  that slot and no other: a second one would open the same session again (two adapters on one
+  transcript, and a stale copy for the next message). Any slot takes a key that never ran, whose slot
+  moved on to another key, or whose slot is past a lowered cap. It blocks nothing: that slot, if busy,
+  runs that very key. A message given back without opening its session (`release` with `open` false)
+  undoes its mark (`slot`, `started_at`), so it moves nothing. As a second line, each session file
+  records the slot that has it open (`slot`, null once closed): a slot whose open session another one
+  opened since closes its copy and resumes, and one that takes a key right after its slot moved on
+  waits (≤ 5 s) for that session to be closed.
+- *Retention*: `session/close` (and a resume) stops what that session left running, so a slot whose
+  session still has an open task (a process declared `ST-PERSISTENT`) keeps that key and takes only
+  its messages (`POST /runner/claim {context}` or `{conversation: <id>|null}`) until the task ends.
+  The other slots go on with everything else.
+- *Caps*: the slot is free and exists, the agent under `max_concurrency`, the backend under
+  `ACP_MAX_RUNNING`.
 
-**Who sent a `st send`.** A named context's session gets its own credential
-(`acp1.<agentId>.<context>.<hmac>`, in the session's environment on new and resume); the default
-context's is the runner's. The backend attributes the send to the message running in the
-credential's context; if none is running, the execution that started the process has ended and the
-send is refused (`409 execution-ended`) — never re-attributed, never turned into a direct message.
-Not covered: a process left running by one message of a context that sends while a LATER message of
-the same context runs is attributed to that later message (same context, same directory). The
-credential cannot be per message: renewing a session's environment restarts its Claude process and
-stops what the agent left running.
+Nothing is opened at start: only for a message a slot claims, or for the report about an interrupted one
+(in that message's session, in the slot that ran it; if another slot's run excludes it, it is asked for
+again for 5 min, then the interruption stays with no report). A question orphaned with no interrupted
+run opens nothing: the question says so in Chat.
+
+**Parallel conversations (v31).** `acp_agents.parallel_conversations` (0 by default;
+`PATCH /api/acp/agents/:name {parallelConversations: boolean}`, `GET /agents` → `parallelConversations`)
+lets several conversations of the agent run at once **in the main checkout** (up to its slots).
+There is **no technical isolation** between them: a `git checkout`, a build or an `npm install` of one is
+seen by the others. The only protections are the runner's protocol (the main checkout is for
+investigation, analysis, coordination and reading; what writes in the repo, changes branch or index,
+installs, builds or tests goes in a work) and a warning in the prompt's header when, at the moment it
+starts, the agent has another message running there (`sharedCheckout` in the claim's answer: «otra
+conversación tuya está usando este checkout (#N): no cambies rama ni archivos»). Works keep their own
+isolation.
+
+**Who sent a `st send`.** Every ACP session gets its own credential —
+`acp1.<agentId>.w.<work>.<hmac>` or `acp1.<agentId>.c.<conversation|->.<hmac>` — in its environment on
+new and resume, whatever slot runs it. The kind is a segment inside the HMAC, so a work whose id is a
+conversation's UUID is another credential. No adapter inherits a credential; the runner's own,
+`acp1.<agentId>.<hmac>`, reaches the runner routes and no other (`403 session-credential-required`), and a
+session's reaches any but those (`403 runner-only`). The backend attributes the send to the message
+running with the credential's key; if none is running, the execution that started the process has
+ended and the send is refused (`409 execution-ended`) — never re-attributed, never turned into a
+direct message. Not covered: a process left running by one message of a session that sends while a LATER
+message of the same session runs is attributed to that later message. The credential cannot be per
+message: renewing a session's environment restarts its Claude process and stops what the agent left
+running. A session created before v31 (its Bash inherited the adapter's token) gets its own on its next
+resume: verified with claude-agent-acp 0.108.0, in another adapter process (2026-12-01).
 
 ### 3c. Works (v26)
 
@@ -198,9 +218,10 @@ so no old ACP session of it is ever resumed) and a git worktree the backend crea
 work's first message — never by the runner, which fails a message whose directory is missing.
 
 - `POST /api/acp/works {agent, id, base?}` (`st work new @agente <id> [--base <ref>]`): the person,
-  or an agent of the recipient's project. The recipient needs `max_concurrency ≥ 2`, a running
-  session and `ACP_WORK_MIN_FREE_MB` (20480: above the 15 GiB the nightly backup needs) free in its workspace (else 400 `context-needs-slots`,
-  409 `session-not-running` / `low-disk`). In the agent's container (fixed scripts under
+  or an agent of the recipient's project. The recipient needs a running
+  session and `ACP_WORK_MIN_FREE_MB` (20480: above the 15 GiB the nightly backup needs) free in its
+  workspace (else 409 `session-not-running` / `low-disk`); with one slot, its works run in a row with
+  the rest. In the agent's container (fixed scripts under
   `docker exec`, like the Git view; only `id` and `base` reach them, as positional arguments):
   refuse if `.st/ctx/<id>`, `.st/acp/ctx/<id>.json` or branch `work/<id>` exists (409
   `work-path-exists`, nothing replaced), then `git worktree add .st/ctx/<id> -b work/<id> <base>`
@@ -227,7 +248,7 @@ work's first message — never by the runner, which fails a message whose direct
 - **Close** (`POST /api/acp/works/:id/close`, `st work close`; the person or an agent of the work's
   project): refused while a message of it is `pending`/`running` (409 `work-busy`); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
-- **Releasing the session.** A slot ≥ 2 holding a work's ACP session says so in its claim (`open`,
+- **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
   every 30 s); a work no longer `active` gets `X-ST-Release` back and the runner closes that session
   — idle and with no open task only: a process the agent left (`ST-PERSISTENT`) wins and the
   session stays. The session file and transcript are kept.
@@ -242,7 +263,7 @@ work's first message — never by the runner, which fails a message whose direct
   `git worktree remove` WITHOUT `--force` ⇒ `cleaned`. The branch `work/<id>`, `.st/acp` and the
   transcript are never deleted; there is no garbage collection of old works.
 - Lowering `max_concurrency` still leaves the extra slots' processes alive until the container
-  restarts (an agent that runs works keeps its cap, e.g. 3).
+  restarts (an agent that runs works at once keeps its cap, e.g. 3).
 
 **Activity** (tool calls, background tasks, partial text) is pushed by the runner and kept **in
 backend memory** (last 500 events per agent). It is the live view; history is the messages. A backend
@@ -436,7 +457,7 @@ agent left running there, so it cannot switch to another topic («ocupado en «X
 The runner reports it with every claim (the claim's own `conversation`/`context` restriction), a claim
 without it clears it; memory only, not shown past 60 s without a claim. Empty otherwise.
 
-`queue` is in id order (position = index; the claim takes the oldest its slot may run). `waitingFor` =
+`parallelConversations`: §3b. `queue` is in id order (position = index; the claim takes the oldest its slot may run). `waitingFor` =
 its requests to other agents not finished yet (pending or running), from a run that is open or closed.
 
 ### Live
@@ -555,8 +576,8 @@ st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … 
 ```
 
 The runner's protocol tells the agent that the answer to its request arrives later as a new message,
-and not to wait for it. Agent credentials are `acp1.<agentId>.<HMAC>` with a key derived from
-`SECRETS_ENCRYPTION_KEY`: recomputable, never stored, limited to `/api/acp` for that owner's agents.
+and not to wait for it. `ST_TOKEN` is the ACP session's own credential (§3b), an HMAC with a key derived
+from `SECRETS_ENCRYPTION_KEY`: recomputable, never stored, limited to `/api/acp` for that owner's agents.
 
 ## 6. Questions from an agent
 
@@ -626,10 +647,9 @@ session.
 ## 9. Operation and recovery
 
 - **Idle runners wait in the claim.** A slot with nothing to claim sends `wait: true`; the backend holds
-  the answer (≤ 20 s) until something can make a message claimable **by that slot** — a message queued
-  for its agent and kind (slot 1 / named), a run of its agent that ended or went back to pending, another
-  of its slots moving to a named context, its agent's model/effort/slots changed, or, with the backend at
-  `ACP_MAX_RUNNING`, any run that ended — then claims once more (`X-ST-Waited: 1`). A wait that runs out
+  the answer (≤ 20 s) until something may make a message claimable — any change of a message
+  of its agent (queued, started by another slot, ended, back to pending), its agent's row (model, effort,
+  slots, parallel conversations), or, with the backend at `ACP_MAX_RUNNING`, any run that ended — then claims once more (`X-ST-Waited: 1`). A wait that runs out
   claims nothing: the runner's next claim, sent at once, is the check. So an idle slot costs one claim
   every 20 s, a claim with nothing queued is one `SELECT` that reads 0 rows, and a missed wake costs at most 20 s, never a message. A slot
   whose session a task holds does not wait (what frees it is local). While waiting the runner counts

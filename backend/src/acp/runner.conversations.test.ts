@@ -2,9 +2,9 @@
  * acp/runner.conversations.test.ts — the REAL runner (acp-runtime/runner.mjs)
  * driving the deterministic test adapter (acp-runtime/test-agent.mjs) against
  * the REAL /api/acp router on an in-memory SQLite, with no
- * Docker: two runner processes on the host, their state in a temp dir.
+ * Docker: runner processes on the host, their state in a temp dir.
  *
- * What it pins (B2, v27): slot 1 keeps one ACP session per conversation —
+ * What it pins (B2, v27): a slot keeps one ACP session per conversation —
  * resumed on demand, its own count when alternating —, opens nothing at
  * start, never closes a session with an open task (the next conversation
  * waits), a message to an agent busy in another topic waits `pending` and
@@ -15,7 +15,9 @@
  * message running holds nothing and is dropped when the slot changes session.
  * And the shared skills (4A): installed into ~/.claude/skills at start
  * without touching another skill, reported in /agents; a resumed session
- * whose file names another protocol gets the current one once.
+ * whose file names another protocol gets the current one once. And slots
+ * (4.5): two conversations of one agent at once, each in its own session with
+ * its own credential, whatever slot runs it.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -72,7 +74,7 @@ const logs = new Map<string, string>();
 
 const stateOf = (name: string) => path.join(tmp, name, "state");
 
-/** One agent's slot-1 runner, as `ensureRunner` launches it (without the restart loop). */
+/** One slot's runner of an agent, as `ensureRunner` launches it (without the restart loop). */
 function startRunner(name: string, slot = 1, home = path.join(tmp, name, "home")) {
 	const ws = path.join(tmp, name, "workspace");
 	const argv = [
@@ -163,7 +165,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -210,7 +212,7 @@ afterAll(async () => {
 	vi.unstubAllEnvs();
 });
 
-describe("runner slot 1: one ACP session per conversation (B2)", () => {
+describe("runner: one ACP session per conversation (B2)", () => {
 	it("opens nothing at start; alternating two conversations, each keeps its own session and count", async () => {
 		// Started and idle: no session file yet (nothing opened just to be closed).
 		await until("runner rc claiming", () => (logs.get("rc") ?? "").includes("starting slot 1"));
@@ -512,11 +514,152 @@ describe("runner: shared skills and the protocol of a resumed session (4A)", () 
 	}, 60_000);
 });
 
+describe("runner: interchangeable slots, conversations in parallel (4.5)", () => {
+	const state = (f: string) => JSON.parse(readFileSync(path.join(stateOf("rp"), f), "utf8"));
+	const start = (slot: number) => startRunner("rp", slot);
+	const kill = (slot: number) => runners.get(slot === 1 ? "rp" : `rp#${slot}`)?.kill("SIGKILL");
+	const consultOf = (body: string) =>
+		until("consult", () =>
+			db.prepare("SELECT * FROM agent_messages WHERE body = ?").get(body),
+		) as Promise<Msg>;
+	const parallel = (on: boolean) => call("PATCH", "/agents/rp", { parallelConversations: on });
+
+	it("two conversations at once, each in its own session and speaking for its own message", async () => {
+		await acp.setMaxConcurrency(OWNER, "rp", 2);
+		await parallel(true);
+		start(1);
+		start(2);
+		await until("both waiting", () => acp.waitingClaims >= 3);
+		const a = await post("rp", "esperá 4", A);
+		await until("A running", () => msg(a.id).state === "running");
+		const b = await post("rp", "consultá a @rd: desde B en paralelo", B);
+		const db1 = await settled(b.id);
+		expect(msg(a.id).state).toBe("running"); // B did not wait for A
+		expect(db1.slot).not.toBe(msg(a.id).slot);
+		// Its send is B's though A runs too (no adapter has the runner's token).
+		expect((await consultOf("desde B en paralelo")).conversation_id).toBe(B);
+		const a2 = await post("rp", "consultá a @rd: desde A", A);
+		await settled(a.id);
+		const da2 = await settled(a2.id);
+		expect((await consultOf("desde A")).conversation_id).toBe(A);
+		// Affinity: A stayed in its slot, and its session counts on.
+		expect(da2.slot).toBe(msg(a.id).slot);
+		expect([count(await settled(a.id)), count(da2)]).toEqual([1, 2]);
+		for (const [conv, m] of [
+			[A, da2],
+			[B, db1],
+		] as Array<[string, Msg]>)
+			expect(state(`conv/${conv}.json`).slot).toBe(m.slot);
+	}, 60_000);
+
+	it("a process that outlived its message holds its slot only: the other conversations run in the other", async () => {
+		const pers = await settled((await post("rp", "persistente 8: consultá a @rd: tarde rp", A)).id);
+		const t0 = Date.now();
+		const other = await settled((await post("rp", "mientras tanto", B)).id);
+		expect(other.state).toBe("done");
+		expect(other.slot).not.toBe(pers.slot);
+		expect(Date.now() - t0).toBeLessThan(7_000);
+		await until("process ended", () => /task \S+ -> completed/.test(logs.get("rp") ?? ""));
+		expect(
+			db.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE body = 'tarde rp'").get(),
+		).toEqual({ n: 0 });
+	}, 60_000);
+
+	it("both slots restarted mid-run: each message uncertain, never resent, each report in its own conversation", async () => {
+		await until(
+			"rp idle",
+			() =>
+				!db
+					.prepare(
+						"SELECT 1 FROM agent_messages WHERE to_id = 'rp' AND state IN ('pending','running')",
+					)
+					.get(),
+		);
+		const a = await post("rp", "esperá 30", A);
+		const b = await post("rp", "esperá 30", B);
+		await until(
+			"both running",
+			() => msg(a.id).state === "running" && msg(b.id).state === "running",
+		);
+		await new Promise((ok) => setTimeout(ok, 500));
+		kill(1);
+		kill(2);
+		await new Promise((ok) => setTimeout(ok, 500));
+		// One at a time meanwhile: the second report waits for the first.
+		await parallel(false);
+		start(1);
+		start(2);
+		for (const [m, conv] of [
+			[a, A],
+			[b, B],
+		] as Array<[Msg, string]>) {
+			expect(await settled(m.id)).toMatchObject({ state: "uncertain", attempts: 1 });
+			const report = await until(
+				"report",
+				() =>
+					db
+						.prepare("SELECT * FROM agent_messages WHERE recovery_of = ? AND state = 'done'")
+						.get(m.id) as Msg | undefined,
+			);
+			expect(report).toMatchObject({ conversation_id: conv, slot: m.slot ?? msg(m.id).slot });
+		}
+	}, 90_000);
+
+	it("a cap lowered to one: the slot past it closes its session and the other takes that conversation, with its history and credential", async () => {
+		await parallel(true);
+		const b = await settled((await post("rp", "antes", B)).id);
+		const a = await settled((await post("rp", "antes", A)).id);
+		expect(new Set([a.slot, b.slot])).toEqual(new Set([1, 2]));
+		const two = a.slot === 2 ? { m: a, conv: A } : { m: b, conv: B };
+		await call("PATCH", "/agents/rp", { maxConcurrency: 1 });
+		await until("released", () =>
+			new RegExp(`released \\(slot past the cap\\) the session c:${two.conv}`).test(
+				logs.get("rp") ?? "",
+			),
+		);
+		const next = await settled((await post("rp", "consultá a @rd: del otro slot", two.conv)).id);
+		expect(next.slot).toBe(1);
+		expect(count(next)).toBe(count(two.m) + 1);
+		expect((await consultOf("del otro slot")).conversation_id).toBe(two.conv);
+		// Raised again: slot 2 opens what it takes afresh, never a stale copy.
+		await call("PATCH", "/agents/rp", { maxConcurrency: 2 });
+		const last = await settled((await post("rp", "sigue", two.conv)).id);
+		expect(count(last)).toBeGreaterThan(count(next));
+	}, 60_000);
+
+	it("one slot runs works and conversations in a row, each with its environment", async () => {
+		await call("PATCH", "/agents/rp", { maxConcurrency: 1 });
+		const agent = (await acp.byName(OWNER, "rp")) as { agent_id: string };
+		mkdirSync(path.join(tmp, "rp", "workspace", ".st", "ctx", "w-uno"), { recursive: true });
+		db.prepare(
+			"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, 'w-uno', ?, ?, 'work/w-uno', 20000, 'active', 'owner')",
+		).run(OWNER, agent.agent_id, PID);
+		const w = (
+			await call("POST", "/messages", {
+				to: "rp",
+				body: "consultá a @rd: desde el trabajo",
+				conversationId: A,
+				work: "w-uno",
+			})
+		).body as Msg;
+		const c = await post("rp", "fuera del trabajo", A);
+		const [dw, dc] = [await settled(w.id), await settled(c.id)];
+		expect([dw.slot, dc.slot]).toEqual([1, 1]);
+		expect(dw.result_text).toContain("trabajo w-uno");
+		expect(dc.result_text).toContain("trabajo -");
+		expect(await consultOf("desde el trabajo")).toMatchObject({
+			conversation_id: A,
+			from_context: "w-uno",
+		});
+	}, 60_000);
+});
+
 // Last in the file: it closes the server, as index.ts does on SIGTERM.
 describe("backend shutdown with runners connected", () => {
 	it("server.close() ends well before the 10 s watchdog, one runner idle and one working", async () => {
 		const busy = await post("rc", "esperá 30", A);
 		await until("busy running", () => msg(busy.id).state === "running");
+		for (const s of ["rp", "rp#2"]) runners.get(s)?.kill("SIGKILL");
 		await until("rd waiting", () => acp.waitingClaims === 1);
 		const t0 = Date.now();
 		startDrain();

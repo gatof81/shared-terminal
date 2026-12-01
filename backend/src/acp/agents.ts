@@ -153,6 +153,8 @@ export interface AgentRow {
 	effort: string | null;
 	/** Slots (messages at once) this agent runs, 1..MAX_SLOTS (v24). */
 	max_concurrency: number;
+	/** 1 = conversations may run at once in the main checkout (v31); 0 = one at a time there. */
+	parallel_conversations: number;
 }
 
 export type MessageState = "pending" | "running" | "done" | "failed" | "uncertain";
@@ -178,7 +180,7 @@ export interface MessageRow {
 	/** Hops from the person's message (loop guard); 0 = sent by a person. */
 	depth: number;
 	client_id: string | null;
-	/** Execution context (v24): NULL = the default one (workspace checkout, slot 1). */
+	/** Execution context (v24): NULL = the main checkout; a name = that work. */
 	context: string | null;
 	/** The sender's context of an agent's request: where its reply goes back (v24). */
 	from_context: string | null;
@@ -196,7 +198,23 @@ export interface MessageRow {
 	recovery_of: number | null;
 	/** The task (v29) it is part of; NULL = none. */
 	task_id: number | null;
+	/** When it was cancelled before starting (v31; `failed`); NULL = not cancelled. */
+	cancelled_at: string | null;
+	/** When its body was last edited while pending (v31). */
+	edited_at: string | null;
 }
+
+/**
+ * The SESSION KEY of a message (4.5): the ACP session it runs in, the only
+ * thing that says where it runs — `w:<work>` for a work's message (it keeps its
+ * conversation but runs in the work's session and worktree), else
+ * `c:<conversation>` in the main checkout (`c:` = no conversation). The runner's
+ * `keyOf` and `keySql` are this same function.
+ */
+export const sessionKey = (m: Pick<MessageRow, "context" | "conversation_id">): string =>
+	m.context !== null ? `w:${m.context}` : `c:${m.conversation_id ?? ""}`;
+const keySql = (m: string) =>
+	`COALESCE('w:' || ${m}.context, 'c:' || COALESCE(${m}.conversation_id, ''))`;
 
 export type QuestionState = "open" | "answered" | "delivered" | "withdrawn" | "orphaned";
 
@@ -360,18 +378,23 @@ const RUN_GUARD = `NOT EXISTS (SELECT 1 FROM agent_messages y WHERE y.owner_user
 	AND (SELECT COUNT(*) FROM agent_messages y WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.state = 'running')
 		< (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)
 	AND (SELECT COUNT(*) FROM agent_messages y WHERE y.state = 'running') < ?5`;
-// Affinity (AcpAgents.claim): the candidate `m`'s context belongs to a slot
-// other than ?3 — L, the one that last started a message of it, still under
-// the cap, which has started no other context since. L is worked out ONCE per
-// candidate: naming it as a scalar inside the search of L's later messages
-// re-ran it for every message of the agent (its history squared, ~10^6 rows
-// per claim at 1,000 messages — R25).
-const HELD_ELSEWHERE = `EXISTS (SELECT 1 FROM (SELECT x.slot, x.started_at, x.id FROM agent_messages x
-		WHERE x.owner_user_id = ?1 AND x.to_id = ?2 AND x.context = m.context AND x.slot IS NOT NULL
-		ORDER BY x.started_at DESC, x.id DESC LIMIT 1) l
-	WHERE l.slot <> ?3 AND l.slot <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)
-	AND NOT EXISTS (SELECT 1 FROM agent_messages y WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.slot = l.slot
-		AND y.context IS NOT m.context AND (y.started_at, y.id) > (l.started_at, l.id)))`;
+// Exclusion (?1 owner, ?2 agent): nothing running may have the same session
+// key as `m` — and, unless the agent runs conversations in parallel, two
+// messages in the main checkout (no context) never run at once.
+const excluded = (m: string) => `EXISTS (SELECT 1 FROM agent_messages x
+		WHERE x.owner_user_id = ?1 AND x.to_id = ?2 AND x.state = 'running'
+		AND (${keySql("x")} = ${keySql(m)}
+			OR (x.context IS NULL AND ${m}.context IS NULL AND NOT EXISTS (SELECT 1 FROM acp_agents p
+				WHERE p.owner_user_id = ?1 AND p.name = ?2 AND p.parallel_conversations = 1))))`;
+// Affinity (AcpAgents.claim): the key of the last message each slot under the
+// cap started — the session it may still hold open. Worked out ONCE per claim
+// (one read of the agent's history), never per candidate (R25).
+const LAST_OF_SLOT = `last AS MATERIALIZED (SELECT slot, key, started_at, id FROM (
+		SELECT h.slot, ${keySql("h")} AS key, h.started_at, h.id,
+			ROW_NUMBER() OVER (PARTITION BY h.slot ORDER BY h.started_at DESC, h.id DESC) AS n
+		FROM agent_messages h WHERE h.owner_user_id = ?1 AND h.to_id = ?2
+			AND h.slot <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2))
+	WHERE n = 1)`;
 const ACTIVITY_MAX = 500;
 /** Agent → agent hops allowed below one person's message (ACP_MAX_DEPTH). */
 export const DEFAULT_MAX_DEPTH = 6;
@@ -789,34 +812,37 @@ export class AcpAgents {
 	// ── Agent tokens ───────────────────────────────────────────────────────
 	// Recomputable, nothing stored, so re-launching a runner never invalidates a
 	// live one:
-	// - `acp1.<agentId>.<hmac>`: the runner's (every slot's) and the default
-	//   context's — slot 1's adapter, hence its Bash and `st`, inherits it from
-	//   the environment as it always did;
-	// - `acp1.<agentId>.<context>.<hmac>`: a named context's. A slot ≥ 2 hands it
-	//   to the ACP session of that context (`_meta.claudeCode.options.env`, on
-	//   new AND resume: verified against claude-agent-acp 0.108.0, a resume
-	//   without it falls back to the adapter's own environment), so everything
-	//   that session runs — Bash in background, subagents, a resumed session —
-	//   says which context it comes from. It is not per message: renewing a
-	//   session's environment means restarting its Claude process, which kills
-	//   the processes the agent left running (verified). It cannot reach the
-	//   runner routes.
+	// - `acp1.<agentId>.<hmac>`: the runner's (every slot's). Only the runner
+	//   routes, and nothing else, take it; no adapter inherits it;
+	// - `acp1.<agentId>.w.<work>.<hmac>` / `acp1.<agentId>.c.<conversation|->.<hmac>`:
+	//   an ACP session's, i.e. a session key's. The kind is a segment of its own,
+	//   inside the HMAC: a work named like a conversation's UUID (CONTEXT_RE
+	//   allows it) is another credential. The runner hands it to the session
+	//   (`_meta.claudeCode.options.env`, on new AND resume: verified against
+	//   claude-agent-acp 0.108.0, a resume without it falls back to the
+	//   adapter's own environment, which has none), so everything that session
+	//   runs — Bash in background, subagents, a resumed session — says which
+	//   session it comes from, whatever slot runs it. It is not per message:
+	//   renewing a session's environment means restarting its Claude process,
+	//   which kills the processes the agent left running (verified). It never
+	//   reaches the runner routes.
 
-	tokenFor(agentId: string, context: string | null = null): string {
-		const subject = context === null ? agentId : `${agentId}.${context}`;
+	/** `key`: a session key (`sessionKey`); null = the runner's own. */
+	tokenFor(agentId: string, key: string | null = null): string {
+		const subject = key === null ? agentId : `${agentId}.${key[0]}.${key.slice(2) || "-"}`;
 		return `acp1.${subject}.${createHmac("sha256", this.tokenKey).update(subject).digest("base64url")}`;
 	}
 
-	async verifyToken(
-		token: string,
-	): Promise<{ agent: AgentRow; context: string | null; runner: boolean } | null> {
-		const m = /^acp1\.([0-9a-f-]{36})(?:\.([a-z0-9][a-z0-9-]{0,39}))?\.([A-Za-z0-9_-]{43})$/.exec(
-			token,
-		);
+	/** The agent and session key a token names (key null = the runner's). */
+	async verifyToken(token: string): Promise<{ agent: AgentRow; key: string | null } | null> {
+		const m =
+			/^acp1\.([0-9a-f-]{36})(?:\.(?:w\.([a-z0-9][a-z0-9-]{0,39})|c\.([0-9a-f-]{36}|-)))?\.([A-Za-z0-9_-]{43})$/.exec(
+				token,
+			);
 		if (!m) return null;
-		const context = m[2] ?? null;
-		const want = Buffer.from(this.tokenFor(m[1], context).split(".").at(-1) as string);
-		const got = Buffer.from(m[3]);
+		const key = m[2] ? `w:${m[2]}` : m[3] ? `c:${m[3] === "-" ? "" : m[3]}` : null;
+		const want = Buffer.from(this.tokenFor(m[1], key).split(".").at(-1) as string);
+		const got = Buffer.from(m[4]);
 		if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
 		let row = this.byId.get(m[1]) ?? null;
 		if (!row) {
@@ -824,7 +850,7 @@ export class AcpAgents {
 			row = r.results[0] ?? null;
 			if (row) this.byId.set(row.agent_id, row);
 		}
-		return row ? { agent: row, context, runner: context === null } : null;
+		return row ? { agent: row, key } : null;
 	}
 
 	// ── Messages ───────────────────────────────────────────────────────────
@@ -1042,13 +1068,23 @@ export class AcpAgents {
 		return r.results.length > 0;
 	}
 
-	/** The message running in one context of this agent (at most one: the claim's guard). */
-	async runningIn(agent: AgentRow, context: string | null): Promise<MessageRow | null> {
+	/** The message running with one session key of this agent (at most one: the claim's guard). */
+	async runningIn(agent: AgentRow, key: string): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
-			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND context IS ?",
-			[agent.owner_user_id, agent.name, context],
+			`SELECT m.* FROM agent_messages m WHERE m.owner_user_id = ? AND m.to_id = ? AND m.state = 'running' AND ${keySql("m")} = ?`,
+			[agent.owner_user_id, agent.name, key],
 		);
 		return r.results[0] ?? null;
+	}
+
+	/** The agent's other messages running in the main checkout (parallel conversations), for the prompt's header. */
+	async othersInCheckout(agent: AgentRow, msg: MessageRow): Promise<number[]> {
+		if (msg.context !== null || this.current(agent).parallel_conversations !== 1) return [];
+		const r = await dbQuery<{ id: number }>(
+			"SELECT id FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND context IS NULL AND id <> ? ORDER BY id",
+			[agent.owner_user_id, agent.name, msg.id],
+		);
+		return r.results.map((m) => m.id);
 	}
 
 	/** Agent → agent requests already sent under one root (the round budget). */
@@ -1070,100 +1106,85 @@ export class AcpAgents {
 	}
 
 	/**
-	 * One statement (the whole distribution: there is no scheduler). Slot `slot`
-	 * takes the oldest pending message it may run, recording itself, only if:
+	 * One statement (the whole distribution: there is no scheduler). Slots are
+	 * interchangeable: what decides is the message's session key (`sessionKey`).
+	 * Slot `slot` takes the oldest pending message it may run, recording itself,
+	 * only if:
 	 * - the slot runs nothing now and exists (slot ≤ the agent's max_concurrency);
-	 * - the message's context has nothing running (one per agent and context:
-	 *   two runs never share a checkout or an ACP session);
-	 * - slot 1 takes only the default context (NULL), slots ≥ 2 only named ones —
-	 *   so the default ACP session is only ever open in slot 1, as before slots;
-	 * - `onlyContext`: a slot holding a context it cannot close (processes the
-	 *   agent left running there) takes only that context's messages;
-	 * - `onlyConversation` (slot 1, v27): the same for the conversation whose
-	 *   ACP session slot 1 holds open with processes in it — given (a string,
-	 *   or null for the session of no conversation), only that conversation's
-	 *   messages; undefined = any;
-	 * - AFFINITY (named contexts): a context's message goes to the slot L that
-	 *   last started one of that context while L may still hold its ACP session
-	 *   — L's latest message is of that context and L ≤ max_concurrency. A slot
-	 *   keeps a context's session open after the message (it closes it only on
-	 *   taking another context), so without this a second slot would open the
-	 *   same session again: two adapters on one transcript, and L's copy, stale,
-	 *   used for the next message L takes. L is free when it is not running C
-	 *   (C runs one at a time) or will be; a restarted L holds nothing and still
-	 *   takes it. Any other slot takes C when C never ran, L moved on to another
-	 *   context, or L is past the cap (it claims nothing more);
+	 * - EXCLUSION: nothing of the agent runs with the same key (one ACP session, one
+	 *   run), nor — unless `parallel_conversations` — anything else in the main
+	 *   checkout when the message runs there;
+	 * - `onlyKey`: a slot holding a session it cannot close (processes the agent
+	 *   left running there) takes only that key's messages;
+	 * - AFFINITY: a key whose session a slot L may still hold open — L's latest
+	 *   started message is of it and L ≤ max_concurrency — goes to L and no other
+	 *   slot. A slot keeps its session open after the message (it closes it only
+	 *   on taking another key), so a second slot would open the same session
+	 *   again: two adapters on one transcript, and L's copy, stale, used for the
+	 *   next message L takes. It blocks nothing: L, if busy, runs that very key,
+	 *   which excludes it anyway; a restarted L holds nothing and still takes it.
+	 *   Any slot takes a key that never ran, whose slot moved on to another key
+	 *   or is past the cap. Two slots with the key as their latest (a cap lowered
+	 *   and raised again): the one that started it last;
 	 * - the agent's running count < max_concurrency and the backend's < maxRunning.
+	 * Eligibility depends on the key and the agent alone, so the order by id is
+	 * FIFO within each key and starves none.
 	 *
 	 * The SELECT first decides nothing: nearly every claim is an idle slot's
-	 * (R25), and this one takes no write lock. It is exactly the UPDATE's first conditions, so what
+	 * (R25), and this one takes no write lock. It is the UPDATE's first conditions, so what
 	 * it lets through the UPDATE still judges whole.
 	 */
 	async claim(
 		agent: AgentRow,
 		slot = 1,
-		onlyContext: string | null = null,
-		onlyConversation?: string | null,
+		onlyKey: string | null = null,
 	): Promise<MessageRow | null> {
 		this.touch(agent.agent_id);
 		if (this.waitingClosed) return null;
 		const queued = await dbQuery(
-			`SELECT 1 FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'pending'
-			 AND context IS ${slot === 1 ? "NULL" : "NOT NULL"} LIMIT 1`,
-			[agent.owner_user_id, agent.name],
+			`SELECT 1 FROM agent_messages m WHERE m.owner_user_id = ? AND m.to_id = ? AND m.state = 'pending'
+			 ${onlyKey === null ? "" : `AND ${keySql("m")} = ?`} LIMIT 1`,
+			[agent.owner_user_id, agent.name, ...(onlyKey === null ? [] : [onlyKey])],
 		);
 		// Again: the shutdown may have started during the SELECT.
 		if (!queued.results.length || this.waitingClosed) return null;
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, started_at = ${NOW}, slot = ?3
-			 WHERE id = (SELECT m.id FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending'
-				AND (CASE WHEN ?3 = 1 THEN m.context IS NULL ELSE m.context IS NOT NULL END)
-				AND (?4 IS NULL OR m.context = ?4)
-				AND (?6 = 0 OR m.conversation_id IS ?7)
-				AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = ?1 AND x.to_id = ?2 AND x.state = 'running' AND x.context IS m.context)
-				AND (m.context IS NULL OR NOT ${HELD_ELSEWHERE})
+			 WHERE id = (WITH ${LAST_OF_SLOT}
+				SELECT m.id FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending'
+				AND (?4 IS NULL OR ${keySql("m")} = ?4)
+				AND NOT ${excluded("m")}
+				AND COALESCE((SELECT l.slot FROM last l WHERE l.key = ${keySql("m")}
+					ORDER BY l.started_at DESC, l.id DESC LIMIT 1), ?3) = ?3
 				ORDER BY m.id LIMIT 1)
 			 AND ${RUN_GUARD}
 			 RETURNING *`,
-			[
-				agent.owner_user_id,
-				agent.name,
-				slot,
-				onlyContext,
-				this.config.maxRunning,
-				onlyConversation === undefined ? 0 : 1,
-				onlyConversation ?? null,
-			],
+			[agent.owner_user_id, agent.name, slot, onlyKey, this.config.maxRunning],
 		);
 		return this.published(r.results[0]);
 	}
 
 	/**
-	 * A message from Shared Terminal itself, already `running` in `slot` and
-	 * `context` (the runner sends it right away): the controlled continuation
-	 * after an interrupted run, in the ACP session of the interrupted message's
-	 * context. Same guards as a claim — never a second running message in the
-	 * slot or the context, caps respected.
-	 *
-	 * `recoveryOf`: the interrupted message it reports on — this agent's own
-	 * (anything else is not linked). The report is linked to it (`recovery_of`,
-	 * what "Revisar interrupción" shows) and lives in its conversation and scope.
+	 * A message from Shared Terminal itself, already `running` in `slot` (the
+	 * runner sends it right away): the controlled continuation after the
+	 * interrupted run of `recoveryOf`, one of this agent's own messages — in the
+	 * ACP session of ITS key, linked to it (`recovery_of`, what "Revisar
+	 * interrupción" shows), in its conversation and scope. Same guards as a claim.
 	 */
 	async startSystemMessage(
 		agent: AgentRow,
 		body: string,
-		slot = 1,
-		context: string | null = null,
-		recoveryOf: number | null = null,
+		slot: number,
+		recoveryOf: number,
 	): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id)
-			 SELECT ?1, 'system', ?2, 'request', ?6, 'running', 1, ${NOW}, ?3, ?4, o.id, o.conversation_id, o.project_id, o.task_id
-			 FROM (SELECT 1) LEFT JOIN agent_messages o ON o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?7
-			 WHERE NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = ?1 AND x.to_id = ?2 AND x.state = 'running' AND x.context IS ?4)
+			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id
+			 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?6
+			 AND NOT ${excluded("o")}
 			 AND ${RUN_GUARD}
 			 RETURNING *`,
-			[agent.owner_user_id, agent.name, slot, context, this.config.maxRunning, body, recoveryOf],
+			[agent.owner_user_id, agent.name, slot, body, this.config.maxRunning, recoveryOf],
 		);
 		return this.published(r.results[0]);
 	}
@@ -1183,6 +1204,26 @@ export class AcpAgents {
 			// Raising it launches the new slots now (the probe never doubles one);
 			// lowering it lets the extra slots finish what they run and claim nothing.
 			void this.checkRunner(row);
+		}
+		return row;
+	}
+
+	/** Whether the agent's conversations may run at once in its main checkout (no isolation between them). */
+	async setParallelConversations(
+		ownerUserId: string,
+		name: string,
+		on: boolean,
+	): Promise<AgentRow | null> {
+		const r = await dbQuery<AgentRow>(
+			"UPDATE acp_agents SET parallel_conversations = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
+			[on ? 1 : 0, ownerUserId, name],
+		);
+		const row = r.results[0] ?? null;
+		if (row) {
+			this.byId.set(row.agent_id, row);
+			this.wakeAgent(row);
+			this.publish(ownerUserId, { type: "agents" });
+			logger.info(`[acp] @${name} parallel_conversations → ${on}`);
 		}
 		return row;
 	}
@@ -1306,10 +1347,22 @@ export class AcpAgents {
 		this.publish(agent.owner_user_id, { type: "agents" });
 	}
 
-	/** The runner proved the prompt never left (adapter did not start): back to pending. */
-	async release(agent: AgentRow, id: number, note: string): Promise<MessageRow | null> {
+	/**
+	 * The runner proved the prompt never left: back to pending. `open`: the slot
+	 * has the message's ACP session open. When it does not (it still holds the
+	 * session before, or none), the claim's mark is undone: affinity reads a
+	 * slot's latest started message as the session it holds, and this one would
+	 * hand the session really open there to another slot.
+	 */
+	async release(
+		agent: AgentRow,
+		id: number,
+		note: string,
+		open: boolean,
+	): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
-			"UPDATE agent_messages SET state = 'pending', note = ? WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *",
+			`UPDATE agent_messages SET state = 'pending', note = ?${open ? "" : ", slot = NULL, started_at = NULL"}
+			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
 			[note, id, agent.owner_user_id, agent.name],
 		);
 		return this.published(r.results[0]);
@@ -1453,7 +1506,7 @@ export class AcpAgents {
 	/**
 	 * Runner start: the ACP requests of its previous run are gone. Nothing
 	 * becomes answered. With a slot, only that slot's: the questions of messages
-	 * it took (slot 1 also those tied to no message) — another slot's runner,
+	 * it took (those tied to no message go with slot 1's: no row says whose) — another slot's runner,
 	 * alive, still waits on its own. Without one (agent deleted): all of them.
 	 */
 	async orphanQuestions(agent: AgentRow, note: string, slot?: number): Promise<QuestionRow[]> {
@@ -1605,32 +1658,17 @@ export class AcpAgents {
 	}
 
 	/**
-	 * Who a message row just written can let claim something. Over-waking costs
-	 * one claim; the cases, per claim's conditions:
-	 * - queued for the first time: the recipient's slots of its kind (slot 1 the
-	 *   default context, the others a named one);
-	 * - started: in a named context, its slot moved to that context and no
-	 *   longer holds the one before (affinity), so the agent's other slots may
-	 *   take that one;
-	 * - stopped running (ended, or back to pending — `attempts` says it had
-	 *   started): the slot, the context and the agent's cap are free for any of
-	 *   the agent's slots; the backend's cap for every agent, if it was reached.
+	 * Who a message row just written can let claim something: the recipient's
+	 * waiting slots (queued: any may take it; started: its slot left the session
+	 * it held; stopped: the slot, the key and the agent's cap are free) — and
+	 * every agent's, when a run that stopped freed the backend's cap. Over-waking
+	 * costs one SELECT; not waking, a message that waits.
 	 */
 	private wakeForMessage(m: MessageRow): void {
-		const own = (a: AgentRow) => a.owner_user_id === m.owner_user_id && a.name === m.to_id;
-		const kind = (slot: number) => (slot === 1) === (m.context === null);
-		if (m.state === "running") {
-			this.runningIds.add(m.id);
-			if (m.context !== null) this.wakeWhere((a, slot) => own(a) && slot !== 1);
-			return;
-		}
-		if (m.state === "pending" && m.attempts === 0) {
-			this.wakeWhere((a, slot) => own(a) && kind(slot));
-			return;
-		}
 		const full = this.runningIds.size >= this.config.maxRunning;
-		this.runningIds.delete(m.id);
-		this.wakeWhere((a) => full || own(a));
+		if (m.state === "running") this.runningIds.add(m.id);
+		const freed = m.state !== "running" && this.runningIds.delete(m.id) && full;
+		this.wakeWhere((a) => freed || (a.owner_user_id === m.owner_user_id && a.name === m.to_id));
 	}
 
 	/**

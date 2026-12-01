@@ -355,12 +355,16 @@ Always available; a session is an agent only when created with `acpAgent`
   but nothing protects the session's workspace, its credentials (Git, `gh`, the Claude login) or
   anything those reach from what the agent decides to do — the same posture as the `claude` alias in
   a traditional session.
-- **Agent credentials.** Each runner gets `ST_TOKEN = acp1.<agentId>.<HMAC>`, keyed by a subkey of
-  `SECRETS_ENCRYPTION_KEY`; it is never stored and is recomputed on launch. It authorizes only the
+- **Agent credentials.** Each runner gets `ST_TOKEN = acp1.<agentId>.<HMAC>` (the runner routes only)
+  and gives each ACP session one of its own, `acp1.<agentId>.<w|c>.<work|conversation>.<HMAC>` (every
+  other agent route; what it sends is attributed to the message running in that session), keyed by a
+  subkey of `SECRETS_ENCRYPTION_KEY`; they are never stored and are recomputed on launch. They tell an
+  agent's own executions apart so that a send is not attributed to the wrong one; they are not a boundary between
+  them: everything in the container runs as one user. Together they authorize only the
   `/api/acp` surface for that owner's agents: sending and reading the owner's agent messages and the
   runner protocol — no session, file, exec or admin route, no project feed, and it cannot answer a
   question addressed to the person or start a login. Anything running in the container (the
-  agent, a dependency it installs) can read it from the runner's environment, so treat an agent
+  agent, a dependency it installs) can read them from the processes' environment, so treat an agent
   session as able to message every agent of the same owner. Rotating `SECRETS_ENCRYPTION_KEY`
   invalidates all agent tokens (and, as documented above, every stored secret).
 - **Runtime mount.** The runner and adapters are bound read-only at `/opt/st-acp`; an agent cannot
