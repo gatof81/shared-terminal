@@ -126,8 +126,13 @@ test.describe("accessibility — axe on the main views", () => {
 		await page.getByRole("radio", { name: "+20 pedidos" }).check();
 		await expectClean(page, "budget", [".tb-dialog"]);
 		await page.keyboard.press("Escape");
-		backend.acpTasks.find((t) => t.id === 21)!.version++;
-		await page.getByRole("group", { name: "Prioridad" }).getByRole("button", { name: "Baja" }).click();
+		backend.beforeTaskWrite.set(21, () => {
+			backend.acpTasks.find((t) => t.id === 21)!.version++;
+		});
+		await page
+			.getByRole("group", { name: "Prioridad" })
+			.getByRole("button", { name: "Baja" })
+			.click();
 		await expect(page.locator(".tb-conflict")).toBeVisible();
 		await expectClean(page, "conflict", [".tb-detail"]);
 	});
@@ -195,6 +200,36 @@ test.describe("accessibility — axe on the main views", () => {
 		await app.openAgentSettings();
 		await expect(page.locator(".acp-settings-dialog .acp-model-select")).toBeVisible();
 		await expectClean(page, "agent settings", [".acp-settings-dialog .modal-card"]);
+	});
+
+	test("a message that waits: its rows, menu and editing dialog", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: "cancelado",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.ui,
+			state: "failed",
+			cancelled_at: "2026-10-31T10:28:00Z",
+		});
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`);
+		const more = page.getByRole("button", { name: "Acciones del mensaje pendiente" });
+		await expect(page.locator(".acp-use-text")).toBeVisible();
+		await expectClean(page, "topic with a cancelled and a pending message");
+		// By keyboard: the ⋯, the menu, the dialog.
+		await more.focus();
+		await page.keyboard.press("Enter");
+		await expectClean(page, "pending message menu", [".action-menu"]);
+		await expect(page.getByRole("menuitem", { name: "Editar el mensaje" })).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(page.getByLabel("Texto del mensaje")).toBeFocused();
+		await expectClean(page, "editing dialog", [".acp-edit .modal-card"]);
+		await page.keyboard.press("Escape");
+		await expect(more).toBeFocused();
 	});
 
 	test("the Archive's threads, every kind of row, on the whole page (no exclusions)", async ({

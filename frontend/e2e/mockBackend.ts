@@ -101,7 +101,14 @@ export interface MockAcpAgent {
 	waitingInput?: boolean;
 	/** v27: what it runs / has queued / waits for, with each message's topic (never slots). */
 	runningIn?: Array<{ id: number; conversationId: string | null; work: string | null }>;
-	queue?: Array<{ id: number; conversationId: string | null; work: string | null }>;
+	queue?: Array<{
+		id: number;
+		conversationId: string | null;
+		work: string | null;
+		wait?: { reason: string; by?: Record<string, unknown> };
+	}>;
+	maxConcurrency?: number;
+	parallelConversations?: boolean;
 	waitingFor?: Array<{
 		id: number;
 		agent: string;
@@ -148,6 +155,9 @@ export interface MockAcpMessage {
 	recovery_of?: number | null;
 	/** v29: the task it belongs to. */
 	task_id?: number | null;
+	/** v31. */
+	cancelled_at?: string | null;
+	edited_at?: string | null;
 }
 
 /** A topic of a project (v27, docs/ACP_AGENTS.md §4b). */
@@ -477,6 +487,8 @@ export class MockBackend {
 			runnerSeenAt: iso(1790),
 			running: [],
 			pending: 0,
+			maxConcurrency: 1,
+			parallelConversations: false,
 			// As its runner reports after the first claim: the CLI's default effort.
 			effort: null,
 			effortApplied: {
@@ -534,6 +546,61 @@ export class MockBackend {
 		return row;
 	}
 
+	/**
+	 * Someone else's write of a task that lands just before the person's next
+	 * one (once). Changed any earlier, a re-read of the page (its socket's
+	 * hello asks for one) can bring the new version before the click, and
+	 * there is no conflict.
+	 */
+	beforeTaskWrite = new Map<number, () => void>();
+
+	/** What cancels and edits answer instead of doing it, by message id (one use each). */
+	pendingAnswers = new Map<number, { status: number; body: Record<string, unknown> }>();
+	/** POST …/cancel and …/edit wait for this before anything (a slow answer). */
+	pendingGate: Promise<void> | null = null;
+	/** Every POST …/cancel and …/edit, in order. */
+	pendingCalls: Array<{ id: number; verb: "cancel" | "edit"; body: Record<string, unknown> }> = [];
+
+	/** Cancel or edit a message (or its whole send): the backend's one conditional UPDATE. */
+	private changePending(m: MockAcpMessage, verb: "cancel" | "edit", b: Record<string, unknown>) {
+		const group = b.group === true;
+		const all =
+			group && m.client_id
+				? this.acpMessages.filter((x) => x.client_id === m.client_id && x.from_id === m.from_id)
+				: [m];
+		const may = (x: MockAcpMessage) =>
+			verb === "cancel"
+				? x.kind === "request" && x.from_id !== "system"
+				: x.from_id === "owner" && x.attempts === 0;
+		const changed = all.filter((x) => x.state === "pending" && may(x));
+		for (const x of changed) {
+			if (verb === "cancel")
+				Object.assign(x, { state: "failed", cancelled_at: iso(1798), finished_at: iso(1798) });
+			else Object.assign(x, { body: b.body, edited_at: iso(1798) });
+			const a = this.acpAgents.find((y) => y.name === x.to_id);
+			if (a && verb === "cancel") {
+				a.queue = a.queue?.filter((q) => q.id !== x.id);
+				a.pending = a.queue?.length ?? 0;
+			}
+		}
+		for (const x of changed) this.pushAcp({ type: "message", message: { ...x } });
+		const notPending = all
+			.filter((x) => !changed.includes(x))
+			.map((x) => ({
+				error: may(x) ? "not-pending" : verb === "cancel" ? "not-cancellable" : "not-editable",
+				id: x.id,
+				to_id: x.to_id,
+				state: x.state,
+				cancelled_at: x.cancelled_at ?? null,
+			}));
+		if (!changed.length)
+			return {
+				status: 409,
+				body: { ...notPending.find((x) => x.id === m.id), ...(group ? { notPending } : {}) },
+			};
+		return { status: 200, body: group ? { changed, notPending } : changed[0] };
+	}
+
 	/** Close every open `/ws/acp` socket (the client reconnects and re-reads its page). */
 	dropAcpSockets(): void {
 		for (const s of this.acpSockets) void s.close();
@@ -542,6 +609,19 @@ export class MockBackend {
 	/** Deliver one live `/ws/acp` frame (a message row, activity, agents) to every open socket. */
 	pushAcp(frame: Record<string, unknown>): void {
 		for (const s of this.acpSockets) s.send(JSON.stringify(frame));
+	}
+
+	/** Message `id` in `name`'s queue with why it waits (as a read of the agents says it). */
+	queueWait(
+		name: string,
+		id: number,
+		wait?: { reason: string; by?: Record<string, unknown> },
+	): void {
+		const a = this.acpAgents.find((x) => x.name === name)!;
+		const m = this.acpMessages.find((x) => x.id === id)!;
+		const row = { id, conversationId: m.conversation_id, work: m.context ?? null, wait };
+		a.queue = [...(a.queue ?? []).filter((q) => q.id !== id), row].sort((x, y) => x.id - y.id);
+		a.pending = a.queue.length;
 	}
 
 	/** Update a message row and push it live (as the backend does on every write). */
@@ -611,7 +691,17 @@ export class MockBackend {
 		dev.running = [run.id];
 		dev.runningIn = [{ id: run.id, conversationId: CONV_IDS.ci, work: null }];
 		dev.pending = 1;
-		dev.queue = [{ id: queued.id, conversationId: CONV_IDS.ui, work: null }];
+		dev.queue = [
+			{
+				id: queued.id,
+				conversationId: CONV_IDS.ui,
+				work: null,
+				wait: {
+					reason: "checkout-busy",
+					by: { messageId: run.id, conversationId: CONV_IDS.ci, work: null },
+				},
+			},
+		];
 		void ci;
 	}
 
@@ -937,8 +1027,18 @@ export class MockBackend {
 		this.acpSeq = Math.max(this.acpSeq, run.id);
 		this.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = iso(1799);
 		this.acpWorks.push(
-			{ ...this.acpWorks[0]!, id: "oauth-callback", branch: "work/oauth-callback", conversationId: CONV_IDS.backend },
-			{ ...this.acpWorks[0]!, id: "sesiones-v2", branch: "work/sesiones-v2", conversationId: CONV_IDS.backend },
+			{
+				...this.acpWorks[0]!,
+				id: "oauth-callback",
+				branch: "work/oauth-callback",
+				conversationId: CONV_IDS.backend,
+			},
+			{
+				...this.acpWorks[0]!,
+				id: "sesiones-v2",
+				branch: "work/sesiones-v2",
+				conversationId: CONV_IDS.backend,
+			},
 		);
 	}
 
@@ -955,7 +1055,13 @@ export class MockBackend {
 	addTaskEvent(id: number, actor: string, kind: string, data: Record<string, unknown>): void {
 		const t = this.acpTasks.find((x) => x.id === id)!;
 		const list = this.taskEvents.get(id) ?? [this.createdEvent(t)];
-		list.push({ id: id * 1000 + ++this.eventSeq, actor, kind, data, at: iso(1200 + this.eventSeq * 10) });
+		list.push({
+			id: id * 1000 + ++this.eventSeq,
+			actor,
+			kind,
+			data,
+			at: iso(1200 + this.eventSeq * 10),
+		});
 		this.taskEvents.set(id, list);
 	}
 
@@ -1053,6 +1159,8 @@ export class MockBackend {
 				await json(404, { error: "task-not-found" });
 				return true;
 			}
+			this.beforeTaskWrite.get(t.id)?.();
+			this.beforeTaskWrite.delete(t.id);
 			if (b.version !== t.version) {
 				await json(409, {
 					error: "stale",
@@ -1427,6 +1535,21 @@ export class MockBackend {
 			await json(200, m);
 			return true;
 		}
+		const pend = /^\/acp\/messages\/(\d+)\/(cancel|edit)$/.exec(path);
+		if (pend && method === "POST") {
+			const id = Number(pend[1]);
+			const v = pend[2] as "cancel" | "edit";
+			const b = JSON.parse(req.postData() ?? "{}") as Record<string, unknown>;
+			this.pendingCalls.push({ id, verb: v, body: b });
+			await this.pendingGate;
+			const forced = this.pendingAnswers.get(id);
+			this.pendingAnswers.delete(id);
+			const m = this.acpMessages.find((x) => x.id === id);
+			const r =
+				forced ?? (m ? this.changePending(m, v, b) : { status: 404, body: { error: "not-found" } });
+			await json(r.status, r.body);
+			return true;
+		}
 		const answer = /^\/acp\/questions\/(\d+)\/answer$/.exec(path);
 		if (answer && method === "POST") {
 			const q = this.acpQuestions.find((x) => x.id === Number(answer[1]));
@@ -1591,7 +1714,12 @@ export class MockBackend {
 				projectId?: string | null;
 				model?: string;
 				effort?: string | null;
+				maxConcurrency?: number;
+				parallelConversations?: boolean;
 			};
+			if (typeof b.maxConcurrency === "number") a.maxConcurrency = b.maxConcurrency;
+			if (typeof b.parallelConversations === "boolean")
+				a.parallelConversations = b.parallelConversations;
 			if ("projectId" in b) a.projectId = b.projectId ?? null;
 			if (typeof b.model === "string") a.model = b.model;
 			if ("effort" in b) a.effort = b.effort === "default" ? null : (b.effort ?? null);

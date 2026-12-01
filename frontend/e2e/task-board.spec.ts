@@ -19,9 +19,11 @@ async function board(
 	app: { login: (u: "alice", h: string) => Promise<void> },
 	backend: MockBackend,
 	page: Page,
+	before?: () => void,
 ): Promise<void> {
 	backend.enableConversations();
 	backend.enableTasks();
+	before?.();
 	await app.login("alice", BOARD);
 	await expect(card(page, 21)).toBeVisible();
 }
@@ -68,7 +70,19 @@ test.describe("task board", () => {
 	});
 
 	test("declared places the card; derived state is lines on it", async ({ app, backend, page }) => {
-		await board(app, backend, page);
+		await board(app, backend, page, () => {
+			backend.acpAgents
+				.find((a) => a.name === "dev")!
+				.queue!.push({
+					id: 903,
+					conversationId: CONV_IDS.ci,
+					work: null,
+					wait: {
+						reason: "checkout-busy",
+						by: { conversationId: CONV_IDS.backend, work: null },
+					},
+				});
+		});
 		if (app.mobile) {
 			await expect(page.locator(".tb-group-h")).toHaveText([
 				/Objetivos\s+2/,
@@ -104,7 +118,7 @@ test.describe("task board", () => {
 		await expect(card(page, 21)).toContainText("trabajo ⎇ oauth-callback activo");
 		await expect(card(page, 21)).toContainText("↑ Alta");
 		await expect(card(page, 31)).toContainText(
-			"en cola para @dev: detrás de #21 Callback OAuth en el backend",
+			"en cola para @dev — ocupado en «Mejoras del backend»",
 		);
 		await expect(card(page, 23)).toContainText("Depende de #21 (en progreso)");
 		await expect(card(page, 24)).toContainText("Bloqueada: Falta el client secret");

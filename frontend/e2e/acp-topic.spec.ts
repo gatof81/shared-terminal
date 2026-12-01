@@ -50,8 +50,9 @@ function posts(page: Page) {
 test.describe("a topic's recipients and their states", () => {
 	test.beforeEach(({ backend }) => backend.enableConversations());
 
-	test("1 · busy elsewhere: the queue and its reason before and after sending", async ({
+	test("1 · busy elsewhere: the queue and its reason, only from what the backend says", async ({
 		app,
+		backend,
 		page,
 	}, info) => {
 		await app.login("alice", topic(CONV_IDS.ui));
@@ -70,25 +71,9 @@ test.describe("a topic's recipients and their states", () => {
 		await expect(chips(page).locator(".acp-chip")).toHaveCount(1);
 		await expect(chips(page)).toContainText("@dev");
 		await expect(field(page)).toHaveValue("");
-		// Before sending: who will queue it, and why (the agents' real state).
-		// A touch screen folds the notes into one line; a tap unfolds them.
-		if (app.mobile) {
-			const sum = notes(page).locator(".acp-to-sum");
-			await expect(sum).toHaveText("@dev en cola");
-			await expect(sum).toHaveAttribute("aria-expanded", "false");
-			await expect(notes(page).locator(".acp-to-lines")).toBeHidden();
-			await sum.click();
-			await expect(sum).toHaveAttribute("aria-expanded", "true");
-			await expect(field(page)).toBeFocused();
-			await expect(notes(page).locator(".acp-to-lines")).toHaveText(
-				"Le queda en cola a @dev (ocupado en «Optimización de CI»).",
-				{ useInnerText: true },
-			);
-		} else await expect(notes(page).locator(".acp-to-sum")).toBeHidden();
-		await expect(notes(page).locator(".acp-to-lines")).toHaveText(
-			"Le queda en cola a @dev (ocupado en «Optimización de CI»).",
-			{ useInnerText: true },
-		);
+		// Before sending: nothing. Why it would wait is the backend's to say, once it exists.
+		await expect(notes(page)).toBeHidden();
+		await expect(chips(page).locator(".acp-chip")).toHaveText(/^D?@dev×$/);
 		await shot(page, "1-before", info.project.name);
 		await field(page).fill("revisá el contraste de los chips");
 		const req = posts(page);
@@ -98,9 +83,15 @@ test.describe("a topic's recipients and their states", () => {
 			to: ["dev"],
 			body: "revisá el contraste de los chips",
 		});
-		// After: the message's own row says the same.
+		// After: «en cola», and its reason as soon as the agents are read.
 		const mine = page.locator(`${THREAD} .acp-post`, { hasText: "revisá el contraste" });
 		await expect(mine.locator(".acp-msg-who")).toHaveText("Vos → @dev");
+		await expect(mine.locator('.acp-rs[data-agent="dev"]')).toContainText("en cola");
+		backend.queueWait("dev", backend.acpMessages.at(-1)!.id, {
+			reason: "checkout-busy",
+			by: { conversationId: CONV_IDS.ci, work: null },
+		});
+		backend.pushAcp({ type: "agents" });
 		await expect(mine.locator('.acp-rs[data-agent="dev"]')).toContainText(
 			"en cola — ocupado en «Optimización de CI»",
 		);
@@ -146,7 +137,7 @@ test.describe("a topic's recipients and their states", () => {
 		const rs = (name: string) => post.locator(`.acp-rs[data-agent="${name}"]`);
 		await expect(rs("qa")).toContainText("respondió · ver");
 		await expect(rs("arq")).toContainText("trabajando");
-		await expect(rs("dev")).toContainText("en cola — ocupado en «Optimización de CI»");
+		await expect(rs("dev")).toHaveText(/en cola$/);
 		await shot(page, "2-rows", info.project.name);
 		// «ver» leads to the answer's own item.
 		await rs("qa").getByRole("button", { name: "Ver la respuesta de @qa" }).click();

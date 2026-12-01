@@ -9,6 +9,7 @@
 // changes): leaving a topic only stops following it, so coming back finds
 // the same DOM and the reader's place.
 
+import { openInbox } from "./acpInbox.js";
 import { AcpThread, type ThreadState } from "./acpThread.js";
 import {
 	type AcpConversation,
@@ -23,6 +24,7 @@ import { showToast } from "./components/toast.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
 	agentState,
+	agentStopped,
 	dropConversation,
 	onRailChange,
 	patchConversation,
@@ -92,6 +94,11 @@ thread.root.addEventListener("click", (e) => {
 });
 
 thread.titleOf = topicTitle;
+thread.isStopped = agentStopped;
+thread.onOpenInbox = (opener) => openInbox(opener);
+thread.onOpenTopic = (conversationId, messageId) => {
+	if (pid) openTopicAt(pid, conversationId, messageId);
+};
 thread.taskOf = (id) => {
 	const b = boardNow(pid);
 	const t = b?.tasks.get(id);
@@ -165,6 +172,16 @@ export function revealInTopic(
 ): void {
 	pendingReveal = { cid: conversationId, id, result };
 	if (cid === conversationId && root.isConnected) revealPending();
+	else navigateProject({ projectId, page: "conversation", conversationId });
+}
+
+/** A wait's «X»: that topic, at the message that is in course there when it is known. */
+export function openTopicAt(
+	projectId: string,
+	conversationId: string,
+	messageId: number | null,
+): void {
+	if (messageId !== null) revealInTopic(projectId, conversationId, messageId, false);
 	else navigateProject({ projectId, page: "conversation", conversationId });
 }
 

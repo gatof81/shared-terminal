@@ -619,7 +619,7 @@ function card(t: AcpTask, b: Board, withGoal: boolean): HTMLElement {
 
 const SAMPLES: ReadonlyArray<[ActivityLine["kind"], string]> = [
 	["running", "trabajando (una ejecución en curso)"],
-	["queued", "en cola (el agente está ocupado)"],
+	["queued", "en cola (todavía no empezó)"],
 	["uncertain", "ejecución interrumpida, sin revisar"],
 	["waitOwner", "espera tu respuesta"],
 	["work", "trabajo (worktree) activo"],

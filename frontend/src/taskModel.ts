@@ -401,38 +401,34 @@ export interface ActivityLine {
 	activity: TaskActivity;
 }
 
+interface LineContext {
+	titleOf: (conversationId: string) => string | null;
+	now: number;
+	/** «en cola para @x — <why>», as the agents' queues say it (nothing is deduced here). */
+	waitOf: (a: TaskActivity) => string;
+}
+
 /**
  * The derived lines («Ahora»), in the words of 3B's Equipo. A run that waits
  * on the person says only that it does.
  */
-export function activityLines(
-	t: AcpTask,
-	b: Board,
-	ctx: { titleOf: (conversationId: string) => string | null; now: number },
-): ActivityLine[] {
+export function activityLines(t: AcpTask, ctx: LineContext): ActivityLine[] {
 	const list = t.activity ?? [];
 	const asking = new Set(list.filter((a) => a.kind === "waitOwner").map((a) => a.messageId));
 	return list
 		.filter((a) => a.kind !== "running" || !asking.has(a.messageId))
-		.map((a) => ({ kind: a.kind, text: lineText(t, a, b, ctx), activity: a }));
+		.map((a) => ({ kind: a.kind, text: lineText(a, ctx), activity: a }));
 }
 
-function lineText(
-	t: AcpTask,
-	a: TaskActivity,
-	b: Board,
-	ctx: { titleOf: (conversationId: string) => string | null; now: number },
-): string {
+function lineText(a: TaskActivity, ctx: LineContext): string {
 	switch (a.kind) {
 		case "running": {
 			const topic = a.conversationId ? ctx.titleOf(a.conversationId) : null;
 			const since = when(a.since, ctx.now);
 			return `@${a.agent} trabajando${topic ? ` en «${topic}»` : ""}${since ? ` desde ${since}` : ""}`;
 		}
-		case "queued": {
-			const behind = runningElsewhere(b, t.id, a.agent);
-			return `en cola para @${a.agent}${behind ? `: detrás de #${behind.id} ${behind.title}` : ""}`;
-		}
+		case "queued":
+			return ctx.waitOf(a);
 		case "uncertain":
 			return `ejecución de @${a.agent} interrumpida`;
 		case "waitOwner":
@@ -440,13 +436,6 @@ function lineText(
 		case "work":
 			return `trabajo ⎇ ${a.workId} activo`;
 	}
-}
-
-/** The task `agent` runs now, other than `id`: what its queue waits behind (as far as it is read). */
-function runningElsewhere(b: Board, id: number, agent: string): AcpTask | null {
-	for (const t of b.tasks.values())
-		if (t.id !== id && t.activity?.some((a) => a.kind === "running" && a.agent === agent)) return t;
-	return null;
 }
 
 export interface Flag {

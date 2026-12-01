@@ -57,6 +57,8 @@
 }
 .acp-project-select,
 .acp-model-select,
+.acp-concurrency-select,
+.acp-parallel-select,
 .acp-effort-select {
 	max-width: 100%;
 	min-height: 2rem;
@@ -561,6 +563,8 @@ pre.acp-msg-body {
 @media (max-width: 640px) {
 	.acp-settings .acp-project-select,
 	.acp-settings .acp-model-select,
+	.acp-settings .acp-concurrency-select,
+	.acp-settings .acp-parallel-select,
 	.acp-settings .acp-effort-select {
 		min-height: 44px;
 	}

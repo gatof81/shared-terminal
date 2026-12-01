@@ -192,7 +192,7 @@ export function openAgentMenu(
 			{
 				id: "settings",
 				label: "Ajustes del agente",
-				hint: "modelo · effort · cuenta",
+				hint: "modelo · esfuerzo · mensajes a la vez · cuenta",
 				sepBefore: true,
 			},
 		],

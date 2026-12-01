@@ -3,10 +3,11 @@
 
 import { openInbox } from "./acpInbox.js";
 import { inboxNow } from "./acpInboxStore.js";
-import { agentHue, questionForm } from "./acpModel.js";
+import { agentHue, boardWait, questionForm, waitOf } from "./acpModel.js";
 import { openReview } from "./acpReview.js";
+import { acpAgentsList } from "./acpStatusFeed.js";
 import type { AcpTask } from "./api.js";
-import { topicTitle } from "./projectRail.js";
+import { agentStopped, topicTitle } from "./projectRail.js";
 import { navigateProject, projectRouteHash, readProjectRoute } from "./router.js";
 import { type IconName, icon } from "./taskIcons.js";
 import {
@@ -25,10 +26,30 @@ export interface Signals {
 	approve: boolean;
 }
 
+/** The task's lines of «Ahora», with the agents' queues as last read. */
+export function linesOf(t: AcpTask): ActivityLine[] {
+	return activityLines(t, {
+		titleOf: topicTitle,
+		now: Date.now(),
+		waitOf: (a) => {
+			const agent = acpAgentsList()?.find((x) => x.name === a.agent);
+			const queued = agent?.queue?.find((q) => q.id === a.messageId);
+			return boardWait(waitOf(agent, a.messageId ?? 0), {
+				agent,
+				name: a.agent,
+				here: a.conversationId,
+				work: queued?.work ?? null,
+				titleOf: topicTitle,
+				stopped: agentStopped(a.agent),
+			});
+		},
+	});
+}
+
 export function signalsOf(t: AcpTask, b: Board): Signals {
 	return {
 		flags: flags(t, b),
-		lines: activityLines(t, b, { titleOf: topicTitle, now: Date.now() }),
+		lines: linesOf(t),
 		approve: awaitsOwner(t),
 	};
 }

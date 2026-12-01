@@ -2,7 +2,7 @@
 // mentions, a topic's timeline, per-recipient states, activity rows, agent
 // status words. No DOM, no network: unit-tested in acpModel.test.ts.
 
-import type { AcpActivity, AcpAgentInfo, AcpMessage } from "./api.js";
+import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
 
 /** The models offered for an ACP agent; the first is the default. */
 export const ACP_MODELS: ReadonlyArray<{ id: string; label: string }> = [
@@ -112,13 +112,16 @@ export function groupThread(messages: readonly AcpMessage[]): ThreadItem[] {
 	const posts = new Map<string, Extract<ThreadItem, { kind: "post" }>>();
 	for (const m of messages) {
 		if (m.from_id === "owner" && m.client_id) {
-			const p = posts.get(m.client_id);
-			if (p && p.body === m.body) {
+			// By text too: an edit reaches only who had not started, so one send
+			// can be two messages (in any order: old, new, old is still two).
+			const key = JSON.stringify([m.client_id, m.body]);
+			const p = posts.get(key);
+			if (p) {
 				p.messages.push(m);
 				continue;
 			}
 			const item = { kind: "post" as const, body: m.body, messages: [m] };
-			posts.set(m.client_id, item);
+			posts.set(key, item);
 			out.push(item);
 			continue;
 		}
@@ -417,34 +420,70 @@ export function teamState(
 		| "waitingInput"
 		| "heldBy"
 	>,
-	ctx: { here: string | null; titleOf: (id: string) => string | null; interrupted: boolean },
+	ctx: {
+		here: string | null;
+		titleOf: (id: string) => string | null;
+		interrupted: boolean;
+		/** The agent's session is known not to be running. */
+		stopped?: boolean;
+	},
 ): TeamState {
 	if (a.questions?.length || a.waitingInput) return { label: "espera tu decisión", tone: "warn" };
 	if (ctx.interrupted) return { label: "ejecución interrumpida", tone: "err" };
 	const queued = a.queue?.length ?? a.pending ?? 0;
 	const inQueue = queued ? ` · ${queued} en cola` : "";
-	const running = a.runningIn ?? (a.running ?? []).map((id) => ({ id, conversationId: null }));
+	const running: Place[] =
+		a.runningIn ?? (a.running ?? []).map(() => ({ conversationId: null, work: null }));
 	// A slot held by a process it left running (#757 b): busy in that topic
 	// even with no message running — «ocupado en «X» · proceso en curso».
 	const held = a.heldBy ?? [];
 	const process = held.length ? " · proceso en curso" : "";
 	if (running.length || held.length) {
-		if (ctx.here !== null && running.some((r) => r.conversationId === ctx.here))
-			return { label: `trabajando aquí${inQueue}`, tone: "busy" };
-		const titled = [...running, ...held]
-			.map((r) => (r.conversationId ? ctx.titleOf(r.conversationId) : null))
-			.find((t): t is string => t !== null);
+		const isHere = (r: Place) => ctx.here !== null && r.conversationId === ctx.here;
+		const more = (said: Place) => {
+			const places = new Set(running.filter((r) => !isHere(r)).map(placeKey));
+			places.delete(placeKey(said));
+			return places.size;
+		};
+		const at = running.find(isHere);
+		if (at) {
+			const n = more(at);
+			return { label: `trabajando aquí${n ? ` y en ${n} más` : ""}${inQueue}`, tone: "busy" };
+		}
+		const titled = [...running, ...held].find(
+			(r) => r.conversationId && ctx.titleOf(r.conversationId) !== null,
+		);
+		const title = titled ? ctx.titleOf(titled.conversationId as string) : null;
+		const n = titled ? more(titled) : 0;
 		return {
-			label: `${titled ? `ocupado en «${titled}»` : "ocupado"}${process}${inQueue}`,
+			label: `${title !== null ? `ocupado en «${title}»${n ? ` y ${n} más` : ""}` : "ocupado"}${process}${inQueue}`,
 			tone: "busy",
 			...(process ? { short: `ocupado${inQueue}` } : {}),
 		};
 	}
 	const waiting = a.waitingFor?.[0];
 	if (waiting) return { label: `esperando a @${waiting.agent}`, tone: "idle" };
-	if (queued) return { label: `${queued} en cola`, tone: "busy" };
+	if (queued) {
+		const first = a.queue?.[0]?.wait?.reason;
+		const why =
+			first === "runner-down"
+				? ctx.stopped
+					? " · sesión detenida"
+					: " · sin señal"
+				: first === "global-full"
+					? " · espera lugar"
+					: "";
+		return { label: `${queued} en cola${why}`, tone: "busy" };
+	}
 	return { label: "disponible", tone: "ok" };
 }
+
+/** Where a run is: a work, or a topic's (the Archive's) main checkout. */
+interface Place {
+	conversationId: string | null;
+	work: string | null;
+}
+const placeKey = (p: Place) => (p.work !== null ? `w:${p.work}` : `c:${p.conversationId ?? ""}`);
 
 /**
  * A row's event time for the read mark (§4b Read state): when a person's
@@ -544,33 +583,149 @@ export function itemMessages(item: TopicItem): AcpMessage[] {
 	return item.kind === "post" ? item.messages : [item.message];
 }
 
-/** What the agents' facts say about one of them, as far as a message to it in `here` goes. */
-type BusyInput = Pick<AcpAgentInfo, "runningIn" | "heldBy" | "questions">;
+// ── Why a message waits (4.5) ───────────────────────────────────────────────
+//
+// Only what the backend says (`queue[].wait`, GET /agents), by message id:
+// nothing is deduced here, and the precedence is the backend's. No wait known
+// yet: «en cola» and nothing else.
 
-/**
- * Why a message to `a` in topic `here` would wait for something else, in
- * the fixed words: busy in another topic («ocupado en «X»», «… · proceso
- * en curso» when a process it left there holds it) or waiting for the
- * person there. Only the topic slot counts: a work runs elsewhere and does
- * not hold a topic's message back. Null: nothing elsewhere holds it.
- */
-export function busyElsewhere(
-	a: BusyInput | undefined,
-	here: string | null,
-	titleOf: (id: string) => string | null,
-): string | null {
-	if (!a) return null;
-	const named = (id: string | null) => {
-		const t = id ? titleOf(id) : null;
-		return t ? ` en «${t}»` : "";
+/** A piece of the words: plain, or a link (to a message or its topic, a work, Pendientes). */
+export interface WaitPart {
+	text: string;
+	title?: string;
+	go?:
+		| { to: "message"; conversationId: string | null; messageId: number | null }
+		| { to: "work"; work: string }
+		| { to: "inbox" };
+}
+
+export interface WaitContext {
+	/** The agent the message waits for, as last read. */
+	agent?: Pick<AcpAgentInfo, "runningIn">;
+	name: string;
+	/** The message's own topic and work. */
+	here: string | null;
+	work: string | null;
+	titleOf: (id: string) => string | null;
+	/** The agent's session is known not to be running. */
+	stopped: boolean;
+}
+
+const TITLE_CUT = 28;
+
+/** «X», cut; the whole title is the link's `title`. */
+function quoted(title: string): string {
+	const c = [...title];
+	return `«${c.length > TITLE_CUT ? `${c.slice(0, TITLE_CUT).join("").trimEnd()}…` : title}»`;
+}
+
+/** What comes after «en cola — » (empty: nothing to say); null: not «en cola» (a login). */
+export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart[] | null {
+	if (!wait) return [];
+	const by = wait.by ?? {};
+	const text = (t: string, title?: string): WaitPart => ({ text: t, ...(title ? { title } : {}) });
+	const workLink = (w: string): WaitPart => ({ text: `⎇ ${w}`, go: { to: "work", work: w } });
+	const nth = by.messageId ? `Mensaje #${by.messageId}` : undefined;
+	const topicLink = (id: string | null | undefined, messageId?: number): WaitPart | null => {
+		const title = id ? ctx.titleOf(id) : null;
+		if (!id || title === null) return null;
+		return {
+			text: quoted(title),
+			title,
+			go: { to: "message", conversationId: id, messageId: messageId ?? null },
+		};
 	};
-	const run = a.runningIn?.find((r) => r.work === null && r.conversationId !== here);
-	if (run) return `ocupado${named(run.conversationId)}`;
-	const held = a.heldBy?.find((h) => h.work === null && h.conversationId !== here);
-	if (held) return `ocupado${named(held.conversationId)} · proceso en curso`;
-	const q = a.questions?.find((x) => x.conversationId !== here);
-	if (q) return `espera tu decisión${named(q.conversationId)}`;
-	return null;
+	const busy = (place: WaitPart | null, fallback: WaitPart): WaitPart[] =>
+		place ? [text("ocupado en "), place] : [fallback];
+	const other = text("ocupado con otro mensaje", nth);
+	switch (wait.reason) {
+		case "session-busy": {
+			const w = by.work ?? ctx.work;
+			if (w) return [text("detrás del mensaje anterior en ", nth), workLink(w)];
+			return [
+				text("detrás del "),
+				{
+					text: "mensaje anterior",
+					...(nth ? { title: nth } : {}),
+					...(by.messageId
+						? {
+								go: {
+									to: "message" as const,
+									conversationId: by.conversationId ?? null,
+									messageId: by.messageId,
+								},
+							}
+						: {}),
+				},
+			];
+		}
+		case "checkout-busy":
+			return busy(topicLink(by.conversationId, by.messageId), other);
+		case "agent-full": {
+			const runs = ctx.agent?.runningIn ?? [];
+			// None running yet: older messages are about to take its places.
+			if (runs.length === 0) return [];
+			if (runs.length > 1) return [text(`atiende otros ${runs.length} mensajes`)];
+			const r = runs[0]!;
+			const place = r.work !== null ? workLink(r.work) : topicLink(r.conversationId, r.id);
+			return busy(place, text("ocupado con otro mensaje", `Mensaje #${r.id}`));
+		}
+		case "global-full":
+			return [
+				text(
+					"espera lugar en el servidor",
+					"Se llegó al máximo de ejecuciones simultáneas entre todos los agentes",
+				),
+			];
+		case "slot-held": {
+			const place = by.work ? workLink(by.work) : topicLink(by.conversationId);
+			return place
+				? [text("ocupado en "), place, text(" · proceso en curso")]
+				: [text("ocupado · proceso en curso")];
+		}
+		case "waiting-owner": {
+			const answer: WaitPart = { text: "Responder", go: { to: "inbox" } };
+			if ((by.conversationId ?? null) === ctx.here)
+				return [text("espera tu decisión"), text(" · "), answer];
+			return [
+				...busy(topicLink(by.conversationId, by.messageId), other),
+				text(", espera tu decisión"),
+				text(" · "),
+				answer,
+			];
+		}
+		case "runner-down":
+			return [
+				text(ctx.stopped ? `la sesión de @${ctx.name} está detenida` : `@${ctx.name} no da señal`),
+			];
+		case "login-needed":
+			return null;
+		case "starting":
+			return [text("por empezar")];
+		default:
+			return [];
+	}
+}
+
+/** The board's line for a queued message (no links there): «en cola para @x — <why>». */
+export function boardWait(wait: AcpWait | undefined, ctx: WaitContext): string {
+	const why =
+		wait?.reason === "session-busy"
+			? "detrás de otro mensaje"
+			: wait?.reason === "waiting-owner"
+				? "espera tu decisión"
+				: (waitParts(wait, ctx)
+						?.map((p) => p.text)
+						.join("") ?? "esperando login");
+	return `en cola para @${ctx.name}${why ? ` — ${why}` : ""}`;
+}
+
+/** The `wait` of message `id`, as the agent's queue was last read. */
+export function waitOf(
+	agent: Pick<AcpAgentInfo, "queue"> | undefined,
+	id: number,
+): AcpWait | undefined {
+	return agent?.queue?.find((q) => q.id === id)?.wait;
 }
 
 export type RecipientKind =
@@ -580,6 +735,7 @@ export type RecipientKind =
 	| "login"
 	| "done"
 	| "failed"
+	| "cancelled"
 	| "interrupted"
 	| "reviewed";
 
@@ -591,7 +747,7 @@ export type RecipientKind =
 export function recipientState(
 	m: AcpMessage,
 	ctx: {
-		agent?: BusyInput;
+		agent?: Pick<AcpAgentInfo, "runningIn" | "queue">;
 		titleOf: (id: string) => string | null;
 		/** An open question of this message. */
 		asking: boolean;
@@ -599,19 +755,38 @@ export function recipientState(
 		login: boolean;
 		/** Its latest activity, if any (a tool, a task). */
 		activity: string | null;
+		/** The agent's session is known not to be running. */
+		stopped?: boolean;
+		/** Its cancellation was sent and not answered yet. */
+		cancelling?: boolean;
 	},
-): { kind: RecipientKind; label: string } {
+): { kind: RecipientKind; label: string; parts?: WaitPart[] } {
+	if (isCancelled(m))
+		return {
+			kind: "cancelled",
+			// An attempt behind it (requeued, or given back): it may have run.
+			label: m.attempts > 0 ? "cancelado en la cola" : "cancelado antes de empezar",
+		};
 	if (m.state === "running" && ctx.asking) return { kind: "waiting", label: "espera tu decisión" };
-	if (ctx.login && (m.state === "pending" || m.state === "running"))
-		return { kind: "login", label: "esperando login" };
+	if (m.state === "running" && ctx.login) return { kind: "login", label: "esperando login" };
 	if (m.state === "running")
 		return {
 			kind: "running",
 			label: ctx.activity ? `trabajando · ${ctx.activity}` : "trabajando",
 		};
 	if (m.state === "pending") {
-		const why = m.context ? null : busyElsewhere(ctx.agent, m.conversation_id ?? null, ctx.titleOf);
-		return { kind: "pending", label: `en cola — ${why ?? "lo toma en cuanto se libere"}` };
+		if (ctx.cancelling) return { kind: "pending", label: "cancelando…" };
+		const why = waitParts(waitOf(ctx.agent, m.id), {
+			agent: ctx.agent,
+			name: m.to_id,
+			here: m.conversation_id ?? null,
+			work: m.context ?? null,
+			titleOf: ctx.titleOf,
+			stopped: ctx.stopped === true,
+		});
+		if (why === null) return { kind: "login", label: "esperando login" };
+		const parts: WaitPart[] = [{ text: why.length ? "en cola — " : "en cola" }, ...why];
+		return { kind: "pending", label: parts.map((p) => p.text).join(""), parts };
 	}
 	if (m.state === "done") return { kind: "done", label: m.result_text ? "respondió" : "terminó" };
 	if (m.state === "failed") return { kind: "failed", label: "falló" };
@@ -620,9 +795,164 @@ export function recipientState(
 		: { kind: "interrupted", label: "interrumpida" };
 }
 
-/** «→ Todo el equipo (N)»: every row of the post went to the whole team. */
-export function isTeamPost(ms: readonly AcpMessage[]): boolean {
-	return ms.length > 0 && ms.every((m) => m.team === 1);
+// ── Cancelled, edited (4.5) ─────────────────────────────────────────────────
+
+/** Cancelled while it waited: told by `cancelled_at`, never by the state alone. */
+export function isCancelled(m: Pick<AcpMessage, "cancelled_at">): boolean {
+	return m.cancelled_at != null;
+}
+
+/** May be cancelled: it waits, and it is a request of the person's or an agent's. */
+export function canCancel(m: AcpMessage): boolean {
+	return m.state === "pending" && m.kind === "request" && m.from_id !== "system";
+}
+
+/** May be edited: the person's, and no attempt of it ever took its text. */
+export function canEdit(m: AcpMessage): boolean {
+	return canCancel(m) && m.from_id === "owner" && m.attempts === 0;
+}
+
+/** An unfinished consult's notice to the agent that asked (a `reply`): what it tells; null: an answer. */
+export function noticeOf(
+	m: AcpMessage,
+	consult: AcpMessage | null,
+): "cancelled" | "unfinished" | null {
+	if (m.kind !== "reply") return null;
+	if (consult) {
+		// Written after the cancellation: an older notice is of an earlier attempt.
+		if (consult.cancelled_at)
+			return Date.parse(m.created_at) >= Date.parse(consult.cancelled_at)
+				? "cancelled"
+				: "unfinished";
+		if (consult.state === "failed" || consult.state === "uncertain") return "unfinished";
+	}
+	// Only until the notice runs: for a consult on an earlier page.
+	if (m.note === "unfinished:cancelled") return "cancelled";
+	return m.note?.startsWith("unfinished:") ? "unfinished" : null;
+}
+
+/** «@a», «@a y @b», «@a, @b y @c». */
+export function names(list: readonly string[]): string {
+	const at = list.map((n) => `@${n}`);
+	return at.length > 1 ? `${at.slice(0, -1).join(", ")} y ${at.at(-1)}` : (at[0] ?? "");
+}
+
+/** What a cancellation sent for several recipients did, in words. */
+export function cancelledText(
+	changed: readonly { to_id: string }[],
+	left: readonly { to_id: string; state: string }[],
+): { text: string; error: boolean } {
+	if (!changed.length)
+		return { text: "No se canceló: ya no quedaba ninguno pendiente", error: true };
+	const done = `Cancelado para ${names(changed.map((m) => m.to_id))}`;
+	if (!left.length) return { text: done, error: false };
+	const started = left.filter((m) => m.state === "running").map((m) => m.to_id);
+	const gone = left.filter((m) => m.state !== "running").map((m) => m.to_id);
+	const parts = [`${done}.`];
+	if (started.length)
+		parts.push(
+			`${names(started)} ya ${started.length > 1 ? "habían empezado y siguen" : "había empezado y sigue"}.`,
+		);
+	if (gone.length)
+		parts.push(
+			`Para ${names(gone)} ya no ${gone.length > 1 ? "estaban pendientes" : "estaba pendiente"}.`,
+		);
+	return { text: parts.join(" "), error: false };
+}
+
+/** Why one message was not cancelled, as its 409 says (null: nothing to say, it is cancelled). */
+export function notCancelledText(
+	to: string,
+	r: { error?: string; state?: string; cancelled_at?: string | null },
+): string | null {
+	if (r.cancelled_at) return null;
+	if (r.error === "not-cancellable") return "Este mensaje no se puede cancelar";
+	switch (r.state) {
+		case "running":
+			return `@${to} ya empezó: no se canceló`;
+		case "done":
+			return `@${to} ya terminó: no se canceló`;
+		case "uncertain":
+			return `La ejecución de @${to} se interrumpió: revisala en Pendientes`;
+		case "failed":
+			return "El mensaje ya había fallado";
+		default:
+			return "Este mensaje no se puede cancelar";
+	}
+}
+
+/** A recipient of a message being edited, as the edit may still reach it. */
+export type EditReach = "editable" | "started" | "cancelled" | "retried";
+
+export function editReach(m: AcpMessage): EditReach {
+	if (isCancelled(m)) return "cancelled";
+	if (m.state !== "pending") return "started";
+	return m.attempts > 0 ? "retried" : "editable";
+}
+
+/**
+ * The editing dialog's notice from where its recipients stand: `block` when
+ * the text reaches nobody any more (nothing to save).
+ */
+export function editNotice(rows: readonly AcpMessage[]): { text: string; block: boolean } {
+	const of = (r: EditReach) => rows.filter((m) => editReach(m) === r).map((m) => m.to_id);
+	const [editable, started, retried] = [of("editable"), of("started"), of("retried")];
+	if (editable.length === 0) {
+		if (started.length === 0)
+			return {
+				text: retried.length ? "Este mensaje ya no se puede editar." : "El mensaje fue cancelado.",
+				block: true,
+			};
+		return {
+			text:
+				started.length > 1
+					? "Ya empezaron todos: el mensaje no se puede editar."
+					: `@${started[0]} ya empezó: el mensaje no se puede editar.`,
+			block: true,
+		};
+	}
+	const parts: string[] = [];
+	if (started.length)
+		parts.push(
+			`${names(started)} ya ${started.length > 1 ? "empezaron" : "empezó"} con el texto anterior: el cambio no ${started.length > 1 ? "les" : "le"} llega.`,
+		);
+	if (retried.length)
+		parts.push(
+			`${names(retried)} ya ${retried.length > 1 ? "recibieron" : "recibió"} el texto anterior: el cambio no ${retried.length > 1 ? "les" : "le"} llega.`,
+		);
+	return { text: parts.join(" "), block: false };
+}
+
+/** What an edit did, in words. */
+export function editedText(
+	changed: readonly { to_id: string }[],
+	left: readonly { to_id: string; cancelled_at?: string | null }[],
+): string {
+	const old = left.filter((m) => !m.cancelled_at).map((m) => m.to_id);
+	if (!old.length) return "Mensaje editado";
+	return `Editado para ${names(changed.map((m) => m.to_id))}. ${names(old)} ya ${
+		old.length > 1 ? "habían empezado: recibieron" : "había empezado: recibió"
+	} el texto anterior.`;
+}
+
+/** The size of a text against the limit: said from 80 %. */
+export function sizeNote(text: string, max: number): { text: string; over: boolean } {
+	// UTF-8 takes at most 3 bytes per UTF-16 unit: below that bound nothing
+	// can be near the limit, and typing does not encode the text each key.
+	if (text.length * 3 < max * 0.8) return { text: "", over: false };
+	const bytes = new TextEncoder().encode(text).length;
+	const kib = (n: number) => `${Math.ceil(n / 1024)} KiB`;
+	if (bytes > max) return { text: `${kib(bytes)}: supera ${kib(max)}`, over: true };
+	return { text: bytes >= max * 0.8 ? `${kib(bytes)} de ${kib(max)}` : "", over: false };
+}
+
+/**
+ * «→ Todo el equipo (N)»: every row of the post went to the whole team, and
+ * these are all of its rows (`sent`: how many its send has) — split by an
+ * edit, each part names its own recipients.
+ */
+export function isTeamPost(ms: readonly AcpMessage[], sent = ms.length): boolean {
+	return ms.length > 0 && ms.length === sent && ms.every((m) => m.team === 1);
 }
 
 /** The recipients a topic's composer starts with: the topic's own, as the server keeps them. */

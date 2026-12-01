@@ -8,6 +8,8 @@
 //   - runtime; model and effort — «Esfuerzo» — (stored at once, applied by its runner while
 //     idle); its project — the only way in for an agent without one: a
 //     conversation always belongs to a project;
+//   - how many messages it takes at once, and whether its conversations run
+//     in parallel;
 //   - «Conectar cuenta»: the adapter's own login methods, each in a new
 //     terminal tab of the agent's session.
 //
@@ -20,8 +22,10 @@ import {
 	type AcpAgentInfo,
 	acpListAgents,
 	acpLogin,
+	acpSetConcurrency,
 	acpSetEffort,
 	acpSetModel,
+	acpSetParallel,
 	acpSetProject,
 	isLoggedIn,
 } from "./api.js";
@@ -194,7 +198,7 @@ function render(): void {
 	const parts: HTMLElement[] = [
 		settingRow("acp-chat-runtime", "Runtime", el("span", "acp-chat-meta", a.runtime)),
 	];
-	parts.push(modelRow(a), effortRow(a), projectRow(a));
+	parts.push(modelRow(a), effortRow(a), messagesRow(a), parallelRow(a), projectRow(a));
 	if (a.authRequired) parts.push(loginBox(a));
 	body.replaceChildren(...parts);
 	if (which) body.querySelector<HTMLElement>(`[data-ctl="${which}"]`)?.focus();
@@ -362,6 +366,60 @@ function effortRow(a: AcpAgentInfo): HTMLElement {
 			),
 		);
 	return settingRow("acp-chat-effort", "Esfuerzo", ...parts);
+}
+
+/** How many messages it takes at once. */
+function messagesRow(a: AcpAgentInfo): HTMLElement {
+	const max = a.maxConcurrency ?? 1;
+	const { select, button } = savedSelect(
+		"concurrency",
+		"Mensajes a la vez",
+		[1, 2, 3, 4].map((n) => [String(n), `${n} a la vez`]),
+		String(max),
+		"Guardar",
+		(v) => acpSetConcurrency(a.name, Number(v)),
+		"cuántos mensajes atiende",
+	);
+	const parts: HTMLElement[] = [select, button];
+	if ((a.runningIn?.length ?? a.running?.length ?? 0) > max)
+		parts.push(
+			el("span", "acp-effort-note", "Los que ya están en curso terminan; después respeta el tope."),
+		);
+	return settingRow("acp-chat-concurrency", "Mensajes", ...parts);
+}
+
+/**
+ * Whether its conversations run at once. They share the main checkout with
+ * no isolation: the note is the warning, shown as soon as «Sí» is chosen.
+ */
+function parallelRow(a: AcpAgentInfo): HTMLElement {
+	const on = a.parallelConversations === true;
+	const { select, button } = savedSelect(
+		"parallel",
+		"Conversaciones en paralelo",
+		[
+			["no", "No"],
+			["yes", "Sí"],
+		],
+		on ? "yes" : "no",
+		"Guardar",
+		(v) => acpSetParallel(a.name, v === "yes"),
+		"las conversaciones en paralelo",
+	);
+	const note = el("span", "acp-effort-note");
+	note.setAttribute("role", "status");
+	const say = () => {
+		const text =
+			on || select.value === "yes"
+				? `Sus conversaciones comparten el checkout principal, sin aislamiento: sirve para investigar y coordinar. Los cambios de código van en un trabajo.${
+						(a.maxConcurrency ?? 1) === 1 ? " Con 1 mensaje a la vez no tiene efecto." : ""
+					}`
+				: "Atiende sus conversaciones de a una. Los trabajos corren aparte.";
+		if (note.textContent !== text) note.textContent = text;
+	};
+	say();
+	select.addEventListener("change", say);
+	return settingRow("acp-chat-parallel", "En paralelo", select, button, note);
 }
 
 /** Its project: where its conversations happen (without one it has none). */

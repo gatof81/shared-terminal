@@ -525,7 +525,7 @@ function leadsTo(p: string, l: ActivityLine): { label: string; run: () => void }
 			label: "Herramientas",
 			run: () => openTools({ agent, work: workId, tool: "git" }),
 		};
-	if (l.kind === "running" && conversationId && messageId)
+	if ((l.kind === "running" || l.kind === "queued") && conversationId && messageId)
 		return {
 			label: "Ver en el tema",
 			run: () => revealInTopic(p, conversationId, messageId, false),

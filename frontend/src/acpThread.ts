@@ -13,26 +13,34 @@
 // is persisted (201) and shows its own state while the agent works through
 // its queue in order. DOM is built with textContent only.
 
+import { type EditDialog, openEdit } from "./acpEdit.js";
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
 import {
 	activityRows,
 	agentHue,
 	authFromActivity,
-	busyElsewhere,
 	type Chips,
+	canCancel,
+	cancelledText,
+	canEdit,
 	chipsOf,
 	eventTime,
+	isCancelled,
 	isTeamPost,
 	isUnread,
 	itemMessages,
 	mentionQuery,
 	messagePlace,
+	notCancelledText,
+	noticeOf,
 	recipientState,
 	recipientsOf,
+	sizeNote,
 	type TopicItem,
 	teamState,
 	topicTimeline,
 	upsert,
+	type WaitPart,
 } from "./acpModel.js";
 import { questionCard } from "./acpQuestionCard.js";
 import { openReview } from "./acpReview.js";
@@ -43,7 +51,10 @@ import {
 	type AcpConversation,
 	type AcpFeed,
 	type AcpMessage,
+	type AcpNotPending,
+	type AcpPendingChange,
 	type AcpQuestion,
+	acpCancel,
 	acpConversationFeed,
 	acpFeed,
 	acpPost,
@@ -54,6 +65,10 @@ import {
 } from "./api.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import { ChatEndButton, END_SLACK, firstRowInView } from "./chatScroll.js";
+import { copyText } from "./clipboard.js";
+import { openActionMenu } from "./components/actionMenu.js";
+import { confirmDialog } from "./components/dialog.js";
+import { showToast } from "./components/toast.js";
 import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
 
@@ -286,7 +301,7 @@ export class AcpThread {
 	/** «Para:» — the chips and "+" (a topic's composer only). */
 	private readonly toRow = el("div", "acp-to-row");
 	private readonly chipBox = el("div", "acp-to-chips");
-	/** Under the field: «Llega a …, a cada uno por separado.» and who will queue it. */
+	/** Under the field: «Llega a …, a cada uno por separado.» */
 	private readonly toNotes = el("div", "acp-to-notes");
 	/**
 	 * A touch screen: the notes folded into one line (`toSum`) that unfolds
@@ -299,6 +314,16 @@ export class AcpThread {
 	private mention: { start: number; query: string; active: number } | null = null;
 	/** A topic's title by id, for «ocupado en «X»» (the rail knows the project's). */
 	titleOf: (id: string) => string | null = () => null;
+	/** Whether an agent's session is known not to be running. */
+	isStopped: (agent: string) => boolean = () => false;
+	/** Where a wait's «X» leads: that topic (at `messageId`). Null: it only names it. */
+	onOpenTopic: ((conversationId: string, messageId: number | null) => void) | null = null;
+	/** Messages whose cancellation was sent and not answered yet. */
+	private readonly cancelling = new Set<number>();
+	/** A pending message's ⋯ by item key: the same button across the item's rebuilds (its focus, its menu's anchor). */
+	private readonly menus = new Map<string, HTMLButtonElement>();
+	/** The editing dialog that is open: it follows its messages (render). */
+	private editing: EditDialog | null = null;
 	/** «Revisar interrupción» on an interrupted message (acpReview.ts). */
 	onReview: (m: AcpMessage) => void = (m) =>
 		openReview(m, {
@@ -539,6 +564,8 @@ export class AcpThread {
 		if (mode === this.composerMode) return;
 		this.composerMode = mode;
 		this.renderComposer();
+		// What its rows offer («usar el texto», editing) depends on it.
+		if (this.source) this.queueRender();
 	}
 
 	/** Read the current chat again (a "Reintentar"). */
@@ -653,6 +680,7 @@ export class AcpThread {
 			this.source = source;
 			this.input.value = this.drafts.get(sourceKey(source)) ?? "";
 			this.items.clear();
+			this.menus.clear();
 			this.liveRows.clear();
 			this.liveQuestions.clear();
 			this.messages = [];
@@ -943,7 +971,12 @@ export class AcpThread {
 				if (!this.loadedSinceSub) void this.reload();
 				return;
 			case "message":
-				if (!this.relevant(ev.message)) return;
+				if (!this.relevant(ev.message)) {
+					// It may be what one of this chat's waits for, or what let it go
+					// on (any agent's: the backend-wide cap).
+					if (this.waitsOn(ev.message)) this.refreshAgentsSoon();
+					return;
+				}
 				this.noteLive({ row: ev.message });
 				if (this.messages.length && ev.message.id < this.messages[0]!.id && this.hasEarlier) return;
 				this.messages = upsert(this.messages, ev.message);
@@ -988,6 +1021,13 @@ export class AcpThread {
 				return;
 			}
 		}
+	}
+
+	/** Whether a message of another chat may change why one shown here waits. */
+	private waitsOn(m: AcpMessage): boolean {
+		return this.messages.some(
+			(x) => x.state === "pending" && (m.state !== "pending" || x.to_id === m.to_id),
+		);
 	}
 
 	private addActivity(agent: string, events: AcpActivity[]): void {
@@ -1042,6 +1082,10 @@ export class AcpThread {
 
 	private changed(): void {
 		this.onState(this.state);
+		this.queueRender();
+	}
+
+	private queueRender(): void {
 		if (this.renderQueued) return;
 		this.renderQueued = true;
 		requestAnimationFrame(() => {
@@ -1062,6 +1106,10 @@ export class AcpThread {
 			this.readerLeftEnd()
 		)
 			this.atBottom = false;
+		const menuRow =
+			focused?.classList.contains("acp-msg-menu") && t.contains(focused)
+				? (focused.closest<HTMLElement>("[data-anchor]")?.dataset.anchor ?? null)
+				: null;
 		const atBottom = this.atBottom;
 		const prevTop = t.scrollTop;
 		// A reader further up keeps the row they are looking at where it is,
@@ -1095,7 +1143,10 @@ export class AcpThread {
 			sig: () => this.topicSig(it),
 			build: () => this.topicItemEl(it),
 			// The person's post is never news by itself: its answers are, where they land.
-			news: it.kind !== "post" && isUnread(it.message, this.dividerAt ?? null),
+			news:
+				it.kind !== "post" &&
+				!this.isCancelNotice(it.message) &&
+				isUnread(it.message, this.dividerAt ?? null),
 			result: it.kind === "result" ? it.message.id : null,
 		}));
 		for (const row of rows) {
@@ -1118,7 +1169,11 @@ export class AcpThread {
 			}
 			nodes.push(cached.el);
 		}
-		for (const key of [...this.items.keys()]) if (!used.has(key)) this.items.delete(key);
+		for (const key of [...this.items.keys()])
+			if (!used.has(key)) {
+				this.items.delete(key);
+				this.menus.delete(key);
+			}
 		// A question shows inside its message. One with no message at all is
 		// shown at the end; one whose message is not on this page is not: an
 		// agent's feed carries every open question of the agent, its topics'
@@ -1128,6 +1183,8 @@ export class AcpThread {
 		syncChildren(t, nodes);
 		this.observeRows(nodes);
 		if (keepFocus?.isConnected) keepFocus.focus({ preventScroll: true });
+		if (menuRow !== null && document.activeElement !== focused) this.focusMenuOf(menuRow);
+		this.editing?.sync();
 		const end = atBottom || this.toBottom;
 		const placed = !end && keep !== null && this.putRow(keep);
 		if (end) {
@@ -1144,9 +1201,11 @@ export class AcpThread {
 		// that got its answer or finished.
 		const before = this.newIds.size;
 		for (const m of this.messages) {
-			const outcome = `${FINAL.has(m.state) ? m.state : ""}|${m.result_text ? "r" : ""}`;
+			// A cancellation is quiet: the person's own doing, or a notice of it.
+			const over = FINAL.has(m.state) && !isCancelled(m);
+			const outcome = `${over ? m.state : ""}|${m.result_text ? "r" : ""}`;
 			const prev = this.shownOutcome.get(m.id);
-			if (!end && this.shownMax > 0) {
+			if (!end && this.shownMax > 0 && !this.isCancelNotice(m)) {
 				if (prev === undefined ? m.id > this.shownMax : prev !== outcome && outcome !== "|")
 					this.newIds.add(m.id);
 			}
@@ -1252,7 +1311,8 @@ export class AcpThread {
 				if (row.getBoundingClientRect().top >= bottom)
 					for (const id of (row.dataset.ids ?? "").split(" ")) {
 						const m = byId.get(Number(id));
-						if (m && isUnread(m, this.dividerAt ?? null)) this.newIds.add(m.id);
+						if (m && !this.isCancelNotice(m) && isUnread(m, this.dividerAt ?? null))
+							this.newIds.add(m.id);
 					}
 		}
 		this.held = null;
@@ -1426,7 +1486,16 @@ export class AcpThread {
 			asking: this.openQuestionOf(m.id),
 			login: this.auth.get(m.to_id) === true,
 			activity: this.lastActivity(m.id),
+			stopped: this.isStopped(m.to_id),
+			cancelling: this.cancelling.has(m.id),
 		});
+	}
+
+	/** The notice of a cancelled consult to the agent that asked: never news. */
+	private isCancelNotice(m: AcpMessage): boolean {
+		if (m.kind !== "reply") return false;
+		const consult = this.messages.find((x) => x.id === m.reply_to) ?? null;
+		return noticeOf(m, consult) === "cancelled";
 	}
 
 	private topicSig(it: TopicItem): string {
@@ -1447,13 +1516,19 @@ export class AcpThread {
 				m.created_at,
 				m.finished_at,
 				m.recovery_of ?? null,
-				this.rowState(m).label,
+				m.attempts,
+				m.cancelled_at ?? null,
+				m.edited_at ?? null,
+				this.rowState(m),
 				this.messages.find((x) => x.recovery_of === m.id)?.result_text ? "r" : "",
 				[...this.questions.values()]
 					.filter((q) => q.message_id === m.id)
 					.map((q) => `${q.id}:${q.state}`),
 			]),
-			it.kind === "reply" ? (it.consult?.id ?? null) : null,
+			it.kind === "reply"
+				? it.consult && [it.consult.id, it.consult.state, it.consult.cancelled_at ?? null]
+				: null,
+			it.kind === "post" || it.kind === "consult" ? this.menuSig(it) : null,
 			this.onOpenWork !== null,
 			this.onOpenTask !== null,
 		]);
@@ -1462,9 +1537,9 @@ export class AcpThread {
 	private topicItemEl(it: TopicItem): HTMLElement {
 		switch (it.kind) {
 			case "post":
-				return this.postEl(it.messages);
+				return this.postEl(it.messages, it.key);
 			case "consult":
-				return this.consultEl(it.message);
+				return this.consultEl(it.message, it.key);
 			case "system":
 				return this.noteEl(it.message);
 			case "reply":
@@ -1475,24 +1550,24 @@ export class AcpThread {
 	}
 
 	/** The person's message: «Vos → …», what was said, one state row per recipient. */
-	private postEl(ms: AcpMessage[]): HTMLElement {
+	private postEl(ms: AcpMessage[], key: string): HTMLElement {
 		const first = ms[0]!;
 		const art = el("article", "acp-msg acp-turn acp-mine acp-post");
 		art.dataset.state = first.state;
 		const said = el("div", "acp-bubble acp-out");
 		const head = el("div", "acp-msg-head");
 		const who = el("span", "acp-msg-who");
-		const names = ms.map((m) => `@${m.to_id}`).join(", ");
+		const to = ms.map((m) => `@${m.to_id}`).join(", ");
 		who.append("Vos ");
-		if (isTeamPost(ms)) {
+		if (isTeamPost(ms, this.sameSend(first).length)) {
 			const team = el("span", "acp-team-to", `→ Todo el equipo (${ms.length})`);
-			team.title = names;
-			team.setAttribute("aria-label", `→ Todo el equipo: ${names}`);
+			team.title = to;
+			team.setAttribute("aria-label", `→ Todo el equipo: ${to}`);
 			who.append(team);
-		} else who.append(`→ ${names}`);
+		} else who.append(`→ ${to}`);
 		head.append(who);
 		for (const m of ms) head.append(...this.placeChips(m, head));
-		head.append(el("span", "acp-msg-time", time(first.created_at)));
+		head.append(timeEl(ms), ...this.menuBtn(ms, key));
 		said.append(head, el("pre", "acp-msg-body", first.body), this.statusEl(ms));
 		art.append(said);
 		for (const m of ms)
@@ -1521,6 +1596,7 @@ export class AcpThread {
 			}
 			return line;
 		}
+		const firstCancelled = ms.find(isCancelled);
 		const ul = el("ul", "acp-rs-list");
 		ul.setAttribute("aria-label", "Estado por destinatario");
 		for (const { m, st } of states) {
@@ -1528,7 +1604,27 @@ export class AcpThread {
 			li.dataset.agent = m.to_id;
 			li.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
 			const state = el("span", "acp-rs-state");
-			state.append(el("span", "acp-rs-dot"), el("span", "acp-rs-label", st.label));
+			const label = el("span", "acp-rs-label");
+			if (st.parts) label.append(...st.parts.map((p) => this.waitPartEl(p, m)));
+			else label.textContent = st.label;
+			if (st.kind === "cancelled") {
+				label.title = `Cancelado a las ${time(m.cancelled_at ?? "")}`;
+				const dash = el("span", "acp-rs-dash", "–");
+				dash.setAttribute("aria-hidden", "true");
+				state.append(dash, label);
+				if (m === firstCancelled && this.canReuse(m)) {
+					const use = el("button", "acp-link acp-use-text", "usar el texto");
+					use.type = "button";
+					use.addEventListener("click", () =>
+						this.useText(
+							m.body,
+							ms.filter(isCancelled).map((x) => x.to_id),
+							use,
+						),
+					);
+					state.append(" · ", use);
+				}
+			} else state.append(el("span", "acp-rs-dot"), label);
 			li.append(avatarOf(m.to_id), el("span", "acp-rs-name", `@${m.to_id}`), state);
 			if (st.kind === "done" && m.result_text) {
 				const ver = el("button", "acp-link", "ver");
@@ -1556,7 +1652,7 @@ export class AcpThread {
 	}
 
 	/** «@a consulta a @b», its answer nested in it (`reply_to`). */
-	private consultEl(m: AcpMessage): HTMLElement {
+	private consultEl(m: AcpMessage, key: string): HTMLElement {
 		const art = el("article", "acp-msg acp-consult acp-topic-consult");
 		art.dataset.state = m.state;
 		const said = el("div", "acp-bubble acp-in");
@@ -1564,7 +1660,7 @@ export class AcpThread {
 		const head = el("div", "acp-msg-head");
 		head.append(agentId(m.from_id), el("span", "acp-msg-to", `consulta a @${m.to_id}`));
 		head.append(...this.placeChips(m));
-		head.append(el("span", "acp-msg-time", time(m.created_at)));
+		head.append(timeEl([m]), ...this.menuBtn([m], key));
 		said.append(head, agentText(m.body));
 		if (m.result_text) {
 			const nested = el("div", "acp-nested acp-voice");
@@ -1615,6 +1711,30 @@ export class AcpThread {
 	private replyEl(m: AcpMessage, consult: AcpMessage | null): HTMLElement {
 		const art = el("article", "acp-msg acp-reply");
 		art.dataset.state = m.state;
+		const notice = noticeOf(m, consult);
+		if (consult && notice) {
+			art.append(
+				el(
+					"div",
+					"acp-late",
+					`↳ Shared Terminal avisó a @${m.to_id} que su consulta a @${m.from_id} ${
+						notice === "cancelled" ? "fue cancelada" : "no terminó"
+					}`,
+				),
+			);
+			return art;
+		}
+		if (notice) {
+			// Its consult is on an earlier page: the notice's own text.
+			const line = el("div", "acp-note-line");
+			line.append(
+				el("span", undefined, `Shared Terminal → @${m.to_id} · sobre la consulta a @${m.from_id}`),
+				el("span", "acp-msg-time", time(m.created_at)),
+			);
+			art.classList.add("acp-system", "acp-topic-note");
+			art.append(line, agentText(m.body));
+			return art;
+		}
 		if (consult) {
 			const line = el("div", "acp-late");
 			const go = el("button", "acp-link", "Ir a la respuesta");
@@ -1657,6 +1777,312 @@ export class AcpThread {
 		said.append(head, res);
 		art.append(said);
 		return art;
+	}
+
+	// ── A pending message: why it waits, cancel, edit (4.5) ─────────────
+
+	/** A piece of «en cola — …», a link where it leads somewhere. */
+	private waitPartEl(p: WaitPart, m: AcpMessage): Node {
+		const run = p.go && this.wayTo(p.go, m);
+		if (!run) {
+			if (!p.title) return document.createTextNode(p.text);
+			const s = el("span", undefined, p.text);
+			s.title = p.title;
+			return s;
+		}
+		const b = el("button", "acp-link", p.text);
+		b.type = "button";
+		if (p.title) b.title = p.title;
+		b.addEventListener("click", () => run(b));
+		return b;
+	}
+
+	private wayTo(
+		go: NonNullable<WaitPart["go"]>,
+		m: AcpMessage,
+	): ((opener: HTMLElement) => void) | null {
+		if (go.to === "inbox") return (b) => this.onOpenInbox(b);
+		if (go.to === "work") {
+			const open = this.onOpenWork;
+			return open && (() => open(m.to_id, go.work));
+		}
+		const { conversationId, messageId } = go;
+		if (messageId !== null && this.placeOf(messageId) !== "elsewhere")
+			return () => void this.revealMessage(messageId);
+		const open = this.onOpenTopic;
+		return conversationId && open ? () => open(conversationId, messageId) : null;
+	}
+
+	/** Every row known here of the send `m` is of (itself, with no client id). */
+	private sameSend(m: AcpMessage): AcpMessage[] {
+		if (!m.client_id) return [m];
+		return this.messages.filter((x) => x.client_id === m.client_id && x.from_id === m.from_id);
+	}
+
+	/** A topic that takes messages: what is written there may be changed or used again. */
+	private get writable(): boolean {
+		return (
+			this.source?.kind === "conversation" &&
+			!this.conversation?.archivedAt &&
+			this.composerMode !== "off"
+		);
+	}
+
+	private canReuse(m: AcpMessage): boolean {
+		return m.from_id === "owner" && this.writable;
+	}
+
+	/** What the ⋯ of the message showing `ms` offers now. */
+	private pendingOf(ms: AcpMessage[]): { cancel: AcpMessage[]; edit: AcpMessage[] } {
+		if (!ms.some(canCancel)) return { cancel: [], edit: [] };
+		const cancel = this.sameSend(ms[0]!).filter(canCancel);
+		return { cancel, edit: this.writable ? ms.filter(canEdit) : [] };
+	}
+
+	private menuSig(it: Extract<TopicItem, { kind: "post" | "consult" }>): unknown {
+		const p = this.pendingOf(itemMessages(it));
+		return [
+			p.cancel.map((m) => [m.id, this.cancelling.has(m.id)]),
+			p.edit.map((m) => m.id),
+			this.writable,
+		];
+	}
+
+	/** The ⋯ of a message with something pending (none: no button). */
+	private menuBtn(ms: AcpMessage[], key: string): HTMLElement[] {
+		const { cancel } = this.pendingOf(ms);
+		if (!cancel.length) return [];
+		let b = this.menus.get(key);
+		if (!b) {
+			b = el("button", "acp-msg-menu", "⋯");
+			b.type = "button";
+			b.setAttribute("aria-label", "Acciones del mensaje pendiente");
+			b.title = "Acciones del mensaje pendiente";
+			b.setAttribute("aria-haspopup", "menu");
+			b.addEventListener("click", () => this.openMenu(key));
+			this.menus.set(key, b);
+		}
+		// Not `disabled`: that would take the focus off it.
+		if (cancel.some((m) => this.cancelling.has(m.id))) b.setAttribute("aria-disabled", "true");
+		else b.removeAttribute("aria-disabled");
+		return [b];
+	}
+
+	private openMenu(key: string): void {
+		const btn = this.menus.get(key);
+		const it = topicTimeline(this.messages).find((x) => x.key === key);
+		if (!btn || !it || btn.getAttribute("aria-disabled") === "true") return;
+		const ms = itemMessages(it);
+		const { cancel, edit } = this.pendingOf(ms);
+		if (!cancel.length) return;
+		const gen = this.gen;
+		const consult = it.kind === "consult";
+		const several = this.sameSend(ms[0]!).length > 1;
+		const group = cancel.length > 1;
+		openActionMenu({
+			title: "Mensaje pendiente",
+			opener: btn,
+			anchor: btn,
+			anchorAlign: "end",
+			items: consult
+				? [{ id: "consult", label: "Cancelar la consulta…" }]
+				: [
+						...(edit.length ? [{ id: "edit", label: "Editar el mensaje" }] : []),
+						...(several
+							? cancel.map((m, i) => ({
+									id: `c:${m.id}`,
+									label: `Cancelar para @${m.to_id}`,
+									sepBefore: group && i === 0 && edit.length > 0,
+								}))
+							: [{ id: `c:${cancel[0]!.id}`, label: "Cancelar el mensaje" }]),
+						...(group
+							? [{ id: "all", label: `Cancelar para los ${cancel.length} pendientes` }]
+							: []),
+					],
+			onClose: () => {
+				// The row may have changed under the menu: its ⋯ may be gone.
+				if (gen === this.gen && (document.activeElement ?? document.body) === document.body)
+					this.focusMenuOf(key);
+			},
+			onPick: (id) => {
+				if (gen !== this.gen) return;
+				if (id === "edit") this.openEditor(ms, key);
+				else if (id === "all") void this.cancel(cancel, true);
+				else if (id === "consult") void this.cancelConsult(cancel[0]!);
+				else
+					void this.cancel(
+						cancel.filter((m) => `c:${m.id}` === id),
+						false,
+					);
+			},
+		});
+	}
+
+	/** The focus after a ⋯: it, if it is still there; else its row's «usar el texto»; else the thread. */
+	private focusMenuOf(key: string): void {
+		const t = this.threadEl;
+		const row = t.querySelector<HTMLElement>(`:scope > [data-anchor="${CSS.escape(key)}"]`);
+		const to = row?.querySelector<HTMLElement>(".acp-msg-menu, .acp-use-text");
+		if (to) {
+			to.focus({ preventScroll: true });
+			return;
+		}
+		t.tabIndex = -1;
+		t.addEventListener("blur", () => t.removeAttribute("tabindex"), { once: true });
+		t.focus({ preventScroll: true });
+	}
+
+	private async cancelConsult(m: AcpMessage): Promise<void> {
+		const ok = await confirmDialog({
+			title: "¿Cancelar la consulta?",
+			message: `@${m.from_id} le preguntó a @${m.to_id} y espera su respuesta. No se ejecuta, y @${m.from_id} recibe un aviso de que fue cancelada.`,
+			confirmLabel: "Cancelar la consulta",
+			cancelLabel: "Volver",
+		}).catch(() => false);
+		if (ok) await this.cancel([m], false);
+	}
+
+	/**
+	 * Cancels `targets` (all of one send when `group`). Never optimistic: the
+	 * rows say «cancelando…» until the server's answer, or a frame, says more.
+	 */
+	private async cancel(targets: AcpMessage[], group: boolean): Promise<void> {
+		const first = targets[0];
+		if (!first) return;
+		const gen = this.gen;
+		const mark = this.liveTick;
+		for (const m of targets) this.cancelling.add(m.id);
+		this.changed();
+		try {
+			const r = await acpCancel(first.id, group);
+			if (gen === this.gen) this.layChange(mark, r);
+			if (group) {
+				const asked = new Set(targets.map((m) => m.id));
+				const said = cancelledText(
+					r.changed,
+					r.notPending.filter((m) => asked.has(m.id)),
+				);
+				showToast(said.text, said.error);
+			} else
+				showToast(
+					(r.changed[0]?.attempts ?? 0) > 0
+						? "Cancelado: no se vuelve a ejecutar"
+						: "Cancelado: no se va a ejecutar",
+				);
+		} catch (err) {
+			const e = err as { status?: number; body?: AcpNotPending & { notPending?: AcpNotPending[] } };
+			if (e.status === 409 && e.body) {
+				if (gen === this.gen) this.layRefusal(mark, e.body);
+				const said = group ? cancelledText([], []).text : notCancelledText(first.to_id, e.body);
+				if (said !== null) showToast(said, true);
+			} else if (e.status === 404) {
+				if (gen === this.gen) await this.reload();
+				showToast("El mensaje ya no existe", true);
+			} else {
+				// It may have been cancelled: what the server says is read, never guessed.
+				if (gen === this.gen) await this.reload();
+				showToast("No se pudo confirmar si se canceló. Mirá el estado del mensaje.", true);
+			}
+		} finally {
+			for (const m of targets) this.cancelling.delete(m.id);
+			this.refreshAgentsSoon(0);
+			this.changed();
+		}
+	}
+
+	/** The rows a cancel or an edit answered with (a newer frame stays). */
+	private layChange(mark: number, r: AcpPendingChange): void {
+		for (const row of r.changed) if (this.relevant(row)) this.layAnswer(mark, { row });
+		this.layStates(mark, r.notPending);
+		this.changed();
+	}
+
+	/** A 409: the rows as it says they are, and the page read again for the rest of them. */
+	private layRefusal(mark: number, r: AcpNotPending & { notPending?: AcpNotPending[] }): void {
+		this.layStates(mark, r.notPending ?? [r]);
+		this.changed();
+		void this.reload();
+	}
+
+	private layStates(mark: number, list: readonly AcpNotPending[]): void {
+		for (const n of list) {
+			const cur = this.messages.find((m) => m.id === n.id);
+			if (cur && cur.state !== n.state)
+				this.layAnswer(mark, { row: { ...cur, state: n.state, cancelled_at: n.cancelled_at } });
+		}
+	}
+
+	private openEditor(ms: AcpMessage[], key: string): void {
+		const gen = this.gen;
+		const first = ms.find(canEdit);
+		if (!first) return;
+		const sent = this.sameSend(first);
+		// A long message went as one attachment per recipient: each its own text.
+		const others = sent.filter((m) => canEdit(m) && m.body !== first.body);
+		const group = sent.length > 1 && others.length === 0;
+		const ids = (group ? sent : [first]).map((m) => m.id);
+		const targets = (group ? sent : [first]).filter(canEdit).map((m) => m.to_id);
+		const rows = () => this.messages.filter((m) => ids.includes(m.id));
+		let mark = 0;
+		this.editing = openEdit({
+			id: first.id,
+			body: first.body,
+			group,
+			maxBytes: this.maxBytes,
+			opener: this.menus.get(key) ?? null,
+			rows,
+			sent: () => {
+				mark = this.liveTick;
+			},
+			onChanged: (r) => {
+				if (gen === this.gen) this.layChange(mark, r);
+				this.refreshAgentsSoon(0);
+			},
+			onRefused: (r) => {
+				if (gen === this.gen) this.layRefusal(mark, r);
+			},
+			passOn: (text) => {
+				if (gen === this.gen) this.useText(text, targets, null);
+				else
+					void copyText(text).then((ok) =>
+						showToast(ok ? "Copié el texto al portapapeles" : "No se pudo copiar el texto", !ok),
+					);
+			},
+			onClose: () => {
+				this.editing = null;
+				if (gen === this.gen && (document.activeElement ?? document.body) === document.body)
+					this.focusMenuOf(key);
+			},
+		});
+	}
+
+	/**
+	 * «usar el texto»: into the message box, with its recipients; nothing is
+	 * sent. Over another draft it goes to the clipboard.
+	 */
+	private useText(text: string, to: readonly string[], origin: HTMLElement | null): void {
+		const busy = this.input.value.trim() !== "";
+		if (this.composerMode !== "on" || busy) {
+			const gen = this.gen;
+			void copyText(text, origin).then((ok) => {
+				if (ok)
+					showToast(
+						busy
+							? "El cuadro ya tiene texto: lo copié al portapapeles"
+							: "Copié el texto al portapapeles",
+					);
+				else if (gen === this.gen && this.composerMode === "on") {
+					// No clipboard: after what is in the field, never instead of it.
+					this.input.value = `${this.input.value}\n\n${text}`;
+					this.changed();
+				} else showToast("No se pudo copiar el texto", true);
+			});
+			return;
+		}
+		this.input.value = text;
+		for (const n of to) this.addChip(n);
+		this.input.focus();
+		this.changed();
 	}
 
 	/** What a message belongs to: its work and its task (one chip per task in `head`). */
@@ -1965,16 +2391,8 @@ export class AcpThread {
 	private renderHint(): void {
 		const parts: string[] = [];
 		if (this.sending) parts.push(this.sending > 1 ? `Enviando (${this.sending})…` : "Enviando…");
-		// UTF-8 takes at most 3 bytes per UTF-16 unit: below that bound nothing
-		// can be near the limit, and typing does not encode the text each key.
-		const text = this.input.value;
-		if (text.length * 3 >= this.maxBytes * 0.8) {
-			const bytes = new TextEncoder().encode(text).length;
-			const kib = (n: number) => `${Math.ceil(n / 1024)} KiB`;
-			if (bytes > this.maxBytes)
-				parts.push(`${kib(bytes)}: supera ${kib(this.maxBytes)}, se envía como adjunto`);
-			else if (bytes >= this.maxBytes * 0.8) parts.push(`${kib(bytes)} de ${kib(this.maxBytes)}`);
-		}
+		const size = sizeNote(this.input.value, this.maxBytes);
+		if (size.text) parts.push(size.over ? `${size.text}, se envía como adjunto` : size.text);
 		this.toLine.textContent = parts.join(" · ");
 		this.toLine.hidden = parts.length === 0;
 		this.surface.classList.toggle("is-sending", this.sending > 0);
@@ -2124,13 +2542,7 @@ export class AcpThread {
 				const chip = el("span", "acp-chip");
 				chip.setAttribute("role", "listitem");
 				chip.style.setProperty("--acp-hue", String(agentHue(n)));
-				const busy = busyElsewhere(this.agents.get(n), this.topicId(), this.titleOf);
 				chip.append(avatarOf(n), el("span", "acp-chip-name", `@${n}`));
-				if (busy) {
-					const b = el("span", "acp-chip-busy", busy.startsWith("ocupado") ? "ocupado" : "espera");
-					b.title = busy;
-					chip.append(b);
-				}
 				chip.append(
 					this.chipX(`Quitar a @${n}`, () =>
 						this.setChips({ team: false, agents: c.agents.filter((x) => x !== n) }),
@@ -2146,12 +2558,6 @@ export class AcpThread {
 			chip.title = "Mencionado al principio del mensaje";
 			chip.style.setProperty("--acp-hue", String(agentHue(n)));
 			chip.append(avatarOf(n), el("span", "acp-chip-name", `@${n}`));
-			const busy = busyElsewhere(this.agents.get(n), this.topicId(), this.titleOf);
-			if (busy) {
-				const b = el("span", "acp-chip-busy", busy.startsWith("ocupado") ? "ocupado" : "espera");
-				b.title = busy;
-				chip.append(b);
-			}
 			nodes.push(chip);
 		}
 		// A leading mention that is not an agent of the project: the send
@@ -2177,54 +2583,19 @@ export class AcpThread {
 			if (!r.unknown.length) nodes.push(el("span", "acp-to-empty", "Elegí a quién con + o @"));
 		}
 		this.chipBox.replaceChildren(...nodes);
-		// Under the field: who it reaches, and who will queue it (dato real: /agents).
-		// At most two lines (one each; CSS cuts the end — a topic's title — on a phone).
-		// With a phone's keyboard up (`html[data-kb=open]`, acp-topic.css) only a
-		// short queue line shows — names, no topic — and the reach line goes: both
-		// variants are in the DOM and CSS picks one, so the keyboard opening or
-		// closing renders nothing (the thread's box change alone moves nothing).
-		const lines: HTMLElement[] = [];
-		const to = r.error ? [] : r.to;
-		if (c.team && names.length)
-			lines.push(
-				el(
-					"div",
-					"acp-to-note acp-to-reach",
-					`Llega a ${names.map((n) => `@${n}`).join(", ")}, a cada uno por separado.`,
-				),
-			);
-		const queued = to.flatMap((n) => {
-			const busy = busyElsewhere(this.agents.get(n), this.topicId(), this.titleOf);
-			return busy ? [{ n: `@${n}`, full: `@${n} (${busy})` }] : [];
-		});
-		if (queued.length) {
-			const lead = queued.length > 1 ? "Les" : "Le";
-			const full = queued.map((q) => q.full);
-			lines.push(
-				el(
-					"div",
-					"acp-to-note acp-to-queue",
-					`${lead} queda en cola a ${
-						full.length > 1 ? `${full.slice(0, -1).join(", ")} y ${full.at(-1)}` : full[0]
-					}.`,
-				),
-				el(
-					"div",
-					"acp-to-note acp-to-queue-short",
-					`${lead} queda en cola a ${queueShort(queued.map((q) => q.n))}.`,
-				),
-			);
-		}
-		this.toLines.replaceChildren(...lines);
-		// The folded line: the same facts, short («A cada uno por separado · @dev en cola»).
-		const sum: string[] = [];
-		if (c.team && names.length) sum.push("A cada uno por separado");
-		if (queued.length) sum.push(`${queueShort(queued.map((q) => q.n))} en cola`);
-		const said = sum.join(" · ");
-		if (this.toSum.textContent !== said) this.toSum.textContent = said;
-		this.toNotes.hidden = lines.length === 0;
+		// Under the field: who it reaches. Not whether it will wait: that is the
+		// backend's to say, once the message exists (its row).
+		const reach = c.team && names.length > 0;
+		const said = reach
+			? `Llega a ${names.map((n) => `@${n}`).join(", ")}, a cada uno por separado.`
+			: "";
+		if (this.toLines.textContent !== said)
+			this.toLines.replaceChildren(...(said ? [el("div", "acp-to-note acp-to-reach", said)] : []));
+		const sum = reach ? "A cada uno por separado" : "";
+		if (this.toSum.textContent !== sum) this.toSum.textContent = sum;
+		this.toNotes.hidden = !reach;
 		// Notes that come back (another recipient, another topic) start folded.
-		if (lines.length === 0) this.foldNotes();
+		if (!reach) this.foldNotes();
 	}
 
 	/** Folds (or unfolds) the notes' one line on a touch screen. */
@@ -2630,6 +3001,18 @@ function time(iso: string): string {
 		: d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
+/** A message's time, «· editado» for good once its text was changed. */
+function timeEl(ms: readonly AcpMessage[]): HTMLElement {
+	const t = el("span", "acp-msg-time", time(ms[0]!.created_at));
+	const at = ms.find((m) => m.edited_at)?.edited_at;
+	if (at) {
+		const e = el("span", "acp-msg-edited", "editado");
+		e.title = `Editado a las ${time(at)}, antes de que empezara`;
+		t.append(" · ", e);
+	}
+	return t;
+}
+
 function agentId(name: string): HTMLElement {
 	const id = el("span", "acp-msg-who acp-agent-id");
 	// The hook of an agent's menu in a topic (acpConversation.ts).
@@ -2665,13 +3048,6 @@ interface ReadingPlace {
 }
 
 /** "3 mensajes nuevos": the count of the end button and its announcement. */
-/** «@dev», «@dev y @qa», «@dev, @qa y 1 más»: the keyboard-up queue line's names. */
-function queueShort(names: readonly string[]): string {
-	if (names.length === 1) return names[0]!;
-	if (names.length === 2) return `${names[0]} y ${names[1]}`;
-	return `${names[0]}, ${names[1]} y ${names.length - 2} más`;
-}
-
 function newText(n: number): string {
 	return `${n} ${n === 1 ? "mensaje nuevo" : "mensajes nuevos"}`;
 }
