@@ -199,10 +199,16 @@ async function audit(names = Object.keys(known)) {
 	const rows = [];
 	for (const n of names) rows.push(...(await pages(n)));
 	const ran = rows.filter((m) => m.started_at && m.state !== "pending");
-	// An interrupted run ends where its report takes its place: the report is written milliseconds before it is ended,
-	// and nothing of it was running any more (its runner is the one that asks).
-	const reportAt = new Map(ran.filter((m) => m.recovery_of).map((m) => [m.recovery_of, Date.parse(m.started_at)]));
-	const iv = (m) => [Date.parse(m.started_at), Math.min(m.finished_at ? Date.parse(m.finished_at) : Date.now(), m.state === "uncertain" ? (reportAt.get(m.id) ?? Infinity) : Infinity)];
+	// The report on an interrupted run is written `running` in its slot milliseconds BEFORE that run is ended (#887): the
+	// one overlap allowed, of that pair, in that slot, ≤ 100 ms. Any other is a violation, as is a longer one.
+	const reportOf_ = new Map(ran.filter((m) => m.recovery_of).map((m) => [m.recovery_of, m]));
+	const iv = (m) => {
+		const from = Date.parse(m.started_at);
+		const end = m.finished_at ? Date.parse(m.finished_at) : Date.now();
+		const r = m.state === "uncertain" ? reportOf_.get(m.id) : null;
+		const gap_ = r ? end - Date.parse(r.started_at) : 0;
+		return [from, r && r.slot === m.slot && gap_ > 0 && gap_ <= 100 ? Date.parse(r.started_at) : end];
+	};
 	const bad = { I1: [], I3: [], slot: [], cap: [], fifo: [], count: [] };
 	const peak = (ms) => {
 		let now = 0;
@@ -564,15 +570,33 @@ const SECTIONS = {
 		for (let i = 0; i < 3; i++) {
 			const a = await send(S, "esperá 25", K[0]);
 			await inTurn(S, a);
-			const queued = [await send(S, "esperá 6", K[1]), await send(S, "esperá 6", K[2])];
+			const queued = [await send(S, "esperá 30", K[1]), await send(S, "esperá 6", K[2])];
 			const run = await msg(a.id);
 			await killRunners(S, [run.slot]);
 			const ad = await done(a, 60_000);
 			const r = await reportOf(a.id);
 			const qd = await all(queued, 120_000);
-			inv(`opción apagada y otra conversación en fila (${i + 1}/3): el informe no se pierde`, ad.state === "uncertain" && r?.state === "done" && r.conversation_id === K[0], r ? `#${r.id} ${r.state}` : "sin informe");
+			const all_ = (await pages(S)).filter((m) => m.recovery_of === a.id);
+			inv(`opción apagada y otra conversación, más larga, en fila (${i + 1}/3): exactamente un informe, del mismo slot y conversación`, ad.state === "uncertain" && ad.attempts === 1 && all_.length === 1 && r?.state === "done" && r.slot === run.slot && r.conversation_id === K[0], `informes ${all_.map((m) => `#${m.id} ${m.state} slot ${m.slot} (era ${run.slot})`).join(" ") || "ninguno"}`);
 			inv("…y la fila sigue", qd.every((m) => m.state === "done"));
 			neu("…el informe toma el lugar: nada entra entre la interrupción y él", !!r && qd.every((m) => m.started_at >= r.finished_at), r ? gap(r, qd[0]) : "");
+		}
+		// Killed again before the report's prompt left: it goes back to the queue and is not lost (it may come after Y).
+		{
+			const a = await send(S, "esperá 25", K[0]);
+			await inTurn(S, a);
+			const y = await send(S, "esperá 20", K[1]);
+			const slot = (await msg(a.id)).slot;
+			await killRunners(S, [slot]);
+			const first = await waitFor(async () => (await pages(S)).find((m) => m.recovery_of === a.id && m.state === "running"), 40_000, 100);
+			// Within STARTUP_WINDOW_MS (3 s) of its open: nothing was sent to the agent yet.
+			await sleep(700);
+			const again = await killRunners(S, [slot]);
+			const r = await waitFor(async () => (await pages(S)).find((m) => m.recovery_of === a.id && m.state === "done"), 150_000, 1_000);
+			const yd = await done(y, 120_000);
+			const rs_ = (await pages(S)).filter((m) => m.recovery_of === a.id);
+			neu("reinicio otra vez antes del prompt del informe: vuelve a la cola y termina, uno solo", !!first && again === 1 && rs_.length === 1 && r?.state === "done" && (await msg(a.id)).state === "uncertain" && (await msg(a.id)).attempts === 1, rs_.map((m) => `#${m.id} ${m.state}/${m.attempts} ${short(m.note, 60)}`).join(" | ") || "sin informe");
+			inv("…y la fila sigue", yd.state === "done");
 		}
 		if (process.env.NO_STOP) return skip("stop/start de la sesión", "NO_STOP");
 		const st = [await send(P, "esperá 30", K[0]), await send(P, "esperá 30", K[1])];

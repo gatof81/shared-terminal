@@ -57,7 +57,7 @@ auditor sobre todos los mensajes y los adaptadores: I1, I2, I3, I4, I5 e I9.
 | `late` | una tarea aparece con el claim en espera: el mensaje reclamado vuelve a la cola | lo devuelto sale por otro slot en < 25 s; la sesión con la tarea no cambia de slot; la carrera se dio de verdad |
 | `cred` | 18 `st send` simultáneos desde 2 conversaciones y un trabajo con el id de una de ellas; proceso que sobrevive a su mensaje; credencial de sesión | 18/18 atribuidos y 18/18 respuestas en su sesión; el sobreviviente, rechazado; 3 credenciales distintas; 403 en las rutas del runner; adaptador sin ST_TOKEN |
 | `caps` | bajar y subir `max_concurrency` con sesiones abiertas | contadores +1; 0 sesiones abiertas en dos adaptadores |
-| `restart` | backend SIGTERM y SIGKILL con conversaciones en paralelo; un runner muerto; los 3; opción apagada y otra conversación en fila (3 veces); contenedor detenido | todos `done` con un intento; un `uncertain` y un informe por interrumpido, en su conversación, en ≤ 90 s; ningún reenvío |
+| `restart` | backend SIGTERM y SIGKILL con conversaciones en paralelo; un runner muerto; los 3; opción apagada y otra conversación en fila (3 veces); contenedor detenido | todos `done` con un intento; un `uncertain` y un informe por interrumpido, en su conversación, en ≤ 90 s; con la opción apagada y otra conversación más larga en fila, el informe termina antes de que ella empiece (3 de 3), uno solo, mismo slot; muerto otra vez antes del prompt del informe, sale uno solo, después; ningún reenvío |
 | `cancel` | cancelar, editar, grupo, pedido de un agente; ≥ 100 rondas cancelar/claim y 200 editar/claim | 0 violaciones de I8; cada final en ≥ 5 % de las rondas; un solo aviso al remitente |
 | `wait` | cada motivo provocado; muestreo cada 250 ms bajo carga contra lo que corre; el motivo cambia con la condición y se avisa por `/ws/acp` | motivo y `by` correctos; 0 discrepancias; `starting` ≤ 3 s |
 | `load` | 4 agentes (3, 4, 2 y 1 slots), 26 sesiones, 4 rondas, tope global 6 | evitable ≤ 1 % de la espera de los agentes en paralelo; reclamado con capacidad en ≤ 500 ms (p99) y ≤ 3 s (máx); 0 inversiones > 1,5 s; sin inanición: un elegible con su slot libre deja pasar a lo sumo tantos cupos como slots hay en total (los que esperan se atienden por antigüedad); 0 OOM. Corrida larga saturada: `ROUNDS=10` |
@@ -105,6 +105,7 @@ recuperación ≤ +5 s sobre el build anterior; CPU media del backend ≤ +25 %.
 
 - Bajar `maxConcurrency` con un proceso persistente en el slot que queda afuera: otro slot puede tomar esa clave y reanudarla termina el proceso (excepción de I6). Ningún escenario lo provoca; `caps` baja el tope sin procesos.
 - Entre el claim y el `release` de un slot con una tarea recién aparecida hay una ventana de un viaje.
+- Si el runner se corta entre la reserva del informe y su prompt, el informe vuelve a `pending` y sale después de lo que esperaba: se demora, no se pierde.
 - Un runner viejo que no se reemplazó (slot retenido por un proceso) usa la credencial vieja: 401/403 en su `st` mientras viva el proceso. El deploy pide `heldBy` vacío además de cero pendientes.
 
 ### `session/resume` (adaptador real)
