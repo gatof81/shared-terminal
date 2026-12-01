@@ -899,6 +899,7 @@ const SECTIONS = {
 		const ran = rows.filter((m) => m.started_at).map((m) => ({ m, s: Date.parse(m.started_at), f: m.finished_at ? Date.parse(m.finished_at) : T1 })).sort((x, y) => x.s - y.s);
 		const total_ = names.reduce((x, n) => x + capsUsed[n].cap, 0);
 		let worst = { n: 0, id: null };
+		let waitMax = 0; // ms as its agent's oldest that may run, its slot free all along
 		for (const n of [P1, P2]) {
 			const mine = ran.filter((r) => r.m.to_id === n && r.m.created_at >= new Date(T0).toISOString());
 			for (const o of mine) {
@@ -912,10 +913,11 @@ const SECTIONS = {
 					const on = mine.filter((x) => x.s < r.s && x.f > r.s);
 					if (on.length < capsUsed[n].cap && !on.some((x) => x.m.slot === o.m.slot)) passed++;
 				}
+				if (passed) waitMax = Math.max(waitMax, o.s - Math.max(ready, ...mine.filter((x) => x.m.slot === o.m.slot && x.f <= o.s).map((x) => x.f)));
 				if (passed > worst.n) worst = { n: passed, id: o.m.id };
 			}
 		}
-		neu(`sin inanición: ningún elegible deja pasar más cupos que slots hay (${total_})`, worst.n <= total_, `peor ${worst.n}${worst.id ? ` (#${worst.id})` : ""}`);
+		neu(`sin inanición: ningún elegible deja pasar más cupos que slots hay (${total_})`, worst.n <= total_, `peor ${worst.n}${worst.id ? ` (#${worst.id})` : ""}, espera de hasta ${(waitMax / 1000).toFixed(1)} s`);
 		console.log(`     uso de slots: ${names.map((n) => `${n.split("-")[1]} ${(100 * an.agents[n].slotUse).toFixed(0)} % (pico ${an.agents[n].peak}/${an.agents[n].cap})`).join(" · ")}`);
 		console.log(`     duración ${((T1 - T0) / 1000).toFixed(0)} s · espera p50/p90 ${an.total.wait.p50}/${an.total.wait.p90} ms · uso de ACP_MAX_RUNNING ${(100 * an.total.globalUse).toFixed(0)} % · evitable total ${(an.total.avoidableMs / 1000).toFixed(0)} s · recuperable ${(an.total.recoverableSlotMs / 1000).toFixed(0)} s`);
 		for (const n of names) {
