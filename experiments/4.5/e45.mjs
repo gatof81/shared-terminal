@@ -569,6 +569,7 @@ const SECTIONS = {
 			const qd = await all(queued, 120_000);
 			inv(`opción apagada y otra conversación en fila (${i + 1}/3): el informe no se pierde`, ad.state === "uncertain" && r?.state === "done" && r.conversation_id === K[0], r ? `#${r.id} ${r.state}` : "sin informe");
 			inv("…y la fila sigue", qd.every((m) => m.state === "done"));
+			neu("…el informe toma el lugar: nada entra entre la interrupción y él", !!r && qd.every((m) => m.started_at >= r.finished_at), r ? gap(r, qd[0]) : "");
 		}
 		if (process.env.NO_STOP) return skip("stop/start de la sesión", "NO_STOP");
 		const st = [await send(P, "esperá 30", K[0]), await send(P, "esperá 30", K[1])];
