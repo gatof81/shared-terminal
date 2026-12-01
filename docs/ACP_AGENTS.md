@@ -734,6 +734,16 @@ session.
   as seen; a runner that left gets nothing claimed for it; shutdown answers every waiting claim and, from then on, no claim takes a message.
 - **Launch.** On every container start and at backend boot, the backend `docker exec`s the runner
   under `flock -n` inside a restart loop: two runners for one agent cannot run.
+- **Backend upgrade.** The new runner file is in place before the backend listens, but a runner that was
+  waiting asks first and looks at its file after. So a claim names its `contract` (`CONTRACT` in
+  `runner.mjs`, `RUNNER_CONTRACT` in `routes/acp.ts`; raise both when an answer changes meaning) and any
+  other gets an empty 204: an idle runner finds the new file within 2 s, its loop relaunches it 3 s
+  later, and the messages wait for it as `pending`. On a rollback, a runner that claims a message with
+  no session credential gives it back unsent. What this does not cover: a message `running` across the
+  upgrade keeps the credential its session was opened with (its `st` may be refused until it ends), and
+  a slot **held** by a process (`heldBy`) is not replaced while it lives — the messages of that key wait
+  until it ends or the session is restarted. Before an upgrade that raises the contract: nothing
+  `running` and `heldBy` empty in `GET /agents`.
 - **Watchdog.** Every `ACP_WATCHDOG_MS`, each running agent's loop is checked through its processes
   (no database call). Only a loop **proven dead** is relaunched; silence is never taken as death, a probe
   that cannot answer does nothing, and a runner alive without its loop is left alone (logged once). A
