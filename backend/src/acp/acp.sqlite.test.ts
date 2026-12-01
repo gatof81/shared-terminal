@@ -1256,31 +1256,32 @@ describe("ACP slots: contexts, caps and attribution (v24)", () => {
 		});
 		expect(o.body.map((q: { id: number }) => q.id)).toEqual([q2.body.id]);
 		// Slot 2 judges ITS message uncertain; slot 1's keeps running.
-		await call(as("multi"), "POST", `/runner/messages/${m2.id}/result`, {
-			state: "uncertain",
-			note: "x",
-		});
+		const interrupted = (slot: number, id: number, body: string | null = "[st-recovery] …") =>
+			call(as("multi"), "POST", `/runner/messages/${id}/interrupted`, { slot, note: "x", body });
+		// Only its own slot ends a run, and never without a report.
+		expect((await interrupted(1, m2.id)).status).toBe(409);
+		expect((await interrupted(2, m2.id, null)).status).toBe(400);
+		expect((await call(as("multi"), "GET", "/runner/running?slot=2")).body.id).toBe(m2.id);
+		const sys = await interrupted(2, m2.id);
 		expect((await call(as("multi"), "GET", "/runner/running?slot=1")).body.id).toBe(m1.id);
-		const system = (slot: number, recoveryOf?: number) =>
-			call(as("multi"), "POST", "/runner/system-message", {
-				slot,
-				body: "[st-recovery] …",
-				recoveryOf,
-			});
-		const sys = await system(2, m2.id);
 		expect(sys.body).toMatchObject({
 			slot: 2,
 			context: "a",
 			sessionToken: tokens["multi@a"],
 			state: "running",
 		});
-		// Never a second running message with a key or in a slot, nor in the main
-		// checkout while it is one at a time; and only about one's own message.
-		await acp.setMaxConcurrency(OWNER, "multi", 3);
-		expect((await system(3, m2.id)).status).toBe(409);
-		expect((await system(3, m1.id)).status).toBe(409);
-		expect((await system(3)).status).toBe(400);
-		await acp.setMaxConcurrency(OWNER, "multi", 2);
+		expect(db.prepare("SELECT state, note FROM agent_messages WHERE id = ?").get(m2.id)).toEqual({
+			state: "uncertain",
+			note: "x",
+		});
+		// Asked again (its answer was lost): the same report, never a second one.
+		expect((await interrupted(2, m2.id)).body.id).toBe(sys.body.id);
+		// The backend died between its two statements: the interrupted one is
+		// found first, and the same call finishes it.
+		db.prepare("UPDATE agent_messages SET state = 'running' WHERE id = ?").run(m2.id);
+		expect((await call(as("multi"), "GET", "/runner/running?slot=2")).body.id).toBe(m2.id);
+		expect((await interrupted(2, m2.id)).body.id).toBe(sys.body.id);
+		expect((await call(as("multi"), "GET", "/runner/running?slot=2")).body.id).toBe(sys.body.id);
 		await settle(sys.body.id);
 		await settle(m1.id);
 		await call(owner, "POST", `/questions/${q1.body.id}/answer`, { action: "cancel" });
@@ -1984,32 +1985,40 @@ describe("ACP sessions by key: parallel conversations (4.5)", () => {
 		for (const m of again) await settle(m.id);
 	});
 
-	it("an interrupted run: its report keeps to the main checkout's rule, in its own conversation", async () => {
+	it("an interrupted run: its report takes its place, so another conversation never gets in between", async () => {
 		await parallel(false);
 		const x = await post(X);
 		const y = await post(Y);
 		const all = () => Promise.all([claim(1), claim(2), claim(3)]);
 		const slot = (await all()).findIndex((c) => c.body?.id === x.id) + 1;
 		expect(slot).toBeGreaterThan(0);
-		await settle(x.id, "uncertain");
-		// Another slot takes Y first: the report waits for the main checkout.
-		expect((await all()).map((c) => c.body?.id)).toContain(y.id);
-		const report = () =>
-			call(as("par"), "POST", "/runner/system-message", {
-				slot,
-				body: "[st-recovery] …",
-				recoveryOf: x.id,
-			});
-		expect((await report()).status).toBe(409);
-		await settle(y.id);
-		const sys = (await report()).body;
-		expect(sys).toMatchObject({
+		// Every slot claims the moment the interrupted run ends.
+		const racing: unknown[] = [];
+		const real = acp.settle.bind(acp);
+		const spy = vi.spyOn(acp, "settle").mockImplementation(async (...a) => {
+			const row = await real(...a);
+			racing.push(...(await Promise.all([1, 2, 3].map((s) => acp.claim(a[0], s)))));
+			return row;
+		});
+		const sys = await call(as("par"), "POST", `/runner/messages/${x.id}/interrupted`, {
+			slot,
+			note: "x",
+			body: "[st-recovery] …",
+		});
+		spy.mockRestore();
+		expect(racing).toEqual([null, null, null]);
+		expect(sys.body).toMatchObject({
 			conversation_id: X,
 			recovery_of: x.id,
 			context: null,
+			state: "running",
+			slot,
 			sessionToken: acp.tokenFor(id, `c:${X}`),
 		});
-		await settle(sys.id);
+		expect((await all()).map((c) => c.status)).not.toContain(200);
+		await settle(sys.body.id);
+		expect((await all()).map((c) => c.body?.id)).toContain(y.id);
+		await settle(y.id);
 	});
 
 	it("a slot past a lowered cap claims nothing, is told to close its session, and its key goes to another", async () => {
@@ -2255,14 +2264,12 @@ describe("ACP conversations (v27)", () => {
 		await work("beto");
 		const m = (await call(as("beto"), "POST", "/runner/claim")).body;
 		expect(m.id).toBe(sent.body.id);
-		await call(as("beto"), "POST", `/runner/messages/${m.id}/result`, {
-			state: "uncertain",
-			note: "runner restarted",
-		});
-		const sys = await call(as("beto"), "POST", "/runner/system-message", {
-			body: "[st-recovery] …",
-			recoveryOf: m.id,
-		});
+		const interrupted = (id: number) =>
+			call(as("beto"), "POST", `/runner/messages/${id}/interrupted`, {
+				note: "runner restarted",
+				body: "[st-recovery] …",
+			});
+		const sys = await interrupted(m.id);
 		expect(sys.body).toMatchObject({
 			from_id: "system",
 			recovery_of: m.id,
@@ -2274,9 +2281,8 @@ describe("ACP conversations (v27)", () => {
 			text: "informe: nada hecho",
 		});
 		// Another agent's message is nothing to report on: refused.
-		const foreign = await call(as("beto"), "POST", "/runner/system-message", {
-			body: "[st-recovery] …",
-			recoveryOf: (
+		const foreign = await interrupted(
+			(
 				db
 					.prepare(
 						"SELECT id FROM agent_messages WHERE to_id = 'ana' AND conversation_id IS NOT NULL",
@@ -2285,7 +2291,7 @@ describe("ACP conversations (v27)", () => {
 					id: number;
 				}
 			).id,
-		});
+		);
 		expect(foreign.status).toBe(409);
 		const inbox = await call(owner, "GET", "/inbox");
 		expect(inbox.body.action.interrupted.map((x: MessageRowT) => x.id)).toContain(m.id);

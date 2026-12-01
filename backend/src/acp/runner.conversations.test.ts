@@ -585,7 +585,7 @@ describe("runner: interchangeable slots, conversations in parallel (4.5)", () =>
 		kill(1);
 		kill(2);
 		await new Promise((ok) => setTimeout(ok, 500));
-		// One at a time meanwhile: the second report waits for the first.
+		// One at a time meanwhile: each report has its interrupted run's place all the same.
 		await parallel(false);
 		start(1);
 		start(2);
