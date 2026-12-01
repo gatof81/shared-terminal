@@ -899,7 +899,9 @@ const SECTIONS = {
 			const mine = ran.filter((r) => r.m.to_id === n && r.m.created_at >= new Date(T0).toISOString());
 			for (const o of mine) {
 				const prev = mine.filter((r) => keyOf(r.m) === keyOf(o.m) && r.m.id < o.m.id).at(-1);
-				const ready = Math.max(Date.parse(o.m.created_at), prev?.f ?? 0);
+				// Its agent's older messages go first, by FIFO: it lets go by only once it is the oldest that may run.
+				const older = mine.filter((r) => r.m.id < o.m.id && r.s < o.s).at(-1);
+				const ready = Math.max(Date.parse(o.m.created_at), prev?.f ?? 0, older?.s ?? 0);
 				let passed = 0;
 				for (const r of ran) {
 					if (r.s <= ready || r.s >= o.s) continue;
