@@ -1,6 +1,7 @@
 /**
- * acp/queue.sqlite.test.ts — a message that still waits (v31): cancelling it and
- * changing its text, on the real database module and router (Docker is a stub).
+ * acp/queue.sqlite.test.ts — a message that still waits (v31): cancelling it,
+ * changing its text and why it waits, on the real database module and router
+ * (Docker is a stub).
  *
  * What it pins: the claim and the cancel never both win; a cancelled message is
  * terminal and quiet; a group changes only what had not started; an edit keeps
@@ -37,7 +38,11 @@ let server: http.Server;
 let base = "";
 let acp: import("./agents.js").AcpAgents;
 let conv = "";
-const tokens: Record<string, string> = {};
+const ids: Record<string, string> = {};
+const SIDS: Record<string, string> = {};
+/** An agent's credential: its runner's, or its session's in the topic. */
+const token = (agent: string, runner = false) =>
+	runner ? acp.tokenFor(ids[agent]) : acp.tokenFor(ids[agent], `c:${conv}`);
 const pushed: MessageRow[] = [];
 
 beforeAll(async () => {
@@ -67,7 +72,8 @@ beforeAll(async () => {
 			)
 			.run(sid, OWNER, name, `st-${name}`);
 		const a = await acp.create(sid, OWNER, name, { projectId: PID });
-		tokens[name] = acp.tokenFor(a.agent_id);
+		ids[name] = a.agent_id;
+		SIDS[name] = sid;
 	}
 	const app = express();
 	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
@@ -101,7 +107,9 @@ async function call(who: string, method: string, path: string, body?: unknown) {
 		method,
 		headers: {
 			"content-type": "application/json",
-			...(person ? { "x-test-user": person } : { authorization: `Bearer ${tokens[who]}` }),
+			...(person
+				? { "x-test-user": person }
+				: { authorization: `Bearer ${token(who, path.startsWith("/runner/"))}` }),
 		},
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 	});
@@ -307,7 +315,7 @@ describe("cancelling a message that waits (v31)", () => {
 						env: {
 							...process.env,
 							ST_URL: base.replace(/\/api\/acp$/, ""),
-							ST_TOKEN: tokens.ana,
+							ST_TOKEN: token("ana"),
 							ST_AGENT: "ana",
 						},
 					},
@@ -439,4 +447,191 @@ describe("editing a message that waits (v31)", () => {
 		expect((await call("other", "POST", `/messages/${m.id}/edit`, { body: "x" })).status).toBe(404);
 		expect(row(m.id)).toMatchObject({ body: "uno", edited_at: null });
 	});
+});
+
+describe("why a message waits (wait)", () => {
+	const waits = async (name: string) => {
+		const a = (await call("owner", "GET", "/agents")).body.find(
+			(x: { name: string }) => x.name === name,
+		);
+		return a.queue.map((q: { wait: unknown }) => q.wait);
+	};
+	const agent = async (name: string) =>
+		(await acp.list(OWNER)).find((a) => a.name === name) as import("./agents.js").AgentRow;
+
+	it("from what runs, what is asked and who is there, on /agents and the topic's feed", async () => {
+		const first = await post("ana");
+		expect(await waits("ana")).toEqual([{ reason: "starting" }]);
+		await claim("ana");
+		const second = await post("ana");
+		const by = { messageId: first.id, conversationId: conv, work: null };
+		expect(await waits("ana")).toEqual([{ reason: "session-busy", by }]);
+		const q = await call("ana", "POST", "/runner/questions", {
+			messageId: first.id,
+			request: { message: "¿A o B?" },
+		});
+		expect(await waits("ana")).toEqual([
+			{ reason: "waiting-owner", by: { ...by, questionId: q.body.id } },
+		]);
+		const feed = (await call("owner", "GET", `/conversations/${conv}/feed`)).body;
+		const ana = feed.agents.find((a: { name: string }) => a.name === "ana");
+		expect(ana.queue).toEqual([
+			{
+				id: second.id,
+				conversationId: conv,
+				work: null,
+				wait: { reason: "waiting-owner", by: { ...by, questionId: q.body.id } },
+			},
+		]);
+		expect(ana.questions).toEqual([{ id: q.body.id, messageId: first.id, conversationId: conv }]);
+		testDb.db.prepare("DELETE FROM agent_questions").run();
+
+		acp.pushActivity(await agent("ana"), [{ kind: "auth", state: "required" }]);
+		expect(await waits("ana")).toEqual([{ reason: "login-needed" }]);
+		acp.pushActivity(await agent("ana"), [{ kind: "turn", phase: "answered" }]);
+		testDb.db.prepare("UPDATE sessions SET status = 'stopped' WHERE session_id = ?").run(SIDS.ana);
+		expect(await waits("ana")).toEqual([{ reason: "runner-down" }]);
+		testDb.db.prepare("UPDATE sessions SET status = 'running' WHERE session_id = ?").run(SIDS.ana);
+		// Silent for long: a run is no death, an idle runner is.
+		vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 10 * 60_000 });
+		try {
+			expect((await waits("ana"))[0].reason).toBe("session-busy");
+			await settle("ana", first.id);
+			vi.setSystemTime(Date.now() + 80_000);
+			expect(await waits("ana")).toEqual([{ reason: "starting" }]);
+			vi.setSystemTime(Date.now() + 20_000);
+			expect(await waits("ana")).toEqual([{ reason: "runner-down" }]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("says `starting` of exactly what the real claims take, in order", async () => {
+		// A repeatable pseudo-random sequence (mulberry32).
+		let seed = 45;
+		const rnd = (n: number) => {
+			seed = (seed + 0x6d2b79f5) | 0;
+			let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+			return ((t ^ (t >>> 14)) >>> 0) % n;
+		};
+		const uuid = (n: number) => `c0000000-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`;
+		const places: Array<{ context: string | null; conversation_id: string | null }> = [
+			...[1, 2, 3].map((n) => ({ context: null, conversation_id: uuid(n) })),
+			{ context: null, conversation_id: null },
+			{ context: "wa", conversation_id: uuid(1) },
+			{ context: "wb", conversation_id: null },
+		];
+		for (const n of [1, 2, 3])
+			testDb.db
+				.prepare(
+					"INSERT OR IGNORE INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, ?, 't', ?, 'h')",
+				)
+				.run(uuid(n), OWNER, PID, uuid(n));
+		const add = (p: (typeof places)[number], state: string, slot: number | null, at = "") =>
+			Number(
+				testDb.db
+					.prepare(
+						"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, context, conversation_id, slot, started_at) VALUES (?, 'owner', 'caro', 'request', 'x', ?, ?, ?, ?, ?)",
+					)
+					.run(OWNER, state, p.context, p.conversation_id, slot, at || null).lastInsertRowid,
+			);
+		const { sessionKey } = await import("./agents.js");
+		const caps = acp.config.maxRunning;
+		const seen: Record<string, number> = {};
+		try {
+			for (let round = 0; round < 250; round++) {
+				testDb.db.prepare("DELETE FROM agent_messages").run();
+				const max = 1 + rnd(4);
+				const parallel = rnd(2);
+				testDb.db
+					.prepare(
+						"UPDATE acp_agents SET max_concurrency = ?, parallel_conversations = ? WHERE agent_id = ?",
+					)
+					.run(max, parallel, ids.caro);
+				const caro = await agent("caro");
+				const free: number[] = [];
+				const used = new Set<string>();
+				let checkout = false;
+				const holds = new Map<number, (typeof places)[number]>();
+				for (let slot = 1; slot <= 4; slot++) {
+					acp.setHeld(caro, slot, null);
+					const p = places[rnd(places.length)];
+					const key = sessionKey(p);
+					// What the slot ran last: one slot per key, as the claim leaves it.
+					const what = used.has(key) ? 0 : rnd(4);
+					if (what) used.add(key);
+					const at = `2026-11-0${slot}T00:00:00.000Z`;
+					const blocked = p.context === null && checkout && !parallel;
+					if (what === 1 && !blocked && (slot <= max || rnd(2))) {
+						if (p.context === null) checkout = true;
+						add(p, "running", slot, at);
+						continue;
+					}
+					if (what) add(p, "done", slot, at);
+					if (slot > max) continue;
+					free.push(slot);
+					if (what === 3) {
+						holds.set(slot, p);
+						acp.setHeld(caro, slot, {
+							conversationId: p.context === null ? p.conversation_id : null,
+							work: p.context,
+							since: "",
+						});
+					}
+				}
+				const running = testDb.db
+					.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE state = 'running'")
+					.get() as { n: number };
+				// Other suites' runs are not in this count: the cap follows what runs here.
+				const known = (acp as unknown as { runningIds: Set<number> }).runningIds;
+				known.clear();
+				acp.config.maxRunning = rnd(4) ? 6 : running.n + rnd(2);
+				const pending = Array.from({ length: 1 + rnd(5) }, () =>
+					add(places[rnd(places.length)], "pending", null),
+				);
+				const reasons = (await waits("caro")) as Array<{ reason: string }>;
+				expect(reasons).toHaveLength(pending.length);
+				for (const w of reasons) seen[w.reason] = (seen[w.reason] ?? 0) + 1;
+				const state = `round ${round}: ${JSON.stringify(reasons)}`;
+
+				const tryClaim = (slot: number) => {
+					const h = holds.get(slot);
+					return acp.claim(caro, slot, h ? sessionKey(h) : null);
+				};
+				for (const id of pending.filter((_, i) => reasons[i].reason === "starting")) {
+					// Some free slot takes exactly it (which one is affinity's).
+					let taken = false;
+					for (const slot of free) {
+						const m = await tryClaim(slot);
+						if (m?.id === id) taken = true;
+						else if (m) {
+							testDb.db
+								.prepare(
+									"UPDATE agent_messages SET state = 'pending', slot = NULL, started_at = NULL, attempts = 0 WHERE id = ?",
+								)
+								.run(m.id);
+							known.delete(m.id);
+						}
+						if (taken) break;
+					}
+					expect(taken, `${state}: #${id}`).toBe(true);
+				}
+				for (const slot of free) expect(await tryClaim(slot), state).toBeNull();
+			}
+		} finally {
+			acp.config.maxRunning = caps;
+			for (const slot of [1, 2, 3, 4]) acp.setHeld(await agent("caro"), slot, null);
+		}
+		// The rounds really visited every reason that comes from the claim.
+		for (const r of [
+			"starting",
+			"session-busy",
+			"checkout-busy",
+			"agent-full",
+			"global-full",
+			"slot-held",
+		])
+			expect(seen[r] ?? 0, r).toBeGreaterThan(5);
+	}, 30_000);
 });

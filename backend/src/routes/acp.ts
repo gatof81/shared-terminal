@@ -25,7 +25,6 @@ import {
 	effortOf,
 	MAX_SLOTS,
 	type MessageRow,
-	type OpenQuestion,
 	sessionKey,
 } from "../acp/agents.js";
 import {
@@ -144,13 +143,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 
 	// The agent's state in the words of the UI (PROPUESTA §4), never slots:
 	// what it runs and where, its queue, what it waits for, its open question.
-	const agentView = (
-		a: AgentRow,
-		loads: Map<string, AgentLoad>,
-		waiting?: Map<string, OpenQuestion[]>,
-	) => ({
-		waitingInput: waiting?.has(a.name) ?? false,
-		questions: waiting?.get(a.name) ?? [],
+	const agentView = (a: AgentRow, loads: Map<string, AgentLoad>) => ({
+		waitingInput: Boolean(loads.get(a.name)?.questions.length),
+		questions: loads.get(a.name)?.questions ?? [],
 		runningIn: loads.get(a.name)?.runningIn ?? [],
 		queue: loads.get(a.name)?.queue ?? [],
 		waitingFor: loads.get(a.name)?.waitingFor ?? [],
@@ -199,12 +194,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		"/agents",
 		wrap(async (_req, res) => {
 			const owner = ownerOf(caller(res));
-			const [rows, loads, waiting] = await Promise.all([
-				acp.list(owner),
-				acp.loads(owner),
-				acp.waitingAgents(owner),
-			]);
-			res.json(rows.map((a) => agentView(a, loads, waiting)));
+			const [rows, loads] = await Promise.all([acp.list(owner), acp.loads(owner)]);
+			res.json(rows.map((a) => agentView(a, loads)));
 		}),
 	);
 
@@ -795,13 +786,12 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			if (!owner) return;
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "not-found" });
-			const [messages, loads, waiting] = await Promise.all([
+			const [messages, loads] = await Promise.all([
 				acp.messages(owner, { agentArchive: agent.name }, beforeOf(req)),
 				acp.loads(owner),
-				acp.waitingAgents(owner),
 			]);
 			res.json({
-				agent: agentView(agent, loads, waiting),
+				agent: agentView(agent, loads),
 				questions: await acp.questionsFor(
 					owner,
 					messages.map((m) => m.id),
@@ -826,16 +816,15 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const pid = req.params.pid;
 			const project = await acp.projectContext(owner, pid);
 			if (!project) return void res.status(404).json({ error: "project-not-found" });
-			const [all, loads, messages, waiting] = await Promise.all([
+			const [all, loads, messages] = await Promise.all([
 				acp.list(owner),
 				acp.loads(owner),
 				acp.messages(owner, { projectArchive: pid }, beforeOf(req)),
-				acp.waitingAgents(owner),
 			]);
 			const agents = all.filter((a) => a.project_id === pid);
 			res.json({
 				project: { id: pid, name: project.name },
-				agents: agents.map((a) => agentView(a, loads, waiting)),
+				agents: agents.map((a) => agentView(a, loads)),
 				// Only questions asked while working on a message of this project.
 				questions: await acp.questionsFor(
 					owner,
@@ -936,12 +925,11 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const group = req.body?.group === true;
 			// The session that sent it cancels it: it knows, a notice would only
 			// start another run. Any other session of that agent is told.
-			const cur = c.kind === "agent" ? await acp.runningIn(c.agent, c.context) : null;
+			const cur = c.kind === "agent" ? await acp.runningIn(c.agent, c.key) : null;
 			const senderKnows = (m: MessageRow) =>
 				c.kind === "agent" &&
 				cur !== null &&
-				m.from_context === c.context &&
-				(c.context !== null || m.conversation_id === cur.conversation_id);
+				sessionKey({ context: m.from_context, conversation_id: m.conversation_id }) === c.key;
 			pendingAnswer(res, group, msg.id, await acp.cancel(msg, { group, senderKnows }), (m) =>
 				m.kind !== "request" || m.from_id === "system" ? "not-cancellable" : "not-pending",
 			);
@@ -1068,17 +1056,16 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		conversationRoute(async (owner, req, res) => {
 			const conv = await conversations.get(owner, req.params.id);
 			if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
-			const [all, loads, messages, waiting, summary] = await Promise.all([
+			const [all, loads, messages, summary] = await Promise.all([
 				acp.list(owner),
 				acp.loads(owner),
 				acp.messages(owner, { conversation: conv.id }, beforeOf(req)),
-				acp.waitingAgents(owner),
 				conversations.summary(owner, conv.id),
 			]);
 			const agents = all.filter((a) => a.project_id === conv.project_id);
 			res.json({
 				conversation: conversationView(summary ?? conv),
-				agents: agents.map((a) => agentView(a, loads, waiting)),
+				agents: agents.map((a) => agentView(a, loads)),
 				questions: await acp.questionsOfPage(
 					owner,
 					messages.map((m) => m.id),

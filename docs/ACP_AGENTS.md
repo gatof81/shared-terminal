@@ -478,7 +478,8 @@ PROPUESTA §4 (never slots):
 
 ```json
 { "runningIn":  [{"id": 12, "conversationId": "…", "work": null}],
-  "queue":      [{"id": 15, "conversationId": "…", "work": null}],
+  "queue":      [{"id": 15, "conversationId": "…", "work": null,
+                  "wait": {"reason": "session-busy", "by": {"messageId": 12, "conversationId": "…", "work": null}}}],
   "waitingFor": [{"id": 13, "agent": "qa", "conversationId": "…", "work": null}],
   "questions":  [{"id": 4, "messageId": 12, "conversationId": "…"}],
   "heldBy":     [{"conversationId": "…", "work": null, "since": "…"}],
@@ -495,6 +496,29 @@ without it clears it; memory only, not shown past 60 s without a claim. Empty ot
 
 `parallelConversations`: §3b. `queue` is in id order (position = index; the claim takes the oldest its slot may run). `waitingFor` =
 its requests to other agents not finished yet (pending or running), from a run that is open or closed.
+
+`questions` = all its open questions to the person, oldest first.
+
+**Why a message waits** — `queue[].wait {reason, by?}`, always present, derived on read (`acp/waitReason.ts`,
+nothing stored) from the facts the claim judges; if they ever differ, the claim is right. The first that
+applies:
+
+| `reason` | Meaning | `by` |
+| --- | --- | --- |
+| `runner-down` | the agent's session is not running, or nothing runs and no runner has been heard for 90 s | — |
+| `login-needed` | the agent waits for its login | — |
+| `waiting-owner` | the run that holds it back (its session's, else the checkout's) has an open question | `questionId`, and that run |
+| `session-busy` | its session runs, or an older message of it waits: the nearest one ahead | that message |
+| `checkout-busy` | conversations do not run in parallel, and another has the main checkout (or an older message is about to take it) | that message |
+| `agent-full` | every place of the agent is taken (or about to be, by older messages) | — |
+| `global-full` | `ACP_MAX_RUNNING` reached | — |
+| `slot-held` | the only capacity left is held by a process left running somewhere else | `conversationId`, `work` of the holder |
+| `starting` | a slot's next claim may take it | — |
+
+`by` = `{messageId?, questionId?, conversationId?, work?}`: a message comes with its `conversationId` and
+`work` (null = none). It changes with the message, question, activity and `agents` frames of `/ws/acp`, except `runner-down`
+by silence, which no event announces: it shows at the next read. After a backend restart a runner not
+heard yet is given 90 s.
 
 ### Live
 
