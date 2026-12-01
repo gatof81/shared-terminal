@@ -199,7 +199,10 @@ async function audit(names = Object.keys(known)) {
 	const rows = [];
 	for (const n of names) rows.push(...(await pages(n)));
 	const ran = rows.filter((m) => m.started_at && m.state !== "pending");
-	const iv = (m) => [Date.parse(m.started_at), m.finished_at ? Date.parse(m.finished_at) : Date.now()];
+	// An interrupted run ends where its report takes its place: the report is written milliseconds before it is ended,
+	// and nothing of it was running any more (its runner is the one that asks).
+	const reportAt = new Map(ran.filter((m) => m.recovery_of).map((m) => [m.recovery_of, Date.parse(m.started_at)]));
+	const iv = (m) => [Date.parse(m.started_at), Math.min(m.finished_at ? Date.parse(m.finished_at) : Date.now(), m.state === "uncertain" ? (reportAt.get(m.id) ?? Infinity) : Infinity)];
 	const bad = { I1: [], I3: [], slot: [], cap: [], fifo: [], count: [] };
 	const peak = (ms) => {
 		let now = 0;
