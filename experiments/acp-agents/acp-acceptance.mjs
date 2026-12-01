@@ -3,7 +3,7 @@
 // API the web uses, against a REAL Shared Terminal (lab or production). Agents
 // run the deterministic test adapter (runtime `st-test-agent`, backend with
 // ACP_TEST_RUNTIME=1): no model, no credentials; everything else is real —
-// session containers, runner, `st` CLI, D1 store, recovery.
+// session containers, runner, `st` CLI, database, recovery.
 //
 // No browser is open during the run: agents work with the web closed.
 //
@@ -335,7 +335,7 @@ async function main() {
 	check("the agent no longer reports a missing login", !(await agents()).find((a) => a.name === DEV)?.authRequired);
 	await execIn(sids[DEV], ["sh", "-c", `rm -f ${taDir}/require-auth`]);
 
-	// 6b. Backend restart (RESTART_CMD): queued messages are D1 rows; runners retry until it is back.
+	// 6b. Backend restart (RESTART_CMD): queued messages are database rows; runners retry until it is back.
 	if (process.env.RESTART_CMD) {
 		const busy = await send(DEV, "esperá 8", pid);
 		await waitMsg(busy.id, ["running"], 30_000);

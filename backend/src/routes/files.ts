@@ -154,7 +154,7 @@ export const LIST_IN_FLIGHT_TOTAL = 32;
  * every early return is covered without a per-branch release.
  *
  * Returns "gone" WITHOUT acquiring when the response is already over.
- * Callers run this after awaiting authorization (a D1 round-trip); a
+ * Callers run this after awaiting authorization (a database call); a
  * client that disconnects during that await has already fired `close`,
  * so a listener registered now would never run and the slot would leak
  * for good — repeated cancels would pin the user (and the global pool)

@@ -22,7 +22,7 @@ Agents join or leave a project with `PATCH /api/acp/agents/:name {projectId | nu
 with `acpAgent.projectId` on `POST /api/sessions`.
 
 **Creation is one statement.** A single INSERT…SELECT applies the per-owner limit. If an answer does
-not prove the outcome (a timeout, an unrecognised D1 error), the backend reads the record back:
+not prove the outcome (a timeout, an unrecognised database error), the backend reads the record back:
 found ⇒ the creation (`replayed`); not found ⇒ 503 `outcome-unknown`, and the client retries with the
 same `clientRequestId`. The server never retries on its own.
 

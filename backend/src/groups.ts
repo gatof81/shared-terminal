@@ -24,8 +24,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { parseD1Utc } from "./d1Time.js";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
+import { parseDbUtc } from "./dbTime.js";
 import { ADMIN_LIST_LIMIT, ForbiddenError, NotFoundError } from "./sessionManager.js";
 import type { SessionStatus } from "./types.js";
 
@@ -35,7 +35,7 @@ import type { SessionStatus } from "./types.js";
  * Deployment-wide cap on total groups. Groups are admin-created, not
  * user-created, so there's no per-user quota equivalent — but an
  * unbounded admin-mistake (a script that creates groups in a loop)
- * could still bloat D1. 1000 is generous for a v1 self-hosted
+ * could still bloat the database. 1000 is generous for a v1 self-hosted
  * deployment without being a free-for-all. Adjust upward if a real
  * deployment hits the cap; the route maps the error to 429 so the
  * operator sees the ceiling clearly.
@@ -82,7 +82,7 @@ export interface GroupSummary extends Group {
 
 /** Single member row as returned by `listMembers`. Joins
  *  `users.username` so the route can serialise without a second
- *  D1 round-trip per member. */
+ *  database call per member. */
 export interface GroupMember {
 	userId: string;
 	username: string;
@@ -92,7 +92,7 @@ export interface GroupMember {
 /** Lead-side group shape returned by `listGroupsLedBy`. Extends
  *  `Group` with the inlined member list so the `GET /api/groups/mine`
  *  endpoint renders in one round-trip per lead, regardless of how
- *  many groups they lead — the implementation does two D1 calls
+ *  many groups they lead — the implementation does two database calls
  *  total (groups + a single IN-clause member fetch) and zips the
  *  result in JS. */
 export interface LeadGroup extends Group {
@@ -194,8 +194,8 @@ function rowToGroup(row: GroupRow): Group {
 		name: row.name,
 		description: row.description,
 		leadUserId: row.lead_user_id,
-		createdAt: parseD1Utc(row.created_at, "groups"),
-		updatedAt: parseD1Utc(row.updated_at, "groups"),
+		createdAt: parseDbUtc(row.created_at, "groups"),
+		updatedAt: parseDbUtc(row.updated_at, "groups"),
 	};
 }
 
@@ -216,7 +216,7 @@ export async function listAll(): Promise<GroupSummary[]> {
 	// optimiser can resolve it inline rather than spinning up an
 	// extra grouped scan. Same shape as `sessionManager.listAll`
 	// using ownerUsername.
-	const result = await d1Query<{
+	const result = await dbQuery<{
 		id: string;
 		name: string;
 		description: string | null;
@@ -259,7 +259,7 @@ export async function listMembers(groupId: string): Promise<GroupMember[]> {
 	// returns an empty array which a client could mistake for an
 	// existing-but-empty group.
 	await getById(groupId);
-	const result = await d1Query<{ user_id: string; username: string; added_at: string }>(
+	const result = await dbQuery<{ user_id: string; username: string; added_at: string }>(
 		"SELECT m.user_id, u.username, m.added_at " +
 			"FROM user_group_members m JOIN users u ON u.id = m.user_id " +
 			"WHERE m.group_id = ? ORDER BY m.added_at ASC",
@@ -268,7 +268,7 @@ export async function listMembers(groupId: string): Promise<GroupMember[]> {
 	return result.results.map((row) => ({
 		userId: row.user_id,
 		username: row.username,
-		addedAt: parseD1Utc(row.added_at, "groups"),
+		addedAt: parseDbUtc(row.added_at, "groups"),
 	}));
 }
 
@@ -281,7 +281,7 @@ export async function listMembers(groupId: string): Promise<GroupMember[]> {
  * owns and filtering client-side.
  */
 export async function groupsLedBy(userId: string): Promise<string[]> {
-	const result = await d1Query<{ id: string }>(
+	const result = await dbQuery<{ id: string }>(
 		"SELECT id FROM user_groups WHERE lead_user_id = ?",
 		[userId],
 	);
@@ -297,7 +297,7 @@ export async function groupsLedBy(userId: string): Promise<string[]> {
  * which would always pull every row.
  */
 export async function isUserLead(userId: string): Promise<boolean> {
-	const result = await d1Query<{ one: number }>(
+	const result = await dbQuery<{ one: number }>(
 		"SELECT 1 AS one FROM user_groups WHERE lead_user_id = ? LIMIT 1",
 		[userId],
 	);
@@ -330,7 +330,7 @@ export async function isLeadOfUserViaGroup(
 	leadUserId: string,
 	memberUserId: string,
 ): Promise<boolean> {
-	const result = await d1Query<{ one: number }>(
+	const result = await dbQuery<{ one: number }>(
 		"SELECT 1 AS one FROM user_groups g " +
 			"JOIN user_group_members m ON m.group_id = g.id " +
 			"WHERE g.lead_user_id = ? AND m.user_id = ? LIMIT 1",
@@ -354,7 +354,7 @@ export async function isLeadOfUserViaGroup(
 
 /**
  * Return every group `userId` leads, newest-first, with each group's
- * full member list inlined. Two D1 round-trips total regardless of
+ * full member list inlined. Two database calls total regardless of
  * how many groups the user leads:
  *
  *   1. Fetch all groups where `lead_user_id = userId`.
@@ -364,13 +364,11 @@ export async function isLeadOfUserViaGroup(
  * Then zip in JS. The IN-clause is built from the group ids the
  * first query returned, so the parameter list is bounded by however
  * many groups the lead leads — which is itself bounded by the
- * deployment-wide `MAX_GROUPS_TOTAL` cap (1000 today). D1 runs
- * SQLite 3.46+, where SQLITE_MAX_VARIABLE_NUMBER is 32 766; a
+ * deployment-wide `MAX_GROUPS_TOTAL` cap (1000 today). SQLite's
+ * SQLITE_MAX_VARIABLE_NUMBER is 32 766; a
  * worst-case "one lead leads every group in a maxed-out deployment"
  * binds 1000 placeholders, well within bounds. Raise
- * `MAX_GROUPS_TOTAL` with care if it ever approaches that ceiling
- * (the older 999-default limit predates SQLite 3.32 / 2020 and is
- * not the relevant number on D1).
+ * `MAX_GROUPS_TOTAL` with care if it ever approaches that ceiling.
  *
  * LEFT JOIN on member fetch is deliberate: a group with no members
  * is impossible by invariant (the lead is implicitly inserted on
@@ -379,7 +377,7 @@ export async function isLeadOfUserViaGroup(
  * silently dropping it from the lead's view.
  */
 export async function listGroupsLedBy(userId: string): Promise<LeadGroup[]> {
-	const groupsResult = await d1Query<GroupRow>(
+	const groupsResult = await dbQuery<GroupRow>(
 		"SELECT * FROM user_groups WHERE lead_user_id = ? ORDER BY created_at DESC",
 		[userId],
 	);
@@ -387,11 +385,11 @@ export async function listGroupsLedBy(userId: string): Promise<LeadGroup[]> {
 	const groupRows = groupsResult.results;
 	const groupIds = groupRows.map((row) => row.id);
 	// Parameterised IN-clause. Build the placeholder list dynamically
-	// (D1's prepared-statement shape requires one `?` per value) but
+	// (a prepared statement takes one `?` per value) but
 	// the values themselves are always bound — never interpolated —
 	// so the SQL injection surface is closed at the binding boundary.
 	const placeholders = groupIds.map(() => "?").join(",");
-	const memberRows = await d1Query<{
+	const memberRows = await dbQuery<{
 		group_id: string;
 		user_id: string;
 		username: string;
@@ -412,7 +410,7 @@ export async function listGroupsLedBy(userId: string): Promise<LeadGroup[]> {
 		membersByGroup.get(row.group_id)?.push({
 			userId: row.user_id,
 			username: row.username,
-			addedAt: parseD1Utc(row.added_at, "groups"),
+			addedAt: parseDbUtc(row.added_at, "groups"),
 		});
 	}
 	return groupRows.map((row) => ({
@@ -457,7 +455,7 @@ export async function listGroupsLedBy(userId: string): Promise<LeadGroup[]> {
  * empty."
  */
 export async function sessionsObservableBy(userId: string): Promise<ObservableSessionMeta[]> {
-	const result = await d1Query<{
+	const result = await dbQuery<{
 		session_id: string;
 		user_id: string;
 		username: string;
@@ -492,8 +490,8 @@ export async function sessionsObservableBy(userId: string): Promise<ObservableSe
 		containerName: row.container_name,
 		cols: row.cols,
 		rows: row.rows,
-		createdAt: parseD1Utc(row.created_at, "sessions"),
-		lastConnectedAt: row.last_connected_at ? parseD1Utc(row.last_connected_at, "sessions") : null,
+		createdAt: parseDbUtc(row.created_at, "sessions"),
+		lastConnectedAt: row.last_connected_at ? parseDbUtc(row.last_connected_at, "sessions") : null,
 	}));
 }
 
@@ -504,8 +502,8 @@ export async function sessionsObservableBy(userId: string): Promise<ObservableSe
  * to `user_group_members` so the group's own member list never has
  * to special-case "the lead's not in members yet."
  *
- * Race window: the count check and the INSERT aren't atomic on
- * D1's HTTP API (no multi-statement transaction). Two concurrent
+ * Race window: the count check and the INSERT aren't atomic
+ * (`dbQuery` has no transaction across calls). Two concurrent
  * `create` calls at cap-1 could both land at cap+1 — acceptable
  * because admin-only mutations are low-frequency and the cap is
  * deployment-wide (not per-user, so the worst case is one extra
@@ -516,11 +514,11 @@ export async function sessionsObservableBy(userId: string): Promise<ObservableSe
  *   - `GroupUserNotFoundError` if `leadUserId` doesn't exist.
  *   - `GroupQuotaExceededError` if at the deployment cap.
  *   - The FK violation on `lead_user_id` is already caught above
- *     by the explicit pre-check, but D1 enforces the FK too if a
+ *     by the explicit pre-check, but the FK is enforced too if a
  *     concurrent user-delete races the INSERT.
  */
 export async function create(input: GroupInput): Promise<Group> {
-	const countResult = await d1Query<{ n: number }>("SELECT COUNT(*) AS n FROM user_groups");
+	const countResult = await dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM user_groups");
 	const existing = countResult.results[0]?.n ?? 0;
 	if (existing >= MAX_GROUPS_TOTAL) throw new GroupQuotaExceededError();
 	// Pre-validate the lead exists. The FK `ON DELETE RESTRICT` blocks
@@ -530,7 +528,7 @@ export async function create(input: GroupInput): Promise<Group> {
 	// route layer return a clean 404 with a clear message instead.
 	await assertUserExists(input.leadUserId);
 	const id = randomUUID();
-	await d1Query(
+	await dbQuery(
 		"INSERT INTO user_groups (id, name, description, lead_user_id) VALUES (?, ?, ?, ?)",
 		[id, input.name, input.description ?? null, input.leadUserId],
 	);
@@ -541,7 +539,7 @@ export async function create(input: GroupInput): Promise<Group> {
 	// swallow here (the invariant is "lead is a member", not "lead
 	// is exactly one row, inserted via this code path").
 	try {
-		await d1Query("INSERT INTO user_group_members (group_id, user_id) VALUES (?, ?)", [
+		await dbQuery("INSERT INTO user_group_members (group_id, user_id) VALUES (?, ?)", [
 			id,
 			input.leadUserId,
 		]);
@@ -569,11 +567,11 @@ export async function update(groupId: string, input: GroupUpdateInput): Promise<
 	// Read first so a missing group returns 404 rather than a silent
 	// "0 rows updated" that the route would otherwise have to translate
 	// manually. The current row is also used to skip the member-INSERT
-	// below when the lead is unchanged (avoiding a wasted D1 call +
+	// below when the lead is unchanged (avoiding a wasted database call +
 	// swallowed UNIQUE error on every rename-only PUT).
 	const current = await getById(groupId);
 	await assertUserExists(input.leadUserId);
-	await d1Query(
+	await dbQuery(
 		"UPDATE user_groups SET name = ?, description = ?, lead_user_id = ?, " +
 			"updated_at = datetime('now') WHERE id = ?",
 		[input.name, input.description ?? null, input.leadUserId, groupId],
@@ -582,10 +580,10 @@ export async function update(groupId: string, input: GroupUpdateInput): Promise<
 	// On a rename-only PUT (lead unchanged), the lead is already in the
 	// member table from `create` (or a previous lead-reassignment), so
 	// running the INSERT just to swallow a UNIQUE error is one wasted
-	// D1 call per call. See #262 round 3 NIT.
+	// database call per call. See #262 round 3 NIT.
 	if (input.leadUserId !== current.leadUserId) {
 		try {
-			await d1Query("INSERT INTO user_group_members (group_id, user_id) VALUES (?, ?)", [
+			await dbQuery("INSERT INTO user_group_members (group_id, user_id) VALUES (?, ?)", [
 				groupId,
 				input.leadUserId,
 			]);
@@ -613,7 +611,7 @@ export async function update(groupId: string, input: GroupUpdateInput): Promise<
  */
 export async function deleteGroup(groupId: string): Promise<void> {
 	await getById(groupId);
-	await d1Query("DELETE FROM user_groups WHERE id = ?", [groupId]);
+	await dbQuery("DELETE FROM user_groups WHERE id = ?", [groupId]);
 }
 
 /**
@@ -626,7 +624,7 @@ export async function deleteGroup(groupId: string): Promise<void> {
 export async function addMember(groupId: string, userId: string): Promise<void> {
 	await getById(groupId);
 	await assertUserExists(userId);
-	const countResult = await d1Query<{ n: number }>(
+	const countResult = await dbQuery<{ n: number }>(
 		"SELECT COUNT(*) AS n FROM user_group_members WHERE group_id = ?",
 		[groupId],
 	);
@@ -636,7 +634,7 @@ export async function addMember(groupId: string, userId: string): Promise<void> 
 	// raw FK/UNIQUE error message. Race-safe: a concurrent add
 	// landing between this SELECT and the INSERT below would still
 	// hit the UNIQUE constraint at the DB layer and bubble up.
-	const exists = await d1Query<{ n: number }>(
+	const exists = await dbQuery<{ n: number }>(
 		"SELECT COUNT(*) AS n FROM user_group_members WHERE group_id = ? AND user_id = ?",
 		[groupId, userId],
 	);
@@ -644,14 +642,14 @@ export async function addMember(groupId: string, userId: string): Promise<void> 
 		throw new GroupMemberAlreadyExistsError(userId);
 	}
 	try {
-		await d1Query("INSERT INTO user_group_members (group_id, user_id) VALUES (?, ?)", [
+		await dbQuery("INSERT INTO user_group_members (group_id, user_id) VALUES (?, ?)", [
 			groupId,
 			userId,
 		]);
 	} catch (err) {
 		// Surface a concurrent-add race as 409 too, not 500. The
 		// pre-check above narrows the window but doesn't close it
-		// (D1's HTTP API has no transaction primitive).
+		// (`dbQuery` has no transaction across calls).
 		if (/UNIQUE constraint failed|already exists/i.test((err as Error).message)) {
 			throw new GroupMemberAlreadyExistsError(userId);
 		}
@@ -677,7 +675,7 @@ export async function removeMember(groupId: string, userId: string): Promise<voi
 	if (group.leadUserId === userId) {
 		throw new GroupCannotRemoveLeadError();
 	}
-	await d1Query("DELETE FROM user_group_members WHERE group_id = ? AND user_id = ?", [
+	await dbQuery("DELETE FROM user_group_members WHERE group_id = ? AND user_id = ?", [
 		groupId,
 		userId,
 	]);
@@ -686,12 +684,12 @@ export async function removeMember(groupId: string, userId: string): Promise<voi
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 async function fetchRow(groupId: string): Promise<GroupRow | null> {
-	const result = await d1Query<GroupRow>("SELECT * FROM user_groups WHERE id = ?", [groupId]);
+	const result = await dbQuery<GroupRow>("SELECT * FROM user_groups WHERE id = ?", [groupId]);
 	return result.results[0] ?? null;
 }
 
 async function assertUserExists(userId: string): Promise<void> {
-	const result = await d1Query<{ id: string }>("SELECT id FROM users WHERE id = ? LIMIT 1", [
+	const result = await dbQuery<{ id: string }>("SELECT id FROM users WHERE id = ? LIMIT 1", [
 		userId,
 	]);
 	if (result.results.length === 0) {

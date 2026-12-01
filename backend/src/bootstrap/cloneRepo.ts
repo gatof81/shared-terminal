@@ -92,7 +92,7 @@ export const PAT_CREDENTIAL_FILE = `${CONTAINER_WORKSPACE}/.st/git-credentials`;
  *  (e.g. `repo.auth='pat'` but `auth.pat` not in the decrypted blob).
  *  The route's cross-field validation already blocks this on the
  *  wire, so seeing it here means a row landed via a path that
- *  bypassed `validateSessionConfig` (direct D1 write, partial-edit
+ *  bypassed `validateSessionConfig` (direct database write, partial-edit
  *  endpoint). */
 export class CloneCredentialMissingError extends Error {
 	constructor(authMode: string, missing: string) {

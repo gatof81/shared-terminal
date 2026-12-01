@@ -9,7 +9,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
+	dbQuery: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
 }));
 vi.mock("./db.js", () => dbStubs);
 

@@ -42,7 +42,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -143,8 +143,8 @@ function patchPorts(body: unknown): Promise<Response> {
 
 describe("PATCH /sessions/:id/ports", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
-		dbStubs.d1Query.mockResolvedValue({
+		dbStubs.dbQuery.mockReset();
+		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -162,7 +162,7 @@ describe("PATCH /sessions/:id/ports", () => {
 			],
 		});
 		expect(res.status).toBe(200);
-		const calls = dbStubs.d1Query.mock.calls as Array<[string, unknown[]]>;
+		const calls = dbStubs.dbQuery.mock.calls as Array<[string, unknown[]]>;
 		// updatePorts writes ports_json…
 		const updatePortsCall = calls.find((c) => /UPDATE session_configs SET ports_json/.test(c[0]));
 		expect(updatePortsCall?.[1]?.[0]).toBe(
@@ -185,7 +185,7 @@ describe("PATCH /sessions/:id/ports", () => {
 
 		const res = await patchPorts({ ports: [] });
 		expect(res.status).toBe(200);
-		const calls = dbStubs.d1Query.mock.calls as Array<[string, unknown[]]>;
+		const calls = dbStubs.dbQuery.mock.calls as Array<[string, unknown[]]>;
 		const updatePortsCall = calls.find((c) => /UPDATE session_configs SET ports_json/.test(c[0]));
 		expect(updatePortsCall?.[1]?.[0]).toBe("[]");
 		expect(calls.some((c) => /^DELETE FROM sessions_port_mappings/.test(c[0]))).toBe(true);
@@ -193,7 +193,7 @@ describe("PATCH /sessions/:id/ports", () => {
 	});
 
 	it("rejects a privileged port (<1024) when the session lacks allowPrivilegedPorts (400)", async () => {
-		// Default d1 stub returns no session_configs row → getSessionConfig
+		// Default database stub returns no session_configs row → getSessionConfig
 		// is null → allowPrivilegedPorts is not true → privileged port is
 		// rejected, and no mapping write happens.
 		const { sessions } = makeFakeSessions();
@@ -203,7 +203,7 @@ describe("PATCH /sessions/:id/ports", () => {
 		expect(res.status).toBe(400);
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toMatch(/privileged/i);
-		const calls = dbStubs.d1Query.mock.calls as Array<[string, unknown[]]>;
+		const calls = dbStubs.dbQuery.mock.calls as Array<[string, unknown[]]>;
 		expect(calls.some((c) => /sessions_port_mappings/.test(c[0]))).toBe(false);
 	});
 
@@ -212,7 +212,7 @@ describe("PATCH /sessions/:id/ports", () => {
 		await spinUp(sessions);
 		// getSessionConfig (the SELECT after assertOwnedBy) returns a row
 		// with the toggle on. Other queries fall back to the default stub.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "sess-1", ports_json: null, allow_privileged_ports: 1 }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -220,7 +220,7 @@ describe("PATCH /sessions/:id/ports", () => {
 
 		const res = await patchPorts({ ports: [{ container: 80, public: true }] });
 		expect(res.status).toBe(200);
-		const inserts = (dbStubs.d1Query.mock.calls as Array<[string, unknown[]]>).filter((c) =>
+		const inserts = (dbStubs.dbQuery.mock.calls as Array<[string, unknown[]]>).filter((c) =>
 			/^INSERT INTO sessions_port_mappings/.test(c[0]),
 		);
 		expect(inserts.map((c) => c[1])).toEqual([["sess-1", 80, 80, 1]]);
@@ -239,7 +239,7 @@ describe("PATCH /sessions/:id/ports", () => {
 		expect(res.status).toBe(400);
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toMatch(/duplicate/i);
-		// Validation runs before the ownership check / any D1 work.
+		// Validation runs before the ownership check / any database work.
 		expect(assertSpy).not.toHaveBeenCalled();
 	});
 
@@ -268,7 +268,7 @@ describe("PATCH /sessions/:id/ports", () => {
 
 		const res = await patchPorts({ ports: [{ container: 3000, public: false }] });
 		expect(res.status).toBe(403);
-		const calls = dbStubs.d1Query.mock.calls as Array<[string, unknown[]]>;
+		const calls = dbStubs.dbQuery.mock.calls as Array<[string, unknown[]]>;
 		expect(calls.some((c) => /sessions_port_mappings/.test(c[0]))).toBe(false);
 	});
 
@@ -283,7 +283,7 @@ describe("PATCH /sessions/:id/ports", () => {
 
 		const res = await patchPorts({ ports: [{ container: 3000, public: false }] });
 		expect(res.status).toBe(200);
-		const calls = dbStubs.d1Query.mock.calls as Array<[string, unknown[]]>;
+		const calls = dbStubs.dbQuery.mock.calls as Array<[string, unknown[]]>;
 		expect(calls.some((c) => /UPDATE session_configs SET ports_json/.test(c[0]))).toBe(true);
 	});
 });
@@ -295,14 +295,14 @@ describe("PATCH /sessions/:id/ports", () => {
 // lock; an edit must never land in between.
 describe("PATCH /sessions/:id/ports under the session lifecycle lock", () => {
 	const writes = () =>
-		(dbStubs.d1Query.mock.calls as Array<[string, unknown[]]>).filter((c) =>
+		(dbStubs.dbQuery.mock.calls as Array<[string, unknown[]]>).filter((c) =>
 			/^(UPDATE session_configs SET ports_json|DELETE FROM sessions_port_mappings|INSERT INTO sessions_port_mappings)/.test(
 				c[0],
 			),
 		);
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
-		dbStubs.d1Query.mockResolvedValue({
+		dbStubs.dbQuery.mockReset();
+		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },

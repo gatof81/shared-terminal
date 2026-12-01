@@ -44,13 +44,13 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
 	})),
-	getD1CallsSinceBoot: vi.fn(() => 0),
-	__resetD1CallsForTests: vi.fn(),
+	getDbCallsSinceBoot: vi.fn(() => 0),
+	__resetDbCallsForTests: vi.fn(),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -294,11 +294,11 @@ describe("GET /admin/sessions — externalRef filter (#418)", () => {
 
 describe("SessionManager — externalRef query shapes (#418)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 	});
 
 	function lastQuery(): [string, unknown[]] {
-		const call = dbStubs.d1Query.mock.calls.at(-1) as unknown as [string, unknown[]?];
+		const call = dbStubs.dbQuery.mock.calls.at(-1) as unknown as [string, unknown[]?];
 		return [call[0], call[1] ?? []];
 	}
 
@@ -330,14 +330,14 @@ describe("SessionManager — externalRef query shapes (#418)", () => {
 	});
 
 	it("persists externalRef on create and via updateMeta", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
 		});
 		const mgr = new SessionManager();
 		// create() re-reads the row after insert; feed it a minimal row.
-		dbStubs.d1Query.mockImplementation(async (sql: string) => ({
+		dbStubs.dbQuery.mockImplementation(async (sql: string) => ({
 			results: /SELECT \* FROM sessions/.test(sql)
 				? [
 						{
@@ -361,7 +361,7 @@ describe("SessionManager — externalRef query shapes (#418)", () => {
 		}));
 		const meta = await mgr.create({ userId: "u1", name: "n", externalRef: "ref-1" });
 		expect(meta.externalRef).toBe("ref-1");
-		const insertCall = dbStubs.d1Query.mock.calls.find(([sql]) =>
+		const insertCall = dbStubs.dbQuery.mock.calls.find(([sql]) =>
 			(sql as string).includes("INSERT INTO sessions"),
 		) as unknown as [string, unknown[]];
 		expect(insertCall[0]).toContain("external_ref");
@@ -375,15 +375,15 @@ describe("SessionManager — externalRef query shapes (#418)", () => {
 
 	it("updateMeta writes a rename, alone or with the ref, in ONE statement", async () => {
 		const mgr = new SessionManager();
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		await mgr.updateMeta("sid", { name: "renamed" });
 		expect(lastQuery()).toEqual([
 			"UPDATE sessions SET name = ? WHERE session_id = ?",
 			["renamed", "sid"],
 		]);
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		await mgr.updateMeta("sid", { externalRef: "r", name: "both" });
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 		expect(lastQuery()).toEqual([
 			"UPDATE sessions SET external_ref = ?, name = ? WHERE session_id = ?",
 			["r", "both", "sid"],

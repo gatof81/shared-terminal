@@ -19,7 +19,7 @@ import {
 	UsernameTakenError,
 	verifyJwt,
 } from "../auth.js";
-import { d1Query } from "../db.js";
+import { dbQuery } from "../db.js";
 import * as groups from "../groups.js";
 import { logger } from "../logger.js";
 import { EFFECTIVE_CPU_NANO_MAX, EFFECTIVE_MEM_BYTES_MAX } from "../sessionConfig.js";
@@ -29,15 +29,14 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 	const { usernameLimiter, rateLimitConfig } = ctx;
 	const { loginIp, registerIp, logoutIp, authStatusIp } = ctx.limiters;
 	// Cap username length at the request boundary so huge strings can't
-	// land in the limiter map or D1.
+	// land in the limiter map or the database.
 	const USERNAME_MAX_LEN = 64;
 
 	// Public-by-design (the frontend uses it to decide between login and
 	// app on first load, since the auth cookie is httpOnly), but it runs
 	// hasAnyUsers() on every call plus a users SELECT for the admin
 	// lookup if a cookie is present. Without authStatusIp, an attacker
-	// IP could spam this to amplify D1 cost or push the account toward
-	// Cloudflare's per-database query throttle. Sized permissively at
+	// IP could spam this to load the database. Sized permissively at
 	// 60/min so legit UI cadence (one call on page load, occasional
 	// re-checks) never trips it. See #148.
 	router.get("/auth/status", authStatusIp, async (req: Request, res: Response) => {
@@ -49,7 +48,7 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		// `authenticated: false`, never as a 4xx — this endpoint is
 		// public-by-design.
 		//
-		// `isAdmin` is fetched fresh from D1 (#50) rather than from a
+		// `isAdmin` is fetched fresh from the database (#50) rather than from a
 		// JWT-embedded claim so admin grant/revoke takes effect without
 		// requiring users to log out and back in. `isLead` (#201e)
 		// follows the same shape — fetched fresh so an admin
@@ -67,16 +66,15 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		const payload = verifyJwt(token);
 		const authenticated = payload !== null;
 		// Run all three lookups in parallel — they have no data
-		// dependency, and CLAUDE.md flags D1 round-trips as the
-		// expensive thing on hot paths. Admin + lead lookups catch
+		// dependency, and this is a hot path. Admin + lead lookups catch
 		// their own errors (surface as false); a failed hasAnyUsers
 		// (null) is a 503: guessing would show "create the first
-		// account" or the login on a D1 outage. It is caught here
+		// account" or the login while the database fails. It is caught here
 		// because Express 4 does not route an async handler's
 		// rejection to the error handler.
 		const [adminLookup, leadLookup, anyUsers] = await Promise.all([
 			payload
-				? d1Query<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [
+				? dbQuery<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [
 						payload.sub,
 					]).catch(() => null)
 				: Promise.resolve(null),
@@ -157,7 +155,7 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		}
 		// Cap length too — invite codes mint at 16 hex chars, so anything
 		// larger is a client bug or a probe. Without this, a megabyte-long
-		// string would still hit D1 as a parameter.
+		// string would still hit the database as a parameter.
 		if (inviteCode !== undefined && inviteCode.length > 64) {
 			res.status(400).json({ error: "inviteCode must be at most 64 characters" });
 			return;

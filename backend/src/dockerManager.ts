@@ -18,7 +18,7 @@ import {
 	type RunningSessionForStats,
 	type StatsBySession,
 } from "./containerStats.js";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
 import {
 	defaultExceptionsPath,
 	ensurePinned,
@@ -67,7 +67,7 @@ const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT ?? "/var/shared-terminal/works
 
 /**
  * The session's container was created but its id could not be recorded
- * in D1 (spawn, P1-B). The message is what POST /sessions shows; it says
+ * in the database (spawn, P1-B). The message is what POST /sessions shows; it says
  * whether the container is gone or may still exist, nothing about the
  * backends. Details are in the server log.
  */
@@ -586,8 +586,7 @@ export class DockerManager {
 	 * to apply env vars / resource caps at `docker run` time.
 	 *
 	 * Returns null when no row exists (legitimate "no config supplied"
-	 * state — bare-create sessions). On a D1 transient (network blip,
-	 * Cloudflare API hiccup), logs a warning and returns null so we
+	 * state — bare-create sessions). When that read fails, logs a warning and returns null so we
 	 * fall back to defaults — availability over correctness.
 	 *
 	 * **Concrete trade-off** (PR #210 round 4): null from a transient
@@ -598,10 +597,10 @@ export class DockerManager {
 	 * to be present will start, fail to find the var, and either
 	 * crash or misbehave with no error surfaced to the user beyond
 	 * this warn-level log. Failing the spawn instead would gate every
-	 * session creation on D1 health — worse trade — so we accept the
+	 * session creation on that read — worse trade — so we accept the
 	 * correctness gap and rely on the operator catching the warn.
 	 * Future work: a getSessionConfig that distinguishes "no row" from
-	 * "D1 error" could throw on the latter for sessions that have
+	 * "database error" could throw on the latter for sessions that have
 	 * envVars and fall back to defaults on the former.
 	 */
 	private async loadConfigForSpawn(sessionId: string): Promise<SessionConfigRecord | null> {
@@ -621,7 +620,7 @@ export class DockerManager {
 		// Standalone spawn callers (POST /api/sessions, tests) don't have
 		// a pre-loaded config — load it here. `startContainer`'s cold-
 		// start branches pre-load the config so they can pass it through
-		// to `runPostStartIfConfigured` without a second D1 hop, and
+		// to `runPostStartIfConfigured` without a second database hop, and
 		// they call `spawnWithConfig` directly. See #207 round 1 NIT.
 		const config = await this.loadConfigForSpawn(sessionId);
 		return this.spawnWithConfig(sessionId, config);
@@ -629,14 +628,14 @@ export class DockerManager {
 
 	/**
 	 * Body of `spawn` parameterised on a pre-loaded session config so the
-	 * cold-start path through `startContainer` doesn't pay an extra D1
-	 * round-trip — `runPostStartIfConfigured` needs the same config row
+	 * cold-start path through `startContainer` doesn't pay an extra database
+	 * call — `runPostStartIfConfigured` needs the same config row
 	 * and would otherwise re-fetch it. The public `spawn(sessionId)`
 	 * wrapper above handles callers that don't have the config in hand.
 	 *
 	 * When no row exists, `config === null` and we fall back to today's
 	 * defaults — bare-create sessions stay byte-identical to pre-185
-	 * behaviour. Any D1 transient was already downgraded to a warning
+	 * behaviour. Any database transient was already downgraded to a warning
 	 * inside `loadConfigForSpawn` rather than failing the spawn.
 	 */
 	private async spawnWithConfig(
@@ -737,8 +736,8 @@ export class DockerManager {
 
 		// Persist the created container's id BEFORE starting it (P1-B):
 		// from here on every failure (start, port mappings, the caller's
-		// own post-spawn steps) finds the container through D1, and the
-		// create route's rollback `kill()` can confirm its removal. If D1
+		// own post-spawn steps) finds the container through the database, and the
+		// create route's rollback `kill()` can confirm its removal. If the database
 		// refuses this one write we still hold the exact id Docker gave
 		// us, so the never-started container is removed by that id —
 		// fail-closed: an unconfirmed removal surfaces too, and the row
@@ -774,7 +773,7 @@ export class DockerManager {
 			await this.sessions.setContainerId(sessionId, containerId);
 		} catch (persistErr) {
 			// The client gets one generic line (POST /sessions echoes the
-			// message); D1's and Docker's own words go to the log only.
+			// message); the database's and Docker's own words go to the log only.
 			let removal = "removed";
 			try {
 				await container.remove({ force: true, v: true });
@@ -797,7 +796,7 @@ export class DockerManager {
 		// the dispatcher 404s an un-persisted port until then. We do NOT roll
 		// back the spawn over a mapping-write failure: the container is up and
 		// the workspace is mounted, killing it now would lose the bootstrap
-		// pipeline's progress for what is likely a transient D1 hiccup.
+		// pipeline's progress for what is likely a transient database hiccup.
 		const declaredPorts = config?.ports ?? [];
 		if (declaredPorts.length > 0) {
 			try {
@@ -993,7 +992,7 @@ export class DockerManager {
 	 * Create the session's container, resolving a 409 name conflict
 	 * WITHOUT ever removing what holds the name. A conflict means a
 	 * container already carries `st-<sid[:12]>`: if its workspace bind
-	 * proves it is this session's own (a spawn whose D1 write failed, a
+	 * proves it is this session's own (a spawn whose database write failed, a
 	 * stop or teardown Docker never confirmed) and it is stopped, it is
 	 * ADOPTED — its writable layer (installed packages, `~/.config`, the
 	 * CLI's state) is data, and recreating it would lose that; if it is
@@ -1352,7 +1351,7 @@ export class DockerManager {
 
 	/**
 	 * The container a session owns when its row does not say (P1-B: a
-	 * spawn whose D1 write failed; P1-C: a pre-fail-closed teardown that
+	 * spawn whose database write failed; P1-C: a pre-fail-closed teardown that
 	 * nulled the id on a daemon error). Looked up by the deterministic
 	 * name and accepted only when the inspect proves it is THIS session's
 	 * — its workspace bind is `<WORKSPACE_ROOT>/<sessionId>` — so nothing
@@ -1408,7 +1407,7 @@ export class DockerManager {
 			// and the delete routes then dropped the row: a running container
 			// nobody referenced any more. `stopAndRemove` now propagates
 			// anything the daemon did not confirm, and `container_id` stays
-			// in D1 — the one reference a retry (or /start's stale-name
+			// in the database — the one reference a retry (or /start's stale-name
 			// reclaim) needs.
 			let found = false;
 			if (meta.containerId) found = await this.stopAndRemove(meta.containerId);
@@ -1420,7 +1419,7 @@ export class DockerManager {
 				if (byName !== null) await this.stopAndRemove(byName);
 			}
 			if (meta.containerId) {
-				// Removed, or confirmed gone — reflect that in D1 so any later
+				// Removed, or confirmed gone — reflect that in the database so any later
 				// lookup doesn't chase a dead container id. A failure here is
 				// harmless: reconcile's 404 branch and /start both cope with
 				// a stale id, so it is logged rather than failing the teardown.
@@ -1621,13 +1620,13 @@ export class DockerManager {
 	/**
 	 * Look up `session_configs.post_start_cmd` and run it if present.
 	 * Wrapper that keeps `startContainer` readable and centralises the
-	 * config-read + warn-on-D1-transient pattern, mirroring
+	 * config-read + warn-on-database-error pattern, mirroring
 	 * `loadConfigForSpawn`. Doesn't throw — a failed postStart is
 	 * logged inside `runPostStart` and the container stays usable.
 	 *
 	 * Accepts an optional pre-loaded `config` so `startContainer` can
 	 * thread its single top-of-function load through here without a
-	 * second D1 round-trip. When omitted (callers that don't have one
+	 * second database call. When omitted (callers that don't have one
 	 * in hand), falls back to loading. See #207 round 1 NIT.
 	 */
 	private async runPostStartIfConfigured(
@@ -2079,7 +2078,7 @@ export class DockerManager {
 		const meta = await this.sessions.getOrThrow(sessionId);
 		// The row's id first; when it is NULL or Docker no longer knows it,
 		// the session may still own a live container under its
-		// deterministic name (a spawn whose D1 write failed, a teardown
+		// deterministic name (a spawn whose database write failed, a teardown
 		// Docker never confirmed) — the same identity-checked lookup
 		// kill() uses, but here the container is only stopped, never
 		// removed, and the row is re-pointed at it so /start finds it.
@@ -2088,7 +2087,7 @@ export class DockerManager {
 			const byName = await this.findSessionContainerByName(sessionId, meta.containerName);
 			if (byName !== null) {
 				stopped = await this.stopOnly(byName);
-				// The recovered identity is part of the stop: if D1 cannot
+				// The recovered identity is part of the stop: if the database cannot
 				// record it the stop is NOT complete (the row would say
 				// `stopped` with no id, and a later /start could respawn
 				// instead of reusing this container and its layer). The
@@ -2161,7 +2160,7 @@ export class DockerManager {
 	 *   - Container has vanished between caller's `meta.get()` and this
 	 *     call (concurrent stop/delete). Dockerode throws; the route
 	 *     surfaces 500 with a generic "failed to apply caps" body. The
-	 *     D1 persist has already landed before this call, so the next
+	 *     the persist has already landed before this call, so the next
 	 *     session start picks up the new caps regardless.
 	 *
 	 * We bubble the original error so the route can pattern-match;
@@ -2183,7 +2182,7 @@ export class DockerManager {
 			// downsized host an in-bounds cpuLimit can still exceed the
 			// host and dockerd rejects the live update with a message the
 			// admin route's error-mapping doesn't recognise (generic 500).
-			// D1 keeps what the admin typed (persist-before-apply is the
+			// The database keeps what the admin typed (persist-before-apply is the
 			// chosen rollback shape); the host clamps only what actually
 			// lands on the cgroup — consistent with what the next spawn
 			// would do anyway.
@@ -2399,7 +2398,7 @@ export class DockerManager {
 		// is never called, and the armed `bufferedListener` keeps piling
 		// live bytes into a `tail` array that nothing will ever drain.
 		// recomputeSize swallows exec.resize errors internally today, but
-		// updateConnected is a D1 write that CAN reject — and a future
+		// updateConnected is a database write that CAN reject — and a future
 		// refactor of either path might start propagating. Make the
 		// post-register teardown explicit instead of hoping the callees
 		// stay infallible.
@@ -2677,7 +2676,7 @@ export class DockerManager {
 		// next to the entrypoint script.
 		//
 		// Trade-off: a recreated tab loses its @tab-label user-option (the
-		// label is stored in tmux memory, not D1, so a tmux restart wipes
+		// label is stored in tmux memory, not the database, so a tmux restart wipes
 		// it). `listTabs` falls back to `session_name` for that case, which
 		// is an acceptable degradation — it's still reachable, just named
 		// after its id.
@@ -2842,8 +2841,8 @@ export class DockerManager {
 	 * `prefetched` lets a caller that already holds the session row
 	 * (the GET /sessions/:id route, straight after assertOwnership)
 	 * skip this method's own getOrThrow — the endpoint is polled by
-	 * readiness-gating clients, and CLAUDE.md's "keep D1 query counts
-	 * low on hot paths" applies squarely. Callers without meta in
+	 * readiness-gating clients, and every
+	 * query waits its turn on the one connection. Callers without meta in
 	 * hand (the bootstrap gate) omit it. PR #399 review SHOULD-FIX.
 	 */
 	async isRuntimeReady(
@@ -2999,7 +2998,7 @@ export class DockerManager {
 		}
 
 		// User-option stays with the tmux session for its lifetime — survives
-		// backend restarts, doesn't need a D1 table.
+		// backend restarts, doesn't need a table.
 		await this.execOneShot(sessionId, [
 			"tmux",
 			"set-option",
@@ -3154,7 +3153,7 @@ export class DockerManager {
 		sessionId: string,
 		cmd: string[],
 		opts: {
-			/** Skip the D1 lookup when the caller already holds the session's container id. */
+			/** Skip the database lookup when the caller already holds the session's container id. */
 			containerId?: string;
 			cwd?: string;
 			env?: Record<string, string>;
@@ -3286,7 +3285,7 @@ export class DockerManager {
 		opts: {
 			combineStreams?: boolean;
 			cwd?: string;
-			/** Skip the D1 lookup when the caller already holds the container id. */
+			/** Skip the database lookup when the caller already holds the container id. */
 			containerId?: string;
 		} = {},
 	): Promise<{ stdout: string; exitCode: number }> {
@@ -3469,7 +3468,7 @@ export class DockerManager {
 		this.reconcileLastRunAt = Date.now();
 		await this.sweepUploadTmp();
 		await this.pinAllSessionImages();
-		const result = await d1Query<{ session_id: string; container_id: string | null }>(
+		const result = await dbQuery<{ session_id: string; container_id: string | null }>(
 			"SELECT session_id, container_id FROM sessions WHERE status = 'running'",
 		);
 
@@ -3515,7 +3514,7 @@ export class DockerManager {
 				} else {
 					// #190 (direct-proxy switch) — resync the exposed-port
 					// set for a still-running container from config (the
-					// source of truth). The D1 mapping rows written by the
+					// source of truth). The database mapping rows written by the
 					// last spawn / startContainer survive a backend restart,
 					// but rebuilding from config here guards against drift if
 					// a prior `setPortMappings` crashed mid-sequence (DELETE
@@ -3592,7 +3591,7 @@ export class DockerManager {
 
 	/**
 	 * Read-only snapshot of reconcile counters for the admin stats
-	 * endpoint (#241). Cheap (no D1, no async). Counts are
+	 * endpoint (#241). Cheap (no database call, no async). Counts are
 	 * process-local — reset on every backend restart.
 	 */
 	getReconcileStats(): {
@@ -3657,7 +3656,7 @@ export function mergeEnvForSpawn(
  *      These cannot appear in `userEnv` because `validateEnvVars`
  *      denylists them at ingest (#206). Set last so they overwrite any
  *      pathological value that somehow slipped past the denylist (e.g.
- *      via direct D1 write).
+ *      via direct database write).
  *   2. **userEnv** — the merged session+config user env. Beats the
  *      defaults in (3).
  *   3. **TERM / COLORTERM** — terminal driver hints. Deliberately

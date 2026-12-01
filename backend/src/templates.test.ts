@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -13,8 +13,8 @@ import { ForbiddenError, NotFoundError } from "./sessionManager.js";
 import * as templates from "./templates.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockImplementation(async () => ({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -42,7 +42,7 @@ function row(opts: {
 }
 
 function mockOnceRows(rows: ReturnType<typeof row>[]) {
-	dbStubs.d1Query.mockImplementationOnce(async () => ({
+	dbStubs.dbQuery.mockImplementationOnce(async () => ({
 		results: rows,
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -56,7 +56,7 @@ describe("templates.create", () => {
 		// SELECT COUNT(*) — first call. Returns the user's current
 		// template count so create() decides whether to throw the
 		// quota error.
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ n: currentCount }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -67,7 +67,7 @@ describe("templates.create", () => {
 		mockUnderQuota(5);
 		// Second call: INSERT (returns no results). Third: SELECT (returns
 		// the row).
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [],
 				success: true,
@@ -85,7 +85,7 @@ describe("templates.create", () => {
 			config: '{"cpuLimit":1000000000}',
 		});
 
-		const insertCall = dbStubs.d1Query.mock.calls[1]!;
+		const insertCall = dbStubs.dbQuery.mock.calls[1]!;
 		expect(insertCall[0]).toMatch(/INSERT INTO templates/);
 		// Param shape: id, owner_user_id, name, description, config.
 		expect(insertCall[1]?.[1]).toBe("u1");
@@ -101,7 +101,7 @@ describe("templates.create", () => {
 
 	it("treats missing description as null on persist", async () => {
 		mockUnderQuota(0);
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [],
 				success: true,
@@ -113,13 +113,13 @@ describe("templates.create", () => {
 				meta: { changes: 0, duration: 0, last_row_id: 0 },
 			}));
 		await templates.create("u1", { name: "T", config: "{}" });
-		const insertCall = dbStubs.d1Query.mock.calls[1]!;
+		const insertCall = dbStubs.dbQuery.mock.calls[1]!;
 		expect(insertCall[1]?.[3]).toBeNull();
 	});
 
 	// PR #228 round 4 SHOULD-FIX: per-user template count cap. Mirrors
 	// the session-quota pattern; keeps an authenticated user from
-	// exhausting D1 row / storage quotas with a tight create loop.
+	// filling the database with a tight create loop.
 	it("rejects with TemplateQuotaExceededError once the user is at cap", async () => {
 		mockUnderQuota(templates.MAX_TEMPLATES_PER_USER);
 		await expect(templates.create("u1", { name: "T", config: "{}" })).rejects.toBeInstanceOf(
@@ -133,13 +133,13 @@ describe("templates.create", () => {
 			templates.TemplateQuotaExceededError,
 		);
 		// Only the COUNT query fired; no INSERT, no follow-up SELECT.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		expect(dbStubs.d1Query.mock.calls[0]?.[0]).toMatch(/SELECT COUNT/);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery.mock.calls[0]?.[0]).toMatch(/SELECT COUNT/);
 	});
 
 	it("allows create at exactly cap-minus-one (boundary pin)", async () => {
 		mockUnderQuota(templates.MAX_TEMPLATES_PER_USER - 1);
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [],
 				success: true,
@@ -160,7 +160,7 @@ describe("templates.listForUser", () => {
 	it("filters by owner and orders by updated_at DESC", async () => {
 		mockOnceRows([row({ name: "Newer" }), row({ name: "Older", id: "t-2" })]);
 		const list = await templates.listForUser("u1");
-		const [sql, params] = dbStubs.d1Query.mock.calls[0]!;
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(sql).toMatch(/WHERE owner_user_id = \?/);
 		expect(sql).toMatch(/ORDER BY updated_at DESC/);
 		expect(params).toEqual(["u1"]);
@@ -187,7 +187,7 @@ describe("templates.listForUser", () => {
 		// new field.
 		mockOnceRows([]);
 		return templates.listForUser("u1").then(() => {
-			const [sql] = dbStubs.d1Query.mock.calls[0]!;
+			const [sql] = dbStubs.dbQuery.mock.calls[0]!;
 			expect(sql).not.toMatch(/SELECT \*/);
 			expect(sql).toMatch(/SELECT id, owner_user_id, name, description, created_at, updated_at/);
 		});
@@ -258,7 +258,7 @@ describe("templates.assertOwnership", () => {
 describe("templates.update", () => {
 	it("checks ownership, then UPDATEs name/description/config + bumps updated_at", async () => {
 		// Three queries: (1) ownership SELECT, (2) UPDATE, (3) re-read SELECT.
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [row({ id: "t-1", owner: "u1" })],
 				success: true,
@@ -281,7 +281,7 @@ describe("templates.update", () => {
 			config: '{"memLimit":1}',
 		});
 
-		const updateCall = dbStubs.d1Query.mock.calls[1]!;
+		const updateCall = dbStubs.dbQuery.mock.calls[1]!;
 		expect(updateCall[0]).toMatch(/UPDATE templates/);
 		expect(updateCall[0]).toMatch(/updated_at = datetime\('now'\)/);
 		// Defence-in-depth: WHERE clause MUST include both id AND
@@ -305,7 +305,7 @@ describe("templates.update", () => {
 
 describe("templates.deleteTemplate", () => {
 	it("checks ownership, then DELETEs the row", async () => {
-		dbStubs.d1Query
+		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [row({ id: "t-1", owner: "u1" })],
 				success: true,
@@ -317,7 +317,7 @@ describe("templates.deleteTemplate", () => {
 				meta: { changes: 1, duration: 0, last_row_id: 0 },
 			}));
 		await templates.deleteTemplate("t-1", "u1");
-		const deleteCall = dbStubs.d1Query.mock.calls[1]!;
+		const deleteCall = dbStubs.dbQuery.mock.calls[1]!;
 		expect(deleteCall[0]).toMatch(/^DELETE FROM templates WHERE id = \?/);
 		expect(deleteCall[1]).toEqual(["t-1"]);
 	});

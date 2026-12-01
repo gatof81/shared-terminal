@@ -6,15 +6,15 @@
  *
  * A creation is ONE statement (an INSERT…SELECT with the per-owner limit
  * inline) keyed by the client's `clientRequestId`, so a retry never creates
- * a second project. D1 over HTTP can lose an answer: anything that does not
+ * a second project. An answer can be lost (db.ts): anything that does not
  * prove the outcome is resolved by reading the record back — found ⇒ the
  * creation happened; not found ⇒ 503 `outcome-unknown` (a late write can
  * still land; the client retries with the same id). Nothing is retried here.
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { parseD1Utc } from "../d1Time.js";
-import { D1StatementError, d1Query } from "../db.js";
+import { DbStatementError, dbQuery } from "../db.js";
+import { parseDbUtc } from "../dbTime.js";
 import { logger } from "../logger.js";
 
 export const MAX_PROJECTS_PER_OWNER = 50;
@@ -93,31 +93,14 @@ function requestHash(parts: ReadonlyArray<string | null>): string {
 	return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
-/** D1's `datetime('now')` (suffix-less UTC) → ISO. */
+/** SQLite's `datetime('now')` (suffix-less UTC) → ISO. */
 function iso(raw: string, context: string): string {
-	return parseD1Utc(raw, context).toISOString();
+	return parseDbUtc(raw, context).toISOString();
 }
 
-/** An instant in D1's own `datetime('now')` shape. */
-function d1Now(ms: number): string {
+/** An instant in SQLite's own `datetime('now')` shape. */
+function dbNow(ms: number): string {
 	return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
-}
-
-/**
- * Is this failure D1's own refusal envelope (a 2xx `success: false` or a 4xx
- * with the same body)? Network-level failures share none of it, and for a
- * write those leave the outcome unknown.
- */
-export function isD1Envelope(err: unknown): boolean {
-	if (err instanceof D1StatementError) return true;
-	const m = /^D1 API error \((4\d\d)\): ([\s\S]*)$/.exec((err as Error | undefined)?.message ?? "");
-	if (!m) return false;
-	try {
-		const body = JSON.parse(m[2]) as { success?: unknown; errors?: unknown };
-		return body.success === false && Array.isArray(body.errors) && body.errors.length > 0;
-	} catch {
-		return false;
-	}
 }
 
 function outcomeUnknown(): ProjectError {
@@ -148,11 +131,11 @@ export class ProjectDirectory {
 		const name = cleanName(b.name);
 		const hash = requestHash([name]);
 		const projectId = randomUUID();
-		const createdAtD1 = d1Now(this.now());
+		const createdAtDb = dbNow(this.now());
 		const readBack = () => this.readProjectCreation(ownerId, clientRequestId, hash);
 		let changes: number;
 		try {
-			const r = await d1Query(
+			const r = await dbQuery(
 				`INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, created_at)
 				 SELECT ?, ?, ?, ?, ?, ?
 				 WHERE (SELECT COUNT(*) FROM projects WHERE owner_user_id = ? AND archived_at IS NULL) < ?`,
@@ -162,14 +145,14 @@ export class ProjectDirectory {
 					name,
 					clientRequestId,
 					hash,
-					createdAtD1,
+					createdAtDb,
 					ownerId,
 					MAX_PROJECTS_PER_OWNER,
 				],
 			);
 			changes = r.meta.changes;
 		} catch (err) {
-			// Only a refusal D1 itself answered is definite; anything else is resolved by the record.
+			// Only a statement not applied is definite; anything else is resolved by the record.
 			let earlier: Created<ProjectSummary> | null;
 			try {
 				earlier = await readBack();
@@ -181,7 +164,7 @@ export class ProjectDirectory {
 				throw outcomeUnknown();
 			}
 			if (earlier) return earlier;
-			if (isD1Envelope(err)) throw new ProjectError(500, "internal");
+			if (err instanceof DbStatementError) throw new ProjectError(500, "internal");
 			logger.warn(`[projects] create outcome unknown: ${(err as Error).message}`);
 			throw outcomeUnknown();
 		}
@@ -191,7 +174,7 @@ export class ProjectDirectory {
 				body: {
 					projectId,
 					name,
-					createdAt: iso(createdAtD1, "projects.created_at"),
+					createdAt: iso(createdAtDb, "projects.created_at"),
 					agentCount: 0,
 				},
 			};
@@ -207,7 +190,7 @@ export class ProjectDirectory {
 		clientRequestId: string,
 		hash: string,
 	): Promise<Created<ProjectSummary> | null> {
-		const r = await d1Query<{
+		const r = await dbQuery<{
 			project_id: string;
 			name: string;
 			created_at: string;
@@ -235,7 +218,7 @@ export class ProjectDirectory {
 	async listProjects(
 		ownerId: string,
 	): Promise<{ projects: ProjectSummary[]; can: { createProject: Allowed } }> {
-		const r = await d1Query<{
+		const r = await dbQuery<{
 			project_id: string;
 			name: string;
 			created_at: string;
@@ -281,7 +264,7 @@ export class ProjectDirectory {
 			throw new ProjectError(400, "invalid-body", `${extra} is not an editable field`);
 		const name = cleanName(b.name);
 		if (!isDirectoryId(projectId)) throw new ProjectError(404, "project-not-found");
-		const r = await d1Query<{
+		const r = await dbQuery<{
 			project_id: string;
 			name: string;
 			created_at: string;
@@ -311,19 +294,19 @@ export class ProjectDirectory {
 	async archiveProject(ownerId: string, projectId: string): Promise<void> {
 		if (!(await this.ownsProject(ownerId, projectId)))
 			throw new ProjectError(404, "project-not-found");
-		await d1Query(
+		await dbQuery(
 			"UPDATE acp_agents SET project_id = NULL WHERE owner_user_id = ? AND project_id = ?",
 			[ownerId, projectId],
 		);
-		await d1Query(
+		await dbQuery(
 			"UPDATE projects SET archived_at = COALESCE(archived_at, ?) WHERE project_id = ? AND owner_user_id = ?",
-			[d1Now(this.now()), projectId, ownerId],
+			[dbNow(this.now()), projectId, ownerId],
 		);
 	}
 
 	async ownsProject(ownerId: string, projectId: string): Promise<boolean> {
 		if (!isDirectoryId(projectId)) return false;
-		const r = await d1Query<{ one: number }>(
+		const r = await dbQuery<{ one: number }>(
 			"SELECT 1 AS one FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL",
 			[projectId, ownerId],
 		);

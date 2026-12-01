@@ -148,7 +148,7 @@ export async function getContainerStats(
 		// insertion position — otherwise Map keeps it at its original
 		// slot and an active container could get evicted before an
 		// unused one. Same pattern the ownership cache uses
-		// (sessionManager.ts, see CLAUDE.md "Notes on D1" block).
+		// (sessionManager.ts, see CLAUDE.md "Notes on the database" block).
 		cache.delete(containerId);
 		if (cache.size >= MAX_STATS_CACHE) {
 			const oldest = cache.keys().next().value;

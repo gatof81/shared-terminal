@@ -1,6 +1,6 @@
 #!/bin/bash
-# ops/test/checks.test.sh — tests for ops/lib/checks.sh. Each case reproduces a failure seen in the D1
-# rollout (2026-11-12) and its opposite, so a check can neither stop for nothing nor pass without looking.
+# ops/test/checks.test.sh — tests for ops/lib/checks.sh. Each case reproduces a failure seen in the
+# project-conversation rollout (2026-11-12) and its opposite, so a check can neither stop for nothing nor pass without looking.
 # Run: bash ops/test/checks.test.sh   (no network, no Docker: `docker` is a stub on PATH)
 # shellcheck disable=SC2016 # expect_true/expect_false eval their single-quoted expression on purpose
 set -uo pipefail

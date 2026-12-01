@@ -1,13 +1,13 @@
 /**
- * sessionManager.ts — D1-backed session metadata.
+ * sessionManager.ts — database-backed session metadata.
  *
- * All methods are async since D1 is accessed via HTTP API.
+ * All methods are async: the database is in a worker thread (db.ts).
  */
 
 import { v4 as uuidv4 } from "uuid";
 import { isUserAdmin } from "./auth.js";
-import { parseD1Utc } from "./d1Time.js";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
+import { parseDbUtc } from "./dbTime.js";
 // CJS-safe circular dep: the project compiles to CommonJS, where
 // TypeScript emits named imports as property accesses on a captured
 // module-exports reference (e.g. `groups_js_1.isLeadOfUserViaGroup`)
@@ -43,7 +43,7 @@ export class ForbiddenError extends Error {
 // anything that hasn't been terminated) a single user can own. Bounds
 // resource consumption if an account is compromised or a runaway script
 // spams `POST /sessions`: a stolen JWT can create at most this many
-// containers, D1 rows, and workspace directories before hitting the
+// containers, database rows, and workspace directories before hitting the
 // cap. Terminated sessions don't count — they free a slot immediately
 // so the user can always recycle.
 //
@@ -125,8 +125,8 @@ function rowToMeta(row: SessionRow): SessionMeta {
 		cols: row.cols,
 		rows: row.rows,
 		envVars: JSON.parse(row.env_vars),
-		createdAt: parseD1Utc(row.created_at, "sessions"),
-		lastConnectedAt: row.last_connected_at ? parseD1Utc(row.last_connected_at, "sessions") : null,
+		createdAt: parseDbUtc(row.created_at, "sessions"),
+		lastConnectedAt: row.last_connected_at ? parseDbUtc(row.last_connected_at, "sessions") : null,
 		// `?? null` also covers pre-migration test fixtures that omit the
 		// column entirely (undefined would otherwise leak into the meta).
 		externalRef: row.external_ref ?? null,
@@ -137,8 +137,7 @@ function rowToMeta(row: SessionRow): SessionMeta {
 //
 // `assertOwnership` and its void-return sibling `assertOwnedBy` are called
 // on every authed REST hit under `/api/sessions/:id` and on every WS attach.
-// CLAUDE.md is explicit: every `d1Query` is an HTTP round-trip to Cloudflare,
-// so this is the hottest auth-check path in the app and the natural target
+// Every `dbQuery` waits its turn on the one connection, and this is the hottest auth-check path in the app and the natural target
 // for caching after the dispatcher cache (#238) shipped.
 //
 // What we cache: `(sessionId → ownerUserId)` only. The full SessionMeta
@@ -151,7 +150,7 @@ function rowToMeta(row: SessionRow): SessionMeta {
 // dropping the entry on hard delete.
 //
 // What we don't cache: negative results (no row, foreign user). A miss
-// hits D1; the caller gets `NotFoundError` / `ForbiddenError`. Caching
+// hits the database; the caller gets `NotFoundError` / `ForbiddenError`. Caching
 // negative results would amplify the "session is starting" race window
 // (a session that just spawned would 404 from cache for the TTL), and
 // the per-IP rate limit on the auth-bearing routes is the throttle for
@@ -215,7 +214,7 @@ export class SessionManager {
 		// quota cap with no recourse short of deleting their failure
 		// history, which we want them to keep so they can audit what
 		// went wrong.
-		const insert = await d1Query(
+		const insert = await dbQuery(
 			`INSERT INTO sessions (session_id, user_id, name, container_name, cols, rows, env_vars, external_ref)
                          SELECT ?, ?, ?, ?, ?, ?, ?, ?
                          WHERE (
@@ -246,13 +245,15 @@ export class SessionManager {
 			// is honest (no non-null assertion) and a hypothetical
 			// read-after-write hiccup becomes a loud error rather than
 			// a TypeError downstream when callers access .sessionId.
-			throw new Error(`sessionManager.create: session ${sessionId} missing from D1 after insert`);
+			throw new Error(
+				`sessionManager.create: session ${sessionId} missing from the database after insert`,
+			);
 		}
 		return meta;
 	}
 
 	async get(sessionId: string): Promise<SessionMeta | null> {
-		const result = await d1Query<SessionRow>("SELECT * FROM sessions WHERE session_id = ?", [
+		const result = await dbQuery<SessionRow>("SELECT * FROM sessions WHERE session_id = ?", [
 			sessionId,
 		]);
 		return result.results.length > 0 ? rowToMeta(result.results[0]) : null;
@@ -269,7 +270,7 @@ export class SessionManager {
 	/**
 	 * Auth-only check that doesn't return SessionMeta. Use this at every
 	 * call site that discards the return value of `assertOwnership` — the
-	 * cache short-circuits the D1 round-trip on a hit, where
+	 * cache short-circuits the database call on a hit, where
 	 * `assertOwnership` always has to fetch fresh meta for the caller.
 	 *
 	 * Throws `NotFoundError` if the session row is gone, `ForbiddenError`
@@ -283,7 +284,7 @@ export class SessionManager {
 			return;
 		}
 		if (cached) {
-			// Expired entry — drop before the await so an empty D1 result
+			// Expired entry — drop before the await so an empty database result
 			// (session hard-deleted) leaves a clean map. Without this,
 			// `getOrThrow` throws NotFoundError without ever touching
 			// the cache, and the stale expired entry would linger forever
@@ -297,7 +298,7 @@ export class SessionManager {
 
 	async assertOwnership(sessionId: string, userId: string): Promise<SessionMeta> {
 		// Negative-result fast path: a cached owner that doesn't match the
-		// requested user → 403 without a D1 round-trip. The positive case
+		// requested user → 403 without a database call. The positive case
 		// CAN'T short-circuit here because the caller may use the returned
 		// SessionMeta (status, last_connected_at, container_id, env_vars all
 		// mutate). Callers that don't need the meta should call
@@ -347,7 +348,7 @@ export class SessionManager {
 	// observers:
 	//
 	//   1. The session owner (cheapest path — covered by the ownership cache
-	//      from #239 so a repeated observe by the owner hits no D1).
+	//      from #239 so a repeated observe by the owner hits no database call).
 	//   2. Any user with `is_admin=1` (admins already see every session via
 	//      the admin dashboard; the observe path is just another way in).
 	//   3. The lead of ANY group containing the session owner (the actual
@@ -387,7 +388,7 @@ export class SessionManager {
 		const meta = await this.getOrThrow(sessionId);
 		this.cacheOwnership(sessionId, meta.userId);
 		if (meta.userId === observerUserId) return meta;
-		// Admin positive path. `isUserAdmin` throws on D1 failure rather
+		// Admin positive path. `isUserAdmin` throws on database failure rather
 		// than silently returning false — propagate so the route maps
 		// the transient error to 500 instead of falsely returning 403.
 		if (await isUserAdmin(observerUserId)) return meta;
@@ -409,7 +410,7 @@ export class SessionManager {
 	async assertCanObserveBy(sessionId: string, observerUserId: string): Promise<void> {
 		const cached = this.ownershipCache.get(sessionId);
 		const now = Date.now();
-		// Cache hit, observer is the cached owner — bypass D1 entirely.
+		// Cache hit, observer is the cached owner — bypass the database entirely.
 		// Negative-cache shape: observer != cached_owner means we still
 		// have to check admin / lead, so we don't short-circuit there
 		// (mirrors how `assertOwnedBy` only short-circuits the positive
@@ -453,7 +454,7 @@ export class SessionManager {
 		const meta = await this.getOrThrow(sessionId);
 		this.cacheOwnership(sessionId, meta.userId);
 		if (meta.userId === callerId) return meta;
-		// `isUserAdmin` throws on D1 failure (propagates to a 500) rather
+		// `isUserAdmin` throws on database failure (propagates to a 500) rather
 		// than falsely returning 403 — same rationale as assertCanObserve.
 		if (await isUserAdmin(callerId)) return meta;
 		throw new ForbiddenError();
@@ -463,7 +464,7 @@ export class SessionManager {
 	 * Void-return sibling of `assertCanOperate` for call sites that don't
 	 * need the meta (tab mutate, ports PATCH, env PATCH). Mirrors the
 	 * `assertOwnedBy` / `assertCanObserveBy` cache shape: short-circuit a
-	 * positive owner hit from the ownership cache before any D1 read; a
+	 * positive owner hit from the ownership cache before any database read; a
 	 * cached non-owner still has to check admin, so it falls through.
 	 */
 	async assertCanOperateBy(sessionId: string, callerId: string): Promise<void> {
@@ -492,7 +493,7 @@ export class SessionManager {
 	 *
 	 * The JOIN to `users` is unconditional inner-join because the FK
 	 * means every session row has a parent user; if a row ever slips
-	 * past that (manual D1 edit), it's silently dropped from the
+	 * past that (manual database edit), it's silently dropped from the
 	 * admin list, which is the safer fallback vs surfacing a null
 	 * username the UI would have to special-case.
 	 */
@@ -502,7 +503,7 @@ export class SessionManager {
 		// newest-500 would silently miss older matches on big deployments,
 		// which is exactly the restore-reconcile flow the field exists for.
 		const filter = externalRef !== undefined ? "WHERE s.external_ref = ? " : "";
-		const result = await d1Query<SessionRow & { username: string }>(
+		const result = await dbQuery<SessionRow & { username: string }>(
 			"SELECT s.*, u.username AS username " +
 				"FROM sessions s JOIN users u ON u.id = s.user_id " +
 				filter +
@@ -528,7 +529,7 @@ export class SessionManager {
 	 * dropped — the route's serializer handles the typed surface.
 	 */
 	async countByStatus(): Promise<Record<SessionStatus, number>> {
-		const result = await d1Query<{ status: string; n: number }>(
+		const result = await dbQuery<{ status: string; n: number }>(
 			"SELECT status, COUNT(*) AS n FROM sessions GROUP BY status",
 		);
 		const out: Record<SessionStatus, number> = {
@@ -547,7 +548,7 @@ export class SessionManager {
 
 	async listForUser(userId: string, externalRef?: string): Promise<SessionMeta[]> {
 		const filter = externalRef !== undefined ? " AND external_ref = ?" : "";
-		const result = await d1Query<SessionRow>(
+		const result = await dbQuery<SessionRow>(
 			`SELECT * FROM sessions WHERE user_id = ? AND status != 'terminated'${filter} ORDER BY created_at DESC`,
 			externalRef !== undefined ? [userId, externalRef] : [userId],
 		);
@@ -556,7 +557,7 @@ export class SessionManager {
 
 	async listAllForUser(userId: string, externalRef?: string): Promise<SessionMeta[]> {
 		const filter = externalRef !== undefined ? " AND external_ref = ?" : "";
-		const result = await d1Query<SessionRow>(
+		const result = await dbQuery<SessionRow>(
 			`SELECT * FROM sessions WHERE user_id = ?${filter} ORDER BY created_at DESC`,
 			externalRef !== undefined ? [userId, externalRef] : [userId],
 		);
@@ -583,21 +584,21 @@ export class SessionManager {
 			params.push(patch.name);
 		}
 		if (sets.length === 0) return;
-		await d1Query(`UPDATE sessions SET ${sets.join(", ")} WHERE session_id = ?`, [
+		await dbQuery(`UPDATE sessions SET ${sets.join(", ")} WHERE session_id = ?`, [
 			...params,
 			sessionId,
 		]);
 	}
 
 	async setContainerId(sessionId: string, containerId: string | null): Promise<void> {
-		await d1Query("UPDATE sessions SET container_id = ? WHERE session_id = ?", [
+		await dbQuery("UPDATE sessions SET container_id = ? WHERE session_id = ?", [
 			containerId,
 			sessionId,
 		]);
 	}
 
 	async updateStatus(sessionId: string, status: SessionStatus): Promise<void> {
-		await d1Query("UPDATE sessions SET status = ? WHERE session_id = ?", [status, sessionId]);
+		await dbQuery("UPDATE sessions SET status = ? WHERE session_id = ?", [status, sessionId]);
 	}
 
 	/**
@@ -611,7 +612,7 @@ export class SessionManager {
 	 * the row was flipped.
 	 */
 	async markFailed(sessionId: string): Promise<boolean> {
-		const r = await d1Query(
+		const r = await dbQuery(
 			"UPDATE sessions SET status = 'failed' WHERE session_id = ? AND status != 'terminated'",
 			[sessionId],
 		);
@@ -625,27 +626,27 @@ export class SessionManager {
 	// would re-pick up anyway, but a /start or WS attach in between would
 	// misread.
 	async recordContainerGone(sessionId: string): Promise<void> {
-		await d1Query(
+		await dbQuery(
 			"UPDATE sessions SET status = 'stopped', container_id = NULL WHERE session_id = ?",
 			[sessionId],
 		);
 	}
 
 	async updateConnected(sessionId: string): Promise<void> {
-		await d1Query("UPDATE sessions SET last_connected_at = datetime('now') WHERE session_id = ?", [
+		await dbQuery("UPDATE sessions SET last_connected_at = datetime('now') WHERE session_id = ?", [
 			sessionId,
 		]);
 	}
 
 	async updateEnvVars(sessionId: string, envVars: Record<string, string>): Promise<void> {
-		await d1Query("UPDATE sessions SET env_vars = ? WHERE session_id = ?", [
+		await dbQuery("UPDATE sessions SET env_vars = ? WHERE session_id = ?", [
 			JSON.stringify(envVars),
 			sessionId,
 		]);
 	}
 
 	/**
-	 * Persist the captured bootstrap output (success or failure) to D1
+	 * Persist the captured bootstrap output (success or failure) to the database
 	 * so a failed session's modal contents survive after the WS closes.
 	 * Surfaced via `GET /sessions/:id/bootstrap-log` (#274).
 	 *
@@ -653,7 +654,7 @@ export class SessionManager {
 	 * inside `bootstrap.ts` keeps the row size bounded.
 	 */
 	async setBootstrapLog(sessionId: string, log: string): Promise<void> {
-		await d1Query("UPDATE sessions SET bootstrap_log = ? WHERE session_id = ?", [log, sessionId]);
+		await dbQuery("UPDATE sessions SET bootstrap_log = ? WHERE session_id = ?", [log, sessionId]);
 	}
 
 	/** Read just the bootstrap_log column. Returns null when the column
@@ -661,7 +662,7 @@ export class SessionManager {
 	 *  migrated). Separate from `get()` so a sidebar refresh doesn't
 	 *  pull a potentially-large 64 KiB blob on every poll. */
 	async getBootstrapLog(sessionId: string): Promise<string | null> {
-		const result = await d1Query<{ bootstrap_log: string | null }>(
+		const result = await dbQuery<{ bootstrap_log: string | null }>(
 			"SELECT bootstrap_log FROM sessions WHERE session_id = ?",
 			[sessionId],
 		);
@@ -679,12 +680,12 @@ export class SessionManager {
 	 */
 	async deleteRow(sessionId: string): Promise<void> {
 		// Invalidate before AND after to defend against a concurrent
-		// assertOwnership landing between the cache delete and the D1
+		// assertOwnership landing between the cache delete and the database
 		// DELETE. Pre-delete prevents a stale cache hit from succeeding
 		// while the row is being torn down; post-delete clears any cache
 		// state a concurrent assert populated during the await window.
 		this.ownershipCache.delete(sessionId);
-		await d1Query("DELETE FROM sessions WHERE session_id = ?", [sessionId]);
+		await dbQuery("DELETE FROM sessions WHERE session_id = ?", [sessionId]);
 		this.ownershipCache.delete(sessionId);
 	}
 }

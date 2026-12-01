@@ -20,7 +20,7 @@ const WORKSPACE_ROOT = vi.hoisted(() => {
 // passing a bogus socket keeps the constructor happy and these tests
 // never exercise any docker.* path.
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
+	dbQuery: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
 }));
 vi.mock("./db.js", () => dbStubs);
 

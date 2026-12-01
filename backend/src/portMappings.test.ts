@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -21,8 +21,8 @@ import {
 } from "./portMappings.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockImplementation(async () => ({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -77,17 +77,17 @@ describe("setPortMappings", () => {
 		];
 		await setPortMappings("sess-1", mappings);
 
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(3);
-		expect(dbStubs.d1Query.mock.calls[0]?.[0]).toMatch(
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(3);
+		expect(dbStubs.dbQuery.mock.calls[0]?.[0]).toMatch(
 			/DELETE FROM sessions_port_mappings WHERE session_id/,
 		);
-		expect(dbStubs.d1Query.mock.calls[0]?.[1]).toEqual(["sess-1"]);
-		expect(dbStubs.d1Query.mock.calls[1]?.[0]).toMatch(/INSERT INTO sessions_port_mappings/);
+		expect(dbStubs.dbQuery.mock.calls[0]?.[1]).toEqual(["sess-1"]);
+		expect(dbStubs.dbQuery.mock.calls[1]?.[0]).toMatch(/INSERT INTO sessions_port_mappings/);
 		// Trailing 0/1 is the SQLite-boolean idiom for `is_public`
 		// (#190 PR 190c). The dispatcher reads this column to decide
 		// whether to require auth before proxying.
-		expect(dbStubs.d1Query.mock.calls[1]?.[1]).toEqual(["sess-1", 3000, 32768, 0]);
-		expect(dbStubs.d1Query.mock.calls[2]?.[1]).toEqual(["sess-1", 5500, 32769, 1]);
+		expect(dbStubs.dbQuery.mock.calls[1]?.[1]).toEqual(["sess-1", 3000, 32768, 0]);
+		expect(dbStubs.dbQuery.mock.calls[2]?.[1]).toEqual(["sess-1", 5500, 32769, 1]);
 	});
 
 	it("issues only the DELETE when the mapping list is empty", async () => {
@@ -95,8 +95,8 @@ describe("setPortMappings", () => {
 		// rows from a previous container life — `setPortMappings(s, [])`
 		// is the one-call entry point for that.
 		await setPortMappings("sess-empty", []);
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		expect(dbStubs.d1Query.mock.calls[0]?.[0]).toMatch(/DELETE/);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery.mock.calls[0]?.[0]).toMatch(/DELETE/);
 	});
 });
 
@@ -104,7 +104,7 @@ describe("setPortMappings", () => {
 
 describe("getPortMappings", () => {
 	it("returns [] when no rows exist for the session", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -112,8 +112,8 @@ describe("getPortMappings", () => {
 		await expect(getPortMappings("sess-x")).resolves.toEqual([]);
 	});
 
-	it("rehydrates D1 rows into the typed shape", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+	it("rehydrates database rows into the typed shape", async () => {
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{ container_port: 3000, host_port: 32768, is_public: 0 },
 				{ container_port: 5500, host_port: 32769, is_public: 1 },
@@ -133,8 +133,8 @@ describe("getPortMappings", () => {
 describe("clearPortMappings", () => {
 	it("issues a single DELETE bound to the session id", async () => {
 		await clearPortMappings("sess-z");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
-		const [sql, params] = dbStubs.d1Query.mock.calls[0]!;
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(sql).toMatch(/DELETE FROM sessions_port_mappings WHERE session_id/);
 		expect(params).toEqual(["sess-z"]);
 	});
@@ -155,7 +155,7 @@ describe("lookupDispatchTarget", () => {
 		// Both states collapse to "no row in the JOIN result", which is
 		// the contract — collapsing both 404s in the dispatcher
 		// prevents probe-time enumeration of recently-stopped sessions.
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -164,7 +164,7 @@ describe("lookupDispatchTarget", () => {
 	});
 
 	it("returns the typed target when the session is running and the mapping exists", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{ container_port: 3000, container_name: "st-sess-y", is_public: 0, user_id: "u-owner" },
 			],
@@ -179,7 +179,7 @@ describe("lookupDispatchTarget", () => {
 	});
 
 	it("coerces is_public: 1 → true (the public-port branch)", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{ container_port: 3000, container_name: "st-sess-pub", is_public: 1, user_id: "u-owner" },
 			],
@@ -195,7 +195,7 @@ describe("lookupDispatchTarget", () => {
 		// value (a future migration that wrote 2, a NULL that
 		// slipped past NOT NULL, a string from a hand-edit) must
 		// also rehydrate to false — never accidentally true.
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{ container_port: 3000, container_name: "st-sess-zero", is_public: 0, user_id: "u-owner" },
 			],
@@ -204,7 +204,7 @@ describe("lookupDispatchTarget", () => {
 		}));
 		expect((await lookupDispatchTarget("sess-zero", 3000))?.isPublic).toBe(false);
 
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				{ container_port: 3000, container_name: "st-sess-weird", is_public: 2, user_id: "u-owner" },
 			],
@@ -226,7 +226,7 @@ describe("lookupDispatchTarget", () => {
 		// subsequent per-port lookups from memory. The bound params
 		// list is now session-only.
 		await lookupDispatchTarget("sess-1", 3000);
-		const [sql, params] = dbStubs.d1Query.mock.calls[0]!;
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(sql).toMatch(/JOIN\s+sessions\s+s\s+ON\s+s\.session_id\s*=\s*spm\.session_id/i);
 		expect(sql).toMatch(/s\.status\s*=\s*'running'/);
 		expect(sql).toMatch(/s\.container_name/);
@@ -252,8 +252,8 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		user_id: "u-owner",
 	});
 
-	it("repeated lookups against the same session hit D1 exactly once", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+	it("repeated lookups against the same session hit the database exactly once", async () => {
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -261,14 +261,14 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		for (let i = 0; i < 100; i++) {
 			await lookupDispatchTarget("sess-hot", 3000);
 		}
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
-	it("different ports for the same session share one D1 round-trip", async () => {
+	it("different ports for the same session share one database call", async () => {
 		// The whole point of populating the full session set on first
 		// miss: a typical dev session has app + WS + asset proxy on
 		// distinct ports, all hit in close succession.
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [
 				sessionRow(3000, "st-p3000"),
 				sessionRow(5173, "st-p5173"),
@@ -283,7 +283,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		expect(a?.containerName).toBe("st-p3000");
 		expect(b?.containerName).toBe("st-p5173");
 		expect(c?.containerName).toBe("st-p8080");
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("returns null for a port that doesn't exist in the cached set without re-querying", async () => {
@@ -291,7 +291,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		// otherwise live must not invalidate the cache — the cache
 		// captures the FULL set, so a port that isn't in it truly
 		// doesn't exist for that session at this moment.
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -299,25 +299,25 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		await lookupDispatchTarget("sess-partial", 3000);
 		const missing = await lookupDispatchTarget("sess-partial", 9999);
 		expect(missing).toBeNull();
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("does NOT cache an empty result (session not running / no mapping)", async () => {
 		// Caching the miss would extend the "session is starting"
 		// race window into a 30-second 404 wall — see header comment.
-		dbStubs.d1Query.mockImplementation(async () => ({
+		dbStubs.dbQuery.mockImplementation(async () => ({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		}));
 		await lookupDispatchTarget("sess-empty", 3000);
 		await lookupDispatchTarget("sess-empty", 3000);
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 	});
 
 	it("setPortMappings invalidates the cache so the next lookup re-fetches", async () => {
 		// First lookup populates cache.
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -325,13 +325,13 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		await lookupDispatchTarget("sess-w", 3000);
 		// setPortMappings: 1 DELETE + 1 INSERT. Then the next lookup
 		// should miss cache and re-query.
-		dbStubs.d1Query.mockImplementation(async () => ({
+		dbStubs.dbQuery.mockImplementation(async () => ({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		}));
 		await setPortMappings("sess-w", [{ containerPort: 3000, hostPort: 32999, isPublic: false }]);
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000-new")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -340,7 +340,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		expect(got?.containerName).toBe("st-p3000-new");
 	});
 
-	it("expired entry triggers a fresh D1 call and re-populates the cache", async () => {
+	it("expired entry triggers a fresh database call and re-populates the cache", async () => {
 		// PR #242 round 2 SHOULD-FIX. Without this test the TTL-expiry
 		// branch was unreached: a regression that flipped `>` to `>=`
 		// or moved the pre-delete after the await would leave entries
@@ -348,26 +348,26 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		// nothing would have caught it.
 		vi.useFakeTimers();
 		try {
-			dbStubs.d1Query.mockImplementation(async () => ({
+			dbStubs.dbQuery.mockImplementation(async () => ({
 				results: [sessionRow(3000, "st-p3000")],
 				success: true,
 				meta: { changes: 0, duration: 0, last_row_id: 0 },
 			}));
 			await lookupDispatchTarget("sess-ttl", 3000);
-			expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+			expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 
 			// Advance past TTL — same shape `setTimeout` users would see.
 			vi.advanceTimersByTime(CACHE_TTL_MS + 1);
 
 			await lookupDispatchTarget("sess-ttl", 3000);
-			expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+			expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 		} finally {
 			vi.useRealTimers();
 		}
 	});
 
 	it("clearPortMappings invalidates so the next lookup re-fetches and returns null", async () => {
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000")],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -375,9 +375,9 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		await lookupDispatchTarget("sess-cl", 3000);
 		// Drop mappings: 1 DELETE.
 		await clearPortMappings("sess-cl");
-		// Subsequent D1 returns no rows (mappings gone, or session no
+		// The database now returns no rows (mappings gone, or session no
 		// longer running — either collapses to null per the contract).
-		dbStubs.d1Query.mockImplementation(async () => ({
+		dbStubs.dbQuery.mockImplementation(async () => ({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -398,7 +398,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 			releaseSelect = r;
 		});
 		// Lookup A's SELECT: blocks until released, then returns is_public=1.
-		dbStubs.d1Query.mockImplementationOnce(async () => {
+		dbStubs.dbQuery.mockImplementationOnce(async () => {
 			await selectInFlight;
 			return {
 				results: [sessionRow(3000, "st-stale", 1)],
@@ -410,7 +410,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 
 		// Writer lands while A's SELECT is in flight (DELETE + INSERT shape
 		// irrelevant here; the point is the invalidateCache → writeEpoch bump).
-		dbStubs.d1Query.mockImplementation(async () => ({
+		dbStubs.dbQuery.mockImplementation(async () => ({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -423,7 +423,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 
 		// The stale row must NOT have been cached: the next lookup re-fetches
 		// and sees the fresh private value.
-		dbStubs.d1Query.mockImplementationOnce(async () => ({
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-fresh", 0)],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },

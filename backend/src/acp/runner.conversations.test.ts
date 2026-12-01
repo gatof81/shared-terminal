@@ -1,7 +1,7 @@
 /**
  * acp/runner.conversations.test.ts — the REAL runner (acp-runtime/runner.mjs)
  * driving the deterministic test adapter (acp-runtime/test-agent.mjs) against
- * the REAL /api/acp router on an in-memory SQLite (D1 is SQLite), with no
+ * the REAL /api/acp router on an in-memory SQLite, with no
  * Docker: two runner processes on the host, their state in a temp dir.
  *
  * What it pins (B2, v27): slot 1 keeps one ACP session per conversation —

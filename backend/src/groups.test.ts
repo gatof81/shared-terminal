@@ -1,14 +1,14 @@
 /**
  * groups.test.ts — unit tests for the user-groups module (#201a).
  *
- * Stubs d1Query so each case can drive the call sequence the module
+ * Stubs dbQuery so each case can drive the call sequence the module
  * issues. Mirrors templates.test.ts and routes.admin.test.ts setup.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -20,8 +20,8 @@ import * as groups from "./groups.js";
 import { NotFoundError } from "./sessionManager.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockImplementation(async () => ({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -47,7 +47,7 @@ function groupRow(opts: {
 }
 
 function mockNextRows(rows: unknown[], changes = 0) {
-	dbStubs.d1Query.mockImplementationOnce(async () => ({
+	dbStubs.dbQuery.mockImplementationOnce(async () => ({
 		results: rows,
 		success: true,
 		meta: { changes, duration: 0, last_row_id: 0 },
@@ -79,7 +79,7 @@ describe("groups.create", () => {
 		expect(group.leadUserId).toBe("u-lead");
 		// Member-insert call shape: pinned so a future SQL refactor doesn't
 		// drop the implicit-lead-membership invariant silently.
-		const memberInsertCall = dbStubs.d1Query.mock.calls[3]!;
+		const memberInsertCall = dbStubs.dbQuery.mock.calls[3]!;
 		expect(memberInsertCall[0]).toMatch(/INSERT INTO user_group_members/);
 		expect(memberInsertCall[1]).toContain("u-lead");
 	});
@@ -90,7 +90,7 @@ describe("groups.create", () => {
 			groups.GroupQuotaExceededError,
 		);
 		// Only the COUNT query should have fired.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("throws GroupUserNotFoundError when the lead user doesn't exist", async () => {
@@ -100,7 +100,7 @@ describe("groups.create", () => {
 			groups.GroupUserNotFoundError,
 		);
 		// Should NOT have reached the INSERT.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(2);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
 	});
 
 	it("swallows a UNIQUE-constraint error on the implicit lead-member insert", async () => {
@@ -111,7 +111,7 @@ describe("groups.create", () => {
 		mockNextRows([{ n: 0 }]); // count
 		mockNextRows([{ id: "u-lead" }]); // user-exists
 		mockNextRows([], 1); // INSERT group
-		dbStubs.d1Query.mockImplementationOnce(async () => {
+		dbStubs.dbQuery.mockImplementationOnce(async () => {
 			throw new Error("UNIQUE constraint failed: user_group_members.group_id, user_id");
 		});
 		mockNextRows([groupRow({})]); // re-read
@@ -215,7 +215,7 @@ describe("groups.isUserLead", () => {
 	it("uses the leader-id index via the lead_user_id WHERE clause", async () => {
 		mockNextRows([]);
 		await groups.isUserLead("u-lead");
-		const call = dbStubs.d1Query.mock.calls[0]!;
+		const call = dbStubs.dbQuery.mock.calls[0]!;
 		// Index hit on idx_user_groups_lead — the WHERE clause is the
 		// load-bearing line. LIMIT 1 lets the optimiser short-circuit
 		// as soon as a match is found, cheaper than COUNT(*).
@@ -241,7 +241,7 @@ describe("groups.isLeadOfUserViaGroup", () => {
 	it("uses both ids as parameters in the JOIN query", async () => {
 		mockNextRows([{ one: 1 }]);
 		await groups.isLeadOfUserViaGroup("u-lead", "u-member");
-		const call = dbStubs.d1Query.mock.calls[0]!;
+		const call = dbStubs.dbQuery.mock.calls[0]!;
 		expect(call[0]).toMatch(/JOIN user_group_members/);
 		expect(call[0]).toMatch(/LIMIT 1/);
 		expect(call[1]).toEqual(["u-lead", "u-member"]);
@@ -265,7 +265,7 @@ describe("groups.update", () => {
 		expect(g.name).toBe("Renamed");
 		expect(g.leadUserId).toBe("u-new-lead");
 		// The UPDATE call must scope by id.
-		const updateCall = dbStubs.d1Query.mock.calls[2]!;
+		const updateCall = dbStubs.dbQuery.mock.calls[2]!;
 		expect(updateCall[0]).toMatch(/^UPDATE user_groups/);
 		expect(updateCall[1]).toContain("g-1");
 	});
@@ -289,7 +289,7 @@ describe("groups.update", () => {
 		mockNextRows([groupRow({})]); // getById
 		mockNextRows([{ id: "u-new-lead" }]); // user-exists
 		mockNextRows([], 1); // UPDATE
-		dbStubs.d1Query.mockImplementationOnce(async () => {
+		dbStubs.dbQuery.mockImplementationOnce(async () => {
 			throw new Error("UNIQUE constraint failed");
 		});
 		mockNextRows([groupRow({ leadUserId: "u-new-lead" })]);
@@ -300,7 +300,7 @@ describe("groups.update", () => {
 	it("skips the lead-as-member INSERT when the lead is unchanged (rename-only PUT)", async () => {
 		// Pins #262 round-3 NIT: a rename-only PUT (same lead) should
 		// NOT re-INSERT the lead-as-member. Pre-fix this issued a
-		// 5th D1 call that always hit a swallowed UNIQUE error.
+		// 5th database call that always hit a swallowed UNIQUE error.
 		mockNextRows([groupRow({ leadUserId: "u-lead" })]); // getById
 		mockNextRows([{ id: "u-lead" }]); // user-exists (same lead)
 		mockNextRows([], 1); // UPDATE
@@ -308,9 +308,9 @@ describe("groups.update", () => {
 		const g = await groups.update("g-1", { name: "Renamed", leadUserId: "u-lead" });
 		expect(g.name).toBe("Renamed");
 		expect(g.leadUserId).toBe("u-lead");
-		// Exactly 4 D1 calls — getById, user-exists, UPDATE, re-read.
+		// Exactly 4 database calls — getById, user-exists, UPDATE, re-read.
 		// No member INSERT.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(4);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(4);
 	});
 });
 
@@ -321,7 +321,7 @@ describe("groups.deleteGroup", () => {
 		mockNextRows([groupRow({})]); // getById
 		mockNextRows([], 1); // DELETE
 		await groups.deleteGroup("g-1");
-		const deleteCall = dbStubs.d1Query.mock.calls[1]!;
+		const deleteCall = dbStubs.dbQuery.mock.calls[1]!;
 		expect(deleteCall[0]).toMatch(/^DELETE FROM user_groups/);
 		expect(deleteCall[1]).toContain("g-1");
 	});
@@ -346,7 +346,7 @@ describe("groups.addMember", () => {
 		mockHappyPrechecks();
 		mockNextRows([], 1); // INSERT
 		await groups.addMember("g-1", "u-new");
-		const insertCall = dbStubs.d1Query.mock.calls[4]!;
+		const insertCall = dbStubs.dbQuery.mock.calls[4]!;
 		expect(insertCall[0]).toMatch(/^INSERT INTO user_group_members/);
 		expect(insertCall[1]).toEqual(["g-1", "u-new"]);
 	});
@@ -385,7 +385,7 @@ describe("groups.addMember", () => {
 
 	it("translates a UNIQUE-constraint race into GroupMemberAlreadyExistsError", async () => {
 		mockHappyPrechecks();
-		dbStubs.d1Query.mockImplementationOnce(async () => {
+		dbStubs.dbQuery.mockImplementationOnce(async () => {
 			throw new Error("UNIQUE constraint failed: user_group_members.group_id, user_id");
 		});
 		await expect(groups.addMember("g-1", "u-dup")).rejects.toBeInstanceOf(
@@ -401,7 +401,7 @@ describe("groups.removeMember", () => {
 		mockNextRows([groupRow({ leadUserId: "u-lead" })]); // getById
 		mockNextRows([], 1); // DELETE
 		await groups.removeMember("g-1", "u-member");
-		const del = dbStubs.d1Query.mock.calls[1]!;
+		const del = dbStubs.dbQuery.mock.calls[1]!;
 		expect(del[0]).toMatch(/^DELETE FROM user_group_members/);
 		expect(del[1]).toEqual(["g-1", "u-member"]);
 	});
@@ -412,7 +412,7 @@ describe("groups.removeMember", () => {
 			groups.GroupCannotRemoveLeadError,
 		);
 		// Should not have fired a DELETE.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("is silent when the user wasn't a member (DELETE matches 0 rows)", async () => {
@@ -431,9 +431,9 @@ describe("groups.listGroupsLedBy", () => {
 		const list = await groups.listGroupsLedBy("u-not-a-lead");
 		expect(list).toEqual([]);
 		// Critical: short-circuit BEFORE issuing the IN-clause member
-		// query, otherwise every non-lead user would burn a D1 round-trip
+		// query, otherwise every non-lead user would burn a database call
 		// per call against an empty IN list.
-		expect(dbStubs.d1Query).toHaveBeenCalledTimes(1);
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("zips groups with their members from the second IN-clause query", async () => {
@@ -473,7 +473,7 @@ describe("groups.listGroupsLedBy", () => {
 		]);
 		mockNextRows([]);
 		await groups.listGroupsLedBy("u-lead");
-		const memberCall = dbStubs.d1Query.mock.calls[1]!;
+		const memberCall = dbStubs.dbQuery.mock.calls[1]!;
 		// `IN (?,?,?)` — placeholders match the count, values are bound.
 		expect(memberCall[0]).toMatch(/IN \(\?,\?,\?\)/);
 		expect(memberCall[1]).toEqual(["g-a", "g-b", "g-c"]);
@@ -516,7 +516,7 @@ describe("groups.sessionsObservableBy", () => {
 	it("issues the IN-subquery scoped by lead_user_id and excludes terminated", async () => {
 		mockNextRows([]);
 		await groups.sessionsObservableBy("u-lead");
-		const call = dbStubs.d1Query.mock.calls[0]!;
+		const call = dbStubs.dbQuery.mock.calls[0]!;
 		// Inner subquery scopes by lead → members → users.
 		expect(call[0]).toMatch(/WHERE g\.lead_user_id = \?/);
 		// Terminated sessions are excluded — see helper-level comment.

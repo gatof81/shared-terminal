@@ -3,9 +3,9 @@
  * entries (#186).
  *
  * Threat model the encryption is solving:
- * - **Storage at rest.** D1 dumps and backups should not contain
+ * - **Storage at rest.** Database dumps and backups should not contain
  *   plaintext API keys / DB URLs / OAuth tokens that the user marked
- *   secret. A compromised D1 export hands an attacker only ciphertext
+ *   secret. A compromised database export hands an attacker only ciphertext
  *   plus IVs + auth tags; without `SECRETS_ENCRYPTION_KEY` (held in
  *   the backend's env), they cannot recover plaintext.
  * - **Listing endpoints.** Routes that return session metadata

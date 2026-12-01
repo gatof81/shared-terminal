@@ -2,7 +2,7 @@ import jwt from "jsonwebtoken";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock observeLog at the module boundary so the observe-mode tests
-// below can assert on the audit-log call shape without driving D1.
+// below can assert on the audit-log call shape without driving the database.
 // Hoisted so the mock is in place before wsHandler.js loads it.
 const observeLogStubs = vi.hoisted(() => ({
 	recordObserveStart: vi.fn(async () => "log-uuid"),
@@ -174,7 +174,7 @@ describe("handleWsConnection auth-first ordering", () => {
 // ── Geometry forwarding ───────────────────────────────────────────────────
 // On WS upgrade, the client passes its post-fit cols/rows in the URL so
 // docker.attach (and capture-pane downstream) run at the actual viewport
-// size — not at D1's stored last-known size. Without this, the replay
+// size — not at the database's stored last-known size. Without this, the replay
 // arrives at the wrong cols and the user sees mis-aligned columns until
 // a frontend resize event triggers a manual reflow. Bounds are 1..1024
 // integer; out-of-range or missing values fall back to session.cols/rows.
@@ -339,7 +339,7 @@ describe("handleWsConnection close-during-attach (#298)", () => {
 // audit row on attach success / UPDATE on close, and DROP input + resize
 // frames at the message layer. The audit log lives in observeLog.ts —
 // mocked at the module boundary above so these tests assert on the call
-// shape without driving D1.
+// shape without driving the database.
 
 describe("handleWsConnection observe-mode (#201d)", () => {
 	function makeMocks(opts: { ownerId?: string } = {}) {
@@ -469,7 +469,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		// An INSERT failure must bubble out so the socket closes with
 		// 1011 — leaving the attach live and unaudited would defeat
 		// the trail's purpose.
-		observeLogStubs.recordObserveStart.mockRejectedValueOnce(new Error("D1 transient"));
+		observeLogStubs.recordObserveStart.mockRejectedValueOnce(new Error("database transient"));
 		const ws = makeFakeWs();
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1&observe=true", true);
@@ -509,7 +509,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 
 	it("drops resize frames in observe-mode (does not call docker.resize)", async () => {
 		// Defence-in-depth on top of the docker-layer clientSizes
-		// skip: dropping the frame here avoids the wasted D1 round-trip
+		// skip: dropping the frame here avoids the wasted database call
 		// through `recomputeSize` and matches the input-drop posture.
 		const ws = makeFakeWs();
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });

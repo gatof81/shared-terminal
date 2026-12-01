@@ -68,12 +68,12 @@ export function createWsUpgradeHandler(deps: WsUpgradeDeps): WsUpgradeHandler {
 	// inherits it through the async chain.
 	return (req, socket, head) =>
 		runWithRequestId(newRequestId(), () => {
-			// #190 PR 190c — rate-limit dispatcher upgrades before any D1 work
+			// #190 PR 190c — rate-limit dispatcher upgrades before any database work
 			// or `proxy.ws()` allocation. `isDispatcherHost` uses the same host
 			// parser the dispatch decision uses, so the limiter and the dispatch
 			// gate stay in lockstep. `socket.remoteAddress` is the bucket key
 			// (X-Forwarded-For parsing happens later at the auth layer; here we
-			// want a cheap pre-D1 cap, and remote address is what's available
+			// want a cheap pre-database cap, and remote address is what's available
 			// without paying for trust-proxy resolution per upgrade frame).
 			// Failing open on missing remoteAddress (extremely unusual) is
 			// preferable to dropping a legitimate connection. PR #223 round 4

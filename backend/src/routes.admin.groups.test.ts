@@ -7,7 +7,7 @@
  * Uses the same stub style as routes.admin.test.ts — auth middleware
  * mocked, the underlying `groups.ts` mocked at the module boundary
  * so we exercise the route's validation + serializer + error mapping
- * without driving D1 call sequences (those live in groups.test.ts).
+ * without driving database call sequences (those live in groups.test.ts).
  *
  * File name kept stable from 201a despite covering 201c's user-side
  * routes too — both surfaces share the module mock and the same
@@ -65,18 +65,18 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
 	})),
-	getD1CallsSinceBoot: vi.fn(() => 0),
-	__resetD1CallsForTests: vi.fn(),
+	getDbCallsSinceBoot: vi.fn(() => 0),
+	__resetDbCallsForTests: vi.fn(),
 }));
 vi.mock("./db.js", () => dbStubs);
 
 // Mock the groups module wholesale so route tests don't drive the
-// underlying D1 call sequences (those live in groups.test.ts).
+// underlying database call sequences (those live in groups.test.ts).
 const groupsStubs = vi.hoisted(() => {
 	class GroupQuotaExceededError extends Error {
 		constructor() {
@@ -185,7 +185,7 @@ async function spinUp(): Promise<void> {
 		// `countByStatus` is wired for the /admin/stats handler even
 		// though we don't exercise it here — the router wiring calls
 		// `getStats?.()` on it during construction. Returning a frozen
-		// shape avoids any incidental D1 fanout.
+		// shape avoids any incidental database fanout.
 		countByStatus: vi.fn(async () => ({ running: 0, stopped: 0, terminated: 0, failed: 0 })),
 		// Defensive: a hit on any other SessionManager method surfaces
 		// as a 500 with a clear "is not a function" message — better
@@ -627,11 +627,11 @@ describe("GET /api/groups/mine", () => {
 
 	it("returns 500 if the underlying helper throws (no silent empty-list degrade)", async () => {
 		// The lead's UI hides the entry-point when /mine returns 0 rows,
-		// so a transient D1 failure that fell back to `[]` would make
+		// so a transient database failure that fell back to `[]` would make
 		// the entry-point disappear instead of surfacing the failure.
 		// Pin the 500 shape so this never regresses.
 		groupsStubs.listGroupsLedBy.mockImplementationOnce(async () => {
-			throw new Error("D1 transient");
+			throw new Error("database transient");
 		});
 		await spinUp();
 		const res = await fetch(`${baseUrl}/api/groups/mine`);
@@ -715,7 +715,7 @@ describe("GET /api/groups/mine/sessions", () => {
 
 	it("returns 500 if the underlying helper throws", async () => {
 		groupsStubs.sessionsObservableBy.mockImplementationOnce(async () => {
-			throw new Error("D1 transient");
+			throw new Error("database transient");
 		});
 		await spinUp();
 		const res = await fetch(`${baseUrl}/api/groups/mine/sessions`);

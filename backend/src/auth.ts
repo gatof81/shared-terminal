@@ -1,5 +1,5 @@
 /**
- * auth.ts — JWT authentication + user management (D1-backed).
+ * auth.ts — JWT authentication + user management (database-backed).
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -7,7 +7,7 @@ import bcrypt from "bcryptjs";
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { v4 as uuidv4 } from "uuid";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
 // CJS-safe namespace import (#201e). The dependency cycle is:
 //   auth.ts → groups.ts → sessionManager.ts → auth.ts (isUserAdmin).
 // All three imports are accessed at call time, never at module
@@ -124,14 +124,14 @@ export async function registerUser(
 	// Bootstrap: first account ever doesn't need an invite. Skip
 	// hasAnyUsers() when an invite code was supplied — they couldn't be
 	// the bootstrap anyway (no codes exist yet) and the round-trip is
-	// pure D1 chatter on the steady-state hot path.
+	// pure database chatter on the steady-state hot path.
 	if (!inviteCode) {
 		const isBootstrap = !(await hasAnyUsers());
 		if (!isBootstrap) {
 			throw new InviteRequiredError("Invite code required");
 		}
 		// INSERT … WHERE NOT EXISTS closes the bootstrap TOCTOU: hasAnyUsers
-		// and INSERT are separate D1 round-trips, so two simultaneous
+		// and INSERT are separate database calls, so two simultaneous
 		// first-ever registers could both observe zero users; only one
 		// gets `meta.changes === 1`. Hashing before this INSERT (the
 		// only path where we hash unconditionally — every other path
@@ -140,7 +140,7 @@ export async function registerUser(
 		// Bootstrap user gets is_admin=1 inline (#50). The conditional
 		// INSERT shape stays — only the loser race-arm doesn't reach
 		// here.
-		const insert = await d1Query(
+		const insert = await dbQuery(
 			"INSERT INTO users (id, username, password_hash, is_admin) " +
 				"SELECT ?, ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM users)",
 			[userId, username, bootstrapHash],
@@ -164,7 +164,7 @@ export async function registerUser(
 	// before the lookup. Same hash gets logged on release-failure (see
 	// catch arm below).
 	const inviteHash = createHash("sha256").update(inviteCode).digest("hex");
-	const claim = await d1Query(
+	const claim = await dbQuery(
 		"UPDATE invite_codes SET used_by = ?, used_at = datetime('now') " +
 			"WHERE code_hash = ? AND used_at IS NULL " +
 			"AND (expires_at IS NULL OR expires_at > datetime('now'))",
@@ -180,7 +180,7 @@ export async function registerUser(
 	const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
 	try {
-		await d1Query("INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)", [
+		await dbQuery("INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)", [
 			userId,
 			username,
 			passwordHash,
@@ -190,7 +190,7 @@ export async function registerUser(
 		// accidentally un-claim a code that some other concurrent register
 		// has since legitimately consumed.
 		try {
-			await d1Query(
+			await dbQuery(
 				"UPDATE invite_codes SET used_by = NULL, used_at = NULL " +
 					"WHERE code_hash = ? AND used_by = ?",
 				[inviteHash, userId],
@@ -199,7 +199,7 @@ export async function registerUser(
 			// Release UPDATE failed — the invite is now permanently
 			// consumed without producing an account. Log the SHA-256
 			// (never plaintext, even though plaintext is already gone
-			// from D1 post-#49) so an operator with log access never
+			// from the database post-#49) so an operator with log access never
 			// holds a usable secret. Recovery (orphan is exactly one
 			// row, code_hash is a column post-#49):
 			//
@@ -212,7 +212,7 @@ export async function registerUser(
 			);
 		}
 		// SQLite UNIQUE-constraint → username taken. Sniffing the message
-		// avoids a typed-error layer around the D1 client.
+		// avoids a typed-error layer around the database client.
 		if (/UNIQUE constraint failed: users\.username/i.test((err as Error).message)) {
 			throw new UsernameTakenError();
 		}
@@ -295,14 +295,14 @@ export async function createInvite(creatorUserId: string): Promise<MintedInvite>
 	// Compute timestamps client-side so we can return them without a
 	// follow-up SELECT (which could orphan a valid row on read failure).
 	const now = new Date();
-	const createdAt = formatD1Datetime(now);
-	const expiresAt = formatD1Datetime(new Date(now.getTime() + INVITE_EXPIRY_DAYS * 86400_000));
+	const createdAt = formatDbDatetime(now);
+	const expiresAt = formatDbDatetime(new Date(now.getTime() + INVITE_EXPIRY_DAYS * 86400_000));
 	// Atomic count + insert: two concurrent POST /invites can't both see
 	// count < MAX and both insert. Expired codes are excluded from the
 	// count — cap is on *concurrently redeemable* invites; an expired
 	// row is as harmless as a used one and an attacker could otherwise
 	// wait out the expiry instead of revoking.
-	const insert = await d1Query(
+	const insert = await dbQuery(
 		"INSERT INTO invite_codes (code_hash, code_prefix, created_by, created_at, expires_at) " +
 			"SELECT ?, ?, ?, ?, ? WHERE (" +
 			"SELECT COUNT(*) FROM invite_codes " +
@@ -339,7 +339,7 @@ const INVITE_LIST_LIMIT = 100;
 // this scope, codes minted before #50 by then-non-admin accounts would
 // be invisible to admins and unrevocable until expiry.
 export async function listInvites(): Promise<Invite[]> {
-	const result = await d1Query<InviteRow>(
+	const result = await dbQuery<InviteRow>(
 		"SELECT code_hash, code_prefix, created_at, used_at, expires_at FROM invite_codes " +
 			"ORDER BY created_at DESC LIMIT ?",
 		[INVITE_LIST_LIMIT],
@@ -351,7 +351,7 @@ export async function listInvites(): Promise<Invite[]> {
 // false if the invite was missing or already used. Admin-scoped (no
 // created_by filter) — see listInvites.
 export async function revokeInvite(codeHash: string): Promise<boolean> {
-	const result = await d1Query("DELETE FROM invite_codes WHERE code_hash = ? AND used_at IS NULL", [
+	const result = await dbQuery("DELETE FROM invite_codes WHERE code_hash = ? AND used_at IS NULL", [
 		codeHash,
 	]);
 	return result.meta.changes === 1;
@@ -375,14 +375,14 @@ function rowToInvite(row: InviteRow): Invite {
 	};
 }
 
-// "YYYY-MM-DD HH:MM:SS" UTC, matching D1's datetime('now') format so direct
+// "YYYY-MM-DD HH:MM:SS" UTC, matching SQLite's datetime('now') format so direct
 // SQL comparisons (`expires_at > datetime('now')`) work without timezone
 // surprises.
-function formatD1Datetime(d: Date): string {
+function formatDbDatetime(d: Date): string {
 	return d.toISOString().replace("T", " ").slice(0, 19);
 }
 
-// Thrown on wrong-username-or-password, and only that. Infra failures (D1
+// Thrown on wrong-username-or-password, and only that. Infra failures (database
 // timeouts, bcrypt crashes, …) propagate as regular Errors so the route
 // handler can 500 them instead of counting them toward the lockout budget.
 export class InvalidCredentialsError extends Error {
@@ -443,10 +443,10 @@ export async function ensureAuthReady(): Promise<void> {
 export interface LoginResult {
 	userId: string;
 	token: string;
-	/** Pulled from the same row as the password hash — no extra D1 round-trip. */
+	/** Pulled from the same row as the password hash — no extra database call. */
 	isAdmin: boolean;
 	/** True iff `users.id` is the lead of at least one group (#201e).
-	 *  One extra D1 round-trip per login (parallel with the password
+	 *  One extra database call per login (parallel with the password
 	 *  compare's microtask cost is negligible). Saves the frontend a
 	 *  follow-up `/auth/status` round-trip after login to gate the
 	 *  "My groups" button. */
@@ -454,7 +454,7 @@ export interface LoginResult {
 }
 
 export async function loginUser(username: string, password: string): Promise<LoginResult> {
-	const result = await d1Query<{ id: string; password_hash: string; is_admin: number }>(
+	const result = await dbQuery<{ id: string; password_hash: string; is_admin: number }>(
 		"SELECT id, password_hash, is_admin FROM users WHERE username = ?",
 		[username],
 	);
@@ -476,7 +476,7 @@ export async function loginUser(username: string, password: string): Promise<Log
 	// `isLead` is fetched after the credentials check rather than
 	// folded into the row SELECT above — it's a separate table and
 	// the JOIN would burn an index hit on every failed-credentials
-	// path too. Catch the error so a transient D1 failure on the
+	// path too. Catch the error so a transient database failure on the
 	// lead lookup doesn't fail the whole login (the frontend can
 	// re-fetch via /auth/status if needed).
 	const isLead = await groups.isUserLead(row.id).catch(() => false);
@@ -665,10 +665,10 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
 }
 
 /**
- * Boolean predicate: is `userId` an admin? Fresh D1 lookup on every
+ * Boolean predicate: is `userId` an admin? Fresh database lookup on every
  * call — same rationale as the inline `SELECT` that used to live in
  * `requireAdmin` (don't trust a JWT-embedded claim so admin grant /
- * revoke takes effect without logout). Throws on D1 failure rather
+ * revoke takes effect without logout). Throws on database failure rather
  * than silently returning false: an admin-gated path should NOT
  * fall back to a non-admin view because the lookup transiently
  * failed; the caller turns the throw into a 500.
@@ -680,7 +680,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
  * semantics stay in one place.
  */
 export async function isUserAdmin(userId: string): Promise<boolean> {
-	const result = await d1Query<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [
+	const result = await dbQuery<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [
 		userId,
 	]);
 	return result.results[0]?.is_admin === 1;
@@ -690,7 +690,7 @@ export async function isUserAdmin(userId: string): Promise<boolean> {
  * Gate a route on the caller having `is_admin = 1` in `users`. MUST chain
  * after `requireAuth` — reads `req.userId` from the AuthedRequest the
  * preceding middleware populated. Delegates to `isUserAdmin` so the
- * D1 lookup + "don't trust JWT-embedded claim" rationale stays in one
+ * database lookup + "don't trust JWT-embedded claim" rationale stays in one
  * place; #201b extracted the helper.
  *
  * #50: gates GET, POST, and DELETE on /invites — list, mint, and
@@ -928,6 +928,6 @@ export function warnIfWildcardCorsInProduction(
 }
 
 export async function hasAnyUsers(): Promise<boolean> {
-	const result = await d1Query<{ count: number }>("SELECT COUNT(*) as count FROM users");
+	const result = await dbQuery<{ count: number }>("SELECT COUNT(*) as count FROM users");
 	return result.results[0].count > 0;
 }

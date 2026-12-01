@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -90,7 +90,7 @@ import type { DockerManager } from "./dockerManager.js";
 import type { SessionManager } from "./sessionManager.js";
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
+	dbStubs.dbQuery.mockReset();
 	sessionConfigStubs.getSessionConfig.mockReset();
 	sessionConfigStubs.getSessionConfig.mockImplementation(async () => null);
 	cloneStubs.runCloneRepo.mockReset();
@@ -113,14 +113,14 @@ beforeEach(() => {
 
 describe("markBootstrapped", () => {
 	it("issues a guarded UPDATE that only fires when bootstrapped_at IS NULL", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
 		});
 		const won = await markBootstrapped("sess-1");
 		expect(won).toBe(true);
-		const [sql, params] = dbStubs.d1Query.mock.calls[0]!;
+		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
 		expect(sql).toMatch(/UPDATE session_configs/);
 		expect(sql).toMatch(/SET bootstrapped_at/);
 		// The IS NULL predicate is the lock — without it two concurrent
@@ -134,7 +134,7 @@ describe("markBootstrapped", () => {
 	// one's UPDATE finds bootstrapped_at already set, changes === 0,
 	// we return false so the caller can skip a duplicate run.
 	it("returns false when another caller already won the race", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -148,7 +148,7 @@ describe("markBootstrapped", () => {
 	// caller should never reach this method without a postCreateCmd, but
 	// degrading rather than throwing keeps the runner code simple.
 	it("returns false when no session_configs row exists", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -157,9 +157,9 @@ describe("markBootstrapped", () => {
 		expect(won).toBe(false);
 	});
 
-	it("propagates D1 errors instead of silently swallowing", async () => {
-		dbStubs.d1Query.mockRejectedValueOnce(new Error("D1 transient"));
-		await expect(markBootstrapped("sess-1")).rejects.toThrow("D1 transient");
+	it("propagates database errors instead of silently swallowing", async () => {
+		dbStubs.dbQuery.mockRejectedValueOnce(new Error("database transient"));
+		await expect(markBootstrapped("sess-1")).rejects.toThrow("database transient");
 	});
 });
 
@@ -295,7 +295,7 @@ describe("runAsyncBootstrap", () => {
 				return { exitCode: 0 };
 			},
 		);
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -312,7 +312,7 @@ describe("runAsyncBootstrap", () => {
 		expect(spies.kill).not.toHaveBeenCalled();
 		expect(spies.runPostStart).toHaveBeenCalledWith("sess-1", "npm run dev");
 		// markBootstrapped fired the UPDATE on session_configs.
-		expect(dbStubs.d1Query).toHaveBeenCalled();
+		expect(dbStubs.dbQuery).toHaveBeenCalled();
 		expect(final).toEqual([{ type: "done", success: true }]);
 	});
 
@@ -438,7 +438,7 @@ describe("runAsyncBootstrap", () => {
 	it("markBootstrapped throws on success: still runs postStart + broadcasts done", async () => {
 		const { sessions, docker, broadcaster, final, spies } = makeFakes();
 		spies.runPostCreate.mockImplementation(async () => ({ exitCode: 0 }));
-		dbStubs.d1Query.mockRejectedValueOnce(new Error("D1 transient"));
+		dbStubs.dbQuery.mockRejectedValueOnce(new Error("database transient"));
 
 		await runAsyncBootstrap(
 			"sess-1",
@@ -487,10 +487,10 @@ describe("runAsyncBootstrap", () => {
 	});
 
 	// PR #214 round 2 NIT: `hasBootstrapConfig: false` (or omitted) gates the
-	// `getSessionConfig` D1 fetch. The pre-188c steady-state is
-	// postCreate-only; that path must not pay for a repo D1 round-trip
+	// `getSessionConfig` database fetch. The pre-188c steady-state is
+	// postCreate-only; that path must not pay for a repo database call
 	// every session create.
-	it("hasBootstrapConfig=false skips the getSessionConfig D1 fetch (no extra round-trip)", async () => {
+	it("hasBootstrapConfig=false skips the getSessionConfig database fetch (no extra round-trip)", async () => {
 		const { sessions, docker, broadcaster, spies } = makeFakes();
 		spies.runPostCreate.mockImplementation(async () => ({ exitCode: 0 }));
 
@@ -579,7 +579,7 @@ describe("runAsyncBootstrap", () => {
 			repo: { url: "https://example.com/r", auth: "none" },
 			bootstrappedAt: null,
 		} as never);
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -1098,7 +1098,7 @@ describe("runAsyncBootstrap", () => {
 				return { exitCode: 0 };
 			},
 		);
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -1154,20 +1154,20 @@ describe("runAsyncBootstrap", () => {
 		expect(setLogOrder).toBeLessThan(markFailedOrder);
 	});
 
-	it("survives a D1 hiccup on setBootstrapLog without crashing the runner (best-effort persistence)", async () => {
-		// Bootstrap output persistence is debug-only — if D1 fails to
+	it("survives a database hiccup on setBootstrapLog without crashing the runner (best-effort persistence)", async () => {
+		// Bootstrap output persistence is debug-only — if the database fails to
 		// write the column we must NOT block the terminal broadcast.
-		// Without this guard a transient D1 error would leave the
+		// Without this guard a transient database error would leave the
 		// modal hung waiting for done/fail forever.
 		const { sessions, docker, broadcaster, final, spies } = makeFakes();
-		spies.setBootstrapLog.mockRejectedValue(new Error("D1 down"));
+		spies.setBootstrapLog.mockRejectedValue(new Error("database down"));
 		spies.runPostCreate.mockImplementation(
 			async (_id: string, _cmd: string, onOutput: (s: string) => void) => {
 				onOutput("ok\n");
 				return { exitCode: 0 };
 			},
 		);
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },
@@ -1293,7 +1293,7 @@ describe("drainInFlightBootstraps (#348)", () => {
 		(docker.runPostCreate as ReturnType<typeof vi.fn>).mockImplementation(async () => ({
 			exitCode: 0,
 		}));
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			success: true,
 			meta: { changes: 1, duration: 0, last_row_id: 0 },

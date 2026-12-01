@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # ops/lib/checks.sh — the checks the VM100 deploy/activation scripts rely on, as tested functions.
 #
-# Every function here exists because an inline version of it was wrong during the D1 rollout
+# Every function here exists because an inline version of it was wrong during the project-conversation rollout
 # (2026-11-12) and a gate either stopped for nothing or — worse — passed without having looked:
 #   - an ID query that failed returned "" and every route check after it hit /projects//… (vacuous 404s);
 #   - `diff`'s hunk header ("20a21") made a one-key .env change look like an unexpected change;
@@ -33,7 +33,7 @@ stop() {
 
 # ── Identifiers ──────────────────────────────────────────────────────────────
 
-# is_uuid <value> — true for a lowercase canonical UUID (what D1/the project log store).
+# is_uuid <value> — true for a lowercase canonical UUID (what the database stores).
 is_uuid() {
 	[[ "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
 }

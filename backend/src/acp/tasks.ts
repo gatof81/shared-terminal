@@ -39,7 +39,7 @@
  * A page derives all its tasks in four statements, each by the task.
  */
 
-import { d1Query } from "../db.js";
+import { dbQuery } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
@@ -249,7 +249,7 @@ export class AcpTasks {
 	}
 
 	private async row(ownerUserId: string, id: number): Promise<TaskRow | null> {
-		const r = await d1Query<TaskRow>("SELECT * FROM tasks WHERE id = ? AND owner_user_id = ?", [
+		const r = await dbQuery<TaskRow>("SELECT * FROM tasks WHERE id = ? AND owner_user_id = ?", [
 			id,
 			ownerUserId,
 		]);
@@ -289,7 +289,7 @@ export class AcpTasks {
 
 	/** `name` was ever this task's assignee: its history (created / assigned), read by the task. */
 	private async wasAssignee(t: TaskRow, name: string): Promise<boolean> {
-		const r = await d1Query(
+		const r = await dbQuery(
 			`SELECT 1 FROM task_events WHERE owner_user_id = ? AND task_id = ?
 			 AND ((kind = 'created' AND json_extract(data, '$.assignee') = ?)
 				OR (json_extract(data, '$.assignee[0]') = ? OR json_extract(data, '$.assignee[1]') = ?))
@@ -369,7 +369,7 @@ export class AcpTasks {
 					: await this.member(ownerUserId, parent.project_id, b.reviewer, "reviewer");
 			// The one-level rule and the coordinator's authority, in the statement:
 			// the parent is still a root with that coordinator when the child lands.
-			const r = await d1Query<TaskRow>(
+			const r = await dbQuery<TaskRow>(
 				`INSERT INTO tasks (owner_user_id, project_id, parent_id, title, description, assignee, reviewer, priority,
 					conversation_id, created_by, updated_by)
 				 SELECT p.owner_user_id, p.project_id, p.id, ?3, ?4, ?5, ?6, ?7, p.conversation_id, ?8, ?8
@@ -462,7 +462,7 @@ export class AcpTasks {
 			b.reviewer === undefined
 				? null
 				: await this.member(ownerUserId, projectId, b.reviewer, "reviewer");
-		const r = await d1Query<TaskRow>(
+		const r = await dbQuery<TaskRow>(
 			`INSERT INTO tasks (owner_user_id, project_id, title, description, assignee, reviewer, coordinator, priority,
 				origin_key, origin_message_id, conversation_id, budget_limit, created_by, updated_by)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING *`,
@@ -489,7 +489,7 @@ export class AcpTasks {
 			return { task: created, created: true };
 		}
 		// Only the origin key can conflict: the goal of that request exists.
-		const prior = await d1Query<TaskRow>(
+		const prior = await dbQuery<TaskRow>(
 			"SELECT * FROM tasks WHERE owner_user_id = ? AND origin_key = ?",
 			[ownerUserId, origin?.key ?? null],
 		);
@@ -522,12 +522,12 @@ export class AcpTasks {
 			doneId = Number(m[2]);
 		}
 		const [open, done] = await Promise.all([
-			d1Query<TaskRow>(
+			dbQuery<TaskRow>(
 				`SELECT * FROM tasks WHERE owner_user_id = ? AND project_id = ? AND status != 'done' AND id > ?
 				 ORDER BY id LIMIT ?`,
 				[ownerUserId, projectId, after, OPEN_PAGE + 1],
 			),
-			d1Query<TaskRow>(
+			dbQuery<TaskRow>(
 				`SELECT * FROM tasks WHERE owner_user_id = ? AND project_id = ? AND status = 'done' AND (done_at, id) < (?, ?)
 				 ORDER BY done_at DESC, id DESC LIMIT ?`,
 				[ownerUserId, projectId, doneAt, doneId, DONE_PAGE + 1],
@@ -553,7 +553,7 @@ export class AcpTasks {
 
 	private async linksOf(ownerUserId: string, ids: number[]): Promise<LinkRow[]> {
 		if (!ids.length) return [];
-		const r = await d1Query<LinkRow>(
+		const r = await dbQuery<LinkRow>(
 			`SELECT * FROM task_links WHERE task_id IN (SELECT value FROM json_each(?)) AND owner_user_id = ?
 			 ORDER BY task_id, kind, ref`,
 			[JSON.stringify(ids), ownerUserId],
@@ -567,15 +567,15 @@ export class AcpTasks {
 		const [links, related, events] = await Promise.all([
 			this.linksOf(ownerUserId, [t.id]),
 			t.parent_id === null
-				? d1Query<TaskRow>(
+				? dbQuery<TaskRow>(
 						"SELECT * FROM tasks WHERE owner_user_id = ? AND parent_id = ? ORDER BY id LIMIT ?",
 						[ownerUserId, t.id, CHILDREN_MAX],
 					)
-				: d1Query<TaskRow>("SELECT * FROM tasks WHERE id = ? AND owner_user_id = ?", [
+				: dbQuery<TaskRow>("SELECT * FROM tasks WHERE id = ? AND owner_user_id = ?", [
 						t.parent_id,
 						ownerUserId,
 					]),
-			d1Query<EventRow>(
+			dbQuery<EventRow>(
 				`SELECT * FROM (SELECT * FROM task_events WHERE owner_user_id = ? AND task_id = ? ORDER BY id DESC LIMIT ?)
 				 ORDER BY id`,
 				[ownerUserId, t.id, EVENTS_MAX],
@@ -708,7 +708,7 @@ export class AcpTasks {
 		// A child's coordinator is its root's: the authority checked above must
 		// still hold when the row is written (the root may have been handed over).
 		const guard = actor.kind === "agent" && t.parent_id !== null && isCoord;
-		const r = await d1Query<TaskRow>(
+		const r = await dbQuery<TaskRow>(
 			`UPDATE tasks SET ${set.join(", ")}, version = version + 1, updated_at = ${NOW}, updated_by = ?
 			 WHERE id = ? AND owner_user_id = ? AND version = ?
 				${guard ? "AND (SELECT p.coordinator FROM tasks p WHERE p.id = tasks.parent_id AND p.owner_user_id = tasks.owner_user_id) IS ?" : ""}
@@ -766,7 +766,7 @@ export class AcpTasks {
 		} else ref = line(b.ref, EXTERNAL_MAX, "invalid-external");
 
 		const guard = actor.kind === "agent" && t.parent_id !== null && isCoord;
-		const r = await d1Query<LinkRow>(
+		const r = await dbQuery<LinkRow>(
 			`INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by)
 			 SELECT t.owner_user_id, t.id, ?, ?, ? FROM tasks t WHERE t.id = ? AND t.owner_user_id = ? AND t.version = ?
 				${guard ? "AND (SELECT p.coordinator FROM tasks p WHERE p.id = t.parent_id AND p.owner_user_id = t.owner_user_id) IS ?" : ""}
@@ -846,13 +846,13 @@ export class AcpTasks {
 					throw new TaskError(409, "execution-ended", {
 						message: "the message this process was started for is no longer running",
 					});
-				r = await d1Query<Q>(
+				r = await dbQuery<Q>(
 					`${SEL} WHERE q.owner_user_id = ? AND q.message_id = ? AND q.agent = ?
 					 AND q.state IN ('answered', 'delivered') ORDER BY q.id DESC LIMIT 1`,
 					[ownerUserId, cur.id, actor.agent.name],
 				);
 			} else
-				r = await d1Query<Q>(`${SEL} WHERE q.owner_user_id = ? AND q.id = ? AND q.agent = ?`, [
+				r = await dbQuery<Q>(`${SEL} WHERE q.owner_user_id = ? AND q.id = ? AND q.agent = ?`, [
 					ownerUserId,
 					qid,
 					actor.agent.name,
@@ -863,7 +863,7 @@ export class AcpTasks {
 			if (t.origin_message_id !== null && q.m_root !== t.origin_message_id)
 				throw new TaskError(409, "question-other-request", { question: q.id });
 		} else if (qid !== null) {
-			q = (await d1Query<Q>(`${SEL} WHERE q.owner_user_id = ? AND q.id = ?`, [ownerUserId, qid]))
+			q = (await dbQuery<Q>(`${SEL} WHERE q.owner_user_id = ? AND q.id = ?`, [ownerUserId, qid]))
 				.results[0];
 			if (!q) throw new TaskError(404, "question-not-found");
 		}
@@ -884,7 +884,7 @@ export class AcpTasks {
 					action,
 				});
 		}
-		const r = await d1Query<EventRow>(
+		const r = await dbQuery<EventRow>(
 			`INSERT INTO task_events (owner_user_id, task_id, actor, kind, data)
 			 SELECT ?1, ?2, ?3, 'scope-approved', json_object('question', ?4, 'answer', ?5)
 			 WHERE ?4 IS NULL OR NOT EXISTS (SELECT 1 FROM task_events e WHERE e.owner_user_id = ?1 AND e.task_id = ?2
@@ -918,7 +918,7 @@ export class AcpTasks {
 			throw new TaskError(409, "message-not-person", { message: m.id, from: m.from_id });
 		if (t.conversation_id !== null && m.conversation_id !== t.conversation_id)
 			throw new TaskError(409, "message-other-conversation", { message: m.id });
-		const r = await d1Query<EventRow>(
+		const r = await dbQuery<EventRow>(
 			`INSERT INTO task_events (owner_user_id, task_id, actor, kind, data)
 			 SELECT ?1, ?2, ?3, 'scope-approved', json_object('message', ?4, 'answer', ?5)
 			 WHERE NOT EXISTS (SELECT 1 FROM task_events e WHERE e.owner_user_id = ?1 AND e.task_id = ?2
@@ -976,20 +976,20 @@ export class AcpTasks {
 		};
 		const none = <T>() => Promise.resolve({ results: [] as T[] });
 		const [active, interrupted, questions, works, deps] = await Promise.all([
-			d1Query<Msg>(
+			dbQuery<Msg>(
 				`SELECT id, task_id, to_id, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
 				 WHERE owner_user_id = ? AND task_id IN (SELECT value FROM json_each(?)) AND state IN ('pending', 'running')
 				 ORDER BY id`,
 				[ownerUserId, ids],
 			),
-			d1Query<Msg>(
+			dbQuery<Msg>(
 				`SELECT id, task_id, to_id, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
 				 WHERE owner_user_id = ? AND task_id IN (SELECT value FROM json_each(?)) AND state = 'uncertain' AND reviewed_at IS NULL
 				 ORDER BY id`,
 				[ownerUserId, ids],
 			),
 			// From the few open questions (v28 index) to their message, never the other way.
-			d1Query<{
+			dbQuery<{
 				id: number;
 				agent: string;
 				message_id: number;
@@ -1004,7 +1004,7 @@ export class AcpTasks {
 				[ownerUserId, ids],
 			),
 			workIds.length
-				? d1Query<{
+				? dbQuery<{
 						id: string;
 						state: string;
 						agent: string | null;
@@ -1024,7 +1024,7 @@ export class AcpTasks {
 						created_at: string;
 					}>(),
 			depIds.length
-				? d1Query<{ id: number; title: string; status: TaskStatus }>(
+				? dbQuery<{ id: number; title: string; status: TaskStatus }>(
 						"SELECT id, title, status FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND owner_user_id = ?",
 						[JSON.stringify(depIds), ownerUserId],
 					)
@@ -1121,7 +1121,7 @@ export class AcpTasks {
 	 */
 	async budgetExhausted(ownerUserId: string, actor: string, e: BudgetError): Promise<void> {
 		const on = e.budget === "goal" ? e.goalId : e.taskId;
-		const r = await d1Query<EventRow>(
+		const r = await dbQuery<EventRow>(
 			`INSERT INTO task_events (owner_user_id, task_id, actor, kind, data)
 			 SELECT ?1, ?2, ?3, 'budget-exhausted', json_object('budget', ?4, 'limit', ?5, 'used', ?6, 'task', ?7)
 			 WHERE NOT EXISTS (SELECT 1 FROM task_events e WHERE e.owner_user_id = ?1 AND e.task_id = ?2 AND e.kind = 'budget-exhausted'
@@ -1150,7 +1150,7 @@ export class AcpTasks {
 		if (scope === "goal" && t.parent_id !== null)
 			throw new TaskError(400, "not-a-root", { rootId: t.parent_id });
 		const col = scope === "goal" ? "budget_limit" : "requests_limit";
-		const r = await d1Query<TaskRow>(
+		const r = await dbQuery<TaskRow>(
 			`UPDATE tasks SET ${col} = COALESCE(${col}, ?) + ?, updated_at = ${NOW}, updated_by = 'owner'
 			 WHERE id = ? AND owner_user_id = ? RETURNING *`,
 			[
@@ -1185,7 +1185,7 @@ export class AcpTasks {
 		if (!now) return new TaskError(404, "task-not-found");
 		const [task, last] = await Promise.all([
 			this.view(ownerUserId, now),
-			d1Query<EventRow>(
+			dbQuery<EventRow>(
 				"SELECT * FROM task_events WHERE owner_user_id = ? AND task_id = ? ORDER BY id DESC LIMIT 1",
 				[ownerUserId, id],
 			),
@@ -1208,7 +1208,7 @@ export class AcpTasks {
 		q: { projectId?: unknown; project?: unknown },
 	) {
 		const projectId = await this.projectOf(ownerUserId, actor, q.projectId ?? q.project);
-		const r = await d1Query<{ open: number; blocked: number | null; awaiting: number | null }>(
+		const r = await dbQuery<{ open: number; blocked: number | null; awaiting: number | null }>(
 			`SELECT COUNT(*) AS open, SUM(blocked_reason IS NOT NULL) AS blocked,
 				SUM(status = 'review' AND reviewer IS NULL) AS awaiting
 			 FROM tasks WHERE owner_user_id = ? AND project_id = ? AND status != 'done'`,

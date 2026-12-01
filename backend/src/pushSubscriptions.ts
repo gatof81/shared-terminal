@@ -1,5 +1,5 @@
 /**
- * pushSubscriptions.ts — D1 storage for Web Push subscriptions (#355).
+ * pushSubscriptions.ts — database storage for Web Push subscriptions (#355).
  *
  * One row per (user, browser-endpoint). A subscription is the browser's
  * `PushSubscription` JSON: an `endpoint` URL plus two encryption keys
@@ -12,13 +12,13 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
 
 /**
  * Per-user cap on stored subscriptions (#415 review). Without it, an
  * authed user can POST synthetic `https://` endpoints (endpoint validity
  * isn't verifiable at subscribe time — only a real push service's 404/410
- * on send prunes) to bloat D1 AND balloon the bell-sweeper's per-trigger
+ * on send prunes) to bloat the database AND balloon the bell-sweeper's per-trigger
  * fan-out to O(N) concurrent HTTPS calls. 20 devices is already generous.
  * Same guard shape as MAX_TEMPLATES_PER_USER.
  */
@@ -51,12 +51,12 @@ export async function upsertSubscription(userId: string, sub: PushSubscriptionRo
 	// write, racy under same-user concurrent subscribes (a benign v1 gap:
 	// worst case a couple of rows over the cap, same shape as the #202
 	// budget check) — the point read is cheap and subscribe is rare.
-	const existing = await d1Query<{ one: number }>(
+	const existing = await dbQuery<{ one: number }>(
 		"SELECT 1 AS one FROM push_subscriptions WHERE endpoint = ?",
 		[sub.endpoint],
 	);
 	if (existing.results.length === 0) {
-		const count = await d1Query<{ n: number }>(
+		const count = await dbQuery<{ n: number }>(
 			"SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?",
 			[userId],
 		);
@@ -64,7 +64,7 @@ export async function upsertSubscription(userId: string, sub: PushSubscriptionRo
 			throw new PushQuotaExceededError();
 		}
 	}
-	await d1Query(
+	await dbQuery(
 		"INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth) " +
 			"VALUES (?, ?, ?, ?, ?) " +
 			"ON CONFLICT(endpoint) DO UPDATE SET " +
@@ -75,7 +75,7 @@ export async function upsertSubscription(userId: string, sub: PushSubscriptionRo
 
 /** Every subscription owned by `userId` — the send fan-out set. */
 export async function listSubscriptionsForUser(userId: string): Promise<PushSubscriptionRow[]> {
-	const result = await d1Query<PushSubscriptionRow>(
+	const result = await dbQuery<PushSubscriptionRow>(
 		"SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?",
 		[userId],
 	);
@@ -88,19 +88,19 @@ export async function listSubscriptionsForUser(userId: string): Promise<PushSubs
  * (404/410). Returns whether a row was removed.
  */
 export async function deleteSubscriptionByEndpoint(endpoint: string): Promise<boolean> {
-	const result = await d1Query("DELETE FROM push_subscriptions WHERE endpoint = ?", [endpoint]);
+	const result = await dbQuery("DELETE FROM push_subscriptions WHERE endpoint = ?", [endpoint]);
 	return result.meta.changes > 0;
 }
 
 /**
  * The DELETE route ("turn off notifications" in this browser): only the
  * caller's own row (#566). The endpoint was treated as unguessable, but a
- * D1 export or a backup holds every one of them, and an endpoint alone
+ * database export or a backup holds every one of them, and an endpoint alone
  * then let any account silence another user's browser. Returns whether a
  * row was removed.
  */
 export async function deleteOwnSubscription(userId: string, endpoint: string): Promise<boolean> {
-	const result = await d1Query(
+	const result = await dbQuery(
 		"DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?",
 		[endpoint, userId],
 	);
@@ -111,7 +111,7 @@ export async function deleteOwnSubscription(userId: string, endpoint: string): P
  *  it (via GET /api/push/status) to render the toggle's initial state
  *  across devices. */
 export async function userHasSubscription(userId: string): Promise<boolean> {
-	const result = await d1Query<{ n: number }>(
+	const result = await dbQuery<{ n: number }>(
 		"SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?",
 		[userId],
 	);

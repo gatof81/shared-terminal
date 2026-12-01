@@ -31,7 +31,7 @@
  * SECURITY — at-rest tradeoff (#303). The written `.env` holds ALL
  * entries (`plain` values verbatim, `secret` values decrypted) as
  * cleartext on the host bind mount (`<WORKSPACE_ROOT>/<sessionId>/.env`),
- * so `secrets.ts`'s "a D1 export yields only ciphertext" guarantee no
+ * so `secrets.ts`'s "a database export yields only ciphertext" guarantee no
  * longer covers the secret values once this stage is enabled. `chmod 600`
  * (below) limits in-container reads but not host-side access. And because
  * a soft `DELETE /api/sessions/:id` preserves the workspace dir, the

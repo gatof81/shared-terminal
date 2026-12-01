@@ -224,7 +224,7 @@ function renderAdminStats(stats: AdminStats): void {
 		["5xx", String(d.responses5xxSinceBoot)],
 	]);
 
-	panel("D1", [["Llamadas desde el arranque", String(stats.d1.callsSinceBoot)]]);
+	panel("Base de datos", [["Llamadas desde el arranque", String(stats.db.callsSinceBoot)]]);
 
 	// #270 — host resource saturation card. Renders against running
 	// sessions only; if there are none, the row collapses to "no live

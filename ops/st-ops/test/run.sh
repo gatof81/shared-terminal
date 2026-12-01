@@ -333,7 +333,7 @@ expect_rc 2 "approve: identity without agent" st ops2 approve "$id" 902
 expect_out "has no agent" "no agent"
 expect_rc 2 "approve: the arq identity cannot use qa's approval" st arq approve "$id" 902
 [[ ! -e $ST_OPS_STATE/requests/$id/approved ]] && ok || ko "refused approvals leave no approval"
-# Clock slack: a message stamped by D1 a little before this host's request time still counts.
+# Clock slack: a message stamped by the backend a little before this host's request time still counts.
 appr 902 owner qa request yes $((c - 60))
 idA=$id
 expect_rc 0 "approve OK" st qa approve "$idA" 902

@@ -8,7 +8,7 @@
  * re-probing, and the per-session concurrency cap.
  *
  * Heavy mocking pattern follows `routes.start.test.ts`: stub `./auth.js`
- * so routing tests don't touch D1, then exercise the express app via a
+ * so routing tests don't touch the database, then exercise the express app via a
  * real HTTP server bound to an ephemeral port.
  */
 
@@ -45,7 +45,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -516,9 +516,9 @@ describe("GET /sessions/:id/exec/:execId", () => {
 // returns for an admin caller), and a denied caller by having it throw
 // ForbiddenError (the shape it returns for a non-admin non-owner).
 
-/** SQL fragments recorded against the mocked d1Query. */
+/** SQL fragments recorded against the mocked dbQuery. */
 function observeLogCalls() {
-	return dbStubs.d1Query.mock.calls as unknown as [string, unknown[]][];
+	return dbStubs.dbQuery.mock.calls as unknown as [string, unknown[]][];
 }
 function auditInserts() {
 	return observeLogCalls().filter(([sql]) => sql.includes("INSERT INTO session_observe_log"));
@@ -536,7 +536,7 @@ describe("exec operate-tier (#416)", () => {
 		}) as unknown as SessionManager;
 
 	it("admin exec into a foreign session streams normally and writes a start→end audit row", async () => {
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		const { docker } = makeFakeDocker(async (_sid, opts, onOutput) => {
 			opts.onProcessGroup?.(21);
 			onOutput?.("out\n", "stdout");
@@ -561,7 +561,7 @@ describe("exec operate-tier (#416)", () => {
 	});
 
 	it("owner exec writes no audit row", async () => {
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		const { docker } = makeFakeDocker(async (_sid, opts) => {
 			opts.onProcessGroup?.(22);
 			return { exitCode: 0 };
@@ -573,8 +573,8 @@ describe("exec operate-tier (#416)", () => {
 	});
 
 	it("aborts the exec (500, no process started, slot released) when the audit INSERT fails", async () => {
-		dbStubs.d1Query.mockClear();
-		dbStubs.d1Query.mockRejectedValueOnce(new Error("d1 down"));
+		dbStubs.dbQuery.mockClear();
+		dbStubs.dbQuery.mockRejectedValueOnce(new Error("database down"));
 		const { docker } = makeFakeDocker(async (_sid, opts) => {
 			opts.onProcessGroup?.(23);
 			return { exitCode: 0 };
@@ -650,7 +650,7 @@ describe("exec operate-tier (#416)", () => {
 		// The start row alone doesn't attribute the kill: an owner-started
 		// exec has no start row at all, and even a cross-user-started one
 		// was attributed to the starter, not the killer (#422 review).
-		dbStubs.d1Query.mockClear();
+		dbStubs.dbQuery.mockClear();
 		let resolveExec: ((v: { exitCode: number }) => void) | undefined;
 		const { docker, killSpy } = makeFakeDocker(async (_sid, opts) => {
 			opts.onProcessGroup?.(27);

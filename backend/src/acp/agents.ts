@@ -8,7 +8,7 @@
  * spawn, one directory per pinned adapter version, installed apart from any
  * image (`acp-runtime/install.sh`).
  *
- * `agent_messages` (D1, migration v21) is the single message store: the
+ * `agent_messages` (migration v21) is the single message store: the
  * person's messages, agent → agent messages and their results. The runner
  * claims ONE message at a time; Shared Terminal never resends a message whose
  * run was interrupted (it becomes `uncertain`; only the owner requeues it).
@@ -22,7 +22,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isBootstrapPending } from "../bootstrapHold.js";
-import { d1Query } from "../db.js";
+import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
@@ -481,7 +481,7 @@ export class AcpAgents {
 		// this catches a delete whose close failed.
 		await this.failInbox(ownerUserId, name, { onlyIfUnheld: true });
 		const row = (
-			await d1Query<AgentRow>(
+			await dbQuery<AgentRow>(
 				"INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, model, project_id, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
 				[
 					randomUUID(),
@@ -522,7 +522,7 @@ export class AcpAgents {
 		name: string,
 		projectId: string | null,
 	): Promise<AgentRow | null> {
-		const r = await d1Query<AgentRow>(
+		const r = await dbQuery<AgentRow>(
 			"UPDATE acp_agents SET project_id = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
 			[projectId, ownerUserId, name],
 		);
@@ -538,7 +538,7 @@ export class AcpAgents {
 	}
 
 	/** The agent's row as this process last wrote or read it (the
-	 *  setters keep it), without a D1 read: a long-held request (the
+	 *  setters keep it), without a database read: a long-held request (the
 	 *  claim's wait) answers with what is true now, not when it arrived. */
 	current(agent: AgentRow): AgentRow {
 		return this.byId.get(agent.agent_id) ?? agent;
@@ -571,7 +571,7 @@ export class AcpAgents {
 			sets.push("effort = ?");
 			params.push(change.effort);
 		}
-		const r = await d1Query<AgentRow>(
+		const r = await dbQuery<AgentRow>(
 			`UPDATE acp_agents SET ${sets.join(", ")} WHERE owner_user_id = ? AND name = ? RETURNING *`,
 			[...params, ownerUserId, name],
 		);
@@ -703,7 +703,7 @@ export class AcpAgents {
 	 * conversation and work (one query: the open rows are few).
 	 */
 	async loads(ownerUserId: string): Promise<Map<string, AgentLoad>> {
-		const r = await d1Query<
+		const r = await dbQuery<
 			Pick<
 				MessageRow,
 				"id" | "from_id" | "to_id" | "kind" | "state" | "conversation_id" | "context"
@@ -740,26 +740,26 @@ export class AcpAgents {
 	}
 
 	async nameTaken(ownerUserId: string, name: string): Promise<boolean> {
-		const r = await d1Query("SELECT 1 FROM acp_agents WHERE owner_user_id = ? AND name = ?", [
+		const r = await dbQuery("SELECT 1 FROM acp_agents WHERE owner_user_id = ? AND name = ?", [
 			ownerUserId,
 			name,
 		]);
 		return r.results.length > 0;
 	}
 
-	// By session / by name always read D1: an agent row goes away with a hard
+	// By session / by name always read the database: an agent row goes away with a hard
 	// delete of its session (cascade) and its name may be taken again by a new
 	// agent, so a cached row could name the wrong session. The cache (byId)
 	// serves only what is keyed by the immutable agent id (tokens, watchdog).
 	async bySession(sessionId: string): Promise<AgentRow | null> {
-		const r = await d1Query<AgentRow>("SELECT * FROM acp_agents WHERE session_id = ?", [sessionId]);
+		const r = await dbQuery<AgentRow>("SELECT * FROM acp_agents WHERE session_id = ?", [sessionId]);
 		const row = r.results[0] ?? null;
 		if (row) this.byId.set(row.agent_id, row);
 		return row;
 	}
 
 	async byName(ownerUserId: string, name: string): Promise<AgentRow | null> {
-		const r = await d1Query<AgentRow>(
+		const r = await dbQuery<AgentRow>(
 			"SELECT * FROM acp_agents WHERE owner_user_id = ? AND name = ?",
 			[ownerUserId, name],
 		);
@@ -769,11 +769,11 @@ export class AcpAgents {
 	}
 
 	async list(ownerUserId: string): Promise<AgentRow[]> {
-		const r = await d1Query<AgentRow>(
+		const r = await dbQuery<AgentRow>(
 			"SELECT * FROM acp_agents WHERE owner_user_id = ? ORDER BY name",
 			[ownerUserId],
 		);
-		// The owner's agents as D1 has them now: rows of deleted sessions leave the cache.
+		// The owner's agents as the database has them now: rows of deleted sessions leave the cache.
 		for (const [id, a] of this.byId) if (a.owner_user_id === ownerUserId) this.byId.delete(id);
 		for (const row of r.results) this.byId.set(row.agent_id, row);
 		return r.results;
@@ -820,7 +820,7 @@ export class AcpAgents {
 		if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
 		let row = this.byId.get(m[1]) ?? null;
 		if (!row) {
-			const r = await d1Query<AgentRow>("SELECT * FROM acp_agents WHERE agent_id = ?", [m[1]]);
+			const r = await dbQuery<AgentRow>("SELECT * FROM acp_agents WHERE agent_id = ?", [m[1]]);
 			row = r.results[0] ?? null;
 			if (row) this.byId.set(row.agent_id, row);
 		}
@@ -873,7 +873,7 @@ export class AcpAgents {
 		// An agent's request in a task is written only while the task and its
 		// goal are under their budgets — checked in the INSERT, so concurrent
 		// sends cannot overshoot; v29's trigger counts it in the same statement.
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id)
 			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
 			 WHERE ?13 IS NULL OR ?2 IN ('owner', 'system') OR (
@@ -886,7 +886,7 @@ export class AcpAgents {
 		if (r.results[0])
 			return { message: this.published(r.results[0]) as MessageRow, replayed: false };
 		const prior = m.clientId
-			? await d1Query<MessageRow>(
+			? await dbQuery<MessageRow>(
 					"SELECT * FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ?",
 					[m.ownerUserId, m.clientId, m.to],
 				)
@@ -914,7 +914,7 @@ export class AcpAgents {
 
 	/** Which budget refused a send in task `taskId` (the goal's first). */
 	private async budgetRefusal(ownerUserId: string, taskId: number): Promise<BudgetError | Error> {
-		const r = await d1Query<{
+		const r = await dbQuery<{
 			goal: number;
 			g_used: number;
 			g_limit: number | null;
@@ -944,7 +944,7 @@ export class AcpAgents {
 	 *   (`GET /messages`, what `st` reads); `null` = all of the owner's.
 	 *
 	 * One statement per source, every column compared directly and `id < ?`
-	 * always (no `before` = no bound): D1 bills rows READ, and an optional
+	 * always (no `before` = no bound): an optional
 	 * filter (`?2 IS NULL OR col = ?2`) cannot use an index, so the old single
 	 * statement read every message of the owner. The first three go by
 	 * `idx_agent_messages_conversation` (owner, conversation_id — NULL for the
@@ -963,7 +963,7 @@ export class AcpAgents {
 		let where: string;
 		let params: unknown[];
 		// The conversation and Archive pages pin their index in the text, not in
-		// the statistics: without `sqlite_stat1` (D1 as deployed) the planner
+		// the statistics: without `sqlite_stat1` (as deployed) the planner
 		// took idx_agent_messages_project for the project Archive and walked
 		// every topic message of the project, newest first, to reach the
 		// Archive (the oldest). v27 always creates the index; were it missing,
@@ -985,7 +985,7 @@ export class AcpAgents {
 				`SELECT * FROM (SELECT * FROM agent_messages INDEXED BY ${idx}
 					WHERE owner_user_id = ? AND ${col} = ? AND id < ? ORDER BY id DESC LIMIT ?)`;
 			const b = before ?? Number.MAX_SAFE_INTEGER;
-			const r = await d1Query<MessageRow>(
+			const r = await dbQuery<MessageRow>(
 				`SELECT * FROM (${page("to_id", "idx_agent_messages_to")} UNION ${page("from_id", "idx_agent_messages_from")}
 				 ORDER BY id DESC LIMIT ?) ORDER BY id`,
 				[ownerUserId, source.agent, b, limit, ownerUserId, source.agent, b, limit, limit],
@@ -997,8 +997,8 @@ export class AcpAgents {
 			params = [];
 		}
 		// Newest first and reversed here: an outer `SELECT * FROM (…) ORDER BY id`
-		// makes D1 read (and bill) every row of the page a second time.
-		const r = await d1Query<MessageRow>(
+		// reads every row of the page a second time.
+		const r = await dbQuery<MessageRow>(
 			`SELECT * FROM ${from} WHERE owner_user_id = ? AND ${where} AND id < ? ORDER BY id DESC LIMIT ?`,
 			[ownerUserId, ...params, before ?? Number.MAX_SAFE_INTEGER, limit],
 		);
@@ -1006,7 +1006,7 @@ export class AcpAgents {
 	}
 
 	async message(ownerUserId: string, id: number): Promise<MessageRow | null> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND id = ?",
 			[ownerUserId, id],
 		);
@@ -1018,7 +1018,7 @@ export class AcpAgents {
 		ownerUserId: string,
 		projectId: string,
 	): Promise<{ id: string; name: string; agents: string[] } | null> {
-		const r = await d1Query<{ name: string; agents: string | null }>(
+		const r = await dbQuery<{ name: string; agents: string | null }>(
 			`SELECT p.name AS name, (SELECT group_concat(a.name, ' ') FROM acp_agents a
 				WHERE a.owner_user_id = p.owner_user_id AND a.project_id = p.project_id) AS agents
 			 FROM projects p WHERE p.project_id = ? AND p.owner_user_id = ?`,
@@ -1035,7 +1035,7 @@ export class AcpAgents {
 
 	/** Live (not archived) project of this owner. */
 	async ownsProject(ownerUserId: string, projectId: string): Promise<boolean> {
-		const r = await d1Query(
+		const r = await dbQuery(
 			"SELECT 1 FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL",
 			[projectId, ownerUserId],
 		);
@@ -1044,7 +1044,7 @@ export class AcpAgents {
 
 	/** The message running in one context of this agent (at most one: the claim's guard). */
 	async runningIn(agent: AgentRow, context: string | null): Promise<MessageRow | null> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND context IS ?",
 			[agent.owner_user_id, agent.name, context],
 		);
@@ -1053,7 +1053,7 @@ export class AcpAgents {
 
 	/** Agent → agent requests already sent under one root (the round budget). */
 	async chainRequests(ownerUserId: string, rootId: number): Promise<number> {
-		const r = await d1Query<{ n: number }>(
+		const r = await dbQuery<{ n: number }>(
 			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request'",
 			[ownerUserId, rootId],
 		);
@@ -1062,7 +1062,7 @@ export class AcpAgents {
 
 	/** The message one slot of this agent took and has not settled (at most one). */
 	async runningInSlot(agent: AgentRow, slot: number): Promise<MessageRow | null> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND slot = ?",
 			[agent.owner_user_id, agent.name, slot],
 		);
@@ -1095,9 +1095,8 @@ export class AcpAgents {
 	 *   context, or L is past the cap (it claims nothing more);
 	 * - the agent's running count < max_concurrency and the backend's < maxRunning.
 	 *
-	 * The SELECT first decides nothing: D1 counts 4 rows for an UPDATE …
-	 * RETURNING that matches none and 0 for this one, and nearly every claim is
-	 * an idle slot's (R25). It is exactly the UPDATE's first conditions, so what
+	 * The SELECT first decides nothing: nearly every claim is an idle slot's
+	 * (R25), and this one takes no write lock. It is exactly the UPDATE's first conditions, so what
 	 * it lets through the UPDATE still judges whole.
 	 */
 	async claim(
@@ -1108,14 +1107,14 @@ export class AcpAgents {
 	): Promise<MessageRow | null> {
 		this.touch(agent.agent_id);
 		if (this.waitingClosed) return null;
-		const queued = await d1Query(
+		const queued = await dbQuery(
 			`SELECT 1 FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'pending'
 			 AND context IS ${slot === 1 ? "NULL" : "NOT NULL"} LIMIT 1`,
 			[agent.owner_user_id, agent.name],
 		);
 		// Again: the shutdown may have started during the SELECT.
 		if (!queued.results.length || this.waitingClosed) return null;
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, started_at = ${NOW}, slot = ?3
 			 WHERE id = (SELECT m.id FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending'
 				AND (CASE WHEN ?3 = 1 THEN m.context IS NULL ELSE m.context IS NOT NULL END)
@@ -1157,7 +1156,7 @@ export class AcpAgents {
 		context: string | null = null,
 		recoveryOf: number | null = null,
 	): Promise<MessageRow | null> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id)
 			 SELECT ?1, 'system', ?2, 'request', ?6, 'running', 1, ${NOW}, ?3, ?4, o.id, o.conversation_id, o.project_id, o.task_id
 			 FROM (SELECT 1) LEFT JOIN agent_messages o ON o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?7
@@ -1171,7 +1170,7 @@ export class AcpAgents {
 
 	/** Changes how many slots (messages at once) the agent runs; a new slot is launched at once. */
 	async setMaxConcurrency(ownerUserId: string, name: string, n: number): Promise<AgentRow | null> {
-		const r = await d1Query<AgentRow>(
+		const r = await dbQuery<AgentRow>(
 			"UPDATE acp_agents SET max_concurrency = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
 			[n, ownerUserId, name],
 		);
@@ -1199,7 +1198,7 @@ export class AcpAgents {
 			note?: string | null;
 		},
 	): Promise<MessageRow | null> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = ?, result_text = ?, stop_reason = ?, note = ?, finished_at = ${NOW}
 			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
 			[
@@ -1215,7 +1214,7 @@ export class AcpAgents {
 		const row = this.published(r.results[0]);
 		// The trigger's reply (same statement) is a new message: push it too.
 		if (row?.state === "done" && row.kind === "request" && row.from_id !== "owner") {
-			const reply = await d1Query<MessageRow>(
+			const reply = await dbQuery<MessageRow>(
 				"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
 				[row.owner_user_id, row.id],
 			).catch(() => null);
@@ -1246,7 +1245,7 @@ export class AcpAgents {
 	 * (requeue). A repeat the agent sends anyway is still bounded by depth.
 	 */
 	private async noticeUnfinished(ownerUserId: string, id: number): Promise<void> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, note, context, root_id, conversation_id, task_id)
 			 SELECT m.owner_user_id, m.to_id, m.from_id, 'reply', m.id,
 				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' ||
@@ -1272,7 +1271,7 @@ export class AcpAgents {
 		name: string,
 		opts: { onlyIfUnheld: boolean },
 	): Promise<void> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = 'failed', note = 'the agent it was addressed to was deleted', finished_at = ${NOW}
 			 WHERE owner_user_id = ?1 AND to_id = ?2 AND state IN ('pending', 'running')
 			 ${opts.onlyIfUnheld ? "AND NOT EXISTS (SELECT 1 FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)" : ""}
@@ -1309,7 +1308,7 @@ export class AcpAgents {
 
 	/** The runner proved the prompt never left (adapter did not start): back to pending. */
 	async release(agent: AgentRow, id: number, note: string): Promise<MessageRow | null> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			"UPDATE agent_messages SET state = 'pending', note = ? WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *",
 			[note, id, agent.owner_user_id, agent.name],
 		);
@@ -1321,7 +1320,7 @@ export class AcpAgents {
 	 * reviewed interruption: if it is interrupted again, it needs a new review.
 	 */
 	async requeue(ownerUserId: string, id: number): Promise<MessageRow | null> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			"UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *",
 			[id, ownerUserId],
 		);
@@ -1334,7 +1333,7 @@ export class AcpAgents {
 	 * Repeating it keeps the first review's time.
 	 */
 	async review(ownerUserId: string, id: number): Promise<MessageRow | null> {
-		const r = await d1Query<MessageRow>(
+		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET reviewed_at = COALESCE(reviewed_at, ${NOW})
 			 WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *`,
 			[id, ownerUserId],
@@ -1361,7 +1360,7 @@ export class AcpAgents {
 		// shows the questions of its messages), so it is kept only when it names
 		// the message this agent is running — an id from the token holder alone
 		// could post a question into a project the agent is not in.
-		const r = await d1Query<QuestionRow>(
+		const r = await dbQuery<QuestionRow>(
 			`INSERT INTO agent_questions (owner_user_id, agent, message_id, request, state)
 			 VALUES (?1, ?2, (SELECT id FROM agent_messages WHERE owner_user_id = ?1 AND to_id = ?2 AND id = ?3 AND state = 'running'), ?4, 'open')
 			 RETURNING *`,
@@ -1371,7 +1370,7 @@ export class AcpAgents {
 	}
 
 	async question(ownerUserId: string, id: number): Promise<QuestionRow | null> {
-		const r = await d1Query<QuestionRow>(
+		const r = await dbQuery<QuestionRow>(
 			"SELECT * FROM agent_questions WHERE owner_user_id = ? AND id = ?",
 			[ownerUserId, id],
 		);
@@ -1387,7 +1386,7 @@ export class AcpAgents {
 		if (!messageIds.length && !agents.length) return [];
 		// UNION, not OR: each half goes by its own index (message / agent+state);
 		// with OR the planner read every question of the owner.
-		const r = await d1Query<QuestionRow>(
+		const r = await dbQuery<QuestionRow>(
 			`SELECT * FROM agent_questions WHERE owner_user_id = ?1 AND message_id IN (SELECT value FROM json_each(?2))
 			 UNION
 			 SELECT * FROM agent_questions WHERE owner_user_id = ?1 AND state = 'open' AND agent IN (SELECT value FROM json_each(?3))
@@ -1400,13 +1399,13 @@ export class AcpAgents {
 	/**
 	 * The questions asked while working on a page of messages (ascending ids),
 	 * by the page's id range on idx_agent_questions_message, kept to the page
-	 * here: `message_id IN json_each(ids)` bills each id twice (the json_each
+	 * here: `message_id IN json_each(ids)` reads each id twice (the json_each
 	 * row and its probe), the range only the questions in it — those of other
 	 * conversations whose messages fall in the range included.
 	 */
 	async questionsOfPage(ownerUserId: string, messageIds: number[]): Promise<QuestionRow[]> {
 		if (!messageIds.length) return [];
-		const r = await d1Query<QuestionRow>(
+		const r = await dbQuery<QuestionRow>(
 			"SELECT * FROM agent_questions WHERE owner_user_id = ? AND message_id BETWEEN ? AND ? ORDER BY id",
 			[ownerUserId, messageIds[0], messageIds[messageIds.length - 1]],
 		);
@@ -1420,7 +1419,7 @@ export class AcpAgents {
 		id: number,
 		response: unknown,
 	): Promise<QuestionRow | null> {
-		const r = await d1Query<QuestionRow>(
+		const r = await dbQuery<QuestionRow>(
 			`UPDATE agent_questions SET state = 'answered', answer = ?, answered_at = ${NOW}
 			 WHERE owner_user_id = ? AND id = ? AND state = 'open' RETURNING *`,
 			[JSON.stringify(response), ownerUserId, id],
@@ -1429,7 +1428,7 @@ export class AcpAgents {
 	}
 
 	async runnerQuestion(agent: AgentRow, id: number): Promise<QuestionRow | null> {
-		const r = await d1Query<QuestionRow>(
+		const r = await dbQuery<QuestionRow>(
 			"SELECT * FROM agent_questions WHERE owner_user_id = ? AND agent = ? AND id = ?",
 			[agent.owner_user_id, agent.name, id],
 		);
@@ -1443,7 +1442,7 @@ export class AcpAgents {
 		to: "delivered" | "withdrawn",
 	): Promise<QuestionRow | null> {
 		const from = to === "delivered" ? "('answered')" : "('open', 'answered')";
-		const r = await d1Query<QuestionRow>(
+		const r = await dbQuery<QuestionRow>(
 			`UPDATE agent_questions SET state = ?, delivered_at = ${NOW}
 			 WHERE owner_user_id = ? AND agent = ? AND id = ? AND state IN ${from} RETURNING *`,
 			[to, agent.owner_user_id, agent.name, id],
@@ -1458,7 +1457,7 @@ export class AcpAgents {
 	 * alive, still waits on its own. Without one (agent deleted): all of them.
 	 */
 	async orphanQuestions(agent: AgentRow, note: string, slot?: number): Promise<QuestionRow[]> {
-		const r = await d1Query<QuestionRow>(
+		const r = await dbQuery<QuestionRow>(
 			`UPDATE agent_questions SET state = 'orphaned', note = ?1
 			 WHERE owner_user_id = ?2 AND agent = ?3 AND state IN ('open', 'answered')
 			 AND (?4 IS NULL OR (?4 = 1 AND message_id IS NULL)
@@ -1472,7 +1471,7 @@ export class AcpAgents {
 
 	/** Agents (of this owner) waiting for the person right now: their open questions, oldest first. */
 	async waitingAgents(ownerUserId: string): Promise<Map<string, OpenQuestion[]>> {
-		const r = await d1Query<{
+		const r = await dbQuery<{
 			id: number;
 			agent: string;
 			message_id: number | null;
@@ -1766,7 +1765,7 @@ export class AcpAgents {
 
 	// ── Watchdog ────────────────────────────────────────────────────────────
 	// Autonomous: every ACP_WATCHDOG_MS, for each known agent whose container is
-	// RUNNING (one Docker inspect by name, no D1), the runner's restart loop is
+	// RUNNING (one Docker inspect by name, no database call), the runner's restart loop is
 	// checked for real — the process holding its launch lock exists or not
 	// (pgrep, not the lock itself) — and only a loop proven dead is launched again. Silence is never a
 	// death: a runner busy in a long turn says nothing for minutes. The probe
@@ -1860,12 +1859,12 @@ export class AcpAgents {
 
 	/** Boot: running agent sessions get their runner back (a backend restart does not touch containers, but a host reboot does). */
 	async ensureAllRunning(): Promise<void> {
-		const r = await d1Query<AgentRow>(
+		const r = await dbQuery<AgentRow>(
 			"SELECT a.* FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE s.status = 'running'",
 		);
 		for (const row of r.results) this.byId.set(row.agent_id, row);
 		// What already runs counts towards the cap (wakeForMessage).
-		const running = await d1Query<{ id: number }>(
+		const running = await dbQuery<{ id: number }>(
 			"SELECT id FROM agent_messages WHERE state = 'running'",
 		);
 		for (const m of running.results) this.runningIds.add(m.id);

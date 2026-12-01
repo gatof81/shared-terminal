@@ -185,7 +185,7 @@ function renderMyGroups(groups: LeadGroup[], sessions: ObservableSession[]): voi
 // The same lead-side observable list, surfaced as a sidebar section
 // below the user's own sessions so a lead doesn't have to open the
 // My groups modal for every observe. Fetch and render are split:
-// `refreshSidebarObservables` does the D1-backed round-trip and is
+// `refreshSidebarObservables` does the database-backed request and is
 // called on lead-status hydration, on the manual sidebar refresh, and
 // on a slow multiple of the auto-poll; `renderSidebarObservables`
 // re-renders from the cached fetch and runs on every 5 s tick — the

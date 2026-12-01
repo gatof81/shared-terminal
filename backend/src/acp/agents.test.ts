@@ -17,7 +17,7 @@ const row = {
 	created_at: "2026-11-17 00:00:00",
 	max_concurrency: 1,
 };
-vi.mock("../db.js", () => ({ d1Query: vi.fn(async () => ({ results: [row] })) }));
+vi.mock("../db.js", () => ({ dbQuery: vi.fn(async () => ({ results: [row] })) }));
 
 type Probe = { exitCode: number | null } | Error;
 

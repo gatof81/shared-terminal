@@ -2,13 +2,13 @@ import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// `requireAdmin` runs a D1 lookup; mock the db module so tests don't
+// `requireAdmin` runs a database lookup; mock the db module so tests don't
 // need network access. The other functions exercised in this file are
 // pure (validateJwtSecret reads env, isAllowedWsOrigin etc. are
 // in-memory) so they don't reach this stub. Defined at module scope and
 // hoisted so the mock is in place before `import { … } from "./auth.js"`.
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
+	dbQuery: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -601,13 +601,13 @@ describe("requireAuth", () => {
 
 // ── requireAdmin (#50) ─────────────────────────────────────────────────────
 // Pins the gate that protects POST /invites and DELETE /invites/:hash.
-// The middleware does a D1 lookup so admin grant/revoke takes effect
+// The middleware does a database lookup so admin grant/revoke takes effect
 // without users needing to log out and back in — these tests exercise
 // the lookup against a hoisted vi.fn() stub.
 
 describe("requireAdmin", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 	});
 
 	function makeRes(): {
@@ -630,12 +630,12 @@ describe("requireAdmin", () => {
 		expect(status).toHaveBeenCalledWith(401);
 		expect(json).toHaveBeenCalledWith({ error: "Authentication required" });
 		expect(next).not.toHaveBeenCalled();
-		// Belt-and-braces guard fires before the D1 round-trip.
-		expect(dbStubs.d1Query).not.toHaveBeenCalled();
+		// Belt-and-braces guard fires before the database call.
+		expect(dbStubs.dbQuery).not.toHaveBeenCalled();
 	});
 
 	it("403s when the user row is_admin = 0", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ is_admin: 0 }],
 			meta: { changes: 0 },
 		});
@@ -653,7 +653,7 @@ describe("requireAdmin", () => {
 	it("403s when the user row is missing entirely (deleted mid-session)", async () => {
 		// User was deleted between the JWT being issued and now. JWT still
 		// validates, but the user row is gone — must not be admin.
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
 			meta: { changes: 0 },
 		});
@@ -668,7 +668,7 @@ describe("requireAdmin", () => {
 	});
 
 	it("calls next() when is_admin = 1", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({
+		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ is_admin: 1 }],
 			meta: { changes: 0 },
 		});
@@ -680,15 +680,15 @@ describe("requireAdmin", () => {
 
 		expect(next).toHaveBeenCalledTimes(1);
 		// SQL shape pin so a refactor renaming the column would surface.
-		expect(dbStubs.d1Query.mock.calls[0]?.[0]).toMatch(/SELECT is_admin FROM users WHERE id = \?/i);
-		expect(dbStubs.d1Query.mock.calls[0]?.[1]).toEqual(["u-admin"]);
+		expect(dbStubs.dbQuery.mock.calls[0]?.[0]).toMatch(/SELECT is_admin FROM users WHERE id = \?/i);
+		expect(dbStubs.dbQuery.mock.calls[0]?.[1]).toEqual(["u-admin"]);
 	});
 
-	it("500s on a D1 error rather than letting the middleware crash", async () => {
-		// A transient D1 fault should not be silently treated as 'not
+	it("500s on a database error rather than letting the middleware crash", async () => {
+		// A transient database fault should not be silently treated as 'not
 		// admin' (would lock out admins on every blip) nor surface a
 		// stack trace. 500 + a generic message is the right shape.
-		dbStubs.d1Query.mockRejectedValueOnce(new Error("ECONNRESET"));
+		dbStubs.dbQuery.mockRejectedValueOnce(new Error("ECONNRESET"));
 		const errSpy = vi.spyOn(logger, "error").mockImplementation(() => {
 			/* swallow */
 		});
@@ -708,39 +708,39 @@ describe("requireAdmin", () => {
 // ── isUserAdmin (#201b) ────────────────────────────────────────────────────
 // The boolean predicate extracted from requireAdmin so non-middleware
 // contexts (SessionManager.assertCanObserve) can ask the same question.
-// Critical contract: throws on D1 failure rather than silently returning
+// Critical contract: throws on database failure rather than silently returning
 // false — `assertCanObserve` relies on this to surface a 500 instead of
 // silently denying an admin observer when the lookup blips.
 
 describe("isUserAdmin", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 	});
 
 	it("returns true when the row has is_admin = 1", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({ results: [{ is_admin: 1 }], meta: { changes: 0 } });
+		dbStubs.dbQuery.mockResolvedValueOnce({ results: [{ is_admin: 1 }], meta: { changes: 0 } });
 		expect(await isUserAdmin("u-admin")).toBe(true);
 	});
 
 	it("returns false when the row has is_admin = 0", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({ results: [{ is_admin: 0 }], meta: { changes: 0 } });
+		dbStubs.dbQuery.mockResolvedValueOnce({ results: [{ is_admin: 0 }], meta: { changes: 0 } });
 		expect(await isUserAdmin("u-regular")).toBe(false);
 	});
 
 	it("returns false when no row exists (user deleted mid-session)", async () => {
-		dbStubs.d1Query.mockResolvedValueOnce({ results: [], meta: { changes: 0 } });
+		dbStubs.dbQuery.mockResolvedValueOnce({ results: [], meta: { changes: 0 } });
 		expect(await isUserAdmin("u-ghost")).toBe(false);
 	});
 
-	it("propagates D1 failures rather than silently returning false", async () => {
+	it("propagates database failures rather than silently returning false", async () => {
 		// Pinning contract — if a future refactor wraps the lookup in
 		// try/catch and returns false on failure, `assertCanObserve`'s
-		// admin tier would silently regress from "D1 down → 500" to
-		// "D1 down → 403" for admin observers. The middleware-level
+		// admin tier would silently regress from "database down → 500" to
+		// "database down → 403" for admin observers. The middleware-level
 		// test above pins requireAdmin's 500, but only this case pins
 		// the throw at the helper level. See #263 round 2 NIT.
-		dbStubs.d1Query.mockRejectedValueOnce(new Error("D1 down"));
-		await expect(isUserAdmin("u-admin")).rejects.toThrow("D1 down");
+		dbStubs.dbQuery.mockRejectedValueOnce(new Error("database down"));
+		await expect(isUserAdmin("u-admin")).rejects.toThrow("database down");
 	});
 });
 

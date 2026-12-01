@@ -4,7 +4,7 @@ This folder holds the generic, tested building blocks of the VM100 deploy and ac
 
 `lib/checks.sh` contains the checks those scripts depend on. Each one is a function with tests
 (`test/checks.test.sh`), and CI runs the tests and `shellcheck` on every PR that touches `ops/`.
-Every function exists because an inline version of it was wrong during the D1 rollout (2026-11-12):
+Every function exists because an inline version of it was wrong during the project-conversation rollout (2026-11-12):
 
 - an ID query failed, so the route checks after it passed against an empty ID;
 - a `diff` hunk header made a one-key `.env` change look unexpected;

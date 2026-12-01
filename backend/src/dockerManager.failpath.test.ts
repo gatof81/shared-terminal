@@ -5,7 +5,7 @@
  * Pins the fail-closed behaviour the two teardown verbs SHOULD have:
  * a legitimate "already gone / already stopped" Docker answer (404, 304)
  * completes the teardown, while a daemon failure (socket ECONNREFUSED /
- * EACCES, HTTP 500, ambiguous 409) must NOT write the D1 state that
+ * EACCES, HTTP 500, ambiguous 409) must NOT write the state that
  * claims the teardown happened (container_id → NULL, status → stopped),
  * because the container may still be running. A retry once the daemon
  * is healthy must converge.
@@ -14,14 +14,14 @@
  * paths; the rest FAIL on main — that is the evidence.
  *
  * Harness mirrors dockerManager.test.ts: `./db.js` is stubbed so
- * `clearPortMappings` is observable through `d1Query`, the Dockerode
+ * `clearPortMappings` is observable through `dbQuery`, the Dockerode
  * instance is swapped for a fake before any method runs.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({ results: [] as unknown[], meta: { changes: 0 } })),
+	dbQuery: vi.fn(async () => ({ results: [] as unknown[], meta: { changes: 0 } })),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -100,13 +100,13 @@ function makeDm(sessions: SessionManager, container: FakeContainer): DockerManag
 }
 
 function portMappingDeletes(): number {
-	return dbStubs.d1Query.mock.calls.filter((c) =>
+	return dbStubs.dbQuery.mock.calls.filter((c) =>
 		String((c as unknown[])[0]).includes("DELETE FROM sessions_port_mappings"),
 	).length;
 }
 
 afterEach(() => {
-	dbStubs.d1Query.mockClear();
+	dbStubs.dbQuery.mockClear();
 });
 
 // ── kill() (H2) ─────────────────────────────────────────────────────────────
@@ -268,7 +268,7 @@ describe("DockerManager.stopContainer() — Docker failure vs already stopped (H
 		const dm = makeDm(sessions, container);
 
 		await expect(dm.stopContainer("s1")).rejects.toThrow();
-		// The container is (as far as anyone knows) still running: D1 must
+		// The container is (as far as anyone knows) still running: the database must
 		// keep saying so, otherwise the idle sweeper, quotas, reconcile and
 		// the dispatcher all lose sight of a live container.
 		expect(spies.updateStatus).not.toHaveBeenCalledWith("s1", "stopped");
@@ -310,7 +310,7 @@ describe("DockerManager.stopContainer() — Docker failure vs already stopped (H
 });
 
 // ── P1-C / P1-B: a session whose row has no container_id may still own a
-// container (a spawn whose D1 write failed; a pre-fail-closed teardown
+// container (a spawn whose database write failed; a pre-fail-closed teardown
 // that nulled the id on a daemon error). kill() must look it up by its
 // deterministic name, prove it is THIS session's (the workspace bind),
 // and never read a daemon failure as "nothing there".

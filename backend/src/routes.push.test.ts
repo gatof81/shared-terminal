@@ -38,7 +38,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -150,7 +150,7 @@ describe("GET /push/status", () => {
 		expect(await res.json()).toEqual({ enabled: true, subscribed: true });
 	});
 
-	it("short-circuits subscribed:false without a D1 read when disabled", async () => {
+	it("short-circuits subscribed:false without a database read when disabled", async () => {
 		pushStubs.isPushEnabled.mockReturnValue(false);
 		await spinUp();
 		const res = await fetch(`${baseUrl}/api/push/status`);
@@ -212,7 +212,7 @@ describe("POST /push/subscribe", () => {
 		expect(subStubs.upsertSubscription).not.toHaveBeenCalled();
 	});
 
-	it("400s a non-https endpoint / missing keys before touching D1", async () => {
+	it("400s a non-https endpoint / missing keys before touching the database", async () => {
 		await spinUp();
 		for (const bad of [
 			{ endpoint: "http://insecure", keys: { p256dh: "k", auth: "a" } },

@@ -5,7 +5,7 @@
  * files from the HOST bind mount, so a traversal / symlink escape reads
  * arbitrary host files with the backend's (typically root) privileges.
  * These tests exercise the real filesystem logic against a throwaway
- * WORKSPACE_ROOT — only auth and D1 are stubbed.
+ * WORKSPACE_ROOT — only auth and the database are stubbed.
  *
  * Scaffolding follows `routes.start.test.ts` (hoisted auth/db stubs,
  * buildRouter, ephemeral server); the WORKSPACE_ROOT-before-import trick
@@ -74,7 +74,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },

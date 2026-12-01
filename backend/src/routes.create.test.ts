@@ -10,7 +10,7 @@
  *
  * Heavy mocking pattern follows `rateLimit.test.ts`: stub `./auth.js`
  * + `./db.js` + `./bootstrap.js` so the route can be exercised over a
- * real Express HTTP server without touching D1 or kicking off real
+ * real Express HTTP server without touching the database or kicking off real
  * async work.
  */
 
@@ -66,7 +66,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -200,7 +200,7 @@ async function spinUp(
 
 describe("POST /sessions — async bootstrap dispatch (PR 185b2b)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		bootstrapStubs.runAsyncBootstrap.mockReset();
 		bootstrapStubs.runAsyncBootstrap.mockResolvedValue(undefined);
 	});
@@ -257,7 +257,7 @@ describe("POST /sessions — async bootstrap dispatch (PR 185b2b)", () => {
 		expect(bootstrapStubs.runAsyncBootstrap.mock.calls[0]?.[1]).toEqual({
 			postCreateCmd: "npm install",
 			postStartCmd: "npm run dev",
-			// `hasBootstrapConfig` gates the getSessionConfig D1 fetch
+			// `hasBootstrapConfig` gates the getSessionConfig database fetch
 			// on postCreate-only sessions (PR #214 round 2 NIT,
 			// generalised in #191 PR 191b to cover all four
 			// config-driven stages).
@@ -440,7 +440,7 @@ describe("POST /sessions — async bootstrap dispatch (PR 185b2b)", () => {
 	// must NOT crash the rollback even though `meta` is still null.
 	it("does not crash the rollback when sessions.create itself throws (meta is null)", async () => {
 		const { sessions, docker, spies } = makeFakes();
-		spies.create.mockRejectedValueOnce(new Error("D1 down"));
+		spies.create.mockRejectedValueOnce(new Error("database down"));
 		await spinUp(sessions, docker);
 
 		const res = await fetch(`${baseUrl}/api/sessions`, {
@@ -450,7 +450,7 @@ describe("POST /sessions — async bootstrap dispatch (PR 185b2b)", () => {
 		});
 		expect(res.status).toBe(500);
 		const body = (await res.json()) as { error: string };
-		expect(body.error).toBe("D1 down");
+		expect(body.error).toBe("database down");
 		expect(spies.spawn).not.toHaveBeenCalled();
 		expect(spies.kill).not.toHaveBeenCalled();
 		expect(spies.deleteRow).not.toHaveBeenCalled();
@@ -499,11 +499,11 @@ describe("POST /sessions — async bootstrap dispatch (PR 185b2b)", () => {
 //
 // The auth stub pins the caller to "u1"; `isUserAdmin` (default false)
 // is flipped per test. The users-table read (existence + quota row for
-// the target) rides the mocked d1Query.
+// the target) rides the mocked dbQuery.
 
 describe("POST /sessions — create-on-behalf (#420)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 		authStubs.isUserAdmin.mockReset();
 		authStubs.isUserAdmin.mockResolvedValue(false);
 		bootstrapStubs.runAsyncBootstrap.mockReset();
@@ -512,7 +512,7 @@ describe("POST /sessions — create-on-behalf (#420)", () => {
 
 	/** users-row responder: target "u2" exists with no overrides. */
 	function stubUsersTable() {
-		dbStubs.d1Query.mockImplementation(async (sql: string, params?: unknown[]) => ({
+		dbStubs.dbQuery.mockImplementation(async (sql: string, params?: unknown[]) => ({
 			results:
 				/FROM users/i.test(sql) && params?.[0] === "u2"
 					? [{ max_sessions: null, max_total_cpu: null, max_total_mem: null }]
@@ -552,7 +552,7 @@ describe("POST /sessions — create-on-behalf (#420)", () => {
 		expect(spies.create).not.toHaveBeenCalled();
 		// The 403 fires BEFORE the users-table lookup — a non-admin must
 		// get the same answer whether the target exists or not.
-		const userReads = dbStubs.d1Query.mock.calls.filter(([sql]) =>
+		const userReads = dbStubs.dbQuery.mock.calls.filter(([sql]) =>
 			/FROM users/i.test(sql as string),
 		);
 		expect(userReads).toHaveLength(0);
@@ -609,16 +609,16 @@ describe("POST /sessions — create-on-behalf (#420)", () => {
 	});
 });
 
-describe("POST /sessions — a D1 failure before the create's own try", () => {
+describe("POST /sessions — a database failure before the create's own try", () => {
 	it("answers 500 without rejecting the handler", async () => {
 		const unhandled = vi.fn();
 		process.on("unhandledRejection", unhandled);
 		try {
-			dbStubs.d1Query.mockReset();
+			dbStubs.dbQuery.mockReset();
 			const { sessions, docker, spies } = makeFakes();
 			const acp = {
 				nameTaken: vi.fn(async () => {
-					throw new Error("D1 query failed: daily quota");
+					throw new Error("database query failed: daily quota");
 				}),
 			} as unknown as NonNullable<Parameters<typeof buildRouter>[5]>["acp"];
 			await spinUp(sessions, docker, { acp });

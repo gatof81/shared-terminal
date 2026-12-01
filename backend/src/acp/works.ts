@@ -12,7 +12,7 @@
  * reach those scripts are the id (CONTEXT_RE) and the base ref (BASE_RE), as
  * positional arguments ("$1", "$2"), never as shell text.
  *
- * D1 and git share no transaction: the row is written `creating` first and
+ * The database and git share no transaction: the row is written `creating` first and
  * becomes `active` once git says the worktree exists. When git's answer is an
  * error or unknown (a cut exec), the REAL state is inspected before anything
  * else: the worktree on its branch ⇒ `active`; nothing created ⇒ the same POST
@@ -20,7 +20,7 @@
  * by replacing a directory. There is no background reconciler.
  */
 
-import { d1Query } from "../db.js";
+import { dbQuery } from "../db.js";
 import type { DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { type AcpConfig, type AgentRow, CONTEXT_RE } from "./agents.js";
@@ -173,7 +173,7 @@ export class AcpWorks {
 	) {}
 
 	async get(ownerUserId: string, id: string): Promise<WorkRow | null> {
-		const r = await d1Query<WorkRow>(
+		const r = await dbQuery<WorkRow>(
 			"SELECT * FROM agent_works WHERE owner_user_id = ? AND id = ?",
 			[ownerUserId, id],
 		);
@@ -185,7 +185,7 @@ export class AcpWorks {
 		ownerUserId: string,
 		agent: AgentRow | null,
 	): Promise<Array<WorkRow & { agent: string }>> {
-		const r = await d1Query<WorkRow & { agent: string }>(
+		const r = await dbQuery<WorkRow & { agent: string }>(
 			`SELECT w.*, a.name AS agent FROM agent_works w JOIN acp_agents a ON a.agent_id = w.agent_id
 			 WHERE w.owner_user_id = ?1
 				AND (?2 IS NULL OR w.agent_id = ?2 OR (w.project_id IS NOT NULL AND w.project_id = ?3))
@@ -303,7 +303,7 @@ export class AcpWorks {
 
 	/** Messages of the work that are still to run or running (ids). */
 	private async busy(w: WorkRow): Promise<number[]> {
-		const r = await d1Query<{ id: number }>(
+		const r = await dbQuery<{ id: number }>(
 			`SELECT m.id FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id
 			 WHERE m.owner_user_id = ? AND a.agent_id = ? AND m.context = ? AND m.state IN ('pending', 'running') ORDER BY m.id`,
 			[w.owner_user_id, w.agent_id, w.id],
@@ -317,7 +317,7 @@ export class AcpWorks {
 	 * removed. No reopening.
 	 */
 	async close(w: WorkRow): Promise<WorkRow> {
-		const r = await d1Query<WorkRow>(
+		const r = await dbQuery<WorkRow>(
 			`UPDATE agent_works SET state = 'closed', closed_at = ${NOW}
 			 WHERE owner_user_id = ?1 AND id = ?2 AND state = 'active'
 				AND NOT EXISTS (SELECT 1 FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id
@@ -364,7 +364,7 @@ export class AcpWorks {
 			}
 		}
 		if (done && !reasons.length) {
-			const r = await d1Query<WorkRow>(
+			const r = await dbQuery<WorkRow>(
 				`UPDATE agent_works SET state = 'cleaned', cleaned_at = ${NOW}, note = NULL
 				 WHERE owner_user_id = ? AND id = ? AND state IN ('closed', 'cleanup-pending') RETURNING *`,
 				[w.owner_user_id, w.id],
@@ -375,7 +375,7 @@ export class AcpWorks {
 			}
 		}
 		const note = reasons.join("; ").slice(0, 2000);
-		await d1Query(
+		await dbQuery(
 			"UPDATE agent_works SET state = 'cleanup-pending', note = ? WHERE owner_user_id = ? AND id = ? AND state IN ('closed', 'cleanup-pending')",
 			[note, w.owner_user_id, w.id],
 		);
@@ -400,7 +400,7 @@ export class AcpWorks {
 						: "no se pudo comprobar el estado del worktree: repetí el pedido";
 		// Best effort: the note only explains the row; the answer already says it,
 		// and a failed write must not turn this refusal into a 500.
-		void d1Query(
+		void dbQuery(
 			"UPDATE agent_works SET note = ? WHERE owner_user_id = ? AND id = ? AND state = 'creating'",
 			[note, row.owner_user_id, row.id],
 		).catch(() => {});
@@ -408,7 +408,7 @@ export class AcpWorks {
 	}
 
 	private async activate(row: WorkRow, sha: string | null): Promise<WorkRow> {
-		const r = await d1Query<WorkRow>(
+		const r = await dbQuery<WorkRow>(
 			`UPDATE agent_works SET state = 'active', base_sha = COALESCE(base_sha, ?), note = NULL
 			 WHERE owner_user_id = ? AND id = ? AND state IN ('creating', 'active') RETURNING *`,
 			[sha, row.owner_user_id, row.id],
@@ -433,7 +433,7 @@ export class AcpWorks {
 		conversationId: string | null,
 	): Promise<WorkRow> {
 		for (let attempt = 0; attempt < 3; attempt++) {
-			const r = await d1Query<WorkRow>(
+			const r = await dbQuery<WorkRow>(
 				`INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by, conversation_id)
 				 SELECT ?1, ?2, ?3, ?4, ?5, p, 'creating', ?6, ?10 FROM (SELECT
 					CASE WHEN NOT EXISTS (SELECT 1 FROM agent_works WHERE agent_id = ?3 AND state != 'cleaned' AND port_base = ?7) THEN ?7
@@ -459,7 +459,7 @@ export class AcpWorks {
 			if (prior) return prior;
 			// Nothing written and no row of that id: a concurrent INSERT took the
 			// block (try again) — or there is no block left under the ceiling.
-			const used = await d1Query<{ n: number }>(
+			const used = await dbQuery<{ n: number }>(
 				"SELECT COUNT(*) AS n FROM agent_works WHERE agent_id = ? AND state != 'cleaned'",
 				[target.agent_id],
 			);

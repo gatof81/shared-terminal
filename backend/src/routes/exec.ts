@@ -326,7 +326,7 @@ export function registerExecRoutes(router: Router, ctx: RouteContext): void {
 				clearTimeout(timer);
 				if (observeLogId !== null) {
 					// Fire-and-forget like wsHandler's teardown: the UPDATE
-					// is idempotent (WHERE ended_at IS NULL) and a D1
+					// is idempotent (WHERE ended_at IS NULL) and a database
 					// transient at exec end must not fail the response.
 					recordObserveEnd(observeLogId).catch((err) => {
 						logger.warn(
@@ -354,7 +354,7 @@ export function registerExecRoutes(router: Router, ctx: RouteContext): void {
 			// cache-short-circuiting assertCanOperateBy) so a cross-user
 			// caller can be told apart and skip the idle bump — an admin
 			// polling a foreign exec's status must not keep the owner's
-			// session alive (#300). Costs one D1 read per poll; this is
+			// session alive (#300). Costs one database read per poll; this is
 			// the rare recovery surface, not the streaming hot path.
 			const meta = await sessions.assertCanOperate(req.params.id, userId);
 			if (meta.userId !== userId) res.locals.skipIdleBump = true;
@@ -433,12 +433,12 @@ export function registerExecRoutes(router: Router, ctx: RouteContext): void {
 			// when the exec itself was cross-user-STARTED, and kill
 			// attribution belongs to the killer, not the starter — without
 			// this, an admin killing an owner-started exec would leave no
-			// D1 trace at all. Recorded only once every check above passed
+			// database trace at all. Recorded only once every check above passed
 			// and the signal is about to be dispatched: a 400/404/409 took
 			// no action on the session, matching observeLog's "denied
 			// attempts saw nothing" posture. Fire-and-forget, unlike the
 			// abort-on-failure start audit: kill is the safety valve for a
-			// runaway exec, and refusing it during a D1 transient would
+			// runaway exec, and refusing it during a database transient would
 			// leave the process unkillable for up to the 1 h wall-clock cap.
 			if (isForeignCaller) {
 				recordObserveStart(userId, req.params.id, meta.userId, "operate")

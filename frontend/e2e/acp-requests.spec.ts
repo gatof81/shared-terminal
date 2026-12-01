@@ -1,5 +1,5 @@
 // The frontend's request budget on a project's topic (each request is rows
-// read from D1): one feed per opening, one shared /acp/agents read for the
+// read from the database): one feed per opening, one shared /acp/agents read for the
 // rail and the thread (one 15 s clock, one read per frame), nothing while
 // the tab is hidden and one batch when it shows, and everything read again
 // after a real reconnect. The page's clock RUNS here (installed): the

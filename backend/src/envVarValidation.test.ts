@@ -179,7 +179,7 @@ describe("validateEnvVars", () => {
 	});
 
 	// PR 206 review: SESSION_ID / SESSION_NAME are written by
-	// DockerManager.spawn from the authoritative D1 row. A user override
+	// DockerManager.spawn from the authoritative database row. A user override
 	// would silently misdirect #191's hooks that read `$SESSION_ID` to
 	// identify their context.
 	it("rejects backend infrastructure identifiers SESSION_ID / SESSION_NAME", () => {

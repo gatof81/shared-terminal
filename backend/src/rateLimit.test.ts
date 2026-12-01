@@ -7,7 +7,7 @@ import type { DockerManager } from "./dockerManager.js";
 import { UsernameRateLimiter } from "./rateLimit.js";
 import type { SessionManager } from "./sessionManager.js";
 
-// Stub the auth module so routing tests don't touch D1. Handles captured
+// Stub the auth module so routing tests don't touch the database. Handles captured
 // as `authStubs` are reconfigured per-test.
 const authStubs = vi.hoisted(() => ({
 	registerUser: vi.fn(async (_u: string, _p: string) => ({
@@ -646,7 +646,7 @@ describe("auth route rate limiting", () => {
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 		authStubs.loginUser.mockImplementation(async () => {
-			throw new Error("D1 timeout");
+			throw new Error("database timeout");
 		});
 
 		const r1 = await postLogin({ username: "alice", password: "bad" });
@@ -711,7 +711,7 @@ describe("auth route rate limiting", () => {
 
 	it("GET /invites returns 429 after invitesList.ipMax requests", async () => {
 		// Issue #47: GET /invites must be rate-limited symmetrically with
-		// POST/DELETE so an unbounded polling client can't hammer D1.
+		// POST/DELETE so an unbounded polling client can't hammer the database.
 		// If a future refactor drops `invitesListIp` from the route signature
 		// this test will surface it as a 200 on the third call.
 		await spinUp({
@@ -794,9 +794,8 @@ describe("auth route rate limiting", () => {
 
 	// Regression test for #148. /auth/status is public-by-design (the
 	// frontend uses it on first load to decide between login and app),
-	// but every call hits D1 — without an IP limiter an attacker can
-	// amplify D1 cost / push the account toward Cloudflare's per-database
-	// query throttle.
+	// but every call hits the database — without an IP limiter an attacker can
+	// load it at will.
 	it("GET /auth/status returns 429 after authStatus.ipMax from one IP", async () => {
 		await spinUp({
 			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
@@ -824,7 +823,7 @@ describe("auth route rate limiting", () => {
 	// ── POST /sessions input validation (#149) ────────────────────────────
 	// These tests pin the request-boundary caps on session name / cols /
 	// rows. Without them, express.json's 100KB body limit would be the
-	// only upstream bound — a 50KB session name would land in D1 verbatim,
+	// only upstream bound — a 50KB session name would land in the database verbatim,
 	// and `cols: -1` / `cols: 1e9` would persist to the row.
 	//
 	// The auth.js mock passes requireAuth through as a no-op, so the

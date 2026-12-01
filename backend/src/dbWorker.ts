@@ -149,7 +149,7 @@ function serve(): void {
 			fail(id, err, false, false);
 			return;
 		}
-		// Rows its triggers wrote are not in `changes` (D1 counted them).
+		// Rows its triggers wrote are not in `changes`.
 		// `changes()` keeps the previous write's count across reads and DDL.
 		const wrote = after.total !== before.total;
 		port!.postMessage({

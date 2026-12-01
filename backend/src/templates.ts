@@ -17,8 +17,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { parseD1Utc } from "./d1Time.js";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
+import { parseDbUtc } from "./dbTime.js";
 import { ForbiddenError, NotFoundError } from "./sessionManager.js";
 
 interface TemplateRow {
@@ -56,7 +56,7 @@ export interface Template {
  * fetched only when the user clicks `Use template`. With a 100-
  * template per-user cap and configs that can run to ~256 KiB
  * each, returning the full payload on every list call is up to
- * ~25 MiB in the worst case — server-side D1 read cost the user
+ * ~25 MiB in the worst case — read cost the user
  * inflicts on themselves on every page load.
  */
 export interface TemplateSummary {
@@ -101,15 +101,15 @@ function rowToTemplate(row: TemplateRow): Template {
 		name: row.name,
 		description: row.description,
 		config,
-		createdAt: parseD1Utc(row.created_at, "templates"),
-		updatedAt: parseD1Utc(row.updated_at, "templates"),
+		createdAt: parseDbUtc(row.created_at, "templates"),
+		updatedAt: parseDbUtc(row.updated_at, "templates"),
 	};
 }
 
 /**
  * Per-user template cap. Mirrors the session-quota pattern in
  * `sessionManager` — without a ceiling, an authenticated user can
- * spam template creation and exhaust D1 row / storage quotas for
+ * spam template creation and fill the database for
  * the whole service. 100 is generous (templates are static config,
  * not running containers) without being unbounded.
  */
@@ -129,17 +129,16 @@ export class TemplateQuotaExceededError extends Error {
  *  generated id. Throws `TemplateQuotaExceededError` if the user
  *  already owns the maximum allowed templates. */
 export async function create(userId: string, input: TemplateInput): Promise<Template> {
-	// Pre-insert count check. Not atomic with the INSERT (D1's HTTP
-	// API has no multi-statement transaction), so a tight
+	// Pre-insert count check. Not atomic with the INSERT (`dbQuery`
+	// has no transaction across calls), so a tight
 	// create-create race could land the user one row over the cap —
 	// acceptable vs the cost of a per-user lock or a SQL constraint
-	// we don't have on D1. The session-quota path in
+	// SQLite doesn't have. The session-quota path in
 	// `sessionManager.ts` uses a stricter `INSERT … SELECT … WHERE
 	// (COUNT(*) < cap)` shape that's race-free; templates accepts
 	// the one-over-cap risk because the ceiling is soft (no spawn,
-	// no resource impact) and the savings of a single round-trip
-	// vs the more complex shape weren't worth chasing here.
-	const countResult = await d1Query<{ n: number }>(
+	// no resource impact) and the more complex shape wasn't worth it here.
+	const countResult = await dbQuery<{ n: number }>(
 		"SELECT COUNT(*) AS n FROM templates WHERE owner_user_id = ?",
 		[userId],
 	);
@@ -148,7 +147,7 @@ export async function create(userId: string, input: TemplateInput): Promise<Temp
 		throw new TemplateQuotaExceededError();
 	}
 	const id = randomUUID();
-	await d1Query(
+	await dbQuery(
 		"INSERT INTO templates (id, owner_user_id, name, description, config) " +
 			"VALUES (?, ?, ?, ?, ?)",
 		[id, userId, input.name, input.description ?? null, input.config],
@@ -169,7 +168,7 @@ export async function create(userId: string, input: TemplateInput): Promise<Temp
  * list response.
  */
 export async function listForUser(userId: string): Promise<TemplateSummary[]> {
-	const result = await d1Query<{
+	const result = await dbQuery<{
 		id: string;
 		owner_user_id: string;
 		name: string;
@@ -186,8 +185,8 @@ export async function listForUser(userId: string): Promise<TemplateSummary[]> {
 		ownerUserId: row.owner_user_id,
 		name: row.name,
 		description: row.description,
-		createdAt: parseD1Utc(row.created_at, "templates"),
-		updatedAt: parseD1Utc(row.updated_at, "templates"),
+		createdAt: parseDbUtc(row.created_at, "templates"),
+		updatedAt: parseDbUtc(row.updated_at, "templates"),
 	}));
 }
 
@@ -241,7 +240,7 @@ export async function update(
 	// `update()` without it. `owner_user_id` is never mutated by
 	// this module so the WHERE is a hard upper bound — never a
 	// false negative on a legitimate update.
-	await d1Query(
+	await dbQuery(
 		"UPDATE templates SET name = ?, description = ?, config = ?, updated_at = datetime('now') " +
 			"WHERE id = ? AND owner_user_id = ?",
 		[input.name, input.description ?? null, input.config, templateId, userId],
@@ -263,10 +262,10 @@ export async function update(
  *  failure must tolerate the 404 themselves. */
 export async function deleteTemplate(templateId: string, userId: string): Promise<void> {
 	await assertOwnership(templateId, userId);
-	await d1Query("DELETE FROM templates WHERE id = ?", [templateId]);
+	await dbQuery("DELETE FROM templates WHERE id = ?", [templateId]);
 }
 
 async function fetchRow(templateId: string): Promise<TemplateRow | null> {
-	const result = await d1Query<TemplateRow>("SELECT * FROM templates WHERE id = ?", [templateId]);
+	const result = await dbQuery<TemplateRow>("SELECT * FROM templates WHERE id = ?", [templateId]);
 	return result.results[0] ?? null;
 }

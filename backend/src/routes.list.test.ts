@@ -60,13 +60,13 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
 	})),
-	getD1CallsSinceBoot: vi.fn(() => 0),
-	__resetD1CallsForTests: vi.fn(),
+	getDbCallsSinceBoot: vi.fn(() => 0),
+	__resetDbCallsForTests: vi.fn(),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -109,7 +109,7 @@ async function spinUp(
 	listForUser: ReturnType<typeof vi.fn>,
 	gatherStats: ReturnType<typeof vi.fn>,
 ) {
-	dbStubs.d1Query.mockResolvedValue({
+	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -161,7 +161,7 @@ interface ListedSession {
 
 describe("GET /api/sessions (#271 — per-row caps + live usage)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 	});
 
 	it("includes cpuLimit/memLimit/usage for running rows, null usage for stopped rows", async () => {
@@ -185,7 +185,7 @@ describe("GET /api/sessions (#271 — per-row caps + live usage)", () => {
 		);
 		await spinUp(listForUser, gatherStats);
 		// session_configs row for s1 only — s2's caps come back null.
-		dbStubs.d1Query.mockImplementation(async (sql: string) => ({
+		dbStubs.dbQuery.mockImplementation(async (sql: string) => ({
 			results: /FROM session_configs/i.test(sql)
 				? [{ session_id: "s1", cpu_limit: 1_000_000_000, mem_limit: 1024 * 1024 * 1024 }]
 				: [],
@@ -241,7 +241,7 @@ describe("GET /api/sessions (#271 — per-row caps + live usage)", () => {
 		// rejection (which surfaces as a closed connection / network
 		// error in the browser with no diagnostic).
 		const listForUser = vi.fn(async () => {
-			throw new Error("D1 transient: connection reset");
+			throw new Error("database transient: connection reset");
 		});
 		const gatherStats = vi.fn(async () => new Map());
 		await spinUp(listForUser, gatherStats);
@@ -252,7 +252,7 @@ describe("GET /api/sessions (#271 — per-row caps + live usage)", () => {
 		expect(body.error).toBe("Internal server error");
 		// Detail does not leak — operator gets it via logger.error,
 		// browser gets the generic message.
-		expect(body.error).not.toContain("D1 transient");
+		expect(body.error).not.toContain("database transient");
 	});
 
 	it("returns 500 with a generic body when gatherStats throws", async () => {

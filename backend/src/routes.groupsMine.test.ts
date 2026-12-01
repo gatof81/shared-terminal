@@ -7,7 +7,7 @@
  * sliced to the 12-char short id) and the 500-on-throw contract. The
  * 500 mapping is deliberate product behaviour — the lead UI hides the
  * "My groups" entry-point on an empty list, so a route that degraded a
- * D1 transient to `[]` would make the feature vanish instead of
+ * database transient to `[]` would make the feature vanish instead of
  * surfacing the failure (see the comment block in routes/groups.ts).
  *
  * Scaffolding mirrors routes.start.test.ts (stub ./auth.js + ./db.js,
@@ -50,7 +50,7 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -170,7 +170,7 @@ describe("GET /groups/mine", () => {
 
 	it("500s with a generic body when the groups module throws", async () => {
 		await spinUp();
-		groupsStubs.listGroupsLedBy.mockRejectedValue(new Error("D1 timeout: internal detail"));
+		groupsStubs.listGroupsLedBy.mockRejectedValue(new Error("database timeout: internal detail"));
 		const res = await fetch(`${baseUrl}/api/groups/mine`);
 		expect(res.status).toBe(500);
 		const body = (await res.json()) as { error: string };

@@ -65,13 +65,13 @@ no tienen verbo.
 
 VM100 y la app tienen un solo usuario: la aprobación es un mensaje de Chat del owner, no una firma. `approve <id>
 <mensaje>` pide al kit `bin/owner-approval.sh <mensaje> <agente> <código>` (solo lectura, una SELECT; el texto se
-compara dentro de D1 y nunca se lee ni se imprime) y acepta solo rc 0, última línea `RESULT owner-approval OK rc=0` y
+compara dentro de la base y nunca se lee ni se imprime) y acepta solo rc 0, última línea `RESULT owner-approval OK rc=0` y
 exactamente una línea de cada una de: `MESSAGE_ID=<mensaje>`, `FROM=owner`, `TO=<agente de la identidad>`,
 `KIND=request`, `AGENT_EXISTS=yes`, `OWNER_IS_TOKEN_OWNER=yes`, `APPROVES_CODE=yes` (el texto es **exactamente**
 `ok <código>` o `@<agente> ok <código>` —la mención inicial que agrega Project Chat—, sin importar mayúsculas ni
 espacios alrededor; nunca una subcadena: "todavía no le des OK r16-…" o una cita de la pregunta del agente no
 aprueban) y `CREATED_EPOCH` no anterior al `created-epoch` del pedido (con 120 s de margen entre el
-reloj de D1 y el del host). Además, un mensaje aprueba un solo pedido (`approved/message`).
+reloj del backend y el del host). Además, un mensaje aprueba un solo pedido (`approved/message`).
 
 Por qué prueba que fue el owner: el backend escribe `from_id = owner` solo para un mensaje enviado con el login del
 owner (`routes/acp.ts`); el `st send` de un agente queda con el nombre del agente, y `owner` es un nombre de agente

@@ -61,7 +61,7 @@ import {
 import { resolveWorkParam } from "./workRoot.js";
 
 // POST /sessions input caps. Bound user-controlled fields at the
-// request boundary so D1 rows and future name-rendering UI don't
+// request boundary so database rows and future name-rendering UI don't
 // have to defend against multi-KB strings or absurd terminal sizes.
 // 64 for the name matches USERNAME_MAX_LEN and the tab-label cap
 // (same shape of "user-controlled string with no other natural
@@ -79,7 +79,7 @@ function cleanSessionName(value: unknown): { name: string } | { error: string } 
 	const trimmed = typeof value === "string" ? value.trim() : "";
 	if (!trimmed) return { error: "body.name is required" };
 	// The 100KB express.json body limit is the only upstream bound otherwise —
-	// a 50KB name would land in D1 verbatim and ride out on every list
+	// a 50KB name would land in the database verbatim and ride out on every list
 	// response. 64 matches USERNAME_MAX_LEN and the tab-label cap. See #149.
 	if (trimmed.length > SESSION_NAME_MAX_LEN)
 		return { error: `body.name must be at most ${SESSION_NAME_MAX_LEN} characters` };
@@ -116,7 +116,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 	const { sessions, docker, broadcaster, idleSweeper } = ctx;
 	// `execIp` covers the tab-search route too (#357): search and exec
 	// are the same abuse surface — an authed caller driving docker execs
-	// into a container (each search = 1-2 tmux execs + a D1 ownership
+	// into a container (each search = 1-2 tmux execs + a database ownership
 	// read) — so they deliberately share one per-IP budget instead of
 	// threading a new limiter key through every config site. PR #405
 	// review SHOULD-FIX.
@@ -124,7 +124,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 	// ── Session routes ──────────────────────────────────────────────────────
 
 	// The whole handler is wrapped: the steps before its own try blocks (the
-	// agent-name and project lookups, the validators' rethrows) reach D1 too.
+	// agent-name and project lookups, the validators' rethrows) reach the database too.
 	router.post("/sessions", (req: Request, res: Response) =>
 		createSession(req, res).catch((err) => handleSessionError(err, res)),
 	);
@@ -247,7 +247,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				// Admin gate BEFORE the target-existence lookup, so a
 				// non-admin can't use this field to probe user ids: they
 				// get the same 403 whether the target exists or not.
-				// isUserAdmin throws on D1 failure (→ 500) rather than
+				// isUserAdmin throws on database failure (→ 500) rather than
 				// silently answering false — same rationale as the
 				// operate-tier predicates.
 				if (!(await isUserAdmin(userId))) {
@@ -317,9 +317,9 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 		// Budget math uses the same clamp formula spawn() applies, so a
 		// stored 8-core cap on a 4-core-max deployment burns 4, not 8.
 		//
-		// D1 transients fail OPEN (warn + deployment defaults, budgets
+		// Database errors fail OPEN (warn + deployment defaults, budgets
 		// unenforced for this one request): gating every create on the
-		// quota read would turn a D1 blip into a create outage, and the
+		// quota read would turn a database blip into a create outage, and the
 		// count cap still holds — its check lives inside the INSERT
 		// itself. Same availability-over-correctness call as
 		// loadConfigForSpawn.
@@ -351,13 +351,13 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				`[routes] quota check failed for user ${targetOwnerId}, proceeding with defaults: ${(err as Error).message}`,
 			);
 		}
-		// `sessions.create` writes a D1 row BEFORE `docker.spawn` runs, so a
+		// `sessions.create` writes a database row BEFORE `docker.spawn` runs, so a
 		// spawn failure (missing image, docker daemon down, name collision on
 		// the 12-char container-name prefix, workspace chown EACCES) would
 		// otherwise leak a phantom `running` session with a null container_id.
 		// reconcile() would later flip it to `stopped`, but the row stays
 		// forever and users see a zombie entry in their sidebar. Roll back
-		// the D1 row explicitly on any spawn failure.
+		// the database row explicitly on any spawn failure.
 		// Lifecycle lock: the id is chosen
 		// here so the lock is held from BEFORE the row exists until the
 		// create has either answered 201 or rolled back. Once the INSERT
@@ -409,12 +409,12 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				// the sessions row and ON DELETE CASCADE on session_configs
 				// drops the config row atomically — no orphan config rows.
 				// Skip the INSERT for an empty `{}` config so we don't bloat
-				// D1 with no-op rows; isEmptyConfig handles the bare-POST
+				// the database with no-op rows; isEmptyConfig handles the bare-POST
 				// case (validatedConfig === undefined) implicitly via the
 				// outer guard.
 				if (validatedConfig && !isEmptyConfig(validatedConfig)) {
 					// Encrypt `secret` env-var entries BEFORE the row hits
-					// D1 (#186). Plaintext is in scope only inside this
+					// the database (#186). Plaintext is in scope only inside this
 					// handler; once `persistable` is built, the only thing
 					// that can leak is ciphertext.
 					const persistable: PersistableSessionConfig = {
@@ -454,7 +454,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 					// needs the config row fetched. Including it here
 					// triggers the async runner for "envVars-toggle-only"
 					// sessions and ensures the runner's `hasBootstrapConfig`
-					// gate doesn't skip the `getSessionConfig` D1 round-trip.
+					// gate doesn't skip the `getSessionConfig` database call.
 					validatedConfig?.writeEnvFile === true ||
 					// #198 — same shape as the writeEnvFile precedent above:
 					// a session whose ONLY bootstrap-relevant config is a
@@ -478,7 +478,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 					// doesn't get null. The throw falls into the catch below which
 					// runs the spawn rollback and returns 500 — correct disposition
 					// for a server-side invariant violation.
-					throw new Error(`session ${meta.sessionId} missing from D1 after create`);
+					throw new Error(`session ${meta.sessionId} missing from the database after create`);
 				}
 				// PR 185b2b: postCreate runs ASYNCHRONOUSLY when configured.
 				// The route returns 201 immediately so the modal can subscribe
@@ -504,7 +504,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 						postCreateCmd: validatedConfig?.postCreateCmd,
 						postStartCmd: validatedConfig?.postStartCmd,
 						// `hasBootstrapConfig` gates the runner's
-						// `getSessionConfig` D1 fetch — skip the round-trip
+						// `getSessionConfig` database fetch — skip the round-trip
 						// for postCreate-only sessions (PR #214 round 2 NIT,
 						// generalised in #191 PR 191b to cover all four
 						// config-driven stages: repo / gitIdentity / dotfiles
@@ -560,7 +560,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				}
 				res.status(201).json(serializeMeta(updated));
 			} catch (err) {
-				// Quota errors come from sessions.create before any D1 row or
+				// Quota errors come from sessions.create before any database row or
 				// container is written, so there's nothing to roll back — return
 				// 429 directly. Checking before the generic error log too, so a
 				// routine quota hit doesn't spam the logs as a "session create
@@ -579,14 +579,14 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 					// meta could ever be null on these lines.
 					const rollbackId = meta.sessionId;
 					releaseBootstrapHold(rollbackId, false);
-					// Best-effort rollback. If deleteRow itself fails (D1 blip),
+					// Best-effort rollback. If deleteRow itself fails (database blip),
 					// the reconciler will eventually flip status to stopped but
 					// the row remains — we log loudly so an operator can clean
 					// it up manually.
 					//
-					// Kill any running container BEFORE deleting the D1 row.
+					// Kill any running container BEFORE deleting the database row.
 					// Without this, the post-spawn failure paths (e.g.
-					// `markBootstrapped` throws on a D1 transient AFTER
+					// `markBootstrapped` throws on a database transient AFTER
 					// `docker.spawn` succeeded and `runPostCreate` exited
 					// cleanly) would orphan a live container with no row to
 					// reach it through — `reconcile()` queries
@@ -676,7 +676,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 		}
 		// Wrapped in try/catch because #271 added two new async legs
 		// (listResourceCaps + docker.gatherStats) that can throw on a
-		// transient D1 hiccup or Docker socket error. Without the
+		// transient database hiccup or Docker socket error. Without the
 		// wrap, Express forwards the rejection to its default handler
 		// and the browser sees a closed-connection / network error
 		// rather than a structured 500. Pre-#271 the body had no
@@ -691,7 +691,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 			// through the admin dashboard. Same shape the admin
 			// /admin/sessions route returns (caps + usage); usage is
 			// null for non-running rows and rows whose stats fetch
-			// failed. Parallelised so the D1 caps read overlaps with
+			// failed. Parallelised so the database caps read overlaps with
 			// the (slower) Docker stats fan-out.
 			const ids = list.map((row) => row.sessionId);
 			const running = list.filter((row) => row.status === "running");
@@ -748,7 +748,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 			if (meta.status === "running") {
 				try {
 					// Pass the row assertCanOperate just fetched so the probe
-					// doesn't re-read it from D1 (PR #399 review SHOULD-FIX).
+					// doesn't re-read it from the database (PR #399 review SHOULD-FIX).
 					runtimeReady = await docker.isRuntimeReady(req.params.id, meta);
 				} catch {
 					runtimeReady = null;
@@ -771,7 +771,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 		try {
 			// `assertOwnedBy`, NOT `assertOwnership` — we don't use the
 			// returned meta and assertOwnership pays an unconditional
-			// D1 read on the positive path. Matches the convention the
+			// database read on the positive path. Matches the convention the
 			// other read-only routes that discard meta use (stop / start
 			// / restore / observe-log read).
 			//
@@ -842,7 +842,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 	router.delete("/sessions/:id", async (req: Request, res: Response) => {
 		const { userId } = req as AuthedRequest;
 		// `?hard=true` turns this into a hard delete: container is killed,
-		// workspace files are wiped from disk, and the D1 row is removed.
+		// workspace files are wiped from disk, and the database row is removed.
 		// Without it, we do a soft delete — container goes away but the row
 		// stays (status=terminated) and the workspace dir is preserved so
 		// the user can later restore the session.
@@ -862,7 +862,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				// kill() runs on EVERY delete, `terminated` rows included
 				// (P1-C): a row can say terminated while Docker still holds
 				// the container (a teardown that was not confirmed, a spawn
-				// whose D1 write failed), and nothing may be purged while a
+				// whose database write failed), and nothing may be purged while a
 				// container can still be using the workspace. kill() is
 				// idempotent (404 = done, name lookup identity-checked) and
 				// fail-closed: an unconfirmed kill leaves the row as it was,
@@ -995,7 +995,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				if (isForeignCaller) {
 					// Only the INSERT is fail-closed (it's the security-critical
 					// half — no unaudited admin start). The END is fire-and-forget
-					// per `recordObserveEnd`'s contract: D1 transients on close are
+					// per `recordObserveEnd`'s contract: database transients on close are
 					// common and must NOT fail the caller. Awaiting it here (and
 					// aborting on its failure) would leave a committed row with
 					// `ended_at = NULL` — the observe-log UI would render a start
@@ -1662,7 +1662,7 @@ async function streamWorkspaceFile(
 // Type-guard for the cols/rows numeric inputs on POST /sessions.
 // Returns true only for finite integers in [1, TERMINAL_DIM_MAX] —
 // rejects NaN, Infinity, floats, negatives, and absurd values that
-// would persist in D1 even though tmux/xterm would clamp or refuse
+// would persist in the database even though tmux/xterm would clamp or refuse
 // them at runtime.
 function isValidTerminalDim(value: unknown): value is number {
 	return (

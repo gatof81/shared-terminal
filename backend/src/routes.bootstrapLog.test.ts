@@ -57,13 +57,13 @@ const authStubs = vi.hoisted(() => ({
 vi.mock("./auth.js", () => authStubs);
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
 	})),
-	getD1CallsSinceBoot: vi.fn(() => 0),
-	__resetD1CallsForTests: vi.fn(),
+	getDbCallsSinceBoot: vi.fn(() => 0),
+	__resetDbCallsForTests: vi.fn(),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -127,7 +127,7 @@ async function spinUp(
 
 describe("GET /sessions/:id/bootstrap-log (#274)", () => {
 	beforeEach(() => {
-		dbStubs.d1Query.mockReset();
+		dbStubs.dbQuery.mockReset();
 	});
 
 	it("returns 200 with { log: string } when a log was captured", async () => {

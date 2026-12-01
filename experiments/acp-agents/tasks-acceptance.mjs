@@ -17,23 +17,18 @@
 //   S11 a loop inside a task is cut by `task-budget`; an agent cannot raise (403); the person
 //       raises ⇒ the next request passes; `budget-exhausted` once per limit.
 //   S12 /ws/acp: one `task` frame per write to the owner; nothing to another owner.
-//   S13 board with ~50 and ~500 tasks: page ≤ 200 (150 open + 50 done); D1 cost of one load
-//       (delta of GET /api/admin/stats → d1). Real D1 (rows_read reported): rows ≤
-//       ROWS_PER_TASK × returned + ROWS_SLACK (6: real D1 counts a read row per id that
-//       `json_each(?)` yields, so the per-page statements over the page's ids add ~5.3 rows
-//       per task returned, measured in OPS-RESULT 3; what is guarded is that the cost is
-//       linear in the page and has no scan, not a fixed per-task figure). Shim (no rows_read): same number of statements
-//       with 50 and 500. The EXPLAIN QUERY PLAN of the board is pinned by
-//       backend/src/acp/acp.sqlite.test.ts ("D1 reads: the board goes by index (v29)").
-//   S17 the agent-request INSERT in a task (trigger trg_task_request_counted): rows read by
-//       that statement constant with 50 and 500 tasks (real D1 only; the shim has no
-//       rows_read). Its trigger's plan is pinned by the same test file ("the request counter
-//       trigger updates tasks by key").
-//   S15 backup (lab A) → restore (lab B: own D1 and WORKSPACE_ROOT, same
+//   S13 board with ~50 and ~500 tasks: page ≤ 200 (150 open + 50 done); the same number of
+//       statements with 50 and 500 (delta of GET /api/admin/stats → db). The EXPLAIN QUERY PLAN
+//       of the board is pinned by backend/src/acp/acp.sqlite.test.ts ("indexed reads: the board
+//       goes by index (v29)").
+//   S17 an agent's request in a task spends the task's budget once, with 50 and with 500 tasks.
+//       The plan of its trigger (trg_task_request_counted) is pinned by the same test file ("the
+//       request counter trigger updates tasks by key").
+//   S15 backup (lab A) → restore (lab B: own database and WORKSPACE_ROOT, same
 //       SECRETS_ENCRYPTION_KEY and ACP_*_BUDGET) ⇒ tasks, links, events, agent_messages.task_id
 //       1:1; a restore with lab B up is refused, --force included; stopped, only with --force.
-//   S14 IDLE_MS at rest with idle agents and /ws/acp open: no statement on tasks/task_links/
-//       task_events, total D1 calls (and rows) under the thresholds printed below.
+//   S14 IDLE_MS at rest with idle agents and /ws/acp open: total statements under the threshold
+//       printed below, and no task event.
 //
 // Needs Node ≥ 22 (the global WebSocket of S12; Node 18 has none): it refuses to start otherwise.
 // Run (one pass; Docker on this host for S10, S15):
@@ -48,10 +43,10 @@
 //
 // Variables (defaults in brackets; the run prints them):
 //   ST [http://127.0.0.1:3101]  LAB_LOGIN=1 (registers/logs in labowner; lab only)  PREFIX  KEEP=1
-//   ONLY=S7,S13,…  (sections to run; default all)   D1_VARIANT=rows|calls (default: detected)
-//   SEED_SMALL [50] SEED_BIG [500] SEED_CONCURRENCY [6] ROWS_PER_TASK [6] ROWS_SLACK [50]
-//   S17_SLACK [0] (rows the INSERT may grow from 50 to 500 tasks)  ROUND_MS [30000] (per round, S11)
-//   IDLE_MS [600000] IDLE_MAX_CALLS_PER_MIN [60] IDLE_MAX_ROWS_PER_MIN [3000]
+//   ONLY=S7,S13,…  (sections to run; default all)
+//   SEED_SMALL [50] SEED_BIG [500] SEED_CONCURRENCY [6]
+//   ROUND_MS [30000] (per round, S11)
+//   IDLE_MS [600000] IDLE_MAX_CALLS_PER_MIN [60]
 //   LAB_B_ST [http://127.0.0.1:3102] LAB_A_CONTAINER [acplab-backend] LAB_B_CONTAINER [acplab2-backend]
 //   BACKUP_CMD / RESTORE_CMD / COPY_CMD / RESTART_B_CMD / STOP_B_CMD: shell templates for S15
 //     ({dir} = backup dir in lab A, {dirB} = the same in lab B, both under <WORKSPACE_ROOT>/.backups/,
@@ -79,13 +74,9 @@ const CFG = {
 	SEED_SMALL: num("SEED_SMALL", 50),
 	SEED_BIG: num("SEED_BIG", 500),
 	SEED_CONCURRENCY: num("SEED_CONCURRENCY", 6),
-	ROWS_PER_TASK: num("ROWS_PER_TASK", 6),
-	ROWS_SLACK: num("ROWS_SLACK", 50),
-	S17_SLACK: num("S17_SLACK", 0),
 	ROUND_MS: num("ROUND_MS", 30_000),
 	IDLE_MS: num("IDLE_MS", 600_000),
 	IDLE_MAX_CALLS_PER_MIN: num("IDLE_MAX_CALLS_PER_MIN", 60),
-	IDLE_MAX_ROWS_PER_MIN: num("IDLE_MAX_ROWS_PER_MIN", 3000),
 };
 const A_C = env.LAB_A_CONTAINER ?? "acplab-backend";
 const B_C = env.LAB_B_CONTAINER ?? "acplab2-backend";
@@ -238,53 +229,29 @@ async function stBy(agent, args, extra = {}) {
 	return { m, code, text: m?.result_text ?? "" };
 }
 
-// ── D1 counters (GET /api/admin/stats → d1) ─────────────────────────────
+// ── Statement counter (GET /api/admin/stats → db) ────────────────────────
 
-async function d1() {
-	// Every statement key the backend keeps (≤ 200), not the default top 10: S14 and S17 look for
-	// statements with few rows. A backend without `?top=` ignores it and answers its 10.
-	const r = await api("GET", "/api/admin/stats?top=200");
+async function dbCalls() {
+	const r = await api("GET", "/api/admin/stats");
 	if (r.status !== 200) throw new Error(`admin stats: ${r.status} (the lab owner must be admin)`);
-	const d = r.body.d1;
-	return {
-		calls: d.callsSinceBoot,
-		rows: d.rowsReadSinceBoot ?? 0,
-		top: new Map((d.topStatements ?? []).map((s) => [s.statement, s])),
-	};
-}
-function delta(a, b) {
-	const top = [];
-	for (const [k, s] of b.top) {
-		const p = a.top.get(k);
-		const q = s.queries - (p?.queries ?? 0);
-		const r = s.rowsRead - (p?.rowsRead ?? 0);
-		// A statement new in the top may have run before (it was under the cut): its delta is an upper bound.
-		if (q > 0 || r > 0) top.push({ statement: k, queries: q, rows: r, wasInTop: !!p });
-	}
-	return { calls: b.calls - a.calls, rows: b.rows - a.rows, top };
+	return r.body.db.callsSinceBoot;
 }
 /**
- * D1 spent around `fn`: stats, fn, stats — the raw delta, best (lowest) of `n` tries. Nothing is
- * subtracted: background work (an idle runner's claim waking up) only ever ADDS to a raw delta,
- * so the minimum is the pass with the least of it. (Subtracting an empty stats pair broke that:
- * background inside the empty pair inflated the base, and the minimum picked exactly that pass —
- * «-2 statements» in OPS-RESULT 3.) What stays in is the cost of the second stats read itself:
- * one statement and a few rows, the same with 50 and 500 tasks — the statement count is compared
- * 50 vs 500, and in rows it fits in ROWS_SLACK.
+ * Statements spent around `fn`: the raw delta, best (lowest) of `n` tries. Nothing is subtracted:
+ * background work (an idle runner's claim waking up) only ever ADDS to a raw delta, so the minimum
+ * is the pass with the least of it. What stays in is the cost of the second stats read itself, the
+ * same with 50 and 500 tasks.
  */
 async function measure(fn, n = 5) {
 	let best = null;
 	for (let i = 0; i < n; i++) {
-		const s1 = await d1();
+		const before = await dbCalls();
 		const result = await fn();
-		const s2 = await d1();
-		const d = delta(s1, s2);
-		const m = { calls: d.calls, rows: d.rows, top: d.top, result };
-		if (!best || m.calls < best.calls || (m.calls === best.calls && m.rows < best.rows)) best = m;
+		const calls = (await dbCalls()) - before;
+		if (!best || calls < best.calls) best = { calls, result };
 	}
 	return best;
 }
-const TASK_SQL = /\b(tasks|task_links|task_events)\b/;
 
 // ── Main ────────────────────────────────────────────────────────────────
 
@@ -323,11 +290,7 @@ async function main() {
 	const status = await fetch(`${ST}/api/auth/status`, { signal: AbortSignal.timeout(15_000) }).catch((err) => err);
 	if (!(status instanceof Response) || !status.ok)
 		throw new Error(`cannot reach the backend at ${ST}/api/auth/status: ${status instanceof Response ? status.status : status.message}`);
-	console.log(`config: ${J({ ...CFG, LAB_B_ST, LAB_A_CONTAINER: A_C, LAB_B_CONTAINER: B_C, D1_VARIANT: env.D1_VARIANT ?? "auto" })}`);
-	const s0 = await d1();
-	const rowsMode = env.D1_VARIANT ? env.D1_VARIANT === "rows" : s0.rows > 0 || s0.top.size > 0;
-	console.log(`D1 variant: ${rowsMode ? "rows (rows_read reported: real D1)" : "calls (no rows_read: shim)"}`);
-
+	console.log(`config: ${J({ ...CFG, LAB_B_ST, LAB_A_CONTAINER: A_C, LAB_B_CONTAINER: B_C })}`);
 	const newProject = async (name) => {
 		const p = await api("POST", "/api/projects", { name, clientRequestId: randomUUID() });
 		if (p.status !== 201) throw new Error(`project: ${p.status} ${J(p.body)}`);
@@ -665,23 +628,15 @@ async function main() {
 				ctx.s17 = [g.id, s17Task.id];
 			}
 			await waitIdle([ARQ, DEV, REV]);
-			const m = await measure(async () => {
-				const before = (await taskOf(s17Task.id)).taskBudget.used;
-				const msg = await send(ARQ, `consultá a @${REV}: S17 ${label}`, { task: s17Task.id, projectId: PA });
-				msgIds.add(msg.id);
-				await waitFor(async () => {
-					const t = await taskOf(s17Task.id);
-					return t.taskBudget.used === before + 1 && !t.activity.some((a) => a.kind === "running" || a.kind === "queued");
-				}, 90_000);
-				await waitIdle([ARQ, DEV, REV]);
-				return (await taskOf(s17Task.id)).taskBudget.used - before;
-			}, 1);
-			// Every key of that INSERT (the person's send and the agent's request run the same text).
-			const keys = m.top.filter((s) => s.statement.startsWith("INSERT OR IGNORE INTO agent_messages"));
-			const ins = keys.length ? { statement: keys[0].statement, rows: keys.reduce((n, s) => n + s.rows, 0), queries: keys.reduce((n, s) => n + s.queries, 0) } : null;
-			// Only a key already in the top before the round has an exact delta (see delta()).
-			if (ins && !keys.every((s) => s.wasInTop)) return { ...m, ins: null };
-			return { ...m, ins };
+			const before = (await taskOf(s17Task.id)).taskBudget.used;
+			const msg = await send(ARQ, `consultá a @${REV}: S17 ${label}`, { task: s17Task.id, projectId: PA });
+			msgIds.add(msg.id);
+			await waitFor(async () => {
+				const t = await taskOf(s17Task.id);
+				return t.taskBudget.used === before + 1 && !t.activity.some((a) => a.kind === "running" || a.kind === "queued");
+			}, 90_000);
+			await waitIdle([ARQ, DEV, REV]);
+			return (await taskOf(s17Task.id)).taskBudget.used - before;
 		};
 
 		const small = await seed(PB, CFG.SEED_SMALL);
@@ -702,34 +657,13 @@ async function main() {
 			b500.result.open.length === Math.min(150, big.open) && b500.result.done.length === Math.min(50, big.done) && n500 <= 200 && (big.open <= 150 || !!b500.result.nextOpen),
 			`${b500.result.open.length} open + ${b500.result.done.length} done, nextOpen ${b500.result.nextOpen}, nextDone ${b500.result.nextDone}`,
 		);
-		const taskTop = (m) => m.top.filter((s) => TASK_SQL.test(s.statement)).map((s) => `${s.queries}q/${s.rows}r ${s.statement.slice(0, 60)}`);
-		console.log(`   board ${CFG.SEED_SMALL}: ${b50.calls} statements, ${b50.rows} rows; board ${CFG.SEED_BIG}: ${b500.calls} statements, ${b500.rows} rows`);
-		if (rowsMode) {
-			for (const [n, b, ret] of [[CFG.SEED_SMALL, b50, n50], [CFG.SEED_BIG, b500, n500]]) {
-				const cap = CFG.ROWS_PER_TASK * ret + CFG.ROWS_SLACK;
-				check(`S13 board with ${n} tasks: rows read ≤ ${CFG.ROWS_PER_TASK} × ${ret} + ${CFG.ROWS_SLACK} = ${cap}`, b.rows <= cap, `${b.rows} rows in ${b.calls} statements; top: ${taskTop(b).join(" | ") || "—"}`);
-			}
-		}
 		check(
 			"S13 statements per board load do not grow with the tasks (50 vs 500)",
 			b50.calls === b500.calls,
 			`${b50.calls} vs ${b500.calls}`,
 		);
 		if (on("S17") && NEEDS_AGENTS) {
-			check("S17 one request in the task spent the task's budget, both times", r17a?.result === 1 && r17b?.result === 1, `${r17a?.result} ${r17b?.result}`);
-			if (!rowsMode) skip("S17 rows of the request INSERT, 50 vs 500 tasks", "shim reports no rows_read; the trigger's plan is pinned locally (acp.sqlite.test.ts)");
-			else if (r17a?.ins && r17b?.ins)
-				check(
-					"S17 rows read by the request INSERT (with trg_task_request_counted) do not grow from 50 to 500 tasks",
-					r17b.ins.rows / r17b.ins.queries <= r17a.ins.rows / r17a.ins.queries + CFG.S17_SLACK,
-					`${short(r17a.ins.statement, 60)}: ${r17a.ins.rows}r/${r17a.ins.queries}q → ${r17b.ins.rows}r/${r17b.ins.queries}q`,
-				);
-			else
-				// The round's total includes the waiting polls (a variable number): it proves nothing.
-				skip(
-					"S17 rows read by the request INSERT, 50 vs 500 tasks",
-					`the INSERT is not among the statements admin stats lists (?top=200; a backend without it lists 10) before and after both rounds; round totals ${r17a?.rows} → ${r17b?.rows} rows, ${r17a?.calls} → ${r17b?.calls} statements, polling included`,
-				);
+			check("S17 one request in the task spent the task's budget, both times", r17a === 1 && r17b === 1, `${r17a} ${r17b}`);
 		}
 		ctx.PB = PB;
 		ctx.PC = PC;
@@ -865,18 +799,11 @@ async function main() {
 		console.log(`── S14 at rest for ${CFG.IDLE_MS / 1000} s`);
 		if (NEEDS_AGENTS) await waitIdle([ARQ, DEV, REV]);
 		const frames0 = frames.a.length;
-		const a = await d1();
+		const before = await dbCalls();
 		await sleep(CFG.IDLE_MS);
-		const b = await d1();
-		const d = delta(a, b);
+		const calls = (await dbCalls()) - before;
 		const min = CFG.IDLE_MS / 60_000;
-		const taskStmts = d.top.filter((s) => TASK_SQL.test(s.statement));
-		console.log(`   at rest: ${d.calls} D1 statements, ${d.rows} rows in ${min} min; top: ${d.top.map((s) => `${s.queries}q/${s.rows}r ${s.statement.slice(0, 50)}`).join(" | ") || "—"}`);
-		check(`S14 D1 statements at rest ≤ ${CFG.IDLE_MAX_CALLS_PER_MIN}/min (${Math.round(CFG.IDLE_MAX_CALLS_PER_MIN * min)})`, d.calls <= CFG.IDLE_MAX_CALLS_PER_MIN * min, `${d.calls} (${(d.calls / min).toFixed(1)}/min)`);
-		if (rowsMode) {
-			check(`S14 rows read at rest ≤ ${CFG.IDLE_MAX_ROWS_PER_MIN}/min (${Math.round(CFG.IDLE_MAX_ROWS_PER_MIN * min)})`, d.rows <= CFG.IDLE_MAX_ROWS_PER_MIN * min, `${d.rows} (${(d.rows / min).toFixed(1)}/min)`);
-			check("S14 no statement on tasks/task_links/task_events among the statements that ran (the statements admin stats lists: ?top=200, 10 on a backend without it)", taskStmts.length === 0, taskStmts.map((s) => s.statement).join(" | ") || "none");
-		} else skip("S14 no statement on tasks at rest, per statement", "shim reports no rows_read, so admin stats has no per-statement view; totals above");
+		check(`S14 statements at rest ≤ ${CFG.IDLE_MAX_CALLS_PER_MIN}/min (${Math.round(CFG.IDLE_MAX_CALLS_PER_MIN * min)})`, calls <= CFG.IDLE_MAX_CALLS_PER_MIN * min, `${calls} (${(calls / min).toFixed(1)}/min)`);
 		const liveTask = frames.a.slice(frames0).filter((f) => f.type === "task");
 		check("S14 …and no task event on the open /ws/acp meanwhile", liveTask.length === 0, `${frames.a.length - frames0} frames, ${liveTask.length} task`);
 	}

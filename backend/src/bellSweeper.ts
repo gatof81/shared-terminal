@@ -22,7 +22,7 @@
  * pays zero exec cost.
  */
 
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
 import { logger } from "./logger.js";
 import type { PushPayload } from "./webPush.js";
 
@@ -35,7 +35,7 @@ export interface BellSweeperDeps {
 	readBellFlag: (sessionId: string) => Promise<boolean>;
 	/** Push a payload to a user's subscriptions (no-op if push disabled). */
 	sendToUser: (userId: string, payload: PushPayload) => Promise<void>;
-	/** Running sessions + their owners. Defaults to the D1 query below. */
+	/** Running sessions + their owners. Defaults to the database query below. */
 	listRunningSessions?: () => Promise<Array<{ sessionId: string; userId: string; name: string }>>;
 	/** Test seam. */
 	sweepIntervalMs?: number;
@@ -47,7 +47,7 @@ export interface BellSweeperDeps {
 export async function listRunningSessionsWithOwner(): Promise<
 	Array<{ sessionId: string; userId: string; name: string }>
 > {
-	const result = await d1Query<{ session_id: string; user_id: string; name: string }>(
+	const result = await dbQuery<{ session_id: string; user_id: string; name: string }>(
 		"SELECT session_id, user_id, name FROM sessions WHERE status = 'running'",
 	);
 	return result.results.map((r) => ({
@@ -130,7 +130,7 @@ export class BellSweeper {
 				});
 				logger.info(`[bell-sweeper] pushed bell notification for session ${s.sessionId}`);
 			} catch (err) {
-				// Per-session isolation: one stuck container / D1 hiccup must
+				// Per-session isolation: one stuck container / database hiccup must
 				// not stall the rest of the sweep.
 				logger.warn(
 					`[bell-sweeper] error handling session ${s.sessionId}: ${(err as Error).message}`,

@@ -17,8 +17,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { parseD1Utc } from "./d1Time.js";
-import { d1Query } from "./db.js";
+import { dbQuery } from "./db.js";
+import { parseDbUtc } from "./dbTime.js";
 
 /**
  * Hard cap on rows returned by either list endpoint. Sized at 500
@@ -82,7 +82,7 @@ export interface AdminObserveLogEntry extends ObserveLogEntry {
  * observer's history view; the session-side history vanishes with
  * the session row.
  *
- * No throw on D1 failure — the caller (wsHandler) catches and
+ * No throw on database failure — the caller (wsHandler) catches and
  * decides whether to abort the attach. INSERT failure means we
  * couldn't record the audit row; the locked-in invariant is "audit
  * trail exists for every observe", so the right policy is to abort
@@ -96,7 +96,7 @@ export async function recordObserveStart(
 	mode: ObserveMode = "observe",
 ): Promise<string> {
 	const id = randomUUID();
-	await d1Query(
+	await dbQuery(
 		"INSERT INTO session_observe_log (id, observer_user_id, session_id, owner_user_id, mode) " +
 			"VALUES (?, ?, ?, ?, ?)",
 		[id, observerUserId, sessionId, ownerUserId, mode],
@@ -113,13 +113,13 @@ export async function recordObserveStart(
  * call this without coordination; the idempotency in SQL is the
  * coordination point.
  *
- * Errors are logged at the caller (D1 transients during close are
+ * Errors are logged at the caller (database transients during close are
  * common and shouldn't fail the socket teardown). The route layer
  * does NOT consume the return; the row either reflects close-time
  * or stays null forever — both are recoverable.
  */
 export async function recordObserveEnd(id: string): Promise<void> {
-	await d1Query(
+	await dbQuery(
 		"UPDATE session_observe_log SET ended_at = datetime('now') " +
 			"WHERE id = ? AND ended_at IS NULL",
 		[id],
@@ -146,7 +146,7 @@ export async function recordObserveEnd(id: string): Promise<void> {
  * whether the empty array is visible at all.
  */
 export async function listForSession(sessionId: string): Promise<ObserveLogEntry[]> {
-	const result = await d1Query<ObserveLogRow & { observer_username: string }>(
+	const result = await dbQuery<ObserveLogRow & { observer_username: string }>(
 		"SELECT l.id, l.observer_user_id, l.session_id, l.owner_user_id, " +
 			"l.started_at, l.ended_at, l.mode, u.username AS observer_username " +
 			"FROM session_observe_log l " +
@@ -171,7 +171,7 @@ export async function listForSession(sessionId: string): Promise<ObserveLogEntry
  * `listForSession` relies on.
  */
 export async function listAll(): Promise<AdminObserveLogEntry[]> {
-	const result = await d1Query<
+	const result = await dbQuery<
 		ObserveLogRow & { observer_username: string | null; owner_username: string | null }
 	>(
 		"SELECT l.id, l.observer_user_id, l.session_id, l.owner_user_id, " +
@@ -206,8 +206,8 @@ function rowToEntry(row: ObserveLogRow & { observer_username: string }): Observe
 		observerUsername: row.observer_username,
 		sessionId: row.session_id,
 		ownerUserId: row.owner_user_id,
-		startedAt: parseD1Utc(row.started_at, "observeLog"),
-		endedAt: row.ended_at ? parseD1Utc(row.ended_at, "observeLog") : null,
+		startedAt: parseDbUtc(row.started_at, "observeLog"),
+		endedAt: row.ended_at ? parseDbUtc(row.ended_at, "observeLog") : null,
 		// Legacy/unknown values collapse to 'observe' — the column's
 		// default, and the safe read for any row a future writer didn't
 		// tag. Only the exact string 'operate' means admin-operate.

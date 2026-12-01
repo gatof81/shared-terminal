@@ -9,7 +9,7 @@
  *   - smuggle NUL bytes into a value (terminates the C-string early, truncating
  *     the actual value the container sees);
  *   - submit thousands of entries or a multi-megabyte JSON blob that will sit
- *     in D1 and be echoed on every subsequent session read.
+ *     in the database and be echoed on every subsequent session read.
  *
  * The validator is intentionally shell-agnostic — Docker passes `Env[]`
  * directly to `execve`, not through a shell — so we are not concerned with
@@ -32,7 +32,7 @@ export const MAX_ENV_VAR_VALUE_LENGTH = 4096;
 // Belt-and-suspenders cap on the serialised JSON payload. 64 entries ×
 // (128 + 4096) ≈ 270 KiB upper bound; 64 KiB is ~16× the realistic
 // full-configuration case. Prevents a malicious client from submitting
-// every entry at the per-field cap to inflate the D1 row.
+// every entry at the per-field cap to inflate the database row.
 export const MAX_ENV_VARS_TOTAL_BYTES = 64 * 1024;
 
 // POSIX-portable env var name: initial letter or underscore, then letters,
@@ -324,7 +324,7 @@ export function validateEnvVars(envVars: unknown): Record<string, string> {
 	}
 
 	// Total-size cap applies to the serialised form since that's what lands in
-	// D1 and flows over the network. Using Buffer.byteLength catches multi-byte
+	// the database and flows over the network. Using Buffer.byteLength catches multi-byte
 	// UTF-8 that string.length would under-count.
 	const serialisedBytes = Buffer.byteLength(JSON.stringify(normalised), "utf8");
 	if (serialisedBytes > MAX_ENV_VARS_TOTAL_BYTES) {

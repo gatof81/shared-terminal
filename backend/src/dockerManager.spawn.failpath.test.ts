@@ -1,13 +1,13 @@
 /**
  * spawn() fail paths (P1-B): the container Docker actually created must
- * never be left without a reference. Either its id is in D1 before
- * anything can fail after the create, or — when D1 itself refuses the
+ * never be left without a reference. Either its id is in the database before
+ * anything can fail after the create, or — when the database itself refuses the
  * write — the created container is removed by its exact id, fail-closed.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -85,8 +85,8 @@ function makeDm(sessions: SessionManager, container: Record<string, unknown>) {
 }
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockResolvedValue({
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
 		success: true,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -109,12 +109,14 @@ describe("spawn(): the created container is always reachable afterwards (P1-B)",
 		const persistedAt =
 			spies.setContainerId.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY;
 		const startedAt = container.start.mock.invocationCallOrder[0] ?? 0;
-		expect(persistedAt, "the id is in D1 before start() can fail").toBeLessThan(startedAt);
+		expect(persistedAt, "the id is in the database before start() can fail").toBeLessThan(
+			startedAt,
+		);
 	});
 
-	it("D1 refuses the container_id write: the created container is removed by its exact id, never started", async () => {
+	it("the database refuses the container_id write: the created container is removed by its exact id, never started", async () => {
 		const setContainerId = vi.fn(async () => {
-			throw new Error("D1 unavailable (HTTP 503)");
+			throw new Error("database unavailable (errcode 10)");
 		});
 		const { sessions } = fakeSessions(setContainerId);
 		const container = {
@@ -125,18 +127,18 @@ describe("spawn(): the created container is always reachable afterwards (P1-B)",
 		const { dm } = makeDm(sessions, container);
 		const err = await dm.spawn("sess-1").catch((e: Error) => e);
 		expect(err).toBeInstanceOf(Error);
-		// Generic to the client (POST /sessions echoes the message); the D1
+		// Generic to the client (POST /sessions echoes the message); the database
 		// words stay in the log.
 		expect((err as Error).message).toMatch(/could not be registered; its container was removed/);
-		expect((err as Error).message).not.toMatch(/D1 unavailable|503/);
+		expect((err as Error).message).not.toMatch(/database unavailable|errcode/);
 		expect(container.remove).toHaveBeenCalledTimes(1);
 		expect(container.remove.mock.calls[0]?.[0]).toMatchObject({ force: true });
 		expect(container.start).not.toHaveBeenCalled();
 	});
 
-	it("D1 refuses the write AND Docker cannot confirm the removal: spawn rejects with a generic message, details logged", async () => {
+	it("the database refuses the write AND Docker cannot confirm the removal: spawn rejects with a generic message, details logged", async () => {
 		const setContainerId = vi.fn(async () => {
-			throw new Error("D1 unavailable (HTTP 503)");
+			throw new Error("database unavailable (errcode 10)");
 		});
 		const { sessions } = fakeSessions(setContainerId);
 		const container = {
@@ -149,7 +151,7 @@ describe("spawn(): the created container is always reachable afterwards (P1-B)",
 		const { dm } = makeDm(sessions, container);
 		const err = await dm.spawn("sess-1").catch((e: Error) => e);
 		expect((err as Error).message).toMatch(/could not be confirmed removed/);
-		expect((err as Error).message).not.toMatch(/D1 unavailable|ECONNREFUSED|docker\.sock/);
+		expect((err as Error).message).not.toMatch(/database unavailable|ECONNREFUSED|docker\.sock/);
 		expect(container.remove).toHaveBeenCalledTimes(1);
 		expect(container.start).not.toHaveBeenCalled();
 	});

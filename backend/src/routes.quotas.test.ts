@@ -40,13 +40,13 @@ const authStubs = vi.hoisted(() => ({
 }));
 vi.mock("./auth.js", () => authStubs);
 
-const emptyD1 = {
+const emptyDb = {
 	results: [] as unknown[],
 	success: true as const,
 	meta: { changes: 0, duration: 0, last_row_id: 0 },
 };
 const dbStubs = vi.hoisted(() => ({
-	d1Query: vi.fn(async () => ({
+	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
 		success: true as const,
 		meta: { changes: 0, duration: 0, last_row_id: 0 },
@@ -97,8 +97,8 @@ function makeFakes(runningSessions: Array<{ sessionId: string; status: string }>
 	return { sessions, docker, create, spawn };
 }
 
-/** Route d1Query by SQL shape so call ordering can't break the mocks. */
-function mockD1(handlers: {
+/** Route dbQuery by SQL shape so call ordering can't break the mocks. */
+function mockDb(handlers: {
 	quotaRow?: {
 		max_sessions: number | null;
 		max_total_cpu: number | null;
@@ -108,16 +108,16 @@ function mockD1(handlers: {
 	usersList?: unknown[];
 	updateChanges?: number;
 }) {
-	dbStubs.d1Query.mockImplementation((async (sql: string) => {
+	dbStubs.dbQuery.mockImplementation((async (sql: string) => {
 		if (sql.includes("FROM users WHERE id"))
-			return { ...emptyD1, results: handlers.quotaRow ? [handlers.quotaRow] : [] };
+			return { ...emptyDb, results: handlers.quotaRow ? [handlers.quotaRow] : [] };
 		if (sql.includes("FROM session_configs"))
-			return { ...emptyD1, results: handlers.capsRows ?? [] };
+			return { ...emptyDb, results: handlers.capsRows ?? [] };
 		if (sql.includes("FROM users ORDER BY"))
-			return { ...emptyD1, results: handlers.usersList ?? [] };
+			return { ...emptyDb, results: handlers.usersList ?? [] };
 		if (sql.startsWith("UPDATE users SET"))
-			return { ...emptyD1, meta: { ...emptyD1.meta, changes: handlers.updateChanges ?? 0 } };
-		return emptyD1;
+			return { ...emptyDb, meta: { ...emptyDb.meta, changes: handlers.updateChanges ?? 0 } };
+		return emptyDb;
 	}) as never);
 }
 
@@ -126,8 +126,8 @@ let baseUrl = "";
 const broadcaster = {} as BootstrapBroadcaster;
 
 beforeEach(() => {
-	dbStubs.d1Query.mockReset();
-	dbStubs.d1Query.mockResolvedValue(emptyD1);
+	dbStubs.dbQuery.mockReset();
+	dbStubs.dbQuery.mockResolvedValue(emptyDb);
 });
 
 afterEach(async () => {
@@ -174,7 +174,7 @@ function createSession(body: unknown): Promise<Response> {
 describe("POST /sessions — per-user budgets", () => {
 	it("429s naming the cpu cap when the new session would bust the budget", async () => {
 		const { sessions, docker, spawn } = makeFakes([{ sessionId: "s1", status: "running" }]);
-		mockD1({
+		mockDb({
 			quotaRow: { max_sessions: null, max_total_cpu: 3_000_000_000, max_total_mem: null },
 			capsRows: [{ session_id: "s1", cpu_limit: 2_000_000_000, mem_limit: 2 ** 30 }],
 		});
@@ -194,7 +194,7 @@ describe("POST /sessions — per-user budgets", () => {
 
 	it("429s naming the mem cap when the memory budget busts", async () => {
 		const { sessions, docker } = makeFakes([{ sessionId: "s1", status: "running" }]);
-		mockD1({
+		mockDb({
 			quotaRow: { max_sessions: null, max_total_cpu: null, max_total_mem: 2 * 2 ** 30 },
 			capsRows: [{ session_id: "s1", cpu_limit: null, mem_limit: 2 ** 30 }],
 		});
@@ -207,7 +207,7 @@ describe("POST /sessions — per-user budgets", () => {
 
 	it("allows the create when within budget and threads the per-user session cap into create()", async () => {
 		const { sessions, docker, create } = makeFakes([{ sessionId: "s1", status: "running" }]);
-		mockD1({
+		mockDb({
 			quotaRow: { max_sessions: 5, max_total_cpu: 8_000_000_000, max_total_mem: null },
 			capsRows: [{ session_id: "s1", cpu_limit: 2_000_000_000, mem_limit: 2 ** 30 }],
 		});
@@ -220,7 +220,7 @@ describe("POST /sessions — per-user budgets", () => {
 
 	it("skips the budget round-trips entirely for unlimited users (no override, no env default)", async () => {
 		const { sessions, docker } = makeFakes();
-		mockD1({ quotaRow: { max_sessions: null, max_total_cpu: null, max_total_mem: null } });
+		mockDb({ quotaRow: { max_sessions: null, max_total_cpu: null, max_total_mem: null } });
 		await spinUp(sessions, docker);
 
 		const res = await createSession({ name: "plain" });
@@ -240,7 +240,7 @@ describe("GET /quotas (own headroom, 202b)", () => {
 			{ sessionId: "s2", status: "stopped" },
 			{ sessionId: "s3", status: "terminated" },
 		]);
-		mockD1({
+		mockDb({
 			quotaRow: { max_sessions: 5, max_total_cpu: 8_000_000_000, max_total_mem: null },
 			capsRows: [{ session_id: "s1", cpu_limit: 2_000_000_000, mem_limit: 2 ** 30 }],
 		});
@@ -277,7 +277,7 @@ describe("PATCH /admin/users/:id/quotas", () => {
 
 	it("204s on success", async () => {
 		const { sessions, docker } = makeFakes();
-		mockD1({ updateChanges: 1 });
+		mockDb({ updateChanges: 1 });
 		await spinUp(sessions, docker);
 		const res = await patchQuotas("u2", { maxSessions: 10, maxTotalCpu: null });
 		expect(res.status).toBe(204);
@@ -285,7 +285,7 @@ describe("PATCH /admin/users/:id/quotas", () => {
 
 	it("404s an unknown user", async () => {
 		const { sessions, docker } = makeFakes();
-		mockD1({ updateChanges: 0 });
+		mockDb({ updateChanges: 0 });
 		await spinUp(sessions, docker);
 		expect((await patchQuotas("ghost", { maxSessions: 10 })).status).toBe(404);
 	});
@@ -308,7 +308,7 @@ describe("GET /admin/users", () => {
 			{ sessionId: "s2", userId: "u2", status: "stopped" },
 			{ sessionId: "s3", userId: "u2", status: "terminated" },
 		]);
-		mockD1({
+		mockDb({
 			usersList: [
 				{
 					id: "u2",
