@@ -1897,7 +1897,7 @@ export class AcpAgents {
 
 	// ── Activity (memory only) ─────────────────────────────────────────────
 
-	private touch(agentId: string) {
+	touch(agentId: string) {
 		const a = this.activity.get(agentId) ?? { events: [], seenAt: 0 };
 		a.seenAt = Date.now();
 		this.activity.set(agentId, a);

@@ -76,6 +76,7 @@ const AUTH_REQUIRED = -32000; // ACP RequestError.authRequired()
 const SESSION_NOT_FOUND = -32002;
 const AUTH_RETRY_MS = 60_000; // without new credentials, the adapter is restarted anyway after this
 const API_TIMEOUT_MS = 30_000;
+const CONTRACT = 2; // of the claim: the backend gives messages to a runner that names its own (routes/acp.ts)
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
 const OPEN_ASK_MS = Number(env.OPEN_ASK_MS ?? 30_000); // how often a slot asks whether its open work is still active
 let openAskedAt = 0;
@@ -1022,6 +1023,7 @@ async function main() {
 		// Not while a task holds the session (`keep`): what frees the slot then
 		// is that task ending here, which the backend never hears of.
 		const r = await api("POST", "/runner/claim", {
+			contract: CONTRACT,
 			wait: !keep,
 			slot: SLOT,
 			...(keep ? (keep.ctx !== null ? { context: keep.ctx } : { conversation: keep.conv }) : {}),
@@ -1032,6 +1034,14 @@ async function main() {
 		// `*`: this slot is past the agent's cap, whatever it has open.
 		if (r.status !== 200 && open && r.release && (r.release === "*" || r.release === open.ctx) && !holding() && !current) {
 			await closeSession(`released (${r.release === "*" ? "slot past the cap" : "work no longer active"})`);
+		}
+		// A backend rolled back to one that knows no session credentials: the
+		// message goes back unsent, and its own runner (the file on disk) takes it.
+		if (r.status === 200 && !r.body.sessionToken) {
+			await releaseMessage(r.body, "el backend no mandó la credencial de la sesión: vuelve a la cola");
+			log(`message #${r.body.id}: back to pending (claimed with no session credential)`);
+			await new Promise((ok) => setTimeout(ok, 2_000));
+			continue;
 		}
 		const want = r.status === 200 ? sessionOf(r.body) : null;
 		// A task that spawned while the claim was in flight holds this session:

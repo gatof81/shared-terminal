@@ -222,6 +222,8 @@ async function call(who: Who, method: string, path: string, body?: unknown) {
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if ("user" in who) headers["x-test-user"] = who.user;
 	else headers.authorization = `Bearer ${credential(who.agent, path)}`;
+	// As the runner of this build claims, unless the case says otherwise.
+	if (path === "/runner/claim") body = { contract: 2, ...(body as object | undefined) };
 	const res = await realFetch(base + path, {
 		method,
 		headers,
@@ -4250,7 +4252,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		realFetch(`${base}/runner/claim`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
-			body: JSON.stringify({ wait: true }),
+			body: JSON.stringify({ contract: 2, wait: true }),
 			signal,
 		});
 	const until = async (cond: () => boolean) => {
@@ -4357,7 +4359,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		realFetch(`${base}/runner/claim`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${tokens[agent]}`, "content-type": "application/json" },
-			body: JSON.stringify({ wait: true, slot }),
+			body: JSON.stringify({ contract: 2, wait: true, slot }),
 		});
 	const settle = (agent: string, id: number) =>
 		call(as(agent), "POST", `/runner/messages/${id}/result`, { state: "done", text: "." });

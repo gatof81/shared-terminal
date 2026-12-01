@@ -118,7 +118,7 @@ async function call(who: string, method: string, path: string, body?: unknown) {
 }
 const post = async (to: string | string[], body = "hacé algo", extra: object = {}) =>
 	(await call("owner", "POST", "/messages", { to, body, conversationId: conv, ...extra })).body;
-const claim = (agent: string) => call(agent, "POST", "/runner/claim");
+const claim = (agent: string) => call(agent, "POST", "/runner/claim", { contract: 2 });
 const settle = (agent: string, id: number, state = "done") =>
 	call(agent, "POST", `/runner/messages/${id}/result`, { state, text: "ok" });
 const row = (id: number) =>
@@ -186,7 +186,8 @@ describe("cancelling a message that waits (v31)", () => {
 		const won = { claim: 0, cancel: 0 };
 		for (let i = 0; i < 60; i++) {
 			const m = await post("ana", `carrera ${i}`);
-			const cancel = () => call("owner", "POST", `/messages/${m.id}/cancel`);
+			// With a body, as the claim: parsing one takes a turn, and the race would have one winner.
+			const cancel = () => call("owner", "POST", `/messages/${m.id}/cancel`, {});
 			const all = await Promise.all(
 				// The cancel among the claims, at a place that moves each round.
 				Array.from({ length: 8 }, (_, k) => (k === i % 8 ? cancel() : claim("ana"))),

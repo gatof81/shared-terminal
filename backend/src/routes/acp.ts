@@ -42,6 +42,11 @@ import { logger } from "../logger.js";
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 /** How long an idle runner's claim waits for work (below the runner's 30 s API timeout). */
 const CLAIM_WAIT_MS = 20_000;
+/**
+ * What a claim and its answer mean, as acp-runtime/runner.mjs sends it
+ * (`CONTRACT`): raise both when a runner of before would misread an answer.
+ */
+const RUNNER_CONTRACT = 2;
 /** Recipients of one post (`to` as a list). */
 const MAX_RECIPIENTS = 16;
 
@@ -1190,6 +1195,15 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 						? { conversationId: keepConv as string | null, work: null, since: "" }
 						: null;
 			acp.setHeld(agent, slot, held);
+			// A runner that outlived a backend upgrade asks before it looks at its own
+			// file: before 4.5 it would open the session without its credential (slot
+			// 2) or with the runner's (slot 1), and whatever the agent's `st` did would
+			// be refused. It gets nothing: told "no work" without `X-ST-Waited`, it
+			// looks again in 2 s, finds the new file and hands over.
+			if ((req.body as { contract?: unknown } | undefined)?.contract !== RUNNER_CONTRACT) {
+				acp.touch(agent.agent_id);
+				return void res.status(204).end();
+			}
 			const onlyKey =
 				held && sessionKey({ context: held.work, conversation_id: held.conversationId });
 			const claim = () => acp.claim(agent, slot, onlyKey);

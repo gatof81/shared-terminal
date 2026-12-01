@@ -17,7 +17,8 @@
  * without touching another skill, reported in /agents; a resumed session
  * whose file names another protocol gets the current one once. And slots
  * (4.5): two conversations of one agent at once, each in its own session with
- * its own credential, whatever slot runs it.
+ * its own credential, whatever slot runs it. And a runner of another build
+ * (deploy, rollback) runs nothing.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -75,13 +76,14 @@ const logs = new Map<string, string>();
 const stateOf = (name: string) => path.join(tmp, name, "state");
 
 /** One slot's runner of an agent, as `ensureRunner` launches it (without the restart loop). */
-function startRunner(name: string, slot = 1, home = path.join(tmp, name, "home")) {
+function startRunner(
+	name: string,
+	slot = 1,
+	home = path.join(tmp, name, "home"),
+	file = path.join(RUNTIME, "runner.mjs"),
+) {
 	const ws = path.join(tmp, name, "workspace");
-	const argv = [
-		"--no-warnings",
-		path.join(RUNTIME, "runner.mjs"),
-		...(slot === 1 ? [] : [String(slot)]),
-	];
+	const argv = ["--no-warnings", file, ...(slot === 1 ? [] : [String(slot)])];
 	const p = spawn(process.execPath, argv, {
 		env: {
 			...process.env,
@@ -165,7 +167,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd", "rp"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp", "rv"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -657,6 +659,60 @@ describe("runner: interchangeable slots, conversations in parallel (4.5)", () =>
 		const seen = path.join(stateOf("rp"), "test-agent", "violations.ndjson");
 		expect(existsSync(seen) ? readFileSync(seen, "utf8") : "").toBe("");
 	});
+});
+
+// Deploy: a runner of before 4.5 is still there when the new backend answers
+// its claim, and so is the new one when the backend is rolled back.
+describe("runner: one of another build never runs a message", () => {
+	afterAll(() => {
+		for (const s of ["rv", "rv#2"]) runners.get(s)?.kill("SIGKILL");
+	});
+	const old = () => {
+		const dir = path.join(tmp, "rv-st");
+		mkdirSync(dir, { recursive: true });
+		const file = path.join(dir, "runner.mjs");
+		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
+		// The claim of before: no contract.
+		const before = now.replace("\t\t\tcontract: CONTRACT,\n", "");
+		expect(before).not.toBe(now);
+		writeFileSync(file, before);
+		return { file, upgrade: () => writeFileSync(file, now) };
+	};
+
+	it("the old one claims nothing and hands over once its file changes; the message runs with its credential", async () => {
+		await acp.setMaxConcurrency(OWNER, "rv", 2);
+		const { file, upgrade } = old();
+		const start = (slot: number) => startRunner("rv", slot, path.join(tmp, "rv", "home"), file);
+		const ps = [start(1), start(2)];
+		const exits = ps.map((p) => new Promise<number | null>((ok) => p.once("exit", ok)));
+		await until("both started", () => (logs.get("rv") ?? "").includes("starting slot 2"));
+		const m = await post("rv", "credencial", A);
+		await new Promise((ok) => setTimeout(ok, 5_000));
+		expect(msg(m.id)).toMatchObject({ state: "pending", attempts: 0 });
+		upgrade();
+		expect(await Promise.all(exits)).toEqual([0, 0]);
+		start(1);
+		start(2);
+		const d = await settled(m.id);
+		expect(d).toMatchObject({ state: "done", attempts: 1 });
+		expect(d.result_text).toContain("claim 403 · running 403 · agents 200");
+	}, 60_000);
+
+	it("a message claimed with no session credential (a backend of before) goes back unsent", async () => {
+		const { AcpAgents } = await import("./agents.js");
+		const spy = vi.spyOn(AcpAgents.prototype, "tokenFor").mockReturnValue(undefined as never);
+		try {
+			const m = await post("rv", "credencial", A);
+			await until("released", () =>
+				(logs.get("rv") ?? "").includes(`message #${m.id}: back to pending (claimed with no`),
+			);
+			spy.mockRestore();
+			const d = await settled(m.id);
+			expect(d.result_text).toContain("agents 200");
+		} finally {
+			spy.mockRestore();
+		}
+	}, 60_000);
 });
 
 // Last in the file: it closes the server, as index.ts does on SIGTERM.
