@@ -8,6 +8,7 @@ Los umbrales de este archivo se fijaron antes de ver resultados del build 4.5.
 | `baseline.mjs` | T1: esperas y uso de slots desde un snapshot. `baseline.test.mjs`: casos con resultado conocido |
 | `e45.mjs` | T6: escenarios por la API contra un Shared Terminal real, agentes `st-test-agent` |
 | `lab.sh` | levanta el build que se le diga (cualquier ref) con el `test-agent.mjs` de esta rama y corre el arnés |
+| `claim-cost.mjs` | costo de un claim según la historia del agente, con el código del backend que se le diga |
 | `resume-cost.mjs` | costo de `session/resume` con el adaptador real, por tamaño de transcript |
 
 `acp-runtime/test-agent.mjs` cambia: la sesión se relee del disco al abrirla (antes un adaptador pisaba lo que
@@ -95,6 +96,16 @@ recuperación ≤ +5 s sobre el build anterior; CPU media del backend ≤ +25 %.
 | 7.4 Project Chat, individuales, ACP, trabajos, tablero, recuperación | `acp-acceptance`, `tasks-acceptance`, completas |
 | 7.4 Terminal, Files, Git, escritorio y móvil, invariantes de terminal | suite Playwright completa (CI, los dos proyectos: un cambio de vista no manda resize ni abre socket) y `acp-ui-check` en el lab |
 | 7.5 capacidad con contextos ocupados; agente lleno; tope global; slots que se liberan; cancelaciones; cortes; sesiones largas y persistentes | `load`, `wait`, `cancel`, `chaos`, `resume-cost`, `held` |
+
+### Claim
+
+`claim-cost.mjs <backend>`: p99 < 5 ms con 10.000 mensajes de historia (sin pendientes, atados a otro slot, 50 atados, reclamado).
+
+### Límites conocidos: se documentan, no fallan (adenda 2)
+
+- Bajar `maxConcurrency` con un proceso persistente en el slot que queda afuera: otro slot puede tomar esa clave y reanudarla termina el proceso (excepción de I6). Ningún escenario lo provoca; `caps` baja el tope sin procesos.
+- Entre el claim y el `release` de un slot con una tarea recién aparecida hay una ventana de un viaje.
+- Un runner viejo que no se reemplazó (slot retenido por un proceso) usa la credencial vieja: 401/403 en su `st` mientras viva el proceso. El deploy pide `heldBy` vacío además de cero pendientes.
 
 ### `session/resume` (adaptador real)
 
