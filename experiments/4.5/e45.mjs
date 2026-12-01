@@ -32,7 +32,8 @@ const T = {
 const RUN = randomBytes(2).toString("hex");
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const t0 = Date.now();
-let is45 = false;
+let is45 = false; // the core (T2)
+let hasQueue = false; // cancel, edit and reasons (T3)
 let failures = 0;
 const counts = { PASS: 0, FAIL: 0, BASE: 0, SKIP: 0 };
 let section = "";
@@ -156,6 +157,7 @@ async function agent(short_, cap, parallel = false) {
 	if (r.status !== 201) throw new Error(`session ${n}: ${r.status} ${JSON.stringify(r.body)}`);
 	known[n] = made.agents[n] = r.body.sessionId;
 	is45 = (await view(n))?.parallelConversations !== undefined;
+	hasQueue = (await api("POST", "/api/acp/messages/999999999/cancel", {})).body?.error === "not-found";
 	if (!(await seen(n))) throw new Error(`runner of ${n} not online`);
 	await exec(n, "cd /home/developer/workspace && git init -q -b main && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init");
 	if (!(await config(n, { maxConcurrency: cap }))) throw new Error(`cap of ${n}`);
@@ -350,7 +352,8 @@ const SECTIONS = {
 		const c = await send(P, "hola", C);
 		await sleep(4_000);
 		const q = (await view(P)).queue.find((x) => x.id === c.id);
-		neu("con los dos retenidos, el tercero espera y dice slot-held", q?.wait?.reason === "slot-held", JSON.stringify(q));
+		neu("con los dos retenidos, el tercero espera", !!q, JSON.stringify(q));
+		if (hasQueue) neu("…y dice slot-held", q?.wait?.reason === "slot-held", JSON.stringify(q?.wait));
 		const own = await all([await send(P, "hola", A), await send(P, "hola", B)], 20_000);
 		neu("…y las dos retenidas siguen atendiendo lo suyo", own.every((m) => m.state === "done") && own[0].slot === h1.slot && own[1].slot === h2.slot);
 		const cd = await done(c, 80_000);
@@ -528,7 +531,7 @@ const SECTIONS = {
 		const down = await send(P, "hola", K[2]);
 		await sleep(4_000);
 		const q = (await view(P)).queue.find((x) => x.id === down.id);
-		neu("con la sesión detenida, el pendiente dice runner-down", q?.wait?.reason === "runner-down", JSON.stringify(q?.wait));
+		if (hasQueue) neu("con la sesión detenida, el pendiente dice runner-down", q?.wait?.reason === "runner-down", JSON.stringify(q?.wait));
 		await api("POST", `/api/sessions/${known[P]}/start`);
 		await online(P, 3);
 		const sd = await all([...st, down], 180_000);
@@ -539,8 +542,8 @@ const SECTIONS = {
 	},
 
 	async cancel() {
-		if (!is45) return skip("cancelar", "el build no lo tiene");
 		const P = await use("k", 4, true);
+		if (!hasQueue) return skip("cancelar y editar", "el build no los tiene");
 		const D = await use("d", 1, false);
 		const X = await use("x", 4, true);
 		const cancel = (id, body) => api("POST", `/api/acp/messages/${id}/cancel`, body ?? {});
@@ -661,8 +664,8 @@ const SECTIONS = {
 
 	// Why a message waits, each reason provoked; and what it says is what the claim does.
 	async wait() {
-		if (!is45) return skip("motivos de espera", "el build no los tiene");
 		const P = await use("w", 2, true);
+		if (!hasQueue) return skip("motivos de espera", "el build no los tiene");
 		const S = await use("s", 2, false);
 		const reason = async (n, m) => (await view(n)).queue.find((x) => x.id === m.id)?.wait;
 		const K = [await conv("K0"), await conv("K1"), await conv("K2")];
@@ -781,10 +784,10 @@ const SECTIONS = {
 				const prev = ms.filter((m) => keyOf(m) === keyOf(o) && m.id < o.id).at(-1);
 				const ready = Math.max(Date.parse(o.created_at), prev ? Date.parse(prev.finished_at) : 0);
 				const y = ms.find((m) => m.id > o.id && Date.parse(m.started_at) > ready + T.inversion && Date.parse(m.started_at) + T.inversion < Date.parse(o.started_at));
-				if (y) late.push(`#${o.id} después de #${y.id}`);
+				if (y) late.push({ s: (Date.parse(o.started_at) - Date.parse(y.started_at)) / 1000, t: `#${o.id} (slot ${o.slot}) ${((Date.parse(o.started_at) - Date.parse(y.started_at)) / 1000).toFixed(1)} s después de #${y.id} (slot ${y.slot}); su sesión venía del slot ${prev?.slot ?? "-"}` });
 			}
 		}
-		neu("FIFO entre elegibles: nadie más nuevo pasa antes", !late.length, late.slice(0, 5).join(" ") || "sin inversiones");
+		neu("FIFO entre elegibles: nadie más nuevo pasa antes", !late.length, late.length ? `${late.length} de ${sent.length}, la mayor ${Math.max(...late.map((x) => x.s)).toFixed(1)} s: ${late.sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.t).join(" | ")}` : "sin inversiones");
 		console.log(`     duración ${((T1 - T0) / 1000).toFixed(0)} s · espera p50/p90 ${an.total.wait.p50}/${an.total.wait.p90} ms · uso de ACP_MAX_RUNNING ${(100 * an.total.globalUse).toFixed(0)} % · evitable total ${(an.total.avoidableMs / 1000).toFixed(0)} s · recuperable ${(an.total.recoverableSlotMs / 1000).toFixed(0)} s`);
 		for (const n of names) {
 			const out = await cgroup(n);

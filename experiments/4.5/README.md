@@ -14,6 +14,32 @@ Los umbrales de este archivo se fijaron antes de ver resultados del build 4.5.
 otro había avanzado), registra en `violations.ndjson` si dos adaptadores vivos abren la misma sesión, termina
 cuando su runner muere (como el real) y tiene las directivas `proceso`, `tarea tardía` y `credencial`.
 
+## Cómo se corre
+
+Línea base de un backup (T1), en la imagen del backend (trae el mismo Node y `node:sqlite`), sin red y en solo
+lectura:
+
+    docker run --rm --network none -v <backup>:/b:ro -v <repo>/experiments/4.5:/q:ro --entrypoint node <imagen del backend> \
+      --disable-warning=ExperimentalWarning /q/baseline.mjs /b/db.sqlite --max-running <ACP_MAX_RUNNING>
+
+Laboratorio, los dos builds (cada uno ~25 min):
+
+    cd experiments/4.5
+    NAME=e45-old REF=b84c160 PORT=3161 ./lab.sh up && NAME=e45-old PORT=3161 ./lab.sh run
+    NAME=e45-new REF=origin/integration/4.5 PORT=3162 ./lab.sh up && IDLE_BASE=<el de e45-old> NAME=e45-new PORT=3162 ./lab.sh run
+
+Cambio de build y vuelta atrás sobre los mismos datos (un tercer laboratorio):
+
+    export NAME=e45-up PORT=3163
+    REF=origin/integration/4.5 ./lab.sh build; REF=b84c160 ./lab.sh up
+    ./lab.sh run upgrade-before && REF=origin/integration/4.5 ./lab.sh swap && ./lab.sh run upgrade-after
+    REF=b84c160 ./lab.sh swap && ./lab.sh run parallel
+
+Costo de `session/resume` con prompt (gasta tokens de la cuenta del laboratorio: dos turnos cortos por
+transcript), dentro de un contenedor de sesión con el adaptador, sobre copias de transcripts del laboratorio:
+
+    CLAUDE_CONFIG_DIR_AUTH=$HOME/.claude node resume-cost.mjs --runs 1 --prompt <transcript.jsonl>…
+
 ## Cómo se lee
 
 `inv` = invariante, debe cumplirse en los dos builds (PASS/FAIL). `new` = lo que agrega 4.5: en el build anterior
