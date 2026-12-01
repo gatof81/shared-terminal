@@ -2821,7 +2821,7 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			}
 		});
 
-		it("a claim goes through the agent's history once, whatever the candidates and its length (R25)", async () => {
+		it("a claim never goes through the agent's history, whatever the candidates and its length (R25)", async () => {
 			const d1 = (state: string, slot: number | null, at: string | null) =>
 				db
 					.prepare(
@@ -2846,7 +2846,21 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			const history = (update?.plan ?? []).filter((l) =>
 				/ \(owner_user_id=\? AND to_id=\?\)$/.test(l),
 			);
-			expect(history).toHaveLength(1);
+			expect(history).toEqual([]);
+			// What each slot last started: one search per slot, by its own index.
+			expect((update?.plan ?? []).join("\n")).toMatch(
+				/SEARCH x USING COVERING INDEX idx_agent_messages_slot \(owner_user_id=\? AND to_id=\? AND slot=\?\)/,
+			);
+			// …and only that (the guards read the running rows, not a slot's past).
+			expect(
+				(update?.plan ?? []).filter(
+					(l) => /idx_agent_messages_slot/.test(l) && !/^SEARCH x /.test(l),
+				),
+			).toEqual([]);
+			const busy = await plansOf(() => acp.runningInSlot(largo, 2));
+			expect(busy[0].plan).toEqual([
+				expect.stringMatching(/idx_agent_messages_running \(state=\?/),
+			]);
 			// Every other read of the messages goes by state or by rowid; nothing scans them.
 			const reads = (update?.plan ?? []).filter((l) =>
 				/^(SCAN|SEARCH) (agent_messages|[hmxy])\b/.test(l),

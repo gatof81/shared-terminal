@@ -382,11 +382,13 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 // The claim's and the system message's shared guard (?1 owner, ?2 agent, ?3
 // slot, ?5 global cap): the slot is free and exists, the agent is under its
 // cap and the backend under ACP_MAX_RUNNING — all in the writing statement.
-const RUN_GUARD = `NOT EXISTS (SELECT 1 FROM agent_messages y WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.state = 'running' AND y.slot = ?3)
+// The running rows by their own index, pinned: for a slot the planner prefers
+// idx_agent_messages_slot, i.e. everything the slot ever ran.
+const RUN_GUARD = `NOT EXISTS (SELECT 1 FROM agent_messages y INDEXED BY idx_agent_messages_running WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.state = 'running' AND y.slot = ?3)
 	AND ?3 <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)
-	AND (SELECT COUNT(*) FROM agent_messages y WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.state = 'running')
+	AND (SELECT COUNT(*) FROM agent_messages y INDEXED BY idx_agent_messages_running WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.state = 'running')
 		< (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)
-	AND (SELECT COUNT(*) FROM agent_messages y WHERE y.state = 'running') < ?5`;
+	AND (SELECT COUNT(*) FROM agent_messages y INDEXED BY idx_agent_messages_running WHERE y.state = 'running') < ?5`;
 // Exclusion (?1 owner, ?2 agent): nothing running may have the same session
 // key as `m` — and, unless the agent runs conversations in parallel, two
 // messages in the main checkout (no context) never run at once.
@@ -395,15 +397,15 @@ const excluded = (m: string) => `EXISTS (SELECT 1 FROM agent_messages x
 		AND (${keySql("x")} = ${keySql(m)}
 			OR (x.context IS NULL AND ${m}.context IS NULL AND NOT EXISTS (SELECT 1 FROM acp_agents p
 				WHERE p.owner_user_id = ?1 AND p.name = ?2 AND p.parallel_conversations = 1))))`;
-// Affinity (AcpAgents.claim): the key of the last message each slot under the
-// cap started — the session it may still hold open. Worked out ONCE per claim
-// (one read of the agent's history), never per candidate (R25).
-const LAST_OF_SLOT = `last AS MATERIALIZED (SELECT slot, key, started_at, id FROM (
-		SELECT h.slot, ${keySql("h")} AS key, h.started_at, h.id,
-			ROW_NUMBER() OVER (PARTITION BY h.slot ORDER BY h.started_at DESC, h.id DESC) AS n
-		FROM agent_messages h WHERE h.owner_user_id = ?1 AND h.to_id = ?2
-			AND h.slot <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2))
-	WHERE n = 1)`;
+// Affinity (AcpAgents.claim): the last message each slot under the cap started —
+// the session it may still hold open. One index search per slot, worked out
+// ONCE per claim: never the agent's history (R25), whatever the candidates.
+const LAST_OF_SLOT = `last AS MATERIALIZED (SELECT h.slot, ${keySql("h")} AS key, h.started_at, h.id
+	FROM json_each('[${Array.from({ length: MAX_SLOTS }, (_, i) => i + 1)}]') k
+	JOIN agent_messages h ON h.id = (SELECT x.id FROM agent_messages x INDEXED BY idx_agent_messages_slot
+		WHERE x.owner_user_id = ?1 AND x.to_id = ?2 AND x.slot = k.value
+		ORDER BY x.started_at DESC, x.id DESC LIMIT 1)
+	WHERE k.value <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2))`;
 const ACTIVITY_MAX = 500;
 /** Agent → agent hops allowed below one person's message (ACP_MAX_DEPTH). */
 export const DEFAULT_MAX_DEPTH = 6;
@@ -1178,7 +1180,7 @@ export class AcpAgents {
 	/** The message one slot of this agent took and has not settled (at most one). */
 	async runningInSlot(agent: AgentRow, slot: number): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
-			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND slot = ?",
+			"SELECT * FROM agent_messages INDEXED BY idx_agent_messages_running WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND slot = ?",
 			[agent.owner_user_id, agent.name, slot],
 		);
 		return r.results[0] ?? null;
