@@ -4333,7 +4333,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 
 	// ── What ends a wait (R25) ───────────────────────────────────────────────
 	// Claims sent, per agent and slot, as the probe the database receives.
-	async function claimsDuring(fn: () => Promise<unknown>): Promise<number> {
+	async function claimsDuring(fn: () => Promise<unknown>, of: string) {
 		const got: Array<{ sql: string; params: unknown[] }> = [];
 		captured = got;
 		try {
@@ -4341,8 +4341,11 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		} finally {
 			captured = null;
 		}
-		return got.filter((q) => /^SELECT 1 FROM agent_messages m WHERE m\.owner_user_id/.test(q.sql))
-			.length;
+		const probes = got.filter((q) =>
+			/^SELECT 1 FROM agent_messages m WHERE m\.owner_user_id/.test(q.sql),
+		);
+		const own = probes.filter((q) => q.params[1] === of).length;
+		return { own, others: probes.length - own };
 	}
 	const waitAs = (agent: string, slot = 1) =>
 		realFetch(`${base}/runner/claim`, {
@@ -4381,9 +4384,9 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			const res = await claimWait();
 			expect(res.status).toBe(204);
 			expect(res.headers.get("x-st-waited")).toBe("1");
-		});
+		}, "espera");
 		spy.mockRestore();
-		expect(n).toBe(1);
+		expect(n).toEqual({ own: 1, others: 0 });
 	});
 
 	it("a message that lands between the empty claim and the wait is not missed", async () => {
@@ -4413,16 +4416,20 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		await until(() => acp.waitingClaims === 5);
 		const n = await claimsDuring(async () => {
 			const sent = await call(owner, "POST", "/messages", { to: "otro-a", body: "para uno" });
-			const got = await Promise.all([quick(all[1]), quick(all[2]), quick(all[3])]);
-			expect(got.map((r) => r?.status).sort()).toEqual([200, 204, 204]);
+			const won = await quick(Promise.race([all[1], all[2], all[3]]));
+			expect(((await won?.json()) as { id: number } | undefined)?.id).toBe(sent.body.id);
 			await settle("otro-a", sent.body.id);
-		});
-		expect(n).toBe(3);
-		expect(acp.waitingClaims).toBe(2);
+			// The two that lost wait on, in the same request.
+			await new Promise((ok) => setTimeout(ok, 100));
+		}, "otro-a");
+		expect(n.others).toBe(0);
+		expect(n.own).toBeGreaterThanOrEqual(3);
+		expect(acp.waitingClaims).toBe(4);
 		// The agent's own change ends only its waits.
 		await call(owner, "PATCH", "/agents/espera", { effort: "low" });
 		expect((await quick(all[0]))?.status).toBe(204);
-		expect(acp.waitingClaims).toBe(1);
+		expect(acp.waitingClaims).toBe(3);
+		await call(owner, "PATCH", "/agents/otro-a", { effort: "low" });
 		await call(owner, "PATCH", "/agents/otro-b", { effort: "low" });
 		await Promise.all(all);
 	});
@@ -4507,6 +4514,53 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			await idle;
 		} finally {
 			acp.config.maxRunning = cap;
+		}
+	});
+
+	it("a place freed under ACP_MAX_RUNNING goes to the slot that has waited longest: one that just ended, or asked again, takes no turn before it", async () => {
+		const AG = ["turno-v", "turno-x", "turno-y"];
+		for (const [k, name] of AG.entries())
+			await newAgent(name, `e7000000-0000-4000-8000-00000000000${k}`, 1);
+		const [v, x, y] = AG;
+		const ids = Object.fromEntries(AG.map((n) => [n, [queue(n, null), queue(n, null)]]));
+		const cap = acp.config.maxRunning;
+		const idOf = async (p: Promise<Response>) =>
+			((await (await quick(p))?.json()) as { id: number } | undefined)?.id;
+		await acp.ensureAllRunning();
+		const running = db
+			.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE state = 'running'")
+			.get() as { n: number };
+		acp.config.maxRunning = running.n + 1;
+		try {
+			expect((await call(as(x), "POST", "/runner/claim")).body.id).toBe(ids[x][0]);
+			// v waits first; its wait runs out and its runner asks again, after y.
+			const real = acp.waitForWork.bind(acp);
+			const spy = vi
+				.spyOn(acp, "waitForWork")
+				.mockImplementation((a, slot, mark, _ms, signal) => real(a, slot, mark, 100, signal));
+			expect((await waitAs(v)).status).toBe(204);
+			spy.mockRestore();
+			const waitY = waitAs(y);
+			await until(() => acp.waitingClaims === 1);
+			const waitV = waitAs(v);
+			await until(() => acp.waitingClaims === 2);
+			await settle(x, ids[x][0]);
+			expect(await idOf(waitV)).toBe(ids[v][0]);
+			// x, with more queued, asks right after its end: y, that lost and waits on, is before it.
+			const waitX = waitAs(x);
+			await until(() => acp.waitingClaims === 2);
+			await settle(v, ids[v][0]);
+			expect(await idOf(waitY)).toBe(ids[y][0]);
+			const waitV2 = waitAs(v);
+			await until(() => acp.waitingClaims === 2);
+			await settle(y, ids[y][0]);
+			expect(await idOf(waitX)).toBe(ids[x][1]);
+			await settle(x, ids[x][1]);
+			expect(await idOf(waitV2)).toBe(ids[v][1]);
+			await settle(v, ids[v][1]);
+		} finally {
+			acp.config.maxRunning = cap;
+			db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(ids[y][1]);
 		}
 	});
 

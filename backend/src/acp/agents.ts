@@ -1242,6 +1242,7 @@ export class AcpAgents {
 			 RETURNING *`,
 			[agent.owner_user_id, agent.name, slot, onlyKey, this.config.maxRunning],
 		);
+		if (r.results[0]) this.turns.delete(`${agent.agent_id}:${slot}`);
 		return this.published(r.results[0]);
 	}
 
@@ -1515,6 +1516,7 @@ export class AcpAgents {
 		this.effortApplied.delete(agent.agent_id);
 		this.skillsApplied.delete(agent.agent_id);
 		this.held.delete(agent.agent_id);
+		for (let k = 1; k <= MAX_SLOTS; k++) this.turns.delete(`${agent.agent_id}:${k}`);
 		this.publish(agent.owner_user_id, { type: "agents" });
 	}
 
@@ -1778,12 +1780,23 @@ export class AcpAgents {
 	private readonly waiters = new Set<{
 		agent: AgentRow;
 		slot: number;
+		since: number;
 		wake: (woken: boolean) => void;
 	}>();
 	private waitingClosed = false;
 	private wakes = 0;
 	/** Messages running on this backend as its events tell (a cost hint, never the cap itself). */
 	private readonly runningIds = new Set<number>();
+
+	/**
+	 * The turn of each slot that waits (`agentId:slot`): taken when it first waits,
+	 * kept through lost claims and through the runner's next request, given up
+	 * when it claims. Waiting claims are woken in this order, so a place freed
+	 * under the backend's cap goes to the slot that has waited longest and may
+	 * use it: no slot is served twice before one that waits with work is.
+	 */
+	private readonly turns = new Map<string, number>();
+	private turnSeq = 0;
 
 	/** Taken before a claim and given to waitForWork: what happens in between ends the wait at once. */
 	wakeMark(): number {
@@ -1802,9 +1815,13 @@ export class AcpAgents {
 		if (mark !== this.wakes) return Promise.resolve(true);
 		return new Promise((resolve) => {
 			const onAbort = () => w.wake(false);
+			const turn = `${agent.agent_id}:${slot}`;
+			const since = this.turns.get(turn) ?? ++this.turnSeq;
+			this.turns.set(turn, since);
 			const w = {
 				agent,
 				slot,
+				since,
 				wake: (woken: boolean) => {
 					clearTimeout(timer);
 					this.waiters.delete(w);
@@ -1820,7 +1837,8 @@ export class AcpAgents {
 
 	private wakeWhere(match: (agent: AgentRow, slot: number) => boolean): void {
 		this.wakes++;
-		for (const w of [...this.waiters]) if (match(w.agent, w.slot)) w.wake(true);
+		for (const w of [...this.waiters].sort((x, y) => x.since - y.since))
+			if (match(w.agent, w.slot)) w.wake(true);
 	}
 
 	/** The agent's own row changed (model, effort, slots): its waiting claims answer with it. */
