@@ -695,7 +695,8 @@ async function preflightWorkspaces(
 					e === `.conversations/${sid}` ||
 					e.startsWith(`${CONTROL_DIR}/${sid}/`) ||
 					e === `${CONTROL_DIR}/${sid}`) &&
-				!e.includes(".."),
+				// As a path segment only: `a..b` is an ordinary file name.
+				!e.split("/").includes(".."),
 		);
 		if (!ok) {
 			throw new Error(`workspace tarball ${file} contains out-of-scope paths — refusing`);

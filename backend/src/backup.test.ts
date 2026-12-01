@@ -843,6 +843,49 @@ describe("runRestore", () => {
 		await fs.rm(evilDir, { recursive: true, force: true });
 	});
 
+	it("`..` inside a file name is not a path segment: backed up and restored", async () => {
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: "s1", status: "stopped" }]);
+		const files = {
+			"s1/a..b.patch": "in the workspace",
+			"s1/..d/...": "dots at the edges",
+			".uploads/s1/a..b.patch": "uploaded",
+		};
+		await seedWorkspace("s1", files);
+		// A hard link's target is read from the listing too.
+		await fs.link(
+			path.join(WORKSPACE_ROOT, "s1", "a..b.patch"),
+			path.join(WORKSPACE_ROOT, "s1", "c..d.patch"),
+		);
+		await runBackup(outDir);
+		await fs.rm(path.join(WORKSPACE_ROOT, "s1"), { recursive: true });
+		await fs.rm(path.join(WORKSPACE_ROOT, ".uploads", "s1"), { recursive: true });
+		newHost();
+		await runRestore(outDir);
+		for (const [f, body] of Object.entries(files)) {
+			expect(await fs.readFile(path.join(WORKSPACE_ROOT, f), "utf8")).toBe(body);
+		}
+		const ino = async (f: string) => (await fs.lstat(path.join(WORKSPACE_ROOT, "s1", f))).ino;
+		expect(await ino("c..d.patch")).toBe(await ino("a..b.patch"));
+	});
+
+	it.each([
+		["s1/../x", /non-canonical member/],
+		["s1/..", /non-canonical member/],
+		[".uploads/s1/../s2/x", /non-canonical member/],
+		["../s1/x", /out-of-scope/],
+		["..", /out-of-scope/],
+	])("a member %s refuses before any write", async (member, error) => {
+		await makeBackup();
+		const src = mkdtempSync(path.join(os.tmpdir(), "st-evil-"));
+		await fs.writeFile(path.join(src, "evil"), "evil");
+		const tar = path.join(outDir, "workspaces", "s1.tar.gz");
+		execFileSync("tar", ["-czPf", tar, "-C", src, `--transform=s|^evil$|${member}|`, "evil"]);
+		expect(execFileSync("tar", ["-tzPf", tar], { encoding: "utf8" })).toBe(`${member}\n`);
+		await noWrites(() => runRestore(outDir), error);
+		await fs.rm(src, { recursive: true, force: true });
+	});
+
 	it("a truncated workspace tarball refuses before any write", async () => {
 		await makeBackup();
 		const tar = path.join(outDir, "workspaces", "s1.tar.gz");
