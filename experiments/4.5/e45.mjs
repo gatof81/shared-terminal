@@ -1057,11 +1057,14 @@ const SECTIONS = {
 		await all(ms);
 		const V = await use("v", 2, false);
 		await done(await send(V, "hola", A));
+		const vw = await work(V, `${V}-w`);
+		const X = await use("x", 1, false);
+		await done(await send(X, "hola", A));
 		const long = await send(P, "esperá 90", A);
 		await started(long);
 		// Left pending across the swap: an old runner that is still alive must not run it without a credential.
 		const queued = [await send(P, "credencial", B), await send(P, "hola", A)];
-		writeFileSync(STATE, JSON.stringify({ RUN, known, pid, P, V, A, B, w, long: long.id, queued: queued.map((m) => m.id) }));
+		writeFileSync(STATE, JSON.stringify({ RUN, known, pid, P, V, X, A, B, w, vw, long: long.id, queued: queued.map((m) => m.id) }));
 		console.log(`     estado en ${STATE}; cambiá el build dentro de 80 s y corré upgrade-after`);
 		process.env.KEEP = "1";
 	},
@@ -1075,9 +1078,11 @@ const SECTIONS = {
 		capsUsed[s.V] = { cap: 2, parallel: false };
 		inv("el build nuevo es 4.5", is45);
 		inv("parallel_conversations apagado en los agentes que ya existían", (await view(s.P)).parallelConversations === false);
-		const V = s.V;
-		const fresh = await done(await send(V, "credencial", s.B));
-		inv("un mensaje enviado apenas vuelve el backend, a un agente en reposo, corre con su credencial", /agents 200/.test(fresh.result_text ?? ""), short(fresh.result_text, 160));
+		capsUsed[s.X] = { cap: 1, parallel: false };
+		// Every idle slot of the build before, first one included: its claim was waiting for the backend to return.
+		const fresh = await all([await send(s.V, "credencial", s.B), await send(s.V, "credencial", null, s.vw), await send(s.X, "credencial", s.B), await send(s.X, "credencial", s.A)]);
+		for (const [i, what] of ["2 slots, conversación", "2 slots, trabajo", "1 slot, sesión nueva", "1 slot, sesión de antes"].entries())
+			inv(`un mensaje enviado apenas vuelve el backend, a un agente en reposo, corre con su credencial, un intento (${what})`, /agents 200/.test(fresh[i].result_text ?? "") && fresh[i].attempts === 1, `slot ${fresh[i].slot}, intentos ${fresh[i].attempts}, ${Date.parse(fresh[i].started_at) - Date.parse(fresh[i].created_at)} ms; ${short(fresh[i].result_text, 120)}`);
 		const [long, ...q] = await all([{ id: s.long }, ...s.queued.map((id) => ({ id }))], 240_000);
 		inv("lo que corría durante el cambio terminó, un intento", long.state === "done" && long.attempts === 1, `${long.state}/${long.attempts}`);
 		inv("lo pendiente corrió después", q.every((m) => m.state === "done"), q.map((m) => `${m.state}/${m.attempts}`).join(" "));

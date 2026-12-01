@@ -64,7 +64,7 @@ auditor sobre todos los mensajes y los adaptadores: I1, I2, I3, I4, I5 e I9.
 | `load` | 4 agentes (3, 4, 2 y 1 slots), 26 sesiones, 4 rondas, tope global 6 | evitable ≤ 1 % de la espera de los agentes en paralelo; reclamado con capacidad en ≤ 500 ms (p99) y ≤ 3 s (máx); con capacidad libre, 0 inversiones > 1,5 s; con el tope global lleno, una inversión entre claves se informa y no falla (@architect, #2833: cambiado después del A/B de #886); sin inanición: un elegible con su slot libre deja pasar a lo sumo tantos cupos como slots hay en total (los que esperan se atienden por antigüedad); 0 OOM. Corrida larga saturada: `ROUNDS=10` |
 | `chaos` | 50 mensajes con cancelaciones, un runner muerto, el backend con SIGKILL y un proceso persistente | 0 perdidos, 0 fallados, 0 cancelados que corren, ≤ 1 interrumpido (el del runner muerto), 0 prompts repetidos |
 | `idle` | consultas por slot en reposo | ≤ +10 % sobre el build anterior; un mensaje a un agente en reposo, ≤ 1 s |
-| `upgrade-*` | cambio de build sobre la misma base, con un mensaje en curso y otros pendientes | el que corría termina con un intento; las sesiones viejas siguen y reciben la credencial nueva; opción apagada por defecto |
+| `upgrade-*` | cambio de build sobre la misma base, con un mensaje en curso y otros pendientes | el que corría termina con un intento; las sesiones viejas siguen y reciben la credencial nueva; opción apagada por defecto; recién vuelto el backend, agentes de 1 y 2 slots en reposo corren con la credencial de su sesión (solo lo prueba un corte > 4 s: más corto, el runner viejo mira su archivo antes de reclamar) |
 
 Fuera de `e45.mjs`, sobre el mismo build:
 
@@ -107,7 +107,7 @@ recuperación ≤ +5 s sobre el build anterior; CPU media del backend ≤ +25 %.
 - Bajar `maxConcurrency` con un proceso persistente en el slot que queda afuera: otro slot puede tomar esa clave y reanudarla termina el proceso (excepción de I6). Ningún escenario lo provoca; `caps` baja el tope sin procesos.
 - Entre el claim y el `release` de un slot con una tarea recién aparecida hay una ventana de un viaje.
 - Si el runner se corta entre la reserva del informe y su prompt, el informe vuelve a `pending` y sale después de lo que esperaba: se demora, no se pierde.
-- Un runner viejo que no se reemplazó (slot retenido por un proceso) usa la credencial vieja: 401/403 en su `st` mientras viva el proceso. El deploy pide `heldBy` vacío además de cero pendientes.
+- Un runner viejo que no se reemplazó (slot retenido por un proceso) no reclama nada en el build nuevo (#889): los mensajes de su sesión esperan mientras viva el proceso. El deploy pide `heldBy` vacío además de cero pendientes.
 
 ### `session/resume` (adaptador real)
 
