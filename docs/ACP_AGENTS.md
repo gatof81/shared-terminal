@@ -160,7 +160,11 @@ makes a late retry of the original send a `409 client-id-reused`.
 An agent whose request is cancelled gets one reply, `note: unfinished:cancelled` until it runs. It says so
 and counts as unread for nobody. There is none when the session that sent the request cancels it (it
 knows) or for a person's message. Repeating the cancel (409) writes a notice that a crash
-between the two statements left out.
+between the two statements left out — so it also writes one for a request that its own session had
+cancelled, if the person cancels it again (accepted: the row does not say who cancelled).
+
+A cancelled row that had an attempt keeps that attempt's `started_at`, and its `finished_at` is the
+cancellation: the span between them is no duration.
 
 > **Provisional.** A background process meant to keep running (a dev server) is declared by the agent
 > writing `ST-PERSISTENT: <task id>` in its answer. It depends on the model writing that line, cannot
@@ -516,8 +520,9 @@ applies:
 | `starting` | a slot's next claim may take it | — |
 
 `by` = `{messageId?, questionId?, conversationId?, work?}`: a message comes with its `conversationId` and
-`work` (null = none). It changes with the message, question, activity and `agents` frames of `/ws/acp`, except `runner-down`
-by silence, which no event announces: it shows at the next read. After a backend restart a runner not
+`work` (null = none). It changes with the message, question, activity and `agents` frames of `/ws/acp`, except
+`runner-down`: neither a runner's silence nor its session being stopped sends a frame there, so it shows
+at the next read (the session list's own poll tells that a session stopped; its start sends `agents`). After a backend restart a runner not
 heard yet is given 90 s.
 
 ### Live
