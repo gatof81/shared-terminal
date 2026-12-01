@@ -141,7 +141,7 @@ Un grupo son las filas con el mismo `client_id`. «Cancelar para los N pendiente
 
 | Respuesta | Fila | Toast |
 |---|---|---|
-| 200 | cancelada (§4) | `Cancelado: no se va a ejecutar` |
+| 200 | cancelada (§4) | `attempts = 0`: `Cancelado: no se va a ejecutar`; `> 0`: `Cancelado: no se vuelve a ejecutar` |
 | 409, `running` | `trabajando` | error: `@x ya empezó: no se canceló` |
 | 409, `done` | `respondió`/`terminó` | error: `@x ya terminó: no se canceló` |
 | 409, `uncertain` | `interrumpida` | error: `La ejecución de @x se interrumpió: revisala en Pendientes` |
@@ -158,7 +158,7 @@ Grupo (`changed[]` / `notPending[]`):
 | Todos cambiaron | `Cancelado para @a y @b` |
 | Algunos, y otros ya empezaron | `Cancelado para @a. @b ya había empezado y sigue.` |
 | Algunos, y otros ya no estaban pendientes por otra causa | `Cancelado para @a. Para @b ya no estaba pendiente.` |
-| Ninguno | error: `No se canceló: ya no quedaba ninguno pendiente` |
+| Ninguno (409 `not-pending`) | error: `No se canceló: ya no quedaba ninguno pendiente` |
 
 Con las dos causas se dicen las dos, en ese orden. Los toasts llevan `role="status"`, como los de hoy.
 
@@ -209,7 +209,7 @@ Los avisos del diálogo van en un elemento `role="status"` que existe desde el p
 
 ### 4.1 Cancelado
 
-`state = 'failed'` **con** `cancelled_at` es un estado de UI propio, `cancelled`, en `recipientState` — se evalúa **antes** que `failed`.
+`cancelled_at` no nulo (nunca `state`) es un estado de UI propio, `cancelled`, en `recipientState` — se evalúa **antes** que `failed`.
 
 - Fila: marca `–` gris en lugar del punto; texto atenuado, **sin rojo, sin tachado y sin bajar la opacidad** del mensaje.
 - Texto: `cancelado antes de empezar` con `attempts = 0`; `cancelado en la cola` con `attempts > 0` (ya hubo una ejecución o un intento: no afirmamos que no corrió).
@@ -220,14 +220,14 @@ Los avisos del diálogo van en un elemento `role="status"` que existe desde el p
 
 **`usar el texto`** (enlace en la fila; una vez por mensaje, en la primera cancelada; no en consultas, temas archivados ni Archivo): pone el texto en el cuadro de mensaje y suma como destinatarios a los cancelados de ese mensaje, sin enviar. Si el cuadro ya tiene texto, no lo pisa: copia al portapapeles y avisa `El cuadro ya tiene texto: lo copié al portapapeles`.
 
-**Consulta cancelada.** En la consulta: la fila `@dev – cancelado antes de empezar`. El aviso que recibe el agente llega como `reply` con `note` `unfinished:…`, y hoy `replyEl` lo contaría como «@dev respondió la consulta de @arq»: falso. Para todo `reply` con `note` que empiece con `unfinished:`:
+**Consulta cancelada.** En la consulta: la fila `@dev – cancelado antes de empezar`. El aviso que recibe el agente llega como `reply` con `note` `unfinished:…`, y hoy `replyEl` lo contaría como «@dev respondió la consulta de @arq»: falso. La `note` `unfinished:…` dura solo hasta que el aviso corre: no sirve para el historial. Con la consulta en la página decide **el estado de la consulta** (`note` queda como respaldo mientras está):
 
-| Consulta | Línea (`.acp-late`, sin «Ir a la respuesta») |
+| Consulta de ese `reply` | Línea (`.acp-late`, sin «Ir a la respuesta») |
 |---|---|
-| cancelada | `↳ Shared Terminal avisó a @arq que su consulta a @dev fue cancelada` |
-| falló o se interrumpió | `↳ Shared Terminal avisó a @arq que su consulta a @dev no terminó` |
+| con `cancelled_at` | `↳ Shared Terminal avisó a @arq que su consulta a @dev fue cancelada` |
+| `failed` / `uncertain`, o `note` `unfinished:…` | `↳ Shared Terminal avisó a @arq que su consulta a @dev no terminó` |
 
-Pegado a su consulta no se muestra, como hoy. Si la consulta no está en la página, se lee el texto completo, con la cabecera `Shared Terminal → @arq · sobre la consulta a @dev`.
+Pegado a su consulta no se muestra, como hoy. Si la consulta no está en la página: con `note` `unfinished:…`, el texto completo con la cabecera `Shared Terminal → @arq · sobre la consulta a @dev`; sin ella, como hoy. El aviso no cuenta como no leído, y no existe cuando cancela la misma sesión que envió el pedido.
 
 ### 4.2 Editado
 
