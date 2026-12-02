@@ -47,8 +47,10 @@ body.ps-gone #project-rail {
   text-align: left;
   cursor: pointer;
 }
-.rail-project:hover {
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .rail-project:hover {
+    background: var(--c-surface-2);
+  }
 }
 .rail-project-name {
   min-width: 0;
@@ -129,9 +131,11 @@ body.ps-gone #project-rail {
   font-size: 1.05rem;
   cursor: pointer;
 }
-.rail-add:hover {
-  color: var(--c-text);
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .rail-add:hover {
+    color: var(--c-text);
+    background: var(--c-surface-2);
+  }
 }
 .rail-list {
   list-style: none;
@@ -152,8 +156,10 @@ body.ps-gone #project-rail {
   color: var(--c-text);
   text-decoration: none;
 }
-a.rail-row:hover {
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  a.rail-row:hover {
+    background: var(--c-surface-2);
+  }
 }
 .rail-row[aria-current="page"] {
   background: var(--c-accent-bg);
@@ -275,8 +281,10 @@ a.rail-row:focus-visible,
   text-align: left;
   cursor: pointer;
 }
-.rail-more:hover {
-  color: var(--c-text);
+@media (hover: hover) and (pointer: fine) {
+  .rail-more:hover {
+    color: var(--c-text);
+  }
 }
 .rail-archive-row .rail-row-title {
   color: var(--c-text-2);
@@ -308,8 +316,10 @@ a.rail-row:focus-visible,
   text-align: left;
   cursor: pointer;
 }
-.rail-agent-item:hover > .rail-agent {
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .rail-agent-item:hover > .rail-agent {
+    background: var(--c-surface-2);
+  }
 }
 .rail-agent:focus-visible,
 .rail-agent-more:focus-visible {
@@ -337,12 +347,16 @@ a.rail-row:focus-visible,
   cursor: pointer;
   opacity: 0;
 }
-.rail-agent-item:is(:hover, :focus-within) .rail-agent-more {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .rail-agent-item:is(:hover, :focus-within) .rail-agent-more {
+    opacity: 1;
+  }
 }
-.rail-agent-more:hover {
-  color: var(--c-text);
-  background: var(--c-border-soft);
+@media (hover: hover) and (pointer: fine) {
+  .rail-agent-more:hover {
+    color: var(--c-text);
+    background: var(--c-border-soft);
+  }
 }
 /* An archived topic's row has a ⋯ too (Eliminar definitivamente). */
 .rail-agent-item > .rail-conv {
@@ -370,9 +384,11 @@ a.rail-row:focus-visible,
   font-size: 0.85rem;
   cursor: pointer;
 }
-.rail-foot-btn:hover {
-  color: var(--c-text);
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .rail-foot-btn:hover {
+    color: var(--c-text);
+    background: var(--c-surface-2);
+  }
 }
 
 /* «Sin conexión en vivo · reintentando…» (acpLiveBanner.ts): under the

@@ -42,10 +42,10 @@ test.describe("Pendientes: two tabs", () => {
 		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: nada pendiente");
 		await inbox.click();
 		const panel = page.locator(PANEL);
-		const decide = panel.getByRole("tab", { name: /^Requiere tu decisión/ });
+		const decide = panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir)/ });
 		const activity = panel.getByRole("tab", { name: /^Actividad/ });
 		await expect(decide).toHaveAttribute("aria-selected", "true");
-		await expect(decide).toHaveText("Requiere tu decisión · 1");
+		await expect(decide).toHaveText(`${app.mobile ? "Decidir" : "Requiere tu decisión"} · 1`);
 		await expect(activity).toHaveText("Actividad · 2 temas");
 		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
 		const tasks = panel.locator(".acp-ib-tasks");
@@ -102,8 +102,8 @@ test.describe("Pendientes: two tabs", () => {
 			"aria-selected",
 			"true",
 		);
-		await expect(panel.getByRole("tab", { name: /^Requiere tu decisión/ })).toHaveText(
-			"Requiere tu decisión",
+		await expect(panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir)/ })).toHaveText(
+			app.mobile ? "Decidir" : "Requiere tu decisión",
 		);
 	});
 
