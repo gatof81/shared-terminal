@@ -1,23 +1,29 @@
-// acpInbox.ts — Pendientes (PROPUESTA §4): one inbox for every project,
-// opened from the header's icon (its count = what requires the person's
-// action) on every screen and from the rail's attention row. Sections:
+// acpInbox.ts — Pendientes (PROPUESTA §4, #893 R-A §2): one inbox for every
+// project, opened from the header's icon (its count = what requires the
+// person's action) on every screen. Two tabs, both grouped by project (the
+// one with the newest item first; «Sin proyecto» last) and then by topic
+// (what has no topic: «Archivo · @agente» in its project):
 //
-//   - «Preguntas»: open questions, first — an agent is waiting (answered
-//     right here, the same card as in the thread);
-//   - «Interrupciones»: interrupted runs not reviewed (revisión UI §14). Each
-//     row says in plain words what happened, whether the agent left a
-//     report, that nothing runs any more and what the agent does now; with a
-//     report «Dar por revisada» is one tap from the row. Those of agents that
-//     no longer exist (not in the registry — never guessed from a name) are
-//     one grouped row. «Dar por revisadas…» reviews them all after a summary,
-//     one POST …/review each, in series. Nothing here ever requeues: that
-//     stays in the review card, behind its acknowledgement;
-//   - «Resultados sin ver»: agents' answers to the person not seen yet —
-//     informative, not counted.
+//   - «Requiere tu decisión»: open questions (answered right here, the same
+//     card as in the thread); interrupted runs not reviewed (revisión UI §14:
+//     each row says what happened, whether the agent left a report, that
+//     nothing runs any more and what the agent does now; with a report
+//     «Dar por revisada» is one tap) — those of agents that no longer exist
+//     (not in the registry — never guessed from a name) are one grouped row
+//     at the end, and «Dar por revisadas…» reviews them all after a summary,
+//     one POST …/review each, in series; nothing here ever requeues —; and
+//     per project the tasks waiting for the person's approval, read with
+//     GET /tasks/summary per project when the panel opens (not in the
+//     header's count: /inbox does not carry them yet).
+//   - «Actividad»: ONE row per topic with results not seen yet (not one per
+//     result), its ⋯ «Marcar como leído» = the topic's read mark (one POST).
 //
-// «Ver en el tema» opens the topic with the message highlighted («Ver en el
-// Archivo»: the Archive's chat, for what was written before topics). It is a
-// dialog (components/dialog.ts): over everything, `inert` underneath, so the
+// The first tab shown is «Requiere tu decisión» when it has something, else
+// «Actividad»; the one the person picks is kept while the page lives. The
+// backend lists at most INBOX_MAX of each kind: a tab that reached it says
+// «200+». «Abrir tema ›» opens the topic at its first item highlighted (the
+// Archive's chat for what was written before topics). It is a dialog
+// (components/dialog.ts): over everything, `inert` underneath, so the
 // terminal under it keeps its box — opening or closing it sends no resize.
 
 import { inboxNow, onInbox, refreshInbox } from "./acpInboxStore.js";
@@ -35,11 +41,25 @@ import {
 import { questionCard } from "./acpQuestionCard.js";
 import { acpAgentsLoaded, acpEntryByName } from "./acpRegistry.js";
 import { clockTime, openReview } from "./acpReview.js";
-import { type AcpMessage, type AcpQuestion, acpConversations, acpReview } from "./api.js";
+import {
+	type AcpMessage,
+	type AcpQuestion,
+	acpConversations,
+	acpReadConversation,
+	acpReview,
+	acpTaskSummary,
+} from "./api.js";
+import { openActionMenu } from "./components/actionMenu.js";
 import { createDialog, type Dialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { projectName } from "./projectDirectory.js";
+import { relativeDate } from "./format.js";
+import { projectName, projects } from "./projectDirectory.js";
+import { navigateProject } from "./router.js";
+import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
+
+/** What GET /inbox lists at most of each kind (conversations.ts INBOX_MAX). */
+const INBOX_MAX = 200;
 
 type GoTarget = {
 	id: number;
@@ -94,6 +114,17 @@ let dialog: Dialog | null = null;
 let root: HTMLElement | null = null;
 let listEl: HTMLElement | null = null;
 let closeEl: HTMLElement | null = null;
+let tabEls: Record<Tab, HTMLButtonElement> | null = null;
+
+type Tab = "decide" | "activity";
+/** The tab the person picked (kept while the page lives); null: judged at each opening. */
+let chosenTab: Tab | null = null;
+/** The tab on screen in this opening; null until the inbox was read. */
+let tab: Tab | null = null;
+/** Tasks waiting for the person's approval, by project, read at each opening. */
+const tasksAwaiting = new Map<string, number>();
+/** Those reads still out: with nothing else waiting, the first tab waits for them. */
+let tasksOut = 0;
 let unsub: (() => void) | null = null;
 /** Bumped per opening: an answer that lands after the panel closed changes nothing. */
 let openGen = 0;
@@ -122,6 +153,9 @@ export function openInbox(opener?: Element | null): void {
 	cards.clear();
 	rows.clear();
 	answered.clear();
+	tab = chosenTab;
+	tasksAwaiting.clear();
+	readTasks(openGen);
 	render();
 	refreshInbox(0);
 	const onInboxChange = onInbox(() => render());
@@ -135,7 +169,7 @@ export function openInbox(opener?: Element | null): void {
 		window.removeEventListener("st:acp-status", onAgents);
 	};
 	// Wide: the panel opens by what opened it — under the header's icon on
-	// the right, under the rail's row on the left.
+	// the right, else on the left.
 	const fromHeader = opener instanceof Element && opener.id === "inbox-btn";
 	root!.classList.toggle("from-header", fromHeader);
 	dialog!.open(opener ?? document.activeElement);
@@ -168,7 +202,9 @@ function build(): void {
 	titles.append(title, scope);
 	header.append(titles, close);
 	listEl = el("div", "acp-inbox-body");
-	card.append(header, liveBanner(), listEl);
+	listEl.setAttribute("role", "tabpanel");
+	listEl.id = "acp-inbox-panel";
+	card.append(header, liveBanner(), tabStrip(), listEl);
 	root.append(backdrop, card);
 	document.body.append(root);
 	dialog = createDialog(root, {
@@ -227,11 +263,191 @@ function agentExists(name: string): boolean | null {
 	return acpAgentsLoaded() ? acpEntryByName(name) !== null : null;
 }
 
+// ── Tabs ────────────────────────────────────────────────────────────────────
+
+function tabStrip(): HTMLElement {
+	const strip = el("div", "acp-inbox-tabs");
+	strip.setAttribute("role", "tablist");
+	strip.setAttribute("aria-label", "Pendientes");
+	const make = (t: Tab): HTMLButtonElement => {
+		const b = el("button", "acp-inbox-tab");
+		b.type = "button";
+		b.id = `acp-inbox-tab-${t}`;
+		b.setAttribute("role", "tab");
+		b.setAttribute("aria-controls", "acp-inbox-panel");
+		b.addEventListener("click", () => pickTab(t));
+		return b;
+	};
+	tabEls = { decide: make("decide"), activity: make("activity") };
+	// Arrow keys move between the two tabs (WAI-ARIA tabs, automatic activation).
+	strip.addEventListener("keydown", (e) => {
+		if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+		e.preventDefault();
+		const next: Tab =
+			e.key === "Home"
+				? "decide"
+				: e.key === "End"
+					? "activity"
+					: tab === "decide"
+						? "activity"
+						: "decide";
+		pickTab(next);
+		tabEls?.[next].focus();
+	});
+	strip.append(tabEls.decide, tabEls.activity);
+	return strip;
+}
+
+function pickTab(t: Tab): void {
+	chosenTab = t;
+	if (tab === t) return;
+	tab = t;
+	render();
+	listEl?.scrollTo?.({ top: 0 });
+}
+
+function paintTabs(
+	decide: number,
+	decideCapped: boolean,
+	topics: number,
+	activityCapped: boolean,
+): void {
+	if (!tabEls) return;
+	const label = (name: string, n: number, capped: boolean, unit = "") =>
+		capped ? `${name} · ${INBOX_MAX}+` : n > 0 ? `${name} · ${n}${unit}` : name;
+	tabEls.decide.textContent = label("Requiere tu decisión", decide, decideCapped);
+	tabEls.activity.textContent = label(
+		"Actividad",
+		topics,
+		activityCapped,
+		topics === 1 ? " tema" : " temas",
+	);
+	for (const t of ["decide", "activity"] as const) {
+		const on = tab === t;
+		tabEls[t].setAttribute("aria-selected", String(on));
+		tabEls[t].tabIndex = on ? 0 : -1;
+	}
+	listEl?.setAttribute("aria-labelledby", `acp-inbox-tab-${tab ?? "decide"}`);
+}
+
+/** Each project's tasks waiting for the person's approval (GET /tasks/summary, one per project). */
+function readTasks(g: number): void {
+	tasksOut = 0;
+	for (const p of projects()) {
+		tasksOut++;
+		void acpTaskSummary(p.projectId)
+			.then((s) => {
+				if (g !== openGen) return;
+				if (s.awaitingOwner > 0) tasksAwaiting.set(p.projectId, s.awaitingOwner);
+				else tasksAwaiting.delete(p.projectId);
+			})
+			.catch(() => {
+				/* not shown: the board still says it */
+			})
+			.finally(() => {
+				if (g !== openGen) return;
+				tasksOut--;
+				render();
+			});
+	}
+}
+
+// ── Grouping ────────────────────────────────────────────────────────────────
+
+interface TopicGroup {
+	key: string;
+	title: string;
+	/** Where «Abrir tema ›» goes: the topic's first item. */
+	go: GoTarget;
+	latest: number;
+	nodes: HTMLElement[];
+}
+interface ProjectGroup {
+	/** The project's id; "" = «Sin proyecto». */
+	pid: string;
+	latest: number;
+	topics: Map<string, TopicGroup>;
+}
+
+/** The project something belongs to: its topic's, else (the Archive) its agent's now. */
+function projectOf(projectId: string | null, conversationId: string | null, agent: string): string {
+	if (conversationId || projectId) return projectId ?? "";
+	return acpEntryByName(agent)?.projectId ?? "";
+}
+
+function topicTitleOf(projectId: string, conversationId: string | null, agent: string): string {
+	if (!conversationId) return `Archivo · @${agent}`;
+	const t = hooks.titleOf(conversationId) ?? titles.get(conversationId) ?? null;
+	if (t === null && projectId && !titlesRead.has(projectId)) void readTitles(projectId);
+	return t ?? "Conversación";
+}
+
+class Groups {
+	readonly byProject = new Map<string, ProjectGroup>();
+
+	add(target: GoTarget, at: string, node: HTMLElement): void {
+		const pid = projectOf(target.projectId, target.conversationId, target.agent);
+		const t = Date.parse(at) || 0;
+		let p = this.byProject.get(pid);
+		if (!p) {
+			p = { pid, latest: 0, topics: new Map() };
+			this.byProject.set(pid, p);
+		}
+		p.latest = Math.max(p.latest, t);
+		const key = target.conversationId ?? `archive:${pid}:${target.agent}`;
+		let topic = p.topics.get(key);
+		if (!topic) {
+			topic = {
+				key,
+				title: topicTitleOf(pid, target.conversationId, target.agent),
+				go: { ...target, projectId: target.projectId ?? (pid || null) },
+				latest: 0,
+				nodes: [],
+			};
+			p.topics.set(key, topic);
+		}
+		topic.latest = Math.max(topic.latest, t);
+		topic.nodes.push(node);
+	}
+
+	/** Newest project first, «Sin proyecto» last; inside, the newest topic first. */
+	sorted(): ProjectGroup[] {
+		return [...this.byProject.values()].sort((a, b) =>
+			a.pid === "" ? 1 : b.pid === "" ? -1 : b.latest - a.latest,
+		);
+	}
+}
+
+function projectHead(tabKey: Tab, pid: string): HTMLElement {
+	const name = pid ? (projectName(pid) ?? "Proyecto") : "Sin proyecto";
+	return keep(`ph:${tabKey}:${pid}`, name, () => el("h3", "acp-inbox-proj", name));
+}
+
+function topicHead(tabKey: Tab, topic: TopicGroup): HTMLElement {
+	const canGo = !hooks.canGo || hooks.canGo(topic.go);
+	return keep(`th:${tabKey}:${topic.key}`, [topic.title, topic.go, canGo], () => {
+		const h = el("div", "acp-inbox-topic");
+		h.append(el("h4", "acp-inbox-topic-title", topic.title));
+		if (canGo) {
+			const b = el("button", "acp-inbox-link", "Abrir tema ›");
+			b.type = "button";
+			b.setAttribute("aria-label", `Abrir tema «${topic.title}»`);
+			b.addEventListener("click", () => {
+				dialog?.close();
+				hooks.goTo(topic.go, { result: false });
+			});
+			h.append(b);
+		}
+		return h;
+	});
+}
+
+// ── Render ──────────────────────────────────────────────────────────────────
+
 function render(): void {
 	const list = listEl;
 	if (!list) return;
 	const box = inboxNow();
-	const nodes: HTMLElement[] = [];
 	const open = (box?.action.questions ?? []).filter((q) => !answered.has(q.id));
 	const questions = [...open, ...[...answered.values()].map((a) => a.q)].sort(
 		byTime((q) => q.created_at),
@@ -239,37 +455,243 @@ function render(): void {
 	const interrupted = [...(box?.action.interrupted ?? [])].sort(
 		byTime((m) => m.finished_at ?? m.created_at),
 	);
-	if (box === null) nodes.push(keep("loading", 0, () => el("p", "acp-inbox-none", "Cargando…")));
-	else if (questions.length === 0 && interrupted.length === 0 && answered.size === 0)
-		nodes.push(keep("none", 0, () => el("p", "acp-inbox-none", "Nada pendiente")));
-	if (questions.length) {
-		// The count is what still waits: a confirmation on screen is not pending.
-		if (open.length)
-			nodes.push(
-				keep("h:questions", open.length, () =>
-					el("h3", "acp-inbox-sec", `Preguntas · ${open.length}`),
-				),
-			);
-		for (const q of questions) nodes.push(answered.has(q.id) ? answeredItem(q) : questionItem(q));
+	const results = box?.results ?? [];
+	const byTopic = new Map<string, AcpMessage[]>();
+	// /inbox lists only results of live topics; one without a topic (never
+	// sent) would have no read mark to set, so it is not a row.
+	for (const m of results) {
+		const k = m.conversation_id;
+		if (k) byTopic.set(k, [...(byTopic.get(k) ?? []), m]);
 	}
+	let tasks = 0;
+	for (const n of tasksAwaiting.values()) tasks += n;
+	const decideCount = open.length + interrupted.length + tasks;
+	// The first tab: what waits, if anything does — judged once the inbox was
+	// read and, when only the tasks could still say so, their reads too —;
+	// with nothing at all, «Nada pendiente».
+	if (tab === null && box !== null && (decideCount > 0 || tasksOut === 0))
+		tab = decideCount > 0 || byTopic.size === 0 ? "decide" : "activity";
+	paintTabs(
+		decideCount,
+		(box?.action.questions.length ?? 0) >= INBOX_MAX || interrupted.length >= INBOX_MAX,
+		byTopic.size,
+		results.length >= INBOX_MAX,
+	);
 	// A batch whose confirmation outlived its list (all reviewed elsewhere) has nothing to do.
 	if (batch && !batch.running && interrupted.length === 0) batch = null;
-	if (interrupted.length) {
-		const { live, gone } = splitByAgent(interrupted, agentExists);
-		nodes.push(interruptsHead(interrupted));
-		if (batch) nodes.push(batch.el);
-		for (const m of live) nodes.push(interruptedItem(m, false));
-		if (gone.length) nodes.push(goneGroup(gone));
-	}
-	const results = box?.results ?? [];
-	if (results.length) {
-		nodes.push(keep("h:results", 0, () => el("h3", "acp-inbox-sec", "Resultados sin ver")));
-		for (const m of results) nodes.push(resultItem(m));
-	}
+
+	const nodes: HTMLElement[] = [];
+	if (box === null || tab === null)
+		nodes.push(keep("loading", 0, () => el("p", "acp-inbox-none", "Cargando…")));
+	else if ((tab ?? "decide") === "decide")
+		nodes.push(...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0));
+	else nodes.push(...activityNodes(byTopic, results.length >= INBOX_MAX));
 	const focusWasIn = list.contains(document.activeElement);
 	syncChildren(list, nodes);
-	// A row that left (reviewed) took the focus with it: keep it in the panel.
-	if (focusWasIn && !list.contains(document.activeElement)) closeEl?.focus();
+	// A row that left (reviewed, marked read) took the focus with it: keep it in the panel.
+	if (focusWasIn && !list.contains(document.activeElement))
+		(tabEls?.[tab ?? "decide"] ?? closeEl)?.focus();
+}
+
+function decideNodes(
+	questions: InboxQuestion[],
+	interrupted: AcpMessage[],
+	anything: boolean,
+): HTMLElement[] {
+	if (!anything) return [keep("none:decide", 0, () => el("p", "acp-inbox-none", "Nada pendiente"))];
+	const nodes: HTMLElement[] = [];
+	const groups = new Groups();
+	for (const q of questions)
+		groups.add(
+			{
+				id: q.message_id ?? 0,
+				conversationId: q.conversation_id,
+				projectId: q.project_id,
+				agent: q.agent,
+			},
+			q.created_at,
+			answered.has(q.id) ? answeredItem(q) : questionItem(q),
+		);
+	const { live, gone } = splitByAgent(interrupted, agentExists);
+	for (const m of live)
+		groups.add(
+			{
+				id: m.id,
+				conversationId: m.conversation_id ?? null,
+				projectId: m.project_id ?? null,
+				agent: m.to_id,
+			},
+			m.finished_at ?? m.created_at,
+			interruptedItem(m, false),
+		);
+	// «Dar por revisadas…» stays on the interruptions' heading, above the groups.
+	if (interrupted.length) {
+		nodes.push(interruptsHead(interrupted));
+		if (batch) nodes.push(batch.el);
+	}
+	for (const pid of tasksAwaiting.keys())
+		if (!groups.byProject.has(pid))
+			groups.byProject.set(pid, { pid, latest: 0, topics: new Map() });
+	for (const p of groups.sorted()) {
+		nodes.push(projectHead("decide", p.pid));
+		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest)) {
+			nodes.push(topicHead("decide", t), ...t.nodes);
+		}
+		const n = tasksAwaiting.get(p.pid);
+		if (n) nodes.push(tasksRow(p.pid, n));
+	}
+	if (gone.length) nodes.push(goneGroup(gone));
+	return nodes;
+}
+
+/** «▦ N tareas esperan tu aprobación · Abrir tablero ›». */
+function tasksRow(pid: string, n: number): HTMLElement {
+	return keep(`tasks:${pid}`, n, () => {
+		const row = el("div", "acp-ib-tasks");
+		const face = el("span", "acp-ib-tasks-icon");
+		face.append(icon("board"));
+		const text = el(
+			"span",
+			"acp-ib-tasks-text",
+			n === 1 ? "1 tarea espera tu aprobación" : `${n} tareas esperan tu aprobación`,
+		);
+		const b = el("button", "acp-inbox-link", "Abrir tablero ›");
+		b.type = "button";
+		b.setAttribute("aria-label", `Abrir tablero de ${projectName(pid) ?? "el proyecto"}`);
+		b.addEventListener("click", () => {
+			dialog?.close();
+			navigateProject({ projectId: pid, page: "tasks" });
+		});
+		row.append(face, text, b);
+		return row;
+	});
+}
+
+function activityNodes(byTopic: Map<string, AcpMessage[]>, capped: boolean): HTMLElement[] {
+	if (byTopic.size === 0)
+		return [keep("none:activity", 0, () => el("p", "acp-inbox-none", "Nada nuevo"))];
+	const groups = new Groups();
+	for (const [cid, ms] of byTopic) {
+		const first = ms[0]!;
+		const last = ms[ms.length - 1]!;
+		const target: GoTarget & { conversationId: string } = {
+			id: first.id,
+			conversationId: cid,
+			projectId: first.project_id ?? null,
+			agent: first.to_id,
+		};
+		const pid = projectOf(target.projectId, target.conversationId, target.agent);
+		groups.add(
+			target,
+			last.finished_at ?? last.created_at,
+			topicRow(target, topicTitleOf(pid, target.conversationId, target.agent), ms),
+		);
+	}
+	const nodes: HTMLElement[] = [];
+	for (const p of groups.sorted()) {
+		nodes.push(projectHead("activity", p.pid));
+		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest))
+			nodes.push(...t.nodes);
+	}
+	// /inbox lists the OLDEST unseen results first (finished_at ascending):
+	// marking those read brings in the next ones.
+	if (capped)
+		nodes.push(
+			keep("capped", 0, () =>
+				el(
+					"p",
+					"acp-inbox-note",
+					`Se muestran los temas de los ${INBOX_MAX} resultados sin ver más antiguos; al marcarlos como leídos aparecen los siguientes.`,
+				),
+			),
+		);
+	return nodes;
+}
+
+/**
+ * One topic with news: its title, who answered, «N resultados · hace X», the
+ * newest result's first line, its ⋯ (Marcar como leído) and «Abrir ›».
+ */
+function topicRow(
+	target: GoTarget & { conversationId: string },
+	title: string,
+	ms: AcpMessage[],
+): HTMLElement {
+	const last = ms[ms.length - 1]!;
+	const at = last.finished_at ?? last.created_at;
+	const who = [...new Set(ms.map((m) => `@${m.to_id}`))];
+	const canGo = !hooks.canGo || hooks.canGo(target);
+	return keep(`t:${target.conversationId}`, [title, ms.map((m) => m.id), at, canGo], () => {
+		const item = el("div", "acp-ib-item acp-ib-topicrow");
+		const main = el("div", "acp-ib-main");
+		const line = el("div", "acp-ib-topicline");
+		const name = el("span", "acp-ib-topictitle", title);
+		const n = ms.length;
+		const meta = el(
+			"span",
+			"acp-ib-topicmeta",
+			`${who.join(" ")} · ${n === 1 ? "1 resultado" : `${n} resultados`} · ${relativeDate(at)}`,
+		);
+		line.append(name, meta);
+		const quote = el("p", "acp-ib-quote", `«${clip(last.result_text ?? "", 160)}»`);
+		const status = el("p", "acp-ib-status");
+		status.setAttribute("role", "status");
+		const acts = el("div", "acp-ib-topicacts");
+		const more = el("button", "btn sm ghost acp-ib-more", "⋯");
+		more.type = "button";
+		more.setAttribute("aria-haspopup", "menu");
+		more.setAttribute("aria-label", `Más acciones de «${title}»`);
+		more.title = `Más acciones de «${title}»`;
+		more.addEventListener("click", () =>
+			openActionMenu({
+				title,
+				opener: more,
+				items: [{ id: "read", label: "Marcar como leído" }],
+				onPick: (id) => {
+					if (id === "read") markRead(target.conversationId, title, ms, more, status);
+				},
+			}),
+		);
+		acts.append(more);
+		if (canGo) {
+			const go = el("button", "btn sm acp-ib-go", "Abrir ›");
+			go.type = "button";
+			go.setAttribute("aria-label", `Abrir «${title}»`);
+			go.addEventListener("click", () => {
+				dialog?.close();
+				hooks.goTo(target, { result: true });
+			});
+			acts.append(go);
+		}
+		main.append(line, quote, status);
+		item.append(main, acts);
+		return item;
+	});
+}
+
+/** The topic's read mark up to the newest result listed (only what was shown). */
+function markRead(
+	cid: string,
+	title: string,
+	ms: AcpMessage[],
+	more: HTMLButtonElement,
+	status: HTMLElement,
+): void {
+	const at = ms.reduce((a, m) => {
+		const t = m.finished_at ?? m.created_at;
+		return t > a ? t : a;
+	}, "");
+	more.disabled = true;
+	status.textContent = "Guardando…";
+	void acpReadConversation(cid, at)
+		.then(() => {
+			showToast(`«${title}» marcado como leído`);
+			refreshInbox(0);
+		})
+		.catch(() => {
+			more.disabled = false;
+			status.textContent = "No se pudo marcar como leído. Volvé a intentar.";
+		});
 }
 
 // ── Interruptions ───────────────────────────────────────────────────────────
@@ -310,7 +732,11 @@ function chip(text: string, tone: "" | "ok" | "busy" | "warn" = "", cls = ""): H
 
 /** One interruption: what happened, report, «Ya no está corriendo», what the agent does now. */
 function interruptedItem(m: AcpMessage, gone: boolean): HTMLElement {
-	const where = whereOf(m.project_id ?? null, m.conversation_id ?? null, m.to_id);
+	// Under its project and topic, the row names its agent; one of a gone agent
+	// is not grouped and says where it was.
+	const where = gone
+		? whereOf(m.project_id ?? null, m.conversation_id ?? null, m.to_id)
+		: `@${m.to_id}`;
 	const report = reportState(reportOf(m));
 	const now = gone ? null : acpEntryByName(m.to_id);
 	const held = Boolean(now?.heldBy.length);
@@ -623,7 +1049,7 @@ function goButton(
 }
 
 function questionItem(q: InboxQuestion): HTMLElement {
-	const where = whereOf(q.project_id, q.conversation_id, q.agent);
+	const where = `@${q.agent}`;
 	return keep(`q:${q.id}`, [q.state, where], () => {
 		const { item, main } = itemShell("is-question", q.agent, where);
 		const g = openGen;
@@ -680,8 +1106,7 @@ function onQuestionAnswered(q: InboxQuestion, row: AcpQuestion): void {
 function answeredItem(q: InboxQuestion): HTMLElement {
 	const said = answered.get(q.id)?.said ?? "";
 	return keep(`a:${q.id}`, said, () => {
-		const where = whereOf(q.project_id, q.conversation_id, q.agent);
-		const { item, main } = itemShell("is-answered", q.agent, where);
+		const { item, main } = itemShell("is-answered", q.agent, `@${q.agent}`);
 		item.dataset.answered = String(q.id);
 		item.tabIndex = -1;
 		const line = el(
@@ -691,19 +1116,6 @@ function answeredItem(q: InboxQuestion): HTMLElement {
 		);
 		line.setAttribute("role", "status");
 		main.append(line);
-		return item;
-	});
-}
-
-function resultItem(m: AcpMessage): HTMLElement {
-	const where = whereOf(m.project_id ?? null, m.conversation_id ?? null, m.to_id);
-	return keep(`r:${m.id}`, [m.result_text, where], () => {
-		const { item, main } = itemShell("is-result", m.to_id, where);
-		main.append(el("p", "acp-ib-what", `@${m.to_id}: ${clip(m.result_text ?? "", 220)}`));
-		const acts = el("div", "acp-ib-acts");
-		const go = goButton(m, m.to_id, true);
-		if (go) acts.append(go);
-		main.append(acts);
 		return item;
 	});
 }
@@ -719,6 +1131,8 @@ export function resetInboxPanel(): void {
 	batchGen++;
 	batch = null;
 	goneOpen = false;
+	chosenTab = null;
+	tasksAwaiting.clear();
 	titles.clear();
 	titlesRead.clear();
 	cards.clear();

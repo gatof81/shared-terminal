@@ -55,6 +55,8 @@ Backend refuses to start without `DB_PATH` (absolute path of an existing, initia
 
 The frontend has one interface: the session bar (`#terminal-toolbar`) stays visible on every view with the view tabs and a ⋯ session menu (on a phone it shares the header's line), the terminal-only controls live in the tab strip (`#tab-tools`), the account's actions are one user menu — which is what makes a view switch send zero `resize` on mobile (the e2e invariant spec requires it). The sidebar (`sessionCore.renderGroupedSessions`) is three foldable sections with one heading shape — Proyectos (one link row per project with its activity dot and ONE pill — what waits for the person, else new results — from `projectSignals.ts`, i.e. only the agents already in `acpRegistry` and Pendientes' copy in `acpInboxStore`; no request of its own), Agentes sin proyecto (only when there are some) and Sesiones; a project's agents are not listed there but in its Equipo; folding is kept per section key (`~projects`/`~agents`/`~sessions`) in localStorage.
 
+Before building or changing UI, read [DESIGN.md](./DESIGN.md) (the design system: tokens, components, states, responsive, motion, invariants) and use the project skill `shared-terminal-design` (`.claude/skills/shared-terminal-design/SKILL.md`: what to read per task and the checklist before calling a UI change done).
+
 The frontend needs `VITE_API_URL` at build time (Cloudflare Pages env var) so `vite.config.ts` can rewrite the CSP meta tag to allow connections back to the backend.
 
 ## Architecture

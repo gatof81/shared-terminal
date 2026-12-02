@@ -25,6 +25,8 @@
 #   9. the image's baked default skills are materialized into
 #      ~/.claude/skills on boot, and the re-seed is idempotent and
 #      leaves a user-added skill untouched (Phases 1 and 5).
+#  10. the shared libraries a Playwright-downloaded Chromium links against
+#      resolve for the developer user, and fontconfig finds a font.
 #
 # Phase 6 extracts the wrapper/kill scripts from backend/src/dockerManager.ts
 # via a tsx probe instead of keeping copies here: a copy would drift the day
@@ -341,6 +343,27 @@ else
 fi
 PID1=$(docker exec "$C6" ps -o comm= -p 1)
 [ "$PID1" = "docker-init" ] && ok "PID 1 is docker-init" || fail "PID 1 is '$PID1' (want docker-init)"
+
+# ── Phase 10: browser libraries ──────────────────────────────────────────────
+# The sonames a Chromium downloaded by Playwright asks for (`ldd chrome`,
+# builds 1169 to 1255). A session has no root to add one later, so a base
+# image bump that drops or renames a package has to fail here, not in a
+# session whose browser no longer starts. The browser itself is not in the
+# image, hence the check by soname and not by launching it.
+phase "Phase 10: browser libraries"
+MISSING=$(docker exec "$C6" bash -c '
+	for so in libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libnss3.so libnssutil3.so libsmime3.so libnspr4.so \
+		libdbus-1.so.3 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 libcups.so.2 libxcb.so.1 \
+		libxkbcommon.so.0 libasound.so.2 libgbm.so.1 libX11.so.6 libXext.so.6 libcairo.so.2 libpango-1.0.so.0 \
+		libXcomposite.so.1 libXdamage.so.1 libXfixes.so.3 libXrandr.so.2; do
+		ldconfig -p | grep -qF "$so " || printf "%s " "$so"
+	done')
+if [ -z "$MISSING" ]; then ok "the 24 Chromium libraries resolve"; else fail "Chromium libraries missing: $MISSING"; fi
+if docker exec "$C6" bash -c 'ls /usr/share/fonts/truetype/liberation/*.ttf >/dev/null 2>&1 && [ -f /etc/fonts/fonts.conf ]'; then
+	ok "a font family and the fontconfig configuration are present"
+else
+	fail "no font or no /etc/fonts/fonts.conf: pages would render without text"
+fi
 
 echo
 if [ "$FAILS" -eq 0 ]; then

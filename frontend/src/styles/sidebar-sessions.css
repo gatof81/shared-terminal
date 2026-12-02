@@ -232,19 +232,6 @@
   color: var(--c-warn);
   font-weight: 700;
 }
-/* On a group's heading: an agent of the group waits for the person (seen
-   with the group folded too). */
-.sgroup-asks {
-  flex-shrink: 0;
-  font-size: 0.68rem;
-  font-weight: 700;
-  color: var(--c-warn);
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  padding: 0 0.4rem;
-  white-space: nowrap;
-}
-
 /* ── Phones: one row per session (owner review 2026-11-13: the sidebar
    wasted space, projects / sessions / unassigned were hard to tell apart).
    The agent shows as a word on the row's second line instead of a 44-px

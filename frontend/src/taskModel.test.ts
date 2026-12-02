@@ -414,9 +414,13 @@ describe("what a card says", () => {
 			spent: true,
 		});
 		expect(budgetText({ used: 1, limit: null })).toBeNull();
-		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 1 })).toEqual({
-			text: "9 abiertas · 1 bloqueada · 1 por aprobar",
+		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 2 })).toEqual({
+			text: "2 por aprobar",
 			warn: true,
+		});
+		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 0 })).toEqual({
+			text: "9 abiertas · 1 bloqueada",
+			warn: false,
 		});
 		expect(summaryText({ open: 1, blocked: 0, awaitingOwner: 0 })).toEqual({
 			text: "1 abierta",

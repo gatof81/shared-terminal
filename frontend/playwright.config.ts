@@ -7,7 +7,13 @@ import { defineConfig, devices } from "@playwright/test";
 // no real backend, no Docker, no network. Flows that need tmux or Docker
 // stay in the Session Image workflow's smokes.
 // E2E_PORT: a run that must not take 5174 (another worktree, a parallel job).
-const PORT = Number(process.env.E2E_PORT ?? 5174);
+// Inside a Shared Terminal work (ST_PORT_BASE set) the default is a port of
+// the work's own range (base … base+99), so parallel works never collide.
+const E2E_PORT_OFFSET = 74;
+const PORT = Number(
+	process.env.E2E_PORT ??
+		(process.env.ST_PORT_BASE ? Number(process.env.ST_PORT_BASE) + E2E_PORT_OFFSET : 5174),
+);
 
 export default defineConfig({
 	testDir: "./e2e",

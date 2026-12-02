@@ -72,10 +72,7 @@ test.describe("readable interruptions in Pendientes", () => {
 		await expect(inbox.locator(".inbox-count")).toHaveText("4");
 		await inbox.click();
 		const panel = page.locator(PANEL);
-		await expect(panel.locator(".acp-inbox-sec")).toHaveText([
-			"Interrupciones · 4",
-			"Resultados sin ver",
-		]);
+		await expect(panel.locator(".acp-inbox-sec")).toHaveText(["Interrupciones · 4"]);
 		const row = panel.locator(".acp-inbox-body > .acp-ib-item.is-interrupted");
 		await expect(row).toHaveCount(1);
 		await expect(row.locator(".acp-ib-what")).toHaveText("@dev se reinició mientras trabajaba");
