@@ -2343,6 +2343,29 @@ export const acpLogin = (name: string, methodId: string) =>
 		method: "POST",
 		body: JSON.stringify({ methodId }),
 	});
+/** A project secret as the person sees it: a name and times, never a value (#892). */
+export interface ProjectSecret {
+	name: string;
+	createdAt: string;
+	updatedAt: string;
+}
+const secretsPath = (projectId: string, name?: string) =>
+	`/projects/${encodeURIComponent(projectId)}/secrets${name ? `/${encodeURIComponent(name)}` : ""}`;
+export const acpSecrets = (projectId: string) => acpJson<ProjectSecret[]>(secretsPath(projectId));
+/** 409 `secret-exists` / `too-many-secrets`; 400 `invalid-name` / `reserved-name` / `invalid-value`. */
+export const acpCreateSecret = (projectId: string, name: string, value: string) =>
+	acpJson<ProjectSecret>(secretsPath(projectId), {
+		method: "POST",
+		body: JSON.stringify({ name, value }),
+	});
+/** 404 `secret-not-found` (deleted elsewhere). */
+export const acpReplaceSecret = (projectId: string, name: string, value: string) =>
+	acpJson<ProjectSecret>(secretsPath(projectId, name), {
+		method: "PUT",
+		body: JSON.stringify({ value }),
+	});
+export const acpDeleteSecret = (projectId: string, name: string) =>
+	acpJson<unknown>(secretsPath(projectId, name), { method: "DELETE" });
 export const acpRuntimes = () => acpJson<{ default: string; available: string[] }>("/runtimes");
 
 /** `/ws/acp`: the owner's message rows and agent activity, live. */

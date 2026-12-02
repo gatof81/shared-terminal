@@ -1,0 +1,177 @@
+/* ── «Ajustes del proyecto» (projectSettings.ts, R-B): one reading column
+   (44rem at most), sections with an uppercase head. Type and colour by the
+   #896 tokens, with their values as fallback until they land here. */
+.pset {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pset > .pset-head {
+  padding: 0.625rem 1.25rem;
+}
+.pset-head .ps-topic-titles {
+  flex: 1;
+}
+.pset-head .pv-title {
+  font-size: var(--fs-title, 1.375rem);
+}
+.pset-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 1.25rem 2.5rem;
+}
+.pset-col {
+  max-width: 44rem;
+  margin: 0 auto;
+}
+.pset-section {
+  padding-top: 1.5rem;
+}
+.pset-h {
+  margin: 0 0 0.5rem;
+  font-size: var(--fs-xs, 0.8125rem);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c-muted);
+}
+.pset-help,
+.pset-note,
+.pset-why,
+.pset-when {
+  font-size: var(--fs-s, 0.875rem);
+  color: var(--c-muted);
+}
+.pset-help p {
+  margin: 0 0 0.5rem;
+}
+.pset-help code,
+.pset-name,
+.pset-input.is-mono {
+  font-family: var(--font-mono);
+}
+.pset-help strong {
+  color: var(--c-text);
+}
+.pset-note {
+  margin: 0.75rem 0 0;
+}
+.pset-empty {
+  margin: 0.5rem 0;
+  font-size: var(--fs-base, 1rem);
+}
+.pset-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  border-top: 1px solid var(--c-border);
+}
+.pset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.375rem 0;
+  border-bottom: 1px solid var(--c-border);
+}
+.pset-row-main {
+  flex: 1 1 12rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.75rem;
+  min-width: 0;
+}
+/* The name identifies the secret: never truncated (the ⋯ wraps below instead). */
+.pset-name {
+  font-size: var(--fs-m, 0.9375rem);
+  overflow-wrap: anywhere;
+}
+.pset-more {
+  margin-left: auto;
+}
+.pset-row > .pset-form {
+  flex-basis: 100%;
+}
+.pset-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.5rem 0;
+}
+.pset-add-row[hidden] {
+  display: none;
+}
+.pset-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  margin: 0.5rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-m);
+}
+.pset-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.pset-label {
+  font-size: var(--fs-s, 0.875rem);
+}
+/* 16 px: iOS does not zoom into it. The dialog fields' look (.modal-field). */
+.pset-input {
+  font-size: var(--fs-base, 1rem);
+  padding: 0.45rem 0.6rem;
+  background: var(--c-bg);
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+  color: var(--c-text);
+  outline: none;
+  font-family: inherit;
+}
+.pset-input.is-mono {
+  font-family: var(--font-mono);
+}
+.pset-input:focus {
+  border-color: var(--c-accent);
+}
+.pset-err {
+  margin: 0;
+  font-size: var(--fs-s, 0.875rem);
+  color: var(--c-err-text, #ff7b72);
+}
+.pset-err[hidden] {
+  display: none;
+}
+.pset-form-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.pset .files-state {
+  margin: 0.5rem 0;
+  padding: 1rem 0;
+  align-items: flex-start;
+  text-align: left;
+}
+@media (max-width: 768px) {
+  .pset-scroll {
+    padding: 0 1rem 2.5rem;
+  }
+  .pset-head .pv-title {
+    font-size: var(--fs-l, 1.125rem);
+  }
+  .pset-row,
+  .pset-more,
+  .pset-form-actions .btn,
+  .pset-add-row .btn {
+    min-height: 44px;
+  }
+  .pset-more {
+    min-width: 44px;
+  }
+}
