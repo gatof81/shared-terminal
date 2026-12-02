@@ -5536,6 +5536,19 @@ describe("project secrets (#892)", () => {
 					.get(task.id) as { ref: string }
 			).ref,
 		).toBe(want);
+		const pr = await call(as("sec"), "POST", `/tasks/${task.id}/links`, {
+			version: (await call(owner, "GET", `/tasks/${task.id}`)).body.task.version,
+			kind: "pr",
+			ref: `https://preview.test/?token=${SECRET}`,
+		});
+		expect(pr.status).toBeLessThan(300);
+		expect(
+			(
+				db.prepare("SELECT ref FROM task_links WHERE task_id = ? AND kind = 'pr'").get(task.id) as {
+					ref: string;
+				}
+			).ref,
+		).toBe("https://preview.test/?token=[secreto:API_KEY]");
 		const cur = (await call(owner, "GET", `/tasks/${task.id}`)).body.task;
 		const blocked = await call(as("sec"), "PATCH", `/tasks/${task.id}`, {
 			version: cur.version,
@@ -5574,6 +5587,13 @@ describe("project secrets (#892)", () => {
 		expect(msgRow(rep.body.id).body).toBe(want);
 		expect(msgRow(cut).note).toBe("cortado [secreto:API_KEY]");
 		finish("sec", rep.body.id);
+		// 7b. The runner's note when it releases a run (adapter error text).
+		const freed = await claim("sec");
+		await call(as("sec"), "POST", `/runner/messages/${freed}/release`, {
+			note: `adapter: ${SECRET}`,
+		});
+		expect(msgRow(freed).note).toBe("adapter: [secreto:API_KEY]");
+		finish("sec", freed);
 		// 8. An edit of a message that waits.
 		const pending = await call(owner, "POST", "/messages", { to: "sec2", body: "texto" });
 		const ed = await call(owner, "POST", `/messages/${pending.body.id}/edit`, { body: said });
@@ -5612,6 +5632,8 @@ describe("project secrets (#892)", () => {
 		for (const text of [
 			stored,
 			JSON.stringify(db.prepare("SELECT request FROM agent_questions").all()),
+			JSON.stringify(db.prepare("SELECT ref FROM task_links").all()),
+			JSON.stringify(db.prepare("SELECT title, description, blocked_reason FROM tasks").all()),
 			...frames,
 		]) {
 			expect(text).not.toContain(SECRET);

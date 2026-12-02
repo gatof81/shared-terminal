@@ -88,7 +88,8 @@ const identity: Redactor = (t) => t;
 /** Decrypted values per owner, in memory only, dropped on every change to that owner's secrets. */
 const redactors = new Map<string, Promise<Redactor>>();
 
-function forget(ownerUserId: string): void {
+/** Drops the owner's cached values (a change to their secrets, or a project archived). */
+export function forgetRedactor(ownerUserId: string): void {
 	redactors.delete(ownerUserId);
 }
 
@@ -133,7 +134,7 @@ export async function redactorFor(ownerUserId: string): Promise<Redactor> {
 		p = buildRedactor(ownerUserId);
 		redactors.set(ownerUserId, p);
 		p.catch(() => {
-			if (redactors.get(ownerUserId) === p) forget(ownerUserId);
+			if (redactors.get(ownerUserId) === p) forgetRedactor(ownerUserId);
 		});
 	}
 	return p;
@@ -182,7 +183,7 @@ export class ProjectSecrets {
 		try {
 			return await this.#create(ownerUserId, projectId, body);
 		} finally {
-			forget(ownerUserId);
+			forgetRedactor(ownerUserId);
 		}
 	}
 
@@ -224,7 +225,7 @@ export class ProjectSecrets {
 		try {
 			return await this.#replace(ownerUserId, projectId, rawName, body);
 		} finally {
-			forget(ownerUserId);
+			forgetRedactor(ownerUserId);
 		}
 	}
 
@@ -244,7 +245,7 @@ export class ProjectSecrets {
 		try {
 			return await this.#remove(ownerUserId, projectId, rawName);
 		} finally {
-			forget(ownerUserId);
+			forgetRedactor(ownerUserId);
 		}
 	}
 

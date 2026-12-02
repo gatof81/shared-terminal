@@ -1483,7 +1483,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const msg = await acp.release(
 				agent,
 				Number(req.params.id),
-				String(note ?? "released"),
+				// The runner's note may carry the adapter's error text (#892).
+				(await redactorFor(agent.owner_user_id))(String(note ?? "released")),
 				open === true,
 			);
 			msg ? res.json(msg) : res.status(409).json({ error: "not-running" });
@@ -1579,7 +1580,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			const note = String((req.body as { note?: unknown })?.note ?? "the agent restarted");
+			const note = (await redactorFor(agent.owner_user_id))(
+				String((req.body as { note?: unknown })?.note ?? "the agent restarted"),
+			);
 			const slot = slotOf(req);
 			if (slot === null) return void res.status(400).json({ error: "bad-slot" });
 			res.json(await acp.orphanQuestions(agent, note, slot));

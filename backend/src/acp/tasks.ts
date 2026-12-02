@@ -771,7 +771,9 @@ export class AcpTasks {
 			if (!w || w.project_id !== t.project_id)
 				throw new TaskError(404, "work-not-found", { work: ref });
 		} else if (kind === "pr") {
+			// A PR link may be any https URL, a token in its query included (#892).
 			ref = String(b.ref ?? "").trim();
+			if (actor.kind === "agent") ref = (await redactorFor(ownerUserId))(ref);
 			if (!PR_RE.test(ref))
 				throw new TaskError(400, "bad-pr", { message: "un número de PR o una URL https" });
 		} else if (kind === "dep") {
