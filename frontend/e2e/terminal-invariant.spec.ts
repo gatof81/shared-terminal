@@ -132,6 +132,46 @@ test.describe("terminal invariant", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("«Ajustes del proyecto» ⇄ the terminal: nothing touches the terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.projectSecrets.set(PROJECT_IDS.hz, [
+			{ name: "API_TOKEN", createdAt: "2026-12-01T10:00:00Z", updatedAt: "2026-12-02T10:00:00Z" },
+		]);
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sockets = backend.terminalSockets.length;
+		const sock = backend.terminalSockets[0]!;
+		const framesBefore = sock.sent.length;
+		const rowsBefore = await page.locator(".tab-pane.active .xterm-rows > div").count();
+
+		await app.openSidebar();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.locator(".rail-project").click();
+		await page.getByRole("menuitem", { name: "Ajustes del proyecto" }).click();
+		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
+		// Its forms and dialogs: add (opened and closed), a row's menu, the delete confirmation.
+		await page.getByRole("button", { name: "+ Agregar secreto" }).click();
+		await page.locator(".pset-form").getByRole("button", { name: "Cancelar" }).click();
+		await page.getByRole("button", { name: "Acciones de API_TOKEN" }).click();
+		await page.getByRole("menuitem", { name: "Eliminar…" }).click();
+		await page.locator(".dialog-card .dialog-cancel").click();
+		// Back to the session.
+		await page.goBack();
+		if (!app.mobile) await page.goBack();
+		await page.waitForTimeout(400);
+
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.closed, "the attach stayed open").toBe(false);
+		expect(sock.sent.length - framesBefore, "no frame of any kind (no resize)").toBe(0);
+		expect(await page.locator(".tab-pane.active .xterm-rows > div").count()).toBe(rowsBefore);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("the task board ⇄ a topic ⇄ the terminal: nothing touches the terminal", async ({
 		app,
 		backend,
