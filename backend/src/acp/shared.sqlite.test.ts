@@ -58,6 +58,8 @@ beforeAll(async () => {
 	testDb = await openTestDb();
 	db = testDb.db;
 	root = mkdtempSync(path.join(os.tmpdir(), "st-shared-ws-"));
+	// The real purgeWorkspace (the hard delete case) works under this root.
+	vi.stubEnv("WORKSPACE_ROOT", root);
 	for (const [id, name] of [
 		[OWNER, "owner"],
 		[OTHER, "other"],
@@ -520,5 +522,32 @@ describe("limits and plans", () => {
 			"2000",
 		);
 		expect(named).toMatch(/USING INDEX idx_shared_files_sha \(sha256=\?\)/);
+	});
+});
+
+describe("Adenda 1: what is shared outlives the agent's session", () => {
+	it("a hard delete of the agent's session (rows and workspace) leaves the file readable", async () => {
+		const sid = "77777777-7777-4777-8777-777777777777";
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'efimero', 'st-777777777777', 'running')",
+		).run(sid, OWNER);
+		const a = await acp.create(sid, OWNER, "efimero", { projectId: "p-1" });
+		agentIds.efimero = a.agent_id;
+		await fs.mkdir(path.join(root, sid, ".st", "ctx", "un-trabajo"), { recursive: true });
+		await running("efimero", "p-1");
+		const r = await share("efimero", "captura.png", "BYTES-DE-LA-CAPTURA");
+		expect(r.status).toBe(201);
+		// What a hard delete does: the session's directories, then its row (the agent's cascades).
+		const { DockerManager } = await import("../dockerManager.js");
+		await new DockerManager({} as never).purgeWorkspace(sid);
+		db.prepare("DELETE FROM sessions WHERE session_id = ?").run(sid);
+		expect(existsSync(path.join(root, sid))).toBe(false);
+		expect(
+			db.prepare("SELECT COUNT(*) AS n FROM acp_agents WHERE agent_id = ?").get(a.agent_id),
+		).toEqual({ n: 0 });
+		const got = await read({ user: OWNER }, r.body.id);
+		expect(got.status).toBe(200);
+		expect(got.body.toString()).toBe("BYTES-DE-LA-CAPTURA");
+		expect((await read({ agent: "qa" }, r.body.id)).status).toBe(200);
 	});
 });
