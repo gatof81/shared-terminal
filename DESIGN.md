@@ -176,6 +176,8 @@ Los que sobran o faltan no se renombran ahora: van como deuda en §18 (COL-7).
 
 `SPC-6` **Elevación.** Plana por tono (§2). Una sombra para lo que flota: `0 6px 24px rgba(0, 0, 0, 0.45)`. El drawer del teléfono usa la suya lateral. No hay sombras para separar bloques dentro de una superficie.
 
+`SPC-8` **Barras de scroll** (DEC-25). Finas, discretas y **siempre visibles** en todo contenedor con scroll, solo con puntero fino (en táctil quedan las del sistema). Pista de 10 px transparente y pulgar redondeado de 6 px visibles: `--c-dim` en reposo (2.3:1 sobre `--c-bg`, 2.1:1 sobre `--c-surface`), `--c-muted` al pasar el puntero, `--c-text-2` al arrastrar; largo mínimo de 32 px. Se definen una sola vez en `base.css`: `::-webkit-scrollbar` para Chromium y Safari, `scrollbar-width: thin` + `scrollbar-color` solo donde `::-webkit-scrollbar` no existe (Firefox), porque en Chromium esas propiedades anulan las reglas `::-webkit-`. Un contenedor no define su propia barra; ocultarla (`scrollbar-width: none`) solo vale donde la barra no informa nada (fila de chips «Para», migas de Files, xterm). Nunca se anima.
+
 `SPC-7` **Capas** (`tokens.css`, de abajo hacia arriba; no se inventan z-index sueltos):
 
 | `--z-hint` 10 | `--z-overlay` 20 | `--z-nav` 30 | `--z-page` 32 | `--z-drawer-backdrop` 34 | `--z-drawer` 35 | `--z-modal` 100 | `--z-toast` 110 |
@@ -632,6 +634,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-22 | 2026-12-02 | vigente | El logo es solo «Shared Terminal» en `--c-text`, peso 600, sin emoji | `⬛` es un emoji (COL-6, §2: nunca emoji como icono) y el azul de acento se leía como enlace | owner (Pendientes, #3705), #135 |
 | DEC-23 | 2026-12-02 | vigente | Las siete palabras de estado de un agente (STA-14) son la lista completa | Comparadas con los estados agénticos de Astryx: cubren lo que pide su borrador (esperar a la persona pesa más que el progreso) y suman interrumpida, en cola y esperando a otro agente | #134, #907 |
 | DEC-24 | 2026-12-02 | vigente | Tabla de tokens con rol, uso permitido y contraste; contrato de accesibilidad por patrón; escalera de prominencia; recetas de página | Que la próxima pantalla no tenga que deducir de diez lugares qué se puede usar | #134, #907 |
+| DEC-25 | 2026-12-02 | vigente | Barras de scroll finas y siempre visibles (SPC-8), no ocultas | Owner: «la típica barra de Windows vieja; debería estar oculta o mejor estilada». Se estiliza en vez de ocultarla: con presbicia, la posición en un tema largo es información | owner (#3721), #135 |
 
 ---
 
