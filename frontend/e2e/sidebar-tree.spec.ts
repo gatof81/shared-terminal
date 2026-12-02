@@ -91,13 +91,13 @@ test.describe("sidebar tree", () => {
 		);
 	});
 
-	test("a project's row: the activity dot, ONE pill by priority, said in its name; it opens the page", async ({
+	test("a project's row: the dot, the name in bold for news, the pill only for what waits, said in its name in a fixed order; it opens the page", async ({
 		app,
 		backend,
 		page,
 	}) => {
-		// @dev works; a question of the project waits; a result is new.
-		backend.acpAgents.find((a) => a.name === "dev")!.running = [12];
+		// @dev works (enableConversations); a result of @arq is new; a question of the project waits.
+		backend.enableConversations();
 		const asked = backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq ¿seguimos?",
@@ -111,19 +111,31 @@ test.describe("sidebar tree", () => {
 		await expect(row.locator(".psig-dot")).toHaveClass(/\bon\b/);
 		await expect(row.locator(".psig-pill")).toHaveText("1");
 		await expect(row.locator(".psig-pill")).toHaveClass(/psig-waits/);
-		await expect(row).toHaveAccessibleName("Educación HZ — 1 agente trabajando, 1 te espera");
-		// Folded, Proyectos says what waits in place of its count.
+		// News: the name in bold, never a number.
+		await expect(row).toHaveClass(/\bpsig-news\b/);
+		await expect(row.locator(".project-row-name")).toHaveCSS("font-weight", "700");
+		await expect(row).toHaveAccessibleName(
+			"Educación HZ — 1 te espera, novedades sin ver, 1 agente trabajando",
+		);
+		// Folded, Proyectos shows the same warn pill in place of its count.
 		await page.locator(`${group("~projects")} .sgroup-toggle`).click();
-		await expect(page.locator(`${group("~projects")} .sgroup-asks`)).toHaveText(/^●1/);
+		const flag = page.locator(`${group("~projects")} .sgroup-asks`);
+		await expect(flag).toHaveClass(/psig-pill psig-waits/);
+		await expect(flag).toHaveText(/^1 — /);
 		await page.locator(`${group("~projects")} .sgroup-toggle`).click();
-		// The question answered: nothing waits; nothing new either (no topic read).
+		await expect(flag).toHaveCount(0);
+		// The question answered and @dev idle: no pill, no dot; the news stays.
 		backend.acpQuestions.length = 0;
-		backend.acpAgents.find((a) => a.name === "dev")!.running = [];
+		const dev = backend.acpAgents.find((a) => a.name === "dev")!;
+		dev.running = [];
+		dev.runningIn = [];
+		dev.pending = 0;
+		dev.queue = [];
 		backend.pushAcp({ type: "agents" });
 		backend.pushAcp({ type: "question", question: { id: 9, agent: "arq", state: "answered" } });
-		await expect(row.locator(".psig-pill")).toHaveCount(0);
+		await expect(row.locator(".psig-pill")).toBeHidden();
 		await expect(row.locator(".psig-dot")).not.toHaveClass(/\bon\b/);
-		await expect(row).toHaveAccessibleName("Educación HZ");
+		await expect(row).toHaveAccessibleName("Educación HZ — novedades sin ver");
 		await row.click();
 		await expect(page).toHaveURL(new RegExp(`#/projects/${PROJECT_IDS.hz}`));
 		await expect(page.locator("#project-view")).toBeVisible();

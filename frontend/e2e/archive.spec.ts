@@ -199,9 +199,12 @@ test.describe("the Archive", () => {
 		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("1");
 		await page.locator("#inbox-btn").click();
 		const item = page.locator(".acp-inbox-card .acp-ib-item.is-interrupted");
-		await expect(item.locator(".acp-ib-where")).toHaveText(
-			/^Educación HZ › Archivo › @arq · chat individual · \d\d:\d\d$/,
-		);
+		// Grouped in the agent's project, as «Archivo · @arq».
+		await expect(page.locator(".acp-inbox-card .acp-inbox-proj")).toHaveText(["Educación HZ"]);
+		await expect(page.locator(".acp-inbox-card .acp-inbox-topic-title")).toHaveText([
+			"Archivo · @arq",
+		]);
+		await expect(item.locator(".acp-ib-where")).toHaveText(/^@arq · \d\d:\d\d$/);
 		// «Ver en el Archivo»: the agent's chat, the message highlighted.
 		await item.getByRole("button", { name: "Ver en el Archivo" }).click();
 		await expect(page).toHaveURL(new RegExp(`${LIST}/@arq$`));
@@ -233,6 +236,7 @@ test.describe("the Archive", () => {
 		await expect(item).toContainText("Ordená el README");
 		await expect(item.getByRole("button", { name: "Revisar", exact: true })).toBeVisible();
 		await expect(item.getByRole("button", { name: /^Ver en/ })).toHaveCount(0);
+		await expect(page.locator(".acp-inbox-card .acp-inbox-proj")).toHaveText(["Sin proyecto"]);
 	});
 
 	test("a phone: leaving a topic or the Archive for a session hides the header's project slot", async ({

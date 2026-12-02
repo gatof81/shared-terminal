@@ -94,12 +94,17 @@ test.describe("sidebar: agents and their state", () => {
 		await head.locator(".sgroup-toggle").click();
 		await expect(app.sessionRow("hz-architect")).toBeHidden();
 		const flag = head.locator(".sgroup-asks");
-		// How many wait, then who (for a screen reader, through aria-describedby).
-		await expect(flag).toHaveText(/^●3 — 3 agentes te esperan: .*@arq: esperando tu respuesta/);
+		// How many wait (the warn pill, as a project row's), then who (for a
+		// screen reader, through aria-describedby).
+		await expect(flag).toHaveClass(/psig-pill psig-waits/);
+		await expect(flag).toHaveText(/^3 — 3 agentes te esperan: .*@arq: esperando tu respuesta/);
 		// The folded heading's chevron says it to a screen reader (Tab through headings).
 		await expect(head.locator(".sgroup-toggle")).toHaveAccessibleDescription(
 			/agentes te esperan: .*@arq: esperando tu respuesta/,
 		);
+		// Open, the rows say it themselves: no pill on the heading.
+		await head.locator(".sgroup-toggle").click();
+		await expect(flag).toHaveCount(0);
 	});
 
 	test("a just-started session whose runner has not connected says 'iniciando', not 'sin señal'", async ({

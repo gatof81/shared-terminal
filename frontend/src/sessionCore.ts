@@ -63,7 +63,7 @@ import {
 	projectsLoaded,
 	projectsLoadFailed,
 } from "./projectDirectory.js";
-import { paintProjectSignals, projectSignals } from "./projectSignals.js";
+import { paintProjectSignals, pillText, projectSignals } from "./projectSignals.js";
 import {
 	clear as clearRoute,
 	isUnknownAddress,
@@ -597,7 +597,8 @@ function paintAgentStatus(): void {
 	for (const head of sessionList.querySelectorAll<HTMLElement>(".sgroup-head")) {
 		const group = head.parentElement?.dataset.group ?? "";
 		if (group === PROJECTS_GROUP) continue;
-		const who = asking.get(group);
+		// Only folded: open, its rows say it themselves.
+		const who = head.parentElement?.classList.contains("collapsed") ? asking.get(group) : undefined;
 		setGroupFlag(
 			head,
 			who?.length ?? 0,
@@ -610,8 +611,8 @@ function paintAgentStatus(): void {
 }
 
 /**
- * A section heading's "●N" (instead of its count): N things wait for the
- * person in it, visible with the section folded. 0 removes it.
+ * A folded section heading's warn pill (instead of its count): N things wait
+ * for the person in it — the same pill as a project row's. 0 removes it.
  */
 function setGroupFlag(head: HTMLElement, n: number, text: string): void {
 	const group = head.parentElement?.dataset.group ?? "";
@@ -626,11 +627,11 @@ function setGroupFlag(head: HTMLElement, n: number, text: string): void {
 	}
 	if (!flag) {
 		flag = document.createElement("span");
-		flag.className = "sgroup-asks";
+		flag.className = "sgroup-asks psig-pill psig-waits";
 		flag.id = `sgroup-asks-${group.replace(/[^a-zA-Z0-9-]/g, "_")}`;
 		head.querySelector(".sgroup-count")?.before(flag);
 	}
-	flag.textContent = `●${n}`;
+	flag.textContent = pillText(n);
 	flag.title = text;
 	// Read through aria-describedby: its visible word plus who waits.
 	const detail = document.createElement("span");
@@ -808,7 +809,7 @@ function buildProjectRow(projectId: string, name: string): HTMLElement {
 	return a;
 }
 
-/** Each project row's dot and pill; Proyectos folded says what waits in all of them. */
+/** Each project row's dot, bold and pill; Proyectos folded says what waits in all of them. */
 function paintProjectRows(): void {
 	let waits = 0;
 	for (const a of sessionList.querySelectorAll<HTMLElement>("a.project-row[data-project-id]")) {
