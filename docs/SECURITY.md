@@ -426,6 +426,12 @@ that is already running, without the value passing through the chat or the model
 - **The command's own output**: what `st secret run -- <cmd>` prints goes to the agent unfiltered
   (and from there to the model's context).
 - The person's own messages are not redacted (only an edit of a waiting message is, as listed above).
+- **Shared files** (`st share`, docs/ACP_AGENTS.md §4e) are a way out for a value too, and are only
+  partly checked: a TEXT type (md, txt, log, json, csv, svg) carrying a live value verbatim is refused
+  (`422 contains-secret`, not redacted — the bytes are the file's address). Not checked: binary types
+  (a zip — an `.env` inside it —, a PDF, an image's metadata such as EXIF or PNG `tEXt` chunks), and a
+  value a text format escaped (a JSON string with `"` or `\` in it), besides the transformed and short
+  values above.
 
 ## Optional: docker-socket-proxy
 

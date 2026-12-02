@@ -20,6 +20,7 @@
     "backup": "node --disable-warning=ExperimentalWarning dist/backup.js backup",
     "images:pins": "node dist/imagePinsCli.js",
     "restore": "node --disable-warning=ExperimentalWarning dist/backup.js restore",
+    "shared:collect": "node --disable-warning=ExperimentalWarning dist/acp/shared.js",
     "backup:harden": "node --disable-warning=ExperimentalWarning dist/backup.js harden",
     "docker:build-session": "../scripts/build-session-image.sh"
   },

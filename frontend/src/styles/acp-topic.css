@@ -839,9 +839,18 @@ button.acp-rs-check:hover {
 	.modal.acp-inbox .modal-backdrop {
 		display: none;
 	}
+	/* The whole screen (#896 H6): pinned to the viewport's four sides, so no
+	   margin or scrollbar width leaves the view underneath showing. */
+	/* Height from --app-vh, not inset/dvh: the iOS layout viewport does not
+	   shrink for the soft keyboard (modal.css), and question cards here have
+	   inputs whose send button would end up under it. */
 	.acp-inbox-card {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
 		margin: 0;
-		width: 100vw;
+		width: auto;
 		max-width: none;
 		height: var(--app-vh, 100dvh);
 		max-height: none;
@@ -1026,11 +1035,13 @@ button.acp-rs-check:hover {
 }
 
 /* Pendientes from the header's icon (wide): under the icon, on the right. */
-.modal.acp-inbox.from-header {
-	justify-content: flex-end;
-}
-.modal.acp-inbox.from-header .acp-inbox-card {
-	margin: 56px 8px 0 0;
+@media (min-width: 769px) {
+	.modal.acp-inbox.from-header {
+		justify-content: flex-end;
+	}
+	.modal.acp-inbox.from-header .acp-inbox-card {
+		margin: 56px 8px 0 0;
+	}
 }
 
 /* A phone (≤ 760 px): the review takes the screen; «Cerrar» stays in view. */

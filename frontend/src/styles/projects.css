@@ -466,14 +466,35 @@ body.project-page-on #actions-btn {
 .session-avatar::before {
   content: attr(data-initial);
 }
-.sidebar-tree .session-list-grouped .session-agent-status.chip,
-.sidebar-tree .session-list-grouped .session-state.chip {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--chip);
+/* An agent's row, as the rail's (#896 H13): the face with its state's dot,
+   «@name» over the state in grey; only what waits for the person in warn. */
+.session-avatar {
+  position: relative;
+}
+.sidebar-tree .session-list-grouped .session-agent-col {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+.sidebar-tree .session-list-grouped .session-agent-item .session-select {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.sidebar-tree .session-list-grouped .session-agent-col .session-meta {
+  max-width: 100%;
+}
+.sidebar-tree .session-list-grouped .session-agent-status,
+.sidebar-tree .session-list-grouped .session-agent-line-state {
+  font-size: var(--fs-xs, 0.8125rem);
+  font-weight: 400;
+  color: var(--c-muted);
+}
+.sidebar-tree .session-list-grouped .session-agent-line-state.tone-err {
+  color: var(--c-err);
 }
 /* What needs the person (a question, a login) stands out. */
 .sidebar-tree .session-list-grouped .session-agent-status.asks {
+  color: var(--c-warn);
   font-weight: 600;
 }
 /* Selection: the accent background and a 3-px bar on the left. */

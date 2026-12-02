@@ -95,7 +95,9 @@ describe("listSubscriptionsForUser", () => {
 		const subs = await listSubscriptionsForUser("u1");
 		expect(subs).toHaveLength(1);
 		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
-		expect(sql).toMatch(/SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = \?/);
+		expect(sql).toMatch(
+			/SELECT endpoint, p256dh, auth, prefs FROM push_subscriptions WHERE user_id = \?/,
+		);
 		expect(params).toEqual(["u1"]);
 	});
 });
