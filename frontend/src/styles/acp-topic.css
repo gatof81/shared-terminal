@@ -26,6 +26,11 @@
 	overflow-x: auto;
 	scrollbar-width: none;
 }
+/* A browser that knows only the -webkit- rules (an older Safari) would draw
+   base.css's 10-px bar here: hidden the same way as Files' breadcrumbs. */
+.acp-to-chips::-webkit-scrollbar {
+	display: none;
+}
 .acp-to-empty {
 	font-size: var(--fs-s);
 	color: var(--c-muted);
