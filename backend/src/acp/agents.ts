@@ -26,6 +26,7 @@ import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
+import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
 import { type Wait, waitReasons } from "./waitReason.js";
 
 /** Slots an agent runs: 1..max_concurrency (bounded, whatever the row says). */
@@ -961,11 +962,13 @@ export class AcpAgents {
 		/** The task it is part of (v29). */
 		taskId?: number | null;
 	}): Promise<{ message: MessageRow; replayed: boolean }> {
+		// An agent's (or Shared Terminal's) text, never the person's own post.
+		const body = m.from === "owner" ? m.body : await redactSecrets(m.ownerUserId, m.body);
 		const params = [
 			m.ownerUserId,
 			m.from,
 			m.to,
-			m.body,
+			body,
 			m.projectId ?? null,
 			m.depth ?? 0,
 			m.clientId ?? null,
@@ -1269,8 +1272,9 @@ export class AcpAgents {
 		id: number,
 		slot: number,
 		note: string,
-		body: string,
+		rawBody: string,
 	): Promise<MessageRow | null> {
+		const body = await redactSecrets(agent.owner_user_id, rawBody);
 		await dbQuery(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id)
 			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id
@@ -1341,6 +1345,13 @@ export class AcpAgents {
 	): Promise<MessageRow | null> {
 		// A sign of life: the turn it ends may have been silent for long.
 		this.touch(agent.agent_id);
+		// Before the UPDATE: the reply v22's trigger copies from it is redacted too.
+		const redact = await redactorFor(agent.owner_user_id);
+		s = {
+			...s,
+			text: typeof s.text === "string" ? redact(s.text) : s.text,
+			note: typeof s.note === "string" ? redact(s.note) : s.note,
+		};
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = ?, result_text = ?, stop_reason = ?, note = ?, finished_at = ${NOW}
 			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
@@ -1452,7 +1463,7 @@ export class AcpAgents {
 	 * row, same place in the queue. Never one that had an attempt: the agent may
 	 * have worked on the old text.
 	 */
-	edit(
+	async edit(
 		base: MessageRow,
 		body: string,
 		group: boolean,
@@ -1461,7 +1472,7 @@ export class AcpAgents {
 			base,
 			group,
 			`body = ?, edited_at = ${NOW}`,
-			[body],
+			[await redactSecrets(base.owner_user_id, body)],
 			"from_id = 'owner' AND attempts = 0",
 		);
 	}
@@ -1650,7 +1661,12 @@ export class AcpAgents {
 			`INSERT INTO agent_questions (owner_user_id, agent, message_id, request, state)
 			 VALUES (?1, ?2, (SELECT id FROM agent_messages WHERE owner_user_id = ?1 AND to_id = ?2 AND id = ?3 AND state = 'running'), ?4, 'open')
 			 RETURNING *`,
-			[agent.owner_user_id, agent.name, messageId, JSON.stringify(request)],
+			[
+				agent.owner_user_id,
+				agent.name,
+				messageId,
+				JSON.stringify(redactDeep(await redactorFor(agent.owner_user_id), request)),
+			],
 		);
 		return this.publishedQuestion(r.results[0]) as QuestionRow;
 	}

@@ -5295,6 +5295,7 @@ describe("project secrets (#892)", () => {
 	const SIDS: Record<string, string> = {
 		sec: "f2000000-0000-4000-8000-000000000001",
 		lejano: "f2000000-0000-4000-8000-000000000002",
+		sec2: "f2000000-0000-4000-8000-000000000003",
 	};
 	const frames: string[] = [];
 	const responses: string[] = [];
@@ -5331,7 +5332,7 @@ describe("project secrets (#892)", () => {
 			db.prepare(
 				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
 			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
-			const a = await acp.create(sid, OWNER, name, { projectId: name === "sec" ? PS : PO });
+			const a = await acp.create(sid, OWNER, name, { projectId: name === "lejano" ? PO : PS });
 			tokens[name] = acp.tokenFor(a.agent_id);
 		}
 	});
@@ -5474,6 +5475,120 @@ describe("project secrets (#892)", () => {
 		).run();
 		expect(count("p-sec-arch")).toBe(0);
 		expect(count(PS)).toBe(kept);
+	});
+
+	it("redaction (PR2): every place an agent's text enters stores and publishes `[secreto:NAME]`", async () => {
+		const SECRET = "s3cr3t-value-for-redaction";
+		const SHORT = "abc1234"; // under 8: never redacted
+		await ownerCall("POST", `/projects/${PS}/secrets`, { name: "API_KEY", value: SECRET });
+		await ownerCall("POST", `/projects/${PS}/secrets`, { name: "API", value: SECRET.slice(0, 12) });
+		await ownerCall("POST", `/projects/${PS}/secrets`, { name: "PIN", value: SHORT });
+		const said = `uso ${SECRET} y ${SHORT}`;
+		const want = `uso [secreto:API_KEY] y ${SHORT}`;
+		const msgRow = (id: number) =>
+			db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id) as Record<string, string>;
+
+		// 1. A send (st send), from the session of the message it runs.
+		const run = await claim("sec");
+		const sent = await call(as("sec"), "POST", "/messages", { to: "sec2", body: said });
+		expect(sent.status).toBe(201);
+		expect(msgRow(sent.body.id).body).toBe(want);
+		// 2. A question to the person (AskUserQuestion), its request JSON.
+		const q = await call(as("sec"), "POST", "/runner/questions", {
+			messageId: run,
+			request: { message: said, requestedSchema: { properties: { a: { title: SECRET } } } },
+		});
+		expect(q.status).toBe(201);
+		expect(q.body.request).not.toContain(SECRET);
+		expect(JSON.parse(q.body.request).message).toBe(want);
+		db.prepare("UPDATE agent_questions SET state = 'withdrawn' WHERE id = ?").run(q.body.id);
+		// 3. Live activity (/ws/acp and what the feeds retain).
+		const at = frames.length;
+		expect(
+			(
+				await call(as("sec"), "POST", "/runner/activity", {
+					events: [{ kind: "text", text: said }],
+				})
+			).status,
+		).toBe(204);
+		expect(frames.slice(at).join("")).toContain("[secreto:API_KEY]");
+		const secId = (
+			db.prepare("SELECT agent_id FROM acp_agents WHERE name = 'sec'").get() as { agent_id: string }
+		).agent_id;
+		expect(JSON.stringify(acp.activitySince(secId))).toContain("[secreto:API_KEY]");
+		expect(JSON.stringify(acp.activitySince(secId))).not.toContain(SECRET);
+		// 4. A task's title, description and blocked reason, written by an agent.
+		const t = await call(as("sec"), "POST", "/tasks", { title: said, description: said });
+		expect(t.status).toBeLessThan(300);
+		const task = t.body.task ?? t.body;
+		expect([task.title, task.description]).toEqual([want, want]);
+		// 5. The result, before the UPDATE: the person's message and its row.
+		const res = await call(as("sec"), "POST", `/runner/messages/${run}/result`, {
+			state: "done",
+			text: said,
+		});
+		expect(res.status).toBe(200);
+		expect(msgRow(run).result_text).toBe(want);
+		// 6. An agent's request answered: the reply the trigger copies is redacted too.
+		const consult = Number(sent.body.id);
+		db.prepare(
+			"UPDATE agent_messages SET state = 'running', slot = 1, started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), attempts = 1 WHERE id = ?",
+		).run(consult);
+		await call(as("sec2"), "POST", `/runner/messages/${consult}/result`, {
+			state: "done",
+			text: said,
+		});
+		const reply = db
+			.prepare("SELECT * FROM agent_messages WHERE reply_to = ? AND kind = 'reply'")
+			.get(consult) as Record<string, string>;
+		expect(reply.body).toContain("[secreto:API_KEY]");
+		expect(reply.body).not.toContain(SECRET);
+		// 7. The recovery report of an interrupted run, and its note.
+		const cut = await claim("sec");
+		const rep = await call(as("sec"), "POST", `/runner/messages/${cut}/interrupted`, {
+			note: `cortado ${SECRET}`,
+			body: said,
+		});
+		expect(rep.status).toBe(200);
+		expect(msgRow(rep.body.id).body).toBe(want);
+		expect(msgRow(cut).note).toBe("cortado [secreto:API_KEY]");
+		finish("sec", rep.body.id);
+		// 8. An edit of a message that waits.
+		const pending = await call(owner, "POST", "/messages", { to: "sec2", body: "texto" });
+		const ed = await call(owner, "POST", `/messages/${pending.body.id}/edit`, { body: said });
+		expect(ed.body.body).toBe(want);
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done' WHERE to_id = 'sec2' AND state = 'pending'",
+		).run();
+		// A replaced value is redacted from the next write on; the old one no longer.
+		await ownerCall("PUT", `/projects/${PS}/secrets/API_KEY`, { value: "brand-new-value-42" });
+		const run2 = await claim("sec");
+		const again = await call(as("sec"), "POST", "/messages", {
+			to: "sec2",
+			body: "brand-new-value-42 / s3cr3t-value",
+		});
+		expect(msgRow(again.body.id).body).toBe("[secreto:API_KEY] / [secreto:API]");
+		finish("sec", run2);
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done' WHERE to_id = 'sec2' AND state = 'pending'",
+		).run();
+
+		// Nowhere in the messages, the questions or any frame.
+		const stored = JSON.stringify(
+			db
+				.prepare("SELECT body, result_text, note FROM agent_messages WHERE owner_user_id = ?")
+				.all(OWNER),
+		);
+		for (const text of [
+			stored,
+			JSON.stringify(db.prepare("SELECT request FROM agent_questions").all()),
+			...frames,
+		]) {
+			expect(text).not.toContain(SECRET);
+			expect(text).not.toContain("brand-new-value-42");
+		}
+		for (const n of ["API_KEY", "API", "PIN"])
+			await ownerCall("DELETE", `/projects/${PS}/secrets/${n}`);
 	});
 
 	it("deleted: the next run no longer has it; no value in any owner answer nor any /ws/acp frame", async () => {

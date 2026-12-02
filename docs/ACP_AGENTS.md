@@ -706,6 +706,9 @@ running, without the value passing through the chat, the model or the database i
   command gets the values in its environment, its exit code and signals go through. A variable used
   inside the command is written `st secret run -- sh -c '… "$NAME" …'` (unquoted, the agent's shell
   expands it empty before `st` starts). The protocol text says so.
+- Redaction (`redactSecrets`): an agent's text is stored and published with every value of 8+ chars
+  of the owner's secrets as `[secreto:NAME]` — sends, results, recovery reports, edits, questions, task
+  texts and `/ws/acp` activity (docs/SECURITY.md → Project secrets).
 - It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
 
 ## 5. Agent ↔ agent: the `st` CLI

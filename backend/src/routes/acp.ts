@@ -35,7 +35,13 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
-import { cleanSecretName, ProjectSecrets, SecretError } from "../acp/projectSecrets.js";
+import {
+	cleanSecretName,
+	ProjectSecrets,
+	redactDeep,
+	redactorFor,
+	SecretError,
+} from "../acp/projectSecrets.js";
 import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
 import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
@@ -1588,9 +1594,13 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const events = (req.body as { events?: unknown })?.events;
 			if (!Array.isArray(events))
 				return void res.status(400).json({ error: "events must be an array" });
+			// Redacted before it is kept or reaches /ws/acp (#892).
+			const redact = await redactorFor(agent.owner_user_id);
 			acp.pushActivity(
 				agent,
-				events.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null),
+				events
+					.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null)
+					.map((e) => redactDeep(redact, e)),
 			);
 			res.status(204).end();
 		}),

@@ -70,6 +70,83 @@ function cleanValue(v: unknown): string {
 	return v;
 }
 
+// ── Redaction (#892 PR2) ───────────────────────────────────────────────────
+// A net against ACCIDENTAL exposure, not a boundary: every place an agent's
+// text enters (a send, a result, a recovery report, a question, a task's
+// title/description/reason, the live activity) passes through it before it is
+// stored or published, so a value the agent echoed lands as `[secreto:NAME]`.
+// Only values of 8+ characters (a shorter one would mangle ordinary text),
+// longest first (a value that contains another is replaced whole). It cannot
+// see a transformed value (base64, a slice) — docs/SECURITY.md.
+
+/** Shortest value redacted. */
+export const REDACT_MIN = 8;
+
+type Redactor = (text: string) => string;
+const identity: Redactor = (t) => t;
+/** Decrypted values per owner, in memory only, dropped on every change to that owner's secrets. */
+const redactors = new Map<string, Promise<Redactor>>();
+
+function forget(ownerUserId: string): void {
+	redactors.delete(ownerUserId);
+}
+
+async function buildRedactor(ownerUserId: string): Promise<Redactor> {
+	const r = await dbQuery<SecretRow>("SELECT * FROM project_secrets WHERE owner_user_id = ?", [
+		ownerUserId,
+	]);
+	const pairs: Array<[string, string]> = [];
+	for (const s of r.results) {
+		const v = decryptSecret(s);
+		if (v.length >= REDACT_MIN) pairs.push([v, s.name]);
+	}
+	if (!pairs.length) return identity;
+	pairs.sort((a, b) => b[0].length - a[0].length);
+	return (text) => {
+		let out = text;
+		for (const [value, name] of pairs)
+			if (out.includes(value)) out = out.split(value).join(`[secreto:${name}]`);
+		return out;
+	};
+}
+
+/**
+ * The owner's redactor (every project's values: an agent may echo another
+ * project's value it saw). Loaded once and kept until a secret changes. A
+ * load that fails is not kept, and fails the write that asked for it: text is
+ * never stored unredacted because the redactor could not be built.
+ */
+export async function redactorFor(ownerUserId: string): Promise<Redactor> {
+	let p = redactors.get(ownerUserId);
+	if (!p) {
+		p = buildRedactor(ownerUserId);
+		redactors.set(ownerUserId, p);
+		p.catch(() => {
+			if (redactors.get(ownerUserId) === p) forget(ownerUserId);
+		});
+	}
+	return p;
+}
+
+/** `redactorFor` applied to one text. */
+export async function redactSecrets(ownerUserId: string, text: string): Promise<string> {
+	return (await redactorFor(ownerUserId))(text);
+}
+
+/** Every string inside a JSON-like value, redacted (a question's request, an activity event). */
+export function redactDeep<T>(r: Redactor, v: T): T {
+	if (typeof v === "string") return r(v) as T;
+	if (Array.isArray(v)) return v.map((x) => redactDeep(r, x)) as T;
+	if (v && typeof v === "object")
+		return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(r, x)])) as T;
+	return v;
+}
+
+/** Test-only: drop every cached redactor. */
+export function _clearRedactorsForTesting(): void {
+	redactors.clear();
+}
+
 export class ProjectSecrets {
 	/** The person's view: names and times, never a value. */
 	async list(ownerUserId: string, projectId: string) {
@@ -85,8 +162,20 @@ export class ProjectSecrets {
 		}));
 	}
 
+	// Each change drops the owner's redactor AFTER its statement (whatever its
+	// outcome): a redactor being built meanwhile is dropped with it, and the
+	// next one reads what the statement left.
+
 	/** New name only: 409 `secret-exists` (replacing is `replace`, explicitly). */
 	async create(ownerUserId: string, projectId: string, body: unknown) {
+		try {
+			return await this.#create(ownerUserId, projectId, body);
+		} finally {
+			forget(ownerUserId);
+		}
+	}
+
+	async #create(ownerUserId: string, projectId: string, body: unknown) {
 		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
 		const name = cleanSecretName(b.name);
 		const enc = encryptSecret(cleanValue(b.value));
@@ -121,6 +210,14 @@ export class ProjectSecrets {
 	}
 
 	async replace(ownerUserId: string, projectId: string, rawName: string, body: unknown) {
+		try {
+			return await this.#replace(ownerUserId, projectId, rawName, body);
+		} finally {
+			forget(ownerUserId);
+		}
+	}
+
+	async #replace(ownerUserId: string, projectId: string, rawName: string, body: unknown) {
 		const name = cleanSecretName(rawName);
 		const enc = encryptSecret(cleanValue((body as { value?: unknown } | null)?.value));
 		const r = await dbQuery<{ name: string }>(
@@ -133,6 +230,14 @@ export class ProjectSecrets {
 	}
 
 	async remove(ownerUserId: string, projectId: string, rawName: string): Promise<void> {
+		try {
+			return await this.#remove(ownerUserId, projectId, rawName);
+		} finally {
+			forget(ownerUserId);
+		}
+	}
+
+	async #remove(ownerUserId: string, projectId: string, rawName: string): Promise<void> {
 		const name = cleanSecretName(rawName);
 		const r = await dbQuery<{ name: string }>(
 			"DELETE FROM project_secrets WHERE owner_user_id = ? AND project_id = ? AND name = ? RETURNING name",
