@@ -4926,6 +4926,8 @@ describe("ACP definitive deletion (#13): an archived topic, the Archive", () => 
 		expect(r.body).toEqual({
 			error: "in-use",
 			reasons: ["message-active", "question-open", "work-open", "task-open"],
+			// Only the open one: the topic's done task is not a reason.
+			taskIds: [open],
 		});
 		expect(count("agent_messages WHERE conversation_id = ?", topic)).toBe(6);
 		// Release each one.
@@ -5132,6 +5134,30 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		).toEqual({ done: [], skipped: [{ id: t[3], reasons: ["not-found"] }] });
 		expect(count("conversations WHERE id = ? AND archived_at IS NULL", t[3])).toBe(1);
 		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(pending);
+	});
+
+	it("a topic held by open tasks is skipped with their ids (taskIds), done ones left out", async () => {
+		const task = (status: string) =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO tasks (owner_user_id, project_id, title, status, conversation_id, created_by, updated_by)
+						 VALUES (?, ?, 't', ?, ?, 'owner', 'owner')`,
+					)
+					.run(OWNER, PB, status, t[4]).lastInsertRowid,
+			);
+		const a = task("todo");
+		task("done");
+		const b = task("doing");
+		const r = await call(owner, "POST", "/conversations/archive", { ids: [t[4]] });
+		expect(r.body).toEqual({
+			done: [],
+			skipped: [{ id: t[4], reasons: ["task-open"], taskIds: [a, b] }],
+		});
+		const one = await call(owner, "POST", `/conversations/${t[4]}/archive`);
+		expect(one.status).toBe(409);
+		expect(one.body).toEqual({ error: "in-use", reasons: ["task-open"], taskIds: [a, b] });
+		db.prepare("UPDATE tasks SET status = 'done' WHERE conversation_id = ?").run(t[4]);
 	});
 
 	it("delete in batch takes only archived topics nothing holds; the rest is reported", async () => {

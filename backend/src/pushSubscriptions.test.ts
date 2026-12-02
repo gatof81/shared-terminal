@@ -88,14 +88,24 @@ describe("upsertSubscription", () => {
 describe("listSubscriptionsForUser", () => {
 	it("selects the endpoint + keys scoped to the user", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
-			results: [{ endpoint: "https://a", p256dh: "k", auth: "a" }],
+			results: [{ endpoint: "https://a", p256dh: "k", auth: "a", prefs: '{"goal":false}' }],
 			success: true,
 			meta: { changes: 0, duration: 0, last_row_id: 0 },
 		});
 		const subs = await listSubscriptionsForUser("u1");
-		expect(subs).toHaveLength(1);
+		// The stored JSON comes back as the full set: a missing key is on.
+		expect(subs).toEqual([
+			{
+				endpoint: "https://a",
+				p256dh: "k",
+				auth: "a",
+				prefs: { question: true, uncertain: true, goal: false, session: true },
+			},
+		]);
 		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
-		expect(sql).toMatch(/SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = \?/);
+		expect(sql).toMatch(
+			/SELECT endpoint, p256dh, auth, prefs FROM push_subscriptions WHERE user_id = \?/,
+		);
 		expect(params).toEqual(["u1"]);
 	});
 });

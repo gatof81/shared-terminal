@@ -124,6 +124,7 @@ export class BellSweeper {
 				if (this.notified.has(s.sessionId)) continue; // already pushed this episode
 				this.notified.add(s.sessionId);
 				await this.sendToUser(s.userId, {
+					kind: "session",
 					title: "Session needs attention",
 					body: `"${s.name}" rang the bell — Claude may have finished or need input.`,
 					sessionId: s.sessionId,

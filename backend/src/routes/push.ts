@@ -5,6 +5,8 @@
  *   GET    /api/push/status      → { enabled, subscribed }
  *   POST   /api/push/subscribe   → 204 (upsert the browser's subscription)
  *   DELETE /api/push/subscribe   → 204 (remove the caller's own row by endpoint; "turn off")
+ *   POST   /api/push/prefs/read  → { prefs } of the caller's own row by endpoint | 404
+ *   PATCH  /api/push/prefs       → { prefs } after merging { endpoint, prefs: {kind: bool} } | 404
  *
  * All under `requireAuth` (mounted in routes.ts). Subscriptions are
  * user-scoped: `upsertSubscription` re-owns the endpoint to the caller,
@@ -18,7 +20,11 @@ import type { AuthedRequest } from "../auth.js";
 import { logger } from "../logger.js";
 import {
 	deleteOwnSubscription,
+	getOwnPrefs,
+	PUSH_KINDS,
+	type PushPrefs,
 	PushQuotaExceededError,
+	patchOwnPrefs,
 	upsertSubscription,
 	userHasSubscription,
 } from "../pushSubscriptions.js";
@@ -125,6 +131,72 @@ export function registerPushRoutes(router: Router, _ctx: RouteContext): void {
 			res.status(204).send();
 		} catch (err) {
 			logger.error(`[push] unsubscribe failed for user ${userId}: ${(err as Error).message}`);
+			res.status(500).json({ error: "Internal server error" });
+		}
+	});
+
+	// ── Notice kinds per subscription (#893 R-B) ───
+	// The endpoint goes in the body, never in a URL: it is a capability, and
+	// URLs end up in logs. A row that is not the caller's is the same 404 as
+	// a missing one.
+	const endpointOf = (req: Request): string | null => {
+		const e = (req.body as { endpoint?: unknown }).endpoint;
+		return typeof e === "string" && e.length > 0 && e.length <= ENDPOINT_MAX ? e : null;
+	};
+
+	router.post("/push/prefs/read", async (req: Request, res: Response) => {
+		const { userId } = req as AuthedRequest;
+		const endpoint = endpointOf(req);
+		if (!endpoint) {
+			res.status(400).json({ error: "body.endpoint is required" });
+			return;
+		}
+		try {
+			const prefs = await getOwnPrefs(userId, endpoint);
+			if (!prefs) {
+				res.status(404).json({ error: "subscription-not-found" });
+				return;
+			}
+			res.json({ prefs });
+		} catch (err) {
+			logger.error(`[push] prefs read failed for user ${userId}: ${(err as Error).message}`);
+			res.status(500).json({ error: "Internal server error" });
+		}
+	});
+
+	router.patch("/push/prefs", async (req: Request, res: Response) => {
+		const { userId } = req as AuthedRequest;
+		const endpoint = endpointOf(req);
+		const raw = (req.body as { prefs?: unknown }).prefs;
+		const patch: Partial<PushPrefs> = {};
+		let valid = !!endpoint && !!raw && typeof raw === "object" && !Array.isArray(raw);
+		if (valid) {
+			const entries = Object.entries(raw as Record<string, unknown>);
+			valid = entries.length > 0;
+			for (const [k, v] of entries) {
+				if (!(PUSH_KINDS as readonly string[]).includes(k) || typeof v !== "boolean") {
+					valid = false;
+					break;
+				}
+				patch[k as keyof PushPrefs] = v;
+			}
+		}
+		if (!valid || !endpoint) {
+			res.status(400).json({
+				error: "invalid-prefs",
+				message: `body: { endpoint, prefs: { ${PUSH_KINDS.join(" | ")}: boolean } }`,
+			});
+			return;
+		}
+		try {
+			const prefs = await patchOwnPrefs(userId, endpoint, patch);
+			if (!prefs) {
+				res.status(404).json({ error: "subscription-not-found" });
+				return;
+			}
+			res.json({ prefs });
+		} catch (err) {
+			logger.error(`[push] prefs update failed for user ${userId}: ${(err as Error).message}`);
 			res.status(500).json({ error: "Internal server error" });
 		}
 	});

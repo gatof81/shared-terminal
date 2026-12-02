@@ -19,7 +19,11 @@
 import webpush from "web-push";
 import { logger } from "./logger.js";
 import { checkPushEndpoint, DEFAULT_PUSH_HOSTS, pushEndpointHosts } from "./pushEndpoint.js";
-import { deleteSubscriptionByEndpoint, listSubscriptionsForUser } from "./pushSubscriptions.js";
+import {
+	deleteSubscriptionByEndpoint,
+	listSubscriptionsForUser,
+	type PushKind,
+} from "./pushSubscriptions.js";
 
 let configured = false;
 let publicKey: string | null = null;
@@ -102,6 +106,8 @@ export function isAllowedPushEndpoint(endpoint: string): boolean {
 /** Payload shape delivered to the service worker. Kept small — push
  *  services cap the encrypted payload (~4 KB) and iOS is stricter. */
 export interface PushPayload {
+	/** What kind of notice it is: a subscription that turned it off gets nothing. */
+	kind: PushKind;
 	title: string;
 	body: string;
 	/** Session the notification is about — the SW uses it to focus/open
@@ -131,10 +137,13 @@ export async function sendToUser(userId: string, payload: PushPayload): Promise<
 		);
 		return;
 	}
-	if (subs.length === 0) return;
+	// Filtered here, not in the service worker: a push it receives and does
+	// not show is a "silent push" (Safari may revoke the subscription).
+	const wanted = subs.filter((s) => s.prefs[payload.kind]);
+	if (wanted.length === 0) return;
 	const body = JSON.stringify(payload);
 	await Promise.all(
-		subs.map(async (sub) => {
+		wanted.map(async (sub) => {
 			// Rows stored before #566 (or before the list was narrowed) are
 			// checked again here: never sent to, but kept — the row is the
 			// user's, and dropping it is not this sweep's call. The reason is

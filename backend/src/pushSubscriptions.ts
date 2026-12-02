@@ -37,6 +37,23 @@ export interface PushSubscriptionRow {
 	auth: string;
 }
 
+/** The notice kinds a subscription can turn off (#893 R-B). */
+export const PUSH_KINDS = ["question", "uncertain", "goal", "session"] as const;
+export type PushKind = (typeof PUSH_KINDS)[number];
+export type PushPrefs = Record<PushKind, boolean>;
+
+/** The stored JSON as the full set: a missing or non-boolean key is on. */
+export function parsePrefs(raw: string | null | undefined): PushPrefs {
+	let o: Record<string, unknown> = {};
+	try {
+		const v = JSON.parse(raw ?? "{}") as unknown;
+		if (v && typeof v === "object" && !Array.isArray(v)) o = v as Record<string, unknown>;
+	} catch {
+		// Unparseable: everything on, as a fresh row.
+	}
+	return Object.fromEntries(PUSH_KINDS.map((k) => [k, o[k] !== false])) as PushPrefs;
+}
+
 /**
  * Upsert a subscription for `userId`. Keyed on the UNIQUE `endpoint`:
  * ON CONFLICT re-points the row to this user and refreshes the keys (a
@@ -68,18 +85,50 @@ export async function upsertSubscription(userId: string, sub: PushSubscriptionRo
 		"INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth) " +
 			"VALUES (?, ?, ?, ?, ?) " +
 			"ON CONFLICT(endpoint) DO UPDATE SET " +
+			// Another account taking the browser starts from the defaults:
+			// the previous one's choices are not its own.
+			"prefs = CASE WHEN user_id = excluded.user_id THEN prefs ELSE '{}' END, " +
 			"user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth",
 		[randomUUID(), userId, sub.endpoint, sub.p256dh, sub.auth],
 	);
 }
 
-/** Every subscription owned by `userId` — the send fan-out set. */
-export async function listSubscriptionsForUser(userId: string): Promise<PushSubscriptionRow[]> {
-	const result = await dbQuery<PushSubscriptionRow>(
-		"SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?",
+/** Every subscription owned by `userId` — the send fan-out set, with its prefs. */
+export async function listSubscriptionsForUser(
+	userId: string,
+): Promise<Array<PushSubscriptionRow & { prefs: PushPrefs }>> {
+	const result = await dbQuery<PushSubscriptionRow & { prefs: string }>(
+		"SELECT endpoint, p256dh, auth, prefs FROM push_subscriptions WHERE user_id = ?",
 		[userId],
 	);
-	return result.results;
+	return result.results.map((r) => ({ ...r, prefs: parsePrefs(r.prefs) }));
+}
+
+/** The caller's own subscription's prefs; null when the endpoint is not theirs. */
+export async function getOwnPrefs(userId: string, endpoint: string): Promise<PushPrefs | null> {
+	const r = await dbQuery<{ prefs: string }>(
+		"SELECT prefs FROM push_subscriptions WHERE endpoint = ? AND user_id = ?",
+		[endpoint, userId],
+	);
+	return r.results[0] ? parsePrefs(r.results[0].prefs) : null;
+}
+
+/**
+ * Changes some kinds of the caller's own subscription, in one statement
+ * (`json_patch` merges, so two devices' — or two tabs' — changes of
+ * different kinds never undo each other). Null when the endpoint is not theirs.
+ */
+export async function patchOwnPrefs(
+	userId: string,
+	endpoint: string,
+	patch: Partial<PushPrefs>,
+): Promise<PushPrefs | null> {
+	const r = await dbQuery<{ prefs: string }>(
+		"UPDATE push_subscriptions SET prefs = json_patch(prefs, ?) " +
+			"WHERE endpoint = ? AND user_id = ? RETURNING prefs",
+		[JSON.stringify(patch), endpoint, userId],
+	);
+	return r.results[0] ? parsePrefs(r.results[0].prefs) : null;
 }
 
 /**

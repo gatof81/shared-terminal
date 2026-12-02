@@ -64,6 +64,7 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 			void (async () => {
 				const m = q.message_id ? await acp.message(owner, q.message_id).catch(() => null) : null;
 				await deliver(owner, {
+					kind: "question",
 					title: `@${q.agent} te pregunta`,
 					body: questionText(q),
 					url: placeOf(m),
@@ -74,6 +75,7 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 			const m = ev.message;
 			if (m.reviewed_at || !once(`uncertain:${m.id}`)) return;
 			void deliver(owner, {
+				kind: "uncertain",
 				title: "Ejecución interrumpida",
 				body: `@${m.to_id} no terminó un mensaje: revisalo.`,
 				url: placeOf(m),
@@ -94,6 +96,7 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 			if (t.doneBy === "owner") return;
 			if (!once(`goal-done:${t.id}`)) return;
 			void deliver(owner, {
+				kind: "goal",
 				title: "Objetivo terminado",
 				body: clip(typeof t.title === "string" ? t.title : ""),
 				url:

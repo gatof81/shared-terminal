@@ -92,7 +92,12 @@ export type InUseReason = "message-active" | "question-open" | "work-open" | "ta
 /** Why a topic of a batch was left as it was (`{done, skipped}`). */
 export type SkipReason = InUseReason | "not-found" | "not-archived" | "retry";
 
-export type BatchResult = { done: string[]; skipped: Array<{ id: string; reasons: SkipReason[] }> };
+/** `taskIds` only with `task-open`: the open tasks naming the topic, so a
+ *  client links to them without another read. */
+export type BatchResult = {
+	done: string[];
+	skipped: Array<{ id: string; reasons: SkipReason[]; taskIds?: number[] }>;
+};
 
 /** Most ids one batch call takes (a page of topics, with room). */
 export const BATCH_MAX = 500;
@@ -114,6 +119,9 @@ const BUSY: Record<InUseReason, string> = {
 		AND t.status != 'done' AND t.conversation_id = c.id)`,
 };
 const REASONS = Object.keys(BUSY) as InUseReason[];
+// The ids behind `task-open` (same condition), for the skipped entry.
+const OPEN_TASK_IDS = `(SELECT json_group_array(t.id) FROM tasks t WHERE t.owner_user_id = c.owner_user_id
+	AND t.project_id = c.project_id AND t.status != 'done' AND t.conversation_id = c.id)`;
 const FREE = `NOT (${REASONS.map((k) => BUSY[k]).join(" OR ")})`;
 // A topic of an archived project is the same 404 as a missing one (`get`).
 const LIVE_PROJECT = `EXISTS (SELECT 1 FROM projects p WHERE p.project_id = c.project_id
@@ -246,7 +254,10 @@ function refusalOf(s: BatchResult["skipped"][number] | undefined): ConversationE
 	const reasons = s?.reasons ?? ["not-found"];
 	if (reasons[0] === "not-found") return new ConversationError(404, "conversation-not-found");
 	if (reasons[0] === "not-archived") return new ConversationError(409, "not-archived");
-	return new ConversationError(409, "in-use", { reasons: reasons.filter((r) => r !== "retry") });
+	return new ConversationError(409, "in-use", {
+		reasons: reasons.filter((r) => r !== "retry"),
+		...(s?.taskIds ? { taskIds: s.taskIds } : {}),
+	});
 }
 
 export class AcpConversations {
@@ -438,9 +449,10 @@ export class AcpConversations {
 		const rest = ids.filter((id) => !done.includes(id));
 		if (!rest.length) return [];
 		const r = await dbQuery<
-			{ id: string; archived_at: string | null } & Record<InUseReason, number>
+			{ id: string; archived_at: string | null; task_ids: string } & Record<InUseReason, number>
 		>(
-			`SELECT c.id, c.archived_at, ${REASONS.map((k) => `${BUSY[k]} AS "${k}"`).join(", ")}
+			`SELECT c.id, c.archived_at, ${OPEN_TASK_IDS} AS task_ids,
+			 ${REASONS.map((k) => `${BUSY[k]} AS "${k}"`).join(", ")}
 			 FROM conversations c WHERE ${IN_BATCH} AND ${LIVE_PROJECT}`,
 			[ownerUserId, JSON.stringify(rest)],
 		);
@@ -450,7 +462,11 @@ export class AcpConversations {
 			if (!c) return { id, reasons: ["not-found"] };
 			if (mustBeArchived && !c.archived_at) return { id, reasons: ["not-archived"] };
 			const busy = REASONS.filter((k) => Number(c[k]) === 1);
-			return { id, reasons: busy.length ? busy : ["retry"] };
+			if (!busy.length) return { id, reasons: ["retry"] };
+			if (!busy.includes("task-open")) return { id, reasons: busy };
+			// Read in the same statement as the flag, so it is never empty with it.
+			const taskIds = (JSON.parse(c.task_ids) as number[]).sort((a, b) => a - b);
+			return { id, reasons: busy, taskIds };
 		});
 	}
 

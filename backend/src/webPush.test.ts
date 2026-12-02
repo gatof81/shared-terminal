@@ -21,6 +21,8 @@ import {
 	sendToUser,
 } from "./webPush.js";
 
+const ON = { question: true, uncertain: true, goal: true, session: true };
+
 function setOrDelete(name: string, value?: string): void {
 	if (value === undefined) {
 		delete process.env[name];
@@ -83,16 +85,21 @@ describe("sendToUser", () => {
 	it("is a no-op when push is disabled", async () => {
 		setEnv(undefined, undefined, undefined);
 		configureWebPush();
-		await sendToUser("u1", { title: "t", body: "b", sessionId: "s1" });
+		await sendToUser("u1", { kind: "session", title: "t", body: "b", sessionId: "s1" });
 		expect(subStubs.listSubscriptionsForUser).not.toHaveBeenCalled();
 	});
 
 	it("sends the JSON payload to every subscription", async () => {
 		subStubs.listSubscriptionsForUser.mockResolvedValueOnce([
-			{ endpoint: "https://fcm.googleapis.com/fcm/send/a", p256dh: "k1", auth: "a1" },
-			{ endpoint: "https://fcm.googleapis.com/fcm/send/b", p256dh: "k2", auth: "a2" },
+			{ endpoint: "https://fcm.googleapis.com/fcm/send/a", p256dh: "k1", auth: "a1", prefs: ON },
+			{ endpoint: "https://fcm.googleapis.com/fcm/send/b", p256dh: "k2", auth: "a2", prefs: ON },
 		]);
-		await sendToUser("u1", { title: "Done", body: "Claude finished", sessionId: "s1" });
+		await sendToUser("u1", {
+			kind: "session",
+			title: "Done",
+			body: "Claude finished",
+			sessionId: "s1",
+		});
 		expect(webpushStubs.sendNotification).toHaveBeenCalledTimes(2);
 		const [sub, body] = webpushStubs.sendNotification.mock.calls[0]!;
 		expect(sub).toEqual({
@@ -100,6 +107,7 @@ describe("sendToUser", () => {
 			keys: { p256dh: "k1", auth: "a1" },
 		});
 		expect(JSON.parse(body as string)).toEqual({
+			kind: "session",
 			title: "Done",
 			body: "Claude finished",
 			sessionId: "s1",
@@ -108,12 +116,12 @@ describe("sendToUser", () => {
 
 	it("prunes a subscription the push service reports as gone (410)", async () => {
 		subStubs.listSubscriptionsForUser.mockResolvedValueOnce([
-			{ endpoint: "https://fcm.googleapis.com/fcm/send/dead", p256dh: "k", auth: "a" },
+			{ endpoint: "https://fcm.googleapis.com/fcm/send/dead", p256dh: "k", auth: "a", prefs: ON },
 		]);
 		webpushStubs.sendNotification.mockRejectedValueOnce(
 			Object.assign(new Error("gone"), { statusCode: 410 }),
 		);
-		await sendToUser("u1", { title: "t", body: "b", sessionId: "s1" });
+		await sendToUser("u1", { kind: "session", title: "t", body: "b", sessionId: "s1" });
 		expect(subStubs.deleteSubscriptionByEndpoint).toHaveBeenCalledWith(
 			"https://fcm.googleapis.com/fcm/send/dead",
 		);
@@ -121,33 +129,52 @@ describe("sendToUser", () => {
 
 	it("does NOT prune on a transient (5xx) failure", async () => {
 		subStubs.listSubscriptionsForUser.mockResolvedValueOnce([
-			{ endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: "k", auth: "a" },
+			{ endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: "k", auth: "a", prefs: ON },
 		]);
 		webpushStubs.sendNotification.mockRejectedValueOnce(
 			Object.assign(new Error("service down"), { statusCode: 503 }),
 		);
-		await sendToUser("u1", { title: "t", body: "b", sessionId: "s1" });
+		await sendToUser("u1", { kind: "session", title: "t", body: "b", sessionId: "s1" });
 		expect(subStubs.deleteSubscriptionByEndpoint).not.toHaveBeenCalled();
 	});
 
 	it("isolates a per-subscription failure — the others still send", async () => {
 		subStubs.listSubscriptionsForUser.mockResolvedValueOnce([
-			{ endpoint: "https://fcm.googleapis.com/fcm/send/dead", p256dh: "k", auth: "a" },
-			{ endpoint: "https://fcm.googleapis.com/fcm/send/ok", p256dh: "k", auth: "a" },
+			{ endpoint: "https://fcm.googleapis.com/fcm/send/dead", p256dh: "k", auth: "a", prefs: ON },
+			{ endpoint: "https://fcm.googleapis.com/fcm/send/ok", p256dh: "k", auth: "a", prefs: ON },
 		]);
 		webpushStubs.sendNotification
 			.mockRejectedValueOnce(Object.assign(new Error("gone"), { statusCode: 410 }))
 			.mockResolvedValueOnce(undefined);
 		await expect(
-			sendToUser("u1", { title: "t", body: "b", sessionId: "s1" }),
+			sendToUser("u1", { kind: "session", title: "t", body: "b", sessionId: "s1" }),
 		).resolves.toBeUndefined();
 		expect(webpushStubs.sendNotification).toHaveBeenCalledTimes(2);
+	});
+
+	it("skips a subscription that turned the notice's kind off (#893 R-B), sends the rest", async () => {
+		subStubs.listSubscriptionsForUser.mockResolvedValue([
+			{ endpoint: "https://fcm.googleapis.com/fcm/send/a", p256dh: "k", auth: "a", prefs: ON },
+			{
+				endpoint: "https://fcm.googleapis.com/fcm/send/b",
+				p256dh: "k",
+				auth: "a",
+				prefs: { ...ON, goal: false },
+			},
+		]);
+		await sendToUser("u1", { kind: "goal", title: "t", body: "b" });
+		expect(webpushStubs.sendNotification).toHaveBeenCalledTimes(1);
+		expect(webpushStubs.sendNotification.mock.calls[0]![0]).toMatchObject({
+			endpoint: "https://fcm.googleapis.com/fcm/send/a",
+		});
+		await sendToUser("u1", { kind: "question", title: "t", body: "b" });
+		expect(webpushStubs.sendNotification).toHaveBeenCalledTimes(3);
 	});
 
 	it("never throws when loading subscriptions fails", async () => {
 		subStubs.listSubscriptionsForUser.mockRejectedValueOnce(new Error("database down"));
 		await expect(
-			sendToUser("u1", { title: "t", body: "b", sessionId: "s1" }),
+			sendToUser("u1", { kind: "session", title: "t", body: "b", sessionId: "s1" }),
 		).resolves.toBeUndefined();
 	});
 });
@@ -160,11 +187,11 @@ describe("endpoints (#566)", () => {
 
 	it("never sends to a stored endpoint outside the allowlist, and keeps the row", async () => {
 		subStubs.listSubscriptionsForUser.mockResolvedValue([
-			{ endpoint: "https://10.0.0.5:8443/hook", p256dh: "k", auth: "a" },
-			{ endpoint: "https://st-backend/api", p256dh: "k", auth: "a" },
-			{ endpoint: "https://web.push.apple.com/QX", p256dh: "k", auth: "a" },
+			{ endpoint: "https://10.0.0.5:8443/hook", p256dh: "k", auth: "a", prefs: ON },
+			{ endpoint: "https://st-backend/api", p256dh: "k", auth: "a", prefs: ON },
+			{ endpoint: "https://web.push.apple.com/QX", p256dh: "k", auth: "a", prefs: ON },
 		]);
-		await sendToUser("u1", { title: "t", body: "b", sessionId: "s1" });
+		await sendToUser("u1", { kind: "session", title: "t", body: "b", sessionId: "s1" });
 		expect(webpushStubs.sendNotification).toHaveBeenCalledTimes(1);
 		expect(webpushStubs.sendNotification.mock.calls[0]![0]).toMatchObject({
 			endpoint: "https://web.push.apple.com/QX",
@@ -174,9 +201,9 @@ describe("endpoints (#566)", () => {
 
 	it("every send carries a timeout", async () => {
 		subStubs.listSubscriptionsForUser.mockResolvedValue([
-			{ endpoint: "https://fcm.googleapis.com/fcm/send/a", p256dh: "k", auth: "a" },
+			{ endpoint: "https://fcm.googleapis.com/fcm/send/a", p256dh: "k", auth: "a", prefs: ON },
 		]);
-		await sendToUser("u1", { title: "t", body: "b", sessionId: "s1" });
+		await sendToUser("u1", { kind: "session", title: "t", body: "b", sessionId: "s1" });
 		expect(webpushStubs.sendNotification.mock.calls[0]![2]).toEqual({
 			timeout: PUSH_SEND_TIMEOUT_MS,
 		});

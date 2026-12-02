@@ -49,6 +49,7 @@ describe("ACP push notices (#893)", () => {
 		await flush();
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send).toHaveBeenCalledWith("u1", {
+			kind: "question",
 			title: "@qa te pregunta",
 			body: "¿Sigo?",
 			url: "#/projects/p1/c/c1",
@@ -64,7 +65,11 @@ describe("ACP push notices (#893)", () => {
 		emit(message(6, "uncertain", "2026-01-01T00:00:00.000Z"));
 		await flush();
 		expect(send).toHaveBeenCalledTimes(1);
-		expect(send.mock.calls[0][1]).toMatchObject({ url: "#/projects/p1", tag: "acp-uncertain-5" });
+		expect(send.mock.calls[0][1]).toMatchObject({
+			kind: "uncertain",
+			url: "#/projects/p1",
+			tag: "acp-uncertain-5",
+		});
 	});
 
 	it("a goal (root task) done, once; a child task, another status or one the person closed never", async () => {
@@ -77,6 +82,7 @@ describe("ACP push notices (#893)", () => {
 		await flush();
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0][1]).toEqual({
+			kind: "goal",
 			title: "Objetivo terminado",
 			body: "Lanzar R-B",
 			url: "#/projects/p1/tasks/3",

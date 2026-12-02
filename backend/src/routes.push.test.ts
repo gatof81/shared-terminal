@@ -57,6 +57,9 @@ const subStubs = vi.hoisted(() => ({
 	upsertSubscription: vi.fn(async () => undefined),
 	deleteOwnSubscription: vi.fn(async () => true),
 	userHasSubscription: vi.fn(async () => false),
+	getOwnPrefs: vi.fn(async () => null as unknown),
+	patchOwnPrefs: vi.fn(async () => null as unknown),
+	PUSH_KINDS: ["question", "uncertain", "goal", "session"],
 	// Real error class so the route's `instanceof` check matches.
 	PushQuotaExceededError: class extends Error {
 		constructor() {
@@ -265,5 +268,55 @@ describe("DELETE /push/subscribe", () => {
 			body: JSON.stringify({}),
 		});
 		expect(res.status).toBe(400);
+	});
+});
+
+describe("push prefs (#893 R-B)", () => {
+	const ALL = { question: true, uncertain: true, goal: true, session: true };
+	const send = (method: string, path: string, body: unknown) =>
+		fetch(`${baseUrl}/api/push/${path}`, {
+			method,
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+
+	it("reads and patches the caller's own row by endpoint (in the body)", async () => {
+		await spinUp();
+		subStubs.getOwnPrefs.mockResolvedValueOnce(ALL);
+		const r = await send("POST", "prefs/read", { endpoint: validSub.endpoint });
+		expect(r.status).toBe(200);
+		expect(await r.json()).toEqual({ prefs: ALL });
+		expect(subStubs.getOwnPrefs).toHaveBeenCalledWith("u1", validSub.endpoint);
+		subStubs.patchOwnPrefs.mockResolvedValueOnce({ ...ALL, goal: false });
+		const p = await send("PATCH", "prefs", { endpoint: validSub.endpoint, prefs: { goal: false } });
+		expect(p.status).toBe(200);
+		expect(await p.json()).toEqual({ prefs: { ...ALL, goal: false } });
+		expect(subStubs.patchOwnPrefs).toHaveBeenCalledWith("u1", validSub.endpoint, { goal: false });
+	});
+
+	it("404s a row that is not the caller's (or missing)", async () => {
+		await spinUp();
+		subStubs.getOwnPrefs.mockResolvedValueOnce(null);
+		expect((await send("POST", "prefs/read", { endpoint: validSub.endpoint })).status).toBe(404);
+		subStubs.patchOwnPrefs.mockResolvedValueOnce(null);
+		expect(
+			(await send("PATCH", "prefs", { endpoint: validSub.endpoint, prefs: { goal: true } })).status,
+		).toBe(404);
+	});
+
+	it("400s a missing endpoint, an unknown kind, a non-boolean or an empty change", async () => {
+		await spinUp();
+		subStubs.patchOwnPrefs.mockClear();
+		expect((await send("POST", "prefs/read", {})).status).toBe(400);
+		for (const body of [
+			{ prefs: { goal: false } },
+			{ endpoint: validSub.endpoint },
+			{ endpoint: validSub.endpoint, prefs: {} },
+			{ endpoint: validSub.endpoint, prefs: { bell: false } },
+			{ endpoint: validSub.endpoint, prefs: { goal: "no" } },
+			{ endpoint: validSub.endpoint, prefs: [true] },
+		])
+			expect((await send("PATCH", "prefs", body)).status).toBe(400);
+		expect(subStubs.patchOwnPrefs).not.toHaveBeenCalled();
 	});
 });

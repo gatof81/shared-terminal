@@ -459,7 +459,8 @@ one: `conversation_id` null). Each list is a page of up to 200; `totals` are the
 
 No transaction: each is one statement over the set (`id IN json_each(?)`), every topic guarded by its
 own correlated `EXISTS`; what was skipped gets its reasons from one `SELECT` afterwards. `ids`: an
-array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [{id, reasons}]}`.
+array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [{id, reasons, taskIds?}]}`
+— `taskIds` (the open tasks that name the topic) only with `task-open`, also on the single route's `409 in-use`.
 
 - `POST /conversations/archive {ids}`: archives each topic nothing holds (`reasons` ⊆ the four of
   deletion below); one already archived is done again. `not-found`: foreign, missing, or of an archived project.

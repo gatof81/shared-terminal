@@ -1234,6 +1234,18 @@ export const MIGRATIONS: readonly Migration[] = [
 				END`);
 		},
 	},
+	{
+		// Which notices a push subscription (one browser) takes (#893 R-B):
+		// filtered when sending, never in the service worker — a push that
+		// arrives and shows nothing is a "silent push" (Safari may revoke the
+		// subscription, Chrome shows its generic notice). A missing key = on.
+		// RENUMBER at merge if another v35 lands first (#904, #913).
+		version: 35,
+		description: "push_subscriptions.prefs — notice kinds per device",
+		apply: async () => {
+			await addColumnIfMissing("push_subscriptions", "prefs TEXT NOT NULL DEFAULT '{}'");
+		},
+	},
 ];
 
 /**
