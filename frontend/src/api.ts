@@ -1106,6 +1106,23 @@ export async function unsubscribePush(endpoint: string): Promise<void> {
 	if (!res.ok) throw new Error(`Failed to unsubscribe from notifications (${res.status})`);
 }
 
+/** The notice kinds a push subscription takes (#893 R-B); the server keeps them per subscription. */
+export type PushKind = "question" | "uncertain" | "goal" | "session";
+export type PushPrefs = Record<PushKind, boolean>;
+
+async function pushPrefsRequest(path: string, method: string, body: unknown): Promise<PushPrefs> {
+	const res = await apiFetch(path, { method, body: JSON.stringify(body) });
+	const out = (await res.json().catch(() => ({}))) as { prefs?: PushPrefs; error?: string };
+	if (!res.ok || !out.prefs)
+		throw Object.assign(new Error(out.error ?? `HTTP ${res.status}`), { status: res.status });
+	return out.prefs;
+}
+/** This device's kinds (its endpoint goes in the body, never in a URL). 404: not this account's. */
+export const getPushPrefs = (endpoint: string) =>
+	pushPrefsRequest("/push/prefs/read", "POST", { endpoint });
+export const patchPushPrefs = (endpoint: string, prefs: Partial<PushPrefs>) =>
+	pushPrefsRequest("/push/prefs", "PATCH", { endpoint, prefs });
+
 // ── Admin (#241) ────────────────────────────────────────────────────────────
 //
 // Shapes mirror the backend's `routes.ts` admin endpoints. All admin

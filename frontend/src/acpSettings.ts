@@ -141,6 +141,8 @@ let openGen = 0;
 export function openAgentSettings(name: string, opener?: Element | null): void {
 	build();
 	shown = name;
+	// A field's last word is of the agent it was said for, and of this opening.
+	fieldSaid.clear();
 	const g = ++openGen;
 	render();
 	dialog!.open(opener ?? document.activeElement);
@@ -198,7 +200,14 @@ function render(): void {
 	const parts: HTMLElement[] = [
 		settingRow("acp-chat-runtime", "Runtime", el("span", "acp-chat-meta", a.runtime)),
 	];
-	parts.push(modelRow(a), effortRow(a), messagesRow(a), parallelRow(a), projectRow(a));
+	parts.push(
+		modelRow(a),
+		effortRow(a),
+		concurrencyHead(),
+		messagesRow(a),
+		parallelRow(a),
+		projectRow(a),
+	);
 	if (a.authRequired) parts.push(loginBox(a));
 	body.replaceChildren(...parts);
 	if (which) body.querySelector<HTMLElement>(`[data-ctl="${which}"]`)?.focus();
@@ -260,6 +269,7 @@ function savedSelect(
 	saveLabel: string,
 	save: (v: string) => Promise<AcpAgentInfo>,
 	what: string,
+	status?: HTMLElement,
 ): { select: HTMLSelectElement; button: HTMLButtonElement } {
 	const select = el("select", `acp-${ctl}-select`);
 	select.dataset.ctl = ctl;
@@ -273,8 +283,11 @@ function savedSelect(
 	select.addEventListener("change", () => (button.hidden = select.value === value));
 	button.addEventListener("click", () => {
 		select.disabled = button.disabled = true;
+		if (status) say(status, ctl, "Guardando…");
 		void save(select.value)
 			.then((info) => {
+				// Said again after the re-render the answer brings (fieldSaid).
+				if (status) fieldSaid.set(ctl, "Guardado");
 				patched(info);
 				// The registry too: the sidebar files the agent under its project.
 				void loadAgents();
@@ -282,7 +295,8 @@ function savedSelect(
 			.catch((err: Error) => {
 				select.value = value;
 				button.hidden = true;
-				showToast(`No se pudo cambiar ${what}: ${err.message}`, true);
+				if (status) say(status, ctl, `No se pudo guardar: ${err.message}`);
+				else showToast(`No se pudo cambiar ${what}: ${err.message}`, true);
 			})
 			.finally(() => {
 				select.disabled = button.disabled = false;
@@ -368,9 +382,33 @@ function effortRow(a: AcpAgentInfo): HTMLElement {
 	return settingRow("acp-chat-effort", "Esfuerzo", ...parts);
 }
 
+/**
+ * What a field's last save said («Guardando…», «Guardado», «No se pudo
+ * guardar: …»), by control: a save's answer re-renders the rows, and the
+ * word must survive it. Cleared on every opening.
+ */
+const fieldSaid = new Map<string, string>();
+
+function fieldStatus(ctl: string): HTMLElement {
+	const s = el("span", "acp-field-state", fieldSaid.get(ctl) ?? "");
+	s.setAttribute("role", "status");
+	return s;
+}
+
+function say(status: HTMLElement, ctl: string, text: string): void {
+	fieldSaid.set(ctl, text);
+	status.textContent = text;
+}
+
+/** «Trabajo simultáneo»: the two settings together, each saying what it changes (H23). */
+function concurrencyHead(): HTMLElement {
+	return el("h3", "acp-set-sub", "Trabajo simultáneo");
+}
+
 /** How many messages it takes at once. */
 function messagesRow(a: AcpAgentInfo): HTMLElement {
 	const max = a.maxConcurrency ?? 1;
+	const status = fieldStatus("concurrency");
 	const { select, button } = savedSelect(
 		"concurrency",
 		"Mensajes a la vez",
@@ -379,24 +417,37 @@ function messagesRow(a: AcpAgentInfo): HTMLElement {
 		"Guardar",
 		(v) => acpSetConcurrency(a.name, Number(v)),
 		"cuántos mensajes atiende",
+		status,
 	);
-	const parts: HTMLElement[] = [select, button];
+	const parts: HTMLElement[] = [
+		select,
+		button,
+		status,
+		el(
+			"span",
+			"acp-effort-note",
+			"Cuántos mensajes atiende al mismo tiempo. Los que pasan de 1 van a sus trabajos (cada uno en su worktree) o, con la opción de abajo, a otros temas.",
+		),
+	];
 	if ((a.runningIn?.length ?? a.running?.length ?? 0) > max)
 		parts.push(
 			el("span", "acp-effort-note", "Los que ya están en curso terminan; después respeta el tope."),
 		);
-	return settingRow("acp-chat-concurrency", "Mensajes", ...parts);
+	return settingRow("acp-chat-concurrency", "Mensajes a la vez", ...parts);
 }
 
 /**
  * Whether its conversations run at once. They share the main checkout with
- * no isolation: the note is the warning, shown as soon as «Sí» is chosen.
+ * no isolation (the explanation says so). With 1 message at once it has no
+ * effect: disabled, with the reason in sight, rather than accepting a «Sí»
+ * that changes nothing.
  */
 function parallelRow(a: AcpAgentInfo): HTMLElement {
 	const on = a.parallelConversations === true;
+	const status = fieldStatus("parallel");
 	const { select, button } = savedSelect(
 		"parallel",
-		"Conversaciones en paralelo",
+		"Conversaciones a la vez",
 		[
 			["no", "No"],
 			["yes", "Sí"],
@@ -404,22 +455,32 @@ function parallelRow(a: AcpAgentInfo): HTMLElement {
 		on ? "yes" : "no",
 		"Guardar",
 		(v) => acpSetParallel(a.name, v === "yes"),
-		"las conversaciones en paralelo",
+		"las conversaciones a la vez",
+		status,
 	);
-	const note = el("span", "acp-effort-note");
-	note.setAttribute("role", "status");
-	const say = () => {
-		const text =
-			on || select.value === "yes"
-				? `Sus conversaciones comparten el checkout principal, sin aislamiento: sirve para investigar y coordinar. Los cambios de código van en un trabajo.${
-						(a.maxConcurrency ?? 1) === 1 ? " Con 1 mensaje a la vez no tiene efecto." : ""
-					}`
-				: "Atiende sus conversaciones de a una. Los trabajos corren aparte.";
-		if (note.textContent !== text) note.textContent = text;
-	};
-	say();
-	select.addEventListener("change", say);
-	return settingRow("acp-chat-parallel", "En paralelo", select, button, note);
+	const single = (a.maxConcurrency ?? 1) === 1;
+	select.disabled = single;
+	const parts: HTMLElement[] = [
+		select,
+		button,
+		status,
+		el(
+			"span",
+			"acp-effort-note",
+			"No: atiende tus temas de a uno. Sí: puede atender varios temas a la vez en el checkout principal, sin aislamiento (para investigar y coordinar; el código va en trabajos).",
+		),
+	];
+	if (single) {
+		const why = el(
+			"span",
+			"acp-effort-note acp-parallel-why",
+			"Con 1 mensaje a la vez no tiene efecto.",
+		);
+		why.id = "acp-parallel-why";
+		select.setAttribute("aria-describedby", why.id);
+		parts.push(why);
+	}
+	return settingRow("acp-chat-parallel", "Conversaciones a la vez", ...parts);
 }
 
 /** Its project: where its conversations happen (without one it has none). */
