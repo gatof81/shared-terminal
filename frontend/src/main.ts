@@ -49,15 +49,18 @@ import {
 import { applyResourceCapsToForm, openTemplatesModal } from "./newSession.js";
 import "./paste.js";
 import "./ports.js";
+import { openInbox } from "./acpInbox.js";
+import { openNotifications, resetNotifications } from "./notificationsDialog.js";
 import { resetProjects, startProjects } from "./projectsView.js";
+import { getPushToggleState, type PushToggleState, registerServiceWorker } from "./push.js";
 import {
-	disablePush,
-	enablePush,
-	getPushToggleState,
-	type PushToggleState,
-	registerServiceWorker,
-} from "./push.js";
-import { homeShown, onAddressWrite, onRoute, readRoute, start as startRouter } from "./router.js";
+	appRouteHash,
+	homeShown,
+	onAddressWrite,
+	onRoute,
+	readRoute,
+	start as startRouter,
+} from "./router.js";
 import { initTerminalSearch } from "./searchBar.js";
 import {
 	applyRoute,
@@ -399,38 +402,24 @@ export function applyAdminVisibility() {
 // getPushToggleState() on every app-show and after each click; the user
 // menu shows the state's entry when it opens.
 
-let pushToggleBusy = false;
 let pushToggleState: PushToggleState = "unsupported";
 
 function renderNotificationsToggle(state: PushToggleState) {
 	pushToggleState = state;
 }
 
-/** The user menu's notifications entry; null where there is nothing to offer. */
+/**
+ * The user menu's «Notificaciones…» (#893 R-B): a dialog with this device's
+ * state and the kinds of notice it takes. Not there where the browser or
+ * the server cannot push.
+ */
 function notificationsItem(): MenuItem | null {
-	const s = pushToggleState;
-	// "unsupported" folds together "browser can't push" and "server push not
-	// configured" — in both cases there is nothing to offer.
-	if (s === "unsupported") return null;
-	const [label, hint] =
-		s === "on"
-			? [
-					"Desactivar las notificaciones",
-					"Dejar de recibir notificaciones del navegador en este dispositivo",
-				]
-			: s === "off"
-				? ["Activar las notificaciones", "Recibir un aviso cuando una sesión necesita atención"]
-				: s === "blocked"
-					? [
-							"Notificaciones bloqueadas",
-							"Las notificaciones están bloqueadas en la configuración del navegador",
-						]
-					: [
-							"Instalá la app para activar las notificaciones",
-							"Agregá esta app a la pantalla de inicio para activar las notificaciones",
-						];
-	const enabled = s !== "blocked" && !pushToggleBusy;
-	return { id: "notifications", label, hint, enabled, reason: enabled ? undefined : hint };
+	if (pushToggleState === "unsupported") return null;
+	return {
+		id: "notifications",
+		label: "Notificaciones…",
+		hint: "Los avisos de este dispositivo",
+	};
 }
 
 async function refreshNotificationsToggle() {
@@ -441,36 +430,7 @@ async function refreshNotificationsToggle() {
 		renderNotificationsToggle("unsupported");
 	}
 }
-
-async function onNotificationsClick() {
-	if (pushToggleBusy) return;
-	// Claim the busy latch BEFORE the first await: getPushToggleState() does a
-	// GET /push/status round-trip, and a second click in that window would
-	// otherwise still see busy=false and run enable/disable concurrently.
-	pushToggleBusy = true;
-	try {
-		const current = await getPushToggleState();
-		// iOS-not-installed is a hint, not an action: clicking can't install
-		// the PWA, so surface the guidance and bail before touching the push API.
-		if (current === "ios-needs-install") {
-			showToast("Agregá esta app a la pantalla de inicio para activar las notificaciones");
-			return;
-		}
-		renderNotificationsToggle(current);
-		if (current === "on") {
-			await disablePush();
-			showToast("Notificaciones desactivadas");
-		} else {
-			await enablePush();
-			showToast("Notificaciones activadas");
-		}
-	} catch (err) {
-		showToast((err as Error).message, true);
-	} finally {
-		pushToggleBusy = false;
-		await refreshNotificationsToggle();
-	}
-}
+window.addEventListener("st:push-changed", () => void refreshNotificationsToggle());
 
 // Register the service worker as early as possible so a later enable-push
 // click finds an active registration. Idempotent + no-op where unsupported.
@@ -482,11 +442,20 @@ registerServiceWorker()?.catch(() => {});
 // The SW posts { type:"open-session", sessionId } after focusing the window on
 // a notification tap; jump straight to that session. (openWindow's #session
 // hash covers the cold-start case where no window was open — handled below.)
+// An ACP notice (#893) posts { type:"open-url", url }: the app's own address
+// (re-written by the router's parsers, never taken as sent), a new history
+// entry so Back returns to where the person was; one with nowhere of its own
+// (a question out of a project) posts { type:"open-inbox" }: Pendientes.
 if ("serviceWorker" in navigator) {
 	navigator.serviceWorker.addEventListener("message", (event) => {
 		const data = event.data;
 		if (data && data.type === "open-session" && typeof data.sessionId === "string") {
 			void openSession(data.sessionId);
+		} else if (data && data.type === "open-url" && typeof data.url === "string") {
+			const hash = appRouteHash(data.url);
+			if (hash && isLoggedIn()) window.location.hash = hash;
+		} else if (data && data.type === "open-inbox" && isLoggedIn()) {
+			openInbox();
 		}
 	});
 }
@@ -638,6 +607,7 @@ function handleLogout(toastMessage?: string): void {
 	// The project directory (P3a) is this account's: caches, dialogs and an
 	// open project page go with it.
 	resetProjects();
+	resetNotifications();
 	// A list request still in flight was sent with this account's cookie:
 	// its answer must not be applied after the next person signs in.
 	invalidateSessionList();
@@ -697,7 +667,7 @@ function openUserMenu(opener: HTMLElement): void {
 			else if (id === "invites") openInvitesModal(opener);
 			else if (id === "my-groups") openMyGroupsModal(opener);
 			else if (id === "admin") openAdminModal(opener);
-			else if (id === "notifications") void onNotificationsClick();
+			else if (id === "notifications") openNotifications(opener);
 			else if (id === "logout") handleLogout();
 		},
 	});

@@ -722,3 +722,20 @@ pre.acp-msg-body {
 		transition: none;
 	}
 }
+
+/* H23: «Trabajo simultáneo» and each field's own save state. */
+.acp-set-sub {
+  margin: 0.75rem 0 0.25rem;
+  font-size: var(--fs-xs, 0.8125rem);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c-muted);
+}
+.acp-field-state {
+  font-size: var(--fs-s, 0.875rem);
+  color: var(--c-muted);
+}
+.acp-field-state:empty {
+  display: none;
+}

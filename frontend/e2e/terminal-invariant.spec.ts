@@ -223,6 +223,33 @@ test.describe("terminal invariant", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("«Notificaciones…» ⇄ the terminal: nothing touches the terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.pushEnabled = true;
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sockets = backend.terminalSockets.length;
+		const sock = backend.terminalSockets[0]!;
+		const framesBefore = sock.sent.length;
+		await app.openUserMenu();
+		await page.getByRole("menuitem", { name: "Notificaciones…" }).click();
+		const card = page.locator(".notif-card");
+		// Headless Chromium answers «denied»: the state is the browser's, any of them will do.
+		await expect(card.locator(".notif-state-text")).not.toBeEmpty();
+		await card.getByRole("button", { name: "Cerrar" }).click();
+		await expect(card).toBeHidden();
+		await page.waitForTimeout(400);
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.closed, "the attach stayed open").toBe(false);
+		expect(sock.sent.length - framesBefore, "no frame of any kind (no resize)").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("the task board ⇄ a topic ⇄ the terminal: nothing touches the terminal", async ({
 		app,
 		backend,

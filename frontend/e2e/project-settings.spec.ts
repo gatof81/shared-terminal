@@ -62,9 +62,9 @@ test.describe("project settings", () => {
 		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
 		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
 		await expect(page).toHaveTitle(/Ajustes del proyecto/);
-		await expect(page.locator(".pset-h")).toHaveText(["Secretos"]);
-		await expect(page.locator(".pset-help")).toContainText("st secret run -- <comando>");
-		await expect(page.locator(".pset-help")).toContainText("[secreto:NOMBRE]");
+		await expect(page.locator(".pset-h")).toHaveText(["Secretos", "Notificaciones"]);
+		await expect(page.locator(".pset-help").first()).toContainText("st secret run -- <comando>");
+		await expect(page.locator(".pset-help").first()).toContainText("[secreto:NOMBRE]");
 		await expect(row(page, "API_TOKEN")).toContainText("API_TOKEN");
 		await expect(row(page, "API_TOKEN")).toContainText("actualizado 2 dic");
 		await expect(page.locator(".pset-note").first()).toContainText("un agente puede imprimirlos");
@@ -103,7 +103,9 @@ test.describe("project settings", () => {
 		await name.fill("1abc");
 		await value.fill(VALUE);
 		await save.click();
-		await expect(nameErr).toHaveText("Usá mayúsculas, números y _; empezá con una letra (hasta 64).");
+		await expect(nameErr).toHaveText(
+			"Usá mayúsculas, números y _; empezá con una letra (hasta 64).",
+		);
 		await expect(name).toHaveAttribute("aria-invalid", "true");
 		await name.fill("st_url");
 		await expect(name).toHaveValue("ST_URL");
@@ -135,7 +137,11 @@ test.describe("project settings", () => {
 		await save.click();
 		await expect(row(page, "DB_PASSWORD")).toBeVisible();
 		await expect(page.locator(".pset-form")).toHaveCount(0);
-		expect(backend.secretWrites.at(-1)).toEqual({ method: "POST", name: "DB_PASSWORD", value: VALUE });
+		expect(backend.secretWrites.at(-1)).toEqual({
+			method: "POST",
+			name: "DB_PASSWORD",
+			value: VALUE,
+		});
 		await valueNowhere(page, VALUE);
 		expect(resizes(backend) - r0, "no resize reached a terminal").toBe(0);
 		expect(app.errors).toEqual([]);
@@ -159,10 +165,15 @@ test.describe("project settings", () => {
 		// Deleted on another device: the toast, and the list read again.
 		await row(page, "DB_PASSWORD").getByRole("button", { name: "Acciones de DB_PASSWORD" }).click();
 		await page.getByRole("menuitem", { name: "Reemplazar valor…" }).click();
-		backend.projectSecrets.set(HZ, backend.projectSecrets.get(HZ)!.filter((s) => s.name !== "DB_PASSWORD"));
+		backend.projectSecrets.set(
+			HZ,
+			backend.projectSecrets.get(HZ)!.filter((s) => s.name !== "DB_PASSWORD"),
+		);
 		await page.getByLabel("Valor nuevo").fill("otro-valor");
 		await page.getByRole("button", { name: "Reemplazar" }).click();
-		await expect(page.locator(".toast-item", { hasText: "DB_PASSWORD ya no existe" })).toBeVisible();
+		await expect(
+			page.locator(".toast-item", { hasText: "DB_PASSWORD ya no existe" }),
+		).toBeVisible();
 		await expect(row(page, "DB_PASSWORD")).toHaveCount(0);
 		await valueNowhere(page, "otro-valor");
 
@@ -181,7 +192,10 @@ test.describe("project settings", () => {
 		backend,
 	}) => {
 		backend.secretsReadFails = 1;
-		seed(backend, Array.from({ length: 64 }, (_, i) => `S_${String(i).padStart(2, "0")}`));
+		seed(
+			backend,
+			Array.from({ length: 64 }, (_, i) => `S_${String(i).padStart(2, "0")}`),
+		);
 		await app.login("alice", SETTINGS);
 		await expect(page.locator(".pset .files-state-error")).toContainText(
 			"No se pudieron cargar los secretos.",

@@ -395,6 +395,10 @@ export class MockBackend {
 	fs: FsDir = seedFs();
 	/** Which push/notification shape the server reports. */
 	pushEnabled = false;
+	/** Push subscriptions by endpoint, with their notice kinds (#893 R-B). */
+	pushSubs = new Map<string, Record<string, boolean>>();
+	/** Every PATCH /push/preferences body. */
+	pushPrefWrites: Array<Record<string, unknown>> = [];
 	requests: Array<{ method: string; path: string }> = [];
 	/** Bodies of `PATCH /admin/sessions/:id/resources`. */
 	resourcePatches: Array<Record<string, unknown>> = [];
@@ -2121,7 +2125,35 @@ export class MockBackend {
 		const me = this.current;
 
 		// ── misc shell endpoints ──
-		if (path === "/push/status") return json(200, { enabled: this.pushEnabled, subscribed: false });
+		if (path === "/push/status")
+			return json(200, { enabled: this.pushEnabled, subscribed: this.pushSubs.size > 0 });
+		if (path === "/push/vapid-key")
+			return json(200, {
+				key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
+			});
+		if (path === "/push/subscribe") {
+			const b = (req.postDataJSON() ?? {}) as { endpoint?: string };
+			if (method === "POST")
+				this.pushSubs.set(String(b.endpoint), this.pushSubs.get(String(b.endpoint)) ?? {});
+			else this.pushSubs.delete(String(b.endpoint));
+			return route.fulfill({ status: 204 });
+		}
+		if (path === "/push/preferences") {
+			// #924: POST reads, PATCH changes some kinds; the answer is the flat set.
+			const { endpoint, ...kinds } = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+			const row = this.pushSubs.get(String(endpoint));
+			if (!row) return json(404, { error: "subscription-not-found" });
+			if (method === "PATCH") {
+				this.pushPrefWrites.push({ endpoint, ...kinds });
+				Object.assign(row, kinds);
+			}
+			return json(
+				200,
+				Object.fromEntries(
+					["question", "uncertain", "goal", "session"].map((k) => [k, row[k] !== false]),
+				),
+			);
+		}
 		if (path === "/quotas") {
 			return json(200, {
 				effective: { maxSessions: 5, maxTotalCpu: null, maxTotalMem: null },

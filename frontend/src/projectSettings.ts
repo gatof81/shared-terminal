@@ -1,7 +1,8 @@
 // projectSettings.ts — «Ajustes del proyecto» (#892 R-B,
 // `#/projects/<pid>/settings`): a page of the project, the rail beside it
 // (a phone: a screen of its own with ‹). Today: Secretos. Each section loads
-// on its own, so one that fails leaves the others readable.
+// on its own, so one that fails leaves the others readable; Notificaciones
+// is a bridge to the account's dialog (the notices are per device).
 //
 // A secret's value is never shown and never kept: it is typed into a
 // password field, sent once, and the field is emptied (and removed) as soon
@@ -17,6 +18,7 @@ import {
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { openNotifications } from "./notificationsDialog.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
@@ -134,6 +136,26 @@ const limitNote = el(
 const archiveNote = el("p", "pset-note", "Si archivás el proyecto, sus secretos se borran.");
 secSection.append(secHeading, secHelp, secBody, limitNote, archiveNote);
 
+// Notificaciones: only a bridge — the notices are set per device, in the account.
+const notifSection = el("section", "pset-section");
+const notifHeading = el("h3", "pset-h", "Notificaciones");
+notifHeading.id = "pset-notif-h";
+notifSection.setAttribute("aria-labelledby", notifHeading.id);
+{
+	const row = el("div", "pset-bridge");
+	row.append(
+		el(
+			"p",
+			"pset-help",
+			"Los avisos se configuran en cada dispositivo, desde Cuenta › Notificaciones.",
+		),
+	);
+	const open = button("Abrir ›", "btn sm", () => openNotifications(open));
+	open.setAttribute("aria-label", "Abrir Notificaciones");
+	row.append(open);
+	notifSection.append(notifHeading, row);
+}
+
 // The project's own state (archived / not found): no section shows.
 const goneBox = el("div", "tb-empty");
 goneBox.append(
@@ -246,7 +268,7 @@ function render(): void {
 		syncChildren(column, [goneBox]);
 	} else {
 		renderSecrets();
-		syncChildren(column, [secSection]);
+		syncChildren(column, [secSection, notifSection]);
 	}
 	syncChildren(root, [...(headerInPage ? [settingsHeader] : []), scroller]);
 }

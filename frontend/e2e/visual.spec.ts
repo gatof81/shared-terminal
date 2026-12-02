@@ -235,6 +235,33 @@ test.describe("visual", () => {
 		await shot(page, "topic-in-use");
 	});
 
+	test("«Notificaciones…» of this device, on", async ({ app, backend, page }) => {
+		const endpoint = "https://fcm.googleapis.com/fcm/send/device-1";
+		backend.pushEnabled = true;
+		backend.pushSubs.set(endpoint, { goal: false });
+		await page.addInitScript((ep) => {
+			const sub = { endpoint: ep, toJSON: () => ({ endpoint: ep }) };
+			const reg = { pushManager: { getSubscription: async () => sub } };
+			(window as unknown as Record<string, unknown>).Notification = class {
+				static permission = "granted";
+			};
+			Object.defineProperty(navigator, "serviceWorker", {
+				configurable: true,
+				value: {
+					register: async () => reg,
+					getRegistration: async () => reg,
+					ready: Promise.resolve(reg),
+					addEventListener: () => {},
+				},
+			});
+		}, endpoint);
+		await app.login("alice");
+		await app.openUserMenu();
+		await page.getByRole("menuitem", { name: "Notificaciones…" }).click();
+		await expect(page.locator(".notif-state-text")).toHaveText("Estado: Activadas");
+		await shot(page, "notifications");
+	});
+
 	test("topic with unread", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.addAcpMessage({

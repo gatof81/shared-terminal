@@ -10,6 +10,7 @@ describe("topicReasons: the words of a batch's reasons (#893 R-B)", () => {
 		expect(reasonsText(["message-active", "question-open", "task-open"], [4, 5])).toBe(
 			"tiene mensajes en cola o en curso, una pregunta sin responder y 2 tareas sin terminar",
 		);
+		expect(reasonsText(["task-open"], [1, 2, 3, 4, 5])).toBe("tiene 5 o más tareas sin terminar");
 		expect(reasonsText(["not-archived"])).toBe("no está archivado: archivalo antes de eliminarlo");
 	});
 

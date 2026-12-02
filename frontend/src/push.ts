@@ -165,6 +165,26 @@ export async function disablePush(): Promise<void> {
 	await sub.unsubscribe();
 }
 
+/** This browser's push subscription, if it has one. */
+export async function currentSubscription(): Promise<PushSubscription | null> {
+	if (!("serviceWorker" in navigator)) return null;
+	const reg = await navigator.serviceWorker.getRegistration("/");
+	return (await reg?.pushManager.getSubscription()) ?? null;
+}
+
+/**
+ * Apple's push service (Safari, iOS web apps): every push must be shown
+ * there, even with the app on screen — sw.js has the same check.
+ */
+export function isApplePush(endpoint: string): boolean {
+	try {
+		const host = new URL(endpoint).hostname;
+		return host === "push.apple.com" || host.endsWith(".push.apple.com");
+	} catch {
+		return false;
+	}
+}
+
 // ── Combined state read (impure) ────────────────────────────────────────────
 
 /**

@@ -175,3 +175,81 @@
     min-width: 44px;
   }
 }
+
+/* ── «Notificaciones…» (notificationsDialog.ts, #893 R-B): this device's
+   state, the kinds of notice, the notes. A sheet on a phone. */
+.notif-card {
+  width: 440px;
+}
+.notif-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+}
+.notif-state-text {
+  margin: 0;
+  font-size: var(--fs-m, 0.9375rem);
+}
+.notif-state .btn[hidden] {
+  display: none;
+}
+.notif-kinds {
+  margin: 0 0 0.5rem;
+  padding: 0;
+  border: 0;
+}
+.notif-kinds[hidden] {
+  display: none;
+}
+.notif-kinds legend {
+  margin-bottom: 0.25rem;
+  font-size: var(--fs-s, 0.875rem);
+  color: var(--c-muted);
+}
+.notif-kind {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+  font-size: var(--fs-m, 0.9375rem);
+}
+.notif-status {
+  margin: 0 0 0.5rem;
+  min-height: 1.2em;
+  font-size: var(--fs-s, 0.875rem);
+  color: var(--c-muted);
+}
+.notif-note p {
+  margin: 0 0 0.25rem;
+  font-size: var(--fs-s, 0.875rem);
+  color: var(--c-muted);
+}
+@media (max-width: 768px) {
+  .modal.notif {
+    align-items: flex-end;
+  }
+  .notif-card {
+    width: 100vw;
+    max-width: none;
+    margin: 0;
+    border-radius: var(--radius-m) var(--radius-m) 0 0;
+  }
+  .notif-kind,
+  .notif-state .btn {
+    min-height: 44px;
+  }
+}
+
+.pset-bridge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.pset-bridge .pset-help {
+  margin: 0;
+}
