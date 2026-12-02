@@ -33,6 +33,7 @@ import {
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
+import { serverMissing } from "./connectionBar.js";
 import { formatBytes, formatCpuCores, formatCpuPercent } from "./format.js";
 import { transformKeyInput } from "./keyBar.js";
 import {
@@ -484,8 +485,11 @@ export async function refreshSessions() {
 		}
 	} catch (err) {
 		if (gen !== listGen) return;
+		// The first failed read of a run says it once; the ones after are the
+		// connection bar's (connectionBar.ts), not a toast every 5 s.
+		const first = !serverMissing();
 		if (!answered) setServerReachable(false);
-		showToast((err as Error).message, true);
+		if (answered || first) showToast((err as Error).message, true);
 	}
 }
 

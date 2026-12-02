@@ -58,19 +58,24 @@
   margin: auto;
   color: var(--c-muted);
 }
-.tb-empty {
+/* The one empty / error state (DESIGN.md §6), shared with Git and Files
+   (ui.errorState, .state-card): title, one sentence, the action. */
+.tb-empty,
+.state-card {
   margin: auto;
   max-width: 30rem;
   padding: 40px 24px;
   text-align: center;
   color: var(--c-muted);
 }
-.tb-empty h3 {
+.tb-empty h3,
+.state-card h3 {
   margin-bottom: 8px;
   font-size: 1.05rem;
   color: var(--c-text);
 }
-.tb-empty p {
+.tb-empty p,
+.state-card p {
   margin-bottom: 16px;
   font-size: 0.9rem;
 }

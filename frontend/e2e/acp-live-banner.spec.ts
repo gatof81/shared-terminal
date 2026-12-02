@@ -49,10 +49,17 @@ test.describe("the live connection's banner", () => {
 		const box = (await banner.boundingBox())!;
 		expect(box.height).toBeGreaterThanOrEqual(23);
 		expect(box.height).toBeLessThanOrEqual(26);
-		// Under the project's header: the app header on a phone, the rail's head wide.
-		const head = page.locator(app.mobile ? "#header-project" : "#project-rail .rail-head");
+		// Under the app's header on a phone; wide, above the thread in the
+		// content column, not in the rail's (#907 E4).
+		const head = page.locator("header").first();
 		const headBox = (await head.boundingBox())!;
 		expect(box.y).toBeGreaterThanOrEqual(headBox.y + headBox.height - 1);
+		const thread = (await page.locator("#project-view .ps-topic .acp-chat-thread").boundingBox())!;
+		expect(box.y + box.height).toBeLessThanOrEqual(thread.y + 1);
+		if (!app.mobile) {
+			const rail = (await page.locator("#project-rail").boundingBox())!;
+			expect(box.x).toBeGreaterThanOrEqual(rail.x + rail.width - 1);
+		}
 		// Not on top of the terminal: the banner is the project's, inside its views.
 		expect(await banner.evaluate((b) => !!b.closest("#terminal-container"))).toBe(false);
 		await shot("live-down");

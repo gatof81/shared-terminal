@@ -82,7 +82,7 @@ test.describe("auth and load races", () => {
 		};
 		const hash = `#/sessions/${S}/files`;
 		await app.login("alice", hash);
-		await expect(app.toast(/Failed to list sessions/)).toBeVisible();
+		await expect(app.toast(/No se pudo leer la lista de sesiones/)).toBeVisible();
 		// The route was applied in the same turn as that toast.
 		expect(page.url(), "the deep link was cleared although the session may well exist").toContain(
 			hash,

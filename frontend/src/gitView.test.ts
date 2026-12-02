@@ -393,7 +393,8 @@ describe("status states", () => {
 		api.fetchGitStatus.mockRejectedValueOnce(new api.GitApiError("boom", 502, "git-failed"));
 		buttonNamed($("git-list"), "Reintentar")?.click();
 		await flush();
-		expect($("git-list").textContent).toContain("boom");
+		expect($("git-list").textContent).toContain("El servidor respondió con un error (502).");
+		expect($("git-list").querySelector(".state-card")?.getAttribute("title")).toContain("boom");
 		buttonNamed($("git-list"), "Reintentar")?.click();
 		await flush();
 		expect($("git-list").textContent).toContain("No hay cambios en el árbol de trabajo");
@@ -542,7 +543,8 @@ describe("diff", () => {
 		api.fetchGitDiff.mockRejectedValueOnce(new api.GitApiError("nope", 502, "git-failed"));
 		rowFor("staged:src/new.ts")?.click();
 		await flush();
-		expect($("git-diff").textContent).toContain("nope");
+		expect($("git-diff").textContent).toContain("No se pudo cargar el diff");
+		expect($("git-diff").querySelector(".state-card")?.getAttribute("title")).toContain("nope");
 		buttonNamed($("git-diff"), "Reintentar")?.click();
 		await flush();
 		expect(document.querySelectorAll(".git-diff-row").length).toBeGreaterThan(0);
