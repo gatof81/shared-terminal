@@ -544,7 +544,6 @@
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
-.acp-pick-state,
 /* Under the surface: a refused send's fixed words and "Recuperar el texto". */
 .acp-chat-actions {
 	display: flex;
@@ -751,4 +750,42 @@
 	.acp-msg-flash.acp-msg-flash-out {
 		transition: none;
 	}
+}
+
+/* Long names in the composer's menus (#907 A7 / mejora 5). The «+» menu:
+   one shape for every row — face, the name on the first line, the state on
+   the second, cut with «…» — and a fixed height (40 fine, 44 on touch). */
+.acp-pick-row {
+	height: 40px;
+	min-height: 0;
+}
+@media (pointer: coarse) {
+	.acp-pick-row {
+		height: 44px;
+	}
+}
+.acp-pick-info {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-rows: auto auto;
+	column-gap: 8px;
+	row-gap: 0;
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: normal;
+}
+.acp-pick-info > .acp-avatar {
+	grid-row: 1 / span 2;
+	align-self: center;
+}
+.acp-pick-info > .acp-pick-name,
+.acp-pick-info > .acp-pick-state {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	line-height: 1.25;
+}
+.acp-pick-info > .acp-pick-state {
+	font-size: var(--fs-xs);
 }

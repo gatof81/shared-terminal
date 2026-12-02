@@ -34,6 +34,7 @@ import {
 	topicTitle,
 } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
+import { skipLink } from "./skipLink.js";
 import { setTitlePage } from "./tabTitle.js";
 import { childrenOf, goalIds, progress, topicGoal } from "./taskModel.js";
 import { boardNow, needTasks, onTasks } from "./taskStore.js";
@@ -58,7 +59,7 @@ const titleEl = el("h2", "pv-title ps-topic-title");
 titleEl.id = "ps-topic-title";
 titleEl.tabIndex = -1;
 const subEl = el("p", "ps-topic-sub");
-titleBox.append(titleEl, subEl);
+titleBox.append(titleEl, skipLink("message"), subEl);
 const menuBtn = button(
 	"⋯",
 	"btn btn-icon pv-menu-btn",

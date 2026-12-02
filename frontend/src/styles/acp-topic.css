@@ -56,8 +56,18 @@
 	height: 20px;
 	font-size: 0.65625rem;
 }
+/* A long @name ends in «…» (its whole name in the chip's title). */
 .acp-chip-name {
+	max-width: 14ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	font-weight: 600;
+}
+/* The chips' row overflows sideways: a 16-px fade on its right edge says
+   there is more (acpThread toggles .is-overflowing; gone at the end). */
+.acp-to-chips.is-overflowing {
+	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+	mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
 }
 .acp-chip-stack {
 	display: inline-flex;
@@ -179,6 +189,12 @@ html[data-kb="open"] .acp-to-notes {
 }
 .acp-mention-menu[hidden] {
 	display: none;
+}
+/* An avatar keeps its 22 px whatever the name beside it (#907 A7). */
+.acp-mention-row > .acp-avatar {
+	flex: none;
+	width: 22px;
+	height: 22px;
 }
 .acp-mention-row {
 	display: flex;
