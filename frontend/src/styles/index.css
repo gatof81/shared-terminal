@@ -35,3 +35,5 @@
 @import "./board.css";
 /* A topic's composer, per-recipient states, Pendientes and the review (3B F2/F3). */
 @import "./acp-topic.css";
+/* Motion (#123, DESIGN.md §12): last, over every surface it animates. */
+@import "./motion.css";
