@@ -671,7 +671,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 
 ## 18. Deuda conocida
 
-Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y los lotes 1 y 2) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella (#120 lote 1, #121 lote 2 y #122 lote 3 ya entraron: sus filas salieron); #123 lote 4 (motion); #135 lote 5 (refinamientos del tema); #112 R-B.
+Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y los lotes 1 y 2) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella (#120 lote 1, #121 lote 2, #122 lote 3 y #123 lote 4 ya entraron: sus filas salieron o quedó solo lo que no pagaron); #135 lote 5 (refinamientos del tema); #112 R-B.
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
@@ -696,7 +696,7 @@ Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y
 | A11Y-13 | el campo del compositor no declara `role="combobox"` | con el e2e por patrón de @qa |
 | CMP-16 | `acpSettings.ts`: el error de guardado va a un toast con `err.message` crudo | cuando se toque `acpSettings.ts` |
 | INV-6 | `main.ts`: alternar login/registro y la etiqueta del atajo usan `innerHTML` con literales | cuando se toque `main.ts` |
-| MOT-3, MOT-4 | de los tokens de §12, `tokens.css` solo tiene `--dur-press` y `--ease-out` (#120); diálogos, menús, hojas y Pendientes sin entrada ni salida; drawer `transform .2s ease` sin reduced-motion y fondo sin transición; toast sin salida; duraciones y curvas literales en `mobile`, `toast`, `chat`, `acp-chat`, `board`, `sidebar-sessions` | #123 |
+| MOT-3, MOT-4 | toast sin salida; las hojas de `actionMenu` (se crean y se quitan del DOM) sin salida animada; duraciones y curvas literales en `toast` (entrada), `chat`, `acp-chat` (giro), `sidebar-sessions`, `board` (destello) | por pantalla |
 | MOT-8, MOT-7 | `chatScroll.ts`: scroll suave sobre toda la distancia (tope 1,5 s); `files-spin` sin reduced-motion | sin fecha |
 
 ### Excepciones del chequeo `lint:design`
