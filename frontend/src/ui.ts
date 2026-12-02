@@ -45,7 +45,6 @@ export function button(
 	return b;
 }
 
-/** A centred status panel: loading spinner, empty hint, error or info. */
 /**
  * What a failed read says, in Spanish, whatever the transport said (#907
  * mejora 4): never «Request failed (502)» on screen — that goes to the
@@ -75,6 +74,7 @@ export function errorState(
 	return box;
 }
 
+/** A centred status panel: loading spinner, empty hint, error or info. */
 export function stateBox(
 	kind: "loading" | "empty" | "error" | "info",
 	message: string,
