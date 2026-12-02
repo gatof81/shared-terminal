@@ -809,9 +809,7 @@ async function extractWorkspaces(
 		// rolled back onto this host. So they are extracted, as data, to an
 		// evidence dir instead. `--anchored` keeps the patterns from matching
 		// the same names inside the workspace itself.
-		await execFileP("tar", [
-			"-xzf",
-			tarPath,
+		await extractTarball(tarPath, [
 			"-C",
 			WORKSPACE_ROOT,
 			"--anchored",
@@ -827,9 +825,7 @@ async function extractWorkspaces(
 		);
 		if (held.length > 0) {
 			evidenceDir ??= await makeEvidenceDir(manifest.createdAt);
-			await execFileP("tar", [
-				"-xzf",
-				tarPath,
+			await extractTarball(tarPath, [
 				"-C",
 				evidenceDir,
 				"--",
@@ -849,6 +845,40 @@ async function extractWorkspaces(
 		);
 	}
 }
+
+/**
+ * `tar -xzf <tarPath> ...args`, failing with tar's own words. A failed
+ * extraction (a full disk above all) prints one line PER MEMBER, so the
+ * stderr gets the listings' buffer, and if it outgrows even that, Node
+ * kills tar and the error says only "stderr maxBuffer length exceeded":
+ * what tar did print up to then is still the cause (#841), so the message
+ * is built from it, cut to its first lines plus a count of the rest.
+ */
+async function extractTarball(tarPath: string, args: string[]): Promise<void> {
+	try {
+		await execFileP("tar", ["-xzf", tarPath, ...args], {
+			env: tarEnv(),
+			maxBuffer: TAR_MAX_BUFFER,
+		});
+	} catch (err) {
+		const e = err as { code?: unknown; signal?: unknown; stderr?: unknown };
+		const lines = (typeof e.stderr === "string" ? e.stderr : "")
+			.split("\n")
+			.filter((l) => l.trim() !== "");
+		const shown = lines.slice(0, TAR_ERROR_LINES).join("\n");
+		const more =
+			lines.length > TAR_ERROR_LINES ? `\n(… ${lines.length - TAR_ERROR_LINES} more lines)` : "";
+		const how =
+			e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+				? "stopped: its stderr passed the buffer"
+				: `exit ${String(e.code)}${e.signal ? `, signal ${String(e.signal)}` : ""}`;
+		throw new Error(
+			`extracting ${path.basename(tarPath)} failed (${how}): ${shown ? shown + more : (err as Error).message}`,
+		);
+	}
+}
+
+const TAR_ERROR_LINES = 5;
 
 // ── Control evidence (restore) ──────────────────────────────────────────────
 

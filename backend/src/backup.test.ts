@@ -1133,6 +1133,55 @@ describe("runBackup with a live workspace", () => {
 	);
 });
 
+// ── Restore extraction errors (#841) ───────────────────────────────────────
+//
+// A full disk can't be produced on demand, so a `tar` shim runs the real
+// tar for everything except an extraction, which prints what GNU tar prints
+// on ENOSPC — one line per member, far past Node's default 1 MiB buffer,
+// which once turned the cause into "stderr maxBuffer length exceeded".
+describe("runRestore when tar fails extracting", () => {
+	let shimDir: string;
+	let savedPath: string | undefined;
+
+	beforeAll(async () => {
+		const realTar = execFileSync("sh", ["-c", "command -v tar"]).toString().trim();
+		shimDir = mkdtempSync(path.join(os.tmpdir(), "st-tar-shim-"));
+		await fs.writeFile(
+			path.join(shimDir, "tar"),
+			`#!/bin/sh\nif [ "$1" = "-xzf" ]; then\n\ti=0\n\twhile [ $i -lt 40000 ]; do\n\t\techo "tar: s1/file-$i: Cannot write: No space left on device" >&2\n\t\ti=$((i+1))\n\tdone\n\texit 2\nfi\nexec "${realTar}" "$@"\n`,
+			{ mode: 0o755 },
+		);
+	});
+
+	afterAll(async () => {
+		await fs.rm(shimDir, { recursive: true, force: true });
+	});
+
+	afterEach(() => {
+		process.env.PATH = savedPath;
+	});
+
+	it("says what tar said, cut to its first lines", async () => {
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: "s1", status: "stopped" }]);
+		await seedWorkspace("s1", { "s1/hello.txt": "hola" });
+		await runBackup(outDir);
+		newHost();
+		savedPath = process.env.PATH;
+		process.env.PATH = `${shimDir}:${savedPath ?? ""}`;
+
+		const err = await runRestore(outDir).then(
+			() => undefined,
+			(e: unknown) => e as Error,
+		);
+		expect(err?.message).toMatch(/s1\.tar\.gz failed \(exit 2\)/);
+		expect(err?.message).toMatch(/s1\/file-0: Cannot write: No space left on device/);
+		expect(err?.message).toMatch(/\(… 39995 more lines\)$/);
+		expect(err?.message).not.toMatch(/maxBuffer/);
+		expect(await fs.readdir(path.dirname(target))).toEqual([]);
+	});
+});
+
 describe("classifyTarStderr", () => {
 	it("recognises only the three concurrent-change diagnostics, whole-line", () => {
 		const { changes, unknown } = classifyTarStderr(
