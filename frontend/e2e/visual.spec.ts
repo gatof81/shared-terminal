@@ -184,7 +184,7 @@ test.describe("visual", () => {
 			`#/projects/${PROJECT_IDS.hz}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`,
 		);
 		await expect(page.locator(".rail-body .rail-agent")).toHaveCount(2);
-		await expect(page.locator(".rail-body .rail-unread")).toHaveText("1");
+		await expect(page.locator(".rail-body .rail-conv.has-unread")).toHaveCount(1);
 		await shot(page, "project-rail");
 	});
 
@@ -202,9 +202,7 @@ test.describe("visual", () => {
 		await expect(page.locator("#ps-topic-title")).toHaveText("Rediseño de UI/UX");
 		// What was on screen is marked read: the open topic's count goes (wide,
 		// where the rail shows), at a time the read mark's answer decides.
-		await expect(page.locator(".rail-conv[aria-current] .rail-unread")).toHaveCount(0);
-		// …and its answer leaves «Resultados sin ver»: no attention row is left.
-		await expect(page.locator(".rail-attention")).toBeHidden();
+		await expect(page.locator(".rail-conv[aria-current]")).not.toHaveClass(/\bhas-unread\b/);
 		await shot(page, "project-topic");
 	});
 
@@ -264,8 +262,23 @@ test.describe("visual", () => {
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
 		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("1");
 		await page.locator("#inbox-btn").click();
-		await expect(page.locator(".acp-inbox-card .acp-ib-item")).toHaveCount(2);
+		const panel = page.locator(".acp-inbox-card");
+		await expect(panel.getByRole("tab", { name: /^Requiere tu decisión/ })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		await expect(panel.locator(".acp-ib-item")).toHaveCount(1);
 		await shot(page, "inbox");
+	});
+
+	test("Pendientes: Actividad", async ({ app, backend, page }) => {
+		topicStates(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await page.locator("#inbox-btn").click();
+		const panel = page.locator(".acp-inbox-card");
+		await panel.getByRole("tab", { name: /^Actividad/ }).click();
+		await expect(panel.locator(".acp-ib-topicrow")).toHaveCount(1);
+		await shot(page, "inbox-activity");
 	});
 
 	test("review of an interruption", async ({ app, backend, page }) => {

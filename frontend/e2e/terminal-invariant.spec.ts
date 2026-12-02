@@ -109,9 +109,16 @@ test.describe("terminal invariant", () => {
 			await page.goForward();
 		} else await page.goBack();
 		await expect(page.locator("#project-view")).toBeHidden();
-		// Pendientes and the account's menu with the terminal on screen.
+		// Pendientes (both tabs) and the account's menu with the terminal on screen.
 		await page.locator("#inbox-btn").click();
 		await expect(inbox).toBeVisible();
+		await inbox.getByRole("tab", { name: /^Actividad/ }).click();
+		await expect(inbox.getByRole("tab", { name: /^Actividad/ })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		await inbox.getByRole("tab", { name: /^Requiere tu decisión/ }).click();
+		await expect(inbox.locator(".acp-inbox-none")).toHaveText("Nada pendiente");
 		await inbox.getByRole("button", { name: "Cerrar Pendientes" }).click();
 		await expect(inbox).toBeHidden();
 		await app.openUserMenu();
@@ -495,12 +502,12 @@ test.describe("terminal invariant", () => {
 			// The first height the app reads for a tab pane (its first fit).
 			const w = window as unknown as { __firstPaneHeight?: string };
 			const original = window.getComputedStyle;
-			window.getComputedStyle = function (el: Element, pseudo?: string | null) {
+			window.getComputedStyle = ((el: Element, pseudo?: string | null) => {
 				const style = original.call(window, el, pseudo);
 				if (w.__firstPaneHeight === undefined && el.classList.contains("tab-pane"))
 					w.__firstPaneHeight = style.height;
 				return style;
-			} as typeof window.getComputedStyle;
+			}) as typeof window.getComputedStyle;
 		});
 		backend.enableConversations();
 		backend.enableWorks();

@@ -41,13 +41,7 @@ import {
 	topicPage,
 	writeInTopic,
 } from "./acpConversation.js";
-import {
-	closeInbox,
-	configureInbox,
-	mountInboxButton,
-	openInbox,
-	resetInboxPanel,
-} from "./acpInbox.js";
+import { closeInbox, configureInbox, mountInboxButton, resetInboxPanel } from "./acpInbox.js";
 import { resetInbox, startInbox } from "./acpInboxStore.js";
 import { liveBanner } from "./acpLiveBanner.js";
 import { acpEntryByName, resetAcpAgents } from "./acpRegistry.js";
@@ -719,7 +713,6 @@ function wire(): void {
 			window.dispatchEvent(new CustomEvent("st:open-user-menu", { detail: { opener } })),
 		agentMenu: (name, opener) => openAgentMenu(name, opener, { terminal: false }),
 		openWork: (w) => openTools({ agent: w.agent, work: w.id, tool: "git" }),
-		openInbox: (opener) => openInbox(opener),
 		deleteTopic: (c) => deleteTopic(c),
 	});
 	// Pendientes and «Revisar interrupción» lead into a topic, or into the

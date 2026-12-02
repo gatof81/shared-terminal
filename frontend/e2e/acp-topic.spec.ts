@@ -351,15 +351,17 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await expect(inbox.locator(".inbox-count")).toHaveText("2");
 		await inbox.click();
 		const panel = page.locator(".acp-inbox-card");
-		await expect(panel.locator(".acp-inbox-sec")).toHaveText([
-			"Interrupciones · 2",
-			"Resultados sin ver",
-		]);
+		// What waits first: its tab, grouped by project and topic.
+		await expect(panel.getByRole("tab", { name: "Requiere tu decisión · 2" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		await expect(panel.getByRole("tab", { name: "Actividad · 1 tema" })).toBeVisible();
+		await expect(panel.locator(".acp-inbox-sec")).toHaveText(["Interrupciones · 2"]);
+		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
 		const item = panel.locator(".acp-ib-item.is-interrupted", { hasText: "variante sin shards" });
 		await expect(item.locator(".acp-ib-what")).toHaveText("@arq se reinició mientras trabajaba");
-		await expect(item.locator(".acp-ib-where")).toHaveText(
-			/^Educación HZ › Optimización de CI · \d\d:\d\d$/,
-		);
+		await expect(item.locator(".acp-ib-where")).toHaveText(/^@arq · \d\d:\d\d$/);
 		await shot(page, "5-inbox", info.project.name);
 		await item.getByRole("button", { name: "Ver informe" }).click();
 		const review = page.locator(".acp-review-card");
@@ -399,10 +401,11 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await app.login("alice", topic(CONV_IDS.ci));
 		await page.locator("#inbox-btn").click();
 		const panel = page.locator(".acp-inbox-card");
-		// The unseen answer of «Rediseño de UI/UX», apart and not counted.
-		const result = panel.locator(".acp-ib-item.is-result");
-		await expect(result).toContainText("@arq: Faltan los estados del equipo");
-		await result.getByRole("button", { name: "Ver en el tema" }).click();
+		// The unseen answer of «Rediseño de UI/UX»: Actividad, one row for its topic.
+		await panel.getByRole("tab", { name: /^Actividad/ }).click();
+		const result = panel.locator(".acp-ib-topicrow", { hasText: "Rediseño de UI/UX" });
+		await expect(result).toContainText("Faltan los estados del equipo");
+		await result.getByRole("button", { name: "Abrir «Rediseño de UI/UX»" }).click();
 		await expect(panel).toBeHidden();
 		await expect(page.locator("#ps-topic-title")).toHaveText("Rediseño de UI/UX");
 		const answer = page.locator(`${THREAD} > [data-result]`, { hasText: "Faltan los estados" });
@@ -554,7 +557,10 @@ test.describe("Pendientes and the review of an interruption", () => {
 		);
 		await page.locator("#inbox-btn").click();
 		const q = page.locator(".acp-inbox-card .acp-ib-item.is-question");
-		await expect(q.locator(".acp-ib-where")).toHaveText("Educación HZ › Rediseño de UI/UX");
+		await expect(q.locator(".acp-ib-where")).toHaveText("@arq");
+		await expect(page.locator(".acp-inbox-card .acp-inbox-topic-title")).toContainText([
+			"Rediseño de UI/UX",
+		]);
 		await q.getByLabel("GitHub").check();
 		await q.getByRole("button", { name: "Responder" }).click();
 		// Where the person was looking: what was sent, for a moment, then it leaves.
@@ -818,7 +824,7 @@ test.describe("an open question whose message is on an older page", () => {
 		const item = page.locator(".acp-inbox-card .acp-ib-item.is-question", {
 			hasText: "¿Qué proveedor usamos?",
 		});
-		await expect(item.locator(".acp-ib-where")).toHaveText("Educación HZ › Mejoras del backend");
+		await expect(item.locator(".acp-ib-where")).toHaveText("@arq");
 		await page.keyboard.press("Escape");
 		// «Cargar anteriores»: the card shows in place, inside its message.
 		await thread.getByRole("button", { name: "Cargar anteriores" }).click();
