@@ -67,10 +67,11 @@ describe("ACP push notices (#893)", () => {
 		expect(send.mock.calls[0][1]).toMatchObject({ url: "#/projects/p1", tag: "acp-uncertain-5" });
 	});
 
-	it("a goal (root task) done, once; a child task or another status never", async () => {
+	it("a goal (root task) done, once; a child task, another status or one the person closed never", async () => {
 		const { send, emit, flush } = setup();
 		emit(task(3, null, "review"));
 		emit(task(4, 3, "done"));
+		emit({ type: "task", task: { ...task(5, null, "done").task, doneBy: "owner" } });
 		emit(task(3, null, "done"));
 		emit(task(3, null, "done"));
 		await flush();

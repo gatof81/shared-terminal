@@ -87,8 +87,11 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 				title?: unknown;
 				projectId?: unknown;
 				conversationId?: unknown;
+				doneBy?: unknown;
 			};
 			if (t.parentId !== null || t.status !== "done" || typeof t.id !== "number") return;
+			// The person closed it: nothing to tell them.
+			if (t.doneBy === "owner") return;
 			if (!once(`goal-done:${t.id}`)) return;
 			void deliver(owner, {
 				title: "Objetivo terminado",
