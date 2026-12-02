@@ -368,7 +368,8 @@ show only those.
 | `DELETE /api/acp/projects/:pid/archive` | Empties the project's part of the Archive (its old Project Chat). `{deleted, kept}`. |
 | `DELETE /api/acp/agents/:name/archive` | Empties an agent's individual chat history: its direct messages. `{deleted, kept}`. |
 | `POST /api/acp/conversations/archive {ids}` · `/conversations/delete {ids}` | The two verbs above in batch (Batches, below). |
-| `POST /api/acp/conversations/read {projectId?}` | «Marcar todo como visto» (Batches, below). |
+| `POST /api/acp/conversations/read {projectId?} \| {ids}` | «Marcar todo como visto», or the topics named (Batches, below). |
+| `POST /api/acp/conversations/mute {ids, muted}` | Silences or unsilences the topics named (Batches, below). |
 | `POST /api/acp/conversations/:id/mute` · `/unmute` | Silences a topic (`mutedAt`, v33): its results leave the inbox's `results` and `totals.results`. Its own `unread`, its questions and its interruptions do not change. Idempotent. |
 | `POST /api/acp/messages/review {ids} \| {all: true}` | Reviewing interruptions in batch (Batches, below). |
 
@@ -471,6 +472,11 @@ array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [
 - `POST /conversations/read {projectId?}`: every live topic (of the project, or of all) gets `read_at` =
   the newest event time among its unseen rows (both cases of `unread`), at most now — never now itself,
   which would mark what lands meanwhile. `done` = the topics that advanced; `skipped` is always empty.
+- `POST /conversations/read {ids}` («Ordenar conversaciones»): each named live topic read up to what it lists, as above
+  (never now); `done` = those that advanced, `not-found` = foreign, missing, archived or of an archived project;
+  `ids` with `projectId` is `400 invalid-ids`.
+- `POST /conversations/mute {ids, muted}`: silences (or not) the topics named, idempotent (a muted one keeps its
+  first time and counts as done); `not-found` as above, an archived topic included.
 - `POST /messages/review {ids} | {all: true}`: one statement, only `uncertain` (`not-uncertain`,
   `not-found`); `all` = every interruption not reviewed yet.
 

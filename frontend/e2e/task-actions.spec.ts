@@ -71,7 +71,8 @@ test.describe("task actions", () => {
 
 	test("«Aprobar» on the face of a card that awaits the person", async ({ app, backend, page }) => {
 		await open(app, backend, page);
-		await expect(page.getByRole("button", { name: "Aprobar" })).toHaveCount(1);
+		// Exact: the header's «Pendientes: 1 tarea por aprobar» is not the card's button.
+		await expect(page.getByRole("button", { name: "Aprobar", exact: true })).toHaveCount(1);
 		await card(page, 41).getByRole("button", { name: "Aprobar" }).click();
 		await expect(inColumn(page, 41, "Terminado")).toBeVisible();
 		await expect(app.toast("#41: aprobaste: Terminado")).toBeVisible();

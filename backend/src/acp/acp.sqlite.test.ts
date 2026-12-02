@@ -2937,11 +2937,16 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 		expect(plans[0].plan.join("\n")).toMatch(/idx_agent_messages_unreviewed \(owner_user_id=\?\)/);
 	});
 
-	it("the batches (#893): archiving and deleting topics walk only those topics, never by a scan", async () => {
+	it("the batches (#893): archiving, deleting, reading and muting topics walk only those topics, never by a scan", async () => {
 		const ids = [convs[5], convs[6]];
-		for (const path of ["/conversations/archive", "/conversations/delete"]) {
+		for (const [path, extra] of [
+			["/conversations/archive", {}],
+			["/conversations/delete", {}],
+			["/conversations/read", {}],
+			["/conversations/mute", { muted: true }],
+		] as const) {
 			const plans = await plansOf(async () => {
-				expect((await call(owner, "POST", path, { ids })).status).toBe(200);
+				expect((await call(owner, "POST", path, { ids, ...extra })).status).toBe(200);
 			});
 			const bad = plans.flatMap((p) =>
 				p.plan
@@ -5282,6 +5287,94 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		expect((await box()).results.map((x: MessageRowT) => x.id)).toContain(result);
 		db.prepare("UPDATE agent_questions SET state = 'delivered' WHERE id = ?").run(q);
 		await call(owner, "POST", "/conversations/read", { projectId: PB });
+	});
+
+	it("read by ids: each named live topic up to what it lists, never to now; the rest is not-found", async () => {
+		// Fresh results (earlier cases read these topics up to a second ago).
+		await new Promise((r) => setTimeout(r, 20));
+		const listed = new Date().toISOString();
+		msg(t[3], "done", { finished: listed, result: "r" });
+		msg(t[4], "done", { finished: listed, result: "r" });
+		events.length = 0;
+		const r = await call(owner, "POST", "/conversations/read", {
+			ids: [t[3], t[1], MISSING, t[3]],
+		});
+		expect(r.status).toBe(200);
+		// t[1] is archived (earlier case): not-found; t[4] was not named: unread still.
+		expect(r.body).toEqual({
+			done: [t[3]],
+			skipped: [
+				{ id: t[1], reasons: ["not-found"] },
+				{ id: MISSING, reasons: ["not-found"] },
+			],
+		});
+		const readAt = (id: string) =>
+			(
+				db.prepare("SELECT read_at FROM conversations WHERE id = ?").get(id) as {
+					read_at: string | null;
+				}
+			).read_at;
+		// Up to what it listed, not to the time of the call.
+		expect(readAt(t[3])).toBe(listed);
+		expect(events.filter((e) => e.type === "conversation")).toHaveLength(1);
+		expect(
+			(await call(owner, "GET", "/inbox")).body.results.some(
+				(m: MessageRowT) => m.conversation_id === t[4],
+			),
+		).toBe(true);
+		// Read already: neither done nor skipped. ids and projectId together: 400.
+		expect((await call(owner, "POST", "/conversations/read", { ids: [t[3]] })).body).toEqual({
+			done: [],
+			skipped: [],
+		});
+		expect(
+			(await call(owner, "POST", "/conversations/read", { ids: [t[3]], projectId: PB })).status,
+		).toBe(400);
+		expect((await call(owner, "POST", "/conversations/read", { ids: "x" })).status).toBe(400);
+		expect((await call(as("bea"), "POST", "/conversations/read", { ids: [t[4]] })).status).toBe(
+			403,
+		);
+		// Another account's topic is not found.
+		expect(
+			(await call({ user: OTHER }, "POST", "/conversations/read", { ids: [t[4]] })).body,
+		).toEqual({ done: [], skipped: [{ id: t[4], reasons: ["not-found"] }] });
+	});
+
+	it("mute by ids: one statement, idempotent, unmute too; the rest is not-found", async () => {
+		events.length = 0;
+		const r = await call(owner, "POST", "/conversations/mute", {
+			ids: [t[3], t[4], MISSING],
+			muted: true,
+		});
+		expect(sorted(r.body)).toEqual(
+			sorted({ done: [t[3], t[4]], skipped: [{ id: MISSING, reasons: ["not-found"] }] }),
+		);
+		const mutedAt = (id: string) =>
+			(
+				db.prepare("SELECT muted_at FROM conversations WHERE id = ?").get(id) as {
+					muted_at: string | null;
+				}
+			).muted_at;
+		const first = mutedAt(t[3]);
+		expect(first).not.toBeNull();
+		expect(events.filter((e) => e.type === "conversation")).toHaveLength(2);
+		// Again: the first time kept.
+		await call(owner, "POST", "/conversations/mute", { ids: [t[3]], muted: true });
+		expect(mutedAt(t[3])).toBe(first);
+		const un = await call(owner, "POST", "/conversations/mute", {
+			ids: [t[3], t[4]],
+			muted: false,
+		});
+		expect([...un.body.done].sort()).toEqual([t[3], t[4]].sort());
+		expect(mutedAt(t[3])).toBeNull();
+		expect((await call(owner, "POST", "/conversations/mute", { ids: [t[3]] })).status).toBe(400);
+		expect(
+			(await call(as("bea"), "POST", "/conversations/mute", { ids: [t[3]], muted: true })).status,
+		).toBe(403);
+		expect(
+			(await call({ user: OTHER }, "POST", "/conversations/mute", { ids: [t[3]], muted: true }))
+				.body,
+		).toEqual({ done: [], skipped: [{ id: t[3], reasons: ["not-found"] }] });
 	});
 
 	it("archiving a project archives its topics: their results leave the inbox (OPS-RESULT UX-1)", async () => {

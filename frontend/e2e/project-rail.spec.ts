@@ -182,7 +182,7 @@ test.describe("project rail and topics", () => {
 		backend.pushAcp({ type: "message", message: backend.acpMessages.at(-1) });
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
-			"Pendientes: 1 te espera",
+			"Pendientes: 1 interrupción",
 		);
 		// No attention row in the rail: Pendientes is the header's icon.
 		await expect(page.locator(".rail-attention")).toHaveCount(0);

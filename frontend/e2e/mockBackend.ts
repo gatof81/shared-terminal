@@ -169,6 +169,8 @@ export interface MockConversation {
 	archivedAt: string | null;
 	readAt: string | null;
 	recipients: { agents: string[] } | { team: true } | null;
+	/** Silenced (v33). */
+	mutedAt?: string | null;
 }
 
 /** A task as a read answers it (docs/ACP_AGENTS.md §4c), derived state included as data. */
@@ -428,6 +430,10 @@ export class MockBackend {
 	acpQuestions: Array<Record<string, unknown>> = [];
 	/** Reasons of the next topic deletions' 409 `in-use` (besides a message in course). */
 	convInUse: string[] = [];
+	/** The batch routes' calls (#893 R-B), with their bodies. */
+	batchCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+	/** The page size of each /inbox list (the backend's 200). */
+	inboxPage = 200;
 	/** Activity events per message id the feeds return. */
 	acpActivity: Record<string, Array<Record<string, unknown>>> = {};
 	acpSockets: WebSocketRoute[] = [];
@@ -1240,10 +1246,130 @@ export class MockBackend {
 			).length;
 		return {
 			...c,
+			mutedAt: c.mutedAt ?? null,
 			lastActivityAt: times.filter(Boolean).sort().at(-1)!,
 			unread,
 			needsAction: false,
 		};
+	}
+
+	/** What keeps a topic in use (the backend's BUSY), with the open tasks naming it. */
+	private busyOf(c: MockConversation): { reasons: string[]; taskIds?: number[] } {
+		const reasons: string[] = [];
+		const mine = this.acpMessages.filter((m) => m.conversation_id === c.id);
+		if (mine.some((m) => m.state === "pending" || m.state === "running"))
+			reasons.push("message-active");
+		if (
+			this.acpQuestions.some((q) => q.state === "open" && mine.some((m) => m.id === q.message_id))
+		)
+			reasons.push("question-open");
+		for (const r of this.convInUse) if (!reasons.includes(r) && r !== "task-open") reasons.push(r);
+		const taskIds = this.acpTasks
+			.filter((t) => t.conversationId === c.id && t.status !== "done")
+			.map((t) => t.id)
+			.sort((a, b) => a - b);
+		if (taskIds.length || this.convInUse.includes("task-open")) reasons.push("task-open");
+		return taskIds.length ? { reasons, taskIds } : { reasons };
+	}
+
+	/** The batch routes of topics (#893 R-B): `{done, skipped: [{id, reasons, taskIds?}]}`. */
+	private async handleBatches(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		if (method !== "POST") return false;
+		const m = /^\/acp\/conversations\/(archive|delete|read|mute)$/.exec(path);
+		const review = path === "/acp/messages/review";
+		if (!m && !review) return false;
+		const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+		this.batchCalls.push({ path, body });
+		if (review) {
+			const all = body.all === true;
+			const ids = all
+				? this.acpMessages.filter((x) => x.state === "uncertain" && !x.reviewed_at).map((x) => x.id)
+				: ((body.ids as number[]) ?? []);
+			const done: number[] = [];
+			const skipped: Array<{ id: number; reasons: string[] }> = [];
+			for (const id of ids) {
+				const x = this.acpMessages.find((y) => y.id === id);
+				if (!x) skipped.push({ id, reasons: ["not-found"] });
+				else if (x.state !== "uncertain" || x.reviewed_at)
+					skipped.push({ id, reasons: ["not-uncertain"] });
+				else {
+					x.reviewed_at = iso(1798);
+					done.push(id);
+					this.pushAcp({ type: "message", message: x });
+				}
+			}
+			await json(200, { done, skipped });
+			return true;
+		}
+		if (m![1] === "mute") {
+			const done: string[] = [];
+			const skipped: Array<{ id: string; reasons: string[] }> = [];
+			for (const id of (body.ids as string[]) ?? []) {
+				const c = this.acpConversations.find((x) => x.id === id);
+				if (!c) {
+					skipped.push({ id, reasons: ["not-found"] });
+					continue;
+				}
+				c.mutedAt = body.muted ? (c.mutedAt ?? iso(1796)) : null;
+				done.push(id);
+				this.pushConversation(c.id);
+			}
+			await json(200, { done, skipped });
+			return true;
+		}
+		if (m![1] === "read") {
+			const pid = typeof body.projectId === "string" ? body.projectId : null;
+			const named = Array.isArray(body.ids) ? new Set(body.ids as string[]) : null;
+			const done: string[] = [];
+			const skipped: Array<{ id: string; reasons: string[] }> = [];
+			for (const id of named ?? [])
+				if (!this.acpConversations.some((c) => c.id === id && !c.archivedAt))
+					skipped.push({ id, reasons: ["not-found"] });
+			for (const c of this.acpConversations) {
+				if (c.archivedAt || (pid && c.projectId !== pid) || (named && !named.has(c.id))) continue;
+				const v = this.convView(c);
+				if (!v.unread) continue;
+				c.readAt = v.lastActivityAt;
+				done.push(c.id);
+				this.pushConversation(c.id);
+			}
+			await json(200, { done, skipped });
+			return true;
+		}
+		const done: string[] = [];
+		const skipped: Array<{ id: string; reasons: string[]; taskIds?: number[] }> = [];
+		for (const id of (body.ids as string[]) ?? []) {
+			const c = this.acpConversations.find((x) => x.id === id);
+			if (!c) {
+				skipped.push({ id, reasons: ["not-found"] });
+				continue;
+			}
+			if (m![1] === "delete" && !c.archivedAt) {
+				skipped.push({ id, reasons: ["not-archived"] });
+				continue;
+			}
+			const busy = this.busyOf(c);
+			if (busy.reasons.length) {
+				skipped.push({ id, ...busy });
+				continue;
+			}
+			done.push(id);
+			if (m![1] === "archive") {
+				c.archivedAt ??= iso(1795);
+				this.pushConversation(c.id);
+			} else {
+				this.acpMessages = this.acpMessages.filter((x) => x.conversation_id !== c.id);
+				this.acpConversations = this.acpConversations.filter((x) => x.id !== c.id);
+				this.pushAcp({ type: "deleted", conversationId: c.id, projectId: c.projectId });
+			}
+		}
+		await json(200, { done, skipped });
+		return true;
 	}
 
 	/** Push a topic's view live (as the backend does on create / rename / archive / read / post). */
@@ -1304,7 +1430,7 @@ export class MockBackend {
 			await json(201, { ...this.convView(c), replayed: false });
 			return true;
 		}
-		const one = /^\/acp\/conversations\/([^/]+)(?:\/(archive|read|feed))?$/.exec(path);
+		const one = /^\/acp\/conversations\/([^/]+)(?:\/(archive|read|feed|mute|unmute))?$/.exec(path);
 		if (!one) return false;
 		const c = this.acpConversations.find((x) => x.id === decodeURIComponent(one[1]!));
 		if (!c) {
@@ -1337,7 +1463,15 @@ export class MockBackend {
 			}
 			c.title = title;
 		} else if (one[2] === "archive" && method === "POST") {
+			const busy = this.busyOf(c);
+			if (!c.archivedAt && busy.reasons.length) {
+				this.batchCalls.push({ path, body: {} });
+				await json(409, { error: "in-use", ...busy });
+				return true;
+			}
 			c.archivedAt ??= iso(1795);
+		} else if ((one[2] === "mute" || one[2] === "unmute") && method === "POST") {
+			c.mutedAt = one[2] === "mute" ? (c.mutedAt ?? iso(1796)) : null;
 		} else if (one[2] === "read" && method === "POST") {
 			const at = String((JSON.parse(req.postData() ?? "{}") as { at?: string }).at ?? "");
 			this.readMarks[c.id] = [...(this.readMarks[c.id] ?? []), at];
@@ -1566,6 +1700,7 @@ export class MockBackend {
 		}
 		if (await this.handleTasks(method, path, req, json)) return true;
 		if (await this.handleSecrets(method, path, req, json, route)) return true;
+		if (await this.handleBatches(method, path, req, json)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.
@@ -1588,10 +1723,32 @@ export class MockBackend {
 				return c.readAt === null || Date.parse(m.finished_at ?? "") > Date.parse(c.readAt);
 			});
 			const ids = new Set(interrupted.map((m) => m.id));
+			// Like the backend: a silenced topic's results leave `results` and its total.
+			const unseen = results.filter(
+				(m) => !this.acpConversations.find((x) => x.id === m.conversation_id)?.mutedAt,
+			);
+			// Tasks in review with no reviewer, per live project: only the person approves them.
+			const awaiting = new Map<string, number>();
+			for (const t of this.acpTasks)
+				if (
+					t.status === "review" &&
+					!t.reviewer &&
+					this.projects.some((p) => p.projectId === t.projectId && !p.archivedAt)
+				)
+					awaiting.set(t.projectId, (awaiting.get(t.projectId) ?? 0) + 1);
+			const tasks = [...awaiting.values()].reduce((a, b) => a + b, 0);
+			const cut = <T>(xs: T[]) => xs.slice(0, this.inboxPage);
 			await json(200, {
-				count: questions.length + interrupted.length,
-				action: { questions, interrupted },
-				results,
+				count: questions.length + interrupted.length + tasks,
+				totals: {
+					questions: questions.length,
+					interrupted: interrupted.length,
+					results: unseen.length,
+					tasksAwaiting: tasks,
+				},
+				tasksAwaiting: [...awaiting].map(([projectId, count]) => ({ projectId, count })),
+				action: { questions: cut(questions), interrupted: cut(interrupted) },
+				results: cut(unseen),
 				reports: this.acpMessages.filter((m) => m.recovery_of && ids.has(m.recovery_of)),
 			});
 			return true;

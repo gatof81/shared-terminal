@@ -2032,6 +2032,8 @@ export interface AcpConversation {
 	lastActivityAt: string;
 	archivedAt: string | null;
 	readAt: string | null;
+	/** Silenced (v33): its results leave Pendientes' Actividad; questions and interruptions do not. */
+	mutedAt?: string | null;
 	recipients: { agents: string[] } | { team: true } | null;
 	unread?: number;
 	needsAction?: boolean;
@@ -2039,7 +2041,12 @@ export interface AcpConversation {
 
 /** GET /api/acp/inbox: the global attention (§4b Inbox). */
 export interface AcpInbox {
+	/** The badge: questions + interrupted + tasks awaiting the person, from the real totals. */
 	count: number;
+	/** The real sizes (each list below is a page of up to 200). */
+	totals?: { questions: number; interrupted: number; results: number; tasksAwaiting: number };
+	/** Per live project, its tasks in review with no reviewer (only the person approves them). */
+	tasksAwaiting?: Array<{ projectId: string; count: number }>;
 	action: {
 		questions: Array<AcpQuestion & { conversation_id: string | null; project_id: string | null }>;
 		interrupted: AcpMessage[];
@@ -2252,6 +2259,47 @@ export const acpEmptyProjectArchive = (projectId: string) =>
 /** Empties an agent's individual chat history (its direct messages). */
 export const acpEmptyAgentArchive = (name: string) =>
 	acpJson<ArchiveEmptied>(`/agents/${encodeURIComponent(name)}/archive`, { method: "DELETE" });
+/** Why a topic of a batch was left as it was (docs/ACP_AGENTS.md §4b Batches). */
+export type SkipReason =
+	| "message-active"
+	| "question-open"
+	| "work-open"
+	| "task-open"
+	| "not-found"
+	| "not-archived"
+	| "retry"
+	| "not-uncertain";
+export interface BatchSkip {
+	id: string;
+	reasons: SkipReason[];
+	/** With `task-open`: the open tasks that name the topic. */
+	taskIds?: number[];
+}
+export interface BatchResult<T = string> {
+	done: T[];
+	skipped: Array<Omit<BatchSkip, "id"> & { id: T }>;
+}
+const batch = <T = string>(path: string, body: unknown) =>
+	acpJson<BatchResult<T>>(path, { method: "POST", body: JSON.stringify(body) });
+export const acpArchiveMany = (ids: string[]) => batch("/conversations/archive", { ids });
+export const acpDeleteMany = (ids: string[]) => batch("/conversations/delete", { ids });
+/** «Marcar como leído» of a project, or of every one: up to what each topic lists now. */
+export const acpReadAll = (projectId?: string) =>
+	batch("/conversations/read", projectId ? { projectId } : {});
+/** «Dar por revisadas»: these interruptions, or every one not reviewed yet. */
+export const acpReviewMany = (which: number[] | "all") =>
+	batch<number>("/messages/review", which === "all" ? { all: true } : { ids: which });
+/** «Marcar como leídas» of the topics named: each up to what it lists (never now). */
+export const acpReadMany = (ids: string[]) => batch("/conversations/read", { ids });
+export const acpMuteMany = (ids: string[], muted: boolean) =>
+	batch("/conversations/mute", { ids, muted });
+export const acpMute = (id: string, muted: boolean) =>
+	acpJson<AcpConversation>(
+		`/conversations/${encodeURIComponent(id)}/${muted ? "mute" : "unmute"}`,
+		{
+			method: "POST",
+		},
+	);
 /** The read mark: the newest event time the reader saw (the server keeps the max). */
 export const acpReadConversation = (id: string, at: string) =>
 	acpJson<AcpConversation>(`/conversations/${encodeURIComponent(id)}/read`, {
