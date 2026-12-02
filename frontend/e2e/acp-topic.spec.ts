@@ -235,7 +235,7 @@ test.describe("a topic's recipients and their states", () => {
 		await expect(field(page)).toHaveValue("¿sigue?");
 		// A new topic: empty.
 		if (app.mobile) await page.locator(".ps-back").click();
-		await page.locator(".rail-body").getByRole("button", { name: "Nueva conversación" }).click();
+		await page.locator(".rail-body").getByRole("button", { name: "Conversación nueva" }).click();
 		await page.locator(".modal.open input").fill("Accesibilidad");
 		await page.locator(".modal.open").getByRole("button", { name: "Crear" }).click();
 		await expect(page.locator("#ps-topic-title")).toHaveText("Accesibilidad");

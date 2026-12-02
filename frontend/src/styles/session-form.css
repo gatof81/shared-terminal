@@ -32,7 +32,7 @@
   font-size: 0.82rem;
   cursor: pointer;
   white-space: nowrap;
-  border-radius: 4px 4px 0 0;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
 }
 .session-tab:hover {
   color: var(--c-text);
@@ -92,7 +92,7 @@
 .session-field input[type="text"] {
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.45rem 0.6rem;
   font-size: 0.85rem;
   color: var(--c-text);
@@ -126,7 +126,7 @@
 .modal-field textarea {
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.45rem 0.6rem;
   font-size: 0.85rem;
   color: var(--c-text);
@@ -139,7 +139,7 @@
   border-color: var(--c-accent);
 }
 .modal-field textarea {
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   resize: vertical;
 }
 .repo-fields-row {
@@ -156,7 +156,7 @@
   gap: 0.55rem;
   background: rgba(var(--c-accent-rgb), 0.04);
   border: 1px solid var(--c-border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   padding: 0.75rem;
 }
 
@@ -170,7 +170,7 @@
   gap: 0.55rem;
   background: rgba(var(--c-accent-rgb), 0.04);
   border: 1px solid var(--c-border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   padding: 0.75rem 0.85rem;
   margin: 0;
 }
@@ -202,7 +202,7 @@
   line-height: 1.55;
   background: rgba(var(--c-accent-rgb), 0.06);
   border: 1px dashed var(--c-border);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   padding: 0.85rem 1rem;
 }
 .session-placeholder strong {
@@ -233,7 +233,7 @@
 .session-modal-actions button {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.45rem 0.85rem;
   color: var(--c-text);
   font-size: 0.85rem;
@@ -248,7 +248,7 @@
   color: var(--c-white);
 }
 .session-modal-actions button[type="submit"]:hover {
-  background: var(--c-ok-strong);
+  background: var(--c-ok-hover);
 }
 .session-modal-actions button[type="submit"]:disabled {
   opacity: 0.6;
@@ -265,7 +265,7 @@
 .env-paste-toggle {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.35rem 0.7rem;
   color: var(--c-text);
   font-size: 0.78rem;
@@ -287,15 +287,15 @@
   padding: 0.6rem;
   background: rgba(var(--c-accent-rgb), 0.04);
   border: 1px dashed var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
 }
 .env-paste-panel textarea {
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.45rem 0.6rem;
   color: var(--c-text);
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   outline: none;
   resize: vertical;
@@ -312,7 +312,7 @@
 .env-paste-actions button {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.35rem 0.65rem;
   color: var(--c-text);
   font-size: 0.78rem;
@@ -327,7 +327,7 @@
   color: var(--c-white);
 }
 #env-paste-import:hover {
-  background: var(--c-ok-strong);
+  background: var(--c-ok-hover);
 }
 .env-table {
   width: 100%;
@@ -350,11 +350,11 @@
   width: 100%;
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
   font-size: 0.8rem;
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
   outline: none;
 }
 .env-row .env-input:focus {
@@ -366,12 +366,12 @@
 .env-type-toggle {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0.25rem 0.55rem;
   color: var(--c-text);
   font-size: 0.75rem;
   cursor: pointer;
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
 }
 .env-type-toggle:hover {
   background: var(--c-border);
@@ -388,7 +388,7 @@
   font-size: 1rem;
   cursor: pointer;
   padding: 0 0.3rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .env-row-remove:hover {
   color: var(--c-err-text);
@@ -397,7 +397,7 @@
 .env-add-row {
   background: transparent;
   border: 1px dashed var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.4rem 0.7rem;
   color: var(--c-muted);
   font-size: 0.8rem;
@@ -432,11 +432,11 @@
   width: 6rem;
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
   font-size: 0.8rem;
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
   outline: none;
 }
 .ports-row .env-input:focus {
@@ -448,11 +448,11 @@
   width: 7rem;
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
   font-size: 0.8rem;
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
   outline: none;
 }
 .ports-modal-row .ports-modal-port-input:focus {
@@ -464,11 +464,11 @@
 .ports-modal-row .ports-modal-readiness-timeout-input {
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
   font-size: 0.8rem;
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
   outline: none;
 }
 .ports-modal-row .ports-modal-readiness-path-input {
@@ -488,7 +488,7 @@
   font-size: 1rem;
   cursor: pointer;
   padding: 0 0.3rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .ports-modal-remove:hover {
   color: var(--c-err-text);
@@ -511,7 +511,7 @@
   background: rgba(255, 188, 0, 0.08);
   color: #f5b044;
   font-size: 0.7rem;
-  font-family: -apple-system, sans-serif;
+  font-family: var(--font-ui);
   white-space: nowrap;
 }
 .resources-mem-row {

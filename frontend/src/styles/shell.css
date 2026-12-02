@@ -23,7 +23,7 @@ header h1 {
 #sidebar-toggle {
   background: transparent;
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   color: var(--c-muted);
   padding: 0.3rem 0.55rem;
   font-size: 1rem;

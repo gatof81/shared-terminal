@@ -202,7 +202,7 @@ function chevronDown(): SVGSVGElement {
 	return svg;
 }
 
-const convHead = sectionHead("Conversaciones", "Nueva conversación", () => {
+const convHead = sectionHead("Conversaciones", "Conversación nueva", () => {
 	if (pid) actions?.newConversation(pid);
 });
 const convList = el("ul", "rail-list rail-convs");
@@ -218,7 +218,7 @@ archivedToggle.addEventListener("click", () => {
 const tasksHead = sectionHead("Tareas");
 const tasksList = el("ul", "rail-list rail-tasks");
 
-const teamHead = sectionHead("Equipo", "Nueva sesión con agente", () => {
+const teamHead = sectionHead("Equipo", "Sesión nueva con agente", () => {
 	if (pid) actions?.newAgent(pid, teamHead.querySelector("button")!);
 });
 const teamList = el("ul", "rail-list rail-team");
@@ -240,7 +240,7 @@ const archiveList = el("ul", "rail-list rail-archive");
 // The account's way in: wide, the sidebar's own account foot is hidden
 // while the rail is up.
 const foot = el("div", "rail-foot");
-const settingsBtn = el("button", "rail-foot-btn", "Ajustes");
+const settingsBtn = el("button", "rail-foot-btn", "Cuenta");
 settingsBtn.type = "button";
 settingsBtn.addEventListener("click", () => actions?.settings(settingsBtn));
 foot.append(settingsBtn);

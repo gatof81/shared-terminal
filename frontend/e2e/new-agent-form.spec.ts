@@ -3,8 +3,8 @@ import { expect, test } from "./fixtures.js";
 import { PROJECT_IDS, SESSION_IDS } from "./mockBackend.js";
 
 /**
- * "+ Nueva sesión con agente" opens the new-session dialog in agent mode
- * (newSession.ts): "Nuevo agente", the agent's name first and required, the
+ * "+ Sesión nueva con agente" opens the new-session dialog in agent mode
+ * (newSession.ts): "Agente nuevo", the agent's name first and required, the
  * session named after it. Both modes check the session name and the agent's
  * name before sending, with the message next to the field. The sidebar's
  * "+ New session" stays the ordinary dialog.
@@ -50,7 +50,7 @@ test.describe("new agent form", () => {
 
 	/** The rail's Equipo "+" (projectRail.ts). */
 	const teamAdd = (page: import("@playwright/test").Page) =>
-		page.locator(".rail-body").getByRole("button", { name: "Nueva sesión con agente" });
+		page.locator(".rail-body").getByRole("button", { name: "Sesión nueva con agente" });
 
 	async function openFromRail(page: import("@playwright/test").Page): Promise<void> {
 		await teamAdd(page).click();
@@ -64,7 +64,7 @@ test.describe("new agent form", () => {
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
 		await openFromRail(page);
 		await expect(page.locator("#new-session-modal-title")).toHaveText(
-			"Nuevo agente en Educación HZ",
+			"Agente nuevo en Educación HZ",
 		);
 		await expect(page.locator("#new-session-submit")).toHaveText("Crear agente");
 		const agent = page.locator("#new-session-acp-agent");
@@ -133,7 +133,7 @@ test.describe("new agent form", () => {
 	}) => {
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
 		await openFromRail(page);
-		await expect(page.locator("#new-session-modal-title")).toHaveText(/Nuevo agente/);
+		await expect(page.locator("#new-session-modal-title")).toHaveText(/Agente nuevo/);
 		await page.keyboard.press("Escape");
 		await expect(page.locator("#new-session-modal-title")).toBeHidden();
 		// The sidebar's tree (a wide project page puts its rail there): a session's.

@@ -60,8 +60,8 @@ test.describe("project rail and topics", () => {
 		await expect(rail(page)).toBeVisible();
 		const back = page.locator(".rail-head .rail-back");
 		await expect(back).toHaveAccessibleName("Volver a proyectos");
-		// The foot keeps only «Ajustes».
-		await expect(page.locator(".rail-foot button")).toHaveText(["Ajustes"]);
+		// The foot keeps only «Cuenta» (the account; «Ajustes» is left for the project's).
+		await expect(page.locator(".rail-foot button")).toHaveText(["Cuenta"]);
 		if (app.mobile) {
 			// The project's screen: ‹ in place of the ☰, and it goes to the home
 			// (the main list as the screen, not the drawer); Back returns.
@@ -219,7 +219,7 @@ test.describe("project rail and topics", () => {
 
 	test("create, rename and archive a topic", async ({ app, backend, page }) => {
 		await app.login("alice", RAIL);
-		await rail(page).getByRole("button", { name: "Nueva conversación" }).click();
+		await rail(page).getByRole("button", { name: "Conversación nueva" }).click();
 		const field = page.locator(".dialog-card .modal-field input");
 		await field.fill("Pruebas de carga");
 		await page.locator(".dialog-card .modal-primary-action").click();
@@ -424,7 +424,7 @@ test.describe("project rail and topics", () => {
 		await app.login("alice", RAIL);
 		await expect(page.locator(".ps-home-title")).toHaveText("Sin conversaciones todavía");
 		await expect(
-			page.locator(".ps-home").getByRole("button", { name: "Nueva conversación" }),
+			page.locator(".ps-home").getByRole("button", { name: "Conversación nueva" }),
 		).toBeVisible();
 	});
 
@@ -445,18 +445,18 @@ test.describe("project rail and topics", () => {
 				"Sin agentes en este proyecto.",
 			);
 			expect(await y("Equipo")).toBeLessThan(await y("Conversaciones"));
-			await rail(page).getByRole("button", { name: "Nueva sesión con agente" }).click();
+			await rail(page).getByRole("button", { name: "Sesión nueva con agente" }).click();
 		} else {
 			await expect(page.locator(".ps-home-title")).toHaveText(
 				"Este proyecto todavía no tiene agentes",
 			);
 			const home = page.locator(".ps-home");
-			await expect(home.getByRole("button", { name: "Nueva conversación" })).toBeHidden();
+			await expect(home.getByRole("button", { name: "Conversación nueva" })).toBeHidden();
 			await home.getByRole("button", { name: "Agregar agente" }).click();
 		}
 		// The same form as Equipo's +: a new agent in this project.
 		await expect(page.locator("#new-session-modal-title")).toHaveText(
-			"Nuevo agente en Educación HZ",
+			"Agente nuevo en Educación HZ",
 		);
 		await expect(page.locator("#new-session-acp-project")).toHaveValue(HZ);
 		expect(app.errors).toEqual([]);
@@ -466,7 +466,7 @@ test.describe("project rail and topics", () => {
 		await app.login("alice", "#/projects/6b1f2c3d-0000-4000-8000-000000000999");
 		await expect(page.locator(".ps-home-title")).toHaveText("Proyecto no encontrado");
 		await expect(page.locator(".rail-body")).toBeHidden();
-		await expect(page.getByRole("button", { name: "Nueva conversación" })).toBeHidden();
+		await expect(page.getByRole("button", { name: "Conversación nueva" })).toBeHidden();
 	});
 
 	test("phone: Back follows the stack project → topic", async ({ app, page }) => {

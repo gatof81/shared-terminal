@@ -156,7 +156,7 @@ test.describe("accessibility — axe on the main views", () => {
 		// The rail's Equipo "+".
 		await page
 			.locator(".rail-body")
-			.getByRole("button", { name: "Nueva sesión con agente" })
+			.getByRole("button", { name: "Sesión nueva con agente" })
 			.click();
 		await page.fill("#new-session-acp-agent", "Dev_1");
 		await page.locator("#new-session-input").fill("");

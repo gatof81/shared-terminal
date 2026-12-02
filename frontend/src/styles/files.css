@@ -5,7 +5,7 @@
 #view-switch {
   display: inline-flex;
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -97,7 +97,7 @@
   color: var(--c-accent);
   font: inherit;
   padding: 0.15rem 0.3rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -119,7 +119,7 @@ span.files-crumb {
 .files-btn {
   background: transparent;
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   color: var(--c-text-2);
   font-size: 0.75rem;
   padding: 0.25rem 0.6rem;
@@ -287,7 +287,7 @@ span.files-crumb {
 .files-seg {
   display: inline-flex;
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   overflow: hidden;
 }
 .files-seg-btn {
@@ -356,7 +356,7 @@ span.files-crumb {
 .files-code {
   display: flex;
   min-width: max-content;
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.8rem;
   line-height: 1.5;
 }
@@ -487,19 +487,19 @@ span.files-crumb {
   border-top: 1px solid var(--c-border);
 }
 .md-root .md-code {
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.85em;
   background: rgba(110, 118, 129, 0.25);
   padding: 0.1em 0.35em;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .md-root .md-pre {
   background: var(--c-surface);
   border: 1px solid var(--c-border-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.75rem 1rem;
   overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.8rem;
   line-height: 1.5;
 }

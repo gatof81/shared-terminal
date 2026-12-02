@@ -30,9 +30,9 @@
     min-height: 40px; /* comfortable touch target */
     background: var(--c-bg);
     border: 1px solid var(--c-border);
-    border-radius: 6px;
+    border-radius: var(--radius-s);
     color: var(--c-text-2);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     font-size: 0.9rem;
     /* Gestures starting on a key are key presses, never page pans or
        double-tap zooms. */

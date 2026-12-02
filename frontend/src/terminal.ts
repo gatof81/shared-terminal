@@ -167,9 +167,9 @@ export function openTerminalSession(opts: {
 	const noticeFallback = (reason: string) => {
 		if (noticedFallback) return;
 		noticedFallback = true;
-		onRendererFallback?.(
-			`El dibujo por GPU no está disponible (${reason}): se usa el renderizador DOM.`,
-		);
+		// `reason` is for the log, not the person (#896 H17: no jargon).
+		console.info(`[terminal] renderer fallback: ${reason}`);
+		onRendererFallback?.("La terminal usa el modo compatible (sin GPU).");
 	};
 
 	// ── xterm.js setup ──────────────────────────────────────────────────────

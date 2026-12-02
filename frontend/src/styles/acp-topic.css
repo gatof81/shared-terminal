@@ -169,7 +169,7 @@ html[data-kb="open"] .acp-to-notes {
 	padding: 4px;
 	background: var(--c-surface);
 	border: 1px solid var(--c-border);
-	border-radius: 8px;
+	border-radius: var(--radius-m);
 	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
 .acp-mention-menu[hidden] {
@@ -181,7 +181,7 @@ html[data-kb="open"] .acp-to-notes {
 	gap: 8px;
 	min-height: 44px;
 	padding: 4px 8px;
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	cursor: pointer;
 }
 .acp-mention-row[aria-selected="true"],
@@ -321,7 +321,7 @@ button.acp-work-chip:hover {
 	margin: -4px -6px -4px 0;
 	padding: 0;
 	border: 0;
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	background: transparent;
 	color: var(--c-muted);
 	font: inherit;
@@ -461,7 +461,7 @@ button.acp-rs-check:hover {
 	height: 32px;
 	padding: 0;
 	border: 0;
-	border-radius: 8px;
+	border-radius: var(--radius-m);
 	background: transparent;
 	color: var(--c-text-2);
 	cursor: pointer;
@@ -1098,7 +1098,7 @@ button.acp-rs-check:hover {
 	color: var(--c-text);
 	background: var(--c-surface-2);
 	border: 1px solid var(--c-border);
-	border-radius: 10px;
+	border-radius: var(--radius-m);
 	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 	cursor: pointer;
 }
@@ -1164,7 +1164,7 @@ button.acp-rs-check:hover {
 	field-sizing: content;
 	padding: 0.45rem 0.6rem;
 	border: 1px solid var(--c-border);
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	outline: none;
 	background: var(--c-bg);
 	color: var(--c-text);

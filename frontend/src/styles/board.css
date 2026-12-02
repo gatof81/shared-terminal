@@ -269,7 +269,7 @@
   max-width: 100%;
   padding: 0 7px;
   border: 1px solid var(--c-border);
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -380,17 +380,23 @@
   border-radius: 2px;
   background: var(--c-accent);
 }
+/* A link inside a line of text (#896 H12): accent, underlined only under
+   the pointer — one look for «Responder», «Revisar», «Ver en el tema» and
+   «Herramientas». The line's tone stays on its dot, never on the link. */
 .tb-cta {
   flex: none;
   padding: 2px 0;
   background: transparent;
   border: 0;
-  color: inherit;
+  color: var(--c-accent);
   font: inherit;
-  font-weight: 650;
-  text-decoration: underline;
+  font-weight: 600;
+  text-decoration: none;
   text-underline-offset: 2px;
   cursor: pointer;
+}
+.tb-cta:hover {
+  text-decoration: underline;
 }
 
 /* ── List ── */
@@ -719,7 +725,7 @@
 .tb-meter {
   height: 6px;
   margin-bottom: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   background: var(--c-border-soft);
 }
@@ -832,7 +838,7 @@
   min-height: 28px;
   padding: 0 10px;
   border: 1px solid var(--c-border);
-  border-radius: 14px;
+  border-radius: var(--radius-l);
   color: var(--c-text-2);
   font-size: 0.8rem;
   text-decoration: none;
