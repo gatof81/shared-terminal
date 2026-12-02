@@ -306,6 +306,15 @@ test.describe("visual", () => {
 		await shot(page, "shared-viewer");
 	});
 
+	test("shared library", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableShared();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/shared`);
+		await expect(page.locator(".sl-row")).toHaveCount(11);
+		await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
+		await shot(page, "shared-library");
+	});
+
 	test("tools: a work's Git", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableWorks();
