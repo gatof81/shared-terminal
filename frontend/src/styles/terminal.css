@@ -39,7 +39,7 @@
    the chip, then "sesión X · proyecto ↗" — on wide screens only, and the
    first text to give way. One line, the same height as any session's bar. */
 #terminal-toolbar.bar-agent #terminal-session-name {
-  color: hsl(var(--acp-hue, 210) 55% 62%);
+  color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
   font-weight: 600;
 }
 #terminal-session-sub {
