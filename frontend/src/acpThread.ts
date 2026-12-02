@@ -349,6 +349,10 @@ export class AcpThread {
 	onOpenInbox: (opener: HTMLElement) => void = () => {};
 
 	constructor() {
+		this.chipBox.addEventListener("scroll", () => this.paintChipsFade(), { passive: true });
+		// Laid out later than rendered (and on every width change): measure then.
+		if (typeof ResizeObserver !== "undefined")
+			new ResizeObserver(() => this.paintChipsFade()).observe(this.chipBox);
 		document.addEventListener("visibilitychange", () => {
 			if (document.hidden || !this.reloadOnShow) return;
 			this.reloadOnShow = false;
@@ -1556,6 +1560,7 @@ export class AcpThread {
 	private postEl(ms: AcpMessage[], key: string): HTMLElement {
 		const first = ms[0]!;
 		const art = el("article", "acp-msg acp-turn acp-mine acp-post");
+		nameArticle(art, "Vos", first.created_at);
 		art.dataset.state = first.state;
 		const said = el("div", "acp-bubble acp-out");
 		const head = el("div", "acp-msg-head");
@@ -1662,6 +1667,7 @@ export class AcpThread {
 	/** «@a consulta a @b», its answer nested in it (`reply_to`). */
 	private consultEl(m: AcpMessage, key: string): HTMLElement {
 		const art = el("article", "acp-msg acp-consult acp-topic-consult");
+		nameArticle(art, `@${m.from_id}`, m.created_at);
 		art.dataset.state = m.state;
 		const said = el("div", "acp-bubble acp-in");
 		agentVoice(said, m.from_id);
@@ -1693,6 +1699,7 @@ export class AcpThread {
 	/** A Shared Terminal note to an agent (its recovery report request, a check): one quiet line. */
 	private noteEl(m: AcpMessage): HTMLElement {
 		const art = el("article", "acp-msg acp-system acp-topic-note");
+		nameArticle(art, "Shared Terminal", m.created_at);
 		art.dataset.state = m.state;
 		const line = el("div", "acp-note-line");
 		line.append(
@@ -1720,6 +1727,7 @@ export class AcpThread {
 		const art = el("article", "acp-msg acp-reply");
 		art.dataset.state = m.state;
 		const notice = noticeOf(m, consult);
+		nameArticle(art, notice ? "Shared Terminal" : `@${m.from_id}`, m.created_at);
 		if (consult && notice) {
 			art.append(
 				el(
@@ -1771,6 +1779,7 @@ export class AcpThread {
 	/** What an agent answered, where it landed in time. */
 	private resultEl(m: AcpMessage): HTMLElement {
 		const art = el("article", "acp-msg acp-result");
+		nameArticle(art, `@${m.to_id}`, m.finished_at ?? m.created_at);
 		art.dataset.state = m.state;
 		const said = el("div", "acp-bubble acp-in");
 		agentVoice(said, m.to_id);
@@ -2552,7 +2561,7 @@ export class AcpThread {
 			chip.title = "Los agentes del proyecto al enviar; quien se sume después no lo recibe";
 			const stack = el("span", "acp-chip-stack");
 			for (const n of names.slice(0, 4)) stack.append(avatarOf(n));
-			chip.append(stack, el("span", "acp-chip-name", `Todo el equipo · ${names.length}`));
+			chip.append(stack, chipName(`Todo el equipo · ${names.length}`));
 			chip.append(
 				this.chipX("Quitar a todo el equipo", () => this.setChips({ team: false, agents: [] })),
 			);
@@ -2562,7 +2571,7 @@ export class AcpThread {
 				const chip = el("span", "acp-chip");
 				chip.setAttribute("role", "listitem");
 				chip.style.setProperty("--acp-hue", String(agentHue(n)));
-				chip.append(avatarOf(n), el("span", "acp-chip-name", `@${n}`));
+				chip.append(avatarOf(n), chipName(`@${n}`));
 				chip.append(
 					this.chipX(`Quitar a @${n}`, () =>
 						this.setChips({ team: false, agents: c.agents.filter((x) => x !== n) }),
@@ -2577,7 +2586,7 @@ export class AcpThread {
 			chip.setAttribute("role", "listitem");
 			chip.title = "Mencionado al principio del mensaje";
 			chip.style.setProperty("--acp-hue", String(agentHue(n)));
-			chip.append(avatarOf(n), el("span", "acp-chip-name", `@${n}`));
+			chip.append(avatarOf(n), chipName(`@${n}`));
 			nodes.push(chip);
 		}
 		// A leading mention that is not an agent of the project: the send
@@ -2603,6 +2612,7 @@ export class AcpThread {
 			if (!r.unknown.length) nodes.push(el("span", "acp-to-empty", "Elegí a quién con + o @"));
 		}
 		this.chipBox.replaceChildren(...nodes);
+		this.paintChipsFade();
 		// Under the field: who it reaches. Not whether it will wait: that is the
 		// backend's to say, once the message exists (its row).
 		const reach = c.team && names.length > 0;
@@ -2622,6 +2632,12 @@ export class AcpThread {
 	private foldNotes(open = false): void {
 		this.toNotes.classList.toggle("is-open", open);
 		this.toSum.setAttribute("aria-expanded", String(open));
+	}
+
+	/** The fade on the chips' right edge while more of them is past it. */
+	private paintChipsFade(): void {
+		const b = this.chipBox;
+		b.classList.toggle("is-overflowing", b.scrollLeft + b.clientWidth < b.scrollWidth - 1);
 	}
 
 	private chipX(label: string, onClick: () => void): HTMLElement {
@@ -3033,13 +3049,31 @@ function timeEl(ms: readonly AcpMessage[]): HTMLElement {
 	return t;
 }
 
+/**
+ * A message's own accessible name, «@autor, hh:mm» (#907 C2): an `article`
+ * named by its author and time, not by the whole of its text.
+ */
+function nameArticle(art: HTMLElement, who: string, at: string | null | undefined): void {
+	art.setAttribute("aria-label", at ? `${who}, ${time(at)}` : who);
+}
+
 function agentId(name: string): HTMLElement {
 	const id = el("span", "acp-msg-who acp-agent-id");
 	// The hook of an agent's menu in a topic (acpConversation.ts).
 	id.dataset.agent = name;
-	id.append(el("span", "acp-avatar", name.slice(0, 1).toUpperCase()), `@${name}`);
+	// The initial is decorative: the @name beside it is what a reader says (#907 C2).
+	const face = el("span", "acp-avatar", name.slice(0, 1).toUpperCase());
+	face.setAttribute("aria-hidden", "true");
+	id.append(face, `@${name}`);
 	id.style.setProperty("--acp-hue", String(agentHue(name)));
 	return id;
+}
+
+/** A chip's name: cut at 14ch with «…», whole in its title (#907 A7). */
+function chipName(text: string): HTMLElement {
+	const n = el("span", "acp-chip-name", text);
+	n.title = text;
+	return n;
 }
 
 /** An agent's round initial in its colour (decorative: its @name is next to it). */

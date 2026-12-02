@@ -45,6 +45,37 @@ export function button(
 	return b;
 }
 
+/**
+ * What a failed read says, in Spanish, whatever the transport said (#907
+ * mejora 4): never «Request failed (502)» on screen — that goes to the
+ * box's tooltip (errorState's `detail`).
+ */
+export function serverErrorText(httpStatus: number): string {
+	return httpStatus > 0
+		? `El servidor respondió con un error (${httpStatus}). Reintentá en unos segundos.`
+		: "No hubo respuesta del servidor. Reintentá en unos segundos.";
+}
+
+/**
+ * The one error state (the Board's, #907 mejora 4): a title, one sentence
+ * and «Reintentar». `detail` (the raw message) only in the tooltip.
+ */
+export function errorState(
+	title: string,
+	text: string,
+	retry: () => void,
+	detail?: string,
+): HTMLElement {
+	const box = el("div", "state-card");
+	// status, not alert: the views rebuild this box on every repaint, and an
+	// alert is announced again each time it is inserted.
+	box.setAttribute("role", "status");
+	if (detail) box.title = detail;
+	box.append(el("h3", undefined, title), el("p", undefined, text));
+	box.append(button("Reintentar", "btn sm primary", retry));
+	return box;
+}
+
 /** A centred status panel: loading spinner, empty hint, error or info. */
 export function stateBox(
 	kind: "loading" | "empty" | "error" | "info",

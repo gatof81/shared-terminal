@@ -33,7 +33,7 @@ import { activeSessionId, isMobile, sessions } from "./main.js";
 import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
 import { onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
-import { button, el, stateBox } from "./ui.js";
+import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
 import {
 	getView,
 	onSessionSync,
@@ -439,10 +439,11 @@ function renderTree(): void {
 	}
 	if (root.error) {
 		treeEl.appendChild(
-			stateBox(
-				"error",
-				`No se pudo cargar el workspace: ${root.error.message}`,
-				button("Reintentar", "files-btn", () => void loadDir("")),
+			errorState(
+				"No se pudo cargar el workspace",
+				serverErrorText(root.error.status),
+				() => void loadDir(""),
+				root.error.message,
 			),
 		);
 		return;
@@ -465,7 +466,13 @@ function renderTree(): void {
 		if (state.error) {
 			const row = el("div", "files-tree-note error");
 			row.style.paddingLeft = pad;
-			row.appendChild(el("span", undefined, state.error.message));
+			const said = el(
+				"span",
+				undefined,
+				state.error.status === 404 ? "Esta carpeta ya no existe." : "No se pudo leer esta carpeta.",
+			);
+			said.title = state.error.message;
+			row.appendChild(said);
 			row.appendChild(button("Reintentar", "files-link-btn", () => void loadDir(dirPath)));
 			frag.appendChild(row);
 			return;
@@ -666,17 +673,24 @@ function renderPreview(): void {
 
 	if (preview.status === "error") {
 		previewEl.appendChild(previewHeader(name, "", []));
-		const msg =
-			preview.httpStatus === 403
-				? "Este archivo está restringido porque puede contener credenciales. Acá no se puede ver ni descargar."
-				: preview.httpStatus === 404
-					? "Este archivo ya no existe. Actualizá para refrescar el árbol."
-					: `No se pudo cargar la vista previa: ${preview.message}`;
-		const retry =
-			preview.httpStatus === 403
-				? []
-				: [button("Reintentar", "files-btn", () => void openPreview(path))];
-		previewEl.appendChild(stateBox(preview.httpStatus === 403 ? "info" : "error", msg, ...retry));
+		if (preview.httpStatus === 403)
+			previewEl.appendChild(
+				stateBox(
+					"info",
+					"Este archivo está restringido porque puede contener credenciales. Acá no se puede ver ni descargar.",
+				),
+			);
+		else
+			previewEl.appendChild(
+				errorState(
+					"No se pudo cargar la vista previa",
+					preview.httpStatus === 404
+						? "Este archivo ya no existe. Actualizá para refrescar el árbol."
+						: serverErrorText(preview.httpStatus),
+					() => void openPreview(path),
+					preview.message,
+				),
+			);
 		return;
 	}
 

@@ -10,6 +10,7 @@ import type { AcpTask, TaskStatus } from "./api.js";
 import { createDialog } from "./components/dialog.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
+import { skipLink } from "./skipLink.js";
 import { configureActions, moveTask, openBudget, openTaskMenu } from "./taskActions.js";
 import {
 	detailEl,
@@ -65,7 +66,7 @@ const titleEl = el("h2", "pv-title ps-topic-title", "Tablero");
 titleEl.id = "ps-board-title";
 titleEl.tabIndex = -1;
 const subEl = el("p", "ps-topic-sub");
-titles.append(titleEl, subEl);
+titles.append(titleEl, skipLink("board"), subEl);
 const legendBtn = button("", "btn sm tb-legend-btn", () => openLegend(), "Cómo se lee el tablero");
 legendBtn.append(el("span", "tb-legend-long", "Cómo se lee"), el("span", "tb-legend-short", "?"));
 legendBtn.setAttribute("aria-haspopup", "dialog");

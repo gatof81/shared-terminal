@@ -792,7 +792,7 @@ export async function deleteTemplate(id: string): Promise<void> {
 export async function listSessions(includeTerminated = false): Promise<SessionInfo[]> {
 	const path = includeTerminated ? "/sessions?all=true" : "/sessions";
 	const res = await apiFetch(path);
-	if (!res.ok) throw new Error("Failed to list sessions");
+	if (!res.ok) throw new Error("No se pudo leer la lista de sesiones");
 	return res.json();
 }
 

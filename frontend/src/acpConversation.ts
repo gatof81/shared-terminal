@@ -34,6 +34,7 @@ import {
 	topicTitle,
 } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
+import { skipLink } from "./skipLink.js";
 import { setTitlePage } from "./tabTitle.js";
 import { childrenOf, goalIds, progress, topicGoal } from "./taskModel.js";
 import { boardNow, needTasks, onTasks } from "./taskStore.js";
@@ -67,7 +68,7 @@ const unmuteBtn = button("Dejar de silenciar", "ps-topic-unmute", () => {
 	if (c) void muteTopic(c, false);
 });
 mutedEl.append(mutedIcon(), el("span", undefined, " Silenciado · "), unmuteBtn);
-titleBox.append(titleEl, subEl, mutedEl);
+titleBox.append(titleEl, skipLink("message"), subEl, mutedEl);
 const menuBtn = button(
 	"⋯",
 	"btn btn-icon pv-menu-btn",

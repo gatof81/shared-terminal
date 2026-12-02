@@ -37,6 +37,12 @@ import "./gitView.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { escapeHandledByDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import {
+	mountConnectionBar,
+	noteServerRead,
+	noteServerStalled,
+	serverMissing,
+} from "./connectionBar.js";
 import { openInvitesModal } from "./invites.js";
 import { initKeyBar, updateKeyBarVisibility } from "./keyBar.js";
 import {
@@ -99,6 +105,7 @@ const sessionList = document.getElementById("session-list")!;
 const showTerminatedToggle = document.getElementById("show-terminated-toggle") as HTMLInputElement;
 const sidebarRefreshBtn = document.getElementById("sidebar-refresh-btn") as HTMLButtonElement;
 const mainEl = document.querySelector("main")!;
+mountConnectionBar(mainEl);
 const sidebarEl = document.getElementById("sidebar")!;
 const sidebarToggleBtn = document.getElementById("sidebar-toggle") as HTMLButtonElement;
 const sidebarBackdrop = document.getElementById("sidebar-backdrop")!;
@@ -346,6 +353,7 @@ function showAuth() {
  * or has not answered for three poll ticks — retrying either way.
  */
 export function setServerReachable(ok: boolean): void {
+	noteServerRead(ok);
 	for (const elx of [userDisplay, sidebarUserDisplay]) {
 		elx.classList.toggle("unreachable", !ok);
 		elx.title = ok
@@ -828,7 +836,10 @@ async function autoPollTick(fromTimer = false): Promise<void> {
 		// light green until the browser/Tunnel gives up (~100 s). After three
 		// skipped ticks say so; nothing is aborted (that frees nothing
 		// server-side) and the answer, when it lands, sets the light again.
-		if (++autoPollStalled >= 3) setServerReachable(false);
+		if (++autoPollStalled >= 3) {
+			setServerReachable(false);
+			noteServerStalled();
+		}
 		return;
 	}
 	autoPollStalled = 0;
@@ -839,7 +850,13 @@ async function autoPollTick(fromTimer = false): Promise<void> {
 	// throws, refreshSessions toasts). Matches the pre-existing 15 s
 	// timer's gate that this poller replaces.
 	if (!isLoggedIn()) return;
-	if (fromTimer && sessionsOutOfSight() && ++autoPollSlowSkipped < OUT_OF_SIGHT_EVERY_N_TICKS)
+	// A failing server is probed on every tick: the bar comes and goes on time.
+	if (
+		fromTimer &&
+		!serverMissing() &&
+		sessionsOutOfSight() &&
+		++autoPollSlowSkipped < OUT_OF_SIGHT_EVERY_N_TICKS
+	)
 		return;
 	autoPollSlowSkipped = 0;
 	autoPollInFlight = true;
