@@ -34,9 +34,12 @@ Thumbs.db
 REVIEW.md
 
 # Claude Code worktrees / local agent state — never commit. Only the
-# project's skills (.claude/skills/) are versioned; settings stay local.
+# project's own skill is versioned; settings and any third-party skill
+# installed at project level stay local.
 .claude/*
 !.claude/skills/
+.claude/skills/*
+!.claude/skills/shared-terminal-design/
 
 # Local environment artifacts that leak into the workspace when the dev
 # sandbox runs with $HOME or $XDG_CONFIG_HOME resolving here. Neither
