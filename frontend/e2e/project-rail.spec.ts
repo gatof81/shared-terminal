@@ -97,7 +97,7 @@ test.describe("project rail and topics", () => {
 		expect(app.errors).toEqual([]);
 	});
 
-	test("the rail: topics with their unread and state, the team in words, works, the Archive", async ({
+	test("the rail: topics with their news (bold) and state, the team in words, works, the Archive", async ({
 		app,
 		backend,
 		page,
@@ -145,7 +145,13 @@ test.describe("project rail and topics", () => {
 			"Optimización de CI",
 			"Mejoras del backend",
 		]);
-		await expect(convRow(page, "Rediseño de UI/UX").locator(".rail-unread")).toHaveText("1");
+		// News: the title in bold and said in words, never a number.
+		const news = convRow(page, "Rediseño de UI/UX");
+		await expect(news).toHaveClass(/\bhas-unread\b/);
+		await expect(news.locator(".rail-row-title")).toHaveCSS("font-weight", "700");
+		await expect(news).toHaveAccessibleName(/novedades sin ver/);
+		await expect(rail(page).locator(".rail-unread")).toHaveCount(0);
+		await expect(convRow(page, "Mejoras del backend")).not.toHaveClass(/\bhas-unread\b/);
 		await expect(convRow(page, "Optimización de CI")).toContainText("@dev trabajando…");
 		// The seven words, never slots.
 		const team = rail(page).locator(".rail-agent");
@@ -178,8 +184,8 @@ test.describe("project rail and topics", () => {
 			"aria-label",
 			"Pendientes: 1 te espera",
 		);
-		// The unseen answer of «Rediseño de UI/UX» is counted apart, never in the badge.
-		await expect(page.locator(".rail-attention")).toHaveText("1 te espera · 1 resultado nuevo");
+		// No attention row in the rail: Pendientes is the header's icon.
+		await expect(page.locator(".rail-attention")).toHaveCount(0);
 		await expect(team.filter({ hasText: "@arq" })).toContainText("ejecución interrumpida");
 		expect(app.errors).toEqual([]);
 	});

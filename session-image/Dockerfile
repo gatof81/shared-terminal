@@ -29,6 +29,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       locales \
     && rm -rf /var/lib/apt/lists/*
 
+# ── Browser libraries ────────────────────────────────────────────────────────
+# What a Playwright-downloaded Chromium links against. Without them it does
+# not start, and a session cannot add them: there is no root and no sudo in
+# here (#15), so `npx playwright install-deps` is unreachable. Only the
+# libraries and one font family ship in the image; the browser itself is
+# downloaded per project (`npx playwright install chromium`), so its version
+# follows the project's Playwright. Chromium's own sandbox needs user
+# namespaces, which the session container does not grant (CapDrop ALL,
+# no-new-privileges): it runs with the sandbox off, the container being the
+# boundary. smoke-test.sh checks that every library below is still present.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libglib2.0-0t64 \
+      libnss3 \
+      libnspr4 \
+      libdbus-1-3 \
+      libatk1.0-0t64 \
+      libatk-bridge2.0-0t64 \
+      libatspi2.0-0t64 \
+      libcups2t64 \
+      libxcb1 \
+      libxkbcommon0 \
+      libasound2t64 \
+      libgbm1 \
+      libx11-6 \
+      libxext6 \
+      libcairo2 \
+      libpango-1.0-0 \
+      libxcomposite1 \
+      libxdamage1 \
+      libxfixes3 \
+      libxrandr2 \
+      fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
 # ── Locale ───────────────────────────────────────────────────────────────────
 RUN locale-gen en_US.UTF-8
 ENV LANG=en_US.UTF-8  LC_ALL=en_US.UTF-8

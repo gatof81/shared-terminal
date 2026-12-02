@@ -510,23 +510,6 @@ button.acp-rs-check:hover {
 		display: none;
 	}
 }
-/* The rail's attention row is a way into Pendientes. */
-button.rail-attention {
-	width: 100%;
-	font: inherit;
-	font-size: 0.86rem;
-	text-align: left;
-	cursor: pointer;
-}
-button.rail-attention:hover {
-	background: rgba(var(--c-warn-rgb), 0.14);
-}
-@media (max-width: 768px) {
-	button.rail-attention {
-		min-height: 44px;
-	}
-}
-
 /* ── Pendientes: a panel over the app (wide), the whole screen (phone) ── */
 .modal.acp-inbox {
 	align-items: flex-start;
@@ -623,6 +606,119 @@ button.rail-attention:hover {
 }
 .acp-ib-main .acp-question {
 	margin-top: 4px;
+}
+
+/* The two tabs (#893 R-A §2): a segmented control under the title. */
+.acp-inbox-tabs {
+	display: flex;
+	gap: 4px;
+	margin: 10px 14px 0;
+	padding: 3px;
+	border-radius: var(--radius-m);
+	background: var(--c-surface-2);
+}
+.acp-inbox-tab {
+	flex: 1;
+	min-width: 0;
+	min-height: 32px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: var(--radius-s);
+	background: none;
+	color: var(--c-text-2);
+	font: inherit;
+	font-size: 0.82rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+}
+.acp-inbox-tab[aria-selected="true"] {
+	background: var(--c-bg);
+	color: var(--c-text);
+	font-weight: 600;
+	box-shadow: 0 0 0 1px var(--c-border);
+}
+/* By project, then by topic. */
+.acp-inbox-proj {
+	margin: 16px 0 2px;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--c-muted);
+}
+.acp-inbox-topic {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 8px;
+}
+.acp-inbox-topic-title {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	font-size: 0.86rem;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.acp-inbox-link {
+	flex: none;
+	min-height: 28px;
+	padding: 0 4px;
+	border: 0;
+	background: none;
+	color: var(--c-accent);
+	font: inherit;
+	font-size: 0.8rem;
+	cursor: pointer;
+}
+.acp-ib-tasks {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--c-border-soft);
+	font-size: 0.86rem;
+}
+.acp-ib-tasks-icon {
+	display: inline-flex;
+	color: var(--c-warn);
+}
+.acp-ib-tasks-text {
+	flex: 1;
+	min-width: 0;
+}
+/* Actividad: one row per topic. */
+.acp-ib-topicrow {
+	align-items: flex-start;
+}
+.acp-ib-topicline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 8px;
+}
+.acp-ib-topictitle {
+	font-size: 0.88rem;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.acp-ib-topicmeta {
+	font-size: 0.76rem;
+	color: var(--c-muted);
+}
+.acp-ib-topicacts {
+	flex: none;
+	display: flex;
+	gap: 4px;
+}
+.acp-inbox-note {
+	margin: 12px 0 0;
+	font-size: 0.8rem;
+	color: var(--c-muted);
 }
 
 /* ── Pendientes' interruptions (revisión UI §14) ── */
@@ -757,7 +853,10 @@ button.rail-attention:hover {
 		min-height: 44px;
 	}
 	.acp-ib-acts .btn,
+	.acp-ib-topicacts .btn,
 	.acp-inbox-more,
+	.acp-inbox-link,
+	.acp-inbox-tab,
 	.acp-ib-onebyone summary {
 		min-height: 44px;
 	}

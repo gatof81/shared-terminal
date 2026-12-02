@@ -35,7 +35,8 @@ test.describe("task board", () => {
 		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
 		const row = page.locator(".rail-body .rail-board-row");
 		await expect(row).toContainText("Tablero");
-		await expect(row.locator(".rail-row-sub")).toHaveText("10 abiertas · 1 bloqueada · 1 por aprobar");
+		// What waits for the person's approval, in warn; the counts only without it.
+		await expect(row.locator(".rail-row-sub")).toHaveText("1 por aprobar");
 		await expect(row.locator(".rail-row-sub")).toHaveClass(/tone-warn/);
 		await row.click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}$`));
@@ -58,12 +59,13 @@ test.describe("task board", () => {
 		backend.enableTasks();
 		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
 		const sub = page.locator(".rail-board-row .rail-row-sub");
-		await expect(sub).toContainText("10 abiertas");
+		await expect(sub).toHaveText("1 por aprobar");
 		const summaries = () =>
 			backend.requests.filter((r) => r.path.startsWith("/acp/tasks/summary")).length;
 		const before = summaries();
 		backend.updateTask(41, { status: "done", doneAt: at(1700) });
 		backend.updateTask(24, { blockedReason: null });
+		// Nothing to approve: the counts, muted (a blocked one is not the person's decision).
 		await expect(sub).toHaveText("9 abiertas");
 		await expect(sub).not.toHaveClass(/tone-warn/);
 		expect(summaries() - before).toBe(1);
@@ -104,9 +106,9 @@ test.describe("task board", () => {
 			const lane = page.getByRole("region", { name: "Objetivo Login con OAuth" });
 			await expect(lane.locator(".tb-lane-h")).toContainText("1/5 terminadas");
 			await expect(lane.locator(".tb-lane-h")).toContainText("31/150 pedidos");
-			await expect(lane.getByRole("group", { name: "En progreso" }).locator(".tb-card")).toHaveCount(
-				1,
-			);
+			await expect(
+				lane.getByRole("group", { name: "En progreso" }).locator(".tb-card"),
+			).toHaveCount(1);
 			await expect(
 				page.getByRole("region", { name: "Objetivo Optimización de CI" }).locator(".tb-lane-h"),
 			).toContainText("Presupuesto agotado 150/150");
@@ -114,7 +116,9 @@ test.describe("task board", () => {
 				page.getByRole("region", { name: "Tareas sin objetivo" }).locator(".tb-card"),
 			).toHaveCount(2);
 		}
-		await expect(card(page, 21)).toContainText("@dev trabajando en «Mejoras del backend» desde 10:11");
+		await expect(card(page, 21)).toContainText(
+			"@dev trabajando en «Mejoras del backend» desde 10:11",
+		);
 		await expect(card(page, 21)).toContainText("trabajo ⎇ oauth-callback activo");
 		await expect(card(page, 21)).toContainText("↑ Alta");
 		await expect(card(page, 31)).toContainText(
@@ -205,10 +209,14 @@ test.describe("task board", () => {
 		});
 		await app.login("alice", BOARD);
 		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("1");
-		await card(page, 32).getByRole("button", { name: /^Revisar/ }).click();
+		await card(page, 32)
+			.getByRole("button", { name: /^Revisar/ })
+			.click();
 		await expect(page.locator(".acp-review-card")).toContainText(cut.body);
 		await page.keyboard.press("Escape");
-		await card(page, 24).getByRole("button", { name: /^Responder/ }).click();
+		await card(page, 24)
+			.getByRole("button", { name: /^Responder/ })
+			.click();
 		await expect(page.locator(".acp-inbox-card")).toBeVisible();
 	});
 

@@ -1,6 +1,6 @@
 // projectRail.ts — the project's rail (3B F1, PROPUESTA §2): the project
-// selector ▾, the attention row (a way into Pendientes, acpInbox.ts — whose
-// icon with its count is the app header's, on every screen), the topics (Conversaciones: create, unread per topic),
+// selector ▾ (Pendientes is the app header's icon, on every screen), the
+// topics (Conversaciones: create; a topic with news in bold, #893 R-A §1),
 // the task board (Tareas: one row with its counts, taskBoard.ts), the team with each agent's state in the seven fixed words (Equipo), the
 // works (Trabajos: active ones; closed ones on demand), the Archive's entry
 // and a foot with the settings. Its head: ‹ back to the main level, and the
@@ -62,8 +62,6 @@ export interface RailActions {
 	agentMenu: (name: string, opener: HTMLElement) => void;
 	/** A work's row: Herramientas on that work. */
 	openWork: (work: AcpWork) => void;
-	/** Pendientes (acpInbox.ts), from the attention row. */
-	openInbox: (opener: HTMLElement) => void;
 	/** An archived topic's ⋯ «Eliminar definitivamente» (acpConversation.ts). */
 	deleteTopic: (c: AcpConversation) => Promise<boolean>;
 }
@@ -204,12 +202,6 @@ function chevronDown(): SVGSVGElement {
 	return svg;
 }
 
-// «N te esperan · N resultados nuevos»: a way into Pendientes.
-const attention = el("button", "rail-attention");
-attention.type = "button";
-attention.hidden = true;
-attention.addEventListener("click", () => actions?.openInbox(attention));
-
 const convHead = sectionHead("Conversaciones", "Nueva conversación", () => {
 	if (pid) actions?.newConversation(pid);
 });
@@ -262,7 +254,6 @@ const worksSection = section(worksHead, worksList, worksNote, closedToggle);
 
 const scroll = el("div", "rail-scroll");
 scroll.append(
-	attention,
 	section(convHead, convList, convNote, archivedToggle),
 	section(tasksHead, tasksList),
 	teamSection,
@@ -637,17 +628,6 @@ function paint(): void {
 	selector.title = `${name} · cambiar de proyecto`;
 	selector.setAttribute("aria-label", `Proyecto: ${name}. Cambiar de proyecto`);
 
-	const inbox = inboxNow();
-	const count = inbox?.count ?? 0;
-	const results = inbox?.results.length ?? 0;
-	// «N te esperan · N resultados nuevos» (fixed words); only with something to say.
-	const said: string[] = [];
-	if (count) said.push(`${count} ${count === 1 ? "te espera" : "te esperan"}`);
-	if (results) said.push(`${results} ${results === 1 ? "resultado nuevo" : "resultados nuevos"}`);
-	attention.textContent = said.join(" · ");
-	attention.hidden = said.length === 0;
-	attention.title = "Abrir Pendientes";
-
 	// Conversaciones (and, on demand, the archived ones under them)
 	const convRows = convs.map((c) => convRow(p, c, false));
 	if (showArchived) {
@@ -767,26 +747,26 @@ function workWords(w: AcpWork): string {
 function convRow(p: string, c: AcpConversation, isArchived: boolean): HTMLElement {
 	const status = isArchived ? null : convStatus(c);
 	const current = c.id === here;
-	return row(`c:${c.id}`, [c.title, c.unread ?? 0, status, current, isArchived], () => {
+	// News in bold, never a number (#893 R-A §1); the words say it too.
+	const news = (c.unread ?? 0) > 0;
+	return row(`c:${c.id}`, [c.title, news, status, current, isArchived], () => {
 		const li = el("li");
 		const a = el("a", `rail-row rail-conv${isArchived ? " is-archived" : ""}`);
 		a.href = projectRouteHash({ projectId: p, page: "conversation", conversationId: c.id });
 		a.dataset.conversation = c.id;
 		if (current) a.setAttribute("aria-current", "page");
-		const unread = c.unread ?? 0;
-		if (unread > 0) a.classList.add("has-unread");
+		if (news) a.classList.add("has-unread");
 		const text = el("span", "rail-row-text");
 		const title = el("span", "rail-row-title", c.title);
 		title.title = c.title;
 		text.append(title);
+		// Read in the signals' fixed order: what waits, news, who works.
+		const newsWords = news ? el("span", "visually-hidden", ", novedades sin ver") : null;
+		if (newsWords && status?.tone === "busy") text.append(newsWords);
 		if (status) text.append(el("span", `rail-row-sub tone-${status.tone}`, status.label));
 		else if (isArchived) text.append(el("span", "rail-row-sub", "archivada"));
+		if (newsWords && status?.tone !== "busy") text.append(newsWords);
 		a.append(text);
-		if (unread > 0) {
-			const badge = el("span", "rail-unread", unread > 99 ? "99+" : String(unread));
-			badge.setAttribute("aria-hidden", "true");
-			a.append(badge, el("span", "visually-hidden", `, ${unread} sin leer`));
-		}
 		a.addEventListener("click", (e) => {
 			if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 			e.preventDefault();

@@ -99,30 +99,6 @@ body.ps-gone #project-rail {
   overflow-y: auto;
   padding: 8px 8px 12px;
 }
-/* «N te esperan · N resultados nuevos». */
-.rail-attention {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 6px;
-  padding: 9px 12px;
-  border: 1px solid rgba(var(--c-warn-rgb), 0.55);
-  border-radius: var(--radius-m);
-  background: rgba(var(--c-warn-rgb), 0.08);
-  color: var(--c-text);
-  font-size: 0.86rem;
-}
-.rail-attention::before {
-  content: "";
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--c-warn);
-}
-.rail-attention[hidden] {
-  display: none;
-}
 .rail-section {
   margin-top: 12px;
 }
@@ -240,19 +216,6 @@ a.rail-row:focus-visible,
 .rail-mono {
   font-family: var(--font-mono);
   font-size: 0.82rem;
-}
-.rail-unread {
-  flex: none;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--c-accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 20px;
-  text-align: center;
 }
 .rail-face {
   position: relative;
@@ -614,16 +577,13 @@ a.rail-row:focus-visible,
   .ps-rail-slot .rail-scroll {
     padding: 8px 12px 16px;
   }
-  /* No agent yet: Equipo (its +) first, under the attention row. */
+  /* No agent yet: Equipo (its +) first. */
   .rail-scroll.is-team-empty {
     display: flex;
     flex-direction: column;
   }
   .rail-scroll.is-team-empty > .rail-section-team {
     order: -1;
-  }
-  .rail-scroll.is-team-empty > .rail-attention {
-    order: -2;
   }
   /* 44-px targets everywhere on the project's screen. */
   .rail-row,
