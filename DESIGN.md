@@ -49,7 +49,7 @@ Shared Terminal es una **herramienta de productividad premium para una sola pers
 - **Dos familias.** Sans del sistema para la interfaz; mono para lo que es código, rutas, ramas, ids y el terminal (§3).
 - **Densidad de herramienta.** Filas compactas pero legibles; información secundaria en gris, nunca en letra más chica que `--fs-xs`.
 - **Marca.** Solo el nombre, «Shared Terminal», en `--c-text` 600 (DEC-22).
-- **Color del agente.** Su tono (`--acp-hue`) va solo en el avatar y el nombre; nunca en franjas, bordes ni fondos (DEC-21).
+- **Color del agente.** Su tono (`--acp-hue`) va solo en el avatar y el nombre; nunca en franjas, bordes ni fondos (DEC-21) El nombre siempre es `hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l))` (55 % / 70 %: ≥ 4,85:1 en todos los tonos y fondos; `agentNameContrast.test.ts`). Solo S y L son tokens: una variable con `var(--acp-hue)` adentro se resuelve en `:root`, sin tono.
 - **Iconos.** Glifos tipográficos simples (`⋯ ‹ › ▾ ×`) y SVG inline con `currentColor` (`taskIcons.ts`). Nunca emoji como icono de interfaz. Un set SVG único está propuesto (ui-unificada §5.8) y no decidido: no inventar uno nuevo por pantalla.
 
 **No es:** una landing, un dashboard genérico de plantilla, un terminal disfrazado de retro, ni una copia de Linear/Raycast.
@@ -489,9 +489,9 @@ No se agrega una palabra sin una decisión en §15. «Pensando», «transmitiend
 
 | Regla | Lo verifica | Brecha |
 |---|---|---|
-| A11Y-1 | `e2e/a11y.spec.ts` (axe, contraste) | el nombre del agente en tonos azul y violeta (§18, #135) |
+| A11Y-1 | `e2e/a11y.spec.ts` (axe, contraste); `agentNameContrast.test.ts` (el nombre del agente en los 360 tonos, contra el fondo real de cada lugar) | — |
 | A11Y-2 | `e2e/keyboard.spec.ts`, `e2e/dialogs.spec.ts` | — |
-| A11Y-3 | `e2e/controls.spec.ts` (anillo de foco) | anillo del navegador en el tema (§18, #122) |
+| A11Y-3 | `e2e/controls.spec.ts` (anillo de foco) | — |
 | A11Y-4 | `e2e/a11y.spec.ts` | el compositor no declara `role="combobox"` (A11Y-13) |
 | A11Y-5 | `e2e/sidebar-agents.spec.ts`, `e2e/a11y.spec.ts` | avatar y `article` del tema (§18, #122) |
 | A11Y-6 | — | sin salto al compositor (§18, #122) |
@@ -671,11 +671,11 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 
 ## 18. Deuda conocida
 
-Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y los lotes 1 y 2) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella (#120 lote 1, #121 lote 2, #122 lote 3 y #123 lote 4 ya entraron: sus filas salieron o quedó solo lo que no pagaron); #135 lote 5 (refinamientos del tema); #112 R-B.
+Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y los lotes 1 y 2) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella (#120 lote 1, #121 lote 2, #122 lote 3, #123 lote 4 y #135 lote 5 ya entraron: sus filas salieron o quedó solo lo que no pagaron); #112 R-B.
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
-| TYP-2 | 304 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.acp-tag` 0.72rem, `.acp-msg-head` 0.78rem, `.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 43, `session-form` 26, `files` 23, `admin` 22, `rail` 21 | por pantalla; el tema en #135 |
+| TYP-2 | 300 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 42, `session-form` 26, `files` 23, `admin` 22, `rail` 20 | por pantalla |
 | COL-1 | colores literales (hex o `rgb()` numérico) fuera de `tokens.css`: ver la tabla de excepciones de abajo | por pantalla |
 | SPC-4 | radios en px que no son token ni píldora: `board` 5 (2, 9, 15, 22 px), `auth` y `modal` 12 px, `chat` 9 px | por pantalla |
 | SPC-6 | varias sombras distintas en menús, toasts, el drawer y el detalle de tarea | por pantalla |
@@ -685,8 +685,6 @@ Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y
 | CMP-9 | tres segmentados: `.acp-inbox-tabs` (`acp-topic.css`), `.files-seg` (`files.css`), `.tb-seg` (`board.css`) | por pantalla |
 | STA-1 | 76 líneas con `:hover` sin `(hover: hover)`, en `actions`, `admin`, `auth`, `board`, `chat`, `dialog`, `files`, `git`, `modal`, `projects`, `session-form`, `shell`, `terminal`, `terminal-panes`, `toast` y `tools` (`.css`) | por pantalla |
 | STA-10 | el punto de conexión siempre visible (`main.ts`), no solo con problema | H18, sin fecha |
-| A11Y-1 | nombre del agente `hsl(var(--acp-hue) 55% 62%)` (`acp-chat.css`, `terminal.css`): 3.76:1 en los tonos azul y violeta | #135 |
-| COL-6 | «Nuevos desde tu última visita» y «informe de interrupción» en ámbar, que es solo «te espera» | #135 |
 | PRF-6 | Pendientes: una tarjeta de ~190 px por pregunta en el teléfono; todo se renderiza (4.454 nodos con 120 preguntas) | #112 |
 | PRF-6 | rail: 40 temas empujan Equipo y Tareas ~1.400 px abajo; sin tope ni «ver más» | R-B (#112), con «Ordenar conversaciones» |
 | PRF-5 | CLS 0,18–0,25 en escritorio (secciones del rail, burbujas del tema) | **verificar** con fuentes reales antes de priorizar |

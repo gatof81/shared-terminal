@@ -298,7 +298,7 @@ button.acp-work-chip {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-weight: 600;
-	color: hsl(var(--acp-hue, 210) 55% 66%);
+	color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
 }
 .acp-rs-state {
 	min-width: 0;
@@ -463,19 +463,30 @@ button.acp-rs-check {
 	}
 }
 
-/* A consult: its answer nested in it. */
+/* A consult: its answer nested in it, sunk into the card (#135). The
+   card's own rule is neutral now; the nested answer gets a full hairline
+   plus a stronger guide on the left, so it reads apart without colour.
+   It also carries .acp-voice (acpThread): this sheet loads after
+   acp-chat.css, so its border-left wins by order. */
 .acp-nested {
-	margin-top: 8px;
-	padding: 8px 10px;
+	margin-top: var(--s-2);
+	padding: var(--s-2) var(--s-3);
 	border-radius: var(--radius-s);
-	background: rgba(255, 255, 255, 0.03);
+	background: var(--c-bg);
+	border: 1px solid var(--c-border);
+	border-left: 2px solid var(--c-dim);
 }
-/* A phone: no inner indent, only its colour rule (the text gets the width). */
 @media (max-width: 768px) {
 	.acp-nested {
-		padding: 6px 0 6px 8px;
-		border-left-width: 2px;
+		padding: var(--s-2);
 	}
+}
+/* «Ir a la respuesta»: the flash must still win over the nested fill, and fade back to it, not to transparent. */
+.acp-nested.acp-msg-flash {
+	background: var(--c-accent-bg);
+}
+.acp-nested.acp-msg-flash.acp-msg-flash-out {
+	background: var(--c-bg);
 }
 .acp-nested-mark {
 	color: var(--c-muted);
@@ -502,12 +513,14 @@ button.acp-rs-check {
 .acp-topic-note > .acp-rs-list {
 	align-items: center;
 }
+/* «informe de interrupción»: metadata like «respondió», not a pill — the
+   report waits for nothing; «Revisar interrupción» is what does (#135). */
 .acp-tag {
-	padding: 0 6px;
-	border-radius: 999px;
-	background: rgba(var(--c-warn-rgb), 0.12);
-	color: var(--c-warn);
-	font-size: 0.72rem;
+	padding: 0;
+	background: none;
+	border-radius: 0;
+	color: var(--c-muted);
+	font-size: inherit;
 }
 
 /* ── The header's Pendientes icon (every screen) ── */

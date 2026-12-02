@@ -565,8 +565,9 @@ a.rail-row:focus-visible,
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--c-warn);
-  font-size: 0.8rem;
+  /* What is new is marked by weight, not colour: amber is «te espera» (#135). */
+  color: var(--c-text);
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 .acp-divider::before,
@@ -574,7 +575,7 @@ a.rail-row:focus-visible,
   content: "";
   flex: 1;
   height: 1px;
-  background: rgba(var(--c-warn-rgb), 0.6);
+  background: var(--c-border);
 }
 
 @media (max-width: 768px) {
