@@ -5,6 +5,8 @@
 //   st work new @agent <id> [--base <ref>]   st work list   st work close|clean <id>
 //   st port check <port>   st agents   st list   st get <id>   st cancel <id>
 //   st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   st send --task <id>
+//   st secret list   st secret run [--only A,B] -- <comando> [args…]
+import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -59,6 +61,9 @@ const REASONS = {
 	"message-not-person": "ese mensaje no es de la persona: solo un mensaje suyo aprueba el alcance",
 	"message-other-conversation": "ese mensaje es de otra conversación que la del objetivo",
 	"goal-budget": "el objetivo usó su presupuesto de pedidos entre agentes: no se envió nada; informá el estado y esperá a la persona",
+	"no-project": "no estás en un proyecto vivo: no hay secretos",
+	"secret-not-found": "el proyecto no tiene ese secreto",
+	"invalid-name": "nombre de secreto inválido (MAYÚSCULAS, dígitos y _, empieza con letra)",
 	"task-budget": "la tarea usó su presupuesto de pedidos entre agentes: no se envió nada; informá el estado y esperá a la persona",
 };
 
@@ -95,7 +100,7 @@ function option(list, name) {
 }
 function usage() {
 	console.error(
-		'uso: st send @agente [--work <id>] [--task <id>] "texto" | st send @agente [--work <id>] [--task <id>] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle)',
+		'uso: st send @agente [--work <id>] [--task <id>] "texto" | st send @agente [--work <id>] [--task <id>] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
 	);
 	process.exit(2);
 }
@@ -146,6 +151,11 @@ if (cmd === "send") {
 } else if (cmd === "cancel" && /^#?\d+$/.test(args[0] ?? "")) {
 	const m = await call("POST", `/messages/${args[0].replace("#", "")}/cancel`);
 	console.log(`mensaje #${m.id} para @${m.to_id}: cancelado, ${m.attempts ? "no se vuelve a ejecutar" : "no se ejecutó"}`);
+} else if (cmd === "secret" && args[0] === "list") {
+	const names = await call("GET", "/secrets");
+	console.log(names.length ? names.join("\n") : "el proyecto no tiene secretos");
+} else if (cmd === "secret" && args[0] === "run") {
+	await secretRun(args.slice(1));
 } else if (cmd === "task") {
 	await task(args);
 } else usage();
@@ -360,4 +370,28 @@ function portCheck(port) {
 	}
 	console.log(`el puerto ${port} es tuyo: lo escucha el proceso ${who.map((w) => `${w.pid} (${w.cmd})`).join(", ")}`);
 	return 0;
+}
+
+// st secret run [--only A,B] -- <command> [args…]: one read per run, no cache,
+// nothing on disk; the values exist only in this process and the child's
+// environment. Exit code and signals go through: the caller sees the command.
+async function secretRun(list) {
+	const sep = list.indexOf("--");
+	if (sep < 0 || sep === list.length - 1) usage();
+	const [only, rest] = option(list.slice(0, sep), "--only");
+	if (rest.length) usage();
+	const values = await call("GET", `/secrets/values${only ? `?only=${encodeURIComponent(only)}` : ""}`);
+	const [command, ...argv] = list.slice(sep + 1);
+	const child = spawn(command, argv, { stdio: "inherit", env: { ...process.env, ...values } });
+	for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) process.on(sig, () => child.kill(sig));
+	child.on("error", (e) => {
+		console.error(`st: no se pudo ejecutar ${command}: ${e.message}`);
+		process.exit(127);
+	});
+	child.on("exit", (code, signal) => {
+		if (signal) {
+			process.removeAllListeners(signal);
+			process.kill(process.pid, signal);
+		} else process.exit(code ?? 1);
+	});
 }

@@ -1206,6 +1206,25 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("conversations", "muted_at TEXT");
 		},
 	},
+	{
+		// Per-project secrets for agents (#892): AES-GCM by secrets.ts, the
+		// value never leaves the backend except to a running agent session.
+		version: 34,
+		description: "ACP project secrets",
+		apply: async () => {
+			await dbQuery(`CREATE TABLE IF NOT EXISTS project_secrets (
+				project_id    TEXT NOT NULL REFERENCES projects(project_id),
+				owner_user_id TEXT NOT NULL REFERENCES users(id),
+				name          TEXT NOT NULL,
+				ciphertext    TEXT NOT NULL,
+				iv            TEXT NOT NULL,
+				tag           TEXT NOT NULL,
+				created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+				updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+				PRIMARY KEY (project_id, name)
+			)`);
+		},
+	},
 ];
 
 /**

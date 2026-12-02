@@ -792,6 +792,36 @@ describe("runRestore", () => {
 		expect(all("SELECT id FROM users")).toEqual([{ id: "u1" }]);
 	});
 
+	it("samples the project secrets (#892) too: a key that can't decrypt them aborts before any write", async () => {
+		seed("users", [{ id: "u1" }]);
+		seed("projects", [
+			{
+				project_id: "p1",
+				owner_user_id: "u1",
+				name: "P",
+				client_request_id: "c",
+				request_hash: "h",
+			},
+		]);
+		const blob = encryptSecret("demo-password");
+		seed("project_secrets", [{ project_id: "p1", owner_user_id: "u1", name: "DEMO", ...blob }]);
+		await runBackup(outDir);
+		newHost();
+		const key = process.env.SECRETS_ENCRYPTION_KEY;
+		process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+		_clearKeyCacheForTesting();
+		try {
+			await noWrites(() => runRestore(outDir, { force: true }), /SECRETS_ENCRYPTION_KEY/);
+		} finally {
+			process.env.SECRETS_ENCRYPTION_KEY = key;
+			_clearKeyCacheForTesting();
+		}
+		await runRestore(outDir);
+		expect(all("SELECT name, ciphertext FROM project_secrets")).toEqual([
+			{ name: "DEMO", ciphertext: blob.ciphertext },
+		]);
+	});
+
 	it("rejects a tampered workspace tarball with out-of-scope paths", async () => {
 		await makeBackup();
 		// Craft a tarball whose entries escape the sid prefix.

@@ -5288,4 +5288,172 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 	});
 });
 
+describe("project secrets (#892)", () => {
+	const PS = "p-secrets";
+	const PO = "p-secrets-other";
+	const VALUE = "demo-Pa55word-xyz";
+	const SIDS: Record<string, string> = {
+		sec: "f2000000-0000-4000-8000-000000000001",
+		lejano: "f2000000-0000-4000-8000-000000000002",
+	};
+	const frames: string[] = [];
+	const responses: string[] = [];
+	/** Every owner-route answer is kept: none may carry a value. */
+	const ownerCall = async (method: string, path: string, body?: unknown) => {
+		const r = await call(owner, method, path, body);
+		responses.push(JSON.stringify(r.body));
+		return r;
+	};
+	// Claims are closed for good by the idle-runners describe (stopWaiting), so a
+	// run is written as the claim leaves it.
+	const claim = async (agent: string) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, slot, started_at, attempts)
+					 VALUES (?, 'owner', ?, 'request', 'usá el secreto', 'running', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1)`,
+				)
+				.run(OWNER, agent).lastInsertRowid,
+		);
+	const finish = (_agent: string, id: number) =>
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(id);
+
+	beforeAll(async () => {
+		acp.onEvent((_o, ev) => frames.push(JSON.stringify(ev)));
+		for (const [pid, n] of [
+			[PS, "Secretos"],
+			[PO, "Otro"],
+		])
+			db.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, ?, ?, 'h')",
+			).run(pid, OWNER, n, `c-${pid}`);
+		for (const [name, sid] of Object.entries(SIDS)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			const a = await acp.create(sid, OWNER, name, { projectId: name === "sec" ? PS : PO });
+			tokens[name] = acp.tokenFor(a.agent_id);
+		}
+	});
+
+	it("v34; the person creates, lists, replaces and deletes by name — never sees a value", async () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 34").get()).toBeTruthy();
+		const c = await ownerCall("POST", `/projects/${PS}/secrets`, {
+			name: "DEMO_PASS",
+			value: VALUE,
+		});
+		expect(c.status).toBe(201);
+		expect(c.body).toEqual({
+			name: "DEMO_PASS",
+			createdAt: expect.any(String),
+			updatedAt: expect.any(String),
+		});
+		expect(
+			(await ownerCall("POST", `/projects/${PS}/secrets`, { name: "DEMO_PASS", value: "x" })).body
+				.error,
+		).toBe("secret-exists");
+		for (const name of ["lower", "PATH", "LD_PRELOAD", "NODE_OPTIONS", "_X", "A-B", 3])
+			expect(
+				(await ownerCall("POST", `/projects/${PS}/secrets`, { name, value: "x" })).status,
+			).toBe(400);
+		expect(
+			(await ownerCall("POST", `/projects/${PS}/secrets`, { name: "EMPTY", value: "" })).body.error,
+		).toBe("invalid-value");
+		expect(
+			(await ownerCall("GET", `/projects/${PS}/secrets`)).body.map((x: { name: string }) => x.name),
+		).toEqual(["DEMO_PASS"]);
+		const before = c.body.updatedAt;
+		const r = await ownerCall("PUT", `/projects/${PS}/secrets/DEMO_PASS`, { value: `${VALUE}-2` });
+		expect(r.status).toBe(200);
+		expect(r.body.updatedAt >= before).toBe(true);
+		await ownerCall("PUT", `/projects/${PS}/secrets/DEMO_PASS`, { value: VALUE });
+		expect((await ownerCall("PUT", `/projects/${PS}/secrets/NOPE`, { value: "x" })).status).toBe(
+			404,
+		);
+		await ownerCall("POST", `/projects/${PS}/secrets`, {
+			name: "TMP_TOKEN",
+			value: "temporary-123",
+		});
+		expect((await ownerCall("DELETE", `/projects/${PS}/secrets/TMP_TOKEN`)).status).toBe(204);
+		expect((await ownerCall("DELETE", `/projects/${PS}/secrets/TMP_TOKEN`)).status).toBe(404);
+		// Only the person, only their live project.
+		expect((await call(as("sec"), "GET", `/projects/${PS}/secrets`)).status).toBe(403);
+		expect((await call({ user: OTHER }, "GET", `/projects/${PS}/secrets`)).status).toBe(404);
+		expect(
+			(await call({ user: OTHER }, "POST", `/projects/${PS}/secrets`, { name: "X", value: "y" }))
+				.status,
+		).toBe(404);
+		// At rest: ciphertext only.
+		const row = db
+			.prepare("SELECT * FROM project_secrets WHERE name = 'DEMO_PASS'")
+			.get() as Record<string, string>;
+		expect(Object.values(row).join("|")).not.toContain(VALUE);
+	});
+
+	it("an agent of the project reads the values only while a message of its session runs", async () => {
+		expect((await call(as("sec"), "GET", "/secrets/values")).body.error).toBe("execution-ended");
+		expect((await call(owner, "GET", "/secrets/values")).status).toBe(403);
+		const id = await claim("sec");
+		expect((await call(as("sec"), "GET", "/secrets")).body).toEqual(["DEMO_PASS"]);
+		expect((await call(as("sec"), "GET", "/secrets/values")).body).toEqual({ DEMO_PASS: VALUE });
+		expect((await call(as("sec"), "GET", "/secrets/values?only=DEMO_PASS")).body).toEqual({
+			DEMO_PASS: VALUE,
+		});
+		const miss = await call(as("sec"), "GET", "/secrets/values?only=DEMO_PASS,NOPE");
+		expect(miss.status).toBe(404);
+		expect(miss.body).toEqual({ error: "secret-not-found", names: ["NOPE"] });
+		expect((await call(as("sec"), "GET", "/secrets/values?only=bad")).status).toBe(400);
+		// The real CLI: names only; run puts them in the command's environment, exit code through.
+		const list = await stCli("sec", "secret", "list");
+		expect(list.out.trim()).toBe("DEMO_PASS");
+		const run = await stCli(
+			"sec",
+			"secret",
+			"run",
+			"--only",
+			"DEMO_PASS",
+			"--",
+			"sh",
+			"-c",
+			`test "$DEMO_PASS" = "${VALUE}" && exit 7`,
+		);
+		expect(run.code).toBe(7);
+		expect(run.out + run.err).not.toContain(VALUE);
+		await finish("sec", id);
+		// The message ended: a process that outlived it gets nothing.
+		expect((await call(as("sec"), "GET", "/secrets/values")).body.error).toBe("execution-ended");
+		expect((await stCli("sec", "secret", "run", "--", "true")).code).toBe(1);
+	});
+
+	it("another project's agent, one without a live project, the runner's credential: nothing", async () => {
+		const id = await claim("lejano");
+		const r = await call(as("lejano"), "GET", "/secrets/values?only=DEMO_PASS");
+		expect(r.status).toBe(404);
+		expect((await call(as("lejano"), "GET", "/secrets/values")).body).toEqual({});
+		db.prepare(
+			"UPDATE projects SET archived_at = '2026-01-01T00:00:00.000Z' WHERE project_id = ?",
+		).run(PO);
+		expect((await call(as("lejano"), "GET", "/secrets/values")).body.error).toBe("no-project");
+		db.prepare("UPDATE projects SET archived_at = NULL WHERE project_id = ?").run(PO);
+		await finish("lejano", id);
+		// The runner's own credential reaches only the runner routes.
+		const res = await realFetch(`${base}/secrets/values`, {
+			headers: { authorization: `Bearer ${tokens.sec}` },
+		});
+		expect(res.status).toBe(403);
+	});
+
+	it("deleted: the next run no longer has it; no value in any owner answer nor any /ws/acp frame", async () => {
+		const id = await claim("sec");
+		await ownerCall("DELETE", `/projects/${PS}/secrets/DEMO_PASS`);
+		expect((await call(as("sec"), "GET", "/secrets/values")).body).toEqual({});
+		await finish("sec", id);
+		for (const text of [...responses, ...frames]) {
+			expect(text).not.toContain(VALUE);
+			expect(text).not.toContain("temporary-123");
+		}
+		expect(frames.length).toBeGreaterThan(0);
+	});
+});
+
 type MessageRowT = import("./agents.js").MessageRow;
