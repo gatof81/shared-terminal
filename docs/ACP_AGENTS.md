@@ -369,13 +369,14 @@ show only those.
 | `DELETE /api/acp/agents/:name/archive` | Empties an agent's individual chat history: its direct messages. `{deleted, kept}`. |
 | `POST /api/acp/conversations/archive {ids}` · `/conversations/delete {ids}` | The two verbs above in batch (Batches, below). |
 | `POST /api/acp/conversations/read {projectId?}` | «Marcar todo como visto» (Batches, below). |
+| `POST /api/acp/conversations/:id/mute` · `/unmute` | Silences a topic (`mutedAt`, v33): its results leave the inbox's `results` and `totals.results`. Its own `unread`, its questions and its interruptions do not change. Idempotent. |
 | `POST /api/acp/messages/review {ids} \| {all: true}` | Reviewing interruptions in batch (Batches, below). |
 
 A conversation as the API shows it:
 
 ```json
 { "id": "…uuid…", "projectId": "…", "title": "Optimización de CI",
-  "createdAt": "…", "lastActivityAt": "…", "archivedAt": null, "readAt": "…" | null,
+  "createdAt": "…", "lastActivityAt": "…", "archivedAt": null, "readAt": "…" | null, "mutedAt": null,
   "recipients": {"agents": ["architect", "qa"]} | {"team": true} | null,
   "unread": 3, "needsAction": false }
 ```
@@ -473,6 +474,15 @@ array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [
 
 Each changed topic goes out as a `conversation` frame, each reviewed message as a `message` frame, each
 deleted topic as a `deleted` frame.
+
+### Push notices (#893)
+
+With Web Push configured, `acp/push.ts` subscribes to the same in-process bus as `/ws/acp` and sends
+the person a notice for: a question that is `open`, a message that becomes `uncertain` (not reviewed),
+a goal (root task) that reaches `done`. Payload `{title, body, url, tag}` — `url` is the app's hash
+route (the topic, the project, or the task). Deduplicated in memory by (kind, id); after a restart a
+notice may repeat (accepted). Muting a topic does not silence them. Whether a visible app window
+suppresses the notice is the service worker's decision.
 
 ### Reviewing an interruption
 

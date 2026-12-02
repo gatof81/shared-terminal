@@ -13,6 +13,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import { WebSocketServer } from "ws";
 import { AcpAgents, acpConfigFromEnv } from "./acp/agents.js";
+import { startAcpPush } from "./acp/push.js";
 import { AcpWorks } from "./acp/works.js";
 import { AcpWsHub } from "./acp/ws.js";
 import {
@@ -480,6 +481,8 @@ async function start() {
 		});
 		bellSweeper.start();
 		logger.info("[server] bell sweeper started (Web Push notifications)");
+		// #893: what waits for the person in ACP (question, interruption, goal done).
+		startAcpPush(acpAgents, sendToUser);
 	}
 
 	server.listen(PORT, () => {
