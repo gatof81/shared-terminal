@@ -748,7 +748,7 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   `attachments: [{id, name, mime, size}]` (only for the person's posts: an agent chooses its own client
   ids); the runner downloads them with the session's credential to `/tmp/st-attach/<msgId>/<name>`
   before the prompt and lists the paths in the header (` · adjuntos: …`; one that failed is named with
-  `st shared get <id>`). An agent reads a file attached to a message addressed to it, a direct one too.
+  `st shared get <id>`); slot 1's runner removes downloads older than 7 days when it starts. An agent reads a file attached to a message addressed to it, a direct one too.
 - **CSRF**: the person's upload is multipart — a "simple" cross-site request that would carry the cookie
   without a preflight — so it requires `X-ST-Upload: 1`, which forces one (CORS allows it only from
   `CORS_ORIGINS`).

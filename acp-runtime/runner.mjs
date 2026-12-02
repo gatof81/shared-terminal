@@ -192,6 +192,18 @@ if (SLOT === 1) {
 		skills = { hash: null, names: [], error: String(err.message).slice(0, 300) };
 	}
 }
+// Downloaded attachments (fetchAttachments) are kept for a retry of their
+// message; slot 1 drops those older than a week when it starts (the slots share
+// /tmp). The originals stay in the project's store: `st shared get <id>`.
+const ATTACH_DIR = "/tmp/st-attach";
+const ATTACH_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+if (SLOT === 1 && existsSync(ATTACH_DIR)) {
+	for (const d of readdirSync(ATTACH_DIR)) {
+		try {
+			if (Date.now() - statSync(`${ATTACH_DIR}/${d}`).mtimeMs > ATTACH_KEEP_MS) rmSync(`${ATTACH_DIR}/${d}`, { recursive: true, force: true });
+		} catch {}
+	}
+}
 
 const log = (...a) => console.log(new Date().toISOString(), `[${AGENT}#${SLOT}]`, ...a);
 // The person's attachments of a message, downloaded into the container before
@@ -205,7 +217,7 @@ async function fetchAttachments(msg) {
 	for (const a of msg.attachments ?? []) {
 		const name = names.has(a.name) ? `${a.id}-${a.name}` : a.name;
 		names.add(name);
-		const dir = `/tmp/st-attach/${msg.id}`;
+		const dir = `${ATTACH_DIR}/${msg.id}`;
 		const file = `${dir}/${name}`;
 		try {
 			if (!existsSync(file)) {
