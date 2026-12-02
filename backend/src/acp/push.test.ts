@@ -53,6 +53,7 @@ describe("ACP push notices (#893)", () => {
 			body: "¿Sigo?",
 			url: "#/projects/p1/c/c1",
 			tag: "acp-question-1",
+			kind: "question",
 		});
 	});
 
@@ -81,6 +82,7 @@ describe("ACP push notices (#893)", () => {
 			body: "Lanzar R-B",
 			url: "#/projects/p1/tasks/3",
 			tag: "acp-goal-3",
+			kind: "goal",
 		});
 	});
 

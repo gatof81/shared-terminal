@@ -13,6 +13,7 @@
 
 import { randomUUID } from "node:crypto";
 import { dbQuery } from "./db.js";
+import { type PushPrefs, prefsOf } from "./pushKinds.js";
 
 /**
  * Per-user cap on stored subscriptions (#415 review). Without it, an
@@ -36,6 +37,8 @@ export interface PushSubscriptionRow {
 	p256dh: string;
 	auth: string;
 }
+
+export { PUSH_KINDS, type PushKind, type PushPrefs, prefsOf } from "./pushKinds.js";
 
 /**
  * Upsert a subscription for `userId`. Keyed on the UNIQUE `endpoint`:
@@ -68,15 +71,20 @@ export async function upsertSubscription(userId: string, sub: PushSubscriptionRo
 		"INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth) " +
 			"VALUES (?, ?, ?, ?, ?) " +
 			"ON CONFLICT(endpoint) DO UPDATE SET " +
+			// A device that changes accounts starts with every kind on: the
+			// choices were the other account's. (SET reads the old row.)
+			"prefs = CASE WHEN push_subscriptions.user_id = excluded.user_id THEN push_subscriptions.prefs END, " +
 			"user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth",
 		[randomUUID(), userId, sub.endpoint, sub.p256dh, sub.auth],
 	);
 }
 
-/** Every subscription owned by `userId` — the send fan-out set. */
-export async function listSubscriptionsForUser(userId: string): Promise<PushSubscriptionRow[]> {
-	const result = await dbQuery<PushSubscriptionRow>(
-		"SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?",
+/** Every subscription owned by `userId` — the send fan-out set — with its preferences. */
+export async function listSubscriptionsForUser(
+	userId: string,
+): Promise<Array<PushSubscriptionRow & { prefs: string | null }>> {
+	const result = await dbQuery<PushSubscriptionRow & { prefs: string | null }>(
+		"SELECT endpoint, p256dh, auth, prefs FROM push_subscriptions WHERE user_id = ?",
 		[userId],
 	);
 	return result.results;
@@ -116,4 +124,31 @@ export async function userHasSubscription(userId: string): Promise<boolean> {
 		[userId],
 	);
 	return (result.results[0]?.n ?? 0) > 0;
+}
+
+/** The preferences of the caller's own subscription; null when the endpoint is not theirs. */
+export async function getOwnPrefs(userId: string, endpoint: string): Promise<PushPrefs | null> {
+	const r = await dbQuery<{ prefs: string | null }>(
+		"SELECT prefs FROM push_subscriptions WHERE endpoint = ? AND user_id = ?",
+		[endpoint, userId],
+	);
+	return r.results[0] ? prefsOf(r.results[0].prefs) : null;
+}
+
+/**
+ * Changes some kinds of the caller's own subscription, in one statement
+ * (`json_patch` over the stored object): a concurrent change of another kind
+ * is kept. Null when the endpoint is not theirs.
+ */
+export async function patchOwnPrefs(
+	userId: string,
+	endpoint: string,
+	patch: Partial<PushPrefs>,
+): Promise<PushPrefs | null> {
+	const r = await dbQuery<{ prefs: string | null }>(
+		`UPDATE push_subscriptions SET prefs = json_patch(COALESCE(prefs, '{}'), ?)
+		 WHERE endpoint = ? AND user_id = ? RETURNING prefs`,
+		[JSON.stringify(patch), endpoint, userId],
+	);
+	return r.results[0] ? prefsOf(r.results[0].prefs) : null;
 }
