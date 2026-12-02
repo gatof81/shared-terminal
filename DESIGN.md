@@ -7,7 +7,17 @@ La fuente de verdad de la identidad visual y de los criterios de diseño. Sale d
 - Antes de cambiar UI, leé las secciones que toca tu cambio. La skill del proyecto (`.claude/skills/shared-terminal-design/SKILL.md`) dice cuáles leer según la tarea y tiene el checklist de cierre.
 - **Los valores mandan en `tokens.css`.** Las tablas de acá los explican. Si una tabla y `tokens.css` no coinciden, gana `tokens.css` y la tabla se corrige en el mismo PR.
 - Donde el producto hoy no cumple una regla, la regla dice cuál es la forma correcta y la §18 lista la deuda (qué archivos no la cumplen). La deuda se paga **cuando un PR toca ese archivo**, no con un PR grande.
-- **«Pendiente #108»** marca lo que ya está decidido y llega con el Pulido 1. Hasta entonces el código todavía muestra el valor viejo. Los PR nuevos usan el valor decidido.
+- **Cada regla tiene un ID estable** (`TYP-1`, `INV-2`, `DEC-14`…). Los PR, las revisiones, el checklist de la skill y las validaciones de @qa citan el ID en vez de parafrasear la regla. Un ID no se renumera ni se reutiliza: una regla que se elimina deja su número retirado.
+
+| Prefijo | Sección | Prefijo | Sección |
+|---|---|---|---|
+| `TYP` | §3 Tipografía | `NAV` | §8 Navegación |
+| `COL` | §4 Colores | `RSP` | §9 Responsive |
+| `SPC` | §5 Espaciado y capas | `MOB` | §10 Móvil |
+| `CMP` | §6 Componentes | `A11Y` | §11 Accesibilidad |
+| `STA` | §7 Estados | `MOT` | §12 Motion |
+| `PRF` | §13 Rendimiento percibido | `INV` | §14 Invariantes |
+| `DEC` | §15 Decisiones | | |
 
 ---
 
@@ -46,9 +56,9 @@ Shared Terminal es una **herramienta de productividad premium para una sola pers
 
 ## 3. Tipografía y jerarquía
 
-**Familias** (`tokens.css`): `--font-ui: system-ui, sans-serif` y `--font-mono` (Cascadia Code, Fira Code, JetBrains Mono…). Toda familia se declara con estos dos tokens; ninguna lista propia de fuentes.
+`TYP-1` **Familias** (`tokens.css`): `--font-ui: system-ui, sans-serif` y `--font-mono` (Cascadia Code, Fira Code, JetBrains Mono…). Toda familia se declara con estos dos tokens; ninguna lista propia de fuentes.
 
-**Escala** (decidida en #896, comentario 7351089855). Todo en `rem` para que escale con «Tamaño del texto». **Pendiente #108.**
+**Escala** (DEC-8). Todo en `rem` para que escale con «Tamaño del texto».
 
 | Token | Valor | px a 100 % | Para qué |
 |---|---|---|---|
@@ -66,20 +76,20 @@ Shared Terminal es una **herramienta de productividad premium para una sola pers
 
 **Reglas.**
 
-- **Nada por debajo de 13 px** (`--fs-xs`). Ningún `font-size` en px: no escala.
-- **Jerarquía con peso y color antes que con tamaño.** Dos tamaños vecinos de la escala alcanzan; si hace falta un escalón intermedio, la jerarquía está mal resuelta. Pesos: 400 texto, 500 controles, 600 títulos, nombres con novedades y chips; 700 solo en títulos de página.
-- **Mono solo para lo que es literal**: código, rutas, ramas, ids, comandos, terminal. Los mensajes de la persona van en sans (`--font-ui`, `white-space: pre-wrap`, `--fs-base`, `--lh-read`); solo lo que ella marca como código va en mono (H24, **pendiente #108**).
-- **Largo de línea**: la columna de lectura de los chats es `--chat-col` (56rem); el texto corrido no ocupa todo el ancho de un monitor grande.
-- **Mayúsculas espaciadas** solo para encabezados de sección, en `--fs-xs`, 600, `--c-muted`. Un mismo tipo de encabezado tiene la misma forma en toda la columna (H15).
-- **Copy.** Español rioplatense con voseo («Ponela en marcha», «Recargá»). Estados en minúscula («detenida», «trabajando»). Acciones de creación como sustantivo + «nuevo/a» («Sesión nueva», «Proyecto nuevo», «Conversación nueva»). Sin jerga interna ni nombres de funciones retiradas. El idioma de la jerga técnica (ACP, Runtime, Env) se resuelve con i18n (#842), no pantalla por pantalla.
+- `TYP-2` **Los tamaños salen de la escala.** Nada por debajo de 13 px (`--fs-xs`). Ningún `font-size` en px: no escala.
+- `TYP-3` **Jerarquía con peso y color antes que con tamaño.** Dos tamaños vecinos de la escala alcanzan; si hace falta un escalón intermedio, la jerarquía está mal resuelta. Pesos: 400 texto, 500 controles, 600 títulos, nombres con novedades y chips; 700 solo en títulos de página.
+- `TYP-4` **Mono solo para lo que es literal**: código, rutas, ramas, ids, comandos, terminal. Los mensajes de la persona van en sans (`--font-ui`, `white-space: pre-wrap`, `--fs-base`, `--lh-read`); solo lo que ella marca como código va en mono (H24, DEC-10).
+- `TYP-5` **Largo de línea**: la columna de lectura de los chats es `--chat-col` (56rem); el texto corrido no ocupa todo el ancho de un monitor grande.
+- `TYP-6` **Mayúsculas espaciadas** solo para encabezados de sección, en `--fs-xs`, 600, `--c-muted`. Un mismo tipo de encabezado tiene la misma forma en toda la columna (H15).
+- `TYP-7` **Copy.** Español rioplatense con voseo («Ponela en marcha», «Recargá»). Estados en minúscula («detenida», «trabajando»). Acciones de creación como sustantivo + «nuevo/a» («Sesión nueva», «Proyecto nuevo», «Conversación nueva»). Sin jerga interna ni nombres de funciones retiradas. El idioma de la jerga técnica (ACP, Runtime, Env) se resuelve con i18n (#842), no pantalla por pantalla.
 
-**«Tamaño del texto»** (decidido, **pendiente #108**): `html { font-size: 100% | 112.5% | 125% }`, guardado en `localStorage` (`st:text-size`), aplicado antes de pintar por un script propio del mismo origen. Está en el menú de la cuenta: segmentado en escritorio, tres radios de 44 px en teléfonos ≤ 400 px. El terminal tiene su propio «Aa» (mide en px por las columnas de tmux); el editor de Files sigue el control global.
+`TYP-8` **«Tamaño del texto»** (DEC-11): `html { font-size: 100% | 112.5% | 125% }`, guardado en `localStorage` (`st:text-size`), aplicado antes de pintar por un script propio del mismo origen. Está en el menú de la cuenta: segmentado en escritorio, tres radios de 44 px en teléfonos ≤ 400 px. El terminal tiene su propio «Aa» (mide en px por las columnas de tmux); el editor de Files sigue el control global.
 
 ---
 
 ## 4. Colores semánticos
 
-Valores en `tokens.css`. Cada color tiene **un** trabajo; usarlo para otro es un error.
+Valores en `tokens.css`. `COL-6` Cada color tiene **un** trabajo; usarlo para otro es un error.
 
 **Superficies y texto**
 
@@ -91,8 +101,7 @@ Valores en `tokens.css`. Cada color tiene **un** trabajo; usarlo para otro es un
 | `--c-border` / `--c-border-soft` | `#30363d` / `#21262d` | Bordes de controles / separadores suaves. |
 | `--c-text` | `#e6edf3` | Texto principal. |
 | `--c-text-2` | `#c9d1d9` | Texto de lectura larga y controles no seleccionados. |
-| `--c-muted` | `#8b949e` → **`#9da7b3`** (pendiente #108) | El **único** gris secundario: estados, horas, ayudas. |
-| `--c-faint` | `#848d97` | **Se elimina** (pendiente #108): sus usos pasan a `--c-muted`. No usar en código nuevo. |
+| `--c-muted` | `#9da7b3` | El **único** gris secundario: estados, horas, ayudas (DEC-9). |
 | `--c-dim` | `#484f58` | **Solo decorativo** (2.3:1): separadores y reglas. Nunca texto. |
 
 **Acento y estados**
@@ -109,11 +118,11 @@ Valores en `tokens.css`. Cada color tiene **un** trabajo; usarlo para otro es un
 
 **Reglas.**
 
-- **Ningún color literal fuera de `tokens.css`.** Las variantes translúcidas se escriben `rgba(var(--c-*-rgb), α)` o `color-mix()` sobre un token.
-- **Rojo como texto**: `#ff7b72` (≥ 5.68:1 en todos los fondos, incluida la fila seleccionada); el rojo de fondos y bordes no cambia (**pendiente #108**, token a definir en ese PR).
-- **El color nunca es la única señal**: va con una palabra, una forma o el nombre accesible (§11).
-- **El semántico va en el punto o el chip, no en el enlace.** Un enlace es siempre acento (H12).
-- `theme.ts` lee `--c-bg`, `--c-text`, `--c-accent` y `--c-selection` para el tema de xterm: esos cuatro quedan definidos en `:root`.
+- `COL-1` **Ningún color literal fuera de `tokens.css`.** Las variantes translúcidas se escriben `rgba(var(--c-*-rgb), α)` o `color-mix()` sobre un token.
+- `COL-2` **Rojo como texto**: `--c-err-text` `#ff7b72` (≥ 5.68:1 en todos los fondos, incluida la fila seleccionada); fondos y bordes siguen en `--c-err`.
+- `COL-3` **El color nunca es la única señal**: va con una palabra, una forma o el nombre accesible (§11).
+- `COL-4` **El semántico va en el punto o el chip, no en el enlace.** Un enlace es siempre acento (H12).
+- `COL-5` `theme.ts` lee `--c-bg`, `--c-text`, `--c-accent` y `--c-selection` para el tema de xterm: esos cuatro quedan definidos en `:root`.
 - Tema claro: fuera de alcance (solo preparado por los tokens).
 
 ---
@@ -126,9 +135,9 @@ Valores en `tokens.css`. Cada color tiene **un** trabajo; usarlo para otro es un
 |---|---|---|---|---|---|
 | 4 px | 8 px | 12 px | 16 px | 24 px | 32 px |
 
-Los márgenes y rellenos nuevos salen de esta escala. 2 px y 6 px valen solo dentro de un control (gap de un chip, relleno de un segmentado).
+`SPC-1` Los márgenes y rellenos nuevos salen de esta escala. 2 px y 6 px valen solo dentro de un control (gap de un chip, relleno de un segmentado).
 
-**Alturas de control.**
+`SPC-2` **Alturas de control.**
 
 | Control | Puntero fino | Táctil (`pointer: coarse`) |
 |---|---|---|
@@ -138,15 +147,15 @@ Los márgenes y rellenos nuevos salen de esta escala. 2 px y 6 px valen solo den
 | Fila de lista (sidebar, rail, menú) | contenido + `--s-2` | 44 px |
 | Chip / píldora | 20 px | 20 px (dentro de una fila de 44) |
 
-**Nunca menos de 40 px** de área táctil, aunque lo visible sea más chico: el área se agranda con un pseudo-elemento (`.chat-end::before`), no agrandando el dibujo.
+`SPC-3` **Nunca menos de 40 px** de área táctil, aunque lo visible sea más chico: el área se agranda con un pseudo-elemento (`.chat-end::before`), no agrandando el dibujo.
 
-**Radios.** `--radius-xs` 4 px (**nuevo, pendiente #108**: piezas dentro de un control), `--radius-s` 6 px (botones, inputs, chips de fila), `--radius-m` 10 px (tarjetas, menús, segmentado), `--radius-l` 14 px (diálogos y hojas). Píldoras y avatares: `999px` / `50%`. Ningún radio literal.
+`SPC-4` **Radios.** `--radius-xs` 4 px (piezas dentro de un control), `--radius-s` 6 px (botones, inputs, chips de fila), `--radius-m` 10 px (tarjetas, menús, segmentado), `--radius-l` 14 px (diálogos y hojas). Píldoras y avatares: `999px` / `50%`. Ningún radio literal.
 
-**Densidad.** El escritorio es denso (listas largas, filas de una línea con estado en gris) pero nunca a costa de `--fs-xs`. El teléfono es menos denso por el área táctil, no por letra más grande que la escala.
+`SPC-5` **Densidad.** El escritorio es denso (listas largas, filas de una línea con estado en gris) pero nunca a costa de `--fs-xs`. El teléfono es menos denso por el área táctil, no por letra más grande que la escala.
 
-**Elevación.** Plana por tono (§2). Una sombra para lo que flota: `0 6px 24px rgba(0, 0, 0, 0.45)`. El drawer del teléfono usa la suya lateral. No hay sombras para separar bloques dentro de una superficie.
+`SPC-6` **Elevación.** Plana por tono (§2). Una sombra para lo que flota: `0 6px 24px rgba(0, 0, 0, 0.45)`. El drawer del teléfono usa la suya lateral. No hay sombras para separar bloques dentro de una superficie.
 
-**Capas** (`tokens.css`, de abajo hacia arriba; no se inventan z-index sueltos):
+`SPC-7` **Capas** (`tokens.css`, de abajo hacia arriba; no se inventan z-index sueltos):
 
 | `--z-hint` 10 | `--z-overlay` 20 | `--z-nav` 30 | `--z-page` 32 | `--z-drawer-backdrop` 34 | `--z-drawer` 35 | `--z-modal` 100 | `--z-toast` 110 |
 |---|---|---|---|---|---|---|---|
@@ -158,69 +167,144 @@ Los márgenes y rellenos nuevos salen de esta escala. 2 px y 6 px valen solo den
 
 Antes de crear un componente, usá uno de estos. Un componente «parecido» para la misma función es deuda nueva.
 
-### Botones (`base.css`)
+**Cada ficha tiene los mismos campos, en este orden:** Para qué · No se ocupa de (y quién sí) · Variantes · Estados · Teclado y foco · Hacé / no hagas («usá X en lugar de Y») · Lo verifica. Un campo que no aplica se omite. Una brecha conocida va como «Brecha:» con su fila en §18.
 
-**Dos tamaños × tres variantes**: `.btn` / `.btn.sm` × normal / `.primary` / `.danger`, más `.btn-icon` para un icono solo. Las clases propias de una pantalla sirven solo para el layout (márgenes, posición), nunca para cambiar el color, el alto o el peso (H11).
+### Patrón crudo → componente que corresponde
 
-- **`.primary` (verde) = la acción principal de la superficie, una sola por superficie.** El azul no es acción principal (revisión 2 §3).
-- **`.danger`**: texto rojo y fondo transparente; borde rojo al pasar el puntero. Toda acción destructiva lo lleva, también en Admin.
-- **Presionado**: se nota siempre (§7); en táctil, además, `touch-action: manipulation` y `user-select: none` en el control (nunca en `body`).
-- **Ocupado**: `aria-busy="true"` muestra el spinner del botón y lo deshabilita. El texto no cambia de ancho.
-- **Irreversible**: diálogo propio (`confirmDialog`) que pide escribir el nombre o la cantidad. Nunca Shift-click ni `confirm()` nativo.
+| Si estás por escribir… | Usá | Ficha |
+|---|---|---|
+| `confirm()`, `alert()` o `prompt()` nativos | `confirmDialog` / `alertDialog` / `promptDialog` | CMP-4 |
+| un `<dialog>` o un modal propio | `components/dialog.ts` | CMP-4 |
+| un menú desplegable a mano, o un modal con dos botones grandes | `components/actionMenu.ts` | CMP-5 |
+| un div con spinner, «Cargando…» o una línea roja suelta en una vista | `stateBox` | CMP-7 |
+| un aviso que se va solo o un banner temporal | `components/toast.ts` | CMP-6 |
+| una clase de botón nueva para cambiar color, alto o peso | `.btn` / `.sm` / `.primary` / `.danger` / `.btn-icon` | CMP-1 |
+| un badge de estado con su propio color | `.chip` + `tone-*` | CMP-8 |
+| 2–3 botones con uno «activo» | el segmentado de `.acp-inbox-tabs` | CMP-9 |
+| `innerHTML`, o vaciar y reconstruir una lista en vivo | `ui.el()` + `ui.syncChildren` | CMP-12, INV-6 |
+| un color, un `font-size` o un radio literal | el token de §3–§5 | COL-1, TYP-1, SPC-4 |
 
-### Enlaces (H12)
+### CMP-1 Botones (`base.css`)
 
-- Dentro del texto: acento sin subrayado, subrayado al pasar el puntero.
-- Para navegar a otro panel o pantalla: texto + chevrón (`Abrir ›`).
-- Nunca color semántico en un enlace ni subrayados de color.
+- **Para qué:** ejecutar una acción.
+- **No se ocupa de:** navegar (enlace, CMP-2); elegir entre opciones excluyentes (segmentado, CMP-9); mostrar un estado (chip, CMP-8).
+- **Variantes:** dos tamaños × tres variantes: `.btn` / `.btn.sm` × normal / `.primary` / `.danger`, más `.btn-icon` para un icono solo.
+  - `.primary` (verde) es **la acción principal de la superficie, una sola por superficie**. El azul no es acción principal (DEC-6).
+  - `.danger`: texto rojo y fondo transparente, borde rojo al pasar el puntero. Toda acción destructiva lo lleva, también en Admin.
+- **Estados:** los de §7. **Ocupado**: `aria-busy="true"` muestra el spinner del botón y lo deshabilita; el texto no cambia de ancho. En táctil, `touch-action: manipulation` y `user-select: none` en el control (nunca en `body`).
+- **Teclado y foco:** `<button type="button">`; el anillo de STA-4.
+- **Hacé / no hagas:**
+  - Usá `.btn.sm` en lugar de una clase propia con otro alto. Las clases de una pantalla sirven solo para el layout (márgenes, posición), nunca para el color, el alto o el peso (H11).
+  - Para lo irreversible, usá `confirmDialog` pidiendo escribir el nombre o la cantidad en lugar de Shift-click o `confirm()` (DEC-2).
+- **Lo verifica:** `e2e/controls.spec.ts` (alturas con puntero y táctil, anillo de foco), `e2e/dialogs.spec.ts` (confirmación que pide el nombre), `e2e/a11y.spec.ts`.
+- **Brecha:** clases de botón con alturas propias (§18).
 
-### Inputs y `select`
+### CMP-2 Enlaces (H12)
 
-`.input`: 32 px, fondo `--c-bg`, borde `--c-border`, radio `--radius-s`; foco con borde acento y halo `0 0 0 3px var(--c-accent-bg)`; error con `aria-invalid="true"` (borde rojo) y el mensaje en texto debajo. En táctil, 44 px y 16 px de letra. El `select` sigue exactamente la misma regla (H10: hoy no la tiene).
+- **Para qué:** ir a otro lugar.
+- **No se ocupa de:** ejecutar una acción (botón, CMP-1).
+- **Variantes:** dentro del texto, acento sin subrayado y subrayado al pasar el puntero. Para navegar a otro panel o pantalla, texto + chevrón (`Abrir ›`).
+- **Teclado y foco:** `<a href>` cuando navega (A11Y-4).
+- **Hacé / no hagas:** usá el acento en lugar de un color semántico: el tono va en el punto o el chip, no en el enlace (COL-4). Nunca subrayados de color.
+- **Lo verifica:** sin test propio.
+- **Brecha:** estilos de enlace propios fuera de `.tb-cta` (§18).
 
-### Diálogos (`components/dialog.ts`)
+### CMP-3 Inputs y `select`
 
-**La única forma de abrir un modal.** Da la pila (Escape y fondo cierran solo el de arriba), el foco atrapado y devuelto, `inert` en lo cubierto y `[data-close-modal]`. `confirmDialog`, `promptDialog` y `alertDialog` reemplazan a los nativos. No es `<dialog>` nativo a propósito: el top layer rompe la escala de capas y jsdom no lo implementa (ver el comentario del módulo). Escritorio: tarjeta centrada. Teléfono: hoja a pantalla completa con su scroll interno.
+- **Para qué:** que la persona escriba o elija un valor en un formulario.
+- **No se ocupa de:** el compositor del chat (`acpThread.ts`); el select de la barra de Herramientas (`.tools-select`), cuyo alto es parte de la caja del terminal (INV-5).
+- **Variantes:** `.input`; todo `select` sigue la misma regla (`:where(select:not(.tools-select))` en `base.css`).
+- **Estados:** 32 px, fondo `--c-bg`, borde `--c-border`, radio `--radius-s`. Foco: borde acento y halo `0 0 0 3px var(--c-accent-bg)`. Error: `aria-invalid="true"` (borde rojo) y el mensaje en texto debajo. Táctil: 44 px y 16 px de letra (iOS no hace zoom).
+- **Teclado y foco:** cada campo con su `<label>`; el anillo de STA-4.
+- **Hacé / no hagas:** usá `aria-invalid` + el texto debajo del campo en lugar de solo un borde rojo o un toast.
+- **Lo verifica:** `e2e/controls.spec.ts`, `e2e/new-agent-form.spec.ts` (`aria-invalid`), `e2e/a11y.spec.ts`.
 
-### Menús de acciones (`components/actionMenu.ts`)
+### CMP-4 Diálogos (`components/dialog.ts`)
 
-- Un `⋯` siempre abre un `actionMenu`. Ítems con `role="menuitem"`; uno deshabilitado deja su razón visible debajo.
-- **Escritorio (≥ 769 px): anclado** al botón que lo abre (`anchor`, `anchorAlign: "end"` para el ⋯ de una fila). **Teléfono: hoja.** Un modal centrado de tarjetas grandes para dos ítems no es la forma correcta (H4, pulido 2).
-- Destructivo al final, separado (`sepBefore`) y `kind: "danger"`.
+- **Para qué:** una decisión o un formulario que interrumpe. **Es la única forma de abrir un modal.**
+- **No se ocupa de:** las acciones de un objeto (menú, CMP-5); confirmar algo que ya pasó (toast, CMP-6).
+- **Variantes:** `confirmDialog`, `promptDialog` y `alertDialog` reemplazan a los nativos. Escritorio: tarjeta centrada. Teléfono: hoja a pantalla completa con su scroll interno.
+- **Estados:** entrada y salida de la receta de §12.
+- **Teclado y foco:** la pila (Escape y el fondo cierran solo el de arriba), el foco atrapado y devuelto al que lo abrió, `inert` en lo cubierto, `[data-close-modal]`, `role="dialog"` + `aria-modal` (A11Y-3, A11Y-4).
+- **Hacé / no hagas:** usá `dialog.ts` en lugar de `<dialog>` nativo: el top layer rompe la escala de capas y jsdom no lo implementa (DEC-4).
+- **Lo verifica:** `components/dialog.test.ts`, `e2e/dialogs.spec.ts` (un Escape por diálogo, foco devuelto, Tab atrapado).
 
-### Toasts (`components/toast.ts`)
+### CMP-5 Menús de acciones (`components/actionMenu.ts`)
 
-Para confirmar algo que ya pasó («12 temas marcados como leídos») o un error transitorio con «Reintentar». Región `aria-live`, máximo 4 visibles, un mensaje repetido renueva su tiempo. **No** para decisiones ni para errores que dejan una pantalla sin datos (eso es un `stateBox`). Nunca toman el foco. Escritorio: abajo a la derecha. Teléfono: **abajo, sobre la key bar** (H17: hoy arriba, tapa la barra). Texto sin jerga.
+- **Para qué:** las acciones de un objeto detrás de un `⋯`. Un `⋯` siempre abre un `actionMenu`.
+- **No se ocupa de:** elegir un valor (select o segmentado); navegar (enlace).
+- **Variantes:** escritorio (≥ 769 px), **anclado** al botón que lo abre (`anchor`; `anchorAlign: "end"` para el ⋯ de una fila). Teléfono: **hoja**.
+- **Estados:** un ítem deshabilitado deja su razón visible debajo. Lo destructivo va al final, separado (`sepBefore`) y con `kind: "danger"`.
+- **Teclado y foco:** ítems con `role="menuitem"`; flechas; Escape cierra y devuelve el foco.
+- **Hacé / no hagas:** en escritorio, usá el menú anclado en lugar de un modal centrado de tarjetas grandes para dos ítems (H4, DEC-12); en el teléfono, la hoja en lugar de un menú flotante chico.
+- **Lo verifica:** `e2e/actions.spec.ts`, `e2e/a11y.spec.ts`. Sin test unitario.
+- **Brecha:** ⋯ que todavía no se anclan en escritorio (§18).
 
-### Estado de una vista (`ui.ts` → `stateBox`)
+### CMP-6 Toasts (`components/toast.ts`)
 
-`stateBox(kind, message, ...actions)` para cargando / vacío / error / info: centrado, con `role="status"` o `role="alert"` y como mucho una acción («Reintentar», «Poner en marcha»). Un vacío dice qué falta y ofrece la primera acción útil (un proyecto sin agentes ofrece agregar uno).
+- **Para qué:** confirmar algo que ya pasó («12 temas marcados como leídos») o un error transitorio con «Reintentar».
+- **No se ocupa de:** decisiones (diálogo, CMP-4); errores que dejan una vista sin datos (`stateBox`, CMP-7); la conexión (STA-10).
+- **Variantes:** escritorio, abajo a la derecha; teléfono, abajo, sobre la key bar (DEC-13).
+- **Estados:** como mucho 4 visibles; un mensaje repetido renueva su tiempo.
+- **Teclado y foco:** región `aria-live`; **nunca toman el foco** (INV-3).
+- **Hacé / no hagas:** usá `stateBox` en lugar de un toast si la vista quedó sin datos. Texto sin jerga.
+- **Lo verifica:** `components/toast.test.ts`, `e2e/phone-chrome.spec.ts` (posición sobre la key bar).
 
-**Un solo estado de error para una vista que no pudo leer** (el del Tablero es el modelo): un título que dice qué no se pudo («No se pudo leer el repositorio»), una frase en español con lo que pasó y qué hacer («El servidor respondió con un error (502). Reintentá en unos segundos.») y «Reintentar» como `.btn`. El mensaje crudo del servidor o de `fetch` («Request failed (502)») nunca va al texto visible, solo al `title`. Mientras la lista falla, lo que depende de ella queda vacío: ningún panel vecino dice algo que contradiga el error («Elegí un archivo…»).
+### CMP-7 Estado de una vista (`ui.ts` → `stateBox`)
 
-### Chip de estado (`.chip`, `base.css`)
+- **Para qué:** cargando, vacío, error o info de una vista entera.
+- **No se ocupa de:** el error de un campo (CMP-3); un error transitorio (toast, CMP-6); la conexión (STA-10).
+- **Variantes:** `stateBox(kind, message, ...actions)`: centrado, con `role="status"` o `role="alert"` y como mucho una acción («Reintentar», «Poner en marcha»).
+- **Estados:**
+  - **Vacío:** dice qué falta y ofrece la primera acción útil (un proyecto sin agentes ofrece agregar uno).
+  - **Error, uno solo por vista** (el del Tablero es el modelo): un título que dice qué no se pudo («No se pudo leer el repositorio»), una frase en español con lo que pasó y qué hacer («El servidor respondió con un error (502). Reintentá en unos segundos.») y «Reintentar» como `.btn`. El mensaje crudo del servidor o de `fetch` («Request failed (502)») va solo al `title`. Mientras la lista falla, lo que depende de ella queda vacío: ningún panel vecino dice algo que contradiga el error («Elegí un archivo…»).
+- **Hacé / no hagas:** usá `stateBox` en lugar de un div con spinner o una línea roja con el mensaje del servidor.
+- **Lo verifica:** `e2e/task-board.spec.ts` (el error del Tablero con «Reintentar»). Sin test del componente.
+- **Brecha:** Git y Files (§18).
 
-**Un chip, cinco tonos**: punto + palabra, 20 px. `tone-ok` vivo · `tone-busy` trabajando · `tone-warn` te necesita (el único ámbar) · `tone-err` falló · `tone-off` sin señal/detenida (punto hueco). Con fondo en las barras; `.bare` (sin fondo) en filas y mensajes. Las palabras son fijas (las siete de `acpModel.teamState` y detenida/terminada/falló).
+### CMP-8 Chip de estado (`.chip`, `base.css`)
 
-### Segmentado
+- **Para qué:** el estado de una sesión, un agente o una tarea.
+- **No se ocupa de:** algo que se toca (un chip de destinatario, CMP-10, es un objeto editable; no se mezclan); contar lo que espera a la persona (la píldora de STA-11).
+- **Variantes:** **un chip, cinco tonos**: punto + palabra, 20 px. `tone-ok` vivo · `tone-busy` trabajando · `tone-warn` te necesita (el único ámbar) · `tone-err` falló · `tone-off` sin señal o detenida (punto hueco). Con fondo en las barras; `.bare` (sin fondo) en filas y mensajes.
+- **Estados:** no es interactivo. Las palabras son fijas: las siete de `acpModel.teamState` y detenida / terminada / falló (STA-11).
+- **Hacé / no hagas:** usá `.chip` + un tono en lugar de un badge con su propio color. El color nunca es la única señal (COL-3).
+- **Lo verifica:** `e2e/controls.spec.ts` (punto lleno o hueco), `e2e/sidebar-agents.spec.ts`.
 
-Un grupo de 2–3 opciones mutuamente excluyentes sobre `--c-surface-2`, radio `--radius-m`, relleno 3 px; la elegida en `--c-bg` con borde y peso 600. Semántica según lo que hace: si **cambia de panel**, `role="tablist"` + `aria-selected` (Pendientes); si **cambia el modo del mismo contenido**, botones con `aria-pressed` (Vista previa / Fuente). Flechas ←→ mueven la selección. Hoy hay tres implementaciones (deuda §18): una nueva reutiliza la de `.acp-inbox-tabs`.
+### CMP-9 Segmentado
 
-### Chips de destinatario y menciones
+- **Para qué:** 2–3 opciones mutuamente excluyentes.
+- **No se ocupa de:** más de tres opciones (`select`); acciones (botones).
+- **Variantes:** sobre `--c-surface-2`, radio `--radius-m`, relleno 3 px; la elegida en `--c-bg` con borde y peso 600. Teléfono ≤ 400 px: radios de 44 px cuando no entra («Tamaño del texto»).
+- **Teclado y foco:** según lo que hace. Si **cambia de panel**, `role="tablist"` + `aria-selected` (Pendientes); si **cambia el modo del mismo contenido**, botones con `aria-pressed` (Vista previa / Fuente). Flechas ←→ mueven la selección.
+- **Hacé / no hagas:** una implementación nueva reutiliza la de `.acp-inbox-tabs` en lugar de escribir otra.
+- **Lo verifica:** `e2e/inbox-tabs.spec.ts`, `e2e/actions.spec.ts`, `e2e/text-size.spec.ts`.
+- **Brecha:** tres implementaciones (§18).
 
-«Para:» con chips (`.acp-chip`) que se quitan con su ×, menú `@` anclado y «Todo el equipo». Un chip de destinatario es un objeto editable; un chip de estado (`.chip`) no es interactivo: no se mezclan.
+### CMP-10 Chips de destinatario y menciones
 
-Nombres largos (un `@agente` puede tener 32 caracteres): el nombre del chip se corta en `14ch` con «…» y `title`; si la fila de chips desborda, una máscara de degradé de 16 px en el borde dice que se puede deslizar. En los menús, los avatares no se encogen (`flex-shrink: 0`) y cada fila tiene un alto fijo (40 px fino, 44 táctil) con el estado siempre en la segunda línea, en una línea y con «…».
+- **Para qué:** «Para:» del compositor: a quién va el mensaje.
+- **No se ocupa de:** mostrar un estado (chip de estado, CMP-8).
+- **Variantes:** chips (`.acp-chip`) que se quitan con su ×, menú `@` anclado y «Todo el equipo».
+- **Estados:** con nombres largos (un `@agente` puede tener 32 caracteres) el nombre del chip se corta en `14ch` con «…» y `title`; si la fila de chips desborda, una máscara de degradé de 16 px en el borde dice que se puede deslizar. En los menús, los avatares no se encogen (`flex-shrink: 0`) y cada fila tiene un alto fijo (40 px con puntero, 44 táctil) con el estado siempre en la segunda línea, en una línea y con «…».
+- **Lo verifica:** `e2e/acp-composer.spec.ts`.
+- **Brecha:** nombres largos en el compositor (§18).
 
-### Filas de lista
+### CMP-11 Filas de lista
 
-Avatar o punto a la izquierda, nombre (`--fs-m`), línea de estado en gris (`--fs-s`/`--fs-xs`), señal a la derecha (§7). Toda la fila es el objetivo; su ⋯ es un botón hermano, no anidado. El nombre accesible repite con palabras lo que dicen las formas.
+- **Para qué:** un objeto en una lista (sidebar, rail, menús, Pendientes).
+- **Variantes:** avatar o punto a la izquierda, nombre (`--fs-m`), línea de estado en gris (`--fs-s` / `--fs-xs`), señal a la derecha (§7).
+- **Estados:** en una fila con nombre y acción, **la acción nunca se sale de la pantalla**: la columna del nombre es `minmax(0, max-content)` (nunca `auto`) y se corta con «…» y `title`; si a ≤ 480 px no entra, la acción pasa a su propia línea. Un `.btn` no se encoge, así que lo que cede es el texto.
+- **Teclado y foco:** toda la fila es el objetivo; su ⋯ es un botón hermano, no anidado. El nombre accesible repite con palabras lo que dicen las formas (A11Y-5).
+- **Lo verifica:** `e2e/sidebar-tree.spec.ts`, `e2e/project-rail.spec.ts`.
+- **Brecha:** la fila por destinatario del tema (§18).
 
-En una fila con nombre y acción, **la acción nunca se sale de la pantalla**: la columna del nombre es `minmax(0, max-content)` (nunca `auto`) y se corta con «…» y `title`; si a ≤ 480 px no entra, la acción pasa a su propia línea. Un `.btn` no se encoge, así que lo que cede es el texto.
+### CMP-12 Re-render sin romper lo que la persona tiene en la mano
 
-### Re-render sin romper lo que la persona tiene en la mano
-
-Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un nodo que no cambió no se toca, así el foco, la selección de texto, un `<select>` abierto o un `<details>` sobreviven. Nunca vaciar y reconstruir un contenedor que la persona puede estar usando.
+- **Para qué:** las listas que reciben frames en vivo.
+- **Variantes:** `ui.syncChildren`: un nodo que no cambió no se toca, así el foco, la selección de texto, un `<select>` abierto o un `<details>` sobreviven.
+- **Hacé / no hagas:** usá `syncChildren` en lugar de vaciar y reconstruir un contenedor que la persona puede estar usando.
+- **Lo verifica:** `e2e/acp-topic.spec.ts`, `e2e/races.spec.ts`.
 
 ---
 
@@ -228,18 +312,18 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 
 | Estado | Forma correcta |
 |---|---|
-| **Hover** | Borde `--c-muted` en controles, fondo `--c-surface-2` en filas e iconos, **siempre dentro de `@media (hover: hover) and (pointer: fine)`**: en táctil un hover queda pegado después del toque. Nunca la única pista de que algo es interactivo. |
-| **Activo / presionado** | Visible en todo lo que se toca o se clickea: `.btn` con `transform: scale(.97)` en `--dur-press` `--ease-out` (y su fondo `--c-border-soft`); filas con fondo `--c-surface-2`. En reduced-motion, solo el fondo. Sin destello del navegador: `-webkit-tap-highlight-color: transparent` en `html`. |
-| **Seleccionado** | Fondo `--c-accent-bg`; el texto sigue en `--c-text`. En segmentados, la forma del segmentado. |
-| **Foco** | `:focus-visible` con `outline: 2px solid var(--c-accent); outline-offset: 2px` en todo lo que se enfoca, `select` incluido. Inputs: borde acento + halo. Nunca `outline: none` sin reemplazo; nunca el anillo por defecto del navegador. |
-| **Deshabilitado** | `opacity: .45`, `cursor: not-allowed`, y la **razón visible** cerca. Si la acción no existe, no se muestra. |
-| **Cargando** | Botón: `aria-busy`. Vista: `stateBox("loading")`. Una recarga sobre datos buenos conserva los datos (no vuelve al spinner). Mientras carga, nunca se muestran ceros ni vacíos falsos («sin agentes» antes de saberlo). |
-| **Vacío** | `stateBox("empty")` con qué falta y la primera acción. |
-| **Error** | Inline donde ocurrió: el estado de error único de §6 en la vista, texto rojo bajo el campo en un formulario, toast solo si es transitorio. Si una relectura falla después de una buena, se queda lo último bueno con un aviso de «sin actualizar» (`stale`), no se borra. |
-| **Éxito** | Que se vea el resultado (la fila cambia, el mensaje aparece). Toast solo si el resultado no está a la vista. |
-| **Conexión** | **Una sola barra** sobre el contenido (no en el rail), en escritorio y en el teléfono, cuando el servidor no responde (tres sondeos seguidos): «Sin conexión con el servidor · reintentando…»; con el socket en vivo caído, «Sin conexión en vivo · reintentando…»; si coinciden, una sola barra con el mensaje del servidor. Se va en el primer sondeo bueno. El punto del encabezado no alcanza como aviso (H18). Un envío fallido deja el borrador, marca el campo y dice «No se envió a @agente.» debajo. |
+| `STA-1` **Hover** | Borde `--c-muted` en controles, fondo `--c-surface-2` en filas e iconos, **siempre dentro de `@media (hover: hover) and (pointer: fine)`**: en táctil un hover queda pegado después del toque. Nunca la única pista de que algo es interactivo. |
+| `STA-2` **Activo / presionado** | Visible en todo lo que se toca o se clickea: `.btn` con `transform: scale(.97)` en `--dur-press` `--ease-out` (y su fondo `--c-border-soft`); filas con fondo `--c-surface-2`. En reduced-motion, solo el fondo. Sin destello del navegador: `-webkit-tap-highlight-color: transparent` en `html`. |
+| `STA-3` **Seleccionado** | Fondo `--c-accent-bg`; el texto sigue en `--c-text`. En segmentados, la forma del segmentado. |
+| `STA-4` **Foco** | `:focus-visible` con `outline: 2px solid var(--c-accent); outline-offset: 2px` en todo lo que se enfoca, `select` incluido. Inputs: borde acento + halo. Nunca `outline: none` sin reemplazo; nunca el anillo por defecto del navegador. |
+| `STA-5` **Deshabilitado** | `opacity: .45`, `cursor: not-allowed`, y la **razón visible** cerca. Si la acción no existe, no se muestra. |
+| `STA-6` **Cargando** | Botón: `aria-busy`. Vista: `stateBox("loading")`. Una recarga sobre datos buenos conserva los datos (no vuelve al spinner). Mientras carga, nunca se muestran ceros ni vacíos falsos («sin agentes» antes de saberlo). |
+| `STA-7` **Vacío** | `stateBox("empty")` con qué falta y la primera acción (CMP-7). |
+| `STA-8` **Error** | Inline donde ocurrió: el estado de error único de CMP-7 en la vista, texto rojo bajo el campo en un formulario, toast solo si es transitorio. Si una relectura falla después de una buena, se queda lo último bueno con un aviso de «sin actualizar» (`stale`), no se borra. |
+| `STA-9` **Éxito** | Que se vea el resultado (la fila cambia, el mensaje aparece). Toast solo si el resultado no está a la vista. |
+| `STA-10` **Conexión** | **Una sola barra** sobre el contenido (no en el rail), en escritorio y en el teléfono, cuando el servidor no responde (tres sondeos seguidos): «Sin conexión con el servidor · reintentando…»; con el socket en vivo caído, «Sin conexión en vivo · reintentando…»; si coinciden, una sola barra con el mensaje del servidor. Se va en el primer sondeo bueno. El punto del encabezado no alcanza como aviso (H18). Un envío fallido deja el borrador, marca el campo y dice «No se envió a @agente.» debajo. |
 
-### Señales de atención (R-A, #893 — decisión vigente)
+### `STA-11` Señales de atención (DEC-7)
 
 | Significado | Forma | Qué cuenta |
 |---|---|---|
@@ -254,13 +338,13 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 
 ## 8. Navegación
 
-- **La barra de dirección es el estado de la app** (`router.ts`): `#/sessions/<id>[/<view>[/<detail>]]`, `#/projects/<pid>[/c/<cid>|/tasks…|/tools/…]`. Lo que la persona elige es una entrada de historial (`pushState`: Atrás y el gesto del teléfono lo deshacen); una selección, un aterrizaje forzado o un cambio de pestaña es `replaceState`.
-- **Shell**: sidebar (Proyectos · Agentes sin proyecto · Sesiones, plegables, mismo encabezado) + contenido. Dentro de un proyecto, el rail reemplaza a la sidebar en escritorio y es la pantalla del proyecto en el teléfono.
-- **La barra de sesión (`#terminal-toolbar`) está en todas las vistas** de una sesión con las pestañas de vista y el ⋯ de la sesión; los controles solo del terminal viven en la tira de pestañas (`#tab-tools`). En el teléfono comparte la línea del encabezado.
-- **Files, Git y Chat son overlays** sobre `#terminal-area`, nunca pantallas que desmontan el terminal (§14).
-- **Pendientes es un diálogo**, no una página: abrirlo no cambia la caja del terminal.
-- **‹ atrás de una vista** muestra su lista en el lugar; ‹ del proyecto vuelve a la entrada desde la que se entró.
-- **Un mismo lugar tiene un solo nombre** en toda la app (H3: el workspace principal es «principal»).
+- `NAV-1` **La barra de dirección es el estado de la app** (`router.ts`): `#/sessions/<id>[/<view>[/<detail>]]`, `#/projects/<pid>[/c/<cid>|/tasks…|/tools/…]`. Lo que la persona elige es una entrada de historial (`pushState`: Atrás y el gesto del teléfono lo deshacen); una selección, un aterrizaje forzado o un cambio de pestaña es `replaceState`.
+- `NAV-2` **Shell**: sidebar (Proyectos · Agentes sin proyecto · Sesiones, plegables, mismo encabezado) + contenido. Dentro de un proyecto, el rail reemplaza a la sidebar en escritorio y es la pantalla del proyecto en el teléfono.
+- `NAV-3` **La barra de sesión (`#terminal-toolbar`) está en todas las vistas** de una sesión con las pestañas de vista y el ⋯ de la sesión; los controles solo del terminal viven en la tira de pestañas (`#tab-tools`). En el teléfono comparte la línea del encabezado.
+- `NAV-4` **Files, Git y Chat son overlays** sobre `#terminal-area`, nunca pantallas que desmontan el terminal (§14).
+- `NAV-5` **Pendientes es un diálogo**, no una página: abrirlo no cambia la caja del terminal.
+- `NAV-6` **‹ atrás de una vista** muestra su lista en el lugar; ‹ del proyecto vuelve a la entrada desde la que se entró.
+- `NAV-7` **Un mismo lugar tiene un solo nombre** en toda la app (H3: el workspace principal es «principal»).
 
 ---
 
@@ -269,14 +353,14 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 | Rango | Nombre | Forma |
 |---|---|---|
 | ≤ 768 px | teléfono | Una columna; sidebar en drawer; barra de sesión en la línea del encabezado; listas y detalle en un solo panel con ‹. |
-| ≥ 769 px | escritorio | Sidebar fija `clamp(296px, 18.5rem, 360px)` (**pendiente #108**: hoy 296 fijo) + contenido; Files/Git en dos columnas; columna de lectura `--chat-col`; Tablero en cuatro columnas desde 860 px de contenido. |
+| ≥ 769 px | escritorio | Sidebar fija `clamp(296px, 18.5rem, 360px)` + contenido; Files/Git en dos columnas; columna de lectura `--chat-col`; Tablero en cuatro columnas desde 860 px de contenido. |
 | 769–1099 px | escritorio angosto | El mismo layout; se esconde lo secundario de la barra (subtítulo de la sesión). No hay un layout de tablet aparte. |
 | ≤ 400 / ≤ 360 px | teléfono chico | Solo ajustes de lo que no entra (radios en vez de segmentado, truncado previsto). |
 
-- **Se decide por capacidad, no por ancho**: táctil vs. puntero con `(pointer: coarse)` / `(hover: hover)`; el ancho decide el layout, no el tamaño de las áreas táctiles.
-- **El escritorio no es un teléfono estirado**: menús anclados, densidad de herramienta, contenido con ancho máximo de lectura y el resto del espacio para contexto (rail, detalle), no para padding.
-- **Nada desborda en horizontal** a 360 px. Lo que no entra se trunca con elipsis en el elemento menos importante (en la barra de sesión, el proyecto antes que el agente, H16) o se pasa a otra línea con `flex-wrap`, nunca se superpone.
-- Todo se prueba también a **125 %** de «Tamaño del texto» y con **datos al límite del backend**: `@agente` de 32 caracteres, proyecto de 80, tema de 120, sesión de 64, tarea de 200, y texto sin espacios, emoji, CJK y árabe.
+- `RSP-1` **Se decide por capacidad, no por ancho**: táctil vs. puntero con `(pointer: coarse)` / `(hover: hover)`; el ancho decide el layout, no el tamaño de las áreas táctiles.
+- `RSP-2` **El escritorio no es un teléfono estirado**: menús anclados, densidad de herramienta, contenido con ancho máximo de lectura y el resto del espacio para contexto (rail, detalle), no para padding.
+- `RSP-3` **Nada desborda en horizontal** a 360 px. Lo que no entra se trunca con elipsis en el elemento menos importante (en la barra de sesión, el proyecto antes que el agente, H16) o se pasa a otra línea con `flex-wrap`, nunca se superpone.
+- `RSP-4` Todo se prueba también a **125 %** de «Tamaño del texto» y con **datos al límite del backend**: `@agente` de 32 caracteres, proyecto de 80, tema de 120, sesión de 64, tarea de 200, y texto sin espacios, emoji, CJK y árabe.
 
 **Lo que aguantó los datos extremos (no tocar)** — auditoría #118, Chromium:
 
@@ -292,30 +376,30 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 
 ## 10. Experiencia móvil
 
-- **Altura**: `--app-vh` (de `visualViewport`, `main.ts`) con `100dvh` de respaldo. Nunca `100vh`.
-- **Teclado abierto**: el compositor queda visible con el envío a mano y al menos dos mensajes a la vista; el compositor crece hasta un tope y después hace scroll interno. Validar con un teléfono real antes de decir «funciona en iOS»: la simulación en Chromium no es el `visualViewport` de Safari.
-- **Una mano**: las acciones frecuentes abajo, en la zona del pulgar (pie del rail, envío, toasts sobre la key bar). Arriba, títulos y navegación.
-- **Áreas táctiles** ≥ 44 px (nunca < 40); inputs a 16 px para que iOS no haga zoom; sin `maximum-scale`.
-- **Base nativa** (en `html`/`body` y los controles): `-webkit-tap-highlight-color: transparent`; `overscroll-behavior-y: none` en `html` y `body` (sin «tirar para recargar» ni rebote del documento); `touch-action: manipulation` en botones y filas (sin doble toque para zoom); hover solo con puntero fino y `:active` visible (§7); `user-select: none` solo en controles. La sensación se confirma en un iPhone y un Android reales: la emulación no la valida.
-- **Scroll estable**: `overscroll-behavior: contain` en los paneles con scroll propio; un elemento que aparece no empuja lo que la persona está leyendo; el anclaje de lectura se conserva entre visitas.
-- **Gestos**: Atrás del sistema = Atrás de la app (el router). El terminal es dueño de sus arrastres (`touch-action: none` en xterm y la key bar); ningún gesto de la UI compite con él.
-- **Áreas seguras**: `env(safe-area-inset-*)` en lo que toca un borde (pie del rail, toasts).
-- **Menús y diálogos**: hoja a pantalla completa o anclada a lo ancho con 8 px por lado; nunca una tarjeta flotante chica.
-- **Pistas de escritorio fuera**: nada de «Hold Shift + drag» ni atajos de teclado en táctil.
+- `MOB-1` **Altura**: `--app-vh` (de `visualViewport`, `main.ts`) con `100dvh` de respaldo. Nunca `100vh`.
+- `MOB-2` **Teclado abierto**: el compositor queda visible con el envío a mano y al menos dos mensajes a la vista; el compositor crece hasta un tope y después hace scroll interno. Validar con un teléfono real antes de decir «funciona en iOS»: la simulación en Chromium no es el `visualViewport` de Safari.
+- `MOB-3` **Una mano**: las acciones frecuentes abajo, en la zona del pulgar (pie del rail, envío, toasts sobre la key bar). Arriba, títulos y navegación.
+- `MOB-4` **Áreas táctiles** ≥ 44 px (nunca < 40); inputs a 16 px para que iOS no haga zoom; sin `maximum-scale`.
+- `MOB-5` **Base nativa** (en `html`/`body` y los controles): `-webkit-tap-highlight-color: transparent`; `overscroll-behavior-y: none` en `html` y `body` (sin «tirar para recargar» ni rebote del documento); `touch-action: manipulation` en botones y filas (sin doble toque para zoom); hover solo con puntero fino y `:active` visible (§7); `user-select: none` solo en controles. La sensación se confirma en un iPhone y un Android reales: la emulación no la valida.
+- `MOB-6` **Scroll estable**: `overscroll-behavior: contain` en los paneles con scroll propio; un elemento que aparece no empuja lo que la persona está leyendo; el anclaje de lectura se conserva entre visitas.
+- `MOB-7` **Gestos**: Atrás del sistema = Atrás de la app (el router). El terminal es dueño de sus arrastres (`touch-action: none` en xterm y la key bar); ningún gesto de la UI compite con él.
+- `MOB-8` **Áreas seguras**: `env(safe-area-inset-*)` en lo que toca un borde (pie del rail, toasts).
+- `MOB-9` **Menús y diálogos**: hoja a pantalla completa o anclada a lo ancho con 8 px por lado; nunca una tarjeta flotante chica.
+- `MOB-10` **Pistas de escritorio fuera**: nada de «Hold Shift + drag» ni atajos de teclado en táctil.
 
 ---
 
 ## 11. Accesibilidad
 
-- **Contraste**: AA es el piso, no la meta. Texto para leer ≥ 4.5:1 sobre **todos** los fondos donde aparece (fila seleccionada y mensaje de la persona incluidos); el cuerpo de lectura apunta a ≥ 7:1. Gris de texto: solo `--c-muted`.
-- **Teclado**: todo se alcanza con Tab en orden visual; menús y segmentados con flechas; Escape cierra el diálogo de arriba; el foco vuelve al botón que abrió. Ningún `tabindex` positivo.
-- **Foco visible** siempre y con el mismo anillo (§7): ningún elemento enfocable queda con el anillo del navegador. Lo cubierto por un overlay o diálogo es `inert`.
-- **Semántica**: botones `<button type="button">`, enlaces que navegan `<a href>`, menús con roles ARIA, diálogos `role="dialog"` + `aria-modal`, segmentados como `tablist` o `aria-pressed` (§6).
-- **Nombres accesibles**: un botón de icono lleva `aria-label`; el nombre accesible empieza con el texto visible; una fila resume sus señales con palabras. Lo decorativo que tiene texto (la inicial de un avatar) es `aria-hidden="true"`. Cada mensaje del hilo es un `article` con nombre propio («@autor, hh:mm», por `aria-labelledby`).
-- **Saltos**: una página con mucha navegación antes del contenido ofrece como primer foco un enlace oculto hasta enfocarlo que lleva a lo principal («Ir al mensaje» → compositor; «Ir al tablero»).
-- **Anuncios**: toasts y cambios de estado relevantes por regiones `aria-live` existentes; un error de formulario por `aria-invalid` + texto.
-- **Movimiento**: `prefers-reduced-motion` respetado (§12).
-- **Pruebas**: `e2e/a11y.spec.ts` (axe) y `e2e/keyboard.spec.ts` en desktop y mobile; un cambio de UI no deja errores nuevos.
+- `A11Y-1` **Contraste**: AA es el piso, no la meta. Texto para leer ≥ 4.5:1 sobre **todos** los fondos donde aparece (fila seleccionada y mensaje de la persona incluidos); el cuerpo de lectura apunta a ≥ 7:1. Gris de texto: solo `--c-muted`.
+- `A11Y-2` **Teclado**: todo se alcanza con Tab en orden visual; menús y segmentados con flechas; Escape cierra el diálogo de arriba; el foco vuelve al botón que abrió. Ningún `tabindex` positivo.
+- `A11Y-3` **Foco visible** siempre y con el mismo anillo (§7): ningún elemento enfocable queda con el anillo del navegador. Lo cubierto por un overlay o diálogo es `inert`.
+- `A11Y-4` **Semántica**: botones `<button type="button">`, enlaces que navegan `<a href>`, menús con roles ARIA, diálogos `role="dialog"` + `aria-modal`, segmentados como `tablist` o `aria-pressed` (§6).
+- `A11Y-5` **Nombres accesibles**: un botón de icono lleva `aria-label`; el nombre accesible empieza con el texto visible; una fila resume sus señales con palabras. Lo decorativo que tiene texto (la inicial de un avatar) es `aria-hidden="true"`. Cada mensaje del hilo es un `article` con nombre propio («@autor, hh:mm», por `aria-labelledby`).
+- `A11Y-6` **Saltos**: una página con mucha navegación antes del contenido ofrece como primer foco un enlace oculto hasta enfocarlo que lleva a lo principal («Ir al mensaje» → compositor; «Ir al tablero»).
+- `A11Y-7` **Anuncios**: toasts y cambios de estado relevantes por regiones `aria-live` existentes; un error de formulario por `aria-invalid` + texto.
+- `A11Y-8` **Movimiento**: `prefers-reduced-motion` respetado (§12).
+- `A11Y-9` **Pruebas**: `e2e/a11y.spec.ts` (axe) y `e2e/keyboard.spec.ts` en desktop y mobile; un cambio de UI no deja errores nuevos.
 
 ---
 
@@ -323,9 +407,9 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 
 Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262003). Lo que todavía es propuesta está marcado. **Estos son los únicos nombres y valores de tokens de motion**: el código usa exactamente estos.
 
-**Cuándo animar.** Solo cuando el movimiento explica algo y la acción es ocasional: de dónde viene o adónde va lo que flota (diálogo, menú, hoja, drawer, toast, «↓ N nuevos»), dónde está lo que la persona fue a buscar (el resalte de un mensaje al saltar a él), y que un botón se está presionando.
+`MOT-1` **Cuándo animar.** Solo cuando el movimiento explica algo y la acción es ocasional: de dónde viene o adónde va lo que flota (diálogo, menú, hoja, drawer, toast, «↓ N nuevos»), dónde está lo que la persona fue a buscar (el resalte de un mensaje al saltar a él), y que un botón se está presionando.
 
-**Lo que no se anima, nunca.**
+`MOT-2` **Lo que no se anima, nunca.**
 
 - Cambiar de vista (Terminal, Files, Git) y la ida y vuelta entre tema y Herramientas: se hace cientos de veces por día y el invariante prohíbe tocar la caja del terminal.
 - La navegación entre pantallas del teléfono (lista → proyecto → tema): sin transiciones «push»; el gesto de atrás del navegador ya anima con su propia captura y un push en JS se duplica con él.
@@ -334,7 +418,7 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 - El terminal, escribir (compositor, inputs, terminal), y las actualizaciones en vivo de listas, contadores y estados.
 - Propiedades de layout (`width`, `height`, `top`, `grid-template-columns` de lo que rodea al terminal). Solo `transform` y `opacity`, y `background`/`box-shadow` para resaltes. Nunca `transition: all`.
 
-**Tokens** (entran en `tokens.css` con el lote de motion, #123):
+`MOT-3` **Tokens** (entran en `tokens.css` con el lote de motion, #123; hasta entonces no existen en `tokens.css`):
 
 | Token | Valor | Para qué |
 |---|---|---|
@@ -348,7 +432,7 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 | `--ease-out` | `cubic-bezier(0.23, 1, 0.32, 1)` | Todo lo que entra o responde a la persona. |
 | `--ease-drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | Drawer y hojas del teléfono. |
 
-**Recetas.**
+`MOT-4` **Recetas.**
 
 | Superficie | Entrada | Salida |
 |---|---|---|
@@ -362,11 +446,11 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 | Botón presionado | `.btn:active { transform: scale(.97) }`, `--dur-press` `--ease-out` | — |
 | Spinners | `rotate` 0,8 s `linear`, se detienen en reduced-motion | — |
 
-- Nada de interfaz pasa de 300 ms. Las salidas son más cortas que las entradas. Nunca `ease-in`.
-- Entradas con `@starting-style` y `display … allow-discrete`, sin JS, para que sean interrumpibles.
-- **`prefers-reduced-motion: reduce`**: sin desplazamientos ni escalas; solo opacidad en `--dur-instant`, o nada. El drawer abre sin transformación animada (solo el fundido del fondo). Los spinners se detienen. El JS que anima (`chatScroll.ts`, el flash de `acpThread.ts`) consulta la misma media query.
-- **Saltos de scroll largos**: si la distancia supera dos alturas del scroller, se salta al instante hasta la última pantalla y solo esa se anima con `smooth` (tope 600 ms). Nunca un desplazamiento suave de miles de píxeles.
-- Sin librerías de animación: CSS, y Web Animations API solo si CSS no alcanza.
+- `MOT-5` Nada de interfaz pasa de 300 ms. Las salidas son más cortas que las entradas. Nunca `ease-in`.
+- `MOT-6` Entradas con `@starting-style` y `display … allow-discrete`, sin JS, para que sean interrumpibles.
+- `MOT-7` **`prefers-reduced-motion: reduce`**: sin desplazamientos ni escalas; solo opacidad en `--dur-instant`, o nada. El drawer abre sin transformación animada (solo el fundido del fondo). Los spinners se detienen. El JS que anima (`chatScroll.ts`, el flash de `acpThread.ts`) consulta la misma media query.
+- `MOT-8` **Saltos de scroll largos**: si la distancia supera dos alturas del scroller, se salta al instante hasta la última pantalla y solo esa se anima con `smooth` (tope 600 ms). Nunca un desplazamiento suave de miles de píxeles.
+- `MOT-9` Sin librerías de animación: CSS, y Web Animations API solo si CSS no alcanza.
 
 **Propuestas, sin fecha** (auditoría, «oportunidades»): plegar y desplegar secciones con `grid-template-rows 0fr→1fr` en `--dur-modal` `--ease-out` (sin animación en reduced-motion); cerrar el drawer arrastrándolo (sigue al dedo 1:1, cierra con > 0,11 px/ms o > 40 % del ancho, se puede agarrar a mitad de la animación; **nunca** un deslizamiento desde el borde para abrir: choca con el atrás de iOS).
 
@@ -374,13 +458,13 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 
 ## 13. Rendimiento percibido
 
-- **Respuesta en el mismo frame que la acción.** Al enviar, el texto sale del campo y el mensaje se reserva antes de cualquier `await`; un botón que espera al servidor pasa a `aria-busy` al instante.
-- **Sin optimismo sobre lo que decide el servidor**: cancelar, editar, revisar, mover tareas esperan su respuesta o su frame (`409` y frames deciden). Lo que la persona escribió nunca se pierde por un error.
-- **Una lectura por página y después solo frames** (`/ws/acp`): nada de polling para lo que llega en vivo. Al reconectar, la página se relee.
-- **Datos buenos sobre spinner**: una relectura no vacía la vista; un fallo deja lo último bueno marcado como desactualizado.
-- **Sin saltos**: las cosas que llegan después (imágenes, contadores, avisos) tienen su lugar reservado o aparecen sin empujar lo que se está leyendo.
-- **Listas con tope**: lo que puede crecer sin límite (preguntas en Pendientes, temas del rail) muestra una cantidad útil y «Ver N más» en el lugar; nunca se renderiza todo de una vez.
-- **El hilo principal es de la persona**: el renderizador de Markdown es casi lineal y con presupuesto; listas largas con tope (5000 filas en diffs); nada pesado en cada tecla.
+- `PRF-1` **Respuesta en el mismo frame que la acción.** Al enviar, el texto sale del campo y el mensaje se reserva antes de cualquier `await`; un botón que espera al servidor pasa a `aria-busy` al instante.
+- `PRF-2` **Sin optimismo sobre lo que decide el servidor**: cancelar, editar, revisar, mover tareas esperan su respuesta o su frame (`409` y frames deciden). Lo que la persona escribió nunca se pierde por un error.
+- `PRF-3` **Una lectura por página y después solo frames** (`/ws/acp`): nada de polling para lo que llega en vivo. Al reconectar, la página se relee.
+- `PRF-4` **Datos buenos sobre spinner**: una relectura no vacía la vista; un fallo deja lo último bueno marcado como desactualizado.
+- `PRF-5` **Sin saltos**: las cosas que llegan después (imágenes, contadores, avisos) tienen su lugar reservado o aparecen sin empujar lo que se está leyendo.
+- `PRF-6` **Listas con tope**: lo que puede crecer sin límite (preguntas en Pendientes, temas del rail) muestra una cantidad útil y «Ver N más» en el lugar; nunca se renderiza todo de una vez.
+- `PRF-7` **El hilo principal es de la persona**: el renderizador de Markdown es casi lineal y con presupuesto; listas largas con tope (5000 filas en diffs); nada pesado en cada tecla.
 
 ---
 
@@ -388,43 +472,49 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 
 No se negocian. Un cambio visual que rompe una de estas reglas está mal aunque se vea mejor.
 
-1. **Ningún cambio de vista envía `resize` al terminal ni abre un WebSocket.** Files, Git y Chat son overlays absolutos sobre `#terminal-area`; topic ⇄ Herramientas tampoco cambia la caja. Lo prueba `e2e/terminal-invariant.spec.ts`. Única excepción: «Tamaño del texto» envía **un** `resize`, porque es una acción explícita de la persona como achicar la ventana.
-2. **Nunca `display: none` sobre el terminal** ni sobre un ancestro: anula la caja de xterm, lo reajusta y manda un resize de tmux a todos. Lo cubierto se oculta con `inert` (y `visibility: hidden` cuando hace falta), que no toca el layout.
-3. **Nada le quita al terminal el foco, la selección ni el scroll.** Un toast, un frame en vivo o un re-render no mueven el foco; abrir y cerrar un diálogo devuelve el foco a donde estaba.
-4. **Escribir no tiene latencia añadida**, ni en el terminal ni en el compositor: ningún handler por tecla que haga layout, red o re-render de la lista; los bytes del terminal van directo.
-5. **La caja del terminal en el teléfono es constante entre vistas**: la barra de sesión y las pestañas tienen el mismo alto en todas.
+1. `INV-1` **Ningún cambio de vista envía `resize` al terminal ni abre un WebSocket.** Files, Git y Chat son overlays absolutos sobre `#terminal-area`; topic ⇄ Herramientas tampoco cambia la caja. Lo prueba `e2e/terminal-invariant.spec.ts`. Única excepción: «Tamaño del texto» envía **un** `resize`, porque es una acción explícita de la persona como achicar la ventana.
+2. `INV-2` **Nunca `display: none` sobre el terminal** ni sobre un ancestro: anula la caja de xterm, lo reajusta y manda un resize de tmux a todos. Lo cubierto se oculta con `inert` (y `visibility: hidden` cuando hace falta), que no toca el layout.
+3. `INV-3` **Nada le quita al terminal el foco, la selección ni el scroll.** Un toast, un frame en vivo o un re-render no mueven el foco; abrir y cerrar un diálogo devuelve el foco a donde estaba.
+4. `INV-4` **Escribir no tiene latencia añadida**, ni en el terminal ni en el compositor: ningún handler por tecla que haga layout, red o re-render de la lista; los bytes del terminal van directo.
+5. `INV-5` **La caja del terminal en el teléfono es constante entre vistas**: la barra de sesión y las pestañas tienen el mismo alto en todas.
    Los anchos que rodean al terminal no se animan ni se redondean a ciegas: un ancho que cae justo en el borde de una celda hace oscilar las columnas (ver el comentario de la sidebar en `modal.css`).
-6. **`textContent` siempre**, nunca `innerHTML` con datos: todo el DOM se construye con `ui.el()` y nodos.
-7. **Sin framework.** TypeScript, Vite y los componentes propios de `components/` y `ui.ts`.
-8. **El backend autoriza.** La UI oculta o deshabilita por capacidad, pero nunca reemplaza un control del servidor.
+6. `INV-6` **`textContent` siempre**, nunca `innerHTML` con datos: todo el DOM se construye con `ui.el()` y nodos.
+7. `INV-7` **Sin framework.** TypeScript, Vite y los componentes propios de `components/` y `ui.ts`.
+8. `INV-8` **El backend autoriza.** La UI oculta o deshabilita por capacidad, pero nunca reemplaza un control del servidor.
 
 ---
 
 ## 15. Decisiones y sus razones
 
-| Fecha | Decisión | Por qué | Fuente |
-|---|---|---|---|
-| 2026-10-31 | Overlays sobre el terminal, `inert`, test de invariante | Cambiar de vista no puede tocar tmux ni a otros espectadores | ui-unificada §5.1, §9 |
-| 2026-10-31 | Destructivo irreversible = diálogo que pide escribir el nombre; sin Shift-click | Un atajo invisible borra sin querer | ui-unificada §9.5 |
-| 2026-11-01 | Barra de sesión fusionada con el encabezado en el teléfono | Probado en iPhone: más espacio para el contenido, la caja del terminal no cambia | ui-unificada §9 |
-| — | `dialog.ts` no usa `<dialog>` nativo | El top layer rompe la escala de capas; jsdom no lo implementa | `components/dialog.ts` |
-| — | Paleta GitHub-dark conservada y tokenizada | Coherencia, no restyling | ui-unificada §6.4, `tokens.css` |
-| 2026-11 | Un solo color para la acción principal (verde); azul para foco, selección y enlaces | Dos colores para lo mismo se leen como dos cosas | revisión-ui-2 §3 |
-| 2026-12-02 | Una forma por significado en las señales; números solo para lo que te espera | Seis formas para tres significados; «200 resultados nuevos» tapaba las decisiones | #893 (R-A) |
-| 2026-12-02 | Escala tipográfica de 6 pasos en rem, mínimo 13 px, interlineado de lectura | 34 tamaños sin jerarquía; presbicia; lo que está en px no escala | #896 (7351089855) |
-| 2026-12-02 | Un solo gris (`--c-muted` #9da7b3), rojo de texto #ff7b72, `--c-faint` se elimina | `--c-faint` y el rojo no llegaban a AA en fila seleccionada | #896 (7351089855) |
-| 2026-12-02 | Mensajes de la persona en sans; mono solo para código | El mono pesa y corta más líneas en el teléfono | #896 H24 |
-| 2026-12-02 | «Tamaño del texto» global (100/112.5/125 %), un `resize` permitido | Un control para todo lo que se lee; el «Aa» queda para el terminal | #896 (7351089855) |
-| 2026-12-02 | ⋯ anclado en escritorio, hoja en el teléfono | Un modal grande lejos del puntero para dos ítems | #896 H4 (pulido 2) |
-| 2026-12-02 | Toasts abajo en el teléfono | Arriba tapaban la barra de sesión | #896 H17 |
-| 2026-12-02 | Una acción sin backend no se muestra, ni deshabilitada | Un control sin función es ruido y promete algo falso | #893 |
-| 2026-12-02 | Motion: animan diálogos, menús, hojas, drawer, toast y la presión de botones; nunca el cambio de vista, la navegación del teléfono ni los estados en vivo. Un solo juego de tokens (§12) | Lo ocasional explica de dónde viene; lo frecuente con animación se siente lento y el terminal no puede cambiar de caja | #118 (auditoría B) |
-| 2026-12-02 | Base nativa del teléfono: sin destello al tocar, sin «tirar para recargar», hover solo con puntero fino, `:active` visible | En el teléfono se sentía como una web: destello celeste, filas con hover pegado, recarga al llegar arriba del hilo | #118 (A2/D1) |
-| 2026-12-02 | Un solo estado de error por vista; una sola barra de conexión sobre el contenido | Git y Files mostraban errores crudos en inglés; con el servidor caído solo cambiaba un punto de 6 px | #118 (A3, A6) |
+Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (propuesta todavía no aprobada: no se aplica) o **archivada** (reemplazada; la fila queda con «→ DEC-n» de la que la reemplaza). Una decisión no se borra.
+
+| ID | Fecha | Estado | Decisión | Por qué | Fuente |
+|---|---|---|---|---|---|
+| DEC-1 | 2026-10-31 | vigente | Overlays sobre el terminal, `inert`, test de invariante | Cambiar de vista no puede tocar tmux ni a otros espectadores | ui-unificada §5.1, §9 |
+| DEC-2 | 2026-10-31 | vigente | Destructivo irreversible = diálogo que pide escribir el nombre; sin Shift-click | Un atajo invisible borra sin querer | ui-unificada §9.5 |
+| DEC-3 | 2026-11-01 | vigente | Barra de sesión fusionada con el encabezado en el teléfono | Probado en iPhone: más espacio para el contenido, la caja del terminal no cambia | ui-unificada §9 |
+| DEC-4 | 2026-10-31 | vigente | `dialog.ts` no usa `<dialog>` nativo | El top layer rompe la escala de capas; jsdom no lo implementa | `components/dialog.ts` |
+| DEC-5 | 2026-10-31 | vigente | Paleta GitHub-dark conservada y tokenizada | Coherencia, no restyling | ui-unificada §6.4, `tokens.css` |
+| DEC-6 | 2026-11 | vigente | Un solo color para la acción principal (verde); azul para foco, selección y enlaces | Dos colores para lo mismo se leen como dos cosas | revisión-ui-2 §3 |
+| DEC-7 | 2026-12-02 | vigente | Una forma por significado en las señales; números solo para lo que te espera | Seis formas para tres significados; «200 resultados nuevos» tapaba las decisiones | #893 (R-A) |
+| DEC-8 | 2026-12-02 | vigente | Escala tipográfica de 6 pasos en rem, mínimo 13 px, interlineado de lectura | 34 tamaños sin jerarquía; presbicia; lo que está en px no escala | #896 (7351089855) |
+| DEC-9 | 2026-12-02 | vigente | Un solo gris (`--c-muted` #9da7b3), rojo de texto #ff7b72, `--c-faint` eliminado | `--c-faint` y el rojo no llegaban a AA en fila seleccionada | #896 (7351089855) |
+| DEC-10 | 2026-12-02 | vigente | Mensajes de la persona en sans; mono solo para código | El mono pesa y corta más líneas en el teléfono | #896 H24 |
+| DEC-11 | 2026-12-02 | vigente | «Tamaño del texto» global (100/112.5/125 %), un `resize` permitido | Un control para todo lo que se lee; el «Aa» queda para el terminal | #896 (7351089855) |
+| DEC-12 | 2026-12-02 | vigente | ⋯ anclado en escritorio, hoja en el teléfono | Un modal grande lejos del puntero para dos ítems | #896 H4 (pulido 2) |
+| DEC-13 | 2026-12-02 | vigente | Toasts abajo en el teléfono | Arriba tapaban la barra de sesión | #896 H17 |
+| DEC-14 | 2026-12-02 | vigente | Una acción sin backend no se muestra, ni deshabilitada | Un control sin función es ruido y promete algo falso | #893 |
+| DEC-15 | 2026-12-02 | vigente | Motion: animan diálogos, menús, hojas, drawer, toast y la presión de botones; nunca el cambio de vista, la navegación del teléfono ni los estados en vivo. Un solo juego de tokens (§12) | Lo ocasional explica de dónde viene; lo frecuente con animación se siente lento y el terminal no puede cambiar de caja | #118 (auditoría B) |
+| DEC-16 | 2026-12-02 | vigente | Base nativa del teléfono: sin destello al tocar, sin «tirar para recargar», hover solo con puntero fino, `:active` visible | En el teléfono se sentía como una web: destello celeste, filas con hover pegado, recarga al llegar arriba del hilo | #118 (A2/D1) |
+| DEC-17 | 2026-12-02 | vigente | Un solo estado de error por vista; una sola barra de conexión sobre el contenido | Git y Files mostraban errores crudos en inglés; con el servidor caído solo cambiaba un punto de 6 px | #118 (A3, A6) |
+| DEC-18 | 2026-12-02 | vigente | Precedencia: DESIGN.md > skill `shared-terminal-design` > skills externas (Impeccable, Emil, Unslop) | Las reglas genéricas no conocen el producto; no se cambian funciones, identidad ni flujos para cumplirlas | owner (#3673), #133 |
+| DEC-19 | 2026-12-02 | vigente | Una sola auditoría por pantalla: Unslop y Emil aportan sus listas a ella, no informes aparte | Varias auditorías de la misma pantalla se contradicen y se repiten | #134 |
+| DEC-20 | 2026-12-02 | vigente | IDs estables para las reglas, fichas de componente con campos fijos, estado en cada decisión y la deuda referida a su regla | Citar un ID no se presta a paráfrasis; la brecha queda junto a la regla que incumple | estudio de Astryx (#134, #907) |
 
 ---
 
 ## 16. Antipatrones
+
 
 - Hero, ilustraciones, gradientes decorativos, glassmorphism, brillos, «empty states» con dibujos: esto no es una landing.
 - Un componente o una clase de botón nueva que hace lo mismo que una existente con otro padding.
@@ -446,46 +536,74 @@ No se negocian. Un cambio visual que rompe una de estas reglas está mal aunque 
 
 ## 17. Cómo se actualiza este documento
 
-- Una decisión nueva entra con su razón en §15 y con la regla en su sección, en el mismo PR que la aplica o en uno de documentación.
+- **Precedencia (DEC-18).** Este documento > la skill `shared-terminal-design` > las skills externas (Impeccable, Emil, Unslop; registro en `docs/design/external-skills.md`). Si una recomendación externa contradice una regla de acá, gana la regla. Si la regla parece equivocada, se propone cambiarla (decisión en §15 como **borrador**, con su razón) y no se aplica hasta que pase a vigente.
+- **Una sola auditoría por pantalla (DEC-19).** Una pantalla tiene una auditoría (hoy, la #118). Las listas de Unslop (`signs.md`) y de Emil alimentan esa auditoría o el refinamiento de una superficie concreta; no producen informes aparte que la repitan.
+- Una decisión nueva entra con ID, fecha, estado y razón en §15, y con la regla en su sección, en el mismo PR que la aplica o en uno de documentación.
+- **IDs:** una regla nueva toma el siguiente número de su prefijo. Una regla que cambia conserva su ID; una que se elimina deja el número retirado (no se reutiliza).
 - **Preferencias de la persona** (método de learn-taste): solo lo que la persona dijo, editó o confirmó; la regla a nivel de clase de componente, con valores y tokens; su porqué en sus palabras (si no lo dio, marcado *inferido* y confirmado antes de escribirlo); y un comentario `<!-- fecha: «sus palabras» -->` debajo. Si una regla escrita no alcanzó, se reescribe más estricta en vez de duplicarla.
 - Lo que se puede detectar por código (un hex literal, un `font-size` en px, `transition: all`) conviene convertirlo en un chequeo en lugar de una frase más.
-- Cuando se paga una deuda de §18, se borra su fila.
+- Cuando se paga una deuda de §18, se borra su fila; si la regla tenía una «Brecha:», también.
 
 ---
 
 ## 18. Deuda conocida
 
-Medida sobre `origin/main` @ `78db571` (2026-12-02) y en la auditoría #118. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella: #108 Pulido 1; #120 lote 1 (fila por destinatario, base nativa, pestañas de Pendientes); #121 lote 2 (barra de conexión, estado de error); #122 lote 3 (nombres largos en el compositor, accesibilidad del tema); #123 lote 4 (motion); #112 R-B.
+Medida sobre `origin/main` @ `3bc0d8f` (2026-12-02, después del Pulido 1 #108) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella: #120 lote 1 (fila por destinatario, base nativa, pestañas de Pendientes); #121 lote 2 (barra de conexión, estado de error); #122 lote 3 (nombres largos en el compositor, accesibilidad del tema); #123 lote 4 (motion); #135 lote 5 (refinamientos del tema); #112 R-B.
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
-| Escala `--fs-*`, sin px (§3) | `font-size` en px en `acp-chat`, `acp-topic`, `base`, `board`, `chat`, `mobile`, `projects`, `rail`, `terminal`, `terminal-panes` (`.css`); 40 tamaños distintos en todo el CSS | px → rem en #108; a tokens, por pantalla |
-| Familias por token (§3) | listas propias de mono en `admin`, `dialog`, `files`, `git`, `keybar`, `modal`, `session-form`, `sidebar-sessions` | #108 (H9) |
-| Un solo gris (§4) | `--c-faint` en 23 lugares; `--c-dim` como texto en `files.css` (separador «/» de la ruta) | #108 |
-| Sin color literal (§4) | hex fuera de `tokens.css`: `admin` 13, `session-form` 11, `sidebar-sessions` 6, `files` 4, `actions` 3, `acp-chat`, `acp-topic`, `terminal-panes` 2, `dialog`, `git`, `modal`, `projects`, `sidebar`, `terminal` 1 | por pantalla |
-| Radios por token (§5) | 118 `border-radius` en px | #108 (H8) |
-| `select` con la regla del input (§6) | Herramientas (Agente, Workspace), Ajustes del agente | #108 (H10) |
-| Botones: 2 tamaños × 3 variantes (§6) | ~18 clases de botón con alturas de 18 a 42 px; Admin sin `danger` | `danger` de Admin en #108; el resto por pantalla (H11) |
-| Un estilo de enlace (§6) | cuatro estilos: tarjetas de Pendientes, «Ahora» del detalle de tarea, Tablero | #108 (H12) |
-| ⋯ anclado en escritorio (§6) | ⋯ de la barra de sesión, filas y secciones de la sidebar, menú de la cuenta | pulido 2 (H4) |
-| Un segmentado (§6) | tres implementaciones: `.acp-inbox-tabs` (`acp-topic.css`), `.files-seg` (`files.css`), `.tb-seg` (`board.css`) | por pantalla |
-| Toasts abajo en el teléfono (§6) | `toast.css` (arriba en ≤ 768 px) | #108 (H17) |
-| Áreas táctiles ≥ 44 (§5, §10) | tira de pestañas del terminal, × de diálogos, botones de Files, inputs de Sesión nueva, enlaces de una línea | #108 (H5) |
-| Hover solo con puntero fino (§7) | 102 reglas `:hover` sin `(hover: hover)` | #120 en `base.css`, `rail.css`, `sidebar*.css`; el resto por pantalla |
-| Base nativa del teléfono (§10) | `-webkit-tap-highlight-color` por defecto; `overscroll-behavior-y: auto` en `html`/`body`; sin `touch-action: manipulation` ni `:active` en `.btn` y filas | #120 |
-| La acción de una fila no se sale (§6) | `.acp-rs` (`acp-topic.css`): la columna `auto` del nombre empuja «Revisar interrupción» fuera de la pantalla con un `@agente` largo | #120 |
-| Pestañas de Pendientes (§6) | «Requiere tu decisión · N» corta el número a 360 px | #120 |
-| Una barra de conexión (§7) | `main.ts` (solo el punto del encabezado; en el teléfono no se ve); `acpLiveBanner` en escritorio sobre la columna del rail | #121 |
-| Un estado de error (§6) | `gitView.ts`, `filesView.ts`: línea roja con «Request failed (502)», el panel de diff contradice el error | #121 |
-| Nombres largos en el compositor (§6) | menú «@» (avatares aplastados), menú «+» (filas de dos formas, estado en 3 líneas), chips «Para» (sin tope, desbordan sin señal) | #122 |
-| Accesibilidad del tema (§11) | sin salto al compositor (18 paradas de Tab); la inicial del avatar se lee y los `article` no tienen nombre; anillo del navegador en `.acp-rs-check`, `.acp-link`, `#sidebar-toggle` | #122 |
-| Pendientes que escala (§13) | una tarjeta de ~190 px por pregunta en el teléfono; todo se renderiza (4.454 nodos con 120 preguntas) | #112 |
-| Rail con muchos temas | 40 temas empujan Equipo y Tareas ~1.400 px abajo; sin tope ni «ver más» | R-B (#112), con «Ordenar conversaciones» |
-| Estabilidad del layout (§13) | CLS 0,18–0,25 en escritorio (secciones del rail, burbujas del tema) | **verificar** con fuentes reales antes de priorizar |
-| Encabezados de sección iguales (§3) | sidebar («Proyectos») vs. rail («CONVERSACIONES») | H15, sin fecha |
-| Punto de conexión solo con problema (§7) | `main.ts` (siempre visible) | H18, sin fecha |
-| Ancho de sidebar con `clamp` (§9) | `modal.css` (296 px fijos) | #108 |
-| `textContent` siempre (§14) | `main.ts`: alternar login/registro y la etiqueta del atajo usan `innerHTML` con literales | cuando se toque `main.ts` |
-| Motion con tokens (§12) | diálogos, menús, hojas y Pendientes sin entrada ni salida; drawer `transform .2s ease` sin reduced-motion y fondo sin transición; toast sin salida; duraciones y curvas literales en `mobile`, `toast`, `chat`, `acp-chat`, `board`, `sidebar-sessions` | #123 |
-| Motion: detalles (§12) | `chatScroll.ts`: scroll suave sobre toda la distancia (tope 1,5 s); `files-spin` sin reduced-motion | sin fecha |
-| Una sombra para lo flotante (§5) | varias sombras distintas en menús, toasts y el drawer | por pantalla |
+| TYP-2 | 305 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.acp-tag` 0.72rem, `.acp-msg-head` 0.78rem, `.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 43, `session-form` 26, `files` 23, `admin` 22, `rail` 21 | por pantalla; el tema en #135 |
+| COL-1 | colores literales (hex o `rgb()` numérico) fuera de `tokens.css`: ver la tabla de excepciones de abajo | por pantalla |
+| COL-1 | sin `--c-on-accent`: el texto sobre relleno usa `--c-white` o `#fff` | con el primer PR que toque `acp-chat.css` |
+| SPC-4 | radios en px que no son token ni píldora: `board` 5 (2, 9, 15, 22 px), `auth` y `modal` 12 px, `chat` 9 px | por pantalla |
+| SPC-6 | varias sombras distintas en menús, toasts, el drawer y el detalle de tarea | por pantalla |
+| CMP-1 | clases de botón con alturas propias (medido antes de #108: ~18 clases, de 18 a 42 px) | volver a medir; por pantalla (H11) |
+| CMP-2 | estilos de enlace propios fuera de `.tb-cta` (medido antes de #108) | volver a medir |
+| CMP-5 | ⋯ no anclado en escritorio: barra de sesión, filas y secciones de la sidebar, menú de la cuenta | pulido 2 (H4) |
+| CMP-9 | tres segmentados: `.acp-inbox-tabs` (`acp-topic.css`), `.files-seg` (`files.css`), `.tb-seg` (`board.css`) | por pantalla |
+| CMP-9 | «Requiere tu decisión · N» corta el número a 360 px | #120 |
+| CMP-11 | `.acp-rs` (`acp-topic.css`): la columna `auto` del nombre empuja «Revisar interrupción» fuera de la pantalla con un `@agente` largo | #120 |
+| STA-1 | 102 reglas `:hover` sin `(hover: hover)` | #120 en `base.css`, `rail.css`, `sidebar*.css`; el resto por pantalla |
+| MOB-5 | `-webkit-tap-highlight-color` por defecto; `overscroll-behavior-y: auto` en `html`/`body`; sin `touch-action: manipulation` ni `:active` en `.btn` y filas | #120 |
+| STA-10 | `main.ts` (solo el punto del encabezado; en el teléfono no se ve); `acpLiveBanner` en escritorio sobre la columna del rail | #121 |
+| STA-10 | el punto de conexión siempre visible (`main.ts`), no solo con problema | H18, sin fecha |
+| CMP-7 | `gitView.ts`, `filesView.ts`: línea roja con «Request failed (502)», el panel de diff contradice el error | #121 |
+| CMP-10 | menú «@» (avatares aplastados), menú «+» (filas de dos formas, estado en 3 líneas), chips «Para» (sin tope, desbordan sin señal) | #122 |
+| A11Y-6, A11Y-5, A11Y-3 | tema: sin salto al compositor (18 paradas de Tab); la inicial del avatar se lee y los `article` no tienen nombre; anillo del navegador en `.acp-rs-check`, `.acp-link`, `#sidebar-toggle` | #122 |
+| A11Y-1 | nombre del agente `hsl(var(--acp-hue) 55% 62%)` (`acp-chat.css`, `terminal.css`): 3.76:1 en los tonos azul y violeta | #135 |
+| COL-6 | «Nuevos desde tu última visita» y «informe de interrupción» en ámbar, que es solo «te espera» | #135 |
+| PRF-6 | Pendientes: una tarjeta de ~190 px por pregunta en el teléfono; todo se renderiza (4.454 nodos con 120 preguntas) | #112 |
+| PRF-6 | rail: 40 temas empujan Equipo y Tareas ~1.400 px abajo; sin tope ni «ver más» | R-B (#112), con «Ordenar conversaciones» |
+| PRF-5 | CLS 0,18–0,25 en escritorio (secciones del rail, burbujas del tema) | **verificar** con fuentes reales antes de priorizar |
+| TYP-6 | encabezados de sección distintos: sidebar («Proyectos») vs. rail («CONVERSACIONES») | H15, sin fecha |
+| INV-6 | `main.ts`: alternar login/registro y la etiqueta del atajo usan `innerHTML` con literales | cuando se toque `main.ts` |
+| MOT-3, MOT-4 | los tokens `--dur-*` / `--ease-*` no existen en `tokens.css`; diálogos, menús, hojas y Pendientes sin entrada ni salida; drawer `transform .2s ease` sin reduced-motion y fondo sin transición; toast sin salida; duraciones y curvas literales en `mobile`, `toast`, `chat`, `acp-chat`, `board`, `sidebar-sessions` | #123 |
+| MOT-8, MOT-7 | `chatScroll.ts`: scroll suave sobre toda la distancia (tope 1,5 s); `files-spin` sin reduced-motion | sin fecha |
+
+### Excepciones del chequeo `lint:design`
+
+El chequeo de CI falla ante un color literal (COL-1), un `font-size` en px (TYP-2) o una familia literal (TYP-1) en `frontend/src/styles/*.css`, salvo en estas filas. Formato fijo para que un script la lea: una fila por archivo y regla; **Tipo** es `permanente` (justificada) o `deuda` (se borra la fila cuando se paga); **Máximo** es la cantidad tolerada hoy, para que la deuda no crezca. Los comentarios CSS no cuentan.
+
+| Archivo | Regla | Tipo | Máximo | Motivo |
+|---|---|---|---|---|
+| `frontend/src/styles/tokens.css` | COL-1 | permanente | — | define los valores |
+| `frontend/src/styles/tokens.css` | TYP-1 | permanente | — | define las familias |
+| `frontend/src/styles/actions.css` | TYP-2 | permanente | 3 | muestras de «Tamaño del texto» en px a propósito: en rem se componen con el tamaño ya elegido |
+| `frontend/src/styles/acp-chat.css` | COL-1 | deuda | 5 | `#fff` del avatar y sombras |
+| `frontend/src/styles/acp-topic.css` | COL-1 | deuda | 7 | texto sobre la píldora ámbar (`#1b1300`) y translúcidos |
+| `frontend/src/styles/actions.css` | COL-1 | deuda | 3 | fondos de hover de menú y pestaña |
+| `frontend/src/styles/admin.css` | COL-1 | deuda | 7 | ámbar de «tomar control» y un gris de ayuda |
+| `frontend/src/styles/base.css` | COL-1 | deuda | 1 | borde del spinner |
+| `frontend/src/styles/board.css` | COL-1 | deuda | 1 | sombra del detalle de tarea |
+| `frontend/src/styles/chat.css` | COL-1 | deuda | 2 | translúcidos |
+| `frontend/src/styles/dialog.css` | COL-1 | deuda | 2 | rojo del botón destructivo del modal |
+| `frontend/src/styles/files.css` | COL-1 | deuda | 6 | paleta del resaltado de sintaxis sin tokens |
+| `frontend/src/styles/git.css` | COL-1 | deuda | 2 | rojo de texto (→ `--c-err-text`) |
+| `frontend/src/styles/mobile.css` | COL-1 | deuda | 3 | sombra y fondo del drawer |
+| `frontend/src/styles/modal.css` | COL-1 | deuda | 4 | sombras y fondos |
+| `frontend/src/styles/projects.css` | COL-1 | deuda | 1 | triángulo de aviso |
+| `frontend/src/styles/session-form.css` | COL-1 | deuda | 7 | píldora ámbar y translúcidos |
+| `frontend/src/styles/shell.css` | COL-1 | deuda | 1 | fondo translúcido |
+| `frontend/src/styles/sidebar-sessions.css` | COL-1 | deuda | 5 | fila activa y punto de sesión fallida |
+| `frontend/src/styles/terminal-panes.css` | COL-1 | deuda | 2 | translúcidos |
+| `frontend/src/styles/toast.css` | COL-1 | deuda | 2 | sombra |

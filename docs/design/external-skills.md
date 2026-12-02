@@ -33,6 +33,8 @@ Se instalan a nivel de usuario, en `~/.claude/skills/<nombre>/`. En los contened
 | @qa | `break-ui`, `review-animations`, `animation-performance`, `mobile-native` |
 | @architect | ninguna |
 
+`learn-taste`, `prototype` y `review-animations` traen `disable-model-invocation: true`: no se invocan con la herramienta Skill. El owner autorizó leer su `SKILL.md` con Read y aplicarlo (#3348); `learn-taste` es el método con que se registran las preferencias del owner en DESIGN.md §17.
+
 La evidencia de cada instalación (sha256 de cada `SKILL.md`, `diff -r` contra el commit, versiones de Node y de Claude Code, carga por ACP) está en los comentarios de #907.
 
 ## Instalación
