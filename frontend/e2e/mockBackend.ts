@@ -14,6 +14,7 @@
  * Shapes mirror `src/api.ts`; keep them in step when the API changes.
  */
 
+import { deflateSync } from "node:zlib";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 
 // ── Seed data ───────────────────────────────────────────────────────────────
@@ -220,6 +221,55 @@ export interface MockProject {
 	createdAt: string;
 	/** Archived like the backend: out of the list, its feed still answers. */
 	archivedAt?: string | null;
+}
+
+/** A shared file (#894 R-C, docs/ACP_AGENTS.md §4e): its record and its bytes. */
+export interface MockShared {
+	id: number;
+	name: string;
+	mime: string;
+	projectId: string | null;
+	messageId: number | null;
+	conversationId: string | null;
+	/** The agent that shared it; null = the person. */
+	author: string | null;
+	createdAt: string;
+	deleted: boolean;
+	content: Buffer;
+}
+
+function crc32(buf: Buffer): number {
+	let c = ~0;
+	for (const b of buf) {
+		c ^= b;
+		for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+	}
+	return ~c >>> 0;
+}
+
+/** A real PNG of one colour (`w`×`h`): the shared images the thread draws. */
+export function solidPng(w: number, h: number, rgb: [number, number, number]): Buffer {
+	const chunk = (type: string, data: Buffer) => {
+		const len = Buffer.alloc(4);
+		len.writeUInt32BE(data.length);
+		const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
+		const crc = Buffer.alloc(4);
+		crc.writeUInt32BE(crc32(td));
+		return Buffer.concat([len, td, crc]);
+	};
+	const ihdr = Buffer.alloc(13);
+	ihdr.writeUInt32BE(w, 0);
+	ihdr.writeUInt32BE(h, 4);
+	ihdr[8] = 8;
+	ihdr[9] = 2;
+	const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(w).fill(rgb).flat())]);
+	const raw = Buffer.concat(Array(h).fill(row));
+	return Buffer.concat([
+		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+		chunk("IHDR", ihdr),
+		chunk("IDAT", deflateSync(raw)),
+		chunk("IEND", Buffer.alloc(0)),
+	]);
 }
 
 function seedSessions(): MockSession[] {
@@ -457,6 +507,12 @@ export class MockBackend {
 	acpWorks: Array<Record<string, unknown>> = [];
 	/** Every Files / Git request that named a work (`<rest>?work=<id>`), in order. */
 	workReads: string[] = [];
+	/** Shared files (none until `enableShared()`). */
+	sharedFiles: MockShared[] = [];
+	/** Statuses `GET /acp/shared/:id` answers instead of the content, by id (e.g. 500). */
+	sharedFailures = new Map<number, number>();
+	/** Every `GET /acp/shared/:id` the app made, in order. */
+	sharedReads: number[] = [];
 	/** v29 tasks (none until `enableTasks()`). */
 	acpTasks: MockTask[] = [];
 	/** Done tasks a page of the board carries (the real page: 50). */
@@ -1537,6 +1593,131 @@ export class MockBackend {
 	}
 
 	/** The project routes (P3a). Null: not a project path. */
+	// ── Shared files (#894 R-C) ──
+
+	/** The record as the API answers it (`sharedView`). */
+	sharedView(f: MockShared) {
+		return {
+			id: f.id,
+			ref: `shared:${f.id}`,
+			name: f.name,
+			mime: f.mime,
+			size: f.content.length,
+			projectId: f.projectId,
+			messageId: f.messageId,
+			conversationId: f.conversationId,
+			author: f.author,
+			createdAt: f.createdAt,
+		};
+	}
+
+	addShared(f: Partial<MockShared> & { name: string; mime: string; content: Buffer }): MockShared {
+		const row: MockShared = {
+			id: (this.sharedFiles.at(-1)?.id ?? 0) + 1,
+			projectId: PROJECT_IDS.hz,
+			messageId: null,
+			conversationId: null,
+			author: null,
+			createdAt: iso(1000 + this.sharedFiles.length),
+			deleted: false,
+			...f,
+		};
+		this.sharedFiles.push(row);
+		return row;
+	}
+
+	/**
+	 * «Mejoras del backend» (needs `enableConversations()`) with files: the
+	 * person's post with two images (one deleted since), and @dev's answer
+	 * with an image, a strip of five and a card of each type.
+	 */
+	enableShared(): void {
+		const conv = CONV_IDS.backend;
+		const img = (
+			name: string,
+			w: number,
+			h: number,
+			rgb: [number, number, number],
+			author: string | null,
+		) =>
+			this.addShared({
+				name,
+				mime: "image/png",
+				content: solidPng(w, h, rgb),
+				author,
+				conversationId: conv,
+			});
+		const file = (name: string, mime: string, text: string) =>
+			this.addShared({
+				name,
+				mime,
+				content: Buffer.from(text),
+				author: "dev",
+				conversationId: conv,
+			});
+		const shot = img("login-error.png", 64, 40, [200, 60, 60], "dev");
+		const mine = img("login-ok.png", 40, 40, [60, 160, 90], null);
+		const gone = img("viejo.png", 40, 40, [90, 90, 90], null);
+		gone.deleted = true;
+		const md = file(
+			"informe.md",
+			"text/markdown",
+			"# Informe\n\nEl login falla con **401**.\n\n- paso 1\n- paso 2\n",
+		);
+		const json = file("datos.json", "application/json", '{"ok":false,"code":401,"items":[1,2]}');
+		const log = file("server.log", "text/plain", "10:00 start\n10:01 GET /login 401\n");
+		const pdf = file("informe.pdf", "application/pdf", "%PDF-1.4\n%%EOF\n");
+		const zip = file("export.zip", "application/zip", "PK\u0005\u0006");
+		const strip = [
+			shot,
+			img("paso-2.png", 40, 64, [60, 90, 200], "dev"),
+			img("paso-3.png", 64, 64, [200, 160, 40], "dev"),
+			img("paso-4.png", 48, 32, [140, 60, 180], "dev"),
+			img("paso-5.png", 32, 48, [40, 170, 170], "dev"),
+		];
+		this.addAcpMessage({
+			to_id: "dev",
+			body: `@dev probá con estas capturas\n\n![login-ok.png](shared:${mine.id})\n![viejo.png](shared:${gone.id})`,
+			state: "done",
+			result_text:
+				`Reproduje el error:\n\n![Pantalla de login con el error](shared:${shot.id})\n\n` +
+				`Los pasos:\n\n${strip.map((f) => `![${f.name}](shared:${f.id})`).join(" ")}\n\n` +
+				`Detalle: [${md.name}](shared:${md.id}), [${json.name}](shared:${json.id}), ` +
+				`[${log.name}](shared:${log.id}), [${pdf.name}](shared:${pdf.id}) y [${zip.name}](shared:${zip.id}).`,
+			project_id: PROJECT_IDS.hz,
+			conversation_id: conv,
+			client_id: "shared-seed",
+			finished_at: iso(1100),
+		});
+	}
+
+	private async handleShared(
+		method: string,
+		path: string,
+		json: (status: number, body: unknown) => Promise<void>,
+		route: Route,
+	): Promise<boolean> {
+		const one = /^\/acp\/shared\/(\d+)(\/meta)?$/.exec(path);
+		if (one && method === "GET") {
+			const id = Number(one[1]);
+			const f = this.sharedFiles.find((x) => x.id === id && !x.deleted);
+			if (!one[2]) this.sharedReads.push(id);
+			const fail = this.sharedFailures.get(id);
+			if (fail) await json(fail, { error: fail === 429 ? "rate-limited" : "internal" });
+			else if (!f) await json(404, { error: "not-found" });
+			else if (one[2]) await json(200, this.sharedView(f));
+			else
+				await route.fulfill({
+					status: 200,
+					contentType: f.mime,
+					headers: { "content-disposition": `attachment; filename="${f.name}"` },
+					body: f.content,
+				});
+			return true;
+		}
+		return false;
+	}
+
 	private async handleProjects(
 		method: string,
 		path: string,
@@ -1705,6 +1886,7 @@ export class MockBackend {
 		if (await this.handleTasks(method, path, req, json)) return true;
 		if (await this.handleSecrets(method, path, req, json, route)) return true;
 		if (await this.handleBatches(method, path, req, json)) return true;
+		if (await this.handleShared(method, path, json, route)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.

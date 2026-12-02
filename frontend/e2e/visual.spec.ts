@@ -280,6 +280,28 @@ test.describe("visual", () => {
 		await shot(page, "project-topic");
 	});
 
+	test("topic: shared files", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableShared();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		const answer = page.locator("#project-view .acp-chat-thread article", {
+			hasText: "Reproduje el error",
+		});
+		await answer.locator(".md-media").scrollIntoViewIfNeeded();
+		await expect(answer.locator(".md-media")).toHaveAttribute("data-state", "ok");
+		await expect(answer.locator('.md-tile[data-state="ok"]')).toHaveCount(4);
+		await shot(page, "topic-shared");
+	});
+
+	test("shared image viewer", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableShared();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await page.getByRole("button", { name: /^Ver imagen: Pantalla/ }).click();
+		await expect(page.locator(".shared-viewer .sv-img")).toBeVisible();
+		await shot(page, "shared-viewer");
+	});
+
 	test("tools: a work's Git", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableWorks();

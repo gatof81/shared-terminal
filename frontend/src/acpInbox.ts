@@ -59,6 +59,7 @@ import { showToast } from "./components/toast.js";
 import { relativeDate } from "./format.js";
 import { projectName } from "./projectDirectory.js";
 import { navigateProject } from "./router.js";
+import { refsAsText } from "./sharedRefs.js";
 import { icon } from "./taskIcons.js";
 import { archiveTopic, muteTopic } from "./topicActions.js";
 import { el, syncChildren } from "./ui.js";
@@ -1312,8 +1313,9 @@ function answeredItem(q: InboxQuestion): HTMLElement {
 	});
 }
 
+/** A quote: one line, a shared file as «🖼 name» / «📄 name» (no thumbnails here). */
 function clip(text: string, max = 160): string {
-	const t = text.replace(/\s+/g, " ").trim();
+	const t = refsAsText(text).replace(/\s+/g, " ").trim();
 	return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 

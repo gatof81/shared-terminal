@@ -37,3 +37,5 @@
 @import "./settings.css";
 /* A topic's composer, per-recipient states, Pendientes and the review (3B F2/F3). */
 @import "./acp-topic.css";
+/* Shared files: frames, strips, cards, viewers, attachments, library (#894 R-C). */
+@import "./shared.css";

@@ -69,6 +69,8 @@ import { copyText } from "./clipboard.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { personBody } from "./sharedMedia.js";
+import { personParts } from "./sharedRefs.js";
 import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
 
@@ -1568,7 +1570,7 @@ export class AcpThread {
 		head.append(who);
 		for (const m of ms) head.append(...this.placeChips(m, head));
 		head.append(timeEl(ms), ...this.menuBtn(ms, key));
-		said.append(head, el("pre", "acp-msg-body", first.body), this.statusEl(ms));
+		said.append(head, personText(first.body), this.statusEl(ms));
 		art.append(said);
 		for (const m of ms)
 			for (const q of this.questions.values())
@@ -3086,6 +3088,12 @@ function dividerEl(): HTMLElement {
 	d.setAttribute("role", "separator");
 	d.append(el("span", "acp-divider-text", "Nuevos desde tu última visita"));
 	return d;
+}
+
+/** The person's text as typed; a line that is only a `shared:` reference is the file. */
+function personText(body: string): HTMLElement {
+	const parts = personParts(body);
+	return parts ? personBody(parts) : el("pre", "acp-msg-body", body);
 }
 
 /** An agent's text (its answer, a consult, a system note): Markdown. */
