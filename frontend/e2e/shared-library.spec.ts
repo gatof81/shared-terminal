@@ -112,6 +112,16 @@ test.describe("the Biblioteca", () => {
 		await expect(frame).toContainText("Pantalla de login con el error ya no está disponible");
 	});
 
+	test("from «Ajustes del proyecto»", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableShared();
+		await app.login("alice", `#/projects/${HZ}/settings`);
+		await page.getByRole("link", { name: "Abrir la Biblioteca" }).click();
+		await expect(page).toHaveURL(new RegExp(`${LIB}$`));
+		await expect(page.locator("#ps-library-title")).toHaveText("Biblioteca");
+		await expect(rows(page)).toHaveCount(11);
+	});
+
 	test("empty, and a failed read with Reintentar", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.libraryFailure = 500;

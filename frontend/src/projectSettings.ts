@@ -136,6 +136,30 @@ const limitNote = el(
 const archiveNote = el("p", "pset-note", "Si archivás el proyecto, sus secretos se borran.");
 secSection.append(secHeading, secHelp, secBody, limitNote, archiveNote);
 
+// Biblioteca (#894): only a bridge to the project's shared files.
+const libSection = el("section", "pset-section");
+const libHeading = el("h3", "pset-h", "Biblioteca");
+libHeading.id = "pset-library-h";
+libSection.setAttribute("aria-labelledby", libHeading.id);
+const libLink = el("a", "btn sm", "Abrir ›");
+libLink.setAttribute("aria-label", "Abrir la Biblioteca");
+libLink.addEventListener("click", (e) => {
+	if (!pid || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+	e.preventDefault();
+	navigateProject({ projectId: pid, page: "shared" });
+});
+{
+	const row = el("div", "pset-bridge");
+	const help = el("p", "pset-help");
+	help.append(
+		"Lo que adjuntás en un tema y lo que comparten los agentes con ",
+		el("code", undefined, "st share"),
+		".",
+	);
+	row.append(help, libLink);
+	libSection.append(libHeading, row);
+}
+
 // Notificaciones: only a bridge — the notices are set per device, in the account.
 const notifSection = el("section", "pset-section");
 const notifHeading = el("h3", "pset-h", "Notificaciones");
@@ -186,6 +210,7 @@ export function settingsPage(projectId: string): HTMLElement {
 	const changed = pid !== projectId;
 	pid = projectId;
 	back.href = projectRouteHash({ projectId });
+	libLink.href = projectRouteHash({ projectId, page: "shared" });
 	if (changed) {
 		adding = false;
 		replacing = null;
@@ -268,7 +293,7 @@ function render(): void {
 		syncChildren(column, [goneBox]);
 	} else {
 		renderSecrets();
-		syncChildren(column, [secSection, notifSection]);
+		syncChildren(column, [secSection, libSection, notifSection]);
 	}
 	syncChildren(root, [...(headerInPage ? [settingsHeader] : []), scroller]);
 }

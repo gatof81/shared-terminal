@@ -62,7 +62,7 @@ test.describe("project settings", () => {
 		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
 		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
 		await expect(page).toHaveTitle(/Ajustes del proyecto/);
-		await expect(page.locator(".pset-h")).toHaveText(["Secretos", "Notificaciones"]);
+		await expect(page.locator(".pset-h")).toHaveText(["Secretos", "Biblioteca", "Notificaciones"]);
 		await expect(page.locator(".pset-help").first()).toContainText("st secret run -- <comando>");
 		await expect(page.locator(".pset-help").first()).toContainText("[secreto:NOMBRE]");
 		await expect(row(page, "API_TOKEN")).toContainText("API_TOKEN");
