@@ -230,6 +230,17 @@ function batchIds(v: unknown): string[] {
 	return [...new Set(v as string[])];
 }
 
+/**
+ * A batch of one whose only reason is `retry` (what held it ended between the
+ * statement and the read of reasons) runs once more: the single-topic routes
+ * answer a result, not a 409 with no reason to show.
+ */
+async function retriedOnce(run: () => Promise<BatchResult>): Promise<BatchResult> {
+	const r = await run();
+	const reasons = r.skipped[0]?.reasons;
+	return reasons?.length === 1 && reasons[0] === "retry" ? run() : r;
+}
+
 /** The single-topic routes' refusal for what a batch of one skipped. */
 function refusalOf(s: BatchResult["skipped"][number] | undefined): ConversationError {
 	const reasons = s?.reasons ?? ["not-found"];
@@ -350,7 +361,7 @@ export class AcpConversations {
 	 * stays. Idempotent. 404 foreign or missing, 409 `in-use` {reasons}.
 	 */
 	async archive(ownerUserId: string, id: string): Promise<SummaryRow> {
-		const r = await this.archiveMany(ownerUserId, [id]);
+		const r = await retriedOnce(() => this.archiveMany(ownerUserId, [id]));
 		if (!r.done.length) throw refusalOf(r.skipped[0]);
 		const row = await this.summary(ownerUserId, id);
 		if (!row) throw new ConversationError(404, "conversation-not-found");
@@ -379,7 +390,7 @@ export class AcpConversations {
 	 * missing, 409 `not-archived`, 409 `in-use` with its reasons.
 	 */
 	async remove(ownerUserId: string, id: string): Promise<void> {
-		const r = await this.removeMany(ownerUserId, [id]);
+		const r = await retriedOnce(() => this.removeMany(ownerUserId, [id]));
 		if (!r.done.length) throw refusalOf(r.skipped[0]);
 	}
 
