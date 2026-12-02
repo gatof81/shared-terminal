@@ -188,6 +188,16 @@ test.describe("visual", () => {
 		await shot(page, "project-rail");
 	});
 
+	test("project settings", async ({ app, backend, page }) => {
+		backend.projectSecrets.set(PROJECT_IDS.hz, [
+			{ name: "API_TOKEN", createdAt: "2026-10-30T10:00:00Z", updatedAt: "2026-10-31T10:00:00Z" },
+			{ name: "DB_PASSWORD", createdAt: "2026-10-30T10:00:00Z", updatedAt: "2026-10-30T10:00:00Z" },
+		]);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await expect(page.locator(".pset-row")).toHaveCount(2);
+		await shot(page, "project-settings");
+	});
+
 	test("topic with unread", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.addAcpMessage({
