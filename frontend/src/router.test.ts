@@ -206,6 +206,13 @@ describe("project routes", () => {
 			`#/projects/${PID}/settings`,
 		);
 		expect(parseProjectRoute(`#/projects/${PID}/settings/x`)).toBeNull();
+		// The Biblioteca (#894): one page, nothing after it.
+		expect(parseProjectRoute(`#/projects/${PID}/shared`)).toEqual({
+			projectId: PID,
+			page: "shared",
+		});
+		expect(projectRouteHash({ projectId: PID, page: "shared" })).toBe(`#/projects/${PID}/shared`);
+		expect(parseProjectRoute(`#/projects/${PID}/shared/1`)).toBeNull();
 		expect(parseProjectRoute(`#/projects/${PID}/archive/@dev`)).toEqual({
 			projectId: PID,
 			page: "archive",

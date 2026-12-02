@@ -395,3 +395,159 @@ pre.acp-msg-text {
 		border-radius: 0;
 	}
 }
+
+/* ── The Biblioteca (#/projects/<pid>/shared) ─────────────────────── */
+.sl {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+.sl > .sl-head {
+	padding: 10px 20px;
+}
+.sl-head .ps-topic-titles {
+	flex: 1;
+}
+.sl-head .pv-title {
+	font-size: var(--fs-title, 1.375rem);
+}
+.sl-sub {
+	font-size: var(--fs-s, 0.875rem);
+	color: var(--c-muted);
+}
+.sl-sub code {
+	font-family: var(--font-mono);
+}
+.sl-body {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 0 12px 40px;
+}
+.sl-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.sl-list[hidden] {
+	display: none;
+}
+.sl-row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	border-bottom: 1px solid var(--c-border-soft);
+}
+.sl-open {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	grid-template-columns: 32px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.6fr) auto;
+	align-items: center;
+	gap: 12px;
+	min-height: 48px;
+	padding: 6px 8px;
+	border: 0;
+	border-radius: var(--radius-s);
+	background: transparent;
+	color: var(--c-text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.sl-open:hover {
+	background: var(--c-surface-2);
+}
+.sl-open:focus-visible {
+	outline: 2px solid var(--c-accent);
+	outline-offset: -2px;
+}
+.sl-face {
+	width: 32px;
+	height: 32px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 4px;
+	background: var(--c-surface-2);
+	overflow: hidden;
+}
+.sl-thumb {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.sl-thumb[hidden],
+.sl-icon[hidden] {
+	display: none;
+}
+.sl-name {
+	font-size: var(--fs-m, 0.9375rem);
+	overflow-wrap: anywhere;
+}
+.sl-kind,
+.sl-who,
+.sl-date,
+.sl-line2 {
+	font-size: var(--fs-s, 0.875rem);
+	color: var(--c-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.sl-line2 {
+	display: none;
+}
+.sl-menu {
+	flex: none;
+	width: 36px;
+	height: 36px;
+}
+.sl-state {
+	padding: 24px 8px;
+	color: var(--c-muted);
+	font-size: var(--fs-m, 0.9375rem);
+}
+.sl-state[hidden] {
+	display: none;
+}
+.sl-state .btn {
+	margin-top: 8px;
+}
+.sl-more {
+	display: flex;
+	margin: 16px auto 0;
+}
+@media (max-width: 768px) {
+	.sl > .sl-head {
+		padding: 10px 12px;
+	}
+	.sl-body {
+		padding: 0 4px 40px;
+	}
+	.sl-open {
+		grid-template-columns: 32px minmax(0, 1fr);
+		grid-template-rows: auto auto;
+		column-gap: 10px;
+		row-gap: 2px;
+		min-height: 56px;
+	}
+	.sl-face {
+		grid-row: 1 / span 2;
+	}
+	.sl-kind,
+	.sl-who,
+	.sl-date {
+		display: none;
+	}
+	.sl-line2 {
+		display: block;
+		grid-column: 2;
+	}
+	.sl-menu {
+		width: 44px;
+		height: 44px;
+	}
+}

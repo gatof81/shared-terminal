@@ -511,6 +511,10 @@ export class MockBackend {
 	sharedFiles: MockShared[] = [];
 	/** Statuses `GET /acp/shared/:id` answers instead of the content, by id (e.g. 500). */
 	sharedFailures = new Map<number, number>();
+	/** Every `DELETE /acp/shared/:id` the app made, in order. */
+	sharedDeletes: number[] = [];
+	/** A status the library answers instead of its page (0: normal). */
+	libraryFailure = 0;
 	/** Every `GET /acp/shared/:id` the app made, in order. */
 	sharedReads: number[] = [];
 	/** v29 tasks (none until `enableTasks()`). */
@@ -1713,6 +1717,37 @@ export class MockBackend {
 					headers: { "content-disposition": `attachment; filename="${f.name}"` },
 					body: f.content,
 				});
+			return true;
+		}
+		if (one && !one[2] && method === "DELETE") {
+			const f = this.sharedFiles.find((x) => x.id === Number(one[1]) && !x.deleted);
+			if (f) f.deleted = true;
+			this.sharedDeletes.push(Number(one[1]));
+			await (f ? route.fulfill({ status: 204 }) : json(404, { error: "not-found" }));
+			return true;
+		}
+		const lib = /^\/acp\/projects\/([^/]+)\/shared$/.exec(path);
+		if (lib && method === "GET") {
+			if (this.libraryFailure) {
+				await json(this.libraryFailure, { error: "internal" });
+				return true;
+			}
+			const q = new URL(route.request().url()).searchParams;
+			const before = Number(q.get("before") ?? Number.MAX_SAFE_INTEGER);
+			const limit = Math.min(50, Number(q.get("limit") ?? 50));
+			const pid = decodeURIComponent(lib[1]!);
+			const all = this.sharedFiles
+				.filter((f) => f.projectId === pid && !f.deleted && f.id < before)
+				.sort((a, b) => b.id - a.id);
+			const items = all.slice(0, limit).map((f) => ({
+				...this.sharedView(f),
+				conversationTitle:
+					this.acpConversations.find((c) => c.id === f.conversationId)?.title ?? null,
+			}));
+			await json(200, {
+				items,
+				nextBefore: all.length > limit ? (items.at(-1)?.id ?? null) : null,
+			});
 			return true;
 		}
 		return false;
