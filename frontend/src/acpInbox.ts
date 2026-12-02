@@ -11,17 +11,18 @@
 //     «Dar por revisada» is one tap) — those of agents that no longer exist
 //     (not in the registry — never guessed from a name) are one grouped row
 //     at the end, and «Dar por revisadas…» reviews them all after a summary,
-//     one POST …/review each, in series; nothing here ever requeues —; and
-//     per project the tasks waiting for the person's approval, read with
-//     GET /tasks/summary per project when the panel opens (not in the
-//     header's count: /inbox does not carry them yet).
+//     in ONE request (#893 R-B); nothing here ever requeues —; and per
+//     project the tasks waiting for the person's approval (/inbox's
+//     `tasksAwaiting`, counted in the header's badge too).
 //   - «Actividad»: ONE row per topic with results not seen yet (not one per
-//     result), its ⋯ «Marcar como leído» = the topic's read mark (one POST).
+//     result), its ⋯ «Marcar como leído» (the topic's read mark), «Silenciar
+//     tema» and «Archivar tema…»; each project's «Marcar como leído» and the
+//     foot's «Marcar todo como leído» are one request each.
 //
 // The first tab shown is «Requiere tu decisión» when it has something, else
 // «Actividad»; the one the person picks is kept while the page lives. The
-// backend lists at most INBOX_MAX of each kind: a tab that reached it says
-// «200+». «Abrir tema ›» opens the topic at its first item highlighted (the
+// tabs count with /inbox's real `totals`; a list cut at INBOX_MAX says so in
+// its foot. «Abrir tema ›» opens the topic at its first item highlighted (the
 // Archive's chat for what was written before topics). It is a dialog
 // (components/dialog.ts): over everything, `inert` underneath, so the
 // terminal under it keeps its box — opening or closing it sends no resize.
@@ -42,20 +43,24 @@ import { questionCard } from "./acpQuestionCard.js";
 import { acpAgentsLoaded, acpEntryByName } from "./acpRegistry.js";
 import { clockTime, openReview } from "./acpReview.js";
 import {
+	type AcpInbox,
 	type AcpMessage,
 	type AcpQuestion,
 	acpConversations,
+	acpReadAll,
 	acpReadConversation,
 	acpReview,
-	acpTaskSummary,
+	acpReviewMany,
+	type BatchResult,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { createDialog, type Dialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { relativeDate } from "./format.js";
-import { projectName, projects } from "./projectDirectory.js";
+import { projectName } from "./projectDirectory.js";
 import { navigateProject } from "./router.js";
 import { icon } from "./taskIcons.js";
+import { archiveTopic, muteTopic } from "./topicActions.js";
 import { el, syncChildren } from "./ui.js";
 
 /** What GET /inbox lists at most of each kind (conversations.ts INBOX_MAX). */
@@ -92,20 +97,36 @@ export function mountInboxButton(): void {
 	btn.dataset.wired = "1";
 	btn.addEventListener("click", () => openInbox(btn));
 	const paint = () => {
-		const n = inboxNow()?.count ?? 0;
+		const box = inboxNow();
+		const n = box?.count ?? 0;
 		const badge = btn.querySelector<HTMLElement>(".inbox-count");
 		if (badge) {
 			badge.textContent = n > 99 ? "99+" : n > 0 ? String(n) : "";
 			badge.hidden = n === 0;
 		}
-		const name = n
-			? `Pendientes: ${n} te ${n === 1 ? "espera" : "esperan"}`
-			: "Pendientes: nada pendiente";
+		const name = n ? `Pendientes: ${badgeWords(box!)}` : "Pendientes: nada pendiente";
 		btn.setAttribute("aria-label", name);
 		btn.title = n ? `Pendientes (${n})` : "Pendientes";
 	};
 	onInbox(paint);
 	paint();
+}
+
+/** «2 preguntas, 1 interrupción, 3 tareas por aprobar»: what the badge counts, in words. */
+export function badgeWords(box: AcpInbox): string {
+	const t = box.totals;
+	const q = t?.questions ?? box.action.questions.length;
+	const i = t?.interrupted ?? box.action.interrupted.length;
+	const k = t?.tasksAwaiting ?? 0;
+	const parts = [
+		q ? (q === 1 ? "1 pregunta" : `${q} preguntas`) : "",
+		i ? (i === 1 ? "1 interrupción" : `${i} interrupciones`) : "",
+		k ? (k === 1 ? "1 tarea por aprobar" : `${k} tareas por aprobar`) : "",
+	].filter(Boolean);
+	if (!parts.length) return `${box.count} te ${box.count === 1 ? "espera" : "esperan"}`;
+	// The number the badge shows is in the name (WCAG 2.5.3, axe's
+	// label-content-name-mismatch): said first when several kinds add up to it.
+	return parts.length > 1 ? `${box.count} — ${parts.join(", ")}` : parts[0]!;
 }
 
 // ── The panel ───────────────────────────────────────────────────────────────
@@ -121,10 +142,10 @@ type Tab = "decide" | "activity";
 let chosenTab: Tab | null = null;
 /** The tab on screen in this opening; null until the inbox was read. */
 let tab: Tab | null = null;
-/** Tasks waiting for the person's approval, by project, read at each opening. */
-const tasksAwaiting = new Map<string, number>();
-/** Those reads still out: with nothing else waiting, the first tab waits for them. */
-let tasksOut = 0;
+/** Tasks waiting for the person's approval, by project (/inbox's `tasksAwaiting`). */
+function tasksAwaiting(): Map<string, number> {
+	return new Map((inboxNow()?.tasksAwaiting ?? []).map((t) => [t.projectId, t.count]));
+}
 let unsub: (() => void) | null = null;
 /** Bumped per opening: an answer that lands after the panel closed changes nothing. */
 let openGen = 0;
@@ -154,8 +175,7 @@ export function openInbox(opener?: Element | null): void {
 	rows.clear();
 	answered.clear();
 	tab = chosenTab;
-	tasksAwaiting.clear();
-	readTasks(openGen);
+	readAll = null;
 	render();
 	refreshInbox(0);
 	const onInboxChange = onInbox(() => render());
@@ -306,50 +326,18 @@ function pickTab(t: Tab): void {
 	listEl?.scrollTo?.({ top: 0 });
 }
 
-function paintTabs(
-	decide: number,
-	decideCapped: boolean,
-	topics: number,
-	activityCapped: boolean,
-): void {
+/** The tabs with the real totals — never «200+» (that is the list's foot). */
+function paintTabs(decide: number, unseen: number): void {
 	if (!tabEls) return;
-	const label = (name: string, n: number, capped: boolean, unit = "") =>
-		capped ? `${name} · ${INBOX_MAX}+` : n > 0 ? `${name} · ${n}${unit}` : name;
-	tabEls.decide.textContent = label("Requiere tu decisión", decide, decideCapped);
-	tabEls.activity.textContent = label(
-		"Actividad",
-		topics,
-		activityCapped,
-		topics === 1 ? " tema" : " temas",
-	);
+	tabEls.decide.textContent =
+		decide > 0 ? `Requiere tu decisión · ${decide}` : "Requiere tu decisión";
+	tabEls.activity.textContent = unseen > 0 ? `Actividad · ${unseen} sin ver` : "Actividad";
 	for (const t of ["decide", "activity"] as const) {
 		const on = tab === t;
 		tabEls[t].setAttribute("aria-selected", String(on));
 		tabEls[t].tabIndex = on ? 0 : -1;
 	}
 	listEl?.setAttribute("aria-labelledby", `acp-inbox-tab-${tab ?? "decide"}`);
-}
-
-/** Each project's tasks waiting for the person's approval (GET /tasks/summary, one per project). */
-function readTasks(g: number): void {
-	tasksOut = 0;
-	for (const p of projects()) {
-		tasksOut++;
-		void acpTaskSummary(p.projectId)
-			.then((s) => {
-				if (g !== openGen) return;
-				if (s.awaitingOwner > 0) tasksAwaiting.set(p.projectId, s.awaitingOwner);
-				else tasksAwaiting.delete(p.projectId);
-			})
-			.catch(() => {
-				/* not shown: the board still says it */
-			})
-			.finally(() => {
-				if (g !== openGen) return;
-				tasksOut--;
-				render();
-			});
-	}
 }
 
 // ── Grouping ────────────────────────────────────────────────────────────────
@@ -463,20 +451,19 @@ function render(): void {
 		const k = m.conversation_id;
 		if (k) byTopic.set(k, [...(byTopic.get(k) ?? []), m]);
 	}
+	const awaiting = tasksAwaiting();
 	let tasks = 0;
-	for (const n of tasksAwaiting.values()) tasks += n;
-	const decideCount = open.length + interrupted.length + tasks;
-	// The first tab: what waits, if anything does — judged once the inbox was
-	// read and, when only the tasks could still say so, their reads too —;
-	// with nothing at all, «Nada pendiente».
-	if (tab === null && box !== null && (decideCount > 0 || tasksOut === 0))
+	for (const n of awaiting.values()) tasks += n;
+	const t = box?.totals;
+	// The real sizes when the server says them (lists are pages of INBOX_MAX).
+	const decideCount = t
+		? Math.max(t.questions - answered.size, 0) + t.interrupted + t.tasksAwaiting
+		: open.length + interrupted.length + tasks;
+	const unseen = t?.results ?? results.length;
+	// The first tab: what waits, if anything does; with nothing at all, «Nada pendiente».
+	if (tab === null && box !== null)
 		tab = decideCount > 0 || byTopic.size === 0 ? "decide" : "activity";
-	paintTabs(
-		decideCount,
-		(box?.action.questions.length ?? 0) >= INBOX_MAX || interrupted.length >= INBOX_MAX,
-		byTopic.size,
-		results.length >= INBOX_MAX,
-	);
+	paintTabs(decideCount, unseen);
 	// A batch whose confirmation outlived its list (all reviewed elsewhere) has nothing to do.
 	if (batch && !batch.running && interrupted.length === 0) batch = null;
 
@@ -484,8 +471,10 @@ function render(): void {
 	if (box === null || tab === null)
 		nodes.push(keep("loading", 0, () => el("p", "acp-inbox-none", "Cargando…")));
 	else if ((tab ?? "decide") === "decide")
-		nodes.push(...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0));
-	else nodes.push(...activityNodes(byTopic, results.length >= INBOX_MAX));
+		nodes.push(
+			...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0, awaiting, t),
+		);
+	else nodes.push(...activityNodes(byTopic, results.length, unseen));
 	const focusWasIn = list.contains(document.activeElement);
 	syncChildren(list, nodes);
 	// A row that left (reviewed, marked read) took the focus with it: keep it in the panel.
@@ -497,6 +486,8 @@ function decideNodes(
 	questions: InboxQuestion[],
 	interrupted: AcpMessage[],
 	anything: boolean,
+	awaiting: Map<string, number>,
+	totals: AcpInbox["totals"],
 ): HTMLElement[] {
 	if (!anything) return [keep("none:decide", 0, () => el("p", "acp-inbox-none", "Nada pendiente"))];
 	const nodes: HTMLElement[] = [];
@@ -526,10 +517,10 @@ function decideNodes(
 		);
 	// «Dar por revisadas…» stays on the interruptions' heading, above the groups.
 	if (interrupted.length) {
-		nodes.push(interruptsHead(interrupted));
+		nodes.push(interruptsHead(interrupted, totals?.interrupted ?? interrupted.length));
 		if (batch) nodes.push(batch.el);
 	}
-	for (const pid of tasksAwaiting.keys())
+	for (const pid of awaiting.keys())
 		if (!groups.byProject.has(pid))
 			groups.byProject.set(pid, { pid, latest: 0, topics: new Map() });
 	for (const p of groups.sorted()) {
@@ -537,10 +528,21 @@ function decideNodes(
 		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest)) {
 			nodes.push(topicHead("decide", t), ...t.nodes);
 		}
-		const n = tasksAwaiting.get(p.pid);
+		const n = awaiting.get(p.pid);
 		if (n) nodes.push(tasksRow(p.pid, n));
 	}
 	if (gone.length) nodes.push(goneGroup(gone));
+	const listed = questions.length + interrupted.length;
+	if (totals && listed < totals.questions + totals.interrupted)
+		nodes.push(
+			keep("capped:decide", listed, () =>
+				el(
+					"p",
+					"acp-inbox-note",
+					`Se muestran ${listed} de ${totals.questions + totals.interrupted}: las más antiguas. Al resolverlas aparecen las siguientes.`,
+				),
+			),
+		);
 	return nodes;
 }
 
@@ -567,7 +569,11 @@ function tasksRow(pid: string, n: number): HTMLElement {
 	});
 }
 
-function activityNodes(byTopic: Map<string, AcpMessage[]>, capped: boolean): HTMLElement[] {
+function activityNodes(
+	byTopic: Map<string, AcpMessage[]>,
+	listed: number,
+	total: number,
+): HTMLElement[] {
 	if (byTopic.size === 0)
 		return [keep("none:activity", 0, () => el("p", "acp-inbox-none", "Nada nuevo"))];
 	const groups = new Groups();
@@ -589,23 +595,124 @@ function activityNodes(byTopic: Map<string, AcpMessage[]>, capped: boolean): HTM
 	}
 	const nodes: HTMLElement[] = [];
 	for (const p of groups.sorted()) {
-		nodes.push(projectHead("activity", p.pid));
+		nodes.push(p.pid ? projectReadHead(p.pid) : projectHead("activity", p.pid));
 		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest))
 			nodes.push(...t.nodes);
 	}
 	// /inbox lists the OLDEST unseen results first (finished_at ascending):
 	// marking those read brings in the next ones.
-	if (capped)
+	if (listed < total)
 		nodes.push(
-			keep("capped", 0, () =>
+			keep("capped", [listed, total], () =>
 				el(
 					"p",
 					"acp-inbox-note",
-					`Se muestran los temas de los ${INBOX_MAX} resultados sin ver más antiguos; al marcarlos como leídos aparecen los siguientes.`,
+					`Se muestran los temas de los ${INBOX_MAX} resultados sin ver más antiguos, de ${total}. Al marcarlos como leídos aparecen los siguientes.`,
 				),
 			),
 		);
+	nodes.push(readAllFoot(byTopic.size));
 	return nodes;
+}
+
+// ── Marking read: a project, or everything (one request each) ─────────────
+
+/** A project's heading in Actividad, with its «Marcar como leído». */
+function projectReadHead(pid: string): HTMLElement {
+	const name = projectName(pid) ?? "Proyecto";
+	const h = keep(`ph:activity:${pid}`, name, () => {
+		const box = el("div", "acp-inbox-projrow");
+		const b = el("button", "acp-inbox-link acp-ib-readproj", "Marcar como leído");
+		b.type = "button";
+		b.setAttribute("aria-label", `Marcar como leído ${name}`);
+		b.addEventListener("click", () => void markAllRead(pid, b));
+		box.append(el("h3", "acp-inbox-proj", name), b);
+		return box;
+	});
+	const b = h.querySelector<HTMLButtonElement>(".acp-ib-readproj");
+	if (b && !b.dataset.busy) b.disabled = readAll?.running === true;
+	return h;
+}
+
+/** «Marcar todo como leído» and its confirmation in line. */
+let readAll: { confirming: boolean; running: boolean } | null = null;
+
+function readAllFoot(topics: number): HTMLElement {
+	const foot = keep("readall", [readAll?.confirming ?? false, topics], () => {
+		const box = el("div", "acp-ib-readall");
+		if (readAll?.confirming) {
+			box.setAttribute("role", "group");
+			box.setAttribute("aria-label", "Marcar todo como leído");
+			const text = el(
+				"p",
+				"acp-ib-batch-text",
+				`Se marcan como leídos ${topics === 1 ? "el tema" : `los ${topics} temas`} con novedades de todos tus proyectos. Las decisiones no cambian.`,
+			);
+			const go = el("button", "btn sm primary acp-ib-readall-go", "Marcar como leído");
+			go.type = "button";
+			go.addEventListener("click", () => void markAllRead(null, go));
+			const cancel = el("button", "btn sm", "Cancelar");
+			cancel.type = "button";
+			cancel.addEventListener("click", () => {
+				readAll = null;
+				render();
+				listEl?.querySelector<HTMLElement>(".acp-ib-readall-btn")?.focus();
+			});
+			const acts = el("div", "acp-ib-acts");
+			acts.append(go, cancel);
+			box.append(text, acts);
+			queueMicrotask(() => go.focus());
+		} else {
+			const b = el("button", "btn sm acp-ib-readall-btn", "Marcar todo como leído");
+			b.type = "button";
+			b.addEventListener("click", () => {
+				readAll = { confirming: true, running: false };
+				render();
+			});
+			box.append(b);
+		}
+		return box;
+	});
+	return foot;
+}
+
+/** One request: a project's topics (or every one) read up to what each lists; then a toast with the real count. */
+async function markAllRead(pid: string | null, btn: HTMLButtonElement): Promise<void> {
+	if (readAll?.running) return;
+	const g = openGen;
+	readAll = { confirming: readAll?.confirming ?? false, running: true };
+	const label = btn.textContent;
+	btn.disabled = true;
+	btn.dataset.busy = "1";
+	btn.textContent = "Marcando…";
+	let r: BatchResult | null = null;
+	try {
+		r = await acpReadAll(pid ?? undefined);
+	} catch (err) {
+		const e = err as { status?: number };
+		showToast(
+			e.status === undefined
+				? "No se pudo conectar. Volvé a intentar."
+				: `No se pudo marcar como leído (${e.status}).`,
+			true,
+		);
+	}
+	delete btn.dataset.busy;
+	btn.textContent = label;
+	btn.disabled = false;
+	readAll = null;
+	if (r) {
+		const n = r.done.length;
+		showToast(
+			n === 0
+				? "No había nada sin leer"
+				: n === 1
+					? "1 tema marcado como leído"
+					: `${n} temas marcados como leídos`,
+		);
+		refreshInbox(0);
+	}
+	if (g === openGen) render();
 }
 
 /**
@@ -646,9 +753,20 @@ function topicRow(
 			openActionMenu({
 				title,
 				opener: more,
-				items: [{ id: "read", label: "Marcar como leído" }],
+				items: [
+					{ id: "read", label: "Marcar como leído" },
+					{ id: "mute", label: "Silenciar tema" },
+					{ id: "archive", label: "Archivar tema…", kind: "danger", sepBefore: true },
+				],
 				onPick: (id) => {
+					const ref = {
+						id: target.conversationId,
+						title,
+						projectId: target.projectId ?? "",
+					};
 					if (id === "read") markRead(target.conversationId, title, ms, more, status);
+					else if (id === "mute") void muteTopic(ref, true);
+					else if (id === "archive") void archiveTopic(ref);
 				},
 			}),
 		);
@@ -701,9 +819,9 @@ function reportOf(m: AcpMessage): AcpMessage | null {
 }
 
 /** «Interrupciones · N» and «Dar por revisadas…» (a summary, then a confirmation). */
-function interruptsHead(all: AcpMessage[]): HTMLElement {
+function interruptsHead(all: AcpMessage[], total: number): HTMLElement {
 	const ids = all.map((m) => m.id);
-	const head = keep("h:interrupts", ids, () => {
+	const head = keep("h:interrupts", [ids, total], () => {
 		const h = el("div", "acp-inbox-sechead");
 		const more = el("button", "acp-inbox-more", "Dar por revisadas…");
 		more.type = "button";
@@ -716,9 +834,10 @@ function interruptsHead(all: AcpMessage[]): HTMLElement {
 					gone: agentExists(m.to_id) === false,
 				})),
 			);
-			confirmBatch(ids, summary);
+			// Every one not reviewed, in one request — those past the page too.
+			confirmBatch("all", total, summary);
 		});
-		h.append(el("h3", "acp-inbox-sec", `Interrupciones · ${all.length}`), more);
+		h.append(el("h3", "acp-inbox-sec", `Interrupciones · ${total}`), more);
 		return h;
 	});
 	const more = head.querySelector<HTMLButtonElement>(".acp-inbox-more");
@@ -889,19 +1008,17 @@ function goneGroup(gone: AcpMessage[]): HTMLElement {
 
 // ── Reviewing several at once ───────────────────────────────────────────────
 //
-// N POST …/review, one after the other (no batch endpoint: a follow-up for
-// the backend). A 409 means the message is no longer interrupted — requeued
-// or reviewed elsewhere —, which is what the person wanted: it counts as
-// done. Any other failure is counted, the rest goes on, and the end says how
-// many are left (they are still in the list, to retry). Only `review`: a
-// batch never requeues.
+// ONE request (POST /messages/review {ids} | {all: true}, #893 R-B): the
+// server reviews what is still interrupted and says what it skipped —
+// `not-uncertain` (requeued or reviewed elsewhere, which is what the person
+// wanted) is counted apart. Only `review`: a batch never requeues.
 
 interface Batch {
 	el: HTMLElement;
 	running: boolean;
 }
 let batch: Batch | null = null;
-/** Bumped on logout: a batch of the previous account stops at its next step. */
+/** Bumped on logout: a batch of the previous account says nothing. */
 let batchGen = 0;
 
 function batchShell(): { box: HTMLElement; text: HTMLElement; acts: HTMLElement } {
@@ -916,19 +1033,19 @@ function batchShell(): { box: HTMLElement; text: HTMLElement; acts: HTMLElement 
 	return { box, text, acts };
 }
 
-function confirmBatch(ids: number[], summary: string): void {
+function confirmBatch(which: number[] | "all", n: number, summary: string): void {
 	if (batch) return;
 	const { box, text, acts } = batchShell();
 	text.textContent = `${summary} No se reenvía nada.`;
 	const go = el(
 		"button",
 		"btn sm primary",
-		ids.length === 1 ? "Dar por revisada" : `Dar por revisadas las ${ids.length}`,
+		n === 1 ? "Dar por revisada" : `Dar por revisadas las ${n}`,
 	);
 	go.type = "button";
 	go.addEventListener("click", () => {
 		batch = null;
-		runBatch(ids);
+		runBatch(which);
 	});
 	const cancel = el("button", "btn sm", "Cancelar");
 	cancel.type = "button";
@@ -943,44 +1060,48 @@ function confirmBatch(ids: number[], summary: string): void {
 	go.focus();
 }
 
-function runBatch(ids: number[]): void {
+/** «8 revisadas; 1 ya estaba revisada». */
+export function reviewedText(r: BatchResult<number>): string {
+	const ok = r.done.length;
+	const already = r.skipped.filter((s) => s.reasons.includes("not-uncertain")).length;
+	const head = ok === 1 ? "1 revisada" : `${ok} revisadas`;
+	return already
+		? `${head}; ${already === 1 ? "1 ya estaba revisada" : `${already} ya estaban revisadas`}`
+		: head;
+}
+
+function runBatch(which: number[] | "all"): void {
 	if (batch) return;
 	const { box, text, acts } = batchShell();
 	const me: Batch = { el: box, running: true };
 	batch = me;
 	const g = batchGen;
+	text.textContent = "Revisando…";
 	render();
 	text.focus();
 	void (async () => {
-		let ok = 0;
-		const failed: number[] = [];
-		for (const [i, id] of ids.entries()) {
-			if (g !== batchGen) return;
-			text.textContent = `Revisando ${i + 1} de ${ids.length}…`;
-			try {
-				await acpReview(id);
-				ok++;
-			} catch (err) {
-				if ((err as { status?: number }).status === 409) ok++;
-				else failed.push(id);
-			}
+		let r: BatchResult<number> | null = null;
+		let failed = false;
+		try {
+			r = await acpReviewMany(which);
+		} catch {
+			failed = true;
 		}
 		if (g !== batchGen) return;
 		me.running = false;
 		refreshInbox(0);
-		const reviewed = ok === 1 ? "1 dada por revisada" : `${ok} dadas por revisadas`;
-		if (failed.length === 0) {
+		if (r && !failed) {
 			batch = null;
-			showToast(`${reviewed} · no se reencoló nada`);
+			showToast(`${reviewedText(r)} · no se reencoló nada`);
 			render();
 			return;
 		}
-		text.textContent = `${reviewed}; ${failed.length} no se ${failed.length === 1 ? "pudo" : "pudieron"} guardar y ${failed.length === 1 ? "sigue" : "siguen"} en la lista.`;
+		text.textContent = "No se pudo guardar. Siguen en la lista.";
 		const retry = el("button", "btn sm primary", "Volver a intentar");
 		retry.type = "button";
 		retry.addEventListener("click", () => {
 			batch = null;
-			runBatch(failed);
+			runBatch(which);
 		});
 		const close = el("button", "btn sm", "Cerrar");
 		close.type = "button";
@@ -1132,7 +1253,7 @@ export function resetInboxPanel(): void {
 	batch = null;
 	goneOpen = false;
 	chosenTab = null;
-	tasksAwaiting.clear();
+	readAll = null;
 	titles.clear();
 	titlesRead.clear();
 	cards.clear();

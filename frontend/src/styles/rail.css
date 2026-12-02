@@ -194,6 +194,27 @@ a.rail-row:focus-visible,
 .rail-conv.has-unread .rail-row-title {
   font-weight: 700;
 }
+/* A silenced topic: its title and 🔕 on one line (the title still truncates). */
+.rail-row-titleline {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  min-width: 0;
+}
+.rail-row-titleline .rail-row-title {
+  min-width: 0;
+}
+/* At the height of --fs-s, never a fixed 12 px. */
+.muted-icon {
+  flex: none;
+  width: var(--fs-s, 0.875rem);
+  height: var(--fs-s, 0.875rem);
+  fill: none;
+  stroke: var(--c-muted);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .rail-conv.is-archived .rail-row-title {
   color: var(--c-text-2);
 }

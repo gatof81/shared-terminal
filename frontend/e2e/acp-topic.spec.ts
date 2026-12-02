@@ -347,7 +347,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 	}, info) => {
 		await app.login("alice", topic(CONV_IDS.ci));
 		const inbox = page.locator("#inbox-btn");
-		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 2 te esperan");
+		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 2 interrupciones");
 		await expect(inbox.locator(".inbox-count")).toHaveText("2");
 		await inbox.click();
 		const panel = page.locator(".acp-inbox-card");
@@ -356,7 +356,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 			"aria-selected",
 			"true",
 		);
-		await expect(panel.getByRole("tab", { name: "Actividad · 1 tema" })).toBeVisible();
+		await expect(panel.getByRole("tab", { name: /^Actividad · \d+ sin ver$/ })).toBeVisible();
 		await expect(panel.locator(".acp-inbox-sec")).toHaveText(["Interrupciones · 2"]);
 		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
 		const item = panel.locator(".acp-ib-item.is-interrupted", { hasText: "variante sin shards" });
@@ -381,7 +381,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		});
 		await review.getByRole("button", { name: "Dar por revisada" }).click();
 		await expect(review).toBeHidden();
-		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 te espera");
+		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 interrupción");
 		await expect(panel.locator(".acp-ib-item.is-interrupted")).toHaveCount(1);
 		expect(backend.reviewCalls.map((c) => c.verb)).toEqual(["review"]);
 		expect(sent).toEqual([]);
@@ -553,7 +553,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await app.login("alice", topic(CONV_IDS.ci));
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
-			"Pendientes: 3 te esperan",
+			"Pendientes: 3 — 1 pregunta, 2 interrupciones",
 		);
 		await page.locator("#inbox-btn").click();
 		const q = page.locator(".acp-inbox-card .acp-ib-item.is-question");
@@ -568,7 +568,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await expect(done.getByRole("status")).toHaveText("✓ Respondida: GitHub · @arq sigue");
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
-			"Pendientes: 2 te esperan",
+			"Pendientes: 2 interrupciones",
 		);
 		await expect(page.locator(".acp-inbox-card .acp-ib-item.is-question")).toHaveCount(0);
 		await expect(done).toHaveCount(0, { timeout: 4000 });
@@ -818,8 +818,8 @@ test.describe("an open question whose message is on an older page", () => {
 		await expect(thread.locator(".acp-question")).toHaveCount(0);
 		// …but Pendientes counts it and lists it.
 		const inbox = page.locator("#inbox-btn");
-		await expect(inbox).toHaveAttribute("aria-label", /Pendientes: \d+ te esper/);
-		const count = Number(/(\d+)/.exec((await inbox.getAttribute("aria-label")) ?? "")?.[1]);
+		await expect(inbox).toHaveAttribute("aria-label", /Pendientes: \d+ pregunta/);
+		const count = Number(await inbox.locator(".inbox-count").textContent());
 		await inbox.click();
 		const item = page.locator(".acp-inbox-card .acp-ib-item.is-question", {
 			hasText: "¿Qué proveedor usamos?",
@@ -833,10 +833,9 @@ test.describe("an open question whose message is on an older page", () => {
 		await inbox.click();
 		await item.getByLabel("GitHub").check();
 		await item.getByRole("button", { name: "Responder" }).click();
-		await expect(inbox).toHaveAttribute(
-			"aria-label",
-			count - 1 === 0 ? /Pendientes/ : new RegExp(`Pendientes: ${count - 1} te esper`),
-		);
+		if (count - 1 === 0) await expect(inbox.locator(".inbox-count")).toBeHidden();
+		else await expect(inbox.locator(".inbox-count")).toHaveText(String(count - 1));
+		await expect(inbox).not.toHaveAttribute("aria-label", /pregunta/);
 		await expect(page.locator(".acp-inbox-card .acp-ib-item.is-question")).toHaveCount(0);
 		expect(app.errors).toEqual([]);
 	});

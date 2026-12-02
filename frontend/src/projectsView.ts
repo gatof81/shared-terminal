@@ -128,6 +128,7 @@ import {
 	resetTools,
 	showTools,
 } from "./toolsView.js";
+import { openTopicSort, resetTopicSort } from "./topicSort.js";
 import { button, el } from "./ui.js";
 
 const pageEl = document.getElementById("project-view");
@@ -747,6 +748,7 @@ function wire(): void {
 		agentMenu: (name, opener) => openAgentMenu(name, opener, { terminal: false }),
 		openWork: (w) => openTools({ agent: w.agent, work: w.id, tool: "git" }),
 		deleteTopic: (c) => deleteTopic(c),
+		sortConversations: (pid, opener) => openTopicSort(pid, opener),
 	});
 	// Pendientes and «Revisar interrupción» lead into a topic, or into the
 	// Archive's chat the message belongs to: the previous Project Chat, or the
@@ -876,6 +878,7 @@ export function resetProjects(): void {
 	resetArchive();
 	resetBoard();
 	resetSettings();
+	resetTopicSort();
 	resetTasks();
 	resetActions();
 	resetTools();

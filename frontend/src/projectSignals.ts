@@ -2,8 +2,8 @@
 // Proyectos, the project selector), one shape per meaning (#893 R-A §1):
 // a dot = an agent of the project is working; the name in bold = news not
 // seen yet (results, never a number); a warn pill with a number = what waits
-// for the person (open questions + unreviewed interruptions, the same things
-// #inbox-btn counts). Only what is already in memory: the agents as
+// for the person (open questions + unreviewed interruptions + tasks awaiting
+// its approval, the same things #inbox-btn counts). Only what is already in memory: the agents as
 // acpRegistry last read them and Pendientes' copy (acpInboxStore). No
 // request of its own; callers repaint on `st:acp-*` and onInbox.
 
@@ -25,7 +25,9 @@ export function projectSignals(projectId: string): ProjectSignals {
 	return {
 		working: team?.filter((a) => a.running.length > 0 || a.pending > 0).length ?? 0,
 		waits: inbox
-			? inbox.action.questions.filter(mine).length + inbox.action.interrupted.filter(mine).length
+			? inbox.action.questions.filter(mine).length +
+				inbox.action.interrupted.filter(mine).length +
+				(inbox.tasksAwaiting?.find((t) => t.projectId === projectId)?.count ?? 0)
 			: 0,
 		news: inbox?.results.some(mine) ?? false,
 	};

@@ -198,6 +198,43 @@ test.describe("visual", () => {
 		await shot(page, "project-settings");
 	});
 
+	test("«Ordenar conversaciones…» with a batch's result", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		await app.login(
+			"alice",
+			`#/projects/${PROJECT_IDS.hz}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`,
+		);
+		await page.getByRole("button", { name: "Más acciones de Conversaciones" }).click();
+		await page.getByRole("menuitem", { name: "Ordenar conversaciones…" }).click();
+		const box = page.locator(".topic-sort-card");
+		await box
+			.locator(".topic-sort-row", { hasText: "Optimización de CI" })
+			.getByRole("checkbox")
+			.check();
+		await box
+			.locator(".topic-sort-row", { hasText: "Mejoras del backend" })
+			.getByRole("checkbox")
+			.check();
+		await box.getByRole("button", { name: "Archivar 2" }).click();
+		await expect(box.locator(".topic-sort-result-head")).toHaveText("1 archivada. 1 no se tocó:");
+		await shot(page, "topic-sort");
+	});
+
+	test("archiving a topic in use: the reasons, each with where to act", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.addTask({ id: 77, title: "Cachear la suite", conversationId: CONV_IDS.ci });
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}`);
+		await page.locator(".ps-topic-head .pv-menu-btn").click();
+		await page.getByRole("menuitem", { name: /^Archivar/ }).click();
+		await page.locator(".dialog-card .modal-danger-action").click();
+		await expect(page.locator(".dialog-card .dialog-line")).toHaveCount(2);
+		await shot(page, "topic-in-use");
+	});
+
 	test("topic with unread", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.addAcpMessage({

@@ -172,6 +172,57 @@ test.describe("terminal invariant", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("«Ordenar conversaciones…» and Pendientes' batches ⇄ the terminal: nothing touches the terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		// The newest topic (opened, so read, on entering wide) and one more with news.
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: "@dev medí el endpoint",
+			state: "done",
+			result_text: "40 ms en p95.",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			finished_at: "2026-10-31T10:16:40.000Z",
+		});
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sockets = backend.terminalSockets.length;
+		const sock = backend.terminalSockets[0]!;
+		const framesBefore = sock.sent.length;
+
+		await app.openSidebar();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.getByRole("button", { name: "Más acciones de Conversaciones" }).click();
+		await page.getByRole("menuitem", { name: "Ordenar conversaciones…" }).click();
+		const box = page.locator(".topic-sort-card");
+		await box.getByRole("tab", { name: /^Silenciadas/ }).click();
+		await box.getByRole("tab", { name: /^Archivadas/ }).click();
+		await box.getByRole("button", { name: "Cerrar" }).click();
+		await expect(box).toBeHidden();
+		await page.locator("#inbox-btn").click();
+		const inbox = page.locator(".acp-inbox-card");
+		await inbox.getByRole("tab", { name: /^Actividad/ }).click();
+		await inbox.getByRole("button", { name: "Marcar todo como leído" }).click();
+		await inbox
+			.locator(".acp-ib-readall")
+			.getByRole("button", { name: "Marcar como leído" })
+			.click();
+		await expect(inbox.locator(".acp-inbox-none")).toHaveText("Nada nuevo");
+		await inbox.getByRole("button", { name: "Cerrar Pendientes" }).click();
+		await page.waitForTimeout(400);
+
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.closed, "the attach stayed open").toBe(false);
+		expect(sock.sent.length - framesBefore, "no frame of any kind (no resize)").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("the task board ⇄ a topic ⇄ the terminal: nothing touches the terminal", async ({
 		app,
 		backend,

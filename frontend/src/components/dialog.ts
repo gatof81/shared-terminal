@@ -563,6 +563,18 @@ export interface AlertOptions {
 	title: string;
 	message: string;
 	okLabel?: string;
+	/**
+	 * Lines after the message, each with an optional link: a link closes the
+	 * dialog, then runs (a 409's reasons, each with where to act on it).
+	 */
+	lines?: AlertLine[];
+	/** A paragraph after the lines. */
+	after?: string;
+}
+
+export interface AlertLine {
+	text: string;
+	link?: { label: string; ariaLabel?: string; run: () => void };
 }
 
 /**
@@ -576,12 +588,37 @@ export function alertDialog(opts: AlertOptions): Promise<void> {
 			e.preventDefault();
 			dialog.close();
 		});
+		let then: (() => void) | null = null;
+		if (opts.lines?.length) {
+			const list = el("ul", "dialog-lines");
+			for (const l of opts.lines) {
+				const li = el("li", "dialog-line");
+				li.append(el("span", "dialog-line-text", `· ${l.text}`));
+				if (l.link) {
+					const run = l.link.run;
+					const a = el("button", "dialog-line-link", l.link.label);
+					a.type = "button";
+					if (l.link.ariaLabel) a.setAttribute("aria-label", l.link.ariaLabel);
+					a.addEventListener("click", () => {
+						then = run;
+						dialog.close();
+					});
+					li.append(a);
+				}
+				list.append(li);
+			}
+			b.body.append(list);
+		}
+		for (const p of paragraphs(opts.after)) b.body.appendChild(p);
 		document.body.appendChild(b.root);
 		const dialog = createDialog(b.root, {
 			initialFocus: () => b.confirmBtn,
 			onClose: () => {
 				b.root.remove();
 				resolve();
+				// A line's link: after the dialog is gone (its focus restore included).
+				const go = then as (() => void) | null;
+				if (go) queueMicrotask(go);
 			},
 		});
 		dialog.open(document.activeElement);
