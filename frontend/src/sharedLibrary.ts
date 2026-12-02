@@ -195,7 +195,8 @@ function rowEl(f: Item): HTMLElement {
 	const phone = el(
 		"span",
 		"sl-line2",
-		`${typeLabel(f.name)} · ${formatBytes(f.size)} · ${whoOf(f)} · ${topicOf(f)} · ${libraryDate(f.createdAt, false)}`,
+		// The date before the topic: only the topic's title is cut by the ellipsis.
+		`${typeLabel(f.name)} · ${formatBytes(f.size)} · ${libraryDate(f.createdAt, false)} · ${whoOf(f)} · ${topicOf(f)}`,
 	);
 	open.append(face, name, kind, who, date, phone);
 	open.addEventListener("click", () => openShared(ref, open));

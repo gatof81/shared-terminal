@@ -38,7 +38,7 @@ test.describe("the Biblioteca", () => {
 		await expect(first.locator(".sl-open")).toHaveAccessibleName("Abrir nota-120.txt");
 		if (app.mobile)
 			await expect(first.locator(".sl-line2")).toHaveText(
-				"TXT · 9 B · Vos · Optimización de CI · 31 oct",
+				"TXT · 9 B · 31 oct · Vos · Optimización de CI",
 			);
 		else {
 			await expect(first.locator(".sl-kind")).toHaveText("TXT · 9 B");
