@@ -68,6 +68,7 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 					body: questionText(q),
 					url: placeOf(m),
 					tag: `acp-question-${q.id}`,
+					kind: "question",
 				});
 			})();
 		} else if (ev.type === "message" && ev.message.state === "uncertain") {
@@ -78,6 +79,7 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 				body: `@${m.to_id} no terminó un mensaje: revisalo.`,
 				url: placeOf(m),
 				tag: `acp-uncertain-${m.id}`,
+				kind: "uncertain",
 			});
 		} else if (ev.type === "task") {
 			const t = ev.task as {
@@ -101,6 +103,7 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 						? `#/projects/${encodeURIComponent(t.projectId)}/tasks/${t.id}`
 						: undefined,
 				tag: `acp-goal-${t.id}`,
+				kind: "goal",
 			});
 		}
 	});
