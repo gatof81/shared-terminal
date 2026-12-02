@@ -48,6 +48,8 @@ Shared Terminal es una **herramienta de productividad premium para una sola pers
 - **Un acento.** Azul `--c-accent` para foco, selección, enlaces y «trabajando». La acción principal es verde (§4). No hay color de marca aparte.
 - **Dos familias.** Sans del sistema para la interfaz; mono para lo que es código, rutas, ramas, ids y el terminal (§3).
 - **Densidad de herramienta.** Filas compactas pero legibles; información secundaria en gris, nunca en letra más chica que `--fs-xs`.
+- **Marca.** Solo el nombre, «Shared Terminal», en `--c-text` 600 (DEC-22).
+- **Color del agente.** Su tono (`--acp-hue`) va solo en el avatar y el nombre; nunca en franjas, bordes ni fondos (DEC-21).
 - **Iconos.** Glifos tipográficos simples (`⋯ ‹ › ▾ ×`) y SVG inline con `currentColor` (`taskIcons.ts`). Nunca emoji como icono de interfaz. Un set SVG único está propuesto (ui-unificada §5.8) y no decidido: no inventar uno nuevo por pantalla.
 
 **No es:** una landing, un dashboard genérico de plantilla, un terminal disfrazado de retro, ni una copia de Linear/Raycast.
@@ -510,6 +512,8 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-18 | 2026-12-02 | vigente | Precedencia: DESIGN.md > skill `shared-terminal-design` > skills externas (Impeccable, Emil, Unslop) | Las reglas genéricas no conocen el producto; no se cambian funciones, identidad ni flujos para cumplirlas | owner (#3673), #133 |
 | DEC-19 | 2026-12-02 | vigente | Una sola auditoría por pantalla: Unslop y Emil aportan sus listas a ella, no informes aparte | Varias auditorías de la misma pantalla se contradicen y se repiten | #134 |
 | DEC-20 | 2026-12-02 | vigente | IDs estables para las reglas, fichas de componente con campos fijos, estado en cada decisión y la deuda referida a su regla | Citar un ID no se presta a paráfrasis; la brecha queda junto a la regla que incumple | estudio de Astryx (#134, #907) |
+| DEC-21 | 2026-12-02 | vigente | El color del agente (`--acp-hue`) va solo en el avatar y el nombre; la franja lateral de sus burbujas es neutra. La respuesta anidada de una consulta se hunde en la tarjeta: fondo `--c-bg`, borde `--c-border` y guía izquierda de 2 px `--c-dim` | Con el tono en la franja, un 11 % de los agentes salía rojo, el color de «falló» (una tarjeta con borde rojo que decía «verde»). Owner: «el contraste de una respuesta dentro de otra debe ser un poco mayor» | owner (Pendientes, #3705), #135 |
+| DEC-22 | 2026-12-02 | vigente | El logo es solo «Shared Terminal» en `--c-text`, peso 600, sin emoji | `⬛` es un emoji (COL-6, §2: nunca emoji como icono) y el azul de acento se leía como enlace | owner (Pendientes, #3705), #135 |
 
 ---
 
