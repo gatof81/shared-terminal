@@ -214,6 +214,38 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		expect(app.errors).toEqual([]);
 	});
 
+	test("«Ordenar conversaciones…»: «Marcar como leídas» and «Silenciar» are one request each", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seedNews(backend);
+		await app.login("alice", `#/projects/${HZ}`);
+		await page.getByRole("button", { name: "Más acciones de Conversaciones" }).click();
+		await page.getByRole("menuitem", { name: "Ordenar conversaciones…" }).click();
+		const box = page.locator(".topic-sort-card");
+		// Wide, entering the project opened (and read) a topic: per-topic marks before this.
+		const marks = JSON.stringify(backend.readMarks);
+		await box.getByText("Seleccionar todas").click();
+		await box.getByRole("button", { name: "Marcar como leídas" }).click();
+		const head = box.locator(".topic-sort-result-head");
+		await expect(head).toHaveText(/^\d+ marcadas? como leídas?\.$/);
+		expect(backend.batchCalls).toHaveLength(1);
+		expect(backend.batchCalls[0]!.path).toBe("/acp/conversations/read");
+		expect((backend.batchCalls[0]!.body.ids as string[]).length).toBe(3);
+		expect(JSON.stringify(backend.readMarks), "no per-topic read").toBe(marks);
+		await box.getByText("Seleccionar todas").click();
+		await box.getByRole("button", { name: "Silenciar" }).click();
+		await expect(head).toHaveText("3 silenciadas.");
+		expect(backend.batchCalls.at(-1)).toEqual({
+			path: "/acp/conversations/mute",
+			body: { ids: expect.any(Array), muted: true },
+		});
+		expect(backend.batchCalls).toHaveLength(2);
+		await expect(box.getByRole("tab")).toHaveText(["Activas", "Silenciadas · 3", "Archivadas"]);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("the tasks to approve count in the project's pill too", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableTasks();

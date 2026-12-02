@@ -6,12 +6,13 @@
 //   Silenciadas:  Dejar de silenciar · Archivar N
 //   Archivadas:   Eliminar definitivamente N…  (typing the count to confirm)
 //
-// Archive and delete are ONE request (the batch routes): the server says
+// Every action is ONE request (the batch routes): the server says
 // what it did and why it left the rest (`skipped[].reasons`), shown in the
 // foot; what was not done stays selected. A row with something in course is
 // listed with its state line and can be selected: the server refuses it with
 // its reason, which is more honest than guessing it here. Read and silence
-// have no batch route: one request per topic, in series.
+// are batches too (POST /conversations/read {ids}, /conversations/mute):
+// one request per action, always.
 //
 // A dialog (components/dialog.ts): over everything, the terminal keeps its box.
 
@@ -21,8 +22,8 @@ import {
 	acpArchiveMany,
 	acpConversations,
 	acpDeleteMany,
-	acpMute,
-	acpReadConversation,
+	acpMuteMany,
+	acpReadMany,
 	type BatchResult,
 } from "./api.js";
 import { type AlertLine, confirmDialog, createDialog, type Dialog } from "./components/dialog.js";
@@ -515,76 +516,52 @@ async function deleteMany(ids: string[]): Promise<void> {
 	});
 }
 
-/** No batch route: one request per topic, in series; the foot says how many. */
-async function perTopic(
-	ids: string[],
-	label: string,
-	one: (c: AcpConversation) => Promise<unknown>,
-	said: (n: number) => string,
-	none: string,
-): Promise<void> {
-	if (!ids.length) return;
-	await run(label, async () => {
-		let ok = 0;
-		const lines: AlertLine[] = [];
-		for (const id of ids) {
-			const c = (live ?? []).find((x) => x.id === id);
-			if (!c) continue;
-			try {
-				await one(c);
-				ok++;
-				selected.delete(id);
-			} catch (err) {
-				const e = err as { status?: number };
-				if (e.status === 404) {
-					selected.delete(id);
-					lines.push({
-						text: `${c.title}: ya no existe (lo borraste en otro lado o se archivó su proyecto)`,
-					});
-				} else
-					lines.push({
-						text: `${c.title}: no se pudo (${e.status === undefined ? "sin conexión" : e.status}); se puede volver a intentar`,
-					});
-			}
+function readMany(ids: string[]): Promise<void> {
+	if (!ids.length) return Promise.resolve();
+	return run("Marcando…", async () => {
+		try {
+			// Each up to what it lists (the server's); one already read is not «done».
+			const r = await acpReadMany(ids);
+			showBatch(
+				r,
+				(n) => (n === 1 ? "1 marcada como leída." : `${n} marcadas como leídas.`),
+				"No había nada sin leer.",
+				() => void readMany(ids.filter((id) => selected.has(id))),
+			);
+			// Nothing left to read in what was not done: it leaves the selection too.
+			for (const id of ids) if (!r.skipped.some((x) => x.id === id)) selected.delete(id);
+		} catch (err) {
+			failedToast(err, "No se pudo marcar como leído");
 		}
-		const left = lines.length;
-		result = {
-			head: ok
-				? `${said(ok)}${left ? ` ${left === 1 ? "1 no se tocó:" : `${left} no se tocaron:`}` : ""}`
-				: none,
-			lines,
-			more: false,
-			retry: null,
-		};
 	});
 }
 
-function readMany(ids: string[]): Promise<void> {
-	return perTopic(
-		ids,
-		"Marcando…",
-		// Up to what the topic lists now: its last activity.
-		(c) => acpReadConversation(c.id, c.lastActivityAt),
-		(n) => (n === 1 ? "1 marcada como leída." : `${n} marcadas como leídas.`),
-		"No se marcó ninguna.",
-	);
-}
-
 function muteMany(ids: string[], muted: boolean): Promise<void> {
-	return perTopic(
-		ids,
-		muted ? "Silenciando…" : "Quitando el silencio…",
-		(c) => acpMute(c.id, muted),
-		(n) =>
-			muted
-				? n === 1
-					? "1 silenciada."
-					: `${n} silenciadas.`
-				: n === 1
-					? "1 dejó de estar silenciada."
-					: `${n} dejaron de estar silenciadas.`,
-		muted ? "No se silenció ninguna." : "No se tocó ninguna.",
-	);
+	if (!ids.length) return Promise.resolve();
+	return run(muted ? "Silenciando…" : "Quitando el silencio…", async () => {
+		try {
+			const r = await acpMuteMany(ids, muted);
+			showBatch(
+				r,
+				(n) =>
+					muted
+						? n === 1
+							? "1 silenciada."
+							: `${n} silenciadas.`
+						: n === 1
+							? "1 dejó de estar silenciada."
+							: `${n} dejaron de estar silenciadas.`,
+				muted ? "No se silenció ninguna." : "No se tocó ninguna.",
+				() =>
+					void muteMany(
+						ids.filter((id) => selected.has(id)),
+						muted,
+					),
+			);
+		} catch (err) {
+			failedToast(err, muted ? "No se pudo silenciar" : "No se pudo dejar de silenciar");
+		}
+	});
 }
 
 /** Logout: nothing of this account stays. */

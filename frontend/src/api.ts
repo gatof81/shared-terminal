@@ -2289,6 +2289,10 @@ export const acpReadAll = (projectId?: string) =>
 /** «Dar por revisadas»: these interruptions, or every one not reviewed yet. */
 export const acpReviewMany = (which: number[] | "all") =>
 	batch<number>("/messages/review", which === "all" ? { all: true } : { ids: which });
+/** «Marcar como leídas» of the topics named: each up to what it lists (never now). */
+export const acpReadMany = (ids: string[]) => batch("/conversations/read", { ids });
+export const acpMuteMany = (ids: string[], muted: boolean) =>
+	batch("/conversations/mute", { ids, muted });
 export const acpMute = (id: string, muted: boolean) =>
 	acpJson<AcpConversation>(
 		`/conversations/${encodeURIComponent(id)}/${muted ? "mute" : "unmute"}`,

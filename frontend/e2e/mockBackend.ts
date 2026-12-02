@@ -1280,7 +1280,7 @@ export class MockBackend {
 		json: (status: number, body: unknown) => Promise<void>,
 	): Promise<boolean> {
 		if (method !== "POST") return false;
-		const m = /^\/acp\/conversations\/(archive|delete|read)$/.exec(path);
+		const m = /^\/acp\/conversations\/(archive|delete|read|mute)$/.exec(path);
 		const review = path === "/acp/messages/review";
 		if (!m && !review) return false;
 		const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
@@ -1306,18 +1306,39 @@ export class MockBackend {
 			await json(200, { done, skipped });
 			return true;
 		}
+		if (m![1] === "mute") {
+			const done: string[] = [];
+			const skipped: Array<{ id: string; reasons: string[] }> = [];
+			for (const id of (body.ids as string[]) ?? []) {
+				const c = this.acpConversations.find((x) => x.id === id);
+				if (!c) {
+					skipped.push({ id, reasons: ["not-found"] });
+					continue;
+				}
+				c.mutedAt = body.muted ? (c.mutedAt ?? iso(1796)) : null;
+				done.push(id);
+				this.pushConversation(c.id);
+			}
+			await json(200, { done, skipped });
+			return true;
+		}
 		if (m![1] === "read") {
 			const pid = typeof body.projectId === "string" ? body.projectId : null;
+			const named = Array.isArray(body.ids) ? new Set(body.ids as string[]) : null;
 			const done: string[] = [];
+			const skipped: Array<{ id: string; reasons: string[] }> = [];
+			for (const id of named ?? [])
+				if (!this.acpConversations.some((c) => c.id === id && !c.archivedAt))
+					skipped.push({ id, reasons: ["not-found"] });
 			for (const c of this.acpConversations) {
-				if (c.archivedAt || (pid && c.projectId !== pid)) continue;
+				if (c.archivedAt || (pid && c.projectId !== pid) || (named && !named.has(c.id))) continue;
 				const v = this.convView(c);
 				if (!v.unread) continue;
 				c.readAt = v.lastActivityAt;
 				done.push(c.id);
 				this.pushConversation(c.id);
 			}
-			await json(200, { done, skipped: [] });
+			await json(200, { done, skipped });
 			return true;
 		}
 		const done: string[] = [];

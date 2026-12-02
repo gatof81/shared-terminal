@@ -1214,13 +1214,30 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 	router.post(
 		"/conversations/read",
 		conversationRoute(async (owner, req, res) => {
-			const projectId = (req.body as { projectId?: unknown } | undefined)?.projectId;
+			const body = (req.body ?? {}) as { projectId?: unknown; ids?: unknown };
+			// {ids}: the topics named («Ordenar conversaciones»), each up to what it lists.
+			if (body.ids !== undefined) {
+				if (body.projectId !== undefined && body.projectId !== null)
+					return void res.status(400).json({ error: "invalid-ids" });
+				return void res.json(await conversations.readMany(owner, body.ids));
+			}
+			const projectId = body.projectId;
 			if (projectId !== undefined && projectId !== null) {
 				if (typeof projectId !== "string" || !(await acp.ownsProject(owner, projectId)))
 					return void res.status(404).json({ error: "project-not-found" });
 				return void res.json(await conversations.readAll(owner, projectId));
 			}
 			res.json(await conversations.readAll(owner, null));
+		}),
+	);
+
+	// POST /conversations/mute {ids, muted} — silence (or not) the topics named,
+	// one statement. {done, skipped: [{id, reasons: ["not-found"]}]}
+	router.post(
+		"/conversations/mute",
+		conversationRoute(async (owner, req, res) => {
+			const body = (req.body ?? {}) as { ids?: unknown; muted?: unknown };
+			res.json(await conversations.muteMany(owner, body.ids, body.muted));
 		}),
 	);
 

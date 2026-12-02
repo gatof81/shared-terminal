@@ -549,6 +549,58 @@ export class AcpConversations {
 	}
 
 	/**
+	 * «Marcar como leídas» of the topics named («Ordenar conversaciones»): each
+	 * live one read up to what it lists now (`LISTED`), never NOW, in one
+	 * statement. `done` = the topics that advanced; `not-found` = foreign,
+	 * missing, archived or of an archived project. One already read is neither.
+	 */
+	async readMany(ownerUserId: string, ids: unknown): Promise<BatchResult> {
+		const list = batchIds(ids);
+		const r = await dbQuery<{ id: string }>(
+			`UPDATE conversations AS c SET read_at = MIN(${LISTED}, ${NOW})
+			 WHERE ${IN_BATCH} AND c.archived_at IS NULL AND ${LIVE_PROJECT}
+			 AND MIN(${LISTED}, ${NOW}) > COALESCE(c.read_at, '') RETURNING id`,
+			[ownerUserId, JSON.stringify(list)],
+		);
+		const done = r.results.map((x) => x.id);
+		await this.publishMany(ownerUserId, done);
+		return { done, skipped: await this.notLive(ownerUserId, list) };
+	}
+
+	/**
+	 * Mute / unmute the topics named, in one statement (idempotent: a muted one
+	 * keeps its first time, and counts as done). `not-found` = foreign, missing
+	 * or of an archived project.
+	 */
+	async muteMany(ownerUserId: string, ids: unknown, muted: unknown): Promise<BatchResult> {
+		if (typeof muted !== "boolean") throw new ConversationError(400, "invalid-muted");
+		const list = batchIds(ids);
+		const r = await dbQuery<{ id: string }>(
+			`UPDATE conversations AS c SET muted_at = ${muted ? `COALESCE(c.muted_at, ${NOW})` : "NULL"}
+			 WHERE ${IN_BATCH} AND ${LIVE_PROJECT} RETURNING id`,
+			[ownerUserId, JSON.stringify(list)],
+		);
+		const done = r.results.map((x) => x.id);
+		await this.publishMany(ownerUserId, done);
+		const got = new Set(done);
+		return {
+			done,
+			skipped: list.filter((id) => !got.has(id)).map((id) => ({ id, reasons: ["not-found"] })),
+		};
+	}
+
+	/** The ids of a batch that are not live topics of the owner (`not-found`): one SELECT. */
+	private async notLive(ownerUserId: string, ids: string[]): Promise<BatchResult["skipped"]> {
+		if (!ids.length) return [];
+		const r = await dbQuery<{ id: string }>(
+			`SELECT c.id FROM conversations c WHERE ${IN_BATCH} AND ${LIVE_PROJECT} AND c.archived_at IS NULL`,
+			[ownerUserId, JSON.stringify(ids)],
+		);
+		const found = new Set(r.results.map((x) => x.id));
+		return ids.filter((id) => !found.has(id)).map((id) => ({ id, reasons: ["not-found"] }));
+	}
+
+	/**
 	 * Mute / unmute: a muted topic's results leave the inbox's unseen results
 	 * (and their total); its own `unread`, its questions and interruptions
 	 * stay. Idempotent; a muted topic keeps its first time.

@@ -696,6 +696,8 @@ function readAllFoot(topics: number): HTMLElement {
 			const b = el("button", "btn sm acp-ib-readall-btn", "Marcar todo como leído");
 			b.type = "button";
 			b.addEventListener("click", () => {
+				// Not over a read in flight (a project's): it would start a second one.
+				if (readAll?.running) return;
 				readAll = { confirming: true, running: false };
 				render();
 			});
