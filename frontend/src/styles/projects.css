@@ -485,7 +485,7 @@ body.project-page-on #actions-btn {
 }
 .sidebar-tree .session-list-grouped .session-agent-status,
 .sidebar-tree .session-list-grouped .session-agent-line-state {
-  font-size: 0.74rem;
+  font-size: var(--fs-xs, 0.8125rem);
   font-weight: 400;
   color: var(--c-muted);
 }
