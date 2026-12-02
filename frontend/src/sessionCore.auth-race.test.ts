@@ -247,11 +247,11 @@ describe("D: deep link while the first session list fails", () => {
 	it("keeps the address and does not report «No se encontró la sesión» when the list never loaded", async () => {
 		const hash = "#/sessions/s1/files";
 		history.replaceState(null, "", `/${hash}`);
-		api.listSessions.mockRejectedValueOnce(new Error("Failed to list sessions"));
+		api.listSessions.mockRejectedValueOnce(new Error("No se pudo leer la lista de sesiones"));
 
 		// main.ts showApp(): refreshSessions().then(() => applyRoute(readRoute()))
 		await core.refreshSessions();
-		expect(mainState.showToast).toHaveBeenCalledWith("Failed to list sessions", true);
+		expect(mainState.showToast).toHaveBeenCalledWith("No se pudo leer la lista de sesiones", true);
 		await core.applyRoute(router.readRoute());
 
 		expect(

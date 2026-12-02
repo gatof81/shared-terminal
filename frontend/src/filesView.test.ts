@@ -286,7 +286,10 @@ describe("tree", () => {
 		selectSession("s1");
 		$("view-files-btn").click();
 		await flush();
-		expect($("files-tree").textContent).toContain("boom");
+		// In Spanish on screen; the raw message only in the tooltip (#907 mejora 4).
+		expect($("files-tree").textContent).toContain("El servidor respondió con un error (500).");
+		expect($("files-tree").textContent).not.toContain("boom");
+		expect($("files-tree").querySelector(".state-card")?.getAttribute("title")).toContain("boom");
 		const retry = [...$("files-tree").querySelectorAll("button")].find(
 			(b) => b.textContent === "Reintentar",
 		);

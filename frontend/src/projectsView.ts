@@ -243,9 +243,9 @@ const spaceEl = el("div", "ps-page");
 const railSlot = el("div", "ps-rail-slot");
 const mainSlot = el("div", "ps-main");
 spaceEl.append(railSlot, mainSlot);
-// «Sin conexión en vivo» (acpLiveBanner.ts) under the project's header: on
-// a phone on top of the page (the header is the app's), wide under the
-// rail's head in the sidebar.
+// «Sin conexión en vivo» (acpLiveBanner.ts) on top of the project's page:
+// under the app's header on a phone, above the thread (or the board) wide —
+// where the person is reading, not in the rail's column (#907 E4).
 const banner = liveBanner();
 const railEl = el("div", "project-rail");
 railEl.id = "project-rail";
@@ -443,9 +443,9 @@ function placeSpace(): void {
 	const slot = document.getElementById("header-project");
 	const sidebar = document.getElementById("sidebar");
 	if (!shown || shownPage === null) return;
+	if (spaceEl.firstChild !== banner) spaceEl.prepend(banner);
 	if (phoneMq?.matches) {
 		railEl.remove();
-		if (spaceEl.firstChild !== banner) spaceEl.prepend(banner);
 		railSlot.replaceChildren(railBody);
 		if (slot) {
 			// Herramientas: the header's row is the session bar's (its tools bar).
@@ -467,8 +467,8 @@ function placeSpace(): void {
 		placeBoardHeader(false);
 	} else {
 		railSlot.replaceChildren();
-		if (railEl.firstChild !== railHead || railEl.childNodes.length !== 3)
-			railEl.replaceChildren(railHead, banner, railBody);
+		if (railEl.firstChild !== railHead || railEl.childNodes.length !== 2)
+			railEl.replaceChildren(railHead, railBody);
 		if (sidebar && railEl.parentElement !== sidebar) sidebar.prepend(railEl);
 		if (slot) {
 			slot.hidden = true;
