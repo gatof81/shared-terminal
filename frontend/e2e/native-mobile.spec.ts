@@ -80,6 +80,7 @@ test.describe("native floor on the phone (#120)", () => {
 			const name = row.locator(".acp-rs-name");
 			expect(await name.evaluate((e) => getComputedStyle(e).textOverflow)).toBe("ellipsis");
 			expect(await name.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+			await expect(name).toHaveAttribute("title", `@${LONG}`);
 			expect(app.errors).toEqual([]);
 		});
 	}

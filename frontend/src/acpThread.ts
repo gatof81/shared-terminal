@@ -1626,7 +1626,10 @@ export class AcpThread {
 					state.append(" · ", use);
 				}
 			} else state.append(el("span", "acp-rs-dot"), label);
-			li.append(avatarOf(m.to_id), el("span", "acp-rs-name", `@${m.to_id}`), state);
+			const name = el("span", "acp-rs-name", `@${m.to_id}`);
+			// The name may end in «…» (#907 M1): whole in its tooltip.
+			name.title = `@${m.to_id}`;
+			li.append(avatarOf(m.to_id), name, state);
 			if (st.kind === "done" && m.result_text) {
 				const ver = el("button", "acp-link", "ver");
 				ver.type = "button";
