@@ -37,6 +37,14 @@ export function inboxNow(): AcpInbox | null {
 	return view.box;
 }
 
+/**
+ * The page as /inbox answered it, before inboxNow's filter: whether it
+ * reached INBOX_MAX is judged here — the filter can empty a full page.
+ */
+export function inboxRead(): AcpInbox | null {
+	return inbox;
+}
+
 /** The project list changed: whoever shows the inbox repaints (what it filters moved). */
 export function inboxProjectsChanged(): void {
 	if (inbox) for (const l of listeners) l();
