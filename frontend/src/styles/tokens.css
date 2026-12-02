@@ -81,6 +81,11 @@
   --lh-read: 1.55;
   --lh-ui: 1.35;
 
+  /* Motion (DESIGN.md §12: these names and values only). The first two, for
+     a press; the rest come with the motion batch (#123). */
+  --dur-press: 120ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
   /* Radius: xs for small marks and inline code, s for controls, m for
      cards and rows, l for big surfaces; a pill is 999px. */
   --radius-xs: 4px;

@@ -115,6 +115,12 @@ let root: HTMLElement | null = null;
 let listEl: HTMLElement | null = null;
 let closeEl: HTMLElement | null = null;
 let tabEls: Record<Tab, HTMLButtonElement> | null = null;
+/** ≤ 400 px: «Decidir» / «Actividad · N» (the counts stay whole). */
+const NARROW = typeof window !== "undefined" ? window.matchMedia?.("(max-width: 400px)") : null;
+let lastTabs: Parameters<typeof paintTabs> | null = null;
+NARROW?.addEventListener?.("change", () => {
+	if (lastTabs) paintTabs(...lastTabs);
+});
 
 type Tab = "decide" | "activity";
 /** The tab the person picked (kept while the page lives); null: judged at each opening. */
@@ -312,16 +318,23 @@ function paintTabs(
 	topics: number,
 	activityCapped: boolean,
 ): void {
+	lastTabs = [decide, decideCapped, topics, activityCapped];
 	if (!tabEls) return;
-	const label = (name: string, n: number, capped: boolean, unit = "") =>
-		capped ? `${name} · ${INBOX_MAX}+` : n > 0 ? `${name} · ${n}${unit}` : name;
-	tabEls.decide.textContent = label("Requiere tu decisión", decide, decideCapped);
-	tabEls.activity.textContent = label(
-		"Actividad",
-		topics,
-		activityCapped,
-		topics === 1 ? " tema" : " temas",
-	);
+	// The name gives way (ellipsis), never the count: two spans (#907 M3).
+	// A narrow phone gets the short names.
+	const narrow = NARROW?.matches ?? false;
+	const label = (tabBtn: HTMLElement, name: string, n: number, capped: boolean, unit = "") => {
+		const count = capped ? ` · ${INBOX_MAX}+` : n > 0 ? ` · ${n}${unit}` : "";
+		const nameEl = document.createElement("span");
+		nameEl.className = "acp-inbox-tab-name";
+		nameEl.textContent = name;
+		const countEl = document.createElement("span");
+		countEl.className = "acp-inbox-tab-n";
+		countEl.textContent = count;
+		tabBtn.replaceChildren(nameEl, ...(count ? [countEl] : []));
+	};
+	label(tabEls.decide, narrow ? "Decidir" : "Requiere tu decisión", decide, decideCapped);
+	label(tabEls.activity, "Actividad", topics, activityCapped, topics === 1 ? " tema" : " temas");
 	for (const t of ["decide", "activity"] as const) {
 		const on = tab === t;
 		tabEls[t].setAttribute("aria-selected", String(on));

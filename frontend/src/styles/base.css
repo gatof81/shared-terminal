@@ -5,6 +5,23 @@
   margin: 0;
   padding: 0;
 }
+/* A phone's native floor (DESIGN.md §10, #907 M2): no grey/blue flash on a
+   tap (every control has its own :active), no pull-to-refresh or rubber
+   band of the document (the thread and the terminal scroll inside their
+   own boxes, untouched), and no double-tap-zoom wait on controls. */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+html,
+body {
+  overscroll-behavior-y: none;
+}
+button,
+[role="button"],
+.rail-row,
+a.rail-row {
+  touch-action: manipulation;
+}
 body {
   font-family: var(--font-ui);
   background: var(--c-bg);
@@ -81,11 +98,38 @@ html[data-kb="open"] body {
   padding: 0 10px;
   font-size: var(--fs-s);
 }
-.btn:hover:not(:disabled) {
-  border-color: var(--c-muted);
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) {
+    border-color: var(--c-muted);
+  }
+}
+.btn {
+  transition: transform var(--dur-press) var(--ease-out);
 }
 .btn:active:not(:disabled) {
   background: var(--c-border-soft);
+}
+/* A press you can see (#907 M2) — never on a control in or over the
+   terminal's area (its bar, the view tabs, the tab row): nothing there
+   moves, not even by a transform. */
+.btn:active:not(:disabled):not(#terminal-area .btn) {
+  transform: scale(0.97);
+}
+/* A row answers a press with its background (rows never scale). */
+.rail-row:active,
+a.rail-row:active,
+.session-select:active,
+.project-row:active,
+.acp-ib-topicrow:active {
+  background: var(--c-surface-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: none;
+  }
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
 }
 .btn:focus-visible {
   outline: 2px solid var(--c-accent);
@@ -100,17 +144,24 @@ html[data-kb="open"] body {
   border-color: var(--c-ok-strong);
   color: var(--c-white);
 }
-.btn.primary:hover:not(:disabled),
 .btn.primary:active:not(:disabled) {
   background: var(--c-ok-hover);
   border-color: var(--c-ok-strong);
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn.primary:hover:not(:disabled) {
+    background: var(--c-ok-hover);
+    border-color: var(--c-ok-strong);
+  }
 }
 .btn.danger {
   background: transparent;
   color: var(--c-err-text);
 }
-.btn.danger:hover:not(:disabled) {
-  border-color: var(--c-err);
+@media (hover: hover) and (pointer: fine) {
+  .btn.danger:hover:not(:disabled) {
+    border-color: var(--c-err);
+  }
 }
 .btn.btn-icon {
   width: 2rem;
@@ -122,9 +173,11 @@ html[data-kb="open"] body {
 .btn.btn-icon.sm {
   width: 1.75rem;
 }
-.btn.btn-icon:hover:not(:disabled) {
-  background: var(--c-surface-2);
-  color: var(--c-text);
+@media (hover: hover) and (pointer: fine) {
+  .btn.btn-icon:hover:not(:disabled) {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
 }
 .btn[aria-busy="true"]::before {
   content: "";

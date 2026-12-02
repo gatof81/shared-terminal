@@ -44,8 +44,10 @@
   margin-left: auto;
   line-height: 1;
 }
-#sidebar-refresh-btn:hover {
-  color: var(--c-accent);
+@media (hover: hover) and (pointer: fine) {
+  #sidebar-refresh-btn:hover {
+    color: var(--c-accent);
+  }
 }
 #sidebar-refresh-btn:disabled {
   opacity: 0.4;
@@ -81,8 +83,10 @@
   cursor: pointer;
   text-align: left;
 }
-#new-session-btn:hover {
-  background: var(--c-ok-hover);
+@media (hover: hover) and (pointer: fine) {
+  #new-session-btn:hover {
+    background: var(--c-ok-hover);
+  }
 }
 #new-session-btn:focus-visible {
   outline: 2px solid var(--c-accent);
