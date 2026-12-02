@@ -6,8 +6,10 @@
 //   st port check <port>   st agents   st list   st get <id>   st cancel <id>
 //   st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   st send --task <id>
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
+//   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
 
 const [cmd, ...args] = process.argv.slice(2);
 const API = `${process.env.ST_URL}/api/acp`;
@@ -64,31 +66,41 @@ const REASONS = {
 	"no-project": "no estás en un proyecto vivo: no hay secretos",
 	"secret-not-found": "el proyecto no tiene ese secreto",
 	"invalid-name": "nombre de secreto inválido (MAYÚSCULAS, dígitos y _, empieza con letra)",
+	"agent-only": "solo un agente lo usa",
+	"unsupported-type": "tipo de archivo no admitido",
+	"too-large": "el archivo supera el tope",
+	"quota-exceeded": "el proyecto llegó a su cuota de archivos compartidos: no se guardó nada",
+	"contains-secret": "el archivo contiene el valor de un secreto del proyecto: no se compartió",
+	"bad-upload": "no se pudo leer el archivo enviado",
+	"content-missing": "el contenido de ese compartido no está en el almacén",
+	"rate-limited": "demasiados pedidos seguidos: esperá un minuto",
 	"task-budget": "la tarea usó su presupuesto de pedidos entre agentes: no se envió nada; informá el estado y esperá a la persona",
 };
 
 async function call(method, path, body) {
 	const res = await fetch(API + path, { method, headers, body: body && JSON.stringify(body) });
 	const text = await res.text();
-	if (!res.ok) {
-		let e = null;
-		try {
-			e = JSON.parse(text);
-		} catch {}
-		if (!e?.error) console.error(`st: ${res.status} ${text}`);
-		else {
-			const { error, task: current, lastEvent, ...detail } = e;
-			const extra = Object.entries(detail)
-				.map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
-				.join("; ");
-			console.error(`st: ${REASONS[error] ?? error} (${error}${extra ? `; ${extra}` : ""})`);
-			// A stale write answers with the task as it is now.
-			if (current && typeof current === "object") console.error(`  ahora: ${taskLine(current)}`);
-			if (lastEvent) console.error(`  último cambio: @${lastEvent.actor} ${lastEvent.kind} ${lastEvent.data ? JSON.stringify(lastEvent.data) : ""} (${lastEvent.at})`);
-		}
-		process.exit(1);
-	}
+	if (!res.ok) fail(res, text);
 	return text ? JSON.parse(text) : null;
+}
+// The backend's refusal, said in a line; exits 1.
+function fail(res, text) {
+	let e = null;
+	try {
+		e = JSON.parse(text);
+	} catch {}
+	if (!e?.error) console.error(`st: ${res.status} ${text}`);
+	else {
+		const { error, task: current, lastEvent, ...detail } = e;
+		const extra = Object.entries(detail)
+			.map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
+			.join("; ");
+		console.error(`st: ${REASONS[error] ?? error} (${error}${extra ? `; ${extra}` : ""})`);
+		// A stale write answers with the task as it is now.
+		if (current && typeof current === "object") console.error(`  ahora: ${taskLine(current)}`);
+		if (lastEvent) console.error(`  último cambio: @${lastEvent.actor} ${lastEvent.kind} ${lastEvent.data ? JSON.stringify(lastEvent.data) : ""} (${lastEvent.at})`);
+	}
+	process.exit(1);
 }
 
 // `--name value` anywhere among the arguments; the rest in order.
@@ -100,7 +112,7 @@ function option(list, name) {
 }
 function usage() {
 	console.error(
-		'uso: st send @agente [--work <id>] [--task <id>] "texto" | st send @agente [--work <id>] [--task <id>] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
+		'uso: st send @agente [--work <id>] [--task <id>] "texto" | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
 	);
 	process.exit(2);
 }
@@ -158,7 +170,40 @@ if (cmd === "send") {
 	await secretRun(args.slice(1));
 } else if (cmd === "task") {
 	await task(args);
+} else if (cmd === "share") {
+	await share(args);
+} else if (cmd === "shared" && args[0] === "get" && /^\d+$/.test(args[1] ?? "") && args.length <= 3) {
+	await sharedGet(args[1], args[2]);
 } else usage();
+
+// ── st share / st shared get ──────────────────────────────────────────────
+// A file to the project's store (while a message of this session runs); the
+// answer is the reference to write in the reply: an image as ![alt](shared:<id>),
+// anything else as [nombre](shared:<id>).
+async function share(list) {
+	const [alt, rest] = option(list, "--alt");
+	if (rest.length !== 1) usage();
+	const form = new FormData();
+	form.append("file", await openAsBlob(rest[0]), basename(rest[0]));
+	const res = await fetch(`${API}/shared`, { method: "POST", headers: { authorization: headers.authorization }, body: form });
+	const text = await res.text();
+	if (!res.ok) fail(res, text);
+	const f = JSON.parse(text);
+	const label = (alt ?? f.name).replace(/[\[\]\n]/g, " ");
+	const ref = f.mime.startsWith("image/") ? `![${label}](${f.ref})` : `[${label}](${f.ref})`;
+	console.log(`compartido #${f.id}: ${f.name} (${f.size} bytes)${f.projectId ? "" : ", directo"}. Escribí en tu respuesta: ${ref}`);
+}
+// Downloads one to <directorio> (default /tmp/st-shared/<id>/) with its name.
+async function sharedGet(id, dir) {
+	const meta = await call("GET", `/shared/${id}/meta`);
+	const res = await fetch(`${API}/shared/${id}`, { headers: { authorization: headers.authorization } });
+	if (!res.ok) fail(res, await res.text());
+	const to = dir ?? `/tmp/st-shared/${id}`;
+	mkdirSync(to, { recursive: true });
+	const file = `${to}/${meta.name}`;
+	writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+	console.log(file);
+}
 
 // ── st task ───────────────────────────────────────────────────────────────
 // Tasks of the caller's project (the backend decides who may change what).

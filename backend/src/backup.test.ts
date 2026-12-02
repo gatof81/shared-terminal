@@ -1451,3 +1451,146 @@ describe("restore of the leftover capture/control data", () => {
 		expect(await has(live(".conversations", "REVOKED_ALL"))).toBe(false);
 	});
 });
+
+// ── Shared files (#894 R-C) ─────────────────────────────────────────────────
+
+describe("shared files", () => {
+	const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+	const A = "contenido A";
+	const B = "contenido B";
+	async function seedShared(contents: string[], onDisk = contents): Promise<void> {
+		seed("users", [{ id: "u1" }]);
+		seed(
+			"shared_files",
+			contents.map((c, i) => ({
+				owner_user_id: "u1",
+				name: `f${i}.txt`,
+				mime: "text/plain",
+				size: c.length,
+				sha256: sha(c),
+			})),
+		);
+		await fs.mkdir(path.join(WORKSPACE_ROOT, ".shared"), { recursive: true });
+		for (const c of onDisk) await fs.writeFile(path.join(WORKSPACE_ROOT, ".shared", sha(c)), c);
+	}
+	/** Replaces the backup's shared.tar.gz with these members (relative to `dir`) and fixes the manifest's counts. */
+	async function retar(dir: string, members: string[]): Promise<void> {
+		const tar = path.join(outDir, "shared.tar.gz");
+		execFileSync("tar", ["-czf", tar, "-C", dir, ...members]);
+		const bytes = (await fs.stat(tar)).size;
+		await patchManifest((m) => {
+			m.shared = { fileCount: members.length, tarBytes: bytes };
+		});
+	}
+	async function wipeShared(): Promise<void> {
+		await fs.rm(path.join(WORKSPACE_ROOT, ".shared"), { recursive: true, force: true });
+	}
+
+	it("a backup carries every file the database names, and a restore on a clean host brings them back", async () => {
+		await seedShared([A, B, A]);
+		// Not named by any row: not carried.
+		await fs.writeFile(path.join(WORKSPACE_ROOT, ".shared", sha("huérfano")), "huérfano");
+		const m = await runBackup(outDir);
+		expect(m.shared?.fileCount).toBe(2);
+		expect(m.shared?.tarBytes).toBe((await fs.stat(path.join(outDir, "shared.tar.gz"))).size);
+		await wipeShared();
+		newHost();
+		await runRestore(outDir);
+		const got = (await fs.readdir(path.join(WORKSPACE_ROOT, ".shared"))).sort();
+		expect(got).toEqual([sha(A), sha(B)].sort());
+		expect(await fs.readFile(path.join(WORKSPACE_ROOT, ".shared", sha(B)), "utf8")).toBe(B);
+		expect(all("SELECT sha256 FROM shared_files ORDER BY id").map((r) => r.sha256)).toEqual([
+			sha(A),
+			sha(B),
+			sha(A),
+		]);
+	});
+
+	it("a database with no shared files writes no shared tarball", async () => {
+		const m = await runBackup(outDir);
+		expect(m.shared).toBeUndefined();
+		expect(existsSync(path.join(outDir, "shared.tar.gz"))).toBe(false);
+	});
+
+	it("a backup refuses when a named file is missing (restore would refuse it)", async () => {
+		await seedShared([A, B], [A]);
+		await expect(runBackup(outDir)).rejects.toThrow(
+			/1 shared file\(s\) named by the database are missing/,
+		);
+		expect(existsSync(path.join(outDir, "manifest.json"))).toBe(false);
+	});
+
+	it("restore refuses a shared tarball that lacks a sha the snapshot names — before any write", async () => {
+		await seedShared([A, B]);
+		await runBackup(outDir);
+		await retar(WORKSPACE_ROOT, [`.shared/${sha(A)}`]);
+		await wipeShared();
+		newHost();
+		await expect(runRestore(outDir)).rejects.toThrow(/lacks 1 shared file\(s\) the database names/);
+		expect(existsSync(target)).toBe(false);
+		expect(existsSync(path.join(WORKSPACE_ROOT, ".shared"))).toBe(false);
+	});
+
+	it("restore refuses a member that is not a regular .shared/<sha256>", async () => {
+		await seedShared([A]);
+		await runBackup(outDir);
+		const evil = mkdtempSync(path.join(os.tmpdir(), "st-shared-evil-"));
+		try {
+			await fs.mkdir(path.join(evil, ".shared"));
+			await fs.writeFile(path.join(evil, ".shared", sha(A)), A);
+			for (const [extra, make] of [
+				[".shared/notes.txt", () => fs.writeFile(path.join(evil, ".shared", "notes.txt"), "x")],
+				[
+					`x/${sha(B)}`,
+					async () => {
+						await fs.mkdir(path.join(evil, "x"));
+						await fs.writeFile(path.join(evil, "x", sha(B)), B);
+					},
+				],
+				[`.shared/${sha(B)}`, () => fs.symlink("/etc/passwd", path.join(evil, ".shared", sha(B)))],
+			] as Array<[string, () => Promise<void>]>) {
+				await make();
+				await retar(evil, [`.shared/${sha(A)}`, extra]);
+				newHost();
+				await expect(runRestore(outDir), extra).rejects.toThrow(
+					/is not a regular \.shared\/<sha256> file/,
+				);
+				expect(existsSync(target)).toBe(false);
+			}
+		} finally {
+			await fs.rm(evil, { recursive: true, force: true });
+		}
+	});
+
+	it("restore refuses a file whose content does not hash to its name, and installs nothing", async () => {
+		await seedShared([A]);
+		await runBackup(outDir);
+		const forged = mkdtempSync(path.join(os.tmpdir(), "st-shared-forged-"));
+		try {
+			await fs.mkdir(path.join(forged, ".shared"));
+			await fs.writeFile(path.join(forged, ".shared", sha(A)), "otro contenido");
+			await retar(forged, [`.shared/${sha(A)}`]);
+		} finally {
+			await fs.rm(forged, { recursive: true, force: true });
+		}
+		await wipeShared();
+		newHost();
+		await expect(runRestore(outDir)).rejects.toThrow(/does not hash to its name/);
+		expect(existsSync(target)).toBe(false);
+		expect(await fs.readdir(path.join(WORKSPACE_ROOT, ".shared"))).toEqual([]);
+	});
+
+	it("restore refuses a manifest without the shared tarball the database needs, and a tarball the manifest does not list", async () => {
+		await seedShared([A]);
+		await runBackup(outDir);
+		await patchManifest((m) => {
+			delete m.shared;
+		});
+		newHost();
+		await expect(runRestore(outDir)).rejects.toThrow(/shared\.tar\.gz is not in the manifest/);
+		await fs.rm(path.join(outDir, "shared.tar.gz"));
+		await expect(runRestore(outDir)).rejects.toThrow(
+			/names 1 shared file\(s\) but the backup has no shared\.tar\.gz/,
+		);
+	});
+});

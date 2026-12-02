@@ -14,7 +14,13 @@
  * attachment), not by the global 100 KB JSON default.
  */
 
+import { randomBytes } from "node:crypto";
+import { promises as fs, constants as fsConstants } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import express, { type NextFunction, type Request, type Response, Router } from "express";
+import rateLimit from "express-rate-limit";
+import multer from "multer";
 import {
 	type AcpAgents,
 	type AgentLoad,
@@ -42,6 +48,14 @@ import {
 	redactorFor,
 	SecretError,
 } from "../acp/projectSecrets.js";
+import {
+	SHARED_MAX_BYTES,
+	SharedError,
+	type SharedRow,
+	type SharedStore,
+	sharedTypeOf,
+	sharedView,
+} from "../acp/shared.js";
 import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
 import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
@@ -55,6 +69,10 @@ const CLAIM_WAIT_MS = 20_000;
  * (`CONTRACT`): raise both when a runner of before would misread an answer.
  */
 const RUNNER_CONTRACT = 2;
+/** `st share` per agent (or person) and minute. */
+const SHARE_PER_MINUTE = 30;
+/** Shared-file reads per caller and minute: a topic with many images, three at a time. */
+const SHARED_READS_PER_MINUTE = 300;
 /** Recipients of one post (`to` as a list). */
 const MAX_RECIPIENTS = 16;
 
@@ -70,7 +88,7 @@ declare module "express-serve-static-core" {
 	}
 }
 
-export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
+export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedStore): Router {
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
@@ -1320,6 +1338,168 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 				: res.status(404).json({ error: "not-found" });
 		}),
 	);
+
+	// ── Shared files (#894 R-C) ───────────────────────────────────────────
+	// An agent shares with `st share` while a message of its session runs: the
+	// file lands in the store of that message's scope (its project, or the
+	// owner's direct bucket) with the message and topic it came from. Read by
+	// the owner, or by an agent of the file's project (a direct one: only the
+	// agent that shared it); anything else is the same 404 as a missing id.
+
+	if (shared) {
+		const perCaller = (limit: number, what: string) =>
+			rateLimit({
+				windowMs: 60_000,
+				limit,
+				standardHeaders: "draft-7",
+				legacyHeaders: false,
+				// Agents all reach the backend from the sessions network: by caller, not by IP.
+				keyGenerator: (_req, res) => {
+					const c = res.locals.acpCaller as Caller;
+					return c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
+				},
+				message: { error: "rate-limited", scope: what },
+			});
+		const shareLimit = perCaller(SHARE_PER_MINUTE, "share");
+		const sharedReadLimit = perCaller(SHARED_READS_PER_MINUTE, "shared-read");
+		const upload = multer({
+			storage: multer.diskStorage({
+				destination: (_req, _file, cb) => {
+					fs.mkdir(shared.tmpDir, { recursive: true })
+						.then(() => cb(null, shared.tmpDir))
+						.catch((err: Error) => cb(err, ""));
+				},
+				filename: (_req, _file, cb) => cb(null, `shared-${randomBytes(12).toString("hex")}`),
+			}),
+			// One file part named "file", nothing else (busboy trips `parts` on reaching it: 2).
+			limits: { fileSize: SHARED_MAX_BYTES, files: 1, fields: 0, parts: 2, fieldNameSize: 16 },
+		}).single("file");
+		const refuseShared = (res: Response, err: unknown) => {
+			if (!(err instanceof SharedError)) throw err;
+			res.status(err.status).json({ error: err.code, ...err.detail });
+		};
+		const sharedId = (req: Request): number | null => {
+			const n = Number(req.params.id);
+			return Number.isSafeInteger(n) && n > 0 && String(n) === req.params.id ? n : null;
+		};
+
+		// POST /shared (multipart, one part `file`) — 201 with the record; the
+		// reference for a message is its `ref` (`shared:<id>`).
+		router.post(
+			"/shared",
+			shareLimit,
+			wrap(async (req, res) => {
+				const c = caller(res);
+				if (c.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
+				// Before the body is read: a caller that may not share streams nothing to disk.
+				const running = await acp.runningIn(c.agent, c.key);
+				if (!running) return void res.status(409).json({ error: "execution-ended" });
+				const err = await new Promise<unknown>((resolve) => upload(req, res, resolve));
+				const file = req.file;
+				if (err || !file) {
+					if (file) await fs.unlink(file.path).catch(() => undefined);
+					if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE")
+						return void res.status(413).json({ error: "too-large", maxBytes: SHARED_MAX_BYTES });
+					return void res.status(400).json({ error: "bad-upload" });
+				}
+				try {
+					const row = await shared.put({
+						ownerUserId: c.agent.owner_user_id,
+						projectId: running.project_id,
+						messageId: running.id,
+						conversationId: running.conversation_id,
+						author: { agentId: c.agent.agent_id, name: c.agent.name },
+						tmpPath: file.path,
+						originalName: file.originalname,
+					});
+					res.status(201).json(sharedView(row));
+				} catch (e) {
+					refuseShared(res, e);
+				}
+			}),
+		);
+
+		const readable = async (c: Caller, id: number): Promise<SharedRow | null> => {
+			const row = await shared.get(ownerOf(c), id);
+			if (!row || c.kind === "owner") return row;
+			const projectId = acp.current(c.agent).project_id;
+			return (
+				row.project_id !== null
+					? row.project_id === projectId
+					: row.author_agent_id === c.agent.agent_id
+			)
+				? row
+				: null;
+		};
+
+		// GET /shared/:id/meta — the record (`st shared get` names the file by it).
+		router.get(
+			"/shared/:id/meta",
+			sharedReadLimit,
+			wrap(async (req, res) => {
+				const id = sharedId(req);
+				const row = id === null ? null : await readable(caller(res), id);
+				if (!row) return void res.status(404).json({ error: "not-found" });
+				res.setHeader("Cache-Control", "no-store");
+				res.json(sharedView(row));
+			}),
+		);
+
+		// GET /shared/:id — the content, always as a download: never rendered by
+		// the browser on this origin (attachment + nosniff + a sandbox CSP); the
+		// frontend fetches it into a blob.
+		router.get(
+			"/shared/:id",
+			sharedReadLimit,
+			wrap(async (req, res) => {
+				const id = sharedId(req);
+				const row = id === null ? null : await readable(caller(res), id);
+				if (!row) return void res.status(404).json({ error: "not-found" });
+				let fh: FileHandle;
+				try {
+					fh = await fs.open(
+						shared.fileOf(row.sha256),
+						fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
+					);
+				} catch (e) {
+					logger.error(
+						`[acp] shared #${row.id}: content missing (${(e as NodeJS.ErrnoException).code})`,
+					);
+					return void res.status(404).json({ error: "content-missing" });
+				}
+				try {
+					const st = await fh.stat();
+					if (!st.isFile() || st.size !== row.size) {
+						logger.error(`[acp] shared #${row.id}: stored content does not match its record`);
+						return void res.status(500).json({ error: "content-mismatch" });
+					}
+					const text = sharedTypeOf(row.name)?.text === true;
+					res.setHeader("Content-Type", text ? `${row.mime}; charset=utf-8` : row.mime);
+					res.setHeader("Content-Length", String(row.size));
+					res.setHeader("Content-Disposition", `attachment; filename="${row.name}"`);
+					res.setHeader("X-Content-Type-Options", "nosniff");
+					res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+					res.setHeader("Cache-Control", "private, no-store");
+					await pipeline(fh.createReadStream({ autoClose: false }), res);
+				} finally {
+					await fh.close();
+				}
+			}),
+		);
+
+		// DELETE /shared/:id — the person; logical (the collection frees the content).
+		router.delete(
+			"/shared/:id",
+			wrap(async (req, res) => {
+				const owner = ownerOnly(res);
+				if (!owner) return;
+				const id = sharedId(req);
+				if (id === null || !(await shared.remove(owner, id)))
+					return void res.status(404).json({ error: "not-found" });
+				res.status(204).end();
+			}),
+		);
+	}
 
 	// ── Runner (agent token) ──────────────────────────────────────────────
 

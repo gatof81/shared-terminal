@@ -1234,6 +1234,53 @@ export const MIGRATIONS: readonly Migration[] = [
 				END`);
 		},
 	},
+	{
+		version: 35,
+		description: "ACP shared files (R-C)",
+		apply: async () => {
+			for (const sql of SHARED_FILES_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v35. SHARED FILES (acp/shared.ts, #894 R-C): what an agent shares with
+ * `st share` (and, later, what the person attaches). The content lives once
+ * per sha256 at `<WORKSPACE_ROOT>/.shared/<sha256>`, written BEFORE its row:
+ * every row names a file, a file may lack a row (a failed insert, a deleted
+ * row) until the explicit collection removes it.
+ *
+ * - `project_id` NULL: shared in a direct message; read only by the owner and
+ *   the agent that shared it (`author_agent_id`).
+ * - `message_id` / `conversation_id`: the message it was shared from and its
+ *   topic — no foreign keys: a topic's definitive deletion removes those
+ *   messages, and the file stays in the project's library.
+ * - `author_agent_id` / `author_name`: the agent (id for the read rule, name
+ *   as it was); both NULL = the person.
+ * - `deleted_at`: logical deletion; the row stays inside the backup window so
+ *   a backup taken before the deletion still finds its file.
+ * - The partial index serves the per-project quota (SUM of live rows) and the
+ *   library's page; `idx_shared_files_sha` the collection's "is it named".
+ */
+export const SHARED_FILES_DDL: readonly string[] = [
+	`CREATE TABLE IF NOT EXISTS shared_files (
+		id              INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_user_id   TEXT NOT NULL REFERENCES users(id),
+		project_id      TEXT REFERENCES projects(project_id),
+		message_id      INTEGER,
+		conversation_id TEXT,
+		author_agent_id TEXT,
+		author_name     TEXT,
+		name            TEXT NOT NULL,
+		mime            TEXT NOT NULL,
+		size            INTEGER NOT NULL CHECK (size >= 0),
+		sha256          TEXT NOT NULL CHECK (length(sha256) = 64),
+		created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		deleted_at      TEXT
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_shared_files_project
+		ON shared_files(owner_user_id, project_id, created_at, id) WHERE deleted_at IS NULL`,
+	"CREATE INDEX IF NOT EXISTS idx_shared_files_sha ON shared_files(sha256)",
 ];
 
 /**

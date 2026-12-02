@@ -68,7 +68,7 @@ const BINARY_SNIFF_BYTES = 8000;
 // not an object literal: the key comes from a user-controlled filename,
 // and `x.constructor` / `x.__proto__` must miss rather than resolve to
 // an inherited Object.prototype member.
-const IMAGE_MIME_BY_EXT = new Map<string, string>([
+export const IMAGE_MIME_BY_EXT = new Map<string, string>([
 	["png", "image/png"],
 	["jpg", "image/jpeg"],
 	["jpeg", "image/jpeg"],

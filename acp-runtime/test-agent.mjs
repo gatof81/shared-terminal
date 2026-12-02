@@ -38,6 +38,8 @@
 // The st ones answer with the output and `exit <code>`. Every answer ends with
 // the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->` and,
 // when the header says so, `desde el trabajo <id>` and `checkout compartido con <ids>`.
+//   compartí <nombre>: <t>   → writes <t> to /tmp/st-test-share/<nombre> and runs
+//                              `st share` on it (the answer carries the reference)
 //   preguntá: <q> | a | b    → asks the person (ACP elicitation/create, the form
 //                              claude-agent-acp makes of AskUserQuestion) and
 //                              continues with the answer
@@ -315,6 +317,10 @@ async function prompt(sessionId, text) {
 			answer = `commit falló: ${String(err.stderr ?? err.message).trim()}`;
 		}
 		await say(`${answer} ${ctx}`);
+	} else if ((m = /^compart[ií] ([A-Za-z0-9._-]+):\s*([\s\S]+)$/im.exec(body))) {
+		mkdirSync("/tmp/st-test-share", { recursive: true });
+		writeFileSync(`/tmp/st-test-share/${m[1]}`, `${m[2].trim()}\n`);
+		await stTool(["share", `/tmp/st-test-share/${m[1]}`]);
 	} else if ((m = /^servidor(?: (\d+))?\s*$/im.exec(body))) {
 		const l = loaded.get(sessionId);
 		const port = Number(l?.env?.ST_PORT_BASE) + Number(m[1] ?? 0);

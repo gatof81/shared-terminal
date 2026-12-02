@@ -711,6 +711,48 @@ running, without the value passing through the chat, the model or the database i
   texts and `/ws/acp` activity (docs/SECURITY.md → Project secrets).
 - It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
 
+## 4e. Shared files (#894 R-C, v35)
+
+What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
+session: cleaning a work or deleting the agent's session leaves it in the topic and the library.
+
+| Endpoint | Who | Does |
+| --- | --- | --- |
+| `POST /api/acp/shared` (multipart, one part `file`) | agent session, while a message of it runs | `201 {id, ref: "shared:<id>", name, mime, size, projectId, messageId, conversationId, author, createdAt}`. |
+| `GET /api/acp/shared/:id` | person; an agent of the file's project | The content, always as a download (below). |
+| `GET /api/acp/shared/:id/meta` | same | The record. |
+| `DELETE /api/acp/shared/:id` | person | `204`; logical (`deleted_at`), the content stays for the collection. |
+
+- **Scope** = the running message's: its project, message and topic. A direct message (no project)
+  stores with `project_id` NULL, readable by the person and the agent that shared it only. Anything a
+  caller may not read is the same `404 not-found` as a missing id.
+- **Types (v1)**: the image list of the Files view (`IMAGE_MIME_BY_EXT`), pdf, md, txt, log, json, csv,
+  zip — by extension (`SHARED_TYPES` in `acp/shared.ts`; video is one more entry and its own cap).
+  Else `415 unsupported-type`. 25 MiB per file (`413 too-large`, from the upload itself).
+- **Quota**: per project (and per owner for direct ones), live rows, `ACP_SHARED_QUOTA_MB` (2048).
+  Checked before the file is stored and again in the row's `INSERT … SELECT`: `413 quota-exceeded
+  {quotaBytes, usedBytes, bytes}`, nothing half-written.
+- **Secrets**: a text type (md, txt, log, json, csv, svg) carrying a live value of the owner's project
+  secrets (§4d) is refused, `422 contains-secret` — not redacted: the bytes are the address.
+- **Storage**: `<WORKSPACE_ROOT>/.shared/<sha256>` (0600, one per content). Upload → hash → fsync →
+  rename → fsync the dir → row: every row has its file; a failure after the rename leaves a file
+  without a row, which only the collection removes.
+- **Reading**: `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`; the
+  frontend fetches it into a blob. Not through the Files view's `fs/raw`.
+- **Limits** per caller (agents share one network address): 30 shares and 300 reads a minute.
+- **Collection** (`npm run shared:collect [-- --write]`, dry run without `--write`): drops rows deleted
+  more than `ACP_SHARED_RETAIN_DAYS` (30) days ago, then removes every `.shared/<sha256>` no remaining
+  row names, older than an hour (a share renames its file before inserting its row). A row deleted
+  inside the window keeps its file: a backup taken before the deletion still finds it. Nothing is
+  removed by age otherwise.
+- **Backup**: `shared.tar.gz` (exactly the files the snapshot's rows name) + `manifest.shared
+  {fileCount, tarBytes}`; restore checks it before any write and verifies each file's sha256 against
+  its name (docs/DEPLOYMENT.md → Backup & restore).
+- `st share <file> [--alt "text"]` prints the reference to write in the answer — `![text](shared:<id>)`
+  for an image, `[name](shared:<id>)` otherwise; `st shared get <id> [dir]` downloads one (default
+  `/tmp/st-shared/<id>/`). The protocol text says so. Logs name a shared file by id and name only.
+
 ## 5. Agent ↔ agent: the `st` CLI
 
 Inside an agent session, `st` is on the runner's `PATH` and calls the same API with the agent's token
@@ -721,6 +763,8 @@ st agents                  st send @name "text"       st send @name -f file.md
 st list                    st get <id>                st send @name --task <id> "text"
 st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   (§4c)
+st secret list             st secret run [--only A,B] -- <command>                (§4d)
+st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
 ```
 
 The runner's protocol tells the agent that the answer to its request arrives later as a new message,
@@ -772,6 +816,8 @@ session.
    | `ACP_TASK_BUDGET` | `40` | agent → agent requests one task allows (§4c) |
    | `ACP_MAX_RUNNING` | `6` | messages running at once on this backend, all agents (each agent: `max_concurrency`) |
    | `ACP_WORK_MIN_FREE_MB` | `20480` | free space an agent's workspace needs to create a work |
+   | `ACP_SHARED_QUOTA_MB` | `2048` | shared files per project (live rows, §4e) |
+   | `ACP_SHARED_RETAIN_DAYS` | `30` | how long `shared:collect` keeps a deleted row (and its file) |
    | `ACP_TEST_RUNTIME` | unset | `1` installs the deterministic `st-test-agent` runtime |
    | `ACP_RUNTIME_DIR` | `<WORKSPACE_ROOT>/.acp-runtime` | runtime directory (same path on host and backend) |
    | `ACP_BACKEND_URL` | `http://st-backend:<PORT>` | how runners reach the backend over the sessions network |
