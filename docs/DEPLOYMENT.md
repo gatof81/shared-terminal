@@ -502,7 +502,9 @@ merge). The replaced file is kept next to it as `db.sqlite.replaced-<timestamp>`
 are extracted over what is there, as always.
 
 **Shared files.** A backup carries exactly the `.shared/<sha256>` files its database snapshot names
-(`shared.tar.gz`, `manifest.shared`), and refuses to complete if one of them is missing. Deleting a
+(`shared.tar.gz`, `manifest.shared`). A named file already missing from `.shared` does not stop the
+backup: it is logged (`[backup] shared file <sha> … missing`) and listed in `manifest.shared.missing`,
+restore accepts exactly those absences, and reading that shared file answers `404 content-missing`. Deleting a
 shared file from the library only marks its row; `npm run shared:collect` (dry run, `-- --write` to
 apply) drops rows deleted more than `ACP_SHARED_RETAIN_DAYS` (30) days ago and the files nothing names
 any more. Keep that window at least as long as the backups you would restore from: a restore of a
@@ -531,7 +533,7 @@ write, and each of these stops the restore with nothing changed:
   content in the same tarball, or not the size and entry count the manifest recorded for it;
 - a `shared.tar.gz` (the shared files, docs/ACP_AGENTS.md §4e) holding anything but regular
   `.shared/<sha256>` files, not the size and entry count the manifest recorded, or lacking a file a row of
-  the backup's database names — and, once extracted to a staging dir, a file whose sha256 is not its name
+  the backup's database names that `manifest.shared.missing` does not list — and, once extracted to a staging dir, a file whose sha256 is not its name
   (checked before any workspace is extracted);
 - a `SECRETS_ENCRYPTION_KEY` that does not decrypt the backup's secrets (no override);
 - an existing database without `--force`;

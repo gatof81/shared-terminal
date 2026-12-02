@@ -95,7 +95,13 @@ export interface BackupManifest {
 	globalRevocation?: true;
 	/** `shared.tar.gz`: every `.shared/<sha256>` a `shared_files` row of the
 	 *  snapshot names (absent = none). */
-	shared?: { fileCount: number; tarBytes: number };
+	shared?: {
+		fileCount: number;
+		tarBytes: number;
+		/** Named by a row of the snapshot but absent from `.shared` when the
+		 *  backup ran: not in the tarball, and the only absence restore accepts. */
+		missing?: string[];
+	};
 	/** VAPID_PUBLIC_KEY when the backup was taken (public; absent = push not
 	 *  configured). The subscriptions only work under the keypair they were
 	 *  created for: restore warns on a mismatch. */
@@ -250,28 +256,31 @@ export async function runBackup(outDir: string): Promise<BackupManifest> {
 
 	// Shared files (#894): after the snapshot, exactly what its rows name. A
 	// later share is in neither; a file the snapshot names is never removed by
-	// the collection while its row lives, so a missing one is lost content and
-	// the backup says so instead of producing one restore would refuse.
+	// the collection while its row lives, so a missing one is content already
+	// lost. It must not cost the night's backup of everything else: it is
+	// listed in the manifest (restore accepts exactly those absences, and the
+	// read answers 404 content-missing as it does today) and logged.
 	const shas = snapshotShas(dbFile);
 	if (shas.length > 0) {
+		const present: string[] = [];
 		const missing: string[] = [];
 		for (const sha of shas) {
 			const st = await fs.lstat(path.join(WORKSPACE_ROOT, SHARED_DIR, sha)).catch(() => null);
-			if (!st?.isFile()) missing.push(sha);
+			(st?.isFile() ? present : missing).push(sha);
 		}
-		if (missing.length > 0) {
-			throw new Error(
-				`${missing.length} shared file(s) named by the database are missing from ${SHARED_DIR}/ ` +
-					`(first: ${missing[0]}) — refusing to write a backup restore would refuse`,
+		for (const sha of missing)
+			logger.error(
+				`[backup] shared file ${sha} is named by the database but missing from ${SHARED_DIR}/`,
 			);
-		}
 		const tarPath = path.join(outDir, SHARED_TARBALL);
-		await createSharedTarball(tarPath, shas);
+		await createSharedTarball(tarPath, present);
 		await secure(tarPath, "file", perms);
 		const fileCount = (await verifyTarball(tarPath)).length;
 		const tarBytes = (await fs.stat(tarPath)).size;
-		manifest.shared = { fileCount, tarBytes };
-		logger.info(`[backup] shared files: ${fileCount}, ${tarBytes} bytes`);
+		manifest.shared = { fileCount, tarBytes, ...(missing.length ? { missing } : {}) };
+		logger.info(
+			`[backup] shared files: ${fileCount}, ${tarBytes} bytes${missing.length ? `, ${missing.length} missing` : ""}`,
+		);
 	}
 
 	// The old global revocation marker is not inside any session's tarball.
@@ -359,7 +368,8 @@ async function createSharedTarball(tarPath: string, shas: string[]): Promise<voi
 /**
  * Before the restore's first write: `shared.tar.gz` holds only regular files
  * named `.shared/<64 hex>` (no directory, no link, nothing else), the counts
- * the manifest recorded, and every sha256 the snapshot's rows name. Returns
+ * the manifest recorded, and every sha256 the snapshot's rows name except
+ * exactly those the backup recorded as already missing. Returns
  * the tarball's path, or null when the backup has none (and needs none).
  */
 async function preflightShared(
@@ -401,8 +411,19 @@ async function preflightShared(
 				`the manifest says ${manifest.shared.fileCount} in ${manifest.shared.tarBytes} — refusing`,
 		);
 	}
+	const known = manifest.shared.missing ?? [];
+	if (
+		!Array.isArray(known) ||
+		!known.every((x) => typeof x === "string" && /^[0-9a-f]{64}$/.test(x))
+	)
+		throw new Error("manifest.shared.missing is not a list of sha256 — refusing");
 	const have = new Set(entries.map((e) => e.slice(SHARED_DIR.length + 1)));
-	const missing = needed.filter((sha) => !have.has(sha));
+	const absent = new Set(known);
+	const missing = needed.filter((sha) => !have.has(sha) && !absent.has(sha));
+	if (known.length > 0)
+		logger.warn(
+			`[restore] ${known.length} shared file(s) were already missing when the backup ran; their reads answer content-missing`,
+		);
 	if (missing.length > 0) {
 		throw new Error(
 			`${SHARED_TARBALL} lacks ${missing.length} shared file(s) the database names (first: ${missing[0]}) — refusing`,
@@ -422,7 +443,13 @@ async function extractShared(tarPath: string): Promise<void> {
 	const staging = await fs.mkdtemp(path.join(dir, ".restoring-"));
 	try {
 		await extractTarball(tarPath, ["-C", staging, "--no-same-owner"]);
-		const files = await fs.readdir(path.join(staging, SHARED_DIR));
+		// Every named file may have been missing at backup time: an empty tarball.
+		const files = await fs
+			.readdir(path.join(staging, SHARED_DIR))
+			.catch((err: NodeJS.ErrnoException) => {
+				if (err.code === "ENOENT") return [] as string[];
+				throw err;
+			});
 		for (const sha of files) {
 			const got = await sha256Of(path.join(staging, SHARED_DIR, sha));
 			if (got !== sha) {

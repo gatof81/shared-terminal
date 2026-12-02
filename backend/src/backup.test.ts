@@ -1512,12 +1512,52 @@ describe("shared files", () => {
 		expect(existsSync(path.join(outDir, "shared.tar.gz"))).toBe(false);
 	});
 
-	it("a backup refuses when a named file is missing (restore would refuse it)", async () => {
+	it("a named file missing at backup time: the backup completes, lists it and logs it; restore accepts exactly that absence", async () => {
 		await seedShared([A, B], [A]);
-		await expect(runBackup(outDir)).rejects.toThrow(
-			/1 shared file\(s\) named by the database are missing/,
+		const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+		const m = await runBackup(outDir);
+		expect(m.shared).toMatchObject({ fileCount: 1, missing: [sha(B)] });
+		expect(
+			errors.mock.calls.map((c) => String(c[0])).filter((l) => l.includes(sha(B))),
+		).toHaveLength(1);
+		errors.mockRestore();
+		await wipeShared();
+		newHost();
+		await runRestore(outDir);
+		expect(await fs.readdir(path.join(WORKSPACE_ROOT, ".shared"))).toEqual([sha(A)]);
+	});
+
+	it("every named file missing: an empty shared tarball, and the restore still completes", async () => {
+		await seedShared([A], []);
+		const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+		const m = await runBackup(outDir);
+		errors.mockRestore();
+		expect(m.shared).toMatchObject({ fileCount: 0, missing: [sha(A)] });
+		newHost();
+		await runRestore(outDir);
+		expect(existsSync(target)).toBe(true);
+	});
+
+	it("restore refuses an absence the manifest does not list, even beside a listed one", async () => {
+		await seedShared([A, B, "C"], [A, B]);
+		const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+		await runBackup(outDir);
+		errors.mockRestore();
+		// The tarball loses B too: C is listed as missing, B is not.
+		await retar(WORKSPACE_ROOT, [`.shared/${sha(A)}`]);
+		await patchManifest((mm) => {
+			mm.shared.missing = [sha("C")];
+		});
+		await wipeShared();
+		newHost();
+		await expect(runRestore(outDir)).rejects.toThrow(/lacks 1 shared file\(s\) the database names/);
+		expect(existsSync(target)).toBe(false);
+		await patchManifest((mm) => {
+			mm.shared.missing = ["not-a-sha"];
+		});
+		await expect(runRestore(outDir)).rejects.toThrow(
+			/manifest\.shared\.missing is not a list of sha256/,
 		);
-		expect(existsSync(path.join(outDir, "manifest.json"))).toBe(false);
 	});
 
 	it("restore refuses a shared tarball that lacks a sha the snapshot names — before any write", async () => {

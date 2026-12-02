@@ -747,8 +747,9 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   inside the window keeps its file: a backup taken before the deletion still finds it. Nothing is
   removed by age otherwise.
 - **Backup**: `shared.tar.gz` (exactly the files the snapshot's rows name) + `manifest.shared
-  {fileCount, tarBytes}`; restore checks it before any write and verifies each file's sha256 against
-  its name (docs/DEPLOYMENT.md → Backup & restore).
+  {fileCount, tarBytes, missing?}`; a named file already absent is logged and listed in `missing`
+  instead of failing the backup. Restore checks it before any write (accepting exactly the listed
+  absences) and verifies each file's sha256 against its name (docs/DEPLOYMENT.md → Backup & restore).
 - `st share <file> [--alt "text"]` prints the reference to write in the answer — `![text](shared:<id>)`
   for an image, `[name](shared:<id>)` otherwise; `st shared get <id> [dir]` downloads one (default
   `/tmp/st-shared/<id>/`). The protocol text says so. Logs name a shared file by id and name only.
