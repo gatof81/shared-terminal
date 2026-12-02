@@ -529,7 +529,9 @@ transaction across calls, and a requeue or a runner's write can land between two
   `{type: "deleted", agent}`; open tabs reload.
 - **A backup taken before the deletion brings it back on restore**.
 - **Archiving a project archives its topics** in the same statement (trigger `trg_conversations_project_archive`,
-  v36, which also archived the topics earlier archives had left live); messages in course go on as before.
+  v36); messages in course go on as before. Topics left live by archives before v36 stay as they are
+  (a migration rewrites no existing column): unreachable, and skipped by `/inbox`, its totals and the
+  global read (`LIVE_PROJECT`).
 - **An archived project** is out of reach: the three verbs answer 404 for it (`ownsProject` and the topic
   read require `archived_at IS NULL`), so neither its topics nor its Archive can be deleted — archived projects
   are not touched (#13's approved scope).

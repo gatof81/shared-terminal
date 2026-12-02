@@ -257,6 +257,38 @@ describe("db:migrate-check (release gate)", () => {
 		expect(netCalls).toEqual([]);
 	});
 
+	it("PASS from a v35 backup with a live topic of an archived project: v36 adds the trigger and changes no row", async () => {
+		const t = fixture() as Record<string, Array<Record<string, unknown>>>;
+		t.projects = [
+			{
+				project_id: "p-old",
+				owner_user_id: U1,
+				name: "Aceptación del kit",
+				client_request_id: "c-old",
+				request_hash: "h",
+				archived_at: "2026-11-01 10:00:00",
+			},
+		];
+		t.conversations = [
+			{
+				id: "c0000000-0000-4000-8000-000000000001",
+				owner_user_id: U1,
+				project_id: "p-old",
+				title: "Tema vivo",
+				client_request_id: "c0000000-0000-4000-8000-000000000002",
+				request_hash: "h",
+			},
+		];
+		await writeBackup(t, 35);
+		const r = await runMigrateCheck(dir);
+		expect(r.failures).toEqual([]);
+		expect(r.ok).toBe(true);
+		expect(r.schemaFrom).toBe(35);
+		const by = Object.fromEntries(r.tables.map((x) => [x.name, x]));
+		expect(by.conversations).toMatchObject({ rowsBefore: 1, rowsAfter: 1, ok: true });
+		expect(netCalls).toEqual([]);
+	});
+
 	it("refuses a backup already at the build's latest migration, a directory without a manifest, and a manifest or a database that is not what it says", async () => {
 		await writeBackup(fixture(), 37);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);

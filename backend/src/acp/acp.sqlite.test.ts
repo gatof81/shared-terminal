@@ -5328,8 +5328,8 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		expect(after.totals.results).toBe(before.totals.results - 2);
 
 		// Earlier data: a topic left live in a project archived before the trigger
-		// (inserted after the archive: no trigger fires). The inbox already skips
-		// it; the migration archives it, and running it again changes nothing.
+		// (inserted after the archive: no trigger fires). The inbox skips it, and
+		// the migration leaves it as it is (a migration rewrites no existing column).
 		db.prepare(
 			"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, ?, 'Viejo', ?, 'h')",
 		).run("e0000000-0000-4000-8000-300000000099", OWNER, pid, "cr-batch-arch-old");
@@ -5338,12 +5338,9 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		expect(archived(old)).toBeNull();
 		expect(listed(await box())).not.toContain(oldResult);
 		const { MIGRATIONS } = await import("../db.js");
-		const v36 = MIGRATIONS.find((m) => m.version === 36);
-		await v36?.apply();
-		expect(archived(old)).toEqual(expect.any(String));
-		const at = archived(old);
-		await v36?.apply();
-		expect(archived(old)).toBe(at);
+		await MIGRATIONS.find((m) => m.version === 36)?.apply();
+		expect(archived(old)).toBeNull();
+		expect(listed(await box())).not.toContain(oldResult);
 		// «Marcar todo como visto» never touches them either.
 		expect((await call(owner, "POST", "/conversations/read", {})).body.done).not.toContain(old);
 	});
