@@ -192,7 +192,8 @@ test.describe("Pendientes: two tabs", () => {
 		backend,
 		page,
 	}) => {
-		backend.enableConversations();
+		// The live results first: enableConversations replaces the topics.
+		seedNews(backend);
 		const OLD = "6b1f2c3d-0000-4000-8000-0000000000ab";
 		const OLD_CONV = "c0000000-0000-4000-8000-0000000000ab";
 		backend.projects.push({
@@ -211,7 +212,7 @@ test.describe("Pendientes: two tabs", () => {
 			readAt: null,
 			recipients: null,
 		});
-		// 200 older than every seeded result: /inbox's whole page.
+		// 200 older than every live result, which fall past /inbox's page.
 		for (let i = 0; i < 200; i++)
 			backend.addAcpMessage({
 				to_id: "dev",
@@ -222,8 +223,6 @@ test.describe("Pendientes: two tabs", () => {
 				conversation_id: OLD_CONV,
 				finished_at: at(-8000 + i),
 			});
-		// One live result past the page.
-		seedNews(backend);
 		await app.login("alice", landing(app.mobile));
 		await page.locator("#inbox-btn").click();
 		const panel = page.locator(PANEL);
