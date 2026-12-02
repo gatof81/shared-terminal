@@ -2343,6 +2343,42 @@ export const acpPost = (
 		}),
 	});
 export const acpInbox = () => acpJson<AcpInbox>("/inbox");
+
+// ── Shared files (#894 R-C) ──────────────────────────────────────────────────
+
+/** A shared file's record (`GET /shared/:id/meta`, a library row, an upload's answer). */
+export interface AcpSharedFile {
+	id: number;
+	/** `shared:<id>`: what a message names it by. */
+	ref: string;
+	name: string;
+	mime: string;
+	size: number;
+	projectId: string | null;
+	messageId: number | null;
+	conversationId: string | null;
+	/** The agent that shared it; null = the person. */
+	author: string | null;
+	createdAt: string;
+}
+
+/**
+ * A shared file's content. The backend always answers it as a download
+ * (`attachment`, sandboxed): the app builds the blob URL itself. A refusal
+ * keeps its status (404 = deleted, foreign or missing; 429 = the read limit).
+ */
+export async function fetchSharedBlob(id: number): Promise<Blob> {
+	const res = await apiFetch(`/acp/shared/${id}`);
+	if (!res.ok) {
+		const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+		throw new ApiCodeError(
+			`HTTP ${res.status}`,
+			typeof body.error === "string" ? body.error : null,
+			res.status,
+		);
+	}
+	return res.blob();
+}
 export const acpWorks = () => acpJson<AcpWork[]>("/works");
 /** A page of the project's board: the first, or the next of the open / the done tasks. */
 export const acpTasks = (

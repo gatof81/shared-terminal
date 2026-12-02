@@ -1,0 +1,196 @@
+/**
+ * sharedRefs.ts — the `shared:<id>` references of a message (#894 R-C), pure.
+ *
+ * A shared file (an agent's `st share`, a person's attachment) reaches a
+ * message as Markdown in its text: `![alt](shared:<id>)` for an image,
+ * `[name](shared:<id>)` for anything else. The feed carries nothing more,
+ * so everything the thread shows of a file comes from that reference: its
+ * id, the name or alt written in it, and whether it is an image.
+ */
+
+export interface SharedRef {
+	id: number;
+	/** The alt (image) or the link text (other), as written. */
+	name: string;
+	image: boolean;
+}
+
+/** A whole line that is only one reference (a person's message). */
+const LINE_RE = /^(!?)\[([^\]\n]*)\]\(shared:([1-9][0-9]{0,15})\)$/;
+/** Any reference inside a text (the compact quotes). */
+const ANY_RE = /(!?)\[([^\]\n]*)\]\(shared:[1-9][0-9]{0,15}\)/g;
+
+/** `shared:<id>` → the id; anything else null. */
+export function sharedIdOf(url: string): number | null {
+	const m = /^shared:([1-9][0-9]{0,15})$/.exec(url);
+	if (!m) return null;
+	const n = Number(m[1]);
+	return Number.isSafeInteger(n) ? n : null;
+}
+
+export function parseSharedLine(line: string): SharedRef | null {
+	const m = LINE_RE.exec(line.trim());
+	if (!m) return null;
+	const id = sharedIdOf(`shared:${m[3]}`);
+	return id === null ? null : { id, name: m[2] as string, image: m[1] === "!" };
+}
+
+export type PersonPart = { kind: "text"; text: string } | { kind: "refs"; refs: SharedRef[] };
+
+/**
+ * A person's message as it is drawn: its text is never Markdown, and only a
+ * line that is nothing but one reference becomes a file (consecutive ones,
+ * blank lines between them included, are one group). A reference inside a
+ * sentence stays text. Null when there is no such line: the body as always.
+ */
+export function personParts(body: string): PersonPart[] | null {
+	const lines = body.split("\n");
+	if (!lines.some((l) => parseSharedLine(l) !== null)) return null;
+	const out: PersonPart[] = [];
+	let text: string[] = [];
+	let refs: SharedRef[] = [];
+	let blanks = 0;
+	const flushText = () => {
+		const t = text.join("\n").replace(/^\n+|\s+$/g, "");
+		if (t !== "") out.push({ kind: "text", text: t });
+		text = [];
+	};
+	for (const line of lines) {
+		const ref = parseSharedLine(line);
+		if (ref) {
+			if (refs.length === 0) flushText();
+			refs.push(ref);
+			blanks = 0;
+		} else if (refs.length > 0 && line.trim() === "") {
+			blanks++;
+		} else {
+			if (refs.length > 0) {
+				out.push({ kind: "refs", refs });
+				refs = [];
+			}
+			if (blanks > 0) text.push(...Array<string>(blanks).fill(""));
+			blanks = 0;
+			text.push(line);
+		}
+	}
+	if (refs.length > 0) out.push({ kind: "refs", refs });
+	flushText();
+	return out;
+}
+
+/** The compact views (Pendientes, clipped quotes): «🖼 alt» / «📄 name», never a file. */
+export function refsAsText(text: string): string {
+	return text.replace(ANY_RE, (_all, bang: string, name: string) =>
+		bang === "!" ? `🖼 ${name || "imagen"}` : `📄 ${name || "archivo"}`,
+	);
+}
+
+/** A name as reference text: brackets and line breaks would end the reference. */
+function refText(name: string): string {
+	return name.replace(/[[\]\n\r]/g, (c) => (c === "[" ? "(" : c === "]" ? ")" : " "));
+}
+
+/** The reference a person's attachment adds to the message. */
+export function refFor(file: { id: number; name: string; mime: string }): string {
+	const t = refText(file.name);
+	return file.mime.startsWith("image/")
+		? `![${t}](shared:${file.id})`
+		: `[${t}](shared:${file.id})`;
+}
+
+/** The text sent: what was typed, then a blank line and one reference per line. */
+export function withRefs(text: string, refs: readonly string[]): string {
+	if (refs.length === 0) return text;
+	const t = text.replace(/\s+$/, "");
+	return t === "" ? refs.join("\n") : `${t}\n\n${refs.join("\n")}`;
+}
+
+// ── Types ────────────────────────────────────────────────────────────────
+
+export type SharedKind = "image" | "pdf" | "md" | "json" | "text" | "zip" | "other";
+
+const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"]);
+// A Map (the key comes from a file name: `constructor` must miss).
+const KIND_BY_EXT = new Map<string, SharedKind>([
+	["pdf", "pdf"],
+	["md", "md"],
+	["json", "json"],
+	["txt", "text"],
+	["log", "text"],
+	["csv", "text"],
+	["zip", "zip"],
+]);
+
+export function extOf(name: string): string {
+	const dot = name.lastIndexOf(".");
+	return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+export function kindOf(name: string, mime?: string): SharedKind {
+	const ext = extOf(name);
+	if (IMAGE_EXT.has(ext) || mime?.startsWith("image/")) return "image";
+	return KIND_BY_EXT.get(ext) ?? "other";
+}
+
+/** The type label of a card or a library row: PDF, MD, PNG… (from the extension). */
+export function typeLabel(name: string): string {
+	const ext = extOf(name);
+	return ext ? ext.toUpperCase() : "ARCHIVO";
+}
+
+/** What the backend accepts (acp/shared.ts SHARED_TYPES), for the composer's check. */
+export const ACCEPTED_EXT: ReadonlySet<string> = new Set([
+	...IMAGE_EXT,
+	"pdf",
+	"md",
+	"txt",
+	"log",
+	"json",
+	"csv",
+	"zip",
+]);
+
+/** The file picker's `accept`. */
+export const ACCEPT_ATTR = [...ACCEPTED_EXT].map((e) => `.${e}`).join(",");
+
+const MIME_EXT = new Map<string, string>([
+	["image/png", "png"],
+	["image/jpeg", "jpg"],
+	["image/gif", "gif"],
+	["image/webp", "webp"],
+	["image/avif", "avif"],
+	["image/bmp", "bmp"],
+	["image/x-icon", "ico"],
+	["image/svg+xml", "svg"],
+	["application/pdf", "pdf"],
+]);
+
+/**
+ * The name a download is saved under. A reference's text is an alt for an
+ * image (`st share --alt "Pantalla de login"`): used only when it already
+ * ends in the type's extension, else `compartido-<id>.<ext>`.
+ */
+export function downloadName(ref: { id: number; name: string }, mime: string): string {
+	const want = MIME_EXT.get(mime.split(";")[0]?.trim() ?? "");
+	const ext = extOf(ref.name);
+	if (ref.name.trim() !== "" && !/[\\/]/.test(ref.name) && (want === undefined || ext === want))
+		return ref.name.trim();
+	return `compartido-${ref.id}${want ? `.${want}` : ""}`;
+}
+
+/** «340 KB», «2,3 MB» (es-AR decimal comma). */
+export function formatBytes(n: number): string {
+	if (n < 1024) return `${n} B`;
+	const units = ["KB", "MB", "GB"];
+	let v = n / 1024;
+	let u = 0;
+	while (v >= 1024 && u < units.length - 1) {
+		v /= 1024;
+		u++;
+	}
+	const s =
+		v >= 100 || u === 0
+			? String(Math.round(v))
+			: v.toFixed(1).replace(/\.0$/, "").replace(".", ",");
+	return `${s} ${units[u]}`;
+}

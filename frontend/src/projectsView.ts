@@ -109,6 +109,7 @@ import {
 	readProjectRoute,
 } from "./router.js";
 import { renderSessionList, sessionListLoaded } from "./sessionCore.js";
+import { releaseShared } from "./sharedStore.js";
 import { setTitlePage } from "./tabTitle.js";
 import { resetActions } from "./taskActions.js";
 import {
@@ -175,6 +176,8 @@ async function loadProjects(): Promise<void> {
 /** The sidebar's Proyectos (sessionCore.ts) marks the project on screen. */
 function renderSection(): void {
 	if (currentProject() !== shown) {
+		// Out of a project: its shared images leave memory (sharedStore.ts).
+		releaseShared();
 		setCurrentProject(shown);
 		if (sessionListLoaded()) renderSessionList();
 	}
@@ -884,6 +887,7 @@ export function resetProjects(): void {
 	resetTools();
 	resetInboxPanel();
 	resetInbox();
+	releaseShared();
 	resetReplyNotice();
 	entryDepth = null;
 	homeFocus = null;
