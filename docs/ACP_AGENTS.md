@@ -446,7 +446,7 @@ messages ended `done` with a result and `finished_at > read_at`.
   "tasksAwaiting": [{"projectId": "…", "count": 1}],
   "action": { "questions": [question rows + conversation_id, project_id],
               "interrupted": [uncertain message rows without reviewed_at] },
-  "results": [the person's messages done with a result, unseen, in live conversations],
+  "results": [the person's messages done with a result, unseen, in live conversations of live projects],
   "reports": [system recovery messages whose recovery_of is one of the interrupted] }
 ```
 
@@ -520,6 +520,8 @@ transaction across calls, and a requeue or a runner's write can land between two
 - `/ws/acp` sends `{type: "deleted", conversationId, projectId}` or `{type: "deleted", projectId}` /
   `{type: "deleted", agent}`; open tabs reload.
 - **A backup taken before the deletion brings it back on restore**.
+- **Archiving a project archives its topics** in the same statement (trigger `trg_conversations_project_archive`,
+  v36, which also archived the topics earlier archives had left live); messages in course go on as before.
 - **An archived project** is out of reach: the three verbs answer 404 for it (`ownsProject` and the topic
   read require `archived_at IS NULL`), so neither its topics nor its Archive can be deleted — archived projects
   are not touched (#13's approved scope).

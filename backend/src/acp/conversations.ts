@@ -525,7 +525,7 @@ export class AcpConversations {
 				)
 			: await dbQuery<{ id: string }>(
 					`UPDATE conversations AS c SET read_at = MIN(${LISTED}, ${NOW})
-					 WHERE c.owner_user_id = ? AND c.archived_at IS NULL
+					 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND ${LIVE_PROJECT}
 					 AND MIN(${LISTED}, ${NOW}) > COALESCE(c.read_at, '') RETURNING id`,
 					[ownerUserId],
 				);
@@ -571,7 +571,7 @@ export class AcpConversations {
 	 * The global inbox. `action` (the counter): every open question and every
 	 * `uncertain` run not reviewed, of every project — and of the Archive, a
 	 * run interrupted there is no less interrupted. `results`: the agents'
-	 * results to the person's messages, in a live conversation not muted, not
+	 * results to the person's messages, in a live conversation of a live project, not muted, not
 	 * seen yet (muting never hides a question or an interruption).
 	 * `reports`: the runner's recovery report of each interrupted run listed.
 	 * Each row carries its conversation and project for navigation. Each list
@@ -598,7 +598,7 @@ export class AcpConversations {
 				// CROSS JOIN is SQLite's way to fix that order: never all the
 				// owner's messages first.
 				`SELECT m.* FROM conversations c CROSS JOIN agent_messages m
-				 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND c.muted_at IS NULL
+				 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND c.muted_at IS NULL AND ${LIVE_PROJECT}
 				 AND m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT}
 				 ORDER BY m.finished_at, m.id LIMIT ?`,
 				[ownerUserId, INBOX_MAX],
@@ -606,9 +606,9 @@ export class AcpConversations {
 			dbQuery<{ questions: number; interrupted: number; results: number }>(
 				`SELECT
 					(SELECT COUNT(*) FROM agent_questions WHERE owner_user_id = ? AND state = 'open') AS questions,
-					(SELECT COUNT(*) FROM agent_messages WHERE owner_user_id = ? AND state = 'uncertain' AND reviewed_at IS NULL) AS interrupted,
+					(SELECT COUNT(*) FROM agent_messages INDEXED BY idx_agent_messages_unreviewed WHERE owner_user_id = ? AND state = 'uncertain' AND reviewed_at IS NULL) AS interrupted,
 					(SELECT COUNT(*) FROM conversations c CROSS JOIN agent_messages m
-					 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND c.muted_at IS NULL
+					 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND c.muted_at IS NULL AND ${LIVE_PROJECT}
 					 AND m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT}) AS results`,
 				[ownerUserId, ownerUserId, ownerUserId],
 			),
