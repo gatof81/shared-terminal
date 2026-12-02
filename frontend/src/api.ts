@@ -1110,18 +1110,18 @@ export async function unsubscribePush(endpoint: string): Promise<void> {
 export type PushKind = "question" | "uncertain" | "goal" | "session";
 export type PushPrefs = Record<PushKind, boolean>;
 
-async function pushPrefsRequest(path: string, method: string, body: unknown): Promise<PushPrefs> {
-	const res = await apiFetch(path, { method, body: JSON.stringify(body) });
-	const out = (await res.json().catch(() => ({}))) as { prefs?: PushPrefs; error?: string };
-	if (!res.ok || !out.prefs)
+async function pushPrefsRequest(method: string, body: unknown): Promise<PushPrefs> {
+	const res = await apiFetch("/push/preferences", { method, body: JSON.stringify(body) });
+	const out = (await res.json().catch(() => ({}))) as Partial<PushPrefs> & { error?: string };
+	if (!res.ok || typeof out.question !== "boolean")
 		throw Object.assign(new Error(out.error ?? `HTTP ${res.status}`), { status: res.status });
-	return out.prefs;
+	return out as PushPrefs;
 }
-/** This device's kinds (its endpoint goes in the body, never in a URL). 404: not this account's. */
-export const getPushPrefs = (endpoint: string) =>
-	pushPrefsRequest("/push/prefs/read", "POST", { endpoint });
+/** This device's kinds (POST: its endpoint goes in the body, never in a URL). 404: not this account's. */
+export const getPushPrefs = (endpoint: string) => pushPrefsRequest("POST", { endpoint });
+/** Changes some kinds of this device's subscription; the answer is the whole set. */
 export const patchPushPrefs = (endpoint: string, prefs: Partial<PushPrefs>) =>
-	pushPrefsRequest("/push/prefs", "PATCH", { endpoint, prefs });
+	pushPrefsRequest("PATCH", { endpoint, ...prefs });
 
 // ── Admin (#241) ────────────────────────────────────────────────────────────
 //

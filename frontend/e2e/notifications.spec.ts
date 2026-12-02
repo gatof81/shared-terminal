@@ -96,7 +96,7 @@ test.describe("Notificaciones en este dispositivo", () => {
 		);
 		await box(page, "Termina un objetivo").uncheck();
 		await expect(card.locator(".notif-status")).toHaveText("Guardado");
-		expect(backend.pushPrefWrites).toEqual([{ endpoint: ENDPOINT, prefs: { goal: false } }]);
+		expect(backend.pushPrefWrites).toEqual([{ endpoint: ENDPOINT, goal: false }]);
 		for (const l of [
 			"Un agente te hace una pregunta",
 			"Se interrumpe una ejecución y hay que revisarla",

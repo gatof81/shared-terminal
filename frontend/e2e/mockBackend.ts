@@ -397,7 +397,7 @@ export class MockBackend {
 	pushEnabled = false;
 	/** Push subscriptions by endpoint, with their notice kinds (#893 R-B). */
 	pushSubs = new Map<string, Record<string, boolean>>();
-	/** Every PATCH /push/prefs body. */
+	/** Every PATCH /push/preferences body. */
 	pushPrefWrites: Array<Record<string, unknown>> = [];
 	requests: Array<{ method: string; path: string }> = [];
 	/** Bodies of `PATCH /admin/sessions/:id/resources`. */
@@ -2138,21 +2138,21 @@ export class MockBackend {
 			else this.pushSubs.delete(String(b.endpoint));
 			return route.fulfill({ status: 204 });
 		}
-		if (path === "/push/prefs/read" || path === "/push/prefs") {
-			const b = (req.postDataJSON() ?? {}) as {
-				endpoint?: string;
-				prefs?: Record<string, boolean>;
-			};
-			const row = this.pushSubs.get(String(b.endpoint));
+		if (path === "/push/preferences") {
+			// #924: POST reads, PATCH changes some kinds; the answer is the flat set.
+			const { endpoint, ...kinds } = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+			const row = this.pushSubs.get(String(endpoint));
 			if (!row) return json(404, { error: "subscription-not-found" });
-			if (path === "/push/prefs") {
-				this.pushPrefWrites.push(b);
-				Object.assign(row, b.prefs);
+			if (method === "PATCH") {
+				this.pushPrefWrites.push({ endpoint, ...kinds });
+				Object.assign(row, kinds);
 			}
-			const all = Object.fromEntries(
-				["question", "uncertain", "goal", "session"].map((k) => [k, row[k] !== false]),
+			return json(
+				200,
+				Object.fromEntries(
+					["question", "uncertain", "goal", "session"].map((k) => [k, row[k] !== false]),
+				),
 			);
-			return json(200, { prefs: all });
 		}
 		if (path === "/quotas") {
 			return json(200, {

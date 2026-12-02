@@ -5,6 +5,9 @@
 
 import type { SkipReason } from "./api.js";
 
+/** The most task ids a skipped topic carries (backend conversations.ts). */
+const TASK_IDS_MAX = 5;
+
 /** One reason, after «Título:». `n`: how many tasks, for `task-open`. */
 export function reasonText(r: SkipReason, n = 1): string {
 	switch (r) {
@@ -15,7 +18,12 @@ export function reasonText(r: SkipReason, n = 1): string {
 		case "work-open":
 			return "tiene un trabajo sin limpiar";
 		case "task-open":
-			return n > 1 ? `tiene ${n} tareas sin terminar` : "tiene una tarea sin terminar";
+			// The backend names at most TASK_IDS_MAX (5) of them (#924): 5 may be more.
+			return n >= TASK_IDS_MAX
+				? `tiene ${TASK_IDS_MAX} o más tareas sin terminar`
+				: n > 1
+					? `tiene ${n} tareas sin terminar`
+					: "tiene una tarea sin terminar";
 		case "not-archived":
 			return "no está archivado: archivalo antes de eliminarlo";
 		case "not-found":
