@@ -198,6 +198,14 @@ describe("project routes", () => {
 		for (const bad of ["x", "-1", "1/2", ""])
 			expect(parseProjectRoute(`#/projects/${PID}/tasks/${bad}`)).toBeNull();
 		expect(projectRouteHash({ projectId: PID, page: "tasks" })).toBe(`#/projects/${PID}/tasks`);
+		expect(parseProjectRoute(`#/projects/${PID}/settings`)).toEqual({
+			projectId: PID,
+			page: "settings",
+		});
+		expect(projectRouteHash({ projectId: PID, page: "settings" })).toBe(
+			`#/projects/${PID}/settings`,
+		);
+		expect(parseProjectRoute(`#/projects/${PID}/settings/x`)).toBeNull();
 		expect(parseProjectRoute(`#/projects/${PID}/archive/@dev`)).toEqual({
 			projectId: PID,
 			page: "archive",

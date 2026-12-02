@@ -60,8 +60,8 @@ test.describe("project rail and topics", () => {
 		await expect(rail(page)).toBeVisible();
 		const back = page.locator(".rail-head .rail-back");
 		await expect(back).toHaveAccessibleName("Volver a proyectos");
-		// The foot keeps only «Ajustes».
-		await expect(page.locator(".rail-foot button")).toHaveText(["Ajustes"]);
+		// The foot keeps only «Cuenta» (the account; the project's settings are a page).
+		await expect(page.locator(".rail-foot button")).toHaveText(["Cuenta"]);
 		if (app.mobile) {
 			// The project's screen: ‹ in place of the ☰, and it goes to the home
 			// (the main list as the screen, not the drawer); Back returns.

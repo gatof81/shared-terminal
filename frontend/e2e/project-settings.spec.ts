@@ -1,0 +1,219 @@
+// «Ajustes del proyecto» (#892 R-B, `#/projects/<pid>/settings`): the entry
+// from the selector, Secretos (add, the name's checks, replace, delete, the
+// limit), its states, the archive confirmation's line about secrets — and
+// that the page sends no resize to a terminal and keeps no secret value in
+// the DOM after saving.
+
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
+import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+
+const SHOTS = process.env.PROJECT_SHOTS;
+const HZ = PROJECT_IDS.hz;
+const SETTINGS = `#/projects/${HZ}/settings`;
+const VALUE = "s3cr3t-valor-que-no-se-ve";
+
+const resizes = (backend: MockBackend) =>
+	backend.terminalSockets.flatMap((s) => s.sent).filter((f) => f.type === "resize").length;
+
+/** No typed value anywhere in the document: text, attributes or a field's value. */
+async function valueNowhere(page: Page, value: string): Promise<void> {
+	const found = await page.evaluate((v) => {
+		if (document.documentElement.outerHTML.includes(v)) return "html";
+		for (const i of document.querySelectorAll("input, textarea"))
+			if ((i as HTMLInputElement).value.includes(v)) return "field";
+		return null;
+	}, value);
+	expect(found, "a secret value stayed in the page").toBeNull();
+}
+
+function seed(backend: MockBackend, names: string[]): void {
+	backend.projectSecrets.set(
+		HZ,
+		names.map((name) => ({
+			name,
+			createdAt: "2026-12-01T10:00:00.000Z",
+			updatedAt: "2026-12-02T10:00:00.000Z",
+		})),
+	);
+}
+
+const row = (page: Page, name: string) => page.locator(`.pset-row[data-name="${name}"]`);
+
+test.describe("project settings", () => {
+	test("from the selector into the page, its sections, and Back; no resize", async ({
+		page,
+		app,
+		backend,
+	}, info) => {
+		seed(backend, ["API_TOKEN"]);
+		await app.login("alice", `#/projects/${HZ}`);
+		const r0 = resizes(backend);
+		// The rail's foot is the account's: never a second «Ajustes».
+		await expect(page.locator(".rail-foot-btn")).toHaveText("Cuenta");
+		await page.locator(".rail-project").click();
+		const items = page.getByRole("menuitem");
+		await expect(items.filter({ hasText: /Renombrar|Ajustes del proyecto|Archivar/ })).toHaveText([
+			"Renombrar…",
+			"Ajustes del proyecto",
+			"Archivar proyecto…",
+		]);
+		await page.getByRole("menuitem", { name: "Ajustes del proyecto" }).click();
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
+		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
+		await expect(page).toHaveTitle(/Ajustes del proyecto/);
+		await expect(page.locator(".pset-h")).toHaveText(["Secretos"]);
+		await expect(page.locator(".pset-help")).toContainText("st secret run -- <comando>");
+		await expect(page.locator(".pset-help")).toContainText("[secreto:NOMBRE]");
+		await expect(row(page, "API_TOKEN")).toContainText("API_TOKEN");
+		await expect(row(page, "API_TOKEN")).toContainText("actualizado 2 dic");
+		await expect(page.locator(".pset-note").first()).toContainText("un agente puede imprimirlos");
+		await expect(page.locator(".pset-note").last()).toHaveText(
+			"Si archivás el proyecto, sus secretos se borran.",
+		);
+		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-settings.png` });
+		if (app.mobile) {
+			await page.getByRole("link", { name: "Volver al proyecto" }).click();
+			await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}$`));
+		} else {
+			await page.goBack();
+			await expect(page).not.toHaveURL(/settings/);
+		}
+		expect(resizes(backend) - r0, "no resize reached a terminal").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("add: the name's checks by the field, the server's words, and no value left in the DOM", async ({
+		page,
+		app,
+		backend,
+	}, info) => {
+		seed(backend, ["API_TOKEN"]);
+		await app.login("alice", SETTINGS);
+		await expect(row(page, "API_TOKEN")).toBeVisible();
+		const r0 = resizes(backend);
+		await page.getByRole("button", { name: "+ Agregar secreto" }).click();
+		const form = page.locator(".pset-form");
+		const name = form.getByLabel("Nombre");
+		const value = form.getByLabel("Valor", { exact: true });
+		const save = form.getByRole("button", { name: "Guardar" });
+		const nameErr = page.locator(".pset-form .pset-err").first();
+
+		// The client's own checks: format and ST_, nothing sent.
+		await name.fill("1abc");
+		await value.fill(VALUE);
+		await save.click();
+		await expect(nameErr).toHaveText("Usá mayúsculas, números y _; empezá con una letra (hasta 64).");
+		await expect(name).toHaveAttribute("aria-invalid", "true");
+		await name.fill("st_url");
+		await expect(name).toHaveValue("ST_URL");
+		await save.click();
+		await expect(nameErr).toHaveText(
+			"Los nombres que empiezan con ST_ son de Shared Terminal. Elegí otro.",
+		);
+		expect(backend.secretWrites).toEqual([]);
+		// The server's: a system variable, an existing name.
+		await name.fill("PATH");
+		await save.click();
+		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-settings-add.png` });
+		await expect(nameErr).toHaveText(
+			"PATH es una variable del sistema y no se puede usar. Elegí otro nombre.",
+		);
+		await name.fill("API_TOKEN");
+		await save.click();
+		await expect(nameErr).toHaveText(
+			"Ya existe API_TOKEN. Para cambiar su valor, usá «Reemplazar valor» en su fila.",
+		);
+		// A value over 4096 is said on save, never cut.
+		await name.fill("DB_PASSWORD");
+		await value.fill("x".repeat(4097));
+		await save.click();
+		await expect(page.locator(".pset-form .pset-err").last()).toHaveText(
+			"El valor admite hasta 4096 caracteres de texto.",
+		);
+		await value.fill(VALUE);
+		await save.click();
+		await expect(row(page, "DB_PASSWORD")).toBeVisible();
+		await expect(page.locator(".pset-form")).toHaveCount(0);
+		expect(backend.secretWrites.at(-1)).toEqual({ method: "POST", name: "DB_PASSWORD", value: VALUE });
+		await valueNowhere(page, VALUE);
+		expect(resizes(backend) - r0, "no resize reached a terminal").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("replace and delete from the row's ⋯; a secret deleted elsewhere", async ({
+		page,
+		app,
+		backend,
+	}) => {
+		seed(backend, ["API_TOKEN", "DB_PASSWORD"]);
+		await app.login("alice", SETTINGS);
+		await row(page, "API_TOKEN").getByRole("button", { name: "Acciones de API_TOKEN" }).click();
+		await page.getByRole("menuitem", { name: "Reemplazar valor…" }).click();
+		await page.getByLabel("Valor nuevo").fill(VALUE);
+		await page.getByRole("button", { name: "Reemplazar" }).click();
+		await expect(page.locator(".pset-form")).toHaveCount(0);
+		expect(backend.secretWrites.at(-1)).toEqual({ method: "PUT", name: "API_TOKEN", value: VALUE });
+		await valueNowhere(page, VALUE);
+
+		// Deleted on another device: the toast, and the list read again.
+		await row(page, "DB_PASSWORD").getByRole("button", { name: "Acciones de DB_PASSWORD" }).click();
+		await page.getByRole("menuitem", { name: "Reemplazar valor…" }).click();
+		backend.projectSecrets.set(HZ, backend.projectSecrets.get(HZ)!.filter((s) => s.name !== "DB_PASSWORD"));
+		await page.getByLabel("Valor nuevo").fill("otro-valor");
+		await page.getByRole("button", { name: "Reemplazar" }).click();
+		await expect(page.locator(".toast-item", { hasText: "DB_PASSWORD ya no existe" })).toBeVisible();
+		await expect(row(page, "DB_PASSWORD")).toHaveCount(0);
+		await valueNowhere(page, "otro-valor");
+
+		await row(page, "API_TOKEN").getByRole("button", { name: "Acciones de API_TOKEN" }).click();
+		await page.getByRole("menuitem", { name: "Eliminar…" }).click();
+		await expect(page.locator(".dialog-card .dialog-body")).toContainText("no se puede recuperar");
+		await page.locator(".dialog-card .modal-primary-action").click();
+		await expect(row(page, "API_TOKEN")).toHaveCount(0);
+		await expect(page.locator(".pset-empty")).toHaveText("Sin secretos todavía.");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("states: an error with Reintentar, the limit of 64, an archived project", async ({
+		page,
+		app,
+		backend,
+	}) => {
+		backend.secretsReadFails = 1;
+		seed(backend, Array.from({ length: 64 }, (_, i) => `S_${String(i).padStart(2, "0")}`));
+		await app.login("alice", SETTINGS);
+		await expect(page.locator(".pset .files-state-error")).toContainText(
+			"No se pudieron cargar los secretos.",
+		);
+		await page.getByRole("button", { name: "Reintentar" }).click();
+		await expect(page.locator(".pset-row")).toHaveCount(64);
+		await expect(page.getByRole("button", { name: "+ Agregar secreto" })).toBeDisabled();
+		await expect(page.locator(".pset-why")).toHaveText("Llegaste al máximo de 64 secretos.");
+		// Archived meanwhile: the page's state, no error per secret.
+		backend.projects[0]!.archivedAt = "2026-12-02T00:00:00Z";
+		await row(page, "S_00").getByRole("button", { name: "Acciones de S_00" }).click();
+		await page.getByRole("menuitem", { name: "Eliminar…" }).click();
+		await page.locator(".dialog-card .modal-primary-action").click();
+		await expect(page.locator(".pset .tb-empty h3")).toHaveText("Proyecto no encontrado");
+		await expect(page.locator(".pset-h")).toHaveCount(0);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("archiving the project says how many secrets go with it", async ({ page, app, backend }) => {
+		seed(backend, ["A_TOKEN", "B_TOKEN"]);
+		await app.login("alice", `#/projects/${HZ}`);
+		await page.locator(".rail-project").click();
+		await page.getByRole("menuitem", { name: "Archivar proyecto…" }).click();
+		await expect(page.locator(".dialog-card .dialog-body")).toContainText(
+			"Se borran sus 2 secretos: los agentes dejan de recibirlos y no se pueden recuperar.",
+		);
+		await page.locator(".dialog-card .dialog-cancel").click();
+		// None: no line.
+		backend.projectSecrets.set(HZ, []);
+		await page.locator(".rail-project").click();
+		await page.getByRole("menuitem", { name: "Archivar proyecto…" }).click();
+		await expect(page.locator(".dialog-card .dialog-body")).not.toContainText("secreto");
+		await page.locator(".dialog-card .dialog-cancel").click();
+	});
+});
