@@ -3067,7 +3067,6 @@ function agentId(name: string): HTMLElement {
 	return id;
 }
 
-/** An agent's round initial in its colour (decorative: its @name is next to it). */
 /** A chip's name: cut at 14ch with «…», whole in its title (#907 A7). */
 function chipName(text: string): HTMLElement {
 	const n = el("span", "acp-chip-name", text);
@@ -3075,6 +3074,7 @@ function chipName(text: string): HTMLElement {
 	return n;
 }
 
+/** An agent's round initial in its colour (decorative: its @name is next to it). */
 function avatarOf(name: string): HTMLElement {
 	const a = el("span", "acp-avatar", name.slice(0, 1).toUpperCase());
 	a.style.setProperty("--acp-hue", String(agentHue(name)));
