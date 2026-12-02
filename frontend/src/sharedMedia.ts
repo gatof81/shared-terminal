@@ -379,12 +379,16 @@ export function hydrateShared(root: HTMLElement): void {
  * The person's text is never Markdown: it stays as typed. Only a line that
  * is nothing but one reference is a file (sharedRefs.personParts).
  */
-export function personBody(parts: readonly PersonPart[]): HTMLElement {
+export function personBody(
+	parts: readonly PersonPart[],
+	// How a stretch of text is drawn: the thread passes its own (H24, typedBody).
+	textEl: (text: string) => HTMLElement = (t) => el("pre", "acp-msg-text", t),
+): HTMLElement {
 	const box = el("div", "acp-msg-body acp-msg-parts");
 	const all = parts.flatMap((p) => (p.kind === "refs" ? p.refs.filter((r) => r.image) : []));
 	let at = 0;
 	for (const part of parts) {
-		if (part.kind === "text") box.append(el("pre", "acp-msg-text", part.text));
+		if (part.kind === "text") box.append(textEl(part.text));
 		else {
 			const g = el("div", "md-media-group");
 			g.append(...refsGroup(part.refs, all, at));

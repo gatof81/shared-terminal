@@ -511,6 +511,16 @@ export class MockBackend {
 	sharedFiles: MockShared[] = [];
 	/** Statuses `GET /acp/shared/:id` answers instead of the content, by id (e.g. 500). */
 	sharedFailures = new Map<number, number>();
+	/**
+	 * `POST /acp/shared` answers for a file name instead of storing it (a
+	 * refusal: `{status, body}`), and how long every upload is held (ms).
+	 */
+	uploadRefusals = new Map<string, { status: number; body: Record<string, unknown> }>();
+	uploadDelayMs = 0;
+	/** Every upload the app made: its name, its scope and its `X-ST-Upload`. */
+	uploads: Array<{ name: string; conversationId: string | null; header: string | null }> = [];
+	/** Every `attachments` a `POST /acp/messages` carried, with its body. */
+	postedAttachments: Array<{ ids: number[]; body: string }> = [];
 	/** Every `DELETE /acp/shared/:id` the app made, in order. */
 	sharedDeletes: number[] = [];
 	/** A status the library answers instead of its page (0: normal). */
@@ -1719,6 +1729,48 @@ export class MockBackend {
 				});
 			return true;
 		}
+		if (path === "/acp/shared" && method === "POST") {
+			const req = route.request();
+			const buf = req.postDataBuffer() ?? Buffer.alloc(0);
+			// One part `file`: its name from the part's header, its bytes up to the boundary.
+			const head = /filename="([^"]*)"[^]*?\r\n\r\n/.exec(buf.toString("latin1"));
+			const name = Buffer.from(head?.[1] ?? "", "latin1").toString("utf8");
+			const start = head ? head.index + head[0].length : 0;
+			const end = buf.lastIndexOf("\r\n--");
+			const content = buf.subarray(start, end > start ? end : buf.length);
+			const conversationId = new URL(req.url()).searchParams.get("conversationId");
+			this.uploads.push({ name, conversationId, header: req.headers()["x-st-upload"] ?? null });
+			if (this.uploadDelayMs) await new Promise((r) => setTimeout(r, this.uploadDelayMs));
+			const refused = this.uploadRefusals.get(name);
+			if (refused) {
+				await json(refused.status, refused.body);
+				return true;
+			}
+			const conv = this.acpConversations.find((c) => c.id === conversationId);
+			const ext = name.split(".").pop()?.toLowerCase() ?? "";
+			const mime =
+				(
+					{
+						png: "image/png",
+						jpg: "image/jpeg",
+						pdf: "application/pdf",
+						md: "text/markdown",
+						json: "application/json",
+						zip: "application/zip",
+					} as Record<string, string>
+				)[ext] ?? "text/plain";
+			const row = this.addShared({
+				name,
+				mime,
+				content: Buffer.from(content),
+				projectId: conv?.projectId ?? null,
+				conversationId,
+				author: null,
+				createdAt: iso(1795),
+			});
+			await json(201, this.sharedView(row));
+			return true;
+		}
 		if (one && !one[2] && method === "DELETE") {
 			const f = this.sharedFiles.find((x) => x.id === Number(one[1]) && !x.deleted);
 			if (f) f.deleted = true;
@@ -2100,7 +2152,18 @@ export class MockBackend {
 				projectId?: string;
 				clientId?: string;
 				conversationId?: string;
+				attachments?: number[];
 			};
+			if (b.attachments?.length) {
+				const missing = b.attachments.filter(
+					(id) => !this.sharedFiles.some((f) => f.id === id && !f.deleted),
+				);
+				if (missing.length) {
+					await json(404, { error: "attachment-not-found", ids: missing });
+					return true;
+				}
+				this.postedAttachments.push({ ids: b.attachments, body: b.body });
+			}
 			if (b.conversationId) {
 				const c = this.acpConversations.find((x) => x.id === b.conversationId);
 				if (!c) {
