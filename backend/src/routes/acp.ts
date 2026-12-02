@@ -29,6 +29,7 @@ import {
 } from "../acp/agents.js";
 import {
 	AcpConversations,
+	BATCH_MAX,
 	ConversationError,
 	type ConversationRow,
 	conversationView,
@@ -854,6 +855,25 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		}),
 	);
 
+	// POST /messages/review {ids: number[]} | {all: true} — `review` in batch,
+	// one statement (only `uncertain`). {done, skipped: [{id, reasons}]}.
+	router.post(
+		"/messages/review",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			const { ids, all } = (req.body ?? {}) as { ids?: unknown; all?: unknown };
+			const valid =
+				all === true
+					? ids === undefined
+					: Array.isArray(ids) &&
+						ids.length <= BATCH_MAX &&
+						ids.every((x) => Number.isSafeInteger(x) && (x as number) > 0);
+			if (!valid) return void res.status(400).json({ error: "invalid-ids" });
+			res.json(await acp.reviewMany(owner, all === true ? "all" : [...new Set(ids as number[])]));
+		}),
+	);
+
 	// POST /messages/:id/review — "Dar por revisada": the person reviewed an
 	// interrupted (`uncertain`) run and does not requeue it. It leaves the
 	// inbox; its state stays and nothing is sent.
@@ -1001,7 +1021,40 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		}),
 	);
 
-	// POST /conversations/:id/archive — idempotent; no new post from the person after it.
+	// Batches of topics {ids} (conversations.ts): archive skips what is in use,
+	// delete takes only archived topics nothing holds. Each answers
+	// {done: [ids], skipped: [{id, reasons}]}; `retry`: nothing holds it now.
+	router.post(
+		"/conversations/archive",
+		conversationRoute(async (owner, req, res) => {
+			res.json(await conversations.archiveMany(owner, req.body?.ids));
+		}),
+	);
+	router.post(
+		"/conversations/delete",
+		conversationRoute(async (owner, req, res) => {
+			res.json(await conversations.removeMany(owner, req.body?.ids));
+		}),
+	);
+
+	// POST /conversations/read {projectId?} — «Marcar todo como visto»: every
+	// live topic of the project (or of every project) read up to what it lists
+	// now. {done: [ids], skipped: []}
+	router.post(
+		"/conversations/read",
+		conversationRoute(async (owner, req, res) => {
+			const projectId = (req.body as { projectId?: unknown } | undefined)?.projectId;
+			if (projectId !== undefined && projectId !== null) {
+				if (typeof projectId !== "string" || !(await acp.ownsProject(owner, projectId)))
+					return void res.status(404).json({ error: "project-not-found" });
+				return void res.json(await conversations.readAll(owner, projectId));
+			}
+			res.json(await conversations.readAll(owner, null));
+		}),
+	);
+
+	// POST /conversations/:id/archive — idempotent; no new post from the person
+	// after it. 409 `in-use` {reasons} while something of it is in course.
 	router.post(
 		"/conversations/:id/archive",
 		conversationRoute(async (owner, req, res) => {

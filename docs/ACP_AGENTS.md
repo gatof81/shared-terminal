@@ -359,7 +359,7 @@ show only those.
 | `POST /api/acp/conversations {projectId, title, clientRequestId}` | Creates a topic in a live project of the owner. Idempotent by `clientRequestId` (UUID v4): a retry answers `200 {…, replayed: true}`; the same id with another project/title is `409 idempotency-conflict`; an answer that was lost and the read-back cannot resolve is `503 outcome-unknown` (retry with the same id). `title`: 1–120 chars, no control chars. |
 | `GET /api/acp/projects/:pid/conversations[?archived=1]` | The project's topics (live, or only archived), most recently active first. |
 | `PATCH /api/acp/conversations/:id {title}` | Renames. |
-| `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. |
+| `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
 | `POST /api/acp/conversations/:id/read {at}` | Read mark: see below. Only advances. |
 | `GET /api/acp/conversations/:id/feed[?before=<id>]` | `{conversation, agents, questions, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. |
 | `GET /api/acp/inbox` | The global inbox (below). |
@@ -367,6 +367,9 @@ show only those.
 | `DELETE /api/acp/conversations/:id` | Deletes an **archived** topic for good (below). `204`; `409 not-archived`; `409 in-use {reasons}`. |
 | `DELETE /api/acp/projects/:pid/archive` | Empties the project's part of the Archive (its old Project Chat). `{deleted, kept}`. |
 | `DELETE /api/acp/agents/:name/archive` | Empties an agent's individual chat history: its direct messages. `{deleted, kept}`. |
+| `POST /api/acp/conversations/archive {ids}` · `/conversations/delete {ids}` | The two verbs above in batch (Batches, below). |
+| `POST /api/acp/conversations/read {projectId?}` | «Marcar todo como visto» (Batches, below). |
+| `POST /api/acp/messages/review {ids} \| {all: true}` | Reviewing interruptions in batch (Batches, below). |
 
 A conversation as the API shows it:
 
@@ -437,15 +440,39 @@ messages ended `done` with a result and `finished_at > read_at`.
 `GET /api/acp/inbox` →
 
 ```json
-{ "count": 2,
+{ "count": 3,
+  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1},
+  "tasksAwaiting": [{"projectId": "…", "count": 1}],
   "action": { "questions": [question rows + conversation_id, project_id],
               "interrupted": [uncertain message rows without reviewed_at] },
   "results": [the person's messages done with a result, unseen, in live conversations],
   "reports": [system recovery messages whose recovery_of is one of the interrupted] }
 ```
 
-`count` = questions + interrupted (the badge). `results` is informative. Every project, and the
-Archive too (an interruption there is no less one: `conversation_id` null). Up to 200 per section.
+`count` = questions + interrupted + tasks awaiting the person (the badge), from the real `totals`.
+`tasksAwaiting`: per live project, its tasks in review with no reviewer (only the person can approve
+them). `results` is informative. Every project, and the Archive too (an interruption there is no less
+one: `conversation_id` null). Each list is a page of up to 200; `totals` are the real sizes.
+
+### Batches (#893)
+
+No transaction: each is one statement over the set (`id IN json_each(?)`), every topic guarded by its
+own correlated `EXISTS`; what was skipped gets its reasons from one `SELECT` afterwards. `ids`: an
+array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [{id, reasons}]}`.
+
+- `POST /conversations/archive {ids}`: archives each topic nothing holds (`reasons` ⊆ the four of
+  deletion below); one already archived is done again. `not-found`: foreign, missing, or of an archived project.
+- `POST /conversations/delete {ids}`: deletes each **archived** topic nothing holds, as below (questions →
+  messages → rows); `not-archived` for a live one. A failure half way is finished by the same call.
+- `retry` in `reasons`: it was held when the statement ran and nothing holds it now — the same call takes it.
+- `POST /conversations/read {projectId?}`: every live topic (of the project, or of all) gets `read_at` =
+  the newest event time among its unseen rows (both cases of `unread`), at most now — never now itself,
+  which would mark what lands meanwhile. `done` = the topics that advanced; `skipped` is always empty.
+- `POST /messages/review {ids} | {all: true}`: one statement, only `uncertain` (`not-uncertain`,
+  `not-found`); `all` = every interruption not reviewed yet.
+
+Each changed topic goes out as a `conversation` frame, each reviewed message as a `message` frame, each
+deleted topic as a `deleted` frame.
 
 ### Reviewing an interruption
 
@@ -632,7 +659,7 @@ fixed statements per page (each by the task's partial index; questions from the 
 `GET /api/acp/tasks/summary?project=` — the rail: `{open, blocked, awaitingOwner}` (awaiting the
 person = in review with no reviewer), one statement by the open-tasks index; the `task` frame of
 `/ws/acp` carries the changed task, so a client keeps it without rereading. «Espera tu aprobación» is
-never in `GET /inbox` nor its counter. The board also takes `project=` for `projectId=`.
+also counted per project in `GET /inbox` (`tasksAwaiting`) and in its counter (#893). The board also takes `project=` for `projectId=`.
 
 A 409 `stale` answers the whole current task (as a read shows it) and `lastEvent` — who changed what.
 

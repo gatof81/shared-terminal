@@ -132,7 +132,7 @@ vi.mock("../db.js", async (orig) => {
 		dbQuery: (sql: string, params: unknown[] = []) => {
 			if (
 				captured &&
-				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running)\b/i.test(
+				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c)\b/i.test(
 					sql,
 				)
 			)
@@ -2657,7 +2657,7 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 		/^SEARCH \w+ USING (?:COVERING )?INDEX idx_agent_(?:messages|questions)_(?!unreviewed)\w+ \(owner_user_id=\?\)$/;
 	const WHOLE_TOPIC =
 		/USING (?:COVERING )?INDEX idx_agent_messages_(?!unreviewed)\w+ \(owner_user_id=\? AND conversation_id=\?\)$/;
-	const SCAN = /^SCAN (?!json_each\b|\(subquery-|c$)/;
+	const SCAN = /^SCAN (?!json_each\b|\(subquery-|c$|CONSTANT ROW$)/;
 	function expectBounded(plans: Plan[]) {
 		expect(plans.length).toBeGreaterThan(0);
 		const bad = plans.flatMap((p) =>
@@ -2905,6 +2905,55 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 				expectBounded(plans);
 			}
 		});
+	});
+
+	it("the batches (#893): «marcar todo como visto» and reviewing every interruption go by index", async () => {
+		// Captured, not applied (the statement fails before it runs): this data stays as it is.
+		for (const [body, stmt] of [
+			[{ projectId: PD }, /^\s*UPDATE conversations AS c/],
+			[{}, /^\s*UPDATE conversations AS c/],
+		] as const) {
+			const plans = (
+				await plansOf(async () => {
+					failOnce = stmt;
+					expect((await call(owner, "POST", "/conversations/read", body)).status).toBe(500);
+				})
+			).filter((p) => stmt.test(p.sql));
+			expect(plans).toHaveLength(1);
+			const all = plans[0].plan.join("\n");
+			expect(all).toMatch(
+				/idx_agent_messages_conv_finished \(owner_user_id=\? AND conversation_id=\? AND finished_at>\?\)/,
+			);
+			expect(all).toMatch(
+				/idx_agent_messages_conv_created \(owner_user_id=\? AND conversation_id=\? AND created_at>\?\)/,
+			);
+			expectBounded(plans);
+		}
+		const plans = await plansOf(async () => {
+			failOnce = /^\s*UPDATE agent_messages INDEXED BY/;
+			expect((await call(owner, "POST", "/messages/review", { all: true })).status).toBe(500);
+		});
+		expect(plans).toHaveLength(1);
+		expect(plans[0].plan.join("\n")).toMatch(/idx_agent_messages_unreviewed \(owner_user_id=\?\)/);
+	});
+
+	it("the batches (#893): archiving and deleting topics walk only those topics, never by a scan", async () => {
+		const ids = [convs[5], convs[6]];
+		for (const path of ["/conversations/archive", "/conversations/delete"]) {
+			const plans = await plansOf(async () => {
+				expect((await call(owner, "POST", path, { ids })).status).toBe(200);
+			});
+			const bad = plans.flatMap((p) =>
+				p.plan
+					.filter(
+						(l) =>
+							OWNER_ONLY.test(l) ||
+							(SCAN.test(l) && !["SCAN CONSTANT ROW", "SCAN w", "SCAN json_each"].includes(l)),
+					)
+					.map((l) => `${l}  ←  ${p.sql}`),
+			);
+			expect(bad).toEqual([]);
+		}
 	});
 
 	it("definitive deletion (#13): a topic and the Archive are deleted by index, never by a scan", async () => {
@@ -4046,7 +4095,7 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 		await drain();
 	});
 
-	it("the rail's summary: open, blocked, awaiting the person — not in the inbox", async () => {
+	it("the rail's summary: open, blocked, awaiting the person — also in the inbox (#893)", async () => {
 		const goal = (
 			await call(owner, "POST", "/tasks", { projectId: P3, title: "Resumen", coordinator: "ta" })
 		).body;
@@ -4071,8 +4120,10 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 			blocked: before.blocked + 1,
 			awaitingOwner: before.awaitingOwner + 1,
 		});
-		// «Espera tu aprobación» is the board's, never the inbox's or its counter.
-		expect((await call(owner, "GET", "/inbox")).body.count).toBe(inbox.count);
+		// «Espera tu aprobación» is in the inbox per project, and in its counter (#893).
+		const now = (await call(owner, "GET", "/inbox")).body;
+		expect(now.count).toBe(inbox.count);
+		expect(now.tasksAwaiting).toContainEqual({ projectId: P3, count: after.body.awaitingOwner });
 		expect((await call(as("lejos"), "GET", `/tasks/summary?project=${P3}`)).status).toBe(404);
 	});
 });
@@ -4980,6 +5031,221 @@ describe("ACP definitive deletion (#13): an archived topic, the Archive", () => 
 			).map((x) => x.id),
 		).toEqual([notYago, inProject]);
 		expect((await call(owner, "DELETE", "/agents/nadie/archive")).status).toBe(404);
+	});
+});
+
+describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's totals", () => {
+	const PB = "p-batch";
+	const SID_B = "e1000000-0000-4000-8000-000000000001";
+	const crid = (n: number) => `e0000000-0000-4000-8000-2000000000${String(n).padStart(2, "0")}`;
+	const MISSING = "e0000000-0000-4000-8000-999999999999";
+	const msg = (conv: string | null, state = "done", extra: Record<string, string | null> = {}) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id,
+						created_at, finished_at, result_text)
+					 VALUES (?, ?, ?, 'request', 'x', ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?, ?)`,
+				)
+				.run(
+					OWNER,
+					extra.from ?? "owner",
+					extra.to ?? "bea",
+					state,
+					PB,
+					conv,
+					extra.created ?? null,
+					extra.finished ?? null,
+					extra.result ?? null,
+				).lastInsertRowid,
+		);
+	const count = (sql: string, ...p: Array<string | number>) =>
+		Number((db.prepare(`SELECT COUNT(*) AS n FROM ${sql}`).get(...p) as { n: number }).n);
+	const sorted = (r: { done: string[]; skipped: Array<{ id: string }> }) => ({
+		done: [...r.done].sort(),
+		skipped: [...r.skipped].sort((a, b) => a.id.localeCompare(b.id)),
+	});
+	const t: string[] = [];
+	const row = (id: number) =>
+		db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id) as Record<string, unknown>;
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Lote', 'c-batch', 'h')",
+		).run(PB, OWNER);
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'bea', 'st-bea', 'running')",
+		).run(SID_B, OWNER);
+		const a = await acp.create(SID_B, OWNER, "bea", { projectId: PB });
+		tokens.bea = acp.tokenFor(a.agent_id);
+		for (let n = 1; n <= 5; n++)
+			t.push(
+				(
+					await call(owner, "POST", "/conversations", {
+						projectId: PB,
+						title: `Lote ${n}`,
+						clientRequestId: crid(n),
+					})
+				).body.id,
+			);
+	});
+
+	it("only the person; a malformed batch is 400", async () => {
+		for (const path of ["/conversations/archive", "/conversations/delete", "/conversations/read"])
+			expect((await call(as("bea"), "POST", path, { ids: [t[0]] })).status).toBe(403);
+		expect((await call(as("bea"), "POST", "/messages/review", { all: true })).status).toBe(403);
+		for (const body of [{}, { ids: "x" }, { ids: [1] }, { ids: Array(501).fill(t[0]) }])
+			expect((await call(owner, "POST", "/conversations/archive", body)).body.error).toBe(
+				"invalid-ids",
+			);
+		for (const body of [{}, { ids: ["1"] }, { ids: [0] }, { all: true, ids: [1] }, { all: 1 }])
+			expect((await call(owner, "POST", "/messages/review", body)).status).toBe(400);
+		expect((await call(owner, "POST", "/conversations/read", { projectId: "p-x" })).status).toBe(
+			404,
+		);
+	});
+
+	it("archive in batch skips what is in use with its reasons; the single route refuses it too", async () => {
+		const pending = msg(t[1], "pending");
+		expect((await call(owner, "POST", `/conversations/${t[2]}/archive`)).status).toBe(200);
+		events.length = 0;
+		const r = await call(owner, "POST", "/conversations/archive", {
+			ids: [t[0], t[1], t[2], MISSING, t[0]],
+		});
+		expect(r.status).toBe(200);
+		expect(sorted(r.body)).toEqual(
+			sorted({
+				done: [t[0], t[2]],
+				skipped: [
+					{ id: t[1], reasons: ["message-active"] },
+					{ id: MISSING, reasons: ["not-found"] },
+				],
+			}),
+		);
+		expect(events.filter((e) => e.type === "conversation")).toHaveLength(2);
+		const one = await call(owner, "POST", `/conversations/${t[1]}/archive`);
+		expect(one.status).toBe(409);
+		expect(one.body).toEqual({ error: "in-use", reasons: ["message-active"] });
+		// Another account's batch finds none of them.
+		expect(
+			(await call({ user: OTHER }, "POST", "/conversations/archive", { ids: [t[3]] })).body,
+		).toEqual({ done: [], skipped: [{ id: t[3], reasons: ["not-found"] }] });
+		expect(count("conversations WHERE id = ? AND archived_at IS NULL", t[3])).toBe(1);
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(pending);
+	});
+
+	it("delete in batch takes only archived topics nothing holds; the rest is reported", async () => {
+		msg(t[0]);
+		const asking = msg(t[2]);
+		db.prepare(
+			"INSERT INTO agent_questions (owner_user_id, agent, message_id, request, state) VALUES (?, 'bea', ?, '{}', 'open')",
+		).run(OWNER, asking);
+		events.length = 0;
+		const r = await call(owner, "POST", "/conversations/delete", { ids: [t[0], t[2], t[3]] });
+		expect(sorted(r.body)).toEqual(
+			sorted({
+				done: [t[0]],
+				skipped: [
+					{ id: t[2], reasons: ["question-open"] },
+					{ id: t[3], reasons: ["not-archived"] },
+				],
+			}),
+		);
+		expect(count("conversations WHERE id = ?", t[0])).toBe(0);
+		expect(count("agent_messages WHERE conversation_id = ?", t[0])).toBe(0);
+		expect(count("agent_messages WHERE conversation_id = ?", t[2])).toBe(1);
+		expect(events.filter((e) => e.type === "deleted")).toHaveLength(1);
+		// Done: the same batch again reports it as gone.
+		expect(
+			(await call(owner, "POST", "/conversations/delete", { ids: [t[0]] })).body.skipped,
+		).toEqual([{ id: t[0], reasons: ["not-found"] }]);
+	});
+
+	it("«marcar todo como visto» reads each live topic up to what it lists, never to now", async () => {
+		const past = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+		msg(t[3], "done", { finished: past(30), result: "r" });
+		msg(t[3], "done", { from: "bea", to: "owner", created: past(20) });
+		msg(t[4], "done", { finished: past(10), result: "r" });
+		const inArchived = msg(t[1], "done", { finished: past(5), result: "r" });
+		expect((await call(owner, "POST", `/conversations/${t[1]}/archive`)).status).toBe(200);
+		const unseen = async () =>
+			(await call(owner, "GET", "/inbox")).body.results
+				.filter((m: MessageRowT) => m.project_id === PB)
+				.map((m: MessageRowT) => m.id);
+		expect((await unseen()).length).toBe(2);
+		const r = await call(owner, "POST", "/conversations/read", { projectId: PB });
+		expect(sorted(r.body)).toEqual(sorted({ done: [t[3], t[4]], skipped: [] }));
+		const readAt = (id: string) =>
+			(db.prepare("SELECT read_at FROM conversations WHERE id = ?").get(id) as { read_at: string })
+				.read_at;
+		// The newest listed event (the agent's message, 20 s ago), not the time of the call.
+		expect(Date.parse(readAt(t[3]))).toBeLessThan(Date.now() - 15_000);
+		expect(Date.parse(readAt(t[3]))).toBeGreaterThan(Date.now() - 25_000);
+		expect(Date.parse(readAt(t[4]))).toBeLessThan(Date.now() - 5_000);
+		expect(await unseen()).toEqual([]);
+		// The archived topic is not touched; nothing left: nothing done.
+		expect(readAt(t[1])).toBeNull();
+		expect(row(inArchived).state).toBe("done");
+		expect((await call(owner, "POST", "/conversations/read", {})).body.done).not.toContain(t[3]);
+		// Something new lands: it is unseen again, and only it is.
+		msg(t[3], "done", { finished: past(1), result: "r" });
+		expect((await unseen()).length).toBe(1);
+		expect((await call(owner, "POST", "/conversations/read", {})).body.done).toEqual([t[3]]);
+		expect(await unseen()).toEqual([]);
+	});
+
+	it("review in batch: only uncertain; ids report what they skip; `all` takes every one not reviewed", async () => {
+		const [u1, u2, u3] = [msg(t[4], "uncertain"), msg(t[4], "uncertain"), msg(null, "uncertain")];
+		const done = msg(t[4]);
+		events.length = 0;
+		const r = await call(owner, "POST", "/messages/review", { ids: [u1, done, 999_999, u1] });
+		expect(r.body).toEqual({
+			done: [u1],
+			skipped: [
+				{ id: done, reasons: ["not-uncertain"] },
+				{ id: 999_999, reasons: ["not-found"] },
+			],
+		});
+		expect(events).toEqual([{ owner: OWNER, type: "message", id: u1 }]);
+		// Another account's ids are not found.
+		expect((await call({ user: OTHER }, "POST", "/messages/review", { ids: [u2] })).body).toEqual({
+			done: [],
+			skipped: [{ id: u2, reasons: ["not-found"] }],
+		});
+		const all = await call(owner, "POST", "/messages/review", { all: true });
+		expect(all.body.done).toEqual(expect.arrayContaining([u2, u3]));
+		expect(all.body.done).not.toContain(u1);
+		expect(row(u2)).toMatchObject({ state: "uncertain" });
+		expect((await call(owner, "GET", "/inbox")).body.totals.interrupted).toBe(0);
+	});
+
+	it("the inbox: real totals past the page of 200, and the tasks awaiting the person per project", async () => {
+		const many = Array.from({ length: 205 }, () => msg(t[4], "uncertain"));
+		db.prepare(
+			`INSERT INTO tasks (owner_user_id, project_id, title, status, created_by, updated_by)
+			 VALUES (?, ?, 'revisar', 'review', 'owner', 'owner')`,
+		).run(OWNER, PB);
+		const box = (await call(owner, "GET", "/inbox")).body;
+		expect(box.action.interrupted).toHaveLength(200);
+		expect(box.totals.interrupted).toBe(205);
+		expect(box.tasksAwaiting).toContainEqual({ projectId: PB, count: 1 });
+		expect(box.count).toBe(
+			box.totals.questions + box.totals.interrupted + box.totals.tasksAwaiting,
+		);
+		expect(box.totals.results).toBeGreaterThanOrEqual(box.results.length);
+		// An archived project's tasks are not waiting for anyone.
+		db.prepare(
+			"UPDATE projects SET archived_at = '2026-01-01T00:00:00.000Z' WHERE project_id = ?",
+		).run(PB);
+		expect(
+			(await call(owner, "GET", "/inbox")).body.tasksAwaiting.find(
+				(x: { projectId: string }) => x.projectId === PB,
+			),
+		).toBeUndefined();
+		db.prepare("UPDATE projects SET archived_at = NULL WHERE project_id = ?").run(PB);
+		expect((await call(owner, "POST", "/messages/review", { ids: many })).body.done).toHaveLength(
+			205,
+		);
 	});
 });
 

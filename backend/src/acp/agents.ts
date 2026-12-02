@@ -1585,6 +1585,48 @@ export class AcpAgents {
 		return this.published(r.results[0]);
 	}
 
+	/**
+	 * `review` in batch, one statement: the ids named, or `all` the
+	 * interruptions not reviewed yet (by the partial unreviewed index). Only
+	 * `uncertain`; one already reviewed is done again. What was skipped gets
+	 * its reason from one SELECT: `not-found` or `not-uncertain`.
+	 */
+	async reviewMany(
+		ownerUserId: string,
+		ids: number[] | "all",
+	): Promise<{ done: number[]; skipped: Array<{ id: number; reasons: string[] }> }> {
+		const r =
+			ids === "all"
+				? await dbQuery<MessageRow>(
+						// By the partial index of the runs nobody reviewed: the reviewed
+						// ones stay `uncertain` for ever and would otherwise be walked.
+						`UPDATE agent_messages INDEXED BY idx_agent_messages_unreviewed SET reviewed_at = ${NOW}
+						 WHERE owner_user_id = ? AND state = 'uncertain' AND reviewed_at IS NULL RETURNING *`,
+						[ownerUserId],
+					)
+				: await dbQuery<MessageRow>(
+						`UPDATE agent_messages SET reviewed_at = COALESCE(reviewed_at, ${NOW})
+						 WHERE owner_user_id = ? AND id IN (SELECT value FROM json_each(?)) AND state = 'uncertain' RETURNING *`,
+						[ownerUserId, JSON.stringify(ids)],
+					);
+		for (const row of r.results) this.published(row);
+		const done = r.results.map((m) => m.id);
+		const rest = ids === "all" ? [] : ids.filter((id) => !done.includes(id));
+		if (!rest.length) return { done, skipped: [] };
+		const found = await dbQuery<{ id: number }>(
+			"SELECT id FROM agent_messages WHERE owner_user_id = ? AND id IN (SELECT value FROM json_each(?))",
+			[ownerUserId, JSON.stringify(rest)],
+		);
+		const exists = new Set(found.results.map((m) => Number(m.id)));
+		return {
+			done,
+			skipped: rest.map((id) => ({
+				id,
+				reasons: [exists.has(id) ? "not-uncertain" : "not-found"],
+			})),
+		};
+	}
+
 	// ── Questions (ACP elicitation, e.g. AskUserQuestion) ─────────────────
 	// Durable: a question survives the browser, the backend and the runner. The
 	// ACP request that waits for the answer lives only in the runner, so a
