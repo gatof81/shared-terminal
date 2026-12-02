@@ -740,8 +740,8 @@
 	background: transparent;
 	box-shadow: 0 0 0 2px transparent;
 	transition:
-		background 600ms ease-out,
-		box-shadow 600ms ease-out;
+		background var(--dur-flash) var(--ease-out),
+		box-shadow var(--dur-flash) var(--ease-out);
 }
 .acp-msg-flash:focus {
 	outline: none;

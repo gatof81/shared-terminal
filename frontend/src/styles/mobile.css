@@ -44,7 +44,7 @@
     width: min(380px, calc(100vw - 44px));
     z-index: var(--z-drawer);
     transform: translateX(-100%);
-    transition: transform 0.2s ease;
+    /* Its transition (the drawer curve, reduced motion): motion.css. */
     box-shadow: 4px 0 16px rgba(0, 0, 0, 0.4);
   }
   main.sidebar-open #sidebar {

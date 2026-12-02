@@ -70,6 +70,14 @@ interface Entry {
 
 const stack: Entry[] = [];
 
+// Whether the last input was a key (and not a pointer): a dialog that a key
+// opened shows at once (open() marks it .from-keyboard).
+let lastInputWasKey = false;
+if (typeof document !== "undefined") {
+	document.addEventListener("keydown", () => (lastInputWasKey = true), true);
+	document.addEventListener("pointerdown", () => (lastInputWasKey = false), true);
+}
+
 /** True while at least one dialog is open — app-level key handlers defer to it. */
 export function isAnyDialogOpen(): boolean {
 	return stack.length > 0;
@@ -237,6 +245,9 @@ class DialogImpl implements Dialog {
 
 	open(opener?: Element | null): void {
 		if (this.isOpen()) return;
+		// Opened by a key (Enter on a control): shown at once, no entrance
+		// movement or fade (motion.css, DESIGN.md §12 — a keyboard action never waits).
+		this.el.classList.toggle("from-keyboard", lastInputWasKey);
 		const active = document.activeElement;
 		const entry: Entry = {
 			dialog: this,
