@@ -539,7 +539,10 @@ function render(): void {
 		);
 	else
 		nodes.push(
-			...activityNodes(byTopic, resultsMore ? { archived: read - results.length, total: t?.results } : null),
+			...activityNodes(
+				byTopic,
+				resultsMore ? { archived: read - results.length, total: t?.results } : null,
+			),
 		);
 	const focusWasIn = list.contains(document.activeElement);
 	syncChildren(list, nodes);

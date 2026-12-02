@@ -55,9 +55,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		await activity(page);
 		const panel = page.locator(PANEL);
 		// The tab counts the topics listed, «+» for what is past the page; the list says it was cut.
-		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText(
-			"Actividad · 1+ temas",
-		);
+		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText("Actividad · 1+ temas");
 		await expect(panel.locator(".acp-ib-topicrow")).toHaveCount(1);
 		await expect(panel.locator(".acp-inbox-note")).toHaveText(
 			"Se muestran los temas de los 200 resultados sin ver más antiguos, de 2. Al marcarlos como leídos aparecen los siguientes.",
@@ -115,9 +113,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		await page.getByRole("menuitem", { name: "Silenciar tema" }).click();
 		await expect(toast(page, MUTED)).toBeVisible();
 		await expect(row).toHaveCount(0);
-		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText(
-			"Actividad · 1 tema",
-		);
+		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText("Actividad · 1 tema");
 		await app.escape();
 		// The rail: the icon, and still bold — its own news are kept.
 		const conv = page.locator(".rail-body .rail-conv", { hasText: "Mejoras del backend" });

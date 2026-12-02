@@ -134,9 +134,7 @@ test.describe("Pendientes: two tabs", () => {
 		await menu.getByRole("menuitem", { name: "Marcar como leído" }).click();
 		await expect(row).toHaveCount(0);
 		await expect(panel.locator(".acp-ib-topicrow")).toHaveCount(1);
-		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText(
-			"Actividad · 1 tema",
-		);
+		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText("Actividad · 1 tema");
 		expect(backend.readMarks).toEqual({ [CONV_IDS.ui]: [at(900)] });
 		await expect(
 			page.locator("#toast .toast-item", { hasText: "«Rediseño de UI/UX» marcado como leído" }),
