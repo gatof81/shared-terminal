@@ -15,6 +15,11 @@
  *      every pending migration in `schema_migrations`, new tables empty, no
  *      foreign key violation, `integrity_check` ok.
  *
+ * A pending migration that rewrites existing data on purpose declares the
+ * columns (`Migration.changes`): those are left out of the hash, the count
+ * must still match and every other column stays identical, and the report
+ * says how many rows changed — the number only.
+ *
  * Output is counts, hashes and verdicts ONLY — never a row, a column value
  * or an SQLite error that could echo one (`env_vars`, secret blobs and
  * password hashes are in these tables). No network, never `DB_PATH`.
@@ -29,7 +34,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { readManifest, verifyBackupDatabase } from "./backup.js";
-import { closeDb, MIGRATIONS, migrateDb, openDb } from "./db.js";
+import { closeDb, MIGRATIONS, type Migration, migrateDb, openDb } from "./db.js";
 import { fkViolations, integrityOk, openSnapshot, quoteIdent, tableNames } from "./dbSnapshot.js";
 
 // ── Report ──────────────────────────────────────────────────────────────────
@@ -47,6 +52,10 @@ export interface TableCheck {
 	rowsAfter: number;
 	hashBefore: string;
 	hashAfter: string;
+	/** Columns the pending migrations declare they rewrite, left out of the hash. */
+	declared: string[];
+	/** Rows whose pre-existing content changed; null when nothing is declared on the table. */
+	rowsChanged: number | null;
 	ok: boolean;
 }
 
@@ -69,6 +78,8 @@ export interface CheckReport {
 export interface CheckOptions {
 	/** The migration run on the copy; defaults to the real `migrateDb`. Tests inject one. */
 	migrate?: () => Promise<void>;
+	/** The migrations judged (latest, ledger, declarations); defaults to `MIGRATIONS`. Tests inject one. */
+	migrations?: readonly Migration[];
 }
 
 /** The ledger is judged apart: it must change. */
@@ -79,7 +90,8 @@ export async function runMigrateCheck(
 	opts: CheckOptions = {},
 ): Promise<CheckReport> {
 	const { manifest, snapshot } = await readBackup(backupDir);
-	const latest = Math.max(...MIGRATIONS.map((m) => m.version));
+	const migrations = opts.migrations ?? MIGRATIONS;
+	const latest = Math.max(...migrations.map((m) => m.version));
 	// The gate is for whatever this build adds over the backup: a backup
 	// already at the build's latest version has nothing to prove.
 	if (manifest.schemaVersion >= latest) {
@@ -94,21 +106,34 @@ export async function runMigrateCheck(
 		await fs.copyFile(snapshot, file);
 		await fs.chmod(file, 0o600);
 
+		// Only what the PENDING migrations declare is exempt: a declaration of
+		// an already-applied migration says nothing about this run.
+		const declared = new Map<string, Set<string>>();
+		for (const m of migrations)
+			if (m.version > manifest.schemaVersion)
+				for (const c of m.changes ?? [])
+					declared.set(c.table, (declared.get(c.table) ?? new Set()).add(c.column));
+
 		// Before.
 		db = openSnapshot(file);
 		const columns = new Map<string, string[]>();
 		const tables: TableCheck[] = [];
+		const rowsBefore = new Map<string, string[]>();
 		for (const name of tableNames(db)) {
 			const cols = columnsOf(db, name);
 			columns.set(name, cols);
 			if (name === LEDGER) continue;
-			const { rows, hash } = digest(db, name, cols);
+			const exempt = cols.filter((c) => declared.get(name)?.has(c));
+			const { rows, hash } = digest(db, name, kept(cols, exempt));
+			if (exempt.length > 0) rowsBefore.set(name, rowDigests(db, name, cols));
 			tables.push({
 				name,
 				rowsBefore: rows,
 				rowsAfter: 0,
 				hashBefore: hash,
 				hashAfter: "",
+				declared: exempt,
+				rowsChanged: null,
 				ok: true,
 			});
 		}
@@ -133,15 +158,18 @@ export async function runMigrateCheck(
 				failures.push(`${t.name}: the table is gone`);
 				continue;
 			}
-			const kept = columnsOf(db, t.name);
-			if (!columns.get(t.name)!.every((c) => kept.includes(c))) {
+			const now = columnsOf(db, t.name);
+			const cols = columns.get(t.name)!;
+			if (!cols.every((c) => now.includes(c))) {
 				t.ok = false;
 				failures.push(`${t.name}: a pre-existing column is gone`);
 				continue;
 			}
-			const { rows, hash } = digest(db, t.name, columns.get(t.name)!);
+			const { rows, hash } = digest(db, t.name, kept(cols, t.declared));
 			t.rowsAfter = rows;
 			t.hashAfter = hash;
+			const before = rowsBefore.get(t.name);
+			if (before) t.rowsChanged = changedRows(before, rowDigests(db, t.name, cols));
 			if (rows !== t.rowsBefore || hash !== t.hashBefore) {
 				t.ok = false;
 				failures.push(`${t.name}: content of the pre-existing columns changed`);
@@ -162,7 +190,7 @@ export async function runMigrateCheck(
 		const versions = (
 			db.prepare(`SELECT version FROM ${LEDGER}`).all() as Array<{ version: number }>
 		).map((r) => r.version);
-		for (const m of MIGRATIONS)
+		for (const m of migrations)
 			if (m.version > manifest.schemaVersion && !versions.includes(m.version))
 				failures.push(`schema_migrations: v${m.version} not recorded`);
 		const foreignKeys = fkViolations(db);
@@ -200,6 +228,10 @@ async function readBackup(dir: string) {
 	}
 }
 
+function kept(cols: string[], exempt: string[]): string[] {
+	return cols.filter((c) => !exempt.includes(c));
+}
+
 function columnsOf(db: DatabaseSync, table: string): string[] {
 	return (db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all() as Array<{ name: string }>)
 		.map((c) => c.name)
@@ -207,11 +239,15 @@ function columnsOf(db: DatabaseSync, table: string): string[] {
 }
 
 /**
- * Rows and a SHA-256 over the given columns, in an order that depends on them
- * alone. Type and bytes of each value: node:sqlite reads a TEXT only up to its
- * first NUL, and an integer past 2^53 not at all.
+ * Type and bytes of each value of the given columns, per row: node:sqlite
+ * reads a TEXT only up to its first NUL, and an integer past 2^53 not at all.
+ * Sorted on those values, so the order depends on the content alone.
  */
-function digest(db: DatabaseSync, table: string, cols: string[]): { rows: number; hash: string } {
+function rowValues(
+	db: DatabaseSync,
+	table: string,
+	cols: string[],
+): Array<Array<string | Uint8Array>> {
 	const values = cols.flatMap((c) => [
 		`typeof(${quoteIdent(c)})`,
 		`CAST(${quoteIdent(c)} AS BLOB)`,
@@ -221,15 +257,49 @@ function digest(db: DatabaseSync, table: string, cols: string[]): { rows: number
 			`SELECT ${values.map((v, i) => `${v} AS v${i}`).join(", ")} FROM ${quoteIdent(table)} ORDER BY ${values.map((_, i) => i + 1).join(", ")}`,
 		)
 		.all() as Array<Record<string, string | Uint8Array | null>>;
+	return rows.map((r) => values.map((_, i) => r[`v${i}`] ?? ""));
+}
+
+function feed(h: ReturnType<typeof createHash>, row: Array<string | Uint8Array>): void {
+	for (const v of row) {
+		h.update(`${v.length}:`);
+		h.update(v);
+	}
+}
+
+/** Rows and a SHA-256 over the given columns. */
+function digest(db: DatabaseSync, table: string, cols: string[]): { rows: number; hash: string } {
+	const rows = rowValues(db, table, cols);
 	const h = createHash("sha256");
 	h.update(`${table}\n${cols.join(",")}\n`);
-	for (const r of rows)
-		for (const [i] of values.entries()) {
-			const v = r[`v${i}`] ?? "";
-			h.update(`${v.length}:`);
-			h.update(v);
-		}
+	for (const r of rows) feed(h, r);
 	return { rows: rows.length, hash: h.digest("hex") };
+}
+
+/** One SHA-256 per row over the given columns; never printed. */
+function rowDigests(db: DatabaseSync, table: string, cols: string[]): string[] {
+	return rowValues(db, table, cols).map((r) => {
+		const h = createHash("sha256");
+		feed(h, r);
+		return h.digest("hex");
+	});
+}
+
+/**
+ * Rows of `before` with no identical row left in `after` (a multiset
+ * difference: tables need not have a key). Counts equal, it is also the
+ * number of rows the migration rewrote.
+ */
+function changedRows(before: string[], after: string[]): number {
+	const left = new Map<string, number>();
+	for (const d of after) left.set(d, (left.get(d) ?? 0) + 1);
+	let changed = 0;
+	for (const d of before) {
+		const n = left.get(d) ?? 0;
+		if (n > 0) left.set(d, n - 1);
+		else changed++;
+	}
+	return changed;
 }
 
 // ── Output ──────────────────────────────────────────────────────────────────
@@ -242,7 +312,7 @@ export function formatReport(dir: string, r: CheckReport): string {
 	const w = Math.max(...r.tables.map((t) => t.name.length), 5);
 	for (const t of r.tables) {
 		out.push(
-			`  ${t.name.padEnd(w)}  rows ${t.rowsBefore} → ${t.rowsAfter}  sha256 ${t.hashBefore} → ${t.hashAfter === t.hashBefore ? "same" : t.hashAfter}  ${t.ok ? "OK" : "FAIL"}`,
+			`  ${t.name.padEnd(w)}  rows ${t.rowsBefore} → ${t.rowsAfter}  sha256 ${t.hashBefore} → ${t.hashAfter === t.hashBefore ? "same" : t.hashAfter}${t.rowsChanged === null ? "" : `  declared ${t.declared.join(",")}: ${t.rowsChanged} row(s) changed`}  ${t.ok ? "OK" : "FAIL"}`,
 		);
 	}
 	out.push(`  schema_migrations: ${r.ledger.versions} version(s), max v${r.ledger.max}`);

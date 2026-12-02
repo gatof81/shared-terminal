@@ -430,10 +430,18 @@ export async function dbBatch(statements: string[]): Promise<void> {
 // The table/column design rationale comments live with the migration that
 // introduced them — they are the durable documentation for the schema.
 
-interface Migration {
+export interface Migration {
 	version: number;
 	description: string;
 	apply: () => Promise<void>;
+	/**
+	 * Pre-existing columns this migration rewrites ON PURPOSE (a backfill).
+	 * `db:migrate-check` keeps every other column of every row byte-identical
+	 * and the row counts equal, but leaves these out of the hash and only
+	 * reports how many rows changed. Undeclared, any change to existing data
+	 * fails the release gate — which is the point: declaring is a decision.
+	 */
+	changes?: ReadonlyArray<{ table: string; column: string }>;
 }
 
 /** ALTER TABLE … ADD COLUMN, tolerating "already exists". SQLite has no
@@ -1248,6 +1256,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		// archived now. Idempotent; nothing is deleted.
 		version: 36,
 		description: "ACP: archiving a project archives its conversations",
+		changes: [{ table: "conversations", column: "archived_at" }],
 		apply: async () => {
 			await dbQuery(`CREATE TRIGGER IF NOT EXISTS trg_conversations_project_archive
 				AFTER UPDATE OF archived_at ON projects WHEN NEW.archived_at IS NOT NULL
