@@ -290,6 +290,10 @@ test.describe("visual", () => {
 		await answer.locator(".md-media").scrollIntoViewIfNeeded();
 		await expect(answer.locator(".md-media")).toHaveAttribute("data-state", "ok");
 		await expect(answer.locator('.md-tile[data-state="ok"]')).toHaveCount(4);
+		// What was on screen is marked read: the shot waits for the rail to say so
+		// (wide, where the rail shows), else its count depends on that answer's timing.
+		if (!app.mobile)
+			await expect(page.locator(".rail-conv[aria-current] .rail-unread")).toHaveCount(0);
 		await shot(page, "topic-shared");
 	});
 
