@@ -246,7 +246,7 @@ class DialogImpl implements Dialog {
 	open(opener?: Element | null): void {
 		if (this.isOpen()) return;
 		// Opened by a key (Enter on a control): shown at once, no entrance
-		// movement (motion.css, DESIGN.md §12 — a keyboard action never waits).
+		// movement or fade (motion.css, DESIGN.md §12 — a keyboard action never waits).
 		this.el.classList.toggle("from-keyboard", lastInputWasKey);
 		const active = document.activeElement;
 		const entry: Entry = {

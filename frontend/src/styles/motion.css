@@ -5,8 +5,8 @@
    interruptible: a reversal starts from where it is). Never animated: the
    Terminal / Files / Git switch, anything that holds or sizes the
    terminal, new messages, per-recipient states, what the keyboard opens
-   (a dialog opened by a key — dialog.ts marks it .from-keyboard — only
-   fades in --dur-instant). */
+   (a dialog opened by a key — dialog.ts marks it .from-keyboard — shows at
+   once). */
 
 /* ── Dialog (centred): in with opacity + scale .97→1, out with opacity ── */
 .modal {
@@ -131,14 +131,15 @@
   }
 }
 
-/* ── Opened by a key: shown at once, a --dur-instant fade at most ── */
+/* ── Opened by a key: shown at once, nothing animates ── */
 .modal.from-keyboard.open > .modal-card,
 .modal.from-keyboard.open > .action-menu-anchored {
-  transition: opacity var(--dur-instant) var(--ease-out);
+  transition: none;
 }
 @starting-style {
   .modal.from-keyboard.open > .modal-card,
   .modal.from-keyboard.open > .action-menu-anchored {
+    opacity: 1;
     transform: none;
   }
 }
