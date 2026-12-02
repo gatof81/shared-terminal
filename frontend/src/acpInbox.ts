@@ -457,9 +457,11 @@ function render(): void {
 	);
 	const results = box?.results ?? [];
 	const byTopic = new Map<string, AcpMessage[]>();
+	// /inbox lists only results of live topics; one without a topic (never
+	// sent) would have no read mark to set, so it is not a row.
 	for (const m of results) {
-		const k = m.conversation_id ?? "";
-		byTopic.set(k, [...(byTopic.get(k) ?? []), m]);
+		const k = m.conversation_id;
+		if (k) byTopic.set(k, [...(byTopic.get(k) ?? []), m]);
 	}
 	let tasks = 0;
 	for (const n of tasksAwaiting.values()) tasks += n;
@@ -572,9 +574,9 @@ function activityNodes(byTopic: Map<string, AcpMessage[]>, capped: boolean): HTM
 	for (const [cid, ms] of byTopic) {
 		const first = ms[0]!;
 		const last = ms[ms.length - 1]!;
-		const target: GoTarget = {
+		const target: GoTarget & { conversationId: string } = {
 			id: first.id,
-			conversationId: cid || null,
+			conversationId: cid,
 			projectId: first.project_id ?? null,
 			agent: first.to_id,
 		};
@@ -610,7 +612,11 @@ function activityNodes(byTopic: Map<string, AcpMessage[]>, capped: boolean): HTM
  * One topic with news: its title, who answered, «N resultados · hace X», the
  * newest result's first line, its ⋯ (Marcar como leído) and «Abrir ›».
  */
-function topicRow(target: GoTarget, title: string, ms: AcpMessage[]): HTMLElement {
+function topicRow(
+	target: GoTarget & { conversationId: string },
+	title: string,
+	ms: AcpMessage[],
+): HTMLElement {
 	const last = ms[ms.length - 1]!;
 	const at = last.finished_at ?? last.created_at;
 	const who = [...new Set(ms.map((m) => `@${m.to_id}`))];
@@ -642,7 +648,7 @@ function topicRow(target: GoTarget, title: string, ms: AcpMessage[]): HTMLElemen
 				opener: more,
 				items: [{ id: "read", label: "Marcar como leído" }],
 				onPick: (id) => {
-					if (id === "read") markRead(target.conversationId!, title, ms, more, status);
+					if (id === "read") markRead(target.conversationId, title, ms, more, status);
 				},
 			}),
 		);
