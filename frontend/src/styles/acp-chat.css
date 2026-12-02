@@ -276,7 +276,8 @@
 .acp-md,
 .acp-msg-result {
 	overflow-wrap: anywhere;
-	font-size: 0.9rem;
+	font-size: var(--fs-base);
+	line-height: var(--lh-read);
 }
 .acp-md .chat-md > :first-child,
 .acp-msg-result .chat-md > :first-child {
