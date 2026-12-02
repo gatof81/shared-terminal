@@ -33,8 +33,10 @@ Thumbs.db
 .issues/
 REVIEW.md
 
-# Claude Code worktrees / local agent state — never commit
-.claude/
+# Claude Code worktrees / local agent state — never commit. Only the
+# project's skills (.claude/skills/) are versioned; settings stay local.
+.claude/*
+!.claude/skills/
 
 # Local environment artifacts that leak into the workspace when the dev
 # sandbox runs with $HOME or $XDG_CONFIG_HOME resolving here. Neither
