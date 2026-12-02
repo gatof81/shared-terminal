@@ -63,8 +63,8 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  min-width: 18px;
+  height: 20px;
+  min-width: 20px;
   box-sizing: border-box;
   justify-content: center;
   padding: 0 6px;
@@ -72,18 +72,14 @@
   font-size: 11px;
   font-weight: 700;
 }
+/* The one number in the app's signals: what waits for the person. */
 .psig-waits {
   background: rgba(var(--c-warn-rgb), 0.16);
   color: var(--c-warn);
 }
-.psig-results {
-  background: var(--c-accent-bg);
-  color: var(--c-accent);
-}
-.psig-none {
-  flex: none;
-  font-size: 0.72rem;
-  color: var(--c-muted);
+/* News not seen yet: the name in bold, never a number. */
+.psig-news .project-row-name {
+  font-weight: 700;
 }
 /* ── Sidebar tree (sessionCore.ts renderGroupedSessions) ──
    Three foldable sections — Proyectos, Agentes sin proyecto, Sesiones —
@@ -526,20 +522,12 @@ body.project-page-on #actions-btn {
     opacity: 1;
   }
 }
-/* A section with something waiting (Proyectos: folded): "●N" instead of the count. */
+/* A folded section with something waiting: the warn pill instead of the count. */
 .sgroup-head:has(.sgroup-asks) .sgroup-count {
   display: none;
 }
 .sidebar-tree .sgroup-asks {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
   margin-right: 4px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(var(--c-warn-rgb), 0.16);
-  font-size: 11px;
 }
 /* The phone's drawer (UX iter3 §1, mobile): one-line rows of 48 px — the
    project headings too — so every row is a comfortable target and none

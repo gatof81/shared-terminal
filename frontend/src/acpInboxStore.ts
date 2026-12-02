@@ -2,7 +2,7 @@
 // one copy for the tab, read by the socket's first signal (acpLive.ts: its
 // hello, or `down`), re-read (debounced) on every /ws/acp frame that can
 // change it — a row written, a question — and polled slowly while the socket
-// is down. Hidden, a re-read is only noted: one read when the tab shows. The rail's attention row, the header's counter
+// is down. Hidden, a re-read is only noted: one read when the tab shows. The project rows, the rail, the header's counter
 // and the inbox panel all read it here, so they never disagree.
 
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";

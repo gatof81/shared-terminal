@@ -498,13 +498,16 @@ export function budgetText(b: TaskBudget | null): { text: string; spent: boolean
 		: { text: `${b.used}/${b.limit} pedidos`, spent: false };
 }
 
-/** The rail's line under «Tablero». */
+/**
+ * The rail's line under «Tablero» (#893 R-A §1): what waits for the person's
+ * approval, in warn; else the open and blocked counts, muted.
+ */
 export function summaryText(s: AcpTaskSummary): { text: string; warn: boolean } {
+	if (s.awaitingOwner > 0) return { text: `${s.awaitingOwner} por aprobar`, warn: true };
 	if (s.open === 0) return { text: "Sin tareas abiertas", warn: false };
 	const parts = [`${s.open} ${s.open === 1 ? "abierta" : "abiertas"}`];
 	if (s.blocked) parts.push(`${s.blocked} ${s.blocked === 1 ? "bloqueada" : "bloqueadas"}`);
-	if (s.awaitingOwner) parts.push(`${s.awaitingOwner} por aprobar`);
-	return { text: parts.join(" · "), warn: s.blocked > 0 || s.awaitingOwner > 0 };
+	return { text: parts.join(" · "), warn: false };
 }
 
 // ── A task's detail ─────────────────────────────────────────────────────────
