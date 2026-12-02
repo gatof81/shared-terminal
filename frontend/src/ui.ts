@@ -67,7 +67,9 @@ export function errorState(
 	detail?: string,
 ): HTMLElement {
 	const box = el("div", "state-card");
-	box.setAttribute("role", "alert");
+	// status, not alert: the views rebuild this box on every repaint, and an
+	// alert is announced again each time it is inserted.
+	box.setAttribute("role", "status");
 	if (detail) box.title = detail;
 	box.append(el("h3", undefined, title), el("p", undefined, text));
 	box.append(button("Reintentar", "btn sm primary", retry));
