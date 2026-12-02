@@ -6,7 +6,9 @@
 // and the inbox panel all read it here, so they never disagree.
 
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
+import { inboxOfLiveProjects } from "./acpModel.js";
 import { type AcpInbox, acpInbox } from "./api.js";
+import { projects, projectsLoaded } from "./projectDirectory.js";
 
 const DEBOUNCE_MS = 500;
 const POLL_MS = 15_000;
@@ -21,8 +23,23 @@ let loadedSinceSub = false;
 let dueOnShow = false;
 const listeners = new Set<() => void>();
 
+/** What the last read filtered for the project list it was filtered with. */
+let view: { src: AcpInbox; list: readonly unknown[]; box: AcpInbox } | null = null;
+
+/** The inbox without the results of archived projects (inboxOfLiveProjects). */
 export function inboxNow(): AcpInbox | null {
-	return inbox;
+	if (!inbox || !projectsLoaded()) return inbox;
+	const list = projects();
+	if (view?.src !== inbox || view.list !== list) {
+		const live = new Set(list.map((p) => p.projectId));
+		view = { src: inbox, list, box: inboxOfLiveProjects(inbox, live) };
+	}
+	return view.box;
+}
+
+/** The project list changed: whoever shows the inbox repaints (what it filters moved). */
+export function inboxProjectsChanged(): void {
+	if (inbox) for (const l of listeners) l();
 }
 
 /** Told after every read that answered. Returns the unsubscribe. */
@@ -67,6 +84,7 @@ export function resetInbox(): void {
 	timer = null;
 	dueOnShow = false;
 	inbox = null;
+	view = null;
 	for (const l of listeners) l();
 }
 

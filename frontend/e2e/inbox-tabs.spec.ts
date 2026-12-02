@@ -137,4 +137,53 @@ test.describe("Pendientes: two tabs", () => {
 		await expect(conv).not.toHaveClass(/\bhas-unread\b/);
 		expect(app.errors).toEqual([]);
 	});
+
+	test("the results of an archived project's live topics are not listed (#108, until R-B)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seedNews(backend);
+		// What the kit's acceptance leaves on every deploy: an archived project
+		// whose topic is live and has a result nobody saw. /inbox lists it.
+		const OLD = "6b1f2c3d-0000-4000-8000-0000000000aa";
+		const OLD_CONV = "c0000000-0000-4000-8000-0000000000aa";
+		backend.projects.push({
+			projectId: OLD,
+			ownerUserId: "u-alice",
+			name: "Aceptación vieja",
+			createdAt: at(-9000),
+			archivedAt: at(-100),
+		});
+		backend.acpConversations.push({
+			id: OLD_CONV,
+			projectId: OLD,
+			title: "Tema de aceptación",
+			createdAt: at(-9000),
+			archivedAt: null,
+			readAt: null,
+			recipients: null,
+		});
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: "@dev prueba",
+			state: "done",
+			result_text: "Resultado de aceptación.",
+			project_id: OLD,
+			conversation_id: OLD_CONV,
+			finished_at: at(1100),
+		});
+		await app.login("alice", landing(app.mobile));
+		await page.locator("#inbox-btn").click();
+		const panel = page.locator(PANEL);
+		const activity = panel.getByRole("tab", { name: /^Actividad/ });
+		await expect(activity).toHaveText("Actividad · 2 temas");
+		await activity.click();
+		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
+		await expect(panel.locator(".acp-ib-topictitle")).toHaveText([
+			"Mejoras del backend",
+			"Rediseño de UI/UX",
+		]);
+		expect(app.errors).toEqual([]);
+	});
 });
