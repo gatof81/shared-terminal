@@ -735,7 +735,10 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   Checked before the file is stored and again in the row's `INSERT … SELECT`: `413 quota-exceeded
   {quotaBytes, usedBytes, bytes}`, nothing half-written.
 - **Secrets**: a text type (md, txt, log, json, csv, svg) carrying a live value of the owner's project
-  secrets (§4d) is refused, `422 contains-secret` — not redacted: the bytes are the address.
+  secrets (§4d) is refused, `422 contains-secret` — not redacted: the bytes are the address. The
+  person's uploads too (decided with @architect on #905): no live value enters the library, which every
+  agent of the project reads; a credential goes to an agent as a project secret (§4d), and the
+  composer shows why an attachment was refused.
 - **Storage**: `<WORKSPACE_ROOT>/.shared/<sha256>` (0600, one per content). Upload → hash → fsync →
   rename → fsync the dir → row: every row has its file; a failure after the rename leaves a file
   without a row, which only the collection removes.
