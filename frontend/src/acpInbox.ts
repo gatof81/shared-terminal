@@ -26,7 +26,7 @@
 // (components/dialog.ts): over everything, `inert` underneath, so the
 // terminal under it keeps its box — opening or closing it sends no resize.
 
-import { inboxNow, onInbox, refreshInbox } from "./acpInboxStore.js";
+import { inboxNow, inboxRead, onInbox, refreshInbox } from "./acpInboxStore.js";
 import { liveBanner } from "./acpLiveBanner.js";
 import {
 	agentHue,
@@ -456,6 +456,11 @@ function render(): void {
 		byTime((m) => m.finished_at ?? m.created_at),
 	);
 	const results = box?.results ?? [];
+	// The cap is the backend's, on the page it sent: judged before the filter
+	// of archived projects' results, which can leave a full page empty while a
+	// live result waits past it (#108).
+	const read = inboxRead()?.results.length ?? 0;
+	const resultsCap = read >= INBOX_MAX ? { archived: read - results.length } : null;
 	const byTopic = new Map<string, AcpMessage[]>();
 	// /inbox lists only results of live topics; one without a topic (never
 	// sent) would have no read mark to set, so it is not a row.
@@ -475,7 +480,7 @@ function render(): void {
 		decideCount,
 		(box?.action.questions.length ?? 0) >= INBOX_MAX || interrupted.length >= INBOX_MAX,
 		byTopic.size,
-		results.length >= INBOX_MAX,
+		resultsCap !== null,
 	);
 	// A batch whose confirmation outlived its list (all reviewed elsewhere) has nothing to do.
 	if (batch && !batch.running && interrupted.length === 0) batch = null;
@@ -485,7 +490,7 @@ function render(): void {
 		nodes.push(keep("loading", 0, () => el("p", "acp-inbox-none", "Cargando…")));
 	else if ((tab ?? "decide") === "decide")
 		nodes.push(...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0));
-	else nodes.push(...activityNodes(byTopic, results.length >= INBOX_MAX));
+	else nodes.push(...activityNodes(byTopic, resultsCap));
 	const focusWasIn = list.contains(document.activeElement);
 	syncChildren(list, nodes);
 	// A row that left (reviewed, marked read) took the focus with it: keep it in the panel.
@@ -567,8 +572,11 @@ function tasksRow(pid: string, n: number): HTMLElement {
 	});
 }
 
-function activityNodes(byTopic: Map<string, AcpMessage[]>, capped: boolean): HTMLElement[] {
-	if (byTopic.size === 0)
+function activityNodes(
+	byTopic: Map<string, AcpMessage[]>,
+	capped: { archived: number } | null,
+): HTMLElement[] {
+	if (byTopic.size === 0 && !capped)
 		return [keep("none:activity", 0, () => el("p", "acp-inbox-none", "Nada nuevo"))];
 	const groups = new Groups();
 	for (const [cid, ms] of byTopic) {
@@ -595,16 +603,16 @@ function activityNodes(byTopic: Map<string, AcpMessage[]>, capped: boolean): HTM
 	}
 	// /inbox lists the OLDEST unseen results first (finished_at ascending):
 	// marking those read brings in the next ones.
-	if (capped)
-		nodes.push(
-			keep("capped", 0, () =>
-				el(
-					"p",
-					"acp-inbox-note",
-					`Se muestran los temas de los ${INBOX_MAX} resultados sin ver más antiguos; al marcarlos como leídos aparecen los siguientes.`,
-				),
-			),
-		);
+	// An archived project's result can be neither opened nor marked read, so it
+	// never leaves the page: say so instead of promising the next ones.
+	if (capped) {
+		const n = capped.archived;
+		const text =
+			n === 0
+				? `Se muestran los temas de los ${INBOX_MAX} resultados sin ver más antiguos; al marcarlos como leídos aparecen los siguientes.`
+				: `De los ${INBOX_MAX} resultados sin ver más antiguos, ${n === 1 ? "1 es" : `${n} son`} de proyectos archivados y no se ${n === 1 ? "puede" : "pueden"} abrir ni marcar como ${n === 1 ? "leído" : "leídos"}: puede haber resultados más nuevos que no aparecen acá. Buscalos en los temas de cada proyecto.`;
+		nodes.push(keep("capped", n, () => el("p", "acp-inbox-note", text)));
+	}
 	return nodes;
 }
 

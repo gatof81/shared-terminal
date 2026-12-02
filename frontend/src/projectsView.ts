@@ -42,7 +42,7 @@ import {
 	writeInTopic,
 } from "./acpConversation.js";
 import { closeInbox, configureInbox, mountInboxButton, resetInboxPanel } from "./acpInbox.js";
-import { resetInbox, startInbox } from "./acpInboxStore.js";
+import { inboxProjectsChanged, resetInbox, startInbox } from "./acpInboxStore.js";
 import { liveBanner } from "./acpLiveBanner.js";
 import { acpEntryByName, resetAcpAgents } from "./acpRegistry.js";
 import { resetReplyNotice, setReplyNoticeScreen } from "./acpReplyNotice.js";
@@ -145,7 +145,10 @@ async function loadProjects(): Promise<void> {
 			loadFailed: false,
 			canCreate: a.body.can.createProject.allowed,
 		});
-		changed = setProjects(a.body.projects) || changed;
+		if (setProjects(a.body.projects)) {
+			changed = true;
+			inboxProjectsChanged();
+		}
 		// A project archived elsewhere leaves «Seguir…» and «Recientes».
 		pruneRecents({ projects: new Set(a.body.projects.map((p) => p.projectId)) });
 	} else if (a?.code !== "stale") changed = setProjectsStatus({ loadFailed: true });
