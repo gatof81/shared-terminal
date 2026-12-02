@@ -671,7 +671,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 
 ## 18. Deuda conocida
 
-Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y los lotes 1 y 2) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella (#120 lote 1 y #121 lote 2 ya entraron: sus filas salieron); #122 lote 3 (nombres largos en el compositor, accesibilidad del tema); #123 lote 4 (motion); #135 lote 5 (refinamientos del tema); #112 R-B.
+Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y los lotes 1 y 2) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella (#120 lote 1, #121 lote 2 y #122 lote 3 ya entraron: sus filas salieron); #123 lote 4 (motion); #135 lote 5 (refinamientos del tema); #112 R-B.
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
@@ -685,8 +685,6 @@ Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y
 | CMP-9 | tres segmentados: `.acp-inbox-tabs` (`acp-topic.css`), `.files-seg` (`files.css`), `.tb-seg` (`board.css`) | por pantalla |
 | STA-1 | 76 líneas con `:hover` sin `(hover: hover)`, en `actions`, `admin`, `auth`, `board`, `chat`, `dialog`, `files`, `git`, `modal`, `projects`, `session-form`, `shell`, `terminal`, `terminal-panes`, `toast` y `tools` (`.css`) | por pantalla |
 | STA-10 | el punto de conexión siempre visible (`main.ts`), no solo con problema | H18, sin fecha |
-| CMP-10 | menú «@» (avatares aplastados), menú «+» (filas de dos formas, estado en 3 líneas), chips «Para» (sin tope, desbordan sin señal) | #122 |
-| A11Y-6, A11Y-5, A11Y-3 | tema: sin salto al compositor (18 paradas de Tab); la inicial del avatar se lee y los `article` no tienen nombre; anillo del navegador en `.acp-rs-check`, `.acp-link`, `#sidebar-toggle` | #122 |
 | A11Y-1 | nombre del agente `hsl(var(--acp-hue) 55% 62%)` (`acp-chat.css`, `terminal.css`): 3.76:1 en los tonos azul y violeta | #135 |
 | COL-6 | «Nuevos desde tu última visita» y «informe de interrupción» en ámbar, que es solo «te espera» | #135 |
 | PRF-6 | Pendientes: una tarjeta de ~190 px por pregunta en el teléfono; todo se renderiza (4.454 nodos con 120 preguntas) | #112 |
