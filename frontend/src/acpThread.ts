@@ -3167,7 +3167,13 @@ function dividerEl(): HTMLElement {
 /** The person's text as typed; a line that is only a `shared:` reference is the file. */
 function personText(body: string): HTMLElement {
 	const parts = personParts(body);
-	return parts ? personBody(parts) : typedBody(body);
+	if (!parts) return typedBody(body);
+	// Its text stretches read as the rest of the person's messages (H24).
+	return personBody(parts, (t) => {
+		const b = typedBody(t);
+		b.classList.replace("acp-msg-body", "acp-msg-text");
+		return b;
+	});
 }
 
 /** An agent's text (its answer, a consult, a system note): Markdown. */

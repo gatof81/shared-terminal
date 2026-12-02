@@ -8,12 +8,15 @@
 	flex-direction: column;
 	gap: var(--s-2, 0.5rem);
 }
-pre.acp-msg-text {
+/* A text stretch between files: as `.acp-msg-body.acp-typed` (H24), without
+   a scroll box of its own (there are files around it to scroll to). */
+.acp-msg-text {
 	margin: 0;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	font-family: inherit;
-	font-size: 0.9rem;
+	font-family: var(--font-ui);
+	font-size: var(--fs-base);
+	line-height: var(--lh-read);
 }
 
 .md-media-group {
