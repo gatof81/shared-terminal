@@ -36,13 +36,14 @@ test.describe("ACP composer: one surface", () => {
 		backend.enableConversations();
 	});
 
-	test("44 px at rest; the arrow sits at the bottom at any height; the field starts 12 px in", async ({
+	test("44 px at rest; the arrow sits at the bottom at any height; the field starts after 📎", async ({
 		app,
 		page,
 	}) => {
 		const { surface, input, send } = await openTopic(page, app);
 		expect(Math.round((await box(surface)).height)).toBe(44);
-		expect(Math.round((await box(input)).x - (await box(surface)).x)).toBe(13);
+		// 📎 (#894) is the first 44-px cell, inside the 1-px border.
+		expect(Math.round((await box(input)).x - (await box(surface)).x)).toBe(45);
 		const rest = await fromBottom(surface, send);
 		expect(Math.round((await box(send.locator(".acp-cbtn-face"))).width)).toBe(30);
 

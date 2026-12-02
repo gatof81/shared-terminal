@@ -2227,7 +2227,7 @@ export const acpProjectFeed = async (projectId: string, before?: number | null) 
 export const acpSend = (
 	to: string,
 	body: string,
-	opts: { conversationId: string; clientId?: string },
+	opts: { conversationId: string; clientId?: string; attachments?: number[] },
 ) =>
 	acpJson<AcpMessage>("/messages", {
 		method: "POST",
@@ -2236,6 +2236,7 @@ export const acpSend = (
 			body,
 			conversationId: opts.conversationId,
 			...(opts.clientId ? { clientId: opts.clientId } : {}),
+			...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
 		}),
 	});
 export const acpConversationFeed = async (id: string, before?: number | null) =>
@@ -2332,6 +2333,7 @@ export const acpPost = (
 	to: string[] | "team",
 	body: string,
 	clientId: string,
+	attachments: number[] = [],
 ) =>
 	acpJson<{ messages: AcpMessage[]; replayed?: boolean }>("/messages", {
 		method: "POST",
@@ -2340,6 +2342,7 @@ export const acpPost = (
 			...(to === "team" ? { team: true } : { to }),
 			body,
 			clientId,
+			...(attachments.length ? { attachments } : {}),
 		}),
 	});
 export const acpInbox = () => acpJson<AcpInbox>("/inbox");
@@ -2367,6 +2370,57 @@ export interface AcpSharedFile {
  * (`attachment`, sandboxed): the app builds the blob URL itself. A refusal
  * keeps its status (404 = deleted, foreign or missing; 429 = the read limit).
  */
+/**
+ * The person's upload of one file (an attachment), with its progress: XHR,
+ * since fetch reports no upload progress. `X-ST-Upload: 1` makes the
+ * multipart a preflighted request (the backend's CSRF guard). A refusal
+ * keeps `status`, `code` and the body (`quota-exceeded` brings its usage).
+ */
+export function acpUploadShared(
+	file: File,
+	conversationId: string | null,
+	onProgress: (percent: number) => void,
+): { done: Promise<AcpSharedFile>; abort: () => void } {
+	const xhr = new XMLHttpRequest();
+	const sentAuth = _loggedIn;
+	const sentEpoch = authEpoch;
+	const done = new Promise<AcpSharedFile>((resolve, reject) => {
+		const q = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : "";
+		xhr.open("POST", `${API_BASE}/acp/shared${q}`);
+		xhr.withCredentials = true;
+		xhr.setRequestHeader("X-ST-Upload", "1");
+		xhr.upload.addEventListener("progress", (e) => {
+			if (e.lengthComputable) onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+		});
+		xhr.addEventListener("load", () => {
+			let body: Record<string, unknown> = {};
+			try {
+				body = JSON.parse(xhr.responseText) as Record<string, unknown>;
+			} catch {
+				/* not JSON: the status says it */
+			}
+			if (xhr.status >= 200 && xhr.status < 300) {
+				onProgress(100);
+				resolve(body as unknown as AcpSharedFile);
+				return;
+			}
+			// The same stale-cookie rule as apiFetch.
+			if (sentAuth && xhr.status === 401 && _loggedIn && sentEpoch === authEpoch) {
+				setAuthMirror(false, false, false);
+				window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+			}
+			const code = typeof body.error === "string" ? body.error : null;
+			reject(Object.assign(new ApiCodeError(`HTTP ${xhr.status}`, code, xhr.status), { body }));
+		});
+		xhr.addEventListener("error", () => reject(new Error("network")));
+		xhr.addEventListener("abort", () => reject(new Error("aborted")));
+		const fd = new FormData();
+		fd.append("file", file, file.name);
+		xhr.send(fd);
+	});
+	return { done, abort: () => xhr.abort() };
+}
+
 /** A page of the project's Biblioteca: newest first, ≤ 50; `nextBefore` null = the last. */
 export interface AcpSharedPage {
 	items: Array<AcpSharedFile & { conversationTitle: string | null }>;

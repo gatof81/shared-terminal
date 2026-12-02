@@ -1,7 +1,13 @@
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { CONV_IDS, type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import {
+	CONV_IDS,
+	type MockBackend,
+	PROJECT_IDS,
+	PROJECT_SESSION_IDS,
+	solidPng,
+} from "./mockBackend.js";
 
 /**
  * Screenshot baselines of the main screens, per project (desktop / mobile).
@@ -313,6 +319,27 @@ test.describe("visual", () => {
 		await expect(page.locator(".sl-row")).toHaveCount(11);
 		await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
 		await shot(page, "shared-library");
+	});
+
+	test("composer with attachments", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.uploadRefusals.set("dump.sql", { status: 415, body: { error: "unsupported-type" } });
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		const chooser = page.waitForEvent("filechooser");
+		await page.getByRole("button", { name: "Adjuntar archivos" }).click();
+		await (await chooser).setFiles([
+			{ name: "login-error.png", mimeType: "image/png", buffer: solidPng(32, 20, [200, 60, 60]) },
+			{
+				name: "informe-del-login-completo.pdf",
+				mimeType: "application/pdf",
+				buffer: Buffer.from("%PDF"),
+			},
+			{ name: "dump.sql", mimeType: "text/plain", buffer: Buffer.from("x") },
+		]);
+		await expect(page.locator(".acp-att .acp-att-ok")).toHaveCount(2);
+		await expect(page.locator(".acp-att.is-error")).toHaveCount(1);
+		await page.locator("#project-view .acp-chat-input").blur();
+		await shot(page, "composer-attachments");
 	});
 
 	test("tools: a work's Git", async ({ app, backend, page }) => {
