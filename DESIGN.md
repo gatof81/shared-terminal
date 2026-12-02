@@ -455,7 +455,7 @@ No se negocian. Un cambio visual que rompe una de estas reglas está mal aunque 
 
 ## 18. Deuda conocida
 
-Medida sobre `origin/main` @ `78db571` (2026-12-02) y en la auditoría #118. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella: #108 Pulido 1; #120 lote 1 (fila por destinatario, base nativa, pestañas de Pendientes); #121 lote 2 (barra de conexión, estado de error); #122 lote 3 (nombres largos en el compositor, accesibilidad del tema); #123 lote 4 (motion); #112 R-B.
+Medida sobre `origin/main` @ `78db571` (2026-12-02) y en la auditoría #118. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella: #108 Pulido 1; #121 lote 2 (barra de conexión, estado de error); #122 lote 3 (nombres largos en el compositor, accesibilidad del tema); #123 lote 4 (motion); #112 R-B.
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
@@ -471,10 +471,7 @@ Medida sobre `origin/main` @ `78db571` (2026-12-02) y en la auditoría #118. Se 
 | Un segmentado (§6) | tres implementaciones: `.acp-inbox-tabs` (`acp-topic.css`), `.files-seg` (`files.css`), `.tb-seg` (`board.css`) | por pantalla |
 | Toasts abajo en el teléfono (§6) | `toast.css` (arriba en ≤ 768 px) | #108 (H17) |
 | Áreas táctiles ≥ 44 (§5, §10) | tira de pestañas del terminal, × de diálogos, botones de Files, inputs de Sesión nueva, enlaces de una línea | #108 (H5) |
-| Hover solo con puntero fino (§7) | 102 reglas `:hover` sin `(hover: hover)` | #120 en `base.css`, `rail.css`, `sidebar*.css`; el resto por pantalla |
-| Base nativa del teléfono (§10) | `-webkit-tap-highlight-color` por defecto; `overscroll-behavior-y: auto` en `html`/`body`; sin `touch-action: manipulation` ni `:active` en `.btn` y filas | #120 |
-| La acción de una fila no se sale (§6) | `.acp-rs` (`acp-topic.css`): la columna `auto` del nombre empuja «Revisar interrupción» fuera de la pantalla con un `@agente` largo | #120 |
-| Pestañas de Pendientes (§6) | «Requiere tu decisión · N» corta el número a 360 px | #120 |
+| Hover solo con puntero fino (§7) | 76 líneas con `:hover` sin `(hover: hover)`, en `actions`, `admin`, `auth`, `board`, `chat`, `dialog`, `files`, `git`, `modal`, `projects`, `session-form`, `shell`, `terminal`, `terminal-panes`, `toast` y `tools` (`.css`) | por pantalla |
 | Una barra de conexión (§7) | `main.ts` (solo el punto del encabezado; en el teléfono no se ve); `acpLiveBanner` en escritorio sobre la columna del rail | #121 |
 | Un estado de error (§6) | `gitView.ts`, `filesView.ts`: línea roja con «Request failed (502)», el panel de diff contradice el error | #121 |
 | Nombres largos en el compositor (§6) | menú «@» (avatares aplastados), menú «+» (filas de dos formas, estado en 3 líneas), chips «Para» (sin tope, desbordan sin señal) | #122 |
