@@ -322,6 +322,89 @@ describe("db:migrate-check (release gate)", () => {
 		expect(netCalls).toEqual([]);
 	});
 
+	it("a declared rewrite (v36 conversations.archived_at): PASS with the declaration, FAIL without it, only the count of changed rows", async () => {
+		const t = fixture() as Record<string, Array<Record<string, unknown>>>;
+		const project = (id: string, archived: string | null) => ({
+			project_id: id,
+			owner_user_id: U1,
+			name: `p-${SECRET}`,
+			client_request_id: `r-${id}`,
+			request_hash: "h",
+			archived_at: archived,
+		});
+		t.projects = [project("p-live", null), project("p-gone", "2026-11-20 10:00:00")];
+		const topic = (id: string, pid: string, archived: string | null) => ({
+			id,
+			owner_user_id: U1,
+			project_id: pid,
+			title: `t-${SECRET}`,
+			client_request_id: `c-${id}`,
+			request_hash: "h",
+			archived_at: archived,
+		});
+		t.conversations = [
+			topic("c-1", "p-gone", null), // the one v36 archives
+			topic("c-2", "p-gone", "2026-11-20T10:00:00.000Z"),
+			topic("c-3", "p-live", null),
+		];
+		await writeBackup(t, 35);
+		const r = await runMigrateCheck(dir);
+		expect(r.failures).toEqual([]);
+		expect(r.ok).toBe(true);
+		const conv = r.tables.find((x) => x.name === "conversations");
+		expect(conv).toMatchObject({
+			rowsBefore: 3,
+			rowsAfter: 3,
+			declared: ["archived_at"],
+			rowsChanged: 1,
+			ok: true,
+		});
+		expect(conv?.hashAfter).toBe(conv?.hashBefore);
+		expect(r.tables.find((x) => x.name === "projects")?.rowsChanged).toBeNull();
+		const text = formatReport(dir, r);
+		expect(text).toContain("declared archived_at: 1 row(s) changed");
+		expect(text).toMatch(/\nPASS$/);
+		expect(text).not.toContain(SECRET);
+		expect(text).not.toContain("c-1");
+
+		const { MIGRATIONS } = await import("./db.js");
+		const undeclared = MIGRATIONS.map((m) => ({ ...m, changes: undefined }));
+		const f = await runMigrateCheck(dir, { migrations: undeclared });
+		expect(f.ok).toBe(false);
+		expect(f.failures).toEqual(["conversations: content of the pre-existing columns changed"]);
+
+		// The declaration covers that column only: anything else still fails.
+		const { migrateDb, dbQuery } = await import("./db.js");
+		const g = await runMigrateCheck(dir, {
+			migrate: async () => {
+				await migrateDb();
+				await dbQuery("UPDATE conversations SET title = 'x' WHERE id = 'c-3'");
+			},
+		});
+		expect(g.failures).toEqual(["conversations: content of the pre-existing columns changed"]);
+		expect(g.tables.find((x) => x.name === "conversations")?.rowsChanged).toBe(2);
+	});
+
+	it("a declaration of an already-applied migration exempts nothing", async () => {
+		await writeBackup(fixture());
+		const { MIGRATIONS, migrateDb, dbQuery } = await import("./db.js");
+		const migrations = MIGRATIONS.map((m) =>
+			m.version === 5 ? { ...m, changes: [{ table: "sessions", column: "status" }] } : m,
+		);
+		const r = await runMigrateCheck(dir, {
+			migrations,
+			migrate: async () => {
+				await migrateDb();
+				await dbQuery("UPDATE sessions SET status = 'running' WHERE session_id = ?", [S1]);
+			},
+		});
+		expect(r.failures).toEqual(["sessions: content of the pre-existing columns changed"]);
+		expect(r.tables.find((x) => x.name === "sessions")).toMatchObject({
+			declared: [],
+			rowsChanged: null,
+		});
+	});
+
 	it("never writes into the backup directory", async () => {
 		await writeBackup(fixture());
 		const before = (await fs.readdir(dir)).sort();

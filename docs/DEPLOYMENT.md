@@ -439,7 +439,11 @@ production's rows without them leaving the host and without touching the live da
 It verifies the backup's `db.sqlite` against its manifest, copies it to a temporary file (inside the
 container), runs the real `migrateDb()` on the copy and prints, per table, the row count and a SHA-256 of
 the pre-existing columns before → after, the ledger (every pending migration
-recorded), `foreign_key_check` and `integrity_check`. The last line is
+recorded), `foreign_key_check` and `integrity_check`. A pending migration that
+rewrites existing data on purpose declares the columns (`changes` in `MIGRATIONS`,
+e.g. v36: `conversations.archived_at`): those columns are left out of the hash, the
+row count and every other column must still match, and the line adds
+`declared <cols>: N row(s) changed` — the number only. The last line is
 `PASS` (exit 0) or `FAIL` (exit 1, with the reasons); a refusal (no
 manifest, a database that is not the manifest's, a backup already at the current schema) exits 2. It
 prints counts, hashes and verdicts only — never a row or a value — needs no
