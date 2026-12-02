@@ -4926,6 +4926,7 @@ describe("ACP definitive deletion (#13): an archived topic, the Archive", () => 
 		expect(r.body).toEqual({
 			error: "in-use",
 			reasons: ["message-active", "question-open", "work-open", "task-open"],
+			taskIds: [open],
 		});
 		expect(count("agent_messages WHERE conversation_id = ?", topic)).toBe(6);
 		// Release each one.
@@ -5155,6 +5156,31 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		expect(count("agent_messages WHERE conversation_id = ?", t[0])).toBe(0);
 		expect(count("agent_messages WHERE conversation_id = ?", t[2])).toBe(1);
 		expect(events.filter((e) => e.type === "deleted")).toHaveLength(1);
+		// task-open names the open tasks (oldest first); no tasks, no key.
+		const task = (title: string, status = "todo") =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO tasks (owner_user_id, project_id, title, status, conversation_id, created_by, updated_by)
+						 VALUES (?, ?, ?, ?, ?, 'owner', 'owner')`,
+					)
+					.run(OWNER, PB, title, status, t[3]).lastInsertRowid,
+			);
+		const tasks = [task("una"), task("otra"), task("hecha", "done")];
+		const held = await call(owner, "POST", "/conversations/archive", { ids: [t[3]] });
+		expect(held.body.skipped).toEqual([
+			{ id: t[3], reasons: ["task-open"], taskIds: [tasks[0], tasks[1]] },
+		]);
+		const one = await call(owner, "POST", `/conversations/${t[3]}/archive`);
+		expect(one.body).toEqual({
+			error: "in-use",
+			reasons: ["task-open"],
+			taskIds: [tasks[0], tasks[1]],
+		});
+		expect(
+			(await call(owner, "POST", "/conversations/delete", { ids: [t[2]] })).body.skipped[0],
+		).not.toHaveProperty("taskIds");
+		db.prepare("UPDATE tasks SET status = 'done' WHERE id IN (?, ?)").run(tasks[0], tasks[1]);
 		// Done: the same batch again reports it as gone.
 		expect(
 			(await call(owner, "POST", "/conversations/delete", { ids: [t[0]] })).body.skipped,

@@ -466,6 +466,8 @@ array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [
 - `POST /conversations/delete {ids}`: deletes each **archived** topic nothing holds, as below (questions →
   messages → rows); `not-archived` for a live one. A failure half way is finished by the same call.
 - `retry` in `reasons`: it was held when the statement ran and nothing holds it now — the same call takes it.
+- With `task-open`, the entry also carries `taskIds`: the topic's open tasks, the oldest 5 (from the same
+  reasons SELECT). The single-topic `409 in-use` carries them too.
 - `POST /conversations/read {projectId?}`: every live topic (of the project, or of all) gets `read_at` =
   the newest event time among its unseen rows (both cases of `unread`), at most now — never now itself,
   which would mark what lands meanwhile. `done` = the topics that advanced; `skipped` is always empty.
@@ -479,8 +481,14 @@ deleted topic as a `deleted` frame.
 
 With Web Push configured, `acp/push.ts` subscribes to the same in-process bus as `/ws/acp` and sends
 the person a notice for: a question that is `open`, a message that becomes `uncertain` (not reviewed),
-a goal (root task) that reaches `done`. Payload `{title, body, url, tag}` — `url` is the app's hash
-route (the topic, the project, or the task). Deduplicated in memory by (kind, id); after a restart a
+a goal (root task) that reaches `done`. Payload `{title, body, url, tag, kind}` — `url` is the app's hash
+route (the topic, the project, or the task); `kind` is `question`, `uncertain` or `goal` (the bell sweeper's
+is `session`). **Per device**: `POST /api/push/preferences {endpoint}` reads and `PATCH /api/push/preferences
+{endpoint, question?, uncertain?, goal?, session?}` changes (booleans, partial) the kinds THAT subscription
+receives (`push_subscriptions.prefs`, v37; NULL = all on; 404 for an endpoint that is not the caller's;
+the endpoint goes in the body, never the URL). `sendToUser` skips a subscription that turned the kind off —
+the service worker does not filter, since a push that arrives and is not shown is a silent push. A device
+that changes accounts starts with all on. Deduplicated in memory by (kind, id); after a restart a
 notice may repeat (accepted). Muting a topic does not silence them. Whether a visible app window
 suppresses the notice is the service worker's decision.
 

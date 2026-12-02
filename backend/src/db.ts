@@ -1262,6 +1262,15 @@ export const MIGRATIONS: readonly Migration[] = [
 			);
 		},
 	},
+	{
+		// Which kinds of notice each device (subscription) receives (#893):
+		// JSON {question, uncertain, goal, session}; NULL = all on.
+		version: 37,
+		description: "push_subscriptions.prefs — notice kinds per device",
+		apply: async () => {
+			await addColumnIfMissing("push_subscriptions", "prefs TEXT");
+		},
+	},
 ];
 
 /**

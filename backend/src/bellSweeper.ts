@@ -127,6 +127,7 @@ export class BellSweeper {
 					title: "Session needs attention",
 					body: `"${s.name}" rang the bell — Claude may have finished or need input.`,
 					sessionId: s.sessionId,
+					kind: "session",
 				});
 				logger.info(`[bell-sweeper] pushed bell notification for session ${s.sessionId}`);
 			} catch (err) {
