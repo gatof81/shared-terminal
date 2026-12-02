@@ -1,0 +1,74 @@
+- banner:
+  - button "Lista de proyectos y sesiones" [expanded]
+  - heading "⬛ Shared Terminal" [level=1]
+  - img "Conectado al servidor": ●
+  - 'button "Pendientes: nada pendiente"'
+  - button "Cuenta y menú de la app"
+- main:
+  - complementary:
+    - button "Volver a proyectos": ‹
+    - 'button "Proyecto: Educación HZ. Cambiar de proyecto"': Educación HZ
+    - status
+    - navigation "Proyecto":
+      - region "Conversaciones":
+        - heading "Conversaciones" [level=2]
+        - button "Nueva conversación": +
+        - list:
+          - listitem:
+            - link "Rediseño de UI/UX":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c2"
+          - listitem:
+            - link "Optimización de CI @dev trabajando…":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c1"
+          - listitem:
+            - link "Mejoras del backend":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c3"
+        - button "Conversaciones archivadas"
+      - region "Tareas":
+        - heading "Tareas" [level=2]
+        - list:
+          - listitem:
+            - link "Tablero Sin tareas abiertas":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks"
+      - region "Equipo":
+        - heading "Equipo" [level=2]
+        - button "Nueva sesión con agente": +
+        - list:
+          - listitem:
+            - button "@arq disponible — abrir Terminal": "@arq disponible"
+            - button "Más acciones de @arq": ⋯
+          - listitem:
+            - button "@dev ocupado en «Optimización de CI» · 1 en cola — abrir Terminal": "@dev ocupado en « Optimización de CI » · 1 en cola"
+            - button "Más acciones de @dev": ⋯
+      - region "Archivo · solo lectura":
+        - heading "Archivo · solo lectura" [level=2]
+        - list:
+          - listitem:
+            - link "Project Chat y chats individuales":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/archive"
+      - button "Ajustes"
+  - region "Rediseño de UI/UX":
+    - heading "Rediseño de UI/UX" [level=2]
+    - paragraph: Educación HZ
+    - button "Acciones de la conversación": ⋯
+    - article:
+      - text: Vos → @arq 10:00 @arq ¿qué falta del prototipo?
+      - button "✓ @arq"
+    - article:
+      - text: Vos → @dev 10:01
+      - button "Acciones del mensaje pendiente": ⋯
+      - text: "@dev cuando puedas, revisá los tokens."
+      - list "Estado por destinatario":
+        - listitem:
+          - text: "@dev en cola — ocupado en"
+          - button "«Optimización de CI»"
+    - separator: Nuevos desde tu última visita
+    - article:
+      - text: A @arq 10:15
+      - paragraph: Faltan los estados del equipo y el divisor de no leídos.
+    - status
+    - text: Elegí a quién con + o @
+    - button "Agregar destinatario": +
+    - textbox "Mensaje"
+    - button "Enviar" [disabled]
+    - status

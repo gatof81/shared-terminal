@@ -1,0 +1,23 @@
+{
+ "zoomInputs": [],
+ "spill": [],
+ "overflowX": false,
+ "cls": 0.231,
+ "domNodes": 4583,
+ "shifts": [
+  "0.016 body.",
+  "0.000 div.header-right",
+  "0.063 svg.[object",
+  "0.063 button.rail-more",
+  "0.063 section.rail-section",
+  "0.063 section.rail-section",
+  "0.063 section.rail-section",
+  "0.145 button.rail-more",
+  "0.145 section.rail-section",
+  "0.145 section.rail-section",
+  "0.004 form.acp-chat-composer",
+  "0.004 div.acp-bubble",
+  "0.004 div.acp-bubble",
+  "0.004 div.acp-bubble"
+ ]
+}

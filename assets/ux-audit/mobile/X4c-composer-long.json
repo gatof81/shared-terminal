@@ -1,0 +1,11 @@
+{
+ "zoomInputs": [],
+ "spill": [
+  "140>1 h1#app-title «⬛ Shared Terminal»",
+  "off-right 423 button.btn.sm.acp-review-btn «Revisar interrupción»",
+  "off-right 538 span.acp-chip-name «@frontend-mobile-responsive-ux-01»"
+ ],
+ "overflowX": false,
+ "cls": 0,
+ "domNodes": 1441
+}

@@ -1,0 +1,7 @@
+new-session open → focus input#new-session-input.
+new-session Esc → focus button#new-session-btn.btn
+user menu open → focus button#.actions-menu-item
+user menu ArrowDown → focus button#.actions-menu-item
+user menu Esc → focus button#user-menu-btn.
+inbox open → focus button#.modal-close
+inbox Esc → focus button#inbox-btn.

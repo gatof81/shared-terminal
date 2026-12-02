@@ -1,0 +1,24 @@
+{
+ "zoomInputs": [
+  "15px textarea.acp-chat-input «Mensaje»"
+ ],
+ "spill": [],
+ "overflowX": false,
+ "cls": 0.251,
+ "domNodes": 3075,
+ "loadMs": 907,
+ "shifts": [
+  "0.016 body.",
+  "0.000 div.header-right",
+  "0.008 div.acp-thread",
+  "0.000 form.acp-chat-composer",
+  "0.082 div.acp-bubble",
+  "0.082 div.acp-bubble",
+  "0.082 section.rail-section",
+  "0.082 section.rail-section",
+  "0.082 div.acp-bubble",
+  "0.145 button.rail-more",
+  "0.145 section.rail-section",
+  "0.145 section.rail-section"
+ ]
+}

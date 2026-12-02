@@ -1,0 +1,45 @@
+button.acp-pick-btn «Agregar destinatario» [NO-RING] @503,700
+textarea.acp-chat-input «Mensaje» [NO-RING] @345,747
+body.project-page-on «⬛ Shared Terminal ● ‹ Educación HZ CONV» [NO-RING] @0,0
+button#sidebar-toggle. «Lista de proyectos y sesiones» [ring 1px rgb(16, 16, 16)] @20,13
+button#inbox-btn. «Pendientes: nada pendiente» [ring 2px rgb(88, 166, 255)] @1184,12
+button#user-menu-btn. «Cuenta y menú de la app» [ring 2px rgb(88, 166, 255)] @1228,12
+button.btn «Volver a proyectos» [ring 2px rgb(88, 166, 255)] @6,65
+button.rail-project «Proyecto: Educación HZ. Cambiar de proye» [ring 2px rgb(88, 166, 255)] @44,61
+button.rail-add «Nueva conversación» [ring 2px rgb(88, 166, 255)] @259,126
+a.rail-row «Rediseño de UI/UX» [ring 2px rgb(88, 166, 255)] @8,156
+a.rail-row «Optimización de CI @dev trabajando…» [ring 2px rgb(88, 166, 255)] @8,197
+a.rail-row «Mejoras del backend» [ring 2px rgb(88, 166, 255)] @8,238
+button.rail-more «Conversaciones archivadas» [ring 2px rgb(88, 166, 255)] @8,280
+a.rail-row «Tablero Sin tareas abiertas» [ring 2px rgb(88, 166, 255)] @8,354
+button.rail-add «Nueva sesión con agente» [ring 2px rgb(88, 166, 255)] @259,406
+button.rail-row «@arq disponible — abrir Terminal» [ring 2px rgb(88, 166, 255)] @8,436
+button.rail-agent-more «Más acciones de @arq» [ring 2px rgb(88, 166, 255)] @255,442
+button.rail-row «@dev ocupado en «Optimización de CI» · 1» [ring 2px rgb(88, 166, 255)] @8,477
+button.rail-agent-more «Más acciones de @dev» [ring 2px rgb(88, 166, 255)] @255,483
+a.rail-row «Project Chat y chats individuales» [ring 2px rgb(88, 166, 255)] @8,559
+button.rail-foot-btn «Ajustes» [ring 2px rgb(88, 166, 255)] @10,758
+button.btn «Acciones de la conversación» [ring 2px rgb(88, 166, 255)] @1212,71
+button.acp-rs-check «✓ @arq» [ring 1px rgb(16, 16, 16)] @962,174
+button.acp-msg-menu «Acciones del mensaje pendiente» [ring 2px rgb(88, 166, 255)] @1210,225
+button.acp-link ««Optimización de CI»» [ring 1px rgb(16, 16, 16)] @1102,273
+button.acp-pick-btn «Agregar destinatario» [NO-RING] @503,700
+textarea.acp-chat-input «Mensaje» [NO-RING] @345,747
+body.project-page-on «⬛ Shared Terminal ● ‹ Educación HZ CONV» [NO-RING] @0,0
+button#sidebar-toggle. «Lista de proyectos y sesiones» [ring 1px rgb(16, 16, 16)] @20,13
+button#inbox-btn. «Pendientes: nada pendiente» [ring 2px rgb(88, 166, 255)] @1184,12
+button#user-menu-btn. «Cuenta y menú de la app» [ring 2px rgb(88, 166, 255)] @1228,12
+button.btn «Volver a proyectos» [ring 2px rgb(88, 166, 255)] @6,65
+button.rail-project «Proyecto: Educación HZ. Cambiar de proye» [ring 2px rgb(88, 166, 255)] @44,61
+button.rail-add «Nueva conversación» [ring 2px rgb(88, 166, 255)] @259,126
+a.rail-row «Rediseño de UI/UX» [ring 2px rgb(88, 166, 255)] @8,156
+a.rail-row «Optimización de CI @dev trabajando…» [ring 2px rgb(88, 166, 255)] @8,197
+a.rail-row «Mejoras del backend» [ring 2px rgb(88, 166, 255)] @8,238
+button.rail-more «Conversaciones archivadas» [ring 2px rgb(88, 166, 255)] @8,280
+a.rail-row «Tablero Sin tareas abiertas» [ring 2px rgb(88, 166, 255)] @8,354
+button.rail-add «Nueva sesión con agente» [ring 2px rgb(88, 166, 255)] @259,406
+button.rail-row «@arq disponible — abrir Terminal» [ring 2px rgb(88, 166, 255)] @8,436
+button.rail-agent-more «Más acciones de @arq» [ring 2px rgb(88, 166, 255)] @255,442
+button.rail-row «@dev ocupado en «Optimización de CI» · 1» [ring 2px rgb(88, 166, 255)] @8,477
+button.rail-agent-more «Más acciones de @dev» [ring 2px rgb(88, 166, 255)] @255,483
+a.rail-row «Project Chat y chats individuales» [ring 2px rgb(88, 166, 255)] @8,559

@@ -1,0 +1,11 @@
+{
+ "zoomInputs": [
+  "15px textarea.acp-chat-input «Mensaje»"
+ ],
+ "spill": [
+  "138>1 span.visually-hidden «, novedades sin ver»"
+ ],
+ "overflowX": false,
+ "cls": 0.04,
+ "domNodes": 742
+}

@@ -1,0 +1,51 @@
+- main:
+  - complementary:
+    - button "Volver a proyectos": ‹
+    - 'button "Proyecto: Educación HZ. Cambiar de proyecto"': Educación HZ
+    - status
+    - navigation "Proyecto":
+      - region "Conversaciones":
+        - heading "Conversaciones" [level=2]
+        - button "Nueva conversación": +
+        - list:
+          - listitem:
+            - link "Rediseño de UI/UX":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c2"
+          - listitem:
+            - link "Optimización de CI @dev trabajando…":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c1"
+          - listitem:
+            - link "Mejoras del backend":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c3"
+        - button "Conversaciones archivadas"
+      - region "Tareas":
+        - heading "Tareas" [level=2]
+        - list:
+          - listitem:
+            - link "Tablero Sin tareas abiertas":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks"
+      - region "Equipo":
+        - heading "Equipo" [level=2]
+        - button "Nueva sesión con agente": +
+        - list:
+          - listitem:
+            - button "@arq disponible — abrir Terminal": "@arq disponible"
+            - button "Más acciones de @arq": ⋯
+          - listitem:
+            - button "@dev ocupado en «Optimización de CI» · 1 en cola — abrir Terminal": "@dev ocupado en « Optimización de CI » · 1 en cola"
+            - button "Más acciones de @dev": ⋯
+      - region "Archivo · solo lectura":
+        - heading "Archivo · solo lectura" [level=2]
+        - list:
+          - listitem:
+            - link "Project Chat y chats individuales":
+              - /url: "#/projects/6b1f2c3d-0000-4000-8000-000000000001/archive"
+      - button "Ajustes"
+  - region "Tablero":
+    - heading "Tablero" [level=2]
+    - paragraph: Educación HZ · 0 tareas abiertas
+    - button "Cómo se lee el tablero": Cómo se lee
+    - group "Tareas":
+      - heading "Todavía no hay tareas en este proyecto" [level=3]
+      - paragraph: Las crean los agentes cuando un pedido tuyo necesita varios pasos o varias personas. Los pedidos simples se resuelven en la conversación, sin tareas.
+      - button "Ir a las conversaciones"

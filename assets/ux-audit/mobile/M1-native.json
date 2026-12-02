@@ -1,0 +1,6 @@
+{
+ "composer": "16px",
+ "tapHighlight": "rgba(51, 181, 229, 0.4)",
+ "overscrollBody": "auto / html auto",
+ "railRowBg": "rgba(0, 0, 0, 0)"
+}

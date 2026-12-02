@@ -1,0 +1,21 @@
+{
+ "zoomInputs": [],
+ "spill": [],
+ "overflowX": false,
+ "cls": 0.181,
+ "domNodes": 1911,
+ "shifts": [
+  "0.016 body.",
+  "0.003 section.rail-section",
+  "0.003 svg.[object",
+  "0.003 button.rail-more",
+  "0.003 section.rail-section",
+  "0.003 section.rail-section",
+  "0.008 div.tb-scroll",
+  "0.008 svg.[object",
+  "0.008 section.rail-section",
+  "0.145 button.rail-more",
+  "0.145 section.rail-section",
+  "0.145 section.rail-section"
+ ]
+}

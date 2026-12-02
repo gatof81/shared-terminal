@@ -1,0 +1,14 @@
+{
+ "zoomInputs": [],
+ "spill": [],
+ "overflowX": false,
+ "cls": 0.016,
+ "domNodes": 849,
+ "shifts": [
+  "0.016 body.",
+  "0.000 div.header-right",
+  "0.000 span.session-meta",
+  "0.000 span.session-meta",
+  "0.000 span.session-meta"
+ ]
+}
