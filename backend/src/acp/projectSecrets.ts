@@ -18,6 +18,7 @@
 
 import { dbQuery } from "../db.js";
 import { checkEnvVarSafety, MAX_ENV_VAR_VALUE_LENGTH } from "../envVarValidation.js";
+import { logger } from "../logger.js";
 import { decryptSecret, encryptSecret } from "../secrets.js";
 
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -97,7 +98,17 @@ async function buildRedactor(ownerUserId: string): Promise<Redactor> {
 	]);
 	const pairs: Array<[string, string]> = [];
 	for (const s of r.results) {
-		const v = decryptSecret(s);
+		// One row that does not decrypt (a damaged blob) must not stop every
+		// agent's writes: it is left out, loudly. A failed query still fails.
+		let v: string;
+		try {
+			v = decryptSecret(s);
+		} catch (err) {
+			logger.error(
+				`[acp] project secret ${s.name} of project ${s.project_id} does not decrypt; not redacted: ${(err as Error).message}`,
+			);
+			continue;
+		}
 		if (v.length >= REDACT_MIN) pairs.push([v, s.name]);
 	}
 	if (!pairs.length) return identity;

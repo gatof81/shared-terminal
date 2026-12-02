@@ -5522,6 +5522,27 @@ describe("project secrets (#892)", () => {
 		expect(t.status).toBeLessThan(300);
 		const task = t.body.task ?? t.body;
 		expect([task.title, task.description]).toEqual([want, want]);
+		db.prepare("UPDATE tasks SET assignee = 'sec' WHERE id = ?").run(task.id);
+		const linked = await call(as("sec"), "POST", `/tasks/${task.id}/links`, {
+			version: task.version,
+			kind: "external",
+			ref: said,
+		});
+		expect(linked.status).toBeLessThan(300);
+		expect(
+			(
+				db
+					.prepare("SELECT ref FROM task_links WHERE task_id = ? AND kind = 'external'")
+					.get(task.id) as { ref: string }
+			).ref,
+		).toBe(want);
+		const cur = (await call(owner, "GET", `/tasks/${task.id}`)).body.task;
+		const blocked = await call(as("sec"), "PATCH", `/tasks/${task.id}`, {
+			version: cur.version,
+			blockedReason: said,
+		});
+		expect(blocked.status).toBe(200);
+		expect((blocked.body.task ?? blocked.body).blockedReason).toBe(want);
 		// 5. The result, before the UPDATE: the person's message and its row.
 		const res = await call(as("sec"), "POST", `/runner/messages/${run}/result`, {
 			state: "done",
@@ -5560,6 +5581,15 @@ describe("project secrets (#892)", () => {
 		db.prepare(
 			"UPDATE agent_messages SET state = 'done' WHERE to_id = 'sec2' AND state = 'pending'",
 		).run();
+		// A row that does not decrypt (its tag altered) is left out, loudly: the
+		// writes go on, and the other values are still redacted.
+		const good = db.prepare("SELECT * FROM project_secrets WHERE name = 'API_KEY'").get() as Record<
+			string,
+			string
+		>;
+		db.prepare(
+			"INSERT INTO project_secrets (project_id, owner_user_id, name, ciphertext, iv, tag) VALUES (?, ?, 'BROKEN', ?, ?, ?)",
+		).run(PS, OWNER, good.ciphertext, good.iv, Buffer.alloc(16, 1).toString("base64"));
 		// A replaced value is redacted from the next write on; the old one no longer.
 		await ownerCall("PUT", `/projects/${PS}/secrets/API_KEY`, { value: "brand-new-value-42" });
 		const run2 = await claim("sec");
@@ -5587,7 +5617,7 @@ describe("project secrets (#892)", () => {
 			expect(text).not.toContain(SECRET);
 			expect(text).not.toContain("brand-new-value-42");
 		}
-		for (const n of ["API_KEY", "API", "PIN"])
+		for (const n of ["API_KEY", "API", "PIN", "BROKEN"])
 			await ownerCall("DELETE", `/projects/${PS}/secrets/${n}`);
 	});
 

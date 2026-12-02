@@ -406,10 +406,12 @@ that is already running, without the value passing through the chat or the model
   passed through it before it is stored or published — a send (`st send`), Shared Terminal's recovery
   report and the run's note, a result (before the UPDATE, so the reply the trigger copies is redacted
   too), an edit of a waiting message, a question's request, a task's title / description / blocked
-  reason, and the activity events pushed over `/ws/acp` (and kept for the feeds). Every value of 8 or
+  reason and external-link text, and the activity events pushed over `/ws/acp` (and kept for the feeds). Every value of 8 or
   more characters of any of the owner's projects becomes `[secreto:NAME]`, longest first. The decrypted
   values are cached in memory per owner and dropped after every change to that owner's secrets; a
-  failure to build the cache fails the write instead of storing unredacted text.
+  failure to read them fails the write instead of storing unredacted text, while a single row that does
+  not decrypt is left out of the redaction and logged as an error (project and name), so one damaged
+  row never stops every agent's writes.
 
 **What it does not cover.**
 

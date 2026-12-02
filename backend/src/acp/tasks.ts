@@ -780,7 +780,14 @@ export class AcpTasks {
 				throw new TaskError(404, "task-not-found", { dep: b.ref });
 			if (dep.id === t.id) throw new TaskError(400, "self-dependency");
 			ref = String(dep.id);
-		} else ref = line(b.ref, EXTERNAL_MAX, "invalid-external");
+		} else {
+			// An external wait is an agent's free text too (#892).
+			const text =
+				actor.kind === "agent" && typeof b.ref === "string"
+					? (await redactorFor(ownerUserId))(b.ref)
+					: b.ref;
+			ref = line(text, EXTERNAL_MAX, "invalid-external");
+		}
 
 		const guard = actor.kind === "agent" && t.parent_id !== null && isCoord;
 		const r = await dbQuery<LinkRow>(
