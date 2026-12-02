@@ -2367,6 +2367,19 @@ export interface AcpSharedFile {
  * (`attachment`, sandboxed): the app builds the blob URL itself. A refusal
  * keeps its status (404 = deleted, foreign or missing; 429 = the read limit).
  */
+/** A page of the project's Biblioteca: newest first, ≤ 50; `nextBefore` null = the last. */
+export interface AcpSharedPage {
+	items: Array<AcpSharedFile & { conversationTitle: string | null }>;
+	nextBefore: number | null;
+}
+export const acpSharedLibrary = (projectId: string, before: number | null) =>
+	acpJson<AcpSharedPage>(
+		`/projects/${encodeURIComponent(projectId)}/shared${before ? `?before=${before}` : ""}`,
+	);
+/** Logical deletion (the person's): out of the library and of every message that shows it. */
+export const acpDeleteShared = (id: number) =>
+	acpJson<unknown>(`/shared/${id}`, { method: "DELETE" });
+
 export async function fetchSharedBlob(id: number): Promise<Blob> {
 	const res = await apiFetch(`/acp/shared/${id}`);
 	if (!res.ok) {

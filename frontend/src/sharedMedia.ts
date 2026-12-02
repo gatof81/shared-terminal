@@ -127,6 +127,16 @@ function loadInto(
 	return load;
 }
 
+/** A small thumbnail (the Biblioteca's 32 px): read when near, `onState(true)` once drawn. */
+export function lazyThumb(
+	box: HTMLElement,
+	img: HTMLImageElement,
+	ref: SharedRef,
+	onState: (shown: boolean) => void,
+): void {
+	loadInto(box, img, ref, (s) => onState(s === "ok"));
+}
+
 const FRAME_H = { wide: 240, phone: 200 };
 const MIN_W = 120;
 

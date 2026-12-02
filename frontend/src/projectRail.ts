@@ -82,7 +82,7 @@ let pid: string | null = null;
 /** The topic on screen («trabajando aquí»; its row is the current one). */
 let here: string | null = null;
 /** The Archive or the task board is on screen (its row is the current one). */
-let page: "archive" | "tasks" | null = null;
+let page: "archive" | "tasks" | "shared" | null = null;
 let gen = 0;
 let convs: AcpConversation[] = [];
 let convsRead: "loading" | "ok" | "error" = "loading";
@@ -316,7 +316,7 @@ function sectionHead(title: string, add?: string, onAdd?: () => void): HTMLEleme
 export function showRail(
 	projectId: string,
 	topic: string | null,
-	on: "archive" | "tasks" | null = null,
+	on: "archive" | "tasks" | "shared" | null = null,
 ): void {
 	const changed = projectId !== pid;
 	here = topic;
@@ -697,6 +697,25 @@ function paint(): void {
 				if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
 				e.preventDefault();
 				navigateProject({ projectId: p, page: "tasks" });
+			});
+			li.append(a);
+			return li;
+		}),
+		// The Biblioteca (#894): no counter (that would be one more read).
+		row(`shared:${p}`, [p, page === "shared"], () => {
+			const li = el("li");
+			const a = el("a", "rail-row rail-library-row");
+			a.href = projectRouteHash({ projectId: p, page: "shared" });
+			if (page === "shared") a.setAttribute("aria-current", "page");
+			const face = el("span", "rail-board-icon", "📎");
+			face.setAttribute("aria-hidden", "true");
+			const text = el("span", "rail-row-text");
+			text.append(el("span", "rail-row-title", "Biblioteca"));
+			a.append(face, text);
+			a.addEventListener("click", (e) => {
+				if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+				e.preventDefault();
+				navigateProject({ projectId: p, page: "shared" });
 			});
 			li.append(a);
 			return li;

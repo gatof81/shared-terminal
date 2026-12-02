@@ -109,6 +109,14 @@ import {
 	readProjectRoute,
 } from "./router.js";
 import { renderSessionList, sessionListLoaded } from "./sessionCore.js";
+import {
+	libraryHeader,
+	libraryPage,
+	placeLibraryHeader,
+	repaintLibrary,
+	resetLibrary,
+	suspendLibrary,
+} from "./sharedLibrary.js";
 import { releaseShared } from "./sharedStore.js";
 import { setTitlePage } from "./tabTitle.js";
 import { resetActions } from "./taskActions.js";
@@ -171,6 +179,7 @@ async function loadProjects(): Promise<void> {
 	repaintTopic();
 	repaintBoard();
 	repaintSettings();
+	repaintLibrary();
 	renderRecents();
 }
 
@@ -300,6 +309,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	// Before anything below hides it: its place is read as it leaves.
 	if (page !== "tasks") suspendBoard();
 	if (page !== "settings") suspendSettings();
+	if (page !== "shared") suspendLibrary();
 	if (page === "tools") liftPageEl();
 	else {
 		hideTools({ fromHistory: fromHistory() });
@@ -309,9 +319,17 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	// A phone's stack: the project's screen (the rail) → a topic / the board / the Archive.
 	document.body.classList.toggle(
 		"ps-on-topic",
-		topic !== null || page === "archive" || page === "tasks" || page === "settings",
+		topic !== null ||
+			page === "archive" ||
+			page === "tasks" ||
+			page === "settings" ||
+			page === "shared",
 	);
-	showRail(r.projectId, topic, page === "archive" || page === "tasks" ? page : null);
+	showRail(
+		r.projectId,
+		topic,
+		page === "archive" || page === "tasks" || page === "shared" ? page : null,
+	);
 	if (topic) rememberTopic(r.projectId, topic);
 	// «Seguir donde estabas» (recentTopics.ts): a topic or Herramientas.
 	if (page === "conversation" || page === "tools")
@@ -346,6 +364,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	} else if (page === "settings") {
 		suspendTopic();
 		place(mainSlot, settingsPage(r.projectId));
+	} else if (page === "shared") {
+		suspendTopic();
+		place(mainSlot, libraryPage(r.projectId));
 	} else {
 		suspendTopic();
 		place(mainSlot, homeEl);
@@ -374,7 +395,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 					? boardHeaderEl().querySelector<HTMLElement>(".pv-title")
 					: page === "settings"
 						? settingsHeader.querySelector<HTMLElement>(".pv-title")
-						: homeTitle;
+						: page === "shared"
+							? libraryHeader.querySelector<HTMLElement>(".pv-title")
+							: homeTitle;
 		if (target?.offsetParent) target.focus({ preventScroll: true });
 		if (!projectsLoaded()) void loadProjects();
 	}
@@ -458,6 +481,7 @@ function paintSpace(): void {
 	// A topic's or the Archive's title is its own page's.
 	if (shownPage === "tasks") setTitlePage("Tablero");
 	else if (shownPage === "settings") setTitlePage("Ajustes del proyecto");
+	else if (shownPage === "shared") setTitlePage("Biblioteca");
 	else if (!shownTopic && shownPage !== "archive") setTitlePage(name ?? "Proyecto");
 }
 
@@ -480,9 +504,11 @@ function placeSpace(): void {
 							? boardHeaderEl()
 							: shownPage === "settings"
 								? settingsHeader
-								: shownTopic
-									? topicHeader
-									: railHead,
+								: shownPage === "shared"
+									? libraryHeader
+									: shownTopic
+										? topicHeader
+										: railHead,
 				);
 			slot.hidden = shownPage === "tools";
 		}
@@ -490,6 +516,7 @@ function placeSpace(): void {
 		placeArchiveHeader(false);
 		placeBoardHeader(false);
 		placeSettingsHeader(false);
+		placeLibraryHeader(false);
 	} else {
 		railSlot.replaceChildren();
 		if (railEl.firstChild !== railHead || railEl.childNodes.length !== 3)
@@ -503,6 +530,7 @@ function placeSpace(): void {
 		placeArchiveHeader(true);
 		placeBoardHeader(true);
 		placeSettingsHeader(true);
+		placeLibraryHeader(true);
 	}
 }
 
@@ -515,6 +543,7 @@ function leaveSpace(): void {
 	suspendArchive();
 	suspendBoard();
 	suspendSettings();
+	suspendLibrary();
 	railEl.remove();
 	settingsHeader.remove();
 	railSlot.replaceChildren();
@@ -885,6 +914,7 @@ export function resetProjects(): void {
 	resetBoard();
 	resetSettings();
 	resetTopicSort();
+	resetLibrary();
 	resetTasks();
 	resetActions();
 	resetTools();
