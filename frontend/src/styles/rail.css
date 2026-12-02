@@ -47,8 +47,10 @@ body.ps-gone #project-rail {
   text-align: left;
   cursor: pointer;
 }
-.rail-project:hover {
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .rail-project:hover {
+    background: var(--c-surface-2);
+  }
 }
 .rail-project-name {
   min-width: 0;
@@ -129,9 +131,11 @@ body.ps-gone #project-rail {
   font-size: 1.05rem;
   cursor: pointer;
 }
-.rail-add:hover {
-  color: var(--c-text);
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .rail-add:hover {
+    color: var(--c-text);
+    background: var(--c-surface-2);
+  }
 }
 .rail-list {
   list-style: none;
@@ -152,8 +156,10 @@ body.ps-gone #project-rail {
   color: var(--c-text);
   text-decoration: none;
 }
-a.rail-row:hover {
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  a.rail-row:hover {
+    background: var(--c-surface-2);
+  }
 }
 .rail-row[aria-current="page"] {
   background: var(--c-accent-bg);
@@ -275,8 +281,10 @@ a.rail-row:focus-visible,
   text-align: left;
   cursor: pointer;
 }
-.rail-more:hover {
-  color: var(--c-text);
+@media (hover: hover) and (pointer: fine) {
+  .rail-more:hover {
+    color: var(--c-text);
+  }
 }
 .rail-archive-row .rail-row-title {
   color: var(--c-text-2);
@@ -308,8 +316,10 @@ a.rail-row:focus-visible,
   text-align: left;
   cursor: pointer;
 }
-.rail-agent-item:hover > .rail-agent {
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .rail-agent-item:hover > .rail-agent {
+    background: var(--c-surface-2);
+  }
 }
 .rail-agent:focus-visible,
 .rail-agent-more:focus-visible {
@@ -337,12 +347,19 @@ a.rail-row:focus-visible,
   cursor: pointer;
   opacity: 0;
 }
-.rail-agent-item:is(:hover, :focus-within) .rail-agent-more {
+.rail-agent-item:focus-within .rail-agent-more {
   opacity: 1;
 }
-.rail-agent-more:hover {
-  color: var(--c-text);
-  background: var(--c-border-soft);
+@media (hover: hover) and (pointer: fine) {
+  .rail-agent-item:hover .rail-agent-more {
+    opacity: 1;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .rail-agent-more:hover {
+    color: var(--c-text);
+    background: var(--c-border-soft);
+  }
 }
 /* An archived topic's row has a ⋯ too (Eliminar definitivamente). */
 .rail-agent-item > .rail-conv {
@@ -370,9 +387,11 @@ a.rail-row:focus-visible,
   font-size: 0.85rem;
   cursor: pointer;
 }
-.rail-foot-btn:hover {
-  color: var(--c-text);
-  background: var(--c-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .rail-foot-btn:hover {
+    color: var(--c-text);
+    background: var(--c-surface-2);
+  }
 }
 
 /* «Sin conexión en vivo · reintentando…» (acpLiveBanner.ts): under the
@@ -676,4 +695,43 @@ a.rail-row:focus-visible,
   min-width: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* «Sin conexión con el servidor · reintentando…» (connectionBar.ts, #907
+   mejora 3): over the top of the content column on every screen — an
+   absolutely placed grid item of `main`, so it takes column 2 (all of it on
+   a phone) without entering the flow: the terminal's box never changes.
+   Under the drawer and the dialogs. The live socket's banner's look. */
+#conn-bar {
+  position: absolute;
+  grid-column: 2;
+  grid-row: 1;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: calc(var(--z-page) + 1);
+  margin: 0;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--c-warn);
+  background: color-mix(in srgb, var(--c-warn) 14%, var(--c-surface));
+  border-bottom: 1px solid rgba(var(--c-warn-rgb), 0.35);
+  pointer-events: none;
+}
+/* Empty, it stays in the tree (a live region must, to be announced) with no box. */
+#conn-bar:empty {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+/* A phone's `main` has one column (the sidebar is a drawer over it). */
+@media (max-width: 768px) {
+  #conn-bar {
+    grid-column: 1 / -1;
+  }
 }

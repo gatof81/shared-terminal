@@ -35,7 +35,7 @@ import { relativeDate } from "./format.js";
 import { activeSessionId, isMobile, sessions } from "./main.js";
 import { runSessionAction } from "./sessionCore.js";
 import { onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
-import { button, el, stateBox } from "./ui.js";
+import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
 import {
 	getView,
 	onSessionSync,
@@ -706,12 +706,8 @@ function errorBox(err: { message: string; httpStatus: number; code: string | nul
 			? "Git tardó demasiado en responder. Puede que el repositorio sea muy grande o que el contenedor esté ocupado."
 			: err.httpStatus === 429
 				? "Demasiados pedidos a git a la vez: probá de nuevo en un momento."
-				: `No se pudo leer el repositorio: ${err.message}`;
-	return stateBox(
-		"error",
-		msg,
-		button("Reintentar", "files-btn", () => void load()),
-	);
+				: serverErrorText(err.httpStatus);
+	return errorState("No se pudo leer el repositorio", msg, () => void load(), err.message);
 }
 
 function notRepoBox(candidates: string[]): HTMLElement {
@@ -756,6 +752,9 @@ function renderDiff(): void {
 	if (!isGitViewActive()) return;
 	diffEl.replaceChildren();
 	const sel = selected;
+	// The list failed: nothing to pick, so the diff pane says nothing
+	// (its «Elegí un archivo…» contradicted the error beside it).
+	if (sel === null && status.status === "error") return;
 	if (sel === null) {
 		diffEl.appendChild(stateBox("empty", "Elegí un archivo con cambios para ver su diff."));
 		return;
@@ -803,13 +802,9 @@ function renderDiff(): void {
 					? "Git tardó demasiado en generar este diff."
 					: e.httpStatus === 429
 						? "Demasiados pedidos a git a la vez: probá de nuevo en un momento."
-						: `No se pudo cargar el diff: ${e.message}`;
+						: serverErrorText(e.httpStatus);
 			diffEl.appendChild(
-				stateBox(
-					"error",
-					msg,
-					button("Reintentar", "files-btn", () => void openDiff(sel)),
-				),
+				errorState("No se pudo cargar el diff", msg, () => void openDiff(sel), e.message),
 			);
 		}
 		return;

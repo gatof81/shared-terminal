@@ -352,10 +352,9 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await inbox.click();
 		const panel = page.locator(".acp-inbox-card");
 		// What waits first: its tab, grouped by project and topic.
-		await expect(panel.getByRole("tab", { name: "Requiere tu decisión · 2" })).toHaveAttribute(
-			"aria-selected",
-			"true",
-		);
+		await expect(
+			panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir) · 2$/ }),
+		).toHaveAttribute("aria-selected", "true");
 		await expect(panel.getByRole("tab", { name: "Actividad · 1 tema" })).toBeVisible();
 		await expect(panel.locator(".acp-inbox-sec")).toHaveText(["Interrupciones · 2"]);
 		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);

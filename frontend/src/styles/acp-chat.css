@@ -420,9 +420,13 @@
 	border: 1px solid var(--c-border);
 	color: var(--c-text);
 }
-.acp-pick-btn:hover .acp-cbtn-face,
 .acp-pick-btn[aria-expanded="true"] .acp-cbtn-face {
 	background: var(--c-surface-2);
+}
+@media (hover: hover) and (pointer: fine) {
+	.acp-pick-btn:hover .acp-cbtn-face {
+		background: var(--c-surface-2);
+	}
 }
 .acp-pick-btn[hidden] {
 	display: none;
@@ -514,9 +518,13 @@
 	font-size: 0.85rem;
 	cursor: pointer;
 }
-.acp-pick-row:hover,
 .acp-pick-row:focus-visible {
 	background: var(--c-surface-2);
+}
+@media (hover: hover) and (pointer: fine) {
+	.acp-pick-row:hover {
+		background: var(--c-surface-2);
+	}
 }
 .acp-pick-row[aria-disabled="true"] {
 	cursor: default;

@@ -117,7 +117,7 @@ test.describe("terminal invariant", () => {
 			"aria-selected",
 			"true",
 		);
-		await inbox.getByRole("tab", { name: /^Requiere tu decisión/ }).click();
+		await inbox.getByRole("tab", { name: /^(Requiere tu decisión|Decidir)/ }).click();
 		await expect(inbox.locator(".acp-inbox-none")).toHaveText("Nada pendiente");
 		await inbox.getByRole("button", { name: "Cerrar Pendientes" }).click();
 		await expect(inbox).toBeHidden();

@@ -53,8 +53,10 @@
   margin-bottom: 2px;
   transition: background 0.1s;
 }
-.session-item:hover {
-  background: var(--c-border-soft);
+@media (hover: hover) and (pointer: fine) {
+  .session-item:hover {
+    background: var(--c-border-soft);
+  }
 }
 .session-item.active {
   background: #1f3348;
@@ -127,8 +129,10 @@
   gap: 2px;
   opacity: 0;
 }
-.session-item:hover .session-actions {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .session-item:hover .session-actions {
+    opacity: 1;
+  }
 }
 .session-action-btn {
   background: transparent;
@@ -144,8 +148,10 @@
 .session-action-btn.stop {
   color: var(--c-warn);
 }
-.session-action-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
+@media (hover: hover) and (pointer: fine) {
+  .session-action-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
 }
 
 /* ── Rows as controls (UI unification, PR 4) ───────────────────
@@ -187,9 +193,11 @@
   padding: 2px 5px;
   border-radius: var(--radius-xs);
 }
-.session-menu-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--c-text);
+@media (hover: hover) and (pointer: fine) {
+  .session-menu-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--c-text);
+  }
 }
 
 /* The usage / state lines, and (phones) the session's agent beside them.

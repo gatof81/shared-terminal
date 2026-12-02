@@ -229,7 +229,9 @@ test.describe("Herramientas", () => {
 			}),
 		);
 		await page.locator("#files-tree .files-row", { hasText: ".github" }).click();
-		await expect(page.locator("#files-tree .files-tree-note.error")).toContainText("Not found");
+		await expect(page.locator("#files-tree .files-tree-note.error")).toContainText(
+			"Esta carpeta ya no existe.",
+		);
 		await expect(page.locator("#files-tree")).toContainText("README.md");
 		await expect(page.locator(".tools-gone-state")).toHaveCount(0);
 		await expect(strip(page)).not.toContainText("ya no está disponible");

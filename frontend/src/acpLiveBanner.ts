@@ -9,6 +9,7 @@
 // over the terminal: a line there would change its box and send a resize.
 
 import { acpLiveState, watchAcpLiveState } from "./acpLive.js";
+import { onServerDown, serverDown } from "./connectionBar.js";
 import { el } from "./ui.js";
 
 const SHOW_AFTER_MS = 3_000;
@@ -22,12 +23,15 @@ let showTimer: ReturnType<typeof setTimeout> | null = null;
 let backTimer: ReturnType<typeof setTimeout> | null = null;
 
 function paint(): void {
+	// The server unreachable: its bar (connectionBar.ts) is the one bar.
+	const quiet = serverDown();
 	for (const b of banners) {
 		// Never `hidden`: a live region must stay in the tree to be announced
 		// (empty, CSS collapses it to nothing).
 		b.classList.toggle("is-back", shown === "back");
-		b.textContent =
-			shown === "down"
+		b.textContent = quiet
+			? ""
+			: shown === "down"
 				? "Sin conexión en vivo · reintentando…"
 				: shown === "back"
 					? "Conectado"
@@ -65,6 +69,7 @@ function onState(st: ReturnType<typeof acpLiveState>): void {
 }
 
 watchAcpLiveState(onState);
+onServerDown(paint);
 if (acpLiveState() === "down") onState("down");
 
 /** A new banner for one place (each view keeps its own element). */

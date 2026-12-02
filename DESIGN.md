@@ -283,7 +283,6 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
   - **Error, uno solo por vista** (el del Tablero es el modelo): un título que dice qué no se pudo («No se pudo leer el repositorio»), una frase en español con lo que pasó y qué hacer («El servidor respondió con un error (502). Reintentá en unos segundos.») y «Reintentar» como `.btn`. El mensaje crudo del servidor o de `fetch` («Request failed (502)») va solo al `title`. Mientras la lista falla, lo que depende de ella queda vacío: ningún panel vecino dice algo que contradiga el error («Elegí un archivo…»).
 - **Hacé / no hagas:** usá `stateBox` en lugar de un div con spinner o una línea roja con el mensaje del servidor.
 - **Lo verifica:** `e2e/task-board.spec.ts` (el error del Tablero con «Reintentar»). Sin test del componente.
-- **Brecha:** Git y Files (§18).
 
 ### CMP-8 Chip de estado (`.chip`, `base.css`)
 
@@ -320,7 +319,6 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Estados:** en una fila con nombre y acción, **la acción nunca se sale de la pantalla**: la columna del nombre es `minmax(0, max-content)` (nunca `auto`) y se corta con «…» y `title`; si a ≤ 480 px no entra, la acción pasa a su propia línea. Un `.btn` no se encoge, así que lo que cede es el texto.
 - **Teclado y foco:** toda la fila es el objetivo; su ⋯ es un botón hermano, no anidado. El nombre accesible repite con palabras lo que dicen las formas (A11Y-5).
 - **Lo verifica:** `e2e/sidebar-tree.spec.ts`, `e2e/project-rail.spec.ts`.
-- **Brecha:** la fila por destinatario del tema (§18).
 
 ### CMP-12 Re-render sin romper lo que la persona tiene en la mano
 
@@ -337,7 +335,7 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 #### CMP-13 Página de proyecto — `projectsView.ts`, `projectRail.ts`
 
 - **Estado explícito** antes de dibujar: activo, archivado, no encontrado (404) o error. Solo un proyecto activo confirmado muestra el compositor y las acciones (Renombrar, Archivar).
-- **Rail:** cabeza (‹ atrás, selector del proyecto), fila de atención hacia Pendientes, temas con novedades, equipo con las palabras de STA-14, trabajos, Archivo y el pie (Cuenta). En escritorio en la sidebar; en el teléfono es la pantalla del proyecto (NAV-2).
+- **Rail:** cabeza (‹ atrás, selector del proyecto), temas con novedades, equipo con las palabras de STA-14, trabajos, Archivo y el pie (Cuenta). En escritorio en la sidebar; en el teléfono es la pantalla del proyecto (NAV-2).
 - **Relectura fallida** después de una buena: se queda lo último bueno con «sin actualizar» (STA-8).
 
 #### CMP-14 Confirmación — `confirmDialog` (`components/dialog.ts`), uso en `acpConversation.ts` (archivar y eliminar un tema)
@@ -527,7 +525,7 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 - El terminal, escribir (compositor, inputs, terminal), y las actualizaciones en vivo de listas, contadores y estados.
 - Propiedades de layout (`width`, `height`, `top`, `grid-template-columns` de lo que rodea al terminal). Solo `transform` y `opacity`, y `background`/`box-shadow` para resaltes. Nunca `transition: all`.
 
-`MOT-3` **Tokens** (entran en `tokens.css` con el lote de motion, #123; hasta entonces no existen en `tokens.css`):
+`MOT-3` **Tokens** (`--dur-press` y `--ease-out` ya están en `tokens.css`; el resto entra con el lote de motion, #123):
 
 | Token | Valor | Para qué |
 |---|---|---|
@@ -673,11 +671,11 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 
 ## 18. Deuda conocida
 
-Medida sobre `origin/main` @ `3bc0d8f` (2026-12-02, después del Pulido 1 #108) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella: #120 lote 1 (fila por destinatario, base nativa, pestañas de Pendientes); #121 lote 2 (barra de conexión, estado de error); #122 lote 3 (nombres largos en el compositor, accesibilidad del tema); #123 lote 4 (motion); #135 lote 5 (refinamientos del tema); #112 R-B.
+Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y los lotes 1 y 2) y en la auditoría #118. Cada fila cita la regla que incumple. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella (#120 lote 1 y #121 lote 2 ya entraron: sus filas salieron); #122 lote 3 (nombres largos en el compositor, accesibilidad del tema); #123 lote 4 (motion); #135 lote 5 (refinamientos del tema); #112 R-B.
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
-| TYP-2 | 305 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.acp-tag` 0.72rem, `.acp-msg-head` 0.78rem, `.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 43, `session-form` 26, `files` 23, `admin` 22, `rail` 21 | por pantalla; el tema en #135 |
+| TYP-2 | 304 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.acp-tag` 0.72rem, `.acp-msg-head` 0.78rem, `.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 43, `session-form` 26, `files` 23, `admin` 22, `rail` 21 | por pantalla; el tema en #135 |
 | COL-1 | colores literales (hex o `rgb()` numérico) fuera de `tokens.css`: ver la tabla de excepciones de abajo | por pantalla |
 | SPC-4 | radios en px que no son token ni píldora: `board` 5 (2, 9, 15, 22 px), `auth` y `modal` 12 px, `chat` 9 px | por pantalla |
 | SPC-6 | varias sombras distintas en menús, toasts, el drawer y el detalle de tarea | por pantalla |
@@ -685,13 +683,8 @@ Medida sobre `origin/main` @ `3bc0d8f` (2026-12-02, después del Pulido 1 #108) 
 | CMP-2 | estilos de enlace propios fuera de `.tb-cta` (medido antes de #108) | volver a medir |
 | CMP-5 | ⋯ no anclado en escritorio: barra de sesión, filas y secciones de la sidebar, menú de la cuenta | pulido 2 (H4) |
 | CMP-9 | tres segmentados: `.acp-inbox-tabs` (`acp-topic.css`), `.files-seg` (`files.css`), `.tb-seg` (`board.css`) | por pantalla |
-| CMP-9 | «Requiere tu decisión · N» corta el número a 360 px | #120 |
-| CMP-11 | `.acp-rs` (`acp-topic.css`): la columna `auto` del nombre empuja «Revisar interrupción» fuera de la pantalla con un `@agente` largo | #120 |
-| STA-1 | 102 reglas `:hover` sin `(hover: hover)` | #120 en `base.css`, `rail.css`, `sidebar*.css`; el resto por pantalla |
-| MOB-5 | `-webkit-tap-highlight-color` por defecto; `overscroll-behavior-y: auto` en `html`/`body`; sin `touch-action: manipulation` ni `:active` en `.btn` y filas | #120 |
-| STA-10 | `main.ts` (solo el punto del encabezado; en el teléfono no se ve); `acpLiveBanner` en escritorio sobre la columna del rail | #121 |
+| STA-1 | 76 líneas con `:hover` sin `(hover: hover)`, en `actions`, `admin`, `auth`, `board`, `chat`, `dialog`, `files`, `git`, `modal`, `projects`, `session-form`, `shell`, `terminal`, `terminal-panes`, `toast` y `tools` (`.css`) | por pantalla |
 | STA-10 | el punto de conexión siempre visible (`main.ts`), no solo con problema | H18, sin fecha |
-| CMP-7 | `gitView.ts`, `filesView.ts`: línea roja con «Request failed (502)», el panel de diff contradice el error | #121 |
 | CMP-10 | menú «@» (avatares aplastados), menú «+» (filas de dos formas, estado en 3 líneas), chips «Para» (sin tope, desbordan sin señal) | #122 |
 | A11Y-6, A11Y-5, A11Y-3 | tema: sin salto al compositor (18 paradas de Tab); la inicial del avatar se lee y los `article` no tienen nombre; anillo del navegador en `.acp-rs-check`, `.acp-link`, `#sidebar-toggle` | #122 |
 | A11Y-1 | nombre del agente `hsl(var(--acp-hue) 55% 62%)` (`acp-chat.css`, `terminal.css`): 3.76:1 en los tonos azul y violeta | #135 |
@@ -705,7 +698,7 @@ Medida sobre `origin/main` @ `3bc0d8f` (2026-12-02, después del Pulido 1 #108) 
 | A11Y-13 | el campo del compositor no declara `role="combobox"` | con el e2e por patrón de @qa |
 | CMP-16 | `acpSettings.ts`: el error de guardado va a un toast con `err.message` crudo | cuando se toque `acpSettings.ts` |
 | INV-6 | `main.ts`: alternar login/registro y la etiqueta del atajo usan `innerHTML` con literales | cuando se toque `main.ts` |
-| MOT-3, MOT-4 | los tokens `--dur-*` / `--ease-*` no existen en `tokens.css`; diálogos, menús, hojas y Pendientes sin entrada ni salida; drawer `transform .2s ease` sin reduced-motion y fondo sin transición; toast sin salida; duraciones y curvas literales en `mobile`, `toast`, `chat`, `acp-chat`, `board`, `sidebar-sessions` | #123 |
+| MOT-3, MOT-4 | de los tokens de §12, `tokens.css` solo tiene `--dur-press` y `--ease-out` (#120); diálogos, menús, hojas y Pendientes sin entrada ni salida; drawer `transform .2s ease` sin reduced-motion y fondo sin transición; toast sin salida; duraciones y curvas literales en `mobile`, `toast`, `chat`, `acp-chat`, `board`, `sidebar-sessions` | #123 |
 | MOT-8, MOT-7 | `chatScroll.ts`: scroll suave sobre toda la distancia (tope 1,5 s); `files-spin` sin reduced-motion | sin fecha |
 
 ### Excepciones del chequeo `lint:design`
@@ -718,7 +711,7 @@ El chequeo de CI falla ante un color literal (COL-1), un `font-size` en px (TYP-
 | `frontend/src/styles/tokens.css` | TYP-1 | permanente | — | define las familias |
 | `frontend/src/styles/actions.css` | TYP-2 | permanente | 3 | muestras de «Tamaño del texto» en px a propósito: en rem se componen con el tamaño ya elegido |
 | `frontend/src/styles/acp-chat.css` | COL-1 | deuda | 5 | `#fff` del avatar y sombras |
-| `frontend/src/styles/acp-topic.css` | COL-1 | deuda | 7 | texto sobre la píldora ámbar (`#1b1300`) y translúcidos |
+| `frontend/src/styles/acp-topic.css` | COL-1 | deuda | 10 | texto sobre la píldora ámbar (`#1b1300`) y translúcidos |
 | `frontend/src/styles/actions.css` | COL-1 | deuda | 3 | fondos de hover de menú y pestaña |
 | `frontend/src/styles/admin.css` | COL-1 | deuda | 7 | ámbar de «tomar control» y un gris de ayuda |
 | `frontend/src/styles/base.css` | COL-1 | deuda | 1 | borde del spinner |
