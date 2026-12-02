@@ -58,7 +58,7 @@
   background: var(--c-ok-strong);
 }
 #auth-error {
-  color: var(--c-err);
+  color: var(--c-err-text);
   font-size: 0.8rem;
   min-height: 1.2rem;
   margin-bottom: 0.5rem;

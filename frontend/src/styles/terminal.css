@@ -47,7 +47,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--c-muted);
 }
 #terminal-session-sub:not([hidden]) {

@@ -39,6 +39,7 @@ import {
 	type TopicItem,
 	teamState,
 	topicTimeline,
+	typedParts,
 	upsert,
 	type WaitPart,
 } from "./acpModel.js";
@@ -1568,7 +1569,7 @@ export class AcpThread {
 		head.append(who);
 		for (const m of ms) head.append(...this.placeChips(m, head));
 		head.append(timeEl(ms), ...this.menuBtn(ms, key));
-		said.append(head, el("pre", "acp-msg-body", first.body), this.statusEl(ms));
+		said.append(head, typedBody(first.body), this.statusEl(ms));
 		art.append(said);
 		for (const m of ms)
 			for (const q of this.questions.values())
@@ -3098,4 +3099,16 @@ function agentText(text: string): HTMLElement {
 /** Same chat, whatever object `open()` was given (a return to it creates a new one). */
 function sameChat(a: ThreadSource | null, b: ThreadSource): boolean {
 	return a !== null && sourceKey(a) === sourceKey(b);
+}
+
+/** What the person typed, in the UI font; only what they marked as code is mono (typedParts). */
+function typedBody(text: string): HTMLElement {
+	const box = el("div", "acp-msg-body acp-typed");
+	for (const p of typedParts(text))
+		box.append(
+			p.kind === "text"
+				? document.createTextNode(p.text)
+				: el("code", p.kind === "code" ? "acp-code-inline" : "acp-code-block", p.text),
+		);
+	return box;
 }

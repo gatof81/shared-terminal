@@ -28,7 +28,7 @@
   border: 1px solid var(--c-border);
   border-radius: 4px;
   color: var(--c-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-family: inherit;
   z-index: var(--z-hint);
   /* Don't let the badge body steal selection drags or text-select on
@@ -51,7 +51,7 @@
   border-radius: 3px;
   padding: 0 5px;
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--c-text);
 }
 .select-hint button {
@@ -60,7 +60,7 @@
   border: 0;
   color: var(--c-muted);
   cursor: pointer;
-  font-size: 16px;
+  font-size: var(--fs-base);
   line-height: 1;
   padding: 2px 6px;
   border-radius: 3px;
@@ -174,7 +174,7 @@
 }
 .terminal-state-btn.kind-danger {
   border-color: var(--c-err);
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .terminal-state-btn:hover:not(:disabled) {
   filter: brightness(1.1);

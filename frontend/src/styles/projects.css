@@ -69,7 +69,7 @@
   justify-content: center;
   padding: 0 6px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
 }
 /* The one number in the app's signals: what waits for the person. */
@@ -322,7 +322,7 @@ body.project-page-on #actions-btn {
   color: var(--c-text-2);
 }
 .pv-status-error {
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .pv-btn {
   display: inline-flex;
@@ -414,7 +414,7 @@ body.project-page-on #actions-btn {
   width: 100%;
   border: 1px solid var(--c-ok-strong);
   border-radius: var(--radius-s);
-  font-size: 12.5px;
+  font-size: var(--fs-s);
   text-align: center;
 }
 /* Rows: 32 px, one line; the name gives way (ellipsis), never the chip. */
@@ -460,7 +460,7 @@ body.project-page-on #actions-btn {
   flex: none;
   width: 20px;
   height: 20px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 700;
 }
 .session-avatar::before {
@@ -485,7 +485,7 @@ body.project-page-on #actions-btn {
 }
 .sidebar-tree .session-list-grouped .session-agent-status,
 .sidebar-tree .session-list-grouped .session-agent-line-state {
-  font-size: var(--fs-xs, 0.8125rem);
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--c-muted);
 }
@@ -564,7 +564,7 @@ body.project-page-on #actions-btn {
   .sidebar-tree .session-avatar {
     width: 24px;
     height: 24px;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
 }
 

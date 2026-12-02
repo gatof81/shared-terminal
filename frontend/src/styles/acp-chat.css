@@ -133,7 +133,7 @@
 }
 .acp-chat-error {
 	font-size: 0.9rem;
-	color: var(--c-err);
+	color: var(--c-err-text);
 }
 /* A turn of the conversation (acpThread.ts itemEl): what was said, then one
    answer bubble per recipient. The person on the right, agents on the left;
@@ -238,19 +238,40 @@
 	/* 32% lightness: white keeps ≥ 4.5:1 on every hue (yellows included). */
 	background: hsl(var(--acp-hue, 210) 45% 32%);
 }
-/* What the person typed: as typed (monospace, kept). A long paste scrolls in
-   its own box; an agent's answer never does (it is the content to read, and a
-   scroll box inside the thread traps the thumb on a phone). */
-pre.acp-msg-body {
+/* What the person typed: in the UI font, line breaks kept (#896 H24); only
+   what they marked as code (`…`, ``` blocks) is mono, styled like the code
+   of an answer. A long paste scrolls in its own box; an agent's answer never
+   does (it is the content to read, and a scroll box inside the thread traps
+   the thumb on a phone). */
+.acp-msg-body.acp-typed {
 	margin: 0;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	font-family: inherit;
-	font-size: 0.9rem;
-}
-pre.acp-msg-body {
+	font-family: var(--font-ui);
+	font-size: var(--fs-base);
+	line-height: var(--lh-read);
 	max-height: 40vh;
 	overflow-y: auto;
+}
+.acp-code-inline {
+	font-family: var(--font-mono);
+	font-size: 0.85em;
+	background: rgba(110, 118, 129, 0.25);
+	padding: 0.1em 0.35em;
+	border-radius: 4px;
+}
+.acp-code-block {
+	display: block;
+	margin: 0.4rem 0;
+	padding: 0.6rem 0.8rem;
+	background: var(--c-surface);
+	border: 1px solid var(--c-border-soft);
+	border-radius: var(--radius-s);
+	overflow-x: auto;
+	white-space: pre;
+	font-family: var(--font-mono);
+	font-size: 0.85em;
+	line-height: 1.5;
 }
 .acp-md,
 .acp-msg-result {
@@ -384,7 +405,7 @@ pre.acp-msg-body {
 	border-radius: 50%;
 	display: grid;
 	place-items: center;
-	font-size: 18px;
+	font-size: var(--fs-l);
 	line-height: 1;
 }
 .acp-cbtn:focus-visible {
@@ -409,7 +430,7 @@ pre.acp-msg-body {
    nothing) until there is text; in accent then. */
 .acp-chat-send .acp-cbtn-face {
 	background: var(--c-surface-2);
-	color: var(--c-faint, var(--c-muted));
+	color: var(--c-muted, var(--c-muted));
 }
 .acp-chat-field.has-text .acp-chat-send .acp-cbtn-face {
 	background: var(--c-accent-strong);
@@ -527,13 +548,13 @@ pre.acp-msg-body {
 	display: none;
 }
 .acp-chat-actions .acp-chat-error {
-	font-size: 12.5px;
+	font-size: var(--fs-s);
 }
 /* Above the surface, only when it says something: "Para @a · @b", the notices. */
 .acp-chat-hint {
 	min-height: 18px;
 	padding: 0 4px;
-	font-size: 12px;
+	font-size: var(--fs-s);
 	line-height: 18px;
 	color: var(--c-muted);
 	white-space: nowrap;
@@ -586,7 +607,7 @@ pre.acp-msg-body {
    thread keeps room above it. */
 @media (pointer: coarse) {
 	.acp-chat-input {
-		font-size: 16px;
+		font-size: var(--fs-base);
 	}
 	.acp-chat-input:focus {
 		max-height: calc(4 * 22px + 20px);

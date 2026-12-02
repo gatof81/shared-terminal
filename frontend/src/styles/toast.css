@@ -35,7 +35,7 @@
 }
 .toast-item.error {
   border-color: var(--c-err);
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .toast-item.success {
   border-color: var(--c-ok);

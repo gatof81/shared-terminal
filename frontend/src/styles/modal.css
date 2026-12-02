@@ -147,7 +147,7 @@
   border-color: var(--c-accent);
 }
 .invite-action-btn.revoke:hover {
-  color: var(--c-err);
+  color: var(--c-err-text);
   border-color: var(--c-err);
 }
 .invite-empty {
@@ -226,8 +226,10 @@ main.sidebar-open {
      the terminal 958 px = exactly 114 cells of its 14-px Liberation Mono
      (8.4035 px), and xterm's cell measure jitters by ~0.005 px there, so
      each fit flipped 113 ⇄ 114 columns and a view switch sent a resize
-     (terminal-invariant.spec). 296 puts that width mid-cell. */
-  grid-template-columns: 296px 1fr;
+     (terminal-invariant.spec). 296 puts that width mid-cell. It grows with
+     «Tamaño del texto» (18.5rem = 296 at Normal) up to 360, so the rail's
+     rows keep their words at 125 %. */
+  grid-template-columns: clamp(296px, 18.5rem, 360px) 1fr;
 }
 /* No transition on the grid: an animated grid-template-columns change
    races the terminal's resize path. ResizeObserver fires every frame

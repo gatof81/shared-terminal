@@ -72,6 +72,7 @@ import {
 import { clearAllBadges } from "./tabActivity.js";
 import { resetTabTitle, setTitleParts } from "./tabTitle.js";
 import type { TerminalSession } from "./terminal.js";
+import { textSizeControl } from "./textSize.js";
 import { getView, isOverlayActive, onViewChange } from "./viewSwitch.js";
 
 // ── DOM refs ────────────────────────────────────────────────────────────────
@@ -691,6 +692,7 @@ function openUserMenu(opener: HTMLElement): void {
 	openActionMenu({
 		title: "Cuenta",
 		opener,
+		prelude: textSizeControl(),
 		items,
 		onPick: (id) => {
 			if (id === "templates") openTemplatesModal(opener);

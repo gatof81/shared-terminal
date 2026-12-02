@@ -181,7 +181,7 @@
   padding: 0 0.4rem;
 }
 .modal-field-error {
-  color: var(--c-err);
+  color: var(--c-err-text);
   font-size: 0.78rem;
   min-height: 1.1em;
 }
@@ -391,7 +391,7 @@
   border-radius: 4px;
 }
 .env-row-remove:hover {
-  color: var(--c-err);
+  color: var(--c-err-text);
   background: rgba(var(--c-err-rgb), 0.08);
 }
 .env-add-row {
@@ -491,7 +491,7 @@
   border-radius: 4px;
 }
 .ports-modal-remove:hover {
-  color: var(--c-err);
+  color: var(--c-err-text);
   background: rgba(var(--c-err-rgb), 0.08);
 }
 .ports-public-toggle {

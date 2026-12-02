@@ -111,7 +111,7 @@ body.ps-gone #project-rail {
 .rail-section-head h2 {
   flex: 1;
   margin: 0;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -208,7 +208,7 @@ a.rail-row:focus-visible,
   color: var(--c-warn);
 }
 .rail-row-sub.tone-err {
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .rail-row-sub.tone-ok {
   color: var(--c-text-2);
@@ -333,7 +333,7 @@ a.rail-row:focus-visible,
   border: 0;
   border-radius: var(--radius-s);
   color: var(--c-muted);
-  font-size: 16px;
+  font-size: var(--fs-base);
   cursor: pointer;
   opacity: 0;
 }
@@ -655,10 +655,10 @@ a.rail-row:focus-visible,
     gap: 2px;
   }
   #header-project .ps-topic-head .pv-title {
-    font-size: 15px;
+    font-size: var(--fs-l);
   }
   #header-project .ps-topic-sub {
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
   }
 }
 

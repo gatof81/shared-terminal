@@ -241,7 +241,7 @@
 }
 .admin-session-actions button.admin-session-delete:hover {
   border-color: var(--c-err);
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 
 /* #270 — per-row stacked layout so the inline edit form sits under
