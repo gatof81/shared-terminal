@@ -585,7 +585,9 @@ function paintAgentStatus(): void {
 		const select = row.querySelector<HTMLElement>(".session-select");
 		if (!span || !a || !select) continue;
 		const st = sidebarAgentStatus(a, now, startedAt(sid));
-		span.className = `session-agent-status chip bare tone-${st.tone}${st.asks ? " asks" : ""}`;
+		span.className = `session-agent-status tone-${st.tone}${st.asks ? " asks" : ""}`;
+		const dot = row.querySelector<HTMLElement>(".session-avatar > .rail-dot");
+		if (dot) dot.className = `rail-dot tone-${st.tone}`;
 		span.textContent = st.word;
 		select.dataset.agentLabel = st.label;
 		labelSessionRow(select);
@@ -1040,6 +1042,11 @@ function buildSessionItem(s: SessionInfo): HTMLElement {
 		face.dataset.initial = acp.name.slice(0, 1).toUpperCase();
 		face.style.setProperty("--acp-hue", String(agentHue(acp.name)));
 		face.setAttribute("aria-hidden", "true");
+		// The rail's model (#896 H13): the state's colour as a dot on the face,
+		// the state in words on a grey second line.
+		const dot = document.createElement("span");
+		dot.className = `rail-dot tone-${s.status === "failed" ? "err" : "off"}`;
+		face.appendChild(dot);
 		select.appendChild(face);
 		item.classList.add("session-agent-item");
 		select.dataset.sessionName = s.name;
@@ -1052,7 +1059,7 @@ function buildSessionItem(s: SessionInfo): HTMLElement {
 	}
 
 	const nameCol = document.createElement("span");
-	nameCol.className = "session-name-col";
+	nameCol.className = agentRow ? "session-name-col session-agent-col" : "session-name-col";
 	const name = document.createElement("span");
 	name.className = agentRow ? "session-name session-agent-tag" : "session-name";
 	name.textContent = agentRow ? `@${acp.name}` : s.name;
@@ -1078,10 +1085,10 @@ function buildSessionItem(s: SessionInfo): HTMLElement {
 		if (s.status === "terminated") select.title = `${s.name}\nTerminada: los archivos se conservan`;
 		// The dot's colour alone told stopped / terminated / failed apart.
 		// The row's aria-label already says it: this line is for the eye.
-		// An agent's row has no dot: the word is its one indicator, a chip.
+		// An agent's row: the word on its second line, the dot on its face.
 		const state = document.createElement("span");
 		state.className = agentRow
-			? `session-state ${s.status} chip bare tone-${s.status === "failed" ? "err" : "off"}`
+			? `session-state ${s.status} session-agent-line-state tone-${s.status === "failed" ? "err" : "off"}`
 			: `session-usage session-state ${s.status}`;
 		state.setAttribute("aria-hidden", "true");
 		state.textContent =
@@ -1094,12 +1101,12 @@ function buildSessionItem(s: SessionInfo): HTMLElement {
 						: s.status;
 		meta.appendChild(state);
 	}
-	// The tree's agent row: while its container runs, the agent's state as a
-	// chip (paintAgentStatus fills it); a stopped one says "Stopped" above —
+	// The tree's agent row: while its container runs, the agent's state as its
+	// second line (paintAgentStatus fills it); a stopped one says "Detenida" above —
 	// "runner sin señal" would be noise.
 	if (agentRow && s.status === "running") {
 		const st = document.createElement("span");
-		st.className = "session-agent-status chip bare";
+		st.className = "session-agent-status";
 		meta.appendChild(st);
 	}
 	// A space between the row's words: laid out by flex they need none, but

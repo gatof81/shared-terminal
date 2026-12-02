@@ -164,6 +164,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 
 - **`.primary` (verde) = la acción principal de la superficie, una sola por superficie.** El azul no es acción principal (revisión 2 §3).
 - **`.danger`**: texto rojo y fondo transparente; borde rojo al pasar el puntero. Toda acción destructiva lo lleva, también en Admin.
+- **Presionado**: se nota siempre (§7); en táctil, además, `touch-action: manipulation` y `user-select: none` en el control (nunca en `body`).
 - **Ocupado**: `aria-busy="true"` muestra el spinner del botón y lo deshabilita. El texto no cambia de ancho.
 - **Irreversible**: diálogo propio (`confirmDialog`) que pide escribir el nombre o la cantidad. Nunca Shift-click ni `confirm()` nativo.
 
@@ -195,6 +196,8 @@ Para confirmar algo que ya pasó («12 temas marcados como leídos») o un error
 
 `stateBox(kind, message, ...actions)` para cargando / vacío / error / info: centrado, con `role="status"` o `role="alert"` y como mucho una acción («Reintentar», «Poner en marcha»). Un vacío dice qué falta y ofrece la primera acción útil (un proyecto sin agentes ofrece agregar uno).
 
+**Un solo estado de error para una vista que no pudo leer** (el del Tablero es el modelo): un título que dice qué no se pudo («No se pudo leer el repositorio»), una frase en español con lo que pasó y qué hacer («El servidor respondió con un error (502). Reintentá en unos segundos.») y «Reintentar» como `.btn`. El mensaje crudo del servidor o de `fetch` («Request failed (502)») nunca va al texto visible, solo al `title`. Mientras la lista falla, lo que depende de ella queda vacío: ningún panel vecino dice algo que contradiga el error («Elegí un archivo…»).
+
 ### Chip de estado (`.chip`, `base.css`)
 
 **Un chip, cinco tonos**: punto + palabra, 20 px. `tone-ok` vivo · `tone-busy` trabajando · `tone-warn` te necesita (el único ámbar) · `tone-err` falló · `tone-off` sin señal/detenida (punto hueco). Con fondo en las barras; `.bare` (sin fondo) en filas y mensajes. Las palabras son fijas (las siete de `acpModel.teamState` y detenida/terminada/falló).
@@ -207,9 +210,13 @@ Un grupo de 2–3 opciones mutuamente excluyentes sobre `--c-surface-2`, radio `
 
 «Para:» con chips (`.acp-chip`) que se quitan con su ×, menú `@` anclado y «Todo el equipo». Un chip de destinatario es un objeto editable; un chip de estado (`.chip`) no es interactivo: no se mezclan.
 
+Nombres largos (un `@agente` puede tener 32 caracteres): el nombre del chip se corta en `14ch` con «…» y `title`; si la fila de chips desborda, una máscara de degradé de 16 px en el borde dice que se puede deslizar. En los menús, los avatares no se encogen (`flex-shrink: 0`) y cada fila tiene un alto fijo (40 px fino, 44 táctil) con el estado siempre en la segunda línea, en una línea y con «…».
+
 ### Filas de lista
 
 Avatar o punto a la izquierda, nombre (`--fs-m`), línea de estado en gris (`--fs-s`/`--fs-xs`), señal a la derecha (§7). Toda la fila es el objetivo; su ⋯ es un botón hermano, no anidado. El nombre accesible repite con palabras lo que dicen las formas.
+
+En una fila con nombre y acción, **la acción nunca se sale de la pantalla**: la columna del nombre es `minmax(0, max-content)` (nunca `auto`) y se corta con «…» y `title`; si a ≤ 480 px no entra, la acción pasa a su propia línea. Un `.btn` no se encoge, así que lo que cede es el texto.
 
 ### Re-render sin romper lo que la persona tiene en la mano
 
@@ -221,16 +228,16 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 
 | Estado | Forma correcta |
 |---|---|
-| **Hover** | Solo con puntero fino: borde `--c-muted` en controles, fondo `--c-surface-2` en filas e iconos. Nunca la única pista de que algo es interactivo. Lo nuevo va dentro de `@media (hover: hover) and (pointer: fine)` para que no quede pegado al tocar. |
-| **Activo / presionado** | Fondo `--c-border-soft`. Inmediato, sin transición. |
+| **Hover** | Borde `--c-muted` en controles, fondo `--c-surface-2` en filas e iconos, **siempre dentro de `@media (hover: hover) and (pointer: fine)`**: en táctil un hover queda pegado después del toque. Nunca la única pista de que algo es interactivo. |
+| **Activo / presionado** | Visible en todo lo que se toca o se clickea: `.btn` con `transform: scale(.97)` en `--dur-press` `--ease-out` (y su fondo `--c-border-soft`); filas con fondo `--c-surface-2`. En reduced-motion, solo el fondo. Sin destello del navegador: `-webkit-tap-highlight-color: transparent` en `html`. |
 | **Seleccionado** | Fondo `--c-accent-bg`; el texto sigue en `--c-text`. En segmentados, la forma del segmentado. |
 | **Foco** | `:focus-visible` con `outline: 2px solid var(--c-accent); outline-offset: 2px` en todo lo que se enfoca, `select` incluido. Inputs: borde acento + halo. Nunca `outline: none` sin reemplazo; nunca el anillo por defecto del navegador. |
 | **Deshabilitado** | `opacity: .45`, `cursor: not-allowed`, y la **razón visible** cerca. Si la acción no existe, no se muestra. |
 | **Cargando** | Botón: `aria-busy`. Vista: `stateBox("loading")`. Una recarga sobre datos buenos conserva los datos (no vuelve al spinner). Mientras carga, nunca se muestran ceros ni vacíos falsos («sin agentes» antes de saberlo). |
 | **Vacío** | `stateBox("empty")` con qué falta y la primera acción. |
-| **Error** | Inline donde ocurrió: `stateBox("error")` en la vista, texto rojo bajo el campo en un formulario, toast solo si es transitorio. Si una relectura falla después de una buena, se queda lo último bueno con un aviso de «sin actualizar» (`stale`), no se borra. |
+| **Error** | Inline donde ocurrió: el estado de error único de §6 en la vista, texto rojo bajo el campo en un formulario, toast solo si es transitorio. Si una relectura falla después de una buena, se queda lo último bueno con un aviso de «sin actualizar» (`stale`), no se borra. |
 | **Éxito** | Que se vea el resultado (la fila cambia, el mensaje aparece). Toast solo si el resultado no está a la vista. |
-| **Conexión** | El punto del encabezado solo aparece cuando hay un problema: ámbar + «Sin conexión» (H18). La caída del socket en vivo se avisa en la vista afectada. |
+| **Conexión** | **Una sola barra** sobre el contenido (no en el rail), en escritorio y en el teléfono, cuando el servidor no responde (tres sondeos seguidos): «Sin conexión con el servidor · reintentando…»; con el socket en vivo caído, «Sin conexión en vivo · reintentando…»; si coinciden, una sola barra con el mensaje del servidor. Se va en el primer sondeo bueno. El punto del encabezado no alcanza como aviso (H18). Un envío fallido deja el borrador, marca el campo y dice «No se envió a @agente.» debajo. |
 
 ### Señales de atención (R-A, #893 — decisión vigente)
 
@@ -269,7 +276,17 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 - **Se decide por capacidad, no por ancho**: táctil vs. puntero con `(pointer: coarse)` / `(hover: hover)`; el ancho decide el layout, no el tamaño de las áreas táctiles.
 - **El escritorio no es un teléfono estirado**: menús anclados, densidad de herramienta, contenido con ancho máximo de lectura y el resto del espacio para contexto (rail, detalle), no para padding.
 - **Nada desborda en horizontal** a 360 px. Lo que no entra se trunca con elipsis en el elemento menos importante (en la barra de sesión, el proyecto antes que el agente, H16) o se pasa a otra línea con `flex-wrap`, nunca se superpone.
-- Todo se prueba también a **125 %** de «Tamaño del texto».
+- Todo se prueba también a **125 %** de «Tamaño del texto» y con **datos al límite del backend**: `@agente` de 32 caracteres, proyecto de 80, tema de 120, sesión de 64, tarea de 200, y texto sin espacios, emoji, CJK y árabe.
+
+**Lo que aguantó los datos extremos (no tocar)** — auditoría #118, Chromium:
+
+- Tablero con 60 tareas: títulos de 200 caracteres en clamp de 2 líneas, asignados de 32 en 2 líneas sin romper la tarjeta, columnas estables.
+- Sidebar con 33 sesiones (una de 64 caracteres) y 5 proyectos (uno de 80): ellipsis en todo y la fila activa conserva su ⋯.
+- Barra de sesión: el nombre de 64 caracteres entra entero en escritorio.
+- Subtítulo de proyecto de 80 caracteres en el encabezado del tema y del tablero: entero en escritorio, ellipsis en el teléfono.
+- Título de tema de 120 caracteres: ellipsis con `title`.
+- Texto árabe alineado y sin romper la fila.
+- Ninguna pantalla desborda en horizontal.
 
 ---
 
@@ -279,12 +296,12 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 - **Teclado abierto**: el compositor queda visible con el envío a mano y al menos dos mensajes a la vista; el compositor crece hasta un tope y después hace scroll interno. Validar con un teléfono real antes de decir «funciona en iOS»: la simulación en Chromium no es el `visualViewport` de Safari.
 - **Una mano**: las acciones frecuentes abajo, en la zona del pulgar (pie del rail, envío, toasts sobre la key bar). Arriba, títulos y navegación.
 - **Áreas táctiles** ≥ 44 px (nunca < 40); inputs a 16 px para que iOS no haga zoom; sin `maximum-scale`.
+- **Base nativa** (en `html`/`body` y los controles): `-webkit-tap-highlight-color: transparent`; `overscroll-behavior-y: none` en `html` y `body` (sin «tirar para recargar» ni rebote del documento); `touch-action: manipulation` en botones y filas (sin doble toque para zoom); hover solo con puntero fino y `:active` visible (§7); `user-select: none` solo en controles. La sensación se confirma en un iPhone y un Android reales: la emulación no la valida.
 - **Scroll estable**: `overscroll-behavior: contain` en los paneles con scroll propio; un elemento que aparece no empuja lo que la persona está leyendo; el anclaje de lectura se conserva entre visitas.
 - **Gestos**: Atrás del sistema = Atrás de la app (el router). El terminal es dueño de sus arrastres (`touch-action: none` en xterm y la key bar); ningún gesto de la UI compite con él.
 - **Áreas seguras**: `env(safe-area-inset-*)` en lo que toca un borde (pie del rail, toasts).
 - **Menús y diálogos**: hoja a pantalla completa o anclada a lo ancho con 8 px por lado; nunca una tarjeta flotante chica.
 - **Pistas de escritorio fuera**: nada de «Hold Shift + drag» ni atajos de teclado en táctil.
-- Sin `-webkit-tap-highlight-color` gris ni hover pegado (§7).
 
 ---
 
@@ -292,48 +309,66 @@ Las listas que reciben frames en vivo se actualizan con `ui.syncChildren`: un no
 
 - **Contraste**: AA es el piso, no la meta. Texto para leer ≥ 4.5:1 sobre **todos** los fondos donde aparece (fila seleccionada y mensaje de la persona incluidos); el cuerpo de lectura apunta a ≥ 7:1. Gris de texto: solo `--c-muted`.
 - **Teclado**: todo se alcanza con Tab en orden visual; menús y segmentados con flechas; Escape cierra el diálogo de arriba; el foco vuelve al botón que abrió. Ningún `tabindex` positivo.
-- **Foco visible** siempre (§7). Lo cubierto por un overlay o diálogo es `inert`.
+- **Foco visible** siempre y con el mismo anillo (§7): ningún elemento enfocable queda con el anillo del navegador. Lo cubierto por un overlay o diálogo es `inert`.
 - **Semántica**: botones `<button type="button">`, enlaces que navegan `<a href>`, menús con roles ARIA, diálogos `role="dialog"` + `aria-modal`, segmentados como `tablist` o `aria-pressed` (§6).
-- **Nombres accesibles**: un botón de icono lleva `aria-label`; el nombre accesible empieza con el texto visible; una fila resume sus señales con palabras.
+- **Nombres accesibles**: un botón de icono lleva `aria-label`; el nombre accesible empieza con el texto visible; una fila resume sus señales con palabras. Lo decorativo que tiene texto (la inicial de un avatar) es `aria-hidden="true"`. Cada mensaje del hilo es un `article` con nombre propio («@autor, hh:mm», por `aria-labelledby`).
+- **Saltos**: una página con mucha navegación antes del contenido ofrece como primer foco un enlace oculto hasta enfocarlo que lleva a lo principal («Ir al mensaje» → compositor; «Ir al tablero»).
 - **Anuncios**: toasts y cambios de estado relevantes por regiones `aria-live` existentes; un error de formulario por `aria-invalid` + texto.
 - **Movimiento**: `prefers-reduced-motion` respetado (§12).
 - **Pruebas**: `e2e/a11y.spec.ts` (axe) y `e2e/keyboard.spec.ts` en desktop y mobile; un cambio de UI no deja errores nuevos.
 
 ---
 
-## 12. Motion — v1, se ajusta con la auditoría (#118)
+## 12. Motion
 
-Todavía no hay auditoría de animaciones. Esta versión fija los principios y propone los tokens; los valores se ajustan con #118.
+Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262003). Lo que todavía es propuesta está marcado. **Estos son los únicos nombres y valores de tokens de motion**: el código usa exactamente estos.
 
-**Cuándo animar.** Solo cuando el movimiento explica algo: de dónde viene o adónde va un elemento flotante (menú, hoja, drawer, toast, «↓ N nuevos»), o dónde está algo que la persona fue a buscar (el resalte de un mensaje al saltar a él).
+**Cuándo animar.** Solo cuando el movimiento explica algo y la acción es ocasional: de dónde viene o adónde va lo que flota (diálogo, menú, hoja, drawer, toast, «↓ N nuevos»), dónde está lo que la persona fue a buscar (el resalte de un mensaje al saltar a él), y que un botón se está presionando.
 
-**Cuándo no animar, nunca.**
+**Lo que no se anima, nunca.**
 
-- Acciones de teclado y todo lo que se hace cientos de veces al día (cambiar de vista, de pestaña, de tema; abrir el selector).
-- El terminal, su caja y todo lo que cambia su tamaño.
-- Escribir: compositor, inputs, terminal.
-- Actualizaciones en vivo de listas, contadores y estados (los datos cambian sin coreografía).
-- Propiedades de layout (`width`, `height`, `grid-template-columns`, `top`): solo `transform`, `opacity`, y `background`/`box-shadow` para resaltes. Nunca `transition: all`.
+- Cambiar de vista (Terminal, Files, Git) y la ida y vuelta entre tema y Herramientas: se hace cientos de veces por día y el invariante prohíbe tocar la caja del terminal.
+- La navegación entre pantallas del teléfono (lista → proyecto → tema): sin transiciones «push»; el gesto de atrás del navegador ya anima con su propia captura y un push en JS se duplica con él.
+- El estado por destinatario (en cola → trabajando → respondió) y los mensajes nuevos de los agentes: cambian todo el tiempo; alcanzan el color del punto, el divisor y la píldora.
+- Acciones de teclado: un `Enter` que abre un confirm lo muestra ya (como mucho, el fundido de `--dur-instant`).
+- El terminal, escribir (compositor, inputs, terminal), y las actualizaciones en vivo de listas, contadores y estados.
+- Propiedades de layout (`width`, `height`, `top`, `grid-template-columns` de lo que rodea al terminal). Solo `transform` y `opacity`, y `background`/`box-shadow` para resaltes. Nunca `transition: all`.
 
-**Tokens propuestos** (aún no en `tokens.css`; entran con el primer PR de motion):
+**Tokens** (entran en `tokens.css` con el lote de motion, #123):
 
 | Token | Valor | Para qué |
 |---|---|---|
-| `--dur-1` | `120ms` | Salidas, fundidos cortos, cambio de color al pasar el puntero. |
-| `--dur-2` | `160ms` | Entradas de flotantes chicos: menú anclado, toast, botón «↓». |
-| `--dur-3` | `240ms` | Drawer y hojas del teléfono. |
-| `--dur-flash` | `600ms` | Desvanecer el resalte de un mensaje. |
+| `--dur-instant` | `100ms` | El fundido de `prefers-reduced-motion` y el de un confirm abierto por teclado. |
+| `--dur-press` | `120ms` | `:active` de botones (`scale(.97)`). |
+| `--dur-fast` | `150ms` | Entrada del menú anclado; salida de diálogo y de toast. |
+| `--dur-modal` | `200ms` | Entrada de diálogo; fundido de fondos (diálogo, drawer); panel de detalle de tarea; salida de hoja y de drawer. |
+| `--dur-sheet` | `240ms` | Entrada de las hojas del teléfono (hoja de acciones, Pendientes). |
+| `--dur-drawer` | `280ms` | Apertura del drawer del teléfono. |
+| `--dur-flash` | `600ms` | Desvanecer el resalte de un mensaje (después de 1,2 s quieto). |
 | `--ease-out` | `cubic-bezier(0.23, 1, 0.32, 1)` | Todo lo que entra o responde a la persona. |
-| `--ease-in-out` | `cubic-bezier(0.77, 0, 0.175, 1)` | Algo que ya está en pantalla y se mueve. |
-| `--ease-drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | Drawer y hojas. |
+| `--ease-drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | Drawer y hojas del teléfono. |
 
-- Nada de interfaz pasa de 300 ms (drawer y hojas incluidos). Las salidas son más rápidas que las entradas.
-- Nunca `ease-in` para interfaz. Los spinners giran en `linear` (0.8 s).
-- Entradas con `@starting-style` y `display … allow-discrete` (ya en `.chat-end`), sin JS.
-- **`prefers-reduced-motion: reduce`**: sin desplazamientos ni escalas; como mucho un fundido de opacidad ≤ 100 ms `linear`, o nada. Los spinners se detienen. JS que anima (scroll suave en `chatScroll.ts`, flash en `acpThread.ts`) consulta la misma media query.
+**Recetas.**
+
+| Superficie | Entrada | Salida |
+|---|---|---|
+| Diálogo centrado | `opacity` 0→1 + `scale(.97→1)`, `--dur-modal` `--ease-out`, origen center; fondo con opacidad en `--dur-modal` | solo opacidad, `--dur-fast` |
+| Menú anclado (⋯) | `opacity` + `scale(.97→1)`, `--dur-fast` `--ease-out`, `transform-origin` en la esquina del disparador (`top right` con `anchorAlign: "end"`, si no `top left`) | sin animación |
+| Hoja del teléfono | `translateY(24px)→0` + opacidad, `--dur-sheet` `--ease-drawer` | `--dur-modal` |
+| Drawer del teléfono | `transform`, `--dur-drawer` `--ease-drawer`; fondo con opacidad en `--dur-modal` (`@starting-style`) | `--dur-modal` |
+| Panel de detalle de tarea (escritorio) | `translateX(16px)→0` + opacidad, `--dur-modal` `--ease-out` | sin animación |
+| Toast | keyframe de 180 ms `--ease-out` (la de hoy, se conserva) | opacidad `--dur-fast` (clase `.leaving` antes de quitarlo) |
+| «↓ N nuevos» | el modelo a copiar: `@starting-style` + `display … allow-discrete`, interrumpible (`chat.css`) | ídem |
+| Botón presionado | `.btn:active { transform: scale(.97) }`, `--dur-press` `--ease-out` | — |
+| Spinners | `rotate` 0,8 s `linear`, se detienen en reduced-motion | — |
+
+- Nada de interfaz pasa de 300 ms. Las salidas son más cortas que las entradas. Nunca `ease-in`.
+- Entradas con `@starting-style` y `display … allow-discrete`, sin JS, para que sean interrumpibles.
+- **`prefers-reduced-motion: reduce`**: sin desplazamientos ni escalas; solo opacidad en `--dur-instant`, o nada. El drawer abre sin transformación animada (solo el fundido del fondo). Los spinners se detienen. El JS que anima (`chatScroll.ts`, el flash de `acpThread.ts`) consulta la misma media query.
+- **Saltos de scroll largos**: si la distancia supera dos alturas del scroller, se salta al instante hasta la última pantalla y solo esa se anima con `smooth` (tope 600 ms). Nunca un desplazamiento suave de miles de píxeles.
 - Sin librerías de animación: CSS, y Web Animations API solo si CSS no alcanza.
 
-**Lo que hay hoy** (punto de partida para #118): drawer `transform 0.2s ease`; toast `0.18s ease-out`; botón «↓» 160/120 ms `ease-out`; resalte de mensaje 600 ms; resalte del Tablero 1.8 s; spinners 0.8 s; hover de filas de sesión 0.1 s.
+**Propuestas, sin fecha** (auditoría, «oportunidades»): plegar y desplegar secciones con `grid-template-rows 0fr→1fr` en `--dur-modal` `--ease-out` (sin animación en reduced-motion); cerrar el drawer arrastrándolo (sigue al dedo 1:1, cierra con > 0,11 px/ms o > 40 % del ancho, se puede agarrar a mitad de la animación; **nunca** un deslizamiento desde el borde para abrir: choca con el atrás de iOS).
 
 ---
 
@@ -344,6 +379,7 @@ Todavía no hay auditoría de animaciones. Esta versión fija los principios y p
 - **Una lectura por página y después solo frames** (`/ws/acp`): nada de polling para lo que llega en vivo. Al reconectar, la página se relee.
 - **Datos buenos sobre spinner**: una relectura no vacía la vista; un fallo deja lo último bueno marcado como desactualizado.
 - **Sin saltos**: las cosas que llegan después (imágenes, contadores, avisos) tienen su lugar reservado o aparecen sin empujar lo que se está leyendo.
+- **Listas con tope**: lo que puede crecer sin límite (preguntas en Pendientes, temas del rail) muestra una cantidad útil y «Ver N más» en el lugar; nunca se renderiza todo de una vez.
 - **El hilo principal es de la persona**: el renderizador de Markdown es casi lineal y con presupuesto; listas largas con tope (5000 filas en diffs); nada pesado en cada tecla.
 
 ---
@@ -382,6 +418,9 @@ No se negocian. Un cambio visual que rompe una de estas reglas está mal aunque 
 | 2026-12-02 | ⋯ anclado en escritorio, hoja en el teléfono | Un modal grande lejos del puntero para dos ítems | #896 H4 (pulido 2) |
 | 2026-12-02 | Toasts abajo en el teléfono | Arriba tapaban la barra de sesión | #896 H17 |
 | 2026-12-02 | Una acción sin backend no se muestra, ni deshabilitada | Un control sin función es ruido y promete algo falso | #893 |
+| 2026-12-02 | Motion: animan diálogos, menús, hojas, drawer, toast y la presión de botones; nunca el cambio de vista, la navegación del teléfono ni los estados en vivo. Un solo juego de tokens (§12) | Lo ocasional explica de dónde viene; lo frecuente con animación se siente lento y el terminal no puede cambiar de caja | #118 (auditoría B) |
+| 2026-12-02 | Base nativa del teléfono: sin destello al tocar, sin «tirar para recargar», hover solo con puntero fino, `:active` visible | En el teléfono se sentía como una web: destello celeste, filas con hover pegado, recarga al llegar arriba del hilo | #118 (A2/D1) |
+| 2026-12-02 | Un solo estado de error por vista; una sola barra de conexión sobre el contenido | Git y Files mostraban errores crudos en inglés; con el servidor caído solo cambiaba un punto de 6 px | #118 (A3, A6) |
 
 ---
 
@@ -395,7 +434,8 @@ No se negocian. Un cambio visual que rompe una de estas reglas está mal aunque 
 - Hover como única pista; hover sin `(hover: hover)` en táctil; `title` como única explicación.
 - Modal centrado para un menú de dos ítems en escritorio; menú flotante chico en el teléfono.
 - `display: none` sobre el terminal; cualquier cambio de vista que mueva su caja.
-- `transition: all`; animar layout; animar acciones de teclado; animaciones de más de 300 ms; `ease-in`.
+- `transition: all`; animar layout; animar acciones de teclado; animaciones de más de 300 ms; `ease-in`; transiciones «push» entre pantallas del teléfono; un scroll suave de miles de píxeles.
+- Mensajes crudos del servidor o en inglés en la UI («Request failed (502)»); un panel que contradice el error de al lado.
 - Estado optimista para algo que decide el servidor; spinner que reemplaza datos buenos; ceros falsos mientras carga.
 - Vaciar y reconstruir una lista en vivo (pierde foco y selección).
 - `innerHTML` con cualquier dato.
@@ -415,7 +455,7 @@ No se negocian. Un cambio visual que rompe una de estas reglas está mal aunque 
 
 ## 18. Deuda conocida
 
-Medida sobre `origin/main` @ `78db571` (2026-12-02). Se paga cuando un PR toca el archivo; lo marcado #108 entra con el Pulido 1.
+Medida sobre `origin/main` @ `78db571` (2026-12-02) y en la auditoría #118. Se paga cuando un PR toca el archivo; lo marcado con una tarea entra con ella: #108 Pulido 1; #120 lote 1 (fila por destinatario, base nativa, pestañas de Pendientes); #121 lote 2 (barra de conexión, estado de error); #122 lote 3 (nombres largos en el compositor, accesibilidad del tema); #123 lote 4 (motion); #112 R-B.
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
@@ -431,10 +471,21 @@ Medida sobre `origin/main` @ `78db571` (2026-12-02). Se paga cuando un PR toca e
 | Un segmentado (§6) | tres implementaciones: `.acp-inbox-tabs` (`acp-topic.css`), `.files-seg` (`files.css`), `.tb-seg` (`board.css`) | por pantalla |
 | Toasts abajo en el teléfono (§6) | `toast.css` (arriba en ≤ 768 px) | #108 (H17) |
 | Áreas táctiles ≥ 44 (§5, §10) | tira de pestañas del terminal, × de diálogos, botones de Files, inputs de Sesión nueva, enlaces de una línea | #108 (H5) |
-| Hover solo con puntero fino (§7) | ~100 reglas `:hover` sin `(hover: hover)` | por pantalla |
+| Hover solo con puntero fino (§7) | 102 reglas `:hover` sin `(hover: hover)` | #120 en `base.css`, `rail.css`, `sidebar*.css`; el resto por pantalla |
+| Base nativa del teléfono (§10) | `-webkit-tap-highlight-color` por defecto; `overscroll-behavior-y: auto` en `html`/`body`; sin `touch-action: manipulation` ni `:active` en `.btn` y filas | #120 |
+| La acción de una fila no se sale (§6) | `.acp-rs` (`acp-topic.css`): la columna `auto` del nombre empuja «Revisar interrupción» fuera de la pantalla con un `@agente` largo | #120 |
+| Pestañas de Pendientes (§6) | «Requiere tu decisión · N» corta el número a 360 px | #120 |
+| Una barra de conexión (§7) | `main.ts` (solo el punto del encabezado; en el teléfono no se ve); `acpLiveBanner` en escritorio sobre la columna del rail | #121 |
+| Un estado de error (§6) | `gitView.ts`, `filesView.ts`: línea roja con «Request failed (502)», el panel de diff contradice el error | #121 |
+| Nombres largos en el compositor (§6) | menú «@» (avatares aplastados), menú «+» (filas de dos formas, estado en 3 líneas), chips «Para» (sin tope, desbordan sin señal) | #122 |
+| Accesibilidad del tema (§11) | sin salto al compositor (18 paradas de Tab); la inicial del avatar se lee y los `article` no tienen nombre; anillo del navegador en `.acp-rs-check`, `.acp-link`, `#sidebar-toggle` | #122 |
+| Pendientes que escala (§13) | una tarjeta de ~190 px por pregunta en el teléfono; todo se renderiza (4.454 nodos con 120 preguntas) | #112 |
+| Rail con muchos temas | 40 temas empujan Equipo y Tareas ~1.400 px abajo; sin tope ni «ver más» | R-B (#112), con «Ordenar conversaciones» |
+| Estabilidad del layout (§13) | CLS 0,18–0,25 en escritorio (secciones del rail, burbujas del tema) | **verificar** con fuentes reales antes de priorizar |
 | Encabezados de sección iguales (§3) | sidebar («Proyectos») vs. rail («CONVERSACIONES») | H15, sin fecha |
 | Punto de conexión solo con problema (§7) | `main.ts` (siempre visible) | H18, sin fecha |
 | Ancho de sidebar con `clamp` (§9) | `modal.css` (296 px fijos) | #108 |
 | `textContent` siempre (§14) | `main.ts`: alternar login/registro y la etiqueta del atajo usan `innerHTML` con literales | cuando se toque `main.ts` |
-| Motion con tokens (§12) | duraciones y curvas literales en `mobile`, `toast`, `chat`, `acp-chat`, `board`, `sidebar-sessions` | #118 |
+| Motion con tokens (§12) | diálogos, menús, hojas y Pendientes sin entrada ni salida; drawer `transform .2s ease` sin reduced-motion y fondo sin transición; toast sin salida; duraciones y curvas literales en `mobile`, `toast`, `chat`, `acp-chat`, `board`, `sidebar-sessions` | #123 |
+| Motion: detalles (§12) | `chatScroll.ts`: scroll suave sobre toda la distancia (tope 1,5 s); `files-spin` sin reduced-motion | sin fecha |
 | Una sombra para lo flotante (§5) | varias sombras distintas en menús, toasts y el drawer | por pantalla |

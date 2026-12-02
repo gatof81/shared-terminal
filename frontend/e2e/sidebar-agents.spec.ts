@@ -55,13 +55,25 @@ test.describe("sidebar: agents and their state", () => {
 			/^@dev trabajando, sesión hz-dev-2 en marcha, agente: trabajando en #12$/,
 		);
 		await expect(app.sessionRow("hz-dev-2").locator(".session-name")).toHaveText("@dev");
-		// One indicator per agent row: its face and the agent's chip, no session dot.
+		// The rail's model (#896 H13): the face with its state's dot, the state
+		// in words on a grey second line — no chip, no session dot.
 		for (const name of ["hz-architect", "hz-dev-2", "hz-design", "scratch"]) {
 			const row = app.sessionRow(name);
 			await expect(row.locator(".session-avatar")).toBeVisible();
-			await expect(row.locator(".session-agent-status")).toHaveClass(/\bchip\b/);
+			await expect(row.locator(".session-avatar > .rail-dot")).toBeVisible();
+			await expect(row.locator(".session-agent-status")).not.toHaveClass(/\bchip\b/);
 			await expect(row.locator(".session-dot")).toHaveCount(0);
+			const name_ = await row.locator(".session-agent-tag").boundingBox();
+			const state_ = await row.locator(".session-agent-status").boundingBox();
+			expect(state_!.y, "the state under the name").toBeGreaterThan(name_!.y + name_!.height - 2);
 		}
+		await expect(app.sessionRow("hz-dev-2").locator(".session-avatar > .rail-dot")).toHaveClass(
+			/tone-busy/,
+		);
+		await expect(state("hz-dev-2")).toHaveCSS(
+			"color",
+			await state("hz-architect").evaluate((e) => getComputedStyle(e).color),
+		);
 		// Traditional: no agent part, the same name as before.
 		await expect(app.sessionRow("my-project").locator(".session-agent-line")).toHaveCount(0);
 		await expect(app.sessionRow("my-project").locator(".session-select")).toHaveAttribute(
