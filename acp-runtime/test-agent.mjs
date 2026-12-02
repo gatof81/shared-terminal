@@ -64,6 +64,8 @@
 // <state>/test-agent/violations.ndjson (see `holderOf`).
 // With `<state>/test-agent/lose-sessions` present, every prompt drops its
 // session and is refused with -32002 (a session that dies again on reopen).
+// Attachments the header lists (« · adjuntos: …») show in that context too,
+// each with its size as read from disk.
 // A prompt block starting with "[st-protocolo]" (the runner's protocol update
 // for a resumed session) is counted in the session's file (`protocolUpdates`)
 // and left out of the message.
@@ -256,7 +258,15 @@ async function prompt(sessionId, text) {
 	};
 	const fromWork = /desde el trabajo «([^»]+)»/.exec(header)?.[1];
 	const shared = /está usando este checkout \(([^)]+)\)/.exec(header)?.[1];
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""})`;
+	// The runner's downloaded attachments: each path and its size on disk (or «falta»).
+	const attached = / · adjuntos: (.+)\]$/.exec(header)?.[1]?.split(", ").map((p) => {
+		try {
+			return `${p} ${readFileSync(p).length}B`;
+		} catch {
+			return `${p} falta`;
+		}
+	});
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;

@@ -38,6 +38,10 @@ export const SHARED_DEFAULT_QUOTA_MB = 2048;
  * of content already stored refreshes the file's mtime by renaming over it).
  */
 export const COLLECT_GRACE_MS = 60 * 60 * 1000;
+/** Attachments of one message at most. */
+export const MAX_ATTACHMENTS = 10;
+/** Library page size, and its cap. */
+export const LIBRARY_PAGE = 50;
 /** Logically deleted rows are kept this long before the collection drops them (ACP_SHARED_RETAIN_DAYS). */
 export const SHARED_DEFAULT_RETAIN_DAYS = 30;
 
@@ -280,6 +284,105 @@ export class SharedStore {
 			[id, ownerUserId],
 		);
 		return r.results[0] ?? null;
+	}
+
+	/**
+	 * What the person attaches to a message: live files of theirs in the
+	 * message's scope (`projectId` NULL = a direct message). Throws on any id
+	 * that is not one: nothing is sent with a missing attachment.
+	 */
+	async attachable(
+		ownerUserId: string,
+		raw: unknown,
+		projectId: string | null,
+	): Promise<SharedRow[]> {
+		if (
+			!Array.isArray(raw) ||
+			raw.length > MAX_ATTACHMENTS ||
+			!raw.every((x) => Number.isSafeInteger(x) && (x as number) > 0)
+		)
+			throw new SharedError(400, "bad-attachments", { max: MAX_ATTACHMENTS });
+		const ids = [...new Set(raw as number[])];
+		if (!ids.length) return [];
+		const r = await dbQuery<SharedRow>(
+			`SELECT * FROM shared_files WHERE owner_user_id = ? AND deleted_at IS NULL
+			 AND id IN (${ids.map(() => "?").join(", ")}) ORDER BY id`,
+			[ownerUserId, ...ids],
+		);
+		const missing = ids.filter((id) => !r.results.some((x) => x.id === id));
+		if (missing.length) throw new SharedError(404, "attachment-not-found", { ids: missing });
+		const away = r.results.filter((x) => x.project_id !== projectId).map((x) => x.id);
+		if (away.length) throw new SharedError(400, "attachment-other-scope", { ids: away });
+		return r.results;
+	}
+
+	/**
+	 * Attaches files to a post (its `client_id`), BEFORE its messages are
+	 * written: a runner that claims one at once finds them. Idempotent (a
+	 * retried send attaches again).
+	 */
+	async attach(ownerUserId: string, clientId: string, files: SharedRow[]): Promise<void> {
+		if (!files.length) return;
+		await dbQuery(
+			`INSERT OR IGNORE INTO message_attachments (owner_user_id, client_id, shared_id)
+			 VALUES ${files.map(() => "(?, ?, ?)").join(", ")}`,
+			files.flatMap((f) => [ownerUserId, clientId, f.id]),
+		);
+	}
+
+	/** After the send: the file's own message and topic are the first it went with (the library's «ir al mensaje»). */
+	async sentWith(
+		ownerUserId: string,
+		messageId: number,
+		conversationId: string | null,
+		files: SharedRow[],
+	) {
+		if (!files.length) return;
+		await dbQuery(
+			`UPDATE shared_files SET message_id = COALESCE(message_id, ?), conversation_id = COALESCE(conversation_id, ?)
+			 WHERE owner_user_id = ? AND id IN (${files.map(() => "?").join(", ")})`,
+			[messageId, conversationId, ownerUserId, ...files.map((f) => f.id)],
+		);
+	}
+
+	/** A message's live attachments (by its post's client id), in upload order. */
+	async attachmentsOf(ownerUserId: string, clientId: string | null): Promise<SharedRow[]> {
+		if (clientId === null) return [];
+		const r = await dbQuery<SharedRow>(
+			`SELECT s.* FROM message_attachments a JOIN shared_files s ON s.id = a.shared_id
+			 WHERE a.owner_user_id = ? AND a.client_id = ? AND s.deleted_at IS NULL ORDER BY s.id`,
+			[ownerUserId, clientId],
+		);
+		return r.results;
+	}
+
+	/** Attached to a message addressed to this agent (its read rule for the person's files). */
+	async attachedTo(ownerUserId: string, agentName: string, sharedId: number): Promise<boolean> {
+		const r = await dbQuery(
+			`SELECT 1 FROM message_attachments a JOIN agent_messages m
+				ON m.owner_user_id = a.owner_user_id AND m.client_id = a.client_id AND m.to_id = ?
+				-- an agent chooses its own client ids: only the person's posts carry attachments
+				AND m.from_id = 'owner'
+			 WHERE a.shared_id = ? AND a.owner_user_id = ? LIMIT 1`,
+			[agentName, sharedId, ownerUserId],
+		);
+		return r.results.length > 0;
+	}
+
+	/** The project's library, newest first, a page at a time (`before` = the last id seen). */
+	async library(ownerUserId: string, projectId: string, before: number | null, limit: number) {
+		const r = await dbQuery<SharedRow & { conversation_title: string | null }>(
+			`SELECT s.*, c.title AS conversation_title FROM shared_files s
+			 LEFT JOIN conversations c ON c.id = s.conversation_id AND c.owner_user_id = s.owner_user_id
+			 WHERE s.owner_user_id = ? AND s.project_id = ? AND s.deleted_at IS NULL AND s.id < ?
+			 ORDER BY s.id DESC LIMIT ?`,
+			[ownerUserId, projectId, before ?? Number.MAX_SAFE_INTEGER, limit + 1],
+		);
+		const rows = r.results.slice(0, limit);
+		return {
+			items: rows.map((x) => ({ ...sharedView(x), conversationTitle: x.conversation_title })),
+			nextBefore: r.results.length > limit ? (rows.at(-1)?.id ?? null) : null,
+		};
 	}
 
 	/** Logical deletion: out of every read; the content stays for the collection. */

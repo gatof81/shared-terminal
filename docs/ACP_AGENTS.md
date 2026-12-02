@@ -719,6 +719,8 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 | Endpoint | Who | Does |
 | --- | --- | --- |
 | `POST /api/acp/shared` (multipart, one part `file`) | agent session, while a message of it runs | `201 {id, ref: "shared:<id>", name, mime, size, projectId, messageId, conversationId, author, createdAt}`. |
+| `POST /api/acp/shared[?conversationId=…\|?projectId=…]` + `X-ST-Upload: 1` | person | Same, `author: null`; scope = the topic's project, the project, or none (direct). Without the header `403 upload-header-required`. |
+| `GET /api/acp/projects/:pid/shared[?before=<id>&limit=≤50]` | person | The library: `{items: [record + conversationTitle], nextBefore}`, newest first. |
 | `GET /api/acp/shared/:id` | person; an agent of the file's project | The content, always as a download (below). |
 | `GET /api/acp/shared/:id/meta` | same | The record. |
 | `DELETE /api/acp/shared/:id` | person | `204`; logical (`deleted_at`), the content stays for the collection. |
@@ -737,6 +739,19 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 - **Storage**: `<WORKSPACE_ROOT>/.shared/<sha256>` (0600, one per content). Upload → hash → fsync →
   rename → fsync the dir → row: every row has its file; a failure after the rename leaves a file
   without a row, which only the collection removes.
+- **The person's attachments**: upload first, then `POST /messages {…, clientId, attachments: [ids]}`
+  (≤10; `clientId` required; the body may be empty with attachments). Each must be a live file of the
+  person's in the message's scope (`404 attachment-not-found {ids}`, `400 attachment-other-scope {ids}`);
+  an agent cannot attach (`400 attachments-owner-only` — it shares with `st share` and a reference). They
+  hang on the post's `client_id` (`message_attachments`), written BEFORE its messages, so a claim never
+  finds a message without them; a team post gives them to every recipient. The claim answers
+  `attachments: [{id, name, mime, size}]` (only for the person's posts: an agent chooses its own client
+  ids); the runner downloads them with the session's credential to `/tmp/st-attach/<msgId>/<name>`
+  before the prompt and lists the paths in the header (` · adjuntos: …`; one that failed is named with
+  `st shared get <id>`). An agent reads a file attached to a message addressed to it, a direct one too.
+- **CSRF**: the person's upload is multipart — a "simple" cross-site request that would carry the cookie
+  without a preflight — so it requires `X-ST-Upload: 1`, which forces one (CORS allows it only from
+  `CORS_ORIGINS`).
 - **Reading**: `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`; the
   frontend fetches it into a blob. Not through the Files view's `fs/raw`.

@@ -49,10 +49,12 @@ import {
 	SecretError,
 } from "../acp/projectSecrets.js";
 import {
+	LIBRARY_PAGE,
 	SHARED_MAX_BYTES,
 	SharedError,
 	type SharedRow,
 	type SharedStore,
+	type SharePut,
 	sharedTypeOf,
 	sharedView,
 } from "../acp/shared.js";
@@ -69,7 +71,7 @@ const CLAIM_WAIT_MS = 20_000;
  * (`CONTRACT`): raise both when a runner of before would misread an answer.
  */
 const RUNNER_CONTRACT = 2;
-/** `st share` per agent (or person) and minute. */
+/** `st share` per agent (or person) and minute (ACP_SHARE_PER_MINUTE). */
 const SHARE_PER_MINUTE = 30;
 /** Shared-file reads per caller and minute: a topic with many images, three at a time. */
 const SHARED_READS_PER_MINUTE = 300;
@@ -155,6 +157,21 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				: null,
 			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
 			sharedCheckout: await acp.othersInCheckout(agent, msg),
+			// The person's attachments (only the person's posts carry them: an agent
+			// picks its own client ids): the runner downloads them before the prompt.
+			attachments: shared
+				? (
+						await shared.attachmentsOf(
+							agent.owner_user_id,
+							msg.from_id === "owner" ? msg.client_id : null,
+						)
+					).map((f) => ({
+						id: f.id,
+						name: f.name,
+						mime: f.mime,
+						size: f.size,
+					}))
+				: [],
 			work: work
 				? { id: work.id, branch: work.branch, dir: workDir(work.id), portBase: work.port_base }
 				: null,
@@ -203,9 +220,10 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 			.map((m) => ({ id: m.id, name: m.name, description: m.description })),
 	});
 	/** The message's text; null = refused (answered). */
-	const bodyOf = (req: Request, res: Response): string | null => {
-		const body = (req.body as { body?: unknown } | undefined)?.body;
-		if (typeof body !== "string" || body.trim() === "") {
+	const bodyOf = (req: Request, res: Response, allowEmpty = false): string | null => {
+		const body =
+			(req.body as { body?: unknown } | undefined)?.body ?? (allowEmpty ? "" : undefined);
+		if (typeof body !== "string" || (body.trim() === "" && !allowEmpty)) {
 			res.status(400).json({ error: "empty-body" });
 			return null;
 		}
@@ -261,6 +279,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				conversationId,
 				team,
 				task,
+				attachments,
 				context: freeContext,
 			} = (req.body ?? {}) as Record<string, unknown>;
 			// The free `context` is gone (v26): a caller still sending it meant an
@@ -273,7 +292,15 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 						"el campo context ya no existe: usá work (un trabajo creado con POST /api/acp/works)",
 				});
 			const owner = ownerOf(c);
-			const body = bodyOf(req, res);
+			// Attachments (#894): the person's own uploads; a message that carries
+			// some may have no text. An agent shares with `st share` and a reference.
+			const hasAttachments = attachments !== undefined && attachments !== null;
+			if (hasAttachments && (c.kind !== "owner" || !shared))
+				return void res.status(400).json({ error: "attachments-owner-only" });
+			// Attachments hang on the post's id, written before its messages.
+			if (hasAttachments && typeof clientId !== "string")
+				return void res.status(400).json({ error: "client-id-required" });
+			const body = bodyOf(req, res, Array.isArray(attachments) && attachments.length > 0);
 			if (body === null) return;
 			if (clientId !== undefined && (typeof clientId !== "string" || !CLIENT_ID_RE.test(clientId)))
 				return void res.status(400).json({ error: "bad-client-id" });
@@ -437,6 +464,18 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				scope = inScope ? cur.project_id : null;
 				convId = inScope ? cur.conversation_id : null;
 			}
+			// Checked against the message's final scope, before anything is written.
+			let files: SharedRow[] = [];
+			if (hasAttachments && shared) {
+				try {
+					files = await shared.attachable(owner, attachments, scope);
+					await shared.attach(owner, clientId as string, files);
+				} catch (err) {
+					if (err instanceof SharedError)
+						return void res.status(err.status).json({ error: err.code, ...err.detail });
+					throw err;
+				}
+			}
 			const from = c.kind === "owner" ? "owner" : c.agent.name;
 			const sent: Array<{ message: MessageRow; replayed: boolean }> = [];
 			for (const t of targets) {
@@ -478,6 +517,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				}
 				sent.push(r);
 			}
+			if (files.length && shared)
+				await shared.sentWith(owner, Math.min(...sent.map((r) => r.message.id)), convId, files);
 			if (conv) {
 				const recipients: Recipients = isTeam
 					? { team: true }
@@ -1360,7 +1401,10 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				},
 				message: { error: "rate-limited", scope: what },
 			});
-		const shareLimit = perCaller(SHARE_PER_MINUTE, "share");
+		const shareLimit = perCaller(
+			Number(process.env.ACP_SHARE_PER_MINUTE ?? SHARE_PER_MINUTE),
+			"share",
+		);
 		const sharedReadLimit = perCaller(SHARED_READS_PER_MINUTE, "shared-read");
 		const upload = multer({
 			storage: multer.diskStorage({
@@ -1390,10 +1434,53 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 			shareLimit,
 			wrap(async (req, res) => {
 				const c = caller(res);
-				if (c.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
-				// Before the body is read: a caller that may not share streams nothing to disk.
-				const running = await acp.runningIn(c.agent, c.key);
-				if (!running) return void res.status(409).json({ error: "execution-ended" });
+				// Everything decided before the body is read: a caller that may not
+				// share streams nothing to disk.
+				let where: Omit<SharePut, "tmpPath" | "originalName">;
+				if (c.kind === "agent") {
+					const running = await acp.runningIn(c.agent, c.key);
+					if (!running) return void res.status(409).json({ error: "execution-ended" });
+					where = {
+						ownerUserId: c.agent.owner_user_id,
+						projectId: running.project_id,
+						messageId: running.id,
+						conversationId: running.conversation_id,
+						author: { agentId: c.agent.agent_id, name: c.agent.name },
+					};
+				} else {
+					// A multipart POST is a "simple" cross-site request (no preflight)
+					// that carries the cookie: this header makes it a preflighted one,
+					// which CORS allows only from the app's origins.
+					if (req.headers["x-st-upload"] !== "1")
+						return void res.status(403).json({ error: "upload-header-required" });
+					const q = req.query as Record<string, unknown>;
+					let projectId: string | null = null;
+					let conversationId: string | null = null;
+					if (q.conversationId !== undefined) {
+						const conv =
+							typeof q.conversationId === "string"
+								? await conversations.get(c.userId, q.conversationId)
+								: null;
+						if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
+						if (conv.archived_at)
+							return void res.status(409).json({ error: "conversation-archived" });
+						if (q.projectId !== undefined && q.projectId !== conv.project_id)
+							return void res.status(400).json({ error: "project-mismatch" });
+						projectId = conv.project_id;
+						conversationId = conv.id;
+					} else if (q.projectId !== undefined) {
+						if (typeof q.projectId !== "string" || !(await acp.ownsProject(c.userId, q.projectId)))
+							return void res.status(404).json({ error: "project-not-found" });
+						projectId = q.projectId;
+					}
+					where = {
+						ownerUserId: c.userId,
+						projectId,
+						messageId: null,
+						conversationId,
+						author: null,
+					};
+				}
 				const err = await new Promise<unknown>((resolve) => upload(req, res, resolve));
 				const file = req.file;
 				if (err || !file) {
@@ -1404,11 +1491,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				}
 				try {
 					const row = await shared.put({
-						ownerUserId: c.agent.owner_user_id,
-						projectId: running.project_id,
-						messageId: running.id,
-						conversationId: running.conversation_id,
-						author: { agentId: c.agent.agent_id, name: c.agent.name },
+						...where,
 						tmpPath: file.path,
 						originalName: file.originalname,
 					});
@@ -1423,13 +1506,14 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 			const row = await shared.get(ownerOf(c), id);
 			if (!row || c.kind === "owner") return row;
 			const projectId = acp.current(c.agent).project_id;
-			return (
+			if (
 				row.project_id !== null
 					? row.project_id === projectId
 					: row.author_agent_id === c.agent.agent_id
 			)
-				? row
-				: null;
+				return row;
+			// The person's attachment to a message addressed to it (a direct one too).
+			return (await shared.attachedTo(row.owner_user_id, c.agent.name, row.id)) ? row : null;
 		};
 
 		// GET /shared/:id/meta — the record (`st shared get` names the file by it).
@@ -1484,6 +1568,23 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				} finally {
 					await fh.close();
 				}
+			}),
+		);
+
+		// GET /projects/:pid/shared[?before=<id>&limit=n] — the project's library,
+		// newest first: name, type, size, author, message and topic.
+		router.get(
+			"/projects/:pid/shared",
+			sharedReadLimit,
+			wrap(async (req, res) => {
+				const owner = ownerOnly(res);
+				if (!owner) return;
+				if (!(await acp.ownsProject(owner, req.params.pid)))
+					return void res.status(404).json({ error: "project-not-found" });
+				const n = Number(req.query.limit ?? LIBRARY_PAGE);
+				const limit = Number.isInteger(n) && n > 0 ? Math.min(n, LIBRARY_PAGE) : LIBRARY_PAGE;
+				res.setHeader("Cache-Control", "no-store");
+				res.json(await shared.library(owner, req.params.pid, beforeOf(req), limit));
 			}),
 		);
 
