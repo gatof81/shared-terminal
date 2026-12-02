@@ -35,6 +35,7 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
+import { cleanSecretName, ProjectSecrets, SecretError } from "../acp/projectSecrets.js";
 import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
 import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
@@ -67,6 +68,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
+	const secrets = new ProjectSecrets();
 	router.use(express.json({ limit: acp.config.maxMessageBytes + 64 * 1024 }));
 
 	// Bearer acp1.* ⇒ agent; anything else ⇒ the cookie session.
@@ -137,7 +139,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 	const refuse = (res: Response, err: unknown) => {
 		if (err instanceof ConversationError)
 			return void res.status(err.status).json({ error: err.code, ...err.detail });
-		if (!(err instanceof WorkError) && !(err instanceof TaskError)) throw err;
+		if (!(err instanceof WorkError) && !(err instanceof TaskError) && !(err instanceof SecretError))
+			throw err;
 		res.status(err.status).json({ error: err.code, ...err.detail });
 	};
 	const wrap =
@@ -974,6 +977,109 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 					? "not-editable"
 					: "not-pending",
 			);
+		}),
+	);
+
+	// ── Project secrets (#892) ─────────────────────────────────────────────
+	// The person: names and times, never a value; the body (a value) is never
+	// logged. An agent: the values, with the credential of a session that is
+	// running a message, for the project it is in now.
+
+	const secretRoute = (fn: (owner: string, req: Request, res: Response) => Promise<void>) =>
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			if (!(await acp.ownsProject(owner, req.params.pid)))
+				return void res.status(404).json({ error: "project-not-found" });
+			try {
+				await fn(owner, req, res);
+			} catch (err) {
+				refuse(res, err);
+			}
+		});
+	router.get(
+		"/projects/:pid/secrets",
+		secretRoute(async (owner, req, res) => {
+			res.json(await secrets.list(owner, req.params.pid));
+		}),
+	);
+	router.post(
+		"/projects/:pid/secrets",
+		secretRoute(async (owner, req, res) => {
+			res.status(201).json(await secrets.create(owner, req.params.pid, req.body));
+		}),
+	);
+	router.put(
+		"/projects/:pid/secrets/:name",
+		secretRoute(async (owner, req, res) => {
+			res.json(await secrets.replace(owner, req.params.pid, req.params.name, req.body));
+		}),
+	);
+	router.delete(
+		"/projects/:pid/secrets/:name",
+		secretRoute(async (owner, req, res) => {
+			await secrets.remove(owner, req.params.pid, req.params.name);
+			res.status(204).end();
+		}),
+	);
+
+	// The agent's side: its project's secrets, only while a message of this
+	// session runs (409 `execution-ended`: a process that outlived its message
+	// gets nothing), by the project it is in NOW (none, or archived: 404).
+	const agentSecrets = async (res: Response) => {
+		const c = caller(res);
+		if (c.kind !== "agent") {
+			res.status(403).json({ error: "agent-only" });
+			return null;
+		}
+		res.setHeader("Cache-Control", "no-store");
+		const running = await acp.runningIn(c.agent, c.key);
+		if (!running) {
+			res.status(409).json({ error: "execution-ended" });
+			return null;
+		}
+		const owner = c.agent.owner_user_id;
+		const projectId = c.agent.project_id;
+		if (!projectId || !(await acp.ownsProject(owner, projectId))) {
+			res.status(404).json({ error: "no-project" });
+			return null;
+		}
+		return { agent: c.agent, running, owner, projectId };
+	};
+	// GET /secrets — the names (st secret list).
+	router.get(
+		"/secrets",
+		wrap(async (_req, res) => {
+			const a = await agentSecrets(res);
+			if (!a) return;
+			res.json((await secrets.list(a.owner, a.projectId)).map((s) => s.name));
+		}),
+	);
+	// GET /secrets/values[?only=A,B] — the values (st secret run). One log line
+	// per read: who, for which message, which names.
+	router.get(
+		"/secrets/values",
+		wrap(async (req, res) => {
+			let only: string[] | null = null;
+			if (req.query.only !== undefined) {
+				try {
+					only = [...new Set(String(req.query.only).split(",").map(cleanSecretName))];
+				} catch {
+					return void res.status(400).json({ error: "invalid-name" });
+				}
+			}
+			const a = await agentSecrets(res);
+			if (!a) return;
+			try {
+				const values = await secrets.values(a.owner, a.projectId, only);
+				logger.info(
+					`[acp] secrets read by @${a.agent.name} for message #${a.running.id}: ${Object.keys(values).join(", ") || "(none)"}`,
+				);
+				res.json(values);
+			} catch (err) {
+				refuse(res, err);
+			}
 		}),
 	);
 

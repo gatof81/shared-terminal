@@ -589,7 +589,17 @@ function checkSecretsKey(snapshot: string): void {
 		snapshot,
 		"SELECT env_vars_json, auth_json FROM session_configs ORDER BY session_id",
 	);
-	for (const raw of rows.flatMap((r) => [r.env_vars_json, r.auth_json])) {
+	// Project secrets (#892, v34): a backup from before them has no table.
+	const project = readSnapshot<{ n: number }>(
+		snapshot,
+		"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'project_secrets'",
+	)[0]?.n
+		? readSnapshot<EncryptedSecret>(
+				snapshot,
+				"SELECT ciphertext, iv, tag FROM project_secrets ORDER BY project_id, name LIMIT 1",
+			).map((s) => JSON.stringify(s))
+		: [];
+	for (const raw of [...rows.flatMap((r) => [r.env_vars_json, r.auth_json]), ...project]) {
 		if (typeof raw !== "string" || raw === "") continue;
 		let sample: EncryptedSecret | null = null;
 		try {

@@ -678,6 +678,36 @@ A 409 `stale` answers the whole current task (as a read shows it) and `lastEvent
 `task_events`, `tasks`, `task_links` are in `TABLES` (`sinceSchema: 29`) in that order: history
 first, so the triggers skip what a replay re-inserts (no duplicated history, no bumped version).
 
+## 4d. Project secrets (#892, v34)
+
+A secret belongs to a project: every agent of it uses it by name, in a container that is already
+running, without the value passing through the chat, the model or the database in clear.
+
+| Endpoint | Who | Does |
+| --- | --- | --- |
+| `GET /api/acp/projects/:pid/secrets` | person | `[{name, createdAt, updatedAt}]` — never a value. |
+| `POST /api/acp/projects/:pid/secrets {name, value}` | person | Creates; `409 secret-exists` (replacing is `PUT`), `409 too-many-secrets` past 64. |
+| `PUT /api/acp/projects/:pid/secrets/:name {value}` | person | Replaces the value. `404 secret-not-found`. |
+| `DELETE /api/acp/projects/:pid/secrets/:name` | person | `204`; the next read no longer has it. |
+| `GET /api/acp/secrets` | agent session | The names (`st secret list`). |
+| `GET /api/acp/secrets/values[?only=A,B]` | agent session | `{NAME: value}` (`st secret run`); with `only`, every name must exist (`404 secret-not-found {names}`). |
+
+- Names: `^[A-Z][A-Z0-9_]{0,63}$`, and not one `envVarValidation.ts` refuses (`PATH`, `LD_*`,
+  `NODE_OPTIONS`…) nor `ST_*` (`st`'s own environment): `400 invalid-name` / `reserved-name`. Values: 1–4096 chars, no NUL.
+- Archiving the project deletes its secrets in the same statement (trigger `trg_project_secrets_archive`): an
+  archived project is out of reach of every route, and no agent can read them afterwards.
+- At rest: AES-256-GCM by `secrets.ts` (`SECRETS_ENCRYPTION_KEY`); the database and its backups carry
+  ciphertext only, and restore's key check samples this table too.
+- The person's routes: owner cookie, a live project of theirs (else 404); the body is never logged.
+- The agent's: the credential of an ACP **session** (the runner's gets 403), only while a message of
+  that session runs (`409 execution-ended`), for the project the agent is in **now** (none or archived:
+  `404 no-project`). One log line per values read: agent, message, names — never a value.
+- `st secret run [--only A,B] -- <command> [args…]`: one read per run, no cache, nothing on disk; the
+  command gets the values in its environment, its exit code and signals go through. A variable used
+  inside the command is written `st secret run -- sh -c '… "$NAME" …'` (unquoted, the agent's shell
+  expands it empty before `st` starts). The protocol text says so.
+- It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
+
 ## 5. Agent ↔ agent: the `st` CLI
 
 Inside an agent session, `st` is on the runner's `PATH` and calls the same API with the agent's token
