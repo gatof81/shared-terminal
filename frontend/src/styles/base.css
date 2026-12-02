@@ -326,3 +326,42 @@ a.rail-row:active,
   background: none;
   border: 1.5px solid var(--chip);
 }
+
+/* Scrollbars (DESIGN.md SPC-8): thin, quiet and always there, because a
+   long topic's position is information. Pointer screens only: touch keeps
+   the system's overlay bars. Chromium and Safari take the ::-webkit-
+   rules (they allow the hover/drag states and a rounded thumb); Firefox,
+   which has no ::-webkit-scrollbar, takes the standard properties. The
+   standard ones are kept out of Chromium on purpose: once an element has
+   scrollbar-color or scrollbar-width, Chromium ignores ::-webkit-scrollbar
+   for it. Rules that hide a bar (.acp-to-chips, #files-breadcrumbs,
+   xterm) are more specific and keep winning. */
+@media (hover: hover) and (pointer: fine) {
+  @supports not selector(::-webkit-scrollbar) {
+    :where(html, html *) {
+      scrollbar-width: thin;
+      scrollbar-color: var(--c-dim) transparent;
+    }
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    min-width: 32px;
+    min-height: 32px;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: var(--c-dim) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--c-muted);
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--c-text-2);
+  }
+}
