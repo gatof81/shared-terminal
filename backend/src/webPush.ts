@@ -106,7 +106,11 @@ export interface PushPayload {
 	body: string;
 	/** Session the notification is about — the SW uses it to focus/open
 	 *  the right session on click. */
-	sessionId: string;
+	sessionId?: string;
+	/** ACP notices (#893): the app address (hash route) to open on click. */
+	url?: string;
+	/** Collapses repeated notices of one thing into one notification. */
+	tag?: string;
 }
 
 /**

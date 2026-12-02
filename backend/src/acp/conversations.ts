@@ -80,6 +80,7 @@ export interface ConversationRow {
 	archived_at: string | null;
 	read_at: string | null;
 	recipients: string | null;
+	muted_at: string | null;
 }
 
 /**
@@ -207,6 +208,7 @@ export function conversationView(c: SummaryRow) {
 		lastActivityAt: c.last_activity_at,
 		archivedAt: c.archived_at,
 		readAt: c.read_at,
+		mutedAt: c.muted_at ?? null,
 		recipients,
 		...(c.unread === undefined ? {} : { unread: Number(c.unread) }),
 		...(c.needs_action === undefined ? {} : { needsAction: Boolean(c.needs_action) }),
@@ -226,6 +228,17 @@ function batchIds(v: unknown): string[] {
 	if (!Array.isArray(v) || v.length > BATCH_MAX || v.some((x) => typeof x !== "string"))
 		throw new ConversationError(400, "invalid-ids");
 	return [...new Set(v as string[])];
+}
+
+/**
+ * A batch of one whose only reason is `retry` (what held it ended between the
+ * statement and the read of reasons) runs once more: the single-topic routes
+ * answer a result, not a 409 with no reason to show.
+ */
+async function retriedOnce(run: () => Promise<BatchResult>): Promise<BatchResult> {
+	const r = await run();
+	const reasons = r.skipped[0]?.reasons;
+	return reasons?.length === 1 && reasons[0] === "retry" ? run() : r;
 }
 
 /** The single-topic routes' refusal for what a batch of one skipped. */
@@ -348,7 +361,7 @@ export class AcpConversations {
 	 * stays. Idempotent. 404 foreign or missing, 409 `in-use` {reasons}.
 	 */
 	async archive(ownerUserId: string, id: string): Promise<SummaryRow> {
-		const r = await this.archiveMany(ownerUserId, [id]);
+		const r = await retriedOnce(() => this.archiveMany(ownerUserId, [id]));
 		if (!r.done.length) throw refusalOf(r.skipped[0]);
 		const row = await this.summary(ownerUserId, id);
 		if (!row) throw new ConversationError(404, "conversation-not-found");
@@ -377,7 +390,7 @@ export class AcpConversations {
 	 * missing, 409 `not-archived`, 409 `in-use` with its reasons.
 	 */
 	async remove(ownerUserId: string, id: string): Promise<void> {
-		const r = await this.removeMany(ownerUserId, [id]);
+		const r = await retriedOnce(() => this.removeMany(ownerUserId, [id]));
 		if (!r.done.length) throw refusalOf(r.skipped[0]);
 	}
 
@@ -521,6 +534,22 @@ export class AcpConversations {
 		return { done, skipped: [] };
 	}
 
+	/**
+	 * Mute / unmute: a muted topic's results leave the inbox's unseen results
+	 * (and their total); its own `unread`, its questions and interruptions
+	 * stay. Idempotent; a muted topic keeps its first time.
+	 */
+	async mute(ownerUserId: string, id: string, muted: boolean): Promise<SummaryRow> {
+		if (!UUID_V4_RE.test(id)) throw new ConversationError(404, "conversation-not-found");
+		const r = await dbQuery<ConversationRow>(
+			`UPDATE conversations SET muted_at = ${muted ? `COALESCE(muted_at, ${NOW})` : "NULL"}
+			 WHERE id = ? AND owner_user_id = ? RETURNING *`,
+			[id, ownerUserId],
+		);
+		if (!r.results[0]) throw new ConversationError(404, "conversation-not-found");
+		return this.changed(ownerUserId, id);
+	}
+
 	/** Who the person's last post in the topic went to (shown again as the next post's). */
 	async setRecipients(ownerUserId: string, id: string, recipients: Recipients): Promise<void> {
 		await dbQuery("UPDATE conversations SET recipients = ? WHERE id = ? AND owner_user_id = ?", [
@@ -542,7 +571,8 @@ export class AcpConversations {
 	 * The global inbox. `action` (the counter): every open question and every
 	 * `uncertain` run not reviewed, of every project — and of the Archive, a
 	 * run interrupted there is no less interrupted. `results`: the agents'
-	 * results to the person's messages, in a live conversation, not seen yet.
+	 * results to the person's messages, in a live conversation not muted, not
+	 * seen yet (muting never hides a question or an interruption).
 	 * `reports`: the runner's recovery report of each interrupted run listed.
 	 * Each row carries its conversation and project for navigation. Each list
 	 * is a page of `INBOX_MAX`; `totals` are the real sizes. `tasksAwaiting`:
@@ -568,7 +598,7 @@ export class AcpConversations {
 				// CROSS JOIN is SQLite's way to fix that order: never all the
 				// owner's messages first.
 				`SELECT m.* FROM conversations c CROSS JOIN agent_messages m
-				 WHERE c.owner_user_id = ? AND c.archived_at IS NULL
+				 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND c.muted_at IS NULL
 				 AND m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT}
 				 ORDER BY m.finished_at, m.id LIMIT ?`,
 				[ownerUserId, INBOX_MAX],
@@ -578,7 +608,7 @@ export class AcpConversations {
 					(SELECT COUNT(*) FROM agent_questions WHERE owner_user_id = ? AND state = 'open') AS questions,
 					(SELECT COUNT(*) FROM agent_messages WHERE owner_user_id = ? AND state = 'uncertain' AND reviewed_at IS NULL) AS interrupted,
 					(SELECT COUNT(*) FROM conversations c CROSS JOIN agent_messages m
-					 WHERE c.owner_user_id = ? AND c.archived_at IS NULL
+					 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND c.muted_at IS NULL
 					 AND m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT}) AS results`,
 				[ownerUserId, ownerUserId, ownerUserId],
 			),

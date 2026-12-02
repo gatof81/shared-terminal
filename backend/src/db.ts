@@ -1197,6 +1197,15 @@ export const MIGRATIONS: readonly Migration[] = [
 			);
 		},
 	},
+	{
+		// A muted topic's results leave the inbox's unseen results and their
+		// count (#893); questions and interruptions are never muted.
+		version: 33,
+		description: "ACP conversations: muted_at",
+		apply: async () => {
+			await addColumnIfMissing("conversations", "muted_at TEXT");
+		},
+	},
 ];
 
 /**

@@ -1096,6 +1096,19 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		}),
 	);
 
+	// POST /conversations/:id/mute · /unmute — its results leave the inbox's
+	// unseen results; questions and interruptions are never muted.
+	for (const [verb, muted] of [
+		["mute", true],
+		["unmute", false],
+	] as const)
+		router.post(
+			`/conversations/:id/${verb}`,
+			conversationRoute(async (owner, req, res) => {
+				res.json(conversationView(await conversations.mute(owner, req.params.id, muted)));
+			}),
+		);
+
 	// POST /conversations/:id/read {at} — the newest event time the client has
 	// shown (conversations.ts); only advances.
 	router.post(

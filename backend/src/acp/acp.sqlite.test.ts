@@ -5219,6 +5219,45 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		expect((await call(owner, "GET", "/inbox")).body.totals.interrupted).toBe(0);
 	});
 
+	it("mute: a topic's results leave the inbox and its total; its questions and its own unread stay", async () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 33").get()).toBeTruthy();
+		const topic = t[4];
+		const result = msg(topic, "done", { finished: new Date().toISOString(), result: "r" });
+		const asking = msg(topic);
+		const q = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_questions (owner_user_id, agent, message_id, request, state) VALUES (?, 'bea', ?, '{}', 'open')",
+				)
+				.run(OWNER, asking).lastInsertRowid,
+		);
+		const box = async () => (await call(owner, "GET", "/inbox")).body;
+		const before = await box();
+		expect(before.results.map((m: MessageRowT) => m.id)).toContain(result);
+		expect(await call(as("bea"), "POST", `/conversations/${topic}/mute`)).toMatchObject({
+			status: 403,
+		});
+		expect((await call({ user: OTHER }, "POST", `/conversations/${topic}/mute`)).status).toBe(404);
+		const m = await call(owner, "POST", `/conversations/${topic}/mute`);
+		expect(m.status).toBe(200);
+		expect(m.body.mutedAt).toEqual(expect.any(String));
+		expect(m.body.unread).toBeGreaterThan(0);
+		const muted = await box();
+		expect(muted.results.map((x: MessageRowT) => x.id)).not.toContain(result);
+		expect(muted.totals.results).toBe(before.totals.results - 1);
+		expect(muted.action.questions.map((x: { id: number }) => x.id)).toContain(q);
+		expect(muted.count).toBe(before.count);
+		// Idempotent: the first time stays.
+		expect((await call(owner, "POST", `/conversations/${topic}/mute`)).body.mutedAt).toBe(
+			m.body.mutedAt,
+		);
+		const u = await call(owner, "POST", `/conversations/${topic}/unmute`);
+		expect(u.body.mutedAt).toBeNull();
+		expect((await box()).results.map((x: MessageRowT) => x.id)).toContain(result);
+		db.prepare("UPDATE agent_questions SET state = 'delivered' WHERE id = ?").run(q);
+		await call(owner, "POST", "/conversations/read", { projectId: PB });
+	});
+
 	it("the inbox: real totals past the page of 200, and the tasks awaiting the person per project", async () => {
 		const many = Array.from({ length: 205 }, () => msg(t[4], "uncertain"));
 		db.prepare(
