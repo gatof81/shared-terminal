@@ -5258,6 +5258,70 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		await call(owner, "POST", "/conversations/read", { projectId: PB });
 	});
 
+	it("archiving a project archives its topics: their results leave the inbox (OPS-RESULT UX-1)", async () => {
+		const pid = "p-batch-arch";
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Prueba del kit', 'c-batch-arch', 'h')",
+		).run(pid, OWNER);
+		const topic = (n: number) =>
+			call(owner, "POST", "/conversations", {
+				projectId: pid,
+				title: `Kit ${n}`,
+				clientRequestId: `e0000000-0000-4000-8000-3000000000${String(n).padStart(2, "0")}`,
+			});
+		const [a, b] = [(await topic(1)).body.id, (await topic(2)).body.id];
+		const unseen = (conv: string) =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, finished_at, result_text)
+						 VALUES (?, 'owner', 'ya-no-existe', 'request', 'x', 'done', ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'r')`,
+					)
+					.run(OWNER, pid, conv).lastInsertRowid,
+			);
+		const ids = [unseen(a), unseen(b)];
+		const box = async () => (await call(owner, "GET", "/inbox")).body;
+		const listed = (x: { results: MessageRowT[] }) => x.results.map((m) => m.id);
+		const before = await box();
+		expect(listed(before)).toEqual(expect.arrayContaining(ids));
+		// As ProjectDirectory.archiveProject does it: the trigger archives the topics in that statement.
+		db.prepare(
+			"UPDATE projects SET archived_at = COALESCE(archived_at, '2026-01-01 00:00:00') WHERE project_id = ?",
+		).run(pid);
+		const archived = (conv: string) =>
+			(
+				db.prepare("SELECT archived_at FROM conversations WHERE id = ?").get(conv) as {
+					archived_at: string | null;
+				}
+			).archived_at;
+		expect(archived(a)).toEqual(expect.any(String));
+		expect(archived(b)).toEqual(expect.any(String));
+		const after = await box();
+		expect(listed(after)).not.toContain(ids[0]);
+		expect(listed(after)).not.toContain(ids[1]);
+		expect(after.totals.results).toBe(before.totals.results - 2);
+
+		// Earlier data: a topic left live in a project archived before the trigger
+		// (inserted after the archive: no trigger fires). The inbox already skips
+		// it; the migration archives it, and running it again changes nothing.
+		db.prepare(
+			"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, ?, 'Viejo', ?, 'h')",
+		).run("e0000000-0000-4000-8000-300000000099", OWNER, pid, "cr-batch-arch-old");
+		const old = "e0000000-0000-4000-8000-300000000099";
+		const oldResult = unseen(old);
+		expect(archived(old)).toBeNull();
+		expect(listed(await box())).not.toContain(oldResult);
+		const { MIGRATIONS } = await import("../db.js");
+		const v36 = MIGRATIONS.find((m) => m.version === 36);
+		await v36?.apply();
+		expect(archived(old)).toEqual(expect.any(String));
+		const at = archived(old);
+		await v36?.apply();
+		expect(archived(old)).toBe(at);
+		// «Marcar todo como visto» never touches them either.
+		expect((await call(owner, "POST", "/conversations/read", {})).body.done).not.toContain(old);
+	});
+
 	it("the inbox: real totals past the page of 200, and the tasks awaiting the person per project", async () => {
 		const many = Array.from({ length: 205 }, () => msg(t[4], "uncertain"));
 		db.prepare(

@@ -1241,6 +1241,27 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of SHARED_FILES_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Archiving a project archives its topics in the same statement (#893,
+		// OPS-RESULT UX-1: 251 of 252 unseen results sat in live topics of
+		// archived projects), and the topics left live by earlier archives are
+		// archived now. Idempotent; nothing is deleted.
+		version: 36,
+		description: "ACP: archiving a project archives its conversations",
+		apply: async () => {
+			await dbQuery(`CREATE TRIGGER IF NOT EXISTS trg_conversations_project_archive
+				AFTER UPDATE OF archived_at ON projects WHEN NEW.archived_at IS NOT NULL
+				BEGIN
+					UPDATE conversations SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+					WHERE project_id = NEW.project_id AND archived_at IS NULL;
+				END`);
+			await dbQuery(
+				`UPDATE conversations SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+				 WHERE archived_at IS NULL
+				 AND project_id IN (SELECT project_id FROM projects WHERE archived_at IS NOT NULL)`,
+			);
+		},
+	},
 ];
 
 /**
