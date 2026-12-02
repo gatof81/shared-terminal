@@ -35,7 +35,13 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
-import { cleanSecretName, ProjectSecrets, SecretError } from "../acp/projectSecrets.js";
+import {
+	cleanSecretName,
+	ProjectSecrets,
+	redactDeep,
+	redactorFor,
+	SecretError,
+} from "../acp/projectSecrets.js";
 import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
 import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
@@ -1477,7 +1483,8 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const msg = await acp.release(
 				agent,
 				Number(req.params.id),
-				String(note ?? "released"),
+				// The runner's note may carry the adapter's error text (#892).
+				(await redactorFor(agent.owner_user_id))(String(note ?? "released")),
 				open === true,
 			);
 			msg ? res.json(msg) : res.status(409).json({ error: "not-running" });
@@ -1573,7 +1580,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			const note = String((req.body as { note?: unknown })?.note ?? "the agent restarted");
+			const note = (await redactorFor(agent.owner_user_id))(
+				String((req.body as { note?: unknown })?.note ?? "the agent restarted"),
+			);
 			const slot = slotOf(req);
 			if (slot === null) return void res.status(400).json({ error: "bad-slot" });
 			res.json(await acp.orphanQuestions(agent, note, slot));
@@ -1588,9 +1597,13 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks): Router {
 			const events = (req.body as { events?: unknown })?.events;
 			if (!Array.isArray(events))
 				return void res.status(400).json({ error: "events must be an array" });
+			// Redacted before it is kept or reaches /ws/acp (#892).
+			const redact = await redactorFor(agent.owner_user_id);
 			acp.pushActivity(
 				agent,
-				events.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null),
+				events
+					.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null)
+					.map((e) => redactDeep(redact, e)),
 			);
 			res.status(204).end();
 		}),
