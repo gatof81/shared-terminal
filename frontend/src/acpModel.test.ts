@@ -36,6 +36,7 @@ import {
 	splitByAgent,
 	teamState,
 	topicTimeline,
+	typedParts,
 	upsert,
 } from "./acpModel.js";
 import type { AcpActivity, AcpMessage, AcpWait } from "./api.js";
@@ -933,5 +934,32 @@ describe("emptiedText («Vaciar»'s result)", () => {
 		expect(emptiedText(0, 1)).toBe("No se borró nada: el mensaje está en curso.");
 		expect(emptiedText(0, 4)).toBe("No se borró nada: los 4 mensajes están en curso.");
 		expect(emptiedText(0, 0)).toBe("No había mensajes para borrar.");
+	});
+});
+
+describe("typedParts (#896 H24: only code is mono)", () => {
+	it("plain text keeps its line breaks, nothing else is interpreted", () => {
+		expect(typedParts("hola\n\n- *no* es lista")).toEqual([
+			{ kind: "text", text: "hola\n\n- *no* es lista" },
+		]);
+	});
+	it("inline code on one line", () => {
+		expect(typedParts("corré `npm test` y `ls`")).toEqual([
+			{ kind: "text", text: "corré " },
+			{ kind: "code", text: "npm test" },
+			{ kind: "text", text: " y " },
+			{ kind: "code", text: "ls" },
+		]);
+		expect(typedParts("un ` suelto\ny otro `")).toEqual([
+			{ kind: "text", text: "un ` suelto\ny otro `" },
+		]);
+	});
+	it("fenced blocks drop the fences; an unclosed one runs to the end", () => {
+		expect(typedParts("mirá:\n```ts\nconst a = 1;\n```\nlisto")).toEqual([
+			{ kind: "text", text: "mirá:" },
+			{ kind: "block", text: "const a = 1;" },
+			{ kind: "text", text: "listo" },
+		]);
+		expect(typedParts("```\nx `y`")).toEqual([{ kind: "block", text: "x `y`" }]);
 	});
 });

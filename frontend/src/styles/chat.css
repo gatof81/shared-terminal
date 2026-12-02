@@ -42,7 +42,7 @@
   background: var(--c-surface-2);
   color: var(--c-text);
   border: 1px solid var(--c-border);
-  font-size: 13px;
+  font-size: var(--fs-s);
   box-shadow: 0 6px 16px rgba(1, 4, 9, 0.55);
   /* In 160 ms (fade + 8 px up); out in 120 ms, then display: none. */
   transition:
@@ -105,7 +105,7 @@
   border-radius: 9px;
   background: var(--c-accent-strong);
   color: var(--c-white);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 18px;
   text-align: center;
 }

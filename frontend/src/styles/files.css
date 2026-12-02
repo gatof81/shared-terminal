@@ -112,7 +112,7 @@ span.files-crumb {
   cursor: default;
 }
 .files-crumb-sep {
-  color: var(--c-dim);
+  color: var(--c-muted);
   flex-shrink: 0;
 }
 
@@ -210,7 +210,7 @@ span.files-crumb {
   color: var(--c-text);
 }
 .files-row.restricted {
-  color: var(--c-faint);
+  color: var(--c-muted);
 }
 .files-row-icon {
   width: 1rem;
@@ -230,18 +230,18 @@ span.files-crumb {
   white-space: nowrap;
 }
 .files-row-size {
-  color: var(--c-faint);
+  color: var(--c-muted);
   font-size: 0.7rem;
   flex-shrink: 0;
 }
 .files-tree-note {
   padding: 0.25rem 0.6rem;
-  color: var(--c-faint);
+  color: var(--c-muted);
   font-size: 0.75rem;
   font-style: italic;
 }
 .files-tree-note.error {
-  color: var(--c-err);
+  color: var(--c-err-text);
   font-style: normal;
 }
 
@@ -276,7 +276,7 @@ span.files-crumb {
   white-space: nowrap;
 }
 .files-preview-meta {
-  color: var(--c-faint);
+  color: var(--c-muted);
   font-size: 0.7rem;
 }
 .files-preview-actions {
@@ -336,7 +336,7 @@ span.files-crumb {
   max-width: 34rem;
 }
 .files-state-error {
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .files-state-loading p::before {
   content: "";
@@ -368,8 +368,8 @@ span.files-crumb {
   tab-size: 4;
 }
 .files-code-gutter {
-  /* Line numbers are read: --c-faint (AA), not the decorative --c-dim. */
-  color: var(--c-faint);
+  /* Line numbers are read: --c-muted (AA), not the decorative --c-dim. */
+  color: var(--c-muted);
   text-align: right;
   user-select: none;
   border-right: 1px solid var(--c-border-soft);

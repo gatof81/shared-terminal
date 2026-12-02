@@ -94,7 +94,7 @@
 .tb-col-h,
 .tb-group-h {
   padding: 0 4px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 650;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -148,7 +148,7 @@
   white-space: pre;
 }
 .tb-sep {
-  color: var(--c-faint);
+  color: var(--c-muted);
 }
 .tb-alert {
   color: var(--c-err-soft);
@@ -168,7 +168,7 @@
   border: 1px dashed var(--c-border-soft);
   border-radius: var(--radius-s);
   font-size: 0.8rem;
-  color: var(--c-faint);
+  color: var(--c-muted);
   text-align: center;
 }
 .tb-more {
@@ -246,7 +246,7 @@
   flex: none;
   width: 18px;
   height: 18px;
-  font-size: 10px;
+  font-size: 0.625rem;
   font-weight: 700;
 }
 .tb-prio {
@@ -351,7 +351,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--c-faint);
+  background: var(--c-muted);
   transform: translateY(-1px);
 }
 .tb-act.is-running {
@@ -362,7 +362,7 @@
 }
 .tb-act.is-queued .tb-dot {
   background: transparent;
-  box-shadow: inset 0 0 0 2px var(--c-faint);
+  box-shadow: inset 0 0 0 2px var(--c-muted);
 }
 .tb-act.is-uncertain {
   color: var(--c-err-soft);
@@ -667,14 +667,14 @@
   align-items: baseline;
   gap: 8px;
   margin-bottom: 8px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--c-muted);
 }
 .tb-sec-h small {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   letter-spacing: 0;
   text-transform: none;
@@ -819,7 +819,7 @@
   font-family: var(--font-mono);
   font-size: 0.72rem;
   line-height: 1.6;
-  color: var(--c-faint);
+  color: var(--c-muted);
 }
 
 /* A topic's goal, and a message's task (acpConversation.ts, acpThread.ts). */
@@ -933,9 +933,15 @@
   flex: 1;
   min-width: 0;
 }
+.tb-lane-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
 /* Over the card's link (its whole face). */
 .tb-kebab,
-.tb-lane-h > .btn,
+.tb-lane-acts > .btn,
 .tb-approve {
   position: relative;
   z-index: 1;
@@ -949,8 +955,8 @@
 .tb-card-top > .tb-kebab {
   margin: -4px -4px -2px 0;
 }
-.tb-lane-h > .tb-kebab {
-  margin: -2px 0 -2px auto;
+.tb-lane-acts > .tb-kebab {
+  margin: -2px 0;
 }
 .tb-flag.is-approve {
   align-items: center;

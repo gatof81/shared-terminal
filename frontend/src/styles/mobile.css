@@ -23,7 +23,7 @@
   input,
   select,
   textarea {
-    font-size: 16px !important;
+    font-size: 1rem !important;
   }
 
   /* Drop the grid column entirely on mobile — the sidebar floats
@@ -196,7 +196,7 @@
     flex: 1 1 0;
     min-width: 8ch;
     margin: 0;
-    font-size: 15px;
+    font-size: var(--fs-l);
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;

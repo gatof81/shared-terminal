@@ -697,7 +697,7 @@ test.describe("a topic whose rows grow after they were placed", () => {
 	async function grow(page: Page): Promise<void> {
 		const thread = page.locator(THREAD);
 		const before = await thread.evaluate((t) => t.scrollHeight);
-		await page.addStyleTag({ content: "pre.acp-msg-body { padding-bottom: 24px; }" });
+		await page.addStyleTag({ content: ".acp-typed { padding-bottom: 24px; }" });
 		await frames(page);
 		expect(await thread.evaluate((t) => t.scrollHeight)).toBeGreaterThan(before + 100);
 	}

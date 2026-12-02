@@ -15,7 +15,7 @@
 }
 .acp-to-label {
 	flex: none;
-	font-size: 12px;
+	font-size: var(--fs-s);
 	color: var(--c-muted);
 }
 .acp-to-chips {
@@ -27,13 +27,13 @@
 	scrollbar-width: none;
 }
 .acp-to-empty {
-	font-size: 12.5px;
+	font-size: var(--fs-s);
 	color: var(--c-muted);
 	white-space: nowrap;
 }
 .acp-to-error {
-	font-size: 12.5px;
-	color: var(--c-err);
+	font-size: var(--fs-s);
+	color: var(--c-err-text);
 	white-space: nowrap;
 }
 .acp-chip {
@@ -46,7 +46,7 @@
 	border: 1px solid var(--c-border);
 	border-radius: 999px;
 	background: var(--c-surface-2);
-	font-size: 12.5px;
+	font-size: var(--fs-xs);
 	white-space: nowrap;
 }
 .acp-chip .acp-avatar,
@@ -54,7 +54,7 @@
 .acp-chip-stack .acp-avatar {
 	width: 20px;
 	height: 20px;
-	font-size: 10.5px;
+	font-size: 0.65625rem;
 }
 .acp-chip-name {
 	font-weight: 600;
@@ -79,7 +79,7 @@
 	border-radius: 50%;
 	background: transparent;
 	color: var(--c-muted);
-	font-size: 15px;
+	font-size: var(--fs-m);
 	cursor: pointer;
 }
 .acp-chip-x:hover,
@@ -98,7 +98,7 @@
 /* Under the field: who it reaches. */
 .acp-to-notes {
 	padding: 0 4px;
-	font-size: 12px;
+	font-size: var(--fs-s);
 	line-height: 1.45;
 	color: var(--c-muted);
 }
@@ -223,7 +223,7 @@ html[data-kb="open"] .acp-to-notes {
 	color: var(--c-text-2);
 	font: inherit;
 	font-family: var(--font-mono);
-	font-size: 11.5px;
+	font-size: var(--fs-xs);
 }
 button.acp-work-chip {
 	cursor: pointer;
@@ -488,7 +488,7 @@ button.acp-rs-check:hover {
 	border-radius: 999px;
 	background: var(--c-warn);
 	color: #1b1300;
-	font-size: 10.5px;
+	font-size: var(--fs-xs);
 	font-weight: 700;
 	line-height: 17px;
 	text-align: center;
@@ -542,7 +542,7 @@ button.acp-rs-check:hover {
 }
 .acp-inbox-sec {
 	margin: 14px 0 6px;
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	font-weight: 600;
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
@@ -642,7 +642,7 @@ button.acp-rs-check:hover {
 /* By project, then by topic. */
 .acp-inbox-proj {
 	margin: 16px 0 2px;
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	font-weight: 600;
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
@@ -1125,7 +1125,7 @@ button.acp-rs-check:hover {
 	text-overflow: ellipsis;
 }
 .acp-reply-sep {
-	color: var(--c-faint);
+	color: var(--c-muted);
 }
 .acp-reply-go {
 	color: var(--c-accent);
@@ -1194,6 +1194,6 @@ button.acp-rs-check:hover {
 }
 @media (pointer: coarse) {
 	.acp-edit-text {
-		font-size: 16px;
+		font-size: var(--fs-base);
 	}
 }

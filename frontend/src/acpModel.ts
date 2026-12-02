@@ -1133,3 +1133,56 @@ export function emptiedText(deleted: number, kept: number): string {
 			: `No se borró nada: los ${kept} mensajes están en curso.`;
 	return "No había mensajes para borrar.";
 }
+
+/** A piece of what the person typed: plain text, `inline code` or a ``` block. */
+export interface TypedPart {
+	kind: "text" | "code" | "block";
+	text: string;
+}
+
+/**
+ * What the person typed, split for showing it in the UI font with only what
+ * they marked as code in mono (#896 H24): lines between ``` fences are a
+ * block (the fence lines themselves are dropped; an unclosed fence runs to the
+ * end, as in Markdown), and `…` on one line is inline code. Nothing else is
+ * interpreted — the text keeps its line breaks. One pass, linear.
+ */
+export function typedParts(text: string): TypedPart[] {
+	const out: TypedPart[] = [];
+	const push = (kind: TypedPart["kind"], t: string) => {
+		const last = out[out.length - 1];
+		if (last && last.kind === kind && kind === "text") last.text += t;
+		else if (t !== "" || kind === "block") out.push({ kind, text: t });
+	};
+	const inline = (chunk: string) => {
+		const re = /`([^`\n]+)`/g;
+		let at = 0;
+		for (let m = re.exec(chunk); m; m = re.exec(chunk)) {
+			push("text", chunk.slice(at, m.index));
+			push("code", m[1]);
+			at = m.index + m[0].length;
+		}
+		push("text", chunk.slice(at));
+	};
+	let plain: string[] = [];
+	let block: string[] | null = null;
+	const flushPlain = (trailingBreak: boolean) => {
+		if (plain.length) inline(plain.join("\n") + (trailingBreak ? "\n" : ""));
+		plain = [];
+	};
+	for (const line of text.split("\n")) {
+		if (/^\s*```/.test(line)) {
+			if (block) {
+				push("block", block.join("\n"));
+				block = null;
+			} else {
+				flushPlain(false);
+				block = [];
+			}
+		} else if (block) block.push(line);
+		else plain.push(line);
+	}
+	if (block) push("block", block.join("\n"));
+	flushPlain(false);
+	return out;
+}
