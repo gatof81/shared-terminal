@@ -283,6 +283,92 @@ async function clearInbox() {
 	);
 }
 
+// What this run created that the person would otherwise find for ever: before the sessions go,
+// every topic of its projects is archived and deleted for good (OPS-RESULT UX-1, #896: runs
+// used to leave their topics alive under the archived project, and their unseen results in
+// Pendientes — 251 of 252). Only the verbs production has, the person's own: what keeps a
+// topic (`409 in-use`) is closed first as the person would — the topic's open tasks to done,
+// its works closed and cleaned —, never forced, and a refusal fails its check with the
+// reasons, not retried. Then the direct Archive of the run's agents and projects. Task rows
+// (with their events and links) and work rows are never deleted by design: said at the end.
+async function cleanupRun(pids, names) {
+	const quiet = async () => {
+		const all = (await api("GET", "/api/acp/agents")).body ?? [];
+		return all.filter((a) => names.includes(a.name) && (a.running?.length || a.pending)).map((a) => `@${a.name} running ${a.running?.length ?? 0} pending ${a.pending}`);
+	};
+	let busy = await quiet();
+	for (const end = Date.now() + 180_000; busy.length && Date.now() < end; busy = await quiet()) await sleep(2_000);
+	check("cleanup: nothing of this run pending or running", busy.length === 0, busy.join(", ") || undefined);
+
+	const topics = [];
+	for (const pid of pids)
+		for (const archived of ["0", "1"]) {
+			const r = await api("GET", `/api/acp/projects/${pid}/conversations?archived=${archived}`);
+			if (r.status === 200) topics.push(...r.body);
+			else check(`cleanup: the topics of project ${pid} read`, false, `${r.status} ${JSON.stringify(r.body)}`);
+		}
+	const topicIds = new Set(topics.map((c) => c.id));
+
+	// Tasks: every row of the projects is read (it stays: counted for the last line); an open one
+	// in a topic of the run is the one that keeps it, and the person closes it.
+	let taskRows = 0;
+	const toClose = [];
+	for (const pid of pids) {
+		for (let after = 0; after !== null; ) {
+			const r = await api("GET", `/api/acp/tasks?projectId=${pid}&openAfter=${after}`);
+			if (r.status !== 200) {
+				check(`cleanup: the open tasks of project ${pid} read`, false, `${r.status} ${JSON.stringify(r.body)}`);
+				break;
+			}
+			taskRows += r.body.open.length;
+			toClose.push(...r.body.open.filter((t) => topicIds.has(t.conversationId)));
+			after = r.body.nextOpen;
+		}
+		for (let before = ""; before !== null; ) {
+			const r = await api("GET", `/api/acp/tasks?projectId=${pid}${before ? `&doneBefore=${encodeURIComponent(before)}` : ""}`);
+			if (r.status !== 200) break;
+			taskRows += r.body.done.length;
+			before = r.body.nextDone;
+		}
+	}
+	for (const t of toClose) {
+		const r = await api("PATCH", `/api/acp/tasks/${t.id}`, { version: t.version, status: "done" });
+		check(`cleanup: task #${t.id} of a topic of the run done, by the person`, r.status === 200 && r.body?.status === "done", `${r.status} ${r.body?.error ?? r.body?.status ?? ""}`);
+	}
+
+	// Works of the run's agents in a topic of the run: closed, then cleaned (any doubt of `clean`
+	// leaves it `cleanup-pending` with its reasons: that is the check's evidence).
+	const works = ((await api("GET", "/api/acp/works")).body ?? []).filter((w) => names.includes(w.agent));
+	for (const w of works.filter((w) => topicIds.has(w.conversationId) && w.state !== "cleaned")) {
+		if (w.state === "active") await api("POST", `/api/acp/works/${w.id}/close`);
+		const r = await api("POST", `/api/acp/works/${w.id}/clean`);
+		check(`cleanup: work ${w.id} of a topic of the run cleaned`, r.body?.state === "cleaned", `${r.status} ${r.body?.state ?? r.body?.error ?? ""} ${r.body?.note ?? ""}`.trim());
+	}
+
+	for (const c of topics) {
+		const a = c.archivedAt ? { status: 200 } : await api("POST", `/api/acp/conversations/${c.id}/archive`);
+		const d = a.status === 200 ? await api("DELETE", `/api/acp/conversations/${c.id}`) : a;
+		check(
+			`cleanup: topic «${c.title}» archived and deleted`,
+			d.status === 204,
+			d.status === 204 ? undefined : `${d.status} ${d.body?.error ?? ""}${d.body?.reasons ? ` reasons: ${d.body.reasons.join(", ")}` : ""}`,
+		);
+	}
+	// The direct Archive: the previous Project Chat of each project, each agent's direct messages.
+	for (const [what, path] of [...pids.map((p) => [`project ${p}`, `/api/acp/projects/${p}/archive`]), ...names.map((n) => [`@${n}`, `/api/acp/agents/${n}/archive`])]) {
+		const r = await api("DELETE", path);
+		check(`cleanup: the Archive of ${what} emptied`, r.status === 200 && r.body?.kept === 0, `${r.status} deleted ${r.body?.deleted} kept ${r.body?.kept}`);
+	}
+
+	const gone = [];
+	for (const c of topics) if ((await api("GET", `/api/acp/conversations/${c.id}/feed`)).status !== 404) gone.push(c.id);
+	check("cleanup: none of the run's topics exists any more", gone.length === 0, `${topics.length} topics${gone.length ? `; still there: ${gone.join(" ")}` : ""}`);
+	const inbox = (await api("GET", "/api/acp/inbox")).body ?? {};
+	const ours = (m) => topicIds.has(m.conversation_id) || pids.includes(m.project_id) || names.includes(m.from_id) || names.includes(m.to_id) || names.includes(m.agent);
+	const left = [...(inbox.action?.questions ?? []), ...(inbox.action?.interrupted ?? []), ...(inbox.results ?? []), ...(inbox.reports ?? [])].filter(ours);
+	check("cleanup: nothing of the run in Pendientes (questions, interruptions, unseen results, reports)", left.length === 0, left.map((m) => `#${m.id}`).join(" ") || undefined);
+	return `${taskRows} task rows (with their events and links) and ${works.length} work rows of the run stay by design`;
+}
 async function main() {
 	console.log(`Tasks acceptance against ${ST} — prefix ${PREFIX}, sections ${ONLY.join(",")}`);
 	// No backend answering is a FAIL, never a quiet exit (OPS-RESULT 3: a run
@@ -811,12 +897,13 @@ async function main() {
 	if (env.KEEP !== "1") {
 		// Before the sessions go: a question is cancelled while its runner can still hear it.
 		await clearInbox();
+		const stays = await cleanupRun(created.projects, Object.keys(sids));
 		for (const s of created.sessions) {
 			const d = await api("DELETE", `/api/sessions/${s}?hard=true`);
 			check(`test session ${s.slice(0, 8)} removed`, d.status < 300, String(d.status));
 		}
 		for (const p of created.projects) await api("DELETE", `/api/projects/${p}`);
-		console.log(`archived ${created.projects.length} test projects (their tasks stay, like any archived project's)`);
+		console.log(`archived ${created.projects.length} test projects; left: ${stays}`);
 	} else {
 		const left = await inboxLeftovers();
 		console.log(`kept: projects ${created.projects.join(" ")}, sessions ${created.sessions.join(" ")}; inbox not reviewed (KEEP=1): ${left.interrupted.length} interrupted, ${left.questions.length} open questions of this run`);
