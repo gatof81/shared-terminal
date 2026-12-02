@@ -1374,3 +1374,42 @@ button.acp-rs-check:hover {
 	background: var(--c-surface);
 	border-top: 1px solid var(--c-border);
 }
+
+/* A question folded (#907 A5): ≤ 96 px — who and the question in two lines,
+   «Responder» beside it; the row opens the card in place. */
+.acp-ib-item.is-question.is-folded {
+	align-items: center;
+	max-height: 6rem;
+}
+.acp-ib-qline {
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--c-text);
+	font: inherit;
+	font-size: var(--fs-m, 0.9375rem);
+	line-height: 1.35;
+	text-align: left;
+	cursor: pointer;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+.acp-ib-qwho {
+	color: hsl(var(--acp-hue, 210) 55% 62%);
+	font-weight: 600;
+}
+.acp-ib-qanswer {
+	flex: none;
+	min-height: 44px;
+}
+.acp-ib-more-items {
+	display: block;
+	margin: 4px 0 8px 40px;
+	min-height: 44px;
+}

@@ -226,4 +226,65 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 			"Pendientes: 1 tarea por aprobar",
 		);
 	});
+
+	test("200 questions scale (#907 A5): each folded ≤ 96 px, 20 per topic then «Ver N más», < 1500 nodes", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		const long =
+			"¿Qué proveedor de autenticación usamos para el login de la app móvil, teniendo en cuenta lo que ya está configurado en el backend y lo que pide el equipo de seguridad?";
+		backend.acpQuestions = [];
+		for (let n = 0; n < 200; n++) {
+			const m = backend.addAcpMessage({
+				to_id: n % 2 ? "arq" : "dev",
+				body: `@arq pregunta ${n}`,
+				project_id: HZ,
+				conversation_id: n % 2 ? CONV_IDS.ui : CONV_IDS.backend,
+				state: "running",
+			});
+			backend.acpQuestions.push({
+				id: 1000 + n,
+				agent: n % 2 ? "arq" : "dev",
+				message_id: m.id,
+				request: JSON.stringify({
+					message: `${n}. ${long}`,
+					requestedSchema: {
+						type: "object",
+						properties: { p: { type: "string", title: "Proveedor", enum: ["GitHub", "Google"] } },
+					},
+				}),
+				state: "open",
+				answer: null,
+				created_at: at(1300 + n),
+				answered_at: null,
+				delivered_at: null,
+				note: null,
+			});
+		}
+		await app.login("alice", landing(app.mobile));
+		await page.locator("#inbox-btn").click();
+		const panel = page.locator(PANEL);
+		const rows = panel.locator(".acp-ib-item.is-question");
+		// Two topics, 20 each, then «Ver 80 más» each.
+		await expect(rows).toHaveCount(40);
+		await expect(panel.locator(".acp-ib-more-items")).toHaveText(["Ver 80 más", "Ver 80 más"]);
+		const tallest = await rows.evaluateAll((els) =>
+			Math.max(...els.map((e) => e.getBoundingClientRect().height)),
+		);
+		expect(tallest, "a folded question").toBeLessThanOrEqual(96);
+		const nodes = await panel.evaluate((e) => e.querySelectorAll("*").length);
+		console.log(`[A5] ${nodes} nodes, tallest folded question ${tallest} px`);
+		expect(nodes, "nodes in Pendientes with 200 questions").toBeLessThan(1500);
+		// Opened in place: its form, the focus in it.
+		const first = rows.first();
+		await first.getByRole("button", { name: /^Responder a @/ }).click();
+		await expect(first.getByLabel("GitHub")).toBeFocused();
+		// The rest of a topic, in place.
+		await panel.locator(".acp-ib-more-items").first().click();
+		await expect(rows).toHaveCount(120);
+		await expect(panel.locator(".acp-ib-more-items")).toHaveCount(1);
+		expect(app.errors).toEqual([]);
+	});
 });

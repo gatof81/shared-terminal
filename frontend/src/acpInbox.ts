@@ -150,6 +150,15 @@ let unsub: (() => void) | null = null;
 /** Bumped per opening: an answer that lands after the panel closed changes nothing. */
 let openGen = 0;
 
+/**
+ * Pendientes that scales (#907 A5): a question is one folded row (≤ 96 px)
+ * until the person opens it, and a topic shows its first PER_TOPIC items
+ * then «Ver N más». Both kept while the panel is open.
+ */
+const PER_TOPIC = 20;
+const unfolded = new Set<number>();
+const topicsOpen = new Set<string>();
+
 /** Question cards and rows kept across renders (typed answers and focus survive a refresh). */
 const cards = new Map<number, { state: string; el: HTMLElement }>();
 
@@ -174,6 +183,8 @@ export function openInbox(opener?: Element | null): void {
 	cards.clear();
 	rows.clear();
 	answered.clear();
+	unfolded.clear();
+	topicsOpen.clear();
 	tab = chosenTab;
 	readAll = null;
 	render();
@@ -526,7 +537,7 @@ function decideNodes(
 	for (const p of groups.sorted()) {
 		nodes.push(projectHead("decide", p.pid));
 		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest)) {
-			nodes.push(topicHead("decide", t), ...t.nodes);
+			nodes.push(topicHead("decide", t), ...capped(t));
 		}
 		const n = awaiting.get(p.pid);
 		if (n) nodes.push(tasksRow(p.pid, n));
@@ -544,6 +555,25 @@ function decideNodes(
 			),
 		);
 	return nodes;
+}
+
+/** A topic's first PER_TOPIC items, then «Ver N más» (all of them, in place). */
+function capped(t: TopicGroup): HTMLElement[] {
+	if (t.nodes.length <= PER_TOPIC || topicsOpen.has(t.key)) return t.nodes;
+	const rest = t.nodes.length - PER_TOPIC;
+	const more = keep(`more:${t.key}`, rest, () => {
+		const b = el("button", "acp-inbox-link acp-ib-more-items", `Ver ${rest} más`);
+		b.type = "button";
+		b.setAttribute("aria-label", `Ver ${rest} más de «${t.title}»`);
+		b.addEventListener("click", () => {
+			topicsOpen.add(t.key);
+			render();
+			// The focus goes to the first of the ones that appeared.
+			t.nodes[PER_TOPIC]?.querySelector<HTMLElement>("button")?.focus();
+		});
+		return b;
+	});
+	return [...t.nodes.slice(0, PER_TOPIC), more];
 }
 
 /** «▦ N tareas esperan tu aprobación · Abrir tablero ›». */
@@ -1171,8 +1201,11 @@ function goButton(
 
 function questionItem(q: InboxQuestion): HTMLElement {
 	const where = `@${q.agent}`;
-	return keep(`q:${q.id}`, [q.state, where], () => {
+	const open = unfolded.has(q.id);
+	return keep(`q:${q.id}`, [q.state, where, open], () => {
+		if (!open) return foldedQuestion(q);
 		const { item, main } = itemShell("is-question", q.agent, where);
+		item.dataset.question = String(q.id);
 		const g = openGen;
 		let card = cards.get(q.id);
 		if (!card || card.state !== q.state) {
@@ -1199,6 +1232,42 @@ function questionItem(q: InboxQuestion): HTMLElement {
 		main.append(card.el, acts);
 		return item;
 	});
+}
+
+/**
+ * A question folded: who asks and the question in two lines at most, and
+ * «Responder», which opens the card in place (its form takes the focus).
+ * The row's text opens it too. Its topic is the group's heading above.
+ */
+function foldedQuestion(q: InboxQuestion): HTMLElement {
+	const item = el("div", "acp-ib-item is-question is-folded");
+	item.style.setProperty("--acp-hue", String(agentHue(q.agent)));
+	const face = el("span", "acp-avatar", q.agent.slice(0, 1).toUpperCase());
+	face.setAttribute("aria-hidden", "true");
+	const text = questionForm(q.request).message || "Tiene una pregunta para vos.";
+	const line = el("button", "acp-ib-qline");
+	line.type = "button";
+	line.append(el("span", "acp-ib-qwho", `@${q.agent}`), ` ${text}`);
+	line.setAttribute("aria-label", `Pregunta de @${q.agent}: ${text}. Abrir para responder`);
+	const answer = el("button", "btn sm acp-ib-qanswer", "Responder");
+	answer.type = "button";
+	answer.setAttribute("aria-label", `Responder a @${q.agent}`);
+	const unfold = () => {
+		unfolded.add(q.id);
+		render();
+		requestAnimationFrame(() =>
+			listEl
+				?.querySelector<HTMLElement>(
+					`[data-question="${q.id}"] :is(input, textarea, select, button):not(:disabled)`,
+				)
+				?.focus(),
+		);
+	};
+	line.addEventListener("click", unfold);
+	answer.addEventListener("click", unfold);
+	item.dataset.question = String(q.id);
+	item.append(face, line, answer);
+	return item;
 }
 
 function onQuestionAnswered(q: InboxQuestion, row: AcpQuestion): void {
@@ -1254,6 +1323,8 @@ export function resetInboxPanel(): void {
 	goneOpen = false;
 	chosenTab = null;
 	readAll = null;
+	unfolded.clear();
+	topicsOpen.clear();
 	titles.clear();
 	titlesRead.clear();
 	cards.clear();

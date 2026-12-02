@@ -557,10 +557,13 @@ test.describe("Pendientes and the review of an interruption", () => {
 		);
 		await page.locator("#inbox-btn").click();
 		const q = page.locator(".acp-inbox-card .acp-ib-item.is-question");
-		await expect(q.locator(".acp-ib-where")).toHaveText("@arq");
+		// Folded (#907 A5): who and the question in one row; «Responder» opens it.
+		await expect(q.locator(".acp-ib-qwho")).toHaveText("@arq");
 		await expect(page.locator(".acp-inbox-card .acp-inbox-topic-title")).toContainText([
 			"Rediseño de UI/UX",
 		]);
+		await q.getByRole("button", { name: "Responder a @arq" }).click();
+		await expect(q.locator(".acp-ib-where")).toHaveText("@arq");
 		await q.getByLabel("GitHub").check();
 		await q.getByRole("button", { name: "Responder" }).click();
 		// Where the person was looking: what was sent, for a moment, then it leaves.
@@ -824,13 +827,14 @@ test.describe("an open question whose message is on an older page", () => {
 		const item = page.locator(".acp-inbox-card .acp-ib-item.is-question", {
 			hasText: "¿Qué proveedor usamos?",
 		});
-		await expect(item.locator(".acp-ib-where")).toHaveText("@arq");
+		await expect(item.locator(".acp-ib-qwho")).toHaveText("@arq");
 		await page.keyboard.press("Escape");
 		// «Cargar anteriores»: the card shows in place, inside its message.
 		await thread.getByRole("button", { name: "Cargar anteriores" }).click();
 		await expect(thread.locator(".acp-question-open")).toContainText("¿Qué proveedor usamos?");
 		// Answered from Pendientes: the count goes down by one, no card left open.
 		await inbox.click();
+		await item.getByRole("button", { name: "Responder a @arq" }).click();
 		await item.getByLabel("GitHub").check();
 		await item.getByRole("button", { name: "Responder" }).click();
 		if (count - 1 === 0) await expect(inbox.locator(".inbox-count")).toBeHidden();
@@ -905,9 +909,8 @@ test.describe("an open question on an earlier page", () => {
 				"espera tu decisión",
 			);
 		await page.locator("#inbox-btn").click();
-		await expect(page.locator(".acp-inbox-card .acp-question-open")).toContainText(
-			"¿Qué proveedor?",
-		);
+		// Folded in Pendientes (#907 A5): the question in its row.
+		await expect(page.locator(".acp-inbox-card .acp-ib-qline")).toContainText("¿Qué proveedor?");
 		await app.escape();
 		// Its message's page loaded: the card is in it, the message says it waits.
 		await thread.locator(".acp-more").click();
