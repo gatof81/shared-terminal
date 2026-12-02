@@ -551,3 +551,144 @@ pre.acp-msg-text {
 		height: 44px;
 	}
 }
+
+/* ── The composer's attachments ───────────────────────────────────── */
+.acp-chat-field.has-clip {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	padding-left: 0;
+}
+.acp-clip-btn .acp-cbtn-face {
+	font-size: 1.05rem;
+}
+.acp-attach-strip {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	/* More than two rows scroll inside: the field stays on screen with the keyboard up. */
+	max-height: calc(2 * 44px + 6px);
+	overflow-y: auto;
+}
+.acp-attach-strip[hidden] {
+	display: none;
+}
+.acp-att {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	max-width: 100%;
+	min-height: 40px;
+	padding: 4px 4px 4px 6px;
+	box-sizing: border-box;
+	border: 1px solid var(--c-border);
+	border-radius: var(--radius-s);
+	background: var(--c-surface-2);
+	font-size: var(--fs-xs, 0.8125rem);
+}
+.acp-att.is-error {
+	border-color: var(--c-err);
+}
+.acp-att-thumb,
+.acp-att-type,
+.acp-att-icon {
+	flex: none;
+	width: 32px;
+	height: 32px;
+	border-radius: 4px;
+	object-fit: cover;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: var(--c-bg);
+	color: var(--c-text-2);
+	font-size: var(--fs-xs, 0.8125rem);
+	font-weight: 600;
+}
+.acp-att-icon {
+	color: var(--c-err-text, #ff7b72);
+	font-size: 1rem;
+}
+.acp-att-main {
+	min-width: 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 8px;
+}
+.acp-att-name {
+	color: var(--c-text);
+	white-space: nowrap;
+}
+.acp-att-size,
+.acp-att-pct {
+	color: var(--c-muted);
+}
+.acp-att-ok {
+	color: var(--c-ok);
+}
+.acp-att-err {
+	color: var(--c-err-text, #ff7b72);
+	overflow-wrap: anywhere;
+}
+.acp-att-act {
+	font-size: var(--fs-xs, 0.8125rem);
+}
+.acp-att-bar {
+	width: 64px;
+	height: 6px;
+	border-radius: 3px;
+	background: var(--c-border);
+	overflow: hidden;
+}
+.acp-att-fill {
+	display: block;
+	height: 100%;
+	background: var(--c-accent);
+}
+.acp-att-x {
+	flex: none;
+	width: 32px;
+	height: 32px;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--c-muted);
+	font-size: 1.15rem;
+	cursor: pointer;
+}
+.acp-att-x:hover {
+	background: rgba(255, 255, 255, 0.08);
+	color: var(--c-text);
+}
+@media (max-width: 400px) {
+	.acp-att {
+		min-height: 44px;
+		font-size: var(--fs-s, 0.875rem);
+	}
+	.acp-att-x {
+		width: 44px;
+		height: 44px;
+	}
+}
+/* Files dragged over the topic: a dashed layer; only visual. */
+.acp-thread {
+	position: relative;
+}
+.acp-drop {
+	position: absolute;
+	inset: 6px;
+	z-index: 5;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border: 2px dashed var(--c-accent);
+	border-radius: var(--radius-m);
+	background: rgba(13, 17, 23, 0.85);
+	color: var(--c-text);
+	font-size: var(--fs-l, 1.125rem);
+	pointer-events: none;
+	text-align: center;
+	padding: 1rem;
+}
+.acp-drop[hidden] {
+	display: none;
+}
