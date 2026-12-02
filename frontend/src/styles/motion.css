@@ -13,6 +13,11 @@
   /* Kept on screen while the card fades out (`display` swaps at the end). */
   transition: display var(--dur-fast) allow-discrete;
 }
+/* A dialog on its way out takes no pointer: the next click goes to what is
+   under it, not to its fading backdrop. */
+.modal:not(.open) {
+  pointer-events: none;
+}
 .modal > .modal-card {
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-out);

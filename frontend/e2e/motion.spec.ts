@@ -34,25 +34,25 @@ async function openNewSession(page: Page, app: { openSidebar: () => Promise<void
 test.describe("motion (#123)", () => {
 	test("the tokens are DESIGN.md §12's", async ({ app, page }) => {
 		await app.login("alice");
+		// Compared as numbers: a browser may serialise them differently.
 		const t = await page.evaluate(() => {
 			const s = getComputedStyle(document.documentElement);
-			return [
-				"--ease-out",
-				"--ease-drawer",
-				"--dur-fast",
-				"--dur-modal",
-				"--dur-sheet",
-				"--dur-drawer",
-			].map((n) => s.getPropertyValue(n).trim());
+			const num = (v: string) => (v.match(/-?[\d.]+/g) ?? []).map(Number);
+			const ms = (v: string) =>
+				v.trim().endsWith("ms") ? Number.parseFloat(v) : Number.parseFloat(v) * 1000;
+			return {
+				out: num(s.getPropertyValue("--ease-out")),
+				drawer: num(s.getPropertyValue("--ease-drawer")),
+				durs: ["--dur-fast", "--dur-modal", "--dur-sheet", "--dur-drawer"].map((n) =>
+					ms(s.getPropertyValue(n)),
+				),
+			};
 		});
-		expect(t).toEqual([
-			"cubic-bezier(0.23, 1, 0.32, 1)",
-			"cubic-bezier(0.32, 0.72, 0, 1)",
-			"150ms",
-			"200ms",
-			"240ms",
-			"280ms",
-		]);
+		expect(t).toEqual({
+			out: [0.23, 1, 0.32, 1],
+			drawer: [0.32, 0.72, 0, 1],
+			durs: [150, 200, 240, 280],
+		});
 	});
 
 	test("a dialog enters with opacity and scale (a sheet on a phone) and leaves with opacity in 150 ms", async ({
