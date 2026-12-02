@@ -59,6 +59,8 @@ test.describe("phone chrome", () => {
 		await page.locator("#inbox-btn").click();
 		const card = page.locator(".acp-inbox-card");
 		await expect(card).toBeVisible();
+		// Measured once its entrance (motion.css, the sheet's 24 px) is over.
+		await card.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
 		const box = (await card.boundingBox())!;
 		const vp = page.viewportSize()!;
 		expect(box.x).toBe(0);

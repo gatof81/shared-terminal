@@ -1,0 +1,165 @@
+/* ── Motion (#123; DESIGN.md §12, #907 B1/B2) ──────────────────────
+   Only what is occasional and says where something comes from: dialogs,
+   anchored menus, the phone's sheets, the task detail panel, the drawer.
+   Only transform and opacity; entries with @starting-style (no script,
+   interruptible: a reversal starts from where it is). Never animated: the
+   Terminal / Files / Git switch, anything that holds or sizes the
+   terminal, new messages, per-recipient states, what the keyboard opens
+   (a dialog opened by a key — dialog.ts marks it .from-keyboard — only
+   fades in --dur-instant). */
+
+/* ── Dialog (centred): in with opacity + scale .97→1, out with opacity ── */
+.modal {
+  /* Kept on screen while the card fades out (`display` swaps at the end). */
+  transition: display var(--dur-fast) allow-discrete;
+}
+.modal > .modal-card {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.modal > .modal-backdrop {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.modal.open > .modal-card {
+  opacity: 1;
+  transform: none;
+  transform-origin: center;
+  transition:
+    opacity var(--dur-modal) var(--ease-out),
+    transform var(--dur-modal) var(--ease-out);
+}
+.modal.open > .modal-backdrop {
+  opacity: 1;
+  transition: opacity var(--dur-modal) var(--ease-out);
+}
+@starting-style {
+  .modal.open > .modal-card {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  .modal.open > .modal-backdrop {
+    opacity: 0;
+  }
+}
+
+/* ── Anchored menu (⋯): in from its trigger's corner; out at once ── */
+.modal.modal-anchored {
+  transition: none;
+}
+.modal.modal-anchored > .modal-card {
+  transition: none;
+}
+.modal.modal-anchored.open > .action-menu-anchored {
+  transform-origin: top left;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+.modal.modal-anchored.open > .action-menu-end {
+  transform-origin: top right;
+}
+@starting-style {
+  .modal.modal-anchored.open > .action-menu-anchored {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* ── The phone's sheets (action sheet, dialogs, Pendientes): up 24 px ── */
+@media (max-width: 768px) {
+  .modal.open > .modal-card:not(.action-menu-anchored) {
+    transition:
+      opacity var(--dur-sheet) var(--ease-drawer),
+      transform var(--dur-sheet) var(--ease-drawer);
+  }
+  .modal:not(.modal-anchored) {
+    transition-duration: var(--dur-modal);
+  }
+  .modal:not(.modal-anchored) > .modal-card {
+    transition-duration: var(--dur-modal);
+  }
+  @starting-style {
+    .modal.open > .modal-card:not(.action-menu-anchored) {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+  }
+}
+
+/* ── A task's detail panel (wide): in from 16 px to the right ── */
+@media (min-width: 769px) {
+  .tb-detail {
+    transition:
+      opacity var(--dur-modal) var(--ease-out),
+      transform var(--dur-modal) var(--ease-out);
+  }
+  @starting-style {
+    .tb-detail {
+      opacity: 0;
+      transform: translateX(16px);
+    }
+  }
+}
+
+/* ── The phone's drawer: the drawer curve; the backdrop fades ── */
+@media (max-width: 768px) {
+  #sidebar {
+    transition: transform var(--dur-modal) var(--ease-drawer);
+  }
+  main.sidebar-open #sidebar {
+    transition-duration: var(--dur-drawer);
+  }
+  #sidebar-backdrop {
+    opacity: 0;
+    transition:
+      opacity var(--dur-modal) var(--ease-out),
+      display var(--dur-modal) allow-discrete;
+  }
+  main.sidebar-open #sidebar-backdrop {
+    opacity: 1;
+  }
+  @starting-style {
+    main.sidebar-open #sidebar-backdrop {
+      opacity: 0;
+    }
+  }
+}
+
+/* ── Opened by a key: shown at once, a --dur-instant fade at most ── */
+.modal.from-keyboard.open > .modal-card,
+.modal.from-keyboard.open > .action-menu-anchored {
+  transition: opacity var(--dur-instant) var(--ease-out);
+}
+@starting-style {
+  .modal.from-keyboard.open > .modal-card,
+  .modal.from-keyboard.open > .action-menu-anchored {
+    transform: none;
+  }
+}
+
+/* ── Reduced motion: no movement, only opacity in --dur-instant ── */
+@media (prefers-reduced-motion: reduce) {
+  .modal,
+  .modal > .modal-card,
+  .modal > .modal-backdrop,
+  .modal.open > .modal-card,
+  .modal.open > .modal-backdrop,
+  .modal.modal-anchored.open > .action-menu-anchored,
+  .tb-detail,
+  #sidebar-backdrop {
+    transition-duration: var(--dur-instant) !important;
+    transition-property: opacity, display !important;
+  }
+  @starting-style {
+    .modal.open > .modal-card,
+    .modal.modal-anchored.open > .action-menu-anchored,
+    .tb-detail {
+      transform: none !important;
+    }
+  }
+  #sidebar,
+  main.sidebar-open #sidebar {
+    transition: none;
+  }
+}

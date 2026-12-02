@@ -81,10 +81,16 @@
   --lh-read: 1.55;
   --lh-ui: 1.35;
 
-  /* Motion (DESIGN.md §12: these names and values only). The first two, for
-     a press; the rest come with the motion batch (#123). */
+  /* Motion (DESIGN.md §12: these names and values only; recipes in
+     motion.css). Nothing in the UI past 300 ms; exits shorter than entries. */
+  --dur-instant: 100ms;
   --dur-press: 120ms;
+  --dur-fast: 150ms;
+  --dur-modal: 200ms;
+  --dur-sheet: 240ms;
+  --dur-drawer: 280ms;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* Radius: xs for small marks and inline code, s for controls, m for
      cards and rows, l for big surfaces; a pill is 999px. */
