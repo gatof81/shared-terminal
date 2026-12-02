@@ -50,6 +50,8 @@ const LIVE_DEBOUNCE_MS = 600;
 export interface RailActions {
 	newProject: () => void;
 	renameProject: (pid: string) => void;
+	/** «Ajustes del proyecto»: its page (`#/projects/<pid>/settings`). */
+	projectSettings: (pid: string) => void;
 	archiveProject: (pid: string) => void;
 	newConversation: (pid: string) => void;
 	newAgent: (pid: string, opener: HTMLElement) => void;
@@ -240,7 +242,8 @@ const archiveList = el("ul", "rail-list rail-archive");
 // The account's way in: wide, the sidebar's own account foot is hidden
 // while the rail is up.
 const foot = el("div", "rail-foot");
-const settingsBtn = el("button", "rail-foot-btn", "Ajustes");
+// «Cuenta»: the account's menu (the project's own settings are a page, from the selector).
+const settingsBtn = el("button", "rail-foot-btn", "Cuenta");
 settingsBtn.type = "button";
 settingsBtn.addEventListener("click", () => actions?.settings(settingsBtn));
 foot.append(settingsBtn);
@@ -921,11 +924,13 @@ function openSelector(): void {
 			}),
 			{ id: "new", label: "+ Proyecto nuevo", sepBefore: true },
 			{ id: "rename", label: "Renombrar…" },
+			{ id: "settings", label: "Ajustes del proyecto" },
 			{ id: "archive", label: "Archivar proyecto…", kind: "danger", sepBefore: true },
 		],
 		onPick: (id) => {
 			if (id === "new") a.newProject();
 			else if (id === "rename") a.renameProject(current);
+			else if (id === "settings") a.projectSettings(current);
 			else if (id === "archive") a.archiveProject(current);
 			else if (id.startsWith("r:")) {
 				const e = recent[Number(id.slice(2))];

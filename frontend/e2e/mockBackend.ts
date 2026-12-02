@@ -455,6 +455,12 @@ export class MockBackend {
 	taskEvents = new Map<number, Array<Record<string, unknown>>>();
 	/** Every PATCH / budget body the app sent, in order. */
 	taskWrites: Array<Record<string, unknown>> = [];
+	/** Project secrets (#892): names and times per project; values only in `secretWrites`. */
+	projectSecrets = new Map<string, Array<{ name: string; createdAt: string; updatedAt: string }>>();
+	/** Every secret write, with the value sent (a test checks it never shows). */
+	secretWrites: Array<{ method: string; name: string; value?: string }> = [];
+	/** Answer the next secrets read with this status (an error state). */
+	secretsReadFails = 0;
 	private eventSeq = 0;
 	private taskSeq = 19;
 	private convCreations = new Map<string, string>();
@@ -1443,6 +1449,7 @@ export class MockBackend {
 			if (!live) await json(404, { error: "project-not-found" });
 			else {
 				live.archivedAt = iso(0);
+				this.projectSecrets.delete(live.projectId);
 				for (const a of this.acpAgents) if (a.projectId === live.projectId) a.projectId = null;
 				await route.fulfill({ status: 204 });
 			}
@@ -1467,11 +1474,82 @@ export class MockBackend {
 		return true;
 	}
 
+	/** `/acp/projects/:pid/secrets[/:name]` (#892): the person's routes, as the backend answers them. */
+	private async handleSecrets(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+		route: Route,
+	): Promise<boolean> {
+		const reply = async (status: number, b: unknown) => {
+			await json(status, b);
+			return true;
+		};
+		const m = /^\/acp\/projects\/([^/]+)\/secrets(?:\/([^/]+))?$/.exec(path);
+		if (!m) return false;
+		const pid = decodeURIComponent(m[1]!);
+		const name = m[2] === undefined ? null : decodeURIComponent(m[2]);
+		if (!this.projects.some((p) => p.projectId === pid && !p.archivedAt)) {
+			await json(404, { error: "project-not-found" });
+			return true;
+		}
+		const list = this.projectSecrets.get(pid) ?? [];
+		this.projectSecrets.set(pid, list);
+		const body = (req.postDataJSON() ?? {}) as { name?: unknown; value?: unknown };
+		const badValue = (v: unknown) =>
+			typeof v !== "string" || v.length === 0 || v.length > 4096 || v.includes("\0");
+		if (method === "GET" && name === null) {
+			if (this.secretsReadFails > 0) {
+				this.secretsReadFails--;
+				await json(500, { error: "internal" });
+				return true;
+			}
+			await json(
+				200,
+				[...list].sort((a, b) => a.name.localeCompare(b.name)),
+			);
+			return true;
+		}
+		if (method === "POST" && name === null) {
+			const n = typeof body.name === "string" ? body.name : "";
+			this.secretWrites.push({ method, name: n, value: String(body.value) });
+			if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(n)) return reply(400, { error: "invalid-name" });
+			if (n.startsWith("ST_") || n === "PATH" || n.startsWith("LD_") || n === "NODE_OPTIONS")
+				return reply(400, { error: "reserved-name" });
+			if (badValue(body.value)) return reply(400, { error: "invalid-value" });
+			if (list.some((x) => x.name === n)) return reply(409, { error: "secret-exists" });
+			if (list.length >= 64) return reply(409, { error: "too-many-secrets", max: 64 });
+			const row = { name: n, createdAt: iso(1800), updatedAt: iso(1800) };
+			list.push(row);
+			await json(201, row);
+			return true;
+		}
+		const row = list.find((x) => x.name === name);
+		if (method === "PUT" && name !== null) {
+			this.secretWrites.push({ method, name, value: String(body.value) });
+			if (!row) return reply(404, { error: "secret-not-found" });
+			if (badValue(body.value)) return reply(400, { error: "invalid-value" });
+			row.updatedAt = iso(1900);
+			await json(200, row);
+			return true;
+		}
+		if (method === "DELETE" && name !== null) {
+			this.secretWrites.push({ method, name });
+			if (!row) return reply(404, { error: "secret-not-found" });
+			list.splice(list.indexOf(row), 1);
+			await route.fulfill({ status: 204 });
+			return true;
+		}
+		return false;
+	}
+
 	private async handleAcp(
 		method: string,
 		path: string,
 		req: ReturnType<Route["request"]>,
 		json: (status: number, body: unknown) => Promise<void>,
+		route: Route,
 	): Promise<boolean> {
 		// The newest 100 (the real page), older than `?before=` when asked.
 		const before = Number(new URL(req.url()).searchParams.get("before") ?? 0);
@@ -1487,6 +1565,7 @@ export class MockBackend {
 			return true;
 		}
 		if (await this.handleTasks(method, path, req, json)) return true;
+		if (await this.handleSecrets(method, path, req, json, route)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.
@@ -1962,7 +2041,7 @@ export class MockBackend {
 		// ── projects ──
 		if (await this.handleProjects(method, path, req, me, json, route)) return;
 		// ── ACP ──
-		if (await this.handleAcp(method, path, req, json)) return;
+		if (await this.handleAcp(method, path, req, json, route)) return;
 
 		// ── sessions ──
 		if (path === "/sessions" && method === "GET") {

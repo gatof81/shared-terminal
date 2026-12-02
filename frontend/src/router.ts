@@ -121,6 +121,7 @@ export function readRoute(): Route | null {
  *                                  previous Project Chat) or `@<agent>` (an
  *                                  agent's previous direct messages)
  *   #/projects/<pid>/tasks[/<id>]  the task board (4B), a task's detail over it
+ *   #/projects/<pid>/settings      «Ajustes del proyecto» (R-B): its secrets
  *   #/projects/<pid>[/c/<cid>]/tools/<agent>/<ws>/<tool>[/<detail>]
  *                                  Herramientas (3B F4): an agent's Files, Git
  *                                  or Terminal, over the topic it was opened
@@ -128,7 +129,7 @@ export function readRoute(): Route | null {
  *                                  workspace, else a work id (a work id never
  *                                  is `~`). <detail> as a session route's.
  */
-export type ProjectPage = "home" | "conversation" | "tools" | "archive" | "tasks";
+export type ProjectPage = "home" | "conversation" | "tools" | "archive" | "tasks" | "settings";
 
 export type ToolName = "terminal" | "files" | "git";
 const TOOLS: readonly ToolName[] = ["terminal", "files", "git"];
@@ -186,13 +187,14 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 		};
 	}
 	const m =
-		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)))?$/.exec(
+		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)|settings))?$/.exec(
 			hash,
 		);
 	if (!m) return null;
 	const projectId = decode(m[1]!);
 	if (projectId === null || projectId === "") return null;
 	if (m[2] === undefined) return { projectId, page: "home" };
+	if (m[2] === "settings") return { projectId, page: "settings" };
 	if (m[2].startsWith("tasks"))
 		return { projectId, page: "tasks", ...(m[3] ? { taskId: Number(m[3]) } : {}) };
 	if (m[2].startsWith("archive")) {
@@ -219,6 +221,7 @@ export function projectRouteHash(route: ProjectRoute): string {
 			? `${base}/archive/${route.archive}`
 			: `${base}/archive`;
 	if (page === "tasks") return `${base}/tasks${route.taskId ? `/${route.taskId}` : ""}`;
+	if (page === "settings") return `${base}/settings`;
 	if (page === "tools" && route.tools) {
 		const t = route.tools;
 		const from = route.conversationId ? `/c/${encodeURIComponent(route.conversationId)}` : "";
