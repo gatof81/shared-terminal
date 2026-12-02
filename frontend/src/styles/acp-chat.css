@@ -430,7 +430,7 @@
    nothing) until there is text; in accent then. */
 .acp-chat-send .acp-cbtn-face {
 	background: var(--c-surface-2);
-	color: var(--c-muted, var(--c-muted));
+	color: var(--c-muted);
 }
 .acp-chat-field.has-text .acp-chat-send .acp-cbtn-face {
 	background: var(--c-accent-strong);
