@@ -127,6 +127,25 @@ Valores en `tokens.css`. `COL-6` Cada color tiene **un** trabajo; usarlo para ot
 - `COL-5` `theme.ts` lee `--c-bg`, `--c-text`, `--c-accent` y `--c-selection` para el tema de xterm: esos cuatro quedan definidos en `:root`.
 - Tema claro: fuera de alcance (solo preparado por los tokens).
 
+`COL-7` **Uso permitido y contraste.** Qué puede ser cada token y su contraste medido sobre cada fondo de la app (`--c-bg` / `--c-surface` / `--c-surface-2` / fila seleccionada / mensaje de la persona). Un token que no dice «texto» no se usa como texto.
+
+| Token | Rol | Texto | Fondo | Borde | Contraste como texto (bg / surface / surface-2 / seleccionada / persona) |
+|---|---|---|---|---|---|
+| `--c-text` | texto principal | sí | — | — | 16.0 / 14.6 / 13.7 / 12.0 / 12.6 |
+| `--c-text-2` | lectura larga, controles no elegidos | sí | — | — | 12.3 / 11.2 / 10.5 / 9.2 / 9.6 |
+| `--c-muted` | el único gris secundario | sí | — | sí (hover de control) | 7.8 / 7.1 / 6.6 / 5.8 / 6.1 |
+| `--c-dim` | decorativo: separadores, reglas, guías | **no** | — | sí | 2.3 / 2.1 / 2.0 / 1.7 / 1.8 |
+| `--c-accent` | foco, selección, enlace, «trabajando» | sí (enlaces) | `--c-accent-bg` | sí (foco) | 7.5 / 6.8 / 6.4 / 5.6 / 5.9 |
+| `--c-ok` | vivo | sí | — | — | 7.4 / 6.8 / 6.4 / 5.6 / 5.9 |
+| `--c-ok-bg` / `--c-ok-hover` | relleno de `.btn.primary` | — | sí, con `--c-white` encima (4.6 / 5.9) | — | — |
+| `--c-warn` | te espera | sí | translúcido | sí | 9.7 / 8.9 / 8.3 / 7.3 / 7.6 |
+| `--c-err` | falló, destructivo | **no** (4.2 en fila seleccionada) | sí | sí | — |
+| `--c-err-text` | rojo como texto (COL-2) | sí | — | — | 7.5 / 6.9 / 6.4 / 5.6 / 5.9 |
+| `--c-border` / `--c-border-soft` | bordes de control / separadores | **no** | — | sí | 1.4 / 1.1 sobre surface |
+| `--c-white` | texto sobre relleno (`.primary`, avatar) | sí, solo sobre relleno | — | — | 4.6 sobre `--c-ok-bg` |
+
+Los que sobran o faltan no se renombran ahora: van como deuda en §18 (COL-7).
+
 ---
 
 ## 5. Espaciado, densidad, forma y capas
@@ -308,6 +327,36 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Hacé / no hagas:** usá `syncChildren` en lugar de vaciar y reconstruir un contenedor que la persona puede estar usando.
 - **Lo verifica:** `e2e/acp-topic.spec.ts`, `e2e/races.spec.ts`.
 
+
+### Recetas de página
+
+Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un archivo de referencia: una pantalla nueva del mismo tipo copia su estructura, no la reinventa.
+
+#### CMP-13 Página de proyecto — `projectsView.ts`, `projectRail.ts`
+
+- **Estado explícito** antes de dibujar: activo, archivado, no encontrado (404) o error. Solo un proyecto activo confirmado muestra el compositor y las acciones (Renombrar, Archivar).
+- **Rail:** cabeza (‹ atrás, selector del proyecto), fila de atención hacia Pendientes, temas con novedades, equipo con las palabras de STA-14, trabajos, Archivo y el pie (Cuenta). En escritorio en la sidebar; en el teléfono es la pantalla del proyecto (NAV-2).
+- **Relectura fallida** después de una buena: se queda lo último bueno con «sin actualizar» (STA-8).
+
+#### CMP-14 Confirmación — `confirmDialog` (`components/dialog.ts`), uso en `acpConversation.ts` (archivar y eliminar un tema)
+
+- **Título** con el verbo y el objeto («Archivar «tema»», «Eliminar el tema definitivamente»); **el mensaje** dice la consecuencia: qué se pierde, qué se conserva y si se puede deshacer; **dos botones**: «Cancelar» y el verbo como acción (`.danger` si destruye).
+- **Irreversible:** pide escribir el nombre o la cantidad (DEC-2). **Reversible:** confirmación simple.
+- Nunca una confirmación para algo que se puede deshacer en un toque.
+
+#### CMP-15 Lista con estados — `taskBoard.ts`
+
+- **Una lectura por página y después frames** (PRF-3); la lista se actualiza con `syncChildren` (CMP-12).
+- **Cargando** sin ceros falsos (STA-6), **vacío** con la primera acción (STA-7), **error único** con «Reintentar» (CMP-7), **relectura fallida** con los datos buenos marcados (STA-8).
+- **Tope** y «Ver N más» en el lugar cuando puede crecer sin límite (PRF-6).
+
+#### CMP-16 Ajustes con guardado por campo — `acpSettings.ts` (`savedSelect`)
+
+- **Cada campo se guarda solo**, con su botón «Guardar», que aparece únicamente cuando el valor cambió. Nunca se guarda en `change`: el tecleo para buscar en un `select` lo dispara.
+- **Mientras guarda**, el campo y su botón quedan deshabilitados (STA-13). **Si falla**, el campo vuelve al valor guardado y el error se dice junto al campo (STA-12, escalón 1).
+- Sin botón «Guardar todo» ni guardado al salir.
+- **Brecha:** hoy el error va a un toast con el mensaje crudo del servidor (`showToast(… err.message)`).
+
 ---
 
 ## 7. Estados
@@ -335,6 +384,38 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 | **Estado de un agente o sesión** | palabra (chip `bare`) | las palabras fijas |
 
 **Los números son solo para lo que espera a la persona.** La actividad nunca lleva número. La negrita nunca es la única señal para el lector de pantalla: el nombre accesible dice todo en orden fijo («Proyecto Demo — 2 te esperan, novedades sin ver, 1 agente trabajando»). Las acciones que todavía no tienen backend no se muestran, ni deshabilitadas.
+
+
+### `STA-12` Escalera de prominencia
+
+Un aviso usa el escalón más bajo que alcanza; subir de escalón se justifica por lo que pasa si la persona no lo ve.
+
+| Escalón | Forma | Para |
+|---|---|---|
+| 1. En línea | texto o chip junto a lo que afecta | el estado de una fila, el error de un campo, «No se envió a @agente.» |
+| 2. Franja | una barra sobre el contenido | algo que afecta a toda la vista mientras dura: la conexión (STA-10), «sin actualizar» |
+| 3. Toast | CMP-6 | confirmar algo que ya pasó fuera de la vista; un error transitorio con «Reintentar» |
+| 4. Diálogo | CMP-4 | solo una decisión que la persona tiene que tomar ahora |
+
+### `STA-13` Ocupado no mueve el layout
+
+Lo que está esperando al servidor cambia de estado sin cambiar de tamaño: un botón ocupado conserva su ancho (`aria-busy`), una fila que espera conserva su alto, y lo que llega después tiene su lugar reservado (PRF-5).
+
+### `STA-14` Estados de un agente (DEC-23)
+
+Siete palabras fijas, en este orden de prioridad (`acpModel.teamState`), siempre con su tono:
+
+| Palabra | Tono | Significa |
+|---|---|---|
+| espera tu decisión | `warn` | tiene una pregunta abierta para la persona |
+| ejecución interrumpida | `err` | su última ejecución se cortó y nadie la revisó |
+| trabajando aquí | `busy` | corre un mensaje en el lugar que estás mirando |
+| ocupado en «tema» | `busy` | corre un mensaje en otro lugar |
+| esperando a @agente | `off` | espera la respuesta de otro agente |
+| N en cola | `busy` | tiene mensajes esperando, con el motivo si lo hay («sin señal», «espera lugar») |
+| disponible | `ok` | nada corre ni espera |
+
+No se agrega una palabra sin una decisión en §15. «Pensando», «transmitiendo» o «usando una herramienta» no son estados: la actividad va en la línea de actividad del hilo.
 
 ---
 
@@ -402,6 +483,30 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - `A11Y-7` **Anuncios**: toasts y cambios de estado relevantes por regiones `aria-live` existentes; un error de formulario por `aria-invalid` + texto.
 - `A11Y-8` **Movimiento**: `prefers-reduced-motion` respetado (§12).
 - `A11Y-9` **Pruebas**: `e2e/a11y.spec.ts` (axe) y `e2e/keyboard.spec.ts` en desktop y mobile; un cambio de UI no deja errores nuevos.
+
+
+**Lo verifica.**
+
+| Regla | Lo verifica | Brecha |
+|---|---|---|
+| A11Y-1 | `e2e/a11y.spec.ts` (axe, contraste) | el nombre del agente en tonos azul y violeta (§18, #135) |
+| A11Y-2 | `e2e/keyboard.spec.ts`, `e2e/dialogs.spec.ts` | — |
+| A11Y-3 | `e2e/controls.spec.ts` (anillo de foco) | anillo del navegador en el tema (§18, #122) |
+| A11Y-4 | `e2e/a11y.spec.ts` | el compositor no declara `role="combobox"` (A11Y-13) |
+| A11Y-5 | `e2e/sidebar-agents.spec.ts`, `e2e/a11y.spec.ts` | avatar y `article` del tema (§18, #122) |
+| A11Y-6 | — | sin salto al compositor (§18, #122) |
+| A11Y-7 | `components/toast.test.ts` | — |
+| A11Y-8 | revisión a mano | — |
+
+### Contrato de accesibilidad por patrón
+
+Lo que cada patrón garantiza, sea cual sea la pantalla. El e2e con parámetros que lo recorre lo escribe @qa.
+
+- `A11Y-10` **Diálogo modal** (CMP-4): `role="dialog"`, `aria-modal="true"` y nombre por su título; el foco entra al primer control (o al campo) y queda atrapado; Escape y el fondo cierran solo el de arriba; al cerrar, el foco vuelve al que lo abrió; lo cubierto es `inert`. Lo verifica: `e2e/dialogs.spec.ts`.
+- `A11Y-11` **Menú de acciones** (CMP-5): el botón lleva `aria-haspopup="menu"` y `aria-expanded`; ítems `role="menuitem"`; ↑↓ recorren, Inicio/Fin van a los extremos, Enter activa, Escape cierra y devuelve el foco al botón; un ítem deshabilitado se anuncia con su razón. Lo verifica: `e2e/actions.spec.ts`. **Brecha:** `actionMenu.ts` no maneja Inicio/Fin, y `aria-haspopup` lo pone cada llamador, no el componente.
+- `A11Y-12` **Segmentado** (CMP-9): si cambia de panel, `tablist` / `tab` con `aria-selected` y `aria-controls`, Tab entra solo a la pestaña elegida y ←→ cambian; si cambia de modo, botones con `aria-pressed`. Lo verifica: `e2e/inbox-tabs.spec.ts`.
+- `A11Y-13` **Lista de sugerencias** (menú `@` del compositor): el campo es un combobox (`role="combobox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`); la lista es `listbox` con `option`; ↑↓ mueven sin sacar el foco del campo, Enter elige, Escape cierra solo la lista. Lo verifica: `e2e/acp-composer.spec.ts`. **Brecha:** el campo no declara `role="combobox"`.
+- `A11Y-14` **Mensaje de estado**: un cambio que la persona tiene que saber sin mover el foco va a una región `role="status"` (o `role="alert"` si es un error que bloquea) que ya existe en la página antes del cambio; el texto se reemplaza, no se acumula. Lo verifica: `e2e/a11y.spec.ts`; sin test de anuncio.
 
 ---
 
@@ -474,6 +579,17 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 
 No se negocian. Un cambio visual que rompe una de estas reglas está mal aunque se vea mejor.
 
+| Invariante | Lo verifica |
+|---|---|
+| INV-1 | `e2e/terminal-invariant.spec.ts` |
+| INV-2 | `e2e/terminal-invariant.spec.ts` |
+| INV-3 | `e2e/terminal-invariant.spec.ts`, `e2e/dialogs.spec.ts` (foco devuelto) |
+| INV-4 | revisión de código (ningún handler por tecla con red o layout) |
+| INV-5 | `e2e/terminal-invariant.spec.ts`, `e2e/keyboard.spec.ts` |
+| INV-6 | revisión de código; brecha en `main.ts` (§18) |
+| INV-7 | revisión de código |
+| INV-8 | tests del backend (las rutas autorizan) |
+
 1. `INV-1` **Ningún cambio de vista envía `resize` al terminal ni abre un WebSocket.** Files, Git y Chat son overlays absolutos sobre `#terminal-area`; topic ⇄ Herramientas tampoco cambia la caja. Lo prueba `e2e/terminal-invariant.spec.ts`. Única excepción: «Tamaño del texto» envía **un** `resize`, porque es una acción explícita de la persona como achicar la ventana.
 2. `INV-2` **Nunca `display: none` sobre el terminal** ni sobre un ancestro: anula la caja de xterm, lo reajusta y manda un resize de tmux a todos. Lo cubierto se oculta con `inert` (y `visibility: hidden` cuando hace falta), que no toca el layout.
 3. `INV-3` **Nada le quita al terminal el foco, la selección ni el scroll.** Un toast, un frame en vivo o un re-render no mueven el foco; abrir y cerrar un diálogo devuelve el foco a donde estaba.
@@ -514,6 +630,8 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-20 | 2026-12-02 | vigente | IDs estables para las reglas, fichas de componente con campos fijos, estado en cada decisión y la deuda referida a su regla | Citar un ID no se presta a paráfrasis; la brecha queda junto a la regla que incumple | estudio de Astryx (#134, #907) |
 | DEC-21 | 2026-12-02 | vigente | El color del agente (`--acp-hue`) va solo en el avatar y el nombre; la franja lateral de sus burbujas es neutra. La respuesta anidada de una consulta se hunde en la tarjeta: fondo `--c-bg`, borde `--c-border` y guía izquierda de 2 px `--c-dim` | Con el tono en la franja, un 11 % de los agentes salía rojo, el color de «falló» (una tarjeta con borde rojo que decía «verde»). Owner: «el contraste de una respuesta dentro de otra debe ser un poco mayor» | owner (Pendientes, #3705), #135 |
 | DEC-22 | 2026-12-02 | vigente | El logo es solo «Shared Terminal» en `--c-text`, peso 600, sin emoji | `⬛` es un emoji (COL-6, §2: nunca emoji como icono) y el azul de acento se leía como enlace | owner (Pendientes, #3705), #135 |
+| DEC-23 | 2026-12-02 | vigente | Las siete palabras de estado de un agente (STA-14) son la lista completa | Comparadas con los estados agénticos de Astryx: cubren lo que pide su borrador (esperar a la persona pesa más que el progreso) y suman interrumpida, en cola y esperando a otro agente | #134, #907 |
+| DEC-24 | 2026-12-02 | vigente | Tabla de tokens con rol, uso permitido y contraste; contrato de accesibilidad por patrón; escalera de prominencia; recetas de página | Que la próxima pantalla no tenga que deducir de diez lugares qué se puede usar | #134, #907 |
 
 ---
 
@@ -558,7 +676,6 @@ Medida sobre `origin/main` @ `3bc0d8f` (2026-12-02, después del Pulido 1 #108) 
 |---|---|---|
 | TYP-2 | 305 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.acp-tag` 0.72rem, `.acp-msg-head` 0.78rem, `.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 43, `session-form` 26, `files` 23, `admin` 22, `rail` 21 | por pantalla; el tema en #135 |
 | COL-1 | colores literales (hex o `rgb()` numérico) fuera de `tokens.css`: ver la tabla de excepciones de abajo | por pantalla |
-| COL-1 | sin `--c-on-accent`: el texto sobre relleno usa `--c-white` o `#fff` | con el primer PR que toque `acp-chat.css` |
 | SPC-4 | radios en px que no son token ni píldora: `board` 5 (2, 9, 15, 22 px), `auth` y `modal` 12 px, `chat` 9 px | por pantalla |
 | SPC-6 | varias sombras distintas en menús, toasts, el drawer y el detalle de tarea | por pantalla |
 | CMP-1 | clases de botón con alturas propias (medido antes de #108: ~18 clases, de 18 a 42 px) | volver a medir; por pantalla (H11) |
@@ -580,6 +697,10 @@ Medida sobre `origin/main` @ `3bc0d8f` (2026-12-02, después del Pulido 1 #108) 
 | PRF-6 | rail: 40 temas empujan Equipo y Tareas ~1.400 px abajo; sin tope ni «ver más» | R-B (#112), con «Ordenar conversaciones» |
 | PRF-5 | CLS 0,18–0,25 en escritorio (secciones del rail, burbujas del tema) | **verificar** con fuentes reales antes de priorizar |
 | TYP-6 | encabezados de sección distintos: sidebar («Proyectos») vs. rail («CONVERSACIONES») | H15, sin fecha |
+| COL-7 | tokens que sobran: `--c-report` (= `--c-ok`), `--c-err-soft` junto a `--c-err-text` (dos rojos claros), `--c-ok-muted`, los triples `-rgb` (reemplazables por `color-mix()`); falta `--c-on-accent` (hoy `--c-white`) | sin renombrar todavía; por pantalla |
+| A11Y-11 | `actionMenu.ts`: sin Inicio/Fin; `aria-haspopup` depende del llamador | por pantalla |
+| A11Y-13 | el campo del compositor no declara `role="combobox"` | con el e2e por patrón de @qa |
+| CMP-16 | `acpSettings.ts`: el error de guardado va a un toast con `err.message` crudo | cuando se toque `acpSettings.ts` |
 | INV-6 | `main.ts`: alternar login/registro y la etiqueta del atajo usan `innerHTML` con literales | cuando se toque `main.ts` |
 | MOT-3, MOT-4 | los tokens `--dur-*` / `--ease-*` no existen en `tokens.css`; diálogos, menús, hojas y Pendientes sin entrada ni salida; drawer `transform .2s ease` sin reduced-motion y fondo sin transición; toast sin salida; duraciones y curvas literales en `mobile`, `toast`, `chat`, `acp-chat`, `board`, `sidebar-sessions` | #123 |
 | MOT-8, MOT-7 | `chatScroll.ts`: scroll suave sobre toda la distancia (tope 1,5 s); `files-spin` sin reduced-motion | sin fecha |
