@@ -56,7 +56,7 @@
 }
 .git-branch-name.detached {
   color: var(--c-warn);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-weight: 400;
 }
 .git-ahead-behind,
@@ -69,7 +69,7 @@
   color: var(--c-muted);
 }
 .git-summary-dir {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -107,11 +107,11 @@
   color: var(--c-muted);
 }
 .git-section-count {
-  color: var(--c-faint);
+  color: var(--c-muted);
   font-weight: 400;
 }
 .area-conflict .git-section-title {
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .git-rows {
   display: flex;
@@ -143,7 +143,7 @@
   color: var(--c-text);
 }
 .git-row.restricted {
-  color: var(--c-faint);
+  color: var(--c-muted);
 }
 .git-row-status {
   flex-shrink: 0;
@@ -152,10 +152,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 0.68rem;
   font-weight: 700;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   background: rgba(var(--c-muted-rgb), 0.15);
   color: var(--c-muted);
 }
@@ -170,7 +170,7 @@
 }
 .git-row-status.s-D {
   background: rgba(var(--c-err-rgb), 0.15);
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .git-row-status.s-R,
 .git-row-status.s-C,
@@ -196,7 +196,7 @@
   unicode-bidi: isolate;
 }
 .git-row-dir {
-  color: var(--c-faint);
+  color: var(--c-muted);
 }
 .git-row-name {
   color: inherit;
@@ -205,8 +205,8 @@
 .git-row-lock {
   flex-shrink: 0;
   font-size: 0.7rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--c-faint);
+  font-family: var(--font-mono);
+  color: var(--c-muted);
   display: inline-flex;
   gap: 0.35rem;
 }
@@ -214,7 +214,7 @@
   color: var(--c-ok);
 }
 .git-del {
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .git-commits {
   margin-top: 0.5rem;
@@ -245,7 +245,7 @@
 }
 .git-commit-meta {
   font-size: 0.7rem;
-  color: var(--c-faint);
+  color: var(--c-muted);
 }
 .git-candidates {
   display: flex;
@@ -279,7 +279,7 @@
     1.2em minmax(max-content, 1fr);
   min-width: 100%;
   width: max-content;
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   line-height: 1.5;
   padding-bottom: 1rem;
@@ -293,8 +293,8 @@
   padding: 0 0.5rem;
 }
 .git-diff-no {
-  /* Line numbers are read: --c-faint (AA), not the decorative --c-dim. */
-  color: var(--c-faint);
+  /* Line numbers are read: --c-muted (AA), not the decorative --c-dim. */
+  color: var(--c-muted);
   text-align: right;
   user-select: none;
   min-width: 3ch;
@@ -306,7 +306,7 @@
 }
 .git-diff-mark {
   user-select: none;
-  color: var(--c-faint);
+  color: var(--c-muted);
   padding: 0 0.2rem;
 }
 .git-diff-text {
@@ -322,7 +322,7 @@
   background: rgba(var(--c-err-rgb), 0.12);
 }
 .git-diff-row.kind-del > .git-diff-mark {
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
 .git-diff-row.kind-add > .git-diff-no,
 .git-diff-row.kind-del > .git-diff-no {
@@ -339,7 +339,7 @@
   color: var(--c-muted);
 }
 .git-diff-row.kind-note > span {
-  color: var(--c-faint);
+  color: var(--c-muted);
   font-style: italic;
 }
 

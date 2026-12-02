@@ -23,7 +23,7 @@
   input,
   select,
   textarea {
-    font-size: 16px !important;
+    font-size: 1rem !important;
   }
 
   /* Drop the grid column entirely on mobile — the sidebar floats
@@ -196,7 +196,7 @@
     flex: 1 1 0;
     min-width: 8ch;
     margin: 0;
-    font-size: 15px;
+    font-size: var(--fs-l);
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -369,5 +369,61 @@
   }
   body.home-on #sidebar-account-btn {
     width: auto;
+  }
+}
+
+/* ── Touch targets (#896 H5) ──────────────────────────────────────
+   A finger needs 44 px; never under 40 (#515). The terminal's tab row
+   keeps its 44 px with 40-px controls (3 top + 40 + 1 border) and a FIXED
+   height, so neither the + appearing after the first fit nor a view that
+   hides the terminal-only tools changes the terminal's box. */
+@media (max-width: 768px) and (pointer: coarse) {
+  #terminal-tabs {
+    padding-top: 3px;
+    min-height: 44px;
+    max-height: 44px;
+  }
+  .tab-close,
+  #tab-add,
+  #terminal-search-btn,
+  #font-size-btn,
+  #actions-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .tab-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* The tab's own button fills the chip up to its ×, at least as wide as
+     the × beside it: a tap on the chip is a tap on the tab, not a close. */
+  .tab-chip {
+    gap: 0;
+  }
+  .tab-chip-btn {
+    flex: 1 1 auto;
+    align-self: stretch;
+    min-width: 56px;
+  }
+  #tab-tools {
+    padding-bottom: 0;
+  }
+  .modal-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .files-btn {
+    min-height: 44px;
+  }
+  .input,
+  .modal-card :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select) {
+    min-height: 44px;
+  }
+  /* A one-line link button (acp-link, «Ir a la respuesta»): a taller box
+     without moving the line around it. */
+  .acp-link {
+    padding-block: 12px;
+    margin-block: -12px;
   }
 }

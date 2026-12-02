@@ -22,11 +22,11 @@
   /* Text */
   --c-text: #e6edf3;
   --c-text-2: #c9d1d9;
-  --c-muted: #8b949e;
-  /* AA (≥ 4.5:1) on every surface it sits on, selected rows included
-     (5.62 bg · 5.14 surface · 4.81 surface-2 · 4.76 accent-bg). The old
-     #6e7681 was 3.5–4.1:1 for 0.66–0.72rem timestamps and counts. */
-  --c-faint: #848d97;
+  /* The one secondary grey (the old --c-faint folded into it): 7.76:1 on
+     the background, 7.09 on surface, 5.87 on a selected row (accent-bg),
+     6.10 on the person's message (user-bg) — past AA with room, because AA
+     alone is not enough for reading without glasses (#896, legibility). */
+  --c-muted: #9da7b3;
   /* Decorative only (separators, rules): 2.3:1, never for text to read. */
   --c-dim: #484f58;
   --c-white: #fff;
@@ -37,12 +37,18 @@
   --c-accent-bg: rgba(88, 166, 255, 0.12);
   --c-ok: #3fb950;
   --c-ok-strong: #2ea043;
+  /* A green action under the pointer: darker, not lighter — white on
+     --c-ok-strong is 3.4:1, on this 5.9:1. */
+  --c-ok-hover: #1c7330;
   /* A quiet --c-ok for secondary text ("hecho" in the ACP chat): ≥ 4.5:1 on the surfaces. */
   --c-ok-muted: #61a873;
   --c-ok-bg: #238636;
   --c-warn: #e3b341;
   --c-warn-strong: #9e6a03;
   --c-err: #f85149;
+  /* Red as TEXT: --c-err is 4.2:1 on a selected row; this is 5.7–7.5:1 on
+     every surface. Backgrounds and borders keep --c-err. */
+  --c-err-text: #ff7b72;
   --c-err-soft: #ff8682;
 
   /* RGB triplets for rgba() variants */
@@ -50,7 +56,7 @@
   --c-ok-rgb: 63, 185, 80;
   --c-warn-rgb: 227, 179, 65;
   --c-err-rgb: 248, 81, 73;
-  --c-muted-rgb: 139, 148, 158;
+  --c-muted-rgb: 157, 167, 179;
 
   /* Chat-specific */
   --c-user-bg: #1a2742;
@@ -64,7 +70,25 @@
   --font-ui: system-ui, sans-serif;
   --font-mono: "Cascadia Code", "Fira Code", "JetBrains Mono", "Monaco", "Courier New", monospace;
 
-  /* Radius */
+  /* Type scale (rem, so it follows «Tamaño del texto» on <html>). Nothing
+     to read goes under --fs-xs (13 px at Normal). */
+  --fs-xs: 0.8125rem; /* times, counts, pills, chips, uppercase section heads */
+  --fs-s: 0.875rem; /* secondary lines, help, form labels, .btn.sm */
+  --fs-m: 0.9375rem; /* controls and lists, buttons, inputs, menus, tabs, mono */
+  --fs-base: 1rem; /* reading: message bodies, Markdown, previews, composer */
+  --fs-l: 1.125rem; /* dialog and card titles, the phone header's title */
+  --fs-title: 1.375rem; /* a page title on desktop */
+  --lh-read: 1.55;
+  --lh-ui: 1.35;
+
+  /* Motion (DESIGN.md §12: these names and values only). The first two, for
+     a press; the rest come with the motion batch (#123). */
+  --dur-press: 120ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* Radius: xs for small marks and inline code, s for controls, m for
+     cards and rows, l for big surfaces; a pill is 999px. */
+  --radius-xs: 4px;
   --radius-s: 6px;
   --radius-m: 10px;
   --radius-l: 14px;

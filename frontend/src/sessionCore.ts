@@ -1093,11 +1093,11 @@ function buildSessionItem(s: SessionInfo): HTMLElement {
 		state.setAttribute("aria-hidden", "true");
 		state.textContent =
 			s.status === "stopped"
-				? "Detenida"
+				? "detenida"
 				: s.status === "terminated"
-					? "Terminada"
+					? "terminada"
 					: s.status === "failed"
-						? "Falló · abrí el registro"
+						? "falló · abrí el registro"
 						: s.status;
 		meta.appendChild(state);
 	}
@@ -1907,7 +1907,7 @@ function openTab(tabId: string) {
 					// the canvas→dom notice (both tiers failing on this
 					// hardware) promising "GPU rendering" back would be
 					// over-selling what a reload can do.
-					showToast(`${msg} Recargá la página para volver a intentarlo.`);
+					showToast(`${msg} Recargá para reintentar.`);
 				},
 				onCopy: (ok: boolean) => {
 					// Identity guards mirror onStatus / onError above:

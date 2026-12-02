@@ -48,13 +48,15 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.6rem;
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   cursor: pointer;
   margin-bottom: 2px;
   transition: background 0.1s;
 }
-.session-item:hover {
-  background: var(--c-border-soft);
+@media (hover: hover) and (pointer: fine) {
+  .session-item:hover {
+    background: var(--c-border-soft);
+  }
 }
 .session-item.active {
   background: #1f3348;
@@ -112,7 +114,7 @@
    the sidebar. Monospace so column-aligned numbers don't jitter as
    they update; muted colour so the name stays the primary read. */
 .session-usage {
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--font-mono);
   font-size: 0.66rem;
   color: var(--c-muted);
   white-space: nowrap;
@@ -127,8 +129,10 @@
   gap: 2px;
   opacity: 0;
 }
-.session-item:hover .session-actions {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .session-item:hover .session-actions {
+    opacity: 1;
+  }
 }
 .session-action-btn {
   background: transparent;
@@ -136,7 +140,7 @@
   font-size: 0.75rem;
   cursor: pointer;
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .session-action-btn.start {
   color: var(--c-ok);
@@ -144,8 +148,10 @@
 .session-action-btn.stop {
   color: var(--c-warn);
 }
-.session-action-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
+@media (hover: hover) and (pointer: fine) {
+  .session-action-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
 }
 
 /* ── Rows as controls (UI unification, PR 4) ───────────────────
@@ -166,7 +172,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .session-select:focus-visible,
 .session-action-btn:focus-visible,
@@ -185,11 +191,13 @@
   line-height: 1;
   cursor: pointer;
   padding: 2px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
-.session-menu-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--c-text);
+@media (hover: hover) and (pointer: fine) {
+  .session-menu-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--c-text);
+  }
 }
 
 /* The usage / state lines, and (phones) the session's agent beside them.
@@ -222,8 +230,10 @@
   font-size: 0.7rem;
   color: var(--c-muted);
 }
+/* The rail's tones (.rail-row-sub): the dot on the face carries the colour,
+   the word is grey unless it is working, waits for the person or failed. */
 .session-agent-status.tone-ok {
-  color: var(--c-ok);
+  color: var(--c-text-2);
 }
 .session-agent-status.tone-busy {
   color: var(--c-accent);

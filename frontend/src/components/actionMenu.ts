@@ -55,6 +55,12 @@ export interface ActionMenuOptions {
 	anchorAlign?: "end";
 	/** Anchored menus: a small caption above the items (the menu's name for a screen reader). */
 	caption?: string;
+	/**
+	 * A block above the items that acts in place without closing the menu
+	 * (the account's «Tamaño del texto»). Its controls must be menu children
+	 * (`role="group"` of `menuitemradio`, …): the arrows reach them too.
+	 */
+	prelude?: HTMLElement;
 	/** Runs after the menu closed, by any path (before `onPick`). */
 	onClose?: () => void;
 	/** Runs after the menu closed with the chosen item (never for a dismissal). */
@@ -108,6 +114,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 		card.appendChild(header);
 	}
 
+	if (opts.prelude) card.appendChild(opts.prelude);
 	let picked: string | null = null;
 	let scroller: HTMLElement | null = null;
 	for (const item of opts.items) {

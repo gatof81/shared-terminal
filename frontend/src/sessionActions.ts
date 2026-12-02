@@ -215,8 +215,7 @@ export function terminalState(ctx: SessionActionContext): {
 		case "stopped":
 			return {
 				title: "Esta sesión está detenida",
-				detail:
-					"Files y el historial del Chat siguen disponibles. Ponela en marcha para usar la terminal y Git.",
+				detail: "Files sigue disponible. Ponela en marcha para usar la terminal y Git.",
 				actions: pick("start"),
 			};
 		case "terminated":

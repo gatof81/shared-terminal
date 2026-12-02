@@ -442,6 +442,9 @@ function laneHead(l: Lane, b: Board, key: string): HTMLElement {
 		const budget = g ? budgetText(g.budget) : null;
 		if (budget) add(el("span", budget.spent ? "tb-alert" : "", budget.text));
 		h.append(meta);
+		// The goal's actions as one group at the row's right: when the row
+		// wraps (a spent budget, a larger text size) they move together.
+		const acts = el("span", "tb-lane-acts");
 		if (g && budget?.spent) {
 			const raise = button("Ampliar", "btn sm", () => {
 				const cur = now(id);
@@ -449,9 +452,10 @@ function laneHead(l: Lane, b: Board, key: string): HTMLElement {
 			});
 			raise.setAttribute("aria-label", `Ampliar el presupuesto de «${g.title}»`);
 			raise.dataset.focus = "budget";
-			h.append(raise);
+			acts.append(raise);
 		}
-		if (g) h.append(menuOf(g));
+		if (g) acts.append(menuOf(g));
+		if (acts.childElementCount) h.append(acts);
 		if (signals) {
 			const box = signalsEl(signals, approve(id));
 			if (box) h.append(box);

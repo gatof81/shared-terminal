@@ -1902,12 +1902,16 @@ export class MockBackend {
 				});
 			const interrupted = this.acpMessages.filter((m) => m.state === "uncertain" && !m.reviewed_at);
 			// The person's messages answered after their topic's read mark (live topics only).
-			const results = this.acpMessages.filter((m) => {
-				if (m.from_id !== "owner" || m.state !== "done" || !m.result_text) return false;
-				const c = this.acpConversations.find((x) => x.id === m.conversation_id);
-				if (!c || c.archivedAt) return false;
-				return c.readAt === null || Date.parse(m.finished_at ?? "") > Date.parse(c.readAt);
-			});
+			// The oldest first, at most INBOX_MAX (conversations.ts).
+			const results = this.acpMessages
+				.filter((m) => {
+					if (m.from_id !== "owner" || m.state !== "done" || !m.result_text) return false;
+					const c = this.acpConversations.find((x) => x.id === m.conversation_id);
+					if (!c || c.archivedAt) return false;
+					return c.readAt === null || Date.parse(m.finished_at ?? "") > Date.parse(c.readAt);
+				})
+				.sort((a, b) => Date.parse(a.finished_at ?? "") - Date.parse(b.finished_at ?? ""))
+				.slice(0, 200);
 			const ids = new Set(interrupted.map((m) => m.id));
 			// Like the backend: a silenced topic's results leave `results` and its total.
 			const unseen = results.filter(

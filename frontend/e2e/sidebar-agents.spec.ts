@@ -159,7 +159,7 @@ test.describe("sidebar: agents and their state", () => {
 		await app.login("alice");
 		await app.openSidebar();
 		const row = app.sessionRow("scratch");
-		await expect(row.locator(".session-state")).toHaveText("Detenida");
+		await expect(row.locator(".session-state")).toHaveText("detenida");
 		await expect(row.locator(".session-agent-tag")).toHaveText("@solo");
 		await expect(row.locator(".session-agent-status")).toHaveCount(0);
 	});

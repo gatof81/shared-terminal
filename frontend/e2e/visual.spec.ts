@@ -363,10 +363,9 @@ test.describe("visual", () => {
 		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("1");
 		await page.locator("#inbox-btn").click();
 		const panel = page.locator(".acp-inbox-card");
-		await expect(panel.getByRole("tab", { name: /^Requiere tu decisión/ })).toHaveAttribute(
-			"aria-selected",
-			"true",
-		);
+		await expect(
+			panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir)/ }),
+		).toHaveAttribute("aria-selected", "true");
 		await expect(panel.locator(".acp-ib-item")).toHaveCount(1);
 		await shot(page, "inbox");
 	});

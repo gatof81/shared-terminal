@@ -39,6 +39,7 @@ import {
 	type TopicItem,
 	teamState,
 	topicTimeline,
+	typedParts,
 	upsert,
 	type WaitPart,
 } from "./acpModel.js";
@@ -1627,7 +1628,10 @@ export class AcpThread {
 					state.append(" · ", use);
 				}
 			} else state.append(el("span", "acp-rs-dot"), label);
-			li.append(avatarOf(m.to_id), el("span", "acp-rs-name", `@${m.to_id}`), state);
+			const name = el("span", "acp-rs-name", `@${m.to_id}`);
+			// The name may end in «…» (#907 M1): whole in its tooltip.
+			name.title = `@${m.to_id}`;
+			li.append(avatarOf(m.to_id), name, state);
 			if (st.kind === "done" && m.result_text) {
 				const ver = el("button", "acp-link", "ver");
 				ver.type = "button";
@@ -1645,7 +1649,9 @@ export class AcpThread {
 				const review = el("button", "btn sm acp-review-btn", "Revisar interrupción");
 				review.type = "button";
 				review.addEventListener("click", () => this.onReview(m));
-				state.append(" · ", review);
+				// A cell of the row's grid, not of the state's text: on a phone it
+				// takes a line of its own (acp-topic.css, #907 M1).
+				li.append(review);
 			}
 			if (st.kind === "failed" && m.note) li.append(el("span", "acp-rs-note", m.note));
 			ul.append(li);
@@ -3093,7 +3099,7 @@ function dividerEl(): HTMLElement {
 /** The person's text as typed; a line that is only a `shared:` reference is the file. */
 function personText(body: string): HTMLElement {
 	const parts = personParts(body);
-	return parts ? personBody(parts) : el("pre", "acp-msg-body", body);
+	return parts ? personBody(parts) : typedBody(body);
 }
 
 /** An agent's text (its answer, a consult, a system note): Markdown. */
@@ -3106,4 +3112,16 @@ function agentText(text: string): HTMLElement {
 /** Same chat, whatever object `open()` was given (a return to it creates a new one). */
 function sameChat(a: ThreadSource | null, b: ThreadSource): boolean {
 	return a !== null && sourceKey(a) === sourceKey(b);
+}
+
+/** What the person typed, in the UI font; only what they marked as code is mono (typedParts). */
+function typedBody(text: string): HTMLElement {
+	const box = el("div", "acp-msg-body acp-typed");
+	for (const p of typedParts(text))
+		box.append(
+			p.kind === "text"
+				? document.createTextNode(p.text)
+				: el("code", p.kind === "code" ? "acp-code-inline" : "acp-code-block", p.text),
+		);
+	return box;
 }

@@ -400,7 +400,7 @@ function titleProblem(v: string): string | null {
 }
 
 /**
- * «Nueva conversación» (and «Continuar en una conversación nueva», the
+ * «Conversación nueva» (and «Continuar en una conversación nueva», the
  * Archive's): the title, then the topic — shown in the rail at once. Null
  * when cancelled. One id per dialog: a retry after an unknown outcome is
  * the same topic.
@@ -412,7 +412,7 @@ export async function newTopicDialog(
 	const clientRequestId = crypto.randomUUID();
 	let created: AcpConversation | null = null;
 	await promptDialog({
-		title: opts.title ?? "Nueva conversación",
+		title: opts.title ?? "Conversación nueva",
 		label: "Título",
 		initialValue: opts.initial ? [...opts.initial].slice(0, TITLE_MAX).join("") : undefined,
 		confirmLabel: "Crear",

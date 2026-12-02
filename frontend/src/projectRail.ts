@@ -206,7 +206,7 @@ function chevronDown(): SVGSVGElement {
 	return svg;
 }
 
-const convHead = sectionHead("Conversaciones", "Nueva conversación", () => {
+const convHead = sectionHead("Conversaciones", "Conversación nueva", () => {
 	if (pid) actions?.newConversation(pid);
 });
 // ⋯ before the +: «Ordenar conversaciones…» (archive, silence, read, delete in batch).
@@ -241,7 +241,7 @@ archivedToggle.addEventListener("click", () => {
 const tasksHead = sectionHead("Tareas");
 const tasksList = el("ul", "rail-list rail-tasks");
 
-const teamHead = sectionHead("Equipo", "Nueva sesión con agente", () => {
+const teamHead = sectionHead("Equipo", "Sesión nueva con agente", () => {
 	if (pid) actions?.newAgent(pid, teamHead.querySelector("button")!);
 });
 const teamList = el("ul", "rail-list rail-team");

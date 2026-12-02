@@ -1,7 +1,7 @@
 // Herramientas (3B F4): an agent's Files, Git and Terminal from a topic —
 // the agent's menu (its face in the thread, the topic's ⋯, Equipo), a work's
 // chip and its row in the rail; the strip that always says the branch and
-// the directory of the workspace on screen («Sesión completa» with
+// the directory of the workspace on screen («se abre en ~/workspace» with
 // Terminal); a work read only through `work=<id>`, a cleaned one as a state;
 // and the way back: «‹ Tema» and Back to the topic at the same place, then
 // to the project (the phone's stack).
@@ -72,7 +72,7 @@ test.describe("Herramientas", () => {
 		await app.expectView("files");
 		await expect(page.locator(".tools-agent")).toHaveValue("dev");
 		await expect(page.locator(".tools-ws")).toBeEnabled();
-		await expect(page.locator(".tools-ws option:checked")).toHaveText("Principal");
+		await expect(page.locator(".tools-ws option:checked")).toHaveText("principal");
 		await expect(strip(page)).toContainText("Workspace principal");
 		await expect(strip(page)).toContainText("rama main");
 		await expect(strip(page)).toContainText("dir ~/workspace");
@@ -91,12 +91,12 @@ test.describe("Herramientas", () => {
 		const note = page.locator("#tab-tools .tools-term-note");
 		if (app.mobile) {
 			// A phone's workspace select is the strip's first line, which
-			// Terminal does not have: the note says it.
-			await expect(note).toHaveText("Sesión completa");
+			// Terminal does not have: the note says where it opens.
+			await expect(note).toHaveText("se abre en ~/workspace");
 		} else {
 			// Wide, the select stays in the bar, disabled, and says it once.
 			await expect(page.locator(".tools-ws")).toBeDisabled();
-			await expect(page.locator(".tools-ws option:checked")).toHaveText("Sesión completa");
+			await expect(page.locator(".tools-ws option:checked")).toHaveText("principal");
 			await expect(note).toHaveText("se abre en ~/workspace");
 		}
 		await expect(strip(page)).toHaveCount(0);

@@ -235,7 +235,7 @@ test.describe("a topic's recipients and their states", () => {
 		await expect(field(page)).toHaveValue("¿sigue?");
 		// A new topic: empty.
 		if (app.mobile) await page.locator(".ps-back").click();
-		await page.locator(".rail-body").getByRole("button", { name: "Nueva conversación" }).click();
+		await page.locator(".rail-body").getByRole("button", { name: "Conversación nueva" }).click();
 		await page.locator(".modal.open input").fill("Accesibilidad");
 		await page.locator(".modal.open").getByRole("button", { name: "Crear" }).click();
 		await expect(page.locator("#ps-topic-title")).toHaveText("Accesibilidad");
@@ -352,11 +352,10 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await inbox.click();
 		const panel = page.locator(".acp-inbox-card");
 		// What waits first: its tab, grouped by project and topic.
-		await expect(panel.getByRole("tab", { name: "Requiere tu decisión · 2" })).toHaveAttribute(
-			"aria-selected",
-			"true",
-		);
-		await expect(panel.getByRole("tab", { name: /^Actividad · \d+ sin ver$/ })).toBeVisible();
+		await expect(
+			panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir) · 2$/ }),
+		).toHaveAttribute("aria-selected", "true");
+		await expect(panel.getByRole("tab", { name: "Actividad · 1 tema" })).toBeVisible();
 		await expect(panel.locator(".acp-inbox-sec")).toHaveText(["Interrupciones · 2"]);
 		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
 		const item = panel.locator(".acp-ib-item.is-interrupted", { hasText: "variante sin shards" });
@@ -700,7 +699,7 @@ test.describe("a topic whose rows grow after they were placed", () => {
 	async function grow(page: Page): Promise<void> {
 		const thread = page.locator(THREAD);
 		const before = await thread.evaluate((t) => t.scrollHeight);
-		await page.addStyleTag({ content: "pre.acp-msg-body { padding-bottom: 24px; }" });
+		await page.addStyleTag({ content: ".acp-typed { padding-bottom: 24px; }" });
 		await frames(page);
 		expect(await thread.evaluate((t) => t.scrollHeight)).toBeGreaterThan(before + 100);
 	}

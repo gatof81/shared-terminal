@@ -15,7 +15,7 @@
  *     place of the session's name, as tall as the view tabs it sits beside —
  *     the bar's height is part of the terminal's box;
  *   - the strip goes inside the Files / Git overlay, never above the terminal;
- *     with Terminal it is a note in the tab row («Sesión completa»), which
+ *     with Terminal it is a note in the tab row («se abre en ~/workspace»), which
  *     never changes that row's height;
  *   - on a phone the bar is the header's row (where the session bar lives),
  *     and the workspace select is the strip's first line, full width.
@@ -26,7 +26,7 @@
  * (toolsContext.ts → `work=<id>` on every Files / Git request); a work the
  * backend no longer serves is a state of the views, never a retry by path.
  * Terminal is the session's (the container's tmux), shared by every
- * workspace: with it the workspace select reads «Sesión completa», disabled.
+ * workspace: with it the workspace select reads «principal», disabled.
  */
 
 import { openAgentSettings } from "./acpSettings.js";
@@ -358,12 +358,12 @@ function paint(): void {
 
 	// Workspace: «Principal» + the agent's works not cleaned; Terminal is the session's.
 	if (t.tool === "terminal") {
-		syncOptions(wsSel, [{ value: PRINCIPAL_VALUE, label: "Sesión completa" }], PRINCIPAL_VALUE);
+		syncOptions(wsSel, [{ value: PRINCIPAL_VALUE, label: "principal" }], PRINCIPAL_VALUE);
 		wsSel.disabled = true;
 		wsSel.title = "La terminal es de la sesión: un contenedor, compartido por todos sus workspaces";
 	} else {
 		const works = worksOf(t.agent).filter((w) => w.state !== "cleaned" || w.id === t.work);
-		const opts = [{ value: PRINCIPAL_VALUE, label: "Principal" }];
+		const opts = [{ value: PRINCIPAL_VALUE, label: "principal" }];
 		for (const w of works) opts.push({ value: w.id, label: `⎇ ${w.id} · ${workWords(w)}` });
 		if (t.work !== null && !works.some((w) => w.id === t.work))
 			opts.push({ value: t.work, label: `⎇ ${t.work}` });
@@ -374,8 +374,8 @@ function paint(): void {
 	wsField.classList.toggle("is-session", t.tool === "terminal");
 
 	paintStrip(t);
-	// Wide, the disabled workspace select already says «Sesión completa».
-	termNote.textContent = isMobile() ? "Sesión completa" : `se abre en ${WORKSPACE}`;
+	// One name for the principal workspace (#896 H3): the note says where the terminal opens.
+	termNote.textContent = `se abre en ${WORKSPACE}`;
 	termNote.title =
 		"La terminal es de la sesión (tmux en su contenedor), compartida por todos sus workspaces";
 }

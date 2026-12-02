@@ -54,9 +54,9 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		await app.login("alice", landing(app.mobile));
 		await activity(page);
 		const panel = page.locator(PANEL);
-		// The tab with the real total, never «200+»; the list says it was cut.
+		// The tab counts the topics listed, «+» for what is past the page; the list says it was cut.
 		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText(
-			"Actividad · 2 sin ver",
+			"Actividad · 1+ temas",
 		);
 		await expect(panel.locator(".acp-ib-topicrow")).toHaveCount(1);
 		await expect(panel.locator(".acp-inbox-note")).toHaveText(
@@ -116,7 +116,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		await expect(toast(page, MUTED)).toBeVisible();
 		await expect(row).toHaveCount(0);
 		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText(
-			"Actividad · 1 sin ver",
+			"Actividad · 1 tema",
 		);
 		await app.escape();
 		// The rail: the icon, and still bold — its own news are kept.

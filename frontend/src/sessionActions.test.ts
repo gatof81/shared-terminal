@@ -83,9 +83,9 @@ describe("sessionActions — permissions never widen the backend's", () => {
 describe("terminalState", () => {
 	it("stopped → Start; terminated → Restore + Delete; failed → log + Delete", () => {
 		expect(terminalState(ctx("stopped"))?.actions.map((a) => a.id)).toEqual(["start"]);
-		// Chat history stays readable on a stopped session: the copy must not say otherwise.
-		expect(terminalState(ctx("stopped"))?.detail).toContain(
-			"historial del Chat siguen disponibles",
+		// A session has no Chat any more: the copy names only what stays readable.
+		expect(terminalState(ctx("stopped"))?.detail).toBe(
+			"Files sigue disponible. Ponela en marcha para usar la terminal y Git.",
 		);
 		expect(terminalState(ctx("terminated"))?.actions.map((a) => a.id)).toEqual([
 			"restore",

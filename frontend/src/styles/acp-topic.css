@@ -15,7 +15,7 @@
 }
 .acp-to-label {
 	flex: none;
-	font-size: 12px;
+	font-size: var(--fs-s);
 	color: var(--c-muted);
 }
 .acp-to-chips {
@@ -27,13 +27,13 @@
 	scrollbar-width: none;
 }
 .acp-to-empty {
-	font-size: 12.5px;
+	font-size: var(--fs-s);
 	color: var(--c-muted);
 	white-space: nowrap;
 }
 .acp-to-error {
-	font-size: 12.5px;
-	color: var(--c-err);
+	font-size: var(--fs-s);
+	color: var(--c-err-text);
 	white-space: nowrap;
 }
 .acp-chip {
@@ -46,7 +46,7 @@
 	border: 1px solid var(--c-border);
 	border-radius: 999px;
 	background: var(--c-surface-2);
-	font-size: 12.5px;
+	font-size: var(--fs-xs);
 	white-space: nowrap;
 }
 .acp-chip .acp-avatar,
@@ -54,7 +54,7 @@
 .acp-chip-stack .acp-avatar {
 	width: 20px;
 	height: 20px;
-	font-size: 10.5px;
+	font-size: 0.65625rem;
 }
 .acp-chip-name {
 	font-weight: 600;
@@ -79,13 +79,18 @@
 	border-radius: 50%;
 	background: transparent;
 	color: var(--c-muted);
-	font-size: 15px;
+	font-size: var(--fs-m);
 	cursor: pointer;
 }
-.acp-chip-x:hover,
 .acp-chip-x:focus-visible {
 	background: rgba(255, 255, 255, 0.08);
 	color: var(--c-text);
+}
+@media (hover: hover) and (pointer: fine) {
+	.acp-chip-x:hover {
+		background: rgba(255, 255, 255, 0.08);
+		color: var(--c-text);
+	}
 }
 .acp-to-row .acp-pick-btn {
 	flex: none;
@@ -98,7 +103,7 @@
 /* Under the field: who it reaches. */
 .acp-to-notes {
 	padding: 0 4px;
-	font-size: 12px;
+	font-size: var(--fs-s);
 	line-height: 1.45;
 	color: var(--c-muted);
 }
@@ -169,7 +174,7 @@ html[data-kb="open"] .acp-to-notes {
 	padding: 4px;
 	background: var(--c-surface);
 	border: 1px solid var(--c-border);
-	border-radius: 8px;
+	border-radius: var(--radius-m);
 	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
 .acp-mention-menu[hidden] {
@@ -181,12 +186,16 @@ html[data-kb="open"] .acp-to-notes {
 	gap: 8px;
 	min-height: 44px;
 	padding: 4px 8px;
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	cursor: pointer;
 }
-.acp-mention-row[aria-selected="true"],
-.acp-mention-row:hover {
+.acp-mention-row[aria-selected="true"] {
 	background: var(--c-surface-2);
+}
+@media (hover: hover) and (pointer: fine) {
+	.acp-mention-row:hover {
+		background: var(--c-surface-2);
+	}
 }
 .acp-mention-text {
 	display: flex;
@@ -223,14 +232,16 @@ html[data-kb="open"] .acp-to-notes {
 	color: var(--c-text-2);
 	font: inherit;
 	font-family: var(--font-mono);
-	font-size: 11.5px;
+	font-size: var(--fs-xs);
 }
 button.acp-work-chip {
 	cursor: pointer;
 }
-button.acp-work-chip:hover {
-	border-color: var(--c-accent);
-	color: var(--c-accent);
+@media (hover: hover) and (pointer: fine) {
+	button.acp-work-chip:hover {
+		border-color: var(--c-accent);
+		color: var(--c-accent);
+	}
 }
 
 /* One row per recipient, inside the person's message. */
@@ -247,7 +258,12 @@ button.acp-work-chip:hover {
    under ITSELF (its own column), never under the avatar. */
 .acp-rs {
 	display: grid;
-	grid-template-columns: 20px auto minmax(0, 1fr);
+	/* The name takes what it needs and gives way (ellipsis) before the state
+	   does: as `auto` a 32-character @agent pushed the row's action out of
+	   the screen (#907 M1). The state keeps 7rem — «● interrumpida» whole —,
+	   or the name's max-content left it one letter wide. The 4th column is
+	   the row's action, when there is one. */
+	grid-template-columns: 20px minmax(0, max-content) minmax(7rem, 1fr) auto;
 	/* Name and state on the same first line, whatever a button in the state measures. */
 	align-items: baseline;
 	column-gap: 7px;
@@ -257,6 +273,10 @@ button.acp-work-chip:hover {
 	color: var(--c-text-2);
 }
 .acp-rs-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	font-weight: 600;
 	color: hsl(var(--acp-hue, 210) 55% 66%);
 }
@@ -321,7 +341,7 @@ button.acp-work-chip:hover {
 	margin: -4px -6px -4px 0;
 	padding: 0;
 	border: 0;
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	background: transparent;
 	color: var(--c-muted);
 	font: inherit;
@@ -329,10 +349,15 @@ button.acp-work-chip:hover {
 	line-height: 1;
 	cursor: pointer;
 }
-.acp-msg-menu:hover,
 .acp-msg-menu[aria-expanded="true"] {
 	background: rgba(255, 255, 255, 0.08);
 	color: var(--c-text);
+}
+@media (hover: hover) and (pointer: fine) {
+	.acp-msg-menu:hover {
+		background: rgba(255, 255, 255, 0.08);
+		color: var(--c-text);
+	}
 }
 .acp-msg-menu[aria-disabled="true"] {
 	opacity: 0.45;
@@ -363,11 +388,25 @@ button.acp-work-chip:hover {
 	font: inherit;
 	cursor: pointer;
 }
-.acp-link:hover {
-	text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+	.acp-link:hover {
+		text-decoration: underline;
+	}
 }
 .acp-rs .acp-review-btn {
-	min-height: 28px;
+	align-self: center;
+}
+@media (pointer: fine) {
+	.acp-rs .acp-review-btn {
+		min-height: 28px;
+	}
+}
+/* A phone: the action on its own line, under the name and the state. */
+@media (max-width: 480px) {
+	.acp-rs .acp-review-btn {
+		grid-column: 2 / -1;
+		justify-self: start;
+	}
 }
 /* Everyone answered: «✓ @a ✓ @b», each to its answer. */
 .acp-rs-all {
@@ -388,8 +427,10 @@ button.acp-work-chip:hover {
 button.acp-rs-check {
 	cursor: pointer;
 }
-button.acp-rs-check:hover {
-	border-color: var(--c-ok);
+@media (hover: hover) and (pointer: fine) {
+	button.acp-rs-check:hover {
+		border-color: var(--c-ok);
+	}
 }
 @media (max-width: 768px) {
 	.acp-rs-check {
@@ -461,7 +502,7 @@ button.acp-rs-check:hover {
 	height: 32px;
 	padding: 0;
 	border: 0;
-	border-radius: 8px;
+	border-radius: var(--radius-m);
 	background: transparent;
 	color: var(--c-text-2);
 	cursor: pointer;
@@ -470,8 +511,10 @@ button.acp-rs-check:hover {
 #inbox-btn {
 	margin-left: 4px;
 }
-#inbox-btn:hover {
-	background: rgba(255, 255, 255, 0.06);
+@media (hover: hover) and (pointer: fine) {
+	#inbox-btn:hover {
+		background: rgba(255, 255, 255, 0.06);
+	}
 }
 #inbox-btn:focus-visible {
 	outline: 2px solid var(--c-accent);
@@ -488,7 +531,7 @@ button.acp-rs-check:hover {
 	border-radius: 999px;
 	background: var(--c-warn);
 	color: #1b1300;
-	font-size: 10.5px;
+	font-size: var(--fs-xs);
 	font-weight: 700;
 	line-height: 17px;
 	text-align: center;
@@ -542,7 +585,7 @@ button.acp-rs-check:hover {
 }
 .acp-inbox-sec {
 	margin: 14px 0 6px;
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	font-weight: 600;
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
@@ -629,9 +672,25 @@ button.acp-rs-check:hover {
 	font: inherit;
 	font-size: 0.82rem;
 	white-space: nowrap;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+/* The name gives way; the count never does (#907 M3). */
+.acp-inbox-tab-name {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	cursor: pointer;
+}
+.acp-inbox-tab-n {
+	flex-shrink: 0;
+	white-space: pre;
+}
+@media (pointer: coarse) {
+	.acp-inbox-tab {
+		min-height: 44px;
+	}
 }
 .acp-inbox-tab[aria-selected="true"] {
 	background: var(--c-bg);
@@ -642,7 +701,7 @@ button.acp-rs-check:hover {
 /* By project, then by topic. */
 .acp-inbox-proj {
 	margin: 16px 0 2px;
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	font-weight: 600;
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
@@ -1098,7 +1157,7 @@ button.acp-rs-check:hover {
 	color: var(--c-text);
 	background: var(--c-surface-2);
 	border: 1px solid var(--c-border);
-	border-radius: 10px;
+	border-radius: var(--radius-m);
 	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 	cursor: pointer;
 }
@@ -1113,9 +1172,13 @@ button.acp-rs-check:hover {
 		right: 16px;
 	}
 }
-.acp-reply-notice:hover,
 .acp-reply-notice:focus-visible {
 	border-color: var(--c-accent);
+}
+@media (hover: hover) and (pointer: fine) {
+	.acp-reply-notice:hover {
+		border-color: var(--c-accent);
+	}
 }
 .acp-reply-text {
 	flex: 1;
@@ -1125,7 +1188,7 @@ button.acp-rs-check:hover {
 	text-overflow: ellipsis;
 }
 .acp-reply-sep {
-	color: var(--c-faint);
+	color: var(--c-muted);
 }
 .acp-reply-go {
 	color: var(--c-accent);
@@ -1164,7 +1227,7 @@ button.acp-rs-check:hover {
 	field-sizing: content;
 	padding: 0.45rem 0.6rem;
 	border: 1px solid var(--c-border);
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	outline: none;
 	background: var(--c-bg);
 	color: var(--c-text);
@@ -1194,7 +1257,7 @@ button.acp-rs-check:hover {
 }
 @media (pointer: coarse) {
 	.acp-edit-text {
-		font-size: 16px;
+		font-size: var(--fs-base);
 	}
 }
 

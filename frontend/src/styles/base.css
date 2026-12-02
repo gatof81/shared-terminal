@@ -5,8 +5,25 @@
   margin: 0;
   padding: 0;
 }
+/* A phone's native floor (DESIGN.md §10, #907 M2): no grey/blue flash on a
+   tap (every control has its own :active), no pull-to-refresh or rubber
+   band of the document (the thread and the terminal scroll inside their
+   own boxes, untouched), and no double-tap-zoom wait on controls. */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+html,
 body {
-  font-family: system-ui, sans-serif;
+  overscroll-behavior-y: none;
+}
+button,
+[role="button"],
+.rail-row,
+a.rail-row {
+  touch-action: manipulation;
+}
+body {
+  font-family: var(--font-ui);
   background: var(--c-bg);
   color: var(--c-text);
   /* --app-vh is pinned by main.ts off visualViewport.height so the
@@ -57,14 +74,15 @@ html[data-kb="open"] body {
   justify-content: center;
   gap: 6px;
   box-sizing: border-box;
-  height: 32px;
+  /* rem: the control grows with «Tamaño del texto» (32 px at Normal). */
+  height: 2rem;
   padding: 0 12px;
   border: 1px solid var(--c-border);
   border-radius: var(--radius-s);
   background: var(--c-surface-2);
   color: var(--c-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -76,15 +94,42 @@ html[data-kb="open"] body {
   display: none;
 }
 .btn.sm {
-  height: 28px;
+  height: 1.75rem;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: var(--fs-s);
 }
-.btn:hover:not(:disabled) {
-  border-color: var(--c-muted);
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) {
+    border-color: var(--c-muted);
+  }
+}
+.btn {
+  transition: transform var(--dur-press) var(--ease-out);
 }
 .btn:active:not(:disabled) {
   background: var(--c-border-soft);
+}
+/* A press you can see (#907 M2) — never on a control in or over the
+   terminal's area (its bar, the view tabs, the tab row): nothing there
+   moves, not even by a transform. */
+.btn:active:not(:disabled):not(#terminal-area .btn) {
+  transform: scale(0.97);
+}
+/* A row answers a press with its background (rows never scale). */
+.rail-row:active,
+a.rail-row:active,
+.session-select:active,
+.project-row:active,
+.acp-ib-topicrow:active {
+  background: var(--c-surface-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: none;
+  }
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
 }
 .btn:focus-visible {
   outline: 2px solid var(--c-accent);
@@ -99,31 +144,40 @@ html[data-kb="open"] body {
   border-color: var(--c-ok-strong);
   color: var(--c-white);
 }
-.btn.primary:hover:not(:disabled),
 .btn.primary:active:not(:disabled) {
-  background: var(--c-ok-strong);
+  background: var(--c-ok-hover);
   border-color: var(--c-ok-strong);
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn.primary:hover:not(:disabled) {
+    background: var(--c-ok-hover);
+    border-color: var(--c-ok-strong);
+  }
 }
 .btn.danger {
   background: transparent;
-  color: var(--c-err);
+  color: var(--c-err-text);
 }
-.btn.danger:hover:not(:disabled) {
-  border-color: var(--c-err);
+@media (hover: hover) and (pointer: fine) {
+  .btn.danger:hover:not(:disabled) {
+    border-color: var(--c-err);
+  }
 }
 .btn.btn-icon {
-  width: 32px;
+  width: 2rem;
   padding: 0;
   background: transparent;
   border-color: transparent;
   color: var(--c-muted);
 }
 .btn.btn-icon.sm {
-  width: 28px;
+  width: 1.75rem;
 }
-.btn.btn-icon:hover:not(:disabled) {
-  background: var(--c-surface-2);
-  color: var(--c-text);
+@media (hover: hover) and (pointer: fine) {
+  .btn.btn-icon:hover:not(:disabled) {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
 }
 .btn[aria-busy="true"]::before {
   content: "";
@@ -160,14 +214,14 @@ html[data-kb="open"] body {
    iOS zoom), the page's background, the focus in accent with a halo. */
 .input {
   box-sizing: border-box;
-  height: 32px;
+  height: 2rem;
   padding: 0 10px;
   border: 1px solid var(--c-border);
   border-radius: var(--radius-s);
   background: var(--c-bg);
   color: var(--c-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .input:focus {
   outline: none;
@@ -184,7 +238,35 @@ html[data-kb="open"] body {
 @media (pointer: coarse) {
   .input {
     height: 44px;
-    font-size: 16px;
+    font-size: var(--fs-base);
+  }
+}
+
+/* Every native select starts as an .input (#896 H10): same height, border,
+   radius and font, and the app's focus ring instead of the browser's (orange
+   on a phone, white on desktop). The tools bar's select is not one: it is
+   set into a field of the bar whose height the terminal's box depends on. */
+:where(select:not(.tools-select)) {
+  box-sizing: border-box;
+  min-height: 2rem;
+  padding: 0 8px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  background: var(--c-bg);
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--fs-m);
+}
+:where(select):focus {
+  outline: none;
+}
+:where(select):focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  :where(select:not(.tools-select)) {
+    min-height: 44px;
   }
 }
 
@@ -201,12 +283,12 @@ html[data-kb="open"] body {
   align-items: center;
   gap: 5px;
   box-sizing: border-box;
-  height: 20px;
+  height: 1.25rem;
   padding: 0 8px 0 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   background: color-mix(in srgb, var(--chip) 14%, transparent);
   color: var(--chip);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -235,7 +317,7 @@ html[data-kb="open"] body {
   --chip: var(--c-warn);
 }
 .chip.tone-err {
-  --chip: var(--c-err);
+  --chip: var(--c-err-text);
 }
 .chip.tone-off {
   --chip: var(--c-muted);

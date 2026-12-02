@@ -45,11 +45,11 @@ test.describe("Pendientes: two tabs", () => {
 		await expect(inbox.locator(".inbox-count")).toHaveText("1");
 		await inbox.click();
 		const panel = page.locator(PANEL);
-		const decide = panel.getByRole("tab", { name: /^Requiere tu decisión/ });
+		const decide = panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir)/ });
 		const activity = panel.getByRole("tab", { name: /^Actividad/ });
 		await expect(decide).toHaveAttribute("aria-selected", "true");
-		await expect(decide).toHaveText("Requiere tu decisión · 1");
-		await expect(activity).toHaveText("Actividad · 2 sin ver");
+		await expect(decide).toHaveText(`${app.mobile ? "Decidir" : "Requiere tu decisión"} · 1`);
+		await expect(activity).toHaveText("Actividad · 2 temas");
 		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
 		const tasks = panel.locator(".acp-ib-tasks");
 		await expect(tasks).toContainText("1 tarea espera tu aprobación");
@@ -105,8 +105,8 @@ test.describe("Pendientes: two tabs", () => {
 			"aria-selected",
 			"true",
 		);
-		await expect(panel.getByRole("tab", { name: /^Requiere tu decisión/ })).toHaveText(
-			"Requiere tu decisión",
+		await expect(panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir)/ })).toHaveText(
+			app.mobile ? "Decidir" : "Requiere tu decisión",
 		);
 	});
 
@@ -135,7 +135,7 @@ test.describe("Pendientes: two tabs", () => {
 		await expect(row).toHaveCount(0);
 		await expect(panel.locator(".acp-ib-topicrow")).toHaveCount(1);
 		await expect(panel.getByRole("tab", { name: /^Actividad/ })).toHaveText(
-			"Actividad · 1 sin ver",
+			"Actividad · 1 tema",
 		);
 		expect(backend.readMarks).toEqual({ [CONV_IDS.ui]: [at(900)] });
 		await expect(
@@ -143,6 +143,105 @@ test.describe("Pendientes: two tabs", () => {
 		).toBeVisible();
 		await app.escape();
 		await expect(conv).not.toHaveClass(/\bhas-unread\b/);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("the results of an archived project's live topics are not listed (#108, until R-B)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seedNews(backend);
+		// What the kit's acceptance leaves on every deploy: an archived project
+		// whose topic is live and has a result nobody saw. /inbox lists it.
+		const OLD = "6b1f2c3d-0000-4000-8000-0000000000aa";
+		const OLD_CONV = "c0000000-0000-4000-8000-0000000000aa";
+		backend.projects.push({
+			projectId: OLD,
+			ownerUserId: "u-alice",
+			name: "Aceptación vieja",
+			createdAt: at(-9000),
+			archivedAt: at(-100),
+		});
+		backend.acpConversations.push({
+			id: OLD_CONV,
+			projectId: OLD,
+			title: "Tema de aceptación",
+			createdAt: at(-9000),
+			archivedAt: null,
+			readAt: null,
+			recipients: null,
+		});
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: "@dev prueba",
+			state: "done",
+			result_text: "Resultado de aceptación.",
+			project_id: OLD,
+			conversation_id: OLD_CONV,
+			finished_at: at(1100),
+		});
+		await app.login("alice", landing(app.mobile));
+		await page.locator("#inbox-btn").click();
+		const panel = page.locator(PANEL);
+		const activity = panel.getByRole("tab", { name: /^Actividad/ });
+		await expect(activity).toHaveText("Actividad · 2 temas");
+		await activity.click();
+		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
+		await expect(panel.locator(".acp-ib-topictitle")).toHaveText([
+			"Mejoras del backend",
+			"Rediseño de UI/UX",
+		]);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("a page full of an archived project's results: no «Nada nuevo», the note says why a newer one is missing (#108)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		// The live results first: enableConversations replaces the topics.
+		seedNews(backend);
+		const OLD = "6b1f2c3d-0000-4000-8000-0000000000ab";
+		const OLD_CONV = "c0000000-0000-4000-8000-0000000000ab";
+		backend.projects.push({
+			projectId: OLD,
+			ownerUserId: "u-alice",
+			name: "Aceptación vieja",
+			createdAt: at(-9000),
+			archivedAt: at(-100),
+		});
+		backend.acpConversations.push({
+			id: OLD_CONV,
+			projectId: OLD,
+			title: "Tema de aceptación",
+			createdAt: at(-9000),
+			archivedAt: null,
+			readAt: null,
+			recipients: null,
+		});
+		// 200 older than every live result, which fall past /inbox's page.
+		for (let i = 0; i < 200; i++)
+			backend.addAcpMessage({
+				to_id: "dev",
+				body: `@dev prueba ${i}`,
+				state: "done",
+				result_text: `Resultado ${i}.`,
+				project_id: OLD,
+				conversation_id: OLD_CONV,
+				finished_at: at(-8000 + i),
+			});
+		await app.login("alice", landing(app.mobile));
+		await page.locator("#inbox-btn").click();
+		const panel = page.locator(PANEL);
+		const activity = panel.getByRole("tab", { name: /^Actividad/ });
+		await expect(activity).toHaveText("Actividad · 200+");
+		await activity.click();
+		await expect(panel.locator(".acp-ib-topicrow")).toHaveCount(0);
+		await expect(panel.getByText("Nada nuevo")).toHaveCount(0);
+		await expect(panel.locator(".acp-inbox-note")).toHaveText(
+			"De los 200 resultados sin ver más antiguos, 200 son de proyectos archivados y no se pueden abrir ni marcar como leídos: puede haber resultados más nuevos que no aparecen acá. Buscalos en los temas de cada proyecto.",
+		);
 		expect(app.errors).toEqual([]);
 	});
 });

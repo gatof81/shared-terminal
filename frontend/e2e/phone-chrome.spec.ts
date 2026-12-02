@@ -2,8 +2,10 @@ import { expect, test } from "./fixtures.js";
 import { SESSION_IDS } from "./mockBackend.js";
 
 /**
- * Phone chrome (UX audit 2026-11-13, N3 / M6): the drawer uses the screen
- * it has, and a toast never sits on the controls at the bottom edge.
+ * Phone chrome (UX audit 2026-11-13, N3 / M6; #896 H5, H6, H17): the drawer
+ * uses the screen it has, a toast covers neither the key bar nor the bar and
+ * tabs above the terminal, Pendientes takes the whole screen, and the tab
+ * row's controls are finger-sized.
  */
 test.describe("phone chrome", () => {
 	test.beforeEach(({ app }) => {
@@ -27,7 +29,10 @@ test.describe("phone chrome", () => {
 		}
 	});
 
-	test("a toast shows under the header, clear of the key bar", async ({ app, page }) => {
+	test("over the terminal a toast sits just above the key bar, clear of the bar and tabs", async ({
+		app,
+		page,
+	}) => {
 		await app.login("alice");
 		await app.openSession("my-project");
 		await app.expectTerminalReady();
@@ -35,12 +40,54 @@ test.describe("phone chrome", () => {
 		const toast = page.locator("#toast .toast-item").first();
 		await expect(toast).toBeVisible();
 		const t = (await toast.boundingBox())!;
+		await expect(toast).toHaveText(
+			"La terminal usa el modo compatible (sin GPU). Recargá para reintentar.",
+		);
 		const keys = (await page.locator("#key-bar").boundingBox())!;
+		const tabs = (await page.locator("#terminal-tabs").boundingBox())!;
 		expect(t.y + t.height).toBeLessThanOrEqual(keys.y);
-		expect(t.y).toBeLessThan(200);
+		expect(keys.y - (t.y + t.height)).toBeLessThan(24);
+		expect(t.y).toBeGreaterThan(tabs.y + tabs.height);
 		// Inside the screen on both sides.
 		const vw = page.viewportSize()!.width;
 		expect(t.x).toBeGreaterThanOrEqual(0);
 		expect(t.x + t.width).toBeLessThanOrEqual(vw);
+	});
+
+	test("Pendientes from the header takes the whole screen", async ({ app, page }) => {
+		await app.login("alice", `#/sessions/${SESSION_IDS.running}`);
+		await page.locator("#inbox-btn").click();
+		const card = page.locator(".acp-inbox-card");
+		await expect(card).toBeVisible();
+		const box = (await card.boundingBox())!;
+		const vp = page.viewportSize()!;
+		expect(box.x).toBe(0);
+		expect(box.y).toBe(0);
+		expect(box.width).toBe(vp.width);
+	});
+
+	test("the tab row's controls are at least 40 px and the row keeps its height", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		for (const sel of [
+			".tab-close",
+			"#tab-add",
+			"#terminal-search-btn",
+			"#font-size-btn",
+			"#actions-btn",
+		]) {
+			const b = (await page.locator(sel).first().boundingBox())!;
+			expect(b.width, `${sel} width`).toBeGreaterThanOrEqual(40);
+			expect(b.height, `${sel} height`).toBeGreaterThanOrEqual(40);
+		}
+		const row = async () => (await page.locator("#terminal-tabs").boundingBox())!.height;
+		const h = await row();
+		await app.switchView("files");
+		await app.switchView("terminal");
+		expect(await row()).toBe(h);
 	});
 });

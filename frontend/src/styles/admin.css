@@ -29,7 +29,7 @@
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
   color: var(--c-text);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.3rem 0.7rem;
   font-size: 0.8rem;
   cursor: pointer;
@@ -81,7 +81,7 @@
   min-height: 0;
   background: var(--c-bg);
   border: 1px solid var(--c-border-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.5rem;
 }
 /* xterm sets its own dimensions inside the host; ensure the
@@ -99,7 +99,7 @@
 .admin-controls button {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.4rem 0.85rem;
   color: var(--c-text);
   font-size: 0.85rem;
@@ -132,7 +132,7 @@
 .admin-stat-card {
   background: var(--c-bg);
   border: 1px solid var(--c-border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   padding: 0.6rem 0.75rem;
   display: flex;
   flex-direction: column;
@@ -179,7 +179,7 @@
 .admin-section-header button {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.3rem 0.65rem;
   color: var(--c-text);
   font-size: 0.8rem;
@@ -195,7 +195,7 @@
   gap: 0.6rem;
   padding: 0.55rem 0.7rem;
   border: 1px solid var(--c-border-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   background: var(--c-bg);
   margin-bottom: 0.4rem;
 }
@@ -225,7 +225,7 @@
 .admin-session-actions button {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0.25rem 0.55rem;
   font-size: 0.75rem;
   color: var(--c-text-2);
@@ -239,9 +239,13 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
-.admin-session-actions button.admin-session-delete:hover {
+/* «Terminar» and «Eliminar definitivamente» look destructive before the
+   pointer reaches them, as in the session's ⋯ (#896 H11). */
+.admin-session-actions button.admin-session-delete {
+  color: var(--c-err-text);
+}
+.admin-session-actions button.admin-session-delete:hover:not(:disabled) {
   border-color: var(--c-err);
-  color: var(--c-err);
 }
 
 /* #270 — per-row stacked layout so the inline edit form sits under
@@ -258,7 +262,7 @@
   width: 100%;
 }
 .admin-session-resources {
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--font-mono);
   font-size: 0.72rem;
   color: var(--c-muted);
 }
@@ -291,7 +295,7 @@
 .admin-session-edit-caps input[type="number"] {
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--c-text);
   font-size: 0.8rem;
   padding: 0.25rem 0.4rem;
@@ -300,7 +304,7 @@
 .admin-session-edit-caps button {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0.3rem 0.7rem;
   font-size: 0.78rem;
   color: var(--c-text-2);
@@ -329,7 +333,7 @@
   gap: 0.35rem;
   padding: 0.65rem 0.75rem;
   border: 1px solid var(--c-border-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   margin-bottom: 0.5rem;
   background: var(--c-bg);
 }
@@ -352,7 +356,7 @@
 .template-card-actions button {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.25rem 0.7rem;
   color: var(--c-text);
   font-size: 0.8rem;
@@ -398,7 +402,7 @@
   margin-top: 0.85rem;
   background: rgba(var(--c-accent-rgb), 0.06);
   border: 1px solid var(--c-border);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   padding: 0.75rem 0.85rem;
   display: flex;
   flex-direction: column;
@@ -414,7 +418,7 @@
   margin-top: 0.85rem;
   background: rgba(var(--c-err-rgb), 0.08);
   border: 1px solid var(--c-err);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   padding: 0.75rem 0.85rem;
   display: flex;
   flex-direction: column;
@@ -433,10 +437,10 @@
 .bootstrap-error-output {
   background: var(--c-bg);
   color: var(--c-text);
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   padding: 0.6rem 0.75rem;
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   max-height: 200px;
   overflow: auto;
   white-space: pre-wrap;
