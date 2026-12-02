@@ -7,6 +7,10 @@ description: Cómo aplicar el sistema de diseño de Shared Terminal (DESIGN.md) 
 
 `DESIGN.md` (raíz del repo) es la fuente de verdad; `frontend/src/styles/tokens.css` manda en los valores. Esta skill no repite sus reglas: dice qué leer y qué comprobar.
 
+## Precedencia
+
+`DESIGN.md` > esta skill > las skills externas (Impeccable, Emil, Unslop; registro en `docs/design/external-skills.md`). Si una recomendación externa contradice a DESIGN.md, gana DESIGN.md; si DESIGN.md debería cambiar, se propone (decisión + razón en §15). No se cambian funcionalidades, identidad visual ni flujos establecidos por reglas estéticas genéricas.
+
 ## Cuándo usarla
 
 - Cualquier cambio que se vea: CSS, una vista, un componente, un texto de interfaz, un estado nuevo.
