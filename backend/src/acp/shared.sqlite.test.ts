@@ -55,6 +55,8 @@ const agentIds: Record<string, string> = {};
 
 beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+	// The limiter is per caller and minute; these cases share far more than 30.
+	vi.stubEnv("ACP_SHARE_PER_MINUTE", "10000");
 	testDb = await openTestDb();
 	db = testDb.db;
 	root = mkdtempSync(path.join(os.tmpdir(), "st-shared-ws-"));
@@ -110,6 +112,7 @@ afterAll(async () => {
 afterEach(async () => {
 	// Every case starts from an empty store and no running message.
 	db.exec("DELETE FROM shared_files");
+	db.exec("DELETE FROM message_attachments");
 	db.exec("UPDATE agent_messages SET state = 'done' WHERE state IN ('running', 'pending')");
 	db.exec("DELETE FROM project_secrets");
 	(await import("./projectSecrets.js"))._clearRedactorsForTesting();
@@ -198,12 +201,7 @@ describe("st share — writing", () => {
 		expect(await tmpFiles()).toEqual([]);
 	});
 
-	it("the person does not share through this route in PR1, and the runner's own token is refused", async () => {
-		const res = await fetch(`${base}/shared`, {
-			method: "POST",
-			headers: { "x-test-user": OWNER },
-		});
-		expect(res.status).toBe(403);
+	it("the runner's own token is refused", async () => {
 		await running("developer", "p-1");
 		expect((await share("developer", "a.txt", "x", runnerToken("developer"))).status).toBe(403);
 	});
@@ -549,5 +547,279 @@ describe("Adenda 1: what is shared outlives the agent's session", () => {
 		expect(got.status).toBe(200);
 		expect(got.body.toString()).toBe("BYTES-DE-LA-CAPTURA");
 		expect((await read({ agent: "qa" }, r.body.id)).status).toBe(200);
+	});
+});
+
+// ── PR2: the person's attachments and the library ──────────────────────────
+
+const CONV = "c0ffee00-0000-4000-8000-000000000001";
+
+async function upload(name: string, content: string | Buffer, query = "", header = true) {
+	const form = new FormData();
+	form.append("file", new Blob([content]), name);
+	const res = await fetch(`${base}/shared${query}`, {
+		method: "POST",
+		headers: { "x-test-user": OWNER, ...(header ? { "x-st-upload": "1" } : {}) },
+		body: form,
+	});
+	return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+async function post(
+	body: Record<string, unknown>,
+	who: Record<string, string> = { "x-test-user": OWNER },
+) {
+	const res = await fetch(`${base}/messages`, {
+		method: "POST",
+		headers: { "content-type": "application/json", ...who },
+		body: JSON.stringify(body),
+	});
+	return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+async function claim(agent: string) {
+	const res = await fetch(`${base}/runner/claim`, {
+		method: "POST",
+		headers: { "content-type": "application/json", authorization: `Bearer ${runnerToken(agent)}` },
+		body: JSON.stringify({ contract: 2 }),
+	});
+	return {
+		status: res.status,
+		body: res.status === 200 ? ((await res.json()) as Record<string, unknown>) : null,
+	};
+}
+
+describe("the person's uploads", () => {
+	beforeAll(() => {
+		db.prepare(
+			"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Login roto', 'cr-1', 'h')",
+		).run(CONV, OWNER);
+	});
+
+	it("needs the X-ST-Upload header (a multipart POST is otherwise not preflighted)", async () => {
+		const r = await upload("a.png", "PNG", "?projectId=p-1", false);
+		expect(r).toEqual({ status: 403, body: { error: "upload-header-required" } });
+		expect(await tmpFiles()).toEqual([]);
+	});
+
+	it("stores into a project, a topic (its project) or the direct bucket, authored by the person", async () => {
+		const p = await upload("a.png", "PNG", "?projectId=p-1");
+		expect(p.status).toBe(201);
+		expect(p.body).toMatchObject({
+			projectId: "p-1",
+			author: null,
+			messageId: null,
+			conversationId: null,
+		});
+		const c = await upload("b.png", "PNG2", `?conversationId=${CONV}`);
+		expect(c.body).toMatchObject({ projectId: "p-1", conversationId: CONV });
+		const d = await upload("c.txt", "directo");
+		expect(d.body).toMatchObject({ projectId: null });
+	});
+
+	it("refuses a project or topic that is not the person's, before reading the body", async () => {
+		expect((await upload("a.png", "x", "?projectId=p-x")).status).toBe(404);
+		expect((await upload("a.png", "x", "?conversationId=nope")).status).toBe(404);
+		expect((await upload("a.png", "x", `?conversationId=${CONV}&projectId=p-2`)).status).toBe(400);
+		expect(await sharedFiles()).toEqual([]);
+	});
+});
+
+describe("attachments on a message", () => {
+	it("the claim lists them, the recipient reads them, the file records its message and topic", async () => {
+		const a = await upload("captura.png", "IMG", `?conversationId=${CONV}`);
+		const b = await upload("notas.md", "# notas", `?conversationId=${CONV}`);
+		const sent = await post({
+			to: "developer",
+			conversationId: CONV,
+			body: "",
+			clientId: "client-att-1",
+			attachments: [a.body.id, b.body.id],
+		});
+		expect(sent.status).toBe(201);
+		const c = await claim("developer");
+		expect(c.body?.id).toBe(sent.body.id);
+		expect(c.body?.attachments).toEqual([
+			{ id: a.body.id, name: "captura.png", mime: "image/png", size: 3 },
+			{ id: b.body.id, name: "notas.md", mime: "text/markdown", size: 7 },
+		]);
+		// What the runner does, with the claim's session credential.
+		const got = await fetch(`${base}/shared/${a.body.id}`, {
+			headers: { authorization: `Bearer ${c.body?.sessionToken}` },
+		});
+		expect(got.status).toBe(200);
+		expect(
+			db
+				.prepare("SELECT message_id, conversation_id FROM shared_files WHERE id = ?")
+				.get(a.body.id as number),
+		).toEqual({ message_id: sent.body.id, conversation_id: CONV });
+	});
+
+	it("a team post: every recipient's claim lists them", async () => {
+		const a = await upload("x.png", "TEAM", `?conversationId=${CONV}`);
+		const sent = await post({
+			team: true,
+			conversationId: CONV,
+			body: "miren",
+			clientId: "client-team-1",
+			attachments: [a.body.id],
+		});
+		expect(sent.status).toBe(201);
+		for (const agent of ["developer", "qa"]) {
+			const c = await claim(agent);
+			expect((c.body?.attachments as unknown[]).length, agent).toBe(1);
+		}
+	});
+
+	it("a direct attachment: the recipient reads it, another agent does not", async () => {
+		const a = await upload("privado.txt", "solo para vos");
+		const sent = await post({
+			to: "solo",
+			body: "mirá",
+			clientId: "client-direct-1",
+			attachments: [a.body.id],
+		});
+		expect(sent.status).toBe(201);
+		expect((await claim("solo")).body?.attachments).toHaveLength(1);
+		expect((await read({ agent: "solo" }, a.body.id)).status).toBe(200);
+		expect((await read({ agent: "developer" }, a.body.id)).status).toBe(404);
+	});
+
+	it("refuses what cannot be attached, before anything is sent", async () => {
+		const inP1 = await upload("a.png", "P1", "?projectId=p-1");
+		const direct = await upload("b.txt", "D");
+		const m = (clientId: string | undefined, attachments: unknown, extra = {}) => ({
+			to: "developer",
+			projectId: "p-1",
+			body: "x",
+			...(clientId ? { clientId } : {}),
+			...(attachments === undefined ? {} : { attachments }),
+			...extra,
+		});
+		const cases: Array<[Record<string, unknown>, number, string]> = [
+			[m(undefined, [inP1.body.id]), 400, "client-id-required"],
+			[m("client-bad-1", "1"), 400, "bad-attachments"],
+			[m("client-bad-2", [999999]), 404, "attachment-not-found"],
+			[m("client-bad-3", [direct.body.id]), 400, "attachment-other-scope"],
+			[
+				{ to: "solo", body: "x", clientId: "client-bad-4", attachments: [inP1.body.id] },
+				400,
+				"attachment-other-scope",
+			],
+			[m("client-bad-5", undefined, { body: "" }), 400, "empty-body"],
+		];
+		for (const [body, status, error] of cases) {
+			const r = await post(body);
+			expect([r.status, r.body.error], error).toEqual([status, error]);
+		}
+		await store.remove(OWNER, inP1.body.id as number);
+		const gone = await post(m("client-bad-6", [inP1.body.id]));
+		expect(gone.body.error).toBe("attachment-not-found");
+		expect(
+			db
+				.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE client_id LIKE 'client-bad-%'")
+				.get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("an agent cannot attach, nor borrow the person's attachments by reusing a client id", async () => {
+		const a = await upload("a.png", "P", "?projectId=p-1");
+		const own = await post({
+			to: "developer",
+			projectId: "p-1",
+			body: "x",
+			clientId: "client-own-1",
+			attachments: [a.body.id],
+		});
+		expect(own.status).toBe(201);
+		await running("qa", "p-1");
+		const qa = { authorization: `Bearer ${sessionToken("qa")}` };
+		const tried = await post(
+			{ to: "developer", body: "x", clientId: "client-agt-1", attachments: [a.body.id] },
+			qa,
+		);
+		expect(tried.body.error).toBe("attachments-owner-only");
+		// The person's client id, from an agent, to another recipient.
+		await running("externo", "p-2");
+		const borrowed = await post(
+			{ to: "solo", body: "x", clientId: "client-own-1" },
+			{ authorization: `Bearer ${sessionToken("externo")}` },
+		);
+		expect(borrowed.status).toBe(201);
+		const c = await claim("solo");
+		expect(c.body?.attachments).toEqual([]);
+		expect((await read({ agent: "solo" }, a.body.id)).status).toBe(404);
+	});
+});
+
+describe("the library", () => {
+	it("newest first, a page at a time, with author, message and topic; deleted ones out; owner only", async () => {
+		await running("developer", "p-1");
+		const ids: number[] = [];
+		for (let i = 0; i < 5; i++)
+			ids.push((await share("developer", `f${i}.txt`, `contenido ${i}`)).body.id as number);
+		const mine = await upload("mio.png", "IMG", `?conversationId=${CONV}`);
+		await store.remove(OWNER, ids[2] as number);
+		type Page = { items: Array<Record<string, unknown>>; nextBefore: number | null };
+		const page = async (q: string, who: Record<string, string> = { "x-test-user": OWNER }) => {
+			const res = await fetch(`${base}/projects/p-1/shared${q}`, { headers: who });
+			return { status: res.status, body: (await res.json()) as Page };
+		};
+		const p1 = await page("?limit=3");
+		expect(p1.body.items.map((x) => x.id)).toEqual([mine.body.id, ids[4], ids[3]]);
+		expect(p1.body.items[0]).toMatchObject({
+			author: null,
+			conversationId: CONV,
+			conversationTitle: "Login roto",
+		});
+		expect(p1.body.items[1]).toMatchObject({
+			author: "developer",
+			name: "f4.txt",
+			mime: "text/plain",
+			size: 11,
+		});
+		const p2 = await page(`?limit=3&before=${p1.body.nextBefore}`);
+		expect(p2.body.items.map((x) => x.id)).toEqual([ids[1], ids[0]]);
+		expect(p2.body.nextBefore).toBeNull();
+		expect((await page("", { authorization: `Bearer ${sessionToken("developer")}` })).status).toBe(
+			403,
+		);
+		const res = await fetch(`${base}/projects/p-x/shared`, { headers: { "x-test-user": OWNER } });
+		expect(res.status).toBe(404);
+	});
+
+	it("the library's page and the attachment lookups go by an index", () => {
+		const plan = (sql: string, ...params: Array<string | number | null>) =>
+			(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>)
+				.map((r) => r.detail)
+				.join(" | ");
+		const lib = plan(
+			`SELECT s.*, c.title AS conversation_title FROM shared_files s
+			 LEFT JOIN conversations c ON c.id = s.conversation_id AND c.owner_user_id = s.owner_user_id
+			 WHERE s.owner_user_id = ? AND s.project_id = ? AND s.deleted_at IS NULL AND s.id < ?
+			 ORDER BY s.id DESC LIMIT ?`,
+			OWNER,
+			"p-1",
+			1e9,
+			51,
+		);
+		expect(lib).toMatch(
+			/SEARCH s USING INDEX idx_shared_files_project \(owner_user_id=\? AND project_id=\? AND id<\?\)/,
+		);
+		expect(lib).not.toMatch(/TEMP B-TREE|SCAN/);
+		const byPost = plan(
+			`SELECT s.* FROM message_attachments a JOIN shared_files s ON s.id = a.shared_id
+			 WHERE a.owner_user_id = ? AND a.client_id = ? AND s.deleted_at IS NULL ORDER BY s.id`,
+			OWNER,
+			"c",
+		);
+		expect(byPost).not.toMatch(/SCAN/);
+		const toAgent = plan(
+			`SELECT 1 FROM message_attachments a JOIN agent_messages m
+				ON m.owner_user_id = a.owner_user_id AND m.client_id = a.client_id AND m.to_id = ? AND m.from_id = 'owner'
+			 WHERE a.shared_id = ? AND a.owner_user_id = ? LIMIT 1`,
+			"solo",
+			1,
+			OWNER,
+		);
+		expect(toAgent).not.toMatch(/SCAN/);
 	});
 });

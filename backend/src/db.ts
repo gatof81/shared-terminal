@@ -1260,7 +1260,13 @@ export const MIGRATIONS: readonly Migration[] = [
  * - `deleted_at`: logical deletion; the row stays inside the backup window so
  *   a backup taken before the deletion still finds its file.
  * - The partial index serves the per-project quota (SUM of live rows) and the
- *   library's page; `idx_shared_files_sha` the collection's "is it named".
+ *   library's page (newest first by id: ids only grow, so id order is date
+ *   order); `idx_shared_files_sha` the collection's "is it named".
+ * - `message_attachments`: what the person attached to a post, by the post's
+ *   `client_id` (a team post is one message per recipient under one id).
+ *   Written BEFORE the messages, so no claim can find a message without
+ *   them. The claim lists them; an agent may read a file attached to a
+ *   message addressed to it.
  */
 export const SHARED_FILES_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS shared_files (
@@ -1279,8 +1285,15 @@ export const SHARED_FILES_DDL: readonly string[] = [
 		deleted_at      TEXT
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_shared_files_project
-		ON shared_files(owner_user_id, project_id, created_at, id) WHERE deleted_at IS NULL`,
+		ON shared_files(owner_user_id, project_id, id) WHERE deleted_at IS NULL`,
 	"CREATE INDEX IF NOT EXISTS idx_shared_files_sha ON shared_files(sha256)",
+	`CREATE TABLE IF NOT EXISTS message_attachments (
+		owner_user_id TEXT NOT NULL,
+		client_id     TEXT NOT NULL,
+		shared_id     INTEGER NOT NULL,
+		PRIMARY KEY (owner_user_id, client_id, shared_id)
+	) WITHOUT ROWID`,
+	"CREATE INDEX IF NOT EXISTS idx_message_attachments_shared ON message_attachments(shared_id)",
 ];
 
 /**

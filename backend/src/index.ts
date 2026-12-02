@@ -338,7 +338,9 @@ app.use((_req, res, next) => {
 		res.setHeader("Access-Control-Allow-Origin", "*");
 	}
 	res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,PATCH,OPTIONS");
-	res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+	// X-ST-Upload: the person's file upload (/api/acp/shared) sends it so that
+	// the multipart POST is preflighted (routes/acp.ts).
+	res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-ST-Upload");
 	if (_req.method === "OPTIONS") {
 		res.sendStatus(204);
 		return;
