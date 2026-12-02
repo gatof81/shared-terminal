@@ -347,8 +347,11 @@ a.rail-row:focus-visible,
   cursor: pointer;
   opacity: 0;
 }
+.rail-agent-item:focus-within .rail-agent-more {
+  opacity: 1;
+}
 @media (hover: hover) and (pointer: fine) {
-  .rail-agent-item:is(:hover, :focus-within) .rail-agent-more {
+  .rail-agent-item:hover .rail-agent-more {
     opacity: 1;
   }
 }
