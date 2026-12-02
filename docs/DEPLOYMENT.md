@@ -519,6 +519,40 @@ docker compose exec app npm run shared:collect                # what it would re
 docker compose exec app npm run shared:collect -- --write
 ```
 
+**`.shared` on a rollback to a build without shared files.** The directory
+`<WORKSPACE_ROOT>/.shared` stays on disk: the older backend neither reads nor removes it, and its
+`npm run backup` does **not** carry it (no `shared.tar.gz`, no `manifest.shared`). So, from the rollback on:
+
+- the only copies of those files are `.shared` itself and the backups taken **before** the rollback
+  (by the newer build), which carry `shared.tar.gz`. Keep at least the newest of those, on the host and
+  on the NAS, for as long as you might restore it;
+- do not delete `.shared`, nor any file in it, by hand. Its names are sha256, not owners: nothing tells
+  which file a restore will need;
+- if the rollback also restored the pre-deploy database, its rows name none of those files. Going
+  forward again with that database, `shared:collect -- --write` would remove every file only the newer
+  database named (they are "named by nothing"). Before running it with `--write`, either restore the
+  newer backup (its tarball brings the files back) or accept that loss; the dry run lists them.
+
+### Full recovery on a new host
+
+A backup is everything needed **except `SECRETS_ENCRYPTION_KEY`**, which never travels in it (nor
+`JWT_SECRET`, the VAPID keys or the rest of `.env`). The key comes from where it was stored at
+provisioning (docs/SECRETS_ENCRYPTION_KEY.md → "Backup obligations": the password manager or secrets
+manager, not this host). On the new host: install the source's `.env` values (at least the same
+`SECRETS_ENCRYPTION_KEY`; a new `JWT_SECRET` only logs everyone out), create `DB_DIR` and
+`WORKSPACE_ROOT`, copy the backup directory from the NAS (a published one: its `.COMPLETE` marker is
+there), build the images and run the restore as above — no `db:init`.
+
+**If the key is lost**, the encrypted values cannot be read again by anyone: session `secret` env
+entries, repo PATs and SSH keys (`session_configs`), and project secrets (`project_secrets`). The
+restore samples both and **refuses with any other key, with no override** (`--force` does not apply to
+it): with a lost key, `npm run restore` cannot restore that backup at all. The rest of the backup — the
+database's other rows, workspaces, shared files — is plain files in the backup directory and is not
+lost, but there is no supported command that installs it under a new key. Do not improvise one under
+pressure; the manual path (install the database with a new key, then clear the stranded values as in
+docs/SECRETS_ENCRYPTION_KEY.md → "Loss-impact recovery", plus `DELETE FROM project_secrets`) is a
+decision to take with the owner. Every stranded credential must then be rotated at its source.
+
 **Backups from before the local database** (`<table>.jsonl` files, manifest
 `version: 1`) are not restored by this code. The last commit that can read
 them is tagged `pre-4c` (it restores into the remote database used then). Those backups are kept.

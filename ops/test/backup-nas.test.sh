@@ -41,8 +41,25 @@ esac
 rev=
 if [ -n "${FAKE_REVOKED:-}" ]; then rev=',"globalRevocation":true'; fi
 [ "${FAKE_REVOKED:-}" != file ] || echo r >"$d/REVOKED_ALL"
-printf '{"version":2,"schemaVersion":30,"database":{"sha256":"%s","bytes":%s},"tables":{"users":%s%s},"workspaces":{"sid-1":{"tarBytes":%s,"fileCount":1}}%s}\n' \
-	"$sha" "$bytes" "$rows" "$tables" "$(stat -c %s "$d/workspaces/sid-1.tar.gz")" "$rev" >"$d/manifest.json"
+# FAKE_SHARED: what shared.tar.gz and manifest.shared look like (unset = neither, as before v35).
+shared=
+if [ -n "${FAKE_SHARED:-}" ]; then
+	mkdir -p "$T_SRC/.shared"
+	h=$(printf '%064d' 7)
+	echo "shared $RANDOM" >"$T_SRC/.shared/$h"
+	members=".shared/$h"
+	[ "$FAKE_SHARED" != foreign ] || { echo x >"$T_SRC/.shared/notes.txt"; members="$members .shared/notes.txt"; }
+	# shellcheck disable=SC2086 # the member list is split on purpose
+	[ "$FAKE_SHARED" = nofile ] || tar -czf "$d/shared.tar.gz" -C "$T_SRC" $members
+	count=1 miss=
+	[ "$FAKE_SHARED" != count ] || count=2
+	[ "$FAKE_SHARED" != missing ] || miss=",\"missing\":[\"$(printf '%064d' 9)\"]"
+	[ "$FAKE_SHARED" != badmissing ] || miss=',"missing":"x"'
+	tb=$(stat -c %s "$d/shared.tar.gz" 2>/dev/null || echo 10)
+	[ "$FAKE_SHARED" = undeclared ] || shared=",\"shared\":{\"fileCount\":$count,\"tarBytes\":$tb$miss}"
+fi
+printf '{"version":2,"schemaVersion":30,"database":{"sha256":"%s","bytes":%s},"tables":{"users":%s%s},"workspaces":{"sid-1":{"tarBytes":%s,"fileCount":1}}%s%s}\n' \
+	"$sha" "$bytes" "$rows" "$tables" "$(stat -c %s "$d/workspaces/sid-1.tar.gz")" "$rev" "$shared" >"$d/manifest.json"
 SH
 chmod +x "$T/fake-backup.sh"
 export T_SRC="$T/src"
@@ -134,6 +151,22 @@ sleep 0.01
 FAKE_REVOKED="file" run run
 is "with the file it is published" "$?" 0
 if [ "$(find "$N" -mindepth 2 -maxdepth 2 -name REVOKED_ALL | wc -l)" = 1 ]; then ok "…and REVOKED_ALL travels"; else bad "REVOKED_ALL not on the NAS"; fi
+
+# ── shared.tar.gz is the manifest's ──────────────────────────────────────────
+new_env shared
+for how in nofile undeclared count foreign badmissing; do
+	sleep 0.01
+	FAKE_SHARED=$how run run
+	is "shared $how: ends non-zero" "$?" 1
+	if grep "FAILED" "$E/out.txt" | grep -q "shared"; then ok "…and says why"; else bad "unexpected reason: $(tail -2 "$E/out.txt")"; fi
+done
+is "nothing of any of them reached the NAS" "$(find "$N" -mindepth 1 | wc -l)" 0
+for how in ok missing; do
+	sleep 0.01
+	FAKE_SHARED=$how run run
+	is "shared $how: published" "$?" 0
+done
+is "shared.tar.gz travels" "$(find "$N" -mindepth 2 -maxdepth 2 -name shared.tar.gz | wc -l)" 2
 
 # ── The NAS is unreachable: locals accumulate, nothing is deleted ────────────
 new_env nasdown

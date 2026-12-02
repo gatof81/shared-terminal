@@ -72,12 +72,12 @@ nas_root() {
 # The backup is whole by its own manifest (written last by `npm run backup`): the database snapshot has
 # the size and sha256 it says, passes SQLite's integrity check and has exactly the tables and rows it
 # says; every workspace tarball has the size it says and is a readable gzip, and the tarballs are exactly
-# the manifest's; REVOKED_ALL is there iff the manifest says so.
+# the manifest's; shared.tar.gz matches manifest.shared; REVOKED_ALL is there iff the manifest says so.
 # The snapshot is opened read-only AND immutable: the host's SQLite is older than the backend's, so it
 # may only read a finished copy, and it must create nothing next to it. Never point this at DB_DIR.
 verify_local() {
 	python3 -I - "$1" <<'PY'
-import glob, gzip, hashlib, json, os, sqlite3, sys
+import glob, gzip, hashlib, json, os, re, sqlite3, sys, tarfile
 from urllib.parse import quote
 d = sys.argv[1]
 m = json.load(open(os.path.join(d, "manifest.json")))
@@ -111,7 +111,20 @@ for sid, w in m.get("workspaces", {}).items():
         while g.read(1 << 20):
             pass
 assert os.path.isfile(os.path.join(d, "REVOKED_ALL")) == (m.get("globalRevocation") is True), "REVOKED_ALL differs from the manifest"
-print(f"tables {len(m['tables'])} workspaces {len(m.get('workspaces', {}))} schema {m.get('schemaVersion')}")
+# shared.tar.gz (#894) exists iff the manifest declares it, with its bytes and exactly `fileCount` regular
+# `.shared/<sha256>` members — the same shape restore demands before it writes anything. `missing` lists
+# files already lost when the backup ran: tolerated, but it must be a list of sha256.
+sh, shp = m.get("shared"), os.path.join(d, "shared.tar.gz")
+assert os.path.isfile(shp) == (sh is not None), "shared.tar.gz differs from the manifest"
+if sh is not None:
+    assert os.path.getsize(shp) == sh["tarBytes"], "shared.tar.gz: size"
+    with tarfile.open(shp, "r:gz") as tf:
+        members = tf.getmembers()
+    assert all(t.isfile() and re.fullmatch(r"\.shared/[0-9a-f]{64}", t.name) for t in members), "shared.tar.gz: a member is not a .shared/<sha256> file"
+    assert len(members) == sh["fileCount"], f"shared.tar.gz: {len(members)} files, manifest says {sh['fileCount']}"
+    miss = sh.get("missing", [])
+    assert isinstance(miss, list) and all(isinstance(s, str) and re.fullmatch(r"[0-9a-f]{64}", s) for s in miss), "shared: missing is not a list of sha256"
+print(f"tables {len(m['tables'])} workspaces {len(m.get('workspaces', {}))} shared {sh['fileCount'] if sh else 0} schema {m.get('schemaVersion')}")
 PY
 }
 
