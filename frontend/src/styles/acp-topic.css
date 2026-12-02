@@ -63,6 +63,10 @@
 	text-overflow: ellipsis;
 	font-weight: 600;
 }
+/* «Todo el equipo · N» is not a name: whole, its count included. */
+.acp-chip-team .acp-chip-name {
+	max-width: none;
+}
 /* The chips' row overflows sideways: a 16-px fade on its right edge says
    there is more (acpThread toggles .is-overflowing; gone at the end). */
 .acp-to-chips.is-overflowing {
