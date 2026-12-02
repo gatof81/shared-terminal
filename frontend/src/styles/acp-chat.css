@@ -65,7 +65,7 @@
 	background: var(--c-bg);
 	color: inherit;
 	border: 1px solid var(--c-border);
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	padding: 2px 6px;
 }
 /* The model's state is a note next to the select, not a line of the header. */
@@ -150,7 +150,7 @@
 	max-width: min(85%, 46rem);
 	min-width: 0;
 	padding: 8px 12px;
-	border-radius: 14px;
+	border-radius: var(--radius-l);
 	overflow-wrap: anywhere;
 }
 .acp-out {
@@ -258,7 +258,7 @@
 	font-size: 0.85em;
 	background: rgba(110, 118, 129, 0.25);
 	padding: 0.1em 0.35em;
-	border-radius: 4px;
+	border-radius: var(--radius-xs);
 }
 .acp-code-block {
 	display: block;
@@ -492,7 +492,7 @@
 	padding: 4px;
 	background: var(--c-surface);
 	border: 1px solid var(--c-border);
-	border-radius: 8px;
+	border-radius: var(--radius-m);
 	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
 .acp-pick-menu[hidden] {
@@ -506,7 +506,7 @@
 	min-height: 44px;
 	padding: 4px 8px 4px 4px;
 	border: 0;
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	background: transparent;
 	color: var(--c-text);
 	text-align: left;
@@ -620,7 +620,7 @@
 	margin-top: 8px;
 	padding: 8px 10px;
 	border: 1px solid var(--c-warn);
-	border-radius: 8px;
+	border-radius: var(--radius-m);
 	background: rgba(var(--c-warn-rgb), 0.06);
 }
 .acp-question-delivered,
@@ -672,7 +672,7 @@
 	background: var(--c-surface);
 	color: var(--c-text);
 	border: 1px solid var(--c-border);
-	border-radius: 6px;
+	border-radius: var(--radius-s);
 	padding: 4px 8px;
 	font: inherit;
 	min-height: 2rem;
@@ -721,7 +721,7 @@
    600 ms (acpThread.flash); with reduced motion, no transition at all.
    Shadow and background only: nothing in the layout moves. */
 .acp-msg-flash {
-	border-radius: 10px;
+	border-radius: var(--radius-m);
 	background: var(--c-accent-bg);
 	box-shadow: 0 0 0 2px var(--c-accent);
 }

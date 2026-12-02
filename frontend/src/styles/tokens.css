@@ -37,6 +37,9 @@
   --c-accent-bg: rgba(88, 166, 255, 0.12);
   --c-ok: #3fb950;
   --c-ok-strong: #2ea043;
+  /* A green action under the pointer: darker, not lighter — white on
+     --c-ok-strong is 3.4:1, on this 5.9:1. */
+  --c-ok-hover: #1c7330;
   /* A quiet --c-ok for secondary text ("hecho" in the ACP chat): ≥ 4.5:1 on the surfaces. */
   --c-ok-muted: #61a873;
   --c-ok-bg: #238636;
@@ -78,7 +81,9 @@
   --lh-read: 1.55;
   --lh-ui: 1.35;
 
-  /* Radius */
+  /* Radius: xs for small marks and inline code, s for controls, m for
+     cards and rows, l for big surfaces; a pill is 999px. */
+  --radius-xs: 4px;
   --radius-s: 6px;
   --radius-m: 10px;
   --radius-l: 14px;

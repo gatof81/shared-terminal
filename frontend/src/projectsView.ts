@@ -253,7 +253,7 @@ const homeEl = el("div", "ps-home");
 const homeTitle = el("h2", "ps-home-title", "Elegí una conversación");
 homeTitle.tabIndex = -1;
 const homeNote = el("p", "ps-home-note");
-const homeNew = button("Nueva conversación", "btn sm primary", () => {
+const homeNew = button("Conversación nueva", "btn sm primary", () => {
 	if (shown) void newConversationFlow(shown);
 });
 // No agent in the project: a conversation would reach no one — the first
@@ -428,7 +428,7 @@ function paintSpace(): void {
 			: empty
 				? "Cada tema es una conversación con el equipo del proyecto."
 				: "";
-	// «Nueva conversación» once there is someone to talk to.
+	// «Conversación nueva» once there is someone to talk to.
 	homeNew.hidden = !empty || railTeamEmpty() !== false;
 	homeAddAgent.hidden = !noTeam;
 	// Nothing of a rail for a project that is not there: the sidebar keeps its
@@ -664,7 +664,7 @@ async function openCreateProjectDialog(): Promise<void> {
 	let created: string | null = null;
 	const name = await promptDialog({
 		cancelLabel: "Cancelar",
-		title: "Nuevo proyecto",
+		title: "Proyecto nuevo",
 		label: "Nombre",
 		confirmLabel: "Crear",
 		validate: nameProblem,

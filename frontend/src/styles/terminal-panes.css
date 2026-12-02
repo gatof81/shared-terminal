@@ -26,7 +26,7 @@
   padding: 4px 4px 4px 10px;
   background: rgba(22, 27, 34, 0.88);
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--c-muted);
   font-size: var(--fs-s);
   font-family: inherit;
@@ -48,7 +48,7 @@
 .select-hint kbd {
   background: var(--c-surface-2);
   border: 1px solid var(--c-border);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 0 5px;
   font-family: inherit;
   font-size: var(--fs-xs);
@@ -63,7 +63,7 @@
   font-size: var(--fs-base);
   line-height: 1;
   padding: 2px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 .select-hint button:hover {
   background: rgba(255, 255, 255, 0.06);
@@ -158,7 +158,7 @@
   gap: 0.5rem;
 }
 .terminal-state-btn {
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.5rem 0.9rem;
   font-size: 0.85rem;
   cursor: pointer;

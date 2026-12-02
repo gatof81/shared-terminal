@@ -261,14 +261,14 @@ let acpSyncFields: () => void = () => {};
 let acpAgentLabel: HTMLLabelElement | null = null;
 let acpAgentError: HTMLElement | null = null;
 
-// ── Agent mode ("+ Nueva sesión con agente", from a project's Equipo) ───────
-// The same dialog, about the agent: titled "Nuevo agente", the agent's name
+// ── Agent mode ("+ Sesión nueva con agente", from a project's Equipo) ───────
+// The same dialog, about the agent: titled "Agente nuevo", the agent's name
 // first and required, the session named after the agent unless the person
 // writes another name. Every other open (the sidebar's "+ New session",
 // templates) is the ordinary dialog, where the agent stays optional.
 let agentMode = false;
 let sessionNameFollows = false;
-/** Agent mode's opener ("+ Nueva sesión con agente"), for the focus on close. */
+/** Agent mode's opener ("+ Sesión nueva con agente"), for the focus on close. */
 let agentOpener: HTMLElement | null = null;
 /** Server-side rule for an agent's name (acp/agents.ts): the input's `pattern`, checked here. */
 const AGENT_NAME_RE = /^[a-z][a-z0-9-]{1,31}$/;
@@ -285,18 +285,18 @@ function applyAgentMode(on: boolean): void {
 	if (on) sessionLabel?.before(acpAgentLabel);
 	else sessionLabel?.after(acpAgentLabel);
 	if (on) {
-		newSessionModalTitle.textContent = "Nuevo agente";
+		newSessionModalTitle.textContent = "Agente nuevo";
 		newSessionSubmitBtn.textContent = "Crear agente";
 		newSessionInputLabel.textContent = "Nombre de la sesión";
 	} else agentOpener = null;
 }
 
-/** "Nuevo agente en <proyecto>" once the preselected project's name is known. */
+/** "Agente nuevo en <proyecto>" once the preselected project's name is known. */
 function titleAgentProject(): void {
 	if (!agentMode || !acpProjectSelect) return;
 	const opt = acpProjectSelect.selectedOptions[0];
 	newSessionModalTitle.textContent =
-		opt?.value && opt.value !== NEW_PROJECT ? `Nuevo agente en ${opt.text}` : "Nuevo agente";
+		opt?.value && opt.value !== NEW_PROJECT ? `Agente nuevo en ${opt.text}` : "Agente nuevo";
 }
 
 // ── Field errors (the form's `.modal-field-error` pattern, see Advanced) ────

@@ -48,7 +48,7 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.6rem;
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   cursor: pointer;
   margin-bottom: 2px;
   transition: background 0.1s;
@@ -112,7 +112,7 @@
    the sidebar. Monospace so column-aligned numbers don't jitter as
    they update; muted colour so the name stays the primary read. */
 .session-usage {
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--font-mono);
   font-size: 0.66rem;
   color: var(--c-muted);
   white-space: nowrap;
@@ -136,7 +136,7 @@
   font-size: 0.75rem;
   cursor: pointer;
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .session-action-btn.start {
   color: var(--c-ok);
@@ -166,7 +166,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .session-select:focus-visible,
 .session-action-btn:focus-visible,
@@ -185,7 +185,7 @@
   line-height: 1;
   cursor: pointer;
   padding: 2px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .session-menu-btn:hover {
   background: rgba(255, 255, 255, 0.08);
@@ -222,8 +222,10 @@
   font-size: 0.7rem;
   color: var(--c-muted);
 }
+/* The rail's tones (.rail-row-sub): the dot on the face carries the colour,
+   the word is grey unless it is working, waits for the person or failed. */
 .session-agent-status.tone-ok {
-  color: var(--c-ok);
+  color: var(--c-text-2);
 }
 .session-agent-status.tone-busy {
   color: var(--c-accent);

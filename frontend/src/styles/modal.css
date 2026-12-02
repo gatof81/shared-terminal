@@ -65,7 +65,7 @@
   line-height: 1;
   cursor: pointer;
   padding: 0 0.4rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .modal-close:hover {
   background: rgba(255, 255, 255, 0.08);
@@ -80,7 +80,7 @@
 #invite-create-btn {
   background: var(--c-ok-bg);
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   padding: 0.45rem 0.75rem;
   color: var(--c-white);
   font-size: 0.82rem;
@@ -89,7 +89,7 @@
   align-self: flex-start;
 }
 #invite-create-btn:hover {
-  background: var(--c-ok-strong);
+  background: var(--c-ok-hover);
 }
 #invite-create-btn:disabled {
   opacity: 0.6;
@@ -111,14 +111,14 @@
   padding: 0.45rem 0.6rem;
   background: var(--c-bg);
   border: 1px solid var(--c-border-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   font-size: 0.8rem;
 }
 .invite-row.used {
   opacity: 0.55;
 }
 .invite-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   color: var(--c-text);
   flex: 1;
   overflow-x: auto;
@@ -136,7 +136,7 @@
 .invite-action-btn {
   background: transparent;
   border: 1px solid var(--c-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--c-muted);
   padding: 0.2rem 0.5rem;
   font-size: 0.72rem;
@@ -161,9 +161,9 @@
 #paste-textarea {
   background: var(--c-bg);
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   color: var(--c-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.85rem;
   padding: 0.55rem 0.65rem;
   resize: vertical;
@@ -186,7 +186,7 @@
 #paste-clipboard-btn {
   background: transparent;
   border: 1px solid var(--c-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   color: var(--c-muted);
   font-size: 0.82rem;
   padding: 0.4rem 0.85rem;
@@ -199,14 +199,14 @@
 #paste-send-btn {
   background: var(--c-ok-bg);
   border: 1px solid var(--c-ok-bg);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   color: var(--c-white);
   font-size: 0.82rem;
   padding: 0.4rem 0.85rem;
   cursor: pointer;
 }
 #paste-send-btn:hover:not(:disabled) {
-  background: var(--c-ok-strong);
+  background: var(--c-ok-hover);
   border-color: var(--c-ok-strong);
 }
 #paste-send-btn:disabled {

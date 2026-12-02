@@ -34,7 +34,7 @@
   top: 6px;
   bottom: 6px;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   background: var(--c-accent);
 }
 .project-row-name {
@@ -106,7 +106,7 @@
   height: 28px;
   background: transparent;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--c-muted);
   cursor: pointer;
 }
@@ -141,7 +141,7 @@ button.sgroup-title:focus-visible {
   padding: 0 2px;
   background: transparent;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--c-text);
   font: inherit;
   font-size: 0.82rem;
@@ -457,6 +457,7 @@ body.project-page-on #actions-btn {
   color: var(--c-text);
 }
 .session-avatar {
+  position: relative;
   flex: none;
   width: 20px;
   height: 20px;
@@ -512,7 +513,7 @@ body.project-page-on #actions-btn {
   top: 6px;
   bottom: 6px;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   background: var(--c-accent);
 }
 .sidebar-tree .sgroup-head {
@@ -584,7 +585,7 @@ body.project-page-on #actions-btn {
     margin: 8px 12px 4px;
     padding: 0 14px;
     border: 1px solid transparent;
-    border-radius: 10px;
+    border-radius: var(--radius-m);
     background: var(--c-accent-bg);
     color: var(--c-text);
     font: inherit;
@@ -601,7 +602,7 @@ body.project-page-on #actions-btn {
   min-height: 56px;
   padding: 0 18px;
   border: 1px solid var(--c-border);
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   background: var(--c-accent-bg);
   color: var(--c-text);
   font: inherit;

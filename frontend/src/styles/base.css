@@ -6,7 +6,7 @@
   padding: 0;
 }
 body {
-  font-family: system-ui, sans-serif;
+  font-family: var(--font-ui);
   background: var(--c-bg);
   color: var(--c-text);
   /* --app-vh is pinned by main.ts off visualViewport.height so the
@@ -57,7 +57,8 @@ html[data-kb="open"] body {
   justify-content: center;
   gap: 6px;
   box-sizing: border-box;
-  height: 32px;
+  /* rem: the control grows with «Tamaño del texto» (32 px at Normal). */
+  height: 2rem;
   padding: 0 12px;
   border: 1px solid var(--c-border);
   border-radius: var(--radius-s);
@@ -76,7 +77,7 @@ html[data-kb="open"] body {
   display: none;
 }
 .btn.sm {
-  height: 28px;
+  height: 1.75rem;
   padding: 0 10px;
   font-size: var(--fs-s);
 }
@@ -101,7 +102,7 @@ html[data-kb="open"] body {
 }
 .btn.primary:hover:not(:disabled),
 .btn.primary:active:not(:disabled) {
-  background: var(--c-ok-strong);
+  background: var(--c-ok-hover);
   border-color: var(--c-ok-strong);
 }
 .btn.danger {
@@ -112,14 +113,14 @@ html[data-kb="open"] body {
   border-color: var(--c-err);
 }
 .btn.btn-icon {
-  width: 32px;
+  width: 2rem;
   padding: 0;
   background: transparent;
   border-color: transparent;
   color: var(--c-muted);
 }
 .btn.btn-icon.sm {
-  width: 28px;
+  width: 1.75rem;
 }
 .btn.btn-icon:hover:not(:disabled) {
   background: var(--c-surface-2);
@@ -160,7 +161,7 @@ html[data-kb="open"] body {
    iOS zoom), the page's background, the focus in accent with a halo. */
 .input {
   box-sizing: border-box;
-  height: 32px;
+  height: 2rem;
   padding: 0 10px;
   border: 1px solid var(--c-border);
   border-radius: var(--radius-s);
@@ -188,6 +189,34 @@ html[data-kb="open"] body {
   }
 }
 
+/* Every native select starts as an .input (#896 H10): same height, border,
+   radius and font, and the app's focus ring instead of the browser's (orange
+   on a phone, white on desktop). The tools bar's select is not one: it is
+   set into a field of the bar whose height the terminal's box depends on. */
+:where(select:not(.tools-select)) {
+  box-sizing: border-box;
+  min-height: 2rem;
+  padding: 0 8px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  background: var(--c-bg);
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--fs-m);
+}
+:where(select):focus {
+  outline: none;
+}
+:where(select):focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  :where(select:not(.tools-select)) {
+    min-height: 44px;
+  }
+}
+
 /* A state: a dot and a word, 20 px tall. ONE chip, five tones:
      tone-ok    alive (running, free)        filled green
      tone-busy  working                       filled accent
@@ -203,7 +232,7 @@ html[data-kb="open"] body {
   box-sizing: border-box;
   height: 1.25rem;
   padding: 0 8px 0 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   background: color-mix(in srgb, var(--chip) 14%, transparent);
   color: var(--chip);
   font-size: var(--fs-xs);
