@@ -48,6 +48,9 @@ interface SecretRow {
 
 export function cleanSecretName(v: unknown): string {
 	if (typeof v !== "string" || !NAME_RE.test(v)) throw new SecretError(400, "invalid-name");
+	// `ST_*` is `st`'s own environment (ST_URL, ST_TOKEN, ST_WORK…): a secret
+	// named so would redirect or misattribute an `st` run inside `st secret run`.
+	if (v.startsWith("ST_")) throw new SecretError(400, "reserved-name");
 	try {
 		checkEnvVarSafety(v, "");
 	} catch {

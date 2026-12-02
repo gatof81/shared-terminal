@@ -1223,6 +1223,15 @@ export const MIGRATIONS: readonly Migration[] = [
 				updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
 				PRIMARY KEY (project_id, name)
 			)`);
+			// Archiving a project ends its secrets in the same statement: no agent
+			// can read them afterwards, and an archived project is out of reach of
+			// every route, so they would otherwise stay in the database and every
+			// later backup with no way to delete them.
+			await dbQuery(`CREATE TRIGGER IF NOT EXISTS trg_project_secrets_archive
+				AFTER UPDATE OF archived_at ON projects WHEN NEW.archived_at IS NOT NULL
+				BEGIN
+					DELETE FROM project_secrets WHERE project_id = NEW.project_id;
+				END`);
 		},
 	},
 ];

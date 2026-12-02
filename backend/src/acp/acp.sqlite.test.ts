@@ -5352,7 +5352,17 @@ describe("project secrets (#892)", () => {
 			(await ownerCall("POST", `/projects/${PS}/secrets`, { name: "DEMO_PASS", value: "x" })).body
 				.error,
 		).toBe("secret-exists");
-		for (const name of ["lower", "PATH", "LD_PRELOAD", "NODE_OPTIONS", "_X", "A-B", 3])
+		for (const name of [
+			"lower",
+			"PATH",
+			"LD_PRELOAD",
+			"NODE_OPTIONS",
+			"ST_URL",
+			"ST_TOKEN",
+			"_X",
+			"A-B",
+			3,
+		])
 			expect(
 				(await ownerCall("POST", `/projects/${PS}/secrets`, { name, value: "x" })).status,
 			).toBe(400);
@@ -5441,6 +5451,29 @@ describe("project secrets (#892)", () => {
 			headers: { authorization: `Bearer ${tokens.sec}` },
 		});
 		expect(res.status).toBe(403);
+	});
+
+	it("archiving a project deletes its secrets in the same statement; another project's stay", async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-sec-arch', ?, 'A', 'c-p-sec-arch', 'h')",
+		).run(OWNER);
+		await ownerCall("POST", "/projects/p-sec-arch/secrets", {
+			name: "OLD_PASS",
+			value: "archived-value-1",
+		});
+		const count = (pid: string) =>
+			(
+				db.prepare("SELECT COUNT(*) AS n FROM project_secrets WHERE project_id = ?").get(pid) as {
+					n: number;
+				}
+			).n;
+		const kept = count(PS);
+		expect(count("p-sec-arch")).toBe(1);
+		db.prepare(
+			"UPDATE projects SET archived_at = COALESCE(archived_at, '2026-01-01T00:00:00.000Z') WHERE project_id = 'p-sec-arch'",
+		).run();
+		expect(count("p-sec-arch")).toBe(0);
+		expect(count(PS)).toBe(kept);
 	});
 
 	it("deleted: the next run no longer has it; no value in any owner answer nor any /ws/acp frame", async () => {

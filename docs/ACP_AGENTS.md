@@ -693,7 +693,9 @@ running, without the value passing through the chat, the model or the database i
 | `GET /api/acp/secrets/values[?only=A,B]` | agent session | `{NAME: value}` (`st secret run`); with `only`, every name must exist (`404 secret-not-found {names}`). |
 
 - Names: `^[A-Z][A-Z0-9_]{0,63}$`, and not one `envVarValidation.ts` refuses (`PATH`, `LD_*`,
-  `NODE_OPTIONS`…): `400 invalid-name` / `reserved-name`. Values: 1–4096 chars, no NUL.
+  `NODE_OPTIONS`…) nor `ST_*` (`st`'s own environment): `400 invalid-name` / `reserved-name`. Values: 1–4096 chars, no NUL.
+- Archiving the project deletes its secrets in the same statement (trigger `trg_project_secrets_archive`): an
+  archived project is out of reach of every route, and no agent can read them afterwards.
 - At rest: AES-256-GCM by `secrets.ts` (`SECRETS_ENCRYPTION_KEY`); the database and its backups carry
   ciphertext only, and restore's key check samples this table too.
 - The person's routes: owner cookie, a live project of theirs (else 404); the body is never logged.
