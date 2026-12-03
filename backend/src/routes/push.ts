@@ -5,6 +5,8 @@
  *   GET    /api/push/status      → { enabled, subscribed }
  *   POST   /api/push/subscribe   → 204 (upsert the browser's subscription)
  *   DELETE /api/push/subscribe   → 204 (remove the caller's own row by endpoint; "turn off")
+ *   POST   /api/push/preferences {endpoint}            → {question, uncertain, goal, session}
+ *   PATCH  /api/push/preferences {endpoint, <kind>: bool} → the same, changed (#893)
  *
  * All under `requireAuth` (mounted in routes.ts). Subscriptions are
  * user-scoped: `upsertSubscription` re-owns the endpoint to the caller,
@@ -16,9 +18,12 @@
 import type { Request, Response, Router } from "express";
 import type { AuthedRequest } from "../auth.js";
 import { logger } from "../logger.js";
+import { PUSH_KINDS, type PushKind, type PushPrefs } from "../pushKinds.js";
 import {
 	deleteOwnSubscription,
+	getOwnPrefs,
 	PushQuotaExceededError,
+	patchOwnPrefs,
 	upsertSubscription,
 	userHasSubscription,
 } from "../pushSubscriptions.js";
@@ -107,6 +112,45 @@ export function registerPushRoutes(router: Router, _ctx: RouteContext): void {
 			res.status(500).json({ error: "Internal server error" });
 		}
 	});
+
+	// Which kinds of notice THIS device receives (#893). The client names its
+	// own subscription by endpoint in the body (never in the URL: an endpoint
+	// is a capability, and URLs end up in proxy logs). POST reads, PATCH
+	// changes some kinds ({question?, uncertain?, goal?, session?}: booleans).
+	// 404 when the endpoint is not the caller's.
+	const prefsRoute =
+		(change: boolean) =>
+		async (req: Request, res: Response): Promise<void> => {
+			const { userId } = req as AuthedRequest;
+			const { endpoint, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+			if (typeof endpoint !== "string" || endpoint.length === 0 || endpoint.length > ENDPOINT_MAX) {
+				res.status(400).json({ error: "body.endpoint is required" });
+				return;
+			}
+			const patch: Partial<PushPrefs> = {};
+			for (const [k, v] of Object.entries(change ? rest : {})) {
+				if (!(PUSH_KINDS as readonly string[]).includes(k) || typeof v !== "boolean") {
+					res.status(400).json({ error: "invalid-preferences", kinds: PUSH_KINDS });
+					return;
+				}
+				patch[k as PushKind] = v;
+			}
+			try {
+				const prefs = change
+					? await patchOwnPrefs(userId, endpoint, patch)
+					: await getOwnPrefs(userId, endpoint);
+				if (!prefs) {
+					res.status(404).json({ error: "subscription-not-found" });
+					return;
+				}
+				res.json(prefs);
+			} catch (err) {
+				logger.error(`[push] preferences failed for user ${userId}: ${(err as Error).message}`);
+				res.status(500).json({ error: "Internal server error" });
+			}
+		};
+	router.post("/push/preferences", prefsRoute(false));
+	router.patch("/push/preferences", prefsRoute(true));
 
 	router.delete("/push/subscribe", async (req: Request, res: Response) => {
 		const { userId } = req as AuthedRequest;

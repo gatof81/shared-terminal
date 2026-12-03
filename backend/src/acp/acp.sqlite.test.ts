@@ -132,7 +132,7 @@ vi.mock("../db.js", async (orig) => {
 		dbQuery: (sql: string, params: unknown[] = []) => {
 			if (
 				captured &&
-				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running)\b/i.test(
+				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c)\b/i.test(
 					sql,
 				)
 			)
@@ -2657,7 +2657,7 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 		/^SEARCH \w+ USING (?:COVERING )?INDEX idx_agent_(?:messages|questions)_(?!unreviewed)\w+ \(owner_user_id=\?\)$/;
 	const WHOLE_TOPIC =
 		/USING (?:COVERING )?INDEX idx_agent_messages_(?!unreviewed)\w+ \(owner_user_id=\? AND conversation_id=\?\)$/;
-	const SCAN = /^SCAN (?!json_each\b|\(subquery-|c$)/;
+	const SCAN = /^SCAN (?!json_each\b|\(subquery-|c$|CONSTANT ROW$)/;
 	function expectBounded(plans: Plan[]) {
 		expect(plans.length).toBeGreaterThan(0);
 		const bad = plans.flatMap((p) =>
@@ -2905,6 +2905,60 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 				expectBounded(plans);
 			}
 		});
+	});
+
+	it("the batches (#893): «marcar todo como visto» and reviewing every interruption go by index", async () => {
+		// Captured, not applied (the statement fails before it runs): this data stays as it is.
+		for (const [body, stmt] of [
+			[{ projectId: PD }, /^\s*UPDATE conversations AS c/],
+			[{}, /^\s*UPDATE conversations AS c/],
+		] as const) {
+			const plans = (
+				await plansOf(async () => {
+					failOnce = stmt;
+					expect((await call(owner, "POST", "/conversations/read", body)).status).toBe(500);
+				})
+			).filter((p) => stmt.test(p.sql));
+			expect(plans).toHaveLength(1);
+			const all = plans[0].plan.join("\n");
+			expect(all).toMatch(
+				/idx_agent_messages_conv_finished \(owner_user_id=\? AND conversation_id=\? AND finished_at>\?\)/,
+			);
+			expect(all).toMatch(
+				/idx_agent_messages_conv_created \(owner_user_id=\? AND conversation_id=\? AND created_at>\?\)/,
+			);
+			expectBounded(plans);
+		}
+		const plans = await plansOf(async () => {
+			failOnce = /^\s*UPDATE agent_messages INDEXED BY/;
+			expect((await call(owner, "POST", "/messages/review", { all: true })).status).toBe(500);
+		});
+		expect(plans).toHaveLength(1);
+		expect(plans[0].plan.join("\n")).toMatch(/idx_agent_messages_unreviewed \(owner_user_id=\?\)/);
+	});
+
+	it("the batches (#893): archiving, deleting, reading and muting topics walk only those topics, never by a scan", async () => {
+		const ids = [convs[5], convs[6]];
+		for (const [path, extra] of [
+			["/conversations/archive", {}],
+			["/conversations/delete", {}],
+			["/conversations/read", {}],
+			["/conversations/mute", { muted: true }],
+		] as const) {
+			const plans = await plansOf(async () => {
+				expect((await call(owner, "POST", path, { ids, ...extra })).status).toBe(200);
+			});
+			const bad = plans.flatMap((p) =>
+				p.plan
+					.filter(
+						(l) =>
+							OWNER_ONLY.test(l) ||
+							(SCAN.test(l) && !["SCAN CONSTANT ROW", "SCAN w", "SCAN json_each"].includes(l)),
+					)
+					.map((l) => `${l}  ←  ${p.sql}`),
+			);
+			expect(bad).toEqual([]);
+		}
 	});
 
 	it("definitive deletion (#13): a topic and the Archive are deleted by index, never by a scan", async () => {
@@ -4046,7 +4100,7 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 		await drain();
 	});
 
-	it("the rail's summary: open, blocked, awaiting the person — not in the inbox", async () => {
+	it("the rail's summary: open, blocked, awaiting the person — also in the inbox (#893)", async () => {
 		const goal = (
 			await call(owner, "POST", "/tasks", { projectId: P3, title: "Resumen", coordinator: "ta" })
 		).body;
@@ -4071,8 +4125,10 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 			blocked: before.blocked + 1,
 			awaitingOwner: before.awaitingOwner + 1,
 		});
-		// «Espera tu aprobación» is the board's, never the inbox's or its counter.
-		expect((await call(owner, "GET", "/inbox")).body.count).toBe(inbox.count);
+		// «Espera tu aprobación» is in the inbox per project, and in its counter (#893).
+		const now = (await call(owner, "GET", "/inbox")).body;
+		expect(now.count).toBe(inbox.count);
+		expect(now.tasksAwaiting).toContainEqual({ projectId: P3, count: after.body.awaitingOwner });
 		expect((await call(as("lejos"), "GET", `/tasks/summary?project=${P3}`)).status).toBe(404);
 	});
 });
@@ -4875,6 +4931,7 @@ describe("ACP definitive deletion (#13): an archived topic, the Archive", () => 
 		expect(r.body).toEqual({
 			error: "in-use",
 			reasons: ["message-active", "question-open", "work-open", "task-open"],
+			taskIds: [open],
 		});
 		expect(count("agent_messages WHERE conversation_id = ?", topic)).toBe(6);
 		// Release each one.
@@ -4980,6 +5037,805 @@ describe("ACP definitive deletion (#13): an archived topic, the Archive", () => 
 			).map((x) => x.id),
 		).toEqual([notYago, inProject]);
 		expect((await call(owner, "DELETE", "/agents/nadie/archive")).status).toBe(404);
+	});
+});
+
+describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's totals", () => {
+	const PB = "p-batch";
+	const SID_B = "e1000000-0000-4000-8000-000000000001";
+	const crid = (n: number) => `e0000000-0000-4000-8000-2000000000${String(n).padStart(2, "0")}`;
+	const MISSING = "e0000000-0000-4000-8000-999999999999";
+	const msg = (conv: string | null, state = "done", extra: Record<string, string | null> = {}) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id,
+						created_at, finished_at, result_text)
+					 VALUES (?, ?, ?, 'request', 'x', ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?, ?)`,
+				)
+				.run(
+					OWNER,
+					extra.from ?? "owner",
+					extra.to ?? "bea",
+					state,
+					PB,
+					conv,
+					extra.created ?? null,
+					extra.finished ?? null,
+					extra.result ?? null,
+				).lastInsertRowid,
+		);
+	const count = (sql: string, ...p: Array<string | number>) =>
+		Number((db.prepare(`SELECT COUNT(*) AS n FROM ${sql}`).get(...p) as { n: number }).n);
+	const sorted = (r: { done: string[]; skipped: Array<{ id: string }> }) => ({
+		done: [...r.done].sort(),
+		skipped: [...r.skipped].sort((a, b) => a.id.localeCompare(b.id)),
+	});
+	const t: string[] = [];
+	const row = (id: number) =>
+		db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id) as Record<string, unknown>;
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Lote', 'c-batch', 'h')",
+		).run(PB, OWNER);
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'bea', 'st-bea', 'running')",
+		).run(SID_B, OWNER);
+		const a = await acp.create(SID_B, OWNER, "bea", { projectId: PB });
+		tokens.bea = acp.tokenFor(a.agent_id);
+		for (let n = 1; n <= 5; n++)
+			t.push(
+				(
+					await call(owner, "POST", "/conversations", {
+						projectId: PB,
+						title: `Lote ${n}`,
+						clientRequestId: crid(n),
+					})
+				).body.id,
+			);
+	});
+
+	it("only the person; a malformed batch is 400", async () => {
+		for (const path of ["/conversations/archive", "/conversations/delete", "/conversations/read"])
+			expect((await call(as("bea"), "POST", path, { ids: [t[0]] })).status).toBe(403);
+		expect((await call(as("bea"), "POST", "/messages/review", { all: true })).status).toBe(403);
+		for (const body of [{}, { ids: "x" }, { ids: [1] }, { ids: Array(501).fill(t[0]) }])
+			expect((await call(owner, "POST", "/conversations/archive", body)).body.error).toBe(
+				"invalid-ids",
+			);
+		for (const body of [{}, { ids: ["1"] }, { ids: [0] }, { all: true, ids: [1] }, { all: 1 }])
+			expect((await call(owner, "POST", "/messages/review", body)).status).toBe(400);
+		expect((await call(owner, "POST", "/conversations/read", { projectId: "p-x" })).status).toBe(
+			404,
+		);
+	});
+
+	it("archive in batch skips what is in use with its reasons; the single route refuses it too", async () => {
+		const pending = msg(t[1], "pending");
+		expect((await call(owner, "POST", `/conversations/${t[2]}/archive`)).status).toBe(200);
+		events.length = 0;
+		const r = await call(owner, "POST", "/conversations/archive", {
+			ids: [t[0], t[1], t[2], MISSING, t[0]],
+		});
+		expect(r.status).toBe(200);
+		expect(sorted(r.body)).toEqual(
+			sorted({
+				done: [t[0], t[2]],
+				skipped: [
+					{ id: t[1], reasons: ["message-active"] },
+					{ id: MISSING, reasons: ["not-found"] },
+				],
+			}),
+		);
+		expect(events.filter((e) => e.type === "conversation")).toHaveLength(2);
+		const one = await call(owner, "POST", `/conversations/${t[1]}/archive`);
+		expect(one.status).toBe(409);
+		expect(one.body).toEqual({ error: "in-use", reasons: ["message-active"] });
+		// Another account's batch finds none of them.
+		expect(
+			(await call({ user: OTHER }, "POST", "/conversations/archive", { ids: [t[3]] })).body,
+		).toEqual({ done: [], skipped: [{ id: t[3], reasons: ["not-found"] }] });
+		expect(count("conversations WHERE id = ? AND archived_at IS NULL", t[3])).toBe(1);
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(pending);
+	});
+
+	it("delete in batch takes only archived topics nothing holds; the rest is reported", async () => {
+		msg(t[0]);
+		const asking = msg(t[2]);
+		db.prepare(
+			"INSERT INTO agent_questions (owner_user_id, agent, message_id, request, state) VALUES (?, 'bea', ?, '{}', 'open')",
+		).run(OWNER, asking);
+		events.length = 0;
+		const r = await call(owner, "POST", "/conversations/delete", { ids: [t[0], t[2], t[3]] });
+		expect(sorted(r.body)).toEqual(
+			sorted({
+				done: [t[0]],
+				skipped: [
+					{ id: t[2], reasons: ["question-open"] },
+					{ id: t[3], reasons: ["not-archived"] },
+				],
+			}),
+		);
+		expect(count("conversations WHERE id = ?", t[0])).toBe(0);
+		expect(count("agent_messages WHERE conversation_id = ?", t[0])).toBe(0);
+		expect(count("agent_messages WHERE conversation_id = ?", t[2])).toBe(1);
+		expect(events.filter((e) => e.type === "deleted")).toHaveLength(1);
+		// task-open names the open tasks (oldest first); no tasks, no key.
+		const task = (title: string, status = "todo") =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO tasks (owner_user_id, project_id, title, status, conversation_id, created_by, updated_by)
+						 VALUES (?, ?, ?, ?, ?, 'owner', 'owner')`,
+					)
+					.run(OWNER, PB, title, status, t[3]).lastInsertRowid,
+			);
+		const tasks = [task("una"), task("otra"), task("hecha", "done")];
+		const held = await call(owner, "POST", "/conversations/archive", { ids: [t[3]] });
+		expect(held.body.skipped).toEqual([
+			{ id: t[3], reasons: ["task-open"], taskIds: [tasks[0], tasks[1]] },
+		]);
+		const one = await call(owner, "POST", `/conversations/${t[3]}/archive`);
+		expect(one.body).toEqual({
+			error: "in-use",
+			reasons: ["task-open"],
+			taskIds: [tasks[0], tasks[1]],
+		});
+		expect(
+			(await call(owner, "POST", "/conversations/delete", { ids: [t[2]] })).body.skipped[0],
+		).not.toHaveProperty("taskIds");
+		db.prepare("UPDATE tasks SET status = 'done' WHERE id IN (?, ?)").run(tasks[0], tasks[1]);
+		// Done: the same batch again reports it as gone.
+		expect(
+			(await call(owner, "POST", "/conversations/delete", { ids: [t[0]] })).body.skipped,
+		).toEqual([{ id: t[0], reasons: ["not-found"] }]);
+	});
+
+	it("«marcar todo como visto» reads each live topic up to what it lists, never to now", async () => {
+		const past = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+		msg(t[3], "done", { finished: past(30), result: "r" });
+		msg(t[3], "done", { from: "bea", to: "owner", created: past(20) });
+		msg(t[4], "done", { finished: past(10), result: "r" });
+		const inArchived = msg(t[1], "done", { finished: past(5), result: "r" });
+		expect((await call(owner, "POST", `/conversations/${t[1]}/archive`)).status).toBe(200);
+		const unseen = async () =>
+			(await call(owner, "GET", "/inbox")).body.results
+				.filter((m: MessageRowT) => m.project_id === PB)
+				.map((m: MessageRowT) => m.id);
+		expect((await unseen()).length).toBe(2);
+		const r = await call(owner, "POST", "/conversations/read", { projectId: PB });
+		expect(sorted(r.body)).toEqual(sorted({ done: [t[3], t[4]], skipped: [] }));
+		const readAt = (id: string) =>
+			(db.prepare("SELECT read_at FROM conversations WHERE id = ?").get(id) as { read_at: string })
+				.read_at;
+		// The newest listed event (the agent's message, 20 s ago), not the time of the call.
+		expect(Date.parse(readAt(t[3]))).toBeLessThan(Date.now() - 15_000);
+		expect(Date.parse(readAt(t[3]))).toBeGreaterThan(Date.now() - 25_000);
+		expect(Date.parse(readAt(t[4]))).toBeLessThan(Date.now() - 5_000);
+		expect(await unseen()).toEqual([]);
+		// The archived topic is not touched; nothing left: nothing done.
+		expect(readAt(t[1])).toBeNull();
+		expect(row(inArchived).state).toBe("done");
+		expect((await call(owner, "POST", "/conversations/read", {})).body.done).not.toContain(t[3]);
+		// Something new lands: it is unseen again, and only it is.
+		msg(t[3], "done", { finished: past(1), result: "r" });
+		expect((await unseen()).length).toBe(1);
+		expect((await call(owner, "POST", "/conversations/read", {})).body.done).toEqual([t[3]]);
+		expect(await unseen()).toEqual([]);
+	});
+
+	it("review in batch: only uncertain; ids report what they skip; `all` takes every one not reviewed", async () => {
+		const [u1, u2, u3] = [msg(t[4], "uncertain"), msg(t[4], "uncertain"), msg(null, "uncertain")];
+		const done = msg(t[4]);
+		events.length = 0;
+		const r = await call(owner, "POST", "/messages/review", { ids: [u1, done, 999_999, u1] });
+		expect(r.body).toEqual({
+			done: [u1],
+			skipped: [
+				{ id: done, reasons: ["not-uncertain"] },
+				{ id: 999_999, reasons: ["not-found"] },
+			],
+		});
+		expect(events).toEqual([{ owner: OWNER, type: "message", id: u1 }]);
+		// Another account's ids are not found.
+		expect((await call({ user: OTHER }, "POST", "/messages/review", { ids: [u2] })).body).toEqual({
+			done: [],
+			skipped: [{ id: u2, reasons: ["not-found"] }],
+		});
+		const all = await call(owner, "POST", "/messages/review", { all: true });
+		expect(all.body.done).toEqual(expect.arrayContaining([u2, u3]));
+		expect(all.body.done).not.toContain(u1);
+		expect(row(u2)).toMatchObject({ state: "uncertain" });
+		expect((await call(owner, "GET", "/inbox")).body.totals.interrupted).toBe(0);
+	});
+
+	it("mute: a topic's results leave the inbox and its total; its questions and its own unread stay", async () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 33").get()).toBeTruthy();
+		const topic = t[4];
+		const result = msg(topic, "done", { finished: new Date().toISOString(), result: "r" });
+		const asking = msg(topic);
+		const q = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_questions (owner_user_id, agent, message_id, request, state) VALUES (?, 'bea', ?, '{}', 'open')",
+				)
+				.run(OWNER, asking).lastInsertRowid,
+		);
+		const box = async () => (await call(owner, "GET", "/inbox")).body;
+		const before = await box();
+		expect(before.results.map((m: MessageRowT) => m.id)).toContain(result);
+		expect(await call(as("bea"), "POST", `/conversations/${topic}/mute`)).toMatchObject({
+			status: 403,
+		});
+		expect((await call({ user: OTHER }, "POST", `/conversations/${topic}/mute`)).status).toBe(404);
+		const m = await call(owner, "POST", `/conversations/${topic}/mute`);
+		expect(m.status).toBe(200);
+		expect(m.body.mutedAt).toEqual(expect.any(String));
+		expect(m.body.unread).toBeGreaterThan(0);
+		const muted = await box();
+		expect(muted.results.map((x: MessageRowT) => x.id)).not.toContain(result);
+		expect(muted.totals.results).toBe(before.totals.results - 1);
+		expect(muted.action.questions.map((x: { id: number }) => x.id)).toContain(q);
+		expect(muted.count).toBe(before.count);
+		// Idempotent: the first time stays.
+		expect((await call(owner, "POST", `/conversations/${topic}/mute`)).body.mutedAt).toBe(
+			m.body.mutedAt,
+		);
+		const u = await call(owner, "POST", `/conversations/${topic}/unmute`);
+		expect(u.body.mutedAt).toBeNull();
+		expect((await box()).results.map((x: MessageRowT) => x.id)).toContain(result);
+		db.prepare("UPDATE agent_questions SET state = 'delivered' WHERE id = ?").run(q);
+		await call(owner, "POST", "/conversations/read", { projectId: PB });
+	});
+
+	it("read by ids: each named live topic up to what it lists, never to now; the rest is not-found", async () => {
+		// Fresh results (earlier cases read these topics up to a second ago).
+		await new Promise((r) => setTimeout(r, 20));
+		const listed = new Date().toISOString();
+		msg(t[3], "done", { finished: listed, result: "r" });
+		msg(t[4], "done", { finished: listed, result: "r" });
+		events.length = 0;
+		const r = await call(owner, "POST", "/conversations/read", {
+			ids: [t[3], t[1], MISSING, t[3]],
+		});
+		expect(r.status).toBe(200);
+		// t[1] is archived (earlier case): not-found; t[4] was not named: unread still.
+		expect(r.body).toEqual({
+			done: [t[3]],
+			skipped: [
+				{ id: t[1], reasons: ["not-found"] },
+				{ id: MISSING, reasons: ["not-found"] },
+			],
+		});
+		const readAt = (id: string) =>
+			(
+				db.prepare("SELECT read_at FROM conversations WHERE id = ?").get(id) as {
+					read_at: string | null;
+				}
+			).read_at;
+		// Up to what it listed, not to the time of the call.
+		expect(readAt(t[3])).toBe(listed);
+		expect(events.filter((e) => e.type === "conversation")).toHaveLength(1);
+		expect(
+			(await call(owner, "GET", "/inbox")).body.results.some(
+				(m: MessageRowT) => m.conversation_id === t[4],
+			),
+		).toBe(true);
+		// Read already: neither done nor skipped. ids and projectId together: 400.
+		expect((await call(owner, "POST", "/conversations/read", { ids: [t[3]] })).body).toEqual({
+			done: [],
+			skipped: [],
+		});
+		expect(
+			(await call(owner, "POST", "/conversations/read", { ids: [t[3]], projectId: PB })).status,
+		).toBe(400);
+		expect((await call(owner, "POST", "/conversations/read", { ids: "x" })).status).toBe(400);
+		expect((await call(as("bea"), "POST", "/conversations/read", { ids: [t[4]] })).status).toBe(
+			403,
+		);
+		// Another account's topic is not found.
+		expect(
+			(await call({ user: OTHER }, "POST", "/conversations/read", { ids: [t[4]] })).body,
+		).toEqual({ done: [], skipped: [{ id: t[4], reasons: ["not-found"] }] });
+	});
+
+	it("mute by ids: one statement, idempotent, unmute too; the rest is not-found", async () => {
+		events.length = 0;
+		const r = await call(owner, "POST", "/conversations/mute", {
+			ids: [t[3], t[4], MISSING],
+			muted: true,
+		});
+		expect(sorted(r.body)).toEqual(
+			sorted({ done: [t[3], t[4]], skipped: [{ id: MISSING, reasons: ["not-found"] }] }),
+		);
+		const mutedAt = (id: string) =>
+			(
+				db.prepare("SELECT muted_at FROM conversations WHERE id = ?").get(id) as {
+					muted_at: string | null;
+				}
+			).muted_at;
+		const first = mutedAt(t[3]);
+		expect(first).not.toBeNull();
+		expect(events.filter((e) => e.type === "conversation")).toHaveLength(2);
+		// Again: the first time kept.
+		await call(owner, "POST", "/conversations/mute", { ids: [t[3]], muted: true });
+		expect(mutedAt(t[3])).toBe(first);
+		const un = await call(owner, "POST", "/conversations/mute", {
+			ids: [t[3], t[4]],
+			muted: false,
+		});
+		expect([...un.body.done].sort()).toEqual([t[3], t[4]].sort());
+		expect(mutedAt(t[3])).toBeNull();
+		expect((await call(owner, "POST", "/conversations/mute", { ids: [t[3]] })).status).toBe(400);
+		expect(
+			(await call(as("bea"), "POST", "/conversations/mute", { ids: [t[3]], muted: true })).status,
+		).toBe(403);
+		expect(
+			(await call({ user: OTHER }, "POST", "/conversations/mute", { ids: [t[3]], muted: true }))
+				.body,
+		).toEqual({ done: [], skipped: [{ id: t[3], reasons: ["not-found"] }] });
+	});
+
+	it("archiving a project archives its topics: their results leave the inbox (OPS-RESULT UX-1)", async () => {
+		const pid = "p-batch-arch";
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Prueba del kit', 'c-batch-arch', 'h')",
+		).run(pid, OWNER);
+		const topic = (n: number) =>
+			call(owner, "POST", "/conversations", {
+				projectId: pid,
+				title: `Kit ${n}`,
+				clientRequestId: `e0000000-0000-4000-8000-3000000000${String(n).padStart(2, "0")}`,
+			});
+		const [a, b] = [(await topic(1)).body.id, (await topic(2)).body.id];
+		const unseen = (conv: string) =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, finished_at, result_text)
+						 VALUES (?, 'owner', 'ya-no-existe', 'request', 'x', 'done', ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'r')`,
+					)
+					.run(OWNER, pid, conv).lastInsertRowid,
+			);
+		const ids = [unseen(a), unseen(b)];
+		const box = async () => (await call(owner, "GET", "/inbox")).body;
+		const listed = (x: { results: MessageRowT[] }) => x.results.map((m) => m.id);
+		const before = await box();
+		expect(listed(before)).toEqual(expect.arrayContaining(ids));
+		// As ProjectDirectory.archiveProject does it: the trigger archives the topics in that statement.
+		db.prepare(
+			"UPDATE projects SET archived_at = COALESCE(archived_at, '2026-01-01 00:00:00') WHERE project_id = ?",
+		).run(pid);
+		const archived = (conv: string) =>
+			(
+				db.prepare("SELECT archived_at FROM conversations WHERE id = ?").get(conv) as {
+					archived_at: string | null;
+				}
+			).archived_at;
+		expect(archived(a)).toEqual(expect.any(String));
+		expect(archived(b)).toEqual(expect.any(String));
+		const after = await box();
+		expect(listed(after)).not.toContain(ids[0]);
+		expect(listed(after)).not.toContain(ids[1]);
+		expect(after.totals.results).toBe(before.totals.results - 2);
+
+		// Earlier data: a topic left live in a project archived before the trigger
+		// (inserted after the archive: no trigger fires). The inbox already skips
+		// it; the migration archives it, and running it again changes nothing.
+		db.prepare(
+			"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, ?, 'Viejo', ?, 'h')",
+		).run("e0000000-0000-4000-8000-300000000099", OWNER, pid, "cr-batch-arch-old");
+		const old = "e0000000-0000-4000-8000-300000000099";
+		const oldResult = unseen(old);
+		expect(archived(old)).toBeNull();
+		expect(listed(await box())).not.toContain(oldResult);
+		const { MIGRATIONS } = await import("../db.js");
+		const v36 = MIGRATIONS.find((m) => m.version === 36);
+		await v36?.apply();
+		expect(archived(old)).toEqual(expect.any(String));
+		const at = archived(old);
+		await v36?.apply();
+		expect(archived(old)).toBe(at);
+		// «Marcar todo como visto» never touches them either.
+		expect((await call(owner, "POST", "/conversations/read", {})).body.done).not.toContain(old);
+	});
+
+	it("the inbox: real totals past the page of 200, and the tasks awaiting the person per project", async () => {
+		const many = Array.from({ length: 205 }, () => msg(t[4], "uncertain"));
+		db.prepare(
+			`INSERT INTO tasks (owner_user_id, project_id, title, status, created_by, updated_by)
+			 VALUES (?, ?, 'revisar', 'review', 'owner', 'owner')`,
+		).run(OWNER, PB);
+		const box = (await call(owner, "GET", "/inbox")).body;
+		expect(box.action.interrupted).toHaveLength(200);
+		expect(box.totals.interrupted).toBe(205);
+		expect(box.tasksAwaiting).toContainEqual({ projectId: PB, count: 1 });
+		expect(box.count).toBe(
+			box.totals.questions + box.totals.interrupted + box.totals.tasksAwaiting,
+		);
+		expect(box.totals.results).toBeGreaterThanOrEqual(box.results.length);
+		// An archived project's tasks are not waiting for anyone.
+		db.prepare(
+			"UPDATE projects SET archived_at = '2026-01-01T00:00:00.000Z' WHERE project_id = ?",
+		).run(PB);
+		expect(
+			(await call(owner, "GET", "/inbox")).body.tasksAwaiting.find(
+				(x: { projectId: string }) => x.projectId === PB,
+			),
+		).toBeUndefined();
+		db.prepare("UPDATE projects SET archived_at = NULL WHERE project_id = ?").run(PB);
+		expect((await call(owner, "POST", "/messages/review", { ids: many })).body.done).toHaveLength(
+			205,
+		);
+	});
+});
+
+describe("project secrets (#892)", () => {
+	const PS = "p-secrets";
+	const PO = "p-secrets-other";
+	const VALUE = "demo-Pa55word-xyz";
+	const SIDS: Record<string, string> = {
+		sec: "f2000000-0000-4000-8000-000000000001",
+		lejano: "f2000000-0000-4000-8000-000000000002",
+		sec2: "f2000000-0000-4000-8000-000000000003",
+	};
+	const frames: string[] = [];
+	const responses: string[] = [];
+	/** Every owner-route answer is kept: none may carry a value. */
+	const ownerCall = async (method: string, path: string, body?: unknown) => {
+		const r = await call(owner, method, path, body);
+		responses.push(JSON.stringify(r.body));
+		return r;
+	};
+	// Claims are closed for good by the idle-runners describe (stopWaiting), so a
+	// run is written as the claim leaves it.
+	const claim = async (agent: string) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, slot, started_at, attempts)
+					 VALUES (?, 'owner', ?, 'request', 'usá el secreto', 'running', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1)`,
+				)
+				.run(OWNER, agent).lastInsertRowid,
+		);
+	const finish = (_agent: string, id: number) =>
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(id);
+
+	beforeAll(async () => {
+		acp.onEvent((_o, ev) => frames.push(JSON.stringify(ev)));
+		for (const [pid, n] of [
+			[PS, "Secretos"],
+			[PO, "Otro"],
+		])
+			db.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, ?, ?, 'h')",
+			).run(pid, OWNER, n, `c-${pid}`);
+		for (const [name, sid] of Object.entries(SIDS)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			const a = await acp.create(sid, OWNER, name, { projectId: name === "lejano" ? PO : PS });
+			tokens[name] = acp.tokenFor(a.agent_id);
+		}
+	});
+
+	it("v34; the person creates, lists, replaces and deletes by name — never sees a value", async () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 34").get()).toBeTruthy();
+		const c = await ownerCall("POST", `/projects/${PS}/secrets`, {
+			name: "DEMO_PASS",
+			value: VALUE,
+		});
+		expect(c.status).toBe(201);
+		expect(c.body).toEqual({
+			name: "DEMO_PASS",
+			createdAt: expect.any(String),
+			updatedAt: expect.any(String),
+		});
+		expect(
+			(await ownerCall("POST", `/projects/${PS}/secrets`, { name: "DEMO_PASS", value: "x" })).body
+				.error,
+		).toBe("secret-exists");
+		for (const name of [
+			"lower",
+			"PATH",
+			"LD_PRELOAD",
+			"NODE_OPTIONS",
+			"ST_URL",
+			"ST_TOKEN",
+			"_X",
+			"A-B",
+			3,
+		])
+			expect(
+				(await ownerCall("POST", `/projects/${PS}/secrets`, { name, value: "x" })).status,
+			).toBe(400);
+		expect(
+			(await ownerCall("POST", `/projects/${PS}/secrets`, { name: "EMPTY", value: "" })).body.error,
+		).toBe("invalid-value");
+		expect(
+			(await ownerCall("GET", `/projects/${PS}/secrets`)).body.map((x: { name: string }) => x.name),
+		).toEqual(["DEMO_PASS"]);
+		const before = c.body.updatedAt;
+		const r = await ownerCall("PUT", `/projects/${PS}/secrets/DEMO_PASS`, { value: `${VALUE}-2` });
+		expect(r.status).toBe(200);
+		expect(r.body.updatedAt >= before).toBe(true);
+		await ownerCall("PUT", `/projects/${PS}/secrets/DEMO_PASS`, { value: VALUE });
+		expect((await ownerCall("PUT", `/projects/${PS}/secrets/NOPE`, { value: "x" })).status).toBe(
+			404,
+		);
+		await ownerCall("POST", `/projects/${PS}/secrets`, {
+			name: "TMP_TOKEN",
+			value: "temporary-123",
+		});
+		expect((await ownerCall("DELETE", `/projects/${PS}/secrets/TMP_TOKEN`)).status).toBe(204);
+		expect((await ownerCall("DELETE", `/projects/${PS}/secrets/TMP_TOKEN`)).status).toBe(404);
+		// Only the person, only their live project.
+		expect((await call(as("sec"), "GET", `/projects/${PS}/secrets`)).status).toBe(403);
+		expect((await call({ user: OTHER }, "GET", `/projects/${PS}/secrets`)).status).toBe(404);
+		expect(
+			(await call({ user: OTHER }, "POST", `/projects/${PS}/secrets`, { name: "X", value: "y" }))
+				.status,
+		).toBe(404);
+		// At rest: ciphertext only.
+		const row = db
+			.prepare("SELECT * FROM project_secrets WHERE name = 'DEMO_PASS'")
+			.get() as Record<string, string>;
+		expect(Object.values(row).join("|")).not.toContain(VALUE);
+	});
+
+	it("an agent of the project reads the values only while a message of its session runs", async () => {
+		expect((await call(as("sec"), "GET", "/secrets/values")).body.error).toBe("execution-ended");
+		expect((await call(owner, "GET", "/secrets/values")).status).toBe(403);
+		const id = await claim("sec");
+		expect((await call(as("sec"), "GET", "/secrets")).body).toEqual(["DEMO_PASS"]);
+		expect((await call(as("sec"), "GET", "/secrets/values")).body).toEqual({ DEMO_PASS: VALUE });
+		expect((await call(as("sec"), "GET", "/secrets/values?only=DEMO_PASS")).body).toEqual({
+			DEMO_PASS: VALUE,
+		});
+		const miss = await call(as("sec"), "GET", "/secrets/values?only=DEMO_PASS,NOPE");
+		expect(miss.status).toBe(404);
+		expect(miss.body).toEqual({ error: "secret-not-found", names: ["NOPE"] });
+		expect((await call(as("sec"), "GET", "/secrets/values?only=bad")).status).toBe(400);
+		// The real CLI: names only; run puts them in the command's environment, exit code through.
+		const list = await stCli("sec", "secret", "list");
+		expect(list.out.trim()).toBe("DEMO_PASS");
+		const run = await stCli(
+			"sec",
+			"secret",
+			"run",
+			"--only",
+			"DEMO_PASS",
+			"--",
+			"sh",
+			"-c",
+			`test "$DEMO_PASS" = "${VALUE}" && exit 7`,
+		);
+		expect(run.code).toBe(7);
+		expect(run.out + run.err).not.toContain(VALUE);
+		await finish("sec", id);
+		// The message ended: a process that outlived it gets nothing.
+		expect((await call(as("sec"), "GET", "/secrets/values")).body.error).toBe("execution-ended");
+		expect((await stCli("sec", "secret", "run", "--", "true")).code).toBe(1);
+	});
+
+	it("another project's agent, one without a live project, the runner's credential: nothing", async () => {
+		const id = await claim("lejano");
+		const r = await call(as("lejano"), "GET", "/secrets/values?only=DEMO_PASS");
+		expect(r.status).toBe(404);
+		expect((await call(as("lejano"), "GET", "/secrets/values")).body).toEqual({});
+		db.prepare(
+			"UPDATE projects SET archived_at = '2026-01-01T00:00:00.000Z' WHERE project_id = ?",
+		).run(PO);
+		expect((await call(as("lejano"), "GET", "/secrets/values")).body.error).toBe("no-project");
+		db.prepare("UPDATE projects SET archived_at = NULL WHERE project_id = ?").run(PO);
+		await finish("lejano", id);
+		// The runner's own credential reaches only the runner routes.
+		const res = await realFetch(`${base}/secrets/values`, {
+			headers: { authorization: `Bearer ${tokens.sec}` },
+		});
+		expect(res.status).toBe(403);
+	});
+
+	it("archiving a project deletes its secrets in the same statement; another project's stay", async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-sec-arch', ?, 'A', 'c-p-sec-arch', 'h')",
+		).run(OWNER);
+		await ownerCall("POST", "/projects/p-sec-arch/secrets", {
+			name: "OLD_PASS",
+			value: "archived-value-1",
+		});
+		const count = (pid: string) =>
+			(
+				db.prepare("SELECT COUNT(*) AS n FROM project_secrets WHERE project_id = ?").get(pid) as {
+					n: number;
+				}
+			).n;
+		const kept = count(PS);
+		expect(count("p-sec-arch")).toBe(1);
+		db.prepare(
+			"UPDATE projects SET archived_at = COALESCE(archived_at, '2026-01-01T00:00:00.000Z') WHERE project_id = 'p-sec-arch'",
+		).run();
+		expect(count("p-sec-arch")).toBe(0);
+		expect(count(PS)).toBe(kept);
+	});
+
+	it("redaction (PR2): every place an agent's text enters stores and publishes `[secreto:NAME]`", async () => {
+		const SECRET = "s3cr3t-value-for-redaction";
+		const SHORT = "abc1234"; // under 8: never redacted
+		await ownerCall("POST", `/projects/${PS}/secrets`, { name: "API_KEY", value: SECRET });
+		await ownerCall("POST", `/projects/${PS}/secrets`, { name: "API", value: SECRET.slice(0, 12) });
+		await ownerCall("POST", `/projects/${PS}/secrets`, { name: "PIN", value: SHORT });
+		const said = `uso ${SECRET} y ${SHORT}`;
+		const want = `uso [secreto:API_KEY] y ${SHORT}`;
+		const msgRow = (id: number) =>
+			db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id) as Record<string, string>;
+
+		// 1. A send (st send), from the session of the message it runs.
+		const run = await claim("sec");
+		const sent = await call(as("sec"), "POST", "/messages", { to: "sec2", body: said });
+		expect(sent.status).toBe(201);
+		expect(msgRow(sent.body.id).body).toBe(want);
+		// 2. A question to the person (AskUserQuestion), its request JSON.
+		const q = await call(as("sec"), "POST", "/runner/questions", {
+			messageId: run,
+			request: { message: said, requestedSchema: { properties: { a: { title: SECRET } } } },
+		});
+		expect(q.status).toBe(201);
+		expect(q.body.request).not.toContain(SECRET);
+		expect(JSON.parse(q.body.request).message).toBe(want);
+		db.prepare("UPDATE agent_questions SET state = 'withdrawn' WHERE id = ?").run(q.body.id);
+		// 3. Live activity (/ws/acp and what the feeds retain).
+		const at = frames.length;
+		expect(
+			(
+				await call(as("sec"), "POST", "/runner/activity", {
+					events: [{ kind: "text", text: said }],
+				})
+			).status,
+		).toBe(204);
+		expect(frames.slice(at).join("")).toContain("[secreto:API_KEY]");
+		const secId = (
+			db.prepare("SELECT agent_id FROM acp_agents WHERE name = 'sec'").get() as { agent_id: string }
+		).agent_id;
+		expect(JSON.stringify(acp.activitySince(secId))).toContain("[secreto:API_KEY]");
+		expect(JSON.stringify(acp.activitySince(secId))).not.toContain(SECRET);
+		// 4. A task's title, description and blocked reason, written by an agent.
+		const t = await call(as("sec"), "POST", "/tasks", { title: said, description: said });
+		expect(t.status).toBeLessThan(300);
+		const task = t.body.task ?? t.body;
+		expect([task.title, task.description]).toEqual([want, want]);
+		db.prepare("UPDATE tasks SET assignee = 'sec' WHERE id = ?").run(task.id);
+		const linked = await call(as("sec"), "POST", `/tasks/${task.id}/links`, {
+			version: task.version,
+			kind: "external",
+			ref: said,
+		});
+		expect(linked.status).toBeLessThan(300);
+		expect(
+			(
+				db
+					.prepare("SELECT ref FROM task_links WHERE task_id = ? AND kind = 'external'")
+					.get(task.id) as { ref: string }
+			).ref,
+		).toBe(want);
+		const pr = await call(as("sec"), "POST", `/tasks/${task.id}/links`, {
+			version: (await call(owner, "GET", `/tasks/${task.id}`)).body.task.version,
+			kind: "pr",
+			ref: `https://preview.test/?token=${SECRET}`,
+		});
+		expect(pr.status).toBeLessThan(300);
+		expect(
+			(
+				db.prepare("SELECT ref FROM task_links WHERE task_id = ? AND kind = 'pr'").get(task.id) as {
+					ref: string;
+				}
+			).ref,
+		).toBe("https://preview.test/?token=[secreto:API_KEY]");
+		const cur = (await call(owner, "GET", `/tasks/${task.id}`)).body.task;
+		const blocked = await call(as("sec"), "PATCH", `/tasks/${task.id}`, {
+			version: cur.version,
+			blockedReason: said,
+		});
+		expect(blocked.status).toBe(200);
+		expect((blocked.body.task ?? blocked.body).blockedReason).toBe(want);
+		// 5. The result, before the UPDATE: the person's message and its row.
+		const res = await call(as("sec"), "POST", `/runner/messages/${run}/result`, {
+			state: "done",
+			text: said,
+		});
+		expect(res.status).toBe(200);
+		expect(msgRow(run).result_text).toBe(want);
+		// 6. An agent's request answered: the reply the trigger copies is redacted too.
+		const consult = Number(sent.body.id);
+		db.prepare(
+			"UPDATE agent_messages SET state = 'running', slot = 1, started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), attempts = 1 WHERE id = ?",
+		).run(consult);
+		await call(as("sec2"), "POST", `/runner/messages/${consult}/result`, {
+			state: "done",
+			text: said,
+		});
+		const reply = db
+			.prepare("SELECT * FROM agent_messages WHERE reply_to = ? AND kind = 'reply'")
+			.get(consult) as Record<string, string>;
+		expect(reply.body).toContain("[secreto:API_KEY]");
+		expect(reply.body).not.toContain(SECRET);
+		// 7. The recovery report of an interrupted run, and its note.
+		const cut = await claim("sec");
+		const rep = await call(as("sec"), "POST", `/runner/messages/${cut}/interrupted`, {
+			note: `cortado ${SECRET}`,
+			body: said,
+		});
+		expect(rep.status).toBe(200);
+		expect(msgRow(rep.body.id).body).toBe(want);
+		expect(msgRow(cut).note).toBe("cortado [secreto:API_KEY]");
+		finish("sec", rep.body.id);
+		// 7b. The runner's note when it releases a run (adapter error text).
+		const freed = await claim("sec");
+		await call(as("sec"), "POST", `/runner/messages/${freed}/release`, {
+			note: `adapter: ${SECRET}`,
+		});
+		expect(msgRow(freed).note).toBe("adapter: [secreto:API_KEY]");
+		finish("sec", freed);
+		// 8. An edit of a message that waits.
+		const pending = await call(owner, "POST", "/messages", { to: "sec2", body: "texto" });
+		const ed = await call(owner, "POST", `/messages/${pending.body.id}/edit`, { body: said });
+		expect(ed.body.body).toBe(want);
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done' WHERE to_id = 'sec2' AND state = 'pending'",
+		).run();
+		// A row that does not decrypt (its tag altered) is left out, loudly: the
+		// writes go on, and the other values are still redacted.
+		const good = db.prepare("SELECT * FROM project_secrets WHERE name = 'API_KEY'").get() as Record<
+			string,
+			string
+		>;
+		db.prepare(
+			"INSERT INTO project_secrets (project_id, owner_user_id, name, ciphertext, iv, tag) VALUES (?, ?, 'BROKEN', ?, ?, ?)",
+		).run(PS, OWNER, good.ciphertext, good.iv, Buffer.alloc(16, 1).toString("base64"));
+		// A replaced value is redacted from the next write on; the old one no longer.
+		await ownerCall("PUT", `/projects/${PS}/secrets/API_KEY`, { value: "brand-new-value-42" });
+		const run2 = await claim("sec");
+		const again = await call(as("sec"), "POST", "/messages", {
+			to: "sec2",
+			body: "brand-new-value-42 / s3cr3t-value",
+		});
+		expect(msgRow(again.body.id).body).toBe("[secreto:API_KEY] / [secreto:API]");
+		finish("sec", run2);
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done' WHERE to_id = 'sec2' AND state = 'pending'",
+		).run();
+
+		// Nowhere in the messages, the questions or any frame.
+		const stored = JSON.stringify(
+			db
+				.prepare("SELECT body, result_text, note FROM agent_messages WHERE owner_user_id = ?")
+				.all(OWNER),
+		);
+		for (const text of [
+			stored,
+			JSON.stringify(db.prepare("SELECT request FROM agent_questions").all()),
+			JSON.stringify(db.prepare("SELECT ref FROM task_links").all()),
+			JSON.stringify(db.prepare("SELECT title, description, blocked_reason FROM tasks").all()),
+			...frames,
+		]) {
+			expect(text).not.toContain(SECRET);
+			expect(text).not.toContain("brand-new-value-42");
+		}
+		for (const n of ["API_KEY", "API", "PIN", "BROKEN"])
+			await ownerCall("DELETE", `/projects/${PS}/secrets/${n}`);
+	});
+
+	it("deleted: the next run no longer has it; no value in any owner answer nor any /ws/acp frame", async () => {
+		const id = await claim("sec");
+		await ownerCall("DELETE", `/projects/${PS}/secrets/DEMO_PASS`);
+		expect((await call(as("sec"), "GET", "/secrets/values")).body).toEqual({});
+		await finish("sec", id);
+		for (const text of [...responses, ...frames]) {
+			expect(text).not.toContain(VALUE);
+			expect(text).not.toContain("temporary-123");
+		}
+		expect(frames.length).toBeGreaterThan(0);
 	});
 });
 
