@@ -77,7 +77,7 @@ nas_root() {
 # may only read a finished copy, and it must create nothing next to it. Never point this at DB_DIR.
 verify_local() {
 	python3 -I - "$1" <<'PY'
-import glob, gzip, hashlib, json, os, re, sqlite3, sys, tarfile
+import glob, gzip, hashlib, json, os, re, sqlite3, sys, tarfile, zlib
 from urllib.parse import quote
 d = sys.argv[1]
 m = json.load(open(os.path.join(d, "manifest.json")))
@@ -100,6 +100,10 @@ for t, n in m["tables"].items():
     ident = t.replace('"', '""')
     rows = con.execute(f'SELECT COUNT(*) FROM "{ident}"').fetchone()[0]
     assert rows == n, f"{t}: {rows} rows, manifest says {n}"
+# The shared files the snapshot names (v35+): what a restore will demand (backup.ts preflightShared).
+named = set()
+if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_files'").fetchone():
+    named = {r[0] for r in con.execute("SELECT DISTINCT sha256 FROM shared_files")}
 con.close()
 ws = os.path.join(d, "workspaces")
 have = sorted(os.listdir(ws)) if os.path.isdir(ws) else []
@@ -112,18 +116,38 @@ for sid, w in m.get("workspaces", {}).items():
             pass
 assert os.path.isfile(os.path.join(d, "REVOKED_ALL")) == (m.get("globalRevocation") is True), "REVOKED_ALL differs from the manifest"
 # shared.tar.gz (#894) exists iff the manifest declares it, with its bytes and exactly `fileCount` regular
-# `.shared/<sha256>` members — the same shape restore demands before it writes anything. `missing` lists
-# files already lost when the backup ran: tolerated, but it must be a list of sha256.
+# `.shared/<sha256>` members whose content hashes to their name, the gzip read to its end (CRC) — the
+# same rules restore applies before it writes anything. `missing` lists files already lost when the
+# backup ran: tolerated, but it must be a list of sha256. And every sha the database names must be in
+# the tarball or in `missing`: else no build restores the backup (a nightly of an older build on a
+# database that already has shared files — a rollback — fails here, before retention removes anything).
 sh, shp = m.get("shared"), os.path.join(d, "shared.tar.gz")
 assert os.path.isfile(shp) == (sh is not None), "shared.tar.gz differs from the manifest"
+have, miss = set(), []
 if sh is not None:
     assert os.path.getsize(shp) == sh["tarBytes"], "shared.tar.gz: size"
-    with tarfile.open(shp, "r:gz") as tf:
-        members = tf.getmembers()
-    assert all(t.isfile() and re.fullmatch(r"\.shared/[0-9a-f]{64}", t.name) for t in members), "shared.tar.gz: a member is not a .shared/<sha256> file"
-    assert len(members) == sh["fileCount"], f"shared.tar.gz: {len(members)} files, manifest says {sh['fileCount']}"
+    count = 0
+    try:
+        with tarfile.open(shp, "r:gz") as tf:
+            for t in tf:
+                assert t.isfile() and re.fullmatch(r"\.shared/[0-9a-f]{64}", t.name), "shared.tar.gz: a member is not a .shared/<sha256> file"
+                f = tf.extractfile(t)
+                fh = hashlib.sha256()
+                while b := f.read(1 << 20):
+                    fh.update(b)
+                assert fh.hexdigest() == t.name[8:], f"shared.tar.gz: {t.name} does not hash to its name"
+                have.add(t.name[8:])
+                count += 1
+        with gzip.open(shp, "rb") as g:
+            while g.read(1 << 20):
+                pass
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
+        raise AssertionError(f"shared.tar.gz: unreadable ({type(e).__name__}: {e})")
+    assert count == sh["fileCount"], f"shared.tar.gz: {count} files, manifest says {sh['fileCount']}"
     miss = sh.get("missing", [])
     assert isinstance(miss, list) and all(isinstance(s, str) and re.fullmatch(r"[0-9a-f]{64}", s) for s in miss), "shared: missing is not a list of sha256"
+lack = named - have - set(miss)
+assert not lack, f"shared: the database names {len(lack)} shared file(s) neither in shared.tar.gz nor in manifest.shared.missing — no build restores this backup (an older build's backup during a rollback?)"
 print(f"tables {len(m['tables'])} workspaces {len(m.get('workspaces', {}))} shared {sh['fileCount'] if sh else 0} schema {m.get('schemaVersion')}")
 PY
 }

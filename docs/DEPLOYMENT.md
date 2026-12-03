@@ -519,13 +519,19 @@ docker compose exec app npm run shared:collect                # what it would re
 docker compose exec app npm run shared:collect -- --write
 ```
 
-**`.shared` on a rollback to a build without shared files.** The directory
-`<WORKSPACE_ROOT>/.shared` stays on disk: the older backend neither reads nor removes it, and its
-`npm run backup` does **not** carry it (no `shared.tar.gz`, no `manifest.shared`). So, from the rollback on:
+**`.shared` on a rollback to a build without shared files.** Do not touch
+`<WORKSPACE_ROOT>/.shared`: the older backend neither reads nor removes it, and once the newer build is
+up again the shared files read as before, with nothing restored. **While the rollback lasts, the only
+restore point is the newest backup taken by the newer build** (it carries `shared.tar.gz`):
 
-- the only copies of those files are `.shared` itself and the backups taken **before** the rollback
-  (by the newer build), which carry `shared.tar.gz`. Keep at least the newest of those, on the host and
-  on the NAS, for as long as you might restore it;
+- take it out of retention, on the host and on the NAS, until the newer build is back. With at least
+  one shared file in the database, the older build's `npm run backup` writes no `shared.tar.gz`, and
+  neither build restores that backup (the older one: schema newer than its code; the newer one: the
+  database names shared files the backup lacks — no `--force` for it);
+- for that reason `ops/backup/st-backup-nas.sh` refuses to publish such a backup: **during the rollback
+  every nightly fails on purpose**, with its alert, and since the run fails before retention, nothing is
+  removed from the NAS. Copy the restore point aside by hand if you want it out of the nightly's
+  directory altogether;
 - do not delete `.shared`, nor any file in it, by hand. Its names are sha256, not owners: nothing tells
   which file a restore will need;
 - if the rollback also restored the pre-deploy database, its rows name none of those files. Going
