@@ -240,6 +240,19 @@ which skips the CORS preflight, is not parsed); a closed work's worktree is
 not written. An answer the backend could not read is `outcome-unknown`:
 the client re-reads before deciding.
 
+Creating, renaming, deleting and uploading into a folder go through the
+same script and the same two steps (resolve → denylist on what resolved →
+the change on a pinned directory fd): create is `O_EXCL`/`mkdir`, never
+over an entry; rename is `renameat2(RENAME_NOREPLACE)` with both sides
+resolved and checked, inside one root (the workspace or one work, never
+across); delete removes a symlink itself, never its target, a directory
+only when empty unless `recursive=true`, and refuses a whole tree that
+holds a `.git` or `.st` anywhere (`shutil.rmtree` walks by fds without
+following links). The root itself can't be named. An upload lands in the
+host's upload temp dir (never the workspace), ownership checked before
+multer reads a byte, and goes into the container on stdin with its length
+and sha256.
+
 ## Git Changes view
 
 `GET /api/sessions/:id/git/{status,diff,log}` show a repository's branch,
