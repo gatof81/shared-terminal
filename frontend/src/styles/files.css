@@ -199,7 +199,7 @@ span.files-crumb {
   cursor: pointer;
 }
 .files-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: color-mix(in srgb, var(--c-text) 4%, transparent);
 }
 .files-row:focus-visible {
   outline: 1px solid var(--c-accent);
@@ -489,7 +489,7 @@ span.files-crumb {
 .md-root .md-code {
   font-family: var(--font-mono);
   font-size: 0.85em;
-  background: rgba(110, 118, 129, 0.25);
+  background: rgba(var(--c-muted-rgb), 0.2);
   padding: 0.1em 0.35em;
   border-radius: var(--radius-xs);
 }
