@@ -272,3 +272,47 @@ test.describe("ACP composer: the keys", () => {
 		expect(sent.n).toBe(0);
 	});
 });
+
+test.describe("ACP composer: the @ suggestions for a screen reader (A11Y-13, DEC-27)", () => {
+	test.beforeEach(({ backend }) => {
+		backend.enableAcp();
+		backend.enableConversations();
+	});
+
+	test("a textbox with aria-autocomplete, never aria-expanded; a live count; Escape empties it", async ({
+		app,
+		page,
+	}) => {
+		const { input } = await openTopic(page, app);
+		const status = page.locator(`${P} .acp-chat-composer [role="status"].visually-hidden`).last();
+		await expect(input).toHaveAttribute("aria-autocomplete", "list");
+		await expect(input).not.toHaveAttribute("role", "combobox");
+		await input.click();
+		await input.pressSequentially("hola @ar");
+		const menu = page.locator(`${P} .acp-mention-menu`);
+		await expect(menu).toBeVisible();
+		await expect(input).not.toHaveAttribute("aria-expanded", /.*/);
+		await expect(input).toHaveAttribute("aria-controls", (await menu.getAttribute("id"))!);
+		const active = await input.getAttribute("aria-activedescendant");
+		await expect(page.locator(`#${active}`)).toBeVisible();
+		await expect(status).toHaveText("1 agente coincide. Enter para elegir.");
+
+		// «Todo el equipo» counts as one more (the topic's team: @arq and @dev).
+		await input.fill("");
+		await input.pressSequentially("@");
+		await expect(page.locator(`${P} .acp-mention-row`)).toHaveCount(3);
+		await expect(status).toHaveText("3 opciones. Flechas para elegir, Enter para insertar.");
+
+		await input.pressSequentially("zz");
+		await expect(menu).toBeHidden();
+		await expect(status).toHaveText("Ningún agente coincide.");
+
+		await input.fill("");
+		await input.pressSequentially("@d");
+		await expect(menu).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(menu).toBeHidden();
+		await expect(status).toHaveText("");
+		await expect(input).not.toHaveAttribute("aria-activedescendant", /.*/);
+	});
+});

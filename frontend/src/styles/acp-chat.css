@@ -45,6 +45,14 @@
 .acp-set-ctl .acp-effort-note {
 	flex-basis: 100%;
 }
+/* A save that failed, under its field (CMP-16). */
+.acp-set-error {
+	flex-basis: 100%;
+	margin: var(--s-1) 0 0;
+	color: var(--c-err-text);
+	font-size: var(--fs-s);
+	line-height: var(--lh-ui);
+}
 .acp-settings .acp-chat-notice {
 	margin-top: 10px;
 	border: 1px solid rgba(var(--c-warn-rgb), 0.5);

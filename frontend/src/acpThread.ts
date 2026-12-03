@@ -324,6 +324,14 @@ export class AcpThread {
 	/** The `@` menu over the field: the team and its agents, filtered by what is typed. */
 	private readonly mentionList = el("div", "acp-mention-menu");
 	private mention: { start: number; query: string; active: number } | null = null;
+	/**
+	 * How many suggestions the `@` list has, said by a screen reader (A11Y-13):
+	 * its own live region, apart from sendStatus so neither cuts the other,
+	 * written 400 ms after the count last changed — not on every key.
+	 */
+	private readonly mentionStatus = el("span", "visually-hidden");
+	private mentionSaid = -1;
+	private mentionTimer: ReturnType<typeof setTimeout> | undefined;
 	/** A topic's title by id, for «ocupado en «X»» (the rail knows the project's). */
 	titleOf: (id: string) => string | null = () => null;
 	/** Whether an agent's session is known not to be running. */
@@ -411,6 +419,8 @@ export class AcpThread {
 		errorLine.append(this.errorEl, this.recoverBtn);
 		this.sendStatus.setAttribute("role", "status");
 		this.sendStatus.setAttribute("aria-live", "polite");
+		this.mentionStatus.setAttribute("role", "status");
+		this.mentionStatus.setAttribute("aria-live", "polite");
 		this.buildToRow();
 		this.composer.append(
 			this.toLine,
@@ -421,6 +431,7 @@ export class AcpThread {
 			errorLine,
 			this.sendStatus,
 			...this.tray.hiddenParts,
+			this.mentionStatus,
 		);
 		// A tap on Enviar, a mention or "↓ N nuevos" must not take the focus from the field:
 		// on a phone that blur closes the keyboard, the layout grows back (the
@@ -2277,6 +2288,10 @@ export class AcpThread {
 		if (!topic || !writable) this.closeMention();
 		this.tray.clipBtn.hidden = !topic;
 		this.tray.setEnabled(topic && writable);
+		// The field stays a multi-line textbox that offers a list (DEC-27): no
+		// combobox role, and never aria-expanded, which a textbox may not have.
+		if (topic && writable) this.input.setAttribute("aria-autocomplete", "list");
+		else this.input.removeAttribute("aria-autocomplete");
 		const picks = topic && writable && this.agents.size > 0;
 		this.pickBtn.hidden = !picks;
 		// The surface's states (acp-chat.css): a refused send, locked.
@@ -2729,7 +2744,9 @@ export class AcpThread {
 	private renderMention(): void {
 		const opts = this.mentionOptions();
 		if (!this.mention || opts.length === 0) {
+			const none = this.mention !== null;
 			this.closeMention();
+			if (none) this.sayMentions(0, false);
 			return;
 		}
 		const active = Math.min(this.mention.active, opts.length - 1);
@@ -2753,17 +2770,41 @@ export class AcpThread {
 		this.mentionList.hidden = false;
 		this.closePicker(false);
 		this.input.setAttribute("aria-controls", this.mentionList.id);
-		this.input.setAttribute("aria-expanded", "true");
 		this.input.setAttribute("aria-activedescendant", rows[active]!.id);
+		this.sayMentions(
+			opts.length,
+			opts.some((o) => o.key === "*"),
+		);
+	}
+
+	/** The count of suggestions, for the live region; `n` 0 = the `@` matches nobody. */
+	private sayMentions(n: number, team: boolean): void {
+		if (n === this.mentionSaid) return;
+		this.mentionSaid = n;
+		clearTimeout(this.mentionTimer);
+		const text =
+			n === 0
+				? "Ningún agente coincide."
+				: team
+					? `${n} ${n === 1 ? "opción" : "opciones"}. ${n === 1 ? "Enter para elegir." : "Flechas para elegir, Enter para insertar."}`
+					: n === 1
+						? "1 agente coincide. Enter para elegir."
+						: `${n} agentes coinciden. Flechas para elegir, Enter para insertar.`;
+		this.mentionTimer = setTimeout(() => {
+			this.mentionStatus.textContent = text;
+		}, 400);
 	}
 
 	private closeMention(): void {
+		// Said even with the list already gone («Ningún agente coincide» has none).
+		clearTimeout(this.mentionTimer);
+		this.mentionSaid = -1;
+		this.mentionStatus.textContent = "";
 		if (!this.mention && this.mentionList.hidden) return;
 		this.mention = null;
 		this.mentionList.hidden = true;
 		this.mentionList.replaceChildren();
 		this.input.removeAttribute("aria-activedescendant");
-		this.input.removeAttribute("aria-expanded");
 		// A trailing mention left unfinished (Escape, blur) is judged now.
 		this.syncChips();
 	}
