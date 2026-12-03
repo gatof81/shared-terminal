@@ -331,7 +331,8 @@ function parseLinkTarget(
 
 /** A shared file's place (`opts.shared`): its text is the alt / name as written. */
 function sharedMarker(id: number, kind: "image" | "file", name: string): HTMLElement {
-	const m = el("span", "md-shared", `${kind === "image" ? "🖼" : "📄"} ${name}`);
+	// Until sharedMedia hydrates it (and in any view that does not): a word, not an icon.
+	const m = el("span", "md-shared", `${kind === "image" ? "Imagen" : "Archivo"}: ${name}`);
 	m.dataset.shared = String(id);
 	m.dataset.kind = kind;
 	m.dataset.name = name;
@@ -508,7 +509,7 @@ function renderInlineCtx(src: string, ctx: InlineCtx): Node[] {
 				const id = opts.shared ? sharedIdOf(target.url) : null;
 				if (id !== null) push(sharedMarker(id, "image", alt));
 				else {
-					const ph = el("span", "md-image", `🖼 ${alt || "image"}`);
+					const ph = el("span", "md-image", `Imagen: ${alt || "sin nombre"}`);
 					ph.title = target.url;
 					push(ph);
 				}

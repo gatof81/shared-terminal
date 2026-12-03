@@ -2472,6 +2472,44 @@ export async function fetchSharedBlob(id: number): Promise<Blob> {
 	}
 	return res.blob();
 }
+/** A shared file's record (the video frame's size before any download). */
+export const acpSharedMeta = (id: number) => acpJson<AcpSharedFile>(`/shared/${id}/meta`);
+
+/**
+ * A shared file's content with its progress (a video: up to 100 MB). Read
+ * by chunks so `onProgress(loaded, total)` can say how far it got; `total`
+ * is the response's Content-Length (null without one). Aborted by `signal`.
+ */
+export async function fetchSharedProgress(
+	id: number,
+	signal: AbortSignal,
+	onProgress: (loaded: number, total: number | null) => void,
+): Promise<Blob> {
+	const res = await apiFetch(`/acp/shared/${id}`, { signal });
+	if (!res.ok) {
+		const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+		throw new ApiCodeError(
+			`HTTP ${res.status}`,
+			typeof body.error === "string" ? body.error : null,
+			res.status,
+		);
+	}
+	const len = Number(res.headers.get("content-length"));
+	const total = Number.isFinite(len) && len > 0 ? len : null;
+	const type = res.headers.get("content-type") ?? "";
+	if (!res.body) return res.blob();
+	const reader = res.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let loaded = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		chunks.push(value);
+		loaded += value.byteLength;
+		onProgress(loaded, total);
+	}
+	return new Blob(chunks as BlobPart[], { type });
+}
 export const acpWorks = () => acpJson<AcpWork[]>("/works");
 /** A page of the project's board: the first, or the next of the open / the done tasks. */
 export const acpTasks = (

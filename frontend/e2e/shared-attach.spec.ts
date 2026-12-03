@@ -3,6 +3,8 @@
 // design's checks and refusals on the chip; the send waits for uploads and
 // takes text + files together (references at the end, `attachments`).
 
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS, solidPng } from "./mockBackend.js";
@@ -31,7 +33,7 @@ function seed(backend: MockBackend): void {
 	backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.recipients = { agents: ["dev"] };
 }
 
-async function attach(page: Page, files: F[]): Promise<void> {
+async function attach(page: Page, files: F[] | string[]): Promise<void> {
 	const chooser = page.waitForEvent("filechooser");
 	await page.getByRole("button", { name: "Adjuntar archivos" }).click();
 	await (await chooser).setFiles(files);
@@ -84,18 +86,38 @@ test.describe("attachments in the composer", () => {
 			.toEqual([{ ids: [1], body: "[solo.txt](shared:1)" }]);
 	});
 
-	test("checks before uploading: a type, 26 MB, more than 10", async ({ app, backend, page }) => {
+	test("checks before uploading: a type, 26 MB, a video past 100 MB, more than 10", async ({
+		app,
+		backend,
+		page,
+	}, info) => {
 		seed(backend);
+		// Past Playwright's 50 MB buffer: a sparse file on disk.
+		const larga = info.outputPath("larga.webm");
+		await fs.mkdir(path.dirname(larga), { recursive: true });
+		await fs.writeFile(larga, "");
+		await fs.truncate(larga, 101 * 1024 * 1024);
 		await app.login("alice", TOPIC);
 		await attach(page, [
 			{ name: "dump.sql", mimeType: "text/plain", buffer: Buffer.from("x") },
 			{ name: "grande.zip", mimeType: "application/zip", buffer: Buffer.alloc(26 * 1024 * 1024) },
 		]);
+		await attach(page, [larga]);
 		await expect(chips(page).nth(0)).toContainText(
-			"No se puede adjuntar este tipo. Se aceptan imágenes, PDF, Markdown, texto, JSON, CSV y ZIP.",
+			"No se puede adjuntar este tipo. Se aceptan imágenes, video (mp4, webm), PDF, Markdown, texto, JSON, CSV y ZIP.",
 		);
 		await expect(chips(page).nth(1)).toContainText("Pesa 26 MB; el máximo es 25 MB.");
+		await expect(chips(page).nth(2)).toContainText(
+			"Pesa 101 MB; el máximo para un video es 100 MB.",
+		);
 		expect(backend.uploads).toEqual([]);
+		await page.getByRole("button", { name: "Quitar larga.webm" }).click();
+		// A video of 30 MB is under its own cap: it uploads.
+		await attach(page, [
+			{ name: "corta.webm", mimeType: "video/webm", buffer: Buffer.alloc(30 * 1024 * 1024) },
+		]);
+		await expect.poll(() => backend.uploads.map((u) => u.name)).toEqual(["corta.webm"]);
+		await page.getByRole("button", { name: "Quitar corta.webm" }).click();
 		await field(page).fill("@dev hola");
 		await expect(send(page)).toBeDisabled();
 		await expect(
@@ -211,7 +233,7 @@ test.describe("attachments in the composer", () => {
 		await thread.dispatchEvent("dragenter", { dataTransfer: dt });
 		await expect(page.locator(`${ROOT} .acp-drop`)).toBeVisible();
 		await expect(page.locator(`${ROOT} .acp-drop`)).toHaveText(
-			"Soltá para adjuntar · hasta 10 archivos de 25 MB",
+			"Soltá para adjuntar · hasta 10 archivos (25 MB; video, 100 MB)",
 		);
 		await thread.dispatchEvent("drop", { dataTransfer: dt });
 		await expect(page.locator(`${ROOT} .acp-drop`)).toBeHidden();

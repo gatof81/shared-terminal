@@ -17,18 +17,30 @@
 
 import { type AcpSharedFile, ApiCodeError, acpDeleteShared, acpUploadShared } from "./api.js";
 import { showToast } from "./components/toast.js";
+import { fileIcon } from "./fileIcons.js";
 import { projectRouteHash } from "./router.js";
-import { ACCEPT_ATTR, ACCEPTED_EXT, extOf, formatBytes, typeLabel } from "./sharedRefs.js";
+import {
+	ACCEPT_ATTR,
+	ACCEPTED_EXT,
+	extOf,
+	formatBytes,
+	isVideoRef,
+	maxBytesFor,
+	middleCut,
+	typeLabel,
+} from "./sharedRefs.js";
 import { el } from "./ui.js";
 
-/** Per message (the backend's MAX_ATTACHMENTS) and per file (SHARED_MAX_BYTES). */
+/** Per message (the backend's MAX_ATTACHMENTS); per file: sharedRefs.maxBytesFor. */
 export const MAX_FILES = 10;
-export const MAX_BYTES = 25 * 1024 * 1024;
 const PARALLEL = 2;
 
 const TYPE_ERROR =
-	"No se puede adjuntar este tipo. Se aceptan imágenes, PDF, Markdown, texto, JSON, CSV y ZIP.";
-const tooBig = (size: number) => `Pesa ${formatBytes(size)}; el máximo es 25 MB.`;
+	"No se puede adjuntar este tipo. Se aceptan imágenes, video (mp4, webm), PDF, Markdown, texto, JSON, CSV y ZIP.";
+const tooBig = (size: number, name: string) =>
+	isVideoRef({ name, image: false })
+		? `Pesa ${formatBytes(size)}; el máximo para un video es ${formatBytes(maxBytesFor(name))}.`
+		: `Pesa ${formatBytes(size)}; el máximo es ${formatBytes(maxBytesFor(name))}.`;
 
 type Action = "retry" | "library";
 
@@ -63,16 +75,12 @@ export function pastedName(type: string, now = new Date()): string {
 	return `pegado-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}.${ext}`;
 }
 
-/** A name cut in the middle: the start and the extension stay readable. */
-export function middleCut(name: string, max = 28): string {
-	if (name.length <= max) return name;
-	const keep = max - 1;
-	const tail = Math.min(Math.ceil(keep / 2), 10);
-	return `${name.slice(0, keep - tail)}…${name.slice(-tail)}`;
-}
-
 /** What an upload refused says, and what can be done (fixed words, never the server's). */
-export function uploadError(err: unknown, size: number): { text: string; actions: Action[] } {
+export function uploadError(
+	err: unknown,
+	size: number,
+	name = "",
+): { text: string; actions: Action[] } {
 	const e = err as { status?: number; code?: string | null; body?: Record<string, unknown> };
 	const status = err instanceof ApiCodeError ? err.status : (e.status ?? 0);
 	const code = e.code ?? null;
@@ -91,7 +99,7 @@ export function uploadError(err: unknown, size: number): { text: string; actions
 			actions: ["library"],
 		};
 	}
-	if (status === 413) return { text: tooBig(size), actions: [] };
+	if (status === 413) return { text: tooBig(size, name), actions: [] };
 	if (status === 422 || code === "contains-secret")
 		return {
 			text: "Contiene el valor de un secreto del proyecto. Sacalo del archivo y volvé a adjuntarlo.",
@@ -121,7 +129,9 @@ export class AttachTray {
 		this.clipBtn.type = "button";
 		this.clipBtn.setAttribute("aria-label", "Adjuntar archivos");
 		this.clipBtn.title = "Adjuntar archivos";
-		this.clipBtn.append(el("span", "acp-cbtn-face", "📎"));
+		const face = el("span", "acp-cbtn-face");
+		face.append(fileIcon("clip"));
+		this.clipBtn.append(face);
 		this.picker.type = "file";
 		this.picker.multiple = true;
 		// No `capture`: on a phone it forces the camera and hides the gallery.
@@ -139,7 +149,7 @@ export class AttachTray {
 		this.drop.hidden = true;
 		this.drop.setAttribute("aria-hidden", "true");
 		this.drop.append(
-			el("span", "acp-drop-text", "Soltá para adjuntar · hasta 10 archivos de 25 MB"),
+			el("span", "acp-drop-text", "Soltá para adjuntar · hasta 10 archivos (25 MB; video, 100 MB)"),
 		);
 	}
 
@@ -250,7 +260,7 @@ export class AttachTray {
 			};
 			list.push(a);
 			if (!ACCEPTED_EXT.has(extOf(file.name))) this.fail(a, TYPE_ERROR, []);
-			else if (file.size > MAX_BYTES) this.fail(a, tooBig(file.size), []);
+			else if (file.size > maxBytesFor(file.name)) this.fail(a, tooBig(file.size, file.name), []);
 			else this.upload(a, this.key, this.conversationId);
 		}
 		this.render();
@@ -303,7 +313,7 @@ export class AttachTray {
 					},
 					(err) => {
 						if (cancelled) return;
-						const why = uploadError(err, a.file.size);
+						const why = uploadError(err, a.file.size, a.file.name);
 						this.fail(a, why.text, why.actions);
 					},
 				)
@@ -422,8 +432,9 @@ export class AttachTray {
 		chip.dataset.key = String(a.key);
 		const name = a.file.name;
 		if (a.state === "error") {
-			const warn = el("span", "acp-att-icon", "⚠");
+			const warn = el("span", "acp-att-icon");
 			warn.setAttribute("aria-hidden", "true");
+			warn.append(fileIcon("warn"));
 			chip.append(warn);
 		} else if (a.thumb) {
 			const img = el("img", "acp-att-thumb");

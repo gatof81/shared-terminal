@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { middleCut, pastedName, uploadError } from "./acpAttach.js";
+import { pastedName, uploadError } from "./acpAttach.js";
 import { ApiCodeError } from "./api.js";
+import { middleCut } from "./sharedRefs.js";
 
 describe("attachments' words", () => {
 	it("a pasted image's name", () => {
@@ -21,6 +22,9 @@ describe("attachments' words", () => {
 			Object.assign(new ApiCodeError("x", code, status), { body });
 		expect(uploadError(e(415, "unsupported-type"), 1).text).toMatch(
 			/^No se puede adjuntar este tipo/,
+		);
+		expect(uploadError(e(413, "too-large"), 131 * 1024 * 1024, "rec.webm").text).toBe(
+			"Pesa 131 MB; el máximo para un video es 100 MB.",
 		);
 		expect(uploadError(e(413, "too-large"), 31.2 * 1024 * 1024)).toEqual({
 			text: "Pesa 31,2 MB; el máximo es 25 MB.",

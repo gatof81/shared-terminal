@@ -510,7 +510,7 @@ describe("renderMarkdown — shared:<id> (#894)", () => {
 	it("without it (the Files preview) they stay a placeholder and a blocked link", () => {
 		const root = render("![P](shared:7) [r.pdf](shared:8)");
 		expect(root.querySelector(".md-shared")).toBeNull();
-		expect(root.querySelector(".md-image")?.textContent).toBe("🖼 P");
+		expect(root.querySelector(".md-image")?.textContent).toBe("Imagen: P");
 		expect(root.querySelector(".md-link-blocked")?.textContent).toBe("r.pdf");
 	});
 	it("a malformed id is not a reference", () => {

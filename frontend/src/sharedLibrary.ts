@@ -16,10 +16,11 @@ import {
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { fileIcon } from "./fileIcons.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
-import { lazyThumb } from "./sharedMedia.js";
-import { formatBytes, kindOf, type SharedRef, typeLabel } from "./sharedRefs.js";
+import { iconOf, lazyThumb } from "./sharedMedia.js";
+import { formatBytes, type SharedRef, typeLabel } from "./sharedRefs.js";
 import { forgetShared } from "./sharedStore.js";
 import { downloadShared, openShared } from "./sharedViewer.js";
 import { button, el, syncChildren } from "./ui.js";
@@ -180,13 +181,18 @@ function rowEl(f: Item): HTMLElement {
 		const img = el("img", "sl-thumb");
 		img.alt = "";
 		img.hidden = true;
-		const ph = el("span", "sl-icon", "🖼");
+		const ph = el("span", "sl-icon");
+		ph.append(fileIcon("image"));
 		face.append(img, ph);
 		lazyThumb(face, img, ref, (ok) => {
 			img.hidden = !ok;
 			ph.hidden = ok;
 		});
-	} else face.append(el("span", "sl-icon", kindOf(f.name) === "zip" ? "▣" : "📄"));
+	} else {
+		const icon = el("span", "sl-icon");
+		icon.append(fileIcon(iconOf(f.name)));
+		face.append(icon);
+	}
 	face.setAttribute("aria-hidden", "true");
 	const name = el("span", "sl-name", f.name);
 	const kind = el("span", "sl-kind", `${typeLabel(f.name)} · ${formatBytes(f.size)}`);

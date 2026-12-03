@@ -13,8 +13,10 @@
  * 300 px ahead), through sharedStore's queue of 3 and its cache by id.
  */
 
-import { type PersonPart, type SharedRef, typeLabel } from "./sharedRefs.js";
+import { type FileIconName, fileIcon } from "./fileIcons.js";
+import { isVideoRef, kindOf, type PersonPart, type SharedRef, typeLabel } from "./sharedRefs.js";
 import { cachedImage, type SharedImage, sharedImage } from "./sharedStore.js";
+import { videoFrame } from "./sharedVideo.js";
 import { canOpen, downloadShared, isGone, openImageViewer, openShared } from "./sharedViewer.js";
 import { el } from "./ui.js";
 
@@ -156,8 +158,8 @@ function imageFrame(ref: SharedRef, all: readonly SharedRef[], index: number): H
 	img.decoding = "async";
 	img.hidden = true;
 	const ph = el("span", "md-media-ph");
-	const icon = el("span", "md-media-icon", "🖼");
-	icon.setAttribute("aria-hidden", "true");
+	const icon = el("span", "md-media-icon");
+	icon.append(fileIcon("image"));
 	const phText = el("span", "md-media-text");
 	ph.append(icon, phText);
 	open.append(img, ph);
@@ -222,8 +224,9 @@ function imageStrip(
 		const img = el("img", "md-tile-img");
 		img.decoding = "async";
 		img.hidden = true;
-		const ph = el("span", "md-tile-ph", "🖼");
+		const ph = el("span", "md-tile-ph");
 		ph.setAttribute("aria-hidden", "true");
+		ph.append(fileIcon("image"));
 		tile.append(img, ph);
 		if (more) {
 			const plus = el("span", "md-tile-more", `+${more}`);
@@ -236,7 +239,7 @@ function imageStrip(
 			tile.dataset.state = s;
 			img.hidden = s !== "ok";
 			ph.hidden = s === "ok";
-			ph.textContent = s === "error" ? "↻" : s === "gone" ? "∅" : "🖼";
+			ph.replaceChildren(fileIcon(s === "error" || s === "gone" ? "warn" : "image"));
 			tile.title =
 				s === "error"
 					? `No se pudo cargar ${label} · Reintentar`
@@ -267,8 +270,9 @@ function linkBtn(text: string, onClick: () => void): HTMLButtonElement {
 /** A file that is not an image: type, name (never cut), «Abrir» (not for a ZIP) and «Descargar». */
 export function fileCard(ref: SharedRef): HTMLElement {
 	const card = el("div", "shared-card");
-	const type = el("span", "shared-card-type", typeLabel(ref.name));
+	const type = el("span", "shared-card-type");
 	type.setAttribute("aria-hidden", "true");
+	type.append(fileIcon(iconOf(ref.name)), el("span", undefined, typeLabel(ref.name)));
 	const main = el("div", "shared-card-main");
 	const name = ref.name || `compartido ${ref.id}`;
 	main.append(el("span", "shared-card-name", name));
@@ -290,6 +294,17 @@ export function fileCard(ref: SharedRef): HTMLElement {
 	return card;
 }
 
+/** The icon of a file by its name: image, video, archive (zip) or document. */
+export function iconOf(name: string): FileIconName {
+	const k = kindOf(name);
+	return k === "image" ? "image" : k === "video" ? "video" : k === "zip" ? "archive" : "document";
+}
+
+/** A file that is not an image: a video's frame, or a card. */
+function fileOrVideo(ref: SharedRef): HTMLElement {
+	return isVideoRef(ref) ? videoFrame(ref, whenNear) : fileCard(ref);
+}
+
 /** A run of references: images together (frame or strip), each other file a card. */
 function refsGroup(
 	refs: readonly SharedRef[],
@@ -300,7 +315,7 @@ function refsGroup(
 	const images = refs.filter((r) => r.image);
 	if (images.length === 1) out.push(imageFrame(images[0] as SharedRef, all, offset));
 	else if (images.length > 1) out.push(imageStrip(images, all, offset));
-	for (const r of refs) if (!r.image) out.push(fileCard(r));
+	for (const r of refs) if (!r.image) out.push(fileOrVideo(r));
 	return out;
 }
 
@@ -341,7 +356,7 @@ export function hydrateShared(root: HTMLElement): void {
 	for (const m of markers) {
 		if (done.has(m)) continue;
 		if (m.dataset.kind !== "image") {
-			m.replaceWith(fileCard(refOfMarker(m)));
+			m.replaceWith(fileOrVideo(refOfMarker(m)));
 			continue;
 		}
 		const p = m.parentElement;
