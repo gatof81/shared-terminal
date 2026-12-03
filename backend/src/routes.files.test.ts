@@ -1034,6 +1034,18 @@ describe("GET /fs/search", () => {
 		expect(link.results).toEqual([{ path: "out", type: "symlink" }]);
 	});
 
+	it("walks node_modules and dist last: the project's own matches come first", async () => {
+		await fs.mkdir(path.join(SESSION_ROOT, "node_modules", "pkg"), { recursive: true });
+		await fs.writeFile(path.join(SESSION_ROOT, "node_modules", "pkg", "match.js"), "");
+		await fs.mkdir(path.join(SESSION_ROOT, "zz"), { recursive: true });
+		await fs.writeFile(path.join(SESSION_ROOT, "zz", "match.js"), "");
+		const body = await (await call("search", { rawQuery: "q=match" })).json();
+		expect(body.results.map((r: { path: string }) => r.path)).toEqual([
+			"zz/match.js",
+			"node_modules/pkg/match.js",
+		]);
+	});
+
 	it("under ?path= only; bad q is 400; foreign is 404", async () => {
 		const body = await (await call("search", { rawQuery: "q=.ts&path=src/lib" })).json();
 		expect(body.results).toEqual([{ path: "src/lib/util.ts", type: "file" }]);
@@ -1087,6 +1099,34 @@ describe("GET /fs/archive", () => {
 		);
 		expect(await fs.readFile(path.join(dir, "src", "lib", "util.ts"), "utf8")).toBe("export {};\n");
 		expect(await fs.readFile(path.join(dir, "src", long), "utf8")).toBe("long name\n");
+	});
+
+	it("a client that leaves frees its download slot (one per person)", async () => {
+		await fs.writeFile(
+			path.join(SESSION_ROOT, "src", "big.bin"),
+			Buffer.alloc(32 * 1024 * 1024, 7),
+		);
+		const ac = new AbortController();
+		const first = await fetch(`${baseUrl}/api/sessions/${SESSION_ID}/fs/archive?path=src`, {
+			headers: { "x-test-user": OWNER },
+			signal: ac.signal,
+		});
+		expect(first.status).toBe(200);
+		const reader = first.body?.getReader();
+		await reader?.read();
+		ac.abort();
+		await vi.waitFor(
+			async () =>
+				expect((await call("archive", { rawQuery: "path=README.md&check=1" })).status).toBe(200),
+			{ timeout: 5000 },
+		);
+	});
+
+	it("an executable keeps its execute bit in the archive", async () => {
+		await fs.writeFile(path.join(SESSION_ROOT, "src", "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
+		const { dir } = await untar(await call("archive", { rawQuery: "path=src" }));
+		expect((await fs.stat(path.join(dir, "src", "run.sh"))).mode & 0o111).not.toBe(0);
+		expect((await fs.stat(path.join(dir, "src", "index.ts"))).mode & 0o111).toBe(0);
 	});
 
 	it("a selection: several paths, each under its own name", async () => {

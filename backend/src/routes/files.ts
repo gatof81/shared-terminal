@@ -28,6 +28,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { pipeline } from "node:stream/promises";
+import { createGzip } from "node:zlib";
 import type { Request, Response, Router } from "express";
 import express from "express";
 import multer from "multer";
@@ -35,7 +36,7 @@ import type { AuthedRequest } from "../auth.js";
 import { requireAuth } from "../auth.js";
 import { InFlightLimiter } from "../inFlightLimiter.js";
 import { logger } from "../logger.js";
-import { ARCHIVE_MAX_BYTES, archiveStream, planArchive } from "../workspaceArchive.js";
+import { ARCHIVE_MAX_BYTES, archiveSource, planArchive } from "../workspaceArchive.js";
 import {
 	contentDispositionFilename,
 	isRestrictedPath,
@@ -879,7 +880,10 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 			);
 			res.setHeader("X-Content-Type-Options", "nosniff");
 			try {
-				await pipeline(archiveStream(req.params.id, plan, { work: work?.id }), res);
+				// One pipeline over every stage: an error in any of them, or a
+				// client that leaves, destroys the rest — the open file is
+				// closed and the response ends, which frees the slot.
+				await pipeline(archiveSource(req.params.id, plan, { work: work?.id }), createGzip(), res);
 			} catch (err) {
 				// Bytes may already be out under a 200: a cut socket, never a short EOF.
 				if (!res.headersSent) res.status(500).json({ error: "Internal server error" });

@@ -19,7 +19,6 @@
  */
 
 import { Readable } from "node:stream";
-import { createGzip } from "node:zlib";
 import {
 	isRestrictedPath,
 	openWorkspaceFile,
@@ -37,7 +36,15 @@ const ARCHIVE_WALK_MS = 10_000;
 export interface ArchivePlan {
 	ok: true;
 	/** Files and directories, in archive order, with their name inside the tar. */
-	entries: { rel: string; name: string; type: "file" | "dir"; size: number; mtime: Date }[];
+	entries: {
+		rel: string;
+		name: string;
+		type: "file" | "dir";
+		size: number;
+		mtime: Date;
+		/** Any execute bit set: the entry keeps 0755 (a script stays runnable). */
+		executable: boolean;
+	}[];
 	files: number;
 	bytes: number;
 	/** Restricted entries, symlinks and special files left out. */
@@ -82,6 +89,7 @@ export async function planArchive(
 				type: e.type,
 				size: e.size,
 				mtime: e.mtime,
+				executable: (e.mode & 0o111) !== 0,
 			});
 			if (e.type === "file") {
 				plan.files++;
@@ -120,10 +128,16 @@ function octal(n: number, len: number): string {
 	return `${n.toString(8).padStart(len - 1, "0")}\0`;
 }
 
-function header(name: string, size: number, mtime: Date, type: "0" | "5" | "x"): Buffer {
+function header(
+	name: string,
+	size: number,
+	mtime: Date,
+	type: "0" | "5" | "x",
+	executable = false,
+): Buffer {
 	const h = Buffer.alloc(BLOCK, 0);
 	h.write(name, 0, 100, "utf8");
-	h.write(octal(type === "5" ? 0o755 : 0o644, 8), 100, "ascii");
+	h.write(octal(type === "5" || executable ? 0o755 : 0o644, 8), 100, "ascii");
 	h.write(octal(0, 8), 108, "ascii");
 	h.write(octal(0, 8), 116, "ascii");
 	h.write(octal(size, 12), 124, "ascii");
@@ -141,10 +155,17 @@ function header(name: string, size: number, mtime: Date, type: "0" | "5" | "x"):
 const pad = (n: number) => Buffer.alloc((BLOCK - (n % BLOCK)) % BLOCK, 0);
 
 /** The header(s) of one entry: a PAX `path` record first when the name doesn't fit ustar's 100 ASCII bytes. */
-export function entryHeaders(name: string, size: number, mtime: Date, type: "0" | "5"): Buffer[] {
+export function entryHeaders(
+	name: string,
+	size: number,
+	mtime: Date,
+	type: "0" | "5",
+	executable = false,
+): Buffer[] {
 	const full = type === "5" ? `${name}/` : name;
 	const bytes = Buffer.byteLength(full, "utf8");
-	if (bytes <= 100 && /^[\x20-\x7e]*$/.test(full)) return [header(full, size, mtime, type)];
+	if (bytes <= 100 && /^[\x20-\x7e]*$/.test(full))
+		return [header(full, size, mtime, type, executable)];
 	// "<len> path=<name>\n", where <len> counts itself.
 	const body = ` path=${full}\n`;
 	const bodyLen = Buffer.byteLength(body, "utf8");
@@ -159,21 +180,26 @@ export function entryHeaders(name: string, size: number, mtime: Date, type: "0" 
 		header(`PaxHeader/${short}`.slice(0, 100), record.length, mtime, "x"),
 		record,
 		pad(record.length),
-		header(short, size, mtime, type),
+		header(short, size, mtime, type, executable),
 	];
 }
 
 /**
- * The tar.gz of a plan, as a stream. A file that can no longer be opened
- * (deleted, become restricted or a link meanwhile) is skipped; one that
- * changed size is written at the size its fd reports when opened, so
- * header and content always agree.
+ * The tar of a plan, as a stream (the caller gzips it:
+ * `pipeline(archiveSource(…), createGzip(), res)`, so an error or a client
+ * that leaves destroys every stage — and this generator's `finally` closes
+ * the file it holds). Each file is written at its PLANNED size: read up to
+ * it (a file that grew is cut, so the archive keeps the 512 MiB plan and
+ * a valid header) and zero-padded if it shrank. A file that can no longer
+ * be opened (deleted, become restricted or a link meanwhile) is skipped.
+ * `open` is injectable for tests.
  */
-export function archiveStream(
+export function archiveSource(
 	sessionId: string,
 	plan: ArchivePlan,
-	opts: { work?: string },
-): NodeJS.ReadableStream {
+	opts: { work?: string; open?: typeof openWorkspaceFile },
+): Readable {
+	const open = opts.open ?? openWorkspaceFile;
 	async function* tar(): AsyncGenerator<Buffer> {
 		for (const e of plan.entries) {
 			if (e.type === "dir") {
@@ -181,23 +207,24 @@ export function archiveStream(
 				continue;
 			}
 			if (isRestrictedPath(e.rel)) continue;
-			const opened = await openWorkspaceFile(sessionId, e.rel, { work: opts.work });
+			const opened = await open(sessionId, e.rel, { work: opts.work });
 			if (!opened.ok) continue;
 			try {
-				const size = opened.size;
-				yield* entryHeaders(e.name, size, opened.mtime, "0");
+				const size = e.size;
+				yield* entryHeaders(e.name, size, e.mtime, "0", e.executable);
 				let written = 0;
-				if (size > 0) {
+				const readable = Math.min(size, opened.size);
+				if (readable > 0) {
 					for await (const chunk of opened.handle.createReadStream({
 						start: 0,
-						end: size - 1,
+						end: readable - 1,
 						autoClose: false,
 					}) as AsyncIterable<Buffer>) {
 						written += chunk.length;
 						yield chunk;
 					}
 				}
-				// Shrunk since the fstat: zeros keep the entry its declared size.
+				// Shrunk since the plan: zeros keep the entry its declared size.
 				if (written < size) yield Buffer.alloc(size - written, 0);
 				yield pad(size);
 			} finally {
@@ -206,5 +233,5 @@ export function archiveStream(
 		}
 		yield Buffer.alloc(BLOCK * 2, 0);
 	}
-	return Readable.from(tar()).pipe(createGzip());
+	return Readable.from(tar());
 }

@@ -723,7 +723,11 @@ export interface WalkEntry {
 	/** Bytes for a file, 0 otherwise. */
 	size: number;
 	mtime: Date;
+	/** lstat mode bits (0 when not read). */
+	mode: number;
 }
+
+const DEFERRED_DIRS = new Set(["node_modules", "dist"]);
 
 export interface WalkResult {
 	ok: true;
@@ -783,6 +787,7 @@ export async function walkWorkspace(
 		type: st.isDirectory() ? "dir" : st.isFile() ? "file" : "other",
 		size: st.isFile() ? st.size : 0,
 		mtime: st.mtime,
+		mode: st.mode,
 	};
 	if (isRestrictedPath(startRel, start.type === "dir" ? "dir" : "file")) return RESTRICTED;
 	const result: WalkResult = { ok: true, start, visited: 0, excluded: 0, truncated: false };
@@ -791,8 +796,11 @@ export async function walkWorkspace(
 
 	const root = realRoot;
 	const stack: string[] = [startRel];
-	while (stack.length > 0) {
-		const rel = stack.pop() as string;
+	// Dependency and build trees go last: a search must not spend its budget
+	// in node_modules before reaching the project's own files.
+	const later: string[] = [];
+	while (stack.length > 0 || later.length > 0) {
+		const rel = (stack.length > 0 ? stack.pop() : later.shift()) as string;
 		const abs = rel === "" ? root : `${root}/${rel}`;
 		let handle: FileHandle;
 		try {
@@ -828,16 +836,23 @@ export async function walkWorkspace(
 					if (d.isFile()) {
 						const fst = await fs.lstat(nodePath.join(ioPath, d.name)).catch(() => null);
 						if (fst === null || !fst.isFile()) continue;
-						entry = { rel: childRel, type: "file", size: fst.size, mtime: fst.mtime };
+						entry = {
+							rel: childRel,
+							type: "file",
+							size: fst.size,
+							mtime: fst.mtime,
+							mode: fst.mode,
+						};
 					} else {
 						entry = {
 							rel: childRel,
 							type: isDir ? "dir" : d.isSymbolicLink() ? "symlink" : "other",
 							size: 0,
 							mtime: new Date(),
+							mode: 0,
 						};
 					}
-					if (isDir) stack.push(childRel);
+					if (isDir) (DEFERRED_DIRS.has(d.name) ? later : stack).push(childRel);
 					if ((await opts.visit(entry)) === false) {
 						result.truncated = true;
 						return result;
