@@ -2457,8 +2457,7 @@ export const acpDeleteShared = async (f: Pick<AcpSharedFile, "id" | "projectId">
 	const r = await acpSharedBatch(f.projectId, "delete", [f.id]);
 	// Already deleted or gone: the same outcome.
 	const why = r.skipped[0]?.reason;
-	if (why === "forbidden")
-		throw Object.assign(new Error(why), { status: 403, code: why, body: r });
+	if (why === "forbidden") throw Object.assign(new Error(why), { status: 403, code: why, body: r });
 };
 
 export async function fetchSharedBlob(id: number): Promise<Blob> {

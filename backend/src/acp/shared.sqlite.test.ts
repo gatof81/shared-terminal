@@ -1054,9 +1054,7 @@ describe("Adjuntos II — the library", () => {
 		expect(await call("GET", "?dryRun=1")).toEqual({ status: 200, body: { files: 2, bytes: 4 } });
 		expect(await sharedFiles()).toHaveLength(4);
 		expect(await call("POST")).toEqual({ status: 200, body: { files: 2, bytes: 4 } });
-		expect((await sharedFiles()).sort()).toEqual(
-			[sha("IMG1"), sha("nota"), sha("ZIP1")].sort(),
-		);
+		expect((await sharedFiles()).sort()).toEqual([sha("IMG1"), sha("nota"), sha("ZIP1")].sort());
 		// The rows inside the window and the other project's stay.
 		expect(names((await lib("?deleted=1")).body)).toEqual(["notas_login.md"]);
 		expect(names((await lib("?deleted=1", "p-2")).body)).toEqual(["copia.zip"]);
