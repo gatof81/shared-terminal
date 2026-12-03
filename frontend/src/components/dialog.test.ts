@@ -233,6 +233,33 @@ describe("confirmDialog", () => {
 		form.dispatchEvent(new Event("submit", { cancelable: true }));
 		await expect(p).resolves.toBe(true);
 	});
+
+	it("onConfirm runs with the dialog open and busy; a failure stays inside it, null closes it", async () => {
+		let answer: (v: string | null) => void = () => {};
+		const p = confirmDialog({
+			title: "Free",
+			onConfirm: () =>
+				new Promise<string | null>((r) => {
+					answer = r;
+				}),
+		});
+		const btn = document.querySelector<HTMLButtonElement>(".modal-primary-action")!;
+		const form = btn.closest("form")!;
+		form.dispatchEvent(new Event("submit", { cancelable: true }));
+		expect(btn.getAttribute("aria-busy")).toBe("true");
+		expect(btn.disabled).toBe(true);
+		// Escape does not close it while the action runs.
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		expect(isAnyDialogOpen()).toBe(true);
+		answer("No se pudo.");
+		await new Promise((r) => setTimeout(r, 0));
+		expect(document.querySelector(".modal-field-error")?.textContent).toBe("No se pudo.");
+		expect(btn.disabled).toBe(false);
+		expect(isAnyDialogOpen()).toBe(true);
+		form.dispatchEvent(new Event("submit", { cancelable: true }));
+		answer(null);
+		await expect(p).resolves.toBe(true);
+	});
 });
 
 describe("promptDialog", () => {

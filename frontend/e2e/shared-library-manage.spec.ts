@@ -1,0 +1,340 @@
+// The Biblioteca, Adjuntos II (#894, design §2–§5 and QA's list §8): search
+// (accents folded), the three filters in the address, the count, «Quitar
+// filtros», «Cargar más» with filters, the space meter, the selection with
+// a batch's result and «Deshacer», the «Eliminados» tab and «Liberar
+// espacio…» with its preview and the count to type.
+
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
+import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+
+const HZ = PROJECT_IDS.hz;
+const LIB = `#/projects/${HZ}/shared`;
+const rows = (page: Page) => page.locator(".sl-list .sl-row");
+const names = (page: Page) => rows(page).locator(".sl-name");
+const MB = 1024 * 1024;
+
+/** A small library: images and a video of @dev in «Mejoras del backend», the person's notes in CI, a zip with no topic. */
+function seed(backend: MockBackend): void {
+	backend.enableConversations();
+	const add = (name: string, mime: string, author: string | null, conversationId: string | null) =>
+		backend.addShared({ name, mime, content: Buffer.from(name), author, conversationId });
+	add("grabacion-login.webm", "video/webm", "dev", CONV_IDS.backend);
+	add("Captura_del_boton.png", "image/png", "dev", CONV_IDS.backend);
+	add("notas-login.md", "text/markdown", null, CONV_IDS.ci);
+	add("evidencia.zip", "application/zip", "qa", null);
+	add("boton-ok.png", "image/png", null, CONV_IDS.ci);
+}
+
+async function typeSearch(page: Page, text: string): Promise<void> {
+	await page.getByRole("searchbox", { name: "Buscar por nombre" }).fill(text);
+}
+
+async function pickFilter(page: Page, app: { mobile: boolean }, label: string, value: string) {
+	if (app.mobile) {
+		await page.locator(".sl-filters-btn").click();
+		await page.getByRole("dialog", { name: "Filtros" }).getByLabel(label).selectOption(value);
+		await page.getByRole("button", { name: "Listo" }).click();
+	} else await page.locator(".sl-filters").getByLabel(label).selectOption(value);
+}
+
+test.describe("the Biblioteca: search and filters", () => {
+	test("a search with accents finds the folded names; the count says how many", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		await app.login("alice", LIB);
+		await expect(page.locator(".sl-count")).toHaveText("5 archivos");
+		await expect(page.locator(".sl-count")).toHaveAttribute("aria-live", "polite");
+		await typeSearch(page, "botón");
+		await expect(names(page)).toHaveText(["boton-ok.png", "Captura_del_boton.png"]);
+		await expect(page.locator(".sl-count")).toHaveText("2 archivos con estos filtros");
+		await expect(page).toHaveURL(new RegExp(`${LIB}\\?q=bot%C3%B3n$`));
+		// Escape in the field empties it.
+		await page.getByRole("searchbox").press("Escape");
+		await expect(rows(page)).toHaveCount(5);
+		await expect(page).toHaveURL(new RegExp(`${LIB}$`));
+		// `/` from the page focuses the search.
+		await page.locator("#ps-library-title").focus();
+		await page.keyboard.press("/");
+		await expect(page.getByRole("searchbox")).toBeFocused();
+	});
+
+	test("the three filters combine, live in the address and survive a reload; «Quitar filtros»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		await app.login("alice", LIB);
+		await expect(rows(page)).toHaveCount(5);
+		await pickFilter(page, app, "Tipo", "image");
+		await pickFilter(page, app, "Autor", "dev");
+		await pickFilter(page, app, "Tema", CONV_IDS.backend);
+		await expect(names(page)).toHaveText(["Captura_del_boton.png"]);
+		await expect(page).toHaveURL(
+			new RegExp(`${LIB}\\?type=image&author=dev&topic=${CONV_IDS.backend}$`),
+		);
+		if (app.mobile) await expect(page.locator(".sl-filters-btn")).toHaveText("Filtros · 3");
+		await page.reload();
+		await expect(names(page)).toHaveText(["Captura_del_boton.png"]);
+		// Nothing matches: the state says so and offers to clear.
+		await typeSearch(page, "nada");
+		await expect(page.locator(".sl-state")).toContainText(
+			"Ningún archivo coincide con estos filtros.",
+		);
+		await page.locator(".sl-state").getByRole("button", { name: "Quitar filtros" }).click();
+		await expect(rows(page)).toHaveCount(5);
+		await expect(page.getByRole("searchbox")).toBeFocused();
+		await expect(page.locator(".sl-clear")).toBeHidden();
+		await typeSearch(page, "zzz");
+		await expect(page.locator(".sl-state")).toContainText("Ningún archivo coincide con «zzz».");
+	});
+
+	test("«Cargar más» keeps the filters", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		for (let i = 1; i <= 70; i++)
+			backend.addShared({
+				name: `nota-${String(i).padStart(3, "0")}.${i % 2 ? "txt" : "png"}`,
+				mime: i % 2 ? "text/plain" : "image/png",
+				content: Buffer.from(`n${i}`),
+				author: "dev",
+				conversationId: CONV_IDS.ci,
+			});
+		await app.login("alice", `${LIB}?type=document`);
+		await expect(rows(page)).toHaveCount(35);
+		await expect(page.getByRole("button", { name: "Cargar más" })).toBeHidden();
+		await pickFilter(page, app, "Tipo", "");
+		await expect(rows(page)).toHaveCount(50);
+		await typeSearch(page, "nota-0");
+		await expect(page.locator(".sl-count")).toHaveText("70 archivos con estos filtros");
+		await page.getByRole("button", { name: "Cargar más" }).click();
+		await expect(rows(page)).toHaveCount(70);
+		expect(backend.libraryReads.at(-1)).toContain("q=nota-0");
+		expect(backend.libraryReads.at(-1)).toContain("before=");
+	});
+});
+
+test.describe("the Biblioteca: the space meter", () => {
+	for (const [used, cls, text] of [
+		[1024, "", "Usa 1 GB de 2 GB"],
+		[1884, "is-warn", "Usa 1,8 GB de 2 GB · queda poco espacio: eliminá archivos que ya no uses."],
+		[
+			2048,
+			"is-full",
+			"Sin espacio (usa 2 GB de 2 GB): los adjuntos nuevos no se suben. Eliminá archivos que ya no uses.",
+		],
+	] as const)
+		test(`at ${Math.round((used / 2048) * 100)} %: «${text.slice(0, 24)}…»`, async ({
+			app,
+			backend,
+			page,
+		}) => {
+			seed(backend);
+			backend.librarySpace = { quotaBytes: 2048 * MB, usedBytes: used * MB };
+			await app.login("alice", LIB);
+			const meter = page.getByRole("meter", { name: "Espacio usado" });
+			await expect(meter).toHaveAttribute("aria-valuetext", text);
+			await expect(page.locator(".sh-meter-text")).toHaveText(text);
+			if (cls) await expect(page.locator(".sh-meter")).toHaveClass(new RegExp(cls));
+		});
+
+	test("deleted files are said apart; without the data there is no meter", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		backend.sharedFiles[0]!.deleted = true;
+		backend.sharedFiles[0]!.size = 180 * MB;
+		backend.librarySpace = { quotaBytes: 2048 * MB, usedBytes: 1229 * MB };
+		await app.login("alice", LIB);
+		await expect(page.locator(".sh-meter-text")).toHaveText(
+			"Usa 1,2 GB de 2 GB · además, 180 MB en eliminados",
+		);
+		backend.librarySpace = null;
+		await page.reload();
+		await expect(rows(page)).toHaveCount(4);
+		await expect(page.getByRole("meter")).toHaveCount(0);
+	});
+});
+
+test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio", () => {
+	test("5 selected and deleted at once, then «Deshacer» restores them; Escape leaves the selection", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		await app.login("alice", LIB);
+		await page.getByRole("button", { name: "Seleccionar" }).click();
+		const bar = page.getByRole("toolbar", { name: "Selección" });
+		await expect(bar).toContainText("Ninguno seleccionado");
+		await expect(bar.getByRole("button", { name: "Eliminar" })).toBeDisabled();
+		await page.getByRole("checkbox", { name: "Seleccionar boton-ok.png" }).click();
+		await page
+			.getByRole("checkbox", { name: "Seleccionar grabacion-login.webm" })
+			.click({ modifiers: ["Shift"] });
+		await expect(bar).toContainText("5 seleccionados");
+		await bar.getByRole("button", { name: "Eliminar" }).click();
+		await expect(page.locator(".sl-state")).toContainText("Todavía no hay archivos.");
+		const toast = page.locator(".toast-item", { hasText: "5 archivos eliminados" });
+		await expect(toast).toBeVisible();
+		// Reachable with the keyboard before it goes: focused, it does not leave.
+		await toast.getByRole("button", { name: "Deshacer" }).focus();
+		await page.waitForTimeout(8500);
+		await expect(toast).toBeVisible();
+		await page.keyboard.press("Enter");
+		await expect(rows(page)).toHaveCount(5);
+		expect(backend.sharedRestores.sort()).toEqual([1, 2, 3, 4, 5]);
+		await page.getByRole("button", { name: "Seleccionar" }).click();
+		await page.keyboard.press("Escape");
+		await expect(bar).toBeHidden();
+	});
+
+	test("a partial batch: «Se eliminaron 4 de 5. Este no:» with the reason, the skipped one still marked", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		await app.login("alice", LIB);
+		await page.getByRole("button", { name: "Seleccionar" }).click();
+		await page.locator(".sl-list").click({ position: { x: 1, y: 1 } });
+		await page.getByRole("checkbox", { name: "Seleccionar boton-ok.png" }).focus();
+		await page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
+		const bar = page.getByRole("toolbar", { name: "Selección" });
+		await expect(bar).toContainText("5 seleccionados (los cargados)");
+		// Gone on the server meanwhile.
+		backend.sharedFiles = backend.sharedFiles.filter((f) => f.name !== "evidencia.zip");
+		await bar.getByRole("button", { name: "Eliminar" }).click();
+		const result = page.locator(".sl-result");
+		await expect(result).toContainText("Se eliminaron 4 de 5. Este no:");
+		await expect(result).toContainText("evidencia.zip — Ya no existe");
+		await expect(page.getByRole("checkbox", { name: "Seleccionar evidencia.zip" })).toBeChecked();
+	});
+
+	test("«Eliminados»: restore inside the window; an expired row has no «Restaurar»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		const [a, b] = backend.sharedFiles;
+		a!.deleted = true;
+		a!.deletedAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+		b!.deleted = true;
+		b!.deletedAt = new Date(Date.now() - 40 * 86_400_000).toISOString();
+		await app.login("alice", LIB);
+		await page.getByRole("tab", { name: "Eliminados" }).click();
+		await expect(page).toHaveURL(new RegExp(`${LIB}/deleted$`));
+		await expect(page.locator(".sl-deleted-note")).toContainText(
+			"Se pueden restaurar durante 30 días.",
+		);
+		const fresh = rows(page).filter({ hasText: "grabacion-login.webm" });
+		const old = rows(page).filter({ hasText: "Captura_del_boton.png" });
+		await expect(old.getByRole("button", { name: /^Restaurar/ })).toHaveCount(0);
+		if (!app.mobile) {
+			await expect(fresh.locator(".sl-deleted-line")).toContainText(
+				"por Vos · se puede restaurar hasta el",
+			);
+			await expect(old.locator(".sl-deleted-line")).toContainText("venció el");
+		}
+		await fresh.getByRole("button", { name: "Restaurar grabacion-login.webm" }).click();
+		await expect(app.toast("grabacion-login.webm restaurado")).toBeVisible();
+		await expect(rows(page)).toHaveCount(1);
+		await page.getByRole("tab", { name: "Archivos" }).click();
+		await expect(rows(page)).toHaveCount(4);
+	});
+
+	test("restoring with no room: the band says what it weighs and what is left", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		const f = backend.sharedFiles[0]!;
+		f.deleted = true;
+		f.deletedAt = new Date(Date.now() - 86_400_000).toISOString();
+		f.size = 180 * MB;
+		backend.librarySpace = { quotaBytes: 2048 * MB, usedBytes: 2008 * MB };
+		await app.login("alice", `${LIB}/deleted`);
+		await page.getByRole("button", { name: "Restaurar grabacion-login.webm" }).click();
+		await expect(page.locator(".sl-result")).toContainText(
+			"No hay espacio para restaurar grabacion-login.webm (pesa 180 MB, quedan 40 MB). Eliminá otro archivo primero.",
+		);
+		await expect(rows(page)).toHaveCount(1);
+	});
+
+	test("«Liberar espacio…»: nothing to free; then N with the count typed, the toast says what was freed", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		await app.login("alice", `${LIB}/deleted`);
+		await page.getByRole("button", { name: "Liberar espacio…" }).click();
+		const nothing = page.getByRole("dialog", { name: "Liberar espacio" });
+		await expect(nothing).toContainText("No hay nada para liberar");
+		await nothing.getByRole("button", { name: "Cerrar" }).first().click();
+		for (const f of backend.sharedFiles.slice(0, 2)) {
+			f.deleted = true;
+			f.deletedAt = new Date(Date.now() - 40 * 86_400_000).toISOString();
+		}
+		await page.getByRole("button", { name: "Liberar espacio…" }).click();
+		const dialog = page.getByRole("alertdialog", { name: "Liberar espacio" });
+		await expect(dialog).toContainText(
+			"Se borran del disco 2 archivos eliminados hace más de 30 días",
+		);
+		const confirm = dialog.getByRole("button", { name: /^Liberar/ });
+		await expect(confirm).toBeDisabled();
+		await dialog.getByLabel("Escribí 2 para confirmar").fill("2");
+		await confirm.click();
+		await expect(app.toast(/^Se liberaron .* \(2 archivos\)$/)).toBeVisible();
+		expect(backend.collects).toBe(1);
+		await expect(rows(page)).toHaveCount(0);
+	});
+
+	test("a failed preview offers «Reintentar»", async ({ app, backend, page }) => {
+		seed(backend);
+		backend.collectFailure = 502;
+		await app.login("alice", `${LIB}/deleted`);
+		await page.getByRole("button", { name: "Liberar espacio…" }).click();
+		const toast = page.locator(".toast-item", {
+			hasText: "No se pudo calcular cuánto se puede liberar.",
+		});
+		await expect(toast).toBeVisible();
+		backend.collectFailure = 0;
+		await toast.getByRole("button", { name: "Reintentar" }).click();
+		await expect(page.getByRole("dialog", { name: "Liberar espacio" })).toBeVisible();
+	});
+
+	test("tabs, filters and the selection send nothing to a terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sock = backend.terminalSockets[0]!;
+		const before = sock.sent.length;
+		await page.evaluate((h) => {
+			window.location.hash = h;
+		}, LIB);
+		await expect(rows(page)).toHaveCount(5);
+		await typeSearch(page, "login");
+		await expect(rows(page)).toHaveCount(2);
+		await page.getByRole("tab", { name: "Eliminados" }).click();
+		await page.getByRole("tab", { name: "Archivos" }).click();
+		await page.getByRole("button", { name: "Seleccionar" }).click();
+		await page.keyboard.press("Escape");
+		await page.waitForTimeout(400);
+		expect(sock.closed).toBe(false);
+		expect(sock.sent.length - before, "no frame of any kind (no resize)").toBe(0);
+	});
+});

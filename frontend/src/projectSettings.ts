@@ -13,6 +13,7 @@ import {
 	acpDeleteSecret,
 	acpReplaceSecret,
 	acpSecrets,
+	acpSharedLibrary,
 	type ProjectSecret,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
@@ -21,6 +22,7 @@ import { showToast } from "./components/toast.js";
 import { openNotifications } from "./notificationsDialog.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
+import { meterEl } from "./sharedMeter.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
 
 /** The server's own limits (backend acp/projectSecrets.ts). */
@@ -138,6 +140,23 @@ secSection.append(secHeading, secHelp, secBody, limitNote, archiveNote);
 
 // Biblioteca (#894): only a bridge to the project's shared files.
 const libSection = el("section", "pset-section");
+/** The space the project's files use (sharedMeter.ts); empty without the data. */
+const libMeter = el("div", "pset-meter");
+let meterGen = 0;
+
+/** One read of the library's first row, for its space (Adjuntos II). */
+async function loadMeter(projectId: string): Promise<void> {
+	const g = ++meterGen;
+	libMeter.replaceChildren();
+	try {
+		const page = await acpSharedLibrary(projectId, { limit: 1 });
+		if (g !== meterGen || pid !== projectId) return;
+		const m = meterEl(page);
+		libMeter.replaceChildren(...(m ? [m] : []));
+	} catch {
+		// Without the data the meter is not drawn (never «0 B»).
+	}
+}
 const libHeading = el("h3", "pset-h", "Biblioteca");
 libHeading.id = "pset-library-h";
 libSection.setAttribute("aria-labelledby", libHeading.id);
@@ -157,7 +176,7 @@ libLink.addEventListener("click", (e) => {
 		".",
 	);
 	row.append(help, libLink);
-	libSection.append(libHeading, row);
+	libSection.append(libHeading, row, libMeter);
 }
 
 // Notificaciones: only a bridge — the notices are set per device, in the account.
@@ -214,6 +233,7 @@ export function settingsPage(projectId: string): HTMLElement {
 	if (changed) {
 		adding = false;
 		replacing = null;
+		void loadMeter(projectId);
 		if (readFor !== projectId) {
 			secrets = [];
 			secLoad = "loading";

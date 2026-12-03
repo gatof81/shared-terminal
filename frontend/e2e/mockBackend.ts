@@ -236,6 +236,8 @@ export interface MockShared {
 	author: string | null;
 	createdAt: string;
 	deleted: boolean;
+	/** When it was deleted (the «Eliminados» tab; set by a delete). */
+	deletedAt?: string;
 	content: Buffer;
 	/** The size the record says, when not the content's (a video «of 120 MB»). */
 	size?: number;
@@ -528,6 +530,16 @@ export class MockBackend {
 	sharedDeletes: number[] = [];
 	/** A status the library answers instead of its page (0: normal). */
 	libraryFailure = 0;
+	/** Every library page read (its full URL), in order. */
+	libraryReads: string[] = [];
+	/** The space the library answers (null: an older backend, no meter). `usedBytes` overrides the sum. */
+	librarySpace: { quotaBytes: number; usedBytes?: number } | null = null;
+	/** Every id a restore named, in order. */
+	sharedRestores: number[] = [];
+	/** A status «Liberar espacio»'s preview answers instead (0: normal). */
+	collectFailure = 0;
+	/** Writes of «Liberar espacio». */
+	collects = 0;
 	/** Every `GET /acp/shared/:id` the app made, in order. */
 	sharedReads: number[] = [];
 	/** v29 tasks (none until `enableTasks()`). */
@@ -1818,14 +1830,16 @@ export class MockBackend {
 				else if (f.deleted) skipped.push({ id, reason: "already-deleted" });
 				else {
 					f.deleted = true;
+					f.deletedAt = new Date().toISOString();
 					done.push(id);
 				}
 			}
 			await json(200, { done, skipped });
 			return true;
 		}
-		const lib = /^\/acp\/projects\/([^/]+)\/shared$/.exec(path);
-		if (lib && method === "GET") {
+		const lib = /^\/acp\/projects\/([^/]+)\/shared(?:\/(facets|collect|restore))?$/.exec(path);
+		if (lib && method === "GET" && lib[2] === undefined) {
+			this.libraryReads.push(route.request().url());
 			if (this.libraryFailure) {
 				await json(this.libraryFailure, { error: "internal" });
 				return true;
@@ -1834,18 +1848,162 @@ export class MockBackend {
 			const before = Number(q.get("before") ?? Number.MAX_SAFE_INTEGER);
 			const limit = Math.min(50, Number(q.get("limit") ?? 50));
 			const pid = decodeURIComponent(lib[1]!);
-			const all = this.sharedFiles
-				.filter((f) => f.projectId === pid && !f.deleted && f.id < before)
+			const deleted = q.get("deleted") === "1";
+			// As the backend folds it (acp/shared.ts normaliseQuery).
+			const text = (q.get("q") ?? "")
+				.normalize("NFD")
+				.replace(/\p{M}+/gu, "")
+				.toLowerCase()
+				.replace(/[^a-z0-9._-]+/g, "_");
+			const type = q.get("type");
+			const author = q.get("author");
+			const topic = q.get("topic");
+			const kind = (m: string) =>
+				m.startsWith("image/")
+					? "image"
+					: m.startsWith("video/")
+						? "video"
+						: m === "application/zip"
+							? "other"
+							: "document";
+			const match = this.sharedFiles
+				.filter((f) => f.projectId === pid && f.deleted === deleted)
+				.filter((f) => !text || f.name.toLowerCase().includes(text))
+				.filter((f) => !type || kind(f.mime) === type)
+				.filter((f) =>
+					!author ? true : author === "_me" ? f.author === null : f.author === author,
+				)
+				.filter((f) =>
+					!topic
+						? true
+						: topic === "_none"
+							? f.conversationId === null
+							: f.conversationId === topic,
+				)
 				.sort((a, b) => b.id - a.id);
+			const all = match.filter((f) => f.id < before);
+			const day = 86_400_000;
 			const items = all.slice(0, limit).map((f) => ({
 				...this.sharedView(f),
 				conversationTitle:
 					this.acpConversations.find((c) => c.id === f.conversationId)?.title ?? null,
+				...(f.deleted
+					? {
+							deletedAt: f.deletedAt ?? iso(1500),
+							deletedBy: null,
+							restorableUntil: new Date(
+								Date.parse(f.deletedAt ?? iso(1500)) + 30 * day,
+							).toISOString(),
+							restorable: Date.parse(f.deletedAt ?? iso(1500)) + 30 * day > Date.now(),
+						}
+					: {}),
 			}));
+			const size = (f: MockShared) => f.size ?? f.content.length;
+			const mine = this.sharedFiles.filter((f) => f.projectId === pid);
 			await json(200, {
 				items,
 				nextBefore: all.length > limit ? (items.at(-1)?.id ?? null) : null,
+				total: match.length,
+				...(this.librarySpace
+					? {
+							usedBytes:
+								this.librarySpace.usedBytes ??
+								mine.filter((f) => !f.deleted).reduce((n, f) => n + size(f), 0),
+							quotaBytes: this.librarySpace.quotaBytes,
+							deletedBytes: mine.filter((f) => f.deleted).reduce((n, f) => n + size(f), 0),
+							retentionDays: 30,
+						}
+					: {}),
 			});
+			return true;
+		}
+		if (lib && method === "GET" && lib[2] === "facets") {
+			const pid = decodeURIComponent(lib[1]!);
+			const mine = this.sharedFiles.filter((f) => f.projectId === pid);
+			const authors = [...new Set(mine.map((f) => f.author))].sort((a, b) =>
+				a === null ? -1 : b === null ? 1 : a.localeCompare(b),
+			);
+			const topicIds = [
+				...new Set(
+					[...mine]
+						.sort((a, b) => b.id - a.id)
+						.flatMap((f) => (f.conversationId ? [f.conversationId] : [])),
+				),
+			];
+			await json(200, {
+				authors,
+				topics: topicIds.map((id) => ({
+					id,
+					title: this.acpConversations.find((c) => c.id === id)?.title ?? null,
+				})),
+				hasNoTopic: mine.some((f) => f.conversationId === null),
+				types: ["image", "video", "document", "other"],
+			});
+			return true;
+		}
+		if (lib && lib[2] === "restore" && method === "POST") {
+			const pid = decodeURIComponent(lib[1]!);
+			const ids = (route.request().postDataJSON() as { ids: number[] }).ids;
+			const done: number[] = [];
+			const skipped: Array<{ id: number; reason: string }> = [];
+			const size = (f: MockShared) => f.size ?? f.content.length;
+			const quota = this.librarySpace?.quotaBytes ?? Number.MAX_SAFE_INTEGER;
+			const live = () =>
+				this.librarySpace?.usedBytes ??
+				this.sharedFiles
+					.filter((f) => f.projectId === pid && !f.deleted)
+					.reduce((n, f) => n + size(f), 0);
+			// As the backend: what fits comes back, smallest first.
+			ids.sort(
+				(a, b) =>
+					size(
+						this.sharedFiles.find((f) => f.id === a) ??
+							({ content: Buffer.alloc(0) } as MockShared),
+					) -
+					size(
+						this.sharedFiles.find((f) => f.id === b) ??
+							({ content: Buffer.alloc(0) } as MockShared),
+					),
+			);
+			let used = live();
+			for (const id of ids) {
+				this.sharedRestores.push(id);
+				const f = this.sharedFiles.find((x) => x.id === id);
+				if (!f) skipped.push({ id, reason: "not-found" });
+				else if (f.projectId !== pid) skipped.push({ id, reason: "forbidden" });
+				else if (!f.deleted) skipped.push({ id, reason: "not-deleted" });
+				else if (Date.parse(f.deletedAt ?? iso(1500)) + 30 * 86_400_000 <= Date.now())
+					skipped.push({ id, reason: "expired" });
+				else if (used + size(f) > quota) skipped.push({ id, reason: "quota-exceeded" });
+				else {
+					f.deleted = false;
+					f.deletedAt = undefined;
+					used += size(f);
+					done.push(id);
+				}
+			}
+			await json(200, { done, skipped, freeBytes: Math.max(0, quota - used) });
+			return true;
+		}
+		if (lib && lib[2] === "collect") {
+			const pid = decodeURIComponent(lib[1]!);
+			const dry = method === "GET";
+			if (dry && this.collectFailure) {
+				await json(this.collectFailure, { error: "internal" });
+				return true;
+			}
+			const old = this.sharedFiles.filter(
+				(f) =>
+					f.projectId === pid &&
+					f.deleted &&
+					Date.parse(f.deletedAt ?? iso(1500)) + 30 * 86_400_000 <= Date.now(),
+			);
+			const bytes = old.reduce((n, f) => n + (f.size ?? f.content.length), 0);
+			if (!dry) {
+				this.collects++;
+				this.sharedFiles = this.sharedFiles.filter((f) => !old.includes(f));
+			}
+			await json(200, { files: old.length, bytes });
 			return true;
 		}
 		return false;

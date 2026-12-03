@@ -79,7 +79,7 @@ test.describe("the Biblioteca", () => {
 		await expect(page.locator("#ps-topic-title")).toHaveText("Mejoras del backend");
 	});
 
-	test("delete: confirmed, the row leaves, a toast, the focus to the next; the thread says it is gone", async ({
+	test("delete: no confirmation, the row leaves, «Deshacer» in the toast, the focus to the next; the thread says it is gone until restored", async ({
 		app,
 		backend,
 		page,
@@ -88,28 +88,42 @@ test.describe("the Biblioteca", () => {
 		backend.enableShared();
 		await app.login("alice", LIB);
 		await page.getByRole("button", { name: "Acciones de datos.json" }).click();
-		await page.getByRole("menuitem", { name: "Eliminar…" }).click();
-		const dialog = page.getByRole("alertdialog");
-		await expect(dialog.getByRole("heading")).toHaveText("Eliminar datos.json");
-		await expect(dialog).toContainText("Los agentes que ya lo descargaron conservan su copia.");
-		await dialog.getByRole("button", { name: "Eliminar" }).click();
+		await page.getByRole("menuitem", { name: "Eliminar" }).click();
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
 		await expect(page.locator(".sl-row", { hasText: "datos.json" })).toHaveCount(0);
 		await expect(app.toast("datos.json eliminado")).toBeVisible();
 		await expect(page.getByRole("button", { name: "Abrir informe.md" })).toBeFocused();
 		expect(backend.sharedDeletes).toEqual([5]);
-		// An image deleted: its frame in the topic says so.
+		// «Deshacer» brings it back (one request), and the list is read again.
+		await page
+			.locator(".toast-item", { hasText: "datos.json eliminado" })
+			.getByRole("button", { name: "Deshacer" })
+			.click();
+		await expect(page.locator(".sl-row", { hasText: "datos.json" })).toHaveCount(1);
+		expect(backend.sharedRestores).toEqual([5]);
+		// An image deleted: its frame in the topic says so; restored, it shows again.
 		await page.getByRole("button", { name: "Acciones de login-error.png" }).click();
-		await page.getByRole("menuitem", { name: "Eliminar…" }).click();
-		await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar" }).click();
+		await page.getByRole("menuitem", { name: "Eliminar" }).click();
 		await expect(app.toast("login-error.png eliminado")).toBeVisible();
+		const topic = `#/projects/${HZ}/c/${CONV_IDS.backend}`;
 		await page.evaluate((h) => {
 			window.location.hash = h;
-		}, `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		}, topic);
 		const frame = page
 			.locator(".acp-chat-thread article", { hasText: "Reproduje" })
 			.locator(".md-media");
 		await expect(frame).toHaveAttribute("data-state", "gone");
 		await expect(frame).toContainText("Pantalla de login con el error ya no está disponible");
+		await page.evaluate((h) => {
+			window.location.hash = h;
+		}, `${LIB}/deleted`);
+		await page.getByRole("button", { name: "Restaurar login-error.png" }).click();
+		await expect(app.toast("login-error.png restaurado")).toBeVisible();
+		// The topic read again (a reload) shows it again.
+		await page.goto(`/${topic}`);
+		await page.reload();
+		await frame.scrollIntoViewIfNeeded();
+		await expect(frame).toHaveAttribute("data-state", "ok");
 	});
 
 	test("from «Ajustes del proyecto»", async ({ app, backend, page }) => {

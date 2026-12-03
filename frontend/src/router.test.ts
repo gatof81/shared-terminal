@@ -213,6 +213,27 @@ describe("project routes", () => {
 		});
 		expect(projectRouteHash({ projectId: PID, page: "shared" })).toBe(`#/projects/${PID}/shared`);
 		expect(parseProjectRoute(`#/projects/${PID}/shared/1`)).toBeNull();
+		// Adjuntos II: the «Eliminados» tab and the filters, in a canonical order.
+		const lib = {
+			projectId: PID,
+			page: "shared" as const,
+			library: { deleted: true, q: "botón", type: "video", author: "_me", topic: "_none" },
+		};
+		const h = projectRouteHash(lib);
+		expect(h).toBe(
+			`#/projects/${PID}/shared/deleted?q=bot%C3%B3n&type=video&author=_me&topic=_none`,
+		);
+		expect(parseProjectRoute(h)).toEqual(lib);
+		expect(parseProjectRoute(`#/projects/${PID}/shared?author=qa&type=image`)).toEqual({
+			projectId: PID,
+			page: "shared",
+			library: { deleted: false, type: "image", author: "qa" },
+		});
+		expect(parseProjectRoute(`#/projects/${PID}/shared?x=1`)).toEqual({
+			projectId: PID,
+			page: "shared",
+		});
+		expect(parseProjectRoute(`#/projects/${PID}/shared/deletedx`)).toBeNull();
 		expect(parseProjectRoute(`#/projects/${PID}/archive/@dev`)).toEqual({
 			projectId: PID,
 			page: "archive",
