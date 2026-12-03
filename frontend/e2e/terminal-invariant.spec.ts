@@ -9,6 +9,19 @@ import { CONV_IDS, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
  * is on the wire, not on pixels.
  */
 test.describe("terminal invariant", () => {
+	// Every «no resize» below is vacuous if xterm never measured its cell: with
+	// a 0×0 cell it never fits, so it never sends a resize at all (seen in a
+	// WebKit build whose canvas reports no font metrics). This makes that a failure.
+	test("xterm measured its cell, so «no resize» means something", async ({ app, page }) => {
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		const screen = await page.locator(".tab-pane.active .xterm-screen").boundingBox();
+		const row = await page.locator(".tab-pane.active .xterm-rows > div").first().boundingBox();
+		expect(screen?.width ?? 0, "the terminal screen has a width").toBeGreaterThan(0);
+		expect(row?.height ?? 0, "a terminal row has a height").toBeGreaterThan(0);
+	});
+
 	test("switching views opens no socket and sends no resize or input", async ({
 		app,
 		backend,
