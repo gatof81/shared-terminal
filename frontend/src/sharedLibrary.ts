@@ -207,7 +207,12 @@ let allLoaded = false;
 /** A batch running: the bar's action and the rows' buttons wait. */
 let busy = false;
 /** CMP-18: the last batch that left some ids out. */
-let result: { text: string; skipped: Array<{ name: string; why: string }> } | null = null;
+/** `alert`: one file that could not be done — said at once, its row keeps the focus. */
+let result: {
+	text: string;
+	skipped: Array<{ name: string; why: string }>;
+	alert?: boolean;
+} | null = null;
 const rows = new Map<string, HTMLElement>();
 
 const sameView = (a: LibraryRoute, b: LibraryRoute) =>
@@ -569,7 +574,15 @@ const reasonText = (r: string) => REASONS[r as SharedSkipReason] ?? "No se pudo"
 const nameOf = (id: number, from: readonly AcpLibraryItem[]) =>
 	from.find((f) => f.id === id)?.name ?? `#${id}`;
 
-/** CMP-18: «Se eliminaron 3 de 5. Estos 2 no:», the skipped ones stay marked. */
+/**
+ * CMP-18: «Se eliminaron 3 de 5. Estos 2 no:», the skipped ones stay marked.
+ * A restore where only room was missing: «3 restaurados. 2 no entran:».
+ *
+ * «quedan Y» is `freeBytes`, the room left AFTER what was restored — the same
+ * for every file left out, by construction: the backend restores greedily
+ * from the smallest (shared.ts `restoreMany`), so everything restored comes
+ * before everything left out, and none of those changes the room.
+ */
 function showResult(
 	verb: "eliminaron" | "restauraron",
 	asked: number,
@@ -592,16 +605,26 @@ function showResult(
 	};
 	const one = r.skipped[0]!;
 	const oneSize = sizeOf(one.id);
+	const skipped = r.skipped.map((s) => ({ name: nameOf(s.id, from), why: why(s) }));
+	const d = r.done.length;
 	result =
 		asked === 1 && one.reason === "quota-exceeded" && left !== null && oneSize !== undefined
 			? {
 					text: `No hay espacio para restaurar ${nameOf(one.id, from)} (pesa ${formatBytes(oneSize)}, quedan ${left}). Eliminá otro archivo primero.`,
 					skipped: [],
+					alert: true,
 				}
-			: {
-					text: `Se ${verb} ${r.done.length} de ${asked}. ${n === 1 ? "Este no" : `Estos ${n} no`}:`,
-					skipped: r.skipped.map((s) => ({ name: nameOf(s.id, from), why: why(s) })),
-				};
+			: verb === "restauraron" && r.skipped.every((s) => s.reason === "quota-exceeded")
+				? {
+						text: `${d === 0 ? "Ninguno restaurado" : d === 1 ? "1 restaurado" : `${d} restaurados`}. ${n === 1 ? "1 no entra" : `${n} no entran`}:`,
+						skipped,
+						alert: asked === 1,
+					}
+				: {
+						text: `Se ${verb} ${d} de ${asked}. ${n === 1 ? "Este no" : `Estos ${n} no`}:`,
+						skipped,
+						alert: asked === 1,
+					};
 	if (asked === 1) return;
 	selecting = true;
 	selected.clear();
@@ -624,15 +647,18 @@ function drop(ids: readonly number[], into: "deleted" | "live"): void {
 	}
 }
 
-/** Where the focus goes when rows leave: the next one, else the previous, else the title. */
+/**
+ * Where the focus goes when rows leave: the next one, else the previous, else
+ * the title. A row that stayed (one that failed) is `items[at]`: it keeps it.
+ * A deleted row's `.sl-main` is a plain block: its control is «Restaurar».
+ */
 function focusAfter(at: number): void {
 	const next = items[at] ?? items[at - 1];
-	(next
-		? list.querySelector<HTMLElement>(
-				`.sl-row[data-id="${next.id}"] ${selecting ? ".sl-check" : ".sl-main, .sl-restore"}`,
-			)
-		: titleEl
-	)?.focus();
+	const row = next ? list.querySelector(`.sl-row[data-id="${next.id}"]`) : null;
+	const control = row?.querySelector<HTMLElement>(
+		selecting ? ".sl-check" : view.deleted ? ".sl-restore" : ".sl-main",
+	);
+	(next ? control : titleEl)?.focus();
 }
 
 function firstIndex(ids: readonly number[]): number {
@@ -1009,7 +1035,13 @@ function render(): void {
 			result = null;
 			render();
 		});
-		resultEl.replaceChildren(el("p", "sl-result-text", result.text), ul, close);
+		// One file: an alert (said at once; the focus stays on its row, focusAfter).
+		resultEl.setAttribute("role", result.alert ? "alert" : "status");
+		resultEl.replaceChildren(
+			el("p", "sl-result-text", result.text),
+			...(result.skipped.length ? [ul] : []),
+			close,
+		);
 		resultEl.hidden = false;
 	} else {
 		resultEl.replaceChildren();

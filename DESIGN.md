@@ -343,9 +343,11 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Para qué:** decir qué pasó con una acción sobre varios elementos (`{done, skipped}`) cuando no se hizo con todos.
 - **No se ocupa de:** el éxito completo (toast, CMP-6); un error de la request entera (toast con el error).
 - **Variantes:** una franja en el lugar, sobre la lista: «Se eliminaron 3 de 5. Estos 2 no:» y cada omitido con su motivo en texto («evidencia.zip — Ya no existe»), con «Cerrar». La misma forma para la Biblioteca, Files y Pendientes.
+  Un restaurar donde solo faltó lugar lo dice así: «3 restaurados. 2 no entran:», cada uno con «pesa A, quedan B»; B es el espacio que queda después de lo restaurado, el mismo para todos los que no entran (se restaura del más chico al más grande).
 - **Estados:** lo omitido queda marcado en la selección, para reintentar o actuar sobre ello. La franja se va con la próxima acción, otra pestaña u otros filtros.
+- **Teclado y foco:** un lote, `role="status"`, y el foco va a la fila siguiente. Un solo archivo que no se pudo: `role="alert"` y el foco queda en su fila (en Eliminados, su «Restaurar»).
 - **Hacé / no hagas:** los motivos son palabras fijas, nunca el código del servidor.
-- **Lo verifica:** `e2e/shared-library-manage.spec.ts` (un lote parcial con `not-found`).
+- **Lo verifica:** `e2e/shared-library-manage.spec.ts` (un lote parcial con `not-found`; restaurar sin cupo, uno y un lote).
 
 ### CMP-19 Medidor de espacio — `sharedMeter.ts`
 
