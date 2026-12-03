@@ -349,6 +349,8 @@ test.describe("Herramientas", () => {
 		await expect(menu).toHaveClass(/action-menu-anchored/);
 		await expect(menu.locator(".action-menu-caption")).toHaveText("@dev");
 		await expect(more).toHaveAttribute("aria-expanded", "true");
+		// Its box once the entry (scale .97 → 1) has ended: mid-way it reads a px off.
+		await menu.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
 		const b = (await more.boundingBox())!;
 		const m = (await menu.boundingBox())!;
 		const vw = page.viewportSize()!.width;
