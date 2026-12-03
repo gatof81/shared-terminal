@@ -198,16 +198,58 @@ span.files-crumb {
   text-align: left;
   cursor: pointer;
 }
-.files-row:hover {
-  background: color-mix(in srgb, var(--c-text) 4%, transparent);
+/* A row and its ⋯ (filesActions.ts): the wrapper carries hover and
+   selection so the highlight runs under both. */
+.files-row-wrap {
+  display: flex;
+  align-items: stretch;
+}
+@media (hover: hover) {
+  .files-row-wrap:hover {
+    background: color-mix(in srgb, var(--c-text) 4%, transparent);
+  }
 }
 .files-row:focus-visible {
   outline: 1px solid var(--c-accent);
   outline-offset: -1px;
 }
-.files-row.selected {
+.files-row-wrap.selected {
   background: rgba(var(--c-accent-rgb), 0.15);
+}
+.files-row.selected {
   color: var(--c-text);
+}
+.files-row-more {
+  flex-shrink: 0;
+  width: 1.75rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--c-muted);
+  font: inherit;
+  cursor: pointer;
+  opacity: 0;
+}
+.files-row-wrap:hover .files-row-more,
+.files-row-wrap:focus-within .files-row-more {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .files-row-more:hover {
+    color: var(--c-text);
+    background: color-mix(in srgb, var(--c-text) 8%, transparent);
+  }
+}
+/* Touch: no hover, so the ⋯ is always there, 44 px wide (SPC-3). */
+@media (pointer: coarse) {
+  .files-row-more {
+    opacity: 1;
+    width: 2.75rem;
+  }
+}
+#files-new-btn {
+  flex-shrink: 0;
 }
 .files-row.restricted {
   color: var(--c-muted);

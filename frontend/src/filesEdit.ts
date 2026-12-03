@@ -53,7 +53,7 @@ export interface FilesHost {
 	/** Re-read one folder of the tree. */
 	reloadDir(path: string): void;
 	/** Open a file (expanding the tree to it). */
-	reveal(path: string): void;
+	reveal(path: string): Promise<void>;
 	/** The «‹ Archivos» button and the like: the preview header's shape. */
 	header(name: string, meta: string, actions: HTMLElement[]): HTMLElement;
 }
@@ -184,7 +184,9 @@ function running(): boolean {
  */
 export async function beginEdit(path: string): Promise<void> {
 	if (!running()) {
-		showStrip({ kind: "edit", path });
+		showStrip(() => {
+			if (host.selectedPath() === path) void beginEdit(path);
+		});
 		return;
 	}
 	const sid = host.sessionId();
@@ -288,7 +290,7 @@ async function save(d: Draft, overwrite?: string): Promise<void> {
 	if (d.saving || d.tooLarge) return;
 	if (overwrite === undefined && !d.editor.dirty()) return;
 	if (!running()) {
-		showStrip({ kind: "save", key: d.key });
+		showStrip(() => resave(d.key));
 		return;
 	}
 	d.saving = true;
@@ -334,7 +336,7 @@ async function failed(
 		return;
 	}
 	if (e.code === "session-not-running") {
-		showStrip({ kind: "save", key: d.key });
+		showStrip(() => resave(d.key));
 		return;
 	}
 	if (e.code === "too-large") {
@@ -715,7 +717,7 @@ chipBtn?.addEventListener("click", () => {
 		anchor: chipBtn,
 		anchorAlign: "end",
 		items: list.map((d) => ({ id: d.path, label: d.path })),
-		onPick: (path) => host.reveal(path),
+		onPick: (path) => void host.reveal(path),
 	});
 });
 
@@ -738,7 +740,8 @@ document.getElementById("files-view")?.addEventListener("keydown", (e) => {
 
 // ── The stopped-session strip ───────────────────────────────────────────────
 
-type Pending = { kind: "edit"; path: string } | { kind: "save"; key: string };
+/** What the person asked for while the session was stopped: it runs once it does. */
+type Pending = () => void;
 let strip: { pending: Pending; starting: boolean; error: boolean } | null = null;
 const stripEl = document.getElementById("files-strip");
 
@@ -809,12 +812,41 @@ export function onSessionSync(): void {
 	const pending = strip.pending;
 	strip = null;
 	renderStrip();
-	if (pending.kind === "edit") {
-		if (host.selectedPath() === pending.path) void beginEdit(pending.path);
-	} else {
-		const d = drafts.get(pending.key);
-		if (d) void save(d);
-	}
+	pending();
+}
+
+function resave(key: string): void {
+	const d = drafts.get(key);
+	if (d) void save(d);
+}
+
+/**
+ * A write needs the session running (it runs inside the container): true
+ * if it does; else the strip, and `run` continues by itself once it runs.
+ */
+export function whenRunning(run: () => void): boolean {
+	if (running()) return true;
+	showStrip(run);
+	return false;
+}
+
+/** The file has a draft that is not saved (changes, a save in flight or a problem). */
+export function hasUnsaved(path: string): boolean {
+	const d = current(path);
+	return d !== null && (d.editor.dirty() || d.saving || d.problem !== null);
+}
+
+/** Some unsaved draft is at `path` or under it (a folder). */
+export function hasUnsavedUnder(path: string): boolean {
+	const sid = host.sessionId();
+	const work = host.work();
+	return [...drafts.values()].some(
+		(d) =>
+			d.sessionId === sid &&
+			d.work === work &&
+			(d.path === path || d.path.startsWith(`${path}/`)) &&
+			(d.editor.dirty() || d.saving || d.problem !== null),
+	);
 }
 
 /** For tests: forget every draft. */

@@ -1766,6 +1766,71 @@ export async function writeWorkspaceFile(
 	return body as unknown as WorkspaceWriteResult;
 }
 
+/** A Files write (#895): JSON to `fs/<endpoint>`, a failure as WorkspaceFsError with its code. */
+async function workspaceWrite<T>(
+	sessionId: string,
+	method: "POST" | "DELETE",
+	endpoint: string,
+	work: string | null,
+	query: Record<string, string>,
+	body?: unknown,
+): Promise<T> {
+	const params = new URLSearchParams(query);
+	if (work !== null) params.set("work", work);
+	const qs = params.toString();
+	let res: Response;
+	try {
+		res = await apiFetch(
+			`/sessions/${encodeURIComponent(sessionId)}/fs/${endpoint}${qs ? `?${qs}` : ""}`,
+			{ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
+		);
+	} catch (err) {
+		throw new WorkspaceFsError((err as Error).message, 0);
+	}
+	const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+	if (!res.ok) {
+		throw new WorkspaceFsError(
+			typeof data.error === "string" ? data.error : `Request failed (${res.status})`,
+			res.status,
+			typeof data.code === "string" ? data.code : null,
+		);
+	}
+	return data as T;
+}
+
+/** Create an empty file or a folder; `409 exists` over anything already there. */
+export function createWorkspaceEntry(
+	sessionId: string,
+	relPath: string,
+	type: "file" | "dir",
+	work: string | null = null,
+): Promise<{ path: string }> {
+	return workspaceWrite(sessionId, "POST", "entry", work, {}, { path: relPath, type });
+}
+
+/** Rename (or move) inside the same root; never over an entry (`409 exists`). */
+export function renameWorkspaceEntry(
+	sessionId: string,
+	from: string,
+	to: string,
+	work: string | null = null,
+): Promise<{ from: string; to: string }> {
+	return workspaceWrite(sessionId, "POST", "rename", work, {}, { from, to });
+}
+
+/** Delete a file, a link itself or an empty folder; a tree only with `recursive`. */
+export function deleteWorkspaceEntry(
+	sessionId: string,
+	relPath: string,
+	recursive: boolean,
+	work: string | null = null,
+): Promise<{ path: string }> {
+	return workspaceWrite(sessionId, "DELETE", "entry", work, {
+		path: relPath,
+		...(recursive ? { recursive: "true" } : {}),
+	});
+}
+
 // ── Git Changes (read-only) ─────────────────────────────────────────────────
 
 export type GitArea = "staged" | "unstaged" | "untracked" | "conflict";

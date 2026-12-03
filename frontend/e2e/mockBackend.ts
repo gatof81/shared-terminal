@@ -452,6 +452,9 @@ export class MockBackend {
 	fs: FsDir = seedFs();
 	/** Every `PUT /fs/file` that reached the mock (#895), answered or not. */
 	fileWrites: Array<{ path: string; content: string; baseHash: string; work: string | null }> = [];
+	/** Every create / rename / delete under `/fs/` (#895). */
+	fileOps: Array<{ method: string; rest: string; body: Record<string, string>; query: string }> =
+		[];
 	/** Which push/notification shape the server reports. */
 	pushEnabled = false;
 	/** Push subscriptions by endpoint, with their notice kinds (#893 R-B). */
@@ -2827,6 +2830,60 @@ export class MockBackend {
 					size: Buffer.byteLength(b.content),
 					mtime: iso(0),
 				});
+			}
+			// Create / rename / delete (#895): the same codes as the backend.
+			const fsWrite =
+				(rest === "/fs/entry" && (method === "POST" || method === "DELETE")) ||
+				(rest === "/fs/rename" && method === "POST");
+			if (fsWrite) {
+				const body =
+					method === "DELETE" ? {} : ((req.postDataJSON() ?? {}) as Record<string, string>);
+				this.fileOps.push({ method, rest, body, query: url.search });
+				if (s.status !== "running") {
+					return json(409, { error: "Session is not running", code: "session-not-running" });
+				}
+				const root = workRoot ?? this.fs;
+				const split = (rel: string) => {
+					const parts = rel.split("/").filter(Boolean);
+					const name = parts.pop() ?? "";
+					const parent = this.resolve(parts.join("/"), root);
+					return { name, parent: parent?.type === "dir" ? parent : null };
+				};
+				if (rest === "/fs/entry" && method === "POST") {
+					const { name, parent } = split(body.path ?? "");
+					if (!parent) return json(404, { error: "not-found", code: "not-found" });
+					if (parent.entries[name]) return json(409, { error: "exists", code: "exists" });
+					parent.entries[name] =
+						body.type === "dir" ? { type: "dir", entries: {} } : { type: "file", content: "" };
+					return json(201, { path: body.path, type: body.type });
+				}
+				if (rest === "/fs/rename") {
+					const from = split(body.from ?? "");
+					const to = split(body.to ?? "");
+					const node = from.parent?.entries[from.name];
+					if (!node || !from.parent || !to.parent) {
+						return json(404, { error: "not-found", code: "not-found" });
+					}
+					if (node.restricted) return json(403, { error: "restricted", code: "restricted" });
+					if (to.parent.entries[to.name]) return json(409, { error: "exists", code: "exists" });
+					delete from.parent.entries[from.name];
+					to.parent.entries[to.name] = node;
+					return json(200, { from: body.from, to: body.to });
+				}
+				const rel = url.searchParams.get("path") ?? "";
+				const { name, parent } = split(rel);
+				const node = parent?.entries[name];
+				if (!node || !parent) return json(404, { error: "not-found", code: "not-found" });
+				if (node.restricted) return json(403, { error: "restricted", code: "restricted" });
+				if (
+					node.type === "dir" &&
+					Object.keys(node.entries).length > 0 &&
+					url.searchParams.get("recursive") !== "true"
+				) {
+					return json(409, { error: "not-empty", code: "not-empty" });
+				}
+				delete parent.entries[name];
+				return json(200, { path: rel });
 			}
 			const fs = /^\/fs\/(list|preview|raw)$/.exec(rest);
 			if (fs) {

@@ -1,0 +1,350 @@
+/**
+ * filesActions.ts — Files' tree actions (#895 R-D, fase 1): new file and
+ * folder, rename, delete and copying a path, from the header's «+», each
+ * row's ⋯ and the keyboard (F2, Supr, Shift+F10 / the Menu key). The
+ * writes run inside the session's container (backend workspaceWrite.ts):
+ * a stopped session shows filesEdit's «Poner en marcha» strip and the
+ * action continues once it runs.
+ *
+ * Every outcome is the server's: nothing changes in the tree until the
+ * answer came back, and the affected folder is read again after it.
+ */
+
+import {
+	createWorkspaceEntry,
+	deleteWorkspaceEntry,
+	renameWorkspaceEntry,
+	type WorkspaceEntry,
+	WorkspaceFsError,
+} from "./api.js";
+import { copyText } from "./clipboard.js";
+import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
+import { confirmDialog, promptDialog } from "./components/dialog.js";
+import { showToast } from "./components/toast.js";
+import * as edit from "./filesEdit.js";
+import { baseName, joinPath, parentPath } from "./workspacePaths.js";
+
+/** The container's workspace; a work's worktree is under it (toolsContext.ts). */
+const CONTAINER_WORKSPACE = "/home/developer/workspace";
+
+const PROTECTED = "Ruta protegida: no se modifica desde la interfaz";
+
+export interface ActionsHost {
+	sessionId(): string | null;
+	work(): string | null;
+	/** The selected entry (null = nothing, or the root). */
+	selected(): { path: string; entry: WorkspaceEntry | null } | null;
+	reloadDir(path: string): Promise<void>;
+	/** Expand the tree to `path` and select it (opening a file); `replace`: the address is replaced, not pushed. */
+	reveal(path: string, replace?: boolean): Promise<void>;
+	/** Download one file (the preview's «Descargar»). */
+	download(path: string): void;
+	/** The selection is gone (deleted): show its parent folder. */
+	deselect(path: string): void;
+	/** A folder of the tree is shown expanded. */
+	expand(path: string): void;
+}
+
+let host: ActionsHost;
+
+export function initFilesActions(h: ActionsHost): void {
+	host = h;
+}
+
+/** The folder «Nuevo» creates in: the selected folder, the open file's, or the root. */
+export function currentDir(): string {
+	const sel = host.selected();
+	if (!sel || sel.path === "") return "";
+	if (sel.entry?.type === "dir" && !sel.entry.restricted) return sel.path;
+	return parentPath(sel.path);
+}
+
+const dirLabel = (dir: string) => (dir === "" ? "la raíz" : `${dir}/`);
+
+/** A name typed in a dialog: one path component, nothing the backend would refuse anyway. */
+export function nameProblem(name: string): string | null {
+	if (name === "") return "Escribí un nombre";
+	if (name.includes("/")) return "Un nombre, sin /";
+	if (name === "." || name === ".." || name.includes("\0")) return "Nombre no válido";
+	return null;
+}
+
+/** What a refused write says, in the person's words (never the raw code). */
+function refusal(e: unknown, name: string, dir: string): string {
+	if (!(e instanceof WorkspaceFsError)) return "No se pudo. Volvé a intentar.";
+	switch (e.code) {
+		case "exists":
+			return `Ya existe ${name} en ${dirLabel(dir)}`;
+		case "restricted":
+		case "outside-workspace":
+			return "Ese nombre o esa carpeta están protegidos: no se escriben desde la interfaz.";
+		case "not-found":
+			return "Ya no existe (¿lo movió o borró un agente?). Actualizá el árbol.";
+		case "protected":
+			return "Contiene .git o .st: se borra desde el Terminal.";
+		case "symlink":
+			return "Hay un enlace simbólico en el camino: no se sigue.";
+		case "work-not-active":
+			return "Este trabajo ya no está activo.";
+		case "session-not-running":
+			return "La sesión se detuvo. Ponela en marcha y volvé a intentar.";
+		case "outcome-unknown":
+			return "No se sabe si se hizo: ya se volvió a leer la carpeta.";
+		default:
+			return e.status === 0
+				? "No hubo respuesta del servidor. Volvé a intentar."
+				: "No se pudo. Volvé a intentar.";
+	}
+}
+
+// ── New file / folder ───────────────────────────────────────────────────────
+
+export function openNewMenu(opener: HTMLElement): void {
+	const dir = currentDir();
+	openActionMenu({
+		title: `Nuevo en ${dirLabel(dir)}`,
+		caption: `Nuevo en ${dirLabel(dir)}`,
+		opener,
+		anchor: opener,
+		anchorAlign: "end",
+		items: [
+			{ id: "file", label: "Nuevo archivo" },
+			{ id: "dir", label: "Nueva carpeta" },
+		],
+		onPick: (id) => create(dir, id === "dir" ? "dir" : "file"),
+	});
+}
+
+export function create(dir: string, type: "file" | "dir"): void {
+	const sid = host.sessionId();
+	const work = host.work();
+	if (sid === null) return;
+	if (!edit.whenRunning(() => create(dir, type))) return;
+	let created: string | null = null;
+	void promptDialog({
+		title: `${type === "file" ? "Nuevo archivo" : "Nueva carpeta"} en ${dirLabel(dir)}`,
+		label: "Nombre",
+		confirmLabel: "Crear",
+		cancelLabel: "Cancelar",
+		validate: nameProblem,
+		onConfirm: async (name) => {
+			const path = joinPath(dir, name);
+			try {
+				created = (await createWorkspaceEntry(sid, path, type, work)).path;
+				return null;
+			} catch (e) {
+				if (e instanceof WorkspaceFsError && e.code === "outcome-unknown") void host.reloadDir(dir);
+				return refusal(e, name, dir);
+			}
+		},
+	}).then(async () => {
+		if (created === null || sid !== host.sessionId() || work !== host.work()) return;
+		const path = created;
+		showToast(type === "file" ? "Archivo creado" : "Carpeta creada");
+		await host.reloadDir(dir);
+		if (sid !== host.sessionId()) return;
+		if (type === "dir") {
+			host.expand(path);
+			await host.reveal(path);
+		} else {
+			// A new file opens straight in the editor (empty).
+			await host.reveal(path);
+			if (host.selected()?.path === path) void edit.beginEdit(path);
+		}
+	});
+}
+
+// ── Rename ──────────────────────────────────────────────────────────────────
+
+export function rename(path: string, entry: WorkspaceEntry): void {
+	const sid = host.sessionId();
+	const work = host.work();
+	if (sid === null || entry.restricted) return;
+	if (edit.hasUnsavedUnder(path)) {
+		showToast("Guardá o descartá los cambios antes de renombrar.", true);
+		return;
+	}
+	if (!edit.whenRunning(() => rename(path, entry))) return;
+	const dir = parentPath(path);
+	let renamed: string | null = null;
+	void promptDialog({
+		title: `Renombrar ${entry.name}`,
+		label: "Nombre",
+		initialValue: entry.name,
+		selectBase: entry.type !== "dir",
+		confirmLabel: "Renombrar",
+		cancelLabel: "Cancelar",
+		validate: (name) => nameProblem(name) ?? (name === entry.name ? "Es el mismo nombre" : null),
+		onConfirm: async (name) => {
+			const to = joinPath(dir, name);
+			try {
+				await renameWorkspaceEntry(sid, path, to, work);
+				renamed = to;
+				return null;
+			} catch (e) {
+				if (e instanceof WorkspaceFsError && e.code === "outcome-unknown") void host.reloadDir(dir);
+				return refusal(e, name, dir);
+			}
+		},
+	}).then(async () => {
+		if (renamed === null || sid !== host.sessionId() || work !== host.work()) return;
+		const to = renamed;
+		showToast(`Renombrado a ${baseName(to)}`);
+		// A clean draft of the old path has nothing to keep (unsaved ones refused above).
+		edit.leave(path);
+		const sel = host.selected()?.path ?? null;
+		await host.reloadDir(dir);
+		if (sel !== null && (sel === path || sel.startsWith(`${path}/`))) {
+			// The person did not navigate: the address follows the file (replaceState).
+			await host.reveal(to + sel.slice(path.length), true);
+		}
+	});
+}
+
+// ── Delete ──────────────────────────────────────────────────────────────────
+
+export function remove(path: string, entry: WorkspaceEntry): void {
+	const sid = host.sessionId();
+	const work = host.work();
+	if (sid === null || entry.restricted) return;
+	if (!edit.whenRunning(() => remove(path, entry))) return;
+	const isDir = entry.type === "dir";
+	const message = isDir
+		? `Se borran la carpeta ${path}/ y todo lo que contiene. No se puede deshacer desde la app; lo que está en git se recupera con git desde el Terminal.`
+		: `Se borra del workspace de la sesión. No se puede deshacer desde la app; si el archivo está en git, se recupera con git desde el Terminal.`;
+	void confirmDialog({
+		title: `Eliminar ${path}${isDir ? "/" : ""}`,
+		message,
+		confirmLabel: "Eliminar",
+		cancelLabel: "Cancelar",
+		danger: true,
+		// Irreversible on a whole tree: typing its name (DEC-2).
+		...(isDir
+			? { requireText: { expected: entry.name, label: `Escribí ${entry.name} para confirmar` } }
+			: {}),
+	}).then(async (ok) => {
+		if (!ok || sid !== host.sessionId() || work !== host.work()) return;
+		const dir = parentPath(path);
+		try {
+			await deleteWorkspaceEntry(sid, path, isDir, work);
+		} catch (e) {
+			if (e instanceof WorkspaceFsError && e.code === "session-not-running") {
+				edit.whenRunning(() => remove(path, entry));
+				return;
+			}
+			showToast(refusal(e, entry.name, dir), true);
+			if (e instanceof WorkspaceFsError && (e.code === "not-found" || e.code === "outcome-unknown"))
+				void host.reloadDir(dir);
+			return;
+		}
+		showToast(`Se eliminó ${path}${isDir ? "/" : ""}`);
+		edit.leave(path);
+		const sel = host.selected()?.path ?? null;
+		if (sel !== null && (sel === path || sel.startsWith(`${path}/`))) host.deselect(dir);
+		await host.reloadDir(dir);
+	});
+}
+
+// ── Copy a path ─────────────────────────────────────────────────────────────
+
+/** The container's absolute path of `rel` in the current root. */
+export function containerPath(rel: string): string {
+	const work = host.work();
+	const root = work === null ? CONTAINER_WORKSPACE : `${CONTAINER_WORKSPACE}/.st/ctx/${work}`;
+	return rel === "" ? root : `${root}/${rel}`;
+}
+
+async function copyPath(text: string, origin: HTMLElement | null): Promise<void> {
+	const ok = await copyText(text, origin);
+	if (ok) showToast(`Ruta copiada: ${text}`);
+	else showToast(`No se pudo copiar. Ruta: ${text}`, true);
+}
+
+// ── A row's ⋯ ───────────────────────────────────────────────────────────────
+
+/**
+ * `anchor` is the row's ⋯ (where the menu shows); `opener` gets the focus
+ * back — the row itself when the keyboard opened it (the ⋯ is out of the
+ * Tab order).
+ */
+export function openRowMenu(
+	path: string,
+	entry: WorkspaceEntry,
+	anchor: HTMLElement,
+	opener: HTMLElement = anchor,
+): void {
+	const isDir = entry.type === "dir";
+	const locked = entry.restricted;
+	const unsaved = edit.hasUnsavedUnder(path);
+	const items: MenuItem[] = [];
+	if (isDir && !locked) {
+		items.push(
+			{ id: "new-file", label: "Nuevo archivo aquí" },
+			{ id: "new-dir", label: "Nueva carpeta aquí" },
+		);
+	}
+	items.push(
+		{ id: "copy", label: "Copiar ruta", sepBefore: items.length > 0 },
+		{ id: "copy-abs", label: "Copiar ruta en el contenedor" },
+	);
+	if (entry.type === "file") {
+		items.push({
+			id: "download",
+			label: "Descargar",
+			enabled: !locked,
+			reason: locked ? PROTECTED : undefined,
+		});
+	}
+	items.push(
+		{
+			id: "rename",
+			label: "Renombrar…",
+			sepBefore: true,
+			enabled: !locked && !unsaved,
+			reason: locked
+				? PROTECTED
+				: unsaved
+					? "Guardá o descartá los cambios antes de renombrar"
+					: undefined,
+		},
+		{
+			id: "delete",
+			label: "Eliminar…",
+			kind: "danger",
+			enabled: !locked,
+			reason: locked ? PROTECTED : undefined,
+		},
+	);
+	openActionMenu({
+		title: entry.name,
+		opener,
+		anchor,
+		anchorAlign: "end",
+		items,
+		onPick: (id) => {
+			switch (id) {
+				case "new-file":
+					create(path, "file");
+					break;
+				case "new-dir":
+					create(path, "dir");
+					break;
+				case "copy":
+					void copyPath(path, opener);
+					break;
+				case "copy-abs":
+					void copyPath(containerPath(path), opener);
+					break;
+				case "download":
+					host.download(path);
+					break;
+				case "rename":
+					rename(path, entry);
+					break;
+				case "delete":
+					remove(path, entry);
+					break;
+			}
+		},
+	});
+}

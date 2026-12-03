@@ -27,6 +27,7 @@ import {
 } from "./api.js";
 import { copyText } from "./clipboard.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
+import * as actions from "./filesActions.js";
 import * as edit from "./filesEdit.js";
 import { formatBytes } from "./format.js";
 import { highlightCode, languageForFile } from "./highlight.js";
@@ -286,7 +287,7 @@ function findEntry(path: string): WorkspaceEntry | null {
 
 // ── Actions ─────────────────────────────────────────────────────────────────
 
-function selectEntry(path: string, entry: WorkspaceEntry | null): void {
+function selectEntry(path: string, entry: WorkspaceEntry | null, push = true): void {
 	if (selected !== null && selected.path !== path) edit.leave(selected.path);
 	selected = { path, entry };
 	if (entry === null || entry.type === "dir") {
@@ -310,11 +311,11 @@ function selectEntry(path: string, entry: WorkspaceEntry | null): void {
 	}
 	renderAll();
 	// Opening a file is a step Back undoes (a no-op while a route is being applied).
-	reflectRoute({ push: true });
+	reflectRoute({ push });
 }
 
 /** Expand every ancestor of `path` (loading as needed), then select it. */
-async function revealPath(path: string): Promise<void> {
+async function revealPath(path: string, push = true): Promise<void> {
 	const gen = generation;
 	const token = ++revealToken;
 	const stale = () => gen !== generation || token !== revealToken;
@@ -340,7 +341,7 @@ async function revealPath(path: string): Promise<void> {
 		expanded.delete(path); // selectEntry toggles it back open
 		mobilePane = "tree";
 	}
-	selectEntry(path, entry);
+	selectEntry(path, entry, push);
 	findRow(path)?.scrollIntoView({ block: "nearest" });
 }
 
@@ -528,7 +529,20 @@ function renderTree(): void {
 				revealToken++; // the person's choice voids a reveal in flight
 				selectEntry(path, entry);
 			});
-			frag.appendChild(row);
+			// The row's ⋯ is the treeitem's sibling (CMP-11), out of the Tab
+			// order and of the tree's accessible structure: the keyboard opens
+			// the same menu with Shift+F10 / the Menu key on the row.
+			const more = el("button", "files-row-more", "⋯");
+			more.type = "button";
+			more.tabIndex = -1;
+			more.setAttribute("aria-hidden", "true");
+			more.title = `Acciones de ${entry.name}`;
+			more.addEventListener("click", () => actions.openRowMenu(path, entry, more));
+			const wrap = el("div", "files-row-wrap");
+			wrap.setAttribute("role", "none");
+			if (selected?.path === path) wrap.classList.add("selected");
+			wrap.append(row, more);
+			frag.appendChild(wrap);
 			if (isOpen) renderLevel(path, depth + 1);
 		}
 		if (listing.truncated) {
@@ -565,7 +579,20 @@ treeEl.addEventListener("keydown", (e) => {
 	const idx = rows.indexOf(row);
 	const path = row.dataset.path as string;
 	const focusAt = (i: number) => rows[Math.max(0, Math.min(rows.length - 1, i))]?.focus();
+	const entry = findEntry(path);
+	if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
+		const more = row.nextElementSibling;
+		if (entry && more instanceof HTMLElement) actions.openRowMenu(path, entry, more, row);
+		e.preventDefault();
+		return;
+	}
 	switch (e.key) {
+		case "F2":
+			if (entry) actions.rename(path, entry);
+			break;
+		case "Delete":
+			if (entry) actions.remove(path, entry);
+			break;
 		case "ArrowDown":
 			focusAt(idx + 1);
 			break;
@@ -592,6 +619,22 @@ treeEl.addEventListener("keydown", (e) => {
 	e.preventDefault();
 });
 
+const newBtn = document.getElementById("files-new-btn") as HTMLButtonElement;
+newBtn.addEventListener("click", () => actions.openNewMenu(newBtn));
+
+actions.initFilesActions({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	selected: () => selected,
+	reloadDir: (path) => (dirs.has(path) || path === "" ? loadDir(path) : Promise.resolve()),
+	reveal: (path, replace) => revealPath(path, !replace),
+	deselect: (dir) => void revealPath(dir, false),
+	expand: (path) => {
+		expanded.add(path);
+	},
+	download: (path) => void downloadSelected(path),
+});
+
 edit.initFilesEdit({
 	sessionId: () => stateSessionId,
 	work: () => stateWork,
@@ -609,7 +652,7 @@ edit.initFilesEdit({
 	reloadDir: (path) => {
 		if (dirs.has(path)) void loadDir(path);
 	},
-	reveal: (path) => void revealPath(path),
+	reveal: (path) => revealPath(path),
 	header: (name, meta, actions) => previewHeader(name, meta, actions),
 });
 

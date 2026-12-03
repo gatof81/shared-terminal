@@ -121,6 +121,7 @@ beforeAll(async () => {
 			<div id="files-view" hidden>
 				<nav id="files-breadcrumbs"></nav>
 				<button id="files-drafts-btn" hidden></button>
+				<button id="files-new-btn"></button>
 				<button id="files-refresh-btn"></button>
 				<div id="files-strip" hidden></div>
 				<div id="files-body"><div id="files-tree"></div><div id="files-preview"></div></div>
@@ -759,5 +760,34 @@ describe("editing (#895)", () => {
 		btn("Guardar")?.click();
 		for (let i = 0; i < 10; i++) await flush();
 		expect(metaText()).toMatch(/^Guardado /);
+	});
+});
+
+describe("tree actions (#895)", () => {
+	it("validates a typed name: one component, never . or ..", async () => {
+		const { nameProblem } = await import("./filesActions.js");
+		expect(nameProblem("")).toBe("Escribí un nombre");
+		expect(nameProblem("a/b")).toBe("Un nombre, sin /");
+		expect(nameProblem(".")).toBe("Nombre no válido");
+		expect(nameProblem("..")).toBe("Nombre no válido");
+		expect(nameProblem(".env.local")).toBeNull();
+	});
+
+	it("gives every row a ⋯ out of the Tab order and the tree's structure", async () => {
+		selectSession("s1");
+		$("view-files-btn").click();
+		await flush();
+		const more = rowFor("README.md")?.nextElementSibling as HTMLElement;
+		expect(more.classList.contains("files-row-more")).toBe(true);
+		expect(more.tabIndex).toBe(-1);
+		expect(more.getAttribute("aria-hidden")).toBe("true");
+		expect(more.parentElement?.getAttribute("role")).toBe("none");
+	});
+
+	it("builds the container's path of the principal workspace", async () => {
+		const { containerPath } = await import("./filesActions.js");
+		selectSession("s1");
+		expect(containerPath("src/app.ts")).toBe("/home/developer/workspace/src/app.ts");
+		expect(containerPath("")).toBe("/home/developer/workspace");
 	});
 });
