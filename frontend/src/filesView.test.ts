@@ -53,6 +53,7 @@ const api = vi.hoisted(() => {
 		fetchWorkspaceImage: vi.fn(),
 		downloadSessionFile: vi.fn(),
 		writeWorkspaceFile: vi.fn(),
+		searchWorkspace: vi.fn(),
 		startSession: vi.fn(),
 	};
 });
@@ -124,7 +125,9 @@ beforeAll(async () => {
 				<button id="files-new-btn"></button>
 				<button id="files-refresh-btn"></button>
 				<div id="files-strip" hidden></div>
-				<div id="files-body"><div id="files-tree"></div><div id="files-preview"></div></div>
+				<button id="files-more-btn"></button>
+				<button id="files-search-btn"></button>
+				<div id="files-body"><div id="files-side"><div id="files-search"><input id="files-search-input" /><button id="files-search-cancel"></button><p id="files-search-scope"></p></div><div id="files-tree"></div><div id="files-results" hidden></div></div><div id="files-preview"></div></div>
 			</div>
 			<div id="git-view" hidden>
 				<div id="git-summary"></div>
@@ -789,5 +792,48 @@ describe("tree actions (#895)", () => {
 		selectSession("s1");
 		expect(containerPath("src/app.ts")).toBe("/home/developer/workspace/src/app.ts");
 		expect(containerPath("")).toBe("/home/developer/workspace");
+	});
+});
+
+describe("search by name (#895)", () => {
+	const type = (value: string) => {
+		const input = $("files-search-input") as HTMLInputElement;
+		input.value = value;
+		input.dispatchEvent(new Event("input"));
+	};
+	const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+	it("searches from 2 characters, after a pause, and drops an older answer", async () => {
+		selectSession("s1");
+		$("view-files-btn").click();
+		await flush();
+		api.searchWorkspace.mockReset();
+		type("a");
+		await wait(350);
+		expect(api.searchWorkspace).not.toHaveBeenCalled();
+		let first: (v: unknown) => void = () => {};
+		api.searchWorkspace
+			.mockImplementationOnce(() => new Promise((r) => (first = r)))
+			.mockResolvedValueOnce({
+				results: [{ path: "src/auth.ts", type: "file" }],
+				truncated: false,
+			});
+		type("au");
+		await wait(350);
+		type("aut");
+		await wait(350);
+		// The older query answers last: ignored.
+		first({ results: [{ path: "README.md", type: "file" }], truncated: false });
+		await flush();
+		const rows = [...$("files-results").querySelectorAll(".files-result")];
+		expect(rows.map((r) => (r as HTMLElement).dataset.path)).toEqual(["src/auth.ts"]);
+		expect($("files-results").querySelector("b")?.textContent).toBe("aut");
+		expect($("files-tree").hidden).toBe(true);
+		// Escape: the tree as it was.
+		($("files-search-input") as HTMLInputElement).dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+		expect($("files-tree").hidden).toBe(false);
+		expect($("files-results").hidden).toBe(true);
 	});
 });

@@ -1831,6 +1831,82 @@ export function deleteWorkspaceEntry(
 	});
 }
 
+export interface WorkspaceSearch {
+	results: Array<{ path: string; type: WorkspaceEntry["type"] }>;
+	/** The walk stopped at a cap (results, entries or time): a prefix. */
+	truncated: boolean;
+}
+
+/** Search by name (#895): case-insensitive part of an entry's name, nothing restricted. */
+export async function searchWorkspace(
+	sessionId: string,
+	q: string,
+	work: string | null = null,
+	signal?: AbortSignal,
+): Promise<WorkspaceSearch> {
+	const res = await apiFetch(
+		`/sessions/${encodeURIComponent(sessionId)}/fs/search?q=${encodeURIComponent(q)}${workQuery(work)}`,
+		{ signal },
+	);
+	if (!res.ok) {
+		const body = await res.json().catch(() => ({}));
+		throw new WorkspaceFsError(body.error ?? `Request failed (${res.status})`, res.status);
+	}
+	return res.json();
+}
+
+/** What a folder download would carry (`fs/archive?check=1`), for its confirmation. */
+export interface ArchivePlan {
+	name: string;
+	files: number;
+	bytes: number;
+	/** Restricted entries left out. */
+	excluded: number;
+	/** Over the entry cap: refused, never a partial archive. */
+	truncated: boolean;
+	tooLarge: boolean;
+	limit: number;
+}
+
+function archiveQuery(paths: string[], work: string | null): string {
+	const params = new URLSearchParams();
+	for (const p of paths) params.append("path", p);
+	if (work !== null) params.set("work", work);
+	return params.toString();
+}
+
+export async function planWorkspaceArchive(
+	sessionId: string,
+	paths: string[],
+	work: string | null = null,
+): Promise<ArchivePlan> {
+	const res = await apiFetch(
+		`/sessions/${encodeURIComponent(sessionId)}/fs/archive?${archiveQuery(paths, work)}&check=1`,
+	);
+	if (!res.ok) {
+		const body = await res.json().catch(() => ({}));
+		throw new WorkspaceFsError(
+			body.error ?? `Request failed (${res.status})`,
+			res.status,
+			typeof body.code === "string" ? body.code : null,
+		);
+	}
+	return res.json();
+}
+
+/**
+ * The archive's address: the browser downloads it itself (streamed, with
+ * its own progress — never assembled in the tab). The cookie travels with
+ * a top-level navigation like with any API read.
+ */
+export function workspaceArchiveUrl(
+	sessionId: string,
+	paths: string[],
+	work: string | null,
+): string {
+	return `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/fs/archive?${archiveQuery(paths, work)}`;
+}
+
 // ── Git Changes (read-only) ─────────────────────────────────────────────────
 
 export type GitArea = "staged" | "unstaged" | "untracked" | "conflict";

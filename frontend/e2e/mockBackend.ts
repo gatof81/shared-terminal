@@ -452,6 +452,12 @@ export class MockBackend {
 	fs: FsDir = seedFs();
 	/** Every `PUT /fs/file` that reached the mock (#895), answered or not. */
 	fileWrites: Array<{ path: string; content: string; baseHash: string; work: string | null }> = [];
+	/** The download cap `fs/archive` reports (#895); a test lowers it to see the refusal. */
+	archiveLimit = 512 * 1024 * 1024;
+	/** Every `fs/archive` read: `check` or the download itself. */
+	archiveReads: Array<{ paths: string[]; check: boolean }> = [];
+	/** Every `fs/search` query. */
+	searches: string[] = [];
 	/** Every create / rename / delete under `/fs/` (#895). */
 	fileOps: Array<{ method: string; rest: string; body: Record<string, string>; query: string }> =
 		[];
@@ -2831,6 +2837,71 @@ export class MockBackend {
 					mtime: iso(0),
 				});
 			}
+			// Search by name and folder download (#895), on the host copy.
+			if (rest === "/fs/search" && method === "GET") {
+				const q = (url.searchParams.get("q") ?? "").toLowerCase();
+				this.searches.push(q);
+				const results: Array<{ path: string; type: string }> = [];
+				const walk = (dir: FsDir, prefix: string) => {
+					for (const [name, n] of Object.entries(dir.entries).sort(([x], [y]) =>
+						x.localeCompare(y),
+					)) {
+						if (n.restricted) continue;
+						const p = prefix ? `${prefix}/${name}` : name;
+						if (name.toLowerCase().includes(q)) results.push({ path: p, type: n.type });
+						if (n.type === "dir") walk(n, p);
+					}
+				};
+				walk(workRoot ?? this.fs, "");
+				return json(200, { results, truncated: false });
+			}
+			if (rest === "/fs/archive" && method === "GET") {
+				const paths = url.searchParams.getAll("path");
+				const check = url.searchParams.get("check") === "1";
+				this.archiveReads.push({ paths, check });
+				let files = 0;
+				let bytes = 0;
+				let excluded = 0;
+				const count = (n: FsNode) => {
+					if (n.restricted) {
+						excluded++;
+						return;
+					}
+					if (n.type === "file") {
+						files++;
+						bytes += Buffer.byteLength(n.content);
+					} else for (const c of Object.values(n.entries)) count(c);
+				};
+				for (const p of paths.length ? paths : [""]) {
+					const n = this.resolve(p, workRoot ?? undefined);
+					if (!n) return json(404, { error: "Not found" });
+					count(n);
+				}
+				const first = (paths[0] ?? "").split("/").pop() || "workspace";
+				const name = `${paths.length > 1 ? "workspace-seleccion" : first}.tar.gz`;
+				const tooLarge = bytes > this.archiveLimit;
+				if (check) {
+					return json(200, {
+						name,
+						files,
+						bytes,
+						excluded,
+						truncated: false,
+						tooLarge,
+						limit: this.archiveLimit,
+					});
+				}
+				if (tooLarge) return json(413, { error: "too large", code: "too-large" });
+				return route.fulfill({
+					status: 200,
+					headers: {
+						"Content-Type": "application/gzip",
+						"Content-Disposition": `attachment; filename="${name}"`,
+					},
+					body: Buffer.from([0x1f, 0x8b, 0x08, 0x00]),
+				});
+			}
+
 			// Create / rename / delete (#895): the same codes as the backend.
 			const fsWrite =
 				(rest === "/fs/entry" && (method === "POST" || method === "DELETE")) ||

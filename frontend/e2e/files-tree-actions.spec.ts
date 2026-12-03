@@ -15,7 +15,8 @@ async function openFiles(app: App, page: Page, session = "my-project"): Promise<
 	await expect(page.locator("#files-tree")).toContainText("README.md");
 }
 
-const row = (page: Page, path: string) => page.locator(`#files-tree .files-row[data-path="${path}"]`);
+const row = (page: Page, path: string) =>
+	page.locator(`#files-tree .files-row[data-path="${path}"]`);
 const rowMore = (page: Page, path: string) =>
 	page.locator(`#files-tree .files-row[data-path="${path}"] + .files-row-more`);
 const menuItem = (page: Page, name: string) =>
@@ -47,7 +48,8 @@ test.describe("Files tree actions", () => {
 		await expect(page.locator("#files-preview .cm-content")).toBeVisible();
 		await expect(page.locator("#files-preview .files-preview-name")).toContainText("notes.md");
 
-		if (app.mobile) await page.getByRole("button", { name: "Volver a la lista de archivos" }).click();
+		if (app.mobile)
+			await page.getByRole("button", { name: "Volver a la lista de archivos" }).click();
 		await page.getByRole("button", { name: "Nuevo…" }).click();
 		await menuItem(page, "Nueva carpeta").click();
 		await page.getByRole("dialog").getByRole("textbox").fill("docs");

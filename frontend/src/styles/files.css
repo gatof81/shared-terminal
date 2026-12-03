@@ -177,9 +177,18 @@ span.files-crumb {
   display: grid;
   grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
 }
-#files-tree {
-  overflow: auto;
+#files-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   border-right: 1px solid var(--c-border);
+  background: var(--c-bg);
+}
+#files-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   padding: 0.3rem 0;
   font-size: 0.82rem;
   background: var(--c-bg);
@@ -568,6 +577,96 @@ span.files-crumb {
   text-decoration: line-through dotted;
 }
 
+/* ── Search by name (filesSearch.ts) ───────────────────────────── */
+#files-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s-1) var(--s-2);
+  padding: var(--s-2);
+  border-bottom: 1px solid var(--c-border-soft);
+  flex-shrink: 0;
+}
+#files-search-input {
+  width: 100%;
+  min-width: 0;
+}
+#files-search-cancel[hidden],
+#files-tree[hidden],
+#files-results[hidden] {
+  display: none;
+}
+#files-search-scope {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+#files-search-btn {
+  display: none;
+}
+#files-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s-1) 0;
+}
+.files-result {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 1.75rem;
+  padding: var(--s-1) var(--s-3);
+  background: transparent;
+  border: 0;
+  color: var(--c-text-2);
+  font: inherit;
+  font-size: var(--fs-m);
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .files-result:hover {
+    background: color-mix(in srgb, var(--c-text) 4%, transparent);
+  }
+}
+.files-result:focus-visible {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
+.files-result-icon {
+  flex-shrink: 0;
+  width: 1rem;
+  color: var(--c-muted);
+  text-align: center;
+}
+.files-result-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.files-result-path b {
+  color: var(--c-text);
+  font-weight: 700;
+}
+.files-results-note {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+.files-results-note.error {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+  color: var(--c-err-text);
+}
+.files-results-foot {
+  font-size: var(--fs-xs);
+}
+#files-more-btn {
+  flex-shrink: 0;
+}
+
 /* ── Editing (filesEdit.ts, codeEditor.ts) ─────────────────────── */
 #files-drafts-btn {
   flex-shrink: 0;
@@ -716,12 +815,22 @@ span.files-crumb {
   #files-body {
     grid-template-columns: minmax(0, 1fr);
   }
-  #files-tree {
+  #files-side {
     border-right: 0;
   }
-  #files-body.show-preview #files-tree,
+  #files-body.show-preview #files-side,
   #files-body:not(.show-preview) #files-preview {
     display: none;
+  }
+  /* A phone: the field only after 🔍, under the header. */
+  #files-search-btn {
+    display: inline-flex;
+  }
+  #files-view:not(.files-searching) #files-search {
+    display: none;
+  }
+  .files-result {
+    min-height: 2.75rem;
   }
   .files-mobile-only {
     display: inline-block;
