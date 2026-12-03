@@ -2430,9 +2430,35 @@ export const acpSharedLibrary = (projectId: string, before: number | null) =>
 	acpJson<AcpSharedPage>(
 		`/projects/${encodeURIComponent(projectId)}/shared${before ? `?before=${before}` : ""}`,
 	);
-/** Logical deletion (the person's): out of the library and of every message that shows it. */
-export const acpDeleteShared = (id: number) =>
-	acpJson<unknown>(`/shared/${id}`, { method: "DELETE" });
+export type SharedSkipReason =
+	| "not-found"
+	| "already-deleted"
+	| "forbidden"
+	| "not-deleted"
+	| "expired"
+	| "quota-exceeded";
+export interface SharedBatchResult {
+	done: number[];
+	skipped: Array<{ id: number; reason: SharedSkipReason }>;
+}
+/** Logical deletion or restore of a project's files, one request (`{done, skipped}`). */
+export const acpSharedBatch = (projectId: string, verb: "delete" | "restore", ids: number[]) =>
+	acpJson<SharedBatchResult>(`/projects/${encodeURIComponent(projectId)}/shared/${verb}`, {
+		method: "POST",
+		body: JSON.stringify({ ids }),
+	});
+/**
+ * Logical deletion of one (the person's): out of the library and of every
+ * message that shows it. Only a project's file can be (the composer uploads
+ * into its topic's project).
+ */
+export const acpDeleteShared = async (f: Pick<AcpSharedFile, "id" | "projectId">) => {
+	if (f.projectId === null) return;
+	const r = await acpSharedBatch(f.projectId, "delete", [f.id]);
+	// Already deleted or gone: the same outcome.
+	const why = r.skipped[0]?.reason;
+	if (why === "forbidden") throw Object.assign(new Error(why), { status: 403, code: why, body: r });
+};
 
 export async function fetchSharedBlob(id: number): Promise<Blob> {
 	const res = await apiFetch(`/acp/shared/${id}`);

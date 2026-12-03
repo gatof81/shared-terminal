@@ -744,17 +744,24 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 | --- | --- | --- |
 | `POST /api/acp/shared` (multipart, one part `file`) | agent session, while a message of it runs | `201 {id, ref: "shared:<id>", name, mime, size, projectId, messageId, conversationId, author, createdAt}`. |
 | `POST /api/acp/shared[?conversationId=…\|?projectId=…]` + `X-ST-Upload: 1` | person | Same, `author: null`; scope = the topic's project, the project, or none (direct). Without the header `403 upload-header-required`. |
-| `GET /api/acp/projects/:pid/shared[?before=<id>&limit=≤50]` | person | The library: `{items: [record + conversationTitle], nextBefore}`, newest first. |
+| `GET /api/acp/projects/:pid/shared[?q&type&author&topic&deleted=1&before=<id>&limit=≤50]` | person | The library: `{items: [record + conversationTitle], nextBefore, total, usedBytes, deletedBytes, quotaBytes, retentionDays}`, newest first (below). |
+| `GET /api/acp/projects/:pid/shared/facets` | person | `{authors: [name \| null], topics: [{id, title}], hasNoTopic, types: [kind]}` of every row of the project, live or deleted. |
+| `POST /api/acp/projects/:pid/shared/delete\|restore {ids}` | person | A batch (≤200), one statement: `{done, skipped: [{id, reason}]}`. |
+| `GET /api/acp/projects/:pid/shared/collect?dryRun=1` · `POST …/collect` | person | «Liberar espacio»: `{files, bytes}` it would free / freed (below). |
 | `GET /api/acp/shared/:id` | person; an agent of the file's project | The content, always as a download (below). |
 | `GET /api/acp/shared/:id/meta` | same | The record. |
-| `DELETE /api/acp/shared/:id` | person | `204`; logical (`deleted_at`), the content stays for the collection. |
 
 - **Scope** = the running message's: its project, message and topic. A direct message (no project)
   stores with `project_id` NULL, readable by the person and the agent that shared it only. Anything a
   caller may not read is the same `404 not-found` as a missing id.
-- **Types (v1)**: the image list of the Files view (`IMAGE_MIME_BY_EXT`), pdf, md, txt, log, json, csv,
-  zip — by extension (`SHARED_TYPES` in `acp/shared.ts`; video is one more entry and its own cap).
-  Else `415 unsupported-type`. 25 MiB per file (`413 too-large`, from the upload itself).
+- **Types**: the image list of the Files view (`IMAGE_MIME_BY_EXT`), mp4, webm, pdf, md, txt, log,
+  json, csv, zip — by extension (`SHARED_TYPES` in `acp/shared.ts`, each with its kind and cap). Else
+  `415 unsupported-type`. 25 MiB per file, 95 MiB for mp4/webm (`ACP_SHARED_VIDEO_MAX_MB`: under
+  Cloudflare's 100 MB request-body limit with the multipart's overhead; `st share` keeps the same cap so
+  the person can upload again what an agent shared) — `413 too-large {maxBytes, bytes}`; past it the
+  upload itself stops. The stored name is the upload's with accents folded first
+  (`grabación.webm` → `grabacion.webm`), then the upload sanitiser (anything else outside
+  `[A-Za-z0-9._-]` → `_`); multipart file names are read as UTF-8.
 - **Quota**: per project (and per owner for direct ones), live rows, `ACP_SHARED_QUOTA_MB` (2048).
   Checked before the file is stored and again in the row's `INSERT … SELECT`: `413 quota-exceeded
   {quotaBytes, usedBytes, bytes}`, nothing half-written.
@@ -782,12 +789,34 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 - **Reading**: `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`; the
   frontend fetches it into a blob. Not through the Files view's `fs/raw`.
-- **Limits** per caller (agents share one network address): 30 shares and 300 reads a minute.
+- **Limits** per caller (agents share one network address): 30 shares and 300 reads a minute; 20
+  collections (preview or write) a minute.
+- **The library** (person only, a live project of theirs): filters present only are applied (no
+  optional `? IS NULL OR`), each list by its partial index — live `idx_shared_files_project`, deleted
+  `idx_shared_files_deleted` (v39). `q` (≤200) is folded like the stored names — lowercase, no accents,
+  runs outside `[a-z0-9._-]` → `_` — and matched as a substring (`instr`), so «grabación» finds
+  `grabacion.webm` and «login error» `login_error.png` (names stored before Adjuntos II kept `_` for an
+  accent). `type` = `image|video|document|other` (by the row's mime); `author` = an agent's name or
+  `_me` (the person); `topic` = a topic's id or `_none`; `deleted=1` lists the deleted ones, each with
+  `deletedAt`, `deletedBy` (null = the person, the only one who deletes), `restorableUntil` and
+  `restorable`. Anything else `400 bad-filter`. `total` counts every match; `usedBytes` is what the
+  quota counts (live rows), `deletedBytes` what deleted rows still hold until a collection.
+- **Batches**: delete skips `not-found` (none of the person's), `already-deleted`, `forbidden`
+  (another project's or a direct one); restore skips `not-found` (also: dropped by a collection),
+  `forbidden`, `not-deleted`, `expired` (deleted more than `ACP_SHARED_RETAIN_DAYS` ago) and
+  `quota-exceeded` — what fits in the quota comes back (smallest first, so the most files fit; the sums are
+  taken before any row changes) and the rest is listed, like any batch; the answer adds `freeBytes`, the
+  quota left after it.
+  The reason is read after the write.
 - **Collection** (`npm run shared:collect [-- --write]`, dry run without `--write`): drops rows deleted
   more than `ACP_SHARED_RETAIN_DAYS` (30) days ago, then removes every `.shared/<sha256>` no remaining
   row names, older than an hour (a share renames its file before inserting its row). A row deleted
   inside the window keeps its file: a backup taken before the deletion still finds it. Nothing is
-  removed by age otherwise.
+  removed by age otherwise. The library's «Liberar espacio» runs the same `collect` scoped to one
+  project: that project's expired deleted rows go, and only the contents THEY named are removed, when no
+  row of any project names them any more (another project's expired row still counts: only its own
+  collection drops it); orphans of failed shares stay for the CLI. `files` = rows dropped, `bytes` =
+  content freed. Never automatic.
 - **Backup**: `shared.tar.gz` (exactly the files the snapshot's rows name) + `manifest.shared
   {fileCount, tarBytes, missing?}`; a named file already absent is logged and listed in `missing`
   instead of failing the backup. Restore checks it before any write (accepting exactly the listed
@@ -861,6 +890,7 @@ session.
    | `ACP_WORK_MIN_FREE_MB` | `20480` | free space an agent's workspace needs to create a work |
    | `ACP_SHARED_QUOTA_MB` | `2048` | shared files per project (live rows, §4e) |
    | `ACP_SHARED_RETAIN_DAYS` | `30` | how long `shared:collect` keeps a deleted row (and its file) |
+   | `ACP_SHARED_VIDEO_MAX_MB` | `95` | one shared mp4/webm at most (§4e) |
    | `ACP_TEST_RUNTIME` | unset | `1` installs the deterministic `st-test-agent` runtime |
    | `ACP_RUNTIME_DIR` | `<WORKSPACE_ROOT>/.acp-runtime` | runtime directory (same path on host and backend) |
    | `ACP_BACKEND_URL` | `http://st-backend:<PORT>` | how runners reach the backend over the sessions network |
