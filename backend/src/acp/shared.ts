@@ -30,10 +30,24 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 export const SHA256_RE = /^[0-9a-f]{64}$/;
 /** One file at most, by type: video has its own (SHARED_VIDEO_MAX_BYTES). */
 export const SHARED_MAX_BYTES = 25 * 1024 * 1024;
-/** One mp4 or webm at most (Adjuntos II). */
-export const SHARED_VIDEO_MAX_BYTES = 100 * 1024 * 1024;
+/** Default of ACP_SHARED_VIDEO_MAX_MB. */
+export const SHARED_DEFAULT_VIDEO_MAX_MB = 95;
+/**
+ * One mp4 or webm at most (Adjuntos II), ACP_SHARED_VIDEO_MAX_MB (95). Not
+ * 100: the person's uploads cross Cloudflare, which refuses a request body
+ * past 100 MB (decimal) with its own 413 — and 100 MiB plus the multipart's
+ * overhead is ~104.9 MB. An agent's `st share` goes over the sessions
+ * network, not the proxy, but keeps the same cap: what an agent shares, the
+ * person must be able to upload again.
+ */
+export const SHARED_VIDEO_MAX_BYTES = (() => {
+	const mb = Number(process.env.ACP_SHARED_VIDEO_MAX_MB ?? SHARED_DEFAULT_VIDEO_MAX_MB);
+	if (!Number.isFinite(mb) || mb <= 0)
+		throw new Error("ACP_SHARED_VIDEO_MAX_MB must be a positive number");
+	return Math.floor(mb * 1024 * 1024);
+})();
 /** What the upload itself lets through: the largest per-type cap; `put` applies the file's own. */
-export const SHARED_UPLOAD_MAX_BYTES = SHARED_VIDEO_MAX_BYTES;
+export const SHARED_UPLOAD_MAX_BYTES = Math.max(SHARED_MAX_BYTES, SHARED_VIDEO_MAX_BYTES);
 /** Per project (and per owner for direct messages), live rows: ACP_SHARED_QUOTA_MB. */
 export const SHARED_DEFAULT_QUOTA_MB = 2048;
 /**

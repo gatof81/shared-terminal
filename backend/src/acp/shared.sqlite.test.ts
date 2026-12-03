@@ -490,7 +490,10 @@ describe("the real st CLI", () => {
 });
 
 describe("limits and plans", () => {
-	it("25 MiB per file, 100 MiB for mp4 and webm; past 100 MiB the upload itself stops", async () => {
+	it("25 MiB per file, 95 MiB for mp4 and webm; past that the upload itself stops", async () => {
+		const { SHARED_VIDEO_MAX_BYTES: cap } = await import("./shared.js");
+		// Under Cloudflare's 100 MB request body, with room for the multipart.
+		expect(cap).toBe(95 * 1024 * 1024);
 		await running("developer", "p-1");
 		const { SHARED_MAX_BYTES, SHARED_VIDEO_MAX_BYTES } = await import("./shared.js");
 		// The quota is 64 KiB here: a size cap must answer before the quota.

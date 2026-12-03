@@ -756,8 +756,10 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   caller may not read is the same `404 not-found` as a missing id.
 - **Types**: the image list of the Files view (`IMAGE_MIME_BY_EXT`), mp4, webm, pdf, md, txt, log,
   json, csv, zip — by extension (`SHARED_TYPES` in `acp/shared.ts`, each with its kind and cap). Else
-  `415 unsupported-type`. 25 MiB per file, 100 MiB for mp4/webm (`413 too-large {maxBytes, bytes}`;
-  past 100 MiB the upload itself stops). The stored name is the upload's with accents folded first
+  `415 unsupported-type`. 25 MiB per file, 95 MiB for mp4/webm (`ACP_SHARED_VIDEO_MAX_MB`: under
+  Cloudflare's 100 MB request-body limit with the multipart's overhead; `st share` keeps the same cap so
+  the person can upload again what an agent shared) — `413 too-large {maxBytes, bytes}`; past it the
+  upload itself stops. The stored name is the upload's with accents folded first
   (`grabación.webm` → `grabacion.webm`), then the upload sanitiser (anything else outside
   `[A-Za-z0-9._-]` → `_`); multipart file names are read as UTF-8.
 - **Quota**: per project (and per owner for direct ones), live rows, `ACP_SHARED_QUOTA_MB` (2048).
@@ -886,6 +888,7 @@ session.
    | `ACP_WORK_MIN_FREE_MB` | `20480` | free space an agent's workspace needs to create a work |
    | `ACP_SHARED_QUOTA_MB` | `2048` | shared files per project (live rows, §4e) |
    | `ACP_SHARED_RETAIN_DAYS` | `30` | how long `shared:collect` keeps a deleted row (and its file) |
+   | `ACP_SHARED_VIDEO_MAX_MB` | `95` | one shared mp4/webm at most (§4e) |
    | `ACP_TEST_RUNTIME` | unset | `1` installs the deterministic `st-test-agent` runtime |
    | `ACP_RUNTIME_DIR` | `<WORKSPACE_ROOT>/.acp-runtime` | runtime directory (same path on host and backend) |
    | `ACP_BACKEND_URL` | `http://st-backend:<PORT>` | how runners reach the backend over the sessions network |
