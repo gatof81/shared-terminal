@@ -27,7 +27,8 @@
 #      leaves a user-added skill untouched (Phases 1 and 5).
 #  10. the shared libraries a Playwright-downloaded Chromium links against
 #      resolve for the developer user, and fontconfig finds a font.
-#  11. Files writes (#895): backend/src/fsWrite.smoke.ts against this image.
+#  11. Files writes (#895): backend/src/fsWrite.smoke.ts against this image —
+#      edit, create, rename, delete and upload, inside the container.
 #
 # Phase 6 extracts the wrapper/kill scripts from backend/src/dockerManager.ts
 # via a tsx probe instead of keeping copies here: a copy would drift the day
@@ -369,7 +370,10 @@ fi
 # ── Phase 11: Files writes (#895) ─────────────────────────────────────────────
 # backend/src/fsWrite.smoke.ts drives the real writeWorkspaceFile() and
 # execCapture({stdin}) against a disposable container of this image: the
-# stdin EOF, exact bytes, mode and owner, and every symlink refusal. Run from
+# stdin EOF, exact bytes, mode and owner, every symlink refusal, and create /
+# rename / delete (a .git-holding tree refused whole). This file being in the
+# workflow's path filter is also what runs it for a change to the script alone
+# (backend/src/workspaceWrite.ts is not in that filter: it needs `workflow` scope). Run from
 # here because this step is what the Session Image workflow already calls.
 phase "Phase 11: Files writes inside the container"
 if (cd "$REPO_ROOT/backend" && npx tsx src/fsWrite.smoke.ts "$IMAGE"); then
