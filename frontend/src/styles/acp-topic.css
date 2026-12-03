@@ -1518,12 +1518,12 @@ button.acp-rs-check {
 /* Files' «Mencionar en el chat» (#895): a link to the app's own address in
    a person's message, «📄 src/app.ts» (CMP-2: accent, underlined on hover). */
 .acp-app-link {
-  color: var(--c-accent);
-  text-decoration: none;
-  overflow-wrap: anywhere;
+	color: var(--c-accent);
+	text-decoration: none;
+	overflow-wrap: anywhere;
 }
 @media (hover: hover) {
-  .acp-app-link:hover {
-    text-decoration: underline;
-  }
+	.acp-app-link:hover {
+		text-decoration: underline;
+	}
 }

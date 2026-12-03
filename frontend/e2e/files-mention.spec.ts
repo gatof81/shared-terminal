@@ -39,3 +39,29 @@ test("a file mentioned from Herramientas lands in the topic's draft and opens ba
 	await link.click();
 	await expect(page.locator("#files-preview .files-preview-name")).toHaveText("README.md");
 });
+
+test("entered from the topic (Back goes there): the box still gets the focus", async ({
+	app,
+	backend,
+	page,
+}) => {
+	test.skip(
+		app.mobile,
+		"the rail's team rows are the wide layout's; the phone path is the deep link above",
+	);
+	backend.enableConversations();
+	await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`);
+	await expect(page.locator("#ps-topic-title")).toBeVisible();
+	// Into Herramientas from the topic: «‹ Tema» goes back by history.
+	await page.locator(".rail-body .rail-agent", { hasText: "@dev" }).click();
+	await app.switchView("files");
+	await page.locator('#files-tree .files-row[data-path="README.md"] + .files-row-more').click();
+	await page
+		.locator('[role="menu"].action-menu [role="menuitem"]', { hasText: "Mencionar en el chat" })
+		.click();
+	const input = page.locator("#project-view .ps-topic .acp-chat-input");
+	await expect(input).toHaveValue(
+		/\[README\.md\]\(#\/projects\/.*\/tools\/dev\/~\/files\/README\.md\)/,
+	);
+	await expect(input).toBeFocused();
+});
