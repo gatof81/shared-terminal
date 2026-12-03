@@ -32,8 +32,9 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | POST   | /api/sessions/:id/files       | Multipart file upload into the per-session uploads dir          |
 | GET    | /api/sessions/:id/files?path= | Download one workspace file (owner-only; restricted paths 403)  |
 | GET    | /api/sessions/:id/fs/list?path= | Workspace Explorer: list one directory level (owner-only)     |
-| GET    | /api/sessions/:id/fs/preview?path= | Workspace Explorer: bounded text preview / kind sniff (≤1 MiB) |
+| GET    | /api/sessions/:id/fs/preview?path= | Workspace Explorer: bounded text preview / kind sniff (≤1 MiB; a whole text file adds its `sha256`, the write's `baseHash`) |
 | GET    | /api/sessions/:id/fs/raw?path= | Workspace Explorer: inline image bytes (allowlisted types, ≤10 MiB) |
+| PUT    | /api/sessions/:id/fs/file | Files: replace a text file `{path, content, baseHash}` (≤1 MiB, inside the running container; `409 stale` with the current `sha256`) |
 | GET    | /api/sessions/:id/git/status[?dir=] | Git Changes: branch, ahead/behind, changed files by area with line counts (owner-only, session must be running) |
 | GET    | /api/sessions/:id/git/diff?path=&area=[&oldPath=][&dir=] | Git Changes: ONE file's unified diff — `path` must resolve to exactly one changed file (≤512 KiB, `truncated` flag; restricted paths 403; a conflicted file yields git's combined `diff --cc`) |
 | GET    | /api/sessions/:id/git/log[?dir=] | Git Changes: last 50 commits (`hash`, `shortHash`, `author`, `date`, `subject`) |

@@ -1,0 +1,355 @@
+/**
+ * routes.fswrite.test.ts — `PUT /sessions/:id/fs/file` (#895): the write
+ * route's contract with a fake Docker whose `execCapture` answers as the
+ * container script would. The script itself runs against the real image in
+ * fsWrite.smoke.ts.
+ */
+
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const authStubs = vi.hoisted(() => {
+	const requireAuth = (
+		req: { userId?: string; headers: Record<string, string | undefined> },
+		res: { status: (n: number) => { json: (b: unknown) => void } },
+		next: () => void,
+	) => {
+		const user = req.headers["x-test-user"];
+		if (!user) {
+			res.status(401).json({ error: "Authentication required" });
+			return;
+		}
+		req.userId = user;
+		next();
+	};
+	return {
+		requireAuth,
+		requireAdmin: requireAuth,
+		AUTH_COOKIE_NAME: "st_token",
+		setAuthCookie: () => {},
+		clearAuthCookie: () => {},
+		extractTokenFromCookieHeader: () => null,
+		verifyJwt: () => null,
+		hasAnyUsers: async () => true,
+		isUserAdmin: async () => false,
+		registerUser: () => {},
+		loginUser: () => {},
+		listInvites: async () => [] as unknown[],
+		createInvite: () => {},
+		revokeInvite: () => {},
+		InvalidCredentialsError: class extends Error {},
+		UsernameTakenError: class extends Error {},
+		InviteRequiredError: class extends Error {},
+		InviteQuotaExceededError: class extends Error {},
+	};
+});
+vi.mock("./auth.js", () => authStubs);
+
+const dbStubs = vi.hoisted(() => {
+	const sessionRows = new Map<string, Record<string, unknown>>();
+	const row = (
+		session_id: string,
+		user_id: string,
+		status: string,
+		container_id: string | null,
+	) => ({
+		session_id,
+		user_id,
+		name: session_id,
+		status,
+		container_id,
+		container_name: `st-${session_id}`,
+		cols: 80,
+		rows: 24,
+		env_vars: "{}",
+		created_at: "2026-01-01 00:00:00",
+		last_connected_at: null,
+		external_ref: null,
+	});
+	for (const [id, user, status, cid] of [
+		["sess-1", "u1", "running", "ctr-1"],
+		["sess-2", "u2", "running", "ctr-2"],
+		["sess-stopped", "u1", "stopped", null],
+		// Row says running but the container id is gone (reconcile lag).
+		["sess-limbo", "u1", "running", null],
+	] as const) {
+		sessionRows.set(id, row(id, user, status, cid));
+	}
+	return {
+		sessionRows,
+		dbQuery: async (sql: string, params: unknown[] = []) => {
+			const hit = /FROM sessions WHERE session_id = \?/.test(sql)
+				? sessionRows.get(String(params[0]))
+				: undefined;
+			return {
+				results: hit ? [hit] : [],
+				success: true as const,
+				meta: { changes: 0, duration: 0, last_row_id: 0 },
+			};
+		},
+	};
+});
+vi.mock("./db.js", () => dbStubs);
+
+import { createHash } from "node:crypto";
+import type { BootstrapBroadcaster } from "./bootstrap.js";
+import type { DockerManager } from "./dockerManager.js";
+import { FS_WRITE_PATH_RE, WRITE_IN_FLIGHT_PER_USER } from "./routes/files.js";
+import { buildRouter } from "./routes.js";
+import { SessionManager } from "./sessionManager.js";
+import { FS_WRITE_SCRIPT, WRITE_MAX_BYTES } from "./workspaceWrite.js";
+
+type Capture = {
+	stdout: Buffer;
+	stderr: Buffer;
+	exitCode: number | null;
+	truncated: boolean;
+	timedOut: boolean;
+};
+type ExecCall = {
+	sessionId: string;
+	argv: string[];
+	opts: { containerId?: string; cwd?: string; stdin?: Buffer };
+};
+const json = (v: unknown, extra: Partial<Capture> = {}): Capture => ({
+	stdout: Buffer.from(`${JSON.stringify(v)}\n`),
+	stderr: Buffer.alloc(0),
+	exitCode: 0,
+	truncated: false,
+	timedOut: false,
+	...extra,
+});
+const sha = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
+const BASE = sha("old");
+const WS = "/home/developer/workspace";
+
+let execCalls: ExecCall[];
+// Per mode (`resolve` | `write`): what the script answers.
+let answers: Record<string, (argv: string[], stdin?: Buffer) => Capture | Promise<Capture>>;
+
+function makeFakeDocker(): DockerManager {
+	return {
+		getUploadTmpDir: () => "/tmp/st-fswrite-test-uploads",
+		execCapture: vi.fn(async (sessionId: string, argv: string[], opts: ExecCall["opts"]) => {
+			execCalls.push({ sessionId, argv, opts });
+			const a = answers[argv[4] as string];
+			if (!a) throw new Error(`unscripted: ${argv.slice(4).join(" ")}`);
+			return a(argv, opts.stdin);
+		}),
+	} as unknown as DockerManager;
+}
+
+let server: http.Server | null = null;
+let baseUrl = "";
+
+beforeEach(async () => {
+	execCalls = [];
+	answers = {
+		resolve: (argv) => json({ ok: true, rel: argv[6] }),
+		write: (argv, stdin) =>
+			json({
+				ok: true,
+				rel: argv[7],
+				sha256: sha(stdin ?? ""),
+				size: stdin?.length,
+				mtimeNs: "1796000000000000000",
+			}),
+	};
+	const sessions = new SessionManager();
+	const router = buildRouter(sessions, makeFakeDocker(), {} as BootstrapBroadcaster, {
+		login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
+		register: { ipMax: 1000, ipWindowMs: 60_000 },
+		invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
+		invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
+		invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
+		fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
+		logout: { ipMax: 1000, ipWindowMs: 60_000 },
+		authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
+		adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
+		adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
+		exec: { ipMax: 1000, ipWindowMs: 60_000 },
+		fileWrite: { ipMax: 1000, ipWindowMs: 60_000 },
+	});
+	const app = express();
+	// As index.ts: the global 100 KB parser leaves the write route alone.
+	const globalJson = express.json();
+	app.use((req, res, next) =>
+		FS_WRITE_PATH_RE.test(req.path) ? next() : globalJson(req, res, next),
+	);
+	app.use("/api", router);
+	const s = http.createServer(app);
+	server = s;
+	await new Promise<void>((resolve) => s.listen(0, "127.0.0.1", resolve));
+	baseUrl = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+});
+
+afterEach(async () => {
+	const s = server;
+	server = null;
+	if (s) await new Promise<void>((r) => s.close(() => r()));
+});
+
+function put(
+	body: unknown,
+	opts: { sessionId?: string; user?: string | null; query?: string; type?: string } = {},
+): Promise<Response> {
+	const headers: Record<string, string> = { "content-type": opts.type ?? "application/json" };
+	if (opts.user !== null) headers["x-test-user"] = opts.user ?? "u1";
+	return fetch(`${baseUrl}/api/sessions/${opts.sessionId ?? "sess-1"}/fs/file${opts.query ?? ""}`, {
+		method: "PUT",
+		headers,
+		body: typeof body === "string" ? body : JSON.stringify(body),
+	});
+}
+const good = (extra: Record<string, unknown> = {}) => ({
+	path: "src/a.ts",
+	content: "new",
+	baseHash: BASE,
+	...extra,
+});
+
+describe("PUT /sessions/:id/fs/file (#895)", () => {
+	it("resolves, then writes inside the owner's container: fixed script, root and path as argv, content on stdin", async () => {
+		const res = await put(good());
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			path: "src/a.ts",
+			sha256: sha("new"),
+			size: 3,
+			mtime: new Date(1796000000000).toISOString(),
+		});
+		expect(execCalls.map((c) => c.argv.slice(4))).toEqual([
+			["resolve", WS, "src/a.ts"],
+			["write", WS, "src/a.ts", "src/a.ts", BASE, "3", sha("new")],
+		]);
+		for (const c of execCalls) {
+			expect(c.argv.slice(0, 4)).toEqual(["python3", "-I", "-c", FS_WRITE_SCRIPT]);
+			expect(c.sessionId).toBe("sess-1");
+			expect(c.opts.containerId).toBe("ctr-1");
+		}
+		expect(execCalls[0]?.opts.stdin).toBeUndefined();
+		expect(execCalls[1]?.opts.stdin?.toString()).toBe("new");
+	});
+
+	it("keeps bytes exact: CRLF, BOM and multi-byte text reach stdin unchanged", async () => {
+		const content = "\uFEFFlínea 1\r\nlínea 2\r\n";
+		expect((await put(good({ content }))).status).toBe(200);
+		expect(execCalls[1]?.opts.stdin?.equals(Buffer.from(content, "utf8"))).toBe(true);
+	});
+
+	it("a body over the global 100 KB parser's limit is still accepted (own parser), 1 MiB is the cap", async () => {
+		expect((await put(good({ content: "a".repeat(WRITE_MAX_BYTES) }))).status).toBe(200);
+		const big = await put(good({ content: "a".repeat(WRITE_MAX_BYTES + 1) }));
+		expect(big.status).toBe(413);
+		expect(execCalls).toHaveLength(2);
+	});
+
+	it("refuses anything but JSON (text/plain skips the CSRF preflight) and bad fields, before any exec", async () => {
+		expect((await put(JSON.stringify(good()), { type: "text/plain" })).status).toBe(400);
+		for (const b of [
+			good({ path: undefined }),
+			good({ path: "/etc/passwd" }),
+			good({ path: "../sess-2/a" }),
+			good({ path: "." }),
+			good({ path: "a/../.." }),
+			good({ content: 3 }),
+			good({ content: "\uD800x" }),
+			good({ baseHash: "abc" }),
+		])
+			expect((await put(b)).status).toBe(400);
+		expect(execCalls).toEqual([]);
+	});
+
+	it("foreign = missing, unauthenticated = 401, a restricted path = 403 — no exec", async () => {
+		expect((await put(good(), { sessionId: "sess-2" })).status).toBe(404);
+		expect((await put(good(), { sessionId: "nope" })).status).toBe(404);
+		expect((await put(good(), { user: null })).status).toBe(401);
+		for (const p of [".env", ".ssh/id_rsa", ".git/config", ".st/acp/x", "a/.git/hooks/pre-commit"])
+			expect((await put(good({ path: p }))).status).toBe(403);
+		expect(execCalls).toEqual([]);
+	});
+
+	it("a stopped session (or one with no container) is 409 session-not-running", async () => {
+		for (const sid of ["sess-stopped", "sess-limbo"]) {
+			const r = await put(good(), { sessionId: sid });
+			expect(r.status).toBe(409);
+			expect((await r.json()).code).toBe("session-not-running");
+		}
+		expect(execCalls).toEqual([]);
+	});
+
+	it("a path that RESOLVES somewhere restricted is refused before the write exec", async () => {
+		answers.resolve = () => json({ ok: true, rel: ".ssh/authorized_keys" });
+		const r = await put(good({ path: "docs/authorized_keys" }));
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("restricted");
+		expect(execCalls.map((c) => c.argv[4])).toEqual(["resolve"]);
+	});
+
+	it("passes the resolved path to the write, which must find the same", async () => {
+		answers.resolve = () => json({ ok: true, rel: "real/a.ts" });
+		await put(good({ path: "link/a.ts" }));
+		expect(execCalls[1]?.argv.slice(4, 8)).toEqual(["write", WS, "link/a.ts", "real/a.ts"]);
+	});
+
+	it("stale: 409 with the current hash; the script's other refusals keep their code", async () => {
+		const now = sha("theirs");
+		answers.write = () => json({ ok: false, error: "stale", sha256: now });
+		let r = await put(good());
+		expect(r.status).toBe(409);
+		expect(await r.json()).toMatchObject({ code: "stale", sha256: now });
+		for (const [error, status] of [
+			["symlink", 409],
+			["not-a-file", 409],
+			["moved", 409],
+			["not-found", 404],
+			["outside-workspace", 403],
+			["incomplete-input", 502],
+			["io-error", 502],
+		] as const) {
+			answers.write = () => json({ ok: false, error });
+			r = await put(good());
+			expect(r.status).toBe(status);
+			expect((await r.json()).code).toBe(
+				error === "incomplete-input" || error === "io-error" ? "write-failed" : error,
+			);
+		}
+	});
+
+	it("no answer from the write (cut, timeout, container gone) is outcome-unknown, never success", async () => {
+		for (const a of [
+			() => json({}, { stdout: Buffer.alloc(0), exitCode: null }),
+			() => json({ ok: true }, { exitCode: 124, timedOut: true }),
+			() => {
+				throw Object.assign(new Error("socket hang up"), {});
+			},
+		]) {
+			answers.write = a;
+			const r = await put(good());
+			expect(r.status).toBe(502);
+			expect((await r.json()).code).toBe("outcome-unknown");
+		}
+	});
+
+	it("work=<id> writes under the work's worktree only when the work is active", async () => {
+		// The db stub knows no works: an unknown work is the same 404 as a foreign session.
+		expect((await put(good(), { query: "?work=w1" })).status).toBe(404);
+		expect(execCalls).toEqual([]);
+	});
+
+	it("holds at most WRITE_IN_FLIGHT_PER_USER writes per user until their execs end", async () => {
+		const gates: Array<() => void> = [];
+		answers.resolve = (argv) =>
+			new Promise<Capture>((resolve) =>
+				gates.push(() => resolve(json({ ok: true, rel: argv[6] }))),
+			);
+		const pending = Array.from({ length: WRITE_IN_FLIGHT_PER_USER }, () => put(good()));
+		while (gates.length < WRITE_IN_FLIGHT_PER_USER) await new Promise((r) => setTimeout(r, 5));
+		const busy = await put(good());
+		expect(busy.status).toBe(429);
+		for (const g of gates) g();
+		for (const p of await Promise.all(pending)) expect(p.status).toBe(200);
+	});
+});

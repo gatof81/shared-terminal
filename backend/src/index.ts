@@ -37,6 +37,7 @@ import { createPortDispatcher, validatePortProxyBaseDomain } from "./portDispatc
 import { ProjectDirectory } from "./projects/directory.js";
 import { requestIdMiddleware } from "./requestContext.js";
 import { buildAcpRouter } from "./routes/acp.js";
+import { FS_WRITE_PATH_RE } from "./routes/files.js";
 import { buildRouter } from "./routes.js";
 import { validateSecretsKey } from "./secrets.js";
 import { sessionLifecycleLock } from "./sessionLifecycleLock.js";
@@ -292,8 +293,11 @@ app.use((req, res, next) => portDispatcher.middleware(req, res, next));
 // /api/acp parses its own bodies (messages up to ACP_MESSAGE_MAX_BYTES, not the
 // 100 KB default); every other route keeps the global parser unchanged.
 const globalJson = express.json();
+// So does the Files write route (its body is up to 1 MiB of text, routes/files.ts).
 app.use((req, res, next) =>
-	req.path.startsWith("/api/acp/") ? next() : globalJson(req, res, next),
+	req.path.startsWith("/api/acp/") || FS_WRITE_PATH_RE.test(req.path)
+		? next()
+		: globalJson(req, res, next),
 );
 // Populates `req.cookies` from the Cookie header. requireAuth reads the
 // JWT from `req.cookies.st_token` (#18). No `secret` is passed because we

@@ -25,20 +25,30 @@
  * soft-deleted sessions (workspace preserved) are browsable too.
  */
 
+import { createHash } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import type { Request, Response, Router } from "express";
+import express from "express";
 import type { AuthedRequest } from "../auth.js";
 import { requireAuth } from "../auth.js";
 import { InFlightLimiter } from "../inFlightLimiter.js";
 import { logger } from "../logger.js";
 import {
 	contentDispositionFilename,
+	isRestrictedPath,
 	listWorkspaceDir,
 	openWorkspaceFile,
 	readHead,
 	validateRelPathParam,
 	type WorkspaceFsError,
 } from "../workspaceFiles.js";
+import {
+	normaliseWritePath,
+	WorkspaceWriteError,
+	WRITE_MAX_BYTES,
+	writeWorkspaceFile,
+} from "../workspaceWrite.js";
+import { holdSlotUntilWorkAndResponseEnd, isDockerNotRunning } from "./git.js";
 import { assertOwnedByOr404, handleSessionError, type RouteContext } from "./shared.js";
 import { resolveWorkParam } from "./workRoot.js";
 
@@ -95,6 +105,8 @@ export type PreviewResponse =
 			mtime: string;
 			content: string;
 			truncated: boolean;
+			/** sha256 of the file's bytes — only for a whole file (not truncated): the edit's `baseHash`. */
+			sha256?: string;
 	  }
 	| { kind: "image"; path: string; name: string; size: number; mtime: string; mime: string }
 	| {
@@ -142,6 +154,34 @@ export const RAW_IN_FLIGHT_TOTAL = 32;
 // tree fires one per expanded folder on refresh, so a bit more headroom.
 export const LIST_IN_FLIGHT_PER_USER = 6;
 export const LIST_IN_FLIGHT_TOTAL = 32;
+// Writes: two docker execs each, the slot held until both ended (a docker
+// exec can't be cancelled — same discipline as the Git view).
+export const WRITE_IN_FLIGHT_PER_USER = 2;
+export const WRITE_IN_FLIGHT_TOTAL = 8;
+
+// The write route's own JSON parser (index.ts skips the global 100 KB one
+// for it): 1 MiB of UTF-8 may grow up to 6× as JSON escapes (\u0001).
+export const FS_WRITE_BODY_LIMIT = 7 * WRITE_MAX_BYTES;
+/** The path index.ts must leave to the route's own parser. */
+export const FS_WRITE_PATH_RE = /^\/api\/sessions\/[^/]+\/fs\/file$/;
+
+// A JSON string may carry a lone surrogate, which no UTF-8 encodes: refused
+// rather than silently written as U+FFFD.
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+const WRITE_ERROR_STATUS: Record<WorkspaceWriteError["code"], number> = {
+	"outside-workspace": 403,
+	restricted: 403,
+	"not-found": 404,
+	symlink: 409,
+	"not-a-file": 409,
+	stale: 409,
+	// The parent changed between resolving and writing: nothing written, retry.
+	moved: 409,
+	"write-failed": 502,
+	// The file may or may not have been replaced: re-read before deciding.
+	"outcome-unknown": 502,
+};
 
 /**
  * Take a slot and hold it until the RESPONSE is done — `finish` (last byte
@@ -189,12 +229,14 @@ function sendBusy(res: Response): void {
 
 export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 	const { sessions } = ctx;
-	const { fileBrowseIp, fileRawIp } = ctx.limiters;
+	const { fileBrowseIp, fileRawIp, fileWriteIp } = ctx.limiters;
+	const { docker } = ctx;
 	// Per router (not module-level) so each test's router starts empty;
 	// production builds exactly one router.
 	const previewSlots = new InFlightLimiter(PREVIEW_IN_FLIGHT_PER_USER, PREVIEW_IN_FLIGHT_TOTAL);
 	const rawSlots = new InFlightLimiter(RAW_IN_FLIGHT_PER_USER, RAW_IN_FLIGHT_TOTAL);
 	const listSlots = new InFlightLimiter(LIST_IN_FLIGHT_PER_USER, LIST_IN_FLIGHT_TOTAL);
+	const writeSlots = new InFlightLimiter(WRITE_IN_FLIGHT_PER_USER, WRITE_IN_FLIGHT_TOTAL);
 
 	// Workspace contents are private and change under the user's feet —
 	// never let a shared cache or the browser's HTTP cache answer for them.
@@ -292,7 +334,15 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 						const decoded = decodePreview(bytes, truncated);
 						body =
 							decoded.kind === "text"
-								? { kind: "text", ...base, content: decoded.content, truncated }
+								? {
+										kind: "text",
+										...base,
+										content: decoded.content,
+										truncated,
+										...(truncated
+											? {}
+											: { sha256: createHash("sha256").update(bytes).digest("hex") }),
+									}
 								: { kind: "binary", ...base, reason: "binary" };
 					}
 				} finally {
@@ -388,6 +438,114 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 				}
 			} catch (err) {
 				handleSessionError(err, res);
+			}
+		},
+	);
+	/**
+	 * Replace a file's content (#895): `{path, content, baseHash}`, UTF-8 text
+	 * ≤ 1 MiB, `baseHash` = the preview's `sha256`. Written inside the
+	 * container (workspaceWrite.ts), so the session must be running. JSON
+	 * only — never `text/plain`, which would skip the CORS preflight that is
+	 * this app's CSRF defence; `express.json` leaves any other type unparsed
+	 * and the body check below answers 400.
+	 */
+	router.put(
+		"/sessions/:id/fs/file",
+		requireAuth,
+		fileWriteIp,
+		express.json({ limit: FS_WRITE_BODY_LIMIT }),
+		async (req: Request, res: Response) => {
+			const { userId } = req as AuthedRequest;
+			const body = (req.body ?? {}) as { path?: unknown; content?: unknown; baseHash?: unknown };
+			const raw = validateRelPathParam(body.path, { allowEmpty: false });
+			if (typeof raw !== "string") {
+				res.status(400).json({ error: "body field 'path' is required and workspace-relative" });
+				return;
+			}
+			const rel = normaliseWritePath(raw);
+			if (rel === null) {
+				res.status(400).json({ error: "path must name a file inside the workspace" });
+				return;
+			}
+			if (typeof body.content !== "string" || LONE_SURROGATE_RE.test(body.content)) {
+				res.status(400).json({ error: "body field 'content' must be a UTF-8 string" });
+				return;
+			}
+			if (typeof body.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(body.baseHash)) {
+				res.status(400).json({ error: "body field 'baseHash' must be a sha256" });
+				return;
+			}
+			const content = Buffer.from(body.content, "utf8");
+			if (content.length > WRITE_MAX_BYTES) {
+				res.status(413).json({ error: "content is larger than 1 MiB", code: "too-large" });
+				return;
+			}
+			let done: (() => void) | null = null;
+			try {
+				await assertOwnedByOr404(sessions, req.params.id, userId);
+				// The cheap early refusal; the path the container resolves is
+				// checked again (workspaceWrite.ts), which is the one that holds.
+				if (isRestrictedPath(rel)) {
+					res.status(403).json({ error: "This path is restricted", code: "restricted" });
+					return;
+				}
+				const work = await resolveWorkParam(req.query.work, req.params.id, userId);
+				// A closed work is a record now: its worktree is not written.
+				if (work && work.view.state !== "active") {
+					res.status(409).json({ error: "The work is not active", code: "work-not-active" });
+					return;
+				}
+				const meta = await sessions.getOrThrow(req.params.id);
+				if (meta.status !== "running" || !meta.containerId) {
+					res.status(409).json({
+						error: "Session is not running — start it to edit files",
+						code: "session-not-running",
+					});
+					return;
+				}
+				const slot = holdSlotUntilWorkAndResponseEnd(writeSlots, userId, res);
+				if (slot === "gone") return;
+				if (slot === "busy") {
+					sendBusy(res);
+					return;
+				}
+				done = slot;
+				noStore(res);
+				const written = await writeWorkspaceFile(docker, req.params.id, meta.containerId, {
+					rel,
+					work: work?.id,
+					content,
+					baseHash: body.baseHash,
+				});
+				res.json({
+					path: written.rel,
+					sha256: written.sha256,
+					size: written.size,
+					mtime: written.mtime,
+				});
+			} catch (err) {
+				if (err instanceof WorkspaceWriteError) {
+					res.status(WRITE_ERROR_STATUS[err.code]).json({
+						error: err.code,
+						code: err.code,
+						...(err.currentSha256 ? { sha256: err.currentSha256 } : {}),
+					});
+					return;
+				}
+				// The resolve step could not reach the container: nothing ran.
+				if (isDockerNotRunning(err)) {
+					res.status(409).json({
+						error: "Session is not running — start it to edit files",
+						code: "session-not-running",
+					});
+					return;
+				}
+				logger.warn(
+					`[routes] file write failed for session ${req.params.id}: ${(err as Error).message}`,
+				);
+				handleSessionError(err, res);
+			} finally {
+				done?.();
 			}
 		},
 	);
