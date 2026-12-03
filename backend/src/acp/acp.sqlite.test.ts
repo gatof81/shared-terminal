@@ -761,6 +761,61 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 		expect(repliesTo(m.body.id)).toHaveLength(0);
 	});
 
+	it("usage (#142): the adapter's report is kept per message as sent, known counters only; none = NULL", async () => {
+		const turn = {
+			usage: {
+				inputTokens: 2,
+				outputTokens: 4,
+				cachedReadTokens: 0,
+				cachedWriteTokens: 25831,
+				totalTokens: 25837,
+			},
+			quota: {
+				token_count: {
+					totalTokens: 25837,
+					inputTokens: 2,
+					cachedInputTokens: 0,
+					cachedWriteTokens: 25831,
+					outputTokens: 4,
+					reasoningOutputTokens: 0,
+				},
+				model_usage: [
+					{
+						model: "claude-opus-5-5",
+						token_count: { totalTokens: 25837, inputTokens: 2, outputTokens: 4 },
+					},
+				],
+			},
+		};
+		const m = await call(owner, "POST", "/messages", { to: "developer", body: "x" });
+		const c = await call(as("developer"), "POST", "/runner/claim");
+		expect(c.body.id).toBe(m.body.id);
+		const r = await call(as("developer"), "POST", `/runner/messages/${c.body.id}/result`, {
+			state: "done",
+			text: "ok",
+			usage: [{ ...turn, cost: { amount: 1, currency: "USD" } }, { usage: { inputTokens: -1 } }],
+		});
+		expect(r.status).toBe(200);
+		expect(JSON.parse(r.body.usage_json)).toEqual([turn]);
+		const n = await call(owner, "POST", "/messages", { to: "developer", body: "y" });
+		await call(as("developer"), "POST", "/runner/claim");
+		const r2 = await call(as("developer"), "POST", `/runner/messages/${n.body.id}/result`, {
+			state: "uncertain",
+		});
+		expect(r2.body.usage_json).toBeNull();
+		// A requeue starts a new run: an interrupted one's usage does not carry over to it.
+		const u = await call(owner, "POST", "/messages", { to: "developer", body: "z" });
+		await call(as("developer"), "POST", "/runner/claim");
+		const r3 = await call(as("developer"), "POST", `/runner/messages/${u.body.id}/result`, {
+			state: "uncertain",
+			usage: [turn],
+		});
+		expect(JSON.parse(r3.body.usage_json)).toEqual([turn]);
+		const q = await call(owner, "POST", `/messages/${u.body.id}/requeue`);
+		expect(q.status).toBe(200);
+		expect(q.body.usage_json).toBeNull();
+	});
+
 	it("a question names a message only if it is the asking agent's running one", async () => {
 		const posted = await call(owner, "POST", "/messages", {
 			to: "developer",

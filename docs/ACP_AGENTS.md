@@ -125,6 +125,14 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   one root a send is refused with 409 `chain-budget` (“informá el estado y esperá a la persona”). A new
   message from the person starts a new budget.
 - Pending messages survive backend, runner and container restarts: they are rows in the database.
+- **Token usage (#142, v38).** With the result, the runner sends what the adapter answered to each
+  `session/prompt` of the message (its own and, if asked, the `[st-check]`): the response's `usage`
+  (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `totalTokens` — the main agent
+  loop) and `_meta.quota` (`token_count`, and `model_usage[]` per model, which also counts subagents and
+  compaction, so it may add up to more). Stored in `usage_json` as one entry per prompt, known counters
+  only (`acp/usage.ts`); a counter not sent is absent, a run with no answer (interrupted, released) is
+  NULL. Never stored: the money cost and the subscription limits the adapter also reports
+  (`usage_update.cost`, `_claude/rateLimit`), nor the context-window occupancy. No UI reads it yet.
 
 ### 3a. Cancelling or editing a message that waits (v31)
 

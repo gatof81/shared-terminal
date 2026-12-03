@@ -1280,6 +1280,13 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("push_subscriptions", "prefs TEXT");
 		},
 	},
+	{
+		version: 38,
+		description: "ACP token usage a run's adapter reported (agent_messages.usage_json)",
+		apply: async () => {
+			await addColumnIfMissing("agent_messages", "usage_json TEXT");
+		},
+	},
 ];
 
 /**
