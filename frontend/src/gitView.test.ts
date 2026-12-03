@@ -881,3 +881,27 @@ describe("relativeDate", () => {
 		expect(gv.relativeDate("garbage", now)).toBe("garbage");
 	});
 });
+
+describe("the root status for Files' marks (#895 fase 2)", () => {
+	it("asked again during a read: exactly one more read after it, never two at once", async () => {
+		selectSession("s1");
+		await flush();
+		api.fetchGitStatus.mockReset();
+		let first: (v: unknown) => void = () => {};
+		api.fetchGitStatus
+			.mockImplementationOnce(() => new Promise((r) => (first = r)))
+			.mockResolvedValue(CLEAN);
+		gv.refreshRootGitStatus();
+		await flush();
+		expect(api.fetchGitStatus).toHaveBeenCalledTimes(1);
+		// Two writes land while it reads: one more read, not two.
+		gv.refreshRootGitStatus();
+		gv.refreshRootGitStatus();
+		await flush();
+		expect(api.fetchGitStatus).toHaveBeenCalledTimes(1);
+		first(CLEAN);
+		await flush();
+		expect(api.fetchGitStatus).toHaveBeenCalledTimes(2);
+		expect(gv.rootGitStatus().status).toBe("loaded");
+	});
+});

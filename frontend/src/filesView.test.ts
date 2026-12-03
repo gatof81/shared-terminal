@@ -129,7 +129,7 @@ beforeAll(async () => {
 				<div id="files-selbar" hidden></div>
 				<div id="files-result" hidden></div>
 				<button id="files-search-btn"></button>
-				<div id="files-body"><div id="files-side"><div id="files-search"><input id="files-search-input" /><button id="files-search-cancel"></button><p id="files-search-scope"></p></div><div id="files-tree"></div><div id="files-results" hidden></div></div><div id="files-preview"></div></div>
+				<div id="files-body"><div id="files-side"><div id="files-search"><input id="files-search-input" /><button id="files-search-cancel"></button><p id="files-search-scope"></p></div><div id="files-tree"></div><div id="files-results" hidden></div><p id="files-git-line" hidden></p></div><div id="files-preview"></div></div>
 			</div>
 			<div id="git-view" hidden>
 				<div id="git-summary"></div>
@@ -884,5 +884,70 @@ describe("a batch's reasons in words (#895 fase 2)", () => {
 		expect(reasonText("draft")).toBe("Tiene cambios sin guardar");
 		expect(reasonText("not-found")).toBe("Ya no existe (¿lo movió o borró un agente?)");
 		expect(reasonText("failed")).toBe("No se pudo");
+	});
+});
+
+describe("git marks (#895 fase 2, design §3)", () => {
+	const change = (area: string, status: string, path: string) =>
+		({
+			area,
+			status,
+			xy: "",
+			path,
+			oldPath: null,
+			additions: 1,
+			deletions: 0,
+			binary: false,
+			restricted: false,
+		}) as never;
+	const status = (changes: unknown[], root = "") =>
+		({
+			repo: true,
+			root,
+			truncated: false,
+			branch: "main",
+			detached: false,
+			head: null,
+			upstream: null,
+			ahead: null,
+			behind: null,
+			changes,
+		}) as never;
+
+	it("one letter per file by priority; folders get • or ! for anything below; deletions only mark folders", async () => {
+		const { marksOf } = await import("./filesGit.js");
+		const m = marksOf(
+			status([
+				change("staged", "A", "src/new.ts"),
+				change("unstaged", "M", "src/new.ts"),
+				change("untracked", "?", "notes.md"),
+				change("staged", "D", "old/gone.ts"),
+				change("conflict", "U", "lib/deep/x.ts"),
+				change("staged", "R", "src/renamed.ts"),
+			]),
+		);
+		expect(m.files.get("src/new.ts")).toEqual({
+			letter: "M",
+			word: "modificado",
+			area: "unstaged",
+		});
+		expect(m.files.get("notes.md")?.letter).toBe("U");
+		expect(m.files.get("src/renamed.ts")?.letter).toBe("M");
+		expect(m.files.get("lib/deep/x.ts")).toEqual({
+			letter: "!",
+			word: "en conflicto",
+			area: "conflict",
+		});
+		expect(m.files.has("old/gone.ts")).toBe(false);
+		expect(m.folders.get("old")).toBe("•");
+		expect(m.folders.get("src")).toBe("•");
+		expect(m.folders.get("lib")).toBe("!");
+		expect(m.folders.get("lib/deep")).toBe("!");
+	});
+
+	it("marks nothing for a nested repository or a non-repository", async () => {
+		const { marksOf } = await import("./filesGit.js");
+		expect(marksOf(status([change("unstaged", "M", "a.ts")], "sub")).files.size).toBe(0);
+		expect(marksOf({ repo: false, candidates: [] } as never).files.size).toBe(0);
 	});
 });

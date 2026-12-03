@@ -26,9 +26,11 @@ import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js
 import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
+import { fileMark } from "./filesGit.js";
 import { type MoveItem, movedText, openMovePicker } from "./filesMove.js";
 import { pick } from "./filesUpload.js";
 import { formatBytes } from "./format.js";
+import { showGitChange } from "./gitView.js";
 import { projectRouteHash, readProjectRoute, routeHash } from "./router.js";
 import { baseName, joinPath, parentPath } from "./workspacePaths.js";
 
@@ -468,6 +470,9 @@ export function openRowMenu(
 	const locked = entry.restricted;
 	const unsaved = edit.hasUnsavedUnder(path);
 	const items: MenuItem[] = [];
+	// A changed file: «Ver cambios ›» first (the Git view on it, design §3).
+	const mark = entry.type === "file" ? fileMark(path) : null;
+	if (mark) items.push({ id: "git", label: "Ver cambios ›", hint: mark.word });
 	if (isDir && !locked) {
 		items.push(
 			{ id: "new-file", label: "Nuevo archivo aquí" },
@@ -540,6 +545,9 @@ export function openRowMenu(
 					break;
 				case "upload":
 					pick(path);
+					break;
+				case "git":
+					if (mark) showGitChange(mark.area, path);
 					break;
 				case "mention":
 					mention(path, opener);
