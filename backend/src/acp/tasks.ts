@@ -41,6 +41,7 @@
 
 import { dbQuery } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
+import { redactorFor } from "./projectSecrets.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -227,6 +228,24 @@ function oneOf<T extends string>(v: unknown, list: readonly T[], code: string): 
 	return v as T;
 }
 
+/**
+ * The body, with an agent's free text (title, description, blocked reason)
+ * redacted of the owner's secret values (#892) before it is validated and stored.
+ */
+async function agentText(
+	ownerUserId: string,
+	actor: TaskActor,
+	body: unknown,
+): Promise<Record<string, unknown>> {
+	const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+	if (actor.kind !== "agent") return b;
+	const redact = await redactorFor(ownerUserId);
+	const out = { ...b };
+	for (const k of ["title", "description", "blockedReason"])
+		if (typeof out[k] === "string") out[k] = redact(out[k] as string);
+	return out;
+}
+
 const actorName = (a: TaskActor) => (a.kind === "owner" ? "owner" : a.agent.name);
 
 /** Every task has a project: an agent in none has no tasks to see or make (409, not a 404). */
@@ -335,7 +354,7 @@ export class AcpTasks {
 		actor: TaskActor,
 		body: unknown,
 	): Promise<{ task: TaskRow; created: boolean }> {
-		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+		const b = await agentText(ownerUserId, actor, body);
 		const title = line(b.title, TITLE_MAX, "invalid-title");
 		const description = text(b.description);
 		const priority =
@@ -618,7 +637,7 @@ export class AcpTasks {
 		id: unknown,
 		body: unknown,
 	): Promise<TaskRow> {
-		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+		const b = await agentText(ownerUserId, actor, body);
 		const version = b.version;
 		if (typeof version !== "number" || !Number.isSafeInteger(version))
 			throw new TaskError(400, "version-required");
@@ -752,7 +771,9 @@ export class AcpTasks {
 			if (!w || w.project_id !== t.project_id)
 				throw new TaskError(404, "work-not-found", { work: ref });
 		} else if (kind === "pr") {
+			// A PR link may be any https URL, a token in its query included (#892).
 			ref = String(b.ref ?? "").trim();
+			if (actor.kind === "agent") ref = (await redactorFor(ownerUserId))(ref);
 			if (!PR_RE.test(ref))
 				throw new TaskError(400, "bad-pr", { message: "un número de PR o una URL https" });
 		} else if (kind === "dep") {
@@ -761,7 +782,14 @@ export class AcpTasks {
 				throw new TaskError(404, "task-not-found", { dep: b.ref });
 			if (dep.id === t.id) throw new TaskError(400, "self-dependency");
 			ref = String(dep.id);
-		} else ref = line(b.ref, EXTERNAL_MAX, "invalid-external");
+		} else {
+			// An external wait is an agent's free text too (#892).
+			const text =
+				actor.kind === "agent" && typeof b.ref === "string"
+					? (await redactorFor(ownerUserId))(b.ref)
+					: b.ref;
+			ref = line(text, EXTERNAL_MAX, "invalid-external");
+		}
 
 		const guard = actor.kind === "agent" && t.parent_id !== null && isCoord;
 		const r = await dbQuery<LinkRow>(

@@ -21,6 +21,7 @@
  */
 
 import { highlightCode, languageForFence } from "./highlight.js";
+import { sharedIdOf } from "./sharedRefs.js";
 
 export interface MarkdownOptions {
 	/** Called for workspace-relative links (`./docs/setup.md`). */
@@ -31,6 +32,13 @@ export interface MarkdownOptions {
 	 * it (the Files preview) every fragment is an in-document anchor.
 	 */
 	appRoute?: (hash: string) => string | null;
+	/**
+	 * `shared:<id>` references (#894) become markers — `<span class="md-shared"
+	 * data-shared="<id>" data-kind="image|file">` holding the alt/name as text —
+	 * that the chat completes (sharedMedia.ts). This module never fetches.
+	 * Without it (the Files preview) they are blocked links / image placeholders.
+	 */
+	shared?: boolean;
 }
 
 export type HrefKind =
@@ -321,6 +329,15 @@ function parseLinkTarget(
 	return { url, end: close + 1 };
 }
 
+/** A shared file's place (`opts.shared`): its text is the alt / name as written. */
+function sharedMarker(id: number, kind: "image" | "file", name: string): HTMLElement {
+	const m = el("span", "md-shared", `${kind === "image" ? "🖼" : "📄"} ${name}`);
+	m.dataset.shared = String(id);
+	m.dataset.kind = kind;
+	m.dataset.name = name;
+	return m;
+}
+
 function renderLink(text: Node[], rawHref: string, opts: MarkdownOptions): Node {
 	const target = classifyHref(rawHref, opts.appRoute);
 	if (target.kind === "blocked") {
@@ -488,9 +505,13 @@ function renderInlineCtx(src: string, ctx: InlineCtx): Node[] {
 			const target = close !== -1 ? parseLinkTarget(src, close + 1, index) : null;
 			if (target) {
 				const alt = src.slice(i + 2, close);
-				const ph = el("span", "md-image", `🖼 ${alt || "image"}`);
-				ph.title = target.url;
-				push(ph);
+				const id = opts.shared ? sharedIdOf(target.url) : null;
+				if (id !== null) push(sharedMarker(id, "image", alt));
+				else {
+					const ph = el("span", "md-image", `🖼 ${alt || "image"}`);
+					ph.title = target.url;
+					push(ph);
+				}
 				i = target.end;
 				continue;
 			}
@@ -499,6 +520,12 @@ function renderInlineCtx(src: string, ctx: InlineCtx): Node[] {
 		if (c === "[") {
 			const close = index.bracketClose[i] ?? -1;
 			const target = close !== -1 ? parseLinkTarget(src, close + 1, index) : null;
+			const id = target && opts.shared ? sharedIdOf(target.url) : null;
+			if (target && id !== null) {
+				push(sharedMarker(id, "file", src.slice(i + 1, close)));
+				i = target.end;
+				continue;
+			}
 			if (target) {
 				push(renderLink(nested(src.slice(i + 1, close)), target.url, opts));
 				i = target.end;

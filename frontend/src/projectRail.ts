@@ -50,6 +50,8 @@ const LIVE_DEBOUNCE_MS = 600;
 export interface RailActions {
 	newProject: () => void;
 	renameProject: (pid: string) => void;
+	/** «Ajustes del proyecto»: its page (`#/projects/<pid>/settings`). */
+	projectSettings: (pid: string) => void;
 	archiveProject: (pid: string) => void;
 	newConversation: (pid: string) => void;
 	newAgent: (pid: string, opener: HTMLElement) => void;
@@ -62,6 +64,8 @@ export interface RailActions {
 	agentMenu: (name: string, opener: HTMLElement) => void;
 	/** A work's row: Herramientas on that work. */
 	openWork: (work: AcpWork) => void;
+	/** Conversaciones' ⋯ «Ordenar conversaciones…» (topicSort.ts). */
+	sortConversations: (pid: string, opener: HTMLElement) => void;
 	/** An archived topic's ⋯ «Eliminar definitivamente» (acpConversation.ts). */
 	deleteTopic: (c: AcpConversation) => Promise<boolean>;
 }
@@ -78,7 +82,7 @@ let pid: string | null = null;
 /** The topic on screen («trabajando aquí»; its row is the current one). */
 let here: string | null = null;
 /** The Archive or the task board is on screen (its row is the current one). */
-let page: "archive" | "tasks" | null = null;
+let page: "archive" | "tasks" | "shared" | null = null;
 let gen = 0;
 let convs: AcpConversation[] = [];
 let convsRead: "loading" | "ok" | "error" = "loading";
@@ -205,6 +209,25 @@ function chevronDown(): SVGSVGElement {
 const convHead = sectionHead("Conversaciones", "Conversación nueva", () => {
 	if (pid) actions?.newConversation(pid);
 });
+// ⋯ before the +: «Ordenar conversaciones…» (archive, silence, read, delete in batch).
+const convMore = el("button", "rail-add rail-head-more", "⋯");
+convMore.type = "button";
+convMore.title = "Más acciones de Conversaciones";
+convMore.setAttribute("aria-label", "Más acciones de Conversaciones");
+convMore.setAttribute("aria-haspopup", "menu");
+convMore.addEventListener("click", () =>
+	openActionMenu({
+		title: "Conversaciones",
+		opener: convMore,
+		anchor: convMore,
+		anchorAlign: "end",
+		items: [{ id: "sort", label: "Ordenar conversaciones…" }],
+		onPick: () => {
+			if (pid) actions?.sortConversations(pid, convMore);
+		},
+	}),
+);
+convHead.querySelector(".rail-add")?.before(convMore);
 const convList = el("ul", "rail-list rail-convs");
 const convNote = el("p", "rail-note");
 const archivedToggle = el("button", "rail-more", "Conversaciones archivadas");
@@ -240,6 +263,7 @@ const archiveList = el("ul", "rail-list rail-archive");
 // The account's way in: wide, the sidebar's own account foot is hidden
 // while the rail is up.
 const foot = el("div", "rail-foot");
+// «Cuenta»: the account's menu (the project's own settings are a page, from the selector).
 const settingsBtn = el("button", "rail-foot-btn", "Cuenta");
 settingsBtn.type = "button";
 settingsBtn.addEventListener("click", () => actions?.settings(settingsBtn));
@@ -292,7 +316,7 @@ function sectionHead(title: string, add?: string, onAdd?: () => void): HTMLEleme
 export function showRail(
 	projectId: string,
 	topic: string | null,
-	on: "archive" | "tasks" | null = null,
+	on: "archive" | "tasks" | "shared" | null = null,
 ): void {
 	const changed = projectId !== pid;
 	here = topic;
@@ -677,6 +701,25 @@ function paint(): void {
 			li.append(a);
 			return li;
 		}),
+		// The Biblioteca (#894): no counter (that would be one more read).
+		row(`shared:${p}`, [p, page === "shared"], () => {
+			const li = el("li");
+			const a = el("a", "rail-row rail-library-row");
+			a.href = projectRouteHash({ projectId: p, page: "shared" });
+			if (page === "shared") a.setAttribute("aria-current", "page");
+			const face = el("span", "rail-board-icon", "📎");
+			face.setAttribute("aria-hidden", "true");
+			const text = el("span", "rail-row-text");
+			text.append(el("span", "rail-row-title", "Biblioteca"));
+			a.append(face, text);
+			a.addEventListener("click", (e) => {
+				if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+				e.preventDefault();
+				navigateProject({ projectId: p, page: "shared" });
+			});
+			li.append(a);
+			return li;
+		}),
 	]);
 
 	// Equipo
@@ -749,7 +792,9 @@ function convRow(p: string, c: AcpConversation, isArchived: boolean): HTMLElemen
 	const current = c.id === here;
 	// News in bold, never a number (#893 R-A §1); the words say it too.
 	const news = (c.unread ?? 0) > 0;
-	return row(`c:${c.id}`, [c.title, news, status, current, isArchived], () => {
+	// Silenced: its own news still bold (the backend keeps its unread), plus the icon.
+	const muted = !isArchived && Boolean(c.mutedAt);
+	return row(`c:${c.id}`, [c.title, news, status, current, isArchived, muted], () => {
 		const li = el("li");
 		const a = el("a", `rail-row rail-conv${isArchived ? " is-archived" : ""}`);
 		a.href = projectRouteHash({ projectId: p, page: "conversation", conversationId: c.id });
@@ -759,7 +804,11 @@ function convRow(p: string, c: AcpConversation, isArchived: boolean): HTMLElemen
 		const text = el("span", "rail-row-text");
 		const title = el("span", "rail-row-title", c.title);
 		title.title = c.title;
-		text.append(title);
+		if (muted) {
+			const line = el("span", "rail-row-titleline");
+			line.append(title, mutedIcon());
+			text.append(line);
+		} else text.append(title);
 		// Read in the signals' fixed order: what waits, news, who works.
 		const newsWords = news ? el("span", "visually-hidden", ", novedades sin ver") : null;
 		if (newsWords && status?.tone === "busy") text.append(newsWords);
@@ -797,11 +846,32 @@ function convRow(p: string, c: AcpConversation, isArchived: boolean): HTMLElemen
 	});
 }
 
+/** 🔕 drawn as a bell with a slash, in --c-muted at the line's height. */
+export function mutedIcon(): SVGSVGElement {
+	const NS = "http://www.w3.org/2000/svg";
+	const svg = document.createElementNS(NS, "svg");
+	svg.setAttribute("viewBox", "0 0 16 16");
+	svg.setAttribute("role", "img");
+	svg.setAttribute("aria-label", "silenciado");
+	svg.classList.add("muted-icon");
+	const title = document.createElementNS(NS, "title");
+	title.textContent = "silenciado";
+	const bell = document.createElementNS(NS, "path");
+	bell.setAttribute(
+		"d",
+		"M8 2.5a3.5 3.5 0 0 0-3.5 3.5v2.6L3.2 11h9.6l-1.3-2.4V6A3.5 3.5 0 0 0 8 2.5zM6.6 12.5a1.5 1.5 0 0 0 2.8 0",
+	);
+	const slash = document.createElementNS(NS, "path");
+	slash.setAttribute("d", "M2.5 2.5l11 11");
+	svg.append(title, bell, slash);
+	return svg;
+}
+
 /**
  * What a topic's row says under its title: who is waiting on the person
  * there, an interruption to review, who works there now; else nothing.
  */
-function convStatus(c: AcpConversation): { label: string; tone: string } | null {
+export function convStatus(c: AcpConversation): { label: string; tone: string } | null {
 	if (agents.some((a) => a.questions?.some((q) => q.conversationId === c.id)))
 		return { label: "espera tu decisión", tone: "warn" };
 	if (inboxNow()?.action.interrupted.some((m) => m.conversation_id === c.id))
@@ -921,11 +991,13 @@ function openSelector(): void {
 			}),
 			{ id: "new", label: "+ Proyecto nuevo", sepBefore: true },
 			{ id: "rename", label: "Renombrar…" },
+			{ id: "settings", label: "Ajustes del proyecto" },
 			{ id: "archive", label: "Archivar proyecto…", kind: "danger", sepBefore: true },
 		],
 		onPick: (id) => {
 			if (id === "new") a.newProject();
 			else if (id === "rename") a.renameProject(current);
+			else if (id === "settings") a.projectSettings(current);
 			else if (id === "archive") a.archiveProject(current);
 			else if (id.startsWith("r:")) {
 				const e = recent[Number(id.slice(2))];

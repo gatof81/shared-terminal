@@ -132,6 +132,124 @@ test.describe("terminal invariant", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("«Ajustes del proyecto» ⇄ the terminal: nothing touches the terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.projectSecrets.set(PROJECT_IDS.hz, [
+			{ name: "API_TOKEN", createdAt: "2026-12-01T10:00:00Z", updatedAt: "2026-12-02T10:00:00Z" },
+		]);
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sockets = backend.terminalSockets.length;
+		const sock = backend.terminalSockets[0]!;
+		const framesBefore = sock.sent.length;
+		const rowsBefore = await page.locator(".tab-pane.active .xterm-rows > div").count();
+
+		await app.openSidebar();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.locator(".rail-project").click();
+		await page.getByRole("menuitem", { name: "Ajustes del proyecto" }).click();
+		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
+		// Its forms and dialogs: add (opened and closed), a row's menu, the delete confirmation.
+		await page.getByRole("button", { name: "+ Agregar secreto" }).click();
+		await page.locator(".pset-form").getByRole("button", { name: "Cancelar" }).click();
+		await page.getByRole("button", { name: "Acciones de API_TOKEN" }).click();
+		await page.getByRole("menuitem", { name: "Eliminar…" }).click();
+		await page.locator(".dialog-card .dialog-cancel").click();
+		// Back to the session.
+		await page.goBack();
+		if (!app.mobile) await page.goBack();
+		await page.waitForTimeout(400);
+
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.closed, "the attach stayed open").toBe(false);
+		expect(sock.sent.length - framesBefore, "no frame of any kind (no resize)").toBe(0);
+		expect(await page.locator(".tab-pane.active .xterm-rows > div").count()).toBe(rowsBefore);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("«Ordenar conversaciones…» and Pendientes' batches ⇄ the terminal: nothing touches the terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		// The newest topic (opened, so read, on entering wide) and one more with news.
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: "@dev medí el endpoint",
+			state: "done",
+			result_text: "40 ms en p95.",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			finished_at: "2026-10-31T10:16:40.000Z",
+		});
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sockets = backend.terminalSockets.length;
+		const sock = backend.terminalSockets[0]!;
+		const framesBefore = sock.sent.length;
+
+		await app.openSidebar();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.getByRole("button", { name: "Más acciones de Conversaciones" }).click();
+		await page.getByRole("menuitem", { name: "Ordenar conversaciones…" }).click();
+		const box = page.locator(".topic-sort-card");
+		await box.getByRole("tab", { name: /^Silenciadas/ }).click();
+		await box.getByRole("tab", { name: /^Archivadas/ }).click();
+		await box.getByRole("button", { name: "Cerrar" }).click();
+		await expect(box).toBeHidden();
+		await page.locator("#inbox-btn").click();
+		const inbox = page.locator(".acp-inbox-card");
+		await inbox.getByRole("tab", { name: /^Actividad/ }).click();
+		await inbox.getByRole("button", { name: "Marcar todo como leído" }).click();
+		await inbox
+			.locator(".acp-ib-readall")
+			.getByRole("button", { name: "Marcar como leído" })
+			.click();
+		await expect(inbox.locator(".acp-inbox-none")).toHaveText("Nada nuevo");
+		await inbox.getByRole("button", { name: "Cerrar Pendientes" }).click();
+		await page.waitForTimeout(400);
+
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.closed, "the attach stayed open").toBe(false);
+		expect(sock.sent.length - framesBefore, "no frame of any kind (no resize)").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("«Notificaciones…» ⇄ the terminal: nothing touches the terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.pushEnabled = true;
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sockets = backend.terminalSockets.length;
+		const sock = backend.terminalSockets[0]!;
+		const framesBefore = sock.sent.length;
+		await app.openUserMenu();
+		await page.getByRole("menuitem", { name: "Notificaciones…" }).click();
+		const card = page.locator(".notif-card");
+		// Headless Chromium answers «denied»: the state is the browser's, any of them will do.
+		await expect(card.locator(".notif-state-text")).not.toBeEmpty();
+		await card.getByRole("button", { name: "Cerrar" }).click();
+		await expect(card).toBeHidden();
+		await page.waitForTimeout(400);
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.closed, "the attach stayed open").toBe(false);
+		expect(sock.sent.length - framesBefore, "no frame of any kind (no resize)").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("the task board ⇄ a topic ⇄ the terminal: nothing touches the terminal", async ({
 		app,
 		backend,

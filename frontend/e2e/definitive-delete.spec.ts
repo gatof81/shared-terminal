@@ -74,11 +74,22 @@ test.describe("definitive deletion", () => {
 		await expect(dialog(page)).toContainText("Todavía no se puede eliminar");
 		await expect(dialog(page).locator(".modal-hint")).toHaveText([
 			"«Optimización de CI» tiene cosas en curso:",
-			"· mensajes pendientes o en curso",
-			"· preguntas sin responder (están en Pendientes)",
-			"· un trabajo sin limpiar",
-			"· una tarea sin terminar",
 			"Cuando terminen, volvé a intentarlo.",
+		]);
+		// One line per reason, each with where to act on it (#893 R-B, the 409 of archive's shape).
+		const lines = dialog(page).locator(".dialog-line");
+		await expect(lines.locator(".dialog-line-text")).toHaveText([
+			"· tiene mensajes en cola o en curso",
+			"· tiene una pregunta sin responder",
+			"· tiene un trabajo sin limpiar",
+			"· tiene una tarea sin terminar",
+		]);
+		await expect(lines.locator(".dialog-line-link")).toHaveText([
+			"Abrir tema ›",
+			"Responder ›",
+			"Abrir tema ›",
+			// No task ids in the answer: the board.
+			"Ver en el tablero ›",
 		]);
 		await expect(dialog(page).locator(".modal-actions button")).toHaveText(["Entendido"]);
 		await dialog(page).getByRole("button", { name: "Entendido" }).click();

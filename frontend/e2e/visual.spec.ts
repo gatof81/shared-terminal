@@ -1,7 +1,13 @@
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { CONV_IDS, type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import {
+	CONV_IDS,
+	type MockBackend,
+	PROJECT_IDS,
+	PROJECT_SESSION_IDS,
+	solidPng,
+} from "./mockBackend.js";
 
 /**
  * Screenshot baselines of the main screens, per project (desktop / mobile).
@@ -188,6 +194,80 @@ test.describe("visual", () => {
 		await shot(page, "project-rail");
 	});
 
+	test("project settings", async ({ app, backend, page }) => {
+		backend.projectSecrets.set(PROJECT_IDS.hz, [
+			{ name: "API_TOKEN", createdAt: "2026-10-30T10:00:00Z", updatedAt: "2026-10-31T10:00:00Z" },
+			{ name: "DB_PASSWORD", createdAt: "2026-10-30T10:00:00Z", updatedAt: "2026-10-30T10:00:00Z" },
+		]);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await expect(page.locator(".pset-row")).toHaveCount(2);
+		await shot(page, "project-settings");
+	});
+
+	test("«Ordenar conversaciones…» with a batch's result", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		await app.login(
+			"alice",
+			`#/projects/${PROJECT_IDS.hz}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`,
+		);
+		await page.getByRole("button", { name: "Más acciones de Conversaciones" }).click();
+		await page.getByRole("menuitem", { name: "Ordenar conversaciones…" }).click();
+		const box = page.locator(".topic-sort-card");
+		await box
+			.locator(".topic-sort-row", { hasText: "Optimización de CI" })
+			.getByRole("checkbox")
+			.check();
+		await box
+			.locator(".topic-sort-row", { hasText: "Mejoras del backend" })
+			.getByRole("checkbox")
+			.check();
+		await box.getByRole("button", { name: "Archivar 2" }).click();
+		await expect(box.locator(".topic-sort-result-head")).toHaveText("1 archivada. 1 no se tocó:");
+		await shot(page, "topic-sort");
+	});
+
+	test("archiving a topic in use: the reasons, each with where to act", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.addTask({ id: 77, title: "Cachear la suite", conversationId: CONV_IDS.ci });
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}`);
+		await page.locator(".ps-topic-head .pv-menu-btn").click();
+		await page.getByRole("menuitem", { name: /^Archivar/ }).click();
+		await page.locator(".dialog-card .modal-danger-action").click();
+		await expect(page.locator(".dialog-card .dialog-line")).toHaveCount(2);
+		await shot(page, "topic-in-use");
+	});
+
+	test("«Notificaciones…» of this device, on", async ({ app, backend, page }) => {
+		const endpoint = "https://fcm.googleapis.com/fcm/send/device-1";
+		backend.pushEnabled = true;
+		backend.pushSubs.set(endpoint, { goal: false });
+		await page.addInitScript((ep) => {
+			const sub = { endpoint: ep, toJSON: () => ({ endpoint: ep }) };
+			const reg = { pushManager: { getSubscription: async () => sub } };
+			(window as unknown as Record<string, unknown>).Notification = class {
+				static permission = "granted";
+			};
+			Object.defineProperty(navigator, "serviceWorker", {
+				configurable: true,
+				value: {
+					register: async () => reg,
+					getRegistration: async () => reg,
+					ready: Promise.resolve(reg),
+					addEventListener: () => {},
+				},
+			});
+		}, endpoint);
+		await app.login("alice");
+		await app.openUserMenu();
+		await page.getByRole("menuitem", { name: "Notificaciones…" }).click();
+		await expect(page.locator(".notif-state-text")).toHaveText("Estado: Activadas");
+		await shot(page, "notifications");
+	});
+
 	test("topic with unread", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.addAcpMessage({
@@ -204,6 +284,62 @@ test.describe("visual", () => {
 		// where the rail shows), at a time the read mark's answer decides.
 		await expect(page.locator(".rail-conv[aria-current]")).not.toHaveClass(/\bhas-unread\b/);
 		await shot(page, "project-topic");
+	});
+
+	test("topic: shared files", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableShared();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		const answer = page.locator("#project-view .acp-chat-thread article", {
+			hasText: "Reproduje el error",
+		});
+		await answer.locator(".md-media").scrollIntoViewIfNeeded();
+		await expect(answer.locator(".md-media")).toHaveAttribute("data-state", "ok");
+		await expect(answer.locator('.md-tile[data-state="ok"]')).toHaveCount(4);
+		// What was on screen is marked read: the shot waits for the rail to say so
+		// (wide, where the rail shows), else its count depends on that answer's timing.
+		if (!app.mobile)
+			await expect(page.locator(".rail-conv[aria-current] .rail-unread")).toHaveCount(0);
+		await shot(page, "topic-shared");
+	});
+
+	test("shared image viewer", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableShared();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await page.getByRole("button", { name: /^Ver imagen: Pantalla/ }).click();
+		await expect(page.locator(".shared-viewer .sv-img")).toBeVisible();
+		await shot(page, "shared-viewer");
+	});
+
+	test("shared library", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.enableShared();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/shared`);
+		await expect(page.locator(".sl-row")).toHaveCount(11);
+		await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
+		await shot(page, "shared-library");
+	});
+
+	test("composer with attachments", async ({ app, backend, page }) => {
+		backend.enableConversations();
+		backend.uploadRefusals.set("dump.sql", { status: 415, body: { error: "unsupported-type" } });
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		const chooser = page.waitForEvent("filechooser");
+		await page.getByRole("button", { name: "Adjuntar archivos" }).click();
+		await (await chooser).setFiles([
+			{ name: "login-error.png", mimeType: "image/png", buffer: solidPng(32, 20, [200, 60, 60]) },
+			{
+				name: "informe-del-login-completo.pdf",
+				mimeType: "application/pdf",
+				buffer: Buffer.from("%PDF"),
+			},
+			{ name: "dump.sql", mimeType: "text/plain", buffer: Buffer.from("x") },
+		]);
+		await expect(page.locator(".acp-att .acp-att-ok")).toHaveCount(2);
+		await expect(page.locator(".acp-att.is-error")).toHaveCount(1);
+		await page.locator("#project-view .acp-chat-input").blur();
+		await shot(page, "composer-attachments");
 	});
 
 	test("tools: a work's Git", async ({ app, backend, page }) => {

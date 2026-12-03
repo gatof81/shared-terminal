@@ -430,10 +430,18 @@ export async function dbBatch(statements: string[]): Promise<void> {
 // The table/column design rationale comments live with the migration that
 // introduced them — they are the durable documentation for the schema.
 
-interface Migration {
+export interface Migration {
 	version: number;
 	description: string;
 	apply: () => Promise<void>;
+	/**
+	 * Pre-existing columns this migration rewrites ON PURPOSE (a backfill).
+	 * `db:migrate-check` keeps every other column of every row byte-identical
+	 * and the row counts equal, but leaves these out of the hash and only
+	 * reports how many rows changed. Undeclared, any change to existing data
+	 * fails the release gate — which is the point: declaring is a decision.
+	 */
+	changes?: ReadonlyArray<{ table: string; column: string }>;
 }
 
 /** ALTER TABLE … ADD COLUMN, tolerating "already exists". SQLite has no
@@ -1197,6 +1205,134 @@ export const MIGRATIONS: readonly Migration[] = [
 			);
 		},
 	},
+	{
+		// A muted topic's results leave the inbox's unseen results and their
+		// count (#893); questions and interruptions are never muted.
+		version: 33,
+		description: "ACP conversations: muted_at",
+		apply: async () => {
+			await addColumnIfMissing("conversations", "muted_at TEXT");
+		},
+	},
+	{
+		// Per-project secrets for agents (#892): AES-GCM by secrets.ts, the
+		// value never leaves the backend except to a running agent session.
+		version: 34,
+		description: "ACP project secrets",
+		apply: async () => {
+			await dbQuery(`CREATE TABLE IF NOT EXISTS project_secrets (
+				project_id    TEXT NOT NULL REFERENCES projects(project_id),
+				owner_user_id TEXT NOT NULL REFERENCES users(id),
+				name          TEXT NOT NULL,
+				ciphertext    TEXT NOT NULL,
+				iv            TEXT NOT NULL,
+				tag           TEXT NOT NULL,
+				created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+				updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+				PRIMARY KEY (project_id, name)
+			)`);
+			// Archiving a project ends its secrets in the same statement: no agent
+			// can read them afterwards, and an archived project is out of reach of
+			// every route, so they would otherwise stay in the database and every
+			// later backup with no way to delete them.
+			await dbQuery(`CREATE TRIGGER IF NOT EXISTS trg_project_secrets_archive
+				AFTER UPDATE OF archived_at ON projects WHEN NEW.archived_at IS NOT NULL
+				BEGIN
+					DELETE FROM project_secrets WHERE project_id = NEW.project_id;
+				END`);
+		},
+	},
+	{
+		version: 35,
+		description: "ACP shared files (R-C)",
+		apply: async () => {
+			for (const sql of SHARED_FILES_DDL) await dbQuery(sql);
+		},
+	},
+	{
+		// Archiving a project archives its topics in the same statement (#893,
+		// OPS-RESULT UX-1: 251 of 252 unseen results sat in live topics of
+		// archived projects), and the topics left live by earlier archives are
+		// archived now. Idempotent; nothing is deleted.
+		version: 36,
+		description: "ACP: archiving a project archives its conversations",
+		changes: [{ table: "conversations", column: "archived_at" }],
+		apply: async () => {
+			await dbQuery(`CREATE TRIGGER IF NOT EXISTS trg_conversations_project_archive
+				AFTER UPDATE OF archived_at ON projects WHEN NEW.archived_at IS NOT NULL
+				BEGIN
+					UPDATE conversations SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+					WHERE project_id = NEW.project_id AND archived_at IS NULL;
+				END`);
+			await dbQuery(
+				`UPDATE conversations SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+				 WHERE archived_at IS NULL
+				 AND project_id IN (SELECT project_id FROM projects WHERE archived_at IS NOT NULL)`,
+			);
+		},
+	},
+	{
+		// Which kinds of notice each device (subscription) receives (#893):
+		// JSON {question, uncertain, goal, session}; NULL = all on.
+		version: 37,
+		description: "push_subscriptions.prefs — notice kinds per device",
+		apply: async () => {
+			await addColumnIfMissing("push_subscriptions", "prefs TEXT");
+		},
+	},
+];
+
+/**
+ * v35. SHARED FILES (acp/shared.ts, #894 R-C): what an agent shares with
+ * `st share` (and, later, what the person attaches). The content lives once
+ * per sha256 at `<WORKSPACE_ROOT>/.shared/<sha256>`, written BEFORE its row:
+ * every row names a file, a file may lack a row (a failed insert, a deleted
+ * row) until the explicit collection removes it.
+ *
+ * - `project_id` NULL: shared in a direct message; read only by the owner and
+ *   the agent that shared it (`author_agent_id`).
+ * - `message_id` / `conversation_id`: the message it was shared from and its
+ *   topic — no foreign keys: a topic's definitive deletion removes those
+ *   messages, and the file stays in the project's library.
+ * - `author_agent_id` / `author_name`: the agent (id for the read rule, name
+ *   as it was); both NULL = the person.
+ * - `deleted_at`: logical deletion; the row stays inside the backup window so
+ *   a backup taken before the deletion still finds its file.
+ * - The partial index serves the per-project quota (SUM of live rows) and the
+ *   library's page (newest first by id: ids only grow, so id order is date
+ *   order); `idx_shared_files_sha` the collection's "is it named".
+ * - `message_attachments`: what the person attached to a post, by the post's
+ *   `client_id` (a team post is one message per recipient under one id).
+ *   Written BEFORE the messages, so no claim can find a message without
+ *   them. The claim lists them; an agent may read a file attached to a
+ *   message addressed to it.
+ */
+export const SHARED_FILES_DDL: readonly string[] = [
+	`CREATE TABLE IF NOT EXISTS shared_files (
+		id              INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_user_id   TEXT NOT NULL REFERENCES users(id),
+		project_id      TEXT REFERENCES projects(project_id),
+		message_id      INTEGER,
+		conversation_id TEXT,
+		author_agent_id TEXT,
+		author_name     TEXT,
+		name            TEXT NOT NULL,
+		mime            TEXT NOT NULL,
+		size            INTEGER NOT NULL CHECK (size >= 0),
+		sha256          TEXT NOT NULL CHECK (length(sha256) = 64),
+		created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		deleted_at      TEXT
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_shared_files_project
+		ON shared_files(owner_user_id, project_id, id) WHERE deleted_at IS NULL`,
+	"CREATE INDEX IF NOT EXISTS idx_shared_files_sha ON shared_files(sha256)",
+	`CREATE TABLE IF NOT EXISTS message_attachments (
+		owner_user_id TEXT NOT NULL,
+		client_id     TEXT NOT NULL,
+		shared_id     INTEGER NOT NULL,
+		PRIMARY KEY (owner_user_id, client_id, shared_id)
+	) WITHOUT ROWID`,
+	"CREATE INDEX IF NOT EXISTS idx_message_attachments_shared ON message_attachments(shared_id)",
 ];
 
 /**

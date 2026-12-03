@@ -6,6 +6,8 @@
  *   - workspaces/<sid>.tar.gz   the session workspace AND its uploads dir
  *                               (paths relative to WORKSPACE_ROOT, so restore
  *                               is a plain untar at the same root)
+ *   - shared.tar.gz        the shared files the database names (`.shared/<sha256>`,
+ *                          #894 R-C); absent when it names none
  *   - manifest.json        written LAST — its presence marks a complete run
  *
  * Backup runs as a process of its own while the server works. Restore needs
@@ -36,8 +38,9 @@
  */
 
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { existsSync, promises as fs } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { createReadStream, existsSync, promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -90,6 +93,15 @@ export interface BackupManifest {
 	/** `.conversations/REVOKED_ALL` existed: copied to `<backup>/REVOKED_ALL`
 	 *  (inert data; a restore leaves it there). */
 	globalRevocation?: true;
+	/** `shared.tar.gz`: every `.shared/<sha256>` a `shared_files` row of the
+	 *  snapshot names (absent = none). */
+	shared?: {
+		fileCount: number;
+		tarBytes: number;
+		/** Named by a row of the snapshot but absent from `.shared` when the
+		 *  backup ran: not in the tarball, and the only absence restore accepts. */
+		missing?: string[];
+	};
 	/** VAPID_PUBLIC_KEY when the backup was taken (public; absent = push not
 	 *  configured). The subscriptions only work under the keypair they were
 	 *  created for: restore warns on a mismatch. */
@@ -242,6 +254,35 @@ export async function runBackup(outDir: string): Promise<BackupManifest> {
 		logger.info(`[backup] workspace ${session_id}: ${fileCount} entries, ${tarBytes} bytes`);
 	}
 
+	// Shared files (#894): after the snapshot, exactly what its rows name. A
+	// later share is in neither; a file the snapshot names is never removed by
+	// the collection while its row lives, so a missing one is content already
+	// lost. It must not cost the night's backup of everything else: it is
+	// listed in the manifest (restore accepts exactly those absences, and the
+	// read answers 404 content-missing as it does today) and logged.
+	const shas = snapshotShas(dbFile);
+	if (shas.length > 0) {
+		const present: string[] = [];
+		const missing: string[] = [];
+		for (const sha of shas) {
+			const st = await fs.lstat(path.join(WORKSPACE_ROOT, SHARED_DIR, sha)).catch(() => null);
+			(st?.isFile() ? present : missing).push(sha);
+		}
+		for (const sha of missing)
+			logger.error(
+				`[backup] shared file ${sha} is named by the database but missing from ${SHARED_DIR}/`,
+			);
+		const tarPath = path.join(outDir, SHARED_TARBALL);
+		await createSharedTarball(tarPath, present);
+		await secure(tarPath, "file", perms);
+		const fileCount = (await verifyTarball(tarPath)).length;
+		const tarBytes = (await fs.stat(tarPath)).size;
+		manifest.shared = { fileCount, tarBytes, ...(missing.length ? { missing } : {}) };
+		logger.info(
+			`[backup] shared files: ${fileCount}, ${tarBytes} bytes${missing.length ? `, ${missing.length} missing` : ""}`,
+		);
+	}
+
 	// The old global revocation marker is not inside any session's tarball.
 	try {
 		await fs.copyFile(
@@ -274,6 +315,168 @@ function readSnapshot<T>(file: string, sql: string): T[] {
 	} finally {
 		db.close();
 	}
+}
+
+// ── Shared files ────────────────────────────────────────────────────────────
+
+const SHARED_DIR = ".shared";
+const SHARED_TARBALL = "shared.tar.gz";
+const SHARED_MEMBER_RE = /^\.shared\/[0-9a-f]{64}$/;
+
+/** The distinct sha256 a database's `shared_files` names (none before v35). */
+function snapshotShas(file: string): string[] {
+	const has = readSnapshot<{ n: number }>(
+		file,
+		"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'shared_files'",
+	)[0]?.n;
+	if (!has) return [];
+	return readSnapshot<{ sha256: string }>(
+		file,
+		"SELECT DISTINCT sha256 FROM shared_files ORDER BY sha256",
+	).map((r) => r.sha256);
+}
+
+/** `.shared/<sha>` for each, from a list file (thousands of names exceed argv). Strict: any tar complaint fails. */
+async function createSharedTarball(tarPath: string, shas: string[]): Promise<void> {
+	const listDir = await fs.mkdtemp(path.join(os.tmpdir(), "st-shared-list-"));
+	try {
+		const list = path.join(listDir, "members");
+		await fs.writeFile(list, shas.map((sha) => `${SHARED_DIR}/${sha}\n`).join(""), { mode: 0o600 });
+		await execFileP(
+			"tar",
+			[
+				"-czf",
+				tarPath,
+				"-C",
+				WORKSPACE_ROOT,
+				"--no-recursion",
+				"--verbatim-files-from",
+				"-T",
+				list,
+			],
+			{ env: tarEnv(), maxBuffer: TAR_MAX_BUFFER },
+		).catch((err: { stderr?: unknown; message?: string }) => {
+			throw new Error(
+				`tar failed for ${SHARED_TARBALL}: ${String(err.stderr || err.message).trim()}`,
+			);
+		});
+	} finally {
+		await fs.rm(listDir, { recursive: true, force: true });
+	}
+}
+
+/**
+ * Before the restore's first write: `shared.tar.gz` holds only regular files
+ * named `.shared/<64 hex>` (no directory, no link, nothing else), the counts
+ * the manifest recorded, and every sha256 the snapshot's rows name except
+ * exactly those the backup recorded as already missing. Returns
+ * the tarball's path, or null when the backup has none (and needs none).
+ */
+async function preflightShared(
+	inDir: string,
+	manifest: BackupManifest,
+	snapshot: string,
+): Promise<string | null> {
+	const tarPath = path.join(inDir, SHARED_TARBALL);
+	const present = existsSync(tarPath);
+	const needed = snapshotShas(snapshot);
+	if (!manifest.shared) {
+		if (present) throw new Error(`${SHARED_TARBALL} is not in the manifest — refusing`);
+		if (needed.length > 0)
+			throw new Error(
+				`the database names ${needed.length} shared file(s) but the backup has no ${SHARED_TARBALL} — refusing`,
+			);
+		return null;
+	}
+	if (!present) throw new Error(`${SHARED_TARBALL} is in the manifest but not in the backup`);
+	const { stdout: verbose } = await execFileP("tar", ["--numeric-owner", "-tvzf", tarPath], {
+		env: tarEnv(),
+		maxBuffer: TAR_MAX_BUFFER,
+	});
+	const lines = verbose.split("\n").filter((l) => l.trim() !== "");
+	const entries = await verifyTarball(tarPath);
+	if (lines.length !== entries.length)
+		throw new Error(`${SHARED_TARBALL}: listing mismatch — refusing`);
+	entries.forEach((e, i) => {
+		if (!SHARED_MEMBER_RE.test(e) || lines[i]?.[0] !== "-") {
+			throw new Error(
+				`${SHARED_TARBALL}: ${JSON.stringify(e)} is not a regular .shared/<sha256> file — refusing`,
+			);
+		}
+	});
+	const tarBytes = (await fs.stat(tarPath)).size;
+	if (manifest.shared.fileCount !== entries.length || manifest.shared.tarBytes !== tarBytes) {
+		throw new Error(
+			`${SHARED_TARBALL} has ${entries.length} entries in ${tarBytes} bytes, ` +
+				`the manifest says ${manifest.shared.fileCount} in ${manifest.shared.tarBytes} — refusing`,
+		);
+	}
+	const known = manifest.shared.missing ?? [];
+	if (
+		!Array.isArray(known) ||
+		!known.every((x) => typeof x === "string" && /^[0-9a-f]{64}$/.test(x))
+	)
+		throw new Error("manifest.shared.missing is not a list of sha256 — refusing");
+	const have = new Set(entries.map((e) => e.slice(SHARED_DIR.length + 1)));
+	const absent = new Set(known);
+	const missing = needed.filter((sha) => !have.has(sha) && !absent.has(sha));
+	if (known.length > 0)
+		logger.warn(
+			`[restore] ${known.length} shared file(s) were already missing when the backup ran; their reads answer content-missing`,
+		);
+	if (missing.length > 0) {
+		throw new Error(
+			`${SHARED_TARBALL} lacks ${missing.length} shared file(s) the database names (first: ${missing[0]}) — refusing`,
+		);
+	}
+	return tarPath;
+}
+
+/**
+ * Extracted into a staging dir beside `.shared` (same filesystem), every file
+ * hashed against its name — the name IS the content — and only when all
+ * match, moved into place. A file already there has the same bytes by name.
+ */
+async function extractShared(tarPath: string): Promise<void> {
+	const dir = path.join(WORKSPACE_ROOT, SHARED_DIR);
+	await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+	const staging = await fs.mkdtemp(path.join(dir, ".restoring-"));
+	try {
+		await extractTarball(tarPath, ["-C", staging, "--no-same-owner"]);
+		// Every named file may have been missing at backup time: an empty tarball.
+		const files = await fs
+			.readdir(path.join(staging, SHARED_DIR))
+			.catch((err: NodeJS.ErrnoException) => {
+				if (err.code === "ENOENT") return [] as string[];
+				throw err;
+			});
+		for (const sha of files) {
+			const got = await sha256Of(path.join(staging, SHARED_DIR, sha));
+			if (got !== sha) {
+				throw new Error(`${SHARED_TARBALL}: .shared/${sha} does not hash to its name — refusing`);
+			}
+		}
+		for (const sha of files) {
+			const from = path.join(staging, SHARED_DIR, sha);
+			await fs.chmod(from, 0o600);
+			await fs.rename(from, path.join(dir, sha));
+		}
+		await sync(dir);
+		logger.info(`[restore] shared files: ${files.length}`);
+	} finally {
+		await fs.rm(staging, { recursive: true, force: true });
+	}
+}
+
+async function sha256Of(file: string): Promise<string> {
+	const hash = createHash("sha256");
+	await new Promise<void>((resolve, reject) => {
+		createReadStream(file)
+			.on("data", (c) => hash.update(c))
+			.on("error", reject)
+			.on("end", resolve);
+	});
+	return hash.digest("hex");
 }
 
 // ── Tar ─────────────────────────────────────────────────────────────────────
@@ -442,11 +645,15 @@ export async function runRestore(inDir: string, opts: { force?: boolean } = {}):
 	const workspaces = await preflightWorkspaces(inDir, manifest);
 	const snapshot = await verifyBackupDatabase(inDir, manifest);
 	checkSecretsKey(snapshot);
+	const sharedTar = await preflightShared(inDir, manifest, snapshot);
 
 	const lock = lockTarget(target, opts.force === true);
 	try {
 		const staged = await stageDatabase(snapshot, target, manifest);
 		try {
+			// Shared first: its check (every file hashes to its name) can only run on
+			// extracted bytes, and a refusal there should come before any workspace moves.
+			if (sharedTar) await extractShared(sharedTar);
 			await extractWorkspaces(inDir, manifest, workspaces);
 			await install(staged, target);
 		} finally {
@@ -589,7 +796,17 @@ function checkSecretsKey(snapshot: string): void {
 		snapshot,
 		"SELECT env_vars_json, auth_json FROM session_configs ORDER BY session_id",
 	);
-	for (const raw of rows.flatMap((r) => [r.env_vars_json, r.auth_json])) {
+	// Project secrets (#892, v34): a backup from before them has no table.
+	const project = readSnapshot<{ n: number }>(
+		snapshot,
+		"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'project_secrets'",
+	)[0]?.n
+		? readSnapshot<EncryptedSecret>(
+				snapshot,
+				"SELECT ciphertext, iv, tag FROM project_secrets ORDER BY project_id, name LIMIT 1",
+			).map((s) => JSON.stringify(s))
+		: [];
+	for (const raw of [...rows.flatMap((r) => [r.env_vars_json, r.auth_json]), ...project]) {
 		if (typeof raw !== "string" || raw === "") continue;
 		let sample: EncryptedSecret | null = null;
 		try {

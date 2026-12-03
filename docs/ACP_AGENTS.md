@@ -359,7 +359,7 @@ show only those.
 | `POST /api/acp/conversations {projectId, title, clientRequestId}` | Creates a topic in a live project of the owner. Idempotent by `clientRequestId` (UUID v4): a retry answers `200 {…, replayed: true}`; the same id with another project/title is `409 idempotency-conflict`; an answer that was lost and the read-back cannot resolve is `503 outcome-unknown` (retry with the same id). `title`: 1–120 chars, no control chars. |
 | `GET /api/acp/projects/:pid/conversations[?archived=1]` | The project's topics (live, or only archived), most recently active first. |
 | `PATCH /api/acp/conversations/:id {title}` | Renames. |
-| `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. |
+| `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
 | `POST /api/acp/conversations/:id/read {at}` | Read mark: see below. Only advances. |
 | `GET /api/acp/conversations/:id/feed[?before=<id>]` | `{conversation, agents, questions, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. |
 | `GET /api/acp/inbox` | The global inbox (below). |
@@ -367,12 +367,17 @@ show only those.
 | `DELETE /api/acp/conversations/:id` | Deletes an **archived** topic for good (below). `204`; `409 not-archived`; `409 in-use {reasons}`. |
 | `DELETE /api/acp/projects/:pid/archive` | Empties the project's part of the Archive (its old Project Chat). `{deleted, kept}`. |
 | `DELETE /api/acp/agents/:name/archive` | Empties an agent's individual chat history: its direct messages. `{deleted, kept}`. |
+| `POST /api/acp/conversations/archive {ids}` · `/conversations/delete {ids}` | The two verbs above in batch (Batches, below). |
+| `POST /api/acp/conversations/read {projectId?} \| {ids}` | «Marcar todo como visto», or the topics named (Batches, below). |
+| `POST /api/acp/conversations/mute {ids, muted}` | Silences or unsilences the topics named (Batches, below). |
+| `POST /api/acp/conversations/:id/mute` · `/unmute` | Silences a topic (`mutedAt`, v33): its results leave the inbox's `results` and `totals.results`. Its own `unread`, its questions and its interruptions do not change. Idempotent. |
+| `POST /api/acp/messages/review {ids} \| {all: true}` | Reviewing interruptions in batch (Batches, below). |
 
 A conversation as the API shows it:
 
 ```json
 { "id": "…uuid…", "projectId": "…", "title": "Optimización de CI",
-  "createdAt": "…", "lastActivityAt": "…", "archivedAt": null, "readAt": "…" | null,
+  "createdAt": "…", "lastActivityAt": "…", "archivedAt": null, "readAt": "…" | null, "mutedAt": null,
   "recipients": {"agents": ["architect", "qa"]} | {"team": true} | null,
   "unread": 3, "needsAction": false }
 ```
@@ -437,15 +442,61 @@ messages ended `done` with a result and `finished_at > read_at`.
 `GET /api/acp/inbox` →
 
 ```json
-{ "count": 2,
+{ "count": 3,
+  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1},
+  "tasksAwaiting": [{"projectId": "…", "count": 1}],
   "action": { "questions": [question rows + conversation_id, project_id],
               "interrupted": [uncertain message rows without reviewed_at] },
-  "results": [the person's messages done with a result, unseen, in live conversations],
+  "results": [the person's messages done with a result, unseen, in live conversations of live projects],
   "reports": [system recovery messages whose recovery_of is one of the interrupted] }
 ```
 
-`count` = questions + interrupted (the badge). `results` is informative. Every project, and the
-Archive too (an interruption there is no less one: `conversation_id` null). Up to 200 per section.
+`count` = questions + interrupted + tasks awaiting the person (the badge), from the real `totals`.
+`tasksAwaiting`: per live project, its tasks in review with no reviewer (only the person can approve
+them). `results` is informative. Every project, and the Archive too (an interruption there is no less
+one: `conversation_id` null). Each list is a page of up to 200; `totals` are the real sizes.
+
+### Batches (#893)
+
+No transaction: each is one statement over the set (`id IN json_each(?)`), every topic guarded by its
+own correlated `EXISTS`; what was skipped gets its reasons from one `SELECT` afterwards. `ids`: an
+array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [{id, reasons}]}`.
+
+- `POST /conversations/archive {ids}`: archives each topic nothing holds (`reasons` ⊆ the four of
+  deletion below); one already archived is done again. `not-found`: foreign, missing, or of an archived project.
+- `POST /conversations/delete {ids}`: deletes each **archived** topic nothing holds, as below (questions →
+  messages → rows); `not-archived` for a live one. A failure half way is finished by the same call.
+- `retry` in `reasons`: it was held when the statement ran and nothing holds it now — the same call takes it.
+- With `task-open`, the entry also carries `taskIds`: the topic's open tasks, the oldest 5 (from the same
+  reasons SELECT). The single-topic `409 in-use` carries them too.
+- `POST /conversations/read {projectId?}`: every live topic (of the project, or of all) gets `read_at` =
+  the newest event time among its unseen rows (both cases of `unread`), at most now — never now itself,
+  which would mark what lands meanwhile. `done` = the topics that advanced; `skipped` is always empty.
+- `POST /conversations/read {ids}` («Ordenar conversaciones»): each named live topic read up to what it lists, as above
+  (never now); `done` = those that advanced, `not-found` = foreign, missing, archived or of an archived project;
+  `ids` with `projectId` is `400 invalid-ids`.
+- `POST /conversations/mute {ids, muted}`: silences (or not) the topics named, idempotent (a muted one keeps its
+  first time and counts as done); `not-found` as above, an archived topic included.
+- `POST /messages/review {ids} | {all: true}`: one statement, only `uncertain` (`not-uncertain`,
+  `not-found`); `all` = every interruption not reviewed yet.
+
+Each changed topic goes out as a `conversation` frame, each reviewed message as a `message` frame, each
+deleted topic as a `deleted` frame.
+
+### Push notices (#893)
+
+With Web Push configured, `acp/push.ts` subscribes to the same in-process bus as `/ws/acp` and sends
+the person a notice for: a question that is `open`, a message that becomes `uncertain` (not reviewed),
+a goal (root task) that reaches `done`. Payload `{title, body, url, tag, kind}` — `url` is the app's hash
+route (the topic, the project, or the task); `kind` is `question`, `uncertain` or `goal` (the bell sweeper's
+is `session`). **Per device**: `POST /api/push/preferences {endpoint}` reads and `PATCH /api/push/preferences
+{endpoint, question?, uncertain?, goal?, session?}` changes (booleans, partial) the kinds THAT subscription
+receives (`push_subscriptions.prefs`, v37; NULL = all on; 404 for an endpoint that is not the caller's;
+the endpoint goes in the body, never the URL). `sendToUser` skips a subscription that turned the kind off —
+the service worker does not filter, since a push that arrives and is not shown is a silent push. A device
+that changes accounts starts with all on. Deduplicated in memory by (kind, id); after a restart a
+notice may repeat (accepted). Muting a topic does not silence them. Whether a visible app window
+suppresses the notice is the service worker's decision.
 
 ### Reviewing an interruption
 
@@ -483,6 +534,8 @@ transaction across calls, and a requeue or a runner's write can land between two
 - `/ws/acp` sends `{type: "deleted", conversationId, projectId}` or `{type: "deleted", projectId}` /
   `{type: "deleted", agent}`; open tabs reload.
 - **A backup taken before the deletion brings it back on restore**.
+- **Archiving a project archives its topics** in the same statement (trigger `trg_conversations_project_archive`,
+  v36, which also archived the topics earlier archives had left live); messages in course go on as before.
 - **An archived project** is out of reach: the three verbs answer 404 for it (`ownsProject` and the topic
   read require `archived_at IS NULL`), so neither its topics nor its Archive can be deleted — archived projects
   are not touched (#13's approved scope).
@@ -632,7 +685,7 @@ fixed statements per page (each by the task's partial index; questions from the 
 `GET /api/acp/tasks/summary?project=` — the rail: `{open, blocked, awaitingOwner}` (awaiting the
 person = in review with no reviewer), one statement by the open-tasks index; the `task` frame of
 `/ws/acp` carries the changed task, so a client keeps it without rereading. «Espera tu aprobación» is
-never in `GET /inbox` nor its counter. The board also takes `project=` for `projectId=`.
+also counted per project in `GET /inbox` (`tasksAwaiting`) and in its counter (#893). The board also takes `project=` for `projectId=`.
 
 A 409 `stale` answers the whole current task (as a read shows it) and `lastEvent` — who changed what.
 
@@ -640,6 +693,100 @@ A 409 `stale` answers the whole current task (as a read shows it) and `lastEvent
 
 `task_events`, `tasks`, `task_links` are in `TABLES` (`sinceSchema: 29`) in that order: history
 first, so the triggers skip what a replay re-inserts (no duplicated history, no bumped version).
+
+## 4d. Project secrets (#892, v34)
+
+A secret belongs to a project: every agent of it uses it by name, in a container that is already
+running, without the value passing through the chat, the model or the database in clear.
+
+| Endpoint | Who | Does |
+| --- | --- | --- |
+| `GET /api/acp/projects/:pid/secrets` | person | `[{name, createdAt, updatedAt}]` — never a value. |
+| `POST /api/acp/projects/:pid/secrets {name, value}` | person | Creates; `409 secret-exists` (replacing is `PUT`), `409 too-many-secrets` past 64. |
+| `PUT /api/acp/projects/:pid/secrets/:name {value}` | person | Replaces the value. `404 secret-not-found`. |
+| `DELETE /api/acp/projects/:pid/secrets/:name` | person | `204`; the next read no longer has it. |
+| `GET /api/acp/secrets` | agent session | The names (`st secret list`). |
+| `GET /api/acp/secrets/values[?only=A,B]` | agent session | `{NAME: value}` (`st secret run`); with `only`, every name must exist (`404 secret-not-found {names}`). |
+
+- Names: `^[A-Z][A-Z0-9_]{0,63}$`, and not one `envVarValidation.ts` refuses (`PATH`, `LD_*`,
+  `NODE_OPTIONS`…) nor `ST_*` (`st`'s own environment): `400 invalid-name` / `reserved-name`. Values: 1–4096 chars, no NUL.
+- Archiving the project deletes its secrets in the same statement (trigger `trg_project_secrets_archive`): an
+  archived project is out of reach of every route, and no agent can read them afterwards.
+- At rest: AES-256-GCM by `secrets.ts` (`SECRETS_ENCRYPTION_KEY`); the database and its backups carry
+  ciphertext only, and restore's key check samples this table too.
+- The person's routes: owner cookie, a live project of theirs (else 404); the body is never logged.
+- The agent's: the credential of an ACP **session** (the runner's gets 403), only while a message of
+  that session runs (`409 execution-ended`), for the project the agent is in **now** (none or archived:
+  `404 no-project`). One log line per values read: agent, message, names — never a value.
+- `st secret run [--only A,B] -- <command> [args…]`: one read per run, no cache, nothing on disk; the
+  command gets the values in its environment, its exit code and signals go through. A variable used
+  inside the command is written `st secret run -- sh -c '… "$NAME" …'` (unquoted, the agent's shell
+  expands it empty before `st` starts). The protocol text says so.
+- Redaction (`redactSecrets`): an agent's text is stored and published with every value of 8+ chars
+  of the owner's secrets as `[secreto:NAME]` — sends, results, recovery reports, edits, questions, task
+  texts and `/ws/acp` activity (docs/SECURITY.md → Project secrets).
+- It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
+
+## 4e. Shared files (#894 R-C, v35)
+
+What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
+session: cleaning a work or deleting the agent's session leaves it in the topic and the library.
+
+| Endpoint | Who | Does |
+| --- | --- | --- |
+| `POST /api/acp/shared` (multipart, one part `file`) | agent session, while a message of it runs | `201 {id, ref: "shared:<id>", name, mime, size, projectId, messageId, conversationId, author, createdAt}`. |
+| `POST /api/acp/shared[?conversationId=…\|?projectId=…]` + `X-ST-Upload: 1` | person | Same, `author: null`; scope = the topic's project, the project, or none (direct). Without the header `403 upload-header-required`. |
+| `GET /api/acp/projects/:pid/shared[?before=<id>&limit=≤50]` | person | The library: `{items: [record + conversationTitle], nextBefore}`, newest first. |
+| `GET /api/acp/shared/:id` | person; an agent of the file's project | The content, always as a download (below). |
+| `GET /api/acp/shared/:id/meta` | same | The record. |
+| `DELETE /api/acp/shared/:id` | person | `204`; logical (`deleted_at`), the content stays for the collection. |
+
+- **Scope** = the running message's: its project, message and topic. A direct message (no project)
+  stores with `project_id` NULL, readable by the person and the agent that shared it only. Anything a
+  caller may not read is the same `404 not-found` as a missing id.
+- **Types (v1)**: the image list of the Files view (`IMAGE_MIME_BY_EXT`), pdf, md, txt, log, json, csv,
+  zip — by extension (`SHARED_TYPES` in `acp/shared.ts`; video is one more entry and its own cap).
+  Else `415 unsupported-type`. 25 MiB per file (`413 too-large`, from the upload itself).
+- **Quota**: per project (and per owner for direct ones), live rows, `ACP_SHARED_QUOTA_MB` (2048).
+  Checked before the file is stored and again in the row's `INSERT … SELECT`: `413 quota-exceeded
+  {quotaBytes, usedBytes, bytes}`, nothing half-written.
+- **Secrets**: a text type (md, txt, log, json, csv, svg) carrying a live value of the owner's project
+  secrets (§4d) is refused, `422 contains-secret` — not redacted: the bytes are the address. The
+  person's uploads too (decided with @architect on #905): no live value enters the library, which every
+  agent of the project reads; a credential goes to an agent as a project secret (§4d), and the
+  composer shows why an attachment was refused.
+- **Storage**: `<WORKSPACE_ROOT>/.shared/<sha256>` (0600, one per content). Upload → hash → fsync →
+  rename → fsync the dir → row: every row has its file; a failure after the rename leaves a file
+  without a row, which only the collection removes.
+- **The person's attachments**: upload first, then `POST /messages {…, clientId, attachments: [ids]}`
+  (≤10; `clientId` required; the body may be empty with attachments). Each must be a live file of the
+  person's in the message's scope (`404 attachment-not-found {ids}`, `400 attachment-other-scope {ids}`);
+  an agent cannot attach (`400 attachments-owner-only` — it shares with `st share` and a reference). They
+  hang on the post's `client_id` (`message_attachments`), written BEFORE its messages, so a claim never
+  finds a message without them; a team post gives them to every recipient. The claim answers
+  `attachments: [{id, name, mime, size}]` (only for the person's posts: an agent chooses its own client
+  ids); the runner downloads them with the session's credential to `/tmp/st-attach/<msgId>/<name>`
+  before the prompt and lists the paths in the header (` · adjuntos: …`; one that failed is named with
+  `st shared get <id>`); slot 1's runner removes downloads older than 7 days when it starts. An agent reads a file attached to a message addressed to it, a direct one too.
+- **CSRF**: the person's upload is multipart — a "simple" cross-site request that would carry the cookie
+  without a preflight — so it requires `X-ST-Upload: 1`, which forces one (CORS allows it only from
+  `CORS_ORIGINS`).
+- **Reading**: `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`; the
+  frontend fetches it into a blob. Not through the Files view's `fs/raw`.
+- **Limits** per caller (agents share one network address): 30 shares and 300 reads a minute.
+- **Collection** (`npm run shared:collect [-- --write]`, dry run without `--write`): drops rows deleted
+  more than `ACP_SHARED_RETAIN_DAYS` (30) days ago, then removes every `.shared/<sha256>` no remaining
+  row names, older than an hour (a share renames its file before inserting its row). A row deleted
+  inside the window keeps its file: a backup taken before the deletion still finds it. Nothing is
+  removed by age otherwise.
+- **Backup**: `shared.tar.gz` (exactly the files the snapshot's rows name) + `manifest.shared
+  {fileCount, tarBytes, missing?}`; a named file already absent is logged and listed in `missing`
+  instead of failing the backup. Restore checks it before any write (accepting exactly the listed
+  absences) and verifies each file's sha256 against its name (docs/DEPLOYMENT.md → Backup & restore).
+- `st share <file> [--alt "text"]` prints the reference to write in the answer — `![text](shared:<id>)`
+  for an image, `[name](shared:<id>)` otherwise; `st shared get <id> [dir]` downloads one (default
+  `/tmp/st-shared/<id>/`). The protocol text says so. Logs name a shared file by id and name only.
 
 ## 5. Agent ↔ agent: the `st` CLI
 
@@ -651,6 +798,8 @@ st agents                  st send @name "text"       st send @name -f file.md
 st list                    st get <id>                st send @name --task <id> "text"
 st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   (§4c)
+st secret list             st secret run [--only A,B] -- <command>                (§4d)
+st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
 ```
 
 The runner's protocol tells the agent that the answer to its request arrives later as a new message,
@@ -702,6 +851,8 @@ session.
    | `ACP_TASK_BUDGET` | `40` | agent → agent requests one task allows (§4c) |
    | `ACP_MAX_RUNNING` | `6` | messages running at once on this backend, all agents (each agent: `max_concurrency`) |
    | `ACP_WORK_MIN_FREE_MB` | `20480` | free space an agent's workspace needs to create a work |
+   | `ACP_SHARED_QUOTA_MB` | `2048` | shared files per project (live rows, §4e) |
+   | `ACP_SHARED_RETAIN_DAYS` | `30` | how long `shared:collect` keeps a deleted row (and its file) |
    | `ACP_TEST_RUNTIME` | unset | `1` installs the deterministic `st-test-agent` runtime |
    | `ACP_RUNTIME_DIR` | `<WORKSPACE_ROOT>/.acp-runtime` | runtime directory (same path on host and backend) |
    | `ACP_BACKEND_URL` | `http://st-backend:<PORT>` | how runners reach the backend over the sessions network |

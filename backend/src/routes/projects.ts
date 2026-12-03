@@ -4,6 +4,7 @@
  */
 
 import type { Request, Response, Router } from "express";
+import { forgetRedactor } from "../acp/projectSecrets.js";
 import type { AuthedRequest } from "../auth.js";
 import { requireAuth } from "../auth.js";
 import { logger } from "../logger.js";
@@ -58,7 +59,12 @@ export function registerProjectRoutes(router: Router, ctx: RouteContext): void {
 	router.delete("/projects/:pid", requireAuth, projectIp, async (req: Request, res: Response) => {
 		const { userId } = req as AuthedRequest;
 		try {
-			await projects.archiveProject(userId, req.params.pid);
+			try {
+				await projects.archiveProject(userId, req.params.pid);
+			} finally {
+				// Its secrets went with the archive (v34 trigger): their values must not stay cached.
+				forgetRedactor(userId);
+			}
 			res.status(204).send();
 		} catch (err) {
 			sendError(res, err, "archive project");

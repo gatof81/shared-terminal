@@ -97,6 +97,7 @@ test.describe("project management", () => {
 		await expect(menu.getByRole("menuitem")).toHaveText([
 			"+ Proyecto nuevo",
 			"Renombrar…",
+			"Ajustes del proyecto",
 			"Archivar proyecto…",
 		]);
 		// Anchored, not a centred card: right under the head (wide) or the app's header (phone).

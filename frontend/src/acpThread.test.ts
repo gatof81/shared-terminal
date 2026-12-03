@@ -169,7 +169,7 @@ describe("sending", () => {
 		submit(t);
 		await flush();
 		await flush();
-		expect(api.acpPost).toHaveBeenCalledWith("A", ["solo"], "hola", expect.any(String));
+		expect(api.acpPost).toHaveBeenCalledWith("A", ["solo"], "hola", expect.any(String), []);
 		expect(api.acpSend).not.toHaveBeenCalled();
 	});
 

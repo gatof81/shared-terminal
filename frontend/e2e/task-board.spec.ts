@@ -208,7 +208,8 @@ test.describe("task board", () => {
 			finished_at: at(360),
 		});
 		await app.login("alice", BOARD);
-		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("1");
+		// The interruption and the task waiting for the person's approval (R-B: in the badge).
+		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("2");
 		await card(page, 32)
 			.getByRole("button", { name: /^Revisar/ })
 			.click();

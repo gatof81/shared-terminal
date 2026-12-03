@@ -80,6 +80,7 @@ export interface ConversationRow {
 	archived_at: string | null;
 	read_at: string | null;
 	recipients: string | null;
+	muted_at: string | null;
 }
 
 /**
@@ -88,35 +89,76 @@ export interface ConversationRow {
  */
 export type InUseReason = "message-active" | "question-open" | "work-open" | "task-open";
 
+/** Why a topic of a batch was left as it was (`{done, skipped}`). */
+export type SkipReason = InUseReason | "not-found" | "not-archived" | "retry";
+
+/** `taskIds`: with `task-open`, the topic's open tasks (the oldest `TASK_IDS_MAX`). */
+export type Skipped = { id: string; reasons: SkipReason[]; taskIds?: number[] };
+export type BatchResult = { done: string[]; skipped: Skipped[] };
+
+const TASK_IDS_MAX = 5;
+// The open tasks that hold topic `c` (`task-open`), as a JSON array, in the reasons' own SELECT.
+const OPEN_TASK_IDS = `(SELECT json_group_array(id) FROM (SELECT t.id FROM tasks t
+	WHERE t.owner_user_id = c.owner_user_id AND t.project_id = c.project_id
+	AND t.status != 'done' AND t.conversation_id = c.id ORDER BY t.id LIMIT ${TASK_IDS_MAX}))`;
+
+/** Most ids one batch call takes (a page of topics, with room). */
+export const BATCH_MAX = 500;
+
 /**
- * DEFINITIVE DELETION (#13) of an archived topic or of the Archive. One rule
- * for both: nothing still in course is touched. A topic is all or nothing
- * (409 `in-use` with the reasons); the Archive keeps what is in course and
- * deletes the rest.
+ * What keeps topic `c` in use, one EXISTS per reason, correlated by the
+ * topic (`c.owner_user_id`, `c.id`, `c.project_id`): the same expressions
+ * guard the statements of a batch and give the reasons of what it skipped.
+ * CROSS JOIN fixes the order from the few open questions to their message.
+ */
+const BUSY: Record<InUseReason, string> = {
+	"message-active": `EXISTS (SELECT 1 FROM agent_messages a WHERE a.owner_user_id = c.owner_user_id AND a.conversation_id = c.id
+		AND a.state IN ('pending', 'running'))`,
+	"question-open": `EXISTS (SELECT 1 FROM agent_questions q CROSS JOIN agent_messages a ON a.id = q.message_id AND a.owner_user_id = q.owner_user_id
+		WHERE q.owner_user_id = c.owner_user_id AND q.state IN ('open', 'answered') AND a.conversation_id = c.id)`,
+	"work-open": `EXISTS (SELECT 1 FROM agent_works w WHERE w.owner_user_id = c.owner_user_id AND w.conversation_id = c.id
+		AND w.state != 'cleaned')`,
+	"task-open": `EXISTS (SELECT 1 FROM tasks t WHERE t.owner_user_id = c.owner_user_id AND t.project_id = c.project_id
+		AND t.status != 'done' AND t.conversation_id = c.id)`,
+};
+const REASONS = Object.keys(BUSY) as InUseReason[];
+const FREE = `NOT (${REASONS.map((k) => BUSY[k]).join(" OR ")})`;
+// A topic of an archived project is the same 404 as a missing one (`get`).
+const LIVE_PROJECT = `EXISTS (SELECT 1 FROM projects p WHERE p.project_id = c.project_id
+	AND p.owner_user_id = c.owner_user_id AND p.archived_at IS NULL)`;
+// The owner's topics named by the batch (`?` owner, `?` the ids as JSON).
+const IN_BATCH = "c.owner_user_id = ? AND c.id IN (SELECT value FROM json_each(?))";
+
+/**
+ * DEFINITIVE DELETION (#13) of archived topics, and archiving, in BATCH —
+ * the single-topic routes are a batch of one. A topic is all or nothing:
+ * nothing still in course is touched (`BUSY`).
  *
- * Every statement carries its own guard — a previous read only gives the
- * reasons, it does not protect: a requeue or a runner's write may land
- * between two calls (`dbQuery` has no transaction across them). Order is
- * questions → messages → the topic's row, LAST: the row is what a retry needs
- * to find the topic again, and it goes only once no message names it; a
- * failure half way leaves a state the same verb finishes.
+ * There is no transaction across statements (`dbQuery`), so every statement
+ * carries its own guard, correlated by topic — a previous read would only
+ * give reasons, not protect: a requeue or a runner's write may land between
+ * two calls. Deletion goes questions → messages → the topic's row, LAST: the
+ * row is what a retry needs to find the topic again, and it goes only once
+ * no message names it; a failure half way leaves a state the same verb
+ * finishes. What was skipped gets its reasons from one SELECT afterwards.
  *
  * What stays and may name what is gone (every read tolerates it): tasks
  * (`conversation_id`, `origin_message_id`) and their events and links, the
  * works (`conversation_id`), counters and budgets; in the Archive, a reply
  * or recovery report of another scope whose request was deleted.
  */
-const topicFree = (owner: string, id: string, projectId: string) => ({
-	sql: `EXISTS (SELECT 1 FROM conversations c0 WHERE c0.id = ? AND c0.owner_user_id = ? AND c0.archived_at IS NOT NULL)
-		AND NOT EXISTS (SELECT 1 FROM agent_messages a WHERE a.owner_user_id = ? AND a.conversation_id = ?
-			AND a.state IN ('pending', 'running'))
-		AND NOT EXISTS (SELECT 1 FROM agent_questions q CROSS JOIN agent_messages a ON a.id = q.message_id AND a.owner_user_id = q.owner_user_id
-			WHERE q.owner_user_id = ? AND q.state IN ('open', 'answered') AND a.conversation_id = ?)
-		AND NOT EXISTS (SELECT 1 FROM agent_works w WHERE w.owner_user_id = ? AND w.conversation_id = ? AND w.state != 'cleaned')
-		AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.owner_user_id = ? AND t.project_id = ? AND t.status != 'done'
-			AND t.conversation_id = ?)`,
-	params: [id, owner, owner, id, owner, id, owner, id, owner, projectId, id],
-});
+const DELETABLE = `${IN_BATCH} AND c.archived_at IS NOT NULL AND ${LIVE_PROJECT} AND ${FREE}`;
+
+/**
+ * What the person has been shown of topic `c` when its unseen part is listed:
+ * the newest event time among its unseen rows (both cases of "unseen", see
+ * the header), '' when there is none.
+ */
+const LISTED = `MAX(
+	COALESCE((SELECT MAX(m.finished_at) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id
+		AND ${UNSEEN_RESULT}), ''),
+	COALESCE((SELECT MAX(m.created_at) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id
+		AND ${UNSEEN_OTHERS}), ''))`;
 
 /**
  * The Archive keeps a whole CHAIN (a person's message and every consult,
@@ -174,6 +216,7 @@ export function conversationView(c: SummaryRow) {
 		lastActivityAt: c.last_activity_at,
 		archivedAt: c.archived_at,
 		readAt: c.read_at,
+		mutedAt: c.muted_at ?? null,
 		recipients,
 		...(c.unread === undefined ? {} : { unread: Number(c.unread) }),
 		...(c.needs_action === undefined ? {} : { needsAction: Boolean(c.needs_action) }),
@@ -186,6 +229,35 @@ function cleanTitle(v: unknown): string {
 	if (t.length === 0 || [...t].length > TITLE_MAX || UNSAFE_TEXT_RE.test(t))
 		throw new ConversationError(400, "invalid-title");
 	return t;
+}
+
+/** A batch's ids: an array of topic ids, at most `BATCH_MAX`, duplicates dropped. */
+function batchIds(v: unknown): string[] {
+	if (!Array.isArray(v) || v.length > BATCH_MAX || v.some((x) => typeof x !== "string"))
+		throw new ConversationError(400, "invalid-ids");
+	return [...new Set(v as string[])];
+}
+
+/**
+ * A batch of one whose only reason is `retry` (what held it ended between the
+ * statement and the read of reasons) runs once more: the single-topic routes
+ * answer a result, not a 409 with no reason to show.
+ */
+async function retriedOnce(run: () => Promise<BatchResult>): Promise<BatchResult> {
+	const r = await run();
+	const reasons = r.skipped[0]?.reasons;
+	return reasons?.length === 1 && reasons[0] === "retry" ? run() : r;
+}
+
+/** The single-topic routes' refusal for what a batch of one skipped. */
+function refusalOf(s: Skipped | undefined): ConversationError {
+	const reasons = s?.reasons ?? ["not-found"];
+	if (reasons[0] === "not-found") return new ConversationError(404, "conversation-not-found");
+	if (reasons[0] === "not-archived") return new ConversationError(409, "not-archived");
+	return new ConversationError(409, "in-use", {
+		reasons: reasons.filter((r) => r !== "retry"),
+		...(s?.taskIds ? { taskIds: s.taskIds } : {}),
+	});
 }
 
 export class AcpConversations {
@@ -295,67 +367,115 @@ export class AcpConversations {
 		return this.changed(ownerUserId, id);
 	}
 
-	/** Archive: leaves the list, takes no new post from the person; its history stays. Idempotent. */
+	/**
+	 * Archive: leaves the list, takes no new post from the person; its history
+	 * stays. Idempotent. 404 foreign or missing, 409 `in-use` {reasons}.
+	 */
 	async archive(ownerUserId: string, id: string): Promise<SummaryRow> {
-		if (!UUID_V4_RE.test(id)) throw new ConversationError(404, "conversation-not-found");
-		const r = await dbQuery<ConversationRow>(
-			`UPDATE conversations SET archived_at = COALESCE(archived_at, ${NOW}) WHERE id = ? AND owner_user_id = ? RETURNING *`,
-			[id, ownerUserId],
-		);
-		if (!r.results[0]) throw new ConversationError(404, "conversation-not-found");
-		return this.changed(ownerUserId, id);
-	}
-
-	/** What keeps an archived topic from being deleted now (empty: nothing). */
-	async inUse(ownerUserId: string, c: ConversationRow): Promise<InUseReason[]> {
-		const r = await dbQuery<Record<InUseReason, number>>(
-			`SELECT
-				EXISTS (SELECT 1 FROM agent_messages a WHERE a.owner_user_id = ? AND a.conversation_id = ?
-					AND a.state IN ('pending', 'running')) AS "message-active",
-				EXISTS (SELECT 1 FROM agent_questions q CROSS JOIN agent_messages a ON a.id = q.message_id AND a.owner_user_id = q.owner_user_id
-					WHERE q.owner_user_id = ? AND q.state IN ('open', 'answered') AND a.conversation_id = ?) AS "question-open",
-				EXISTS (SELECT 1 FROM agent_works w WHERE w.owner_user_id = ? AND w.conversation_id = ? AND w.state != 'cleaned') AS "work-open",
-				EXISTS (SELECT 1 FROM tasks t WHERE t.owner_user_id = ? AND t.project_id = ? AND t.status != 'done'
-					AND t.conversation_id = ?) AS "task-open"`,
-			[ownerUserId, c.id, ownerUserId, c.id, ownerUserId, c.id, ownerUserId, c.project_id, c.id],
-		);
-		const row = r.results[0];
-		const all: InUseReason[] = ["message-active", "question-open", "work-open", "task-open"];
-		return row ? all.filter((k) => Number(row[k]) === 1) : [];
+		const r = await retriedOnce(() => this.archiveMany(ownerUserId, [id]));
+		if (!r.done.length) throw refusalOf(r.skipped[0]);
+		const row = await this.summary(ownerUserId, id);
+		if (!row) throw new ConversationError(404, "conversation-not-found");
+		return row;
 	}
 
 	/**
-	 * Deletes an archived topic for good (see `topicFree`): 404 foreign or
+	 * Archives the topics named, except those in use (`BUSY`), in one
+	 * statement; an archived one is done again (idempotent).
+	 */
+	async archiveMany(ownerUserId: string, ids: unknown): Promise<BatchResult> {
+		const list = batchIds(ids);
+		const r = await dbQuery<{ id: string }>(
+			`UPDATE conversations AS c SET archived_at = COALESCE(c.archived_at, ${NOW})
+			 WHERE ${IN_BATCH} AND ${LIVE_PROJECT} AND (c.archived_at IS NOT NULL OR ${FREE})
+			 RETURNING id`,
+			[ownerUserId, JSON.stringify(list)],
+		);
+		const done = r.results.map((x) => x.id);
+		await this.publishMany(ownerUserId, done);
+		return { done, skipped: await this.skipped(ownerUserId, list, done, false) };
+	}
+
+	/**
+	 * Deletes an archived topic for good (see `DELETABLE`): 404 foreign or
 	 * missing, 409 `not-archived`, 409 `in-use` with its reasons.
 	 */
 	async remove(ownerUserId: string, id: string): Promise<void> {
-		const c = await this.get(ownerUserId, id);
-		if (!c) throw new ConversationError(404, "conversation-not-found");
-		if (!c.archived_at) throw new ConversationError(409, "not-archived");
-		const busy = await this.inUse(ownerUserId, c);
-		if (busy.length) throw new ConversationError(409, "in-use", { reasons: busy });
-		const free = topicFree(ownerUserId, c.id, c.project_id);
+		const r = await retriedOnce(() => this.removeMany(ownerUserId, [id]));
+		if (!r.done.length) throw refusalOf(r.skipped[0]);
+	}
+
+	/** Deletes the archived topics named that nothing holds (`DELETABLE`), with their messages and questions. */
+	async removeMany(ownerUserId: string, ids: unknown): Promise<BatchResult> {
+		const list = batchIds(ids);
+		const params = [ownerUserId, JSON.stringify(list)];
+		const topics = `SELECT c.id FROM conversations c WHERE ${DELETABLE}`;
 		await dbQuery(
-			`DELETE FROM agent_questions WHERE owner_user_id = ?
-			 AND message_id IN (SELECT id FROM agent_messages WHERE owner_user_id = ? AND conversation_id = ?) AND ${free.sql}`,
-			[ownerUserId, ownerUserId, c.id, ...free.params],
+			`DELETE FROM agent_questions WHERE owner_user_id = ? AND message_id IN (SELECT id FROM agent_messages
+				WHERE owner_user_id = ? AND conversation_id IN (${topics}))`,
+			[ownerUserId, ownerUserId, ...params],
 		);
 		await dbQuery(
-			`DELETE FROM agent_messages WHERE owner_user_id = ? AND conversation_id = ? AND ${free.sql}`,
-			[ownerUserId, c.id, ...free.params],
+			`DELETE FROM agent_messages WHERE owner_user_id = ? AND conversation_id IN (${topics})`,
+			[ownerUserId, ...params],
 		);
-		const r = await dbQuery<{ id: string }>(
-			`DELETE FROM conversations WHERE id = ? AND owner_user_id = ?
-			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = ? AND x.conversation_id = ?)
-			 AND ${free.sql} RETURNING id`,
-			[c.id, ownerUserId, ownerUserId, c.id, ...free.params],
+		const r = await dbQuery<{ id: string; project_id: string }>(
+			`DELETE FROM conversations AS c WHERE ${DELETABLE}
+			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = c.owner_user_id AND x.conversation_id = c.id)
+			 RETURNING id, project_id`,
+			params,
 		);
-		if (!r.results[0]) {
-			// Something started between the read and the statements: the guards held.
-			const reasons = await this.inUse(ownerUserId, c);
-			throw new ConversationError(409, "in-use", { reasons });
-		}
-		this.acp.emit(ownerUserId, { type: "deleted", conversationId: c.id, projectId: c.project_id });
+		for (const c of r.results)
+			this.acp.emit(ownerUserId, {
+				type: "deleted",
+				conversationId: c.id,
+				projectId: c.project_id,
+			});
+		const done = r.results.map((x) => x.id);
+		return { done, skipped: await this.skipped(ownerUserId, list, done, true) };
+	}
+
+	/**
+	 * Why each id of a batch not done was left: one SELECT over the rest.
+	 * Nothing holding it now (it ended between the statement and this read)
+	 * is `retry`: the same verb takes it.
+	 */
+	private async skipped(
+		ownerUserId: string,
+		ids: string[],
+		done: string[],
+		mustBeArchived: boolean,
+	): Promise<Skipped[]> {
+		const rest = ids.filter((id) => !done.includes(id));
+		if (!rest.length) return [];
+		const r = await dbQuery<
+			{ id: string; archived_at: string | null; task_ids: string } & Record<InUseReason, number>
+		>(
+			`SELECT c.id, c.archived_at, ${REASONS.map((k) => `${BUSY[k]} AS "${k}"`).join(", ")},
+				${OPEN_TASK_IDS} AS task_ids
+			 FROM conversations c WHERE ${IN_BATCH} AND ${LIVE_PROJECT}`,
+			[ownerUserId, JSON.stringify(rest)],
+		);
+		const found = new Map(r.results.map((x) => [x.id, x]));
+		return rest.map((id) => {
+			const c = found.get(id);
+			if (!c) return { id, reasons: ["not-found"] };
+			if (mustBeArchived && !c.archived_at) return { id, reasons: ["not-archived"] };
+			const busy = REASONS.filter((k) => Number(c[k]) === 1);
+			if (!busy.length) return { id, reasons: ["retry"] };
+			const taskIds = busy.includes("task-open") ? (JSON.parse(c.task_ids) as number[]) : [];
+			return { id, reasons: busy, ...(taskIds.length ? { taskIds } : {}) };
+		});
+	}
+
+	/** Publishes the topics named with their `unread` and `needsAction`, in one read. */
+	private async publishMany(ownerUserId: string, ids: string[]): Promise<void> {
+		if (!ids.length) return;
+		const r = await dbQuery<SummaryRow>(
+			`SELECT ${SUMMARY} FROM conversations c WHERE ${IN_BATCH}`,
+			[ownerUserId, JSON.stringify(ids)],
+		);
+		for (const row of r.results) this.publish(row);
 	}
 
 	/**
@@ -403,6 +523,99 @@ export class AcpConversations {
 		return this.changed(ownerUserId, id);
 	}
 
+	/**
+	 * «Marcar todo como visto»: every live topic (of one project, or of all)
+	 * read up to what it lists now (`LISTED`), in one statement — never up to
+	 * NOW, which would mark what lands while it runs. Answers the topics it
+	 * advanced.
+	 */
+	async readAll(ownerUserId: string, projectId: string | null): Promise<BatchResult> {
+		const r = projectId
+			? await dbQuery<{ id: string }>(
+					`UPDATE conversations AS c SET read_at = MIN(${LISTED}, ${NOW})
+					 WHERE c.owner_user_id = ? AND c.project_id = ? AND c.archived_at IS NULL
+					 AND MIN(${LISTED}, ${NOW}) > COALESCE(c.read_at, '') RETURNING id`,
+					[ownerUserId, projectId],
+				)
+			: await dbQuery<{ id: string }>(
+					`UPDATE conversations AS c SET read_at = MIN(${LISTED}, ${NOW})
+					 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND ${LIVE_PROJECT}
+					 AND MIN(${LISTED}, ${NOW}) > COALESCE(c.read_at, '') RETURNING id`,
+					[ownerUserId],
+				);
+		const done = r.results.map((x) => x.id);
+		await this.publishMany(ownerUserId, done);
+		return { done, skipped: [] };
+	}
+
+	/**
+	 * «Marcar como leídas» of the topics named («Ordenar conversaciones»): each
+	 * live one read up to what it lists now (`LISTED`), never NOW, in one
+	 * statement. `done` = the topics that advanced; `not-found` = foreign,
+	 * missing, archived or of an archived project. One already read is neither.
+	 */
+	async readMany(ownerUserId: string, ids: unknown): Promise<BatchResult> {
+		const list = batchIds(ids);
+		const r = await dbQuery<{ id: string }>(
+			`UPDATE conversations AS c SET read_at = MIN(${LISTED}, ${NOW})
+			 WHERE ${IN_BATCH} AND c.archived_at IS NULL AND ${LIVE_PROJECT}
+			 AND MIN(${LISTED}, ${NOW}) > COALESCE(c.read_at, '') RETURNING id`,
+			[ownerUserId, JSON.stringify(list)],
+		);
+		const done = r.results.map((x) => x.id);
+		await this.publishMany(ownerUserId, done);
+		return { done, skipped: await this.notLive(ownerUserId, list) };
+	}
+
+	/**
+	 * Mute / unmute the topics named, in one statement (idempotent: a muted one
+	 * keeps its first time, and counts as done). `not-found` = foreign, missing
+	 * or of an archived project.
+	 */
+	async muteMany(ownerUserId: string, ids: unknown, muted: unknown): Promise<BatchResult> {
+		if (typeof muted !== "boolean") throw new ConversationError(400, "invalid-muted");
+		const list = batchIds(ids);
+		const r = await dbQuery<{ id: string }>(
+			`UPDATE conversations AS c SET muted_at = ${muted ? `COALESCE(c.muted_at, ${NOW})` : "NULL"}
+			 WHERE ${IN_BATCH} AND ${LIVE_PROJECT} RETURNING id`,
+			[ownerUserId, JSON.stringify(list)],
+		);
+		const done = r.results.map((x) => x.id);
+		await this.publishMany(ownerUserId, done);
+		const got = new Set(done);
+		return {
+			done,
+			skipped: list.filter((id) => !got.has(id)).map((id) => ({ id, reasons: ["not-found"] })),
+		};
+	}
+
+	/** The ids of a batch that are not live topics of the owner (`not-found`): one SELECT. */
+	private async notLive(ownerUserId: string, ids: string[]): Promise<BatchResult["skipped"]> {
+		if (!ids.length) return [];
+		const r = await dbQuery<{ id: string }>(
+			`SELECT c.id FROM conversations c WHERE ${IN_BATCH} AND ${LIVE_PROJECT} AND c.archived_at IS NULL`,
+			[ownerUserId, JSON.stringify(ids)],
+		);
+		const found = new Set(r.results.map((x) => x.id));
+		return ids.filter((id) => !found.has(id)).map((id) => ({ id, reasons: ["not-found"] }));
+	}
+
+	/**
+	 * Mute / unmute: a muted topic's results leave the inbox's unseen results
+	 * (and their total); its own `unread`, its questions and interruptions
+	 * stay. Idempotent; a muted topic keeps its first time.
+	 */
+	async mute(ownerUserId: string, id: string, muted: boolean): Promise<SummaryRow> {
+		if (!UUID_V4_RE.test(id)) throw new ConversationError(404, "conversation-not-found");
+		const r = await dbQuery<ConversationRow>(
+			`UPDATE conversations SET muted_at = ${muted ? `COALESCE(muted_at, ${NOW})` : "NULL"}
+			 WHERE id = ? AND owner_user_id = ? RETURNING *`,
+			[id, ownerUserId],
+		);
+		if (!r.results[0]) throw new ConversationError(404, "conversation-not-found");
+		return this.changed(ownerUserId, id);
+	}
+
 	/** Who the person's last post in the topic went to (shown again as the next post's). */
 	async setRecipients(ownerUserId: string, id: string, recipients: Recipients): Promise<void> {
 		await dbQuery("UPDATE conversations SET recipients = ? WHERE id = ? AND owner_user_id = ?", [
@@ -424,12 +637,16 @@ export class AcpConversations {
 	 * The global inbox. `action` (the counter): every open question and every
 	 * `uncertain` run not reviewed, of every project — and of the Archive, a
 	 * run interrupted there is no less interrupted. `results`: the agents'
-	 * results to the person's messages, in a live conversation, not seen yet.
+	 * results to the person's messages, in a live conversation of a live project, not muted, not
+	 * seen yet (muting never hides a question or an interruption).
 	 * `reports`: the runner's recovery report of each interrupted run listed.
-	 * Each row carries its conversation and project for navigation.
+	 * Each row carries its conversation and project for navigation. Each list
+	 * is a page of `INBOX_MAX`; `totals` are the real sizes. `tasksAwaiting`:
+	 * per live project, the tasks in review with no reviewer — only the person
+	 * can approve them. `count` (the badge) = questions + interruptions + those.
 	 */
 	async inbox(ownerUserId: string) {
-		const [questions, interrupted, results] = await Promise.all([
+		const [questions, interrupted, results, totals, awaiting] = await Promise.all([
 			dbQuery<QuestionRow & { conversation_id: string | null; project_id: string | null }>(
 				`SELECT q.*, m.conversation_id AS conversation_id, m.project_id AS project_id
 				 FROM agent_questions q LEFT JOIN agent_messages m ON m.id = q.message_id AND m.owner_user_id = q.owner_user_id
@@ -447,10 +664,28 @@ export class AcpConversations {
 				// CROSS JOIN is SQLite's way to fix that order: never all the
 				// owner's messages first.
 				`SELECT m.* FROM conversations c CROSS JOIN agent_messages m
-				 WHERE c.owner_user_id = ? AND c.archived_at IS NULL
+				 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND c.muted_at IS NULL AND ${LIVE_PROJECT}
 				 AND m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT}
 				 ORDER BY m.finished_at, m.id LIMIT ?`,
 				[ownerUserId, INBOX_MAX],
+			),
+			dbQuery<{ questions: number; interrupted: number; results: number }>(
+				`SELECT
+					(SELECT COUNT(*) FROM agent_questions WHERE owner_user_id = ? AND state = 'open') AS questions,
+					(SELECT COUNT(*) FROM agent_messages INDEXED BY idx_agent_messages_unreviewed WHERE owner_user_id = ? AND state = 'uncertain' AND reviewed_at IS NULL) AS interrupted,
+					(SELECT COUNT(*) FROM conversations c CROSS JOIN agent_messages m
+					 WHERE c.owner_user_id = ? AND c.archived_at IS NULL AND c.muted_at IS NULL AND ${LIVE_PROJECT}
+					 AND m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT}) AS results`,
+				[ownerUserId, ownerUserId, ownerUserId],
+			),
+			// `status != 'done'` lets the open-tasks index serve it.
+			dbQuery<{ project_id: string; n: number }>(
+				`SELECT t.project_id, COUNT(*) AS n FROM tasks t
+				 WHERE t.owner_user_id = ? AND t.status != 'done' AND t.status = 'review' AND t.reviewer IS NULL
+				 AND EXISTS (SELECT 1 FROM projects p WHERE p.project_id = t.project_id
+					AND p.owner_user_id = t.owner_user_id AND p.archived_at IS NULL)
+				 GROUP BY t.project_id ORDER BY t.project_id`,
+				[ownerUserId],
 			),
 		]);
 		const ids = interrupted.results.map((m) => m.id);
@@ -463,8 +698,21 @@ export class AcpConversations {
 					)
 				).results
 			: [];
+		const t = totals.results[0];
+		const tasksAwaiting = awaiting.results.map((x) => ({
+			projectId: x.project_id,
+			count: Number(x.n),
+		}));
+		const total = {
+			questions: Number(t?.questions ?? 0),
+			interrupted: Number(t?.interrupted ?? 0),
+			results: Number(t?.results ?? 0),
+			tasksAwaiting: tasksAwaiting.reduce((n, x) => n + x.count, 0),
+		};
 		return {
-			count: questions.results.length + interrupted.results.length,
+			count: total.questions + total.interrupted + total.tasksAwaiting,
+			totals: total,
+			tasksAwaiting,
 			action: { questions: questions.results, interrupted: interrupted.results },
 			results: results.results,
 			reports,

@@ -439,7 +439,11 @@ production's rows without them leaving the host and without touching the live da
 It verifies the backup's `db.sqlite` against its manifest, copies it to a temporary file (inside the
 container), runs the real `migrateDb()` on the copy and prints, per table, the row count and a SHA-256 of
 the pre-existing columns before → after, the ledger (every pending migration
-recorded), `foreign_key_check` and `integrity_check`. The last line is
+recorded), `foreign_key_check` and `integrity_check`. A pending migration that
+rewrites existing data on purpose declares the columns (`changes` in `MIGRATIONS`,
+e.g. v36: `conversations.archived_at`): those columns are left out of the hash, the
+row count and every other column must still match, and the line adds
+`declared <cols>: N row(s) changed` — the number only. The last line is
 `PASS` (exit 0) or `FAIL` (exit 1, with the reasons); a refusal (no
 manifest, a database that is not the manifest's, a backup already at the current schema) exits 2. It
 prints counts, hashes and verdicts only — never a row or a value — needs no
@@ -501,6 +505,20 @@ merge). The replaced file is kept next to it as `db.sqlite.replaced-<timestamp>`
 (a complete database, named in the log) and never removed automatically: delete it by hand. Workspaces
 are extracted over what is there, as always.
 
+**Shared files.** A backup carries exactly the `.shared/<sha256>` files its database snapshot names
+(`shared.tar.gz`, `manifest.shared`). A named file already missing from `.shared` does not stop the
+backup: it is logged (`[backup] shared file <sha> … missing`) and listed in `manifest.shared.missing`,
+restore accepts exactly those absences, and reading that shared file answers `404 content-missing`. Deleting a
+shared file from the library only marks its row; `npm run shared:collect` (dry run, `-- --write` to
+apply) drops rows deleted more than `ACP_SHARED_RETAIN_DAYS` (30) days ago and the files nothing names
+any more. Keep that window at least as long as the backups you would restore from: a restore of a
+backup older than a collection still needs the files its rows name, and those come from its own tarball.
+
+```bash
+docker compose exec app npm run shared:collect                # what it would remove
+docker compose exec app npm run shared:collect -- --write
+```
+
 **Backups from before the local database** (`<table>.jsonl` files, manifest
 `version: 1`) are not restored by this code. The last commit that can read
 them is tagged `pre-4c` (it restores into the remote database used then). Those backups are kept.
@@ -517,6 +535,10 @@ write, and each of these stops the restore with nothing changed:
 - a workspace tarball that is missing, truncated, not named after a session of the manifest, holding
   paths outside that session, holding a hard link to anything but an earlier file of that session's own
   content in the same tarball, or not the size and entry count the manifest recorded for it;
+- a `shared.tar.gz` (the shared files, docs/ACP_AGENTS.md §4e) holding anything but regular
+  `.shared/<sha256>` files, not the size and entry count the manifest recorded, or lacking a file a row of
+  the backup's database names that `manifest.shared.missing` does not list — and, once extracted to a staging dir, a file whose sha256 is not its name
+  (checked before any workspace is extracted);
 - a `SECRETS_ENCRYPTION_KEY` that does not decrypt the backup's secrets (no override);
 - an existing database without `--force`;
 - **another connection to that database, `--force` included** (see below).

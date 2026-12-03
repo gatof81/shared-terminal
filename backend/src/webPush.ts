@@ -19,6 +19,7 @@
 import webpush from "web-push";
 import { logger } from "./logger.js";
 import { checkPushEndpoint, DEFAULT_PUSH_HOSTS, pushEndpointHosts } from "./pushEndpoint.js";
+import { PUSH_KINDS, type PushKind, prefsOf } from "./pushKinds.js";
 import { deleteSubscriptionByEndpoint, listSubscriptionsForUser } from "./pushSubscriptions.js";
 
 let configured = false;
@@ -106,7 +107,13 @@ export interface PushPayload {
 	body: string;
 	/** Session the notification is about — the SW uses it to focus/open
 	 *  the right session on click. */
-	sessionId: string;
+	sessionId?: string;
+	/** ACP notices (#893): the app address (hash route) to open on click. */
+	url?: string;
+	/** Collapses repeated notices of one thing into one notification. */
+	tag?: string;
+	/** What it is about: a subscription that turned that kind off is skipped. Unknown or absent: sent. */
+	kind?: PushKind | string;
 }
 
 /**
@@ -127,6 +134,8 @@ export async function sendToUser(userId: string, payload: PushPayload): Promise<
 		);
 		return;
 	}
+	if (payload.kind && (PUSH_KINDS as readonly string[]).includes(payload.kind))
+		subs = subs.filter((sub) => prefsOf(sub.prefs)[payload.kind as PushKind]);
 	if (subs.length === 0) return;
 	const body = JSON.stringify(payload);
 	await Promise.all(

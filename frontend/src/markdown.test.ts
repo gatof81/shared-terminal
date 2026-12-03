@@ -496,3 +496,25 @@ describe("renderMarkdown — delimiter semantics after the linear rewrite", () =
 		expect(render("## Title ##").querySelector("h2")?.textContent).toBe("Title");
 	});
 });
+
+describe("renderMarkdown — shared:<id> (#894)", () => {
+	it("with `shared`, an image and a link become markers; nothing is fetched here", () => {
+		const root = render("Mirá ![Pantalla](shared:7) y [r.pdf](shared:8)", { shared: true });
+		const m = [...root.querySelectorAll<HTMLElement>(".md-shared")];
+		expect(m.map((x) => [x.dataset.shared, x.dataset.kind, x.dataset.name])).toEqual([
+			["7", "image", "Pantalla"],
+			["8", "file", "r.pdf"],
+		]);
+		expect(root.querySelector("img, a")).toBeNull();
+	});
+	it("without it (the Files preview) they stay a placeholder and a blocked link", () => {
+		const root = render("![P](shared:7) [r.pdf](shared:8)");
+		expect(root.querySelector(".md-shared")).toBeNull();
+		expect(root.querySelector(".md-image")?.textContent).toBe("🖼 P");
+		expect(root.querySelector(".md-link-blocked")?.textContent).toBe("r.pdf");
+	});
+	it("a malformed id is not a reference", () => {
+		const root = render("![P](shared:0x1) [x](shared:)", { shared: true });
+		expect(root.querySelector(".md-shared")).toBeNull();
+	});
+});

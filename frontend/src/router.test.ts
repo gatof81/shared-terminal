@@ -198,6 +198,21 @@ describe("project routes", () => {
 		for (const bad of ["x", "-1", "1/2", ""])
 			expect(parseProjectRoute(`#/projects/${PID}/tasks/${bad}`)).toBeNull();
 		expect(projectRouteHash({ projectId: PID, page: "tasks" })).toBe(`#/projects/${PID}/tasks`);
+		expect(parseProjectRoute(`#/projects/${PID}/settings`)).toEqual({
+			projectId: PID,
+			page: "settings",
+		});
+		expect(projectRouteHash({ projectId: PID, page: "settings" })).toBe(
+			`#/projects/${PID}/settings`,
+		);
+		expect(parseProjectRoute(`#/projects/${PID}/settings/x`)).toBeNull();
+		// The Biblioteca (#894): one page, nothing after it.
+		expect(parseProjectRoute(`#/projects/${PID}/shared`)).toEqual({
+			projectId: PID,
+			page: "shared",
+		});
+		expect(projectRouteHash({ projectId: PID, page: "shared" })).toBe(`#/projects/${PID}/shared`);
+		expect(parseProjectRoute(`#/projects/${PID}/shared/1`)).toBeNull();
 		expect(parseProjectRoute(`#/projects/${PID}/archive/@dev`)).toEqual({
 			projectId: PID,
 			page: "archive",
