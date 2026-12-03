@@ -39,7 +39,12 @@ test.describe("ACP composer: one surface", () => {
 	test("44 px at rest; the arrow sits at the bottom at any height; the field starts 12 px in", async ({
 		app,
 		page,
+		browserName,
 	}) => {
+		test.fixme(
+			browserName === "webkit",
+			"#158: no field-sizing in WebKit 18.4, the field never grows",
+		);
 		const { surface, input, send } = await openTopic(page, app);
 		expect(Math.round((await box(surface)).height)).toBe(44);
 		expect(Math.round((await box(input)).x - (await box(surface)).x)).toBe(13);
@@ -199,6 +204,7 @@ test.describe("ACP composer: the keys", () => {
 		app,
 		backend,
 		page,
+		browserName,
 	}) => {
 		const sent = countSends(backend);
 		const { input, send } = await openTopic(page, app);
@@ -210,8 +216,11 @@ test.describe("ACP composer: the keys", () => {
 		await input.press("Meta+Enter");
 		await expect(input).toHaveValue("@arq uno\n\n");
 		// Undoable like typing (Chromium folds the two breaks into one step).
-		await page.keyboard.press("Control+z");
-		await expect(input).toHaveValue("@arq uno dos");
+		// WebKit's Ctrl+Z on Linux does not undo it, and an iPhone has no Ctrl+Z.
+		if (browserName !== "webkit") {
+			await page.keyboard.press("Control+z");
+			await expect(input).toHaveValue("@arq uno dos");
+		} else await input.fill("@arq uno dos");
 		await expect(send).toBeEnabled();
 		// Empty field: nothing, not even a break.
 		await input.fill("");
