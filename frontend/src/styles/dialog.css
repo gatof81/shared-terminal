@@ -74,6 +74,20 @@
     min-height: 44px;
   }
 }
+.dialog-choice {
+  margin: var(--s-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+.dialog-choice legend {
+  padding: 0;
+  color: var(--c-text);
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+.dialog-choice .dialog-check {
+  margin-top: var(--s-2);
+}
 .dialog-cancel {
   background: transparent;
   border: 1px solid var(--c-border);

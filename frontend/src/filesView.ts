@@ -31,6 +31,7 @@ import * as actions from "./filesActions.js";
 import { onWorkingChange, workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { initFilesSearch, resetSearch } from "./filesSearch.js";
+import * as uploads from "./filesUpload.js";
 import { formatBytes } from "./format.js";
 import { gitBranch, onGitStatus, requestGitStatus } from "./gitView.js";
 import { highlightCode, languageForFile } from "./highlight.js";
@@ -173,6 +174,8 @@ function resetState(sessionId: string | null): void {
 	if (stateSessionId !== null) edit.leave(selected?.path ?? null);
 	edit.clearStrip();
 	resetSearch();
+	uploads.resetUploads();
+	fresh.clear();
 	generation++;
 	revealToken++;
 	previewAbort?.abort();
@@ -605,6 +608,7 @@ function renderTree(): void {
 			const wrap = el("div", "files-row-wrap");
 			wrap.setAttribute("role", "none");
 			if (selected?.path === path) wrap.classList.add("selected");
+			if (fresh.has(path)) wrap.classList.add("is-new");
 			wrap.append(row, more);
 			frag.appendChild(wrap);
 			if (isOpen) renderLevel(path, depth + 1);
@@ -687,6 +691,83 @@ const newBtn = document.getElementById("files-new-btn") as HTMLButtonElement;
 newBtn.addEventListener("click", () => actions.openNewMenu(newBtn));
 const moreBtn = document.getElementById("files-more-btn") as HTMLButtonElement;
 moreBtn.addEventListener("click", () => actions.openHeaderMenu(moreBtn));
+
+/** Entries just uploaded: marked in the tree for 2 s. */
+const fresh = new Set<string>();
+
+uploads.initFilesUpload({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	names: (dir) => {
+		const listing = dirs.get(dir)?.listing;
+		return listing ? new Set(listing.entries.map((e) => e.name)) : null;
+	},
+	reloadDir: (dir) => loadDir(dir),
+	highlight: (paths) => {
+		for (const p of paths) fresh.add(p);
+		renderTree();
+		setTimeout(() => {
+			for (const p of paths) fresh.delete(p);
+			renderTree();
+		}, 2000);
+	},
+});
+
+// ── Dropping files on the tree or the preview ───────────────────────────────
+
+/** The folder a drop at `target` lands in: a folder's row, else the current folder. */
+function dropDir(target: EventTarget | null): { dir: string; wrap: HTMLElement | null } {
+	const wrap = target instanceof Element ? target.closest<HTMLElement>(".files-row-wrap") : null;
+	const path = wrap?.querySelector<HTMLElement>(".files-row")?.dataset.path;
+	const entry = path !== undefined ? findEntry(path) : null;
+	if (path !== undefined && entry?.type === "dir" && !entry.restricted) return { dir: path, wrap };
+	return { dir: actions.currentDir(), wrap: null };
+}
+
+function clearDropMark(): void {
+	for (const w of treeEl.querySelectorAll(".files-row-wrap.drop-target"))
+		w.classList.remove("drop-target");
+}
+
+const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") === true;
+
+filesBody.addEventListener("dragover", (e) => {
+	if (!hasFiles(e) || stateSessionId === null) return;
+	e.preventDefault();
+	if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+	const { dir, wrap } = dropDir(e.target);
+	clearDropMark();
+	wrap?.classList.add("drop-target");
+	uploads.showNote(`Soltá para subir a ${dir === "" ? "la raíz" : `${dir}/`}`);
+});
+filesBody.addEventListener("dragleave", (e) => {
+	if (e.relatedTarget instanceof Node && filesBody.contains(e.relatedTarget)) return;
+	clearDropMark();
+	uploads.showNote(null);
+});
+filesBody.addEventListener("drop", (e) => {
+	if (!hasFiles(e) || stateSessionId === null) return;
+	e.preventDefault();
+	const { dir } = dropDir(e.target);
+	clearDropMark();
+	uploads.showNote(null);
+	// A dropped folder arrives as an entry whose File can't be read: no
+	// folders in v1, said per item.
+	const items = [...(e.dataTransfer?.items ?? [])];
+	const files: File[] = [];
+	let folders = 0;
+	for (const item of items) {
+		if (item.kind !== "file") continue;
+		const entry = item.webkitGetAsEntry?.();
+		if (entry?.isDirectory) {
+			folders++;
+			continue;
+		}
+		const f = item.getAsFile();
+		if (f) files.push(f);
+	}
+	void uploads.upload(dir, files, folders);
+});
 
 initFilesSearch({
 	sessionId: () => stateSessionId,

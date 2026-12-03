@@ -360,12 +360,13 @@ function send(
 	method: string,
 	route: string,
 	body?: unknown,
-	opts: { sessionId?: string; user?: string | null } = {},
+	opts: { sessionId?: string; user?: string | null; noUploadHeader?: boolean } = {},
 ): Promise<Response> {
 	const headers: Record<string, string> = {};
 	if (body !== undefined && !(body instanceof FormData))
 		headers["content-type"] = "application/json";
 	if (opts.user !== null) headers["x-test-user"] = opts.user ?? "u1";
+	if (body instanceof FormData && !opts.noUploadHeader) headers["x-st-upload"] = "1";
 	return fetch(`${baseUrl}/api/sessions/${opts.sessionId ?? "sess-1"}/fs/${route}`, {
 		method,
 		headers,
@@ -574,6 +575,14 @@ describe("POST /fs/upload", () => {
 		});
 		expect(stopped.status).toBe(409);
 		expect((await stopped.json()).code).toBe("session-not-running");
+	});
+
+	it("refuses a multipart POST without X-ST-Upload (no preflight = CSRF) before any byte", async () => {
+		answers.create = ok;
+		const r = await send("POST", "upload", form([["a.txt", "a"]]), { noUploadHeader: true });
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("upload-header-required");
+		expect(execCalls).toHaveLength(0);
 	});
 });
 

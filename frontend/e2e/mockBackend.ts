@@ -456,6 +456,8 @@ export class MockBackend {
 	archiveLimit = 512 * 1024 * 1024;
 	/** Every `fs/archive` read: `check` or the download itself. */
 	archiveReads: Array<{ paths: string[]; check: boolean }> = [];
+	/** Every file that reached `fs/upload`. */
+	fsUploads: Array<{ path: string; size: number }> = [];
 	/** Every `fs/search` query. */
 	searches: string[] = [];
 	/** Every create / rename / delete under `/fs/` (#895). */
@@ -2837,6 +2839,37 @@ export class MockBackend {
 					mtime: iso(0),
 				});
 			}
+			// Upload into a folder (#895): the CSRF header first, then each part.
+			if (rest === "/fs/upload" && method === "POST") {
+				if (req.headers()["x-st-upload"] !== "1") {
+					return json(403, { error: "upload-header-required", code: "upload-header-required" });
+				}
+				if (s.status !== "running") {
+					return json(409, { error: "Session is not running", code: "session-not-running" });
+				}
+				const dirRel = url.searchParams.get("path") ?? "";
+				const dir = this.resolve(dirRel, workRoot ?? undefined);
+				if (!dir || dir.type !== "dir") return json(404, { error: "not-found", code: "not-found" });
+				const boundary = /boundary=([^;]+)/.exec(req.headers()["content-type"] ?? "")?.[1];
+				const raw = req.postDataBuffer()?.toString("utf8") ?? "";
+				const done: string[] = [];
+				const skipped: Array<{ name: string; reason: string }> = [];
+				for (const part of boundary ? raw.split(`--${boundary}`) : []) {
+					const m = /filename="([^"]*)"\r\n[\s\S]*?\r\n\r\n([\s\S]*)\r\n$/.exec(part);
+					if (!m) continue;
+					const name = m[1] as string;
+					const rel = dirRel ? `${dirRel}/${name}` : name;
+					this.fsUploads.push({ path: rel, size: (m[2] as string).length });
+					if (name.startsWith(".env")) skipped.push({ name, reason: "restricted" });
+					else if (dir.entries[name]) skipped.push({ name, reason: "exists" });
+					else {
+						dir.entries[name] = { type: "file", content: m[2] as string };
+						done.push(rel);
+					}
+				}
+				return json(201, { done, skipped });
+			}
+
 			// Search by name and folder download (#895), on the host copy.
 			if (rest === "/fs/search" && method === "GET") {
 				const q = (url.searchParams.get("q") ?? "").toLowerCase();

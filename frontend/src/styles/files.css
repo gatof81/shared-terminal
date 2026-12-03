@@ -577,6 +577,77 @@ span.files-crumb {
   text-decoration: line-through dotted;
 }
 
+/* ── Uploads (filesUpload.ts) ──────────────────────────────────── */
+.files-row-wrap.drop-target {
+  background: rgba(var(--c-accent-rgb), 0.15);
+  outline: 1px dashed var(--c-accent);
+  outline-offset: -1px;
+}
+.files-row-wrap.is-new .files-row-name {
+  color: var(--c-text);
+  font-weight: 600;
+}
+#files-uploads {
+  flex-shrink: 0;
+  max-height: 40%;
+  overflow: auto;
+  border-top: 1px solid var(--c-border);
+  background: var(--c-surface);
+  font-size: var(--fs-s);
+}
+#files-uploads[hidden] {
+  display: none;
+}
+.files-uploads-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  color: var(--c-text-2);
+}
+.files-uploads-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.files-uploads-list {
+  margin: 0;
+  padding: 0 var(--s-3) var(--s-2);
+  list-style: none;
+}
+.files-upload-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: var(--s-1) 0;
+}
+.files-upload-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--c-text-2);
+}
+.files-upload-state {
+  flex-shrink: 0;
+  max-width: 60%;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+.files-upload-row.is-error .files-upload-state {
+  color: var(--c-err-text);
+}
+
 /* ── Search by name (filesSearch.ts) ───────────────────────────── */
 #files-search {
   display: grid;

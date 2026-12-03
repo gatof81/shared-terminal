@@ -253,7 +253,11 @@ following links). The head of a two-segment rule (`.config` of
 holding such a pair anywhere is not deleted (`restricted`): moving
 `.config` to `cfg` would otherwise make `cfg/gh/hosts.yml` readable.
 Batches (`fs/batch`, move or delete up to 200) are one run of the same
-script with each item resolved and checked on its own.
+script with each item resolved and checked on its own. An upload is a
+multipart POST, which a browser sends cross-site without a preflight (and
+with the `SameSite=None` cookie): it must carry `X-ST-Upload: 1`, which
+makes it preflighted — only the app's origins pass CORS — and is refused
+with 403 before multer reads a byte otherwise (as `/api/acp/shared`).
 
 **Search and folder download** read on the host like the rest of Files:
 `walkWorkspace` opens every directory `O_DIRECTORY|O_NOFOLLOW`, proves it

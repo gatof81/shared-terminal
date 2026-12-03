@@ -25,6 +25,7 @@ import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js
 import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
+import { pick } from "./filesUpload.js";
 import { formatBytes } from "./format.js";
 import { baseName, joinPath, parentPath } from "./workspacePaths.js";
 
@@ -122,8 +123,12 @@ export function openNewMenu(opener: HTMLElement): void {
 		items: [
 			{ id: "file", label: "Nuevo archivo" },
 			{ id: "dir", label: "Nueva carpeta" },
+			{ id: "upload", label: "Subir archivos aquí…" },
 		],
-		onPick: (id) => create(dir, id === "dir" ? "dir" : "file"),
+		onPick: (id) => {
+			if (id === "upload") pick(dir);
+			else create(dir, id === "dir" ? "dir" : "file");
+		},
 	});
 }
 
@@ -380,6 +385,7 @@ export function openRowMenu(
 		items.push(
 			{ id: "new-file", label: "Nuevo archivo aquí" },
 			{ id: "new-dir", label: "Nueva carpeta aquí" },
+			{ id: "upload", label: "Subir archivos aquí…" },
 		);
 	}
 	items.push(
@@ -427,6 +433,9 @@ export function openRowMenu(
 					break;
 				case "new-dir":
 					create(path, "dir");
+					break;
+				case "upload":
+					pick(path);
 					break;
 				case "copy":
 					void copyPath(path, opener);

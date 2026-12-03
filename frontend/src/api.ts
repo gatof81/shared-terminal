@@ -1907,6 +1907,70 @@ export function workspaceArchiveUrl(
 	return `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/fs/archive?${archiveQuery(paths, work)}`;
 }
 
+/** One upload into a folder (#895): what landed and what was refused, by name. */
+export interface WorkspaceUploadResult {
+	done: string[];
+	skipped: Array<{ name: string; reason: string }>;
+}
+
+/**
+ * Upload one file into `dir` under `name` (written inside the container,
+ * never over an existing entry): XHR for its progress, `X-ST-Upload: 1`
+ * for the backend's CSRF guard (a multipart POST is otherwise not
+ * preflighted). A refusal is a WorkspaceFsError with its code; status 0 =
+ * no answer.
+ */
+export function uploadToWorkspace(
+	sessionId: string,
+	dir: string,
+	file: File,
+	name: string,
+	work: string | null,
+	onProgress: (percent: number) => void,
+): Promise<WorkspaceUploadResult> {
+	const sentAuth = _loggedIn;
+	const sentEpoch = authEpoch;
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		const q = new URLSearchParams({ path: dir });
+		if (work !== null) q.set("work", work);
+		xhr.open("POST", `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/fs/upload?${q}`);
+		xhr.withCredentials = true;
+		xhr.setRequestHeader("X-ST-Upload", "1");
+		xhr.upload.addEventListener("progress", (e) => {
+			if (e.lengthComputable) onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+		});
+		xhr.addEventListener("load", () => {
+			let body: Record<string, unknown> = {};
+			try {
+				body = JSON.parse(xhr.responseText) as Record<string, unknown>;
+			} catch {
+				/* not JSON: the status says it */
+			}
+			if (xhr.status >= 200 && xhr.status < 300) {
+				onProgress(100);
+				resolve(body as unknown as WorkspaceUploadResult);
+				return;
+			}
+			if (sentAuth && xhr.status === 401 && _loggedIn && sentEpoch === authEpoch) {
+				setAuthMirror(false, false, false);
+				window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+			}
+			reject(
+				new WorkspaceFsError(
+					typeof body.error === "string" ? body.error : `HTTP ${xhr.status}`,
+					xhr.status,
+					typeof body.code === "string" ? body.code : null,
+				),
+			);
+		});
+		xhr.addEventListener("error", () => reject(new WorkspaceFsError("network", 0)));
+		const fd = new FormData();
+		fd.append("files", file, name);
+		xhr.send(fd);
+	});
+}
+
 // ── Git Changes (read-only) ─────────────────────────────────────────────────
 
 export type GitArea = "staged" | "unstaged" | "untracked" | "conflict";
