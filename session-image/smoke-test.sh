@@ -28,7 +28,7 @@
 #  10. the shared libraries a Playwright-downloaded Chromium links against
 #      resolve for the developer user, and fontconfig finds a font.
 #  11. Files writes (#895): backend/src/fsWrite.smoke.ts against this image —
-#      edit, create, rename, delete and upload, inside the container.
+#      edit, create, rename, delete, upload and batches, inside the container.
 #
 # Phase 6 extracts the wrapper/kill scripts from backend/src/dockerManager.ts
 # via a tsx probe instead of keeping copies here: a copy would drift the day

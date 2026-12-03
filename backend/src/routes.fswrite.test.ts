@@ -576,3 +576,130 @@ describe("POST /fs/upload", () => {
 		expect((await stopped.json()).code).toBe("session-not-running");
 	});
 });
+
+describe("POST /fs/batch (#895 phase 2)", () => {
+	const each =
+		(map: Record<string, string | { error: string }> = {}) =>
+		(argv: string[]) =>
+			json({ ok: true, rels: argv.slice(6).map((r) => map[r] ?? r) });
+
+	it("one resolve, one batch run with every item; reasons mapped to the contract", async () => {
+		answers.resolveEach = each();
+		answers.batch = (_argv, stdin) => {
+			const items = JSON.parse(stdin?.toString() ?? "[]") as { rel: string }[];
+			return json({
+				ok: true,
+				done: [items[0]?.rel],
+				skipped: [
+					{ rel: items[1]?.rel, reason: "exists" },
+					{ rel: items[2]?.rel, reason: "invalid" },
+					{ rel: items[3]?.rel, reason: "moved" },
+				],
+			});
+		};
+		const r = await send("POST", "batch", {
+			op: "move",
+			paths: ["a.ts", "b", "c", "d"],
+			to: "lib",
+		});
+		expect(r.status).toBe(200);
+		expect(await r.json()).toEqual({
+			done: ["a.ts"],
+			skipped: [
+				{ path: "b", reason: "exists" },
+				{ path: "c", reason: "into-self" },
+				{ path: "d", reason: "failed" },
+			],
+		});
+		expect(modes()).toEqual(["resolveEach", "batch"]);
+		expect(execCalls[0]?.argv.slice(6)).toEqual([
+			"a.ts",
+			"b",
+			"c",
+			"d",
+			"lib/a.ts",
+			"lib/b",
+			"lib/c",
+			"lib/d",
+		]);
+		const items = JSON.parse(execCalls[1]?.opts.stdin?.toString() ?? "");
+		expect(items[0]).toEqual({
+			op: "move",
+			rel: "a.ts",
+			expected: "a.ts",
+			to: "lib/a.ts",
+			toExpected: "lib/a.ts",
+		});
+	});
+
+	it("restricted items are skipped before the container, as asked or as resolved; the rest go on", async () => {
+		answers.resolveEach = each({ link: ".ssh", "docs/x": { error: "not-found" } });
+		answers.batch = (_argv, stdin) =>
+			json({
+				ok: true,
+				done: (JSON.parse(stdin?.toString() ?? "[]") as { rel: string }[]).map((i) => i.rel),
+				skipped: [],
+			});
+		const r = await send("POST", "batch", {
+			op: "delete",
+			paths: [".env", ".config", "link", "docs/x", "ok.txt"],
+		});
+		expect(await r.json()).toEqual({
+			done: ["ok.txt"],
+			skipped: [
+				{ path: ".env", reason: "restricted" },
+				{ path: ".config", reason: "restricted" },
+				{ path: "link", reason: "restricted" },
+				{ path: "docs/x", reason: "not-found" },
+			],
+		});
+		const items = JSON.parse(execCalls[1]?.opts.stdin?.toString() ?? "");
+		expect(items).toEqual([{ op: "delete", rel: "ok.txt", expected: "ok.txt" }]);
+	});
+
+	it("a move into the root uses the bare name; protected maps to contains-protected", async () => {
+		answers.resolveEach = each();
+		answers.batch = (_a, stdin) =>
+			json({
+				ok: true,
+				done: [],
+				skipped: (JSON.parse(stdin?.toString() ?? "[]") as { rel: string }[]).map((i) => ({
+					rel: i.rel,
+					reason: "protected",
+				})),
+			});
+		const r = await send("POST", "batch", { op: "move", paths: ["src/a"], to: "" });
+		expect(await r.json()).toEqual({
+			done: [],
+			skipped: [{ path: "src/a", reason: "contains-protected" }],
+		});
+		expect(execCalls[0]?.argv.slice(6)).toEqual(["src/a", "a"]);
+	});
+
+	it("400 for a bad op, no paths, more than 200 (too-many), a bad path or to; a restricted to is 403", async () => {
+		expect((await send("POST", "batch", { op: "copy", paths: ["a"] })).status).toBe(400);
+		expect((await send("POST", "batch", { op: "delete", paths: [] })).status).toBe(400);
+		const many = await send("POST", "batch", {
+			op: "delete",
+			paths: Array.from({ length: 201 }, (_, i) => `f${i}`),
+		});
+		expect(many.status).toBe(400);
+		expect((await many.json()).code).toBe("too-many");
+		expect((await send("POST", "batch", { op: "delete", paths: ["../x"] })).status).toBe(400);
+		expect((await send("POST", "batch", { op: "move", paths: ["a"], to: "/etc" })).status).toBe(
+			400,
+		);
+		expect((await send("POST", "batch", { op: "move", paths: ["a"], to: ".git" })).status).toBe(
+			403,
+		);
+		expect(execCalls).toEqual([]);
+	});
+
+	it("an unreadable batch answer is outcome-unknown", async () => {
+		answers.resolveEach = each();
+		answers.batch = () => json({}, { stdout: Buffer.alloc(0), exitCode: null });
+		const r = await send("POST", "batch", { op: "delete", paths: ["a"] });
+		expect(r.status).toBe(502);
+		expect((await r.json()).code).toBe("outcome-unknown");
+	});
+});

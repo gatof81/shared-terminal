@@ -714,6 +714,160 @@ export async function listWorkspaceDir(
 	}
 }
 
+// ── Walking a tree (search by name, folder download — #895) ─────────────────
+
+export interface WalkEntry {
+	/** Root-relative, as resolved (never through a symlink). */
+	rel: string;
+	type: WorkspaceEntryType;
+	/** Bytes for a file, 0 otherwise. */
+	size: number;
+	mtime: Date;
+	/** lstat mode bits (0 when not read). */
+	mode: number;
+}
+
+const DEFERRED_DIRS = new Set(["node_modules", "dist"]);
+
+export interface WalkResult {
+	ok: true;
+	/** The start as resolved: a directory or a file. */
+	start: WalkEntry;
+	/** Entries read (restricted ones included). */
+	visited: number;
+	/** Entries left out because they are restricted (and never descended into). */
+	excluded: number;
+	/** The walk stopped at `maxEntries` or the deadline: what was visited is a prefix. */
+	truncated: boolean;
+}
+
+/**
+ * Walk `rawRel` (a directory, or one file) depth-first, calling `visit`
+ * for every entry below it (`false` = stop). The read path of the
+ * Explorer, applied to every level:
+ *   - each directory is opened `O_DIRECTORY|O_NOFOLLOW` and proved by
+ *     `/proc/self/fd` to be the one expected under the root (a directory
+ *     swapped for a symlink mid-walk is skipped, never listed), and read
+ *     through that fd;
+ *   - symlinks are reported, never followed;
+ *   - restricted entries are left out and never descended into
+ *     (`excluded`), the same denylist as the reads;
+ *   - bounded by `maxEntries` read and a wall-clock `deadline`.
+ */
+export async function walkWorkspace(
+	sessionId: string,
+	rawRel: string,
+	opts: FsRootOpts & {
+		maxEntries: number;
+		deadline: number;
+		/** Called once with the start, before any `visit`. */
+		onStart?: (start: WalkEntry) => void;
+		visit: (e: WalkEntry) => boolean | Promise<boolean>;
+	},
+): Promise<WalkResult | WorkspaceFsError> {
+	const resolved = resolveLexically(sessionId, rawRel, opts.work);
+	if ("ok" in resolved) return resolved;
+	if (isRestrictedPath(resolved.rel, "dir")) return RESTRICTED;
+	let realRoot: string | null;
+	let realTarget: string;
+	try {
+		realRoot = await canonicalRoot(resolved);
+		if (realRoot === null) return NOT_FOUND;
+		realTarget = await fs.realpath(resolved.joined);
+	} catch (err) {
+		if (isErrno(err, "ENOENT", "ENOTDIR")) return NOT_FOUND;
+		throw err;
+	}
+	const startRel = relUnder(realRoot, realTarget);
+	if (startRel === null) return NOT_FOUND;
+	const st = await fs.lstat(realTarget).catch(() => null);
+	if (st === null) return NOT_FOUND;
+	const start: WalkEntry = {
+		rel: startRel,
+		type: st.isDirectory() ? "dir" : st.isFile() ? "file" : "other",
+		size: st.isFile() ? st.size : 0,
+		mtime: st.mtime,
+		mode: st.mode,
+	};
+	if (isRestrictedPath(startRel, start.type === "dir" ? "dir" : "file")) return RESTRICTED;
+	const result: WalkResult = { ok: true, start, visited: 0, excluded: 0, truncated: false };
+	opts.onStart?.(start);
+	if (start.type !== "dir") return result;
+
+	const root = realRoot;
+	const stack: string[] = [startRel];
+	// Dependency and build trees go last: a search must not spend its budget
+	// in node_modules before reaching the project's own files.
+	const later: string[] = [];
+	while (stack.length > 0 || later.length > 0) {
+		const rel = (stack.length > 0 ? stack.pop() : later.shift()) as string;
+		const abs = rel === "" ? root : `${root}/${rel}`;
+		let handle: FileHandle;
+		try {
+			handle = await fs.open(
+				abs,
+				fsConstants.O_RDONLY |
+					fsConstants.O_DIRECTORY |
+					fsConstants.O_NOFOLLOW |
+					fsConstants.O_NONBLOCK,
+			);
+		} catch {
+			continue; // Removed, or swapped for a symlink, since it was listed.
+		}
+		try {
+			const actual = await fdRealPath(handle);
+			if (actual !== null && relUnder(root, actual) !== rel) continue;
+			const ioPath = actual === null ? abs : `/proc/self/fd/${handle.fd}`;
+			const dir = await fs.opendir(ioPath);
+			try {
+				for await (const d of dir) {
+					if (result.visited >= opts.maxEntries || Date.now() > opts.deadline) {
+						result.truncated = true;
+						return result;
+					}
+					result.visited++;
+					const childRel = rel === "" ? d.name : `${rel}/${d.name}`;
+					const isDir = d.isDirectory();
+					if (isRestrictedPath(childRel, isDir ? "dir" : "file")) {
+						result.excluded++;
+						continue;
+					}
+					let entry: WalkEntry;
+					if (d.isFile()) {
+						const fst = await fs.lstat(nodePath.join(ioPath, d.name)).catch(() => null);
+						if (fst === null || !fst.isFile()) continue;
+						entry = {
+							rel: childRel,
+							type: "file",
+							size: fst.size,
+							mtime: fst.mtime,
+							mode: fst.mode,
+						};
+					} else {
+						entry = {
+							rel: childRel,
+							type: isDir ? "dir" : d.isSymbolicLink() ? "symlink" : "other",
+							size: 0,
+							mtime: new Date(),
+							mode: 0,
+						};
+					}
+					if (isDir) (DEFERRED_DIRS.has(d.name) ? later : stack).push(childRel);
+					if ((await opts.visit(entry)) === false) {
+						result.truncated = true;
+						return result;
+					}
+				}
+			} finally {
+				await dir.close().catch(() => {});
+			}
+		} finally {
+			await handle.close().catch(() => {});
+		}
+	}
+	return result;
+}
+
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 // Upper bound on names read from one directory before sorting. Names only

@@ -189,7 +189,7 @@ async function spinUp() {
 	baseUrl = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 }
 
-type Endpoint = "list" | "preview" | "raw";
+type Endpoint = "list" | "preview" | "raw" | "search" | "archive";
 
 /** `rawQuery` is appended verbatim — for the encoding-trick tests. */
 function call(
@@ -1005,5 +1005,142 @@ describe("directory-swap races", () => {
 	it("never serves outside content through download", async () => {
 		const bodies = await race(async () => (await download("target/f.txt")).text());
 		expect(bodies.filter((b) => b.includes("OUTSIDE-SECRET"))).toEqual([]);
+	});
+});
+
+// ── Search by name and tar.gz download (#895) ───────────────────────────────
+
+describe("GET /fs/search", () => {
+	it("finds by name, case-insensitive, at any depth; never a restricted entry", async () => {
+		const body = await (await call("search", { rawQuery: "q=UTIL" })).json();
+		expect(body).toEqual({
+			results: [{ path: "src/lib/util.ts", type: "file" }],
+			truncated: false,
+		});
+		const env = await (await call("search", { rawQuery: "q=env" })).json();
+		// .env.example is not restricted; .env is, and nothing under .st/.git/.config/gh shows.
+		expect(env.results.map((r: { path: string }) => r.path)).toEqual([".env.example"]);
+		const cred = await (await call("search", { rawQuery: "q=credentials" })).json();
+		expect(cred.results).toEqual([]);
+		const hosts = await (await call("search", { rawQuery: "q=hosts" })).json();
+		expect(hosts.results).toEqual([]);
+	});
+
+	it("never follows a symlink out of the workspace", async () => {
+		await fs.symlink(outsideDir, path.join(SESSION_ROOT, "out"));
+		const body = await (await call("search", { rawQuery: "q=inner" })).json();
+		expect(body.results).toEqual([]);
+		const link = await (await call("search", { rawQuery: "q=out" })).json();
+		expect(link.results).toEqual([{ path: "out", type: "symlink" }]);
+	});
+
+	it("walks node_modules and dist last: the project's own matches come first", async () => {
+		await fs.mkdir(path.join(SESSION_ROOT, "node_modules", "pkg"), { recursive: true });
+		await fs.writeFile(path.join(SESSION_ROOT, "node_modules", "pkg", "match.js"), "");
+		await fs.mkdir(path.join(SESSION_ROOT, "zz"), { recursive: true });
+		await fs.writeFile(path.join(SESSION_ROOT, "zz", "match.js"), "");
+		const body = await (await call("search", { rawQuery: "q=match" })).json();
+		expect(body.results.map((r: { path: string }) => r.path)).toEqual([
+			"zz/match.js",
+			"node_modules/pkg/match.js",
+		]);
+	});
+
+	it("under ?path= only; bad q is 400; foreign is 404", async () => {
+		const body = await (await call("search", { rawQuery: "q=.ts&path=src/lib" })).json();
+		expect(body.results).toEqual([{ path: "src/lib/util.ts", type: "file" }]);
+		expect((await call("search", { rawQuery: "q=" })).status).toBe(400);
+		expect((await call("search", { rawQuery: `q=${"a".repeat(201)}` })).status).toBe(400);
+		expect((await call("search", { rawQuery: "q=x", sessionId: "sess-2" })).status).toBe(404);
+	});
+});
+
+describe("GET /fs/archive", () => {
+	async function untar(res: Response): Promise<{ list: string[]; dir: string }> {
+		const dir = mkdtempSync(path.join(os.tmpdir(), "st-archive-test-"));
+		await fs.writeFile(path.join(dir, "a.tar.gz"), Buffer.from(await res.arrayBuffer()));
+		const { execFileSync } = await import("node:child_process");
+		const list = execFileSync("tar", ["-tzf", path.join(dir, "a.tar.gz")], { encoding: "utf8" })
+			.split("\n")
+			.filter(Boolean)
+			.sort();
+		execFileSync("tar", ["-xzf", path.join(dir, "a.tar.gz"), "-C", dir]);
+		return { list, dir };
+	}
+
+	it("check=1 answers the plan: files, bytes, what was left out", async () => {
+		const body = await (await call("archive", { rawQuery: "path=src&check=1" })).json();
+		expect(body).toEqual({
+			name: "src.tar.gz",
+			files: 2,
+			bytes: "export const x = 1;\n".length + "export {};\n".length,
+			excluded: 0,
+			truncated: false,
+			tooLarge: false,
+			limit: 512 * 1024 * 1024,
+		});
+		const root = await (await call("archive", { rawQuery: "check=1" })).json();
+		expect(root.name).toBe("workspace.tar.gz");
+		expect(root.excluded).toBeGreaterThanOrEqual(4); // .env, .st, .git, .config/gh at least
+	});
+
+	it("streams a valid tar.gz named under the folder, exact bytes, nothing restricted, no links", async () => {
+		await fs.symlink(outsideDir, path.join(SESSION_ROOT, "src", "out"));
+		await fs.writeFile(path.join(SESSION_ROOT, "src", ".env"), "SECRET=1\n");
+		const long = `${"n".repeat(120)}-ñ.txt`;
+		await fs.writeFile(path.join(SESSION_ROOT, "src", long), "long name\n");
+		const res = await call("archive", { rawQuery: "path=src" });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("application/gzip");
+		expect(res.headers.get("content-disposition")).toContain("src.tar.gz");
+		const { list, dir } = await untar(res);
+		expect(list).toEqual(
+			["src/", `src/${long}`, "src/index.ts", "src/lib/", "src/lib/util.ts"].sort(),
+		);
+		expect(await fs.readFile(path.join(dir, "src", "lib", "util.ts"), "utf8")).toBe("export {};\n");
+		expect(await fs.readFile(path.join(dir, "src", long), "utf8")).toBe("long name\n");
+	});
+
+	it("a client that leaves frees its download slot (one per person)", async () => {
+		await fs.writeFile(
+			path.join(SESSION_ROOT, "src", "big.bin"),
+			Buffer.alloc(32 * 1024 * 1024, 7),
+		);
+		const ac = new AbortController();
+		const first = await fetch(`${baseUrl}/api/sessions/${SESSION_ID}/fs/archive?path=src`, {
+			headers: { "x-test-user": OWNER },
+			signal: ac.signal,
+		});
+		expect(first.status).toBe(200);
+		const reader = first.body?.getReader();
+		await reader?.read();
+		ac.abort();
+		await vi.waitFor(
+			async () =>
+				expect((await call("archive", { rawQuery: "path=README.md&check=1" })).status).toBe(200),
+			{ timeout: 5000 },
+		);
+	});
+
+	it("an executable keeps its execute bit in the archive", async () => {
+		await fs.writeFile(path.join(SESSION_ROOT, "src", "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
+		const { dir } = await untar(await call("archive", { rawQuery: "path=src" }));
+		expect((await fs.stat(path.join(dir, "src", "run.sh"))).mode & 0o111).not.toBe(0);
+		expect((await fs.stat(path.join(dir, "src", "index.ts"))).mode & 0o111).toBe(0);
+	});
+
+	it("a selection: several paths, each under its own name", async () => {
+		const res = await call("archive", { rawQuery: "path=README.md&path=src/lib" });
+		expect(res.headers.get("content-disposition")).toContain("workspace-seleccion.tar.gz");
+		const { list } = await untar(res);
+		expect(list).toEqual(["README.md", "lib/", "lib/util.ts"]);
+	});
+
+	it("restricted, foreign, too many paths", async () => {
+		expect((await call("archive", { rawQuery: "path=.st" })).status).toBe(403);
+		expect((await call("archive", { rawQuery: "path=.config/gh" })).status).toBe(403);
+		expect((await call("archive", { rawQuery: "path=src", sessionId: "sess-2" })).status).toBe(404);
+		const many = Array.from({ length: 201 }, (_, i) => `path=f${i}`).join("&");
+		expect((await call("archive", { rawQuery: many })).status).toBe(400);
 	});
 });

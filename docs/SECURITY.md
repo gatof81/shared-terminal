@@ -251,7 +251,18 @@ holds a `.git` or `.st` anywhere (`shutil.rmtree` walks by fds without
 following links). The head of a two-segment rule (`.config` of
 `.config/gh`) is neither renamed nor deleted recursively, and a tree
 holding such a pair anywhere is not deleted (`restricted`): moving
-`.config` to `cfg` would otherwise make `cfg/gh/hosts.yml` readable. The root itself can't be named. An upload lands in the
+`.config` to `cfg` would otherwise make `cfg/gh/hosts.yml` readable.
+Batches (`fs/batch`, move or delete up to 200) are one run of the same
+script with each item resolved and checked on its own.
+
+**Search and folder download** read on the host like the rest of Files:
+`walkWorkspace` opens every directory `O_DIRECTORY|O_NOFOLLOW`, proves it
+by `/proc/self/fd` and lists it through that fd, never follows a link and
+never enters or returns a restricted entry. The tar.gz is written by the
+backend (no system `tar`, no argv from workspace names) from fds opened by
+`openWorkspaceFile`; links and special files are left out (a link in an
+archive points anywhere on the machine that extracts it), and an archive
+over 512 MiB or past the walk's caps is refused rather than cut. The root itself can't be named. An upload lands in the
 host's upload temp dir (never the workspace), ownership checked before
 multer reads a byte, and goes into the container on stdin with its length
 and sha256.

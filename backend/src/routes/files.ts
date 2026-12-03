@@ -28,6 +28,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { pipeline } from "node:stream/promises";
+import { createGzip } from "node:zlib";
 import type { Request, Response, Router } from "express";
 import express from "express";
 import multer from "multer";
@@ -35,6 +36,7 @@ import type { AuthedRequest } from "../auth.js";
 import { requireAuth } from "../auth.js";
 import { InFlightLimiter } from "../inFlightLimiter.js";
 import { logger } from "../logger.js";
+import { ARCHIVE_MAX_BYTES, archiveSource, planArchive } from "../workspaceArchive.js";
 import {
 	contentDispositionFilename,
 	isRestrictedPath,
@@ -43,8 +45,11 @@ import {
 	readHead,
 	validateRelPathParam,
 	type WorkspaceFsError,
+	walkWorkspace,
 } from "../workspaceFiles.js";
 import {
+	BATCH_MAX_ITEMS,
+	batchWorkspace,
 	createWorkspaceEntry,
 	deleteWorkspaceEntry,
 	normaliseWritePath,
@@ -165,6 +170,13 @@ export const LIST_IN_FLIGHT_TOTAL = 32;
 export const WRITE_IN_FLIGHT_PER_USER = 2;
 export const WRITE_IN_FLIGHT_TOTAL = 8;
 
+// Search by name: bounded by results, entries read and time.
+export const SEARCH_MAX_RESULTS = 200;
+export const SEARCH_MAX_ENTRIES = 50_000;
+export const SEARCH_MS = 3_000;
+export const ARCHIVE_IN_FLIGHT_PER_USER = 1;
+export const ARCHIVE_IN_FLIGHT_TOTAL = 4;
+
 // Upload into a folder: the uploads route's caps.
 export const FS_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 export const FS_UPLOAD_MAX_FILES = 8;
@@ -260,7 +272,7 @@ function sendBusy(res: Response): void {
 
 export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 	const { sessions } = ctx;
-	const { fileBrowseIp, fileRawIp, fileWriteIp } = ctx.limiters;
+	const { fileBrowseIp, fileRawIp, fileWriteIp, fileUploadIp } = ctx.limiters;
 	const { docker } = ctx;
 	// Per router (not module-level) so each test's router starts empty;
 	// production builds exactly one router.
@@ -268,6 +280,8 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 	const rawSlots = new InFlightLimiter(RAW_IN_FLIGHT_PER_USER, RAW_IN_FLIGHT_TOTAL);
 	const listSlots = new InFlightLimiter(LIST_IN_FLIGHT_PER_USER, LIST_IN_FLIGHT_TOTAL);
 	const writeSlots = new InFlightLimiter(WRITE_IN_FLIGHT_PER_USER, WRITE_IN_FLIGHT_TOTAL);
+	// A download walks a tree and streams up to 512 MiB: one at a time per person.
+	const archiveSlots = new InFlightLimiter(ARCHIVE_IN_FLIGHT_PER_USER, ARCHIVE_IN_FLIGHT_TOTAL);
 	// Uploads into a folder land in a host temp dir first (never the
 	// workspace), then go into the container through stdin. Same caps as
 	// the uploads route; UTF-8 file names (multer's default is latin1).
@@ -749,6 +763,179 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 			}
 		},
 	);
+
+	// ── Search, folder download, batches (#895) ─────────────────────────
+
+	/**
+	 * Search by name: `?q=` (1–200 chars, case-insensitive substring of the
+	 * entry's name) under `?path=` (default the root), `work=` as the reads.
+	 * Host-side, through `walkWorkspace`: restricted entries are neither
+	 * returned nor descended into, links are never followed. Bounded:
+	 * SEARCH_MAX_RESULTS results, SEARCH_MAX_ENTRIES read, SEARCH_MS of
+	 * wall clock — `truncated` says the answer is a prefix.
+	 */
+	router.get("/sessions/:id/fs/search", requireAuth, fileBrowseIp, async (req, res) => {
+		const { userId } = req as AuthedRequest;
+		const q = req.query.q;
+		if (typeof q !== "string" || q.trim() === "" || q.length > 200 || q.includes("\0")) {
+			res.status(400).json({ error: "query param 'q' must be 1–200 characters" });
+			return;
+		}
+		const rel = validateRelPathParam(req.query.path, { allowEmpty: true });
+		if (typeof rel !== "string") {
+			sendFsError(res, rel);
+			return;
+		}
+		try {
+			await assertOwnedByOr404(sessions, req.params.id, userId);
+			const work = await resolveWorkParam(req.query.work, req.params.id, userId);
+			if (!takeSlot(listSlots, userId, res)) return;
+			const needle = q.trim().toLowerCase();
+			const results: { path: string; type: string }[] = [];
+			const walked = await walkWorkspace(req.params.id, rel, {
+				work: work?.id,
+				maxEntries: SEARCH_MAX_ENTRIES,
+				deadline: Date.now() + SEARCH_MS,
+				visit: (e) => {
+					const name = e.rel.split("/").pop() as string;
+					if (name.toLowerCase().includes(needle)) results.push({ path: e.rel, type: e.type });
+					return results.length < SEARCH_MAX_RESULTS;
+				},
+			});
+			if (!walked.ok) {
+				sendFsError(res, walked);
+				return;
+			}
+			noStore(res);
+			res.json({ results, truncated: walked.truncated });
+		} catch (err) {
+			handleSessionError(err, res);
+		}
+	});
+
+	/**
+	 * Download folders / a selection as tar.gz: `?path=` once or repeated
+	 * (≤ BATCH_MAX_ITEMS; "" = the root), `work=` as the reads.
+	 * `check=1` answers the plan (`{name, files, bytes, excluded, truncated,
+	 * tooLarge, limit}`) for the confirmation; without it the archive
+	 * streams, refused with 413 when over ARCHIVE_MAX_BYTES or when the walk
+	 * hit its caps (an archive is never silently partial). Restricted
+	 * entries, links and special files never go in (workspaceArchive.ts).
+	 */
+	router.get("/sessions/:id/fs/archive", requireAuth, fileUploadIp, async (req, res) => {
+		const { userId } = req as AuthedRequest;
+		const raw = req.query.path === undefined ? [""] : ([] as unknown[]).concat(req.query.path);
+		if (raw.length === 0 || raw.length > BATCH_MAX_ITEMS) {
+			res.status(400).json({ error: `between 1 and ${BATCH_MAX_ITEMS} paths`, code: "too-many" });
+			return;
+		}
+		const paths: string[] = [];
+		for (const r of raw) {
+			const v = validateRelPathParam(r, { allowEmpty: true });
+			if (typeof v !== "string") {
+				sendFsError(res, v);
+				return;
+			}
+			if (!paths.includes(v)) paths.push(v);
+		}
+		try {
+			await assertOwnedByOr404(sessions, req.params.id, userId);
+			const work = await resolveWorkParam(req.query.work, req.params.id, userId);
+			if (!takeSlot(archiveSlots, userId, res)) return;
+			const rootName = work ? work.id : "workspace";
+			const plan = await planArchive(req.params.id, paths, { work: work?.id, rootName });
+			if (!plan.ok) {
+				sendFsError(res, plan);
+				return;
+			}
+			const first = plan.entries[0]?.name.split("/")[0] ?? rootName;
+			const name = `${paths.length === 1 ? first : `${rootName}-seleccion`}.tar.gz`;
+			noStore(res);
+			if (req.query.check === "1") {
+				res.json({
+					name,
+					files: plan.files,
+					bytes: plan.bytes,
+					excluded: plan.excluded,
+					truncated: plan.truncated,
+					tooLarge: plan.tooLarge,
+					limit: ARCHIVE_MAX_BYTES,
+				});
+				return;
+			}
+			if (plan.tooLarge || plan.truncated) {
+				res.status(413).json({
+					error: plan.tooLarge
+						? "the selection is larger than the download limit"
+						: "too many entries",
+					code: plan.tooLarge ? "too-large" : "too-many-entries",
+					limit: ARCHIVE_MAX_BYTES,
+				});
+				return;
+			}
+			res.setHeader("Content-Type", "application/gzip");
+			res.setHeader(
+				"Content-Disposition",
+				`attachment; filename="${contentDispositionFilename(name)}"`,
+			);
+			res.setHeader("X-Content-Type-Options", "nosniff");
+			try {
+				// One pipeline over every stage: an error in any of them, or a
+				// client that leaves, destroys the rest — the open file is
+				// closed and the response ends, which frees the slot.
+				await pipeline(archiveSource(req.params.id, plan, { work: work?.id }), createGzip(), res);
+			} catch (err) {
+				// Bytes may already be out under a 200: a cut socket, never a short EOF.
+				if (!res.headersSent) res.status(500).json({ error: "Internal server error" });
+				else res.destroy();
+				logger.warn(
+					`[routes] archive aborted for session ${req.params.id}: ${(err as Error).message}`,
+				);
+			}
+		} catch (err) {
+			handleSessionError(err, res);
+		}
+	});
+
+	/**
+	 * Several entries at once (#895 phase 2): `{op: "move"|"delete", paths,
+	 * to?}` → `{done, skipped: [{path, reason}]}`. ≤ BATCH_MAX_ITEMS paths
+	 * (`400 too-many`); `to` is the destination folder of a move ("" = the
+	 * root), in the same context. One run of the script for the lot; each
+	 * item resolved and checked on its own (workspaceWrite.ts batchWorkspace).
+	 */
+	router.post("/sessions/:id/fs/batch", requireAuth, fileWriteIp, async (req, res) => {
+		const body = (req.body ?? {}) as { op?: unknown; paths?: unknown; to?: unknown };
+		const op = body.op;
+		if (op !== "move" && op !== "delete") {
+			res.status(400).json({ error: "body field 'op' must be 'move' or 'delete'" });
+			return;
+		}
+		if (!Array.isArray(body.paths) || body.paths.length === 0) {
+			res.status(400).json({ error: "body field 'paths' must be a non-empty array" });
+			return;
+		}
+		if (body.paths.length > BATCH_MAX_ITEMS) {
+			res.status(400).json({ error: `at most ${BATCH_MAX_ITEMS} paths`, code: "too-many" });
+			return;
+		}
+		const paths: string[] = [];
+		for (const p of body.paths) {
+			const rel = writePath(res, p, "paths[]");
+			if (rel === null) return;
+			if (!paths.includes(rel)) paths.push(rel);
+		}
+		let to: string | undefined;
+		if (op === "move") {
+			if (body.to === "") to = "";
+			else {
+				const t = writePath(res, body.to, "to");
+				if (t === null) return;
+				to = t;
+			}
+		}
+		await serveWrite(req, res, to ? [to] : [], (t) => batchWorkspace(t, { op, paths, to }));
+	});
 }
 
 /** The temp files multer wrote for this request, removed (idempotent). */

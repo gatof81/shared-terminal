@@ -39,6 +39,9 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | POST   | /api/sessions/:id/fs/rename | Files: rename or move inside the same root `{from, to}`, never over an entry (`409 exists`, `400 invalid`) |
 | DELETE | /api/sessions/:id/fs/entry?path=[&recursive=true] | Files: delete a file, a symlink itself, an empty dir; a tree only with `recursive=true`, never one holding `.git`/`.st` (`409 protected`) |
 | POST   | /api/sessions/:id/fs/upload?path=<dir> | Files: multipart `files` (≤ 8 × 25 MB) into that folder; `{done, skipped: [{name, reason}]}` |
+| POST   | /api/sessions/:id/fs/batch | Files: `{op: "move"\|"delete", paths (≤ 200), to?}` in one run → `{done, skipped: [{path, reason}]}` (`exists`, `restricted`, `not-found`, `into-self`, `contains-protected`, `outside-workspace`, `failed`) |
+| GET    | /api/sessions/:id/fs/search?q=[&path=] | Files: search by name (host-side, ≤ 200 results, `truncated`), nothing restricted |
+| GET    | /api/sessions/:id/fs/archive?path=…[&path=…][&check=1] | Files: folders/selection as tar.gz (≤ 512 MiB; `check=1` = the plan), nothing restricted, no links |
 | GET    | /api/sessions/:id/git/status[?dir=] | Git Changes: branch, ahead/behind, changed files by area with line counts (owner-only, session must be running) |
 | GET    | /api/sessions/:id/git/diff?path=&area=[&oldPath=][&dir=] | Git Changes: ONE file's unified diff — `path` must resolve to exactly one changed file (≤512 KiB, `truncated` flag; restricted paths 403; a conflicted file yields git's combined `diff --cc`) |
 | GET    | /api/sessions/:id/git/log[?dir=] | Git Changes: last 50 commits (`hash`, `shortHash`, `author`, `date`, `subject`) |
