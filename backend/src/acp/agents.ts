@@ -27,6 +27,7 @@ import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
+import { usageJson } from "./usage.js";
 import { type Wait, waitReasons } from "./waitReason.js";
 
 /** Slots an agent runs: 1..max_concurrency (bounded, whatever the row says). */
@@ -204,6 +205,8 @@ export interface MessageRow {
 	cancelled_at: string | null;
 	/** Last time the person changed its text while it waited (v31). */
 	edited_at: string | null;
+	/** Token usage the adapter reported for the run (v38, `usage.ts`); NULL = none reported. */
+	usage_json: string | null;
 }
 
 /**
@@ -1341,6 +1344,7 @@ export class AcpAgents {
 			text?: string | null;
 			stopReason?: string | null;
 			note?: string | null;
+			usage?: unknown;
 		},
 	): Promise<MessageRow | null> {
 		// A sign of life: the turn it ends may have been silent for long.
@@ -1353,13 +1357,14 @@ export class AcpAgents {
 			note: typeof s.note === "string" ? redact(s.note) : s.note,
 		};
 		const r = await dbQuery<MessageRow>(
-			`UPDATE agent_messages SET state = ?, result_text = ?, stop_reason = ?, note = ?, finished_at = ${NOW}
+			`UPDATE agent_messages SET state = ?, result_text = ?, stop_reason = ?, note = ?, usage_json = ?, finished_at = ${NOW}
 			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
 			[
 				s.state,
 				s.text ?? null,
 				s.stopReason ?? null,
 				s.note ?? null,
+				usageJson(s.usage),
 				id,
 				agent.owner_user_id,
 				agent.name,

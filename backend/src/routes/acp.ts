@@ -1764,6 +1764,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				text?: string | null;
 				stopReason?: string | null;
 				note?: string | null;
+				usage?: unknown;
 			};
 			if (s.state !== "done" && s.state !== "failed" && s.state !== "uncertain")
 				return void res.status(400).json({ error: "bad-state" });
