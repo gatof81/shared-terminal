@@ -654,7 +654,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-6 | 2026-11 | vigente | Un solo color para la acción principal (verde); azul para foco, selección y enlaces | Dos colores para lo mismo se leen como dos cosas | revisión-ui-2 §3 |
 | DEC-7 | 2026-12-02 | vigente | Una forma por significado en las señales; números solo para lo que te espera | Seis formas para tres significados; «200 resultados nuevos» tapaba las decisiones | #893 (R-A) |
 | DEC-8 | 2026-12-02 | vigente | Escala tipográfica de 6 pasos en rem, mínimo 13 px, interlineado de lectura | 34 tamaños sin jerarquía; presbicia; lo que está en px no escala | #896 (7351089855) |
-| DEC-9 | 2026-12-02 | vigente | Un solo gris (`--c-muted` #9da7b3), rojo de texto #ff7b72, `--c-faint` eliminado | `--c-faint` y el rojo no llegaban a AA en fila seleccionada | #896 (7351089855) |
+| DEC-9 | 2026-12-02 | vigente | Un solo gris (`--c-muted` #9da7b3), rojo de texto #ff7b72, el gris tenue eliminado | El gris tenue y el rojo no llegaban a AA en fila seleccionada | #896 (7351089855) |
 | DEC-10 | 2026-12-02 | vigente | Mensajes de la persona en sans; mono solo para código | El mono pesa y corta más líneas en el teléfono | #896 H24 |
 | DEC-11 | 2026-12-02 | vigente | «Tamaño del texto» global (100/112.5/125 %), un `resize` permitido | Un control para todo lo que se lee; el «Aa» queda para el terminal | #896 (7351089855) |
 | DEC-12 | 2026-12-02 | vigente | ⋯ anclado en escritorio, hoja en el teléfono | Un modal grande lejos del puntero para dos ítems | #896 H4 (pulido 2) |
@@ -705,6 +705,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 - **IDs:** una regla nueva toma el siguiente número de su prefijo. Una regla que cambia conserva su ID; una que se elimina deja el número retirado (no se reutiliza).
 - **Preferencias de la persona** (método de learn-taste): solo lo que la persona dijo, editó o confirmó; la regla a nivel de clase de componente, con valores y tokens; su porqué en sus palabras (si no lo dio, marcado *inferido* y confirmado antes de escribirlo); y un comentario `<!-- fecha: «sus palabras» -->` debajo. Si una regla escrita no alcanzó, se reescribe más estricta en vez de duplicarla.
 - Lo que se puede detectar por código (un hex literal, un `font-size` en px, `transition: all`) conviene convertirlo en un chequeo en lugar de una frase más.
+- **`npm run lint:design`** (frontend; corre dentro de `npm run lint`, en el CI) es ese chequeo: falla ante un color literal (COL-1), un `font-size` en px (TYP-2) o una familia literal (TYP-1) en `frontend/src/styles/*.css` más allá de la tabla «Excepciones del chequeo `lint:design`» de §18, que lee de este archivo, y ante un token que este documento nombra y `tokens.css` no define. Cada error dice archivo, línea, regla y por qué; avisa cuando una fila de deuda se puede bajar. Las reglas viven en `frontend/src/designLint.ts`.
 - Cuando se paga una deuda de §18, se borra su fila; si la regla tenía una «Brecha:», también.
 
 ---
@@ -729,7 +730,7 @@ Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y
 | PRF-6 | rail: 40 temas empujan Equipo y Tareas ~1.400 px abajo; sin tope ni «ver más» | R-B (#112), con «Ordenar conversaciones» |
 | PRF-5 | CLS 0,18–0,25 en escritorio (secciones del rail, burbujas del tema) | **verificar** con fuentes reales antes de priorizar |
 | TYP-6 | encabezados de sección distintos: sidebar («Proyectos») vs. rail («CONVERSACIONES») | H15, sin fecha |
-| COL-7 | tokens que sobran: `--c-report` (= `--c-ok`), `--c-err-soft` junto a `--c-err-text` (dos rojos claros), `--c-ok-muted`, los triples `-rgb` (reemplazables por `color-mix()`); falta `--c-on-accent` (hoy `--c-white`) | sin renombrar todavía; por pantalla |
+| COL-7 | tokens que sobran: `--c-report` (= `--c-ok`), `--c-err-soft` junto a `--c-err-text` (dos rojos claros), `--c-ok-muted`, los triples `-rgb` (reemplazables por `color-mix()`); falta un token para el texto sobre el acento (hoy `--c-white`) | sin renombrar todavía; por pantalla |
 | INV-6 | `main.ts`: alternar login/registro y la etiqueta del atajo usan `innerHTML` con literales | cuando se toque `main.ts` |
 | MOT-3, MOT-4 | toast sin salida; las hojas de `actionMenu` (se crean y se quitan del DOM) sin salida animada; duraciones y curvas literales en `toast` (entrada), `chat`, `acp-chat` (giro), `sidebar-sessions`, `board` (destello) | por pantalla |
 | MOT-8, MOT-7 | `chatScroll.ts`: scroll suave sobre toda la distancia (tope 1,5 s); `files-spin` sin reduced-motion | sin fecha |
@@ -743,21 +744,23 @@ El chequeo de CI falla ante un color literal (COL-1), un `font-size` en px (TYP-
 | `frontend/src/styles/tokens.css` | COL-1 | permanente | — | define los valores |
 | `frontend/src/styles/tokens.css` | TYP-1 | permanente | — | define las familias |
 | `frontend/src/styles/actions.css` | TYP-2 | permanente | 3 | muestras de «Tamaño del texto» en px a propósito: en rem se componen con el tamaño ya elegido |
-| `frontend/src/styles/acp-chat.css` | COL-1 | deuda | 5 | `#fff` del avatar y sombras |
+| `frontend/src/styles/acp-chat.css` | COL-1 | deuda | 4 | `#fff` del avatar y sombras |
+| `frontend/src/styles/acp-chat.css` | TYP-2 | deuda | 1 | compositor `15px/22px`: atado a la superficie de 44 px y al tope de 8 líneas (`max-height`); pasa a `--fs-m` y rem junto con esas cuentas |
 | `frontend/src/styles/acp-topic.css` | COL-1 | deuda | 10 | texto sobre la píldora ámbar (`#1b1300`) y translúcidos |
 | `frontend/src/styles/actions.css` | COL-1 | deuda | 3 | fondos de hover de menú y pestaña |
-| `frontend/src/styles/admin.css` | COL-1 | deuda | 7 | ámbar de «tomar control» y un gris de ayuda |
+| `frontend/src/styles/admin.css` | COL-1 | deuda | 5 | ámbar de «tomar control» y un gris de ayuda |
 | `frontend/src/styles/base.css` | COL-1 | deuda | 1 | borde del spinner |
 | `frontend/src/styles/board.css` | COL-1 | deuda | 1 | sombra del detalle de tarea |
 | `frontend/src/styles/chat.css` | COL-1 | deuda | 2 | translúcidos |
 | `frontend/src/styles/dialog.css` | COL-1 | deuda | 2 | rojo del botón destructivo del modal |
 | `frontend/src/styles/files.css` | COL-1 | deuda | 6 | paleta del resaltado de sintaxis sin tokens |
 | `frontend/src/styles/git.css` | COL-1 | deuda | 2 | rojo de texto (→ `--c-err-text`) |
-| `frontend/src/styles/mobile.css` | COL-1 | deuda | 3 | sombra y fondo del drawer |
-| `frontend/src/styles/modal.css` | COL-1 | deuda | 4 | sombras y fondos |
+| `frontend/src/styles/mobile.css` | COL-1 | deuda | 2 | sombra y fondo del drawer |
+| `frontend/src/styles/modal.css` | COL-1 | deuda | 3 | sombras y fondos |
 | `frontend/src/styles/projects.css` | COL-1 | deuda | 1 | triángulo de aviso |
-| `frontend/src/styles/session-form.css` | COL-1 | deuda | 7 | píldora ámbar y translúcidos |
+| `frontend/src/styles/session-form.css` | COL-1 | deuda | 5 | píldora ámbar y translúcidos |
+| `frontend/src/styles/shared.css` | COL-1 | deuda | 7 | velos negros sobre fotos (visor, mosaico «+N», flechas), hovers blancos del visor y la capa de arrastre (→ `color-mix()` sobre `--c-bg`) |
 | `frontend/src/styles/shell.css` | COL-1 | deuda | 1 | fondo translúcido |
-| `frontend/src/styles/sidebar-sessions.css` | COL-1 | deuda | 5 | fila activa y punto de sesión fallida |
+| `frontend/src/styles/sidebar-sessions.css` | COL-1 | deuda | 4 | fila activa y punto de sesión fallida |
 | `frontend/src/styles/terminal-panes.css` | COL-1 | deuda | 2 | translúcidos |
-| `frontend/src/styles/toast.css` | COL-1 | deuda | 2 | sombra |
+| `frontend/src/styles/toast.css` | COL-1 | deuda | 1 | sombra |
