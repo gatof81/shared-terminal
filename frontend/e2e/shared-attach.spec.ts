@@ -42,7 +42,11 @@ test.describe("attachments in the composer", () => {
 		app,
 		backend,
 		page,
+		browserName,
 	}) => {
+		// The mock reads the upload through page.route, and in WebKit that
+		// multipart body arrives without the Blob's bytes (the file lands empty).
+		test.skip(browserName === "webkit", "WebKit's route() drops the multipart file bytes");
 		seed(backend);
 		await app.login("alice", TOPIC);
 		await attach(page, [png("login.png"), txt("notas.txt"), txt("otro.md", "# x")]);
