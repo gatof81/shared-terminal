@@ -39,12 +39,7 @@ test.describe("ACP composer: one surface", () => {
 	test("44 px at rest; the arrow sits at the bottom at any height; the field starts 12 px in", async ({
 		app,
 		page,
-		browserName,
 	}) => {
-		test.fixme(
-			browserName === "webkit",
-			"#158: no field-sizing in WebKit 18.4, the field never grows",
-		);
 		const { surface, input, send } = await openTopic(page, app);
 		expect(Math.round((await box(surface)).height)).toBe(44);
 		expect(Math.round((await box(input)).x - (await box(surface)).x)).toBe(13);

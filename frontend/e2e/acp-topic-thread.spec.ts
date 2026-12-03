@@ -270,13 +270,8 @@ test("4 · phone: one row at rest, grows with the text up to its cap, back to on
 	app,
 	backend,
 	page,
-	browserName,
 }) => {
 	test.skip(!app.mobile, "phone layout");
-	test.fixme(
-		browserName === "webkit",
-		"#158: no field-sizing in WebKit 18.4, the field never grows",
-	);
 	fill(backend, 14);
 	backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.recipients = { agents: ["dev"] };
 	await open(app, page, CONV_IDS.backend, "Respuesta 14.");
