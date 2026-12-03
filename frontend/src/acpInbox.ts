@@ -27,7 +27,7 @@
 // (components/dialog.ts): over everything, `inert` underneath, so the
 // terminal under it keeps its box — opening or closing it sends no resize.
 
-import { inboxNow, inboxRead, onInbox, refreshInbox } from "./acpInboxStore.js";
+import { inboxNow, onInbox, refreshInbox } from "./acpInboxStore.js";
 import { liveBanner } from "./acpLiveBanner.js";
 import {
 	agentHue,
@@ -348,7 +348,7 @@ function pickTab(t: Tab): void {
  * The tabs: «Requiere tu decisión» with the real total (/inbox's `totals`;
  * «200+» only when the server did not say it), «Actividad» with the topics
  * listed — «N+ temas» when unseen results remain past the page (its foot says
- * how many), «200+» when a full page left no topic to list (#108).
+ * how many).
  */
 function paintTabs(
 	decide: number,
@@ -380,9 +380,7 @@ function paintTabs(
 		"Actividad",
 		topics > 0
 			? ` · ${topics}${activityMore ? "+" : ""} ${topics === 1 && !activityMore ? "tema" : "temas"}`
-			: activityMore
-				? ` · ${INBOX_MAX}+`
-				: "",
+			: "",
 	);
 	for (const t of ["decide", "activity"] as const) {
 		const on = tab === t;
@@ -496,8 +494,6 @@ function render(): void {
 		byTime((m) => m.finished_at ?? m.created_at),
 	);
 	const results = box?.results ?? [];
-	// The page the server sent, before the filter of archived projects' results.
-	const read = inboxRead()?.results.length ?? 0;
 	const byTopic = new Map<string, AcpMessage[]>();
 	// /inbox lists only results of live topics; one without a topic (never
 	// sent) would have no read mark to set, so it is not a row.
@@ -517,10 +513,8 @@ function render(): void {
 	if (tab === null && box !== null)
 		tab = decideCount > 0 || byTopic.size === 0 ? "decide" : "activity";
 	// Unseen results past the page: the server's total when it says it, else
-	// the page came back full. The cap is judged on the page it sent, before
-	// the filter of archived projects' results (#108), which can leave a full
-	// page empty while a live result waits past it.
-	const resultsMore = t ? read < t.results : read >= INBOX_MAX;
+	// the page came back full.
+	const resultsMore = t ? results.length < t.results : results.length >= INBOX_MAX;
 	paintTabs(
 		decideCount,
 		!t && (open.length >= INBOX_MAX || interrupted.length >= INBOX_MAX),
@@ -537,13 +531,7 @@ function render(): void {
 		nodes.push(
 			...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0, awaiting, t),
 		);
-	else
-		nodes.push(
-			...activityNodes(
-				byTopic,
-				resultsMore ? { archived: read - results.length, total: t?.results } : null,
-			),
-		);
+	else nodes.push(...activityNodes(byTopic, resultsMore ? { total: t?.results } : null));
 	const focusWasIn = list.contains(document.activeElement);
 	syncChildren(list, nodes);
 	// A row that left (reviewed, marked read) took the focus with it: keep it in the panel.
@@ -659,9 +647,9 @@ function tasksRow(pid: string, n: number): HTMLElement {
 
 function activityNodes(
 	byTopic: Map<string, AcpMessage[]>,
-	capped: { archived: number; total: number | undefined } | null,
+	capped: { total: number | undefined } | null,
 ): HTMLElement[] {
-	if (byTopic.size === 0 && !capped)
+	if (byTopic.size === 0)
 		return [keep("none:activity", 0, () => el("p", "acp-inbox-none", "Nada nuevo"))];
 	const groups = new Groups();
 	for (const [cid, ms] of byTopic) {
@@ -688,18 +676,12 @@ function activityNodes(
 	}
 	// /inbox lists the OLDEST unseen results first (finished_at ascending):
 	// marking those read brings in the next ones.
-	// An archived project's result can be neither opened nor marked read, so it
-	// never leaves the page: say so instead of promising the next ones.
 	if (capped) {
-		const n = capped.archived;
 		const of = capped.total !== undefined ? `, de ${capped.total}` : "";
-		const text =
-			n === 0
-				? `Se muestran los temas de los ${INBOX_MAX} resultados sin ver más antiguos${of}. Al marcarlos como leídos aparecen los siguientes.`
-				: `De los ${INBOX_MAX} resultados sin ver más antiguos, ${n === 1 ? "1 es" : `${n} son`} de proyectos archivados y no se ${n === 1 ? "puede" : "pueden"} abrir ni marcar como ${n === 1 ? "leído" : "leídos"}: puede haber resultados más nuevos que no aparecen acá. Buscalos en los temas de cada proyecto.`;
-		nodes.push(keep("capped", [n, capped.total ?? -1], () => el("p", "acp-inbox-note", text)));
+		const text = `Se muestran los temas de los ${INBOX_MAX} resultados sin ver más antiguos${of}. Al marcarlos como leídos aparecen los siguientes.`;
+		nodes.push(keep("capped", capped.total ?? -1, () => el("p", "acp-inbox-note", text)));
 	}
-	if (byTopic.size > 0) nodes.push(readAllFoot(byTopic.size));
+	nodes.push(readAllFoot(byTopic.size));
 	return nodes;
 }
 

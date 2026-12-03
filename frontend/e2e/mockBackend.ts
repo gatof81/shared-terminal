@@ -1995,6 +1995,8 @@ export class MockBackend {
 					if (m.from_id !== "owner" || m.state !== "done" || !m.result_text) return false;
 					const c = this.acpConversations.find((x) => x.id === m.conversation_id);
 					if (!c || c.archivedAt) return false;
+					// Live projects only, like conversations.ts (#913).
+					if (this.projects.some((p) => p.projectId === c.projectId && p.archivedAt)) return false;
 					return c.readAt === null || Date.parse(m.finished_at ?? "") > Date.parse(c.readAt);
 				})
 				.sort((a, b) => Date.parse(a.finished_at ?? "") - Date.parse(b.finished_at ?? ""));
