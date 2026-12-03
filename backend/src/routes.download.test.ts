@@ -102,11 +102,14 @@ function makeFakeSessions(): { sessions: SessionManager; ownedSpy: ReturnType<ty
 	return { sessions: { assertOwnedBy: ownedSpy } as unknown as SessionManager, ownedSpy };
 }
 
+const writeUploadsSpy = vi.fn();
+
 function makeFakeDocker(): DockerManager {
 	// getUploadTmpDir is called at route-registration time by the upload
 	// middleware setup; nothing else on docker is touched by downloads.
 	return {
 		getUploadTmpDir: () => path.join(WORKSPACE_ROOT, ".tmp-uploads"),
+		writeUploads: writeUploadsSpy,
 	} as unknown as DockerManager;
 }
 
@@ -325,5 +328,50 @@ describe("GET /sessions/:id/files", () => {
 		const res = await download('we"ird.txt');
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-disposition")).toBe('attachment; filename="we\\"ird.txt"');
+	});
+});
+
+describe("POST /sessions/:id/files (upload to ~/uploads)", () => {
+	const form = () => {
+		const f = new FormData();
+		f.append("files", new Blob(["hi"]), "a.txt");
+		return f;
+	};
+	const tmpFiles = async () =>
+		(await fs.readdir(path.join(WORKSPACE_ROOT, ".tmp-uploads")).catch(() => [])).length;
+
+	beforeEach(() => {
+		writeUploadsSpy.mockReset();
+		writeUploadsSpy.mockImplementation(
+			async (_sid: string, files: Array<{ originalname: string }>) =>
+				files.map((f) => `/home/developer/uploads/${f.originalname}`),
+		);
+	});
+
+	it("refuses a multipart POST without X-ST-Upload (no preflight = CSRF) before any byte", async () => {
+		const { sessions } = makeFakeSessions();
+		await spinUp(sessions);
+		const before = await tmpFiles();
+		const r = await fetch(`${baseUrl}/api/sessions/${SESSION_ID}/files`, {
+			method: "POST",
+			body: form(),
+		});
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("upload-header-required");
+		expect(writeUploadsSpy).not.toHaveBeenCalled();
+		expect(await tmpFiles()).toBe(before);
+	});
+
+	it("takes the upload with the header", async () => {
+		const { sessions } = makeFakeSessions();
+		await spinUp(sessions);
+		const r = await fetch(`${baseUrl}/api/sessions/${SESSION_ID}/files`, {
+			method: "POST",
+			headers: { "X-ST-Upload": "1" },
+			body: form(),
+		});
+		expect(r.status).toBe(201);
+		expect(await r.json()).toEqual({ paths: ["/home/developer/uploads/a.txt"] });
+		expect(writeUploadsSpy).toHaveBeenCalledTimes(1);
 	});
 });

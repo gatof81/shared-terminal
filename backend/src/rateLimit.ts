@@ -153,6 +153,12 @@ export interface RateLimitConfig {
 		ipMax: number;
 		ipWindowMs: number;
 	};
+	// Files writes (`PUT /sessions/:id/fs/file`, #895): each is two docker
+	// execs plus a body up to 1 MiB. Optional like the other file keys.
+	fileWrite?: {
+		ipMax: number;
+		ipWindowMs: number;
+	};
 	/** P3a — the project directory (`/projects/*`, docs/PROJECTS.md); optional likewise. */
 	project?: {
 		ipMax: number;
@@ -178,6 +184,8 @@ const DEFAULT_FILE_RAW_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
 // 120/min: a status refresh is one request (four parallel git execs),
 // a file click is one more; nobody reviews two files a second for long.
 const DEFAULT_GIT_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
+// 60/min: a person saves by hand (Ctrl+S), one write per request.
+const DEFAULT_FILE_WRITE_LIMIT = { ipMax: 60, ipWindowMs: 60 * 1000 };
 // A directory page polls one list every few seconds; each hit is ≤ 2 database reads.
 const DEFAULT_PROJECT_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
 
@@ -253,6 +261,7 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
 	fileBrowse: DEFAULT_FILE_BROWSE_LIMIT,
 	fileRaw: DEFAULT_FILE_RAW_LIMIT,
 	git: DEFAULT_GIT_LIMIT,
+	fileWrite: DEFAULT_FILE_WRITE_LIMIT,
 	project: DEFAULT_PROJECT_LIMIT,
 };
 
@@ -273,6 +282,7 @@ export interface AuthRateLimiters {
 	fileBrowseIp: RateLimitRequestHandler;
 	fileRawIp: RateLimitRequestHandler;
 	gitIp: RateLimitRequestHandler;
+	fileWriteIp: RateLimitRequestHandler;
 	projectIp: RateLimitRequestHandler;
 }
 
@@ -402,6 +412,14 @@ export function createAuthRateLimiters(cfg: RateLimitConfig): AuthRateLimiters {
 		legacyHeaders: false,
 		message: { error: "Too many git requests from this IP, try again later", scope: "ip" },
 	});
+	const fileWriteCfg = cfg.fileWrite ?? DEFAULT_FILE_WRITE_LIMIT;
+	const fileWriteIp = rateLimit({
+		windowMs: fileWriteCfg.ipWindowMs,
+		limit: fileWriteCfg.ipMax,
+		standardHeaders: "draft-7",
+		legacyHeaders: false,
+		message: { error: "Too many file writes from this IP, try again later", scope: "ip" },
+	});
 	return {
 		loginIp,
 		registerIp,
@@ -417,6 +435,7 @@ export function createAuthRateLimiters(cfg: RateLimitConfig): AuthRateLimiters {
 		fileBrowseIp,
 		fileRawIp,
 		gitIp,
+		fileWriteIp,
 		projectIp,
 	};
 }

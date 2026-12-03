@@ -3159,6 +3159,13 @@ export class DockerManager {
 			env?: Record<string, string>;
 			maxBytes: number;
 			timeoutMs: number;
+			/**
+			 * Bytes for the process's stdin, then EOF (Files writes, #895).
+			 * The hijacked stream is half-closed after them; the command must
+			 * not trust a short read — the write script checks the length and
+			 * sha256 it is given in argv, so a cut stream writes nothing.
+			 */
+			stdin?: Buffer;
 		},
 	): Promise<{
 		stdout: Buffer;
@@ -3177,13 +3184,16 @@ export class DockerManager {
 		if (!containerId) throw new ContainerNotFoundError();
 		const container = this.docker.getContainer(containerId);
 		const timeoutSec = Math.max(1, Math.ceil(opts.timeoutMs / 1000));
+		const withStdin = opts.stdin !== undefined;
 
 		const exec = await container.exec({
 			// `-k 2`: SIGKILL two seconds after the SIGTERM if the process
 			// ignores it. Exit 124 (or 137) is how we learn it fired.
 			Cmd: ["timeout", "-k", "2", String(timeoutSec), ...cmd],
 			Env: opts.env ? Object.entries(opts.env).map(([k, v]) => `${k}=${v}`) : undefined,
-			AttachStdin: false,
+			// An exec's stdin stays open while attached; Docker closes it when
+			// our side half-closes (as `echo x | docker exec -i` does).
+			AttachStdin: withStdin,
 			AttachStdout: true,
 			AttachStderr: true,
 			// Tty:false — multiplexed frames keep stdout/stderr apart and
@@ -3191,7 +3201,15 @@ export class DockerManager {
 			Tty: false,
 			WorkingDir: opts.cwd ?? "/home/developer/workspace",
 		});
-		const stream = await exec.start({ hijack: false, stdin: false });
+		const stream = await exec.start({ hijack: withStdin, stdin: withStdin });
+		if (opts.stdin) {
+			// The socket is duplex: write the bytes, then end() sends the
+			// half-close (FIN) that Docker turns into the process's EOF. The
+			// read side stays open for the output, as before.
+			const s = stream as NodeJS.ReadWriteStream;
+			s.write(opts.stdin);
+			s.end();
+		}
 
 		const out: Buffer[] = [];
 		const err: Buffer[] = [];

@@ -28,8 +28,26 @@ import { redactorFor } from "./projectSecrets.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 export const SHA256_RE = /^[0-9a-f]{64}$/;
-/** One file at most (video, when it comes, gets its own). */
+/** One file at most, by type: video has its own (SHARED_VIDEO_MAX_BYTES). */
 export const SHARED_MAX_BYTES = 25 * 1024 * 1024;
+/** Default of ACP_SHARED_VIDEO_MAX_MB. */
+export const SHARED_DEFAULT_VIDEO_MAX_MB = 95;
+/**
+ * One mp4 or webm at most (Adjuntos II), ACP_SHARED_VIDEO_MAX_MB (95). Not
+ * 100: the person's uploads cross Cloudflare, which refuses a request body
+ * past 100 MB (decimal) with its own 413 — and 100 MiB plus the multipart's
+ * overhead is ~104.9 MB. An agent's `st share` goes over the sessions
+ * network, not the proxy, but keeps the same cap: what an agent shares, the
+ * person must be able to upload again.
+ */
+export const SHARED_VIDEO_MAX_BYTES = (() => {
+	const mb = Number(process.env.ACP_SHARED_VIDEO_MAX_MB ?? SHARED_DEFAULT_VIDEO_MAX_MB);
+	if (!Number.isFinite(mb) || mb <= 0)
+		throw new Error("ACP_SHARED_VIDEO_MAX_MB must be a positive number");
+	return Math.floor(mb * 1024 * 1024);
+})();
+/** What the upload itself lets through: the largest per-type cap; `put` applies the file's own. */
+export const SHARED_UPLOAD_MAX_BYTES = Math.max(SHARED_MAX_BYTES, SHARED_VIDEO_MAX_BYTES);
 /** Per project (and per owner for direct messages), live rows: ACP_SHARED_QUOTA_MB. */
 export const SHARED_DEFAULT_QUOTA_MB = 2048;
 /**
@@ -42,30 +60,79 @@ export const COLLECT_GRACE_MS = 60 * 60 * 1000;
 export const MAX_ATTACHMENTS = 10;
 /** Library page size, and its cap. */
 export const LIBRARY_PAGE = 50;
+/** Ids in one delete / restore batch at most. */
+export const SHARED_BATCH_MAX = 200;
 /** Logically deleted rows are kept this long before the collection drops them (ACP_SHARED_RETAIN_DAYS). */
 export const SHARED_DEFAULT_RETAIN_DAYS = 30;
 
+/** The library's type filter: what a file is, for the person. */
+export const SHARED_KINDS = ["image", "video", "document", "other"] as const;
+export type SharedKind = (typeof SHARED_KINDS)[number];
+
 interface SharedType {
 	mime: string;
+	kind: SharedKind;
 	/** Read as text for the secret check. */
 	text: boolean;
+	maxBytes: number;
 }
 
-// The types v1 accepts, by lowercase extension. A Map (the key comes from a
-// file name: `constructor` must miss). Video is a later step: one more entry
-// and its own size cap.
+const type = (mime: string, kind: SharedKind, text = false, maxBytes = SHARED_MAX_BYTES) => ({
+	mime,
+	kind,
+	text,
+	maxBytes,
+});
+
+// The types accepted, by lowercase extension. A Map (the key comes from a
+// file name: `constructor` must miss).
 export const SHARED_TYPES: ReadonlyMap<string, SharedType> = new Map<string, SharedType>([
 	...[...IMAGE_MIME_BY_EXT].map(
-		([ext, mime]) => [ext, { mime, text: ext === "svg" }] as [string, SharedType],
+		([ext, mime]) => [ext, type(mime, "image", ext === "svg")] as [string, SharedType],
 	),
-	["pdf", { mime: "application/pdf", text: false }],
-	["md", { mime: "text/markdown", text: true }],
-	["txt", { mime: "text/plain", text: true }],
-	["log", { mime: "text/plain", text: true }],
-	["json", { mime: "application/json", text: true }],
-	["csv", { mime: "text/csv", text: true }],
-	["zip", { mime: "application/zip", text: false }],
+	["mp4", type("video/mp4", "video", false, SHARED_VIDEO_MAX_BYTES)],
+	["webm", type("video/webm", "video", false, SHARED_VIDEO_MAX_BYTES)],
+	["pdf", type("application/pdf", "document")],
+	["md", type("text/markdown", "document", true)],
+	["txt", type("text/plain", "document", true)],
+	["log", type("text/plain", "document", true)],
+	["json", type("application/json", "document", true)],
+	["csv", type("text/csv", "document", true)],
+	["zip", type("application/zip", "other")],
 ]);
+
+/** The mime types of a kind (a row stores its mime, derived from the name at write). */
+const mimesOf = (kind: SharedKind): string[] => [
+	...new Set([...SHARED_TYPES.values()].filter((t) => t.kind === kind).map((t) => t.mime)),
+];
+
+export function kindOfMime(mime: string): SharedKind {
+	for (const t of SHARED_TYPES.values()) if (t.mime === mime) return t.kind;
+	return "other";
+}
+
+/**
+ * A shared file's stored name: accents dropped BEFORE the upload sanitiser
+ * (which turns anything outside ASCII into `_`), so «grabación.webm» is
+ * stored as `grabacion.webm` and a search for «grabación» finds it.
+ */
+export function sharedNameOf(original: string): string {
+	return sanitiseUploadName(foldAccents(original ?? ""));
+}
+
+const foldAccents = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "");
+
+/**
+ * The library's search, made comparable with the stored names: lowercase,
+ * no accents, and every run the sanitiser would collapse turned into its
+ * `_` («login error» finds `login_error.png`). Matched as a substring with
+ * `instr` over `lower(name)`: no LIKE wildcards to escape.
+ */
+export function normaliseQuery(q: string): string {
+	return foldAccents(q)
+		.toLowerCase()
+		.replace(/[^a-z0-9._-]+/g, "_");
+}
 
 export function sharedTypeOf(name: string): SharedType | null {
 	const dot = name.lastIndexOf(".");
@@ -97,6 +164,68 @@ export interface SharedRow {
 	sha256: string;
 	created_at: string;
 	deleted_at: string | null;
+}
+
+/** The library's filters (`GET /projects/:pid/shared`). */
+export interface LibraryFilter {
+	/** Already normalised (`normaliseQuery`), non-empty. */
+	q?: string;
+	kind?: SharedKind;
+	/** An agent's name, or null for the person. */
+	author?: string | null;
+	/** A topic's id, or null for files of no topic. */
+	topic?: string | null;
+	/** The logically deleted ones instead of the live ones. */
+	deleted?: boolean;
+}
+
+/**
+ * The library's WHERE, built from the filters present only: no optional
+ * `? IS NULL OR …`, which no index serves. The first three conjuncts are the
+ * partial index's (live or deleted); the rest are checked on the rows it
+ * yields. Exported so the EXPLAIN test runs the SQL the route sends.
+ */
+export function libraryWhere(
+	f: LibraryFilter,
+	ownerUserId: string,
+	projectId: string,
+): { sql: string; params: Array<string | number> } {
+	const parts = [
+		"s.owner_user_id = ?",
+		"s.project_id = ?",
+		f.deleted ? "s.deleted_at IS NOT NULL" : "s.deleted_at IS NULL",
+	];
+	const params: Array<string | number> = [ownerUserId, projectId];
+	if (f.q) {
+		parts.push("instr(lower(s.name), ?) > 0");
+		params.push(f.q);
+	}
+	if (f.kind) {
+		// "other" is whatever no named kind claims (a type added later included).
+		const mimes =
+			f.kind === "other"
+				? SHARED_KINDS.filter((k) => k !== "other").flatMap(mimesOf)
+				: mimesOf(f.kind);
+		parts.push(
+			`s.mime ${f.kind === "other" ? "NOT IN" : "IN"} (${mimes.map(() => "?").join(", ")})`,
+		);
+		params.push(...mimes);
+	}
+	if (f.author !== undefined) {
+		if (f.author === null) parts.push("s.author_agent_id IS NULL");
+		else {
+			parts.push("s.author_name = ?");
+			params.push(f.author);
+		}
+	}
+	if (f.topic !== undefined) {
+		if (f.topic === null) parts.push("s.conversation_id IS NULL");
+		else {
+			parts.push("s.conversation_id = ?");
+			params.push(f.topic);
+		}
+	}
+	return { sql: parts.join(" AND "), params };
 }
 
 /** What the API answers about one. `ref` is what goes in a message: `shared:<id>`. */
@@ -141,13 +270,23 @@ export class SharedStore {
 	constructor(
 		readonly workspaceRoot: string,
 		readonly quotaBytes: number,
+		/** How long a deleted row can be restored, and is kept before the collection drops it. */
+		readonly retainDays: number = SHARED_DEFAULT_RETAIN_DAYS,
 	) {}
 
 	static fromEnv(workspaceRoot: string): SharedStore {
 		const mb = Number(process.env.ACP_SHARED_QUOTA_MB ?? SHARED_DEFAULT_QUOTA_MB);
 		if (!Number.isFinite(mb) || mb <= 0)
 			throw new Error("ACP_SHARED_QUOTA_MB must be a positive number");
-		return new SharedStore(workspaceRoot, Math.floor(mb * 1024 * 1024));
+		const days = Number(process.env.ACP_SHARED_RETAIN_DAYS ?? SHARED_DEFAULT_RETAIN_DAYS);
+		if (!Number.isFinite(days) || days < 0)
+			throw new Error("ACP_SHARED_RETAIN_DAYS must be a number ≥ 0");
+		return new SharedStore(workspaceRoot, Math.floor(mb * 1024 * 1024), days);
+	}
+
+	/** Deleted before this instant ⇒ past the window: not restorable, the collection drops it. */
+	cutoff(now = Date.now()): string {
+		return new Date(now - this.retainDays * 86_400_000).toISOString();
 	}
 
 	get dir(): string {
@@ -174,13 +313,13 @@ export class SharedStore {
 	}
 
 	async #put(p: SharePut): Promise<SharedRow> {
-		const name = sanitiseUploadName(p.originalName);
+		const name = sharedNameOf(p.originalName);
 		const type = sharedTypeOf(name);
 		if (!type)
 			throw new SharedError(415, "unsupported-type", { allowed: [...SHARED_TYPES.keys()] });
 		const size = (await fs.stat(p.tmpPath)).size;
-		if (size > SHARED_MAX_BYTES)
-			throw new SharedError(413, "too-large", { maxBytes: SHARED_MAX_BYTES, bytes: size });
+		if (size > type.maxBytes)
+			throw new SharedError(413, "too-large", { maxBytes: type.maxBytes, bytes: size });
 		// A text file carrying a live secret's value is refused, not redacted:
 		// its bytes are the content address, and a rewritten file is not what
 		// the agent shared.
@@ -369,56 +508,240 @@ export class SharedStore {
 		return r.results.length > 0;
 	}
 
-	/** The project's library, newest first, a page at a time (`before` = the last id seen). */
-	async library(ownerUserId: string, projectId: string, before: number | null, limit: number) {
-		const r = await dbQuery<SharedRow & { conversation_title: string | null }>(
-			`SELECT s.*, c.title AS conversation_title FROM shared_files s
-			 LEFT JOIN conversations c ON c.id = s.conversation_id AND c.owner_user_id = s.owner_user_id
-			 WHERE s.owner_user_id = ? AND s.project_id = ? AND s.deleted_at IS NULL AND s.id < ?
-			 ORDER BY s.id DESC LIMIT ?`,
-			[ownerUserId, projectId, before ?? Number.MAX_SAFE_INTEGER, limit + 1],
-		);
-		const rows = r.results.slice(0, limit);
+	/**
+	 * The project's library, newest first, a page at a time (`before` = the
+	 * last id seen), with the filters present; `total` counts every match.
+	 * With the space it uses: `usedBytes` (live rows, what the quota counts)
+	 * and `deletedBytes` (deleted rows not collected yet, still on disk).
+	 */
+	async library(
+		ownerUserId: string,
+		projectId: string,
+		filter: LibraryFilter,
+		before: number | null,
+		limit: number,
+	) {
+		const where = libraryWhere(filter, ownerUserId, projectId);
+		const [page, count, space] = await Promise.all([
+			dbQuery<SharedRow & { conversation_title: string | null }>(
+				`SELECT s.*, c.title AS conversation_title FROM shared_files s
+				 LEFT JOIN conversations c ON c.id = s.conversation_id AND c.owner_user_id = s.owner_user_id
+				 WHERE ${where.sql} AND s.id < ?
+				 ORDER BY s.id DESC LIMIT ?`,
+				[...where.params, before ?? Number.MAX_SAFE_INTEGER, limit + 1],
+			),
+			dbQuery<{ n: number }>(
+				`SELECT COUNT(*) AS n FROM shared_files s WHERE ${where.sql}`,
+				where.params,
+			),
+			this.space(ownerUserId, projectId),
+		]);
+		const rows = page.results.slice(0, limit);
+		const cutoff = this.cutoff();
 		return {
-			items: rows.map((x) => ({ ...sharedView(x), conversationTitle: x.conversation_title })),
-			nextBefore: r.results.length > limit ? (rows.at(-1)?.id ?? null) : null,
+			items: rows.map((x) => ({
+				...sharedView(x),
+				conversationTitle: x.conversation_title,
+				...(x.deleted_at === null
+					? {}
+					: {
+							deletedAt: x.deleted_at,
+							// Only the person deletes (an agent's is refused): null = the person, like `author`.
+							deletedBy: null,
+							restorableUntil: new Date(
+								Date.parse(x.deleted_at) + this.retainDays * 86_400_000,
+							).toISOString(),
+							restorable: x.deleted_at >= cutoff,
+						}),
+			})),
+			nextBefore: page.results.length > limit ? (rows.at(-1)?.id ?? null) : null,
+			total: Number(count.results[0]?.n ?? 0),
+			...space,
+			quotaBytes: this.quotaBytes,
+			retentionDays: this.retainDays,
 		};
 	}
 
-	/** Logical deletion: out of every read; the content stays for the collection. */
-	async remove(ownerUserId: string, id: number): Promise<boolean> {
-		const r = await dbQuery<{ id: number }>(
-			`UPDATE shared_files SET deleted_at = ${NOW}
-			 WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL RETURNING id`,
-			[id, ownerUserId],
+	/** Live and deleted bytes of a project, one statement (each sum by its partial index). */
+	async space(ownerUserId: string, projectId: string) {
+		const r = await dbQuery<{ used: number; deleted: number }>(
+			`SELECT
+				(SELECT COALESCE(SUM(size), 0) FROM shared_files
+				 WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NULL) AS used,
+				(SELECT COALESCE(SUM(size), 0) FROM shared_files
+				 WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NOT NULL) AS deleted`,
+			[ownerUserId, projectId, ownerUserId, projectId],
 		);
-		if (r.results[0]) logger.info(`[acp] shared #${id} deleted`);
-		return r.results.length > 0;
+		return {
+			usedBytes: Number(r.results[0]?.used ?? 0),
+			deletedBytes: Number(r.results[0]?.deleted ?? 0),
+		};
 	}
 
 	/**
-	 * The explicit collection (`npm run shared:collect`, dry run unless
-	 * `write`): rows deleted more than `retainDays` ago are dropped, then every
-	 * `<sha256>` file that no remaining row names and that is older than
-	 * COLLECT_GRACE_MS is removed. A row deleted inside the window keeps its
-	 * file: a backup whose snapshot predates the deletion still finds it.
+	 * What the library's filters can offer, from every row of the project,
+	 * live or deleted (an agent that left the project included): authors
+	 * (null = the person) by name, topics most recent first, kinds present.
+	 */
+	async facets(ownerUserId: string, projectId: string) {
+		const r = await dbQuery<{
+			author: string | null;
+			conv: string | null;
+			title: string | null;
+			mime: string;
+			last: number;
+		}>(
+			`SELECT f.author_name AS author, f.conversation_id AS conv, c.title AS title, f.mime AS mime,
+				MAX(f.id) AS last
+			 FROM (
+				SELECT author_name, conversation_id, mime, id FROM shared_files
+				WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NULL
+				UNION ALL
+				SELECT author_name, conversation_id, mime, id FROM shared_files
+				WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NOT NULL
+			 ) f
+			 LEFT JOIN conversations c ON c.id = f.conversation_id AND c.owner_user_id = ?
+			 GROUP BY f.author_name, f.conversation_id, f.mime`,
+			[ownerUserId, projectId, ownerUserId, projectId, ownerUserId],
+		);
+		const authors = new Set<string | null>();
+		const topics = new Map<string, { id: string; title: string | null; last: number }>();
+		const kinds = new Set<SharedKind>();
+		for (const x of r.results) {
+			authors.add(x.author);
+			kinds.add(kindOfMime(x.mime));
+			if (x.conv === null) continue;
+			const t = topics.get(x.conv);
+			if (!t || t.last < x.last) topics.set(x.conv, { id: x.conv, title: x.title, last: x.last });
+		}
+		return {
+			// The person first, then the agents by name.
+			authors: [...authors].sort((a, b) => (a === null ? -1 : b === null ? 1 : a.localeCompare(b))),
+			topics: [...topics.values()]
+				.sort((a, b) => b.last - a.last)
+				.map(({ id, title }) => ({ id, title })),
+			// Includes "none" when a file has no topic: the filter's «Sin tema».
+			hasNoTopic: r.results.some((x) => x.conv === null),
+			types: SHARED_KINDS.filter((k) => kinds.has(k)),
+		};
+	}
+
+	/**
+	 * Logical deletion of a batch, one statement: out of every read, the
+	 * content stays for the collection. The ids not deleted come back with
+	 * why: `not-found` (none of this owner's), `already-deleted`,
+	 * `forbidden` (another project's or a direct one).
+	 */
+	async deleteMany(ownerUserId: string, projectId: string, ids: number[]) {
+		const r = await dbQuery<{ id: number }>(
+			`UPDATE shared_files SET deleted_at = ${NOW}
+			 WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NULL
+			 AND id IN (${ids.map(() => "?").join(", ")}) RETURNING id`,
+			[ownerUserId, projectId, ...ids],
+		);
+		const done = r.results.map((x) => x.id).sort((a, b) => a - b);
+		if (done.length) logger.info(`[acp] shared deleted: #${done.join(", #")}`);
+		const skipped = await this.#why(ownerUserId, ids, done, (row) =>
+			row.project_id !== projectId ? "forbidden" : "already-deleted",
+		);
+		return { done, skipped };
+	}
+
+	/**
+	 * Restoring a batch, one statement: of the rows deleted inside the
+	 * window, what fits in the quota comes back — smallest first, so the most
+	 * files fit — and the rest says `quota-exceeded`, like a batch of R-B
+	 * (what can be done is done; what cannot is listed with why). The running
+	 * sum and the live sum are taken in subqueries the IN materialises before
+	 * any row changes. Others: `not-found` (none of this owner's, or already
+	 * dropped by a collection), `forbidden`, `not-deleted`, `expired`.
+	 * `freeBytes`: the quota left after it, for «quedan 40 MB».
+	 */
+	async restoreMany(ownerUserId: string, projectId: string, ids: number[]) {
+		const cutoff = this.cutoff();
+		const inIds = `id IN (${ids.map(() => "?").join(", ")})`;
+		const r = await dbQuery<{ id: number }>(
+			`UPDATE shared_files SET deleted_at = NULL
+			 WHERE id IN (
+				SELECT id FROM (
+					SELECT id, SUM(size) OVER (ORDER BY size, id) AS run FROM shared_files
+					WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NOT NULL
+					AND deleted_at >= ? AND ${inIds}
+				)
+				WHERE run + (SELECT COALESCE(SUM(size), 0) FROM shared_files
+					WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NULL) <= ?
+			 )
+			 RETURNING id`,
+			[ownerUserId, projectId, cutoff, ...ids, ownerUserId, projectId, this.quotaBytes],
+		);
+		const done = r.results.map((x) => x.id).sort((a, b) => a - b);
+		if (done.length) logger.info(`[acp] shared restored: #${done.join(", #")}`);
+		const skipped = await this.#why(ownerUserId, ids, done, (row) =>
+			row.project_id !== projectId
+				? "forbidden"
+				: row.deleted_at === null
+					? "not-deleted"
+					: row.deleted_at < cutoff
+						? "expired"
+						: "quota-exceeded",
+		);
+		const { usedBytes } = await this.space(ownerUserId, projectId);
+		return { done, skipped, freeBytes: Math.max(0, this.quotaBytes - usedBytes) };
+	}
+
+	/** Why each id of a batch was not done, read after the write (`not-found` when no row of the owner). */
+	async #why(
+		ownerUserId: string,
+		ids: number[],
+		done: number[],
+		reason: (row: Pick<SharedRow, "id" | "project_id" | "deleted_at">) => string,
+	): Promise<Array<{ id: number; reason: string }>> {
+		const rest = ids.filter((id) => !done.includes(id));
+		if (!rest.length) return [];
+		const r = await dbQuery<Pick<SharedRow, "id" | "project_id" | "deleted_at">>(
+			`SELECT id, project_id, deleted_at FROM shared_files
+			 WHERE owner_user_id = ? AND id IN (${rest.map(() => "?").join(", ")})`,
+			[ownerUserId, ...rest],
+		);
+		return rest.map((id) => {
+			const row = r.results.find((x) => x.id === id);
+			return { id, reason: row ? reason(row) : "not-found" };
+		});
+	}
+
+	/**
+	 * The explicit collection, dry run unless `write`: rows deleted more than
+	 * `retainDays` ago are dropped, then every `<sha256>` file that no
+	 * remaining row names and that is older than COLLECT_GRACE_MS is removed.
+	 * A row deleted inside the window keeps its file: a backup whose snapshot
+	 * predates the deletion still finds it.
+	 *
+	 * Whole store (`npm run shared:collect`): every expired row, and every
+	 * file of `.shared` (orphans of failed shares included). One project
+	 * (`scope`, the library's «Liberar espacio»): that project's expired rows
+	 * only, and only the contents they named — freed when no row of ANY
+	 * project names them any more.
 	 */
 	async collect(opts: {
 		retainDays: number;
 		write: boolean;
 		now?: number;
+		scope?: { ownerUserId: string; projectId: string };
 	}): Promise<CollectReport> {
 		const now = opts.now ?? Date.now();
 		const cutoff = new Date(now - opts.retainDays * 86_400_000).toISOString();
-		const dropped = opts.write
-			? await dbQuery<{ id: number }>(
-					"DELETE FROM shared_files WHERE deleted_at IS NOT NULL AND deleted_at < ? RETURNING id",
-					[cutoff],
-				)
-			: await dbQuery<{ id: number }>(
-					"SELECT id FROM shared_files WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-					[cutoff],
-				);
+		const drop = opts.scope
+			? {
+					sql: "owner_user_id = ? AND project_id = ? AND deleted_at IS NOT NULL AND deleted_at < ?",
+					params: [opts.scope.ownerUserId, opts.scope.projectId, cutoff],
+				}
+			: { sql: "deleted_at IS NOT NULL AND deleted_at < ?", params: [cutoff] };
+		const dropped = await dbQuery<{ id: number; sha256: string }>(
+			opts.write
+				? `DELETE FROM shared_files WHERE ${drop.sql} RETURNING id, sha256`
+				: `SELECT id, sha256 FROM shared_files WHERE ${drop.sql}`,
+			drop.params,
+		);
 		const report: CollectReport = {
 			rowsDropped: dropped.results.length,
 			filesRemoved: 0,
@@ -426,23 +749,31 @@ export class SharedStore {
 			filesYoung: 0,
 			foreign: [],
 		};
-		const entries = await fs.readdir(this.dir).catch((err: NodeJS.ErrnoException) => {
-			if (err.code === "ENOENT") return [] as string[];
-			throw err;
-		});
+		const entries = opts.scope
+			? [...new Set(dropped.results.map((x) => x.sha256))]
+			: await fs.readdir(this.dir).catch((err: NodeJS.ErrnoException) => {
+					if (err.code === "ENOENT") return [] as string[];
+					throw err;
+				});
 		for (const entry of entries.sort()) {
 			const file = path.join(this.dir, entry);
-			const st = await fs.lstat(file);
+			const st = await fs.lstat(file).catch((err: NodeJS.ErrnoException) => {
+				// Gone already (another collection): nothing to free.
+				if (err.code === "ENOENT") return null;
+				throw err;
+			});
+			if (!st) continue;
 			if (!SHA256_RE.test(entry) || !st.isFile()) {
 				report.foreign.push(entry);
 				continue;
 			}
-			// Named by a row that survives this collection (in a dry run the rows it
-			// would drop are not counted as naming anything).
+			// Named by a row that survives this collection. Written, the dropped
+			// rows are gone; in a dry run they are still there and must not count.
 			const named = await dbQuery(
-				`SELECT 1 FROM shared_files WHERE sha256 = ?
-				 AND NOT (deleted_at IS NOT NULL AND deleted_at < ?) LIMIT 1`,
-				[entry, cutoff],
+				opts.write
+					? "SELECT 1 FROM shared_files WHERE sha256 = ? LIMIT 1"
+					: `SELECT 1 FROM shared_files WHERE sha256 = ? AND NOT (${drop.sql}) LIMIT 1`,
+				opts.write ? [entry] : [entry, ...drop.params],
 			);
 			if (named.results.length) continue;
 			if (now - st.mtimeMs < COLLECT_GRACE_MS) {
@@ -455,7 +786,13 @@ export class SharedStore {
 				// one that gets removed; if it is a share's fresh copy (its mtime),
 				// it goes back. A share renaming after the move creates a new file.
 				const aside = path.join(this.dir, `.collect-${entry}`);
-				await fs.rename(file, aside);
+				try {
+					await fs.rename(file, aside);
+				} catch (err) {
+					// Another collection took it between the lstat and here.
+					if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+					throw err;
+				}
 				if (Date.now() - (await fs.lstat(aside)).mtimeMs < COLLECT_GRACE_MS) {
 					await fs.rename(aside, file);
 					report.filesYoung++;
@@ -475,15 +812,14 @@ export class SharedStore {
 /* c8 ignore start — the argv shell; `collect` above is what the tests pin. */
 if (typeof require !== "undefined" && require.main === module) {
 	const write = process.argv.slice(2).includes("--write");
-	const retainDays = Number(process.env.ACP_SHARED_RETAIN_DAYS ?? SHARED_DEFAULT_RETAIN_DAYS);
 	const root = process.env.WORKSPACE_ROOT ?? "/var/shared-terminal/workspaces";
 	const run = async () => {
-		if (!Number.isFinite(retainDays) || retainDays < 0)
-			throw new Error("ACP_SHARED_RETAIN_DAYS must be a number ≥ 0");
+		const store = SharedStore.fromEnv(root);
+		const retainDays = store.retainDays;
 		const { closeDb, openDb } = await import("../db.js");
 		await openDb();
 		try {
-			const r = await SharedStore.fromEnv(root).collect({ retainDays, write });
+			const r = await store.collect({ retainDays, write });
 			const verb = write ? "" : "would be ";
 			console.log(
 				`${r.rowsDropped} row(s) deleted more than ${retainDays} day(s) ago ${verb}dropped; ` +

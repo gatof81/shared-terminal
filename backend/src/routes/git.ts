@@ -112,7 +112,7 @@ export function holdSlotUntilWorkAndResponseEnd(
 	};
 }
 
-function isDockerNotRunning(err: unknown): boolean {
+export function isDockerNotRunning(err: unknown): boolean {
 	if (err instanceof ContainerNotFoundError) return true;
 	// dockerode surfaces the daemon's "container X is not running" as a
 	// 409 with that message; a container removed under us is a 404.

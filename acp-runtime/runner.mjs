@@ -804,6 +804,7 @@ async function run(sessionId, msg) {
 			file: logFile(msg.id),
 			promptOpen: true,
 			stopReason: null,
+			usage: [],
 			tasks: new Map(),
 			persistent: new Set(),
 			segments: [""],
@@ -834,6 +835,7 @@ async function run(sessionId, msg) {
 					state: s.state,
 					text: finalText() || null,
 					stopReason: current.stopReason,
+					usage: current.usage.length ? current.usage : null,
 					note: [s.note, tasks.length && `tasks: ${tasks.join(" ")}`, kept.length && `persistent (still running): ${kept.join(" ")}`]
 						.filter(Boolean)
 						.join("; ") || null,
@@ -855,6 +857,7 @@ async function run(sessionId, msg) {
 			if (update.length) protocolGiven(sessionId);
 			if (current?.msg !== msg) return;
 			current.stopReason = r.stopReason;
+			current.usage.push(turnUsage(r));
 			current.promptOpen = false;
 			record({ promptResult: r.stopReason });
 			emit({ kind: "turn", phase: "answered", stopReason: r.stopReason });
@@ -895,6 +898,11 @@ async function run(sessionId, msg) {
 	});
 }
 
+// What the adapter reported a prompt's turn spent (#142): its `usage` and
+// `_meta.quota`, as sent — the backend keeps only the known counters
+// (backend/src/acp/usage.ts). Nothing else of the answer: no cost, no limits.
+const turnUsage = (r) => ({ usage: r?.usage ?? null, quota: r?._meta?.quota ?? null });
+
 // Tasks still open long after the turn: ask the agent ONCE, inside the same
 // message, whether they are processes it means to keep. The message is never
 // closed by a timer.
@@ -922,6 +930,7 @@ function bgCheck(sessionId) {
 			if (current?.msg !== msg) return;
 			current.promptOpen = false;
 			current.stopReason = r.stopReason;
+			current.usage.push(turnUsage(r));
 			checkIdle();
 		})
 		.catch(() => {});

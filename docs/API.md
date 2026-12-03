@@ -29,11 +29,19 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | GET    | /api/sessions/:id/tabs        | List tmux tabs for a session                                    |
 | POST   | /api/sessions/:id/tabs        | Create a tab                                                    |
 | DELETE | /api/sessions/:id/tabs/:tabId | Delete a tab                                                    |
-| POST   | /api/sessions/:id/files       | Multipart file upload into the per-session uploads dir          |
+| POST   | /api/sessions/:id/files       | Multipart file upload into the per-session uploads dir, with `X-ST-Upload: 1` (CSRF) |
 | GET    | /api/sessions/:id/files?path= | Download one workspace file (owner-only; restricted paths 403)  |
 | GET    | /api/sessions/:id/fs/list?path= | Workspace Explorer: list one directory level (owner-only)     |
-| GET    | /api/sessions/:id/fs/preview?path= | Workspace Explorer: bounded text preview / kind sniff (≤1 MiB) |
+| GET    | /api/sessions/:id/fs/preview?path= | Workspace Explorer: bounded text preview / kind sniff (≤1 MiB; a whole text file adds its `sha256`, the write's `baseHash`, and `bom: true` when it starts with a UTF-8 BOM, which `content` leaves out) |
 | GET    | /api/sessions/:id/fs/raw?path= | Workspace Explorer: inline image bytes (allowlisted types, ≤10 MiB) |
+| PUT    | /api/sessions/:id/fs/file | Files: replace a text file `{path, content, baseHash}` (≤1 MiB, inside the running container; `409 stale` with the current `sha256`) |
+| POST   | /api/sessions/:id/fs/entry | Files: create an empty file or a directory `{path, type: "file"\|"dir"}` (`409 exists`) |
+| POST   | /api/sessions/:id/fs/rename | Files: rename or move inside the same root `{from, to}`, never over an entry (`409 exists`, `400 invalid`) |
+| DELETE | /api/sessions/:id/fs/entry?path=[&recursive=true] | Files: delete a file, a symlink itself, an empty dir; a tree only with `recursive=true`, never one holding `.git`/`.st` (`409 protected`) |
+| POST   | /api/sessions/:id/fs/upload?path=<dir> | Files: multipart `files` (≤ 8 × 25 MB) into that folder, with `X-ST-Upload: 1` (CSRF: forces the preflight); `{done, skipped: [{name, reason}]}` |
+| POST   | /api/sessions/:id/fs/batch | Files: `{op: "move"\|"delete", paths (≤ 200), to?}` in one run → `{done, skipped: [{path, reason}]}` (`exists`, `restricted`, `not-found`, `into-self`, `contains-protected`, `outside-workspace`, `failed`) |
+| GET    | /api/sessions/:id/fs/search?q=[&path=] | Files: search by name (host-side, ≤ 200 results, `truncated`), nothing restricted |
+| GET    | /api/sessions/:id/fs/archive?path=…[&path=…][&check=1] | Files: folders/selection as tar.gz (≤ 512 MiB; `check=1` = the plan), nothing restricted, no links |
 | GET    | /api/sessions/:id/git/status[?dir=] | Git Changes: branch, ahead/behind, changed files by area with line counts (owner-only, session must be running) |
 | GET    | /api/sessions/:id/git/diff?path=&area=[&oldPath=][&dir=] | Git Changes: ONE file's unified diff — `path` must resolve to exactly one changed file (≤512 KiB, `truncated` flag; restricted paths 403; a conflicted file yields git's combined `diff --cc`) |
 | GET    | /api/sessions/:id/git/log[?dir=] | Git Changes: last 50 commits (`hash`, `shortHash`, `author`, `date`, `subject`) |

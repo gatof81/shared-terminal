@@ -1437,6 +1437,20 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 		},
 	});
 
+	// A multipart POST is a "simple" cross-site request: no preflight, and
+	// the cookie (SameSite=None in production) goes with it — CSRF. This
+	// header makes it a preflighted one, which CORS allows only from the
+	// app's origins (as /api/acp/shared and fs/upload). Before multer
+	// reads a byte. The rule for every cookie-authenticated multipart
+	// route: docs/SECURITY.md.
+	const requireUploadHeader = (req: Request, res: Response, next: NextFunction): void => {
+		if (req.headers["x-st-upload"] !== "1") {
+			res.status(403).json({ error: "upload-header-required", code: "upload-header-required" });
+			return;
+		}
+		next();
+	};
+
 	// Wrap multer so its async-throw errors land in our handleSessionError-style
 	// responder instead of Express's default HTML 500 page.
 	const handleUploadMiddleware = (req: Request, res: Response, next: NextFunction): void => {
@@ -1530,6 +1544,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 		// confusing 404.
 		requireAuth,
 		fileUploadIp,
+		requireUploadHeader,
 		requireSessionOwnership,
 		handleUploadMiddleware,
 		async (req: Request, res: Response) => {

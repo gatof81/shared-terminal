@@ -47,6 +47,18 @@ their session — a detective control, not a preventive one. Treat
 admin credential compromise as equivalent to compromise of every
 user's session data; scope admin accounts accordingly.
 
+### Cookie-authenticated writes and CSRF
+
+The session cookie is `SameSite=None` in production (Pages → Tunnel is
+cross-site), so it rides along with requests from any site. A JSON route
+is safe because `Content-Type: application/json` forces a CORS preflight,
+which only the app's origins pass. A multipart POST is a "simple" request
+with no preflight. **Rule: every cookie-authenticated multipart route
+requires `X-ST-Upload: 1`** (which forces the preflight) and answers
+`403 upload-header-required` before the parser reads a byte. Today these
+are `/api/acp/shared`, `POST /sessions/:id/files` and `POST
+/sessions/:id/fs/upload`; a new multipart route adds the same check.
+
 ## Recommended deployment posture
 
 - **Do not expose port 3001 directly to the internet.** Treat the
@@ -220,6 +232,56 @@ privileges (typically root), so both go through one hardened opener
   `Content-Disposition: attachment`, and a `sandbox` CSP so an SVG can't
   run script on the API origin. Concurrent previews are capped per user
   and per process (429 when full), on top of the per-IP rate limits.
+
+**Writing (`PUT /api/sessions/:id/fs/file`, #895).** Never from the host:
+the backend is root there and the workspace is the agent's, so a host-side
+write would race every symlink the agent can plant with root as the prize.
+The write runs **inside the session container as `developer`**
+(`backend/src/workspaceWrite.ts`), a fixed `python3 -I -c` script with the
+root and the path as positional arguments and the content on stdin — so it
+needs a running session. The parent is resolved with `realpath` first and
+the resolved path is checked against the same denylist (a `docs -> .ssh`
+symlink is refused as `.ssh/…`); the write then pins that directory as an
+fd, refuses a symlink or non-regular leaf, checks the stdin's length and
+sha256 (a cut stream writes nothing), and replaces the file atomically
+(temp `O_EXCL|O_NOFOLLOW`, original mode, `fsync`, `os.replace`) only if
+its sha256 is still the `baseHash` the client read (`409 stale` otherwise).
+Accepted limit: an agent's write landing in the microseconds between that
+last hash and the rename is lost. JSON bodies only (a `text/plain` PUT,
+which skips the CORS preflight, is not parsed); a closed work's worktree is
+not written. An answer the backend could not read is `outcome-unknown`:
+the client re-reads before deciding.
+
+Creating, renaming, deleting and uploading into a folder go through the
+same script and the same two steps (resolve → denylist on what resolved →
+the change on a pinned directory fd): create is `O_EXCL`/`mkdir`, never
+over an entry; rename is `renameat2(RENAME_NOREPLACE)` with both sides
+resolved and checked, inside one root (the workspace or one work, never
+across); delete removes a symlink itself, never its target, a directory
+only when empty unless `recursive=true`, and refuses a whole tree that
+holds a `.git` or `.st` anywhere (`shutil.rmtree` walks by fds without
+following links). The head of a two-segment rule (`.config` of
+`.config/gh`) is neither renamed nor deleted recursively, and a tree
+holding such a pair anywhere is not deleted (`restricted`): moving
+`.config` to `cfg` would otherwise make `cfg/gh/hosts.yml` readable.
+Batches (`fs/batch`, move or delete up to 200) are one run of the same
+script with each item resolved and checked on its own. An upload is a
+multipart POST, which a browser sends cross-site without a preflight (and
+with the `SameSite=None` cookie): it must carry `X-ST-Upload: 1`, which
+makes it preflighted — only the app's origins pass CORS — and is refused
+with 403 before multer reads a byte otherwise (as `/api/acp/shared`).
+
+**Search and folder download** read on the host like the rest of Files:
+`walkWorkspace` opens every directory `O_DIRECTORY|O_NOFOLLOW`, proves it
+by `/proc/self/fd` and lists it through that fd, never follows a link and
+never enters or returns a restricted entry. The tar.gz is written by the
+backend (no system `tar`, no argv from workspace names) from fds opened by
+`openWorkspaceFile`; links and special files are left out (a link in an
+archive points anywhere on the machine that extracts it), and an archive
+over 512 MiB or past the walk's caps is refused rather than cut. The root itself can't be named. An upload lands in the
+host's upload temp dir (never the workspace), ownership checked before
+multer reads a byte, and goes into the container on stdin with its length
+and sha256.
 
 ## Git Changes view
 
