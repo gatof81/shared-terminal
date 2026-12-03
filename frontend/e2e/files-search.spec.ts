@@ -74,13 +74,29 @@ test.describe("Files search and download", () => {
 		await expect(dialog).toContainText("Descargar src/");
 		await expect(dialog).toContainText("2 archivos");
 		await expect(dialog).toContainText("como src.tar.gz");
-		const download = page.waitForEvent("download");
+		// The link the app clicks: recorded, not followed (its tab is the
+		// browser's; the archive itself is the backend's tests').
+		await page.evaluate(() => {
+			const w = window as unknown as { __links: Array<Record<string, string>> };
+			w.__links = [];
+			HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+				w.__links.push({ href: this.href, target: this.target, rel: this.rel });
+			};
+		});
+		const before = page.url();
 		await dialog.getByRole("button", { name: "Descargar" }).click();
-		expect((await download).suggestedFilename()).toBe("src.tar.gz");
-		expect(backend.archiveReads).toEqual([
-			{ paths: ["src"], check: true },
-			{ paths: ["src"], check: false },
-		]);
+		await expect(
+			page.locator(".toast-item", { hasText: "Descarga iniciada: src.tar.gz" }),
+		).toBeVisible();
+		const links = await page.evaluate(
+			() => (window as unknown as { __links: Array<Record<string, string>> }).__links,
+		);
+		// Another tab: an error answer (429, 413, 404…) never replaces the app.
+		expect(links).toHaveLength(1);
+		expect(links[0]).toMatchObject({ target: "_blank", rel: "noopener" });
+		expect(links[0]!.href).toMatch(/\/fs\/archive\?path=src$/);
+		expect(page.url()).toBe(before);
+		expect(backend.archiveReads).toEqual([{ paths: ["src"], check: true }]);
 	});
 
 	test("over the cap: only «Cerrar», nothing downloads", async ({ app, backend, page }) => {

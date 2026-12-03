@@ -295,7 +295,7 @@ export async function downloadFolder(path: string): Promise<void> {
 			title,
 			message: plan.tooLarge
 				? `${label} pesa más de ${formatBytes(plan.limit)}, el tope para descargar desde acá. Descargá una subcarpeta o usá el Terminal.`
-				: `${label} tiene demasiados archivos para descargarla desde acá. Descargá una subcarpeta o usá el Terminal.`,
+				: `${label} tiene demasiados archivos (o tardó demasiado en recorrerse) para descargarla desde acá. Descargá una subcarpeta o usá el Terminal.`,
 			okLabel: "Cerrar",
 		});
 		return;
@@ -312,10 +312,15 @@ export async function downloadFolder(path: string): Promise<void> {
 		cancelLabel: "Cancelar",
 	});
 	if (!ok || sid !== host.sessionId() || work !== host.work()) return;
-	// A plain link: an attachment downloads without leaving the app, with
-	// the browser's own progress (never hundreds of MB in the tab).
+	// A link the browser downloads itself, with its own progress (never
+	// hundreds of MB in the tab) — in ANOTHER tab: when the answer is not the
+	// archive (429 of the one-download slot, the 413 of a race, a 404/401/500)
+	// it shows there, never in place of the app, and no `beforeunload` asks
+	// about drafts. A hidden iframe can't: the CSP doesn't frame the API.
 	const a = document.createElement("a");
 	a.href = workspaceArchiveUrl(sid, [path], work);
+	a.target = "_blank";
+	a.rel = "noopener";
 	a.hidden = true;
 	document.body.appendChild(a);
 	a.click();
