@@ -9,7 +9,7 @@
  * frame comes near the screen.
  *
  * Memory: ONE video loaded per tab. Loading another releases the previous
- * one (its blob URL revoked, its frame back to «Cargar video») — two 100 MB
+ * one (its blob URL revoked, its frame back to «Cargar video») — two 95 MB
  * blobs can close a phone's tab. Images keep their own cache (sharedStore).
  */
 

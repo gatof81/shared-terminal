@@ -149,7 +149,7 @@ export class AttachTray {
 		this.drop.hidden = true;
 		this.drop.setAttribute("aria-hidden", "true");
 		this.drop.append(
-			el("span", "acp-drop-text", "Soltá para adjuntar · hasta 10 archivos (25 MB; video, 100 MB)"),
+			el("span", "acp-drop-text", "Soltá para adjuntar · hasta 10 archivos (25 MB; video, 95 MB)"),
 		);
 	}
 

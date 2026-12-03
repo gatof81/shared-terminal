@@ -113,7 +113,7 @@ test.describe("a shared video", () => {
 			.click();
 		await expect(frame(page, 2)).toHaveAttribute("data-state", "too-large");
 		await expect(frame(page, 2)).toContainText(
-			"Pesa 120 MB, más que los 100 MB que se pueden cargar acá.",
+			"Pesa 120 MB, más que los 95 MB que se pueden cargar acá.",
 		);
 	});
 

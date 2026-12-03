@@ -152,9 +152,9 @@ export function isVideoRef(ref: { name: string; image: boolean }): boolean {
 	return !ref.image && VIDEO_EXT.has(extOf(ref.name));
 }
 
-/** Per file (acp/shared.ts): 25 MB, a video 100 MB. */
+/** Per file (acp/shared.ts): 25 MB, a video 95 MB (under the proxy's 100 MB body: ACP_SHARED_VIDEO_MAX_MB). */
 export const MAX_BYTES = 25 * 1024 * 1024;
-export const VIDEO_MAX_BYTES = 100 * 1024 * 1024;
+export const VIDEO_MAX_BYTES = 95 * 1024 * 1024;
 export function maxBytesFor(name: string): number {
 	return VIDEO_EXT.has(extOf(name)) ? VIDEO_MAX_BYTES : MAX_BYTES;
 }

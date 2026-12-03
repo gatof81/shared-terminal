@@ -2476,7 +2476,7 @@ export async function fetchSharedBlob(id: number): Promise<Blob> {
 export const acpSharedMeta = (id: number) => acpJson<AcpSharedFile>(`/shared/${id}/meta`);
 
 /**
- * A shared file's content with its progress (a video: up to 100 MB). Read
+ * A shared file's content with its progress (a video: up to 95 MB). Read
  * by chunks so `onProgress(loaded, total)` can say how far it got; `total`
  * is the response's Content-Length (null without one). Aborted by `signal`.
  */
