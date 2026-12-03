@@ -296,10 +296,11 @@ test.describe("ACP composer: the @ suggestions for a screen reader (A11Y-13, DEC
 		await expect(page.locator(`#${active}`)).toBeVisible();
 		await expect(status).toHaveText("1 agente coincide. Enter para elegir.");
 
-		// «Todo el equipo» counts as one more.
+		// «Todo el equipo» counts as one more (the topic's team: @arq and @dev).
 		await input.fill("");
 		await input.pressSequentially("@");
-		await expect(status).toHaveText("4 opciones. Flechas para elegir, Enter para insertar.");
+		await expect(page.locator(`${P} .acp-mention-row`)).toHaveCount(3);
+		await expect(status).toHaveText("3 opciones. Flechas para elegir, Enter para insertar.");
 
 		await input.pressSequentially("zz");
 		await expect(menu).toBeHidden();
