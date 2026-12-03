@@ -39,7 +39,7 @@ const TYPE_ERROR =
 	"No se puede adjuntar este tipo. Se aceptan imágenes, video (mp4, webm), PDF, Markdown, texto, JSON, CSV y ZIP.";
 const tooBig = (size: number, name: string) =>
 	isVideoRef({ name, image: false })
-		? `Pesa ${formatBytes(size)}; el máximo para un video es ${formatBytes(maxBytesFor(name))}.`
+		? `Pesa ${formatBytes(size)}; el máximo para video es ${formatBytes(maxBytesFor(name))}.`
 		: `Pesa ${formatBytes(size)}; el máximo es ${formatBytes(maxBytesFor(name))}.`;
 
 type Action = "retry" | "library";

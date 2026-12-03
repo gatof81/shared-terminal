@@ -108,7 +108,7 @@ test.describe("attachments in the composer", () => {
 		);
 		await expect(chips(page).nth(1)).toContainText("Pesa 26 MB; el máximo es 25 MB.");
 		await expect(chips(page).nth(2)).toContainText(
-			"Pesa 101 MB; el máximo para un video es 95 MB.",
+			"Pesa 101 MB; el máximo para video es 95 MB.",
 		);
 		expect(backend.uploads).toEqual([]);
 		await page.getByRole("button", { name: "Quitar larga.webm" }).click();

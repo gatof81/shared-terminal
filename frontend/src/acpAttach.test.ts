@@ -28,7 +28,7 @@ describe("attachments' words", () => {
 			"Pesa 26 MB; el máximo es 25 MB.",
 		);
 		expect(uploadError(e(413, "too-large"), 131 * 1024 * 1024, "rec.webm").text).toBe(
-			"Pesa 131 MB; el máximo para un video es 95 MB.",
+			"Pesa 131 MB; el máximo para video es 95 MB.",
 		);
 		expect(uploadError(e(413, "too-large"), 31.2 * 1024 * 1024)).toEqual({
 			text: "Pesa 31,2 MB; el máximo es 25 MB.",
