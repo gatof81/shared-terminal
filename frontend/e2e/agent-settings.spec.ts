@@ -161,7 +161,70 @@ test.describe("agent settings", () => {
 		await expect(more).toHaveAccessibleName("Acciones de la sesión (el modelo no se aplicó)");
 		await expect(more.locator(".bar-menu-flag")).toBeVisible();
 		await app.openAgentSettings();
-		await expect(page.locator(`${DIALOG} .acp-model-state`)).toContainText("modelo no disponible");
+		// The adapter's own words only in the title (CMP-16).
+		const state = page.locator(`${DIALOG} .acp-model-state`);
+		await expect(state).toHaveText("El adaptador rechazó Claude Opus 5.5. Probá con otro modelo.");
+		await expect(state).toHaveAttribute("title", "modelo no disponible");
+	});
+
+	test("a failed save says why under its field, not in a toast; a new choice clears it (CMP-16)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.override = async (method, path, route) => {
+			if (method !== "PATCH" || path !== "/acp/agents/arq") return false;
+			await route.fulfill({
+				status: 502,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "Request failed (502)" }),
+			});
+			return true;
+		};
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		const select = page.locator(`${DIALOG} .acp-model-select`);
+		await select.selectOption({ label: "Claude Opus 5.5" });
+		await page.locator(`${DIALOG} .acp-chat-model button`, { hasText: "Cambiar modelo" }).click();
+		const error = page.locator(`${DIALOG} .acp-chat-model .acp-set-error`);
+		await expect(error).toHaveText(
+			"No se pudo cambiar el modelo: el servidor respondió con un error (502). Volvé a intentar en unos segundos.",
+		);
+		await expect(error).toHaveAttribute("role", "alert");
+		await expect(error).toHaveAttribute("title", "Request failed (502)");
+		await expect(select).toHaveAttribute("aria-describedby", (await error.getAttribute("id"))!);
+		await expect(select).toHaveValue("");
+		await expect(page.locator("#toast .toast-item")).toHaveCount(0);
+		await select.selectOption({ label: "Claude Opus 5.5" });
+		await expect(error).toBeHidden();
+		await expect(select).not.toHaveAttribute("aria-describedby", /.*/);
+	});
+
+	test("a save that lost to another change: says so and shows the value the server has", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.override = async (method, path, route) => {
+			if (method !== "PATCH" || path !== "/acp/agents/arq") return false;
+			// Someone else's change landed first.
+			backend.acpAgents.find((a) => a.name === "arq")!.model = "claude-fable-5-2";
+			await route.fulfill({
+				status: 409,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "conflict" }),
+			});
+			return true;
+		};
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		const select = page.locator(`${DIALOG} .acp-model-select`);
+		await select.selectOption({ label: "Claude Opus 5.5" });
+		await page.locator(`${DIALOG} .acp-chat-model button`, { hasText: "Cambiar modelo" }).click();
+		await expect(page.locator(`${DIALOG} .acp-chat-model .acp-set-error`)).toHaveText(
+			"No se pudo cambiar el modelo: otro cambio llegó antes. Ya se muestra el valor actual.",
+		);
+		await expect(select).toHaveValue("claude-fable-5-2");
 	});
 
 	test("a login missing: «Conectar cuenta» opens the login in a terminal tab of its session", async ({

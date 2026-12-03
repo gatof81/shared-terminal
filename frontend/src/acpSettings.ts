@@ -16,7 +16,14 @@
 // It is a dialog (components/dialog.ts): over everything, `inert`
 // underneath, so the terminal keeps its box — opening it sends no resize.
 
-import { ACP_MODELS, effortLabel, effortState, modelLabel, modelState } from "./acpModel.js";
+import {
+	ACP_MODELS,
+	effortLabel,
+	effortState,
+	modelLabel,
+	modelState,
+	saveErrorText,
+} from "./acpModel.js";
 import { acpReadTicket, setAcpAgents } from "./acpRegistry.js";
 import {
 	type AcpAgentInfo,
@@ -141,6 +148,7 @@ let openGen = 0;
 export function openAgentSettings(name: string, opener?: Element | null): void {
 	build();
 	shown = name;
+	saveErrors.clear();
 	const g = ++openGen;
 	render();
 	dialog!.open(opener ?? document.activeElement);
@@ -251,7 +259,18 @@ function loginBox(a: AcpAgentInfo): HTMLElement {
 	return box;
 }
 
-/** A select saved by an explicit button, never on `change` alone (keyboard type-ahead fires it). */
+/**
+ * A failed save's words, by control, until the next change of that control or
+ * a save that lands (CMP-16). Kept here, not on the element: a live update
+ * re-renders the rows, and a 409/404 re-reads the agent on purpose.
+ */
+const saveErrors = new Map<string, { text: string; title: string }>();
+let errorSeq = 0;
+
+/**
+ * A select saved by an explicit button, never on `change` alone (keyboard
+ * type-ahead fires it). A failed save says why under the field, not in a toast.
+ */
 function savedSelect(
 	ctl: string,
 	label: string,
@@ -260,7 +279,7 @@ function savedSelect(
 	saveLabel: string,
 	save: (v: string) => Promise<AcpAgentInfo>,
 	what: string,
-): { select: HTMLSelectElement; button: HTMLButtonElement } {
+): { select: HTMLSelectElement; button: HTMLButtonElement; error: HTMLElement } {
 	const select = el("select", `acp-${ctl}-select`);
 	select.dataset.ctl = ctl;
 	select.setAttribute("aria-label", label);
@@ -270,11 +289,30 @@ function savedSelect(
 	button.type = "button";
 	button.dataset.ctl = `${ctl}-save`;
 	button.hidden = true;
-	select.addEventListener("change", () => (button.hidden = select.value === value));
+	const error = el("p", "acp-set-error");
+	error.id = `acp-set-error-${++errorSeq}`;
+	error.setAttribute("role", "alert");
+	const paint = (): void => {
+		const e = saveErrors.get(ctl);
+		error.hidden = !e;
+		error.textContent = e?.text ?? "";
+		if (e) error.title = e.title;
+		else error.removeAttribute("title");
+		if (e) select.setAttribute("aria-describedby", error.id);
+		else select.removeAttribute("aria-describedby");
+	};
+	paint();
+	select.addEventListener("change", () => {
+		button.hidden = select.value === value;
+		saveErrors.delete(ctl);
+		paint();
+	});
 	button.addEventListener("click", () => {
 		select.disabled = button.disabled = true;
 		void save(select.value)
 			.then((info) => {
+				saveErrors.delete(ctl);
+				paint();
 				patched(info);
 				// The registry too: the sidebar files the agent under its project.
 				void loadAgents();
@@ -282,13 +320,20 @@ function savedSelect(
 			.catch((err: Error) => {
 				select.value = value;
 				button.hidden = true;
-				showToast(`No se pudo cambiar ${what}: ${err.message}`, true);
+				saveErrors.set(ctl, { text: saveErrorText(what, err), title: err.message ?? "" });
+				paint();
+				// The agent changed or left meanwhile: the row shows what the server has now.
+				const status = (err as { status?: number }).status;
+				if (status === 409 || status === 404)
+					void loadAgents().then(() => {
+						if (dialog?.isOpen()) render();
+					});
 			})
 			.finally(() => {
 				select.disabled = button.disabled = false;
 			});
 	});
-	return { select, button };
+	return { select, button, error };
 }
 
 /**
@@ -300,7 +345,7 @@ function modelRow(a: AcpAgentInfo): HTMLElement {
 	const options: Array<[string, string]> = ACP_MODELS.map((m) => [m.id, m.label]);
 	if (a.model && !ACP_MODELS.some((m) => m.id === a.model)) options.push([a.model, a.model]);
 	if (!a.model) options.push(["", "Por defecto"]);
-	const { select, button } = savedSelect(
+	const { select, button, error } = savedSelect(
 		"model",
 		"Modelo del agente",
 		options,
@@ -314,13 +359,15 @@ function modelRow(a: AcpAgentInfo): HTMLElement {
 		ms === "pending"
 			? `Se aplica cuando @${a.name} esté libre (el mensaje en curso termina con el modelo anterior).`
 			: ms === "failed"
-				? `El adaptador rechazó ${modelLabel(a.model)}: ${a.modelApplied?.error ?? ""}`
+				? `El adaptador rechazó ${modelLabel(a.model)}. Probá con otro modelo.`
 				: ms === "applied"
 					? `Aplicado${a.modelApplied?.current ? ` (el adaptador usa ${a.modelApplied.current})` : ""}.`
 					: "";
 	const status = el("span", `acp-model-state acp-model-${ms}`, note);
 	status.setAttribute("role", "status");
-	return settingRow("acp-chat-model", "Modelo", select, button, status);
+	// The adapter's own words, for whoever wants them, never as the text (CMP-16).
+	if (ms === "failed" && a.modelApplied?.error) status.title = a.modelApplied.error;
+	return settingRow("acp-chat-model", "Modelo", select, button, status, error);
 }
 
 /**
@@ -334,7 +381,7 @@ function effortRow(a: AcpAgentInfo): HTMLElement {
 	const values = levels.length > 0 ? [...levels] : ["default"];
 	// A stored level the adapter does not offer stays visible, so its error reads against it.
 	if (!values.includes(stored)) values.push(stored);
-	const { select, button } = savedSelect(
+	const { select, button, error } = savedSelect(
 		"effort",
 		"Esfuerzo del agente",
 		values.map((v) => [v, v === "default" ? "Por defecto" : effortLabel(v)]),
@@ -365,13 +412,13 @@ function effortRow(a: AcpAgentInfo): HTMLElement {
 					: "Los niveles se conocen cuando el agente atienda su próximo mensaje",
 			),
 		);
-	return settingRow("acp-chat-effort", "Esfuerzo", ...parts);
+	return settingRow("acp-chat-effort", "Esfuerzo", ...parts, error);
 }
 
 /** How many messages it takes at once. */
 function messagesRow(a: AcpAgentInfo): HTMLElement {
 	const max = a.maxConcurrency ?? 1;
-	const { select, button } = savedSelect(
+	const { select, button, error } = savedSelect(
 		"concurrency",
 		"Mensajes a la vez",
 		[1, 2, 3, 4].map((n) => [String(n), `${n} a la vez`]),
@@ -385,7 +432,7 @@ function messagesRow(a: AcpAgentInfo): HTMLElement {
 		parts.push(
 			el("span", "acp-effort-note", "Los que ya están en curso terminan; después respeta el tope."),
 		);
-	return settingRow("acp-chat-concurrency", "Mensajes", ...parts);
+	return settingRow("acp-chat-concurrency", "Mensajes", ...parts, error);
 }
 
 /**
@@ -394,7 +441,7 @@ function messagesRow(a: AcpAgentInfo): HTMLElement {
  */
 function parallelRow(a: AcpAgentInfo): HTMLElement {
 	const on = a.parallelConversations === true;
-	const { select, button } = savedSelect(
+	const { select, button, error } = savedSelect(
 		"parallel",
 		"Conversaciones en paralelo",
 		[
@@ -419,7 +466,7 @@ function parallelRow(a: AcpAgentInfo): HTMLElement {
 	};
 	say();
 	select.addEventListener("change", say);
-	return settingRow("acp-chat-parallel", "En paralelo", select, button, note);
+	return settingRow("acp-chat-parallel", "En paralelo", select, button, note, error);
 }
 
 /** Its project: where its conversations happen (without one it has none). */
@@ -428,7 +475,7 @@ function projectRow(a: AcpAgentInfo): HTMLElement {
 	for (const p of projects()) options.push([p.projectId, p.name]);
 	if (a.projectId && !projects().some((p) => p.projectId === a.projectId))
 		options.push([a.projectId, "(proyecto)"]);
-	const { select, button } = savedSelect(
+	const { select, button, error } = savedSelect(
 		"project",
 		"Proyecto del agente",
 		options,
@@ -446,7 +493,7 @@ function projectRow(a: AcpAgentInfo): HTMLElement {
 				"Sin proyecto no tiene conversaciones ni Archivo. Asignale un proyecto para hablarle en sus temas; sus mensajes anteriores pasan al Archivo de ese proyecto.",
 			),
 		);
-	return settingRow("acp-chat-project", "Proyecto", ...parts);
+	return settingRow("acp-chat-project", "Proyecto", ...parts, error);
 }
 
 /** One setting: its label in the first column, its controls and notes in the second. */

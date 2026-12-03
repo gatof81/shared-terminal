@@ -43,7 +43,7 @@ export interface ActionMenuOptions {
 	/**
 	 * Open as a dropdown under this element (a header the opener sits in),
 	 * as wide as it minus 16 px (240–320 px); on a phone, under the app's
-	 * header across the screen. The opener gets `aria-expanded` meanwhile.
+	 * header across the screen.
 	 */
 	anchor?: HTMLElement;
 	/**
@@ -172,19 +172,26 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 	document.body.appendChild(root);
 
 	const ITEMS = "[role=menuitem]:not(:disabled), [role=menuitemradio]:not(:disabled)";
-	// ↑ / ↓ between items, as a menu does; Tab out of a dropdown closes it.
+	// ↑ / ↓ between items (round), Home / End to the first and last, as a
+	// menu does (A11Y-11); Tab out of a dropdown closes it.
 	card.addEventListener("keydown", (e) => {
 		if (anchored && e.key === "Tab") {
 			e.preventDefault();
 			dialog.close();
 			return;
 		}
-		if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+		if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
 		const items = [...card.querySelectorAll<HTMLButtonElement>(ITEMS)];
 		if (items.length === 0) return;
 		const i = items.indexOf(document.activeElement as HTMLButtonElement);
 		const next =
-			e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
+			e.key === "Home"
+				? 0
+				: e.key === "End"
+					? items.length - 1
+					: e.key === "ArrowDown"
+						? (i + 1) % items.length
+						: (i - 1 + items.length) % items.length;
 		items[next]?.focus();
 		e.preventDefault();
 	});
@@ -204,7 +211,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 		onClose: () => {
 			window.removeEventListener("resize", place);
 			vv?.removeEventListener("resize", place);
-			if (anchor) expands?.setAttribute("aria-expanded", "false");
+			expands?.setAttribute("aria-expanded", "false");
 			root.remove();
 			opts.onClose?.();
 			if (picked !== null) opts.onPick(picked);
@@ -214,8 +221,13 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 		place();
 		window.addEventListener("resize", place);
 		vv?.addEventListener("resize", place);
-		expands?.setAttribute("aria-expanded", "true");
 	}
+	// Every opening — anchored, a sheet or centred — says so on its button
+	// (A11Y-11). A popup type the caller set is kept (the board's legend
+	// opens a "dialog").
+	if (expands && !expands.hasAttribute("aria-haspopup"))
+		expands.setAttribute("aria-haspopup", "menu");
+	expands?.setAttribute("aria-expanded", "true");
 	dialog.open(opts.opener ?? document.activeElement);
 	// Laid out now: a menu that may go above its anchor needs its own height.
 	if (opts.anchorAlign === "end") place();
