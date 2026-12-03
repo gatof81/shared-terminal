@@ -66,6 +66,7 @@ import {
 	acpSend,
 	uploadSessionFiles,
 } from "./api.js";
+import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import { ChatEndButton, END_SLACK, firstRowInView } from "./chatScroll.js";
@@ -2573,6 +2574,37 @@ export class AcpThread {
 	 * «Escribirle un mensaje nuevo» (a reviewed interruption): topic `cid`
 	 * opens with `agent` as its only recipient.
 	 */
+	/** The caret where the person left the message box (null: never in it for this topic). */
+	private caret: { key: string; at: number } | null = null;
+
+	/**
+	 * «Mencionar en el chat» (Files, #895): `text` goes into topic `cid`'s
+	 * draft — at the caret the person left there, else at the end on its own
+	 * line — and nothing is sent. The box of the topic on screen gets it
+	 * directly (with `input`, so height, chips and draft follow).
+	 */
+	insertMention(cid: string, text: string): void {
+		const key = `c:${cid}`;
+		const here = this.source?.kind === "conversation" && this.source.conversationId === cid;
+		const value = here ? this.input.value : (this.drafts.get(key) ?? "");
+		const at = this.caret?.key === key ? Math.min(this.caret.at, value.length) : null;
+		const next =
+			at === null
+				? value === ""
+					? text
+					: `${value}${value.endsWith("\n") ? "" : "\n"}${text}`
+				: `${value.slice(0, at)}${text}${value.slice(at)}`;
+		const caret = at === null ? next.length : at + text.length;
+		this.caret = { key, at: caret };
+		if (!here) {
+			this.drafts.set(key, next);
+			return;
+		}
+		this.input.value = next;
+		this.input.setSelectionRange(caret, caret);
+		this.input.dispatchEvent(new Event("input", { bubbles: true }));
+	}
+
 	presetRecipients(cid: string, agents: string[]): void {
 		this.chips.set(cid, { team: false, agents: [...agents] });
 		if (this.topicId() === cid) this.renderComposer();
@@ -2606,7 +2638,11 @@ export class AcpThread {
 		this.mentionList.setAttribute("role", "listbox");
 		this.mentionList.setAttribute("aria-label", "Mencionar");
 		this.input.addEventListener("click", () => this.syncMention());
-		this.input.addEventListener("blur", () => this.closeMention());
+		this.input.addEventListener("blur", () => {
+			this.closeMention();
+			if (this.source?.kind === "conversation")
+				this.caret = { key: sourceKey(this.source), at: this.input.selectionStart ?? 0 };
+		});
 	}
 
 	/** The chips, the "+" next to them and the notes under the field. */
@@ -3271,6 +3307,22 @@ function agentText(text: string): HTMLElement {
 	return box;
 }
 
+/**
+ * A link to the app's own address (`[src/app.ts](#/…/files/src/app.ts)`,
+ * Files' «Mencionar en el chat») is «📄 src/app.ts» opening it; the rest
+ * stays text (appLinks.ts: only `#/` targets).
+ */
+function textWithAppLinks(text: string): Node[] {
+	const parts = appLinkParts(text);
+	if (!parts) return [document.createTextNode(text)];
+	return parts.map((p) => {
+		if (p.kind === "text") return document.createTextNode(p.text);
+		const a = el("a", "acp-app-link", `📄 ${p.label}`);
+		a.href = p.href;
+		return a;
+	});
+}
+
 /** Same chat, whatever object `open()` was given (a return to it creates a new one). */
 function sameChat(a: ThreadSource | null, b: ThreadSource): boolean {
 	return a !== null && sourceKey(a) === sourceKey(b);
@@ -3281,9 +3333,9 @@ function typedBody(text: string): HTMLElement {
 	const box = el("div", "acp-msg-body acp-typed");
 	for (const p of typedParts(text))
 		box.append(
-			p.kind === "text"
-				? document.createTextNode(p.text)
-				: el("code", p.kind === "code" ? "acp-code-inline" : "acp-code-block", p.text),
+			...(p.kind === "text"
+				? textWithAppLinks(p.text)
+				: [el("code", p.kind === "code" ? "acp-code-inline" : "acp-code-block", p.text)]),
 		);
 	return box;
 }

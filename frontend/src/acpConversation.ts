@@ -222,6 +222,21 @@ export function onTopicWork(open: ((agent: string, work: string) => void) | null
 	thread.onOpenWork = open;
 }
 
+/**
+ * Files' «Mencionar en el chat» (#895): a link to a file goes into this
+ * topic's draft (filesActions.ts sends it as an event: Files does not load
+ * the topic's modules). Herramientas then goes back to the topic, whose
+ * box gets the focus.
+ */
+window.addEventListener("st:mention", (e) => {
+	const d = (e as CustomEvent<{ conversationId: string; text: string }>).detail;
+	if (!d) return;
+	thread.insertMention(d.conversationId, d.text);
+	requestAnimationFrame(() => {
+		if (cid === d.conversationId && root.isConnected) thread.input.focus();
+	});
+});
+
 /** «Escribirle un mensaje nuevo»: topic `conversationId`, with `agent` as its recipient. */
 export function writeInTopic(projectId: string, conversationId: string, agent: string): void {
 	thread.presetRecipients(conversationId, [agent]);
