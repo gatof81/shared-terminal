@@ -91,7 +91,24 @@ export function showToastEx(opts: ToastOptions): void {
 		node.appendChild(btn);
 	}
 	c.appendChild(node);
-	items.set(key, { el: node, timer: setTimeout(() => dismiss(key), ms) });
+	const item: Item = { el: node, timer: setTimeout(() => dismiss(key), ms) };
+	items.set(key, item);
+	if (opts.action) {
+		// An action must be reachable (a screen reader, the keyboard, a slow
+		// pointer): the clock stops while the focus or the pointer is on the
+		// item and starts over when both leave.
+		let held = 0;
+		const hold = () => {
+			if (held++ === 0) clearTimeout(item.timer);
+		};
+		const release = () => {
+			if (--held === 0 && items.get(key) === item) item.timer = setTimeout(() => dismiss(key), ms);
+		};
+		node.addEventListener("focusin", hold);
+		node.addEventListener("focusout", release);
+		node.addEventListener("pointerenter", hold);
+		node.addEventListener("pointerleave", release);
+	}
 	while (items.size > MAX_VISIBLE) {
 		const oldest = items.keys().next().value;
 		if (oldest === undefined) break;

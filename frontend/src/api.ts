@@ -2421,14 +2421,77 @@ export function acpUploadShared(
 	return { done, abort: () => xhr.abort() };
 }
 
-/** A page of the project's Biblioteca: newest first, ≤ 50; `nextBefore` null = the last. */
+/** A row of the Biblioteca; a deleted one (`deleted=1`) carries its window. */
+export type AcpLibraryItem = AcpSharedFile & {
+	conversationTitle: string | null;
+	deletedAt?: string;
+	/** null = the person (the only one who deletes). */
+	deletedBy?: string | null;
+	restorableUntil?: string;
+	restorable?: boolean;
+};
+/**
+ * A page of the project's Biblioteca: newest first, ≤ 50; `nextBefore` null
+ * = the last. `total` counts every match; the space fields are absent from
+ * an older backend (then the meter is not drawn).
+ */
 export interface AcpSharedPage {
-	items: Array<AcpSharedFile & { conversationTitle: string | null }>;
+	items: AcpLibraryItem[];
 	nextBefore: number | null;
+	total?: number;
+	/** Live files: what the quota counts. */
+	usedBytes?: number;
+	quotaBytes?: number;
+	/** Deleted files still on disk until «Liberar espacio». */
+	deletedBytes?: number;
+	retentionDays?: number;
 }
-export const acpSharedLibrary = (projectId: string, before: number | null) =>
-	acpJson<AcpSharedPage>(
-		`/projects/${encodeURIComponent(projectId)}/shared${before ? `?before=${before}` : ""}`,
+/** The library's filters, as the API and the address name them. */
+export interface LibraryFilters {
+	q?: string;
+	type?: "image" | "video" | "document" | "other";
+	/** An agent's name, or `_me` (the person). */
+	author?: string;
+	/** A topic's id, or `_none`. */
+	topic?: string;
+}
+export const acpSharedLibrary = (
+	projectId: string,
+	opts: {
+		before?: number | null;
+		deleted?: boolean;
+		filters?: LibraryFilters;
+		limit?: number;
+	} = {},
+) => {
+	const q = new URLSearchParams();
+	for (const [k, v] of Object.entries(opts.filters ?? {})) if (v) q.set(k, v);
+	if (opts.deleted) q.set("deleted", "1");
+	if (opts.before) q.set("before", String(opts.before));
+	if (opts.limit) q.set("limit", String(opts.limit));
+	const qs = q.toString();
+	return acpJson<AcpSharedPage>(
+		`/projects/${encodeURIComponent(projectId)}/shared${qs ? `?${qs}` : ""}`,
+	);
+};
+/** What the filters can offer: authors (null = the person), topics, kinds present. */
+export interface AcpSharedFacets {
+	authors: Array<string | null>;
+	topics: Array<{ id: string; title: string | null }>;
+	hasNoTopic: boolean;
+	types: Array<NonNullable<LibraryFilters["type"]>>;
+}
+export const acpSharedFacets = (projectId: string) =>
+	acpJson<AcpSharedFacets>(`/projects/${encodeURIComponent(projectId)}/shared/facets`);
+/** «Liberar espacio»: what it would free (`dryRun`) or what it freed. */
+export interface SharedCollectResult {
+	files: number;
+	bytes: number;
+}
+export const acpSharedCollect = (projectId: string, dryRun: boolean) =>
+	acpJson<SharedCollectResult>(
+		`/projects/${encodeURIComponent(projectId)}/shared/collect${dryRun ? "?dryRun=1" : ""}`,
+		dryRun ? undefined : { method: "POST" },
 	);
 export type SharedSkipReason =
 	| "not-found"

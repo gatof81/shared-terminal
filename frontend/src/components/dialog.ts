@@ -308,6 +308,12 @@ export interface ConfirmOptions {
 	 * to type.
 	 */
 	requireText?: { expected: string; label?: string };
+	/**
+	 * Runs on confirm with the dialog still open (its buttons busy): null
+	 * closes it as confirmed, a string is shown inside it as the failure and
+	 * the dialog stays (the person can cancel or try again).
+	 */
+	onConfirm?: () => Promise<string | null>;
 }
 
 export interface PromptOptions {
@@ -452,15 +458,45 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 			});
 		}
 		let confirmed = false;
+		let pending = false;
+		const error = el("p", "modal-field-error");
+		error.setAttribute("role", "alert");
+		error.hidden = true;
+		b.body.appendChild(error);
+		const closeX = b.root.querySelector<HTMLButtonElement>(".modal-close");
 		b.form.addEventListener("submit", (e) => {
 			e.preventDefault();
-			if (b.confirmBtn.disabled) return;
-			confirmed = true;
-			dialog.close();
+			if (b.confirmBtn.disabled || pending) return;
+			if (!opts.onConfirm) {
+				confirmed = true;
+				dialog.close();
+				return;
+			}
+			pending = true;
+			error.hidden = true;
+			for (const btn of [b.confirmBtn, b.cancelBtn, closeX]) if (btn) btn.disabled = true;
+			b.confirmBtn.setAttribute("aria-busy", "true");
+			void opts
+				.onConfirm()
+				.catch(() => "Algo salió mal.")
+				.then((failure) => {
+					pending = false;
+					b.confirmBtn.removeAttribute("aria-busy");
+					for (const btn of [b.confirmBtn, b.cancelBtn, closeX]) if (btn) btn.disabled = false;
+					if (failure === null) {
+						confirmed = true;
+						dialog.close();
+						return;
+					}
+					error.textContent = failure;
+					error.hidden = false;
+				});
 		});
 		document.body.appendChild(b.root);
 		const dialog = createDialog(b.root, {
 			initialFocus: () => input ?? (danger ? b.cancelBtn : b.confirmBtn),
+			// Nothing closes it while its action runs: the answer decides.
+			canDismiss: () => !pending,
 			onClose: () => {
 				b.root.remove();
 				resolve(confirmed);
