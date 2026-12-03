@@ -19,6 +19,7 @@ import {
 	WorkspaceFsError,
 	workspaceArchiveUrl,
 } from "./api.js";
+import { linkLabel } from "./appLinks.js";
 import { copyText } from "./clipboard.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
@@ -27,6 +28,7 @@ import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { pick } from "./filesUpload.js";
 import { formatBytes } from "./format.js";
+import { projectRouteHash, readProjectRoute, routeHash } from "./router.js";
 import { baseName, joinPath, parentPath } from "./workspacePaths.js";
 
 /** The container's workspace; a work's worktree is under it (toolsContext.ts). */
@@ -364,6 +366,54 @@ export function openHeaderMenu(opener: HTMLElement): void {
 	});
 }
 
+// ── Mention in the chat ─────────────────────────────────────────────────────
+
+/**
+ * What «Mencionar en el chat» does here: in Herramientas opened from a topic,
+ * back to it with the link in its draft; anywhere else there is no chat to
+ * go back to, so the link is only copied («Copiar enlace para el chat»).
+ */
+function mentionTarget(): { conversationId: string | null; href: (path: string) => string } | null {
+	const r = readProjectRoute();
+	if (r?.page === "tools" && r.tools) {
+		const tools = r.tools;
+		return {
+			conversationId: r.conversationId ?? null,
+			href: (path) =>
+				projectRouteHash({
+					projectId: r.projectId,
+					page: "tools",
+					tools: { ...tools, tool: "files", detail: path },
+				}),
+		};
+	}
+	const sid = host.sessionId();
+	if (sid === null) return null;
+	return {
+		conversationId: null,
+		href: (path) => routeHash({ sessionId: sid, view: "files", detail: path }),
+	};
+}
+
+function mention(path: string, opener: HTMLElement): void {
+	const t = mentionTarget();
+	if (!t) return;
+	const text = `[${linkLabel(path)}](${t.href(path)})`;
+	if (t.conversationId === null) {
+		void copyText(text, opener).then((ok) =>
+			showToast(
+				ok ? "Enlace copiado: pegalo en el chat" : `No se pudo copiar. Enlace: ${text}`,
+				!ok,
+			),
+		);
+		return;
+	}
+	window.dispatchEvent(
+		new CustomEvent("st:mention", { detail: { conversationId: t.conversationId, text } }),
+	);
+	window.dispatchEvent(new CustomEvent("st:tools-back"));
+}
+
 // ── A row's ⋯ ───────────────────────────────────────────────────────────────
 
 /**
@@ -387,6 +437,13 @@ export function openRowMenu(
 			{ id: "new-dir", label: "Nueva carpeta aquí" },
 			{ id: "upload", label: "Subir archivos aquí…" },
 		);
+	}
+	if (entry.type === "file" && !locked) {
+		const toTopic = mentionTarget()?.conversationId != null;
+		items.push({
+			id: "mention",
+			label: toTopic ? "Mencionar en el chat" : "Copiar enlace para el chat",
+		});
 	}
 	items.push(
 		{ id: "copy", label: "Copiar ruta", sepBefore: items.length > 0 },
@@ -436,6 +493,9 @@ export function openRowMenu(
 					break;
 				case "upload":
 					pick(path);
+					break;
+				case "mention":
+					mention(path, opener);
 					break;
 				case "copy":
 					void copyPath(path, opener);

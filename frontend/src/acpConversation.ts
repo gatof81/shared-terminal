@@ -222,6 +222,33 @@ export function onTopicWork(open: ((agent: string, work: string) => void) | null
 	thread.onOpenWork = open;
 }
 
+/**
+ * Files' «Mencionar en el chat» (#895): a link to a file goes into this
+ * topic's draft (filesActions.ts sends it as an event: Files does not load
+ * the topic's modules). Herramientas then goes back to the topic, whose
+ * box gets the focus.
+ */
+window.addEventListener("st:mention", (e) => {
+	const d = (e as CustomEvent<{ conversationId: string; text: string }>).detail;
+	if (!d) return;
+	thread.insertMention(d.conversationId, d.text);
+	// The way back may be synchronous (a replace) or a `history.go` whose
+	// popstate comes in a later task — and the topic stays mounted (inert)
+	// under Herramientas meanwhile, so being connected proves nothing: the
+	// focus counts only if it landed; else try again once the route moved.
+	const focusWhenShown = (): boolean => {
+		if (cid !== d.conversationId || !root.isConnected) return false;
+		thread.input.focus();
+		return document.activeElement === thread.input;
+	};
+	requestAnimationFrame(() => {
+		if (focusWhenShown()) return;
+		const later = () => requestAnimationFrame(() => void focusWhenShown());
+		window.addEventListener("popstate", later, { once: true });
+		window.addEventListener("hashchange", later, { once: true });
+	});
+});
+
 /** «Escribirle un mensaje nuevo»: topic `conversationId`, with `agent` as its recipient. */
 export function writeInTopic(projectId: string, conversationId: string, agent: string): void {
 	thread.presetRecipients(conversationId, [agent]);

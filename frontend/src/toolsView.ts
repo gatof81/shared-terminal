@@ -304,6 +304,9 @@ function mapAddress(r: {
 	return hash;
 }
 
+// Files' «Mencionar en el chat» goes back the way «‹ Tema» does.
+window.addEventListener("st:tools-back", () => goBack());
+
 /** «‹ Tema»: back to the page Herramientas was opened from, where it was being read. */
 function goBack(): void {
 	if (!pid) return;
