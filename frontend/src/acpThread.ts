@@ -322,9 +322,9 @@ export class AcpThread {
 	 */
 	private readonly toSum = el("button", "acp-to-sum");
 	private readonly toLines = el("div", "acp-to-lines");
-	/** The `@` menu over the field: the team and its agents, filtered by what is typed. */
 	/** Sizes the field to its text where CSS can't (autoGrow); a no-op elsewhere. */
 	private readonly fitInput: () => void;
+	/** The `@` menu over the field: the team and its agents, filtered by what is typed. */
 	private readonly mentionList = el("div", "acp-mention-menu");
 	private mention: { start: number; query: string; active: number } | null = null;
 	/**

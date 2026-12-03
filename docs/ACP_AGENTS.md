@@ -879,6 +879,7 @@ session.
    | `ACP_WORK_MIN_FREE_MB` | `20480` | free space an agent's workspace needs to create a work |
    | `ACP_SHARED_QUOTA_MB` | `2048` | shared files per project (live rows, §4e) |
    | `ACP_SHARED_RETAIN_DAYS` | `30` | how long `shared:collect` keeps a deleted row (and its file) |
+   | `ACP_SHARE_PER_MINUTE` | `30` | `st share` uploads per agent (or the person) and minute |
    | `ACP_TEST_RUNTIME` | unset | `1` installs the deterministic `st-test-agent` runtime |
    | `ACP_RUNTIME_DIR` | `<WORKSPACE_ROOT>/.acp-runtime` | runtime directory (same path on host and backend) |
    | `ACP_BACKEND_URL` | `http://st-backend:<PORT>` | how runners reach the backend over the sessions network |
