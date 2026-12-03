@@ -72,12 +72,18 @@ function on(backend: MockBackend) {
 	backend.pushSubs.set(ENDPOINT, {});
 }
 
+// The `webkit` project runs as an iPhone: outside the installed app the menu
+// offers to install it instead (right for iOS), so the dialog is not there.
+const AS_IPHONE = "WebKit runs as an iPhone: the menu offers to install the app instead";
+
 test.describe("Notificaciones en este dispositivo", () => {
 	test("on: the four kinds, each saved at once by its subscription; none left says so", async ({
 		app,
 		backend,
 		page,
+		browserName,
 	}) => {
+		test.skip(browserName === "webkit", AS_IPHONE);
 		on(backend);
 		await stubPush(page, "granted", true);
 		await app.login("alice");
@@ -119,7 +125,9 @@ test.describe("Notificaciones en este dispositivo", () => {
 		app,
 		backend,
 		page,
+		browserName,
 	}) => {
+		test.skip(browserName === "webkit", AS_IPHONE);
 		backend.pushEnabled = true;
 		await stubPush(page, "default", false);
 		await app.login("alice");
@@ -138,7 +146,9 @@ test.describe("Notificaciones en este dispositivo", () => {
 		app,
 		backend,
 		page,
+		browserName,
 	}) => {
+		test.skip(browserName === "webkit", AS_IPHONE);
 		backend.pushEnabled = true;
 		await stubPush(page, "denied", false);
 		await app.login("alice");
