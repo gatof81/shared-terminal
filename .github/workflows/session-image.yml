@@ -26,12 +26,16 @@ on:
     paths:
       - "session-image/**"
       - "backend/src/dockerManager.ts"
+      - "backend/src/workspaceWrite.ts"
+      - "backend/src/fsWrite.smoke.ts"
       - ".github/workflows/session-image.yml"
   push:
     branches: [main]
     paths:
       - "session-image/**"
       - "backend/src/dockerManager.ts"
+      - "backend/src/workspaceWrite.ts"
+      - "backend/src/fsWrite.smoke.ts"
       - ".github/workflows/session-image.yml"
 
 # Same shape as ci.yml: cancel superseded PR runs, never cancel main.
