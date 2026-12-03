@@ -60,7 +60,7 @@ test.describe("project rail and topics", () => {
 		await expect(rail(page)).toBeVisible();
 		const back = page.locator(".rail-head .rail-back");
 		await expect(back).toHaveAccessibleName("Volver a proyectos");
-		// The foot keeps only «Cuenta» (the account; «Ajustes» is left for the project's).
+		// The foot keeps only «Cuenta» (the account; the project's settings are a page).
 		await expect(page.locator(".rail-foot button")).toHaveText(["Cuenta"]);
 		if (app.mobile) {
 			// The project's screen: ‹ in place of the ☰, and it goes to the home
@@ -182,7 +182,7 @@ test.describe("project rail and topics", () => {
 		backend.pushAcp({ type: "message", message: backend.acpMessages.at(-1) });
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
-			"Pendientes: 1 te espera",
+			"Pendientes: 1 interrupción",
 		);
 		// No attention row in the rail: Pendientes is the header's icon.
 		await expect(page.locator(".rail-attention")).toHaveCount(0);

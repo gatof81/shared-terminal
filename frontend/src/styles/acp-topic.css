@@ -1298,3 +1298,219 @@ button.acp-rs-check {
 		font-size: var(--fs-base);
 	}
 }
+
+/* ── «Ordenar conversaciones…» (topicSort.ts, #893 R-B §4) ── */
+.topic-sort-card {
+	width: 480px;
+	max-height: calc(var(--app-vh, 100dvh) - 48px);
+	display: flex;
+	flex-direction: column;
+}
+.topic-sort-titles {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.topic-sort-sub {
+	margin: 0;
+	font-size: var(--fs-s, 0.875rem);
+	color: var(--c-muted);
+}
+.topic-sort-sub:empty {
+	display: none;
+}
+.topic-sort-tabs {
+	margin: 0 0 8px;
+}
+.topic-sort-all {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 2px;
+	font-size: var(--fs-s, 0.875rem);
+	color: var(--c-muted);
+}
+.topic-sort-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	flex: 1;
+	min-height: 6rem;
+	overflow: auto;
+	border-top: 1px solid var(--c-border);
+}
+.topic-sort-row {
+	border-bottom: 1px solid var(--c-border);
+}
+.topic-sort-label {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 8px 2px;
+	cursor: pointer;
+}
+.topic-sort-label input {
+	margin-top: 3px;
+}
+.topic-sort-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.topic-sort-titleline {
+	display: flex;
+	align-items: center;
+	gap: 0.3em;
+	min-width: 0;
+}
+.topic-sort-title {
+	font-size: var(--fs-m, 0.9375rem);
+	overflow-wrap: anywhere;
+}
+.topic-sort-title.has-unread {
+	font-weight: 700;
+}
+.topic-sort-meta {
+	font-size: var(--fs-s, 0.875rem);
+	color: var(--c-muted);
+}
+.topic-sort-meta.tone-warn {
+	color: var(--c-warn);
+}
+.topic-sort-meta.tone-err {
+	color: var(--c-err-text, #ff7b72);
+}
+.topic-sort-note {
+	padding: 16px 2px;
+	color: var(--c-muted);
+	font-size: var(--fs-s, 0.875rem);
+}
+.topic-sort-foot {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-top: 10px;
+}
+.topic-sort-result {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+	padding: 8px 10px;
+	border: 1px solid var(--c-border);
+	border-radius: var(--radius-m);
+	font-size: var(--fs-s, 0.875rem);
+}
+.topic-sort-result[hidden] {
+	display: none;
+}
+.topic-sort-result .dialog-lines {
+	align-self: stretch;
+}
+.topic-sort-result-head {
+	margin: 0;
+}
+.topic-sort-acts {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+}
+.topic-sort-busy {
+	font-size: var(--fs-s, 0.875rem);
+	color: var(--c-muted);
+}
+/* «🔕 Silenciado · Dejar de silenciar» under a topic's title. */
+.ps-topic-muted {
+	display: flex;
+	align-items: center;
+	gap: 0.2em;
+	margin: 0;
+	font-size: var(--fs-s, 0.875rem);
+	color: var(--c-muted);
+}
+.ps-topic-muted[hidden] {
+	display: none;
+}
+.ps-topic-unmute {
+	border: 0;
+	padding: 0;
+	background: none;
+	color: var(--c-accent);
+	font: inherit;
+	cursor: pointer;
+}
+@media (max-width: 768px) {
+	.topic-sort-card {
+		margin: 0;
+		width: 100vw;
+		max-width: none;
+		height: var(--app-vh, 100dvh);
+		max-height: none;
+		border: 0;
+		border-radius: 0;
+	}
+	.topic-sort-label,
+	.topic-sort-acts .btn {
+		min-height: 44px;
+	}
+}
+
+/* Actividad (#893 R-B): a project's heading with its «Marcar como leído»,
+   and the foot's «Marcar todo como leído» with its confirmation in line. */
+.acp-inbox-projrow {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+}
+.acp-inbox-projrow .acp-inbox-link {
+	font-size: var(--fs-s, 0.875rem);
+}
+.acp-ib-readall {
+	position: sticky;
+	bottom: 0;
+	margin-top: 12px;
+	padding: 10px 0 4px;
+	background: var(--c-surface);
+	border-top: 1px solid var(--c-border);
+}
+
+/* A question folded (#907 A5): ≤ 96 px — who and the question in two lines,
+   «Responder» beside it; the row opens the card in place. */
+.acp-ib-item.is-question.is-folded {
+	align-items: center;
+	max-height: 6rem;
+}
+.acp-ib-qline {
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--c-text);
+	font: inherit;
+	font-size: var(--fs-m, 0.9375rem);
+	line-height: 1.35;
+	text-align: left;
+	cursor: pointer;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+.acp-ib-qwho {
+	color: hsl(var(--acp-hue, 210) 55% 62%);
+	font-weight: 600;
+}
+.acp-ib-qanswer {
+	flex: none;
+	min-height: 44px;
+}
+.acp-ib-more-items {
+	display: block;
+	margin: 4px 0 8px 40px;
+	min-height: 44px;
+}

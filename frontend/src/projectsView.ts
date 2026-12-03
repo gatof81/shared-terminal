@@ -10,6 +10,7 @@
  *                             one of its read-only chats, the rail beside it
  *   #/projects/<pid>/tasks[/<id>]  the task board (taskBoard.ts), the rail beside it,
  *                             a task's detail over it (taskDetail.ts)
+ *   #/projects/<pid>/settings  «Ajustes del proyecto» (projectSettings.ts), the rail beside it
  *   #/projects/<pid>[/c/<cid>]/tools/…  Herramientas (toolsView.ts), over the
  *                             topic it was opened from
  *
@@ -81,6 +82,15 @@ import {
 	showRail,
 	topicTitle,
 } from "./projectRail.js";
+import {
+	placeSettingsHeader,
+	repaintSettings,
+	resetSettings,
+	secretCount,
+	settingsHeader,
+	settingsPage,
+	suspendSettings,
+} from "./projectSettings.js";
 import { mountRecents, renderRecents } from "./recentsView.js";
 import { pruneRecents, rememberVisit } from "./recentTopics.js";
 import {
@@ -99,6 +109,15 @@ import {
 	readProjectRoute,
 } from "./router.js";
 import { renderSessionList, sessionListLoaded } from "./sessionCore.js";
+import {
+	libraryHeader,
+	libraryPage,
+	placeLibraryHeader,
+	repaintLibrary,
+	resetLibrary,
+	suspendLibrary,
+} from "./sharedLibrary.js";
+import { releaseShared } from "./sharedStore.js";
 import { setTitlePage } from "./tabTitle.js";
 import { resetActions } from "./taskActions.js";
 import {
@@ -118,6 +137,7 @@ import {
 	resetTools,
 	showTools,
 } from "./toolsView.js";
+import { openTopicSort, resetTopicSort } from "./topicSort.js";
 import { button, el } from "./ui.js";
 
 const pageEl = document.getElementById("project-view");
@@ -158,6 +178,8 @@ async function loadProjects(): Promise<void> {
 	repaintRail();
 	repaintTopic();
 	repaintBoard();
+	repaintSettings();
+	repaintLibrary();
 	renderRecents();
 }
 
@@ -166,6 +188,8 @@ async function loadProjects(): Promise<void> {
 /** The sidebar's Proyectos (sessionCore.ts) marks the project on screen. */
 function renderSection(): void {
 	if (currentProject() !== shown) {
+		// Out of a project: its shared images leave memory (sharedStore.ts).
+		releaseShared();
 		setCurrentProject(shown);
 		if (sessionListLoaded()) renderSessionList();
 	}
@@ -284,6 +308,8 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	if (!pageEl) return;
 	// Before anything below hides it: its place is read as it leaves.
 	if (page !== "tasks") suspendBoard();
+	if (page !== "settings") suspendSettings();
+	if (page !== "shared") suspendLibrary();
 	if (page === "tools") liftPageEl();
 	else {
 		hideTools({ fromHistory: fromHistory() });
@@ -293,9 +319,17 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	// A phone's stack: the project's screen (the rail) → a topic / the board / the Archive.
 	document.body.classList.toggle(
 		"ps-on-topic",
-		topic !== null || page === "archive" || page === "tasks",
+		topic !== null ||
+			page === "archive" ||
+			page === "tasks" ||
+			page === "settings" ||
+			page === "shared",
 	);
-	showRail(r.projectId, topic, page === "archive" || page === "tasks" ? page : null);
+	showRail(
+		r.projectId,
+		topic,
+		page === "archive" || page === "tasks" || page === "shared" ? page : null,
+	);
 	if (topic) rememberTopic(r.projectId, topic);
 	// «Seguir donde estabas» (recentTopics.ts): a topic or Herramientas.
 	if (page === "conversation" || page === "tools")
@@ -327,6 +361,12 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 						? "topic"
 						: "other";
 		place(mainSlot, boardPage(r.projectId, r.taskId ?? null, opener));
+	} else if (page === "settings") {
+		suspendTopic();
+		place(mainSlot, settingsPage(r.projectId));
+	} else if (page === "shared") {
+		suspendTopic();
+		place(mainSlot, libraryPage(r.projectId));
 	} else {
 		suspendTopic();
 		place(mainSlot, homeEl);
@@ -353,7 +393,11 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 				? archiveHeader.querySelector<HTMLElement>(".pv-title")
 				: page === "tasks"
 					? boardHeaderEl().querySelector<HTMLElement>(".pv-title")
-					: homeTitle;
+					: page === "settings"
+						? settingsHeader.querySelector<HTMLElement>(".pv-title")
+						: page === "shared"
+							? libraryHeader.querySelector<HTMLElement>(".pv-title")
+							: homeTitle;
 		if (target?.offsetParent) target.focus({ preventScroll: true });
 		if (!projectsLoaded()) void loadProjects();
 	}
@@ -436,6 +480,8 @@ function paintSpace(): void {
 	document.body.classList.toggle("ps-gone", gone);
 	// A topic's or the Archive's title is its own page's.
 	if (shownPage === "tasks") setTitlePage("Tablero");
+	else if (shownPage === "settings") setTitlePage("Ajustes del proyecto");
+	else if (shownPage === "shared") setTitlePage("Biblioteca");
 	else if (!shownTopic && shownPage !== "archive") setTitlePage(name ?? "Proyecto");
 }
 
@@ -456,15 +502,21 @@ function placeSpace(): void {
 						? archiveHeader
 						: shownPage === "tasks"
 							? boardHeaderEl()
-							: shownTopic
-								? topicHeader
-								: railHead,
+							: shownPage === "settings"
+								? settingsHeader
+								: shownPage === "shared"
+									? libraryHeader
+									: shownTopic
+										? topicHeader
+										: railHead,
 				);
 			slot.hidden = shownPage === "tools";
 		}
 		placeTopicHeader(false);
 		placeArchiveHeader(false);
 		placeBoardHeader(false);
+		placeSettingsHeader(false);
+		placeLibraryHeader(false);
 	} else {
 		railSlot.replaceChildren();
 		if (railEl.firstChild !== railHead || railEl.childNodes.length !== 2)
@@ -477,6 +529,8 @@ function placeSpace(): void {
 		placeTopicHeader(true);
 		placeArchiveHeader(true);
 		placeBoardHeader(true);
+		placeSettingsHeader(true);
+		placeLibraryHeader(true);
 	}
 }
 
@@ -488,7 +542,10 @@ function leaveSpace(): void {
 	suspendTopic();
 	suspendArchive();
 	suspendBoard();
+	suspendSettings();
+	suspendLibrary();
 	railEl.remove();
+	settingsHeader.remove();
 	railSlot.replaceChildren();
 	topicHeader.remove();
 	archiveHeader.remove();
@@ -586,10 +643,18 @@ function leaveForSession(): void {
 }
 
 async function archiveFlow(pid: string, name: string): Promise<void> {
+	// Archiving deletes its secrets (the backend's trigger): said when it has
+	// some — and when the count could not be read, rather than say nothing.
+	const n = await secretCount(pid);
+	const secretsLine =
+		n === null
+			? "\n\nSe borran sus secretos, si tiene: los agentes dejan de recibirlos y no se pueden recuperar."
+			: n > 0
+				? `\n\nSe borran sus ${n === 1 ? "1 secreto" : `${n} secretos`}: los agentes dejan de recibirlos y no se pueden recuperar.`
+				: "";
 	const ok = await confirmDialog({
 		title: `Archivar ${name}`,
-		message:
-			"Deja de aparecer en la lista y no se puede deshacer desde la app. Sus agentes quedan sin proyecto; sus sesiones y su contexto no cambian.",
+		message: `Deja de aparecer en la lista y no se puede deshacer desde la app. Sus agentes quedan sin proyecto; sus sesiones y su contexto no cambian.${secretsLine}`,
 		confirmLabel: "Archivar",
 		cancelLabel: "Cancelar",
 	}).catch(() => false);
@@ -704,6 +769,7 @@ function wire(): void {
 	configureRail({
 		newProject: () => void openCreateProjectDialog(),
 		renameProject: (pid) => void renameFlow(pid, projectName(pid) ?? ""),
+		projectSettings: (pid) => navigateProject({ projectId: pid, page: "settings" }),
 		archiveProject: (pid) => void archiveFlow(pid, projectName(pid) ?? "este proyecto"),
 		newConversation: (pid) => void newConversationFlow(pid),
 		newAgent: (pid, opener) =>
@@ -717,6 +783,7 @@ function wire(): void {
 		agentMenu: (name, opener) => openAgentMenu(name, opener, { terminal: false }),
 		openWork: (w) => openTools({ agent: w.agent, work: w.id, tool: "git" }),
 		deleteTopic: (c) => deleteTopic(c),
+		sortConversations: (pid, opener) => openTopicSort(pid, opener),
 	});
 	// Pendientes and «Revisar interrupción» lead into a topic, or into the
 	// Archive's chat the message belongs to: the previous Project Chat, or the
@@ -845,11 +912,15 @@ export function resetProjects(): void {
 	resetTopic();
 	resetArchive();
 	resetBoard();
+	resetSettings();
+	resetTopicSort();
+	resetLibrary();
 	resetTasks();
 	resetActions();
 	resetTools();
 	resetInboxPanel();
 	resetInbox();
+	releaseShared();
 	resetReplyNotice();
 	entryDepth = null;
 	homeFocus = null;

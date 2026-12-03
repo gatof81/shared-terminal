@@ -761,6 +761,23 @@
 	}
 }
 
+/* H23: «Trabajo simultáneo» and each field's own save state. */
+.acp-set-sub {
+  margin: 0.75rem 0 0.25rem;
+  font-size: var(--fs-xs, 0.8125rem);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c-muted);
+}
+.acp-field-state {
+  font-size: var(--fs-s, 0.875rem);
+  color: var(--c-muted);
+}
+.acp-field-state:empty {
+  display: none;
+}
+
 /* Long names in the composer's menus (#907 A7 / mejora 5). The «+» menu:
    one shape for every row — face, the name on the first line, the state on
    the second, cut with «…» — and a fixed height (40 fine, 44 on touch). */

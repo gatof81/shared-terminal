@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import {
+	downloadName,
+	formatBytes,
+	kindOf,
+	parseSharedLine,
+	personParts,
+	refFor,
+	refsAsText,
+	sharedIdOf,
+	withRefs,
+} from "./sharedRefs.js";
+
+describe("sharedIdOf", () => {
+	it("takes only shared:<positive integer>", () => {
+		expect(sharedIdOf("shared:12")).toBe(12);
+		expect(sharedIdOf("shared:0")).toBeNull();
+		expect(sharedIdOf("shared:01")).toBeNull();
+		expect(sharedIdOf("shared:1a")).toBeNull();
+		expect(sharedIdOf(" shared:1")).toBeNull();
+		expect(sharedIdOf("https://x/shared:1")).toBeNull();
+	});
+});
+
+describe("parseSharedLine", () => {
+	it("reads an image and a file reference on a line of their own", () => {
+		expect(parseSharedLine("![login.png](shared:3)")).toEqual({
+			id: 3,
+			name: "login.png",
+			image: true,
+		});
+		expect(parseSharedLine("  [informe.pdf](shared:4) ")).toEqual({
+			id: 4,
+			name: "informe.pdf",
+			image: false,
+		});
+	});
+	it("refuses a reference inside a sentence", () => {
+		expect(parseSharedLine("mirá ![x](shared:3)")).toBeNull();
+		expect(parseSharedLine("![x](shared:3) y esto")).toBeNull();
+	});
+});
+
+describe("personParts", () => {
+	it("is null without a reference line (the body as always)", () => {
+		expect(personParts("hola ![x](shared:1) chau")).toBeNull();
+	});
+	it("splits text and files; blank lines between references are one group", () => {
+		const body = "Probá con estas\n\n![a.png](shared:1)\n\n![b.png](shared:2)\n[c.pdf](shared:3)";
+		expect(personParts(body)).toEqual([
+			{ kind: "text", text: "Probá con estas" },
+			{
+				kind: "refs",
+				refs: [
+					{ id: 1, name: "a.png", image: true },
+					{ id: 2, name: "b.png", image: true },
+					{ id: 3, name: "c.pdf", image: false },
+				],
+			},
+		]);
+	});
+	it("only references (a message of attachments alone)", () => {
+		expect(personParts("![a.png](shared:1)")).toEqual([
+			{ kind: "refs", refs: [{ id: 1, name: "a.png", image: true }] },
+		]);
+	});
+	it("keeps text after the files, with its own blank lines", () => {
+		expect(personParts("[a.txt](shared:1)\n\nfin\n\n  sangría")).toEqual([
+			{ kind: "refs", refs: [{ id: 1, name: "a.txt", image: false }] },
+			{ kind: "text", text: "fin\n\n  sangría" },
+		]);
+	});
+});
+
+describe("references written by the composer", () => {
+	it("an image is ![name], anything else [name]; brackets cannot end it", () => {
+		expect(refFor({ id: 5, name: "a.png", mime: "image/png" })).toBe("![a.png](shared:5)");
+		expect(refFor({ id: 6, name: "x [1].pdf", mime: "application/pdf" })).toBe(
+			"[x (1).pdf](shared:6)",
+		);
+		expect(parseSharedLine(refFor({ id: 6, name: "x]\n(y).md", mime: "text/markdown" }))).toEqual({
+			id: 6,
+			name: "x) (y).md",
+			image: false,
+		});
+	});
+	it("go after a blank line, one per line; alone without text", () => {
+		expect(withRefs("hola  \n", ["![a](shared:1)", "[b](shared:2)"])).toBe(
+			"hola\n\n![a](shared:1)\n[b](shared:2)",
+		);
+		expect(withRefs("  ", ["[b](shared:2)"])).toBe("[b](shared:2)");
+		expect(withRefs("hola", [])).toBe("hola");
+	});
+});
+
+describe("compact text", () => {
+	it("a reference reads «🖼 alt» / «📄 name»", () => {
+		expect(refsAsText("mirá ![login](shared:1) y [r.pdf](shared:2)")).toBe(
+			"mirá 🖼 login y 📄 r.pdf",
+		);
+	});
+});
+
+describe("types and names", () => {
+	it("kind by extension", () => {
+		expect(kindOf("a.PNG")).toBe("image");
+		expect(kindOf("a.log")).toBe("text");
+		expect(kindOf("a.json")).toBe("json");
+		expect(kindOf("a.zip")).toBe("zip");
+		expect(kindOf("constructor")).toBe("other");
+	});
+	it("a download keeps a file name, an alt gets compartido-<id>.<ext>", () => {
+		expect(downloadName({ id: 3, name: "login.png" }, "image/png")).toBe("login.png");
+		expect(downloadName({ id: 3, name: "Pantalla de login" }, "image/png")).toBe(
+			"compartido-3.png",
+		);
+		expect(downloadName({ id: 4, name: "r.md" }, "text/markdown")).toBe("r.md");
+		expect(downloadName({ id: 4, name: "../x" }, "text/plain")).toBe("compartido-4");
+	});
+	it("sizes with a decimal comma", () => {
+		expect(formatBytes(340 * 1024)).toBe("340 KB");
+		expect(formatBytes(2.3 * 1024 * 1024)).toBe("2,3 MB");
+		expect(formatBytes(25 * 1024 * 1024)).toBe("25 MB");
+		expect(formatBytes(512)).toBe("512 B");
+	});
+});

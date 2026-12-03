@@ -1106,6 +1106,23 @@ export async function unsubscribePush(endpoint: string): Promise<void> {
 	if (!res.ok) throw new Error(`Failed to unsubscribe from notifications (${res.status})`);
 }
 
+/** The notice kinds a push subscription takes (#893 R-B); the server keeps them per subscription. */
+export type PushKind = "question" | "uncertain" | "goal" | "session";
+export type PushPrefs = Record<PushKind, boolean>;
+
+async function pushPrefsRequest(method: string, body: unknown): Promise<PushPrefs> {
+	const res = await apiFetch("/push/preferences", { method, body: JSON.stringify(body) });
+	const out = (await res.json().catch(() => ({}))) as Partial<PushPrefs> & { error?: string };
+	if (!res.ok || typeof out.question !== "boolean")
+		throw Object.assign(new Error(out.error ?? `HTTP ${res.status}`), { status: res.status });
+	return out as PushPrefs;
+}
+/** This device's kinds (POST: its endpoint goes in the body, never in a URL). 404: not this account's. */
+export const getPushPrefs = (endpoint: string) => pushPrefsRequest("POST", { endpoint });
+/** Changes some kinds of this device's subscription; the answer is the whole set. */
+export const patchPushPrefs = (endpoint: string, prefs: Partial<PushPrefs>) =>
+	pushPrefsRequest("PATCH", { endpoint, ...prefs });
+
 // ── Admin (#241) ────────────────────────────────────────────────────────────
 //
 // Shapes mirror the backend's `routes.ts` admin endpoints. All admin
@@ -2032,6 +2049,8 @@ export interface AcpConversation {
 	lastActivityAt: string;
 	archivedAt: string | null;
 	readAt: string | null;
+	/** Silenced (v33): its results leave Pendientes' Actividad; questions and interruptions do not. */
+	mutedAt?: string | null;
 	recipients: { agents: string[] } | { team: true } | null;
 	unread?: number;
 	needsAction?: boolean;
@@ -2039,7 +2058,12 @@ export interface AcpConversation {
 
 /** GET /api/acp/inbox: the global attention (§4b Inbox). */
 export interface AcpInbox {
+	/** The badge: questions + interrupted + tasks awaiting the person, from the real totals. */
 	count: number;
+	/** The real sizes (each list below is a page of up to 200). */
+	totals?: { questions: number; interrupted: number; results: number; tasksAwaiting: number };
+	/** Per live project, its tasks in review with no reviewer (only the person approves them). */
+	tasksAwaiting?: Array<{ projectId: string; count: number }>;
 	action: {
 		questions: Array<AcpQuestion & { conversation_id: string | null; project_id: string | null }>;
 		interrupted: AcpMessage[];
@@ -2203,7 +2227,7 @@ export const acpProjectFeed = async (projectId: string, before?: number | null) 
 export const acpSend = (
 	to: string,
 	body: string,
-	opts: { conversationId: string; clientId?: string },
+	opts: { conversationId: string; clientId?: string; attachments?: number[] },
 ) =>
 	acpJson<AcpMessage>("/messages", {
 		method: "POST",
@@ -2212,6 +2236,7 @@ export const acpSend = (
 			body,
 			conversationId: opts.conversationId,
 			...(opts.clientId ? { clientId: opts.clientId } : {}),
+			...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
 		}),
 	});
 export const acpConversationFeed = async (id: string, before?: number | null) =>
@@ -2252,6 +2277,47 @@ export const acpEmptyProjectArchive = (projectId: string) =>
 /** Empties an agent's individual chat history (its direct messages). */
 export const acpEmptyAgentArchive = (name: string) =>
 	acpJson<ArchiveEmptied>(`/agents/${encodeURIComponent(name)}/archive`, { method: "DELETE" });
+/** Why a topic of a batch was left as it was (docs/ACP_AGENTS.md §4b Batches). */
+export type SkipReason =
+	| "message-active"
+	| "question-open"
+	| "work-open"
+	| "task-open"
+	| "not-found"
+	| "not-archived"
+	| "retry"
+	| "not-uncertain";
+export interface BatchSkip {
+	id: string;
+	reasons: SkipReason[];
+	/** With `task-open`: the open tasks that name the topic. */
+	taskIds?: number[];
+}
+export interface BatchResult<T = string> {
+	done: T[];
+	skipped: Array<Omit<BatchSkip, "id"> & { id: T }>;
+}
+const batch = <T = string>(path: string, body: unknown) =>
+	acpJson<BatchResult<T>>(path, { method: "POST", body: JSON.stringify(body) });
+export const acpArchiveMany = (ids: string[]) => batch("/conversations/archive", { ids });
+export const acpDeleteMany = (ids: string[]) => batch("/conversations/delete", { ids });
+/** «Marcar como leído» of a project, or of every one: up to what each topic lists now. */
+export const acpReadAll = (projectId?: string) =>
+	batch("/conversations/read", projectId ? { projectId } : {});
+/** «Dar por revisadas»: these interruptions, or every one not reviewed yet. */
+export const acpReviewMany = (which: number[] | "all") =>
+	batch<number>("/messages/review", which === "all" ? { all: true } : { ids: which });
+/** «Marcar como leídas» of the topics named: each up to what it lists (never now). */
+export const acpReadMany = (ids: string[]) => batch("/conversations/read", { ids });
+export const acpMuteMany = (ids: string[], muted: boolean) =>
+	batch("/conversations/mute", { ids, muted });
+export const acpMute = (id: string, muted: boolean) =>
+	acpJson<AcpConversation>(
+		`/conversations/${encodeURIComponent(id)}/${muted ? "mute" : "unmute"}`,
+		{
+			method: "POST",
+		},
+	);
 /** The read mark: the newest event time the reader saw (the server keeps the max). */
 export const acpReadConversation = (id: string, at: string) =>
 	acpJson<AcpConversation>(`/conversations/${encodeURIComponent(id)}/read`, {
@@ -2267,6 +2333,7 @@ export const acpPost = (
 	to: string[] | "team",
 	body: string,
 	clientId: string,
+	attachments: number[] = [],
 ) =>
 	acpJson<{ messages: AcpMessage[]; replayed?: boolean }>("/messages", {
 		method: "POST",
@@ -2275,9 +2342,110 @@ export const acpPost = (
 			...(to === "team" ? { team: true } : { to }),
 			body,
 			clientId,
+			...(attachments.length ? { attachments } : {}),
 		}),
 	});
 export const acpInbox = () => acpJson<AcpInbox>("/inbox");
+
+// ── Shared files (#894 R-C) ──────────────────────────────────────────────────
+
+/** A shared file's record (`GET /shared/:id/meta`, a library row, an upload's answer). */
+export interface AcpSharedFile {
+	id: number;
+	/** `shared:<id>`: what a message names it by. */
+	ref: string;
+	name: string;
+	mime: string;
+	size: number;
+	projectId: string | null;
+	messageId: number | null;
+	conversationId: string | null;
+	/** The agent that shared it; null = the person. */
+	author: string | null;
+	createdAt: string;
+}
+
+/**
+ * A shared file's content. The backend always answers it as a download
+ * (`attachment`, sandboxed): the app builds the blob URL itself. A refusal
+ * keeps its status (404 = deleted, foreign or missing; 429 = the read limit).
+ */
+/**
+ * The person's upload of one file (an attachment), with its progress: XHR,
+ * since fetch reports no upload progress. `X-ST-Upload: 1` makes the
+ * multipart a preflighted request (the backend's CSRF guard). A refusal
+ * keeps `status`, `code` and the body (`quota-exceeded` brings its usage).
+ */
+export function acpUploadShared(
+	file: File,
+	conversationId: string | null,
+	onProgress: (percent: number) => void,
+): { done: Promise<AcpSharedFile>; abort: () => void } {
+	const xhr = new XMLHttpRequest();
+	const sentAuth = _loggedIn;
+	const sentEpoch = authEpoch;
+	const done = new Promise<AcpSharedFile>((resolve, reject) => {
+		const q = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : "";
+		xhr.open("POST", `${API_BASE}/acp/shared${q}`);
+		xhr.withCredentials = true;
+		xhr.setRequestHeader("X-ST-Upload", "1");
+		xhr.upload.addEventListener("progress", (e) => {
+			if (e.lengthComputable) onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+		});
+		xhr.addEventListener("load", () => {
+			let body: Record<string, unknown> = {};
+			try {
+				body = JSON.parse(xhr.responseText) as Record<string, unknown>;
+			} catch {
+				/* not JSON: the status says it */
+			}
+			if (xhr.status >= 200 && xhr.status < 300) {
+				onProgress(100);
+				resolve(body as unknown as AcpSharedFile);
+				return;
+			}
+			// The same stale-cookie rule as apiFetch.
+			if (sentAuth && xhr.status === 401 && _loggedIn && sentEpoch === authEpoch) {
+				setAuthMirror(false, false, false);
+				window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+			}
+			const code = typeof body.error === "string" ? body.error : null;
+			reject(Object.assign(new ApiCodeError(`HTTP ${xhr.status}`, code, xhr.status), { body }));
+		});
+		xhr.addEventListener("error", () => reject(new Error("network")));
+		xhr.addEventListener("abort", () => reject(new Error("aborted")));
+		const fd = new FormData();
+		fd.append("file", file, file.name);
+		xhr.send(fd);
+	});
+	return { done, abort: () => xhr.abort() };
+}
+
+/** A page of the project's Biblioteca: newest first, ≤ 50; `nextBefore` null = the last. */
+export interface AcpSharedPage {
+	items: Array<AcpSharedFile & { conversationTitle: string | null }>;
+	nextBefore: number | null;
+}
+export const acpSharedLibrary = (projectId: string, before: number | null) =>
+	acpJson<AcpSharedPage>(
+		`/projects/${encodeURIComponent(projectId)}/shared${before ? `?before=${before}` : ""}`,
+	);
+/** Logical deletion (the person's): out of the library and of every message that shows it. */
+export const acpDeleteShared = (id: number) =>
+	acpJson<unknown>(`/shared/${id}`, { method: "DELETE" });
+
+export async function fetchSharedBlob(id: number): Promise<Blob> {
+	const res = await apiFetch(`/acp/shared/${id}`);
+	if (!res.ok) {
+		const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+		throw new ApiCodeError(
+			`HTTP ${res.status}`,
+			typeof body.error === "string" ? body.error : null,
+			res.status,
+		);
+	}
+	return res.blob();
+}
 export const acpWorks = () => acpJson<AcpWork[]>("/works");
 /** A page of the project's board: the first, or the next of the open / the done tasks. */
 export const acpTasks = (
@@ -2343,6 +2511,29 @@ export const acpLogin = (name: string, methodId: string) =>
 		method: "POST",
 		body: JSON.stringify({ methodId }),
 	});
+/** A project secret as the person sees it: a name and times, never a value (#892). */
+export interface ProjectSecret {
+	name: string;
+	createdAt: string;
+	updatedAt: string;
+}
+const secretsPath = (projectId: string, name?: string) =>
+	`/projects/${encodeURIComponent(projectId)}/secrets${name ? `/${encodeURIComponent(name)}` : ""}`;
+export const acpSecrets = (projectId: string) => acpJson<ProjectSecret[]>(secretsPath(projectId));
+/** 409 `secret-exists` / `too-many-secrets`; 400 `invalid-name` / `reserved-name` / `invalid-value`. */
+export const acpCreateSecret = (projectId: string, name: string, value: string) =>
+	acpJson<ProjectSecret>(secretsPath(projectId), {
+		method: "POST",
+		body: JSON.stringify({ name, value }),
+	});
+/** 404 `secret-not-found` (deleted elsewhere). */
+export const acpReplaceSecret = (projectId: string, name: string, value: string) =>
+	acpJson<ProjectSecret>(secretsPath(projectId, name), {
+		method: "PUT",
+		body: JSON.stringify({ value }),
+	});
+export const acpDeleteSecret = (projectId: string, name: string) =>
+	acpJson<unknown>(secretsPath(projectId, name), { method: "DELETE" });
 export const acpRuntimes = () => acpJson<{ default: string; available: string[] }>("/runtimes");
 
 /** `/ws/acp`: the owner's message rows and agent activity, live. */

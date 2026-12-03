@@ -14,6 +14,41 @@
 .dialog-body .modal-hint {
   margin-bottom: 0;
 }
+/* alertDialog's lines: a reason and where to act on it. */
+.dialog-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.dialog-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  font-size: var(--fs-s, 0.875rem);
+}
+.dialog-line-link {
+  flex: none;
+  min-height: 28px;
+  padding: 0 0.25rem;
+  border: 0;
+  background: none;
+  color: var(--c-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.dialog-line-link:hover {
+  text-decoration: underline;
+}
+@media (max-width: 768px) {
+  .dialog-line-link {
+    min-height: 44px;
+  }
+}
 .dialog-require input {
   font-family: var(--font-mono);
 }

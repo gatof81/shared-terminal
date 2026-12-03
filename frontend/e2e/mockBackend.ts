@@ -14,6 +14,7 @@
  * Shapes mirror `src/api.ts`; keep them in step when the API changes.
  */
 
+import { deflateSync } from "node:zlib";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 
 // ── Seed data ───────────────────────────────────────────────────────────────
@@ -169,6 +170,8 @@ export interface MockConversation {
 	archivedAt: string | null;
 	readAt: string | null;
 	recipients: { agents: string[] } | { team: true } | null;
+	/** Silenced (v33). */
+	mutedAt?: string | null;
 }
 
 /** A task as a read answers it (docs/ACP_AGENTS.md §4c), derived state included as data. */
@@ -218,6 +221,55 @@ export interface MockProject {
 	createdAt: string;
 	/** Archived like the backend: out of the list, its feed still answers. */
 	archivedAt?: string | null;
+}
+
+/** A shared file (#894 R-C, docs/ACP_AGENTS.md §4e): its record and its bytes. */
+export interface MockShared {
+	id: number;
+	name: string;
+	mime: string;
+	projectId: string | null;
+	messageId: number | null;
+	conversationId: string | null;
+	/** The agent that shared it; null = the person. */
+	author: string | null;
+	createdAt: string;
+	deleted: boolean;
+	content: Buffer;
+}
+
+function crc32(buf: Buffer): number {
+	let c = ~0;
+	for (const b of buf) {
+		c ^= b;
+		for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+	}
+	return ~c >>> 0;
+}
+
+/** A real PNG of one colour (`w`×`h`): the shared images the thread draws. */
+export function solidPng(w: number, h: number, rgb: [number, number, number]): Buffer {
+	const chunk = (type: string, data: Buffer) => {
+		const len = Buffer.alloc(4);
+		len.writeUInt32BE(data.length);
+		const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
+		const crc = Buffer.alloc(4);
+		crc.writeUInt32BE(crc32(td));
+		return Buffer.concat([len, td, crc]);
+	};
+	const ihdr = Buffer.alloc(13);
+	ihdr.writeUInt32BE(w, 0);
+	ihdr.writeUInt32BE(h, 4);
+	ihdr[8] = 8;
+	ihdr[9] = 2;
+	const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(w).fill(rgb).flat())]);
+	const raw = Buffer.concat(Array(h).fill(row));
+	return Buffer.concat([
+		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+		chunk("IHDR", ihdr),
+		chunk("IDAT", deflateSync(raw)),
+		chunk("IEND", Buffer.alloc(0)),
+	]);
 }
 
 function seedSessions(): MockSession[] {
@@ -393,6 +445,10 @@ export class MockBackend {
 	fs: FsDir = seedFs();
 	/** Which push/notification shape the server reports. */
 	pushEnabled = false;
+	/** Push subscriptions by endpoint, with their notice kinds (#893 R-B). */
+	pushSubs = new Map<string, Record<string, boolean>>();
+	/** Every PATCH /push/preferences body. */
+	pushPrefWrites: Array<Record<string, unknown>> = [];
 	requests: Array<{ method: string; path: string }> = [];
 	/** Bodies of `PATCH /admin/sessions/:id/resources`. */
 	resourcePatches: Array<Record<string, unknown>> = [];
@@ -428,6 +484,10 @@ export class MockBackend {
 	acpQuestions: Array<Record<string, unknown>> = [];
 	/** Reasons of the next topic deletions' 409 `in-use` (besides a message in course). */
 	convInUse: string[] = [];
+	/** The batch routes' calls (#893 R-B), with their bodies. */
+	batchCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+	/** The page size of each /inbox list (the backend's 200). */
+	inboxPage = 200;
 	/** Activity events per message id the feeds return. */
 	acpActivity: Record<string, Array<Record<string, unknown>>> = {};
 	acpSockets: WebSocketRoute[] = [];
@@ -447,6 +507,26 @@ export class MockBackend {
 	acpWorks: Array<Record<string, unknown>> = [];
 	/** Every Files / Git request that named a work (`<rest>?work=<id>`), in order. */
 	workReads: string[] = [];
+	/** Shared files (none until `enableShared()`). */
+	sharedFiles: MockShared[] = [];
+	/** Statuses `GET /acp/shared/:id` answers instead of the content, by id (e.g. 500). */
+	sharedFailures = new Map<number, number>();
+	/**
+	 * `POST /acp/shared` answers for a file name instead of storing it (a
+	 * refusal: `{status, body}`), and how long every upload is held (ms).
+	 */
+	uploadRefusals = new Map<string, { status: number; body: Record<string, unknown> }>();
+	uploadDelayMs = 0;
+	/** Every upload the app made: its name, its scope and its `X-ST-Upload`. */
+	uploads: Array<{ name: string; conversationId: string | null; header: string | null }> = [];
+	/** Every `attachments` a `POST /acp/messages` carried, with its body. */
+	postedAttachments: Array<{ ids: number[]; body: string }> = [];
+	/** Every `DELETE /acp/shared/:id` the app made, in order. */
+	sharedDeletes: number[] = [];
+	/** A status the library answers instead of its page (0: normal). */
+	libraryFailure = 0;
+	/** Every `GET /acp/shared/:id` the app made, in order. */
+	sharedReads: number[] = [];
 	/** v29 tasks (none until `enableTasks()`). */
 	acpTasks: MockTask[] = [];
 	/** Done tasks a page of the board carries (the real page: 50). */
@@ -455,6 +535,12 @@ export class MockBackend {
 	taskEvents = new Map<number, Array<Record<string, unknown>>>();
 	/** Every PATCH / budget body the app sent, in order. */
 	taskWrites: Array<Record<string, unknown>> = [];
+	/** Project secrets (#892): names and times per project; values only in `secretWrites`. */
+	projectSecrets = new Map<string, Array<{ name: string; createdAt: string; updatedAt: string }>>();
+	/** Every secret write, with the value sent (a test checks it never shows). */
+	secretWrites: Array<{ method: string; name: string; value?: string }> = [];
+	/** Answer the next secrets read with this status (an error state). */
+	secretsReadFails = 0;
 	private eventSeq = 0;
 	private taskSeq = 19;
 	private convCreations = new Map<string, string>();
@@ -1234,10 +1320,130 @@ export class MockBackend {
 			).length;
 		return {
 			...c,
+			mutedAt: c.mutedAt ?? null,
 			lastActivityAt: times.filter(Boolean).sort().at(-1)!,
 			unread,
 			needsAction: false,
 		};
+	}
+
+	/** What keeps a topic in use (the backend's BUSY), with the open tasks naming it. */
+	private busyOf(c: MockConversation): { reasons: string[]; taskIds?: number[] } {
+		const reasons: string[] = [];
+		const mine = this.acpMessages.filter((m) => m.conversation_id === c.id);
+		if (mine.some((m) => m.state === "pending" || m.state === "running"))
+			reasons.push("message-active");
+		if (
+			this.acpQuestions.some((q) => q.state === "open" && mine.some((m) => m.id === q.message_id))
+		)
+			reasons.push("question-open");
+		for (const r of this.convInUse) if (!reasons.includes(r) && r !== "task-open") reasons.push(r);
+		const taskIds = this.acpTasks
+			.filter((t) => t.conversationId === c.id && t.status !== "done")
+			.map((t) => t.id)
+			.sort((a, b) => a - b);
+		if (taskIds.length || this.convInUse.includes("task-open")) reasons.push("task-open");
+		return taskIds.length ? { reasons, taskIds } : { reasons };
+	}
+
+	/** The batch routes of topics (#893 R-B): `{done, skipped: [{id, reasons, taskIds?}]}`. */
+	private async handleBatches(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		if (method !== "POST") return false;
+		const m = /^\/acp\/conversations\/(archive|delete|read|mute)$/.exec(path);
+		const review = path === "/acp/messages/review";
+		if (!m && !review) return false;
+		const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+		this.batchCalls.push({ path, body });
+		if (review) {
+			const all = body.all === true;
+			const ids = all
+				? this.acpMessages.filter((x) => x.state === "uncertain" && !x.reviewed_at).map((x) => x.id)
+				: ((body.ids as number[]) ?? []);
+			const done: number[] = [];
+			const skipped: Array<{ id: number; reasons: string[] }> = [];
+			for (const id of ids) {
+				const x = this.acpMessages.find((y) => y.id === id);
+				if (!x) skipped.push({ id, reasons: ["not-found"] });
+				else if (x.state !== "uncertain" || x.reviewed_at)
+					skipped.push({ id, reasons: ["not-uncertain"] });
+				else {
+					x.reviewed_at = iso(1798);
+					done.push(id);
+					this.pushAcp({ type: "message", message: x });
+				}
+			}
+			await json(200, { done, skipped });
+			return true;
+		}
+		if (m![1] === "mute") {
+			const done: string[] = [];
+			const skipped: Array<{ id: string; reasons: string[] }> = [];
+			for (const id of (body.ids as string[]) ?? []) {
+				const c = this.acpConversations.find((x) => x.id === id);
+				if (!c) {
+					skipped.push({ id, reasons: ["not-found"] });
+					continue;
+				}
+				c.mutedAt = body.muted ? (c.mutedAt ?? iso(1796)) : null;
+				done.push(id);
+				this.pushConversation(c.id);
+			}
+			await json(200, { done, skipped });
+			return true;
+		}
+		if (m![1] === "read") {
+			const pid = typeof body.projectId === "string" ? body.projectId : null;
+			const named = Array.isArray(body.ids) ? new Set(body.ids as string[]) : null;
+			const done: string[] = [];
+			const skipped: Array<{ id: string; reasons: string[] }> = [];
+			for (const id of named ?? [])
+				if (!this.acpConversations.some((c) => c.id === id && !c.archivedAt))
+					skipped.push({ id, reasons: ["not-found"] });
+			for (const c of this.acpConversations) {
+				if (c.archivedAt || (pid && c.projectId !== pid) || (named && !named.has(c.id))) continue;
+				const v = this.convView(c);
+				if (!v.unread) continue;
+				c.readAt = v.lastActivityAt;
+				done.push(c.id);
+				this.pushConversation(c.id);
+			}
+			await json(200, { done, skipped });
+			return true;
+		}
+		const done: string[] = [];
+		const skipped: Array<{ id: string; reasons: string[]; taskIds?: number[] }> = [];
+		for (const id of (body.ids as string[]) ?? []) {
+			const c = this.acpConversations.find((x) => x.id === id);
+			if (!c) {
+				skipped.push({ id, reasons: ["not-found"] });
+				continue;
+			}
+			if (m![1] === "delete" && !c.archivedAt) {
+				skipped.push({ id, reasons: ["not-archived"] });
+				continue;
+			}
+			const busy = this.busyOf(c);
+			if (busy.reasons.length) {
+				skipped.push({ id, ...busy });
+				continue;
+			}
+			done.push(id);
+			if (m![1] === "archive") {
+				c.archivedAt ??= iso(1795);
+				this.pushConversation(c.id);
+			} else {
+				this.acpMessages = this.acpMessages.filter((x) => x.conversation_id !== c.id);
+				this.acpConversations = this.acpConversations.filter((x) => x.id !== c.id);
+				this.pushAcp({ type: "deleted", conversationId: c.id, projectId: c.projectId });
+			}
+		}
+		await json(200, { done, skipped });
+		return true;
 	}
 
 	/** Push a topic's view live (as the backend does on create / rename / archive / read / post). */
@@ -1298,7 +1504,7 @@ export class MockBackend {
 			await json(201, { ...this.convView(c), replayed: false });
 			return true;
 		}
-		const one = /^\/acp\/conversations\/([^/]+)(?:\/(archive|read|feed))?$/.exec(path);
+		const one = /^\/acp\/conversations\/([^/]+)(?:\/(archive|read|feed|mute|unmute))?$/.exec(path);
 		if (!one) return false;
 		const c = this.acpConversations.find((x) => x.id === decodeURIComponent(one[1]!));
 		if (!c) {
@@ -1331,7 +1537,15 @@ export class MockBackend {
 			}
 			c.title = title;
 		} else if (one[2] === "archive" && method === "POST") {
+			const busy = this.busyOf(c);
+			if (!c.archivedAt && busy.reasons.length) {
+				this.batchCalls.push({ path, body: {} });
+				await json(409, { error: "in-use", ...busy });
+				return true;
+			}
 			c.archivedAt ??= iso(1795);
+		} else if ((one[2] === "mute" || one[2] === "unmute") && method === "POST") {
+			c.mutedAt = one[2] === "mute" ? (c.mutedAt ?? iso(1796)) : null;
 		} else if (one[2] === "read" && method === "POST") {
 			const at = String((JSON.parse(req.postData() ?? "{}") as { at?: string }).at ?? "");
 			this.readMarks[c.id] = [...(this.readMarks[c.id] ?? []), at];
@@ -1393,6 +1607,204 @@ export class MockBackend {
 	}
 
 	/** The project routes (P3a). Null: not a project path. */
+	// ── Shared files (#894 R-C) ──
+
+	/** The record as the API answers it (`sharedView`). */
+	sharedView(f: MockShared) {
+		return {
+			id: f.id,
+			ref: `shared:${f.id}`,
+			name: f.name,
+			mime: f.mime,
+			size: f.content.length,
+			projectId: f.projectId,
+			messageId: f.messageId,
+			conversationId: f.conversationId,
+			author: f.author,
+			createdAt: f.createdAt,
+		};
+	}
+
+	addShared(f: Partial<MockShared> & { name: string; mime: string; content: Buffer }): MockShared {
+		const row: MockShared = {
+			id: (this.sharedFiles.at(-1)?.id ?? 0) + 1,
+			projectId: PROJECT_IDS.hz,
+			messageId: null,
+			conversationId: null,
+			author: null,
+			createdAt: iso(1000 + this.sharedFiles.length),
+			deleted: false,
+			...f,
+		};
+		this.sharedFiles.push(row);
+		return row;
+	}
+
+	/**
+	 * «Mejoras del backend» (needs `enableConversations()`) with files: the
+	 * person's post with two images (one deleted since), and @dev's answer
+	 * with an image, a strip of five and a card of each type.
+	 */
+	enableShared(): void {
+		const conv = CONV_IDS.backend;
+		const img = (
+			name: string,
+			w: number,
+			h: number,
+			rgb: [number, number, number],
+			author: string | null,
+		) =>
+			this.addShared({
+				name,
+				mime: "image/png",
+				content: solidPng(w, h, rgb),
+				author,
+				conversationId: conv,
+			});
+		const file = (name: string, mime: string, text: string) =>
+			this.addShared({
+				name,
+				mime,
+				content: Buffer.from(text),
+				author: "dev",
+				conversationId: conv,
+			});
+		const shot = img("login-error.png", 64, 40, [200, 60, 60], "dev");
+		const mine = img("login-ok.png", 40, 40, [60, 160, 90], null);
+		const gone = img("viejo.png", 40, 40, [90, 90, 90], null);
+		gone.deleted = true;
+		const md = file(
+			"informe.md",
+			"text/markdown",
+			"# Informe\n\nEl login falla con **401**.\n\n- paso 1\n- paso 2\n",
+		);
+		const json = file("datos.json", "application/json", '{"ok":false,"code":401,"items":[1,2]}');
+		const log = file("server.log", "text/plain", "10:00 start\n10:01 GET /login 401\n");
+		const pdf = file("informe.pdf", "application/pdf", "%PDF-1.4\n%%EOF\n");
+		const zip = file("export.zip", "application/zip", "PK\u0005\u0006");
+		const strip = [
+			shot,
+			img("paso-2.png", 40, 64, [60, 90, 200], "dev"),
+			img("paso-3.png", 64, 64, [200, 160, 40], "dev"),
+			img("paso-4.png", 48, 32, [140, 60, 180], "dev"),
+			img("paso-5.png", 32, 48, [40, 170, 170], "dev"),
+		];
+		this.addAcpMessage({
+			to_id: "dev",
+			body: `@dev probá con estas capturas\n\n![login-ok.png](shared:${mine.id})\n![viejo.png](shared:${gone.id})`,
+			state: "done",
+			result_text:
+				`Reproduje el error:\n\n![Pantalla de login con el error](shared:${shot.id})\n\n` +
+				`Los pasos:\n\n${strip.map((f) => `![${f.name}](shared:${f.id})`).join(" ")}\n\n` +
+				`Detalle: [${md.name}](shared:${md.id}), [${json.name}](shared:${json.id}), ` +
+				`[${log.name}](shared:${log.id}), [${pdf.name}](shared:${pdf.id}) y [${zip.name}](shared:${zip.id}).`,
+			project_id: PROJECT_IDS.hz,
+			conversation_id: conv,
+			client_id: "shared-seed",
+			finished_at: iso(1100),
+		});
+	}
+
+	private async handleShared(
+		method: string,
+		path: string,
+		json: (status: number, body: unknown) => Promise<void>,
+		route: Route,
+	): Promise<boolean> {
+		const one = /^\/acp\/shared\/(\d+)(\/meta)?$/.exec(path);
+		if (one && method === "GET") {
+			const id = Number(one[1]);
+			const f = this.sharedFiles.find((x) => x.id === id && !x.deleted);
+			if (!one[2]) this.sharedReads.push(id);
+			const fail = this.sharedFailures.get(id);
+			if (fail) await json(fail, { error: fail === 429 ? "rate-limited" : "internal" });
+			else if (!f) await json(404, { error: "not-found" });
+			else if (one[2]) await json(200, this.sharedView(f));
+			else
+				await route.fulfill({
+					status: 200,
+					contentType: f.mime,
+					headers: { "content-disposition": `attachment; filename="${f.name}"` },
+					body: f.content,
+				});
+			return true;
+		}
+		if (path === "/acp/shared" && method === "POST") {
+			const req = route.request();
+			const buf = req.postDataBuffer() ?? Buffer.alloc(0);
+			// One part `file`: its name from the part's header, its bytes up to the boundary.
+			const head = /filename="([^"]*)"[^]*?\r\n\r\n/.exec(buf.toString("latin1"));
+			const name = Buffer.from(head?.[1] ?? "", "latin1").toString("utf8");
+			const start = head ? head.index + head[0].length : 0;
+			const end = buf.lastIndexOf("\r\n--");
+			const content = buf.subarray(start, end > start ? end : buf.length);
+			const conversationId = new URL(req.url()).searchParams.get("conversationId");
+			this.uploads.push({ name, conversationId, header: req.headers()["x-st-upload"] ?? null });
+			if (this.uploadDelayMs) await new Promise((r) => setTimeout(r, this.uploadDelayMs));
+			const refused = this.uploadRefusals.get(name);
+			if (refused) {
+				await json(refused.status, refused.body);
+				return true;
+			}
+			const conv = this.acpConversations.find((c) => c.id === conversationId);
+			const ext = name.split(".").pop()?.toLowerCase() ?? "";
+			const mime =
+				(
+					{
+						png: "image/png",
+						jpg: "image/jpeg",
+						pdf: "application/pdf",
+						md: "text/markdown",
+						json: "application/json",
+						zip: "application/zip",
+					} as Record<string, string>
+				)[ext] ?? "text/plain";
+			const row = this.addShared({
+				name,
+				mime,
+				content: Buffer.from(content),
+				projectId: conv?.projectId ?? null,
+				conversationId,
+				author: null,
+				createdAt: iso(1795),
+			});
+			await json(201, this.sharedView(row));
+			return true;
+		}
+		if (one && !one[2] && method === "DELETE") {
+			const f = this.sharedFiles.find((x) => x.id === Number(one[1]) && !x.deleted);
+			if (f) f.deleted = true;
+			this.sharedDeletes.push(Number(one[1]));
+			await (f ? route.fulfill({ status: 204 }) : json(404, { error: "not-found" }));
+			return true;
+		}
+		const lib = /^\/acp\/projects\/([^/]+)\/shared$/.exec(path);
+		if (lib && method === "GET") {
+			if (this.libraryFailure) {
+				await json(this.libraryFailure, { error: "internal" });
+				return true;
+			}
+			const q = new URL(route.request().url()).searchParams;
+			const before = Number(q.get("before") ?? Number.MAX_SAFE_INTEGER);
+			const limit = Math.min(50, Number(q.get("limit") ?? 50));
+			const pid = decodeURIComponent(lib[1]!);
+			const all = this.sharedFiles
+				.filter((f) => f.projectId === pid && !f.deleted && f.id < before)
+				.sort((a, b) => b.id - a.id);
+			const items = all.slice(0, limit).map((f) => ({
+				...this.sharedView(f),
+				conversationTitle:
+					this.acpConversations.find((c) => c.id === f.conversationId)?.title ?? null,
+			}));
+			await json(200, {
+				items,
+				nextBefore: all.length > limit ? (items.at(-1)?.id ?? null) : null,
+			});
+			return true;
+		}
+		return false;
+	}
+
 	private async handleProjects(
 		method: string,
 		path: string,
@@ -1443,6 +1855,7 @@ export class MockBackend {
 			if (!live) await json(404, { error: "project-not-found" });
 			else {
 				live.archivedAt = iso(0);
+				this.projectSecrets.delete(live.projectId);
 				for (const a of this.acpAgents) if (a.projectId === live.projectId) a.projectId = null;
 				await route.fulfill({ status: 204 });
 			}
@@ -1467,11 +1880,82 @@ export class MockBackend {
 		return true;
 	}
 
+	/** `/acp/projects/:pid/secrets[/:name]` (#892): the person's routes, as the backend answers them. */
+	private async handleSecrets(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+		route: Route,
+	): Promise<boolean> {
+		const reply = async (status: number, b: unknown) => {
+			await json(status, b);
+			return true;
+		};
+		const m = /^\/acp\/projects\/([^/]+)\/secrets(?:\/([^/]+))?$/.exec(path);
+		if (!m) return false;
+		const pid = decodeURIComponent(m[1]!);
+		const name = m[2] === undefined ? null : decodeURIComponent(m[2]);
+		if (!this.projects.some((p) => p.projectId === pid && !p.archivedAt)) {
+			await json(404, { error: "project-not-found" });
+			return true;
+		}
+		const list = this.projectSecrets.get(pid) ?? [];
+		this.projectSecrets.set(pid, list);
+		const body = (req.postDataJSON() ?? {}) as { name?: unknown; value?: unknown };
+		const badValue = (v: unknown) =>
+			typeof v !== "string" || v.length === 0 || v.length > 4096 || v.includes("\0");
+		if (method === "GET" && name === null) {
+			if (this.secretsReadFails > 0) {
+				this.secretsReadFails--;
+				await json(500, { error: "internal" });
+				return true;
+			}
+			await json(
+				200,
+				[...list].sort((a, b) => a.name.localeCompare(b.name)),
+			);
+			return true;
+		}
+		if (method === "POST" && name === null) {
+			const n = typeof body.name === "string" ? body.name : "";
+			this.secretWrites.push({ method, name: n, value: String(body.value) });
+			if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(n)) return reply(400, { error: "invalid-name" });
+			if (n.startsWith("ST_") || n === "PATH" || n.startsWith("LD_") || n === "NODE_OPTIONS")
+				return reply(400, { error: "reserved-name" });
+			if (badValue(body.value)) return reply(400, { error: "invalid-value" });
+			if (list.some((x) => x.name === n)) return reply(409, { error: "secret-exists" });
+			if (list.length >= 64) return reply(409, { error: "too-many-secrets", max: 64 });
+			const row = { name: n, createdAt: iso(1800), updatedAt: iso(1800) };
+			list.push(row);
+			await json(201, row);
+			return true;
+		}
+		const row = list.find((x) => x.name === name);
+		if (method === "PUT" && name !== null) {
+			this.secretWrites.push({ method, name, value: String(body.value) });
+			if (!row) return reply(404, { error: "secret-not-found" });
+			if (badValue(body.value)) return reply(400, { error: "invalid-value" });
+			row.updatedAt = iso(1900);
+			await json(200, row);
+			return true;
+		}
+		if (method === "DELETE" && name !== null) {
+			this.secretWrites.push({ method, name });
+			if (!row) return reply(404, { error: "secret-not-found" });
+			list.splice(list.indexOf(row), 1);
+			await route.fulfill({ status: 204 });
+			return true;
+		}
+		return false;
+	}
+
 	private async handleAcp(
 		method: string,
 		path: string,
 		req: ReturnType<Route["request"]>,
 		json: (status: number, body: unknown) => Promise<void>,
+		route: Route,
 	): Promise<boolean> {
 		// The newest 100 (the real page), older than `?before=` when asked.
 		const before = Number(new URL(req.url()).searchParams.get("before") ?? 0);
@@ -1487,6 +1971,9 @@ export class MockBackend {
 			return true;
 		}
 		if (await this.handleTasks(method, path, req, json)) return true;
+		if (await this.handleSecrets(method, path, req, json, route)) return true;
+		if (await this.handleBatches(method, path, req, json)) return true;
+		if (await this.handleShared(method, path, json, route)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.
@@ -1502,7 +1989,7 @@ export class MockBackend {
 				});
 			const interrupted = this.acpMessages.filter((m) => m.state === "uncertain" && !m.reviewed_at);
 			// The person's messages answered after their topic's read mark (live topics only).
-			// The oldest first, at most INBOX_MAX (conversations.ts).
+			// The oldest first; `cut` pages them, the total counts them all (conversations.ts).
 			const results = this.acpMessages
 				.filter((m) => {
 					if (m.from_id !== "owner" || m.state !== "done" || !m.result_text) return false;
@@ -1510,13 +1997,34 @@ export class MockBackend {
 					if (!c || c.archivedAt) return false;
 					return c.readAt === null || Date.parse(m.finished_at ?? "") > Date.parse(c.readAt);
 				})
-				.sort((a, b) => Date.parse(a.finished_at ?? "") - Date.parse(b.finished_at ?? ""))
-				.slice(0, 200);
+				.sort((a, b) => Date.parse(a.finished_at ?? "") - Date.parse(b.finished_at ?? ""));
 			const ids = new Set(interrupted.map((m) => m.id));
+			// Like the backend: a silenced topic's results leave `results` and its total.
+			const unseen = results.filter(
+				(m) => !this.acpConversations.find((x) => x.id === m.conversation_id)?.mutedAt,
+			);
+			// Tasks in review with no reviewer, per live project: only the person approves them.
+			const awaiting = new Map<string, number>();
+			for (const t of this.acpTasks)
+				if (
+					t.status === "review" &&
+					!t.reviewer &&
+					this.projects.some((p) => p.projectId === t.projectId && !p.archivedAt)
+				)
+					awaiting.set(t.projectId, (awaiting.get(t.projectId) ?? 0) + 1);
+			const tasks = [...awaiting.values()].reduce((a, b) => a + b, 0);
+			const cut = <T>(xs: T[]) => xs.slice(0, this.inboxPage);
 			await json(200, {
-				count: questions.length + interrupted.length,
-				action: { questions, interrupted },
-				results,
+				count: questions.length + interrupted.length + tasks,
+				totals: {
+					questions: questions.length,
+					interrupted: interrupted.length,
+					results: unseen.length,
+					tasksAwaiting: tasks,
+				},
+				tasksAwaiting: [...awaiting].map(([projectId, count]) => ({ projectId, count })),
+				action: { questions: cut(questions), interrupted: cut(interrupted) },
+				results: cut(unseen),
 				reports: this.acpMessages.filter((m) => m.recovery_of && ids.has(m.recovery_of)),
 			});
 			return true;
@@ -1644,7 +2152,18 @@ export class MockBackend {
 				projectId?: string;
 				clientId?: string;
 				conversationId?: string;
+				attachments?: number[];
 			};
+			if (b.attachments?.length) {
+				const missing = b.attachments.filter(
+					(id) => !this.sharedFiles.some((f) => f.id === id && !f.deleted),
+				);
+				if (missing.length) {
+					await json(404, { error: "attachment-not-found", ids: missing });
+					return true;
+				}
+				this.postedAttachments.push({ ids: b.attachments, body: b.body });
+			}
 			if (b.conversationId) {
 				const c = this.acpConversations.find((x) => x.id === b.conversationId);
 				if (!c) {
@@ -1889,7 +2408,35 @@ export class MockBackend {
 		const me = this.current;
 
 		// ── misc shell endpoints ──
-		if (path === "/push/status") return json(200, { enabled: this.pushEnabled, subscribed: false });
+		if (path === "/push/status")
+			return json(200, { enabled: this.pushEnabled, subscribed: this.pushSubs.size > 0 });
+		if (path === "/push/vapid-key")
+			return json(200, {
+				key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
+			});
+		if (path === "/push/subscribe") {
+			const b = (req.postDataJSON() ?? {}) as { endpoint?: string };
+			if (method === "POST")
+				this.pushSubs.set(String(b.endpoint), this.pushSubs.get(String(b.endpoint)) ?? {});
+			else this.pushSubs.delete(String(b.endpoint));
+			return route.fulfill({ status: 204 });
+		}
+		if (path === "/push/preferences") {
+			// #924: POST reads, PATCH changes some kinds; the answer is the flat set.
+			const { endpoint, ...kinds } = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+			const row = this.pushSubs.get(String(endpoint));
+			if (!row) return json(404, { error: "subscription-not-found" });
+			if (method === "PATCH") {
+				this.pushPrefWrites.push({ endpoint, ...kinds });
+				Object.assign(row, kinds);
+			}
+			return json(
+				200,
+				Object.fromEntries(
+					["question", "uncertain", "goal", "session"].map((k) => [k, row[k] !== false]),
+				),
+			);
+		}
 		if (path === "/quotas") {
 			return json(200, {
 				effective: { maxSessions: 5, maxTotalCpu: null, maxTotalMem: null },
@@ -1966,7 +2513,7 @@ export class MockBackend {
 		// ── projects ──
 		if (await this.handleProjects(method, path, req, me, json, route)) return;
 		// ── ACP ──
-		if (await this.handleAcp(method, path, req, json)) return;
+		if (await this.handleAcp(method, path, req, json, route)) return;
 
 		// ── sessions ──
 		if (path === "/sessions" && method === "GET") {

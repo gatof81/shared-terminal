@@ -13,19 +13,19 @@ import { openInbox } from "./acpInbox.js";
 import { AcpThread, type ThreadState } from "./acpThread.js";
 import {
 	type AcpConversation,
-	acpArchiveConversation,
 	acpCreateConversation,
 	acpDeleteConversation,
 	acpRenameConversation,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
-import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
+import { confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
 	agentState,
 	agentStopped,
 	dropConversation,
+	mutedIcon,
 	onRailChange,
 	patchConversation,
 	railAgents,
@@ -39,6 +39,7 @@ import { setTitlePage } from "./tabTitle.js";
 import { childrenOf, goalIds, progress, topicGoal } from "./taskModel.js";
 import { boardNow, needTasks, onTasks } from "./taskStore.js";
 import { openAgentMenu, openTools } from "./toolsView.js";
+import { archiveTopic as archiveOne, inUseDialog, muteTopic } from "./topicActions.js";
 import { button, el, syncChildren } from "./ui.js";
 
 const TITLE_MAX = 120;
@@ -59,7 +60,15 @@ const titleEl = el("h2", "pv-title ps-topic-title");
 titleEl.id = "ps-topic-title";
 titleEl.tabIndex = -1;
 const subEl = el("p", "ps-topic-sub");
-titleBox.append(titleEl, skipLink("message"), subEl);
+// «🔕 Silenciado · Dejar de silenciar», under the title of a silenced topic.
+const mutedEl = el("p", "ps-topic-muted");
+mutedEl.hidden = true;
+const unmuteBtn = button("Dejar de silenciar", "ps-topic-unmute", () => {
+	const c = topic();
+	if (c) void muteTopic(c, false);
+});
+mutedEl.append(mutedIcon(), el("span", undefined, " Silenciado · "), unmuteBtn);
+titleBox.append(titleEl, skipLink("message"), subEl, mutedEl);
 const menuBtn = button(
 	"⋯",
 	"btn btn-icon pv-menu-btn",
@@ -262,6 +271,7 @@ function paint(): void {
 	if (subEl.textContent !== sub) subEl.textContent = sub;
 	paintGoal(pid, cid);
 	const isArchived = Boolean(c?.archivedAt);
+	mutedEl.hidden = !c?.mutedAt || isArchived;
 	// The topic says nothing of its project: only a project the list confirms
 	// takes messages (#695). Gone (archived, or not there) reads like an
 	// archived topic; not confirmed yet (list unread or its read failed) only
@@ -350,6 +360,13 @@ function openMenu(): void {
 				hint: "Files · Git · Terminal",
 			})),
 			{ id: "rename", label: "Renombrar" },
+			c.mutedAt
+				? { id: "unmute", label: "Dejar de silenciar" }
+				: {
+						id: "mute",
+						label: "Silenciar tema",
+						hint: "Sus resultados no aparecen en Actividad; preguntas e interrupciones sí.",
+					},
 			{
 				id: "archive",
 				label: "Archivar",
@@ -360,6 +377,7 @@ function openMenu(): void {
 		onPick: (id) => {
 			if (id.startsWith("t:")) openTools({ agent: id.slice(2), work: null, tool: "files" });
 			else if (id === "rename") void renameTopic(c);
+			else if (id === "mute" || id === "unmute") void muteTopic(c, id === "mute");
 			else void archiveTopic(c);
 		},
 	});
@@ -452,24 +470,10 @@ async function archiveTopic(c: AcpConversation): Promise<void> {
 		danger: true,
 	}).catch(() => false);
 	if (!ok) return;
-	try {
-		const row = await acpArchiveConversation(c.id);
-		patchConversation(row);
-		showToast("Conversación archivada");
-		// The project, in the topic's place: an archived topic is not where one writes.
-		if (cid === c.id && pid) upToProject(pid);
-	} catch (err) {
-		showToast(refusal(err, "No se pudo archivar"), true);
-	}
+	// In use: a dialog with each reason and where to act (topicActions.ts).
+	// The project, in the topic's place: an archived topic is not where one writes.
+	if ((await archiveOne(c)) && cid === c.id && pid) upToProject(pid);
 }
-
-/** What keeps a topic from being deleted (409 `in-use`), in the person's words. */
-const IN_USE = new Map([
-	["message-active", "mensajes pendientes o en curso"],
-	["question-open", "preguntas sin responder (están en Pendientes)"],
-	["work-open", "un trabajo sin limpiar"],
-	["task-open", "una tarea sin terminar"],
-]);
 
 /**
  * «Eliminar definitivamente» an ARCHIVED topic (#13): never one tap — the
@@ -492,19 +496,9 @@ export async function deleteTopic(c: AcpConversation): Promise<boolean> {
 		if (cid === c.id && pid) upToProject(pid);
 		return true;
 	} catch (err) {
-		const e = err as { code?: string; body?: { reasons?: string[] } };
-		if (e.code === "in-use") {
-			const why = (e.body?.reasons ?? []).map((r) => `· ${IN_USE.get(r) ?? r}`);
-			await alertDialog({
-				title: "Todavía no se puede eliminar",
-				message: [
-					`«${c.title}» tiene cosas en curso:`,
-					...why,
-					"Cuando terminen, volvé a intentarlo.",
-				].join("\n\n"),
-				okLabel: "Entendido",
-			});
-		} else if (e.code === "not-archived") showToast("Archivá el tema primero.", true);
+		const e = err as { code?: string; body?: { reasons?: string[]; taskIds?: number[] } };
+		if (e.code === "in-use") await inUseDialog("eliminar", c, e.body ?? {});
+		else if (e.code === "not-archived") showToast("Archivá el tema primero.", true);
 		else showToast(refusal(err, "No se pudo eliminar"), true);
 		return false;
 	}

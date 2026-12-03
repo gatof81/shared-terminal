@@ -13,6 +13,7 @@
 // is persisted (201) and shows its own state while the agent works through
 // its queue in order. DOM is built with textContent only.
 
+import { AttachTray } from "./acpAttach.js";
 import { type EditDialog, openEdit } from "./acpEdit.js";
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
 import {
@@ -55,6 +56,7 @@ import {
 	type AcpNotPending,
 	type AcpPendingChange,
 	type AcpQuestion,
+	type AcpSharedFile,
 	acpCancel,
 	acpConversationFeed,
 	acpFeed,
@@ -71,6 +73,8 @@ import { copyText } from "./clipboard.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { personBody } from "./sharedMedia.js";
+import { personParts, refFor, withRefs } from "./sharedRefs.js";
 import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
 
@@ -242,6 +246,8 @@ export class AcpThread {
 		string,
 		{
 			text: string;
+			/** The attachments it carried (a retry is the same send only with the same ones). */
+			ids: number[];
 			clientId: string;
 			bodies: Map<string, string>;
 			error: string;
@@ -249,6 +255,11 @@ export class AcpThread {
 		}
 	>();
 	private readonly recoverBtn = el("button", "btn sm acp-recover", "Recuperar el texto");
+	/** The person's attachments (#894): 📎, the chips, drop and paste. */
+	private readonly tray = new AttachTray(() => {
+		this.syncSendBtn();
+		this.renderHint();
+	});
 	private unsubscribe: (() => void) | null = null;
 	private poll: ReturnType<typeof setInterval> | null = null;
 	/** Releases the 15 s agents period and the list listener (acpStatusFeed.ts). */
@@ -395,8 +406,16 @@ export class AcpThread {
 		this.toLine.hidden = true;
 		// The menu opens upward from the surface (positioned on it, out of the grid).
 		// "+" is «Para:»'s (buildToRow): the surface has no "+" column.
-		this.surface.classList.add("no-plus");
-		this.surface.append(this.input, this.sendBtn, this.pickMenu, this.mentionList);
+		// 📎 takes the first cell (#894).
+		this.surface.classList.add("has-clip");
+		this.surface.append(
+			this.tray.clipBtn,
+			this.input,
+			this.sendBtn,
+			this.pickMenu,
+			this.mentionList,
+		);
+		this.input.addEventListener("paste", (e) => this.tray.onPaste(e));
 		// Errors sit by the field, not at the top of the thread: a refused send
 		// must be seen where the person is looking, however long the thread.
 		// Under the surface, with "Recuperar el texto" next to the words.
@@ -412,10 +431,12 @@ export class AcpThread {
 		this.composer.append(
 			this.toLine,
 			this.toRow,
+			this.tray.strip,
 			this.surface,
 			this.toNotes,
 			errorLine,
 			this.sendStatus,
+			...this.tray.hiddenParts,
 			this.mentionStatus,
 		);
 		// A tap on Enviar, a mention or "↓ N nuevos" must not take the focus from the field:
@@ -530,6 +551,7 @@ export class AcpThread {
 			void this.loadEarlier();
 		});
 		this.root.append(wrap, this.composer);
+		this.tray.attachDropArea(this.root);
 		this.composer.addEventListener("submit", (e) => {
 			e.preventDefault();
 			void this.send();
@@ -545,7 +567,7 @@ export class AcpThread {
 			// only keyCode 229 for it.
 			if (e.isComposing || e.keyCode === 229) return;
 			const touch = this.syncEnterMode();
-			if (this.composerMode !== "on" || this.input.value.trim() === "") {
+			if (this.composerMode !== "on" || !this.canSend()) {
 				e.preventDefault();
 				return;
 			}
@@ -701,6 +723,11 @@ export class AcpThread {
 			if (this.source) this.saveDraft(this.source, this.input.value);
 			this.source = source;
 			this.input.value = this.drafts.get(sourceKey(source)) ?? "";
+			this.tray.show(
+				source.kind === "conversation" ? sourceKey(source) : null,
+				source.kind === "conversation" ? source.conversationId : null,
+				source.projectId,
+			);
 			this.fitInput();
 			this.items.clear();
 			this.menus.clear();
@@ -1592,7 +1619,7 @@ export class AcpThread {
 		head.append(who);
 		for (const m of ms) head.append(...this.placeChips(m, head));
 		head.append(timeEl(ms), ...this.menuBtn(ms, key));
-		said.append(head, typedBody(first.body), this.statusEl(ms));
+		said.append(head, personText(first.body), this.statusEl(ms));
 		art.append(said);
 		for (const m of ms)
 			for (const q of this.questions.values())
@@ -2270,6 +2297,8 @@ export class AcpThread {
 		if (topic) this.renderChips();
 		else this.toNotes.hidden = true;
 		if (!topic || !writable) this.closeMention();
+		this.tray.clipBtn.hidden = !topic;
+		this.tray.setEnabled(topic && writable);
 		// The field stays a multi-line textbox that offers a list (DEC-27): no
 		// combobox role, and never aria-expanded, which a textbox may not have.
 		if (topic && writable) this.input.setAttribute("aria-autocomplete", "list");
@@ -2314,8 +2343,17 @@ export class AcpThread {
 	/** The arrow: off when nothing can be sent (still on while another send is out). */
 	private syncSendBtn(): void {
 		const empty = this.input.value.trim() === "";
-		this.sendBtn.disabled = this.composerMode !== "on" || empty;
+		this.sendBtn.disabled = this.composerMode !== "on" || !this.canSend();
 		this.surface.classList.toggle("has-text", !empty);
+	}
+
+	/**
+	 * Text, attachments or both — and nothing still uploading or refused: a
+	 * message never leaves without something the person chose.
+	 */
+	private canSend(): boolean {
+		if (this.tray.blocking() !== null) return false;
+		return this.input.value.trim() !== "" || this.tray.has();
 	}
 
 	// ── Recipients menu ("+") ───────────────────────────────────────────
@@ -2444,6 +2482,8 @@ export class AcpThread {
 	private renderHint(): void {
 		const parts: string[] = [];
 		if (this.sending) parts.push(this.sending > 1 ? `Enviando (${this.sending})…` : "Enviando…");
+		const waiting = this.tray.blocking();
+		if (waiting) parts.push(waiting);
 		const size = sizeNote(this.input.value, this.maxBytes);
 		if (size.text) parts.push(size.over ? `${size.text}, se envía como adjunto` : size.text);
 		this.toLine.textContent = parts.join(" · ");
@@ -2898,7 +2938,7 @@ export class AcpThread {
 		const text = this.input.value;
 		// Checked before the reservation below: a locked box keeps its draft.
 		// Only a topic is written to (an Archive chat has no message box).
-		if (this.composerMode !== "on" || src?.kind !== "conversation" || text.trim() === "") return;
+		if (this.composerMode !== "on" || src?.kind !== "conversation" || !this.canSend()) return;
 		this.notice = "";
 		// A topic without recipients sends nothing — and keeps the text where it is.
 		if (this.agents.size > 0) {
@@ -2916,8 +2956,16 @@ export class AcpThread {
 		// a new send, as always. Same text again after a failure ⇒ same id:
 		// recipients that already got it are not sent twice.
 		const key = sourceKey(src);
+		// The attachments leave with the text (#894): their references go at
+		// the end of the body, their ids as `attachments`.
+		const files = this.tray.take();
+		const ids = files.map((a) => (a.record as AcpSharedFile).id);
+		const body = withRefs(
+			text,
+			files.map((a) => refFor(a.record as AcpSharedFile)),
+		);
 		const prev = this.unsent.get(key);
-		const retry = prev?.text === text ? prev : null;
+		const retry = prev?.text === text && prev.ids.join() === ids.join() ? prev : null;
 		const clientId = retry?.clientId ?? crypto.randomUUID();
 		const bodies = retry?.bodies ?? new Map<string, string>();
 		this.input.value = "";
@@ -2930,10 +2978,13 @@ export class AcpThread {
 		// field if that chat is on screen and the field is empty; otherwise it
 		// waits (with its error) for the person to come back, and over another
 		// draft it is offered, never written over it.
-		const giveBack = (error: string) => {
-			this.unsent.set(key, { text, clientId, bodies, error, restored: false });
+		const giveBack = (error: string, gone: ReadonlySet<number> = new Set()) => {
+			this.unsent.set(key, { text, ids, clientId, bodies, error, restored: false });
+			this.tray.giveBack(key, files, gone);
 			if (sameChat(this.source, src)) this.offerUnsent();
 		};
+		/** Attachments a refusal names as gone (`404 attachment-not-found {ids}`). */
+		const gone = new Set<number>();
 		// Sent before the page arrived (slow link, a phone): who is in the project
 		// is not known yet — load it instead of refusing the message.
 		if (this.agents.size === 0) await this.reload();
@@ -2958,7 +3009,7 @@ export class AcpThread {
 		this.sendStatus.textContent = this.sending > 1 ? `Enviando (${this.sending})…` : "Enviando…";
 		const failed: string[] = [];
 		try {
-			const tooBig = new TextEncoder().encode(text).length > this.maxBytes;
+			const tooBig = new TextEncoder().encode(body).length > this.maxBytes;
 			// A topic: one post, one row per recipient under one client id (the
 			// topic keeps who it went to). An attachment is per recipient (each
 			// agent reads it from its own session): those go one by one.
@@ -2966,7 +3017,13 @@ export class AcpThread {
 			if (asPost) {
 				try {
 					const mark = this.liveTick;
-					const r = await acpPost(src.conversationId, to.team ? "team" : to.to, text, clientId);
+					const r = await acpPost(
+						src.conversationId,
+						to.team ? "team" : to.to,
+						body,
+						clientId,
+						ids,
+					);
 					// What the topic keeps now (the server stored the same): the
 					// chips go back to being the topic's own.
 					if (this.topicId() === src.conversationId && this.conversation) {
@@ -2979,28 +3036,31 @@ export class AcpThread {
 					if (sameChat(this.source, src))
 						for (const row of r.messages) if (this.relevant(row)) this.layAnswer(mark, { row });
 				} catch (err) {
+					noteGone(err, gone);
 					const why = SEND_REFUSED.get((err as { code?: string }).code ?? "");
 					failed.push(...to.to.map((n) => (why ? `@${n} (${why})` : `@${n}`)));
 				}
 			}
 			for (const name of asPost ? [] : to.to) {
 				try {
-					let body = bodies.get(name) ?? text;
+					let one = bodies.get(name) ?? body;
 					if (tooBig && !bodies.has(name)) {
 						const agent = this.agents.get(name);
 						if (!agent) throw new Error(`@${name} desconocido`);
-						const file = new File([text], `mensaje-${Date.now()}.md`, { type: "text/markdown" });
+						const file = new File([body], `mensaje-${Date.now()}.md`, { type: "text/markdown" });
 						const { paths } = await uploadSessionFiles(agent.sessionId, [file]);
-						body = `Te envío un mensaje largo como adjunto (${file.size} bytes): ${paths[0]}\nLeelo completo y tratalo como el contenido de este mensaje.`;
-						bodies.set(name, body);
+						one = `Te envío un mensaje largo como adjunto (${file.size} bytes): ${paths[0]}\nLeelo completo y tratalo como el contenido de este mensaje.`;
+						bodies.set(name, one);
 					}
 					const mark = this.liveTick;
-					const row = await acpSend(name, body, {
+					const row = await acpSend(name, one, {
 						conversationId: src.conversationId,
 						clientId,
+						attachments: ids,
 					});
 					if (sameChat(this.source, src) && this.relevant(row)) this.layAnswer(mark, { row });
 				} catch (err) {
+					noteGone(err, gone);
 					const why = SEND_REFUSED.get((err as { code?: string }).code ?? "");
 					failed.push(why ? `@${name} (${why})` : `@${name}`);
 				}
@@ -3012,12 +3072,13 @@ export class AcpThread {
 				this.sendStatus.textContent = "";
 				// Fixed words, never the server's code; sending the same text again
 				// keeps its client id, so whoever already got it does not get it twice.
-				giveBack(`No se envió a ${failed.join(", ")}.`);
+				giveBack(`No se envió a ${failed.join(", ")}.`, gone);
 			} else {
 				// Sent: its failure record (if this was its retry, or it was taken
 				// back into the field) is done; an unsent text not yet taken back stays offered.
 				const u = this.unsent.get(key);
 				if (u && (u.clientId === clientId || u.restored)) this.unsent.delete(key);
+				this.tray.release(files);
 				this.sendStatus.textContent = `Enviado a ${to.to.map((n) => `@${n}`).join(", ")}`;
 			}
 		} finally {
@@ -3040,7 +3101,16 @@ const SEND_REFUSED = new Map([
 	["project-not-found", "el proyecto ya no existe"],
 	["conversation-archived", "la conversación está archivada"],
 	["conversation-not-found", "la conversación ya no existe"],
+	["attachment-not-found", "un adjunto ya no está disponible"],
+	["attachment-other-scope", "un adjunto es de otro proyecto"],
 ]);
+
+/** The attachments a refusal names (`404 attachment-not-found {ids}`), into `gone`. */
+function noteGone(err: unknown, gone: Set<number>): void {
+	const e = err as { code?: string; body?: { ids?: unknown } };
+	if (e.code !== "attachment-not-found" || !Array.isArray(e.body?.ids)) return;
+	for (const id of e.body.ids) if (typeof id === "number") gone.add(id);
+}
 
 /**
  * A brief highlight on what was gone to: a 2-px ring and a tint, held
@@ -3180,6 +3250,18 @@ function dividerEl(): HTMLElement {
 	d.setAttribute("role", "separator");
 	d.append(el("span", "acp-divider-text", "Nuevos desde tu última visita"));
 	return d;
+}
+
+/** The person's text as typed; a line that is only a `shared:` reference is the file. */
+function personText(body: string): HTMLElement {
+	const parts = personParts(body);
+	if (!parts) return typedBody(body);
+	// Its text stretches read as the rest of the person's messages (H24).
+	return personBody(parts, (t) => {
+		const b = typedBody(t);
+		b.classList.replace("acp-msg-body", "acp-msg-text");
+		return b;
+	});
 }
 
 /** An agent's text (its answer, a consult, a system note): Markdown. */

@@ -1,6 +1,6 @@
 // Readable interruptions (revisión UI §14): Pendientes in two sections —
 // Preguntas, then «Interrupciones · N» with «Dar por revisadas…» (a summary,
-// a confirmation, one POST …/review each); a row that says what happened in
+// a confirmation, ONE POST /messages/review — #893 R-B); a row that says what happened in
 // plain words, whether there is a report, that nothing runs any more and
 // what the agent does now; the interruptions of agents that no longer exist
 // (not in the agents list — whatever their names look like) in one grouped
@@ -58,8 +58,6 @@ function seed(backend: MockBackend): { dev: number; gone: number[] } {
 	return { dev: dev.id, gone };
 }
 
-const reviewPath = (id: number) => `/acp/messages/${id}/review`;
-
 test.describe("readable interruptions in Pendientes", () => {
 	test("a row in plain words; the deleted agents' ones grouped, reviewed in one tap", async ({
 		app,
@@ -109,28 +107,18 @@ test.describe("readable interruptions in Pendientes", () => {
 		await group.getByRole("button", { name: "Dar por revisadas las 3" }).click();
 		await expect(group).toBeHidden();
 		await expect(inbox.locator(".inbox-count")).toHaveText("1");
-		expect(backend.reviewCalls).toEqual(gone.map((id) => ({ id, verb: "review" })));
+		// One request for the group (#893 R-B), never a requeue.
+		expect(backend.batchCalls).toEqual([{ path: "/acp/messages/review", body: { ids: gone } }]);
+		expect(backend.reviewCalls).toEqual([]);
 		await expect(row).toHaveCount(1);
 	});
 
-	test("«Dar por revisadas…»: a summary, then one review each; a 409 in the middle counts as done", async ({
+	test("«Dar por revisadas…»: a summary, then ONE request for all; one reviewed elsewhere is counted apart", async ({
 		app,
 		backend,
 		page,
 	}) => {
 		const { dev, gone } = seed(backend);
-		// The second one was requeued elsewhere in the meantime: the backend answers 409.
-		const requeued = backend.acpMessages.find((m) => m.id === gone[1])!;
-		backend.override = async (method: string, path: string, route: Route) => {
-			if (method !== "POST" || path !== reviewPath(requeued.id)) return false;
-			requeued.state = "pending";
-			await route.fulfill({
-				status: 409,
-				contentType: "application/json",
-				body: JSON.stringify({ error: "not-uncertain", state: "pending" }),
-			});
-			return true;
-		};
 		const sent: string[] = [];
 		page.on("request", (r) => {
 			if (r.method() === "POST" && /\/requeue$|\/api\/acp\/messages$/.test(r.url()))
@@ -147,26 +135,47 @@ test.describe("readable interruptions in Pendientes", () => {
 		);
 		const confirm = batch.getByRole("button", { name: "Dar por revisadas las 4" });
 		await expect(confirm).toBeFocused();
+		// Reviewed on another device meanwhile: the server says so in `skipped`.
+		backend.override = async (method: string, path: string, route: Route) => {
+			if (method !== "POST" || path !== "/acp/messages/review") return false;
+			for (const id of [gone[0], gone[2], dev]) {
+				const m = backend.acpMessages.find((x) => x.id === id)!;
+				m.reviewed_at = at(1798);
+			}
+			backend.acpMessages.find((x) => x.id === gone[1])!.reviewed_at = at(1797);
+			backend.batchCalls.push({ path, body: route.request().postDataJSON() });
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					done: [gone[0], gone[2], dev],
+					skipped: [{ id: gone[1], reasons: ["not-uncertain"] }],
+				}),
+			});
+			return true;
+		};
 		await confirm.click();
 		await expect(panel.locator(".acp-inbox-none")).toHaveText("Nada pendiente");
 		await expect(
-			page.locator("#toast .toast-item", { hasText: "4 dadas por revisadas" }),
+			page.locator("#toast .toast-item", {
+				hasText: "3 revisadas; 1 ya estaba revisada · no se reencoló nada",
+			}),
 		).toBeVisible();
 		await expect(page.locator("#inbox-btn .inbox-count")).toBeHidden();
-		expect(backend.reviewCalls.map((c) => c.id)).toEqual([gone[0], gone[2], dev]);
-		expect(backend.reviewCalls.every((c) => c.verb === "review")).toBe(true);
+		expect(backend.batchCalls).toEqual([{ path: "/acp/messages/review", body: { all: true } }]);
+		expect(backend.reviewCalls).toEqual([]);
 		expect(sent).toEqual([]);
 	});
 
-	test("a failure in a batch: the rest goes on, it says how many are left, and retries them", async ({
+	test("a failed batch: the button says so while it runs, the list stays, and it retries", async ({
 		app,
 		backend,
 		page,
 	}) => {
-		const { gone } = seed(backend);
+		seed(backend);
 		let fail = true;
 		backend.override = async (method: string, path: string, route: Route) => {
-			if (!fail || method !== "POST" || path !== reviewPath(gone[0]!)) return false;
+			if (!fail || method !== "POST" || path !== "/acp/messages/review") return false;
 			await route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
 			return true;
 		};
@@ -177,10 +186,10 @@ test.describe("readable interruptions in Pendientes", () => {
 		await group.getByRole("button", { name: "Dar por revisadas las 3" }).click();
 		const batch = panel.locator(".acp-ib-batch");
 		await expect(batch.locator(".acp-ib-batch-text")).toHaveText(
-			"2 dadas por revisadas; 1 no se pudo guardar y sigue en la lista.",
+			"No se pudo guardar. Siguen en la lista.",
 		);
 		await expect(group.locator("> .acp-ib-main > .acp-ib-what")).toHaveText(
-			"1 interrupción de un agente eliminado",
+			"3 interrupciones de agentes eliminados",
 		);
 		fail = false;
 		await batch.getByRole("button", { name: "Volver a intentar" }).click();

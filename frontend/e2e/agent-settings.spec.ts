@@ -80,7 +80,7 @@ test.describe("agent settings", () => {
 		expect(backend.acpAgents.find((a) => a.name === "arq")?.effort).toBe("extra_high");
 	});
 
-	test("messages at once and parallel conversations: saved apart, with their notes", async ({
+	test("«Trabajo simultáneo» (H23): each says what it changes, «Sí» needs more than 1, each field says its save", async ({
 		app,
 		backend,
 		page,
@@ -93,12 +93,13 @@ test.describe("agent settings", () => {
 			"Runtime",
 			"Modelo",
 			"Esfuerzo",
-			"Mensajes",
-			"En paralelo",
+			"Mensajes a la vez",
+			"Conversaciones a la vez",
 			"Proyecto",
 		]);
-		const max = page.getByLabel("Mensajes a la vez");
-		const par = page.getByLabel("Conversaciones en paralelo");
+		await expect(page.locator(`${DIALOG} .acp-set-sub`)).toHaveText("Trabajo simultáneo");
+		const max = page.getByLabel("Mensajes a la vez", { exact: true });
+		const par = page.getByLabel("Conversaciones a la vez", { exact: true });
 		const maxRow = page.locator(`${DIALOG} .acp-chat-concurrency`);
 		const parRow = page.locator(`${DIALOG} .acp-chat-parallel`);
 		expect(await max.locator("option").allTextContents()).toEqual([
@@ -107,24 +108,25 @@ test.describe("agent settings", () => {
 			"3 a la vez",
 			"4 a la vez",
 		]);
-		await expect(maxRow.locator(".acp-effort-note")).toHaveCount(0);
+		await expect(maxRow).toContainText("Cuántos mensajes atiende al mismo tiempo.");
 		await expect(parRow).toContainText(
-			"Atiende sus conversaciones de a una. Los trabajos corren aparte.",
+			"No: atiende tus temas de a uno. Sí: puede atender varios temas",
 		);
-		const shared =
-			"Sus conversaciones comparten el checkout principal, sin aislamiento: sirve para investigar y coordinar. Los cambios de código van en un trabajo.";
-		// Chosen and not saved: the warning shows already; nothing is sent.
-		await par.selectOption({ label: "Sí" });
-		await expect(parRow.locator(".acp-effort-note")).toHaveText(
-			`${shared} Con 1 mensaje a la vez no tiene efecto.`,
+		// With 1 at once: disabled, the reason in sight.
+		await expect(par).toBeDisabled();
+		await expect(parRow.locator(".acp-parallel-why")).toHaveText(
+			"Con 1 mensaje a la vez no tiene efecto.",
 		);
-		expect(arq.parallelConversations).toBe(false);
-		await parRow.getByRole("button", { name: "Guardar" }).click();
-		await expect.poll(() => arq.parallelConversations).toBe(true);
 		await max.selectOption("2");
 		await maxRow.getByRole("button", { name: "Guardar" }).click();
 		await expect.poll(() => arq.maxConcurrency).toBe(2);
-		await expect(parRow.locator(".acp-effort-note")).toHaveText(shared);
+		await expect(maxRow.locator(".acp-field-state")).toHaveText("Guardado");
+		await expect(par).toBeEnabled();
+		await expect(parRow.locator(".acp-parallel-why")).toHaveCount(0);
+		await par.selectOption({ label: "Sí" });
+		await parRow.getByRole("button", { name: "Guardar" }).click();
+		await expect.poll(() => arq.parallelConversations).toBe(true);
+		await expect(parRow.locator(".acp-field-state")).toHaveText("Guardado");
 		expect(
 			backend.requests.filter((r) => r.method === "PATCH" && r.path === "/acp/agents/arq"),
 		).toHaveLength(2);
