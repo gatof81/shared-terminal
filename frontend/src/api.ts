@@ -1573,6 +1573,10 @@ export async function uploadSessionFiles(
 	for (const f of files) fd.append("files", f, f.name);
 	const res = await apiFetch(`/sessions/${sessionId}/files`, {
 		method: "POST",
+		// A multipart POST is a "simple" cross-site request: this header makes
+		// it a preflighted one, which CORS allows only from the app's origins
+		// (the backend's CSRF guard, docs/SECURITY.md).
+		headers: { "X-ST-Upload": "1" },
 		body: fd,
 	});
 	if (!res.ok) {

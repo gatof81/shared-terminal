@@ -29,7 +29,7 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | GET    | /api/sessions/:id/tabs        | List tmux tabs for a session                                    |
 | POST   | /api/sessions/:id/tabs        | Create a tab                                                    |
 | DELETE | /api/sessions/:id/tabs/:tabId | Delete a tab                                                    |
-| POST   | /api/sessions/:id/files       | Multipart file upload into the per-session uploads dir          |
+| POST   | /api/sessions/:id/files       | Multipart file upload into the per-session uploads dir, with `X-ST-Upload: 1` (CSRF) |
 | GET    | /api/sessions/:id/files?path= | Download one workspace file (owner-only; restricted paths 403)  |
 | GET    | /api/sessions/:id/fs/list?path= | Workspace Explorer: list one directory level (owner-only)     |
 | GET    | /api/sessions/:id/fs/preview?path= | Workspace Explorer: bounded text preview / kind sniff (≤1 MiB; a whole text file adds its `sha256`, the write's `baseHash`, and `bom: true` when it starts with a UTF-8 BOM, which `content` leaves out) |
