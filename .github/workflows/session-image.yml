@@ -13,7 +13,9 @@ name: Session Image
 # filter there risks false negatives. This job's input set is exactly the
 # filtered set: the image build consumes only session-image/, and the
 # smoke tests additionally consume the exec and tmux scripts extracted from
-# backend/src/dockerManager.ts — which is why it is in the filter. The cost
+# backend/src/dockerManager.ts and the Files write script and its smoke
+# (backend/src/workspaceWrite.ts, backend/src/fsWrite.smoke.ts) — which is
+# why they are in the filter. The cost
 # side is also different: a docker build is ~5 min of critical path, not
 # the <1 min ci.yml accepts as noise.
 #
