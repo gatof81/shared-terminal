@@ -122,4 +122,24 @@ test.describe("Files selection", () => {
 		await page.keyboard.press("Escape");
 		await expect(bar(page)).toBeHidden();
 	});
+
+	test("a phone: Back leaves the selection mode before it leaves Files", async ({ app, page }) => {
+		test.skip(!app.mobile, "the phone's Back");
+		await openFiles(app, page);
+		const url = page.url();
+		await startSelecting(page);
+		await row(page, "README.md").click();
+		await expect(bar(page)).toContainText("1 seleccionado");
+		await page.goBack();
+		await expect(bar(page)).toBeHidden();
+		expect(page.url()).toBe(url);
+		await expect(page.locator("#files-tree")).toBeVisible();
+		// «Cancelar» takes the mode's entry with it: one Back is not spent on it.
+		await startSelecting(page);
+		await bar(page).getByRole("button", { name: "Cancelar" }).click();
+		await expect(bar(page)).toBeHidden();
+		await expect
+			.poll(() => page.evaluate(() => (history.state as { layer?: string })?.layer ?? null))
+			.toBeNull();
+	});
 });
