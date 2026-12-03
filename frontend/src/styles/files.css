@@ -385,17 +385,17 @@ span.files-crumb {
   font-style: italic;
 }
 .hl-string {
-  color: #a5d6ff;
+  color: var(--c-syn-string);
 }
 .hl-number,
 .hl-literal {
-  color: #79c0ff;
+  color: var(--c-syn-number);
 }
 .hl-keyword {
-  color: #ff7b72;
+  color: var(--c-syn-keyword);
 }
 .hl-key {
-  color: #7ee787;
+  color: var(--c-syn-key);
 }
 
 .files-image {
@@ -526,6 +526,149 @@ span.files-crumb {
   text-decoration: line-through dotted;
 }
 
+/* ── Editing (filesEdit.ts, codeEditor.ts) ─────────────────────── */
+#files-drafts-btn {
+  flex-shrink: 0;
+}
+#files-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+#files-strip[hidden] {
+  display: none;
+}
+#files-strip p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.files-row-dirty {
+  flex-shrink: 0;
+  color: var(--c-text-2);
+  font-size: var(--fs-xs);
+}
+.files-edit {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.files-edit-header {
+  flex-wrap: nowrap;
+}
+.files-edit-dot {
+  margin-right: var(--s-1);
+  color: var(--c-text);
+}
+.files-edit-dot[hidden] {
+  display: none;
+}
+.btn.files-edit-more {
+  display: none;
+}
+.files-edit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-err);
+  color: var(--c-text);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+.files-edit-panel[hidden] {
+  display: none;
+}
+.files-edit-panel-text {
+  margin: 0;
+}
+.files-edit-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.files-edit-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.files-edit-body .cm-editor,
+.files-edit-merge {
+  flex: 1;
+  min-height: 0;
+}
+.files-edit-merge {
+  display: flex;
+  flex-direction: column;
+}
+.files-edit-diff-caption {
+  padding: var(--s-1) var(--s-3);
+  border-bottom: 1px solid var(--c-border-soft);
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+.files-edit-loading {
+  margin: 0;
+  padding: var(--s-4);
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+/* What differs from the disk: the same tints as the Git view's diff. */
+.files-edit .cm-insertedLine,
+.files-edit .cm-changedLine {
+  background: rgba(var(--c-ok-rgb), 0.12);
+}
+.files-edit .cm-deletedChunk {
+  background: rgba(var(--c-err-rgb), 0.12);
+}
+.files-edit .cm-changedText,
+.files-edit .cm-deletedText {
+  background: transparent;
+}
+/* CodeMirror's classHighlighter: the read-only view's palette. */
+.tok-comment {
+  color: var(--c-muted);
+  font-style: italic;
+}
+.tok-string,
+.tok-string2 {
+  color: var(--c-syn-string);
+}
+.tok-number,
+.tok-bool,
+.tok-atom,
+.tok-literal {
+  color: var(--c-syn-number);
+}
+.tok-keyword {
+  color: var(--c-syn-keyword);
+}
+.tok-propertyName {
+  color: var(--c-syn-key);
+}
+.tok-heading {
+  color: var(--c-text);
+  font-weight: 600;
+}
+.tok-link,
+.tok-url {
+  color: var(--c-accent);
+}
+.tok-invalid {
+  color: var(--c-err-text);
+}
+
 @media (max-width: 768px) {
   /* Single pane: tree OR preview (.show-preview), each full width. */
   #files-body {
@@ -540,6 +683,16 @@ span.files-crumb {
   }
   .files-mobile-only {
     display: inline-block;
+  }
+  .btn.files-edit-more {
+    display: inline-flex;
+  }
+  .btn.files-edit-cancel {
+    display: none;
+  }
+  /* iOS zooms into a field under 16 px; code stays readable at arm's length. */
+  .files-edit .cm-editor {
+    font-size: var(--fs-base);
   }
   /* Bigger touch targets. */
   .files-row {

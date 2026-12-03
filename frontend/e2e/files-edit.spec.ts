@@ -1,0 +1,118 @@
+import { createHash } from "node:crypto";
+import type { Page } from "@playwright/test";
+import { type App, expect, test } from "./fixtures.js";
+
+/**
+ * Files' editor (#895 R-D fase 1): edit, save, and the `409 stale`
+ * conflict, against the mock's PUT /fs/file — with the terminal invariant
+ * on the wire: opening the editor, typing in it (keyboard up on a phone)
+ * and saving send no resize and open no socket.
+ */
+
+const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+
+async function openReadme(app: App, page: Page): Promise<void> {
+	await app.login("alice");
+	await app.openSession("my-project");
+	await app.expectTerminalReady();
+	await page.waitForTimeout(300); // let the attach's own fit settle
+	await app.switchView("files");
+	await page.locator("#files-tree .files-row", { hasText: "README.md" }).click();
+	await expect(page.locator("#files-preview .files-preview-name")).toHaveText("README.md");
+}
+
+const editor = (page: Page) => page.locator("#files-preview .cm-content");
+const meta = (page: Page) => page.locator("#files-preview .files-preview-meta");
+
+test.describe("Files editor", () => {
+	test("edits and saves a file; no resize, no new socket", async ({ app, backend, page }) => {
+		await openReadme(app, page);
+		const sock = backend.terminalSockets[0]!;
+		const sockets = backend.terminalSockets.length;
+		const frames = sock.sent.length;
+
+		await page.getByRole("button", { name: "Editar README.md" }).click();
+		await expect(editor(page)).toBeVisible();
+		await expect(meta(page)).toHaveText("Editando");
+		await editor(page).click();
+		await page.keyboard.press("ControlOrMeta+End");
+		await page.keyboard.type("\nEdited from the e2e.");
+		await expect(meta(page)).toHaveText("Sin guardar");
+		// The tree's row says it too (hidden behind the editor on a phone).
+		await expect(
+			page.locator('#files-tree .files-row[data-path="README.md"] .visually-hidden'),
+		).toHaveText(", sin guardar");
+		await page.keyboard.press("ControlOrMeta+s");
+		await expect(meta(page)).toHaveText(/^Guardado /);
+
+		const readme = backend.fs.entries["README.md"] as { content: string };
+		expect(readme.content).toBe(
+			"# my-project\n\nA sample workspace for the e2e harness.\n\n- [auth](src/auth.ts)\n\nEdited from the e2e.",
+		);
+		expect(backend.fileWrites).toHaveLength(1);
+		expect(backend.fileWrites[0]!.baseHash).toBe(
+			sha("# my-project\n\nA sample workspace for the e2e harness.\n\n- [auth](src/auth.ts)\n"),
+		);
+
+		await page.waitForTimeout(300);
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.sent.length - frames, "nothing reached the terminal").toBe(0);
+	});
+
+	test("a change on disk meanwhile is a conflict: compare, then overwrite", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await openReadme(app, page);
+		await page.getByRole("button", { name: "Editar README.md" }).click();
+		await expect(editor(page)).toBeVisible();
+		await editor(page).click();
+		await page.keyboard.press("ControlOrMeta+Home");
+		await page.keyboard.type("MINE ");
+		// An agent rewrites the file while the person edits.
+		(backend.fs.entries["README.md"] as { content: string }).content = "# by the agent\n";
+		await page.getByRole("button", { name: "Guardar", exact: true }).click();
+
+		const panel = page.locator("#files-preview .files-edit-panel");
+		await expect(panel).toHaveAttribute("role", "alert");
+		await expect(panel).toContainText("README.md cambió desde que lo abriste");
+		expect((backend.fs.entries["README.md"] as { content: string }).content).toBe(
+			"# by the agent\n",
+		);
+
+		await panel.getByRole("button", { name: "Ver lo que cambió" }).click();
+		await expect(page.locator("#files-preview .files-edit-diff-caption")).toHaveText(
+			"Disco ↔ Tus cambios",
+		);
+		await expect(page.locator("#files-preview .cm-deletedChunk")).toContainText("# by the agent");
+
+		await panel.getByRole("button", { name: "Sobrescribir…" }).click();
+		const dialog = page.getByRole("alertdialog");
+		await expect(dialog).toContainText("Sobrescribir README.md");
+		await dialog.getByRole("button", { name: "Sobrescribir" }).click();
+		await expect(meta(page)).toHaveText(/^Guardado /);
+		expect((backend.fs.entries["README.md"] as { content: string }).content).toMatch(
+			/^MINE # my-project/,
+		);
+		await expect(panel).toBeHidden();
+	});
+
+	test("a draft survives leaving the file and comes back as it was", async ({ app, page }) => {
+		await openReadme(app, page);
+		await page.getByRole("button", { name: "Editar README.md" }).click();
+		await editor(page).click();
+		await page.keyboard.press("ControlOrMeta+Home");
+		await page.keyboard.type("DRAFT ");
+		if (app.mobile)
+			await page.getByRole("button", { name: "Volver a la lista de archivos" }).click();
+		await page.locator("#files-tree .files-row", { hasText: "package.json" }).click();
+		await expect(page.locator("#files-preview .files-preview-name")).toHaveText("package.json");
+		if (app.mobile)
+			await page.getByRole("button", { name: "Volver a la lista de archivos" }).click();
+		await expect(page.locator("#files-drafts-btn")).toHaveText("● 1 sin guardar");
+		await page.locator("#files-tree .files-row", { hasText: "README.md" }).click();
+		await expect(editor(page)).toContainText("DRAFT # my-project");
+		await expect(meta(page)).toHaveText("Sin guardar");
+	});
+});

@@ -118,6 +118,11 @@ export type PreviewResponse =
 			truncated: boolean;
 			/** sha256 of the file's bytes — only for a whole file (not truncated): the edit's `baseHash`. */
 			sha256?: string;
+			/**
+			 * The bytes start with a UTF-8 BOM, which `content` leaves out (the
+			 * decoder strips it): an editor puts it back on save so the file keeps it.
+			 */
+			bom?: true;
 	  }
 	| { kind: "image"; path: string; name: string; size: number; mtime: string; mime: string }
 	| {
@@ -133,7 +138,7 @@ export type PreviewResponse =
 export function decodePreview(
 	bytes: Buffer,
 	truncated: boolean,
-): { kind: "text"; content: string } | { kind: "binary" } {
+): { kind: "text"; content: string; bom: boolean } | { kind: "binary" } {
 	if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { kind: "binary" };
 	try {
 		// fatal: invalid UTF-8 → binary rather than a screen of U+FFFD.
@@ -143,7 +148,8 @@ export function decodePreview(
 		const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes, {
 			stream: truncated,
 		});
-		return { kind: "text", content };
+		const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+		return { kind: "text", content, bom };
 	} catch {
 		return { kind: "binary" };
 	}
@@ -407,6 +413,7 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 										...base,
 										content: decoded.content,
 										truncated,
+										...(decoded.bom ? { bom: true as const } : {}),
 										...(truncated
 											? {}
 											: { sha256: createHash("sha256").update(bytes).digest("hex") }),

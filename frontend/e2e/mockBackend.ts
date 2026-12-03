@@ -14,6 +14,7 @@
  * Shapes mirror `src/api.ts`; keep them in step when the API changes.
  */
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
@@ -53,6 +54,7 @@ interface FsFile {
 type FsNode = FsDir | FsFile;
 
 const T0 = Date.parse("2026-10-31T10:00:00Z");
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const iso = (offsetSec: number) => new Date(T0 + offsetSec * 1000).toISOString();
 
 export const USERS: Record<string, MockUser> = {
@@ -448,6 +450,8 @@ export class MockBackend {
 	current: MockUser | null = null;
 	sessions: MockSession[] = seedSessions();
 	fs: FsDir = seedFs();
+	/** Every `PUT /fs/file` that reached the mock (#895), answered or not. */
+	fileWrites: Array<{ path: string; content: string; baseHash: string; work: string | null }> = [];
 	/** Which push/notification shape the server reports. */
 	pushEnabled = false;
 	/** Push subscriptions by endpoint, with their notice kinds (#893 R-B). */
@@ -2802,6 +2806,28 @@ export class MockBackend {
 			}
 
 			// ── files ──
+			if (rest === "/fs/file" && method === "PUT") {
+				const b = (req.postDataJSON() ?? {}) as { path: string; content: string; baseHash: string };
+				this.fileWrites.push({ ...b, work: workId });
+				if (s.status !== "running") {
+					return json(409, { error: "Session is not running", code: "session-not-running" });
+				}
+				const node = this.resolve(b.path, workRoot ?? undefined);
+				if (!node || node.type !== "file")
+					return json(404, { error: "not-found", code: "not-found" });
+				if (node.restricted) return json(403, { error: "restricted", code: "restricted" });
+				const current = sha256(node.content);
+				if (current !== b.baseHash) {
+					return json(409, { error: "stale", code: "stale", sha256: current });
+				}
+				node.content = b.content;
+				return json(200, {
+					path: b.path,
+					sha256: sha256(b.content),
+					size: Buffer.byteLength(b.content),
+					mtime: iso(0),
+				});
+			}
 			const fs = /^\/fs\/(list|preview|raw)$/.exec(rest);
 			if (fs) {
 				const rel = url.searchParams.get("path") ?? "";
@@ -2833,6 +2859,7 @@ export class MockBackend {
 					kind: "text",
 					content: node.content,
 					truncated: false,
+					sha256: sha256(node.content),
 				});
 			}
 

@@ -32,7 +32,7 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | POST   | /api/sessions/:id/files       | Multipart file upload into the per-session uploads dir          |
 | GET    | /api/sessions/:id/files?path= | Download one workspace file (owner-only; restricted paths 403)  |
 | GET    | /api/sessions/:id/fs/list?path= | Workspace Explorer: list one directory level (owner-only)     |
-| GET    | /api/sessions/:id/fs/preview?path= | Workspace Explorer: bounded text preview / kind sniff (≤1 MiB; a whole text file adds its `sha256`, the write's `baseHash`) |
+| GET    | /api/sessions/:id/fs/preview?path= | Workspace Explorer: bounded text preview / kind sniff (≤1 MiB; a whole text file adds its `sha256`, the write's `baseHash`, and `bom: true` when it starts with a UTF-8 BOM, which `content` leaves out) |
 | GET    | /api/sessions/:id/fs/raw?path= | Workspace Explorer: inline image bytes (allowlisted types, ≤10 MiB) |
 | PUT    | /api/sessions/:id/fs/file | Files: replace a text file `{path, content, baseHash}` (≤1 MiB, inside the running container; `409 stale` with the current `sha256`) |
 | POST   | /api/sessions/:id/fs/entry | Files: create an empty file or a directory `{path, type: "file"\|"dir"}` (`409 exists`) |
