@@ -985,3 +985,87 @@ span.files-crumb {
     font-size: 0.72rem;
   }
 }
+
+/* ── «Mover a…» (filesMove.ts): a folder picker in a dialog ────────── */
+.files-move-card {
+  width: min(32rem, 100%);
+}
+.files-move-where {
+  margin: 0 0 var(--s-2);
+}
+.files-move-agent {
+  margin: 0 0 var(--s-2);
+  padding-left: var(--s-2);
+  border-left: 3px solid var(--c-accent);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+}
+.files-move-tree {
+  max-height: min(22rem, 50vh);
+  overflow: auto;
+  padding: var(--s-1) 0;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  background: var(--c-bg);
+}
+.files-move-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 2rem;
+  padding-right: var(--s-2);
+  color: var(--c-text-2);
+  font-size: var(--fs-m);
+  cursor: pointer;
+}
+.files-move-row:focus-visible {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
+.files-move-row.chosen {
+  background: rgba(var(--c-accent-rgb), 0.15);
+  color: var(--c-text);
+}
+.files-move-row[aria-disabled="true"] {
+  cursor: default;
+}
+.files-move-row[aria-disabled="true"] .files-move-name {
+  color: var(--c-muted);
+}
+.files-move-chev {
+  flex-shrink: 0;
+  width: 1rem;
+  color: var(--c-accent);
+  text-align: center;
+}
+.files-move-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-move-reason {
+  flex-shrink: 0;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+.files-move-note {
+  padding: var(--s-1) var(--s-2);
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+.files-move-dest {
+  margin: var(--s-2) 0 0;
+  color: var(--c-text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+}
+@media (pointer: coarse) {
+  .files-move-row {
+    min-height: 2.75rem;
+  }
+  .files-move-tree {
+    max-height: none;
+  }
+}
