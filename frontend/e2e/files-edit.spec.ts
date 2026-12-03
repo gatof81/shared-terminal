@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
+import { PROJECT_IDS } from "./mockBackend.js";
 
 /**
  * Files' editor (#895 R-D fase 1): edit, save, and the `409 stale`
@@ -31,9 +32,12 @@ test.describe("Files editor", () => {
 		const sockets = backend.terminalSockets.length;
 		const frames = sock.sent.length;
 
+		const context = page.locator("#files-context");
+		await expect(context).toHaveText("Sesión «my-project» · rama main · /home/developer/workspace");
 		await page.getByRole("button", { name: "Editar README.md" }).click();
 		await expect(editor(page)).toBeVisible();
 		await expect(meta(page)).toHaveText("Editando");
+		await expect(context).toHaveText(/^Editando en: Sesión «my-project»/);
 		await editor(page).click();
 		await page.keyboard.press("ControlOrMeta+End");
 		await page.keyboard.type("\nEdited from the e2e.");
@@ -114,5 +118,40 @@ test.describe("Files editor", () => {
 		await page.locator("#files-tree .files-row", { hasText: "README.md" }).click();
 		await expect(editor(page)).toContainText("DRAFT # my-project");
 		await expect(meta(page)).toHaveText("Sin guardar");
+	});
+});
+
+test.describe("Files editor with an agent at work", () => {
+	test("the strip says it; saving confirms once per file and run", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		// @dev runs a message in its principal workspace (the mock's seed).
+		backend.enableConversations();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tools/dev/~/files/README.md`);
+		// In Herramientas its strip is the context line: no second one.
+		await expect(page.locator("#files-context")).toBeHidden();
+		await expect(page.locator("#files-agent")).toContainText(
+			"@dev está trabajando en el workspace principal ahora",
+		);
+		await page.getByRole("button", { name: "Editar README.md" }).click();
+		await editor(page).click();
+		await page.keyboard.type("1");
+		await page.keyboard.press("ControlOrMeta+s");
+		const dialog = page.getByRole("dialog");
+		await expect(dialog).toContainText("@dev está trabajando acá");
+		// The focus starts on Cancelar: Enter does not save unread.
+		await expect(dialog.getByRole("button", { name: "Cancelar" })).toBeFocused();
+		await dialog.getByRole("checkbox").check();
+		await dialog.getByRole("button", { name: "Guardar igual" }).click();
+		await expect(meta(page)).toHaveText(/^Guardado /);
+		// Same file, same run: no second question.
+		await editor(page).click();
+		await page.keyboard.type("2");
+		await page.keyboard.press("ControlOrMeta+s");
+		await expect(meta(page)).toHaveText(/^Guardado /);
+		await expect(dialog).toBeHidden();
+		expect(backend.fileWrites).toHaveLength(2);
 	});
 });

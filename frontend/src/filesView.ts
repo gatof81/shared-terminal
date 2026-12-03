@@ -28,14 +28,16 @@ import {
 import { copyText } from "./clipboard.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
 import * as actions from "./filesActions.js";
+import { onWorkingChange, workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { initFilesSearch, resetSearch } from "./filesSearch.js";
 import { formatBytes } from "./format.js";
+import { gitBranch, onGitStatus, requestGitStatus } from "./gitView.js";
 import { highlightCode, languageForFile } from "./highlight.js";
 import { activeSessionId, isMobile, sessions } from "./main.js";
 import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
-import { onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
+import { inTools, onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
 import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
 import {
 	getView,
@@ -60,6 +62,8 @@ const refreshBtn = document.getElementById("files-refresh-btn") as HTMLButtonEle
 const filesBody = document.getElementById("files-body")!;
 const treeEl = document.getElementById("files-tree")!;
 const previewEl = document.getElementById("files-preview")!;
+const agentEl = document.getElementById("files-agent");
+const contextEl = document.getElementById("files-context");
 
 // ── State ───────────────────────────────────────────────────────────────────
 
@@ -385,9 +389,67 @@ function renderAll(): void {
 	renderBreadcrumbs();
 	renderTree();
 	renderPreview();
+	renderContext();
+	renderAgent();
 	edit.renderChip();
 	filesBody.classList.toggle("show-preview", mobilePane === "preview");
 }
+
+/**
+ * The context line (#895 Adenda 1, outside Herramientas — its strip is the
+ * line there): the session, its branch and the directory, «Editando en: …»
+ * while a file is being edited. The branch is Git view's (`git status` in
+ * the container): only with the session running, and when it is not known
+ * nothing stands in its place.
+ */
+function renderContext(): void {
+	if (!contextEl) return;
+	const s = sessions.find((x) => x.sessionId === stateSessionId);
+	contextEl.hidden = !isFilesViewActive() || inTools() || !s;
+	if (contextEl.hidden || !s) return;
+	const parts: Node[] = [document.createTextNode(`Sesión «${s.name}»`)];
+	if (s.status === "running") {
+		requestGitStatus();
+		const b = gitBranch();
+		if (b.known && (b.branch || b.detached)) {
+			parts.push(
+				document.createTextNode(" · rama "),
+				el("span", "files-context-mono", b.branch ?? "HEAD separado"),
+			);
+		}
+	}
+	parts.push(
+		document.createTextNode(" · "),
+		el("span", "files-context-mono", "/home/developer/workspace"),
+	);
+	const editing =
+		preview.status !== "none" && edit.isEditing(preview.path) && selected?.path === preview.path;
+	contextEl.classList.toggle("is-editing", editing);
+	if (editing) parts.unshift(document.createTextNode("Editando en: "));
+	contextEl.replaceChildren(...parts);
+	contextEl.title = contextEl.textContent ?? "";
+}
+onGitStatus(renderContext);
+
+/**
+ * «● @x está trabajando…» while the session's agent runs a message in this
+ * same context: what is saved, deleted or renamed may clash with it.
+ */
+function renderAgent(): void {
+	if (!agentEl) return;
+	const w = isFilesViewActive() ? workingIn(stateSessionId, stateWork) : null;
+	agentEl.hidden = w === null;
+	if (w === null) {
+		agentEl.replaceChildren();
+		return;
+	}
+	const where = stateWork === null ? "el workspace principal" : "este trabajo";
+	const dot = el("span", "files-agent-dot", "●");
+	dot.setAttribute("aria-hidden", "true");
+	const text = `@${w.agent} está trabajando en ${where} ahora. Lo que guardes, borres o renombres puede chocar con sus cambios.`;
+	if (agentEl.textContent !== `●${text}`) agentEl.replaceChildren(dot, text);
+}
+onWorkingChange(renderAgent);
 
 function renderBreadcrumbs(): void {
 	breadcrumbsEl.replaceChildren();
@@ -710,6 +772,8 @@ function prettyJson(content: string): string | null {
 
 function renderPreview(): void {
 	if (!isFilesViewActive()) return;
+	// «Editando en:» follows the pane: entering or leaving the editor repaints it.
+	renderContext();
 	// A file with a draft is shown in the editor, which keeps its own DOM
 	// across re-renders (focus, cursor, scroll): filesEdit.ts.
 	// The draft wins over the read: while the file is re-read, and when that

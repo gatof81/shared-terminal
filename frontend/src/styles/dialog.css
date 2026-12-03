@@ -52,6 +52,28 @@
 .dialog-require input {
   font-family: var(--font-mono);
 }
+/* confirmDialog's `checkbox` («No volver a preguntar…»): 44 px on touch. */
+.dialog-check {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  cursor: pointer;
+}
+.dialog-check input {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--c-accent);
+}
+@media (pointer: coarse) {
+  .dialog-check {
+    min-height: 44px;
+  }
+}
 .dialog-cancel {
   background: transparent;
   border: 1px solid var(--c-border);

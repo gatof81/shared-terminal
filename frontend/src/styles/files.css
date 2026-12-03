@@ -685,6 +685,50 @@ span.files-crumb {
 #files-strip[hidden] {
   display: none;
 }
+/* The context line (outside Herramientas): one line, cut with «…». */
+#files-context {
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  border-bottom: 1px solid var(--c-border-soft);
+  border-left: 3px solid transparent;
+  background: var(--c-surface);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+#files-context[hidden] {
+  display: none;
+}
+#files-context.is-editing {
+  border-left-color: var(--c-accent);
+}
+.files-context-mono {
+  color: var(--c-muted);
+  font-family: var(--font-mono);
+}
+/* An agent at work in this context: «trabajando» is the accent's job
+   (COL-6), not the amber of «te espera». */
+#files-agent {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-accent);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+#files-agent[hidden] {
+  display: none;
+}
+.files-agent-dot {
+  color: var(--c-accent);
+}
 #files-strip p {
   flex: 1;
   min-width: 0;

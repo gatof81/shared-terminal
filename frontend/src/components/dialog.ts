@@ -309,6 +309,16 @@ export interface ConfirmOptions {
 	 */
 	requireText?: { expected: string; label?: string };
 	/**
+	 * A warning, not a destruction: the confirm button keeps its colour but
+	 * the focus starts on Cancel, so Enter can't confirm without reading.
+	 */
+	cautious?: boolean;
+	/**
+	 * A checkbox under the message («No volver a preguntar…»); its state is
+	 * written back to `checked` when the dialog closes, by any path.
+	 */
+	checkbox?: { label: string; checked: boolean };
+	/**
 	 * Runs on confirm with the dialog still open (its buttons busy): null
 	 * closes it as confirmed, a string is shown inside it as the failure and
 	 * the dialog stays (the person can cancel or try again).
@@ -462,6 +472,15 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 				b.confirmBtn.disabled = input!.value.trim() !== expected;
 			});
 		}
+		let check: HTMLInputElement | null = null;
+		if (opts.checkbox) {
+			const field = el("label", "dialog-check");
+			check = el("input");
+			check.type = "checkbox";
+			check.checked = opts.checkbox.checked;
+			field.append(check, el("span", undefined, opts.checkbox.label));
+			b.body.appendChild(field);
+		}
 		let confirmed = false;
 		let pending = false;
 		const error = el("p", "modal-field-error");
@@ -499,10 +518,11 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 		});
 		document.body.appendChild(b.root);
 		const dialog = createDialog(b.root, {
-			initialFocus: () => input ?? (danger ? b.cancelBtn : b.confirmBtn),
+			initialFocus: () => input ?? (danger || opts.cautious ? b.cancelBtn : b.confirmBtn),
 			// Nothing closes it while its action runs: the answer decides.
 			canDismiss: () => !pending,
 			onClose: () => {
+				if (opts.checkbox && check) opts.checkbox.checked = check.checked;
 				b.root.remove();
 				resolve(confirmed);
 			},
