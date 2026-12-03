@@ -491,6 +491,21 @@ export function pushHome(): void {
 	for (const l of writeListeners) l();
 }
 
+/**
+ * A layer over the address on screen (Files' selection mode on a phone):
+ * an entry with the SAME address, so the phone's Back closes the layer
+ * instead of leaving the page. Its listeners see no route change.
+ */
+export function pushLayer(kind: string): void {
+	historyNav = false;
+	history.pushState({ st: { n: depth() + 1 }, layer: kind }, "", window.location.href);
+}
+
+/** The entry on screen is a layer of `kind`. */
+export function isLayer(kind: string): boolean {
+	return (history.state as { layer?: unknown } | null)?.layer === kind;
+}
+
 let pushedFromHome = false;
 /** Whether the last project page pushed was pushed from the home's address. */
 export function lastPushFromHome(): boolean {

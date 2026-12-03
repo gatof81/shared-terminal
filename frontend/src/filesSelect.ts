@@ -20,6 +20,8 @@ import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { type MoveItem, openMovePicker } from "./filesMove.js";
+import { isMobile } from "./main.js";
+import { isLayer, pushLayer } from "./router.js";
 import { button, el } from "./ui.js";
 import { baseName, parentPath } from "./workspacePaths.js";
 
@@ -72,18 +74,34 @@ export function effective(): string[] {
 	return [...marked].filter((p) => coveredBy(p) === null).sort();
 }
 
+const LAYER = "files-select";
+
 export function enter(path?: string): void {
+	// A phone: the mode is an entry of its own, so Back leaves the mode
+	// before it leaves Files (design §5).
+	if (!active && isMobile()) pushLayer(LAYER);
 	active = true;
 	if (path !== undefined) mark(path, true);
 	sync();
 }
 
 export function exit(): void {
+	leave();
+	// The mode's own entry goes too: Back must not «leave» it again.
+	if (isLayer(LAYER)) history.back();
+}
+
+function leave(): void {
 	active = false;
 	marked.clear();
 	anchor = null;
 	sync();
 }
+
+// Back (the phone's gesture, or the browser's) out of the mode's entry.
+window.addEventListener("popstate", () => {
+	if (active && !isLayer(LAYER)) leave();
+});
 
 /** Session or work switch: nothing of another context's selection survives. */
 export function resetSelection(): void {
