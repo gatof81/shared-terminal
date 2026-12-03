@@ -169,6 +169,8 @@ describe("apiFetch — credentials and headers (#18)", () => {
 		expect(headers["Content-Type"]).toBeUndefined();
 		expect(init.credentials).toBe("include");
 		expect(init.body).toBeInstanceOf(FormData);
+		// The CSRF guard: a multipart POST must be preflighted.
+		expect(headers["X-ST-Upload"]).toBe("1");
 	});
 
 	it("hits the URL composed from VITE_API_URL + /api + path", async () => {
