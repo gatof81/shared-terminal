@@ -74,6 +74,13 @@
   /* Terminal (xterm theme, read by terminal.ts) */
   --c-selection: #264f78;
 
+  /* Syntax highlighting (Files: the read-only code view and the editor).
+     Text on --c-bg / --c-surface only; each one ≥ 7:1 there. */
+  --c-syn-string: #a5d6ff;
+  --c-syn-number: #79c0ff;
+  --c-syn-keyword: #ff7b72;
+  --c-syn-key: #7ee787;
+
   /* Type */
   --font-ui: system-ui, sans-serif;
   --font-mono: "Cascadia Code", "Fira Code", "JetBrains Mono", "Monaco", "Courier New", monospace;

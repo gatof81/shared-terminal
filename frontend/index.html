@@ -297,6 +297,8 @@
           <div id="files-view" hidden>
             <div id="files-header">
               <nav id="files-breadcrumbs" aria-label="Ruta actual"></nav>
+              <!-- Drafts with changes (filesEdit.ts): opens the list. -->
+              <button id="files-drafts-btn" class="btn sm" type="button" hidden></button>
               <button
                 id="files-refresh-btn"
                 class="btn btn-icon sm"
@@ -307,6 +309,8 @@
                 ↻
               </button>
             </div>
+            <!-- «Poner en marcha» when an edit needs the stopped session (filesEdit.ts). -->
+            <div id="files-strip" hidden></div>
             <div id="files-body">
               <div id="files-tree" role="tree" aria-label="Archivos del workspace"></div>
               <div id="files-preview"></div>

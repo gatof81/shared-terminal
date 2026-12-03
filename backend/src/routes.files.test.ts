@@ -688,8 +688,12 @@ describe("decodePreview", () => {
 	});
 	it("tolerates an incomplete trailing sequence only when truncated", () => {
 		const cut = Buffer.from([0x61, 0xc3]); // "a" + first byte of "é"
-		expect(decodePreview(cut, true)).toEqual({ kind: "text", content: "a" });
+		expect(decodePreview(cut, true)).toEqual({ kind: "text", content: "a", bom: false });
 		expect(decodePreview(cut, false).kind).toBe("binary");
+	});
+	it("reports a UTF-8 BOM, which the content leaves out", () => {
+		const withBom = Buffer.from([0xef, 0xbb, 0xbf, 0x61, 0x0d, 0x0a]);
+		expect(decodePreview(withBom, false)).toEqual({ kind: "text", content: "a\r\n", bom: true });
 	});
 });
 

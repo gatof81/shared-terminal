@@ -27,6 +27,7 @@ import {
 } from "./api.js";
 import { copyText } from "./clipboard.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
+import * as edit from "./filesEdit.js";
 import { formatBytes } from "./format.js";
 import { highlightCode, languageForFile } from "./highlight.js";
 import { activeSessionId, isMobile, sessions } from "./main.js";
@@ -120,6 +121,7 @@ export function isFilesViewActive(): boolean {
 onViewChange((next) => {
 	if (next !== "files") {
 		revealToken++; // a reveal pending for a view that is gone is void
+		edit.leave(selected?.path ?? null); // the draft stays; its editor leaves the page
 		return;
 	}
 	if (stateSessionId !== null && !dirs.has("")) void loadDir("");
@@ -153,12 +155,17 @@ function syncFilesView(): void {
 			renderAll();
 		}
 	}
+	// A stopped session the person asked to start: once it runs, the
+	// edit or save it held continues.
+	edit.onSessionSync();
 	// No unconditional renderAll here: this runs on every session-list
 	// poll, and rebuilding the preview would reset its scroll position
 	// and drop the user's text selection every few seconds.
 }
 
 function resetState(sessionId: string | null): void {
+	if (stateSessionId !== null) edit.leave(selected?.path ?? null);
+	edit.clearStrip();
 	generation++;
 	revealToken++;
 	previewAbort?.abort();
@@ -238,11 +245,13 @@ async function openPreview(path: string): Promise<void> {
 		if (stale()) return;
 		const httpStatus = err instanceof WorkspaceFsError ? err.status : 0;
 		setPreview({ status: "error", path, message: (err as Error).message, httpStatus });
+		edit.onPreviewFailed(path, httpStatus);
 		renderPreview();
 		return;
 	}
 	if (stale()) return;
 	setPreview({ status: "loaded", path, data, imageUrl: null, imageError: null });
+	edit.onPreviewLoaded(path, data);
 	renderPreview();
 	if (data.kind === "image") {
 		try {
@@ -278,6 +287,7 @@ function findEntry(path: string): WorkspaceEntry | null {
 // ── Actions ─────────────────────────────────────────────────────────────────
 
 function selectEntry(path: string, entry: WorkspaceEntry | null): void {
+	if (selected !== null && selected.path !== path) edit.leave(selected.path);
 	selected = { path, entry };
 	if (entry === null || entry.type === "dir") {
 		// Restricted folders are listed but never expanded.
@@ -314,6 +324,7 @@ async function revealPath(path: string): Promise<void> {
 		if (stale()) return;
 	}
 	if (path === "") {
+		edit.leave(selected?.path ?? null);
 		selected = null;
 		clearPreview();
 		mobilePane = "tree";
@@ -371,6 +382,7 @@ function renderAll(): void {
 	renderBreadcrumbs();
 	renderTree();
 	renderPreview();
+	edit.renderChip();
 	filesBody.classList.toggle("show-preview", mobilePane === "preview");
 }
 
@@ -499,6 +511,11 @@ function renderTree(): void {
 			row.style.paddingLeft = pad;
 			row.appendChild(el("span", `files-row-icon type-${entry.type}`, entryIcon(entry, isOpen)));
 			row.appendChild(el("span", "files-row-name", entry.name));
+			if (edit.isDirty(path)) {
+				const dot = el("span", "files-row-dirty", "●");
+				dot.setAttribute("aria-hidden", "true");
+				row.append(dot, el("span", "visually-hidden", ", sin guardar"));
+			}
 			if (entry.type === "file" && entry.size !== null) {
 				row.appendChild(el("span", "files-row-size", formatBytes(entry.size)));
 			}
@@ -575,6 +592,27 @@ treeEl.addEventListener("keydown", (e) => {
 	e.preventDefault();
 });
 
+edit.initFilesEdit({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	selectedPath: () => selected?.path ?? null,
+	render: renderAll,
+	renderPreview,
+	renderTree,
+	setPreview: (path, data) => {
+		if (selected?.path !== path) return;
+		setPreview({ status: "loaded", path, data, imageUrl: null, imageError: null });
+	},
+	reopen: (path) => {
+		if (selected?.path === path) void openPreview(path);
+	},
+	reloadDir: (path) => {
+		if (dirs.has(path)) void loadDir(path);
+	},
+	reveal: (path) => void revealPath(path),
+	header: (name, meta, actions) => previewHeader(name, meta, actions),
+});
+
 function previewHeader(name: string, meta: string, actions: HTMLElement[]): HTMLElement {
 	const header = el("div", "files-preview-header");
 	header.appendChild(
@@ -618,6 +656,15 @@ function prettyJson(content: string): string | null {
 
 function renderPreview(): void {
 	if (!isFilesViewActive()) return;
+	// A file with a draft is shown in the editor, which keeps its own DOM
+	// across re-renders (focus, cursor, scroll): filesEdit.ts.
+	// The draft wins over the read: while the file is re-read, and when that
+	// read fails (moved, deleted, no network), the buffer stays on screen —
+	// never an error box in front of unsaved changes.
+	if (preview.status !== "none" && edit.isEditing(preview.path)) {
+		edit.renderEditor(previewEl);
+		return;
+	}
 	previewEl.replaceChildren();
 
 	if (preview.status === "none") {
@@ -786,6 +833,20 @@ function renderPreview(): void {
 		"Copiar el contenido del archivo",
 	);
 	actions.push(copyBtn, download);
+	// Only a whole UTF-8 file (≤ 1 MiB, its hash known) of a path the
+	// backend serves: anything else has no «Editar» at all — its state
+	// (truncated, binary, restricted) already says why.
+	if (data.sha256 !== undefined && !data.truncated) {
+		const opening = edit.isOpening(path);
+		const editBtn = button(
+			opening ? "Abriendo editor…" : "✎ Editar",
+			"files-btn",
+			() => void edit.beginEdit(path),
+			`Editar ${name}`,
+		);
+		editBtn.disabled = opening;
+		actions.push(editBtn);
+	}
 	previewEl.appendChild(previewHeader(name, meta, actions));
 
 	if (data.truncated) {

@@ -753,7 +753,6 @@ El chequeo de CI falla ante un color literal (COL-1), un `font-size` en px (TYP-
 | `frontend/src/styles/board.css` | COL-1 | deuda | 1 | sombra del detalle de tarea |
 | `frontend/src/styles/chat.css` | COL-1 | deuda | 2 | translúcidos |
 | `frontend/src/styles/dialog.css` | COL-1 | deuda | 2 | rojo del botón destructivo del modal |
-| `frontend/src/styles/files.css` | COL-1 | deuda | 6 | paleta del resaltado de sintaxis sin tokens |
 | `frontend/src/styles/git.css` | COL-1 | deuda | 2 | rojo de texto (→ `--c-err-text`) |
 | `frontend/src/styles/mobile.css` | COL-1 | deuda | 2 | sombra y fondo del drawer |
 | `frontend/src/styles/modal.css` | COL-1 | deuda | 3 | sombras y fondos |

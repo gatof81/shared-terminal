@@ -1636,7 +1636,15 @@ interface PreviewBase {
 }
 
 export type WorkspacePreview =
-	| (PreviewBase & { kind: "text"; content: string; truncated: boolean })
+	| (PreviewBase & {
+			kind: "text";
+			content: string;
+			truncated: boolean;
+			/** sha256 of the file's bytes, only for a whole file: an edit's `baseHash`. */
+			sha256?: string;
+			/** The file starts with a UTF-8 BOM, left out of `content`. */
+			bom?: true;
+	  })
 	| (PreviewBase & { kind: "image"; mime: string })
 	| (PreviewBase & { kind: "binary"; reason: "binary" | "too-large" });
 
@@ -1646,6 +1654,10 @@ export class WorkspaceFsError extends Error {
 	constructor(
 		message: string,
 		readonly status: number,
+		/** The backend's `code` (`stale`, `session-not-running`, `outcome-unknown`…). */
+		readonly code: string | null = null,
+		/** On `409 stale`: the hash of what is on disk now. */
+		readonly sha256: string | null = null,
 	) {
 		super(message);
 		this.name = "WorkspaceFsError";
@@ -1674,7 +1686,11 @@ async function workspaceFsFetch(
 	);
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
-		throw new WorkspaceFsError(body.error ?? `Request failed (${res.status})`, res.status);
+		throw new WorkspaceFsError(
+			body.error ?? `Request failed (${res.status})`,
+			res.status,
+			typeof body.code === "string" ? body.code : null,
+		);
 	}
 	return res;
 }
@@ -1707,6 +1723,47 @@ export async function fetchWorkspaceImage(
 ): Promise<Blob> {
 	const res = await workspaceFsFetch(sessionId, "raw", relPath, signal, work);
 	return new Blob([await res.arrayBuffer()], { type: mime });
+}
+
+export interface WorkspaceWriteResult {
+	path: string;
+	sha256: string;
+	size: number;
+	mtime: string;
+}
+
+/**
+ * Replace a file's content (#895): written inside the session's container,
+ * only if the file still hashes to `baseHash` — else `409 stale` with the
+ * current hash. A failure carries the backend's code; `status` 0 = no
+ * answer (the write may or may not have happened, like `outcome-unknown`).
+ */
+export async function writeWorkspaceFile(
+	sessionId: string,
+	relPath: string,
+	content: string,
+	baseHash: string,
+	work: string | null = null,
+): Promise<WorkspaceWriteResult> {
+	let res: Response;
+	try {
+		res = await apiFetch(
+			`/sessions/${encodeURIComponent(sessionId)}/fs/file${work === null ? "" : `?work=${encodeURIComponent(work)}`}`,
+			{ method: "PUT", body: JSON.stringify({ path: relPath, content, baseHash }) },
+		);
+	} catch (err) {
+		throw new WorkspaceFsError((err as Error).message, 0);
+	}
+	const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+	if (!res.ok) {
+		throw new WorkspaceFsError(
+			typeof body.error === "string" ? body.error : `Request failed (${res.status})`,
+			res.status,
+			typeof body.code === "string" ? body.code : null,
+			typeof body.sha256 === "string" ? body.sha256 : null,
+		);
+	}
+	return body as unknown as WorkspaceWriteResult;
 }
 
 // ── Git Changes (read-only) ─────────────────────────────────────────────────
