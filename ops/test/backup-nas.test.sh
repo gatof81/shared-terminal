@@ -22,11 +22,42 @@ d=$1
 mkdir -p "$d/workspaces" "$T_SRC"
 echo "payload $RANDOM $d" >"$T_SRC/file.txt"
 tar -czf "$d/workspaces/sid-1.tar.gz" -C "$T_SRC" file.txt
+# FAKE_SHARED: what shared.tar.gz, manifest.shared and the database's shared_files look like
+# (unset = none of them, as before v35). Members are named by their content's sha256, as backup.ts
+# writes them; the database names what the case needs.
+named= shared= stables=
+if [ -n "${FAKE_SHARED:-}" ]; then
+	mkdir -p "$T_SRC/.shared"
+	echo "shared $RANDOM $d" >"$T_SRC/content"
+	h=$(sha256sum "$T_SRC/content" | cut -d' ' -f1)
+	[ "$FAKE_SHARED" != badname ] || h=$(printf '%064d' 7)
+	cp "$T_SRC/content" "$T_SRC/.shared/$h"
+	members=".shared/$h"
+	[ "$FAKE_SHARED" != foreign ] || { echo x >"$T_SRC/.shared/notes.txt"; members="$members .shared/notes.txt"; }
+	# shellcheck disable=SC2086 # the member list is split on purpose
+	case "$FAKE_SHARED" in nofile | oldbuild) ;; *) tar -czf "$d/shared.tar.gz" -C "$T_SRC" $members ;; esac
+	rm -rf "$T_SRC/.shared"
+	count=1 miss= gone=$(printf '%064d' 9)
+	named="$h"
+	[ "$FAKE_SHARED" != count ] || count=2
+	[ "$FAKE_SHARED" != missing ] || { miss=",\"missing\":[\"$gone\"]"; named="$h $gone"; }
+	[ "$FAKE_SHARED" != unlisted ] || named="$h $gone"
+	[ "$FAKE_SHARED" != badmissing ] || miss=',"missing":"x"'
+	tb=$(stat -c %s "$d/shared.tar.gz" 2>/dev/null || echo 10)
+	# Same size, other bytes: only reading the gzip to its end (CRC) or hashing the members tells.
+	[ "$FAKE_SHARED" != corrupt ] || printf '\377\377\377\377' | dd of="$d/shared.tar.gz" bs=1 seek=$((tb / 2)) conv=notrunc status=none
+	case "$FAKE_SHARED" in undeclared | oldbuild) ;; *) shared=",\"shared\":{\"fileCount\":$count,\"tarBytes\":$tb$miss}" ;; esac
+	stables=",\"shared_files\":$(wc -w <<<"$named")"
+fi
 python3 -I -c 'import sqlite3, sys
 c = sqlite3.connect(sys.argv[1])
-c.executescript("CREATE TABLE users (id INTEGER, name TEXT); INSERT INTO users VALUES (1, hex(randomblob(5000)));")' "$d/db.sqlite"
-rows=${FAKE_ROWS:-1} tables=
-[ -z "${FAKE_TABLE:-}" ] || tables=",\"$FAKE_TABLE\":0"
+c.executescript("CREATE TABLE users (id INTEGER, name TEXT); INSERT INTO users VALUES (1, hex(randomblob(5000)));")
+if sys.argv[2] != "-":
+    c.execute("CREATE TABLE shared_files (id INTEGER PRIMARY KEY, sha256 TEXT)")
+    c.executemany("INSERT INTO shared_files (sha256) VALUES (?)", [(x,) for x in sys.argv[2].split()])
+    c.commit()' "$d/db.sqlite" "${named:--}"
+rows=${FAKE_ROWS:-1} tables=$stables
+[ -z "${FAKE_TABLE:-}" ] || tables="$tables,\"$FAKE_TABLE\":0"
 # What integrity_check sees and the sha256 does not: the second page loses its header before both are taken.
 [ "${FAKE_DB:-}" != corrupt ] || printf '\377\377\377\377' | dd of="$d/db.sqlite" bs=1 seek=4096 conv=notrunc status=none
 sha=$(sha256sum "$d/db.sqlite" | cut -d' ' -f1)
@@ -41,8 +72,8 @@ esac
 rev=
 if [ -n "${FAKE_REVOKED:-}" ]; then rev=',"globalRevocation":true'; fi
 [ "${FAKE_REVOKED:-}" != file ] || echo r >"$d/REVOKED_ALL"
-printf '{"version":2,"schemaVersion":30,"database":{"sha256":"%s","bytes":%s},"tables":{"users":%s%s},"workspaces":{"sid-1":{"tarBytes":%s,"fileCount":1}}%s}\n' \
-	"$sha" "$bytes" "$rows" "$tables" "$(stat -c %s "$d/workspaces/sid-1.tar.gz")" "$rev" >"$d/manifest.json"
+printf '{"version":2,"schemaVersion":30,"database":{"sha256":"%s","bytes":%s},"tables":{"users":%s%s},"workspaces":{"sid-1":{"tarBytes":%s,"fileCount":1}}%s%s}\n' \
+	"$sha" "$bytes" "$rows" "$tables" "$(stat -c %s "$d/workspaces/sid-1.tar.gz")" "$rev" "$shared" >"$d/manifest.json"
 SH
 chmod +x "$T/fake-backup.sh"
 export T_SRC="$T/src"
@@ -134,6 +165,22 @@ sleep 0.01
 FAKE_REVOKED="file" run run
 is "with the file it is published" "$?" 0
 if [ "$(find "$N" -mindepth 2 -maxdepth 2 -name REVOKED_ALL | wc -l)" = 1 ]; then ok "…and REVOKED_ALL travels"; else bad "REVOKED_ALL not on the NAS"; fi
+
+# ── shared.tar.gz is the manifest's ──────────────────────────────────────────
+new_env shared
+for how in nofile undeclared count foreign badmissing corrupt badname unlisted oldbuild; do
+	sleep 0.01
+	FAKE_SHARED=$how run run
+	is "shared $how: ends non-zero" "$?" 1
+	if grep "FAILED" "$E/out.txt" | grep -q "shared"; then ok "…and says why"; else bad "unexpected reason: $(tail -2 "$E/out.txt")"; fi
+done
+is "nothing of any of them reached the NAS" "$(find "$N" -mindepth 1 | wc -l)" 0
+for how in ok missing; do
+	sleep 0.01
+	FAKE_SHARED=$how run run
+	is "shared $how: published" "$?" 0
+done
+is "shared.tar.gz travels" "$(find "$N" -mindepth 2 -maxdepth 2 -name shared.tar.gz | wc -l)" 2
 
 # ── The NAS is unreachable: locals accumulate, nothing is deleted ────────────
 new_env nasdown
