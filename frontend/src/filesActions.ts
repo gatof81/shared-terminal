@@ -13,15 +13,18 @@
 import {
 	createWorkspaceEntry,
 	deleteWorkspaceEntry,
+	planWorkspaceArchive,
 	renameWorkspaceEntry,
 	type WorkspaceEntry,
 	WorkspaceFsError,
+	workspaceArchiveUrl,
 } from "./api.js";
 import { copyText } from "./clipboard.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
-import { confirmDialog, promptDialog } from "./components/dialog.js";
+import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import * as edit from "./filesEdit.js";
+import { formatBytes } from "./format.js";
 import { baseName, joinPath, parentPath } from "./workspacePaths.js";
 
 /** The container's workspace; a work's worktree is under it (toolsContext.ts). */
@@ -260,6 +263,89 @@ async function copyPath(text: string, origin: HTMLElement | null): Promise<void>
 	else showToast(`No se pudo copiar. Ruta: ${text}`, true);
 }
 
+// ── Download a folder (tar.gz) ──────────────────────────────────────────────
+
+/**
+ * Ask the backend what the archive would carry first (`check=1`): the
+ * download streams, and a cut stream only tells the browser «failed», so
+ * the cap is known before. Then the browser downloads it itself.
+ */
+export async function downloadFolder(path: string): Promise<void> {
+	const sid = host.sessionId();
+	const work = host.work();
+	if (sid === null) return;
+	const label = path === "" ? (work === null ? "el workspace" : `el trabajo ${work}`) : `${path}/`;
+	showToast("Contando lo que se descarga…");
+	let plan: Awaited<ReturnType<typeof planWorkspaceArchive>>;
+	try {
+		plan = await planWorkspaceArchive(sid, [path], work);
+	} catch (e) {
+		showToast(
+			e instanceof WorkspaceFsError && e.status === 404
+				? `${label} ya no existe. Actualizá el árbol.`
+				: "No se pudo preparar la descarga. Volvé a intentar.",
+			true,
+		);
+		return;
+	}
+	if (sid !== host.sessionId() || work !== host.work()) return;
+	const title = path === "" ? "Descargar todo" : `Descargar ${label}`;
+	if (plan.tooLarge || plan.truncated) {
+		await alertDialog({
+			title,
+			message: plan.tooLarge
+				? `${label} pesa más de ${formatBytes(plan.limit)}, el tope para descargar desde acá. Descargá una subcarpeta o usá el Terminal.`
+				: `${label} tiene demasiados archivos (o tardó demasiado en recorrerse) para descargarla desde acá. Descargá una subcarpeta o usá el Terminal.`,
+			okLabel: "Cerrar",
+		});
+		return;
+	}
+	const count = `${plan.files.toLocaleString("es-AR")} ${plan.files === 1 ? "archivo" : "archivos"}`;
+	const left =
+		plan.excluded > 0
+			? `\n\nSe ${plan.excluded === 1 ? "deja afuera 1 ruta protegida" : `dejan afuera ${plan.excluded} rutas protegidas`}.`
+			: "";
+	const ok = await confirmDialog({
+		title,
+		message: `${count} · ${formatBytes(plan.bytes)} (aprox.), como ${plan.name}${left}`,
+		confirmLabel: "Descargar",
+		cancelLabel: "Cancelar",
+	});
+	if (!ok || sid !== host.sessionId() || work !== host.work()) return;
+	// A link the browser downloads itself, with its own progress (never
+	// hundreds of MB in the tab) — in ANOTHER tab: when the answer is not the
+	// archive (429 of the one-download slot, the 413 of a race, a 404/401/500)
+	// it shows there, never in place of the app, and no `beforeunload` asks
+	// about drafts. A hidden iframe can't: the CSP doesn't frame the API.
+	const a = document.createElement("a");
+	a.href = workspaceArchiveUrl(sid, [path], work);
+	a.target = "_blank";
+	a.rel = "noopener";
+	a.hidden = true;
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	showToast(`Descarga iniciada: ${plan.name}`);
+}
+
+/** The ⋯ of Files' header: the whole root. */
+export function openHeaderMenu(opener: HTMLElement): void {
+	openActionMenu({
+		title: "Files",
+		opener,
+		anchor: opener,
+		anchorAlign: "end",
+		items: [
+			{ id: "download-all", label: "Descargar todo" },
+			{ id: "copy-root", label: "Copiar ruta de la raíz" },
+		],
+		onPick: (id) => {
+			if (id === "download-all") void downloadFolder("");
+			else void copyPath(containerPath(""), opener);
+		},
+	});
+}
+
 // ── A row's ⋯ ───────────────────────────────────────────────────────────────
 
 /**
@@ -287,10 +373,10 @@ export function openRowMenu(
 		{ id: "copy", label: "Copiar ruta", sepBefore: items.length > 0 },
 		{ id: "copy-abs", label: "Copiar ruta en el contenedor" },
 	);
-	if (entry.type === "file") {
+	if (entry.type === "file" || isDir) {
 		items.push({
 			id: "download",
-			label: "Descargar",
+			label: isDir ? "Descargar carpeta" : "Descargar",
 			enabled: !locked,
 			reason: locked ? PROTECTED : undefined,
 		});
@@ -336,7 +422,8 @@ export function openRowMenu(
 					void copyPath(containerPath(path), opener);
 					break;
 				case "download":
-					host.download(path);
+					if (isDir) void downloadFolder(path);
+					else host.download(path);
 					break;
 				case "rename":
 					rename(path, entry);

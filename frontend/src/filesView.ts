@@ -29,6 +29,7 @@ import { copyText } from "./clipboard.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
 import * as actions from "./filesActions.js";
 import * as edit from "./filesEdit.js";
+import { initFilesSearch, resetSearch } from "./filesSearch.js";
 import { formatBytes } from "./format.js";
 import { highlightCode, languageForFile } from "./highlight.js";
 import { activeSessionId, isMobile, sessions } from "./main.js";
@@ -167,6 +168,7 @@ function syncFilesView(): void {
 function resetState(sessionId: string | null): void {
 	if (stateSessionId !== null) edit.leave(selected?.path ?? null);
 	edit.clearStrip();
+	resetSearch();
 	generation++;
 	revealToken++;
 	previewAbort?.abort();
@@ -621,6 +623,15 @@ treeEl.addEventListener("keydown", (e) => {
 
 const newBtn = document.getElementById("files-new-btn") as HTMLButtonElement;
 newBtn.addEventListener("click", () => actions.openNewMenu(newBtn));
+const moreBtn = document.getElementById("files-more-btn") as HTMLButtonElement;
+moreBtn.addEventListener("click", () => actions.openHeaderMenu(moreBtn));
+
+initFilesSearch({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	scope: () => (stateWork === null ? "en el workspace" : `en Trabajo ${stateWork}`),
+	reveal: (path) => revealPath(path),
+});
 
 actions.initFilesActions({
 	sessionId: () => stateSessionId,

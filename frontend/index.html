@@ -300,6 +300,15 @@
               <!-- Drafts with changes (filesEdit.ts): opens the list. -->
               <button id="files-drafts-btn" class="btn sm" type="button" hidden></button>
               <button
+                id="files-search-btn"
+                class="btn btn-icon sm"
+                type="button"
+                title="Buscar por nombre"
+                aria-label="Buscar por nombre"
+              >
+                <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg>
+              </button>
+              <button
                 id="files-new-btn"
                 class="btn btn-icon sm"
                 type="button"
@@ -307,6 +316,15 @@
                 aria-label="Nuevo…"
               >
                 +
+              </button>
+              <button
+                id="files-more-btn"
+                class="btn btn-icon sm"
+                type="button"
+                title="Más acciones de Files"
+                aria-label="Más acciones de Files"
+              >
+                ⋯
               </button>
               <button
                 id="files-refresh-btn"
@@ -321,7 +339,24 @@
             <!-- «Poner en marcha» when an edit needs the stopped session (filesEdit.ts). -->
             <div id="files-strip" hidden></div>
             <div id="files-body">
-              <div id="files-tree" role="tree" aria-label="Archivos del workspace"></div>
+              <div id="files-side">
+                <!-- Search by name (filesSearch.ts): over the tree; on a phone behind 🔍. -->
+                <div id="files-search">
+                  <input
+                    id="files-search-input"
+                    class="input"
+                    type="search"
+                    placeholder="Buscar por nombre…"
+                    aria-label="Buscar archivos por nombre"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button id="files-search-cancel" class="btn sm" type="button">Cancelar</button>
+                  <p id="files-search-scope"></p>
+                </div>
+                <div id="files-tree" role="tree" aria-label="Archivos del workspace"></div>
+                <div id="files-results" hidden></div>
+              </div>
               <div id="files-preview"></div>
             </div>
           </div>
