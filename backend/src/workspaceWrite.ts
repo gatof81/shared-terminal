@@ -68,21 +68,19 @@ PROTECTED = {".git", ".st"}
 # isRestrictedPath's two-segment rules ([".config", "gh"], …): a tree holding one is not deleted.
 PAIRS = ${JSON.stringify(RESTRICTED_DIR_PAIRS)}
 
+class Refuse(Exception):
+    def __init__(self, code, **extra):
+        super().__init__(code)
+        self.code = code
+        self.extra = extra
+
+def fail(code, **k):
+    raise Refuse(code, **k)
+
 def out(**k):
     sys.stdout.write(json.dumps(k) + "\n")
     sys.stdout.flush()
     sys.exit(0)
-
-def fail(code, **k):
-    out(ok=False, error=code, **k)
-
-mode, root = sys.argv[1], sys.argv[2]
-try:
-    real_root = os.path.realpath(root, strict=True)
-except OSError:
-    fail("outside-workspace")
-if real_root != root:
-    fail("outside-workspace")
 
 def locate(rel):
     """(real parent, leaf name, root-relative resolved path); the leaf is never followed."""
@@ -105,6 +103,7 @@ def pinned(rel, expected):
         fail("moved")
     dfd = os.open(real_parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     if os.readlink("/proc/self/fd/%d" % dfd) != real_parent:
+        os.close(dfd)
         fail("moved")
     return dfd, name, resolved
 
@@ -119,16 +118,10 @@ def write_all(fd, data):
     while view:
         view = view[os.write(fd, view):]
 
-if mode == "resolve":
-    out(ok=True, rels=[locate(r)[2] for r in sys.argv[3:]])
-
-tmp = None
-dfd = -1
-try:
-    if mode == "write":
-        rel, expected, base_hash, length, content_hash = sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7]
-        data = stdin_exact(length, content_hash)
-        dfd, name, resolved = pinned(rel, expected)
+def op_write(rel, expected, base_hash, data, content_hash):
+    dfd, name, resolved = pinned(rel, expected)
+    tmp = None
+    try:
         st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
         if stat.S_ISLNK(st.st_mode):
             fail("symlink")
@@ -180,56 +173,76 @@ try:
         tmp = None
         os.fsync(dfd)
         st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-        out(ok=True, rel=resolved, sha256=content_hash, size=st.st_size, mtimeNs=str(st.st_mtime_ns))
+        return dict(rel=resolved, sha256=content_hash, size=st.st_size, mtimeNs=str(st.st_mtime_ns))
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp, dir_fd=dfd)
+            except OSError:
+                pass
+        os.close(dfd)
 
-    if mode == "create":
-        # A new file (content on stdin: empty, or an upload) or a new directory; never over anything.
-        rel, expected, kind, length, content_hash = sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7]
-        data = stdin_exact(length, content_hash)
-        dfd, name, resolved = pinned(rel, expected)
-        try:
-            if kind == "dir":
-                os.mkdir(name, 0o777, dir_fd=dfd)
-            else:
-                # The umask (022) makes these 0644 / 0755, as the agent's own tools would.
-                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=dfd)
-                tmp = name
-                try:
-                    write_all(fd, data)
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-                tmp = None
-        except FileExistsError:
-            fail("exists")
+def op_create(rel, expected, kind, data):
+    # A new file (content: empty, or an upload) or a new directory; never over anything.
+    dfd, name, resolved = pinned(rel, expected)
+    created = False
+    try:
+        if kind == "dir":
+            os.mkdir(name, 0o777, dir_fd=dfd)
+        else:
+            # The umask (022) makes these 0644 / 0755, as the agent's own tools would.
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=dfd)
+            created = True
+            try:
+                write_all(fd, data)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            created = False
         os.fsync(dfd)
-        out(ok=True, rel=resolved)
+        return dict(rel=resolved)
+    except FileExistsError:
+        fail("exists")
+    finally:
+        # A file this call created and could not fill: removed (never one that existed).
+        if created:
+            try:
+                os.unlink(name, dir_fd=dfd)
+            except OSError:
+                pass
+        os.close(dfd)
 
-    if mode == "rename":
-        # renameat2(RENAME_NOREPLACE): atomic, and never over an existing entry.
-        src_rel, dst_rel, src_expected, dst_expected = sys.argv[3:7]
-        sfd, sname, sres = pinned(src_rel, src_expected)
+libc = ctypes.CDLL(None, use_errno=True)
+renameat2 = libc.renameat2
+renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+
+def op_rename(src_rel, dst_rel, src_expected, dst_expected):
+    # renameat2(RENAME_NOREPLACE): atomic, and never over an existing entry.
+    sfd, sname, sres = pinned(src_rel, src_expected)
+    try:
         dfd, dname, dres = pinned(dst_rel, dst_expected)
-        os.stat(sname, dir_fd=sfd, follow_symlinks=False)
-        libc = ctypes.CDLL(None, use_errno=True)
-        renameat2 = libc.renameat2
-        renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-        if renameat2(sfd, os.fsencode(sname), dfd, os.fsencode(dname), 1) != 0:
-            err = ctypes.get_errno()
-            if err in (17, 39):  # EEXIST, ENOTEMPTY
-                fail("exists")
-            if err == 2:  # ENOENT
-                fail("not-found")
-            if err == 22:  # EINVAL: a directory into its own subtree
-                fail("invalid")
-            fail("io-error", errno=err)
-        os.fsync(sfd)
-        os.fsync(dfd)
-        out(ok=True, rel=sres, to=dres)
+        try:
+            os.stat(sname, dir_fd=sfd, follow_symlinks=False)
+            if renameat2(sfd, os.fsencode(sname), dfd, os.fsencode(dname), 1) != 0:
+                err = ctypes.get_errno()
+                if err in (17, 39):  # EEXIST, ENOTEMPTY
+                    fail("exists")
+                if err == 2:  # ENOENT
+                    fail("not-found")
+                if err == 22:  # EINVAL: a directory into its own subtree
+                    fail("invalid")
+                fail("io-error", errno=err)
+            os.fsync(sfd)
+            os.fsync(dfd)
+            return dict(rel=sres, to=dres)
+        finally:
+            os.close(dfd)
+    finally:
+        os.close(sfd)
 
-    if mode == "delete":
-        rel, expected, recursive = sys.argv[3], sys.argv[4], sys.argv[5] == "1"
-        dfd, name, resolved = pinned(rel, expected)
+def op_delete(rel, expected, recursive):
+    dfd, name, resolved = pinned(rel, expected)
+    try:
         st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
         if not stat.S_ISDIR(st.st_mode):
             # A file, or a symlink itself (never what it points at).
@@ -253,19 +266,69 @@ try:
                     fail("restricted")
             shutil.rmtree(name, dir_fd=dfd)
         os.fsync(dfd)
-        out(ok=True, rel=resolved)
+        return dict(rel=resolved)
+    finally:
+        os.close(dfd)
 
+def run_one(f, *args):
+    """Refuse and OSError as a refusal code: what a batch records per item."""
+    try:
+        return f(*args)
+    except FileNotFoundError:
+        fail("not-found")
+    except Refuse:
+        raise
+    except OSError as e:
+        fail("io-error", errno=e.errno)
+
+try:
+    mode, root = sys.argv[1], sys.argv[2]
+    try:
+        real_root = os.path.realpath(root, strict=True)
+    except OSError:
+        fail("outside-workspace")
+    if real_root != root:
+        fail("outside-workspace")
+    a = sys.argv[3:]
+    if mode == "resolve":
+        out(ok=True, rels=[locate(r)[2] for r in a])
+    if mode == "resolveEach":
+        # A batch's paths, each on its own: one that can't resolve is that item's refusal.
+        rels = []
+        for r in a:
+            try:
+                rels.append(locate(r)[2])
+            except Refuse as x:
+                rels.append({"error": x.code})
+        out(ok=True, rels=rels)
+    if mode == "write":
+        data = stdin_exact(int(a[3]), a[4])
+        out(ok=True, **run_one(op_write, a[0], a[1], a[2], data, a[4]))
+    if mode == "create":
+        data = stdin_exact(int(a[3]), a[4])
+        out(ok=True, **run_one(op_create, a[0], a[1], a[2], data))
+    if mode == "rename":
+        out(ok=True, **run_one(op_rename, a[0], a[1], a[2], a[3]))
+    if mode == "delete":
+        out(ok=True, **run_one(op_delete, a[0], a[1], a[2] == "1"))
+    if mode == "batch":
+        # One run for the whole batch (#895 phase 2): the items on stdin as JSON,
+        # each done or refused on its own; a refusal never stops the rest.
+        items = json.loads(stdin_exact(int(a[0]), a[1]))
+        done, skipped = [], []
+        for it in items:
+            try:
+                if it["op"] == "move":
+                    run_one(op_rename, it["rel"], it["to"], it["expected"], it["toExpected"])
+                else:
+                    run_one(op_delete, it["rel"], it["expected"], True)
+                done.append(it["rel"])
+            except Refuse as r:
+                skipped.append(dict(rel=it["rel"], reason=r.code))
+        out(ok=True, done=done, skipped=skipped)
     fail("bad-mode")
-except FileNotFoundError:
-    fail("not-found")
-except OSError as e:
-    fail("io-error", errno=e.errno)
-finally:
-    if tmp is not None:
-        try:
-            os.unlink(tmp, dir_fd=dfd)
-        except OSError:
-            pass
+except Refuse as r:
+    out(ok=False, error=r.code, **r.extra)
 `;
 
 export type WriteErrorCode =
@@ -482,4 +545,108 @@ export async function deleteWorkspaceEntry(
 		opts.recursive ? DELETE_TREE_TIMEOUT_MS : WRITE_TIMEOUT_MS,
 	);
 	return { rel };
+}
+
+// ── Batches (#895 phase 2) ──────────────────────────────────────────────────
+
+/** Items per batch request (`400 too-many` above). */
+export const BATCH_MAX_ITEMS = 200;
+
+export type BatchReason =
+	| "exists"
+	| "restricted"
+	| "not-found"
+	| "into-self"
+	| "contains-protected"
+	| "outside-workspace"
+	/** Any other refusal (the parent moved, an I/O error): the client says «No se pudo». */
+	| "failed";
+
+export type BatchResult = { done: string[]; skipped: { path: string; reason: BatchReason }[] };
+
+function batchReason(code: string): BatchReason {
+	if (code === "invalid") return "into-self";
+	if (code === "protected") return "contains-protected";
+	if (
+		code === "exists" ||
+		code === "restricted" ||
+		code === "not-found" ||
+		code === "outside-workspace"
+	)
+		return code;
+	return "failed";
+}
+
+/**
+ * Move (into the folder `to`, "" = the root) or delete — recursively, as the
+ * UI confirms — several entries in ONE run of the script: each item is
+ * resolved and checked on its own and a refusal never stops the rest. The
+ * same rules as the single routes: the denylist on what was asked and what
+ * resolved (both sides of a move), the head of a restricted pair never
+ * moved or deleted, a tree holding `.git`/`.st`/a pair never deleted, a move
+ * never over an entry nor across roots. `paths` are normalised and unique.
+ * The batch as a whole is `outcome-unknown` when its answer can't be read.
+ */
+export async function batchWorkspace(
+	t: WriteTarget,
+	opts: { op: "move" | "delete"; paths: string[]; to?: string },
+): Promise<BatchResult> {
+	const skipped: BatchResult["skipped"] = [];
+	const dest = (rel: string) => {
+		const base = rel.split("/").pop() as string;
+		return opts.to ? `${opts.to}/${base}` : base;
+	};
+	// The cheap refusals first: what is asked restricted never reaches the container.
+	const asked = opts.paths.filter((p) => {
+		const bad =
+			isRestrictedPath(p) ||
+			headsRestrictedPair(p) ||
+			(opts.op === "move" && isRestrictedPath(dest(p)));
+		if (bad) skipped.push({ path: p, reason: "restricted" });
+		return !bad;
+	});
+	if (asked.length === 0) return { done: [], skipped };
+	const toResolve = opts.op === "move" ? [...asked, ...asked.map(dest)] : asked;
+	const v = await runScript(t, ["resolveEach", ...toResolve]);
+	if (!v || v.ok !== true || !Array.isArray(v.rels) || v.rels.length !== toResolve.length) {
+		if (v && v.ok !== true) throw refusal(v);
+		throw new WorkspaceWriteError("write-failed");
+	}
+	const rels = v.rels as Array<string | { error: string }>;
+	const items: Record<string, string>[] = [];
+	asked.forEach((p, i) => {
+		const src = rels[i];
+		const dst = opts.op === "move" ? rels[asked.length + i] : undefined;
+		for (const r of [src, dst]) {
+			if (r !== undefined && typeof r !== "string") {
+				skipped.push({ path: p, reason: batchReason(String(r.error)) });
+				return;
+			}
+		}
+		const s = src as string;
+		const d = dst as string | undefined;
+		if (isRestrictedPath(s) || headsRestrictedPair(s) || (d !== undefined && isRestrictedPath(d))) {
+			skipped.push({ path: p, reason: "restricted" });
+			return;
+		}
+		items.push(
+			d === undefined
+				? { op: "delete", rel: p, expected: s }
+				: { op: "move", rel: p, expected: s, to: dest(p), toExpected: d },
+		);
+	});
+	if (items.length === 0) return { done: [], skipped };
+	const body = Buffer.from(JSON.stringify(items), "utf8");
+	const r = await change(
+		t,
+		["batch", String(body.length), sha256(body)],
+		body,
+		DELETE_TREE_TIMEOUT_MS,
+	);
+	const done = Array.isArray(r.done) ? r.done.map(String) : [];
+	for (const x of Array.isArray(r.skipped)
+		? (r.skipped as { rel: unknown; reason: unknown }[])
+		: [])
+		skipped.push({ path: String(x.rel), reason: batchReason(String(x.reason)) });
+	return { done, skipped };
 }

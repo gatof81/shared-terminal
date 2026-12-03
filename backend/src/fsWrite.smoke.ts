@@ -26,6 +26,7 @@ import Dockerode from "dockerode";
 import { DockerManager } from "./dockerManager.js";
 import type { SessionManager } from "./sessionManager.js";
 import {
+	batchWorkspace,
 	createWorkspaceEntry,
 	deleteWorkspaceEntry,
 	renameWorkspaceEntry,
@@ -324,6 +325,36 @@ async function main(): Promise<void> {
 			"restricted",
 	);
 	await sh(`rm -rf ${W}/ops/proj`);
+	await sh(
+		`mkdir -p ${W}/b1/dst ${W}/b1/repo/.git && printf 1 > ${W}/b1/one && printf 2 > ${W}/b1/two && printf x > ${W}/b1/dst/two`,
+	);
+	const moved = await batchWorkspace(t, {
+		op: "move",
+		paths: ["b1/one", "b1/two", "b1/nope"],
+		to: "b1/dst",
+	});
+	check(
+		"a batch move: one run, each item on its own",
+		JSON.stringify(moved) ===
+			JSON.stringify({
+				done: ["b1/one"],
+				skipped: [
+					{ path: "b1/two", reason: "exists" },
+					{ path: "b1/nope", reason: "not-found" },
+				],
+			}) && (await sh(`cat ${W}/b1/dst/one ${W}/b1/dst/two`)).out === "1x",
+		moved,
+	);
+	const deleted = await batchWorkspace(t, { op: "delete", paths: ["b1/repo", "b1/dst"] });
+	check(
+		"a batch delete: a tree with .git is contains-protected, the other goes",
+		JSON.stringify(deleted) ===
+			JSON.stringify({
+				done: ["b1/dst"],
+				skipped: [{ path: "b1/repo", reason: "contains-protected" }],
+			}) && (await sh(`test -d ${W}/b1/repo/.git && ! test -e ${W}/b1/dst`)).code === 0,
+		deleted,
+	);
 	check(
 		"a recursive delete removes the tree",
 		(await code(() => deleteWorkspaceEntry(t, { rel: "ops", recursive: true }))) === "ok" &&
