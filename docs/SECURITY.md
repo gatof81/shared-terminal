@@ -384,6 +384,76 @@ Always available; a session is an agent only when created with `acpAgent`
 - **Network.** Runners reach the backend over `SESSIONS_NETWORK`; the backend authenticates them by
   token, not by source address.
 
+## Project secrets (#892)
+
+Per-project secrets for ACP agents (docs/ACP_AGENTS.md §4d): credentials the person stores in the
+project's settings and every agent of the project uses by name with `st secret run`, in a container
+that is already running, without the value passing through the chat or the model.
+
+**What it protects (accidental exposure).**
+
+- At rest, `project_secrets` holds AES-256-GCM ciphertext (`secrets.ts`, `SECRETS_ENCRYPTION_KEY`);
+  the database file and its backups carry no value in clear. Restore's key check samples this table
+  too, so a wrong key aborts before any write (same no-`--force` rule as the session secrets).
+- The person's API never returns a value (names and times only); the request body is never logged.
+- An agent reads values only with an ACP **session** credential (the runner's own is refused), only
+  while a message of that session is `running` (a process that outlived it gets `409
+  execution-ended`), and only for the live project the agent is in at that moment. Each read logs
+  the agent, the message and the names — never a value.
+- `st secret run` reads once per run, caches nothing, writes nothing to disk: the values live only in
+  its process and the command's environment.
+- **Redaction net** (`redactSecrets`, `acp/projectSecrets.ts`): every place an agent's text enters is
+  passed through it before it is stored or published — a send (`st send`), Shared Terminal's recovery
+  report and the run's note, a result (before the UPDATE, so the reply the trigger copies is redacted
+  too), an edit of a waiting message, a question's request, a task's title / description / blocked
+  reason and its external and PR links, the runner's notes (release, orphaned questions), and the activity events pushed over `/ws/acp` (and kept for the feeds). Every value of 8 or
+  more characters of any of the owner's projects becomes `[secreto:NAME]`, longest first. The decrypted
+  values are cached in memory per owner and dropped after every change to that owner's secrets (and
+  when a project is archived, which deletes its secrets); a
+  failure to read them fails the write instead of storing unredacted text, while a single row that does
+  not decrypt is left out of the redaction and logged as an error (project and name), so one damaged
+  row never stops every agent's writes.
+
+**The key.** `SECRETS_ENCRYPTION_KEY` is not in any backup. Restoring on a new host needs the same key
+from where it was kept (docs/SECRETS_ENCRYPTION_KEY.md); with it lost, every project secret (and every
+session secret) is unreadable for good, and `npm run restore` refuses the backup with no override — see
+[DEPLOYMENT.md → Full recovery on a new host](./DEPLOYMENT.md#full-recovery-on-a-new-host).
+
+**Using `st secret run` safely.** The values reach the command's environment and nothing else; whatever
+the command does with them is out of Shared Terminal's hands. So:
+
+- pass the value to the program by environment only (`st secret run -- npm run deploy`), never by
+  expanding it into the command line: `st secret run -- sh -c 'curl -H "Authorization: $TOKEN" …'`
+  puts it in `ps`/`/proc/<pid>/cmdline` of every process in the container and in the transcript if the
+  command is echoed;
+- do not run a command that prints its environment or its requests (`env`, `printenv`, `set -x`,
+  `curl -v`, a debug log level): the output goes to the agent and the model unfiltered;
+- do not write a value to a file in the workspace (an `.env`, a config, a cache): it then lives in the
+  backups, in `git status` and in Files, and `st share` of a binary or an escaped format is not checked;
+- prefer short-lived, narrow, revocable credentials (a test account, a scoped token): the agent runs with
+  `bypassPermissions` and can do with the value whatever the command can;
+- after an exposure, remove or replace the secret in the project's settings **and** revoke it at its
+  source: redaction only hides future text, nothing already written.
+
+**What it does not cover.**
+
+- **The agent itself.** It runs with `bypassPermissions` and can read its environment, print a value
+  or send it anywhere its network reaches. Use project secrets for demo/test credentials of low scope
+  that can be rotated, not for production keys.
+- **Transformed values**: base64, URL-encoded, split, trimmed or partial values are not recognised;
+  nor are values shorter than 8 characters.
+- **The runner's event logs** under `workspace/.st/acp` and **Claude's transcripts** (`~/.claude`,
+  in the workspace): what the model saw or the tools printed is written there as it was.
+- **The command's own output**: what `st secret run -- <cmd>` prints goes to the agent unfiltered
+  (and from there to the model's context).
+- The person's own messages are not redacted (only an edit of a waiting message is, as listed above).
+- **Shared files** (`st share`, docs/ACP_AGENTS.md §4e) are a way out for a value too, and are only
+  partly checked: a TEXT type (md, txt, log, json, csv, svg) carrying a live value verbatim is refused
+  (`422 contains-secret`, not redacted — the bytes are the file's address). Not checked: binary types
+  (a zip — an `.env` inside it —, a PDF, an image's metadata such as EXIF or PNG `tEXt` chunks), and a
+  value a text format escaped (a JSON string with `"` or `\` in it), besides the transformed and short
+  values above.
+
 ## Optional: docker-socket-proxy
 
 For deployments that want to shrink the backend's daemon surface

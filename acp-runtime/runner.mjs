@@ -116,6 +116,8 @@ const PROTOCOL = [
 	'Para encargar un trabajo aislado (su propio worktree, rama work/<id> y puertos): st work new @agente <id>, y después st send @agente --work <id> "texto"; st work list, st work close <id> y st work clean <id> completan el ciclo.',
 	"En un trabajo usá solo los puertos de tu rango (ST_PORT_BASE a ST_PORT_BASE+99). Después de levantar un servidor comprobá con st port check <puerto> que quien escucha es tu proceso: un HTTP 200 no prueba nada. Si el bind falla, no uses el servidor de otro. Si una herramienta no permite cambiar de puerto, decilo y no la corras en paralelo.",
 	"Al terminar un trabajo, st work clean no borra el worktree si quedan archivos ignorados que no sean node_modules/ o dist/ (test-results/, playwright-report/, coverage/, un .env…): no es un fallo; si no los necesitás, borralos vos y repetí st work clean; si los necesitás, preservalos antes.",
+	"Los secretos del proyecto (credenciales que cargó la persona) se usan por nombre: st secret list los lista y st secret run [--only A,B] -- <comando> corre el comando con ellos en su entorno. Para usarlos dentro del comando escribí st secret run -- sh -c '… \"$NOMBRE\" …' (con comillas simples: suelto, tu shell expande $NOMBRE vacío antes de que arranque st). Nunca escribas un valor en un mensaje, un archivo, un commit ni la salida.",
+	'Para mostrarle a la persona un archivo (captura o imagen, PDF, Markdown, txt, log, json, csv o zip; hasta 25 MiB) usá st share <archivo> [--alt "texto"] y escribí en tu respuesta la referencia que imprime (![texto](shared:<id>) o [nombre](shared:<id>)): queda en el tema y en la biblioteca del proyecto aunque se limpie el trabajo o se borre tu sesión. Un archivo de texto con el valor de un secreto se rechaza. st shared get <id> baja un compartido a /tmp/st-shared/<id>/. Si el encabezado de un mensaje trae «adjuntos:», son archivos que te mandó la persona, ya bajados en esas rutas.',
 	"Antes de encarar un pedido de la persona, clasificalo: directo (lo resolvés vos, alcance claro, riesgo bajo), objetivo con tareas (varias piezas, otros especialistas o dependencias) o plan con una sola aprobación inicial del alcance (alcance dudoso, alternativas o riesgo alto). Lo que la persona pida explícitamente («solo planificá», «hacelo directamente», «no implementes todavía») manda. Para coordinar, usá la skill coordinar.",
 ].join(" ");
 // Claude Code stores the system prompt in the session's transcript and a
@@ -190,8 +192,52 @@ if (SLOT === 1) {
 		skills = { hash: null, names: [], error: String(err.message).slice(0, 300) };
 	}
 }
+// Downloaded attachments (fetchAttachments) are kept for a retry of their
+// message; slot 1 drops those older than a week when it starts (the slots share
+// /tmp). The originals stay in the project's store: `st shared get <id>`.
+const ATTACH_DIR = "/tmp/st-attach";
+const ATTACH_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+if (SLOT === 1 && existsSync(ATTACH_DIR)) {
+	for (const d of readdirSync(ATTACH_DIR)) {
+		try {
+			if (Date.now() - statSync(`${ATTACH_DIR}/${d}`).mtimeMs > ATTACH_KEEP_MS) rmSync(`${ATTACH_DIR}/${d}`, { recursive: true, force: true });
+		} catch {}
+	}
+}
 
 const log = (...a) => console.log(new Date().toISOString(), `[${AGENT}#${SLOT}]`, ...a);
+// The person's attachments of a message, downloaded into the container before
+// its prompt with the session's own credential (the runner's reaches only the
+// runner routes): /tmp/st-attach/<msgId>/<name> (`<id>-<name>` when two share a
+// name). Kept across a retry of the same message. One that fails is named in
+// the header with the command that fetches it; the message still runs.
+async function fetchAttachments(msg) {
+	const out = [];
+	const names = new Set();
+	for (const a of msg.attachments ?? []) {
+		const name = names.has(a.name) ? `${a.id}-${a.name}` : a.name;
+		names.add(name);
+		const dir = `${ATTACH_DIR}/${msg.id}`;
+		const file = `${dir}/${name}`;
+		try {
+			if (!existsSync(file)) {
+				const res = await fetch(`${API}/shared/${a.id}`, {
+					headers: { authorization: `Bearer ${msg.sessionToken}` },
+					signal: AbortSignal.timeout(API_TIMEOUT_MS),
+				});
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(`${file}.part`, Buffer.from(await res.arrayBuffer()));
+				renameSync(`${file}.part`, file);
+			}
+			out.push({ ...a, file });
+		} catch (err) {
+			log(`message #${msg.id}: attachment #${a.id} not downloaded: ${err.message}`);
+			out.push({ ...a, file: null });
+		}
+	}
+	return out;
+}
 const marker = (msg) => {
 	const who = msg.project ? ` (participantes: ${msg.project.agents.map((a) => `@${a}`).join(", ")})` : "";
 	const where = msg.conversation
@@ -217,7 +263,10 @@ const marker = (msg) => {
 		msg.kind === "reply"
 			? ` · respuesta a tu mensaje #${msg.reply_to}; tu texto final no se le entrega a @${msg.from_id}: si tenés que decirle algo, usá st send @${msg.from_id}`
 			: "";
-	return `[st-msg #${msg.id} de @${msg.from_id}${where}${ctx}${shared}${from}${kind}]`;
+	const files = msg.files?.length
+		? ` · adjuntos: ${msg.files.map((f) => f.file ?? `«${f.name}» no se pudo bajar (st shared get ${f.id})`).join(", ")}`
+		: "";
+	return `[st-msg #${msg.id} de @${msg.from_id}${where}${ctx}${shared}${from}${kind}${files}]`;
 };
 
 async function api(method, path, body) {
@@ -746,8 +795,9 @@ function releaseMessage(msg, note) {
 }
 
 // ── One message ───────────────────────────────────────────────────────────
-function run(sessionId, msg) {
+async function run(sessionId, msg) {
 	setForeignLogAside(msg);
+	if (msg.attachments?.length) msg.files = await fetchAttachments(msg);
 	return new Promise((resolve) => {
 		current = {
 			msg,

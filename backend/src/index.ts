@@ -13,6 +13,8 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import { WebSocketServer } from "ws";
 import { AcpAgents, acpConfigFromEnv } from "./acp/agents.js";
+import { startAcpPush } from "./acp/push.js";
+import { SharedStore } from "./acp/shared.js";
 import { AcpWorks } from "./acp/works.js";
 import { AcpWsHub } from "./acp/ws.js";
 import {
@@ -336,7 +338,9 @@ app.use((_req, res, next) => {
 		res.setHeader("Access-Control-Allow-Origin", "*");
 	}
 	res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,PATCH,OPTIONS");
-	res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+	// X-ST-Upload: the person's file upload (/api/acp/shared) sends it so that
+	// the multipart POST is preflighted (routes/acp.ts).
+	res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-ST-Upload");
 	if (_req.method === "OPTIONS") {
 		res.sendStatus(204);
 		return;
@@ -349,7 +353,14 @@ app.use((_req, res, next) => {
 // (not optional) on buildRouter so a future caller that omits it
 // surfaces as a TypeScript error rather than a silently-dropped
 // postCreate hook (PR #208 round 1 review).
-app.use("/api/acp", buildAcpRouter(acpAgents, new AcpWorks(acpAgents.config, docker)));
+app.use(
+	"/api/acp",
+	buildAcpRouter(
+		acpAgents,
+		new AcpWorks(acpAgents.config, docker),
+		SharedStore.fromEnv(WORKSPACE_ROOT),
+	),
+);
 app.use(
 	"/api",
 	buildRouter(sessions, docker, bootstrapBroadcaster, undefined, idleSweeper, {
@@ -480,6 +491,8 @@ async function start() {
 		});
 		bellSweeper.start();
 		logger.info("[server] bell sweeper started (Web Push notifications)");
+		// #893: what waits for the person in ACP (question, interruption, goal done).
+		startAcpPush(acpAgents, sendToUser);
 	}
 
 	server.listen(PORT, () => {

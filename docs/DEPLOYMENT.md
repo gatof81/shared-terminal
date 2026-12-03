@@ -439,7 +439,11 @@ production's rows without them leaving the host and without touching the live da
 It verifies the backup's `db.sqlite` against its manifest, copies it to a temporary file (inside the
 container), runs the real `migrateDb()` on the copy and prints, per table, the row count and a SHA-256 of
 the pre-existing columns before → after, the ledger (every pending migration
-recorded), `foreign_key_check` and `integrity_check`. The last line is
+recorded), `foreign_key_check` and `integrity_check`. A pending migration that
+rewrites existing data on purpose declares the columns (`changes` in `MIGRATIONS`,
+e.g. v36: `conversations.archived_at`): those columns are left out of the hash, the
+row count and every other column must still match, and the line adds
+`declared <cols>: N row(s) changed` — the number only. The last line is
 `PASS` (exit 0) or `FAIL` (exit 1, with the reasons); a refusal (no
 manifest, a database that is not the manifest's, a backup already at the current schema) exits 2. It
 prints counts, hashes and verdicts only — never a row or a value — needs no
@@ -501,6 +505,60 @@ merge). The replaced file is kept next to it as `db.sqlite.replaced-<timestamp>`
 (a complete database, named in the log) and never removed automatically: delete it by hand. Workspaces
 are extracted over what is there, as always.
 
+**Shared files.** A backup carries exactly the `.shared/<sha256>` files its database snapshot names
+(`shared.tar.gz`, `manifest.shared`). A named file already missing from `.shared` does not stop the
+backup: it is logged (`[backup] shared file <sha> … missing`) and listed in `manifest.shared.missing`,
+restore accepts exactly those absences, and reading that shared file answers `404 content-missing`. Deleting a
+shared file from the library only marks its row; `npm run shared:collect` (dry run, `-- --write` to
+apply) drops rows deleted more than `ACP_SHARED_RETAIN_DAYS` (30) days ago and the files nothing names
+any more. Keep that window at least as long as the backups you would restore from: a restore of a
+backup older than a collection still needs the files its rows name, and those come from its own tarball.
+
+```bash
+docker compose exec app npm run shared:collect                # what it would remove
+docker compose exec app npm run shared:collect -- --write
+```
+
+**`.shared` on a rollback to a build without shared files.** Do not touch
+`<WORKSPACE_ROOT>/.shared`: the older backend neither reads nor removes it, and once the newer build is
+up again the shared files read as before, with nothing restored. **While the rollback lasts, the only
+restore point is the newest backup taken by the newer build** (it carries `shared.tar.gz`):
+
+- take it out of retention, on the host and on the NAS, until the newer build is back. With at least
+  one shared file in the database, the older build's `npm run backup` writes no `shared.tar.gz`, and
+  neither build restores that backup (the older one: schema newer than its code; the newer one: the
+  database names shared files the backup lacks — no `--force` for it);
+- for that reason `ops/backup/st-backup-nas.sh` refuses to publish such a backup: **during the rollback
+  every nightly fails on purpose**, with its alert, and since the run fails before retention, nothing is
+  removed from the NAS. Copy the restore point aside by hand if you want it out of the nightly's
+  directory altogether;
+- do not delete `.shared`, nor any file in it, by hand. Its names are sha256, not owners: nothing tells
+  which file a restore will need;
+- if the rollback also restored the pre-deploy database, its rows name none of those files. Going
+  forward again with that database, `shared:collect -- --write` would remove every file only the newer
+  database named (they are "named by nothing"). Before running it with `--write`, either restore the
+  newer backup (its tarball brings the files back) or accept that loss; the dry run lists them.
+
+### Full recovery on a new host
+
+A backup is everything needed **except `SECRETS_ENCRYPTION_KEY`**, which never travels in it (nor
+`JWT_SECRET`, the VAPID keys or the rest of `.env`). The key comes from where it was stored at
+provisioning (docs/SECRETS_ENCRYPTION_KEY.md → "Backup obligations": the password manager or secrets
+manager, not this host). On the new host: install the source's `.env` values (at least the same
+`SECRETS_ENCRYPTION_KEY`; a new `JWT_SECRET` only logs everyone out), create `DB_DIR` and
+`WORKSPACE_ROOT`, copy the backup directory from the NAS (a published one: its `.COMPLETE` marker is
+there), build the images and run the restore as above — no `db:init`.
+
+**If the key is lost**, the encrypted values cannot be read again by anyone: session `secret` env
+entries, repo PATs and SSH keys (`session_configs`), and project secrets (`project_secrets`). The
+restore samples both and **refuses with any other key, with no override** (`--force` does not apply to
+it): with a lost key, `npm run restore` cannot restore that backup at all. The rest of the backup — the
+database's other rows, workspaces, shared files — is plain files in the backup directory and is not
+lost, but there is no supported command that installs it under a new key. Do not improvise one under
+pressure; the manual path (install the database with a new key, then clear the stranded values as in
+docs/SECRETS_ENCRYPTION_KEY.md → "Loss-impact recovery", plus `DELETE FROM project_secrets`) is a
+decision to take with the owner. Every stranded credential must then be rotated at its source.
+
 **Backups from before the local database** (`<table>.jsonl` files, manifest
 `version: 1`) are not restored by this code. The last commit that can read
 them is tagged `pre-4c` (it restores into the remote database used then). Those backups are kept.
@@ -517,6 +575,10 @@ write, and each of these stops the restore with nothing changed:
 - a workspace tarball that is missing, truncated, not named after a session of the manifest, holding
   paths outside that session, holding a hard link to anything but an earlier file of that session's own
   content in the same tarball, or not the size and entry count the manifest recorded for it;
+- a `shared.tar.gz` (the shared files, docs/ACP_AGENTS.md §4e) holding anything but regular
+  `.shared/<sha256>` files, not the size and entry count the manifest recorded, or lacking a file a row of
+  the backup's database names that `manifest.shared.missing` does not list — and, once extracted to a staging dir, a file whose sha256 is not its name
+  (checked before any workspace is extracted);
 - a `SECRETS_ENCRYPTION_KEY` that does not decrypt the backup's secrets (no override);
 - an existing database without `--force`;
 - **another connection to that database, `--force` included** (see below).
