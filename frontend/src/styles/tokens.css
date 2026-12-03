@@ -30,6 +30,14 @@
   /* Decorative only (separators, rules): 2.3:1, never for text to read. */
   --c-dim: #484f58;
   --c-white: #fff;
+  /* An agent's name: hsl(var(--acp-hue, 210) var(--agent-name-s)
+     var(--agent-name-l)) in every place it is drawn (#135). Only S and L
+     are tokens: a custom property holding var(--acp-hue) would be resolved
+     here, on :root, where no hue is set — every name would come out 210.
+     At 70 % the worst hue (240) is 4.85:1 on the person's message, 5.47 on
+     surface (agentNameContrast.test.ts). */
+  --agent-name-s: 55%;
+  --agent-name-l: 70%;
 
   /* Accent + semantic */
   --c-accent: #58a6ff;
