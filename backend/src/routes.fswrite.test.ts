@@ -96,7 +96,7 @@ vi.mock("./db.js", () => dbStubs);
 import { createHash } from "node:crypto";
 import type { BootstrapBroadcaster } from "./bootstrap.js";
 import type { DockerManager } from "./dockerManager.js";
-import { FS_WRITE_PATH_RE, WRITE_IN_FLIGHT_PER_USER } from "./routes/files.js";
+import { FS_WRITE_PATH_RE, uploadName, WRITE_IN_FLIGHT_PER_USER } from "./routes/files.js";
 import { buildRouter } from "./routes.js";
 import { SessionManager } from "./sessionManager.js";
 import { FS_WRITE_SCRIPT, WRITE_MAX_BYTES } from "./workspaceWrite.js";
@@ -147,7 +147,7 @@ let baseUrl = "";
 beforeEach(async () => {
 	execCalls = [];
 	answers = {
-		resolve: (argv) => json({ ok: true, rel: argv[6] }),
+		resolve: (argv) => json({ ok: true, rels: argv.slice(6) }),
 		write: (argv, stdin) =>
 			json({
 				ok: true,
@@ -281,7 +281,7 @@ describe("PUT /sessions/:id/fs/file (#895)", () => {
 	});
 
 	it("a path that RESOLVES somewhere restricted is refused before the write exec", async () => {
-		answers.resolve = () => json({ ok: true, rel: ".ssh/authorized_keys" });
+		answers.resolve = () => json({ ok: true, rels: [".ssh/authorized_keys"] });
 		const r = await put(good({ path: "docs/authorized_keys" }));
 		expect(r.status).toBe(403);
 		expect((await r.json()).code).toBe("restricted");
@@ -289,7 +289,7 @@ describe("PUT /sessions/:id/fs/file (#895)", () => {
 	});
 
 	it("passes the resolved path to the write, which must find the same", async () => {
-		answers.resolve = () => json({ ok: true, rel: "real/a.ts" });
+		answers.resolve = () => json({ ok: true, rels: ["real/a.ts"] });
 		await put(good({ path: "link/a.ts" }));
 		expect(execCalls[1]?.argv.slice(4, 8)).toEqual(["write", WS, "link/a.ts", "real/a.ts"]);
 	});
@@ -343,7 +343,7 @@ describe("PUT /sessions/:id/fs/file (#895)", () => {
 		const gates: Array<() => void> = [];
 		answers.resolve = (argv) =>
 			new Promise<Capture>((resolve) =>
-				gates.push(() => resolve(json({ ok: true, rel: argv[6] }))),
+				gates.push(() => resolve(json({ ok: true, rels: argv.slice(6) }))),
 			);
 		const pending = Array.from({ length: WRITE_IN_FLIGHT_PER_USER }, () => put(good()));
 		while (gates.length < WRITE_IN_FLIGHT_PER_USER) await new Promise((r) => setTimeout(r, 5));
@@ -351,5 +351,228 @@ describe("PUT /sessions/:id/fs/file (#895)", () => {
 		expect(busy.status).toBe(429);
 		for (const g of gates) g();
 		for (const p of await Promise.all(pending)) expect(p.status).toBe(200);
+	});
+});
+
+// ── Create, rename, delete, upload (#895 PR 2) ───────────────────────────────
+
+function send(
+	method: string,
+	route: string,
+	body?: unknown,
+	opts: { sessionId?: string; user?: string | null } = {},
+): Promise<Response> {
+	const headers: Record<string, string> = {};
+	if (body !== undefined && !(body instanceof FormData))
+		headers["content-type"] = "application/json";
+	if (opts.user !== null) headers["x-test-user"] = opts.user ?? "u1";
+	return fetch(`${baseUrl}/api/sessions/${opts.sessionId ?? "sess-1"}/fs/${route}`, {
+		method,
+		headers,
+		body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+	});
+}
+const ok = () => json({ ok: true });
+const modes = () => execCalls.map((c) => c.argv[4]);
+
+describe("POST /fs/entry", () => {
+	it("creates an empty file or a directory, never over anything", async () => {
+		answers.create = ok;
+		let r = await send("POST", "entry", { path: "src/new.ts", type: "file" });
+		expect(r.status).toBe(201);
+		expect(await r.json()).toEqual({ path: "src/new.ts", type: "file" });
+		expect(execCalls[1]?.argv.slice(4)).toEqual([
+			"create",
+			WS,
+			"src/new.ts",
+			"src/new.ts",
+			"file",
+			"0",
+			sha(""),
+		]);
+		expect(execCalls[1]?.opts.stdin?.length).toBe(0);
+		r = await send("POST", "entry", { path: "src/d", type: "dir" });
+		expect(r.status).toBe(201);
+		expect(execCalls[3]?.argv[8]).toBe("dir");
+		answers.create = () => json({ ok: false, error: "exists" });
+		r = await send("POST", "entry", { path: "src/new.ts", type: "file" });
+		expect(r.status).toBe(409);
+		expect((await r.json()).code).toBe("exists");
+	});
+
+	it("refuses a bad type, the root, a restricted path, a stopped session — no exec", async () => {
+		expect((await send("POST", "entry", { path: "a", type: "link" })).status).toBe(400);
+		expect((await send("POST", "entry", { path: ".", type: "dir" })).status).toBe(400);
+		expect((await send("POST", "entry", { path: ".git/hooks/x", type: "file" })).status).toBe(403);
+		expect(
+			(await send("POST", "entry", { path: "a", type: "dir" }, { sessionId: "sess-stopped" }))
+				.status,
+		).toBe(409);
+		expect(
+			(await send("POST", "entry", { path: "a", type: "dir" }, { sessionId: "sess-2" })).status,
+		).toBe(404);
+		expect(execCalls).toEqual([]);
+	});
+});
+
+describe("POST /fs/rename", () => {
+	it("resolves both sides, then renames with the resolved pair", async () => {
+		answers.rename = ok;
+		const r = await send("POST", "rename", { from: "a.ts", to: "lib/a.ts" });
+		expect(r.status).toBe(200);
+		expect(await r.json()).toEqual({ from: "a.ts", to: "lib/a.ts" });
+		expect(execCalls.map((c) => c.argv.slice(4))).toEqual([
+			["resolve", WS, "a.ts", "lib/a.ts"],
+			["rename", WS, "a.ts", "lib/a.ts", "a.ts", "lib/a.ts"],
+		]);
+	});
+
+	it("either side restricted, as asked or as resolved, is 403 before the rename", async () => {
+		expect((await send("POST", "rename", { from: ".env", to: "env.txt" })).status).toBe(403);
+		expect((await send("POST", "rename", { from: "a", to: ".ssh/a" })).status).toBe(403);
+		expect(execCalls).toEqual([]);
+		answers.resolve = () => json({ ok: true, rels: ["a", ".git/a"] });
+		expect((await send("POST", "rename", { from: "a", to: "docs/a" })).status).toBe(403);
+		expect(modes()).toEqual(["resolve"]);
+	});
+
+	it("exists and invalid keep their code", async () => {
+		for (const [error, status] of [
+			["exists", 409],
+			["invalid", 400],
+			["not-found", 404],
+		] as const) {
+			answers.rename = () => json({ ok: false, error });
+			const r = await send("POST", "rename", { from: "a", to: "b" });
+			expect(r.status).toBe(status);
+			expect((await r.json()).code).toBe(error);
+		}
+	});
+});
+
+describe("restricted pairs (.config of .config/gh): never moved or deleted whole", () => {
+	it("renaming the head of a pair is restricted, as asked or as resolved, before the rename", async () => {
+		answers.rename = ok;
+		let r = await send("POST", "rename", { from: ".config", to: "cfg" });
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("restricted");
+		answers.resolve = () => json({ ok: true, rels: [".CONFIG", "cfg"] });
+		r = await send("POST", "rename", { from: "link", to: "cfg" });
+		expect(r.status).toBe(403);
+		expect(modes()).toEqual(["resolve", "resolve"]);
+	});
+
+	it("a recursive delete of the head is restricted before the delete; a non-recursive one (empty dir) is not", async () => {
+		answers.delete = ok;
+		const r = await send("DELETE", "entry?path=.config&recursive=true");
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("restricted");
+		expect(modes()).toEqual(["resolve"]);
+		expect((await send("DELETE", "entry?path=.config")).status).toBe(200);
+	});
+
+	it("a pair deeper in the tree (the script's walk) is restricted too", async () => {
+		answers.delete = () => json({ ok: false, error: "restricted" });
+		const r = await send("DELETE", "entry?path=proj&recursive=true");
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("restricted");
+	});
+});
+
+describe("DELETE /fs/entry", () => {
+	it("deletes; recursive only when asked as recursive=true", async () => {
+		answers.delete = ok;
+		expect((await send("DELETE", "entry?path=src/old")).status).toBe(200);
+		expect((await send("DELETE", "entry?path=src/old&recursive=true")).status).toBe(200);
+		expect((await send("DELETE", "entry?path=src/old&recursive=1")).status).toBe(200);
+		expect(execCalls.filter((c) => c.argv[4] === "delete").map((c) => c.argv[8])).toEqual([
+			"0",
+			"1",
+			"0",
+		]);
+	});
+
+	it("the root, .git and .st themselves are refused without an exec; a tree holding them is 409 protected", async () => {
+		for (const q of ["", "?path=", "?path=.", "?path=.git", "?path=.st", "?path=sub/.git"])
+			expect([400, 403]).toContain((await send("DELETE", `entry${q}`)).status);
+		expect(execCalls).toEqual([]);
+		answers.delete = () => json({ ok: false, error: "protected" });
+		const r = await send("DELETE", "entry?path=vendor&recursive=true");
+		expect(r.status).toBe(409);
+		expect((await r.json()).code).toBe("protected");
+		answers.delete = () => json({ ok: false, error: "not-empty" });
+		expect((await send("DELETE", "entry?path=vendor")).status).toBe(409);
+	});
+
+	it("a cut delete is outcome-unknown", async () => {
+		answers.delete = () => json({}, { stdout: Buffer.alloc(0), exitCode: null });
+		const r = await send("DELETE", "entry?path=x");
+		expect(r.status).toBe(502);
+		expect((await r.json()).code).toBe("outcome-unknown");
+	});
+});
+
+describe("uploadName", () => {
+	it("takes the last component and refuses what can't be an entry", () => {
+		expect(uploadName("informe ñ.md")).toBe("informe ñ.md");
+		expect(uploadName("C:\\x\\a.txt")).toBe("a.txt");
+		expect(uploadName("../../etc/passwd")).toBe("passwd");
+		for (const bad of ["", ".", "..", "dir/", "a\0b", "é".repeat(128)])
+			expect(uploadName(bad)).toBeNull();
+	});
+});
+
+describe("POST /fs/upload", () => {
+	const form = (files: Array<[string, string]>) => {
+		const f = new FormData();
+		for (const [name, content] of files) f.append("files", new Blob([content]), name);
+		return f;
+	};
+
+	it("writes each file into the folder through stdin; one refusal does not stop the others", async () => {
+		const seen: Record<string, string> = {};
+		answers.create = (argv, stdin) => {
+			if (argv[6] === "docs/taken.txt") return json({ ok: false, error: "exists" });
+			seen[argv[6] as string] = stdin?.toString() ?? "";
+			return ok();
+		};
+		const r = await send(
+			"POST",
+			"upload?path=docs",
+			form([
+				["informe ñ.md", "uno"],
+				["taken.txt", "dos"],
+				[".env", "SECRET=1"],
+			]),
+		);
+		expect(r.status).toBe(201);
+		expect(await r.json()).toEqual({
+			done: ["docs/informe ñ.md"],
+			skipped: [
+				{ name: "taken.txt", reason: "exists" },
+				{ name: ".env", reason: "restricted" },
+			],
+		});
+		expect(seen).toEqual({ "docs/informe ñ.md": "uno" });
+		const create = execCalls.find(
+			(c) => c.argv[6] === "docs/informe ñ.md" && c.argv[4] === "create",
+		);
+		expect(create?.argv.slice(8)).toEqual(["file", "3", sha("uno")]);
+	});
+
+	it("into the root without a path; foreign = 404 before any byte is read; no files = 400", async () => {
+		answers.create = ok;
+		const r = await send("POST", "upload", form([["a.txt", "a"]]));
+		expect(await r.json()).toEqual({ done: ["a.txt"], skipped: [] });
+		expect(
+			(await send("POST", "upload", form([["a.txt", "a"]]), { sessionId: "sess-2" })).status,
+		).toBe(404);
+		expect((await send("POST", "upload?path=docs", new FormData())).status).toBe(400);
+		expect((await send("POST", "upload?path=.ssh", form([["k", "k"]]))).status).toBe(403);
+		const stopped = await send("POST", "upload", form([["a.txt", "a"]]), {
+			sessionId: "sess-stopped",
+		});
+		expect(stopped.status).toBe(409);
+		expect((await stopped.json()).code).toBe("session-not-running");
 	});
 });

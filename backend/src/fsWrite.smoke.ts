@@ -25,7 +25,14 @@ import path from "node:path";
 import Dockerode from "dockerode";
 import { DockerManager } from "./dockerManager.js";
 import type { SessionManager } from "./sessionManager.js";
-import { WorkspaceWriteError, writeWorkspaceFile } from "./workspaceWrite.js";
+import {
+	createWorkspaceEntry,
+	deleteWorkspaceEntry,
+	renameWorkspaceEntry,
+	WorkspaceWriteError,
+	type WriteTarget,
+	writeWorkspaceFile,
+} from "./workspaceWrite.js";
 
 const IMAGE = process.argv[2] ?? "shared-terminal-session";
 const SID = randomUUID();
@@ -95,6 +102,15 @@ function makeDm(): DockerManager {
 	return new DockerManager(sessions);
 }
 
+async function code(op: () => Promise<unknown>): Promise<string> {
+	try {
+		await op();
+		return "ok";
+	} catch (err) {
+		return err instanceof WorkspaceWriteError ? err.code : `threw: ${(err as Error).message}`;
+	}
+}
+
 async function writeCode(
 	dm: DockerManager,
 	rel: string,
@@ -103,7 +119,10 @@ async function writeCode(
 	work?: string,
 ): Promise<string> {
 	try {
-		await writeWorkspaceFile(dm, SID, containerId, { rel, content, baseHash, work });
+		await writeWorkspaceFile(
+			{ docker: dm, sessionId: SID, containerId, work },
+			{ rel, content, baseHash },
+		);
 		return "ok";
 	} catch (err) {
 		return err instanceof WorkspaceWriteError ? err.code : `threw: ${(err as Error).message}`;
@@ -222,6 +241,93 @@ async function main(): Promise<void> {
 	check(
 		"…there and nowhere else",
 		(await sh(`cat ${W}/.st/ctx/w1/f.txt; echo; cat ${W}/f.txt`)).out === "in-work\nmain",
+	);
+
+	phase("create, rename, delete (#895 PR 2)");
+	const t: WriteTarget = { docker: dm, sessionId: SID, containerId };
+	await sh(`mkdir -p ${W}/ops`);
+	check(
+		"create a file",
+		(await code(() => createWorkspaceEntry(t, { rel: "ops/new.txt", kind: "file" }))) === "ok",
+	);
+	check(
+		"…empty, 644, developer",
+		(await sh(`stat -c '%s %a %U' ${W}/ops/new.txt`)).out.trim() === "0 644 developer",
+	);
+	check(
+		"never over an existing entry",
+		(await code(() => createWorkspaceEntry(t, { rel: "ops/new.txt", kind: "dir" }))) === "exists",
+	);
+	check(
+		"create a directory",
+		(await code(() => createWorkspaceEntry(t, { rel: "ops/d", kind: "dir" }))) === "ok",
+	);
+	check("…755", (await sh(`stat -c '%a' ${W}/ops/d`)).out.trim() === "755");
+	const up = Buffer.from([0, 1, 2, 255, 10, 13]);
+	check(
+		"an upload's bytes go in exact (binary)",
+		(await code(() =>
+			createWorkspaceEntry(t, { rel: "ops/up.bin", kind: "file", content: up }),
+		)) === "ok" && (await shaIn("ops/up.bin")) === sha(up),
+	);
+	check(
+		"rename a file",
+		(await code(() => renameWorkspaceEntry(t, { from: "ops/new.txt", to: "ops/d/moved.txt" }))) ===
+			"ok" && (await sh(`test -f ${W}/ops/d/moved.txt && ! test -e ${W}/ops/new.txt`)).code === 0,
+	);
+	check(
+		"rename never over an existing entry",
+		(await code(() => renameWorkspaceEntry(t, { from: "ops/up.bin", to: "ops/d/moved.txt" }))) ===
+			"exists",
+	);
+	check(
+		"a directory into its own subtree is invalid",
+		(await code(() => renameWorkspaceEntry(t, { from: "ops/d", to: "ops/d/inner" }))) === "invalid",
+	);
+	check(
+		"a rename through a symlink onto .ssh is restricted",
+		(await code(() => renameWorkspaceEntry(t, { from: "ops/up.bin", to: "docs/up.bin" }))) ===
+			"restricted",
+	);
+	await sh(`printf keep > ${W}/keep.txt && ln -s ../keep.txt ${W}/ops/link`);
+	check(
+		"deleting a symlink removes the link, not its target",
+		(await code(() => deleteWorkspaceEntry(t, { rel: "ops/link", recursive: false }))) === "ok" &&
+			(await sh(`! test -L ${W}/ops/link && cat ${W}/keep.txt`)).out === "keep",
+	);
+	check(
+		"a non-empty directory needs recursive",
+		(await code(() => deleteWorkspaceEntry(t, { rel: "ops/d", recursive: false }))) === "not-empty",
+	);
+	await sh(`mkdir -p ${W}/ops/repo/sub/.git && printf x > ${W}/ops/repo/sub/.git/HEAD`);
+	check(
+		"a tree holding a .git is protected, whole",
+		(await code(() => deleteWorkspaceEntry(t, { rel: "ops", recursive: true }))) === "protected" &&
+			(await sh(`test -f ${W}/ops/repo/sub/.git/HEAD && test -f ${W}/ops/d/moved.txt`)).code === 0,
+	);
+	await sh(
+		`rm -rf ${W}/ops/repo && mkdir -p ${W}/ops/proj/.config/gh ${W}/.config/gh && printf tok > ${W}/.config/gh/hosts.yml`,
+	);
+	check(
+		"a tree holding .config/gh is restricted, whole",
+		(await code(() => deleteWorkspaceEntry(t, { rel: "ops", recursive: true }))) === "restricted" &&
+			(await sh(`test -d ${W}/ops/proj/.config/gh && test -f ${W}/ops/d/moved.txt`)).code === 0,
+	);
+	check(
+		"renaming .config (head of .config/gh) is restricted",
+		(await code(() => renameWorkspaceEntry(t, { from: ".config", to: "cfg" }))) === "restricted" &&
+			(await sh(`cat ${W}/.config/gh/hosts.yml`)).out === "tok",
+	);
+	check(
+		"deleting .config recursively is restricted",
+		(await code(() => deleteWorkspaceEntry(t, { rel: ".config", recursive: true }))) ===
+			"restricted",
+	);
+	await sh(`rm -rf ${W}/ops/proj`);
+	check(
+		"a recursive delete removes the tree",
+		(await code(() => deleteWorkspaceEntry(t, { rel: "ops", recursive: true }))) === "ok" &&
+			(await sh(`test -e ${W}/ops`)).code !== 0,
 	);
 }
 

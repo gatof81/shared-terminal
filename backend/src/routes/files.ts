@@ -25,10 +25,12 @@
  * soft-deleted sessions (workspace preserved) are browsable too.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { promises as fs } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import type { Request, Response, Router } from "express";
 import express from "express";
+import multer from "multer";
 import type { AuthedRequest } from "../auth.js";
 import { requireAuth } from "../auth.js";
 import { InFlightLimiter } from "../inFlightLimiter.js";
@@ -43,9 +45,13 @@ import {
 	type WorkspaceFsError,
 } from "../workspaceFiles.js";
 import {
+	createWorkspaceEntry,
+	deleteWorkspaceEntry,
 	normaliseWritePath,
+	renameWorkspaceEntry,
 	WorkspaceWriteError,
 	WRITE_MAX_BYTES,
+	type WriteTarget,
 	writeWorkspaceFile,
 } from "../workspaceWrite.js";
 import { holdSlotUntilWorkAndResponseEnd, isDockerNotRunning } from "./git.js";
@@ -159,6 +165,10 @@ export const LIST_IN_FLIGHT_TOTAL = 32;
 export const WRITE_IN_FLIGHT_PER_USER = 2;
 export const WRITE_IN_FLIGHT_TOTAL = 8;
 
+// Upload into a folder: the uploads route's caps.
+export const FS_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+export const FS_UPLOAD_MAX_FILES = 8;
+
 // The write route's own JSON parser (index.ts skips the global 100 KB one
 // for it): 1 MiB of UTF-8 may grow up to 6× as JSON escapes (\u0001).
 export const FS_WRITE_BODY_LIMIT = 7 * WRITE_MAX_BYTES;
@@ -178,6 +188,12 @@ const WRITE_ERROR_STATUS: Record<WorkspaceWriteError["code"], number> = {
 	stale: 409,
 	// The parent changed between resolving and writing: nothing written, retry.
 	moved: 409,
+	exists: 409,
+	"not-empty": 409,
+	// A recursive delete of a tree holding `.git` or `.st`: refused whole.
+	protected: 409,
+	// A directory moved into its own subtree.
+	invalid: 400,
 	"write-failed": 502,
 	// The file may or may not have been replaced: re-read before deciding.
 	"outcome-unknown": 502,
@@ -222,6 +238,21 @@ function takeSlot(slots: InFlightLimiter, userId: string, res: Response): boolea
 	return outcome === "held";
 }
 
+function sendNotRunning(res: Response): void {
+	res.status(409).json({
+		error: "Session is not running — start it to change files",
+		code: "session-not-running",
+	});
+}
+
+function sendWriteError(res: Response, err: WorkspaceWriteError): void {
+	res.status(WRITE_ERROR_STATUS[err.code]).json({
+		error: err.code,
+		code: err.code,
+		...(err.currentSha256 ? { sha256: err.currentSha256 } : {}),
+	});
+}
+
 function sendBusy(res: Response): void {
 	res.setHeader("Retry-After", "1");
 	res.status(429).json({ error: "Too many file requests in progress, try again shortly" });
@@ -237,6 +268,29 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 	const rawSlots = new InFlightLimiter(RAW_IN_FLIGHT_PER_USER, RAW_IN_FLIGHT_TOTAL);
 	const listSlots = new InFlightLimiter(LIST_IN_FLIGHT_PER_USER, LIST_IN_FLIGHT_TOTAL);
 	const writeSlots = new InFlightLimiter(WRITE_IN_FLIGHT_PER_USER, WRITE_IN_FLIGHT_TOTAL);
+	// Uploads into a folder land in a host temp dir first (never the
+	// workspace), then go into the container through stdin. Same caps as
+	// the uploads route; UTF-8 file names (multer's default is latin1).
+	const uploadTmpDir = docker.getUploadTmpDir();
+	const uploadToFolder = multer({
+		storage: multer.diskStorage({
+			destination: (_req, _file, cb) => {
+				fs.mkdir(uploadTmpDir, { recursive: true })
+					.then(() => cb(null, uploadTmpDir))
+					.catch((err: Error) => cb(err, ""));
+			},
+			filename: (_req, _file, cb) =>
+				cb(null, `fs-${Date.now().toString(36)}-${randomBytes(8).toString("hex")}`),
+		}),
+		defParamCharset: "utf8",
+		limits: {
+			fileSize: FS_UPLOAD_MAX_BYTES,
+			files: FS_UPLOAD_MAX_FILES,
+			fields: 0,
+			parts: FS_UPLOAD_MAX_FILES + 1,
+			fieldNameSize: 64,
+		},
+	});
 
 	// Workspace contents are private and change under the user's feet —
 	// never let a shared cache or the browser's HTTP cache answer for them.
@@ -442,6 +496,84 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 		},
 	);
 	/**
+	 * The preamble of every write route (#895): owner (foreign = missing),
+	 * the requested paths not restricted, an active work if `work=` names
+	 * one, a running session, a write slot held until the execs end. Then
+	 * `op` runs against that target and its answer is sent; every
+	 * WorkspaceWriteError keeps its code. `paths` are already normalised.
+	 */
+	async function serveWrite(
+		req: Request,
+		res: Response,
+		paths: string[],
+		op: (t: WriteTarget) => Promise<unknown>,
+		status = 200,
+	): Promise<void> {
+		const { userId } = req as AuthedRequest;
+		let done: (() => void) | null = null;
+		try {
+			await assertOwnedByOr404(sessions, req.params.id, userId);
+			// The cheap early refusal; the path the container resolves is
+			// checked again (workspaceWrite.ts), which is the one that holds.
+			if (paths.some((p) => isRestrictedPath(p))) {
+				res.status(403).json({ error: "This path is restricted", code: "restricted" });
+				return;
+			}
+			const work = await resolveWorkParam(req.query.work, req.params.id, userId);
+			// A closed work is a record now: its worktree is not written.
+			if (work && work.view.state !== "active") {
+				res.status(409).json({ error: "The work is not active", code: "work-not-active" });
+				return;
+			}
+			const meta = await sessions.getOrThrow(req.params.id);
+			if (meta.status !== "running" || !meta.containerId) {
+				sendNotRunning(res);
+				return;
+			}
+			const slot = holdSlotUntilWorkAndResponseEnd(writeSlots, userId, res);
+			if (slot === "gone") return;
+			if (slot === "busy") {
+				sendBusy(res);
+				return;
+			}
+			done = slot;
+			noStore(res);
+			const body = await op({
+				docker,
+				sessionId: req.params.id,
+				containerId: meta.containerId,
+				work: work?.id,
+			});
+			if (!res.writableEnded && !res.destroyed) res.status(status).json(body);
+		} catch (err) {
+			if (err instanceof WorkspaceWriteError) {
+				sendWriteError(res, err);
+				return;
+			}
+			// The resolve step could not reach the container: nothing ran.
+			if (isDockerNotRunning(err)) {
+				sendNotRunning(res);
+				return;
+			}
+			logger.warn(
+				`[routes] file write failed for session ${req.params.id}: ${(err as Error).message}`,
+			);
+			handleSessionError(err, res);
+		} finally {
+			done?.();
+		}
+	}
+
+	/** A body/query path as a write takes it, or the 400 already sent. */
+	function writePath(res: Response, raw: unknown, field: string): string | null {
+		const v = validateRelPathParam(raw, { allowEmpty: false });
+		const rel = typeof v === "string" ? normaliseWritePath(v) : null;
+		if (rel === null)
+			res.status(400).json({ error: `'${field}' must name an entry inside the workspace` });
+		return rel;
+	}
+
+	/**
 	 * Replace a file's content (#895): `{path, content, baseHash}`, UTF-8 text
 	 * ≤ 1 MiB, `baseHash` = the preview's `sha256`. Written inside the
 	 * container (workspaceWrite.ts), so the session must be running. JSON
@@ -455,23 +587,15 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 		fileWriteIp,
 		express.json({ limit: FS_WRITE_BODY_LIMIT }),
 		async (req: Request, res: Response) => {
-			const { userId } = req as AuthedRequest;
 			const body = (req.body ?? {}) as { path?: unknown; content?: unknown; baseHash?: unknown };
-			const raw = validateRelPathParam(body.path, { allowEmpty: false });
-			if (typeof raw !== "string") {
-				res.status(400).json({ error: "body field 'path' is required and workspace-relative" });
-				return;
-			}
-			const rel = normaliseWritePath(raw);
-			if (rel === null) {
-				res.status(400).json({ error: "path must name a file inside the workspace" });
-				return;
-			}
+			const rel = writePath(res, body.path, "path");
+			if (rel === null) return;
 			if (typeof body.content !== "string" || LONE_SURROGATE_RE.test(body.content)) {
 				res.status(400).json({ error: "body field 'content' must be a UTF-8 string" });
 				return;
 			}
-			if (typeof body.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(body.baseHash)) {
+			const baseHash = body.baseHash;
+			if (typeof baseHash !== "string" || !/^[0-9a-f]{64}$/.test(baseHash)) {
 				res.status(400).json({ error: "body field 'baseHash' must be a sha256" });
 				return;
 			}
@@ -480,73 +604,166 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 				res.status(413).json({ error: "content is larger than 1 MiB", code: "too-large" });
 				return;
 			}
-			let done: (() => void) | null = null;
+			await serveWrite(req, res, [rel], async (t) => {
+				const w = await writeWorkspaceFile(t, { rel, content, baseHash });
+				return { path: w.rel, sha256: w.sha256, size: w.size, mtime: w.mtime };
+			});
+		},
+	);
+
+	/** Create an empty file or a directory: `{path, type: "file"|"dir"}`; `409 exists` over anything. */
+	router.post("/sessions/:id/fs/entry", requireAuth, fileWriteIp, async (req, res) => {
+		const body = (req.body ?? {}) as { path?: unknown; type?: unknown };
+		const rel = writePath(res, body.path, "path");
+		if (rel === null) return;
+		if (body.type !== "file" && body.type !== "dir") {
+			res.status(400).json({ error: "body field 'type' must be 'file' or 'dir'" });
+			return;
+		}
+		const kind = body.type;
+		await serveWrite(
+			req,
+			res,
+			[rel],
+			async (t) => ({ path: (await createWorkspaceEntry(t, { rel, kind })).rel, type: kind }),
+			201,
+		);
+	});
+
+	/**
+	 * Rename or move inside the same root (the workspace, or the one work
+	 * `work=` names — never across): `{from, to}`, never over an existing
+	 * entry. Both sides go through the denylist, as requested and resolved.
+	 */
+	router.post("/sessions/:id/fs/rename", requireAuth, fileWriteIp, async (req, res) => {
+		const body = (req.body ?? {}) as { from?: unknown; to?: unknown };
+		const from = writePath(res, body.from, "from");
+		if (from === null) return;
+		const to = writePath(res, body.to, "to");
+		if (to === null) return;
+		await serveWrite(req, res, [from, to], (t) => renameWorkspaceEntry(t, { from, to }));
+	});
+
+	/**
+	 * Delete `?path=`: a file, a symlink itself, an empty directory; a
+	 * non-empty one only with an explicit `recursive=true`, and never a tree
+	 * holding `.git` or `.st` (`409 protected`). The root can't be named.
+	 */
+	router.delete("/sessions/:id/fs/entry", requireAuth, fileWriteIp, async (req, res) => {
+		const rel = writePath(res, req.query.path, "path");
+		if (rel === null) return;
+		const recursive = req.query.recursive === "true";
+		await serveWrite(req, res, [rel], async (t) => ({
+			path: (await deleteWorkspaceEntry(t, { rel, recursive })).rel,
+		}));
+	});
+
+	/**
+	 * Upload into the open folder (`?path=<dir>`, "" = the root): multipart
+	 * `files` (≤ 8 × 25 MB, as the uploads route), each written by the same
+	 * script through stdin, never over an existing name. Ownership is proved
+	 * BEFORE multer reads a byte. Answer `{done: [paths], skipped: [{name,
+	 * reason}]}` — one file's refusal does not stop the others.
+	 */
+	router.post(
+		"/sessions/:id/fs/upload",
+		requireAuth,
+		fileWriteIp,
+		async (req, res, next) => {
 			try {
-				await assertOwnedByOr404(sessions, req.params.id, userId);
-				// The cheap early refusal; the path the container resolves is
-				// checked again (workspaceWrite.ts), which is the one that holds.
-				if (isRestrictedPath(rel)) {
-					res.status(403).json({ error: "This path is restricted", code: "restricted" });
-					return;
-				}
-				const work = await resolveWorkParam(req.query.work, req.params.id, userId);
-				// A closed work is a record now: its worktree is not written.
-				if (work && work.view.state !== "active") {
-					res.status(409).json({ error: "The work is not active", code: "work-not-active" });
-					return;
-				}
+				await assertOwnedByOr404(sessions, req.params.id, (req as AuthedRequest).userId);
+				// Also before any byte: a stopped session would only refuse after
+				// the whole upload crossed the wire (serveWrite checks again).
 				const meta = await sessions.getOrThrow(req.params.id);
 				if (meta.status !== "running" || !meta.containerId) {
-					res.status(409).json({
-						error: "Session is not running — start it to edit files",
-						code: "session-not-running",
-					});
+					sendNotRunning(res);
 					return;
 				}
-				const slot = holdSlotUntilWorkAndResponseEnd(writeSlots, userId, res);
-				if (slot === "gone") return;
-				if (slot === "busy") {
-					sendBusy(res);
-					return;
-				}
-				done = slot;
-				noStore(res);
-				const written = await writeWorkspaceFile(docker, req.params.id, meta.containerId, {
-					rel,
-					work: work?.id,
-					content,
-					baseHash: body.baseHash,
-				});
-				res.json({
-					path: written.rel,
-					sha256: written.sha256,
-					size: written.size,
-					mtime: written.mtime,
-				});
+				next();
 			} catch (err) {
-				if (err instanceof WorkspaceWriteError) {
-					res.status(WRITE_ERROR_STATUS[err.code]).json({
-						error: err.code,
-						code: err.code,
-						...(err.currentSha256 ? { sha256: err.currentSha256 } : {}),
-					});
-					return;
-				}
-				// The resolve step could not reach the container: nothing ran.
-				if (isDockerNotRunning(err)) {
-					res.status(409).json({
-						error: "Session is not running — start it to edit files",
-						code: "session-not-running",
-					});
-					return;
-				}
-				logger.warn(
-					`[routes] file write failed for session ${req.params.id}: ${(err as Error).message}`,
-				);
 				handleSessionError(err, res);
+			}
+		},
+		(req, res, next) => {
+			uploadToFolder.array("files", FS_UPLOAD_MAX_FILES)(req, res, (err: unknown) => {
+				if (!err) {
+					next();
+					return;
+				}
+				void removeTemps(req);
+				const tooBig =
+					err instanceof multer.MulterError &&
+					(err.code === "LIMIT_FILE_SIZE" ||
+						err.code === "LIMIT_FILE_COUNT" ||
+						err.code === "LIMIT_PART_COUNT");
+				res
+					.status(tooBig ? 413 : 400)
+					.json({ error: `Upload rejected: ${(err as Error).message}` });
+			});
+		},
+		async (req, res) => {
+			try {
+				const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+				if (files.length === 0) {
+					res.status(400).json({ error: "no files provided (field 'files', multipart/form-data)" });
+					return;
+				}
+				let dir = "";
+				if (req.query.path !== undefined && req.query.path !== "") {
+					const d = writePath(res, req.query.path, "path");
+					if (d === null) return;
+					dir = d;
+				}
+				const named = files.map((f) => ({ file: f, name: uploadName(f.originalname) }));
+				await serveWrite(
+					req,
+					res,
+					dir === "" ? [] : [dir],
+					async (t) => {
+						const done: string[] = [];
+						const skipped: { name: string; reason: string }[] = [];
+						for (const { file, name } of named) {
+							if (name === null) {
+								skipped.push({ name: file.originalname, reason: "invalid-name" });
+								continue;
+							}
+							const rel = dir === "" ? name : `${dir}/${name}`;
+							if (isRestrictedPath(rel)) {
+								skipped.push({ name, reason: "restricted" });
+								continue;
+							}
+							try {
+								const content = await fs.readFile(file.path);
+								done.push((await createWorkspaceEntry(t, { rel, kind: "file", content })).rel);
+							} catch (err) {
+								if (!(err instanceof WorkspaceWriteError)) throw err;
+								skipped.push({ name, reason: err.code });
+							}
+						}
+						return { done, skipped };
+					},
+					201,
+				);
 			} finally {
-				done?.();
+				await removeTemps(req);
 			}
 		},
 	);
+}
+
+/** The temp files multer wrote for this request, removed (idempotent). */
+async function removeTemps(req: Request): Promise<void> {
+	const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+	await Promise.allSettled(files.map((f) => fs.unlink(f.path)));
+}
+
+/**
+ * An uploaded file's name as an entry of the folder: its last component,
+ * not empty, `.` or `..`, no NUL, ≤ 255 bytes. null = refused.
+ */
+export function uploadName(original: string): string | null {
+	const base = original.split(/[\\/]/).pop() ?? "";
+	if (base === "" || base === "." || base === ".." || base.includes("\0")) return null;
+	if (Buffer.byteLength(base, "utf8") > 255) return null;
+	return base;
 }

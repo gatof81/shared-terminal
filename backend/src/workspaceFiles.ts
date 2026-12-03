@@ -66,7 +66,7 @@ const RESTRICTED_DIR_NAMES = new Set([
 ]);
 
 // Two-segment directory sequences restricted at any depth.
-const RESTRICTED_DIR_PAIRS: ReadonlyArray<readonly [string, string]> = [
+export const RESTRICTED_DIR_PAIRS: ReadonlyArray<readonly [string, string]> = [
 	// gh CLI tokens (entrypoint symlinks ~/.config/gh into the workspace).
 	[".config", "gh"],
 	[".config", "gcloud"],
@@ -144,6 +144,18 @@ export function isRestrictedPath(rel: string, kind: "file" | "dir" = "file"): bo
 	}
 	const leaf = segments[segments.length - 1] as string;
 	return kind === "file" && isRestrictedFileName(leaf);
+}
+
+/**
+ * The last segment of `rel` heads a restricted pair (`.config` of
+ * `.config/gh`): the directory itself is not restricted, but moving or
+ * deleting it whole would move its restricted child out from under the
+ * rule (`cfg/gh/hosts.yml` matches nothing) or take it away. Writes refuse
+ * that (#895); reads and listings are unaffected.
+ */
+export function headsRestrictedPair(rel: string): boolean {
+	const leaf = (rel.split("/").pop() ?? "").toLowerCase();
+	return RESTRICTED_DIR_PAIRS.some(([a]) => a === leaf);
 }
 
 // ── Path resolution ─────────────────────────────────────────────────────────

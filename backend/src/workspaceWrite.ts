@@ -49,16 +49,24 @@
 import { createHash } from "node:crypto";
 import nodePath from "node:path";
 import type { DockerManager } from "./dockerManager.js";
-import { isRestrictedPath } from "./workspaceFiles.js";
+import { headsRestrictedPair, isRestrictedPath, RESTRICTED_DIR_PAIRS } from "./workspaceFiles.js";
 
 export const CONTAINER_WORKSPACE = "/home/developer/workspace";
 /** UTF-8 bytes a write accepts (the editor's cap, #895). */
 export const WRITE_MAX_BYTES = 1024 * 1024;
 const WRITE_TIMEOUT_MS = 30_000;
+// A recursive delete of a big tree (a node_modules) takes longer than a write.
+const DELETE_TREE_TIMEOUT_MS = 120_000;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
 export const FS_WRITE_SCRIPT = String.raw`
-import hashlib, json, os, secrets, stat, sys, time
+import ctypes, hashlib, json, os, secrets, shutil, stat, sys, time
+
+WRITE_MAX_BYTES = ${WRITE_MAX_BYTES}
+# Names a recursive delete refuses to take with it (the repo, Shared Terminal's state).
+PROTECTED = {".git", ".st"}
+# isRestrictedPath's two-segment rules ([".config", "gh"], …): a tree holding one is not deleted.
+PAIRS = ${JSON.stringify(RESTRICTED_DIR_PAIRS)}
 
 def out(**k):
     sys.stdout.write(json.dumps(k) + "\n")
@@ -68,98 +76,186 @@ def out(**k):
 def fail(code, **k):
     out(ok=False, error=code, **k)
 
-mode, root, rel = sys.argv[1], sys.argv[2], sys.argv[3]
+mode, root = sys.argv[1], sys.argv[2]
 try:
     real_root = os.path.realpath(root, strict=True)
 except OSError:
     fail("outside-workspace")
 if real_root != root:
     fail("outside-workspace")
-parts = rel.split("/")
-name = parts[-1]
-try:
-    real_parent = os.path.realpath(os.path.join(root, *parts[:-1]), strict=True)
-except FileNotFoundError:
-    fail("not-found")
-except OSError:
-    fail("io-error")
-if real_parent != real_root and not real_parent.startswith(real_root + "/"):
-    fail("outside-workspace")
-rel_parent = os.path.relpath(real_parent, real_root)
-resolved = name if rel_parent == "." else rel_parent + "/" + name
-if mode == "resolve":
-    out(ok=True, rel=resolved)
-if mode != "write":
-    fail("bad-mode")
 
-WRITE_MAX_BYTES = ${WRITE_MAX_BYTES}
-expected, base_hash, length, content_hash = sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7]
-if resolved != expected:
-    fail("moved")
-data = sys.stdin.buffer.read(length + 1)
-if len(data) != length or hashlib.sha256(data).hexdigest() != content_hash:
-    fail("incomplete-input")
+def locate(rel):
+    """(real parent, leaf name, root-relative resolved path); the leaf is never followed."""
+    parts = rel.split("/")
+    try:
+        real_parent = os.path.realpath(os.path.join(root, *parts[:-1]), strict=True)
+    except FileNotFoundError:
+        fail("not-found")
+    except OSError:
+        fail("io-error")
+    if real_parent != real_root and not real_parent.startswith(real_root + "/"):
+        fail("outside-workspace")
+    rel_parent = os.path.relpath(real_parent, real_root)
+    return real_parent, parts[-1], parts[-1] if rel_parent == "." else rel_parent + "/" + parts[-1]
+
+def pinned(rel, expected):
+    """The parent as a directory fd, proved to be the one resolve reported."""
+    real_parent, name, resolved = locate(rel)
+    if resolved != expected:
+        fail("moved")
+    dfd = os.open(real_parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    if os.readlink("/proc/self/fd/%d" % dfd) != real_parent:
+        fail("moved")
+    return dfd, name, resolved
+
+def stdin_exact(length, content_hash):
+    data = sys.stdin.buffer.read(length + 1)
+    if len(data) != length or hashlib.sha256(data).hexdigest() != content_hash:
+        fail("incomplete-input")
+    return data
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+if mode == "resolve":
+    out(ok=True, rels=[locate(r)[2] for r in sys.argv[3:]])
 
 tmp = None
 dfd = -1
 try:
-    dfd = os.open(real_parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    if os.readlink("/proc/self/fd/%d" % dfd) != real_parent:
-        fail("moved")
-    st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-    if stat.S_ISLNK(st.st_mode):
-        fail("symlink")
-    if not stat.S_ISREG(st.st_mode):
-        fail("not-a-file")
-    # Past the editor's cap no client can hold a valid baseHash of it (preview
-    # gives none for a cut file): stale at once, without hashing gigabytes.
-    if st.st_size > WRITE_MAX_BYTES:
-        fail("stale")
+    if mode == "write":
+        rel, expected, base_hash, length, content_hash = sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7]
+        data = stdin_exact(length, content_hash)
+        dfd, name, resolved = pinned(rel, expected)
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        if stat.S_ISLNK(st.st_mode):
+            fail("symlink")
+        if not stat.S_ISREG(st.st_mode):
+            fail("not-a-file")
+        # Past the editor's cap no client can hold a valid baseHash of it (preview
+        # gives none for a cut file): stale at once, without hashing gigabytes.
+        if st.st_size > WRITE_MAX_BYTES:
+            fail("stale")
 
-    def current():
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        def current():
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            try:
+                h = hashlib.sha256()
+                while True:
+                    b = os.read(fd, 1 << 16)
+                    if not b:
+                        break
+                    h.update(b)
+                return h.hexdigest(), os.fstat(fd)
+            finally:
+                os.close(fd)
+
+        # What a cut write left behind, once it is surely not a write in course.
+        for e in os.scandir(dfd):
+            if e.name.startswith(".st-edit-") and e.name.endswith(".tmp"):
+                try:
+                    s = e.stat(follow_symlinks=False)
+                    if stat.S_ISREG(s.st_mode) and time.time() - s.st_mtime > 600:
+                        os.unlink(e.name, dir_fd=dfd)
+                except OSError:
+                    pass
+
+        h, fst = current()
+        if h != base_hash:
+            fail("stale", sha256=h)
+        tmp = ".st-edit-%s.tmp" % secrets.token_hex(8)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
         try:
-            h = hashlib.sha256()
-            while True:
-                b = os.read(fd, 1 << 16)
-                if not b:
-                    break
-                h.update(b)
-            return h.hexdigest(), os.fstat(fd)
+            os.fchmod(fd, stat.S_IMODE(fst.st_mode))
+            write_all(fd, data)
+            os.fsync(fd)
         finally:
             os.close(fd)
+        h, _ = current()
+        if h != base_hash:
+            fail("stale", sha256=h)
+        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        tmp = None
+        os.fsync(dfd)
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        out(ok=True, rel=resolved, sha256=content_hash, size=st.st_size, mtimeNs=str(st.st_mtime_ns))
 
-    # What a cut write left behind, once it is surely not a write in course.
-    for e in os.scandir(dfd):
-        if e.name.startswith(".st-edit-") and e.name.endswith(".tmp"):
+    if mode == "create":
+        # A new file (content on stdin: empty, or an upload) or a new directory; never over anything.
+        rel, expected, kind, length, content_hash = sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7]
+        data = stdin_exact(length, content_hash)
+        dfd, name, resolved = pinned(rel, expected)
+        try:
+            if kind == "dir":
+                os.mkdir(name, 0o777, dir_fd=dfd)
+            else:
+                # The umask (022) makes these 0644 / 0755, as the agent's own tools would.
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=dfd)
+                tmp = name
+                try:
+                    write_all(fd, data)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                tmp = None
+        except FileExistsError:
+            fail("exists")
+        os.fsync(dfd)
+        out(ok=True, rel=resolved)
+
+    if mode == "rename":
+        # renameat2(RENAME_NOREPLACE): atomic, and never over an existing entry.
+        src_rel, dst_rel, src_expected, dst_expected = sys.argv[3:7]
+        sfd, sname, sres = pinned(src_rel, src_expected)
+        dfd, dname, dres = pinned(dst_rel, dst_expected)
+        os.stat(sname, dir_fd=sfd, follow_symlinks=False)
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = libc.renameat2
+        renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        if renameat2(sfd, os.fsencode(sname), dfd, os.fsencode(dname), 1) != 0:
+            err = ctypes.get_errno()
+            if err in (17, 39):  # EEXIST, ENOTEMPTY
+                fail("exists")
+            if err == 2:  # ENOENT
+                fail("not-found")
+            if err == 22:  # EINVAL: a directory into its own subtree
+                fail("invalid")
+            fail("io-error", errno=err)
+        os.fsync(sfd)
+        os.fsync(dfd)
+        out(ok=True, rel=sres, to=dres)
+
+    if mode == "delete":
+        rel, expected, recursive = sys.argv[3], sys.argv[4], sys.argv[5] == "1"
+        dfd, name, resolved = pinned(rel, expected)
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        if not stat.S_ISDIR(st.st_mode):
+            # A file, or a symlink itself (never what it points at).
+            os.unlink(name, dir_fd=dfd)
+        elif not recursive:
             try:
-                s = e.stat(follow_symlinks=False)
-                if stat.S_ISREG(s.st_mode) and time.time() - s.st_mtime > 600:
-                    os.unlink(e.name, dir_fd=dfd)
-            except OSError:
-                pass
+                os.rmdir(name, dir_fd=dfd)
+            except OSError as e:
+                if e.errno == 39:
+                    fail("not-empty")
+                raise
+        else:
+            # Walked by fds without following links (as rmtree does): refused whole
+            # when anything protected or restricted is inside, before the first unlink.
+            for top, dirs, files, _fd in os.fwalk(name, dir_fd=dfd, follow_symlinks=False):
+                names = [n.lower() for n in dirs + files]
+                if any(n in PROTECTED for n in names):
+                    fail("protected")
+                head = os.path.basename(top).lower()
+                if any(head == a and b in names for a, b in PAIRS):
+                    fail("restricted")
+            shutil.rmtree(name, dir_fd=dfd)
+        os.fsync(dfd)
+        out(ok=True, rel=resolved)
 
-    h, fst = current()
-    if h != base_hash:
-        fail("stale", sha256=h)
-    tmp = ".st-edit-%s.tmp" % secrets.token_hex(8)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
-    try:
-        os.fchmod(fd, stat.S_IMODE(fst.st_mode))
-        view = memoryview(data)
-        while view:
-            view = view[os.write(fd, view):]
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    h, _ = current()
-    if h != base_hash:
-        fail("stale", sha256=h)
-    os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
-    tmp = None
-    os.fsync(dfd)
-    st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-    out(ok=True, rel=resolved, sha256=content_hash, size=st.st_size, mtimeNs=str(st.st_mtime_ns))
+    fail("bad-mode")
 except FileNotFoundError:
     fail("not-found")
 except OSError as e:
@@ -180,6 +276,10 @@ export type WriteErrorCode =
 	| "not-a-file"
 	| "stale"
 	| "moved"
+	| "exists"
+	| "not-empty"
+	| "protected"
+	| "invalid"
 	| "write-failed"
 	| "outcome-unknown";
 
@@ -210,21 +310,34 @@ export function containerRoot(work: string | undefined): string {
 }
 
 type Exec = Pick<DockerManager, "execCapture">;
+/** Where a write goes: the session, its container and, for a work, the work's id. */
+export type WriteTarget = { docker: Exec; sessionId: string; containerId: string; work?: string };
 
 async function runScript(
-	docker: Exec,
-	sessionId: string,
-	containerId: string,
+	t: WriteTarget,
 	args: string[],
 	stdin?: Buffer,
+	timeoutMs = WRITE_TIMEOUT_MS,
 ): Promise<Record<string, unknown> | null> {
-	const r = await docker.execCapture(sessionId, ["python3", "-I", "-c", FS_WRITE_SCRIPT, ...args], {
-		containerId,
-		cwd: CONTAINER_WORKSPACE,
-		maxBytes: 64 * 1024,
-		timeoutMs: WRITE_TIMEOUT_MS,
-		...(stdin ? { stdin } : {}),
-	});
+	const r = await t.docker.execCapture(
+		t.sessionId,
+		[
+			"python3",
+			"-I",
+			"-c",
+			FS_WRITE_SCRIPT,
+			args[0] as string,
+			containerRoot(t.work),
+			...args.slice(1),
+		],
+		{
+			containerId: t.containerId,
+			cwd: CONTAINER_WORKSPACE,
+			maxBytes: 64 * 1024,
+			timeoutMs,
+			...(stdin ? { stdin } : {}),
+		},
+	);
 	if (r.exitCode !== 0 || r.timedOut || r.truncated) return null;
 	const line = r.stdout.toString("utf8").trim().split("\n").pop() ?? "";
 	try {
@@ -235,24 +348,69 @@ async function runScript(
 	}
 }
 
+const PASSED_THROUGH = new Set<WriteErrorCode>([
+	"outside-workspace",
+	// A recursive delete whose tree holds a restricted pair (`proj/.config/gh`).
+	"restricted",
+	"not-found",
+	"symlink",
+	"not-a-file",
+	"moved",
+	"exists",
+	"not-empty",
+	"protected",
+	"invalid",
+]);
+
 function refusal(v: Record<string, unknown>): WorkspaceWriteError {
-	const code = String(v.error);
+	const code = String(v.error) as WriteErrorCode;
 	if (code === "stale")
 		return new WorkspaceWriteError(
 			"stale",
 			typeof v.sha256 === "string" && SHA256_RE.test(v.sha256) ? v.sha256 : undefined,
 		);
-	if (
-		code === "outside-workspace" ||
-		code === "not-found" ||
-		code === "symlink" ||
-		code === "not-a-file" ||
-		code === "moved"
-	)
-		return new WorkspaceWriteError(code);
-	// incomplete-input, io-error, bad-mode: refused before the rename.
+	if (PASSED_THROUGH.has(code)) return new WorkspaceWriteError(code);
+	// incomplete-input, io-error, bad-mode: refused before anything changed —
+	// except an io-error half way through a recursive delete, which the
+	// client sees by listing again.
 	return new WorkspaceWriteError("write-failed");
 }
+
+/**
+ * Step 1 of every write: where the container's kernel really puts each
+ * path (the parent through realpath, the leaf as named), each checked
+ * against the denylist. Resolving changes nothing, so an unreadable answer
+ * here is a plain failure.
+ */
+async function resolveAll(t: WriteTarget, rels: string[]): Promise<string[]> {
+	const v = await runScript(t, ["resolve", ...rels]);
+	if (!v) throw new WorkspaceWriteError("write-failed");
+	if (v.ok !== true) throw refusal(v);
+	const out = Array.isArray(v.rels) ? v.rels.map(String) : [];
+	if (out.length !== rels.length) throw new WorkspaceWriteError("write-failed");
+	if (out.some((r) => isRestrictedPath(r))) throw new WorkspaceWriteError("restricted");
+	return out;
+}
+
+/** Step 2: the change itself. No readable answer = it may or may not have happened. */
+async function change(
+	t: WriteTarget,
+	args: string[],
+	stdin?: Buffer,
+	timeoutMs?: number,
+): Promise<Record<string, unknown>> {
+	let v: Record<string, unknown> | null;
+	try {
+		v = await runScript(t, args, stdin, timeoutMs);
+	} catch {
+		throw new WorkspaceWriteError("outcome-unknown");
+	}
+	if (!v) throw new WorkspaceWriteError("outcome-unknown");
+	if (v.ok !== true) throw refusal(v);
+	return v;
+}
+
+const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 /**
  * Replace a file's content if it still is `baseHash`. `rel` is already
@@ -261,36 +419,16 @@ function refusal(v: Record<string, unknown>): WorkspaceWriteError {
  * own error when the container could not be reached (nothing ran).
  */
 export async function writeWorkspaceFile(
-	docker: Exec,
-	sessionId: string,
-	containerId: string,
-	opts: { rel: string; work?: string; content: Buffer; baseHash: string },
+	t: WriteTarget,
+	opts: { rel: string; content: Buffer; baseHash: string },
 ): Promise<WriteResult> {
-	const root = containerRoot(opts.work);
-	const resolved = await runScript(docker, sessionId, containerId, ["resolve", root, opts.rel]);
-	// Resolving writes nothing: an unreadable answer here is a plain failure.
-	if (!resolved) throw new WorkspaceWriteError("write-failed");
-	if (resolved.ok !== true) throw refusal(resolved);
-	const rel = String(resolved.rel);
-	if (isRestrictedPath(rel)) throw new WorkspaceWriteError("restricted");
-
-	const sha = createHash("sha256").update(opts.content).digest("hex");
-	let v: Record<string, unknown> | null;
-	try {
-		v = await runScript(
-			docker,
-			sessionId,
-			containerId,
-			["write", root, opts.rel, rel, opts.baseHash, String(opts.content.length), sha],
-			opts.content,
-		);
-	} catch {
-		// The exec started (the resolve just ran) and then failed: the
-		// write may or may not have happened.
-		throw new WorkspaceWriteError("outcome-unknown");
-	}
-	if (!v) throw new WorkspaceWriteError("outcome-unknown");
-	if (v.ok !== true) throw refusal(v);
+	const [rel] = (await resolveAll(t, [opts.rel])) as [string];
+	const sha = sha256(opts.content);
+	const v = await change(
+		t,
+		["write", opts.rel, rel, opts.baseHash, String(opts.content.length), sha],
+		opts.content,
+	);
 	const ns = typeof v.mtimeNs === "string" && /^\d+$/.test(v.mtimeNs) ? BigInt(v.mtimeNs) : null;
 	return {
 		rel,
@@ -298,4 +436,50 @@ export async function writeWorkspaceFile(
 		size: Number(v.size),
 		mtime: ns === null ? new Date().toISOString() : new Date(Number(ns / 1_000_000n)).toISOString(),
 	};
+}
+
+/** A new file (empty, or `content` — an upload) or directory; `exists` if anything is there. */
+export async function createWorkspaceEntry(
+	t: WriteTarget,
+	opts: { rel: string; kind: "file" | "dir"; content?: Buffer },
+): Promise<{ rel: string }> {
+	const [rel] = (await resolveAll(t, [opts.rel])) as [string];
+	const content = opts.kind === "file" ? (opts.content ?? Buffer.alloc(0)) : Buffer.alloc(0);
+	await change(
+		t,
+		["create", opts.rel, rel, opts.kind, String(content.length), sha256(content)],
+		content,
+	);
+	return { rel };
+}
+
+/** Rename or move inside the same root, never over an existing entry (renameat2 NOREPLACE). */
+export async function renameWorkspaceEntry(
+	t: WriteTarget,
+	opts: { from: string; to: string },
+): Promise<{ from: string; to: string }> {
+	const [from, to] = (await resolveAll(t, [opts.from, opts.to])) as [string, string];
+	if (headsRestrictedPair(from)) throw new WorkspaceWriteError("restricted");
+	await change(t, ["rename", opts.from, opts.to, from, to]);
+	return { from, to };
+}
+
+/**
+ * Delete a file, a symlink (itself), an empty directory, or — with
+ * `recursive` — a tree, refused whole (`protected`) when it holds a `.git`
+ * or `.st` anywhere.
+ */
+export async function deleteWorkspaceEntry(
+	t: WriteTarget,
+	opts: { rel: string; recursive: boolean },
+): Promise<{ rel: string }> {
+	const [rel] = (await resolveAll(t, [opts.rel])) as [string];
+	if (opts.recursive && headsRestrictedPair(rel)) throw new WorkspaceWriteError("restricted");
+	await change(
+		t,
+		["delete", opts.rel, rel, opts.recursive ? "1" : "0"],
+		undefined,
+		opts.recursive ? DELETE_TREE_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+	);
+	return { rel };
 }
