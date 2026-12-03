@@ -23,6 +23,7 @@ import { copyText } from "./clipboard.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { formatBytes } from "./format.js";
 import { baseName, joinPath, parentPath } from "./workspacePaths.js";
@@ -63,6 +64,14 @@ export function currentDir(): string {
 }
 
 const dirLabel = (dir: string) => (dir === "" ? "la raíz" : `${dir}/`);
+
+/** «● @x está trabajando en … ahora.» when an agent runs in this context, else null. */
+function workingLine(): { agent: string; line: string } | null {
+	const w = workingIn(host.sessionId(), host.work());
+	if (!w) return null;
+	const where = host.work() === null ? "el workspace principal" : "este trabajo";
+	return { agent: w.agent, line: `● @${w.agent} está trabajando en ${where} ahora.` };
+}
 
 /** A name typed in a dialog: one path component, nothing the backend would refuse anyway. */
 export function nameProblem(name: string): string | null {
@@ -170,12 +179,15 @@ export function rename(path: string, entry: WorkspaceEntry): void {
 	if (!edit.whenRunning(() => rename(path, entry))) return;
 	const dir = parentPath(path);
 	let renamed: string | null = null;
+	// No second dialog when an agent works here: this one says it.
+	const busy = workingLine();
 	void promptDialog({
 		title: `Renombrar ${entry.name}`,
+		...(busy ? { message: busy.line } : {}),
 		label: "Nombre",
 		initialValue: entry.name,
 		selectBase: entry.type !== "dir",
-		confirmLabel: "Renombrar",
+		confirmLabel: busy ? "Renombrar igual" : "Renombrar",
 		cancelLabel: "Cancelar",
 		validate: (name) => nameProblem(name) ?? (name === entry.name ? "Es el mismo nombre" : null),
 		onConfirm: async (name) => {
@@ -215,10 +227,11 @@ export function remove(path: string, entry: WorkspaceEntry): void {
 	const message = isDir
 		? `Se borran la carpeta ${path}/ y todo lo que contiene. No se puede deshacer desde la app; lo que está en git se recupera con git desde el Terminal.`
 		: `Se borra del workspace de la sesión. No se puede deshacer desde la app; si el archivo está en git, se recupera con git desde el Terminal.`;
+	const busy = workingLine();
 	void confirmDialog({
 		title: `Eliminar ${path}${isDir ? "/" : ""}`,
-		message,
-		confirmLabel: "Eliminar",
+		message: busy ? `${busy.line}\n\n${message}` : message,
+		confirmLabel: busy ? "Eliminar igual" : "Eliminar",
 		cancelLabel: "Cancelar",
 		danger: true,
 		// Irreversible on a whole tree: typing its name (DEC-2).

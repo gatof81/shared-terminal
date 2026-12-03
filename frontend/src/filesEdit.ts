@@ -27,10 +27,16 @@ import type { CodeEditor } from "./codeEditor.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { workingIn } from "./filesAgents.js";
 import { sessions } from "./main.js";
 import { refreshSessions } from "./sessionCore.js";
 import { button, el } from "./ui.js";
 import { baseName, parentPath } from "./workspacePaths.js";
+
+/** The context in words: «Trabajo x» or «el workspace principal». */
+export function contextLabel(work: string | null): string {
+	return work === null ? "el workspace principal" : `Trabajo ${work}`;
+}
 
 /** The backend's cap for one write (workspaceWrite.ts WRITE_MAX_BYTES). */
 export const EDIT_MAX_BYTES = 1024 * 1024;
@@ -79,6 +85,10 @@ interface Draft {
 	problem: Problem | null;
 	/** «Ver lo que cambió»: the disk's version next to the buffer. */
 	diff: null | { state: "loading" } | { state: "ready"; disk: string; hash: string };
+	/** «No volver a preguntar…»: the agent's run (agent + its messages) this file was confirmed for. */
+	confirmedRun: string | null;
+	/** The agent-at-work confirmation is open: a second Ctrl+S does not stack another. */
+	confirming: boolean;
 }
 
 const drafts = new Map<string, Draft>();
@@ -231,6 +241,8 @@ export async function beginEdit(path: string): Promise<void> {
 		tooLarge: false,
 		problem: null,
 		diff: null,
+		confirmedRun: null,
+		confirming: false,
 		editor: new mod.CodeEditor(data.content, {
 			filename: baseName(path),
 			crlf: mod.detectCrlf(data.content),
@@ -292,6 +304,29 @@ async function save(d: Draft, overwrite?: string): Promise<void> {
 	if (!running()) {
 		showStrip(() => resave(d.key));
 		return;
+	}
+	// An agent runs a message in this same context: confirm once per file
+	// and per run (a confirmation at every Ctrl+S gets accepted unread). An
+	// overwrite already had its own confirmation. The hash check still holds.
+	const w = overwrite === undefined ? workingIn(d.sessionId, d.work) : null;
+	if (w && d.confirmedRun !== `${w.agent}:${w.run}`) {
+		if (d.confirming) return;
+		d.confirming = true;
+		const box = {
+			label: `No volver a preguntar para este archivo mientras @${w.agent} siga con este mensaje`,
+			checked: false,
+		};
+		const ok = await confirmDialog({
+			title: `@${w.agent} está trabajando acá`,
+			message: `Está ejecutando un mensaje en ${contextLabel(d.work)}. Si guardás ahora, sus cambios pueden pisar los tuyos o al revés. Si el archivo cambió desde que lo abriste, igual vas a ver el conflicto.`,
+			confirmLabel: "Guardar igual",
+			cancelLabel: "Cancelar",
+			cautious: true,
+			checkbox: box,
+		});
+		d.confirming = false;
+		if (!ok || drafts.get(d.key) !== d || d.saving) return;
+		if (box.checked) d.confirmedRun = `${w.agent}:${w.run}`;
 	}
 	d.saving = true;
 	updateHeader(d);

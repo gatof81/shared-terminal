@@ -685,6 +685,26 @@ span.files-crumb {
 #files-strip[hidden] {
   display: none;
 }
+/* An agent at work in this context: «trabajando» is the accent's job
+   (COL-6), not the amber of «te espera». */
+#files-agent {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-accent);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+#files-agent[hidden] {
+  display: none;
+}
+.files-agent-dot {
+  color: var(--c-accent);
+}
 #files-strip p {
   flex: 1;
   min-width: 0;

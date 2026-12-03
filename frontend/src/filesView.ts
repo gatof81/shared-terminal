@@ -28,6 +28,7 @@ import {
 import { copyText } from "./clipboard.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
 import * as actions from "./filesActions.js";
+import { onWorkingChange, workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { initFilesSearch, resetSearch } from "./filesSearch.js";
 import { formatBytes } from "./format.js";
@@ -60,6 +61,7 @@ const refreshBtn = document.getElementById("files-refresh-btn") as HTMLButtonEle
 const filesBody = document.getElementById("files-body")!;
 const treeEl = document.getElementById("files-tree")!;
 const previewEl = document.getElementById("files-preview")!;
+const agentEl = document.getElementById("files-agent");
 
 // ── State ───────────────────────────────────────────────────────────────────
 
@@ -385,9 +387,30 @@ function renderAll(): void {
 	renderBreadcrumbs();
 	renderTree();
 	renderPreview();
+	renderAgent();
 	edit.renderChip();
 	filesBody.classList.toggle("show-preview", mobilePane === "preview");
 }
+
+/**
+ * «● @x está trabajando…» while the session's agent runs a message in this
+ * same context: what is saved, deleted or renamed may clash with it.
+ */
+function renderAgent(): void {
+	if (!agentEl) return;
+	const w = isFilesViewActive() ? workingIn(stateSessionId, stateWork) : null;
+	agentEl.hidden = w === null;
+	if (w === null) {
+		agentEl.replaceChildren();
+		return;
+	}
+	const where = stateWork === null ? "el workspace principal" : "este trabajo";
+	const dot = el("span", "files-agent-dot", "●");
+	dot.setAttribute("aria-hidden", "true");
+	const text = `@${w.agent} está trabajando en ${where} ahora. Lo que guardes, borres o renombres puede chocar con sus cambios.`;
+	if (agentEl.textContent !== `●${text}`) agentEl.replaceChildren(dot, text);
+}
+onWorkingChange(renderAgent);
 
 function renderBreadcrumbs(): void {
 	breadcrumbsEl.replaceChildren();
