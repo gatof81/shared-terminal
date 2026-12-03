@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetchSharedBlob = vi.fn();
+const fetchSharedProgress = vi.fn();
+const acpSharedMeta = vi.fn();
 vi.mock("./api.js", async (orig) => ({
 	...(await orig<typeof import("./api.js")>()),
 	fetchSharedBlob: (id: number) => fetchSharedBlob(id),
+	fetchSharedProgress: (...a: unknown[]) => fetchSharedProgress(...a),
+	acpSharedMeta: (id: number) => acpSharedMeta(id),
 }));
 
 const { markdownBlock } = await import("./chatMarkdown.js");
@@ -96,5 +100,91 @@ describe("a person's message", () => {
 		);
 		expect(body.querySelectorAll(".md-media")).toHaveLength(1);
 		expect(body.querySelector(".shared-card-name")?.textContent).toBe("b.log");
+	});
+});
+
+const { ApiCodeError } = await import("./api.js");
+
+describe("a video (Adjuntos II)", () => {
+	const tick = () => new Promise((r) => setTimeout(r, 0));
+	beforeEach(() => {
+		fetchSharedProgress.mockReset();
+		acpSharedMeta.mockReset();
+		acpSharedMeta.mockImplementation((id: number) =>
+			Promise.resolve({ id, size: 13 * 1024 * 1024 }),
+		);
+		HTMLMediaElement.prototype.play = () => Promise.resolve();
+	});
+	const thread = (md: string) => {
+		const root = markdownBlock(md);
+		document.body.replaceChildren(root);
+		return root;
+	};
+	const frame = (root: HTMLElement, i = 0) =>
+		root.querySelectorAll<HTMLElement>(".md-video-frame")[i] as HTMLElement;
+
+	it("a link to an mp4 / webm is a frame with «Cargar video · size» — nothing downloaded", async () => {
+		const root = thread("Mirá [grabacion-login.webm](shared:31)");
+		await tick();
+		expect(acpSharedMeta).toHaveBeenCalledWith(31);
+		const f = frame(root);
+		expect(f.dataset.state).toBe("idle");
+		const b = f.querySelector("button") as HTMLButtonElement;
+		expect(b.textContent).toBe("Cargar video · 13 MB");
+		expect(b.getAttribute("aria-label")).toBe("Cargar video grabacion-login.webm, 13 MB");
+		expect(fetchSharedProgress).not.toHaveBeenCalled();
+	});
+
+	it("loads with progress, then plays; a second video releases the first", async () => {
+		fetchSharedProgress.mockImplementation(
+			async (_id: number, _s: AbortSignal, on: (l: number, t: number) => void) => {
+				on(4 * 1024 * 1024, 13 * 1024 * 1024);
+				return new Blob(["v"], { type: "video/webm" });
+			},
+		);
+		const root = thread("[a.webm](shared:1)\n\n[b.mp4](shared:2)");
+		await tick();
+		frame(root, 0).querySelector("button")?.click();
+		await tick();
+		expect(frame(root, 0).dataset.state).toBe("ready");
+		expect(frame(root, 0).querySelector("video")?.getAttribute("src")).toBe("blob:x");
+		frame(root, 1).querySelector("button")?.click();
+		await tick();
+		expect(frame(root, 1).dataset.state).toBe("ready");
+		expect(frame(root, 0).dataset.state).toBe("idle");
+	});
+
+	it("Cancelar goes back; a failure offers Reintentar; a 404 says it is gone", async () => {
+		let signal: AbortSignal | null = null;
+		fetchSharedProgress.mockImplementation(
+			(_id: number, s: AbortSignal) =>
+				new Promise((_r, reject) => {
+					signal = s;
+					s.addEventListener("abort", () => reject(new DOMException("abort", "AbortError")));
+				}),
+		);
+		const root = thread("[a.webm](shared:5)");
+		await tick();
+		frame(root).querySelector("button")?.click();
+		await tick();
+		expect(frame(root).dataset.state).toBe("loading");
+		expect(frame(root).querySelector("[role=progressbar]")).not.toBeNull();
+		[...frame(root).querySelectorAll("button")].find((b) => b.textContent === "Cancelar")?.click();
+		await tick();
+		expect((signal as AbortSignal | null)?.aborted).toBe(true);
+		expect(frame(root).dataset.state).toBe("idle");
+
+		fetchSharedProgress.mockRejectedValueOnce(new ApiCodeError("HTTP 502", null, 502));
+		frame(root).querySelector("button")?.click();
+		await tick();
+		expect(frame(root).dataset.state).toBe("error");
+		expect(frame(root).textContent).toContain("No se pudo cargar a.webm.");
+		fetchSharedProgress.mockRejectedValueOnce(new ApiCodeError("HTTP 404", "not-found", 404));
+		[...frame(root).querySelectorAll("button")]
+			.find((b) => b.textContent === "Reintentar")
+			?.click();
+		await tick();
+		expect(frame(root).dataset.state).toBe("gone");
+		expect(frame(root).textContent).toBe("a.webm ya no está disponible");
 	});
 });

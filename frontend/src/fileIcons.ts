@@ -1,0 +1,32 @@
+// fileIcons.ts — the attachments' icons (#894 Adjuntos II, DESIGN.md §2):
+// inline SVG in `currentColor`, like taskIcons.ts. Emoji are not icons here
+// (🖼 📄 ▶ ⚠ turn into colour emoji on iOS). Decorative: what they mark is
+// always said in words (a label, an aria-label, or the word of a compact view).
+
+const PATHS = {
+	image: ["M2.5 3h11v10h-11z", "M2.5 11l3.5-3.5 2.5 2.5 2-2 3 3", "M10.5 5.5h.01"],
+	document: ["M4 1.5h5.5L12 4v10.5H4z", "M9.5 1.5V4H12", "M6 7.5h4", "M6 10h4"],
+	video: ["M2 3.5h12v9H2z", "M6.5 6v4l3.5-2z"],
+	archive: ["M2.5 2.5h11v11h-11z", "M8 2.5v2", "M8 5.5v1", "M8 7.5v1", "M7 9.5h2v2H7z"],
+	clip: [
+		"M10.5 4.5 5.4 9.6a1.6 1.6 0 0 0 2.3 2.3l5.2-5.2a3 3 0 0 0-4.3-4.3L3.4 7.6a4.4 4.4 0 0 0 6.2 6.2L13 10.4",
+	],
+	warn: ["M8 2.5 14 13H2z", "M8 6.5v3", "M8 11.2v.3"],
+} as const;
+
+export type FileIconName = keyof typeof PATHS;
+
+const SVG = "http://www.w3.org/2000/svg";
+
+export function fileIcon(name: FileIconName, cls = "file-icon"): SVGSVGElement {
+	const svg = document.createElementNS(SVG, "svg");
+	svg.setAttribute("viewBox", "0 0 16 16");
+	svg.setAttribute("aria-hidden", "true");
+	svg.setAttribute("class", cls);
+	for (const d of PATHS[name]) {
+		const path = document.createElementNS(SVG, "path");
+		path.setAttribute("d", d);
+		svg.append(path);
+	}
+	return svg;
+}

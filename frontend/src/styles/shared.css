@@ -695,3 +695,117 @@
 .acp-drop[hidden] {
 	display: none;
 }
+
+/* ── Adjuntos II (#894): the file icons and a video's frame ─────────────── */
+
+/* The attachments' icons (fileIcons.ts): drawn in currentColor, sized by
+   their box (1em by default, so a word next to it sets its size). */
+.file-icon {
+	flex: none;
+	width: 1em;
+	height: 1em;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.md-media-icon .file-icon,
+.md-tile-ph .file-icon {
+	width: 1.5rem;
+	height: 1.5rem;
+}
+.acp-cbtn-face .file-icon,
+.rail-board-icon .file-icon,
+.acp-att-icon .file-icon {
+	width: 1.125rem;
+	height: 1.125rem;
+}
+.sl-icon .file-icon {
+	width: 1.25rem;
+	height: 1.25rem;
+}
+.shared-card-type {
+	display: inline-flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.125rem;
+}
+.shared-card-type .file-icon {
+	width: 1.125rem;
+	height: 1.125rem;
+}
+
+/* A video: 16:9 from its first paint, every state inside the same box (the
+   reading anchor never moves). */
+/* A fixed width, not a share of the bubble: a bubble sized by its content
+   would grow when the player replaces the button. */
+.md-video {
+	width: 30rem;
+	max-width: 100%;
+}
+.md-video-frame {
+	position: relative;
+	box-sizing: border-box;
+	aspect-ratio: 16 / 9;
+	width: 100%;
+	border: 1px solid var(--c-border);
+	border-radius: var(--radius-s);
+	background: var(--c-surface-2);
+	overflow: hidden;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.md-video-idle,
+.md-video-loading,
+.md-video-msg {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	min-width: 0;
+	max-width: 100%;
+	padding: 0.75rem;
+	box-sizing: border-box;
+	text-align: center;
+	color: var(--c-muted);
+	font-size: var(--fs-s);
+	overflow-wrap: anywhere;
+}
+.md-video-load {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+.md-video-name {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--c-muted);
+	font-size: var(--fs-s);
+}
+.md-video-loading {
+	width: min(100%, 18rem);
+}
+.md-video-bar {
+	width: 100%;
+	height: 4px;
+	border-radius: 2px;
+	background: var(--c-border-soft);
+	overflow: hidden;
+}
+.md-video-bar-fill {
+	height: 100%;
+	background: var(--c-accent);
+	transform: scaleX(0);
+	transform-origin: left;
+}
+.md-video-player {
+	display: block;
+	width: 100%;
+	height: 100%;
+	background: var(--c-bg);
+}

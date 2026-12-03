@@ -21,7 +21,7 @@
  */
 
 import { highlightCode, languageForFence } from "./highlight.js";
-import { sharedIdOf } from "./sharedRefs.js";
+import { isVideoRef, sharedIdOf } from "./sharedRefs.js";
 
 export interface MarkdownOptions {
 	/** Called for workspace-relative links (`./docs/setup.md`). */
@@ -331,7 +331,11 @@ function parseLinkTarget(
 
 /** A shared file's place (`opts.shared`): its text is the alt / name as written. */
 function sharedMarker(id: number, kind: "image" | "file", name: string): HTMLElement {
-	const m = el("span", "md-shared", `${kind === "image" ? "🖼" : "📄"} ${name}`);
+	// Until sharedMedia hydrates it (and in any view that does not): a word, not an icon.
+	// The same word as the compact views (sharedRefs.refsAsText).
+	const word =
+		kind === "image" ? "Imagen" : isVideoRef({ name, image: false }) ? "Video" : "Archivo";
+	const m = el("span", "md-shared", `${word}: ${name}`);
 	m.dataset.shared = String(id);
 	m.dataset.kind = kind;
 	m.dataset.name = name;
@@ -508,7 +512,7 @@ function renderInlineCtx(src: string, ctx: InlineCtx): Node[] {
 				const id = opts.shared ? sharedIdOf(target.url) : null;
 				if (id !== null) push(sharedMarker(id, "image", alt));
 				else {
-					const ph = el("span", "md-image", `🖼 ${alt || "image"}`);
+					const ph = el("span", "md-image", `Imagen: ${alt || "sin nombre"}`);
 					ph.title = target.url;
 					push(ph);
 				}

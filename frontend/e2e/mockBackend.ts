@@ -14,6 +14,7 @@
  * Shapes mirror `src/api.ts`; keep them in step when the API changes.
  */
 
+import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 
@@ -236,6 +237,8 @@ export interface MockShared {
 	createdAt: string;
 	deleted: boolean;
 	content: Buffer;
+	/** The size the record says, when not the content's (a video «of 120 MB»). */
+	size?: number;
 }
 
 function crc32(buf: Buffer): number {
@@ -1616,7 +1619,7 @@ export class MockBackend {
 			ref: `shared:${f.id}`,
 			name: f.name,
 			mime: f.mime,
-			size: f.content.length,
+			size: f.size ?? f.content.length,
 			projectId: f.projectId,
 			messageId: f.messageId,
 			conversationId: f.conversationId,
@@ -1705,6 +1708,34 @@ export class MockBackend {
 		});
 	}
 
+	/**
+	 * «Mejoras del backend» (needs `enableConversations()`) with @dev's answer
+	 * holding three videos: a real webm (1 s, VP8), an mp4 the test browser
+	 * cannot play, and one whose record says 120 MB.
+	 */
+	enableVideos(): { webm: MockShared; mp4: MockShared; big: MockShared } {
+		const conv = CONV_IDS.backend;
+		const video = (name: string, mime: string, content: Buffer, size?: number) =>
+			this.addShared({ name, mime, content, size, author: "dev", conversationId: conv });
+		const clip = readFileSync(new URL("./media/clip.webm", import.meta.url));
+		const webm = video("grabacion-login.webm", "video/webm", clip, 12.4 * 1024 * 1024);
+		const mp4 = video("demo.mp4", "video/mp4", Buffer.from("not really an mp4"));
+		const big = video("pantalla-completa.webm", "video/webm", clip, 120 * 1024 * 1024);
+		this.addAcpMessage({
+			to_id: "dev",
+			body: "@dev grabá el login",
+			state: "done",
+			result_text:
+				`Grabado:\n\n[${webm.name}](shared:${webm.id})\n\n` +
+				`También [${mp4.name}](shared:${mp4.id}) y [${big.name}](shared:${big.id}).`,
+			project_id: PROJECT_IDS.hz,
+			conversation_id: conv,
+			client_id: "video-seed",
+			finished_at: iso(1200),
+		});
+		return { webm, mp4, big };
+	}
+
 	private async handleShared(
 		method: string,
 		path: string,
@@ -1757,6 +1788,8 @@ export class MockBackend {
 						md: "text/markdown",
 						json: "application/json",
 						zip: "application/zip",
+						mp4: "video/mp4",
+						webm: "video/webm",
 					} as Record<string, string>
 				)[ext] ?? "text/plain";
 			const row = this.addShared({
