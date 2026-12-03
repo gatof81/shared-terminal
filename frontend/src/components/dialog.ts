@@ -327,6 +327,11 @@ export interface PromptOptions {
 	/** Returns an error message to show inline, or null when the value is acceptable. */
 	validate?: (value: string) => string | null;
 	/**
+	 * A file name: select only its base (up to the last dot), so typing
+	 * replaces the name and keeps the extension — as file managers do.
+	 */
+	selectBase?: boolean;
+	/**
 	 * Optional async step run on confirm, while the dialog stays open (the
 	 * buttons are disabled meanwhile): resolve null to close with the value,
 	 * or a message to show inline and keep the dialog open — so a server's
@@ -602,7 +607,9 @@ export function promptDialog(opts: PromptOptions): Promise<string | null> {
 			},
 		});
 		dialog.open(document.activeElement);
-		input.select();
+		const dot = input.value.lastIndexOf(".");
+		if (opts.selectBase && dot > 0) input.setSelectionRange(0, dot);
+		else input.select();
 	});
 }
 
