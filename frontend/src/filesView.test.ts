@@ -837,3 +837,13 @@ describe("search by name (#895)", () => {
 		expect($("files-results").hidden).toBe(true);
 	});
 });
+
+describe("upload into a folder (#895)", () => {
+	it("keeps both under the first free «name (n).ext»", async () => {
+		const { keepBothName } = await import("./filesUpload.js");
+		expect(keepBothName("logo.png", new Set(["logo.png"]))).toBe("logo (1).png");
+		expect(keepBothName("logo.png", new Set(["logo.png", "logo (1).png"]))).toBe("logo (2).png");
+		expect(keepBothName("Makefile", new Set(["Makefile"]))).toBe("Makefile (1)");
+		expect(keepBothName(".bashrc", new Set([".bashrc"]))).toBe(".bashrc (1)");
+	});
+});

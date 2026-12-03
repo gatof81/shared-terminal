@@ -47,6 +47,18 @@ their session — a detective control, not a preventive one. Treat
 admin credential compromise as equivalent to compromise of every
 user's session data; scope admin accounts accordingly.
 
+### Cookie-authenticated writes and CSRF
+
+The session cookie is `SameSite=None` in production (Pages → Tunnel is
+cross-site), so it rides along with requests from any site. A JSON route
+is safe because `Content-Type: application/json` forces a CORS preflight,
+which only the app's origins pass. A multipart POST is a "simple" request
+with no preflight. **Rule: every cookie-authenticated multipart route
+requires `X-ST-Upload: 1`** (which forces the preflight) and answers
+`403 upload-header-required` before the parser reads a byte. Today these
+are `/api/acp/shared`, `POST /sessions/:id/files` and `POST
+/sessions/:id/fs/upload`; a new multipart route adds the same check.
+
 ## Recommended deployment posture
 
 - **Do not expose port 3001 directly to the internet.** Treat the
@@ -253,7 +265,11 @@ following links). The head of a two-segment rule (`.config` of
 holding such a pair anywhere is not deleted (`restricted`): moving
 `.config` to `cfg` would otherwise make `cfg/gh/hosts.yml` readable.
 Batches (`fs/batch`, move or delete up to 200) are one run of the same
-script with each item resolved and checked on its own.
+script with each item resolved and checked on its own. An upload is a
+multipart POST, which a browser sends cross-site without a preflight (and
+with the `SameSite=None` cookie): it must carry `X-ST-Upload: 1`, which
+makes it preflighted — only the app's origins pass CORS — and is refused
+with 403 before multer reads a byte otherwise (as `/api/acp/shared`).
 
 **Search and folder download** read on the host like the rest of Files:
 `walkWorkspace` opens every directory `O_DIRECTORY|O_NOFOLLOW`, proves it

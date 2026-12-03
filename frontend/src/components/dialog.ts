@@ -319,6 +319,11 @@ export interface ConfirmOptions {
 	 */
 	checkbox?: { label: string; checked: boolean };
 	/**
+	 * One choice among a few (radios) under the message; the chosen value
+	 * is written back to `value` when the dialog closes.
+	 */
+	choice?: { legend: string; options: Array<{ value: string; label: string }>; value: string };
+	/**
 	 * Runs on confirm with the dialog still open (its buttons busy): null
 	 * closes it as confirmed, a string is shown inside it as the failure and
 	 * the dialog stays (the person can cancel or try again).
@@ -481,6 +486,24 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 			field.append(check, el("span", undefined, opts.checkbox.label));
 			b.body.appendChild(field);
 		}
+		const radios: HTMLInputElement[] = [];
+		if (opts.choice) {
+			const group = el("fieldset", "dialog-choice");
+			group.appendChild(el("legend", undefined, opts.choice.legend));
+			const name = `choice-${++dialogSeq}`;
+			for (const o of opts.choice.options) {
+				const row = el("label", "dialog-check");
+				const r = el("input");
+				r.type = "radio";
+				r.name = name;
+				r.value = o.value;
+				r.checked = o.value === opts.choice.value;
+				radios.push(r);
+				row.append(r, el("span", undefined, o.label));
+				group.appendChild(row);
+			}
+			b.body.appendChild(group);
+		}
 		let confirmed = false;
 		let pending = false;
 		const error = el("p", "modal-field-error");
@@ -523,6 +546,8 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 			canDismiss: () => !pending,
 			onClose: () => {
 				if (opts.checkbox && check) opts.checkbox.checked = check.checked;
+				const picked = radios.find((r) => r.checked);
+				if (opts.choice && picked) opts.choice.value = picked.value;
 				b.root.remove();
 				resolve(confirmed);
 			},

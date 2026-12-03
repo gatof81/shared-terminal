@@ -691,6 +691,16 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 		requireAuth,
 		fileWriteIp,
 		async (req, res, next) => {
+			// A multipart POST is a "simple" cross-site request: no preflight,
+			// and the cookie (SameSite=None in production) goes with it. This
+			// header makes it a preflighted one, which CORS allows only from
+			// the app's origins — the CSRF defence the JSON routes get from
+			// their Content-Type (as /api/acp/shared). Checked before multer
+			// reads a byte.
+			if (req.headers["x-st-upload"] !== "1") {
+				res.status(403).json({ error: "upload-header-required", code: "upload-header-required" });
+				return;
+			}
 			try {
 				await assertOwnedByOr404(sessions, req.params.id, (req as AuthedRequest).userId);
 				// Also before any byte: a stopped session would only refuse after
