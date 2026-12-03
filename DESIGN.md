@@ -667,6 +667,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 - **IDs:** una regla nueva toma el siguiente número de su prefijo. Una regla que cambia conserva su ID; una que se elimina deja el número retirado (no se reutiliza).
 - **Preferencias de la persona** (método de learn-taste): solo lo que la persona dijo, editó o confirmó; la regla a nivel de clase de componente, con valores y tokens; su porqué en sus palabras (si no lo dio, marcado *inferido* y confirmado antes de escribirlo); y un comentario `<!-- fecha: «sus palabras» -->` debajo. Si una regla escrita no alcanzó, se reescribe más estricta en vez de duplicarla.
 - Lo que se puede detectar por código (un hex literal, un `font-size` en px, `transition: all`) conviene convertirlo en un chequeo en lugar de una frase más.
+- **`npm run lint:design`** (frontend; corre dentro de `npm run lint`, en el CI) es ese chequeo: falla ante un color literal (COL-1), un `font-size` en px (TYP-2) o una familia literal (TYP-1) en `frontend/src/styles/*.css` más allá de la tabla «Excepciones del chequeo `lint:design`» de §18, que lee de este archivo, y ante un token que este documento nombra y `tokens.css` no define. Cada error dice archivo, línea, regla y por qué; avisa cuando una fila de deuda se puede bajar. Las reglas viven en `frontend/src/designLint.ts`.
 - Cuando se paga una deuda de §18, se borra su fila; si la regla tenía una «Brecha:», también.
 
 ---
