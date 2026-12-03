@@ -92,6 +92,7 @@ if mode == "resolve":
 if mode != "write":
     fail("bad-mode")
 
+WRITE_MAX_BYTES = ${WRITE_MAX_BYTES}
 expected, base_hash, length, content_hash = sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7]
 if resolved != expected:
     fail("moved")
@@ -110,6 +111,10 @@ try:
         fail("symlink")
     if not stat.S_ISREG(st.st_mode):
         fail("not-a-file")
+    # Past the editor's cap no client can hold a valid baseHash of it (preview
+    # gives none for a cut file): stale at once, without hashing gigabytes.
+    if st.st_size > WRITE_MAX_BYTES:
+        fail("stale")
 
     def current():
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)

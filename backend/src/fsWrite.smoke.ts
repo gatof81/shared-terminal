@@ -173,6 +173,12 @@ async function main(): Promise<void> {
 	);
 	check("…and the file is unchanged", (await shaIn("src/a.txt")) === sha(content));
 
+	await sh(`head -c 2000000 /dev/zero > ${W}/big.bin`);
+	check(
+		"a file past the 1 MiB cap is stale at once (no valid baseHash exists for it)",
+		(await writeCode(dm, "big.bin", Buffer.from("x"), sha("x"))) === "stale",
+	);
+
 	phase("symlinks");
 	await sh(
 		`printf secret > ${W}/target.txt && ln -s target.txt ${W}/link.txt && ln -s /etc ${W}/out && mkdir -p ${W}/.ssh && ln -s .ssh ${W}/docs`,
