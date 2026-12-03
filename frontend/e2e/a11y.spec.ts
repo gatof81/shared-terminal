@@ -70,6 +70,16 @@ test.describe("accessibility — axe on the main views", () => {
 		await expectClean(page, "files editor conflict");
 	});
 
+	test("Files' «Mover a…» folder picker (#895 fase 2)", async ({ app, page }) => {
+		await app.login("alice", `#/sessions/${SESSION_IDS.running}/files`);
+		await page.locator('#files-tree .files-row[data-path="README.md"] + .files-row-more').click();
+		await page
+			.locator('[role="menu"].action-menu [role="menuitem"]', { hasText: "Mover a…" })
+			.click();
+		await expect(page.locator('.files-move-row[data-path="src"]')).toBeVisible();
+		await expectClean(page, "move picker");
+	});
+
 	test("the project's rail and a topic with news", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);

@@ -847,3 +847,24 @@ describe("upload into a folder (#895)", () => {
 		expect(keepBothName(".bashrc", new Set([".bashrc"]))).toBe(".bashrc (1)");
 	});
 });
+
+describe("«Mover a…» destinations (#895 fase 2)", () => {
+	const it_ = (path: string, type = "file") => ({
+		path,
+		entry: { name: path.split("/").pop()!, type, size: 1, mtime: null, restricted: false } as never,
+	});
+
+	it("refuses a folder into itself or below it, and where everything already is", async () => {
+		const { destProblem } = await import("./filesMove.js");
+		expect(destProblem("src", [it_("src", "dir")])).toBe(
+			"No se puede mover una carpeta dentro de sí misma",
+		);
+		expect(destProblem("src/lib", [it_("src", "dir")])).toBe(
+			"No se puede mover una carpeta dentro de sí misma",
+		);
+		expect(destProblem("srcx", [it_("src", "dir")])).toBeNull();
+		expect(destProblem("", [it_("a.ts"), it_("b.ts")])).toBe("Ya está acá");
+		// Several from different folders: none is «already here» for all.
+		expect(destProblem("", [it_("a.ts"), it_("src/b.ts")])).toBeNull();
+	});
+});

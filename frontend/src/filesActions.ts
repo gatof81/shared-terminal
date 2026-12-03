@@ -26,6 +26,7 @@ import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js
 import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
+import { type MoveItem, movedText, openMovePicker } from "./filesMove.js";
 import { pick } from "./filesUpload.js";
 import { formatBytes } from "./format.js";
 import { projectRouteHash, readProjectRoute, routeHash } from "./router.js";
@@ -283,6 +284,33 @@ async function copyPath(text: string, origin: HTMLElement | null): Promise<void>
 	else showToast(`No se pudo copiar. Ruta: ${text}`, true);
 }
 
+// ── Move ────────────────────────────────────────────────────────────────────
+
+/** «Mover a…»: the folder picker over this context; then both folders are read again. */
+export async function move(items: MoveItem[], opener: HTMLElement | null): Promise<void> {
+	const sid = host.sessionId();
+	const work = host.work();
+	if (sid === null || items.length === 0) return;
+	if (!edit.whenRunning(() => void move(items, opener))) return;
+	const o = await openMovePicker(items, { sessionId: sid, work }, opener);
+	if (!o || sid !== host.sessionId() || work !== host.work()) return;
+	const sel = host.selected()?.path ?? null;
+	for (const m of o.moved) edit.leave(m.from);
+	const dirs = new Set([o.dest, ...items.map((i) => parentPath(i.path))]);
+	await Promise.all([...dirs].map((d) => host.reloadDir(d)));
+	if (o.unknown || o.moved.length === 0) return;
+	showToast(movedText(o));
+	host.expand(o.dest);
+	// The open file (or a file inside a moved folder) follows: the person
+	// did not navigate, so the address is replaced, not pushed.
+	const followed = o.moved.find(
+		(m) => sel !== null && (sel === m.from || sel.startsWith(`${m.from}/`)),
+	);
+	if (followed && sel !== null)
+		await host.reveal(followed.to + sel.slice(followed.from.length), true);
+	else await host.reveal(o.moved[0]!.to, true);
+}
+
 // ── Download a folder (tar.gz) ──────────────────────────────────────────────
 
 /**
@@ -470,6 +498,16 @@ export function openRowMenu(
 					: undefined,
 		},
 		{
+			id: "move",
+			label: "Mover a…",
+			enabled: !locked && !unsaved,
+			reason: locked
+				? PROTECTED
+				: unsaved
+					? "Guardá o descartá los cambios antes de moverlo"
+					: undefined,
+		},
+		{
 			id: "delete",
 			label: "Eliminar…",
 			kind: "danger",
@@ -509,6 +547,9 @@ export function openRowMenu(
 					break;
 				case "rename":
 					rename(path, entry);
+					break;
+				case "move":
+					void move([{ path, entry }], opener);
 					break;
 				case "delete":
 					remove(path, entry);
