@@ -32,9 +32,12 @@ test.describe("Files editor", () => {
 		const sockets = backend.terminalSockets.length;
 		const frames = sock.sent.length;
 
+		const context = page.locator("#files-context");
+		await expect(context).toHaveText("Sesión «my-project» · rama main · /home/developer/workspace");
 		await page.getByRole("button", { name: "Editar README.md" }).click();
 		await expect(editor(page)).toBeVisible();
 		await expect(meta(page)).toHaveText("Editando");
+		await expect(context).toHaveText(/^Editando en: Sesión «my-project»/);
 		await editor(page).click();
 		await page.keyboard.press("ControlOrMeta+End");
 		await page.keyboard.type("\nEdited from the e2e.");
@@ -127,6 +130,8 @@ test.describe("Files editor with an agent at work", () => {
 		// @dev runs a message in its principal workspace (the mock's seed).
 		backend.enableConversations();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tools/dev/~/files/README.md`);
+		// In Herramientas its strip is the context line: no second one.
+		await expect(page.locator("#files-context")).toBeHidden();
 		await expect(page.locator("#files-agent")).toContainText(
 			"@dev está trabajando en el workspace principal ahora",
 		);
