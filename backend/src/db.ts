@@ -1287,6 +1287,16 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_messages", "usage_json TEXT");
 		},
 	},
+	{
+		// The library's «Eliminados» (#894 Adjuntos II): a project's deleted
+		// rows newest first, and their bytes, by the twin of the live index.
+		version: 39,
+		description: "ACP shared files: index of the deleted ones",
+		apply: async () => {
+			await dbQuery(`CREATE INDEX IF NOT EXISTS idx_shared_files_deleted
+				ON shared_files(owner_user_id, project_id, id) WHERE deleted_at IS NOT NULL`);
+		},
+	},
 ];
 
 /**

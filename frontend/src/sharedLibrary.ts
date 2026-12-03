@@ -249,7 +249,7 @@ async function remove(f: AcpSharedFile): Promise<void> {
 	});
 	if (!ok) return;
 	try {
-		await acpDeleteShared(f.id);
+		await acpDeleteShared(f);
 	} catch (err) {
 		// Already gone (deleted elsewhere): the same outcome.
 		if ((err as { status?: number }).status !== 404) {

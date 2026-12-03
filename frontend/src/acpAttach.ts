@@ -293,7 +293,7 @@ export class AttachTray {
 					(record) => {
 						if (cancelled) {
 							// Removed while its answer was on the way: it was stored, so it goes.
-							void acpDeleteShared(record.id).catch(() => undefined);
+							void acpDeleteShared(record).catch(() => undefined);
 							return;
 						}
 						a.state = "done";
@@ -328,7 +328,7 @@ export class AttachTray {
 		list.splice(i, 1);
 		a.abort?.();
 		// Never sent: nobody else can be using it.
-		if (a.state === "done" && a.record) void acpDeleteShared(a.record.id).catch(() => undefined);
+		if (a.state === "done" && a.record) void acpDeleteShared(a.record).catch(() => undefined);
 		if (a.thumb) URL.revokeObjectURL(a.thumb);
 		this.render();
 		this.changed();

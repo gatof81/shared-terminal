@@ -258,7 +258,9 @@ describe("quota", () => {
 		await running("externo", "p-2");
 		expect((await share("externo", "b.txt", "otro proyecto")).status).toBe(201);
 		expect((await share("developer", "c.txt", "x")).status).toBe(413);
-		expect(await store.remove(OWNER, full.body.id as number)).toBe(true);
+		expect((await store.deleteMany(OWNER, "p-1", [full.body.id as number])).done).toEqual([
+			full.body.id,
+		]);
 		expect((await share("developer", "c.txt", "x")).status).toBe(201);
 	});
 
@@ -356,25 +358,21 @@ describe("reading", () => {
 	it("deleted (by the person only) is gone from every read; its content stays for the collection", async () => {
 		await running("developer", "p-1");
 		const r = await share("developer", "a.txt", "borrame");
-		const asAgent = await fetch(`${base}/shared/${r.body.id}`, {
-			method: "DELETE",
-			headers: { authorization: `Bearer ${sessionToken("developer")}` },
-		});
-		expect(asAgent.status).toBe(403);
-		const del = await fetch(`${base}/shared/${r.body.id}`, {
-			method: "DELETE",
-			headers: { "x-test-user": OWNER },
-		});
-		expect(del.status).toBe(204);
+		const del = (who: Record<string, string>) =>
+			fetch(`${base}/projects/p-1/shared/delete`, {
+				method: "POST",
+				headers: { "content-type": "application/json", ...who },
+				body: JSON.stringify({ ids: [r.body.id] }),
+			});
+		expect((await del({ authorization: `Bearer ${sessionToken("developer")}` })).status).toBe(403);
+		const ok = await del({ "x-test-user": OWNER });
+		expect(await ok.json()).toEqual({ done: [r.body.id], skipped: [] });
 		expect((await read({ user: OWNER }, r.body.id)).status).toBe(404);
-		expect(
-			(
-				await fetch(`${base}/shared/${r.body.id}`, {
-					method: "DELETE",
-					headers: { "x-test-user": OWNER },
-				})
-			).status,
-		).toBe(404);
+		expect((await read({ agent: "developer" }, r.body.id)).status).toBe(404);
+		expect(await (await del({ "x-test-user": OWNER })).json()).toEqual({
+			done: [],
+			skipped: [{ id: r.body.id, reason: "already-deleted" }],
+		});
 		expect(await sharedFiles()).toEqual([sha("borrame")]);
 	});
 
@@ -394,7 +392,7 @@ describe("collection", () => {
 		const r = await share("developer", "a.txt", "viejo");
 		const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
 		await fs.utimes(path.join(root, ".shared", sha("viejo")), old, old);
-		await store.remove(OWNER, r.body.id as number);
+		await store.deleteMany(OWNER, "p-1", [r.body.id as number]);
 		expect(await store.collect({ retainDays: 30, write: true })).toMatchObject({
 			rowsDropped: 0,
 			filesRemoved: 0,
@@ -492,13 +490,31 @@ describe("the real st CLI", () => {
 });
 
 describe("limits and plans", () => {
-	it("a file past 25 MiB is refused by the upload itself", async () => {
+	it("25 MiB per file, 100 MiB for mp4 and webm; past 100 MiB the upload itself stops", async () => {
 		await running("developer", "p-1");
-		const { SHARED_MAX_BYTES } = await import("./shared.js");
-		const r = await share("developer", "big.zip", Buffer.alloc(SHARED_MAX_BYTES + 1));
-		expect(r.status).toBe(413);
-		expect(r.body.error).toBe("too-large");
+		const { SHARED_MAX_BYTES, SHARED_VIDEO_MAX_BYTES } = await import("./shared.js");
+		// The quota is 64 KiB here: a size cap must answer before the quota.
+		const zip = await share("developer", "big.zip", Buffer.alloc(SHARED_MAX_BYTES + 1));
+		expect([zip.status, zip.body]).toEqual([
+			413,
+			{ error: "too-large", maxBytes: SHARED_MAX_BYTES, bytes: SHARED_MAX_BYTES + 1 },
+		]);
+		const webm = await share("developer", "rec.webm", Buffer.alloc(SHARED_MAX_BYTES + 1));
+		expect([webm.status, webm.body.error]).toEqual([413, "quota-exceeded"]);
+		const huge = await share("developer", "rec.mp4", Buffer.alloc(SHARED_VIDEO_MAX_BYTES + 1));
+		expect([huge.status, huge.body]).toEqual([
+			413,
+			{ error: "too-large", maxBytes: SHARED_VIDEO_MAX_BYTES },
+		]);
 		expect(await tmpFiles()).toEqual([]);
+	});
+
+	it("video types: mp4 and webm, with their mime", async () => {
+		await running("developer", "p-1");
+		const a = await share("developer", "grabación del login.webm", "WEBM");
+		expect(a.body).toMatchObject({ name: "grabacion_del_login.webm", mime: "video/webm" });
+		const b = await share("developer", "Demo.MP4", "MP4");
+		expect(b.body).toMatchObject({ name: "Demo.MP4", mime: "video/mp4" });
 	});
 
 	it("the quota's sum and the collection's lookup go by an index", () => {
@@ -710,7 +726,7 @@ describe("attachments on a message", () => {
 			const r = await post(body);
 			expect([r.status, r.body.error], error).toEqual([status, error]);
 		}
-		await store.remove(OWNER, inP1.body.id as number);
+		await store.deleteMany(OWNER, "p-1", [inP1.body.id as number]);
 		const gone = await post(m("client-bad-6", [inP1.body.id]));
 		expect(gone.body.error).toBe("attachment-not-found");
 		expect(
@@ -757,7 +773,7 @@ describe("the library", () => {
 		for (let i = 0; i < 5; i++)
 			ids.push((await share("developer", `f${i}.txt`, `contenido ${i}`)).body.id as number);
 		const mine = await upload("mio.png", "IMG", `?conversationId=${CONV}`);
-		await store.remove(OWNER, ids[2] as number);
+		await store.deleteMany(OWNER, "p-1", [ids[2] as number]);
 		type Page = { items: Array<Record<string, unknown>>; nextBefore: number | null };
 		const page = async (q: string, who: Record<string, string> = { "x-test-user": OWNER }) => {
 			const res = await fetch(`${base}/projects/p-1/shared${q}`, { headers: who });
@@ -821,5 +837,276 @@ describe("the library", () => {
 			OWNER,
 		);
 		expect(toAgent).not.toMatch(/SCAN/);
+	});
+});
+
+// ── Adjuntos II: the library's search, filters, space, batches, collection ──
+
+describe("Adjuntos II — the library", () => {
+	const CONV2 = "c0ffee00-0000-4000-8000-000000000002";
+	beforeAll(() => {
+		db.prepare(
+			"INSERT OR IGNORE INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Login roto', 'cr-1', 'h')",
+		).run(CONV, OWNER);
+		db.prepare(
+			"INSERT OR IGNORE INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Pagos', 'cr-2', 'h')",
+		).run(CONV2, OWNER);
+	});
+	type Lib = {
+		items: Array<Record<string, unknown>>;
+		nextBefore: number | null;
+		total: number;
+		usedBytes: number;
+		deletedBytes: number;
+		quotaBytes: number;
+		retentionDays: number;
+	};
+	const lib = async (q = "", pid = "p-1") => {
+		const res = await fetch(`${base}/projects/${pid}/shared${q}`, {
+			headers: { "x-test-user": OWNER },
+		});
+		return { status: res.status, body: (await res.json()) as Lib };
+	};
+	const names = (l: Lib) => l.items.map((x) => x.name);
+	const batch = async (verb: "delete" | "restore", ids: unknown, pid = "p-1") => {
+		const res = await fetch(`${base}/projects/${pid}/shared/${verb}`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "x-test-user": OWNER },
+			body: JSON.stringify({ ids }),
+		});
+		return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+	};
+
+	/** A small library: the person's in a topic, the developer's in another, qa's without one. */
+	async function seed() {
+		const mine = await upload("Captura del botón.png", "IMG1", `?conversationId=${CONV}`);
+		await running("developer", "p-1");
+		const rec = await share("developer", "grabación-login.webm", "VID1");
+		const notes = await share("developer", "notas login.md", "nota");
+		// As if shared from a message of the topic «Pagos».
+		db.prepare("UPDATE shared_files SET conversation_id = ? WHERE id IN (?, ?)").run(
+			CONV2,
+			rec.body.id as number,
+			notes.body.id as number,
+		);
+		db.exec("UPDATE agent_messages SET state = 'done' WHERE state = 'running'");
+		await running("qa", "p-1");
+		const zip = await share("qa", "evidencia.zip", "ZIP1");
+		return {
+			mine: mine.body.id as number,
+			rec: rec.body.id as number,
+			notes: notes.body.id as number,
+			zip: zip.body.id as number,
+		};
+	}
+
+	it("q: lowercase, accents and spaces folded to what the stored names are", async () => {
+		await seed();
+		expect(names((await lib("?q=BOTÓN")).body)).toEqual(["Captura_del_boton.png"]);
+		expect(names((await lib(`?q=${encodeURIComponent("grabación")}`)).body)).toEqual([
+			"grabacion-login.webm",
+		]);
+		expect(names((await lib("?q=notas%20login")).body)).toEqual(["notas_login.md"]);
+		expect(names((await lib("?q=login")).body)).toEqual(["notas_login.md", "grabacion-login.webm"]);
+		const none = (await lib("?q=nada")).body;
+		expect([none.items, none.total]).toEqual([[], 0]);
+	});
+
+	it("type, author (_me = the person) and topic (_none) combine; total counts every match", async () => {
+		await seed();
+		expect(names((await lib("?type=video")).body)).toEqual(["grabacion-login.webm"]);
+		expect(names((await lib("?type=image")).body)).toEqual(["Captura_del_boton.png"]);
+		expect(names((await lib("?type=document")).body)).toEqual(["notas_login.md"]);
+		expect(names((await lib("?type=other")).body)).toEqual(["evidencia.zip"]);
+		expect(names((await lib("?author=_me")).body)).toEqual(["Captura_del_boton.png"]);
+		expect(names((await lib("?author=developer")).body)).toEqual([
+			"notas_login.md",
+			"grabacion-login.webm",
+		]);
+		expect(names((await lib("?topic=_none")).body)).toEqual(["evidencia.zip"]);
+		expect(names((await lib(`?topic=${CONV2}&author=developer&type=video&q=login`)).body)).toEqual([
+			"grabacion-login.webm",
+		]);
+		const paged = (await lib("?author=developer&limit=1")).body;
+		expect([names(paged), paged.total]).toEqual([["notas_login.md"], 2]);
+		const next = (await lib(`?author=developer&limit=1&before=${paged.nextBefore}`)).body;
+		expect([names(next), next.nextBefore]).toEqual([["grabacion-login.webm"], null]);
+		for (const bad of ["?type=audio", "?author=Bad", "?author=_you", "?deleted=yes", "?q=x&q=y"])
+			expect((await lib(bad)).status, bad).toBe(400);
+	});
+
+	it("the space: live bytes (the quota's), deleted bytes, the quota and the window", async () => {
+		const s = await seed();
+		const l = (await lib()).body;
+		expect(l).toMatchObject({
+			usedBytes: 16,
+			deletedBytes: 0,
+			quotaBytes: QUOTA,
+			retentionDays: 30,
+		});
+		await batch("delete", [s.rec]);
+		expect((await lib()).body).toMatchObject({ usedBytes: 12, deletedBytes: 4, total: 3 });
+	});
+
+	it("facets: authors (the person first), topics newest first, kinds — deleted files and departed agents included", async () => {
+		const s = await seed();
+		await batch("delete", [s.zip]);
+		const res = await fetch(`${base}/projects/p-1/shared/facets`, {
+			headers: { "x-test-user": OWNER },
+		});
+		expect(await res.json()).toEqual({
+			authors: [null, "developer", "qa"],
+			topics: [
+				{ id: CONV2, title: "Pagos" },
+				{ id: CONV, title: "Login roto" },
+			],
+			hasNoTopic: true,
+			types: ["image", "video", "document", "other"],
+		});
+		const other = await fetch(`${base}/projects/p-x/shared/facets`, {
+			headers: { "x-test-user": OWNER },
+		});
+		expect(other.status).toBe(404);
+	});
+
+	it("delete: one batch, with why each id was not deleted; the deleted ones list with their window", async () => {
+		const s = await seed();
+		await running("externo", "p-2");
+		const away = (await share("externo", "otro.txt", "otro")).body.id as number;
+		const r = await batch("delete", [s.rec, s.notes, away, 999999, s.rec]);
+		expect(r.body).toEqual({
+			done: [s.rec, s.notes],
+			skipped: [
+				{ id: away, reason: "forbidden" },
+				{ id: 999999, reason: "not-found" },
+			],
+		});
+		expect((await batch("delete", [s.rec])).body.skipped).toEqual([
+			{ id: s.rec, reason: "already-deleted" },
+		]);
+		const del = (await lib("?deleted=1")).body;
+		expect(names(del)).toEqual(["notas_login.md", "grabacion-login.webm"]);
+		const row = del.items[0] as Record<string, string>;
+		expect(row.deletedBy).toBeNull();
+		expect(row.restorable).toBe(true);
+		expect(Date.parse(row.restorableUntil) - Date.parse(row.deletedAt)).toBe(30 * 86_400_000);
+		expect(names((await lib("?deleted=1&type=video")).body)).toEqual(["grabacion-login.webm"]);
+		for (const bad of [[], [0], ["1"], Array.from({ length: 201 }, (_, i) => i + 1)])
+			expect((await batch("delete", bad)).status).toBe(400);
+		expect((await batch("delete", [s.rec], "p-x")).status).toBe(404);
+	});
+
+	it("restore: inside the window and the quota; expired, not deleted and another project's say why", async () => {
+		const s = await seed();
+		await batch("delete", [s.rec, s.notes, s.zip]);
+		db.prepare("UPDATE shared_files SET deleted_at = '2000-01-01T00:00:00.000Z' WHERE id = ?").run(
+			s.zip,
+		);
+		const r = await batch("restore", [s.rec, s.notes, s.zip, s.mine, 999999]);
+		expect(r.body).toEqual({
+			done: [s.rec, s.notes],
+			skipped: [
+				{ id: s.zip, reason: "expired" },
+				{ id: s.mine, reason: "not-deleted" },
+				{ id: 999999, reason: "not-found" },
+			],
+		});
+		const expired = (await lib("?deleted=1")).body.items[0] as Record<string, unknown>;
+		expect([expired.name, expired.restorable]).toEqual(["evidencia.zip", false]);
+		expect(names((await lib()).body)).toContain("grabacion-login.webm");
+	});
+
+	it("restore is all or nothing against the quota, the sum taken before any row changes", async () => {
+		await running("developer", "p-1");
+		const half = QUOTA / 2;
+		const a = (await share("developer", "a.zip", Buffer.alloc(half, 1))).body.id as number;
+		const b = (await share("developer", "b.zip", Buffer.alloc(half, 2))).body.id as number;
+		await batch("delete", [a, b]);
+		// Both back together reach the quota exactly: allowed.
+		expect((await batch("restore", [a, b])).body).toEqual({ done: [a, b], skipped: [] });
+		await batch("delete", [b]);
+		expect((await share("developer", "c.txt", "x")).status).toBe(201);
+		expect((await batch("restore", [b])).body).toEqual({
+			done: [],
+			skipped: [{ id: b, reason: "quota-exceeded" }],
+		});
+	});
+
+	it("«Liberar espacio»: the preview frees nothing; the write drops the project's expired rows and the content no other row names", async () => {
+		const s = await seed();
+		await running("externo", "p-2");
+		// The same content in another project, also deleted and expired: its row
+		// keeps the file although this project's collection drops its own row.
+		const twin = (await share("externo", "copia.zip", "ZIP1")).body.id as number;
+		await batch("delete", [twin], "p-2");
+		await batch("delete", [s.rec, s.zip, s.notes]);
+		db.prepare(
+			`UPDATE shared_files SET deleted_at = '2000-01-01T00:00:00.000Z' WHERE id IN (${s.rec}, ${s.zip}, ${twin})`,
+		).run();
+		const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+		for (const c of ["VID1", "ZIP1"]) await fs.utimes(path.join(root, ".shared", sha(c)), old, old);
+		const call = (method: string, q = "") =>
+			fetch(`${base}/projects/p-1/shared/collect${q}`, {
+				method,
+				headers: { "x-test-user": OWNER },
+			}).then(async (r) => ({ status: r.status, body: await r.json() }));
+		expect(await call("GET")).toEqual({ status: 400, body: { error: "dry-run-only" } });
+		expect(await call("GET", "?dryRun=1")).toEqual({ status: 200, body: { files: 2, bytes: 4 } });
+		expect(await sharedFiles()).toHaveLength(4);
+		expect(await call("POST")).toEqual({ status: 200, body: { files: 2, bytes: 4 } });
+		expect((await sharedFiles()).sort()).toEqual(
+			[sha("IMG1"), sha("nota"), sha("ZIP1")].sort(),
+		);
+		// The rows inside the window and the other project's stay.
+		expect(names((await lib("?deleted=1")).body)).toEqual(["notas_login.md"]);
+		expect(names((await lib("?deleted=1", "p-2")).body)).toEqual(["copia.zip"]);
+		expect(await call("POST")).toEqual({ status: 200, body: { files: 0, bytes: 0 } });
+		const agent = await fetch(`${base}/projects/p-1/shared/collect`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${sessionToken("developer")}` },
+		});
+		expect(agent.status).toBe(403);
+	});
+
+	it("the filtered page, its count, the space and the facets go by an index", async () => {
+		const { libraryWhere } = await import("./shared.js");
+		const plan = (sql: string, params: Array<string | number>) =>
+			(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>)
+				.map((r) => r.detail)
+				.join(" | ");
+		for (const deleted of [false, true]) {
+			const w = libraryWhere(
+				{ q: "login", kind: "video", author: "developer", topic: CONV, deleted },
+				OWNER,
+				"p-1",
+			);
+			const idx = deleted ? "idx_shared_files_deleted" : "idx_shared_files_project";
+			const page = plan(
+				`SELECT s.*, c.title AS conversation_title FROM shared_files s
+				 LEFT JOIN conversations c ON c.id = s.conversation_id AND c.owner_user_id = s.owner_user_id
+				 WHERE ${w.sql} AND s.id < ? ORDER BY s.id DESC LIMIT ?`,
+				[...w.params, 1e9, 51],
+			);
+			expect(page).toMatch(
+				new RegExp(
+					`SEARCH s USING INDEX ${idx} \\(owner_user_id=\\? AND project_id=\\? AND id<\\?\\)`,
+				),
+			);
+			expect(page).not.toMatch(/TEMP B-TREE|SCAN/);
+			const count = plan(`SELECT COUNT(*) AS n FROM shared_files s WHERE ${w.sql}`, w.params);
+			expect(count).toMatch(new RegExp(`USING INDEX ${idx}`));
+			expect(count).not.toMatch(/SCAN/);
+		}
+		const space = plan(
+			`SELECT
+				(SELECT COALESCE(SUM(size), 0) FROM shared_files
+				 WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NULL) AS used,
+				(SELECT COALESCE(SUM(size), 0) FROM shared_files
+				 WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NOT NULL) AS deleted`,
+			[OWNER, "p-1", OWNER, "p-1"],
+		);
+		expect(space).toMatch(/idx_shared_files_project/);
+		expect(space).toMatch(/idx_shared_files_deleted/);
+		expect(space).not.toMatch(/SCAN shared_files/);
 	});
 });

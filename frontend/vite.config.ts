@@ -39,6 +39,8 @@ export default defineConfig(({ mode }) => {
 		"script-src 'self'",
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob:",
+		// Video is fetched into a blob (with the cookie) and played from it.
+		"media-src blob:",
 		"font-src 'self' data:",
 		`connect-src 'self' ${apiUrl} ${wsUrl}`,
 	].join("; ");

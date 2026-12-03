@@ -521,7 +521,7 @@ export class MockBackend {
 	uploads: Array<{ name: string; conversationId: string | null; header: string | null }> = [];
 	/** Every `attachments` a `POST /acp/messages` carried, with its body. */
 	postedAttachments: Array<{ ids: number[]; body: string }> = [];
-	/** Every `DELETE /acp/shared/:id` the app made, in order. */
+	/** Every id a `POST /acp/projects/:pid/shared/delete` named, in order. */
 	sharedDeletes: number[] = [];
 	/** A status the library answers instead of its page (0: normal). */
 	libraryFailure = 0;
@@ -1771,11 +1771,24 @@ export class MockBackend {
 			await json(201, this.sharedView(row));
 			return true;
 		}
-		if (one && !one[2] && method === "DELETE") {
-			const f = this.sharedFiles.find((x) => x.id === Number(one[1]) && !x.deleted);
-			if (f) f.deleted = true;
-			this.sharedDeletes.push(Number(one[1]));
-			await (f ? route.fulfill({ status: 204 }) : json(404, { error: "not-found" }));
+		const del = /^\/acp\/projects\/([^/]+)\/shared\/delete$/.exec(path);
+		if (del && method === "POST") {
+			const pid = decodeURIComponent(del[1]!);
+			const ids = (route.request().postDataJSON() as { ids: number[] }).ids;
+			const done: number[] = [];
+			const skipped: Array<{ id: number; reason: string }> = [];
+			for (const id of ids) {
+				this.sharedDeletes.push(id);
+				const f = this.sharedFiles.find((x) => x.id === id);
+				if (!f) skipped.push({ id, reason: "not-found" });
+				else if (f.projectId !== pid) skipped.push({ id, reason: "forbidden" });
+				else if (f.deleted) skipped.push({ id, reason: "already-deleted" });
+				else {
+					f.deleted = true;
+					done.push(id);
+				}
+			}
+			await json(200, { done, skipped });
 			return true;
 		}
 		const lib = /^\/acp\/projects\/([^/]+)\/shared$/.exec(path);
