@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "lint": "biome check src/ && npm run lint:design",
     "lint:fix": "biome check src/ --write",
-    "lint:design": "node scripts/lint-design.ts",
+    "lint:design": "node --experimental-strip-types scripts/lint-design.ts",
     "format": "biome format src/ --write",
     "test": "vitest run",
     "test:watch": "vitest",
