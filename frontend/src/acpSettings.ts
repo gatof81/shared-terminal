@@ -301,7 +301,11 @@ function savedSelect(
 	button.hidden = true;
 	const error = el("p", "acp-set-error");
 	error.id = `acp-set-error-${++errorSeq}`;
-	error.setAttribute("role", "alert");
+	// An alert only for the failure that just happened: the rows are rebuilt
+	// on every live update (and on purpose after a 409/404), and an element
+	// born with role="alert" and its text is announced again each time. A
+	// rebuilt one keeps the words on screen and tied to its field
+	// (aria-describedby), without saying them again.
 	const paint = (): void => {
 		const e = saveErrors.get(ctl);
 		error.hidden = !e;
@@ -336,6 +340,7 @@ function savedSelect(
 				// The failure is the field's error line (role=alert), not its status.
 				if (status) say(status, ctl, "");
 				saveErrors.set(ctl, { text: saveErrorText(what, err), title: err.message ?? "" });
+				error.setAttribute("role", "alert");
 				paint();
 				// The agent changed or left meanwhile: the row shows what the server has now.
 				const code = (err as { status?: number }).status;
@@ -431,9 +436,9 @@ function effortRow(a: AcpAgentInfo): HTMLElement {
 }
 
 /**
- * What a field's last save said («Guardando…», «Guardado», «No se pudo
- * guardar: …»), by control: a save's answer re-renders the rows, and the
- * word must survive it. Cleared on every opening.
+ * What a field's last save said («Guardando…», «Guardado»; a failure is the
+ * field's error line), by control: a save's answer re-renders the rows, and
+ * the word must survive it. Cleared on every opening.
  */
 const fieldSaid = new Map<string, string>();
 

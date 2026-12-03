@@ -6,6 +6,7 @@
 
 import { canEdit, editedText, editNotice, names, sizeNote } from "./acpModel.js";
 import { type AcpMessage, type AcpNotPending, type AcpPendingChange, acpEdit } from "./api.js";
+import { autoGrow } from "./autoGrow.js";
 import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { el } from "./ui.js";
@@ -65,6 +66,7 @@ export function openEdit(o: EditOptions): EditDialog {
 	input.rows = 5;
 	input.value = o.body;
 	input.setAttribute("aria-label", "Texto del mensaje");
+	const fitText = autoGrow(input);
 	const size = el("p", "acp-edit-size");
 	// There from the start: a live region announces what changes in it.
 	const status = el("p", "acp-edit-status");
@@ -193,6 +195,8 @@ export function openEdit(o: EditOptions): EditDialog {
 	});
 	sync();
 	dialog.open(o.opener ?? document.activeElement);
+	// Its text is set before it shows: sized now that it has a width (#158).
+	fitText();
 	input.setSelectionRange(input.value.length, input.value.length);
 	return { sync };
 }

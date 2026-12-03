@@ -200,6 +200,7 @@ test.describe("ACP composer: the keys", () => {
 		app,
 		backend,
 		page,
+		browserName,
 	}) => {
 		const sent = countSends(backend);
 		const { input, send } = await openTopic(page, app);
@@ -211,8 +212,11 @@ test.describe("ACP composer: the keys", () => {
 		await input.press("Meta+Enter");
 		await expect(input).toHaveValue("@arq uno\n\n");
 		// Undoable like typing (Chromium folds the two breaks into one step).
-		await page.keyboard.press("Control+z");
-		await expect(input).toHaveValue("@arq uno dos");
+		// WebKit's Ctrl+Z on Linux does not undo it, and an iPhone has no Ctrl+Z.
+		if (browserName !== "webkit") {
+			await page.keyboard.press("Control+z");
+			await expect(input).toHaveValue("@arq uno dos");
+		} else await input.fill("@arq uno dos");
 		await expect(send).toBeEnabled();
 		// Empty field: nothing, not even a break.
 		await input.fill("");
@@ -314,5 +318,43 @@ test.describe("ACP composer: the @ suggestions for a screen reader (A11Y-13, DEC
 		await expect(menu).toBeHidden();
 		await expect(status).toHaveText("");
 		await expect(input).not.toHaveAttribute("aria-activedescendant", /.*/);
+	});
+});
+
+test.describe("ACP composer: grows without field-sizing (WebKit 18, #158)", () => {
+	test.beforeEach(({ backend }) => {
+		backend.enableAcp();
+		backend.enableConversations();
+	});
+
+	test("the field follows its text up to its cap, then scrolls; empty, one row again", async ({
+		app,
+		page,
+	}) => {
+		// What WebKit 18 is: no field-sizing, neither for CSS.supports nor in the
+		// cascade. In WebKit itself both hold already.
+		await page.addInitScript(() => {
+			const supports = CSS.supports.bind(CSS);
+			CSS.supports = ((...a: [string, string?]) =>
+				/field-sizing/.test(a.join(" "))
+					? false
+					: supports(...(a as [string, string]))) as typeof CSS.supports;
+		});
+		const { input } = await openTopic(page, app);
+		await page.addStyleTag({ content: ".acp-chat-input { field-sizing: fixed !important; }" });
+		const height = () => input.evaluate((e) => e.getBoundingClientRect().height);
+		const one = await height();
+		expect(one).toBeLessThanOrEqual(44);
+
+		await input.fill("uno\ndos\ntres");
+		await expect.poll(height).toBeGreaterThan(one + 40);
+
+		await input.fill(Array.from({ length: 30 }, (_, i) => `línea ${i}`).join("\n"));
+		const cap = await input.evaluate((e) => Number.parseFloat(getComputedStyle(e).maxHeight));
+		await expect.poll(height).toBeCloseTo(cap, 0);
+		expect(await input.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+
+		await input.fill("");
+		await expect.poll(height).toBeCloseTo(one, 0);
 	});
 });

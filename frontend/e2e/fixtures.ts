@@ -225,11 +225,32 @@ export class App {
 	}
 }
 
+/**
+ * No WebGL in WebKit. Chromium drops it by launch flag (playwright.config.ts)
+ * so xterm falls back to its DOM renderer, whose rows are text the specs read;
+ * WebKit has no such flag, so the context request itself answers null and
+ * xterm's WebGL addon fails over the same way.
+ */
+async function disableWebGl(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		const getContext = HTMLCanvasElement.prototype.getContext;
+		HTMLCanvasElement.prototype.getContext = function (
+			this: HTMLCanvasElement,
+			type: string,
+			...rest: unknown[]
+		) {
+			if (/webgl/i.test(type)) return null;
+			return (getContext as (...a: unknown[]) => unknown).call(this, type, ...rest);
+		} as typeof getContext;
+	});
+}
+
 export const test = base.extend<{ backend: MockBackend; app: App }>({
-	backend: async ({ page }, use) => {
+	backend: async ({ page, browserName }, use) => {
 		const backend = new MockBackend();
 		await backend.install(page);
 		await installFonts(page);
+		if (browserName === "webkit") await disableWebGl(page);
 		await page.clock.setFixedTime(FIXED_NOW);
 		await use(backend);
 	},
