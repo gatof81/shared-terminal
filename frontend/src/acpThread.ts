@@ -66,6 +66,7 @@ import {
 	acpSend,
 	uploadSessionFiles,
 } from "./api.js";
+import { autoGrow } from "./autoGrow.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import { ChatEndButton, END_SLACK, firstRowInView } from "./chatScroll.js";
 import { copyText } from "./clipboard.js";
@@ -321,6 +322,8 @@ export class AcpThread {
 	 */
 	private readonly toSum = el("button", "acp-to-sum");
 	private readonly toLines = el("div", "acp-to-lines");
+	/** Sizes the field to its text where CSS can't (autoGrow); a no-op elsewhere. */
+	private readonly fitInput: () => void;
 	/** The `@` menu over the field: the team and its agents, filtered by what is typed. */
 	private readonly mentionList = el("div", "acp-mention-menu");
 	private mention: { start: number; query: string; active: number } | null = null;
@@ -375,8 +378,10 @@ export class AcpThread {
 			this.reloadOnShow = false;
 			void this.reload();
 		});
-		// One line at rest; CSS (field-sizing) grows it with the text up to a cap.
+		// One line at rest; CSS (field-sizing) grows it with the text up to a
+		// cap — or autoGrow where the browser lacks it (WebKit 18, #158).
 		this.input.rows = 1;
+		this.fitInput = autoGrow(this.input);
 		this.input.setAttribute("aria-label", "Mensaje");
 		this.sendBtn.type = "submit";
 		this.sendBtn.setAttribute("aria-label", "Enviar");
@@ -393,6 +398,7 @@ export class AcpThread {
 			if (!u) return;
 			// Added after what is in the field, never instead of it.
 			this.input.value = this.input.value.trim() ? `${this.input.value}\n\n${u.text}` : u.text;
+			this.fitInput();
 			u.restored = true;
 			this.input.focus();
 			this.changed();
@@ -722,6 +728,7 @@ export class AcpThread {
 				source.kind === "conversation" ? source.conversationId : null,
 				source.projectId,
 			);
+			this.fitInput();
 			this.items.clear();
 			this.menus.clear();
 			this.liveRows.clear();
@@ -2139,12 +2146,14 @@ export class AcpThread {
 				else if (gen === this.gen && this.composerMode === "on") {
 					// No clipboard: after what is in the field, never instead of it.
 					this.input.value = `${this.input.value}\n\n${text}`;
+					this.fitInput();
 					this.changed();
 				} else showToast("No se pudo copiar el texto", true);
 			});
 			return;
 		}
 		this.input.value = text;
+		this.fitInput();
 		for (const n of to) this.addChip(n);
 		this.input.focus();
 		this.changed();
@@ -2255,6 +2264,7 @@ export class AcpThread {
 				: (text) => {
 						this.addChip(q.agent);
 						this.input.value = text;
+						this.fitInput();
 						this.input.focus();
 						this.changed();
 					},
@@ -2268,6 +2278,7 @@ export class AcpThread {
 		const u = this.source && this.unsent.get(sourceKey(this.source));
 		if (!u || u.restored || this.input.value.trim() !== "") return;
 		this.input.value = u.text;
+		this.fitInput();
 		u.restored = true;
 	}
 
@@ -2821,6 +2832,7 @@ export class AcpThread {
 		const end = m.start + 1 + m.query.length;
 		const rest = i.value.slice(end).replace(/^ /, "");
 		i.value = i.value.slice(0, m.start) + rest;
+		this.fitInput();
 		i.setSelectionRange(m.start, m.start);
 		this.closeMention();
 		this.addChip(key);
@@ -2957,6 +2969,7 @@ export class AcpThread {
 		const clientId = retry?.clientId ?? crypto.randomUUID();
 		const bodies = retry?.bodies ?? new Map<string, string>();
 		this.input.value = "";
+		this.fitInput();
 		this.syncSendBtn();
 		this.renderChips();
 		this.closePicker(false);

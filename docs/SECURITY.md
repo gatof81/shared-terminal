@@ -460,6 +460,27 @@ that is already running, without the value passing through the chat or the model
   not decrypt is left out of the redaction and logged as an error (project and name), so one damaged
   row never stops every agent's writes.
 
+**The key.** `SECRETS_ENCRYPTION_KEY` is not in any backup. Restoring on a new host needs the same key
+from where it was kept (docs/SECRETS_ENCRYPTION_KEY.md); with it lost, every project secret (and every
+session secret) is unreadable for good, and `npm run restore` refuses the backup with no override — see
+[DEPLOYMENT.md → Full recovery on a new host](./DEPLOYMENT.md#full-recovery-on-a-new-host).
+
+**Using `st secret run` safely.** The values reach the command's environment and nothing else; whatever
+the command does with them is out of Shared Terminal's hands. So:
+
+- pass the value to the program by environment only (`st secret run -- npm run deploy`), never by
+  expanding it into the command line: `st secret run -- sh -c 'curl -H "Authorization: $TOKEN" …'`
+  puts it in `ps`/`/proc/<pid>/cmdline` of every process in the container and in the transcript if the
+  command is echoed;
+- do not run a command that prints its environment or its requests (`env`, `printenv`, `set -x`,
+  `curl -v`, a debug log level): the output goes to the agent and the model unfiltered;
+- do not write a value to a file in the workspace (an `.env`, a config, a cache): it then lives in the
+  backups, in `git status` and in Files, and `st share` of a binary or an escaped format is not checked;
+- prefer short-lived, narrow, revocable credentials (a test account, a scoped token): the agent runs with
+  `bypassPermissions` and can do with the value whatever the command can;
+- after an exposure, remove or replace the secret in the project's settings **and** revoke it at its
+  source: redaction only hides future text, nothing already written.
+
 **What it does not cover.**
 
 - **The agent itself.** It runs with `bypassPermissions` and can read its environment, print a value

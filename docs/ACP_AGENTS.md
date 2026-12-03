@@ -491,6 +491,32 @@ array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [
 Each changed topic goes out as a `conversation` frame, each reviewed message as a `message` frame, each
 deleted topic as a `deleted` frame.
 
+**What is atomic and what converges.** There is no transaction across statements (the database worker
+runs one statement at a time); each verb is one of two kinds:
+
+- **One statement — all or nothing:** read (`/read`, both forms), mute (`/mute`), archive (`/archive`) and
+  review (`/messages/review`). Each topic (or message) of the batch is either changed or skipped, judged
+  at that statement; no topic is left half changed. The reasons `SELECT` after it is a read only: what it
+  reports may already be out of date (`retry`), never the change itself.
+- **Several statements — converges:** delete (`/conversations/delete`, `DELETE /conversations/:id`, and
+  emptying the Archive). Three statements, in this order: the questions of the deletable topics' messages
+  → those messages → the topic rows (only a row no message names any more). Each re-checks `DELETABLE`
+  (archived, nothing in course) itself, so a topic is judged again at every step. What can be left
+  between steps, and stays until the same verb runs again:
+  - **after the questions, before the messages:** an archived topic whose messages are there but whose
+    finished questions (`delivered`/`orphaned`/`withdrawn`; an `open`/`answered` one makes the topic
+    in use, so it is never deleted) are gone. If the topic became busy in between (the person requeued
+    an interruption of it), it is skipped from then on and keeps its messages without those questions:
+    the thread shows the message without its question card;
+  - **after the messages, before the row:** an archived topic with no messages. Nothing can post into it
+    (archived), so the next call removes the row;
+  - emptying the Archive has the first case only (questions, then messages, by whole chain).
+
+  None of these loses something the person did not ask to delete, breaks a read (every read tolerates a
+  missing question, request or topic) or blocks the verb's retry, so it is not worth a transaction in the
+  worker. `done` names only topics whose row is gone; a statement that fails half way answers an error,
+  and the same call finishes it.
+
 ### Push notices (#893)
 
 With Web Push configured, `acp/push.ts` subscribes to the same in-process bus as `/ws/acp` and sends
@@ -891,6 +917,7 @@ session.
    | `ACP_SHARED_QUOTA_MB` | `2048` | shared files per project (live rows, §4e) |
    | `ACP_SHARED_RETAIN_DAYS` | `30` | how long `shared:collect` keeps a deleted row (and its file) |
    | `ACP_SHARED_VIDEO_MAX_MB` | `95` | one shared mp4/webm at most (§4e) |
+   | `ACP_SHARE_PER_MINUTE` | `30` | shares (`st share` and the person's uploads) per caller and minute |
    | `ACP_TEST_RUNTIME` | unset | `1` installs the deterministic `st-test-agent` runtime |
    | `ACP_RUNTIME_DIR` | `<WORKSPACE_ROOT>/.acp-runtime` | runtime directory (same path on host and backend) |
    | `ACP_BACKEND_URL` | `http://st-backend:<PORT>` | how runners reach the backend over the sessions network |

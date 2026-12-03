@@ -685,18 +685,17 @@ test.describe("a phone's visible band with the keyboard up", () => {
 	test.beforeEach(async ({ page }) => {
 		await page.addInitScript(() => {
 			const target = new EventTarget() as EventTarget & Record<string, number>;
-			Object.assign(target, {
-				width: window.innerWidth,
-				height: window.innerHeight,
-				offsetTop: 0,
-				offsetLeft: 0,
-				pageTop: 0,
-				pageLeft: 0,
-				scale: 1,
-			});
+			Object.assign(target, { offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 });
+			// The size follows the window until the test raises a keyboard: a
+			// copy taken here goes stale in mobile WebKit, which reports a
+			// 980×2120 layout viewport at document start, before the meta
+			// viewport applies (the app then sized itself 2120 px tall).
+			let kb: number | null = null;
+			Object.defineProperty(target, "width", { get: () => window.innerWidth });
+			Object.defineProperty(target, "height", { get: () => kb ?? window.innerHeight });
 			Object.defineProperty(window, "visualViewport", { configurable: true, value: target });
 			(window as unknown as { __kb: (h: number) => void }).__kb = (h) => {
-				target.height = h;
+				kb = h;
 				target.dispatchEvent(new Event("resize"));
 				target.dispatchEvent(new Event("scroll"));
 			};
