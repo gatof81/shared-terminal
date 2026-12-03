@@ -246,6 +246,7 @@ function resetState(sessionId: string | null): void {
 	mobilePane = "list";
 	rootStatus = { status: "idle" };
 	rootInFlight = false;
+	rootAgain = false;
 	notifyStatus();
 	notifyRoot();
 }
@@ -268,6 +269,8 @@ export type RootGitState =
 
 let rootStatus: RootGitState = { status: "idle" };
 let rootInFlight = false;
+/** Asked again while a read was in flight (it may predate a write): one more read when it ends. */
+let rootAgain = false;
 const rootListeners: Array<() => void> = [];
 
 export function rootGitStatus(): RootGitState {
@@ -285,9 +288,13 @@ function notifyRoot(): void {
 /** Read the root's status again (at most one such read waits or runs at a time). */
 export function refreshRootGitStatus(): void {
 	const sessionId = stateSessionId;
-	if (sessionId === null || rootInFlight) return;
-	// The view is reading the root right now: its answer feeds the marks too.
-	if (dir === "" && status.status === "loading") return;
+	if (sessionId === null) return;
+	// A read in flight may have started before what this asks about (a
+	// write): one more after it — only one, however many asks come.
+	if (rootInFlight || (dir === "" && status.status === "loading")) {
+		rootAgain = true;
+		return;
+	}
 	const gen = generation;
 	const work = stateWork;
 	const prev =
@@ -316,6 +323,10 @@ export function refreshRootGitStatus(): void {
 			if (gen === generation) {
 				rootInFlight = false;
 				notifyRoot();
+				if (rootAgain) {
+					rootAgain = false;
+					refreshRootGitStatus();
+				}
 			}
 		}
 	});
@@ -399,6 +410,10 @@ async function load(): Promise<void> {
 				if (dir === "" && !rootInFlight) {
 					rootStatus = { status: "loaded", data, at: new Date() };
 					notifyRoot();
+					if (rootAgain) {
+						rootAgain = false;
+						refreshRootGitStatus();
+					}
 				}
 				// Keep the open diff only if its file is still in the list;
 				// otherwise it describes a change that no longer exists.
