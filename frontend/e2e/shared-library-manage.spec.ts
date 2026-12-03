@@ -265,7 +265,44 @@ test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio"
 		await expect(page.locator(".sl-result")).toContainText(
 			"No hay espacio para restaurar grabacion-login.webm (pesa 180 MB, quedan 40 MB). Eliminá otro archivo primero.",
 		);
+		// One file: said at once, and the focus stays on the row that failed.
+		await expect(page.locator(".sl-result")).toHaveAttribute("role", "alert");
 		await expect(rows(page)).toHaveCount(1);
+		await expect(
+			page.getByRole("button", { name: "Restaurar grabacion-login.webm" }),
+		).toBeFocused();
+	});
+
+	test("restoring a batch with room for some: «3 restaurados. 2 no entran:», each with what is left", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		const sizes = [500, 10, 600, 20, 30];
+		for (const [i, f] of backend.sharedFiles.entries()) {
+			f.deleted = true;
+			f.deletedAt = new Date(Date.now() - 86_400_000).toISOString();
+			f.size = sizes[i]! * MB;
+		}
+		backend.librarySpace = { quotaBytes: 2048 * MB, usedBytes: 1900 * MB };
+		await app.login("alice", `${LIB}/deleted`);
+		await page.getByRole("button", { name: "Seleccionar" }).click();
+		await page.getByRole("checkbox", { name: "Seleccionar boton-ok.png" }).click();
+		await page
+			.getByRole("checkbox", { name: "Seleccionar grabacion-login.webm" })
+			.click({ modifiers: ["Shift"] });
+		const bar = page.getByRole("toolbar", { name: "Selección" });
+		await bar.getByRole("button", { name: "Restaurar" }).click();
+		const band = page.locator(".sl-result");
+		// 148 MB free: 10 + 20 + 30 come back, 88 MB left for the two that do not.
+		await expect(band.locator(".sl-result-text")).toHaveText("3 restaurados. 2 no entran:");
+		await expect(band).toHaveAttribute("role", "status");
+		await expect(band.locator("li")).toHaveText([
+			"grabacion-login.webm — No hay espacio para restaurarlo (pesa 500 MB, quedan 88 MB)",
+			"notas-login.md — No hay espacio para restaurarlo (pesa 600 MB, quedan 88 MB)",
+		]);
+		await expect(rows(page)).toHaveCount(2);
 	});
 
 	test("«Liberar espacio…»: nothing to free; then N with the count typed, the toast says what was freed", async ({
