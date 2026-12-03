@@ -221,10 +221,15 @@ test.describe("agent settings", () => {
 		const select = page.locator(`${DIALOG} .acp-model-select`);
 		await select.selectOption({ label: "Claude Opus 5.5" });
 		await page.locator(`${DIALOG} .acp-chat-model button`, { hasText: "Cambiar modelo" }).click();
-		await expect(page.locator(`${DIALOG} .acp-chat-model .acp-set-error`)).toHaveText(
+		const error = page.locator(`${DIALOG} .acp-chat-model .acp-set-error`);
+		await expect(error).toHaveText(
 			"No se pudo cambiar el modelo: otro cambio llegó antes. Ya se muestra el valor actual.",
 		);
 		await expect(select).toHaveValue("claude-fable-5-2");
+		// The row was rebuilt by the re-read: the words stay, tied to the field,
+		// but are not an alert again (a screen reader would repeat them).
+		await expect(error).not.toHaveAttribute("role", "alert");
+		await expect(select).toHaveAttribute("aria-describedby", (await error.getAttribute("id"))!);
 	});
 
 	test("a login missing: «Conectar cuenta» opens the login in a terminal tab of its session", async ({
