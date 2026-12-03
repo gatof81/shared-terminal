@@ -803,6 +803,17 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 			state: "uncertain",
 		});
 		expect(r2.body.usage_json).toBeNull();
+		// A requeue starts a new run: an interrupted one's usage does not carry over to it.
+		const u = await call(owner, "POST", "/messages", { to: "developer", body: "z" });
+		await call(as("developer"), "POST", "/runner/claim");
+		const r3 = await call(as("developer"), "POST", `/runner/messages/${u.body.id}/result`, {
+			state: "uncertain",
+			usage: [turn],
+		});
+		expect(JSON.parse(r3.body.usage_json)).toEqual([turn]);
+		const q = await call(owner, "POST", `/messages/${u.body.id}/requeue`);
+		expect(q.status).toBe(200);
+		expect(q.body.usage_json).toBeNull();
 	});
 
 	it("a question names a message only if it is the asking agent's running one", async () => {

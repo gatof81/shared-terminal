@@ -1581,7 +1581,7 @@ export class AcpAgents {
 	 */
 	async requeue(ownerUserId: string, id: number): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
-			"UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *",
+			"UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL, usage_json = NULL WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *",
 			[id, ownerUserId],
 		);
 		return this.published(r.results[0]);
