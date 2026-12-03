@@ -49,12 +49,14 @@
 import { createHash } from "node:crypto";
 import nodePath from "node:path";
 import type { DockerManager } from "./dockerManager.js";
-import { isRestrictedPath } from "./workspaceFiles.js";
+import { headsRestrictedPair, isRestrictedPath, RESTRICTED_DIR_PAIRS } from "./workspaceFiles.js";
 
 export const CONTAINER_WORKSPACE = "/home/developer/workspace";
 /** UTF-8 bytes a write accepts (the editor's cap, #895). */
 export const WRITE_MAX_BYTES = 1024 * 1024;
 const WRITE_TIMEOUT_MS = 30_000;
+// A recursive delete of a big tree (a node_modules) takes longer than a write.
+const DELETE_TREE_TIMEOUT_MS = 120_000;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
 export const FS_WRITE_SCRIPT = String.raw`
@@ -63,6 +65,8 @@ import ctypes, hashlib, json, os, secrets, shutil, stat, sys, time
 WRITE_MAX_BYTES = ${WRITE_MAX_BYTES}
 # Names a recursive delete refuses to take with it (the repo, Shared Terminal's state).
 PROTECTED = {".git", ".st"}
+# isRestrictedPath's two-segment rules ([".config", "gh"], …): a tree holding one is not deleted.
+PAIRS = ${JSON.stringify(RESTRICTED_DIR_PAIRS)}
 
 def out(**k):
     sys.stdout.write(json.dumps(k) + "\n")
@@ -239,10 +243,14 @@ try:
                 raise
         else:
             # Walked by fds without following links (as rmtree does): refused whole
-            # when anything protected is inside, before the first unlink.
-            for _top, dirs, files, _fd in os.fwalk(name, dir_fd=dfd, follow_symlinks=False):
-                if any(n.lower() in PROTECTED for n in dirs + files):
+            # when anything protected or restricted is inside, before the first unlink.
+            for top, dirs, files, _fd in os.fwalk(name, dir_fd=dfd, follow_symlinks=False):
+                names = [n.lower() for n in dirs + files]
+                if any(n in PROTECTED for n in names):
                     fail("protected")
+                head = os.path.basename(top).lower()
+                if any(head == a and b in names for a, b in PAIRS):
+                    fail("restricted")
             shutil.rmtree(name, dir_fd=dfd)
         os.fsync(dfd)
         out(ok=True, rel=resolved)
@@ -309,6 +317,7 @@ async function runScript(
 	t: WriteTarget,
 	args: string[],
 	stdin?: Buffer,
+	timeoutMs = WRITE_TIMEOUT_MS,
 ): Promise<Record<string, unknown> | null> {
 	const r = await t.docker.execCapture(
 		t.sessionId,
@@ -325,7 +334,7 @@ async function runScript(
 			containerId: t.containerId,
 			cwd: CONTAINER_WORKSPACE,
 			maxBytes: 64 * 1024,
-			timeoutMs: WRITE_TIMEOUT_MS,
+			timeoutMs,
 			...(stdin ? { stdin } : {}),
 		},
 	);
@@ -341,6 +350,8 @@ async function runScript(
 
 const PASSED_THROUGH = new Set<WriteErrorCode>([
 	"outside-workspace",
+	// A recursive delete whose tree holds a restricted pair (`proj/.config/gh`).
+	"restricted",
 	"not-found",
 	"symlink",
 	"not-a-file",
@@ -386,10 +397,11 @@ async function change(
 	t: WriteTarget,
 	args: string[],
 	stdin?: Buffer,
+	timeoutMs?: number,
 ): Promise<Record<string, unknown>> {
 	let v: Record<string, unknown> | null;
 	try {
-		v = await runScript(t, args, stdin);
+		v = await runScript(t, args, stdin, timeoutMs);
 	} catch {
 		throw new WorkspaceWriteError("outcome-unknown");
 	}
@@ -447,6 +459,7 @@ export async function renameWorkspaceEntry(
 	opts: { from: string; to: string },
 ): Promise<{ from: string; to: string }> {
 	const [from, to] = (await resolveAll(t, [opts.from, opts.to])) as [string, string];
+	if (headsRestrictedPair(from)) throw new WorkspaceWriteError("restricted");
 	await change(t, ["rename", opts.from, opts.to, from, to]);
 	return { from, to };
 }
@@ -461,6 +474,12 @@ export async function deleteWorkspaceEntry(
 	opts: { rel: string; recursive: boolean },
 ): Promise<{ rel: string }> {
 	const [rel] = (await resolveAll(t, [opts.rel])) as [string];
-	await change(t, ["delete", opts.rel, rel, opts.recursive ? "1" : "0"]);
+	if (opts.recursive && headsRestrictedPair(rel)) throw new WorkspaceWriteError("restricted");
+	await change(
+		t,
+		["delete", opts.rel, rel, opts.recursive ? "1" : "0"],
+		undefined,
+		opts.recursive ? DELETE_TREE_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+	);
 	return { rel };
 }

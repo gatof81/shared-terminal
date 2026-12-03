@@ -450,6 +450,35 @@ describe("POST /fs/rename", () => {
 	});
 });
 
+describe("restricted pairs (.config of .config/gh): never moved or deleted whole", () => {
+	it("renaming the head of a pair is restricted, as asked or as resolved, before the rename", async () => {
+		answers.rename = ok;
+		let r = await send("POST", "rename", { from: ".config", to: "cfg" });
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("restricted");
+		answers.resolve = () => json({ ok: true, rels: [".CONFIG", "cfg"] });
+		r = await send("POST", "rename", { from: "link", to: "cfg" });
+		expect(r.status).toBe(403);
+		expect(modes()).toEqual(["resolve", "resolve"]);
+	});
+
+	it("a recursive delete of the head is restricted before the delete; a non-recursive one (empty dir) is not", async () => {
+		answers.delete = ok;
+		const r = await send("DELETE", "entry?path=.config&recursive=true");
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("restricted");
+		expect(modes()).toEqual(["resolve"]);
+		expect((await send("DELETE", "entry?path=.config")).status).toBe(200);
+	});
+
+	it("a pair deeper in the tree (the script's walk) is restricted too", async () => {
+		answers.delete = () => json({ ok: false, error: "restricted" });
+		const r = await send("DELETE", "entry?path=proj&recursive=true");
+		expect(r.status).toBe(403);
+		expect((await r.json()).code).toBe("restricted");
+	});
+});
+
 describe("DELETE /fs/entry", () => {
 	it("deletes; recursive only when asked as recursive=true", async () => {
 		answers.delete = ok;
@@ -540,5 +569,10 @@ describe("POST /fs/upload", () => {
 		).toBe(404);
 		expect((await send("POST", "upload?path=docs", new FormData())).status).toBe(400);
 		expect((await send("POST", "upload?path=.ssh", form([["k", "k"]]))).status).toBe(403);
+		const stopped = await send("POST", "upload", form([["a.txt", "a"]]), {
+			sessionId: "sess-stopped",
+		});
+		expect(stopped.status).toBe(409);
+		expect((await stopped.json()).code).toBe("session-not-running");
 	});
 });

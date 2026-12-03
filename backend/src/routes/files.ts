@@ -672,6 +672,13 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 		async (req, res, next) => {
 			try {
 				await assertOwnedByOr404(sessions, req.params.id, (req as AuthedRequest).userId);
+				// Also before any byte: a stopped session would only refuse after
+				// the whole upload crossed the wire (serveWrite checks again).
+				const meta = await sessions.getOrThrow(req.params.id);
+				if (meta.status !== "running" || !meta.containerId) {
+					sendNotRunning(res);
+					return;
+				}
 				next();
 			} catch (err) {
 				handleSessionError(err, res);

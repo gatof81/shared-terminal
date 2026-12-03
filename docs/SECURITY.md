@@ -248,7 +248,10 @@ resolved and checked, inside one root (the workspace or one work, never
 across); delete removes a symlink itself, never its target, a directory
 only when empty unless `recursive=true`, and refuses a whole tree that
 holds a `.git` or `.st` anywhere (`shutil.rmtree` walks by fds without
-following links). The root itself can't be named. An upload lands in the
+following links). The head of a two-segment rule (`.config` of
+`.config/gh`) is neither renamed nor deleted recursively, and a tree
+holding such a pair anywhere is not deleted (`restricted`): moving
+`.config` to `cfg` would otherwise make `cfg/gh/hosts.yml` readable. The root itself can't be named. An upload lands in the
 host's upload temp dir (never the workspace), ownership checked before
 multer reads a byte, and goes into the container on stdin with its length
 and sha256.

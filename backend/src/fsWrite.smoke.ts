@@ -305,7 +305,25 @@ async function main(): Promise<void> {
 		(await code(() => deleteWorkspaceEntry(t, { rel: "ops", recursive: true }))) === "protected" &&
 			(await sh(`test -f ${W}/ops/repo/sub/.git/HEAD && test -f ${W}/ops/d/moved.txt`)).code === 0,
 	);
-	await sh(`rm -rf ${W}/ops/repo`);
+	await sh(
+		`rm -rf ${W}/ops/repo && mkdir -p ${W}/ops/proj/.config/gh ${W}/.config/gh && printf tok > ${W}/.config/gh/hosts.yml`,
+	);
+	check(
+		"a tree holding .config/gh is restricted, whole",
+		(await code(() => deleteWorkspaceEntry(t, { rel: "ops", recursive: true }))) === "restricted" &&
+			(await sh(`test -d ${W}/ops/proj/.config/gh && test -f ${W}/ops/d/moved.txt`)).code === 0,
+	);
+	check(
+		"renaming .config (head of .config/gh) is restricted",
+		(await code(() => renameWorkspaceEntry(t, { from: ".config", to: "cfg" }))) === "restricted" &&
+			(await sh(`cat ${W}/.config/gh/hosts.yml`)).out === "tok",
+	);
+	check(
+		"deleting .config recursively is restricted",
+		(await code(() => deleteWorkspaceEntry(t, { rel: ".config", recursive: true }))) ===
+			"restricted",
+	);
+	await sh(`rm -rf ${W}/ops/proj`);
 	check(
 		"a recursive delete removes the tree",
 		(await code(() => deleteWorkspaceEntry(t, { rel: "ops", recursive: true }))) === "ok" &&
