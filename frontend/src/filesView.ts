@@ -245,6 +245,7 @@ async function openPreview(path: string): Promise<void> {
 		if (stale()) return;
 		const httpStatus = err instanceof WorkspaceFsError ? err.status : 0;
 		setPreview({ status: "error", path, message: (err as Error).message, httpStatus });
+		edit.onPreviewFailed(path, httpStatus);
 		renderPreview();
 		return;
 	}
@@ -657,7 +658,10 @@ function renderPreview(): void {
 	if (!isFilesViewActive()) return;
 	// A file with a draft is shown in the editor, which keeps its own DOM
 	// across re-renders (focus, cursor, scroll): filesEdit.ts.
-	if (preview.status === "loaded" && edit.isEditing(preview.path)) {
+	// The draft wins over the read: while the file is re-read, and when that
+	// read fails (moved, deleted, no network), the buffer stays on screen —
+	// never an error box in front of unsaved changes.
+	if (preview.status !== "none" && edit.isEditing(preview.path)) {
 		edit.renderEditor(previewEl);
 		return;
 	}

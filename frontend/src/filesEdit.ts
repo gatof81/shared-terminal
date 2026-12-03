@@ -138,6 +138,18 @@ export function onPreviewLoaded(path: string, data: WorkspacePreview): void {
 }
 
 /**
+ * Reading the file again failed: a 404 means its draft has nothing left to
+ * save onto (moved or deleted meanwhile) — said in the panel, with «Copiar
+ * lo mío». Any other failure says nothing new: the buffer stays editable
+ * and a save will tell what it finds.
+ */
+export function onPreviewFailed(path: string, httpStatus: number): void {
+	const d = current(path);
+	if (!d || d.saving || d.problem !== null) return;
+	if (httpStatus === 404) d.problem = { kind: "gone" };
+}
+
+/**
  * The person moves away from the file shown (another file, another view,
  * another session): its editor is taken off the page and a draft without
  * changes or problems is dropped — there is nothing to come back to.
@@ -292,8 +304,9 @@ async function save(d: Draft, overwrite?: string): Promise<void> {
 	} finally {
 		d.saving = false;
 		if (drafts.get(d.key) === d) {
-			updateHeader(d);
-			renderPanel(d);
+			// renderEdit, not only the header and panel: a save from the
+			// comparison («Sobrescribir») goes back to the editor.
+			renderEdit(d);
 			host.renderTree();
 			renderChip();
 		}
@@ -500,6 +513,9 @@ export function renderEditor(pane: HTMLElement): void {
 }
 
 function renderEdit(d: Draft, pane?: HTMLElement): void {
+	// Without a pane, only the draft already on screen re-renders: an answer
+	// that arrives after the person opened another file never draws over it.
+	if (!pane && layout?.key !== d.key) return;
 	const mode = d.diff === null ? "edit" : d.diff.state === "loading" ? "loading" : "diff";
 	if (layout && layout.key === d.key && layout.mode === mode && layout.root.isConnected) {
 		updateHeader(d);

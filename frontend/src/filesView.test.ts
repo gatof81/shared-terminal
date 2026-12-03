@@ -661,6 +661,48 @@ describe("editing (#895)", () => {
 		);
 	});
 
+	it("a draft whose file vanished stays on screen, with «ya no existe» and «Copiar lo mío»", async () => {
+		await startEditing(text("v1\n"));
+		(await view()).dispatch({ changes: { from: 0, insert: "mine " } });
+		api.previewWorkspaceFile.mockResolvedValue(text("other", { path: "blob.bin" }));
+		rowFor("blob.bin")?.click();
+		await flush();
+		// Meanwhile an agent moved README.md away.
+		api.previewWorkspaceFile.mockRejectedValue(new api.WorkspaceFsError("gone", 404));
+		rowFor("README.md")?.click();
+		await flush();
+		expect((await view()).state.doc.toString()).toBe("mine v1\n");
+		const panel = $("files-preview").querySelector(".files-edit-panel");
+		expect(panel?.textContent).toContain("ya no existe en el disco");
+		expect(btn("Copiar lo mío")).toBeDefined();
+	});
+
+	it("after «Sobrescribir» from the comparison, the editor comes back", async () => {
+		await startEditing(text("one\n"));
+		(await view()).dispatch({ changes: { from: 0, insert: "mine " } });
+		api.writeWorkspaceFile.mockRejectedValueOnce(
+			new api.WorkspaceFsError("stale", 409, "stale", H2),
+		);
+		btn("Guardar")?.click();
+		await flush();
+		api.previewWorkspaceFile.mockResolvedValue(text("disk\n", { sha256: H2 }));
+		btn("Ver lo que cambió")?.click();
+		for (let i = 0; i < 10 && !$("files-preview").querySelector(".files-edit-merge"); i++)
+			await flush();
+		expect($("files-preview").querySelector(".files-edit-merge")).not.toBeNull();
+		api.writeWorkspaceFile.mockResolvedValueOnce({
+			path: "README.md",
+			sha256: "c".repeat(64),
+			size: 1,
+			mtime: "",
+		});
+		btn("Sobrescribir")?.click();
+		await flush();
+		expect(api.writeWorkspaceFile.mock.calls[1]?.[3]).toBe(H2);
+		expect($("files-preview").querySelector(".files-edit-merge")).toBeNull();
+		expect($("files-preview").querySelector(".files-edit-body .cm-editor")).not.toBeNull();
+	});
+
 	it("drops a draft without changes when leaving", async () => {
 		await startEditing(text("v1\n"));
 		api.previewWorkspaceFile.mockResolvedValue(text("other", { path: "blob.bin" }));
