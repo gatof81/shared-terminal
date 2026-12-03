@@ -31,6 +31,7 @@ import * as actions from "./filesActions.js";
 import { onWorkingChange, workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { initFilesSearch, resetSearch } from "./filesSearch.js";
+import * as sel from "./filesSelect.js";
 import * as uploads from "./filesUpload.js";
 import { formatBytes } from "./format.js";
 import { gitBranch, onGitStatus, requestGitStatus } from "./gitView.js";
@@ -174,6 +175,7 @@ function resetState(sessionId: string | null): void {
 	if (stateSessionId !== null) edit.leave(selected?.path ?? null);
 	edit.clearStrip();
 	resetSearch();
+	sel.resetSelection();
 	uploads.resetUploads();
 	fresh.clear();
 	generation++;
@@ -533,6 +535,7 @@ function renderTree(): void {
 		return;
 	}
 
+	treeEl.setAttribute("aria-multiselectable", String(sel.isSelecting()));
 	const frag = document.createDocumentFragment();
 	const renderLevel = (dirPath: string, depth: number) => {
 		const state = dirs.get(dirPath);
@@ -572,11 +575,25 @@ function renderTree(): void {
 			row.dataset.path = path;
 			row.setAttribute("role", "treeitem");
 			row.setAttribute("aria-level", String(depth + 1));
-			row.setAttribute("aria-selected", String(selected?.path === path));
+			// In selection mode «selected» means marked (design §2); else the open row.
+			const selecting = sel.isSelecting();
+			const covered = selecting ? sel.coveredBy(path) : null;
+			row.setAttribute(
+				"aria-selected",
+				String(selecting ? sel.isMarked(path) : selected?.path === path),
+			);
+			if (selecting && (entry.restricted || covered !== null))
+				row.setAttribute("aria-disabled", "true");
 			if (isDir) row.setAttribute("aria-expanded", String(isOpen));
 			if (entry.restricted) row.classList.add("restricted");
 			if (selected?.path === path) row.classList.add("selected");
 			row.style.paddingLeft = pad;
+			if (selecting) {
+				const check = el("span", "files-row-check", sel.isMarked(path) ? "☑" : "☐");
+				check.setAttribute("aria-hidden", "true");
+				if (entry.restricted || covered !== null) check.classList.add("off");
+				row.appendChild(check);
+			}
 			row.appendChild(el("span", `files-row-icon type-${entry.type}`, entryIcon(entry, isOpen)));
 			row.appendChild(el("span", "files-row-name", entry.name));
 			if (edit.isDirty(path)) {
@@ -592,8 +609,21 @@ function renderTree(): void {
 				: entry.type === "symlink"
 					? `${entry.name} — enlace simbólico (no se sigue)`
 					: entry.name;
-			row.addEventListener("click", () => {
+			if (selecting && entry.restricted) row.title = "Ruta protegida";
+			else if (covered !== null) row.title = `Incluido en ${covered}/`;
+			row.addEventListener("click", (e) => {
 				revealToken++; // the person's choice voids a reveal in flight
+				if (sel.isSelecting()) {
+					// A folder's chevron still opens it; the rest of the row marks.
+					if (isDir && (e.target as HTMLElement).closest(".files-row-icon")) toggleOpen(path);
+					else if (e.shiftKey) sel.extendTo(path);
+					else sel.toggle(path);
+					return;
+				}
+				if ((e.ctrlKey || e.metaKey || e.shiftKey) && !isMobile()) {
+					sel.enter(path);
+					return;
+				}
 				selectEntry(path, entry);
 			});
 			// The row's ⋯ is the treeitem's sibling (CMP-11), out of the Tab
@@ -631,6 +661,16 @@ function renderTree(): void {
 	}
 }
 
+/** Open or close a folder of the tree (loading it the first time). */
+function toggleOpen(path: string): void {
+	if (expanded.has(path)) expanded.delete(path);
+	else {
+		expanded.add(path);
+		if (!dirs.get(path)?.listing) void loadDir(path);
+	}
+	renderTree();
+}
+
 function findRow(path: string): HTMLElement | undefined {
 	return [...treeEl.querySelectorAll<HTMLElement>(".files-row")].find(
 		(r) => r.dataset.path === path,
@@ -648,6 +688,41 @@ treeEl.addEventListener("keydown", (e) => {
 	const path = row.dataset.path as string;
 	const focusAt = (i: number) => rows[Math.max(0, Math.min(rows.length - 1, i))]?.focus();
 	const entry = findEntry(path);
+	// Selection mode (design §2): Space/Enter mark, Shift+↑↓ extend, Ctrl/⌘+A
+	// marks the focused row's folder, Escape leaves; ↑↓ Home End ← still move.
+	if (sel.isSelecting()) {
+		const handled = (): void => e.preventDefault();
+		if (e.key === " " || e.key === "Enter") {
+			sel.toggle(path);
+			return handled();
+		}
+		if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+			const next = rows[e.key === "ArrowDown" ? idx + 1 : idx - 1]?.dataset.path;
+			if (next !== undefined) {
+				sel.extendTo(next);
+				findRow(next)?.focus();
+			}
+			return handled();
+		}
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+			sel.markSiblings(path);
+			return handled();
+		}
+		if (e.key === "Escape") {
+			sel.exit();
+			return handled();
+		}
+		const open = row.getAttribute("aria-expanded");
+		if (
+			(e.key === "ArrowRight" && open === "false") ||
+			(e.key === "ArrowLeft" && open === "true")
+		) {
+			toggleOpen(path);
+			return handled();
+		}
+		// One-item actions (F2, Supr, the row's menu) wait until the mode ends.
+		if (e.key === "F2" || e.key === "Delete" || e.key === "ContextMenu" || e.key === "F10") return;
+	}
 	if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
 		const more = row.nextElementSibling;
 		if (entry && more instanceof HTMLElement) actions.openRowMenu(path, entry, more, row);
@@ -769,6 +844,25 @@ filesBody.addEventListener("drop", (e) => {
 	void uploads.upload(dir, files, folders);
 });
 
+sel.initFilesSelect({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	entry: (path) => findEntry(path),
+	renderTree,
+	reloadDir: (path) => (dirs.has(path) || path === "" ? loadDir(path) : Promise.resolve()),
+	visibleRows: () =>
+		[...treeEl.querySelectorAll<HTMLElement>(".files-row")].map((r) => r.dataset.path as string),
+	download: (paths, title) => actions.downloadPaths(paths, title, "La selección"),
+	reveal: (path, replace) => revealPath(path, !replace),
+});
+
+// Escape anywhere in Files leaves the selection mode (a dialog owns its own).
+document.getElementById("files-view")?.addEventListener("keydown", (e) => {
+	if (e.key !== "Escape" || !sel.isSelecting() || e.defaultPrevented) return;
+	sel.exit();
+	e.preventDefault();
+});
+
 initFilesSearch({
 	sessionId: () => stateSessionId,
 	work: () => stateWork,
@@ -787,6 +881,7 @@ actions.initFilesActions({
 		expanded.add(path);
 	},
 	download: (path) => void downloadSelected(path),
+	startSelecting: () => sel.enter(),
 });
 
 edit.initFilesEdit({

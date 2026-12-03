@@ -1069,3 +1069,103 @@ span.files-crumb {
     max-height: none;
   }
 }
+
+/* ── Selection mode (filesSelect.ts, CMP-17) and a batch's result (CMP-18) ── */
+.files-selecting #files-new-btn,
+.files-selecting #files-more-btn,
+.files-selecting #files-search-btn {
+  display: none;
+}
+#files-selbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface);
+  flex-shrink: 0;
+}
+#files-selbar[hidden] {
+  display: none;
+}
+.files-selbar-count {
+  flex: 1;
+  min-width: 8rem;
+  color: var(--c-text);
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+/* The reserved column: entering the mode moves nothing else (STA-13). */
+.files-row-check {
+  flex-shrink: 0;
+  width: 1rem;
+  color: var(--c-accent);
+  text-align: center;
+}
+.files-row-check.off {
+  color: var(--c-muted);
+}
+.files-row[aria-disabled="true"] .files-row-name {
+  color: var(--c-muted);
+}
+#files-result {
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-accent);
+  background: var(--c-surface);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+#files-result[hidden] {
+  display: none;
+}
+.files-result-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.files-result-text {
+  flex: 1;
+  min-width: 10rem;
+  margin: 0;
+  color: var(--c-text);
+}
+.files-result-list {
+  margin: var(--s-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.files-result-list li {
+  display: flex;
+  gap: var(--s-3);
+  padding: var(--s-1) 0;
+}
+.files-result-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--c-text-2);
+  font-family: var(--font-mono);
+}
+.files-result-reason {
+  color: var(--c-muted);
+}
+@media (max-width: 768px) {
+  /* A phone: the bar sits at the bottom, over the safe area (MOB-3, MOB-8). */
+  #files-selbar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    padding-bottom: calc(var(--s-2) + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--c-border);
+    border-bottom: 0;
+  }
+  .files-selecting #files-body {
+    padding-bottom: 6.5rem;
+  }
+}

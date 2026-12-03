@@ -70,6 +70,8 @@ export function openMovePicker(
 	items: MoveItem[],
 	ctx: MoveContext,
 	opener: Element | null,
+	/** Several items: the picker only chooses; the caller runs the batch and says its result. */
+	chooseOnly = false,
 ): Promise<MoveOutcome | null> {
 	return new Promise((resolve) => {
 		let outcome: MoveOutcome | null = null;
@@ -289,6 +291,11 @@ export function openMovePicker(
 		async function run(): Promise<void> {
 			if (chosen === null || busy) return;
 			const target = chosen;
+			if (chooseOnly) {
+				outcome = { dest: target, moved: [], unknown: false };
+				dialog.close();
+				return;
+			}
 			busy = true;
 			error.hidden = true;
 			render();

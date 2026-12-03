@@ -47,6 +47,8 @@ export interface ActionsHost {
 	reveal(path: string, replace?: boolean): Promise<void>;
 	/** Download one file (the preview's «Descargar»). */
 	download(path: string): void;
+	/** «Seleccionar»: the tree's selection mode (filesSelect.ts). */
+	startSelecting(): void;
 	/** The selection is gone (deleted): show its parent folder. */
 	deselect(path: string): void;
 	/** A folder of the tree is shown expanded. */
@@ -318,15 +320,21 @@ export async function move(items: MoveItem[], opener: HTMLElement | null): Promi
  * download streams, and a cut stream only tells the browser «failed», so
  * the cap is known before. Then the browser downloads it itself.
  */
-export async function downloadFolder(path: string): Promise<void> {
+export function downloadFolder(path: string): Promise<void> {
+	const work = host.work();
+	const label = path === "" ? (work === null ? "el workspace" : `el trabajo ${work}`) : `${path}/`;
+	return downloadPaths([path], path === "" ? "Descargar todo" : `Descargar ${label}`, label);
+}
+
+/** Download `paths` as one archive (a folder, or a selection): the plan, then the browser. */
+export async function downloadPaths(paths: string[], title: string, label: string): Promise<void> {
 	const sid = host.sessionId();
 	const work = host.work();
 	if (sid === null) return;
-	const label = path === "" ? (work === null ? "el workspace" : `el trabajo ${work}`) : `${path}/`;
 	showToast("Contando lo que se descarga…");
 	let plan: Awaited<ReturnType<typeof planWorkspaceArchive>>;
 	try {
-		plan = await planWorkspaceArchive(sid, [path], work);
+		plan = await planWorkspaceArchive(sid, paths, work);
 	} catch (e) {
 		showToast(
 			e instanceof WorkspaceFsError && e.status === 404
@@ -337,7 +345,6 @@ export async function downloadFolder(path: string): Promise<void> {
 		return;
 	}
 	if (sid !== host.sessionId() || work !== host.work()) return;
-	const title = path === "" ? "Descargar todo" : `Descargar ${label}`;
 	if (plan.tooLarge || plan.truncated) {
 		await alertDialog({
 			title,
@@ -366,7 +373,7 @@ export async function downloadFolder(path: string): Promise<void> {
 	// it shows there, never in place of the app, and no `beforeunload` asks
 	// about drafts. A hidden iframe can't: the CSP doesn't frame the API.
 	const a = document.createElement("a");
-	a.href = workspaceArchiveUrl(sid, [path], work);
+	a.href = workspaceArchiveUrl(sid, paths, work);
 	a.target = "_blank";
 	a.rel = "noopener";
 	a.hidden = true;
@@ -384,11 +391,13 @@ export function openHeaderMenu(opener: HTMLElement): void {
 		anchor: opener,
 		anchorAlign: "end",
 		items: [
-			{ id: "download-all", label: "Descargar todo" },
+			{ id: "select", label: "Seleccionar" },
+			{ id: "download-all", label: "Descargar todo", sepBefore: true },
 			{ id: "copy-root", label: "Copiar ruta de la raíz" },
 		],
 		onPick: (id) => {
-			if (id === "download-all") void downloadFolder("");
+			if (id === "select") host.startSelecting();
+			else if (id === "download-all") void downloadFolder("");
 			else void copyPath(containerPath(""), opener);
 		},
 	});
