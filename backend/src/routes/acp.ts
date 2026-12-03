@@ -23,6 +23,7 @@ import rateLimit from "express-rate-limit";
 import multer from "multer";
 import {
 	type AcpAgents,
+	AGENT_NAME_RE,
 	type AgentLoad,
 	type AgentRow,
 	BudgetError,
@@ -50,8 +51,13 @@ import {
 } from "../acp/projectSecrets.js";
 import {
 	LIBRARY_PAGE,
-	SHARED_MAX_BYTES,
+	type LibraryFilter,
+	normaliseQuery,
+	SHARED_BATCH_MAX,
+	SHARED_KINDS,
+	SHARED_UPLOAD_MAX_BYTES,
 	SharedError,
+	type SharedKind,
 	type SharedRow,
 	type SharedStore,
 	type SharePut,
@@ -75,6 +81,46 @@ const RUNNER_CONTRACT = 2;
 const SHARE_PER_MINUTE = 30;
 /** Shared-file reads per caller and minute: a topic with many images, three at a time. */
 const SHARED_READS_PER_MINUTE = 300;
+/** «Liberar espacio» (preview and write) per person and minute: each walks files on disk. */
+const COLLECTS_PER_MINUTE = 20;
+
+/**
+ * The library's filters from the query string, or null when one is not
+ * valid. Absent and empty mean "not filtered".
+ */
+function libraryFilterOf(q: Record<string, unknown>): LibraryFilter | null {
+	const f: LibraryFilter = {};
+	const str = (k: string): string | undefined | null => {
+		const v = q[k];
+		if (v === undefined || v === "") return undefined;
+		return typeof v === "string" ? v : null;
+	};
+	const text = str("q");
+	if (text === null || (text && text.length > 200)) return null;
+	if (text) {
+		const n = normaliseQuery(text);
+		if (n.replace(/_/g, "")) f.q = n;
+	}
+	const type = str("type");
+	if (type === null) return null;
+	if (type !== undefined) {
+		if (!(SHARED_KINDS as readonly string[]).includes(type)) return null;
+		f.kind = type as SharedKind;
+	}
+	const author = str("author");
+	if (author === null) return null;
+	if (author !== undefined) {
+		if (author !== "_me" && !AGENT_NAME_RE.test(author)) return null;
+		f.author = author === "_me" ? null : author;
+	}
+	const topic = str("topic");
+	if (topic === null || (topic && topic.length > 64)) return null;
+	if (topic !== undefined) f.topic = topic === "_none" ? null : topic;
+	const deleted = str("deleted");
+	if (deleted === null || (deleted !== undefined && deleted !== "1")) return null;
+	if (deleted === "1") f.deleted = true;
+	return f;
+}
 /** Recipients of one post (`to` as a list). */
 const MAX_RECIPIENTS = 16;
 
@@ -1432,8 +1478,17 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				},
 				filename: (_req, _file, cb) => cb(null, `shared-${randomBytes(12).toString("hex")}`),
 			}),
+			// Browsers send the file name in UTF-8; busboy's default (latin1) turned
+			// «grabación.webm» into mojibake before the name was folded.
+			defParamCharset: "utf8",
 			// One file part named "file", nothing else (busboy trips `parts` on reaching it: 2).
-			limits: { fileSize: SHARED_MAX_BYTES, files: 1, fields: 0, parts: 2, fieldNameSize: 16 },
+			limits: {
+				fileSize: SHARED_UPLOAD_MAX_BYTES,
+				files: 1,
+				fields: 0,
+				parts: 2,
+				fieldNameSize: 16,
+			},
 		}).single("file");
 		const refuseShared = (res: Response, err: unknown) => {
 			if (!(err instanceof SharedError)) throw err;
@@ -1503,7 +1558,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				if (err || !file) {
 					if (file) await fs.unlink(file.path).catch(() => undefined);
 					if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE")
-						return void res.status(413).json({ error: "too-large", maxBytes: SHARED_MAX_BYTES });
+						return void res
+							.status(413)
+							.json({ error: "too-large", maxBytes: SHARED_UPLOAD_MAX_BYTES });
 					return void res.status(400).json({ error: "bad-upload" });
 				}
 				try {
@@ -1588,33 +1645,110 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 			}),
 		);
 
-		// GET /projects/:pid/shared[?before=<id>&limit=n] — the project's library,
-		// newest first: name, type, size, author, message and topic.
+		// The library's routes: the person only, a project of theirs (archived = the same 404).
+		const libraryOwner = async (req: Request, res: Response): Promise<string | null> => {
+			const owner = ownerOnly(res);
+			if (!owner) return null;
+			if (!(await acp.ownsProject(owner, req.params.pid as string))) {
+				res.status(404).json({ error: "project-not-found" });
+				return null;
+			}
+			return owner;
+		};
+		const collectLimit = perCaller(COLLECTS_PER_MINUTE, "shared-collect");
+
+		// GET /projects/:pid/shared[?q&type&author&topic&deleted=1&before&limit] —
+		// the project's library, newest first, with the space it uses. `author`
+		// is an agent's name or `_me` (the person), `topic` a topic's id or
+		// `_none`; neither can be an agent name nor an id.
 		router.get(
 			"/projects/:pid/shared",
 			sharedReadLimit,
 			wrap(async (req, res) => {
-				const owner = ownerOnly(res);
+				const owner = await libraryOwner(req, res);
 				if (!owner) return;
-				if (!(await acp.ownsProject(owner, req.params.pid)))
-					return void res.status(404).json({ error: "project-not-found" });
+				const filter = libraryFilterOf(req.query as Record<string, unknown>);
+				if (!filter) return void res.status(400).json({ error: "bad-filter" });
 				const n = Number(req.query.limit ?? LIBRARY_PAGE);
 				const limit = Number.isInteger(n) && n > 0 ? Math.min(n, LIBRARY_PAGE) : LIBRARY_PAGE;
 				res.setHeader("Cache-Control", "no-store");
-				res.json(await shared.library(owner, req.params.pid, beforeOf(req), limit));
+				res.json(await shared.library(owner, req.params.pid, filter, beforeOf(req), limit));
 			}),
 		);
 
-		// DELETE /shared/:id — the person; logical (the collection frees the content).
-		router.delete(
-			"/shared/:id",
+		// GET /projects/:pid/shared/facets — what the filters can offer.
+		router.get(
+			"/projects/:pid/shared/facets",
+			sharedReadLimit,
 			wrap(async (req, res) => {
-				const owner = ownerOnly(res);
+				const owner = await libraryOwner(req, res);
 				if (!owner) return;
-				const id = sharedId(req);
-				if (id === null || !(await shared.remove(owner, id)))
-					return void res.status(404).json({ error: "not-found" });
-				res.status(204).end();
+				res.setHeader("Cache-Control", "no-store");
+				res.json(await shared.facets(owner, req.params.pid));
+			}),
+		);
+
+		// POST /projects/:pid/shared/delete|restore {ids} — a batch, one statement
+		// each: {done, skipped: [{id, reason}]}. Deletion is logical (restorable
+		// for `retentionDays`); the collection frees the content.
+		for (const verb of ["delete", "restore"] as const)
+			router.post(
+				`/projects/:pid/shared/${verb}`,
+				wrap(async (req, res) => {
+					const owner = await libraryOwner(req, res);
+					if (!owner) return;
+					const raw = (req.body as { ids?: unknown } | undefined)?.ids;
+					if (
+						!Array.isArray(raw) ||
+						raw.length === 0 ||
+						raw.length > SHARED_BATCH_MAX ||
+						!raw.every((x) => Number.isSafeInteger(x) && (x as number) > 0)
+					)
+						return void res.status(400).json({ error: "bad-ids", max: SHARED_BATCH_MAX });
+					const ids = [...new Set(raw as number[])];
+					res.json(
+						verb === "delete"
+							? await shared.deleteMany(owner, req.params.pid, ids)
+							: await shared.restoreMany(owner, req.params.pid, ids),
+					);
+				}),
+			);
+
+		// GET /projects/:pid/shared/collect?dryRun=1 — what «Liberar espacio» would
+		// free; POST — frees it and answers what it really freed. `files` = the
+		// expired deleted rows dropped, `bytes` = the content freed (none that
+		// another row, of any project, still names). Never automatic.
+		router.get(
+			"/projects/:pid/shared/collect",
+			collectLimit,
+			wrap(async (req, res) => {
+				const owner = await libraryOwner(req, res);
+				if (!owner) return;
+				if (req.query.dryRun !== "1") return void res.status(400).json({ error: "dry-run-only" });
+				const r = await shared.collect({
+					retainDays: shared.retainDays,
+					write: false,
+					scope: { ownerUserId: owner, projectId: req.params.pid },
+				});
+				res.setHeader("Cache-Control", "no-store");
+				res.json({ files: r.rowsDropped, bytes: r.bytesRemoved });
+			}),
+		);
+		router.post(
+			"/projects/:pid/shared/collect",
+			collectLimit,
+			wrap(async (req, res) => {
+				const owner = await libraryOwner(req, res);
+				if (!owner) return;
+				const r = await shared.collect({
+					retainDays: shared.retainDays,
+					write: true,
+					scope: { ownerUserId: owner, projectId: req.params.pid },
+				});
+				logger.info(
+					`[acp] shared collected in project ${req.params.pid}: ${r.rowsDropped} row(s), ${r.filesRemoved} file(s), ${r.bytesRemoved} bytes`,
+				);
+				res.json({ files: r.rowsDropped, bytes: r.bytesRemoved });
 			}),
 		);
 	}
@@ -1764,6 +1898,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				text?: string | null;
 				stopReason?: string | null;
 				note?: string | null;
+				usage?: unknown;
 			};
 			if (s.state !== "done" && s.state !== "failed" && s.state !== "uncertain")
 				return void res.status(400).json({ error: "bad-state" });
