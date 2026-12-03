@@ -353,7 +353,7 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 #### CMP-16 Ajustes con guardado por campo — `acpSettings.ts` (`savedSelect`)
 
 - **Cada campo se guarda solo**, con su botón «Guardar», que aparece únicamente cuando el valor cambió. Nunca se guarda en `change`: el tecleo para buscar en un `select` lo dispara.
-- **Mientras guarda**, el campo y su botón quedan deshabilitados (STA-13). **Si falla**, el campo vuelve al valor guardado y el error se dice debajo del campo (STA-12, escalón 1): `role="alert"`, unido al `select` por `aria-describedby`, con una frase por código de estado (sin red, 400, 404, 409, 5xx; `saveErrorText` en `acpModel.ts`); el mensaje del servidor solo en el `title`, nunca un toast. Con 409 o 404 la fila se relee. El error se va con el próximo cambio del campo o un guardado que entra.
+- **Mientras guarda**, el campo y su botón quedan deshabilitados (STA-13). **Si falla**, el campo vuelve al valor guardado y el error se dice debajo del campo (STA-12, escalón 1): `role="alert"` solo para la falla recién ocurrida (una fila reconstruida por un repintado no lo vuelve a anunciar), unido al `select` por `aria-describedby`, con una frase por código de estado (sin red, 400, 404, 409, 5xx; `saveErrorText` en `acpModel.ts`); el mensaje del servidor solo en el `title`, nunca un toast. Con 409 o 404 la fila se relee. El error se va con el próximo cambio del campo o un guardado que entra.
 - Lo que el adaptador rechazó («El adaptador rechazó … Probá con otro modelo.») tampoco muestra sus palabras: van al `title`.
 - Sin botón «Guardar todo» ni guardado al salir.
 - **Lo verifica:** `e2e/agent-settings.spec.ts` (502 y 409), `acpModel.test.ts` (los textos).
