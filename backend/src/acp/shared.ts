@@ -648,37 +648,31 @@ export class SharedStore {
 	}
 
 	/**
-	 * Restoring a batch, one statement: rows deleted inside the window come
-	 * back if ALL of them fit in the quota (the sums are uncorrelated
-	 * subqueries, evaluated once, before any row changes) — else none does
-	 * and each says `quota-exceeded`. Others: `not-found` (none of this
-	 * owner's, or already dropped by a collection), `forbidden`,
-	 * `not-deleted`, `expired`.
+	 * Restoring a batch, one statement: of the rows deleted inside the
+	 * window, what fits in the quota comes back — smallest first, so the most
+	 * files fit — and the rest says `quota-exceeded`, like a batch of R-B
+	 * (what can be done is done; what cannot is listed with why). The running
+	 * sum and the live sum are taken in subqueries the IN materialises before
+	 * any row changes. Others: `not-found` (none of this owner's, or already
+	 * dropped by a collection), `forbidden`, `not-deleted`, `expired`.
+	 * `freeBytes`: the quota left after it, for «quedan 40 MB».
 	 */
 	async restoreMany(ownerUserId: string, projectId: string, ids: number[]) {
 		const cutoff = this.cutoff();
 		const inIds = `id IN (${ids.map(() => "?").join(", ")})`;
-		const eligible = `owner_user_id = ? AND project_id = ? AND deleted_at IS NOT NULL AND deleted_at >= ? AND ${inIds}`;
 		const r = await dbQuery<{ id: number }>(
 			`UPDATE shared_files SET deleted_at = NULL
-			 WHERE ${eligible}
-			 AND (SELECT COALESCE(SUM(size), 0) FROM shared_files
-				WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NULL)
-			 + (SELECT COALESCE(SUM(size), 0) FROM shared_files WHERE ${eligible}) <= ?
+			 WHERE id IN (
+				SELECT id FROM (
+					SELECT id, SUM(size) OVER (ORDER BY size, id) AS run FROM shared_files
+					WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NOT NULL
+					AND deleted_at >= ? AND ${inIds}
+				)
+				WHERE run + (SELECT COALESCE(SUM(size), 0) FROM shared_files
+					WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NULL) <= ?
+			 )
 			 RETURNING id`,
-			[
-				ownerUserId,
-				projectId,
-				cutoff,
-				...ids,
-				ownerUserId,
-				projectId,
-				ownerUserId,
-				projectId,
-				cutoff,
-				...ids,
-				this.quotaBytes,
-			],
+			[ownerUserId, projectId, cutoff, ...ids, ownerUserId, projectId, this.quotaBytes],
 		);
 		const done = r.results.map((x) => x.id).sort((a, b) => a - b);
 		if (done.length) logger.info(`[acp] shared restored: #${done.join(", #")}`);
@@ -691,7 +685,8 @@ export class SharedStore {
 						? "expired"
 						: "quota-exceeded",
 		);
-		return { done, skipped };
+		const { usedBytes } = await this.space(ownerUserId, projectId);
+		return { done, skipped, freeBytes: Math.max(0, this.quotaBytes - usedBytes) };
 	}
 
 	/** Why each id of a batch was not done, read after the write (`not-found` when no row of the owner). */

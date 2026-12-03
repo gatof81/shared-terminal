@@ -804,7 +804,9 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 - **Batches**: delete skips `not-found` (none of the person's), `already-deleted`, `forbidden`
   (another project's or a direct one); restore skips `not-found` (also: dropped by a collection),
   `forbidden`, `not-deleted`, `expired` (deleted more than `ACP_SHARED_RETAIN_DAYS` ago) and
-  `quota-exceeded` — all or none of a batch against the quota, both sums taken before any row changes.
+  `quota-exceeded` — what fits in the quota comes back (smallest first, so the most files fit; the sums are
+  taken before any row changes) and the rest is listed, like any batch; the answer adds `freeBytes`, the
+  quota left after it.
   The reason is read after the write.
 - **Collection** (`npm run shared:collect [-- --write]`, dry run without `--write`): drops rows deleted
   more than `ACP_SHARED_RETAIN_DAYS` (30) days ago, then removes every `.shared/<sha256>` no remaining

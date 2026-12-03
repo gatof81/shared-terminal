@@ -1006,7 +1006,7 @@ describe("Adjuntos II — the library", () => {
 			s.zip,
 		);
 		const r = await batch("restore", [s.rec, s.notes, s.zip, s.mine, 999999]);
-		expect(r.body).toEqual({
+		expect(r.body).toMatchObject({
 			done: [s.rec, s.notes],
 			skipped: [
 				{ id: s.zip, reason: "expired" },
@@ -1019,20 +1019,23 @@ describe("Adjuntos II — the library", () => {
 		expect(names((await lib()).body)).toContain("grabacion-login.webm");
 	});
 
-	it("restore is all or nothing against the quota, the sum taken before any row changes", async () => {
+	it("restore against the quota: what fits comes back, smallest first; the rest says quota-exceeded and what is left", async () => {
 		await running("developer", "p-1");
-		const half = QUOTA / 2;
-		const a = (await share("developer", "a.zip", Buffer.alloc(half, 1))).body.id as number;
-		const b = (await share("developer", "b.zip", Buffer.alloc(half, 2))).body.id as number;
-		await batch("delete", [a, b]);
-		// Both back together reach the quota exactly: allowed.
-		expect((await batch("restore", [a, b])).body).toEqual({ done: [a, b], skipped: [] });
-		await batch("delete", [b]);
-		expect((await share("developer", "c.txt", "x")).status).toBe(201);
-		expect((await batch("restore", [b])).body).toEqual({
-			done: [],
-			skipped: [{ id: b, reason: "quota-exceeded" }],
+		const kib = 1024;
+		const big = (await share("developer", "a.zip", Buffer.alloc(40 * kib, 1))).body.id as number;
+		await batch("delete", [big]);
+		const small = (await share("developer", "b.zip", Buffer.alloc(20 * kib, 2))).body.id as number;
+		const mid = (await share("developer", "c.zip", Buffer.alloc(30 * kib, 3))).body.id as number;
+		await batch("delete", [small, mid]);
+		// 20 + 30 fit in 64 KiB; 40 more would not.
+		expect((await batch("restore", [big, small, mid])).body).toEqual({
+			done: [small, mid],
+			skipped: [{ id: big, reason: "quota-exceeded" }],
+			freeBytes: 14 * kib,
 		});
+		// Exactly to the quota is allowed.
+		await batch("delete", [mid]);
+		expect((await batch("restore", [big])).body).toMatchObject({ done: [big], freeBytes: 4 * kib });
 	});
 
 	it("«Liberar espacio»: the preview frees nothing; the write drops the project's expired rows and the content no other row names", async () => {
