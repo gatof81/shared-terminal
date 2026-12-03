@@ -2,7 +2,7 @@
 // mentions, a topic's timeline, per-recipient states, activity rows, agent
 // status words. No DOM, no network: unit-tested in acpModel.test.ts.
 
-import type { AcpActivity, AcpAgentInfo, AcpInbox, AcpMessage, AcpWait } from "./api.js";
+import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
 
 /** The models offered for an ACP agent; the first is the default. */
 export const ACP_MODELS: ReadonlyArray<{ id: string; label: string }> = [
@@ -1186,25 +1186,6 @@ export function typedParts(text: string): TypedPart[] {
 	flushPlain(false);
 	return out;
 }
-
-/**
- * Pendientes without the results of projects that are not live (#108):
- * `/inbox` lists a result whenever its topic is live, even in an archived
- * project — whose topic answers 404, so the row could be neither opened nor
- * marked read. Until the backend leaves them out (R-B), a result whose
- * `project_id` is not in `liveProjects` is dropped. `liveProjects` null (the
- * list not read yet) drops nothing: nothing is hidden for a missing datum. A
- * result with no project is kept. Same object when nothing is dropped.
- */
-export function inboxOfLiveProjects(
-	inbox: AcpInbox,
-	liveProjects: ReadonlySet<string> | null,
-): AcpInbox {
-	if (!liveProjects) return inbox;
-	const results = inbox.results.filter((m) => !m.project_id || liveProjects.has(m.project_id));
-	return results.length === inbox.results.length ? inbox : { ...inbox, results };
-}
-
 /** What a failed save says, by its status (CMP-16); the server's own words go to the title. */
 export function saveErrorText(what: string, err: unknown): string {
 	const status = (err as { status?: unknown } | null)?.status;

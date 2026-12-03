@@ -17,7 +17,6 @@ import {
 	emptiedText,
 	eventTime,
 	groupThread,
-	inboxOfLiveProjects,
 	interruptCause,
 	interruptSummary,
 	interruptTitle,
@@ -41,7 +40,7 @@ import {
 	typedParts,
 	upsert,
 } from "./acpModel.js";
-import type { AcpActivity, AcpInbox, AcpMessage, AcpWait } from "./api.js";
+import type { AcpActivity, AcpMessage, AcpWait } from "./api.js";
 
 const msg = (id: number, over: Partial<AcpMessage> = {}): AcpMessage => ({
 	id,
@@ -963,38 +962,6 @@ describe("typedParts (#896 H24: only code is mono)", () => {
 			{ kind: "text", text: "listo" },
 		]);
 		expect(typedParts("```\nx `y`")).toEqual([{ kind: "block", text: "x `y`" }]);
-	});
-});
-
-describe("inboxOfLiveProjects (#108: results of archived projects)", () => {
-	const inbox = (results: AcpMessage[]): AcpInbox => ({
-		count: 1,
-		action: { questions: [], interrupted: [msg(9, { project_id: "gone" })] },
-		results,
-		reports: [],
-	});
-
-	it("drops the results whose project is not live; keeps the rest and the actions", () => {
-		const box = inbox([
-			msg(1, { project_id: "live" }),
-			msg(2, { project_id: "gone" }),
-			msg(3, { project_id: null }),
-		]);
-		const out = inboxOfLiveProjects(box, new Set(["live"]));
-		expect(out.results.map((m) => m.id)).toEqual([1, 3]);
-		expect(out.action).toBe(box.action);
-		expect(out.count).toBe(1);
-		expect(box.results).toHaveLength(3);
-	});
-
-	it("the project list not read yet: nothing is hidden", () => {
-		const box = inbox([msg(2, { project_id: "gone" })]);
-		expect(inboxOfLiveProjects(box, null)).toBe(box);
-	});
-
-	it("nothing to drop: the same object", () => {
-		const box = inbox([msg(1, { project_id: "live" })]);
-		expect(inboxOfLiveProjects(box, new Set(["live"]))).toBe(box);
 	});
 });
 
