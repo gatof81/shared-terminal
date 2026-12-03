@@ -125,6 +125,7 @@ Valores en `tokens.css`. `COL-6` Cada color tiene **un** trabajo; usarlo para ot
 - `COL-3` **El color nunca es la única señal**: va con una palabra, una forma o el nombre accesible (§11).
 - `COL-4` **El semántico va en el punto o el chip, no en el enlace.** Un enlace es siempre acento (H12).
 - `COL-5` `theme.ts` lee `--c-bg`, `--c-text`, `--c-accent` y `--c-selection` para el tema de xterm: esos cuatro quedan definidos en `:root`.
+- **Marcas de estado Git** (Files y la vista Git, #895 fase 2): letras sin relleno en `--c-muted` (M, A, U, D y el «•» de una carpeta con cambios); solo el conflicto `!` en `--c-err-text`. El ámbar dice «te espera» y el verde «vivo»: ninguno dice «modificado» (COL-6). La letra y el nombre accesible lo dicen, no el color (COL-3).
 - Tema claro: fuera de alcance (solo preparado por los tokens).
 
 `COL-7` **Uso permitido y contraste.** Qué puede ser cada token y su contraste medido sobre cada fondo de la app (`--c-bg` / `--c-surface` / `--c-surface-2` / fila seleccionada / mensaje de la persona). Un token que no dice «texto» no se usa como texto.
@@ -671,6 +672,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-23 | 2026-12-02 | vigente | Las siete palabras de estado de un agente (STA-14) son la lista completa | Comparadas con los estados agénticos de Astryx: cubren lo que pide su borrador (esperar a la persona pesa más que el progreso) y suman interrumpida, en cola y esperando a otro agente | #134, #907 |
 | DEC-24 | 2026-12-02 | vigente | Tabla de tokens con rol, uso permitido y contraste; contrato de accesibilidad por patrón; escalera de prominencia; recetas de página | Que la próxima pantalla no tenga que deducir de diez lugares qué se puede usar | #134, #907 |
 | DEC-25 | 2026-12-02 | vigente | Barras de scroll finas y siempre visibles (SPC-8), no ocultas | Owner: «la típica barra de Windows vieja; debería estar oculta o mejor estilada». Se estiliza en vez de ocultarla: con presbicia, la posición en un tema largo es información | owner (#3721), #135 |
+| DEC-26 | 2026-12-03 | vigente | Mover en Files solo desde «Mover a…» y la selección múltiple; arrastrar en el árbol queda para subir | Soltar ya significa «subir» (una forma por significado), un soltar fuera de lugar movería sin confirmar, y el arrastre no tiene alternativa por teclado ni existe en el teléfono | @designer (#895 fase 2), @architect |
 | DEC-27 | 2026-12-03 | vigente | Sugerencias del compositor: textbox con `aria-autocomplete`, no combobox (A11Y-13) | Un `<textarea>` con rol combobox deja de leerse como campo de varias líneas, y `aria-expanded` no está permitido en un textbox | #157, #907 |
 | DEC-28 | 2026-12-03 | vigente | Eliminar un archivo de la Biblioteca no pide confirmación: lo dice un toast con «Deshacer» (CMP-6). «Liberar espacio», que es irreversible, confirma escribiendo la cantidad (DEC-2) | Con «Eliminados» y «Restaurar», borrar se deshace en un toque, y CMP-14 no confirma lo que se deshace en un toque | @designer (#894, Adjuntos II), @architect; informado al owner |
 
@@ -753,7 +755,6 @@ El chequeo de CI falla ante un color literal (COL-1), un `font-size` en px (TYP-
 | `frontend/src/styles/board.css` | COL-1 | deuda | 1 | sombra del detalle de tarea |
 | `frontend/src/styles/chat.css` | COL-1 | deuda | 2 | translúcidos |
 | `frontend/src/styles/dialog.css` | COL-1 | deuda | 2 | rojo del botón destructivo del modal |
-| `frontend/src/styles/git.css` | COL-1 | deuda | 2 | rojo de texto (→ `--c-err-text`) |
 | `frontend/src/styles/mobile.css` | COL-1 | deuda | 2 | sombra y fondo del drawer |
 | `frontend/src/styles/modal.css` | COL-1 | deuda | 3 | sombras y fondos |
 | `frontend/src/styles/projects.css` | COL-1 | deuda | 1 | triángulo de aviso |

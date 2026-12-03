@@ -30,11 +30,12 @@ import { showCopySuccessToast, showToast } from "./components/toast.js";
 import * as actions from "./filesActions.js";
 import { onWorkingChange, workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
+import * as git from "./filesGit.js";
 import { initFilesSearch, resetSearch } from "./filesSearch.js";
 import * as sel from "./filesSelect.js";
 import * as uploads from "./filesUpload.js";
 import { formatBytes } from "./format.js";
-import { gitBranch, onGitStatus, requestGitStatus } from "./gitView.js";
+import { onRootGitStatus, showGitChange } from "./gitView.js";
 import { highlightCode, languageForFile } from "./highlight.js";
 import { activeSessionId, isMobile, sessions } from "./main.js";
 import { renderMarkdown } from "./markdown.js";
@@ -66,6 +67,26 @@ const treeEl = document.getElementById("files-tree")!;
 const previewEl = document.getElementById("files-preview")!;
 const agentEl = document.getElementById("files-agent");
 const contextEl = document.getElementById("files-context");
+const gitLineEl = document.getElementById("files-git-line");
+
+/** The session Files shows is running (git, writes) — reads don't need it. */
+function sessionRunning(): boolean {
+	return sessions.find((x) => x.sessionId === stateSessionId)?.status === "running";
+}
+
+/** Read the root's git status (marks) — only with the session running. */
+function readGit(): void {
+	if (stateSessionId !== null && sessionRunning()) git.refreshGit();
+}
+
+/** After a write from Files: the marks follow 1 s later. */
+function wroteSoon(): void {
+	if (sessionRunning()) git.refreshSoon();
+}
+
+let wasRunning = false;
+/** The marks are read once the root has listed (Files shown, ↻). */
+let gitWanted = false;
 
 // ── State ───────────────────────────────────────────────────────────────────
 
@@ -132,7 +153,12 @@ onViewChange((next) => {
 		edit.leave(selected?.path ?? null); // the draft stays; its editor leaves the page
 		return;
 	}
-	if (stateSessionId !== null && !dirs.has("")) void loadDir("");
+	// The marks are read again on every return to Files (no polling) —
+	// once the root lists: a work that is gone gets no git read at all.
+	if (stateSessionId !== null && !dirs.get("")?.listing) {
+		gitWanted = true;
+		void loadDir("");
+	} else readGit();
 	renderAll();
 });
 
@@ -166,6 +192,16 @@ function syncFilesView(): void {
 	// A stopped session the person asked to start: once it runs, the
 	// edit or save it held continues.
 	edit.onSessionSync();
+	// Started (or stopped) meanwhile: the marks and their line follow.
+	const running = sessionRunning();
+	if (running !== wasRunning) {
+		wasRunning = running;
+		if (isFilesViewActive()) {
+			if (running) readGit();
+			renderTree();
+			renderGitLine();
+		}
+	}
 	// No unconditional renderAll here: this runs on every session-list
 	// poll, and rebuilding the preview would reset its scroll position
 	// and drop the user's text selection every few seconds.
@@ -205,6 +241,10 @@ async function loadDir(path: string): Promise<void> {
 		const listing = await listWorkspaceDir(sessionId, path, stateWork);
 		if (gen !== generation) return;
 		dirs.set(path, { listing, loading: false, error: null });
+		if (path === "" && gitWanted) {
+			gitWanted = false;
+			readGit();
+		}
 	} catch (err) {
 		if (gen !== generation) return;
 		const status = err instanceof WorkspaceFsError ? err.status : 0;
@@ -358,6 +398,7 @@ async function revealPath(path: string, push = true): Promise<void> {
 
 async function refresh(): Promise<void> {
 	if (stateSessionId === null) return;
+	gitWanted = true; // read with the root's listing below
 	refreshBtn.classList.add("spinning");
 	refreshBtn.disabled = true;
 	try {
@@ -396,6 +437,7 @@ function renderAll(): void {
 	renderPreview();
 	renderContext();
 	renderAgent();
+	renderGitLine();
 	edit.renderChip();
 	filesBody.classList.toggle("show-preview", mobilePane === "preview");
 }
@@ -414,9 +456,9 @@ function renderContext(): void {
 	if (contextEl.hidden || !s) return;
 	const parts: Node[] = [document.createTextNode(`Sesión «${s.name}»`)];
 	if (s.status === "running") {
-		requestGitStatus();
-		const b = gitBranch();
-		if (b.known && (b.branch || b.detached)) {
+		// The root's status the marks read (one read, through Git view's queue).
+		const b = git.rootBranch();
+		if (b && (b.branch || b.detached)) {
 			parts.push(
 				document.createTextNode(" · rama "),
 				el("span", "files-context-mono", b.branch ?? "HEAD separado"),
@@ -434,7 +476,30 @@ function renderContext(): void {
 	contextEl.replaceChildren(...parts);
 	contextEl.title = contextEl.textContent ?? "";
 }
-onGitStatus(renderContext);
+
+/** The line at the tree's foot: how fresh the marks are (or why there are none). */
+function renderGitLine(): void {
+	if (!gitLineEl) return;
+	const line =
+		isFilesViewActive() && stateSessionId !== null ? git.gitLine(sessionRunning()) : null;
+	gitLineEl.hidden = line === null;
+	if (line === null) {
+		gitLineEl.replaceChildren();
+		return;
+	}
+	const parts: Node[] = [document.createTextNode(line.text)];
+	if (line.retry)
+		parts.push(document.createTextNode(" "), button("Reintentar", "files-link-btn", readGit));
+	gitLineEl.replaceChildren(...parts);
+}
+onRootGitStatus(() => {
+	if (!isFilesViewActive()) return;
+	renderContext();
+	renderTree();
+	renderGitLine();
+	// The open file's meta line names its mark.
+	if (preview.status === "loaded" && !edit.isEditing(preview.path)) renderPreview();
+});
 
 /**
  * «● @x está trabajando…» while the session's agent runs a message in this
@@ -600,6 +665,22 @@ function renderTree(): void {
 				const dot = el("span", "files-row-dirty", "●");
 				dot.setAttribute("aria-hidden", "true");
 				row.append(dot, el("span", "visually-hidden", ", sin guardar"));
+			}
+			// The git mark's column is always there: marks appear without
+			// moving anything (STA-13). Only with the session running.
+			const running = sessionRunning();
+			const fm = running && entry.type === "file" ? git.fileMark(path) : null;
+			const dm = running && entry.type === "dir" ? git.folderMark(path) : null;
+			const markEl = el("span", "files-row-git", fm?.letter ?? dm ?? "");
+			markEl.setAttribute("aria-hidden", "true");
+			if (fm?.letter === "!" || dm === "!") markEl.classList.add("conflict");
+			row.appendChild(markEl);
+			if (fm) {
+				markEl.title = fm.word;
+				row.appendChild(el("span", "visually-hidden", `, ${fm.word}`));
+			} else if (dm) {
+				markEl.title = dm === "!" ? "contiene conflictos" : "contiene cambios";
+				row.appendChild(el("span", "visually-hidden", `, carpeta, ${markEl.title}`));
 			}
 			if (entry.type === "file" && entry.size !== null) {
 				row.appendChild(el("span", "files-row-size", formatBytes(entry.size)));
@@ -777,7 +858,10 @@ uploads.initFilesUpload({
 		const listing = dirs.get(dir)?.listing;
 		return listing ? new Set(listing.entries.map((e) => e.name)) : null;
 	},
-	reloadDir: (dir) => loadDir(dir),
+	reloadDir: (dir) => {
+		wroteSoon();
+		return loadDir(dir);
+	},
 	highlight: (paths) => {
 		for (const p of paths) fresh.add(p);
 		renderTree();
@@ -849,7 +933,10 @@ sel.initFilesSelect({
 	work: () => stateWork,
 	entry: (path) => findEntry(path),
 	renderTree,
-	reloadDir: (path) => (dirs.has(path) || path === "" ? loadDir(path) : Promise.resolve()),
+	reloadDir: (path) => {
+		wroteSoon();
+		return dirs.has(path) || path === "" ? loadDir(path) : Promise.resolve();
+	},
 	visibleRows: () =>
 		[...treeEl.querySelectorAll<HTMLElement>(".files-row")].map((r) => r.dataset.path as string),
 	download: (paths, title) => actions.downloadPaths(paths, title, "La selección"),
@@ -874,7 +961,10 @@ actions.initFilesActions({
 	sessionId: () => stateSessionId,
 	work: () => stateWork,
 	selected: () => selected,
-	reloadDir: (path) => (dirs.has(path) || path === "" ? loadDir(path) : Promise.resolve()),
+	reloadDir: (path) => {
+		wroteSoon();
+		return dirs.has(path) || path === "" ? loadDir(path) : Promise.resolve();
+	},
 	reveal: (path, replace) => revealPath(path, !replace),
 	deselect: (dir) => void revealPath(dir, false),
 	expand: (path) => {
@@ -899,6 +989,7 @@ edit.initFilesEdit({
 		if (selected?.path === path) void openPreview(path);
 	},
 	reloadDir: (path) => {
+		wroteSoon();
 		if (dirs.has(path)) void loadDir(path);
 	},
 	reveal: (path) => revealPath(path),
@@ -1141,7 +1232,17 @@ function renderPreview(): void {
 		editBtn.disabled = opening;
 		actions.push(editBtn);
 	}
-	previewEl.appendChild(previewHeader(name, meta, actions));
+	const header = previewHeader(name, meta, actions);
+	// The file's git mark and «Ver cambios ›» (a link to Git on this change).
+	const mark = sessionRunning() ? git.fileMark(path) : null;
+	const metaEl = header.querySelector(".files-preview-meta");
+	if (mark && metaEl) {
+		const link = button("Ver cambios ›", "files-link-btn files-git-link", () =>
+			showGitChange(mark.area, path),
+		);
+		metaEl.append(` · ${mark.word} · `, link);
+	}
+	previewEl.appendChild(header);
 
 	if (data.truncated) {
 		previewEl.appendChild(

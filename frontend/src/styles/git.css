@@ -132,7 +132,7 @@
   cursor: pointer;
 }
 .git-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: color-mix(in srgb, var(--c-text) 4%, transparent);
 }
 .git-row:focus-visible {
   outline: 1px solid var(--c-accent);
@@ -152,35 +152,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-xs);
-  font-size: 0.68rem;
-  font-weight: 700;
+  font-size: var(--fs-xs);
+  font-weight: 600;
   font-family: var(--font-mono);
-  background: rgba(var(--c-muted-rgb), 0.15);
+  /* Neutral letters (#895 fase 2, COL-6): amber means «te espera» and green
+     «vivo», neither is «modificado». Only the conflict is red. Files' tree
+     uses the same shape (.files-row-git). */
   color: var(--c-muted);
 }
-.git-row-status.s-M {
-  background: rgba(var(--c-warn-rgb), 0.15);
-  color: var(--c-warn);
-}
-.git-row-status.s-A,
-.git-row-status.s-U {
-  background: rgba(var(--c-ok-rgb), 0.15);
-  color: var(--c-ok);
-}
-.git-row-status.s-D {
-  background: rgba(var(--c-err-rgb), 0.15);
-  color: var(--c-err-text);
-}
-.git-row-status.s-R,
-.git-row-status.s-C,
-.git-row-status.s-T {
-  background: rgba(var(--c-accent-rgb), 0.15);
-  color: var(--c-accent);
-}
 .git-row-status.s-\! {
-  background: rgba(var(--c-err-rgb), 0.25);
-  color: #ff7b72;
+  color: var(--c-err-text);
 }
 .git-row-path {
   flex: 1;

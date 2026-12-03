@@ -1169,3 +1169,32 @@ span.files-crumb {
     padding-bottom: 6.5rem;
   }
 }
+
+/* ── Git marks (filesGit.ts, design §3): a fixed column, neutral letters ── */
+.files-row-git {
+  flex-shrink: 0;
+  width: 1.25rem;
+  color: var(--c-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-align: center;
+}
+.files-row-git.conflict {
+  color: var(--c-err-text);
+}
+#files-git-line {
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  border-top: 1px solid var(--c-border-soft);
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  flex-shrink: 0;
+}
+#files-git-line[hidden] {
+  display: none;
+}
+.files-git-link {
+  padding: 0;
+  text-decoration: none;
+}
