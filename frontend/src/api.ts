@@ -2503,6 +2503,8 @@ export type SharedSkipReason =
 export interface SharedBatchResult {
 	done: number[];
 	skipped: Array<{ id: number; reason: SharedSkipReason }>;
+	/** Restore only: the quota left after it (what fits comes back, the rest is listed). */
+	freeBytes?: number;
 }
 /** Logical deletion or restore of a project's files, one request (`{done, skipped}`). */
 export const acpSharedBatch = (projectId: string, verb: "delete" | "restore", ids: number[]) =>

@@ -861,9 +861,13 @@
 .sh-meter.is-full .sh-meter-fill {
 	background: var(--c-err);
 }
-.sh-meter.is-warn .sh-meter-text,
+/* The sentence carries the state too (COL-3). Red as text is --c-err-text:
+   --c-err is 4.2:1 on a selected row (COL-7); the bar keeps --c-err. */
+.sh-meter.is-warn .sh-meter-text {
+	color: var(--c-warn);
+}
 .sh-meter.is-full .sh-meter-text {
-	color: var(--c-text-2);
+	color: var(--c-err-text);
 }
 
 .sl-tabsrow {

@@ -139,7 +139,7 @@ Valores en `tokens.css`. `COL-6` Cada color tiene **un** trabajo; usarlo para ot
 | `--c-ok` | vivo | sí | — | — | 7.4 / 6.8 / 6.4 / 5.6 / 5.9 |
 | `--c-ok-bg` / `--c-ok-hover` | relleno de `.btn.primary` | — | sí, con `--c-white` encima (4.6 / 5.9) | — | — |
 | `--c-warn` | te espera; el medidor de espacio desde el 90 % (CMP-19) | sí | translúcido; relleno de la barra del medidor | sí | 9.7 / 8.9 / 8.3 / 7.3 / 7.6 |
-| `--c-err` | falló, destructivo | **no** (4.2 en fila seleccionada) | sí | sí | — |
+| `--c-err` | falló, destructivo | **no** (4.2 en fila seleccionada) | sí; relleno del medidor al 100 % (CMP-19) | sí | — |
 | `--c-err-text` | rojo como texto (COL-2) | sí | — | — | 7.5 / 6.9 / 6.4 / 5.6 / 5.9 |
 | `--c-border` / `--c-border-soft` | bordes de control / separadores | **no** | — | sí | 1.4 / 1.1 sobre surface |
 | `--c-white` | texto sobre relleno (`.primary`, avatar) | sí, solo sobre relleno | — | — | 4.6 sobre `--c-ok-bg` |
@@ -352,7 +352,13 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Para qué:** cuánto de un tope se usa (el espacio de los archivos de un proyecto).
 - **No se ocupa de:** el progreso de una tarea (barra de progreso, `role=progressbar`); contar lo que espera a la persona (la píldora de STA-11).
 - **Variantes:** una frase y una barra de 6 px. La Biblioteca (bajo el subtítulo) y «Ajustes del proyecto» (sección Biblioteca).
-- **Estados:** neutro (`--c-muted` sobre `--c-border-soft`): «Usa 1,2 GB de 2 GB». Desde el 90 %, `--c-warn` (COL-7: solo la persona puede liberar espacio, es «te espera») y la frase lo dice: «queda poco espacio: eliminá archivos que ya no uses». Al 100 %, `--c-err`: «Sin espacio (usa 2 GB de 2 GB): los adjuntos nuevos no se suben». Lo eliminado se dice aparte, «además, 180 MB en eliminados»: no cuenta para el tope (se puede restaurar) pero ocupa disco hasta «Liberar espacio». **Sin el dato no se dibuja**: nunca «0 B».
+- **Estados:** la frase es la misma en pantalla y en `aria-valuetext` (`sharedMeter.meterText`):
+  - **Neutro**: barra `--c-muted` sobre `--c-border-soft`, frase `--c-muted`: «Usa 1,2 GB de 2 GB».
+  - **Desde el 90 %**: barra y frase `--c-warn` (COL-7: solo la persona puede liberar espacio, es «te espera»): «Usa 1,8 GB de 2 GB · queda poco espacio: eliminá archivos que ya no uses.».
+  - **Al 100 %**: la barra `--c-err` y la frase `--c-err-text` (`--c-err` no es apto para texto: 4,2:1 en una fila seleccionada): «Sin espacio (usa 2 GB de 2 GB): los adjuntos nuevos no se suben. Eliminá archivos que ya no uses.».
+  - **Lo eliminado se dice aparte**, después del uso: «Usa 1,2 GB de 2 GB · además, 180 MB en eliminados». No cuenta para el tope (se puede restaurar), pero ocupa disco hasta «Liberar espacio», que vive en la pestaña Eliminados y no en el medidor, porque liberar no baja la cuota.
+  - **Restaurar sin cupo**: se restaura lo que entra (el más chico primero) y lo demás va a la franja de CMP-18. Con un solo archivo, la franja dice «No hay espacio para restaurar *nombre* (pesa 180 MB, quedan 40 MB). Eliminá otro archivo primero.».
+  - **Sin el dato no se dibuja**: nunca «0 B».
 - **Teclado y foco:** `role="meter"` con `aria-valuemin`, `aria-valuemax`, `aria-valuenow` y `aria-valuetext` igual a la frase; la frase visible es `aria-hidden` para no leerse dos veces. El color nunca es la única señal (COL-3): la frase cambia.
 - **Lo verifica:** `e2e/shared-library-manage.spec.ts` (50 %, 92 %, 100 % y sin dato).
 

@@ -581,10 +581,28 @@ function showResult(
 		return;
 	}
 	const n = r.skipped.length;
-	result = {
-		text: `Se ${verb} ${r.done.length} de ${asked}. ${n === 1 ? "Este no" : `Estos ${n} no`}:`,
-		skipped: r.skipped.map((s) => ({ name: nameOf(s.id, from), why: reasonText(s.reason) })),
+	const left = typeof r.freeBytes === "number" ? formatBytes(r.freeBytes) : null;
+	const sizeOf = (id: number) => from.find((f) => f.id === id)?.size;
+	// No room: what it weighs and what is left say why, and what to do.
+	const why = (s: SharedBatchResult["skipped"][number]) => {
+		const size = sizeOf(s.id);
+		return s.reason === "quota-exceeded" && left !== null && size !== undefined
+			? `No hay espacio para restaurarlo (pesa ${formatBytes(size)}, quedan ${left})`
+			: reasonText(s.reason);
 	};
+	const one = r.skipped[0]!;
+	const oneSize = sizeOf(one.id);
+	result =
+		asked === 1 && one.reason === "quota-exceeded" && left !== null && oneSize !== undefined
+			? {
+					text: `No hay espacio para restaurar ${nameOf(one.id, from)} (pesa ${formatBytes(oneSize)}, quedan ${left}). Eliminá otro archivo primero.`,
+					skipped: [],
+				}
+			: {
+					text: `Se ${verb} ${r.done.length} de ${asked}. ${n === 1 ? "Este no" : `Estos ${n} no`}:`,
+					skipped: r.skipped.map((s) => ({ name: nameOf(s.id, from), why: why(s) })),
+				};
+	if (asked === 1) return;
 	selecting = true;
 	selected.clear();
 	for (const s of r.skipped) if (items.some((f) => f.id === s.id)) selected.add(s.id);

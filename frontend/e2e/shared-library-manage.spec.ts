@@ -249,6 +249,25 @@ test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio"
 		await expect(rows(page)).toHaveCount(4);
 	});
 
+	test("restoring with no room: the band says what it weighs and what is left", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		const f = backend.sharedFiles[0]!;
+		f.deleted = true;
+		f.deletedAt = new Date(Date.now() - 86_400_000).toISOString();
+		f.size = 180 * MB;
+		backend.librarySpace = { quotaBytes: 2048 * MB, usedBytes: 2008 * MB };
+		await app.login("alice", `${LIB}/deleted`);
+		await page.getByRole("button", { name: "Restaurar grabacion-login.webm" }).click();
+		await expect(page.locator(".sl-result")).toContainText(
+			"No hay espacio para restaurar grabacion-login.webm (pesa 180 MB, quedan 40 MB). Eliminá otro archivo primero.",
+		);
+		await expect(rows(page)).toHaveCount(1);
+	});
+
 	test("«Liberar espacio…»: nothing to free; then N with the count typed, the toast says what was freed", async ({
 		app,
 		backend,

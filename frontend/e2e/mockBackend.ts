@@ -1946,6 +1946,26 @@ export class MockBackend {
 			const ids = (route.request().postDataJSON() as { ids: number[] }).ids;
 			const done: number[] = [];
 			const skipped: Array<{ id: number; reason: string }> = [];
+			const size = (f: MockShared) => f.size ?? f.content.length;
+			const quota = this.librarySpace?.quotaBytes ?? Number.MAX_SAFE_INTEGER;
+			const live = () =>
+				this.librarySpace?.usedBytes ??
+				this.sharedFiles
+					.filter((f) => f.projectId === pid && !f.deleted)
+					.reduce((n, f) => n + size(f), 0);
+			// As the backend: what fits comes back, smallest first.
+			ids.sort(
+				(a, b) =>
+					size(
+						this.sharedFiles.find((f) => f.id === a) ??
+							({ content: Buffer.alloc(0) } as MockShared),
+					) -
+					size(
+						this.sharedFiles.find((f) => f.id === b) ??
+							({ content: Buffer.alloc(0) } as MockShared),
+					),
+			);
+			let used = live();
 			for (const id of ids) {
 				this.sharedRestores.push(id);
 				const f = this.sharedFiles.find((x) => x.id === id);
@@ -1954,13 +1974,15 @@ export class MockBackend {
 				else if (!f.deleted) skipped.push({ id, reason: "not-deleted" });
 				else if (Date.parse(f.deletedAt ?? iso(1500)) + 30 * 86_400_000 <= Date.now())
 					skipped.push({ id, reason: "expired" });
+				else if (used + size(f) > quota) skipped.push({ id, reason: "quota-exceeded" });
 				else {
 					f.deleted = false;
 					f.deletedAt = undefined;
+					used += size(f);
 					done.push(id);
 				}
 			}
-			await json(200, { done, skipped });
+			await json(200, { done, skipped, freeBytes: Math.max(0, quota - used) });
 			return true;
 		}
 		if (lib && lib[2] === "collect") {
