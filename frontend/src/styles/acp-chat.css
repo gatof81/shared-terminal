@@ -45,6 +45,14 @@
 .acp-set-ctl .acp-effort-note {
 	flex-basis: 100%;
 }
+/* A save that failed, under its field (CMP-16). */
+.acp-set-error {
+	flex-basis: 100%;
+	margin: var(--s-1) 0 0;
+	color: var(--c-err-text);
+	font-size: var(--fs-s);
+	line-height: var(--lh-ui);
+}
 .acp-settings .acp-chat-notice {
 	margin-top: 10px;
 	border: 1px solid rgba(var(--c-warn-rgb), 0.5);
@@ -128,7 +136,7 @@
 	gap: 18px;
 }
 .acp-chat-empty {
-	opacity: 0.8;
+	color: var(--c-muted);
 	font-size: 0.9rem;
 }
 .acp-chat-error {
@@ -189,23 +197,24 @@
 	border-radius: 0;
 	padding: 2px 10px;
 	font-size: 0.88rem;
-	opacity: 0.8;
+	color: var(--c-muted);
 }
 /* Every bubble an agent says — its answer, a message to another agent, a
-   reply delivered to it — carries its colour as a left accent, so agents
-   tell apart at a glance. Never the only sign: name and avatar head it. */
+   reply delivered to it — carries a neutral left rule (#135, the owner's
+   decision): the agent's colour is only its avatar and its name, so no hue
+   can read as an error's red or a warning's amber. */
 .acp-voice {
-	border-left: 3px solid hsl(var(--acp-hue, 210) 50% 52%);
+	border-left: 3px solid var(--c-border);
 }
 .acp-msg-to {
-	opacity: 0.7;
+	color: var(--c-muted);
 }
 .acp-msg-head {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 4px 8px;
-	font-size: 0.78rem;
+	font-size: var(--fs-xs);
 	margin-bottom: 4px;
 }
 .acp-msg-head:has(> .acp-msg-who:empty) {
@@ -225,7 +234,7 @@
 	align-items: center;
 	gap: 6px;
 	font-weight: 600;
-	color: hsl(var(--acp-hue, 210) 55% 62%);
+	color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
 }
 .acp-avatar {
 	display: inline-grid;
@@ -233,7 +242,7 @@
 	width: 1.35rem;
 	height: 1.35rem;
 	border-radius: 50%;
-	font-size: 0.72rem;
+	font-size: var(--fs-xs);
 	color: #fff;
 	/* 32% lightness: white keeps ≥ 4.5:1 on every hue (yellows included). */
 	background: hsl(var(--acp-hue, 210) 45% 32%);

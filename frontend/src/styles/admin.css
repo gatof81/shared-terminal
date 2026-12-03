@@ -380,18 +380,6 @@
   margin: 0;
 }
 
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  border: 0;
-  clip: rect(0 0 0 0);
-  overflow: hidden;
-  white-space: nowrap;
-}
-
 /* postCreate live-tail panel (#185 / PR 185b2b). The same DOM node
    gets the `bootstrap-error` class added on top when the WS sends a
    terminal `fail` message — `bootstrap-error` selectors below win

@@ -91,7 +91,11 @@ test.describe("context bar", () => {
 		// Its dialog, over the view (the terminal underneath stays), the focus in it.
 		const dialog = page.locator(".acp-settings-dialog [role=dialog]");
 		await expect(dialog).toBeVisible();
-		await expect(dialog.locator(".acp-model-state")).toContainText("no disponible");
+		// The adapter's words in the title only (CMP-16).
+		await expect(dialog.locator(".acp-model-state")).toHaveText(
+			"El adaptador rechazó Claude Opus 5.5. Probá con otro modelo.",
+		);
+		await expect(dialog.locator(".acp-model-state")).toHaveAttribute("title", "no disponible");
 		expect(
 			await page.evaluate(() =>
 				document.querySelector(".acp-settings-dialog")!.contains(document.activeElement),

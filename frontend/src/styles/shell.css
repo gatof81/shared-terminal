@@ -15,10 +15,11 @@ header {
   border-bottom: 1px solid var(--c-border);
   flex-shrink: 0;
 }
+/* The name alone, in the text colour: blue is for links (#135). */
 header h1 {
   font-size: 1rem;
   font-weight: 600;
-  color: var(--c-accent);
+  color: var(--c-text);
 }
 #sidebar-toggle {
   background: transparent;

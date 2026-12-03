@@ -245,7 +245,7 @@
   gap: 5px;
   min-width: 0;
   font-weight: 600;
-  color: hsl(var(--acp-hue, 210) 55% 66%);
+  color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
 }
 .tb-face {
   flex: none;

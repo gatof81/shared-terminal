@@ -72,6 +72,13 @@ test.describe("accessibility — axe on the main views", () => {
 		}, `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`);
 		await expect(page.locator("#project-view .acp-divider")).toBeVisible();
 		await expectClean(page, "topic");
+		// The @ list open: the field stays a textbox (no aria-expanded, which
+		// axe's aria-allowed-attr refuses on one — A11Y-13, DEC-27).
+		const input = page.locator("#project-view .ps-topic .acp-chat-input");
+		await input.click();
+		await input.pressSequentially("@");
+		await expect(page.locator("#project-view .acp-mention-menu")).toBeVisible();
+		await expectClean(page, "topic with the @ list open");
 	});
 
 	test("the task board: its list or Kanban, and «Cómo se lee»", async ({ app, backend, page }) => {

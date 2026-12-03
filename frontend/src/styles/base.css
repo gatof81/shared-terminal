@@ -397,3 +397,17 @@ a.rail-row:active,
     background-color: var(--c-text-2);
   }
 }
+
+/* Read by a screen reader, not drawn (live regions, the thread's status
+   lines, Admin's labels). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip: rect(0 0 0 0);
+  overflow: hidden;
+  white-space: nowrap;
+}
