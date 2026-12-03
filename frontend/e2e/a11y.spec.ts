@@ -78,6 +78,15 @@ test.describe("accessibility — axe on the main views", () => {
 			.click();
 		await expect(page.locator('.files-move-row[data-path="src"]')).toBeVisible();
 		await expectClean(page, "move picker");
+		await page.keyboard.press("Escape");
+		// The tree in selection mode: aria-multiselectable, marked rows, the bar.
+		await page.getByRole("button", { name: "Más acciones de Files" }).click();
+		await page
+			.locator('[role="menu"].action-menu [role="menuitem"]', { hasText: "Seleccionar" })
+			.click();
+		await page.locator('#files-tree .files-row[data-path="README.md"]').click();
+		await expect(page.locator("#files-selbar")).toContainText("1 seleccionado");
+		await expectClean(page, "files selection mode");
 	});
 
 	test("the project's rail and a topic with news", async ({ app, backend, page }) => {

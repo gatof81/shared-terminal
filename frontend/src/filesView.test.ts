@@ -126,6 +126,8 @@ beforeAll(async () => {
 				<button id="files-refresh-btn"></button>
 				<div id="files-strip" hidden></div>
 				<button id="files-more-btn"></button>
+				<div id="files-selbar" hidden></div>
+				<div id="files-result" hidden></div>
 				<button id="files-search-btn"></button>
 				<div id="files-body"><div id="files-side"><div id="files-search"><input id="files-search-input" /><button id="files-search-cancel"></button><p id="files-search-scope"></p></div><div id="files-tree"></div><div id="files-results" hidden></div></div><div id="files-preview"></div></div>
 			</div>
@@ -866,5 +868,20 @@ describe("«Mover a…» destinations (#895 fase 2)", () => {
 		expect(destProblem("", [it_("a.ts"), it_("b.ts")])).toBe("Ya está acá");
 		// Several from different folders: none is «already here» for all.
 		expect(destProblem("", [it_("a.ts"), it_("src/b.ts")])).toBeNull();
+	});
+});
+
+describe("a batch's reasons in words (#895 fase 2)", () => {
+	it("says every backend reason, and «No se pudo» for an unknown one", async () => {
+		const { reasonText } = await import("./filesSelect.js");
+		expect(reasonText("exists")).toBe("Ya existe en el destino");
+		expect(reasonText("restricted")).toBe("Ruta protegida");
+		expect(reasonText("outside-workspace")).toBe("Ruta protegida");
+		expect(reasonText("into-self")).toBe("No se puede mover una carpeta dentro de sí misma");
+		expect(reasonText("contains-protected")).toBe(
+			"Contiene .git o .st: se borra desde el Terminal",
+		);
+		expect(reasonText("draft")).toBe("Tiene cambios sin guardar");
+		expect(reasonText("failed")).toBe("No se pudo");
 	});
 });

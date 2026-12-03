@@ -1975,6 +1975,39 @@ export function uploadToWorkspace(
 	});
 }
 
+/** A batch's answer (#895 phase 2): what was done and what was not, each with its reason. */
+export interface WorkspaceBatchResult {
+	done: string[];
+	skipped: Array<{ path: string; reason: string }>;
+}
+
+/**
+ * Move or delete up to 200 entries in one run inside the container
+ * (`fs/batch`): each item is resolved and checked on its own and the rest
+ * go on. Never across contexts. A refusal of the whole request is a
+ * WorkspaceFsError (`session-not-running`, `too-many`, `outcome-unknown`…).
+ */
+export function batchWorkspace(
+	sessionId: string,
+	op: "move" | "delete",
+	paths: string[],
+	to: string | null,
+	work: string | null = null,
+): Promise<WorkspaceBatchResult> {
+	return workspaceWrite(
+		sessionId,
+		"POST",
+		"batch",
+		work,
+		{},
+		{
+			op,
+			paths,
+			...(op === "move" ? { to: to ?? "" } : {}),
+		},
+	);
+}
+
 // ── Git Changes (read-only) ─────────────────────────────────────────────────
 
 export type GitArea = "staged" | "unstaged" | "untracked" | "conflict";

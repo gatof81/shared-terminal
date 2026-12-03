@@ -456,6 +456,8 @@ export class MockBackend {
 	archiveLimit = 512 * 1024 * 1024;
 	/** Every `fs/archive` read: `check` or the download itself. */
 	archiveReads: Array<{ paths: string[]; check: boolean }> = [];
+	/** Every `fs/batch` body. */
+	batches: Array<{ op: string; paths: string[]; to?: string }> = [];
 	/** Every file that reached `fs/upload`. */
 	fsUploads: Array<{ path: string; size: number }> = [];
 	/** Every `fs/search` query. */
@@ -2933,6 +2935,59 @@ export class MockBackend {
 					},
 					body: Buffer.from([0x1f, 0x8b, 0x08, 0x00]),
 				});
+			}
+
+			// A batch (#895 phase 2): each item on its own, the rest go on.
+			if (rest === "/fs/batch" && method === "POST") {
+				const b = (req.postDataJSON() ?? {}) as { op: string; paths: string[]; to?: string };
+				this.batches.push(b);
+				if (s.status !== "running") {
+					return json(409, { error: "Session is not running", code: "session-not-running" });
+				}
+				const root = workRoot ?? this.fs;
+				const done: string[] = [];
+				const skipped: Array<{ path: string; reason: string }> = [];
+				for (const p of b.paths) {
+					const parts = p.split("/").filter(Boolean);
+					const name = parts.pop() ?? "";
+					const parent = this.resolve(parts.join("/"), root);
+					const node = parent?.type === "dir" ? parent.entries[name] : undefined;
+					if (!node || parent?.type !== "dir") {
+						skipped.push({ path: p, reason: "not-found" });
+						continue;
+					}
+					if (node.restricted) {
+						skipped.push({ path: p, reason: "restricted" });
+						continue;
+					}
+					if (b.op === "delete") {
+						if (node.type === "dir" && node.entries[".git"]) {
+							skipped.push({ path: p, reason: "contains-protected" });
+							continue;
+						}
+						delete parent.entries[name];
+						done.push(p);
+						continue;
+					}
+					const to = b.to ?? "";
+					if (to === p || to.startsWith(`${p}/`)) {
+						skipped.push({ path: p, reason: "into-self" });
+						continue;
+					}
+					const dest = this.resolve(to, root);
+					if (!dest || dest.type !== "dir") {
+						skipped.push({ path: p, reason: "not-found" });
+						continue;
+					}
+					if (dest.entries[name]) {
+						skipped.push({ path: p, reason: "exists" });
+						continue;
+					}
+					delete parent.entries[name];
+					dest.entries[name] = node;
+					done.push(p);
+				}
+				return json(200, { done, skipped });
 			}
 
 			// Create / rename / delete (#895): the same codes as the backend.
