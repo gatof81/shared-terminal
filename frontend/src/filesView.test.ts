@@ -882,6 +882,7 @@ describe("a batch's reasons in words (#895 fase 2)", () => {
 			"Contiene .git o .st: se borra desde el Terminal",
 		);
 		expect(reasonText("draft")).toBe("Tiene cambios sin guardar");
+		expect(reasonText("not-found")).toBe("Ya no existe (¿lo movió o borró un agente?)");
 		expect(reasonText("failed")).toBe("No se pudo");
 	});
 });

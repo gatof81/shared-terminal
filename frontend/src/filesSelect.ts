@@ -300,8 +300,20 @@ async function runBatch(
 
 // ── The result (CMP-18) ─────────────────────────────────────────────────────
 
+/** The reasons a batch (or the client) gives; any other is said as «No se pudo». */
+const KNOWN_REASONS = new Set([
+	"exists",
+	"restricted",
+	"outside-workspace",
+	"not-found",
+	"into-self",
+	"contains-protected",
+	"draft",
+]);
+
 /** A skipped item's reason in words (CMP-7: never the raw code). */
 export function reasonText(reason: string): string {
+	if (!KNOWN_REASONS.has(reason)) return "No se pudo";
 	switch (reason) {
 		case "exists":
 			return "Ya existe en el destino";
@@ -400,7 +412,8 @@ function showResult(next: Shown): void {
 				el("span", "files-result-name", baseName(r.path) || r.path),
 				el("span", "files-result-reason", reasonText(r.reason)),
 			);
-			if (reasonText(r.reason) === "No se pudo") li.title = r.reason;
+			// An unknown code: the words say «No se pudo», the code goes to the title.
+			if (!KNOWN_REASONS.has(r.reason)) li.title = r.reason;
 			list.append(li);
 		}
 		strip.append(list);
