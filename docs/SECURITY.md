@@ -221,6 +221,25 @@ privileges (typically root), so both go through one hardened opener
   run script on the API origin. Concurrent previews are capped per user
   and per process (429 when full), on top of the per-IP rate limits.
 
+**Writing (`PUT /api/sessions/:id/fs/file`, #895).** Never from the host:
+the backend is root there and the workspace is the agent's, so a host-side
+write would race every symlink the agent can plant with root as the prize.
+The write runs **inside the session container as `developer`**
+(`backend/src/workspaceWrite.ts`), a fixed `python3 -I -c` script with the
+root and the path as positional arguments and the content on stdin — so it
+needs a running session. The parent is resolved with `realpath` first and
+the resolved path is checked against the same denylist (a `docs -> .ssh`
+symlink is refused as `.ssh/…`); the write then pins that directory as an
+fd, refuses a symlink or non-regular leaf, checks the stdin's length and
+sha256 (a cut stream writes nothing), and replaces the file atomically
+(temp `O_EXCL|O_NOFOLLOW`, original mode, `fsync`, `os.replace`) only if
+its sha256 is still the `baseHash` the client read (`409 stale` otherwise).
+Accepted limit: an agent's write landing in the microseconds between that
+last hash and the rename is lost. JSON bodies only (a `text/plain` PUT,
+which skips the CORS preflight, is not parsed); a closed work's worktree is
+not written. An answer the backend could not read is `outcome-unknown`:
+the client re-reads before deciding.
+
 ## Git Changes view
 
 `GET /api/sessions/:id/git/{status,diff,log}` show a repository's branch,

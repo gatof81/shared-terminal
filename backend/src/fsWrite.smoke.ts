@@ -1,0 +1,243 @@
+/**
+ * fsWrite.smoke.ts — Files writes (#895) against a REAL dockerd and the real
+ * session image. Run by the Session Image workflow:
+ *
+ *   cd backend && npx tsx src/fsWrite.smoke.ts <image>
+ *
+ * What only the real thing can show:
+ *   - `execCapture({stdin})`: the bytes reach the process and the
+ *     half-close becomes its EOF (empty, small and 1 MiB inputs);
+ *   - `writeWorkspaceFile` through the image's python3, as `developer`:
+ *     exact bytes (CRLF, BOM), the original mode kept, owner `developer`;
+ *     `stale` leaves the file alone; a symlink leaf, a parent symlinked out
+ *     of the workspace and one symlinked onto a restricted dir are refused;
+ *     an old `.st-edit-*.tmp` is swept and a write leaves none; a work's
+ *     root is written and nothing outside it.
+ *
+ * Isolated: a fresh container from the image, a temp workspace, removed on
+ * exit. No database (the SessionManager is a stub holding one row).
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import Dockerode from "dockerode";
+import { DockerManager } from "./dockerManager.js";
+import type { SessionManager } from "./sessionManager.js";
+import { WorkspaceWriteError, writeWorkspaceFile } from "./workspaceWrite.js";
+
+const IMAGE = process.argv[2] ?? "shared-terminal-session";
+const SID = randomUUID();
+const ROOT = path.join(os.tmpdir(), `st-fswrite-${process.pid}`);
+process.env.WORKSPACE_ROOT = ROOT;
+process.env.SESSION_IMAGE = IMAGE;
+process.env.LOG_LEVEL = process.env.LOG_LEVEL ?? "warn";
+
+const docker = new Dockerode();
+let failures = 0;
+let containerId = "";
+
+function check(what: string, ok: boolean, detail?: unknown): void {
+	if (ok) console.log(`  ok: ${what}`);
+	else {
+		failures++;
+		console.error(`  FAIL: ${what}${detail === undefined ? "" : ` — ${JSON.stringify(detail)}`}`);
+	}
+}
+function phase(name: string): void {
+	console.log(`\n── ${name} ──`);
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sha = (b: string | Buffer) => createHash("sha256").update(b).digest("hex");
+
+/** stdout of `bash -c cmd` inside the container (as developer). */
+async function sh(cmd: string): Promise<{ code: number; out: string }> {
+	const e = await docker
+		.getContainer(containerId)
+		.exec({ Cmd: ["bash", "-c", cmd], AttachStdout: true, AttachStderr: true });
+	const s = await e.start({});
+	const out: Buffer[] = [];
+	await new Promise<void>((r) => {
+		docker.modem.demuxStream(
+			s,
+			{ write: (c: Buffer) => out.push(c) } as unknown as NodeJS.WritableStream,
+			{ write: () => true } as unknown as NodeJS.WritableStream,
+		);
+		s.on("end", () => r());
+		s.on("close", () => r());
+	});
+	return { code: (await e.inspect()).ExitCode ?? -1, out: Buffer.concat(out).toString("utf8") };
+}
+
+async function shaIn(rel: string): Promise<string> {
+	return (await sh(`sha256sum /home/developer/workspace/${rel}`)).out.split(" ")[0] ?? "";
+}
+
+function makeDm(): DockerManager {
+	const meta = {
+		sessionId: SID,
+		userId: "u1",
+		name: "smoke",
+		status: "running" as const,
+		containerId,
+		containerName: `st-${SID.slice(0, 12)}`,
+		cols: 100,
+		rows: 30,
+		envVars: {},
+		createdAt: new Date(),
+		lastConnectedAt: null,
+	};
+	const sessions = {
+		getOrThrow: async () => meta,
+		get: async () => meta,
+	} as unknown as SessionManager;
+	return new DockerManager(sessions);
+}
+
+async function writeCode(
+	dm: DockerManager,
+	rel: string,
+	content: Buffer,
+	baseHash: string,
+	work?: string,
+): Promise<string> {
+	try {
+		await writeWorkspaceFile(dm, SID, containerId, { rel, content, baseHash, work });
+		return "ok";
+	} catch (err) {
+		return err instanceof WorkspaceWriteError ? err.code : `threw: ${(err as Error).message}`;
+	}
+}
+
+async function main(): Promise<void> {
+	const ws = path.join(ROOT, SID);
+	await fs.mkdir(ws, { recursive: true });
+	await fs.chmod(ws, 0o777);
+	const c = await docker.createContainer({
+		Image: IMAGE,
+		name: `st-${SID.slice(0, 12)}`,
+		Env: [`SESSION_ID=${SID}`],
+		HostConfig: {
+			Binds: [`${ws}:/home/developer/workspace`],
+			Init: true,
+			CapDrop: ["ALL"],
+			SecurityOpt: ["no-new-privileges:true"],
+		},
+		OpenStdin: true,
+		Tty: true,
+	});
+	containerId = c.id;
+	await c.start();
+	for (let i = 0; i < 120 && (await sh("test -f /tmp/.st-ready")).code !== 0; i++) await sleep(500);
+	const dm = makeDm();
+	const W = "/home/developer/workspace";
+
+	phase("execCapture stdin");
+	for (const [label, input] of [
+		["empty", Buffer.alloc(0)],
+		["small", Buffer.from("hola\r\n")],
+		["1 MiB", Buffer.alloc(1024 * 1024, 0x61)],
+	] as const) {
+		const r = await dm.execCapture(SID, ["sha256sum"], {
+			containerId,
+			maxBytes: 4096,
+			timeoutMs: 20_000,
+			stdin: input,
+		});
+		check(
+			`${label}: the bytes arrive and the half-close is EOF`,
+			r.exitCode === 0 && r.stdout.toString().startsWith(sha(input)),
+			{ exit: r.exitCode, out: r.stdout.toString() },
+		);
+	}
+
+	phase("write");
+	await sh(`mkdir -p ${W}/src && printf old > ${W}/src/a.txt && chmod 640 ${W}/src/a.txt`);
+	const content = Buffer.from("﻿línea 1\r\nlínea 2\r\n", "utf8");
+	check("a write succeeds", (await writeCode(dm, "src/a.txt", content, sha("old"))) === "ok");
+	// Read inside the container: a 640 file of `developer` is not the CI runner's to read.
+	check("exact bytes (BOM, CRLF, multi-byte)", (await shaIn("src/a.txt")) === sha(content));
+	const st = (await sh(`stat -c '%a %U' ${W}/src/a.txt`)).out.trim();
+	check("mode kept and owner developer", st === "640 developer", st);
+	check(
+		"no temp file left",
+		(await sh(`ls -A ${W}/src`)).out.trim() === "a.txt",
+		(await sh(`ls -A ${W}/src`)).out,
+	);
+
+	phase("conflict");
+	check(
+		"a stale baseHash is refused",
+		(await writeCode(dm, "src/a.txt", Buffer.from("mine"), sha("old"))) === "stale",
+	);
+	check("…and the file is unchanged", (await shaIn("src/a.txt")) === sha(content));
+
+	phase("symlinks");
+	await sh(
+		`printf secret > ${W}/target.txt && ln -s target.txt ${W}/link.txt && ln -s /etc ${W}/out && mkdir -p ${W}/.ssh && ln -s .ssh ${W}/docs`,
+	);
+	check(
+		"a symlink leaf is refused",
+		(await writeCode(dm, "link.txt", Buffer.from("x"), sha("secret"))) === "symlink",
+	);
+	check("…and its target is unchanged", (await sh(`cat ${W}/target.txt`)).out === "secret");
+	check(
+		"a parent symlinked out of the workspace is refused",
+		(await writeCode(dm, "out/hostname", Buffer.from("x"), sha("x"))) === "outside-workspace",
+	);
+	await sh(`printf k > ${W}/.ssh/authorized_keys`);
+	check(
+		"a parent symlinked onto .ssh is restricted",
+		(await writeCode(dm, "docs/authorized_keys", Buffer.from("x"), sha("k"))) === "restricted",
+	);
+	check("…and .ssh is unchanged", (await sh(`cat ${W}/.ssh/authorized_keys`)).out === "k");
+
+	phase("leftovers");
+	await sh(
+		`printf x > ${W}/src/.st-edit-old.tmp && touch -d '20 minutes ago' ${W}/src/.st-edit-old.tmp && printf y > ${W}/src/.st-edit-new.tmp`,
+	);
+	await writeCode(dm, "src/a.txt", Buffer.from("v2"), sha(content));
+	const left = (await sh(`ls -A ${W}/src`)).out.trim().split("\n").sort();
+	check(
+		"an old temp is swept, a recent one (maybe a write in course) stays",
+		JSON.stringify(left) === JSON.stringify([".st-edit-new.tmp", "a.txt"]),
+		left,
+	);
+
+	phase("work root");
+	await sh(
+		`mkdir -p ${W}/.st/ctx/w1 && printf base > ${W}/.st/ctx/w1/f.txt && printf main > ${W}/f.txt`,
+	);
+	check(
+		"a work's file is written under its worktree",
+		(await writeCode(dm, "f.txt", Buffer.from("in-work"), sha("base"), "w1")) === "ok",
+	);
+	check(
+		"…there and nowhere else",
+		(await sh(`cat ${W}/.st/ctx/w1/f.txt; echo; cat ${W}/f.txt`)).out === "in-work\nmain",
+	);
+}
+
+async function cleanup(): Promise<void> {
+	if (containerId)
+		await docker
+			.getContainer(containerId)
+			.remove({ force: true })
+			.catch(() => undefined);
+	await fs.rm(ROOT, { recursive: true, force: true }).catch(() => undefined);
+}
+
+main()
+	.catch((err) => {
+		failures++;
+		console.error("smoke crashed:", err);
+	})
+	.then(async () => {
+		await cleanup();
+		if (failures > 0) {
+			console.error(`\n${failures} check(s) FAILED`);
+			process.exit(1);
+		}
+		console.log("\nall fs-write smoke checks passed");
+	});

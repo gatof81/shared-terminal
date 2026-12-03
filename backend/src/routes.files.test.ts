@@ -11,6 +11,7 @@
  * unauthenticated and cross-user cases run through the real route wiring.
  */
 
+import { createHash } from "node:crypto";
 import { promises as fs, mkdtempSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -620,6 +621,8 @@ describe("GET /fs/preview", () => {
 			size: 15,
 			content: "# Hello\n\nworld\n",
 			truncated: false,
+			// The whole file's sha256: an edit's baseHash (#895).
+			sha256: createHash("sha256").update("# Hello\n\nworld\n").digest("hex"),
 		});
 		expect(typeof body.mtime).toBe("string");
 	});
@@ -632,6 +635,8 @@ describe("GET /fs/preview", () => {
 		expect(body.truncated).toBe(true);
 		expect(body.size).toBe(big.length);
 		expect(body.content).toHaveLength(TEXT_PREVIEW_MAX_BYTES);
+		// A cut file has no hash: it can't be edited from the preview.
+		expect(body.sha256).toBeUndefined();
 	});
 
 	it("doesn't misreport a multi-byte char cut at the cap as binary", async () => {
