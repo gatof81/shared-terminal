@@ -33,6 +33,7 @@ import {
 	recipientState,
 	recipientsOf,
 	reportState,
+	saveErrorText,
 	sidebarAgentStatus,
 	splitByAgent,
 	teamState,
@@ -994,5 +995,28 @@ describe("inboxOfLiveProjects (#108: results of archived projects)", () => {
 	it("nothing to drop: the same object", () => {
 		const box = inbox([msg(1, { project_id: "live" })]);
 		expect(inboxOfLiveProjects(box, new Set(["live"]))).toBe(box);
+	});
+});
+
+describe("saveErrorText (CMP-16: by status, never the server's words)", () => {
+	const w = "el modelo";
+	it("each status its sentence", () => {
+		expect(saveErrorText(w, new TypeError("Failed to fetch"))).toBe(
+			"No se pudo cambiar el modelo: no hay conexión con el servidor. Volvé a intentar.",
+		);
+		expect(saveErrorText(w, { status: 0 })).toContain("no hay conexión");
+		expect(saveErrorText(w, { status: 400 })).toBe(
+			"No se pudo cambiar el modelo: el servidor no aceptó ese valor.",
+		);
+		expect(saveErrorText(w, { status: 404 })).toBe(
+			"No se pudo cambiar el modelo: el agente ya no existe.",
+		);
+		expect(saveErrorText(w, { status: 409 })).toBe(
+			"No se pudo cambiar el modelo: otro cambio llegó antes. Ya se muestra el valor actual.",
+		);
+		expect(saveErrorText(w, { status: 503, message: "HTTP 503" })).toBe(
+			"No se pudo cambiar el modelo: el servidor respondió con un error (503). Volvé a intentar en unos segundos.",
+		);
+		expect(saveErrorText(w, { status: 403 })).toBe("No se pudo cambiar el modelo.");
 	});
 });

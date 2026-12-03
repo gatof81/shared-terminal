@@ -93,7 +93,9 @@ test.describe("motion (#123)", () => {
 		// A row's ⋯ (anchorAlign "end"): from the top right corner.
 		const origin = await menu.evaluate((e) => {
 			const [x, y] = getComputedStyle(e).transformOrigin.split(" ").map(Number.parseFloat);
-			return { x, y, w: e.getBoundingClientRect().width };
+			// The layout width, which the origin is measured against: the
+			// bounding box is scaled mid-entry (.97 → 1) and read narrower.
+			return { x, y, w: (e as HTMLElement).offsetWidth };
 		});
 		expect(origin.y).toBe(0);
 		expect(Math.abs(origin.x! - origin.w)).toBeLessThan(1);

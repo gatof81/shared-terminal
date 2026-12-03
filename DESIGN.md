@@ -353,9 +353,10 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 #### CMP-16 Ajustes con guardado por campo — `acpSettings.ts` (`savedSelect`)
 
 - **Cada campo se guarda solo**, con su botón «Guardar», que aparece únicamente cuando el valor cambió. Nunca se guarda en `change`: el tecleo para buscar en un `select` lo dispara.
-- **Mientras guarda**, el campo y su botón quedan deshabilitados (STA-13). **Si falla**, el campo vuelve al valor guardado y el error se dice junto al campo (STA-12, escalón 1).
+- **Mientras guarda**, el campo y su botón quedan deshabilitados (STA-13). **Si falla**, el campo vuelve al valor guardado y el error se dice debajo del campo (STA-12, escalón 1): `role="alert"`, unido al `select` por `aria-describedby`, con una frase por código de estado (sin red, 400, 404, 409, 5xx; `saveErrorText` en `acpModel.ts`); el mensaje del servidor solo en el `title`, nunca un toast. Con 409 o 404 la fila se relee. El error se va con el próximo cambio del campo o un guardado que entra.
+- Lo que el adaptador rechazó («El adaptador rechazó … Probá con otro modelo.») tampoco muestra sus palabras: van al `title`.
 - Sin botón «Guardar todo» ni guardado al salir.
-- **Brecha:** hoy el error va a un toast con el mensaje crudo del servidor (`showToast(… err.message)`).
+- **Lo verifica:** `e2e/agent-settings.spec.ts` (502 y 409), `acpModel.test.ts` (los textos).
 
 ---
 
@@ -492,9 +493,9 @@ No se agrega una palabra sin una decisión en §15. «Pensando», «transmitiend
 | A11Y-1 | `e2e/a11y.spec.ts` (axe, contraste); `agentNameContrast.test.ts` (el nombre del agente en los 360 tonos, contra el fondo real de cada lugar) | — |
 | A11Y-2 | `e2e/keyboard.spec.ts`, `e2e/dialogs.spec.ts` | — |
 | A11Y-3 | `e2e/controls.spec.ts` (anillo de foco) | — |
-| A11Y-4 | `e2e/a11y.spec.ts` | el compositor no declara `role="combobox"` (A11Y-13) |
-| A11Y-5 | `e2e/sidebar-agents.spec.ts`, `e2e/a11y.spec.ts` | avatar y `article` del tema (§18, #122) |
-| A11Y-6 | — | sin salto al compositor (§18, #122) |
+| A11Y-4 | `e2e/a11y.spec.ts` (también con la lista `@` abierta) | — |
+| A11Y-5 | `e2e/sidebar-agents.spec.ts`, `e2e/a11y.spec.ts`, `e2e/composer-a11y.spec.ts` | — |
+| A11Y-6 | `e2e/composer-a11y.spec.ts` | — |
 | A11Y-7 | `components/toast.test.ts` | — |
 | A11Y-8 | revisión a mano | — |
 
@@ -503,9 +504,9 @@ No se agrega una palabra sin una decisión en §15. «Pensando», «transmitiend
 Lo que cada patrón garantiza, sea cual sea la pantalla. El e2e con parámetros que lo recorre lo escribe @qa.
 
 - `A11Y-10` **Diálogo modal** (CMP-4): `role="dialog"`, `aria-modal="true"` y nombre por su título; el foco entra al primer control (o al campo) y queda atrapado; Escape y el fondo cierran solo el de arriba; al cerrar, el foco vuelve al que lo abrió; lo cubierto es `inert`. Lo verifica: `e2e/dialogs.spec.ts`.
-- `A11Y-11` **Menú de acciones** (CMP-5): el botón lleva `aria-haspopup="menu"` y `aria-expanded`; ítems `role="menuitem"`; ↑↓ recorren, Inicio/Fin van a los extremos, Enter activa, Escape cierra y devuelve el foco al botón; un ítem deshabilitado se anuncia con su razón. Lo verifica: `e2e/actions.spec.ts`. **Brecha:** `actionMenu.ts` no maneja Inicio/Fin, y `aria-haspopup` lo pone cada llamador, no el componente.
+- `A11Y-11` **Menú de acciones** (CMP-5): el botón lleva `aria-haspopup="menu"` y `aria-expanded`; ítems `role="menuitem"`; ↑↓ recorren, Inicio/Fin van a los extremos, Enter activa, Escape cierra y devuelve el foco al botón; un ítem deshabilitado se anuncia con su razón. `actionMenu.ts` pone `aria-haspopup="menu"` si el botón no trae uno (no pisa el `"dialog"` de la leyenda del Tablero) y `aria-expanded` en toda apertura, anclada, hoja o centrada. Lo verifica: `components/actionMenu.test.ts`, `e2e/actions.spec.ts`.
 - `A11Y-12` **Segmentado** (CMP-9): si cambia de panel, `tablist` / `tab` con `aria-selected` y `aria-controls`, Tab entra solo a la pestaña elegida y ←→ cambian; si cambia de modo, botones con `aria-pressed`. Lo verifica: `e2e/inbox-tabs.spec.ts`.
-- `A11Y-13` **Lista de sugerencias** (menú `@` del compositor): el campo es un combobox (`role="combobox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`); la lista es `listbox` con `option`; ↑↓ mueven sin sacar el foco del campo, Enter elige, Escape cierra solo la lista. Lo verifica: `e2e/acp-composer.spec.ts`. **Brecha:** el campo no declara `role="combobox"`.
+- `A11Y-13` **Lista de sugerencias** (menú `@` del compositor; DEC-27): el campo sigue siendo un `textbox` de varias líneas, con `aria-autocomplete="list"`. Mientras la lista está abierta, lleva `aria-controls` y `aria-activedescendant`, sin `aria-expanded`. La lista es `listbox` con `option` y `aria-selected`. ↑↓ mueven sin sacar el foco del campo, Enter o Tab eligen y Escape cierra solo la lista. Un `role="status"` oculto dice cuántas sugerencias hay. Lo verifica: `e2e/acp-composer.spec.ts`, `e2e/a11y.spec.ts` (la lista abierta).
 - `A11Y-14` **Mensaje de estado**: un cambio que la persona tiene que saber sin mover el foco va a una región `role="status"` (o `role="alert"` si es un error que bloquea) que ya existe en la página antes del cambio; el texto se reemplaza, no se acumula. Lo verifica: `e2e/a11y.spec.ts`; sin test de anuncio.
 
 ---
@@ -633,6 +634,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-23 | 2026-12-02 | vigente | Las siete palabras de estado de un agente (STA-14) son la lista completa | Comparadas con los estados agénticos de Astryx: cubren lo que pide su borrador (esperar a la persona pesa más que el progreso) y suman interrumpida, en cola y esperando a otro agente | #134, #907 |
 | DEC-24 | 2026-12-02 | vigente | Tabla de tokens con rol, uso permitido y contraste; contrato de accesibilidad por patrón; escalera de prominencia; recetas de página | Que la próxima pantalla no tenga que deducir de diez lugares qué se puede usar | #134, #907 |
 | DEC-25 | 2026-12-02 | vigente | Barras de scroll finas y siempre visibles (SPC-8), no ocultas | Owner: «la típica barra de Windows vieja; debería estar oculta o mejor estilada». Se estiliza en vez de ocultarla: con presbicia, la posición en un tema largo es información | owner (#3721), #135 |
+| DEC-27 | 2026-12-03 | vigente | Sugerencias del compositor: textbox con `aria-autocomplete`, no combobox (A11Y-13) | Un `<textarea>` con rol combobox deja de leerse como campo de varias líneas, y `aria-expanded` no está permitido en un textbox | #157, #907 |
 
 ---
 
@@ -690,9 +692,6 @@ Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y
 | PRF-5 | CLS 0,18–0,25 en escritorio (secciones del rail, burbujas del tema) | **verificar** con fuentes reales antes de priorizar |
 | TYP-6 | encabezados de sección distintos: sidebar («Proyectos») vs. rail («CONVERSACIONES») | H15, sin fecha |
 | COL-7 | tokens que sobran: `--c-report` (= `--c-ok`), `--c-err-soft` junto a `--c-err-text` (dos rojos claros), `--c-ok-muted`, los triples `-rgb` (reemplazables por `color-mix()`); falta `--c-on-accent` (hoy `--c-white`) | sin renombrar todavía; por pantalla |
-| A11Y-11 | `actionMenu.ts`: sin Inicio/Fin; `aria-haspopup` depende del llamador | por pantalla |
-| A11Y-13 | el campo del compositor no declara `role="combobox"` | con el e2e por patrón de @qa |
-| CMP-16 | `acpSettings.ts`: el error de guardado va a un toast con `err.message` crudo | cuando se toque `acpSettings.ts` |
 | INV-6 | `main.ts`: alternar login/registro y la etiqueta del atajo usan `innerHTML` con literales | cuando se toque `main.ts` |
 | MOT-3, MOT-4 | toast sin salida; las hojas de `actionMenu` (se crean y se quitan del DOM) sin salida animada; duraciones y curvas literales en `toast` (entrada), `chat`, `acp-chat` (giro), `sidebar-sessions`, `board` (destello) | por pantalla |
 | MOT-8, MOT-7 | `chatScroll.ts`: scroll suave sobre toda la distancia (tope 1,5 s); `files-spin` sin reduced-motion | sin fecha |

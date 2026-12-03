@@ -1204,3 +1204,17 @@ export function inboxOfLiveProjects(
 	const results = inbox.results.filter((m) => !m.project_id || liveProjects.has(m.project_id));
 	return results.length === inbox.results.length ? inbox : { ...inbox, results };
 }
+
+/** What a failed save says, by its status (CMP-16); the server's own words go to the title. */
+export function saveErrorText(what: string, err: unknown): string {
+	const status = (err as { status?: unknown } | null)?.status;
+	if (typeof status !== "number" || status === 0)
+		return `No se pudo cambiar ${what}: no hay conexión con el servidor. Volvé a intentar.`;
+	if (status === 400) return `No se pudo cambiar ${what}: el servidor no aceptó ese valor.`;
+	if (status === 404) return `No se pudo cambiar ${what}: el agente ya no existe.`;
+	if (status === 409)
+		return `No se pudo cambiar ${what}: otro cambio llegó antes. Ya se muestra el valor actual.`;
+	if (status >= 500)
+		return `No se pudo cambiar ${what}: el servidor respondió con un error (${status}). Volvé a intentar en unos segundos.`;
+	return `No se pudo cambiar ${what}.`;
+}
