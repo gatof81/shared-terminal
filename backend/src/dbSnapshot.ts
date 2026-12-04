@@ -77,7 +77,9 @@ export function messageSearchIndexOk(db: DatabaseSyncT): boolean | null {
 		).run();
 		return true;
 	} catch (err) {
-		if ((((err as { errcode?: number }).errcode ?? 0) & 255) === 11) return false;
+		// SQLITE_CORRUPT_VTAB exactly: a plain CORRUPT (11) is the database itself,
+		// not the index — no rebuild repairs it, so it is thrown, not "out of step".
+		if ((err as { errcode?: number }).errcode === 267) return false;
 		throw err;
 	}
 }
