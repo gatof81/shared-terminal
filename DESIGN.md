@@ -415,7 +415,7 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 - **Bloques independientes**, cada uno con su lectura y sus estados (cargando sin ceros falsos, vacío, error con «Reintentar»): si uno falla, los demás siguen a la vista. En Resumen: la línea del servidor, «Te espera», los agentes por proyecto (con las tareas de cada proyecto en su cabecera) y «Estado del servidor».
 - **El orden se fija al entrar** (PRF-5): lo que espera a la persona primero, después donde un agente trabaja o tiene cola, al final el resto. Un frame cambia una fila, nunca el orden; lo nuevo va al final.
 - **En vivo lo que llega por `/ws/acp`** (agentes, Pendientes, tareas: PRF-3); **lo que no es en vivo dice su frescura al pie** («Leído a las 16:32 · ↻ Volver a leer»), sin sondeo.
-- **Dónde vive:** en escritorio, el área vacía de `#/` (sin una sesión abierta); en el teléfono, `#/overview` desde la primera fila de la lista, que sigue siendo la entrada (DEC-29). Sobre una sesión abierta es una página como la de un proyecto: el terminal no cambia de caja (INV-1).
+- **Dónde vive:** en escritorio, el área vacía de `#/` (sin una sesión abierta); en el teléfono, `#/overview` desde la primera fila de la lista, que sigue siendo la entrada (DEC-30). Sobre una sesión abierta es una página como la de un proyecto: el terminal no cambia de caja (INV-1).
 - **Lo verifica:** `e2e/overview.spec.ts`.
 
 ---
