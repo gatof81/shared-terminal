@@ -512,12 +512,31 @@ describe("limits and plans", () => {
 		expect(await tmpFiles()).toEqual([]);
 	});
 
-	it("video types: mp4 and webm, with their mime", async () => {
+	it("video types: mp4, webm and mov, with their mime", async () => {
 		await running("developer", "p-1");
 		const a = await share("developer", "grabación del login.webm", "WEBM");
 		expect(a.body).toMatchObject({ name: "grabacion_del_login.webm", mime: "video/webm" });
 		const b = await share("developer", "Demo.MP4", "MP4");
 		expect(b.body).toMatchObject({ name: "Demo.MP4", mime: "video/mp4" });
+		const c = await share("developer", "IMG_0042.MOV", "MOV");
+		expect(c.body).toMatchObject({ name: "IMG_0042.MOV", mime: "video/quicktime" });
+		const { SHARED_TYPES, SHARED_VIDEO_MAX_BYTES } = await import("./shared.js");
+		// The video kind and its cap, as mp4.
+		expect(SHARED_TYPES.get("mov")).toEqual({
+			...SHARED_TYPES.get("mp4"),
+			mime: "video/quicktime",
+		});
+		expect(SHARED_TYPES.get("mov")?.maxBytes).toBe(SHARED_VIDEO_MAX_BYTES);
+	});
+
+	it("a mov from the person (an iPhone's video): accepted as video", async () => {
+		const r = await upload("IMG_1234.MOV", "MOV", "?projectId=p-1");
+		expect(r.status).toBe(201);
+		expect(r.body).toMatchObject({ name: "IMG_1234.MOV", mime: "video/quicktime" });
+		// The refusal of a type names what is accepted, mov among them.
+		const bad = await upload("clip.avi", "AVI", "?projectId=p-1");
+		expect(bad.status).toBe(415);
+		expect(bad.body.allowed).toEqual(expect.arrayContaining(["mp4", "webm", "mov"]));
 	});
 
 	it("the quota's sum and the collection's lookup go by an index", () => {

@@ -33,7 +33,7 @@ export const SHARED_MAX_BYTES = 25 * 1024 * 1024;
 /** Default of ACP_SHARED_VIDEO_MAX_MB. */
 export const SHARED_DEFAULT_VIDEO_MAX_MB = 95;
 /**
- * One mp4 or webm at most (Adjuntos II), ACP_SHARED_VIDEO_MAX_MB (95). Not
+ * One mp4, webm or mov at most (Adjuntos II), ACP_SHARED_VIDEO_MAX_MB (95). Not
  * 100: the person's uploads cross Cloudflare, which refuses a request body
  * past 100 MB (decimal) with its own 413 — and 100 MiB plus the multipart's
  * overhead is ~104.9 MB. An agent's `st share` goes over the sessions
@@ -92,6 +92,11 @@ export const SHARED_TYPES: ReadonlyMap<string, SharedType> = new Map<string, Sha
 	),
 	["mp4", type("video/mp4", "video", false, SHARED_VIDEO_MAX_BYTES)],
 	["webm", type("video/webm", "video", false, SHARED_VIDEO_MAX_BYTES)],
+	// What an iPhone records and hands over (#147: the owner's upload was
+	// refused). Like every type here, by extension only: no type's content is
+	// checked, it is always served as a sandboxed attachment. Its codec is
+	// often HEVC, which some browsers cannot play: the viewer says so.
+	["mov", type("video/quicktime", "video", false, SHARED_VIDEO_MAX_BYTES)],
 	["pdf", type("application/pdf", "document")],
 	["md", type("text/markdown", "document", true)],
 	["txt", type("text/plain", "document", true)],
