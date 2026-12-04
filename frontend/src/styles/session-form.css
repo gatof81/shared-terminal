@@ -173,6 +173,9 @@
   border-radius: var(--radius-m);
   padding: 0.75rem 0.85rem;
   margin: 0;
+  /* A fieldset's default min-inline-size is min-content: its inputs and
+     the help's code widened it past the dialog at 360 px / 125 %. */
+  min-width: 0;
 }
 .advanced-section legend {
   font-size: var(--fs-xs);
