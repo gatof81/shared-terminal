@@ -50,7 +50,7 @@ Shared Terminal es una **herramienta de productividad premium para una sola pers
 - **Densidad de herramienta.** Filas compactas pero legibles; información secundaria en gris, nunca en letra más chica que `--fs-xs`.
 - **Marca.** Solo el nombre, «Shared Terminal», en `--c-text` 600 (DEC-22).
 - **Color del agente.** Su tono (`--acp-hue`) va solo en el avatar y el nombre; nunca en franjas, bordes ni fondos (DEC-21) El nombre siempre es `hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l))` (55 % / 70 %: ≥ 4,85:1 en todos los tonos y fondos; `agentNameContrast.test.ts`). Solo S y L son tokens: una variable con `var(--acp-hue)` adentro se resuelve en `:root`, sin tono.
-- **Iconos.** Glifos tipográficos simples (`⋯ ‹ › ▾ ×`) y SVG inline con `currentColor`: el tablero (`taskIcons.ts`) y los adjuntos (`fileIcons.ts`: imagen, documento, video, archivo, clip, advertencia — el set del proyecto para archivos, Adjuntos II). Nunca emoji como icono de interfaz (▶ ⚠ 🖼 se convierten en emoji de color en iOS). Las vistas compactas (Pendientes, citas recortadas) dicen una palabra en lugar del icono: «Imagen: login.png», «Video: grabacion.webm», «Archivo: informe.pdf». Un icono es decorativo (`aria-hidden`): lo que marca se dice en texto. No inventar un set nuevo por pantalla.
+- **Iconos.** Glifos tipográficos simples (`⋯ ‹ › ▾ ×`) y SVG inline con `currentColor`: el tablero (`taskIcons.ts`) y los adjuntos (`fileIcons.ts`: imagen, documento, video, archivo, clip, advertencia, y en Files más, nuevo y actualizar — el set del proyecto para archivos, Adjuntos II y Files). Nunca emoji como icono de interfaz (▶ ⚠ 🖼 se convierten en emoji de color en iOS). Las vistas compactas (Pendientes, citas recortadas) dicen una palabra en lugar del icono: «Imagen: login.png», «Video: grabacion.webm», «Archivo: informe.pdf». Un icono es decorativo (`aria-hidden`): lo que marca se dice en texto. No inventar un set nuevo por pantalla.
 
 **No es:** una landing, un dashboard genérico de plantilla, un terminal disfrazado de retro, ni una copia de Linear/Raycast.
 
@@ -718,7 +718,7 @@ Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
-| TYP-2 | 300 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 42, `session-form` 26, `files` 23, `admin` 22, `rail` 20 | por pantalla |
+| TYP-2 | 300 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 42, `session-form` 26, `admin` 22, `rail` 20 (`files` pagado en #168) | por pantalla |
 | COL-1 | colores literales (hex o `rgb()` numérico) fuera de `tokens.css`: ver la tabla de excepciones de abajo | por pantalla |
 | SPC-4 | radios en px que no son token ni píldora: `board` 5 (2, 9, 15, 22 px), `auth` y `modal` 12 px, `chat` 9 px | por pantalla |
 | SPC-6 | varias sombras distintas en menús, toasts, el drawer y el detalle de tarea | por pantalla |

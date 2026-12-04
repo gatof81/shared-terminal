@@ -37,3 +37,22 @@ export function relativeDate(iso: string, now = Date.now()): string {
 	if (d < 31) return `hace ${d} d`;
 	return new Date(t).toLocaleDateString();
 }
+
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** «14:32» — 24 h whatever the browser's locale (a time of the app's own copy). */
+export function clockTime(d: Date): string {
+	return `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/**
+ * «2 dic 14:32» (or «2 dic» without the time): the app's one date for a
+ * file — the Library, Files' preview line. Not the locale's long form.
+ */
+export function libraryDate(iso: string | number | Date, time = true): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+	return time ? `${day} ${clockTime(d)}` : day;
+}

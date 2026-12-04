@@ -72,7 +72,7 @@
   color: var(--c-text);
 }
 .modal-hint {
-  font-size: 0.78rem;
+  font-size: var(--fs-s);
   color: var(--c-muted);
   margin-bottom: 0.85rem;
   line-height: 1.45;

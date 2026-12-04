@@ -205,10 +205,13 @@ export function openMovePicker(
 				if (chosen === n.path) row.classList.add("chosen");
 				const chev = el("span", "files-move-chev", n.restricted ? "🔒" : n.open ? "▾" : "▸");
 				chev.setAttribute("aria-hidden", "true");
-				const name = el("span", "files-move-name", n.name);
-				row.append(chev, name);
-				if (reason) row.append(el("span", "files-move-reason", reason));
-				else if (chosen === n.path) row.append(el("span", "files-move-reason", "✓ elegida"));
+				// The name is always whole on its line; why it can't be chosen
+				// (or that it is) goes under it, never beside it (#168).
+				const text = el("span", "files-move-text");
+				text.append(el("span", "files-move-name", n.name));
+				if (reason) text.append(el("span", "files-move-reason", reason));
+				else if (chosen === n.path) text.append(el("span", "files-move-reason", "✓ elegida"));
+				row.append(chev, text);
 				row.addEventListener("click", (e) => {
 					focusPath = n.path;
 					if ((e.target as HTMLElement).closest(".files-move-chev")) toggle(n);

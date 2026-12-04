@@ -26,7 +26,9 @@ import {
 	type WorkspacePreview,
 } from "./api.js";
 import { copyText } from "./clipboard.js";
+import { openActionMenu } from "./components/actionMenu.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
+import { fileIcon } from "./fileIcons.js";
 import * as actions from "./filesActions.js";
 import { onWorkingChange, workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
@@ -34,7 +36,7 @@ import * as git from "./filesGit.js";
 import { initFilesSearch, resetSearch } from "./filesSearch.js";
 import * as sel from "./filesSelect.js";
 import * as uploads from "./filesUpload.js";
-import { formatBytes } from "./format.js";
+import { formatBytes, libraryDate } from "./format.js";
 import { onRootGitStatus, showGitChange } from "./gitView.js";
 import { highlightCode, languageForFile } from "./highlight.js";
 import { activeSessionId, isMobile, sessions } from "./main.js";
@@ -135,6 +137,9 @@ let revealToken = 0;
 // Persisted per page-load across files: someone reading docs wants every
 // .md rendered; someone reviewing markup wants source for all of them.
 let markdownMode: "rendered" | "source" = "rendered";
+// The breadcrumbs are folded for the width they had: drawn again when that
+// changes (the window, the «sin guardar» chip coming or going).
+let crumbsWidth = 0;
 let jsonPretty = false;
 
 const MARKDOWN_RENDER_MAX_CHARS = 256 * 1024;
@@ -522,32 +527,78 @@ function renderAgent(): void {
 onWorkingChange(renderAgent);
 
 function renderBreadcrumbs(): void {
-	breadcrumbsEl.replaceChildren();
 	const path = selected?.path ?? "";
 	const crumbs = breadcrumbsFor(path);
-	crumbs.forEach((c, i) => {
-		if (i > 0) breadcrumbsEl.appendChild(el("span", "files-crumb-sep", "/"));
-		const isLast = i === crumbs.length - 1;
-		const isFileLeaf = isLast && selected?.entry !== null && selected?.entry?.type !== "dir";
-		if (isFileLeaf) {
-			const leaf = el("span", "files-crumb current", c.label);
-			leaf.setAttribute("aria-current", "page");
-			breadcrumbsEl.appendChild(leaf);
-		} else {
-			const b = button(
-				c.label,
-				`files-crumb${isLast ? " current" : ""}`,
-				() => void revealPath(c.path),
+	const leafIsFile = selected?.entry != null && selected.entry.type !== "dir";
+	// The trail never scrolls nor cuts a word (#168): the first crumbs fold
+	// into «…» (a menu of them) until the rest fits; the deepest crumb is
+	// always shown, and only it ends in an ellipsis when alone it is too long.
+	// Measured with that crumb at its natural width (`.measuring`), else it
+	// would shrink to nothing before anything folds.
+	const draw = (folded: number): void => {
+		const nodes: Node[] = [];
+		if (folded > 0) {
+			const hidden = crumbs.slice(0, folded);
+			const more = button(
+				"…",
+				"files-crumb files-crumb-fold",
+				() =>
+					openActionMenu({
+						title: "Ruta",
+						opener: more,
+						anchor: more,
+						items: hidden.map((c) => ({ id: c.path, label: c.path === "" ? c.label : c.path })),
+						onPick: (p) => void revealPath(p),
+					}),
+				"Carpetas anteriores de la ruta",
 			);
-			if (isLast) b.setAttribute("aria-current", "page");
-			breadcrumbsEl.appendChild(b);
+			nodes.push(more);
 		}
-	});
-	// Keep the deepest crumb visible when the trail overflows.
-	breadcrumbsEl.scrollLeft = breadcrumbsEl.scrollWidth;
+		crumbs.forEach((c, i) => {
+			if (i < folded) return;
+			if (nodes.length > 0) nodes.push(el("span", "files-crumb-sep", "/"));
+			const isLast = i === crumbs.length - 1;
+			if (isLast && leafIsFile) {
+				const leaf = el("span", "files-crumb current", c.label);
+				leaf.setAttribute("aria-current", "page");
+				leaf.title = c.label;
+				nodes.push(leaf);
+			} else {
+				const b = button(
+					c.label,
+					`files-crumb${isLast ? " current" : ""}`,
+					() => void revealPath(c.path),
+				);
+				if (isLast) {
+					b.setAttribute("aria-current", "page");
+					b.title = c.label;
+				}
+				nodes.push(b);
+			}
+		});
+		breadcrumbsEl.replaceChildren(...nodes);
+	};
+	breadcrumbsEl.classList.add("measuring");
+	let folded = 0;
+	draw(folded);
+	const fits = () =>
+		breadcrumbsEl.clientWidth === 0 || breadcrumbsEl.scrollWidth <= breadcrumbsEl.clientWidth;
+	while (!fits() && folded < crumbs.length - 1) draw(++folded);
+	breadcrumbsEl.classList.remove("measuring");
+	crumbsWidth = breadcrumbsEl.clientWidth;
 }
+// A phone's toasts sit over the selection bar (toast.css): its height,
+// 0 while hidden. The bar's padding already includes the safe area.
+const selbarEl = document.getElementById("files-selbar");
+if (selbarEl)
+	new ResizeObserver(() => {
+		document.documentElement.style.setProperty("--files-selbar-h", `${selbarEl.offsetHeight}px`);
+	}).observe(selbarEl);
+new ResizeObserver(() => {
+	if (breadcrumbsEl.clientWidth !== crumbsWidth && isFilesViewActive()) renderBreadcrumbs();
+}).observe(breadcrumbsEl);
 
-function entryIcon(entry: WorkspaceEntry, isOpen: boolean): string {
+function entryIcon(entry: WorkspaceEntry, isOpen: boolean): string | Node {
 	if (entry.restricted) return "🔒";
 	switch (entry.type) {
 		case "dir":
@@ -557,7 +608,7 @@ function entryIcon(entry: WorkspaceEntry, isOpen: boolean): string {
 		case "other":
 			return "◇";
 		default:
-			return "·";
+			return fileIcon("document");
 	}
 }
 
@@ -659,7 +710,9 @@ function renderTree(): void {
 				if (entry.restricted || covered !== null) check.classList.add("off");
 				row.appendChild(check);
 			}
-			row.appendChild(el("span", `files-row-icon type-${entry.type}`, entryIcon(entry, isOpen)));
+			const icon = el("span", `files-row-icon type-${entry.type}`);
+			icon.append(entryIcon(entry, isOpen));
+			row.appendChild(icon);
 			row.appendChild(el("span", "files-row-name", entry.name));
 			if (edit.isDirty(path)) {
 				const dot = el("span", "files-row-dirty", "●");
@@ -844,8 +897,11 @@ treeEl.addEventListener("keydown", (e) => {
 });
 
 const newBtn = document.getElementById("files-new-btn") as HTMLButtonElement;
+newBtn.append(fileIcon("plus"));
+refreshBtn.append(fileIcon("refresh"));
 newBtn.addEventListener("click", () => actions.openNewMenu(newBtn));
 const moreBtn = document.getElementById("files-more-btn") as HTMLButtonElement;
+moreBtn.append(fileIcon("more"));
 moreBtn.addEventListener("click", () => actions.openHeaderMenu(moreBtn));
 
 /** Entries just uploaded: marked in the tree for 2 s. */
@@ -996,7 +1052,12 @@ edit.initFilesEdit({
 	header: (name, meta, actions) => previewHeader(name, meta, actions),
 });
 
-function previewHeader(name: string, meta: string, actions: HTMLElement[]): HTMLElement {
+function previewHeader(
+	name: string,
+	meta: string,
+	actions: HTMLElement[],
+	more?: HTMLElement,
+): HTMLElement {
 	const header = el("div", "files-preview-header");
 	header.appendChild(
 		button("‹ Archivos", "files-btn files-mobile-only", routeBack, "Volver a la lista de archivos"),
@@ -1005,6 +1066,8 @@ function previewHeader(name: string, meta: string, actions: HTMLElement[]): HTML
 	title.appendChild(el("span", "files-preview-name", name));
 	if (meta) title.appendChild(el("span", "files-preview-meta", meta));
 	header.appendChild(title);
+	// A phone's ⋯ stays on the name's line; the actions may wrap under it.
+	if (more) header.appendChild(more);
 	const bar = el("div", "files-preview-actions");
 	bar.append(...actions);
 	header.appendChild(bar);
@@ -1127,7 +1190,7 @@ function renderPreview(): void {
 	}
 
 	const data = preview.data;
-	const meta = `${formatBytes(data.size)} · modificado ${new Date(data.mtime).toLocaleString()}`;
+	const meta = `${formatBytes(data.size)} · modificado ${libraryDate(data.mtime)}`;
 
 	if (data.kind === "binary") {
 		previewEl.appendChild(previewHeader(name, meta, [download]));
@@ -1204,19 +1267,23 @@ function renderPreview(): void {
 		actions.push(b);
 	}
 	const content = data.content;
+	const copy = (origin: HTMLElement): void => {
+		void copyText(content, origin).then((ok) => {
+			if (!ok) showToast("No se pudo copiar", true);
+			else if (data.truncated)
+				showToast("Se copió solo la parte mostrada (el archivo está truncado)");
+			else showCopySuccessToast();
+		});
+	};
 	const copyBtn = button(
 		"Copiar",
-		"files-btn",
-		() => {
-			void copyText(content, copyBtn).then((ok) => {
-				if (!ok) showToast("No se pudo copiar", true);
-				else if (data.truncated)
-					showToast("Se copió solo la parte mostrada (el archivo está truncado)");
-				else showCopySuccessToast();
-			});
-		},
+		"files-btn files-desktop-only",
+		() => copy(copyBtn),
 		"Copiar el contenido del archivo",
 	);
+	// A phone keeps the view's segmented and «Editar» in the header; the
+	// rest goes to its ⋯ (the header only has room for two controls).
+	download.classList.add("files-desktop-only");
 	actions.push(copyBtn, download);
 	// Only a whole UTF-8 file (≤ 1 MiB, its hash known) of a path the
 	// backend serves: anything else has no «Editar» at all — its state
@@ -1232,7 +1299,28 @@ function renderPreview(): void {
 		editBtn.disabled = opening;
 		actions.push(editBtn);
 	}
-	const header = previewHeader(name, meta, actions);
+	const more = button(
+		"",
+		"btn sm btn-icon files-mobile-only",
+		() =>
+			openActionMenu({
+				title: name,
+				opener: more,
+				anchor: more,
+				anchorAlign: "end",
+				items: [
+					{ id: "copy", label: "Copiar" },
+					{ id: "download", label: "Descargar" },
+				],
+				onPick: (id) => {
+					if (id === "copy") copy(more);
+					else void downloadSelected(path);
+				},
+			}),
+		"Más acciones del archivo",
+	);
+	more.append(fileIcon("more"));
+	const header = previewHeader(name, meta, actions, more);
 	// The file's git mark and «Ver cambios ›» (a link to Git on this change).
 	const mark = sessionRunning() ? git.fileMark(path) : null;
 	const metaEl = header.querySelector(".files-preview-meta");

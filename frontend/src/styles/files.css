@@ -18,7 +18,7 @@
   background: transparent;
   border: 0;
   color: var(--c-muted);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   padding: 0.25rem 0.6rem;
   cursor: pointer;
 }
@@ -69,6 +69,7 @@
 }
 #files-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   padding: 0.4rem 0.75rem;
@@ -77,19 +78,20 @@
   flex-shrink: 0;
   min-height: 2.4rem;
 }
+/* The trail never scrolls nor cuts a word: filesView.renderBreadcrumbs
+   folds the first folders into «…» until it fits, and only the last crumb
+   (the deepest, always shown) ends in an ellipsis. Its minimum width makes
+   the header wrap (the «N sin guardar» chip to a second line) before the
+   trail disappears. */
 #files-breadcrumbs {
   display: flex;
   align-items: center;
   gap: 0.15rem;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
+  flex: 1 1 0;
+  min-width: 5rem;
+  overflow: hidden;
   white-space: nowrap;
-  scrollbar-width: none;
-  font-size: 0.8rem;
-}
-#files-breadcrumbs::-webkit-scrollbar {
-  display: none;
+  font-size: var(--fs-s);
 }
 .files-crumb {
   background: transparent;
@@ -99,6 +101,15 @@
   padding: 0.15rem 0.3rem;
   border-radius: var(--radius-xs);
   cursor: pointer;
+  flex-shrink: 0;
+}
+.files-crumb.current {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#files-breadcrumbs.measuring .files-crumb.current {
   flex-shrink: 0;
 }
 button.files-crumb:hover {
@@ -121,7 +132,7 @@ span.files-crumb {
   border: 1px solid var(--c-border);
   border-radius: var(--radius-s);
   color: var(--c-text-2);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   padding: 0.25rem 0.6rem;
   cursor: pointer;
   white-space: nowrap;
@@ -170,6 +181,13 @@ span.files-crumb {
 .files-mobile-only {
   display: none;
 }
+/* The header's icons (fileIcons.ts), the size of the search's. */
+#files-header .file-icon,
+.files-preview-header .btn-icon .file-icon {
+  width: 1rem;
+  height: 1rem;
+  stroke-width: 1.75;
+}
 
 #files-body {
   flex: 1;
@@ -190,7 +208,7 @@ span.files-crumb {
   min-height: 0;
   overflow: auto;
   padding: 0.3rem 0;
-  font-size: 0.82rem;
+  font-size: var(--fs-m);
   background: var(--c-bg);
 }
 .files-row {
@@ -264,11 +282,16 @@ span.files-crumb {
   color: var(--c-muted);
 }
 .files-row-icon {
+  display: inline-flex;
+  justify-content: center;
   width: 1rem;
   flex-shrink: 0;
-  text-align: center;
   color: var(--c-muted);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
+}
+.files-row-icon .file-icon {
+  width: 1rem;
+  height: 1rem;
 }
 .files-row-icon.type-dir {
   color: var(--c-accent);
@@ -282,13 +305,13 @@ span.files-crumb {
 }
 .files-row-size {
   color: var(--c-muted);
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   flex-shrink: 0;
 }
 .files-tree-note {
   padding: 0.25rem 0.6rem;
   color: var(--c-muted);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   font-style: italic;
 }
 .files-tree-note.error {
@@ -312,15 +335,17 @@ span.files-crumb {
   border-bottom: 1px solid var(--c-border);
   flex-shrink: 0;
 }
+/* The name gives way first (ellipsis down to 5rem), then the actions wrap
+   to a line of their own; a button is never cut («Guardar» always whole). */
 .files-preview-title {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-width: 8rem;
+  flex: 1 1 0;
+  min-width: 5rem;
 }
 .files-preview-name {
   color: var(--c-text);
-  font-size: 0.85rem;
+  font-size: var(--fs-m);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -328,12 +353,19 @@ span.files-crumb {
 }
 .files-preview-meta {
   color: var(--c-muted);
-  font-size: 0.7rem;
+  font-size: var(--fs-s);
 }
 .files-preview-actions {
   display: flex;
+  align-items: center;
   gap: 0.4rem;
   flex-wrap: wrap;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.files-preview-actions > * {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .files-seg {
   display: inline-flex;
@@ -345,7 +377,7 @@ span.files-crumb {
   background: transparent;
   border: 0;
   color: var(--c-muted);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   padding: 0.25rem 0.6rem;
   cursor: pointer;
 }
@@ -360,7 +392,7 @@ span.files-crumb {
   padding: 0.4rem 0.75rem;
   background: rgba(var(--c-warn-rgb), 0.12);
   color: var(--c-warn);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   border-bottom: 1px solid var(--c-border);
   flex-shrink: 0;
 }
@@ -379,7 +411,7 @@ span.files-crumb {
   padding: 2.5rem 1.5rem;
   text-align: center;
   color: var(--c-muted);
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   line-height: 1.5;
   flex: 1;
 }
@@ -408,7 +440,7 @@ span.files-crumb {
   display: flex;
   min-width: max-content;
   font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-size: var(--fs-m);
   line-height: 1.5;
 }
 .files-code pre {
@@ -482,8 +514,8 @@ span.files-crumb {
   max-width: 52rem;
   padding: 1rem 1.5rem 2rem;
   color: var(--c-text);
-  font-size: 0.9rem;
-  line-height: 1.6;
+  font-size: var(--fs-m);
+  line-height: var(--lh-read);
   overflow-wrap: anywhere;
 }
 .md-root > * + * {
@@ -495,20 +527,20 @@ span.files-crumb {
   border-bottom: 1px solid var(--c-border-soft);
 }
 .md-root h1 {
-  font-size: 1.6rem;
+  font-size: var(--fs-title);
 }
 .md-root h2 {
-  font-size: 1.3rem;
+  font-size: var(--fs-l);
   margin-top: 1.5rem;
 }
 .md-root h3 {
-  font-size: 1.1rem;
+  font-size: var(--fs-base);
   margin-top: 1.2rem;
 }
 .md-root h4,
 .md-root h5,
 .md-root h6 {
-  font-size: 0.95rem;
+  font-size: var(--fs-m);
 }
 .md-root a {
   color: var(--c-accent);
@@ -539,7 +571,7 @@ span.files-crumb {
 }
 .md-root .md-code {
   font-family: var(--font-mono);
-  font-size: 0.85em;
+  font-size: 0.9em;
   background: rgba(var(--c-muted-rgb), 0.2);
   padding: 0.1em 0.35em;
   border-radius: var(--radius-xs);
@@ -551,7 +583,7 @@ span.files-crumb {
   padding: 0.75rem 1rem;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-size: var(--fs-s);
   line-height: 1.5;
 }
 .md-root .md-table-wrap {
@@ -559,7 +591,7 @@ span.files-crumb {
 }
 .md-root table {
   border-collapse: collapse;
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
 }
 .md-root th,
 .md-root td {
@@ -816,9 +848,6 @@ span.files-crumb {
   flex: 1;
   min-height: 0;
 }
-.files-edit-header {
-  flex-wrap: nowrap;
-}
 .files-edit-dot {
   margin-right: var(--s-1);
   color: var(--c-text);
@@ -948,7 +977,11 @@ span.files-crumb {
     min-height: 2.75rem;
   }
   .files-mobile-only {
-    display: inline-block;
+    display: inline-flex;
+  }
+  .files-desktop-only,
+  .files-drafts-word {
+    display: none;
   }
   .btn.files-edit-more {
     display: inline-flex;
@@ -963,7 +996,6 @@ span.files-crumb {
   /* Bigger touch targets. */
   .files-row {
     min-height: 2.5rem;
-    font-size: 0.9rem;
   }
   .files-btn,
   .files-seg-btn {
@@ -980,9 +1012,6 @@ span.files-crumb {
   }
   #view-switch button[aria-pressed="false"] .view-label {
     display: none;
-  }
-  #view-switch button[aria-pressed="true"] .view-label {
-    font-size: 0.72rem;
   }
 }
 
@@ -1038,17 +1067,21 @@ span.files-crumb {
   color: var(--c-accent);
   text-align: center;
 }
-.files-move-name {
+.files-move-text {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
+  padding: var(--s-1) 0;
+}
+.files-move-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .files-move-reason {
-  flex-shrink: 0;
   color: var(--c-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-s);
 }
 .files-move-note {
   padding: var(--s-1) var(--s-2);

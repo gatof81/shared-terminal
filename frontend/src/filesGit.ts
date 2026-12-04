@@ -15,6 +15,7 @@
  */
 
 import type { GitArea, GitStatus } from "./api.js";
+import { clockTime } from "./format.js";
 import { refreshRootGitStatus, rootGitStatus } from "./gitView.js";
 
 export type MarkLetter = "!" | "M" | "A" | "U";
@@ -108,7 +109,6 @@ export function folderMark(path: string): "•" | "!" | null {
 export function gitLine(running: boolean): { text: string; retry: boolean } | null {
 	if (!running) return { text: "Sin estado de Git: la sesión está detenida", retry: false };
 	const s = rootGitStatus();
-	const at = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 	if (s.status === "idle") return null;
 	if (s.status === "error") {
 		if (s.code === "session-not-running")
@@ -118,7 +118,7 @@ export function gitLine(running: boolean): { text: string; retry: boolean } | nu
 	if (s.status === "loading") {
 		if (!s.prev) return { text: "Leyendo el estado de Git…", retry: false };
 		return s.prev.data.repo && s.prev.data.root === ""
-			? { text: `Estado de Git de las ${at(s.prev.at)}`, retry: false }
+			? { text: `Estado de Git de las ${clockTime(s.prev.at)}`, retry: false }
 			: null;
 	}
 	if (!s.data.repo || s.data.root !== "") return null;
@@ -127,7 +127,7 @@ export function gitLine(running: boolean): { text: string; retry: boolean } | nu
 			text: "Estado de Git incompleto: hay demasiados cambios para marcarlos todos.",
 			retry: false,
 		};
-	return { text: `Estado de Git de las ${at(s.at)}`, retry: false };
+	return { text: `Estado de Git de las ${clockTime(s.at)}`, retry: false };
 }
 
 /** The root repository's branch as last read (null: unknown or not a repository). */

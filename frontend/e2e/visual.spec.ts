@@ -321,6 +321,22 @@ test.describe("visual", () => {
 		await shot(page, "shared-library");
 	});
 
+	// The meter near and at the quota (CMP-19): amber «te espera», then full.
+	for (const [pct, used] of [
+		[92, 1884],
+		[100, 2048],
+	] as const)
+		test(`shared library, the meter at ${pct} %`, async ({ app, backend, page }) => {
+			backend.enableConversations();
+			backend.enableShared();
+			backend.librarySpace = { quotaBytes: 2048 * 1024 * 1024, usedBytes: used * 1024 * 1024 };
+			await app.login("alice", `#/projects/${PROJECT_IDS.hz}/shared`);
+			await expect(page.locator(".sl-row")).toHaveCount(11);
+			await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
+			await expect(page.getByRole("meter", { name: "Espacio usado" })).toBeVisible();
+			await shot(page, `shared-library-${pct}`);
+		});
+
 	test("composer with attachments", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.uploadRefusals.set("dump.sql", { status: 415, body: { error: "unsupported-type" } });
