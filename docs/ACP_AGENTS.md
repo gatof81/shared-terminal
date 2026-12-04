@@ -320,6 +320,9 @@ work's first message — never by the runner, which fails a message whose direct
   `/proc` (the socket's inode in `/proc/net/tcp{,6}`, then the process holding it): exit 0 when that
   process has the caller's `ST_WORK` or its cwd in the caller's worktree (default context: cwd in the
   workspace, outside `.st/ctx/`, no `ST_WORK`); 1 someone else's (named); 2 nobody; 3 cannot tell.
+  A server meant to be opened from the browser (a preview through the port dispatcher) must listen
+  on `0.0.0.0`: bound to `127.0.0.1` it is unreachable from the dispatcher and the person gets
+  «Nada escucha en el puerto N» (docs/API.md → Port-exposure dispatcher).
 - **Close** (`POST /api/acp/works/:id/close`, `st work close`; the person or an agent of the work's
   project): refused while a message of it is `pending`/`running` (409 `work-busy`); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.

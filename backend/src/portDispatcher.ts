@@ -288,6 +288,83 @@ export function handleProxyError(
 	}
 }
 
+// ── «Nada escucha» page (#149) ────────────────────────────────────────────
+
+/**
+ * A browser NAVIGATION (GET, `Accept` naming `text/html`) — the person
+ * clicked «Abrir ↗» or reloaded. A `fetch()` sends `Accept: *\/*` and an
+ * XHR/asset request never asks for HTML first, so those keep the plain-text
+ * 502 a script may already parse.
+ */
+export function isNavigation(req: IncomingMessage): boolean {
+	if (req.method !== "GET") return false;
+	const accept = req.headers.accept;
+	return typeof accept === "string" && accept.toLowerCase().includes("text/html");
+}
+
+/**
+ * The page a private, authorised navigation gets when nothing accepts the
+ * connection. Static and self-contained on purpose: no script, no external
+ * resource, and nothing of the session but the port — an integer the host
+ * parser already range-checked, so it cannot carry markup. «Reintentar» is
+ * `href=""`, the document's own URL, so the path and query are never echoed.
+ */
+export function nothingListensPage(port: number): string {
+	const n = String(Math.trunc(port));
+	return `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nada escucha en el puerto ${n}</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:16px/1.5 system-ui,sans-serif;background:#111418;color:#e6e8eb}
+main{max-width:32rem;padding:24px}
+h1{font-size:1.25rem;margin:0 0 8px}
+p{margin:0 0 16px;color:#a9b0b8}
+a{display:inline-block;padding:10px 16px;border-radius:6px;background:#2f6feb;color:#fff;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Nada escucha en el puerto ${n}</h1>
+<p>La sesión está en marcha, pero ningún proceso atiende ese puerto ahora. Si el servidor ya corre, tiene que escuchar en 0.0.0.0, no en localhost.</p>
+<a href="">Reintentar</a>
+</main>
+</body>
+</html>
+`;
+}
+
+/**
+ * Per-request proxy error callback for a PRIVATE port's navigation that
+ * already passed `authorize()`. Only a refused connection — the container
+ * is up and nothing is bound to that port (or it is bound to 127.0.0.1) —
+ * gets the page: a timeout means a process DID accept and stalled, which
+ * the page's words would misdescribe. Everything else, and anything after
+ * the response started, is `handleProxyError` exactly as for every other
+ * request. Still a 502: the status is the contract.
+ */
+export function handleNavigationProxyError(
+	err: Error,
+	req: IncomingMessage,
+	res: ServerResponse,
+	port: number,
+): void {
+	if (res.headersSent || (err as NodeJS.ErrnoException).code !== "ECONNREFUSED") {
+		handleProxyError(err, req, res);
+		return;
+	}
+	logger.warn(`[port-dispatcher] proxy error: ${err.message}`);
+	res.writeHead(502, {
+		"Content-Type": "text/html; charset=utf-8",
+		"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+		"Cache-Control": "no-store",
+		"X-Content-Type-Options": "nosniff",
+	});
+	res.end(nothingListensPage(port));
+}
+
 /**
  * `proxy.on("proxyRes")` handler — releases the upstream idle timeout for
  * long-lived streaming responses (#408). Exported for direct unit coverage
@@ -530,14 +607,17 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 		parsed: ParsedHost,
 		cookieHeader: string | undefined,
 		secFetchSite: string | undefined,
-	): Promise<{ status: 200; containerName: string } | { status: 401 | 403 | 404 }> {
+	): Promise<
+		{ status: 200; containerName: string; isPublic: boolean } | { status: 401 | 403 | 404 }
+	> {
 		const target = await lookup(parsed.sessionId, parsed.containerPort);
 		if (!target) return { status: 404 };
 		// Public ports skip auth entirely (webhook / OAuth-callback shape),
 		// which are cross-site by nature and carry no credential to steal —
 		// so the Fetch-metadata gate below would wrongly break them. Return
 		// before it.
-		if (target.isPublic) return { status: 200, containerName: target.containerName };
+		if (target.isPublic)
+			return { status: 200, containerName: target.containerName, isPublic: true };
 		// Fetch-metadata CSRF defence (#302). The Origin allowlist in the
 		// callers allows a MISSING `Origin` (for legit non-browser callers),
 		// but a cross-site `<img>` / `<script>` / link-click navigation from
@@ -557,7 +637,7 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 		const payload = verify(token ?? undefined);
 		if (!payload) return { status: 401 };
 		if (payload.sub !== target.ownerUserId) return { status: 403 };
-		return { status: 200, containerName: target.containerName };
+		return { status: 200, containerName: target.containerName, isPublic: false };
 	}
 
 	// `Sec-Fetch-Site` is single-valued, but Node types header values as
@@ -643,10 +723,23 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 				// Host header" otherwise, breaking the most common
 				// public-port use case (running a dev server inside the
 				// session). PR #223 round 9 NIT.
-				proxy.web(req, res, {
+				const options = {
 					target: `http://${result.containerName}:${parsed.containerPort}`,
 					changeOrigin: true,
-				});
+				};
+				// A private port's navigation, already authorised, gets the
+				// «Nada escucha» page instead of the plain-text 502 (#149).
+				// http-proxy calls a per-request callback INSTEAD of emitting
+				// `error`, so every other request keeps `handleProxyError`.
+				// Public ports never get it: an unauthenticated caller learns
+				// nothing new about the session from the dispatcher.
+				if (!result.isPublic && isNavigation(req)) {
+					proxy.web(req, res, options, (err) =>
+						handleNavigationProxyError(err, req, res, parsed.containerPort),
+					);
+				} else {
+					proxy.web(req, res, options);
+				}
 			})
 			.catch((err) => {
 				logger.error(`[port-dispatcher] dispatch failed: ${(err as Error).message}`);

@@ -54,6 +54,9 @@ export interface RouteContext {
 	// ACP agents. Always wired in production; optional for the same reason
 	// (then a session create carrying `acpAgent` is refused).
 	acp?: AcpAgents;
+	// Validated `PORT_PROXY_BASE_DOMAIN` (#149): GET /sessions/:id/ports
+	// answers each port's `url` from it, `null` when unset/absent.
+	portProxyBaseDomain?: string | null;
 }
 
 // Exported so wsHandler can apply the same upper bound when validating
