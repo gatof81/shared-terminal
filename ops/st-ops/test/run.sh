@@ -930,6 +930,10 @@ rm "$T/ledger-gap"
 touch "$T/ledger-fail"
 rd_case "ledger read fails" LEDGER_VERSION "could not read schema_migrations"
 rm "$T/ledger-fail"
+mv "$H/ws/.backups" "$T/backups.bak"; mkdir -p "$H/ws/.backups/st-control-x"
+expect_rc 0 "release-data with no backup" st qa release-data
+expect_out "^LOCAL_BACKUPS=none$" "no backup: none"
+rm -r "$H/ws/.backups"; mv "$T/backups.bak" "$H/ws/.backups"
 # Pins: no stale exception is the word none; NO-GO is a value; a broken gate is unknown.
 sed -i 's/"staleExceptions":\[.*\]}/"staleExceptions":[]}/' "$T/pins.json"
 expect_rc 0 "release-data with no stale exception" st qa release-data

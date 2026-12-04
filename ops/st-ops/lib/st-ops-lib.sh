@@ -705,7 +705,8 @@ print("v%d" % v)
 ' "$d/manifest.json" 2>/dev/null) || s=no-manifest
 				list+=("$(basename "$d"):$s")
 			done
-			rd_put LOCAL_BACKUPS "$(IFS=,; echo "${list[*]}")"
+			# Like PINS_STALE: an empty list is the word none, never an empty value.
+			if ((${#list[@]})); then rd_put LOCAL_BACKUPS "$(IFS=,; echo "${list[*]}")"; else rd_put LOCAL_BACKUPS none; fi
 		else
 			rd_unknown LOCAL_BACKUPS "no $WR/.backups"
 		fi
