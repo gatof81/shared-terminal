@@ -490,6 +490,104 @@ export function awaitsOwner(t: AcpTask): boolean {
 	return t.status === "review" && t.reviewer === null;
 }
 
+// ── Tablero B: one word per card, «Te esperan» ─────────────────────────────
+
+export type WordTone = "warn" | "err" | "busy" | "off";
+export interface TaskWord {
+	text: string;
+	tone: WordTone;
+}
+
+/** The root's own budget is spent (a goal's is said in its stripe, a loose root's on its card). */
+function rootSpent(t: AcpTask): boolean {
+	return t.parentId === null && t.budget?.exhausted === true;
+}
+
+/**
+ * A task's one word (DESIGN.md STA-15): the first that applies, in this
+ * order — what waits for the person, what went wrong, what is in course, what
+ * waits for something else. Null: the column already says it.
+ */
+export function taskWord(t: AcpTask, b: Board): TaskWord | null {
+	const list = t.activity ?? [];
+	const has = (k: TaskActivity["kind"]) => list.some((a) => a.kind === k);
+	const open = t.status !== "done";
+	if (has("waitOwner")) return { text: "espera tu respuesta", tone: "warn" };
+	if (awaitsOwner(t)) return { text: "espera tu aprobación", tone: "warn" };
+	if (has("uncertain")) return { text: "ejecución interrumpida", tone: "err" };
+	if (open && (t.taskBudget?.exhausted || rootSpent(t)))
+		return { text: "sin presupuesto", tone: "warn" };
+	if (t.contradiction) return { text: "terminada con actividad", tone: "err" };
+	if (open && t.blockedReason) return { text: "bloqueada", tone: "err" };
+	if (has("running")) return { text: "trabajando", tone: "busy" };
+	if (has("queued")) return { text: "en cola", tone: "busy" };
+	if (open) {
+		// The row on the board is newer than what the last read said of it (as flags()).
+		const dep = (t.dependencies ?? []).find((d) => {
+			const status = b.tasks.get(d.taskId)?.status ?? d.status;
+			return status !== null && status !== "done";
+		});
+		if (dep) return { text: `espera a #${dep.taskId}`, tone: "off" };
+		if ((t.links ?? []).some((l) => l.kind === "external"))
+			return { text: "espera algo externo", tone: "off" };
+	}
+	// A goal's work runs in its tasks: its own silence says nothing (the mockups' stripes).
+	if (t.status === "doing" && !goalIds(b).has(t.id)) return { text: "sin actividad", tone: "off" };
+	return null;
+}
+
+export type WaitKind = "question" | "approval" | "interrupted" | "budget";
+export interface WaitItem {
+	kind: WaitKind;
+	task: AcpTask;
+	/** The question or the interruption. */
+	activity?: TaskActivity;
+	/** Which budget is spent: the root's (`goal`) or the task's own. */
+	budget?: "goal" | "task";
+}
+
+const WAIT_ORDER: readonly WaitKind[] = ["question", "approval", "interrupted", "budget"];
+
+/**
+ * What waits for the person on the board read so far (DESIGN.md STA-15):
+ * one row per thing, not per task — by kind, then oldest first, then by id.
+ */
+export function waitingItems(b: Board): WaitItem[] {
+	const out: WaitItem[] = [];
+	const seenQ = new Set<number>();
+	const seenM = new Set<number>();
+	for (const t of b.tasks.values()) {
+		for (const a of t.activity ?? []) {
+			if (a.kind === "waitOwner" && a.questionId !== undefined && !seenQ.has(a.questionId)) {
+				seenQ.add(a.questionId);
+				out.push({ kind: "question", task: t, activity: a });
+			} else if (a.kind === "uncertain" && a.messageId !== undefined && !seenM.has(a.messageId)) {
+				seenM.add(a.messageId);
+				out.push({ kind: "interrupted", task: t, activity: a });
+			}
+		}
+		if (awaitsOwner(t)) out.push({ kind: "approval", task: t });
+		if (t.status === "done") continue;
+		if (rootSpent(t)) out.push({ kind: "budget", task: t, budget: "goal" });
+		if (t.taskBudget?.exhausted) out.push({ kind: "budget", task: t, budget: "task" });
+	}
+	const key = (w: WaitItem) => (w.activity ? (w.activity.since ?? "") : w.task.updatedAt);
+	const tie = (w: WaitItem) => w.activity?.questionId ?? w.activity?.messageId ?? 0;
+	return out.sort(
+		(x, y) =>
+			WAIT_ORDER.indexOf(x.kind) - WAIT_ORDER.indexOf(y.kind) ||
+			key(x).localeCompare(key(y)) ||
+			x.task.id - y.task.id ||
+			tie(x) - tie(y) ||
+			(x.budget === y.budget ? 0 : x.budget === "goal" ? -1 : 1),
+	);
+}
+
+/** «Te esperan»'s count: `N+` while there are open tasks not read. */
+export function waitCount(b: Board, n: number): string {
+	return b.nextOpen !== null ? `${n}+` : String(n);
+}
+
 /** A goal's budget of agent requests, in its stripe. */
 export function budgetText(b: TaskBudget | null): { text: string; spent: boolean } | null {
 	if (!b || b.limit === null) return null;

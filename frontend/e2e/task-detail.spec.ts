@@ -44,7 +44,9 @@ test.describe("task detail", () => {
 		const place = await page.locator(".tb-scroll").evaluate((e) => e.scrollTop);
 		await card(page, 41).locator(".tb-open").click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}/41$`));
-		await expect(page.locator(".tb-detail-title")).toHaveText("#41 Contraste de los chips de estado");
+		await expect(page.locator(".tb-detail-title")).toHaveText(
+			"#41 Contraste de los chips de estado",
+		);
 		await expect(page.locator(".tb-detail-title")).toBeFocused();
 		if (!app.mobile) await expect(card(page, 41)).toHaveClass(/is-open/);
 		await closeBtn(app, page).click();
@@ -102,9 +104,20 @@ test.describe("task detail", () => {
 		await d.getByRole("button", { name: /^Ver en el tema/ }).click();
 		await expect(page).toHaveURL(new RegExp(`/c/${CONV_IDS.backend}$`));
 		await page.goBack();
-		await d.getByRole("button", { name: "Abrir el trabajo oauth-callback en Herramientas" }).click();
+		await d
+			.getByRole("button", { name: "Abrir el trabajo oauth-callback en Herramientas" })
+			.click();
 		await expect(page).toHaveURL(/\/tools\/dev\/oauth-callback\/git$/);
 		expect(app.errors).toEqual([]);
+	});
+
+	test("«Ahora» names a run that outlived a reassignment", async ({ app, backend, page }) => {
+		await open(app, backend, `${BOARD}/21`);
+		const now = page.locator(DETAIL).locator(".tb-sec", { hasText: "Ahora" });
+		await expect(now).toContainText("@dev trabajando");
+		await expect(now).not.toContainText("antes de la reasignación");
+		backend.updateTask(21, { assignee: "arq" });
+		await expect(now).toContainText("@dev sigue con una ejecución de antes de la reasignación");
 	});
 
 	test("a goal: its budget and its tasks by state; into one and up again", async ({
@@ -301,8 +314,7 @@ test.describe("task detail", () => {
 		await expect(page.locator(".ps-goal-pill")).toBeVisible();
 		await page.waitForTimeout(300);
 		// The case is real where rows above grew; the reader's row stays put.
-		if (app.mobile)
-			expect(await thread.evaluate((t) => t.scrollHeight)).toBeGreaterThan(before);
+		if (app.mobile) expect(await thread.evaluate((t) => t.scrollHeight)).toBeGreaterThan(before);
 		expect(Math.abs((await top()) - 20)).toBeLessThanOrEqual(1);
 	});
 

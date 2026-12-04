@@ -1,5 +1,5 @@
 // taskParts.ts — the pieces the board's cards and a task's detail draw alike
-// (4B): an agent's name, a task's signals, its lines of «Ahora».
+// (4B): an agent's name, a task's link and id, its signals and lines of «Ahora».
 
 import { openInbox } from "./acpInbox.js";
 import { inboxNow } from "./acpInboxStore.js";
@@ -75,15 +75,10 @@ export function flagEl(f: Flag): HTMLElement {
 	return line;
 }
 
-/** «Espera tu aprobación», with the one action on a card's face. */
-export function approveEl(run?: () => void): HTMLElement {
+/** «Espera tu aprobación» (a detail's flags; its action is «Aprobar · Terminado»). */
+export function approveEl(): HTMLElement {
 	const line = el("div", "tb-flag is-approve");
 	line.append(el("span", undefined, "Espera tu aprobación"));
-	if (run) {
-		const b = button("Aprobar", "btn sm tb-approve", run);
-		b.dataset.focus = "approve";
-		line.append(b);
-	}
 	return line;
 }
 
@@ -119,16 +114,6 @@ export function kebab(label: string, run: (opener: HTMLElement) => void): HTMLBu
 	b.setAttribute("aria-haspopup", "menu");
 	b.dataset.focus = "kebab";
 	return b;
-}
-
-/** The signals, or null with nothing to say. */
-export function signalsEl(s: Signals, approve?: () => void): HTMLElement | null {
-	if (!s.flags.length && !s.lines.length && !s.approve) return null;
-	const box = el("div", "tb-signals");
-	for (const f of s.flags) box.append(flagEl(f));
-	for (const l of s.lines) box.append(activityEl(l));
-	if (s.approve) box.append(approveEl(approve));
-	return box;
 }
 
 /**
@@ -174,7 +159,7 @@ function asked(l: ActivityLine): string {
 }
 
 /** The interruption's review, with the row Pendientes holds (else Pendientes itself). */
-function review(messageId: number, opener: HTMLElement): void {
+export function review(messageId: number, opener: HTMLElement): void {
 	const m = inboxNow()?.action.interrupted.find((x) => x.id === messageId);
 	if (m)
 		openReview(m, {
@@ -211,18 +196,4 @@ export function taskLink(projectId: string, id: number, title: string): HTMLAnch
 
 export function idEl(id: number): HTMLElement {
 	return el("span", "tb-id", `#${id}`);
-}
-
-/** One more fact of a meta line; its separator wraps with it. */
-export function metaPart(line: HTMLElement, ...nodes: Array<Node | string>): void {
-	const part = el("span", "tb-meta-part");
-	if (line.childNodes.length) part.append(sep());
-	part.append(...nodes);
-	line.append(part);
-}
-
-function sep(): HTMLElement {
-	const s = el("span", "tb-sep", " · ");
-	s.setAttribute("aria-hidden", "true");
-	return s;
 }

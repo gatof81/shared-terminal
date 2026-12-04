@@ -288,8 +288,6 @@ test.describe("terminal invariant", () => {
 			return e.scrollTop;
 		});
 		expect(place).toBe(200);
-		await page.getByRole("button", { name: "Cómo se lee el tablero" }).click();
-		await page.keyboard.press("Escape");
 		if (app.mobile) await page.locator("#header-project .ps-back").click();
 		await page.locator(".rail-conv", { hasText: "Optimización de CI" }).click();
 		await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");

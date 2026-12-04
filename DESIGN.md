@@ -480,6 +480,27 @@ Siete palabras fijas, en este orden de prioridad (`acpModel.teamState`), siempre
 
 No se agrega una palabra sin una decisión en §15. «Pensando», «transmitiendo» o «usando una herramienta» no son estados: la actividad va en la línea de actividad del hilo.
 
+### `STA-15` Estado de una tarea en el tablero (DEC-31)
+
+Una tarjeta del tablero lleva a lo sumo una palabra, la primera que aplica, en este orden (`taskModel.taskWord`), siempre con su tono y con la forma de un chip `bare`:
+
+| Palabra | Tono | Significa |
+|---|---|---|
+| espera tu respuesta | `warn` | una pregunta abierta, hecha mientras se trabajaba en la tarea |
+| espera tu aprobación | `warn` | está en revisión y no tiene revisor: la aprueba la persona |
+| ejecución interrumpida | `err` | una ejecución de la tarea se cortó y nadie la revisó |
+| sin presupuesto | `warn` | se gastaron los pedidos entre agentes; solo la persona amplía |
+| terminada con actividad | `err` | dice Terminado, pero algo sigue corriendo, en cola o abierto |
+| bloqueada | `err` | alguien la declaró bloqueada |
+| trabajando | `busy` | corre un mensaje de la tarea |
+| en cola | `busy` | un mensaje de la tarea espera turno |
+| espera a #N | `off` | depende de una tarea sin terminar |
+| espera algo externo | `off` | espera algo que el sistema no ve |
+| sin actividad | `off` | dice En progreso, pero nada corre ni espera |
+
+Sin palabra: Por hacer sin señales, En revisión con revisor y Terminado. La columna ya lo dice.
+La palabra no cambia el borde ni el fondo de la tarjeta. El porqué y la línea completa («@dev trabajando en "tema" desde 10:11») van en el detalle, en «Ahora». No se agrega una palabra sin una decisión en §15.
+
 ---
 
 ## 8. Navegación
@@ -567,7 +588,7 @@ No se agrega una palabra sin una decisión en §15. «Pensando», «transmitiend
 Lo que cada patrón garantiza, sea cual sea la pantalla. El e2e con parámetros que lo recorre lo escribe @qa.
 
 - `A11Y-10` **Diálogo modal** (CMP-4): `role="dialog"`, `aria-modal="true"` y nombre por su título; el foco entra al primer control (o al campo) y queda atrapado; Escape y el fondo cierran solo el de arriba; al cerrar, el foco vuelve al que lo abrió; lo cubierto es `inert`. Lo verifica: `e2e/dialogs.spec.ts`.
-- `A11Y-11` **Menú de acciones** (CMP-5): el botón lleva `aria-haspopup="menu"` y `aria-expanded`; ítems `role="menuitem"`; ↑↓ recorren, Inicio/Fin van a los extremos, Enter activa, Escape cierra y devuelve el foco al botón; un ítem deshabilitado se anuncia con su razón. `actionMenu.ts` pone `aria-haspopup="menu"` si el botón no trae uno (no pisa el `"dialog"` de la leyenda del Tablero) y `aria-expanded` en toda apertura, anclada, hoja o centrada. Lo verifica: `components/actionMenu.test.ts`, `e2e/actions.spec.ts`.
+- `A11Y-11` **Menú de acciones** (CMP-5): el botón lleva `aria-haspopup="menu"` y `aria-expanded`; ítems `role="menuitem"`; ↑↓ recorren, Inicio/Fin van a los extremos, Enter activa, Escape cierra y devuelve el foco al botón; un ítem deshabilitado se anuncia con su razón. `actionMenu.ts` pone `aria-haspopup="menu"` si el botón no trae uno (no pisa el que ya trae) y `aria-expanded` en toda apertura, anclada, hoja o centrada. Lo verifica: `components/actionMenu.test.ts`, `e2e/actions.spec.ts`.
 - `A11Y-12` **Segmentado** (CMP-9): si cambia de panel, `tablist` / `tab` con `aria-selected` y `aria-controls`, Tab entra solo a la pestaña elegida y ←→ cambian; si cambia de modo, botones con `aria-pressed`. Lo verifica: `e2e/inbox-tabs.spec.ts`.
 - `A11Y-13` **Lista de sugerencias** (menú `@` del compositor; DEC-27): el campo sigue siendo un `textbox` de varias líneas, con `aria-autocomplete="list"`. Mientras la lista está abierta, lleva `aria-controls` y `aria-activedescendant`, sin `aria-expanded`. La lista es `listbox` con `option` y `aria-selected`. ↑↓ mueven sin sacar el foco del campo, Enter o Tab eligen y Escape cierra solo la lista. Un `role="status"` oculto dice cuántas sugerencias hay. Lo verifica: `e2e/acp-composer.spec.ts`, `e2e/a11y.spec.ts` (la lista abierta).
 - `A11Y-14` **Mensaje de estado**: un cambio que la persona tiene que saber sin mover el foco va a una región `role="status"` (o `role="alert"` si es un error que bloquea) que ya existe en la página antes del cambio; el texto se reemplaza, no se acumula. Lo verifica: `e2e/a11y.spec.ts`; sin test de anuncio.
@@ -703,6 +724,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-28 | 2026-12-03 | vigente | Eliminar un archivo de la Biblioteca no pide confirmación: lo dice un toast con «Deshacer» (CMP-6). «Liberar espacio», que es irreversible, confirma escribiendo la cantidad (DEC-2) | Con «Eliminados» y «Restaurar», borrar se deshace en un toque, y CMP-14 no confirma lo que se deshace en un toque | @designer (#894, Adjuntos II), @architect; informado al owner |
 | DEC-29 | 2026-12-04 | vigente | Búsqueda global con Ctrl/⌘+K, salvo Ctrl+K con el foco en el terminal (Linux, Windows): ahí es del shell. También `/` fuera de un campo. Ctrl/⌘+F en un tema queda pendiente de decisión del owner: hasta entonces, solo el botón | INV-3: nada le quita al terminal sus teclas; tomar Ctrl+F es tomar un atajo del navegador | @designer (#141 §0) |
 | DEC-30 | 2026-12-04 | vigente | Resumen (`#/overview`) es «ahora» y va en vivo; las métricas de un período van aparte y a pedido. En el escritorio Resumen ocupa el área vacía de `#/`; en el teléfono la lista sigue siendo la entrada y «Resumen» es su primera fila. La concurrencia de un agente se dice «2 de 2 a la vez», nunca «slots» | Si se mezclan, Resumen tarda; «slot» es jerga interna (TYP-7) | r4-design (#148), @architect (O-1) |
+| DEC-31 | 2026-12-04 | vigente | Tablero B: una palabra por tarjeta (STA-15), una franja «Te esperan» arriba, tarjetas de título + una línea, sin «Cómo se lee» | Con presbicia, el tablero no se leía: lo que esperaba a la persona quedaba repartido en tres columnas y fuera de la pantalla, y cada tarjeta tenía hasta 9 renglones y 5 colores | owner (#4768), #174, #180 |
 
 ---
 
