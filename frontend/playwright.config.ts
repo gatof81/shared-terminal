@@ -93,15 +93,20 @@ export default defineConfig({
 			// WebKit on a phone, for what Safari on the owner's iPhone would do
 			// differently (#151). Playwright's WebKit is not Safari on iOS: it
 			// does not report itself as one and lacks some of its CSS. A subset,
-			// not the whole suite (measured: 1.76× the mobile project's time):
-			// the terminal invariant, Pendientes, the topic's thread and
-			// composer, dialogs, notifications and attachments. No screenshots
-			// (no WebKit baselines). The Chromium flags of `use.launchOptions`
-			// do not apply to WebKit: fixtures.ts turns WebGL off there.
+			// not the whole suite (measured in CI, 2026-12-04: the whole suite
+			// is 466 tests and 10.5 min of wall time on 4 workers, 6× this
+			// subset, and 7 of its failures are the engine or the harness, not
+			// the app — #151): what a phone's touch and keyboard decide — the
+			// terminal invariant, the soft keyboard, the phone's chrome and
+			// 44-px targets, Pendientes, the topic's thread and composer,
+			// dialogs, notifications, attachments and selection by tap. No
+			// screenshots (no WebKit baselines). The Chromium flags of
+			// `use.launchOptions` do not apply to WebKit: fixtures.ts turns
+			// WebGL off there.
 			name: "webkit",
 			grepInvert: /@any-viewport/,
 			testMatch:
-				/(terminal-invariant|inbox-tabs|interrupts|acp-topic-thread|acp-composer|dialogs|notifications|shared-attach|selection-touch)\.spec\.ts/,
+				/(terminal-invariant|keyboard|phone-chrome|controls|inbox-tabs|interrupts|acp-topic-thread|acp-composer|dialogs|notifications|shared-attach|selection-touch|files-select)\.spec\.ts/,
 			use: {
 				...devices["iPhone 13"],
 				viewport: { width: 390, height: 844 },
