@@ -12,7 +12,7 @@
   padding: 0.25rem 0.5rem 0.5rem;
 }
 #observable-section-title {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -20,7 +20,7 @@
   padding: 0.4rem 0.6rem 0.3rem;
 }
 .observable-owner {
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 /* The drawer's "Account" row: where the user menu opens under 400 px
@@ -38,7 +38,7 @@
   justify-content: flex-start;
 }
 #sidebar-user-display {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   color: var(--c-ok);
 }
 
@@ -105,7 +105,7 @@
   gap: 0.1rem;
 }
 .session-name {
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -115,7 +115,7 @@
    they update; muted colour so the name stays the primary read. */
 .session-usage {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -137,7 +137,7 @@
 .session-action-btn {
   background: transparent;
   border: none;
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
   padding: 2px 4px;
   border-radius: var(--radius-xs);
@@ -187,7 +187,7 @@
   background: transparent;
   border: none;
   color: var(--c-muted);
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
   line-height: 1;
   cursor: pointer;
   padding: 2px 5px;
@@ -215,7 +215,7 @@
   text-overflow: ellipsis;
 }
 .session-agent-tag {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   color: var(--c-accent);
   flex-shrink: 0;
   max-width: 9rem;
@@ -227,7 +227,7 @@
   align-items: center;
   gap: 0.25rem;
   flex-shrink: 0;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 /* The rail's tones (.rail-row-sub): the dot on the face carries the colour,

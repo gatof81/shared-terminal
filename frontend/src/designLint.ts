@@ -2,8 +2,9 @@
 //
 // Pure: strings in, findings out (scripts/lint-design.ts reads the files).
 // Two checks, each finding with its rule's ID and WHY:
-//   1. In frontend/src/styles/*.css: a colour literal (COL-1), a font-size in
-//      px (TYP-2) or a literal font family (TYP-1) — except what DESIGN.md
+//   1. In frontend/src/styles/*.css: a colour literal (COL-1), a font-size
+//      that is not a --fs-* token (TYP-2; one under 13 px says so) or a
+//      literal font family (TYP-1) — except what DESIGN.md
 //      §18's «Excepciones del chequeo lint:design» table allows, read from
 //      DESIGN.md itself (never copied here). A `deuda` row allows up to its
 //      maximum; a file under it gets a warning that the row can come down.
@@ -35,7 +36,7 @@ const RULES: readonly DesignRule[] = ["COL-1", "TYP-1", "TYP-2"];
 export const WHY: Record<DesignRule, string> = {
 	"COL-1": "un color literal no sigue a los tokens (§4): usá un --c-*",
 	"TYP-1": "una familia literal se aparta de --font-ui / --font-mono (§3): usá el token",
-	"TYP-2": "un font-size en px no escala con «Tamaño del texto» (§3): usá un --fs-* o rem",
+	"TYP-2": "un font-size fuera de la escala (§3): usá un --fs-*",
 };
 
 const HEADING = "### Excepciones del chequeo `lint:design`";
@@ -164,12 +165,36 @@ function colourLiterals(prop: string, value: string): number {
 	return n;
 }
 
-/** A font-size in px: the property, or the size of a `font` shorthand. */
-function pxFontSize(prop: string, value: string): boolean {
-	const v = withoutVars(value);
-	if (prop === "font-size") return /\d(?:\.\d+)?px\b/.test(v);
-	if (prop === "font") return /(?:^|\s)\d*\.?\d+px(?:\/|\s|$)/.test(v);
-	return false;
+const SIZE_KEYWORDS = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
+/** 13 px: --fs-xs at «Tamaño del texto» Normal, the floor (TYP-2). */
+const FLOOR_PX = 13;
+
+/**
+ * A font-size off the scale (TYP-2): anything but a --fs-* token, a global
+ * keyword or 0 (text hidden on purpose) — px, rem, em, %, a keyword like
+ * `smaller`, a calc(), another custom property. In a `font` shorthand, a
+ * literal size. Returns null when it follows the scale, else whether the
+ * literal lands under 13 px (rem/em/% read against 16 px; a relative size
+ * that can only be judged in context counts as under).
+ */
+function offScaleFontSize(prop: string, value: string): { under: boolean } | null {
+	const v = value.replace(/\s*!important\s*$/i, "").trim();
+	if (prop === "font") {
+		const m = withoutVars(v).match(/(?:^|\s)(\d*\.?\d+)(px|rem|em|%)(?:\/|\s|$)/);
+		return m ? { under: underFloor(Number(m[1]), m[2]!) } : null;
+	}
+	if (prop !== "font-size") return null;
+	if (/^var\(--fs-[a-z]+(?:\s*,[^()]*)?\)$/.test(v)) return null;
+	if (SIZE_KEYWORDS.has(v.toLowerCase()) || /^0(?:\.0*)?$/.test(v)) return null;
+	const m = v.match(/^(\d*\.?\d+)(px|rem|em|%)$/);
+	return { under: m ? underFloor(Number(m[1]), m[2]!) : true };
+}
+
+function underFloor(n: number, unit: string): boolean {
+	const px = unit === "px" ? n : unit === "%" ? (n / 100) * 16 : n * 16;
+	// em and % depend on the parent: under the floor whenever they shrink.
+	if (unit === "em" || unit === "%") return n < (unit === "%" ? 100 : 1);
+	return px < FLOOR_PX;
 }
 
 /** A family written out instead of --font-ui / --font-mono. */
@@ -199,7 +224,14 @@ export function cssFindings(file: string, css: string): Finding[] {
 				message: `${WHY[rule]} — \`${d.prop}: ${d.value}\``,
 			});
 		for (let k = colourLiterals(d.prop, d.value); k > 0; k--) add("COL-1");
-		if (pxFontSize(d.prop, d.value)) add("TYP-2");
+		const size = offScaleFontSize(d.prop, d.value);
+		if (size)
+			out.push({
+				file,
+				line: d.line,
+				rule: "TYP-2",
+				message: `${WHY["TYP-2"]}${size.under ? "; además queda por debajo de 13 px (--fs-xs), el piso" : ""} — \`${d.prop}: ${d.value}\``,
+			});
 		if (literalFamily(d.prop, d.value)) add("TYP-1");
 	}
 	return out;

@@ -74,12 +74,33 @@ describe("cssFindings", () => {
 		).toEqual(["2:COL-1", "3:COL-1", "4:COL-1"]);
 	});
 
-	it("a font-size in px, also in the font shorthand; rem and tokens pass", () => {
+	it("a font-size off the scale (px, rem, em, %, keywords, other vars), also in the font shorthand; tokens, keywords and 0 pass", () => {
 		expect(
 			rules(`.a { font-size: 12px; }
 .b { font: 15px/22px var(--font-ui); }
-.c { font-size: var(--fs-s); font: 600 0.9rem/1.3 var(--font-ui); }`),
-		).toEqual(["1:TYP-2", "2:TYP-2"]);
+.c { font-size: var(--fs-s); font: 600 var(--fs-m)/1.3 var(--font-ui); }
+.d { font-size: 0.9rem; }
+.e { font-size: 0.85em; }
+.f { font-size: smaller; }
+.g { font-size: var(--x); }
+.h { font-size: var(--fs-xs, 0.8125rem); font-size: var(--fs-base) !important; }
+.i { font-size: inherit; font-size: 0; }
+.j { font: 600 0.9rem/1.3 var(--font-ui); }`),
+		).toEqual(["1:TYP-2", "2:TYP-2", "4:TYP-2", "5:TYP-2", "6:TYP-2", "7:TYP-2", "10:TYP-2"]);
+	});
+
+	it("says when a size lands under the 13 px floor (#175)", () => {
+		const under = (css: string) =>
+			cssFindings("x.css", css).map((f) => f.message.includes("por debajo de 13 px"));
+		expect(
+			under(`.a { font-size: 0.75rem; }
+.b { font-size: 0.9rem; }
+.c { font-size: 12px; }
+.d { font-size: 15px; }
+.e { font-size: 0.8em; }
+.f { font-size: 1.2em; }
+.g { font-size: smaller; }`),
+		).toEqual([true, false, true, false, true, false, true]);
 	});
 
 	it("a literal family; a token, its fallback and inherit pass", () => {

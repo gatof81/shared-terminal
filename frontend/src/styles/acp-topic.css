@@ -59,7 +59,7 @@
 .acp-chip-stack .acp-avatar {
 	width: 20px;
 	height: 20px;
-	font-size: 0.65625rem;
+	font-size: var(--fs-xs);
 }
 /* A long @name ends in «…» (its whole name in the chip's title). */
 .acp-chip-name {
@@ -149,7 +149,7 @@ html[data-kb="open"] .acp-to-notes {
 		background: transparent;
 		color: var(--c-muted);
 		font: inherit;
-		font-size: 0.72rem;
+		font-size: var(--fs-xs);
 		text-align: left;
 		white-space: nowrap;
 		overflow: hidden;
@@ -228,11 +228,11 @@ html[data-kb="open"] .acp-to-notes {
 	min-width: 0;
 }
 .acp-mention-name {
-	font-size: 0.86rem;
+	font-size: var(--fs-s);
 	font-weight: 600;
 }
 .acp-mention-sub {
-	font-size: 0.74rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -293,7 +293,7 @@ button.acp-work-chip {
 	align-items: baseline;
 	column-gap: 7px;
 	row-gap: 2px;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	line-height: 20px;
 	color: var(--c-text-2);
 }
@@ -370,7 +370,7 @@ button.acp-work-chip {
 	background: transparent;
 	color: var(--c-muted);
 	font: inherit;
-	font-size: 1rem;
+	font-size: var(--fs-base);
 	line-height: 1;
 	cursor: pointer;
 }
@@ -429,7 +429,7 @@ button.acp-work-chip {
 }
 .acp-rs-note {
 	grid-column: 3;
-	font-size: 0.76rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-link {
@@ -474,7 +474,7 @@ button.acp-work-chip {
 	background: rgba(var(--c-ok-rgb), 0.08);
 	color: var(--c-ok);
 	font: inherit;
-	font-size: 0.78rem;
+	font-size: var(--fs-xs);
 }
 button.acp-rs-check {
 	cursor: pointer;
@@ -526,7 +526,7 @@ button.acp-rs-check {
 /* A late answer's reference at the end: no text of its own. */
 .acp-late {
 	padding: 2px 10px;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 	text-align: center;
 }
@@ -535,12 +535,12 @@ button.acp-rs-check {
 	flex-wrap: wrap;
 	justify-content: center;
 	gap: 4px 8px;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-topic-note > .acp-details {
 	text-align: center;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 }
 .acp-topic-note > .acp-rs-list {
 	align-items: center;
@@ -653,7 +653,7 @@ button.acp-rs-check {
 	gap: 8px;
 }
 .acp-inbox-scope {
-	font-size: 0.78rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-inbox-body {
@@ -671,7 +671,7 @@ button.acp-rs-check {
 }
 .acp-inbox-none {
 	margin: 4px 0;
-	font-size: 0.86rem;
+	font-size: var(--fs-s);
 	color: var(--c-muted);
 }
 .acp-ib-item {
@@ -697,7 +697,7 @@ button.acp-rs-check {
 	min-width: 0;
 }
 .acp-ib-where {
-	font-size: 0.76rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-ib-item.is-interrupted .acp-ib-where::before,
@@ -716,7 +716,7 @@ button.acp-rs-check {
 }
 .acp-ib-what {
 	margin: 3px 0 0;
-	font-size: 0.88rem;
+	font-size: var(--fs-s);
 	overflow-wrap: anywhere;
 }
 .acp-ib-acts {
@@ -748,7 +748,7 @@ button.acp-rs-check {
 	background: none;
 	color: var(--c-text-2);
 	font: inherit;
-	font-size: 0.82rem;
+	font-size: var(--fs-xs);
 	white-space: nowrap;
 	cursor: pointer;
 	display: flex;
@@ -796,7 +796,7 @@ button.acp-rs-check {
 	flex: 1;
 	min-width: 0;
 	margin: 0;
-	font-size: 0.86rem;
+	font-size: var(--fs-s);
 	font-weight: 600;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -810,7 +810,7 @@ button.acp-rs-check {
 	background: none;
 	color: var(--c-accent);
 	font: inherit;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	cursor: pointer;
 }
 .acp-ib-tasks {
@@ -819,7 +819,7 @@ button.acp-rs-check {
 	gap: 8px;
 	padding: 8px 0;
 	border-bottom: 1px solid var(--c-border-soft);
-	font-size: 0.86rem;
+	font-size: var(--fs-s);
 }
 .acp-ib-tasks-icon {
 	display: inline-flex;
@@ -840,12 +840,12 @@ button.acp-rs-check {
 	column-gap: 8px;
 }
 .acp-ib-topictitle {
-	font-size: 0.88rem;
+	font-size: var(--fs-s);
 	font-weight: 600;
 	overflow-wrap: anywhere;
 }
 .acp-ib-topicmeta {
-	font-size: 0.76rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-ib-topicacts {
@@ -855,7 +855,7 @@ button.acp-rs-check {
 }
 .acp-inbox-note {
 	margin: 12px 0 0;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 
@@ -876,7 +876,7 @@ button.acp-rs-check {
 	background: none;
 	color: var(--c-accent);
 	font: inherit;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	cursor: pointer;
 }
 .acp-inbox-more:disabled {
@@ -889,7 +889,7 @@ button.acp-rs-check {
 }
 .acp-ib-quote {
 	margin: 2px 0 0;
-	font-size: 0.82rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 	white-space: nowrap;
 	overflow: hidden;
@@ -909,7 +909,7 @@ button.acp-rs-check {
 	padding: 0 8px;
 	border: 1px solid var(--c-border);
 	border-radius: 999px;
-	font-size: 0.74rem;
+	font-size: var(--fs-xs);
 	color: var(--c-text-2);
 	white-space: nowrap;
 }
@@ -935,7 +935,7 @@ button.acp-rs-check {
 }
 .acp-ib-status {
 	margin: 4px 0 0;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-ib-status:empty {
@@ -952,7 +952,7 @@ button.acp-rs-check {
 }
 .acp-ib-onebyone summary {
 	min-height: 28px;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 	cursor: pointer;
 }
@@ -968,7 +968,7 @@ button.acp-rs-check {
 }
 .acp-ib-batch-text {
 	margin: 0;
-	font-size: 0.86rem;
+	font-size: var(--fs-s);
 }
 .acp-ib-batch-text:focus {
 	outline: none;
@@ -1020,14 +1020,14 @@ button.acp-rs-check {
 }
 .acp-review-sub {
 	margin: 0 0 8px;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-review-quote {
 	margin: 0 0 10px;
 	padding: 4px 10px;
 	border-left: 3px solid var(--c-border);
-	font-size: 0.9rem;
+	font-size: var(--fs-s);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	max-height: 8.5em;
@@ -1038,7 +1038,7 @@ button.acp-rs-check {
 	grid-template-columns: auto minmax(0, 1fr);
 	gap: 4px 12px;
 	margin: 0 0 10px;
-	font-size: 0.84rem;
+	font-size: var(--fs-xs);
 }
 .acp-review-facts dt {
 	color: var(--c-muted);
@@ -1055,12 +1055,12 @@ button.acp-rs-check {
 	border: 1px solid rgba(var(--c-accent-rgb), 0.35);
 	border-radius: var(--radius-s);
 	background: var(--c-accent-bg);
-	font-size: 0.86rem;
+	font-size: var(--fs-s);
 }
 .acp-review-reco-head {
 	display: block;
 	margin-bottom: 4px;
-	font-size: 0.72rem;
+	font-size: var(--fs-xs);
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
 	color: var(--c-accent);
@@ -1074,7 +1074,7 @@ button.acp-rs-check {
 }
 .acp-review-tech {
 	margin-top: 4px;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-review-tech summary {
@@ -1104,11 +1104,11 @@ button.acp-rs-check {
 	padding: 8px 10px;
 	border-radius: var(--radius-s);
 	background: var(--c-surface-2);
-	font-size: 0.86rem;
+	font-size: var(--fs-s);
 }
 .acp-review-muted {
 	margin: 4px 0;
-	font-size: 0.82rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-review-tools,
@@ -1124,7 +1124,7 @@ button.acp-rs-check {
 }
 .acp-review-status {
 	margin: 0 0 8px;
-	font-size: 0.82rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-review-status:empty {
@@ -1133,7 +1133,7 @@ button.acp-rs-check {
 .acp-review-requeue {
 	padding-top: 8px;
 	border-top: 1px solid var(--c-border);
-	font-size: 0.86rem;
+	font-size: var(--fs-s);
 }
 .acp-review-requeue summary {
 	cursor: pointer;
@@ -1231,7 +1231,7 @@ button.acp-rs-check {
 	min-height: 44px;
 	padding: 0 14px 0 10px;
 	font: inherit;
-	font-size: 0.85rem;
+	font-size: var(--fs-s);
 	text-align: left;
 	color: var(--c-text);
 	background: var(--c-surface-2);
@@ -1311,7 +1311,7 @@ button.acp-rs-check {
 	background: var(--c-bg);
 	color: var(--c-text);
 	font: inherit;
-	font-size: 0.9rem;
+	font-size: var(--fs-s);
 	line-height: 1.4;
 	resize: none;
 	overflow-y: auto;
@@ -1320,11 +1320,11 @@ button.acp-rs-check {
 	border-color: var(--c-accent);
 }
 .acp-edit-size {
-	font-size: 0.78rem;
+	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
 .acp-edit-status {
-	font-size: 0.82rem;
+	font-size: var(--fs-xs);
 	color: var(--c-warn);
 }
 /* Empty it takes no room, and stays in the accessibility tree. */

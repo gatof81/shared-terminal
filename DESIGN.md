@@ -78,7 +78,7 @@ Shared Terminal es una **herramienta de productividad premium para una sola pers
 
 **Reglas.**
 
-- `TYP-2` **Los tamaños salen de la escala.** Nada por debajo de 13 px (`--fs-xs`). Ningún `font-size` en px: no escala.
+- `TYP-2` **Los tamaños salen de la escala.** Nada por debajo de 13 px (`--fs-xs`). Todo `font-size` es un `--fs-*`: ni px (no escala) ni rem o em sueltos (un escalón fuera de la escala). `lint:design` lo exige; una excepción va en la tabla de §18 con su motivo.
 - `TYP-3` **Jerarquía con peso y color antes que con tamaño.** Dos tamaños vecinos de la escala alcanzan; si hace falta un escalón intermedio, la jerarquía está mal resuelta. Pesos: 400 texto, 500 controles, 600 títulos, nombres con novedades y chips; 700 solo en títulos de página.
 - `TYP-4` **Mono solo para lo que es literal**: código, rutas, ramas, ids, comandos, terminal. Los mensajes de la persona van en sans (`--font-ui`, `white-space: pre-wrap`, `--fs-base`, `--lh-read`); solo lo que ella marca como código va en mono (H24, DEC-10).
 - `TYP-5` **Largo de línea**: la columna de lectura de los chats es `--chat-col` (56rem); el texto corrido no ocupa todo el ancho de un monitor grande.
@@ -735,7 +735,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 - **IDs:** una regla nueva toma el siguiente número de su prefijo. Una regla que cambia conserva su ID; una que se elimina deja el número retirado (no se reutiliza).
 - **Preferencias de la persona** (método de learn-taste): solo lo que la persona dijo, editó o confirmó; la regla a nivel de clase de componente, con valores y tokens; su porqué en sus palabras (si no lo dio, marcado *inferido* y confirmado antes de escribirlo); y un comentario `<!-- fecha: «sus palabras» -->` debajo. Si una regla escrita no alcanzó, se reescribe más estricta en vez de duplicarla.
 - Lo que se puede detectar por código (un hex literal, un `font-size` en px, `transition: all`) conviene convertirlo en un chequeo en lugar de una frase más.
-- **`npm run lint:design`** (frontend; corre dentro de `npm run lint`, en el CI) es ese chequeo: falla ante un color literal (COL-1), un `font-size` en px (TYP-2) o una familia literal (TYP-1) en `frontend/src/styles/*.css` más allá de la tabla «Excepciones del chequeo `lint:design`» de §18, que lee de este archivo, y ante un token que este documento nombra y `tokens.css` no define. Cada error dice archivo, línea, regla y por qué; avisa cuando una fila de deuda se puede bajar. Las reglas viven en `frontend/src/designLint.ts`.
+- **`npm run lint:design`** (frontend; corre dentro de `npm run lint`, en el CI) es ese chequeo: falla ante un color literal (COL-1), un `font-size` que no es un `--fs-*` (TYP-2; si además queda por debajo de 13 px, lo dice) o una familia literal (TYP-1) en `frontend/src/styles/*.css` más allá de la tabla «Excepciones del chequeo `lint:design`» de §18, que lee de este archivo, y ante un token que este documento nombra y `tokens.css` no define. Cada error dice archivo, línea, regla y por qué; avisa cuando una fila de deuda se puede bajar. Las reglas viven en `frontend/src/designLint.ts`.
 - Cuando se paga una deuda de §18, se borra su fila; si la regla tenía una «Brecha:», también.
 
 ---
@@ -746,7 +746,6 @@ Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y
 
 | Regla | No la cumplen | Dónde se paga |
 |---|---|---|
-| TYP-2 | 300 `font-size` en rem que no son un `--fs-*`, algunos por debajo de 13 px (`.bootstrap-error-hint` 0.78rem, la píldora de `session-form.css` 0.7rem). Más en `board` 45, `acp-topic` 42, `session-form` 26, `admin` 22, `rail` 20 (`files` pagado en #168) | por pantalla |
 | COL-1 | colores literales (hex o `rgb()` numérico) fuera de `tokens.css`: ver la tabla de excepciones de abajo | por pantalla |
 | SPC-4 | radios en px que no son token ni píldora: `board` 5 (2, 9, 15, 22 px), `auth` y `modal` 12 px, `chat` 9 px | por pantalla |
 | SPC-6 | varias sombras distintas en menús, toasts, el drawer y el detalle de tarea | por pantalla |
@@ -767,13 +766,14 @@ Medida sobre `origin/main` @ `e8ff407` (2026-12-02, después del Pulido 1 #108 y
 
 ### Excepciones del chequeo `lint:design`
 
-El chequeo de CI falla ante un color literal (COL-1), un `font-size` en px (TYP-2) o una familia literal (TYP-1) en `frontend/src/styles/*.css`, salvo en estas filas. Formato fijo para que un script la lea: una fila por archivo y regla; **Tipo** es `permanente` (justificada) o `deuda` (se borra la fila cuando se paga); **Máximo** es la cantidad tolerada hoy, para que la deuda no crezca. Los comentarios CSS no cuentan.
+El chequeo de CI falla ante un color literal (COL-1), un `font-size` fuera de la escala `--fs-*` (TYP-2) o una familia literal (TYP-1) en `frontend/src/styles/*.css`, salvo en estas filas. Formato fijo para que un script la lea: una fila por archivo y regla; **Tipo** es `permanente` (justificada) o `deuda` (se borra la fila cuando se paga); **Máximo** es la cantidad tolerada hoy, para que la deuda no crezca. Los comentarios CSS no cuentan.
 
 | Archivo | Regla | Tipo | Máximo | Motivo |
 |---|---|---|---|---|
 | `frontend/src/styles/tokens.css` | COL-1 | permanente | — | define los valores |
 | `frontend/src/styles/tokens.css` | TYP-1 | permanente | — | define las familias |
 | `frontend/src/styles/actions.css` | TYP-2 | permanente | 3 | muestras de «Tamaño del texto» en px a propósito: en rem se componen con el tamaño ya elegido |
+| `frontend/src/styles/shared.css` | TYP-2 | permanente | 1 | flechas ‹ › del visor de imágenes (`.sv-nav`, 1.75rem): un glifo de navegación sobre la foto, no texto; en la escala quedaría chico como blanco |
 | `frontend/src/styles/acp-chat.css` | COL-1 | deuda | 4 | `#fff` del avatar y sombras |
 | `frontend/src/styles/acp-chat.css` | TYP-2 | deuda | 1 | compositor `15px/22px`: atado a la superficie de 44 px y al tope de 8 líneas (`max-height`); pasa a `--fs-m` y rem junto con esas cuentas |
 | `frontend/src/styles/acp-topic.css` | COL-1 | deuda | 10 | texto sobre la píldora ámbar (`#1b1300`) y translúcidos |

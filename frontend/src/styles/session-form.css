@@ -29,7 +29,7 @@
   border-bottom: 2px solid transparent;
   color: var(--c-muted);
   padding: 0.45rem 0.75rem;
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
   white-space: nowrap;
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
@@ -86,7 +86,7 @@
   display: none;
 }
 .session-field-label {
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .session-field input[type="text"] {
@@ -94,7 +94,7 @@
   border: 1px solid var(--c-border);
   border-radius: var(--radius-s);
   padding: 0.45rem 0.6rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   color: var(--c-text);
   outline: none;
 }
@@ -128,7 +128,7 @@
   border: 1px solid var(--c-border);
   border-radius: var(--radius-s);
   padding: 0.45rem 0.6rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   color: var(--c-text);
   outline: none;
   font-family: inherit;
@@ -175,14 +175,14 @@
   margin: 0;
 }
 .advanced-section legend {
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   color: var(--c-text);
   font-weight: 600;
   padding: 0 0.4rem;
 }
 .modal-field-error {
   color: var(--c-err-text);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   min-height: 1.1em;
 }
 /* Basics' name fields (newSession.ts validateBasics): no reserved line until
@@ -192,12 +192,12 @@
 }
 .modal-hint-inline {
   color: var(--c-muted);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   margin-top: 0.15rem;
 }
 
 .session-placeholder {
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   line-height: 1.55;
   background: rgba(var(--c-accent-rgb), 0.06);
@@ -219,6 +219,8 @@
 }
 .session-modal-actions {
   display: flex;
+  /* Three buttons do not fit 360 px at 125 %: «Cancelar» was cut. */
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.5rem;
   margin-top: 1rem;
@@ -236,7 +238,7 @@
   border-radius: var(--radius-s);
   padding: 0.45rem 0.85rem;
   color: var(--c-text);
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .session-modal-actions button:hover {
@@ -268,14 +270,14 @@
   border-radius: var(--radius-s);
   padding: 0.35rem 0.7rem;
   color: var(--c-text);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .env-paste-toggle:hover {
   background: var(--c-border);
 }
 .env-paste-status {
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   flex: 1;
 }
@@ -296,7 +298,7 @@
   padding: 0.45rem 0.6rem;
   color: var(--c-text);
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   outline: none;
   resize: vertical;
   min-height: 80px;
@@ -315,7 +317,7 @@
   border-radius: var(--radius-s);
   padding: 0.35rem 0.65rem;
   color: var(--c-text);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .env-paste-actions button:hover {
@@ -332,7 +334,7 @@
 .env-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   margin-bottom: 0.5rem;
 }
 .env-table thead th {
@@ -353,7 +355,7 @@
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   font-family: var(--font-mono);
   outline: none;
 }
@@ -369,7 +371,7 @@
   border-radius: var(--radius-xs);
   padding: 0.25rem 0.55rem;
   color: var(--c-text);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
   font-family: var(--font-mono);
 }
@@ -385,7 +387,7 @@
   background: transparent;
   border: none;
   color: var(--c-muted);
-  font-size: 1rem;
+  font-size: var(--fs-base);
   cursor: pointer;
   padding: 0 0.3rem;
   border-radius: var(--radius-xs);
@@ -400,7 +402,7 @@
   border-radius: var(--radius-s);
   padding: 0.4rem 0.7rem;
   color: var(--c-muted);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
   align-self: flex-start;
 }
@@ -414,7 +416,7 @@
 .ports-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   margin-bottom: 0.5rem;
 }
 .ports-table thead th {
@@ -435,7 +437,7 @@
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   font-family: var(--font-mono);
   outline: none;
 }
@@ -451,7 +453,7 @@
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   font-family: var(--font-mono);
   outline: none;
 }
@@ -467,7 +469,7 @@
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   font-family: var(--font-mono);
   outline: none;
 }
@@ -485,7 +487,7 @@
   background: transparent;
   border: none;
   color: var(--c-muted);
-  font-size: 1rem;
+  font-size: var(--fs-base);
   cursor: pointer;
   padding: 0 0.3rem;
   border-radius: var(--radius-xs);
@@ -510,7 +512,7 @@
   border-radius: 999px;
   background: rgba(255, 188, 0, 0.08);
   color: #f5b044;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   font-family: var(--font-ui);
   white-space: nowrap;
 }

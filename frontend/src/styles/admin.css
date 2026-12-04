@@ -31,7 +31,7 @@
   color: var(--c-text);
   border-radius: var(--radius-s);
   padding: 0.3rem 0.7rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .observe-take-control-btn:hover {
@@ -55,7 +55,7 @@
   gap: 0.45rem;
 }
 .observe-mode-pill {
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 1;
   padding: 0.2rem 0.45rem;
@@ -102,7 +102,7 @@
   border-radius: var(--radius-s);
   padding: 0.4rem 0.85rem;
   color: var(--c-text);
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .admin-controls button:hover {
@@ -113,7 +113,7 @@
   cursor: progress;
 }
 .admin-uptime {
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 #admin-scroll-area {
@@ -139,7 +139,7 @@
   gap: 0.25rem;
 }
 .admin-stat-card h4 {
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--c-muted);
@@ -148,7 +148,7 @@
 .admin-stat-row {
   display: flex;
   justify-content: space-between;
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
 }
 .admin-stat-key {
   color: var(--c-text-2);
@@ -158,7 +158,7 @@
   font-variant-numeric: tabular-nums;
 }
 .admin-section-title {
-  font-size: 0.88rem;
+  font-size: var(--fs-s);
   font-weight: 600;
   color: var(--c-text);
   margin-bottom: 0.5rem;
@@ -182,7 +182,7 @@
   border-radius: var(--radius-s);
   padding: 0.3rem 0.65rem;
   color: var(--c-text);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .admin-section-header button:hover {
@@ -207,14 +207,14 @@
   flex: 1;
 }
 .admin-session-meta strong {
-  font-size: 0.88rem;
+  font-size: var(--fs-s);
   color: var(--c-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .admin-session-sub {
-  font-size: 0.74rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .admin-session-actions {
@@ -227,7 +227,7 @@
   border: 1px solid var(--c-border);
   border-radius: var(--radius-xs);
   padding: 0.25rem 0.55rem;
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   color: var(--c-text-2);
   cursor: pointer;
 }
@@ -263,7 +263,7 @@
 }
 .admin-session-resources {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 
@@ -288,7 +288,7 @@
 .admin-session-edit-caps label {
   display: flex;
   flex-direction: column;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   gap: 0.2rem;
 }
@@ -297,7 +297,7 @@
   border: 1px solid var(--c-border);
   border-radius: var(--radius-xs);
   color: var(--c-text);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   padding: 0.25rem 0.4rem;
   width: 7rem;
 }
@@ -306,7 +306,7 @@
   border: 1px solid var(--c-border);
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.7rem;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   color: var(--c-text-2);
   cursor: pointer;
 }
@@ -338,11 +338,11 @@
   background: var(--c-bg);
 }
 .template-card-header strong {
-  font-size: 0.95rem;
+  font-size: var(--fs-m);
   color: var(--c-text);
 }
 .template-card-description {
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   margin: 0;
   white-space: pre-wrap;
@@ -359,7 +359,7 @@
   border-radius: var(--radius-s);
   padding: 0.25rem 0.7rem;
   color: var(--c-text);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .template-card-actions button:hover {
@@ -398,7 +398,7 @@
 }
 .bootstrap-tail strong {
   color: var(--c-accent);
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
 }
 
 /* postCreate hard-fail panel inside the new-session modal (#185). */
@@ -414,11 +414,11 @@
 }
 .bootstrap-error strong {
   color: var(--c-err-soft);
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
 }
 .bootstrap-error-hint {
   color: #b3a4a3;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   margin: 0;
 }
@@ -426,7 +426,7 @@
   background: var(--c-bg);
   color: var(--c-text);
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   padding: 0.6rem 0.75rem;
   border-radius: var(--radius-s);
   max-height: 200px;

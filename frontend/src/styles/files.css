@@ -572,7 +572,7 @@ span.files-crumb {
 }
 .md-root .md-code {
   font-family: var(--font-mono);
-  font-size: 0.9em;
+  font-size: var(--fs-s);
   background: rgba(var(--c-muted-rgb), 0.2);
   padding: 0.1em 0.35em;
   border-radius: var(--radius-xs);
