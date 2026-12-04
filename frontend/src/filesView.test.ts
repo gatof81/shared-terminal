@@ -533,12 +533,29 @@ describe("editing (#895)", () => {
 		return v;
 	}
 
+	// CodeMirror is a real dynamic import: its first load takes as long as the
+	// machine needs (it once outran a fixed count of flushes on a busy CI), so
+	// wait for the editor itself rather than for a number of ticks.
+	async function editorShown() {
+		await vi.waitFor(() => expect($("files-preview").querySelector(".cm-editor")).not.toBeNull(), {
+			timeout: 5000,
+		});
+	}
+
 	async function startEditing(preview: unknown) {
 		await openReadme(preview);
 		btn("Editar")?.click();
-		// the chunk is a real dynamic import: give it time
-		for (let i = 0; i < 20 && !$("files-preview").querySelector(".cm-editor"); i++) await flush();
+		await editorShown();
 	}
+
+	// Take every editor off the page so none outlives its test (its listeners
+	// and pending work would land in the next one).
+	afterEach(async () => {
+		const { EditorView } = await import("@codemirror/view");
+		for (const dom of document.querySelectorAll<HTMLElement>(".cm-editor")) {
+			EditorView.findFromDOM(dom)?.destroy();
+		}
+	});
 
 	beforeEach(() => {
 		api.writeWorkspaceFile.mockReset();
@@ -749,7 +766,7 @@ describe("editing (#895)", () => {
 		// The poll reports it running: the edit continues by itself.
 		mainState.sessions = [{ sessionId: "s1", name: "s1", status: "running" }];
 		vs.syncSessionViews();
-		for (let i = 0; i < 20 && !$("files-preview").querySelector(".cm-editor"); i++) await flush();
+		await editorShown();
 		expect(strip.hidden).toBe(true);
 		expect($("files-preview").querySelector(".cm-editor")).not.toBeNull();
 	});
