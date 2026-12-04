@@ -10,6 +10,10 @@
  * its own cursor: the first answer carries every group's first page, and
  * "Ver N más" asks one group (`type`) from its cursor.
  *
+ * MESSAGES are the requests (the person's posts, the agents' consults, the
+ * notices), each with its answer (`result_text`): a `reply` row only repeats
+ * an answer (its body is the request's `result_text`) and is never returned.
+ *
  * MATCHING: case and accents never matter, in every group. Messages go by
  * v40's FTS5 index (`unicode61 remove_diacritics 2`): the MATCH yields
  * rowids, newest first, and each one is joined to `agent_messages` by its
@@ -399,7 +403,8 @@ export class AcpSearch {
 		const match = ftsQuery(text);
 		if (match === null) throw new SearchError(400, "invalid-query");
 		const from = `agent_messages_fts f JOIN agent_messages m ON m.id = f.rowid
-			WHERE agent_messages_fts MATCH ? AND m.owner_user_id = ? AND m.conversation_id = ?`;
+			WHERE agent_messages_fts MATCH ? AND m.owner_user_id = ? AND m.conversation_id = ?
+				AND m.kind = 'request'`;
 		const r = await dbQuery<{ id: number }>(
 			`SELECT m.id FROM ${from} ORDER BY f.rowid DESC LIMIT ?`,
 			[match, owner, conversationId, TOPIC_HITS_MAX + 1],
@@ -504,7 +509,9 @@ export class AcpSearch {
 		const match = ftsQuery(text);
 		if (match === null) throw new SearchError(400, "invalid-query");
 		// All checked on the row reached by primary key, never in the index.
-		const where = ["m.owner_user_id = ?"];
+		// No `reply` rows: a reply's body repeats its request's `result_text`
+		// (the trigger that writes it), so each answer would show twice.
+		const where = ["m.owner_user_id = ?", "m.kind = 'request'"];
 		const params: unknown[] = [owner];
 		if (scope.projectId !== undefined) {
 			where.push("m.project_id = ?");

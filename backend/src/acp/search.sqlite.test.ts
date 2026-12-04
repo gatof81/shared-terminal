@@ -330,6 +330,31 @@ describe("GET /search: groups, scope, ranges", () => {
 		expect((await search(`q=%23${t}`)).body.tasks.items.map((x: Hit) => x.id)).toEqual([t]);
 	});
 
+	it("an answer between agents is found once: on its request, never on the reply row that repeats it", async () => {
+		const req = Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id)
+					 VALUES (?, 'dev', 'qa', 'request', 'consulta sobre el pepino', 'running', 'p-1', ?)`,
+				)
+				.run(OWNER, c1).lastInsertRowid,
+		);
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done', result_text = 'el pepino está listo' WHERE id = ?",
+		).run(req);
+		const reply = db
+			.prepare("SELECT id FROM agent_messages WHERE reply_to = ? AND kind = 'reply'")
+			.get(req) as { id: number } | undefined;
+		expect(reply).toBeDefined();
+		// Delivered: out of dev's queue (later cases claim dev's next message).
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(reply?.id);
+		const r = await search("q=pepino%20listo");
+		expect(ids(r)).toEqual([req]);
+		expect(r.body.messages.items[0]).toMatchObject({ in: "result", from: "dev", to: "qa" });
+		expect(r.body.messages.total).toBe(1);
+		expect((await call("GET", `/conversations/${c1}/search?q=pepino`)).body.ids).toEqual([req]);
+	});
+
 	it("only the owner's, whatever the index holds; a foreign project is a 404", async () => {
 		const mine = row(OWNER, "clave compartida murciélago", { project: "p-1", conv: c1 });
 		row(OTHER, "clave compartida murciélago");
@@ -582,5 +607,86 @@ describe("a topic's page around a message (a link to it)", () => {
 			400,
 		);
 		expect((await call("GET", `/conversations/${c}/feed?around=x`)).status).toBe(400);
+	});
+});
+
+describe("a damaged index never stops the backend (#147 review)", () => {
+	const died: boolean[] = [];
+	beforeAll(async () => {
+		(await import("../db.js")).__setDieForTests((stuck) => died.push(stuck));
+	});
+
+	it("out of step (content changed and rows deleted behind it): search, settle and delete through dbQuery all answer", async () => {
+		const conv = await topic("p-1", "Desfase");
+		const stale = row(OWNER, "nabo viejo", { project: "p-1", conv });
+		const gone = row(OWNER, "nabo borrado", { project: "p-1", conv });
+		const id = await post("dev", conv, "nabo para resolver");
+		// Behind the index's back: the triggers dropped, the rows changed.
+		db.exec("DROP TRIGGER trg_agent_messages_fts_update");
+		db.exec("DROP TRIGGER trg_agent_messages_fts_delete");
+		db.prepare("UPDATE agent_messages SET body = 'otra cosa' WHERE id = ?").run(stale);
+		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(gone);
+		const { MESSAGE_SEARCH_DDL } = await import("../db.js");
+		for (const sql of MESSAGE_SEARCH_DDL.filter((q) =>
+			/^\s*CREATE TRIGGER IF NOT EXISTS trg_agent_messages_fts_(update|delete)/.test(q),
+		))
+			db.exec(sql);
+		expect(indexOk()).toBe(false);
+
+		// A search: answers; a deleted row is never returned (the PK join).
+		const r = await search("q=nabo");
+		expect(r.status).toBe(200);
+		expect(ids(r)).not.toContain(gone);
+		// The settle (the update trigger 'delete's values the index never had).
+		const runner = acp.tokenFor(agentIds.dev as string);
+		expect((await call("POST", "/runner/claim", { contract: 2 }, { token: runner })).body.id).toBe(
+			id,
+		);
+		const done = await call(
+			"POST",
+			`/runner/messages/${id}/result`,
+			{ state: "done", text: "resuelto" },
+			{ token: runner },
+		);
+		expect(done.status).toBe(200);
+		// The delete of the out-of-step row, through the real route.
+		expect((await call("POST", `/conversations/${conv}/archive`)).status).toBe(200);
+		expect((await call("DELETE", `/conversations/${conv}`)).status).toBe(204);
+		expect(died).toEqual([]);
+
+		// The operator's tool sees it through dbQuery — not fatal — and repairs it.
+		const { searchIndexState, rebuildSearchIndex } = await import("../searchIndex.js");
+		expect(await searchIndexState()).toBe("out-of-step");
+		expect(died).toEqual([]);
+		await rebuildSearchIndex();
+		expect(await searchIndexState()).toBe("ok");
+		expect(indexOk()).toBe(true);
+	});
+
+	it("structurally corrupt (SQLITE_CORRUPT_VTAB): the search fails as not applied, the backend goes on, 'rebuild' repairs it", async () => {
+		for (let i = 0; i < 400; i++)
+			row(OWNER, `rábano número ${i} con texto de relleno para llenar páginas`);
+		const blocks = db
+			.prepare("SELECT id FROM agent_messages_fts_data WHERE id > 10 AND length(block) > 1000")
+			.all() as Array<{ id: number }>;
+		expect(blocks.length).toBeGreaterThan(0);
+		db.prepare(
+			"UPDATE agent_messages_fts_data SET block = randomblob(length(block)) WHERE id > 10",
+		).run();
+
+		const r = await search("q=rabano");
+		expect(r.status).toBe(500);
+		expect(died).toEqual([]);
+		// The database still works: another read, and a write.
+		expect((await call("GET", "/saved")).status).toBe(200);
+		const conv = await topic("p-1", "Después del daño");
+		expect(conv).toMatch(/-/);
+		expect(died).toEqual([]);
+
+		db.exec("INSERT INTO agent_messages_fts (agent_messages_fts) VALUES ('rebuild')");
+		expect(indexOk()).toBe(true);
+		const fixed = await search("q=rabano");
+		expect(fixed.status).toBe(200);
+		expect(fixed.body.messages.total).toBe(400);
 	});
 });

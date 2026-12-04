@@ -21,6 +21,16 @@ type Row = Record<string, unknown>;
  * applied after a restart (#865, T0).
  */
 const NOT_APPLIED = new Set([1, 8, 18, 19, 20, 25]);
+/**
+ * SQLITE_CORRUPT_VTAB (267, an extended code of CORRUPT): the one virtual
+ * table that can raise it here is the message search index (FTS5, v40) —
+ * derived data, rebuilt with 'rebuild' (docs/DEPLOYMENT.md). It is raised
+ * while the statement runs or at its commit's xSync, before SQLite commits,
+ * so the statement is rolled back whole: not applied. Stopping the backend
+ * for it would turn a damaged index into a backend that dies at every
+ * search; a plain CORRUPT (11, the database itself) still stops it.
+ */
+const CORRUPT_VTAB = 267;
 
 /** Statements whose parameter count is remembered. */
 const COUNTS_MAX = 1000;
@@ -137,7 +147,8 @@ function serve(): void {
 			after = read();
 		} catch (err) {
 			const errcode = (err as { errcode?: number }).errcode;
-			const notApplied = errcode !== undefined && NOT_APPLIED.has(errcode & 255);
+			const notApplied =
+				errcode !== undefined && (NOT_APPLIED.has(errcode & 255) || errcode === CORRUPT_VTAB);
 			fail(id, err, notApplied, !notApplied);
 			return;
 		}

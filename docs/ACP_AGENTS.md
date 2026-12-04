@@ -788,9 +788,13 @@ Owner only (an agent's credential gets 403). Design: #141 `search.md`; contract 
   tasks and files of live projects, and, with no `projectId`, direct messages and files. `archived=1`
   adds archived topics and projects and the Archive (a project's messages outside any topic); each such
   result says `archived: true`.
+- **Messages** are the requests (the person's posts, the agents' consults, the notices), each with its
+  answer. A `reply` row only repeats an answer (its body is the request's `result_text`), so it is never
+  returned.
 - **The index** (`agent_messages_fts`, external content over `agent_messages`) is kept by triggers in the
   statement that writes a message, built by the migration. Owner / project / archived are checked on
-  `agent_messages` joined by its primary key, never left to the index.
+  `agent_messages` joined by its primary key, never left to the index. A damaged index fails the search
+  without stopping the backend. Check and repair: docs/DEPLOYMENT.md → Message search index.
 - **Saved** (`saved_messages`) has no foreign key: a message deleted for good stays listed with
   `exists: false` until removed. Changes go out on `/ws/acp` as `{type: "saved", messageId, saved}`; a
   topic feed says which of its page's messages are saved (`saved: [ids]`).
