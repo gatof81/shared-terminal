@@ -296,6 +296,24 @@ describe("GET /search", () => {
 		});
 	});
 
+	it("the snippet marks the ORIGINAL text: accents, case and the whole word of a prefix", async () => {
+		const id = row(OWNER, "La canción quedó bien; falta la Grabación final del episodio.");
+		for (const q of ["grabacion", "GRABAC", "grabación"]) {
+			const r = await search(`q=${encodeURIComponent(q)}`);
+			expect(ids(r)).toEqual([id]);
+			// The marks surround the stored word exactly — tilde and capital kept —
+			// and the earlier accented word on the same line is left alone.
+			expect(r.body.results[0].snippet).toBe(
+				`La canción quedó bien; falta la ${HIT_OPEN}Grabación${HIT_CLOSE} final del episodio.`,
+			);
+		}
+		// Two terms: each one marked where it is.
+		const two = await search("q=cancion%20grabacion");
+		expect(two.body.results[0].snippet).toBe(
+			`La ${HIT_OPEN}canción${HIT_CLOSE} quedó bien; falta la ${HIT_OPEN}Grabación${HIT_CLOSE} final del episodio.`,
+		);
+	});
+
 	it("pages newest first by `before`", async () => {
 		const made = Array.from({ length: 35 }, (_, i) => row(OWNER, `paginado número ${i}`));
 		const first = await search("q=paginado");
