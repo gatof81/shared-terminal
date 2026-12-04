@@ -728,7 +728,8 @@ function agentRow(a: AcpAgentInfo, pid: string | null): HTMLElement {
 		slots.append(el("span", "ov-slots-tail", " a la vez"));
 		const state = el("span", `ov-state tone-${st.tone}`, st.short ?? st.label);
 		state.title = st.label;
-		const ws = el("span", "ov-work");
+		// «mono» in the class too: the e2e captures keep monospace only for those (fixtures.ts).
+		const ws = el("span", "ov-work ov-work-mono");
 		if (work) {
 			ws.textContent = work;
 			ws.title = `Trabajo ${work}`;
