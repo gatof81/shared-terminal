@@ -17,7 +17,7 @@
 	flex-direction: column;
 	gap: 4px;
 	padding: 8px 16px 16px;
-	font-size: 0.9rem;
+	font-size: var(--fs-s);
 }
 /* Two even columns: the labels, then each setting's controls and notes. */
 .acp-set-row {
@@ -59,7 +59,7 @@
 	border-radius: var(--radius-s);
 }
 .acp-chat-meta {
-	font-size: 0.78rem;
+	font-size: var(--fs-xs);
 	margin-top: 2px;
 	overflow-wrap: anywhere;
 }
@@ -80,7 +80,7 @@
 .acp-model-state,
 .acp-effort-state,
 .acp-effort-note {
-	font-size: 0.78rem;
+	font-size: var(--fs-xs);
 	opacity: 0.75;
 }
 .acp-model-state.acp-model-failed,
@@ -99,7 +99,7 @@
 	padding: 8px 14px;
 	border-bottom: 1px solid var(--c-border);
 	color: var(--c-warn);
-	font-size: 0.85rem;
+	font-size: var(--fs-s);
 }
 /* Secondary text is a muted COLOUR, never a lowered opacity: opacity took
    the time and the "hecho" state below 4.5:1 on the bubbles (axe, #380);
@@ -109,7 +109,7 @@
 }
 .acp-details > summary {
 	cursor: pointer;
-	font-size: 0.8rem;
+	font-size: var(--fs-xs);
 	opacity: 0.85;
 }
 .acp-more {
@@ -117,7 +117,7 @@
 }
 
 .pv-menu-btn {
-	font-size: 1rem;
+	font-size: var(--fs-base);
 }
 .acp-chat-meta {
 	opacity: 0.75;
@@ -137,10 +137,10 @@
 }
 .acp-chat-empty {
 	color: var(--c-muted);
-	font-size: 0.9rem;
+	font-size: var(--fs-s);
 }
 .acp-chat-error {
-	font-size: 0.9rem;
+	font-size: var(--fs-s);
 	color: var(--c-err-text);
 }
 /* A turn of the conversation (acpThread.ts itemEl): what was said, then one
@@ -196,7 +196,7 @@
 	border-left: 3px solid var(--c-border);
 	border-radius: 0;
 	padding: 2px 10px;
-	font-size: 0.88rem;
+	font-size: var(--fs-s);
 	color: var(--c-muted);
 }
 /* Every bubble an agent says — its answer, a message to another agent, a
@@ -264,7 +264,7 @@
 }
 .acp-code-inline {
 	font-family: var(--font-mono);
-	font-size: 0.85em;
+	font-size: var(--fs-s);
 	background: rgba(110, 118, 129, 0.25);
 	padding: 0.1em 0.35em;
 	border-radius: var(--radius-xs);
@@ -279,7 +279,7 @@
 	overflow-x: auto;
 	white-space: pre;
 	font-family: var(--font-mono);
-	font-size: 0.85em;
+	font-size: var(--fs-s);
 	line-height: 1.5;
 }
 .acp-md,
@@ -524,7 +524,7 @@
 	color: var(--c-text);
 	text-align: left;
 	font: inherit;
-	font-size: 0.85rem;
+	font-size: var(--fs-s);
 	cursor: pointer;
 }
 .acp-pick-row:focus-visible {
@@ -646,7 +646,7 @@
 	background: transparent;
 }
 .acp-question-head {
-	font-size: 0.78rem;
+	font-size: var(--fs-xs);
 	opacity: 0.85;
 }
 .acp-question-text {
@@ -714,7 +714,7 @@
 	}
 }
 .acp-question-state {
-	font-size: 0.85rem;
+	font-size: var(--fs-s);
 	white-space: pre-wrap;
 }
 .acp-login-actions {

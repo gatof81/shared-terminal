@@ -470,6 +470,6 @@ body.metrics-on #actions-btn {
     height: 16px;
   }
   .overview-row .project-row-name {
-    font-size: 0.92rem;
+    font-size: var(--fs-m);
   }
 }

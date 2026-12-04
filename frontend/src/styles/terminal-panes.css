@@ -115,7 +115,7 @@
   justify-content: center;
   flex: 1;
   color: var(--c-muted);
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
 }
 
 /* ── Terminal state panel (UI unification, PR 4) ───────────────
@@ -140,13 +140,13 @@
   color: var(--c-muted);
 }
 .terminal-state-box h2 {
-  font-size: 1rem;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--c-text);
   margin-bottom: 0.35rem;
 }
 .terminal-state-box p {
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   line-height: 1.45;
   margin-bottom: 1rem;
 }
@@ -160,7 +160,7 @@
 .terminal-state-btn {
   border-radius: var(--radius-s);
   padding: 0.5rem 0.9rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   cursor: pointer;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
@@ -188,6 +188,6 @@
   outline-offset: 2px;
 }
 .terminal-state-reason {
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   width: 100%;
 }

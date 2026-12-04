@@ -31,7 +31,7 @@
   border: 1px solid rgba(var(--c-err-rgb), 0.4);
   border-radius: var(--radius-m);
   background: rgba(var(--c-err-rgb), 0.1);
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
 }
 .tb-stale[hidden] {
   display: none;
@@ -71,13 +71,13 @@
 .tb-empty h3,
 .state-card h3 {
   margin-bottom: 8px;
-  font-size: 1.05rem;
+  font-size: var(--fs-base);
   color: var(--c-text);
 }
 .tb-empty p,
 .state-card p {
   margin-bottom: 16px;
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
 }
 
 /* ── Kanban ── */
@@ -131,20 +131,20 @@
 }
 .tb-goal-title {
   min-width: 0;
-  font-size: 0.92rem;
+  font-size: var(--fs-m);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 .tb-goal-mark {
   color: var(--c-accent);
-  font-size: 0.8em;
+  font-size: var(--fs-xs);
 }
 .tb-meta {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .tb-meta-part {
@@ -172,7 +172,7 @@
   padding: 6px 4px;
   border: 1px dashed var(--c-border-soft);
   border-radius: var(--radius-s);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   text-align: center;
 }
@@ -186,7 +186,7 @@
   border: 0;
   color: var(--c-accent);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .tb-link:hover:not(:disabled) {
@@ -216,7 +216,7 @@
   border-color: rgba(var(--c-err-rgb), 0.55);
 }
 .tb-title {
-  font-size: 0.88rem;
+  font-size: var(--fs-s);
   font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -230,12 +230,12 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .tb-id {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--c-muted);
 }
@@ -251,13 +251,13 @@
   flex: none;
   width: 18px;
   height: 18px;
-  font-size: 0.625rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
 }
 .tb-prio {
   padding: 0 6px;
   border-radius: 9px;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   font-weight: 650;
   line-height: 18px;
 }
@@ -279,7 +279,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   line-height: 18px;
   color: var(--c-muted);
 }
@@ -291,7 +291,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 
@@ -301,7 +301,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -453,7 +453,7 @@
   flex-direction: column;
   gap: 10px;
   padding-top: 4px;
-  font-size: 0.88rem;
+  font-size: var(--fs-s);
   color: var(--c-text-2);
 }
 .tb-legend-lines {
@@ -464,10 +464,10 @@
   border: 1px solid var(--c-border-soft);
   border-radius: var(--radius-m);
   background: var(--c-bg);
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
 }
 .tb-legend-small {
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
 }
 .tb-legend-foot {
   display: flex;
@@ -608,7 +608,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .tb-detail-body {
@@ -624,14 +624,14 @@
 }
 .tb-detail-title {
   margin-bottom: 10px;
-  font-size: 1.1rem;
+  font-size: var(--fs-l);
   line-height: 1.3;
 }
 .tb-detail-title:focus {
   outline: none;
 }
 .tb-detail-title .tb-id {
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
 }
 .tb-detail-state {
   display: flex;
@@ -649,7 +649,7 @@
   border: 1px solid var(--c-border);
   border-radius: 15px;
   background: var(--c-surface-2);
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   font-weight: 650;
 }
 .tb-decl.is-doing {
@@ -663,7 +663,7 @@
 }
 .tb-detail-stamp,
 .tb-detail-note {
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .tb-detail-flags {
@@ -674,6 +674,9 @@
 }
 .tb-sec-h {
   display: flex;
+  /* The note goes under the title when both do not fit (360 px at 125 %
+     split «AHORA» into «AHO / RA»). */
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
@@ -698,7 +701,7 @@
   border: 1px solid var(--c-border-soft);
   border-radius: var(--radius-m);
   background: var(--c-bg);
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   line-height: 1.35;
 }
 .tb-fields {
@@ -706,10 +709,10 @@
   grid-template-columns: 100px minmax(0, 1fr);
   align-items: center;
   gap: 7px 10px;
-  font-size: 0.86rem;
+  font-size: var(--fs-s);
 }
 .tb-fields dt {
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .tb-fields dd {
@@ -724,7 +727,7 @@
 }
 .tb-desc {
   white-space: pre-wrap;
-  font-size: 0.88rem;
+  font-size: var(--fs-s);
   color: var(--c-text-2);
 }
 .tb-meter {
@@ -743,7 +746,7 @@
   background: var(--c-err);
 }
 .tb-budget-text {
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
 }
 .tb-children,
 .tb-links,
@@ -763,7 +766,7 @@
   border: 1px solid var(--c-border-soft);
   border-radius: var(--radius-s);
   background: var(--c-bg);
-  font-size: 0.84rem;
+  font-size: var(--fs-xs);
 }
 .tb-child-main,
 .tb-link-text {
@@ -771,11 +774,11 @@
   min-width: 0;
 }
 .tb-child-main .tb-who {
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
 }
 .tb-child-status {
   flex: none;
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .tb-warn {
@@ -798,7 +801,7 @@
   border: 0;
   color: var(--c-muted);
   font: inherit;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   line-height: 28px;
   text-decoration: none;
   cursor: pointer;
@@ -813,7 +816,7 @@
 }
 .tb-history {
   gap: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
 }
 .tb-history li {
   display: grid;
@@ -828,7 +831,7 @@
 }
 .tb-history time {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--c-muted);
 }
@@ -845,7 +848,7 @@
   border: 1px solid var(--c-border);
   border-radius: var(--radius-l);
   color: var(--c-text-2);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   text-decoration: none;
   white-space: pre;
 }
@@ -899,7 +902,7 @@
     width: 40px;
     min-width: 40px;
     height: 44px;
-    font-size: 1.4rem;
+    font-size: var(--fs-title);
   }
   .tb-detail-close {
     display: none;
@@ -1016,7 +1019,7 @@ button.tb-decl:focus-visible,
   outline-offset: 2px;
 }
 .tb-caret {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .tb-conflict {
@@ -1028,7 +1031,7 @@ button.tb-decl:focus-visible,
   border: 1px solid rgba(var(--c-warn-rgb), 0.5);
   border-radius: var(--radius-m);
   background: rgba(var(--c-warn-rgb), 0.1);
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
 }
 .tb-conflict-acts {
   display: flex;
@@ -1053,7 +1056,7 @@ button.tb-decl:focus-visible,
   border: 0;
   color: var(--c-muted);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .tb-seg button + button {
@@ -1066,7 +1069,7 @@ button.tb-decl:focus-visible,
 }
 .tb-fields .tb-link {
   min-height: 24px;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
 }
 .tb-budget-line {
   display: flex;
@@ -1084,11 +1087,11 @@ button.tb-decl:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font-size: 0.88rem;
+  font-size: var(--fs-s);
 }
 .tb-dialog-task,
 .tb-dialog-small {
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-text-2);
 }
 .tb-dialog-small {
@@ -1136,7 +1139,7 @@ button.tb-decl:focus-visible,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .tb-warnbox {
@@ -1144,7 +1147,7 @@ button.tb-decl:focus-visible,
   border: 1px solid rgba(var(--c-warn-rgb), 0.45);
   border-radius: var(--radius-s);
   background: rgba(var(--c-warn-rgb), 0.1);
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
 }
 .tb-warnbox.is-err {
   border-color: rgba(var(--c-err-rgb), 0.45);

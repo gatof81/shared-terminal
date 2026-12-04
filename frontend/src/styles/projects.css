@@ -43,7 +43,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   font-weight: 500;
 }
 /* Shared with the project selector's rows (actions.css). */
@@ -144,7 +144,7 @@ button.sgroup-title:focus-visible {
   border-radius: var(--radius-xs);
   color: var(--c-text);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-align: left;
   text-decoration: none;
@@ -159,7 +159,7 @@ button.sgroup-title:focus-visible {
   flex-shrink: 0;
   padding: 0 8px 0 6px;
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 /* The guide line that hangs a group's rows from its heading. */
@@ -179,7 +179,7 @@ button.sgroup-title:focus-visible {
   background: var(--c-border-soft);
 }
 .sgroup-empty {
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   padding: 0.3rem 0.6rem 0.4rem;
 }
@@ -214,7 +214,7 @@ button.sgroup-title:focus-visible {
 }
 .session-list-grouped .session-name {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
 }
 .session-list-grouped .session-dot.stopped {
   background: transparent;
@@ -254,7 +254,7 @@ button.sgroup-title:focus-visible {
 }
 
 .session-group-note {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   color: var(--c-warn);
   padding: 0 0.6rem 0.3rem;
 }
@@ -291,7 +291,7 @@ body.project-page-on #actions-btn {
 .pv-title {
   flex: 1;
   min-width: 0;
-  font-size: 1.15rem;
+  font-size: var(--fs-l);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -318,7 +318,7 @@ body.project-page-on #actions-btn {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--s-2);
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
   color: var(--c-text-2);
 }
 .pv-status-error {
@@ -333,7 +333,7 @@ body.project-page-on #actions-btn {
   border-radius: var(--radius-s);
   background: var(--c-surface);
   color: var(--c-text-2);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   text-decoration: none;
   cursor: pointer;
 }
@@ -367,7 +367,7 @@ body.project-page-on #actions-btn {
   }
   .sgroup-title {
     min-height: 2.75rem;
-    font-size: 0.92rem;
+    font-size: var(--fs-m);
   }
   .sgroup-rows {
     margin-left: 1.3rem;
@@ -386,7 +386,7 @@ body.project-page-on #actions-btn {
     white-space: nowrap;
   }
   .session-list-grouped .session-name {
-    font-size: 0.86rem;
+    font-size: var(--fs-s);
   }
   .pv-btn {
     min-height: 2.75rem;
@@ -452,7 +452,7 @@ body.project-page-on #actions-btn {
 .sidebar-tree .session-list-grouped .session-agent-tag {
   max-width: none;
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--c-text);
 }
@@ -461,7 +461,7 @@ body.project-page-on #actions-btn {
   flex: none;
   width: 20px;
   height: 20px;
-  font-size: 0.6875rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
 }
 .session-avatar::before {
@@ -565,7 +565,7 @@ body.project-page-on #actions-btn {
   .sidebar-tree .session-avatar {
     width: 24px;
     height: 24px;
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
   }
 }
 
@@ -589,7 +589,7 @@ body.project-page-on #actions-btn {
     background: var(--c-accent-bg);
     color: var(--c-text);
     font: inherit;
-    font-size: 0.95rem;
+    font-size: var(--fs-m);
     text-align: left;
     cursor: pointer;
   }
@@ -606,7 +606,7 @@ body.project-page-on #actions-btn {
   background: var(--c-accent-bg);
   color: var(--c-text);
   font: inherit;
-  font-size: 0.95rem;
+  font-size: var(--fs-m);
   text-align: left;
   cursor: pointer;
 }
@@ -640,5 +640,5 @@ body.project-page-on #actions-btn {
   margin-left: auto;
   padding-left: 10px;
   color: var(--c-accent);
-  font-size: 1.2rem;
+  font-size: var(--fs-l);
 }

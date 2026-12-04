@@ -17,7 +17,7 @@ header {
 }
 /* The name alone, in the text colour: blue is for links (#135). */
 header h1 {
-  font-size: 1rem;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--c-text);
 }
@@ -27,7 +27,7 @@ header h1 {
   border-radius: var(--radius-s);
   color: var(--c-muted);
   padding: 0.3rem 0.55rem;
-  font-size: 1rem;
+  font-size: var(--fs-base);
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
@@ -48,7 +48,7 @@ header h1 {
   gap: 0.75rem;
 }
 #user-display {
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-ok);
 }
 #user-display.unreachable,

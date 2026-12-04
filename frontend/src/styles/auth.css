@@ -24,7 +24,7 @@
   text-align: center;
   margin-bottom: 1.5rem;
   color: var(--c-accent);
-  font-size: 1.3rem;
+  font-size: var(--fs-title);
 }
 .auth-card input {
   display: block;
@@ -35,7 +35,7 @@
   border: 1px solid var(--c-border);
   border-radius: var(--radius-s);
   color: var(--c-text);
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
   outline: none;
 }
 .auth-card input:focus {
@@ -49,7 +49,7 @@
   border: none;
   border-radius: var(--radius-s);
   color: var(--c-white);
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
   cursor: pointer;
   font-weight: 600;
   margin-top: 0.4rem;
@@ -59,7 +59,7 @@
 }
 #auth-error {
   color: var(--c-err-text);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   min-height: 1.2rem;
   margin-bottom: 0.5rem;
   text-align: center;
@@ -67,7 +67,7 @@
 #auth-toggle {
   text-align: center;
   margin-top: 1rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 #auth-toggle a {
@@ -88,7 +88,7 @@
 }
 #auth-unavailable p {
   margin-bottom: 0.8rem;
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
   color: var(--c-muted);
 }
 #auth-retry:disabled {

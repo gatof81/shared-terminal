@@ -28,12 +28,12 @@
   cursor: not-allowed;
 }
 .actions-menu-item-title {
-  font-size: 0.92rem;
+  font-size: var(--fs-m);
   font-weight: 600;
   color: var(--c-text);
 }
 .actions-menu-item-hint {
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   line-height: 1.35;
 }
@@ -72,7 +72,7 @@
   border-bottom: none;
   border-radius: var(--radius-s) var(--radius-s) 0 0;
   color: var(--c-muted);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
@@ -100,7 +100,7 @@
   background: transparent;
   border: none;
   color: var(--c-muted);
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
   line-height: 1;
   cursor: pointer;
   padding: 2px 4px;
@@ -154,7 +154,7 @@
   border-bottom: none;
   border-radius: var(--radius-s) var(--radius-s) 0 0;
   color: var(--c-muted);
-  font-size: 0.9rem;
+  font-size: var(--fs-s);
   padding: 0.2rem 0.55rem;
   cursor: pointer;
   flex-shrink: 0;
@@ -315,7 +315,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.86rem;
+  font-size: var(--fs-s);
   font-weight: 500;
 }
 .action-menu-anchored .actions-menu-item-hint {
@@ -347,7 +347,7 @@
   flex: none;
   width: 14px;
   color: var(--c-accent);
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   text-align: center;
 }
 @media (max-width: 768px) {

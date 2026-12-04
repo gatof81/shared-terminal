@@ -32,7 +32,7 @@
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
   overflow: hidden;
   white-space: nowrap;
@@ -62,7 +62,7 @@
 .git-ahead-behind,
 .git-summary-count,
 .git-summary-dir {
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   padding: 0.05rem 0.4rem;
   border: 1px solid var(--c-border);
   border-radius: 999px;
@@ -87,7 +87,7 @@
   overflow: auto;
   border-right: 1px solid var(--c-border);
   padding: 0.3rem 0 1rem;
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   display: flex;
   flex-direction: column;
 }
@@ -100,7 +100,7 @@
   gap: 0.4rem;
   margin: 0;
   padding: 0.5rem 0.75rem 0.25rem;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -165,27 +165,40 @@
 }
 .git-row-path {
   flex: 1;
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* A long path is cut on the left («…kend/src/auth.ts»): only the folder
+   is right-to-left, so its ellipsis lands at its start. A direction: rtl on
+   the whole path reordered its two spans («auth.tssrc/», #175). The LRMs
+   make the folder's leading «.» and trailing «/» resolve left-to-right
+   instead of jumping to the other end. */
+.git-row-dir {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   direction: rtl;
-  text-align: left;
-}
-.git-row-path > span {
-  direction: ltr;
-  unicode-bidi: isolate;
-}
-.git-row-dir {
   color: var(--c-muted);
 }
+.git-row-dir::before,
+.git-row-dir::after {
+  content: "\200E";
+}
+/* The name gives way only once the folder is gone. */
 .git-row-name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: inherit;
 }
 .git-row-stats,
 .git-row-lock {
   flex-shrink: 0;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   font-family: var(--font-mono);
   color: var(--c-muted);
   display: inline-flex;
@@ -210,7 +223,7 @@
 }
 .git-commit-hash {
   flex-shrink: 0;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--c-accent);
   padding-top: 0.1rem;
 }
@@ -225,7 +238,7 @@
   white-space: nowrap;
 }
 .git-commit-meta {
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .git-candidates {
@@ -261,7 +274,7 @@
   min-width: 100%;
   width: max-content;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-s);
   line-height: 1.5;
   padding-bottom: 1rem;
 }
@@ -338,9 +351,6 @@
   }
   .git-row {
     min-height: 2.5rem;
-    font-size: 0.9rem;
-  }
-  .git-diff-table {
-    font-size: 0.74rem;
+    font-size: var(--fs-s);
   }
 }
