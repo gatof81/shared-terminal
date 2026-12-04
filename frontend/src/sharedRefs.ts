@@ -78,10 +78,17 @@ export function personParts(body: string): PersonPart[] | null {
 	return out;
 }
 
-/** The compact views (Pendientes, clipped quotes): «🖼 alt» / «📄 name», never a file. */
+/**
+ * The compact views (Pendientes, clipped quotes): a word, never an icon nor
+ * a file — «Imagen: login.png», «Video: grabacion.webm», «Archivo: informe.pdf».
+ */
 export function refsAsText(text: string): string {
 	return text.replace(ANY_RE, (_all, bang: string, name: string) =>
-		bang === "!" ? `🖼 ${name || "imagen"}` : `📄 ${name || "archivo"}`,
+		bang === "!"
+			? `Imagen: ${name || "sin nombre"}`
+			: VIDEO_EXT.has(extOf(name))
+				? `Video: ${name}`
+				: `Archivo: ${name || "sin nombre"}`,
 	);
 }
 
@@ -107,9 +114,10 @@ export function withRefs(text: string, refs: readonly string[]): string {
 
 // ── Types ────────────────────────────────────────────────────────────────
 
-export type SharedKind = "image" | "pdf" | "md" | "json" | "text" | "zip" | "other";
+export type SharedKind = "image" | "video" | "pdf" | "md" | "json" | "text" | "zip" | "other";
 
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"]);
+const VIDEO_EXT = new Set(["mp4", "webm"]);
 // A Map (the key comes from a file name: `constructor` must miss).
 const KIND_BY_EXT = new Map<string, SharedKind>([
 	["pdf", "pdf"],
@@ -129,6 +137,7 @@ export function extOf(name: string): string {
 export function kindOf(name: string, mime?: string): SharedKind {
 	const ext = extOf(name);
 	if (IMAGE_EXT.has(ext) || mime?.startsWith("image/")) return "image";
+	if (VIDEO_EXT.has(ext) || mime?.startsWith("video/")) return "video";
 	return KIND_BY_EXT.get(ext) ?? "other";
 }
 
@@ -138,9 +147,22 @@ export function typeLabel(name: string): string {
 	return ext ? ext.toUpperCase() : "ARCHIVO";
 }
 
+/** A reference to a video (by the extension of its name: the feed says nothing more). */
+export function isVideoRef(ref: { name: string; image: boolean }): boolean {
+	return !ref.image && VIDEO_EXT.has(extOf(ref.name));
+}
+
+/** Per file (acp/shared.ts): 25 MB, a video 95 MB (under the proxy's 100 MB body: ACP_SHARED_VIDEO_MAX_MB). */
+export const MAX_BYTES = 25 * 1024 * 1024;
+export const VIDEO_MAX_BYTES = 95 * 1024 * 1024;
+export function maxBytesFor(name: string): number {
+	return VIDEO_EXT.has(extOf(name)) ? VIDEO_MAX_BYTES : MAX_BYTES;
+}
+
 /** What the backend accepts (acp/shared.ts SHARED_TYPES), for the composer's check. */
 export const ACCEPTED_EXT: ReadonlySet<string> = new Set([
 	...IMAGE_EXT,
+	...VIDEO_EXT,
 	"pdf",
 	"md",
 	"txt",
@@ -163,6 +185,8 @@ const MIME_EXT = new Map<string, string>([
 	["image/x-icon", "ico"],
 	["image/svg+xml", "svg"],
 	["application/pdf", "pdf"],
+	["video/mp4", "mp4"],
+	["video/webm", "webm"],
 ]);
 
 /**
@@ -176,6 +200,14 @@ export function downloadName(ref: { id: number; name: string }, mime: string): s
 	if (ref.name.trim() !== "" && !/[\\/]/.test(ref.name) && (want === undefined || ext === want))
 		return ref.name.trim();
 	return `compartido-${ref.id}${want ? `.${want}` : ""}`;
+}
+
+/** A name cut in the middle: the start and the extension stay readable. */
+export function middleCut(name: string, max = 28): string {
+	if (name.length <= max) return name;
+	const keep = max - 1;
+	const tail = Math.min(Math.ceil(keep / 2), 10);
+	return `${name.slice(0, keep - tail)}…${name.slice(-tail)}`;
 }
 
 /** «340 KB», «2,3 MB» (es-AR decimal comma). */

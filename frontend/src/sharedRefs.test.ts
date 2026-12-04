@@ -94,9 +94,12 @@ describe("references written by the composer", () => {
 });
 
 describe("compact text", () => {
-	it("a reference reads «🖼 alt» / «📄 name»", () => {
+	it("a reference reads as a word: «Imagen: alt», «Video: name», «Archivo: name»", () => {
 		expect(refsAsText("mirá ![login](shared:1) y [r.pdf](shared:2)")).toBe(
-			"mirá 🖼 login y 📄 r.pdf",
+			"mirá Imagen: login y Archivo: r.pdf",
+		);
+		expect(refsAsText("[grabacion.webm](shared:3) [Demo.MP4](shared:4)")).toBe(
+			"Video: grabacion.webm Video: Demo.MP4",
 		);
 	});
 });

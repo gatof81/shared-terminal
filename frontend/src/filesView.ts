@@ -27,12 +27,20 @@ import {
 } from "./api.js";
 import { copyText } from "./clipboard.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
+import * as actions from "./filesActions.js";
+import { onWorkingChange, workingIn } from "./filesAgents.js";
+import * as edit from "./filesEdit.js";
+import * as git from "./filesGit.js";
+import { initFilesSearch, resetSearch } from "./filesSearch.js";
+import * as sel from "./filesSelect.js";
+import * as uploads from "./filesUpload.js";
 import { formatBytes } from "./format.js";
+import { onRootGitStatus, showGitChange } from "./gitView.js";
 import { highlightCode, languageForFile } from "./highlight.js";
 import { activeSessionId, isMobile, sessions } from "./main.js";
 import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
-import { onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
+import { inTools, onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
 import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
 import {
 	getView,
@@ -57,6 +65,28 @@ const refreshBtn = document.getElementById("files-refresh-btn") as HTMLButtonEle
 const filesBody = document.getElementById("files-body")!;
 const treeEl = document.getElementById("files-tree")!;
 const previewEl = document.getElementById("files-preview")!;
+const agentEl = document.getElementById("files-agent");
+const contextEl = document.getElementById("files-context");
+const gitLineEl = document.getElementById("files-git-line");
+
+/** The session Files shows is running (git, writes) — reads don't need it. */
+function sessionRunning(): boolean {
+	return sessions.find((x) => x.sessionId === stateSessionId)?.status === "running";
+}
+
+/** Read the root's git status (marks) — only with the session running. */
+function readGit(): void {
+	if (stateSessionId !== null && sessionRunning()) git.refreshGit();
+}
+
+/** After a write from Files: the marks follow 1 s later. */
+function wroteSoon(): void {
+	if (sessionRunning()) git.refreshSoon();
+}
+
+let wasRunning = false;
+/** The marks are read once the root has listed (Files shown, ↻). */
+let gitWanted = false;
 
 // ── State ───────────────────────────────────────────────────────────────────
 
@@ -120,9 +150,15 @@ export function isFilesViewActive(): boolean {
 onViewChange((next) => {
 	if (next !== "files") {
 		revealToken++; // a reveal pending for a view that is gone is void
+		edit.leave(selected?.path ?? null); // the draft stays; its editor leaves the page
 		return;
 	}
-	if (stateSessionId !== null && !dirs.has("")) void loadDir("");
+	// The marks are read again on every return to Files (no polling) —
+	// once the root lists: a work that is gone gets no git read at all.
+	if (stateSessionId !== null && !dirs.get("")?.listing) {
+		gitWanted = true;
+		void loadDir("");
+	} else readGit();
 	renderAll();
 });
 
@@ -153,12 +189,31 @@ function syncFilesView(): void {
 			renderAll();
 		}
 	}
+	// A stopped session the person asked to start: once it runs, the
+	// edit or save it held continues.
+	edit.onSessionSync();
+	// Started (or stopped) meanwhile: the marks and their line follow.
+	const running = sessionRunning();
+	if (running !== wasRunning) {
+		wasRunning = running;
+		if (isFilesViewActive()) {
+			if (running) readGit();
+			renderTree();
+			renderGitLine();
+		}
+	}
 	// No unconditional renderAll here: this runs on every session-list
 	// poll, and rebuilding the preview would reset its scroll position
 	// and drop the user's text selection every few seconds.
 }
 
 function resetState(sessionId: string | null): void {
+	if (stateSessionId !== null) edit.leave(selected?.path ?? null);
+	edit.clearStrip();
+	resetSearch();
+	sel.resetSelection();
+	uploads.resetUploads();
+	fresh.clear();
 	generation++;
 	revealToken++;
 	previewAbort?.abort();
@@ -186,6 +241,10 @@ async function loadDir(path: string): Promise<void> {
 		const listing = await listWorkspaceDir(sessionId, path, stateWork);
 		if (gen !== generation) return;
 		dirs.set(path, { listing, loading: false, error: null });
+		if (path === "" && gitWanted) {
+			gitWanted = false;
+			readGit();
+		}
 	} catch (err) {
 		if (gen !== generation) return;
 		const status = err instanceof WorkspaceFsError ? err.status : 0;
@@ -238,11 +297,13 @@ async function openPreview(path: string): Promise<void> {
 		if (stale()) return;
 		const httpStatus = err instanceof WorkspaceFsError ? err.status : 0;
 		setPreview({ status: "error", path, message: (err as Error).message, httpStatus });
+		edit.onPreviewFailed(path, httpStatus);
 		renderPreview();
 		return;
 	}
 	if (stale()) return;
 	setPreview({ status: "loaded", path, data, imageUrl: null, imageError: null });
+	edit.onPreviewLoaded(path, data);
 	renderPreview();
 	if (data.kind === "image") {
 		try {
@@ -277,7 +338,8 @@ function findEntry(path: string): WorkspaceEntry | null {
 
 // ── Actions ─────────────────────────────────────────────────────────────────
 
-function selectEntry(path: string, entry: WorkspaceEntry | null): void {
+function selectEntry(path: string, entry: WorkspaceEntry | null, push = true): void {
+	if (selected !== null && selected.path !== path) edit.leave(selected.path);
 	selected = { path, entry };
 	if (entry === null || entry.type === "dir") {
 		// Restricted folders are listed but never expanded.
@@ -300,11 +362,11 @@ function selectEntry(path: string, entry: WorkspaceEntry | null): void {
 	}
 	renderAll();
 	// Opening a file is a step Back undoes (a no-op while a route is being applied).
-	reflectRoute({ push: true });
+	reflectRoute({ push });
 }
 
 /** Expand every ancestor of `path` (loading as needed), then select it. */
-async function revealPath(path: string): Promise<void> {
+async function revealPath(path: string, push = true): Promise<void> {
 	const gen = generation;
 	const token = ++revealToken;
 	const stale = () => gen !== generation || token !== revealToken;
@@ -314,6 +376,7 @@ async function revealPath(path: string): Promise<void> {
 		if (stale()) return;
 	}
 	if (path === "") {
+		edit.leave(selected?.path ?? null);
 		selected = null;
 		clearPreview();
 		mobilePane = "tree";
@@ -329,12 +392,13 @@ async function revealPath(path: string): Promise<void> {
 		expanded.delete(path); // selectEntry toggles it back open
 		mobilePane = "tree";
 	}
-	selectEntry(path, entry);
+	selectEntry(path, entry, push);
 	findRow(path)?.scrollIntoView({ block: "nearest" });
 }
 
 async function refresh(): Promise<void> {
 	if (stateSessionId === null) return;
+	gitWanted = true; // read with the root's listing below
 	refreshBtn.classList.add("spinning");
 	refreshBtn.disabled = true;
 	try {
@@ -371,8 +435,91 @@ function renderAll(): void {
 	renderBreadcrumbs();
 	renderTree();
 	renderPreview();
+	renderContext();
+	renderAgent();
+	renderGitLine();
+	edit.renderChip();
 	filesBody.classList.toggle("show-preview", mobilePane === "preview");
 }
+
+/**
+ * The context line (#895 Adenda 1, outside Herramientas — its strip is the
+ * line there): the session, its branch and the directory, «Editando en: …»
+ * while a file is being edited. The branch is Git view's (`git status` in
+ * the container): only with the session running, and when it is not known
+ * nothing stands in its place.
+ */
+function renderContext(): void {
+	if (!contextEl) return;
+	const s = sessions.find((x) => x.sessionId === stateSessionId);
+	contextEl.hidden = !isFilesViewActive() || inTools() || !s;
+	if (contextEl.hidden || !s) return;
+	const parts: Node[] = [document.createTextNode(`Sesión «${s.name}»`)];
+	if (s.status === "running") {
+		// The root's status the marks read (one read, through Git view's queue).
+		const b = git.rootBranch();
+		if (b && (b.branch || b.detached)) {
+			parts.push(
+				document.createTextNode(" · rama "),
+				el("span", "files-context-mono", b.branch ?? "HEAD separado"),
+			);
+		}
+	}
+	parts.push(
+		document.createTextNode(" · "),
+		el("span", "files-context-mono", "/home/developer/workspace"),
+	);
+	const editing =
+		preview.status !== "none" && edit.isEditing(preview.path) && selected?.path === preview.path;
+	contextEl.classList.toggle("is-editing", editing);
+	if (editing) parts.unshift(document.createTextNode("Editando en: "));
+	contextEl.replaceChildren(...parts);
+	contextEl.title = contextEl.textContent ?? "";
+}
+
+/** The line at the tree's foot: how fresh the marks are (or why there are none). */
+function renderGitLine(): void {
+	if (!gitLineEl) return;
+	const line =
+		isFilesViewActive() && stateSessionId !== null ? git.gitLine(sessionRunning()) : null;
+	gitLineEl.hidden = line === null;
+	if (line === null) {
+		gitLineEl.replaceChildren();
+		return;
+	}
+	const parts: Node[] = [document.createTextNode(line.text)];
+	if (line.retry)
+		parts.push(document.createTextNode(" "), button("Reintentar", "files-link-btn", readGit));
+	gitLineEl.replaceChildren(...parts);
+}
+onRootGitStatus(() => {
+	if (!isFilesViewActive()) return;
+	renderContext();
+	renderTree();
+	renderGitLine();
+	// The open file's meta line names its mark.
+	if (preview.status === "loaded" && !edit.isEditing(preview.path)) renderPreview();
+});
+
+/**
+ * «● @x está trabajando…» while the session's agent runs a message in this
+ * same context: what is saved, deleted or renamed may clash with it.
+ */
+function renderAgent(): void {
+	if (!agentEl) return;
+	const w = isFilesViewActive() ? workingIn(stateSessionId, stateWork) : null;
+	agentEl.hidden = w === null;
+	if (w === null) {
+		agentEl.replaceChildren();
+		return;
+	}
+	const where = stateWork === null ? "el workspace principal" : "este trabajo";
+	const dot = el("span", "files-agent-dot", "●");
+	dot.setAttribute("aria-hidden", "true");
+	const text = `@${w.agent} está trabajando en ${where} ahora. Lo que guardes, borres o renombres puede chocar con sus cambios.`;
+	if (agentEl.textContent !== `●${text}`) agentEl.replaceChildren(dot, text);
+}
+onWorkingChange(renderAgent);
 
 function renderBreadcrumbs(): void {
 	breadcrumbsEl.replaceChildren();
@@ -453,6 +600,7 @@ function renderTree(): void {
 		return;
 	}
 
+	treeEl.setAttribute("aria-multiselectable", String(sel.isSelecting()));
 	const frag = document.createDocumentFragment();
 	const renderLevel = (dirPath: string, depth: number) => {
 		const state = dirs.get(dirPath);
@@ -492,13 +640,48 @@ function renderTree(): void {
 			row.dataset.path = path;
 			row.setAttribute("role", "treeitem");
 			row.setAttribute("aria-level", String(depth + 1));
-			row.setAttribute("aria-selected", String(selected?.path === path));
+			// In selection mode «selected» means marked (design §2); else the open row.
+			const selecting = sel.isSelecting();
+			const covered = selecting ? sel.coveredBy(path) : null;
+			row.setAttribute(
+				"aria-selected",
+				String(selecting ? sel.isMarked(path) : selected?.path === path),
+			);
+			if (selecting && (entry.restricted || covered !== null))
+				row.setAttribute("aria-disabled", "true");
 			if (isDir) row.setAttribute("aria-expanded", String(isOpen));
 			if (entry.restricted) row.classList.add("restricted");
 			if (selected?.path === path) row.classList.add("selected");
 			row.style.paddingLeft = pad;
+			if (selecting) {
+				const check = el("span", "files-row-check", sel.isMarked(path) ? "☑" : "☐");
+				check.setAttribute("aria-hidden", "true");
+				if (entry.restricted || covered !== null) check.classList.add("off");
+				row.appendChild(check);
+			}
 			row.appendChild(el("span", `files-row-icon type-${entry.type}`, entryIcon(entry, isOpen)));
 			row.appendChild(el("span", "files-row-name", entry.name));
+			if (edit.isDirty(path)) {
+				const dot = el("span", "files-row-dirty", "●");
+				dot.setAttribute("aria-hidden", "true");
+				row.append(dot, el("span", "visually-hidden", ", sin guardar"));
+			}
+			// The git mark's column is always there: marks appear without
+			// moving anything (STA-13). Only with the session running.
+			const running = sessionRunning();
+			const fm = running && entry.type === "file" ? git.fileMark(path) : null;
+			const dm = running && entry.type === "dir" ? git.folderMark(path) : null;
+			const markEl = el("span", "files-row-git", fm?.letter ?? dm ?? "");
+			markEl.setAttribute("aria-hidden", "true");
+			if (fm?.letter === "!" || dm === "!") markEl.classList.add("conflict");
+			row.appendChild(markEl);
+			if (fm) {
+				markEl.title = fm.word;
+				row.appendChild(el("span", "visually-hidden", `, ${fm.word}`));
+			} else if (dm) {
+				markEl.title = dm === "!" ? "contiene conflictos" : "contiene cambios";
+				row.appendChild(el("span", "visually-hidden", `, carpeta, ${markEl.title}`));
+			}
 			if (entry.type === "file" && entry.size !== null) {
 				row.appendChild(el("span", "files-row-size", formatBytes(entry.size)));
 			}
@@ -507,11 +690,38 @@ function renderTree(): void {
 				: entry.type === "symlink"
 					? `${entry.name} — enlace simbólico (no se sigue)`
 					: entry.name;
-			row.addEventListener("click", () => {
+			if (selecting && entry.restricted) row.title = "Ruta protegida";
+			else if (covered !== null) row.title = `Incluido en ${covered}/`;
+			row.addEventListener("click", (e) => {
 				revealToken++; // the person's choice voids a reveal in flight
+				if (sel.isSelecting()) {
+					// A folder's chevron still opens it; the rest of the row marks.
+					if (isDir && (e.target as HTMLElement).closest(".files-row-icon")) toggleOpen(path);
+					else if (e.shiftKey) sel.extendTo(path);
+					else sel.toggle(path);
+					return;
+				}
+				if ((e.ctrlKey || e.metaKey || e.shiftKey) && !isMobile()) {
+					sel.enter(path);
+					return;
+				}
 				selectEntry(path, entry);
 			});
-			frag.appendChild(row);
+			// The row's ⋯ is the treeitem's sibling (CMP-11), out of the Tab
+			// order and of the tree's accessible structure: the keyboard opens
+			// the same menu with Shift+F10 / the Menu key on the row.
+			const more = el("button", "files-row-more", "⋯");
+			more.type = "button";
+			more.tabIndex = -1;
+			more.setAttribute("aria-hidden", "true");
+			more.title = `Acciones de ${entry.name}`;
+			more.addEventListener("click", () => actions.openRowMenu(path, entry, more));
+			const wrap = el("div", "files-row-wrap");
+			wrap.setAttribute("role", "none");
+			if (selected?.path === path) wrap.classList.add("selected");
+			if (fresh.has(path)) wrap.classList.add("is-new");
+			wrap.append(row, more);
+			frag.appendChild(wrap);
 			if (isOpen) renderLevel(path, depth + 1);
 		}
 		if (listing.truncated) {
@@ -532,6 +742,16 @@ function renderTree(): void {
 	}
 }
 
+/** Open or close a folder of the tree (loading it the first time). */
+function toggleOpen(path: string): void {
+	if (expanded.has(path)) expanded.delete(path);
+	else {
+		expanded.add(path);
+		if (!dirs.get(path)?.listing) void loadDir(path);
+	}
+	renderTree();
+}
+
 function findRow(path: string): HTMLElement | undefined {
 	return [...treeEl.querySelectorAll<HTMLElement>(".files-row")].find(
 		(r) => r.dataset.path === path,
@@ -548,7 +768,55 @@ treeEl.addEventListener("keydown", (e) => {
 	const idx = rows.indexOf(row);
 	const path = row.dataset.path as string;
 	const focusAt = (i: number) => rows[Math.max(0, Math.min(rows.length - 1, i))]?.focus();
+	const entry = findEntry(path);
+	// Selection mode (design §2): Space/Enter mark, Shift+↑↓ extend, Ctrl/⌘+A
+	// marks the focused row's folder, Escape leaves; ↑↓ Home End ← still move.
+	if (sel.isSelecting()) {
+		const handled = (): void => e.preventDefault();
+		if (e.key === " " || e.key === "Enter") {
+			sel.toggle(path);
+			return handled();
+		}
+		if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+			const next = rows[e.key === "ArrowDown" ? idx + 1 : idx - 1]?.dataset.path;
+			if (next !== undefined) {
+				sel.extendTo(next);
+				findRow(next)?.focus();
+			}
+			return handled();
+		}
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+			sel.markSiblings(path);
+			return handled();
+		}
+		if (e.key === "Escape") {
+			sel.exit();
+			return handled();
+		}
+		const open = row.getAttribute("aria-expanded");
+		if (
+			(e.key === "ArrowRight" && open === "false") ||
+			(e.key === "ArrowLeft" && open === "true")
+		) {
+			toggleOpen(path);
+			return handled();
+		}
+		// One-item actions (F2, Supr, the row's menu) wait until the mode ends.
+		if (e.key === "F2" || e.key === "Delete" || e.key === "ContextMenu" || e.key === "F10") return;
+	}
+	if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
+		const more = row.nextElementSibling;
+		if (entry && more instanceof HTMLElement) actions.openRowMenu(path, entry, more, row);
+		e.preventDefault();
+		return;
+	}
 	switch (e.key) {
+		case "F2":
+			if (entry) actions.rename(path, entry);
+			break;
+		case "Delete":
+			if (entry) actions.remove(path, entry);
+			break;
 		case "ArrowDown":
 			focusAt(idx + 1);
 			break;
@@ -573,6 +841,159 @@ treeEl.addEventListener("keydown", (e) => {
 			return;
 	}
 	e.preventDefault();
+});
+
+const newBtn = document.getElementById("files-new-btn") as HTMLButtonElement;
+newBtn.addEventListener("click", () => actions.openNewMenu(newBtn));
+const moreBtn = document.getElementById("files-more-btn") as HTMLButtonElement;
+moreBtn.addEventListener("click", () => actions.openHeaderMenu(moreBtn));
+
+/** Entries just uploaded: marked in the tree for 2 s. */
+const fresh = new Set<string>();
+
+uploads.initFilesUpload({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	names: (dir) => {
+		const listing = dirs.get(dir)?.listing;
+		return listing ? new Set(listing.entries.map((e) => e.name)) : null;
+	},
+	reloadDir: (dir) => {
+		wroteSoon();
+		return loadDir(dir);
+	},
+	highlight: (paths) => {
+		for (const p of paths) fresh.add(p);
+		renderTree();
+		setTimeout(() => {
+			for (const p of paths) fresh.delete(p);
+			renderTree();
+		}, 2000);
+	},
+});
+
+// ── Dropping files on the tree or the preview ───────────────────────────────
+
+/** The folder a drop at `target` lands in: a folder's row, else the current folder. */
+function dropDir(target: EventTarget | null): { dir: string; wrap: HTMLElement | null } {
+	const wrap = target instanceof Element ? target.closest<HTMLElement>(".files-row-wrap") : null;
+	const path = wrap?.querySelector<HTMLElement>(".files-row")?.dataset.path;
+	const entry = path !== undefined ? findEntry(path) : null;
+	if (path !== undefined && entry?.type === "dir" && !entry.restricted) return { dir: path, wrap };
+	return { dir: actions.currentDir(), wrap: null };
+}
+
+function clearDropMark(): void {
+	for (const w of treeEl.querySelectorAll(".files-row-wrap.drop-target"))
+		w.classList.remove("drop-target");
+}
+
+const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") === true;
+
+filesBody.addEventListener("dragover", (e) => {
+	if (!hasFiles(e) || stateSessionId === null) return;
+	e.preventDefault();
+	if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+	const { dir, wrap } = dropDir(e.target);
+	clearDropMark();
+	wrap?.classList.add("drop-target");
+	uploads.showNote(`Soltá para subir a ${dir === "" ? "la raíz" : `${dir}/`}`);
+});
+filesBody.addEventListener("dragleave", (e) => {
+	if (e.relatedTarget instanceof Node && filesBody.contains(e.relatedTarget)) return;
+	clearDropMark();
+	uploads.showNote(null);
+});
+filesBody.addEventListener("drop", (e) => {
+	if (!hasFiles(e) || stateSessionId === null) return;
+	e.preventDefault();
+	const { dir } = dropDir(e.target);
+	clearDropMark();
+	uploads.showNote(null);
+	// A dropped folder arrives as an entry whose File can't be read: no
+	// folders in v1, said per item.
+	const items = [...(e.dataTransfer?.items ?? [])];
+	const files: File[] = [];
+	let folders = 0;
+	for (const item of items) {
+		if (item.kind !== "file") continue;
+		const entry = item.webkitGetAsEntry?.();
+		if (entry?.isDirectory) {
+			folders++;
+			continue;
+		}
+		const f = item.getAsFile();
+		if (f) files.push(f);
+	}
+	void uploads.upload(dir, files, folders);
+});
+
+sel.initFilesSelect({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	entry: (path) => findEntry(path),
+	renderTree,
+	reloadDir: (path) => {
+		wroteSoon();
+		return dirs.has(path) || path === "" ? loadDir(path) : Promise.resolve();
+	},
+	visibleRows: () =>
+		[...treeEl.querySelectorAll<HTMLElement>(".files-row")].map((r) => r.dataset.path as string),
+	download: (paths, title) => actions.downloadPaths(paths, title, "La selección"),
+	reveal: (path, replace) => revealPath(path, !replace),
+});
+
+// Escape anywhere in Files leaves the selection mode (a dialog owns its own).
+document.getElementById("files-view")?.addEventListener("keydown", (e) => {
+	if (e.key !== "Escape" || !sel.isSelecting() || e.defaultPrevented) return;
+	sel.exit();
+	e.preventDefault();
+});
+
+initFilesSearch({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	scope: () => (stateWork === null ? "en el workspace" : `en Trabajo ${stateWork}`),
+	reveal: (path) => revealPath(path),
+});
+
+actions.initFilesActions({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	selected: () => selected,
+	reloadDir: (path) => {
+		wroteSoon();
+		return dirs.has(path) || path === "" ? loadDir(path) : Promise.resolve();
+	},
+	reveal: (path, replace) => revealPath(path, !replace),
+	deselect: (dir) => void revealPath(dir, false),
+	expand: (path) => {
+		expanded.add(path);
+	},
+	download: (path) => void downloadSelected(path),
+	startSelecting: () => sel.enter(),
+});
+
+edit.initFilesEdit({
+	sessionId: () => stateSessionId,
+	work: () => stateWork,
+	selectedPath: () => selected?.path ?? null,
+	render: renderAll,
+	renderPreview,
+	renderTree,
+	setPreview: (path, data) => {
+		if (selected?.path !== path) return;
+		setPreview({ status: "loaded", path, data, imageUrl: null, imageError: null });
+	},
+	reopen: (path) => {
+		if (selected?.path === path) void openPreview(path);
+	},
+	reloadDir: (path) => {
+		wroteSoon();
+		if (dirs.has(path)) void loadDir(path);
+	},
+	reveal: (path) => revealPath(path),
+	header: (name, meta, actions) => previewHeader(name, meta, actions),
 });
 
 function previewHeader(name: string, meta: string, actions: HTMLElement[]): HTMLElement {
@@ -618,6 +1039,17 @@ function prettyJson(content: string): string | null {
 
 function renderPreview(): void {
 	if (!isFilesViewActive()) return;
+	// «Editando en:» follows the pane: entering or leaving the editor repaints it.
+	renderContext();
+	// A file with a draft is shown in the editor, which keeps its own DOM
+	// across re-renders (focus, cursor, scroll): filesEdit.ts.
+	// The draft wins over the read: while the file is re-read, and when that
+	// read fails (moved, deleted, no network), the buffer stays on screen —
+	// never an error box in front of unsaved changes.
+	if (preview.status !== "none" && edit.isEditing(preview.path)) {
+		edit.renderEditor(previewEl);
+		return;
+	}
 	previewEl.replaceChildren();
 
 	if (preview.status === "none") {
@@ -786,7 +1218,31 @@ function renderPreview(): void {
 		"Copiar el contenido del archivo",
 	);
 	actions.push(copyBtn, download);
-	previewEl.appendChild(previewHeader(name, meta, actions));
+	// Only a whole UTF-8 file (≤ 1 MiB, its hash known) of a path the
+	// backend serves: anything else has no «Editar» at all — its state
+	// (truncated, binary, restricted) already says why.
+	if (data.sha256 !== undefined && !data.truncated) {
+		const opening = edit.isOpening(path);
+		const editBtn = button(
+			opening ? "Abriendo editor…" : "✎ Editar",
+			"files-btn",
+			() => void edit.beginEdit(path),
+			`Editar ${name}`,
+		);
+		editBtn.disabled = opening;
+		actions.push(editBtn);
+	}
+	const header = previewHeader(name, meta, actions);
+	// The file's git mark and «Ver cambios ›» (a link to Git on this change).
+	const mark = sessionRunning() ? git.fileMark(path) : null;
+	const metaEl = header.querySelector(".files-preview-meta");
+	if (mark && metaEl) {
+		const link = button("Ver cambios ›", "files-link-btn files-git-link", () =>
+			showGitChange(mark.area, path),
+		);
+		metaEl.append(` · ${mark.word} · `, link);
+	}
+	previewEl.appendChild(header);
 
 	if (data.truncated) {
 		previewEl.appendChild(

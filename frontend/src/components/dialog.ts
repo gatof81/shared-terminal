@@ -308,6 +308,27 @@ export interface ConfirmOptions {
 	 * to type.
 	 */
 	requireText?: { expected: string; label?: string };
+	/**
+	 * A warning, not a destruction: the confirm button keeps its colour but
+	 * the focus starts on Cancel, so Enter can't confirm without reading.
+	 */
+	cautious?: boolean;
+	/**
+	 * A checkbox under the message («No volver a preguntar…»); its state is
+	 * written back to `checked` when the dialog closes, by any path.
+	 */
+	checkbox?: { label: string; checked: boolean };
+	/**
+	 * One choice among a few (radios) under the message; the chosen value
+	 * is written back to `value` when the dialog closes.
+	 */
+	choice?: { legend: string; options: Array<{ value: string; label: string }>; value: string };
+	/**
+	 * Runs on confirm with the dialog still open (its buttons busy): null
+	 * closes it as confirmed, a string is shown inside it as the failure and
+	 * the dialog stays (the person can cancel or try again).
+	 */
+	onConfirm?: () => Promise<string | null>;
 }
 
 export interface PromptOptions {
@@ -320,6 +341,11 @@ export interface PromptOptions {
 	cancelLabel?: string;
 	/** Returns an error message to show inline, or null when the value is acceptable. */
 	validate?: (value: string) => string | null;
+	/**
+	 * A file name: select only its base (up to the last dot), so typing
+	 * replaces the name and keeps the extension — as file managers do.
+	 */
+	selectBase?: boolean;
 	/**
 	 * Optional async step run on confirm, while the dialog stays open (the
 	 * buttons are disabled meanwhile): resolve null to close with the value,
@@ -451,17 +477,77 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 				b.confirmBtn.disabled = input!.value.trim() !== expected;
 			});
 		}
+		let check: HTMLInputElement | null = null;
+		if (opts.checkbox) {
+			const field = el("label", "dialog-check");
+			check = el("input");
+			check.type = "checkbox";
+			check.checked = opts.checkbox.checked;
+			field.append(check, el("span", undefined, opts.checkbox.label));
+			b.body.appendChild(field);
+		}
+		const radios: HTMLInputElement[] = [];
+		if (opts.choice) {
+			const group = el("fieldset", "dialog-choice");
+			group.appendChild(el("legend", undefined, opts.choice.legend));
+			const name = `choice-${++dialogSeq}`;
+			for (const o of opts.choice.options) {
+				const row = el("label", "dialog-check");
+				const r = el("input");
+				r.type = "radio";
+				r.name = name;
+				r.value = o.value;
+				r.checked = o.value === opts.choice.value;
+				radios.push(r);
+				row.append(r, el("span", undefined, o.label));
+				group.appendChild(row);
+			}
+			b.body.appendChild(group);
+		}
 		let confirmed = false;
+		let pending = false;
+		const error = el("p", "modal-field-error");
+		error.setAttribute("role", "alert");
+		error.hidden = true;
+		b.body.appendChild(error);
+		const closeX = b.root.querySelector<HTMLButtonElement>(".modal-close");
 		b.form.addEventListener("submit", (e) => {
 			e.preventDefault();
-			if (b.confirmBtn.disabled) return;
-			confirmed = true;
-			dialog.close();
+			if (b.confirmBtn.disabled || pending) return;
+			if (!opts.onConfirm) {
+				confirmed = true;
+				dialog.close();
+				return;
+			}
+			pending = true;
+			error.hidden = true;
+			for (const btn of [b.confirmBtn, b.cancelBtn, closeX]) if (btn) btn.disabled = true;
+			b.confirmBtn.setAttribute("aria-busy", "true");
+			void opts
+				.onConfirm()
+				.catch(() => "Algo salió mal.")
+				.then((failure) => {
+					pending = false;
+					b.confirmBtn.removeAttribute("aria-busy");
+					for (const btn of [b.confirmBtn, b.cancelBtn, closeX]) if (btn) btn.disabled = false;
+					if (failure === null) {
+						confirmed = true;
+						dialog.close();
+						return;
+					}
+					error.textContent = failure;
+					error.hidden = false;
+				});
 		});
 		document.body.appendChild(b.root);
 		const dialog = createDialog(b.root, {
-			initialFocus: () => input ?? (danger ? b.cancelBtn : b.confirmBtn),
+			initialFocus: () => input ?? (danger || opts.cautious ? b.cancelBtn : b.confirmBtn),
+			// Nothing closes it while its action runs: the answer decides.
+			canDismiss: () => !pending,
 			onClose: () => {
+				if (opts.checkbox && check) opts.checkbox.checked = check.checked;
+				const picked = radios.find((r) => r.checked);
+				if (opts.choice && picked) opts.choice.value = picked.value;
 				b.root.remove();
 				resolve(confirmed);
 			},
@@ -566,7 +652,9 @@ export function promptDialog(opts: PromptOptions): Promise<string | null> {
 			},
 		});
 		dialog.open(document.activeElement);
-		input.select();
+		const dot = input.value.lastIndexOf(".");
+		if (opts.selectBase && dot > 0) input.setSelectionRange(0, dot);
+		else input.select();
 	});
 }
 

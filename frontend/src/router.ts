@@ -165,7 +165,19 @@ export interface ProjectRoute {
 	taskId?: number;
 	/** For `page: "archive"`: which of its chats (`project` or `@<agent>`); absent = the list. */
 	archive?: string;
+	/** For `page: "shared"`: the «Eliminados» tab and the filters (in the address's query). */
+	library?: LibraryRoute;
 }
+
+/** The Biblioteca's place: its tab and its filters (each absent = not filtered). */
+export interface LibraryRoute {
+	deleted: boolean;
+	q?: string;
+	type?: string;
+	author?: string;
+	topic?: string;
+}
+const LIBRARY_KEYS = ["q", "type", "author", "topic"] as const;
 
 export function parseProjectRoute(hash: string): ProjectRoute | null {
 	const t =
@@ -194,8 +206,21 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 			tools: { agent, work: ws === PRINCIPAL ? null : ws, tool: tool as ToolName, detail },
 		};
 	}
+	const lib = /^#\/projects\/([^/?#]+)\/shared(\/deleted)?(?:\?([^#]*))?$/.exec(hash);
+	if (lib) {
+		const projectId = decode(lib[1]!);
+		if (projectId === null || projectId === "") return null;
+		const library: LibraryRoute = { deleted: lib[2] !== undefined };
+		const q = new URLSearchParams(lib[3] ?? "");
+		for (const k of LIBRARY_KEYS) {
+			const v = q.get(k);
+			if (v) library[k] = v;
+		}
+		const plain = !library.deleted && LIBRARY_KEYS.every((k) => library[k] === undefined);
+		return { projectId, page: "shared", ...(plain ? {} : { library }) };
+	}
 	const m =
-		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)|settings|shared))?$/.exec(
+		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)|settings))?$/.exec(
 			hash,
 		);
 	if (!m) return null;
@@ -203,7 +228,6 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 	if (projectId === null || projectId === "") return null;
 	if (m[2] === undefined) return { projectId, page: "home" };
 	if (m[2] === "settings") return { projectId, page: "settings" };
-	if (m[2] === "shared") return { projectId, page: "shared" };
 	if (m[2].startsWith("tasks"))
 		return { projectId, page: "tasks", ...(m[3] ? { taskId: Number(m[3]) } : {}) };
 	if (m[2].startsWith("archive")) {
@@ -231,7 +255,13 @@ export function projectRouteHash(route: ProjectRoute): string {
 			: `${base}/archive`;
 	if (page === "tasks") return `${base}/tasks${route.taskId ? `/${route.taskId}` : ""}`;
 	if (page === "settings") return `${base}/settings`;
-	if (page === "shared") return `${base}/shared`;
+	if (page === "shared") {
+		const l = route.library;
+		const q = new URLSearchParams();
+		for (const k of LIBRARY_KEYS) if (l?.[k]) q.set(k, l[k] as string);
+		const qs = q.toString();
+		return `${base}/shared${l?.deleted ? "/deleted" : ""}${qs ? `?${qs}` : ""}`;
+	}
 	if (page === "tools" && route.tools) {
 		const t = route.tools;
 		const from = route.conversationId ? `/c/${encodeURIComponent(route.conversationId)}` : "";
@@ -459,6 +489,21 @@ export function pushHome(): void {
 	historyNav = false;
 	history.pushState({ st: { n: depth() + 1 } }, "", bare());
 	for (const l of writeListeners) l();
+}
+
+/**
+ * A layer over the address on screen (Files' selection mode on a phone):
+ * an entry with the SAME address, so the phone's Back closes the layer
+ * instead of leaving the page. Its listeners see no route change.
+ */
+export function pushLayer(kind: string): void {
+	historyNav = false;
+	history.pushState({ st: { n: depth() + 1 }, layer: kind }, "", window.location.href);
+}
+
+/** The entry on screen is a layer of `kind`. */
+export function isLayer(kind: string): boolean {
+	return (history.state as { layer?: unknown } | null)?.layer === kind;
 }
 
 let pushedFromHome = false;

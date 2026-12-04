@@ -14,6 +14,8 @@
  * Shapes mirror `src/api.ts`; keep them in step when the API changes.
  */
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 
@@ -52,6 +54,7 @@ interface FsFile {
 type FsNode = FsDir | FsFile;
 
 const T0 = Date.parse("2026-10-31T10:00:00Z");
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const iso = (offsetSec: number) => new Date(T0 + offsetSec * 1000).toISOString();
 
 export const USERS: Record<string, MockUser> = {
@@ -235,7 +238,11 @@ export interface MockShared {
 	author: string | null;
 	createdAt: string;
 	deleted: boolean;
+	/** When it was deleted (the «Eliminados» tab; set by a delete). */
+	deletedAt?: string;
 	content: Buffer;
+	/** The size the record says, when not the content's (a video «of 120 MB»). */
+	size?: number;
 }
 
 function crc32(buf: Buffer): number {
@@ -443,6 +450,21 @@ export class MockBackend {
 	current: MockUser | null = null;
 	sessions: MockSession[] = seedSessions();
 	fs: FsDir = seedFs();
+	/** Every `PUT /fs/file` that reached the mock (#895), answered or not. */
+	fileWrites: Array<{ path: string; content: string; baseHash: string; work: string | null }> = [];
+	/** The download cap `fs/archive` reports (#895); a test lowers it to see the refusal. */
+	archiveLimit = 512 * 1024 * 1024;
+	/** Every `fs/archive` read: `check` or the download itself. */
+	archiveReads: Array<{ paths: string[]; check: boolean }> = [];
+	/** Every `fs/batch` body. */
+	batches: Array<{ op: string; paths: string[]; to?: string }> = [];
+	/** Every file that reached `fs/upload`. */
+	fsUploads: Array<{ path: string; size: number }> = [];
+	/** Every `fs/search` query. */
+	searches: string[] = [];
+	/** Every create / rename / delete under `/fs/` (#895). */
+	fileOps: Array<{ method: string; rest: string; body: Record<string, string>; query: string }> =
+		[];
 	/** Which push/notification shape the server reports. */
 	pushEnabled = false;
 	/** Push subscriptions by endpoint, with their notice kinds (#893 R-B). */
@@ -521,10 +543,20 @@ export class MockBackend {
 	uploads: Array<{ name: string; conversationId: string | null; header: string | null }> = [];
 	/** Every `attachments` a `POST /acp/messages` carried, with its body. */
 	postedAttachments: Array<{ ids: number[]; body: string }> = [];
-	/** Every `DELETE /acp/shared/:id` the app made, in order. */
+	/** Every id a `POST /acp/projects/:pid/shared/delete` named, in order. */
 	sharedDeletes: number[] = [];
 	/** A status the library answers instead of its page (0: normal). */
 	libraryFailure = 0;
+	/** Every library page read (its full URL), in order. */
+	libraryReads: string[] = [];
+	/** The space the library answers (null: an older backend, no meter). `usedBytes` overrides the sum. */
+	librarySpace: { quotaBytes: number; usedBytes?: number } | null = null;
+	/** Every id a restore named, in order. */
+	sharedRestores: number[] = [];
+	/** A status «Liberar espacio»'s preview answers instead (0: normal). */
+	collectFailure = 0;
+	/** Writes of «Liberar espacio». */
+	collects = 0;
 	/** Every `GET /acp/shared/:id` the app made, in order. */
 	sharedReads: number[] = [];
 	/** v29 tasks (none until `enableTasks()`). */
@@ -1616,7 +1648,7 @@ export class MockBackend {
 			ref: `shared:${f.id}`,
 			name: f.name,
 			mime: f.mime,
-			size: f.content.length,
+			size: f.size ?? f.content.length,
 			projectId: f.projectId,
 			messageId: f.messageId,
 			conversationId: f.conversationId,
@@ -1705,6 +1737,34 @@ export class MockBackend {
 		});
 	}
 
+	/**
+	 * «Mejoras del backend» (needs `enableConversations()`) with @dev's answer
+	 * holding three videos: a real webm (1 s, VP8), an mp4 the test browser
+	 * cannot play, and one whose record says 120 MB.
+	 */
+	enableVideos(): { webm: MockShared; mp4: MockShared; big: MockShared } {
+		const conv = CONV_IDS.backend;
+		const video = (name: string, mime: string, content: Buffer, size?: number) =>
+			this.addShared({ name, mime, content, size, author: "dev", conversationId: conv });
+		const clip = readFileSync(new URL("./media/clip.webm", import.meta.url));
+		const webm = video("grabacion-login.webm", "video/webm", clip, 12.4 * 1024 * 1024);
+		const mp4 = video("demo.mp4", "video/mp4", Buffer.from("not really an mp4"));
+		const big = video("pantalla-completa.webm", "video/webm", clip, 120 * 1024 * 1024);
+		this.addAcpMessage({
+			to_id: "dev",
+			body: "@dev grabá el login",
+			state: "done",
+			result_text:
+				`Grabado:\n\n[${webm.name}](shared:${webm.id})\n\n` +
+				`También [${mp4.name}](shared:${mp4.id}) y [${big.name}](shared:${big.id}).`,
+			project_id: PROJECT_IDS.hz,
+			conversation_id: conv,
+			client_id: "video-seed",
+			finished_at: iso(1200),
+		});
+		return { webm, mp4, big };
+	}
+
 	private async handleShared(
 		method: string,
 		path: string,
@@ -1757,6 +1817,8 @@ export class MockBackend {
 						md: "text/markdown",
 						json: "application/json",
 						zip: "application/zip",
+						mp4: "video/mp4",
+						webm: "video/webm",
 					} as Record<string, string>
 				)[ext] ?? "text/plain";
 			const row = this.addShared({
@@ -1771,15 +1833,30 @@ export class MockBackend {
 			await json(201, this.sharedView(row));
 			return true;
 		}
-		if (one && !one[2] && method === "DELETE") {
-			const f = this.sharedFiles.find((x) => x.id === Number(one[1]) && !x.deleted);
-			if (f) f.deleted = true;
-			this.sharedDeletes.push(Number(one[1]));
-			await (f ? route.fulfill({ status: 204 }) : json(404, { error: "not-found" }));
+		const del = /^\/acp\/projects\/([^/]+)\/shared\/delete$/.exec(path);
+		if (del && method === "POST") {
+			const pid = decodeURIComponent(del[1]!);
+			const ids = (route.request().postDataJSON() as { ids: number[] }).ids;
+			const done: number[] = [];
+			const skipped: Array<{ id: number; reason: string }> = [];
+			for (const id of ids) {
+				this.sharedDeletes.push(id);
+				const f = this.sharedFiles.find((x) => x.id === id);
+				if (!f) skipped.push({ id, reason: "not-found" });
+				else if (f.projectId !== pid) skipped.push({ id, reason: "forbidden" });
+				else if (f.deleted) skipped.push({ id, reason: "already-deleted" });
+				else {
+					f.deleted = true;
+					f.deletedAt = new Date().toISOString();
+					done.push(id);
+				}
+			}
+			await json(200, { done, skipped });
 			return true;
 		}
-		const lib = /^\/acp\/projects\/([^/]+)\/shared$/.exec(path);
-		if (lib && method === "GET") {
+		const lib = /^\/acp\/projects\/([^/]+)\/shared(?:\/(facets|collect|restore))?$/.exec(path);
+		if (lib && method === "GET" && lib[2] === undefined) {
+			this.libraryReads.push(route.request().url());
 			if (this.libraryFailure) {
 				await json(this.libraryFailure, { error: "internal" });
 				return true;
@@ -1788,18 +1865,162 @@ export class MockBackend {
 			const before = Number(q.get("before") ?? Number.MAX_SAFE_INTEGER);
 			const limit = Math.min(50, Number(q.get("limit") ?? 50));
 			const pid = decodeURIComponent(lib[1]!);
-			const all = this.sharedFiles
-				.filter((f) => f.projectId === pid && !f.deleted && f.id < before)
+			const deleted = q.get("deleted") === "1";
+			// As the backend folds it (acp/shared.ts normaliseQuery).
+			const text = (q.get("q") ?? "")
+				.normalize("NFD")
+				.replace(/\p{M}+/gu, "")
+				.toLowerCase()
+				.replace(/[^a-z0-9._-]+/g, "_");
+			const type = q.get("type");
+			const author = q.get("author");
+			const topic = q.get("topic");
+			const kind = (m: string) =>
+				m.startsWith("image/")
+					? "image"
+					: m.startsWith("video/")
+						? "video"
+						: m === "application/zip"
+							? "other"
+							: "document";
+			const match = this.sharedFiles
+				.filter((f) => f.projectId === pid && f.deleted === deleted)
+				.filter((f) => !text || f.name.toLowerCase().includes(text))
+				.filter((f) => !type || kind(f.mime) === type)
+				.filter((f) =>
+					!author ? true : author === "_me" ? f.author === null : f.author === author,
+				)
+				.filter((f) =>
+					!topic
+						? true
+						: topic === "_none"
+							? f.conversationId === null
+							: f.conversationId === topic,
+				)
 				.sort((a, b) => b.id - a.id);
+			const all = match.filter((f) => f.id < before);
+			const day = 86_400_000;
 			const items = all.slice(0, limit).map((f) => ({
 				...this.sharedView(f),
 				conversationTitle:
 					this.acpConversations.find((c) => c.id === f.conversationId)?.title ?? null,
+				...(f.deleted
+					? {
+							deletedAt: f.deletedAt ?? iso(1500),
+							deletedBy: null,
+							restorableUntil: new Date(
+								Date.parse(f.deletedAt ?? iso(1500)) + 30 * day,
+							).toISOString(),
+							restorable: Date.parse(f.deletedAt ?? iso(1500)) + 30 * day > Date.now(),
+						}
+					: {}),
 			}));
+			const size = (f: MockShared) => f.size ?? f.content.length;
+			const mine = this.sharedFiles.filter((f) => f.projectId === pid);
 			await json(200, {
 				items,
 				nextBefore: all.length > limit ? (items.at(-1)?.id ?? null) : null,
+				total: match.length,
+				...(this.librarySpace
+					? {
+							usedBytes:
+								this.librarySpace.usedBytes ??
+								mine.filter((f) => !f.deleted).reduce((n, f) => n + size(f), 0),
+							quotaBytes: this.librarySpace.quotaBytes,
+							deletedBytes: mine.filter((f) => f.deleted).reduce((n, f) => n + size(f), 0),
+							retentionDays: 30,
+						}
+					: {}),
 			});
+			return true;
+		}
+		if (lib && method === "GET" && lib[2] === "facets") {
+			const pid = decodeURIComponent(lib[1]!);
+			const mine = this.sharedFiles.filter((f) => f.projectId === pid);
+			const authors = [...new Set(mine.map((f) => f.author))].sort((a, b) =>
+				a === null ? -1 : b === null ? 1 : a.localeCompare(b),
+			);
+			const topicIds = [
+				...new Set(
+					[...mine]
+						.sort((a, b) => b.id - a.id)
+						.flatMap((f) => (f.conversationId ? [f.conversationId] : [])),
+				),
+			];
+			await json(200, {
+				authors,
+				topics: topicIds.map((id) => ({
+					id,
+					title: this.acpConversations.find((c) => c.id === id)?.title ?? null,
+				})),
+				hasNoTopic: mine.some((f) => f.conversationId === null),
+				types: ["image", "video", "document", "other"],
+			});
+			return true;
+		}
+		if (lib && lib[2] === "restore" && method === "POST") {
+			const pid = decodeURIComponent(lib[1]!);
+			const ids = (route.request().postDataJSON() as { ids: number[] }).ids;
+			const done: number[] = [];
+			const skipped: Array<{ id: number; reason: string }> = [];
+			const size = (f: MockShared) => f.size ?? f.content.length;
+			const quota = this.librarySpace?.quotaBytes ?? Number.MAX_SAFE_INTEGER;
+			const live = () =>
+				this.librarySpace?.usedBytes ??
+				this.sharedFiles
+					.filter((f) => f.projectId === pid && !f.deleted)
+					.reduce((n, f) => n + size(f), 0);
+			// As the backend: what fits comes back, smallest first.
+			ids.sort(
+				(a, b) =>
+					size(
+						this.sharedFiles.find((f) => f.id === a) ??
+							({ content: Buffer.alloc(0) } as MockShared),
+					) -
+					size(
+						this.sharedFiles.find((f) => f.id === b) ??
+							({ content: Buffer.alloc(0) } as MockShared),
+					),
+			);
+			let used = live();
+			for (const id of ids) {
+				this.sharedRestores.push(id);
+				const f = this.sharedFiles.find((x) => x.id === id);
+				if (!f) skipped.push({ id, reason: "not-found" });
+				else if (f.projectId !== pid) skipped.push({ id, reason: "forbidden" });
+				else if (!f.deleted) skipped.push({ id, reason: "not-deleted" });
+				else if (Date.parse(f.deletedAt ?? iso(1500)) + 30 * 86_400_000 <= Date.now())
+					skipped.push({ id, reason: "expired" });
+				else if (used + size(f) > quota) skipped.push({ id, reason: "quota-exceeded" });
+				else {
+					f.deleted = false;
+					f.deletedAt = undefined;
+					used += size(f);
+					done.push(id);
+				}
+			}
+			await json(200, { done, skipped, freeBytes: Math.max(0, quota - used) });
+			return true;
+		}
+		if (lib && lib[2] === "collect") {
+			const pid = decodeURIComponent(lib[1]!);
+			const dry = method === "GET";
+			if (dry && this.collectFailure) {
+				await json(this.collectFailure, { error: "internal" });
+				return true;
+			}
+			const old = this.sharedFiles.filter(
+				(f) =>
+					f.projectId === pid &&
+					f.deleted &&
+					Date.parse(f.deletedAt ?? iso(1500)) + 30 * 86_400_000 <= Date.now(),
+			);
+			const bytes = old.reduce((n, f) => n + (f.size ?? f.content.length), 0);
+			if (!dry) {
+				this.collects++;
+				this.sharedFiles = this.sharedFiles.filter((f) => !old.includes(f));
+			}
+			await json(200, { files: old.length, bytes });
 			return true;
 		}
 		return false;
@@ -2598,6 +2819,231 @@ export class MockBackend {
 			}
 
 			// ── files ──
+			if (rest === "/fs/file" && method === "PUT") {
+				const b = (req.postDataJSON() ?? {}) as { path: string; content: string; baseHash: string };
+				this.fileWrites.push({ ...b, work: workId });
+				if (s.status !== "running") {
+					return json(409, { error: "Session is not running", code: "session-not-running" });
+				}
+				const node = this.resolve(b.path, workRoot ?? undefined);
+				if (!node || node.type !== "file")
+					return json(404, { error: "not-found", code: "not-found" });
+				if (node.restricted) return json(403, { error: "restricted", code: "restricted" });
+				const current = sha256(node.content);
+				if (current !== b.baseHash) {
+					return json(409, { error: "stale", code: "stale", sha256: current });
+				}
+				node.content = b.content;
+				return json(200, {
+					path: b.path,
+					sha256: sha256(b.content),
+					size: Buffer.byteLength(b.content),
+					mtime: iso(0),
+				});
+			}
+			// Upload into a folder (#895): the CSRF header first, then each part.
+			if (rest === "/fs/upload" && method === "POST") {
+				if (req.headers()["x-st-upload"] !== "1") {
+					return json(403, { error: "upload-header-required", code: "upload-header-required" });
+				}
+				if (s.status !== "running") {
+					return json(409, { error: "Session is not running", code: "session-not-running" });
+				}
+				const dirRel = url.searchParams.get("path") ?? "";
+				const dir = this.resolve(dirRel, workRoot ?? undefined);
+				if (!dir || dir.type !== "dir") return json(404, { error: "not-found", code: "not-found" });
+				const boundary = /boundary=([^;]+)/.exec(req.headers()["content-type"] ?? "")?.[1];
+				const raw = req.postDataBuffer()?.toString("utf8") ?? "";
+				const done: string[] = [];
+				const skipped: Array<{ name: string; reason: string }> = [];
+				for (const part of boundary ? raw.split(`--${boundary}`) : []) {
+					const m = /filename="([^"]*)"\r\n[\s\S]*?\r\n\r\n([\s\S]*)\r\n$/.exec(part);
+					if (!m) continue;
+					const name = m[1] as string;
+					const rel = dirRel ? `${dirRel}/${name}` : name;
+					this.fsUploads.push({ path: rel, size: (m[2] as string).length });
+					if (name.startsWith(".env")) skipped.push({ name, reason: "restricted" });
+					else if (dir.entries[name]) skipped.push({ name, reason: "exists" });
+					else {
+						dir.entries[name] = { type: "file", content: m[2] as string };
+						done.push(rel);
+					}
+				}
+				return json(201, { done, skipped });
+			}
+
+			// Search by name and folder download (#895), on the host copy.
+			if (rest === "/fs/search" && method === "GET") {
+				const q = (url.searchParams.get("q") ?? "").toLowerCase();
+				this.searches.push(q);
+				const results: Array<{ path: string; type: string }> = [];
+				const walk = (dir: FsDir, prefix: string) => {
+					for (const [name, n] of Object.entries(dir.entries).sort(([x], [y]) =>
+						x.localeCompare(y),
+					)) {
+						if (n.restricted) continue;
+						const p = prefix ? `${prefix}/${name}` : name;
+						if (name.toLowerCase().includes(q)) results.push({ path: p, type: n.type });
+						if (n.type === "dir") walk(n, p);
+					}
+				};
+				walk(workRoot ?? this.fs, "");
+				return json(200, { results, truncated: false });
+			}
+			if (rest === "/fs/archive" && method === "GET") {
+				const paths = url.searchParams.getAll("path");
+				const check = url.searchParams.get("check") === "1";
+				this.archiveReads.push({ paths, check });
+				let files = 0;
+				let bytes = 0;
+				let excluded = 0;
+				const count = (n: FsNode) => {
+					if (n.restricted) {
+						excluded++;
+						return;
+					}
+					if (n.type === "file") {
+						files++;
+						bytes += Buffer.byteLength(n.content);
+					} else for (const c of Object.values(n.entries)) count(c);
+				};
+				for (const p of paths.length ? paths : [""]) {
+					const n = this.resolve(p, workRoot ?? undefined);
+					if (!n) return json(404, { error: "Not found" });
+					count(n);
+				}
+				const first = (paths[0] ?? "").split("/").pop() || "workspace";
+				const name = `${paths.length > 1 ? "workspace-seleccion" : first}.tar.gz`;
+				const tooLarge = bytes > this.archiveLimit;
+				if (check) {
+					return json(200, {
+						name,
+						files,
+						bytes,
+						excluded,
+						truncated: false,
+						tooLarge,
+						limit: this.archiveLimit,
+					});
+				}
+				if (tooLarge) return json(413, { error: "too large", code: "too-large" });
+				return route.fulfill({
+					status: 200,
+					headers: {
+						"Content-Type": "application/gzip",
+						"Content-Disposition": `attachment; filename="${name}"`,
+					},
+					body: Buffer.from([0x1f, 0x8b, 0x08, 0x00]),
+				});
+			}
+
+			// A batch (#895 phase 2): each item on its own, the rest go on.
+			if (rest === "/fs/batch" && method === "POST") {
+				const b = (req.postDataJSON() ?? {}) as { op: string; paths: string[]; to?: string };
+				this.batches.push(b);
+				if (s.status !== "running") {
+					return json(409, { error: "Session is not running", code: "session-not-running" });
+				}
+				const root = workRoot ?? this.fs;
+				const done: string[] = [];
+				const skipped: Array<{ path: string; reason: string }> = [];
+				for (const p of b.paths) {
+					const parts = p.split("/").filter(Boolean);
+					const name = parts.pop() ?? "";
+					const parent = this.resolve(parts.join("/"), root);
+					const node = parent?.type === "dir" ? parent.entries[name] : undefined;
+					if (!node || parent?.type !== "dir") {
+						skipped.push({ path: p, reason: "not-found" });
+						continue;
+					}
+					if (node.restricted) {
+						skipped.push({ path: p, reason: "restricted" });
+						continue;
+					}
+					if (b.op === "delete") {
+						if (node.type === "dir" && node.entries[".git"]) {
+							skipped.push({ path: p, reason: "contains-protected" });
+							continue;
+						}
+						delete parent.entries[name];
+						done.push(p);
+						continue;
+					}
+					const to = b.to ?? "";
+					if (to === p || to.startsWith(`${p}/`)) {
+						skipped.push({ path: p, reason: "into-self" });
+						continue;
+					}
+					const dest = this.resolve(to, root);
+					if (!dest || dest.type !== "dir") {
+						skipped.push({ path: p, reason: "not-found" });
+						continue;
+					}
+					if (dest.entries[name]) {
+						skipped.push({ path: p, reason: "exists" });
+						continue;
+					}
+					delete parent.entries[name];
+					dest.entries[name] = node;
+					done.push(p);
+				}
+				return json(200, { done, skipped });
+			}
+
+			// Create / rename / delete (#895): the same codes as the backend.
+			const fsWrite =
+				(rest === "/fs/entry" && (method === "POST" || method === "DELETE")) ||
+				(rest === "/fs/rename" && method === "POST");
+			if (fsWrite) {
+				const body =
+					method === "DELETE" ? {} : ((req.postDataJSON() ?? {}) as Record<string, string>);
+				this.fileOps.push({ method, rest, body, query: url.search });
+				if (s.status !== "running") {
+					return json(409, { error: "Session is not running", code: "session-not-running" });
+				}
+				const root = workRoot ?? this.fs;
+				const split = (rel: string) => {
+					const parts = rel.split("/").filter(Boolean);
+					const name = parts.pop() ?? "";
+					const parent = this.resolve(parts.join("/"), root);
+					return { name, parent: parent?.type === "dir" ? parent : null };
+				};
+				if (rest === "/fs/entry" && method === "POST") {
+					const { name, parent } = split(body.path ?? "");
+					if (!parent) return json(404, { error: "not-found", code: "not-found" });
+					if (parent.entries[name]) return json(409, { error: "exists", code: "exists" });
+					parent.entries[name] =
+						body.type === "dir" ? { type: "dir", entries: {} } : { type: "file", content: "" };
+					return json(201, { path: body.path, type: body.type });
+				}
+				if (rest === "/fs/rename") {
+					const from = split(body.from ?? "");
+					const to = split(body.to ?? "");
+					const node = from.parent?.entries[from.name];
+					if (!node || !from.parent || !to.parent) {
+						return json(404, { error: "not-found", code: "not-found" });
+					}
+					if (node.restricted) return json(403, { error: "restricted", code: "restricted" });
+					if (to.parent.entries[to.name]) return json(409, { error: "exists", code: "exists" });
+					delete from.parent.entries[from.name];
+					to.parent.entries[to.name] = node;
+					return json(200, { from: body.from, to: body.to });
+				}
+				const rel = url.searchParams.get("path") ?? "";
+				const { name, parent } = split(rel);
+				const node = parent?.entries[name];
+				if (!node || !parent) return json(404, { error: "not-found", code: "not-found" });
+				if (node.restricted) return json(403, { error: "restricted", code: "restricted" });
+				if (
+					node.type === "dir" &&
+					Object.keys(node.entries).length > 0 &&
+					url.searchParams.get("recursive") !== "true"
+				) {
+					return json(409, { error: "not-empty", code: "not-empty" });
+				}
+				delete parent.entries[name];
+				return json(200, { path: rel });
+			}
 			const fs = /^\/fs\/(list|preview|raw)$/.exec(rest);
 			if (fs) {
 				const rel = url.searchParams.get("path") ?? "";
@@ -2629,6 +3075,7 @@ export class MockBackend {
 					kind: "text",
 					content: node.content,
 					truncated: false,
+					sha256: sha256(node.content),
 				});
 			}
 

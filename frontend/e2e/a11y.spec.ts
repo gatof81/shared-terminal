@@ -58,6 +58,37 @@ test.describe("accessibility — axe on the main views", () => {
 		}
 	});
 
+	test("Files' editor and its conflict panel (#895)", async ({ app, backend, page }) => {
+		await app.login("alice", `#/sessions/${SESSION_IDS.running}/files/README.md`);
+		await page.getByRole("button", { name: "Editar README.md" }).click();
+		await page.locator("#files-preview .cm-content").click();
+		await page.keyboard.type("x");
+		await expectClean(page, "files editor");
+		(backend.fs.entries["README.md"] as { content: string }).content = "changed\n";
+		await page.keyboard.press("ControlOrMeta+s");
+		await expect(page.locator("#files-preview .files-edit-panel")).toBeVisible();
+		await expectClean(page, "files editor conflict");
+	});
+
+	test("Files' «Mover a…» folder picker (#895 fase 2)", async ({ app, page }) => {
+		await app.login("alice", `#/sessions/${SESSION_IDS.running}/files`);
+		await page.locator('#files-tree .files-row[data-path="README.md"] + .files-row-more').click();
+		await page
+			.locator('[role="menu"].action-menu [role="menuitem"]', { hasText: "Mover a…" })
+			.click();
+		await expect(page.locator('.files-move-row[data-path="src"]')).toBeVisible();
+		await expectClean(page, "move picker");
+		await page.keyboard.press("Escape");
+		// The tree in selection mode: aria-multiselectable, marked rows, the bar.
+		await page.getByRole("button", { name: "Más acciones de Files" }).click();
+		await page
+			.locator('[role="menu"].action-menu [role="menuitem"]', { hasText: "Seleccionar" })
+			.click();
+		await page.locator('#files-tree .files-row[data-path="README.md"]').click();
+		await expect(page.locator("#files-selbar")).toContainText("1 seleccionado");
+		await expectClean(page, "files selection mode");
+	});
+
 	test("the project's rail and a topic with news", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);

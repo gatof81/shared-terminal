@@ -1575,7 +1575,7 @@ export async function uploadSessionFiles(
 		method: "POST",
 		// A multipart POST is a "simple" cross-site request: this header makes
 		// it a preflighted one, which CORS allows only from the app's origins
-		// (the CSRF guard the backend will require, as /api/acp/shared does).
+		// (the backend's CSRF guard, docs/SECURITY.md).
 		headers: { "X-ST-Upload": "1" },
 		body: fd,
 	});
@@ -1640,7 +1640,15 @@ interface PreviewBase {
 }
 
 export type WorkspacePreview =
-	| (PreviewBase & { kind: "text"; content: string; truncated: boolean })
+	| (PreviewBase & {
+			kind: "text";
+			content: string;
+			truncated: boolean;
+			/** sha256 of the file's bytes, only for a whole file: an edit's `baseHash`. */
+			sha256?: string;
+			/** The file starts with a UTF-8 BOM, left out of `content`. */
+			bom?: true;
+	  })
 	| (PreviewBase & { kind: "image"; mime: string })
 	| (PreviewBase & { kind: "binary"; reason: "binary" | "too-large" });
 
@@ -1650,6 +1658,10 @@ export class WorkspaceFsError extends Error {
 	constructor(
 		message: string,
 		readonly status: number,
+		/** The backend's `code` (`stale`, `session-not-running`, `outcome-unknown`…). */
+		readonly code: string | null = null,
+		/** On `409 stale`: the hash of what is on disk now. */
+		readonly sha256: string | null = null,
 	) {
 		super(message);
 		this.name = "WorkspaceFsError";
@@ -1678,7 +1690,11 @@ async function workspaceFsFetch(
 	);
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
-		throw new WorkspaceFsError(body.error ?? `Request failed (${res.status})`, res.status);
+		throw new WorkspaceFsError(
+			body.error ?? `Request failed (${res.status})`,
+			res.status,
+			typeof body.code === "string" ? body.code : null,
+		);
 	}
 	return res;
 }
@@ -1711,6 +1727,285 @@ export async function fetchWorkspaceImage(
 ): Promise<Blob> {
 	const res = await workspaceFsFetch(sessionId, "raw", relPath, signal, work);
 	return new Blob([await res.arrayBuffer()], { type: mime });
+}
+
+export interface WorkspaceWriteResult {
+	path: string;
+	sha256: string;
+	size: number;
+	mtime: string;
+}
+
+/**
+ * Replace a file's content (#895): written inside the session's container,
+ * only if the file still hashes to `baseHash` — else `409 stale` with the
+ * current hash. A failure carries the backend's code; `status` 0 = no
+ * answer (the write may or may not have happened, like `outcome-unknown`).
+ */
+export async function writeWorkspaceFile(
+	sessionId: string,
+	relPath: string,
+	content: string,
+	baseHash: string,
+	work: string | null = null,
+): Promise<WorkspaceWriteResult> {
+	let res: Response;
+	try {
+		res = await apiFetch(
+			`/sessions/${encodeURIComponent(sessionId)}/fs/file${work === null ? "" : `?work=${encodeURIComponent(work)}`}`,
+			{ method: "PUT", body: JSON.stringify({ path: relPath, content, baseHash }) },
+		);
+	} catch (err) {
+		throw new WorkspaceFsError((err as Error).message, 0);
+	}
+	const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+	if (!res.ok) {
+		throw new WorkspaceFsError(
+			typeof body.error === "string" ? body.error : `Request failed (${res.status})`,
+			res.status,
+			typeof body.code === "string" ? body.code : null,
+			typeof body.sha256 === "string" ? body.sha256 : null,
+		);
+	}
+	return body as unknown as WorkspaceWriteResult;
+}
+
+/** A Files write (#895): JSON to `fs/<endpoint>`, a failure as WorkspaceFsError with its code. */
+async function workspaceWrite<T>(
+	sessionId: string,
+	method: "POST" | "DELETE",
+	endpoint: string,
+	work: string | null,
+	query: Record<string, string>,
+	body?: unknown,
+): Promise<T> {
+	const params = new URLSearchParams(query);
+	if (work !== null) params.set("work", work);
+	const qs = params.toString();
+	let res: Response;
+	try {
+		res = await apiFetch(
+			`/sessions/${encodeURIComponent(sessionId)}/fs/${endpoint}${qs ? `?${qs}` : ""}`,
+			{ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
+		);
+	} catch (err) {
+		throw new WorkspaceFsError((err as Error).message, 0);
+	}
+	const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+	if (!res.ok) {
+		throw new WorkspaceFsError(
+			typeof data.error === "string" ? data.error : `Request failed (${res.status})`,
+			res.status,
+			typeof data.code === "string" ? data.code : null,
+		);
+	}
+	return data as T;
+}
+
+/** Create an empty file or a folder; `409 exists` over anything already there. */
+export function createWorkspaceEntry(
+	sessionId: string,
+	relPath: string,
+	type: "file" | "dir",
+	work: string | null = null,
+): Promise<{ path: string }> {
+	return workspaceWrite(sessionId, "POST", "entry", work, {}, { path: relPath, type });
+}
+
+/** Rename (or move) inside the same root; never over an entry (`409 exists`). */
+export function renameWorkspaceEntry(
+	sessionId: string,
+	from: string,
+	to: string,
+	work: string | null = null,
+): Promise<{ from: string; to: string }> {
+	return workspaceWrite(sessionId, "POST", "rename", work, {}, { from, to });
+}
+
+/** Delete a file, a link itself or an empty folder; a tree only with `recursive`. */
+export function deleteWorkspaceEntry(
+	sessionId: string,
+	relPath: string,
+	recursive: boolean,
+	work: string | null = null,
+): Promise<{ path: string }> {
+	return workspaceWrite(sessionId, "DELETE", "entry", work, {
+		path: relPath,
+		...(recursive ? { recursive: "true" } : {}),
+	});
+}
+
+export interface WorkspaceSearch {
+	results: Array<{ path: string; type: WorkspaceEntry["type"] }>;
+	/** The walk stopped at a cap (results, entries or time): a prefix. */
+	truncated: boolean;
+}
+
+/** Search by name (#895): case-insensitive part of an entry's name, nothing restricted. */
+export async function searchWorkspace(
+	sessionId: string,
+	q: string,
+	work: string | null = null,
+	signal?: AbortSignal,
+): Promise<WorkspaceSearch> {
+	const res = await apiFetch(
+		`/sessions/${encodeURIComponent(sessionId)}/fs/search?q=${encodeURIComponent(q)}${workQuery(work)}`,
+		{ signal },
+	);
+	if (!res.ok) {
+		const body = await res.json().catch(() => ({}));
+		throw new WorkspaceFsError(body.error ?? `Request failed (${res.status})`, res.status);
+	}
+	return res.json();
+}
+
+/** What a folder download would carry (`fs/archive?check=1`), for its confirmation. */
+export interface ArchivePlan {
+	name: string;
+	files: number;
+	bytes: number;
+	/** Restricted entries left out. */
+	excluded: number;
+	/** Over the entry cap: refused, never a partial archive. */
+	truncated: boolean;
+	tooLarge: boolean;
+	limit: number;
+}
+
+function archiveQuery(paths: string[], work: string | null): string {
+	const params = new URLSearchParams();
+	for (const p of paths) params.append("path", p);
+	if (work !== null) params.set("work", work);
+	return params.toString();
+}
+
+export async function planWorkspaceArchive(
+	sessionId: string,
+	paths: string[],
+	work: string | null = null,
+): Promise<ArchivePlan> {
+	const res = await apiFetch(
+		`/sessions/${encodeURIComponent(sessionId)}/fs/archive?${archiveQuery(paths, work)}&check=1`,
+	);
+	if (!res.ok) {
+		const body = await res.json().catch(() => ({}));
+		throw new WorkspaceFsError(
+			body.error ?? `Request failed (${res.status})`,
+			res.status,
+			typeof body.code === "string" ? body.code : null,
+		);
+	}
+	return res.json();
+}
+
+/**
+ * The archive's address: the browser downloads it itself (streamed, with
+ * its own progress — never assembled in the tab). The cookie travels with
+ * a top-level navigation like with any API read.
+ */
+export function workspaceArchiveUrl(
+	sessionId: string,
+	paths: string[],
+	work: string | null,
+): string {
+	return `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/fs/archive?${archiveQuery(paths, work)}`;
+}
+
+/** One upload into a folder (#895): what landed and what was refused, by name. */
+export interface WorkspaceUploadResult {
+	done: string[];
+	skipped: Array<{ name: string; reason: string }>;
+}
+
+/**
+ * Upload one file into `dir` under `name` (written inside the container,
+ * never over an existing entry): XHR for its progress, `X-ST-Upload: 1`
+ * for the backend's CSRF guard (a multipart POST is otherwise not
+ * preflighted). A refusal is a WorkspaceFsError with its code; status 0 =
+ * no answer.
+ */
+export function uploadToWorkspace(
+	sessionId: string,
+	dir: string,
+	file: File,
+	name: string,
+	work: string | null,
+	onProgress: (percent: number) => void,
+): Promise<WorkspaceUploadResult> {
+	const sentAuth = _loggedIn;
+	const sentEpoch = authEpoch;
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		const q = new URLSearchParams({ path: dir });
+		if (work !== null) q.set("work", work);
+		xhr.open("POST", `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/fs/upload?${q}`);
+		xhr.withCredentials = true;
+		xhr.setRequestHeader("X-ST-Upload", "1");
+		xhr.upload.addEventListener("progress", (e) => {
+			if (e.lengthComputable) onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+		});
+		xhr.addEventListener("load", () => {
+			let body: Record<string, unknown> = {};
+			try {
+				body = JSON.parse(xhr.responseText) as Record<string, unknown>;
+			} catch {
+				/* not JSON: the status says it */
+			}
+			if (xhr.status >= 200 && xhr.status < 300) {
+				onProgress(100);
+				resolve(body as unknown as WorkspaceUploadResult);
+				return;
+			}
+			if (sentAuth && xhr.status === 401 && _loggedIn && sentEpoch === authEpoch) {
+				setAuthMirror(false, false, false);
+				window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+			}
+			reject(
+				new WorkspaceFsError(
+					typeof body.error === "string" ? body.error : `HTTP ${xhr.status}`,
+					xhr.status,
+					typeof body.code === "string" ? body.code : null,
+				),
+			);
+		});
+		xhr.addEventListener("error", () => reject(new WorkspaceFsError("network", 0)));
+		const fd = new FormData();
+		fd.append("files", file, name);
+		xhr.send(fd);
+	});
+}
+
+/** A batch's answer (#895 phase 2): what was done and what was not, each with its reason. */
+export interface WorkspaceBatchResult {
+	done: string[];
+	skipped: Array<{ path: string; reason: string }>;
+}
+
+/**
+ * Move or delete up to 200 entries in one run inside the container
+ * (`fs/batch`): each item is resolved and checked on its own and the rest
+ * go on. Never across contexts. A refusal of the whole request is a
+ * WorkspaceFsError (`session-not-running`, `too-many`, `outcome-unknown`…).
+ */
+export function batchWorkspace(
+	sessionId: string,
+	op: "move" | "delete",
+	paths: string[],
+	to: string | null,
+	work: string | null = null,
+): Promise<WorkspaceBatchResult> {
+	return workspaceWrite(
+		sessionId,
+		"POST",
+		"batch",
+		work,
+		{},
+		{
+			op,
+			paths,
+			...(op === "move" ? { to: to ?? "" } : {}),
+		},
+	);
 }
 
 // ── Git Changes (read-only) ─────────────────────────────────────────────────
@@ -2425,18 +2720,109 @@ export function acpUploadShared(
 	return { done, abort: () => xhr.abort() };
 }
 
-/** A page of the project's Biblioteca: newest first, ≤ 50; `nextBefore` null = the last. */
+/** A row of the Biblioteca; a deleted one (`deleted=1`) carries its window. */
+export type AcpLibraryItem = AcpSharedFile & {
+	conversationTitle: string | null;
+	deletedAt?: string;
+	/** null = the person (the only one who deletes). */
+	deletedBy?: string | null;
+	restorableUntil?: string;
+	restorable?: boolean;
+};
+/**
+ * A page of the project's Biblioteca: newest first, ≤ 50; `nextBefore` null
+ * = the last. `total` counts every match; the space fields are absent from
+ * an older backend (then the meter is not drawn).
+ */
 export interface AcpSharedPage {
-	items: Array<AcpSharedFile & { conversationTitle: string | null }>;
+	items: AcpLibraryItem[];
 	nextBefore: number | null;
+	total?: number;
+	/** Live files: what the quota counts. */
+	usedBytes?: number;
+	quotaBytes?: number;
+	/** Deleted files still on disk until «Liberar espacio». */
+	deletedBytes?: number;
+	retentionDays?: number;
 }
-export const acpSharedLibrary = (projectId: string, before: number | null) =>
-	acpJson<AcpSharedPage>(
-		`/projects/${encodeURIComponent(projectId)}/shared${before ? `?before=${before}` : ""}`,
+/** The library's filters, as the API and the address name them. */
+export interface LibraryFilters {
+	q?: string;
+	type?: "image" | "video" | "document" | "other";
+	/** An agent's name, or `_me` (the person). */
+	author?: string;
+	/** A topic's id, or `_none`. */
+	topic?: string;
+}
+export const acpSharedLibrary = (
+	projectId: string,
+	opts: {
+		before?: number | null;
+		deleted?: boolean;
+		filters?: LibraryFilters;
+		limit?: number;
+	} = {},
+) => {
+	const q = new URLSearchParams();
+	for (const [k, v] of Object.entries(opts.filters ?? {})) if (v) q.set(k, v);
+	if (opts.deleted) q.set("deleted", "1");
+	if (opts.before) q.set("before", String(opts.before));
+	if (opts.limit) q.set("limit", String(opts.limit));
+	const qs = q.toString();
+	return acpJson<AcpSharedPage>(
+		`/projects/${encodeURIComponent(projectId)}/shared${qs ? `?${qs}` : ""}`,
 	);
-/** Logical deletion (the person's): out of the library and of every message that shows it. */
-export const acpDeleteShared = (id: number) =>
-	acpJson<unknown>(`/shared/${id}`, { method: "DELETE" });
+};
+/** What the filters can offer: authors (null = the person), topics, kinds present. */
+export interface AcpSharedFacets {
+	authors: Array<string | null>;
+	topics: Array<{ id: string; title: string | null }>;
+	hasNoTopic: boolean;
+	types: Array<NonNullable<LibraryFilters["type"]>>;
+}
+export const acpSharedFacets = (projectId: string) =>
+	acpJson<AcpSharedFacets>(`/projects/${encodeURIComponent(projectId)}/shared/facets`);
+/** «Liberar espacio»: what it would free (`dryRun`) or what it freed. */
+export interface SharedCollectResult {
+	files: number;
+	bytes: number;
+}
+export const acpSharedCollect = (projectId: string, dryRun: boolean) =>
+	acpJson<SharedCollectResult>(
+		`/projects/${encodeURIComponent(projectId)}/shared/collect${dryRun ? "?dryRun=1" : ""}`,
+		dryRun ? undefined : { method: "POST" },
+	);
+export type SharedSkipReason =
+	| "not-found"
+	| "already-deleted"
+	| "forbidden"
+	| "not-deleted"
+	| "expired"
+	| "quota-exceeded";
+export interface SharedBatchResult {
+	done: number[];
+	skipped: Array<{ id: number; reason: SharedSkipReason }>;
+	/** Restore only: the quota left after it (what fits comes back, the rest is listed). */
+	freeBytes?: number;
+}
+/** Logical deletion or restore of a project's files, one request (`{done, skipped}`). */
+export const acpSharedBatch = (projectId: string, verb: "delete" | "restore", ids: number[]) =>
+	acpJson<SharedBatchResult>(`/projects/${encodeURIComponent(projectId)}/shared/${verb}`, {
+		method: "POST",
+		body: JSON.stringify({ ids }),
+	});
+/**
+ * Logical deletion of one (the person's): out of the library and of every
+ * message that shows it. Only a project's file can be (the composer uploads
+ * into its topic's project).
+ */
+export const acpDeleteShared = async (f: Pick<AcpSharedFile, "id" | "projectId">) => {
+	if (f.projectId === null) return;
+	const r = await acpSharedBatch(f.projectId, "delete", [f.id]);
+	// Already deleted or gone: the same outcome.
+	const why = r.skipped[0]?.reason;
+	if (why === "forbidden") throw Object.assign(new Error(why), { status: 403, code: why, body: r });
+};
 
 export async function fetchSharedBlob(id: number): Promise<Blob> {
 	const res = await apiFetch(`/acp/shared/${id}`);
@@ -2449,6 +2835,44 @@ export async function fetchSharedBlob(id: number): Promise<Blob> {
 		);
 	}
 	return res.blob();
+}
+/** A shared file's record (the video frame's size before any download). */
+export const acpSharedMeta = (id: number) => acpJson<AcpSharedFile>(`/shared/${id}/meta`);
+
+/**
+ * A shared file's content with its progress (a video: up to 95 MB). Read
+ * by chunks so `onProgress(loaded, total)` can say how far it got; `total`
+ * is the response's Content-Length (null without one). Aborted by `signal`.
+ */
+export async function fetchSharedProgress(
+	id: number,
+	signal: AbortSignal,
+	onProgress: (loaded: number, total: number | null) => void,
+): Promise<Blob> {
+	const res = await apiFetch(`/acp/shared/${id}`, { signal });
+	if (!res.ok) {
+		const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+		throw new ApiCodeError(
+			`HTTP ${res.status}`,
+			typeof body.error === "string" ? body.error : null,
+			res.status,
+		);
+	}
+	const len = Number(res.headers.get("content-length"));
+	const total = Number.isFinite(len) && len > 0 ? len : null;
+	const type = res.headers.get("content-type") ?? "";
+	if (!res.body) return res.blob();
+	const reader = res.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let loaded = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		chunks.push(value);
+		loaded += value.byteLength;
+		onProgress(loaded, total);
+	}
+	return new Blob(chunks as BlobPart[], { type });
 }
 export const acpWorks = () => acpJson<AcpWork[]>("/works");
 /** A page of the project's board: the first, or the next of the open / the done tasks. */

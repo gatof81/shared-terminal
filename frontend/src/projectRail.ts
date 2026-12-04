@@ -33,6 +33,7 @@ import {
 	acpWorks,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
+import { fileIcon } from "./fileIcons.js";
 import { sessions } from "./main.js";
 import { projectName, projects } from "./projectDirectory.js";
 import { paintProjectSignals, projectSignals } from "./projectSignals.js";
@@ -707,8 +708,9 @@ function paint(): void {
 			const a = el("a", "rail-row rail-library-row");
 			a.href = projectRouteHash({ projectId: p, page: "shared" });
 			if (page === "shared") a.setAttribute("aria-current", "page");
-			const face = el("span", "rail-board-icon", "📎");
+			const face = el("span", "rail-board-icon");
 			face.setAttribute("aria-hidden", "true");
+			face.append(fileIcon("clip"));
 			const text = el("span", "rail-row-text");
 			text.append(el("span", "rail-row-title", "Biblioteca"));
 			a.append(face, text);

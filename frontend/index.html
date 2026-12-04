@@ -26,7 +26,7 @@
     <meta name="apple-mobile-web-app-title" content="Terminal" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://localhost:3001 wss://localhost:3001 http://localhost:3001;"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; font-src 'self' data:; connect-src 'self' ws://localhost:3001 wss://localhost:3001 http://localhost:3001;"
     />
     <title>Shared Terminal</title>
     <script src="/text-size.js"></script>
@@ -297,6 +297,35 @@
           <div id="files-view" hidden>
             <div id="files-header">
               <nav id="files-breadcrumbs" aria-label="Ruta actual"></nav>
+              <!-- Drafts with changes (filesEdit.ts): opens the list. -->
+              <button id="files-drafts-btn" class="btn sm" type="button" hidden></button>
+              <button
+                id="files-search-btn"
+                class="btn btn-icon sm"
+                type="button"
+                title="Buscar por nombre"
+                aria-label="Buscar por nombre"
+              >
+                <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg>
+              </button>
+              <button
+                id="files-new-btn"
+                class="btn btn-icon sm"
+                type="button"
+                title="Nuevo…"
+                aria-label="Nuevo…"
+              >
+                +
+              </button>
+              <button
+                id="files-more-btn"
+                class="btn btn-icon sm"
+                type="button"
+                title="Más acciones de Files"
+                aria-label="Más acciones de Files"
+              >
+                ⋯
+              </button>
               <button
                 id="files-refresh-btn"
                 class="btn btn-icon sm"
@@ -307,10 +336,41 @@
                 ↻
               </button>
             </div>
+            <!-- Selection mode (filesSelect.ts): the count and the actions; on a phone, at the bottom. -->
+            <div id="files-selbar" hidden></div>
+            <!-- A batch's result: what was not done and why (filesSelect.ts, CMP-18). -->
+            <div id="files-result" role="status" hidden></div>
+            <!-- What Files shows: session, branch, directory (outside Herramientas, whose strip says it). -->
+            <p id="files-context" hidden></p>
+            <!-- «Poner en marcha» when an edit needs the stopped session (filesEdit.ts). -->
+            <div id="files-strip" hidden></div>
+            <!-- An agent runs a message in this context (filesAgents.ts). -->
+            <div id="files-agent" role="status" hidden></div>
             <div id="files-body">
-              <div id="files-tree" role="tree" aria-label="Archivos del workspace"></div>
+              <div id="files-side">
+                <!-- Search by name (filesSearch.ts): over the tree; on a phone behind 🔍. -->
+                <div id="files-search">
+                  <input
+                    id="files-search-input"
+                    class="input"
+                    type="search"
+                    placeholder="Buscar por nombre…"
+                    aria-label="Buscar archivos por nombre"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button id="files-search-cancel" class="btn sm" type="button">Cancelar</button>
+                  <p id="files-search-scope"></p>
+                </div>
+                <div id="files-tree" role="tree" aria-label="Archivos del workspace"></div>
+                <div id="files-results" hidden></div>
+                <!-- How fresh the git marks are (filesGit.ts). -->
+                <p id="files-git-line" hidden></p>
+              </div>
               <div id="files-preview"></div>
             </div>
+            <!-- Uploads into a folder: progress, then the outcome (filesUpload.ts). -->
+            <div id="files-uploads" role="status" hidden></div>
           </div>
           <!-- Git Changes (read-only). Same overlay shape as Files; branch,
                changed files and recent commits on the left, one file's

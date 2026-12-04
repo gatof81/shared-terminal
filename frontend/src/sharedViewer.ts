@@ -56,7 +56,8 @@ export function openShared(ref: SharedRef, opener: HTMLElement | null): void {
 
 export function canOpen(ref: SharedRef): boolean {
 	const kind = kindOf(ref.name);
-	return ref.image || kind !== "zip";
+	// A video plays in its frame (sharedVideo.ts), never in a viewer.
+	return ref.image || (kind !== "zip" && kind !== "video");
 }
 
 function openPdf(ref: SharedRef): void {

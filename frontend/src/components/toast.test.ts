@@ -13,6 +13,23 @@ afterEach(() => {
 const items = () => [...document.querySelectorAll<HTMLElement>(".toast-item")];
 
 describe("toast", () => {
+	it("an item with an action stays while focused or pointed at, then gets its whole time again", () => {
+		showToastEx({
+			message: "5 eliminados",
+			durationMs: 8000,
+			action: { label: "Deshacer", run: () => {} },
+		});
+		const item = items()[0]!;
+		item.dispatchEvent(new FocusEvent("focusin"));
+		vi.advanceTimersByTime(20_000);
+		expect(items()).toHaveLength(1);
+		item.dispatchEvent(new FocusEvent("focusout"));
+		vi.advanceTimersByTime(7_999);
+		expect(items()).toHaveLength(1);
+		vi.advanceTimersByTime(1);
+		expect(items()).toHaveLength(0);
+	});
+
 	it("is a polite live region; an error is an alert, the rest are status", () => {
 		showToast("hello");
 		showToast("boom", true);

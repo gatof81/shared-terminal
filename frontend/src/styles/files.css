@@ -177,9 +177,18 @@ span.files-crumb {
   display: grid;
   grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
 }
-#files-tree {
-  overflow: auto;
+#files-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   border-right: 1px solid var(--c-border);
+  background: var(--c-bg);
+}
+#files-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   padding: 0.3rem 0;
   font-size: 0.82rem;
   background: var(--c-bg);
@@ -198,16 +207,58 @@ span.files-crumb {
   text-align: left;
   cursor: pointer;
 }
-.files-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+/* A row and its ⋯ (filesActions.ts): the wrapper carries hover and
+   selection so the highlight runs under both. */
+.files-row-wrap {
+  display: flex;
+  align-items: stretch;
+}
+@media (hover: hover) {
+  .files-row-wrap:hover {
+    background: color-mix(in srgb, var(--c-text) 4%, transparent);
+  }
 }
 .files-row:focus-visible {
   outline: 1px solid var(--c-accent);
   outline-offset: -1px;
 }
-.files-row.selected {
+.files-row-wrap.selected {
   background: rgba(var(--c-accent-rgb), 0.15);
+}
+.files-row.selected {
   color: var(--c-text);
+}
+.files-row-more {
+  flex-shrink: 0;
+  width: 1.75rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--c-muted);
+  font: inherit;
+  cursor: pointer;
+  opacity: 0;
+}
+.files-row-wrap:hover .files-row-more,
+.files-row-wrap:focus-within .files-row-more {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .files-row-more:hover {
+    color: var(--c-text);
+    background: color-mix(in srgb, var(--c-text) 8%, transparent);
+  }
+}
+/* Touch: no hover, so the ⋯ is always there, 44 px wide (SPC-3). */
+@media (pointer: coarse) {
+  .files-row-more {
+    opacity: 1;
+    width: 2.75rem;
+  }
+}
+#files-new-btn {
+  flex-shrink: 0;
 }
 .files-row.restricted {
   color: var(--c-muted);
@@ -385,17 +436,17 @@ span.files-crumb {
   font-style: italic;
 }
 .hl-string {
-  color: #a5d6ff;
+  color: var(--c-syn-string);
 }
 .hl-number,
 .hl-literal {
-  color: #79c0ff;
+  color: var(--c-syn-number);
 }
 .hl-keyword {
-  color: #ff7b72;
+  color: var(--c-syn-keyword);
 }
 .hl-key {
-  color: #7ee787;
+  color: var(--c-syn-key);
 }
 
 .files-image {
@@ -489,7 +540,7 @@ span.files-crumb {
 .md-root .md-code {
   font-family: var(--font-mono);
   font-size: 0.85em;
-  background: rgba(110, 118, 129, 0.25);
+  background: rgba(var(--c-muted-rgb), 0.2);
   padding: 0.1em 0.35em;
   border-radius: var(--radius-xs);
 }
@@ -526,20 +577,388 @@ span.files-crumb {
   text-decoration: line-through dotted;
 }
 
+/* ── Uploads (filesUpload.ts) ──────────────────────────────────── */
+.files-row-wrap.drop-target {
+  background: rgba(var(--c-accent-rgb), 0.15);
+  outline: 1px dashed var(--c-accent);
+  outline-offset: -1px;
+}
+.files-row-wrap.is-new .files-row-name {
+  color: var(--c-text);
+  font-weight: 600;
+}
+#files-uploads {
+  flex-shrink: 0;
+  max-height: 40%;
+  overflow: auto;
+  border-top: 1px solid var(--c-border);
+  background: var(--c-surface);
+  font-size: var(--fs-s);
+}
+#files-uploads[hidden] {
+  display: none;
+}
+.files-uploads-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  color: var(--c-text-2);
+}
+.files-uploads-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.files-uploads-list {
+  margin: 0;
+  padding: 0 var(--s-3) var(--s-2);
+  list-style: none;
+}
+.files-upload-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: var(--s-1) 0;
+}
+.files-upload-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--c-text-2);
+}
+.files-upload-state {
+  flex-shrink: 0;
+  max-width: 60%;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+.files-upload-row.is-error .files-upload-state {
+  color: var(--c-err-text);
+}
+
+/* ── Search by name (filesSearch.ts) ───────────────────────────── */
+#files-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s-1) var(--s-2);
+  padding: var(--s-2);
+  border-bottom: 1px solid var(--c-border-soft);
+  flex-shrink: 0;
+}
+#files-search-input {
+  width: 100%;
+  min-width: 0;
+}
+#files-search-cancel[hidden],
+#files-tree[hidden],
+#files-results[hidden] {
+  display: none;
+}
+#files-search-scope {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+#files-search-btn {
+  display: none;
+}
+#files-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s-1) 0;
+}
+.files-result {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 1.75rem;
+  padding: var(--s-1) var(--s-3);
+  background: transparent;
+  border: 0;
+  color: var(--c-text-2);
+  font: inherit;
+  font-size: var(--fs-m);
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .files-result:hover {
+    background: color-mix(in srgb, var(--c-text) 4%, transparent);
+  }
+}
+.files-result:focus-visible {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
+.files-result-icon {
+  flex-shrink: 0;
+  width: 1rem;
+  color: var(--c-muted);
+  text-align: center;
+}
+.files-result-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.files-result-path b {
+  color: var(--c-text);
+  font-weight: 700;
+}
+.files-results-note {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+.files-results-note.error {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+  color: var(--c-err-text);
+}
+.files-results-foot {
+  font-size: var(--fs-xs);
+}
+#files-more-btn {
+  flex-shrink: 0;
+}
+
+/* ── Editing (filesEdit.ts, codeEditor.ts) ─────────────────────── */
+#files-drafts-btn {
+  flex-shrink: 0;
+}
+#files-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+#files-strip[hidden] {
+  display: none;
+}
+/* The context line (outside Herramientas): one line, cut with «…». */
+#files-context {
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  border-bottom: 1px solid var(--c-border-soft);
+  border-left: 3px solid transparent;
+  background: var(--c-surface);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+#files-context[hidden] {
+  display: none;
+}
+#files-context.is-editing {
+  border-left-color: var(--c-accent);
+}
+.files-context-mono {
+  color: var(--c-muted);
+  font-family: var(--font-mono);
+}
+/* An agent at work in this context: «trabajando» is the accent's job
+   (COL-6), not the amber of «te espera». */
+#files-agent {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-accent);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+#files-agent[hidden] {
+  display: none;
+}
+.files-agent-dot {
+  color: var(--c-accent);
+}
+#files-strip p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.files-row-dirty {
+  flex-shrink: 0;
+  color: var(--c-text-2);
+  font-size: var(--fs-xs);
+}
+.files-edit {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.files-edit-header {
+  flex-wrap: nowrap;
+}
+.files-edit-dot {
+  margin-right: var(--s-1);
+  color: var(--c-text);
+}
+.files-edit-dot[hidden] {
+  display: none;
+}
+.btn.files-edit-more {
+  display: none;
+}
+.files-edit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-err);
+  color: var(--c-text);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+.files-edit-panel[hidden] {
+  display: none;
+}
+.files-edit-panel-text {
+  margin: 0;
+}
+.files-edit-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.files-edit-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.files-edit-body .cm-editor,
+.files-edit-merge {
+  flex: 1;
+  min-height: 0;
+}
+.files-edit-merge {
+  display: flex;
+  flex-direction: column;
+}
+.files-edit-diff-caption {
+  padding: var(--s-1) var(--s-3);
+  border-bottom: 1px solid var(--c-border-soft);
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+.files-edit-loading {
+  margin: 0;
+  padding: var(--s-4);
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+/* What differs from the disk: the same tints as the Git view's diff. */
+.files-edit .cm-insertedLine,
+.files-edit .cm-changedLine {
+  background: rgba(var(--c-ok-rgb), 0.12);
+}
+.files-edit .cm-deletedChunk {
+  background: rgba(var(--c-err-rgb), 0.12);
+}
+.files-edit .cm-changedText,
+.files-edit .cm-deletedText {
+  background: transparent;
+}
+/* CodeMirror's classHighlighter: the read-only view's palette. */
+.tok-comment {
+  color: var(--c-muted);
+  font-style: italic;
+}
+.tok-string,
+.tok-string2 {
+  color: var(--c-syn-string);
+}
+.tok-number,
+.tok-bool,
+.tok-atom,
+.tok-literal {
+  color: var(--c-syn-number);
+}
+.tok-keyword {
+  color: var(--c-syn-keyword);
+}
+.tok-propertyName {
+  color: var(--c-syn-key);
+}
+.tok-heading {
+  color: var(--c-text);
+  font-weight: 600;
+}
+.tok-link,
+.tok-url {
+  color: var(--c-accent);
+}
+.tok-invalid {
+  color: var(--c-err-text);
+}
+
 @media (max-width: 768px) {
   /* Single pane: tree OR preview (.show-preview), each full width. */
   #files-body {
     grid-template-columns: minmax(0, 1fr);
   }
-  #files-tree {
+  #files-side {
     border-right: 0;
   }
-  #files-body.show-preview #files-tree,
+  #files-body.show-preview #files-side,
   #files-body:not(.show-preview) #files-preview {
     display: none;
   }
+  /* A phone: the field only after 🔍, under the header. */
+  #files-search-btn {
+    display: inline-flex;
+  }
+  #files-view:not(.files-searching) #files-search {
+    display: none;
+  }
+  .files-result {
+    min-height: 2.75rem;
+  }
   .files-mobile-only {
     display: inline-block;
+  }
+  .btn.files-edit-more {
+    display: inline-flex;
+  }
+  .btn.files-edit-cancel {
+    display: none;
+  }
+  /* iOS zooms into a field under 16 px; code stays readable at arm's length. */
+  .files-edit .cm-editor {
+    font-size: var(--fs-base);
   }
   /* Bigger touch targets. */
   .files-row {
@@ -565,4 +984,217 @@ span.files-crumb {
   #view-switch button[aria-pressed="true"] .view-label {
     font-size: 0.72rem;
   }
+}
+
+/* ── «Mover a…» (filesMove.ts): a folder picker in a dialog ────────── */
+.files-move-card {
+  width: min(32rem, 100%);
+}
+.files-move-where {
+  margin: 0 0 var(--s-2);
+}
+.files-move-agent {
+  margin: 0 0 var(--s-2);
+  padding-left: var(--s-2);
+  border-left: 3px solid var(--c-accent);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+}
+.files-move-tree {
+  max-height: min(22rem, 50vh);
+  overflow: auto;
+  padding: var(--s-1) 0;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  background: var(--c-bg);
+}
+.files-move-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 2rem;
+  padding-right: var(--s-2);
+  color: var(--c-text-2);
+  font-size: var(--fs-m);
+  cursor: pointer;
+}
+.files-move-row:focus-visible {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
+.files-move-row.chosen {
+  background: rgba(var(--c-accent-rgb), 0.15);
+  color: var(--c-text);
+}
+.files-move-row[aria-disabled="true"] {
+  cursor: default;
+}
+.files-move-row[aria-disabled="true"] .files-move-name {
+  color: var(--c-muted);
+}
+.files-move-chev {
+  flex-shrink: 0;
+  width: 1rem;
+  color: var(--c-accent);
+  text-align: center;
+}
+.files-move-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-move-reason {
+  flex-shrink: 0;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+.files-move-note {
+  padding: var(--s-1) var(--s-2);
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+.files-move-dest {
+  margin: var(--s-2) 0 0;
+  color: var(--c-text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+}
+@media (pointer: coarse) {
+  .files-move-row {
+    min-height: 2.75rem;
+  }
+  .files-move-tree {
+    max-height: none;
+  }
+}
+
+/* ── Selection mode (filesSelect.ts, CMP-17) and a batch's result (CMP-18) ── */
+.files-selecting #files-new-btn,
+.files-selecting #files-more-btn,
+.files-selecting #files-search-btn {
+  display: none;
+}
+#files-selbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface);
+  flex-shrink: 0;
+}
+#files-selbar[hidden] {
+  display: none;
+}
+.files-selbar-count {
+  flex: 1;
+  min-width: 8rem;
+  color: var(--c-text);
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+/* The reserved column: entering the mode moves nothing else (STA-13). */
+.files-row-check {
+  flex-shrink: 0;
+  width: 1rem;
+  color: var(--c-accent);
+  text-align: center;
+}
+.files-row-check.off {
+  color: var(--c-muted);
+}
+.files-row[aria-disabled="true"] .files-row-name {
+  color: var(--c-muted);
+}
+#files-result {
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-accent);
+  background: var(--c-surface);
+  font-size: var(--fs-s);
+  flex-shrink: 0;
+}
+#files-result[hidden] {
+  display: none;
+}
+.files-result-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.files-result-text {
+  flex: 1;
+  min-width: 10rem;
+  margin: 0;
+  color: var(--c-text);
+}
+.files-result-list {
+  margin: var(--s-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.files-result-list li {
+  display: flex;
+  gap: var(--s-3);
+  padding: var(--s-1) 0;
+}
+.files-result-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--c-text-2);
+  font-family: var(--font-mono);
+}
+.files-result-reason {
+  color: var(--c-muted);
+}
+@media (max-width: 768px) {
+  /* A phone: the bar sits at the bottom, over the safe area (MOB-3, MOB-8). */
+  #files-selbar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    padding-bottom: calc(var(--s-2) + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--c-border);
+    border-bottom: 0;
+  }
+  .files-selecting #files-body {
+    padding-bottom: 6.5rem;
+  }
+}
+
+/* ── Git marks (filesGit.ts, design §3): a fixed column, neutral letters ── */
+.files-row-git {
+  flex-shrink: 0;
+  width: 1.25rem;
+  color: var(--c-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-align: center;
+}
+.files-row-git.conflict {
+  color: var(--c-err-text);
+}
+#files-git-line {
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  border-top: 1px solid var(--c-border-soft);
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  flex-shrink: 0;
+}
+#files-git-line[hidden] {
+  display: none;
+}
+.files-git-link {
+  padding: 0;
+  text-decoration: none;
 }

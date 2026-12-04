@@ -40,6 +40,8 @@ const api = vi.hoisted(() => {
 		constructor(
 			message: string,
 			readonly status: number,
+			readonly code: string | null = null,
+			readonly sha256: string | null = null,
 		) {
 			super(message);
 		}
@@ -50,14 +52,26 @@ const api = vi.hoisted(() => {
 		previewWorkspaceFile: vi.fn(),
 		fetchWorkspaceImage: vi.fn(),
 		downloadSessionFile: vi.fn(),
+		writeWorkspaceFile: vi.fn(),
+		searchWorkspace: vi.fn(),
+		startSession: vi.fn(),
 	};
 });
 vi.mock("./api.js", () => ({ isLoggedIn: () => false, ...api }));
+const refreshSessions = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("./sessionCore.js", () => ({ refreshSessions }));
+const confirmDialog = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("./components/dialog.js", async (orig) => ({
+	...(await orig<typeof import("./components/dialog.js")>()),
+	confirmDialog,
+}));
 
 const saveBlob = vi.hoisted(() => vi.fn());
 vi.mock("./saveBlob.js", () => ({ saveBlob }));
 
 type FilesView = typeof import("./filesView.js");
+type FilesEdit = typeof import("./filesEdit.js");
+let fe: FilesEdit;
 type ViewSwitch = typeof import("./viewSwitch.js");
 let fv: FilesView;
 let vs: ViewSwitch;
@@ -107,8 +121,15 @@ beforeAll(async () => {
 			<div id="key-bar"></div>
 			<div id="files-view" hidden>
 				<nav id="files-breadcrumbs"></nav>
+				<button id="files-drafts-btn" hidden></button>
+				<button id="files-new-btn"></button>
 				<button id="files-refresh-btn"></button>
-				<div id="files-body"><div id="files-tree"></div><div id="files-preview"></div></div>
+				<div id="files-strip" hidden></div>
+				<button id="files-more-btn"></button>
+				<div id="files-selbar" hidden></div>
+				<div id="files-result" hidden></div>
+				<button id="files-search-btn"></button>
+				<div id="files-body"><div id="files-side"><div id="files-search"><input id="files-search-input" /><button id="files-search-cancel"></button><p id="files-search-scope"></p></div><div id="files-tree"></div><div id="files-results" hidden></div><p id="files-git-line" hidden></p></div><div id="files-preview"></div></div>
 			</div>
 			<div id="git-view" hidden>
 				<div id="git-summary"></div>
@@ -129,8 +150,12 @@ beforeAll(async () => {
 		"URL",
 		Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }),
 	);
+	// jsdom has no layout: CodeMirror measures text ranges.
+	Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+	Range.prototype.getBoundingClientRect = () => new DOMRect();
 	vs = await import("./viewSwitch.js");
 	fv = await import("./filesView.js");
+	fe = await import("./filesEdit.js");
 });
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -157,6 +182,7 @@ afterEach(() => {
 	mainState.activeSessionId = null;
 	mainState.sessions = [];
 	vs.syncSessionViews();
+	fe.resetDraftsForTest();
 });
 
 describe("view switching", () => {
@@ -467,5 +493,461 @@ describe("preview", () => {
 		rowFor("README.md")?.click();
 		await flush();
 		expect($("files-preview").textContent).toContain("restringid");
+	});
+});
+
+describe("editing (#895)", () => {
+	const meta = { size: 10, mtime: "2026-01-01T00:00:00.000Z" };
+	const H1 = "a".repeat(64);
+	const H2 = "b".repeat(64);
+	const text = (content: string, extra: Record<string, unknown> = {}) => ({
+		kind: "text",
+		path: "README.md",
+		name: "README.md",
+		...meta,
+		content,
+		truncated: false,
+		sha256: H1,
+		...extra,
+	});
+	const btn = (label: string) =>
+		[...$("files-preview").querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+			b.textContent?.includes(label),
+		);
+	const metaText = () => $("files-preview").querySelector(".files-preview-meta")?.textContent;
+
+	async function openReadme(preview: unknown, status = "running") {
+		api.previewWorkspaceFile.mockResolvedValue(preview);
+		selectSession("s1", status);
+		$("view-files-btn").click();
+		await flush();
+		rowFor("README.md")?.click();
+		await flush();
+	}
+
+	async function view() {
+		const { EditorView } = await import("@codemirror/view");
+		const dom = $("files-preview").querySelector(".cm-editor") as HTMLElement;
+		const v = EditorView.findFromDOM(dom);
+		if (!v) throw new Error("no editor");
+		return v;
+	}
+
+	async function startEditing(preview: unknown) {
+		await openReadme(preview);
+		btn("Editar")?.click();
+		// the chunk is a real dynamic import: give it time
+		for (let i = 0; i < 20 && !$("files-preview").querySelector(".cm-editor"); i++) await flush();
+	}
+
+	beforeEach(() => {
+		api.writeWorkspaceFile.mockReset();
+		api.startSession.mockReset();
+		confirmDialog.mockReset().mockResolvedValue(true);
+	});
+
+	it("offers «Editar» only for a whole text file with a hash", async () => {
+		await openReadme(text("x", { sha256: undefined }));
+		expect(btn("Editar")).toBeUndefined();
+		fe.resetDraftsForTest();
+		mainState.activeSessionId = null;
+		vs.syncSessionViews();
+		await openReadme(text("x", { truncated: true }));
+		expect(btn("Editar")).toBeUndefined();
+		mainState.activeSessionId = null;
+		vs.syncSessionViews();
+		await openReadme(text("x"));
+		expect(btn("Editar")).toBeDefined();
+	});
+
+	it("re-reads the file, edits, marks it unsaved and saves with its hash", async () => {
+		await startEditing(text("hello\n"));
+		// «Editar» read the file again (open + edit = 2 reads).
+		expect(api.previewWorkspaceFile).toHaveBeenCalledTimes(2);
+		expect(metaText()).toBe("Editando");
+		const v = await view();
+		v.dispatch({ changes: { from: 5, insert: " world" } });
+		expect(metaText()).toBe("Sin guardar");
+		expect(rowFor("README.md")?.querySelector(".files-row-dirty")).not.toBeNull();
+		expect($("files-drafts-btn").hidden).toBe(false);
+		api.writeWorkspaceFile.mockResolvedValue({
+			path: "README.md",
+			sha256: H2,
+			size: 13,
+			mtime: meta.mtime,
+		});
+		btn("Guardar")?.click();
+		await flush();
+		expect(api.writeWorkspaceFile).toHaveBeenCalledWith(
+			"s1",
+			"README.md",
+			"hello world\n",
+			H1,
+			null,
+		);
+		expect(metaText()).toMatch(/^Guardado /);
+		expect(rowFor("README.md")?.querySelector(".files-row-dirty")).toBeNull();
+		expect($("files-drafts-btn").hidden).toBe(true);
+		// The next save starts from the saved version.
+		v.dispatch({ changes: { from: 0, insert: "¡" } });
+		btn("Guardar")?.click();
+		await flush();
+		expect(api.writeWorkspaceFile.mock.calls[1]?.[3]).toBe(H2);
+	});
+
+	it("keeps CRLF line ends and the BOM", async () => {
+		await startEditing(text("a\r\nb\r\n", { bom: true }));
+		const v = await view();
+		v.dispatch({ changes: { from: v.state.doc.length, insert: "c" } });
+		api.writeWorkspaceFile.mockResolvedValue({ path: "README.md", sha256: H2, size: 1, mtime: "" });
+		$("files-preview")
+			.querySelector(".cm-content")
+			?.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true }));
+		await flush();
+		expect(api.writeWorkspaceFile.mock.calls[0]?.[2]).toBe("﻿a\r\nb\r\nc");
+	});
+
+	it("shows the conflict on 409 stale and overwrites with the disk's hash", async () => {
+		await startEditing(text("one\n"));
+		const v = await view();
+		v.dispatch({ changes: { from: 0, insert: "mine " } });
+		api.writeWorkspaceFile.mockRejectedValueOnce(
+			new api.WorkspaceFsError("stale", 409, "stale", H2),
+		);
+		btn("Guardar")?.click();
+		await flush();
+		const panel = $("files-preview").querySelector(".files-edit-panel") as HTMLElement;
+		expect(panel.getAttribute("role")).toBe("alert");
+		expect(panel.textContent).toContain("cambió desde que lo abriste");
+		// The buffer is intact.
+		expect((await view()).state.doc.toString()).toBe("mine one\n");
+		api.writeWorkspaceFile.mockResolvedValueOnce({
+			path: "README.md",
+			sha256: "c".repeat(64),
+			size: 1,
+			mtime: "",
+		});
+		btn("Sobrescribir")?.click();
+		await flush();
+		expect(confirmDialog).toHaveBeenCalled();
+		expect(api.writeWorkspaceFile.mock.calls[1]?.[3]).toBe(H2);
+		expect($("files-preview").querySelector(".files-edit-panel")?.hasAttribute("hidden")).toBe(
+			true,
+		);
+	});
+
+	it("never loses the buffer: a failed save keeps it and offers a retry", async () => {
+		await startEditing(text("x\n"));
+		(await view()).dispatch({ changes: { from: 0, insert: "y" } });
+		api.writeWorkspaceFile.mockRejectedValueOnce(
+			new api.WorkspaceFsError("boom", 502, "write-failed"),
+		);
+		btn("Guardar")?.click();
+		await flush();
+		expect($("files-preview").textContent).toContain("No se pudo guardar. Tus cambios siguen acá.");
+		expect((await view()).state.doc.toString()).toBe("yx\n");
+		expect(btn("Reintentar")).toBeDefined();
+	});
+
+	it("keeps a draft when leaving the file and flags a disk change on return", async () => {
+		await startEditing(text("v1\n"));
+		(await view()).dispatch({ changes: { from: 0, insert: "draft " } });
+		api.previewWorkspaceFile.mockResolvedValue(text("other", { path: "blob.bin", sha256: H1 }));
+		rowFor("blob.bin")?.click();
+		await flush();
+		expect($("files-preview").querySelector(".cm-editor")).toBeNull();
+		expect(rowFor("README.md")?.querySelector(".files-row-dirty")).not.toBeNull();
+		// Meanwhile an agent changed README.md.
+		api.previewWorkspaceFile.mockResolvedValue(text("v2\n", { sha256: H2 }));
+		rowFor("README.md")?.click();
+		await flush();
+		expect((await view()).state.doc.toString()).toBe("draft v1\n");
+		expect($("files-preview").querySelector(".files-edit-panel")?.textContent).toContain(
+			"cambió desde que lo abriste",
+		);
+	});
+
+	it("a draft whose file vanished stays on screen, with «ya no existe» and «Copiar lo mío»", async () => {
+		await startEditing(text("v1\n"));
+		(await view()).dispatch({ changes: { from: 0, insert: "mine " } });
+		api.previewWorkspaceFile.mockResolvedValue(text("other", { path: "blob.bin" }));
+		rowFor("blob.bin")?.click();
+		await flush();
+		// Meanwhile an agent moved README.md away.
+		api.previewWorkspaceFile.mockRejectedValue(new api.WorkspaceFsError("gone", 404));
+		rowFor("README.md")?.click();
+		await flush();
+		expect((await view()).state.doc.toString()).toBe("mine v1\n");
+		const panel = $("files-preview").querySelector(".files-edit-panel");
+		expect(panel?.textContent).toContain("ya no existe en el disco");
+		expect(btn("Copiar lo mío")).toBeDefined();
+	});
+
+	it("after «Sobrescribir» from the comparison, the editor comes back", async () => {
+		await startEditing(text("one\n"));
+		(await view()).dispatch({ changes: { from: 0, insert: "mine " } });
+		api.writeWorkspaceFile.mockRejectedValueOnce(
+			new api.WorkspaceFsError("stale", 409, "stale", H2),
+		);
+		btn("Guardar")?.click();
+		await flush();
+		api.previewWorkspaceFile.mockResolvedValue(text("disk\n", { sha256: H2 }));
+		btn("Ver lo que cambió")?.click();
+		for (let i = 0; i < 10 && !$("files-preview").querySelector(".files-edit-merge"); i++)
+			await flush();
+		expect($("files-preview").querySelector(".files-edit-merge")).not.toBeNull();
+		api.writeWorkspaceFile.mockResolvedValueOnce({
+			path: "README.md",
+			sha256: "c".repeat(64),
+			size: 1,
+			mtime: "",
+		});
+		btn("Sobrescribir")?.click();
+		await flush();
+		expect(api.writeWorkspaceFile.mock.calls[1]?.[3]).toBe(H2);
+		expect($("files-preview").querySelector(".files-edit-merge")).toBeNull();
+		expect($("files-preview").querySelector(".files-edit-body .cm-editor")).not.toBeNull();
+	});
+
+	it("drops a draft without changes when leaving", async () => {
+		await startEditing(text("v1\n"));
+		api.previewWorkspaceFile.mockResolvedValue(text("other", { path: "blob.bin" }));
+		rowFor("blob.bin")?.click();
+		await flush();
+		api.previewWorkspaceFile.mockResolvedValue(text("v1\n"));
+		rowFor("README.md")?.click();
+		await flush();
+		expect($("files-preview").querySelector(".cm-editor")).toBeNull();
+		expect(btn("Editar")).toBeDefined();
+	});
+
+	it("asks before cancelling with changes", async () => {
+		await startEditing(text("v1\n"));
+		(await view()).dispatch({ changes: { from: 0, insert: "x" } });
+		confirmDialog.mockResolvedValueOnce(false);
+		btn("Cancelar")?.click();
+		await flush();
+		expect($("files-preview").querySelector(".cm-editor")).not.toBeNull();
+		btn("Cancelar")?.click();
+		await flush();
+		expect(confirmDialog).toHaveBeenCalledTimes(2);
+		expect($("files-preview").querySelector(".cm-editor")).toBeNull();
+	});
+
+	it("on a stopped session shows «Poner en marcha» and continues once it runs", async () => {
+		await openReadme(text("v1\n"), "stopped");
+		btn("Editar")?.click();
+		await flush();
+		const strip = $("files-strip");
+		expect(strip.hidden).toBe(false);
+		expect(strip.textContent).toContain("detenida");
+		api.startSession.mockResolvedValue({});
+		[...strip.querySelectorAll("button")].find((b) => b.textContent === "Poner en marcha")?.click();
+		await flush();
+		expect(api.startSession).toHaveBeenCalledWith("s1");
+		expect(refreshSessions).toHaveBeenCalled();
+		// The poll reports it running: the edit continues by itself.
+		mainState.sessions = [{ sessionId: "s1", name: "s1", status: "running" }];
+		vs.syncSessionViews();
+		for (let i = 0; i < 20 && !$("files-preview").querySelector(".cm-editor"); i++) await flush();
+		expect(strip.hidden).toBe(true);
+		expect($("files-preview").querySelector(".cm-editor")).not.toBeNull();
+	});
+
+	it("an unanswered save reads the file back: same hash as sent ⇒ saved", async () => {
+		await startEditing(text("v1\n"));
+		(await view()).dispatch({ changes: { from: 0, insert: "x" } });
+		api.writeWorkspaceFile.mockRejectedValueOnce(new api.WorkspaceFsError("network", 0));
+		const sent = "xv1\n";
+		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sent));
+		const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+		api.previewWorkspaceFile.mockResolvedValue(text(sent, { sha256: hex }));
+		btn("Guardar")?.click();
+		for (let i = 0; i < 10; i++) await flush();
+		expect(metaText()).toMatch(/^Guardado /);
+	});
+});
+
+describe("tree actions (#895)", () => {
+	it("validates a typed name: one component, never . or ..", async () => {
+		const { nameProblem } = await import("./filesActions.js");
+		expect(nameProblem("")).toBe("Escribí un nombre");
+		expect(nameProblem("a/b")).toBe("Un nombre, sin /");
+		expect(nameProblem(".")).toBe("Nombre no válido");
+		expect(nameProblem("..")).toBe("Nombre no válido");
+		expect(nameProblem(".env.local")).toBeNull();
+	});
+
+	it("gives every row a ⋯ out of the Tab order and the tree's structure", async () => {
+		selectSession("s1");
+		$("view-files-btn").click();
+		await flush();
+		const more = rowFor("README.md")?.nextElementSibling as HTMLElement;
+		expect(more.classList.contains("files-row-more")).toBe(true);
+		expect(more.tabIndex).toBe(-1);
+		expect(more.getAttribute("aria-hidden")).toBe("true");
+		expect(more.parentElement?.getAttribute("role")).toBe("none");
+	});
+
+	it("builds the container's path of the principal workspace", async () => {
+		const { containerPath } = await import("./filesActions.js");
+		selectSession("s1");
+		expect(containerPath("src/app.ts")).toBe("/home/developer/workspace/src/app.ts");
+		expect(containerPath("")).toBe("/home/developer/workspace");
+	});
+});
+
+describe("search by name (#895)", () => {
+	const type = (value: string) => {
+		const input = $("files-search-input") as HTMLInputElement;
+		input.value = value;
+		input.dispatchEvent(new Event("input"));
+	};
+	const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+	it("searches from 2 characters, after a pause, and drops an older answer", async () => {
+		selectSession("s1");
+		$("view-files-btn").click();
+		await flush();
+		api.searchWorkspace.mockReset();
+		type("a");
+		await wait(350);
+		expect(api.searchWorkspace).not.toHaveBeenCalled();
+		let first: (v: unknown) => void = () => {};
+		api.searchWorkspace
+			.mockImplementationOnce(() => new Promise((r) => (first = r)))
+			.mockResolvedValueOnce({
+				results: [{ path: "src/auth.ts", type: "file" }],
+				truncated: false,
+			});
+		type("au");
+		await wait(350);
+		type("aut");
+		await wait(350);
+		// The older query answers last: ignored.
+		first({ results: [{ path: "README.md", type: "file" }], truncated: false });
+		await flush();
+		const rows = [...$("files-results").querySelectorAll(".files-result")];
+		expect(rows.map((r) => (r as HTMLElement).dataset.path)).toEqual(["src/auth.ts"]);
+		expect($("files-results").querySelector("b")?.textContent).toBe("aut");
+		expect($("files-tree").hidden).toBe(true);
+		// Escape: the tree as it was.
+		($("files-search-input") as HTMLInputElement).dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+		expect($("files-tree").hidden).toBe(false);
+		expect($("files-results").hidden).toBe(true);
+	});
+});
+
+describe("upload into a folder (#895)", () => {
+	it("keeps both under the first free «name (n).ext»", async () => {
+		const { keepBothName } = await import("./filesUpload.js");
+		expect(keepBothName("logo.png", new Set(["logo.png"]))).toBe("logo (1).png");
+		expect(keepBothName("logo.png", new Set(["logo.png", "logo (1).png"]))).toBe("logo (2).png");
+		expect(keepBothName("Makefile", new Set(["Makefile"]))).toBe("Makefile (1)");
+		expect(keepBothName(".bashrc", new Set([".bashrc"]))).toBe(".bashrc (1)");
+	});
+});
+
+describe("«Mover a…» destinations (#895 fase 2)", () => {
+	const it_ = (path: string, type = "file") => ({
+		path,
+		entry: { name: path.split("/").pop()!, type, size: 1, mtime: null, restricted: false } as never,
+	});
+
+	it("refuses a folder into itself or below it, and where everything already is", async () => {
+		const { destProblem } = await import("./filesMove.js");
+		expect(destProblem("src", [it_("src", "dir")])).toBe(
+			"No se puede mover una carpeta dentro de sí misma",
+		);
+		expect(destProblem("src/lib", [it_("src", "dir")])).toBe(
+			"No se puede mover una carpeta dentro de sí misma",
+		);
+		expect(destProblem("srcx", [it_("src", "dir")])).toBeNull();
+		expect(destProblem("", [it_("a.ts"), it_("b.ts")])).toBe("Ya está acá");
+		// Several from different folders: none is «already here» for all.
+		expect(destProblem("", [it_("a.ts"), it_("src/b.ts")])).toBeNull();
+	});
+});
+
+describe("a batch's reasons in words (#895 fase 2)", () => {
+	it("says every backend reason, and «No se pudo» for an unknown one", async () => {
+		const { reasonText } = await import("./filesSelect.js");
+		expect(reasonText("exists")).toBe("Ya existe en el destino");
+		expect(reasonText("restricted")).toBe("Ruta protegida");
+		expect(reasonText("outside-workspace")).toBe("Ruta protegida");
+		expect(reasonText("into-self")).toBe("No se puede mover una carpeta dentro de sí misma");
+		expect(reasonText("contains-protected")).toBe(
+			"Contiene .git o .st: se borra desde el Terminal",
+		);
+		expect(reasonText("draft")).toBe("Tiene cambios sin guardar");
+		expect(reasonText("not-found")).toBe("Ya no existe (¿lo movió o borró un agente?)");
+		expect(reasonText("failed")).toBe("No se pudo");
+	});
+});
+
+describe("git marks (#895 fase 2, design §3)", () => {
+	const change = (area: string, status: string, path: string) =>
+		({
+			area,
+			status,
+			xy: "",
+			path,
+			oldPath: null,
+			additions: 1,
+			deletions: 0,
+			binary: false,
+			restricted: false,
+		}) as never;
+	const status = (changes: unknown[], root = "") =>
+		({
+			repo: true,
+			root,
+			truncated: false,
+			branch: "main",
+			detached: false,
+			head: null,
+			upstream: null,
+			ahead: null,
+			behind: null,
+			changes,
+		}) as never;
+
+	it("one letter per file by priority; folders get • or ! for anything below; deletions only mark folders", async () => {
+		const { marksOf } = await import("./filesGit.js");
+		const m = marksOf(
+			status([
+				change("staged", "A", "src/new.ts"),
+				change("unstaged", "M", "src/new.ts"),
+				change("untracked", "?", "notes.md"),
+				change("staged", "D", "old/gone.ts"),
+				change("conflict", "U", "lib/deep/x.ts"),
+				change("staged", "R", "src/renamed.ts"),
+			]),
+		);
+		expect(m.files.get("src/new.ts")).toEqual({
+			letter: "M",
+			word: "modificado",
+			area: "unstaged",
+		});
+		expect(m.files.get("notes.md")?.letter).toBe("U");
+		expect(m.files.get("src/renamed.ts")?.letter).toBe("M");
+		expect(m.files.get("lib/deep/x.ts")).toEqual({
+			letter: "!",
+			word: "en conflicto",
+			area: "conflict",
+		});
+		expect(m.files.has("old/gone.ts")).toBe(false);
+		expect(m.folders.get("old")).toBe("•");
+		expect(m.folders.get("src")).toBe("•");
+		expect(m.folders.get("lib")).toBe("!");
+		expect(m.folders.get("lib/deep")).toBe("!");
+	});
+
+	it("marks nothing for a nested repository or a non-repository", async () => {
+		const { marksOf } = await import("./filesGit.js");
+		expect(marksOf(status([change("unstaged", "M", "a.ts")], "sub")).files.size).toBe(0);
+		expect(marksOf({ repo: false, candidates: [] } as never).files.size).toBe(0);
 	});
 });

@@ -82,9 +82,16 @@ export function sharedBlob(id: number): Promise<Blob> {
 	return queued(() => fetchSharedBlob(id));
 }
 
+const releaseHooks: Array<() => void> = [];
+/** Also dropped by releaseShared (the tab's one loaded video). */
+export function onSharedRelease(fn: () => void): void {
+	releaseHooks.push(fn);
+}
+
 /** Out of the project, or out of the account: nothing of it stays in memory. */
 export function releaseShared(): void {
 	gen++;
+	for (const fn of releaseHooks) fn();
 	for (const img of images.values()) URL.revokeObjectURL(img.url);
 	images.clear();
 	loading.clear();

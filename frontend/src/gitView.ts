@@ -43,6 +43,7 @@ import {
 	reflectRoute,
 	registerRouteDetail,
 	routeBack,
+	setView,
 } from "./viewSwitch.js";
 
 // ── DOM ─────────────────────────────────────────────────────────────────────
@@ -243,7 +244,116 @@ function resetState(sessionId: string | null): void {
 	selected = null;
 	clearDiff();
 	mobilePane = "list";
+	rootStatus = { status: "idle" };
+	rootInFlight = false;
+	rootAgain = false;
 	notifyStatus();
+	notifyRoot();
+}
+
+// ── What Files' marks read (#895 fase 2, design §3) ─────────────────────────
+
+/**
+ * The status of the context's ROOT repository, for Files' marks. Read
+ * through this view's one queue (`enqueue`): Files never has a git request
+ * of its own beside the view's, so the person's two-in-flight cap (on live
+ * git processes, server side) holds. A load of the view at the root
+ * refreshes it for free. No polling: Files asks when it is shown, on ↻,
+ * and after its own writes.
+ */
+export type RootGitState =
+	| { status: "idle" }
+	| { status: "loading"; prev: { data: GitStatus; at: Date } | null }
+	| { status: "loaded"; data: GitStatus; at: Date }
+	| { status: "error"; code: string | null; httpStatus: number };
+
+let rootStatus: RootGitState = { status: "idle" };
+let rootInFlight = false;
+/** Asked again while a read was in flight (it may predate a write): one more read when it ends. */
+let rootAgain = false;
+const rootListeners: Array<() => void> = [];
+
+export function rootGitStatus(): RootGitState {
+	return rootStatus;
+}
+
+export function onRootGitStatus(listener: () => void): void {
+	rootListeners.push(listener);
+}
+
+function notifyRoot(): void {
+	for (const l of rootListeners) l();
+}
+
+/** Read the root's status again (at most one such read waits or runs at a time). */
+export function refreshRootGitStatus(): void {
+	const sessionId = stateSessionId;
+	if (sessionId === null) return;
+	// A read in flight may have started before what this asks about (a
+	// write): one more after it — only one, however many asks come.
+	if (rootInFlight || (dir === "" && status.status === "loading")) {
+		rootAgain = true;
+		return;
+	}
+	const gen = generation;
+	const work = stateWork;
+	const prev =
+		rootStatus.status === "loaded"
+			? { data: rootStatus.data, at: rootStatus.at }
+			: rootStatus.status === "loading"
+				? rootStatus.prev
+				: null;
+	rootInFlight = true;
+	rootStatus = { status: "loading", prev };
+	notifyRoot();
+	void enqueue(async () => {
+		if (gen !== generation) return;
+		try {
+			const data = await fetchGitStatus(sessionId, "", undefined, work);
+			if (gen !== generation) return;
+			rootStatus = { status: "loaded", data, at: new Date() };
+		} catch (err) {
+			if (gen !== generation) return;
+			rootStatus = {
+				status: "error",
+				code: err instanceof GitApiError ? err.code : null,
+				httpStatus: err instanceof GitApiError ? err.status : 0,
+			};
+		} finally {
+			if (gen === generation) {
+				rootInFlight = false;
+				notifyRoot();
+				if (rootAgain) {
+					rootAgain = false;
+					refreshRootGitStatus();
+				}
+			}
+		}
+	});
+}
+
+/**
+ * «Ver cambios ›» from Files: the Git view on that file's change (the root
+ * repository), selected once its status is there.
+ */
+export function showGitChange(area: GitArea, path: string): void {
+	setView("git");
+	const key = `${area}:${path}`;
+	if (dir !== "") {
+		dir = "";
+		selected = null;
+		clearDiff();
+		pendingDetail = key;
+		void load();
+		return;
+	}
+	if (status.status === "loaded" && status.data.repo) {
+		const c = findChangeByKey(status.data, key);
+		if (c) selectChange(c);
+		return;
+	}
+	pendingDetail = key;
+	if (status.status === "idle") void load();
 }
 
 // ── What Herramientas' strip reads (toolsView.ts) ───────────────────────────
@@ -296,6 +406,15 @@ async function load(): Promise<void> {
 				if (stale()) return;
 				status = { status: "loaded", data };
 				notifyStatus();
+				// The view read the root: Files' marks get it too, no second read.
+				if (dir === "" && !rootInFlight) {
+					rootStatus = { status: "loaded", data, at: new Date() };
+					notifyRoot();
+					if (rootAgain) {
+						rootAgain = false;
+						refreshRootGitStatus();
+					}
+				}
 				// Keep the open diff only if its file is still in the list;
 				// otherwise it describes a change that no longer exists.
 				if (selected !== null && !(data.repo && findChange(data, selected))) {

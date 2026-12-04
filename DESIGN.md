@@ -50,7 +50,7 @@ Shared Terminal es una **herramienta de productividad premium para una sola pers
 - **Densidad de herramienta.** Filas compactas pero legibles; información secundaria en gris, nunca en letra más chica que `--fs-xs`.
 - **Marca.** Solo el nombre, «Shared Terminal», en `--c-text` 600 (DEC-22).
 - **Color del agente.** Su tono (`--acp-hue`) va solo en el avatar y el nombre; nunca en franjas, bordes ni fondos (DEC-21) El nombre siempre es `hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l))` (55 % / 70 %: ≥ 4,85:1 en todos los tonos y fondos; `agentNameContrast.test.ts`). Solo S y L son tokens: una variable con `var(--acp-hue)` adentro se resuelve en `:root`, sin tono.
-- **Iconos.** Glifos tipográficos simples (`⋯ ‹ › ▾ ×`) y SVG inline con `currentColor` (`taskIcons.ts`). Nunca emoji como icono de interfaz. Un set SVG único está propuesto (ui-unificada §5.8) y no decidido: no inventar uno nuevo por pantalla.
+- **Iconos.** Glifos tipográficos simples (`⋯ ‹ › ▾ ×`) y SVG inline con `currentColor`: el tablero (`taskIcons.ts`) y los adjuntos (`fileIcons.ts`: imagen, documento, video, archivo, clip, advertencia — el set del proyecto para archivos, Adjuntos II). Nunca emoji como icono de interfaz (▶ ⚠ 🖼 se convierten en emoji de color en iOS). Las vistas compactas (Pendientes, citas recortadas) dicen una palabra en lugar del icono: «Imagen: login.png», «Video: grabacion.webm», «Archivo: informe.pdf». Un icono es decorativo (`aria-hidden`): lo que marca se dice en texto. No inventar un set nuevo por pantalla.
 
 **No es:** una landing, un dashboard genérico de plantilla, un terminal disfrazado de retro, ni una copia de Linear/Raycast.
 
@@ -125,6 +125,7 @@ Valores en `tokens.css`. `COL-6` Cada color tiene **un** trabajo; usarlo para ot
 - `COL-3` **El color nunca es la única señal**: va con una palabra, una forma o el nombre accesible (§11).
 - `COL-4` **El semántico va en el punto o el chip, no en el enlace.** Un enlace es siempre acento (H12).
 - `COL-5` `theme.ts` lee `--c-bg`, `--c-text`, `--c-accent` y `--c-selection` para el tema de xterm: esos cuatro quedan definidos en `:root`.
+- **Marcas de estado Git** (Files y la vista Git, #895 fase 2): letras sin relleno en `--c-muted` (M, A, U, D y el «•» de una carpeta con cambios); solo el conflicto `!` en `--c-err-text`. El ámbar dice «te espera» y el verde «vivo»: ninguno dice «modificado» (COL-6). La letra y el nombre accesible lo dicen, no el color (COL-3).
 - Tema claro: fuera de alcance (solo preparado por los tokens).
 
 `COL-7` **Uso permitido y contraste.** Qué puede ser cada token y su contraste medido sobre cada fondo de la app (`--c-bg` / `--c-surface` / `--c-surface-2` / fila seleccionada / mensaje de la persona). Un token que no dice «texto» no se usa como texto.
@@ -138,8 +139,8 @@ Valores en `tokens.css`. `COL-6` Cada color tiene **un** trabajo; usarlo para ot
 | `--c-accent` | foco, selección, enlace, «trabajando» | sí (enlaces) | `--c-accent-bg` | sí (foco) | 7.5 / 6.8 / 6.4 / 5.6 / 5.9 |
 | `--c-ok` | vivo | sí | — | — | 7.4 / 6.8 / 6.4 / 5.6 / 5.9 |
 | `--c-ok-bg` / `--c-ok-hover` | relleno de `.btn.primary` | — | sí, con `--c-white` encima (4.6 / 5.9) | — | — |
-| `--c-warn` | te espera | sí | translúcido | sí | 9.7 / 8.9 / 8.3 / 7.3 / 7.6 |
-| `--c-err` | falló, destructivo | **no** (4.2 en fila seleccionada) | sí | sí | — |
+| `--c-warn` | te espera; el medidor de espacio desde el 90 % (CMP-19) | sí | translúcido; relleno de la barra del medidor | sí | 9.7 / 8.9 / 8.3 / 7.3 / 7.6 |
+| `--c-err` | falló, destructivo | **no** (4.2 en fila seleccionada) | sí; relleno del medidor al 100 % (CMP-19) | sí | — |
 | `--c-err-text` | rojo como texto (COL-2) | sí | — | — | 7.5 / 6.9 / 6.4 / 5.6 / 5.9 |
 | `--c-border` / `--c-border-soft` | bordes de control / separadores | **no** | — | sí | 1.4 / 1.1 sobre surface |
 | `--c-white` | texto sobre relleno (`.primary`, avatar) | sí, solo sobre relleno | — | — | 4.6 sobre `--c-ok-bg` |
@@ -268,10 +269,11 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Para qué:** confirmar algo que ya pasó («12 temas marcados como leídos») o un error transitorio con «Reintentar».
 - **No se ocupa de:** decisiones (diálogo, CMP-4); errores que dejan una vista sin datos (`stateBox`, CMP-7); la conexión (STA-10).
 - **Variantes:** escritorio, abajo a la derecha; teléfono, abajo, sobre la key bar (DEC-13).
+  - **Con «Deshacer»**, para una acción reversible que se hizo sin confirmar (eliminar de la Biblioteca): 8 s, y «Deshacer» revierte con una request (DEC-28). El reloj se detiene mientras el foco o el puntero están sobre el aviso y vuelve a empezar cuando salen: con lector de pantalla o teclado, 8 s no alcanzan.
 - **Estados:** como mucho 4 visibles; un mensaje repetido renueva su tiempo.
-- **Teclado y foco:** región `aria-live`; **nunca toman el foco** (INV-3).
+- **Teclado y foco:** región `aria-live`; **nunca toman el foco** (INV-3). Su acción se alcanza con Tab.
 - **Hacé / no hagas:** usá `stateBox` en lugar de un toast si la vista quedó sin datos. Texto sin jerga.
-- **Lo verifica:** `components/toast.test.ts`, `e2e/phone-chrome.spec.ts` (posición sobre la key bar).
+- **Lo verifica:** `components/toast.test.ts` (la pausa con foco), `e2e/phone-chrome.spec.ts` (posición sobre la key bar), `e2e/shared-library-manage.spec.ts` (Deshacer alcanzable con teclado después de 8 s).
 
 ### CMP-7 Estado de una vista (`ui.ts` → `stateBox`)
 
@@ -326,6 +328,42 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Variantes:** `ui.syncChildren`: un nodo que no cambió no se toca, así el foco, la selección de texto, un `<select>` abierto o un `<details>` sobreviven.
 - **Hacé / no hagas:** usá `syncChildren` en lugar de vaciar y reconstruir un contenedor que la persona puede estar usando.
 - **Lo verifica:** `e2e/acp-topic.spec.ts`, `e2e/races.spec.ts`.
+
+### CMP-17 Selección múltiple
+
+- **Para qué:** aplicar una acción a varios elementos de una lista (la Biblioteca; Files y Pendientes cuando la sumen).
+- **No se ocupa de:** elegir un destino (selector) ni filtrar (los filtros de la lista).
+- **Variantes:** lista (la Biblioteca, `sharedLibrary.ts`) y árbol (Files).
+- **Estados:** se entra con «Seleccionar» (la entrada visible, y la única en el teléfono). En el modo, cada fila muestra una casilla en una columna reservada (nada se corre) y un clic en la fila marca en lugar de abrir. La barra dice «Ninguno seleccionado» (la acción deshabilitada), «3 seleccionados» o, pasado el tope del backend, «Seleccioná hasta 200». Se sale con «Cancelar», con Escape o al terminar una acción sin omitidos. Escritorio: la barra sobre la lista; teléfono: abajo, sobre el área segura.
+- **Teclado y foco:** las casillas son `checkbox` con «Seleccionar *nombre*»; Shift+clic marca un rango desde la última marcada; Ctrl/⌘+A marca **lo cargado**, no todo el resultado, y la barra lo dice («50 seleccionados (los cargados)»); el contador de la barra es `aria-live`.
+- **Hacé / no hagas:** usá «Seleccionar» + casillas en lugar de modificadores como única forma de entrar. La acción de la barra no es `.primary`; eliminar es `.danger`.
+- **Lo verifica:** `e2e/shared-library-manage.spec.ts`.
+
+### CMP-18 Resultado de un lote
+
+- **Para qué:** decir qué pasó con una acción sobre varios elementos (`{done, skipped}`) cuando no se hizo con todos.
+- **No se ocupa de:** el éxito completo (toast, CMP-6); un error de la request entera (toast con el error).
+- **Variantes:** una franja en el lugar, sobre la lista: «Se eliminaron 3 de 5. Estos 2 no:» y cada omitido con su motivo en texto («evidencia.zip — Ya no existe»), con «Cerrar». La misma forma para la Biblioteca, Files y Pendientes.
+  Un restaurar donde solo faltó lugar lo dice así: «3 restaurados. 2 no entran:», cada uno con «pesa A, quedan B»; B es el espacio que queda después de lo restaurado, el mismo para todos los que no entran (se restaura del más chico al más grande).
+- **Estados:** lo omitido queda marcado en la selección, para reintentar o actuar sobre ello. La franja se va con la próxima acción, otra pestaña u otros filtros.
+- **Teclado y foco:** un lote, `role="status"`, y el foco va a la fila siguiente. Un solo archivo que no se pudo: `role="alert"` y el foco queda en su fila (en Eliminados, su «Restaurar»).
+- **Hacé / no hagas:** los motivos son palabras fijas, nunca el código del servidor.
+- **Lo verifica:** `e2e/shared-library-manage.spec.ts` (un lote parcial con `not-found`; restaurar sin cupo, uno y un lote).
+
+### CMP-19 Medidor de espacio — `sharedMeter.ts`
+
+- **Para qué:** cuánto de un tope se usa (el espacio de los archivos de un proyecto).
+- **No se ocupa de:** el progreso de una tarea (barra de progreso, `role=progressbar`); contar lo que espera a la persona (la píldora de STA-11).
+- **Variantes:** una frase y una barra de 6 px. La Biblioteca (bajo el subtítulo) y «Ajustes del proyecto» (sección Biblioteca).
+- **Estados:** la frase es la misma en pantalla y en `aria-valuetext` (`sharedMeter.meterText`):
+  - **Neutro**: barra `--c-muted` sobre `--c-border-soft`, frase `--c-muted`: «Usa 1,2 GB de 2 GB».
+  - **Desde el 90 %**: barra y frase `--c-warn` (COL-7: solo la persona puede liberar espacio, es «te espera»): «Usa 1,8 GB de 2 GB · queda poco espacio: eliminá archivos que ya no uses.».
+  - **Al 100 %**: la barra `--c-err` y la frase `--c-err-text` (`--c-err` no es apto para texto: 4,2:1 en una fila seleccionada): «Sin espacio (usa 2 GB de 2 GB): los adjuntos nuevos no se suben. Eliminá archivos que ya no uses.».
+  - **Lo eliminado se dice aparte**, después del uso: «Usa 1,2 GB de 2 GB · además, 180 MB en eliminados». No cuenta para el tope (se puede restaurar), pero ocupa disco hasta «Liberar espacio», que vive en la pestaña Eliminados y no en el medidor, porque liberar no baja la cuota.
+  - **Restaurar sin cupo**: se restaura lo que entra (el más chico primero) y lo demás va a la franja de CMP-18. Con un solo archivo, la franja dice «No hay espacio para restaurar *nombre* (pesa 180 MB, quedan 40 MB). Eliminá otro archivo primero.».
+  - **Sin el dato no se dibuja**: nunca «0 B».
+- **Teclado y foco:** `role="meter"` con `aria-valuemin`, `aria-valuemax`, `aria-valuenow` y `aria-valuetext` igual a la frase; la frase visible es `aria-hidden` para no leerse dos veces. El color nunca es la única señal (COL-3): la frase cambia.
+- **Lo verifica:** `e2e/shared-library-manage.spec.ts` (50 %, 92 %, 100 % y sin dato).
 
 
 ### Recetas de página
@@ -634,7 +672,9 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-23 | 2026-12-02 | vigente | Las siete palabras de estado de un agente (STA-14) son la lista completa | Comparadas con los estados agénticos de Astryx: cubren lo que pide su borrador (esperar a la persona pesa más que el progreso) y suman interrumpida, en cola y esperando a otro agente | #134, #907 |
 | DEC-24 | 2026-12-02 | vigente | Tabla de tokens con rol, uso permitido y contraste; contrato de accesibilidad por patrón; escalera de prominencia; recetas de página | Que la próxima pantalla no tenga que deducir de diez lugares qué se puede usar | #134, #907 |
 | DEC-25 | 2026-12-02 | vigente | Barras de scroll finas y siempre visibles (SPC-8), no ocultas | Owner: «la típica barra de Windows vieja; debería estar oculta o mejor estilada». Se estiliza en vez de ocultarla: con presbicia, la posición en un tema largo es información | owner (#3721), #135 |
+| DEC-26 | 2026-12-03 | vigente | Mover en Files solo desde «Mover a…» y la selección múltiple; arrastrar en el árbol queda para subir | Soltar ya significa «subir» (una forma por significado), un soltar fuera de lugar movería sin confirmar, y el arrastre no tiene alternativa por teclado ni existe en el teléfono | @designer (#895 fase 2), @architect |
 | DEC-27 | 2026-12-03 | vigente | Sugerencias del compositor: textbox con `aria-autocomplete`, no combobox (A11Y-13) | Un `<textarea>` con rol combobox deja de leerse como campo de varias líneas, y `aria-expanded` no está permitido en un textbox | #157, #907 |
+| DEC-28 | 2026-12-03 | vigente | Eliminar un archivo de la Biblioteca no pide confirmación: lo dice un toast con «Deshacer» (CMP-6). «Liberar espacio», que es irreversible, confirma escribiendo la cantidad (DEC-2) | Con «Eliminados» y «Restaurar», borrar se deshace en un toque, y CMP-14 no confirma lo que se deshace en un toque | @designer (#894, Adjuntos II), @architect; informado al owner |
 
 ---
 
@@ -715,8 +755,6 @@ El chequeo de CI falla ante un color literal (COL-1), un `font-size` en px (TYP-
 | `frontend/src/styles/board.css` | COL-1 | deuda | 1 | sombra del detalle de tarea |
 | `frontend/src/styles/chat.css` | COL-1 | deuda | 2 | translúcidos |
 | `frontend/src/styles/dialog.css` | COL-1 | deuda | 2 | rojo del botón destructivo del modal |
-| `frontend/src/styles/files.css` | COL-1 | deuda | 6 | paleta del resaltado de sintaxis sin tokens |
-| `frontend/src/styles/git.css` | COL-1 | deuda | 2 | rojo de texto (→ `--c-err-text`) |
 | `frontend/src/styles/mobile.css` | COL-1 | deuda | 2 | sombra y fondo del drawer |
 | `frontend/src/styles/modal.css` | COL-1 | deuda | 3 | sombras y fondos |
 | `frontend/src/styles/projects.css` | COL-1 | deuda | 1 | triángulo de aviso |

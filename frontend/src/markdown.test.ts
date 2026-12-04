@@ -506,11 +506,18 @@ describe("renderMarkdown — shared:<id> (#894)", () => {
 			["8", "file", "r.pdf"],
 		]);
 		expect(root.querySelector("img, a")).toBeNull();
+		// Unhydrated, each says what it is in a word, as the compact views do.
+		const words = render("![P](shared:1) [r.pdf](shared:2) [g.webm](shared:3)", { shared: true });
+		expect([...words.querySelectorAll(".md-shared")].map((x) => x.textContent)).toEqual([
+			"Imagen: P",
+			"Archivo: r.pdf",
+			"Video: g.webm",
+		]);
 	});
 	it("without it (the Files preview) they stay a placeholder and a blocked link", () => {
 		const root = render("![P](shared:7) [r.pdf](shared:8)");
 		expect(root.querySelector(".md-shared")).toBeNull();
-		expect(root.querySelector(".md-image")?.textContent).toBe("🖼 P");
+		expect(root.querySelector(".md-image")?.textContent).toBe("Imagen: P");
 		expect(root.querySelector(".md-link-blocked")?.textContent).toBe("r.pdf");
 	});
 	it("a malformed id is not a reference", () => {
