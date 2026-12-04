@@ -146,11 +146,22 @@ export function videoFrame(ref: SharedRef, whenNear: WhenNear): HTMLElement {
 			url = URL.createObjectURL(blob);
 			const video = el("video", "md-video-player");
 			video.controls = true;
-			video.preload = "none";
+			// The blob is already here: reading its metadata costs nothing and
+			// tells a picture the browser cannot decode before anyone presses play.
+			video.preload = "metadata";
 			video.playsInline = true;
 			video.setAttribute("aria-label", name);
-			video.addEventListener("error", () => {
-				setState("unsupported", msg(`Tu navegador no puede reproducir ${name}.`, download()));
+			const unsupported = () => {
+				if (frame.dataset.state !== "ready") return;
+				video.pause();
+				setState("unsupported", msg("Este navegador no puede reproducir este video.", download()));
+			};
+			video.addEventListener("error", unsupported);
+			// An iPhone's .mov is often HEVC: Chrome/Firefox may open the
+			// container and play its sound over a black frame, with no error.
+			// A video track the browser cannot decode leaves no picture size.
+			video.addEventListener("loadedmetadata", () => {
+				if (video.videoWidth === 0 && video.videoHeight === 0) unsupported();
 			});
 			video.src = url;
 			setState("ready", video);

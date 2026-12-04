@@ -382,7 +382,11 @@ a.rail-row:focus-visible,
     background: var(--c-border-soft);
   }
 }
-/* An archived topic's row has a ⋯ too (Eliminar definitivamente). */
+/* The pinned topics (#147) end with a line, not a heading of their own. */
+.rail-agent-item.is-after-pinned {
+  border-top: 1px solid var(--c-border-soft);
+}
+/* Every topic's row has a ⋯ (Fijar arriba; archived: Eliminar definitivamente). */
 .rail-agent-item > .rail-conv {
   flex: 1;
   min-width: 0;
@@ -497,6 +501,19 @@ a.rail-row:focus-visible,
   margin: 4px 0;
 }
 .ps-topic > .pv-status[hidden] {
+  display: none;
+}
+/* A link to a message that is not in the topic (#147): above the thread until closed. */
+.ps-topic > .ps-link-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 4px 0;
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.ps-topic > .ps-link-note[hidden] {
   display: none;
 }
 .ps-topic-head {

@@ -21,6 +21,11 @@ const PATHS = {
 		"M11.5 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
 	],
 	refresh: ["M13 8a5 5 0 1 1-1.5-3.6", "M13 2.5v2.9h-2.9"],
+	// Search (#147): the header's, a topic's bar, the dialog's field.
+	search: ["M3 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0", "M10 10l3.5 3.5"],
+	up: ["M4 10l4-4 4 4"],
+	down: ["M4 6l4 4 4-4"],
+	bookmark: ["M4.5 2.5h7v11L8 10.8l-3.5 2.7z"],
 } as const;
 
 export type FileIconName = keyof typeof PATHS;

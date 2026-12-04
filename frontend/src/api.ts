@@ -1914,12 +1914,14 @@ export function workspaceArchiveUrl(
 /** One upload into a folder (#895): what landed and what was refused, by name. */
 export interface WorkspaceUploadResult {
 	done: string[];
-	skipped: Array<{ name: string; reason: string }>;
+	/** `sha256`: the file already there (`exists`) or there now (`stale`) — «Reemplazar»'s base. */
+	skipped: Array<{ name: string; reason: string; sha256?: string }>;
 }
 
 /**
  * Upload one file into `dir` under `name` (written inside the container,
- * never over an existing entry): XHR for its progress, `X-ST-Upload: 1`
+ * never over an existing entry — unless `baseHash` is given: then it
+ * replaces the file there only while it still is that content, #147): XHR for its progress, `X-ST-Upload: 1`
  * for the backend's CSRF guard (a multipart POST is otherwise not
  * preflighted). A refusal is a WorkspaceFsError with its code; status 0 =
  * no answer.
@@ -1931,6 +1933,7 @@ export function uploadToWorkspace(
 	name: string,
 	work: string | null,
 	onProgress: (percent: number) => void,
+	baseHash?: string,
 ): Promise<WorkspaceUploadResult> {
 	const sentAuth = _loggedIn;
 	const sentEpoch = authEpoch;
@@ -1970,6 +1973,8 @@ export function uploadToWorkspace(
 		});
 		xhr.addEventListener("error", () => reject(new WorkspaceFsError("network", 0)));
 		const fd = new FormData();
+		// Fields before the file: multer reads the parts in order.
+		if (baseHash !== undefined) fd.append("baseHashes", JSON.stringify({ [name]: baseHash }));
 		fd.append("files", file, name);
 		xhr.send(fd);
 	});
@@ -2337,6 +2342,10 @@ export interface AcpFeed {
 	activitySeq: number;
 	/** A topic's feed (v27): the topic itself, with its read mark. */
 	conversation?: AcpConversation;
+	/** A topic's feed (#147): which of the page's messages the person saved. */
+	saved?: number[];
+	/** A page around / after a message (#147): whether the topic goes on past it. */
+	page?: { older: boolean; newer: boolean };
 }
 
 /** A topic of a project (docs/ACP_AGENTS.md §4b). */
@@ -2350,6 +2359,8 @@ export interface AcpConversation {
 	readAt: string | null;
 	/** Silenced (v33): its results leave Pendientes' Actividad; questions and interruptions do not. */
 	mutedAt?: string | null;
+	/** Pinned (#147, v40): first in the rail, in this order; archiving clears it. */
+	pinnedAt?: string | null;
 	recipients: { agents: string[] } | { team: true } | null;
 	unread?: number;
 	needsAction?: boolean;
@@ -2540,6 +2551,18 @@ export const acpSend = (
 	});
 export const acpConversationFeed = async (id: string, before?: number | null) =>
 	feedIn(await acpJson<AcpFeed>(`/conversations/${encodeURIComponent(id)}/feed${beforeQ(before)}`));
+/** A topic's page centred on a message (a link to it), or the one after an id (#147). */
+export const acpConversationFeedAt = async (
+	id: string,
+	at: { around: number } | { after: number },
+) =>
+	feedIn(
+		await acpJson<AcpFeed>(
+			`/conversations/${encodeURIComponent(id)}/feed?${
+				"around" in at ? `around=${at.around}` : `after=${at.after}`
+			}`,
+		),
+	);
 export const acpConversations = (projectId: string, archived = false) =>
 	acpJson<AcpConversation[]>(
 		`/projects/${encodeURIComponent(projectId)}/conversations${archived ? "?archived=1" : ""}`,
@@ -2617,6 +2640,135 @@ export const acpMute = (id: string, muted: boolean) =>
 			method: "POST",
 		},
 	);
+export const acpPin = (id: string, pinned: boolean) =>
+	acpJson<AcpConversation>(`/conversations/${encodeURIComponent(id)}/${pinned ? "pin" : "unpin"}`, {
+		method: "POST",
+	});
+
+// ── Search, saved messages (#147, docs/ACP_AGENTS.md §4f) ──────────────────
+
+/** Plain text and the ranges that matched ([start, end), UTF-16) — never markup. */
+export interface SearchSnippet {
+	text: string;
+	matches: Array<[number, number]>;
+}
+export interface SearchGroup<T> {
+	items: T[];
+	/** -1 on a later page of messages: keep the first answer's. */
+	total: number;
+	next: string | null;
+	scanCapped?: boolean;
+	totalCapped?: boolean;
+}
+export interface SearchTopic {
+	id: string;
+	projectId: string;
+	projectName: string;
+	title: SearchSnippet;
+	lastActivityAt: string;
+	archived: boolean;
+}
+export interface SearchTask {
+	id: number;
+	projectId: string;
+	projectName: string;
+	title: SearchSnippet;
+	status: TaskStatus;
+	blocked: boolean;
+	updatedAt: string;
+	archived: boolean;
+}
+export interface SearchMessage {
+	id: number;
+	projectId: string | null;
+	projectName: string | null;
+	conversationId: string | null;
+	conversationTitle: string | null;
+	archived: boolean;
+	from: string;
+	to: string;
+	kind: string;
+	createdAt: string;
+	in: "body" | "result";
+	snippet: SearchSnippet;
+}
+export interface SearchFile {
+	id: number;
+	projectId: string | null;
+	projectName: string | null;
+	name: SearchSnippet;
+	mime: string;
+	size: number;
+	author: string | null;
+	conversationId: string | null;
+	conversationTitle: string | null;
+	createdAt: string;
+	archived: boolean;
+}
+export interface SearchResults {
+	topics: SearchGroup<SearchTopic>;
+	tasks: SearchGroup<SearchTask>;
+	messages: SearchGroup<SearchMessage>;
+	files: SearchGroup<SearchFile>;
+}
+export type SearchGroupName = keyof SearchResults;
+export interface SearchScope {
+	projectId?: string | null;
+	archived?: boolean;
+}
+
+function searchQuery(q: string, scope: SearchScope): URLSearchParams {
+	const p = new URLSearchParams({ q });
+	if (scope.projectId) p.set("projectId", scope.projectId);
+	if (scope.archived) p.set("archived", "1");
+	return p;
+}
+export const acpSearch = (q: string, scope: SearchScope) =>
+	acpJson<SearchResults>(`/search?${searchQuery(q, scope)}`);
+/** A group's next page («Ver N más»), same scope. */
+export function acpSearchMore<K extends SearchGroupName>(
+	q: string,
+	scope: SearchScope,
+	type: K,
+	cursor: string,
+	limit = 10,
+): Promise<SearchResults[K]> {
+	const p = searchQuery(q, scope);
+	p.set("type", type);
+	p.set("cursor", cursor);
+	p.set("limit", String(limit));
+	return acpJson<SearchResults[K]>(`/search?${p}`);
+}
+/** The topic's search bar: the matching ids, oldest first (the newest 500 at most). */
+export const acpSearchTopic = (conversationId: string, q: string) =>
+	acpJson<{ ids: number[]; total: number; truncated: boolean }>(
+		`/conversations/${encodeURIComponent(conversationId)}/search?${new URLSearchParams({ q })}`,
+	);
+
+export interface SavedMessage {
+	messageId: number;
+	savedAt: string;
+	projectId: string | null;
+	conversationId: string | null;
+	conversationTitle: string | null;
+	/** false: deleted since. */
+	exists: boolean;
+	from: string | null;
+	to: string | null;
+	createdAt: string | null;
+	excerpt: string | null;
+	resultExcerpt: string | null;
+}
+export const acpSave = (messageId: number, saved: boolean) =>
+	acpJson<unknown>(`/messages/${messageId}/saved`, { method: saved ? "PUT" : "DELETE" });
+export const acpSaved = (opts: { projectId?: string | null; before?: string | null } = {}) => {
+	const p = new URLSearchParams();
+	if (opts.projectId) p.set("projectId", opts.projectId);
+	if (opts.before) p.set("before", opts.before);
+	const qs = p.toString();
+	return acpJson<{ items: SavedMessage[]; next: string | null }>(`/saved${qs ? `?${qs}` : ""}`);
+};
+
 /** The read mark: the newest event time the reader saw (the server keeps the max). */
 export const acpReadConversation = (id: string, at: string) =>
 	acpJson<AcpConversation>(`/conversations/${encodeURIComponent(id)}/read`, {
@@ -2798,15 +2950,27 @@ export type SharedSkipReason =
 	| "forbidden"
 	| "not-deleted"
 	| "expired"
-	| "quota-exceeded";
+	| "quota-exceeded"
+	| "too-recent";
 export interface SharedBatchResult {
 	done: number[];
-	skipped: Array<{ id: number; reason: SharedSkipReason }>;
+	/** `retryAfter` (purge, `too-recent`): when the content's hour of grace ends. */
+	skipped: Array<{ id: number; reason: SharedSkipReason; retryAfter?: string }>;
 	/** Restore only: the quota left after it (what fits comes back, the rest is listed). */
 	freeBytes?: number;
+	/** Purge only: what really left the disk, and what a concurrent share kept for the collection. */
+	freedBytes?: number;
+	pendingBytes?: number;
 }
-/** Logical deletion or restore of a project's files, one request (`{done, skipped}`). */
-export const acpSharedBatch = (projectId: string, verb: "delete" | "restore", ids: number[]) =>
+/**
+ * Logical deletion or restore of a project's files, one request (`{done, skipped}`);
+ * `purge` («Eliminar definitivamente», #147): deleted ones only, their content freed.
+ */
+export const acpSharedBatch = (
+	projectId: string,
+	verb: "delete" | "restore" | "purge",
+	ids: number[],
+) =>
 	acpJson<SharedBatchResult>(`/projects/${encodeURIComponent(projectId)}/shared/${verb}`, {
 		method: "POST",
 		body: JSON.stringify({ ids }),

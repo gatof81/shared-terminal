@@ -958,6 +958,8 @@
 .sl-selbar {
 	order: 1;
 	display: flex;
+	/* «Eliminados» adds «Eliminar definitivamente…»: on a phone it goes under. */
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.75rem;
 	padding: 6px 20px;

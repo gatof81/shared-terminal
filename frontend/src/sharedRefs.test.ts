@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+	ACCEPT_ATTR,
 	downloadName,
 	formatBytes,
 	kindOf,
+	maxBytesFor,
 	parseSharedLine,
 	personParts,
 	refFor,
@@ -111,6 +113,12 @@ describe("types and names", () => {
 		expect(kindOf("a.json")).toBe("json");
 		expect(kindOf("a.zip")).toBe("zip");
 		expect(kindOf("constructor")).toBe("other");
+	});
+	it("an iPhone's .mov is a video, with the video's cap, in the picker (#147)", () => {
+		expect(kindOf("IMG_0412.MOV")).toBe("video");
+		expect(maxBytesFor("IMG_0412.mov")).toBe(95 * 1024 * 1024);
+		expect(ACCEPT_ATTR.split(",")).toContain(".mov");
+		expect(downloadName({ id: 7, name: "IMG_0412.mov" }, "video/quicktime")).toBe("IMG_0412.mov");
 	});
 	it("a download keeps a file name, an alt gets compartido-<id>.<ext>", () => {
 		expect(downloadName({ id: 3, name: "login.png" }, "image/png")).toBe("login.png");

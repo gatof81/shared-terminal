@@ -6,15 +6,18 @@
  * an existing name; one request per file, one at a time, so each row has
  * its own progress and outcome.
  *
- * Names that already exist are asked once per batch: keep both
- * («logo (1).png») or leave them out. Replacing is not offered: the upload
- * never overwrites (a replace that respects the file's hash needs the
- * backend, a later PR).
+ * Names that already exist are asked once per batch: replace them (the
+ * default), keep both («logo (1).png») or leave them out. Replacing is a
+ * second upload (#147): the first one is refused as `exists` with the
+ * sha256 of the file there, and the same bytes go again with that hash as
+ * their base — written only if the file still is that content, else the
+ * row says it changed. Nothing is ever overwritten blind.
  */
 
 import { uploadToWorkspace, WorkspaceFsError } from "./api.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { formatBytes } from "./format.js";
 import { button, el } from "./ui.js";
@@ -40,9 +43,14 @@ type RowState =
 	| { kind: "done"; path: string }
 	| { kind: "error"; text: string; retry: boolean };
 
+/** What to do with names already in the folder (asked once per batch). */
+type ClashMode = "replace" | "both" | "skip";
+
 interface Row {
 	file: File;
 	name: string;
+	/** «Reemplazar» chosen for a name that existed when the batch began. */
+	replace: boolean;
 	state: RowState;
 }
 
@@ -112,43 +120,48 @@ export async function upload(dir: string, files: File[], folders = 0): Promise<v
 	if (sid !== host.sessionId() || work !== host.work()) return;
 	const existing = host.names(dir) ?? new Set<string>();
 	const clashes = files.filter((f) => existing.has(f.name));
-	let keepBoth = true;
+	let mode: ClashMode = "replace";
 	if (clashes.length > 0) {
 		const shown = clashes.slice(0, 5).map((f) => f.name);
 		const more = clashes.length > 5 ? ` y ${clashes.length - 5} más` : "";
 		const choice = {
 			legend: "¿Qué hacemos con esos?",
 			options: [
+				{ value: "replace", label: "Reemplazar" },
 				{ value: "both", label: `Conservar los dos (${keepBothName(clashes[0]!.name, existing)})` },
 				{ value: "skip", label: "Omitirlos" },
 			],
-			value: "both",
+			value: "replace",
 		};
+		const w = workingIn(sid, work);
+		const where = work === null ? "el workspace principal" : "este trabajo";
 		const ok = await confirmDialog({
 			title:
 				clashes.length === 1
 					? `${clashes[0]!.name} ya existe en ${dirLabel(dir)}`
 					: `${clashes.length} archivos ya existen en ${dirLabel(dir)}`,
-			message: `${shown.join(" · ")}${more}`,
+			message: `${shown.join(" · ")}${more}${w ? `\n\n● @${w.agent} está trabajando en ${where} ahora.` : ""}`,
 			choice,
-			confirmLabel: "Continuar",
+			confirmLabel: w ? "Reemplazar igual" : "Continuar",
 			cancelLabel: "Cancelar",
 		});
 		if (!ok || sid !== host.sessionId() || work !== host.work()) return;
-		keepBoth = choice.value === "both";
+		mode = choice.value as ClashMode;
 	}
 	const taken = new Set(existing);
 	const rows: Row[] = [];
 	for (const f of files) {
 		let name = f.name;
-		if (existing.has(name)) {
-			if (!keepBoth) continue;
-			name = keepBothName(name, taken);
+		const clash = existing.has(name);
+		if (clash) {
+			if (mode === "skip") continue;
+			if (mode === "both") name = keepBothName(name, taken);
 		}
 		taken.add(name);
 		rows.push({
 			file: f,
 			name,
+			replace: clash && mode === "replace",
 			state:
 				f.size > UPLOAD_MAX_BYTES
 					? {
@@ -163,6 +176,7 @@ export async function upload(dir: string, files: File[], folders = 0): Promise<v
 		rows.push({
 			file: new File([], ""),
 			name: "(carpeta)",
+			replace: false,
 			state: { kind: "error", text: "Arrastrá archivos, no carpetas.", retry: false },
 		});
 	}
@@ -182,18 +196,40 @@ async function run(b: Batch): Promise<void> {
 		row.state = { kind: "uploading", percent: 0 };
 		render();
 		try {
-			const r = await uploadToWorkspace(b.sessionId, b.dir, row.file, row.name, b.work, (p) => {
+			const progress = (p: number) => {
 				if (row.state.kind === "uploading") {
 					row.state.percent = p;
 					render();
 				}
-			});
+			};
+			let r = await uploadToWorkspace(b.sessionId, b.dir, row.file, row.name, b.work, progress);
+			const taken = r.skipped[0];
+			if (row.replace && taken?.reason === "exists" && taken.sha256 !== undefined) {
+				// The file there now is the base: replaced only if it still is that.
+				row.state = { kind: "uploading", percent: 0 };
+				render();
+				r = await uploadToWorkspace(
+					b.sessionId,
+					b.dir,
+					row.file,
+					row.name,
+					b.work,
+					progress,
+					taken.sha256,
+				);
+			}
 			const path = r.done[0];
 			if (path !== undefined) {
 				row.state = { kind: "done", path };
 				landed.push(path);
 			} else {
-				row.state = { kind: "error", text: reasonText(r.skipped[0]?.reason ?? ""), retry: false };
+				const reason = r.skipped[0]?.reason ?? "";
+				row.state = {
+					kind: "error",
+					text: reasonText(reason, row.replace),
+					// A file that changed or went meanwhile: the retry starts over.
+					retry: row.replace && (reason === "stale" || reason === "not-found"),
+				};
 			}
 		} catch (err) {
 			const e = err instanceof WorkspaceFsError ? err : new WorkspaceFsError(String(err), 0);
@@ -238,17 +274,22 @@ async function run(b: Batch): Promise<void> {
 	}
 }
 
-function reasonText(reason: string): string {
+function reasonText(reason: string, replace = false): string {
 	switch (reason) {
+		case "stale":
+			return "Cambió mientras subías; volvé a intentar.";
 		case "restricted":
 		case "outside-workspace":
 			return "Ese nombre o esa carpeta están protegidos: no se escriben desde la interfaz.";
 		case "exists":
-			return "Ya existe un archivo con ese nombre; volvé a intentar.";
+			// No hash came with it: a folder, a link or a file past 25 MB.
+			return replace
+				? "No se puede reemplazar: es una carpeta, un enlace o pesa más de 25 MB."
+				: "Ya existe un archivo con ese nombre; volvé a intentar.";
 		case "invalid-name":
 			return "Ese nombre no sirve para un archivo.";
 		case "not-found":
-			return "La carpeta ya no existe.";
+			return replace ? "El archivo ya no está; volvé a intentar." : "La carpeta ya no existe.";
 		default:
 			return "No se pudo subir.";
 	}

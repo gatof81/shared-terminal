@@ -68,6 +68,7 @@ import {
 	start as startRouter,
 } from "./router.js";
 import { initTerminalSearch } from "./searchBar.js";
+import { resetSearch, startSearch } from "./searchDialog.js";
 import {
 	applyRoute,
 	forgetSidebarCollapsed,
@@ -391,7 +392,10 @@ function showApp() {
 		void applyRoute(readRoute());
 		// Projects & Agents. After the list, so a #/projects/… deep link
 		// names the sessions it links to.
-		if (isLoggedIn()) startProjects();
+		if (isLoggedIn()) {
+			startProjects();
+			startSearch(isLoggedIn);
+		}
 	});
 }
 
@@ -616,6 +620,7 @@ function handleLogout(toastMessage?: string): void {
 	// The project directory (P3a) is this account's: caches, dialogs and an
 	// open project page go with it.
 	resetProjects();
+	resetSearch();
 	resetNotifications();
 	// A list request still in flight was sent with this account's cookie:
 	// its answer must not be applied after the next person signs in.

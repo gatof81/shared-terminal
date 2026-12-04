@@ -344,6 +344,84 @@ test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio"
 		await expect(rows(page)).toHaveCount(2);
 	});
 
+	test("«Eliminar definitivamente…» from a row's ⋯: it says it cannot be undone; the toast says what was freed", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		for (const f of backend.sharedFiles) {
+			f.deleted = true;
+			f.deletedAt = new Date(Date.now() - 86_400_000).toISOString();
+			f.size = 3 * MB;
+		}
+		backend.librarySpace = { quotaBytes: 2048 * MB };
+		await app.login("alice", `${LIB}/deleted`);
+		await expect(rows(page)).toHaveCount(5);
+		const reads = backend.libraryReads.length;
+		await page.getByRole("button", { name: "Acciones de evidencia.zip" }).click();
+		await page.getByRole("menuitem", { name: "Eliminar definitivamente…" }).click();
+		const dialog = page.getByRole("alertdialog", { name: "Eliminar definitivamente" });
+		await expect(dialog).toContainText(
+			"Se borra del disco evidencia.zip (3 MB). No se puede deshacer: solo queda en los backups anteriores.",
+		);
+		// One file: no count to type, but the focus starts on «Cancelar».
+		await expect(dialog.getByRole("button", { name: "Cancelar" })).toBeFocused();
+		await dialog.getByRole("button", { name: "Eliminar definitivamente" }).click();
+		await expect(
+			app.toast("1 archivo eliminado definitivamente · se liberaron 3 MB"),
+		).toBeVisible();
+		expect(backend.sharedPurges).toEqual([4]);
+		await expect(rows(page)).toHaveCount(4);
+		// The meter is the server's again (a content another row names would stay).
+		await expect.poll(() => backend.libraryReads.length).toBeGreaterThan(reads);
+	});
+
+	test("«Eliminar definitivamente…» on a selection asks for the count; one too recent stays, with when", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		for (const f of backend.sharedFiles) {
+			f.deleted = true;
+			f.deletedAt = new Date(Date.now() - 86_400_000).toISOString();
+			f.size = 2 * MB;
+		}
+		backend.purgeTooRecent.add(5);
+		await app.login("alice", `${LIB}/deleted`);
+		await page.getByRole("button", { name: "Seleccionar" }).click();
+		await page.getByRole("checkbox", { name: "Seleccionar boton-ok.png" }).click();
+		await page.getByRole("checkbox", { name: "Seleccionar evidencia.zip" }).click();
+		await page.getByRole("checkbox", { name: "Seleccionar notas-login.md" }).click();
+		const bar = page.getByRole("toolbar", { name: "Selección" });
+		await bar.getByRole("button", { name: "Eliminar definitivamente…" }).click();
+		const dialog = page.getByRole("alertdialog", { name: "Eliminar definitivamente" });
+		await expect(dialog).toContainText(
+			"Se borran del disco 3 archivos eliminados (6 MB). No se puede deshacer: solo quedan en los backups anteriores.",
+		);
+		const confirm = dialog.getByRole("button", { name: "Eliminar definitivamente" });
+		await expect(confirm).toBeDisabled();
+		await dialog.getByLabel("Escribí 3 para confirmar").fill("3");
+		await confirm.click();
+		const band = page.locator(".sl-result");
+		await expect(band.locator(".sl-result-text")).toHaveText(
+			"Se eliminaron definitivamente 2 de 3. Este no:",
+		);
+		// The runs' time zone is UTC (playwright.config.ts).
+		await expect(band.locator("li")).toHaveText([
+			"boton-ok.png — Se subió hace menos de una hora; se puede borrar del disco después de las 15:32",
+		]);
+		await expect(
+			app.toast("2 archivos eliminados definitivamente · se liberaron 4 MB"),
+		).toBeVisible();
+		await expect(names(page)).toHaveText([
+			"boton-ok.png",
+			"Captura_del_boton.png",
+			"grabacion-login.webm",
+		]);
+	});
+
 	test("«Liberar espacio…»: nothing to free; then N with the count typed, the toast says what was freed", async ({
 		app,
 		backend,

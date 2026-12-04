@@ -116,6 +116,10 @@ export function readRoute(): Route | null {
  *   #/projects/<pid>               the project: its rail (on a phone, the
  *                                  whole screen; wider, the rail and no topic)
  *   #/projects/<pid>/c/<cid>       a topic (conversation) of the project
+ *   #/projects/<pid>/c/<cid>/m/<id> a link to one of its messages (#147): the
+ *                                  topic opens centred on it, then the address
+ *                                  goes back to the topic's (replaceState)
+ *   #/projects/<pid>/saved         the project's saved messages (#147)
  *   #/projects/<pid>/archive[/<k>] the Archive (3B F5): its list, or one of its
  *                                  read-only chats — <k> = `project` (the
  *                                  previous Project Chat) or `@<agent>` (an
@@ -137,7 +141,8 @@ export type ProjectPage =
 	| "archive"
 	| "tasks"
 	| "settings"
-	| "shared";
+	| "shared"
+	| "saved";
 
 export type ToolName = "terminal" | "files" | "git";
 const TOOLS: readonly ToolName[] = ["terminal", "files", "git"];
@@ -161,6 +166,8 @@ export interface ProjectRoute {
 	conversationId?: string;
 	/** For `page: "tools"`. */
 	tools?: ToolsTarget;
+	/** For `page: "conversation"`: a link to this message (#147) — opened once. */
+	messageId?: number;
 	/** For `page: "tasks"`: the task whose detail is open over the board. */
 	taskId?: number;
 	/** For `page: "archive"`: which of its chats (`project` or `@<agent>`); absent = the list. */
@@ -220,7 +227,7 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 		return { projectId, page: "shared", ...(plain ? {} : { library }) };
 	}
 	const m =
-		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)|settings))?$/.exec(
+		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)(?:\/m\/(\d{1,15}))?|settings|saved))?$/.exec(
 			hash,
 		);
 	if (!m) return null;
@@ -228,6 +235,7 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 	if (projectId === null || projectId === "") return null;
 	if (m[2] === undefined) return { projectId, page: "home" };
 	if (m[2] === "settings") return { projectId, page: "settings" };
+	if (m[2] === "saved") return { projectId, page: "saved" };
 	if (m[2].startsWith("tasks"))
 		return { projectId, page: "tasks", ...(m[3] ? { taskId: Number(m[3]) } : {}) };
 	if (m[2].startsWith("archive")) {
@@ -237,7 +245,13 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 	}
 	const conversationId = decode(m[5]!);
 	if (conversationId === null || conversationId === "") return null;
-	return { projectId, page: "conversation", conversationId };
+	const messageId = m[6] ? Number(m[6]) : 0;
+	return {
+		projectId,
+		page: "conversation",
+		conversationId,
+		...(messageId > 0 ? { messageId } : {}),
+	};
 }
 
 /** An Archive chat's key: the previous Project Chat, or an agent's direct messages. */
@@ -255,6 +269,7 @@ export function projectRouteHash(route: ProjectRoute): string {
 			: `${base}/archive`;
 	if (page === "tasks") return `${base}/tasks${route.taskId ? `/${route.taskId}` : ""}`;
 	if (page === "settings") return `${base}/settings`;
+	if (page === "saved") return `${base}/saved`;
 	if (page === "shared") {
 		const l = route.library;
 		const q = new URLSearchParams();
@@ -271,7 +286,9 @@ export function projectRouteHash(route: ProjectRoute): string {
 		return t.detail ? `${h}/${encodeDetail(t.detail)}` : h;
 	}
 	if (page === "conversation" && route.conversationId)
-		return `${base}/c/${encodeURIComponent(route.conversationId)}`;
+		return `${base}/c/${encodeURIComponent(route.conversationId)}${
+			route.messageId ? `/m/${route.messageId}` : ""
+		}`;
 	return base;
 }
 

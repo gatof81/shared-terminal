@@ -117,7 +117,9 @@ export function withRefs(text: string, refs: readonly string[]): string {
 export type SharedKind = "image" | "video" | "pdf" | "md" | "json" | "text" | "zip" | "other";
 
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"]);
-const VIDEO_EXT = new Set(["mp4", "webm"]);
+// mov: what an iPhone records (video/quicktime, #147); it may be HEVC, which
+// Chrome/Firefox cannot play — the viewer says so (sharedVideo.ts).
+const VIDEO_EXT = new Set(["mp4", "webm", "mov"]);
 // A Map (the key comes from a file name: `constructor` must miss).
 const KIND_BY_EXT = new Map<string, SharedKind>([
 	["pdf", "pdf"],
@@ -187,6 +189,7 @@ const MIME_EXT = new Map<string, string>([
 	["application/pdf", "pdf"],
 	["video/mp4", "mp4"],
 	["video/webm", "webm"],
+	["video/quicktime", "mov"],
 ]);
 
 /**

@@ -40,9 +40,8 @@ test.describe("Files upload", () => {
 		]);
 		const dialog = page.getByRole("dialog");
 		await expect(dialog).toContainText("index.ts ya existe en src/");
-		await expect(
-			dialog.getByRole("radio", { name: /Conservar los dos \(index \(1\)\.ts\)/ }),
-		).toBeChecked();
+		await expect(dialog.getByRole("radio", { name: "Reemplazar" })).toBeChecked();
+		await dialog.getByRole("radio", { name: /Conservar los dos \(index \(1\)\.ts\)/ }).check();
 		await dialog.getByRole("button", { name: "Continuar" }).click();
 
 		const panel = page.locator("#files-uploads");
@@ -78,6 +77,47 @@ test.describe("Files upload", () => {
 		await dialog.getByRole("button", { name: "Continuar" }).click();
 		await expect(page.locator("#files-uploads")).toContainText("1 subido a la raíz");
 		expect(backend.fsUploads.map((u) => u.path)).toEqual(["new.txt"]);
+	});
+
+	test("Reemplazar: a second upload with the file's hash replaces it", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await openFiles(app, page);
+		const chooser = page.waitForEvent("filechooser");
+		await page.getByRole("button", { name: "Nuevo…" }).click();
+		await menuItem(page, "Subir archivos aquí…").click();
+		await (await chooser).setFiles([file("README.md", "nuevo\n"), file("new.txt", "y")]);
+		const dialog = page.getByRole("dialog");
+		await expect(dialog.getByRole("radio", { name: "Reemplazar" })).toBeChecked();
+		await dialog.getByRole("button", { name: "Continuar" }).click();
+		await expect(page.locator("#files-uploads")).toContainText("2 subidos a la raíz");
+		expect((backend.fs.entries["README.md"] as { content: string }).content).toBe("nuevo\n");
+		// README went twice: refused as `exists` with its hash, then with that hash as its base.
+		expect(backend.fsUploads.map((u) => u.path)).toEqual(["README.md", "README.md", "new.txt"]);
+		expect(Object.keys(backend.uploadBaseHashes[1] ?? {})).toEqual(["README.md"]);
+		expect(backend.uploadBaseHashes[2]).toEqual({});
+	});
+
+	test("Reemplazar: a file that changed meanwhile is not overwritten", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await openFiles(app, page);
+		backend.changeOnExists = "cambio del agente\n";
+		const chooser = page.waitForEvent("filechooser");
+		await page.getByRole("button", { name: "Nuevo…" }).click();
+		await menuItem(page, "Subir archivos aquí…").click();
+		await (await chooser).setFiles([file("README.md", "nuevo\n")]);
+		await page.getByRole("dialog").getByRole("button", { name: "Continuar" }).click();
+		const panel = page.locator("#files-uploads");
+		await expect(panel).toContainText("Cambió mientras subías; volvé a intentar.");
+		await expect(panel.getByRole("button", { name: "Reintentar" })).toBeVisible();
+		expect((backend.fs.entries["README.md"] as { content: string }).content).toContain(
+			"cambio del agente",
+		);
 	});
 
 	test("files dropped on a folder's row go into that folder", async ({ app, backend, page }) => {

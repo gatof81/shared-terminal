@@ -23,6 +23,10 @@ describe("attachments' words", () => {
 		expect(uploadError(e(415, "unsupported-type"), 1).text).toMatch(
 			/^No se puede adjuntar este tipo/,
 		);
+		// The refused type by name, and what is accepted (#147: the owner saw only «no funcionó»).
+		expect(uploadError(e(415, "unsupported-type"), 1, "dump.sql").text).toBe(
+			"No se puede adjuntar .sql. Se aceptan imágenes, video (mp4, webm, mov), PDF, Markdown, texto, JSON, CSV y ZIP.",
+		);
 		// The proxy's own 413 (no JSON body, no code): the same «too large».
 		expect(uploadError(e(413, null), 26 * 1024 * 1024, "a.zip").text).toBe(
 			"Pesa 26 MB; el máximo es 25 MB.",

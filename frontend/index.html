@@ -104,6 +104,14 @@
         <div class="header-right">
           <span id="user-display"></span>
         </div>
+        <!-- Buscar (searchDialog.ts, #147): every project's topics, tasks,
+             messages and file names; Ctrl/⌘+K and «/» open it too. -->
+        <button id="search-btn" type="button" aria-label="Buscar (Ctrl+K)" aria-haspopup="dialog">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6"></circle>
+            <path d="M15 15l5 5"></path>
+          </svg>
+        </button>
         <!-- Pendientes (acpInbox.ts): every project's questions and interrupted
              runs, on every screen; the count is what requires the person. -->
         <button id="inbox-btn" type="button" aria-label="Pendientes">

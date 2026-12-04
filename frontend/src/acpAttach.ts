@@ -35,8 +35,11 @@ import { el } from "./ui.js";
 export const MAX_FILES = 10;
 const PARALLEL = 2;
 
-const TYPE_ERROR =
-	"No se puede adjuntar este tipo. Se aceptan imágenes, video (mp4, webm), PDF, Markdown, texto, JSON, CSV y ZIP.";
+/** A refused type says which one and what is accepted (the owner only saw «no funcionó», #147). */
+export const typeError = (name: string): string => {
+	const ext = extOf(name);
+	return `No se puede adjuntar ${ext ? `.${ext}` : "este tipo"}. Se aceptan imágenes, video (mp4, webm, mov), PDF, Markdown, texto, JSON, CSV y ZIP.`;
+};
 const tooBig = (size: number, name: string) =>
 	isVideoRef({ name, image: false })
 		? `Pesa ${formatBytes(size)}; el máximo para video es ${formatBytes(maxBytesFor(name))}.`
@@ -84,7 +87,7 @@ export function uploadError(
 	const e = err as { status?: number; code?: string | null; body?: Record<string, unknown> };
 	const status = err instanceof ApiCodeError ? err.status : (e.status ?? 0);
 	const code = e.code ?? null;
-	if (status === 415 || code === "unsupported-type") return { text: TYPE_ERROR, actions: [] };
+	if (status === 415 || code === "unsupported-type") return { text: typeError(name), actions: [] };
 	if (code === "quota-exceeded") {
 		const gib = 1024 ** 3;
 		const used = Number(e.body?.usedBytes ?? 0) / gib;
@@ -259,7 +262,7 @@ export class AttachTray {
 				abort: null,
 			};
 			list.push(a);
-			if (!ACCEPTED_EXT.has(extOf(file.name))) this.fail(a, TYPE_ERROR, []);
+			if (!ACCEPTED_EXT.has(extOf(file.name))) this.fail(a, typeError(file.name), []);
 			else if (file.size > maxBytesFor(file.name)) this.fail(a, tooBig(file.size, file.name), []);
 			else this.upload(a, this.key, this.conversationId);
 		}

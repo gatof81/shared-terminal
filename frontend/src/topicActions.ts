@@ -14,6 +14,7 @@ import {
 	type AcpConversation,
 	acpArchiveConversation,
 	acpMute,
+	acpPin,
 	type BatchSkip,
 	type SkipReason,
 } from "./api.js";
@@ -144,6 +145,32 @@ export async function muteTopic(t: TopicRef, muted: boolean): Promise<boolean> {
 				e.status === undefined
 					? "No se pudo conectar. Volvé a intentar."
 					: `No se pudo ${muted ? "silenciar" : "dejar de silenciar"} (${e.code ?? e.status}).`,
+				true,
+			);
+		return false;
+	}
+}
+
+/**
+ * Pin (or unpin) ONE topic (#147): first in the rail, in the order pinned.
+ * True when the server took it. An archived topic cannot be pinned.
+ */
+export async function pinTopic(t: TopicRef, pinned: boolean): Promise<boolean> {
+	try {
+		patchConversation(await acpPin(t.id, pinned));
+		return true;
+	} catch (err) {
+		const e = err as { status?: number; code?: string };
+		if (e.status === 404) {
+			dropConversation(t.id);
+			showToast("Ese tema ya no existe", true);
+		} else
+			showToast(
+				e.code === "conversation-archived"
+					? "Un tema archivado no se fija."
+					: e.status === undefined
+						? "No se pudo conectar. Volvé a intentar."
+						: `No se pudo ${pinned ? "fijar" : "desfijar"} (${e.code ?? e.status}).`,
 				true,
 			);
 		return false;
