@@ -105,24 +105,31 @@ afterEach(async () => {
 	}
 });
 
-async function spinUp(sessions: SessionManager) {
+async function spinUp(sessions: SessionManager, portProxyBaseDomain: string | null = null) {
 	const docker = {
 		getUploadTmpDir: () => "/tmp/shared-terminal-test-uploads",
 	} as unknown as DockerManager;
 	const broadcaster = {} as BootstrapBroadcaster;
-	const router = buildRouter(sessions, docker, broadcaster, {
-		login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-		register: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
-		logout: { ipMax: 1000, ipWindowMs: 60_000 },
-		authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
-		exec: { ipMax: 1000, ipWindowMs: 60_000 },
-	});
+	const router = buildRouter(
+		sessions,
+		docker,
+		broadcaster,
+		{
+			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
+			register: { ipMax: 1000, ipWindowMs: 60_000 },
+			invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
+			invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
+			invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
+			fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
+			logout: { ipMax: 1000, ipWindowMs: 60_000 },
+			authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
+			adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
+			adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
+			exec: { ipMax: 1000, ipWindowMs: 60_000 },
+		},
+		undefined,
+		{ portProxyBaseDomain },
+	);
 	const app = express();
 	app.use(express.json());
 	app.use("/api", router);
@@ -362,5 +369,52 @@ describe("GET /sessions/:id/ports (reachability)", () => {
 		const body = (await res.json()) as { ports: unknown[]; allowPrivilegedPorts: boolean };
 		expect(Array.isArray(body.ports)).toBe(true);
 		expect(typeof body.allowPrivilegedPorts).toBe("boolean");
+	});
+});
+
+describe("GET /sessions/:id/ports — url per port (#149)", () => {
+	const SID = "0f8b2c1e-3a4d-4e5f-8a9b-0c1d2e3f4a5b";
+	beforeEach(() => {
+		dbStubs.dbQuery.mockReset();
+		dbStubs.dbQuery.mockResolvedValue({
+			results: [
+				{
+					session_id: SID,
+					ports_json: JSON.stringify([
+						{ container: 20074, public: false },
+						{ container: 3000, public: true },
+					]),
+					allow_privileged_ports: 0,
+				},
+			],
+			success: true,
+			meta: { changes: 0, duration: 0, last_row_id: 0 },
+		});
+	});
+
+	function sessionsFor(sid: string): SessionManager {
+		const meta = makeMeta({ sessionId: sid });
+		return { assertCanObserve: vi.fn(async () => meta) } as unknown as SessionManager;
+	}
+
+	it("answers each declared port's dispatcher URL when the base domain is set", async () => {
+		await spinUp(sessionsFor(SID), "tunnel.example.com");
+		const res = await fetch(`${baseUrl}/api/sessions/${SID}/ports`);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			ports: [
+				{ container: 20074, public: false, url: `https://p20074-${SID}.tunnel.example.com` },
+				{ container: 3000, public: true, url: `https://p3000-${SID}.tunnel.example.com` },
+			],
+			allowPrivilegedPorts: false,
+		});
+	});
+
+	it("answers url: null for every port when PORT_PROXY_BASE_DOMAIN is unset, and no base domain anywhere", async () => {
+		await spinUp(sessionsFor(SID), null);
+		const res = await fetch(`${baseUrl}/api/sessions/${SID}/ports`);
+		const body = (await res.json()) as { ports: Array<{ url: unknown }> };
+		expect(body.ports.map((p) => p.url)).toEqual([null, null]);
+		expect(JSON.stringify(body)).not.toMatch(/tunnel|example/);
 	});
 });

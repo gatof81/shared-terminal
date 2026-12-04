@@ -370,6 +370,7 @@ app.use(
 	buildRouter(sessions, docker, bootstrapBroadcaster, undefined, idleSweeper, {
 		projects: projectDirectory,
 		acp: acpAgents,
+		portProxyBaseDomain: PORT_PROXY_BASE_DOMAIN,
 	}),
 );
 app.get("/health", (_req, res) => res.json({ ok: true }));

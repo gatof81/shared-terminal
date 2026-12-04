@@ -17,7 +17,7 @@ import { holdUntilBootstrapped, releaseBootstrapHold } from "../bootstrapHold.js
 import { EnvVarValidationError, validateEnvVars } from "../envVarValidation.js";
 import { logger } from "../logger.js";
 import * as observeLog from "../observeLog.js";
-import { mappingsFromConfig, setPortMappings } from "../portMappings.js";
+import { mappingsFromConfig, portUrl, setPortMappings } from "../portMappings.js";
 import {
 	encryptAuthCredentials,
 	encryptSecretEntries,
@@ -1160,8 +1160,15 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 			const meta = await sessions.assertCanObserve(req.params.id, userId);
 			if (meta.userId !== userId) res.locals.skipIdleBump = true;
 			const config = await getSessionConfig(req.params.id);
+			// `url` per port (#149) so the frontend can open it without
+			// knowing the base domain; `null` everywhere when the dispatcher
+			// is off. The base domain is not returned any other way.
+			const baseDomain = ctx.portProxyBaseDomain ?? null;
 			res.json({
-				ports: config?.ports ?? [],
+				ports: (config?.ports ?? []).map((p) => ({
+					...p,
+					url: baseDomain ? portUrl(baseDomain, p.container, meta.sessionId) : null,
+				})),
 				allowPrivilegedPorts: config?.allowPrivilegedPorts === true,
 			});
 		} catch (err) {

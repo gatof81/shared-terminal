@@ -305,3 +305,12 @@ export function mappingsFromConfig(
 		isPublic: p.public,
 	}));
 }
+
+/**
+ * The public address of a session's exposed port — the shape
+ * `makeHostParser` (portDispatcher.ts) accepts; a test there round-trips
+ * one through the other so the two can't drift (#149).
+ */
+export function portUrl(baseDomain: string, containerPort: number, sessionId: string): string {
+	return `https://p${containerPort}-${sessionId.toLowerCase()}.${baseDomain}`;
+}
