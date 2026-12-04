@@ -5939,4 +5939,230 @@ describe("project secrets (#892)", () => {
 	});
 });
 
+describe("agent metrics (#148): finished messages in a window, by index", () => {
+	// An owner of its own: the other cases' messages do not mix in.
+	const MO = "u-metrics";
+	const mo: Who = { user: MO };
+	const MSID = {
+		a: "55555555-5555-4555-8555-555555555551",
+		b: "55555555-5555-4555-8555-555555555552",
+	};
+	const now = Date.now();
+	const at = (msAgo: number) => new Date(now - msAgo).toISOString();
+	const MIN = 60_000;
+	const DAY = 86_400_000;
+	const usage = (input: number, output: number, model: string, modelTotal: number) =>
+		JSON.stringify([
+			{
+				usage: { inputTokens: input, outputTokens: output, cachedReadTokens: 100, totalTokens: 1 },
+				quota: {
+					token_count: { totalTokens: 1, inputTokens: input },
+					model_usage: [
+						{
+							model,
+							token_count: { inputTokens: modelTotal, cachedWriteTokens: 7, outputTokens: 1 },
+						},
+					],
+				},
+			},
+		]);
+
+	beforeAll(async () => {
+		db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'metrics', 'x')").run(
+			MO,
+		);
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-m', ?, 'M', 'c-pm', 'h')",
+		).run(MO);
+		for (const [k, sid] of Object.entries(MSID))
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, MO, k, `st-${sid.slice(0, 12)}`);
+		await acp.create(MSID.a, MO, "medidor", { projectId: "p-m" });
+		await acp.create(MSID.b, MO, "suelto");
+		const ins = db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts,
+				created_at, started_at, finished_at, cancelled_at, usage_json)
+			 VALUES (?, 'owner', ?, 'request', 'x', ?, ?, ?, ?, ?, ?, ?)`,
+		);
+		// medidor, inside 24 h: waits 1/2/3 min, runs 10/20/30 min.
+		ins.run(
+			MO,
+			"medidor",
+			"done",
+			1,
+			at(60 * MIN),
+			at(59 * MIN),
+			at(49 * MIN),
+			null,
+			usage(10, 5, "claude-opus-5-5", 50),
+		);
+		ins.run(
+			MO,
+			"medidor",
+			"done",
+			1,
+			at(120 * MIN),
+			at(118 * MIN),
+			at(98 * MIN),
+			null,
+			usage(20, 6, "claude-opus-5-5", 60),
+		);
+		ins.run(MO, "medidor", "uncertain", 1, at(200 * MIN), at(197 * MIN), at(167 * MIN), null, null);
+		// A requeued run: out of the wait (its created_at is the original one), in the duration.
+		ins.run(
+			MO,
+			"medidor",
+			"done",
+			2,
+			at(3 * DAY),
+			at(100 * MIN),
+			at(95 * MIN),
+			null,
+			usage(1, 1, "claude-sonnet-5-5", 9),
+		);
+		// Cancelled before running: its own state, no time, no tokens.
+		ins.run(MO, "medidor", "failed", 0, at(50 * MIN), null, at(40 * MIN), at(40 * MIN), null);
+		ins.run(MO, "medidor", "failed", 1, at(30 * MIN), at(29 * MIN), at(28 * MIN), null, "[]");
+		// Outside 24 h, inside 7 d; and outside 30 d.
+		ins.run(
+			MO,
+			"medidor",
+			"done",
+			1,
+			at(3 * DAY),
+			at(3 * DAY - MIN),
+			at(3 * DAY - 2 * MIN),
+			null,
+			null,
+		);
+		ins.run(
+			MO,
+			"medidor",
+			"done",
+			1,
+			at(40 * DAY),
+			at(40 * DAY - MIN),
+			at(40 * DAY - 2 * MIN),
+			null,
+			null,
+		);
+		// Not finished: never counted.
+		ins.run(MO, "medidor", "running", 1, at(5 * MIN), at(4 * MIN), null, null, null);
+		ins.run(MO, "suelto", "done", 1, at(10 * MIN), at(10 * MIN), at(9 * MIN), null, null);
+		// Bulk history so the plan is not the one of a near-empty table.
+		const bulk = db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, created_at, started_at, finished_at)
+			 VALUES (?, 'owner', ?, 'request', 'x', ?, 1, ?, ?, ?)`,
+		);
+		for (let i = 0; i < 600; i++) {
+			const t = at((40 + (i % 300)) * DAY);
+			bulk.run(MO, i % 2 ? "medidor" : "suelto", "done", t, t, t);
+			bulk.run(MO, "medidor", "pending", at(i * MIN), null, null);
+		}
+		db.exec("ANALYZE");
+	});
+
+	it("v41 is recorded", () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 41").get()).toBeTruthy();
+	});
+
+	it("owner only; a bad window or a foreign project is refused", async () => {
+		expect((await call(as("solo"), "GET", "/metrics")).status).toBe(403);
+		expect((await call(mo, "GET", "/metrics?window=1y")).body).toEqual({ error: "invalid-window" });
+		expect((await call(mo, "GET", "/metrics?project=p-1")).status).toBe(404);
+		expect((await call(mo, "GET", "/metrics?project=nope")).status).toBe(404);
+	});
+
+	it("24 h: states, retries, wait and duration (p50/p90), tokens with what was not reported", async () => {
+		const r = await call(mo, "GET", "/metrics?window=24h");
+		expect(r.status).toBe(200);
+		expect(r.body).toMatchObject({ window: "24h", truncated: false });
+		expect(r.body.agents.map((a: { agent: string }) => a.agent)).toEqual(["medidor", "suelto"]);
+		const m = r.body.agents[0];
+		expect(m).toMatchObject({
+			finished: 6,
+			states: { done: 3, uncertain: 1, failed: 1, cancelled: 1 },
+			retried: 1,
+			// 1, 2, 3 min and the failed one's 1 min; the requeued one is out.
+			waitMs: { n: 4, p50: MIN, p90: 3 * MIN },
+			// 10, 20, 30, 5 and 1 min.
+			durationMs: { n: 5, p50: 10 * MIN, p90: 30 * MIN },
+		});
+		expect(m.tokens).toEqual({
+			reported: 3,
+			missing: 2,
+			mainLoop: {
+				inputTokens: { sum: 31, n: 3 },
+				outputTokens: { sum: 12, n: 3 },
+				cachedReadTokens: { sum: 300, n: 3 },
+			},
+			byModel: [
+				{
+					model: "claude-opus-5-5",
+					n: 2,
+					inputTokens: { sum: 110, n: 2 },
+					outputTokens: { sum: 2, n: 2 },
+					cachedWriteTokens: { sum: 14, n: 2 },
+				},
+				{
+					model: "claude-sonnet-5-5",
+					n: 1,
+					inputTokens: { sum: 9, n: 1 },
+					outputTokens: { sum: 1, n: 1 },
+					cachedWriteTokens: { sum: 7, n: 1 },
+				},
+			],
+		});
+		// No cost, no quota, no limit: the response carries none of those words.
+		expect(JSON.stringify(r.body)).not.toMatch(/cost|quota|limit/i);
+	});
+
+	it("7 d and 30 d widen the range; a project narrows the agents", async () => {
+		const week = await call(mo, "GET", "/metrics?window=7d");
+		expect(week.body.agents[0].finished).toBe(7);
+		const month = await call(mo, "GET", "/metrics?window=30d&project=p-m");
+		expect(month.body.agents.map((a: { agent: string }) => a.agent)).toEqual(["medidor"]);
+		expect(month.body.agents[0].finished).toBe(7);
+		const empty = await call(mo, "GET", "/metrics?window=24h");
+		expect(empty.body.agents[1]).toMatchObject({
+			agent: "suelto",
+			finished: 1,
+			tokens: { reported: 0, missing: 1, mainLoop: {}, byModel: [] },
+		});
+	});
+
+	it("reads go by index: one range per agent on idx_agent_messages_finished", async () => {
+		const got: Array<{ sql: string; params: unknown[] }> = [];
+		captured = got;
+		try {
+			expect((await call(mo, "GET", "/metrics?window=30d")).status).toBe(200);
+		} finally {
+			captured = null;
+		}
+		const plans = got.map((s) => ({
+			sql: s.sql.replace(/\s+/g, " ").trim(),
+			plan: (
+				db.prepare(`EXPLAIN QUERY PLAN ${s.sql}`).all(...bindOf(s.params)) as Array<{
+					detail: string;
+				}>
+			).map((r) => r.detail),
+		}));
+		if (process.env.PLAN_DUMP)
+			for (const p of plans) console.log(`${p.sql}\n  ${p.plan.join("\n  ")}\n`);
+		const msgs = plans.filter((p) => /FROM agent_messages/.test(p.sql));
+		expect(msgs).toHaveLength(2);
+		for (const p of msgs)
+			expect(p.plan).toEqual([
+				"SEARCH agent_messages USING INDEX idx_agent_messages_finished (owner_user_id=? AND to_id=? AND finished_at>? AND finished_at<?)",
+			]);
+		const bad = plans.flatMap((p) =>
+			p.plan
+				.filter((l) => /^SCAN (?!json_each\b|CONSTANT ROW$)/.test(l))
+				.map((l) => `${l} ← ${p.sql}`),
+		);
+		expect(bad).toEqual([]);
+	});
+});
+
 type MessageRowT = import("./agents.js").MessageRow;

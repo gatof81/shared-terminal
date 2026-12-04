@@ -133,6 +133,13 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   only (`acp/usage.ts`); a counter not sent is absent, a run with no answer (interrupted, released) is
   NULL. Never stored: the money cost and the subscription limits the adapter also reports
   (`usage_update.cost`, `_claude/rateLimit`), nor the context-window occupancy. No UI reads it yet.
+- **Metrics (#148, v41).** `GET /api/acp/metrics?window=24h|7d|30d[&project=<pid>]` (owner only) reads,
+  per agent, the messages that finished in the window: final states (`cancelled` apart from `failed`),
+  `retried` (`attempts > 1`), `waitMs`/`durationMs` as `{n, p50, p90}` (nearest rank; a retried message
+  is out of the wait: its `started_at` is the last attempt's), and the reported tokens: `mainLoop`
+  (each prompt's `usage`) and `byModel` (`model_usage`, subagents included), each counter `{sum, n}`
+  with `reported`/`missing` messages — no data is absent, never 0; no cost, quota or limit. One range
+  per agent on `idx_agent_messages_finished`, at most 20 000 rows (`truncated`); `acp/metrics.ts`.
 
 ### 3a. Cancelling or editing a message that waits (v31)
 

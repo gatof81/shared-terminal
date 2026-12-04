@@ -1322,6 +1322,19 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of MESSAGE_SEARCH_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Agent metrics (#148, acp/metrics.ts): an agent's messages finished
+		// in a window. No other index bounds by `finished_at` (a message
+		// created months ago can finish today after a requeue, so an `id`
+		// range cannot stand in). Partial: pending/running rows stay out.
+		version: 41,
+		description: "agent_messages: an agent's finished messages by time (metrics)",
+		apply: async () => {
+			await dbQuery(
+				"CREATE INDEX IF NOT EXISTS idx_agent_messages_finished ON agent_messages(owner_user_id, to_id, finished_at) WHERE finished_at IS NOT NULL",
+			);
+		},
+	},
 ];
 
 /**

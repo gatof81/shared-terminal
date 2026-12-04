@@ -42,6 +42,7 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
+import { AcpMetrics, isWindow } from "../acp/metrics.js";
 import {
 	cleanSecretName,
 	ProjectSecrets,
@@ -153,6 +154,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 	const tasks = new AcpTasks(acp, works);
 	const secrets = new ProjectSecrets();
 	const search = new AcpSearch(acp);
+	const metrics = new AcpMetrics();
 	router.use(express.json({ limit: acp.config.maxMessageBytes + 64 * 1024 }));
 
 	// Bearer acp1.* ⇒ agent; anything else ⇒ the cookie session.
@@ -1410,6 +1412,25 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				activity: Object.fromEntries(agents.map((a) => [a.name, acp.activitySince(a.agent_id)])),
 				activitySeq: acp.currentActivitySeq,
 			});
+		}),
+	);
+
+	// ── Metrics (#148, owner) ───────────────────────────────────────────────
+
+	// GET /metrics?window=24h|7d|30d[&project=<pid>] — per agent, over the
+	// messages finished in the window: states, retries, wait and duration
+	// (p50/p90), reported tokens. acp/metrics.ts has the contract.
+	router.get(
+		"/metrics",
+		conversationRoute(async (owner, req, res) => {
+			const window = req.query.window ?? "7d";
+			if (!isWindow(window)) return void res.status(400).json({ error: "invalid-window" });
+			const project = req.query.project;
+			if (project !== undefined && (typeof project !== "string" || project.length > 64))
+				return void res.status(400).json({ error: "invalid-project" });
+			if (project && !(await acp.ownsProject(owner, project)))
+				return void res.status(404).json({ error: "project-not-found" });
+			res.json(await metrics.forOwner(owner, window, project || undefined));
 		}),
 	);
 
