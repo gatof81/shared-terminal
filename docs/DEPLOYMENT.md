@@ -544,6 +544,8 @@ shared file from the library only marks its row; `npm run shared:collect` (dry r
 apply) drops rows deleted more than `ACP_SHARED_RETAIN_DAYS` (30) days ago and the files nothing names
 any more. Keep that window at least as long as the backups you would restore from: a restore of a
 backup older than a collection still needs the files its rows name, and those come from its own tarball.
+A shared file the person deleted for good («Eliminar definitivamente») is only in the backups taken
+before: restoring one of them brings its row and its file back.
 
 ```bash
 docker compose exec app npm run shared:collect                # what it would remove

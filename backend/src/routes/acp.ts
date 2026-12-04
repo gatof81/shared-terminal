@@ -1869,12 +1869,20 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 			}),
 		);
 
-		// POST /projects/:pid/shared/delete|restore {ids} — a batch, one statement
-		// each: {done, skipped: [{id, reason}]}. Deletion is logical (restorable
-		// for `retentionDays`); the collection frees the content.
-		for (const verb of ["delete", "restore"] as const)
+		// POST /projects/:pid/shared/delete|restore|purge {ids} — a batch:
+		// {done, skipped: [{id, reason}]}. Deletion is logical (restorable for
+		// `retentionDays`); the collection frees the content. `purge` («Eliminar
+		// definitivamente», #147): only rows already deleted, dropped now with
+		// their content freed as the collection does (`purgeMany`), plus
+		// {freedBytes, pendingBytes}; a content less than an hour old keeps its
+		// row (`too-recent`, `retryAfter`).
+		for (const verb of ["delete", "restore", "purge"] as const)
 			router.post(
 				`/projects/:pid/shared/${verb}`,
+				// A purge walks and unlinks files, as «Liberar espacio».
+				verb === "purge"
+					? collectLimit
+					: (_req: Request, _res: Response, next: NextFunction) => next(),
 				wrap(async (req, res) => {
 					const owner = await libraryOwner(req, res);
 					if (!owner) return;
@@ -1890,7 +1898,9 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 					res.json(
 						verb === "delete"
 							? await shared.deleteMany(owner, req.params.pid, ids)
-							: await shared.restoreMany(owner, req.params.pid, ids),
+							: verb === "restore"
+								? await shared.restoreMany(owner, req.params.pid, ids)
+								: await shared.purgeMany(owner, req.params.pid, ids),
 					);
 				}),
 			);

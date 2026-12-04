@@ -817,6 +817,7 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 | `GET /api/acp/projects/:pid/shared[?q&type&author&topic&deleted=1&before=<id>&limit=≤50]` | person | The library: `{items: [record + conversationTitle], nextBefore, total, usedBytes, deletedBytes, quotaBytes, retentionDays}`, newest first (below). |
 | `GET /api/acp/projects/:pid/shared/facets` | person | `{authors: [name \| null], topics: [{id, title}], hasNoTopic, types: [kind]}` of every row of the project, live or deleted. |
 | `POST /api/acp/projects/:pid/shared/delete\|restore {ids}` | person | A batch (≤200), one statement: `{done, skipped: [{id, reason}]}`. |
+| `POST /api/acp/projects/:pid/shared/purge {ids}` | person | «Eliminar definitivamente» (#147): a batch (≤200) of DELETED rows, dropped now with their content freed: `{done, skipped: [{id, reason, retryAfter?}], freedBytes, pendingBytes}` (below). |
 | `GET /api/acp/projects/:pid/shared/collect?dryRun=1` · `POST …/collect` | person | «Liberar espacio»: `{files, bytes}` it would free / freed (below). |
 | `GET /api/acp/shared/:id` | person; an agent of the file's project | The content, always as a download (below). |
 | `GET /api/acp/shared/:id/meta` | same | The record. |
@@ -880,6 +881,18 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   taken before any row changes) and the rest is listed, like any batch; the answer adds `freeBytes`, the
   quota left after it.
   The reason is read after the write.
+- **Eliminar definitivamente** (`purge`, the person only — an agent's credential is 403): only rows
+  already deleted; a live one is `not-deleted`, never purged in one step. The rows go in one statement
+  guarded by itself (this owner, this project, `deleted_at` set), then their contents are freed by the
+  collection's own code — never another unlink: a content another row (of any project, live or deleted)
+  still names stays. A content written less than an hour ago (the collection's grace: it cannot be told
+  from a share's fresh copy about to get its row) keeps its row in «Eliminados» with `too-recent` and
+  `retryAfter`: nothing is counted as freed that was not. `freedBytes` = what left the disk;
+  `pendingBytes` = content a concurrent share refreshed between the check and the unlink (kept for the
+  collection; 0 in practice). Other reasons: `not-found` (none of the person's, or already gone — a
+  repeated batch changes nothing), `forbidden`. A message's `shared:<id>` to a purged row reads as one
+  the collection dropped: `GET /shared/:id` is 404. Backups are untouched: one taken before the purge
+  keeps the file and its row.
 - **Collection** (`npm run shared:collect [-- --write]`, dry run without `--write`): drops rows deleted
   more than `ACP_SHARED_RETAIN_DAYS` (30) days ago, then removes every `.shared/<sha256>` no remaining
   row names, older than an hour (a share renames its file before inserting its row). A row deleted
