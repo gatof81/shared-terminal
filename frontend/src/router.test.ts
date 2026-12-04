@@ -206,6 +206,26 @@ describe("project routes", () => {
 			`#/projects/${PID}/settings`,
 		);
 		expect(parseProjectRoute(`#/projects/${PID}/settings/x`)).toBeNull();
+		// Saved messages (#147) and a link to one message of a topic.
+		expect(parseProjectRoute(`#/projects/${PID}/saved`)).toEqual({ projectId: PID, page: "saved" });
+		expect(projectRouteHash({ projectId: PID, page: "saved" })).toBe(`#/projects/${PID}/saved`);
+		expect(parseProjectRoute(`#/projects/${PID}/c/c1/m/42`)).toEqual({
+			projectId: PID,
+			page: "conversation",
+			conversationId: "c1",
+			messageId: 42,
+		});
+		expect(
+			projectRouteHash({
+				projectId: PID,
+				page: "conversation",
+				conversationId: "c1",
+				messageId: 42,
+			}),
+		).toBe(`#/projects/${PID}/c/c1/m/42`);
+		for (const bad of ["x", "0x1", "", "1/2"])
+			expect(parseProjectRoute(`#/projects/${PID}/c/c1/m/${bad}`)).toBeNull();
+		expect(appRouteHash(`#/projects/${PID}/c/c1/m/42`)).toBe(`#/projects/${PID}/c/c1/m/42`);
 		// The Biblioteca (#894): one page, nothing after it.
 		expect(parseProjectRoute(`#/projects/${PID}/shared`)).toEqual({
 			projectId: PID,

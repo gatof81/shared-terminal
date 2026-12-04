@@ -39,5 +39,7 @@
 @import "./acp-topic.css";
 /* Shared files: frames, strips, cards, viewers, attachments, library (#894 R-C). */
 @import "./shared.css";
+/* Search, saved messages (#147, design #141). */
+@import "./search.css";
 /* Motion (#123, DESIGN.md §12): last, over every surface it animates. */
 @import "./motion.css";

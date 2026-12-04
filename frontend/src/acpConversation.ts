@@ -20,6 +20,7 @@ import {
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { fileIcon } from "./fileIcons.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
 	agentState,
@@ -39,7 +40,8 @@ import { setTitlePage } from "./tabTitle.js";
 import { childrenOf, goalIds, progress, topicGoal } from "./taskModel.js";
 import { boardNow, needTasks, onTasks } from "./taskStore.js";
 import { openAgentMenu, openTools } from "./toolsView.js";
-import { archiveTopic as archiveOne, inUseDialog, muteTopic } from "./topicActions.js";
+import { archiveTopic as archiveOne, inUseDialog, muteTopic, pinTopic } from "./topicActions.js";
+import { TopicSearch } from "./topicSearch.js";
 import { button, el, syncChildren } from "./ui.js";
 
 const TITLE_MAX = 120;
@@ -50,6 +52,20 @@ root.setAttribute("aria-labelledby", "ps-topic-title");
 const thread = new AcpThread();
 const noteEl = el("p", "pv-status");
 noteEl.hidden = true;
+// A link to a message that is not in this topic (#147): said above the
+// thread until closed; the topic opens where it is read.
+const linkNote = el("div", "pv-status ps-link-note");
+linkNote.setAttribute("role", "status");
+linkNote.hidden = true;
+const linkNoteText = el("span", undefined, "Ese mensaje ya no está en este tema.");
+linkNote.append(
+	linkNoteText,
+	" ",
+	button("Cerrar", "pv-btn", () => {
+		linkNote.hidden = true;
+		paint();
+	}),
+);
 
 export const topicHeader = el("div", "pv-header ps-topic-head");
 const back = el("a", "btn btn-icon ps-back", "‹");
@@ -85,7 +101,26 @@ goalPill.addEventListener("click", (e) => {
 	e.preventDefault();
 	navigateProject({ projectId: pid, page: "tasks", taskId: id });
 });
-topicHeader.append(back, titleBox, goalPill, menuBtn);
+// «Buscar en este tema» (#147): a lupa beside the ⋯ on a wide screen; on a
+// phone, an item of the ⋯ (the header's row has no room).
+const searchBtn = button(
+	"",
+	"btn btn-icon ps-search-btn",
+	() => openSearch(searchBtn),
+	"Buscar en este tema",
+);
+searchBtn.append(fileIcon("search"));
+const search = new TopicSearch({
+	conversationId: () => cid,
+	reveal: (id) => thread.revealMessage(id),
+	mark: (id) => thread.markSearchHit(id),
+	changed: () => paint(),
+});
+const phoneMq = typeof window !== "undefined" ? window.matchMedia?.("(max-width: 768px)") : null;
+function openSearch(opener: HTMLElement | null): void {
+	search.open(opener);
+}
+topicHeader.append(back, titleBox, goalPill, searchBtn, menuBtn);
 root.append(noteEl, thread.root);
 
 let pid: string | null = null;
@@ -153,12 +188,26 @@ export function topicPage(
 	projectId: string,
 	conversationId: string,
 	opener: "rail" | "other",
+	messageId?: number,
 ): HTMLElement {
-	if (cid !== conversationId) fromRail = opener === "rail";
+	if (cid !== conversationId) {
+		fromRail = opener === "rail";
+		linkNote.hidden = true;
+		search.close(false);
+	}
 	pid = projectId;
 	cid = conversationId;
 	back.href = projectRouteHash({ projectId });
-	thread.open({ kind: "conversation", conversationId, projectId });
+	if (messageId) {
+		// A link to a message (#147): opened once, then the address is the
+		// topic's (a reload does not jump again).
+		pendingReveal = { cid: conversationId, id: messageId, result: false, link: true };
+		linkNote.hidden = true;
+		queueMicrotask(() =>
+			navigateProject({ projectId, page: "conversation", conversationId }, { replace: true }),
+		);
+	}
+	thread.open({ kind: "conversation", conversationId, projectId }, { around: messageId });
 	state = thread.state;
 	paint();
 	queueMicrotask(revealPending);
@@ -168,7 +217,7 @@ export function topicPage(
 // ── Going to a message from elsewhere (Pendientes, a review) ────────────────
 
 /** A message to show once its topic's feed is read («Ver en el tema»). */
-let pendingReveal: { cid: string; id: number; result: boolean } | null = null;
+let pendingReveal: { cid: string; id: number; result: boolean; link?: boolean } | null = null;
 
 /**
  * Opens topic `conversationId` of project `projectId` at message `id`
@@ -204,7 +253,10 @@ function revealPending(): void {
 	// After the frame that lays the feed out (the thread renders on the next one).
 	requestAnimationFrame(() => {
 		void thread.revealMessage(p.id, { result: p.result }).then((found) => {
-			if (found === "earlier")
+			if (found === "missing" && p.link) {
+				linkNote.hidden = false;
+				paint();
+			} else if (found === "earlier")
 				thread.showNotice(
 					`El mensaje #${p.id} está más atrás en el historial: «Cargar anteriores» sigue buscando.`,
 				);
@@ -306,6 +358,8 @@ function paint(): void {
 	const project = projectState(pid);
 	const projectGone = project === "gone";
 	menuBtn.hidden = !c || isArchived || missing || projectGone;
+	// Searching reads, so an archived topic is searched too.
+	searchBtn.hidden = !c || missing;
 	// An archived topic is read here, without a message box; a missing one says so.
 	thread.setComposer(
 		missing || isArchived || projectGone ? "off" : c && project === "active" ? "on" : "disabled",
@@ -333,7 +387,12 @@ function paint(): void {
 		noteEl.replaceChildren(...parts);
 	}
 	thread.root.hidden = missing;
-	syncChildren(root, headerInPage ? [topicHeader, noteEl, thread.root] : [noteEl, thread.root]);
+	syncChildren(
+		root,
+		headerInPage
+			? [topicHeader, ...(search.isOpen ? [search.root] : []), noteEl, linkNote, thread.root]
+			: [...(search.isOpen ? [search.root] : []), noteEl, linkNote, thread.root],
+	);
 }
 
 /**
@@ -386,6 +445,8 @@ function openMenu(): void {
 				label: `Herramientas de @${name}`,
 				hint: "Files · Git · Terminal",
 			})),
+			...(phoneMq?.matches ? [{ id: "search", label: "Buscar en el tema" }] : []),
+			c.pinnedAt ? { id: "unpin", label: "Desfijar" } : { id: "pin", label: "Fijar arriba" },
 			{ id: "rename", label: "Renombrar" },
 			c.mutedAt
 				? { id: "unmute", label: "Dejar de silenciar" }
@@ -403,6 +464,8 @@ function openMenu(): void {
 		],
 		onPick: (id) => {
 			if (id.startsWith("t:")) openTools({ agent: id.slice(2), work: null, tool: "files" });
+			else if (id === "search") openSearch(menuBtn);
+			else if (id === "pin" || id === "unpin") void pinTopic(c, id === "pin");
 			else if (id === "rename") void renameTopic(c);
 			else if (id === "mute" || id === "unmute") void muteTopic(c, id === "mute");
 			else void archiveTopic(c);

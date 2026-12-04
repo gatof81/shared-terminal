@@ -108,6 +108,8 @@ import {
 	pushSessionAddress,
 	readProjectRoute,
 } from "./router.js";
+import { placeSavedHeader, savedHeader, savedPage, suspendSaved } from "./savedPage.js";
+import { configureSearch } from "./searchDialog.js";
 import { renderSessionList, sessionListLoaded } from "./sessionCore.js";
 import {
 	libraryHeader,
@@ -137,6 +139,7 @@ import {
 	resetTools,
 	showTools,
 } from "./toolsView.js";
+import { pinTopic } from "./topicActions.js";
 import { openTopicSort, resetTopicSort } from "./topicSort.js";
 import { button, el } from "./ui.js";
 
@@ -307,6 +310,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	if (page !== "tasks") suspendBoard();
 	if (page !== "settings") suspendSettings();
 	if (page !== "shared") suspendLibrary();
+	if (page !== "saved") suspendSaved();
 	if (page === "tools") liftPageEl();
 	else {
 		hideTools({ fromHistory: fromHistory() });
@@ -320,24 +324,29 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 			page === "archive" ||
 			page === "tasks" ||
 			page === "settings" ||
-			page === "shared",
+			page === "shared" ||
+			page === "saved",
 	);
 	showRail(
 		r.projectId,
 		topic,
-		page === "archive" || page === "tasks" || page === "shared" ? page : null,
+		page === "archive" || page === "tasks" || page === "shared" || page === "saved" ? page : null,
 	);
 	if (topic) rememberTopic(r.projectId, topic);
 	// «Seguir donde estabas» (recentTopics.ts): a topic or Herramientas.
 	if (page === "conversation" || page === "tools")
-		rememberVisit(projectRouteHash(r), topic ? topicTitle(topic) : null);
+		// (A link's `/m/<id>` is not a place to come back to: the topic is.)
+		rememberVisit(
+			projectRouteHash({ ...r, messageId: undefined }),
+			topic ? topicTitle(topic) : null,
+		);
 	if (page !== "archive") suspendArchive();
 	if (topic) {
 		// From the rail (a phone's project screen, or the sidebar) by a tap,
 		// not Back / Forward: ‹ is then the browser's Back.
 		const opener =
 			prevPid === r.projectId && prevPage === "home" && !fromHistory() ? "rail" : "other";
-		place(mainSlot, topicPage(r.projectId, topic, opener));
+		place(mainSlot, topicPage(r.projectId, topic, opener, r.messageId));
 	} else if (page === "archive") {
 		suspendTopic();
 		// A chat picked from the Archive's list by a tap: its ‹ is Back.
@@ -364,6 +373,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	} else if (page === "shared") {
 		suspendTopic();
 		place(mainSlot, libraryPage(r.projectId, r.library));
+	} else if (page === "saved") {
+		suspendTopic();
+		place(mainSlot, savedPage(r.projectId));
 	} else {
 		suspendTopic();
 		place(mainSlot, homeEl);
@@ -394,7 +406,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 						? settingsHeader.querySelector<HTMLElement>(".pv-title")
 						: page === "shared"
 							? libraryHeader.querySelector<HTMLElement>(".pv-title")
-							: homeTitle;
+							: page === "saved"
+								? savedHeader.querySelector<HTMLElement>(".pv-title")
+								: homeTitle;
 		if (target?.offsetParent) target.focus({ preventScroll: true });
 		if (!projectsLoaded()) void loadProjects();
 	}
@@ -479,6 +493,7 @@ function paintSpace(): void {
 	if (shownPage === "tasks") setTitlePage("Tablero");
 	else if (shownPage === "settings") setTitlePage("Ajustes del proyecto");
 	else if (shownPage === "shared") setTitlePage("Biblioteca");
+	else if (shownPage === "saved") setTitlePage("Guardados");
 	else if (!shownTopic && shownPage !== "archive") setTitlePage(name ?? "Proyecto");
 }
 
@@ -503,9 +518,11 @@ function placeSpace(): void {
 								? settingsHeader
 								: shownPage === "shared"
 									? libraryHeader
-									: shownTopic
-										? topicHeader
-										: railHead,
+									: shownPage === "saved"
+										? savedHeader
+										: shownTopic
+											? topicHeader
+											: railHead,
 				);
 			slot.hidden = shownPage === "tools";
 		}
@@ -514,6 +531,7 @@ function placeSpace(): void {
 		placeBoardHeader(false);
 		placeSettingsHeader(false);
 		placeLibraryHeader(false);
+		placeSavedHeader(false);
 	} else {
 		railSlot.replaceChildren();
 		if (railEl.firstChild !== railHead || railEl.childNodes.length !== 2)
@@ -528,6 +546,7 @@ function placeSpace(): void {
 		placeBoardHeader(true);
 		placeSettingsHeader(true);
 		placeLibraryHeader(true);
+		placeSavedHeader(true);
 	}
 }
 
@@ -780,6 +799,7 @@ function wire(): void {
 		agentMenu: (name, opener) => openAgentMenu(name, opener, { terminal: false }),
 		openWork: (w) => openTools({ agent: w.agent, work: w.id, tool: "git" }),
 		deleteTopic: (c) => deleteTopic(c),
+		pinTopic: (c, pinned) => void pinTopic(c, pinned),
 		sortConversations: (pid, opener) => openTopicSort(pid, opener),
 	});
 	// Pendientes and «Revisar interrupción» lead into a topic, or into the
@@ -797,6 +817,14 @@ function wire(): void {
 			}
 		},
 		canGo: (t) => Boolean(t.conversationId || archiveOf(t.projectId, t.agent)),
+	});
+	// A search result (or a saved message) out of any topic: its Archive chat.
+	configureSearch({
+		openArchived: (t) => {
+			const where = archiveOf(t.projectId, t.agent);
+			if (where) revealInArchive(where.projectId, where.key, t.id, false);
+			else noProjectToast(t.agent);
+		},
 	});
 	// A review's way out leaves Pendientes too when it was opened from there:
 	// left open, the panel stays modal over the view it led to (everything

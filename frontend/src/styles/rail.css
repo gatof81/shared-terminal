@@ -382,7 +382,11 @@ a.rail-row:focus-visible,
     background: var(--c-border-soft);
   }
 }
-/* An archived topic's row has a ⋯ too (Eliminar definitivamente). */
+/* The pinned topics (#147) end with a line, not a heading of their own. */
+.rail-agent-item.is-after-pinned {
+  border-top: 1px solid var(--c-border-soft);
+}
+/* Every topic's row has a ⋯ (Fijar arriba; archived: Eliminar definitivamente). */
 .rail-agent-item > .rail-conv {
   flex: 1;
   min-width: 0;

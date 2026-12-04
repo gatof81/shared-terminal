@@ -460,6 +460,10 @@ export class MockBackend {
 	batches: Array<{ op: string; paths: string[]; to?: string }> = [];
 	/** Every file that reached `fs/upload`. */
 	fsUploads: Array<{ path: string; size: number }> = [];
+	/** The `baseHashes` field of every `fs/upload` ({} when absent). */
+	uploadBaseHashes: Array<Record<string, string>> = [];
+	/** Appended to a file an upload finds taken: it changes before the replacing upload. */
+	changeOnExists = "";
 	/** Every `fs/search` query. */
 	searches: string[] = [];
 	/** Every create / rename / delete under `/fs/` (#895). */
@@ -2855,16 +2859,46 @@ export class MockBackend {
 				const boundary = /boundary=([^;]+)/.exec(req.headers()["content-type"] ?? "")?.[1];
 				const raw = req.postDataBuffer()?.toString("utf8") ?? "";
 				const done: string[] = [];
-				const skipped: Array<{ name: string; reason: string }> = [];
-				for (const part of boundary ? raw.split(`--${boundary}`) : []) {
+				const skipped: Array<{ name: string; reason: string; sha256?: string }> = [];
+				const parts = boundary ? raw.split(`--${boundary}`) : [];
+				// «Reemplazar» (#147): the field `baseHashes` = JSON {name: sha256}.
+				const hashesPart = parts
+					.map((p) => /name="baseHashes"\r\n\r\n([\s\S]*)\r\n$/.exec(p)?.[1])
+					.find((v) => v !== undefined);
+				const baseHashes = hashesPart
+					? (JSON.parse(hashesPart) as Record<string, string>)
+					: ({} as Record<string, string>);
+				this.uploadBaseHashes.push(baseHashes);
+				for (const part of parts) {
 					const m = /filename="([^"]*)"\r\n[\s\S]*?\r\n\r\n([\s\S]*)\r\n$/.exec(part);
 					if (!m) continue;
 					const name = m[1] as string;
 					const rel = dirRel ? `${dirRel}/${name}` : name;
 					this.fsUploads.push({ path: rel, size: (m[2] as string).length });
+					const there = dir.entries[name];
+					const base = baseHashes[name];
 					if (name.startsWith(".env")) skipped.push({ name, reason: "restricted" });
-					else if (dir.entries[name]) skipped.push({ name, reason: "exists" });
-					else {
+					else if (base !== undefined) {
+						if (!there) skipped.push({ name, reason: "not-found" });
+						else if (there.type !== "file" || sha256(there.content) !== base)
+							skipped.push({
+								name,
+								reason: "stale",
+								...(there.type === "file" ? { sha256: sha256(there.content) } : {}),
+							});
+						else {
+							there.content = m[2] as string;
+							done.push(rel);
+						}
+					} else if (there) {
+						skipped.push({
+							name,
+							reason: "exists",
+							...(there.type === "file" ? { sha256: sha256(there.content) } : {}),
+						});
+						// A test's hook: the file changes between the two uploads.
+						if (there.type === "file" && this.changeOnExists) there.content += this.changeOnExists;
+					} else {
 						dir.entries[name] = { type: "file", content: m[2] as string };
 						done.push(rel);
 					}

@@ -59,10 +59,12 @@ import {
 	type AcpSharedFile,
 	acpCancel,
 	acpConversationFeed,
+	acpConversationFeedAt,
 	acpFeed,
 	acpPost,
 	acpProjectFeed,
 	acpReadConversation,
+	acpSave,
 	acpSend,
 	uploadSessionFiles,
 } from "./api.js";
@@ -73,7 +75,8 @@ import { ChatEndButton, END_SLACK, firstRowInView } from "./chatScroll.js";
 import { copyText } from "./clipboard.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
-import { showToast } from "./components/toast.js";
+import { showToast, showToastEx } from "./components/toast.js";
+import { projectRouteHash } from "./router.js";
 import { personBody } from "./sharedMedia.js";
 import { personParts, refFor, withRefs } from "./sharedRefs.js";
 import { icon } from "./taskIcons.js";
@@ -149,6 +152,8 @@ export class AcpThread {
 		onJumped: () => {
 			this.atBottom = true;
 			this.newIds.clear();
+			// The end of the page shown is not the topic's: the newest page.
+			if (this.hasLater) this.leaveWindow();
 		},
 		// A question's options and a message's buttons («Revisar interrupción»)
 		// are the person's to tap: never under the button.
@@ -201,6 +206,23 @@ export class AcpThread {
 	private gen = 0;
 	private messages: AcpMessage[] = [];
 	private hasEarlier = false;
+	/**
+	 * A page around a message (a link to it, the topic's search, #147) is
+	 * shown, not the topic's end: newer messages exist past it. Live rows
+	 * newer than the page are not laid after it (there would be a gap);
+	 * «Cargar posteriores» reads on (`after`), and «Ir al final» or a send
+	 * go back to the newest page.
+	 */
+	private hasLater = false;
+	/** The topic's search bar's current match (a 2 px accent bar on its row). */
+	private searchHit: number | null = null;
+	/** The first read of the topic just opened is the page around this message. */
+	private openAround: number | null = null;
+	private readonly laterBtn = el("button", "btn sm acp-more acp-later", "Cargar posteriores");
+	/** The page's messages the person saved (the feed's `saved`, then live frames). */
+	private readonly saved = new Set<number>();
+	/** A save / unsave on its way, by message id (the ⋯'s item is busy meanwhile). */
+	private readonly saving = new Set<number>();
 	/**
 	 * The oldest id of any page read: the next "Cargar anteriores" starts
 	 * there. Not `messages[0]`: an agent's Archive keeps only its direct
@@ -551,6 +573,8 @@ export class AcpThread {
 			this.moreBtn.disabled = true;
 			void this.loadEarlier();
 		});
+		this.laterBtn.type = "button";
+		this.laterBtn.addEventListener("click", () => void this.loadLater());
 		this.root.append(wrap, this.composer);
 		this.tray.attachDropArea(this.root);
 		this.composer.addEventListener("submit", (e) => {
@@ -639,7 +663,7 @@ export class AcpThread {
 	 */
 	async revealMessage(
 		id: number,
-		opts: { result?: boolean } = {},
+		opts: { result?: boolean; around?: boolean } = {},
 	): Promise<"shown" | "earlier" | "missing"> {
 		const gen = this.gen;
 		try {
@@ -655,6 +679,16 @@ export class AcpThread {
 					this.goToRow(row);
 					return "shown";
 				}
+				// A topic reads the page around the message at once (#147),
+				// whatever lies between: one request, not a walk back.
+				if (this.source?.kind === "conversation") {
+					// Read around it and still no row: not in this topic.
+					if (opts.around) return "missing";
+					this.threadEl.setAttribute("aria-busy", "true");
+					if (!(await this.loadAround(id))) return "missing";
+					opts = { ...opts, around: true };
+					continue;
+				}
 				if (this.placeOf(id) !== "earlier") return "missing";
 				if (pages >= 3) return "earlier";
 				this.threadEl.setAttribute("aria-busy", "true");
@@ -663,6 +697,23 @@ export class AcpThread {
 		} finally {
 			this.threadEl.removeAttribute("aria-busy");
 		}
+	}
+
+	/** The search bar's current match (null: none): its row carries the mark. */
+	markSearchHit(id: number | null): void {
+		this.searchHit = id;
+		this.paintSearchHit();
+	}
+
+	private paintSearchHit(): void {
+		const id = this.searchHit;
+		for (const e of this.threadEl.querySelectorAll(".is-search-hit"))
+			if (id === null || !(e as HTMLElement).dataset.ids?.split(" ").includes(String(id)))
+				e.classList.remove("is-search-hit");
+		if (id !== null)
+			this.threadEl
+				.querySelector<HTMLElement>(`:scope > [data-ids~="${id}"]`)
+				?.classList.add("is-search-hit");
 	}
 
 	private goToRow(row: HTMLElement, inner?: HTMLElement): void {
@@ -706,14 +757,35 @@ export class AcpThread {
 		this.questions.clear();
 		this.cursor = null;
 		this.hasEarlier = false;
+		this.hasLater = false;
 		this.changed();
 		void this.reload();
 	}
 
-	/** Shows `source` (resets everything when it changes) and follows it live. */
-	open(source: ThreadSource): void {
+	/** Back from a page around a message to the topic's newest page (its end). */
+	private leaveWindow(): void {
+		if (!this.hasLater) return;
+		this.gen++;
+		this.messages = [];
+		this.cursor = null;
+		this.hasEarlier = false;
+		this.hasLater = false;
+		this.toBottom = true;
+		this.atBottom = true;
+		this.held = null;
+		void this.reload();
+	}
+
+	/**
+	 * Shows `source` (resets everything when it changes) and follows it live.
+	 * `around`: a topic opened by a link to that message (#147) reads the
+	 * page centred on it first, not its newest.
+	 */
+	open(source: ThreadSource, opts: { around?: number } = {}): void {
 		const same = sameChat(this.source, source);
 		if (!same) {
+			this.openAround = source.kind === "conversation" ? (opts.around ?? null) : null;
+			this.searchHit = null;
 			// The topic being left: its place and what was in view count before
 			// anything resets.
 			this.notePlaceAtLeave();
@@ -736,6 +808,9 @@ export class AcpThread {
 			this.liveQuestions.clear();
 			this.messages = [];
 			this.hasEarlier = false;
+			this.hasLater = false;
+			this.saved.clear();
+			this.saving.clear();
 			this.activity.clear();
 			this.openDetails.clear();
 			this.questions.clear();
@@ -862,10 +937,27 @@ export class AcpThread {
 		if (!src) return;
 		this.loadedSinceSub = true;
 		const mark = this.liveTick;
+		// A page around a message is read again where it is (from its first row).
+		const from = this.hasLater && src.kind === "conversation" ? this.messages[0]?.id : undefined;
+		const around = this.openAround;
+		this.openAround = null;
 		try {
-			const feed = await feedOf(src);
+			// A link to a message: its page, if it is in this topic — else the newest.
+			let windowed =
+				around !== null && src.kind === "conversation"
+					? await acpConversationFeedAt(src.conversationId, { around })
+					: null;
 			if (gen !== this.gen) return;
-			this.applyFeed(feed, false);
+			if (windowed && !windowed.messages.some((m) => m.id === around)) windowed = null;
+			const feed =
+				windowed ??
+				(from !== undefined && src.kind === "conversation"
+					? await acpConversationFeedAt(src.conversationId, { after: from - 1 })
+					: await feedOf(src));
+			if (gen !== this.gen) return;
+			if (windowed) this.applyWindow(feed, false);
+			else if (from !== undefined) this.applyWindow(feed, true);
+			else this.applyFeed(feed, false);
 			this.replayLive(mark);
 			this.error = "";
 			this.feed = "ok";
@@ -877,7 +969,12 @@ export class AcpThread {
 				// return from ANOTHER chat left this one with only "Cargando…").
 				// Placed in that same task: no frame shows the thread elsewhere.
 				this.render();
-				if (this.hasPlace()) this.restorePlace();
+				// A link's message: the caller reveals it (revealMessage) — the
+				// reading anchor is neither used nor moved by it.
+				if (windowed) {
+					const row = this.threadEl.querySelector<HTMLElement>(`[data-ids~="${around}"]`);
+					if (row) this.goToRow(row);
+				} else if (this.hasPlace()) this.restorePlace();
 				else if (!this.toDivider()) this.scrollToEnd();
 				this.noteSeen();
 			}
@@ -932,6 +1029,92 @@ export class AcpThread {
 			if (this.dividerAt === undefined) this.dividerAt = feed.conversation.readAt;
 		}
 		for (const q of feed.questions ?? []) this.questions.set(q.id, q);
+		this.takeSaved(feed);
+	}
+
+	/**
+	 * A page that is not the topic's newest replaces what is shown (`keep`:
+	 * the same page read again — what came before it stays known as before).
+	 */
+	private applyWindow(feed: AcpFeed, keep: boolean): void {
+		const hadEarlier = this.hasEarlier;
+		this.messages = [];
+		this.cursor = null;
+		this.applyFeed(feed, false);
+		this.hasEarlier = keep ? hadEarlier || Boolean(feed.page?.older) : Boolean(feed.page?.older);
+		this.hasLater = Boolean(feed.page?.newer);
+	}
+
+	/**
+	 * The page centred on message `id` (#147), when it is in this topic. The
+	 * page shown stays as it was when it is not (the backend centres on any
+	 * id, so the row is looked for first). False: not here, or not read.
+	 */
+	private async loadAround(id: number): Promise<boolean> {
+		const src = this.source;
+		const gen = this.gen;
+		if (src?.kind !== "conversation") return false;
+		const mark = this.liveTick;
+		try {
+			const feed = await acpConversationFeedAt(src.conversationId, { around: id });
+			if (gen !== this.gen) return false;
+			if (!feed.messages.some((m) => m.id === id && this.relevant(m))) return false;
+			this.applyWindow(feed, false);
+			this.replayLive(mark);
+			this.atBottom = false;
+			this.held = null;
+			this.feed = "ok";
+			this.readOnce = true;
+			this.changed();
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** «Cargar posteriores»: the page after the last row shown. */
+	private async loadLater(): Promise<void> {
+		const src = this.source;
+		const gen = this.gen;
+		const last = this.messages.at(-1)?.id;
+		if (src?.kind !== "conversation" || last === undefined || !this.hasLater) return;
+		const mark = this.liveTick;
+		this.laterBtn.disabled = true;
+		try {
+			const feed = await acpConversationFeedAt(src.conversationId, { after: last });
+			if (gen !== this.gen) return;
+			const ids = new Set(this.messages.map((m) => m.id));
+			this.messages = [
+				...this.messages,
+				...feed.messages.filter((m) => this.relevant(m) && !ids.has(m.id)),
+			];
+			for (const q of feed.questions ?? []) this.questions.set(q.id, q);
+			this.takeSaved(feed);
+			this.hasLater = Boolean(feed.page?.newer);
+			this.replayLive(mark);
+		} catch {
+			if (gen !== this.gen) return;
+			this.error = "No se pudieron cargar los posteriores.";
+		} finally {
+			this.laterBtn.disabled = false;
+		}
+		this.changed();
+	}
+
+	/** A row newer than a page around a message is past a gap: not laid after it. */
+	private pastWindow(id: number): boolean {
+		return this.hasLater && id > (this.messages.at(-1)?.id ?? 0);
+	}
+
+	/** Which of a page's messages are saved (`saved`: the page's ids that are). */
+	private takeSaved(feed: AcpFeed): void {
+		if (!feed.saved) return;
+		const yes = new Set(feed.saved);
+		for (const m of feed.messages) {
+			if (this.saving.has(m.id)) continue;
+			if (yes.has(m.id)) this.saved.add(m.id);
+			else this.saved.delete(m.id);
+		}
 	}
 
 	private async loadEarlier(): Promise<void> {
@@ -966,7 +1149,12 @@ export class AcpThread {
 	private replayLive(mark: number): void {
 		const shownFrom = this.messages[0]?.id ?? Number.POSITIVE_INFINITY;
 		for (const { tick, row } of this.liveRows.values())
-			if (tick > mark && this.relevant(row) && (row.id >= shownFrom || !this.hasEarlier))
+			if (
+				tick > mark &&
+				this.relevant(row) &&
+				(row.id >= shownFrom || !this.hasEarlier) &&
+				!this.pastWindow(row.id)
+			)
 				this.messages = upsert(this.messages, row);
 		for (const { tick, q } of this.liveQuestions.values())
 			if (tick > mark) this.questions.set(q.id, q);
@@ -985,7 +1173,7 @@ export class AcpThread {
 		const newer = (seen: { tick: number } | undefined) => seen !== undefined && seen.tick > mark;
 		if (x.row && !newer(this.liveRows.get(x.row.id))) {
 			this.noteLive({ row: x.row });
-			this.messages = upsert(this.messages, x.row);
+			if (!this.pastWindow(x.row.id)) this.messages = upsert(this.messages, x.row);
 		}
 		if (x.q && !newer(this.liveQuestions.get(x.q.id))) {
 			this.noteLive({ q: x.q });
@@ -1030,6 +1218,7 @@ export class AcpThread {
 				}
 				this.noteLive({ row: ev.message });
 				if (this.messages.length && ev.message.id < this.messages[0]!.id && this.hasEarlier) return;
+				if (this.pastWindow(ev.message.id)) return;
 				this.messages = upsert(this.messages, ev.message);
 				this.refreshAgentsSoon();
 				this.changed();
@@ -1063,6 +1252,12 @@ export class AcpThread {
 				if (mine) this.forget();
 				return;
 			}
+			case "saved":
+				if (!this.messages.some((m) => m.id === ev.messageId)) return;
+				if (ev.saved) this.saved.add(ev.messageId);
+				else this.saved.delete(ev.messageId);
+				this.changed();
+				return;
 			case "conversation": {
 				const c = ev.conversation;
 				if (this.source?.kind !== "conversation" || c.id !== this.source.conversationId) return;
@@ -1231,7 +1426,9 @@ export class AcpThread {
 		// included, and here it would have no context (Pendientes has it).
 		for (const q of this.questions.values())
 			if (q.message_id === null && q.state === "open") nodes.push(this.questionEl(q));
+		if (this.hasLater) nodes.push(this.laterBtn);
 		syncChildren(t, nodes);
+		this.paintSearchHit();
 		this.observeRows(nodes);
 		if (keepFocus?.isConnected) keepFocus.focus({ preventScroll: true });
 		if (menuRow !== null && document.activeElement !== focused) this.focusMenuOf(menuRow);
@@ -1579,7 +1776,7 @@ export class AcpThread {
 			it.kind === "reply"
 				? it.consult && [it.consult.id, it.consult.state, it.consult.cancelled_at ?? null]
 				: null,
-			it.kind === "post" || it.kind === "consult" ? this.menuSig(it) : null,
+			it.kind === "post" || it.kind === "consult" || it.kind === "result" ? this.menuSig(it) : null,
 			this.onOpenWork !== null,
 			this.onOpenTask !== null,
 		]);
@@ -1596,7 +1793,7 @@ export class AcpThread {
 			case "reply":
 				return this.replyEl(it.message, it.consult);
 			case "result":
-				return this.resultEl(it.message);
+				return this.resultEl(it.message, it.key);
 		}
 	}
 
@@ -1619,7 +1816,7 @@ export class AcpThread {
 		} else who.append(`→ ${to}`);
 		head.append(who);
 		for (const m of ms) head.append(...this.placeChips(m, head));
-		head.append(timeEl(ms), ...this.menuBtn(ms, key));
+		head.append(timeEl(ms), ...savedMark(this.savedOf(ms)), ...this.menuBtn(ms, key));
 		said.append(head, personText(first.body), this.statusEl(ms));
 		art.append(said);
 		for (const m of ms)
@@ -1718,7 +1915,7 @@ export class AcpThread {
 		const head = el("div", "acp-msg-head");
 		head.append(agentId(m.from_id), el("span", "acp-msg-to", `consulta a @${m.to_id}`));
 		head.append(...this.placeChips(m));
-		head.append(timeEl([m]), ...this.menuBtn([m], key));
+		head.append(timeEl([m]), ...savedMark(this.savedOf([m])), ...this.menuBtn([m], key));
 		said.append(head, agentText(m.body));
 		if (m.result_text) {
 			const nested = el("div", "acp-nested acp-voice");
@@ -1821,7 +2018,7 @@ export class AcpThread {
 	}
 
 	/** What an agent answered, where it landed in time. */
-	private resultEl(m: AcpMessage): HTMLElement {
+	private resultEl(m: AcpMessage, key: string): HTMLElement {
 		const art = el("article", "acp-msg acp-result");
 		nameArticle(art, `@${m.to_id}`, m.finished_at ?? m.created_at);
 		art.dataset.state = m.state;
@@ -1832,7 +2029,10 @@ export class AcpThread {
 		head.append(agentId(m.to_id));
 		if (m.recovery_of) head.append(el("span", "acp-tag", "informe de interrupción"));
 		head.append(...this.placeChips(m));
-		head.append(el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)));
+		head.append(
+			el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)),
+			...this.menuBtn([m], key, true),
+		);
 		const res = el("div", "acp-msg-result");
 		res.append(markdownBlock(m.result_text ?? ""));
 		said.append(head, res);
@@ -1900,29 +2100,43 @@ export class AcpThread {
 		return { cancel, edit: this.writable ? ms.filter(canEdit) : [] };
 	}
 
-	private menuSig(it: Extract<TopicItem, { kind: "post" | "consult" }>): unknown {
-		const p = this.pendingOf(itemMessages(it));
+	private menuSig(it: Extract<TopicItem, { kind: "post" | "consult" | "result" }>): unknown {
+		const ms = itemMessages(it);
+		const p = it.kind === "result" ? { cancel: [], edit: [] } : this.pendingOf(ms);
 		return [
 			p.cancel.map((m) => [m.id, this.cancelling.has(m.id)]),
 			p.edit.map((m) => m.id),
 			this.writable,
+			this.savedOf(ms),
 		];
 	}
 
-	/** The ⋯ of a message with something pending (none: no button). */
-	private menuBtn(ms: AcpMessage[], key: string): HTMLElement[] {
-		const { cancel } = this.pendingOf(ms);
-		if (!cancel.length) return [];
+	/** The message a row's «Guardar» and «Copiar enlace» name: its first (a post to several: the post). */
+	private savedOf(ms: AcpMessage[]): boolean {
+		return ms.some((m) => this.saved.has(m.id));
+	}
+
+	/**
+	 * The ⋯ of a topic's message (#147: every one — «Copiar enlace»,
+	 * «Guardar»), plus cancel / edit while it waits. In an Archive chat only
+	 * a pending message has one (none there: nothing pending, no links).
+	 */
+	private menuBtn(ms: AcpMessage[], key: string, result = false): HTMLElement[] {
+		const { cancel } = result ? { cancel: [] } : this.pendingOf(ms);
+		if (!cancel.length && this.source?.kind !== "conversation") return [];
 		let b = this.menus.get(key);
 		if (!b) {
 			b = el("button", "acp-msg-menu", "⋯");
 			b.type = "button";
-			b.setAttribute("aria-label", "Acciones del mensaje pendiente");
-			b.title = "Acciones del mensaje pendiente";
 			b.setAttribute("aria-haspopup", "menu");
 			b.addEventListener("click", () => this.openMenu(key));
 			this.menus.set(key, b);
 		}
+		const name = cancel.length ? "Acciones del mensaje pendiente" : "Acciones del mensaje";
+		b.setAttribute("aria-label", name);
+		b.title = name;
+		// Seen on hover or focus on a wide screen (acp-topic.css), always while it waits.
+		b.classList.toggle("is-quiet", !cancel.length);
 		// Not `disabled`: that would take the focus off it.
 		if (cancel.some((m) => this.cancelling.has(m.id))) b.setAttribute("aria-disabled", "true");
 		else b.removeAttribute("aria-disabled");
@@ -1934,18 +2148,30 @@ export class AcpThread {
 		const it = topicTimeline(this.messages).find((x) => x.key === key);
 		if (!btn || !it || btn.getAttribute("aria-disabled") === "true") return;
 		const ms = itemMessages(it);
-		const { cancel, edit } = this.pendingOf(ms);
-		if (!cancel.length) return;
+		const { cancel, edit } =
+			it.kind === "post" || it.kind === "consult" ? this.pendingOf(ms) : { cancel: [], edit: [] };
+		const src = this.source;
+		const topic = src?.kind === "conversation" ? src : null;
+		if (!cancel.length && !topic) return;
 		const gen = this.gen;
 		const consult = it.kind === "consult";
 		const several = this.sameSend(ms[0]!).length > 1;
 		const group = cancel.length > 1;
-		openActionMenu({
-			title: "Mensaje pendiente",
-			opener: btn,
-			anchor: btn,
-			anchorAlign: "end",
-			items: consult
+		const target = ms[0]!;
+		const isSaved = this.savedOf(ms);
+		const common = topic
+			? [
+					{ id: "link", label: "Copiar enlace", sepBefore: cancel.length > 0 },
+					{
+						id: "save",
+						label: isSaved ? "Quitar de guardados" : "Guardar",
+						enabled: !this.saving.has(target.id),
+					},
+				]
+			: [];
+		const pending = !cancel.length
+			? []
+			: consult
 				? [{ id: "consult", label: "Cancelar la consulta…" }]
 				: [
 						...(edit.length ? [{ id: "edit", label: "Editar el mensaje" }] : []),
@@ -1959,7 +2185,13 @@ export class AcpThread {
 						...(group
 							? [{ id: "all", label: `Cancelar para los ${cancel.length} pendientes` }]
 							: []),
-					],
+					];
+		openActionMenu({
+			title: cancel.length ? "Mensaje pendiente" : "Mensaje",
+			opener: btn,
+			anchor: btn,
+			anchorAlign: "end",
+			items: [...pending, ...common],
 			onClose: () => {
 				// The row may have changed under the menu: its ⋯ may be gone.
 				if (gen === this.gen && (document.activeElement ?? document.body) === document.body)
@@ -1967,7 +2199,9 @@ export class AcpThread {
 			},
 			onPick: (id) => {
 				if (gen !== this.gen) return;
-				if (id === "edit") this.openEditor(ms, key);
+				if (id === "link" && topic) void this.copyLink(topic, target.id, btn);
+				else if (id === "save") void this.toggleSaved(target.id, !isSaved);
+				else if (id === "edit") this.openEditor(ms, key);
 				else if (id === "all") void this.cancel(cancel, true);
 				else if (id === "consult") void this.cancelConsult(cancel[0]!);
 				else
@@ -1977,6 +2211,54 @@ export class AcpThread {
 					);
 			},
 		});
+	}
+
+	/** «Copiar enlace»: the whole address of the message (#147). */
+	private async copyLink(
+		src: Extract<ThreadSource, { kind: "conversation" }>,
+		id: number,
+		origin: HTMLElement,
+	): Promise<void> {
+		const url = `${location.origin}${location.pathname}${projectRouteHash({
+			projectId: src.projectId,
+			page: "conversation",
+			conversationId: src.conversationId,
+			messageId: id,
+		})}`;
+		if (await copyText(url, origin)) showToast("Enlace copiado");
+		else
+			showToastEx({
+				message: `No se pudo copiar. Enlace: ${url}`,
+				kind: "error",
+				durationMs: 15_000,
+			});
+	}
+
+	/**
+	 * «Guardar» / «Quitar de guardados»: not optimistic — the mark changes
+	 * with the answer (or the live frame that follows it).
+	 */
+	private async toggleSaved(id: number, save: boolean): Promise<void> {
+		if (this.saving.has(id)) return;
+		const gen = this.gen;
+		this.saving.add(id);
+		try {
+			await acpSave(id, save);
+			if (gen !== this.gen) return;
+			if (save) this.saved.add(id);
+			else this.saved.delete(id);
+			showToast(save ? "Mensaje guardado" : "Quitado de guardados");
+		} catch {
+			if (gen !== this.gen) return;
+			showToastEx({
+				message: save ? "No se pudo guardar." : "No se pudo quitar de guardados.",
+				kind: "error",
+				action: { label: "Reintentar", run: () => void this.toggleSaved(id, save) },
+			});
+		} finally {
+			this.saving.delete(id);
+		}
+		this.changed();
 	}
 
 	/** The focus after a ⋯: it, if it is still there; else its row's «usar el texto»; else the thread. */
@@ -3039,6 +3321,8 @@ export class AcpThread {
 			this.changed();
 			return;
 		}
+		// A page around a message: the send lands at the topic's end, shown.
+		this.leaveWindow();
 		this.toBottom = true;
 		this.sending++;
 		this.renderHint();
@@ -3196,6 +3480,29 @@ function time(iso: string): string {
 }
 
 /** A message's time, «· editado» for good once its text was changed. */
+/** A saved message's marker by its time (#147): a datum, not a signal — muted, no colour. */
+function savedMark(saved: boolean): HTMLElement[] {
+	if (!saved) return [];
+	const s = el("span", "acp-saved-mark");
+	s.setAttribute("role", "img");
+	s.setAttribute("aria-label", "Guardado");
+	s.title = "Guardado";
+	s.append(bookmarkIcon());
+	return [s];
+}
+
+/** A bookmark (SVG, currentColor). */
+export function bookmarkIcon(): SVGSVGElement {
+	const NS = "http://www.w3.org/2000/svg";
+	const svg = document.createElementNS(NS, "svg");
+	svg.setAttribute("viewBox", "0 0 16 16");
+	svg.setAttribute("aria-hidden", "true");
+	const p = document.createElementNS(NS, "path");
+	p.setAttribute("d", "M4.5 2.5h7v11L8 10.8l-3.5 2.7z");
+	svg.append(p);
+	return svg;
+}
+
 function timeEl(ms: readonly AcpMessage[]): HTMLElement {
 	const t = el("span", "acp-msg-time", time(ms[0]!.created_at));
 	const at = ms.find((m) => m.edited_at)?.edited_at;
@@ -3273,6 +3580,7 @@ function sourceKey(src: ThreadSource): string {
 }
 
 function feedOf(src: ThreadSource, before?: number) {
+	// (A page around a message: acpConversationFeedAt, read by the thread itself.)
 	return src.kind === "conversation"
 		? acpConversationFeed(src.conversationId, before)
 		: src.agent

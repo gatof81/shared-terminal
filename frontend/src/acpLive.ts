@@ -35,6 +35,8 @@ export type AcpLiveEvent =
 	| { type: "conversation"; conversation: AcpConversation }
 	/** A task written: its declared part (what is derived comes with a read). */
 	| { type: "task"; task: AcpTask }
+	/** The person saved a message, or unsaved it (#147). */
+	| { type: "saved"; messageId: number; saved: boolean }
 	/** Deleted for good: a topic (`conversationId`), or one part of the Archive (`projectId` | `agent`). */
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string };
 
