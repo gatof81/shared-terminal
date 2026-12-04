@@ -75,11 +75,11 @@ export class SavedList {
 		this.render();
 	}
 
-	private async remove(m: SavedMessage, btn: HTMLButtonElement): Promise<void> {
+	private async remove(m: SavedMessage): Promise<void> {
 		if (this.removing.has(m.messageId)) return;
 		this.removing.add(m.messageId);
-		btn.setAttribute("aria-busy", "true");
-		btn.disabled = true;
+		// The row's «Quitar» is drawn busy from `removing` (render rebuilds rows).
+		this.render();
 		try {
 			await acpSave(m.messageId, false);
 			this.items = this.items.filter((x) => x.messageId !== m.messageId);
@@ -87,7 +87,7 @@ export class SavedList {
 			showToastEx({
 				message: "No se pudo quitar de guardados.",
 				kind: "error",
-				action: { label: "Reintentar", run: () => void this.remove(m, btn) },
+				action: { label: "Reintentar", run: () => void this.remove(m) },
 			});
 		} finally {
 			this.removing.delete(m.messageId);
@@ -137,8 +137,12 @@ export class SavedList {
 
 	private row(m: SavedMessage): HTMLElement {
 		const li = el("li", "saved-row");
-		const quit = button("Quitar", "btn sm saved-quit", () => void this.remove(m, quit));
+		const quit = button("Quitar", "btn sm saved-quit", () => void this.remove(m));
 		quit.setAttribute("aria-label", "Quitar de guardados");
+		if (this.removing.has(m.messageId)) {
+			quit.setAttribute("aria-busy", "true");
+			quit.disabled = true;
+		}
 		if (!m.exists) {
 			li.classList.add("is-gone");
 			const body = el("div", "saved-body");
