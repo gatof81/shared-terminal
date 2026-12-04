@@ -621,8 +621,8 @@ function paintTasks(into: HTMLElement, pid: string, s: AcpTaskSummary | "error" 
 		);
 		return;
 	}
+	// What waits is the header's pill (DEC-7): the line stays muted.
 	const { text, warn } = summaryText(s);
-	if (warn) into.classList.add("tone-warn");
 	into.replaceChildren(s.open === 0 && !warn ? text : `Tareas: ${text}`);
 }
 
@@ -758,9 +758,13 @@ function paintServer(): void {
 		e.preventDefault();
 		openAdminModal(admin);
 	});
-	if (parts.length) parts.push(" · ");
-	parts.push(reread, " · ", admin);
-	serverFoot.replaceChildren(...parts);
+	// Items, not running text: wide the «·» between them is CSS; on a phone
+	// the time takes its line and the two actions the next (overview.css).
+	const read = el("span", "ov-foot-read");
+	read.append(...parts);
+	const actions = el("span", "ov-foot-actions");
+	actions.append(reread, admin);
+	serverFoot.replaceChildren(...(parts.length ? [read] : []), actions);
 }
 
 /** «512 MiB», «4 GiB», «1,5 GiB»: the admin's unit, without trailing zeros, decimal comma. */
