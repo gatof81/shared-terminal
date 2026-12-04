@@ -596,21 +596,32 @@ test.describe("terminal invariant", () => {
 			// With the Terminal on screen, real changes. The keyboard (height
 			// only): the rows follow, the columns never move. Another width and
 			// back (another column count first): the same grid as before.
+			// Each real change gets its 300 ms and then, if its refit has not
+			// landed yet, up to 3 s more: on CI's WebKit with four workers the
+			// refit after the keyboard closed came later (2 of 25 runs, #151)
+			// and passed on retry. The check is still the grid it ends on.
+			const settle = async (ok: () => boolean) => {
+				await page.waitForTimeout(300);
+				await expect
+					.poll(ok, { timeout: 3_000 })
+					.toBe(true)
+					.catch(() => {});
+			};
 			const before = grid();
 			await page.setViewportSize({ width, height: base.height - 300 });
-			await page.waitForTimeout(300);
+			await settle(() => grid().rows < before.rows);
 			const keyboard = grid();
 			if (keyboard.cols !== before.cols || keyboard.rows >= before.rows)
 				failed.push(`${width}px keyboard: ${show(before)} → ${show(keyboard)}`);
 			await page.setViewportSize({ width, height: base.height });
-			await page.waitForTimeout(300);
+			await settle(() => show(grid()) === show(before));
 			if (show(grid()) !== show(before))
 				failed.push(`${width}px keyboard closed: ${show(before)} → ${show(grid())}`);
 			await page.setViewportSize({ width: width + 40, height: base.height });
-			await page.waitForTimeout(300);
+			await settle(() => grid().cols > before.cols);
 			if (grid().cols <= before.cols) failed.push(`${width + 40}px: no refit`);
 			await page.setViewportSize({ width, height: base.height });
-			await page.waitForTimeout(300);
+			await settle(() => show(grid()) === show(before));
 			if (show(grid()) !== show(before))
 				failed.push(`${width}px after ${width + 40}px: ${show(before)} → ${show(grid())}`);
 		}
