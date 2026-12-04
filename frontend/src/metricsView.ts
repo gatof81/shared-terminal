@@ -405,7 +405,7 @@ function modelsList(r: MetricsRow): HTMLElement {
 	ul.id = `mx-models-${r.agent}`;
 	for (const m of models(r)) {
 		const li = el("li");
-		li.append(el("span", "mx-model-id", m.model), " ", el("span", "mx-model-line", modelLine(m)));
+		li.append(el("span", "mx-model-mono", m.model), " ", el("span", "mx-model-line", modelLine(m)));
 		ul.append(li);
 	}
 	return ul;
@@ -477,7 +477,7 @@ function table(rows: readonly MetricsRow[]): HTMLElement {
 							el(
 								"span",
 								"mx-sub",
-								`${r.uncertain} ${r.uncertain === 1 ? "interrumpido" : "interrumpidos"}`,
+								`${r.uncertain}\u00a0${r.uncertain === 1 ? "interrumpido" : "interrumpidos"}`,
 							),
 						]
 					: []),
@@ -544,7 +544,7 @@ function cards(rows: readonly MetricsRow[]): HTMLElement {
 		const errs = r.failed + r.uncertain;
 		pair("Con error", [
 			document.createTextNode(
-				`${errs}${r.uncertain ? ` (${r.uncertain} ${r.uncertain === 1 ? "interrumpido" : "interrumpidos"})` : ""}`,
+				`${errs}${r.uncertain ? ` (${r.uncertain}\u00a0${r.uncertain === 1 ? "interrumpido" : "interrumpidos"})` : ""}`,
 			),
 		]);
 		const wait = timeCell(r.waitMs, r.finished ? NO_WAIT : NO_FINISHED);

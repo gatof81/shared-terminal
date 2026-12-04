@@ -185,7 +185,7 @@ th[aria-sort="descending"] .mx-sort-btn {
 .mx-models li + li {
   margin-top: var(--s-1);
 }
-.mx-model-id {
+.mx-model-mono {
   font-family: var(--font-mono);
   color: var(--c-text-2);
 }

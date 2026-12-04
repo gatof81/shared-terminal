@@ -79,9 +79,14 @@ export function tokenLine(t: MetricTokens & { reported: number; missing: number 
 
 /** A model's line: «entrada 6,1 M · salida 300 k · caché 50 M leída · 2 M escrita». */
 export function modelLine(m: MetricTokens): string {
-	// Every counter is said, a missing one as «sin dato» (never read as 0).
+	// Every counter is said; a missing one as «sin dato» after its label
+	// (never read as 0); the whole cache missing is said once.
 	const t = (v: MetricSum | undefined) => (v ? tokens(v.sum) : "sin dato");
-	return `entrada ${t(m.input)} · salida ${t(m.output)} · caché ${t(m.cacheRead)} leída · ${t(m.cacheWrite)} escrita`;
+	const cache =
+		!m.cacheRead && !m.cacheWrite
+			? "caché sin dato"
+			: `caché ${m.cacheRead ? `${tokens(m.cacheRead.sum)} leída` : "leída sin dato"} · ${m.cacheWrite ? `${tokens(m.cacheWrite.sum)} escrita` : "escrita sin dato"}`;
+	return `entrada ${t(m.input)} · salida ${t(m.output)} · ${cache}`;
 }
 
 /** The models by input, largest first; the button only with two or more. */

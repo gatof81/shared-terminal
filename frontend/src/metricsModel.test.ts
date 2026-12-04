@@ -4,6 +4,7 @@ import {
 	duration,
 	type MetricsRow,
 	median,
+	modelLine,
 	models,
 	sortRows,
 	tokenLine,
@@ -86,6 +87,15 @@ describe("metricsModel", () => {
 		expect(sortRows(rows, "duration", "desc").map((r) => r.agent)).toEqual(["b", "c", "a"]);
 		expect(sortRows(rows, "duration", "asc").map((r) => r.agent)).toEqual(["c", "b", "a"]);
 		expect(sortRows(rows, "agent", "asc").map((r) => r.agent)).toEqual(["a", "b", "c"]);
+	});
+
+	it("a model's line says each missing counter after its label", () => {
+		expect(modelLine({ input: { sum: 2_100_000, n: 1 } })).toBe(
+			"entrada 2,1\u00a0M · salida sin dato · caché sin dato",
+		);
+		expect(modelLine({ cacheRead: { sum: 50_000_000, n: 1 } })).toBe(
+			"entrada sin dato · salida sin dato · caché 50\u00a0M leída · escrita sin dato",
+		);
 	});
 
 	it("a day's label", () => {
