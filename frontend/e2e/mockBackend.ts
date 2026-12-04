@@ -527,6 +527,9 @@ export class MockBackend {
 	/** The ACP fixtures were seeded (`enableAcp`, called by the constructor). */
 	acp = false;
 	acpAgents: MockAcpAgent[] = [];
+	/** A session's exposed ports (default: 3000, private) and the dispatcher's base domain (#149). */
+	sessionPorts = new Map<string, Array<{ container: number; public: boolean }>>();
+	portBaseDomain: string | null = "preview.test";
 	/** GET /acp/metrics answers after this many ms (a change of period in course). */
 	metricsDelayMs = 0;
 	/** What GET /acp/metrics answers (#148); a test may replace it. */
@@ -3086,10 +3089,21 @@ export class MockBackend {
 				return route.fulfill({ status: 204 });
 			}
 			if (rest === "/ports" && method === "GET") {
+				const ports = this.sessionPorts.get(id) ?? [{ container: 3000, public: false }];
 				return json(200, {
-					ports: [{ container: 3000, public: false }],
+					ports: ports.map((p) => ({
+						...p,
+						url: this.portBaseDomain
+							? `https://p${p.container}-${id.toLowerCase()}.${this.portBaseDomain}`
+							: null,
+					})),
 					allowPrivilegedPorts: false,
 				});
+			}
+			if (rest === "/ports" && method === "PATCH") {
+				const body = req.postDataJSON() as { ports: Array<{ container: number; public: boolean }> };
+				this.sessionPorts.set(id, body.ports);
+				return json(200, this.serialize(s));
 			}
 			if (rest === "/observe-log") return json(200, []);
 			if (rest === "/bootstrap-log") return json(200, { log: null });

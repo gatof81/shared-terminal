@@ -6,9 +6,18 @@
  * main.ts imports used only inside functions.
  */
 
-import { getSessionPorts, type PortSpec, updateSessionPorts } from "./api.js";
+import { acpEntry } from "./acpRegistry.js";
+import {
+	type AcpWork,
+	acpWorks,
+	getSessionPorts,
+	type PortSpec,
+	updateSessionPorts,
+} from "./api.js";
 import { createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { sessions } from "./main.js";
+import { type ExposedPort, openLink, ownerOf } from "./previewPorts.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────
 const portsModal = document.getElementById("ports-modal")!;
@@ -21,6 +30,10 @@ const portsModalErrorEl = document.getElementById("ports-modal-error") as HTMLPa
 const portsModalPrivilegedHint = document.getElementById(
 	"ports-modal-privileged-hint",
 ) as HTMLParagraphElement;
+const portsModalTitle = document.getElementById("ports-modal-title") as HTMLElement;
+// #149: the works' ranges and, without a base domain, why nothing opens.
+const portsModalWorksNote = document.getElementById("ports-modal-works") as HTMLParagraphElement;
+const portsModalNoDomain = document.getElementById("ports-modal-no-domain") as HTMLParagraphElement;
 
 // ── Exposed-ports editor (#190) ────────────────────────────────────────────
 //
@@ -40,6 +53,8 @@ interface PortsModalRow {
 	// is omitted entirely on save; an empty path is never sent).
 	readinessPath: string;
 	readinessTimeout: string;
+	/** As saved (#149): only a saved row opens; an edited one says «sin guardar». */
+	saved: ExposedPort | null;
 }
 
 // Default probe budget when a path is set but the timeout input is left
@@ -50,6 +65,8 @@ let portsModalRows: PortsModalRow[] = [];
 let portsModalSessionId: string | null = null;
 let portsModalPrivilegedAllowed = false;
 let portsModalRowSeq = 0;
+/** The session's agent's works: which work a port belongs to (#149, «Trabajo»). */
+let portsModalWorks: AcpWork[] = [];
 
 const portsDialog = createDialog(portsModal, {
 	onClose: () => {
@@ -97,7 +114,7 @@ function renderPortsModalRows(): void {
 	if (portsModalRows.length === 0) {
 		const tr = document.createElement("tr");
 		const td = document.createElement("td");
-		td.colSpan = 5;
+		td.colSpan = 7;
 		td.className = "modal-hint";
 		td.textContent = "No hay puertos expuestos. Agregá uno para poder llegar a él.";
 		tr.appendChild(td);
@@ -160,19 +177,75 @@ function renderPortsModalRows(): void {
 		removeBtn.textContent = "×";
 		removeTd.appendChild(removeBtn);
 
+		const workTd = document.createElement("td");
+		workTd.className = "ports-modal-work";
+		const openTd = document.createElement("td");
+		openTd.className = "ports-modal-open";
+
 		tr.appendChild(portTd);
+		tr.appendChild(workTd);
+		// Before the readiness fields: on a phone the table scrolls sideways,
+		// and «Abrir ↗» must be in the part that shows.
+		tr.appendChild(openTd);
 		tr.appendChild(publicTd);
 		tr.appendChild(readinessPathTd);
 		tr.appendChild(readinessTimeoutTd);
 		tr.appendChild(removeTd);
 		portsModalTableBody.appendChild(tr);
+		paintRowPreview(tr, row);
 	}
 }
 
-/** The editor for one session — from the bar's ⋯ or a sidebar row's menu. */
-export function openPortsModalFor(sessionId: string): void {
+/**
+ * A row's «Trabajo» (from the port typed: the work whose range holds it, or
+ * «principal») and its «Abrir ↗» — only as saved: an edited row would open
+ * the old port, so it says «sin guardar». A public one says so, as a fact.
+ */
+function paintRowPreview(tr: HTMLTableRowElement, row: PortsModalRow): void {
+	const workTd = tr.querySelector<HTMLElement>(".ports-modal-work");
+	const openTd = tr.querySelector<HTMLElement>(".ports-modal-open");
+	if (!workTd || !openTd) return;
+	const n = Number(row.container.trim());
+	const valid = row.container.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 65535;
+	const work = valid ? ownerOf(portsModalWorks, n) : null;
+	workTd.replaceChildren();
+	if (valid) {
+		const w = document.createElement("span");
+		w.textContent = work ? work.id : "principal";
+		if (work) w.className = "ports-modal-mono";
+		workTd.append(w);
+	}
+	openTd.replaceChildren();
+	const saved = row.saved;
+	const unchanged = saved !== null && saved.container === n && saved.public === row.public;
+	if (saved && unchanged) {
+		if (saved.url) openTd.append(openLink(saved, work ? work.id : "principal"));
+		if (saved.public) {
+			const p = document.createElement("span");
+			p.className = "ports-modal-public-note";
+			p.textContent = "público";
+			openTd.append(p);
+		}
+	} else if (valid || saved) {
+		const u = document.createElement("span");
+		u.className = "ports-modal-unsaved";
+		u.textContent = "sin guardar";
+		openTd.append(u);
+	}
+}
+
+/**
+ * The editor for one session — from the bar's ⋯, a sidebar row's menu, or
+ * Herramientas' «Exponer un puerto…» (`addRow`: a new row, focused).
+ */
+export function openPortsModalFor(sessionId: string, opts: { addRow?: boolean } = {}): void {
 	portsModalSessionId = sessionId;
 	portsModalRows = [];
+	portsModalWorks = [];
+	const name = sessions.find((s) => s.sessionId === sessionId)?.name;
+	portsModalTitle.textContent = name ? `Puertos expuestos de «${name}»` : "Puertos expuestos";
+	portsModalWorksNote.hidden = true;
+	portsModalNoDomain.hidden = true;
 	// Reset the privileged flag too: a failed/aborted load must not leave a
 	// previous session's `allowPrivilegedPorts=true` in scope (the client-side
 	// privileged-port check reads it). The server still enforces the cap.
@@ -187,7 +260,7 @@ export function openPortsModalFor(sessionId: string): void {
 	portsModalTableBody.textContent = "";
 	const loading = document.createElement("tr");
 	const loadingCell = document.createElement("td");
-	loadingCell.colSpan = 5;
+	loadingCell.colSpan = 7;
 	loadingCell.className = "modal-hint";
 	loadingCell.textContent = "Cargando…";
 	loading.appendChild(loadingCell);
@@ -195,20 +268,34 @@ export function openPortsModalFor(sessionId: string): void {
 	portsDialog.open(document.activeElement);
 	void (async () => {
 		try {
-			const data = await getSessionPorts(sessionId);
+			const agent = acpEntry(sessionId)?.name ?? null;
+			const [data, works] = await Promise.all([
+				getSessionPorts(sessionId),
+				// Only an agent's session has works; a failed read only loses «Trabajo».
+				agent ? acpWorks().catch(() => [] as AcpWork[]) : Promise.resolve([] as AcpWork[]),
+			]);
 			// The session may have changed under us while the fetch was in
 			// flight (user clicked another session); bail if so.
 			if (portsModalSessionId !== sessionId) return;
 			portsModalPrivilegedAllowed = data.allowPrivilegedPorts;
 			portsModalPrivilegedHint.hidden = data.allowPrivilegedPorts;
+			portsModalWorks = works.filter((w) => w.agent === agent && w.state !== "cleaned");
+			const ranges = portsModalWorks.filter((w) => typeof w.portBase === "number");
+			portsModalWorksNote.hidden = ranges.length === 0;
+			portsModalWorksNote.textContent = ranges.length
+				? `Puertos de cada trabajo: ${ranges.map((w) => `${w.id} ${w.portBase}–${(w.portBase as number) + 99}`).join(" · ")}. Fuera de esos rangos, el principal.`
+				: "";
+			portsModalNoDomain.hidden = data.ports.length === 0 || data.ports.some((p) => p.url);
 			portsModalRows = data.ports.map((p) => ({
 				id: newPortsModalRowId(),
 				container: String(p.container),
 				public: p.public,
 				readinessPath: p.readiness?.path ?? "",
 				readinessTimeout: p.readiness ? String(p.readiness.timeoutSec) : "",
+				saved: { container: p.container, public: p.public, url: p.url ?? null },
 			}));
 			renderPortsModalRows();
+			if (opts.addRow) portsModalAddRowBtn.click();
 		} catch (err) {
 			// Same stale-session guard as the success branch above: if the
 			// user already reopened Ports for a different session while this
@@ -307,6 +394,8 @@ async function savePortsModal(): Promise<void> {
 	portsModalSaveBtn.disabled = true;
 	try {
 		await updateSessionPorts(sessionId, ports);
+		// Herramientas, the rail and Resumen read the set again (their «Abrir ↗»).
+		window.dispatchEvent(new CustomEvent("st:ports-changed", { detail: { sessionId } }));
 		showToast("Puertos actualizados");
 		closePortsModal();
 	} catch (err) {
@@ -327,6 +416,7 @@ portsModalAddRowBtn.addEventListener("click", () => {
 		public: false,
 		readinessPath: "",
 		readinessTimeout: "",
+		saved: null,
 	});
 	renderPortsModalRows();
 	const last = portsModalTableBody.querySelector<HTMLTableRowElement>(
@@ -343,6 +433,15 @@ portsModalTableBody.addEventListener("click", (e) => {
 	syncPortsModalRowsFromDom();
 	portsModalRows = portsModalRows.filter((r) => r.id !== id);
 	renderPortsModalRows();
+});
+
+// The row's «Trabajo» and «Abrir ↗ / sin guardar» follow what is typed.
+portsModalTableBody.addEventListener("input", (e) => {
+	const tr = (e.target as HTMLElement).closest<HTMLTableRowElement>(".ports-modal-row");
+	if (!tr) return;
+	syncPortsModalRowsFromDom();
+	const row = portsModalRows.find((r) => r.id === tr.dataset.rowId);
+	if (row) paintRowPreview(tr, row);
 });
 
 portsModalSaveBtn.addEventListener("click", () => void savePortsModal());

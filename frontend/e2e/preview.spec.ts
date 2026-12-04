@@ -1,0 +1,162 @@
+// Preview of a work's port (#149, r4-design §5): «Abrir ↗» next to the work
+// that owns the port's range — Herramientas' strip, the rail's work row,
+// Resumen and the ports dialog. Nothing is checked before the click (O-4);
+// exposing stays explicit and private by default.
+
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
+import { type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+
+const HZ = PROJECT_IDS.hz;
+const DEV = PROJECT_SESSION_IDS.developer2;
+const strip = (page: Page) => page.locator("#tools-strip");
+const url = (port: number) => `https://p${port}-${DEV}.preview.test`;
+
+function setup(backend: MockBackend, ports: Array<{ container: number; public: boolean }>): void {
+	backend.enableConversations();
+	backend.enableWorks();
+	backend.sessionPorts.set(DEV, ports);
+}
+
+test.describe("preview", () => {
+	test("a work's port opens from its strip, its rail row and Resumen; the principal's apart", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		// 20074 is ci-cache's (20000–20099); 3000 is the principal's.
+		setup(backend, [
+			{ container: 20074, public: false },
+			{ container: 3000, public: false },
+		]);
+		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/git`);
+		await expect(strip(page)).toContainText("puertos 20000–20099");
+		const open = strip(page).locator(".preview-open");
+		await expect(strip(page)).toContainText("preview :20074");
+		await expect(open).toHaveText("Abrir ↗");
+		await expect(open).toHaveAttribute("href", url(20074));
+		await expect(open).toHaveAttribute("target", "_blank");
+		await expect(open).toHaveAttribute("rel", "noopener");
+		await expect(open).toHaveAttribute(
+			"aria-label",
+			"Abrir el puerto 20074 de ci-cache en una pestaña nueva",
+		);
+		// The principal: the port outside every range.
+		await page.locator(".tools-ws").selectOption("");
+		await expect(strip(page)).toContainText("preview :3000");
+		await expect(strip(page).locator(".preview-open")).toHaveAttribute("href", url(3000));
+		// The rail's work row: a second line, only with a port.
+		await page.goto(`/#/projects/${HZ}`);
+		const row = page.locator(".rail-body .rail-work-item", { hasText: "ci-cache" });
+		await expect(row.locator(".rail-work-preview")).toContainText("preview :20074 · Abrir ↗");
+		// Resumen: «↗» beside the agent's work.
+		await page.goto("/#/overview");
+		const dev = page.locator(".ov-row", { hasText: "@dev" });
+		await expect(dev.locator(".ov-work")).toHaveText("ci-cache");
+		await expect(dev.locator(".preview-open")).toHaveAttribute("href", url(20074));
+	});
+
+	test("none exposed: «Exponer un puerto…» opens the dialog with a new row, private", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		setup(backend, []);
+		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await expect(strip(page)).toContainText("ninguno expuesto");
+		await strip(page).getByRole("button", { name: "Exponer un puerto…" }).click();
+		const dialog = page.locator("#ports-modal");
+		await expect(dialog.locator("#ports-modal-title")).toContainText("Puertos expuestos de «");
+		await expect(dialog.locator("#ports-modal-works")).toContainText("ci-cache 20000–20099");
+		const input = dialog.locator(".ports-modal-port-input").last();
+		await expect(input).toBeFocused();
+		await expect(dialog.locator(".ports-modal-public-input").last()).not.toBeChecked();
+		await input.fill("20074");
+		await expect(dialog.locator(".ports-modal-work").last()).toHaveText("ci-cache");
+		await expect(dialog.locator(".ports-modal-open").last()).toHaveText("sin guardar");
+		await dialog.locator("#ports-modal-save").click();
+		await expect(dialog).toBeHidden();
+		// The strip reads the set again: now it opens.
+		await expect(strip(page).locator(".preview-open")).toHaveAttribute("href", url(20074));
+		expect(backend.sessionPorts.get(DEV)).toEqual([{ container: 20074, public: false }]);
+	});
+
+	test("the dialog: a saved row opens, an edited one says «sin guardar», a public one says so", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		setup(backend, [
+			{ container: 20074, public: true },
+			{ container: 3000, public: false },
+		]);
+		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await expect(strip(page)).toContainText("preview :20074");
+		await page.locator("#session-menu-btn").click();
+		await page.getByRole("menuitem", { name: /Puertos expuestos/ }).click();
+		const dialog = page.locator("#ports-modal");
+		const rows = dialog.locator(".ports-modal-row");
+		await expect(rows).toHaveCount(2);
+		await expect(rows.nth(0).locator(".ports-modal-work")).toHaveText("ci-cache");
+		await expect(rows.nth(0).locator(".ports-modal-open")).toContainText("Abrir ↗");
+		await expect(rows.nth(0).locator(".ports-modal-open")).toContainText("público");
+		await expect(rows.nth(1).locator(".ports-modal-work")).toHaveText("principal");
+		await rows.nth(1).locator(".ports-modal-port-input").fill("3001");
+		await expect(rows.nth(1).locator(".ports-modal-open")).toHaveText("sin guardar");
+		await rows.nth(1).locator(".ports-modal-port-input").fill("3000");
+		await expect(rows.nth(1).locator(".preview-open")).toHaveAttribute("href", url(3000));
+		await expect(dialog.locator("#ports-modal-cancel")).toHaveClass(/dialog-cancel/);
+	});
+
+	test("no base domain: no «Abrir», and the dialog says why", async ({ app, backend, page }) => {
+		setup(backend, [{ container: 20074, public: false }]);
+		backend.portBaseDomain = null;
+		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await expect(strip(page)).toContainText("sin preview en este servidor");
+		await expect(strip(page).locator(".preview-open")).toHaveCount(0);
+		await page.locator("#session-menu-btn").click();
+		await page.getByRole("menuitem", { name: /Puertos expuestos/ }).click();
+		await expect(page.locator("#ports-modal-no-domain")).toBeVisible();
+		await expect(page.locator("#ports-modal .preview-open")).toHaveCount(0);
+	});
+
+	test("several ports of a work: one menu, open and copy for each", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		setup(backend, [
+			{ container: 20074, public: false },
+			{ container: 20080, public: false },
+		]);
+		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await strip(page).getByRole("button", { name: "preview :20074 y 1 más ▾" }).click();
+		await expect(page.getByRole("menuitem")).toHaveText([
+			/Abrir :20074 ↗/,
+			/Copiar enlace de :20074/,
+			/Abrir :20080 ↗/,
+			/Copiar enlace de :20080/,
+		]);
+	});
+
+	test("opening the ports dialog sends no resize and opens no socket (INV-1)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sock = backend.terminalSockets[0]!;
+		const sockets = backend.terminalSockets.length;
+		const frames = sock.sent.length;
+		await page.locator("#session-menu-btn").click();
+		await page.getByRole("menuitem", { name: /Puertos expuestos/ }).click();
+		await expect(page.locator("#ports-modal .ports-modal-row")).toHaveCount(1);
+		await page.locator("#ports-modal-cancel").click();
+		await page.waitForTimeout(400);
+		expect(backend.terminalSockets.length).toBe(sockets);
+		expect(sock.sent.length - frames, "no frame of any kind").toBe(0);
+	});
+});

@@ -34,6 +34,8 @@ import type { AcpAgentInfo, AcpWork } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { gitBranch, onGitStatus, requestGitStatus } from "./gitView.js";
 import { isMobile, sessions } from "./main.js";
+import { openPortsModalFor } from "./ports.js";
+import { onPorts, portsOf, previewPiece, sessionPorts } from "./previewPorts.js";
 import { projectName } from "./projectDirectory.js";
 import { onRailChange, railAgents, railWorks, topicTitle } from "./projectRail.js";
 import {
@@ -401,6 +403,9 @@ function paintStrip(t: ToolsTarget): void {
 			fact("dir", WORKSPACE),
 			plain(`sesión ${session.name} · ${session.status === "running" ? "en marcha" : "detenida"}`),
 		);
+		// The principal's preview: the ports outside every work's range.
+		const piece = preview(session.sessionId, session.status === "running", t.agent, null);
+		if (piece) parts.push(piece);
 	} else {
 		const w = worksOf(t.agent).find((x) => x.id === t.work) ?? null;
 		parts.push(kind(`Trabajo ${t.work}`));
@@ -409,8 +414,13 @@ function paintStrip(t: ToolsTarget): void {
 		if (w?.baseSha) parts.push(fact("base", w.baseSha.slice(0, 7)));
 		// A cleaned work's ports are free again (another work may hold them).
 		if (!w || w.state === "cleaned") parts.push(fact("puertos", "—"));
-		else if (typeof w.portBase === "number")
+		else if (typeof w.portBase === "number") {
 			parts.push(fact("puertos", `${w.portBase}–${w.portBase + 99}`));
+			const piece = session
+				? preview(session.sessionId, session.status === "running", t.agent, w.id)
+				: null;
+			if (piece) parts.push(piece);
+		}
 		if (!w || w.state === "cleaned") parts.push(warn("ya no está disponible"));
 		else if (w.state !== "active" && w.state !== "creating") parts.push(warn("cerrado"));
 		else if (runsIn(t.agent, t.work)) parts.push(here(`● @${t.agent} trabajando aquí`));
@@ -426,6 +436,22 @@ function paintStrip(t: ToolsTarget): void {
 		}
 	}
 	stripText.replaceChildren(...parts);
+}
+
+/** «preview :20074 · Abrir ↗» for the work (null: the principal) — previewPorts.ts. */
+function preview(
+	sid: string,
+	running: boolean,
+	agent: string,
+	work: string | null,
+): HTMLElement | null {
+	const all = sessionPorts(sid);
+	return previewPiece({
+		ports: all === null ? null : portsOf(all, worksOf(agent), work),
+		running,
+		owner: work ?? "principal",
+		expose: () => openPortsModalFor(sid, { addRow: true }),
+	});
 }
 
 function kind(text: string): HTMLElement {
@@ -501,6 +527,9 @@ function place(): void {
 // Until the route is applied (the agents or the session list were still
 // loading), every change may be the one that lets it apply; after, only a
 // repaint — a failed open is never retried by itself.
+onPorts(() => {
+	if (on && target) paintStrip(target);
+});
 onRailChange(() => {
 	if (!on) return;
 	if (applied === null) apply();

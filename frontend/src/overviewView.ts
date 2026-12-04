@@ -52,6 +52,7 @@ import {
 } from "./api.js";
 import { clockTime, formatBytes, formatCpuCores, libraryDate, relativeDate } from "./format.js";
 import { sessions } from "./main.js";
+import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects, projectsLoaded } from "./projectDirectory.js";
 import { topicTitle } from "./projectRail.js";
 import { pillText, projectSignals } from "./projectSignals.js";
@@ -128,6 +129,7 @@ let gen = 0;
 let unsubscribe: (() => void) | null = null;
 let offAgents: (() => void) | null = null;
 let offInbox: (() => void) | null = null;
+let offPorts: (() => void) | null = null;
 /** The first read of the agents' list failed (the feed retries in the background). */
 let agentsFailed = false;
 let works: AcpWork[] = [];
@@ -244,6 +246,7 @@ function startFollowing(): void {
 		paint();
 	});
 	offInbox = onInbox(() => paint());
+	offPorts = onPorts(() => paint());
 	// The socket's first signal makes the first load; a reconnect, a new one.
 	let first = true;
 	unsubscribe = subscribeAcp((ev) => {
@@ -288,6 +291,8 @@ function stopFollowing(): void {
 	offAgents = null;
 	offInbox?.();
 	offInbox = null;
+	offPorts?.();
+	offPorts = null;
 	for (const t of timers.values()) clearTimeout(t);
 	timers.clear();
 }
@@ -678,12 +683,22 @@ function workOf(a: AcpAgentInfo): AcpWork | null {
 	return mine.find((w) => running.has(w.id)) ?? mine[mine.length - 1] ?? null;
 }
 
+/** The work's first port that opens (#149): «↗» beside the work. */
+function workPort(a: AcpAgentInfo, work: string | null): ExposedPort | null {
+	if (!work) return null;
+	const all = sessionPorts(a.sessionId);
+	if (!all) return null;
+	const mine = works.filter((w) => w.agent === a.name);
+	return portsOf(all, mine, work).find((p) => p.url !== null) ?? null;
+}
+
 function agentRow(a: AcpAgentInfo, pid: string | null): HTMLElement {
 	const st = agentState(a);
 	const max = a.maxConcurrency ?? 1;
 	const now = a.running?.length ?? 0;
 	const work = workOf(a)?.id ?? null;
-	return row(`a:${a.name}`, [a.name, a.sessionId, pid, st, now, max, work], () => {
+	const port = workPort(a, work);
+	return row(`a:${a.name}`, [a.name, a.sessionId, pid, st, now, max, work, port], () => {
 		const li = el("li", "ov-row");
 		li.style.setProperty("--acp-hue", String(agentHue(a.name)));
 		// The agent's Terminal: in Herramientas when it has a project (as its
@@ -732,6 +747,8 @@ function agentRow(a: AcpAgentInfo, pid: string | null): HTMLElement {
 			el("span", "visually-hidden", `${st.short ? ` (${st.label})` : ""} — abrir Terminal`),
 		);
 		li.append(link);
+		// A sibling of the row's link (never a link inside a link).
+		if (port && work) li.append(openLink(port, work, "↗"));
 		return li;
 	});
 }

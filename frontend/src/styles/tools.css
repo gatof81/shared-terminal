@@ -249,3 +249,105 @@ button.rail-row:focus-visible {
     display: none;
   }
 }
+
+/* ── Preview of a work's port (previewPorts.ts, #149) ──
+   «Abrir ↗» is a link (CMP-2), the one shape for «to another tab»; the
+   URL is only its title. */
+.preview-open {
+  color: var(--c-accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  .preview-open:hover {
+    text-decoration: underline;
+  }
+}
+.preview-open:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.preview-none {
+  color: var(--c-muted);
+}
+.preview-piece .ov-link {
+  font-size: inherit;
+}
+/* The rail: a second line under the work, only with a port that opens. */
+.rail-work-preview {
+  padding: 0 8px 6px;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+/* Resumen: «↗» beside the agent's row, its own target. */
+.ov-row {
+  display: flex;
+  align-items: center;
+}
+.ov-row > .ov-agent {
+  flex: 1;
+  min-width: 0;
+}
+.ov-row > .preview-open {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 2rem;
+  min-height: 2rem;
+}
+/* The ports dialog: «Trabajo» and «Abrir ↗ / sin guardar». */
+.ports-modal-mono {
+  font-family: var(--font-mono);
+}
+.ports-modal-open {
+  white-space: nowrap;
+}
+.ports-modal-unsaved,
+.ports-modal-public-note {
+  display: block;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+@media (max-width: 768px) {
+  .preview-piece .preview-open,
+  .preview-piece .ov-link,
+  .rail-work-preview .preview-open,
+  .ov-row > .preview-open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  /* The strip is cut on a phone: the preview takes a 44-px row of its own. */
+  .tools-strip .preview-piece {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.3em;
+    min-height: 2.75rem;
+  }
+}
+/* With «Trabajo» and «Preview» the table needs more than the 480-px card;
+   narrower than that (a phone), it scrolls inside the dialog, never past it. */
+#ports-modal .modal-card {
+  width: 46rem;
+}
+#ports-modal-table {
+  display: block;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.ports-modal-work {
+  white-space: nowrap;
+}
+#ports-modal-cancel,
+#ports-modal-save {
+  min-height: 2rem;
+}
+@media (max-width: 768px) {
+  #ports-modal-cancel,
+  #ports-modal-save {
+    min-height: 2.75rem;
+  }
+}

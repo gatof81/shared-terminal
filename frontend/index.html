@@ -1280,10 +1280,17 @@
           (opcional) se consulta durante el bootstrap para avisar cuándo
           responde el puerto: es informativa y nunca hace fallar la sesión.
         </p>
+        <p class="modal-hint" id="ports-modal-no-domain" hidden>
+          Este servidor no tiene un dominio para los puertos
+          (PORT_PROXY_BASE_DOMAIN), así que no se pueden abrir desde acá.
+        </p>
+        <p class="modal-hint" id="ports-modal-works" hidden></p>
         <table class="ports-table" id="ports-modal-table">
           <thead>
             <tr>
               <th scope="col">Puerto del contenedor</th>
+              <th scope="col">Trabajo</th>
+              <th scope="col">Preview</th>
               <th scope="col">Público</th>
               <th scope="col">Ruta de disponibilidad</th>
               <th scope="col">Espera (s)</th>
@@ -1302,7 +1309,7 @@
         </p>
         <p class="modal-field-error" id="ports-modal-error" role="alert" hidden></p>
         <div class="modal-actions">
-          <button type="button" id="ports-modal-cancel" data-close-modal>
+          <button type="button" id="ports-modal-cancel" class="dialog-cancel" data-close-modal>
             Cancelar
           </button>
           <button type="button" id="ports-modal-save" class="modal-primary-action">
