@@ -12,6 +12,8 @@ const DEBOUNCE_MS = 500;
 const POLL_MS = 15_000;
 
 let inbox: AcpInbox | null = null;
+/** The last read failed (what was read before, if anything, is kept). */
+let failed = false;
 let gen = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let poll: ReturnType<typeof setInterval> | null = null;
@@ -26,7 +28,12 @@ export function inboxNow(): AcpInbox | null {
 	return inbox;
 }
 
-/** Told after every read that answered. Returns the unsubscribe. */
+/** The last read failed: with nothing read yet, a view says so (Resumen). */
+export function inboxReadFailed(): boolean {
+	return failed;
+}
+
+/** Told after every read that answered (and after one that failed). Returns the unsubscribe. */
 export function onInbox(fn: () => void): () => void {
 	listeners.add(fn);
 	return () => listeners.delete(fn);
@@ -68,6 +75,7 @@ export function resetInbox(): void {
 	timer = null;
 	dueOnShow = false;
 	inbox = null;
+	failed = false;
 	for (const l of listeners) l();
 }
 
@@ -93,10 +101,14 @@ export function refreshInbox(delay = DEBOUNCE_MS): void {
 			.then((box) => {
 				if (g !== gen) return;
 				inbox = box;
+				failed = false;
 				for (const l of listeners) l();
 			})
 			.catch(() => {
-				/* keep what was read; the next frame or poll tries again */
+				// Keep what was read; the next frame or poll tries again.
+				if (g !== gen) return;
+				failed = true;
+				for (const l of listeners) l();
 			});
 	}, delay);
 }

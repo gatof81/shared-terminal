@@ -1,6 +1,6 @@
 // recentsView.ts — the surfaces of recentTopics.ts (revisión 2 §7): «Seguir
 // en «Tema» · Proyecto ›» on top of a phone's home (above Proyectos) and as
-// a wide screen's empty area, and the selector's «Recientes». Shown only
+// a wide screen's Resumen (overviewView.ts), and the selector's «Recientes». Shown only
 // once the projects list is read: before that an archived project's entry
 // could flash (revisión 2 §4: no wrong data while loading).
 
@@ -56,7 +56,16 @@ resumeRow.addEventListener("click", () => {
 	if (resumeTarget) openRecent(resumeTarget);
 });
 
-let emptyText: string | null = null;
+/**
+ * A wide screen's card, placed by Resumen (overviewView.ts) under its title:
+ * the same entry as the phone's row. Hidden when there is none.
+ */
+export const resumeCard = el("button", "resume-card");
+resumeCard.type = "button";
+resumeCard.hidden = true;
+resumeCard.addEventListener("click", () => {
+	if (resumeTarget) openRecent(resumeTarget);
+});
 
 function resumeContent(e: Recent): Node[] {
 	const r = parseProjectRoute(e.hash);
@@ -68,24 +77,16 @@ function resumeContent(e: Recent): Node[] {
 	];
 }
 
-/** Paint the phone's row and the wide empty area from what is remembered now. */
+/** Paint the phone's row and the wide screen's card from what is remembered now. */
 export function renderRecents(): void {
 	const first = offered()[0] ?? null;
 	resumeTarget = first;
 	resumeRow.hidden = first === null;
-	if (first) resumeRow.replaceChildren(...resumeContent(first));
-	const empty = document.getElementById("empty-state");
-	if (!empty) return;
-	emptyText ??= empty.textContent;
-	if (!first) {
-		if (empty.querySelector(".resume-card")) empty.textContent = emptyText;
-		return;
+	resumeCard.hidden = first === null;
+	if (first) {
+		resumeRow.replaceChildren(...resumeContent(first));
+		resumeCard.replaceChildren(...resumeContent(first));
 	}
-	const card = el("button", "resume-card");
-	card.type = "button";
-	card.append(...resumeContent(first));
-	card.addEventListener("click", () => openRecent(first));
-	empty.replaceChildren(card);
 }
 
 // A topic archived or renamed elsewhere (a live `conversation` frame, which

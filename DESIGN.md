@@ -410,6 +410,14 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 - Sin botón «Guardar todo» ni guardado al salir.
 - **Lo verifica:** `e2e/agent-settings.spec.ts` (502 y 409), `acpModel.test.ts` (los textos).
 
+#### CMP-21 Página de resumen — `overviewView.ts`
+
+- **Bloques independientes**, cada uno con su lectura y sus estados (cargando sin ceros falsos, vacío, error con «Reintentar»): si uno falla, los demás siguen a la vista. En Resumen: la línea del servidor, «Te espera», los agentes por proyecto (con las tareas de cada proyecto en su cabecera) y «Estado del servidor».
+- **El orden se fija al entrar** (PRF-5): lo que espera a la persona primero, después donde un agente trabaja o tiene cola, al final el resto. Un frame cambia una fila, nunca el orden; lo nuevo va al final.
+- **En vivo lo que llega por `/ws/acp`** (agentes, Pendientes, tareas: PRF-3); **lo que no es en vivo dice su frescura al pie** («Leído a las 16:32 · ↻ Volver a leer»), sin sondeo.
+- **Dónde vive:** en escritorio, el área vacía de `#/` (sin una sesión abierta); en el teléfono, `#/overview` desde la primera fila de la lista, que sigue siendo la entrada (DEC-30). Sobre una sesión abierta es una página como la de un proyecto: el terminal no cambia de caja (INV-1).
+- **Lo verifica:** `e2e/overview.spec.ts`.
+
 ---
 
 ## 7. Estados
@@ -475,12 +483,13 @@ No se agrega una palabra sin una decisión en §15. «Pensando», «transmitiend
 ## 8. Navegación
 
 - `NAV-1` **La barra de dirección es el estado de la app** (`router.ts`): `#/sessions/<id>[/<view>[/<detail>]]`, `#/projects/<pid>[/c/<cid>|/tasks…|/tools/…]`. Lo que la persona elige es una entrada de historial (`pushState`: Atrás y el gesto del teléfono lo deshacen); una selección, un aterrizaje forzado o un cambio de pestaña es `replaceState`. Un enlace a un mensaje, `#/projects/<pid>/c/<cid>/m/<id>` (#147), abre el tema centrado en él y la dirección vuelve a la del tema con `replaceState`, para que una recarga no vuelva a saltar.
-- `NAV-2` **Shell**: sidebar (Proyectos · Agentes sin proyecto · Sesiones, plegables, mismo encabezado) + contenido. Dentro de un proyecto, el rail reemplaza a la sidebar en escritorio y es la pantalla del proyecto en el teléfono.
+- `NAV-2` **Shell**: sidebar (la fila «Resumen», NAV-8; Proyectos · Agentes sin proyecto · Sesiones, plegables, mismo encabezado) + contenido. Dentro de un proyecto, el rail reemplaza a la sidebar en escritorio y es la pantalla del proyecto en el teléfono.
 - `NAV-3` **La barra de sesión (`#terminal-toolbar`) está en todas las vistas** de una sesión con las pestañas de vista y el ⋯ de la sesión; los controles solo del terminal viven en la tira de pestañas (`#tab-tools`). En el teléfono comparte la línea del encabezado.
 - `NAV-4` **Files, Git y Chat son overlays** sobre `#terminal-area`, nunca pantallas que desmontan el terminal (§14).
 - `NAV-5` **Pendientes es un diálogo**, no una página: abrirlo no cambia la caja del terminal. La búsqueda también (CMP-20).
 - `NAV-6` **‹ atrás de una vista** muestra su lista en el lugar; ‹ del proyecto vuelve a la entrada desde la que se entró.
 - `NAV-7` **Un mismo lugar tiene un solo nombre** en toda la app (H3: el workspace principal es «principal»).
+- `NAV-8` **Resumen** (`#/overview`, CMP-21): en escritorio es lo que muestra `#/` sin una sesión abierta y la fila «Resumen» de la sidebar queda marcada; abierto sobre una sesión, o desde el teléfono, es una entrada propia (Atrás vuelve). Usar un enlace de Resumen en `#/` convierte esa entrada en `#/overview`, para que Atrás vuelva a Resumen.
 
 ---
 
@@ -690,6 +699,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-27 | 2026-12-03 | vigente | Sugerencias del compositor: textbox con `aria-autocomplete`, no combobox (A11Y-13) | Un `<textarea>` con rol combobox deja de leerse como campo de varias líneas, y `aria-expanded` no está permitido en un textbox | #157, #907 |
 | DEC-28 | 2026-12-03 | vigente | Eliminar un archivo de la Biblioteca no pide confirmación: lo dice un toast con «Deshacer» (CMP-6). «Liberar espacio», que es irreversible, confirma escribiendo la cantidad (DEC-2) | Con «Eliminados» y «Restaurar», borrar se deshace en un toque, y CMP-14 no confirma lo que se deshace en un toque | @designer (#894, Adjuntos II), @architect; informado al owner |
 | DEC-29 | 2026-12-04 | vigente | Búsqueda global con Ctrl/⌘+K, salvo Ctrl+K con el foco en el terminal (Linux, Windows): ahí es del shell. También `/` fuera de un campo. Ctrl/⌘+F en un tema queda pendiente de decisión del owner: hasta entonces, solo el botón | INV-3: nada le quita al terminal sus teclas; tomar Ctrl+F es tomar un atajo del navegador | @designer (#141 §0) |
+| DEC-30 | 2026-12-04 | vigente | Resumen (`#/overview`) es «ahora» y va en vivo; las métricas de un período van aparte y a pedido. En el escritorio Resumen ocupa el área vacía de `#/`; en el teléfono la lista sigue siendo la entrada y «Resumen» es su primera fila. La concurrencia de un agente se dice «2 de 2 a la vez», nunca «slots» | Si se mezclan, Resumen tarda; «slot» es jerga interna (TYP-7) | r4-design (#148), @architect (O-1) |
 
 ---
 
