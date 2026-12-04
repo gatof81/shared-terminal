@@ -249,6 +249,45 @@ test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio"
 		await expect(rows(page)).toHaveCount(4);
 	});
 
+	test("switching to «Eliminados»: no live file drawn as deleted while it loads, no row reused from that", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		await app.login("alice", LIB);
+		await expect(rows(page)).toHaveCount(5);
+		// Deleted elsewhere meanwhile: the same id comes back in «Eliminados».
+		const f = backend.sharedFiles.find((x) => x.name === "boton-ok.png")!;
+		f.deleted = true;
+		f.deletedAt = new Date(Date.now() - 86_400_000).toISOString();
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		const deletedPage = (url: URL) =>
+			url.pathname.endsWith("/shared") && url.searchParams.get("deleted") === "1";
+		await page.route(deletedPage, async (route) => {
+			await held;
+			await route.fallback();
+		});
+		await page.getByRole("tab", { name: "Eliminados" }).click();
+		// While the page is on its way: no row (the live ones are not this tab's).
+		await expect(page.locator(".sl-state")).toHaveText("Cargando…");
+		await expect(rows(page)).toHaveCount(0);
+		await expect(page.getByRole("button", { name: /^Restaurar/ })).toHaveCount(0);
+		release();
+		await page.unroute(deletedPage);
+		await expect(rows(page)).toHaveCount(1);
+		const row = rows(page).filter({ hasText: "boton-ok.png" });
+		if (app.mobile)
+			await expect(row.locator(".sl-line2")).toHaveText(/^PNG · .+ · hasta el \d+ \S+$/);
+		else
+			await expect(row.locator(".sl-deleted-line")).toContainText(
+				/^Eliminado el \d+ \S+ por Vos · se puede restaurar hasta el \d+ \S+$/,
+			);
+	});
+
 	test("restoring with no room: the band says what it weighs and what is left", async ({
 		app,
 		backend,

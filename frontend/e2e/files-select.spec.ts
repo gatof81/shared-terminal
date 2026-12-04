@@ -84,7 +84,11 @@ test.describe("Files selection", () => {
 		await row(page, "README.md").click();
 		await expect(bar(page)).toContainText("2 seleccionados");
 
-		await bar(page).getByRole("button", { name: "Mover a…" }).click();
+		if (app.mobile) {
+			// A phone: one row — «Mover a…» is in the bar's ⋯.
+			await bar(page).getByRole("button", { name: "Más acciones de la selección" }).click();
+			await page.getByRole("menuitem", { name: "Mover a…" }).click();
+		} else await bar(page).getByRole("button", { name: "Mover a…" }).click();
 		const dialog = page.getByRole("dialog");
 		await expect(dialog).toContainText("Mover 2 elementos");
 		await page.locator('.files-move-row[data-path="docs"]').click();
@@ -104,7 +108,11 @@ test.describe("Files selection", () => {
 		await startSelecting(page);
 		await row(page, "README.md").click();
 		await row(page, "package.json").click();
-		await bar(page).getByRole("button", { name: "Descargar" }).click();
+		if (app.mobile) {
+			// A phone: one row — «Descargar» is in the bar's ⋯.
+			await bar(page).getByRole("button", { name: "Más acciones de la selección" }).click();
+			await page.getByRole("menuitem", { name: "Descargar" }).click();
+		} else await bar(page).getByRole("button", { name: "Descargar" }).click();
 		const dialog = page.getByRole("dialog");
 		await expect(dialog).toContainText("Descargar 2 elementos");
 		await expect(dialog).toContainText("2 archivos");
