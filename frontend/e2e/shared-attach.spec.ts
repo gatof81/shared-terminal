@@ -108,7 +108,7 @@ test.describe("attachments in the composer", () => {
 		]);
 		await attach(page, [larga]);
 		await expect(chips(page).nth(0)).toContainText(
-			"No se puede adjuntar este tipo. Se aceptan imágenes, video (mp4, webm), PDF, Markdown, texto, JSON, CSV y ZIP.",
+			"No se puede adjuntar .sql. Se aceptan imágenes, video (mp4, webm, mov), PDF, Markdown, texto, JSON, CSV y ZIP.",
 		);
 		await expect(chips(page).nth(1)).toContainText("Pesa 26 MB; el máximo es 25 MB.");
 		await expect(chips(page).nth(2)).toContainText("Pesa 101 MB; el máximo para video es 95 MB.");
@@ -124,6 +124,14 @@ test.describe("attachments in the composer", () => {
 			.poll(() => backend.uploads.map((u) => u.name), { timeout: 30_000 })
 			.toEqual(["corta.webm"]);
 		await page.getByRole("button", { name: "Quitar corta.webm" }).click();
+		// What an iPhone records (#147): a .mov is a video, it uploads.
+		await attach(page, [
+			{ name: "IMG_0412.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(1024) },
+		]);
+		await expect
+			.poll(() => backend.uploads.map((u) => u.name))
+			.toEqual(["corta.webm", "IMG_0412.mov"]);
+		await page.getByRole("button", { name: "Quitar IMG_0412.mov" }).click();
 		await field(page).fill("@dev hola");
 		await expect(send(page)).toBeDisabled();
 		await expect(

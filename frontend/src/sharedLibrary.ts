@@ -10,7 +10,8 @@
 // space meter (sharedMeter.ts), the selection (CMP-17) with its batch result
 // (CMP-18), deletion without a confirmation but with «Deshacer» (it can be
 // restored), and «Liberar espacio…», which cannot be undone and asks for the
-// count.
+// count. In «Eliminados», «Eliminar definitivamente…» (a row's ⋯ or the
+// selection, #147) drops chosen files now; it cannot be undone either.
 
 import { openTopicAt } from "./acpConversation.js";
 import {
@@ -143,8 +144,13 @@ selAction.addEventListener("click", () => {
 	const ids = [...selected];
 	void (view.deleted ? restore(ids) : remove(ids));
 });
+const selPurge = button(
+	"Eliminar definitivamente…",
+	"btn sm danger",
+	() => void purge([...selected]),
+);
 const selCancel = button("Cancelar", "btn sm sl-selcancel", () => stopSelecting());
-selBar.append(selCount, selAction, selCancel);
+selBar.append(selCount, selAction, selPurge, selCancel);
 
 tools.append(meterSlot, tabsRow, deletedNote, filtersRow, countEl, resultEl);
 
@@ -583,6 +589,7 @@ const REASONS: Record<SharedSkipReason, string> = {
 	"not-deleted": "No estaba eliminado",
 	expired: "Venció la ventana para restaurarlo",
 	"quota-exceeded": "No hay espacio para restaurarlo",
+	"too-recent": "Se subió hace menos de una hora; todavía no se puede borrar del disco",
 };
 const reasonText = (r: string) => REASONS[r as SharedSkipReason] ?? "No se pudo";
 
@@ -599,7 +606,7 @@ const nameOf = (id: number, from: readonly AcpLibraryItem[]) =>
  * before everything left out, and none of those changes the room.
  */
 function showResult(
-	verb: "eliminaron" | "restauraron",
+	verb: "eliminaron" | "restauraron" | "eliminaron definitivamente",
 	asked: number,
 	r: SharedBatchResult,
 	from: readonly AcpLibraryItem[],
@@ -614,6 +621,7 @@ function showResult(
 	// No room: what it weighs and what is left say why, and what to do.
 	const why = (s: SharedBatchResult["skipped"][number]) => {
 		const size = sizeOf(s.id);
+		if (s.reason === "too-recent" && s.retryAfter) return tooRecentText(s.retryAfter);
 		return s.reason === "quota-exceeded" && left !== null && size !== undefined
 			? `No hay espacio para restaurarlo (pesa ${formatBytes(size)}, quedan ${left})`
 			: reasonText(s.reason);
@@ -646,8 +654,20 @@ function showResult(
 	for (const s of r.skipped) if (items.some((f) => f.id === s.id)) selected.add(s.id);
 }
 
-/** Out of the list here (a batch did it): rows, selection, the count and the space. */
-function drop(ids: readonly number[], into: "deleted" | "live"): void {
+/** «… todavía no se puede borrar del disco; probá después de las 14:32». */
+export function tooRecentText(retryAfter: string): string {
+	const t = new Date(retryAfter);
+	if (Number.isNaN(t.getTime())) return reasonText("too-recent");
+	const hm = t.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
+	return `Se subió hace menos de una hora; se puede borrar del disco después de las ${hm}`;
+}
+
+/**
+ * Out of the list here (a batch did it): rows, selection, the count and the
+ * space. `gone` (a purge) leaves the meter to the re-read: a content another
+ * row names stays on disk, so only the server knows what was freed.
+ */
+function drop(ids: readonly number[], into: "deleted" | "live" | "gone"): void {
 	const gone = items.filter((f) => ids.includes(f.id));
 	items = items.filter((f) => !ids.includes(f.id));
 	for (const id of ids) {
@@ -656,7 +676,11 @@ function drop(ids: readonly number[], into: "deleted" | "live"): void {
 	}
 	if (total !== null) total = Math.max(0, total - gone.length);
 	const bytes = gone.reduce((n, f) => n + f.size, 0);
-	if (typeof space.usedBytes === "number" && typeof space.deletedBytes === "number") {
+	if (
+		into !== "gone" &&
+		typeof space.usedBytes === "number" &&
+		typeof space.deletedBytes === "number"
+	) {
 		space.usedBytes += into === "live" ? bytes : -bytes;
 		space.deletedBytes += into === "deleted" ? bytes : -bytes;
 	}
@@ -671,7 +695,7 @@ function focusAfter(at: number): void {
 	const next = items[at] ?? items[at - 1];
 	const row = next ? list.querySelector(`.sl-row[data-id="${next.id}"]`) : null;
 	const control = row?.querySelector<HTMLElement>(
-		selecting ? ".sl-check" : view.deleted ? ".sl-restore" : ".sl-main",
+		selecting ? ".sl-check" : view.deleted ? ".sl-restore, .sl-menu" : ".sl-main",
 	);
 	(next ? control : titleEl)?.focus();
 }
@@ -772,6 +796,82 @@ async function restore(ids: number[]): Promise<void> {
 			kind: "success",
 		});
 	focusAfter(at);
+}
+
+// ── «Eliminar definitivamente» (#147: deleted ones, now, never undone) ─────
+
+/**
+ * The person chose these files: they leave the disk now (`purge`), not after
+ * the window. A danger confirmation that says it cannot be undone and that
+ * only the backups keep them; a batch asks for its count («Escribí N»).
+ * What was freed is the server's `freedBytes`, never the rows' sizes: a
+ * content another file names stays, and one uploaded less than an hour ago
+ * keeps its row (`too-recent`). The meter is read again.
+ */
+async function purge(ids: number[]): Promise<void> {
+	const p = pid;
+	if (!p || busy || ids.length === 0) return;
+	const before = items;
+	const at = firstIndex(ids);
+	const n = ids.length;
+	const bytes = ids.reduce((sum, id) => sum + (before.find((f) => f.id === id)?.size ?? 0), 0);
+	const what = n === 1 ? nameOf(ids[0]!, before) : `${n} archivos eliminados`;
+	let res: SharedBatchResult | null = null;
+	const ok = await confirmDialog({
+		title: "Eliminar definitivamente",
+		message:
+			`Se ${n === 1 ? "borra" : "borran"} del disco ${what} (${formatBytes(bytes)}). ` +
+			`No se puede deshacer: ${n === 1 ? "solo queda" : "solo quedan"} en los backups anteriores.`,
+		confirmLabel: "Eliminar definitivamente",
+		cancelLabel: "Cancelar",
+		danger: true,
+		...(n > 1
+			? { requireText: { expected: String(n), label: `Escribí ${n} para confirmar` } }
+			: {}),
+		onConfirm: async () => {
+			busy = true;
+			render();
+			try {
+				res = await acpSharedBatch(p, "purge", ids);
+				return null;
+			} catch {
+				void load(false);
+				return "No se sabe qué se eliminó: ya se volvió a leer la lista.";
+			} finally {
+				busy = false;
+				render();
+			}
+		},
+	});
+	const r = res as SharedBatchResult | null;
+	if (!ok || !r) return;
+	for (const id of r.done) forgetShared(id);
+	if (pid !== p) return;
+	drop(r.done, "gone");
+	if (r.skipped.length) showResult("eliminaron definitivamente", n, r, before);
+	else if (selecting) resetSelection();
+	render();
+	if (r.done.length) showToastEx({ message: purgedText(r), kind: "success" });
+	void load(false);
+	focusAfter(at);
+}
+
+/** «2 archivos eliminados definitivamente · se liberaron 3,4 MB». */
+export function purgedText(r: SharedBatchResult): string {
+	const d = r.done.length;
+	const head =
+		d === 1 ? "1 archivo eliminado definitivamente" : `${d} archivos eliminados definitivamente`;
+	const freed = r.freedBytes ?? 0;
+	const pending = r.pendingBytes ?? 0;
+	const tail =
+		freed > 0
+			? ` · se liberaron ${formatBytes(freed)}`
+			: pending > 0
+				? ""
+				: " · no se liberó espacio: otro archivo tiene el mismo contenido";
+	return pending > 0
+		? `${head}${tail} · ${formatBytes(pending)} se liberan más tarde`
+		: `${head}${tail}`;
 }
 
 // ── «Liberar espacio» (always explicit, never scheduled) ───────────────────
@@ -1033,6 +1133,22 @@ function deletedRowEl(f: AcpLibraryItem): HTMLElement {
 		b.setAttribute("aria-label", `Restaurar ${f.name}`);
 		li.append(b);
 	}
+	const menu = el("button", "btn btn-icon sl-menu", "⋯");
+	menu.type = "button";
+	menu.setAttribute("aria-label", `Acciones de ${f.name}`);
+	menu.setAttribute("aria-haspopup", "menu");
+	menu.addEventListener("click", () =>
+		openActionMenu({
+			title: f.name,
+			opener: menu,
+			anchor: menu,
+			anchorAlign: "end",
+			// Irreversible: it asks (CMP-14, hence «…»).
+			items: [{ id: "purge", label: "Eliminar definitivamente…", kind: "danger" as const }],
+			onPick: () => void purge([f.id]),
+		}),
+	);
+	li.append(menu);
 	return li;
 }
 
@@ -1168,6 +1284,8 @@ function render(): void {
 		selAction.textContent = view.deleted ? "Restaurar" : "Eliminar";
 		selAction.className = view.deleted ? "btn sm" : "btn sm danger";
 		selAction.disabled = n === 0 || over || busy;
+		selPurge.hidden = !view.deleted;
+		selPurge.disabled = selAction.disabled;
 		if (busy) selAction.setAttribute("aria-busy", "true");
 		else selAction.removeAttribute("aria-busy");
 	}

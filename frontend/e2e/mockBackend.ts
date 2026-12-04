@@ -573,6 +573,10 @@ export class MockBackend {
 	postedAttachments: Array<{ ids: number[]; body: string }> = [];
 	/** Every id a `POST /acp/projects/:pid/shared/delete` named, in order. */
 	sharedDeletes: number[] = [];
+	/** Every id a `POST …/shared/purge` named, in order. */
+	sharedPurges: number[] = [];
+	/** Ids a purge answers `too-recent` (content inside the collection's hour of grace). */
+	purgeTooRecent = new Set<number>();
 	/** A status the library answers instead of its page (0: normal). */
 	libraryFailure = 0;
 	/** Every library page read (its full URL), in order. */
@@ -2067,6 +2071,7 @@ export class MockBackend {
 						zip: "application/zip",
 						mp4: "video/mp4",
 						webm: "video/webm",
+						mov: "video/quicktime",
 					} as Record<string, string>
 				)[ext] ?? "text/plain";
 			const row = this.addShared({
@@ -2100,6 +2105,32 @@ export class MockBackend {
 				}
 			}
 			await json(200, { done, skipped });
+			return true;
+		}
+		const purge = /^\/acp\/projects\/([^/]+)\/shared\/purge$/.exec(path);
+		if (purge && method === "POST") {
+			// As shared.ts purgeMany: deleted rows only; content another row names stays;
+			// one younger than the hour's grace keeps its row (`purgeTooRecent`).
+			const pid = decodeURIComponent(purge[1]!);
+			const ids = (route.request().postDataJSON() as { ids: number[] }).ids;
+			this.sharedPurges.push(...ids);
+			const done: number[] = [];
+			const skipped: Array<{ id: number; reason: string; retryAfter?: string }> = [];
+			let freedBytes = 0;
+			for (const id of ids) {
+				const f = this.sharedFiles.find((x) => x.id === id);
+				if (!f) skipped.push({ id, reason: "not-found" });
+				else if (f.projectId !== pid) skipped.push({ id, reason: "forbidden" });
+				else if (!f.deleted) skipped.push({ id, reason: "not-deleted" });
+				else if (this.purgeTooRecent.has(id))
+					skipped.push({ id, reason: "too-recent", retryAfter: "2026-12-02T15:32:00.000Z" });
+				else {
+					this.sharedFiles = this.sharedFiles.filter((x) => x !== f);
+					freedBytes += f.size ?? f.content.length;
+					done.push(id);
+				}
+			}
+			await json(200, { done, skipped, freedBytes, pendingBytes: 0 });
 			return true;
 		}
 		const lib = /^\/acp\/projects\/([^/]+)\/shared(?:\/(facets|collect|restore))?$/.exec(path);

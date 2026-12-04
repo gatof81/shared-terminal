@@ -2950,15 +2950,27 @@ export type SharedSkipReason =
 	| "forbidden"
 	| "not-deleted"
 	| "expired"
-	| "quota-exceeded";
+	| "quota-exceeded"
+	| "too-recent";
 export interface SharedBatchResult {
 	done: number[];
-	skipped: Array<{ id: number; reason: SharedSkipReason }>;
+	/** `retryAfter` (purge, `too-recent`): when the content's hour of grace ends. */
+	skipped: Array<{ id: number; reason: SharedSkipReason; retryAfter?: string }>;
 	/** Restore only: the quota left after it (what fits comes back, the rest is listed). */
 	freeBytes?: number;
+	/** Purge only: what really left the disk, and what a concurrent share kept for the collection. */
+	freedBytes?: number;
+	pendingBytes?: number;
 }
-/** Logical deletion or restore of a project's files, one request (`{done, skipped}`). */
-export const acpSharedBatch = (projectId: string, verb: "delete" | "restore", ids: number[]) =>
+/**
+ * Logical deletion or restore of a project's files, one request (`{done, skipped}`);
+ * `purge` («Eliminar definitivamente», #147): deleted ones only, their content freed.
+ */
+export const acpSharedBatch = (
+	projectId: string,
+	verb: "delete" | "restore" | "purge",
+	ids: number[],
+) =>
 	acpJson<SharedBatchResult>(`/projects/${encodeURIComponent(projectId)}/shared/${verb}`, {
 		method: "POST",
 		body: JSON.stringify({ ids }),

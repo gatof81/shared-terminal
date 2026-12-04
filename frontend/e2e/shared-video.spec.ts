@@ -104,7 +104,7 @@ test.describe("a shared video", () => {
 			.getByRole("button", { name: /^Cargar video/ })
 			.click();
 		await expect(frame(page, 1)).toHaveAttribute("data-state", "unsupported");
-		await expect(frame(page, 1)).toContainText("Tu navegador no puede reproducir demo.mp4.");
+		await expect(frame(page, 1)).toContainText("Este navegador no puede reproducir este video.");
 		await expect(frame(page, 1).getByRole("button", { name: "Descargar" })).toBeVisible();
 		// Loading the second released the first.
 		await expect(frame(page, 0)).toHaveAttribute("data-state", "idle");
