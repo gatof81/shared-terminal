@@ -38,10 +38,17 @@
 	height: 1.125rem;
 	stroke-width: 1.6;
 }
+/* `.input` draws it; 16 px everywhere (no iOS zoom, MOB-4); the bar has its own ×. */
 .search-input {
 	flex: 1;
 	min-width: 0;
 	font-size: var(--fs-base);
+	-webkit-appearance: none;
+	appearance: none;
+}
+.search-input::-webkit-search-cancel-button {
+	-webkit-appearance: none;
+	display: none;
 }
 .search-cancel {
 	display: none;

@@ -32,7 +32,7 @@ type State =
 
 export class TopicSearch {
 	readonly root = el("div", "ps-search-bar");
-	readonly input = el("input", "ps-search-input");
+	readonly input = el("input", "input ps-search-input");
 	private readonly count = el("span", "ps-search-count");
 	private readonly prev: HTMLButtonElement;
 	private readonly next: HTMLButtonElement;
@@ -192,7 +192,12 @@ export class TopicSearch {
 				"No se pudo buscar · ",
 				button("Reintentar", "acp-link", () => void this.run()),
 			);
-		} else if (s.ids.length === 0) this.count.replaceChildren("Sin coincidencias en este tema");
+		} else if (s.ids.length === 0)
+			// On a phone the tail goes (≤ 768 px): the field keeps its room.
+			this.count.replaceChildren(
+				"Sin coincidencias",
+				el("span", "ps-search-count-tail", " en este tema"),
+			);
 		else {
 			// The ids are the newest 500 at most: their place among all of them.
 			const n = s.at + 1 + (s.total - s.ids.length);

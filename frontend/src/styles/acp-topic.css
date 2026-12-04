@@ -1596,10 +1596,16 @@ button.acp-rs-check {
 	display: inline-flex;
 	color: var(--c-muted);
 }
+/* `.input` draws it (and its 16 px / 44 px on a touch screen); the bar has its own ×. */
 .ps-search-input {
 	flex: 1;
-	min-width: 0;
-	font-size: var(--fs-m);
+	min-width: 8rem;
+	-webkit-appearance: none;
+	appearance: none;
+}
+.ps-search-input::-webkit-search-cancel-button {
+	-webkit-appearance: none;
+	display: none;
 }
 .ps-search-count {
 	flex: none;
@@ -1621,7 +1627,13 @@ button.acp-rs-check {
 		height: 44px;
 	}
 	.ps-search-count {
+		flex: 0 1 auto;
+		min-width: 0;
 		font-size: var(--fs-xs);
+		white-space: normal;
+	}
+	.ps-search-count-tail {
+		display: none;
 	}
 }
 /* The current match: a 2 px accent bar at its left while it is the current one. */

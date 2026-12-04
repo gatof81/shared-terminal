@@ -79,7 +79,7 @@ type Results = { [K in SearchGroupName]: GroupState<SearchResults[K]["items"][nu
 
 let dialog: Dialog | null = null;
 let root: HTMLElement | null = null;
-const input = el("input", "search-input");
+const input = el("input", "input search-input");
 const listbox = el("div", "search-results");
 const statusEl = el("div", "visually-hidden");
 const lineEl = el("div", "search-line");

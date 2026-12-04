@@ -94,6 +94,9 @@ test.describe("global search", () => {
 		backend.enableConversations();
 		await app.login("alice", topic(CONV_IDS.ci));
 		await page.locator("#search-btn").click();
+		// The app's field (#4594), at 16 px everywhere: no iOS zoom on focus.
+		await expect(field(page)).toHaveClass(/\binput\b/);
+		await expect(field(page)).toHaveCSS("font-size", "16px");
 		await field(page).fill("despliégue");
 		await expect(dialog(page)).toContainText(
 			"Nada coincide con «despliégue» en tus proyectos activos.",
@@ -172,16 +175,31 @@ test.describe("search in a topic", () => {
 		await expect(bar).toBeHidden();
 	});
 
-	test("no match says so, with the arrows off", async ({ app, backend, page }) => {
-		test.skip(app.mobile, "the same bar; the phone opens it from the ⋯ (above)");
+	test("no match says so, with the arrows off; the field keeps its room", async ({
+		app,
+		backend,
+		page,
+	}) => {
 		backend.enableConversations();
 		await app.login("alice", topic(CONV_IDS.ci));
-		await page.getByRole("button", { name: "Buscar en este tema" }).click();
-		await page.getByRole("searchbox", { name: "Buscar en este tema" }).fill("zzz");
-		await expect(page.getByRole("search").getByRole("status")).toHaveText(
-			"Sin coincidencias en este tema",
+		if (app.mobile) {
+			await page.getByRole("button", { name: "Acciones de la conversación" }).click();
+			await page.getByRole("menuitem", { name: "Buscar en el tema" }).click();
+		} else await page.getByRole("button", { name: "Buscar en este tema" }).click();
+		const input = page.getByRole("searchbox", { name: "Buscar en este tema" });
+		await input.fill("zzz");
+		const status = page.getByRole("search").getByRole("status");
+		await expect(status).toHaveText("Sin coincidencias en este tema");
+		// A phone shows only «Sin coincidencias» (the tail is hidden).
+		await expect(status).toHaveJSProperty(
+			"innerText",
+			app.mobile ? "Sin coincidencias" : "Sin coincidencias en este tema",
 		);
 		await expect(page.getByRole("button", { name: "Anterior" })).toBeDisabled();
+		// #4594: the field never shrinks away (8rem), and is a touch target on a phone.
+		const box = await input.boundingBox();
+		expect(box?.width).toBeGreaterThanOrEqual(128);
+		if (app.mobile) expect(box?.height).toBeGreaterThanOrEqual(44);
 	});
 });
 
