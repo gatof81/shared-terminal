@@ -311,7 +311,7 @@ describe("status states", () => {
 		expect($("git-summary").textContent).toContain("sin cambios");
 		expect($("git-list").textContent).toContain("aaaaaaa");
 		expect($("git-list").textContent).toContain("feat: thing");
-		expect($("git-list").textContent).toContain("hace 5 min");
+		expect($("git-list").textContent).toContain("hace 5\u00a0min");
 	});
 
 	it("groups changes by area with status badges, counts and line stats", async () => {
@@ -875,9 +875,9 @@ describe("relativeDate", () => {
 		const now = Date.parse("2026-10-22T12:00:00Z");
 		const at = (ms: number) => new Date(now - ms).toISOString();
 		expect(gv.relativeDate(at(10_000), now)).toBe("recién");
-		expect(gv.relativeDate(at(5 * 60_000), now)).toBe("hace 5 min");
-		expect(gv.relativeDate(at(3 * 3_600_000), now)).toBe("hace 3 h");
-		expect(gv.relativeDate(at(2 * 86_400_000), now)).toBe("hace 2 d");
+		expect(gv.relativeDate(at(5 * 60_000), now)).toBe("hace 5\u00a0min");
+		expect(gv.relativeDate(at(3 * 3_600_000), now)).toBe("hace 3\u00a0h");
+		expect(gv.relativeDate(at(2 * 86_400_000), now)).toBe("hace 2\u00a0d");
 		expect(gv.relativeDate("garbage", now)).toBe("garbage");
 	});
 });
