@@ -65,6 +65,11 @@
 .mx-body.is-stale {
   opacity: 0.6;
 }
+/* A phrase that reads as one unit («hasta 1 a la vez», «(2 interrumpidos)»): it moves whole to the next line. */
+.mx-nowrap {
+  white-space: nowrap;
+}
+
 .mx-sub {
   display: block;
   color: var(--c-muted);

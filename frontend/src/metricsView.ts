@@ -465,7 +465,7 @@ function table(rows: readonly MetricsRow[]): HTMLElement {
 		name.scope = "row";
 		name.append(el("span", "mx-agent", `@${r.agent}`));
 		const conc = concurrency(r.agent);
-		if (conc) name.append(el("span", "mx-sub", conc));
+		if (conc) name.append(el("span", "mx-sub mx-nowrap", conc));
 		tr.append(name);
 		tr.append(numCell([el("span", undefined, String(r.finished))]));
 		const errs = r.failed + r.uncertain;
@@ -532,9 +532,9 @@ function cards(rows: readonly MetricsRow[]): HTMLElement {
 		const head = el("div", "mx-card-head");
 		head.append(el("span", "mx-agent", `@${r.agent}`));
 		const conc = concurrency(r.agent);
-		if (conc) head.append(el("span", "mx-sub", conc));
+		if (conc) head.append(el("span", "mx-sub mx-nowrap", conc));
 		const dl = el("dl", "mx-pairs");
-		const pair = (term: string, value: Node[]) => {
+		const pair = (term: string, value: Array<Node | string>) => {
 			const dt = el("dt", undefined, term);
 			const dd = el("dd");
 			dd.append(...value);
@@ -543,9 +543,17 @@ function cards(rows: readonly MetricsRow[]): HTMLElement {
 		pair("Terminados", [document.createTextNode(String(r.finished))]);
 		const errs = r.failed + r.uncertain;
 		pair("Con error", [
-			document.createTextNode(
-				`${errs}${r.uncertain ? ` (${r.uncertain}\u00a0${r.uncertain === 1 ? "interrumpido" : "interrumpidos"})` : ""}`,
-			),
+			document.createTextNode(String(errs)),
+			...(r.uncertain
+				? [
+						" ",
+						el(
+							"span",
+							"mx-nowrap",
+							`(${r.uncertain}\u00a0${r.uncertain === 1 ? "interrumpido" : "interrumpidos"})`,
+						),
+					]
+				: []),
 		]);
 		const wait = timeCell(r.waitMs, r.finished ? NO_WAIT : NO_FINISHED);
 		pair("Espera en cola (mediana)", [wait.main, ...(wait.sub ? [wait.sub] : [])]);
