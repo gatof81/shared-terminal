@@ -93,6 +93,8 @@ const SHARE_PER_MINUTE = 30;
 const SHARED_READS_PER_MINUTE = 300;
 /** Searches per person and minute (#147). */
 const SEARCHES_PER_MINUTE = 120;
+// A metrics read may aggregate up to ROW_CAP rows; a screen loads it once per window change.
+const METRICS_PER_MINUTE = 30;
 /** «Liberar espacio» (preview and write) per person and minute: each walks files on disk. */
 const COLLECTS_PER_MINUTE = 20;
 
@@ -1420,8 +1422,20 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 	// GET /metrics?window=24h|7d|30d[&project=<pid>] — per agent, over the
 	// messages finished in the window: states, retries, wait and duration
 	// (p50/p90), reported tokens. acp/metrics.ts has the contract.
+	const metricsLimit = rateLimit({
+		windowMs: 60_000,
+		limit: METRICS_PER_MINUTE,
+		standardHeaders: "draft-7",
+		legacyHeaders: false,
+		keyGenerator: (_req, res) => {
+			const c = res.locals.acpCaller as Caller;
+			return c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
+		},
+		message: { error: "rate-limited", scope: "metrics" },
+	});
 	router.get(
 		"/metrics",
+		metricsLimit,
 		conversationRoute(async (owner, req, res) => {
 			const window = req.query.window ?? "7d";
 			if (!isWindow(window)) return void res.status(400).json({ error: "invalid-window" });

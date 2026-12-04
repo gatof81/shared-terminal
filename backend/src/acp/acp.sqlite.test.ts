@@ -6176,6 +6176,13 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 		);
 		expect(bad).toEqual([]);
 	});
+
+	it("is rate limited per owner", async () => {
+		let last = 0;
+		for (let i = 0; i < 40 && last !== 429; i++)
+			last = (await call(mo, "GET", "/metrics?window=24h")).status;
+		expect(last).toBe(429);
+	});
 });
 
 type MessageRowT = import("./agents.js").MessageRow;
