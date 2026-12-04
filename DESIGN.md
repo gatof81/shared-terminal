@@ -263,6 +263,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Hacé / no hagas:** en escritorio, usá el menú anclado en lugar de un modal centrado de tarjetas grandes para dos ítems (H4, DEC-12); en el teléfono, la hoja en lugar de un menú flotante chico.
 - **Lo verifica:** `e2e/actions.spec.ts`, `e2e/a11y.spec.ts`. Sin test unitario.
 - **Brecha:** ⋯ que todavía no se anclan en escritorio (§18).
+- **El ⋯ de un mensaje (#147):** todo mensaje de un tema tiene ⋯ («Copiar enlace», «Guardar» / «Quitar de guardados»; editar y cancelar solo mientras espera). Con puntero fino se ve al pasar o con foco dentro del mensaje; el de un mensaje que espera, siempre; al tacto, siempre, en `--c-muted`.
 
 ### CMP-6 Toasts (`components/toast.ts`)
 
@@ -365,6 +366,19 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Teclado y foco:** `role="meter"` con `aria-valuemin`, `aria-valuemax`, `aria-valuenow` y `aria-valuetext` igual a la frase; la frase visible es `aria-hidden` para no leerse dos veces. El color nunca es la única señal (COL-3): la frase cambia.
 - **Lo verifica:** `e2e/shared-library-manage.spec.ts` (50 %, 92 %, 100 % y sin dato).
 
+### CMP-20 Búsqueda (diálogo) — `searchDialog.ts`
+
+- **Para qué:** encontrar temas, tareas, mensajes y archivos de todos los proyectos (#147, diseño #141 §1).
+- **No se ocupa de:** buscar dentro de un tema (la barra en el lugar, abajo); buscar archivos de una sesión (Files).
+- **Variantes:** escritorio, tarjeta de 40rem a 12vh del borde de arriba; teléfono, hoja a pantalla completa con «Cancelar» a la derecha del campo y los filtros plegados en «Filtros».
+- **Estados:** campo vacío o de 1 carácter (la frase y «Guardados ›»), «Buscando…», resultados (los anteriores quedan a la vista con «Buscando…» en la línea, STA-6), sin resultados (con «Buscar también en el Archivo y los proyectos archivados»), error con «Reintentar» (CMP-7), «Ver N más» que falla en su grupo.
+- **Teclado y foco:** el campo es un `input` con `role="combobox"`, `aria-expanded`, `aria-controls` y `aria-activedescendant` sobre un `listbox` con un `role="group"` por tipo. A diferencia de A11Y-13 (un `textarea`), un `input` sí puede ser combobox. ↑↓ cruzan los grupos, Inicio/Fin van a los extremos, Enter abre, «Ver N más» es una opción más y deja el foco en el primer resultado nuevo. Escape vacía el campo y, vacío, cierra. Un `role=status` dice «N resultados en G grupos».
+- **Hacé / no hagas:** lo que coincide va en negrita (COL-3), armado con nodos desde los rangos del backend sobre el texto original; nunca `innerHTML` (INV-6). Los grupos van siempre en el orden Temas · Tareas · Mensajes · Archivos; uno vacío no se dibuja.
+- **Lo verifica:** `e2e/search.spec.ts`, `searchResults.test.ts`.
+
+#### Receta: barra de búsqueda en el lugar — `topicSearch.ts`
+
+Para buscar dentro de lo que se está leyendo sin taparlo (un tema): una barra bajo la cabecera con el campo, «N de M» (`role=status`), Anterior/Siguiente (↑ ↓, 44 px en el teléfono) y ×. Enter va al siguiente y Shift+Enter al anterior; Escape o × la cierran y devuelven el foco a lo que la abrió, con el hilo donde quedó. La coincidencia actual lleva un borde izquierdo de 2 px `--c-accent`; no se marca la palabra dentro del texto (Markdown ya renderizado).
 
 ### Recetas de página
 
@@ -460,11 +474,11 @@ No se agrega una palabra sin una decisión en §15. «Pensando», «transmitiend
 
 ## 8. Navegación
 
-- `NAV-1` **La barra de dirección es el estado de la app** (`router.ts`): `#/sessions/<id>[/<view>[/<detail>]]`, `#/projects/<pid>[/c/<cid>|/tasks…|/tools/…]`. Lo que la persona elige es una entrada de historial (`pushState`: Atrás y el gesto del teléfono lo deshacen); una selección, un aterrizaje forzado o un cambio de pestaña es `replaceState`.
+- `NAV-1` **La barra de dirección es el estado de la app** (`router.ts`): `#/sessions/<id>[/<view>[/<detail>]]`, `#/projects/<pid>[/c/<cid>|/tasks…|/tools/…]`. Lo que la persona elige es una entrada de historial (`pushState`: Atrás y el gesto del teléfono lo deshacen); una selección, un aterrizaje forzado o un cambio de pestaña es `replaceState`. Un enlace a un mensaje, `#/projects/<pid>/c/<cid>/m/<id>` (#147), abre el tema centrado en él y la dirección vuelve a la del tema con `replaceState`, para que una recarga no vuelva a saltar.
 - `NAV-2` **Shell**: sidebar (Proyectos · Agentes sin proyecto · Sesiones, plegables, mismo encabezado) + contenido. Dentro de un proyecto, el rail reemplaza a la sidebar en escritorio y es la pantalla del proyecto en el teléfono.
 - `NAV-3` **La barra de sesión (`#terminal-toolbar`) está en todas las vistas** de una sesión con las pestañas de vista y el ⋯ de la sesión; los controles solo del terminal viven en la tira de pestañas (`#tab-tools`). En el teléfono comparte la línea del encabezado.
 - `NAV-4` **Files, Git y Chat son overlays** sobre `#terminal-area`, nunca pantallas que desmontan el terminal (§14).
-- `NAV-5` **Pendientes es un diálogo**, no una página: abrirlo no cambia la caja del terminal.
+- `NAV-5` **Pendientes es un diálogo**, no una página: abrirlo no cambia la caja del terminal. La búsqueda también (CMP-20).
 - `NAV-6` **‹ atrás de una vista** muestra su lista en el lugar; ‹ del proyecto vuelve a la entrada desde la que se entró.
 - `NAV-7` **Un mismo lugar tiene un solo nombre** en toda la app (H3: el workspace principal es «principal»).
 
@@ -675,6 +689,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-26 | 2026-12-03 | vigente | Mover en Files solo desde «Mover a…» y la selección múltiple; arrastrar en el árbol queda para subir | Soltar ya significa «subir» (una forma por significado), un soltar fuera de lugar movería sin confirmar, y el arrastre no tiene alternativa por teclado ni existe en el teléfono | @designer (#895 fase 2), @architect |
 | DEC-27 | 2026-12-03 | vigente | Sugerencias del compositor: textbox con `aria-autocomplete`, no combobox (A11Y-13) | Un `<textarea>` con rol combobox deja de leerse como campo de varias líneas, y `aria-expanded` no está permitido en un textbox | #157, #907 |
 | DEC-28 | 2026-12-03 | vigente | Eliminar un archivo de la Biblioteca no pide confirmación: lo dice un toast con «Deshacer» (CMP-6). «Liberar espacio», que es irreversible, confirma escribiendo la cantidad (DEC-2) | Con «Eliminados» y «Restaurar», borrar se deshace en un toque, y CMP-14 no confirma lo que se deshace en un toque | @designer (#894, Adjuntos II), @architect; informado al owner |
+| DEC-29 | 2026-12-04 | vigente | Búsqueda global con Ctrl/⌘+K, salvo Ctrl+K con el foco en el terminal (Linux, Windows): ahí es del shell. También `/` fuera de un campo. Ctrl/⌘+F en un tema queda pendiente de decisión del owner: hasta entonces, solo el botón | INV-3: nada le quita al terminal sus teclas; tomar Ctrl+F es tomar un atajo del navegador | @designer (#141 §0) |
 
 ---
 

@@ -178,6 +178,9 @@ test.describe("cancelling", () => {
 		await expect(page.getByRole("menuitem")).toHaveText([
 			"Editar el mensaje",
 			"Cancelar el mensaje",
+			// Every topic message's own (#147).
+			"Copiar enlace",
+			"Guardar",
 		]);
 		await item(page, "Cancelar el mensaje").click();
 		const row = rs(page, "revisá los tokens", "dev");
@@ -188,8 +191,11 @@ test.describe("cancelling", () => {
 		await expect(row).toContainText("cancelado antes de empezar · usar el texto");
 		await expect(app.toast("Cancelado: no se va a ejecutar")).toBeVisible();
 		await expect(menuOf(page, "revisá los tokens")).toHaveCount(0);
+		// No longer pending: its ⋯ stays (every message's, #147) and keeps the focus.
+		const post = page.locator(`${THREAD} .acp-post`, { hasText: "revisá los tokens" });
+		await expect(post.getByRole("button", { name: "Acciones del mensaje" })).toBeFocused();
 		const use = row.getByRole("button", { name: "usar el texto" });
-		await expect(use).toBeFocused();
+		await expect(use).toBeVisible();
 		await expect(row.locator(".acp-rs-label")).toHaveAttribute("title", /^Cancelado a las /);
 		// Grey, not red; nothing in Pendientes, nothing to review.
 		const muted = await row.locator(".acp-rs-state").evaluate((e) => getComputedStyle(e).color);
@@ -234,8 +240,12 @@ test.describe("cancelling", () => {
 		await expect(app.toast("@dev ya empezó: no se canceló")).toHaveClass(/error/);
 		await expect(rs(page, "revisá los tokens", "dev")).toHaveText(/trabajando$/);
 		expect(await seen()).not.toContain("cancelado");
-		// The ⋯ went with the pending: the focus is on the thread, not lost.
-		await expect(page.locator(THREAD)).toBeFocused();
+		// No longer pending: its ⋯ is the message's own now (#147), the focus stays on it.
+		await expect(
+			page
+				.locator(`${THREAD} .acp-post`, { hasText: "revisá los tokens" })
+				.getByRole("button", { name: "Acciones del mensaje" }),
+		).toBeFocused();
 	});
 
 	test("the frame that starts it lands before the 409: «trabajando» stays", async ({
@@ -291,8 +301,11 @@ test.describe("cancelling", () => {
 			"Cancelar para @dev",
 			"Cancelar para @qa",
 			"Cancelar para los 3 pendientes",
+			"Copiar enlace",
+			"Guardar",
 		]);
-		await expect(page.locator(".action-menu-sep")).toHaveCount(1);
+		// One after «Editar», one before the message's own items (#147).
+		await expect(page.locator(".action-menu-sep")).toHaveCount(2);
 		if (SHOTS)
 			await page.screenshot({ path: `${SHOTS}/${app.mobile ? "mobile" : "desktop"}-menu.png` });
 		await item(page, "Cancelar para @qa").click();
@@ -321,7 +334,11 @@ test.describe("cancelling", () => {
 		await open(app, page, "ya la tomaron una vez");
 		await expect(menuOf(page, "en curso")).toHaveCount(0);
 		await menuOf(page, "ya la tomaron una vez").click();
-		await expect(page.getByRole("menuitem")).toHaveText(["Cancelar el mensaje"]);
+		await expect(page.getByRole("menuitem")).toHaveText([
+			"Cancelar el mensaje",
+			"Copiar enlace",
+			"Guardar",
+		]);
 		await item(page, "Cancelar el mensaje").click();
 		await expect(app.toast("Cancelado: no se vuelve a ejecutar")).toBeVisible();
 		await expect(rs(page, "ya la tomaron una vez", "dev")).toContainText("cancelado en la cola");

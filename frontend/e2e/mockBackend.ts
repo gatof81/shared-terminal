@@ -55,6 +55,28 @@ type FsNode = FsDir | FsFile;
 
 const T0 = Date.parse("2026-10-31T10:00:00Z");
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+// Search (#147): case and accents never matter; every term a substring.
+const fold = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const termsOf = (q: string) => fold(q).split(/\s+/).filter(Boolean);
+function matches(text: string, q: string): boolean {
+	const f = fold(text);
+	const terms = termsOf(q);
+	return terms.length > 0 && terms.every((t) => f.includes(t));
+}
+/** The snippet with its ranges on the ORIGINAL text (folding keeps one char per char here). */
+function snippet(text: string, q: string): { text: string; matches: Array<[number, number]> } {
+	const f = fold(text);
+	const out: Array<[number, number]> = [];
+	for (const t of termsOf(q)) {
+		let i = f.indexOf(t);
+		while (i >= 0) {
+			out.push([i, i + t.length]);
+			i = f.indexOf(t, i + t.length);
+		}
+	}
+	return { text, matches: out.sort((a, b) => a[0] - b[0]) };
+}
 const iso = (offsetSec: number) => new Date(T0 + offsetSec * 1000).toISOString();
 
 export const USERS: Record<string, MockUser> = {
@@ -175,6 +197,8 @@ export interface MockConversation {
 	recipients: { agents: string[] } | { team: true } | null;
 	/** Silenced (v33). */
 	mutedAt?: string | null;
+	/** Pinned (v40, #147). */
+	pinnedAt?: string | null;
 }
 
 /** A task as a read answers it (docs/ACP_AGENTS.md §4c), derived state included as data. */
@@ -565,6 +589,12 @@ export class MockBackend {
 	sharedReads: number[] = [];
 	/** v29 tasks (none until `enableTasks()`). */
 	acpTasks: MockTask[] = [];
+	/** Saved messages (#147): id → when. A deleted message stays listed. */
+	savedMessages = new Map<number, string>();
+	/** Every search the app made (`/search` and a topic's), as its query string. */
+	searchQueries: string[] = [];
+	/** A status (e.g. 500) `/acp/search` answers instead (0: normal). */
+	searchFailure = 0;
 	/** Done tasks a page of the board carries (the real page: 50). */
 	taskDonePage = 50;
 	/** A task's history, oldest first (default: its creation). */
@@ -1357,6 +1387,7 @@ export class MockBackend {
 		return {
 			...c,
 			mutedAt: c.mutedAt ?? null,
+			pinnedAt: c.pinnedAt ?? null,
 			lastActivityAt: times.filter(Boolean).sort().at(-1)!,
 			unread,
 			needsAction: false,
@@ -1540,7 +1571,10 @@ export class MockBackend {
 			await json(201, { ...this.convView(c), replayed: false });
 			return true;
 		}
-		const one = /^\/acp\/conversations\/([^/]+)(?:\/(archive|read|feed|mute|unmute))?$/.exec(path);
+		const one =
+			/^\/acp\/conversations\/([^/]+)(?:\/(archive|read|feed|mute|unmute|pin|unpin|search))?$/.exec(
+				path,
+			);
 		if (!one) return false;
 		const c = this.acpConversations.find((x) => x.id === decodeURIComponent(one[1]!));
 		if (!c) {
@@ -1580,6 +1614,28 @@ export class MockBackend {
 				return true;
 			}
 			c.archivedAt ??= iso(1795);
+			// v40's trigger: archiving unpins.
+			c.pinnedAt = null;
+		} else if ((one[2] === "pin" || one[2] === "unpin") && method === "POST") {
+			if (one[2] === "pin" && c.archivedAt) {
+				await json(409, { error: "conversation-archived" });
+				return true;
+			}
+			c.pinnedAt = one[2] === "pin" ? (c.pinnedAt ?? new Date().toISOString()) : null;
+		} else if (one[2] === "search" && method === "GET") {
+			const q = new URL(req.url()).searchParams.get("q") ?? "";
+			this.searchQueries.push(`topic:${q}`);
+			const ids = this.acpMessages
+				.filter(
+					(m) =>
+						m.conversation_id === c.id &&
+						m.kind !== "reply" &&
+						matches(`${m.body} ${m.result_text ?? ""}`, q),
+				)
+				.map((m) => m.id)
+				.sort((a, b) => a - b);
+			await json(200, { ids: ids.slice(-500), total: ids.length, truncated: ids.length > 500 });
+			return true;
 		} else if ((one[2] === "mute" || one[2] === "unmute") && method === "POST") {
 			c.mutedAt = one[2] === "mute" ? (c.mutedAt ?? iso(1796)) : null;
 		} else if (one[2] === "read" && method === "POST") {
@@ -1587,11 +1643,32 @@ export class MockBackend {
 			this.readMarks[c.id] = [...(this.readMarks[c.id] ?? []), at];
 			if (c.readAt === null || Date.parse(at) > Date.parse(c.readAt)) c.readAt = at;
 		} else if (one[2] === "feed" && method === "GET") {
+			const sp = new URL(req.url()).searchParams;
+			const all = this.acpMessages
+				.filter((m) => m.conversation_id === c.id)
+				.sort((a, b) => a.id - b.id);
+			// A page around a message / after an id (#147): 50 on each side.
+			const around = Number(sp.get("around") ?? 0);
+			const after = Number(sp.get("after") ?? 0);
+			let messages = page(all);
+			let pageInfo: { older: boolean; newer: boolean } | undefined;
+			if (around > 0) {
+				const back = all.filter((m) => m.id <= around);
+				const ahead = all.filter((m) => m.id > around);
+				messages = [...back.slice(-50), ...ahead.slice(0, 50)];
+				pageInfo = { older: back.length > 50, newer: ahead.length > 50 };
+			} else if (after > 0) {
+				const ahead = all.filter((m) => m.id > after);
+				messages = ahead.slice(0, 100);
+				pageInfo = { older: false, newer: ahead.length > 100 };
+			}
 			await json(200, {
 				conversation: this.convView(c),
 				agents: this.acpAgents.filter((a) => a.projectId === c.projectId),
 				maxMessageBytes: 262144,
-				messages: page(this.acpMessages.filter((m) => m.conversation_id === c.id)),
+				messages,
+				saved: messages.filter((m) => this.savedMessages.has(m.id)).map((m) => m.id),
+				...(pageInfo ? { page: pageInfo } : {}),
 				// Like the backend: only the questions asked on this topic's messages.
 				questions: this.acpQuestions.filter((q) =>
 					this.acpMessages.some((m) => m.id === q.message_id && m.conversation_id === c.id),
@@ -1603,6 +1680,173 @@ export class MockBackend {
 		} else return false;
 		this.pushConversation(c.id);
 		await json(200, this.convView(c));
+		return true;
+	}
+
+	/** Search, saved messages (#147, docs/ACP_AGENTS.md §4f) — folded substrings, newest first. */
+	private async handleSearch(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		const url = new URL(req.url());
+		const sp = url.searchParams;
+		const save = /^\/acp\/messages\/(\d+)\/saved$/.exec(path);
+		if (save && (method === "PUT" || method === "DELETE")) {
+			const id = Number(save[1]);
+			if (method === "DELETE") {
+				this.savedMessages.delete(id);
+				await json(204, null);
+			} else {
+				if (!this.acpMessages.some((m) => m.id === id)) {
+					await json(404, { error: "not-found" });
+					return true;
+				}
+				const had = this.savedMessages.has(id);
+				if (!had) this.savedMessages.set(id, new Date().toISOString());
+				await json(had ? 200 : 201, { messageId: id, saved: true });
+			}
+			this.pushAcp({ type: "saved", messageId: id, saved: method === "PUT" });
+			return true;
+		}
+		if (path === "/acp/saved" && method === "GET") {
+			const pid = sp.get("projectId");
+			const items = [...this.savedMessages.entries()]
+				.sort((a, b) => b[1].localeCompare(a[1]))
+				.map(([id, savedAt]) => {
+					const m = this.acpMessages.find((x) => x.id === id);
+					const c = m?.conversation_id
+						? this.acpConversations.find((x) => x.id === m.conversation_id)
+						: undefined;
+					return {
+						messageId: id,
+						savedAt,
+						projectId: m?.project_id ?? null,
+						conversationId: m?.conversation_id ?? null,
+						conversationTitle: c?.title ?? null,
+						exists: Boolean(m),
+						from: m?.from_id ?? null,
+						to: m?.to_id ?? null,
+						createdAt: m?.created_at ?? null,
+						excerpt: m?.body.slice(0, 300) ?? null,
+						resultExcerpt: m?.result_text?.slice(0, 300) ?? null,
+					};
+				})
+				.filter((x) => !pid || x.projectId === pid || !x.exists);
+			await json(200, { items, next: null });
+			return true;
+		}
+		if (path !== "/acp/search" || method !== "GET") return false;
+		this.searchQueries.push(url.search);
+		if (this.searchFailure) {
+			await json(this.searchFailure, { error: "internal" });
+			return true;
+		}
+		const q = sp.get("q") ?? "";
+		const pid = sp.get("projectId");
+		const archived = sp.get("archived") === "1";
+		const type = sp.get("type");
+		const live = (p: string | null) =>
+			p === null || !this.projects.find((x) => x.projectId === p)?.archivedAt;
+		const pname = (p: string | null) =>
+			p ? (this.projects.find((x) => x.projectId === p)?.name ?? null) : null;
+		const inScope = (p: string | null) => (!pid || p === pid) && (archived || live(p));
+		const topics = this.acpConversations
+			.filter((c) => inScope(c.projectId) && (archived || !c.archivedAt) && matches(c.title, q))
+			.map((c) => {
+				const v = this.convView(c);
+				return {
+					id: c.id,
+					projectId: c.projectId,
+					projectName: pname(c.projectId),
+					title: snippet(c.title, q),
+					lastActivityAt: v.lastActivityAt,
+					archived: Boolean(c.archivedAt),
+				};
+			})
+			.sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+		const tasks = this.acpTasks
+			.filter((t) => inScope(t.projectId) && matches(`#${t.id} ${t.title}`, q))
+			.map((t) => ({
+				id: t.id,
+				projectId: t.projectId,
+				projectName: pname(t.projectId),
+				title: snippet(`#${t.id} ${t.title}`, q),
+				status: t.status,
+				blocked: Boolean(t.blockedReason),
+				updatedAt: t.updatedAt,
+				archived: false,
+			}))
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+		const convOf = (id: string | null) =>
+			id ? this.acpConversations.find((c) => c.id === id) : undefined;
+		const messages = this.acpMessages
+			.filter((m) => {
+				if (m.kind === "reply" || !matches(`${m.body} ${m.result_text ?? ""}`, q)) return false;
+				if (pid && m.project_id !== pid) return false;
+				if (archived) return true;
+				if (m.project_id === null) return !pid;
+				return (
+					Boolean(m.conversation_id) && !convOf(m.conversation_id)?.archivedAt && live(m.project_id)
+				);
+			})
+			.sort((a, b) => b.id - a.id)
+			.map((m) => {
+				const inResult = !matches(m.body, q);
+				return {
+					id: m.id,
+					projectId: m.project_id,
+					projectName: pname(m.project_id),
+					conversationId: m.conversation_id,
+					conversationTitle: convOf(m.conversation_id)?.title ?? null,
+					archived:
+						Boolean(convOf(m.conversation_id)?.archivedAt) ||
+						(m.project_id !== null && !m.conversation_id),
+					from: m.from_id,
+					to: m.to_id,
+					kind: m.kind,
+					createdAt: m.created_at,
+					in: inResult ? "result" : "body",
+					snippet: snippet(inResult ? (m.result_text ?? "") : m.body, q),
+				};
+			});
+		const files = this.sharedFiles
+			.filter((f) => !f.deleted && inScope(f.projectId) && matches(f.name, q))
+			.map((f) => ({
+				id: f.id,
+				projectId: f.projectId,
+				projectName: pname(f.projectId),
+				name: snippet(f.name, q),
+				mime: f.mime,
+				size: f.size ?? f.content.length,
+				author: f.author,
+				conversationId: f.conversationId,
+				conversationTitle: convOf(f.conversationId)?.title ?? null,
+				createdAt: f.createdAt,
+				archived: false,
+			}))
+			.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+		const all = { topics, tasks, messages, files } as Record<string, unknown[]>;
+		const first: Record<string, number> = { topics: 3, tasks: 3, messages: 5, files: 3 };
+		const groupPage = (k: string, from: number, n: number) => {
+			const items = all[k]!.slice(from, from + n);
+			return {
+				items,
+				total: all[k]!.length,
+				next: from + n < all[k]!.length ? String(from + n) : null,
+				...(k === "messages" ? { totalCapped: false } : {}),
+			};
+		};
+		if (type) {
+			const limit = Number(sp.get("limit") ?? 10);
+			await json(200, groupPage(type, Number(sp.get("cursor") ?? 0), limit));
+			return true;
+		}
+		await json(
+			200,
+			Object.fromEntries(Object.keys(all).map((k) => [k, groupPage(k, 0, first[k]!)])),
+		);
 		return true;
 	}
 
@@ -2200,6 +2444,7 @@ export class MockBackend {
 		if (await this.handleBatches(method, path, req, json)) return true;
 		if (await this.handleShared(method, path, json, route)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
+		if (await this.handleSearch(method, path, req, json)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.
 			const questions = this.acpQuestions

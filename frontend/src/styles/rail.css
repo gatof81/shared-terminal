@@ -503,6 +503,19 @@ a.rail-row:focus-visible,
 .ps-topic > .pv-status[hidden] {
   display: none;
 }
+/* A link to a message that is not in the topic (#147): above the thread until closed. */
+.ps-topic > .ps-link-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 4px 0;
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.ps-topic > .ps-link-note[hidden] {
+  display: none;
+}
 .ps-topic-head {
   flex: 0 0 auto;
   flex-wrap: nowrap;

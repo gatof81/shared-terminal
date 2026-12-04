@@ -736,7 +736,7 @@ function paint(): void {
 		// «Guardados» (#147): the project's saved messages; no counter either.
 		row(`saved:${p}`, [p, page === "saved"], () => {
 			const li = el("li");
-			const a = el("a", "rail-row rail-library-row");
+			const a = el("a", "rail-row rail-saved-row");
 			a.href = projectRouteHash({ projectId: p, page: "saved" });
 			if (page === "saved") a.setAttribute("aria-current", "page");
 			const face = el("span", "rail-board-icon");
@@ -833,70 +833,74 @@ function convRow(
 	const news = (c.unread ?? 0) > 0;
 	// Silenced: its own news still bold (the backend keeps its unread), plus the icon.
 	const muted = !isArchived && Boolean(c.mutedAt);
-	return row(`c:${c.id}`, [c.title, news, status, current, isArchived, muted, isPinned], () => {
-		const li = el("li", "rail-agent-item");
-		// The line between the pinned and the rest (1 px, --c-border-soft).
-		if (afterPinned) li.classList.add("is-after-pinned");
-		const a = el("a", `rail-row rail-conv${isArchived ? " is-archived" : ""}`);
-		a.href = projectRouteHash({ projectId: p, page: "conversation", conversationId: c.id });
-		a.dataset.conversation = c.id;
-		if (current) a.setAttribute("aria-current", "page");
-		if (news) a.classList.add("has-unread");
-		const text = el("span", "rail-row-text");
-		const title = el("span", "rail-row-title", c.title);
-		title.title = c.title;
-		if (muted || isPinned) {
-			const line = el("span", "rail-row-titleline");
-			line.append(title);
-			if (isPinned) line.append(pinIcon());
-			if (muted) line.append(mutedIcon());
-			text.append(line);
-		} else text.append(title);
-		// Read in the signals' fixed order: what waits, news, who works.
-		const newsWords = news ? el("span", "visually-hidden", ", novedades sin ver") : null;
-		if (newsWords && status?.tone === "busy") text.append(newsWords);
-		if (status) text.append(el("span", `rail-row-sub tone-${status.tone}`, status.label));
-		else if (isArchived) text.append(el("span", "rail-row-sub", "archivada"));
-		if (newsWords && status?.tone !== "busy") text.append(newsWords);
-		a.append(text);
-		a.addEventListener("click", (e) => {
-			if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-			e.preventDefault();
-			navigateProject({ projectId: p, page: "conversation", conversationId: c.id });
-		});
-		li.append(a);
-		// Its ⋯, a sibling of the link (as an Equipo row's): pin (live) or the
-		// definitive deletion (archived).
-		{
-			const more = el("button", "rail-agent-more", "⋯");
-			more.type = "button";
-			more.setAttribute("aria-label", `Más acciones de «${c.title}»`);
-			more.setAttribute("aria-haspopup", "menu");
-			more.title = `Más acciones de «${c.title}»`;
-			more.addEventListener("click", () =>
-				openActionMenu({
-					title: c.title,
-					opener: more,
-					items: isArchived
-						? [
-								{
-									id: "delete",
-									label: "Eliminar definitivamente…",
-									kind: "danger",
-									sepBefore: true,
-								},
-							]
-						: [{ id: "pin", label: isPinned ? "Desfijar" : "Fijar arriba" }],
-					onPick: () => {
-						if (isArchived) void deleteFromRail(c);
-						else actions?.pinTopic(c, !isPinned);
-					},
-				}),
-			);
-			li.append(more);
-		}
-		return li;
-	});
+	return row(
+		`c:${c.id}`,
+		[c.title, news, status, current, isArchived, muted, isPinned, afterPinned],
+		() => {
+			const li = el("li", "rail-agent-item");
+			// The line between the pinned and the rest (1 px, --c-border-soft).
+			if (afterPinned) li.classList.add("is-after-pinned");
+			const a = el("a", `rail-row rail-conv${isArchived ? " is-archived" : ""}`);
+			a.href = projectRouteHash({ projectId: p, page: "conversation", conversationId: c.id });
+			a.dataset.conversation = c.id;
+			if (current) a.setAttribute("aria-current", "page");
+			if (news) a.classList.add("has-unread");
+			const text = el("span", "rail-row-text");
+			const title = el("span", "rail-row-title", c.title);
+			title.title = c.title;
+			if (muted || isPinned) {
+				const line = el("span", "rail-row-titleline");
+				line.append(title);
+				if (isPinned) line.append(pinIcon());
+				if (muted) line.append(mutedIcon());
+				text.append(line);
+			} else text.append(title);
+			// Read in the signals' fixed order: what waits, news, who works.
+			const newsWords = news ? el("span", "visually-hidden", ", novedades sin ver") : null;
+			if (newsWords && status?.tone === "busy") text.append(newsWords);
+			if (status) text.append(el("span", `rail-row-sub tone-${status.tone}`, status.label));
+			else if (isArchived) text.append(el("span", "rail-row-sub", "archivada"));
+			if (newsWords && status?.tone !== "busy") text.append(newsWords);
+			a.append(text);
+			a.addEventListener("click", (e) => {
+				if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+				e.preventDefault();
+				navigateProject({ projectId: p, page: "conversation", conversationId: c.id });
+			});
+			li.append(a);
+			// Its ⋯, a sibling of the link (as an Equipo row's): pin (live) or the
+			// definitive deletion (archived).
+			{
+				const more = el("button", "rail-agent-more", "⋯");
+				more.type = "button";
+				more.setAttribute("aria-label", `Más acciones de «${c.title}»`);
+				more.setAttribute("aria-haspopup", "menu");
+				more.title = `Más acciones de «${c.title}»`;
+				more.addEventListener("click", () =>
+					openActionMenu({
+						title: c.title,
+						opener: more,
+						items: isArchived
+							? [
+									{
+										id: "delete",
+										label: "Eliminar definitivamente…",
+										kind: "danger",
+										sepBefore: true,
+									},
+								]
+							: [{ id: "pin", label: isPinned ? "Desfijar" : "Fijar arriba" }],
+						onPick: () => {
+							if (isArchived) void deleteFromRail(c);
+							else actions?.pinTopic(c, !isPinned);
+						},
+					}),
+				);
+				li.append(more);
+			}
+			return li;
+		},
+	);
 }
 
 /** A pinned topic's pushpin (#147), in --c-muted; «, fijado» in its name. */

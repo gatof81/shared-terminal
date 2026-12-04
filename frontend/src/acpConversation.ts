@@ -54,7 +54,7 @@ const noteEl = el("p", "pv-status");
 noteEl.hidden = true;
 // A link to a message that is not in this topic (#147): said above the
 // thread until closed; the topic opens where it is read.
-const linkNote = el("div", "pv-status ps-link-note");
+const linkNote = el("div", "ps-link-note");
 linkNote.setAttribute("role", "status");
 linkNote.hidden = true;
 const linkNoteText = el("span", undefined, "Ese mensaje ya no está en este tema.");
