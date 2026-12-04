@@ -67,8 +67,13 @@ import {
 import { paintProjectSignals, pillText, projectSignals } from "./projectSignals.js";
 import {
 	clear as clearRoute,
+	isHomeAddress,
+	isOverviewAddress,
 	isUnknownAddress,
+	navigateOverview,
 	navigateProject,
+	OVERVIEW_HASH,
+	onAddressWrite,
 	projectRouteHash,
 	type Route,
 	readRoute,
@@ -544,10 +549,12 @@ export function renderSessionList() {
 		active instanceof HTMLElement && sessionList.contains(active)
 			? active.closest<HTMLElement>(".sgroup-head")?.parentElement?.dataset.group
 			: undefined;
+	const overviewFocused = active === overviewRow;
 	sessionList.replaceChildren();
 	// The tree (UX iter3 §1: projects → agents without a project → sessions).
 	renderGroupedSessions();
-	if (focusedId !== undefined) {
+	if (overviewFocused) overviewRow.focus();
+	else if (focusedId !== undefined) {
 		sessionList
 			.querySelector<HTMLElement>(
 				`.session-item[data-session-id="${CSS.escape(focusedId)}"] [data-role="${CSS.escape(focusedRole)}"]`,
@@ -718,6 +725,8 @@ function renderGroupedSessions(): void {
 	});
 	const agents = loose.filter((s) => acpEntry(s.sessionId) !== null);
 	const plain = loose.filter((s) => acpEntry(s.sessionId) === null);
+	sessionList.appendChild(overviewRow);
+	markOverviewRow();
 	sessionList.appendChild(
 		buildGroup({
 			key: PROJECTS_GROUP,
@@ -756,6 +765,63 @@ function renderGroupedSessions(): void {
 }
 
 const PROJECTS_GROUP = "~projects";
+
+/**
+ * «Resumen» (#148): the first row, above Proyectos, with a project row's
+ * shape and no pill (what waits is counted by Pendientes and each project:
+ * one signal per thing). Opens `#/overview`; wide with nothing open, `#/`
+ * already shows it (overviewView.ts), so the row is current there too.
+ */
+const overviewRow = document.createElement("a");
+overviewRow.className = "project-row overview-row";
+overviewRow.href = OVERVIEW_HASH;
+overviewRow.dataset.role = "overview";
+{
+	// In the chevrons' column, so «Resumen» lines up with the sections' titles.
+	const NS = "http://www.w3.org/2000/svg";
+	const icon = document.createElementNS(NS, "svg");
+	icon.setAttribute("viewBox", "0 0 16 16");
+	icon.setAttribute("aria-hidden", "true");
+	icon.classList.add("overview-row-icon");
+	for (const [x, y] of [
+		[2, 2],
+		[9, 2],
+		[2, 9],
+		[9, 9],
+	]) {
+		const r = document.createElementNS(NS, "rect");
+		r.setAttribute("x", String(x));
+		r.setAttribute("y", String(y));
+		r.setAttribute("width", "5");
+		r.setAttribute("height", "5");
+		r.setAttribute("rx", "1");
+		icon.append(r);
+	}
+	const label = document.createElement("span");
+	label.className = "project-row-name";
+	label.textContent = "Resumen";
+	overviewRow.append(icon, label);
+}
+overviewRow.addEventListener("click", (e) => {
+	if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+	e.preventDefault();
+	// Already on screen (wide, nothing open): no entry that changes nothing.
+	if (overviewRow.getAttribute("aria-current") === "page" && !isOverviewAddress()) return;
+	navigateOverview();
+});
+
+function markOverviewRow(): void {
+	const on =
+		isOverviewAddress() ||
+		(window.matchMedia?.("(max-width: 768px)").matches !== true &&
+			isHomeAddress() &&
+			activeSessionId === null);
+	if (on) overviewRow.setAttribute("aria-current", "page");
+	else overviewRow.removeAttribute("aria-current");
+}
+onAddressWrite(markOverviewRow);
+window.addEventListener("popstate", markOverviewRow);
+window.addEventListener("hashchange", markOverviewRow);
 
 /** Proyectos' "+": a new project (projectsView.ts listens). */
 function newProjectButton(): HTMLElement {
@@ -1486,6 +1552,7 @@ export function updateToolbar() {
 		terminalTabs.style.display = "none";
 		terminalContainer.style.display = "none";
 		emptyState.style.display = "flex";
+		markOverviewRow();
 		terminalStateEl.hidden = true;
 		terminalStateEl.replaceChildren();
 		updateTerminalControls();

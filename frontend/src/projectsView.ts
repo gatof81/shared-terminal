@@ -59,6 +59,7 @@ import {
 } from "./api.js";
 import { confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
 import {
 	clearProjects,
 	currentProject,
@@ -181,6 +182,7 @@ async function loadProjects(): Promise<void> {
 	repaintSettings();
 	repaintLibrary();
 	renderRecents();
+	repaintOverview();
 }
 
 // ── Sidebar ─────────────────────────────────────────────────────────────────
@@ -917,6 +919,7 @@ export function startProjects(): void {
 	startInbox();
 	mountRecents();
 	sync();
+	startOverview();
 	if (pollTimer) clearInterval(pollTimer);
 	pollTimer = setInterval(() => {
 		if (active && isLoggedIn() && document.visibilityState === "visible") void loadProjects();
@@ -950,6 +953,7 @@ export function resetProjects(): void {
 	entryDepth = null;
 	homeFocus = null;
 	hidePage();
+	resetOverview();
 	renderSection();
 	renderRecents();
 }

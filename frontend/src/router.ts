@@ -324,6 +324,47 @@ export function readProjectRoute(): ProjectRoute | null {
 	return parseProjectRoute(window.location.hash);
 }
 
+// ── Resumen (#148) ──────────────────────────────────────────────────────────
+
+/**
+ * `#/overview`: Resumen as a page of its own — a phone's (its home stays the
+ * list, O-1) and a wide screen's with a session open. Wide with nothing
+ * open, `#/` shows it in the empty area without an address of its own. Like
+ * a project page, it is shown OVER the session underneath: `current` keeps
+ * naming that session and the session listeners are told nothing.
+ */
+export const OVERVIEW_HASH = "#/overview";
+
+export function isOverviewAddress(): boolean {
+	return window.location.hash === OVERVIEW_HASH;
+}
+
+let overviewFromHome = false;
+/** Whether the last `#/overview` pushed was pushed from the home's address. */
+export function overviewPushedFromHome(): boolean {
+	return overviewFromHome;
+}
+
+/**
+ * Wide, Resumen in the empty area of `#/`: before one of its links leaves
+ * it, that entry becomes Resumen's own address, so Back from where the link
+ * led returns to Resumen — not to `#/`, which then shows the session the
+ * link opened (Herramientas opens the agent's). In place: no listener is told.
+ */
+export function claimHomeForOverview(): void {
+	if (!isHomeAddress()) return;
+	history.replaceState(history.state, "", bare() + OVERVIEW_HASH);
+}
+
+/** Show Resumen: a new history entry (Back returns). */
+export function navigateOverview(): void {
+	if (isOverviewAddress()) return;
+	overviewFromHome = isHomeAddress();
+	historyNav = false;
+	history.pushState({ st: { n: depth() + 1 } }, "", bare() + OVERVIEW_HASH);
+	for (const l of writeListeners) l();
+}
+
 // ── History ─────────────────────────────────────────────────────────────────
 
 interface OurState {
@@ -381,7 +422,7 @@ export function navigate(route: Route | null, opts: { replace?: boolean } = {}):
 	// reading for that session. `current` still follows, so leaving the
 	// page lands on the session as it is now. A push is a choice the
 	// person made (a view) and leaves the page.
-	if (opts.replace && projectPageShown()) return;
+	if (opts.replace && (projectPageShown() || isOverviewAddress())) return;
 	// The phone's home (the list) the same way: only the person's choice
 	// leaves it (a push, `leaveHome` in viewSwitch.ts) — a poll re-opening
 	// the session underneath must not take the list away.
@@ -406,6 +447,7 @@ export function isHomeAddress(): boolean {
 	return (
 		readRoute() === null &&
 		readProjectRoute() === null &&
+		!isOverviewAddress() &&
 		!window.location.hash.startsWith("#session=")
 	);
 }
@@ -417,7 +459,10 @@ export function isHomeAddress(): boolean {
  */
 export function isUnknownAddress(): boolean {
 	return (
-		window.location.hash.startsWith("#/") && readRoute() === null && readProjectRoute() === null
+		window.location.hash.startsWith("#/") &&
+		readRoute() === null &&
+		readProjectRoute() === null &&
+		!isOverviewAddress()
 	);
 }
 
@@ -560,7 +605,7 @@ export function onRoute(listener: Listener): void {
 function emit(source: RouteSource): void {
 	// A project page went up over the session: nothing for the session's
 	// listeners, and `current` keeps naming the session underneath.
-	if (projectRoutesOn && readProjectRoute() !== null) return;
+	if (projectRoutesOn && (readProjectRoute() !== null || isOverviewAddress())) return;
 	const route = readRoute();
 	// Our own writes (navigate) set `current` first; a Back/Forward lands
 	// on an entry we wrote earlier and must be applied even though its

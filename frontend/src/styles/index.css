@@ -41,5 +41,7 @@
 @import "./shared.css";
 /* Search, saved messages (#147, design #141). */
 @import "./search.css";
+/* Resumen (#148): a page over the session, or the wide empty area. */
+@import "./overview.css";
 /* Motion (#123, DESIGN.md §12): last, over every surface it animates. */
 @import "./motion.css";

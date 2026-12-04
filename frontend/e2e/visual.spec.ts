@@ -7,6 +7,7 @@ import {
 	PROJECT_IDS,
 	PROJECT_SESSION_IDS,
 	solidPng,
+	USERS,
 } from "./mockBackend.js";
 
 /**
@@ -146,6 +147,20 @@ test.describe("visual", () => {
 		await expect(page.locator("#auth-view")).toBeVisible();
 		await shot(page, "login");
 		void app;
+	});
+
+	test("Resumen (admin)", async ({ app, page }) => {
+		USERS.alice!.isAdmin = true;
+		try {
+			await app.login("alice");
+			if (app.mobile) await page.locator("#session-list a.overview-row").click();
+			await expect(page.locator(".ov-facts")).toBeVisible();
+			await expect(page.locator(".ov-waits")).toHaveText("Nada te espera.");
+			await expect(page.locator(".ov-group-tasks").first()).not.toBeEmpty();
+			await shot(page, "overview");
+		} finally {
+			USERS.alice!.isAdmin = false;
+		}
 	});
 
 	test("terminal", async ({ app, page }) => {

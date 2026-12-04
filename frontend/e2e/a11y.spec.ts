@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { CONV_IDS, PROJECT_IDS, PROJECT_SESSION_IDS, SESSION_IDS } from "./mockBackend.js";
+import { CONV_IDS, PROJECT_IDS, PROJECT_SESSION_IDS, SESSION_IDS, USERS } from "./mockBackend.js";
 
 /**
  * Accessibility sweep (UX audit A1–A4): axe-core over the main views, in
@@ -175,6 +175,19 @@ test.describe("accessibility — axe on the main views", () => {
 		await expectClean(page, "conflict", [".tb-detail"]);
 	});
 
+	test("Resumen, with the server's state (admin)", async ({ app, page }) => {
+		USERS.alice!.isAdmin = true;
+		try {
+			await app.login("alice");
+			if (app.mobile) await page.locator("#session-list a.overview-row").click();
+			await expect(page.locator(".ov-group").first()).toBeVisible();
+			await expect(page.locator(".ov-facts")).toBeVisible();
+			await expectClean(page, "Resumen");
+		} finally {
+			USERS.alice!.isAdmin = false;
+		}
+	});
+
 	test("sidebar tree and a project page", async ({ app, backend, page }) => {
 		backend.enableProjects();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
@@ -184,7 +197,7 @@ test.describe("accessibility — axe on the main views", () => {
 		await page.goto(`/#/sessions/${SESSION_IDS.running}`);
 		await app.openSidebar();
 		await expect(app.sessionRow("scratch")).toBeVisible();
-		await expect(page.locator("a.project-row")).toBeVisible();
+		await expect(page.locator("a.project-row[data-project-id]")).toBeVisible();
 		await expectClean(page, "sidebar");
 	});
 

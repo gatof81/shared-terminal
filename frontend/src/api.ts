@@ -1152,7 +1152,8 @@ export interface AdminStats {
 		responses4xxSinceBoot: number;
 		responses5xxSinceBoot: number;
 	};
-	db: { callsSinceBoot: number };
+	/** `walBytes`: the database's write-ahead log, a warning past 64 MiB (a checkpoint that failed). */
+	db: { callsSinceBoot: number; walBytes?: number };
 	// #270: aggregate live CPU/RAM across running sessions + the bounds
 	// the "Edit caps" form needs to know about. `limits` carries the
 	// per-session min/max/default the backend will validate against, so
