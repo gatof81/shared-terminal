@@ -1,45 +1,59 @@
 /**
- * acp/search.ts — Release 3 (#147): search over the person's messages and
- * what the person saved or pinned. Owner-only (the routes refuse an agent's
+ * acp/search.ts — Release 3 (#147, design #141 search.md): the global search
+ * (topics, tasks, messages, files), the search inside a topic and the
+ * person's saved messages. Owner-only (the routes refuse an agent's
  * credential).
  *
- * SEARCH runs on v40's FTS5 index (`agent_messages_fts`, db.ts): the MATCH
- * yields rowids, newest first, and each one is joined to `agent_messages` by
- * its primary key, where the owner — and the project or topic asked for — is
- * checked. The index knows nothing of owners: a filter is never left to it.
- * Each filter is its own statement text (never `? IS NULL OR col = ?`).
- * Pages go by recency with `before=<id>`; there is no total (it would read
- * every match).
+ * GROUPS, always in this order: topics · tasks · messages · files. Each one
+ * newest first (a topic by its last activity, a task by its last update, a
+ * message by its creation, a file by its upload), with its own `total` and
+ * its own cursor: the first answer carries every group's first page, and
+ * "Ver N más" asks one group (`type`) from its cursor.
+ *
+ * MATCHING: case and accents never matter, in every group. Messages go by
+ * v40's FTS5 index (`unicode61 remove_diacritics 2`): the MATCH yields
+ * rowids, newest first, and each one is joined to `agent_messages` by its
+ * primary key, where owner / project / archived are checked — the index
+ * knows nothing of owners, a filter is never left to it. Topic and task
+ * titles and file names are small tables: the owner's rows are read and
+ * matched here, folded like the Library (`fold`: NFD without marks,
+ * lowercase); every term must appear (a substring).
  *
  * The person's text never reaches MATCH as syntax: `ftsQuery` turns it into
- * quoted terms (FTS5 strings, `"` doubled), all required, the last one a
- * prefix. No operator, column filter or NEAR can be written from outside.
+ * quoted terms (FTS5 strings, `"` doubled), all required, each a prefix.
  *
- * Snippets carry their highlights as U+0002 … U+0003 around each match —
- * never markup: the client builds DOM with textContent, as everywhere else.
+ * SNIPPETS are `{text, matches: [[start, end], …]}`: plain text and the
+ * ranges (UTF-16 offsets, end exclusive) of what matched IN THAT TEXT — the
+ * original, never the folded one, whose lengths differ. The client builds
+ * the bold with nodes; nothing here is markup.
  *
- * MARKS (`message_marks`): `saved` (a personal list across projects) and
- * `pinned` (in the message's topic, at most PINS_PER_TOPIC, checked in the
- * INSERT itself). Setting or clearing is idempotent; every change goes out
- * on /ws/acp as `{type: "mark"}`.
+ * SCOPE (`archived`): by default only live content — topics not archived in
+ * live projects and their messages, tasks and files of live projects, and,
+ * with no project chosen, direct messages and files (they are current). With
+ * `archived`, also archived topics and projects and the Archive (a project's
+ * messages outside any topic); each such result says `archived: true`.
  */
 
 import { dbQuery } from "../db.js";
 import type { AcpAgents } from "./agents.js";
 
-export const SEARCH_PAGE = 30;
-export const SAVED_PAGE = 50;
-export const PINS_PER_TOPIC = 20;
+export const QUERY_MIN = 2;
 export const QUERY_MAX = 200;
-/** Terms of one query at most (each one is a lookup in the index). */
+export const GROUPS = ["topics", "tasks", "messages", "files"] as const;
+export type Group = (typeof GROUPS)[number];
+/** The first answer's page per group (search.md §1: 3, or 5 for messages). */
+export const FIRST_PAGE: Record<Group, number> = { topics: 3, tasks: 3, messages: 5, files: 3 };
+/** A "Ver N más" page, at most. */
+export const MORE_PAGE_MAX = 50;
+/** Messages are counted up to this (each one counted is a match read). */
+export const MESSAGE_TOTAL_CAP = 1000;
+/** Matches in one topic returned to its search bar, newest kept. */
+export const TOPIC_HITS_MAX = 500;
+export const SAVED_PAGE = 50;
+/** Terms of one query at most. */
 const TERMS_MAX = 12;
-/** Characters of a message shown in a saved/pinned row. */
+/** Characters of a message shown in a saved row. */
 const EXCERPT = 280;
-export const MARK_KINDS = ["saved", "pinned"] as const;
-export type MarkKind = (typeof MARK_KINDS)[number];
-
-export const HIT_OPEN = "\u0002";
-export const HIT_CLOSE = "\u0003";
 
 export class SearchError extends Error {
 	constructor(
@@ -50,261 +64,580 @@ export class SearchError extends Error {
 	}
 }
 
+// ── Folding and ranges ─────────────────────────────────────────────────────
+
+/** As the Library compares (acp/shared.ts): no accents, lowercase. */
+export const fold = (s: string): string =>
+	s
+		.normalize("NFD")
+		.replace(/\p{M}+/gu, "")
+		.toLowerCase();
+
+/** The person's terms: pieces with a letter or digit, at most TERMS_MAX. */
+export function termsOf(text: string): string[] {
+	return (
+		text
+			.normalize("NFC")
+			.split(/\s+/)
+			// `"--"` matches nothing and would silently empty the whole AND.
+			.filter((t) => /[\p{L}\p{N}]/u.test(t))
+			.slice(0, TERMS_MAX)
+	);
+}
+
+export type Snippet = { text: string; matches: Array<[number, number]> };
+
+/**
+ * Where every folded term occurs in `text`, as ranges of the ORIGINAL text,
+ * or null when a term is missing (every term must appear). Each code point
+ * is folded on its own and remembered with its span, so a range starts and
+ * ends on whole characters; a mark that folds to nothing (a combining
+ * accent) stays inside the range of the letter it follows.
+ */
+export function foldedMatches(text: string, terms: string[]): Snippet["matches"] | null {
+	let folded = "";
+	const from: number[] = []; // folded unit → original start
+	const to: number[] = []; // folded unit → original end
+	let i = 0;
+	for (const cp of text) {
+		const f = fold(cp);
+		const end = i + cp.length;
+		folded += f;
+		for (let k = 0; k < f.length; k++) {
+			from.push(i);
+			to.push(end);
+		}
+		if (f.length === 0 && to.length > 0) to[to.length - 1] = end;
+		i = end;
+	}
+	const ranges: Array<[number, number]> = [];
+	for (const t of terms) {
+		const ft = fold(t);
+		if (!ft) continue;
+		let at = folded.indexOf(ft);
+		if (at < 0) return null;
+		while (at >= 0) {
+			ranges.push([from[at] as number, to[at + ft.length - 1] as number]);
+			at = folded.indexOf(ft, at + ft.length);
+		}
+	}
+	return merge(ranges);
+}
+
+function merge(ranges: Array<[number, number]>): Array<[number, number]> {
+	ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+	const out: Array<[number, number]> = [];
+	for (const r of ranges) {
+		const last = out.at(-1);
+		if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+		else out.push([r[0], r[1]]);
+	}
+	return out;
+}
+
+// FTS5's snippet() marks: private-use characters (U+E000 / U+E001).
+const OPEN = "";
+const CLOSE = "";
+const MARKS_RE = /[]/g;
+
+/**
+ * snippet()'s output (marks around each match) as `{text, matches}`. A
+ * stored text that held a mark itself leaves them unbalanced: then the
+ * text without marks and no ranges, never a range in the wrong place.
+ */
+export function snippetOf(marked: string): Snippet {
+	let text = "";
+	const matches: Array<[number, number]> = [];
+	let open = -1;
+	for (const ch of marked) {
+		if (ch === OPEN) {
+			if (open >= 0) return { text: marked.replace(MARKS_RE, ""), matches: [] };
+			open = text.length;
+		} else if (ch === CLOSE) {
+			if (open < 0) return { text: marked.replace(MARKS_RE, ""), matches: [] };
+			matches.push([open, text.length]);
+			open = -1;
+		} else text += ch;
+	}
+	return open >= 0 ? { text, matches: [] } : { text, matches: merge(matches) };
+}
+
 /**
  * The FTS5 query for what the person typed, or null when it has nothing to
- * search. Every whitespace-separated piece becomes one quoted string (an
- * FTS5 phrase of whatever tokens unicode61 finds in it); the last one is a
- * prefix when it is at least two characters — a one-letter prefix would
- * expand to a large part of the vocabulary.
+ * search: every term a quoted string (an FTS5 phrase of whatever tokens
+ * unicode61 finds in it) and a prefix — "grabac" finds "grabación".
  */
 export function ftsQuery(text: string): string | null {
-	const terms = text
-		.normalize("NFC")
-		.split(/\s+/)
-		// Only pieces with a letter or digit: `"--"` matches nothing and would
-		// silently empty the whole AND.
-		.filter((t) => /[\p{L}\p{N}]/u.test(t))
-		.slice(0, TERMS_MAX);
+	const terms = termsOf(text);
 	if (terms.length === 0) return null;
-	return terms
-		.map((t, i) => {
-			const q = `"${t.replace(/"/g, '""')}"`;
-			return i === terms.length - 1 && [...t].length >= 2 ? `${q}*` : q;
-		})
-		.join(" ");
+	return terms.map((t) => `"${t.replace(/"/g, '""')}"*`).join(" ");
+}
+
+// ── Rows ────────────────────────────────────────────────────────────────────
+
+interface TopicRow {
+	id: string;
+	project_id: string;
+	project_name: string;
+	title: string;
+	last_activity_at: string;
+	archived_at: string | null;
+	project_archived_at: string | null;
+}
+interface TaskRow {
+	id: number;
+	project_id: string;
+	project_name: string;
+	title: string;
+	status: string;
+	blocked: number;
+	updated_at: string;
+	project_archived_at: string | null;
+}
+interface FileRow {
+	id: number;
+	project_id: string | null;
+	project_name: string | null;
+	name: string;
+	mime: string;
+	size: number;
+	author_name: string | null;
+	conversation_id: string | null;
+	conversation_title: string | null;
+	created_at: string;
+	project_archived_at: string | null;
+}
+interface HitRow {
+	id: number;
+	project_id: string | null;
+	project_name: string | null;
+	conversation_id: string | null;
+	conversation_title: string | null;
+	archived: number;
+	from_id: string;
+	to_id: string;
+	kind: string;
+	created_at: string;
+	body_snippet: string | null;
+	result_snippet: string | null;
+}
+interface SavedRow {
+	message_id: number;
+	saved_at: string;
+	project_id: string | null;
+	conversation_id: string | null;
+	conversation_title: string | null;
+	exists_: number;
+	from_id: string | null;
+	to_id: string | null;
+	created_at: string | null;
+	body: string | null;
+	result: string | null;
 }
 
 export interface SearchScope {
 	projectId?: string;
-	conversationId?: string;
+	archived: boolean;
+}
+export type GroupPage<T> = { items: T[]; total: number; next: string | null };
+
+// ── Views ───────────────────────────────────────────────────────────────────
+
+function topicView(t: TopicRow, s: Snippet) {
+	return {
+		id: t.id,
+		projectId: t.project_id,
+		projectName: t.project_name,
+		title: s,
+		lastActivityAt: t.last_activity_at,
+		archived: t.archived_at !== null || t.project_archived_at !== null,
+	};
 }
 
-interface HitRow {
-	id: number;
-	project_id: string | null;
-	conversation_id: string | null;
-	conversation_title: string | null;
-	conversation_archived_at: string | null;
-	from_id: string;
-	to_id: string;
-	kind: string;
-	state: string;
-	created_at: string;
-	finished_at: string | null;
-	body_snippet: string | null;
-	result_snippet: string | null;
+function taskView(t: TaskRow, s: Snippet) {
+	return {
+		id: t.id,
+		projectId: t.project_id,
+		projectName: t.project_name,
+		/** "#id title" with its matches. */
+		title: s,
+		status: t.status,
+		blocked: Boolean(t.blocked),
+		updatedAt: t.updated_at,
+		archived: t.project_archived_at !== null,
+	};
 }
 
-interface MarkRow {
-	message_id: number;
-	kind: MarkKind;
-	marked_at: string;
-	project_id: string | null;
-	conversation_id: string | null;
-	conversation_title: string | null;
-	from_id: string;
-	to_id: string;
-	created_at: string;
-	body: string;
-	result: string | null;
+function fileView(f: FileRow, s: Snippet) {
+	return {
+		id: f.id,
+		projectId: f.project_id,
+		projectName: f.project_name,
+		name: s,
+		mime: f.mime,
+		size: f.size,
+		/** The agent that shared it; null = the person. */
+		author: f.author_name,
+		conversationId: f.conversation_id,
+		conversationTitle: f.conversation_title,
+		createdAt: f.created_at,
+		archived: f.project_archived_at !== null,
+	};
 }
 
-const markView = (r: MarkRow) => ({
-	messageId: r.message_id,
-	kind: r.kind,
-	markedAt: r.marked_at,
-	projectId: r.project_id,
-	conversationId: r.conversation_id,
-	conversationTitle: r.conversation_title,
-	from: r.from_id,
-	to: r.to_id,
-	createdAt: r.created_at,
-	excerpt: r.body,
-	resultExcerpt: r.result,
-});
-export type MarkView = ReturnType<typeof markView>;
+function messageView(h: HitRow) {
+	const result = h.result_snippet === null ? null : snippetOf(h.result_snippet);
+	const inResult = result !== null && result.matches.length > 0;
+	return {
+		id: h.id,
+		projectId: h.project_id,
+		projectName: h.project_name,
+		conversationId: h.conversation_id,
+		conversationTitle: h.conversation_title,
+		archived: Boolean(h.archived),
+		from: h.from_id,
+		to: h.to_id,
+		kind: h.kind,
+		createdAt: h.created_at,
+		/** `result`: the words matched are the agent's answer (its author is `to`). */
+		in: inResult ? ("result" as const) : ("body" as const),
+		snippet: inResult && result ? result : snippetOf(h.body_snippet ?? ""),
+	};
+}
 
-// What a saved/pinned row shows, read by the message's primary key.
-const MARK_COLUMNS = `k.message_id, k.kind, k.created_at AS marked_at, m.project_id, m.conversation_id,
-	c.title AS conversation_title, m.from_id, m.to_id, m.created_at,
-	substr(m.body, 1, ${EXCERPT}) AS body, substr(m.result_text, 1, ${EXCERPT}) AS result`;
-const MARK_JOIN = `JOIN agent_messages m ON m.id = k.message_id
-	LEFT JOIN conversations c ON c.id = m.conversation_id AND c.owner_user_id = m.owner_user_id`;
+function savedView(r: SavedRow) {
+	return {
+		messageId: r.message_id,
+		savedAt: r.saved_at,
+		projectId: r.project_id,
+		conversationId: r.conversation_id,
+		conversationTitle: r.conversation_title,
+		/** false: deleted since («Este mensaje ya no existe»). */
+		exists: Boolean(r.exists_),
+		from: r.from_id,
+		to: r.to_id,
+		createdAt: r.created_at,
+		excerpt: r.body,
+		resultExcerpt: r.result,
+	};
+}
+
+/** Matches of a list read whole (titles, names), paged by offset. */
+function pageOf<R, T>(
+	rows: R[],
+	textOf: (r: R) => string,
+	terms: string[],
+	offset: number,
+	limit: number,
+	view: (r: R, s: Snippet) => T,
+): GroupPage<T> {
+	const hits: T[] = [];
+	for (const r of rows) {
+		const text = textOf(r);
+		const matches = foldedMatches(text, terms);
+		if (matches) hits.push(view(r, { text, matches }));
+	}
+	const items = hits.slice(offset, offset + limit);
+	const end = offset + items.length;
+	return { items, total: hits.length, next: end < hits.length ? String(end) : null };
+}
+
+// ── The search ─────────────────────────────────────────────────────────────
 
 export class AcpSearch {
 	constructor(private readonly acp: AcpAgents) {}
 
+	/** Every group's first page (search.md §1). */
+	async searchAll(owner: string, text: string, scope: SearchScope) {
+		await this.checkScope(owner, scope);
+		const terms = termsOrThrow(text);
+		const [topics, tasks, messages, files] = await Promise.all([
+			this.topics(owner, terms, scope, 0, FIRST_PAGE.topics),
+			this.tasks(owner, terms, scope, 0, FIRST_PAGE.tasks),
+			this.messages(owner, text, scope, null, FIRST_PAGE.messages),
+			this.files(owner, terms, scope, 0, FIRST_PAGE.files),
+		]);
+		return { topics, tasks, messages, files };
+	}
+
 	/**
-	 * One page of the owner's messages matching `text`, newest first, older
-	 * than `before`. `next` is the cursor of the following page (null: none).
-	 * A project or topic that is not the owner's is a 404 (as everywhere).
+	 * One group's next page ("Ver N más"); `cursor` is that group's `next`.
+	 * A later messages page carries no total (`total: -1`): the client keeps
+	 * the first one's.
 	 */
-	async search(
+	async searchGroup(
+		owner: string,
+		text: string,
+		scope: SearchScope,
+		group: Group,
+		cursor: string,
+		limit: number,
+	) {
+		await this.checkScope(owner, scope);
+		const terms = termsOrThrow(text);
+		const n = /^\d{1,15}$/.test(cursor) ? Number(cursor) : -1;
+		if (n < 0 || (group === "messages" && n === 0)) throw new SearchError(400, "invalid-cursor");
+		switch (group) {
+			case "topics":
+				return this.topics(owner, terms, scope, n, limit);
+			case "tasks":
+				return this.tasks(owner, terms, scope, n, limit);
+			case "files":
+				return this.files(owner, terms, scope, n, limit);
+			case "messages":
+				return this.messages(owner, text, scope, n, limit);
+		}
+	}
+
+	/**
+	 * Every message of a topic matching `text`, oldest first, for the topic's
+	 * search bar: the newest TOPIC_HITS_MAX (`truncated` past them) and the
+	 * total. Archived or not: it is that topic. The caller proved the topic
+	 * is the owner's.
+	 */
+	async inTopic(owner: string, conversationId: string, text: string) {
+		const match = ftsQuery(text);
+		if (match === null) throw new SearchError(400, "invalid-query");
+		const from = `agent_messages_fts f JOIN agent_messages m ON m.id = f.rowid
+			WHERE agent_messages_fts MATCH ? AND m.owner_user_id = ? AND m.conversation_id = ?`;
+		const r = await dbQuery<{ id: number }>(
+			`SELECT m.id FROM ${from} ORDER BY f.rowid DESC LIMIT ?`,
+			[match, owner, conversationId, TOPIC_HITS_MAX + 1],
+		);
+		const truncated = r.results.length > TOPIC_HITS_MAX;
+		const ids = r.results.slice(0, TOPIC_HITS_MAX).map((x) => x.id);
+		let total = ids.length;
+		if (truncated) {
+			const c = await dbQuery<{ n: number }>(`SELECT COUNT(*) AS n FROM ${from}`, [
+				match,
+				owner,
+				conversationId,
+			]);
+			total = Number(c.results[0]?.n ?? ids.length);
+		}
+		return { ids: ids.reverse(), total, truncated };
+	}
+
+	private async checkScope(owner: string, scope: SearchScope): Promise<void> {
+		if (scope.projectId !== undefined && !(await this.acp.ownsProject(owner, scope.projectId)))
+			throw new SearchError(404, "project-not-found");
+	}
+
+	private async topics(
+		owner: string,
+		terms: string[],
+		scope: SearchScope,
+		offset: number,
+		limit: number,
+	): Promise<GroupPage<ReturnType<typeof topicView>>> {
+		const where = [
+			"c.owner_user_id = ?",
+			...(scope.projectId !== undefined ? ["c.project_id = ?"] : []),
+			...(scope.archived ? [] : ["c.archived_at IS NULL", "p.archived_at IS NULL"]),
+		];
+		const r = await dbQuery<TopicRow>(
+			`SELECT c.id, c.project_id, p.name AS project_name, c.title, c.last_activity_at, c.archived_at,
+				p.archived_at AS project_archived_at
+			 FROM conversations c JOIN projects p ON p.project_id = c.project_id
+			 WHERE ${where.join(" AND ")} ORDER BY c.last_activity_at DESC, c.id`,
+			[owner, ...(scope.projectId !== undefined ? [scope.projectId] : [])],
+		);
+		return pageOf(r.results, (t) => t.title, terms, offset, limit, topicView);
+	}
+
+	private async tasks(
+		owner: string,
+		terms: string[],
+		scope: SearchScope,
+		offset: number,
+		limit: number,
+	): Promise<GroupPage<ReturnType<typeof taskView>>> {
+		const where = [
+			"t.owner_user_id = ?",
+			...(scope.projectId !== undefined ? ["t.project_id = ?"] : []),
+			...(scope.archived ? [] : ["p.archived_at IS NULL"]),
+		];
+		const r = await dbQuery<TaskRow>(
+			`SELECT t.id, t.project_id, p.name AS project_name, t.title, t.status,
+				t.blocked_reason IS NOT NULL AS blocked, t.updated_at, p.archived_at AS project_archived_at
+			 FROM tasks t JOIN projects p ON p.project_id = t.project_id
+			 WHERE ${where.join(" AND ")} ORDER BY t.updated_at DESC, t.id DESC`,
+			[owner, ...(scope.projectId !== undefined ? [scope.projectId] : [])],
+		);
+		// "#131 Desplegar…": the id is part of what matches and of what is shown.
+		return pageOf(r.results, (t) => `#${t.id} ${t.title}`, terms, offset, limit, taskView);
+	}
+
+	private async files(
+		owner: string,
+		terms: string[],
+		scope: SearchScope,
+		offset: number,
+		limit: number,
+	): Promise<GroupPage<ReturnType<typeof fileView>>> {
+		// Direct files (no project) only with no project chosen, like direct messages.
+		const where = [
+			"s.owner_user_id = ?",
+			"s.deleted_at IS NULL",
+			...(scope.projectId !== undefined ? ["s.project_id = ?"] : []),
+			...(scope.archived ? [] : ["(s.project_id IS NULL OR p.archived_at IS NULL)"]),
+		];
+		const r = await dbQuery<FileRow>(
+			`SELECT s.id, s.project_id, p.name AS project_name, s.name, s.mime, s.size, s.author_name,
+				s.conversation_id, c.title AS conversation_title, s.created_at, p.archived_at AS project_archived_at
+			 FROM shared_files s
+			 LEFT JOIN projects p ON p.project_id = s.project_id
+			 LEFT JOIN conversations c ON c.id = s.conversation_id AND c.owner_user_id = s.owner_user_id
+			 WHERE ${where.join(" AND ")} ORDER BY s.id DESC`,
+			[owner, ...(scope.projectId !== undefined ? [scope.projectId] : [])],
+		);
+		return pageOf(r.results, (f) => f.name, terms, offset, limit, fileView);
+	}
+
+	private async messages(
 		owner: string,
 		text: string,
 		scope: SearchScope,
 		before: number | null,
-		limit = SEARCH_PAGE,
-	) {
+		limit: number,
+	): Promise<GroupPage<ReturnType<typeof messageView>> & { totalCapped: boolean }> {
 		const match = ftsQuery(text);
 		if (match === null) throw new SearchError(400, "invalid-query");
-		let filter = "";
-		const params: unknown[] = [match, before ?? Number.MAX_SAFE_INTEGER, owner];
-		if (scope.conversationId !== undefined) {
-			const c = await dbQuery("SELECT 1 FROM conversations WHERE owner_user_id = ? AND id = ?", [
-				owner,
-				scope.conversationId,
-			]);
-			if (c.results.length === 0) throw new SearchError(404, "conversation-not-found");
-			filter = "AND m.conversation_id = ?";
-			params.push(scope.conversationId);
-		} else if (scope.projectId !== undefined) {
-			if (!(await this.acp.ownsProject(owner, scope.projectId)))
-				throw new SearchError(404, "project-not-found");
-			filter = "AND m.project_id = ?";
+		// All checked on the row reached by primary key, never in the index.
+		const where = ["m.owner_user_id = ?"];
+		const params: unknown[] = [owner];
+		if (scope.projectId !== undefined) {
+			where.push("m.project_id = ?");
 			params.push(scope.projectId);
+			if (!scope.archived)
+				where.push(
+					"m.conversation_id IS NOT NULL AND c.archived_at IS NULL AND p.archived_at IS NULL",
+				);
+		} else if (!scope.archived) {
+			// Direct messages (no project) are current; a project's are live only
+			// in a live topic of a live project.
+			where.push(
+				"(m.project_id IS NULL OR (m.conversation_id IS NOT NULL AND c.archived_at IS NULL AND p.archived_at IS NULL))",
+			);
 		}
-		params.push(limit);
-		// One snippet per column: which one holds the match says whose words
-		// matched (the message, or the agent's answer to it).
-		const r = await dbQuery<HitRow>(
-			`SELECT m.id, m.project_id, m.conversation_id, c.title AS conversation_title,
-				c.archived_at AS conversation_archived_at, m.from_id, m.to_id, m.kind, m.state,
-				m.created_at, m.finished_at,
-				snippet(agent_messages_fts, 0, char(2), char(3), '…', 16) AS body_snippet,
-				snippet(agent_messages_fts, 1, char(2), char(3), '…', 16) AS result_snippet
-			 FROM agent_messages_fts f
-			 JOIN agent_messages m ON m.id = f.rowid
-			 LEFT JOIN conversations c ON c.id = m.conversation_id AND c.owner_user_id = m.owner_user_id
-			 WHERE agent_messages_fts MATCH ? AND f.rowid < ? AND m.owner_user_id = ? ${filter}
-			 ORDER BY f.rowid DESC LIMIT ?`,
-			params,
+		const from = `agent_messages_fts f
+			JOIN agent_messages m ON m.id = f.rowid
+			LEFT JOIN conversations c ON c.id = m.conversation_id AND c.owner_user_id = m.owner_user_id
+			LEFT JOIN projects p ON p.project_id = m.project_id`;
+		const cond = `agent_messages_fts MATCH ? AND ${where.join(" AND ")}`;
+		const [page, count] = await Promise.all([
+			dbQuery<HitRow>(
+				// One snippet per column: which one holds the match says whose words
+				// matched (the message, or the agent's answer to it).
+				`SELECT m.id, m.project_id, p.name AS project_name, m.conversation_id, c.title AS conversation_title,
+					(c.archived_at IS NOT NULL OR p.archived_at IS NOT NULL
+						OR (m.project_id IS NOT NULL AND m.conversation_id IS NULL)) AS archived,
+					m.from_id, m.to_id, m.kind, m.created_at,
+					snippet(agent_messages_fts, 0, char(57344), char(57345), '…', 24) AS body_snippet,
+					snippet(agent_messages_fts, 1, char(57344), char(57345), '…', 24) AS result_snippet
+				 FROM ${from} WHERE ${cond} AND f.rowid < ? ORDER BY f.rowid DESC LIMIT ?`,
+				[match, ...params, before ?? Number.MAX_SAFE_INTEGER, limit],
+			),
+			// Only the first page counts (bounded at the cap).
+			before === null
+				? dbQuery<{ n: number }>(
+						`SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${from} WHERE ${cond} LIMIT ${MESSAGE_TOTAL_CAP + 1})`,
+						[match, ...params],
+					)
+				: Promise.resolve(null),
+		]);
+		const items = page.results.map(messageView);
+		const n = count ? Number(count.results[0]?.n ?? 0) : -1;
+		const last = items.at(-1);
+		return {
+			items,
+			total: n < 0 ? -1 : Math.min(n, MESSAGE_TOTAL_CAP),
+			totalCapped: n > MESSAGE_TOTAL_CAP,
+			next: items.length === limit && last ? String(last.id) : null,
+		};
+	}
+
+	// ── Saved messages ─────────────────────────────────────────────────────
+
+	/** Saves the owner's message; idempotent (`created: false` when it already was). */
+	async save(owner: string, messageId: number): Promise<{ created: boolean }> {
+		const r = await dbQuery(
+			`INSERT INTO saved_messages (owner_user_id, message_id, project_id, conversation_id)
+			 SELECT m.owner_user_id, m.id, m.project_id, m.conversation_id FROM agent_messages m
+			 WHERE m.owner_user_id = ? AND m.id = ?
+			 ON CONFLICT DO NOTHING RETURNING message_id`,
+			[owner, messageId],
 		);
-		const results = r.results.map((h) => {
-			const inResult = h.result_snippet?.includes(HIT_OPEN) === true;
-			return {
-				id: h.id,
-				projectId: h.project_id,
-				conversationId: h.conversation_id,
-				conversationTitle: h.conversation_title,
-				archived: h.conversation_archived_at !== null,
-				from: h.from_id,
-				to: h.to_id,
-				kind: h.kind,
-				state: h.state,
-				createdAt: h.created_at,
-				finishedAt: h.finished_at,
-				// `result`: the words matched are the agent's answer (from `to`).
-				in: inResult ? ("result" as const) : ("body" as const),
-				snippet: (inResult ? h.result_snippet : h.body_snippet) ?? "",
-			};
-		});
-		const last = results.at(-1);
-		return { results, next: results.length === limit && last ? last.id : null };
+		if (r.results.length > 0) {
+			this.acp.emit(owner, { type: "saved", messageId, saved: true });
+			return { created: true };
+		}
+		const had = await dbQuery(
+			"SELECT 1 FROM saved_messages WHERE owner_user_id = ? AND message_id = ?",
+			[owner, messageId],
+		);
+		if (had.results.length > 0) return { created: false };
+		throw new SearchError(404, "message-not-found");
+	}
+
+	/** Unsaves; idempotent — also for a message that no longer exists. */
+	async unsave(owner: string, messageId: number): Promise<void> {
+		const r = await dbQuery(
+			"DELETE FROM saved_messages WHERE owner_user_id = ? AND message_id = ? RETURNING message_id",
+			[owner, messageId],
+		);
+		if (r.results.length > 0) this.acp.emit(owner, { type: "saved", messageId, saved: false });
 	}
 
 	/**
-	 * Marks the owner's message; idempotent (`created: false` when it already
-	 * was). A pin needs a topic (409 `not-in-topic`: the Archive has none)
-	 * and room in it (409 `pin-limit`), both judged in the INSERT itself.
+	 * The saved list, most recently saved first, of every project or one; a
+	 * message deleted since stays with `exists: false`. `before` is the
+	 * `next` of the previous page (`<savedAt>~<messageId>`).
 	 */
-	async mark(owner: string, messageId: number, kind: MarkKind): Promise<{ created: boolean }> {
-		const room =
-			kind === "pinned"
-				? `AND m.conversation_id IS NOT NULL
-					AND (SELECT COUNT(*) FROM message_marks p WHERE p.owner_user_id = m.owner_user_id
-						AND p.conversation_id = m.conversation_id AND p.kind = 'pinned') < ${PINS_PER_TOPIC}`
-				: "";
-		const r = await dbQuery<{ conversation_id: string | null }>(
-			`INSERT INTO message_marks (owner_user_id, kind, message_id, conversation_id)
-			 SELECT m.owner_user_id, ?, m.id, m.conversation_id FROM agent_messages m
-			 WHERE m.owner_user_id = ? AND m.id = ? ${room}
-			 ON CONFLICT DO NOTHING
-			 RETURNING conversation_id`,
-			[kind, owner, messageId],
-		);
-		const made = r.results[0];
-		if (made) {
-			this.published(owner, messageId, kind, true, made.conversation_id);
-			return { created: true };
+	async saved(owner: string, projectId: string | null, before: string | null, limit = SAVED_PAGE) {
+		let after: [string, number] = ["9999", Number.MAX_SAFE_INTEGER];
+		if (before !== null) {
+			const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)~(\d{1,15})$/.exec(before);
+			if (!m) throw new SearchError(400, "invalid-cursor");
+			after = [m[1] as string, Number(m[2])];
 		}
-		// Nothing written: say why, from what is there now.
-		const [had] = (
-			await dbQuery(
-				"SELECT 1 FROM message_marks WHERE owner_user_id = ? AND kind = ? AND message_id = ?",
-				[owner, kind, messageId],
-			)
-		).results;
-		if (had) return { created: false };
-		const [m] = (
-			await dbQuery<{ conversation_id: string | null }>(
-				"SELECT conversation_id FROM agent_messages WHERE owner_user_id = ? AND id = ?",
-				[owner, messageId],
-			)
-		).results;
-		if (!m) throw new SearchError(404, "message-not-found");
-		if (m.conversation_id === null) throw new SearchError(409, "not-in-topic");
-		throw new SearchError(409, "pin-limit");
-	}
-
-	/** Clears a mark; idempotent. */
-	async unmark(owner: string, messageId: number, kind: MarkKind): Promise<void> {
-		const r = await dbQuery<{ conversation_id: string | null }>(
-			"DELETE FROM message_marks WHERE owner_user_id = ? AND kind = ? AND message_id = ? RETURNING conversation_id",
-			[owner, kind, messageId],
+		if (projectId !== null && !(await this.acp.ownsProject(owner, projectId)))
+			throw new SearchError(404, "project-not-found");
+		const idx = projectId === null ? "idx_saved_messages_owner" : "idx_saved_messages_project";
+		const r = await dbQuery<SavedRow>(
+			`SELECT k.message_id, k.created_at AS saved_at, k.project_id, k.conversation_id,
+				c.title AS conversation_title, m.id IS NOT NULL AS exists_, m.from_id, m.to_id, m.created_at,
+				substr(m.body, 1, ${EXCERPT}) AS body, substr(m.result_text, 1, ${EXCERPT}) AS result
+			 FROM saved_messages k INDEXED BY ${idx}
+			 LEFT JOIN agent_messages m ON m.id = k.message_id AND m.owner_user_id = k.owner_user_id
+			 LEFT JOIN conversations c ON c.id = k.conversation_id AND c.owner_user_id = k.owner_user_id
+			 WHERE k.owner_user_id = ? ${projectId === null ? "" : "AND k.project_id = ?"}
+				AND (k.created_at, k.message_id) < (?, ?)
+			 ORDER BY k.created_at DESC, k.message_id DESC LIMIT ?`,
+			[owner, ...(projectId === null ? [] : [projectId]), after[0], after[1], limit],
 		);
-		const gone = r.results[0];
-		if (gone) this.published(owner, messageId, kind, false, gone.conversation_id);
-	}
-
-	/** The saved list, most recently saved first; `before` = the `markedAt` of the last row shown. */
-	async saved(owner: string, before: string | null, limit = SAVED_PAGE) {
-		const r = await dbQuery<MarkRow>(
-			`SELECT ${MARK_COLUMNS} FROM message_marks k INDEXED BY idx_message_marks_saved ${MARK_JOIN}
-			 WHERE k.owner_user_id = ? AND k.kind = 'saved' AND k.created_at < ?
-			 ORDER BY k.created_at DESC LIMIT ?`,
-			[owner, before ?? "9999", limit],
-		);
-		const items = r.results.map(markView);
+		const items = r.results.map(savedView);
 		const last = items.at(-1);
-		return { items, next: items.length === limit && last ? last.markedAt : null };
+		return {
+			items,
+			next: items.length === limit && last ? `${last.savedAt}~${last.messageId}` : null,
+		};
 	}
 
-	/** A topic's pins, oldest pin first (at most PINS_PER_TOPIC). */
-	async pins(owner: string, conversationId: string): Promise<MarkView[]> {
-		const r = await dbQuery<MarkRow>(
-			`SELECT ${MARK_COLUMNS} FROM message_marks k INDEXED BY idx_message_marks_topic ${MARK_JOIN}
-			 WHERE k.owner_user_id = ? AND k.conversation_id = ? AND k.kind = 'pinned'
-			 ORDER BY k.created_at, k.message_id`,
-			[owner, conversationId],
+	/** Which of these messages the owner saved (a page of a feed), ascending. */
+	async savedOf(owner: string, messageIds: number[]): Promise<number[]> {
+		if (messageIds.length === 0) return [];
+		const r = await dbQuery<{ message_id: number }>(
+			`SELECT message_id FROM saved_messages
+			 WHERE owner_user_id = ? AND message_id IN (SELECT value FROM json_each(?))`,
+			[owner, JSON.stringify(messageIds)],
 		);
-		return r.results.map(markView);
+		return r.results.map((x) => x.message_id).sort((a, b) => a - b);
 	}
+}
 
-	/** Which of these messages the owner saved or pinned (a page of a feed). */
-	async marksOf(owner: string, messageIds: number[]): Promise<Record<number, MarkKind[]>> {
-		const out: Record<number, MarkKind[]> = {};
-		if (messageIds.length === 0) return out;
-		const r = await dbQuery<{ message_id: number; kind: MarkKind }>(
-			`SELECT message_id, kind FROM message_marks INDEXED BY idx_message_marks_message
-			 WHERE message_id IN (SELECT value FROM json_each(?)) AND owner_user_id = ?`,
-			[JSON.stringify(messageIds), owner],
-		);
-		for (const m of r.results) {
-			const kinds = out[m.message_id] ?? [];
-			kinds.push(m.kind);
-			out[m.message_id] = kinds;
-		}
-		return out;
-	}
-
-	private published(
-		owner: string,
-		messageId: number,
-		kind: MarkKind,
-		marked: boolean,
-		conversationId: string | null,
-	): void {
-		this.acp.emit(owner, { type: "mark", messageId, kind, marked, conversationId });
-	}
+function termsOrThrow(text: string): string[] {
+	const terms = termsOf(text);
+	if (terms.length === 0) throw new SearchError(400, "invalid-query");
+	return terms;
 }

@@ -49,7 +49,15 @@ import {
 	redactorFor,
 	SecretError,
 } from "../acp/projectSecrets.js";
-import { AcpSearch, MARK_KINDS, type MarkKind, QUERY_MAX, SearchError } from "../acp/search.js";
+import {
+	AcpSearch,
+	GROUPS,
+	type Group,
+	MORE_PAGE_MAX,
+	QUERY_MAX,
+	QUERY_MIN,
+	SearchError,
+} from "../acp/search.js";
 import {
 	LIBRARY_PAGE,
 	type LibraryFilter,
@@ -84,8 +92,6 @@ const SHARE_PER_MINUTE = 30;
 const SHARED_READS_PER_MINUTE = 300;
 /** Searches per person and minute (#147). */
 const SEARCHES_PER_MINUTE = 120;
-// A `markedAt` as the saved list's cursor (strftime '%Y-%m-%dT%H:%M:%fZ').
-const ISO_MS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 /** «Liberar espacio» (preview and write) per person and minute: each walks files on disk. */
 const COLLECTS_PER_MINUTE = 20;
 
@@ -1359,13 +1365,12 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 		}),
 	);
 
-	// GET /conversations/:id/feed[?before=] — one topic: its messages (paged
-	// like the other feeds), the questions asked while working on them, the
-	// project's agents with their state and activity.
-	// GET /conversations/:id/feed[?before=|?around=|?after=] — a page of the
-	// topic (the newest, older than `before`, centred on a message — a link to
-	// it, #147 — or the one after an id), with its questions, the person's
-	// marks on the page (`marks`: id → kinds) and the topic's pins.
+	// GET /conversations/:id/feed[?before=|?around=|?after=] — one topic: a
+	// page of its messages (the newest, older than `before`, centred on a
+	// message — a link to it, #147 — or the one after an id), the questions
+	// asked while working on them, which of them the person saved (`saved`:
+	// ids), the project's agents with their state and activity. `around`/`after` add `page:
+	// {older, newer}`: whether the topic goes on past it (before / after).
 	router.get(
 		"/conversations/:id/feed",
 		conversationRoute(async (owner, req, res) => {
@@ -1381,7 +1386,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				return void res.status(400).json({ error: "invalid-page" });
 			const conv = await conversations.get(owner, req.params.id);
 			if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
-			const [all, loads, messages, summary, pins] = await Promise.all([
+			const [all, loads, page, summary] = await Promise.all([
 				acp.list(owner),
 				acp.loads(owner),
 				around !== undefined
@@ -1390,16 +1395,16 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 						? acp.messagesAt(owner, conv.id, { after })
 						: acp.messages(owner, { conversation: conv.id }, beforeOf(req)),
 				conversations.summary(owner, conv.id),
-				search.pins(owner, conv.id),
 			]);
+			const messages = Array.isArray(page) ? page : page.messages;
 			const agents = all.filter((a) => a.project_id === conv.project_id);
 			const ids = messages.map((m) => m.id);
 			res.json({
 				conversation: conversationView(summary ?? conv),
 				agents: agents.map((a) => agentView(a, loads)),
 				questions: await acp.questionsOfPage(owner, ids),
-				marks: await search.marksOf(owner, ids),
-				pins,
+				saved: await search.savedOf(owner, ids),
+				...(Array.isArray(page) ? {} : { page: { older: page.older, newer: page.newer } }),
 				maxMessageBytes: acp.config.maxMessageBytes,
 				messages,
 				activity: Object.fromEntries(agents.map((a) => [a.name, acp.activitySince(a.agent_id)])),
@@ -1408,7 +1413,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 		}),
 	);
 
-	// ── Search, saved and pinned (#147, owner) ──────────────────────────────
+	// ── Search, saved messages, pinned topics (#147, owner) ─────────────────
 
 	const searchRoute = (fn: (owner: string, req: Request, res: Response) => Promise<void>) =>
 		conversationRoute(async (owner, req, res) => {
@@ -1419,7 +1424,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				res.status(err.status).json({ error: err.code });
 			}
 		});
-	// Typing searches: the client debounces, this bounds a runaway one.
+	// Typing searches: the client waits 250 ms, this bounds a runaway one.
 	const searchLimit = rateLimit({
 		windowMs: 60_000,
 		limit: SEARCHES_PER_MINUTE,
@@ -1431,84 +1436,133 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 		},
 		message: { error: "rate-limited", scope: "search" },
 	});
+	/** `q` (2–200 chars), or null when refused (answered). */
+	const queryOf = (req: Request, res: Response): string | null => {
+		const q = req.query.q;
+		if (typeof q !== "string" || q.trim().length < QUERY_MIN || q.length > QUERY_MAX) {
+			res.status(400).json({ error: "invalid-query" });
+			return null;
+		}
+		return q;
+	};
 
-	// GET /search?q=[&projectId=|&conversationId=][&before=] — the owner's
-	// messages matching `q`, newest first: {results: [{id, projectId,
-	// conversationId, conversationTitle, archived, from, to, kind, state,
-	// createdAt, finishedAt, in, snippet}], next} (acp/search.ts).
+	// GET /search?q=[&projectId=][&archived=1] — every group's first page:
+	// {topics, tasks, messages, files}, each {items, total, next} (messages
+	// also `totalCapped`). GET /search?…&type=<group>&cursor=<next>[&limit=]
+	// — that group's next page ("Ver N más"). acp/search.ts has the contract.
 	router.get(
 		"/search",
 		searchLimit,
 		searchRoute(async (owner, req, res) => {
-			const str = (k: string) => {
-				const v = req.query[k];
-				if (v === undefined || v === "") return undefined;
-				return typeof v === "string" && v.length <= 64 ? v : null;
-			};
-			const q = req.query.q;
-			if (typeof q !== "string" || q.trim().length < 2 || q.length > QUERY_MAX)
-				return void res.status(400).json({ error: "invalid-query" });
-			const projectId = str("projectId");
-			const conversationId = str("conversationId");
-			if (projectId === null || conversationId === null)
+			const q = queryOf(req, res);
+			if (q === null) return;
+			const projectId = req.query.projectId;
+			if (
+				projectId !== undefined &&
+				projectId !== "" &&
+				(typeof projectId !== "string" || projectId.length > 64)
+			)
 				return void res.status(400).json({ error: "invalid-scope" });
-			if (req.query.before !== undefined && beforeOf(req) === null)
+			const archived = req.query.archived;
+			if (archived !== undefined && archived !== "1" && archived !== "0")
+				return void res.status(400).json({ error: "invalid-scope" });
+			const scope = {
+				...(projectId ? { projectId: projectId as string } : {}),
+				archived: archived === "1",
+			};
+			const type = req.query.type;
+			if (type === undefined) return void res.json(await search.searchAll(owner, q, scope));
+			const limit = req.query.limit === undefined ? 10 : Number(req.query.limit);
+			if (
+				!GROUPS.includes(type as Group) ||
+				typeof req.query.cursor !== "string" ||
+				!Number.isInteger(limit) ||
+				limit < 1 ||
+				limit > MORE_PAGE_MAX
+			)
 				return void res.status(400).json({ error: "invalid-page" });
-			res.json(await search.search(owner, q, { projectId, conversationId }, beforeOf(req)));
+			res.json(await search.searchGroup(owner, q, scope, type as Group, req.query.cursor, limit));
 		}),
 	);
 
-	// PUT|DELETE /messages/:id/marks/:kind (saved | pinned) — idempotent.
-	// PUT answers 201 when it marked, 200 when it already was; 409 `pin-limit`
-	// / `not-in-topic` for a pin; 404 for a message that is not the owner's.
-	const markOf = (req: Request, res: Response): { id: number; kind: MarkKind } | null => {
+	// GET /conversations/:id/search?q= — the topic's search bar: the ids that
+	// match, oldest first {ids, total, truncated} (at most the newest 500).
+	router.get(
+		"/conversations/:id/search",
+		searchLimit,
+		searchRoute(async (owner, req, res) => {
+			const q = queryOf(req, res);
+			if (q === null) return;
+			const conv = await conversations.get(owner, req.params.id);
+			if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
+			res.json(await search.inTopic(owner, conv.id, q));
+		}),
+	);
+
+	// PUT|DELETE /messages/:id/saved — idempotent. PUT: 201 saved, 200 already
+	// was, 404 a message that is not the owner's. DELETE: 204, also for a
+	// message deleted since (removing it from the list).
+	const messageIdOf = (req: Request, res: Response): number | null => {
 		const id = Number(req.params.id);
-		const kind = req.params.kind as MarkKind;
-		if (!Number.isInteger(id) || id <= 0 || !MARK_KINDS.includes(kind)) {
-			res.status(400).json({ error: "invalid-mark" });
+		if (!Number.isInteger(id) || id <= 0) {
+			res.status(400).json({ error: "invalid-id" });
 			return null;
 		}
-		return { id, kind };
+		return id;
 	};
 	router.put(
-		"/messages/:id/marks/:kind",
+		"/messages/:id/saved",
 		searchRoute(async (owner, req, res) => {
-			const m = markOf(req, res);
-			if (!m) return;
-			const r = await search.mark(owner, m.id, m.kind);
-			res.status(r.created ? 201 : 200).json({ messageId: m.id, kind: m.kind, marked: true });
+			const id = messageIdOf(req, res);
+			if (id === null) return;
+			const r = await search.save(owner, id);
+			res.status(r.created ? 201 : 200).json({ messageId: id, saved: true });
 		}),
 	);
 	router.delete(
-		"/messages/:id/marks/:kind",
+		"/messages/:id/saved",
 		searchRoute(async (owner, req, res) => {
-			const m = markOf(req, res);
-			if (!m) return;
-			await search.unmark(owner, m.id, m.kind);
+			const id = messageIdOf(req, res);
+			if (id === null) return;
+			await search.unsave(owner, id);
 			res.status(204).end();
 		}),
 	);
 
-	// GET /saved[?before=<markedAt>] — the saved list, most recently saved first: {items, next}.
+	// GET /saved[?projectId=][&before=<next>] — most recently saved first:
+	// {items: [{messageId, savedAt, …, exists}], next}.
 	router.get(
 		"/saved",
 		searchRoute(async (owner, req, res) => {
 			const b = req.query.before;
-			if (b !== undefined && (typeof b !== "string" || !ISO_MS_RE.test(b)))
+			const p = req.query.projectId;
+			if (
+				(b !== undefined && typeof b !== "string") ||
+				(p !== undefined && (typeof p !== "string" || p.length > 64))
+			)
 				return void res.status(400).json({ error: "invalid-page" });
-			res.json(await search.saved(owner, (b as string | undefined) ?? null));
+			res.json(
+				await search.saved(
+					owner,
+					(p as string | undefined) || null,
+					(b as string | undefined) ?? null,
+				),
+			);
 		}),
 	);
 
-	// GET /conversations/:id/pins — the topic's pins (also in its feed).
-	router.get(
-		"/conversations/:id/pins",
-		searchRoute(async (owner, req, res) => {
-			const conv = await conversations.get(owner, req.params.id);
-			if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
-			res.json(await search.pins(owner, conv.id));
-		}),
-	);
+	// POST /conversations/:id/pin · /unpin — first in the rail, in pin order
+	// (`pinnedAt`); idempotent; an archived topic is 409 conversation-archived.
+	for (const [verb, pinned] of [
+		["pin", true],
+		["unpin", false],
+	] as const)
+		router.post(
+			`/conversations/:id/${verb}`,
+			conversationRoute(async (owner, req, res) => {
+				res.json(conversationView(await conversations.pin(owner, req.params.id, pinned)));
+			}),
+		);
 
 	// GET /inbox — every project's pending attention (conversations.ts `inbox`).
 	router.get(

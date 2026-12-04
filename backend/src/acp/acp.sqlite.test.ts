@@ -2833,7 +2833,7 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			}
 		});
 
-		it("search, saved, pins and a page around a message (#147): the index's MATCH, then agent_messages by primary key", async () => {
+		it("search (every group), the topic's search bar, saved and a page around a message (#147): the index's MATCH, then agent_messages by primary key", async () => {
 			// A few matches among the 1,500 messages of the fixture.
 			const hit = db.prepare(
 				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id) VALUES (?, 'owner', 'ana', 'request', 'aguja en el pajar', 'done', ?, ?)",
@@ -2841,14 +2841,15 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			const hits = [convs[2], convs[3], null].map((c) =>
 				Number(hit.run(OWNER, PD, c ?? null).lastInsertRowid),
 			);
-			await call(owner, "PUT", `/messages/${hits[1]}/marks/pinned`);
-			await call(owner, "PUT", `/messages/${hits[2]}/marks/saved`);
+			await call(owner, "PUT", `/messages/${hits[2]}/saved`);
 			const paths = [
 				"/search?q=aguja",
 				`/search?q=aguja&projectId=${PD}`,
-				`/search?q=aguja&conversationId=${convs[3]}&before=${hits[2]}`,
+				"/search?q=aguja&archived=1",
+				`/search?q=aguja&type=messages&cursor=${hits[2]}`,
+				`/conversations/${convs[3]}/search?q=aguja`,
 				"/saved",
-				`/conversations/${convs[3]}/pins`,
+				`/saved?projectId=${PD}`,
 				`/conversations/${convs[3]}/feed?around=${hits[1]}`,
 				`/conversations/${convs[3]}/feed?after=${hits[1] - 10}`,
 			];
@@ -2857,18 +2858,20 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 					const r = await call(owner, "GET", path);
 					expect(r.status).toBe(200);
 				});
-				const fts = plans.find((p) => /agent_messages_fts MATCH/.test(p.sql));
-				if (fts) {
+				for (const fts of plans.filter((p) => /agent_messages_fts MATCH/.test(p.sql))) {
 					const lines = fts.plan.join("\n");
-					expect(lines).toMatch(/^SCAN f VIRTUAL TABLE INDEX \d+:M/m);
-					expect(lines).toMatch(/^SEARCH m USING INTEGER PRIMARY KEY \(rowid=\?\)$/m);
-					expect(lines).not.toMatch(/TEMP B-TREE/);
+					expect(lines).toMatch(/SCAN f VIRTUAL TABLE INDEX \d+:M/);
+					// One row per match, by its rowid: the primary key, or (after
+					// ANALYZE) a covering index probed with that rowid.
+					expect(lines).toMatch(
+						/SEARCH m USING (?:INTEGER PRIMARY KEY \(rowid=\?\)|(?:COVERING )?INDEX \w+ \(.*rowid=\?\))/,
+					);
 				}
 				expectBounded(plans);
 			}
-			const found = await call(owner, "GET", "/search?q=aguja");
+			const found = await call(owner, "GET", "/search?q=aguja&archived=1");
 			// Newest first (each of the two runs adds its three).
-			expect(found.body.results.map((r: { id: number }) => r.id).slice(0, 3)).toEqual(
+			expect(found.body.messages.items.map((r: { id: number }) => r.id).slice(0, 3)).toEqual(
 				[...hits].reverse(),
 			);
 		});

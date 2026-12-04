@@ -415,9 +415,9 @@ describe("db:migrate-check (release gate)", () => {
 		]);
 		expect(fts.every((x) => x.derived === true)).toBe(true);
 		expect(fts.find((x) => x.name === "agent_messages_fts")?.rows).toBe(3);
-		// message_marks is new and NOT derived: empty.
-		expect(r.newTables.find((x) => x.name === "message_marks")).toEqual({
-			name: "message_marks",
+		// saved_messages is new and NOT derived: empty.
+		expect(r.newTables.find((x) => x.name === "saved_messages")).toEqual({
+			name: "saved_messages",
 			rows: 0,
 		});
 		expect(r.migrateMs).toBeGreaterThanOrEqual(0);

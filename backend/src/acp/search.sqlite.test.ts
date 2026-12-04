@@ -1,10 +1,11 @@
 /**
- * acp/search.sqlite.test.ts — Release 3 (#147) on the real database module
- * and the real router: the v40 search index kept in step with
- * `agent_messages` by its triggers (checked against the content table by
- * FTS5's integrity-check after an edit, a settle and a topic's deletion),
- * the owner scope of a search, what the person's text may do to MATCH, the
- * marks (saved, pinned with its cap) and a topic's page around a message.
+ * acp/search.sqlite.test.ts — Release 3 (#147, design #141 search.md) on the
+ * real database module and the real router: the v40 search index kept in
+ * step with `agent_messages` by its triggers (checked against the content
+ * table by FTS5's integrity-check after an edit, a settle and a topic's
+ * deletion), the grouped search and its scope (owner, project, archived),
+ * ranges on the ORIGINAL text, the topic's search bar, saved messages (a
+ * deleted one stays), pinned topics and a topic's page around a message.
  */
 
 import { randomUUID } from "node:crypto";
@@ -15,7 +16,7 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { messageSearchIndexOk } from "../dbSnapshot.js";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
-import { ftsQuery, HIT_CLOSE, HIT_OPEN, PINS_PER_TOPIC } from "./search.js";
+import { foldedMatches, ftsQuery, snippetOf } from "./search.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
@@ -157,26 +158,68 @@ function row(
 const indexOk = () => messageSearchIndexOk(db);
 const search = (qs: string, owner = OWNER) =>
 	call("GET", `/search?${qs}`, undefined, { user: owner });
-const ids = (r: { body: { results: Array<{ id: number }> } }) => r.body.results.map((h) => h.id);
+type Hit = { id: number | string; snippet?: Snip; title?: Snip; name?: Snip };
+type Snip = { text: string; matches: Array<[number, number]> };
+/** The messages group's ids of a first answer, or of a group page. */
+const ids = (r: { body: { messages?: { items: Hit[] }; items?: Hit[] } }) =>
+	(r.body.messages ?? r.body).items?.map((h) => h.id) ?? [];
+/** What each range of a snippet covers. */
+const bold = (s: Snip) => s.matches.map(([a, b]) => s.text.slice(a, b));
 
-describe("ftsQuery: the person's text is never FTS5 syntax", () => {
-	it("quotes every term, doubles quotes, makes the last one (≥ 2 chars) a prefix", () => {
-		expect(ftsQuery("hola mundo")).toBe('"hola" "mundo"*');
-		expect(ftsQuery('a "b" OR NOT c*')).toBe('"a" """b""" "OR" "NOT" "c*"*');
-		expect(ftsQuery("deploy x")).toBe('"deploy" "x"');
-		expect(ftsQuery("body:secreto NEAR(a b)")).toBe('"body:secreto" "NEAR(a" "b)"*');
-	});
-	it("drops pieces with no letter or digit; nothing left is no query", () => {
+function task(projectId: string, title: string, owner = OWNER) {
+	return Number(
+		db
+			.prepare(
+				"INSERT INTO tasks (owner_user_id, project_id, title, created_by, updated_by) VALUES (?, ?, ?, 'owner', 'owner')",
+			)
+			.run(owner, projectId, title).lastInsertRowid,
+	);
+}
+function file(projectId: string | null, name: string, owner = OWNER) {
+	return Number(
+		db
+			.prepare(
+				"INSERT INTO shared_files (owner_user_id, project_id, name, mime, size, sha256) VALUES (?, ?, ?, 'text/markdown', 10, ?)",
+			)
+			.run(owner, projectId, name, "a".repeat(64)).lastInsertRowid,
+	);
+}
+
+describe("the person's text: never FTS5 syntax; folded matches land on the original", () => {
+	it("ftsQuery quotes every term, doubles quotes, every term a prefix", () => {
+		expect(ftsQuery("hola mundo")).toBe('"hola"* "mundo"*');
+		expect(ftsQuery('a "b" OR NOT c*')).toBe('"a"* """b"""* "OR"* "NOT"* "c*"*');
+		expect(ftsQuery("body:secreto NEAR(a b)")).toBe('"body:secreto"* "NEAR(a"* "b)"*');
 		expect(ftsQuery("-- hola ...")).toBe('"hola"*');
 		expect(ftsQuery("  -- ** ")).toBeNull();
 	});
 	it("every shape it produces is valid MATCH input", () => {
-		for (const q of ['"x', 'a"b', "(((", "body:", "^a", "a AND", "NEAR(", "ñandú*"]) {
+		for (const q of ['"x', 'a"b', "(((", "body:", "^a", "a AND", "NEAR(", "ñandú*", "x"]) {
 			const m = ftsQuery(`${q} palabra`);
 			expect(() =>
 				db.prepare("SELECT rowid FROM agent_messages_fts WHERE agent_messages_fts MATCH ?").all(m),
 			).not.toThrow();
 		}
+	});
+	it("foldedMatches: ranges of the original text, whole characters, every occurrence; null when a term is missing", () => {
+		const t = "La canción quedó bien; falta la Grabación final.";
+		const s = (m: Array<[number, number]> | null) => m?.map(([a, b]) => t.slice(a, b));
+		expect(s(foldedMatches(t, ["grabacion"]))).toEqual(["Grabación"]);
+		expect(s(foldedMatches(t, ["GRABAC", "cancion"]))).toEqual(["canción", "Grabac"]);
+		expect(s(foldedMatches(t, ["a"]))?.length).toBeGreaterThan(5);
+		expect(foldedMatches(t, ["grabacion", "nada"])).toBeNull();
+		// Decomposed input (a combining accent): the mark stays inside the range.
+		const nfd = "Grabación lista";
+		const m = foldedMatches(nfd, ["grabacion"]);
+		expect(m?.map(([a, b]) => nfd.slice(a, b))).toEqual(["Grabación"]);
+		// A character that grows when folded ("İ" → "i̇" → "i").
+		const tr = "İstanbul";
+		expect(foldedMatches(tr, ["istanbul"])?.map(([a, b]) => tr.slice(a, b))).toEqual([tr]);
+	});
+	it("snippetOf: the marks become ranges; unbalanced marks give the text and none", () => {
+		expect(snippetOf("a bc d")).toEqual({ text: "a bc d", matches: [[2, 4]] });
+		expect(snippetOf("a bc d")).toEqual({ text: "a bc d", matches: [] });
+		expect(snippetOf("a bc d")).toEqual({ text: "a bc d", matches: [] });
 	});
 });
 
@@ -191,14 +234,12 @@ describe("the index follows agent_messages (v40 triggers)", () => {
 		const id = await post("dev", conv, "texto original zanahoria");
 		expect(ids(await search("q=zanahoria"))).toEqual([id]);
 
-		// Edit while pending: the old words are gone, the new ones found.
 		const e = await call("POST", `/messages/${id}/edit`, { body: "texto corregido berenjena" });
 		expect(e.status).toBe(200);
 		expect(indexOk()).toBe(true);
 		expect(ids(await search("q=zanahoria"))).toEqual([]);
 		expect(ids(await search("q=berenjena"))).toEqual([id]);
 
-		// Claimed and settled: the agent's answer is searchable, and says so.
 		const runner = acp.tokenFor(agentIds.dev as string);
 		const claim = await call("POST", "/runner/claim", { contract: 2 }, { token: runner });
 		expect(claim.body.id).toBe(id);
@@ -212,19 +253,15 @@ describe("the index follows agent_messages (v40 triggers)", () => {
 		expect(indexOk()).toBe(true);
 		const hit = await search("q=remolacha");
 		expect(ids(hit)).toEqual([id]);
-		expect(hit.body.results[0]).toMatchObject({
-			in: "result",
-			conversationId: conv,
-			projectId: "p-1",
-		});
-		expect(hit.body.results[0].snippet).toContain(`${HIT_OPEN}remolacha${HIT_CLOSE}`);
+		const item = hit.body.messages.items[0];
+		expect(item).toMatchObject({ in: "result", conversationId: conv, projectId: "p-1" });
+		expect(bold(item.snippet)).toEqual(["remolacha"]);
 
-		// The topic deleted for good: its messages leave the index with it.
 		expect((await call("POST", `/conversations/${conv}/archive`)).status).toBe(200);
 		expect((await call("DELETE", `/conversations/${conv}`)).status).toBe(204);
 		expect(db.prepare("SELECT 1 FROM agent_messages WHERE id = ?").get(id)).toBeUndefined();
 		expect(indexOk()).toBe(true);
-		expect(ids(await search("q=berenjena"))).toEqual([]);
+		expect(ids(await search("q=berenjena&archived=1"))).toEqual([]);
 	});
 
 	it("a change the index missed IS detected (the check is not vacuous)", () => {
@@ -233,7 +270,6 @@ describe("the index follows agent_messages (v40 triggers)", () => {
 		try {
 			db.prepare("UPDATE agent_messages SET body = 'otra cosa' WHERE id = ?").run(id);
 			expect(indexOk()).toBe(false);
-			// What 'rebuild' (the migration's step) makes of it.
 			db.exec("INSERT INTO agent_messages_fts (agent_messages_fts) VALUES ('rebuild')");
 			expect(indexOk()).toBe(true);
 		} finally {
@@ -256,81 +292,110 @@ describe("the index follows agent_messages (v40 triggers)", () => {
 	});
 });
 
-describe("GET /search", () => {
+describe("GET /search: groups, scope, ranges", () => {
 	let c1: string;
 	let c2: string;
 	beforeAll(async () => {
-		c1 = await topic("p-1", "Uno");
+		c1 = await topic("p-1", "Grabación del episodio");
 		c2 = await topic("p-2", "Dos");
 	});
 
-	it("only the owner's messages, whatever the index holds", async () => {
-		const mine = row(OWNER, "clave compartida murciélago", { project: "p-1", conv: c1 });
-		const theirs = row(OTHER, "clave compartida murciélago", { project: "p-x" });
-		expect(ids(await search("q=murcielago"))).toEqual([mine]);
-		expect(ids(await search("q=murcielago", OTHER))).toEqual([theirs]);
-		// Another owner's project or topic is a 404, not an empty page.
-		expect((await search("q=murcielago&projectId=p-x")).status).toBe(404);
-		const foreign = await topic("p-x", "Ajeno", OTHER);
-		expect((await search(`q=murcielago&conversationId=${foreign}`)).status).toBe(404);
-	});
-
-	it("by project and by topic; accents and case do not matter; the last term is a prefix", async () => {
-		const a = row(OWNER, "Migración del índice", { project: "p-1", conv: c1 });
-		const b = row(OWNER, "migracion pendiente", { project: "p-2", conv: c2 });
-		const archive = row(OWNER, "migraciones viejas", { project: "p-1" });
-		// Case and accents folded; "migracion" is also a prefix of "migraciones".
-		expect(ids(await search("q=MIGRACION"))).toEqual([archive, b, a]);
-		expect(ids(await search("q=migracion%20del"))).toEqual([a]);
-		expect(ids(await search("q=migra"))).toEqual([archive, b, a]);
-		expect(ids(await search("q=migra&projectId=p-1"))).toEqual([archive, a]);
-		expect(ids(await search(`q=migra&conversationId=${c2}`))).toEqual([b]);
-		const r = await search("q=indice migr");
-		expect(ids(r)).toEqual([a]);
-		expect(r.body.results[0]).toMatchObject({
-			in: "body",
-			conversationTitle: "Uno",
-			archived: false,
-			from: "owner",
-			to: "dev",
+	it("four groups in their order, each {items, total, next}; matches folded, ranges on the original", async () => {
+		const t = task("p-1", "Revisar la grabación");
+		const f = file("p-1", "grabacion-final.md");
+		const m = row(OWNER, "La canción quedó bien; falta la Grabación final.", {
+			project: "p-1",
+			conv: c1,
 		});
+		const r = await search("q=GRABACION");
+		expect(Object.keys(r.body)).toEqual(["topics", "tasks", "messages", "files"]);
+		const topicHit = r.body.topics.items.find((x: Hit) => x.id === c1);
+		expect(bold(topicHit.title)).toEqual(["Grabación"]);
+		expect(topicHit).toMatchObject({
+			projectId: "p-1",
+			projectName: "Proyecto p-1",
+			archived: false,
+		});
+		const taskHit = r.body.tasks.items.find((x: Hit) => x.id === t);
+		expect(taskHit.title.text).toBe(`#${t} Revisar la grabación`);
+		expect(bold(taskHit.title)).toEqual(["grabación"]);
+		expect(taskHit).toMatchObject({ status: "todo", blocked: false });
+		expect(bold(r.body.files.items.find((x: Hit) => x.id === f).name)).toEqual(["grabacion"]);
+		const msg = r.body.messages.items.find((x: Hit) => x.id === m);
+		// The mark covers the stored word — tilde, capital — and not the
+		// accented word earlier on the line.
+		expect(msg.snippet.text).toBe("La canción quedó bien; falta la Grabación final.");
+		expect(bold(msg.snippet)).toEqual(["Grabación"]);
+		// A task found by its id.
+		expect((await search(`q=%23${t}`)).body.tasks.items.map((x: Hit) => x.id)).toEqual([t]);
 	});
 
-	it("the snippet marks the ORIGINAL text: accents, case and the whole word of a prefix", async () => {
-		const id = row(OWNER, "La canción quedó bien; falta la Grabación final del episodio.");
-		for (const q of ["grabacion", "GRABAC", "grabación"]) {
-			const r = await search(`q=${encodeURIComponent(q)}`);
-			expect(ids(r)).toEqual([id]);
-			// The marks surround the stored word exactly — tilde and capital kept —
-			// and the earlier accented word on the same line is left alone.
-			expect(r.body.results[0].snippet).toBe(
-				`La canción quedó bien; falta la ${HIT_OPEN}Grabación${HIT_CLOSE} final del episodio.`,
-			);
-		}
-		// Two terms: each one marked where it is.
-		const two = await search("q=cancion%20grabacion");
-		expect(two.body.results[0].snippet).toBe(
-			`La ${HIT_OPEN}canción${HIT_CLOSE} quedó bien; falta la ${HIT_OPEN}Grabación${HIT_CLOSE} final del episodio.`,
+	it("only the owner's, whatever the index holds; a foreign project is a 404", async () => {
+		const mine = row(OWNER, "clave compartida murciélago", { project: "p-1", conv: c1 });
+		row(OTHER, "clave compartida murciélago");
+		const theirsTask = task("p-x", "murciélago ajeno", OTHER);
+		const r = await search("q=murcielago");
+		expect(ids(r)).toEqual([mine]);
+		expect(r.body.tasks.items).toEqual([]);
+		expect((await search("q=murcielago", OTHER)).body.tasks.items[0].id).toBe(theirsTask);
+		expect((await search("q=murcielago&projectId=p-x")).status).toBe(404);
+	});
+
+	it("project and archived scope: Archive, archived topics and projects only with archived=1; direct ones only with every project", async () => {
+		const live = row(OWNER, "ámbito vivo", { project: "p-2", conv: c2 });
+		const archiveMsg = row(OWNER, "ámbito del archivo", { project: "p-2" });
+		const direct = row(OWNER, "ámbito directo");
+		const old = await topic("p-2", "Ámbito viejo");
+		const inOld = row(OWNER, "ámbito archivado", { project: "p-2", conv: old });
+		expect((await call("POST", `/conversations/${old}/archive`)).status).toBe(200);
+
+		expect(ids(await search("q=ambito"))).toEqual([direct, live]);
+		expect((await search("q=ambito")).body.topics.items).toEqual([]);
+		expect(ids(await search("q=ambito&projectId=p-2"))).toEqual([live]);
+		const all = await search("q=ambito&archived=1");
+		expect(ids(all)).toEqual([inOld, direct, archiveMsg, live]);
+		const flag = Object.fromEntries(
+			all.body.messages.items.map((x: { id: number; archived: boolean }) => [x.id, x.archived]),
 		);
+		expect(flag).toEqual({ [inOld]: true, [direct]: false, [archiveMsg]: true, [live]: false });
+		expect(all.body.topics.items.map((x: Hit) => x.id)).toEqual([old]);
+		expect(all.body.topics.items[0].archived).toBe(true);
+
+		// An archived project: its tasks and files leave the default scope.
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, archived_at) VALUES ('p-old', ?, 'Viejo', 'c-p-old', 'h', '2026-01-01T00:00:00.000Z')",
+		).run(OWNER);
+		const oldTask = task("p-old", "ámbito de un proyecto archivado");
+		const oldFile = file("p-old", "ambito-viejo.txt");
+		const directFile = file(null, "ambito-directo.txt");
+		const d = await search("q=ambito");
+		expect(d.body.tasks.items).toEqual([]);
+		expect(d.body.files.items.map((x: Hit) => x.id)).toEqual([directFile]);
+		const a = await search("q=ambito&archived=1");
+		expect(a.body.tasks.items.map((x: Hit) => x.id)).toEqual([oldTask]);
+		expect(a.body.files.items.map((x: Hit) => x.id)).toEqual([directFile, oldFile]);
+		expect((await search("q=ambito&projectId=p-2")).body.files.items).toEqual([]);
 	});
 
-	it("pages newest first by `before`", async () => {
-		const made = Array.from({ length: 35 }, (_, i) => row(OWNER, `paginado número ${i}`));
+	it("totals and «Ver N más»: each group from its own cursor, newest first", async () => {
+		const made = Array.from({ length: 12 }, (_, i) => row(OWNER, `paginado ${i}`));
+		const tasks = Array.from({ length: 7 }, (_, i) => task("p-1", `paginado ${i}`));
 		const first = await search("q=paginado");
-		expect(ids(first)).toEqual(made.slice(5).reverse());
-		expect(first.body.next).toBe(made[5]);
-		const second = await search(`q=paginado&before=${first.body.next}`);
-		expect(ids(second)).toEqual(made.slice(0, 5).reverse());
-		expect(second.body.next).toBeNull();
-	});
-
-	it("an archived topic's messages are found, marked archived", async () => {
-		const c = await topic("p-1", "Viejo");
-		const id = row(OWNER, "archivado ornitorrinco", { project: "p-1", conv: c });
-		expect((await call("POST", `/conversations/${c}/archive`)).status).toBe(200);
-		const r = await search("q=ornitorrinco");
-		expect(ids(r)).toEqual([id]);
-		expect(r.body.results[0].archived).toBe(true);
+		expect(first.body.messages).toMatchObject({ total: 12, totalCapped: false });
+		expect(ids(first)).toEqual(made.slice(7).reverse());
+		expect(first.body.tasks.total).toBe(7);
+		expect(first.body.tasks.items).toHaveLength(3);
+		const more = await search(
+			`q=paginado&type=messages&cursor=${first.body.messages.next}&limit=10`,
+		);
+		expect(more.body.items.map((x: Hit) => x.id)).toEqual(made.slice(0, 7).reverse());
+		expect(more.body.next).toBeNull();
+		const moreTasks = await search(`q=paginado&type=tasks&cursor=${first.body.tasks.next}&limit=3`);
+		expect(moreTasks.body).toMatchObject({ total: 7, next: "6" });
+		expect(moreTasks.body.items).toHaveLength(3);
+		// Same updated_at: the newer id first.
+		const all = [...first.body.tasks.items, ...moreTasks.body.items].map((x: Hit) => x.id);
+		expect(all).toEqual(tasks.slice().reverse().slice(0, 6));
 	});
 
 	it("refuses bad input; an agent's credential is not the owner", async () => {
@@ -338,97 +403,163 @@ describe("GET /search", () => {
 		expect((await search("")).status).toBe(400);
 		expect((await search("q=--%20**")).status).toBe(400);
 		expect((await search(`q=${"x".repeat(201)}`)).status).toBe(400);
-		expect((await search("q=hola&before=abc")).status).toBe(400);
+		expect((await search("q=hola&archived=si")).status).toBe(400);
+		expect((await search("q=hola&type=otros&cursor=1")).status).toBe(400);
+		expect((await search("q=hola&type=messages")).status).toBe(400);
+		expect((await search("q=hola&type=messages&cursor=0")).status).toBe(400);
+		expect((await search("q=hola&type=tasks&cursor=x")).status).toBe(400);
+		expect((await search("q=hola&type=tasks&cursor=0&limit=51")).status).toBe(400);
 		const token = acp.tokenFor(agentIds.dev as string, "c:");
 		expect((await call("GET", "/search?q=hola", undefined, { token })).status).toBe(403);
 	});
 });
 
-describe("marks: saved and pinned", () => {
+describe("the topic's search bar: GET /conversations/:id/search", () => {
+	it("the ids that match, oldest first, with the total; another owner's topic is a 404", async () => {
+		const c = await topic("p-1", "Barra");
+		const a = row(OWNER, "shards uno", { project: "p-1", conv: c });
+		row(OWNER, "nada que ver", { project: "p-1", conv: c });
+		const b = row(OWNER, "más shards", { project: "p-1", conv: c });
+		row(OWNER, "shards de otro tema", { project: "p-1", conv: await topic("p-1", "Otro") });
+		const r = await call("GET", `/conversations/${c}/search?q=shards`);
+		expect(r.body).toEqual({ ids: [a, b], total: 2, truncated: false });
+		const foreign = await topic("p-x", "Ajeno", OTHER);
+		expect((await call("GET", `/conversations/${foreign}/search?q=shards`)).status).toBe(404);
+		expect((await call("GET", `/conversations/${c}/search?q=s`)).status).toBe(400);
+	});
+});
+
+describe("saved messages", () => {
 	let c: string;
 	beforeAll(async () => {
-		c = await topic("p-1", "Marcas");
+		c = await topic("p-1", "Guardados");
 	});
 
-	it("save: idempotent, listed newest first, cleared; events go out", async () => {
+	it("save: idempotent, newest first, by project; the feed says which; events go out", async () => {
 		const a = row(OWNER, "guardado uno", { project: "p-1", conv: c });
-		const b = row(OWNER, "guardado dos", { project: "p-1" });
-		expect((await call("PUT", `/messages/${a}/marks/saved`)).status).toBe(201);
-		expect((await call("PUT", `/messages/${a}/marks/saved`)).status).toBe(200);
-		expect((await call("PUT", `/messages/${b}/marks/saved`)).status).toBe(201);
+		const b = row(OWNER, "guardado dos", { project: "p-2" });
+		expect((await call("PUT", `/messages/${a}/saved`)).status).toBe(201);
+		expect((await call("PUT", `/messages/${a}/saved`)).status).toBe(200);
+		expect((await call("PUT", `/messages/${b}/saved`)).status).toBe(201);
 		const list = await call("GET", "/saved");
-		expect(list.body.items.map((i: { messageId: number }) => i.messageId)).toEqual([b, a]);
-		expect(list.body.items[1]).toMatchObject({
-			kind: "saved",
+		expect(list.body.items.map((i: { messageId: number }) => i.messageId).slice(0, 2)).toEqual([
+			b,
+			a,
+		]);
+		expect(list.body.items.find((i: { messageId: number }) => i.messageId === a)).toMatchObject({
 			conversationId: c,
-			conversationTitle: "Marcas",
+			conversationTitle: "Guardados",
+			projectId: "p-1",
+			exists: true,
 			excerpt: "guardado uno",
 		});
-		expect(events.filter((e) => e.ev.type === "mark")).toHaveLength(2);
-		expect((await call("DELETE", `/messages/${a}/marks/saved`)).status).toBe(204);
-		expect((await call("DELETE", `/messages/${a}/marks/saved`)).status).toBe(204);
-		expect(
-			(await call("GET", "/saved")).body.items.map((i: { messageId: number }) => i.messageId),
-		).toEqual([b]);
-		expect(events.filter((e) => e.ev.type === "mark").at(-1)?.ev).toMatchObject({
+		const p1 = await call("GET", "/saved?projectId=p-1");
+		expect(p1.body.items.map((i: { messageId: number }) => i.messageId)).toContain(a);
+		expect(p1.body.items.map((i: { messageId: number }) => i.messageId)).not.toContain(b);
+		expect((await call("GET", "/saved?projectId=p-x")).status).toBe(404);
+		expect((await call("GET", `/conversations/${c}/feed`)).body.saved).toContain(a);
+		expect(events.filter((e) => e.ev.type === "saved")).toHaveLength(2);
+		expect((await call("DELETE", `/messages/${a}/saved`)).status).toBe(204);
+		expect((await call("DELETE", `/messages/${a}/saved`)).status).toBe(204);
+		expect(events.filter((e) => e.ev.type === "saved").at(-1)?.ev).toMatchObject({
 			messageId: a,
-			kind: "saved",
-			marked: false,
+			saved: false,
 		});
 	});
 
-	it("a message of another owner, or none, is a 404; an agent cannot mark", async () => {
-		const theirs = row(OTHER, "ajeno");
-		expect((await call("PUT", `/messages/${theirs}/marks/saved`)).status).toBe(404);
-		expect((await call("PUT", "/messages/999999/marks/pinned")).status).toBe(404);
-		expect((await call("PUT", `/messages/${theirs}/marks/other`)).status).toBe(400);
-		const token = acp.tokenFor(agentIds.dev as string, "c:");
-		const mine = row(OWNER, "mío");
-		expect((await call("PUT", `/messages/${mine}/marks/saved`, undefined, { token })).status).toBe(
-			403,
-		);
+	it("pages by `next`, ties broken by message id", async () => {
+		const made = Array.from({ length: 5 }, (_, i) => row(OWNER, `página ${i}`, { project: "p-2" }));
+		const at = "2026-03-01T00:00:00.000Z";
+		for (const id of made)
+			db.prepare(
+				"INSERT INTO saved_messages (owner_user_id, message_id, project_id, created_at) VALUES (?, ?, 'p-2', ?)",
+			).run(OWNER, id, at);
+		const seen: number[] = [];
+		let next: string | null = null;
+		do {
+			const r = await call(
+				"GET",
+				`/saved?projectId=p-2${next ? `&before=${encodeURIComponent(next)}` : ""}`,
+			);
+			seen.push(...r.body.items.map((i: { messageId: number }) => i.messageId));
+			next = r.body.next;
+		} while (next);
+		expect(seen.filter((id) => made.includes(id))).toEqual(made.slice().reverse());
+		expect((await call("GET", "/saved?before=nope")).status).toBe(400);
 	});
 
-	it("pins: only in a topic, at most PINS_PER_TOPIC, in its feed with the page's marks", async () => {
-		const loose = row(OWNER, "sin tema", { project: "p-1" });
-		expect((await call("PUT", `/messages/${loose}/marks/pinned`)).body.error).toBe("not-in-topic");
-		const many = Array.from({ length: PINS_PER_TOPIC + 1 }, (_, i) =>
-			row(OWNER, `fijado ${i}`, { project: "p-1", conv: c }),
-		);
-		for (const id of many.slice(0, PINS_PER_TOPIC))
-			expect((await call("PUT", `/messages/${id}/marks/pinned`)).status).toBe(201);
-		const over = await call("PUT", `/messages/${many.at(-1)}/marks/pinned`);
-		expect(over).toMatchObject({ status: 409, body: { error: "pin-limit" } });
-		// Already pinned is not over the cap.
-		expect((await call("PUT", `/messages/${many[0]}/marks/pinned`)).status).toBe(200);
-		await call("PUT", `/messages/${many[0]}/marks/saved`);
-
-		const pins = await call("GET", `/conversations/${c}/pins`);
-		expect(pins.body.map((p: { messageId: number }) => p.messageId)).toEqual(
-			many.slice(0, PINS_PER_TOPIC),
-		);
-		const feed = await call("GET", `/conversations/${c}/feed`);
-		expect(feed.body.pins).toHaveLength(PINS_PER_TOPIC);
-		expect(feed.body.marks[String(many[0])].sort()).toEqual(["pinned", "saved"]);
-		expect(feed.body.marks[String(many.at(-1))]).toBeUndefined();
-	});
-
-	it("a message deleted for good takes its marks (cascade)", async () => {
+	it("a message deleted for good stays saved, as «ya no existe», until removed", async () => {
 		const c2 = await topic("p-1", "Se va");
 		const id = row(OWNER, "efímero", { project: "p-1", conv: c2 });
-		await call("PUT", `/messages/${id}/marks/pinned`);
-		await call("PUT", `/messages/${id}/marks/saved`);
+		await call("PUT", `/messages/${id}/saved`);
 		await call("POST", `/conversations/${c2}/archive`);
 		expect((await call("DELETE", `/conversations/${c2}`)).status).toBe(204);
-		expect(
-			db.prepare("SELECT COUNT(*) AS n FROM message_marks WHERE message_id = ?").get(id),
-		).toEqual({ n: 0 });
+		const gone = (await call("GET", "/saved?projectId=p-1")).body.items.find(
+			(i: { messageId: number }) => i.messageId === id,
+		);
+		expect(gone).toMatchObject({ exists: false, projectId: "p-1", excerpt: null });
+		expect((await call("DELETE", `/messages/${id}/saved`)).status).toBe(204);
 		expect(indexOk()).toBe(true);
+	});
+
+	it("another owner's message (or none) is a 404; an agent cannot save", async () => {
+		const theirs = row(OTHER, "ajeno");
+		expect((await call("PUT", `/messages/${theirs}/saved`)).status).toBe(404);
+		expect((await call("PUT", "/messages/999999/saved")).status).toBe(404);
+		expect((await call("PUT", "/messages/x/saved")).status).toBe(400);
+		const token = acp.tokenFor(agentIds.dev as string, "c:");
+		const mine = row(OWNER, "mío");
+		expect((await call("PUT", `/messages/${mine}/saved`, undefined, { token })).status).toBe(403);
+	});
+});
+
+describe("pinned topics", () => {
+	it("pin keeps its first time; archiving unpins (also a project's archive); an archived topic cannot be pinned", async () => {
+		const a = await topic("p-2", "Fijo A");
+		const b = await topic("p-2", "Fijo B");
+		const pa = await call("POST", `/conversations/${a}/pin`);
+		expect(pa.status).toBe(200);
+		expect(pa.body.pinnedAt).toMatch(/Z$/);
+		expect((await call("POST", `/conversations/${a}/pin`)).body.pinnedAt).toBe(pa.body.pinnedAt);
+		await call("POST", `/conversations/${b}/pin`);
+		const list = (await call("GET", "/projects/p-2/conversations")).body as Array<{
+			id: string;
+			pinnedAt: string | null;
+		}>;
+		expect(
+			list
+				.filter((x) => x.pinnedAt)
+				.map((x) => x.id)
+				.sort(),
+		).toEqual([a, b].sort());
+		expect(events.some((e) => e.ev.type === "conversation")).toBe(true);
+
+		expect((await call("POST", `/conversations/${b}/unpin`)).body.pinnedAt).toBeNull();
+		await call("POST", `/conversations/${a}/archive`);
+		const row = db.prepare("SELECT pinned_at FROM conversations WHERE id = ?").get(a);
+		expect(row).toEqual({ pinned_at: null });
+		expect((await call("POST", `/conversations/${a}/pin`)).body.error).toBe(
+			"conversation-archived",
+		);
+
+		// A project's archive archives its topics (v36), which unpins them.
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-pin', ?, 'Pin', 'c-p-pin', 'h')",
+		).run(OWNER);
+		const c = await topic("p-pin", "Fijo C");
+		await call("POST", `/conversations/${c}/pin`);
+		db.prepare(
+			"UPDATE projects SET archived_at = '2026-02-01T00:00:00.000Z' WHERE project_id = 'p-pin'",
+		).run();
+		expect(db.prepare("SELECT pinned_at FROM conversations WHERE id = ?").get(c)).toEqual({
+			pinned_at: null,
+		});
+		expect((await call("POST", "/conversations/nope/pin")).status).toBe(404);
 	});
 });
 
 describe("a topic's page around a message (a link to it)", () => {
-	it("around: the message and its neighbours; after: what follows; one page selector at a time", async () => {
+	it("around: the message and its neighbours, with whether more lie beyond; after: what follows", async () => {
 		const c = await topic("p-1", "Largo");
 		const made = Array.from({ length: 250 }, (_, i) =>
 			row(OWNER, `m${i}`, { project: "p-1", conv: c }),
@@ -437,12 +568,16 @@ describe("a topic's page around a message (a link to it)", () => {
 		const page = await call("GET", `/conversations/${c}/feed?around=${at}`);
 		const got = page.body.messages.map((m: { id: number }) => m.id);
 		expect(got).toEqual(made.slice(71, 171));
-		expect(got).toContain(at);
+		expect(page.body.page).toEqual({ older: true, newer: true });
 		const next = await call("GET", `/conversations/${c}/feed?after=${got.at(-1)}`);
 		expect(next.body.messages.map((m: { id: number }) => m.id)).toEqual(made.slice(171, 250));
-		// The newest end: around the last message is only older ones and it.
+		expect(next.body.page).toEqual({ older: false, newer: false });
 		const end = await call("GET", `/conversations/${c}/feed?around=${made.at(-1)}`);
 		expect(end.body.messages.map((m: { id: number }) => m.id)).toEqual(made.slice(200));
+		expect(end.body.page).toEqual({ older: true, newer: false });
+		const start = await call("GET", `/conversations/${c}/feed?around=${made[0]}`);
+		expect(start.body.page).toEqual({ older: false, newer: true });
+		expect((await call("GET", `/conversations/${c}/feed`)).body.page).toBeUndefined();
 		expect((await call("GET", `/conversations/${c}/feed?around=${at}&before=${at}`)).status).toBe(
 			400,
 		);

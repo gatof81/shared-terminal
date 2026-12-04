@@ -369,7 +369,7 @@ show only those.
 | `PATCH /api/acp/conversations/:id {title}` | Renames. |
 | `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
 | `POST /api/acp/conversations/:id/read {at}` | Read mark: see below. Only advances. |
-| `GET /api/acp/conversations/:id/feed[?before=<id> \| ?around=<id> \| ?after=<id>]` | `{conversation, agents, questions, marks, pins, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. `around` = the page centred on a message (a link to it, #147), `after` = the 100 after an id (reading forward from such a page); one of the three at most (`400 invalid-page`). `marks` = `{<messageId>: ["saved"\|"pinned", …]}` for the page; `pins` = the topic's pins (§4f). |
+| `GET /api/acp/conversations/:id/feed[?before=<id> \| ?around=<id> \| ?after=<id>]` | `{conversation, agents, questions, saved, page?, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. `around` = the page centred on a message (a link to it, #147), `after` = the 100 after an id (reading forward from such a page); one of the three at most (`400 invalid-page`); those two add `page: {older, newer}`. `saved` = the page's saved message ids (§4f). |
 | `GET /api/acp/inbox` | The global inbox (below). |
 | `POST /api/acp/messages/:id/review` | "Dar por revisada" (below). |
 | `DELETE /api/acp/conversations/:id` | Deletes an **archived** topic for good (below). `204`; `409 not-archived`; `409 in-use {reasons}`. |
@@ -761,34 +761,43 @@ running, without the value passing through the chat, the model or the database i
   texts and `/ws/acp` activity (docs/SECURITY.md → Project secrets).
 - It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
 
-## 4f. Search, saved and pinned messages (#147, v40)
+## 4f. Search, saved messages, pinned topics (#147, v40)
 
-Owner only (an agent's credential gets 403). Contract in `backend/src/acp/search.ts`.
+Owner only (an agent's credential gets 403). Design: #141 `search.md`; contract in `backend/src/acp/search.ts`.
 
 | Endpoint | Does |
 | --- | --- |
-| `GET /api/acp/search?q=[&projectId=\|&conversationId=][&before=<id>]` | The owner's messages matching `q` (2–200 chars), newest first, 30 per page: `{results: [{id, projectId, conversationId, conversationTitle, archived, from, to, kind, state, createdAt, finishedAt, in, snippet}], next}`. `next` is the `before` of the following page (null: none). No total. A project or topic not the owner's is `404`. `120/min` per person. |
-| `PUT /api/acp/messages/:id/marks/saved\|pinned` | Marks: `201` made, `200` already was. A pin needs a topic (`409 not-in-topic`: the Archive has none) and room in it: at most 20 per topic (`409 pin-limit`, judged in the INSERT). `404` for a message that is not the owner's. |
-| `DELETE /api/acp/messages/:id/marks/saved\|pinned` | Clears it. `204`, idempotent. |
-| `GET /api/acp/saved[?before=<markedAt>]` | The saved list, most recently saved first, 50 per page: `{items, next}`. |
-| `GET /api/acp/conversations/:id/pins` | The topic's pins, oldest pin first (also in its feed). |
+| `GET /api/acp/search?q=[&projectId=][&archived=1]` | Every group's first page, in this order: `{topics, tasks, messages, files}`, each `{items, total, next}` (3 topics, 3 tasks, 5 messages, 3 files). `q`: 2–200 chars. `120/min` per person. |
+| `GET /api/acp/search?q=…&type=<group>&cursor=<next>[&limit=1–50]` | That group's next page («Ver N más»), same scope. |
+| `GET /api/acp/conversations/:id/search?q=` | The topic's search bar: `{ids, total, truncated}` — the matching message ids, oldest first (the newest 500 at most). |
+| `PUT /api/acp/messages/:id/saved` · `DELETE` | Saves (`201`, `200` if it already was; `404` not the owner's) / unsaves (`204`, idempotent, also for a message deleted since). |
+| `GET /api/acp/saved[?projectId=][&before=<next>]` | Most recently saved first, 50 per page: `{items: [{messageId, savedAt, projectId, conversationId, conversationTitle, exists, from, to, createdAt, excerpt, resultExcerpt}], next}`. |
+| `POST /api/acp/conversations/:id/pin` · `/unpin` | Pins a topic (`pinnedAt`, kept from the first pin: the rail's order) / unpins. Idempotent. An archived topic is `409 conversation-archived`. |
 
-- **What is searched**: a message's `body` (what was sent) and `result_text` (the agent's answer to it),
-  every scope — topics (archived ones included, `archived: true`), the Archive and direct messages
-  (`conversationId: null`). `in: "result"` says the words matched are the agent's answer.
-- **The query** is never FTS5 syntax: every whitespace-separated piece is a quoted term, all required,
-  the last one a prefix (when it has 2+ characters). Case and accents do not matter (`unicode61
-  remove_diacritics 2`): "busqueda" finds "Búsqueda".
-- **Snippets** mark each match with U+0002 … U+0003 — never markup; the client builds the DOM with
-  `textContent`.
+- **Groups**, each newest first: topics by their last activity, tasks by their last update, messages by
+  creation, files by upload. Messages are counted up to 1,000 (`totalCapped` past it); a later page of
+  messages carries `total: -1` (keep the first answer's).
+- **Matching**: case and accents never matter. Messages (`body` and `result_text`) go by the FTS5 index,
+  every term required and a prefix ("grabac" finds "grabación"); the person's text is never FTS5 syntax.
+  Topic and task titles (a task as `#<id> <title>`) and file names are matched folded like the Library
+  (`foldAccents` + lowercase), every term a substring.
+- **Snippets / titles / names** are `{text, matches: [[start, end], …]}`: plain text and the ranges
+  (UTF-16, end exclusive) on the ORIGINAL text — "grabacion" marks "Grabación" whole. Never markup.
+  A message says `in: "result"` when the words matched are the agent's answer.
+- **Scope**: by default live content only — topics not archived in live projects and their messages,
+  tasks and files of live projects, and, with no `projectId`, direct messages and files. `archived=1`
+  adds archived topics and projects and the Archive (a project's messages outside any topic); each such
+  result says `archived: true`.
 - **The index** (`agent_messages_fts`, external content over `agent_messages`) is kept by triggers in the
-  statement that writes a message (insert, delete, a change of `body`/`result_text`), built by the
-  migration from every existing message. The owner/project/topic filters are applied on
-  `agent_messages` (joined by its primary key), never left to the index.
-- **Marks** (`message_marks`) are the person's; every change goes out on `/ws/acp` as
-  `{type: "mark", messageId, kind, marked, conversationId}`. A message deleted for good takes its marks.
-- **A link to a message** is `#/projects/<pid>/c/<cid>` plus the message id: the client opens the topic
-  with `feed?around=<id>`.
+  statement that writes a message, built by the migration. Owner / project / archived are checked on
+  `agent_messages` joined by its primary key, never left to the index.
+- **Saved** (`saved_messages`) has no foreign key: a message deleted for good stays listed with
+  `exists: false` until removed. Changes go out on `/ws/acp` as `{type: "saved", messageId, saved}`; a
+  topic feed says which of its page's messages are saved (`saved: [ids]`).
+- **Pinned topics** (`conversations.pinnedAt`): archiving unpins (a trigger: the batch archive and a
+  project's archive too), and nothing re-pins. Changes go out as `{type: "conversation"}`.
+- **A link to a message** opens the topic with `feed?around=<id>`: the message and up to 50 on each side,
+  plus `page: {older, newer}`; `feed?after=<id>` reads forward from there.
 
 ## 4e. Shared files (#894 R-C, v35)
 

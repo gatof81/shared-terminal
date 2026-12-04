@@ -1305,11 +1305,10 @@ export const MIGRATIONS: readonly Migration[] = [
 		},
 	},
 	{
-		// Release 3 (#147): message search and the person's saved/pinned
-		// messages. The full-text index is BUILT from every existing message
+		// Release 3 (#147): message search, saved messages, pinned topics. The full-text index is BUILT from every existing message
 		// here (a write over the whole history, derived only): `derived`.
 		version: 40,
-		description: "ACP: full-text search of messages (FTS5) and saved/pinned messages",
+		description: "ACP: full-text search of messages (FTS5), saved messages, pinned topics",
 		derived: [
 			"agent_messages_fts",
 			"agent_messages_fts_config",
@@ -1318,42 +1317,50 @@ export const MIGRATIONS: readonly Migration[] = [
 			"agent_messages_fts_idx",
 		],
 		apply: async () => {
+			// Before the DDL: the unpin trigger names the column.
+			await addColumnIfMissing("conversations", "pinned_at TEXT");
 			for (const sql of MESSAGE_SEARCH_DDL) await dbQuery(sql);
 		},
 	},
 ];
 
 /**
- * v40. MESSAGE SEARCH (acp/search.ts, #147).
+ * v40. SEARCH, SAVED MESSAGES, PINNED TOPICS (acp/search.ts, #147).
  *
  * - `agent_messages_fts`: an FTS5 index with EXTERNAL content: it stores
  *   only the index, the text is read back from `agent_messages` by rowid
  *   (= `id`). `unicode61 remove_diacritics 2`: "busqueda" finds "búsqueda".
  *   Columns: `body` (what was sent) and `result_text` (the agent's answer).
+ *   Only messages: topic and task titles and file names are small tables,
+ *   searched folded in the backend (no index of their own).
  * - An external-content index is only as right as the commands it is fed:
  *   SQLite never looks at the content table by itself. So the three
  *   triggers run inside the statement that writes the message (no write path
  *   can forget them) and a removal sends FTS5's 'delete' with the OLD values
  *   exactly as they were indexed — any other text leaves stale tokens that
- *   nothing detects but `messageSearchIndexOk` (dbSnapshot.ts; acp/search.sqlite.test.ts
- *   runs it after an edit, a settle and a topic deletion; db:migrate-check
- *   after the migration). The UPDATE trigger
+ *   nothing detects but `messageSearchIndexOk` (dbSnapshot.ts;
+ *   acp/search.sqlite.test.ts runs it after an edit, a settle and a topic
+ *   deletion; db:migrate-check after the migration). The UPDATE trigger
  *   fires only when one of the two columns really changed: the claim and
- *   the state changes (`UPDATE OF state …`) never touch the index.
+ *   the state changes never touch the index.
  * - 'rebuild' fills it from every existing message; it runs AFTER the
  *   triggers exist, so even a write between two of these statements ends
  *   in an index that matches the table. Idempotent (a re-run rebuilds).
- * - The filters (owner, project, topic) are NOT in the index: a search
- *   joins `agent_messages` by its primary key and filters there, so a match
- *   of another owner's message never leaves the database.
+ * - The filters (owner, project, topic, archived) are NOT in the index: a
+ *   search joins `agent_messages` by its primary key and filters there, so a
+ *   match of another owner's message never leaves the database.
  *
- * `message_marks`: what the person saved (`saved`) or pinned in its topic
- * (`pinned`), one row per (owner, kind, message). `conversation_id` is the
- * message's, copied at mark time — a message never changes topic (no
- * statement updates `agent_messages.conversation_id`) — so a topic's pins
- * and the per-topic pin cap read one index range, without a join. The
- * foreign key cascades: a message deleted for good (a topic's deletion,
- * emptying the Archive) takes its marks with it.
+ * `saved_messages`: what the person saved. NO foreign key on purpose: a
+ * message deleted for good (a topic's deletion, emptying the Archive) stays
+ * in the list as "ya no existe" until the person removes it — so the row
+ * keeps the message's project and topic, copied when saved (a message never
+ * changes either: no statement updates them), for the per-project list.
+ * Ids are AUTOINCREMENT: a deleted message's id is never reused.
+ *
+ * `conversations.pinned_at`: a topic the person pinned (first in the rail,
+ * in pin order). Archiving unpins it — by trigger, so the batch archive and
+ * a project's archive (v36's trigger archives its topics) do it too — and
+ * nothing re-pins it.
  */
 export const MESSAGE_SEARCH_DDL: readonly string[] = [
 	`CREATE VIRTUAL TABLE IF NOT EXISTS agent_messages_fts USING fts5(
@@ -1378,19 +1385,22 @@ export const MESSAGE_SEARCH_DDL: readonly string[] = [
 		INSERT INTO agent_messages_fts (rowid, body, result_text) VALUES (NEW.id, NEW.body, NEW.result_text);
 	END`,
 	"INSERT INTO agent_messages_fts (agent_messages_fts) VALUES ('rebuild')",
-	`CREATE TABLE IF NOT EXISTS message_marks (
+	`CREATE TABLE IF NOT EXISTS saved_messages (
 		owner_user_id   TEXT NOT NULL,
-		kind            TEXT NOT NULL CHECK (kind IN ('saved', 'pinned')),
-		message_id      INTEGER NOT NULL REFERENCES agent_messages(id) ON DELETE CASCADE,
+		message_id      INTEGER NOT NULL,
+		project_id      TEXT,
 		conversation_id TEXT,
 		created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-		PRIMARY KEY (owner_user_id, kind, message_id)
+		PRIMARY KEY (owner_user_id, message_id)
 	)`,
-	"CREATE INDEX IF NOT EXISTS idx_message_marks_saved ON message_marks(owner_user_id, kind, created_at)",
-	"CREATE INDEX IF NOT EXISTS idx_message_marks_topic ON message_marks(owner_user_id, conversation_id, kind)",
-	// The cascade's lookup (a message deleted ⇒ its marks): without it every
-	// deleted message scans the marks.
-	"CREATE INDEX IF NOT EXISTS idx_message_marks_message ON message_marks(message_id)",
+	"CREATE INDEX IF NOT EXISTS idx_saved_messages_owner ON saved_messages(owner_user_id, created_at, message_id)",
+	"CREATE INDEX IF NOT EXISTS idx_saved_messages_project ON saved_messages(owner_user_id, project_id, created_at, message_id)",
+	`CREATE TRIGGER IF NOT EXISTS trg_conversations_unpin_on_archive
+	AFTER UPDATE OF archived_at ON conversations
+	WHEN NEW.archived_at IS NOT NULL AND NEW.pinned_at IS NOT NULL
+	BEGIN
+		UPDATE conversations SET pinned_at = NULL WHERE id = NEW.id;
+	END`,
 ];
 
 /**

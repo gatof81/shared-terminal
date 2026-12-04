@@ -129,8 +129,8 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | POST   | /api/acp/messages/:id/requeue | person | `uncertain` → `pending` (409 `not-uncertain`) |
 | POST   | /api/acp/agents/:name/login | person | `{methodId}` — opens a Terminal tab running the adapter's login command |
 | POST   | /api/acp/questions/:id/answer | person | `{action: accept\|decline\|cancel, content?}` — once (409 `not-open`) |
-| GET    | /api/acp/search?q=[&projectId=\|&conversationId=][&before=] | person | Message search (FTS5, newest first, snippets) — [ACP_AGENTS.md §4f](./ACP_AGENTS.md#4f-search-saved-and-pinned-messages-147-v40) |
-| PUT/DELETE | /api/acp/messages/:id/marks/saved\|pinned | person | Save / pin a message (20 pins per topic); `GET /api/acp/saved`, `GET /api/acp/conversations/:id/pins` — §4f |
+| GET    | /api/acp/search?q=[&projectId=][&archived=1][&type=&cursor=&limit=] | person | Grouped search (topics, tasks, messages, files) with ranges on the original text — [ACP_AGENTS.md §4f](./ACP_AGENTS.md#4f-search-saved-messages-pinned-topics-147-v40) |
+| PUT/DELETE | /api/acp/messages/:id/saved | person | Save / unsave a message; `GET /api/acp/saved`; `POST /api/acp/conversations/:id/pin\|unpin`; `GET /api/acp/conversations/:id/search` — §4f |
 | *      | /api/acp/runner/… | runner | Runner protocol (the runner's own token; a session's gets 403, and the runner's gets 403 anywhere else) — internal: `running`, `claim`, `system-message`, `messages/:id/result`, `messages/:id/release`, `auth-methods`, `questions`, `questions/:id`, `questions/:id/{delivered,withdrawn}`, `questions-orphan`, `activity` |
 
 ## WebSocket
