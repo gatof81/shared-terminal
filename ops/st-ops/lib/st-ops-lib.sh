@@ -36,7 +36,6 @@ load_conf() {
 	local f="$ST_OPS_ETC/st-ops.conf" k v
 	[[ -f $f ]] || die conf "missing $f"
 	REPO_URL='' REQUIRED_WORKFLOW='' REQUIRED_CHECKS='' REQUEST_TTL='' APPROVAL_TTL='' WRITE_VERBS='' COMPOSE_PROJECT=''
-	WORKSPACE_ROOT='' DB_DIR='' APP_CHECKOUT=''
 	while IFS='=' read -r k v; do
 		[[ -z $k || $k == \#* ]] && continue
 		v=${v#\"}; v=${v%\"}
@@ -48,10 +47,6 @@ load_conf() {
 		APPROVAL_TTL) [[ $v =~ ^[0-9]{2,6}$ ]] || die conf "APPROVAL_TTL"; APPROVAL_TTL=$v ;;
 		WRITE_VERBS) [[ $v == on || $v == off ]] || die conf "WRITE_VERBS"; WRITE_VERBS=$v ;;
 		COMPOSE_PROJECT) [[ $v =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || die conf "COMPOSE_PROJECT"; COMPOSE_PROJECT=$v ;;
-		# Host paths, only for release-data (absolute, plain, no `..`): a missing one makes its data unknown.
-		WORKSPACE_ROOT | DB_DIR | APP_CHECKOUT)
-			[[ $v =~ ^(/[A-Za-z0-9._-]+)+$ && ! $v =~ /\.\.?(/|$) ]] || die conf "$k"
-			printf -v "$k" '%s' "$v" ;;
 		*) die conf "unknown key $k" ;;
 		esac
 	done <"$f"
@@ -502,12 +497,13 @@ chain_spawn() { # $1 = request id
 
 # ── release-data: what a release's data file needs, read from the host ──
 # Read-only end to end: it writes nothing under ST_OPS_STATE (no settle: a request's `closed` file is read as it
-# is), creates no request, changes no container or image and builds nothing; it never reads `.env`. Each value
-# is printed as `KEY=value`; one that could not be read is `KEY=unknown` with the reason on stderr, never guessed.
-# Host paths come only from st-ops.conf (WORKSPACE_ROOT, DB_DIR, APP_CHECKOUT): a missing key makes what depends
-# on it unknown.
+# is), creates no request, changes no container or image and builds nothing; it never reads `.env` nor a
+# container's `Env` (it holds secrets). Each value is printed as `KEY=value`; one that could not be read is
+# `KEY=unknown` with the reason on stderr, never guessed. Every method below is the kit's own (kit a48f511, #896
+# comment 7424272282), with less privilege where that gives the same answer.
 
 ST_OPS_PROC=/proc   # the tests point it at a fixture
+APP_WORKSPACES=/var/shared-terminal/workspaces   # where compose mounts WORKSPACE_ROOT in the app container
 
 RD_MISSING=0
 rd_put() { printf '%s=%s\n' "$1" "$2"; }
@@ -517,20 +513,36 @@ rd_unknown() { # $1 = key, $2 = reason
 	RD_MISSING=$((RD_MISSING + 1))
 }
 
-# The running `app` container of COMPOSE_PROJECT. Sets APP_ID APP_IMAGE APP_PID, or APP_WHY and answers 1.
+# The kit's host.conf, parsed like st-ops.conf: never sourced, only the keys used here, by regex. Sets ST_DIR and
+# APP_CONTAINER (empty when absent or invalid; HOST_WHY says why).
+load_host_conf() {
+	local f=$ST_OPS_KIT/host.conf k v
+	ST_DIR='' APP_CONTAINER='' HOST_WHY=''
+	[[ -f $f && ! -L $f ]] || { HOST_WHY="no $f"; return 1; }
+	for k in ST_DIR APP_CONTAINER; do
+		[[ $(grep -c "^$k=" "$f") == 1 ]] || { HOST_WHY="$f: need exactly one $k="; return 1; }
+		v=$(grep "^$k=" "$f")
+		v=${v#*=}; v=${v#\"}; v=${v%\"}
+		case $k in
+		ST_DIR) [[ $v =~ ^(/[A-Za-z0-9._-]+)+$ && ! $v =~ /\.\.?(/|$) ]] || { HOST_WHY="$f: invalid ST_DIR"; return 1; }; ST_DIR=$v ;;
+		APP_CONTAINER) [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || { HOST_WHY="$f: invalid APP_CONTAINER"; return 1; }; APP_CONTAINER=$v ;;
+		esac
+	done
+}
+
+# The app container the kit uses (host.conf APP_CONTAINER), running. Sets APP_ID APP_IMAGE APP_PID and WR (the
+# host's WORKSPACE_ROOT: the source of its workspaces mount), or APP_WHY and answers 1.
 app_facts() {
-	local ids n facts
-	APP_ID='' APP_IMAGE='' APP_PID=''
-	[[ -n $COMPOSE_PROJECT ]] || { APP_WHY="COMPOSE_PROJECT is not set in st-ops.conf"; return 1; }
+	local facts running
+	APP_ID='' APP_IMAGE='' APP_PID='' WR=''
+	[[ -n $APP_CONTAINER ]] || { APP_WHY=$HOST_WHY; return 1; }
 	command -v docker >/dev/null || { APP_WHY="no docker on this host"; return 1; }
-	ids=$(docker ps --no-trunc --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
-		--filter label=com.docker.compose.service=app --format '{{.ID}}' 2>/dev/null) || { APP_WHY="docker ps failed"; return 1; }
-	n=$(grep -c . <<<"$ids" || true)
-	[[ $n == 1 ]] || { APP_WHY="$n running app containers of $COMPOSE_PROJECT (want exactly 1)"; return 1; }
-	facts=$(docker inspect --format '{{.Image}} {{.State.Pid}}' "$ids" 2>/dev/null) || { APP_WHY="docker inspect failed"; return 1; }
-	read -r APP_IMAGE APP_PID <<<"$facts"
-	[[ $APP_IMAGE =~ ^sha256:[0-9a-f]{64}$ && $APP_PID =~ ^[1-9][0-9]*$ ]] || { APP_WHY="unexpected docker inspect answer"; return 1; }
-	APP_ID=$ids
+	facts=$(docker inspect --format "{{.Id}} {{.Image}} {{.State.Running}} {{.State.Pid}} {{range .Mounts}}{{if eq .Destination \"$APP_WORKSPACES\"}}{{.Source}}{{end}}{{end}}" \
+		"$APP_CONTAINER" 2>/dev/null) || { APP_WHY="docker inspect $APP_CONTAINER failed"; return 1; }
+	read -r APP_ID APP_IMAGE running APP_PID WR <<<"$facts"
+	[[ $running == true ]] || { APP_WHY="$APP_CONTAINER is not running"; return 1; }
+	[[ $APP_ID =~ ^[0-9a-f]{64}$ && $APP_IMAGE =~ ^sha256:[0-9a-f]{64}$ && $APP_PID =~ ^[1-9][0-9]*$ ]] ||
+		{ APP_WHY="unexpected docker inspect answer"; return 1; }
 }
 
 # The newest request closed `done` (request ids start with their UTC time: the glob is in order). Read as recorded.
@@ -542,57 +554,29 @@ last_done_request() {
 	[[ -n $last ]] && echo "$last"
 }
 
-# A path st-ops runs git in or reads as root must be root's and not writable by anyone else (a repo's .git/config
-# can make `git status` run commands: core.fsmonitor, filter drivers).
+# A path st-ops runs git in as root must be root's and not writable by anyone else (a repo's .git/config can make
+# `git status` run commands: core.fsmonitor, filter drivers).
 root_only() { # $1 = path
 	[[ -e $1 && ! -L $1 && $(stat -c %u "$1") == "$EUID" && $((0$(stat -c %a "$1") & 022)) == 0 ]]
 }
-# git on the app checkout, read-only: no optional locks (status does not refresh the index), no system/global
+# git on the deployed checkout, read-only: no optional locks (status does not refresh the index), no system/global
 # config, no fsmonitor.
-git_checkout() {
+git_st() {
 	GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-		git -c core.fsmonitor=false -C "$APP_CHECKOUT" "$@"
+		git -c safe.directory="$ST_DIR" -c core.fsmonitor=false -C "$ST_DIR" "$@"
 }
 
-# The files the backend image takes VERBATIM from the build context (Dockerfile + .dockerignore's allowlist), as
-# `<path in the image> <sha256>`, sorted. Compared between the checkout and the running container's root, they are
-# a necessary condition of "this checkout built that image" — not a proof: dist/ is compiled, never compared here.
-image_verbatim_files() { # $1 = root, $2 = checkout | image
-	local root=$1 f
-	{
-		if [[ $2 == checkout ]]; then
-			for f in package.json package-lock.json; do [[ -f $root/backend/$f ]] && echo "app/$f $(sha256sum <"$root/backend/$f" | cut -d' ' -f1)"; done
-			for f in runner.mjs bin/st package.json test-agent.mjs; do [[ -f $root/acp-runtime/$f ]] && echo "acp-runtime/$f $(sha256sum <"$root/acp-runtime/$f" | cut -d' ' -f1)"; done
-			[[ -d $root/acp-runtime/skills ]] && (cd "$root" && find acp-runtime/skills -type f -exec sha256sum {} + | awk '{ print $2 " " $1 }')
-		else
-			for f in package.json package-lock.json; do [[ -f $root/app/$f ]] && echo "app/$f $(sha256sum <"$root/app/$f" | cut -d' ' -f1)"; done
-			[[ -d $root/acp-runtime ]] && (cd "$root" && find acp-runtime -type f -exec sha256sum {} + | awk '{ print $2 " " $1 }')
-		fi
-		return 0
-	} | LC_ALL=C sort
+# The running dist listed as 04 lists the new image's (`cd /app && find dist -type f | LC_ALL=C sort | xargs
+# sha256sum`), read through the container's root in /proc instead of an exec: the same bytes.
+running_dist_list() { # $1 = pid of the app container
+	local root=$ST_OPS_PROC/$1/root/app
+	[[ -d $root/dist ]] || return 1
+	(cd "$root" && find dist -type f | LC_ALL=C sort | xargs sha256sum)
 }
 
-# FROM: HEAD of the checkout compose builds the app from — only if that checkout is clean and its verbatim files
-# are the running image's. Prints the sha, or the reason and answers 1.
-checkout_from() {
-	local head st mine theirs
-	[[ -n $APP_CHECKOUT ]] || { echo "APP_CHECKOUT is not set in st-ops.conf"; return 1; }
-	root_only "$APP_CHECKOUT" && [[ -d $APP_CHECKOUT/.git ]] && root_only "$APP_CHECKOUT/.git" && root_only "$APP_CHECKOUT/.git/config" ||
-		{ echo "$APP_CHECKOUT (and its .git) must be root's and not group/other-writable"; return 1; }
-	head=$(git_checkout rev-parse HEAD 2>/dev/null) && is_sha "$head" || { echo "cannot read HEAD of $APP_CHECKOUT"; return 1; }
-	st=$(git_checkout status --porcelain 2>/dev/null) || { echo "git status failed in $APP_CHECKOUT"; return 1; }
-	[[ -z $st ]] || { echo "$APP_CHECKOUT is not clean ($(wc -l <<<"$st") path(s) changed or untracked)"; return 1; }
-	[[ -n $APP_PID ]] || { echo "${APP_WHY:-no running app container}"; return 1; }
-	mine=$(image_verbatim_files "$APP_CHECKOUT" checkout)
-	theirs=$(image_verbatim_files "$ST_OPS_PROC/$APP_PID/root" image)
-	[[ -n $theirs ]] || { echo "cannot read the running container's files"; return 1; }
-	[[ $mine == "$theirs" ]] || { echo "the running image was not built from $APP_CHECKOUT at ${head:0:12} (files copied verbatim differ)"; return 1; }
-	echo "$head"
-}
-
-# schema_migrations as the backend sees it: through the backend's own node:sqlite, read-only, `.all()` only, no
-# PRAGMA (immutable=1 on the live file would ignore the WAL, where a just-applied migration may still be). Fixed
-# script, nothing from the caller; DB_PATH is the container's own.
+# schema_migrations as the backend sees it (the WAL included): the kit asks the backend's dbQuery, a writing
+# connection; this asks the same node:sqlite read-only, `.all()` only, no PRAGMA — same answer, less privilege.
+# Fixed script, nothing from the caller; DB_PATH is the container's own.
 # shellcheck disable=SC2016 # JavaScript, not shell: its ${…} is a template literal
 LEDGER_JS='const { DatabaseSync } = require("node:sqlite");
 const db = new DatabaseSync(process.env.DB_PATH, { readOnly: true });
@@ -603,51 +587,79 @@ process.stdout.write(`${rows[0].v} ${rows[0].n}\n`);'
 verb_release_data() {
 	(($# == 0)) || die usage "release-data   (no arguments)"
 	echo "# st-ops release-data $(date -u +%FT%TZ) host $(hostname)"
-	local v d log f out k
+	local v d='' log f out k n target=''
 	if v=$(kit_head) && is_sha "$v"; then rd_put KIT_HEAD "$v"; else rd_unknown KIT_HEAD "cannot read the kit's commit"; fi
+	load_host_conf || true
 
 	local app=1
 	app_facts || app=0
 	if ((app)); then rd_put FROM_IMAGE "$APP_IMAGE"; else rd_unknown FROM_IMAGE "$APP_WHY"; fi
-	if out=$(checkout_from); then rd_put FROM "$out"; else rd_unknown FROM "$out"; fi
 
-	# P_DIST_*: the dist list in the LOG of the last request closed `done`.
+	# P_DIST_*: the dist list 04 wrote in the LOG of the last request closed `done`, and 01's check against the
+	# running dist.
+	local dist=''
 	if d=$(last_done_request); then
+		target=$(request_field "$d/request.txt" target) && is_sha "$target" || target=''
 		log=$(cat "$d/log" 2>/dev/null || true)
 		f=$log/new-image-dist-all.txt
+		# The kit's LOG name (P_DIST_FILE_RE with ST_OPS_LOG_BASE, which is /root on the host).
 		if [[ ${log%/*} == "$ST_OPS_LOG_BASE" && ${log##*/} =~ ^st-deploy-r[0-9]+-[0-9a-f]{7}-[0-9]{8}T[0-9]{6}Z$ && -f $f && ! -L $f ]]; then
 			rd_put P_DIST_FILE "$f"
 			rd_put P_DIST_LINES "$(wc -l <"$f")"
 			rd_put P_DIST_SHA256 "$(sha256sum <"$f" | cut -d' ' -f1)"
+			if ! ((app)); then
+				rd_unknown P_DIST_MATCHES_RUNNING "$APP_WHY"
+			elif out=$(running_dist_list "$APP_PID" 2>/dev/null | sha256sum | cut -d' ' -f1); then
+				if [[ $out == "$(sha256sum <"$f" | cut -d' ' -f1)" ]]; then dist=yes; else dist=no; fi
+				rd_put P_DIST_MATCHES_RUNNING "$dist"
+			else
+				rd_unknown P_DIST_MATCHES_RUNNING "cannot read the running container's /app/dist"
+			fi
 		else
-			for k in P_DIST_FILE P_DIST_LINES P_DIST_SHA256; do rd_unknown "$k" "request $(basename "$d") has no valid LOG with new-image-dist-all.txt"; done
+			for k in P_DIST_FILE P_DIST_LINES P_DIST_SHA256 P_DIST_MATCHES_RUNNING; do
+				rd_unknown "$k" "request $(basename "$d") has no valid LOG with new-image-dist-all.txt"
+			done
 		fi
 	else
-		for k in P_DIST_FILE P_DIST_LINES P_DIST_SHA256; do rd_unknown "$k" "no request closed done"; done
+		for k in P_DIST_FILE P_DIST_LINES P_DIST_SHA256 P_DIST_MATCHES_RUNNING; do rd_unknown "$k" "no request closed done"; done
 	fi
-	# Not guessed: comparing needs the exact command the kit builds new-image-dist-all.txt with.
-	rd_unknown P_DIST_MATCHES_RUNNING "the kit's format of new-image-dist-all.txt is not confirmed yet (README)"
 
+	# FROM: HEAD of the deployed checkout (host.conf ST_DIR), only if it is root's and clean, is the target of the
+	# last request closed done, and that request's dist is the one running.
+	local head st
+	if [[ -z $ST_DIR ]]; then rd_unknown FROM "$HOST_WHY"
+	elif ! { root_only "$ST_DIR" && [[ -d $ST_DIR/.git ]] && root_only "$ST_DIR/.git" && root_only "$ST_DIR/.git/config"; }; then
+		rd_unknown FROM "$ST_DIR (and its .git) must be root's and not group/other-writable"
+	elif ! head=$(git_st rev-parse HEAD 2>/dev/null) || ! is_sha "$head"; then rd_unknown FROM "cannot read HEAD of $ST_DIR"
+	elif ! st=$(git_st status --porcelain 2>/dev/null); then rd_unknown FROM "git status failed in $ST_DIR"
+	elif [[ -n $st ]]; then rd_unknown FROM "$ST_DIR is not clean ($(wc -l <<<"$st") path(s) changed or untracked)"
+	elif [[ $head != "$target" ]]; then rd_unknown FROM "HEAD of $ST_DIR (${head:0:12}) is not the target of the last request closed done (${target:0:12})"
+	elif [[ $dist != yes ]]; then rd_unknown FROM "the running dist is not proven to be that request's (P_DIST_MATCHES_RUNNING=${dist:-unknown})"
+	else rd_put FROM "$head"; fi
+
+	# Ledger: 01 wants max(version) == the number of rows (no gap, no duplicate).
 	if ! ((app)); then
 		rd_unknown LEDGER_VERSION "$APP_WHY"
 	elif out=$(docker exec "$APP_ID" node --disable-warning=ExperimentalWarning -e "$LEDGER_JS" </dev/null 2>/dev/null) &&
-		read -r v k <<<"$out" && [[ $v =~ ^[0-9]+$ && $k =~ ^[0-9]+$ ]]; then
-		rd_put LEDGER_VERSION "$v"
+		read -r v n <<<"$out" && [[ $v =~ ^[0-9]+$ && $n =~ ^[0-9]+$ ]]; then
+		if [[ $v == "$n" ]]; then rd_put LEDGER_VERSION "$v"; else rd_unknown LEDGER_VERSION "schema_migrations: max version $v but $n rows"; fi
 	else
 		rd_unknown LEDGER_VERSION "the backend could not read schema_migrations read-only"
 	fi
-	if [[ -z $DB_DIR ]]; then
-		for k in DB_BYTES DB_WAL_BYTES; do rd_unknown "$k" "DB_DIR is not set in st-ops.conf"; done
-	elif [[ -f $DB_DIR/db.sqlite ]]; then
-		rd_put DB_BYTES "$(stat -c %s "$DB_DIR/db.sqlite")"
-		rd_put DB_WAL_BYTES "$(stat -c %s "$DB_DIR/db.sqlite-wal" 2>/dev/null || echo 0)"
+	# The database's size: its path is the container's DB_PATH (printenv of that one variable, never the Env),
+	# the same path on this host (bind mount with equal source and target).
+	local db=''
+	((app)) && db=$(docker exec "$APP_ID" printenv DB_PATH </dev/null 2>/dev/null) || db=''
+	if [[ $db =~ ^(/[A-Za-z0-9._-]+)+$ && -f $db ]]; then
+		rd_put DB_BYTES "$(stat -c %s "$db")"
+		rd_put DB_WAL_BYTES "$(stat -c %s "$db-wal" 2>/dev/null || echo 0)"
 	else
-		for k in DB_BYTES DB_WAL_BYTES; do rd_unknown "$k" "no $DB_DIR/db.sqlite"; done
+		for k in DB_BYTES DB_WAL_BYTES; do rd_unknown "$k" "${APP_WHY:-no database file at the app container DB_PATH (${db:-unset})}"; done
 	fi
 
 	# Pins: the backend's own gate (`npm run images:pins -- status`: its read-only status, named explicitly so a
-	# change of the CLI's default can never make this run `pin` or `prune`), in the app container: it needs the backend's Docker connection
-	# and environment. Exit 1 = NO-GO, still a report.
+	# change of the CLI's default can never make this run `pin` or `prune`), in the app container: it needs the
+	# backend's Docker connection and environment. Exit 1 = NO-GO, still a report. Summed as the kit's pins_summary.
 	local rc=0
 	((app)) && { out=$(docker exec "$APP_ID" node dist/imagePinsCli.js status </dev/null 2>/dev/null) || rc=$?; }
 	if ((app)) && ((rc <= 1)) && out=$(python3 -I -c '
@@ -657,33 +669,34 @@ assert r["gate"] in ("GO", "NO-GO") and r["protection"] in ("enabled", "disabled
 print("PINS_GATE=" + r["gate"])
 print("PINS_PROTECTION=" + r["protection"])
 print("PINS_EXCEPTED=%d" % sum(1 for x in r["rows"] if x["result"] == "excepted"))
-print("PINS_STALE=" + ",".join(sorted(e["containerId"][:12] for e in r["staleExceptions"])))
+print("PINS_STALE=" + (",".join(sorted(e.get("containerId", "")[:12] for e in r["staleExceptions"])) or "none"))
 ' "$out" 2>/dev/null); then
 		echo "$out"
 	else
 		for k in PINS_GATE PINS_PROTECTION PINS_EXCEPTED PINS_STALE; do rd_unknown "$k" "${APP_WHY:-images:pins gave no report (rc=$rc)}"; done
 	fi
 
-	# WORKSPACE_ROOT: the pins' exceptions file, its disk and the local backups with their schema.
-	if [[ -z $WORKSPACE_ROOT ]]; then
+	# WORKSPACE_ROOT (WR, from the app's mount): the pins' exceptions file, its disk and the local backups.
+	if [[ -z $WR ]]; then
 		for k in PINS_EXCEPTIONS_SHA256 WORKSPACE_ROOT_FREE_BYTES WORKSPACE_ROOT_SIZE_BYTES LOCAL_BACKUPS; do
-			rd_unknown "$k" "WORKSPACE_ROOT is not set in st-ops.conf"
+			rd_unknown "$k" "${APP_WHY:-the app container mounts nothing at $APP_WORKSPACES}"
 		done
 	else
-		f=$WORKSPACE_ROOT/.st-image-pins/exceptions.json
+		f=$WR/.st-image-pins/exceptions.json
 		if [[ -f $f ]]; then rd_put PINS_EXCEPTIONS_SHA256 "$(sha256sum <"$f" | cut -d' ' -f1)"; else rd_unknown PINS_EXCEPTIONS_SHA256 "no $f"; fi
-		if out=$(df -B1 --output=avail,size "$WORKSPACE_ROOT" 2>/dev/null | tail -n 1) &&
+		if out=$(df -B1 --output=avail,size "$WR" 2>/dev/null | tail -n 1) &&
 			read -r v k <<<"$out" && [[ $v =~ ^[0-9]+$ && $k =~ ^[0-9]+$ ]]; then
 			rd_put WORKSPACE_ROOT_FREE_BYTES "$v"
 			rd_put WORKSPACE_ROOT_SIZE_BYTES "$k"
 		else
-			for k in WORKSPACE_ROOT_FREE_BYTES WORKSPACE_ROOT_SIZE_BYTES; do rd_unknown "$k" "df of $WORKSPACE_ROOT failed"; done
+			for k in WORKSPACE_ROOT_FREE_BYTES WORKSPACE_ROOT_SIZE_BYTES; do rd_unknown "$k" "df of $WR failed"; done
 		fi
-		if [[ -d $WORKSPACE_ROOT/.backups ]]; then
+		if [[ -d $WR/.backups ]]; then
 			local list=() s
-			for d in "$WORKSPACE_ROOT"/.backups/*/; do
+			for d in "$WR"/.backups/*/; do
 				[[ -d $d ]] || continue
-				# The manifest is written last: a backup without one is unfinished, never one to use.
+				# st-control-* are not backups; the manifest is written last: a backup without one is unfinished.
+				[[ $(basename "$d") == st-control-* ]] && continue
 				s=$(python3 -I -c '
 import json, sys
 v = json.load(open(sys.argv[1]))["schemaVersion"]
@@ -694,7 +707,7 @@ print("v%d" % v)
 			done
 			rd_put LOCAL_BACKUPS "$(IFS=,; echo "${list[*]}")"
 		else
-			rd_unknown LOCAL_BACKUPS "no $WORKSPACE_ROOT/.backups"
+			rd_unknown LOCAL_BACKUPS "no $WR/.backups"
 		fi
 	fi
 

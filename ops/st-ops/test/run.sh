@@ -728,26 +728,21 @@ expect_out "github: cuota agotada \(public, HTTP 403\), se repone 2026-12-04T" "
 rm -f "$T/gh-mode"
 
 # ── release-data ──
-# The host: WORKSPACE_ROOT, DB_DIR, the app checkout (a root-owned git repo), and the container's root under a fake
-# /proc holding what the image copies verbatim from that checkout.
+# The host: the kit's host.conf (ST_DIR, APP_CONTAINER), the deployed checkout (a root-owned git repo), the app
+# container (fake docker) with its workspaces mount and DB_PATH, and its root under a fake /proc.
 H=$T/host
 CR=$H/proc/4242/root
-mkdir -p "$H/ws/.st-image-pins" "$H/ws/.backups/2026-12-04T08-17-01-759Z" "$H/ws/.backups/pre-r31-f490b59-x" "$H/db" \
-	"$H/co/backend" "$H/co/acp-runtime/bin" "$H/co/acp-runtime/skills/coordinar" "$CR/app/dist" "$CR/acp-runtime"
+mkdir -p "$H/ws/.st-image-pins" "$H/ws/.backups/2026-12-04T08-17-01-759Z" "$H/ws/.backups/pre-r31-f490b59-x" \
+	"$H/ws/.backups/st-control-20261204" "$H/db" "$H/co/backend" "$CR/app/dist/routes"
 chmod 0755 "$H/co"
+printf 'ST_DIR=%s\nCOMPOSE_PROJECT=shared-terminal\nAPP_CONTAINER="shared-terminal-app-1"\nMIN_FREE_GIB=15\n' "$H/co" >"$ST_OPS_KIT/host.conf"
 echo '[{"containerId":"c1","imageId":"i1"}]' >"$H/ws/.st-image-pins/exceptions.json"
 echo '{"version":2,"schemaVersion":40}' >"$H/ws/.backups/2026-12-04T08-17-01-759Z/manifest.json"
-echo '{"name":"backend"}' >"$H/co/backend/package.json"
-echo '{"lockfileVersion":3}' >"$H/co/backend/package-lock.json"
-echo 'runner' >"$H/co/acp-runtime/runner.mjs"
-echo 'st' >"$H/co/acp-runtime/bin/st"
-echo 'skill' >"$H/co/acp-runtime/skills/coordinar/SKILL.md"
-echo 'not in the image' >"$H/co/acp-runtime/install.sh"
+echo 'x' >"$H/co/backend/x.ts"
 git -C "$H/co" init -q && git -C "$H/co" add -A && git -C "$H/co" -c user.name=t -c user.email=t@t commit -q -m co
 co_head=$(git -C "$H/co" rev-parse HEAD)
-cp "$H/co/backend/package.json" "$H/co/backend/package-lock.json" "$CR/app/"
-(cd "$H/co" && cp --parents acp-runtime/runner.mjs acp-runtime/bin/st acp-runtime/skills/coordinar/SKILL.md "$CR/")
 echo 'compiled' >"$CR/app/dist/index.js"
+echo 'routes' >"$CR/app/dist/routes/acp.js"
 # A live-like database: v1..v40 checkpointed in the main file, v41 only in the WAL (copied while the writer has it
 # open). immutable=1 would read 40.
 python3 -I - "$H/db" <<'PY'
@@ -763,8 +758,8 @@ con.execute("INSERT INTO schema_migrations VALUES (41, 'm')")
 shutil.copy(src, os.path.join(d, "db.sqlite")); shutil.copy(src + "-wal", os.path.join(d, "db.sqlite-wal"))
 PY
 # The ledger exec runs the library's real script with a real node:sqlite when this machine has one (Node >= 22.5),
-# against a COPY of the fixture (as the container would see the file; the copy keeps the live fixture untouched);
-# else it answers from $T/ledger.out.
+# against a COPY of the fixture (the copy keeps the live fixture untouched); else it answers "41 41".
+# $T/ledger-gap answers a max that is not the row count.
 if node -e 'require("node:sqlite")' 2>/dev/null; then real_node=1; else real_node=0; echo "note: no node:sqlite here, the ledger script is not run"; fi
 APP=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 IMG=sha256:6a3c0fd41e04e5b9663f8344a384badd8fc3209a5dda3f0f2537140b239aeea1
@@ -773,15 +768,20 @@ cat >"$T/fakebin/docker" <<EOF
 # The first five words only: the ledger script (the sixth) spans lines; ledger.js keeps it.
 printf '%s\n' "\${*:1:5}" >>"$T/docker.log"
 case \$1 in
-ps) [[ -e $T/rd-noapp ]] || echo $APP ;;
-inspect) [[ \${*: -1} == $APP ]] && echo "$IMG 4242" ;;
+inspect)
+	[[ \$2 == --format && \$# == 4 && \$4 == shared-terminal-app-1 ]] || exit 1
+	[[ \$3 == *'{{if eq .Destination "/var/shared-terminal/workspaces"}}{{.Source}}{{end}}'* ]] || exit 1
+	echo "$APP $IMG \$([[ -e $T/rd-stopped ]] && echo false || echo true) 4242 $H/ws" ;;
 exec)
 	[[ \$2 == $APP ]] || exit 9
-	if [[ \$3 == node && \$4 == dist/imagePinsCli.js && \$5 == status && \$# == 5 ]]; then
+	if [[ \$3 == printenv && \$4 == DB_PATH && \$# == 4 ]]; then
+		echo "$H/db/db.sqlite"
+	elif [[ \$3 == node && \$4 == dist/imagePinsCli.js && \$5 == status && \$# == 5 ]]; then
 		cat "$T/pins.json"; exit "\$(cat "$T/pins.rc" 2>/dev/null || echo 0)"
 	elif [[ \$3 == node && \$4 == --disable-warning=ExperimentalWarning && \$5 == -e && \$# == 6 ]]; then
 		printf '%s' "\$6" >"$T/ledger.js"
 		[[ -e $T/ledger-fail ]] && exit 1
+		[[ -e $T/ledger-gap ]] && { echo "41 40"; exit 0; }
 		if [[ $real_node == 1 ]]; then
 			rm -rf "$T/dbcopy"; mkdir "$T/dbcopy"; cp "$H/db/db.sqlite" "$H/db/db.sqlite-wal" "$T/dbcopy/"
 			DB_PATH=$T/dbcopy/db.sqlite node --disable-warning=ExperimentalWarning -e "\$6"
@@ -796,33 +796,29 @@ cat >"$T/pins.json" <<'EOF'
  "rows":[{"result":"pinned"},{"result":"excepted"},{"result":"excepted"}],
  "staleExceptions":[{"containerId":"d4ac5ecf74db0000","imageId":"x"},{"containerId":"5be0a71740b70000","imageId":"y"}]}
 EOF
-# Its own state: a request closed done (R31) whose LOG has the dist list, a newer cancelled one and a failed one.
+# Its own state: a request closed done (R31: target = the checkout's HEAD) whose LOG has the dist list as 04 writes
+# it, and a newer failed one and a newer cancelled one that must not count.
 export RD_STATE=$T/state-rd
 mkdir -m 0700 "$RD_STATE"
 echo "ST_OPS_STATE=$RD_STATE ST_OPS_PROC=$H/proc" >"$T/st-extra.sh"
-rdreq() { # $1 = id, $2 = closed text ('' = none), $3 = LOG
+rdreq() { # $1 = id, $2 = closed text ('' = none), $3 = target, $4 = LOG
 	local d=$RD_STATE/requests/$1
 	mkdir -p "$d/steps"
-	printf 'st-ops kit request v1\nid: %s\nrelease: r31\n' "$1" >"$d/request.txt"
+	printf 'st-ops kit request v1\nid: %s\nrelease: r31\ntarget: %s\n' "$1" "$3" >"$d/request.txt"
 	[[ -n $2 ]] && echo "$2" >"$d/closed"
-	[[ -n $3 ]] && echo "$3" >"$d/log"
+	[[ -n $4 ]] && echo "$4" >"$d/log"
 	return 0
 }
-LOG31=$ST_OPS_LOG_BASE/st-deploy-r31-${three:0:7}-20261204T194128Z
+LOG31=$ST_OPS_LOG_BASE/st-deploy-r31-${co_head:0:7}-20261204T194128Z
 LOG32=$ST_OPS_LOG_BASE/st-deploy-r32-${two:0:7}-20261204T200000Z
 mkdir -p "$LOG31" "$LOG32"
-printf 'a  dist/index.js\nb  dist/x.js\n' >"$LOG31/new-image-dist-all.txt"
+(cd "$CR/app" && find dist -type f | LC_ALL=C sort | xargs sha256sum) >"$LOG31/new-image-dist-all.txt"
 echo other >"$LOG32/new-image-dist-all.txt"
-rdreq "20261204T194125Z-${three:0:12}" "done" "$LOG31"
-rdreq "20261204T200000Z-${two:0:12}" "failed deploy" "$LOG32"
-rdreq "20261204T210000Z-${two:0:12}" "done" "$LOG32"; mkdir "$RD_STATE/requests/20261204T210000Z-${two:0:12}/cancelled"
+rdreq "20261204T194125Z-${co_head:0:12}" "done" "$co_head" "$LOG31"
+rdreq "20261204T200000Z-${two:0:12}" "failed deploy" "$two" "$LOG32"
+rdreq "20261204T210000Z-${two:0:12}" "done" "$two" "$LOG32"; mkdir "$RD_STATE/requests/20261204T210000Z-${two:0:12}/cancelled"
 printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"
-rdconf() { # stage 1 (read-only verbs only) + the host paths; $1 = a key to leave out
-	conf off
-	local k
-	for k in "WORKSPACE_ROOT=$H/ws" "DB_DIR=$H/db" "APP_CHECKOUT=$H/co"; do [[ ${k%%=*} == "${1:-}" ]] || echo "$k" >>"$ST_OPS_ETC/st-ops.conf"; done
-}
-rdconf
+conf off   # stage 1: release-data is read-only
 snapshot() { # everything release-data could touch: names, sizes, modes, mtimes and contents
 	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -printf '%p %s %m %T@\n' | sort
 	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -type f -exec sha256sum {} + | sort
@@ -832,17 +828,15 @@ before=$(snapshot)
 : >"$T/docker.log"
 st qa release-data >"$T/out" 2>"$T/err"
 rc=$?
-# The dist comparison stays unknown until the kit's format is confirmed: the verb says so and exits 1.
-[[ $rc == 1 ]] && ok || ko "release-data full (rc $rc): $(cat "$T/err")"
-[[ $(cat "$T/err") == "release-data: P_DIST_MATCHES_RUNNING: the kit's format of new-image-dist-all.txt is not confirmed yet (README)
-release-data: 1 value(s) unknown" ]] && ok || ko "release-data full: stderr $(cat "$T/err")"
+[[ $rc == 0 ]] && ok || ko "release-data full (rc $rc): $(cat "$T/err")"
+[[ ! -s $T/err ]] && ok || ko "release-data full: stderr $(cat "$T/err")"
 want="KIT_HEAD=$(git -C "$ST_OPS_KIT" rev-parse HEAD)
 FROM_IMAGE=$IMG
-FROM=$co_head
 P_DIST_FILE=$LOG31/new-image-dist-all.txt
 P_DIST_LINES=2
 P_DIST_SHA256=$(sha256sum <"$LOG31/new-image-dist-all.txt" | cut -d' ' -f1)
-P_DIST_MATCHES_RUNNING=unknown
+P_DIST_MATCHES_RUNNING=yes
+FROM=$co_head
 LEDGER_VERSION=41
 DB_BYTES=$(stat -c %s "$H/db/db.sqlite")
 DB_WAL_BYTES=$(stat -c %s "$H/db/db.sqlite-wal")
@@ -865,8 +859,10 @@ grep -qE '^WORKSPACE_ROOT_FREE_BYTES=[0-9]+$' "$T/out" && ok || ko "free bytes"
 grep -q "$TOKEN" "$T/out" "$T/err" && ko "release-data printed the token" || ok
 [[ $(snapshot) == "$before" ]] && ok || ko "release-data wrote something: $(diff <(echo "$before") <(snapshot) | head -5)"
 [[ ! -e $H/db/db.sqlite-shm && ! -e $H/db/db.sqlite-journal ]] && ok || ko "release-data opened the live database from the host"
-grep -vE "^(ps |inspect |exec $APP node (dist/imagePinsCli.js status|--disable-warning=ExperimentalWarning -e)$)" "$T/docker.log" &&
+# Docker: the one inspect and the three fixed execs; never the container's Env, never another verb.
+grep -vE "^(inspect --format .* shared-terminal-app-1|exec $APP (printenv DB_PATH|node dist/imagePinsCli.js status|node --disable-warning=ExperimentalWarning -e))$" "$T/docker.log" &&
 	ko "release-data ran another docker command" || ok
+grep -q 'Env' "$T/docker.log" && ko "release-data read the container's Env" || ok
 # The ledger script: read-only, .all() only, no PRAGMA, no write.
 grep -q 'readOnly: true' "$T/ledger.js" && ! grep -qiE 'pragma|\.get\(|\.run\(|\.exec\(|insert|update|delete' "$T/ledger.js" && ok ||
 	ko "ledger script is not plainly read-only: $(cat "$T/ledger.js")"
@@ -876,7 +872,7 @@ grep -q 'readOnly: true' "$T/ledger.js" && ! grep -qiE 'pragma|\.get\(|\.run\(|\
 
 # Without the token: the public way and its quota.
 rm "$tok"
-expect_rc 1 "release-data public" st qa release-data
+expect_rc 0 "release-data public" st qa release-data
 expect_out "^GITHUB_AUTH=public$" "public way named"
 expect_out "^GITHUB_QUOTA_REMAINING=34$" "public quota"
 expect_out "^GITHUB_QUOTA_LIMIT=60$" "public limit"
@@ -893,68 +889,78 @@ expect_out "^GITHUB_AUTH=unknown$" "bad token file: way unknown"
 expect_out "release-data: GITHUB_AUTH: github: .* rechazado" "bad token file: reason"
 chmod 0600 "$tok"
 
-# rd_case <label> <key> <reason regex>: one value unknown with its reason, the rest still read, exit 1.
+# rd_case <label> <key> <reason regex> [<unknowns>]: that value unknown with its reason, the rest still read, exit 1.
 rd_case() {
 	expect_rc 1 "release-data: $1" st qa release-data
 	expect_out "^$2=unknown$" "$1: $2 unknown"
 	expect_out "release-data: $2: .*$3" "$1: reason"
-	expect_out "release-data: 2 value\(s\) unknown" "$1: one more unknown than the dist comparison"
+	expect_out "release-data: ${4:-1} value\(s\) unknown" "$1: count of unknowns"
 	expect_out "^PINS_GATE=GO$" "$1: the rest is still read"
 }
 mv "$H/ws/.st-image-pins/exceptions.json" "$T/exc.json"
 rd_case "exceptions file missing" PINS_EXCEPTIONS_SHA256 "no .*exceptions.json"
 mv "$T/exc.json" "$H/ws/.st-image-pins/exceptions.json"
-# FROM: clean checkout, root's, and the image's verbatim files equal to it — else unknown.
-echo '{"name":"changed"}' >"$H/co/backend/package.json"
+# FROM: root's, clean, the last done request's target, and that request's dist running — else unknown.
+echo 'changed' >"$H/co/backend/x.ts"
 rd_case "dirty checkout" FROM "is not clean"
-git -C "$H/co" checkout -q -- backend/package.json
+git -C "$H/co" checkout -q -- backend/x.ts
 touch "$H/co/untracked"
 rd_case "untracked file in the checkout" FROM "is not clean"
 rm "$H/co/untracked"
-echo 'runner v2' >"$CR/acp-runtime/runner.mjs"
-rd_case "image not built from the checkout" FROM "was not built from .* \(files copied verbatim differ\)"
-echo 'runner' >"$CR/acp-runtime/runner.mjs"
-echo extra >"$CR/acp-runtime/skills/coordinar/extra.md"
-rd_case "a file in the image the checkout lacks" FROM "files copied verbatim differ"
-rm "$CR/acp-runtime/skills/coordinar/extra.md"
+git -C "$H/co" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
+rd_case "checkout ahead of the last done request" FROM "is not the target of the last request closed done"
+git -C "$H/co" reset -q --hard "$co_head"
 chmod 0775 "$H/co"
 rd_case "group-writable checkout" FROM "must be root's"
 chmod 0755 "$H/co"
-rdconf APP_CHECKOUT
-rd_case "APP_CHECKOUT not configured" FROM "APP_CHECKOUT is not set"
-rdconf DB_DIR
-expect_rc 1 "release-data without DB_DIR" st qa release-data
-expect_out "^DB_BYTES=unknown$" "no DB_DIR: size unknown"
-expect_out "^LEDGER_VERSION=41$" "no DB_DIR: the ledger comes from the backend"
-rdconf WORKSPACE_ROOT
-expect_rc 1 "release-data without WORKSPACE_ROOT" st qa release-data
-expect_out "release-data: LOCAL_BACKUPS: WORKSPACE_ROOT is not set" "no WORKSPACE_ROOT: reason"
-rdconf
-# The gate's NO-GO is a report (exit 1 of images:pins), not an unknown; a broken one is unknown.
+echo 'changed' >>"$CR/app/dist/index.js"
+expect_rc 1 "release-data with another dist running" st qa release-data
+expect_out "^P_DIST_MATCHES_RUNNING=no$" "dist mismatch reported (a value, not unknown)"
+expect_out "^FROM=unknown$" "dist mismatch: FROM not claimed"
+expect_out "release-data: FROM: the running dist is not proven" "dist mismatch: reason"
+sed -i '$d' "$CR/app/dist/index.js"
+mv "$CR/app/dist" "$T/dist.bak"
+expect_rc 1 "release-data with no readable running dist" st qa release-data
+expect_out "^P_DIST_MATCHES_RUNNING=unknown$" "unreadable dist: unknown"
+mv "$T/dist.bak" "$CR/app/dist"
+# The ledger: max(version) must be the row count (01's rule); a failed read is unknown.
+touch "$T/ledger-gap"
+rd_case "ledger with a gap" LEDGER_VERSION "max version 41 but 40 rows"
+rm "$T/ledger-gap"
+touch "$T/ledger-fail"
+rd_case "ledger read fails" LEDGER_VERSION "could not read schema_migrations"
+rm "$T/ledger-fail"
+# Pins: no stale exception is the word none; NO-GO is a value; a broken gate is unknown.
+sed -i 's/"staleExceptions":\[.*\]}/"staleExceptions":[]}/' "$T/pins.json"
+expect_rc 0 "release-data with no stale exception" st qa release-data
+expect_out "^PINS_STALE=none$" "no stale exception: none"
 sed -i 's/"gate":"GO"/"gate":"NO-GO"/' "$T/pins.json"; echo 1 >"$T/pins.rc"
-expect_rc 1 "release-data with pins NO-GO" st qa release-data
+expect_rc 0 "release-data with pins NO-GO" st qa release-data
 expect_out "^PINS_GATE=NO-GO$" "NO-GO reported"
-expect_out "release-data: 1 value\(s\) unknown" "NO-GO is not an unknown"
 echo 2 >"$T/pins.rc"
 expect_rc 1 "release-data with images:pins failing" st qa release-data
 expect_out "^PINS_GATE=unknown$" "failed gate is unknown"
 sed -i 's/"gate":"NO-GO"/"gate":"GO"/' "$T/pins.json"; rm "$T/pins.rc"
-touch "$T/ledger-fail"
-rd_case "ledger read fails" LEDGER_VERSION "could not read schema_migrations"
-rm "$T/ledger-fail"
-# No app container: everything that comes from it is unknown, the rest is read.
-touch "$T/rd-noapp"
-expect_rc 1 "release-data with no app container" st qa release-data
-expect_out "^FROM_IMAGE=unknown$" "no app: image unknown"
-expect_out "release-data: FROM_IMAGE: 0 running app containers" "no app: reason"
-expect_out "^FROM=unknown$" "no app: FROM unknown"
-expect_out "^KIT_HEAD=[0-9a-f]{40}$" "no app: kit still read"
-rm "$T/rd-noapp"
+# The app container stopped, or host.conf missing: what comes from them is unknown, the rest is read.
+touch "$T/rd-stopped"
+expect_rc 1 "release-data with the app stopped" st qa release-data
+expect_out "release-data: FROM_IMAGE: shared-terminal-app-1 is not running" "stopped app: reason"
+expect_out "^LEDGER_VERSION=unknown$" "stopped app: ledger unknown"
+expect_out "^KIT_HEAD=[0-9a-f]{40}$" "stopped app: kit still read"
+rm "$T/rd-stopped"
+mv "$ST_OPS_KIT/host.conf" "$T/host.conf"
+expect_rc 1 "release-data without host.conf" st qa release-data
+expect_out "release-data: FROM: no .*host.conf" "no host.conf: FROM reason"
+expect_out "^FROM_IMAGE=unknown$" "no host.conf: no container"
+mv "$T/host.conf" "$ST_OPS_KIT/host.conf"
+printf 'ST_DIR=%s\nAPP_CONTAINER=$(id)\n' "$H/co" >"$ST_OPS_KIT/host.conf.bad"
+mv "$ST_OPS_KIT/host.conf" "$T/host.conf"; mv "$ST_OPS_KIT/host.conf.bad" "$ST_OPS_KIT/host.conf"
+expect_rc 1 "release-data with a host.conf value that is not a plain name" st qa release-data
+expect_out "release-data: FROM_IMAGE: .*invalid APP_CONTAINER" "host.conf value refused, never evaluated"
+mv "$T/host.conf" "$ST_OPS_KIT/host.conf"
 expect_rc 2 "release-data takes no arguments" st qa release-data x
 expect_rc 2 "release-data needs a known key" st other release-data
-echo 'DB_DIR=/var/lib/../etc' >>"$ST_OPS_ETC/st-ops.conf"
-expect_rc 2 "a path with .. is refused" st qa release-data
-rm -f "$T/st-extra.sh" "$tok"
+rm -f "$T/st-extra.sh" "$tok" "$ST_OPS_KIT/host.conf"
 conf on
 
 # ── install.sh grants nothing (static) ──

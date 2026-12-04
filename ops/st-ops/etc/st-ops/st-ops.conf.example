@@ -15,9 +15,3 @@ APPROVAL_TTL=86400
 WRITE_VERBS=off
 # Only for `status` (which image the backend's `app` service runs). Optional.
 COMPOSE_PROJECT=shared-terminal
-# Only for `release-data` (host paths, absolute; no default in the code: a missing key makes its data `unknown`).
-# WORKSPACE_ROOT = the host's WORKSPACE_ROOT (pins' exceptions file, disk, .backups); DB_DIR = the host's DB_DIR
-# (database size); APP_CHECKOUT = the root-owned checkout compose builds the `app` image from (FROM).
-#WORKSPACE_ROOT=/var/shared-terminal/workspaces
-#DB_DIR=/var/lib/shared-terminal/db
-#APP_CHECKOUT=
