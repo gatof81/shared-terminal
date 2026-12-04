@@ -108,6 +108,22 @@ test.describe("preview", () => {
 		await expect(dialog.locator("#ports-modal-cancel")).toHaveClass(/dialog-cancel/);
 	});
 
+	test("a stopped session: the strip says so and the rail offers no «Abrir ↗»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		setup(backend, [{ container: 20074, public: false }]);
+		backend.sessions.find((s) => s.sessionId === DEV)!.status = "stopped";
+		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await expect(strip(page)).toContainText("sesión detenida");
+		await expect(strip(page).locator(".preview-open")).toHaveCount(0);
+		await page.goto(`/#/projects/${HZ}`);
+		const row = page.locator(".rail-body .rail-work-item", { hasText: "ci-cache" });
+		await expect(row).toBeVisible();
+		await expect(row.locator(".rail-work-preview")).toHaveCount(0);
+	});
+
 	test("no base domain: no «Abrir», and the dialog says why", async ({ app, backend, page }) => {
 		setup(backend, [{ container: 20074, public: false }]);
 		backend.portBaseDomain = null;

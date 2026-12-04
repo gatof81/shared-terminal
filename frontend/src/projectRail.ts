@@ -1022,7 +1022,10 @@ function stateLine(st: { label: string; tone: string; short?: string }): HTMLEle
 function workPreview(w: AcpWork): ExposedPort | null {
 	if (w.state !== "active") return null;
 	const sid = agents.find((a) => a.name === w.agent)?.sessionId;
-	const all = sid ? sessionPorts(sid) : null;
+	// A stopped session's port only reaches the dispatcher's error: offered
+	// only while the session is known to run (the strip says «sesión detenida»).
+	if (!sid || sessions.find((x) => x.sessionId === sid)?.status !== "running") return null;
+	const all = sessionPorts(sid);
 	if (!all) return null;
 	const mine = portsOf(
 		all,
