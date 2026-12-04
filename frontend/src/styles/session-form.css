@@ -113,11 +113,11 @@
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  font-size: 0.82rem;
+  font-size: var(--fs-s);
   color: var(--c-muted);
 }
 .modal-field > span {
-  font-size: 0.78rem;
+  font-size: var(--fs-s);
 }
 .modal-field input[type="text"],
 .modal-field input[type="password"],

@@ -181,12 +181,13 @@ span.files-crumb {
 .files-mobile-only {
   display: none;
 }
-/* The header's icons (fileIcons.ts), the size of the search's. */
+/* The header's icons (fileIcons.ts), the size and line of the search's
+   .view-icon: 16 px, its 1.8 stroke on a 24 box = 1.2 on these 16 ones. */
 #files-header .file-icon,
 .files-preview-header .btn-icon .file-icon {
   width: 1rem;
   height: 1rem;
-  stroke-width: 1.75;
+  stroke-width: 1.2;
 }
 
 #files-body {
