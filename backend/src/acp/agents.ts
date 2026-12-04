@@ -247,6 +247,8 @@ export type AcpEvent =
 	| { type: "agents" }
 	| { type: "conversation"; conversation: Record<string, unknown> }
 	| { type: "task"; task: Record<string, unknown> }
+	/** The person saved a message, or unsaved it (acp/search.ts). */
+	| { type: "saved"; messageId: number; saved: boolean }
 	/** Deleted for good (#13): a topic, or one part of the Archive. The client reloads. */
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string };
 
@@ -1115,6 +1117,50 @@ export class AcpAgents {
 			[ownerUserId, ...params, before ?? Number.MAX_SAFE_INTEGER, limit],
 		);
 		return r.results.reverse();
+	}
+
+	/**
+	 * A topic's page that is not its newest (a link to a message, #147):
+	 * `around` = the message and up to `limit/2` on each side; `after` = the
+	 * `limit` messages that follow an id (reading forward from such a page).
+	 * Ascending, like `messages`, by the same pinned index — two ranges cut
+	 * at their limit (+1, to tell whether more lie beyond), never the topic's
+	 * whole history. `older`/`newer`: whether the topic goes on past the page
+	 * (`after` reports no `older`: the client holds what came before).
+	 */
+	async messagesAt(
+		ownerUserId: string,
+		conversation: string,
+		at: { around: number } | { after: number },
+		limit = 100,
+	): Promise<{ messages: MessageRow[]; older: boolean; newer: boolean }> {
+		const from = "agent_messages INDEXED BY idx_agent_messages_conversation";
+		const where = "owner_user_id = ? AND conversation_id = ?";
+		const newer = (n: number) =>
+			`SELECT * FROM (SELECT * FROM ${from} WHERE ${where} AND id > ? ORDER BY id LIMIT ${n})`;
+		if ("after" in at) {
+			const r = await dbQuery<MessageRow>(newer(limit + 1), [ownerUserId, conversation, at.after]);
+			return {
+				messages: r.results.slice(0, limit),
+				older: false,
+				newer: r.results.length > limit,
+			};
+		}
+		const half = Math.max(1, Math.floor(limit / 2));
+		const back = limit - half;
+		const r = await dbQuery<MessageRow>(
+			`SELECT * FROM (SELECT * FROM ${from} WHERE ${where} AND id <= ? ORDER BY id DESC LIMIT ${back + 1})
+			 UNION ALL ${newer(half + 1)} ORDER BY id`,
+			[ownerUserId, conversation, at.around, ownerUserId, conversation, at.around],
+		);
+		const rows = r.results;
+		const olderRows = rows.filter((m) => m.id <= at.around);
+		const newerRows = rows.filter((m) => m.id > at.around);
+		return {
+			messages: [...olderRows.slice(-back), ...newerRows.slice(0, half)],
+			older: olderRows.length > back,
+			newer: newerRows.length > half,
+		};
 	}
 
 	async message(ownerUserId: string, id: number): Promise<MessageRow | null> {

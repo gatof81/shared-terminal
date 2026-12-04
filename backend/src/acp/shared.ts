@@ -33,7 +33,7 @@ export const SHARED_MAX_BYTES = 25 * 1024 * 1024;
 /** Default of ACP_SHARED_VIDEO_MAX_MB. */
 export const SHARED_DEFAULT_VIDEO_MAX_MB = 95;
 /**
- * One mp4 or webm at most (Adjuntos II), ACP_SHARED_VIDEO_MAX_MB (95). Not
+ * One mp4, webm or mov at most (Adjuntos II), ACP_SHARED_VIDEO_MAX_MB (95). Not
  * 100: the person's uploads cross Cloudflare, which refuses a request body
  * past 100 MB (decimal) with its own 413 — and 100 MiB plus the multipart's
  * overhead is ~104.9 MB. An agent's `st share` goes over the sessions
@@ -92,6 +92,11 @@ export const SHARED_TYPES: ReadonlyMap<string, SharedType> = new Map<string, Sha
 	),
 	["mp4", type("video/mp4", "video", false, SHARED_VIDEO_MAX_BYTES)],
 	["webm", type("video/webm", "video", false, SHARED_VIDEO_MAX_BYTES)],
+	// What an iPhone records and hands over (#147: the owner's upload was
+	// refused). Like every type here, by extension only: no type's content is
+	// checked, it is always served as a sandboxed attachment. Its codec is
+	// often HEVC, which some browsers cannot play: the viewer says so.
+	["mov", type("video/quicktime", "video", false, SHARED_VIDEO_MAX_BYTES)],
 	["pdf", type("application/pdf", "document")],
 	["md", type("text/markdown", "document", true)],
 	["txt", type("text/plain", "document", true)],
@@ -710,6 +715,181 @@ export class SharedStore {
 	}
 
 	/**
+	 * «Eliminar definitivamente» (#147, the person): of a batch of the
+	 * project's DELETED rows, drop the rows and free their content — through
+	 * `#free`, the collection's own code, never another unlink: another row
+	 * (of any project) may name the same content, and then it stays.
+	 *
+	 * A content written less than COLLECT_GRACE_MS ago cannot be told apart
+	 * from a share's fresh copy about to get its row (`#free` keeps those),
+	 * and a row dropped without freeing its content would leave bytes on disk
+	 * that no «Liberar espacio» reaches (only the whole-store collection
+	 * does). So such a row is NOT dropped: it stays in «Eliminados» with
+	 * `too-recent` and `retryAfter`, and the answer never counts bytes that
+	 * were not freed. The grace is not shortened: it is what makes the
+	 * collection safe against a concurrent share of the same content.
+	 *
+	 * Others: `not-found` (none of this owner's, or already gone — so a
+	 * repeated batch changes nothing), `forbidden` (another project's or a
+	 * direct one), `not-deleted` (a live row is never purged in one step).
+	 * `freedBytes`: what really left the disk; `pendingBytes`: content a
+	 * concurrent share made fresh between the check and the unlink (kept,
+	 * left to the collection) — 0 in practice.
+	 *
+	 * A message's `shared:<id>` reference to a purged row reads as one the
+	 * collection dropped: `GET /shared/:id` is 404. Backups are untouched: one
+	 * taken before keeps the file.
+	 */
+	async purgeMany(ownerUserId: string, projectId: string, ids: number[], now = Date.now()) {
+		const rows = (
+			await dbQuery<Pick<SharedRow, "id" | "project_id" | "deleted_at" | "sha256" | "size">>(
+				`SELECT id, project_id, deleted_at, sha256, size FROM shared_files
+				 WHERE owner_user_id = ? AND id IN (${ids.map(() => "?").join(", ")})`,
+				[ownerUserId, ...ids],
+			)
+		).results;
+		const skipped: Array<{ id: number; reason: string; retryAfter?: string }> = [];
+		const candidates = rows.filter((r) => r.project_id === projectId && r.deleted_at !== null);
+		const byId = new Map(rows.map((r) => [r.id, r]));
+		for (const id of ids) {
+			const row = byId.get(id);
+			if (!row) skipped.push({ id, reason: "not-found" });
+			else if (row.project_id !== projectId) skipped.push({ id, reason: "forbidden" });
+			else if (row.deleted_at === null) skipped.push({ id, reason: "not-deleted" });
+		}
+		// Per content: still named by a row outside the batch ⇒ the rows go, the
+		// content stays; else a young file ⇒ the rows stay (too-recent).
+		const drop: number[] = [];
+		const bySha = new Map<string, typeof candidates>();
+		for (const r of candidates) bySha.set(r.sha256, [...(bySha.get(r.sha256) ?? []), r]);
+		for (const [sha, group] of bySha) {
+			const mine = group.map((r) => r.id);
+			const named = await dbQuery(
+				`SELECT 1 FROM shared_files WHERE sha256 = ? AND id NOT IN (${mine.map(() => "?").join(", ")}) LIMIT 1`,
+				[sha, ...mine],
+			);
+			const st = named.results.length
+				? null
+				: await fs.lstat(this.fileOf(sha)).catch((err: NodeJS.ErrnoException) => {
+						if (err.code === "ENOENT") return null;
+						throw err;
+					});
+			if (st && now - st.mtimeMs < COLLECT_GRACE_MS) {
+				const retryAfter = new Date(st.mtimeMs + COLLECT_GRACE_MS).toISOString();
+				for (const id of mine) skipped.push({ id, reason: "too-recent", retryAfter });
+			} else drop.push(...mine);
+		}
+		let done: number[] = [];
+		let freedBytes = 0;
+		let pendingBytes = 0;
+		if (drop.length) {
+			// Guarded by itself: only this owner's deleted rows of this project.
+			const gone = await dbQuery<{ id: number; sha256: string; size: number }>(
+				`DELETE FROM shared_files
+				 WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NOT NULL
+				 AND id IN (${drop.map(() => "?").join(", ")}) RETURNING id, sha256, size`,
+				[ownerUserId, projectId, ...drop],
+			);
+			done = gone.results.map((x) => x.id).sort((a, b) => a - b);
+			// A row of the batch that changed meanwhile (restored, purged by
+			// another call) is not done: say why, from what is there now.
+			for (const id of drop.filter((x) => !done.includes(x)))
+				skipped.push(
+					...(await this.#why(ownerUserId, [id], [], (row) =>
+						row.project_id !== projectId
+							? "forbidden"
+							: row.deleted_at === null
+								? "not-deleted"
+								: "not-found",
+					)),
+				);
+			const shas = [...new Set(gone.results.map((x) => x.sha256))];
+			const freed = await this.#free(shas, { now: Date.now(), write: true, notDropped: null });
+			freedBytes = freed.bytesRemoved;
+			// Unnamed contents of this batch that `#free` had to keep.
+			for (const sha of freed.kept) {
+				const size = gone.results.find((x) => x.sha256 === sha)?.size ?? 0;
+				pendingBytes += size;
+			}
+			if (done.length)
+				logger.info(
+					`[acp] shared purged: #${done.join(", #")} (${freed.filesRemoved} file(s), ${freedBytes} bytes freed)`,
+				);
+		}
+		skipped.sort((a, b) => a.id - b.id);
+		return { done, skipped, freedBytes, pendingBytes };
+	}
+
+	/**
+	 * Free each `<sha256>` content that no row names and that is older than
+	 * COLLECT_GRACE_MS (dry run unless `write`). `notDropped`: in a dry run,
+	 * the rows the caller would drop do not count as naming. `kept`: contents
+	 * that no row names but were too young to free.
+	 */
+	async #free(
+		entries: string[],
+		opts: { now: number; write: boolean; notDropped: { sql: string; params: unknown[] } | null },
+	) {
+		const out = {
+			filesRemoved: 0,
+			bytesRemoved: 0,
+			filesYoung: 0,
+			foreign: [] as string[],
+			kept: [] as string[],
+		};
+		for (const entry of [...entries].sort()) {
+			const file = path.join(this.dir, entry);
+			const st = await fs.lstat(file).catch((err: NodeJS.ErrnoException) => {
+				// Gone already (another collection): nothing to free.
+				if (err.code === "ENOENT") return null;
+				throw err;
+			});
+			if (!st) continue;
+			if (!SHA256_RE.test(entry) || !st.isFile()) {
+				out.foreign.push(entry);
+				continue;
+			}
+			// Named by a row that survives.
+			const named = await dbQuery(
+				opts.notDropped
+					? `SELECT 1 FROM shared_files WHERE sha256 = ? AND NOT (${opts.notDropped.sql}) LIMIT 1`
+					: "SELECT 1 FROM shared_files WHERE sha256 = ? LIMIT 1",
+				opts.notDropped ? [entry, ...opts.notDropped.params] : [entry],
+			);
+			if (named.results.length) continue;
+			if (opts.now - st.mtimeMs < COLLECT_GRACE_MS) {
+				out.filesYoung++;
+				out.kept.push(entry);
+				continue;
+			}
+			if (opts.write) {
+				// A share may rename the same content over this name at any moment
+				// (then insert its row). Moved aside first, the file in hand is the
+				// one that gets removed; if it is a share's fresh copy (its mtime),
+				// it goes back. A share renaming after the move creates a new file.
+				const aside = path.join(this.dir, `.collect-${entry}`);
+				try {
+					await fs.rename(file, aside);
+				} catch (err) {
+					// Another collection took it between the lstat and here.
+					if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+					throw err;
+				}
+				if (Date.now() - (await fs.lstat(aside)).mtimeMs < COLLECT_GRACE_MS) {
+					await fs.rename(aside, file);
+					out.filesYoung++;
+					out.kept.push(entry);
+					continue;
+				}
+				await fs.unlink(aside);
+			}
+			out.filesRemoved++;
+			out.bytesRemoved += st.size;
+		}
+		return out;
+	}
+
+	/**
 	 * The explicit collection, dry run unless `write`: rows deleted more than
 	 * `retainDays` ago are dropped, then every `<sha256>` file that no
 	 * remaining row names and that is older than COLLECT_GRACE_MS is removed.
@@ -755,54 +935,17 @@ export class SharedStore {
 					if (err.code === "ENOENT") return [] as string[];
 					throw err;
 				});
-		for (const entry of entries.sort()) {
-			const file = path.join(this.dir, entry);
-			const st = await fs.lstat(file).catch((err: NodeJS.ErrnoException) => {
-				// Gone already (another collection): nothing to free.
-				if (err.code === "ENOENT") return null;
-				throw err;
-			});
-			if (!st) continue;
-			if (!SHA256_RE.test(entry) || !st.isFile()) {
-				report.foreign.push(entry);
-				continue;
-			}
-			// Named by a row that survives this collection. Written, the dropped
-			// rows are gone; in a dry run they are still there and must not count.
-			const named = await dbQuery(
-				opts.write
-					? "SELECT 1 FROM shared_files WHERE sha256 = ? LIMIT 1"
-					: `SELECT 1 FROM shared_files WHERE sha256 = ? AND NOT (${drop.sql}) LIMIT 1`,
-				opts.write ? [entry] : [entry, ...drop.params],
-			);
-			if (named.results.length) continue;
-			if (now - st.mtimeMs < COLLECT_GRACE_MS) {
-				report.filesYoung++;
-				continue;
-			}
-			if (opts.write) {
-				// A share may rename the same content over this name at any moment
-				// (then insert its row). Moved aside first, the file in hand is the
-				// one that gets removed; if it is a share's fresh copy (its mtime),
-				// it goes back. A share renaming after the move creates a new file.
-				const aside = path.join(this.dir, `.collect-${entry}`);
-				try {
-					await fs.rename(file, aside);
-				} catch (err) {
-					// Another collection took it between the lstat and here.
-					if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
-					throw err;
-				}
-				if (Date.now() - (await fs.lstat(aside)).mtimeMs < COLLECT_GRACE_MS) {
-					await fs.rename(aside, file);
-					report.filesYoung++;
-					continue;
-				}
-				await fs.unlink(aside);
-			}
-			report.filesRemoved++;
-			report.bytesRemoved += st.size;
-		}
+		const freed = await this.#free(entries, {
+			now,
+			write: opts.write,
+			// Written, the dropped rows are gone; in a dry run they are still
+			// there and must not count as naming their content.
+			notDropped: opts.write ? null : drop,
+		});
+		report.filesRemoved = freed.filesRemoved;
+		report.bytesRemoved = freed.bytesRemoved;
+		report.filesYoung = freed.filesYoung;
+		report.foreign = freed.foreign;
 		return report;
 	}
 }

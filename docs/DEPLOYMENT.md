@@ -450,6 +450,37 @@ prints counts, hashes and verdicts only — never a row or a value — needs no
 credential, never opens `DB_PATH`, and makes no network call. Delete the image
 afterwards if you like (`docker rmi st-backend:migrate-check`).
 
+## Message search index (v40)
+
+Message search (`docs/ACP_AGENTS.md` §4f) reads an FTS5 index, `agent_messages_fts`. That index is
+derived data: v40 builds it from every message, and triggers in the database keep it in step with
+`agent_messages`. Rebuilding it loses nothing.
+
+**Symptoms.**
+
+- **Out of step** (a write that went around the triggers, a database edited by hand): searches answer
+  with wrong or missing results and snippets on the wrong words. Writes work normally.
+- **Damaged** (the index's own pages): searches fail with 500 and the log names `fts5: corruption`.
+  Writes may fail too. The backend does NOT stop for this: `SQLITE_CORRUPT_VTAB` is "not applied" in
+  `dbWorker.ts`. Damage anywhere else in the database still stops it, as always.
+
+**Check and repair, with the backend stopped.**
+
+```bash
+docker compose stop app
+docker compose run --rm --no-deps app npm run -s db:search-index -- check     # ok = exit 0
+docker compose run --rm --no-deps app npm run -s db:search-index -- rebuild   # rebuilds, then checks
+docker compose start app
+```
+
+- **What `check` runs:** FTS5's `'integrity-check'` with **rank 1**, which compares the index with the
+  messages row by row. Without rank 1, and in `PRAGMA integrity_check`, an out-of-step index passes.
+- **Exit codes:** 0 ok, 1 out of step, 2 no index (a database before v40).
+- **Why stopped:** `rebuild` is one write transaction over every message. A running backend would wait
+  on it, and its requests would time out.
+- **How long it takes:** the same as v40 at deploy time (`db:migrate-check` prints `v39 → v40 in N ms`).
+- **Output:** a verdict only, never a row.
+
 ## Projects (`docs/PROJECTS.md`)
 
 Always on. A project only groups ACP agents and gives them Project Chat. The legacy tables of the retired P3a directory and project
@@ -513,6 +544,8 @@ shared file from the library only marks its row; `npm run shared:collect` (dry r
 apply) drops rows deleted more than `ACP_SHARED_RETAIN_DAYS` (30) days ago and the files nothing names
 any more. Keep that window at least as long as the backups you would restore from: a restore of a
 backup older than a collection still needs the files its rows name, and those come from its own tarball.
+A shared file the person deleted for good («Eliminar definitivamente») is only in the backups taken
+before: restoring one of them brings its row and its file back.
 
 ```bash
 docker compose exec app npm run shared:collect                # what it would remove

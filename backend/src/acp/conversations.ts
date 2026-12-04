@@ -81,6 +81,8 @@ export interface ConversationRow {
 	read_at: string | null;
 	recipients: string | null;
 	muted_at: string | null;
+	/** Pinned by the person (v40): first in the rail, in pin order; archiving clears it. */
+	pinned_at: string | null;
 }
 
 /**
@@ -217,6 +219,7 @@ export function conversationView(c: SummaryRow) {
 		archivedAt: c.archived_at,
 		readAt: c.read_at,
 		mutedAt: c.muted_at ?? null,
+		pinnedAt: c.pinned_at ?? null,
 		recipients,
 		...(c.unread === undefined ? {} : { unread: Number(c.unread) }),
 		...(c.needs_action === undefined ? {} : { needsAction: Boolean(c.needs_action) }),
@@ -613,6 +616,26 @@ export class AcpConversations {
 			[id, ownerUserId],
 		);
 		if (!r.results[0]) throw new ConversationError(404, "conversation-not-found");
+		return this.changed(ownerUserId, id);
+	}
+
+	/**
+	 * Pins or unpins a topic (#147); idempotent — a pin keeps its first time,
+	 * which is the rail's order. An archived topic cannot be pinned (409
+	 * `conversation-archived`); archiving unpins (v40's trigger).
+	 */
+	async pin(ownerUserId: string, id: string, pinned: boolean): Promise<SummaryRow> {
+		if (!UUID_V4_RE.test(id)) throw new ConversationError(404, "conversation-not-found");
+		const r = await dbQuery<ConversationRow>(
+			`UPDATE conversations SET pinned_at = ${pinned ? `COALESCE(pinned_at, ${NOW})` : "NULL"}
+			 WHERE id = ? AND owner_user_id = ? ${pinned ? "AND archived_at IS NULL" : ""} RETURNING *`,
+			[id, ownerUserId],
+		);
+		if (!r.results[0]) {
+			const row = await this.get(ownerUserId, id);
+			if (!row) throw new ConversationError(404, "conversation-not-found");
+			throw new ConversationError(409, "conversation-archived");
+		}
 		return this.changed(ownerUserId, id);
 	}
 

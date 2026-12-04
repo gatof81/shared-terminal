@@ -369,7 +369,7 @@ show only those.
 | `PATCH /api/acp/conversations/:id {title}` | Renames. |
 | `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
 | `POST /api/acp/conversations/:id/read {at}` | Read mark: see below. Only advances. |
-| `GET /api/acp/conversations/:id/feed[?before=<id>]` | `{conversation, agents, questions, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. |
+| `GET /api/acp/conversations/:id/feed[?before=<id> \| ?around=<id> \| ?after=<id>]` | `{conversation, agents, questions, saved, page?, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. `around` = the page centred on a message (a link to it, #147), `after` = the 100 after an id (reading forward from such a page); one of the three at most (`400 invalid-page`); those two add `page: {older, newer}`. `saved` = the page's saved message ids (§4f). |
 | `GET /api/acp/inbox` | The global inbox (below). |
 | `POST /api/acp/messages/:id/review` | "Dar por revisada" (below). |
 | `DELETE /api/acp/conversations/:id` | Deletes an **archived** topic for good (below). `204`; `409 not-archived`; `409 in-use {reasons}`. |
@@ -761,6 +761,50 @@ running, without the value passing through the chat, the model or the database i
   texts and `/ws/acp` activity (docs/SECURITY.md → Project secrets).
 - It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
 
+## 4f. Search, saved messages, pinned topics (#147, v40)
+
+Owner only (an agent's credential gets 403). Design: #141 `search.md`; contract in `backend/src/acp/search.ts`.
+
+| Endpoint | Does |
+| --- | --- |
+| `GET /api/acp/search?q=[&projectId=][&archived=1]` | Every group's first page, in this order: `{topics, tasks, messages, files}`, each `{items, total, next}` (3 topics, 3 tasks, 5 messages, 3 files). `q`: 2–200 chars. `120/min` per person. |
+| `GET /api/acp/search?q=…&type=<group>&cursor=<next>[&limit=1–50]` | That group's next page («Ver N más»), same scope. |
+| `GET /api/acp/conversations/:id/search?q=` | The topic's search bar: `{ids, total, truncated}` — the matching message ids, oldest first (the newest 500 at most). |
+| `PUT /api/acp/messages/:id/saved` · `DELETE` | Saves (`201`, `200` if it already was; `404` not the owner's) / unsaves (`204`, idempotent, also for a message deleted since). |
+| `GET /api/acp/saved[?projectId=][&before=<next>]` | Most recently saved first, 50 per page: `{items: [{messageId, savedAt, projectId, conversationId, conversationTitle, exists, from, to, createdAt, excerpt, resultExcerpt}], next}`. |
+| `POST /api/acp/conversations/:id/pin` · `/unpin` | Pins a topic (`pinnedAt`, kept from the first pin: the rail's order) / unpins. Idempotent. An archived topic is `409 conversation-archived`. |
+
+- **Groups**, each newest first: topics by their last activity, tasks by their last update, messages by
+  creation, files by upload. Messages are counted up to 1,000 (`totalCapped` past it); a later page of
+  messages carries `total: -1` (keep the first answer's).
+- **Matching**: case and accents never matter. Messages (`body` and `result_text`) go by the FTS5 index,
+  every term required and a prefix ("grabac" finds "grabación"); the person's text is never FTS5 syntax.
+  Topic and task titles (a task as `#<id> <title>`) and file names are matched folded like the Library
+  (`foldAccents` + lowercase), every term a substring. Those three groups read the owner's rows, newest
+  first, at most 5,000 per search: past that the oldest are not searched and the group says
+  `scanCapped: true`.
+- **Snippets / titles / names** are `{text, matches: [[start, end], …]}`: plain text and the ranges
+  (UTF-16, end exclusive) on the ORIGINAL text — "grabacion" marks "Grabación" whole. Never markup.
+  A message says `in: "result"` when the words matched are the agent's answer.
+- **Scope**: by default live content only — topics not archived in live projects and their messages,
+  tasks and files of live projects, and, with no `projectId`, direct messages and files. `archived=1`
+  adds archived topics and projects and the Archive (a project's messages outside any topic); each such
+  result says `archived: true`.
+- **Messages** are the requests (the person's posts, the agents' consults, the notices), each with its
+  answer. A `reply` row only repeats an answer (its body is the request's `result_text`), so it is never
+  returned.
+- **The index** (`agent_messages_fts`, external content over `agent_messages`) is kept by triggers in the
+  statement that writes a message, built by the migration. Owner / project / archived are checked on
+  `agent_messages` joined by its primary key, never left to the index. A damaged index fails the search
+  without stopping the backend. Check and repair: docs/DEPLOYMENT.md → Message search index.
+- **Saved** (`saved_messages`) has no foreign key: a message deleted for good stays listed with
+  `exists: false` until removed. Changes go out on `/ws/acp` as `{type: "saved", messageId, saved}`; a
+  topic feed says which of its page's messages are saved (`saved: [ids]`).
+- **Pinned topics** (`conversations.pinnedAt`): archiving unpins (a trigger: the batch archive and a
+  project's archive too), and nothing re-pins. Changes go out as `{type: "conversation"}`.
+- **A link to a message** opens the topic with `feed?around=<id>`: the message and up to 50 on each side,
+  plus `page: {older, newer}`; `feed?after=<id>` reads forward from there.
+
 ## 4e. Shared files (#894 R-C, v35)
 
 What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
@@ -773,6 +817,7 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 | `GET /api/acp/projects/:pid/shared[?q&type&author&topic&deleted=1&before=<id>&limit=≤50]` | person | The library: `{items: [record + conversationTitle], nextBefore, total, usedBytes, deletedBytes, quotaBytes, retentionDays}`, newest first (below). |
 | `GET /api/acp/projects/:pid/shared/facets` | person | `{authors: [name \| null], topics: [{id, title}], hasNoTopic, types: [kind]}` of every row of the project, live or deleted. |
 | `POST /api/acp/projects/:pid/shared/delete\|restore {ids}` | person | A batch (≤200), one statement: `{done, skipped: [{id, reason}]}`. |
+| `POST /api/acp/projects/:pid/shared/purge {ids}` | person | «Eliminar definitivamente» (#147): a batch (≤200) of DELETED rows, dropped now with their content freed: `{done, skipped: [{id, reason, retryAfter?}], freedBytes, pendingBytes}` (below). |
 | `GET /api/acp/projects/:pid/shared/collect?dryRun=1` · `POST …/collect` | person | «Liberar espacio»: `{files, bytes}` it would free / freed (below). |
 | `GET /api/acp/shared/:id` | person; an agent of the file's project | The content, always as a download (below). |
 | `GET /api/acp/shared/:id/meta` | same | The record. |
@@ -780,9 +825,11 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 - **Scope** = the running message's: its project, message and topic. A direct message (no project)
   stores with `project_id` NULL, readable by the person and the agent that shared it only. Anything a
   caller may not read is the same `404 not-found` as a missing id.
-- **Types**: the image list of the Files view (`IMAGE_MIME_BY_EXT`), mp4, webm, pdf, md, txt, log,
-  json, csv, zip — by extension (`SHARED_TYPES` in `acp/shared.ts`, each with its kind and cap). Else
-  `415 unsupported-type`. 25 MiB per file, 95 MiB for mp4/webm (`ACP_SHARED_VIDEO_MAX_MB`: under
+- **Types**: the image list of the Files view (`IMAGE_MIME_BY_EXT`), mp4, webm, mov (`video/quicktime`:
+  what an iPhone records), pdf, md, txt, log, json, csv, zip — by extension only, no content is checked
+  (`SHARED_TYPES` in `acp/shared.ts`, each with its kind and cap; every file is served as a sandboxed
+  attachment). Else `415 unsupported-type {allowed: [extensions]}`. 25 MiB per file, 95 MiB for
+  mp4/webm/mov (`ACP_SHARED_VIDEO_MAX_MB`: under
   Cloudflare's 100 MB request-body limit with the multipart's overhead; `st share` keeps the same cap so
   the person can upload again what an agent shared) — `413 too-large {maxBytes, bytes}`; past it the
   upload itself stops. The stored name is the upload's with accents folded first
@@ -834,6 +881,18 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   taken before any row changes) and the rest is listed, like any batch; the answer adds `freeBytes`, the
   quota left after it.
   The reason is read after the write.
+- **Eliminar definitivamente** (`purge`, the person only — an agent's credential is 403): only rows
+  already deleted; a live one is `not-deleted`, never purged in one step. The rows go in one statement
+  guarded by itself (this owner, this project, `deleted_at` set), then their contents are freed by the
+  collection's own code — never another unlink: a content another row (of any project, live or deleted)
+  still names stays. A content written less than an hour ago (the collection's grace: it cannot be told
+  from a share's fresh copy about to get its row) keeps its row in «Eliminados» with `too-recent` and
+  `retryAfter`: nothing is counted as freed that was not. `freedBytes` = what left the disk;
+  `pendingBytes` = content a concurrent share refreshed between the check and the unlink (kept for the
+  collection; 0 in practice). Other reasons: `not-found` (none of the person's, or already gone — a
+  repeated batch changes nothing), `forbidden`. A message's `shared:<id>` to a purged row reads as one
+  the collection dropped: `GET /shared/:id` is 404. Backups are untouched: one taken before the purge
+  keeps the file and its row.
 - **Collection** (`npm run shared:collect [-- --write]`, dry run without `--write`): drops rows deleted
   more than `ACP_SHARED_RETAIN_DAYS` (30) days ago, then removes every `.shared/<sha256>` no remaining
   row names, older than an hour (a share renames its file before inserting its row). A row deleted
@@ -916,7 +975,7 @@ session.
    | `ACP_WORK_MIN_FREE_MB` | `20480` | free space an agent's workspace needs to create a work |
    | `ACP_SHARED_QUOTA_MB` | `2048` | shared files per project (live rows, §4e) |
    | `ACP_SHARED_RETAIN_DAYS` | `30` | how long `shared:collect` keeps a deleted row (and its file) |
-   | `ACP_SHARED_VIDEO_MAX_MB` | `95` | one shared mp4/webm at most (§4e) |
+   | `ACP_SHARED_VIDEO_MAX_MB` | `95` | one shared mp4/webm/mov at most (§4e) |
    | `ACP_SHARE_PER_MINUTE` | `30` | shares (`st share` and the person's uploads) per caller and minute |
    | `ACP_TEST_RUNTIME` | unset | `1` installs the deterministic `st-test-agent` runtime |
    | `ACP_RUNTIME_DIR` | `<WORKSPACE_ROOT>/.acp-runtime` | runtime directory (same path on host and backend) |

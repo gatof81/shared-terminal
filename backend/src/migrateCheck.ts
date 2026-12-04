@@ -35,7 +35,15 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { readManifest, verifyBackupDatabase } from "./backup.js";
 import { closeDb, MIGRATIONS, type Migration, migrateDb, openDb } from "./db.js";
-import { fkViolations, integrityOk, openSnapshot, quoteIdent, tableNames } from "./dbSnapshot.js";
+import {
+	fkViolations,
+	integrityOk,
+	messageSearchIndexOk,
+	openDatabase,
+	openSnapshot,
+	quoteIdent,
+	tableNames,
+} from "./dbSnapshot.js";
 
 // ── Report ──────────────────────────────────────────────────────────────────
 
@@ -64,9 +72,11 @@ export interface CheckReport {
 	backupCreatedAt: string;
 	schemaFrom: number;
 	schemaTo: number;
+	/** Wall clock of the pending migrations on the copy (the boot's delay before it serves). */
+	migrateMs: number;
 	tables: TableCheck[];
 	/** Tables that did not exist at the backup's schema, with their row count after the migration (must be 0). */
-	newTables: Array<{ name: string; rows: number }>;
+	newTables: Array<{ name: string; rows: number; derived?: true }>;
 	ledger: { versions: number; max: number };
 	foreignKeys: number;
 	integrity: string;
@@ -142,10 +152,24 @@ export async function runMigrateCheck(
 
 		// The migration under test, as a deployment runs it.
 		await openDb({ path: file });
+		const started = performance.now();
+		let migrateMs: number;
 		try {
 			await (opts.migrate ?? migrateDb)();
+			// What the deploy's boot will spend before it serves (v40 builds an index).
+			migrateMs = Math.round(performance.now() - started);
 		} finally {
 			await closeDb(); // checkpoints: the file alone is the whole database again
+		}
+
+		// The search index a migration builds (v40) against its content, on a
+		// writable connection of its own: the check is an FTS5 command (INSERT).
+		const rw = openDatabase(file, {});
+		let searchIndex: boolean | null;
+		try {
+			searchIndex = messageSearchIndexOk(rw);
+		} finally {
+			rw.close();
 		}
 
 		// After.
@@ -176,14 +200,23 @@ export async function runMigrateCheck(
 			}
 		}
 		// Tables the pending migrations create start empty: a migration that
-		// copied or invented rows would show up here.
-		const newTables: Array<{ name: string; rows: number }> = [];
+		// copied or invented rows would show up here. Except the derived ones a
+		// pending migration declares (an index built from existing rows): their
+		// rows are reported; integrity_check below also checks an FTS5 index.
+		const derived = new Set(
+			migrations.filter((m) => m.version > manifest.schemaVersion).flatMap((m) => m.derived ?? []),
+		);
+		const newTables: Array<{ name: string; rows: number; derived?: true }> = [];
 		for (const name of after) {
 			if (columns.has(name)) continue;
 			const [r] = db.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`).all() as Array<{
 				n: number;
 			}>;
 			const rows = r?.n ?? 0;
+			if (derived.has(name)) {
+				newTables.push({ name, rows, derived: true });
+				continue;
+			}
 			newTables.push({ name, rows });
 			if (rows !== 0) failures.push(`${name}: new table has ${rows} row(s) after the migration`);
 		}
@@ -196,6 +229,8 @@ export async function runMigrateCheck(
 		const foreignKeys = fkViolations(db);
 		if (foreignKeys > 0)
 			failures.push(`foreign_key_check: ${foreignKeys} violation(s) after the migration`);
+		if (searchIndex === false)
+			failures.push("agent_messages_fts: the index does not match agent_messages");
 		const integrity = integrityOk(db) ? "ok" : "not ok";
 		if (integrity !== "ok") failures.push("integrity_check: not ok");
 
@@ -205,6 +240,7 @@ export async function runMigrateCheck(
 			backupCreatedAt: manifest.createdAt,
 			schemaFrom: manifest.schemaVersion,
 			schemaTo: ledger.max,
+			migrateMs,
 			tables,
 			newTables,
 			ledger,
@@ -308,7 +344,9 @@ function changedRows(before: string[], after: string[]): number {
 export function formatReport(dir: string, r: CheckReport): string {
 	const out: string[] = [];
 	out.push(`migrate-check: ${dir}`);
-	out.push(`  backup of ${r.backupCreatedAt}, schema v${r.schemaFrom} → v${r.schemaTo}`);
+	out.push(
+		`  backup of ${r.backupCreatedAt}, schema v${r.schemaFrom} → v${r.schemaTo} in ${r.migrateMs} ms`,
+	);
 	const w = Math.max(...r.tables.map((t) => t.name.length), 5);
 	for (const t of r.tables) {
 		out.push(
@@ -317,7 +355,9 @@ export function formatReport(dir: string, r: CheckReport): string {
 	}
 	out.push(`  schema_migrations: ${r.ledger.versions} version(s), max v${r.ledger.max}`);
 	for (const t of r.newTables)
-		out.push(`  new table ${t.name}: ${t.rows} row(s)  ${t.rows === 0 ? "OK" : "FAIL"}`);
+		out.push(
+			`  new table ${t.name}: ${t.rows} row(s)  ${t.derived ? "derived OK" : t.rows === 0 ? "OK" : "FAIL"}`,
+		);
 	out.push(
 		`  foreign_key_check: ${r.foreignKeys} violation(s) after  ${r.foreignKeys === 0 ? "OK" : "FAIL"}`,
 	);

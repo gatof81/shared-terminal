@@ -16,6 +16,7 @@
     "format": "biome format src/ --write",
     "db:init": "node --disable-warning=ExperimentalWarning -e \"require('./dist/db.js').initDb().then(() => console.log('created'), (e) => { console.error(e.message); process.exit(1); })\"",
     "db:migrate": "node --disable-warning=ExperimentalWarning -e \"require('./dist/db.js').migrateDb().then(() => console.log('done'))\"",
+    "db:search-index": "LOG_LEVEL=${LOG_LEVEL:-warn} node --disable-warning=ExperimentalWarning dist/searchIndex.js",
     "db:migrate-check": "LOG_LEVEL=${LOG_LEVEL:-warn} node --disable-warning=ExperimentalWarning dist/migrateCheck.js",
     "backup": "node --disable-warning=ExperimentalWarning dist/backup.js backup",
     "images:pins": "node dist/imagePinsCli.js",

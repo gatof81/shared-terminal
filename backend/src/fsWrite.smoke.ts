@@ -12,7 +12,9 @@
  *     `stale` leaves the file alone; a symlink leaf, a parent symlinked out
  *     of the workspace and one symlinked onto a restricted dir are refused;
  *     an old `.st-edit-*.tmp` is swept and a write leaves none; a work's
- *     root is written and nothing outside it.
+ *     root is written and nothing outside it; an upload's taken name
+ *     carries the file's sha256 (≤ 25 MB, a regular file) and a replacing
+ *     write with it lands (#147).
  *
  * Isolated: a fresh container from the image, a temp workspace, removed on
  * exit. No database (the SessionManager is a stub holding one row).
@@ -271,6 +273,74 @@ async function main(): Promise<void> {
 			createWorkspaceEntry(t, { rel: "ops/up.bin", kind: "file", content: up }),
 		)) === "ok" && (await shaIn("ops/up.bin")) === sha(up),
 	);
+
+	phase("upload replace (#147)");
+	const taken = async (rel: string) => {
+		try {
+			await createWorkspaceEntry(t, {
+				rel,
+				kind: "file",
+				content: Buffer.from("new"),
+				hashExisting: true,
+			});
+			return { code: "ok", sha256: undefined };
+		} catch (err) {
+			if (!(err instanceof WorkspaceWriteError)) throw err;
+			return { code: err.code, sha256: err.currentSha256 };
+		}
+	};
+	const e = await taken("ops/up.bin");
+	check(
+		"a taken upload name is exists with the file's sha256",
+		e.code === "exists" && e.sha256 === sha(up),
+		e,
+	);
+	await sh(`head -c 2000000 /dev/zero > ${W}/ops/two-mb.bin`);
+	const big = await taken("ops/two-mb.bin");
+	check(
+		"past the editor's 1 MiB, still hashed for an upload (≤ 25 MB)",
+		big.code === "exists" && big.sha256 === (await shaIn("ops/two-mb.bin")),
+		big,
+	);
+	check(
+		"…and a replacing upload with that base writes it",
+		(await code(() =>
+			writeWorkspaceFile(t, {
+				rel: "ops/two-mb.bin",
+				content: Buffer.from("small"),
+				baseHash: big.sha256 ?? "",
+				maxBytes: 25 * 1024 * 1024,
+			}),
+		)) === "ok" && (await sh(`cat ${W}/ops/two-mb.bin`)).out === "small",
+	);
+	check(
+		"the editor's write keeps its 1 MiB cap: a 2 MB file is stale at once",
+		(await sh(`head -c 2000000 /dev/zero > ${W}/ops/two-mb.bin`)).code === 0 &&
+			(await code(() =>
+				writeWorkspaceFile(t, {
+					rel: "ops/two-mb.bin",
+					content: Buffer.from("x"),
+					baseHash: big.sha256 ?? "",
+				}),
+			)) === "stale",
+	);
+	await sh(`head -c 27000000 /dev/zero > ${W}/ops/huge.bin && ln -s up.bin ${W}/ops/up-link`);
+	const huge = await taken("ops/huge.bin");
+	check(
+		"past 25 MB: exists with no sha256 (cannot be replaced)",
+		huge.code === "exists" && !huge.sha256,
+		huge,
+	);
+	const link = await taken("ops/up-link");
+	check("a symlink's name: exists with no sha256", link.code === "exists" && !link.sha256, link);
+	const dirTaken = await taken("ops/d");
+	check(
+		"a directory's name: exists with no sha256",
+		dirTaken.code === "exists" && !dirTaken.sha256,
+		dirTaken,
+	);
+	await sh(`rm -f ${W}/ops/two-mb.bin ${W}/ops/huge.bin ${W}/ops/up-link`);
+
 	check(
 		"rename a file",
 		(await code(() => renameWorkspaceEntry(t, { from: "ops/new.txt", to: "ops/d/moved.txt" }))) ===

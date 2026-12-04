@@ -512,12 +512,31 @@ describe("limits and plans", () => {
 		expect(await tmpFiles()).toEqual([]);
 	});
 
-	it("video types: mp4 and webm, with their mime", async () => {
+	it("video types: mp4, webm and mov, with their mime", async () => {
 		await running("developer", "p-1");
 		const a = await share("developer", "grabación del login.webm", "WEBM");
 		expect(a.body).toMatchObject({ name: "grabacion_del_login.webm", mime: "video/webm" });
 		const b = await share("developer", "Demo.MP4", "MP4");
 		expect(b.body).toMatchObject({ name: "Demo.MP4", mime: "video/mp4" });
+		const c = await share("developer", "IMG_0042.MOV", "MOV");
+		expect(c.body).toMatchObject({ name: "IMG_0042.MOV", mime: "video/quicktime" });
+		const { SHARED_TYPES, SHARED_VIDEO_MAX_BYTES } = await import("./shared.js");
+		// The video kind and its cap, as mp4.
+		expect(SHARED_TYPES.get("mov")).toEqual({
+			...SHARED_TYPES.get("mp4"),
+			mime: "video/quicktime",
+		});
+		expect(SHARED_TYPES.get("mov")?.maxBytes).toBe(SHARED_VIDEO_MAX_BYTES);
+	});
+
+	it("a mov from the person (an iPhone's video): accepted as video", async () => {
+		const r = await upload("IMG_1234.MOV", "MOV", "?projectId=p-1");
+		expect(r.status).toBe(201);
+		expect(r.body).toMatchObject({ name: "IMG_1234.MOV", mime: "video/quicktime" });
+		// The refusal of a type names what is accepted, mov among them.
+		const bad = await upload("clip.avi", "AVI", "?projectId=p-1");
+		expect(bad.status).toBe(415);
+		expect(bad.body.allowed).toEqual(expect.arrayContaining(["mp4", "webm", "mov"]));
 	});
 
 	it("the quota's sum and the collection's lookup go by an index", () => {
@@ -871,7 +890,7 @@ describe("Adjuntos II — the library", () => {
 		return { status: res.status, body: (await res.json()) as Lib };
 	};
 	const names = (l: Lib) => l.items.map((x) => x.name);
-	const batch = async (verb: "delete" | "restore", ids: unknown, pid = "p-1") => {
+	const batch = async (verb: "delete" | "restore" | "purge", ids: unknown, pid = "p-1") => {
 		const res = await fetch(`${base}/projects/${pid}/shared/${verb}`, {
 			method: "POST",
 			headers: { "content-type": "application/json", "x-test-user": OWNER },
@@ -1070,6 +1089,84 @@ describe("Adjuntos II — the library", () => {
 			headers: { authorization: `Bearer ${sessionToken("developer")}` },
 		});
 		expect(agent.status).toBe(403);
+	});
+
+	it("«Eliminar definitivamente»: only deleted rows, the content freed as the collection does, a twin's content kept, idempotent", async () => {
+		const s = await seed();
+		await running("externo", "p-2");
+		// The same content as `zip` in another project: purging `zip` must not take it.
+		const twin = (await share("externo", "copia.zip", "ZIP1")).body.id as number;
+		await batch("delete", [s.rec, s.zip, s.notes]);
+		const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+		for (const c of ["VID1", "ZIP1", "nota"])
+			await fs.utimes(path.join(root, ".shared", sha(c)), old, old);
+
+		const r = await batch("purge", [s.rec, s.zip, s.mine, twin, 999999]);
+		expect(r.status).toBe(200);
+		expect(r.body).toEqual({
+			done: [s.rec, s.zip],
+			skipped: [
+				{ id: s.mine, reason: "not-deleted" },
+				{ id: twin, reason: "forbidden" },
+				{ id: 999999, reason: "not-found" },
+			].sort((a, b) => a.id - b.id),
+			// VID1's 4 bytes; ZIP1 stays (the twin names it).
+			freedBytes: 4,
+			pendingBytes: 0,
+		});
+		expect(await sharedFiles()).not.toContain(sha("VID1"));
+		expect(await sharedFiles()).toContain(sha("ZIP1"));
+		expect(await sharedFiles()).toContain(sha("IMG1"));
+		// The twin still reads; the purged ids read as a collected one: 404.
+		const read = (id: number) =>
+			fetch(`${base}/shared/${id}`, { headers: { "x-test-user": OWNER } }).then((x) => x.status);
+		expect(await read(twin)).toBe(200);
+		expect(await read(s.rec)).toBe(404);
+		expect(names((await lib("?deleted=1")).body)).toEqual(["notas_login.md"]);
+		// Again: nothing changes, each id says why.
+		expect((await batch("purge", [s.rec, s.zip])).body).toEqual({
+			done: [],
+			skipped: [
+				{ id: s.rec, reason: "not-found" },
+				{ id: s.zip, reason: "not-found" },
+			],
+			freedBytes: 0,
+			pendingBytes: 0,
+		});
+	});
+
+	it("purge: a content less than an hour old keeps its row (too-recent, retryAfter), never counted as freed", async () => {
+		await running("developer", "p-1");
+		const fresh = (await share("developer", "recien.zip", "FRESCO")).body.id as number;
+		await batch("delete", [fresh]);
+		const r = await batch("purge", [fresh]);
+		expect(r.body).toMatchObject({ done: [], freedBytes: 0, pendingBytes: 0 });
+		const skip = (r.body.skipped as Array<{ id: number; reason: string; retryAfter: string }>)[0];
+		expect(skip).toMatchObject({ id: fresh, reason: "too-recent" });
+		expect(Date.parse(skip.retryAfter)).toBeGreaterThan(Date.now() + 50 * 60 * 1000);
+		expect(await sharedFiles()).toContain(sha("FRESCO"));
+		expect(names((await lib("?deleted=1")).body)).toContain("recien.zip");
+		// Once old enough, it goes.
+		const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+		await fs.utimes(path.join(root, ".shared", sha("FRESCO")), old, old);
+		expect((await batch("purge", [fresh])).body).toMatchObject({ done: [fresh], freedBytes: 6 });
+	});
+
+	it("purge: the person only; another owner's project is a 404; bad ids are 400", async () => {
+		const s = await seed();
+		await batch("delete", [s.rec]);
+		const agent = await fetch(`${base}/projects/p-1/shared/purge`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${sessionToken("developer")}`,
+			},
+			body: JSON.stringify({ ids: [s.rec] }),
+		});
+		expect(agent.status).toBe(403);
+		expect((await batch("purge", [s.rec], "p-x")).status).toBe(404);
+		expect((await batch("purge", [])).status).toBe(400);
+		expect(names((await lib("?deleted=1")).body)).toContain("grabacion-login.webm");
 	});
 
 	it("the filtered page, its count, the space and the facets go by an index", async () => {

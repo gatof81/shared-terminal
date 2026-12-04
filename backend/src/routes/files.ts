@@ -53,6 +53,7 @@ import {
 	createWorkspaceEntry,
 	deleteWorkspaceEntry,
 	normaliseWritePath,
+	REPLACE_MAX_BYTES,
 	renameWorkspaceEntry,
 	WorkspaceWriteError,
 	WRITE_MAX_BYTES,
@@ -183,8 +184,9 @@ export const SEARCH_MS = 3_000;
 export const ARCHIVE_IN_FLIGHT_PER_USER = 1;
 export const ARCHIVE_IN_FLIGHT_TOTAL = 4;
 
-// Upload into a folder: the uploads route's caps.
-export const FS_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+// Upload into a folder: the uploads route's caps — and the largest file an
+// upload may replace (REPLACE_MAX_BYTES, the script's own constant).
+export const FS_UPLOAD_MAX_BYTES = REPLACE_MAX_BYTES;
 export const FS_UPLOAD_MAX_FILES = 8;
 
 // The write route's own JSON parser (index.ts skips the global 100 KB one
@@ -306,7 +308,10 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 		limits: {
 			fileSize: FS_UPLOAD_MAX_BYTES,
 			files: FS_UPLOAD_MAX_FILES,
-			fields: 0,
+			// `baseHashes` (#147: «Reemplazar»): one JSON field, up to a
+			// 255-byte name and a sha256 per file.
+			fields: 1,
+			fieldSize: FS_UPLOAD_MAX_FILES * 400,
 			parts: FS_UPLOAD_MAX_FILES + 1,
 			fieldNameSize: 64,
 		},
@@ -684,7 +689,16 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 	 * `files` (≤ 8 × 25 MB, as the uploads route), each written by the same
 	 * script through stdin, never over an existing name. Ownership is proved
 	 * BEFORE multer reads a byte. Answer `{done: [paths], skipped: [{name,
-	 * reason}]}` — one file's refusal does not stop the others.
+	 * reason, sha256?}]}` — one file's refusal does not stop the others.
+	 *
+	 * «Reemplazar» (#147) is a second upload: a name already taken is skipped
+	 * as `exists` with the sha256 of the file there (a regular file of at most
+	 * 25 MB — else none, and it cannot be replaced); the client sends the file
+	 * again with the multipart field `baseHashes` = JSON `{name: sha256}`, and
+	 * that file goes through the editor's write (`writeWorkspaceFile`): replaced
+	 * only if it still is that content, else skipped as `stale` with its
+	 * current sha256 — the write's 409 contract, per file. A name in
+	 * `baseHashes` is never created: a file that vanished is `not-found`.
 	 */
 	router.post(
 		"/sessions/:id/fs/upload",
@@ -745,6 +759,16 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 					if (d === null) return;
 					dir = d;
 				}
+				let baseHashes = new Map<string, string>();
+				const rawHashes = (req.body as { baseHashes?: unknown } | undefined)?.baseHashes;
+				if (rawHashes !== undefined) {
+					const parsed = parseBaseHashes(rawHashes);
+					if (!parsed) {
+						res.status(400).json({ error: "field 'baseHashes' must be a JSON {name: sha256}" });
+						return;
+					}
+					baseHashes = parsed;
+				}
 				const named = files.map((f) => ({ file: f, name: uploadName(f.originalname) }));
 				await serveWrite(
 					req,
@@ -752,7 +776,7 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 					dir === "" ? [] : [dir],
 					async (t) => {
 						const done: string[] = [];
-						const skipped: { name: string; reason: string }[] = [];
+						const skipped: { name: string; reason: string; sha256?: string }[] = [];
 						for (const { file, name } of named) {
 							if (name === null) {
 								skipped.push({ name: file.originalname, reason: "invalid-name" });
@@ -765,10 +789,33 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 							}
 							try {
 								const content = await fs.readFile(file.path);
-								done.push((await createWorkspaceEntry(t, { rel, kind: "file", content })).rel);
+								const baseHash = baseHashes.get(name);
+								done.push(
+									baseHash === undefined
+										? (
+												await createWorkspaceEntry(t, {
+													rel,
+													kind: "file",
+													content,
+													hashExisting: true,
+												})
+											).rel
+										: (
+												await writeWorkspaceFile(t, {
+													rel,
+													content,
+													baseHash,
+													maxBytes: REPLACE_MAX_BYTES,
+												})
+											).rel,
+								);
 							} catch (err) {
 								if (!(err instanceof WorkspaceWriteError)) throw err;
-								skipped.push({ name, reason: err.code });
+								skipped.push({
+									name,
+									reason: err.code,
+									...(err.currentSha256 ? { sha256: err.currentSha256 } : {}),
+								});
 							}
 						}
 						return { done, skipped };
@@ -959,6 +1006,24 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 async function removeTemps(req: Request): Promise<void> {
 	const files = (req.files as Express.Multer.File[] | undefined) ?? [];
 	await Promise.allSettled(files.map((f) => fs.unlink(f.path)));
+}
+
+/** `baseHashes` of a replacing upload: JSON `{name: sha256}`, at most one per file. null = invalid. */
+export function parseBaseHashes(raw: unknown): Map<string, string> | null {
+	if (typeof raw !== "string") return null;
+	let v: unknown;
+	try {
+		v = JSON.parse(raw);
+	} catch {
+		return null;
+	}
+	if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+	const out = new Map<string, string>();
+	for (const [name, hash] of Object.entries(v)) {
+		if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return null;
+		out.set(name, hash);
+	}
+	return out.size <= FS_UPLOAD_MAX_FILES ? out : null;
 }
 
 /**

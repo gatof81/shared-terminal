@@ -442,6 +442,13 @@ export interface Migration {
 	 * fails the release gate — which is the point: declaring is a decision.
 	 */
 	changes?: ReadonlyArray<{ table: string; column: string }>;
+	/**
+	 * New tables this migration FILLS from existing data on purpose — a
+	 * derived index (v40's FTS5 table and its shadow tables), never data of
+	 * its own. `db:migrate-check` lets exactly these start non-empty and
+	 * reports their rows; every other new table must still be empty.
+	 */
+	derived?: readonly string[];
 }
 
 /** ALTER TABLE … ADD COLUMN, tolerating "already exists". SQLite has no
@@ -1297,6 +1304,103 @@ export const MIGRATIONS: readonly Migration[] = [
 				ON shared_files(owner_user_id, project_id, id) WHERE deleted_at IS NOT NULL`);
 		},
 	},
+	{
+		// Release 3 (#147): message search, saved messages, pinned topics. The full-text index is BUILT from every existing message
+		// here (a write over the whole history, derived only): `derived`.
+		version: 40,
+		description: "ACP: full-text search of messages (FTS5), saved messages, pinned topics",
+		derived: [
+			"agent_messages_fts",
+			"agent_messages_fts_config",
+			"agent_messages_fts_data",
+			"agent_messages_fts_docsize",
+			"agent_messages_fts_idx",
+		],
+		apply: async () => {
+			// Before the DDL: the unpin trigger names the column.
+			await addColumnIfMissing("conversations", "pinned_at TEXT");
+			for (const sql of MESSAGE_SEARCH_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v40. SEARCH, SAVED MESSAGES, PINNED TOPICS (acp/search.ts, #147).
+ *
+ * - `agent_messages_fts`: an FTS5 index with EXTERNAL content: it stores
+ *   only the index, the text is read back from `agent_messages` by rowid
+ *   (= `id`). `unicode61 remove_diacritics 2`: "busqueda" finds "búsqueda".
+ *   Columns: `body` (what was sent) and `result_text` (the agent's answer).
+ *   Only messages: topic and task titles and file names are small tables,
+ *   searched folded in the backend (no index of their own).
+ * - An external-content index is only as right as the commands it is fed:
+ *   SQLite never looks at the content table by itself. So the three
+ *   triggers run inside the statement that writes the message (no write path
+ *   can forget them) and a removal sends FTS5's 'delete' with the OLD values
+ *   exactly as they were indexed — any other text leaves stale tokens that
+ *   nothing detects but `messageSearchIndexOk` (dbSnapshot.ts;
+ *   acp/search.sqlite.test.ts runs it after an edit, a settle and a topic
+ *   deletion; db:migrate-check after the migration). The UPDATE trigger
+ *   fires only when one of the two columns really changed: the claim and
+ *   the state changes never touch the index.
+ * - 'rebuild' fills it from every existing message; it runs AFTER the
+ *   triggers exist, so even a write between two of these statements ends
+ *   in an index that matches the table. Idempotent (a re-run rebuilds).
+ * - The filters (owner, project, topic, archived) are NOT in the index: a
+ *   search joins `agent_messages` by its primary key and filters there, so a
+ *   match of another owner's message never leaves the database.
+ *
+ * `saved_messages`: what the person saved. NO foreign key on purpose: a
+ * message deleted for good (a topic's deletion, emptying the Archive) stays
+ * in the list as "ya no existe" until the person removes it — so the row
+ * keeps the message's project and topic, copied when saved (a message never
+ * changes either: no statement updates them), for the per-project list.
+ * Ids are AUTOINCREMENT: a deleted message's id is never reused.
+ *
+ * `conversations.pinned_at`: a topic the person pinned (first in the rail,
+ * in pin order). Archiving unpins it — by trigger, so the batch archive and
+ * a project's archive (v36's trigger archives its topics) do it too — and
+ * nothing re-pins it.
+ */
+export const MESSAGE_SEARCH_DDL: readonly string[] = [
+	`CREATE VIRTUAL TABLE IF NOT EXISTS agent_messages_fts USING fts5(
+		body, result_text,
+		content = 'agent_messages', content_rowid = 'id',
+		tokenize = 'unicode61 remove_diacritics 2'
+	)`,
+	`CREATE TRIGGER IF NOT EXISTS trg_agent_messages_fts_insert AFTER INSERT ON agent_messages
+	BEGIN
+		INSERT INTO agent_messages_fts (rowid, body, result_text) VALUES (NEW.id, NEW.body, NEW.result_text);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_agent_messages_fts_delete AFTER DELETE ON agent_messages
+	BEGIN
+		INSERT INTO agent_messages_fts (agent_messages_fts, rowid, body, result_text)
+		VALUES ('delete', OLD.id, OLD.body, OLD.result_text);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_agent_messages_fts_update AFTER UPDATE OF body, result_text ON agent_messages
+	WHEN OLD.body IS NOT NEW.body OR OLD.result_text IS NOT NEW.result_text
+	BEGIN
+		INSERT INTO agent_messages_fts (agent_messages_fts, rowid, body, result_text)
+		VALUES ('delete', OLD.id, OLD.body, OLD.result_text);
+		INSERT INTO agent_messages_fts (rowid, body, result_text) VALUES (NEW.id, NEW.body, NEW.result_text);
+	END`,
+	"INSERT INTO agent_messages_fts (agent_messages_fts) VALUES ('rebuild')",
+	`CREATE TABLE IF NOT EXISTS saved_messages (
+		owner_user_id   TEXT NOT NULL,
+		message_id      INTEGER NOT NULL,
+		project_id      TEXT,
+		conversation_id TEXT,
+		created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		PRIMARY KEY (owner_user_id, message_id)
+	)`,
+	"CREATE INDEX IF NOT EXISTS idx_saved_messages_owner ON saved_messages(owner_user_id, created_at, message_id)",
+	"CREATE INDEX IF NOT EXISTS idx_saved_messages_project ON saved_messages(owner_user_id, project_id, created_at, message_id)",
+	`CREATE TRIGGER IF NOT EXISTS trg_conversations_unpin_on_archive
+	AFTER UPDATE OF archived_at ON conversations
+	WHEN NEW.archived_at IS NOT NULL AND NEW.pinned_at IS NOT NULL
+	BEGIN
+		UPDATE conversations SET pinned_at = NULL WHERE id = NEW.id;
+	END`,
 ];
 
 /**

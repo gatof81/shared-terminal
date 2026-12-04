@@ -57,6 +57,33 @@ export function integrityOk(db: DatabaseSyncT): boolean {
 	return rows.length === 1 && rows[0]?.integrity_check === "ok";
 }
 
+/**
+ * Whether the message search index (v40) matches `agent_messages` row by row;
+ * null when the file has no index (before v40). FTS5's 'integrity-check' WITH
+ * rank 1: without it (and in `PRAGMA integrity_check`) an external-content
+ * index is checked only against itself, and one that missed an update still
+ * passes — verified on SQLite 3.53. It is an INSERT, so `db` must be a
+ * writable connection of its own: never through `dbQuery`, where the
+ * mismatch (SQLITE_CORRUPT_VTAB) would stop the backend.
+ */
+export function messageSearchIndexOk(db: DatabaseSyncT): boolean | null {
+	const t = db
+		.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_messages_fts'")
+		.all();
+	if (t.length === 0) return null;
+	try {
+		db.prepare(
+			"INSERT INTO agent_messages_fts (agent_messages_fts, rank) VALUES ('integrity-check', 1)",
+		).run();
+		return true;
+	} catch (err) {
+		// SQLITE_CORRUPT_VTAB exactly: a plain CORRUPT (11) is the database itself,
+		// not the index — no rebuild repairs it, so it is thrown, not "out of step".
+		if ((err as { errcode?: number }).errcode === 267) return false;
+		throw err;
+	}
+}
+
 export const fkViolations = (db: DatabaseSyncT): number =>
 	db.prepare("PRAGMA foreign_key_check").all().length;
 
