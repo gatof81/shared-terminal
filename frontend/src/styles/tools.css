@@ -353,6 +353,7 @@ button.rail-row:focus-visible {
   .preview-piece .preview-open,
   .preview-piece .ov-link,
   .rail-work-preview .preview-open,
+  .ports-modal-open .preview-open,
   .ov-row > .preview-open {
     display: inline-flex;
     align-items: center;
@@ -372,9 +373,13 @@ button.rail-row:focus-visible {
    narrower than that (a phone), it scrolls inside the dialog, never past it. */
 #ports-modal .modal-card {
   width: 46rem;
+  /* The card is a capped flex column: when the rows and the actions do not
+     fit (360 px at 125 %) the card scrolls, never the table shrinking to 0. */
+  overflow-y: auto;
 }
 #ports-modal-table {
   display: block;
+  flex-shrink: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
