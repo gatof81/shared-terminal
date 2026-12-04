@@ -29,6 +29,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | Verbo | Efecto | Aprobación |
 | --- | --- | --- |
 | `help`, `status` | commit del kit, `app` desplegado, último pedido y su estado | no |
+| `release-data` | el bloque `CLAVE=valor` de los datos de una release, leído del host (ver abajo); no escribe nada | no |
 | `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
 | `request-text <id>` | los bytes exactos del pedido | no |
 | `preflight <id> [<mensaje>]` | `01 --release-file <ruta absoluta de esos datos>`, una vez; registra su `LOG` | no |
@@ -47,6 +48,61 @@ pedir (su salida queda en `steps/<paso>.busy-<epoch>.out`). Un resultado descono
 cada paso llega tal cual (más la línea `RESULT`) y el código de salida del verbo es el del kit; un paso sin línea
 `RESULT` es FAIL. `07-mint-ui-token.sh`, rollback, `.env`, flags, imagen de sesión, recreaciones y cambios del kit
 no tienen verbo.
+
+### `release-data`: los datos de la release, sin pedírselos a nadie
+
+`ssh st-ops release-data` (sin argumentos; corre también con `WRITE_VERBS=off`) imprime un bloque listo para
+pegar en `rNN.conf`, con los nombres del OPS-RESULT de #896:
+
+| Clave | De dónde sale |
+| --- | --- |
+| `KIT_HEAD` | `git rev-parse HEAD` de `/root/st-deploy-kit` |
+| `FROM_IMAGE` | `docker inspect` del único contenedor `app` corriendo de `COMPOSE_PROJECT` (`sha256:` completo) |
+| `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | `<LOG>/new-image-dist-all.txt` del último pedido `closed done` (líneas y sha256 del archivo) |
+| `P_DIST_MATCHES_RUNNING` | `yes`/`no`: ese archivo comparado con el `/app/dist` del contenedor que corre, leído por `/proc/<pid>/root` (sin exec) |
+| `FROM` | el `target` de ese pedido; `unknown` si el dist que corre no es el suyo (alguien desplegó por otra vía) |
+| `LEDGER_VERSION` | `max(version)` de `schema_migrations`, sobre una copia privada (abajo) |
+| `DB_BYTES`, `DB_WAL_BYTES` | tamaño de `db.sqlite` y de su `-wal` |
+| `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | `docker exec <app> node dist/imagePinsCli.js` = `npm run images:pins` (su `status`, solo lectura); NO-GO es un dato, no un error |
+| `PINS_EXCEPTIONS_SHA256` | sha256 de `<WORKSPACE_ROOT>/.st-image-pins/exceptions.json` |
+| `WORKSPACE_ROOT_FREE_BYTES`, `WORKSPACE_ROOT_SIZE_BYTES` | `df` del `WORKSPACE_ROOT` |
+| `LOCAL_BACKUPS` | `<nombre>:v<schemaVersion>` de cada `<WORKSPACE_ROOT>/.backups/*/manifest.json`; `no-manifest` = sin terminar |
+| `GITHUB_AUTH`, `GITHUB_QUOTA_REMAINING`, `GITHUB_QUOTA_LIMIT`, `GITHUB_QUOTA_RESET` | `/rate_limit` (no gasta cuota) por la vía que usa st-ops: `token` o `public` |
+
+Las rutas del host (`WORKSPACE_ROOT`, `DB_DIR`) salen de los montajes del contenedor `app` (`docker inspect`); `.env`
+no se lee. Un dato que no se pudo leer sale `CLAVE=unknown` con el motivo en stderr (`release-data: CLAVE: …`) y el
+verbo termina con exit 1; nunca se completa ni se adivina.
+
+Solo lectura: no escribe en `/var/lib/st-ops` (lee el `closed` de cada pedido tal como está, sin `settle`), no crea
+pedidos, no cambia contenedores ni imágenes, no construye nada (`db:migrate-check` no está). La base viva no la abre
+ningún SQLite: se copian el `-wal`, la base y otra vez el `-wal` a un directorio temporal de root, y solo si la
+cabecera del WAL (salts, secuencia de checkpoint) no cambió durante la copia se abre la copia, se recupera su WAL
+y se pasa `quick_check`; el temporal se borra enseguida. Por qué no `immutable=1`: ignora el WAL, y la fila de
+una migración recién aplicada puede estar solo ahí.
+
+**Para contrastar con A antes de instalar:** el formato de `new-image-dist-all.txt` que supone
+`running_dist_list` (`sha256sum` de cada archivo de `dist/`, rutas relativas a `/app`, en orden `LC_ALL=C`); si el
+kit lo arma de otra forma, `P_DIST_MATCHES_RUNNING` da `no` y `FROM` sale `unknown` (falla cerrado), y la función se
+ajusta a su comando. También qué id de 12 caracteres publica `PINS_STALE` (acá: el del contenedor de la excepción).
+
+### El token de GitHub (opcional)
+
+Sin token, `propose` y `release-data` usan la API pública: 60 pedidos por hora por IP, compartidos con todo el host.
+Si existe `/etc/st-ops/github-token`, st-ops manda `Authorization: Bearer …` (5000/h). El operador lo instala, una
+vez y a mano (`install.sh` no lo crea ni lo pisa):
+
+```
+sudo install -o root -g root -m 0600 /dev/null /etc/st-ops/github-token
+sudoedit /etc/st-ops/github-token     # una sola línea: el token (fine-grained, solo lectura, sin permisos)
+```
+
+- Tiene que ser un archivo regular (no un enlace) de root con permisos `0600` o `0400`, de una línea; si no, st-ops
+  se niega con `github: … rechazado: …` y no consulta GitHub (tampoco sin token).
+- El token llega a curl como archivo de cabeceras (`-H @/dev/fd/N`): nunca está en un argv (`ps`), en una variable
+  (`set -x`), en la salida, en el log ni en el estado de un pedido.
+- Un 401/403 con token es `github: token rechazado (HTTP …)`, distinto de `github: cuota agotada (…, se repone …)`;
+  no se reintenta sin token.
+- Para volver a la cuota pública: borrar el archivo. Para cambiarlo: reescribirlo (efecto en el siguiente verbo).
 
 ### Lo que se verifica antes de cada paso (preflight, approve, step y verify)
 
@@ -234,3 +290,9 @@ aprobación por chat), orden y un solo uso, datos y kit cambiados después de ap
 el LOG), `--exclude-message` (ajeno, de otro agente, identidad sin agente, paso que no lo admite), 07 inalcanzable,
 código de salida del kit, cierre por fallo (también desacoplado y sin línea `RESULT`), `cancel` después de pasos
 que escriben y su rechazo con un paso `RUNNING`, `verify` sobre un pedido cerrado o cancelado, la clave vieja `SIGNED_VERBS` rechazada, e `install.sh` que no concede nada.
+El token con un curl simulado: sin archivo (sin cabecera), con archivo (cabecera, fuera del argv, de la salida y de
+`set -x`), permisos abiertos, dos líneas o enlace (rechazo sin llamar a curl), token rechazado (un solo intento) y
+cuota pública agotada. `release-data` con un host simulado (docker falso, `/proc` y base con la última migración solo
+en el WAL): el bloque completo, que no escribe nada (árbol de estado, host, LOGs y kit idénticos; ni `-shm` junto a la
+base; ningún comando de docker fuera de `ps`/`inspect`/el exec del gate), y cada dato ilegible ⇒ `unknown` con
+motivo y exit 1 (excepciones, gate roto, dist distinto, copia ilegible, sin contenedor, token rechazado o mal instalado).

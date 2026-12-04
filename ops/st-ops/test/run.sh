@@ -149,6 +149,7 @@ REQUIRED_WORKFLOW=.github/workflows/ci.yml
 REQUIRED_CHECKS="Backend (tsc + vitest)|Frontend (tsc + vite build)"
 REQUEST_TTL=7200
 APPROVAL_TTL=21600
+COMPOSE_PROJECT=shared-terminal
 ${2:-WRITE_VERBS}=$1
 EOF
 }
@@ -194,8 +195,12 @@ st() {
 		tick=$(($(cat "$T/tick" 2>/dev/null || echo 0) + 1)); echo "$tick" >"$T/tick"
 		now_epoch() { if [[ -f $T/now ]]; then cat "$T/now"; else echo $(($(date -u +%s) + tick)); fi; }
 		# The chain's unit: a fake systemd-run records it (the tests then run `chain` as the unit would).
+		# shellcheck disable=SC2030 # this subshell's own PATH
 		PATH="$T/fakebin:$PATH"
 		CHAIN_POLL=1 CHAIN_WAIT=1
+		# Per-section overrides (release-data's fixture paths).
+		# shellcheck source=/dev/null
+		[[ -f $T/st-extra.sh ]] && source "$T/st-extra.sh"
 		st_ops_main "$(fp "$who")" "$@"
 	)
 }
@@ -645,6 +650,246 @@ expect_out "^chain: stopped: request is closed failed deploy$" "chain stopped on
 conf on SIGNED_VERBS
 expect_rc 2 "SIGNED_VERBS is an unknown key" st qa status
 expect_out "ERROR conf: unknown key SIGNED_VERBS" "old key refused"
+conf on
+
+# ── GitHub token (/etc/st-ops/github-token) ──
+# A fake curl: it expands -w like curl does (%{http_code}, %header{…}, \n), records its argv and the header file it
+# was given, and answers by $T/gh-mode: ok | quota | reject (reject = 401 to any token).
+TOKEN=ghp_FAKEtoken0123456789abcdefABCDEF0123
+cat >"$T/fakebin/curl" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/curl.argv"
+w='' auth=''
+args=("\$@")
+for ((i = 0; i < \${#args[@]}; i++)); do
+	[[ \${args[i]} == -w ]] && w=\${args[i+1]}
+	[[ \${args[i]} == -H && \${args[i+1]} == @* ]] && auth=\$(cat "\${args[i+1]#@}")
+done
+printf '%s\n' "\$auth" >>"$T/curl.auth"
+mode=\$(cat "$T/gh-mode" 2>/dev/null || echo ok)
+if [[ -n \$auth ]]; then limit=5000 rem=4990; else limit=60 rem=34; fi
+code=200 body="{\"resources\":{\"core\":{\"limit\":\$limit,\"remaining\":\$rem,\"reset\":1796428740}},\"workflow_runs\":[]}"
+if [[ -n \$auth && \$mode == reject ]]; then code=401 body='{"message":"Bad credentials"}' rem=''; fi
+if [[ -z \$auth && \$mode == quota ]]; then code=403 body='{"message":"API rate limit exceeded"}' rem=0; fi
+printf '%s' "\$body"
+w=\${w//'%{http_code}'/\$code}
+w=\${w//'%header{x-ratelimit-remaining}'/\$rem}
+w=\${w//'%header{x-ratelimit-reset}'/1796428740}
+printf '%b' "\$w"
+EOF
+chmod +x "$T/fakebin/curl"
+gh() { # gh_api as propose calls it, with the fake curl
+	(
+		set -euo pipefail
+		# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
+		source "$here/lib/st-ops-lib.sh"
+		# shellcheck disable=SC2031 # this subshell's own PATH, like st()'s
+		PATH="$T/fakebin:$PATH"
+		load_conf
+		gh_api "actions/runs?head_sha=$three&event=push&branch=main&per_page=100"
+	)
+}
+tok=$ST_OPS_ETC/github-token
+rm -f "$tok" "$T/curl.argv" "$T/curl.auth" "$T/gh-mode"
+expect_rc 0 "gh_api without a token file" gh
+[[ $(cat "$T/curl.auth") == "" ]] && ok || ko "no token file: no Authorization header"
+printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"
+: >"$T/curl.auth"
+expect_rc 0 "gh_api with the token file" gh
+[[ $(cat "$T/curl.auth") == "Authorization: Bearer $TOKEN" ]] && ok || ko "token sent as the header: $(cat "$T/curl.auth")"
+expect_no "$TOKEN" "the token is not in the output"
+grep -q "$TOKEN" "$T/curl.argv" && ko "the token reached curl's argv (ps)" || ok
+grep -q 'Authorization' "$T/curl.argv" && ko "the header is in curl's argv" || ok
+# Set -x prints nothing of it either (it is never in a variable).
+( set -x; gh ) >"$T/out" 2>&1
+expect_no "$TOKEN" "set -x does not print the token"
+for m in 0644 0640 0604; do
+	chmod "$m" "$tok"; : >"$T/curl.argv"
+	expect_rc 1 "token file $m refused" gh
+	expect_out "github-token rechazado: tiene que ser un archivo de root con permisos 0600" "token file $m: clear error"
+	[[ ! -s $T/curl.argv ]] && ok || ko "token file $m: curl was called"
+done
+chmod 0600 "$tok"
+printf '%s\n%s\n' "$TOKEN" "$TOKEN" >"$tok"
+expect_rc 1 "a two-line token file is refused" gh
+expect_out "una sola línea" "two lines: clear error"
+printf '%s\n' "$TOKEN" >"$tok"
+ln -s "$tok" "$T/tok-link"; mv "$tok" "$T/tok-real"; ln -s "$T/tok-real" "$tok"
+expect_rc 1 "a symlinked token file is refused" gh
+rm "$tok"; mv "$T/tok-real" "$tok"; rm "$T/tok-link"
+echo reject >"$T/gh-mode"; : >"$T/curl.argv"
+expect_rc 1 "a rejected token fails" gh
+expect_out "github: token rechazado \(HTTP 401\)" "rejected token said as such"
+expect_no "cuota" "a rejected token is not a quota"
+[[ $(wc -l <"$T/curl.argv") == 1 ]] && ok || ko "a rejected token must not fall back to the public quota"
+rm "$tok"; echo quota >"$T/gh-mode"
+expect_rc 1 "public quota exhausted fails" gh
+expect_out "github: cuota agotada \(public, HTTP 403\), se repone 2026-12-04T" "quota said as such"
+rm -f "$T/gh-mode"
+
+# ── release-data ──
+# The host as the app container sees it: WORKSPACE_ROOT, DB_DIR and the container's root under a fake /proc.
+H=$T/host
+mkdir -p "$H/ws/.st-image-pins" "$H/ws/.backups/2026-12-04T08-17-01-759Z" "$H/ws/.backups/pre-r31-f490b59-x" "$H/db" \
+	"$H/proc/4242/root/app/dist/routes"
+echo '[{"containerId":"c1","imageId":"i1"}]' >"$H/ws/.st-image-pins/exceptions.json"
+echo '{"version":2,"schemaVersion":40}' >"$H/ws/.backups/2026-12-04T08-17-01-759Z/manifest.json"
+echo 'console.log(1)' >"$H/proc/4242/root/app/dist/index.js"
+echo 'x' >"$H/proc/4242/root/app/dist/routes/acp.js"
+# A live-like database: v1..v40 checkpointed in the main file, v41 only in the WAL (copied while the writer has it open).
+python3 -I - "$H/db" <<'PY'
+import os, shutil, sqlite3, sys
+d = sys.argv[1]
+src = os.path.join(d, "..", "writer.sqlite")
+con = sqlite3.connect(src, isolation_level=None)
+con.execute("PRAGMA journal_mode=WAL"); con.execute("PRAGMA wal_autocheckpoint=0")
+con.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, description TEXT)")
+for v in range(1, 41): con.execute("INSERT INTO schema_migrations VALUES (?, 'm')", (v,))
+con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+con.execute("INSERT INTO schema_migrations VALUES (41, 'm')")
+shutil.copy(src, os.path.join(d, "db.sqlite")); shutil.copy(src + "-wal", os.path.join(d, "db.sqlite-wal"))
+PY
+APP=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+IMG=sha256:6a3c0fd41e04e5b9663f8344a384badd8fc3209a5dda3f0f2537140b239aeea1
+cat >"$T/fakebin/docker" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/docker.log"
+case \$1 in
+ps) [[ -e $T/rd-noapp ]] || echo $APP ;;
+inspect) [[ \${*: -1} == $APP ]] || exit 1
+	echo "$IMG 4242 /var/run/docker.sock=/var/run/docker.sock /var/shared-terminal/workspaces=$H/ws /var/lib/shared-terminal/db=$H/db" ;;
+exec) [[ \$2 == $APP && \$3 == node && \$4 == dist/imagePinsCli.js && \$# == 4 ]] || exit 9
+	cat "$T/pins.json"; exit "\$(cat "$T/pins.rc" 2>/dev/null || echo 0)" ;;
+*) exit 9 ;;
+esac
+EOF
+chmod +x "$T/fakebin/docker"
+cat >"$T/pins.json" <<'EOF'
+{"gate":"GO","reasons":[],"protection":"enabled",
+ "rows":[{"result":"pinned"},{"result":"excepted"},{"result":"excepted"}],
+ "staleExceptions":[{"containerId":"d4ac5ecf74db0000","imageId":"x"},{"containerId":"5be0a71740b70000","imageId":"y"}]}
+EOF
+# Its own state: a request closed done (R31) whose LOG has the dist list, a newer cancelled one and a failed one.
+export RD_STATE=$T/state-rd
+mkdir -m 0700 "$RD_STATE"
+echo "ST_OPS_STATE=$RD_STATE ST_OPS_PROC=$H/proc" >"$T/st-extra.sh"
+rdreq() { # $1 = id, $2 = closed text ('' = none), $3 = target, $4 = LOG
+	local d=$RD_STATE/requests/$1
+	mkdir -p "$d/steps"
+	printf 'st-ops kit request v1\nid: %s\nrelease: r31\ntarget: %s\n' "$1" "$3" >"$d/request.txt"
+	[[ -n $2 ]] && echo "$2" >"$d/closed"
+	[[ -n $4 ]] && echo "$4" >"$d/log"
+	return 0
+}
+LOG31=$ST_OPS_LOG_BASE/st-deploy-r31-${three:0:7}-20261204T194128Z
+mkdir -p "$LOG31"
+(cd "$H/proc/4242/root/app" && find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) >"$LOG31/new-image-dist-all.txt"
+rdreq "20261204T194125Z-${three:0:12}" "done" "$three" "$LOG31"
+rdreq "20261204T200000Z-${two:0:12}" "failed deploy" "$two" "$LOG31"
+rdreq "20261204T210000Z-${two:0:12}" "done" "$two" "$LOG31"; mkdir "$RD_STATE/requests/20261204T210000Z-${two:0:12}/cancelled"
+printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"
+snapshot() { # everything release-data could touch: names, sizes, modes, mtimes and contents
+	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -printf '%p %s %m %T@\n' | sort
+	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -type f -exec sha256sum {} + | sort
+	git -C "$ST_OPS_KIT" status --porcelain
+}
+conf off   # read-only: stage 1 runs it
+before=$(snapshot)
+: >"$T/docker.log"
+st qa release-data >"$T/out" 2>"$T/err"
+rc=$?
+[[ $rc == 0 ]] && ok || ko "release-data full (rc $rc): $(cat "$T/err")"
+[[ ! -s $T/err ]] && ok || ko "release-data full: stderr $(cat "$T/err")"
+want="KIT_HEAD=$(git -C "$ST_OPS_KIT" rev-parse HEAD)
+FROM_IMAGE=$IMG
+P_DIST_FILE=$LOG31/new-image-dist-all.txt
+P_DIST_LINES=2
+P_DIST_SHA256=$(sha256sum <"$LOG31/new-image-dist-all.txt" | cut -d' ' -f1)
+P_DIST_MATCHES_RUNNING=yes
+FROM=$three
+LEDGER_VERSION=41
+DB_BYTES=$(stat -c %s "$H/db/db.sqlite")
+DB_WAL_BYTES=$(stat -c %s "$H/db/db.sqlite-wal")
+PINS_GATE=GO
+PINS_PROTECTION=enabled
+PINS_EXCEPTED=2
+PINS_STALE=5be0a71740b7,d4ac5ecf74db
+PINS_EXCEPTIONS_SHA256=$(sha256sum <"$H/ws/.st-image-pins/exceptions.json" | cut -d' ' -f1)
+WORKSPACE_ROOT_FREE_BYTES=$(df -B1 --output=avail "$H/ws" | tail -n 1 | tr -d ' ')
+WORKSPACE_ROOT_SIZE_BYTES=$(df -B1 --output=size "$H/ws" | tail -n 1 | tr -d ' ')
+LOCAL_BACKUPS=2026-12-04T08-17-01-759Z:v40,pre-r31-f490b59-x:no-manifest
+GITHUB_AUTH=token
+GITHUB_QUOTA_REMAINING=4990
+GITHUB_QUOTA_LIMIT=5000
+GITHUB_QUOTA_RESET=2026-12-04T23:59:00Z"
+got=$(grep -v '^#' "$T/out")
+# Free bytes move with the disk: compare that line by key only.
+[[ $(grep -v FREE_BYTES <<<"$got") == "$(grep -v FREE_BYTES <<<"$want")" ]] && ok || ko "release-data block: $(diff <(echo "$want") <(echo "$got"))"
+grep -qE '^WORKSPACE_ROOT_FREE_BYTES=[0-9]+$' "$T/out" && ok || ko "free bytes"
+grep -q "$TOKEN" "$T/out" "$T/err" && ko "release-data printed the token" || ok
+[[ $(snapshot) == "$before" ]] && ok || ko "release-data wrote something: $(diff <(echo "$before") <(snapshot) | head -5)"
+[[ ! -e $H/db/db.sqlite-shm && ! -e $H/db/db.sqlite-journal ]] && ok || ko "release-data opened the live database"
+grep -vE '^(ps |inspect |exec [0-9a-f]{64} node dist/imagePinsCli.js$)' "$T/docker.log" && ko "release-data ran another docker command" || ok
+# The output pastes into a release file as is: the propose parser reads it.
+# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
+(source "$here/lib/st-ops-lib.sh"; data_value "$T/out" FROM '^[0-9a-f]{40}$') >/dev/null && ok || ko "FROM readable by data_value"
+
+# Without the token: the public way and its quota.
+rm "$tok"
+expect_rc 0 "release-data public" st qa release-data
+expect_out "^GITHUB_AUTH=public$" "public way named"
+expect_out "^GITHUB_QUOTA_REMAINING=34$" "public quota"
+expect_out "^GITHUB_QUOTA_LIMIT=60$" "public limit"
+# A rejected token: named, no quota invented, exit 1.
+printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"; echo reject >"$T/gh-mode"
+expect_rc 1 "release-data with a rejected token" st qa release-data
+expect_out "^GITHUB_AUTH=token$" "token way named"
+expect_out "^GITHUB_QUOTA_REMAINING=unknown$" "no quota invented"
+expect_out "release-data: GITHUB_QUOTA_REMAINING: github: token rechazado" "reason on stderr"
+rm -f "$T/gh-mode"
+chmod 0644 "$tok"
+expect_rc 1 "release-data with a bad token file" st qa release-data
+expect_out "^GITHUB_AUTH=unknown$" "bad token file: way unknown"
+expect_out "release-data: GITHUB_AUTH: github: .* rechazado" "bad token file: reason"
+chmod 0600 "$tok"
+
+# One unreadable datum: unknown, the reason, exit 1, the rest still printed.
+mv "$H/ws/.st-image-pins/exceptions.json" "$T/exc.json"
+expect_rc 1 "release-data with the exceptions file missing" st qa release-data
+expect_out "^PINS_EXCEPTIONS_SHA256=unknown$" "unreadable datum is unknown"
+expect_out "release-data: PINS_EXCEPTIONS_SHA256: no .*exceptions.json" "its reason on stderr"
+expect_out "release-data: 1 value\(s\) unknown" "count of unknowns"
+expect_out "^LEDGER_VERSION=41$" "the rest is still read"
+mv "$T/exc.json" "$H/ws/.st-image-pins/exceptions.json"
+# The gate's NO-GO is a report (exit 1 of images:pins), not an unknown; a broken one is unknown.
+sed -i 's/"gate":"GO"/"gate":"NO-GO"/' "$T/pins.json"; echo 1 >"$T/pins.rc"
+expect_rc 0 "release-data with pins NO-GO" st qa release-data
+expect_out "^PINS_GATE=NO-GO$" "NO-GO reported"
+echo 2 >"$T/pins.rc"
+expect_rc 1 "release-data with images:pins failing" st qa release-data
+expect_out "^PINS_GATE=unknown$" "failed gate is unknown"
+sed -i 's/"gate":"NO-GO"/"gate":"GO"/' "$T/pins.json"; rm "$T/pins.rc"
+# A running dist that is not the last done request's: the match says no, FROM is not claimed.
+echo changed >>"$H/proc/4242/root/app/dist/index.js"
+expect_rc 1 "release-data with another dist running" st qa release-data
+expect_out "^P_DIST_MATCHES_RUNNING=no$" "dist mismatch reported"
+expect_out "^FROM=unknown$" "FROM not claimed"
+sed -i '$d' "$H/proc/4242/root/app/dist/index.js"
+# A copy SQLite cannot read: unknown, never a version from elsewhere.
+cp "$H/db/db.sqlite" "$T/db.bak"; yes x | head -c 8192 >"$H/db/db.sqlite"
+expect_rc 1 "release-data with a damaged database copy" st qa release-data
+expect_out "^LEDGER_VERSION=unknown$" "damaged copy: ledger unknown"
+cp "$T/db.bak" "$H/db/db.sqlite"
+# No app container: everything that comes from it is unknown, the rest is read.
+touch "$T/rd-noapp"
+expect_rc 1 "release-data with no app container" st qa release-data
+expect_out "^FROM_IMAGE=unknown$" "no app: image unknown"
+expect_out "release-data: FROM_IMAGE: 0 running app containers" "no app: reason"
+expect_out "^KIT_HEAD=[0-9a-f]{40}$" "no app: kit still read"
+rm "$T/rd-noapp"
+expect_rc 2 "release-data takes no arguments" st qa release-data x
+expect_rc 2 "release-data needs a known key" st other release-data
+rm -f "$T/st-extra.sh" "$tok"
 conf on
 
 # ── install.sh grants nothing (static) ──
