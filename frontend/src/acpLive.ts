@@ -121,7 +121,8 @@ function connect(): void {
 			ev.type === "agents" ||
 			ev.type === "conversation" ||
 			ev.type === "task" ||
-			ev.type === "deleted"
+			ev.type === "deleted" ||
+			ev.type === "saved"
 		)
 			emit(ev as AcpLiveEvent);
 	};

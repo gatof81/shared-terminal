@@ -264,6 +264,11 @@ test.describe("saved messages", () => {
 		await page.getByRole("menuitem", { name: "Quitar de guardados" }).click();
 		await expect(again.getByRole("img", { name: "Guardado" })).toBeHidden();
 		expect(backend.savedMessages.size).toBe(0);
+
+		// Saved in another tab: only the live frame says so, and the mark follows it.
+		const id = Number((await again.getAttribute("data-anchor"))?.replace("post:", ""));
+		backend.pushAcp({ type: "saved", messageId: id, saved: true });
+		await expect(again.getByRole("img", { name: "Guardado" })).toBeVisible();
 	});
 
 	test("the search's empty state leads to them", async ({ app, backend, page }) => {
