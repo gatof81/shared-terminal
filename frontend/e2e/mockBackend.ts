@@ -3626,8 +3626,11 @@ export class MockBackend {
 			});
 		const to = new Date(T0 + 1800_000);
 		const from = new Date(to.getTime() - days * 86_400_000);
-		const day = (i: number) =>
-			new Date(to.getTime() - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+		// Every calendar day the window touches (UTC here: the tests' zone):
+		// a rolling window's first and last days are partial.
+		const dates: string[] = [];
+		for (let t = Date.parse(from.toISOString().slice(0, 10)); t <= to.getTime(); t += 86_400_000)
+			dates.push(new Date(t).toISOString().slice(0, 10));
 		return {
 			window,
 			from: from.toISOString(),
@@ -3637,8 +3640,8 @@ export class MockBackend {
 			...(window === "24h"
 				? {}
 				: {
-						days: Array.from({ length: days }, (_, i) => ({
-							date: day(i),
+						days: dates.map((date, i) => ({
+							date,
 							finished: agents.length ? ((i * 7) % 11) + 20 : 0,
 							failed: agents.length ? i % 3 : 0,
 						})),

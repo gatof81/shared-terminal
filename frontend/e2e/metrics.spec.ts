@@ -49,7 +49,18 @@ test.describe("Métricas", () => {
 		// Agents of another project are not here.
 		await expect(agentRow(page, app.mobile, "solo")).toHaveCount(0);
 		// The chart, one bar per day.
-		await expect(page.locator(".mx-day")).toHaveCount(7);
+		// Every day the rolling window touches: 8, the first and last partial,
+		// with the scale and a summary for a screen reader.
+		await expect(page.locator(".mx-day")).toHaveCount(8);
+		await expect(page.locator(".mx-days-scale")).toHaveText(/^hasta \d+ por día$/);
+		await expect(page.locator(".mx-days-bars")).toHaveAttribute(
+			"aria-label",
+			/^Mensajes terminados por día, del 24 oct \(desde 10:30\) al 31 oct \(hasta 10:30\): entre \d+ y \d+ por día, \d+ con error$/,
+		);
+		await expect(page.locator(".mx-day").last()).toHaveAttribute(
+			"title",
+			/^31 oct \(hasta 10:30\): \d+ terminados/,
+		);
 		await expect(page.locator(".mx-note")).toContainText("No es el límite de tu suscripción");
 		if (SHOTS)
 			await page.screenshot({ path: `${SHOTS}/${info.project.name}-metrics.png`, fullPage: true });
@@ -61,7 +72,7 @@ test.describe("Métricas", () => {
 		await expect(page.locator(".mx-models-btn")).toHaveAttribute("aria-expanded", "true");
 		await expect(page.locator(".mx-models li")).toHaveText([
 			/^claude-sonnet-5-5 entrada 6,1 M · salida 300 k · caché 50 M leída · 2 M escrita$/,
-			/^claude-haiku-4-5 entrada 2,1 M$/,
+			/^claude-haiku-4-5 entrada 2,1 M · salida sin dato · caché sin dato leída · sin dato escrita$/,
 		]);
 		if (SHOTS)
 			await page.screenshot({

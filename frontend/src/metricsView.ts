@@ -277,14 +277,17 @@ function paintNow(): void {
 		rangeLine.removeAttribute("title");
 		const from = libraryDate(data.from);
 		const to = libraryDate(data.to);
+		// Items, like Resumen's foot: wide on one line («·» by CSS), on a phone
+		// the facts on theirs and «↻ Volver a leer» as an action below.
 		parts.push(
-			`Mensajes terminados del ${from} al ${to}${data.truncated ? " (los más recientes)" : ""}`,
+			el(
+				"span",
+				"mx-range-text",
+				`Mensajes terminados del ${from} al ${to}${data.truncated ? " (los más recientes)" : ""}${readAt ? ` · leído a las ${clockTime(readAt)}` : ""}`,
+			),
 		);
-		if (readAt) parts.push(` · leído a las ${clockTime(readAt)} · `);
-		const again = el("button", "ov-link mx-reread", "↻");
+		const again = el("button", "ov-link mx-reread", "↻ Volver a leer");
 		again.type = "button";
-		again.setAttribute("aria-label", "Volver a leer");
-		again.title = "Volver a leer";
 		again.addEventListener("click", () => read());
 		parts.push(again);
 	}
@@ -307,7 +310,8 @@ function paintNow(): void {
 		}
 	}
 	const rows = sortRows(data.agents, sortKey, sortDir);
-	const chart = data.days && data.window !== "24h" ? daysChart(data.days) : null;
+	const chart =
+		data.days && data.window !== "24h" ? daysChart(data.days, data.from, data.to) : null;
 	const list = isPhone() ? cards(rows) : table(rows);
 	syncChildren(body, chart ? [chart, list] : [list]);
 }
@@ -544,9 +548,9 @@ function cards(rows: readonly MetricsRow[]): HTMLElement {
 			),
 		]);
 		const wait = timeCell(r.waitMs, r.finished ? NO_WAIT : NO_FINISHED);
-		pair("Espera en cola (mediana)", [wait.main, ...(few(r.waitMs) && wait.sub ? [wait.sub] : [])]);
+		pair("Espera en cola (mediana)", [wait.main, ...(wait.sub ? [wait.sub] : [])]);
 		const dur = timeCell(r.durationMs, NO_FINISHED);
-		pair("Duración (mediana)", [dur.main, ...(few(r.durationMs) && dur.sub ? [dur.sub] : [])]);
+		pair("Duración (mediana)", [dur.main, ...(dur.sub ? [dur.sub] : [])]);
 		pair("Tiempo trabajando", [document.createTextNode(r.busyMs > 0 ? duration(r.busyMs) : "0 s")]);
 		pair("Tokens procesados", tokensCell(r));
 		li.append(head, dl);
@@ -556,39 +560,73 @@ function cards(rows: readonly MetricsRow[]): HTMLElement {
 	return ul;
 }
 
-function daysChart(days: NonNullable<AcpMetrics["days"]>): HTMLElement {
+/** «HH:MM» when the instant is not the start of its day, else null. */
+function partialAt(iso: string): string | null {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return null;
+	return d.getHours() === 0 && d.getMinutes() === 0 ? null : clockTime(d);
+}
+
+/** The browser's `YYYY-MM-DD` of an instant (the zone `days` is cut in, `tz`). */
+function localDate(iso: string): string {
+	const d = new Date(iso);
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Messages per day: CSS bars with their scale («hasta N por día») and, for
+ * a screen reader or a finger, a summary of the period (`role="img"`) and
+ * each day's numbers in its title. The window is rolling, so its first and
+ * last days are partial: said («24 oct (desde 10:30)»), never hidden.
+ */
+function daysChart(days: NonNullable<AcpMetrics["days"]>, from: string, to: string): HTMLElement {
 	const fig = el("figure", "mx-days");
 	const cap = el("figcaption", "mx-days-cap", "Mensajes terminados por día");
-	const ol = el("ol", "mx-days-bars");
-	const most = Math.max(1, ...days.map((d) => d.finished));
+	const most = Math.max(0, ...days.map((d) => d.finished));
+	const scale = el("p", "mx-days-scale", `hasta ${most} por día`);
+	scale.setAttribute("aria-hidden", "true");
+	// A div, not a list: as one image (role="img") its bars are not items.
+	const ol = el("div", "mx-days-bars");
+	const first = days[0];
+	const last = days[days.length - 1];
+	const since = first && localDate(from) === first.date ? partialAt(from) : null;
+	const until = last && localDate(to) === last.date ? partialAt(to) : null;
+	const name = (d: (typeof days)[number]) =>
+		`${dayLabel(d.date)}${d === first && since ? ` (desde ${since})` : ""}${d === last && until ? ` (hasta ${until})` : ""}`;
 	for (const d of days) {
-		const li = el("li", "mx-day");
+		const li = el("span", "mx-day");
 		const col = el("span", "mx-day-col");
-		col.setAttribute("aria-hidden", "true");
-		col.style.height = `${(d.finished / most) * 100}%`;
+		col.style.height = most > 0 ? `${(d.finished / most) * 100}%` : "0";
 		const err = el("span", "mx-day-err");
 		err.style.height =
 			d.finished > 0 ? `${(Math.min(d.failed, d.finished) / d.finished) * 100}%` : "0";
 		col.append(err);
-		const label = `${dayLabel(d.date)}: ${d.finished} ${d.finished === 1 ? "terminado" : "terminados"}${d.failed ? `, ${d.failed} con error` : ""}`;
-		li.title = label;
-		li.append(col, el("span", "visually-hidden", label));
+		li.title = `${name(d)}: ${d.finished} ${d.finished === 1 ? "terminado" : "terminados"}${d.failed ? `, ${d.failed} con error` : ""}`;
+		li.append(col);
 		ol.append(li);
 	}
+	const counts = days.map((d) => d.finished);
+	const errors = days.reduce((n, d) => n + d.failed, 0);
+	ol.setAttribute("role", "img");
+	ol.setAttribute(
+		"aria-label",
+		`Mensajes terminados por día, del ${first ? name(first) : ""} al ${last ? name(last) : ""}: entre ${Math.min(...counts)} y ${most} por día, ${errors} con error`,
+	);
 	const axis = el("div", "mx-days-axis");
 	axis.setAttribute("aria-hidden", "true");
 	axis.append(
-		el("span", undefined, dayLabel(days[0]?.date ?? "")),
-		el("span", undefined, dayLabel(days[days.length - 1]?.date ?? "")),
+		el("span", undefined, first ? name(first) : ""),
+		el("span", undefined, last ? name(last) : ""),
 	);
 	const legend = el("p", "mx-days-legend");
+	legend.setAttribute("aria-hidden", "true");
 	legend.append(
 		el("span", "mx-key mx-key-ok"),
 		" terminados · ",
 		el("span", "mx-key mx-key-err"),
 		" con error",
 	);
-	fig.append(cap, ol, axis, legend);
+	fig.append(cap, scale, ol, axis, legend);
 	return fig;
 }
 

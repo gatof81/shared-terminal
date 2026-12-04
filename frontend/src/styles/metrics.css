@@ -51,8 +51,15 @@
 .mx-stale {
   color: var(--c-warn);
 }
-.mx-reread {
-  padding: 0 var(--s-1);
+.mx-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.3em;
+}
+.mx-range-text + .mx-reread::before {
+  content: "· ";
+  color: var(--c-muted);
 }
 /* What is on screen while another period is read, or after a failed re-read. */
 .mx-body.is-stale {
@@ -198,6 +205,12 @@ th[aria-sort="descending"] .mx-sort-btn {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+.mx-days-scale {
+  margin: 0 0 2px;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
 .mx-days-bars {
   display: flex;
   align-items: flex-end;
@@ -323,15 +336,13 @@ th[aria-sort="descending"] .mx-sort-btn {
   .mx-models-btn {
     min-height: 2.75rem;
   }
-  /* ↻ keeps its 44 px on a line of its own height (no gap in the text). */
+  /* Resumen's foot: the facts on their line, «↻ Volver a leer» as an
+     action of 44 px below, no separator left hanging. */
   .mx-range {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: 0.3em;
+    flex-direction: column;
+    align-items: flex-start;
   }
-  .mx-reread {
-    min-width: 2.75rem;
-    justify-content: center;
+  .mx-range-text + .mx-reread::before {
+    content: none;
   }
 }
