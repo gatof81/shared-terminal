@@ -54,6 +54,12 @@ import { headsRestrictedPair, isRestrictedPath, RESTRICTED_DIR_PAIRS } from "./w
 export const CONTAINER_WORKSPACE = "/home/developer/workspace";
 /** UTF-8 bytes a write accepts (the editor's cap, #895). */
 export const WRITE_MAX_BYTES = 1024 * 1024;
+/**
+ * A file an upload may replace (#147: «Reemplazar»), and the upload's own
+ * cap: an existing file up to this size gets its sha256 in the `exists`
+ * refusal, which the replacing upload then sends back as its base.
+ */
+export const REPLACE_MAX_BYTES = 25 * 1024 * 1024;
 const WRITE_TIMEOUT_MS = 30_000;
 // A recursive delete of a big tree (a node_modules) takes longer than a write.
 const DELETE_TREE_TIMEOUT_MS = 120_000;
@@ -62,7 +68,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 export const FS_WRITE_SCRIPT = String.raw`
 import ctypes, hashlib, json, os, secrets, shutil, stat, sys, time
 
-WRITE_MAX_BYTES = ${WRITE_MAX_BYTES}
+REPLACE_MAX_BYTES = ${REPLACE_MAX_BYTES}
 # Names a recursive delete refuses to take with it (the repo, Shared Terminal's state).
 PROTECTED = {".git", ".st"}
 # isRestrictedPath's two-segment rules ([".config", "gh"], …): a tree holding one is not deleted.
@@ -118,7 +124,20 @@ def write_all(fd, data):
     while view:
         view = view[os.write(fd, view):]
 
-def op_write(rel, expected, base_hash, data, content_hash):
+def file_hash(dfd, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+    try:
+        h = hashlib.sha256()
+        while True:
+            b = os.read(fd, 1 << 16)
+            if not b:
+                break
+            h.update(b)
+        return h.hexdigest(), os.fstat(fd)
+    finally:
+        os.close(fd)
+
+def op_write(rel, expected, base_hash, data, content_hash, max_bytes):
     dfd, name, resolved = pinned(rel, expected)
     tmp = None
     try:
@@ -127,23 +146,14 @@ def op_write(rel, expected, base_hash, data, content_hash):
             fail("symlink")
         if not stat.S_ISREG(st.st_mode):
             fail("not-a-file")
-        # Past the editor's cap no client can hold a valid baseHash of it (preview
-        # gives none for a cut file): stale at once, without hashing gigabytes.
-        if st.st_size > WRITE_MAX_BYTES:
+        # Past the caller's cap (the editor's 1 MiB, an upload's 25 MB) no client
+        # can hold a valid baseHash of it (preview and an upload's "exists" give
+        # none past it): stale at once, without hashing gigabytes.
+        if st.st_size > max_bytes:
             fail("stale")
 
         def current():
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
-            try:
-                h = hashlib.sha256()
-                while True:
-                    b = os.read(fd, 1 << 16)
-                    if not b:
-                        break
-                    h.update(b)
-                return h.hexdigest(), os.fstat(fd)
-            finally:
-                os.close(fd)
+            return file_hash(dfd, name)
 
         # What a cut write left behind, once it is surely not a write in course.
         for e in os.scandir(dfd):
@@ -182,7 +192,7 @@ def op_write(rel, expected, base_hash, data, content_hash):
                 pass
         os.close(dfd)
 
-def op_create(rel, expected, kind, data):
+def op_create(rel, expected, kind, data, hash_existing):
     # A new file (content: empty, or an upload) or a new directory; never over anything.
     dfd, name, resolved = pinned(rel, expected)
     created = False
@@ -202,6 +212,15 @@ def op_create(rel, expected, kind, data):
         os.fsync(dfd)
         return dict(rel=resolved)
     except FileExistsError:
+        # An upload's name taken by a file it may replace: that file's sha256,
+        # the base a replacing upload must send (never a link's target).
+        if hash_existing and kind == "file":
+            try:
+                st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode) and st.st_size <= REPLACE_MAX_BYTES:
+                    fail("exists", sha256=file_hash(dfd, name)[0])
+            except OSError:
+                pass
         fail("exists")
     finally:
         # A file this call created and could not fill: removed (never one that existed).
@@ -303,10 +322,10 @@ try:
         out(ok=True, rels=rels)
     if mode == "write":
         data = stdin_exact(int(a[3]), a[4])
-        out(ok=True, **run_one(op_write, a[0], a[1], a[2], data, a[4]))
+        out(ok=True, **run_one(op_write, a[0], a[1], a[2], data, a[4], min(int(a[5]), REPLACE_MAX_BYTES)))
     if mode == "create":
         data = stdin_exact(int(a[3]), a[4])
-        out(ok=True, **run_one(op_create, a[0], a[1], a[2], data))
+        out(ok=True, **run_one(op_create, a[0], a[1], a[2], data, a[5:6] == ["hash"]))
     if mode == "rename":
         out(ok=True, **run_one(op_rename, a[0], a[1], a[2], a[3]))
     if mode == "delete":
@@ -427,9 +446,10 @@ const PASSED_THROUGH = new Set<WriteErrorCode>([
 
 function refusal(v: Record<string, unknown>): WorkspaceWriteError {
 	const code = String(v.error) as WriteErrorCode;
-	if (code === "stale")
+	// The file there now: what a stale write or a taken upload name carries.
+	if (code === "stale" || code === "exists")
 		return new WorkspaceWriteError(
-			"stale",
+			code,
 			typeof v.sha256 === "string" && SHA256_RE.test(v.sha256) ? v.sha256 : undefined,
 		);
 	if (PASSED_THROUGH.has(code)) return new WorkspaceWriteError(code);
@@ -478,18 +498,22 @@ const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 /**
  * Replace a file's content if it still is `baseHash`. `rel` is already
  * normalised (`normaliseWritePath`) and not restricted as requested; the
- * resolved path is checked here. Throws WorkspaceWriteError, or the exec's
- * own error when the container could not be reached (nothing ran).
+ * resolved path is checked here. `maxBytes`: the largest file the caller
+ * could have hashed (the editor's WRITE_MAX_BYTES by default, an upload's
+ * REPLACE_MAX_BYTES); a bigger one is `stale` at once. Throws
+ * WorkspaceWriteError, or the exec's own error when the container could not
+ * be reached (nothing ran).
  */
 export async function writeWorkspaceFile(
 	t: WriteTarget,
-	opts: { rel: string; content: Buffer; baseHash: string },
+	opts: { rel: string; content: Buffer; baseHash: string; maxBytes?: number },
 ): Promise<WriteResult> {
 	const [rel] = (await resolveAll(t, [opts.rel])) as [string];
 	const sha = sha256(opts.content);
+	const max = Math.min(opts.maxBytes ?? WRITE_MAX_BYTES, REPLACE_MAX_BYTES);
 	const v = await change(
 		t,
-		["write", opts.rel, rel, opts.baseHash, String(opts.content.length), sha],
+		["write", opts.rel, rel, opts.baseHash, String(opts.content.length), sha, String(max)],
 		opts.content,
 	);
 	const ns = typeof v.mtimeNs === "string" && /^\d+$/.test(v.mtimeNs) ? BigInt(v.mtimeNs) : null;
@@ -501,16 +525,28 @@ export async function writeWorkspaceFile(
 	};
 }
 
-/** A new file (empty, or `content` — an upload) or directory; `exists` if anything is there. */
+/**
+ * A new file (empty, or `content` — an upload) or directory; `exists` if
+ * anything is there — with, for an upload (`hashExisting`), the sha256 of
+ * the regular file there when it is at most REPLACE_MAX_BYTES (`currentSha256`).
+ */
 export async function createWorkspaceEntry(
 	t: WriteTarget,
-	opts: { rel: string; kind: "file" | "dir"; content?: Buffer },
+	opts: { rel: string; kind: "file" | "dir"; content?: Buffer; hashExisting?: boolean },
 ): Promise<{ rel: string }> {
 	const [rel] = (await resolveAll(t, [opts.rel])) as [string];
 	const content = opts.kind === "file" ? (opts.content ?? Buffer.alloc(0)) : Buffer.alloc(0);
 	await change(
 		t,
-		["create", opts.rel, rel, opts.kind, String(content.length), sha256(content)],
+		[
+			"create",
+			opts.rel,
+			rel,
+			opts.kind,
+			String(content.length),
+			sha256(content),
+			...(opts.hashExisting ? ["hash"] : []),
+		],
 		content,
 	);
 	return { rel };

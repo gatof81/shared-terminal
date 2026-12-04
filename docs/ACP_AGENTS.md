@@ -369,7 +369,7 @@ show only those.
 | `PATCH /api/acp/conversations/:id {title}` | Renames. |
 | `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
 | `POST /api/acp/conversations/:id/read {at}` | Read mark: see below. Only advances. |
-| `GET /api/acp/conversations/:id/feed[?before=<id>]` | `{conversation, agents, questions, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. |
+| `GET /api/acp/conversations/:id/feed[?before=<id> \| ?around=<id> \| ?after=<id>]` | `{conversation, agents, questions, marks, pins, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. `around` = the page centred on a message (a link to it, #147), `after` = the 100 after an id (reading forward from such a page); one of the three at most (`400 invalid-page`). `marks` = `{<messageId>: ["saved"\|"pinned", …]}` for the page; `pins` = the topic's pins (§4f). |
 | `GET /api/acp/inbox` | The global inbox (below). |
 | `POST /api/acp/messages/:id/review` | "Dar por revisada" (below). |
 | `DELETE /api/acp/conversations/:id` | Deletes an **archived** topic for good (below). `204`; `409 not-archived`; `409 in-use {reasons}`. |
@@ -760,6 +760,35 @@ running, without the value passing through the chat, the model or the database i
   of the owner's secrets as `[secreto:NAME]` — sends, results, recovery reports, edits, questions, task
   texts and `/ws/acp` activity (docs/SECURITY.md → Project secrets).
 - It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
+
+## 4f. Search, saved and pinned messages (#147, v40)
+
+Owner only (an agent's credential gets 403). Contract in `backend/src/acp/search.ts`.
+
+| Endpoint | Does |
+| --- | --- |
+| `GET /api/acp/search?q=[&projectId=\|&conversationId=][&before=<id>]` | The owner's messages matching `q` (2–200 chars), newest first, 30 per page: `{results: [{id, projectId, conversationId, conversationTitle, archived, from, to, kind, state, createdAt, finishedAt, in, snippet}], next}`. `next` is the `before` of the following page (null: none). No total. A project or topic not the owner's is `404`. `120/min` per person. |
+| `PUT /api/acp/messages/:id/marks/saved\|pinned` | Marks: `201` made, `200` already was. A pin needs a topic (`409 not-in-topic`: the Archive has none) and room in it: at most 20 per topic (`409 pin-limit`, judged in the INSERT). `404` for a message that is not the owner's. |
+| `DELETE /api/acp/messages/:id/marks/saved\|pinned` | Clears it. `204`, idempotent. |
+| `GET /api/acp/saved[?before=<markedAt>]` | The saved list, most recently saved first, 50 per page: `{items, next}`. |
+| `GET /api/acp/conversations/:id/pins` | The topic's pins, oldest pin first (also in its feed). |
+
+- **What is searched**: a message's `body` (what was sent) and `result_text` (the agent's answer to it),
+  every scope — topics (archived ones included, `archived: true`), the Archive and direct messages
+  (`conversationId: null`). `in: "result"` says the words matched are the agent's answer.
+- **The query** is never FTS5 syntax: every whitespace-separated piece is a quoted term, all required,
+  the last one a prefix (when it has 2+ characters). Case and accents do not matter (`unicode61
+  remove_diacritics 2`): "busqueda" finds "Búsqueda".
+- **Snippets** mark each match with U+0002 … U+0003 — never markup; the client builds the DOM with
+  `textContent`.
+- **The index** (`agent_messages_fts`, external content over `agent_messages`) is kept by triggers in the
+  statement that writes a message (insert, delete, a change of `body`/`result_text`), built by the
+  migration from every existing message. The owner/project/topic filters are applied on
+  `agent_messages` (joined by its primary key), never left to the index.
+- **Marks** (`message_marks`) are the person's; every change goes out on `/ws/acp` as
+  `{type: "mark", messageId, kind, marked, conversationId}`. A message deleted for good takes its marks.
+- **A link to a message** is `#/projects/<pid>/c/<cid>` plus the message id: the client opens the topic
+  with `feed?around=<id>`.
 
 ## 4e. Shared files (#894 R-C, v35)
 

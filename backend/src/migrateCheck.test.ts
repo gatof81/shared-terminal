@@ -420,8 +420,10 @@ describe("db:migrate-check (release gate)", () => {
 			name: "message_marks",
 			rows: 0,
 		});
+		expect(r.migrateMs).toBeGreaterThanOrEqual(0);
 		const text = formatReport(dir, r);
 		expect(text).toContain("derived OK");
+		expect(text).toMatch(/schema v39 → v40 in \d+ ms/);
 		expect(text).not.toContain(SECRET);
 
 		// An index entry for a message that is not there: only the content check sees it.

@@ -72,6 +72,8 @@ export interface CheckReport {
 	backupCreatedAt: string;
 	schemaFrom: number;
 	schemaTo: number;
+	/** Wall clock of the pending migrations on the copy (the boot's delay before it serves). */
+	migrateMs: number;
 	tables: TableCheck[];
 	/** Tables that did not exist at the backup's schema, with their row count after the migration (must be 0). */
 	newTables: Array<{ name: string; rows: number; derived?: true }>;
@@ -150,8 +152,12 @@ export async function runMigrateCheck(
 
 		// The migration under test, as a deployment runs it.
 		await openDb({ path: file });
+		const started = performance.now();
+		let migrateMs: number;
 		try {
 			await (opts.migrate ?? migrateDb)();
+			// What the deploy's boot will spend before it serves (v40 builds an index).
+			migrateMs = Math.round(performance.now() - started);
 		} finally {
 			await closeDb(); // checkpoints: the file alone is the whole database again
 		}
@@ -234,6 +240,7 @@ export async function runMigrateCheck(
 			backupCreatedAt: manifest.createdAt,
 			schemaFrom: manifest.schemaVersion,
 			schemaTo: ledger.max,
+			migrateMs,
 			tables,
 			newTables,
 			ledger,
@@ -337,7 +344,9 @@ function changedRows(before: string[], after: string[]): number {
 export function formatReport(dir: string, r: CheckReport): string {
 	const out: string[] = [];
 	out.push(`migrate-check: ${dir}`);
-	out.push(`  backup of ${r.backupCreatedAt}, schema v${r.schemaFrom} → v${r.schemaTo}`);
+	out.push(
+		`  backup of ${r.backupCreatedAt}, schema v${r.schemaFrom} → v${r.schemaTo} in ${r.migrateMs} ms`,
+	);
 	const w = Math.max(...r.tables.map((t) => t.name.length), 5);
 	for (const t of r.tables) {
 		out.push(

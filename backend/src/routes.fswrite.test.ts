@@ -222,7 +222,7 @@ describe("PUT /sessions/:id/fs/file (#895)", () => {
 		});
 		expect(execCalls.map((c) => c.argv.slice(4))).toEqual([
 			["resolve", WS, "src/a.ts"],
-			["write", WS, "src/a.ts", "src/a.ts", BASE, "3", sha("new")],
+			["write", WS, "src/a.ts", "src/a.ts", BASE, "3", sha("new"), String(WRITE_MAX_BYTES)],
 		]);
 		for (const c of execCalls) {
 			expect(c.argv.slice(0, 4)).toEqual(["python3", "-I", "-c", FS_WRITE_SCRIPT]);
@@ -558,7 +558,69 @@ describe("POST /fs/upload", () => {
 		const create = execCalls.find(
 			(c) => c.argv[6] === "docs/informe ñ.md" && c.argv[4] === "create",
 		);
-		expect(create?.argv.slice(8)).toEqual(["file", "3", sha("uno")]);
+		// `hash`: a taken name answers with the file's sha256 (#147).
+		expect(create?.argv.slice(8)).toEqual(["file", "3", sha("uno"), "hash"]);
+	});
+
+	it("«Reemplazar» (#147): exists carries the sha256; with baseHashes the file goes through the write (25 MB cap), stale per file", async () => {
+		const there = sha("viejo");
+		answers.create = (argv) =>
+			argv[6] === "docs/a.txt" ? json({ ok: false, error: "exists", sha256: there }) : ok();
+		const first = await send("POST", "upload?path=docs", form([["a.txt", "nuevo"]]));
+		expect(await first.json()).toEqual({
+			done: [],
+			skipped: [{ name: "a.txt", reason: "exists", sha256: there }],
+		});
+
+		execCalls = [];
+		const again = form([
+			["a.txt", "nuevo"],
+			["b.txt", "otro"],
+		]);
+		again.append("baseHashes", JSON.stringify({ "a.txt": there }));
+		const r = await send("POST", "upload?path=docs", again);
+		expect(r.status).toBe(201);
+		expect(await r.json()).toEqual({ done: ["docs/a.txt", "docs/b.txt"], skipped: [] });
+		const write = execCalls.find((c) => c.argv[4] === "write");
+		expect(write?.argv.slice(5)).toEqual([
+			WS,
+			"docs/a.txt",
+			"docs/a.txt",
+			there,
+			"5",
+			sha("nuevo"),
+			String(25 * 1024 * 1024),
+		]);
+		expect(write?.opts.stdin?.toString()).toBe("nuevo");
+		// b.txt (not in baseHashes) is still a create, never over anything.
+		expect(execCalls.filter((c) => c.argv[4] === "create").map((c) => c.argv[6])).toEqual([
+			"docs/b.txt",
+		]);
+
+		// Changed since: stale with the current hash, the file left alone.
+		answers.write = () => json({ ok: false, error: "stale", sha256: sha("otra versión") });
+		const stale = form([["a.txt", "nuevo"]]);
+		stale.append("baseHashes", JSON.stringify({ "a.txt": there }));
+		expect(await (await send("POST", "upload?path=docs", stale)).json()).toEqual({
+			done: [],
+			skipped: [{ name: "a.txt", reason: "stale", sha256: sha("otra versión") }],
+		});
+	});
+
+	it("a bad baseHashes is 400 before any write", async () => {
+		answers.create = ok;
+		for (const bad of ["no-json", "[]", JSON.stringify({ "a.txt": "abc" }), "null"]) {
+			execCalls = [];
+			const f = form([["a.txt", "x"]]);
+			f.append("baseHashes", bad);
+			expect((await send("POST", "upload", f)).status).toBe(400);
+			expect(execCalls.filter((c) => c.argv[4] !== "resolve")).toEqual([]);
+		}
+		// A second text field is refused by multer (one field at most).
+		const two = form([["a.txt", "x"]]);
+		two.append("baseHashes", "{}");
+		two.append("other", "1");
+		expect((await send("POST", "upload", two)).status).toBe(400);
 	});
 
 	it("into the root without a path; foreign = 404 before any byte is read; no files = 400", async () => {
