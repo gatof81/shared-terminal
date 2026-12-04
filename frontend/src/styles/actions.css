@@ -277,7 +277,7 @@
 .action-menu-caption {
   flex: none;
   padding: 6px 8px 4px;
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 /* Only the list scrolls: the actions under it always show. */

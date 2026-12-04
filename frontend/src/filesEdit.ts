@@ -27,8 +27,10 @@ import type { CodeEditor } from "./codeEditor.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { fileIcon } from "./fileIcons.js";
 import { workingIn } from "./filesAgents.js";
-import { sessions } from "./main.js";
+import { clockTime } from "./format.js";
+import { isMobile, sessions } from "./main.js";
 import { refreshSessions } from "./sessionCore.js";
 import { button, el } from "./ui.js";
 import { baseName, parentPath } from "./workspacePaths.js";
@@ -246,6 +248,7 @@ export async function beginEdit(path: string): Promise<void> {
 		editor: new mod.CodeEditor(data.content, {
 			filename: baseName(path),
 			crlf: mod.detectCrlf(data.content),
+			wrap: isMobile(),
 			onChange: () => changed(draft),
 			onSave: () => void save(draft),
 		}),
@@ -605,6 +608,7 @@ function renderEdit(d: Draft, pane?: HTMLElement): void {
 			mine: d.editor.text(),
 			filename: name,
 			crlf: mod.detectCrlf(d.diff.disk) || mod.detectCrlf(d.editor.text()),
+			wrap: isMobile(),
 		});
 	}
 	updateHeader(d);
@@ -612,7 +616,7 @@ function renderEdit(d: Draft, pane?: HTMLElement): void {
 }
 
 function moreButton(d: Draft): HTMLElement {
-	const more = button("⋯", "btn sm btn-icon files-edit-more", () => {
+	const more = button("", "btn sm btn-icon files-edit-more", () => {
 		openActionMenu({
 			title: baseName(d.path),
 			opener: more,
@@ -629,6 +633,7 @@ function moreButton(d: Draft): HTMLElement {
 		});
 	});
 	more.setAttribute("aria-label", "Más acciones del archivo");
+	more.append(fileIcon("more"));
 	return more;
 }
 
@@ -643,7 +648,7 @@ function updateHeader(d: Draft): void {
 			: dirty
 				? "Sin guardar"
 				: d.savedAt
-					? `Guardado ${d.savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+					? `Guardado ${clockTime(d.savedAt)}`
 					: "Editando";
 	layout.save.disabled = d.saving || d.tooLarge || !dirty || d.diff !== null;
 	layout.save.setAttribute("aria-busy", String(d.saving));
@@ -740,8 +745,15 @@ export function renderChip(): void {
 	chipBtn.hidden = list.length === 0;
 	const dot = el("span", undefined, "● ");
 	dot.setAttribute("aria-hidden", "true");
-	chipBtn.replaceChildren(dot, `${list.length} sin guardar`);
+	// A phone shows «● N» (the words would push the breadcrumbs out); the
+	// name says it whole.
+	chipBtn.replaceChildren(
+		dot,
+		String(list.length),
+		el("span", "files-drafts-word", " sin guardar"),
+	);
 	chipBtn.title = "Archivos con cambios sin guardar: elegir uno";
+	chipBtn.setAttribute("aria-label", `${list.length} sin guardar: elegir uno`);
 }
 
 chipBtn?.addEventListener("click", () => {

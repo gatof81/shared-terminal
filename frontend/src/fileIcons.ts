@@ -1,6 +1,7 @@
 // fileIcons.ts — the attachments' icons (#894 Adjuntos II, DESIGN.md §2):
 // inline SVG in `currentColor`, like taskIcons.ts. Emoji are not icons here
-// (🖼 📄 ▶ ⚠ turn into colour emoji on iOS). Decorative: what they mark is
+// (🖼 📄 ▶ ⚠ turn into colour emoji on iOS). Files uses the same set for its
+// tree and its header's buttons. Decorative: what they mark is
 // always said in words (a label, an aria-label, or the word of a compact view).
 
 const PATHS = {
@@ -12,6 +13,14 @@ const PATHS = {
 		"M10.5 4.5 5.4 9.6a1.6 1.6 0 0 0 2.3 2.3l5.2-5.2a3 3 0 0 0-4.3-4.3L3.4 7.6a4.4 4.4 0 0 0 6.2 6.2L13 10.4",
 	],
 	warn: ["M8 2.5 14 13H2z", "M8 6.5v3", "M8 11.2v.3"],
+	// Files' header (#168): «Nuevo…», «Más acciones», «Actualizar».
+	plus: ["M8 3v10", "M3 8h10"],
+	more: [
+		"M2.5 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+		"M7 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+		"M11.5 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+	],
+	refresh: ["M13 8a5 5 0 1 1-1.5-3.6", "M13 2.5v2.9h-2.9"],
 } as const;
 
 export type FileIconName = keyof typeof PATHS;

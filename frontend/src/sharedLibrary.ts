@@ -35,6 +35,7 @@ import {
 } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
+import { libraryDate } from "./format.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { type LibraryRoute, navigateProject, projectRouteHash } from "./router.js";
 import { iconOf, lazyThumb } from "./sharedMedia.js";
@@ -825,16 +826,6 @@ async function freeSpace(): Promise<void> {
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────────
-
-const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-/** «2 dic 14:32». */
-export function libraryDate(iso: string, time = true): string {
-	const d = new Date(iso);
-	if (Number.isNaN(d.getTime())) return "";
-	const two = (n: number) => String(n).padStart(2, "0");
-	const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-	return time ? `${day} ${two(d.getHours())}:${two(d.getMinutes())}` : day;
-}
 
 function refOf(f: AcpSharedFile): SharedRef {
 	return { id: f.id, name: f.name, image: f.mime.startsWith("image/") };

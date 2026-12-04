@@ -41,6 +41,8 @@ export interface EditorOptions {
 	filename: string;
 	/** Keep the file's CRLF line ends on save (see `lineSeparator` below). */
 	crlf: boolean;
+	/** Wrap long lines (a phone: no sideways scrolling to read a line). */
+	wrap: boolean;
 	onChange: () => void;
 	onSave: () => void;
 }
@@ -77,7 +79,7 @@ const theme = EditorView.theme(
 	{ dark: true },
 );
 
-function baseExtensions(opts: { crlf: boolean; readOnly: boolean }): Extension[] {
+function baseExtensions(opts: { crlf: boolean; readOnly: boolean; wrap: boolean }): Extension[] {
 	return [
 		lineNumbers(),
 		highlightActiveLineGutter(),
@@ -98,6 +100,7 @@ function baseExtensions(opts: { crlf: boolean; readOnly: boolean }): Extension[]
 		// file stays CRLF (#895 «el editor conserva CRLF y BOM»). A file that
 		// mixes both comes out all CRLF — accepted.
 		...(opts.crlf ? [EditorState.lineSeparator.of("\r\n")] : []),
+		...(opts.wrap ? [EditorView.lineWrapping] : []),
 		...(opts.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
 	];
 }
@@ -148,7 +151,7 @@ export class CodeEditor {
 					indentWithTab,
 				]),
 				this.language.of([]),
-				baseExtensions({ crlf: opts.crlf, readOnly: false }),
+				baseExtensions({ crlf: opts.crlf, readOnly: false, wrap: opts.wrap }),
 				EditorView.updateListener.of((u) => {
 					if (u.docChanged) opts.onChange();
 				}),
@@ -223,7 +226,7 @@ export class CodeEditor {
  */
 export function mountMergeView(
 	parent: HTMLElement,
-	opts: { disk: string; mine: string; filename: string; crlf: boolean },
+	opts: { disk: string; mine: string; filename: string; crlf: boolean; wrap: boolean },
 ): { destroy: () => void } {
 	const language = new Compartment();
 	const view = new EditorView({
@@ -232,7 +235,7 @@ export function mountMergeView(
 			doc: opts.mine,
 			extensions: [
 				language.of([]),
-				baseExtensions({ crlf: opts.crlf, readOnly: true }),
+				baseExtensions({ crlf: opts.crlf, readOnly: true, wrap: opts.wrap }),
 				unifiedMergeView({ original: opts.disk, mergeControls: false, gutter: true }),
 			],
 		}),
