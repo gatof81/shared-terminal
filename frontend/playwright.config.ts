@@ -101,7 +101,7 @@ export default defineConfig({
 			name: "webkit",
 			grepInvert: /@any-viewport/,
 			testMatch:
-				/(terminal-invariant|inbox-tabs|interrupts|acp-topic-thread|acp-composer|dialogs|notifications|shared-attach)\.spec\.ts/,
+				/(terminal-invariant|inbox-tabs|interrupts|acp-topic-thread|acp-composer|dialogs|notifications|shared-attach|selection-touch)\.spec\.ts/,
 			use: {
 				...devices["iPhone 13"],
 				viewport: { width: 390, height: 844 },

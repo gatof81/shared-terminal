@@ -353,7 +353,33 @@ test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio"
 		await app.login("alice", `${LIB}/deleted`);
 		await page.getByRole("button", { name: "Liberar espacio…" }).click();
 		const nothing = page.getByRole("dialog", { name: "Liberar espacio" });
-		await expect(nothing).toContainText("No hay nada para liberar");
+		await expect(nothing).toContainText("No hay nada para liberar: no hay archivos eliminados.");
+		await nothing.getByRole("button", { name: "Cerrar" }).first().click();
+		// #169: just deleted — still restorable, so not freed; the dialog says so and until when.
+		const recent = backend.sharedFiles[2]!;
+		recent.deleted = true;
+		recent.deletedAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+		// format.ts libraryDate of deletedAt + 30 days, in the runs' time zone (UTC, playwright.config.ts).
+		const end = new Date(Date.parse(recent.deletedAt) + 30 * 86_400_000);
+		const MONTHS = [
+			"ene",
+			"feb",
+			"mar",
+			"abr",
+			"may",
+			"jun",
+			"jul",
+			"ago",
+			"sep",
+			"oct",
+			"nov",
+			"dic",
+		];
+		const until = `${end.getUTCDate()} ${MONTHS[end.getUTCMonth()]}`;
+		await page.getByRole("button", { name: "Liberar espacio…" }).click();
+		await expect(nothing).toContainText(
+			`No hay nada para liberar todavía. 1 archivo eliminado todavía se puede restaurar hasta el ${until}; no se libera. «Liberar espacio» borra del disco solo lo eliminado hace más de 30 días.`,
+		);
 		await nothing.getByRole("button", { name: "Cerrar" }).first().click();
 		for (const f of backend.sharedFiles.slice(0, 2)) {
 			f.deleted = true;
@@ -364,13 +390,16 @@ test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio"
 		await expect(dialog).toContainText(
 			"Se borran del disco 2 archivos eliminados hace más de 30 días",
 		);
+		await expect(dialog).toContainText(
+			`1 archivo eliminado todavía se puede restaurar hasta el ${until}; no se libera.`,
+		);
 		const confirm = dialog.getByRole("button", { name: /^Liberar/ });
 		await expect(confirm).toBeDisabled();
 		await dialog.getByLabel("Escribí 2 para confirmar").fill("2");
 		await confirm.click();
 		await expect(app.toast(/^Se liberaron .* \(2 archivos\)$/)).toBeVisible();
 		expect(backend.collects).toBe(1);
-		await expect(rows(page)).toHaveCount(0);
+		await expect(rows(page)).toHaveCount(1);
 	});
 
 	test("a failed preview offers «Reintentar»", async ({ app, backend, page }) => {

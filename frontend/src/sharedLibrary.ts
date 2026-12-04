@@ -17,6 +17,7 @@ import {
 	type AcpLibraryItem,
 	type AcpSharedFacets,
 	type AcpSharedFile,
+	type AcpSharedPage,
 	acpSharedBatch,
 	acpSharedCollect,
 	acpSharedFacets,
@@ -783,8 +784,16 @@ async function freeSpace(): Promise<void> {
 	freeBtn.disabled = true;
 	freeBtn.textContent = "Calculando cuánto se puede liberar…";
 	let preview: { files: number; bytes: number };
+	let kept: Kept;
 	try {
-		preview = await acpSharedCollect(p, true);
+		// What it frees, and what it leaves: the deleted ones still inside the
+		// window. The person expected the ones just deleted to go (#169).
+		const [dry, deleted] = await Promise.all([
+			acpSharedCollect(p, true),
+			acpSharedLibrary(p, { deleted: true }),
+		]);
+		preview = dry;
+		kept = keptOf(deleted, dry.files);
 	} catch {
 		showToastEx({
 			message: "No se pudo calcular cuánto se puede liberar.",
@@ -798,10 +807,14 @@ async function freeSpace(): Promise<void> {
 		freeBtn.textContent = "Liberar espacio…";
 	}
 	if (pid !== p) return;
+	const keptText = keptLine(kept, days);
 	if (preview.files === 0) {
 		await alertDialog({
 			title: "Liberar espacio",
-			message: `No hay nada para liberar: los archivos eliminados todavía se pueden restaurar (${days} días).`,
+			message:
+				kept.files === 0
+					? "No hay nada para liberar: no hay archivos eliminados."
+					: `No hay nada para liberar todavía. ${keptText} «Liberar espacio» borra del disco solo lo eliminado hace más de ${days} días.`,
 			okLabel: "Cerrar",
 		});
 		return;
@@ -813,7 +826,8 @@ async function freeSpace(): Promise<void> {
 		title: "Liberar espacio",
 		message:
 			`Se borran del disco ${n === 1 ? "1 archivo eliminado" : `${n} archivos eliminados`} hace más de ${days} días` +
-			`${preview.bytes > 0 ? `: ${size}` : ""}. No se pueden restaurar después. Los backups anteriores los conservan.`,
+			`${preview.bytes > 0 ? `: ${size}` : ""}. No se pueden restaurar después. Los backups anteriores los conservan.` +
+			(keptText ? ` ${keptText}` : ""),
 		confirmLabel: preview.bytes > 0 ? `Liberar ${size}` : "Liberar",
 		cancelLabel: "Cancelar",
 		danger: true,
@@ -836,6 +850,46 @@ async function freeSpace(): Promise<void> {
 		kind: "success",
 	});
 	if (pid === p) void load(false);
+}
+
+/** The deleted files «Liberar espacio» leaves: still restorable. Dates only when every one was read. */
+export interface Kept {
+	files: number;
+	first: string | null;
+	last: string | null;
+}
+
+/**
+ * From one page of «Eliminados» (unfiltered) and the dry run's count: the
+ * page's `total` is every deleted row, the dry run's `files` the expired ones
+ * among them. The window's ends come from the rows themselves, so only when
+ * the page holds them all (a project with more than a page of deleted files
+ * gets the window's length instead of the dates).
+ */
+export function keptOf(page: AcpSharedPage, expired: number): Kept {
+	const files = Math.max(0, (page.total ?? page.items.length) - expired);
+	const until = page.items
+		.filter((f) => f.restorable !== false && f.restorableUntil)
+		.map((f) => f.restorableUntil as string)
+		.sort();
+	const all = page.nextBefore === null && until.length === files && files > 0;
+	return { files, first: all ? until[0]! : null, last: all ? until.at(-1)! : null };
+}
+
+/** «3 archivos eliminados todavía se pueden restaurar hasta el 2 ene; no se liberan.» — "" when none. */
+export function keptLine(k: Kept, days: number): string {
+	if (k.files === 0) return "";
+	const one = k.files === 1;
+	const head = one
+		? "1 archivo eliminado todavía se puede restaurar"
+		: `${k.files} archivos eliminados todavía se pueden restaurar`;
+	const tail = one ? "no se libera." : "no se liberan.";
+	if (!k.first || !k.last) return `${head} (${days} días desde que se eliminó cada uno); ${tail}`;
+	const a = libraryDate(k.first, false);
+	const b = libraryDate(k.last, false);
+	return a === b
+		? `${head} hasta el ${a}; ${tail}`
+		: `${head} (el primero hasta el ${a}, el último hasta el ${b}); ${tail}`;
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────────
@@ -891,10 +945,10 @@ function checkbox(f: AcpLibraryItem): HTMLInputElement {
 	const cb = el("input", "sl-check");
 	cb.type = "checkbox";
 	cb.setAttribute("aria-label", `Seleccionar ${f.name}`);
-	cb.addEventListener("click", (e) => {
-		e.preventDefault();
-		toggle(f.id, e.shiftKey);
-	});
+	// No preventDefault: a cancelled click on a checkbox makes the browser put
+	// back the old `checked` AFTER this handler, over what render() just set —
+	// the box stayed empty while the row was counted (#169, an iPhone).
+	cb.addEventListener("click", (e) => toggle(f.id, e.shiftKey));
 	return cb;
 }
 
