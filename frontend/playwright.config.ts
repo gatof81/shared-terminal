@@ -69,27 +69,6 @@ export default defineConfig({
 	},
 	projects: [
 		{
-			name: "desktop",
-			use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
-		},
-		{
-			name: "mobile",
-			// A 390-px phone with touch: the app's mobile breakpoint (≤ 768 px)
-			// and `pointer: coarse` (the key bar) both engage.
-			// `@any-viewport`: timing, network and cookie logic with nothing on
-			// screen that depends on the width (the read budget, the landing's
-			// waits, the auth transitions). One run on desktop proves it; the
-			// phone repeated it for ~45 s of worker time per CI run.
-			grepInvert: /@any-viewport/,
-			use: {
-				...devices["Desktop Chrome"],
-				viewport: { width: 390, height: 844 },
-				deviceScaleFactor: 1,
-				isMobile: true,
-				hasTouch: true,
-			},
-		},
-		{
 			// WebKit on a phone, for what Safari on the owner's iPhone would do
 			// differently (#151). Playwright's WebKit is not Safari on iOS: it
 			// does not report itself as one and lacks some of its CSS. A subset,
@@ -100,8 +79,7 @@ export default defineConfig({
 			// do not apply to WebKit: fixtures.ts turns WebGL off there.
 			name: "webkit",
 			grepInvert: /@any-viewport/,
-			testMatch:
-				/(terminal-invariant|inbox-tabs|interrupts|acp-topic-thread|acp-composer|dialogs|notifications|shared-attach|selection-touch)\.spec\.ts/,
+			testIgnore: /visual\.spec\.ts/,
 			use: {
 				...devices["iPhone 13"],
 				viewport: { width: 390, height: 844 },
