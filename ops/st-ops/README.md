@@ -70,7 +70,7 @@ por regex, nunca con `source`, y solo valores simples (ruta absoluta; nombre de 
 | `FROM_IMAGE` | `docker inspect APP_CONTAINER` → `.Image` (y que esté corriendo) | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | `<LOG>/new-image-dist-all.txt` del último pedido `closed done` (el LOG que st-ops registró en su `log`): ruta, líneas, sha256. Cuenta el `closed` ya escrito: `release-data` no hace `settle`, así que un pedido cuya aceptación terminó pero que nadie consultó después todavía no cuenta — correr `status` (o `result <id>`) antes | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `P_DIST_MATCHES_RUNNING` | `yes`/`no`: `cd /app && find dist -type f \| LC_ALL=C sort \| xargs sha256sum` (el comando de 04 y 01) sobre la raíz del contenedor en `/proc/<pid>/root`, sin exec, comparado byte a byte con ese archivo | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
-| `FROM` | `HEAD` de `ST_DIR` (`git -c safe.directory=…`), solo si el checkout es de root (y su `.git`), está limpio, `HEAD` es el `target` de ese pedido `closed done` y `P_DIST_MATCHES_RUNNING=yes` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `FROM` | `HEAD` de `ST_DIR` (`git -c safe.directory=…`), solo si el checkout está limpio, `HEAD` es el `target` de ese pedido `closed done` y `P_DIST_MATCHES_RUNNING=yes` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `LEDGER_VERSION` | `max(version)` de `schema_migrations` por el backend que corre (ve el WAL): `docker exec <app> node -e …` con `node:sqlite` en `readOnly`, solo `.all()`, sin PRAGMA (el kit usa el `dbQuery` del backend, una conexión que escribe: misma respuesta). Como 01, exige máximo == cantidad de filas | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `DB_BYTES`, `DB_WAL_BYTES` | `stat` de `docker exec <app> printenv DB_PATH` (misma ruta dentro y fuera en este host) y su `-wal`. Nunca el `Env` de `docker inspect`: trae secretos | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | `docker exec <app> node dist/imagePinsCli.js status` = `npm run images:pins -- status` (el gate, solo lectura, con el modo nombrado: nunca `pin` ni `prune`); armado como `pins_summary` del kit: `PINS_STALE` = los 12 primeros caracteres del `containerId` de cada excepción obsoleta, ordenados, o `none`. NO-GO es un dato | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
@@ -82,8 +82,11 @@ por regex, nunca con `source`, y solo valores simples (ruta absoluta; nombre de 
 Solo lectura: no escribe en `/var/lib/st-ops` (lee el `closed` de cada pedido tal como está, sin `settle`), no crea
 pedidos, no cambia contenedores ni imágenes, no construye nada (`db:migrate-check` no está). Docker: un `inspect`
 del contenedor y tres `exec` fijos (`printenv DB_PATH`, el gate, el ledger). git en `ST_DIR`: sin locks opcionales
-(`status` no reescribe el índice), sin configuración de sistema ni global, `core.fsmonitor=false`, y solo sobre un
-checkout de root que nadie más puede escribir (un `.git/config` puede hacer que `git status` ejecute comandos).
+(`status` no reescribe el índice), sin configuración de sistema ni global, `core.fsmonitor=false`, entorno limpio
+(`env -i`), y **con el uid/gid del dueño de `ST_DIR`** (`setpriv --reuid --regid --clear-groups`; en VM100 es el usuario
+del host): lo que su `.git/config` pueda ejecutar corre con sus privilegios, nunca como root. `ST_DIR`, `.git` y
+`.git/config` no son enlaces y tienen el mismo dueño; si ese dueño es root, además nadie más puede escribirlos. Sin
+`setpriv`, o si no logra bajar, `FROM=unknown`: nunca se cae a correr git como root.
 
 ### El token de GitHub (opcional)
 

@@ -688,7 +688,7 @@ gh() { # gh_api as propose calls it, with the fake curl
 		set -euo pipefail
 		# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
 		source "$here/lib/st-ops-lib.sh"
-		# shellcheck disable=SC2031 # this subshell's own PATH, like st()'s
+		# shellcheck disable=SC2030,SC2031 # this subshell's own PATH, like st()'s
 		PATH="$T/fakebin:$PATH"
 		load_conf
 		gh_api "actions/runs?head_sha=$three&event=push&branch=main&per_page=100"
@@ -919,8 +919,50 @@ git -C "$H/co" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
 rd_case "checkout ahead of the last done request" FROM "is not the target of the last request closed done"
 git -C "$H/co" reset -q --hard "$co_head"
 chmod 0775 "$H/co"
-rd_case "group-writable checkout" FROM "must be root's"
+rd_case "group-writable root checkout" FROM "is root's but group/other-writable"
 chmod 0755 "$H/co"
+# The host's checkout belongs to the host user (VM100: 775/775/664): git runs as that owner through setpriv, never
+# as root. A fake stat reports uid/gid 1234 for the checkout (the tests cannot chown; 5678 for .git/config when
+# $T/co-config-other exists); a fake setpriv records its argv and runs the rest.
+cat >"$T/fakebin/stat" <<EOF
+#!/bin/bash
+if [[ -e $T/co-owner && \$1 == -c && \${*: -1} == $H/co* ]]; then
+	id=1234; [[ -e $T/co-config-other && \${*: -1} == $H/co/.git/config ]] && id=5678
+	f=\${2//%u/\$id}; f=\${f//%g/\$id}
+	exec /usr/bin/stat -c "\$f" "\${@:3}"
+fi
+exec /usr/bin/stat "\$@"
+EOF
+cat >"$T/fakebin/setpriv" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/setpriv.log"
+[[ -e $T/setpriv-fail ]] && { echo "setpriv: setresuid failed" >&2; exit 1; }
+while [[ \$1 != -- ]]; do shift; done
+shift
+exec "\$@"
+EOF
+chmod +x "$T/fakebin/stat" "$T/fakebin/setpriv"
+touch "$T/co-owner"; chmod 0775 "$H/co" "$H/co/.git"; chmod 0664 "$H/co/.git/config"; : >"$T/setpriv.log"
+expect_rc 0 "release-data with the checkout of another user" st qa release-data
+expect_out "^FROM=$co_head$" "another owner: FROM read"
+# Every git on the checkout went through setpriv with the owner's numeric ids and no groups, in a clean environment.
+sp='^--reuid=1234 --regid=1234 --clear-groups -- '
+gitenv='env -i PATH=[^ ]+ HOME=/nonexistent LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c safe.directory=[^ ]+ -c core.fsmonitor=false -C [^ ]+ '
+grep -qE "${sp}true$" "$T/setpriv.log" && grep -qE "${sp}${gitenv}rev-parse HEAD$" "$T/setpriv.log" &&
+	grep -qE "${sp}${gitenv}status --porcelain$" "$T/setpriv.log" && [[ $(wc -l <"$T/setpriv.log") == 3 ]] &&
+	ok || ko "git as the owner: $(cat "$T/setpriv.log")"
+touch "$T/setpriv-fail"
+rd_case "setpriv cannot drop" FROM "setpriv could not drop to uid 1234 gid 1234"
+rm "$T/setpriv-fail"
+echo "ST_OPS_SETPRIV=/nonexistent/setpriv" >>"$T/st-extra.sh"; : >"$T/setpriv.log"
+rd_case "no setpriv" FROM "no setpriv .*not run as root"
+[[ ! -s $T/setpriv.log ]] && ok || ko "no setpriv: something ran"
+sed -i '$d' "$T/st-extra.sh"
+touch "$T/co-config-other"; : >"$T/setpriv.log"
+rd_case ".git/config of another owner" FROM "must have the owner of"
+[[ ! -s $T/setpriv.log ]] && ok || ko ".git/config of another owner: something ran"
+rm "$T/co-owner" "$T/co-config-other" "$T/fakebin/stat" "$T/fakebin/setpriv"
+chmod 0755 "$H/co" "$H/co/.git"; chmod 0644 "$H/co/.git/config"
 echo 'changed' >>"$CR/app/dist/index.js"
 expect_rc 1 "release-data with another dist running" st qa release-data
 expect_out "^# P_DIST_MATCHES_RUNNING=no$" "dist mismatch reported (a value, not unknown)"

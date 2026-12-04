@@ -585,10 +585,34 @@ last_done_request() {
 root_only() { # $1 = path
 	[[ -e $1 && ! -L $1 && $(stat -c %u "$1") == "$EUID" && $((0$(stat -c %a "$1") & 022)) == 0 ]]
 }
-# git on the deployed checkout, read-only: no optional locks (status does not refresh the index), no system/global
-# config, no fsmonitor.
+ST_OPS_SETPRIV=setpriv   # the tests point it elsewhere
+# Who runs git on ST_DIR. On VM100 the deployed checkout is the host user's (775/664) by design: git then runs AS
+# THAT OWNER (uid/gid from stat, numeric; no supplementary groups), so whatever its .git/config can execute runs with
+# the owner's privileges, never root's. A root-owned checkout keeps root_only and runs as is. Never root on a
+# repository someone else can write. Sets GIT_RUNAS, or RUNAS_WHY and answers 1.
+st_dir_runas() {
+	local uid gid
+	GIT_RUNAS=()
+	[[ -d $ST_DIR && ! -L $ST_DIR && -d $ST_DIR/.git && ! -L $ST_DIR/.git && -f $ST_DIR/.git/config && ! -L $ST_DIR/.git/config ]] ||
+		{ RUNAS_WHY="$ST_DIR and its .git must be a directory, not a symlink, with a .git/config"; return 1; }
+	read -r uid gid < <(stat -c '%u %g' "$ST_DIR")
+	[[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || { RUNAS_WHY="cannot read the owner of $ST_DIR"; return 1; }
+	[[ $(stat -c %u "$ST_DIR/.git") == "$uid" && $(stat -c %u "$ST_DIR/.git/config") == "$uid" ]] ||
+		{ RUNAS_WHY="$ST_DIR/.git and .git/config must have the owner of $ST_DIR (uid $uid)"; return 1; }
+	if [[ $uid == "$EUID" ]]; then
+		root_only "$ST_DIR" && root_only "$ST_DIR/.git" && root_only "$ST_DIR/.git/config" ||
+			{ RUNAS_WHY="$ST_DIR (and its .git) is root's but group/other-writable"; return 1; }
+		return 0
+	fi
+	command -v "$ST_OPS_SETPRIV" >/dev/null || { RUNAS_WHY="no setpriv to run git as the owner of $ST_DIR (uid $uid): not run as root"; return 1; }
+	GIT_RUNAS=("$ST_OPS_SETPRIV" --reuid="$uid" --regid="$gid" --clear-groups --)
+	"${GIT_RUNAS[@]}" true 2>/dev/null || { RUNAS_WHY="setpriv could not drop to uid $uid gid $gid: git not run"; return 1; }
+}
+# git on the deployed checkout, read-only, as GIT_RUNAS: a clean environment (fixed PATH, no HOME), no optional
+# locks (status does not refresh the index), no system/global config, no fsmonitor.
 git_st() {
-	GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+	"${GIT_RUNAS[@]}" env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C \
+		GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
 		git -c safe.directory="$ST_DIR" -c core.fsmonitor=false -C "$ST_DIR" "$@"
 }
 
@@ -649,12 +673,11 @@ verb_release_data() {
 		for k in P_DIST_FILE P_DIST_LINES P_DIST_SHA256 P_DIST_MATCHES_RUNNING; do rd_unknown "$k" "no request closed done"; done
 	fi
 
-	# FROM: HEAD of the deployed checkout (host.conf ST_DIR), only if it is root's and clean, is the target of the
-	# last request closed done, and that request's dist is the one running.
+	# FROM: HEAD of the deployed checkout (host.conf ST_DIR), read as its owner (st_dir_runas), only if it is clean,
+	# is the target of the last request closed done, and that request's dist is the one running.
 	local head st
 	if [[ -z $ST_DIR ]]; then rd_unknown FROM "$HOST_WHY"
-	elif ! { root_only "$ST_DIR" && [[ -d $ST_DIR/.git ]] && root_only "$ST_DIR/.git" && root_only "$ST_DIR/.git/config"; }; then
-		rd_unknown FROM "$ST_DIR (and its .git) must be root's and not group/other-writable"
+	elif ! st_dir_runas; then rd_unknown FROM "$RUNAS_WHY"
 	elif ! head=$(git_st rev-parse HEAD 2>/dev/null) || ! is_sha "$head"; then rd_unknown FROM "cannot read HEAD of $ST_DIR"
 	elif ! st=$(git_st status --porcelain 2>/dev/null); then rd_unknown FROM "git status failed in $ST_DIR"
 	elif [[ -n $st ]]; then rd_unknown FROM "$ST_DIR is not clean ($(wc -l <<<"$st") path(s) changed or untracked)"
