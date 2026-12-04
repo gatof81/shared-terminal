@@ -653,7 +653,7 @@ expect_out "ERROR conf: unknown key SIGNED_VERBS" "old key refused"
 conf on
 
 # ── GitHub token (/etc/st-ops/github-token) ──
-# A fake curl: it expands -w like curl does (%{http_code}, %header{…}, \n), records its argv and the header file it
+# A fake curl: it writes the header block for -D -, expands -w like curl does (%{http_code}, \n), records its argv and the header file it
 # was given, and answers by $T/gh-mode: ok | quota | reject (reject = 401 to any token).
 TOKEN=ghp_FAKEtoken0123456789abcdefABCDEF0123
 cat >"$T/fakebin/curl" <<EOF
@@ -671,10 +671,15 @@ if [[ -n \$auth ]]; then limit=5000 rem=4990; else limit=60 rem=34; fi
 code=200 body="{\"resources\":{\"core\":{\"limit\":\$limit,\"remaining\":\$rem,\"reset\":1796428740}},\"workflow_runs\":[]}"
 if [[ -n \$auth && \$mode == reject ]]; then code=401 body='{"message":"Bad credentials"}' rem=''; fi
 if [[ -z \$auth && \$mode == quota ]]; then code=403 body='{"message":"API rate limit exceeded"}' rem=0; fi
+# -D - : the header block (CRLF, the rate-limit headers the API sends) before the body, as curl writes it.
+if [[ " \$* " == *" -D - "* ]]; then
+	printf 'HTTP/2 %s\r\nx-ratelimit-limit: %s\r\n' "\$code" "\$limit"
+	[[ -n \$rem ]] && printf 'x-ratelimit-remaining: %s\r\nx-ratelimit-reset: 1796428740\r\n' "\$rem"
+	printf '\r\n'
+fi
 printf '%s' "\$body"
+[[ \$w == *%header* ]] && exit 2   # needs curl >= 7.84: the library must not depend on it
 w=\${w//'%{http_code}'/\$code}
-w=\${w//'%header{x-ratelimit-remaining}'/\$rem}
-w=\${w//'%header{x-ratelimit-reset}'/1796428740}
 printf '%b' "\$w"
 EOF
 chmod +x "$T/fakebin/curl"
@@ -830,32 +835,32 @@ st qa release-data >"$T/out" 2>"$T/err"
 rc=$?
 [[ $rc == 0 ]] && ok || ko "release-data full (rc $rc): $(cat "$T/err")"
 [[ ! -s $T/err ]] && ok || ko "release-data full: stderr $(cat "$T/err")"
-want="KIT_HEAD=$(git -C "$ST_OPS_KIT" rev-parse HEAD)
+want="FROM=$co_head
 FROM_IMAGE=$IMG
 P_DIST_FILE=$LOG31/new-image-dist-all.txt
 P_DIST_LINES=2
 P_DIST_SHA256=$(sha256sum <"$LOG31/new-image-dist-all.txt" | cut -d' ' -f1)
-P_DIST_MATCHES_RUNNING=yes
-FROM=$co_head
 LEDGER_VERSION=41
-DB_BYTES=$(stat -c %s "$H/db/db.sqlite")
-DB_WAL_BYTES=$(stat -c %s "$H/db/db.sqlite-wal")
 PINS_GATE=GO
 PINS_PROTECTION=enabled
 PINS_EXCEPTED=2
 PINS_STALE=5be0a71740b7,d4ac5ecf74db
 PINS_EXCEPTIONS_SHA256=$(sha256sum <"$H/ws/.st-image-pins/exceptions.json" | cut -d' ' -f1)
-WORKSPACE_ROOT_FREE_BYTES=x
-WORKSPACE_ROOT_SIZE_BYTES=$(df -B1 --output=size "$H/ws" | tail -n 1 | tr -d ' ')
-LOCAL_BACKUPS=2026-12-04T08-17-01-759Z:v40,pre-r31-f490b59-x:no-manifest
-GITHUB_AUTH=token
-GITHUB_QUOTA_REMAINING=4990
-GITHUB_QUOTA_LIMIT=5000
-GITHUB_QUOTA_RESET=2026-12-04T23:59:00Z"
-got=$(grep -v '^#' "$T/out")
+# KIT_HEAD=$(git -C "$ST_OPS_KIT" rev-parse HEAD)
+# P_DIST_MATCHES_RUNNING=yes
+# DB_BYTES=$(stat -c %s "$H/db/db.sqlite")
+# DB_WAL_BYTES=$(stat -c %s "$H/db/db.sqlite-wal")
+# WORKSPACE_ROOT_FREE_BYTES=x
+# WORKSPACE_ROOT_SIZE_BYTES=$(df -B1 --output=size "$H/ws" | tail -n 1 | tr -d ' ')
+# LOCAL_BACKUPS=2026-12-04T08-17-01-759Z:v40,pre-r31-f490b59-x:no-manifest
+# GITHUB_AUTH=token
+# GITHUB_QUOTA_REMAINING=4990
+# GITHUB_QUOTA_LIMIT=5000
+# GITHUB_QUOTA_RESET=2026-12-04T23:59:00Z"
+got=$(grep -v '^# st-ops release-data' "$T/out")
 # Free bytes move with the disk: compared by shape only.
 [[ $(grep -v FREE_BYTES <<<"$got") == "$(grep -v FREE_BYTES <<<"$want")" ]] && ok || ko "release-data block: $(diff <(echo "$want") <(echo "$got"))"
-grep -qE '^WORKSPACE_ROOT_FREE_BYTES=[0-9]+$' "$T/out" && ok || ko "free bytes"
+grep -qE '^# WORKSPACE_ROOT_FREE_BYTES=[0-9]+$' "$T/out" && ok || ko "free bytes"
 grep -q "$TOKEN" "$T/out" "$T/err" && ko "release-data printed the token" || ok
 [[ $(snapshot) == "$before" ]] && ok || ko "release-data wrote something: $(diff <(echo "$before") <(snapshot) | head -5)"
 [[ ! -e $H/db/db.sqlite-shm && ! -e $H/db/db.sqlite-journal ]] && ok || ko "release-data opened the live database from the host"
@@ -869,23 +874,26 @@ grep -q 'readOnly: true' "$T/ledger.js" && ! grep -qiE 'pragma|\.get\(|\.run\(|\
 # The output pastes into a release file as is: the propose parser reads it.
 # shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
 (source "$here/lib/st-ops-lib.sh"; data_value "$T/out" FROM '^[0-9a-f]{40}$') >/dev/null && ok || ko "FROM readable by data_value"
+# Only the release data's keys are KEY=value lines: the rest are comments, which no data parser reads.
+[[ $(grep -vE '^#' "$T/out" | cut -d= -f1 | tr '\n' ' ') == "FROM FROM_IMAGE P_DIST_FILE P_DIST_LINES P_DIST_SHA256 LEDGER_VERSION PINS_GATE PINS_PROTECTION PINS_EXCEPTED PINS_STALE PINS_EXCEPTIONS_SHA256 " ]] &&
+	ok || ko "release data keys only, in order: $(grep -vE '^#' "$T/out" | cut -d= -f1 | tr '\n' ' ')"
 
 # Without the token: the public way and its quota.
 rm "$tok"
 expect_rc 0 "release-data public" st qa release-data
-expect_out "^GITHUB_AUTH=public$" "public way named"
-expect_out "^GITHUB_QUOTA_REMAINING=34$" "public quota"
-expect_out "^GITHUB_QUOTA_LIMIT=60$" "public limit"
+expect_out "^# GITHUB_AUTH=public$" "public way named"
+expect_out "^# GITHUB_QUOTA_REMAINING=34$" "public quota"
+expect_out "^# GITHUB_QUOTA_LIMIT=60$" "public limit"
 # A rejected token: named, no quota invented.
 printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"; echo reject >"$T/gh-mode"
 expect_rc 1 "release-data with a rejected token" st qa release-data
-expect_out "^GITHUB_AUTH=token$" "token way named"
-expect_out "^GITHUB_QUOTA_REMAINING=unknown$" "no quota invented"
+expect_out "^# GITHUB_AUTH=token$" "token way named"
+expect_out "^# GITHUB_QUOTA_REMAINING=unknown$" "no quota invented"
 expect_out "release-data: GITHUB_QUOTA_REMAINING: github: token rechazado" "reason on stderr"
 rm -f "$T/gh-mode"
 chmod 0644 "$tok"
 expect_rc 1 "release-data with a bad token file" st qa release-data
-expect_out "^GITHUB_AUTH=unknown$" "bad token file: way unknown"
+expect_out "^# GITHUB_AUTH=unknown$" "bad token file: way unknown"
 expect_out "release-data: GITHUB_AUTH: github: .* rechazado" "bad token file: reason"
 chmod 0600 "$tok"
 
@@ -915,13 +923,13 @@ rd_case "group-writable checkout" FROM "must be root's"
 chmod 0755 "$H/co"
 echo 'changed' >>"$CR/app/dist/index.js"
 expect_rc 1 "release-data with another dist running" st qa release-data
-expect_out "^P_DIST_MATCHES_RUNNING=no$" "dist mismatch reported (a value, not unknown)"
+expect_out "^# P_DIST_MATCHES_RUNNING=no$" "dist mismatch reported (a value, not unknown)"
 expect_out "^FROM=unknown$" "dist mismatch: FROM not claimed"
 expect_out "release-data: FROM: the running dist is not proven" "dist mismatch: reason"
 sed -i '$d' "$CR/app/dist/index.js"
 mv "$CR/app/dist" "$T/dist.bak"
 expect_rc 1 "release-data with no readable running dist" st qa release-data
-expect_out "^P_DIST_MATCHES_RUNNING=unknown$" "unreadable dist: unknown"
+expect_out "^# P_DIST_MATCHES_RUNNING=unknown$" "unreadable dist: unknown"
 mv "$T/dist.bak" "$CR/app/dist"
 # The ledger: max(version) must be the row count (01's rule); a failed read is unknown.
 touch "$T/ledger-gap"
@@ -932,7 +940,7 @@ rd_case "ledger read fails" LEDGER_VERSION "could not read schema_migrations"
 rm "$T/ledger-fail"
 mv "$H/ws/.backups" "$T/backups.bak"; mkdir -p "$H/ws/.backups/st-control-x"
 expect_rc 0 "release-data with no backup" st qa release-data
-expect_out "^LOCAL_BACKUPS=none$" "no backup: none"
+expect_out "^# LOCAL_BACKUPS=none$" "no backup: none"
 rm -r "$H/ws/.backups"; mv "$T/backups.bak" "$H/ws/.backups"
 # Pins: no stale exception is the word none; NO-GO is a value; a broken gate is unknown.
 sed -i 's/"staleExceptions":\[.*\]}/"staleExceptions":[]}/' "$T/pins.json"
@@ -950,7 +958,7 @@ touch "$T/rd-stopped"
 expect_rc 1 "release-data with the app stopped" st qa release-data
 expect_out "release-data: FROM_IMAGE: shared-terminal-app-1 is not running" "stopped app: reason"
 expect_out "^LEDGER_VERSION=unknown$" "stopped app: ledger unknown"
-expect_out "^KIT_HEAD=[0-9a-f]{40}$" "stopped app: kit still read"
+expect_out "^# KIT_HEAD=[0-9a-f]{40}$" "stopped app: kit still read"
 rm "$T/rd-stopped"
 mv "$ST_OPS_KIT/host.conf" "$T/host.conf"
 expect_rc 1 "release-data without host.conf" st qa release-data

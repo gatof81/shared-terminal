@@ -51,10 +51,15 @@ no tienen verbo.
 
 ### `release-data`: los datos de la release, sin pedírselos a nadie
 
-`ssh st-ops release-data` (sin argumentos; corre también con `WRITE_VERBS=off`) imprime un bloque listo para
-pegar en `rNN.conf`, con los nombres del OPS-RESULT de #896. Un dato que no se pudo leer sale `CLAVE=unknown` con el
-motivo en stderr (`release-data: CLAVE: …`) y el verbo termina con exit 1; nunca se completa ni se adivina. Cada
-método es el del kit (`a48f511`, respuesta de A en [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282)), con menos permiso donde da lo mismo.
+`ssh st-ops release-data` (sin argumentos; corre también con `WRITE_VERBS=off`) imprime un bloque que se pega
+tal cual en `rNN.conf`: primero las claves de los datos de la release (las de r30/r31.conf: `FROM`, `FROM_IMAGE`,
+`P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256`, `LEDGER_VERSION`, `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`,
+`PINS_STALE`, `PINS_EXCEPTIONS_SHA256`, en ese orden), después el resto como comentarios (`# KIT_HEAD=…`,
+`# LOCAL_BACKUPS=…`), que son para el operador y ningún parser de datos lee. Un dato que no se pudo leer sale
+`CLAVE=unknown` (o `# CLAVE=unknown`) con el motivo en stderr (`release-data: CLAVE: …`), y cualquiera de los dos
+grupos deja el verbo en exit 1; nunca se completa ni se adivina. Cada método es el del kit (`a48f511`, respuesta de
+A en [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282)), con menos permiso donde
+da lo mismo.
 
 Del `host.conf` del kit (`/root/st-deploy-kit/host.conf`) se leen `ST_DIR` y `APP_CONTAINER`, como `st-ops.conf`:
 por regex, nunca con `source`, y solo valores simples (ruta absoluta; nombre de contenedor).
@@ -96,7 +101,8 @@ sudoedit /etc/st-ops/github-token     # una sola línea: el token (fine-grained,
 - El token llega a curl como archivo de cabeceras (`-H @/dev/fd/N`): nunca está en un argv (`ps`), en una variable
   (`set -x`), en la salida, en el log ni en el estado de un pedido.
 - Un 401/403 con token es `github: token rechazado (HTTP …)`, distinto de `github: cuota agotada (…, se repone …)`;
-  no se reintenta sin token.
+  no se reintenta sin token. La cuota se lee de las cabeceras `x-ratelimit-*` de la respuesta (`-D -`), no de
+  `-w %header{…}`: funciona con cualquier curl (`-H @archivo` pide ≥ 7.55, de 2017).
 - Para volver a la cuota pública: borrar el archivo. Para cambiarlo: reescribirlo (efecto en el siguiente verbo).
 
 ### Lo que se verifica antes de cada paso (preflight, approve, step y verify)

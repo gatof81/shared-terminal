@@ -122,22 +122,27 @@ gh_auth() {
 # GET https://api.github.com/<$1>: prints the body on 200; else the reason on stderr and 1. The token goes to curl
 # as a header FILE (a process substitution): never in an argv (`ps`), a variable or a file of ours.
 gh_get() {
-	local out last f
+	local out f code headers remaining reset
 	gh_auth || return 1
 	f=$(github_token_file)
-	local args=(-s --max-time 30 -H 'Accept: application/vnd.github+json'
-		-w '\nst-ops-http %{http_code} %header{x-ratelimit-remaining} %header{x-ratelimit-reset}')
+	# The rate-limit headers are read from the response's header block (`-D -`, before the body), not from
+	# `-w %header{…}` (curl >= 7.84 only): any curl tells quota from token.
+	local args=(-s --max-time 30 -D - -H 'Accept: application/vnd.github+json' -w '\nst-ops-http %{http_code}')
 	if [[ $GH_AUTH == token ]]; then
 		out=$(curl "${args[@]}" -H @<(sed -n '1s/^/Authorization: Bearer /p' "$f") "https://api.github.com/$1") || true
 	else
 		out=$(curl "${args[@]}" "https://api.github.com/$1") || true
 	fi
-	last=$(tail -n 1 <<<"$out")
-	local tag code remaining reset
-	read -r tag code remaining reset <<<"$last"
-	[[ $tag == st-ops-http && $code =~ ^[0-9]{3}$ ]] || code=000
+	code=$(tail -n 1 <<<"$out")
+	code=${code#st-ops-http }
+	[[ $code =~ ^[0-9]{3}$ ]] || code=000
+	# The first header block (no -L: one response), up to its empty line; the body is what follows, minus the
+	# status line -w added.
+	headers=$(sed -n '1,/^\r\{0,1\}$/p' <<<"$out")
+	remaining=$(grep -i '^x-ratelimit-remaining:' <<<"$headers" | head -n 1 | cut -d: -f2- | tr -d ' \r' || true)
+	reset=$(grep -i '^x-ratelimit-reset:' <<<"$headers" | head -n 1 | cut -d: -f2- | tr -d ' \r' || true)
 	if [[ $code == 200 ]]; then
-		sed '$d' <<<"$out"
+		sed '1,/^\r\{0,1\}$/d' <<<"$out" | sed '$d'
 		return 0
 	fi
 	# 403/429 with no requests left is the quota; any other 401/403 with a token is the token being refused
@@ -505,12 +510,33 @@ chain_spawn() { # $1 = request id
 ST_OPS_PROC=/proc   # the tests point it at a fixture
 APP_WORKSPACES=/var/shared-terminal/workspaces   # where compose mounts WORKSPACE_ROOT in the app container
 
+# The output pastes into rNN.conf as is: first the release data's own keys (as in r30/r31.conf), in this order;
+# then everything else as comments (`# KEY=value`), for the operator only — never inside a request the owner
+# approves. An unknown in either group still counts for the exit code.
+RD_CONF_KEYS=(FROM FROM_IMAGE P_DIST_FILE P_DIST_LINES P_DIST_SHA256 LEDGER_VERSION
+	PINS_GATE PINS_PROTECTION PINS_EXCEPTED PINS_STALE PINS_EXCEPTIONS_SHA256)
 RD_MISSING=0
-rd_put() { printf '%s=%s\n' "$1" "$2"; }
+declare -A RD_CONF=()
+RD_INFO=()
+rd_put() { # $1 = key, $2 = value
+	if [[ " ${RD_CONF_KEYS[*]} " == *" $1 "* ]]; then RD_CONF[$1]=$2; else RD_INFO+=("# $1=$2"); fi
+}
+rd_put_lines() { # stdin: KEY=value lines
+	local line
+	while IFS= read -r line; do rd_put "${line%%=*}" "${line#*=}"; done
+}
 rd_unknown() { # $1 = key, $2 = reason
 	rd_put "$1" unknown
 	echo "release-data: $1: $2" >&2
 	RD_MISSING=$((RD_MISSING + 1))
+}
+rd_print() {
+	local k
+	for k in "${RD_CONF_KEYS[@]}"; do
+		if [[ -v RD_CONF[$k] ]]; then printf '%s=%s\n' "$k" "${RD_CONF[$k]}"
+		else printf '%s=unknown\n' "$k"; echo "release-data: $k: not read" >&2; RD_MISSING=$((RD_MISSING + 1)); fi
+	done
+	printf '%s\n' "${RD_INFO[@]}"
 }
 
 # The kit's host.conf, parsed like st-ops.conf: never sourced, only the keys used here, by regex. Sets ST_DIR and
@@ -586,7 +612,6 @@ process.stdout.write(`${rows[0].v} ${rows[0].n}\n`);'
 
 verb_release_data() {
 	(($# == 0)) || die usage "release-data   (no arguments)"
-	echo "# st-ops release-data $(date -u +%FT%TZ) host $(hostname)"
 	local v d='' log f out k n target=''
 	if v=$(kit_head) && is_sha "$v"; then rd_put KIT_HEAD "$v"; else rd_unknown KIT_HEAD "cannot read the kit's commit"; fi
 	load_host_conf || true
@@ -671,7 +696,7 @@ print("PINS_PROTECTION=" + r["protection"])
 print("PINS_EXCEPTED=%d" % sum(1 for x in r["rows"] if x["result"] == "excepted"))
 print("PINS_STALE=" + (",".join(sorted(e.get("containerId", "")[:12] for e in r["staleExceptions"])) or "none"))
 ' "$out" 2>/dev/null); then
-		echo "$out"
+		rd_put_lines <<<"$out"
 	else
 		for k in PINS_GATE PINS_PROTECTION PINS_EXCEPTED PINS_STALE; do rd_unknown "$k" "${APP_WHY:-images:pins gave no report (rc=$rc)}"; done
 	fi
@@ -732,12 +757,14 @@ print("GITHUB_QUOTA_RESET=" + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(c[
 			why="unreadable /rate_limit answer"
 		else
 			why=''
-			echo "$out"
+			rd_put_lines <<<"$out"
 		fi
 	fi
 	if [[ -n $why ]]; then
 		for v in GITHUB_QUOTA_REMAINING GITHUB_QUOTA_LIMIT GITHUB_QUOTA_RESET; do rd_unknown "$v" "$why"; done
 	fi
+	echo "# st-ops release-data $(date -u +%FT%TZ) host $(hostname): the release data, then (commented) the rest"
+	rd_print
 	((RD_MISSING == 0)) || { echo "release-data: $RD_MISSING value(s) unknown" >&2; return 1; }
 }
 
