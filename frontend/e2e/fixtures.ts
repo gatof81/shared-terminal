@@ -19,6 +19,9 @@ export const FIXED_NOW = "2026-10-31T10:30:00Z";
 export type View = "terminal" | "files" | "git";
 
 const FONTS_DIR = fileURLToPath(new URL("./fonts/", import.meta.url));
+// Monospace is decided by the class NAME, not by the element's real
+// font-family: a text the app draws in mono must carry «mono» or «code» in a
+// class (e.g. `ov-work-mono`), or the captures show it in sans.
 const FONT_CSS = `
 @font-face { font-family: "E2E Sans"; src: url(/e2e-fonts/LiberationSans-Regular.ttf); font-weight: 400; }
 @font-face { font-family: "E2E Sans"; src: url(/e2e-fonts/LiberationSans-Bold.ttf); font-weight: 500 800; }
