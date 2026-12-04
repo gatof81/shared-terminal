@@ -230,6 +230,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Variantes:** dentro del texto, acento sin subrayado y subrayado al pasar el puntero. Para navegar a otro panel o pantalla, texto + chevrón (`Abrir ›`).
 - **Teclado y foco:** `<a href>` cuando navega (A11Y-4).
 - **Hacé / no hagas:** usá el acento en lugar de un color semántico: el tono va en el punto o el chip, no en el enlace (COL-4). Nunca subrayados de color.
+- **«Abrir ↗» es la única forma de enlace a otra pestaña** (`previewPorts.openLink`, #149): `target="_blank" rel="noopener"`, el nombre accesible dice qué abre y dónde («Abrir el puerto 20074 de ci-cache en una pestaña nueva»), la URL va solo en el `title` y en «Copiar enlace», nunca como texto. Una preview de puerto aparece junto al trabajo dueño del rango (`portBase`…`+99`; fuera de todo rango, «principal»): la franja de Herramientas, la fila del trabajo en el rail (solo con un puerto que abre), Resumen («↗») y «Puertos expuestos». Nada se comprueba antes del clic; exponer sigue siendo explícito y privado por defecto.
 - **Lo verifica:** sin test propio.
 - **Brecha:** estilos de enlace propios fuera de `.tb-cta` (§18).
 

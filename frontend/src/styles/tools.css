@@ -249,3 +249,159 @@ button.rail-row:focus-visible {
     display: none;
   }
 }
+
+/* ── Preview of a work's port (previewPorts.ts, #149) ──
+   «Abrir ↗» is a link (CMP-2), the one shape for «to another tab»; the
+   URL is only its title. */
+.preview-open {
+  color: var(--c-accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  .preview-open:hover {
+    text-decoration: underline;
+  }
+}
+.preview-open:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.preview-none {
+  color: var(--c-muted);
+}
+/* 13 px at least (TYP-2): the strip's 0.8rem is older debt, not this piece's. */
+.preview-piece {
+  font-size: var(--fs-xs);
+}
+.preview-piece .ov-link {
+  font-size: inherit;
+}
+/* The rail: a second line under the work, only with a port that opens. */
+.rail-work-preview {
+  padding: 0 8px 6px;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+/* Resumen: «↗» right after the agent's work, its own target (a sibling of
+   the row's link, never inside it). Wide, the row's link is a subgrid of
+   the item, so «↗» takes the column between the work and the capacity. */
+.ov-row > .preview-open {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2rem;
+  min-height: 2rem;
+}
+@media (min-width: 769px) {
+  .ov-row {
+    display: grid;
+    grid-template-columns: 1.75rem 12rem minmax(0, 1fr) auto auto 8rem;
+    column-gap: var(--s-3);
+    align-items: center;
+  }
+  /* A subgrid's padding would push its first cell into the gap: the row's
+     inset and its hover live on the item, the link only spans it. */
+  .ov-row {
+    padding: 0 var(--s-2);
+    border-radius: var(--radius-s);
+  }
+  .ov-row > .ov-agent {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    grid-template-columns: subgrid;
+    grid-template-areas: "face name state work arrow slots";
+    padding-left: 0;
+    padding-right: 0;
+    background: none;
+  }
+  .ov-row .ov-work {
+    max-width: 10rem;
+  }
+  .ov-row > .preview-open {
+    grid-column: 5;
+    grid-row: 1;
+    z-index: 1;
+    margin-left: calc(-1 * var(--s-2));
+  }
+}
+@media (min-width: 769px) and (hover: hover) and (pointer: fine) {
+  .ov-row:has(> .ov-agent:hover) {
+    background: var(--c-surface-2);
+  }
+}
+@media (max-width: 768px) {
+  .ov-row {
+    display: flex;
+    align-items: center;
+  }
+  .ov-row > .ov-agent {
+    flex: 1;
+    min-width: 0;
+  }
+}
+/* The ports dialog: «Trabajo» and «Abrir ↗ / sin guardar». */
+.ports-modal-mono {
+  font-family: var(--font-mono);
+}
+.ports-modal-open {
+  white-space: nowrap;
+}
+.ports-modal-unsaved,
+.ports-modal-public-note {
+  display: block;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+@media (max-width: 768px) {
+  .preview-piece .preview-open,
+  .preview-piece .ov-link,
+  .rail-work-preview .preview-open,
+  .ports-modal-open .preview-open,
+  .ov-row > .preview-open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  /* The strip is cut on a phone: the preview takes a 44-px row of its own. */
+  .tools-strip .preview-piece {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.3em;
+    min-height: 2.75rem;
+  }
+}
+/* With «Trabajo» and «Preview» the table needs more than the 480-px card;
+   narrower than that (a phone), it scrolls inside the dialog, never past it. */
+#ports-modal .modal-card {
+  width: 46rem;
+  /* The card is a capped flex column: when the rows and the actions do not
+     fit (360 px at 125 %) the card scrolls, never the table shrinking to 0. */
+  overflow-y: auto;
+}
+#ports-modal-table {
+  display: block;
+  flex-shrink: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.ports-modal-work {
+  white-space: nowrap;
+}
+/* The dialog's new cells at 13 px (TYP-2), not the table's older 0.8rem. */
+.ports-modal-work,
+.ports-modal-open {
+  font-size: var(--fs-xs);
+}
+#ports-modal-cancel,
+#ports-modal-save {
+  min-height: 2rem;
+}
+@media (max-width: 768px) {
+  #ports-modal-cancel,
+  #ports-modal-save {
+    min-height: 2.75rem;
+  }
+}

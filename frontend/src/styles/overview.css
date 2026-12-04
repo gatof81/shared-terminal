@@ -279,6 +279,9 @@ body.metrics-on #actions-btn {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.ov-line {
+  display: contents;
+}
 .ov-work {
   grid-area: work;
   min-width: 0;
@@ -356,22 +359,42 @@ body.metrics-on #actions-btn {
     white-space: nowrap;
   }
   .ov-agent {
-    /* The name gives way, «· 2 de 2» never does. */
-    grid-template-columns: 1.75rem minmax(0, max-content) auto;
-    justify-content: start;
+    grid-template-columns: 1.75rem minmax(0, 1fr);
     grid-template-areas:
-      "face name slots"
-      "face state state";
+      "face line1"
+      "face line2";
     column-gap: var(--s-2);
     row-gap: 0;
     min-height: 2.75rem;
     padding: var(--s-2) 0;
   }
+  /* Each line gives way from its first words: the name, then the state;
+     «· 2 de 2» never does. */
+  .ov-line {
+    display: flex;
+    align-items: baseline;
+    column-gap: 0.3em;
+    min-width: 0;
+  }
+  .ov-line1 {
+    grid-area: line1;
+  }
+  .ov-line2 {
+    grid-area: line2;
+  }
+  .ov-slots {
+    flex-shrink: 0;
+  }
   .ov-slots::before {
     content: "· ";
   }
-  .ov-slots-tail,
-  .ov-work {
+  /* The work after the state, in mono; when both do not fit it takes a line
+     of its own (no «·» that would start that line). */
+  .ov-line2 {
+    flex-wrap: wrap;
+    column-gap: var(--s-3);
+  }
+  .ov-slots-tail {
     display: none;
   }
   .ov-facts {

@@ -35,6 +35,7 @@ import {
 import { openActionMenu } from "./components/actionMenu.js";
 import { fileIcon } from "./fileIcons.js";
 import { sessions } from "./main.js";
+import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects } from "./projectDirectory.js";
 import { paintProjectSignals, projectSignals } from "./projectSignals.js";
 import { offered, openRecent, recentItem } from "./recentsView.js";
@@ -781,7 +782,8 @@ function paint(): void {
 		worksList,
 		shownWorks.map((w) => {
 			const words = workWords(w);
-			return row(`w:${w.id}`, [w.id, w.agent, words], () => workRow(w, words));
+			const preview = workPreview(w);
+			return row(`w:${w.id}`, [w.id, w.agent, words, preview], () => workRow(w, words, preview));
 		}),
 	);
 	worksNote.hidden = open.length > 0;
@@ -1013,8 +1015,31 @@ function stateLine(st: { label: string; tone: string; short?: string }): HTMLEle
 	return sub;
 }
 
-function workRow(w: AcpWork, words: string): HTMLElement {
-	const li = el("li");
+/**
+ * The work's first exposed port that opens (#149): a rail row gets its
+ * second line only then — no «ninguno expuesto» here, the rail is to scan.
+ */
+function workPreview(w: AcpWork): ExposedPort | null {
+	if (w.state !== "active") return null;
+	const sid = agents.find((a) => a.name === w.agent)?.sessionId;
+	// A stopped session's port only reaches the dispatcher's error: offered
+	// only while the session is known to run (the strip says «sesión detenida»).
+	if (!sid || sessions.find((x) => x.sessionId === sid)?.status !== "running") return null;
+	const all = sessionPorts(sid);
+	if (!all) return null;
+	const mine = portsOf(
+		all,
+		works.filter((x) => x.agent === w.agent),
+		w.id,
+	).filter((p) => p.url !== null);
+	return mine[0] ?? null;
+}
+onPorts(() => {
+	if (pid) render();
+});
+
+function workRow(w: AcpWork, words: string, preview: ExposedPort | null): HTMLElement {
+	const li = el("li", preview ? "rail-work-item has-preview" : "rail-work-item");
 	// Its workspace in Herramientas (its Git first: what the work changed).
 	const b = el("button", "rail-row rail-work");
 	b.type = "button";
@@ -1028,6 +1053,12 @@ function workRow(w: AcpWork, words: string): HTMLElement {
 	);
 	b.append(text);
 	li.append(b);
+	if (preview) {
+		// A sibling of the row (a link is never inside a button).
+		const line = el("div", "rail-work-preview");
+		line.append(`preview :${preview.container} · `, openLink(preview, w.id));
+		li.append(line);
+	}
 	return li;
 }
 

@@ -61,6 +61,7 @@ import { confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
 import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
+import { resetPorts } from "./previewPorts.js";
 import {
 	clearProjects,
 	currentProject,
@@ -958,6 +959,7 @@ export function resetProjects(): void {
 	hidePage();
 	resetOverview();
 	resetMetrics();
+	resetPorts();
 	renderSection();
 	renderRecents();
 }

@@ -876,7 +876,8 @@ export interface PortSpec {
 }
 
 export interface SessionPorts {
-	ports: PortSpec[];
+	/** `url` (#149): the port's dispatcher address; null when the server has no base domain. */
+	ports: Array<PortSpec & { url?: string | null }>;
 	// Whether the session was created with privileged ports enabled. The
 	// capability is fixed at create time, so the editor surfaces this as a
 	// read-only hint (a < 1024 port can't be added live without a recreate).
