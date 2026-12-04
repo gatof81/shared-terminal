@@ -271,6 +271,10 @@ button.rail-row:focus-visible {
 .preview-none {
   color: var(--c-muted);
 }
+/* 13 px at least (TYP-2): the strip's 0.8rem is older debt, not this piece's. */
+.preview-piece {
+  font-size: var(--fs-xs);
+}
 .preview-piece .ov-link {
   font-size: inherit;
 }
@@ -385,6 +389,11 @@ button.rail-row:focus-visible {
 }
 .ports-modal-work {
   white-space: nowrap;
+}
+/* The dialog's new cells at 13 px (TYP-2), not the table's older 0.8rem. */
+.ports-modal-work,
+.ports-modal-open {
+  font-size: var(--fs-xs);
 }
 #ports-modal-cancel,
 #ports-modal-save {
