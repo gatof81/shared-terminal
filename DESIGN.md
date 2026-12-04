@@ -635,7 +635,7 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 - `PRF-5` **Sin saltos**: las cosas que llegan después (imágenes, contadores, avisos) tienen su lugar reservado o aparecen sin empujar lo que se está leyendo.
 - `PRF-6` **Listas con tope**: lo que puede crecer sin límite (preguntas en Pendientes, temas del rail) muestra una cantidad útil y «Ver N más» en el lugar; nunca se renderiza todo de una vez.
 - `PRF-7` **El hilo principal es de la persona**: el renderizador de Markdown es casi lineal y con presupuesto; listas largas con tope (5000 filas en diffs); nada pesado en cada tecla.
-- `PRF-8` **Números con verdad** (métricas, `metricsModel.ts`): un conteo en 0 es un dato («0 terminados»); un tiempo sin muestras es «sin dato» en `--c-muted`, con un `title` que dice por qué, nunca 0. Con menos de 5 mensajes, la mediana y el máximo llevan «pocos datos» y se muestran igual. Unidad y período siempre (`1 h 52 min`, `8,2 M`, «Mensajes terminados del … al …»). Los tokens son «Tokens procesados»: sin costo, sin límite ni porcentaje, sin total y sin color de alerta; cada contador con su propio `n` y nunca completado ni estimado (DEC-29).
+- `PRF-8` **Números con verdad** (métricas, `metricsModel.ts`): un conteo en 0 es un dato («0 terminados»); un tiempo sin muestras es «sin dato» en `--c-muted`, con un `title` que dice por qué, nunca 0. Con menos de 5 mensajes, la mediana y el máximo llevan «pocos datos» y se muestran igual. Unidad y período siempre (`1 h 52 min`, `8,2 M`, «Mensajes terminados del … al …»). Los tokens son «Tokens procesados»: sin costo, sin límite ni porcentaje, sin total y sin color de alerta; cada contador con su propio `n` y nunca completado ni estimado (DEC-30).
 
 ---
 

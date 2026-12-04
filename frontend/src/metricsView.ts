@@ -1,5 +1,5 @@
 // metricsView.ts — the agents' metrics (#148, r4-design §3): how a period
-// went, per agent, read on demand (never live: DEC-29). `#/metrics?period=…
+// went, per agent, read on demand (never live: DEC-30). `#/metrics?period=…
 // &project=…`, a page over the session like Resumen (`#metrics-view`): the
 // terminal keeps its box (INV-1).
 //
