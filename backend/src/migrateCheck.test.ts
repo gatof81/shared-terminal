@@ -130,7 +130,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(19);
-		expect(r.schemaTo).toBe(39);
+		expect(r.schemaTo).toBe(40);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
 			rowsBefore: 2,
@@ -241,13 +241,13 @@ describe("db:migrate-check (release gate)", () => {
 		]);
 	});
 
-	it("PASS from a v20 backup to the latest (v39): data unchanged, the ACP tables new and empty", async () => {
+	it("PASS from a v20 backup to the latest (v40): data unchanged, the ACP tables new and empty", async () => {
 		await writeBackup(fixture(), 20);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(20);
-		expect(r.schemaTo).toBe(39);
+		expect(r.schemaTo).toBe(40);
 		expect(r.newTables).toEqual(
 			expect.arrayContaining([
 				{ name: "acp_agents", rows: 0 },
@@ -258,7 +258,7 @@ describe("db:migrate-check (release gate)", () => {
 	});
 
 	it("refuses a backup already at the build's latest migration, a directory without a manifest, and a manifest or a database that is not what it says", async () => {
-		await writeBackup(fixture(), 39);
+		await writeBackup(fixture(), 40);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
 		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
@@ -310,7 +310,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(21);
-		expect(r.schemaTo).toBe(39);
+		expect(r.schemaTo).toBe(40);
 		const acp = r.tables.filter((x) => x.name === "acp_agents" || x.name === "agent_messages");
 		expect(
 			acp.map((x) => [x.name, x.rowsBefore, x.rowsAfter, x.hashBefore === x.hashAfter]),
@@ -383,6 +383,58 @@ describe("db:migrate-check (release gate)", () => {
 		});
 		expect(g.failures).toEqual(["conversations: content of the pre-existing columns changed"]);
 		expect(g.tables.find((x) => x.name === "conversations")?.rowsChanged).toBe(2);
+	});
+
+	it("v40 builds the search index from existing messages: derived tables PASS non-empty, an index that does not match FAILS", async () => {
+		const t: Record<string, Array<Record<string, unknown>>> = fixture();
+		t.agent_messages = [1, 2, 3].map((n) => ({
+			owner_user_id: U1,
+			from_id: "owner",
+			to_id: "dev",
+			kind: "request",
+			body: `búsqueda ${n} ${SECRET}`,
+			state: "done",
+			result_text: n === 2 ? `respuesta ${SECRET}` : null,
+		}));
+		await writeBackup(t, 39);
+		const r = await runMigrateCheck(dir);
+		expect(r.failures).toEqual([]);
+		expect(r.ok).toBe(true);
+		expect(r.tables.find((x) => x.name === "agent_messages")).toMatchObject({
+			rowsBefore: 3,
+			rowsAfter: 3,
+			ok: true,
+		});
+		const fts = r.newTables.filter((x) => x.name.startsWith("agent_messages_fts"));
+		expect(fts.map((x) => x.name).sort()).toEqual([
+			"agent_messages_fts",
+			"agent_messages_fts_config",
+			"agent_messages_fts_data",
+			"agent_messages_fts_docsize",
+			"agent_messages_fts_idx",
+		]);
+		expect(fts.every((x) => x.derived === true)).toBe(true);
+		expect(fts.find((x) => x.name === "agent_messages_fts")?.rows).toBe(3);
+		// message_marks is new and NOT derived: empty.
+		expect(r.newTables.find((x) => x.name === "message_marks")).toEqual({
+			name: "message_marks",
+			rows: 0,
+		});
+		const text = formatReport(dir, r);
+		expect(text).toContain("derived OK");
+		expect(text).not.toContain(SECRET);
+
+		// An index entry for a message that is not there: only the content check sees it.
+		const { migrateDb, dbQuery } = await import("./db.js");
+		const g = await runMigrateCheck(dir, {
+			migrate: async () => {
+				await migrateDb();
+				await dbQuery(
+					"INSERT INTO agent_messages_fts (rowid, body, result_text) VALUES (999, 'fantasma', NULL)",
+				);
+			},
+		});
+		expect(g.failures).toEqual(["agent_messages_fts: the index does not match agent_messages"]);
 	});
 
 	it("a declaration of an already-applied migration exempts nothing", async () => {

@@ -2712,7 +2712,9 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 		/^SEARCH \w+ USING (?:COVERING )?INDEX idx_agent_(?:messages|questions)_(?!unreviewed)\w+ \(owner_user_id=\?\)$/;
 	const WHOLE_TOPIC =
 		/USING (?:COVERING )?INDEX idx_agent_messages_(?!unreviewed)\w+ \(owner_user_id=\? AND conversation_id=\?\)$/;
-	const SCAN = /^SCAN (?!json_each\b|\(subquery-|c$|CONSTANT ROW$)/;
+	// An FTS5 MATCH (`VIRTUAL TABLE INDEX n:M…`) is a lookup in the search
+	// index, not a scan of the table (#147).
+	const SCAN = /^SCAN (?!json_each\b|\(subquery-|c$|CONSTANT ROW$|\w+ VIRTUAL TABLE INDEX \d+:M)/;
 	function expectBounded(plans: Plan[]) {
 		expect(plans.length).toBeGreaterThan(0);
 		const bad = plans.flatMap((p) =>
@@ -2829,6 +2831,46 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 				);
 				expectBounded(plans);
 			}
+		});
+
+		it("search, saved, pins and a page around a message (#147): the index's MATCH, then agent_messages by primary key", async () => {
+			// A few matches among the 1,500 messages of the fixture.
+			const hit = db.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id) VALUES (?, 'owner', 'ana', 'request', 'aguja en el pajar', 'done', ?, ?)",
+			);
+			const hits = [convs[2], convs[3], null].map((c) =>
+				Number(hit.run(OWNER, PD, c ?? null).lastInsertRowid),
+			);
+			await call(owner, "PUT", `/messages/${hits[1]}/marks/pinned`);
+			await call(owner, "PUT", `/messages/${hits[2]}/marks/saved`);
+			const paths = [
+				"/search?q=aguja",
+				`/search?q=aguja&projectId=${PD}`,
+				`/search?q=aguja&conversationId=${convs[3]}&before=${hits[2]}`,
+				"/saved",
+				`/conversations/${convs[3]}/pins`,
+				`/conversations/${convs[3]}/feed?around=${hits[1]}`,
+				`/conversations/${convs[3]}/feed?after=${hits[1] - 10}`,
+			];
+			for (const path of paths) {
+				const plans = await plansOf(async () => {
+					const r = await call(owner, "GET", path);
+					expect(r.status).toBe(200);
+				});
+				const fts = plans.find((p) => /agent_messages_fts MATCH/.test(p.sql));
+				if (fts) {
+					const lines = fts.plan.join("\n");
+					expect(lines).toMatch(/^SCAN f VIRTUAL TABLE INDEX \d+:M/m);
+					expect(lines).toMatch(/^SEARCH m USING INTEGER PRIMARY KEY \(rowid=\?\)$/m);
+					expect(lines).not.toMatch(/TEMP B-TREE/);
+				}
+				expectBounded(plans);
+			}
+			const found = await call(owner, "GET", "/search?q=aguja");
+			// Newest first (each of the two runs adds its three).
+			expect(found.body.results.map((r: { id: number }) => r.id).slice(0, 3)).toEqual(
+				[...hits].reverse(),
+			);
 		});
 
 		it("the Archive feeds read only what belongs to no conversation", async () => {
