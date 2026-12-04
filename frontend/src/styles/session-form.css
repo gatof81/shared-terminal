@@ -19,9 +19,9 @@
   gap: 0.25rem;
   border-bottom: 1px solid var(--c-border);
   margin-bottom: 0.85rem;
-  /* Allow horizontal scroll on narrow viewports — five tabs in
-     ~340px would otherwise wrap and break the role=tablist row. */
-  overflow-x: auto;
+  /* Five tabs do not fit 360 px at 125 %: they go to a second row. A
+     scrolling strip hid «Avanzado» with nothing saying it was there. */
+  flex-wrap: wrap;
 }
 .session-tab {
   background: transparent;
