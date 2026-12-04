@@ -780,7 +780,9 @@ Owner only (an agent's credential gets 403). Design: #141 `search.md`; contract 
 - **Matching**: case and accents never matter. Messages (`body` and `result_text`) go by the FTS5 index,
   every term required and a prefix ("grabac" finds "grabación"); the person's text is never FTS5 syntax.
   Topic and task titles (a task as `#<id> <title>`) and file names are matched folded like the Library
-  (`foldAccents` + lowercase), every term a substring.
+  (`foldAccents` + lowercase), every term a substring. Those three groups read the owner's rows, newest
+  first, at most 5,000 per search: past that the oldest are not searched and the group says
+  `scanCapped: true`.
 - **Snippets / titles / names** are `{text, matches: [[start, end], …]}`: plain text and the ranges
   (UTF-16, end exclusive) on the ORIGINAL text — "grabacion" marks "Grabación" whole. Never markup.
   A message says `in: "result"` when the words matched are the agent's answer.

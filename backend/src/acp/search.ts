@@ -54,6 +54,13 @@ export const MESSAGE_TOTAL_CAP = 1000;
 /** Matches in one topic returned to its search bar, newest kept. */
 export const TOPIC_HITS_MAX = 500;
 export const SAVED_PAGE = 50;
+/**
+ * Rows of the owner's topics, tasks or files read for one search, newest
+ * first: past it the oldest are not searched and the group says
+ * `scanCapped`. Far above what one person has (hundreds), it bounds the
+ * memory and time of a search if that ever stops being true.
+ */
+export const GROUP_SCAN_MAX = 5000;
 /** Terms of one query at most. */
 const TERMS_MAX = 12;
 /** Characters of a message shown in a saved row. */
@@ -243,7 +250,13 @@ export interface SearchScope {
 	projectId?: string;
 	archived: boolean;
 }
-export type GroupPage<T> = { items: T[]; total: number; next: string | null };
+export type GroupPage<T> = {
+	items: T[];
+	total: number;
+	next: string | null;
+	/** Topics, tasks, files: only the newest GROUP_SCAN_MAX rows were searched. */
+	scanCapped?: boolean;
+};
 
 // ── Views ───────────────────────────────────────────────────────────────────
 
@@ -328,13 +341,15 @@ function savedView(r: SavedRow) {
 
 /** Matches of a list read whole (titles, names), paged by offset. */
 function pageOf<R, T>(
-	rows: R[],
+	read: R[],
 	textOf: (r: R) => string,
 	terms: string[],
 	offset: number,
 	limit: number,
 	view: (r: R, s: Snippet) => T,
 ): GroupPage<T> {
+	const capped = read.length > GROUP_SCAN_MAX;
+	const rows = capped ? read.slice(0, GROUP_SCAN_MAX) : read;
 	const hits: T[] = [];
 	for (const r of rows) {
 		const text = textOf(r);
@@ -343,7 +358,12 @@ function pageOf<R, T>(
 	}
 	const items = hits.slice(offset, offset + limit);
 	const end = offset + items.length;
-	return { items, total: hits.length, next: end < hits.length ? String(end) : null };
+	return {
+		items,
+		total: hits.length,
+		next: end < hits.length ? String(end) : null,
+		scanCapped: capped,
+	};
 }
 
 // ── The search ─────────────────────────────────────────────────────────────
@@ -444,7 +464,7 @@ export class AcpSearch {
 			`SELECT c.id, c.project_id, p.name AS project_name, c.title, c.last_activity_at, c.archived_at,
 				p.archived_at AS project_archived_at
 			 FROM conversations c JOIN projects p ON p.project_id = c.project_id
-			 WHERE ${where.join(" AND ")} ORDER BY c.last_activity_at DESC, c.id`,
+			 WHERE ${where.join(" AND ")} ORDER BY c.last_activity_at DESC, c.id LIMIT ${GROUP_SCAN_MAX + 1}`,
 			[owner, ...(scope.projectId !== undefined ? [scope.projectId] : [])],
 		);
 		return pageOf(r.results, (t) => t.title, terms, offset, limit, topicView);
@@ -466,7 +486,7 @@ export class AcpSearch {
 			`SELECT t.id, t.project_id, p.name AS project_name, t.title, t.status,
 				t.blocked_reason IS NOT NULL AS blocked, t.updated_at, p.archived_at AS project_archived_at
 			 FROM tasks t JOIN projects p ON p.project_id = t.project_id
-			 WHERE ${where.join(" AND ")} ORDER BY t.updated_at DESC, t.id DESC`,
+			 WHERE ${where.join(" AND ")} ORDER BY t.updated_at DESC, t.id DESC LIMIT ${GROUP_SCAN_MAX + 1}`,
 			[owner, ...(scope.projectId !== undefined ? [scope.projectId] : [])],
 		);
 		// "#131 Desplegar…": the id is part of what matches and of what is shown.
@@ -493,7 +513,7 @@ export class AcpSearch {
 			 FROM shared_files s
 			 LEFT JOIN projects p ON p.project_id = s.project_id
 			 LEFT JOIN conversations c ON c.id = s.conversation_id AND c.owner_user_id = s.owner_user_id
-			 WHERE ${where.join(" AND ")} ORDER BY s.id DESC`,
+			 WHERE ${where.join(" AND ")} ORDER BY s.id DESC LIMIT ${GROUP_SCAN_MAX + 1}`,
 			[owner, ...(scope.projectId !== undefined ? [scope.projectId] : [])],
 		);
 		return pageOf(r.results, (f) => f.name, terms, offset, limit, fileView);

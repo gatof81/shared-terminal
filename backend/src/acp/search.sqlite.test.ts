@@ -690,3 +690,26 @@ describe("a damaged index never stops the backend (#147 review)", () => {
 		expect(fixed.body.messages.total).toBe(400);
 	});
 });
+
+describe("the JS-filtered groups read at most GROUP_SCAN_MAX rows (last: it adds 5,001 tasks)", () => {
+	it("past the cap the oldest are not searched and the group says scanCapped", async () => {
+		const { GROUP_SCAN_MAX } = await import("./search.js");
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-cap', ?, 'Tope', 'c-p-cap', 'h')",
+		).run(OWNER);
+		const ins = db.prepare(
+			"INSERT INTO tasks (owner_user_id, project_id, title, created_by, updated_by, updated_at) VALUES (?, 'p-cap', ?, 'owner', 'owner', ?)",
+		);
+		db.exec("BEGIN");
+		// The oldest one alone says "arcaico".
+		ins.run(OWNER, "tope arcaico", "2020-01-01T00:00:00.000Z");
+		for (let i = 0; i < GROUP_SCAN_MAX; i++)
+			ins.run(OWNER, `tope ${i}`, `2026-01-01T00:00:${String(i % 60).padStart(2, "0")}.000Z`);
+		db.exec("COMMIT");
+		const old = await search("q=arcaico&projectId=p-cap");
+		expect(old.body.tasks).toMatchObject({ items: [], total: 0, scanCapped: true });
+		const common = await search("q=tope&projectId=p-cap");
+		expect(common.body.tasks).toMatchObject({ total: GROUP_SCAN_MAX, scanCapped: true });
+		expect((await search("q=tope&projectId=p-1")).body.tasks.scanCapped).toBe(false);
+	});
+});
