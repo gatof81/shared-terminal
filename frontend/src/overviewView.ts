@@ -736,15 +736,18 @@ function agentRow(a: AcpAgentInfo, pid: string | null): HTMLElement {
 		}
 		// The name is the row's own words, in their order (A11Y-5): spaces
 		// between the parts (a grid renders none), then what a tap does.
+		// Two lines on a phone (who · capacity / state · work), each a box of
+		// its own so a long state never widens the name's column; wide they
+		// are `display: contents` and the subgrid places every part.
+		const line1 = el("span", "ov-line ov-line1");
+		line1.append(name, " ", slots);
+		const line2 = el("span", "ov-line ov-line2");
+		line2.append(state, " ", ws);
 		link.append(
 			face,
-			name,
+			line1,
 			" ",
-			slots,
-			" ",
-			state,
-			" ",
-			ws,
+			line2,
 			el("span", "visually-hidden", `${st.short ? ` (${st.label})` : ""} — abrir Terminal`),
 		);
 		li.append(link);
