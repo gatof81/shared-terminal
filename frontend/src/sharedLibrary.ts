@@ -253,7 +253,7 @@ export function libraryPage(projectId: string, route?: LibraryRoute): HTMLElemen
 		void loadFacets(projectId);
 	} else if (!sameView(view, want)) {
 		// Back / Forward, or a link, to another tab or other filters.
-		if (view.deleted !== want.deleted) rows.clear();
+		if (view.deleted !== want.deleted) clearList();
 		view = want;
 		if (document.activeElement !== search) search.value = view.q ?? "";
 		resetSelection();
@@ -317,8 +317,21 @@ function setView(patch: Partial<LibraryRoute>, push = false): void {
 
 function pickTab(deleted: boolean): void {
 	if (view.deleted === deleted) return;
-	rows.clear();
+	clearList();
 	setView({ deleted }, true);
+}
+
+/**
+ * Another tab: the list goes with its rows. Kept until the new page lands,
+ * the other tab's files would be drawn — and their rows cached — as this
+ * tab's (a live file with «Restaurar», «Eliminado el  por Vos» with no date
+ * reused when the same id comes back deleted). The meter stays (`readFor`).
+ */
+function clearList(): void {
+	rows.clear();
+	items = [];
+	nextBefore = null;
+	total = null;
 }
 
 function clearFilters(): void {
@@ -853,6 +866,27 @@ export function deletedLine(f: AcpLibraryItem): string {
 	return `Eliminado el ${when} por ${by}${window ? ` · ${window}` : ""}`;
 }
 
+/** A phone's line: only the window (« · hasta el 1 ene» / « · venció»); who and when are on a wide screen. */
+export function shortDeletedLine(f: AcpLibraryItem): string {
+	if (f.restorable === false) return " · venció";
+	return f.restorableUntil ? ` · hasta el ${libraryDate(f.restorableUntil, false)}` : "";
+}
+
+/**
+ * The name, breakable after `_` and before `.` too (`-` already is): at a
+ * large text size «Captura_del_boton.png» wraps at a part («…boton» /
+ * «.png»), not inside one. A part longer than the line still breaks
+ * (`overflow-wrap: break-word`).
+ */
+function nameEl(name: string): HTMLElement {
+	const span = el("span", "sl-name");
+	for (const part of name.split(/(?<=_)|(?=\.)/)) {
+		if (span.firstChild) span.append(document.createElement("wbr"));
+		span.append(part);
+	}
+	return span;
+}
+
 function checkbox(f: AcpLibraryItem): HTMLInputElement {
 	const cb = el("input", "sl-check");
 	cb.type = "checkbox";
@@ -898,7 +932,7 @@ function rowEl(f: AcpLibraryItem): HTMLElement {
 		: isVideoRef(ref)
 			? `Descargar ${f.name}`
 			: `Abrir ${f.name}`;
-	const name = el("span", "sl-name", f.name);
+	const name = nameEl(f.name);
 	const kind = el("span", "sl-kind", `${typeLabel(f.name)} · ${formatBytes(f.size)}`);
 	const who = el("span", "sl-who", `${whoOf(f)} · ${topicOf(f)}`);
 	const date = el("span", "sl-date", libraryDate(f.createdAt));
@@ -930,13 +964,13 @@ function deletedRowEl(f: AcpLibraryItem): HTMLElement {
 	main.addEventListener("click", (e) => {
 		if (selecting) toggle(f.id, e.shiftKey);
 	});
-	const name = el("span", "sl-name", f.name);
+	const name = nameEl(f.name);
 	const kind = el("span", "sl-kind", `${typeLabel(f.name)} · ${formatBytes(f.size)}`);
 	const line = el("span", "sl-who sl-deleted-line", deletedLine(f));
 	const phone = el(
 		"span",
 		"sl-line2",
-		`${typeLabel(f.name)} · ${formatBytes(f.size)} · ${deletedLine(f)}`,
+		`${typeLabel(f.name)} · ${formatBytes(f.size)}${shortDeletedLine(f)}`,
 	);
 	main.append(face(f, false), name, kind, line, phone);
 	li.append(checkbox(f), main);

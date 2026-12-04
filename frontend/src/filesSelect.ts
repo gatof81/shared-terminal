@@ -15,6 +15,7 @@ import {
 	type WorkspaceEntry,
 	WorkspaceFsError,
 } from "./api.js";
+import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
@@ -185,8 +186,36 @@ function renderBar(): void {
 	const dlBtn = button("Descargar", "btn sm", () => void runDownload());
 	const delBtn = button("Eliminar…", "btn sm danger", () => void runDelete());
 	for (const b of [moveBtn, dlBtn, delBtn]) b.disabled = off;
-	const cancel = button("Cancelar", "btn sm files-selbar-cancel", () => exit());
-	bar.replaceChildren(count, moveBtn, dlBtn, delBtn, cancel);
+	if (!isMobile()) {
+		const cancel = button("Cancelar", "btn sm files-selbar-cancel", () => exit());
+		bar.replaceChildren(count, moveBtn, dlBtn, delBtn, cancel);
+		return;
+	}
+	// A phone: one row at any text size — «Cancelar» is the ✕ before the
+	// count, «Mover a…» and «Descargar» go to the ⋯ and «Eliminar…» stays
+	// out. With «Mover a…» out too, at «Muy grande» on 360 px the count was
+	// cut to nothing.
+	const cancel = button("✕", "btn btn-icon sm files-selbar-cancel", () => exit(), "Cancelar");
+	const more = button("⋯", "btn btn-icon sm", () =>
+		openActionMenu({
+			title: "Más acciones",
+			opener: more,
+			anchor: more,
+			anchorAlign: "end",
+			items: [
+				{ id: "move", label: "Mover a…" },
+				{ id: "download", label: "Descargar" },
+			],
+			onPick: (id) => {
+				if (id === "move") void runMove(more);
+				else void runDownload();
+			},
+		}),
+	);
+	more.setAttribute("aria-label", "Más acciones de la selección");
+	more.setAttribute("aria-haspopup", "menu");
+	more.disabled = off;
+	bar.replaceChildren(cancel, count, delBtn, more);
 }
 
 // ── The actions ─────────────────────────────────────────────────────────────

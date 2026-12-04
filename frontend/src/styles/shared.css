@@ -488,7 +488,8 @@
 }
 .sl-name {
 	font-size: var(--fs-m, 0.9375rem);
-	overflow-wrap: anywhere;
+	/* Not `anywhere`: a name breaks at its parts (<wbr> after _ and before .), inside one only when it must. */
+	overflow-wrap: break-word;
 }
 .sl-kind,
 .sl-who,
@@ -832,6 +833,11 @@
 	display: none;
 }
 
+/* The Biblioteca's meter: off the header's rule above it. */
+.sl-meter {
+	padding-top: var(--s-3);
+}
+
 /* The space meter (sharedMeter.ts): a sentence and a 6 px bar. */
 .sh-meter {
 	display: flex;
@@ -1029,6 +1035,10 @@
 	}
 	.sl-row.is-deleted .sl-deleted-line {
 		display: none;
+	}
+	/* Its short line («· hasta el 2 ene») may go under: never cut by the ellipsis. */
+	.sl-row.is-deleted .sl-line2 {
+		white-space: normal;
 	}
 }
 @media (pointer: coarse) {

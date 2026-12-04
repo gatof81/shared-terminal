@@ -1199,8 +1199,24 @@ span.files-crumb {
     border-top: 1px solid var(--c-border);
     border-bottom: 0;
   }
+  /* One row (filesSelect.ts puts «Cancelar» as ✕ and «Descargar» in the ⋯). */
+  #files-selbar {
+    flex-wrap: nowrap;
+    gap: var(--s-1);
+    padding-left: var(--s-2);
+    padding-right: var(--s-2);
+  }
+  #files-selbar > .btn {
+    flex: none;
+  }
+  /* Only the count gives way: «2» over «seleccionados» at a large text size. */
+  .files-selbar-count {
+    min-width: 0;
+    overflow: hidden;
+    line-height: 1.2;
+  }
   .files-selecting #files-body {
-    padding-bottom: 6.5rem;
+    padding-bottom: calc(4rem + env(safe-area-inset-bottom));
   }
 }
 
