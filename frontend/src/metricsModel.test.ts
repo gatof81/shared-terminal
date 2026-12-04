@@ -24,19 +24,19 @@ const row = (agent: string, over: Partial<MetricsRow> = {}): MetricsRow => ({
 
 describe("metricsModel", () => {
 	it("says times with their unit", () => {
-		expect(duration(400)).toBe("0,4 s");
-		expect(duration(12_300)).toBe("12 s");
-		expect(duration(4 * 60_000)).toBe("4 min");
-		expect(duration(112 * 60_000)).toBe("1 h 52 min");
-		expect(duration(26 * 3_600_000)).toBe("1 d 2 h");
+		expect(duration(400)).toBe("0,4\u00a0s");
+		expect(duration(12_300)).toBe("12\u00a0s");
+		expect(duration(4 * 60_000)).toBe("4\u00a0min");
+		expect(duration(112 * 60_000)).toBe("1\u00a0h 52\u00a0min");
+		expect(duration(26 * 3_600_000)).toBe("1\u00a0d 2\u00a0h");
 	});
 
 	it("says tokens with k and M, es-AR", () => {
 		expect(tokens(950)).toBe("950");
-		expect(tokens(8_200)).toBe("8,2 k");
-		expect(tokens(410_000)).toBe("410 k");
-		expect(tokens(8_200_000)).toBe("8,2 M");
-		expect(tokens(120_000_000)).toBe("120 M");
+		expect(tokens(8_200)).toBe("8,2\u00a0k");
+		expect(tokens(410_000)).toBe("410\u00a0k");
+		expect(tokens(8_200_000)).toBe("8,2\u00a0M");
+		expect(tokens(120_000_000)).toBe("120\u00a0M");
 	});
 
 	it("a time with no samples is no data, never 0", () => {
@@ -54,8 +54,8 @@ describe("metricsModel", () => {
 			cacheRead: { sum: 50_000_000, n: 180 },
 		});
 		expect(t).toEqual({
-			main: "8,2 M · 410 k",
-			cache: "caché 50 M leída",
+			main: "8,2\u00a0M · 410\u00a0k",
+			cache: "caché 50\u00a0M leída",
 			partial: "en 180 de 186 mensajes",
 		});
 		expect(tokenLine({ reported: 2, missing: 0, input: { sum: 10, n: 2 } }).main).toBe(

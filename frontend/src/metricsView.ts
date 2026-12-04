@@ -515,7 +515,7 @@ function numCell(parts: Node[]): HTMLTableCellElement {
 /** The time and a bar relative to the agent that worked most (0 is a fact: «0 s»). */
 function busyCell(ms: number, most: number): HTMLElement {
 	const box = el("div", "mx-busy");
-	box.append(el("span", undefined, ms > 0 ? duration(ms) : "0 s"));
+	box.append(el("span", undefined, ms > 0 ? duration(ms) : "0\u00a0s"));
 	const bar = el("span", "mx-bar");
 	bar.setAttribute("aria-hidden", "true");
 	const fill = el("span", "mx-bar-fill");
@@ -551,7 +551,9 @@ function cards(rows: readonly MetricsRow[]): HTMLElement {
 		pair("Espera en cola (mediana)", [wait.main, ...(wait.sub ? [wait.sub] : [])]);
 		const dur = timeCell(r.durationMs, NO_FINISHED);
 		pair("Duración (mediana)", [dur.main, ...(dur.sub ? [dur.sub] : [])]);
-		pair("Tiempo trabajando", [document.createTextNode(r.busyMs > 0 ? duration(r.busyMs) : "0 s")]);
+		pair("Tiempo trabajando", [
+			document.createTextNode(r.busyMs > 0 ? duration(r.busyMs) : "0\u00a0s"),
+		]);
 		pair("Tokens procesados", tokensCell(r));
 		li.append(head, dl);
 		if (openModels.has(r.agent) && models(r).length > 1) li.append(modelsList(r));

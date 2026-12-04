@@ -13,27 +13,30 @@ export const FEW = 5;
 const nf1 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 1 });
 const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
 
-/** «0,4 s», «12 s», «4 min», «1 h 52 min», «3 d 2 h». */
+/** A number never parts from its unit at a line break (U+00A0). */
+const NB = "\u00a0";
+
+/** «0,4 s», «12 s», «4 min», «1 h 52 min», «3 d 2 h» (each number bound to its unit). */
 export function duration(ms: number): string {
 	const s = ms / 1000;
-	if (s < 10) return `${nf1.format(s)} s`;
-	if (s < 60) return `${Math.round(s)} s`;
+	if (s < 10) return `${nf1.format(s)}${NB}s`;
+	if (s < 60) return `${Math.round(s)}${NB}s`;
 	const min = Math.round(s / 60);
-	if (min < 60) return `${min} min`;
+	if (min < 60) return `${min}${NB}min`;
 	const h = Math.floor(min / 60);
 	const rest = min % 60;
-	if (h < 24) return rest ? `${h} h ${rest} min` : `${h} h`;
+	if (h < 24) return rest ? `${h}${NB}h ${rest}${NB}min` : `${h}${NB}h`;
 	const d = Math.floor(h / 24);
-	return h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
+	return h % 24 ? `${d}${NB}d ${h % 24}${NB}h` : `${d}${NB}d`;
 }
 
 /** «950», «8,2 k», «410 k», «8,2 M», «120 M» (es-AR). */
 export function tokens(n: number): string {
 	if (n < 1000) return nf0.format(n);
-	if (n < 10_000) return `${nf1.format(n / 1000)} k`;
-	if (n < 1_000_000) return `${nf0.format(n / 1000)} k`;
-	if (n < 100_000_000) return `${nf1.format(n / 1_000_000)} M`;
-	return `${nf0.format(n / 1_000_000)} M`;
+	if (n < 10_000) return `${nf1.format(n / 1000)}${NB}k`;
+	if (n < 1_000_000) return `${nf0.format(n / 1000)}${NB}k`;
+	if (n < 100_000_000) return `${nf1.format(n / 1_000_000)}${NB}M`;
+	return `${nf0.format(n / 1_000_000)}${NB}M`;
 }
 
 /** A spread's median, or null (sin dato). */

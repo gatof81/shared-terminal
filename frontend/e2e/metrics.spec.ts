@@ -71,8 +71,8 @@ test.describe("Métricas", () => {
 		await toggle.click();
 		await expect(page.locator(".mx-models-btn")).toHaveAttribute("aria-expanded", "true");
 		await expect(page.locator(".mx-models li")).toHaveText([
-			/^claude-sonnet-5-5 entrada 6,1 M · salida 300 k · caché 50 M leída · 2 M escrita$/,
-			/^claude-haiku-4-5 entrada 2,1 M · salida sin dato · caché sin dato leída · sin dato escrita$/,
+			/^claude-sonnet-5-5 entrada 6,1\sM · salida 300\sk · caché 50\sM leída · 2\sM escrita$/,
+			/^claude-haiku-4-5 entrada 2,1\sM · salida sin dato · caché sin dato leída · sin dato escrita$/,
 		]);
 		if (SHOTS)
 			await page.screenshot({
