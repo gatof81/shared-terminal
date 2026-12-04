@@ -42,7 +42,7 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
-import { AcpMetrics, isWindow } from "../acp/metrics.js";
+import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
 	cleanSecretName,
 	ProjectSecrets,
@@ -1419,9 +1419,10 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 
 	// ── Metrics (#148, owner) ───────────────────────────────────────────────
 
-	// GET /metrics?window=24h|7d|30d[&project=<pid>] — per agent, over the
-	// messages finished in the window: states, retries, wait and duration
-	// (p50/p90), reported tokens. acp/metrics.ts has the contract.
+	// GET /metrics?window=24h|7d|30d[&project=<pid>][&tz=<min east of UTC>]
+	// — per agent, over the messages finished in the window: finished /
+	// failed / uncertain, wait and duration (p50/max), busy time, reported
+	// tokens; per local day on 7d/30d. acp/metrics.ts has the contract.
 	const metricsLimit = rateLimit({
 		windowMs: 60_000,
 		limit: METRICS_PER_MINUTE,
@@ -1444,7 +1445,16 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				return void res.status(400).json({ error: "invalid-project" });
 			if (project && !(await acp.ownsProject(owner, project)))
 				return void res.status(404).json({ error: "project-not-found" });
-			res.json(await metrics.forOwner(owner, window, project || undefined));
+			const tzRaw = req.query.tz;
+			const tz = tzRaw === undefined ? 0 : Number(tzRaw);
+			if (
+				(tzRaw !== undefined && (typeof tzRaw !== "string" || !/^-?\d{1,3}$/.test(tzRaw))) ||
+				!Number.isInteger(tz) ||
+				tz < TZ_MIN ||
+				tz > TZ_MAX
+			)
+				return void res.status(400).json({ error: "invalid-tz" });
+			res.json(await metrics.forOwner(owner, window, { projectId: project || undefined, tz }));
 		}),
 	);
 

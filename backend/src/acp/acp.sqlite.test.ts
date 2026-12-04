@@ -6021,9 +6021,20 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 			null,
 			usage(1, 1, "claude-sonnet-5-5", 9),
 		);
-		// Cancelled before running: its own state, no time, no tokens.
+		// Cancelled before running: in no figure at all.
 		ins.run(MO, "medidor", "failed", 0, at(50 * MIN), null, at(40 * MIN), at(40 * MIN), null);
-		ins.run(MO, "medidor", "failed", 1, at(30 * MIN), at(29 * MIN), at(28 * MIN), null, "[]");
+		// Usage without model_usage: counts as missing (one source only).
+		ins.run(
+			MO,
+			"medidor",
+			"failed",
+			1,
+			at(30 * MIN),
+			at(29 * MIN),
+			at(28 * MIN),
+			null,
+			JSON.stringify([{ usage: { inputTokens: 5 } }]),
+		);
 		// Outside 24 h, inside 7 d; and outside 30 d.
 		ins.run(
 			MO,
@@ -6074,75 +6085,113 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 		expect((await call(mo, "GET", "/metrics?project=nope")).status).toBe(404);
 	});
 
-	it("24 h: states, retries, wait and duration (p50/p90), tokens with what was not reported", async () => {
+	it("24 h: finished / failed / uncertain, wait and duration (p50/max), busy time, tokens from model_usage", async () => {
 		const r = await call(mo, "GET", "/metrics?window=24h");
 		expect(r.status).toBe(200);
 		expect(r.body).toMatchObject({ window: "24h", truncated: false });
+		expect(r.body).not.toHaveProperty("days");
 		expect(r.body.agents.map((a: { agent: string }) => a.agent)).toEqual(["medidor", "suelto"]);
 		const m = r.body.agents[0];
 		expect(m).toMatchObject({
-			finished: 6,
-			states: { done: 3, uncertain: 1, failed: 1, cancelled: 1 },
-			retried: 1,
+			// The cancelled one is in no count.
+			finished: 5,
+			failed: 1,
+			uncertain: 1,
 			// 1, 2, 3 min and the failed one's 1 min; the requeued one is out.
-			waitMs: { n: 4, p50: MIN, p90: 3 * MIN },
+			waitMs: { n: 4, p50: MIN, max: 3 * MIN },
 			// 10, 20, 30, 5 and 1 min.
-			durationMs: { n: 5, p50: 10 * MIN, p90: 30 * MIN },
+			durationMs: { n: 5, p50: 10 * MIN, max: 30 * MIN },
+			busyMs: 66 * MIN,
 		});
+		expect(Object.keys(m).sort()).toEqual(
+			[
+				"agent",
+				"busyMs",
+				"durationMs",
+				"failed",
+				"finished",
+				"tokens",
+				"uncertain",
+				"waitMs",
+			].sort(),
+		);
+		// The totals are the sum of the models; `usage` alone (the failed one) is missing.
 		expect(m.tokens).toEqual({
 			reported: 3,
 			missing: 2,
-			mainLoop: {
-				inputTokens: { sum: 31, n: 3 },
-				outputTokens: { sum: 12, n: 3 },
-				cachedReadTokens: { sum: 300, n: 3 },
-			},
+			input: { sum: 119, n: 3 },
+			output: { sum: 3, n: 3 },
+			cacheWrite: { sum: 21, n: 3 },
 			byModel: [
 				{
 					model: "claude-opus-5-5",
-					n: 2,
-					inputTokens: { sum: 110, n: 2 },
-					outputTokens: { sum: 2, n: 2 },
-					cachedWriteTokens: { sum: 14, n: 2 },
+					input: { sum: 110, n: 2 },
+					output: { sum: 2, n: 2 },
+					cacheWrite: { sum: 14, n: 2 },
 				},
 				{
 					model: "claude-sonnet-5-5",
-					n: 1,
-					inputTokens: { sum: 9, n: 1 },
-					outputTokens: { sum: 1, n: 1 },
-					cachedWriteTokens: { sum: 7, n: 1 },
+					input: { sum: 9, n: 1 },
+					output: { sum: 1, n: 1 },
+					cacheWrite: { sum: 7, n: 1 },
 				},
 			],
 		});
-		// No cost, no quota, no limit: the response carries none of those words.
-		expect(JSON.stringify(r.body)).not.toMatch(/cost|quota|limit/i);
-	});
-
-	it("7 d and 30 d widen the range; a project narrows the agents", async () => {
-		const week = await call(mo, "GET", "/metrics?window=7d");
-		expect(week.body.agents[0].finished).toBe(7);
-		const month = await call(mo, "GET", "/metrics?window=30d&project=p-m");
-		expect(month.body.agents.map((a: { agent: string }) => a.agent)).toEqual(["medidor"]);
-		expect(month.body.agents[0].finished).toBe(7);
-		const empty = await call(mo, "GET", "/metrics?window=24h");
-		expect(empty.body.agents[1]).toMatchObject({
+		// No cost, no quota, no limit, no grand total.
+		expect(JSON.stringify(r.body)).not.toMatch(/cost|quota|limit|total/i);
+		// An agent with nothing reported: no counters, no byModel.
+		expect(r.body.agents[1]).toMatchObject({
 			agent: "suelto",
 			finished: 1,
-			tokens: { reported: 0, missing: 1, mainLoop: {}, byModel: [] },
+			tokens: { reported: 0, missing: 1 },
 		});
+		expect(Object.keys(r.body.agents[1].tokens).sort()).toEqual(["missing", "reported"]);
+	});
+
+	it("7 d: every local day of the range (cut by tz), zeros included, over the same agents", async () => {
+		const tz = -180;
+		const r = await call(mo, "GET", `/metrics?window=7d&tz=${tz}`);
+		expect(r.body.agents[0].finished).toBe(6);
+		const day = (ms: number) => new Date(ms + tz * 60_000).toISOString().slice(0, 10);
+		const days = r.body.days as Array<{ date: string; finished: number; failed: number }>;
+		expect(days[0].date).toBe(day(now - 7 * DAY));
+		expect(days.at(-1)?.date).toBe(day(now));
+		expect(days).toHaveLength(8);
+		for (let i = 1; i < days.length; i++)
+			expect(Date.parse(days[i].date) - Date.parse(days[i - 1].date)).toBe(DAY);
+		// medidor 6 + suelto 1; failed = failed + uncertain.
+		expect(days.reduce((s, d) => s + d.finished, 0)).toBe(7);
+		expect(days.reduce((s, d) => s + d.failed, 0)).toBe(2);
+		expect(days.find((d) => d.date === day(now - 3 * DAY + 2 * MIN))?.finished).toBeGreaterThan(0);
+		const project = await call(mo, "GET", `/metrics?window=7d&project=p-m&tz=${tz}`);
+		expect(
+			project.body.days.reduce((s: number, d: { finished: number }) => s + d.finished, 0),
+		).toBe(6);
+		for (const bad of ["900", "-841", "1.5", "abc", ""])
+			expect((await call(mo, "GET", `/metrics?window=7d&tz=${bad}`)).body).toEqual({
+				error: "invalid-tz",
+			});
+	});
+
+	it("30 d with a project narrows the agents", async () => {
+		const month = await call(mo, "GET", "/metrics?window=30d&project=p-m");
+		expect(month.body.agents.map((a: { agent: string }) => a.agent)).toEqual(["medidor"]);
+		expect(month.body.agents[0].finished).toBe(6);
+		expect(month.body.days).toHaveLength(31);
 	});
 
 	it("past the cap the oldest are cut: truncated, and `from` is the oldest row kept", async () => {
 		const { AcpMetrics } = await import("./metrics.js");
-		const r = await new AcpMetrics(3).forOwner(MO, "24h", undefined, now);
+		const r = await new AcpMetrics(3).forOwner(MO, "24h", {}, now);
 		expect(r.truncated).toBe(true);
-		// The three newest finished: 9 min (suelto), 28 and 40 min ago (medidor).
-		expect(r.from).toBe(at(40 * MIN));
+		// The three newest finished, the cancelled one never counted: 9 min
+		// (suelto), 28 and 49 min ago (medidor).
+		expect(r.from).toBe(at(49 * MIN));
 		expect(r.agents.map((a) => [a.agent, a.finished])).toEqual([
 			["medidor", 2],
 			["suelto", 1],
 		]);
-		const whole = await new AcpMetrics().forOwner(MO, "24h", undefined, now);
+		const whole = await new AcpMetrics().forOwner(MO, "24h", {}, now);
 		expect(whole).toMatchObject({ truncated: false, from: at(DAY) });
 	});
 
