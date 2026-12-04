@@ -94,10 +94,75 @@ kit_head() { git -C "$ST_OPS_KIT" rev-parse HEAD 2>/dev/null; }
 
 # ── CI: the required workflow's own push run on main, public API ─────────
 
+# The public API allows 60 requests an hour per IP, shared by everything on the host (it stopped `propose` in R30
+# and R31). The owner's read-only token, if installed, lifts that to 5000 for st-ops alone.
+# Sets GH_AUTH (token|public), or answers 1 with the reason in GH_WHY and on stderr for a file that is there but not
+# usable: an unusable token is never silently replaced by the public quota.
+github_token_file() { echo "$ST_OPS_ETC/github-token"; }
+gh_auth() {
+	local f
+	f=$(github_token_file)
+	GH_AUTH=public GH_WHY=''
+	[[ -e $f || -L $f ]] || return 0
+	# Root's, not readable by anyone else: st-ops-root runs as root, so "ours" is $EUID (the tests run unprivileged).
+	if [[ -L $f || ! -f $f || $(stat -c %u "$f") != "$EUID" || $((0$(stat -c %a "$f") & 077)) != 0 ]]; then
+		GH_WHY="github: $f rechazado: tiene que ser un archivo de root con permisos 0600 (o 0400)"
+		echo "$GH_WHY" >&2
+		return 1
+	fi
+	# One line of token characters. Checked with grep, never read into a variable: `set -x` would print it.
+	if [[ $(wc -l <"$f") -gt 1 ]] || ! grep -qxE '[A-Za-z0-9_]{20,255}' "$f"; then
+		GH_WHY="github: $f rechazado: tiene que ser una sola línea con el token"
+		echo "$GH_WHY" >&2
+		return 1
+	fi
+	GH_AUTH=token
+}
+
+# GET https://api.github.com/<$1>: prints the body on 200; else the reason on stderr and 1. The token goes to curl
+# as a header FILE (a process substitution): never in an argv (`ps`), a variable or a file of ours.
+gh_get() {
+	local out f code headers remaining reset
+	gh_auth || return 1
+	f=$(github_token_file)
+	# The rate-limit headers are read from the response's header block (`-D -`, before the body), not from
+	# `-w %header{…}` (curl >= 7.84 only): any curl tells quota from token.
+	local args=(-s --max-time 30 -D - -H 'Accept: application/vnd.github+json' -w '\nst-ops-http %{http_code}')
+	if [[ $GH_AUTH == token ]]; then
+		out=$(curl "${args[@]}" -H @<(sed -n '1s/^/Authorization: Bearer /p' "$f") "https://api.github.com/$1") || true
+	else
+		out=$(curl "${args[@]}" "https://api.github.com/$1") || true
+	fi
+	code=$(tail -n 1 <<<"$out")
+	code=${code#st-ops-http }
+	[[ $code =~ ^[0-9]{3}$ ]] || code=000
+	# The first header block (no -L: one response), up to its empty line; the body is what follows, minus the
+	# status line -w added.
+	headers=$(sed -n '1,/^\r\{0,1\}$/p' <<<"$out")
+	remaining=$(grep -i '^x-ratelimit-remaining:' <<<"$headers" | head -n 1 | cut -d: -f2- | tr -d ' \r' || true)
+	reset=$(grep -i '^x-ratelimit-reset:' <<<"$headers" | head -n 1 | cut -d: -f2- | tr -d ' \r' || true)
+	if [[ $code == 200 ]]; then
+		sed '1,/^\r\{0,1\}$/d' <<<"$out" | sed '$d'
+		return 0
+	fi
+	# 403/429 with no requests left is the quota; any other 401/403 with a token is the token being refused
+	# (expired, revoked): said as such, never retried without it.
+	if [[ ($code == 403 || $code == 429) && $remaining == 0 ]]; then
+		echo "github: cuota agotada ($GH_AUTH, HTTP $code)$([[ $reset =~ ^[0-9]+$ ]] && echo ", se repone $(date -u -d "@$reset" +%FT%TZ)")" >&2
+	elif [[ $GH_AUTH == token && ($code == 401 || $code == 403) ]]; then
+		echo "github: token rechazado (HTTP $code): vencido, revocado o sin acceso; st-ops no reintenta sin él" >&2
+	elif [[ $code == 000 ]]; then
+		echo "github: sin respuesta de api.github.com" >&2
+	else
+		echo "github: HTTP $code ($GH_AUTH)" >&2
+	fi
+	return 1
+}
+
 gh_api() { # $1 = path under /repos/<owner>/<repo>/
 	local repo=${REPO_URL#https://github.com/}
 	repo=${repo%.git}
-	timeout 30 curl -sf -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/$1"
+	gh_get "repos/$repo/$1"
 }
 fetch_workflow_runs() { gh_api "actions/runs?head_sha=$1&event=push&branch=main&per_page=100"; }
 fetch_check_runs() { gh_api "commits/$1/check-runs?per_page=100"; }
@@ -435,12 +500,304 @@ chain_spawn() { # $1 = request id
 	systemd-run --quiet --collect --unit "st-ops-chain-$1" -- "$ST_OPS_LIB/st-ops-root" "$ST_OPS_FP" chain "$1"
 }
 
+# ── release-data: what a release's data file needs, read from the host ──
+# Read-only end to end: it writes nothing under ST_OPS_STATE (no settle: a request's `closed` file is read as it
+# is), creates no request, changes no container or image and builds nothing; it never reads `.env` nor a
+# container's `Env` (it holds secrets). Each value is printed as `KEY=value`; one that could not be read is
+# `KEY=unknown` with the reason on stderr, never guessed. Every method below is the kit's own (kit a48f511, #896
+# comment 7424272282), with less privilege where that gives the same answer.
+
+ST_OPS_PROC=/proc   # the tests point it at a fixture
+APP_WORKSPACES=/var/shared-terminal/workspaces   # where compose mounts WORKSPACE_ROOT in the app container
+
+# The output pastes into rNN.conf as is: first the release data's own keys (as in r30/r31.conf), in this order;
+# then everything else as comments (`# KEY=value`), for the operator only — never inside a request the owner
+# approves. An unknown in either group still counts for the exit code.
+RD_CONF_KEYS=(FROM FROM_IMAGE P_DIST_FILE P_DIST_LINES P_DIST_SHA256 LEDGER_VERSION
+	PINS_GATE PINS_PROTECTION PINS_EXCEPTED PINS_STALE PINS_EXCEPTIONS_SHA256)
+RD_MISSING=0
+declare -A RD_CONF=()
+RD_INFO=()
+rd_put() { # $1 = key, $2 = value
+	if [[ " ${RD_CONF_KEYS[*]} " == *" $1 "* ]]; then RD_CONF[$1]=$2; else RD_INFO+=("# $1=$2"); fi
+}
+rd_put_lines() { # stdin: KEY=value lines
+	local line
+	while IFS= read -r line; do rd_put "${line%%=*}" "${line#*=}"; done
+}
+rd_unknown() { # $1 = key, $2 = reason
+	rd_put "$1" unknown
+	echo "release-data: $1: $2" >&2
+	RD_MISSING=$((RD_MISSING + 1))
+}
+rd_print() {
+	local k
+	for k in "${RD_CONF_KEYS[@]}"; do
+		if [[ -v RD_CONF[$k] ]]; then printf '%s=%s\n' "$k" "${RD_CONF[$k]}"
+		else printf '%s=unknown\n' "$k"; echo "release-data: $k: not read" >&2; RD_MISSING=$((RD_MISSING + 1)); fi
+	done
+	printf '%s\n' "${RD_INFO[@]}"
+}
+
+# The kit's host.conf, parsed like st-ops.conf: never sourced, only the keys used here, by regex. Sets ST_DIR and
+# APP_CONTAINER (empty when absent or invalid; HOST_WHY says why).
+load_host_conf() {
+	local f=$ST_OPS_KIT/host.conf k v
+	ST_DIR='' APP_CONTAINER='' HOST_WHY=''
+	[[ -f $f && ! -L $f ]] || { HOST_WHY="no $f"; return 1; }
+	for k in ST_DIR APP_CONTAINER; do
+		[[ $(grep -c "^$k=" "$f") == 1 ]] || { HOST_WHY="$f: need exactly one $k="; return 1; }
+		v=$(grep "^$k=" "$f")
+		v=${v#*=}; v=${v#\"}; v=${v%\"}
+		case $k in
+		ST_DIR) [[ $v =~ ^(/[A-Za-z0-9._-]+)+$ && ! $v =~ /\.\.?(/|$) ]] || { HOST_WHY="$f: invalid ST_DIR"; return 1; }; ST_DIR=$v ;;
+		APP_CONTAINER) [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || { HOST_WHY="$f: invalid APP_CONTAINER"; return 1; }; APP_CONTAINER=$v ;;
+		esac
+	done
+}
+
+# The app container the kit uses (host.conf APP_CONTAINER), running. Sets APP_ID APP_IMAGE APP_PID and WR (the
+# host's WORKSPACE_ROOT: the source of its workspaces mount), or APP_WHY and answers 1.
+app_facts() {
+	local facts running
+	APP_ID='' APP_IMAGE='' APP_PID='' WR=''
+	[[ -n $APP_CONTAINER ]] || { APP_WHY=$HOST_WHY; return 1; }
+	command -v docker >/dev/null || { APP_WHY="no docker on this host"; return 1; }
+	facts=$(docker inspect --format "{{.Id}} {{.Image}} {{.State.Running}} {{.State.Pid}} {{range .Mounts}}{{if eq .Destination \"$APP_WORKSPACES\"}}{{.Source}}{{end}}{{end}}" \
+		"$APP_CONTAINER" 2>/dev/null) || { APP_WHY="docker inspect $APP_CONTAINER failed"; return 1; }
+	read -r APP_ID APP_IMAGE running APP_PID WR <<<"$facts"
+	[[ $running == true ]] || { APP_WHY="$APP_CONTAINER is not running"; return 1; }
+	[[ $APP_ID =~ ^[0-9a-f]{64}$ && $APP_IMAGE =~ ^sha256:[0-9a-f]{64}$ && $APP_PID =~ ^[1-9][0-9]*$ ]] ||
+		{ APP_WHY="unexpected docker inspect answer"; return 1; }
+}
+
+# The newest request closed `done` (request ids start with their UTC time: the glob is in order). Read as recorded.
+last_done_request() {
+	local d last=''
+	for d in "$ST_OPS_STATE"/requests/*/; do
+		[[ -f $d/closed && ! -e $d/cancelled && $(<"$d/closed") == "done" ]] && last=${d%/}
+	done
+	[[ -n $last ]] && echo "$last"
+}
+
+# A path st-ops runs git in as root must be root's and not writable by anyone else (a repo's .git/config can make
+# `git status` run commands: core.fsmonitor, filter drivers).
+root_only() { # $1 = path
+	[[ -e $1 && ! -L $1 && $(stat -c %u "$1") == "$EUID" && $((0$(stat -c %a "$1") & 022)) == 0 ]]
+}
+ST_OPS_SETPRIV=setpriv   # the tests point it elsewhere
+# Who runs git on ST_DIR. On VM100 the deployed checkout is the host user's (775/664) by design: git then runs AS
+# THAT OWNER (uid/gid from stat, numeric; no supplementary groups), so whatever its .git/config can execute runs with
+# the owner's privileges, never root's. A root-owned checkout keeps root_only and runs as is. Never root on a
+# repository someone else can write. Sets GIT_RUNAS, or RUNAS_WHY and answers 1.
+st_dir_runas() {
+	local uid gid
+	GIT_RUNAS=()
+	[[ -d $ST_DIR && ! -L $ST_DIR && -d $ST_DIR/.git && ! -L $ST_DIR/.git && -f $ST_DIR/.git/config && ! -L $ST_DIR/.git/config ]] ||
+		{ RUNAS_WHY="$ST_DIR and its .git must be a directory, not a symlink, with a .git/config"; return 1; }
+	read -r uid gid < <(stat -c '%u %g' "$ST_DIR")
+	[[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || { RUNAS_WHY="cannot read the owner of $ST_DIR"; return 1; }
+	[[ $(stat -c %u "$ST_DIR/.git") == "$uid" && $(stat -c %u "$ST_DIR/.git/config") == "$uid" ]] ||
+		{ RUNAS_WHY="$ST_DIR/.git and .git/config must have the owner of $ST_DIR (uid $uid)"; return 1; }
+	if [[ $uid == "$EUID" ]]; then
+		root_only "$ST_DIR" && root_only "$ST_DIR/.git" && root_only "$ST_DIR/.git/config" ||
+			{ RUNAS_WHY="$ST_DIR (and its .git) is root's but group/other-writable"; return 1; }
+		return 0
+	fi
+	command -v "$ST_OPS_SETPRIV" >/dev/null || { RUNAS_WHY="no setpriv to run git as the owner of $ST_DIR (uid $uid): not run as root"; return 1; }
+	GIT_RUNAS=("$ST_OPS_SETPRIV" --reuid="$uid" --regid="$gid" --clear-groups --)
+	"${GIT_RUNAS[@]}" true 2>/dev/null || { RUNAS_WHY="setpriv could not drop to uid $uid gid $gid: git not run"; return 1; }
+}
+# git on the deployed checkout, read-only, as GIT_RUNAS: a clean environment (fixed PATH, no HOME), no optional
+# locks, no system/global config, no fsmonitor.
+git_st() {
+	"${GIT_RUNAS[@]}" env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C \
+		GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+		git -c safe.directory="$ST_DIR" -c core.fsmonitor=false -C "$ST_DIR" "$@"
+}
+
+# The running dist listed as 04 lists the new image's (`cd /app && find dist -type f | LC_ALL=C sort | xargs
+# sha256sum`), read through the container's root in /proc instead of an exec: the same bytes.
+running_dist_list() { # $1 = pid of the app container
+	local root=$ST_OPS_PROC/$1/root/app
+	[[ -d $root/dist ]] || return 1
+	(cd "$root" && find dist -type f | LC_ALL=C sort | xargs sha256sum)
+}
+
+# schema_migrations as the backend sees it (the WAL included): the kit asks the backend's dbQuery, a writing
+# connection; this asks the same node:sqlite read-only, `.all()` only, no PRAGMA — same answer, less privilege.
+# Fixed script, nothing from the caller; DB_PATH is the container's own.
+# shellcheck disable=SC2016 # JavaScript, not shell: its ${…} is a template literal
+LEDGER_JS='const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync(process.env.DB_PATH, { readOnly: true });
+const rows = db.prepare("SELECT max(version) AS v, count(*) AS n FROM schema_migrations").all();
+db.close();
+process.stdout.write(`${rows[0].v} ${rows[0].n}\n`);'
+
+verb_release_data() {
+	(($# == 0)) || die usage "release-data   (no arguments)"
+	local v d='' log f out k n target=''
+	if v=$(kit_head) && is_sha "$v"; then rd_put KIT_HEAD "$v"; else rd_unknown KIT_HEAD "cannot read the kit's commit"; fi
+	load_host_conf || true
+
+	local app=1
+	app_facts || app=0
+	if ((app)); then rd_put FROM_IMAGE "$APP_IMAGE"; else rd_unknown FROM_IMAGE "$APP_WHY"; fi
+
+	# P_DIST_*: the dist list 04 wrote in the LOG of the last request closed `done`, and 01's check against the
+	# running dist.
+	local dist=''
+	if d=$(last_done_request); then
+		target=$(request_field "$d/request.txt" target) && is_sha "$target" || target=''
+		log=$(cat "$d/log" 2>/dev/null || true)
+		f=$log/new-image-dist-all.txt
+		# The kit's LOG name (P_DIST_FILE_RE with ST_OPS_LOG_BASE, which is /root on the host).
+		if [[ ${log%/*} == "$ST_OPS_LOG_BASE" && ${log##*/} =~ ^st-deploy-r[0-9]+-[0-9a-f]{7}-[0-9]{8}T[0-9]{6}Z$ && -f $f && ! -L $f ]]; then
+			rd_put P_DIST_FILE "$f"
+			rd_put P_DIST_LINES "$(wc -l <"$f")"
+			rd_put P_DIST_SHA256 "$(sha256sum <"$f" | cut -d' ' -f1)"
+			if ! ((app)); then
+				rd_unknown P_DIST_MATCHES_RUNNING "$APP_WHY"
+			elif out=$(running_dist_list "$APP_PID" 2>/dev/null | sha256sum | cut -d' ' -f1); then
+				if [[ $out == "$(sha256sum <"$f" | cut -d' ' -f1)" ]]; then dist=yes; else dist=no; fi
+				rd_put P_DIST_MATCHES_RUNNING "$dist"
+			else
+				rd_unknown P_DIST_MATCHES_RUNNING "cannot read the running container's /app/dist"
+			fi
+		else
+			for k in P_DIST_FILE P_DIST_LINES P_DIST_SHA256 P_DIST_MATCHES_RUNNING; do
+				rd_unknown "$k" "request $(basename "$d") has no valid LOG with new-image-dist-all.txt"
+			done
+		fi
+	else
+		for k in P_DIST_FILE P_DIST_LINES P_DIST_SHA256 P_DIST_MATCHES_RUNNING; do rd_unknown "$k" "no request closed done"; done
+	fi
+
+	# FROM: HEAD of the deployed checkout (host.conf ST_DIR), read as its owner (st_dir_runas), only if it is the
+	# target of the last request closed done and that request's dist is the one running — which proves what runs.
+	# No `git status`: on VM100 the kit's 04 runs git as root with umask 077, so .git/index is root's 0600 and the
+	# owner cannot read it; rev-parse HEAD needs no index.
+	local head
+	if [[ -z $ST_DIR ]]; then rd_unknown FROM "$HOST_WHY"
+	elif ! st_dir_runas; then rd_unknown FROM "$RUNAS_WHY"
+	elif ! head=$(git_st rev-parse HEAD 2>/dev/null) || ! is_sha "$head"; then rd_unknown FROM "cannot read HEAD of $ST_DIR"
+	elif [[ $head != "$target" ]]; then rd_unknown FROM "HEAD of $ST_DIR (${head:0:12}) is not the target of the last request closed done (${target:0:12})"
+	elif [[ $dist != yes ]]; then rd_unknown FROM "the running dist is not proven to be that request's (P_DIST_MATCHES_RUNNING=${dist:-unknown})"
+	else rd_put FROM "$head"; fi
+
+	# Ledger: 01 wants max(version) == the number of rows (no gap, no duplicate).
+	if ! ((app)); then
+		rd_unknown LEDGER_VERSION "$APP_WHY"
+	elif out=$(docker exec "$APP_ID" node --disable-warning=ExperimentalWarning -e "$LEDGER_JS" </dev/null 2>/dev/null) &&
+		read -r v n <<<"$out" && [[ $v =~ ^[0-9]+$ && $n =~ ^[0-9]+$ ]]; then
+		if [[ $v == "$n" ]]; then rd_put LEDGER_VERSION "$v"; else rd_unknown LEDGER_VERSION "schema_migrations: max version $v but $n rows"; fi
+	else
+		rd_unknown LEDGER_VERSION "the backend could not read schema_migrations read-only"
+	fi
+	# The database's size: its path is the container's DB_PATH (printenv of that one variable, never the Env),
+	# the same path on this host (bind mount with equal source and target).
+	local db=''
+	((app)) && db=$(docker exec "$APP_ID" printenv DB_PATH </dev/null 2>/dev/null) || db=''
+	if [[ $db =~ ^(/[A-Za-z0-9._-]+)+$ && -f $db ]]; then
+		rd_put DB_BYTES "$(stat -c %s "$db")"
+		rd_put DB_WAL_BYTES "$(stat -c %s "$db-wal" 2>/dev/null || echo 0)"
+	else
+		for k in DB_BYTES DB_WAL_BYTES; do rd_unknown "$k" "${APP_WHY:-no database file at the app container DB_PATH (${db:-unset})}"; done
+	fi
+
+	# Pins: the backend's own gate (`npm run images:pins -- status`: its read-only status, named explicitly so a
+	# change of the CLI's default can never make this run `pin` or `prune`), in the app container: it needs the
+	# backend's Docker connection and environment. Exit 1 = NO-GO, still a report. Summed as the kit's pins_summary.
+	local rc=0
+	((app)) && { out=$(docker exec "$APP_ID" node dist/imagePinsCli.js status </dev/null 2>/dev/null) || rc=$?; }
+	if ((app)) && ((rc <= 1)) && out=$(python3 -I -c '
+import json, sys
+r = json.loads(sys.argv[1])
+assert r["gate"] in ("GO", "NO-GO") and r["protection"] in ("enabled", "disabled")
+print("PINS_GATE=" + r["gate"])
+print("PINS_PROTECTION=" + r["protection"])
+print("PINS_EXCEPTED=%d" % sum(1 for x in r["rows"] if x["result"] == "excepted"))
+print("PINS_STALE=" + (",".join(sorted(e.get("containerId", "")[:12] for e in r["staleExceptions"])) or "none"))
+' "$out" 2>/dev/null); then
+		rd_put_lines <<<"$out"
+	else
+		for k in PINS_GATE PINS_PROTECTION PINS_EXCEPTED PINS_STALE; do rd_unknown "$k" "${APP_WHY:-images:pins gave no report (rc=$rc)}"; done
+	fi
+
+	# WORKSPACE_ROOT (WR, from the app's mount): the pins' exceptions file, its disk and the local backups.
+	if [[ -z $WR ]]; then
+		for k in PINS_EXCEPTIONS_SHA256 WORKSPACE_ROOT_FREE_BYTES WORKSPACE_ROOT_SIZE_BYTES LOCAL_BACKUPS; do
+			rd_unknown "$k" "${APP_WHY:-the app container mounts nothing at $APP_WORKSPACES}"
+		done
+	else
+		f=$WR/.st-image-pins/exceptions.json
+		if [[ -f $f ]]; then rd_put PINS_EXCEPTIONS_SHA256 "$(sha256sum <"$f" | cut -d' ' -f1)"; else rd_unknown PINS_EXCEPTIONS_SHA256 "no $f"; fi
+		if out=$(df -B1 --output=avail,size "$WR" 2>/dev/null | tail -n 1) &&
+			read -r v k <<<"$out" && [[ $v =~ ^[0-9]+$ && $k =~ ^[0-9]+$ ]]; then
+			rd_put WORKSPACE_ROOT_FREE_BYTES "$v"
+			rd_put WORKSPACE_ROOT_SIZE_BYTES "$k"
+		else
+			for k in WORKSPACE_ROOT_FREE_BYTES WORKSPACE_ROOT_SIZE_BYTES; do rd_unknown "$k" "df of $WR failed"; done
+		fi
+		if [[ -d $WR/.backups ]]; then
+			local list=() s
+			for d in "$WR"/.backups/*/; do
+				[[ -d $d ]] || continue
+				# st-control-* are not backups; the manifest is written last: a backup without one is unfinished.
+				[[ $(basename "$d") == st-control-* ]] && continue
+				s=$(python3 -I -c '
+import json, sys
+v = json.load(open(sys.argv[1]))["schemaVersion"]
+assert isinstance(v, int)
+print("v%d" % v)
+' "$d/manifest.json" 2>/dev/null) || s=no-manifest
+				list+=("$(basename "$d"):$s")
+			done
+			# Like PINS_STALE: an empty list is the word none, never an empty value.
+			if ((${#list[@]})); then rd_put LOCAL_BACKUPS "$(IFS=,; echo "${list[*]}")"; else rd_put LOCAL_BACKUPS none; fi
+		else
+			rd_unknown LOCAL_BACKUPS "no $WR/.backups"
+		fi
+	fi
+
+	# GitHub quota of the way st-ops uses (token or public); /rate_limit itself costs nothing. gh_get writes only a
+	# failure's reason on stderr, so with 2>&1 the capture is the answer or the reason.
+	local why
+	if ! gh_auth 2>/dev/null; then
+		why=$GH_WHY
+		rd_unknown GITHUB_AUTH "$why"
+	else
+		rd_put GITHUB_AUTH "$GH_AUTH"
+		if ! out=$(gh_get rate_limit 2>&1); then
+			why=$(tr '\n' ' ' <<<"$out")
+		elif ! out=$(python3 -I -c '
+import json, sys, time
+c = json.loads(sys.argv[1])["resources"]["core"]
+print("GITHUB_QUOTA_REMAINING=%d" % c["remaining"])
+print("GITHUB_QUOTA_LIMIT=%d" % c["limit"])
+print("GITHUB_QUOTA_RESET=" + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(c["reset"])))
+' "$out" 2>/dev/null); then
+			why="unreadable /rate_limit answer"
+		else
+			why=''
+			rd_put_lines <<<"$out"
+		fi
+	fi
+	if [[ -n $why ]]; then
+		for v in GITHUB_QUOTA_REMAINING GITHUB_QUOTA_LIMIT GITHUB_QUOTA_RESET; do rd_unknown "$v" "$why"; done
+	fi
+	echo "# st-ops release-data $(date -u +%FT%TZ) host $(hostname): the release data, then (commented) the rest"
+	rd_print
+	((RD_MISSING == 0)) || { echo "release-data: $RD_MISSING value(s) unknown" >&2; return 1; }
+}
+
 # ── Verbs ────────────────────────────────────────────────────────────────
 
 verb_help() {
 	cat <<'TXT'
 st-ops verbs:
   help | status                       read-only
+  release-data                        read-only: the release data block (KEY=value; unknown = not readable, exit 1)
   propose                             new request; release data on stdin; prints it and its approval code
   request-text <id>                   the request as proposed
   preflight <id> [<message id>]       kit 01 with the request's data; records its LOG
@@ -755,6 +1112,7 @@ st_ops_main() {
 	case $ST_OPS_VERB in
 	help) verb_help ;;
 	status) verb_status ;;
+	release-data) verb_release_data "$@" ;;
 	propose) verb_propose "$@" ;;
 	request-text) verb_request_text "$@" ;;
 	preflight) verb_preflight "$@" ;;

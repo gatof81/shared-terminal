@@ -149,6 +149,7 @@ REQUIRED_WORKFLOW=.github/workflows/ci.yml
 REQUIRED_CHECKS="Backend (tsc + vitest)|Frontend (tsc + vite build)"
 REQUEST_TTL=7200
 APPROVAL_TTL=21600
+COMPOSE_PROJECT=shared-terminal
 ${2:-WRITE_VERBS}=$1
 EOF
 }
@@ -194,8 +195,12 @@ st() {
 		tick=$(($(cat "$T/tick" 2>/dev/null || echo 0) + 1)); echo "$tick" >"$T/tick"
 		now_epoch() { if [[ -f $T/now ]]; then cat "$T/now"; else echo $(($(date -u +%s) + tick)); fi; }
 		# The chain's unit: a fake systemd-run records it (the tests then run `chain` as the unit would).
+		# shellcheck disable=SC2030 # this subshell's own PATH
 		PATH="$T/fakebin:$PATH"
 		CHAIN_POLL=1 CHAIN_WAIT=1
+		# Per-section overrides (release-data's fixture paths).
+		# shellcheck source=/dev/null
+		[[ -f $T/st-extra.sh ]] && source "$T/st-extra.sh"
 		st_ops_main "$(fp "$who")" "$@"
 	)
 }
@@ -645,6 +650,370 @@ expect_out "^chain: stopped: request is closed failed deploy$" "chain stopped on
 conf on SIGNED_VERBS
 expect_rc 2 "SIGNED_VERBS is an unknown key" st qa status
 expect_out "ERROR conf: unknown key SIGNED_VERBS" "old key refused"
+conf on
+
+# ── GitHub token (/etc/st-ops/github-token) ──
+# A fake curl: it writes the header block for -D -, expands -w like curl does (%{http_code}, \n), records its argv and the header file it
+# was given, and answers by $T/gh-mode: ok | quota | reject (reject = 401 to any token).
+TOKEN=ghp_FAKEtoken0123456789abcdefABCDEF0123
+cat >"$T/fakebin/curl" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/curl.argv"
+w='' auth=''
+args=("\$@")
+for ((i = 0; i < \${#args[@]}; i++)); do
+	[[ \${args[i]} == -w ]] && w=\${args[i+1]}
+	[[ \${args[i]} == -H && \${args[i+1]} == @* ]] && auth=\$(cat "\${args[i+1]#@}")
+done
+printf '%s\n' "\$auth" >>"$T/curl.auth"
+mode=\$(cat "$T/gh-mode" 2>/dev/null || echo ok)
+if [[ -n \$auth ]]; then limit=5000 rem=4990; else limit=60 rem=34; fi
+code=200 body="{\"resources\":{\"core\":{\"limit\":\$limit,\"remaining\":\$rem,\"reset\":1796428740}},\"workflow_runs\":[]}"
+if [[ -n \$auth && \$mode == reject ]]; then code=401 body='{"message":"Bad credentials"}' rem=''; fi
+if [[ -z \$auth && \$mode == quota ]]; then code=403 body='{"message":"API rate limit exceeded"}' rem=0; fi
+# -D - : the header block (CRLF, the rate-limit headers the API sends) before the body, as curl writes it.
+if [[ " \$* " == *" -D - "* ]]; then
+	printf 'HTTP/2 %s\r\nx-ratelimit-limit: %s\r\n' "\$code" "\$limit"
+	[[ -n \$rem ]] && printf 'x-ratelimit-remaining: %s\r\nx-ratelimit-reset: 1796428740\r\n' "\$rem"
+	printf '\r\n'
+fi
+printf '%s' "\$body"
+[[ \$w == *%header* ]] && exit 2   # needs curl >= 7.84: the library must not depend on it
+w=\${w//'%{http_code}'/\$code}
+printf '%b' "\$w"
+EOF
+chmod +x "$T/fakebin/curl"
+gh() { # gh_api as propose calls it, with the fake curl
+	(
+		set -euo pipefail
+		# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
+		source "$here/lib/st-ops-lib.sh"
+		# shellcheck disable=SC2030,SC2031 # this subshell's own PATH, like st()'s
+		PATH="$T/fakebin:$PATH"
+		load_conf
+		gh_api "actions/runs?head_sha=$three&event=push&branch=main&per_page=100"
+	)
+}
+tok=$ST_OPS_ETC/github-token
+rm -f "$tok" "$T/curl.argv" "$T/curl.auth" "$T/gh-mode"
+expect_rc 0 "gh_api without a token file" gh
+[[ $(cat "$T/curl.auth") == "" ]] && ok || ko "no token file: no Authorization header"
+printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"
+: >"$T/curl.auth"
+expect_rc 0 "gh_api with the token file" gh
+[[ $(cat "$T/curl.auth") == "Authorization: Bearer $TOKEN" ]] && ok || ko "token sent as the header: $(cat "$T/curl.auth")"
+expect_no "$TOKEN" "the token is not in the output"
+grep -q "$TOKEN" "$T/curl.argv" && ko "the token reached curl's argv (ps)" || ok
+grep -q 'Authorization' "$T/curl.argv" && ko "the header is in curl's argv" || ok
+# Set -x prints nothing of it either (it is never in a variable).
+( set -x; gh ) >"$T/out" 2>&1
+expect_no "$TOKEN" "set -x does not print the token"
+for m in 0644 0640 0604; do
+	chmod "$m" "$tok"; : >"$T/curl.argv"
+	expect_rc 1 "token file $m refused" gh
+	expect_out "github-token rechazado: tiene que ser un archivo de root con permisos 0600" "token file $m: clear error"
+	[[ ! -s $T/curl.argv ]] && ok || ko "token file $m: curl was called"
+done
+chmod 0600 "$tok"
+printf '%s\n%s\n' "$TOKEN" "$TOKEN" >"$tok"
+expect_rc 1 "a two-line token file is refused" gh
+expect_out "una sola línea" "two lines: clear error"
+printf '%s\n' "$TOKEN" >"$tok"
+ln -s "$tok" "$T/tok-link"; mv "$tok" "$T/tok-real"; ln -s "$T/tok-real" "$tok"
+expect_rc 1 "a symlinked token file is refused" gh
+rm "$tok"; mv "$T/tok-real" "$tok"; rm "$T/tok-link"
+echo reject >"$T/gh-mode"; : >"$T/curl.argv"
+expect_rc 1 "a rejected token fails" gh
+expect_out "github: token rechazado \(HTTP 401\)" "rejected token said as such"
+expect_no "cuota" "a rejected token is not a quota"
+[[ $(wc -l <"$T/curl.argv") == 1 ]] && ok || ko "a rejected token must not fall back to the public quota"
+rm "$tok"; echo quota >"$T/gh-mode"
+expect_rc 1 "public quota exhausted fails" gh
+expect_out "github: cuota agotada \(public, HTTP 403\), se repone 2026-12-04T" "quota said as such"
+rm -f "$T/gh-mode"
+
+# ── release-data ──
+# The host: the kit's host.conf (ST_DIR, APP_CONTAINER), the deployed checkout (a root-owned git repo), the app
+# container (fake docker) with its workspaces mount and DB_PATH, and its root under a fake /proc.
+H=$T/host
+CR=$H/proc/4242/root
+mkdir -p "$H/ws/.st-image-pins" "$H/ws/.backups/2026-12-04T08-17-01-759Z" "$H/ws/.backups/pre-r31-f490b59-x" \
+	"$H/ws/.backups/st-control-20261204" "$H/db" "$H/co/backend" "$CR/app/dist/routes"
+chmod 0755 "$H/co"
+printf 'ST_DIR=%s\nCOMPOSE_PROJECT=shared-terminal\nAPP_CONTAINER="shared-terminal-app-1"\nMIN_FREE_GIB=15\n' "$H/co" >"$ST_OPS_KIT/host.conf"
+echo '[{"containerId":"c1","imageId":"i1"}]' >"$H/ws/.st-image-pins/exceptions.json"
+echo '{"version":2,"schemaVersion":40}' >"$H/ws/.backups/2026-12-04T08-17-01-759Z/manifest.json"
+echo 'x' >"$H/co/backend/x.ts"
+git -C "$H/co" init -q && git -C "$H/co" add -A && git -C "$H/co" -c user.name=t -c user.email=t@t commit -q -m co
+co_head=$(git -C "$H/co" rev-parse HEAD)
+echo 'compiled' >"$CR/app/dist/index.js"
+echo 'routes' >"$CR/app/dist/routes/acp.js"
+# A live-like database: v1..v40 checkpointed in the main file, v41 only in the WAL (copied while the writer has it
+# open). immutable=1 would read 40.
+python3 -I - "$H/db" <<'PY'
+import os, shutil, sqlite3, sys
+d = sys.argv[1]
+src = os.path.join(d, "..", "writer.sqlite")
+con = sqlite3.connect(src, isolation_level=None)
+con.execute("PRAGMA journal_mode=WAL"); con.execute("PRAGMA wal_autocheckpoint=0")
+con.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, description TEXT)")
+for v in range(1, 41): con.execute("INSERT INTO schema_migrations VALUES (?, 'm')", (v,))
+con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+con.execute("INSERT INTO schema_migrations VALUES (41, 'm')")
+shutil.copy(src, os.path.join(d, "db.sqlite")); shutil.copy(src + "-wal", os.path.join(d, "db.sqlite-wal"))
+PY
+# The ledger exec runs the library's real script with a real node:sqlite when this machine has one (Node >= 22.5),
+# against a COPY of the fixture (the copy keeps the live fixture untouched); else it answers "41 41".
+# $T/ledger-gap answers a max that is not the row count.
+if node -e 'require("node:sqlite")' 2>/dev/null; then real_node=1; else real_node=0; echo "note: no node:sqlite here, the ledger script is not run"; fi
+APP=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+IMG=sha256:6a3c0fd41e04e5b9663f8344a384badd8fc3209a5dda3f0f2537140b239aeea1
+cat >"$T/fakebin/docker" <<EOF
+#!/bin/bash
+# The first five words only: the ledger script (the sixth) spans lines; ledger.js keeps it.
+printf '%s\n' "\${*:1:5}" >>"$T/docker.log"
+case \$1 in
+inspect)
+	[[ \$2 == --format && \$# == 4 && \$4 == shared-terminal-app-1 ]] || exit 1
+	[[ \$3 == *'{{if eq .Destination "/var/shared-terminal/workspaces"}}{{.Source}}{{end}}'* ]] || exit 1
+	echo "$APP $IMG \$([[ -e $T/rd-stopped ]] && echo false || echo true) 4242 $H/ws" ;;
+exec)
+	[[ \$2 == $APP ]] || exit 9
+	if [[ \$3 == printenv && \$4 == DB_PATH && \$# == 4 ]]; then
+		echo "$H/db/db.sqlite"
+	elif [[ \$3 == node && \$4 == dist/imagePinsCli.js && \$5 == status && \$# == 5 ]]; then
+		cat "$T/pins.json"; exit "\$(cat "$T/pins.rc" 2>/dev/null || echo 0)"
+	elif [[ \$3 == node && \$4 == --disable-warning=ExperimentalWarning && \$5 == -e && \$# == 6 ]]; then
+		printf '%s' "\$6" >"$T/ledger.js"
+		[[ -e $T/ledger-fail ]] && exit 1
+		[[ -e $T/ledger-gap ]] && { echo "41 40"; exit 0; }
+		if [[ $real_node == 1 ]]; then
+			rm -rf "$T/dbcopy"; mkdir "$T/dbcopy"; cp "$H/db/db.sqlite" "$H/db/db.sqlite-wal" "$T/dbcopy/"
+			DB_PATH=$T/dbcopy/db.sqlite node --disable-warning=ExperimentalWarning -e "\$6"
+		else echo "41 41"; fi
+	else exit 9; fi ;;
+*) exit 9 ;;
+esac
+EOF
+chmod +x "$T/fakebin/docker"
+cat >"$T/pins.json" <<'EOF'
+{"gate":"GO","reasons":[],"protection":"enabled",
+ "rows":[{"result":"pinned"},{"result":"excepted"},{"result":"excepted"}],
+ "staleExceptions":[{"containerId":"d4ac5ecf74db0000","imageId":"x"},{"containerId":"5be0a71740b70000","imageId":"y"}]}
+EOF
+# Its own state: a request closed done (R31: target = the checkout's HEAD) whose LOG has the dist list as 04 writes
+# it, and a newer failed one and a newer cancelled one that must not count.
+export RD_STATE=$T/state-rd
+mkdir -m 0700 "$RD_STATE"
+echo "ST_OPS_STATE=$RD_STATE ST_OPS_PROC=$H/proc" >"$T/st-extra.sh"
+rdreq() { # $1 = id, $2 = closed text ('' = none), $3 = target, $4 = LOG
+	local d=$RD_STATE/requests/$1
+	mkdir -p "$d/steps"
+	printf 'st-ops kit request v1\nid: %s\nrelease: r31\ntarget: %s\n' "$1" "$3" >"$d/request.txt"
+	[[ -n $2 ]] && echo "$2" >"$d/closed"
+	[[ -n $4 ]] && echo "$4" >"$d/log"
+	return 0
+}
+LOG31=$ST_OPS_LOG_BASE/st-deploy-r31-${co_head:0:7}-20261204T194128Z
+LOG32=$ST_OPS_LOG_BASE/st-deploy-r32-${two:0:7}-20261204T200000Z
+mkdir -p "$LOG31" "$LOG32"
+(cd "$CR/app" && find dist -type f | LC_ALL=C sort | xargs sha256sum) >"$LOG31/new-image-dist-all.txt"
+echo other >"$LOG32/new-image-dist-all.txt"
+rdreq "20261204T194125Z-${co_head:0:12}" "done" "$co_head" "$LOG31"
+rdreq "20261204T200000Z-${two:0:12}" "failed deploy" "$two" "$LOG32"
+rdreq "20261204T210000Z-${two:0:12}" "done" "$two" "$LOG32"; mkdir "$RD_STATE/requests/20261204T210000Z-${two:0:12}/cancelled"
+printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"
+conf off   # stage 1: release-data is read-only
+snapshot() { # everything release-data could touch: names, sizes, modes, mtimes and contents
+	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -printf '%p %s %m %T@\n' | sort
+	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -type f -exec sha256sum {} + | sort
+	git -C "$ST_OPS_KIT" status --porcelain
+}
+before=$(snapshot)
+: >"$T/docker.log"
+st qa release-data >"$T/out" 2>"$T/err"
+rc=$?
+[[ $rc == 0 ]] && ok || ko "release-data full (rc $rc): $(cat "$T/err")"
+[[ ! -s $T/err ]] && ok || ko "release-data full: stderr $(cat "$T/err")"
+want="FROM=$co_head
+FROM_IMAGE=$IMG
+P_DIST_FILE=$LOG31/new-image-dist-all.txt
+P_DIST_LINES=2
+P_DIST_SHA256=$(sha256sum <"$LOG31/new-image-dist-all.txt" | cut -d' ' -f1)
+LEDGER_VERSION=41
+PINS_GATE=GO
+PINS_PROTECTION=enabled
+PINS_EXCEPTED=2
+PINS_STALE=5be0a71740b7,d4ac5ecf74db
+PINS_EXCEPTIONS_SHA256=$(sha256sum <"$H/ws/.st-image-pins/exceptions.json" | cut -d' ' -f1)
+# KIT_HEAD=$(git -C "$ST_OPS_KIT" rev-parse HEAD)
+# P_DIST_MATCHES_RUNNING=yes
+# DB_BYTES=$(stat -c %s "$H/db/db.sqlite")
+# DB_WAL_BYTES=$(stat -c %s "$H/db/db.sqlite-wal")
+# WORKSPACE_ROOT_FREE_BYTES=x
+# WORKSPACE_ROOT_SIZE_BYTES=$(df -B1 --output=size "$H/ws" | tail -n 1 | tr -d ' ')
+# LOCAL_BACKUPS=2026-12-04T08-17-01-759Z:v40,pre-r31-f490b59-x:no-manifest
+# GITHUB_AUTH=token
+# GITHUB_QUOTA_REMAINING=4990
+# GITHUB_QUOTA_LIMIT=5000
+# GITHUB_QUOTA_RESET=2026-12-04T23:59:00Z"
+got=$(grep -v '^# st-ops release-data' "$T/out")
+# Free bytes move with the disk: compared by shape only.
+[[ $(grep -v FREE_BYTES <<<"$got") == "$(grep -v FREE_BYTES <<<"$want")" ]] && ok || ko "release-data block: $(diff <(echo "$want") <(echo "$got"))"
+grep -qE '^# WORKSPACE_ROOT_FREE_BYTES=[0-9]+$' "$T/out" && ok || ko "free bytes"
+grep -q "$TOKEN" "$T/out" "$T/err" && ko "release-data printed the token" || ok
+[[ $(snapshot) == "$before" ]] && ok || ko "release-data wrote something: $(diff <(echo "$before") <(snapshot) | head -5)"
+[[ ! -e $H/db/db.sqlite-shm && ! -e $H/db/db.sqlite-journal ]] && ok || ko "release-data opened the live database from the host"
+# Docker: the one inspect and the three fixed execs; never the container's Env, never another verb.
+grep -vE "^(inspect --format .* shared-terminal-app-1|exec $APP (printenv DB_PATH|node dist/imagePinsCli.js status|node --disable-warning=ExperimentalWarning -e))$" "$T/docker.log" &&
+	ko "release-data ran another docker command" || ok
+grep -q 'Env' "$T/docker.log" && ko "release-data read the container's Env" || ok
+# The ledger script: read-only, .all() only, no PRAGMA, no write.
+grep -q 'readOnly: true' "$T/ledger.js" && ! grep -qiE 'pragma|\.get\(|\.run\(|\.exec\(|insert|update|delete' "$T/ledger.js" && ok ||
+	ko "ledger script is not plainly read-only: $(cat "$T/ledger.js")"
+# The output pastes into a release file as is: the propose parser reads it.
+# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
+(source "$here/lib/st-ops-lib.sh"; data_value "$T/out" FROM '^[0-9a-f]{40}$') >/dev/null && ok || ko "FROM readable by data_value"
+# Only the release data's keys are KEY=value lines: the rest are comments, which no data parser reads.
+[[ $(grep -vE '^#' "$T/out" | cut -d= -f1 | tr '\n' ' ') == "FROM FROM_IMAGE P_DIST_FILE P_DIST_LINES P_DIST_SHA256 LEDGER_VERSION PINS_GATE PINS_PROTECTION PINS_EXCEPTED PINS_STALE PINS_EXCEPTIONS_SHA256 " ]] &&
+	ok || ko "release data keys only, in order: $(grep -vE '^#' "$T/out" | cut -d= -f1 | tr '\n' ' ')"
+
+# Without the token: the public way and its quota.
+rm "$tok"
+expect_rc 0 "release-data public" st qa release-data
+expect_out "^# GITHUB_AUTH=public$" "public way named"
+expect_out "^# GITHUB_QUOTA_REMAINING=34$" "public quota"
+expect_out "^# GITHUB_QUOTA_LIMIT=60$" "public limit"
+# A rejected token: named, no quota invented.
+printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"; echo reject >"$T/gh-mode"
+expect_rc 1 "release-data with a rejected token" st qa release-data
+expect_out "^# GITHUB_AUTH=token$" "token way named"
+expect_out "^# GITHUB_QUOTA_REMAINING=unknown$" "no quota invented"
+expect_out "release-data: GITHUB_QUOTA_REMAINING: github: token rechazado" "reason on stderr"
+rm -f "$T/gh-mode"
+chmod 0644 "$tok"
+expect_rc 1 "release-data with a bad token file" st qa release-data
+expect_out "^# GITHUB_AUTH=unknown$" "bad token file: way unknown"
+expect_out "release-data: GITHUB_AUTH: github: .* rechazado" "bad token file: reason"
+chmod 0600 "$tok"
+
+# rd_case <label> <key> <reason regex> [<unknowns>]: that value unknown with its reason, the rest still read, exit 1.
+rd_case() {
+	expect_rc 1 "release-data: $1" st qa release-data
+	expect_out "^$2=unknown$" "$1: $2 unknown"
+	expect_out "release-data: $2: .*$3" "$1: reason"
+	expect_out "release-data: ${4:-1} value\(s\) unknown" "$1: count of unknowns"
+	expect_out "^PINS_GATE=GO$" "$1: the rest is still read"
+}
+mv "$H/ws/.st-image-pins/exceptions.json" "$T/exc.json"
+rd_case "exceptions file missing" PINS_EXCEPTIONS_SHA256 "no .*exceptions.json"
+mv "$T/exc.json" "$H/ws/.st-image-pins/exceptions.json"
+# FROM: the last done request's target, and that request's dist running — else unknown. No git status: an index
+# the reader cannot open (VM100: the kit's 04 leaves .git/index root's 0600) still gives FROM.
+chmod 000 "$H/co/.git/index"
+expect_rc 0 "release-data with an unreadable index" st qa release-data
+expect_out "^FROM=$co_head$" "unreadable index: FROM still read"
+chmod 0644 "$H/co/.git/index"
+git -C "$H/co" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
+rd_case "checkout ahead of the last done request" FROM "is not the target of the last request closed done"
+git -C "$H/co" reset -q --hard "$co_head"
+chmod 0775 "$H/co"
+rd_case "group-writable root checkout" FROM "is root's but group/other-writable"
+chmod 0755 "$H/co"
+# The host's checkout belongs to the host user (VM100: 775/775/664): git runs as that owner through setpriv, never
+# as root. A fake stat reports uid/gid 1234 for the checkout (the tests cannot chown; 5678 for .git/config when
+# $T/co-config-other exists); a fake setpriv records its argv and runs the rest.
+cat >"$T/fakebin/stat" <<EOF
+#!/bin/bash
+if [[ -e $T/co-owner && \$1 == -c && \${*: -1} == $H/co* ]]; then
+	id=1234; [[ -e $T/co-config-other && \${*: -1} == $H/co/.git/config ]] && id=5678
+	f=\${2//%u/\$id}; f=\${f//%g/\$id}
+	exec /usr/bin/stat -c "\$f" "\${@:3}"
+fi
+exec /usr/bin/stat "\$@"
+EOF
+cat >"$T/fakebin/setpriv" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/setpriv.log"
+[[ -e $T/setpriv-fail ]] && { echo "setpriv: setresuid failed" >&2; exit 1; }
+while [[ \$1 != -- ]]; do shift; done
+shift
+exec "\$@"
+EOF
+chmod +x "$T/fakebin/stat" "$T/fakebin/setpriv"
+touch "$T/co-owner"; chmod 0775 "$H/co" "$H/co/.git"; chmod 0664 "$H/co/.git/config"; : >"$T/setpriv.log"
+expect_rc 0 "release-data with the checkout of another user" st qa release-data
+expect_out "^FROM=$co_head$" "another owner: FROM read"
+# Every git on the checkout went through setpriv with the owner's numeric ids and no groups, in a clean environment.
+sp='^--reuid=1234 --regid=1234 --clear-groups -- '
+gitenv='env -i PATH=[^ ]+ HOME=/nonexistent LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c safe.directory=[^ ]+ -c core.fsmonitor=false -C [^ ]+ '
+grep -qE "${sp}true$" "$T/setpriv.log" && grep -qE "${sp}${gitenv}rev-parse HEAD$" "$T/setpriv.log" &&
+	[[ $(wc -l <"$T/setpriv.log") == 2 ]] &&
+	ok || ko "git as the owner: $(cat "$T/setpriv.log")"
+touch "$T/setpriv-fail"
+rd_case "setpriv cannot drop" FROM "setpriv could not drop to uid 1234 gid 1234"
+rm "$T/setpriv-fail"
+echo "ST_OPS_SETPRIV=/nonexistent/setpriv" >>"$T/st-extra.sh"; : >"$T/setpriv.log"
+rd_case "no setpriv" FROM "no setpriv .*not run as root"
+[[ ! -s $T/setpriv.log ]] && ok || ko "no setpriv: something ran"
+sed -i '$d' "$T/st-extra.sh"
+touch "$T/co-config-other"; : >"$T/setpriv.log"
+rd_case ".git/config of another owner" FROM "must have the owner of"
+[[ ! -s $T/setpriv.log ]] && ok || ko ".git/config of another owner: something ran"
+rm "$T/co-owner" "$T/co-config-other" "$T/fakebin/stat" "$T/fakebin/setpriv"
+chmod 0755 "$H/co" "$H/co/.git"; chmod 0644 "$H/co/.git/config"
+echo 'changed' >>"$CR/app/dist/index.js"
+expect_rc 1 "release-data with another dist running" st qa release-data
+expect_out "^# P_DIST_MATCHES_RUNNING=no$" "dist mismatch reported (a value, not unknown)"
+expect_out "^FROM=unknown$" "dist mismatch: FROM not claimed"
+expect_out "release-data: FROM: the running dist is not proven" "dist mismatch: reason"
+sed -i '$d' "$CR/app/dist/index.js"
+mv "$CR/app/dist" "$T/dist.bak"
+expect_rc 1 "release-data with no readable running dist" st qa release-data
+expect_out "^# P_DIST_MATCHES_RUNNING=unknown$" "unreadable dist: unknown"
+mv "$T/dist.bak" "$CR/app/dist"
+# The ledger: max(version) must be the row count (01's rule); a failed read is unknown.
+touch "$T/ledger-gap"
+rd_case "ledger with a gap" LEDGER_VERSION "max version 41 but 40 rows"
+rm "$T/ledger-gap"
+touch "$T/ledger-fail"
+rd_case "ledger read fails" LEDGER_VERSION "could not read schema_migrations"
+rm "$T/ledger-fail"
+mv "$H/ws/.backups" "$T/backups.bak"; mkdir -p "$H/ws/.backups/st-control-x"
+expect_rc 0 "release-data with no backup" st qa release-data
+expect_out "^# LOCAL_BACKUPS=none$" "no backup: none"
+rm -r "$H/ws/.backups"; mv "$T/backups.bak" "$H/ws/.backups"
+# Pins: no stale exception is the word none; NO-GO is a value; a broken gate is unknown.
+sed -i 's/"staleExceptions":\[.*\]}/"staleExceptions":[]}/' "$T/pins.json"
+expect_rc 0 "release-data with no stale exception" st qa release-data
+expect_out "^PINS_STALE=none$" "no stale exception: none"
+sed -i 's/"gate":"GO"/"gate":"NO-GO"/' "$T/pins.json"; echo 1 >"$T/pins.rc"
+expect_rc 0 "release-data with pins NO-GO" st qa release-data
+expect_out "^PINS_GATE=NO-GO$" "NO-GO reported"
+echo 2 >"$T/pins.rc"
+expect_rc 1 "release-data with images:pins failing" st qa release-data
+expect_out "^PINS_GATE=unknown$" "failed gate is unknown"
+sed -i 's/"gate":"NO-GO"/"gate":"GO"/' "$T/pins.json"; rm "$T/pins.rc"
+# The app container stopped, or host.conf missing: what comes from them is unknown, the rest is read.
+touch "$T/rd-stopped"
+expect_rc 1 "release-data with the app stopped" st qa release-data
+expect_out "release-data: FROM_IMAGE: shared-terminal-app-1 is not running" "stopped app: reason"
+expect_out "^LEDGER_VERSION=unknown$" "stopped app: ledger unknown"
+expect_out "^# KIT_HEAD=[0-9a-f]{40}$" "stopped app: kit still read"
+rm "$T/rd-stopped"
+mv "$ST_OPS_KIT/host.conf" "$T/host.conf"
+expect_rc 1 "release-data without host.conf" st qa release-data
+expect_out "release-data: FROM: no .*host.conf" "no host.conf: FROM reason"
+expect_out "^FROM_IMAGE=unknown$" "no host.conf: no container"
+mv "$T/host.conf" "$ST_OPS_KIT/host.conf"
+printf 'ST_DIR=%s\nAPP_CONTAINER=$(id)\n' "$H/co" >"$ST_OPS_KIT/host.conf.bad"
+mv "$ST_OPS_KIT/host.conf" "$T/host.conf"; mv "$ST_OPS_KIT/host.conf.bad" "$ST_OPS_KIT/host.conf"
+expect_rc 1 "release-data with a host.conf value that is not a plain name" st qa release-data
+expect_out "release-data: FROM_IMAGE: .*invalid APP_CONTAINER" "host.conf value refused, never evaluated"
+mv "$T/host.conf" "$ST_OPS_KIT/host.conf"
+expect_rc 2 "release-data takes no arguments" st qa release-data x
+expect_rc 2 "release-data needs a known key" st other release-data
+rm -f "$T/st-extra.sh" "$tok" "$ST_OPS_KIT/host.conf"
 conf on
 
 # ── install.sh grants nothing (static) ──

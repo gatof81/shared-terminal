@@ -29,6 +29,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | Verbo | Efecto | Aprobación |
 | --- | --- | --- |
 | `help`, `status` | commit del kit, `app` desplegado, último pedido y su estado | no |
+| `release-data` | el bloque `CLAVE=valor` de los datos de una release, leído del host (ver abajo); no escribe nada | no |
 | `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
 | `request-text <id>` | los bytes exactos del pedido | no |
 | `preflight <id> [<mensaje>]` | `01 --release-file <ruta absoluta de esos datos>`, una vez; registra su `LOG` | no |
@@ -47,6 +48,65 @@ pedir (su salida queda en `steps/<paso>.busy-<epoch>.out`). Un resultado descono
 cada paso llega tal cual (más la línea `RESULT`) y el código de salida del verbo es el del kit; un paso sin línea
 `RESULT` es FAIL. `07-mint-ui-token.sh`, rollback, `.env`, flags, imagen de sesión, recreaciones y cambios del kit
 no tienen verbo.
+
+### `release-data`: los datos de la release, sin pedírselos a nadie
+
+`ssh st-ops release-data` (sin argumentos; corre también con `WRITE_VERBS=off`) imprime un bloque que se pega
+tal cual en `rNN.conf`: primero las claves de los datos de la release (las de r30/r31.conf: `FROM`, `FROM_IMAGE`,
+`P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256`, `LEDGER_VERSION`, `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`,
+`PINS_STALE`, `PINS_EXCEPTIONS_SHA256`, en ese orden), después el resto como comentarios (`# KIT_HEAD=…`,
+`# LOCAL_BACKUPS=…`), que son para el operador y ningún parser de datos lee. Un dato que no se pudo leer sale
+`CLAVE=unknown` (o `# CLAVE=unknown`) con el motivo en stderr (`release-data: CLAVE: …`), y cualquiera de los dos
+grupos deja el verbo en exit 1; nunca se completa ni se adivina. Cada método es el del kit (`a48f511`, respuesta de
+A en [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282)), con menos permiso donde
+da lo mismo.
+
+Del `host.conf` del kit (`/root/st-deploy-kit/host.conf`) se leen `ST_DIR` y `APP_CONTAINER`, como `st-ops.conf`:
+por regex, nunca con `source`, y solo valores simples (ruta absoluta; nombre de contenedor).
+
+| Clave | Cómo se obtiene | Confirmado por A |
+| --- | --- | --- |
+| `KIT_HEAD` | `git rev-parse HEAD` de `/root/st-deploy-kit` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `FROM_IMAGE` | `docker inspect APP_CONTAINER` → `.Image` (y que esté corriendo) | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | `<LOG>/new-image-dist-all.txt` del último pedido `closed done` (el LOG que st-ops registró en su `log`): ruta, líneas, sha256. Cuenta el `closed` ya escrito: `release-data` no hace `settle`, así que un pedido cuya aceptación terminó pero que nadie consultó después todavía no cuenta — correr `status` (o `result <id>`) antes | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `P_DIST_MATCHES_RUNNING` | `yes`/`no`: `cd /app && find dist -type f \| LC_ALL=C sort \| xargs sha256sum` (el comando de 04 y 01) sobre la raíz del contenedor en `/proc/<pid>/root`, sin exec, comparado byte a byte con ese archivo | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `FROM` | `git rev-parse HEAD` de `ST_DIR` (`-c safe.directory=…`), solo si `HEAD` es el `target` de ese pedido `closed done` y `P_DIST_MATCHES_RUNNING=yes`: eso prueba qué corre. Sin `git status`: en VM100 el 04 del kit deja `.git/index` de root 0600 y el dueño no lo puede leer | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `LEDGER_VERSION` | `max(version)` de `schema_migrations` por el backend que corre (ve el WAL): `docker exec <app> node -e …` con `node:sqlite` en `readOnly`, solo `.all()`, sin PRAGMA (el kit usa el `dbQuery` del backend, una conexión que escribe: misma respuesta). Como 01, exige máximo == cantidad de filas | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `DB_BYTES`, `DB_WAL_BYTES` | `stat` de `docker exec <app> printenv DB_PATH` (misma ruta dentro y fuera en este host) y su `-wal`. Nunca el `Env` de `docker inspect`: trae secretos | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | `docker exec <app> node dist/imagePinsCli.js status` = `npm run images:pins -- status` (el gate, solo lectura, con el modo nombrado: nunca `pin` ni `prune`); armado como `pins_summary` del kit: `PINS_STALE` = los 12 primeros caracteres del `containerId` de cada excepción obsoleta, ordenados, o `none`. NO-GO es un dato | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `PINS_EXCEPTIONS_SHA256` | sha256 de `$WR/.st-image-pins/exceptions.json` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `WORKSPACE_ROOT_FREE_BYTES`, `WORKSPACE_ROOT_SIZE_BYTES` | `df` de `$WR` = origen del montaje del contenedor en `/var/shared-terminal/workspaces` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `LOCAL_BACKUPS` | `<nombre>:v<schemaVersion>` de cada `$WR/.backups/<nombre>/manifest.json` (sin `st-control-*`, que no son backups); `no-manifest` = sin terminar; ninguno = `none` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `GITHUB_AUTH`, `GITHUB_QUOTA_REMAINING`, `GITHUB_QUOTA_LIMIT`, `GITHUB_QUOTA_RESET` | `/rate_limit` (no gasta cuota) por la vía que usa st-ops: `token` o `public` | — |
+
+Solo lectura: no escribe en `/var/lib/st-ops` (lee el `closed` de cada pedido tal como está, sin `settle`), no crea
+pedidos, no cambia contenedores ni imágenes, no construye nada (`db:migrate-check` no está). Docker: un `inspect`
+del contenedor y tres `exec` fijos (`printenv DB_PATH`, el gate, el ledger). git en `ST_DIR`: sin locks opcionales
+(un solo comando, `rev-parse HEAD`, que no lee el índice), sin configuración de sistema ni global, `core.fsmonitor=false`, entorno limpio
+(`env -i`), y **con el uid/gid del dueño de `ST_DIR`** (`setpriv --reuid --regid --clear-groups`; en VM100 es el usuario
+del host): lo que su `.git/config` pueda ejecutar corre con sus privilegios, nunca como root. `ST_DIR`, `.git` y
+`.git/config` no son enlaces y tienen el mismo dueño; si ese dueño es root, además nadie más puede escribirlos. Sin
+`setpriv`, o si no logra bajar, `FROM=unknown`: nunca se cae a correr git como root.
+
+### El token de GitHub (opcional)
+
+Sin token, `propose` y `release-data` usan la API pública: 60 pedidos por hora por IP, compartidos con todo el host.
+Si existe `/etc/st-ops/github-token`, st-ops manda `Authorization: Bearer …` (5000/h). El operador lo instala, una
+vez y a mano (`install.sh` no lo crea ni lo pisa):
+
+```
+sudo install -o root -g root -m 0600 /dev/null /etc/st-ops/github-token
+sudoedit /etc/st-ops/github-token     # una sola línea: el token (fine-grained, solo lectura, sin permisos)
+```
+
+- Tiene que ser un archivo regular (no un enlace) de root con permisos `0600` o `0400`, de una línea; si no, st-ops
+  se niega con `github: … rechazado: …` y no consulta GitHub (tampoco sin token).
+- El token llega a curl como archivo de cabeceras (`-H @/dev/fd/N`): nunca está en un argv (`ps`), en una variable
+  (`set -x`), en la salida, en el log ni en el estado de un pedido.
+- Un 401/403 con token es `github: token rechazado (HTTP …)`, distinto de `github: cuota agotada (…, se repone …)`;
+  no se reintenta sin token. La cuota se lee de las cabeceras `x-ratelimit-*` de la respuesta (`-D -`), no de
+  `-w %header{…}`: funciona con cualquier curl (`-H @archivo` pide ≥ 7.55, de 2017).
+- Para volver a la cuota pública: borrar el archivo. Para cambiarlo: reescribirlo (efecto en el siguiente verbo).
 
 ### Lo que se verifica antes de cada paso (preflight, approve, step y verify)
 
@@ -234,3 +294,12 @@ aprobación por chat), orden y un solo uso, datos y kit cambiados después de ap
 el LOG), `--exclude-message` (ajeno, de otro agente, identidad sin agente, paso que no lo admite), 07 inalcanzable,
 código de salida del kit, cierre por fallo (también desacoplado y sin línea `RESULT`), `cancel` después de pasos
 que escriben y su rechazo con un paso `RUNNING`, `verify` sobre un pedido cerrado o cancelado, la clave vieja `SIGNED_VERBS` rechazada, e `install.sh` que no concede nada.
+El token con un curl simulado: sin archivo (sin cabecera), con archivo (cabecera, fuera del argv, de la salida y de
+`set -x`), permisos abiertos, dos líneas o enlace (rechazo sin llamar a curl), token rechazado (un solo intento) y
+cuota pública agotada. `release-data` con un host simulado (docker falso, `/proc`, `host.conf`, checkout de git, base con la última
+migración solo en el WAL; el script del ledger corre de verdad con `node:sqlite` si la máquina lo tiene): el bloque
+completo, que no escribe nada (estado, host, LOGs, etc y kit idénticos; ni `-shm` junto a la base; solo el `inspect`
+y los tres exec; nunca el `Env`), que el script del ledger es de solo lectura, `PINS_STALE=none`, el dist `yes`/`no`,
+y cada dato ilegible ⇒ `unknown` con motivo y exit 1 (excepciones, checkout adelante
+del último pedido o escribible por otros, dist ilegible, ledger con huecos o ilegible, gate roto, app detenida, sin
+`host.conf` o con un valor que no es simple, token rechazado o mal instalado).
