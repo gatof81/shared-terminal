@@ -609,7 +609,7 @@ st_dir_runas() {
 	"${GIT_RUNAS[@]}" true 2>/dev/null || { RUNAS_WHY="setpriv could not drop to uid $uid gid $gid: git not run"; return 1; }
 }
 # git on the deployed checkout, read-only, as GIT_RUNAS: a clean environment (fixed PATH, no HOME), no optional
-# locks (status does not refresh the index), no system/global config, no fsmonitor.
+# locks, no system/global config, no fsmonitor.
 git_st() {
 	"${GIT_RUNAS[@]}" env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C \
 		GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
@@ -673,14 +673,14 @@ verb_release_data() {
 		for k in P_DIST_FILE P_DIST_LINES P_DIST_SHA256 P_DIST_MATCHES_RUNNING; do rd_unknown "$k" "no request closed done"; done
 	fi
 
-	# FROM: HEAD of the deployed checkout (host.conf ST_DIR), read as its owner (st_dir_runas), only if it is clean,
-	# is the target of the last request closed done, and that request's dist is the one running.
-	local head st
+	# FROM: HEAD of the deployed checkout (host.conf ST_DIR), read as its owner (st_dir_runas), only if it is the
+	# target of the last request closed done and that request's dist is the one running — which proves what runs.
+	# No `git status`: on VM100 the kit's 04 runs git as root with umask 077, so .git/index is root's 0600 and the
+	# owner cannot read it; rev-parse HEAD needs no index.
+	local head
 	if [[ -z $ST_DIR ]]; then rd_unknown FROM "$HOST_WHY"
 	elif ! st_dir_runas; then rd_unknown FROM "$RUNAS_WHY"
 	elif ! head=$(git_st rev-parse HEAD 2>/dev/null) || ! is_sha "$head"; then rd_unknown FROM "cannot read HEAD of $ST_DIR"
-	elif ! st=$(git_st status --porcelain 2>/dev/null); then rd_unknown FROM "git status failed in $ST_DIR"
-	elif [[ -n $st ]]; then rd_unknown FROM "$ST_DIR is not clean ($(wc -l <<<"$st") path(s) changed or untracked)"
 	elif [[ $head != "$target" ]]; then rd_unknown FROM "HEAD of $ST_DIR (${head:0:12}) is not the target of the last request closed done (${target:0:12})"
 	elif [[ $dist != yes ]]; then rd_unknown FROM "the running dist is not proven to be that request's (P_DIST_MATCHES_RUNNING=${dist:-unknown})"
 	else rd_put FROM "$head"; fi

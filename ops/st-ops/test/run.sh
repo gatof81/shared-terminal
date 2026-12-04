@@ -908,13 +908,12 @@ rd_case() {
 mv "$H/ws/.st-image-pins/exceptions.json" "$T/exc.json"
 rd_case "exceptions file missing" PINS_EXCEPTIONS_SHA256 "no .*exceptions.json"
 mv "$T/exc.json" "$H/ws/.st-image-pins/exceptions.json"
-# FROM: root's, clean, the last done request's target, and that request's dist running — else unknown.
-echo 'changed' >"$H/co/backend/x.ts"
-rd_case "dirty checkout" FROM "is not clean"
-git -C "$H/co" checkout -q -- backend/x.ts
-touch "$H/co/untracked"
-rd_case "untracked file in the checkout" FROM "is not clean"
-rm "$H/co/untracked"
+# FROM: the last done request's target, and that request's dist running — else unknown. No git status: an index
+# the reader cannot open (VM100: the kit's 04 leaves .git/index root's 0600) still gives FROM.
+chmod 000 "$H/co/.git/index"
+expect_rc 0 "release-data with an unreadable index" st qa release-data
+expect_out "^FROM=$co_head$" "unreadable index: FROM still read"
+chmod 0644 "$H/co/.git/index"
 git -C "$H/co" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
 rd_case "checkout ahead of the last done request" FROM "is not the target of the last request closed done"
 git -C "$H/co" reset -q --hard "$co_head"
@@ -949,7 +948,7 @@ expect_out "^FROM=$co_head$" "another owner: FROM read"
 sp='^--reuid=1234 --regid=1234 --clear-groups -- '
 gitenv='env -i PATH=[^ ]+ HOME=/nonexistent LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c safe.directory=[^ ]+ -c core.fsmonitor=false -C [^ ]+ '
 grep -qE "${sp}true$" "$T/setpriv.log" && grep -qE "${sp}${gitenv}rev-parse HEAD$" "$T/setpriv.log" &&
-	grep -qE "${sp}${gitenv}status --porcelain$" "$T/setpriv.log" && [[ $(wc -l <"$T/setpriv.log") == 3 ]] &&
+	[[ $(wc -l <"$T/setpriv.log") == 2 ]] &&
 	ok || ko "git as the owner: $(cat "$T/setpriv.log")"
 touch "$T/setpriv-fail"
 rd_case "setpriv cannot drop" FROM "setpriv could not drop to uid 1234 gid 1234"
