@@ -195,6 +195,9 @@ export function topicPage(
 		linkNote.hidden = true;
 		search.close(false);
 	}
+	// A reveal is for the visit it was asked in: one left behind by another
+	// topic would fire on a later plain visit (#979 review).
+	if (pendingReveal && pendingReveal.cid !== conversationId) pendingReveal = null;
 	pid = projectId;
 	cid = conversationId;
 	back.href = projectRouteHash({ projectId });
@@ -316,6 +319,10 @@ export function repaintTopic(): void {
 
 /** Off screen: stop following (DOM and state kept for a quick return). */
 export function suspendTopic(): void {
+	// Left before its feed was read: a later plain visit must not jump to it
+	// (or say «Ese mensaje ya no está…»). Not in topicPage: the link's own
+	// address replacement re-enters it without a messageId.
+	pendingReveal = null;
 	thread.close();
 }
 

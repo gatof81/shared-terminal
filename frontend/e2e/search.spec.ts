@@ -227,6 +227,33 @@ test.describe("a link to a message", () => {
 		await expect(page.locator(`${ROOT} .ps-link-note`)).toBeHidden();
 	});
 
+	test("a link left before its topic loaded does not jump on a later plain visit", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		await app.login("alice", `#/projects/${HZ}`);
+		// The link's page is held until the person has gone elsewhere.
+		let release = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		await page.route(/\/conversations\/[^/]+\/feed\?.*around=/, async (route) => {
+			await held;
+			await route.fallback();
+		});
+		await page.goto(`/${topic(CONV_IDS.ci)}/m/999999`);
+		await expect(page).toHaveURL(new RegExp(`${topic(CONV_IDS.ci)}$`));
+		await page.goto(`/#/projects/${HZ}`);
+		release();
+		await page.goto(`/${topic(CONV_IDS.ci)}`);
+		await expect(page.locator(THREAD)).toContainText("bajalo sin perder cobertura");
+		// Long enough for a stale reveal's frame and its answer.
+		await page.waitForTimeout(500);
+		await expect(page.locator(`${ROOT} .ps-link-note`)).toBeHidden();
+	});
+
 	test("«Copiar enlace» copies the whole address", async ({ app, backend, page, context }) => {
 		test.skip(app.mobile, "the clipboard permission is the desktop project's");
 		await context.grantPermissions(["clipboard-read", "clipboard-write"]);
