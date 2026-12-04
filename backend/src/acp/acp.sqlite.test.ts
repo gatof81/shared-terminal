@@ -6132,7 +6132,21 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 		});
 	});
 
-	it("reads go by index: one range per agent on idx_agent_messages_finished", async () => {
+	it("past the cap the oldest are cut: truncated, and `from` is the oldest row kept", async () => {
+		const { AcpMetrics } = await import("./metrics.js");
+		const r = await new AcpMetrics(3).forOwner(MO, "24h", undefined, now);
+		expect(r.truncated).toBe(true);
+		// The three newest finished: 9 min (suelto), 28 and 40 min ago (medidor).
+		expect(r.from).toBe(at(40 * MIN));
+		expect(r.agents.map((a) => [a.agent, a.finished])).toEqual([
+			["medidor", 2],
+			["suelto", 1],
+		]);
+		const whole = await new AcpMetrics().forOwner(MO, "24h", undefined, now);
+		expect(whole).toMatchObject({ truncated: false, from: at(DAY) });
+	});
+
+	it("reads go by index: one range of the owner's on idx_agent_messages_finished", async () => {
 		const got: Array<{ sql: string; params: unknown[] }> = [];
 		captured = got;
 		try {
@@ -6151,11 +6165,10 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 		if (process.env.PLAN_DUMP)
 			for (const p of plans) console.log(`${p.sql}\n  ${p.plan.join("\n  ")}\n`);
 		const msgs = plans.filter((p) => /FROM agent_messages/.test(p.sql));
-		expect(msgs).toHaveLength(2);
-		for (const p of msgs)
-			expect(p.plan).toEqual([
-				"SEARCH agent_messages USING INDEX idx_agent_messages_finished (owner_user_id=? AND to_id=? AND finished_at>? AND finished_at<?)",
-			]);
+		expect(msgs).toHaveLength(1);
+		expect(msgs[0].plan).toEqual([
+			"SEARCH agent_messages USING INDEX idx_agent_messages_finished (owner_user_id=? AND finished_at>? AND finished_at<?)",
+		]);
 		const bad = plans.flatMap((p) =>
 			p.plan
 				.filter((l) => /^SCAN (?!json_each\b|CONSTANT ROW$)/.test(l))

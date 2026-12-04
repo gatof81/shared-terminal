@@ -7,10 +7,12 @@
  * Deliberately nothing the provider does not send: no money, no quota or
  * subscription limit, no estimate. A counter no message reported is absent,
  * never 0; `reported`/`missing` say how many messages carried usage at all.
- * Two token sources are kept apart because they measure different things:
- * `mainLoop` sums each prompt's `usage` (the agent's own loop), `byModel`
- * sums `_meta.quota.model_usage`, which also counts subagents and compaction
- * and so adds up to more. ("quota" is only the adapter's name for that field:
+ * Two token sources are kept apart because they measure different things
+ * and must never be added together: `mainLoop` sums each prompt's `usage`
+ * (the agent's main loop only), `byModel` sums `_meta.quota.model_usage`
+ * (every model the run used, subagents and compaction included, so its
+ * totals overlap and exceed `mainLoop`'s). Neither `totalTokens` nor
+ * `reasoningOutputTokens` is reported. ("quota" is only the adapter's name for that field:
  * processed tokens, not a limit — the word never reaches this response.)
  *
  * What is instantaneous (queue, busy slots, an open question) is `/agents`'.
@@ -24,8 +26,11 @@
  * (`failed` + `cancelled_at`) is its own state and enters no time or token
  * figure: it may never have run.
  *
- * One indexed range per agent (v41 `idx_agent_messages_finished`), at most
- * ROW_CAP rows in all (then `truncated`: the agents after the cut read none); the aggregation is in JS: SQLite has no
+ * One indexed range of the owner's finished messages (v41
+ * `idx_agent_messages_finished`), newest first, at most ROW_CAP rows (then
+ * `truncated`, and `from` is the oldest row kept, not the window's start);
+ * rows of agents not asked for (another project, a deleted agent) are
+ * dropped in JS; the aggregation is in JS: SQLite has no
  * percentile, and the per-model JSON is clearer to sum here than in SQL.
  */
 
@@ -168,6 +173,8 @@ function addUsage(raw: string, main: Tokens, models: Map<string, { n: number } &
 }
 
 export class AcpMetrics {
+	constructor(private readonly rowCap = ROW_CAP) {}
+
 	async forOwner(
 		ownerUserId: string,
 		window: MetricsWindow,
@@ -185,31 +192,25 @@ export class AcpMetrics {
 			)
 		).results.map((a) => a.name);
 		if (!agents.length) return { window, from, to, truncated: false, agents: [] };
-		// One statement per agent (as AcpAgents.messages, one per source): a
-		// `to_id IN (…)` list made the planner skip-scan the owner column.
-		// `finished_at IS NOT NULL` names the partial index's condition; newest
-		// first so that, past the cap, it is the oldest that are cut.
-		const rows: Row[] = [];
-		let truncated = false;
-		for (const name of agents) {
-			const room = ROW_CAP - rows.length;
-			const got = (
-				await dbQuery<Row>(
-					`SELECT to_id, state, attempts, created_at, started_at, finished_at, cancelled_at, usage_json
-					 FROM agent_messages INDEXED BY idx_agent_messages_finished
-					 WHERE owner_user_id = ? AND to_id = ? AND finished_at IS NOT NULL
-						AND finished_at >= ? AND finished_at <= ? AND state IN ('done', 'failed', 'uncertain')
-					 ORDER BY finished_at DESC LIMIT ?`,
-					[ownerUserId, name, from, to, room + 1],
-				)
-			).results;
-			if (got.length > room) {
-				truncated = true;
-				got.length = room;
-			}
-			rows.push(...got);
-			if (truncated) break;
-		}
+		// One range of the owner's finished messages (v41), newest first so
+		// that past the cap it is the oldest that are cut; the agent (and so
+		// the project) is filtered here, over a window already bounded.
+		// `finished_at IS NOT NULL` names the partial index's condition.
+		const rows = (
+			await dbQuery<Row>(
+				`SELECT to_id, state, attempts, created_at, started_at, finished_at, cancelled_at, usage_json
+				 FROM agent_messages INDEXED BY idx_agent_messages_finished
+				 WHERE owner_user_id = ? AND finished_at IS NOT NULL AND finished_at >= ? AND finished_at <= ?
+					AND state IN ('done', 'failed', 'uncertain')
+				 ORDER BY finished_at DESC LIMIT ?`,
+				[ownerUserId, from, to, this.rowCap + 1],
+			)
+		).results;
+		const truncated = rows.length > this.rowCap;
+		if (truncated) rows.length = this.rowCap;
+		// Cut: what the figures cover starts at the oldest row kept, not at
+		// the window asked for.
+		const covered = truncated ? rows[rows.length - 1].finished_at : from;
 
 		type Acc = {
 			m: AgentMetrics;
@@ -257,7 +258,7 @@ export class AcpMetrics {
 		}
 		return {
 			window,
-			from,
+			from: covered,
 			to,
 			truncated,
 			agents: [...acc.values()].map((a) => ({

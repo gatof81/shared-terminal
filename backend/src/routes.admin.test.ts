@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 /**
  * routes.admin.test.ts — GET /api/admin/stats route tests for #241.
  *
@@ -68,6 +69,7 @@ const dbStubs = vi.hoisted(() => ({
 	// counter behaviour is exercised in `db.test.ts`.
 	getDbCallsSinceBoot: vi.fn(() => 0),
 	getWalBytes: vi.fn(async () => 4096),
+	getDbFileBytes: vi.fn(async () => 81920),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -81,6 +83,7 @@ let server: http.Server | null = null;
 let baseUrl = "";
 
 afterEach(async () => {
+	vi.unstubAllEnvs();
 	if (server) {
 		await new Promise<void>((resolve, reject) => {
 			server?.close((e) => (e ? reject(e) : resolve()));
@@ -176,6 +179,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 	});
 
 	it("returns the typed stats shape with bootedAt / uptimeSeconds / sessions.byStatus + subsystem counters (#241b)", async () => {
+		vi.stubEnv("WORKSPACE_ROOT", tmpdir());
 		const countByStatus = vi.fn(async () => ({
 			running: 3,
 			stopped: 2,
@@ -205,8 +209,10 @@ describe("GET /api/admin/stats (#241a)", () => {
 			};
 			db: {
 				callsSinceBoot: number;
+				fileBytes: number | null;
 				walBytes: number | null;
 			};
+			disk: { freeBytes: number; totalBytes: number } | null;
 			resources: {
 				runningCount: number;
 				statsAvailable: number;
@@ -265,8 +271,13 @@ describe("GET /api/admin/stats (#241a)", () => {
 		});
 		expect(body.db).toEqual({
 			callsSinceBoot: 0,
+			fileBytes: 81920,
 			walBytes: 4096,
 		});
+		// The workspace root's filesystem (stubbed to the OS temp dir).
+		expect(body.disk?.totalBytes).toBeGreaterThan(0);
+		expect(body.disk?.freeBytes).toBeGreaterThanOrEqual(0);
+		expect(body.disk?.freeBytes).toBeLessThanOrEqual(body.disk?.totalBytes ?? 0);
 		// #270: resources block is always present. Empty list of running
 		// sessions → all totals zero, but the `limits` block still
 		// surfaces the per-session min/max/default the form needs.
@@ -283,6 +294,14 @@ describe("GET /api/admin/stats (#241a)", () => {
 			maxPidsLimit: 8192,
 			defaultPidsLimit: 1024,
 		});
+	});
+
+	it("disk is null when WORKSPACE_ROOT can't be read (never a 500)", async () => {
+		vi.stubEnv("WORKSPACE_ROOT", "/nonexistent/st-workspaces");
+		await spinUp(vi.fn(async () => ({ running: 0, stopped: 0, terminated: 0, failed: 0 })));
+		const res = await fetch(`${baseUrl}/api/admin/stats`);
+		expect(res.status).toBe(200);
+		expect((await res.json()).disk).toBeNull();
 	});
 
 	it("returns 403 when requireAdmin denies the request (non-admin user)", async () => {
