@@ -770,7 +770,8 @@ button.acp-rs-check {
 		min-height: 44px;
 	}
 }
-.acp-inbox-tab[aria-selected="true"] {
+.acp-inbox-tab[aria-selected="true"],
+.acp-inbox-tab[aria-pressed="true"] {
 	background: var(--c-bg);
 	color: var(--c-text);
 	font-weight: 600;

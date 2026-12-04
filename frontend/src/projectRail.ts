@@ -39,7 +39,7 @@ import { projectName, projects } from "./projectDirectory.js";
 import { paintProjectSignals, projectSignals } from "./projectSignals.js";
 import { offered, openRecent, recentItem } from "./recentsView.js";
 import { pruneRecents } from "./recentTopics.js";
-import { navigateProject, projectRouteHash } from "./router.js";
+import { navigateMetrics, navigateProject, projectRouteHash } from "./router.js";
 import { icon } from "./taskIcons.js";
 import { summaryText } from "./taskModel.js";
 import { el, syncChildren } from "./ui.js";
@@ -1065,12 +1065,14 @@ function openSelector(): void {
 			{ id: "new", label: "+ Proyecto nuevo", sepBefore: true },
 			{ id: "rename", label: "Renombrar…" },
 			{ id: "settings", label: "Ajustes del proyecto" },
+			{ id: "metrics", label: "Métricas de los agentes" },
 			{ id: "archive", label: "Archivar proyecto…", kind: "danger", sepBefore: true },
 		],
 		onPick: (id) => {
 			if (id === "new") a.newProject();
 			else if (id === "rename") a.renameProject(current);
 			else if (id === "settings") a.projectSettings(current);
+			else if (id === "metrics") navigateMetrics({ period: "7d", project: current });
 			else if (id === "archive") a.archiveProject(current);
 			else if (id.startsWith("r:")) {
 				const e = recent[Number(id.slice(2))];

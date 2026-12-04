@@ -43,5 +43,7 @@
 @import "./search.css";
 /* Resumen (#148): a page over the session, or the wide empty area. */
 @import "./overview.css";
+/* The agents' metrics (#148): on Resumen's page frame. */
+@import "./metrics.css";
 /* Motion (#123, DESIGN.md §12): last, over every surface it animates. */
 @import "./motion.css";

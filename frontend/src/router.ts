@@ -339,6 +339,60 @@ export function isOverviewAddress(): boolean {
 	return window.location.hash === OVERVIEW_HASH;
 }
 
+// ── Métricas (#148) ─────────────────────────────────────────────────────────
+
+/**
+ * `#/metrics?period=24h|7d|30d[&project=<pid>]`: the agents' metrics, a page
+ * over the session like Resumen. The period and the project live in the
+ * address (written in place when they change).
+ */
+export type MetricsPeriod = "24h" | "7d" | "30d";
+export const METRICS_PERIODS: readonly MetricsPeriod[] = ["24h", "7d", "30d"];
+export interface MetricsRoute {
+	period: MetricsPeriod;
+	project: string | null;
+}
+
+export function parseMetricsRoute(hash: string): MetricsRoute | null {
+	const m = /^#\/metrics(?:\?(.*))?$/.exec(hash);
+	if (!m) return null;
+	const q = new URLSearchParams(m[1] ?? "");
+	const p = q.get("period");
+	const period = (METRICS_PERIODS as readonly string[]).includes(p ?? "")
+		? (p as MetricsPeriod)
+		: "7d";
+	const project = q.get("project");
+	return { period, project: project ? project : null };
+}
+
+export function metricsHash(r: MetricsRoute): string {
+	const q = new URLSearchParams({ period: r.period });
+	if (r.project) q.set("project", r.project);
+	return `#/metrics?${q.toString()}`;
+}
+
+export function isMetricsAddress(): boolean {
+	return parseMetricsRoute(window.location.hash) !== null;
+}
+
+/** Show the metrics: a new entry (Back returns), or in place (`replace`: a filter changed). */
+export function navigateMetrics(r: MetricsRoute, opts: { replace?: boolean } = {}): void {
+	const hash = metricsHash(r);
+	if (window.location.hash === hash) return;
+	const url = bare() + hash;
+	if (opts.replace) history.replaceState(history.state, "", url);
+	else {
+		historyNav = false;
+		history.pushState({ st: { n: depth() + 1 } }, "", url);
+	}
+	for (const l of writeListeners) l();
+}
+
+/** Resumen or the metrics: an app page over the session (not a session's, not a project's). */
+export function isAppPageAddress(): boolean {
+	return isOverviewAddress() || isMetricsAddress();
+}
+
 let overviewFromHome = false;
 /** Whether the last `#/overview` pushed was pushed from the home's address. */
 export function overviewPushedFromHome(): boolean {
@@ -422,7 +476,7 @@ export function navigate(route: Route | null, opts: { replace?: boolean } = {}):
 	// reading for that session. `current` still follows, so leaving the
 	// page lands on the session as it is now. A push is a choice the
 	// person made (a view) and leaves the page.
-	if (opts.replace && (projectPageShown() || isOverviewAddress())) return;
+	if (opts.replace && (projectPageShown() || isAppPageAddress())) return;
 	// The phone's home (the list) the same way: only the person's choice
 	// leaves it (a push, `leaveHome` in viewSwitch.ts) — a poll re-opening
 	// the session underneath must not take the list away.
@@ -447,7 +501,7 @@ export function isHomeAddress(): boolean {
 	return (
 		readRoute() === null &&
 		readProjectRoute() === null &&
-		!isOverviewAddress() &&
+		!isAppPageAddress() &&
 		!window.location.hash.startsWith("#session=")
 	);
 }
@@ -462,7 +516,7 @@ export function isUnknownAddress(): boolean {
 		window.location.hash.startsWith("#/") &&
 		readRoute() === null &&
 		readProjectRoute() === null &&
-		!isOverviewAddress()
+		!isAppPageAddress()
 	);
 }
 
@@ -605,7 +659,7 @@ export function onRoute(listener: Listener): void {
 function emit(source: RouteSource): void {
 	// A project page went up over the session: nothing for the session's
 	// listeners, and `current` keeps naming the session underneath.
-	if (projectRoutesOn && (readProjectRoute() !== null || isOverviewAddress())) return;
+	if (projectRoutesOn && (readProjectRoute() !== null || isAppPageAddress())) return;
 	const route = readRoute();
 	// Our own writes (navigate) set `current` first; a Back/Forward lands
 	// on an entry we wrote earlier and must be applied even though its

@@ -188,6 +188,13 @@ test.describe("accessibility — axe on the main views", () => {
 		}
 	});
 
+	test("Métricas, with a model's detail open", async ({ app, page }) => {
+		await app.login("alice", "#/metrics?period=7d");
+		await page.locator(".mx-models-btn").first().click();
+		await expect(page.locator(".mx-models")).toBeVisible();
+		await expectClean(page, "Métricas");
+	});
+
 	test("sidebar tree and a project page", async ({ app, backend, page }) => {
 		backend.enableProjects();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);

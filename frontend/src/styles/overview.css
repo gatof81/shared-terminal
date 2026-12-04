@@ -6,10 +6,13 @@
 /* The page, over the session: its siblings turn visibility:hidden — never
    display:none (INV-2): the terminal keeps its box, no resize is sent. */
 body.overview-on #terminal-area > :not(#overview-view),
-body.overview-on #actions-btn {
+body.overview-on #actions-btn,
+body.metrics-on #terminal-area > :not(#metrics-view),
+body.metrics-on #actions-btn {
   visibility: hidden;
 }
-#overview-view {
+#overview-view,
+#metrics-view {
   position: absolute;
   inset: 0;
   z-index: var(--z-page);
@@ -18,7 +21,8 @@ body.overview-on #actions-btn {
   background: var(--c-bg);
   color: var(--c-text);
 }
-#overview-view[hidden] {
+#overview-view[hidden],
+#metrics-view[hidden] {
   display: none;
 }
 #empty-state.ov-in-empty {
@@ -329,10 +333,12 @@ body.overview-on #actions-btn {
 /* ── Phone ── */
 @media (max-width: 768px) {
   /* The header row: ‹ Resumen, in the session bar's place (no ☰ beside it). */
-  body.overview-on header #terminal-toolbar {
+  body.overview-on header #terminal-toolbar,
+  body.metrics-on header #terminal-toolbar {
     display: none !important;
   }
-  body.overview-on header #sidebar-toggle {
+  body.overview-on header #sidebar-toggle,
+  body.metrics-on header #sidebar-toggle {
     display: none;
   }
   .ov-page {
@@ -340,7 +346,8 @@ body.overview-on #actions-btn {
     padding: var(--s-3) var(--s-4) var(--s-5);
   }
   /* The header says «Resumen»: the page's own title stays for a screen reader. */
-  #overview-view .ov-title {
+  #overview-view .ov-title,
+  #metrics-view .ov-title {
     position: absolute;
     width: 1px;
     height: 1px;

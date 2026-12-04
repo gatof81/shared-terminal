@@ -527,6 +527,13 @@ export class MockBackend {
 	/** The ACP fixtures were seeded (`enableAcp`, called by the constructor). */
 	acp = false;
 	acpAgents: MockAcpAgent[] = [];
+	/** GET /acp/metrics answers after this many ms (a change of period in course). */
+	metricsDelayMs = 0;
+	/** What GET /acp/metrics answers (#148); a test may replace it. */
+	metrics: (window: "24h" | "7d" | "30d", project: string | null) => Record<string, unknown> = (
+		window,
+		project,
+	) => this.defaultMetrics(window, project);
 	/** GET /acp/agents: an optional delay before each answer. */
 	acpAgentsDelayMs = 0;
 	acpMessages: MockAcpMessage[] = [];
@@ -2581,6 +2588,13 @@ export class MockBackend {
 			await json(200, this.acpWorks);
 			return true;
 		}
+		if (path === "/acp/metrics" && method === "GET") {
+			const q = new URL(req.url()).searchParams;
+			const window = (q.get("window") ?? "7d") as "24h" | "7d" | "30d";
+			if (this.metricsDelayMs) await new Promise((r) => setTimeout(r, this.metricsDelayMs));
+			await json(200, this.metrics(window, q.get("project")));
+			return true;
+		}
 		// Emptying the Archive (#13): what is in course stays (the backend keeps whole chains).
 		const empty = /^\/acp\/(agents|projects)\/([^/]+)\/archive$/.exec(path);
 		if (empty && method === "DELETE") {
@@ -3545,6 +3559,90 @@ export class MockBackend {
 			rows: 40,
 			createdAt: s.createdAt,
 			lastConnectedAt: null,
+		};
+	}
+
+	/**
+	 * #148's contract, deterministic: in 24 h nothing finished; in 7 / 30 days
+	 * @arq has many messages with partial tokens and two models, @dev three
+	 * («pocos datos»), with no usage, and @solo none.
+	 */
+	private defaultMetrics(window: "24h" | "7d" | "30d", project: string | null) {
+		const days = window === "24h" ? 1 : window === "7d" ? 7 : 30;
+		const k = window === "30d" ? 4 : 1;
+		const none = { n: 0, p50: null, max: null };
+		const agents = this.acpAgents
+			.filter((a) => !project || a.projectId === project)
+			.map((a) => {
+				if (window === "24h" || a.name === "solo")
+					return {
+						agent: a.name,
+						finished: 0,
+						failed: 0,
+						uncertain: 0,
+						waitMs: none,
+						durationMs: none,
+						busyMs: 0,
+						tokens: { reported: 0, missing: 0 },
+					};
+				if (a.name === "dev")
+					return {
+						agent: a.name,
+						finished: 3,
+						failed: 1,
+						uncertain: 0,
+						waitMs: { n: 3, p50: 2_000, max: 9_000 },
+						durationMs: { n: 3, p50: 95_000, max: 240_000 },
+						busyMs: 400_000,
+						tokens: { reported: 0, missing: 3 },
+					};
+				return {
+					agent: a.name,
+					finished: 186 * k,
+					failed: 4 * k,
+					uncertain: 2 * k,
+					waitMs: { n: 180 * k, p50: 12_000, max: 1_260_000 },
+					durationMs: { n: 186 * k, p50: 252_000, max: 6_720_000 },
+					busyMs: 6_720_000 * k,
+					tokens: {
+						reported: 180 * k,
+						missing: 6 * k,
+						input: { sum: 8_200_000 * k, n: 180 * k },
+						output: { sum: 410_000 * k, n: 180 * k },
+						cacheRead: { sum: 50_000_000 * k, n: 180 * k },
+						cacheWrite: { sum: 2_000_000 * k, n: 170 * k },
+						byModel: [
+							{ model: "claude-haiku-4-5", input: { sum: 2_100_000 * k, n: 40 * k } },
+							{
+								model: "claude-sonnet-5-5",
+								input: { sum: 6_100_000 * k, n: 180 * k },
+								output: { sum: 300_000 * k, n: 180 * k },
+								cacheRead: { sum: 50_000_000 * k, n: 180 * k },
+								cacheWrite: { sum: 2_000_000 * k, n: 170 * k },
+							},
+						],
+					},
+				};
+			});
+		const to = new Date(T0 + 1800_000);
+		const from = new Date(to.getTime() - days * 86_400_000);
+		const day = (i: number) =>
+			new Date(to.getTime() - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+		return {
+			window,
+			from: from.toISOString(),
+			to: to.toISOString(),
+			truncated: false,
+			agents,
+			...(window === "24h"
+				? {}
+				: {
+						days: Array.from({ length: days }, (_, i) => ({
+							date: day(i),
+							finished: agents.length ? ((i * 7) % 11) + 20 : 0,
+							failed: agents.length ? i % 3 : 0,
+						})),
+					}),
 		};
 	}
 

@@ -60,6 +60,8 @@ import {
 	claimHomeForOverview,
 	isHomeAddress,
 	isOverviewAddress,
+	metricsHash,
+	navigateMetrics,
 	navigateProject,
 	onAddressWrite,
 	overviewPushedFromHome,
@@ -573,8 +575,17 @@ function projectGroup(pid: string, team: readonly AcpAgentInfo[]): HTMLElement {
 			e.preventDefault();
 			navigateProject({ projectId: pid });
 		});
+		const metrics = el("a", "ov-link", "Métricas ›");
+		const mr = { period: "7d" as const, project: pid };
+		metrics.href = metricsHash(mr);
+		metrics.setAttribute("aria-label", `Métricas de ${projectName(pid) ?? "el proyecto"}`);
+		metrics.addEventListener("click", (e) => {
+			if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+			e.preventDefault();
+			navigateMetrics(mr);
+		});
 		const links = el("span", "ov-group-links");
-		links.append(open);
+		links.append(metrics, open);
 		h.append(t, pill, tasks, links);
 		const ul = el("ul", "ov-rows");
 		sec.append(h, ul);

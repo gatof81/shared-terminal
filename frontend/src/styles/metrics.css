@@ -1,0 +1,337 @@
+/* ── Métricas de los agentes (metricsView.ts, #148) ───────────────
+   The page frame is Resumen's (overview.css: `.ov-page`, the host over the
+   session); here only the table, the cards and the chart. Figures are
+   tabular and right-aligned; a time with no samples is «sin dato» in muted. */
+
+.mx-page {
+  max-width: 76rem;
+}
+.mx-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  margin: var(--s-4) 0 var(--s-2);
+}
+.mx-seg {
+  flex: 0 0 auto;
+  margin: 0;
+}
+.mx-seg .acp-inbox-tab {
+  flex: 0 0 auto;
+  padding: 0 var(--s-3);
+  font-size: var(--fs-s);
+}
+.mx-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+.mx-field[hidden] {
+  display: none;
+}
+.mx-project {
+  max-width: 22rem;
+}
+.mx-range,
+.mx-empty {
+  margin: 0 0 var(--s-3);
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+.mx-empty[hidden] {
+  display: none;
+}
+.mx-empty {
+  color: var(--c-text);
+  font-size: var(--fs-m);
+}
+.mx-stale {
+  color: var(--c-warn);
+}
+.mx-reread {
+  padding: 0 var(--s-1);
+}
+/* What is on screen while another period is read, or after a failed re-read. */
+.mx-body.is-stale {
+  opacity: 0.6;
+}
+.mx-sub {
+  display: block;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.mx-nodata {
+  color: var(--c-muted);
+}
+.mx-note {
+  margin: var(--s-4) 0 0;
+  max-width: 48rem;
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+
+/* The table (wide). */
+.mx-table-wrap {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.mx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.mx-table th,
+.mx-table td {
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--c-border-soft);
+  text-align: left;
+  vertical-align: top;
+}
+.mx-table .num {
+  text-align: right;
+}
+.mx-table thead th {
+  padding-top: 0;
+  padding-bottom: var(--s-1);
+  border-bottom-color: var(--c-border);
+  white-space: nowrap;
+}
+.mx-sort-btn {
+  padding: var(--s-1) 0;
+  border: 0;
+  background: none;
+  color: var(--c-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+th[aria-sort="ascending"] .mx-sort-btn,
+th[aria-sort="descending"] .mx-sort-btn {
+  color: var(--c-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .mx-sort-btn:hover {
+    color: var(--c-text);
+  }
+}
+.mx-sort-btn:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.mx-table tbody th {
+  font-weight: 400;
+  max-width: 16rem;
+}
+.mx-agent {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mx-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.mx-busy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 7rem;
+}
+.mx-bar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--c-border-soft);
+  overflow: hidden;
+}
+.mx-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--c-accent);
+}
+.mx-models-btn {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+}
+.mx-models-row td {
+  padding-top: 0;
+}
+.mx-models {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--radius-s);
+  background: var(--c-surface);
+  list-style: none;
+  font-size: var(--fs-s);
+  text-align: left;
+}
+.mx-models li + li {
+  margin-top: var(--s-1);
+}
+.mx-model-id {
+  font-family: var(--font-mono);
+  color: var(--c-text-2);
+}
+.mx-model-line {
+  color: var(--c-muted);
+}
+
+/* Messages per day: CSS bars, the errors' part at the bottom. */
+.mx-days {
+  margin: 0 0 var(--s-4);
+}
+.mx-days-cap {
+  margin-bottom: var(--s-2);
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.mx-days-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 5rem;
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--c-border);
+  list-style: none;
+}
+.mx-day {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  min-width: 0;
+  height: 100%;
+}
+.mx-day-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  border-radius: 2px 2px 0 0;
+  background: var(--c-accent);
+  overflow: hidden;
+}
+.mx-day-err {
+  display: block;
+  width: 100%;
+  background: var(--c-err);
+}
+.mx-days-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--s-1);
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+.mx-days-legend {
+  margin: var(--s-1) 0 0;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+.mx-key {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 2px;
+  vertical-align: baseline;
+}
+.mx-key-ok {
+  background: var(--c-accent);
+}
+.mx-key-err {
+  background: var(--c-err);
+}
+
+/* Cards (a phone): one per agent, term and value. */
+.mx-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mx-card {
+  padding: var(--s-3);
+  border: 1px solid var(--c-border-soft);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+}
+.mx-card-head {
+  margin-bottom: var(--s-2);
+}
+.mx-pairs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s-2) var(--s-3);
+  margin: 0;
+}
+.mx-pairs dt {
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+.mx-pairs dd {
+  margin: 0;
+  font-size: var(--fs-m);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.mx-pairs dt {
+  grid-column: 1;
+}
+.mx-pairs dd {
+  grid-column: 2;
+}
+.mx-card .mx-models {
+  margin-top: var(--s-2);
+}
+
+@media (max-width: 768px) {
+  .mx-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .mx-seg {
+    display: flex;
+  }
+  .mx-seg .acp-inbox-tab {
+    flex: 1;
+    min-height: 2.75rem;
+  }
+  .mx-field {
+    justify-content: space-between;
+  }
+  .mx-field select {
+    flex: 1;
+    max-width: none;
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+  .mx-models-btn {
+    min-height: 2.75rem;
+  }
+  /* ↻ keeps its 44 px on a line of its own height (no gap in the text). */
+  .mx-range {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.3em;
+  }
+  .mx-reread {
+    min-width: 2.75rem;
+    justify-content: center;
+  }
+}
