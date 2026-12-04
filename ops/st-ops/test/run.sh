@@ -728,15 +728,28 @@ expect_out "github: cuota agotada \(public, HTTP 403\), se repone 2026-12-04T" "
 rm -f "$T/gh-mode"
 
 # ── release-data ──
-# The host as the app container sees it: WORKSPACE_ROOT, DB_DIR and the container's root under a fake /proc.
+# The host: WORKSPACE_ROOT, DB_DIR, the app checkout (a root-owned git repo), and the container's root under a fake
+# /proc holding what the image copies verbatim from that checkout.
 H=$T/host
+CR=$H/proc/4242/root
 mkdir -p "$H/ws/.st-image-pins" "$H/ws/.backups/2026-12-04T08-17-01-759Z" "$H/ws/.backups/pre-r31-f490b59-x" "$H/db" \
-	"$H/proc/4242/root/app/dist/routes"
+	"$H/co/backend" "$H/co/acp-runtime/bin" "$H/co/acp-runtime/skills/coordinar" "$CR/app/dist" "$CR/acp-runtime"
+chmod 0755 "$H/co"
 echo '[{"containerId":"c1","imageId":"i1"}]' >"$H/ws/.st-image-pins/exceptions.json"
 echo '{"version":2,"schemaVersion":40}' >"$H/ws/.backups/2026-12-04T08-17-01-759Z/manifest.json"
-echo 'console.log(1)' >"$H/proc/4242/root/app/dist/index.js"
-echo 'x' >"$H/proc/4242/root/app/dist/routes/acp.js"
-# A live-like database: v1..v40 checkpointed in the main file, v41 only in the WAL (copied while the writer has it open).
+echo '{"name":"backend"}' >"$H/co/backend/package.json"
+echo '{"lockfileVersion":3}' >"$H/co/backend/package-lock.json"
+echo 'runner' >"$H/co/acp-runtime/runner.mjs"
+echo 'st' >"$H/co/acp-runtime/bin/st"
+echo 'skill' >"$H/co/acp-runtime/skills/coordinar/SKILL.md"
+echo 'not in the image' >"$H/co/acp-runtime/install.sh"
+git -C "$H/co" init -q && git -C "$H/co" add -A && git -C "$H/co" -c user.name=t -c user.email=t@t commit -q -m co
+co_head=$(git -C "$H/co" rev-parse HEAD)
+cp "$H/co/backend/package.json" "$H/co/backend/package-lock.json" "$CR/app/"
+(cd "$H/co" && cp --parents acp-runtime/runner.mjs acp-runtime/bin/st acp-runtime/skills/coordinar/SKILL.md "$CR/")
+echo 'compiled' >"$CR/app/dist/index.js"
+# A live-like database: v1..v40 checkpointed in the main file, v41 only in the WAL (copied while the writer has it
+# open). immutable=1 would read 40.
 python3 -I - "$H/db" <<'PY'
 import os, shutil, sqlite3, sys
 d = sys.argv[1]
@@ -749,17 +762,31 @@ con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 con.execute("INSERT INTO schema_migrations VALUES (41, 'm')")
 shutil.copy(src, os.path.join(d, "db.sqlite")); shutil.copy(src + "-wal", os.path.join(d, "db.sqlite-wal"))
 PY
+# The ledger exec runs the library's real script with a real node:sqlite when this machine has one (Node >= 22.5),
+# against a COPY of the fixture (as the container would see the file; the copy keeps the live fixture untouched);
+# else it answers from $T/ledger.out.
+if node -e 'require("node:sqlite")' 2>/dev/null; then real_node=1; else real_node=0; echo "note: no node:sqlite here, the ledger script is not run"; fi
 APP=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 IMG=sha256:6a3c0fd41e04e5b9663f8344a384badd8fc3209a5dda3f0f2537140b239aeea1
 cat >"$T/fakebin/docker" <<EOF
 #!/bin/bash
-printf '%s\n' "\$*" >>"$T/docker.log"
+# The first five words only: the ledger script (the sixth) spans lines; ledger.js keeps it.
+printf '%s\n' "\${*:1:5}" >>"$T/docker.log"
 case \$1 in
 ps) [[ -e $T/rd-noapp ]] || echo $APP ;;
-inspect) [[ \${*: -1} == $APP ]] || exit 1
-	echo "$IMG 4242 /var/run/docker.sock=/var/run/docker.sock /var/shared-terminal/workspaces=$H/ws /var/lib/shared-terminal/db=$H/db" ;;
-exec) [[ \$2 == $APP && \$3 == node && \$4 == dist/imagePinsCli.js && \$# == 4 ]] || exit 9
-	cat "$T/pins.json"; exit "\$(cat "$T/pins.rc" 2>/dev/null || echo 0)" ;;
+inspect) [[ \${*: -1} == $APP ]] && echo "$IMG 4242" ;;
+exec)
+	[[ \$2 == $APP ]] || exit 9
+	if [[ \$3 == node && \$4 == dist/imagePinsCli.js && \$# == 4 ]]; then
+		cat "$T/pins.json"; exit "\$(cat "$T/pins.rc" 2>/dev/null || echo 0)"
+	elif [[ \$3 == node && \$4 == --disable-warning=ExperimentalWarning && \$5 == -e && \$# == 6 ]]; then
+		printf '%s' "\$6" >"$T/ledger.js"
+		[[ -e $T/ledger-fail ]] && exit 1
+		if [[ $real_node == 1 ]]; then
+			rm -rf "$T/dbcopy"; mkdir "$T/dbcopy"; cp "$H/db/db.sqlite" "$H/db/db.sqlite-wal" "$T/dbcopy/"
+			DB_PATH=$T/dbcopy/db.sqlite node --disable-warning=ExperimentalWarning -e "\$6"
+		else echo "41 41"; fi
+	else exit 9; fi ;;
 *) exit 9 ;;
 esac
 EOF
@@ -773,40 +800,49 @@ EOF
 export RD_STATE=$T/state-rd
 mkdir -m 0700 "$RD_STATE"
 echo "ST_OPS_STATE=$RD_STATE ST_OPS_PROC=$H/proc" >"$T/st-extra.sh"
-rdreq() { # $1 = id, $2 = closed text ('' = none), $3 = target, $4 = LOG
+rdreq() { # $1 = id, $2 = closed text ('' = none), $3 = LOG
 	local d=$RD_STATE/requests/$1
 	mkdir -p "$d/steps"
-	printf 'st-ops kit request v1\nid: %s\nrelease: r31\ntarget: %s\n' "$1" "$3" >"$d/request.txt"
+	printf 'st-ops kit request v1\nid: %s\nrelease: r31\n' "$1" >"$d/request.txt"
 	[[ -n $2 ]] && echo "$2" >"$d/closed"
-	[[ -n $4 ]] && echo "$4" >"$d/log"
+	[[ -n $3 ]] && echo "$3" >"$d/log"
 	return 0
 }
 LOG31=$ST_OPS_LOG_BASE/st-deploy-r31-${three:0:7}-20261204T194128Z
-mkdir -p "$LOG31"
-(cd "$H/proc/4242/root/app" && find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) >"$LOG31/new-image-dist-all.txt"
-rdreq "20261204T194125Z-${three:0:12}" "done" "$three" "$LOG31"
-rdreq "20261204T200000Z-${two:0:12}" "failed deploy" "$two" "$LOG31"
-rdreq "20261204T210000Z-${two:0:12}" "done" "$two" "$LOG31"; mkdir "$RD_STATE/requests/20261204T210000Z-${two:0:12}/cancelled"
+LOG32=$ST_OPS_LOG_BASE/st-deploy-r32-${two:0:7}-20261204T200000Z
+mkdir -p "$LOG31" "$LOG32"
+printf 'a  dist/index.js\nb  dist/x.js\n' >"$LOG31/new-image-dist-all.txt"
+echo other >"$LOG32/new-image-dist-all.txt"
+rdreq "20261204T194125Z-${three:0:12}" "done" "$LOG31"
+rdreq "20261204T200000Z-${two:0:12}" "failed deploy" "$LOG32"
+rdreq "20261204T210000Z-${two:0:12}" "done" "$LOG32"; mkdir "$RD_STATE/requests/20261204T210000Z-${two:0:12}/cancelled"
 printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"
+rdconf() { # stage 1 (read-only verbs only) + the host paths; $1 = a key to leave out
+	conf off
+	local k
+	for k in "WORKSPACE_ROOT=$H/ws" "DB_DIR=$H/db" "APP_CHECKOUT=$H/co"; do [[ ${k%%=*} == "${1:-}" ]] || echo "$k" >>"$ST_OPS_ETC/st-ops.conf"; done
+}
+rdconf
 snapshot() { # everything release-data could touch: names, sizes, modes, mtimes and contents
 	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -printf '%p %s %m %T@\n' | sort
 	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -type f -exec sha256sum {} + | sort
 	git -C "$ST_OPS_KIT" status --porcelain
 }
-conf off   # read-only: stage 1 runs it
 before=$(snapshot)
 : >"$T/docker.log"
 st qa release-data >"$T/out" 2>"$T/err"
 rc=$?
-[[ $rc == 0 ]] && ok || ko "release-data full (rc $rc): $(cat "$T/err")"
-[[ ! -s $T/err ]] && ok || ko "release-data full: stderr $(cat "$T/err")"
+# The dist comparison stays unknown until the kit's format is confirmed: the verb says so and exits 1.
+[[ $rc == 1 ]] && ok || ko "release-data full (rc $rc): $(cat "$T/err")"
+[[ $(cat "$T/err") == "release-data: P_DIST_MATCHES_RUNNING: the kit's format of new-image-dist-all.txt is not confirmed yet (README)
+release-data: 1 value(s) unknown" ]] && ok || ko "release-data full: stderr $(cat "$T/err")"
 want="KIT_HEAD=$(git -C "$ST_OPS_KIT" rev-parse HEAD)
 FROM_IMAGE=$IMG
+FROM=$co_head
 P_DIST_FILE=$LOG31/new-image-dist-all.txt
 P_DIST_LINES=2
 P_DIST_SHA256=$(sha256sum <"$LOG31/new-image-dist-all.txt" | cut -d' ' -f1)
-P_DIST_MATCHES_RUNNING=yes
-FROM=$three
+P_DIST_MATCHES_RUNNING=unknown
 LEDGER_VERSION=41
 DB_BYTES=$(stat -c %s "$H/db/db.sqlite")
 DB_WAL_BYTES=$(stat -c %s "$H/db/db.sqlite-wal")
@@ -815,7 +851,7 @@ PINS_PROTECTION=enabled
 PINS_EXCEPTED=2
 PINS_STALE=5be0a71740b7,d4ac5ecf74db
 PINS_EXCEPTIONS_SHA256=$(sha256sum <"$H/ws/.st-image-pins/exceptions.json" | cut -d' ' -f1)
-WORKSPACE_ROOT_FREE_BYTES=$(df -B1 --output=avail "$H/ws" | tail -n 1 | tr -d ' ')
+WORKSPACE_ROOT_FREE_BYTES=x
 WORKSPACE_ROOT_SIZE_BYTES=$(df -B1 --output=size "$H/ws" | tail -n 1 | tr -d ' ')
 LOCAL_BACKUPS=2026-12-04T08-17-01-759Z:v40,pre-r31-f490b59-x:no-manifest
 GITHUB_AUTH=token
@@ -823,24 +859,28 @@ GITHUB_QUOTA_REMAINING=4990
 GITHUB_QUOTA_LIMIT=5000
 GITHUB_QUOTA_RESET=2026-12-04T23:59:00Z"
 got=$(grep -v '^#' "$T/out")
-# Free bytes move with the disk: compare that line by key only.
+# Free bytes move with the disk: compared by shape only.
 [[ $(grep -v FREE_BYTES <<<"$got") == "$(grep -v FREE_BYTES <<<"$want")" ]] && ok || ko "release-data block: $(diff <(echo "$want") <(echo "$got"))"
 grep -qE '^WORKSPACE_ROOT_FREE_BYTES=[0-9]+$' "$T/out" && ok || ko "free bytes"
 grep -q "$TOKEN" "$T/out" "$T/err" && ko "release-data printed the token" || ok
 [[ $(snapshot) == "$before" ]] && ok || ko "release-data wrote something: $(diff <(echo "$before") <(snapshot) | head -5)"
-[[ ! -e $H/db/db.sqlite-shm && ! -e $H/db/db.sqlite-journal ]] && ok || ko "release-data opened the live database"
-grep -vE '^(ps |inspect |exec [0-9a-f]{64} node dist/imagePinsCli.js$)' "$T/docker.log" && ko "release-data ran another docker command" || ok
+[[ ! -e $H/db/db.sqlite-shm && ! -e $H/db/db.sqlite-journal ]] && ok || ko "release-data opened the live database from the host"
+grep -vE "^(ps |inspect |exec $APP node (dist/imagePinsCli.js|--disable-warning=ExperimentalWarning -e)$)" "$T/docker.log" &&
+	ko "release-data ran another docker command" || ok
+# The ledger script: read-only, .all() only, no PRAGMA, no write.
+grep -q 'readOnly: true' "$T/ledger.js" && ! grep -qiE 'pragma|\.get\(|\.run\(|\.exec\(|insert|update|delete' "$T/ledger.js" && ok ||
+	ko "ledger script is not plainly read-only: $(cat "$T/ledger.js")"
 # The output pastes into a release file as is: the propose parser reads it.
 # shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
 (source "$here/lib/st-ops-lib.sh"; data_value "$T/out" FROM '^[0-9a-f]{40}$') >/dev/null && ok || ko "FROM readable by data_value"
 
 # Without the token: the public way and its quota.
 rm "$tok"
-expect_rc 0 "release-data public" st qa release-data
+expect_rc 1 "release-data public" st qa release-data
 expect_out "^GITHUB_AUTH=public$" "public way named"
 expect_out "^GITHUB_QUOTA_REMAINING=34$" "public quota"
 expect_out "^GITHUB_QUOTA_LIMIT=60$" "public limit"
-# A rejected token: named, no quota invented, exit 1.
+# A rejected token: named, no quota invented.
 printf '%s\n' "$TOKEN" >"$tok"; chmod 0600 "$tok"; echo reject >"$T/gh-mode"
 expect_rc 1 "release-data with a rejected token" st qa release-data
 expect_out "^GITHUB_AUTH=token$" "token way named"
@@ -853,42 +893,67 @@ expect_out "^GITHUB_AUTH=unknown$" "bad token file: way unknown"
 expect_out "release-data: GITHUB_AUTH: github: .* rechazado" "bad token file: reason"
 chmod 0600 "$tok"
 
-# One unreadable datum: unknown, the reason, exit 1, the rest still printed.
+# rd_case <label> <key> <reason regex>: one value unknown with its reason, the rest still read, exit 1.
+rd_case() {
+	expect_rc 1 "release-data: $1" st qa release-data
+	expect_out "^$2=unknown$" "$1: $2 unknown"
+	expect_out "release-data: $2: .*$3" "$1: reason"
+	expect_out "release-data: 2 value\(s\) unknown" "$1: one more unknown than the dist comparison"
+	expect_out "^PINS_GATE=GO$" "$1: the rest is still read"
+}
 mv "$H/ws/.st-image-pins/exceptions.json" "$T/exc.json"
-expect_rc 1 "release-data with the exceptions file missing" st qa release-data
-expect_out "^PINS_EXCEPTIONS_SHA256=unknown$" "unreadable datum is unknown"
-expect_out "release-data: PINS_EXCEPTIONS_SHA256: no .*exceptions.json" "its reason on stderr"
-expect_out "release-data: 1 value\(s\) unknown" "count of unknowns"
-expect_out "^LEDGER_VERSION=41$" "the rest is still read"
+rd_case "exceptions file missing" PINS_EXCEPTIONS_SHA256 "no .*exceptions.json"
 mv "$T/exc.json" "$H/ws/.st-image-pins/exceptions.json"
+# FROM: clean checkout, root's, and the image's verbatim files equal to it — else unknown.
+echo '{"name":"changed"}' >"$H/co/backend/package.json"
+rd_case "dirty checkout" FROM "is not clean"
+git -C "$H/co" checkout -q -- backend/package.json
+touch "$H/co/untracked"
+rd_case "untracked file in the checkout" FROM "is not clean"
+rm "$H/co/untracked"
+echo 'runner v2' >"$CR/acp-runtime/runner.mjs"
+rd_case "image not built from the checkout" FROM "was not built from .* \(files copied verbatim differ\)"
+echo 'runner' >"$CR/acp-runtime/runner.mjs"
+echo extra >"$CR/acp-runtime/skills/coordinar/extra.md"
+rd_case "a file in the image the checkout lacks" FROM "files copied verbatim differ"
+rm "$CR/acp-runtime/skills/coordinar/extra.md"
+chmod 0775 "$H/co"
+rd_case "group-writable checkout" FROM "must be root's"
+chmod 0755 "$H/co"
+rdconf APP_CHECKOUT
+rd_case "APP_CHECKOUT not configured" FROM "APP_CHECKOUT is not set"
+rdconf DB_DIR
+expect_rc 1 "release-data without DB_DIR" st qa release-data
+expect_out "^DB_BYTES=unknown$" "no DB_DIR: size unknown"
+expect_out "^LEDGER_VERSION=41$" "no DB_DIR: the ledger comes from the backend"
+rdconf WORKSPACE_ROOT
+expect_rc 1 "release-data without WORKSPACE_ROOT" st qa release-data
+expect_out "release-data: LOCAL_BACKUPS: WORKSPACE_ROOT is not set" "no WORKSPACE_ROOT: reason"
+rdconf
 # The gate's NO-GO is a report (exit 1 of images:pins), not an unknown; a broken one is unknown.
 sed -i 's/"gate":"GO"/"gate":"NO-GO"/' "$T/pins.json"; echo 1 >"$T/pins.rc"
-expect_rc 0 "release-data with pins NO-GO" st qa release-data
+expect_rc 1 "release-data with pins NO-GO" st qa release-data
 expect_out "^PINS_GATE=NO-GO$" "NO-GO reported"
+expect_out "release-data: 1 value\(s\) unknown" "NO-GO is not an unknown"
 echo 2 >"$T/pins.rc"
 expect_rc 1 "release-data with images:pins failing" st qa release-data
 expect_out "^PINS_GATE=unknown$" "failed gate is unknown"
 sed -i 's/"gate":"NO-GO"/"gate":"GO"/' "$T/pins.json"; rm "$T/pins.rc"
-# A running dist that is not the last done request's: the match says no, FROM is not claimed.
-echo changed >>"$H/proc/4242/root/app/dist/index.js"
-expect_rc 1 "release-data with another dist running" st qa release-data
-expect_out "^P_DIST_MATCHES_RUNNING=no$" "dist mismatch reported"
-expect_out "^FROM=unknown$" "FROM not claimed"
-sed -i '$d' "$H/proc/4242/root/app/dist/index.js"
-# A copy SQLite cannot read: unknown, never a version from elsewhere.
-cp "$H/db/db.sqlite" "$T/db.bak"; yes x | head -c 8192 >"$H/db/db.sqlite"
-expect_rc 1 "release-data with a damaged database copy" st qa release-data
-expect_out "^LEDGER_VERSION=unknown$" "damaged copy: ledger unknown"
-cp "$T/db.bak" "$H/db/db.sqlite"
+touch "$T/ledger-fail"
+rd_case "ledger read fails" LEDGER_VERSION "could not read schema_migrations"
+rm "$T/ledger-fail"
 # No app container: everything that comes from it is unknown, the rest is read.
 touch "$T/rd-noapp"
 expect_rc 1 "release-data with no app container" st qa release-data
 expect_out "^FROM_IMAGE=unknown$" "no app: image unknown"
 expect_out "release-data: FROM_IMAGE: 0 running app containers" "no app: reason"
+expect_out "^FROM=unknown$" "no app: FROM unknown"
 expect_out "^KIT_HEAD=[0-9a-f]{40}$" "no app: kit still read"
 rm "$T/rd-noapp"
 expect_rc 2 "release-data takes no arguments" st qa release-data x
 expect_rc 2 "release-data needs a known key" st other release-data
+echo 'DB_DIR=/var/lib/../etc' >>"$ST_OPS_ETC/st-ops.conf"
+expect_rc 2 "a path with .. is refused" st qa release-data
 rm -f "$T/st-extra.sh" "$tok"
 conf on
 

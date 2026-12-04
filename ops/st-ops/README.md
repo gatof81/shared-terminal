@@ -52,38 +52,32 @@ no tienen verbo.
 ### `release-data`: los datos de la release, sin pedírselos a nadie
 
 `ssh st-ops release-data` (sin argumentos; corre también con `WRITE_VERBS=off`) imprime un bloque listo para
-pegar en `rNN.conf`, con los nombres del OPS-RESULT de #896:
+pegar en `rNN.conf`, con los nombres del OPS-RESULT de #896. Un dato que no se pudo leer sale `CLAVE=unknown` con el
+motivo en stderr (`release-data: CLAVE: …`) y el verbo termina con exit 1; nunca se completa ni se adivina.
 
-| Clave | De dónde sale |
-| --- | --- |
-| `KIT_HEAD` | `git rev-parse HEAD` de `/root/st-deploy-kit` |
-| `FROM_IMAGE` | `docker inspect` del único contenedor `app` corriendo de `COMPOSE_PROJECT` (`sha256:` completo) |
-| `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | `<LOG>/new-image-dist-all.txt` del último pedido `closed done` (líneas y sha256 del archivo) |
-| `P_DIST_MATCHES_RUNNING` | `yes`/`no`: ese archivo comparado con el `/app/dist` del contenedor que corre, leído por `/proc/<pid>/root` (sin exec) |
-| `FROM` | el `target` de ese pedido; `unknown` si el dist que corre no es el suyo (alguien desplegó por otra vía) |
-| `LEDGER_VERSION` | `max(version)` de `schema_migrations`, sobre una copia privada (abajo) |
-| `DB_BYTES`, `DB_WAL_BYTES` | tamaño de `db.sqlite` y de su `-wal` |
-| `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | `docker exec <app> node dist/imagePinsCli.js` = `npm run images:pins` (su `status`, solo lectura); NO-GO es un dato, no un error |
-| `PINS_EXCEPTIONS_SHA256` | sha256 de `<WORKSPACE_ROOT>/.st-image-pins/exceptions.json` |
-| `WORKSPACE_ROOT_FREE_BYTES`, `WORKSPACE_ROOT_SIZE_BYTES` | `df` del `WORKSPACE_ROOT` |
-| `LOCAL_BACKUPS` | `<nombre>:v<schemaVersion>` de cada `<WORKSPACE_ROOT>/.backups/*/manifest.json`; `no-manifest` = sin terminar |
-| `GITHUB_AUTH`, `GITHUB_QUOTA_REMAINING`, `GITHUB_QUOTA_LIMIT`, `GITHUB_QUOTA_RESET` | `/rate_limit` (no gasta cuota) por la vía que usa st-ops: `token` o `public` |
+| Clave | Cómo se obtiene | Confirmado por A |
+| --- | --- | --- |
+| `KIT_HEAD` | `git rev-parse HEAD` de `/root/st-deploy-kit` | no |
+| `FROM_IMAGE` | `docker inspect` del único contenedor `app` corriendo de `COMPOSE_PROJECT` (`sha256:` completo) | no |
+| `FROM` | `HEAD` de `APP_CHECKOUT`, solo si ese checkout es de root (y su `.git`), está limpio (`git status --porcelain` vacío) y los archivos que la imagen copia tal cual (`backend/package*.json` → `/app`, lo permitido de `acp-runtime/` → `/acp-runtime`) son iguales a los del contenedor que corre (leídos por `/proc/<pid>/root`). Condición necesaria, no prueba: `dist/` es compilado y no se compara | no |
+| `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | `<LOG>/new-image-dist-all.txt` del último pedido `closed done`: ruta, líneas y sha256 | no |
+| `P_DIST_MATCHES_RUNNING` | siempre `unknown` hasta tener el comando exacto con que el kit arma ese archivo | no |
+| `LEDGER_VERSION` | `max(version)` de `schema_migrations` por el propio backend: `docker exec <app> node -e …` con `node:sqlite` en `readOnly`, solo `.all()`, sin PRAGMA (`immutable=1` sobre la base viva ignora el WAL) | no |
+| `DB_BYTES`, `DB_WAL_BYTES` | `stat` de `DB_DIR/db.sqlite` y su `-wal` | no |
+| `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | `docker exec <app> node dist/imagePinsCli.js` = `npm run images:pins` sin argumento (el gate, solo lectura; nunca `pin` ni `prune`); NO-GO es un dato. `PINS_STALE`: los 12 primeros caracteres del `containerId` de cada excepción obsoleta | no |
+| `PINS_EXCEPTIONS_SHA256` | sha256 de `WORKSPACE_ROOT/.st-image-pins/exceptions.json` | no |
+| `WORKSPACE_ROOT_FREE_BYTES`, `WORKSPACE_ROOT_SIZE_BYTES` | `df` de `WORKSPACE_ROOT` | no |
+| `LOCAL_BACKUPS` | `<nombre>:v<schemaVersion>` de cada `WORKSPACE_ROOT/.backups/*/manifest.json`; `no-manifest` = sin terminar | no |
+| `GITHUB_AUTH`, `GITHUB_QUOTA_REMAINING`, `GITHUB_QUOTA_LIMIT`, `GITHUB_QUOTA_RESET` | `/rate_limit` (no gasta cuota) por la vía que usa st-ops: `token` o `public` | — |
 
-Las rutas del host (`WORKSPACE_ROOT`, `DB_DIR`) salen de los montajes del contenedor `app` (`docker inspect`); `.env`
-no se lee. Un dato que no se pudo leer sale `CLAVE=unknown` con el motivo en stderr (`release-data: CLAVE: …`) y el
-verbo termina con exit 1; nunca se completa ni se adivina.
+Las rutas del host son claves de `st-ops.conf` sin valor por defecto en el código: `WORKSPACE_ROOT`, `DB_DIR` y
+`APP_CHECKOUT` (absolutas, sin `..`). Si falta una, lo que depende de ella sale `unknown`. `.env` no se lee.
 
 Solo lectura: no escribe en `/var/lib/st-ops` (lee el `closed` de cada pedido tal como está, sin `settle`), no crea
-pedidos, no cambia contenedores ni imágenes, no construye nada (`db:migrate-check` no está). La base viva no la abre
-ningún SQLite: se copian el `-wal`, la base y otra vez el `-wal` a un directorio temporal de root, y solo si la
-cabecera del WAL (salts, secuencia de checkpoint) no cambió durante la copia se abre la copia, se recupera su WAL
-y se pasa `quick_check`; el temporal se borra enseguida. Por qué no `immutable=1`: ignora el WAL, y la fila de
-una migración recién aplicada puede estar solo ahí.
-
-**Para contrastar con A antes de instalar:** el formato de `new-image-dist-all.txt` que supone
-`running_dist_list` (`sha256sum` de cada archivo de `dist/`, rutas relativas a `/app`, en orden `LC_ALL=C`); si el
-kit lo arma de otra forma, `P_DIST_MATCHES_RUNNING` da `no` y `FROM` sale `unknown` (falla cerrado), y la función se
-ajusta a su comando. También qué id de 12 caracteres publica `PINS_STALE` (acá: el del contenedor de la excepción).
+pedidos, no cambia contenedores ni imágenes, no construye nada (`db:migrate-check` no está). Docker: solo `ps`,
+`inspect` y los dos `exec` fijos de arriba. git en `APP_CHECKOUT`: sin locks opcionales (`status` no reescribe el
+índice), sin configuración de sistema ni global, `core.fsmonitor=false`, y solo sobre un checkout de root que nadie
+más puede escribir (un `.git/config` puede hacer que `git status` ejecute comandos).
 
 ### El token de GitHub (opcional)
 
@@ -292,7 +286,9 @@ código de salida del kit, cierre por fallo (también desacoplado y sin línea `
 que escriben y su rechazo con un paso `RUNNING`, `verify` sobre un pedido cerrado o cancelado, la clave vieja `SIGNED_VERBS` rechazada, e `install.sh` que no concede nada.
 El token con un curl simulado: sin archivo (sin cabecera), con archivo (cabecera, fuera del argv, de la salida y de
 `set -x`), permisos abiertos, dos líneas o enlace (rechazo sin llamar a curl), token rechazado (un solo intento) y
-cuota pública agotada. `release-data` con un host simulado (docker falso, `/proc` y base con la última migración solo
-en el WAL): el bloque completo, que no escribe nada (árbol de estado, host, LOGs y kit idénticos; ni `-shm` junto a la
-base; ningún comando de docker fuera de `ps`/`inspect`/el exec del gate), y cada dato ilegible ⇒ `unknown` con
-motivo y exit 1 (excepciones, gate roto, dist distinto, copia ilegible, sin contenedor, token rechazado o mal instalado).
+cuota pública agotada. `release-data` con un host simulado (docker falso, `/proc`, checkout de git, base con la última migración solo en
+el WAL; el script del ledger corre de verdad con `node:sqlite` si la máquina lo tiene): el bloque completo, que no
+escribe nada (estado, host, LOGs, etc y kit idénticos; ni `-shm` junto a la base; ningún comando de docker fuera de
+`ps`/`inspect`/los dos exec), que el script del ledger es de solo lectura, y cada dato ilegible ⇒ `unknown` con
+motivo y exit 1 (excepciones, checkout sucio, con archivos sin seguir, que no es el de la imagen o escribible por
+otros, claves de ruta ausentes, gate roto, ledger ilegible, sin contenedor, token rechazado o mal instalado).
