@@ -163,6 +163,13 @@ test.describe("visual", () => {
 		}
 	});
 
+	test("Métricas, by model open", async ({ app, page }) => {
+		await app.login("alice", "#/metrics?period=7d");
+		await page.locator(".mx-models-btn").first().click();
+		await expect(page.locator(".mx-models")).toBeVisible();
+		await shot(page, "metrics");
+	});
+
 	test("terminal", async ({ app, page }) => {
 		await app.login("alice");
 		await app.openSession("my-project");

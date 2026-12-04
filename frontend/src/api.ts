@@ -3063,6 +3063,51 @@ export const acpPatchTask = (id: number, change: TaskChange & { version: number 
 /** Adds to a limit; no version — sent twice, it adds twice. */
 export const acpRaiseTaskBudget = (id: number, add: number, scope: "goal" | "task") =>
 	acpJson<AcpTask>(`/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ add, scope }) });
+/** A counter summed over the messages that reported it (`n`); absent = none did. */
+export interface MetricSum {
+	sum: number;
+	n: number;
+}
+/** Times in ms; `n` = 0 ⇒ both null (no data, never 0). */
+export interface MetricSpread {
+	n: number;
+	p50: number | null;
+	max: number | null;
+}
+export interface MetricTokens {
+	input?: MetricSum;
+	output?: MetricSum;
+	cacheRead?: MetricSum;
+	cacheWrite?: MetricSum;
+}
+/** GET /api/acp/metrics (#148): per agent, the messages that FINISHED in the window. */
+export interface AcpMetrics {
+	window: "24h" | "7d" | "30d";
+	from: string;
+	to: string;
+	truncated: boolean;
+	agents: Array<{
+		agent: string;
+		finished: number;
+		failed: number;
+		uncertain: number;
+		waitMs: MetricSpread;
+		durationMs: MetricSpread;
+		busyMs: number;
+		tokens: MetricTokens & {
+			reported: number;
+			missing: number;
+			byModel?: Array<{ model: string } & MetricTokens>;
+		};
+	}>;
+	/** Not with 24h; every day of the window in the browser's zone; `failed` = failed + uncertain. */
+	days?: Array<{ date: string; finished: number; failed: number }>;
+}
+export const acpMetrics = (window: "24h" | "7d" | "30d", projectId: string | null) => {
+	const q = new URLSearchParams({ window, tz: String(-new Date().getTimezoneOffset()) });
+	if (projectId) q.set("project", projectId);
+	return acpJson<AcpMetrics>(`/metrics?${q.toString()}`);
+};
 export const acpTaskSummary = (projectId: string) =>
 	acpJson<AcpTaskSummary>(`/tasks/summary?project=${encodeURIComponent(projectId)}`);
 export const acpSetProject = (name: string, projectId: string | null) =>

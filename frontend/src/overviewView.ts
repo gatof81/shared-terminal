@@ -60,6 +60,8 @@ import {
 	claimHomeForOverview,
 	isHomeAddress,
 	isOverviewAddress,
+	metricsHash,
+	navigateMetrics,
 	navigateProject,
 	onAddressWrite,
 	overviewPushedFromHome,
@@ -573,8 +575,17 @@ function projectGroup(pid: string, team: readonly AcpAgentInfo[]): HTMLElement {
 			e.preventDefault();
 			navigateProject({ projectId: pid });
 		});
+		const metrics = el("a", "ov-link", "Métricas ›");
+		const mr = { period: "7d" as const, project: pid };
+		metrics.href = metricsHash(mr);
+		metrics.setAttribute("aria-label", `Métricas de ${projectName(pid) ?? "el proyecto"}`);
+		metrics.addEventListener("click", (e) => {
+			if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+			e.preventDefault();
+			navigateMetrics(mr);
+		});
 		const links = el("span", "ov-group-links");
-		links.append(open);
+		links.append(metrics, open);
 		h.append(t, pill, tasks, links);
 		const ul = el("ul", "ov-rows");
 		sec.append(h, ul);
@@ -772,7 +783,8 @@ function bytes(b: number): string {
 	return formatBytes(b)
 		.replace(/\.0+ /, " ")
 		.replace(/(\.\d*?)0+ /, "$1 ")
-		.replace(".", ",");
+		.replace(".", ",")
+		.replace(" ", "\u00a0");
 }
 
 const STATUS_WORDS: Array<[keyof AdminStats["sessions"]["byStatus"], string, string]> = [
@@ -802,7 +814,7 @@ function serverList(s: AdminStats): HTMLElement {
 		const cpu = Math.round(r.totalCpuPercent / cores);
 		const dd = el("span");
 		dd.append(
-			`CPU ${cpu} % de ${formatCpuCores(cores)} ${cores === 1 ? "núcleo" : "núcleos"} · memoria ${bytes(r.totalMemBytes)} de ${bytes(r.totalMemLimitBytes)} `,
+			`CPU ${cpu}\u00a0% de ${formatCpuCores(cores)}\u00a0${cores === 1 ? "núcleo" : "núcleos"} · memoria ${bytes(r.totalMemBytes)} de ${bytes(r.totalMemLimitBytes)} `,
 			el(
 				"span",
 				"ov-muted",

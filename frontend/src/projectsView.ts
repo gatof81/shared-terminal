@@ -59,6 +59,7 @@ import {
 } from "./api.js";
 import { confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
 import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
 import {
 	clearProjects,
@@ -183,6 +184,7 @@ async function loadProjects(): Promise<void> {
 	repaintLibrary();
 	renderRecents();
 	repaintOverview();
+	repaintMetrics();
 }
 
 // ── Sidebar ─────────────────────────────────────────────────────────────────
@@ -920,6 +922,7 @@ export function startProjects(): void {
 	mountRecents();
 	sync();
 	startOverview();
+	startMetrics();
 	if (pollTimer) clearInterval(pollTimer);
 	pollTimer = setInterval(() => {
 		if (active && isLoggedIn() && document.visibilityState === "visible") void loadProjects();
@@ -954,6 +957,7 @@ export function resetProjects(): void {
 	homeFocus = null;
 	hidePage();
 	resetOverview();
+	resetMetrics();
 	renderSection();
 	renderRecents();
 }

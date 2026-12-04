@@ -68,7 +68,7 @@ test.describe("Pendientes: two tabs", () => {
 			"Rediseño de UI/UX",
 		]);
 		await expect(rows.first().locator(".acp-ib-topicmeta")).toHaveText(
-			/^@dev · 1 resultado · hace \d+ min$/,
+			/^@dev · 1 resultado · hace \d+\smin$/,
 		);
 		await expect(rows.first().locator(".acp-ib-quote")).toHaveText(
 			"«El endpoint tarda 40 ms en p95.»",
