@@ -777,7 +777,7 @@ ps) [[ -e $T/rd-noapp ]] || echo $APP ;;
 inspect) [[ \${*: -1} == $APP ]] && echo "$IMG 4242" ;;
 exec)
 	[[ \$2 == $APP ]] || exit 9
-	if [[ \$3 == node && \$4 == dist/imagePinsCli.js && \$# == 4 ]]; then
+	if [[ \$3 == node && \$4 == dist/imagePinsCli.js && \$5 == status && \$# == 5 ]]; then
 		cat "$T/pins.json"; exit "\$(cat "$T/pins.rc" 2>/dev/null || echo 0)"
 	elif [[ \$3 == node && \$4 == --disable-warning=ExperimentalWarning && \$5 == -e && \$# == 6 ]]; then
 		printf '%s' "\$6" >"$T/ledger.js"
@@ -865,7 +865,7 @@ grep -qE '^WORKSPACE_ROOT_FREE_BYTES=[0-9]+$' "$T/out" && ok || ko "free bytes"
 grep -q "$TOKEN" "$T/out" "$T/err" && ko "release-data printed the token" || ok
 [[ $(snapshot) == "$before" ]] && ok || ko "release-data wrote something: $(diff <(echo "$before") <(snapshot) | head -5)"
 [[ ! -e $H/db/db.sqlite-shm && ! -e $H/db/db.sqlite-journal ]] && ok || ko "release-data opened the live database from the host"
-grep -vE "^(ps |inspect |exec $APP node (dist/imagePinsCli.js|--disable-warning=ExperimentalWarning -e)$)" "$T/docker.log" &&
+grep -vE "^(ps |inspect |exec $APP node (dist/imagePinsCli.js status|--disable-warning=ExperimentalWarning -e)$)" "$T/docker.log" &&
 	ko "release-data ran another docker command" || ok
 # The ledger script: read-only, .all() only, no PRAGMA, no write.
 grep -q 'readOnly: true' "$T/ledger.js" && ! grep -qiE 'pragma|\.get\(|\.run\(|\.exec\(|insert|update|delete' "$T/ledger.js" && ok ||

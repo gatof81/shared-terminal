@@ -101,22 +101,24 @@ kit_head() { git -C "$ST_OPS_KIT" rev-parse HEAD 2>/dev/null; }
 
 # The public API allows 60 requests an hour per IP, shared by everything on the host (it stopped `propose` in R30
 # and R31). The owner's read-only token, if installed, lifts that to 5000 for st-ops alone.
-# Sets GH_AUTH (token|public), or answers 1 with the reason on stderr for a file that is there but not usable: an
-# unusable token is never silently replaced by the public quota.
+# Sets GH_AUTH (token|public), or answers 1 with the reason in GH_WHY and on stderr for a file that is there but not
+# usable: an unusable token is never silently replaced by the public quota.
 github_token_file() { echo "$ST_OPS_ETC/github-token"; }
 gh_auth() {
 	local f
 	f=$(github_token_file)
-	GH_AUTH=public
+	GH_AUTH=public GH_WHY=''
 	[[ -e $f || -L $f ]] || return 0
 	# Root's, not readable by anyone else: st-ops-root runs as root, so "ours" is $EUID (the tests run unprivileged).
 	if [[ -L $f || ! -f $f || $(stat -c %u "$f") != "$EUID" || $((0$(stat -c %a "$f") & 077)) != 0 ]]; then
-		echo "github: $f rechazado: tiene que ser un archivo de root con permisos 0600 (o 0400)" >&2
+		GH_WHY="github: $f rechazado: tiene que ser un archivo de root con permisos 0600 (o 0400)"
+		echo "$GH_WHY" >&2
 		return 1
 	fi
 	# One line of token characters. Checked with grep, never read into a variable: `set -x` would print it.
 	if [[ $(wc -l <"$f") -gt 1 ]] || ! grep -qxE '[A-Za-z0-9_]{20,255}' "$f"; then
-		echo "github: $f rechazado: tiene que ser una sola línea con el token" >&2
+		GH_WHY="github: $f rechazado: tiene que ser una sola línea con el token"
+		echo "$GH_WHY" >&2
 		return 1
 	fi
 	GH_AUTH=token
@@ -643,11 +645,11 @@ verb_release_data() {
 		for k in DB_BYTES DB_WAL_BYTES; do rd_unknown "$k" "no $DB_DIR/db.sqlite"; done
 	fi
 
-	# Pins: the backend's own gate (`npm run images:pins` = node dist/imagePinsCli.js with no argument: its
-	# read-only status, never `pin` or `prune`), in the app container: it needs the backend's Docker connection
+	# Pins: the backend's own gate (`npm run images:pins -- status`: its read-only status, named explicitly so a
+	# change of the CLI's default can never make this run `pin` or `prune`), in the app container: it needs the backend's Docker connection
 	# and environment. Exit 1 = NO-GO, still a report.
 	local rc=0
-	((app)) && { out=$(docker exec "$APP_ID" node dist/imagePinsCli.js </dev/null 2>/dev/null) || rc=$?; }
+	((app)) && { out=$(docker exec "$APP_ID" node dist/imagePinsCli.js status </dev/null 2>/dev/null) || rc=$?; }
 	if ((app)) && ((rc <= 1)) && out=$(python3 -I -c '
 import json, sys
 r = json.loads(sys.argv[1])
@@ -696,11 +698,13 @@ print("v%d" % v)
 		fi
 	fi
 
-	# GitHub quota of the way st-ops uses (token or public); /rate_limit itself costs nothing. gh_auth and gh_get write
-	# only a failure's reason on stderr, so with 2>&1 the capture is the answer or the reason.
+	# GitHub quota of the way st-ops uses (token or public); /rate_limit itself costs nothing. gh_get writes only a
+	# failure's reason on stderr, so with 2>&1 the capture is the answer or the reason.
 	local why
-	if why=$(gh_auth 2>&1); then
-		gh_auth
+	if ! gh_auth 2>/dev/null; then
+		why=$GH_WHY
+		rd_unknown GITHUB_AUTH "$why"
+	else
 		rd_put GITHUB_AUTH "$GH_AUTH"
 		if ! out=$(gh_get rate_limit 2>&1); then
 			why=$(tr '\n' ' ' <<<"$out")
@@ -716,8 +720,6 @@ print("GITHUB_QUOTA_RESET=" + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(c[
 			why=''
 			echo "$out"
 		fi
-	else
-		rd_unknown GITHUB_AUTH "$(tr '\n' ' ' <<<"$why")"
 	fi
 	if [[ -n $why ]]; then
 		for v in GITHUB_QUOTA_REMAINING GITHUB_QUOTA_LIMIT GITHUB_QUOTA_RESET; do rd_unknown "$v" "$why"; done

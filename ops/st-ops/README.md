@@ -60,11 +60,11 @@ motivo en stderr (`release-data: CLAVE: …`) y el verbo termina con exit 1; nun
 | `KIT_HEAD` | `git rev-parse HEAD` de `/root/st-deploy-kit` | no |
 | `FROM_IMAGE` | `docker inspect` del único contenedor `app` corriendo de `COMPOSE_PROJECT` (`sha256:` completo) | no |
 | `FROM` | `HEAD` de `APP_CHECKOUT`, solo si ese checkout es de root (y su `.git`), está limpio (`git status --porcelain` vacío) y los archivos que la imagen copia tal cual (`backend/package*.json` → `/app`, lo permitido de `acp-runtime/` → `/acp-runtime`) son iguales a los del contenedor que corre (leídos por `/proc/<pid>/root`). Condición necesaria, no prueba: `dist/` es compilado y no se compara | no |
-| `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | `<LOG>/new-image-dist-all.txt` del último pedido `closed done`: ruta, líneas y sha256 | no |
+| `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | `<LOG>/new-image-dist-all.txt` del último pedido `closed done`: ruta, líneas y sha256. Cuenta el `closed` ya escrito: `release-data` no hace `settle`, así que un pedido cuya aceptación terminó pero que nadie consultó después todavía no cuenta — correr `status` (o `result <id>`) antes | no |
 | `P_DIST_MATCHES_RUNNING` | siempre `unknown` hasta tener el comando exacto con que el kit arma ese archivo | no |
 | `LEDGER_VERSION` | `max(version)` de `schema_migrations` por el propio backend: `docker exec <app> node -e …` con `node:sqlite` en `readOnly`, solo `.all()`, sin PRAGMA (`immutable=1` sobre la base viva ignora el WAL) | no |
 | `DB_BYTES`, `DB_WAL_BYTES` | `stat` de `DB_DIR/db.sqlite` y su `-wal` | no |
-| `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | `docker exec <app> node dist/imagePinsCli.js` = `npm run images:pins` sin argumento (el gate, solo lectura; nunca `pin` ni `prune`); NO-GO es un dato. `PINS_STALE`: los 12 primeros caracteres del `containerId` de cada excepción obsoleta | no |
+| `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | `docker exec <app> node dist/imagePinsCli.js status` = `npm run images:pins -- status` (el gate, solo lectura, con el modo nombrado: nunca `pin` ni `prune`); NO-GO es un dato. `PINS_STALE`: los 12 primeros caracteres del `containerId` de cada excepción obsoleta | no |
 | `PINS_EXCEPTIONS_SHA256` | sha256 de `WORKSPACE_ROOT/.st-image-pins/exceptions.json` | no |
 | `WORKSPACE_ROOT_FREE_BYTES`, `WORKSPACE_ROOT_SIZE_BYTES` | `df` de `WORKSPACE_ROOT` | no |
 | `LOCAL_BACKUPS` | `<nombre>:v<schemaVersion>` de cada `WORKSPACE_ROOT/.backups/*/manifest.json`; `no-manifest` = sin terminar | no |
