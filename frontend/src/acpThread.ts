@@ -1083,6 +1083,7 @@ export class AcpThread {
 		try {
 			const feed = await acpConversationFeedAt(src.conversationId, { after: last });
 			if (gen !== this.gen) return;
+			this.error = "";
 			const ids = new Set(this.messages.map((m) => m.id));
 			this.messages = [
 				...this.messages,
