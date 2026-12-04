@@ -6173,6 +6173,47 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 			});
 	});
 
+	it("days: every calendar day the window touches at tz, the first and last partial; their sum is the agents'", async () => {
+		const tz = 330; // +05:30: not a whole hour
+		const { AcpMetrics } = await import("./metrics.js");
+		// A message finished one second into the window: in the first (partial) day.
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, created_at, started_at, finished_at)
+					 VALUES (?, 'owner', 'suelto', 'request', 'x', 'done', 1, ?, ?, ?)`,
+				)
+				.run(MO, at(7 * DAY), at(7 * DAY), at(7 * DAY - 1000)).lastInsertRowid,
+		);
+		try {
+			const day = (ms: number) => new Date(ms + tz * 60_000).toISOString().slice(0, 10);
+			for (const [window, len] of [
+				["7d", 8],
+				["30d", 31],
+			] as const) {
+				const r = await new AcpMetrics().forOwner(MO, window, { tz }, now);
+				const days = r.days ?? [];
+				expect(days).toHaveLength(len);
+				expect(days[0].date).toBe(day(Date.parse(r.from)));
+				expect(days.at(-1)?.date).toBe(day(Date.parse(r.to)));
+				expect(days.reduce((s, d) => s + d.finished, 0)).toBe(
+					r.agents.reduce((s, a) => s + a.finished, 0),
+				);
+				expect(days.reduce((s, d) => s + d.failed, 0)).toBe(
+					r.agents.reduce((s, a) => s + a.failed + a.uncertain, 0),
+				);
+				if (window === "7d") expect(days[0].finished).toBeGreaterThan(0);
+			}
+			// Truncated: days start on the oldest kept row's day.
+			const cut = await new AcpMetrics(2).forOwner(MO, "7d", { tz }, now);
+			expect(cut.truncated).toBe(true);
+			expect(cut.days?.[0].date).toBe(day(Date.parse(cut.from)));
+			expect(cut.days?.reduce((s, d) => s + d.finished, 0)).toBe(2);
+		} finally {
+			db.prepare("DELETE FROM agent_messages WHERE id = ?").run(id);
+		}
+	});
+
 	it("30 d with a project narrows the agents", async () => {
 		const month = await call(mo, "GET", "/metrics?window=30d&project=p-m");
 		expect(month.body.agents.map((a: { agent: string }) => a.agent)).toEqual(["medidor"]);

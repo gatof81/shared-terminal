@@ -144,7 +144,7 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   session), every model of the run including subagents and compaction; the four totals are the sum of
   the models, `byModel` only when there is model data; a message with `usage` but no `model_usage` is
   `missing`. No cost, quota, limit or grand total. On 7d/30d `days: [{date, finished, failed}]` (failed
-  = failed + uncertain), every local day of the range — zeros included — cut with `tz` (minutes east of
+  = failed + uncertain), every calendar day the window touches at `tz` (8 on 7d, 31 on 30d), ascending, zeros included, the first counted from `from`'s time and the last up to `to`'s (their sum = the agents' `finished`; on `truncated` they start on `from`'s day), cut with `tz` (minutes east of
   UTC, −840…840, absent = UTC), over the same agents. One range of the owner's finished messages on
   `idx_agent_messages_finished (owner_user_id, finished_at)`, newest first, agents filtered in JS; past
   20 000 rows `truncated: true` and `from` is the oldest row kept. `acp/metrics.ts`.
