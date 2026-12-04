@@ -332,6 +332,16 @@ export async function getWalBytes(): Promise<number | null> {
 	}
 }
 
+/** The main database file's size (`stat` only: never opened through `fs`), or null. */
+export async function getDbFileBytes(): Promise<number | null> {
+	if (!conn) return null;
+	try {
+		return (await stat(conn.path)).size;
+	} catch {
+		return null;
+	}
+}
+
 // An automatic checkpoint that fails (disk full, I/O) tells nobody: the
 // statement that triggered it succeeded. A WAL that keeps growing is the sign.
 let walWarned = false;
@@ -1320,6 +1330,19 @@ export const MIGRATIONS: readonly Migration[] = [
 			// Before the DDL: the unpin trigger names the column.
 			await addColumnIfMissing("conversations", "pinned_at TEXT");
 			for (const sql of MESSAGE_SEARCH_DDL) await dbQuery(sql);
+		},
+	},
+	{
+		// Agent metrics (#148, acp/metrics.ts): an owner's messages finished
+		// in a window, one range. No other index bounds by `finished_at` (a
+		// message created months ago can finish today after a requeue, so an
+		// `id` range cannot stand in). Partial: pending/running rows stay out.
+		version: 41,
+		description: "agent_messages: finished messages by time (metrics)",
+		apply: async () => {
+			await dbQuery(
+				"CREATE INDEX IF NOT EXISTS idx_agent_messages_finished ON agent_messages(owner_user_id, finished_at) WHERE finished_at IS NOT NULL",
+			);
 		},
 	},
 ];

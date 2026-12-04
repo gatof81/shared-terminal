@@ -42,6 +42,7 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
+import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
 	cleanSecretName,
 	ProjectSecrets,
@@ -92,6 +93,8 @@ const SHARE_PER_MINUTE = 30;
 const SHARED_READS_PER_MINUTE = 300;
 /** Searches per person and minute (#147). */
 const SEARCHES_PER_MINUTE = 120;
+// A metrics read may aggregate up to ROW_CAP rows; a screen loads it once per window change.
+const METRICS_PER_MINUTE = 30;
 /** «Liberar espacio» (preview and write) per person and minute: each walks files on disk. */
 const COLLECTS_PER_MINUTE = 20;
 
@@ -153,6 +156,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 	const tasks = new AcpTasks(acp, works);
 	const secrets = new ProjectSecrets();
 	const search = new AcpSearch(acp);
+	const metrics = new AcpMetrics();
 	router.use(express.json({ limit: acp.config.maxMessageBytes + 64 * 1024 }));
 
 	// Bearer acp1.* ⇒ agent; anything else ⇒ the cookie session.
@@ -1410,6 +1414,47 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 				activity: Object.fromEntries(agents.map((a) => [a.name, acp.activitySince(a.agent_id)])),
 				activitySeq: acp.currentActivitySeq,
 			});
+		}),
+	);
+
+	// ── Metrics (#148, owner) ───────────────────────────────────────────────
+
+	// GET /metrics?window=24h|7d|30d[&project=<pid>][&tz=<min east of UTC>]
+	// — per agent, over the messages finished in the window: finished /
+	// failed / uncertain, wait and duration (p50/max), busy time, reported
+	// tokens; per local day on 7d/30d. acp/metrics.ts has the contract.
+	const metricsLimit = rateLimit({
+		windowMs: 60_000,
+		limit: METRICS_PER_MINUTE,
+		standardHeaders: "draft-7",
+		legacyHeaders: false,
+		keyGenerator: (_req, res) => {
+			const c = res.locals.acpCaller as Caller;
+			return c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
+		},
+		message: { error: "rate-limited", scope: "metrics" },
+	});
+	router.get(
+		"/metrics",
+		metricsLimit,
+		conversationRoute(async (owner, req, res) => {
+			const window = req.query.window ?? "7d";
+			if (!isWindow(window)) return void res.status(400).json({ error: "invalid-window" });
+			const project = req.query.project;
+			if (project !== undefined && (typeof project !== "string" || project.length > 64))
+				return void res.status(400).json({ error: "invalid-project" });
+			if (project && !(await acp.ownsProject(owner, project)))
+				return void res.status(404).json({ error: "project-not-found" });
+			const tzRaw = req.query.tz;
+			const tz = tzRaw === undefined ? 0 : Number(tzRaw);
+			if (
+				(tzRaw !== undefined && (typeof tzRaw !== "string" || !/^-?\d{1,3}$/.test(tzRaw))) ||
+				!Number.isInteger(tz) ||
+				tz < TZ_MIN ||
+				tz > TZ_MAX
+			)
+				return void res.status(400).json({ error: "invalid-tz" });
+			res.json(await metrics.forOwner(owner, window, { projectId: project || undefined, tz }));
 		}),
 	);
 

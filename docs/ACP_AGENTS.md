@@ -133,6 +133,21 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   only (`acp/usage.ts`); a counter not sent is absent, a run with no answer (interrupted, released) is
   NULL. Never stored: the money cost and the subscription limits the adapter also reports
   (`usage_update.cost`, `_claude/rateLimit`), nor the context-window occupancy. No UI reads it yet.
+- **Metrics (#148, v41).** `GET /api/acp/metrics?window=24h|7d|30d[&project=<pid>][&tz=<min>]` (owner
+  only; 30/min) reads, per agent, the messages that finished in the window, cancelled ones excluded from
+  everything: `finished` (done + failed + uncertain), `failed`, `uncertain`; `waitMs`/`durationMs` as
+  `{n, p50, max}` in ms (null when `n` = 0; a message with `attempts > 1` is out of the wait — its
+  `started_at` is the last attempt's —, its duration and tokens are the last attempt's); `busyMs` (sum of
+  the durations); `tokens {reported, missing, input?, output?, cacheRead?, cacheWrite?, byModel?}`, each
+  counter `{sum, n}` (`n` = messages that reported it; one nobody reported is absent, never 0). ONE token
+  source: `_meta.quota.model_usage`, per turn (checked in production: not cumulative over the ACP
+  session), every model of the run including subagents and compaction; the four totals are the sum of
+  the models, `byModel` only when there is model data; a message with `usage` but no `model_usage` is
+  `missing`. No cost, quota, limit or grand total. On 7d/30d `days: [{date, finished, failed}]` (failed
+  = failed + uncertain), every calendar day the window touches at `tz` (8 on 7d, 31 on 30d), ascending, zeros included, the first counted from `from`'s time and the last up to `to`'s (their sum = the agents' `finished`; on `truncated` they start on `from`'s day), cut with `tz` (minutes east of
+  UTC, −840…840, absent = UTC), over the same agents. One range of the owner's finished messages on
+  `idx_agent_messages_finished (owner_user_id, finished_at)`, newest first, agents filtered in JS; past
+  20 000 rows `truncated: true` and `from` is the oldest row kept. `acp/metrics.ts`.
 
 ### 3a. Cancelling or editing a message that waits (v31)
 

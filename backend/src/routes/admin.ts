@@ -1,7 +1,8 @@
+import { statfs } from "node:fs/promises";
 import type { Request, Response, Router } from "express";
 import { requireAdmin } from "../auth.js";
 import { invalidateStatsCache } from "../containerStats.js";
-import { getDbCallsSinceBoot, getWalBytes } from "../db.js";
+import { getDbCallsSinceBoot, getDbFileBytes, getWalBytes } from "../db.js";
 import { parseDbUtc } from "../dbTime.js";
 import type { DockerManager } from "../dockerManager.js";
 import { DEFAULT_MEMORY_BYTES, DEFAULT_NANO_CPUS } from "../dockerManager.js";
@@ -36,6 +37,20 @@ import {
 	serializeUsage,
 	TeardownFailedError,
 } from "./shared.js";
+
+/**
+ * Free and total bytes of the filesystem holding WORKSPACE_ROOT (workspaces,
+ * uploads, shared files — what fills up), or null when it can't be read.
+ * `freeBytes` is what an unprivileged writer can use (`bavail`), not `bfree`.
+ */
+async function workspaceDisk(): Promise<{ freeBytes: number; totalBytes: number } | null> {
+	try {
+		const s = await statfs(process.env.WORKSPACE_ROOT ?? "/var/shared-terminal/workspaces");
+		return { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
+	} catch {
+		return null;
+	}
+}
 
 export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 	const { sessions, docker, idleSweeper } = ctx;
@@ -98,7 +113,12 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 				idleSweeper: idleSweeperStats,
 				reconcile: reconcileStats,
 				dispatcher: getDispatcherStats(),
-				db: { callsSinceBoot: getDbCallsSinceBoot(), walBytes: await getWalBytes() },
+				db: {
+					callsSinceBoot: getDbCallsSinceBoot(),
+					fileBytes: await getDbFileBytes(),
+					walBytes: await getWalBytes(),
+				},
+				disk: await workspaceDisk(),
 				resources: resourceSnapshot,
 			});
 		} catch (err) {
