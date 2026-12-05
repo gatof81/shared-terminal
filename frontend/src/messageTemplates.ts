@@ -286,10 +286,12 @@ export function openTemplateEditor(o: EditorOptions): void {
 				? await updateMessageTemplate(editing.id, input())
 				: await createMessageTemplate(input());
 			saving = false;
-			put(t);
+			// Closed before the list repaints (put): the opener is still there for the
+			// focus to go back to, and onSaved can name the row the repaint focuses.
 			dialog.close();
-			showToast(`Plantilla «${t.name}» guardada`);
 			o.onSaved?.(t);
+			put(t);
+			showToast(`Plantilla «${t.name}» guardada`);
 		} catch (err) {
 			saving = false;
 			const e = saveError(err);
@@ -461,7 +463,9 @@ function row(t: MessageTemplate): HTMLElement {
 	const preview = el("span", "mt-preview", line);
 	preview.title = line;
 	open.append(nameEl, preview, el("span", "mt-scope", scope));
-	open.addEventListener("click", () => openTemplateEditor({ template: t, opener: open }));
+	open.addEventListener("click", () =>
+		openTemplateEditor({ template: t, opener: open, onSaved: (s) => (focusId = s.id) }),
+	);
 	const menu = el("button", "btn btn-icon mt-menu", "⋯");
 	menu.type = "button";
 	menu.setAttribute("aria-label", `Acciones de «${t.name}»`);
@@ -477,7 +481,8 @@ function row(t: MessageTemplate): HTMLElement {
 				{ id: "delete", label: "Eliminar…", kind: "danger" },
 			],
 			onPick: (id) => {
-				if (id === "edit") openTemplateEditor({ template: t, opener: menu });
+				if (id === "edit")
+					openTemplateEditor({ template: t, opener: menu, onSaved: (s) => (focusId = s.id) });
 				else if (id === "copy") void duplicate(t);
 				else void remove(t);
 			},
@@ -508,6 +513,7 @@ async function remove(t: MessageTemplate): Promise<void> {
 		title: `Eliminar «${t.name}»`,
 		message: "La plantilla de mensaje se elimina. No se puede deshacer.",
 		confirmLabel: "Eliminar",
+		cancelLabel: "Cancelar",
 		danger: true,
 	});
 	if (!ok) return;
