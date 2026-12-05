@@ -455,3 +455,39 @@
     font-size: 19px;
   }
 }
+
+/* «Insertar plantilla» (#938 §3): the button names the menu — its caption is
+   for a screen reader only, not one more heading over the groups'. */
+.mt-compose-menu > .action-menu-caption:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.mt-compose-empty {
+  margin: 0;
+  padding: 8px;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+/* A template's first line under its name, not beside it. */
+.mt-compose-menu .actions-menu-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  min-height: 44px;
+  text-align: left;
+}
+.mt-compose-menu .actions-menu-item-title {
+  flex: none;
+}
+.mt-compose-menu .actions-menu-item-hint {
+  flex: none;
+  text-align: left;
+}
+/* The sheet (a phone): the group names, as the anchored menu shows them. */
+.mt-compose-menu:not(.action-menu-anchored) .action-menu-caption {
+  padding: 8px 4px 4px;
+}

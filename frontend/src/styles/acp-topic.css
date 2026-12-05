@@ -180,7 +180,8 @@ html[data-kb="open"] .acp-to-notes {
 }
 
 /* The `@` menu: over the field, upward, the caret keeps the focus. */
-.acp-mention-menu {
+.acp-mention-menu,
+.acp-slash-menu {
 	position: absolute;
 	left: 0;
 	bottom: calc(100% + 6px);
@@ -196,8 +197,21 @@ html[data-kb="open"] .acp-to-notes {
 	border-radius: var(--radius-m);
 	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
-.acp-mention-menu[hidden] {
+.acp-mention-menu[hidden],
+.acp-slash-menu[hidden] {
 	display: none;
+}
+/* The `/` list (#938 §3): the `@` list's surface, wider — a template's first line is its second. */
+.acp-slash-menu {
+	width: min(28rem, 100%);
+}
+.acp-slash-row .acp-mention-text {
+	flex: 1;
+}
+.acp-slash-row .acp-mention-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 /* An avatar keeps its 22 px whatever the name beside it (#907 A7). */
 .acp-mention-row > .acp-avatar {

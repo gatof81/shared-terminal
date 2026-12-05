@@ -371,6 +371,189 @@
   color: var(--c-err-soft);
 }
 
+/* ── «Plantillas»: Sesión · Mensaje (#938 §0.3, §3) ── */
+#templates-modal .modal-card {
+  width: 560px;
+}
+#templates-modal .tpl-tabs {
+  flex: none;
+  margin: 0 0 0.75rem;
+}
+.tpl-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.tpl-panel[hidden] {
+  display: none;
+}
+.mt-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.mt-head .modal-hint {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.mt-head .btn {
+  flex: none;
+}
+.mt-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 1rem 0;
+}
+.mt-state .modal-hint {
+  margin: 0;
+}
+.mt-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* CMP-11: the whole row opens it, its ⋯ is a sibling; the name gives way, never the ⋯. */
+.mt-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.mt-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  column-gap: 0.75rem;
+  row-gap: 2px;
+  min-height: 44px;
+  padding: 0.5rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .mt-open:hover {
+    background: var(--c-surface-2);
+  }
+}
+.mt-open:active {
+  background: var(--c-surface-2);
+}
+.mt-name {
+  font-size: var(--fs-m);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mt-scope {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  align-self: center;
+}
+.mt-preview {
+  grid-column: 1 / -1;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mt-menu {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.mt-head code {
+  font-family: var(--font-mono);
+}
+/* A phone: the text first, «Nueva plantilla» under it. */
+@media (max-width: 480px) {
+  .mt-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+/* The editor (a dialog). */
+.mt-editor .mt-editor-card {
+  width: 560px;
+}
+.mt-editor-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The body scrolls: Cancelar / Guardar stay in view with a keyboard up. */
+.mt-editor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-bottom: 0.9rem;
+}
+.mt-field input,
+.mt-field select {
+  font-size: var(--fs-base);
+}
+/* A message's text: sans, like the composer (not the mono of a config field). */
+.modal-field textarea.mt-editor-text {
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+  line-height: 1.45;
+  min-height: calc(8 * 1.45em + 1rem);
+  max-height: calc(var(--app-vh, 100dvh) * 0.45);
+  resize: vertical;
+}
+.mt-editor-tip {
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.mt-field-error {
+  font-size: var(--fs-xs);
+  color: var(--c-err-text);
+}
+.mt-field-error:empty {
+  display: none;
+}
+/* Live regions: empty they take no room and stay in the accessibility tree. */
+.mt-editor-count:empty,
+.mt-editor-status:empty {
+  margin-top: -0.75rem;
+}
+.mt-editor-count {
+  align-self: flex-end;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.mt-editor-status {
+  margin: 0;
+  font-size: var(--fs-s);
+  color: var(--c-err-text);
+}
+
 .modal-field-checkbox {
   flex-direction: row;
   align-items: center;
@@ -451,4 +634,40 @@
   flex: 1;
   overflow-y: auto;
   padding: 0.5rem;
+}
+
+/* ≤ 600 px: «Plantillas» and the editor are full-screen sheets as tall as
+   what the keyboard leaves (--app-vh): the body scrolls, the foot stays in view. */
+@media (max-width: 600px) {
+  #templates-modal .modal-card,
+  .mt-editor .mt-editor-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    height: var(--app-vh, 100dvh);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+  }
+  .mt-editor-form {
+    flex: 1;
+  }
+  .mt-editor-body {
+    flex: 1;
+  }
+}
+/* Narrow: the scope goes under the text, so the name keeps its room (CMP-11). */
+@media (max-width: 480px) {
+  .mt-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mt-scope {
+    grid-column: 1;
+    grid-row: auto;
+  }
 }

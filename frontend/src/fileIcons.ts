@@ -26,6 +26,8 @@ const PATHS = {
 	up: ["M4 10l4-4 4 4"],
 	down: ["M4 6l4 4 4-4"],
 	bookmark: ["M4.5 2.5h7v11L8 10.8l-3.5 2.7z"],
+	// The composer's «Insertar plantilla» (#938 §3): a card of text over another.
+	template: ["M5.5 1.5h8v9.5h-8z", "M2.5 4.5V14.5h8", "M7.5 4.5h4", "M7.5 7h4", "M7.5 9h2"],
 } as const;
 
 export type FileIconName = keyof typeof PATHS;
