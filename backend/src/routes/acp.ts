@@ -17,6 +17,7 @@
 import { randomBytes } from "node:crypto";
 import { promises as fs, constants as fsConstants } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
+import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import express, { type NextFunction, type Request, type Response, Router } from "express";
 import rateLimit from "express-rate-limit";
@@ -1253,7 +1254,11 @@ export function buildAcpRouter(
 		"/agents/:name/skills",
 		skillsRoute(async (agent, s, req, res) => {
 			const source = cleanSkillSource(req.body);
-			const r = await s.install(agent, source);
+			// The names the runtime ships (acp-runtime/skills), whether installed yet or not.
+			const shipped = await fs
+				.readdir(path.join(acp.config.runnerSrc, "skills"))
+				.catch(() => [] as string[]);
+			const r = await s.install(agent, source, shipped);
 			res.status(source.dryRun ? 200 : 201).json(r);
 		}),
 	);

@@ -113,10 +113,16 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
     submodule in the folder, a file named `.st-managed`/`.st-source.json`, no `SKILL.md`, more than
     300 files, a file over 2 MiB or 10 MiB in all (422 with the code), a folder that is not in the
     commit (404), an existing skill of that name (409 `exists`: never replaced — update = remove and
-    install the new commit), a download that failed (502). `text` copies only `.md` and images;
+    install the new commit), a download that failed (502), a commit on no branch or tag of that repo
+    (422 `not-in-repo`: GitHub serves any commit of the repo's fork network by id, so one only a
+    fork has would show the original as its origin; the review says `onBranch: false`, and `null`
+    when the history was too big to tell), the name of a shared skill the runtime ships
+    (400 `reserved-name`). `text` copies only `.md` and images;
     a SKILL.md that runs commands itself (`hooks` in its header, or `!` + a command in backticks)
     is a script and `text` refuses it (422 `runs-commands`). Built beside the destination and
     renamed into place (`RENAME_NOREPLACE`); only `~/.claude/skills/<name>` is ever written.
+  - Every skills route: 30 calls a minute per caller (`ACP_SKILLS_PER_MINUTE`; each is a docker
+    exec), one install at a time per agent (409 `busy`).
   - `DELETE …/skills/:skill`: only an own one (a shared one is 409 `shared`; a link is unlinked,
     never what it points at; the project's are changed in the repo).
 - `PROTOCOL` carries only the short classification rule (direct / goal with tasks / plan with one

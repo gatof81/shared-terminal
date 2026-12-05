@@ -81,6 +81,7 @@ export function cleanSkillSource(body: unknown): SkillSource {
 // What the script answers, as the API says it.
 const REFUSALS: Record<string, number> = {
 	"not-found": 404,
+	"not-in-repo": 422,
 	"download-failed": 502,
 	"no-skill-md": 422,
 	"too-many-files": 422,
@@ -165,7 +166,13 @@ export class AgentSkills {
 	}
 
 	/** The review (`dryRun`) or the install of one of the agent's own skills. */
-	async install(agent: AgentRow, s: SkillSource): Promise<Record<string, unknown>> {
+	async install(
+		agent: AgentRow,
+		s: SkillSource,
+		/** The shared skills' names: an own one never takes one (the runner would leave it, hiding the shared). */
+		reserved: readonly string[] = [],
+	): Promise<Record<string, unknown>> {
+		if (reserved.includes(s.name)) throw new AgentDiskError(400, "reserved-name");
 		if (this.installing.has(agent.agent_id)) throw new AgentDiskError(409, "busy");
 		this.installing.add(agent.agent_id);
 		try {

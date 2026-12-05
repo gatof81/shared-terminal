@@ -55,6 +55,9 @@ MD_MAX = ${SKILL_MD_MAX_BYTES}
 MARK = "${SKILL_MARK}"
 SOURCE = "${SKILL_SOURCE}"
 LIST_FILES_MAX = 500
+# The whole list's files (its answer must fit the backend's read cap): past
+# it, every further skill is listed with no files and \`filesTruncated\`.
+LIST_TOTAL_FILES = 3000
 SCRIPT_EXT = {".mjs", ".cjs", ".js", ".ts", ".mts", ".cts", ".sh", ".bash", ".zsh", ".fish", ".py",
               ".rb", ".pl", ".php", ".ps1", ".bat", ".cmd", ".exe", ".bin", ".so", ".jar", ".lua", ".go"}
 TEXT_EXT = {".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
@@ -148,7 +151,7 @@ def read_small(dfd, name, limit):
     finally:
         os.close(fd)
 
-def walk_skill(dfd, name):
+def walk_skill(dfd, name, limit=LIST_FILES_MAX):
     """Files of a skill directory (never following a link): [(path, size, mode)], truncated."""
     files = []
     truncated = False
@@ -161,13 +164,13 @@ def walk_skill(dfd, name):
             except OSError:
                 continue
             p = n if rel_top == "." else rel_top + "/" + n
-            if len(files) >= LIST_FILES_MAX:
+            if len(files) >= limit:
                 truncated = True
                 continue
             files.append((p, st.st_size if stat.S_ISREG(st.st_mode) else 0, st.st_mode))
     return files, truncated
 
-def describe(dfd, name, origin):
+def describe(dfd, name, origin, limit=LIST_FILES_MAX):
     st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
     entry = dict(name=name, origin=origin)
     if stat.S_ISLNK(st.st_mode):
@@ -186,7 +189,7 @@ def describe(dfd, name, origin):
         entry["origin"] = "shared"
     entry.update(skill_meta(md[0]) if md else dict(description="", disableModelInvocation=False, runsCommands=False))
     entry["hasSkillMd"] = md is not None
-    files, truncated = walk_skill(dfd, name)
+    files, truncated = walk_skill(dfd, name, limit)
     shown = [(p, s, m) for p, s, m in files if p not in (MARK, SOURCE)]
     entry["files"] = [dict(path=p, size=s) for p, s, m in shown]
     entry["filesTruncated"] = truncated
@@ -202,6 +205,7 @@ def describe(dfd, name, origin):
 
 def op_list(own_root, project_root):
     skills = []
+    budget = LIST_TOTAL_FILES
     for root, origin in ((own_root, "own"), (project_root, "project")):
         try:
             dfd = open_root(root)
@@ -214,7 +218,9 @@ def op_list(own_root, project_root):
                 if n.startswith("."):
                     continue
                 try:
-                    e = describe(dfd, n, origin)
+                    e = describe(dfd, n, origin, min(LIST_FILES_MAX, budget))
+                    if e:
+                        budget -= len(e.get("files", []))
                 except OSError:
                     e = None
                 if e:
@@ -272,6 +278,29 @@ def git(repo_dir, env, *args, input=None, timeout=90):
     r = subprocess.run(["git", "-C", repo_dir, *GIT_C, *args], env=env, input=input,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     return r
+
+def reachable(rd, env, commit):
+    """Is the commit on a branch or tag of THIS repo? GitHub serves by id any
+    commit of the repo's whole fork network (and deleted ones): one that only a
+    fork has would show this repo as its origin. True / False / None (could
+    not tell: the history was too big or slow to fetch)."""
+    r = git(rd, env, "ls-remote", "--heads", "--tags", "origin", timeout=60)
+    if r.returncode != 0:
+        return None
+    if commit in {line.split("\t")[0] for line in r.stdout.decode().splitlines()}:
+        return True
+    # The branches' and tags' commits only (no trees, no blobs), then ancestry.
+    try:
+        r = git(rd, env, "fetch", "-q", "--filter=tree:0", "--no-tags", "--recurse-submodules=no",
+                "origin", "+refs/heads/*:refs/st/heads/*", "+refs/tags/*:refs/st/tags/*", timeout=120)
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode != 0:
+        return None
+    r = git(rd, env, "for-each-ref", "--count=1", "--contains", commit, "refs/st/")
+    if r.returncode != 0:
+        return None
+    return bool(r.stdout.strip())
 
 def limit_files():
     # Every file this process and its children create: the pack, each blob.
@@ -338,6 +367,9 @@ def op_fetch(repo, commit, path, name, include, dry, dest):
         r = git(rd, env, "rev-parse", "--verify", "--end-of-options", commit + "^{commit}")
         if r.returncode != 0 or r.stdout.decode().strip() != commit:
             fail("download-failed")
+        on_branch = reachable(rd, env, commit)
+        if on_branch is False and not dry:
+            fail("not-in-repo")
         treeish = commit + (":" + path if path else "^{tree}")
         r = git(rd, env, "cat-file", "-t", "--end-of-options", treeish)
         if r.returncode != 0 or r.stdout.decode().strip() != "tree":
@@ -417,7 +449,7 @@ def op_fetch(repo, commit, path, name, include, dry, dest):
             review = dict(name=name, files=[{k: f[k] for k in ("path", "size", "script", "text")} for f in files],
                           totalBytes=total, scripts=[f["path"] for f in files if f["script"]],
                           skillMd=md[:MD_MAX].decode("utf-8", "replace"), skillMdTruncated=len(md) > MD_MAX,
-                          exists=exists, **meta)
+                          exists=exists, onBranch=on_branch, **meta)
             if dry:
                 out(ok=True, **review)
             if exists:

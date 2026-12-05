@@ -62,6 +62,10 @@ let own = "";
 let project = "";
 let source = "";
 let commit = "";
+/** On master's history but not its tip. */
+let older = "";
+/** On no branch or tag (as a commit only a fork has: GitHub serves it by id through the original's URL). */
+let dangling = "";
 let running = true;
 const execs: string[][] = [];
 const realFetch = globalThis.fetch;
@@ -154,9 +158,11 @@ beforeAll(async () => {
 	git("add", "-A");
 	git("commit", "-q", "-m", "skills");
 	const head = git("rev-parse", "HEAD");
+	older = head;
 	git("update-index", "--add", "--cacheinfo", `160000,${head},skills/sub/mod`);
 	git("commit", "-q", "-m", "submodule");
 	commit = git("rev-parse", "HEAD");
+	dangling = git("commit-tree", `${commit}^{tree}`, "-p", commit, "-m", "fork");
 
 	testDb = await openTestDb();
 	const db = testDb.db;
@@ -323,6 +329,23 @@ describe("agent skills (#938)", () => {
 		expect(readdirSync(own)).toEqual([]);
 		const wrong = await install({ commit: "0".repeat(40) });
 		expect([wrong.status, wrong.body.error]).toEqual([502, "download-failed"]);
+	});
+
+	it("a commit on no branch or tag of the repo (a fork's) is refused: its origin would be false", async () => {
+		const review = await install({ commit: dangling, dryRun: true });
+		expect([review.status, review.body.onBranch]).toEqual([200, false]);
+		const r = await install({ commit: dangling });
+		expect([r.status, r.body.error]).toEqual([422, "not-in-repo"]);
+		expect(readdirSync(own)).toEqual([]);
+		// One in a branch's history (not its tip) is the repo's.
+		expect((await install({ commit: older, dryRun: true })).body.onBranch).toBe(true);
+		expect((await install({ commit: older })).status).toBe(201);
+	});
+
+	it("a shared skill's name (shipped with the runtime) is not taken by an own one", async () => {
+		const r = await install({ path: "skills/coordinar" });
+		expect([r.status, r.body.error]).toEqual([400, "reserved-name"]);
+		expect(execs).toEqual([]);
 	});
 
 	it("validates every operand before anything runs in the container", async () => {
