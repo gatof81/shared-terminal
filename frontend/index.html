@@ -1306,12 +1306,23 @@
           </button>
         </div>
         <p class="modal-hint">
-          Exponé un puerto en el que escucha tu sesión. Los cambios se
-          aplican enseguida, sin reiniciar la sesión. Los puertos públicos
-          no piden autenticación (cualquiera con la URL llega); usalos solo
-          para webhooks o callbacks de OAuth. La ruta de disponibilidad
-          (opcional) se consulta durante el bootstrap para avisar cuándo
-          responde el puerto: es informativa y nunca hace fallar la sesión.
+          Exponé un puerto de tu sesión; se aplica enseguida.
+          <button
+            type="button"
+            class="acp-link ports-modal-more"
+            id="ports-modal-more"
+            aria-expanded="false"
+            aria-controls="ports-modal-help-more"
+          >
+            Más ▸
+          </button>
+        </p>
+        <p class="modal-hint" id="ports-modal-help-more" hidden>
+          No hace falta reiniciar la sesión. Los puertos públicos no piden
+          autenticación (cualquiera con la URL llega); usalos solo para
+          webhooks o callbacks de OAuth. La ruta de disponibilidad (opcional)
+          se consulta durante el bootstrap para avisar cuándo responde el
+          puerto: es informativa y nunca hace fallar la sesión.
         </p>
         <p class="modal-hint" id="ports-modal-no-domain" hidden>
           Este servidor no tiene un dominio para los puertos

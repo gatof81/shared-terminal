@@ -31,6 +31,8 @@ const portsModalPrivilegedHint = document.getElementById(
 	"ports-modal-privileged-hint",
 ) as HTMLParagraphElement;
 const portsModalTitle = document.getElementById("ports-modal-title") as HTMLElement;
+const portsModalMoreBtn = document.getElementById("ports-modal-more") as HTMLButtonElement;
+const portsModalHelpMore = document.getElementById("ports-modal-help-more") as HTMLElement;
 // #149: the works' ranges and, without a base domain, why nothing opens.
 const portsModalWorksNote = document.getElementById("ports-modal-works") as HTMLParagraphElement;
 const portsModalNoDomain = document.getElementById("ports-modal-no-domain") as HTMLParagraphElement;
@@ -53,6 +55,8 @@ interface PortsModalRow {
 	// is omitted entirely on save; an empty path is never sent).
 	readinessPath: string;
 	readinessTimeout: string;
+	/** A card (a narrow screen) shows «Disponibilidad ▸» folded until opened. */
+	readinessOpen: boolean;
 	/** As saved (#149): only a saved row opens; an edited one says «sin guardar». */
 	saved: ExposedPort | null;
 }
@@ -137,16 +141,25 @@ function renderPortsModalRows(): void {
 		portTd.appendChild(input);
 
 		const publicTd = document.createElement("td");
+		publicTd.className = "ports-modal-public";
+		const publicLabel = document.createElement("label");
 		const checkbox = document.createElement("input");
 		checkbox.type = "checkbox";
 		checkbox.className = "ports-modal-public-input";
 		checkbox.checked = row.public;
 		checkbox.setAttribute("aria-label", "Público (sin autenticación)");
-		publicTd.appendChild(checkbox);
+		// The table has the column's header; a card (narrow) has only this word.
+		const publicText = document.createElement("span");
+		publicText.className = "ports-modal-card-only";
+		publicText.setAttribute("aria-hidden", "true");
+		publicText.textContent = "Público";
+		publicLabel.append(checkbox, publicText);
+		publicTd.appendChild(publicLabel);
 
 		// #198 — optional readiness probe inputs. Compact widths (see
 		// styles/session-form.css) so the row still fits the modal card.
 		const readinessPathTd = document.createElement("td");
+		readinessPathTd.className = "ports-modal-readiness";
 		const pathInput = document.createElement("input");
 		pathInput.type = "text";
 		pathInput.placeholder = "/health";
@@ -155,9 +168,10 @@ function renderPortsModalRows(): void {
 		pathInput.className = "ports-modal-readiness-path-input";
 		pathInput.value = row.readinessPath;
 		pathInput.setAttribute("aria-label", "Ruta de disponibilidad (opcional)");
-		readinessPathTd.appendChild(pathInput);
+		readinessPathTd.append(cardLabel("Ruta"), pathInput);
 
 		const readinessTimeoutTd = document.createElement("td");
+		readinessTimeoutTd.className = "ports-modal-readiness";
 		const timeoutInput = document.createElement("input");
 		timeoutInput.type = "number";
 		timeoutInput.min = "1";
@@ -166,12 +180,26 @@ function renderPortsModalRows(): void {
 		timeoutInput.className = "ports-modal-readiness-timeout-input";
 		timeoutInput.value = row.readinessTimeout;
 		timeoutInput.setAttribute("aria-label", "Tiempo de espera de disponibilidad, en segundos");
-		readinessTimeoutTd.appendChild(timeoutInput);
+		readinessTimeoutTd.append(cardLabel("Espera (s)"), timeoutInput);
+
+		// Only a card shows it (CSS): the table always has both columns.
+		const toggleTd = document.createElement("td");
+		toggleTd.className = "ports-modal-readiness-toggle";
+		const toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.className = "acp-link";
+		toggle.setAttribute("aria-expanded", String(row.readinessOpen));
+		toggle.textContent = row.readinessPath.trim()
+			? `Disponibilidad: ${row.readinessPath.trim()} ${row.readinessOpen ? "▾" : "▸"}`
+			: `Disponibilidad ${row.readinessOpen ? "▾" : "▸"}`;
+		toggleTd.appendChild(toggle);
+		tr.classList.toggle("readiness-open", row.readinessOpen);
 
 		const removeTd = document.createElement("td");
 		const removeBtn = document.createElement("button");
 		removeBtn.type = "button";
 		removeBtn.className = "ports-modal-remove";
+		removeTd.className = "ports-modal-remove-cell";
 		removeBtn.setAttribute("aria-label", "Quitar el puerto");
 		removeBtn.dataset.rowId = row.id;
 		removeBtn.textContent = "×";
@@ -190,10 +218,33 @@ function renderPortsModalRows(): void {
 		tr.appendChild(publicTd);
 		tr.appendChild(readinessPathTd);
 		tr.appendChild(readinessTimeoutTd);
+		tr.appendChild(toggleTd);
 		tr.appendChild(removeTd);
 		portsModalTableBody.appendChild(tr);
 		paintRowPreview(tr, row);
 	}
+}
+
+/** A field's visible name in a card; the table says it in its header. */
+function cardLabel(text: string): HTMLSpanElement {
+	const span = document.createElement("span");
+	span.className = "ports-modal-card-only";
+	span.setAttribute("aria-hidden", "true");
+	span.textContent = text;
+	return span;
+}
+
+/**
+ * The < 1024 rule is said only when a row asks for one: before that it is
+ * a paragraph about something the person is not doing.
+ */
+function paintPrivilegedHint(): void {
+	portsModalPrivilegedHint.hidden =
+		portsModalPrivilegedAllowed ||
+		!portsModalRows.some((r) => {
+			const n = Number(r.container.trim());
+			return r.container.trim() !== "" && Number.isInteger(n) && n >= 1 && n < 1024;
+		});
 }
 
 /**
@@ -252,6 +303,9 @@ export function openPortsModalFor(sessionId: string, opts: { addRow?: boolean } 
 	portsModalPrivilegedAllowed = false;
 	setPortsModalError(null);
 	portsModalPrivilegedHint.hidden = true;
+	portsModalHelpMore.hidden = true;
+	portsModalMoreBtn.setAttribute("aria-expanded", "false");
+	portsModalMoreBtn.textContent = "Más ▸";
 	// Re-enable the action buttons each open — the error path below disables
 	// them so an unloaded (empty-rows) modal can't be Saved, which would PATCH
 	// `ports: []` and wipe the session's configured ports.
@@ -278,7 +332,6 @@ export function openPortsModalFor(sessionId: string, opts: { addRow?: boolean } 
 			// flight (user clicked another session); bail if so.
 			if (portsModalSessionId !== sessionId) return;
 			portsModalPrivilegedAllowed = data.allowPrivilegedPorts;
-			portsModalPrivilegedHint.hidden = data.allowPrivilegedPorts;
 			portsModalWorks = works.filter((w) => w.agent === agent && w.state !== "cleaned");
 			const ranges = portsModalWorks.filter((w) => typeof w.portBase === "number");
 			portsModalWorksNote.hidden = ranges.length === 0;
@@ -292,9 +345,11 @@ export function openPortsModalFor(sessionId: string, opts: { addRow?: boolean } 
 				public: p.public,
 				readinessPath: p.readiness?.path ?? "",
 				readinessTimeout: p.readiness ? String(p.readiness.timeoutSec) : "",
+				readinessOpen: false,
 				saved: { container: p.container, public: p.public, url: p.url ?? null },
 			}));
 			renderPortsModalRows();
+			paintPrivilegedHint();
 			if (opts.addRow) portsModalAddRowBtn.click();
 		} catch (err) {
 			// Same stale-session guard as the success branch above: if the
@@ -416,6 +471,7 @@ portsModalAddRowBtn.addEventListener("click", () => {
 		public: false,
 		readinessPath: "",
 		readinessTimeout: "",
+		readinessOpen: false,
 		saved: null,
 	});
 	renderPortsModalRows();
@@ -427,12 +483,27 @@ portsModalAddRowBtn.addEventListener("click", () => {
 
 portsModalTableBody.addEventListener("click", (e) => {
 	const target = e.target as HTMLElement;
+	const toggle = target.closest<HTMLButtonElement>(".ports-modal-readiness-toggle button");
+	if (toggle) {
+		const tr = toggle.closest<HTMLTableRowElement>(".ports-modal-row");
+		syncPortsModalRowsFromDom();
+		const row = portsModalRows.find((r) => r.id === tr?.dataset.rowId);
+		if (!row) return;
+		row.readinessOpen = !row.readinessOpen;
+		renderPortsModalRows();
+		const again = portsModalTableBody.querySelector<HTMLTableRowElement>(
+			`.ports-modal-row[data-row-id="${row.id}"]`,
+		);
+		again?.querySelector<HTMLButtonElement>(".ports-modal-readiness-toggle button")?.focus();
+		return;
+	}
 	const removeBtn = target.closest<HTMLButtonElement>(".ports-modal-remove");
 	if (!removeBtn) return;
 	const id = removeBtn.dataset.rowId;
 	syncPortsModalRowsFromDom();
 	portsModalRows = portsModalRows.filter((r) => r.id !== id);
 	renderPortsModalRows();
+	paintPrivilegedHint();
 });
 
 // The row's «Trabajo» and «Abrir ↗ / sin guardar» follow what is typed.
@@ -442,6 +513,14 @@ portsModalTableBody.addEventListener("input", (e) => {
 	syncPortsModalRowsFromDom();
 	const row = portsModalRows.find((r) => r.id === tr.dataset.rowId);
 	if (row) paintRowPreview(tr, row);
+	paintPrivilegedHint();
+});
+
+portsModalMoreBtn.addEventListener("click", () => {
+	const open = portsModalHelpMore.hidden;
+	portsModalHelpMore.hidden = !open;
+	portsModalMoreBtn.setAttribute("aria-expanded", String(open));
+	portsModalMoreBtn.textContent = open ? "Menos ▾" : "Más ▸";
 });
 
 portsModalSaveBtn.addEventListener("click", () => void savePortsModal());
