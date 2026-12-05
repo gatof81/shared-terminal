@@ -16,6 +16,21 @@
 .acp-settings-tabs .acp-inbox-tab {
   font-size: var(--fs-m);
 }
+/* General (acpSettings.ts, CMP-16) in the wide dialog: each label on one
+   line, and the same left edge as the other two tabs. */
+.acp-settings-card .acp-settings {
+  padding-inline: var(--s-1);
+}
+@media (min-width: 769px) {
+  .acp-settings-card .acp-set-row {
+    grid-template-columns: 11rem minmax(0, 1fr);
+  }
+}
+/* A label that still wraps reads as one: normal line height, by the select's top. */
+.acp-settings-card .acp-set-label {
+  line-height: var(--lh-ui);
+  padding-top: calc((2rem - 1lh) / 2);
+}
 /* Each panel scrolls on its own; the head and the tabs stay. */
 .acp-settings-card > [role="tabpanel"] {
   border-top: 1px solid var(--c-border-soft);
@@ -32,6 +47,10 @@
   gap: var(--s-2);
   padding: var(--s-2) var(--s-1) var(--s-4);
   font-size: var(--fs-s);
+}
+/* The panel scrolls; only the instructions' content area gives way. */
+.agent-disk > :not(.agent-disk-content) {
+  flex-shrink: 0;
 }
 /* Instructions: the editor fills what is left; the panel does not scroll it. */
 .agent-disk:has(> .agent-disk-content > .files-edit, > .agent-disk-content > .agent-disk-view) {
@@ -261,10 +280,21 @@
   overflow: auto;
 }
 /* «Instalar skill…»: a step, its actions at the end (a phone: fixed below). */
+/* A step fills the panel so its foot sits at the bottom, both steps alike. */
 .skill-step {
   display: flex;
   flex-direction: column;
+  flex: 1 0 auto;
   gap: var(--s-3);
+}
+.skill-step > .skill-actions {
+  margin-top: auto;
+}
+/* In a column that may run out of room, nothing gives way: an input
+   (min-height auto is next to nothing for it) would shrink to its text. */
+.skill-step > *,
+.skill-field > * {
+  flex-shrink: 0;
 }
 .skill-field {
   display: flex;
@@ -329,15 +359,17 @@
   border: 0;
 }
 .skill-choice legend {
-  margin-bottom: var(--s-1);
+  margin-bottom: var(--s-2);
   color: var(--c-text-2);
 }
+/* The same room above and below each option, with or without its reason. */
 .skill-radio {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   column-gap: var(--s-2);
   min-height: 2.25rem;
+  padding-block: var(--s-1);
   color: var(--c-text);
   cursor: pointer;
 }
