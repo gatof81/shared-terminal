@@ -307,7 +307,9 @@ export interface ConfirmOptions {
 	 * person types `expected` exactly (trimmed). The label explains what
 	 * to type.
 	 */
-	requireText?: { expected: string; label?: string };
+	requireText?: { expected: string; label?: string | Array<string | Node> };
+	/** Paths or names the person must read exactly, one per line in mono, under the message. */
+	codeList?: string[];
 	/**
 	 * A warning, not a destruction: the confirm button keeps its colour but
 	 * the focus starts on Cancel, so Enter can't confirm without reading.
@@ -457,11 +459,23 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 			opts.cancelLabel ?? "Cancel",
 			danger,
 		);
+		if (opts.codeList?.length) {
+			const ul = el("ul", "dialog-code-list");
+			for (const item of opts.codeList) {
+				const li = el("li");
+				li.appendChild(el("code", undefined, item));
+				ul.appendChild(li);
+			}
+			b.body.appendChild(ul);
+		}
 		let input: HTMLInputElement | null = null;
 		if (opts.requireText) {
 			const { expected, label } = opts.requireText;
 			const field = el("label", "modal-field dialog-require");
-			field.appendChild(el("span", undefined, label ?? `Type "${expected}" to confirm`));
+			const caption = el("span");
+			if (Array.isArray(label)) caption.append(...label);
+			else caption.textContent = label ?? `Type "${expected}" to confirm`;
+			field.appendChild(caption);
 			input = el("input");
 			input.type = "text";
 			input.autocomplete = "off";
