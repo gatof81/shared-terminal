@@ -42,6 +42,7 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
+import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
 	cleanSecretName,
@@ -155,6 +156,7 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
 	const secrets = new ProjectSecrets();
+	const templates = new MessageTemplates();
 	const search = new AcpSearch(acp);
 	const metrics = new AcpMetrics();
 	router.use(express.json({ limit: acp.config.maxMessageBytes + 64 * 1024 }));
@@ -1147,6 +1149,60 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 		"/projects/:pid/secrets/:name",
 		secretRoute(async (owner, req, res) => {
 			await secrets.remove(owner, req.params.pid, req.params.name);
+			res.status(204).end();
+		}),
+	);
+
+	// ── Message templates (Release 5, #938) ─────────────────────────────────
+	// The person's texts for the composer; an agent gets 403 `owner-only`.
+
+	const templateRoute = (
+		fn: (owner: string, id: number, req: Request, res: Response) => Promise<void>,
+	) =>
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			let id = 0;
+			if (req.params.id !== undefined) {
+				id = Number(req.params.id);
+				if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== req.params.id)
+					return void res.status(404).json({ error: "template-not-found" });
+			}
+			try {
+				await fn(owner, id, req, res);
+			} catch (err) {
+				if (!(err instanceof TemplateError)) throw err;
+				res.status(err.status).json({ error: err.code });
+			}
+		});
+	router.get(
+		"/message-templates",
+		templateRoute(async (owner, _id, _req, res) => {
+			res.json({ templates: await templates.list(owner), limit: MAX_MESSAGE_TEMPLATES });
+		}),
+	);
+	router.post(
+		"/message-templates",
+		templateRoute(async (owner, _id, req, res) => {
+			res.status(201).json(await templates.create(owner, req.body));
+		}),
+	);
+	router.patch(
+		"/message-templates/:id",
+		templateRoute(async (owner, id, req, res) => {
+			res.json(await templates.update(owner, id, req.body));
+		}),
+	);
+	router.post(
+		"/message-templates/:id/use",
+		templateRoute(async (owner, id, _req, res) => {
+			res.json({ uses: await templates.use(owner, id) });
+		}),
+	);
+	router.delete(
+		"/message-templates/:id",
+		templateRoute(async (owner, id, _req, res) => {
+			await templates.remove(owner, id);
 			res.status(204).end();
 		}),
 	);

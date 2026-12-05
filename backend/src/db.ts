@@ -1345,6 +1345,29 @@ export const MIGRATIONS: readonly Migration[] = [
 			);
 		},
 	},
+	{
+		// Message templates (Release 5, #938; acp/messageTemplates.ts): the
+		// person's reusable texts for the composer, global (`project_id` NULL)
+		// or of one project. A name is unique per owner and scope; NULLs are
+		// distinct in a UNIQUE constraint, so the index is on IFNULL(project_id,
+		// '') — and it is also the index of the owner's list (its prefix).
+		version: 42,
+		description: "ACP: message templates",
+		apply: async () => {
+			await dbQuery(`CREATE TABLE IF NOT EXISTS message_templates (
+				id            INTEGER PRIMARY KEY AUTOINCREMENT,
+				owner_user_id TEXT NOT NULL REFERENCES users(id),
+				project_id    TEXT REFERENCES projects(project_id),
+				name          TEXT NOT NULL,
+				body          TEXT NOT NULL,
+				uses          INTEGER NOT NULL DEFAULT 0,
+				created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+				updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+			)`);
+			await dbQuery(`CREATE UNIQUE INDEX IF NOT EXISTS idx_message_templates_name
+				ON message_templates(owner_user_id, IFNULL(project_id, ''), name)`);
+		},
+	},
 ];
 
 /**
