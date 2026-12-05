@@ -549,7 +549,7 @@ test.describe("6 · scroll", () => {
 			result_text: "Seguimos así.",
 			finished_at: at(1796),
 		});
-		await expect(btn.locator(".chat-end-count")).toHaveText("1 nuevos");
+		await expect(btn.locator(".chat-end-count")).toHaveText("1 nuevo");
 		inTopic(backend, { from_id: "arq", to_id: "dev", body: "Otro" });
 		await expect(btn.locator(".chat-end-count")).toHaveText("2 nuevos");
 		expect(await t.evaluate((el) => el.scrollTop)).toBe(0);
@@ -652,6 +652,15 @@ test("6b · «↑ Tu último mensaje»: only while it is wholly above; a tap put
 	await expect(own).toBeVisible();
 	await expect(endBtn(page)).toBeHidden();
 	await expect(own).toContainText("Tu último mensaje");
+	// The thread reserves the pills' room: the last row ends above the pill, not under it.
+	const lastBottom = () =>
+		t.evaluate((el) => {
+			const rows = [...el.children].filter((c) => (c as HTMLElement).dataset.anchor);
+			return Math.round(rows.at(-1)!.getBoundingClientRect().bottom);
+		});
+	await expect
+		.poll(async () => (await own.boundingBox())!.y - (await lastBottom()))
+		.toBeGreaterThanOrEqual(0);
 	// The pill's geometry: 40 px high, its text 14 px, 12 px from the right.
 	const box = (await own.boundingBox())!;
 	expect(Math.round(box.height)).toBe(40);

@@ -638,7 +638,7 @@ test.describe("a long topic", () => {
 			created_at: at(1795),
 		});
 		backend.pushAcp({ type: "message", message: backend.acpMessages.at(-1) });
-		await expect(page.locator("#project-view .ps-topic .chat-end")).toContainText("1 nuevos");
+		await expect(page.locator("#project-view .ps-topic .chat-end")).toHaveText(/^\s*1 nuevo\s*$/);
 		expect(await place()).toEqual(before);
 		// Another topic and back: the same place.
 		if (app.mobile) await page.locator(".ps-back").click();

@@ -168,8 +168,8 @@ export class AcpThread {
 	private readonly endBtn = new ChatEndButton({
 		scroller: () => this.threadEl,
 		name: (n) => (n === 0 ? "Ir al final" : `Ir al final, ${newText(n)}`),
-		// The fixed words: «↓ N nuevos».
-		count: (n) => `${n} nuevos`,
+		// The fixed words: «↓ 1 nuevo», «↓ N nuevos» (TYP-7).
+		count: (n) => (n === "1" ? "1 nuevo" : `${n} nuevos`),
 		onJumped: () => {
 			this.atBottom = true;
 			this.newIds.clear();
@@ -1644,6 +1644,25 @@ export class AcpThread {
 	private renderPill(): void {
 		this.endBtn.sync(this.newIds.size, this.atBottom);
 		this.syncOwn();
+		this.reserveFloats();
+	}
+
+	/**
+	 * While either pill shows, the thread reserves their height and margin
+	 * at its bottom (`.has-floats`, acp-chat.css): no row is ever trapped
+	 * under a pill, the last one included at the end. One rule for both
+	 * pills, not a dodge per control. The reserve changes the thread's
+	 * height of content: a reader at the end stays pinned to it.
+	 */
+	private reserveFloats(): void {
+		const t = this.threadEl;
+		const on = !this.ownBtn.hidden || !this.endBtn.el.hidden;
+		if (t.classList.contains("has-floats") === on) return;
+		t.classList.toggle("has-floats", on);
+		if (this.atBottom && !this.endBtn.jumping && t.clientHeight > 0) {
+			t.scrollTop = t.scrollHeight;
+			this.pinnedTop = t.scrollTop;
+		}
 	}
 
 	/** «↑ Tu último mensaje»: shown by `ownAbove`, laid left of «↓» at its height. */

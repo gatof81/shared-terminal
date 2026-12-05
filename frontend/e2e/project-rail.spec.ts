@@ -341,7 +341,7 @@ test.describe("project rail and topics", () => {
 			created_at: at(1795),
 		});
 		backend.pushAcp({ type: "message", message: backend.acpMessages.at(-1) });
-		await expect(pill).toContainText("1 nuevos");
+		await expect(pill).toHaveText(/^\s*1 nuevo\s*$/);
 		expect(await page.locator(THREAD).evaluate((t) => t.scrollTop)).toBe(top);
 		expect(app.errors).toEqual([]);
 	});

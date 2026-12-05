@@ -200,7 +200,9 @@ test.describe("sidebar tree on a phone", () => {
 		await expect(app.sessionRow("hz-design")).toBeVisible();
 		for (const name of ["scratch", "my-project"])
 			expect(Math.round((await app.sessionRow(name).boundingBox())!.height)).toBe(48);
-		expect(Math.round((await page.locator("a.project-row[data-project-id]").boundingBox())!.height)).toBe(48);
+		expect(
+			Math.round((await page.locator("a.project-row[data-project-id]").boundingBox())!.height),
+		).toBe(48);
 		// No hover on a touch screen: every row's ⋯ shows, not only the selected one's.
 		for (const name of ["scratch", "my-project"])
 			expect(
