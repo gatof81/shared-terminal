@@ -49,7 +49,8 @@ test.describe("permissions", () => {
 		await app.appMenu("admin");
 		const row = page.locator("#admin-sessions-list .admin-session-row", { hasText: "bob-api" });
 		await expect(row).toContainText("1024 procesos (por defecto)");
-		await row.getByRole("button", { name: "Editar límites" }).click();
+		await row.getByRole("button", { name: "Más acciones de bob-api" }).click();
+		await page.getByRole("menuitem", { name: "Editar límites" }).click();
 		const pids = row.getByLabel("Procesos (PIDs)");
 		await expect(pids).toHaveValue("1024");
 		const save = row.getByRole("button", { name: "Guardar" });
@@ -66,7 +67,8 @@ test.describe("permissions", () => {
 		expect(backend.resourcePatches).toEqual([{ pidsLimit: 4096 }]);
 
 		// Saved untouched: closes the form, sends nothing.
-		await row.getByRole("button", { name: "Editar límites" }).click();
+		await row.getByRole("button", { name: "Más acciones de bob-api" }).click();
+		await page.getByRole("menuitem", { name: "Editar límites" }).click();
 		await expect(pids).toHaveValue("4096");
 		await save.click();
 		await expect(pids).toBeHidden();

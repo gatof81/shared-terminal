@@ -587,7 +587,7 @@ function messagesRow(a: AcpAgentInfo): HTMLElement {
 		el(
 			"span",
 			"acp-effort-note",
-			"Cuántos mensajes atiende al mismo tiempo. Los que pasan de 1 van a sus trabajos (cada uno en su worktree) o, con la opción de abajo, a otros temas.",
+			"Cuántos mensajes atiende al mismo tiempo. Con más de 1, los demás van a sus trabajos (cada uno con su propia copia del código) o, si activás la opción de abajo, a otros temas.",
 		),
 	];
 	if ((a.runningIn?.length ?? a.running?.length ?? 0) > max)
@@ -628,7 +628,7 @@ function parallelRow(a: AcpAgentInfo): HTMLElement {
 		el(
 			"span",
 			"acp-effort-note",
-			"No: atiende tus temas de a uno. Sí: puede atender varios temas a la vez en el checkout principal, sin aislamiento (para investigar y coordinar; el código va en trabajos).",
+			"No: atiende tus temas de a uno. Sí: puede atender varios temas a la vez sobre los mismos archivos. Usalo para investigar; el código, en trabajos aparte.",
 		),
 	];
 	if (single) {
@@ -671,7 +671,7 @@ function projectRow(a: AcpAgentInfo): HTMLElement {
 	return settingRow("acp-chat-project", "Proyecto", ...parts, error);
 }
 
-/** One setting: its label in the first column, its controls and notes in the second. */
+/** One setting: its label above, then its controls and notes. */
 function settingRow(cls: string, label: string, ...controls: HTMLElement[]): HTMLElement {
 	const row = el("div", `acp-set-row ${cls}`);
 	const ctl = el("div", "acp-set-ctl");
