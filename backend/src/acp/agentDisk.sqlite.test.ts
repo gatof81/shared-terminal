@@ -86,6 +86,7 @@ const docker = {
 
 beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+	vi.stubEnv("ACP_INSTRUCTIONS_PER_MINUTE", "60");
 	testDb = await openTestDb();
 	const db = testDb.db;
 	for (const [id, name] of [
@@ -241,5 +242,40 @@ describe("agent instructions (~/.claude/CLAUDE.md, #938)", () => {
 		expect((await call(OTHER, "GET", "/agents/qa/instructions")).status).toBe(404);
 		expect((await call(OWNER, "GET", "/agents/nadie/instructions")).status).toBe(404);
 		expect(execs).toEqual([]);
+	});
+	it("the large body is parsed only after authentication and the owner check", async () => {
+		const big = JSON.stringify({ content: "a".repeat(2 * 1024 * 1024), baseHash: null });
+		const raw = (headers: Record<string, string>) =>
+			realFetch(`${base}/agents/qa/instructions`, {
+				method: "PUT",
+				headers: { "content-type": "application/json", ...headers },
+				body: big,
+			}).then((r) => r.status);
+		expect(await raw({})).toBe(401);
+		expect(await raw({ authorization: `Bearer ${agentToken}` })).toBe(403);
+		// The owner's: parsed (7 MiB limit), then refused for its size.
+		expect(await raw({ "x-test-user": OWNER })).toBe(413);
+		// 1 MiB of control characters is ~6 MiB of JSON: accepted.
+		writeFileSync(file(), "x");
+		expect((await put("\u0001".repeat(1024 * 1024), sha("x"))).status).toBe(200);
+		// Other routes keep the general limit.
+		const msg = await realFetch(`${base}/message-templates`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "x-test-user": OWNER },
+			body: big,
+		});
+		expect(msg.status).toBe(413);
+	});
+
+	it("reads and writes are rate-limited per caller (each is a docker exec)", async () => {
+		// OTHER: a caller that made one call so far in this file; the limit is 60 here.
+		const statuses: number[] = [];
+		for (let i = 0; i < 61; i++)
+			statuses.push((await call(OTHER, "GET", "/agents/qa/instructions")).status);
+		expect(statuses.slice(0, 59).every((s) => s === 404)).toBe(true);
+		const r = await call(OTHER, "PUT", "/agents/qa/instructions", { content: "x", baseHash: null });
+		expect([r.status, r.body]).toEqual([429, { error: "rate-limited", scope: "instructions" }]);
+		// Per caller: the owner is not affected.
+		expect((await get()).status).not.toBe(429);
 	});
 });

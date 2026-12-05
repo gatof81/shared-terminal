@@ -140,6 +140,9 @@ function libraryFilterOf(q: Record<string, unknown>): LibraryFilter | null {
 // The instructions editor's JSON body: 1 MiB of UTF-8 may grow up to 6× as
 // JSON escapes (\u0001), as Files' write (routes/files.ts).
 const INSTRUCTIONS_BODY_LIMIT = 7 * WRITE_MAX_BYTES;
+const INSTRUCTIONS_PATH_RE = /^\/agents\/[^/]+\/instructions\/?$/;
+/** Reads and writes of an agent's instructions per minute and caller: each is a docker exec. */
+const INSTRUCTIONS_PER_MINUTE = 30;
 // A JSON string may carry a lone surrogate, which no UTF-8 encodes: refused
 // rather than silently written as U+FFFD (as routes/files.ts).
 const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -172,10 +175,16 @@ export function buildAcpRouter(
 	const search = new AcpSearch(acp);
 	const metrics = new AcpMetrics();
 	// The instructions editor's body (≤ 1 MiB of UTF-8) is larger than a
-	// message's: its own parser first (Files' limit, routes/files.ts); the
-	// general one then skips a body already parsed.
-	router.use("/agents/:name/instructions", express.json({ limit: INSTRUCTIONS_BODY_LIMIT }));
-	router.use(express.json({ limit: acp.config.maxMessageBytes + 64 * 1024 }));
+	// message's: that PUT has its own parser, mounted on the route AFTER the
+	// caller is identified, owner-checked and rate-limited (as Files' write,
+	// routes/files.ts) — never before authentication, where anyone could make
+	// the backend buffer and parse 7 MiB per request. The general one skips it.
+	const generalJson = express.json({ limit: acp.config.maxMessageBytes + 64 * 1024 });
+	router.use((req, res, next) =>
+		req.method === "PUT" && INSTRUCTIONS_PATH_RE.test(req.path)
+			? next()
+			: generalJson(req, res, next),
+	);
 
 	// Bearer acp1.* ⇒ agent; anything else ⇒ the cookie session.
 	const identify = async (req: Request, res: Response, next: NextFunction) => {
@@ -1149,14 +1158,33 @@ export function buildAcpRouter(
 				res.status(err.status).json({ error: err.code, ...err.detail });
 			}
 		});
+	const instructionsLimit = rateLimit({
+		windowMs: 60_000,
+		limit: Number(process.env.ACP_INSTRUCTIONS_PER_MINUTE ?? INSTRUCTIONS_PER_MINUTE),
+		standardHeaders: "draft-7",
+		legacyHeaders: false,
+		keyGenerator: (_req, res) => {
+			const c = res.locals.acpCaller as Caller | undefined;
+			return !c ? "runner" : c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
+		},
+		message: { error: "rate-limited", scope: "instructions" },
+	});
+	const ownerGate = (_req: Request, res: Response, next: NextFunction) => {
+		if (ownerOnly(res)) next();
+	};
 	router.get(
 		"/agents/:name/instructions",
+		ownerGate,
+		instructionsLimit,
 		diskRoute(async (agent, d, _req, res) => {
 			res.json(await d.readInstructions(agent));
 		}),
 	);
 	router.put(
 		"/agents/:name/instructions",
+		ownerGate,
+		instructionsLimit,
+		express.json({ limit: INSTRUCTIONS_BODY_LIMIT }),
 		diskRoute(async (agent, d, req, res) => {
 			const body = (req.body ?? {}) as { content?: unknown; baseHash?: unknown };
 			if (typeof body.content !== "string" || LONE_SURROGATE_RE.test(body.content))
