@@ -49,7 +49,7 @@ test.describe("agent settings: instructions and skills", () => {
 		await page.getByRole("tab", { name: "Instrucciones" }).click();
 		const panel = page.locator("#acp-settings-panel-instructions");
 		await expect(panel.locator(".agent-disk-title")).toHaveText("Instrucciones de @arq");
-		await expect(panel.locator(".agent-disk-stamp")).toContainText("leído");
+		await expect(panel.locator(".agent-disk-meta")).toContainText("leído");
 		await expect(panel.locator(".markdown h1")).toHaveText("Arquitecto");
 		await panel.getByRole("button", { name: "Fuente" }).click();
 		await expect(panel.locator(".files-code")).toContainText("Revisá cada PR");
@@ -180,7 +180,7 @@ test.describe("agent settings: instructions and skills", () => {
 
 		// «Todo» asks for a confirmation that names the scripts and the skill's name.
 		await panel.getByLabel(/^Todo/).check();
-		await panel.getByRole("button", { name: "Instalar con scripts…" }).click();
+		await panel.getByRole("button", { name: "Instalar story con scripts…" }).click();
 		const confirm = page.getByRole("alertdialog", { name: "Instalar story con scripts" });
 		await expect(confirm).toContainText("scripts/snapshot.mjs");
 		const go = confirm.getByRole("button", { name: "Instalar con scripts" });
@@ -188,7 +188,7 @@ test.describe("agent settings: instructions and skills", () => {
 		await confirm.getByRole("button", { name: "Cancelar" }).click();
 
 		await panel.getByLabel(/Solo el texto/).check();
-		await panel.getByRole("button", { name: "Instalar en @arq" }).click();
+		await panel.getByRole("button", { name: "Instalar story en @arq" }).click();
 		await expect(panel.locator('[data-skill="own:story"]')).toBeFocused();
 		expect(backend.skillInstalls.at(-1)).toMatchObject({ include: "text" });
 		await expect(page.locator("#toast")).toContainText("story instalada en @arq");
@@ -207,7 +207,28 @@ test.describe("agent settings: instructions and skills", () => {
 		await expect(panel.locator(".skill-warn").first()).toHaveText(
 			"@arq ya tiene una skill unslop. Quitala antes; no se pisa.",
 		);
-		await expect(panel.getByRole("button", { name: "Instalar en @arq" })).toBeDisabled();
+		await expect(panel.getByRole("button", { name: "Instalar unslop en @arq" })).toBeDisabled();
+	});
+
+	test("install: a SKILL.md that runs commands has no text-only choice", async ({ app, page }) => {
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		await page.getByRole("tab", { name: "Skills" }).click();
+		const panel = page.locator("#acp-settings-panel-skills");
+		await panel.getByRole("button", { name: "Instalar skill…" }).click();
+		await panel.getByLabel("Repositorio").fill("https://github.com/acme/skills");
+		await panel.getByLabel("Commit").fill(COMMIT);
+		await panel.getByLabel("Carpeta").fill("skills/comandos");
+		await panel.getByRole("button", { name: "Revisar" }).click();
+		const text = panel.getByLabel(/Solo el texto/);
+		await expect(text).toBeDisabled();
+		await expect(text).not.toBeChecked();
+		await expect(panel.locator(".skill-radio-why")).toBeVisible();
+		await expect(panel.getByRole("button", { name: "Instalar comandos en @arq" })).toBeDisabled();
+		await panel.getByLabel(/^Todo/).check();
+		await expect(
+			panel.getByRole("button", { name: "Instalar comandos con scripts…" }),
+		).toBeEnabled();
 	});
 
 	test("opening the tabs sends no resize (INV-1)", async ({ app, backend, page }) => {
@@ -219,7 +240,7 @@ test.describe("agent settings: instructions and skills", () => {
 		const before = resizes();
 		await app.openAgentSettings();
 		await page.getByRole("tab", { name: "Instrucciones" }).click();
-		await expect(page.locator("#acp-settings-panel-instructions .agent-disk-stamp")).toContainText(
+		await expect(page.locator("#acp-settings-panel-instructions .agent-disk-meta")).toContainText(
 			"leído",
 		);
 		await page.getByRole("tab", { name: "Skills" }).click();

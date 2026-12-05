@@ -49,6 +49,17 @@
     min-height: 44px;
   }
 }
+/* confirmDialog's `codeList`: what must be read exactly, one per line. */
+.dialog-code-list {
+  margin: var(--s-2) 0 0;
+  padding-left: var(--s-4);
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
+}
+.dialog-code-list code,
+.dialog-require code {
+  font-family: var(--font-mono);
+}
 .dialog-require input {
   font-family: var(--font-mono);
 }

@@ -14,8 +14,8 @@
 import {
 	type DiskError,
 	diskError,
+	fillHead,
 	readFailText,
-	readStamp,
 	sessionRunning,
 	stoppedStrip,
 } from "./agentDiskUi.js";
@@ -195,8 +195,7 @@ function listView(
 	stopped: boolean,
 	strip: HTMLElement[],
 ): HTMLElement[] {
-	const head = el("div", "agent-disk-head");
-	const install = button("Instalar skill…", "btn sm primary", () => {
+	const startInstall = (): void => {
 		s.view = {
 			kind: "form",
 			form: { repo: "", commit: "", path: "" },
@@ -207,14 +206,23 @@ function listView(
 		};
 		render();
 		panel?.querySelector<HTMLInputElement>("#skill-repo")?.focus();
-	});
+	};
+	// Wide: by the title. A phone: in the tab's foot, across, in reach of the
+	// thumb (the review's own foot, CMP-23); CSS shows one of the two.
+	const install = button("Instalar skill…", "btn sm primary skill-install-head", startInstall);
 	install.disabled = stopped;
-	const right = el("span", "agent-disk-headr");
-	right.append(
-		...readStamp(s.readAt, () => void load(a.name), s.list.state === "loading"),
+	const head = el("div", "agent-disk-head");
+	fillHead(
+		head,
+		`Skills de @${a.name}`,
+		[],
+		{ at: s.readAt, reload: () => void load(a.name), busy: s.list.state === "loading" },
 		install,
 	);
-	head.append(el("h3", "agent-disk-title", `Skills de @${a.name}`), right);
+	const foot = el("div", "skill-actions skill-install-foot");
+	const install2 = button("Instalar skill…", "btn primary", startInstall);
+	install2.disabled = stopped;
+	foot.append(install2);
 	const note = el(
 		"p",
 		"agent-disk-note",
@@ -255,7 +263,7 @@ function listView(
 		}
 		body.append(section);
 	}
-	out.push(body);
+	out.push(body, foot);
 	return out;
 }
 
@@ -293,7 +301,12 @@ function skillRow(a: AcpAgentInfo, sk: AgentSkill): HTMLElement {
 	const name = el("span", "skill-name skill-mono", sk.name);
 	const descEl = el("span", "skill-desc", desc || "Sin descripción");
 	if (sk.description) descEl.title = sk.description;
-	const meta = el("span", "skill-meta", [originText(a, sk), ...marks].join(" · "));
+	// «trae scripts» in the review's warn tone (CMP-23); the word says it too (COL-3).
+	const meta = el("span", "skill-meta", originText(a, sk));
+	for (const m of marks) {
+		meta.append(" · ");
+		meta.append(m === "trae scripts" ? el("span", "skill-mark-warn", m) : m);
+	}
 	open.append(name, descEl, meta);
 	open.addEventListener("click", () => void openShow(a.name, sk));
 	const more = button("", "btn sm btn-icon skill-more", () => {
@@ -572,7 +585,12 @@ function formView(
 	const cancel = button("Cancelar", "btn sm", () => {
 		s.view = { kind: "list" };
 		render();
-		panel?.querySelector<HTMLElement>(".agent-disk-head .btn.primary")?.focus();
+		// The «Instalar skill…» on screen (by the title, or the phone's foot).
+		const back = [
+			...(panel?.querySelectorAll<HTMLElement>(".skill-install-head, .skill-install-foot .btn") ??
+				[]),
+		].find((b) => b.offsetParent !== null);
+		back?.focus();
 	});
 	const go = el("button", "btn sm primary", v.busy ? "Descargando el commit…" : "Revisar");
 	go.type = "submit";
@@ -711,7 +729,7 @@ function reviewView(
 	title.append(
 		el(
 			"span",
-			"skill-review-src",
+			"skill-review-src skill-mono",
 			` · ${repo} @ ${v.form.commit.slice(0, 7)}${v.form.path ? ` · ${v.form.path}` : ""}`,
 		),
 	);
@@ -735,9 +753,12 @@ function reviewView(
 	const n = r.scripts.length;
 	if (n > 0) {
 		const warn = el("div", "skill-warn");
-		warn.append(
-			el("p", undefined, `⚠ Trae ${n} ${n === 1 ? "script" : "scripts"}: ${r.scripts.join(", ")}`),
-		);
+		const line = el("p", undefined, `⚠ Trae ${n} ${n === 1 ? "script" : "scripts"}: `);
+		r.scripts.forEach((path, i) => {
+			if (i > 0) line.append(", ");
+			line.append(el("code", "skill-mono", path));
+		});
+		warn.append(line);
 		box.append(warn);
 		const fs = el("fieldset", "skill-choice");
 		fs.append(el("legend", undefined, "Qué instalar"));
@@ -799,7 +820,11 @@ function reviewView(
 	back.disabled = v.busy;
 	const withScripts = n > 0 && v.include === "all";
 	const go = button(
-		v.busy ? "Instalando…" : withScripts ? "Instalar con scripts…" : `Instalar en @${a.name}`,
+		v.busy
+			? "Instalando…"
+			: withScripts
+				? `Instalar ${r.name} con scripts…`
+				: `Instalar ${r.name} en @${a.name}`,
 		"btn sm primary",
 		() => void install(a, s, v),
 	);
@@ -820,11 +845,15 @@ async function install(
 	if (v.include === "all" && r.scripts.length > 0) {
 		const ok = await confirmDialog({
 			title: `Instalar ${r.name} con scripts`,
-			message: `@${a.name} va a poder ejecutar ${r.scripts.length === 1 ? "este script" : `estos ${r.scripts.length} scripts`}:\n\n${r.scripts.map((p) => `• ${p}`).join("\n\n")}\n\nRevisalos antes: corren con los permisos del agente dentro de su sesión.`,
+			message: `@${a.name} va a poder ejecutar ${r.scripts.length === 1 ? "este script" : `estos ${r.scripts.length} scripts`}, con sus permisos dentro de su sesión. Revisalos antes:`,
+			codeList: r.scripts,
 			confirmLabel: "Instalar con scripts",
 			cancelLabel: "Cancelar",
 			cautious: true,
-			requireText: { expected: r.name, label: `Escribí ${r.name} para confirmar` },
+			requireText: {
+				expected: r.name,
+				label: ["Escribí ", el("code", undefined, r.name), " para confirmar"],
+			},
 		});
 		if (!ok || s.view !== v) return;
 	}

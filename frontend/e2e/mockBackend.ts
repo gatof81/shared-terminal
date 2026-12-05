@@ -2939,8 +2939,13 @@ export class MockBackend {
 					exists: list.some((x) => x.name === skillName && x.origin !== "project"),
 					description: "Una skill de prueba.",
 					disableModelInvocation: false,
-					runsCommands: false,
+					// «comandos»: its SKILL.md runs commands itself (a script; no text-only install).
+					runsCommands: skillName === "comandos",
 				};
+				if (review.runsCommands) {
+					review.scripts.unshift("SKILL.md");
+					files[0]!.script = true;
+				}
 				if (b.dryRun) {
 					await json(200, review);
 					return true;

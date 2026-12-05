@@ -18,6 +18,7 @@
 }
 /* Each panel scrolls on its own; the head and the tabs stay. */
 .acp-settings-card > [role="tabpanel"] {
+  border-top: 1px solid var(--c-border-soft);
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -36,11 +37,12 @@
 .agent-disk:has(> .agent-disk-content > .files-edit, > .agent-disk-content > .agent-disk-view) {
   overflow: hidden;
 }
+/* A tab's head (agentDiskUi.fillHead): title · meta · ↻ · its action. */
 .agent-disk-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--s-2) var(--s-3);
+  gap: var(--s-1) var(--s-3);
 }
 .agent-disk-title {
   min-width: 0;
@@ -53,19 +55,13 @@
 .agent-disk-head .agent-disk-title {
   flex: 1 1 12rem;
 }
-.agent-disk-headr {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--s-2);
+.agent-disk-meta {
   color: var(--c-muted);
+  font-size: var(--fs-s);
 }
 .agent-disk-meta code {
   font-family: var(--font-mono);
   font-size: var(--fs-s);
-}
-.agent-disk-stamp {
-  white-space: nowrap;
 }
 .agent-disk-note {
   margin: 0;
@@ -182,7 +178,8 @@
 .skill-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  /* The ⋯ by the row's first line, not its middle. */
+  align-items: start;
   gap: var(--s-1);
   border-bottom: 1px solid var(--c-border-soft);
 }
@@ -225,6 +222,15 @@
 .skill-meta {
   color: var(--c-muted);
   font-size: var(--fs-s);
+}
+.skill-mark-warn {
+  color: var(--c-warn);
+}
+.skill-list {
+  padding-top: var(--s-1);
+}
+.skill-actions.skill-install-foot {
+  display: none;
 }
 /* «Ver»: SKILL.md with its own scroll, then the files. */
 .skill-md {
@@ -387,6 +393,29 @@
   }
   .skill-actions {
     padding-bottom: calc(var(--s-2) + env(safe-area-inset-bottom));
+  }
+  /* «Instalar skill…» goes to the foot, across, in reach of the thumb. */
+  .skill-install-head {
+    display: none;
+  }
+  .skill-actions.skill-install-foot {
+    display: flex;
+    margin-top: auto;
+  }
+  .skill-install-foot .btn {
+    flex: 1;
+  }
+  /* Title and ↻ on one line, the meta on the next. */
+  .agent-disk-head .agent-disk-title {
+    flex: 1 1 0;
+    order: 1;
+  }
+  .agent-disk-reload {
+    order: 2;
+  }
+  .agent-disk-head .agent-disk-meta {
+    order: 3;
+    flex-basis: 100%;
   }
   .agent-disk-edit .cm-editor {
     font-size: var(--fs-base);

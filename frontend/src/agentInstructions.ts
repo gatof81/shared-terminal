@@ -16,8 +16,8 @@
 import {
 	type DiskError,
 	diskError,
+	fillHead,
 	readFailText,
-	readStamp,
 	sessionRunning,
 	stoppedStrip,
 } from "./agentDiskUi.js";
@@ -227,19 +227,17 @@ function render(): void {
 
 function renderHead(a: AcpAgentInfo, s: AgentState): void {
 	if (!parts) return;
-	const title = el("h3", "agent-disk-title", `Instrucciones de @${a.name}`);
 	const data =
 		s.read.state === "ready" ? s.read.data : s.read.state === "loading" ? s.read.prev : null;
-	const meta = el("span", "agent-disk-meta");
-	meta.append(el("code", undefined, PATH_LABEL));
-	if (data?.exists) meta.append(` · ${formatBytes(data.size)}`);
+	const meta: Array<string | Node> = [el("code", undefined, PATH_LABEL)];
+	if (data?.exists) meta.push(formatBytes(data.size));
 	const busy = s.read.state === "loading";
-	const right = el("span", "agent-disk-headr");
-	right.append(
-		meta,
-		...readStamp(s.readAt, () => void load(a.name), busy, busy || s.draft !== null),
-	);
-	parts.head.replaceChildren(title, right);
+	fillHead(parts.head, `Instrucciones de @${a.name}`, meta, {
+		at: s.readAt,
+		reload: () => void load(a.name),
+		busy,
+		disabled: busy || s.draft !== null,
+	});
 }
 
 function viewBody(a: AcpAgentInfo, s: AgentState, stopped: boolean): HTMLElement {

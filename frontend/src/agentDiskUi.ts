@@ -80,21 +80,30 @@ export function stoppedStrip(sessionId: string, what: string, repaint: () => voi
 	return strip;
 }
 
-/** «leído 14:32» and its ↻. */
-export function readStamp(
-	at: Date | null,
-	reload: () => void,
-	busy: boolean,
-	disabled = busy,
-): HTMLElement[] {
-	const stamp = el(
-		"span",
-		"agent-disk-stamp",
-		busy ? "Leyendo…" : at ? `leído ${clockTime(at)}` : "",
-	);
-	const again = button("↻", "btn sm btn-icon agent-disk-reload", reload, "Volver a leer");
-	again.disabled = disabled;
-	return [stamp, again];
+/**
+ * A tab's head: the title, then «<meta> · leído 14:32» and ↻ (and `extra`,
+ * the tab's own action on a wide screen). A phone puts ↻ on the title's
+ * line and the meta on its own line under it (agent-settings.css).
+ */
+export function fillHead(
+	head: HTMLElement,
+	title: string,
+	meta: Array<string | Node>,
+	read: { at: Date | null; reload: () => void; busy: boolean; disabled?: boolean },
+	extra?: HTMLElement,
+): void {
+	const line = el("span", "agent-disk-meta");
+	const stamp = read.busy ? "Leyendo…" : read.at ? `leído ${clockTime(read.at)}` : "";
+	const items: Array<string | Node> = [...meta];
+	if (stamp) items.push(stamp);
+	items.forEach((x, i) => {
+		if (i > 0) line.append(" · ");
+		line.append(x);
+	});
+	const again = button("↻", "btn sm btn-icon agent-disk-reload", read.reload, "Volver a leer");
+	again.disabled = read.disabled ?? read.busy;
+	head.replaceChildren(el("h3", "agent-disk-title", title), line, again);
+	if (extra) head.append(extra);
 }
 
 /** The sentence of a read that failed (the title says what). */
