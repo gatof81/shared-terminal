@@ -17,6 +17,19 @@ import { saveBlob } from "./saveBlob.js";
 import { downloadName, kindOf, type SharedRef } from "./sharedRefs.js";
 import { cachedImage, type SharedImage, sharedBlob, sharedImage } from "./sharedStore.js";
 import { el } from "./ui.js";
+import {
+	clampZoom,
+	FIT,
+	fitted,
+	isZoomed,
+	maxScale,
+	type Point,
+	pan,
+	pinch,
+	toggleScale,
+	type Zoom,
+	zoomAt,
+} from "./viewerZoom.js";
 
 /** 404 = deleted, foreign or its content missing: the file is gone, not failing. */
 export function isGone(err: unknown): boolean {
@@ -41,17 +54,31 @@ export async function downloadShared(ref: SharedRef): Promise<void> {
 }
 
 /**
- * «Abrir». An image goes to the viewer, a text type to the text viewer, a
+ * «Abrir». An image goes to the viewer (among `siblings`' images, when it
+ * is one of them), a text type to the text viewer, a
  * PDF to a new tab with the browser's own viewer — where the browser has
  * none (`navigator.pdfViewerEnabled === false`: Chrome on Android), the
  * same as «Descargar». A ZIP has no «Abrir».
  */
-export function openShared(ref: SharedRef, opener: HTMLElement | null): void {
+export function openShared(
+	ref: SharedRef,
+	opener: HTMLElement | null,
+	siblings: readonly SharedRef[] = [],
+): void {
 	const kind = kindOf(ref.name);
-	if (ref.image || kind === "image") openImageViewer([ref], 0, opener);
-	else if (kind === "pdf") openPdf(ref);
+	if (isImage(ref)) {
+		// The images of the list it was opened from (as loaded), so ‹ › walk them.
+		const all = siblings.filter(isImage);
+		const at = all.findIndex((r) => r.id === ref.id);
+		if (at >= 0) openImageViewer(all, at, opener);
+		else openImageViewer([ref], 0, opener);
+	} else if (kind === "pdf") openPdf(ref);
 	else if (kind === "md" || kind === "json" || kind === "text") openTextViewer(ref, opener);
 	else void downloadShared(ref);
+}
+
+function isImage(ref: SharedRef): boolean {
+	return ref.image || kindOf(ref.name) === "image";
 }
 
 export function canOpen(ref: SharedRef): boolean {
@@ -123,9 +150,12 @@ function closeBtn(): HTMLButtonElement {
 // ── Image viewer ─────────────────────────────────────────────────────────
 
 /**
- * The images of ONE message, from `start`: ‹ › and ← → move among them,
- * swipe on a phone (down closes, a tap shows/hides the bar). «Tamaño real»
- * is the zoom (1:1, scrolling both ways); no pinch of its own in v1.
+ * Images from `start`: those of one message, or of the list it was opened
+ * from (`openShared`'s siblings). ‹ › and ← → move among them, swipe on a
+ * phone (down closes, a tap shows/hides the bar). Zoom (viewerZoom.ts): two
+ * fingers, double tap / double click, Ctrl/⌘ + wheel or a trackpad's pinch,
+ * + − 0, and «Ampliar» / «Ajustar»; zoomed, one finger or the mouse moves
+ * the image and no swipe changes or closes it. Another image starts fitted.
  */
 export function openImageViewer(
 	refs: readonly SharedRef[],
@@ -144,21 +174,16 @@ export function openImageViewer(
 	const stage = el("div", "sv-stage");
 	const img = el("img", "sv-img");
 	img.decoding = "async";
+	img.draggable = false;
 	const state = el("p", "sv-state");
 	state.setAttribute("role", "status");
 	stage.append(img, state);
 	let i = Math.max(0, Math.min(start, refs.length - 1));
 	let current: SharedImage | null = null;
-	let real = false;
 	let token = 0;
+	let zoom: Zoom = FIT;
 
-	const fitBtn = iconBtn("1:1", "Tamaño real", "sv-btn", () => {
-		real = !real;
-		stage.classList.toggle("is-real", real);
-		fitBtn.textContent = real ? "Ajustar" : "1:1";
-		fitBtn.title = real ? "Ajustar" : "Tamaño real";
-		fitBtn.setAttribute("aria-label", fitBtn.title);
-	});
+	const zoomBtn = iconBtn("+", "Ampliar", "sv-btn sv-zoom", () => toggleZoom(null));
 	const dlBtn = iconBtn("⤓", "Descargar", "sv-btn", () => {
 		const ref = refs[i];
 		if (!ref) return;
@@ -167,8 +192,59 @@ export function openImageViewer(
 	});
 	const prev = iconBtn("‹", "Imagen anterior", "sv-nav sv-prev", () => go(i - 1));
 	const next = iconBtn("›", "Imagen siguiente", "sv-nav sv-next", () => go(i + 1));
-	bar.append(caption, count, dlBtn, fitBtn, closeBtn());
+	bar.append(caption, count, dlBtn, zoomBtn, closeBtn());
 	card.append(bar, stage, prev, next);
+
+	// ── Zoom ──
+	function geometry() {
+		const stageBox = { w: stage.clientWidth, h: stage.clientHeight };
+		const natural = { w: img.naturalWidth, h: img.naturalHeight };
+		return {
+			stage: stageBox,
+			natural,
+			content: fitted(natural, stageBox),
+			max: maxScale(natural, stageBox),
+		};
+	}
+	/** A client point as the zoom's: relative to the stage's centre. */
+	function local(x: number, y: number): Point {
+		const r = stage.getBoundingClientRect();
+		return { x: x - r.left - r.width / 2, y: y - r.top - r.height / 2 };
+	}
+	function canZoom(): boolean {
+		return !img.hidden && img.complete && img.naturalWidth > 0;
+	}
+	function apply(z: Zoom): void {
+		zoom = z;
+		const on = isZoomed(z);
+		img.style.transform = on ? `translate(${z.x}px, ${z.y}px) scale(${z.s})` : "";
+		stage.classList.toggle("is-zoomed", on);
+		const label = on ? "Ajustar" : "Ampliar";
+		zoomBtn.textContent = on ? "Ajustar" : "+";
+		zoomBtn.title = label;
+		zoomBtn.setAttribute("aria-label", label);
+		zoomBtn.disabled = !canZoom();
+	}
+	function zoomTo(s: number, at: Point | null): void {
+		if (!canZoom()) return;
+		const g = geometry();
+		apply(zoomAt(zoom, s, at ?? { x: 0, y: 0 }, g.content, g.stage, g.max));
+	}
+	function toggleZoom(at: Point | null): void {
+		if (isZoomed(zoom)) apply(FIT);
+		else if (canZoom()) {
+			const g = geometry();
+			zoomTo(toggleScale(g.natural, g.stage), at);
+		}
+	}
+	img.addEventListener("load", () => apply(FIT));
+	// A rotated phone or a resized window: the same zoom, kept inside the new stage.
+	const onResize = () => {
+		if (!isZoomed(zoom) || !canZoom()) return;
+		const g = geometry();
+		apply(clampZoom(zoom, g.content, g.stage, g.max));
+	};
+	window.addEventListener("resize", onResize);
 
 	function show(): void {
 		const ref = refs[i] as SharedRef;
@@ -176,11 +252,13 @@ export function openImageViewer(
 		caption.textContent = ref.name || `Imagen ${i + 1}`;
 		count.textContent = refs.length > 1 ? `${i + 1} de ${refs.length}` : "";
 		prev.hidden = next.hidden = refs.length < 2;
+		// Disabling the focused ‹ or › drops the focus to the body, out of the
+		// dialog's keys: it goes to the other one first.
+		const focused = document.activeElement;
+		if (i === 0 && focused === prev) next.focus();
+		if (i === refs.length - 1 && focused === next) prev.focus();
 		prev.disabled = i === 0;
 		next.disabled = i === refs.length - 1;
-		real = false;
-		stage.classList.remove("is-real");
-		fitBtn.textContent = "1:1";
 		current = cachedImage(ref.id);
 		const draw = (got: SharedImage) => {
 			if (t !== token) return;
@@ -190,10 +268,12 @@ export function openImageViewer(
 			img.hidden = false;
 			state.textContent = "";
 			state.hidden = true;
+			apply(FIT);
 		};
 		img.hidden = true;
 		img.removeAttribute("src");
 		state.hidden = false;
+		apply(FIT);
 		if (current) draw(current);
 		else {
 			state.textContent = "Cargando…";
@@ -206,6 +286,7 @@ export function openImageViewer(
 		img.hidden = true;
 		state.hidden = false;
 		state.textContent = `Tu navegador no puede mostrar ${refs[i]?.name ?? "esta imagen"}`;
+		apply(FIT);
 	});
 	function go(n: number): void {
 		if (n < 0 || n >= refs.length || n === i) return;
@@ -213,42 +294,167 @@ export function openImageViewer(
 		show();
 	}
 	card.addEventListener("keydown", (e) => {
+		// Ctrl/⌘ with + − 0 is the browser's own zoom: left to it.
+		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		if (e.key === "ArrowLeft") go(i - 1);
 		else if (e.key === "ArrowRight") go(i + 1);
+		else if (e.key === "+" || e.key === "=") zoomTo(zoom.s * KEY_STEP, null);
+		else if (e.key === "-" || e.key === "−") zoomTo(zoom.s / KEY_STEP, null);
+		else if (e.key === "0") apply(FIT);
 		else return;
 		e.preventDefault();
 	});
-	// Touch: a horizontal swipe changes the image, one down closes, a tap
-	// toggles the bar. Not while 1:1: there the finger scrolls the image.
-	let from: { x: number; y: number; id: number } | null = null;
+	// Ctrl/⌘ + wheel, and a trackpad's pinch (which arrives as one): zoom at
+	// the pointer. A plain wheel moves a zoomed image. Never the page's zoom.
+	stage.addEventListener(
+		"wheel",
+		(e) => {
+			if (e.ctrlKey || e.metaKey) {
+				e.preventDefault();
+				zoomTo(zoom.s * Math.exp(-e.deltaY * 0.01), local(e.clientX, e.clientY));
+			} else if (isZoomed(zoom)) {
+				e.preventDefault();
+				const g = geometry();
+				apply(pan(zoom, -e.deltaX, -e.deltaY, g.content, g.stage, g.max));
+			}
+		},
+		{ passive: false },
+	);
+	// Safari's own pinch events: the page is never zoomed under the viewer.
+	root.addEventListener("gesturestart", (e) => e.preventDefault());
+
+	// ── Pointers ──
+	// Fitted, one touch finger: a horizontal swipe changes the image, one
+	// down closes, a tap toggles the bar (late, so a double tap can zoom
+	// instead). Two fingers pinch; zoomed, one finger or the mouse pans.
+	const pts = new Map<number, Point>();
+	let down: { x: number; y: number; id: number; touch: boolean } | null = null;
+	/** The gesture was a pinch or a pan: its end is not a swipe nor a tap. */
+	let moved = false;
+	let pinchFrom: { z: Zoom; mid: Point; dist: number } | null = null;
+	let lastTap: { x: number; y: number; t: number } | null = null;
+	let tapTimer: ReturnType<typeof setTimeout> | null = null;
+	let lastTouchUp = 0;
+	const mid = (): Point => {
+		const [a, b] = [...pts.values()] as [Point, Point];
+		return local((a.x + b.x) / 2, (a.y + b.y) / 2);
+	};
+	const dist = (): number => {
+		const [a, b] = [...pts.values()] as [Point, Point];
+		return Math.hypot(a.x - b.x, a.y - b.y) || 1;
+	};
+	const startPinch = () => {
+		pinchFrom = canZoom() ? { z: zoom, mid: mid(), dist: dist() } : null;
+	};
 	stage.addEventListener("pointerdown", (e) => {
-		if (e.pointerType !== "mouse") from = { x: e.clientX, y: e.clientY, id: e.pointerId };
+		const touch = e.pointerType !== "mouse";
+		if (!touch && (e.button !== 0 || !isZoomed(zoom))) return;
+		pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		try {
+			// The moves stay the stage's when a finger slides over the bar or ‹ ›.
+			stage.setPointerCapture(e.pointerId);
+		} catch {
+			// Not an active pointer (a synthetic event): its moves still reach the stage.
+		}
+		if (pts.size === 1) {
+			down = { x: e.clientX, y: e.clientY, id: e.pointerId, touch };
+			moved = false;
+		} else if (pts.size === 2) {
+			moved = true;
+			startPinch();
+		}
 	});
+	stage.addEventListener("pointermove", (e) => {
+		const p = pts.get(e.pointerId);
+		if (!p) return;
+		const dx = e.clientX - p.x;
+		const dy = e.clientY - p.y;
+		pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (pts.size === 2 && pinchFrom) {
+			const g = geometry();
+			apply(
+				pinch(
+					pinchFrom.z,
+					pinchFrom.mid,
+					mid(),
+					dist() / pinchFrom.dist,
+					g.content,
+					g.stage,
+					g.max,
+				),
+			);
+		} else if (pts.size === 1 && isZoomed(zoom)) {
+			if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) moved = true;
+			const g = geometry();
+			apply(pan(zoom, dx, dy, g.content, g.stage, g.max));
+		}
+	});
+	const lift = (e: PointerEvent): boolean => {
+		if (!pts.delete(e.pointerId)) return false;
+		// One of two fingers up: the other goes on panning, from where it is.
+		if (pts.size === 1) pinchFrom = null;
+		return true;
+	};
 	stage.addEventListener("pointerup", (e) => {
-		if (!from || from.id !== e.pointerId) return;
+		if (!lift(e)) return;
+		const from = down;
+		if (pts.size > 0 || !from) return;
+		down = null;
+		if (!from.touch || moved) return;
+		lastTouchUp = e.timeStamp;
 		const dx = e.clientX - from.x;
 		const dy = e.clientY - from.y;
-		from = null;
-		if (real) return;
+		if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return tap(e);
+		if (isZoomed(zoom)) return;
 		if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? i + 1 : i - 1);
 		else if (dy > 80 && dy > Math.abs(dx)) dialog.close();
-		else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) card.classList.toggle("bar-hidden");
 	});
-	stage.addEventListener("pointercancel", () => {
-		from = null;
+	stage.addEventListener("pointercancel", (e) => {
+		lift(e);
+		if (pts.size === 0) down = null;
 	});
+	stage.addEventListener("dblclick", (e) => {
+		// A browser may also make a dblclick of a double tap: the touch path had it.
+		if (lastTouchUp && e.timeStamp - lastTouchUp < 600) return;
+		toggleZoom(local(e.clientX, e.clientY));
+	});
+	function tap(e: PointerEvent): void {
+		const near =
+			lastTap &&
+			e.timeStamp - lastTap.t < DOUBLE_TAP_MS &&
+			Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
+		if (near) {
+			lastTap = null;
+			if (tapTimer) clearTimeout(tapTimer);
+			tapTimer = null;
+			toggleZoom(local(e.clientX, e.clientY));
+			return;
+		}
+		lastTap = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+		tapTimer = setTimeout(() => {
+			tapTimer = null;
+			card.classList.toggle("bar-hidden");
+		}, DOUBLE_TAP_MS);
+	}
 
 	document.body.append(root);
 	const dialog = createDialog(root, {
 		initialFocus: () => card.querySelector<HTMLElement>(".modal-close"),
 		onClose: () => {
 			token++;
+			if (tapTimer) clearTimeout(tapTimer);
+			window.removeEventListener("resize", onResize);
 			root.remove();
 		},
 	});
 	show();
 	dialog.open(opener);
 }
+
+/** A second tap within this, near the first, is a double tap. */
+const DOUBLE_TAP_MS = 300;
+/** What + and − multiply or divide the scale by. */
+const KEY_STEP = 1.5;
 
 // ── Text viewer ──────────────────────────────────────────────────────────
 

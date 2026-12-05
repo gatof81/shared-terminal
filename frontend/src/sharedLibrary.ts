@@ -998,6 +998,11 @@ function refOf(f: AcpSharedFile): SharedRef {
 	return { id: f.id, name: f.name, image: f.mime.startsWith("image/") };
 }
 
+/** The list on screen (its filter and order, only what is loaded): the viewer's ‹ ›. */
+function loadedRefs(): SharedRef[] {
+	return view.deleted ? [] : items.map(refOf);
+}
+
 function whoOf(f: AcpSharedFile): string {
 	return f.author ? `@${f.author}` : "Vos";
 }
@@ -1099,7 +1104,7 @@ function rowEl(f: AcpLibraryItem): HTMLElement {
 	open.append(face(f, true), name, kind, who, date, phone);
 	open.addEventListener("click", (e) => {
 		if (selecting) toggle(f.id, e.shiftKey);
-		else openShared(ref, open);
+		else openShared(ref, open, loadedRefs());
 	});
 	const menu = el("button", "btn btn-icon sl-menu", "⋯");
 	menu.type = "button";
@@ -1173,7 +1178,7 @@ function openMenu(f: AcpSharedFile, opener: HTMLElement): void {
 			{ id: "delete", label: "Eliminar", kind: "danger" as const, sepBefore: true },
 		],
 		onPick: (id) => {
-			if (id === "open") openShared(ref, opener);
+			if (id === "open") openShared(ref, opener, loadedRefs());
 			else if (id === "download") void downloadShared(ref);
 			else if (id === "goto" && f.projectId && f.conversationId)
 				openTopicAt(f.projectId, f.conversationId, f.messageId);
