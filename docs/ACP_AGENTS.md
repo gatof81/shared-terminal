@@ -823,6 +823,15 @@ Owner only (an agent's credential gets 403). Design: #141 `search.md`; contract 
 - **A link to a message** opens the topic with `feed?around=<id>`: the message and up to 50 on each side,
   plus `page: {older, newer}`; `feed?after=<id>` reads forward from there.
 
+## 4g. Message templates (#938, v42)
+
+The person's reusable texts for the composer (`acp/messageTemplates.ts`). Owner cookie only (an agent token gets 403 `owner-only`; another owner's id is 404).
+
+- `GET /api/acp/message-templates` → `{templates: [{id, name, body, projectId, projectName, projectArchived, uses, createdAt, updatedAt}], limit: 100}`, most used first. `projectId` null = every project; the composer shows the topic's project's ones, then the global ones.
+- `POST /message-templates {name, body, projectId?}` → 201. `PATCH /message-templates/:id {name?, body?, projectId?}`. `DELETE /message-templates/:id` → 204. `POST /message-templates/:id/use` → `{uses}` (one insertion from the composer).
+- Name trimmed, 1–60 characters, one line, unique per owner and scope (409 `name-taken`); body 1–8000 characters; a project must be the owner's and live (404 `project-not-found`); 100 per owner (409 `limit-reached`), decided in the INSERT. A template whose project was archived stays (`projectArchived: true`) and keeps its scope when edited.
+- No variables: `‹…›` is plain text the composer selects.
+
 ## 4e. Shared files (#894 R-C, v35)
 
 What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
