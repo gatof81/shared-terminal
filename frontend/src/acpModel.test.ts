@@ -883,11 +883,11 @@ describe("interruptions in plain words (§14)", () => {
 	});
 
 	it("what the agent does now", () => {
-		expect(agentNow({ running: [], pending: 0 }).chip).toBe("Ahora: disponible");
-		expect(agentNow({ running: [3], pending: 2 }).chip).toBe("Ahora: trabajando en otro");
-		expect(agentNow({ running: [], pending: 2 }).chip).toBe("Ahora: 2 en cola");
-		expect(agentNow({ running: [3], pending: 0, heldBy: [{}] }).chip).toBe(
-			"Ahora: proceso abierto",
+		expect(agentNow({ running: [], pending: 0 }).fact).toBe("ahora disponible");
+		expect(agentNow({ running: [3], pending: 2 }).fact).toBe("ahora trabajando en otro");
+		expect(agentNow({ running: [], pending: 2 }).fact).toBe("ahora 2 en cola");
+		expect(agentNow({ running: [3], pending: 0, heldBy: [{}] }).fact).toBe(
+			"ahora con un proceso abierto",
 		);
 	});
 

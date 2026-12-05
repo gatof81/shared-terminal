@@ -305,6 +305,10 @@
           <div id="files-view" hidden>
             <div id="files-header">
               <nav id="files-breadcrumbs" aria-label="Ruta actual"></nav>
+              <!-- What Files shows (outside Herramientas, whose strip says it): the
+                   branch as a chip by the path; session and directory for a screen
+                   reader and in its title (#186: one band less). -->
+              <p id="files-context" hidden></p>
               <!-- Drafts with changes (filesEdit.ts): opens the list. -->
               <button id="files-drafts-btn" class="btn sm" type="button" hidden></button>
               <button
@@ -342,8 +346,6 @@
             <div id="files-selbar" hidden></div>
             <!-- A batch's result: what was not done and why (filesSelect.ts, CMP-18). -->
             <div id="files-result" role="status" hidden></div>
-            <!-- What Files shows: session, branch, directory (outside Herramientas, whose strip says it). -->
-            <p id="files-context" hidden></p>
             <!-- «Poner en marcha» when an edit needs the stopped session (filesEdit.ts). -->
             <div id="files-strip" hidden></div>
             <!-- An agent runs a message in this context (filesAgents.ts). -->
@@ -356,13 +358,12 @@
                     id="files-search-input"
                     class="input"
                     type="search"
-                    placeholder="Buscar por nombre…"
+                    placeholder="Buscar en el workspace…"
                     aria-label="Buscar archivos por nombre"
                     autocomplete="off"
                     spellcheck="false"
                   />
                   <button id="files-search-cancel" class="btn sm" type="button">Cancelar</button>
-                  <p id="files-search-scope"></p>
                 </div>
                 <div id="files-tree" role="tree" aria-label="Archivos del workspace"></div>
                 <div id="files-results" hidden></div>

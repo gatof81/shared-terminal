@@ -459,25 +459,25 @@ function renderContext(): void {
 	const s = sessions.find((x) => x.sessionId === stateSessionId);
 	contextEl.hidden = !isFilesViewActive() || inTools() || !s;
 	if (contextEl.hidden || !s) return;
-	const parts: Node[] = [document.createTextNode(`Sesión «${s.name}»`)];
+	// Only the branch is seen (a chip by the path, #186); the rest is read
+	// by a screen reader and shown in the title.
+	const hidden = (text: string) => el("span", "visually-hidden", text);
+	const parts: Node[] = [hidden(`Sesión «${s.name}»`)];
 	if (s.status === "running") {
 		// The root's status the marks read (one read, through Git view's queue).
 		const b = git.rootBranch();
 		if (b && (b.branch || b.detached)) {
 			parts.push(
-				document.createTextNode(" · rama "),
-				el("span", "files-context-mono", b.branch ?? "HEAD separado"),
+				hidden(" · rama "),
+				el("span", "files-context-branch", b.branch ?? "HEAD separado"),
 			);
 		}
 	}
-	parts.push(
-		document.createTextNode(" · "),
-		el("span", "files-context-mono", "/home/developer/workspace"),
-	);
+	parts.push(hidden(" · /home/developer/workspace"));
 	const editing =
 		preview.status !== "none" && edit.isEditing(preview.path) && selected?.path === preview.path;
 	contextEl.classList.toggle("is-editing", editing);
-	if (editing) parts.unshift(document.createTextNode("Editando en: "));
+	if (editing) parts.unshift(hidden("Editando en: "));
 	contextEl.replaceChildren(...parts);
 	contextEl.title = contextEl.textContent ?? "";
 }

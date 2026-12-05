@@ -459,15 +459,42 @@ class Groups {
 }
 
 function projectHead(tabKey: Tab, pid: string): HTMLElement {
-	const name = pid ? (projectName(pid) ?? "Proyecto") : "Sin proyecto";
+	const name = projectLabel(pid);
 	return keep(`ph:${tabKey}:${pid}`, name, () => el("h3", "acp-inbox-proj", name));
 }
 
-function topicHead(tabKey: Tab, topic: TopicGroup): HTMLElement {
-	const canGo = !hooks.canGo || hooks.canGo(topic.go);
-	return keep(`th:${tabKey}:${topic.key}`, [topic.title, topic.go, canGo], () => {
+function projectLabel(pid: string): string {
+	return pid ? (projectName(pid) ?? "Proyecto") : "Sin proyecto";
+}
+
+/** «Proyecto › what»: the project dimmed, cut before the topic is. */
+function headLine(pid: string, what: string): HTMLElement {
+	const h = el("h3", "acp-inbox-topic-line");
+	h.append(
+		el("span", "acp-inbox-proj", projectLabel(pid)),
+		el("span", "acp-inbox-topic-sep", " › "),
+		el("span", "acp-inbox-topic-title", what),
+	);
+	h.title = h.textContent ?? "";
+	return h;
+}
+
+/** «Proyecto › Tablero», over its «N tareas esperan tu aprobación». */
+function tasksHead(pid: string): HTMLElement {
+	const name = projectLabel(pid);
+	return keep(`tbh:${pid}`, name, () => {
 		const h = el("div", "acp-inbox-topic");
-		h.append(el("h4", "acp-inbox-topic-title", topic.title));
+		h.append(headLine(pid, "Tablero"));
+		return h;
+	});
+}
+
+function topicHead(tabKey: Tab, topic: TopicGroup, pid: string): HTMLElement {
+	const canGo = !hooks.canGo || hooks.canGo(topic.go);
+	const name = projectLabel(pid);
+	return keep(`th:${tabKey}:${topic.key}`, [name, topic.title, topic.go, canGo], () => {
+		const h = el("div", "acp-inbox-topic");
+		h.append(headLine(pid, topic.title));
 		if (canGo) {
 			const b = el("button", "acp-inbox-link", "Abrir tema ›");
 			b.type = "button";
@@ -582,13 +609,14 @@ function decideNodes(
 	for (const pid of awaiting.keys())
 		if (!groups.byProject.has(pid))
 			groups.byProject.set(pid, { pid, latest: 0, topics: new Map() });
+	// One heading per topic, «Proyecto › Tema» (#186): not a project's and
+	// then a topic's for what is often a single item.
 	for (const p of groups.sorted()) {
-		nodes.push(projectHead("decide", p.pid));
 		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest)) {
-			nodes.push(topicHead("decide", t), ...capped(t));
+			nodes.push(topicHead("decide", t, p.pid), ...capped(t));
 		}
 		const n = awaiting.get(p.pid);
-		if (n) nodes.push(tasksRow(p.pid, n));
+		if (n) nodes.push(tasksHead(p.pid), tasksRow(p.pid, n));
 	}
 	if (gone.length) nodes.push(goneGroup(gone));
 	const listed = questions.length + interrupted.length;
@@ -919,11 +947,11 @@ function interruptsHead(all: AcpMessage[], total: number): HTMLElement {
 	return head;
 }
 
-function chip(text: string, tone: "" | "ok" | "busy" | "warn" = "", cls = ""): HTMLElement {
-	return el("span", `acp-ib-chip${tone ? ` is-${tone}` : ""}${cls ? ` ${cls}` : ""}`, text);
+function fact(text: string, tone: "ok" | "busy" | "warn"): HTMLElement {
+	return el("span", `acp-ib-fact is-${tone}`, text);
 }
 
-/** One interruption: what happened, report, «Ya no está corriendo», what the agent does now. */
+/** One interruption: what happened, then «Dejó informe · ya no corre · ahora disponible». */
 function interruptedItem(m: AcpMessage, gone: boolean): HTMLElement {
 	// Under its project and topic, the row names its agent; one of a gone agent
 	// is not grouped and says where it was.
@@ -950,17 +978,19 @@ function interruptedItem(m: AcpMessage, gone: boolean): HTMLElement {
 						: `Consulta de @${m.from_id}: «${clip(m.body)}»`,
 				),
 			);
-			const chips = el("div", "acp-ib-chips");
-			chips.append(
+			// The three facts in one sentence (#186): the report's word keeps its
+			// tone (the words say it, the colour only repeats it, COL-3).
+			const facts = el("p", "acp-ib-facts");
+			facts.append(
 				report === "done"
-					? chip("✓ Dejó informe", "ok")
+					? fact("✓ Dejó informe", "ok")
 					: report === "writing"
-						? chip("Escribiendo informe…", "busy")
-						: chip("Sin informe", "warn"),
-				chip("Ya no está corriendo"),
-				gone ? chip("Agente eliminado") : chip("", "", "acp-ib-now"),
+						? fact("Escribiendo informe…", "busy")
+						: fact("Sin informe", "warn"),
+				" · ya no corre",
+				gone ? " · agente eliminado" : el("span", "acp-ib-now"),
 			);
-			main.append(chips);
+			main.append(facts);
 
 			const acts = el("div", "acp-ib-acts");
 			const status = el("p", "acp-ib-status");
@@ -993,12 +1023,10 @@ function interruptedItem(m: AcpMessage, gone: boolean): HTMLElement {
 		},
 	);
 	// What the agent does now changes often: repainted in place, the row (and its focus) kept.
-	const nowChip = item.querySelector<HTMLElement>(".acp-ib-now");
-	if (nowChip) {
+	const nowEl = item.querySelector<HTMLElement>(".acp-ib-now");
+	if (nowEl) {
 		const n = now ? agentNow(now) : null;
-		nowChip.textContent = n?.chip ?? "";
-		nowChip.hidden = n === null;
-		nowChip.className = `acp-ib-chip acp-ib-now${n ? ` is-${n.tone}` : ""}`;
+		nowEl.textContent = n ? ` · ${n.fact}` : "";
 	}
 	return item;
 }

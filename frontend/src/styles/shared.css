@@ -533,13 +533,13 @@
 	}
 	.sl-open {
 		grid-template-columns: 32px minmax(0, 1fr);
-		grid-template-rows: auto auto;
+		grid-template-rows: auto auto auto;
 		column-gap: 10px;
 		row-gap: 2px;
 		min-height: 56px;
 	}
 	.sl-face {
-		grid-row: 1 / span 2;
+		grid-row: 1 / span 3;
 	}
 	.sl-kind,
 	.sl-who,
@@ -940,8 +940,9 @@
 	color: var(--c-muted);
 	font-size: var(--fs-s);
 }
+/* The three filters, one width (#186): a column of equals, not three sizes. */
 .sl-filter-select {
-	max-width: 14rem;
+	width: 10rem;
 }
 .sl-filters-btn {
 	display: none;

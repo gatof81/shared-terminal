@@ -1090,13 +1090,19 @@ function rowEl(f: AcpLibraryItem): HTMLElement {
 	const kind = el("span", "sl-kind", `${typeLabel(f.name)} · ${formatBytes(f.size)}`);
 	const who = el("span", "sl-who", `${whoOf(f)} · ${topicOf(f)}`);
 	const date = el("span", "sl-date", libraryDate(f.createdAt));
+	// A phone: the facts, then who and where on a line of their own (#186),
+	// so the topic — the most useful part — is not what the ellipsis cuts.
 	const phone = el(
 		"span",
 		"sl-line2",
-		// The date before the topic: only the topic's title is cut by the ellipsis.
-		`${typeLabel(f.name)} · ${formatBytes(f.size)} · ${libraryDate(f.createdAt, false)} · ${whoOf(f)} · ${topicOf(f)}`,
+		`${typeLabel(f.name)} · ${formatBytes(f.size)} · ${libraryDate(f.createdAt, false)}`,
 	);
-	open.append(face(f, true), name, kind, who, date, phone);
+	const phoneWhere = el(
+		"span",
+		"sl-line2 sl-line3",
+		f.conversationTitle ? `${whoOf(f)} en «${f.conversationTitle}»` : `${whoOf(f)} · Sin tema`,
+	);
+	open.append(face(f, true), name, kind, who, date, phone, phoneWhere);
 	open.addEventListener("click", (e) => {
 		if (selecting) toggle(f.id, e.shiftKey);
 		else openShared(ref, open);

@@ -28,7 +28,6 @@ let host: SearchHost;
 const view = document.getElementById("files-view");
 const input = document.getElementById("files-search-input") as HTMLInputElement | null;
 const cancelBtn = document.getElementById("files-search-cancel");
-const scopeEl = document.getElementById("files-search-scope");
 const results = document.getElementById("files-results");
 const tree = document.getElementById("files-tree");
 const openBtn = document.getElementById("files-search-btn");
@@ -115,7 +114,9 @@ function marked(text: string, q: string): HTMLElement {
 
 function render(): void {
 	if (!results || !tree) return;
-	if (scopeEl) scopeEl.textContent = host ? host.scope() : "";
+	// Where it searches is the placeholder («Buscar en el workspace…», #186),
+	// not a line of its own under the field.
+	if (input && host) input.placeholder = `Buscar ${host.scope()}…`;
 	const searching = state.kind !== "idle";
 	results.hidden = !searching;
 	tree.hidden = searching;
