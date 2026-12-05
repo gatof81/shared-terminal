@@ -106,6 +106,14 @@ test.describe("message templates", () => {
 		await input.fill("Hola. ");
 		await btn.click();
 		const menu = page.locator('[role="menu"].action-menu');
+		if (!app.mobile) {
+			// Aligned to the button's left edge, it grows from its top left corner (not a row's ⋯ right).
+			await expect(menu).toHaveClass(/action-menu-start/);
+			const origin = await menu.evaluate((e) =>
+				getComputedStyle(e).transformOrigin.split(" ").map(Number.parseFloat),
+			);
+			expect(origin).toEqual([0, 0]);
+		}
 		await expect(menu.locator("[role=menuitem]")).toHaveText([
 			/Plan de release/,
 			/Revisión de PR/,
