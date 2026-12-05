@@ -128,6 +128,26 @@ const PROTOCOL = [
 // block of its next prompt (`protocolBlock`).
 const PROTOCOL_HASH = createHash("sha256").update(PROTOCOL).digest("hex").slice(0, 12);
 
+// ── The agent's instructions (~/.claude/CLAUDE.md) ─────────────────────────
+// Unlike the system prompt, Claude Code re-reads its CLAUDE.md files at every
+// session start — a resume included — and adds to the conversation only the
+// ones that changed since, once (an `instructions` attachment, "changed":
+// true, reason "session_start"; verified against claude-agent-acp 0.108.0 /
+// Claude Code 2.1.326, 2026-12-05, for the user's ~/.claude/CLAUDE.md: the
+// new text arrives once and the context is kept). An OPEN session re-reads
+// nothing. So the session file records the hash the session was opened with,
+// and a slot about to run the next message of the session it has open closes
+// and resumes it when the file changed since — only idle, never with an open
+// task (openSession). Nothing of the text goes through the runner.
+const INSTRUCTIONS = `${env.HOME}/.claude/CLAUDE.md`;
+function instructionsHash() {
+	try {
+		return createHash("sha256").update(readFileSync(INSTRUCTIONS)).digest("hex").slice(0, 12);
+	} catch {
+		return "none";
+	}
+}
+
 // ── Shared skills ─────────────────────────────────────────────────────────
 // The skills packaged with this runner (<runner dir>/skills/<name>/, copied by
 // the backend) are installed into ~/.claude/skills/<name>/ every time slot 1's
@@ -511,7 +531,7 @@ adapter.on("exit", (code, signal) => {
 });
 
 // The ACP session this slot has open: { ctx, conv, key, sessionId, file,
-// protocolStale }; null before the first message.
+// protocolStale, instructions }; null before the first message.
 let open = null;
 let initialized = false;
 
@@ -607,8 +627,13 @@ async function openSession(msg) {
 	if (!initialized) await initialize();
 	const { ctx, conv } = sessionOf(msg);
 	const key = keyOf(ctx, conv);
-	if (open?.key === key && (holding() || !openedElsewhere())) return;
-	if (open) await closeSession("closed");
+	const instructions = instructionsHash();
+	if (open?.key === key && (holding() || !openedElsewhere())) {
+		// A task the agent left running keeps the session as it is: closing it
+		// would end the process. The change waits for a later message.
+		if (holding() || open.instructions === instructions) return;
+		await closeSession("instructions changed: reopened");
+	} else if (open) await closeSession("closed");
 	else forgetSession();
 	if (conv !== null && !CONV_RE.test(conv)) throw new Error(`conversación inválida: ${conv}`);
 	const systemPrompt = { mode: "append", content: [{ type: "text", text: PROTOCOL }] };
@@ -628,17 +653,17 @@ async function openSession(msg) {
 		const saved = readSession(file);
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's
-		open = { ctx, conv, key, sessionId, file, protocolStale: saved.protocol !== PROTOCOL_HASH };
-		saveSession(file, { ...saved, slot: SLOT });
+		open = { ctx, conv, key, sessionId, file, protocolStale: saved.protocol !== PROTOCOL_HASH, instructions };
+		saveSession(file, { ...saved, slot: SLOT, instructions });
 		keepConfigOptions(await request("session/resume", { sessionId, cwd, mcpServers: [], systemPrompt, _meta }));
 		log(`resumed session ${sessionId} (${key})`);
 	} else {
 		const created = await request("session/new", { cwd, mcpServers: [], systemPrompt, _meta });
 		keepConfigOptions(created);
 		sessionId = created.sessionId;
-		open = { ctx, conv, key, sessionId, file, protocolStale: false };
+		open = { ctx, conv, key, sessionId, file, protocolStale: false, instructions };
 		mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
-		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: PROTOCOL_HASH, slot: SLOT });
+		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: PROTOCOL_HASH, instructions, slot: SLOT });
 		log(`new session ${sessionId} (${key})`);
 	}
 	// The ACP equivalent of --dangerously-skip-permissions, for this session only.
