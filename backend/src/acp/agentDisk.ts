@@ -106,13 +106,18 @@ export interface Instructions {
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
+/** The running container of the agent's session, or 409 `session-not-running`. */
+export async function runningContainer(docker: Docker, agent: AgentRow): Promise<string> {
+	const containerId = await docker.runningContainerId(`st-${agent.session_id.slice(0, 12)}`);
+	if (!containerId) throw new AgentDiskError(409, "session-not-running");
+	return containerId;
+}
+
 export class AgentDisk {
 	constructor(private readonly docker: Docker) {}
 
-	/** The running container of the agent's session, or 409 `session-not-running`. */
 	private async target(agent: AgentRow): Promise<WriteTarget> {
-		const containerId = await this.docker.runningContainerId(`st-${agent.session_id.slice(0, 12)}`);
-		if (!containerId) throw new AgentDiskError(409, "session-not-running");
+		const containerId = await runningContainer(this.docker, agent);
 		return {
 			docker: this.docker,
 			sessionId: agent.session_id,
@@ -236,7 +241,8 @@ function writeRefusal(err: WorkspaceWriteError): AgentDiskError {
 	}
 }
 
-function parseLine(r: {
+/** The one JSON line a fixed script answers; null = no answer (outcome unknown for a change). */
+export function parseLine(r: {
 	stdout: Buffer;
 	exitCode: number | null;
 	timedOut: boolean;
