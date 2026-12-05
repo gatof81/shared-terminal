@@ -231,9 +231,6 @@
   font-size: var(--fs-s);
   color: var(--c-text-2);
 }
-.tb-wait-sub > .tb-who {
-  vertical-align: bottom;
-}
 .tb-wait-more[hidden] {
   display: none;
 }
@@ -300,6 +297,10 @@
   min-width: 0;
   font-weight: 600;
   color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
+}
+/* In «Te esperan»'s sentence it sits on the text's line. */
+.tb-wait-sub .tb-who {
+  vertical-align: bottom;
 }
 .tb-face {
   flex: none;
