@@ -177,6 +177,7 @@ test.describe("message templates", () => {
 		await rows.first().locator(".mt-menu").click();
 		await page.getByRole("menuitem", { name: "Duplicar" }).click();
 		await expect(rows.locator(".mt-name")).toContainText(["Resumen del día (copia)"]);
+		await expect(panel.getByRole("status")).toHaveText("Copia creada: Resumen del día (copia)");
 		await expect(
 			panel.locator(".mt-row", { hasText: "(copia)" }).locator(".mt-open"),
 		).toBeFocused();

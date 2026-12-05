@@ -485,8 +485,18 @@
   height: 44px;
 }
 
+.mt-head code {
+  font-family: var(--font-mono);
+}
+/* A phone: the text first, «Nueva plantilla» under it. */
+@media (max-width: 480px) {
+  .mt-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
 /* The editor (a dialog). */
-.mt-editor-card {
+.mt-editor .mt-editor-card {
   width: 560px;
 }
 .mt-editor-form {
@@ -624,4 +634,40 @@
   flex: 1;
   overflow-y: auto;
   padding: 0.5rem;
+}
+
+/* ≤ 600 px: «Plantillas» and the editor are full-screen sheets as tall as
+   what the keyboard leaves (--app-vh): the body scrolls, the foot stays in view. */
+@media (max-width: 600px) {
+  #templates-modal .modal-card,
+  .mt-editor .mt-editor-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    height: var(--app-vh, 100dvh);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+  }
+  .mt-editor-form {
+    flex: 1;
+  }
+  .mt-editor-body {
+    flex: 1;
+  }
+}
+/* Narrow: the scope goes under the text, so the name keeps its room (CMP-11). */
+@media (max-width: 480px) {
+  .mt-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mt-scope {
+    grid-column: 1;
+    grid-row: auto;
+  }
 }

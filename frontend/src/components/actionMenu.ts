@@ -127,7 +127,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 			sep.setAttribute("role", "separator");
 			card.appendChild(sep);
 		}
-		if (anchored && item.heading) {
+		if (item.heading) {
 			scroller = null;
 			const h = el("div", "action-menu-caption", item.heading);
 			h.setAttribute("role", "presentation");

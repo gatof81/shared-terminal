@@ -343,6 +343,9 @@ export function openTemplateEditor(o: EditorOptions): void {
 
 let panel: HTMLElement | null = null;
 let watching = false;
+/** Says what an action did that only moved the focus (a copy), A11Y-14; kept across paints. */
+const panelStatus = el("p", "visually-hidden");
+panelStatus.setAttribute("role", "status");
 let panelState: "loading" | "error" | "ready" = "loading";
 /** A row to focus after the next paint (a new or duplicated template). */
 let focusId: number | null = null;
@@ -380,15 +383,19 @@ function paintPanel(): void {
 	const host = panel;
 	if (!host) return;
 	const head = el("div", "mt-head");
-	head.append(
-		el(
-			"p",
-			"modal-hint",
-			"Textos que insertás en el mensaje con / al principio de una línea o con el botón de plantillas del compositor.",
-		),
+	const hint = el("p", "modal-hint");
+	hint.append(
+		"Escribí ",
+		el("code", undefined, "/"),
+		" al principio de una línea del mensaje, o usá el botón de plantillas junto a 📎.",
 	);
+	head.append(hint);
 	if (panelState === "loading") {
-		host.replaceChildren(head, el("p", "modal-hint mt-state", "Cargando las plantillas…"));
+		host.replaceChildren(
+			head,
+			el("p", "modal-hint mt-state", "Cargando las plantillas…"),
+			panelStatus,
+		);
 		return;
 	}
 	if (panelState === "error") {
@@ -399,7 +406,7 @@ function paintPanel(): void {
 		});
 		const st = el("div", "mt-state");
 		st.append(el("p", "modal-hint", "No se pudieron leer las plantillas."), retry);
-		host.replaceChildren(head, st);
+		host.replaceChildren(head, st, panelStatus);
 		retry.focus();
 		return;
 	}
@@ -420,13 +427,13 @@ function paintPanel(): void {
 				"Todavía no hay plantillas de mensaje. Se crean desde el compositor con «Guardar este borrador como plantilla…» o acá.",
 			),
 		);
-		host.replaceChildren(head, st);
+		host.replaceChildren(head, st, panelStatus);
 		return;
 	}
 	const ul = el("ul", "mt-list");
 	ul.setAttribute("aria-label", "Plantillas de mensaje");
 	for (const t of list) ul.append(row(t));
-	host.replaceChildren(head, ul);
+	host.replaceChildren(head, ul, panelStatus);
 	if (focusId !== null) {
 		host.querySelector<HTMLElement>(`[data-mt="${focusId}"] .mt-open`)?.focus();
 		focusId = null;
@@ -481,6 +488,7 @@ async function duplicate(t: MessageTemplate): Promise<void> {
 		});
 		focusId = copy.id;
 		put(copy);
+		panelStatus.textContent = `Copia creada: ${copy.name}`;
 		showToast(`Plantilla «${copy.name}» creada`);
 	} catch (err) {
 		showToast(saveError(err).text, true);
@@ -580,12 +588,18 @@ export function openComposerMenu(o: ComposerMenuOptions): void {
 		label: "Administrar plantillas ›",
 		sepBefore: !empty && !o.draft.trim(),
 	});
+	// A phone: the action sheet (MOB-9) — anchored to a 44-px button at the
+	// bottom, eight rows would cover the field they insert into.
+	const phone = window.matchMedia?.("(max-width: 768px)").matches ?? false;
 	openActionMenu({
 		title: "Plantillas de mensaje",
-		caption: empty ? "Todavía no hay plantillas de mensaje." : "Insertar plantilla",
+		// Anchored: the button names it; the caption is only for a screen reader (CSS).
+		caption: "Plantillas de mensaje",
+		...(phone ? {} : { anchor: o.opener, anchorAlign: "start" as const }),
+		...(empty
+			? { prelude: el("p", "mt-compose-empty", "Todavía no hay plantillas de mensaje.") }
+			: {}),
 		opener: o.opener,
-		anchor: o.opener,
-		anchorAlign: "start",
 		className: "mt-compose-menu",
 		items,
 		onClose: o.onClose,
