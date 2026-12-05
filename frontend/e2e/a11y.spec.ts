@@ -257,6 +257,29 @@ test.describe("accessibility — axe on the main views", () => {
 		await expect(page.locator(".acp-settings-dialog .acp-model-select")).toBeVisible();
 		await expectClean(page, "agent settings", [".acp-settings-dialog .modal-card"]);
 	});
+	test("the agent's settings: Instrucciones, Skills and an install's review (#938)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableAcp();
+		await app.login("alice", `#/sessions/${PROJECT_SESSION_IDS.architect}`);
+		await app.openAgentSettings();
+		const card = ".acp-settings-dialog .modal-card";
+		await page.getByRole("tab", { name: "Instrucciones" }).click();
+		await expect(page.locator(`${card} .markdown h1`)).toBeVisible();
+		await expectClean(page, "agent instructions", [card]);
+		await page.getByRole("tab", { name: "Skills" }).click();
+		await expect(page.locator(`${card} .skill-row`).first()).toBeVisible();
+		await expectClean(page, "agent skills", [card]);
+		await page.getByRole("button", { name: "Instalar skill…" }).click();
+		await page.locator("#skill-repo").fill("https://github.com/acme/skills");
+		await page.locator("#skill-commit").fill("c82f95bc0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a");
+		await page.locator("#skill-path").fill("skills/story");
+		await page.getByRole("button", { name: "Revisar" }).click();
+		await expect(page.locator(`${card} .skill-review-title`)).toBeVisible();
+		await expectClean(page, "skill review", [card]);
+	});
 
 	test("a message that waits: its rows, menu and editing dialog", async ({
 		app,

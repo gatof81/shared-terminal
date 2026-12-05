@@ -561,6 +561,22 @@
 	grid-template-columns: auto minmax(0, 1fr) auto;
 	padding-left: 0;
 }
+/* «Insertar plantilla» (#938 §3) next to 📎: `[📎] [plantilla] [field] [arrow]`. */
+.acp-chat-field.has-clip.has-tpl {
+	grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+.acp-tpl-btn[hidden] {
+	display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+	.acp-tpl-btn:hover .acp-cbtn-face {
+		background: var(--c-surface-2);
+		color: var(--c-text);
+	}
+}
+.acp-tpl-btn[aria-expanded="true"] .acp-cbtn-face {
+	background: var(--c-surface-2);
+}
 .acp-clip-btn .acp-cbtn-face {
 	font-size: var(--fs-base);
 }

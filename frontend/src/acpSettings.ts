@@ -13,6 +13,10 @@
 //   - «Conectar cuenta»: the adapter's own login methods, each in a new
 //     terminal tab of the agent's session.
 //
+// Three tabs (CMP-9, a tablist): General (the above), Instrucciones
+// (agentInstructions.ts) and Skills (agentSkills.ts), both read from the
+// agent's disk (#938).
+//
 // It is a dialog (components/dialog.ts): over everything, `inert`
 // underneath, so the terminal keeps its box — opening it sends no resize.
 
@@ -25,6 +29,19 @@ import {
 	saveErrorText,
 } from "./acpModel.js";
 import { acpReadTicket, setAcpAgents } from "./acpRegistry.js";
+import {
+	agentUpdated,
+	hideInstructions,
+	sessionSynced,
+	showInstructions,
+} from "./agentInstructions.js";
+import {
+	hideSkills,
+	resetSkillsView,
+	showSkills,
+	skillsAgentUpdated,
+	skillsSessionSynced,
+} from "./agentSkills.js";
 import {
 	type AcpAgentInfo,
 	acpListAgents,
@@ -75,6 +92,9 @@ function patched(info: AcpAgentInfo): void {
 
 onSessionSync(() => {
 	if (!isLoggedIn()) return;
+	// A session that started (its «Poner en marcha») reads its disk now.
+	if (shown && tab === "instructions") sessionSynced();
+	if (shown && tab === "skills") skillsSessionSynced();
 	void loadAgents().then(() => {
 		registerMenuExtras();
 		paintMenuFlag();
@@ -137,9 +157,20 @@ function paintMenuFlag(): void {
 
 // ── The dialog ──────────────────────────────────────────────────────────────
 
+type Tab = "general" | "instructions" | "skills";
+const TABS: Array<{ id: Tab; label: string }> = [
+	{ id: "general", label: "General" },
+	{ id: "instructions", label: "Instrucciones" },
+	{ id: "skills", label: "Skills" },
+];
+
 let dialog: Dialog | null = null;
 let titleEl: HTMLElement | null = null;
+/** General's panel (the rows below render into it). */
 let body: HTMLElement | null = null;
+let panels: Record<Tab, HTMLElement> | null = null;
+let tabEls: Record<Tab, HTMLButtonElement> | null = null;
+let tab: Tab = "general";
 /** The agent whose settings are open. */
 let shown: string | null = null;
 let openGen = 0;
@@ -148,11 +179,14 @@ let openGen = 0;
 export function openAgentSettings(name: string, opener?: Element | null): void {
 	build();
 	shown = name;
+	resetSkillsView(name);
 	// A field's last word is of the agent it was said for, and of this opening.
 	fieldSaid.clear();
 	saveErrors.clear();
 	const g = ++openGen;
 	render();
+	// Every opening starts on General and reads the disk tabs again when shown.
+	pickTab("general", true);
 	dialog!.open(opener ?? document.activeElement);
 	// Its state as of now (a model applied meanwhile, a login done).
 	void loadAgents().then(() => {
@@ -182,16 +216,86 @@ function build(): void {
 	close.setAttribute("data-close-modal", "");
 	header.append(titleEl, close);
 	body = el("div", "acp-settings");
-	card.append(header, body);
+	panels = {
+		general: body,
+		instructions: el("div", "acp-settings-panel agent-disk"),
+		skills: el("div", "acp-settings-panel agent-disk"),
+	};
+	card.append(header, tabStrip());
+	for (const t of TABS) {
+		const p = panels[t.id];
+		p.id = `acp-settings-panel-${t.id}`;
+		p.setAttribute("role", "tabpanel");
+		p.setAttribute("aria-labelledby", `acp-settings-tab-${t.id}`);
+		card.append(p);
+	}
 	root.append(backdrop, card);
 	document.body.append(root);
 	dialog = createDialog(root, {
-		initialFocus: () => body?.querySelector<HTMLElement>("select, button") ?? close,
+		initialFocus: () => tabEls?.[tab] ?? close,
 		onClose: () => {
+			hideInstructions();
+			hideSkills();
 			shown = null;
 			openGen++;
 		},
 	});
+}
+
+/** The three tabs (CMP-9 / A11Y-12: tablist, ←→ Inicio Fin, Tab enters the chosen one). */
+function tabStrip(): HTMLElement {
+	const strip = el("div", "acp-inbox-tabs acp-settings-tabs");
+	strip.setAttribute("role", "tablist");
+	strip.setAttribute("aria-label", "Ajustes del agente");
+	const els = {} as Record<Tab, HTMLButtonElement>;
+	for (const t of TABS) {
+		const b = el("button", "acp-inbox-tab", t.label);
+		b.type = "button";
+		b.id = `acp-settings-tab-${t.id}`;
+		b.setAttribute("role", "tab");
+		b.setAttribute("aria-controls", `acp-settings-panel-${t.id}`);
+		b.addEventListener("click", () => pickTab(t.id));
+		els[t.id] = b;
+		strip.append(b);
+	}
+	tabEls = els;
+	strip.addEventListener("keydown", (e) => {
+		if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+		e.preventDefault();
+		const i = TABS.findIndex((t) => t.id === tab);
+		const n = TABS.length;
+		const next =
+			e.key === "Home"
+				? 0
+				: e.key === "End"
+					? n - 1
+					: e.key === "ArrowRight"
+						? (i + 1) % n
+						: (i - 1 + n) % n;
+		const id = TABS[next]!.id;
+		pickTab(id);
+		tabEls?.[id].focus();
+	});
+	return strip;
+}
+
+/** Show tab `t`; `force`: re-show it even if it is the current one (an opening). */
+function pickTab(t: Tab, force = false): void {
+	if (!panels || !tabEls) return;
+	if (tab === t && !force) return;
+	if (tab === "instructions" && t !== "instructions") hideInstructions();
+	if (tab === "skills" && t !== "skills") hideSkills();
+	tab = t;
+	for (const x of TABS) {
+		const on = x.id === t;
+		tabEls[x.id].setAttribute("aria-selected", String(on));
+		tabEls[x.id].tabIndex = on ? 0 : -1;
+		panels[x.id].hidden = !on;
+	}
+	const a = shown ? byName(shown) : null;
+	if (!a) return;
+	if (t === "instructions") showInstructions(panels.instructions, a);
+	else if (t === "skills") showSkills(panels.skills, a);
 }
 
 function render(): void {
@@ -202,6 +306,10 @@ function render(): void {
 		body.replaceChildren(el("p", "acp-chat-meta", "Cargando…"));
 		return;
 	}
+	agentUpdated(a);
+	skillsAgentUpdated(a);
+	// A tab opened before the agent was known shows it now.
+	if (panels && tab !== "general" && panels[tab].childElementCount === 0) pickTab(tab, true);
 	// The focus survives a re-render: it goes back to the same control.
 	const focused = document.activeElement as HTMLElement | null;
 	const which = focused && body.contains(focused) ? focused.dataset.ctl : undefined;

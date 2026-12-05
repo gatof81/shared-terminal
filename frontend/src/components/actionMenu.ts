@@ -50,9 +50,12 @@ export interface ActionMenuOptions {
 	 * `"end"`: a menu of the anchor itself (a row's ⋯), not of a header —
 	 * wide, 240 px under it aligned to its right edge; on a phone, under it
 	 * across the screen (8 px from each side), above it when there is no
-	 * room below.
+	 * room below. `"start"`: the same for a button at the left of its row
+	 * (the composer's «Insertar plantilla»): 320 px from its left edge.
 	 */
-	anchorAlign?: "end";
+	anchorAlign?: "end" | "start";
+	/** A class of the card, for a menu whose rows look different (the composer's templates). */
+	className?: string;
 	/** Anchored menus: a small caption above the items (the menu's name for a screen reader). */
 	caption?: string;
 	/**
@@ -91,9 +94,12 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 	const card = el(
 		"div",
 		anchored
-			? `modal-card action-menu action-menu-anchored${opts.anchorAlign === "end" ? " action-menu-end" : ""}`
+			? // One class per side it is aligned to: the same layout, and it grows
+				// from that side's corner (motion.css).
+				`modal-card action-menu action-menu-anchored${opts.anchorAlign ? ` action-menu-${opts.anchorAlign}` : ""}`
 			: "modal-card actions-menu-card action-menu",
 	);
+	if (opts.className) card.classList.add(opts.className);
 	card.setAttribute("role", "menu");
 	card.setAttribute("aria-labelledby", `${id}-title`);
 	if (anchored) {
@@ -123,7 +129,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 			sep.setAttribute("role", "separator");
 			card.appendChild(sep);
 		}
-		if (anchored && item.heading) {
+		if (item.heading) {
 			scroller = null;
 			const h = el("div", "action-menu-caption", item.heading);
 			h.setAttribute("role", "presentation");
@@ -200,7 +206,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 	const expands = opts.opener instanceof HTMLElement ? opts.opener : null;
 	const place = (): void => {
 		if (!anchor) return;
-		if (opts.anchorAlign === "end") placeAtEnd(card, anchor);
+		if (opts.anchorAlign) placeAtEnd(card, anchor, opts.anchorAlign);
 		else placeAnchored(card, anchor);
 	};
 	const vv = typeof window !== "undefined" ? window.visualViewport : null;
@@ -229,7 +235,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 	expands?.setAttribute("aria-expanded", "true");
 	dialog.open(opts.opener ?? document.activeElement);
 	// Laid out now: a menu that may go above its anchor needs its own height.
-	if (opts.anchorAlign === "end") place();
+	if (opts.anchorAlign) place();
 }
 
 const PHONE = "(max-width: 768px)";
@@ -260,8 +266,8 @@ function placeAnchored(card: HTMLElement, anchor: HTMLElement): void {
 	s.maxHeight = "min(60vh, 420px)";
 }
 
-/** `anchorAlign: "end"` (see ActionMenuOptions): under the anchor, or above it with no room below. */
-function placeAtEnd(card: HTMLElement, anchor: HTMLElement): void {
+/** `anchorAlign` (see ActionMenuOptions): under the anchor, or above it with no room below. */
+function placeAtEnd(card: HTMLElement, anchor: HTMLElement, align: "end" | "start"): void {
 	const s = card.style;
 	const box = anchor.getBoundingClientRect();
 	// Above or below the whole row the anchor sits in (a row's ⋯), never over it.
@@ -273,8 +279,9 @@ function placeAtEnd(card: HTMLElement, anchor: HTMLElement): void {
 		s.right = "8px";
 		s.width = "auto";
 	} else {
-		const w = 240;
-		s.left = `${Math.round(Math.max(8, Math.min(box.right - w, window.innerWidth - w - 8)))}px`;
+		const w = align === "start" ? Math.min(320, window.innerWidth - 16) : 240;
+		const left = align === "start" ? box.left : box.right - w;
+		s.left = `${Math.round(Math.max(8, Math.min(left, window.innerWidth - w - 8)))}px`;
 		s.width = `${w}px`;
 	}
 	const below = vh - row.bottom - 12;

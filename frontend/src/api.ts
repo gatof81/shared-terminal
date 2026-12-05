@@ -2296,6 +2296,8 @@ export interface AcpAgentInfo {
 	questions?: { id: number; messageId: number | null; conversationId: string | null }[];
 	/** Login methods its adapter advertises (terminal-auth), for "Conectar cuenta". */
 	loginMethods?: Array<{ id: string; name: string; description: string }>;
+	/** The shared skills its runner installed at its last start (memory only). */
+	skills?: { hash: string | null; names: string[]; error: string | null } | null;
 }
 
 /** A message an agent runs or has queued, with its topic and work (v27). */
@@ -3116,6 +3118,103 @@ export const acpSetProject = (name: string, projectId: string | null) =>
 		method: "PATCH",
 		body: JSON.stringify({ projectId }),
 	}).then(agentIn);
+// ── The agent's instructions and skills (Release 5, #938) ──────────────────
+// Read from the agent's disk inside its container (backend acp/agentDisk.ts,
+// acp/agentSkills.ts). A failure carries `status` and `code` (acpJson).
+
+/** `~/.claude/CLAUDE.md` as it is on the agent's disk. */
+export interface AgentInstructions {
+	exists: boolean;
+	content: string;
+	/** null when there is no file. */
+	sha256: string | null;
+	size: number;
+	/** Only the first MiB is in `content`. */
+	truncated: boolean;
+	/** false past 1 MiB or not UTF-8: shown, not edited here. */
+	editable: boolean;
+}
+export const acpGetInstructions = (name: string) =>
+	acpJson<AgentInstructions>(`/agents/${encodeURIComponent(name)}/instructions`);
+/** `baseHash`: the `sha256` read (null = there was no file). 409 `stale` brings the current `sha256`. */
+export const acpPutInstructions = (name: string, content: string, baseHash: string | null) =>
+	acpJson<{ sha256: string; size: number }>(`/agents/${encodeURIComponent(name)}/instructions`, {
+		method: "PUT",
+		body: JSON.stringify({ content, baseHash }),
+	});
+
+export type SkillOrigin = "shared" | "own" | "project";
+export interface AgentSkill {
+	name: string;
+	origin: SkillOrigin;
+	/** Where an install from the UI took it from (`.st-source.json`). */
+	/** `onBranch`: null = its commit could not be proved to be on a branch or tag of `repo`. */
+	source?: {
+		repo?: string;
+		commit?: string;
+		path?: string;
+		include?: string;
+		onBranch?: boolean | null;
+	};
+	description: string;
+	disableModelInvocation: boolean;
+	/** Its SKILL.md runs commands itself (`hooks`, `!`command``). */
+	runsCommands?: boolean;
+	hasScripts: boolean;
+	files: Array<{ path: string; size: number }>;
+	filesTruncated?: boolean;
+	symlink?: boolean;
+}
+export interface AgentSkillShown {
+	skillMd: string | null;
+	skillMdTruncated: boolean;
+	files: Array<{ path: string; size: number; script: boolean }>;
+	filesTruncated?: boolean;
+}
+export interface SkillReview {
+	name: string;
+	files: Array<{ path: string; size: number; script: boolean; text: boolean }>;
+	totalBytes: number;
+	scripts: string[];
+	skillMd: string;
+	skillMdTruncated: boolean;
+	exists: boolean;
+	description: string;
+	disableModelInvocation: boolean;
+	runsCommands: boolean;
+	/**
+	 * The commit is on a branch or tag of the repo (false: only a fork may have
+	 * it, the install is refused with `not-in-repo`; null: too big to tell).
+	 */
+	onBranch?: boolean | null;
+	/** Only after an install: what was written. */
+	installed?: string[];
+}
+export interface SkillSourceInput {
+	repo: string;
+	commit: string;
+	path: string;
+	include: "text" | "all";
+	dryRun?: boolean;
+}
+export const acpListSkills = (name: string) =>
+	acpJson<{ skills: AgentSkill[] }>(`/agents/${encodeURIComponent(name)}/skills`).then(
+		(r) => r.skills ?? [],
+	);
+export const acpShowSkill = (name: string, skill: string, origin: SkillOrigin) =>
+	acpJson<AgentSkillShown>(
+		`/agents/${encodeURIComponent(name)}/skills/${encodeURIComponent(skill)}?origin=${origin}`,
+	);
+/** `dryRun`: the review, nothing written; else the install (201). */
+export const acpInstallSkill = (name: string, source: SkillSourceInput) =>
+	acpJson<SkillReview>(`/agents/${encodeURIComponent(name)}/skills`, {
+		method: "POST",
+		body: JSON.stringify(source),
+	});
+export const acpRemoveSkill = (name: string, skill: string) =>
+	acpJson<unknown>(`/agents/${encodeURIComponent(name)}/skills/${encodeURIComponent(skill)}`, {
+		method: "DELETE",
+	}).then(() => undefined);
 /** Change an agent's model: applied by its runner while idle, without restarting anything. */
 export const acpSetModel = (name: string, model: string) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
@@ -3215,3 +3314,52 @@ export const acpCancel = (id: number, group: boolean) =>
 /** Changes the text of the person's message that waits (`group`: of every one of the same send). */
 export const acpEdit = (id: number, body: string, group: boolean) =>
 	changePending(id, "edit", { body, ...(group ? { group } : {}) });
+
+// ── Message templates (#938 §3, #150) ───────────────────────────────────────
+//
+// Text the composer inserts, kept on the server per owner: global
+// (`projectId` null) or of one project. Name unique per scope (409
+// `name-taken`), at most 100 (409 `limit-reached`); `uses` counts insertions
+// (`POST …/:id/use`, best-effort) and orders the composer's list.
+// Contract: docs/ACP_AGENTS.md §4g (#993).
+
+export interface MessageTemplate {
+	id: number;
+	projectId: string | null;
+	/** The project's name as the server read it with the list (null: global). */
+	projectName?: string | null;
+	/** Its project was archived: the template stays, with its scope. */
+	projectArchived?: boolean;
+	name: string;
+	body: string;
+	uses: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface MessageTemplateInput {
+	name: string;
+	body: string;
+	projectId: string | null;
+}
+
+export const listMessageTemplates = async (): Promise<MessageTemplate[]> =>
+	(await acpJson<{ templates: MessageTemplate[] }>("/message-templates")).templates;
+export const createMessageTemplate = (t: MessageTemplateInput) =>
+	acpJson<MessageTemplate>("/message-templates", { method: "POST", body: JSON.stringify(t) });
+export const updateMessageTemplate = (id: number, t: MessageTemplateInput) =>
+	acpJson<MessageTemplate>(`/message-templates/${id}`, {
+		method: "PATCH",
+		body: JSON.stringify(t),
+	});
+export const deleteMessageTemplate = async (id: number): Promise<void> => {
+	const res = await apiFetch(`/acp/message-templates/${id}`, { method: "DELETE" });
+	// 404: already gone — what was asked is true.
+	if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+};
+/** One insertion counted (`uses` + 1). Nothing waits on it; a failure is dropped. */
+export const useMessageTemplate = (id: number): Promise<void> =>
+	apiFetch(`/acp/message-templates/${id}/use`, { method: "POST" }).then(
+		() => undefined,
+		() => undefined,
+	);
