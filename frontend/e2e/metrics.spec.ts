@@ -127,6 +127,30 @@ test.describe("Métricas", () => {
 		void backend;
 	});
 
+	test("a larger text size on a desktop turns the table into cards; each bar has its day under it", async ({
+		app,
+		page,
+	}) => {
+		test.skip(app.mobile, "the wide screen's cut");
+		await app.login("alice", "#/metrics?period=7d");
+		await expect(page.locator(".mx-table")).toBeVisible();
+		await expect(page.locator(".mx-sort-field")).toBeHidden();
+		const ticks = page.locator(".mx-days-ticks > span");
+		await expect(ticks).toHaveCount(await page.locator(".mx-day").count());
+		await expect(ticks.first()).not.toHaveText("");
+		// «Muy grande» (125 %): the same window, measured in rem, no longer fits.
+		await page.evaluate(() => {
+			document.documentElement.style.fontSize = "125%";
+		});
+		await expect(page.locator(".mx-cards")).toBeVisible();
+		await expect(page.locator(".mx-table")).toHaveCount(0);
+		await expect(page.locator(".mx-sort-field")).toBeVisible();
+		await page.evaluate(() => {
+			document.documentElement.style.fontSize = "";
+		});
+		await expect(page.locator(".mx-table")).toBeVisible();
+	});
+
 	test("sorting by a header, with the keyboard", async ({ app, page }) => {
 		test.skip(app.mobile, "the table's headers (a phone sorts with «Ordenar»)");
 		await app.login("alice", "#/metrics?period=7d");
