@@ -567,6 +567,19 @@ export class MockBackend {
 	acpWorks: Array<Record<string, unknown>> = [];
 	/** Every Files / Git request that named a work (`<rest>?work=<id>`), in order. */
 	workReads: string[] = [];
+	/** Message templates (#938 §3): none until a test seeds them (`seedMessageTemplates`). */
+	messageTemplates: Array<{
+		id: number;
+		projectId: string | null;
+		name: string;
+		body: string;
+		uses: number;
+		createdAt: string;
+		updatedAt: string;
+	}> = [];
+	/** Every `POST /acp/message-templates/:id/use`, in order. */
+	templateUses: number[] = [];
+	private templateSeq = 0;
 	/** Shared files (none until `enableShared()`). */
 	sharedFiles: MockShared[] = [];
 	/** Statuses `GET /acp/shared/:id` answers instead of the content, by id (e.g. 500). */
@@ -1714,7 +1727,7 @@ export class MockBackend {
 				await json(204, null);
 			} else {
 				if (!this.acpMessages.some((m) => m.id === id)) {
-					await json(404, { error: "not-found" });
+					await json(404, { error: "template-not-found" });
 					return true;
 				}
 				const had = this.savedMessages.has(id);
@@ -2460,6 +2473,142 @@ export class MockBackend {
 		return false;
 	}
 
+	/** Three templates: one of project hz and two global ones, the most used last by name. */
+	seedMessageTemplates(): void {
+		const at = "2026-12-01T10:00:00Z";
+		const add = (projectId: string | null, name: string, body: string, uses: number) =>
+			this.messageTemplates.push({
+				id: ++this.templateSeq,
+				projectId,
+				name,
+				body,
+				uses,
+				createdAt: at,
+				updatedAt: at,
+			});
+		add(null, "Resumen del día", "Contame qué hiciste hoy y qué te falta.", 1);
+		add(null, "Revisión de PR", "Revisá el PR ‹número› y decime qué hay que cambiar.", 7);
+		add(
+			PROJECT_IDS.hz,
+			"Plan de release",
+			"Armá el plan de la release ‹versión›:\n- cambios\n- riesgos",
+			2,
+		);
+	}
+
+	// The backend's contract (docs/ACP_AGENTS.md §4g, #993).
+	private async handleMessageTemplates(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+		route: Route,
+	): Promise<boolean> {
+		if (!path.startsWith("/acp/message-templates")) return false;
+		const valid = (b: { name?: unknown; body?: unknown; projectId?: unknown }) => {
+			const name = typeof b.name === "string" ? b.name.trim() : "";
+			if (name.length < 1 || name.length > 60) return "invalid-name";
+			if (typeof b.body !== "string" || b.body.trim() === "" || b.body.length > 8000)
+				return "invalid-body";
+			if (b.projectId !== null && !this.projects.some((p) => p.projectId === b.projectId))
+				return "project-not-found";
+			return null;
+		};
+		const taken = (name: string, projectId: string | null, except: number) =>
+			this.messageTemplates.some(
+				(t) => t.id !== except && t.projectId === projectId && t.name === name,
+			);
+		if (path === "/acp/message-templates" && method === "GET") {
+			await json(200, {
+				templates: [...this.messageTemplates]
+					.sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name) || a.id - b.id)
+					.map((t) => {
+						const p = this.projects.find((x) => x.projectId === t.projectId);
+						return {
+							...t,
+							projectName: p?.name ?? null,
+							projectArchived: Boolean(p?.archivedAt),
+						};
+					}),
+				limit: 100,
+			});
+			return true;
+		}
+		if (path === "/acp/message-templates" && method === "POST") {
+			const b = JSON.parse(req.postData() ?? "{}") as {
+				name: string;
+				body: string;
+				projectId: string | null;
+			};
+			const err = valid(b);
+			if (err) {
+				await json(err === "project-not-found" ? 404 : 400, { error: err });
+				return true;
+			}
+			if (taken(b.name.trim(), b.projectId, 0)) {
+				await json(409, { error: "name-taken" });
+				return true;
+			}
+			if (this.messageTemplates.length >= 100) {
+				await json(409, { error: "limit-reached" });
+				return true;
+			}
+			const at = new Date().toISOString();
+			const t = {
+				id: ++this.templateSeq,
+				projectId: b.projectId,
+				name: b.name.trim(),
+				body: b.body,
+				uses: 0,
+				createdAt: at,
+				updatedAt: at,
+			};
+			this.messageTemplates.push(t);
+			await json(201, t);
+			return true;
+		}
+		const one = /^\/acp\/message-templates\/(\d+)(\/use)?$/.exec(path);
+		if (!one) return false;
+		const id = Number(one[1]);
+		const t = this.messageTemplates.find((x) => x.id === id);
+		if (!t) {
+			await json(404, { error: "not-found" });
+			return true;
+		}
+		if (one[2] && method === "POST") {
+			t.uses++;
+			this.templateUses.push(id);
+			await json(200, { uses: t.uses });
+			return true;
+		}
+		if (method === "PATCH") {
+			const b = { ...t, ...(JSON.parse(req.postData() ?? "{}") as object) } as typeof t;
+			const err = valid(b);
+			if (err) {
+				await json(err === "project-not-found" ? 404 : 400, { error: err });
+				return true;
+			}
+			if (taken(b.name.trim(), b.projectId, id)) {
+				await json(409, { error: "name-taken" });
+				return true;
+			}
+			Object.assign(t, {
+				name: b.name.trim(),
+				body: b.body,
+				projectId: b.projectId,
+				updatedAt: new Date().toISOString(),
+			});
+			await json(200, t);
+			return true;
+		}
+		if (method === "DELETE") {
+			this.messageTemplates.splice(this.messageTemplates.indexOf(t), 1);
+			await route.fulfill({ status: 204 });
+			return true;
+		}
+		return false;
+	}
+
 	private async handleAcp(
 		method: string,
 		path: string,
@@ -2471,6 +2620,7 @@ export class MockBackend {
 		const before = Number(new URL(req.url()).searchParams.get("before") ?? 0);
 		const page = (msgs: MockAcpMessage[]) =>
 			(before > 0 ? msgs.filter((m) => m.id < before) : msgs).slice(-100);
+		if (await this.handleMessageTemplates(method, path, req, json, route)) return true;
 		if (path === "/acp/agents" && method === "GET") {
 			if (this.acpAgentsDelayMs) await new Promise((r) => setTimeout(r, this.acpAgentsDelayMs));
 			await json(200, this.acpAgents);

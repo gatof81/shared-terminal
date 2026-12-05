@@ -3215,3 +3215,52 @@ export const acpCancel = (id: number, group: boolean) =>
 /** Changes the text of the person's message that waits (`group`: of every one of the same send). */
 export const acpEdit = (id: number, body: string, group: boolean) =>
 	changePending(id, "edit", { body, ...(group ? { group } : {}) });
+
+// ── Message templates (#938 §3, #150) ───────────────────────────────────────
+//
+// Text the composer inserts, kept on the server per owner: global
+// (`projectId` null) or of one project. Name unique per scope (409
+// `name-taken`), at most 100 (409 `limit-reached`); `uses` counts insertions
+// (`POST …/:id/use`, best-effort) and orders the composer's list.
+// Contract: docs/ACP_AGENTS.md §4g (#993).
+
+export interface MessageTemplate {
+	id: number;
+	projectId: string | null;
+	/** The project's name as the server read it with the list (null: global). */
+	projectName?: string | null;
+	/** Its project was archived: the template stays, with its scope. */
+	projectArchived?: boolean;
+	name: string;
+	body: string;
+	uses: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface MessageTemplateInput {
+	name: string;
+	body: string;
+	projectId: string | null;
+}
+
+export const listMessageTemplates = async (): Promise<MessageTemplate[]> =>
+	(await acpJson<{ templates: MessageTemplate[] }>("/message-templates")).templates;
+export const createMessageTemplate = (t: MessageTemplateInput) =>
+	acpJson<MessageTemplate>("/message-templates", { method: "POST", body: JSON.stringify(t) });
+export const updateMessageTemplate = (id: number, t: MessageTemplateInput) =>
+	acpJson<MessageTemplate>(`/message-templates/${id}`, {
+		method: "PATCH",
+		body: JSON.stringify(t),
+	});
+export const deleteMessageTemplate = async (id: number): Promise<void> => {
+	const res = await apiFetch(`/acp/message-templates/${id}`, { method: "DELETE" });
+	// 404: already gone — what was asked is true.
+	if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+};
+/** One insertion counted (`uses` + 1). Nothing waits on it; a failure is dropped. */
+export const useMessageTemplate = (id: number): Promise<void> =>
+	apiFetch(`/acp/message-templates/${id}/use`, { method: "POST" }).then(
+		() => undefined,
+		() => undefined,
+	);

@@ -1039,14 +1039,47 @@
             ×
           </button>
         </div>
-        <p class="modal-hint">
-          Configuraciones de sesión reutilizables. Usá una para completar
-          una sesión nueva; los valores secretos no se guardan y se
-          vuelven a pedir al usarla.
-        </p>
-        <div id="templates-list">
-          <p class="modal-hint" id="templates-empty-hint">Cargando las plantillas…</p>
+        <!-- Sesión · Mensaje (#938 §0.3): two kinds of template, one page. -->
+        <div class="acp-inbox-tabs tpl-tabs" role="tablist" aria-label="Tipo de plantilla">
+          <button
+            type="button"
+            class="acp-inbox-tab"
+            role="tab"
+            id="tpl-tab-session"
+            aria-controls="tpl-panel-session"
+            aria-selected="true"
+          >
+            Sesión
+          </button>
+          <button
+            type="button"
+            class="acp-inbox-tab"
+            role="tab"
+            id="tpl-tab-message"
+            aria-controls="tpl-panel-message"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Mensaje
+          </button>
         </div>
+        <div id="tpl-panel-session" class="tpl-panel" role="tabpanel" aria-labelledby="tpl-tab-session">
+          <p class="modal-hint">
+            Configuraciones de sesión reutilizables. Usá una para completar
+            una sesión nueva; los valores secretos no se guardan y se
+            vuelven a pedir al usarla.
+          </p>
+          <div id="templates-list">
+            <p class="modal-hint" id="templates-empty-hint">Cargando las plantillas…</p>
+          </div>
+        </div>
+        <div
+          id="tpl-panel-message"
+          class="tpl-panel"
+          role="tabpanel"
+          aria-labelledby="tpl-tab-message"
+          hidden
+        ></div>
       </div>
     </div>
 

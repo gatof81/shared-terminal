@@ -59,6 +59,7 @@ import {
 } from "./api.js";
 import { confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { resetMessageTemplates } from "./messageTemplates.js";
 import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
 import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
 import { resetPorts } from "./previewPorts.js";
@@ -940,6 +941,7 @@ export function resetProjects(): void {
 	pollTimer = null;
 	disableProjectRoutes();
 	clearProjects();
+	resetMessageTemplates();
 	resetRail();
 	resetTopic();
 	resetArchive();

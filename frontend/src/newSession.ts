@@ -39,6 +39,7 @@ import {
 import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { parseDotEnv } from "./envParser.js";
+import { setManageTemplates, showMessagePanel } from "./messageTemplates.js";
 import { addCreatedSession, openSession, refreshSessions } from "./sessionCore.js";
 
 // ── DOM (re-queried locally) — added below after tsc enumerates them ──────
@@ -1631,10 +1632,53 @@ function resolveTemplatesOpener(): HTMLButtonElement {
 
 const templatesDialog = createDialog(templatesModal);
 
-export function openTemplatesModal(opener: HTMLElement) {
-	templatesDialog.open(opener);
-	void refreshTemplatesList();
+// Sesión · Mensaje (#938 §0.3): a tablist (CMP-9 / A11Y-12), ←→ change it.
+type TemplatesTab = "session" | "message";
+const tplTabs: Record<TemplatesTab, HTMLButtonElement> = {
+	session: document.getElementById("tpl-tab-session") as HTMLButtonElement,
+	message: document.getElementById("tpl-tab-message") as HTMLButtonElement,
+};
+const tplPanels: Record<TemplatesTab, HTMLElement> = {
+	session: document.getElementById("tpl-panel-session")!,
+	message: document.getElementById("tpl-panel-message")!,
+};
+let tplTab: TemplatesTab = "session";
+
+function showTemplatesTab(t: TemplatesTab): void {
+	tplTab = t;
+	for (const k of ["session", "message"] as const) {
+		const on = k === t;
+		tplTabs[k].setAttribute("aria-selected", String(on));
+		tplTabs[k].tabIndex = on ? 0 : -1;
+		tplPanels[k].hidden = !on;
+	}
+	if (t === "message") showMessagePanel(tplPanels.message);
+	else void refreshTemplatesList();
 }
+
+for (const k of ["session", "message"] as const)
+	tplTabs[k].addEventListener("click", () => showTemplatesTab(k));
+tplTabs.session.parentElement!.addEventListener("keydown", (e) => {
+	if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+	e.preventDefault();
+	const next: TemplatesTab =
+		e.key === "Home"
+			? "session"
+			: e.key === "End"
+				? "message"
+				: tplTab === "session"
+					? "message"
+					: "session";
+	showTemplatesTab(next);
+	tplTabs[next].focus();
+});
+
+/** «Plantillas», on the tab asked for (the composer's «Administrar plantillas ›» opens «Mensaje»). */
+export function openTemplatesModal(opener: HTMLElement, tab: TemplatesTab = "session") {
+	templatesDialog.open(opener);
+	showTemplatesTab(tab);
+}
+setManageTemplates((opener) => openTemplatesModal(opener, "message"));
 
 function closeTemplatesModal() {
 	templatesDialog.close();

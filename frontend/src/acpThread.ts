@@ -66,7 +66,9 @@ import {
 	acpReadConversation,
 	acpSave,
 	acpSend,
+	type MessageTemplate,
 	uploadSessionFiles,
+	useMessageTemplate,
 } from "./api.js";
 import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
@@ -76,6 +78,15 @@ import { copyText } from "./clipboard.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
+import { fileIcon } from "./fileIcons.js";
+import { firstLine, matchTemplates, placeholderRange, slashQuery } from "./messageTemplateModel.js";
+import {
+	countUse,
+	loadTemplates,
+	openComposerMenu,
+	templatesLoaded,
+	templatesNow,
+} from "./messageTemplates.js";
 import { projectRouteHash } from "./router.js";
 import { personBody } from "./sharedMedia.js";
 import { personParts, refFor, withRefs } from "./sharedRefs.js";
@@ -358,6 +369,18 @@ export class AcpThread {
 	private readonly mentionStatus = el("span", "visually-hidden");
 	private mentionSaid = -1;
 	private mentionTimer: ReturnType<typeof setTimeout> | undefined;
+	/** «Insertar plantilla» (#938 §3): the topic's templates as a menu; `/` is its keyboard way. */
+	private readonly tplBtn = el("button", "acp-tpl-btn acp-cbtn");
+	/** The `/` list: `/` at the start of a line, the `@` list's pattern (A11Y-13). */
+	private readonly slashList = el("div", "acp-slash-menu");
+	private slash: { start: number; query: string; active: number } | null = null;
+	/** The `/` Escape closed: it stays text until it goes away (or another `/` starts). */
+	private slashDismissed: number | null = null;
+	private readonly slashStatus = el("span", "visually-hidden");
+	private slashSaid = "";
+	private slashTimer: ReturnType<typeof setTimeout> | undefined;
+	/** A template going in: the `input` it fires must not reopen a list. */
+	private inserting = false;
 	/** A topic's title by id, for «ocupado en «X»» (the rail knows the project's). */
 	titleOf: (id: string) => string | null = () => null;
 	/** Whether an agent's session is known not to be running. */
@@ -430,13 +453,16 @@ export class AcpThread {
 		// The menu opens upward from the surface (positioned on it, out of the grid).
 		// "+" is «Para:»'s (buildToRow): the surface has no "+" column.
 		// 📎 takes the first cell (#894).
-		this.surface.classList.add("has-clip");
+		this.surface.classList.add("has-clip", "has-tpl");
+		this.buildTemplates();
 		this.surface.append(
 			this.tray.clipBtn,
+			this.tplBtn,
 			this.input,
 			this.sendBtn,
 			this.pickMenu,
 			this.mentionList,
+			this.slashList,
 		);
 		this.input.addEventListener("paste", (e) => this.tray.onPaste(e));
 		// Errors sit by the field, not at the top of the thread: a refused send
@@ -460,13 +486,21 @@ export class AcpThread {
 			errorLine,
 			this.sendStatus,
 			...this.tray.hiddenParts,
+			this.slashStatus,
 			this.mentionStatus,
 		);
 		// A tap on Enviar, a mention or "↓ N nuevos" must not take the focus from the field:
 		// on a phone that blur closes the keyboard, the layout grows back (the
 		// bottom bar returns) and the button moves away under the finger before
 		// the tap lands. Keyboard activation does not go through these events.
-		for (const b of [this.sendBtn, this.pickBtn, this.pickMenu, this.mentionList, this.endBtn.el])
+		for (const b of [
+			this.sendBtn,
+			this.pickBtn,
+			this.pickMenu,
+			this.mentionList,
+			this.slashList,
+			this.endBtn.el,
+		])
 			for (const type of ["pointerdown", "mousedown"] as const)
 				b.addEventListener(type, (e) => {
 					if (document.activeElement === this.input) e.preventDefault();
@@ -476,6 +510,7 @@ export class AcpThread {
 			// mention included), from the same rule the send applies — after
 			// the menu, which says whether a trailing mention is still being typed.
 			this.syncMention();
+			this.syncSlash();
 			this.syncChips();
 			this.renderHint();
 			this.syncSendBtn();
@@ -585,6 +620,8 @@ export class AcpThread {
 		this.input.addEventListener("keydown", (e) => {
 			// The mention menu takes Enter first: it confirms the mention.
 			if (this.mentionKey(e)) return;
+			// So does the `/` list: Enter or Tab insert the template.
+			if (this.slashKey(e)) return;
 			// Shift+Enter stays the textarea's own line break.
 			if (e.key !== "Enter" || e.shiftKey || e.altKey) return;
 			// An IME composing (Japanese, Chinese…) confirms its candidate with
@@ -2580,8 +2617,13 @@ export class AcpThread {
 		this.toRow.hidden = !topic || this.composerMode === "off";
 		if (topic) this.renderChips();
 		else this.toNotes.hidden = true;
-		if (!topic || !writable) this.closeMention();
+		if (!topic || !writable) {
+			this.closeMention();
+			this.closeSlash();
+		}
 		this.tray.clipBtn.hidden = !topic;
+		this.tplBtn.hidden = !topic;
+		this.tplBtn.disabled = !(topic && writable);
 		this.tray.setEnabled(topic && writable);
 		// The field stays a multi-line textbox that offers a list (DEC-27): no
 		// combobox role, and never aria-expanded, which a textbox may not have.
@@ -2920,9 +2962,13 @@ export class AcpThread {
 		this.mentionList.id = `acp-mention-${++pickerSeq}`;
 		this.mentionList.setAttribute("role", "listbox");
 		this.mentionList.setAttribute("aria-label", "Mencionar");
-		this.input.addEventListener("click", () => this.syncMention());
+		this.input.addEventListener("click", () => {
+			this.syncMention();
+			this.syncSlash();
+		});
 		this.input.addEventListener("blur", () => {
 			this.closeMention();
+			this.closeSlash();
 			if (this.source?.kind === "conversation")
 				this.caret = { key: sourceKey(this.source), at: this.input.selectionStart ?? 0 };
 		});
@@ -3179,6 +3225,216 @@ export class AcpThread {
 			e.preventDefault();
 			e.stopPropagation();
 			this.closeMention();
+			return true;
+		}
+		return false;
+	}
+
+	// ── Message templates (#938 §3) ────────────────────────────────────
+
+	private buildTemplates(): void {
+		this.tplBtn.type = "button";
+		this.tplBtn.hidden = true;
+		this.tplBtn.setAttribute("aria-label", "Insertar plantilla");
+		this.tplBtn.title = "Insertar plantilla";
+		const face = el("span", "acp-cbtn-face");
+		face.append(fileIcon("template"));
+		this.tplBtn.append(face);
+		this.tplBtn.addEventListener("click", () => this.openTemplateMenu());
+		this.slashList.hidden = true;
+		this.slashList.id = `acp-slash-${++pickerSeq}`;
+		this.slashList.setAttribute("role", "listbox");
+		this.slashList.setAttribute("aria-label", "Plantillas");
+		this.slashStatus.setAttribute("role", "status");
+		this.slashStatus.setAttribute("aria-live", "polite");
+	}
+
+	private topicProject(): string | null {
+		return this.source?.kind === "conversation" ? this.source.projectId : null;
+	}
+
+	/** The button: a menu anchored to it; what is picked goes in at the caret the field had. */
+	private openTemplateMenu(): void {
+		if (this.source?.kind !== "conversation" || this.composerMode !== "on") return;
+		const key = sourceKey(this.source);
+		const at: [number, number] = [this.input.selectionStart ?? 0, this.input.selectionEnd ?? 0];
+		this.closeSlash();
+		this.closeMention();
+		this.closePicker(false);
+		openComposerMenu({
+			opener: this.tplBtn,
+			projectId: this.topicProject(),
+			draft: this.input.value,
+			onInsert: (t) => {
+				// Another topic by now (a link followed meanwhile): nothing goes in.
+				if (!this.source || sourceKey(this.source) !== key) return;
+				this.insertTemplate(t, at);
+			},
+		});
+	}
+
+	/**
+	 * `t`'s text replaces `range` of the field, through the browser's editing
+	 * (Ctrl+Z undoes it; `input` follows: height, chips, the arrow). The first
+	 * `‹…›` it brings is left selected, to be typed over; else the caret goes
+	 * after it. Only text: «Para:» is not touched.
+	 */
+	private insertTemplate(t: MessageTemplate, range: [number, number]): void {
+		const i = this.input;
+		const len = i.value.length;
+		const [a, b] = [Math.min(range[0], len), Math.min(range[1], len)];
+		i.focus();
+		i.setSelectionRange(a, b);
+		this.inserting = true;
+		try {
+			if (!document.execCommand?.("insertText", false, t.body)) {
+				i.setRangeText(t.body, a, b, "end");
+				i.dispatchEvent(new Event("input", { bubbles: true }));
+			}
+		} finally {
+			this.inserting = false;
+		}
+		const ph = placeholderRange(t.body);
+		if (ph) i.setSelectionRange(a + ph[0], a + ph[1]);
+		else i.setSelectionRange(a + t.body.length, a + t.body.length);
+		this.closeMention();
+		this.fitInput();
+		countUse(t.id);
+		void useMessageTemplate(t.id);
+	}
+
+	/** The `/` list follows the caret: open while a `/query` starts the caret's line. */
+	private syncSlash(): void {
+		if (this.inserting) return;
+		if (this.source?.kind !== "conversation" || this.composerMode !== "on") {
+			this.closeSlash();
+			return;
+		}
+		const i = this.input;
+		const q =
+			i.selectionStart === i.selectionEnd ? slashQuery(i.value, i.selectionStart ?? 0) : null;
+		if (!q || q.start !== this.slashDismissed) this.slashDismissed = null;
+		if (!q || this.slashDismissed !== null) {
+			this.closeSlash();
+			return;
+		}
+		if (!templatesLoaded()) {
+			// The first `/` of the tab: the list once it is read (if the `/` is still there).
+			loadTemplates().then(
+				() => this.syncSlash(),
+				() => {},
+			);
+			return;
+		}
+		const same = this.slash?.start === q.start && this.slash.query === q.query;
+		this.slash = { start: q.start, query: q.query, active: same ? this.slash!.active : 0 };
+		this.renderSlash();
+	}
+
+	private renderSlash(): void {
+		const s = this.slash;
+		if (!s) return;
+		const opts = matchTemplates(templatesNow(), this.topicProject(), s.query);
+		if (opts.length === 0) {
+			this.hideSlashList();
+			this.saySlash(
+				templatesNow().length === 0
+					? "Todavía no hay plantillas de mensaje."
+					: "Ninguna plantilla coincide.",
+			);
+			return;
+		}
+		const active = Math.min(s.active, opts.length - 1);
+		s.active = active;
+		const rows = opts.map((t, n) => {
+			const r = el("div", "acp-mention-row acp-slash-row");
+			r.id = `${this.slashList.id}-${n}`;
+			r.setAttribute("role", "option");
+			r.setAttribute("aria-selected", String(n === active));
+			r.dataset.pick = String(t.id);
+			const text = el("span", "acp-mention-text");
+			const line = firstLine(t.body);
+			text.append(el("span", "acp-mention-name", t.name), el("span", "acp-mention-sub", line));
+			r.title = line;
+			r.append(text);
+			r.addEventListener("pointerdown", (e) => e.preventDefault());
+			r.addEventListener("click", () => this.pickSlash(t));
+			return r;
+		});
+		this.slashList.replaceChildren(...rows);
+		this.slashList.hidden = false;
+		rows[active]!.scrollIntoView?.({ block: "nearest" });
+		this.closePicker(false);
+		this.input.setAttribute("aria-controls", this.slashList.id);
+		this.input.setAttribute("aria-activedescendant", rows[active]!.id);
+		this.saySlash(
+			opts.length === 1
+				? "1 plantilla coincide. Enter para insertarla."
+				: `${opts.length} plantillas coinciden. Flechas para elegir, Enter para insertar.`,
+		);
+	}
+
+	/** Said 400 ms after the count last changed, on its own live region (A11Y-13). */
+	private saySlash(text: string): void {
+		if (text === this.slashSaid) return;
+		this.slashSaid = text;
+		clearTimeout(this.slashTimer);
+		this.slashTimer = setTimeout(() => {
+			this.slashStatus.textContent = text;
+		}, 400);
+	}
+
+	private hideSlashList(): void {
+		if (this.slashList.hidden) return;
+		this.slashList.hidden = true;
+		this.slashList.replaceChildren();
+		if (this.input.getAttribute("aria-controls") === this.slashList.id) {
+			this.input.removeAttribute("aria-controls");
+			this.input.removeAttribute("aria-activedescendant");
+		}
+	}
+
+	private closeSlash(): void {
+		clearTimeout(this.slashTimer);
+		this.slashSaid = "";
+		this.slashStatus.textContent = "";
+		this.slash = null;
+		this.hideSlashList();
+	}
+
+	/** The `/query` typed is replaced by the template's text. */
+	private pickSlash(t: MessageTemplate): void {
+		const s = this.slash;
+		if (!s) return;
+		const end = s.start + 1 + s.query.length;
+		this.closeSlash();
+		this.insertTemplate(t, [s.start, end]);
+	}
+
+	/** The `/` list's keys while it is open; true when the key was its. */
+	private slashKey(e: KeyboardEvent): boolean {
+		if (!this.slash || this.slashList.hidden) return false;
+		const n = this.slashList.childElementCount;
+		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+			e.preventDefault();
+			this.slash.active = (this.slash.active + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+			this.renderSlash();
+			return true;
+		}
+		if (e.key === "Enter" || e.key === "Tab") {
+			if (e.isComposing || e.keyCode === 229) return false;
+			e.preventDefault();
+			const row = this.slashList.children[this.slash.active] as HTMLElement | undefined;
+			const t = templatesNow().find((x) => String(x.id) === row?.dataset.pick);
+			if (t) this.pickSlash(t);
+			return true;
+		}
+		if (e.key === "Escape") {
+			// The `/rev` stays as text, and the list stays closed while it is there.
+			e.preventDefault();
+			e.stopPropagation();
+			this.slashDismissed = this.slash.start;
+			this.closeSlash();
 			return true;
 		}
 		return false;
