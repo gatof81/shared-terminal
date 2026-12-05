@@ -173,6 +173,10 @@ test.describe("agent settings: instructions and skills", () => {
 			"Trae 2 scripts: scripts/snapshot.mjs, scripts/story.mjs",
 		);
 		await expect(panel.getByLabel(/Solo el texto/)).toBeChecked();
+		// What «Solo el texto» leaves out is named: the scripts and any other non-text file.
+		await expect(panel.locator("#skill-include-text-why")).toHaveText(
+			"No se instalan: assets/config.json, scripts/snapshot.mjs, scripts/story.mjs.",
+		);
 		await expect(panel.locator(".skill-foot")).toHaveText(
 			"Esta pantalla no instala hooks ni subagentes.",
 		);
@@ -192,6 +196,29 @@ test.describe("agent settings: instructions and skills", () => {
 		await expect(panel.locator('[data-skill="own:story"]')).toBeFocused();
 		expect(backend.skillInstalls.at(-1)).toMatchObject({ include: "text" });
 		await expect(page.locator("#toast")).toContainText("story instalada en @arq");
+	});
+
+	test("install: a skill without scripts installs whole, with nothing to choose", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		await page.getByRole("tab", { name: "Skills" }).click();
+		const panel = page.locator("#acp-settings-panel-skills");
+		await panel.getByRole("button", { name: "Instalar skill…" }).click();
+		await panel.getByLabel("Repositorio").fill("https://github.com/acme/skills");
+		await panel.getByLabel("Commit").fill(COMMIT);
+		await panel.getByLabel("Carpeta").fill("skills/texto");
+		await panel.getByRole("button", { name: "Revisar" }).click();
+		await expect(panel.locator(".skill-review-title")).toContainText("texto");
+		await expect(panel.locator(".skill-file-path")).toContainText(["LICENSE.txt"]);
+		await expect(panel.locator(".skill-choice")).toHaveCount(0);
+		await panel.getByRole("button", { name: "Instalar texto en @arq" }).click();
+		await expect(panel.locator('[data-skill="own:texto"]')).toBeFocused();
+		expect(backend.skillInstalls.at(-1)).toMatchObject({ include: "all", path: "skills/texto" });
+		expect(backend.skillInstalls.at(-1)).not.toHaveProperty("dryRun");
 	});
 
 	test("install: a name the agent already has is not replaced", async ({ app, page }) => {
