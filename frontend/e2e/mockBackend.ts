@@ -124,6 +124,8 @@ export interface MockAcpAgent {
 	pending: number;
 	authRequired?: boolean;
 	loginMethods?: Array<{ id: string; name: string; description: string }>;
+	/** The shared skills its runner installed (#938: «runtime <hash>»). */
+	skills?: { hash: string | null; names: string[]; error: string | null };
 	waitingInput?: boolean;
 	/** v27: what it runs / has queued / waits for, with each message's topic (never slots). */
 	runningIn?: Array<{ id: number; conversationId: string | null; work: string | null }>;
@@ -539,6 +541,78 @@ export class MockBackend {
 	) => this.defaultMetrics(window, project);
 	/** GET /acp/agents: an optional delay before each answer. */
 	acpAgentsDelayMs = 0;
+	/**
+	 * The agents' disks (#938): `~/.claude/CLAUDE.md` by agent (absent = no
+	 * file) and their skills. `instructionsChangedOnDisk` is a change made
+	 * elsewhere (the Terminal): the next PUT with the old hash gets 409 stale.
+	 */
+	agentInstructions = new Map<string, string>([
+		[
+			"arq",
+			"# Arquitecto\n\nRevisá cada PR antes de aprobarlo.\n\n- Escribí en español.\n- Citá el archivo y la línea.\n",
+		],
+	]);
+	instructionsWrites: Array<{ agent: string; content: string; baseHash: string | null }> = [];
+	agentSkillsByName = new Map<string, Array<Record<string, unknown>>>([
+		[
+			"arq",
+			[
+				{
+					name: "coordinar",
+					origin: "shared",
+					description: "Cómo coordinar un pedido de la persona en Shared Terminal.",
+					disableModelInvocation: false,
+					runsCommands: false,
+					hasScripts: false,
+					files: [{ path: "SKILL.md", size: 4200 }],
+				},
+				{
+					name: "shared-terminal-design",
+					origin: "project",
+					description: "Cómo aplicar el sistema de diseño de Shared Terminal (DESIGN.md).",
+					disableModelInvocation: false,
+					runsCommands: false,
+					hasScripts: false,
+					files: [{ path: "SKILL.md", size: 5100 }],
+				},
+				{
+					name: "unslop",
+					origin: "own",
+					source: {
+						repo: "https://github.com/heydamir/unslop",
+						commit: "620163e0b1a2c3d4e5f60718293a4b5c6d7e8f90",
+						path: "skills/unslop",
+						include: "text",
+					},
+					description: "Turns vibecoded, AI-looking UI into something deliberate.",
+					disableModelInvocation: false,
+					runsCommands: false,
+					hasScripts: false,
+					files: [
+						{ path: "SKILL.md", size: 9000 },
+						{ path: "references/rules.md", size: 3000 },
+					],
+				},
+				{
+					name: "learn-taste",
+					origin: "own",
+					description: "Aprende el gusto de la persona a partir de ejemplos.",
+					disableModelInvocation: true,
+					runsCommands: false,
+					hasScripts: true,
+					files: [
+						{ path: "SKILL.md", size: 2000 },
+						{ path: "scripts/collect.sh", size: 800 },
+					],
+				},
+			],
+		],
+	]);
+	/** Every POST …/skills body (reviews and installs). */
+	skillInstalls: Array<Record<string, unknown>> = [];
+	skillRemovals: string[] = [];
+	/** What the next skills calls answer instead (a code → its status). */
+	skillsFail: { list?: number; install?: { status: number; error: string } } = {};
 	acpMessages: MockAcpMessage[] = [];
 	/** Open/answered questions the feeds return (AcpQuestion rows). */
 	acpQuestions: Array<Record<string, unknown>> = [];
@@ -664,6 +738,7 @@ export class MockBackend {
 				levels: ["default", "low", "medium", "high"],
 				error: null,
 			},
+			skills: { hash: "a1b2c3d4e5f6", names: ["coordinar"], error: null },
 		});
 		this.acpAgents = [
 			agent("arq", PROJECT_SESSION_IDS.architect, PROJECT_IDS.hz),
@@ -2738,6 +2813,157 @@ export class MockBackend {
 			this.pushAcp({ type: "message", message: row });
 			await json(201, row);
 			return true;
+		}
+		// The agent's instructions and skills (#938), on its disk: the session must run.
+		const disk = /^\/acp\/agents\/([^/]+)\/(instructions|skills)(?:\/([^/?]+))?$/.exec(path);
+		if (disk) {
+			const name = decodeURIComponent(disk[1]!);
+			const a = this.acpAgents.find((x) => x.name === name);
+			if (!a) {
+				await json(404, { error: "agent-not-found" });
+				return true;
+			}
+			if (this.sessions.find((x) => x.sessionId === a.sessionId)?.status !== "running") {
+				await json(409, { error: "session-not-running" });
+				return true;
+			}
+			const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+			if (disk[2] === "instructions") {
+				const cur = this.agentInstructions.get(name);
+				if (method === "GET") {
+					await json(
+						200,
+						cur === undefined
+							? {
+									exists: false,
+									content: "",
+									sha256: null,
+									size: 0,
+									truncated: false,
+									editable: true,
+								}
+							: {
+									exists: true,
+									content: cur,
+									sha256: sha(cur),
+									size: Buffer.byteLength(cur),
+									truncated: false,
+									editable: true,
+								},
+					);
+					return true;
+				}
+				if (method === "PUT") {
+					const b = JSON.parse(req.postData() ?? "{}") as {
+						content: string;
+						baseHash: string | null;
+					};
+					const now = cur === undefined ? null : sha(cur);
+					if (b.baseHash !== now) {
+						await json(409, { error: "stale", sha256: now });
+						return true;
+					}
+					this.instructionsWrites.push({ agent: name, content: b.content, baseHash: b.baseHash });
+					this.agentInstructions.set(name, b.content);
+					await json(200, { sha256: sha(b.content), size: Buffer.byteLength(b.content) });
+					return true;
+				}
+			}
+			const list = this.agentSkillsByName.get(name) ?? [];
+			if (disk[2] === "skills" && !disk[3] && method === "GET") {
+				if (this.skillsFail.list) await json(this.skillsFail.list, { error: "read-failed" });
+				else await json(200, { skills: list });
+				return true;
+			}
+			if (disk[2] === "skills" && disk[3] && method === "GET") {
+				const sk = list.find((x) => x.name === decodeURIComponent(disk[3]!));
+				if (!sk) await json(404, { error: "skill-not-found" });
+				else
+					await json(200, {
+						skillMd: `---\nname: ${sk.name}\ndescription: ${sk.description}\n---\n\n# ${sk.name}\n\n${sk.description}\n`,
+						skillMdTruncated: false,
+						files: (sk.files as Array<{ path: string; size: number }>).map((f) => ({
+							...f,
+							script: f.path.endsWith(".sh"),
+						})),
+					});
+				return true;
+			}
+			if (disk[2] === "skills" && disk[3] && method === "DELETE") {
+				const skill = decodeURIComponent(disk[3]);
+				const sk = list.find((x) => x.name === skill && x.origin !== "project");
+				if (!sk) await json(404, { error: "skill-not-found" });
+				else if (sk.origin === "shared") await json(409, { error: "shared" });
+				else {
+					this.skillRemovals.push(skill);
+					this.agentSkillsByName.set(
+						name,
+						list.filter((x) => x !== sk),
+					);
+					await route.fulfill({ status: 204 });
+				}
+				return true;
+			}
+			if (disk[2] === "skills" && !disk[3] && method === "POST") {
+				const b = JSON.parse(req.postData() ?? "{}") as {
+					repo: string;
+					commit: string;
+					path: string;
+					include: "text" | "all";
+					dryRun?: boolean;
+				};
+				this.skillInstalls.push(b);
+				if (this.skillsFail.install) {
+					await json(this.skillsFail.install.status, { error: this.skillsFail.install.error });
+					return true;
+				}
+				const skillName = b.path.split("/").at(-1) || b.repo.split("/").at(-1)!;
+				const withScripts = skillName !== "texto";
+				const files = [
+					{ path: "SKILL.md", size: 6200, script: false, text: true },
+					{ path: "references/rules.md", size: 2100, script: false, text: true },
+					...(withScripts
+						? [
+								{ path: "scripts/snapshot.mjs", size: 3400, script: true, text: false },
+								{ path: "scripts/story.mjs", size: 2800, script: true, text: false },
+							]
+						: []),
+				];
+				const review = {
+					name: skillName,
+					files,
+					totalBytes: files.reduce((n, f) => n + f.size, 0),
+					scripts: files.filter((f) => f.script).map((f) => f.path),
+					skillMd: `# ${skillName}\n\nUna skill de prueba.\n`,
+					skillMdTruncated: false,
+					exists: list.some((x) => x.name === skillName && x.origin !== "project"),
+					description: "Una skill de prueba.",
+					disableModelInvocation: false,
+					runsCommands: false,
+				};
+				if (b.dryRun) {
+					await json(200, review);
+					return true;
+				}
+				if (review.exists) {
+					await json(409, { error: "exists" });
+					return true;
+				}
+				const chosen = b.include === "all" ? files : files.filter((f) => f.text);
+				list.push({
+					name: skillName,
+					origin: "own",
+					source: { repo: b.repo, commit: b.commit, path: b.path, include: b.include },
+					description: review.description,
+					disableModelInvocation: false,
+					runsCommands: false,
+					hasScripts: chosen.some((f) => f.script),
+					files: chosen.map(({ path: p, size }) => ({ path: p, size })),
+				});
+				this.agentSkillsByName.set(name, list);
+				await json(201, { ...review, installed: chosen.map((f) => f.path) });
+				return true;
+			}
 		}
 		// «Conectar cuenta»: the login runs in a new terminal tab of the agent's session.
 		const login = /^\/acp\/agents\/([^/]+)\/login$/.exec(path);

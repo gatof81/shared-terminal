@@ -1,0 +1,394 @@
+/* ── «Ajustes del agente» (acpSettings.ts) with its three tabs (#938):
+   General · Instrucciones · Skills. Desktop: a wide dialog of one fixed
+   size, so a tab switch never moves its frame and the editor fits; a phone:
+   a full-screen sheet with the tabs across the top (44 px). The dialog
+   covers the terminal (`inert`), never resizes it (INV-1). */
+.acp-settings-card {
+  width: min(60rem, 94vw);
+  height: min(85dvh, 56rem, calc(var(--app-vh, 100dvh) - 1rem));
+  max-width: none;
+  padding-bottom: 0;
+}
+.acp-settings-tabs {
+  flex-shrink: 0;
+  margin: 0 0 var(--s-2);
+}
+.acp-settings-tabs .acp-inbox-tab {
+  font-size: var(--fs-m);
+}
+/* Each panel scrolls on its own; the head and the tabs stay. */
+.acp-settings-card > [role="tabpanel"] {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.acp-settings-card > [role="tabpanel"][hidden] {
+  display: none;
+}
+.agent-disk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-1) var(--s-4);
+  font-size: var(--fs-s);
+}
+/* Instructions: the editor fills what is left; the panel does not scroll it. */
+.agent-disk:has(> .agent-disk-content > .files-edit, > .agent-disk-content > .agent-disk-view) {
+  overflow: hidden;
+}
+.agent-disk-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+}
+.agent-disk-title {
+  min-width: 0;
+  margin: 0;
+  color: var(--c-text);
+  font-size: var(--fs-m);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.agent-disk-head .agent-disk-title {
+  flex: 1 1 12rem;
+}
+.agent-disk-headr {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  color: var(--c-muted);
+}
+.agent-disk-meta code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+}
+.agent-disk-stamp {
+  white-space: nowrap;
+}
+.agent-disk-note {
+  margin: 0;
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+  line-height: var(--lh-ui);
+}
+/* «Guardado. …»: a status that stays until the next change (not a toast). */
+.agent-disk-saved {
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-ok);
+  border-radius: var(--radius-s);
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+.agent-disk-saved[hidden] {
+  display: none;
+}
+/* The stopped session: Files' strip (filesEdit.ts) in words and shape. */
+.agent-disk-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+.agent-disk-strip p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+.agent-disk-strip-slot:empty {
+  display: none;
+}
+.agent-disk-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.agent-disk-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 12rem;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+.agent-disk-view[aria-busy="true"] {
+  opacity: 0.6;
+}
+.agent-disk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--c-border);
+}
+.agent-disk-why {
+  color: var(--c-muted);
+}
+.agent-disk-scroll {
+  padding: 0 var(--s-1);
+}
+.agent-disk-edit {
+  min-height: 16rem;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+.agent-disk-also {
+  margin: 0;
+  color: var(--c-muted);
+}
+
+/* ── Skills ── */
+.skill-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  margin-top: var(--s-2);
+}
+.skill-groups[aria-busy="true"] {
+  opacity: 0.6;
+}
+.skill-group-title {
+  margin: 0 0 var(--s-1);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+.skill-group-where {
+  color: var(--c-muted);
+  font-weight: 400;
+}
+.skill-none {
+  margin: 0;
+  color: var(--c-muted);
+}
+.skill-list,
+.skill-file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* CMP-11: the row is the target (Ver), its ⋯ a sibling; the text gives way. */
+.skill-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-1);
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.skill-row-main {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) minmax(0, max-content);
+  align-items: baseline;
+  gap: var(--s-3);
+  min-height: 2.5rem;
+  padding: var(--s-1) var(--s-2);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .skill-row-main:hover {
+    background: var(--c-surface-2);
+  }
+}
+.skill-row-main:active {
+  background: var(--c-surface-2);
+}
+.skill-name {
+  font-family: var(--font-mono);
+  font-size: var(--fs-m);
+  color: var(--c-text);
+}
+.skill-row-main > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-desc {
+  color: var(--c-text-2);
+}
+.skill-meta {
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+}
+/* «Ver»: SKILL.md with its own scroll, then the files. */
+.skill-md {
+  max-height: 22rem;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  padding: 0 var(--s-2);
+}
+.skill-file {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-1) 0;
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.skill-file-path {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
+}
+.skill-file-meta {
+  flex-shrink: 0;
+  color: var(--c-muted);
+}
+.skill-files .skill-file-list {
+  max-height: 14rem;
+  overflow: auto;
+}
+/* «Instalar skill…»: a step, its actions at the end (a phone: fixed below). */
+.skill-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.skill-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  max-width: 40rem;
+}
+.skill-field-label {
+  color: var(--c-text-2);
+}
+.skill-mono {
+  font-family: var(--font-mono);
+}
+.skill-field-hint {
+  margin: 0;
+  color: var(--c-muted);
+}
+.skill-problem:empty {
+  display: none;
+}
+.skill-problem {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border-left: 3px solid var(--c-err);
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+.skill-problem p {
+  margin: 0;
+}
+.skill-review-src {
+  color: var(--c-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+  font-weight: 400;
+}
+.skill-review-line {
+  margin: 0;
+  color: var(--c-text-2);
+}
+/* What runs, named (warn: it waits for the person's decision). */
+.skill-warn {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid rgba(var(--c-warn-rgb), 0.5);
+  border-radius: var(--radius-s);
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+.skill-warn p {
+  margin: 0;
+}
+.skill-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.skill-choice legend {
+  margin-bottom: var(--s-1);
+  color: var(--c-text-2);
+}
+.skill-radio {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--s-2);
+  min-height: 2.25rem;
+  color: var(--c-text);
+  cursor: pointer;
+}
+.skill-radio:has(input:disabled) {
+  color: var(--c-muted);
+  cursor: default;
+}
+.skill-radio-why {
+  grid-column: 2;
+  color: var(--c-muted);
+}
+.skill-foot {
+  margin: 0;
+  color: var(--c-muted);
+}
+/* The step's buttons stay at the bottom of the panel while the review scrolls. */
+.skill-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--c-border);
+  background: var(--c-surface);
+}
+
+@media (max-width: 768px) {
+  /* A full-screen sheet (CMP-4), its tabs across the top. */
+  .acp-settings-dialog > .acp-settings-card {
+    width: 100vw;
+    height: var(--app-vh, 100dvh);
+    max-height: var(--app-vh, 100dvh);
+    border-radius: 0;
+    border: 0;
+    padding: var(--s-3) var(--s-3) 0;
+  }
+  .acp-settings-tabs .acp-inbox-tab {
+    min-height: 44px;
+  }
+  .skill-row-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    min-height: 44px;
+  }
+  .skill-row .skill-more {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .skill-radio {
+    min-height: 44px;
+  }
+  .skill-actions {
+    padding-bottom: calc(var(--s-2) + env(safe-area-inset-bottom));
+  }
+  .agent-disk-edit .cm-editor {
+    font-size: var(--fs-base);
+  }
+}

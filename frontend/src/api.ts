@@ -2296,6 +2296,8 @@ export interface AcpAgentInfo {
 	questions?: { id: number; messageId: number | null; conversationId: string | null }[];
 	/** Login methods its adapter advertises (terminal-auth), for "Conectar cuenta". */
 	loginMethods?: Array<{ id: string; name: string; description: string }>;
+	/** The shared skills its runner installed at its last start (memory only). */
+	skills?: { hash: string | null; names: string[]; error: string | null } | null;
 }
 
 /** A message an agent runs or has queued, with its topic and work (v27). */
@@ -3116,6 +3118,91 @@ export const acpSetProject = (name: string, projectId: string | null) =>
 		method: "PATCH",
 		body: JSON.stringify({ projectId }),
 	}).then(agentIn);
+// ── The agent's instructions and skills (Release 5, #938) ──────────────────
+// Read from the agent's disk inside its container (backend acp/agentDisk.ts,
+// acp/agentSkills.ts). A failure carries `status` and `code` (acpJson).
+
+/** `~/.claude/CLAUDE.md` as it is on the agent's disk. */
+export interface AgentInstructions {
+	exists: boolean;
+	content: string;
+	/** null when there is no file. */
+	sha256: string | null;
+	size: number;
+	/** Only the first MiB is in `content`. */
+	truncated: boolean;
+	/** false past 1 MiB or not UTF-8: shown, not edited here. */
+	editable: boolean;
+}
+export const acpGetInstructions = (name: string) =>
+	acpJson<AgentInstructions>(`/agents/${encodeURIComponent(name)}/instructions`);
+/** `baseHash`: the `sha256` read (null = there was no file). 409 `stale` brings the current `sha256`. */
+export const acpPutInstructions = (name: string, content: string, baseHash: string | null) =>
+	acpJson<{ sha256: string; size: number }>(`/agents/${encodeURIComponent(name)}/instructions`, {
+		method: "PUT",
+		body: JSON.stringify({ content, baseHash }),
+	});
+
+export type SkillOrigin = "shared" | "own" | "project";
+export interface AgentSkill {
+	name: string;
+	origin: SkillOrigin;
+	/** Where an install from the UI took it from (`.st-source.json`). */
+	source?: { repo?: string; commit?: string; path?: string; include?: string };
+	description: string;
+	disableModelInvocation: boolean;
+	/** Its SKILL.md runs commands itself (`hooks`, `!`command``). */
+	runsCommands?: boolean;
+	hasScripts: boolean;
+	files: Array<{ path: string; size: number }>;
+	filesTruncated?: boolean;
+	symlink?: boolean;
+}
+export interface AgentSkillShown {
+	skillMd: string | null;
+	skillMdTruncated: boolean;
+	files: Array<{ path: string; size: number; script: boolean }>;
+	filesTruncated?: boolean;
+}
+export interface SkillReview {
+	name: string;
+	files: Array<{ path: string; size: number; script: boolean; text: boolean }>;
+	totalBytes: number;
+	scripts: string[];
+	skillMd: string;
+	skillMdTruncated: boolean;
+	exists: boolean;
+	description: string;
+	disableModelInvocation: boolean;
+	runsCommands: boolean;
+	/** Only after an install: what was written. */
+	installed?: string[];
+}
+export interface SkillSourceInput {
+	repo: string;
+	commit: string;
+	path: string;
+	include: "text" | "all";
+	dryRun?: boolean;
+}
+export const acpListSkills = (name: string) =>
+	acpJson<{ skills: AgentSkill[] }>(`/agents/${encodeURIComponent(name)}/skills`).then(
+		(r) => r.skills ?? [],
+	);
+export const acpShowSkill = (name: string, skill: string, origin: SkillOrigin) =>
+	acpJson<AgentSkillShown>(
+		`/agents/${encodeURIComponent(name)}/skills/${encodeURIComponent(skill)}?origin=${origin}`,
+	);
+/** `dryRun`: the review, nothing written; else the install (201). */
+export const acpInstallSkill = (name: string, source: SkillSourceInput) =>
+	acpJson<SkillReview>(`/agents/${encodeURIComponent(name)}/skills`, {
+		method: "POST",
+		body: JSON.stringify(source),
+	});
+export const acpRemoveSkill = (name: string, skill: string) =>
+	acpJson<unknown>(`/agents/${encodeURIComponent(name)}/skills/${encodeURIComponent(skill)}`, {
+		method: "DELETE",
+	}).then(() => undefined);
 /** Change an agent's model: applied by its runner while idle, without restarting anything. */
 export const acpSetModel = (name: string, model: string) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
