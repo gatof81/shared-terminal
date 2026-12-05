@@ -226,13 +226,13 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+/* Inline, so the sentence wraps like text around the agent's name. */
 .tb-wait-sub {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0 5px;
   font-size: var(--fs-s);
   color: var(--c-text-2);
+}
+.tb-wait-sub .tb-who {
+  vertical-align: bottom;
 }
 .tb-wait-more[hidden] {
   display: none;
