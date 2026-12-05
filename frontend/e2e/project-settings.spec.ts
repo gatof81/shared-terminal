@@ -67,7 +67,7 @@ test.describe("project settings", () => {
 		await expect(row(page, "API_TOKEN")).toContainText("API_TOKEN");
 		await expect(row(page, "API_TOKEN")).toContainText("actualizado 2 dic");
 		await expect(page.locator(".pset-note").first()).toContainText("[secreto:NOMBRE]");
-		await expect(page.locator(".pset-note").first()).toContainText("un agente puede imprimirlos");
+		await expect(page.locator(".pset-note").first()).toContainText("Eso no lo protege del agente");
 		await expect(page.locator(".pset-note").last()).toHaveText(
 			"Si archivás el proyecto, sus secretos se borran.",
 		);

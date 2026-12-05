@@ -123,9 +123,9 @@ const addWhy = el("span", "pset-why");
 addRow.append(addBtn, addWhy);
 const limitNote = el("p", "pset-note");
 limitNote.append(
-	"ⓘ En los mensajes de los agentes, un valor de 8 caracteres o más aparece como ",
+	"En los mensajes de los agentes, un valor guardado (de 8 caracteres o más) se ve como ",
 	el("code", undefined, "[secreto:NOMBRE]"),
-	". Pero no los protege del agente: un agente puede imprimirlos. Usalos para credenciales de prueba, de alcance bajo y que se puedan rotar.",
+	". Eso no lo protege del agente: lo puede leer y escribir en un archivo, un commit o de otra forma. Guardá solo credenciales de prueba, de alcance bajo y que se puedan rotar.",
 );
 const archiveNote = el("p", "pset-note", "Si archivás el proyecto, sus secretos se borran.");
 secSection.append(secHeading, secHelp, secBody, limitNote, archiveNote);

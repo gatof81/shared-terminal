@@ -621,26 +621,19 @@ function parallelRow(a: AcpAgentInfo): HTMLElement {
 	);
 	const single = (a.maxConcurrency ?? 1) === 1;
 	select.disabled = single;
-	const parts: HTMLElement[] = [
-		select,
-		button,
-		status,
-		el(
-			"span",
-			"acp-effort-note",
-			"No: atiende tus temas de a uno. Sí: puede atender varios temas a la vez sobre los mismos archivos. Usalo para investigar; el código, en trabajos aparte.",
-		),
-	];
+	const help = el(
+		"span",
+		"acp-effort-note",
+		"No: atiende tus temas de a uno. Sí: puede atender varios temas a la vez sobre los mismos archivos. Usalo para investigar; el código, en trabajos aparte.",
+	);
+	// The reason it is disabled ends the same paragraph, not a line of its own.
 	if (single) {
-		const why = el(
-			"span",
-			"acp-effort-note acp-parallel-why",
-			"Con 1 mensaje a la vez no tiene efecto.",
-		);
+		const why = el("span", "acp-parallel-why", "Con 1 mensaje a la vez no tiene efecto.");
 		why.id = "acp-parallel-why";
 		select.setAttribute("aria-describedby", why.id);
-		parts.push(why);
+		help.append(" ", why);
 	}
+	const parts: HTMLElement[] = [select, button, status, help];
 	return settingRow("acp-chat-parallel", "Conversaciones a la vez", ...parts, error);
 }
 
