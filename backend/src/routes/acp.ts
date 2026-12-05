@@ -22,6 +22,7 @@ import express, { type NextFunction, type Request, type Response, Router } from 
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
+import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
 	type AcpAgents,
 	AGENT_NAME_RE,
@@ -167,6 +168,7 @@ export function buildAcpRouter(
 	works: AcpWorks,
 	shared?: SharedStore,
 	disk?: AgentDisk,
+	skills?: AgentSkills,
 ): Router {
 	const router = Router();
 	const conversations = new AcpConversations(acp);
@@ -1196,6 +1198,58 @@ export function buildAcpRouter(
 			if (content.length > WRITE_MAX_BYTES)
 				return void res.status(413).json({ error: "too-large" });
 			res.json(await d.writeInstructions(agent, content, baseHash));
+		}),
+	);
+
+	// ── The agent's skills (Release 5, #938) ────────────────────────────────
+	// Read from the agent's disk; install (review first: `dryRun`) and remove
+	// only its own. Everything inside its container (acp/agentSkills.ts).
+
+	const skillsRoute = (
+		fn: (agent: AgentRow, s: AgentSkills, req: Request, res: Response) => Promise<void>,
+	) =>
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			if (!skills) return void res.status(503).json({ error: "unavailable" });
+			const agent = await acp.byName(owner, req.params.name);
+			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
+			try {
+				await fn(agent, skills, req, res);
+			} catch (err) {
+				if (!(err instanceof AgentDiskError)) throw err;
+				res.status(err.status).json({ error: err.code, ...err.detail });
+			}
+		});
+	router.get(
+		"/agents/:name/skills",
+		skillsRoute(async (agent, s, _req, res) => {
+			res.json({ skills: await s.list(agent) });
+		}),
+	);
+	router.get(
+		"/agents/:name/skills/:skill",
+		skillsRoute(async (agent, s, req, res) => {
+			const origin = req.query.origin ?? "own";
+			if (origin !== "own" && origin !== "shared" && origin !== "project")
+				return void res.status(400).json({ error: "invalid-origin" });
+			res.json(await s.show(agent, req.params.skill, origin));
+		}),
+	);
+	router.post(
+		"/agents/:name/skills",
+		skillsRoute(async (agent, s, req, res) => {
+			const source = cleanSkillSource(req.body);
+			const r = await s.install(agent, source);
+			res.status(source.dryRun ? 200 : 201).json(r);
+		}),
+	);
+	router.delete(
+		"/agents/:name/skills/:skill",
+		skillsRoute(async (agent, s, req, res) => {
+			await s.remove(agent, req.params.skill);
+			res.status(204).end();
 		}),
 	);
 
