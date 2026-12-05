@@ -294,7 +294,13 @@ describe("agent skills (#938)", () => {
 				origin: "own",
 				hasScripts: false,
 				disableModelInvocation: true,
-				source: { repo: `file://${source}`, commit, path: "skills/unslop", include: "text" },
+				source: {
+					repo: `file://${source}`,
+					commit,
+					path: "skills/unslop",
+					include: "text",
+					onBranch: true,
+				},
 			}),
 		]);
 	});

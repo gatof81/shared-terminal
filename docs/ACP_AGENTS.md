@@ -102,7 +102,8 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   - `GET /api/acp/agents/:name/skills` → `{skills: [{name, origin: shared|own|project, source?,
     description, disableModelInvocation, runsCommands, hasScripts, files, filesTruncated,
     symlink?}]}`, read from the disk (`~/.claude/skills`: `.st-managed` = shared, else own;
-    `workspace/.claude/skills` = the project's). `source` = the `.st-source.json` an install wrote.
+    `workspace/.claude/skills` = the project's). `source` = the `.st-source.json` an install wrote (with `onBranch`: true, or null when it could
+    not be proved at install time — the UI says «sin verificar»).
     `GET …/skills/:skill?origin=own|shared|project` → `{skillMd, skillMdTruncated, files}` («Ver»).
   - `POST …/skills {repo, commit, path, include: "text"|"all", dryRun?}`: `repo` only
     `https://github.com/<owner>/<repo>`, `commit` 40 hex, `path` plain segments (none = the repo's

@@ -203,6 +203,10 @@ def describe(dfd, name, origin, limit=LIST_FILES_MAX):
             v = json.loads(src[0])
             if isinstance(v, dict):
                 entry["source"] = {k: str(v[k]) for k in ("repo", "commit", "path", "include") if k in v}
+                # Whether the commit was proved to be on a branch or tag of the repo at install
+                # time (null: could not tell; absent from older files: null too).
+                ob = v.get("onBranch")
+                entry["source"]["onBranch"] = ob if isinstance(ob, bool) else None
         except ValueError:
             pass
     return entry
@@ -464,7 +468,7 @@ def op_fetch(repo, commit, path, name, include, dry, dest):
             chosen = files if include == "all" else [f for f in files if f["text"]]
             items = [(f["path"], md if f["path"] == "SKILL.md" else blob(f["oid"]),
                       include == "all" and f["executable"]) for f in chosen]
-            source = dict(repo=repo, commit=commit, path=path, include=include,
+            source = dict(repo=repo, commit=commit, path=path, include=include, onBranch=on_branch,
                           installedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
             items.append((SOURCE, (json.dumps(source) + "\n").encode(), False))
             staging = ".st-install-%s" % secrets.token_hex(8)
