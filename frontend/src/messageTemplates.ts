@@ -533,13 +533,24 @@ export interface ComposerMenuOptions {
  * what is known and is not redrawn when a fresher read lands: an open menu
  * that changes under the finger takes the wrong item.
  */
+let menuWaiting = false;
+
 export function openComposerMenu(o: ComposerMenuOptions): void {
-	const known = templatesLoaded();
-	if (!known) {
-		// Nothing to show yet: wait for the first read (short), then open.
+	if (!templatesLoaded()) {
+		// Nothing to show yet: wait for the first read (short), then open —
+		// once, however many taps landed meanwhile.
+		if (menuWaiting) return;
+		menuWaiting = true;
+		const g = gen;
 		loadTemplates().then(
-			() => openComposerMenu(o),
-			() => showToast("No se pudieron leer las plantillas. Volvé a intentar.", true),
+			() => {
+				menuWaiting = false;
+				if (g === gen && o.opener.isConnected) openComposerMenu(o);
+			},
+			() => {
+				menuWaiting = false;
+				showToast("No se pudieron leer las plantillas. Volvé a intentar.", true);
+			},
 		);
 		return;
 	}
