@@ -1727,7 +1727,7 @@ export class MockBackend {
 				await json(204, null);
 			} else {
 				if (!this.acpMessages.some((m) => m.id === id)) {
-					await json(404, { error: "template-not-found" });
+					await json(404, { error: "not-found" });
 					return true;
 				}
 				const had = this.savedMessages.has(id);
@@ -2572,7 +2572,7 @@ export class MockBackend {
 		const id = Number(one[1]);
 		const t = this.messageTemplates.find((x) => x.id === id);
 		if (!t) {
-			await json(404, { error: "not-found" });
+			await json(404, { error: "template-not-found" });
 			return true;
 		}
 		if (one[2] && method === "POST") {
