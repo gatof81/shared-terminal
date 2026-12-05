@@ -231,7 +231,7 @@
   font-size: var(--fs-s);
   color: var(--c-text-2);
 }
-.tb-wait-sub .tb-who {
+.tb-wait-sub > .tb-who {
   vertical-align: bottom;
 }
 .tb-wait-more[hidden] {
