@@ -168,7 +168,8 @@ test.describe("Resumen", () => {
 		await expect(page.locator(".ov-server-line")).toContainText(/\d+ sesi(ón|ones) en marcha/);
 		const facts = page.locator(".ov-facts");
 		await expect(facts.locator("dt")).toContainText(["Servidor", "Sesiones"]);
-		await expect(facts).toContainText("responde · en marcha desde el ");
+		// Said once, in the head line above: the section only says it answers.
+		await expect(facts.locator("dd").first()).toHaveText("responde");
 		await expect(page.locator(".ov-foot")).toContainText(/Leído a las \d\d:\d\d/);
 		const n = reads(backend, "/admin/stats");
 		await page.locator(".ov-reread").click();
@@ -202,5 +203,23 @@ test.describe("Resumen", () => {
 		expect(backend.terminalSockets.length).toBe(sockets);
 		expect(sock.closed).toBe(false);
 		expect(sock.sent.length - frames, "no frame of any kind").toBe(0);
+	});
+	test("a project's line keeps «Métricas › Abrir ›»; every row says «a la vez»", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice");
+		await openOverview(page, app.mobile);
+		const g = page.locator(`.ov-group[data-project-id="${HZ}"]`);
+		const title = g.locator(".ov-group-title");
+		const open = g.locator(".ov-group-open");
+		await expect(open).toBeVisible();
+		const tb = (await title.boundingBox())!;
+		const ob = (await open.boundingBox())!;
+		// Same line: their vertical centres within a few px.
+		expect(Math.abs(tb.y + tb.height / 2 - (ob.y + ob.height / 2))).toBeLessThan(6);
+		if (app.mobile) expect(ob.height).toBeGreaterThanOrEqual(44);
+		await expect(g.locator(".ov-slots").first()).toContainText(/\d+ de \d+ a la vez/);
+		await expect(g.locator(".ov-slots-tail").first()).toBeVisible();
 	});
 });

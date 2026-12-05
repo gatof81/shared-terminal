@@ -723,7 +723,7 @@ function agentRow(a: AcpAgentInfo, pid: string | null): HTMLElement {
 		face.setAttribute("aria-hidden", "true");
 		const name = el("span", "ov-name", `@${a.name}`);
 		name.title = `@${a.name}`;
-		// «a la vez», not «slots» (TYP-7); a phone says «2 de 2» beside the name.
+		// «a la vez», not «slots» (TYP-7); a phone says it too, beside the name.
 		const slots = el("span", "ov-slots", `${now} de ${max}`);
 		slots.append(el("span", "ov-slots-tail", " a la vez"));
 		const state = el("span", `ov-state tone-${st.tone}`, st.short ?? st.label);
@@ -823,7 +823,8 @@ function serverList(s: AdminStats): HTMLElement {
 		dd.append(value);
 		dl.append(dt, dd);
 	};
-	fact("Servidor", `responde · en marcha desde ${since(s.bootedAt)}`);
+	// «En marcha desde» is the page's head line, just above (Estudio II).
+	fact("Servidor", "responde");
 	const by = s.sessions.byStatus;
 	const said = STATUS_WORDS.filter(([k]) => by[k] > 0).map(
 		([k, one, many]) => `${by[k]} ${by[k] === 1 ? one : many}`,
