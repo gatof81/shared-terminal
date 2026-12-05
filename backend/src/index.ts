@@ -13,6 +13,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import { WebSocketServer } from "ws";
 import { AgentDisk } from "./acp/agentDisk.js";
+import { AgentSkills } from "./acp/agentSkills.js";
 import { AcpAgents, acpConfigFromEnv } from "./acp/agents.js";
 import { startAcpPush } from "./acp/push.js";
 import { SharedStore } from "./acp/shared.js";
@@ -365,6 +366,7 @@ app.use(
 		new AcpWorks(acpAgents.config, docker),
 		SharedStore.fromEnv(WORKSPACE_ROOT),
 		new AgentDisk(docker),
+		new AgentSkills(docker),
 	),
 );
 app.use(

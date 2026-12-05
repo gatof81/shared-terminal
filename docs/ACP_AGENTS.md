@@ -97,6 +97,36 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   but a regular file, `409 unavailable` when the state directory is missing or not itself,
   `409 session-not-running`, `413 too-large`, `503 outcome-unknown` (re-read before deciding).
   Saving never touches a running message: it takes effect from the next message of each topic.
+- **Skills from the UI (#938, `acp/agentSkills.ts` + `acp/skillsScript.ts`, owner only, inside the
+  agent's container as `developer`)**:
+  - `GET /api/acp/agents/:name/skills` → `{skills: [{name, origin: shared|own|project, source?,
+    description, disableModelInvocation, runsCommands, hasScripts, files, filesTruncated,
+    symlink?}]}`, read from the disk (`~/.claude/skills`: `.st-managed` = shared, else own;
+    `workspace/.claude/skills` = the project's). `source` = the `.st-source.json` an install wrote (with `onBranch`: true, or null when it could
+    not be proved at install time — the UI says «sin verificar»).
+    `GET …/skills/:skill?origin=own|shared|project` → `{skillMd, skillMdTruncated, files}` («Ver»).
+  - `POST …/skills {repo, commit, path, include: "text"|"all", dryRun?}`: `repo` only
+    `https://github.com/<owner>/<repo>`, `commit` 40 hex, `path` plain segments (none = the repo's
+    root); the skill's name is the last segment. `dryRun` → the review (`files` with size, script
+    and text marks, `scripts`, `skillMd`, `totalBytes`, `exists`); else 201 with `installed`.
+    Partial fetch of that one commit, no checkout, nothing of the repo runs, own git configuration
+    only (no hooks, no submodules, https only, no redirects). Refused whole: a symlink or a
+    submodule in the folder, a file named `.st-managed`/`.st-source.json`, no `SKILL.md`, more than
+    300 files, a file over 2 MiB or 10 MiB in all (422 with the code), a folder that is not in the
+    commit (404), an existing skill of that name (409 `exists`: never replaced — update = remove and
+    install the new commit), a download that failed (502), a commit on no branch or tag of that repo
+    (422 `not-in-repo`: GitHub serves any commit of the repo's fork network by id, so one only a
+    fork has would show the original as its origin; the review says `onBranch: false`, and `null`
+    when the history was too big to tell), the name of a shared skill the runtime ships
+    (400 `reserved-name`). `text` copies only `.md` and images;
+    a SKILL.md that runs commands itself (`hooks` in its header, `!` + a command in backticks, or a
+    fenced block opened with ```` ```! ````: Claude Code runs both forms when the skill loads)
+    is a script and `text` refuses it (422 `runs-commands`). Built beside the destination and
+    renamed into place (`RENAME_NOREPLACE`); only `~/.claude/skills/<name>` is ever written.
+  - Every skills route: 30 calls a minute per caller (`ACP_SKILLS_PER_MINUTE`; each is a docker
+    exec), one install at a time per agent (409 `busy`).
+  - `DELETE …/skills/:skill`: only an own one (a shared one is 409 `shared`; a link is unlinked,
+    never what it points at; the project's are changed in the repo).
 - `PROTOCOL` carries only the short classification rule (direct / goal with tasks / plan with one
   initial approval of the scope; the person's explicit instructions win); the procedure is the skill.
 
