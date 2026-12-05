@@ -231,6 +231,65 @@ test.describe("agent settings: instructions and skills", () => {
 		).toBeEnabled();
 	});
 
+	test("install: a shared skill's name is refused; a fork's commit is said and not installed; an unproved origin is said", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		await page.getByRole("tab", { name: "Skills" }).click();
+		const panel = page.locator("#acp-settings-panel-skills");
+		await panel.getByRole("button", { name: "Instalar skill…" }).click();
+		await panel.getByLabel("Repositorio").fill("https://github.com/acme/skills");
+		await panel.getByLabel("Commit").fill(COMMIT);
+		const folder = panel.getByLabel("Carpeta");
+		await folder.fill("skills/coordinar");
+		await panel.getByRole("button", { name: "Revisar" }).click();
+		await expect(folder).toHaveAttribute("aria-invalid", "true");
+		await expect(panel.locator("#skill-path-error")).toHaveText(
+			"Ese nombre es de una skill que llega con Shared Terminal.",
+		);
+
+		await folder.fill("skills/fork");
+		await panel.getByRole("button", { name: "Revisar" }).click();
+		await expect(panel.locator(".skill-warn", { hasText: "puede venir de un fork" })).toBeVisible();
+		await expect(panel.getByRole("button", { name: "Instalar fork en @arq" })).toBeDisabled();
+
+		await panel.getByRole("button", { name: "Volver" }).click();
+		await folder.fill("skills/dudoso");
+		await panel.getByRole("button", { name: "Revisar" }).click();
+		await expect(
+			panel.locator(".skill-warn", {
+				hasText: "No se pudo comprobar que el commit sea de acme/skills.",
+			}),
+		).toBeVisible();
+		await panel.getByRole("button", { name: "Instalar dudoso en @arq" }).click();
+		await expect(panel.locator('[data-skill="own:dudoso"] .skill-meta')).toContainText(
+			"sin verificar",
+		);
+	});
+
+	test("instructions saved while a message runs: that message ends with the previous ones", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.acpAgents.find((a) => a.name === "arq")!.runningIn = [
+			{ id: 1, conversationId: null, work: null },
+		];
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		await page.getByRole("tab", { name: "Instrucciones" }).click();
+		const panel = page.locator("#acp-settings-panel-instructions");
+		await panel.getByRole("button", { name: "Editar" }).click();
+		await panel.locator(".cm-content").click();
+		await page.keyboard.type("x");
+		await page.keyboard.press("ControlOrMeta+s");
+		await expect(panel.locator(".agent-disk-saved")).toHaveText(
+			"Guardado. Cada tema de @arq lo recibe en su próximo mensaje. El mensaje en curso termina con las instrucciones anteriores.",
+		);
+	});
+
 	test("opening the tabs sends no resize (INV-1)", async ({ app, backend, page }) => {
 		await app.login("alice", ARQ);
 		await app.expectTerminalReady();

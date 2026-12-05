@@ -2918,6 +2918,17 @@ export class MockBackend {
 					return true;
 				}
 				const skillName = b.path.split("/").at(-1) || b.repo.split("/").at(-1)!;
+				// The shared skills' names are reserved (#996).
+				if (list.some((x) => x.origin === "shared" && x.name === skillName)) {
+					await json(400, { error: "reserved-name" });
+					return true;
+				}
+				// «fork»: a commit on no branch or tag of the repo; «dudoso»: too big to tell.
+				const onBranch = skillName === "fork" ? false : skillName === "dudoso" ? null : true;
+				if (onBranch === false && !b.dryRun) {
+					await json(422, { error: "not-in-repo" });
+					return true;
+				}
 				const withScripts = skillName !== "texto";
 				const files = [
 					{ path: "SKILL.md", size: 6200, script: false, text: true },
@@ -2941,6 +2952,7 @@ export class MockBackend {
 					disableModelInvocation: false,
 					// «comandos»: its SKILL.md runs commands itself (a script; no text-only install).
 					runsCommands: skillName === "comandos",
+					onBranch,
 				};
 				if (review.runsCommands) {
 					review.scripts.unshift("SKILL.md");
@@ -2958,7 +2970,7 @@ export class MockBackend {
 				list.push({
 					name: skillName,
 					origin: "own",
-					source: { repo: b.repo, commit: b.commit, path: b.path, include: b.include },
+					source: { repo: b.repo, commit: b.commit, path: b.path, include: b.include, onBranch },
 					description: review.description,
 					disableModelInvocation: false,
 					runsCommands: false,

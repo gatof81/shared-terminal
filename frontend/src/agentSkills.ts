@@ -274,7 +274,7 @@ function originText(a: AcpAgentInfo, sk: AgentSkill): string {
 	const src = sk.source;
 	if (src?.repo && src.commit) {
 		const repo = src.repo.replace(/^https:\/\/github\.com\//, "");
-		return `${repo} @ ${src.commit.slice(0, 7)}`;
+		return `${repo} @ ${src.commit.slice(0, 7)}${src.onBranch === null ? " · sin verificar" : ""}`;
 	}
 	return "a mano";
 }
@@ -611,6 +611,17 @@ function installProblem(
 	name: string,
 ): { text: string; retry: boolean; field?: keyof Form } {
 	switch (e.code) {
+		case "reserved-name":
+			return {
+				text: "Ese nombre es de una skill que llega con Shared Terminal.",
+				retry: false,
+				field: "path",
+			};
+		case "not-in-repo":
+			return {
+				text: "Ese commit no está en ninguna rama ni tag del repositorio: puede venir de un fork.",
+				retry: false,
+			};
 		case "invalid-repo":
 			return { text: "", retry: false, field: "repo" };
 		case "invalid-commit":
@@ -702,7 +713,7 @@ async function review(name: string, v: Extract<View, { kind: "form" }>): Promise
 			return;
 		}
 		const p = installProblem(e, name);
-		if (p.field) v.errors[p.field] = FIELD_ERROR[p.field];
+		if (p.field) v.errors[p.field] = p.text || FIELD_ERROR[p.field];
 		else {
 			v.problem = p.text;
 			v.retry = p.retry;
@@ -742,6 +753,17 @@ function reviewView(
 		box.append(
 			el("p", "skill-warn", `@${a.name} ya tiene una skill ${r.name}. Quitala antes; no se pisa.`),
 		);
+	// Where the commit comes from (GitHub serves a fork's commit under the original's name).
+	if (r.onBranch === false)
+		box.append(
+			el(
+				"p",
+				"skill-warn",
+				`Ese commit no está en ninguna rama ni tag de ${repo}: puede venir de un fork. No se instala.`,
+			),
+		);
+	else if (r.onBranch === null)
+		box.append(el("p", "skill-warn", `No se pudo comprobar que el commit sea de ${repo}.`));
 	const md = el("div", "skill-md files-preview-scroll markdown");
 	md.setAttribute("tabindex", "0");
 	md.setAttribute("aria-label", "SKILL.md");
@@ -828,7 +850,7 @@ function reviewView(
 		"btn sm primary",
 		() => void install(a, s, v),
 	);
-	go.disabled = v.busy || stopped || r.exists || v.include === null;
+	go.disabled = v.busy || stopped || r.exists || r.onBranch === false || v.include === null;
 	go.setAttribute("aria-busy", String(v.busy));
 	bar.append(back, go);
 	box.append(bar);

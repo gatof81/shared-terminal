@@ -3148,7 +3148,14 @@ export interface AgentSkill {
 	name: string;
 	origin: SkillOrigin;
 	/** Where an install from the UI took it from (`.st-source.json`). */
-	source?: { repo?: string; commit?: string; path?: string; include?: string };
+	/** `onBranch`: null = its commit could not be proved to be on a branch or tag of `repo`. */
+	source?: {
+		repo?: string;
+		commit?: string;
+		path?: string;
+		include?: string;
+		onBranch?: boolean | null;
+	};
 	description: string;
 	disableModelInvocation: boolean;
 	/** Its SKILL.md runs commands itself (`hooks`, `!`command``). */
@@ -3175,6 +3182,11 @@ export interface SkillReview {
 	description: string;
 	disableModelInvocation: boolean;
 	runsCommands: boolean;
+	/**
+	 * The commit is on a branch or tag of the repo (false: only a fork may have
+	 * it, the install is refused with `not-in-repo`; null: too big to tell).
+	 */
+	onBranch?: boolean | null;
 	/** Only after an install: what was written. */
 	installed?: string[];
 }
