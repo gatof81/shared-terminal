@@ -745,22 +745,38 @@
    600 ms (acpThread.flash); with reduced motion, no transition at all.
    Shadow and background only: nothing in the layout moves. */
 .acp-msg-flash {
-	border-radius: var(--radius-m);
-	background: var(--c-accent-bg);
 	box-shadow: 0 0 0 2px var(--c-accent);
 }
 .acp-msg-flash.acp-msg-flash-warn {
-	background: rgba(var(--c-warn-rgb), 0.12);
 	box-shadow: 0 0 0 2px var(--c-warn);
 }
+/* A bubble keeps its own fill and corners and the ring alone marks it, drawn
+   inside: a bubble against the thread's edge would have it cut. The tint is
+   only off a bubble (an open question's card, a nested answer). */
+.acp-bubble.acp-msg-flash {
+	box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+.acp-bubble.acp-msg-flash.acp-msg-flash-out {
+	box-shadow: inset 0 0 0 2px transparent;
+}
+.acp-msg-flash:not(.acp-bubble) {
+	border-radius: var(--radius-m);
+	background: var(--c-accent-bg);
+}
+.acp-msg-flash.acp-msg-flash-warn:not(.acp-bubble) {
+	background: rgba(var(--c-warn-rgb), 0.12);
+}
 .acp-msg-flash.acp-msg-flash-out {
-	background: transparent;
 	box-shadow: 0 0 0 2px transparent;
 	transition:
 		background var(--dur-flash) var(--ease-out),
 		box-shadow var(--dur-flash) var(--ease-out);
 }
-.acp-msg-flash:focus {
+.acp-msg-flash.acp-msg-flash-out:not(.acp-bubble) {
+	background: transparent;
+}
+.acp-msg-flash:focus,
+.acp-chat-thread > :focus:has(> .acp-msg-flash) {
 	outline: none;
 }
 @media (prefers-reduced-motion: reduce) {

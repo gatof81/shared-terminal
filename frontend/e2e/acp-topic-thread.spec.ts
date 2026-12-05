@@ -696,7 +696,9 @@ test("6b · «↑ Tu último mensaje»: only while it is wholly above; a tap put
 	const post = t.locator(`:scope > [data-ids~="${mine.id}"]`).first();
 	await expect.poll(() => rowTop(t, "¿Cerramos la migración hoy?")).toBe(8);
 	await expect(post).toBeFocused();
-	await expect(post).toHaveClass(/acp-msg-flash/);
+	// The flash is the bubble's, never the whole row's.
+	await expect(post.locator(":scope > .acp-bubble")).toHaveClass(/acp-msg-flash/);
+	await expect(post).not.toHaveClass(/acp-msg-flash/);
 	await expect(page.locator(`${ROOT} .acp-thread-wrap [role="status"]`)).toHaveText(
 		/^Tu mensaje de las \d\d:\d\d\. @dev: respondió$/,
 	);
@@ -847,6 +849,13 @@ test.describe("a phone's visible band with the keyboard up", () => {
 		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.recipients = { team: true };
 		await page.setViewportSize({ width: 390, height: 844 });
 		const t = await open(app, page, CONV_IDS.backend, "Respuesta 30.");
+		// The topic's own recipients: the chip says it, no note under the box.
+		await expect(page.locator(`${ROOT} .acp-to-notes`)).toBeHidden();
+		// Changed by the person (off and on again): the note comes.
+		await page.getByRole("button", { name: "Quitar a todo el equipo" }).click();
+		await page.locator(`${ROOT} .acp-pick-btn`).click();
+		await page.getByRole("menuitemcheckbox", { name: /Todo el equipo · 4/ }).click();
+		await page.keyboard.press("Escape");
 		// Folded: one line with the same facts; unfolded, the full notes.
 		await expect(visibleNotes(page)).toHaveCount(0);
 		await expect(foldedNotes(page)).toHaveText("A cada uno por separado");
