@@ -321,16 +321,17 @@
 .action-menu-anchored .actions-menu-item-hint {
   flex: none;
 }
-/* A row's menu: with less room than it needs, it scrolls (never over its row). */
-.action-menu-end {
+/* A menu of its anchor (`anchorAlign`, end: a row's ⋯; start: «Insertar
+   plantilla»): with less room than it needs, it scrolls (never over its anchor). */
+:is(.action-menu-end, .action-menu-start) {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-/* A row's menu (240 px): the label first, its hint takes what is left. */
-.action-menu-end .actions-menu-item-title {
+/* The label first, its hint takes what is left. */
+:is(.action-menu-end, .action-menu-start) .actions-menu-item-title {
   flex: 0 1 auto;
 }
-.action-menu-end .actions-menu-item-hint {
+:is(.action-menu-end, .action-menu-start) .actions-menu-item-hint {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
