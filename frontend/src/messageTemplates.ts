@@ -270,7 +270,8 @@ export function openTemplateEditor(o: EditorOptions): void {
 	};
 
 	const submit = async () => {
-		if (saving) return;
+		// Gone (deleted elsewhere): Enter or Ctrl+Enter must not send the PATCH again.
+		if (saving || save.hidden) return;
 		tried = true;
 		const p = templateProblems(input(), templatesNow(), editing?.id ?? null);
 		if (p.name || p.body) {
