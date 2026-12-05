@@ -94,7 +94,9 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 	const card = el(
 		"div",
 		anchored
-			? `modal-card action-menu action-menu-anchored${opts.anchorAlign ? " action-menu-end" : ""}`
+			? // One class per side it is aligned to: the same layout, and it grows
+				// from that side's corner (motion.css).
+				`modal-card action-menu action-menu-anchored${opts.anchorAlign ? ` action-menu-${opts.anchorAlign}` : ""}`
 			: "modal-card actions-menu-card action-menu",
 	);
 	if (opts.className) card.classList.add(opts.className);

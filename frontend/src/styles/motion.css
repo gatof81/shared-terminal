@@ -61,6 +61,8 @@
     opacity var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
 }
+/* It grows from the corner it is aligned to: a start-aligned one keeps
+   the top left above. */
 .modal.modal-anchored.open > .action-menu-end {
   transform-origin: top right;
 }
