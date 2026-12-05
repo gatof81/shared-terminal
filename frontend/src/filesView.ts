@@ -142,7 +142,7 @@ let markdownMode: "rendered" | "source" = "rendered";
 let crumbsWidth = 0;
 let jsonPretty = false;
 
-const MARKDOWN_RENDER_MAX_CHARS = 256 * 1024;
+export const MARKDOWN_RENDER_MAX_CHARS = 256 * 1024;
 // Mobile is single-pane: tree OR preview.
 let mobilePane: "tree" | "preview" = "tree";
 
@@ -1074,7 +1074,7 @@ function previewHeader(
 	return header;
 }
 
-function codeView(content: string, name: string): HTMLElement {
+export function codeView(content: string, name: string): HTMLElement {
 	const wrap = el("div", "files-code");
 	const lines = content.endsWith("\n") ? content.slice(0, -1).split("\n") : content.split("\n");
 	const gutter = el("pre", "files-code-gutter");

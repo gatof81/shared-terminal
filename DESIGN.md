@@ -405,6 +405,8 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 
 #### CMP-16 Ajustes con guardado por campo — `acpSettings.ts` (`savedSelect`)
 
+- Es la pestaña **General** de «Ajustes del agente»; Instrucciones (CMP-22) y Skills (CMP-23) son las otras dos (DEC-33).
+
 - **Cada campo se guarda solo**, con su botón «Guardar», que aparece únicamente cuando el valor cambió. Nunca se guarda en `change`: el tecleo para buscar en un `select` lo dispara.
 - **Mientras guarda**, el campo y su botón quedan deshabilitados (STA-13). **Si falla**, el campo vuelve al valor guardado y el error se dice debajo del campo (STA-12, escalón 1): `role="alert"` solo para la falla recién ocurrida (una fila reconstruida por un repintado no lo vuelve a anunciar), unido al `select` por `aria-describedby`, con una frase por código de estado (sin red, 400, 404, 409, 5xx; `saveErrorText` en `acpModel.ts`); el mensaje del servidor solo en el `title`, nunca un toast. Con 409 o 404 la fila se relee. El error se va con el próximo cambio del campo o un guardado que entra.
 - Lo que el adaptador rechazó («El adaptador rechazó … Probá con otro modelo.») tampoco muestra sus palabras: van al `title`.
@@ -419,6 +421,32 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 - **Dónde vive:** en escritorio, el área vacía de `#/` (sin una sesión abierta); en el teléfono, `#/overview` desde la primera fila de la lista, que sigue siendo la entrada (DEC-30). Sobre una sesión abierta es una página como la de un proyecto: el terminal no cambia de caja (INV-1).
 - **Lo verifica:** `e2e/overview.spec.ts`.
 - **Métricas** (`metricsView.ts`, `#/metrics?period=&project=`) es la otra cara: a pedido, sin frames; el período (segmentado de CMP-9 con `aria-pressed`) y el proyecto en la dirección (`replaceState`); al cambiar de período lo anterior queda al 60 % con «Leyendo …»; una relectura fallida lo deja marcado «sin actualizar» (STA-8). Escritorio: tabla con cabeceras que ordenan (`aria-sort`) y el detalle por modelo como subfila («por modelo ▸», `aria-expanded`, solo con dos modelos o más); teléfono: una tarjeta por agente y «Ordenar» como `select`. Lo verifica `e2e/metrics.spec.ts`.
+
+#### CMP-22 Editor de texto — `filesEdit.ts` (Files), `agentInstructions.ts` (instrucciones del agente)
+
+- **Para qué:** editar un archivo de texto que vive dentro del contenedor de una sesión: un archivo de Files y el `~/.claude/CLAUDE.md` de un agente (#895, #938). **Es un solo editor**: CodeMirror de `codeEditor.ts` (se carga en el primer «Editar»), las clases `files-edit*` y los mismos textos.
+- **No se ocupa de:** el compositor del chat; un campo de un formulario (CMP-3).
+- **Estados:**
+  - Encabezado: ● + nombre, la meta en vivo («Editando», «Sin guardar», «Guardando…», «Guardado 14:35», «Supera 1 MiB: no se puede guardar desde acá») y «Cancelar» · «Guardar» (`.primary`). En el teléfono «Cancelar» pasa al ⋯ («Copiar», «Cancelar la edición»): la fila queda en el nombre y «Guardar».
+  - **El borrador vive en memoria** por archivo (Files: sesión + trabajo + ruta; instrucciones: por agente). Irse de la vista, cerrar el diálogo o abrir otro agente no pregunta nada; volver lo muestra; solo cerrar la pestaña del navegador avisa. Un guardado fallido nunca pierde el borrador.
+  - **Conflicto (`409 stale`)**: un panel `role="alert"` sobre el editor: «⚠ *nombre* cambió desde que lo abriste (probablemente lo editó un agente). Tus cambios siguen acá, sin guardar.» con «Ver lo que cambió» (Disco ↔ Tus cambios), «Copiar lo mío», «Sobrescribir…» y «Descartar lo mío…» (los dos últimos `.danger`, con `confirmDialog`). Sin respuesta (o `outcome-unknown`) se relee el archivo y decide su hash, nunca se adivina.
+  - Sesión detenida: la franja «ℹ … corre dentro del contenedor de la sesión, que está detenida.» con «Poner en marcha».
+- **Teclado y foco:** Ctrl/⌘+S guarda (nunca el diálogo del navegador); el foco entra al editor al empezar.
+- **Hacé / no hagas:** usá este editor en lugar de un `<textarea>` o un editor propio para editar un archivo; un archivo de más de 1 MiB (o que no es UTF-8) se muestra y no se edita («Es muy grande para editarlo acá.»).
+- **Lo verifica:** `e2e/files-edit.spec.ts`, `e2e/agent-settings-disk.spec.ts`.
+
+#### CMP-23 Receta: revisión antes de instalar — `agentSkills.ts` («Instalar skill…»)
+
+Lo que se instala de terceros en un agente (una skill, #938) pasa por estos pasos, en este orden:
+
+1. **Origen fijado:** `https://github.com/<dueño>/<repo>`, un commit completo de 40 caracteres («Un commit completo (40 caracteres), no una rama: las ramas cambian.») y una carpeta. Se valida en el lugar (CMP-3) antes de pedir nada.
+2. **Revisión sin escribir nada** (`dryRun`): el SKILL.md renderizado con su propio scroll, los archivos con su tamaño y lo ejecutable **nombrado** («⚠ Trae 2 scripts: …», tono warn). Un SKILL.md que ejecuta comandos al cargarse cuenta como script.
+3. **Por defecto lo seguro:** «Solo el texto» viene elegido; si no existe una versión solo texto (el SKILL.md ejecuta comandos), esa opción queda deshabilitada con su motivo a la vista y no hay ninguna elegida.
+4. **Lo demás, confirmado por nombre:** «Todo» cambia el botón a «Instalar con scripts…», que abre una `confirmDialog` que nombra cada script y pide escribir el nombre de la skill (DEC-2).
+5. **Nunca pisa:** un nombre que ya existe se dice («Quitala antes; no se pisa.») y el botón queda deshabilitado; actualizar es quitar e instalar el commit nuevo.
+6. **Una línea fija al pie** dice lo que la pantalla no hace: «Esta pantalla no instala hooks ni subagentes.»
+
+Los botones del paso quedan fijos abajo mientras la revisión hace scroll. **Lo verifica:** `e2e/agent-settings-disk.spec.ts`.
 
 ---
 
@@ -727,6 +755,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-30 | 2026-12-04 | vigente | Resumen (`#/overview`) es «ahora» y va en vivo; las métricas de un período van aparte y a pedido. En el escritorio Resumen ocupa el área vacía de `#/`; en el teléfono la lista sigue siendo la entrada y «Resumen» es su primera fila. La concurrencia de un agente se dice «2 de 2 a la vez», nunca «slots» | Si se mezclan, Resumen tarda; «slot» es jerga interna (TYP-7) | r4-design (#148), @architect (O-1) |
 | DEC-31 | 2026-12-04 | vigente | Tablero B: una palabra por tarjeta (STA-15), una franja «Te esperan» arriba, tarjetas de título + una línea, sin «Cómo se lee» | Con presbicia, el tablero no se leía: lo que esperaba a la persona quedaba repartido en tres columnas y fuera de la pantalla, y cada tarjeta tenía hasta 9 renglones y 5 colores | owner (#4768), #174, #180 |
 | DEC-32 | 2026-12-05 | vigente | Plantillas de mensaje: solo texto, sin variables. El primer `‹…›` que traen queda seleccionado para escribir encima; «Para:» no se toca. Se insertan con `/` al principio de una línea (A11Y-13) o con el botón «Insertar plantilla» de 44 px junto a 📎 (menú anclado, CMP-5); orden: las del proyecto del tema, después las globales; dentro de cada grupo, la más usada primero. En el teléfono el menú del botón es la hoja de acciones (MOB-9), y «Plantillas» y su editor son hojas de pantalla completa a ≤ 600 px. Viven en «Plantillas», pestañas Sesión · Mensaje (CMP-9) | Una sintaxis de variables es algo más que aprender y no hay un caso que la pida; `/` en medio de una frase es texto (rutas, «y/o»). El `/` de DEC-29 es fuera de un campo: no choca | @designer (#938 §3), @architect (R5 punto 4) |
+| DEC-33 | 2026-12-05 | vigente | «Ajustes del agente» tiene tres pestañas, General · Instrucciones · Skills (CMP-9, `tablist`): diálogo ancho de tamaño fijo en el escritorio, hoja a pantalla completa en el teléfono. Las instrucciones y las skills se leen del disco del agente, no de la base. Guardar instrucciones vale desde el próximo mensaje de cada tema, sin perder contexto y sin interrumpir el que corre; «Empezar de cero» no se dibuja (el backend no lo ofrece, DEC-14) | Lo que se ve es lo que el agente tiene; el runner reabre la sesión del tema con el archivo cambiado y Claude Code agrega el texto nuevo una vez (docs/ACP_AGENTS.md §2a) | @designer (#938 §0–§2), @architect (R5) |
 
 ---
 
