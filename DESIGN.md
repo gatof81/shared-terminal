@@ -499,6 +499,7 @@ Una tarjeta del tablero lleva a lo sumo una palabra, la primera que aplica, en e
 | sin actividad | `off` | dice En progreso, pero nada corre ni espera |
 
 Sin palabra: Por hacer sin señales, En revisión con revisor y Terminado. La columna ya lo dice.
+Un objetivo En progreso no dice «sin actividad»: su trabajo corre en sus tareas.
 La palabra no cambia el borde ni el fondo de la tarjeta. El porqué y la línea completa («@dev trabajando en "tema" desde 10:11») van en el detalle, en «Ahora». No se agrega una palabra sin una decisión en §15.
 
 ---
