@@ -136,50 +136,69 @@ export class ChatEndButton {
 		if (this.el.getAttribute("aria-label") !== name) this.el.setAttribute("aria-label", name);
 	}
 
-	/**
-	 * Keeps the button clear of what it must not cover (`avoid`): measured
-	 * against where it rests (not its box, which moves while it fades in), it
-	 * rises above the first card it would overlap; with no room left under
-	 * the thread's top it hides — the card is then most of the view, and the
-	 * reader is next to it anyway.
-	 */
+	/** Keeps the button clear of what it must not cover (`avoid`, `restAbove`). */
 	private clear(): void {
-		const b = this.el;
 		const sc = this.opts.scroller();
-		const parent = b.offsetParent as HTMLElement | null;
-		if (!this.opts.avoid || !sc || !parent) return;
-		const box = sc.getBoundingClientRect();
-		const pr = parent.getBoundingClientRect();
-		const w = b.offsetWidth;
-		const h = b.offsetHeight;
-		const right = pr.right - RIGHT + REACH;
-		const left = right - w - 2 * REACH;
-		const cards = [...this.opts.avoid()]
-			.map((a) => a.getBoundingClientRect())
-			.filter((r) => r.bottom > box.top && r.top < box.bottom && r.right > left && r.left < right);
-		let bottom = REST;
-		for (let moved = true; moved; ) {
-			moved = false;
-			const top = pr.bottom - bottom - h - REACH;
-			const low = pr.bottom - bottom + REACH;
-			for (const r of cards)
-				if (r.bottom > top && r.top < low) {
-					bottom = pr.bottom - r.top + REST;
-					moved = true;
-				}
-		}
-		if (bottom === REST) return;
-		if (pr.bottom - bottom - h - REACH < box.top) {
-			b.hidden = true;
-			return;
-		}
-		b.style.bottom = `${bottom}px`;
+		if (!this.opts.avoid || !sc) return;
+		const bottom = restAbove(this.el, sc, this.opts.avoid(), RIGHT);
+		if (bottom === null) this.el.hidden = true;
+		else if (bottom !== REST) this.el.style.bottom = `${bottom}px`;
 	}
 }
 
+/**
+ * Where a floating button `b` at `right` px from its box's right edge rests
+ * clear of `avoid` (an open question's options): measured against where it
+ * rests (not its box, which moves while it fades in), it rises above the
+ * first card it would overlap. Its `bottom` in px (REST when nothing is in
+ * the way); null with no room left under the thread's top — the card is then
+ * most of the view, and the reader is next to it anyway.
+ */
+export function restAbove(
+	b: HTMLElement,
+	sc: HTMLElement,
+	avoid: Iterable<Element>,
+	right: number,
+): number | null {
+	const parent = b.offsetParent as HTMLElement | null;
+	if (!parent) return REST;
+	const box = sc.getBoundingClientRect();
+	const pr = parent.getBoundingClientRect();
+	const w = b.offsetWidth;
+	const h = b.offsetHeight;
+	const r = pr.right - right + REACH;
+	const left = r - w - 2 * REACH;
+	const cards = [...avoid]
+		.map((a) => a.getBoundingClientRect())
+		.filter((c) => c.bottom > box.top && c.top < box.bottom && c.right > left && c.left < r);
+	let bottom = REST;
+	for (let moved = true; moved; ) {
+		moved = false;
+		const top = pr.bottom - bottom - h - REACH;
+		const low = pr.bottom - bottom + REACH;
+		for (const c of cards)
+			if (c.bottom > top && c.top < low) {
+				bottom = pr.bottom - c.top + REST;
+				moved = true;
+			}
+	}
+	if (bottom !== REST && pr.bottom - bottom - h - REACH < box.top) return null;
+	return bottom;
+}
+
+/**
+ * «↑ Tu último mensaje» (DEC-34): only while the person's last message of
+ * the thread is WHOLLY above the view — its bottom edge at or over the
+ * thread's top. Partly in view, in view or below: the reader is next to it.
+ * No message of theirs loaded (`row` null): never.
+ */
+export function ownAbove(row: { bottom: number } | null, view: { top: number }): boolean {
+	return row !== null && row.bottom <= view.top + 0.5;
+}
+
 /** Where it rests: 12 px above what is under the thread, 12 px from its right (chat.css). */
-const REST = 12;
-const RIGHT = 12;
+export const REST = 12;
+export const RIGHT = 12;
 /** Its 44-px touch target reaches this far past the visible pill. */
 const REACH = 3;
 
@@ -212,15 +231,15 @@ export function firstRowInView(
 	return null;
 }
 
-/** A down arrow (decorative: the button carries its name). */
-function arrowIcon(): SVGElement {
+/** An arrow, down or up (decorative: the button carries its name). */
+export function arrowIcon(up = false): SVGElement {
 	const ns = "http://www.w3.org/2000/svg";
 	const svg = document.createElementNS(ns, "svg");
 	svg.setAttribute("viewBox", "0 0 24 24");
 	svg.setAttribute("aria-hidden", "true");
 	svg.setAttribute("focusable", "false");
 	const path = document.createElementNS(ns, "path");
-	path.setAttribute("d", "M12 5v13M6 12l6 6 6-6");
+	path.setAttribute("d", up ? "M12 19V6M6 12l6-6 6 6" : "M12 5v13M6 12l6 6 6-6");
 	svg.append(path);
 	return svg;
 }

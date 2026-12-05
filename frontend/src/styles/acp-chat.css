@@ -585,6 +585,12 @@
 .acp-chat-hint[hidden] {
 	display: none;
 }
+/* Room for the thread's floating pills (40 px + 12 px over what is under
+   the thread, + 4), only while one shows (acpThread.reserveFloats): no row
+   stays trapped under a pill (DEC-34). */
+.acp-chat-thread.has-floats {
+	padding-bottom: 56px;
+}
 /* The thread and its "Ir al final" button (chatScroll.ts, .chat-end). */
 .acp-thread-wrap {
 	flex: 1;
@@ -593,6 +599,8 @@
 	   size` keeps the thread's content out of the column's minimum. */
 	min-height: 0;
 	contain: size;
+	/* «↑ Tu último mensaje» says less in a narrow thread (chat.css). */
+	container-type: inline-size;
 	position: relative;
 	display: flex;
 	flex-direction: column;

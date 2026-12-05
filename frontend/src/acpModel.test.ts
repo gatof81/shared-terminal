@@ -23,6 +23,7 @@ import {
 	isReplyNews,
 	isTeamPost,
 	isUnread,
+	lastOwnPost,
 	mentionQuery,
 	modelLabel,
 	modelState,
@@ -444,6 +445,17 @@ describe("read state", () => {
 
 describe("a topic's timeline (3B F2)", () => {
 	const t = (min: number) => new Date(Date.UTC(2026, 10, 24, 10, min)).toISOString();
+	it("«↑ Tu último mensaje»: the person's last post, whatever came after; none, none", () => {
+		const items = topicTimeline([
+			msg(1, { to_id: "a", client_id: "k", created_at: t(0) }),
+			msg(2, { to_id: "b", client_id: "k", created_at: t(0) }),
+			msg(3, { to_id: "a", created_at: t(2), state: "done", result_text: "A", finished_at: t(4) }),
+			msg(4, { from_id: "a", to_id: "b", created_at: t(5) }),
+		]);
+		expect(lastOwnPost(items)?.key).toBe("post:3");
+		expect(lastOwnPost(items.slice(0, 1))?.messages.map((m) => m.id)).toEqual([1, 2]);
+		expect(lastOwnPost(topicTimeline([msg(4, { from_id: "a", to_id: "b" })]))).toBeNull();
+	});
 	it("one post per client id; each answer is its own item at the time it landed", () => {
 		const items = topicTimeline([
 			msg(1, {

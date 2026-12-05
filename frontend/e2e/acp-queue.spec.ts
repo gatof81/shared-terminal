@@ -442,7 +442,7 @@ test.describe("cancelling", () => {
 		await expect(count).toBeHidden();
 		const news = add(backend, { to_id: "arq", body: "una más", created_at: at(1798) });
 		backend.pushAcp({ type: "message", message: news });
-		await expect(count).toHaveText("1 nuevos");
+		await expect(count).toHaveText("1 nuevo");
 	});
 });
 
