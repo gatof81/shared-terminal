@@ -116,6 +116,7 @@ function put(rel: string, content: string | Buffer, mode = 0o644) {
 
 beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+	vi.stubEnv("ACP_SKILLS_PER_MINUTE", "100");
 	tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "st-agent-skills-")));
 	// The source repo: one good skill and one of each refusal.
 	source = path.join(tmp, "source");
@@ -411,5 +412,16 @@ describe("agent skills (#938)", () => {
 		expect((await call(OWNER, "GET", "/agents/qa/skills")).body.error).toBe("session-not-running");
 		expect((await install({ dryRun: true })).body.error).toBe("session-not-running");
 		expect(execs).toEqual([]);
+	});
+	it("rate-limited per caller (each call is a docker exec)", async () => {
+		const statuses: number[] = [];
+		// OTHER made one call so far in this file; the limit is 100 here.
+		for (let i = 0; i < 100; i++)
+			statuses.push((await call(OTHER, "GET", "/agents/qa/skills")).status);
+		expect(statuses.slice(0, 99).every((s) => s === 404)).toBe(true);
+		expect((await call(OTHER, "GET", "/agents/qa/skills")).body).toEqual({
+			error: "rate-limited",
+			scope: "skills",
+		});
 	});
 });

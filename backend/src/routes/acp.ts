@@ -1160,17 +1160,23 @@ export function buildAcpRouter(
 				res.status(err.status).json({ error: err.code, ...err.detail });
 			}
 		});
-	const instructionsLimit = rateLimit({
-		windowMs: 60_000,
-		limit: Number(process.env.ACP_INSTRUCTIONS_PER_MINUTE ?? INSTRUCTIONS_PER_MINUTE),
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		keyGenerator: (_req, res) => {
-			const c = res.locals.acpCaller as Caller | undefined;
-			return !c ? "runner" : c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
-		},
-		message: { error: "rate-limited", scope: "instructions" },
-	});
+	// Per caller, not per IP (agents share the sessions network's address).
+	const diskLimit = (scope: string, limit: number) =>
+		rateLimit({
+			windowMs: 60_000,
+			limit,
+			standardHeaders: "draft-7",
+			legacyHeaders: false,
+			keyGenerator: (_req, res) => {
+				const c = res.locals.acpCaller as Caller | undefined;
+				return !c ? "runner" : c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
+			},
+			message: { error: "rate-limited", scope },
+		});
+	const instructionsLimit = diskLimit(
+		"instructions",
+		Number(process.env.ACP_INSTRUCTIONS_PER_MINUTE ?? INSTRUCTIONS_PER_MINUTE),
+	);
 	const ownerGate = (_req: Request, res: Response, next: NextFunction) => {
 		if (ownerOnly(res)) next();
 	};
@@ -1222,6 +1228,12 @@ export function buildAcpRouter(
 				res.status(err.status).json({ error: err.code, ...err.detail });
 			}
 		});
+	// Each call is a docker exec; an install, two fetches from GitHub.
+	const skillsLimit = diskLimit(
+		"skills",
+		Number(process.env.ACP_SKILLS_PER_MINUTE ?? INSTRUCTIONS_PER_MINUTE),
+	);
+	router.use("/agents/:name/skills", ownerGate, skillsLimit);
 	router.get(
 		"/agents/:name/skills",
 		skillsRoute(async (agent, s, _req, res) => {
