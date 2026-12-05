@@ -614,6 +614,116 @@ test.describe("6 · scroll", () => {
 
 // ── 7 · «Para:»'s menu ───────────────────────────────────────────────────
 
+// ── 6b · «↑ Tu último mensaje» (DEC-34) ──────────────────────────────────
+
+test("6b · «↑ Tu último mensaje»: only while it is wholly above; a tap puts it 8 px under the top, focused, and says each recipient's state", async ({
+	app,
+	backend,
+	page,
+}) => {
+	const mine = backend.addAcpMessage({
+		to_id: "dev",
+		body: "@dev ¿Cerramos la migración hoy?",
+		state: "done",
+		result_text: "Sí, esta tarde.",
+		project_id: HZ,
+		conversation_id: CONV_IDS.backend,
+		created_at: at(100),
+		finished_at: at(101),
+	});
+	// After it, only agents talk: long enough to push it out of view.
+	for (let i = 0; i < 14; i++)
+		backend.addAcpMessage({
+			from_id: "arq",
+			to_id: "dev",
+			body: `Consulta ${i}.\n\nCon una segunda línea.\n\nY otra.`,
+			state: "done",
+			result_text: `Hecho ${i}.`,
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(200 + i),
+			finished_at: at(200 + i),
+		});
+	backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = at(1799);
+	const t = await open(app, page, CONV_IDS.backend, "Hecho 13.");
+	await expect.poll(() => gap(t)).toBeLessThan(4);
+	const own = page.getByRole("button", { name: /^Ir a tu último mensaje, \d\d:\d\d$/ });
+	// At the end with the message far above: shown, «↓» not (nothing below).
+	await expect(own).toBeVisible();
+	await expect(endBtn(page)).toBeHidden();
+	await expect(own).toContainText("Tu último mensaje");
+	// The pill's geometry: 40 px high, its text 14 px, 12 px from the right.
+	const box = (await own.boundingBox())!;
+	expect(Math.round(box.height)).toBe(40);
+	expect(await own.evaluate((b) => getComputedStyle(b).fontSize)).toBe("14px");
+
+	// Before «↓» in the Tab order, «↓» to its right when both show.
+	await scrollTo(t, -900);
+	await expect(endBtn(page)).toBeVisible();
+	await expect(own).toBeVisible();
+	// Measured once both faded in (160 ms, 8 px up).
+	const pair = async () => {
+		const [a, b] = [(await own.boundingBox())!, (await endBtn(page).boundingBox())!];
+		return {
+			gap: Math.round(b.x - (a.x + a.width)),
+			dy: Math.round(a.y + a.height - (b.y + b.height)),
+		};
+	};
+	await expect.poll(pair).toEqual({ gap: 8, dy: 0 });
+	expect(
+		await own.evaluate(
+			(o, sel) =>
+				!!(
+					o.compareDocumentPosition(document.querySelector(sel)!) & Node.DOCUMENT_POSITION_FOLLOWING
+				),
+			`${ROOT} .chat-end`,
+		),
+	).toBe(true);
+
+	// The tap: the post's top 8 px under the thread's, the focus on it, the
+	// flash, each recipient's state said; the pill goes (it is in view now).
+	await scrollTo(t, -1);
+	await own.click();
+	const post = t.locator(`:scope > [data-ids~="${mine.id}"]`).first();
+	await expect.poll(() => rowTop(t, "¿Cerramos la migración hoy?")).toBe(8);
+	await expect(post).toBeFocused();
+	await expect(post).toHaveClass(/acp-msg-flash/);
+	await expect(page.locator(`${ROOT} .acp-thread-wrap [role="status"]`)).toHaveText(
+		/^Tu mensaje de las \d\d:\d\d\. @dev: respondió$/,
+	);
+	await expect(own).toBeHidden();
+	// In view (partly or whole): never; above again: back.
+	await scrollTo(t, 0);
+	await expect(own).toBeHidden();
+	await scrollTo(t, -1);
+	await expect(own).toBeVisible();
+	expect(app.errors).toEqual([]);
+});
+
+test("6b · no «↑» in a topic where the person wrote nothing loaded", async ({
+	app,
+	backend,
+	page,
+}) => {
+	for (let i = 0; i < 14; i++)
+		backend.addAcpMessage({
+			from_id: "arq",
+			to_id: "dev",
+			body: `Consulta ${i}.\n\nCon una segunda línea.\n\nY otra.`,
+			state: "done",
+			result_text: `Hecho ${i}.`,
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(200 + i),
+			finished_at: at(200 + i),
+		});
+	backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = at(1799);
+	const t = await open(app, page, CONV_IDS.backend, "Hecho 13.");
+	await scrollTo(t, -900);
+	await expect(endBtn(page)).toBeVisible();
+	await expect(page.locator(`${ROOT} .chat-own`)).toBeHidden();
+});
+
 test.describe("7 · «Para:»'s menu", () => {
 	const menu = (page: Page) => page.getByRole("menu", { name: "Destinatarios" });
 	const chipNames = (page: Page) => page.locator(`${ROOT} .acp-to-chips .acp-chip-name`);

@@ -30,6 +30,7 @@ import {
 	isTeamPost,
 	isUnread,
 	itemMessages,
+	lastOwnPost,
 	mentionQuery,
 	messagePlace,
 	notCancelledText,
@@ -73,7 +74,16 @@ import {
 import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
 import { markdownBlock } from "./chatMarkdown.js";
-import { ChatEndButton, END_SLACK, firstRowInView } from "./chatScroll.js";
+import {
+	arrowIcon,
+	ChatEndButton,
+	END_SLACK,
+	firstRowInView,
+	ownAbove,
+	REST,
+	RIGHT,
+	restAbove,
+} from "./chatScroll.js";
 import { copyText } from "./clipboard.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
@@ -171,6 +181,15 @@ export class AcpThread {
 		avoid: () =>
 			this.threadEl.querySelectorAll(".acp-question-open, .acp-rs-list .btn, .acp-post .btn"),
 	});
+	/**
+	 * «↑ Tu último mensaje» (DEC-34): left of «↓», before it in the Tab order,
+	 * shown only while the person's last message on this page is wholly above
+	 * the view (`ownAbove`). Its id comes from the rows already loaded — no
+	 * request of its own; none of theirs loaded, no button.
+	 */
+	private readonly ownBtn = ownButton();
+	/** The person's last post on the page (its item key and messages), as the last render laid it. */
+	private own: { key: string; ms: AcpMessage[] } | null = null;
 	/** Says it to a screen reader too (the button itself appears and goes). */
 	private readonly newAnnounce = el("div", "visually-hidden");
 	private readonly newIds = new Set<number>();
@@ -499,6 +518,7 @@ export class AcpThread {
 			this.pickMenu,
 			this.mentionList,
 			this.slashList,
+			this.ownBtn,
 			this.endBtn.el,
 		])
 			for (const type of ["pointerdown", "mousedown"] as const)
@@ -520,7 +540,8 @@ export class AcpThread {
 		this.newAnnounce.setAttribute("role", "status");
 		this.newAnnounce.setAttribute("aria-live", "polite");
 		const wrap = el("div", "acp-thread-wrap");
-		wrap.append(this.threadEl, this.endBtn.el, this.newAnnounce);
+		this.ownBtn.addEventListener("click", () => void this.goToOwn());
+		wrap.append(this.threadEl, this.ownBtn, this.endBtn.el, this.newAnnounce);
 		this.threadEl.addEventListener(
 			"scroll",
 			() => {
@@ -700,7 +721,7 @@ export class AcpThread {
 	 */
 	async revealMessage(
 		id: number,
-		opts: { result?: boolean; around?: boolean } = {},
+		opts: { result?: boolean; around?: boolean; top?: number } = {},
 	): Promise<"shown" | "earlier" | "missing"> {
 		const gen = this.gen;
 		try {
@@ -713,7 +734,7 @@ export class AcpThread {
 						? this.threadEl.querySelector<HTMLElement>(`:scope > [data-result="${id}"]`)
 						: null) ?? this.threadEl.querySelector<HTMLElement>(`[data-ids~="${id}"]`);
 				if (row) {
-					this.goToRow(row);
+					this.goToRow(row, undefined, opts.top);
 					return "shown";
 				}
 				// A topic reads the page around the message at once (#147),
@@ -753,15 +774,21 @@ export class AcpThread {
 				?.classList.add("is-search-hit");
 	}
 
-	private goToRow(row: HTMLElement, inner?: HTMLElement): void {
+	/**
+	 * `top`: the row's top that many px under the thread's (its states and
+	 * answers then read below it), the row itself the destination; else at a
+	 * quarter of the height.
+	 */
+	private goToRow(row: HTMLElement, inner?: HTMLElement, top?: number): void {
 		const t = this.threadEl;
 		const anchor = row.dataset.anchor;
 		if (!anchor) return;
 		// "esperando tu respuesta": the destination is the open question's card.
-		const card = inner ? null : row.querySelector<HTMLElement>(".acp-question-open");
+		const card =
+			inner || top !== undefined ? null : row.querySelector<HTMLElement>(".acp-question-open");
 		const target = inner ?? card ?? row;
 		const lead = target.getBoundingClientRect().top - row.getBoundingClientRect().top;
-		this.putRow({ anchor, offset: Math.round(t.clientHeight * 0.25) - lead });
+		this.putRow({ anchor, offset: (top ?? Math.round(t.clientHeight * 0.25)) - lead });
 		this.box = t.clientHeight;
 		this.atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < END_SLACK;
 		this.held = null;
@@ -1421,7 +1448,10 @@ export class AcpThread {
 		// «Nuevos desde tu última visita»: before the first item with news
 		// since the mark this topic had when it was opened.
 		let dividerPlaced = this.dividerAt === undefined;
-		const rows = topicTimeline(this.messages).map((it) => ({
+		const timeline = topicTimeline(this.messages);
+		const own = lastOwnPost(timeline);
+		this.own = own && { key: own.key, ms: own.messages };
+		const rows = timeline.map((it) => ({
 			key: it.key,
 			ms: itemMessages(it),
 			sig: () => this.topicSig(it),
@@ -1613,6 +1643,57 @@ export class AcpThread {
 
 	private renderPill(): void {
 		this.endBtn.sync(this.newIds.size, this.atBottom);
+		this.syncOwn();
+	}
+
+	/** «↑ Tu último mensaje»: shown by `ownAbove`, laid left of «↓» at its height. */
+	private syncOwn(): void {
+		const b = this.ownBtn;
+		const t = this.threadEl;
+		const row = this.own ? this.items.get(this.own.key)?.el : undefined;
+		const show =
+			t.clientHeight > 0 &&
+			row?.isConnected === true &&
+			ownAbove(row.getBoundingClientRect(), t.getBoundingClientRect());
+		b.hidden = !show;
+		if (!show || !this.own) return;
+		const first = this.own.ms[0]!;
+		const name = `Ir a tu último mensaje, ${time(first.created_at)}`;
+		if (b.getAttribute("aria-label") !== name) b.setAttribute("aria-label", name);
+		const end = this.endBtn.el;
+		const beside = !end.hidden;
+		const right = beside ? RIGHT + end.offsetWidth + 8 : RIGHT;
+		b.style.right = `${right}px`;
+		// With «↓» up, at its height (it may have risen above a question's
+		// options); alone, clear of them by the same rule.
+		const own = restAbove(
+			b,
+			t,
+			t.querySelectorAll(".acp-question-open, .acp-rs-list .btn, .acp-post .btn"),
+			right,
+		);
+		if (own === null) {
+			b.hidden = true;
+			return;
+		}
+		const endBottom = beside ? Number.parseFloat(end.style.bottom) || REST : REST;
+		const bottom = Math.max(own, endBottom);
+		b.style.bottom = bottom === REST ? "" : `${bottom}px`;
+	}
+
+	/**
+	 * To the person's last message: its top 8 px under the thread's, so its
+	 * state rows and the answers below it read in the view; the flash, the
+	 * focus on it, and the status region says each recipient's state. The
+	 * read mark and the divider stay as they were.
+	 */
+	private async goToOwn(): Promise<void> {
+		const own = this.own;
+		if (!own) return;
+		const first = own.ms[0]!;
+		if ((await this.revealMessage(first.id, { top: 8 })) !== "shown") return;
+		const states = own.ms.map((m) => `@${m.to_id}: ${this.rowState(m).label}`).join(", ");
+		this.newAnnounce.textContent = `Tu mensaje de las ${time(first.created_at)}. ${states}`;
 	}
 
 	private clearNew(): void {
@@ -3709,6 +3790,19 @@ function flash(target: HTMLElement, question: boolean): void {
 		target.classList.add("acp-msg-flash-out");
 		setTimeout(clear, 600);
 	}, 1200);
+}
+
+/** «↑ Tu último mensaje» (chat.css `.chat-own`): the short words where the thread is 288 px or less. */
+function ownButton(): HTMLButtonElement {
+	const b = el("button", "chat-float chat-own");
+	b.type = "button";
+	b.hidden = true;
+	b.append(
+		arrowIcon(true),
+		el("span", "chat-own-long", "Tu último mensaje"),
+		el("span", "chat-own-short", "Tu mensaje"),
+	);
+	return b;
 }
 
 /** States in which a message is over: reaching one is news for the pill. */

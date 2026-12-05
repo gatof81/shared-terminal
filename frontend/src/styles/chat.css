@@ -27,8 +27,10 @@
    a small accent badge; the arrow alone is a 40-px circle. At the reading
    column's right (centred it covered a message's buttons), 12 px above what
    is under the thread (the message box, the read-only note), so it rises
-   with it and with the keyboard. */
-.chat-float.chat-end {
+   with it and with the keyboard. «↑ Tu último mensaje» (.chat-own, DEC-34)
+   is the same pill, left of it (acpThread.syncOwn sets its `right`). */
+.chat-float.chat-end,
+.chat-float.chat-own {
   left: auto;
   right: 12px;
   transform: none;
@@ -56,12 +58,14 @@
 }
 /* A 44-px touch target around the visible pill. `inset` counts from the
    padding box (inside the 1-px border): 38 + 2 × 3. */
-.chat-end::before {
+.chat-end::before,
+.chat-own::before {
   content: "";
   position: absolute;
   inset: -3px;
 }
-.chat-float.chat-end[hidden] {
+.chat-float.chat-end[hidden],
+.chat-float.chat-own[hidden] {
   display: none;
   opacity: 0;
   translate: 0 8px;
@@ -69,26 +73,31 @@
   transition-duration: 120ms;
 }
 @starting-style {
-  .chat-float.chat-end:not([hidden]) {
+  .chat-float.chat-end:not([hidden]),
+  .chat-float.chat-own:not([hidden]) {
     opacity: 0;
     translate: 0 8px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-float.chat-end,
-  .chat-float.chat-end[hidden] {
+  .chat-float.chat-end[hidden],
+  .chat-float.chat-own,
+  .chat-float.chat-own[hidden] {
     translate: none;
     transition:
       opacity 100ms linear,
       display 100ms allow-discrete;
   }
   @starting-style {
-    .chat-float.chat-end:not([hidden]) {
+    .chat-float.chat-end:not([hidden]),
+    .chat-float.chat-own:not([hidden]) {
       translate: none;
     }
   }
 }
-.chat-end svg {
+.chat-end svg,
+.chat-own svg {
   width: 16px;
   height: 16px;
   flex: none;
@@ -111,6 +120,19 @@
 }
 .chat-end-count[hidden] {
   display: none;
+}
+/* Its words: the short ones in a thread 288 px wide or less, where both
+   pills must still fit side by side (`.acp-thread-wrap` is the container). */
+.chat-own-short {
+  display: none;
+}
+@container (max-width: 288px) {
+  .chat-own-long {
+    display: none;
+  }
+  .chat-own-short {
+    display: inline;
+  }
 }
 .chat-copy {
   margin-left: auto;

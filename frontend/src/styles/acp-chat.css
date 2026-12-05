@@ -593,6 +593,8 @@
 	   size` keeps the thread's content out of the column's minimum. */
 	min-height: 0;
 	contain: size;
+	/* «↑ Tu último mensaje» says less in a narrow thread (chat.css). */
+	container-type: inline-size;
 	position: relative;
 	display: flex;
 	flex-direction: column;

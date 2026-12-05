@@ -578,6 +578,20 @@ export function topicTimeline(messages: readonly AcpMessage[]): TopicItem[] {
 	});
 }
 
+/**
+ * The person's last message of a timeline («↑ Tu último mensaje», DEC-34):
+ * its last post, whatever came after it; null when they wrote nothing there.
+ */
+export function lastOwnPost(
+	items: readonly TopicItem[],
+): Extract<TopicItem, { kind: "post" }> | null {
+	for (let i = items.length - 1; i >= 0; i--) {
+		const it = items[i]!;
+		if (it.kind === "post") return it;
+	}
+	return null;
+}
+
 /** The messages an item shows (the anchor's ids). */
 export function itemMessages(item: TopicItem): AcpMessage[] {
 	return item.kind === "post" ? item.messages : [item.message];
