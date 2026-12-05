@@ -6,8 +6,8 @@
 // Its data — read once per page, then kept by /ws/acp — is taskStore.ts; a
 // task's detail, over the board (a phone: a screen of its own), taskDetail.ts.
 
-import type { AcpTask, TaskStatus } from "./api.js";
-import { createDialog } from "./components/dialog.js";
+import { openInbox } from "./acpInbox.js";
+import type { AcpTask } from "./api.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { skipLink } from "./skipLink.js";
@@ -22,10 +22,8 @@ import {
 	showDetail,
 } from "./taskDetail.js";
 import {
-	type ActivityLine,
 	type Board,
 	boardSub,
-	budgetText,
 	byStatus,
 	COLUMNS,
 	countText,
@@ -34,21 +32,17 @@ import {
 	type Lane,
 	lanes,
 	NOTHING,
+	PRIORITY,
 	progress,
 	STATUS,
+	type TaskWord,
+	taskWord,
+	type WaitItem,
+	waitCount,
+	waitingItems,
 	when,
 } from "./taskModel.js";
-import {
-	idEl,
-	kebab,
-	keepFocus,
-	metaPart,
-	prLabel,
-	signalsEl,
-	signalsOf,
-	taskLink,
-	who,
-} from "./taskParts.js";
+import { idEl, kebab, keepFocus, review, taskLink, who } from "./taskParts.js";
 import { loadMoreTasks, needTasks, onTasks, reloadTasks, tasksNow } from "./taskStore.js";
 import { button, el, syncChildren } from "./ui.js";
 
@@ -67,10 +61,7 @@ titleEl.id = "ps-board-title";
 titleEl.tabIndex = -1;
 const subEl = el("p", "ps-topic-sub");
 titles.append(titleEl, skipLink("board"), subEl);
-const legendBtn = button("", "btn sm tb-legend-btn", () => openLegend(), "Cómo se lee el tablero");
-legendBtn.append(el("span", "tb-legend-long", "Cómo se lee"), el("span", "tb-legend-short", "?"));
-legendBtn.setAttribute("aria-haspopup", "dialog");
-boardHeader.append(back, titles, legendBtn);
+boardHeader.append(back, titles);
 
 const root = el("div", "tb");
 root.setAttribute("role", "region");
@@ -167,11 +158,13 @@ export function boardHeaderEl(): HTMLElement {
 	return task === null ? boardHeader : detailHeader;
 }
 
+/** A card's (or a goal's) link — not the same task's in «Te esperan», which comes first. */
+const cardLink = (id: number) =>
+	`:is(.tb-card, .tb-lane-h, .tb-goal-row) .tb-open[data-task="${id}"]`;
+
 /** Closed: the focus goes to the card the detail was of. */
 function focusCard(id: number): void {
-	requestAnimationFrame(() =>
-		scroller.querySelector<HTMLElement>(`.tb-open[data-task="${id}"]`)?.focus(),
-	);
+	requestAnimationFrame(() => scroller.querySelector<HTMLElement>(cardLink(id))?.focus());
 }
 
 /** The card to mark for a moment: what the person just changed, where it is now. */
@@ -190,10 +183,7 @@ configureActions({
 		requestAnimationFrame(() => {
 			if (pid === null || document.activeElement !== document.body) return;
 			if (task !== null) focusDetail();
-			else
-				scroller
-					.querySelector<HTMLElement>(`.tb-open[data-task="${id}"]`)
-					?.focus({ preventScroll: true });
+			else scroller.querySelector<HTMLElement>(cardLink(id))?.focus({ preventScroll: true });
 		});
 	},
 });
@@ -209,13 +199,6 @@ function menuOf(t: AcpTask): HTMLButtonElement {
 		const cur = now(t.id);
 		if (cur) openTaskMenu(cur, opener);
 	});
-}
-
-function approve(id: number): () => void {
-	return () => {
-		const cur = now(id);
-		if (cur) void moveTask(cur, "done");
-	};
 }
 
 /** Where the header row goes: on top of the page (wide) or in the app's header (a phone). */
@@ -275,7 +258,6 @@ function render(p: string): void {
 	const b = gone ? null : board;
 	const sub = [name, b ? boardSub(b) : ""].filter(Boolean).join(" · ");
 	if (subEl.textContent !== sub) subEl.textContent = sub;
-	legendBtn.hidden = !b;
 	staleEl.hidden = !(stale && b);
 	const said = `No se pudo actualizar. Mostrando lo cargado a las ${when(new Date(readAt).toISOString(), Date.now())}; los cambios en vivo están en pausa.`;
 	if (stale && staleText.textContent !== said) staleText.textContent = said;
@@ -309,7 +291,7 @@ function render(p: string): void {
 						? kanban(b, loadingMore)
 						: list(b, loadingMore);
 	scroller.classList.toggle("is-kanban", Boolean(b?.tasks.size) && wide);
-	keepFocus(scroller, scroller, () => syncChildren(scroller, parts()));
+	keepWaitFocus(() => keepFocus(scroller, scroller, () => syncChildren(scroller, parts())));
 	const marked =
 		flashDue === null
 			? null
@@ -374,7 +356,7 @@ function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
 		});
 		return cols;
 	});
-	return [head, ...lanes(b).map((l) => lane(l, b)), ...more(b, loadingMore)];
+	return [...waitStrip(b), head, ...lanes(b).map((l) => lane(l, b)), ...more(b, loadingMore)];
 }
 
 function lane(l: Lane, b: Board): HTMLElement {
@@ -400,7 +382,7 @@ function lane(l: Lane, b: Board): HTMLElement {
 			syncChildren(
 				stack,
 				mine.length
-					? mine.map((t) => card(t, b, false))
+					? mine.map((t) => card(t, b))
 					: [
 							holder(`none:${key}:${s}`, () => {
 								const n = el("div", "tb-none", "—");
@@ -425,44 +407,31 @@ function laneHead(l: Lane, b: Board, key: string): HTMLElement {
 		});
 	const id = l.goalId;
 	const g = l.goal;
-	const far = progress(b, l.tasks);
-	const signals = g ? signalsOf(g, b) : null;
-	return row(`lane-h:${key}`, [g && face(g), far.text, signals], () => {
+	const far = doneText(b, l.tasks);
+	const said = g ? taskWord(g, b) : null;
+	return row(`lane-h:${key}`, [g && face(g), far, said], () => {
 		const h = el("div", "tb-lane-h");
 		h.dataset.row = `goal:${id}`;
-		h.append(goalTitle(id, g));
-		const meta = el("span", "tb-meta");
-		const add = (...n: Array<Node | string>) => {
-			metaPart(meta, ...n);
-		};
+		h.append(goalTitle(id, g), el("span", "tb-meta", far));
+		if (said) h.append(wordEl(said));
 		if (g) {
-			add(STATUS[g.status]);
-			if (g.coordinator) add("coordina ", who(g.coordinator));
-		}
-		add(far.text);
-		const budget = g ? budgetText(g.budget) : null;
-		if (budget) add(el("span", budget.spent ? "tb-alert" : "", budget.text));
-		h.append(meta);
-		// The goal's actions as one group at the row's right: when the row
-		// wraps (a spent budget, a larger text size) they move together.
-		const acts = el("span", "tb-lane-acts");
-		if (g && budget?.spent) {
-			const raise = button("Ampliar", "btn sm", () => {
-				const cur = now(id);
-				if (cur) openBudget(cur, "goal");
-			});
-			raise.setAttribute("aria-label", `Ampliar el presupuesto de «${g.title}»`);
-			raise.dataset.focus = "budget";
-			acts.append(raise);
-		}
-		if (g) acts.append(menuOf(g));
-		if (acts.childElementCount) h.append(acts);
-		if (signals) {
-			const box = signalsEl(signals, approve(id));
-			if (box) h.append(box);
+			const acts = el("span", "tb-lane-acts");
+			acts.append(menuOf(g));
+			h.append(acts);
 		}
 		return h;
 	});
+}
+
+/** «2 de 5 terminadas» only with every page here (else «3 sin terminar»). */
+function doneText(b: Board, tasks: readonly AcpTask[]): string {
+	const far = progress(b, tasks);
+	return far.total === null ? far.text : `${far.done} de ${far.total} terminadas`;
+}
+
+/** A task's one word (STA-15): a bare chip, never cut. */
+function wordEl(w: TaskWord): HTMLElement {
+	return el("span", `chip bare tone-${w.tone} tb-word`, w.text);
 }
 
 function goalTitle(id: number, g: AcpTask | null): HTMLElement {
@@ -477,11 +446,10 @@ function goalTitle(id: number, g: AcpTask | null): HTMLElement {
 
 function list(b: Board, loadingMore: boolean): HTMLElement[] {
 	const all = byStatus(b);
-	const ids = goalIds(b);
 	const stripes = lanes(b).filter((l) => l.goalId !== null);
 	const open = stripes.filter((l) => !l.finished);
 	const finished = stripes.filter((l) => l.finished && l.goal);
-	const out: HTMLElement[] = [];
+	const out: HTMLElement[] = waitStrip(b);
 	if (open.length)
 		out.push(
 			groupHead("goals", "Objetivos", b.nextOpen !== null ? `${open.length}+` : `${open.length}`),
@@ -493,7 +461,7 @@ function list(b: Board, loadingMore: boolean): HTMLElement[] {
 		);
 	for (const s of GROUPS) {
 		const goals = s === "done" ? finished.map((l) => goalRow(l, b)) : [];
-		const cards = all[s].map((t) => card(t, b, ids.size > 0));
+		const cards = all[s].map((t) => card(t, b));
 		out.push(
 			groupHead(s, STATUS[s], countText(b, s, all[s].length)),
 			group(
@@ -530,35 +498,18 @@ function group(key: string, title: string, items: HTMLElement[]): HTMLElement {
 function goalRow(l: Lane, b: Board): HTMLElement {
 	const id = l.goalId as number;
 	const g = l.goal;
-	const far = progress(b, l.tasks);
-	const signals = g ? signalsOf(g, b) : null;
-	return row(`goal:${id}`, [g && face(g), far, signals], () => {
+	const far = doneText(b, l.tasks);
+	const said = g ? taskWord(g, b) : null;
+	return row(`goal:${id}`, [g && face(g), far, said], () => {
 		const box = el("article", "tb-goal-row");
 		box.dataset.row = `goal:${id}`;
 		const top = el("div", "tb-card-top");
 		top.append(goalTitle(id, g));
 		if (g) top.append(menuOf(g));
-		box.append(top);
-		// A bar only for a whole count (a page of the done ones may be missing).
-		if (far.total) {
-			const bar = el("span", "tb-progress");
-			bar.setAttribute("aria-hidden", "true");
-			const fill = el("i");
-			fill.style.width = `${(far.done / far.total) * 100}%`;
-			bar.append(fill);
-			box.append(bar);
-		}
-		const line = el("span", "tb-meta");
-		const said = [g ? STATUS[g.status] : "", far.text].filter(Boolean).join(" · ");
-		metaPart(line, said);
-		if (g?.coordinator) metaPart(line, "coordina ", who(g.coordinator));
-		const budget = g ? budgetText(g.budget) : null;
-		if (budget?.spent) metaPart(line, el("span", "tb-alert", budget.text));
-		box.append(line);
-		if (signals) {
-			const s = signalsEl(signals, approve(id));
-			if (s) box.append(s);
-		}
+		const line = el("div", "tb-card-line");
+		line.append(el("span", "tb-meta", far));
+		if (said) line.append(wordEl(said));
+		box.append(top, line);
 		return box;
 	});
 }
@@ -570,124 +521,156 @@ function face(t: AcpTask): unknown[] {
 	return [t.title, t.status, t.assignee, t.priority, t.coordinator, t.budget];
 }
 
-function card(t: AcpTask, b: Board, withGoal: boolean): HTMLElement {
-	const signals = signalsOf(t, b);
-	const goal = t.parentId === null ? null : (b.tasks.get(t.parentId)?.title ?? `#${t.parentId}`);
-	const links = (t.links ?? []).filter((l) => l.kind === "work" || l.kind === "pr");
-	const sig = [
-		face(t),
-		goal,
-		links.map((l) => [l.kind, l.ref]),
-		signals,
-		t.blockedReason !== null,
-		t.id === task,
-	];
-	return row(`card:${t.id}:${withGoal}`, sig, () => {
+/** Two lines: the title, and its word, who has it, «↑ Alta» and the #id (DESIGN.md STA-15). */
+function card(t: AcpTask, b: Board): HTMLElement {
+	const said = taskWord(t, b);
+	return row(`card:${t.id}`, [face(t), said, t.id === task], () => {
 		const c = el("article", "tb-card");
 		c.dataset.task = String(t.id);
 		c.dataset.row = String(t.id);
-		c.setAttribute("aria-label", `#${t.id} ${t.title}, ${STATUS[t.status]}`);
-		if (t.blockedReason && t.status !== "done") c.classList.add("is-blocked");
-		if (t.contradiction) c.classList.add("is-contra");
+		const label = [`#${t.id} ${t.title}`, STATUS[t.status]];
+		if (said) label.push(said.text);
+		label.push(t.assignee ? `@${t.assignee}` : "sin responsable");
+		if (t.priority === "high") label.push(`prioridad ${PRIORITY.high.toLowerCase()}`);
+		c.setAttribute("aria-label", label.join(", "));
 		const title = el("h4", "tb-title");
 		title.append(taskLink(t.projectId, t.id, t.title));
 		const top = el("div", "tb-card-top");
 		top.append(title, menuOf(t));
-		c.append(top);
 		c.classList.toggle("is-open", t.id === task);
-		const meta = el("div", "tb-card-meta");
-		meta.append(idEl(t.id));
-		if (t.assignee) meta.append(who(t.assignee));
-		if (t.priority !== "normal")
-			meta.append(
-				el("span", `tb-prio is-${t.priority}`, t.priority === "high" ? "↑ Alta" : "↓ Baja"),
-			);
-		for (const l of links) {
-			const live = l.kind === "work" && t.activity?.some((a) => a.workId === l.ref);
-			meta.append(
-				el(
-					"span",
-					`tb-chip${live ? " is-live" : ""}`,
-					l.kind === "work" ? `⎇ ${l.ref}` : prLabel(l.ref),
-				),
-			);
-		}
-		c.append(meta);
-		if (withGoal) c.append(el("p", "tb-goal-line", goal === null ? "Sin objetivo" : `◆ ${goal}`));
-		const s = signalsEl(signals, approve(t.id));
-		if (s) c.append(s);
+		const line = el("div", "tb-card-line");
+		if (said) line.append(wordEl(said));
+		line.append(t.assignee ? who(t.assignee) : el("span", "tb-nobody", "sin responsable"));
+		if (t.priority === "high") line.append(el("span", "tb-prio", "↑ Alta"));
+		line.append(idEl(t.id));
+		c.append(top, line);
 		return c;
 	});
 }
 
-// ── «Cómo se lee» ───────────────────────────────────────────────────────────
+// ── «Te esperan» ────────────────────────────────────────────────────────────
 
-const SAMPLES: ReadonlyArray<[ActivityLine["kind"], string]> = [
-	["running", "trabajando (una ejecución en curso)"],
-	["queued", "en cola (todavía no empezó)"],
-	["uncertain", "ejecución interrumpida, sin revisar"],
-	["waitOwner", "espera tu respuesta"],
-	["work", "trabajo (worktree) activo"],
-];
+/** Rows shown folded. */
+const WAIT_SHOWN = 3;
+/** Unfolded: kept while the tab is open, never stored. */
+let waitOpen = false;
 
-function openLegend(): void {
-	const modal = el("div", "modal");
-	modal.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const cardEl = el("div", "modal-card tb-legend");
-	cardEl.setAttribute("role", "dialog");
-	cardEl.setAttribute("aria-modal", "true");
-	cardEl.setAttribute("aria-labelledby", "tb-legend-title");
-	const head = el("div", "modal-header");
-	const h2 = el("h2", undefined, "Cómo se lee el tablero");
-	h2.id = "tb-legend-title";
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar");
-	close.setAttribute("data-close-modal", "");
-	head.append(h2, close);
-	const say = (strong: string, rest: string) => {
-		const p = el("p");
-		p.append(el("strong", undefined, strong), rest);
-		return p;
-	};
-	const samples = el("div", "tb-legend-lines");
-	for (const [kind, text] of SAMPLES) {
-		const line = el("div", `tb-act is-${kind}`);
-		const dot = el("span", "tb-dot");
-		dot.setAttribute("aria-hidden", "true");
-		line.append(dot, el("span", "tb-act-text", text));
-		samples.append(line);
-	}
-	const ok = button("Entendido", "btn primary", () => dialog.close());
-	const foot = el("div", "tb-legend-foot");
-	foot.append(ok);
-	const body = el("div", "tb-legend-body");
-	const declared: TaskStatus[] = [...COLUMNS];
-	body.append(
-		say(
-			`${declared.map((s) => STATUS[s]).join(", ")} `,
-			"es el estado declarado: lo que dijo el responsable, el coordinador o vos. Solo cambia con «Mover a…».",
-		),
-		say(
-			"Las líneas con punto ",
-			"son lo que pasa ahora, según los mensajes y los trabajos. Nunca mueven la tarea de lugar.",
-		),
-		samples,
-		el(
-			"p",
-			"tb-legend-small",
-			"Además: Terminado con trabajo activo (ámbar), bloqueada (borde rojo), espera algo externo, depende de otra tarea, presupuesto agotado.",
-		),
-		foot,
+const waitTitle = el("h2", "tb-wait-title", "Te esperan");
+waitTitle.id = "tb-wait-title";
+const waitPill = el("span", "psig-pill psig-waits");
+const waitList = el("ul", "tb-wait-list");
+const waitMore = button("", "tb-link tb-wait-more", () => {
+	waitOpen = !waitOpen;
+	paint();
+});
+const waitBox = (() => {
+	const box = el("section", "tb-wait");
+	box.setAttribute("aria-labelledby", waitTitle.id);
+	const head = el("div", "tb-wait-head");
+	head.append(waitTitle, waitPill);
+	box.append(head, waitList, waitMore);
+	return box;
+})();
+
+/** What waits for the person, over the columns or the list; nothing when nothing does (STA-11). */
+function waitStrip(b: Board): HTMLElement[] {
+	const items = waitingItems(b);
+	if (!items.length) return [];
+	const n = waitCount(b, items.length);
+	if (waitPill.textContent !== n) waitPill.textContent = n;
+	waitPill.setAttribute("aria-label", `${n} ${items.length === 1 ? "te espera" : "te esperan"}`);
+	const extra = items.length - WAIT_SHOWN;
+	syncChildren(
+		waitList,
+		(waitOpen || extra <= 0 ? items : items.slice(0, WAIT_SHOWN)).map((w) => waitRow(w, b)),
 	);
-	cardEl.append(head, body);
-	modal.append(backdrop, cardEl);
-	document.body.append(modal);
-	const dialog = createDialog(modal, {
-		initialFocus: () => ok,
-		onClose: () => modal.remove(),
+	waitMore.hidden = extra <= 0;
+	const said = waitOpen ? "Ver menos" : `Ver ${extra} más`;
+	if (waitMore.textContent !== said) waitMore.textContent = said;
+	waitMore.setAttribute("aria-expanded", String(waitOpen));
+	return [waitBox];
+}
+
+function waitKey(w: WaitItem): string {
+	const a = w.activity;
+	const id =
+		w.kind === "question"
+			? a?.questionId
+			: w.kind === "interrupted"
+				? a?.messageId
+				: w.kind === "budget"
+					? `${w.task.id}-${w.budget}`
+					: w.task.id;
+	return `wait:${w.kind}:${id}`;
+}
+
+const WAIT_ACTION: Record<WaitItem["kind"], string> = {
+	question: "Responder",
+	approval: "Aprobar",
+	interrupted: "Revisar",
+	budget: "Ampliar",
+};
+
+function waitRow(w: WaitItem, b: Board): HTMLElement {
+	const t = w.task;
+	const goal = goalIds(b).has(t.id);
+	const key = waitKey(w);
+	const limit = w.budget === "task" ? t.taskBudget?.limit : t.budget?.limit;
+	return row(key, [t.title, t.assignee, goal, w.activity?.agent, limit], () => {
+		const li = el("li", "tb-wait-row");
+		li.dataset.row = key;
+		const text = el("div", "tb-wait-text");
+		const title = el("p", "tb-wait-task");
+		title.append(goal ? "◆ " : "", taskLink(t.projectId, t.id, t.title), " ", idEl(t.id));
+		const sub = el("p", "tb-wait-sub");
+		const agent = w.activity?.agent ?? "";
+		if (w.kind === "question") sub.append(who(agent), " te hizo una pregunta");
+		else if (w.kind === "interrupted") sub.append("la ejecución de ", who(agent), " se cortó");
+		else if (w.kind === "approval")
+			if (t.assignee) sub.append(who(t.assignee), " la dejó lista · nadie más la revisa");
+			else sub.append("está en revisión · nadie más la revisa");
+		else
+			sub.append(
+				`se gastaron los ${limit ?? ""} pedidos ${goal && w.budget === "goal" ? "del objetivo" : "de la tarea"}`,
+			);
+		text.append(title, sub);
+		const label = WAIT_ACTION[w.kind];
+		const primary = w.kind === "question" || w.kind === "approval";
+		const act = button(label, `btn sm${primary ? " primary" : ""}`, () => runWait(w, act));
+		act.setAttribute("aria-label", `${label} «${t.title}»`);
+		act.dataset.focus = "wait";
+		li.append(text, act);
+		return li;
 	});
-	dialog.open(legendBtn);
+}
+
+function runWait(w: WaitItem, opener: HTMLElement): void {
+	const cur = now(w.task.id);
+	if (w.kind === "question") openInbox(opener);
+	else if (w.kind === "interrupted") review(w.activity?.messageId ?? 0, opener);
+	else if (cur && w.kind === "approval") void moveTask(cur, "done");
+	else if (cur) openBudget(cur, w.budget ?? "task");
+}
+
+/**
+ * A row of «Te esperan» that goes (approved, answered) hands the focus to
+ * the row that took its place, else to the board's title — never the page.
+ */
+function keepWaitFocus(sync: () => void): void {
+	const ae = document.activeElement;
+	const li = ae instanceof HTMLElement ? ae.closest<HTMLElement>(".tb-wait-row") : null;
+	if (!li || !waitList.contains(li)) {
+		sync();
+		return;
+	}
+	const at = [...waitList.children].indexOf(li);
+	sync();
+	if (document.activeElement === ae && waitList.contains(ae)) return;
+	const same = waitList.querySelector<HTMLElement>(
+		`[data-row="${CSS.escape(li.dataset.row ?? "")}"] [data-focus="wait"]`,
+	);
+	const rows = [...waitList.children] as HTMLElement[];
+	const next =
+		same ?? (rows[at] ?? rows[at - 1])?.querySelector<HTMLElement>('[data-focus="wait"]');
+	(next && scroller.contains(next) ? next : titleEl).focus({ preventScroll: true });
 }

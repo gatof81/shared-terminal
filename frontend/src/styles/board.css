@@ -14,12 +14,6 @@
 .tb-head .ps-topic-titles {
   flex: 1;
 }
-.tb-legend-btn[hidden] {
-  display: none;
-}
-.tb-legend-short {
-  display: none;
-}
 .tb-stale {
   display: flex;
   align-items: center;
@@ -147,20 +141,9 @@
   font-size: var(--fs-xs);
   color: var(--c-muted);
 }
-.tb-meta-part {
-  display: inline-flex;
-  align-items: center;
-  white-space: pre;
-}
-.tb-sep {
-  color: var(--c-muted);
-}
 .tb-alert {
   color: var(--c-err-soft);
   font-weight: 600;
-}
-.tb-lane-h > .tb-signals {
-  flex-basis: 100%;
 }
 .tb-stack {
   display: flex;
@@ -198,6 +181,71 @@
   outline-offset: 2px;
 }
 
+/* ── «Te esperan» (STA-15): what waits for the person, over the columns or
+   the list; it scrolls with them. The amber is on its head and border only:
+   the whole strip already says «te espera». ── */
+.tb-wait {
+  flex: none;
+  container-type: inline-size;
+  margin-top: 14px;
+  padding: 4px 14px 6px;
+  border: 1px solid color-mix(in srgb, var(--c-warn) 50%, transparent);
+  border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--c-warn) 6%, transparent);
+}
+.tb-scroll:not(.is-kanban) > .tb-wait {
+  margin: 12px 12px 0;
+}
+.tb-wait-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.tb-wait-title {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--c-warn);
+}
+.tb-wait-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tb-wait-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 44px;
+  padding: 8px 0;
+  border-top: 1px solid var(--c-border-soft);
+}
+.tb-wait-task {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* Inline, so the sentence wraps like text around the agent's name. */
+.tb-wait-sub {
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.tb-wait-more[hidden] {
+  display: none;
+}
+.tb-wait-more {
+  padding: 0;
+}
+@container (max-width: 299px) {
+  .tb-wait-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tb-wait-row > .btn {
+    justify-self: start;
+  }
+}
+
 /* ── A card ── */
 .tb-card {
   position: relative;
@@ -209,14 +257,8 @@
   border-radius: var(--radius-m);
   background: var(--c-surface);
 }
-.tb-card.is-contra {
-  border-color: rgba(var(--c-warn-rgb), 0.55);
-}
-.tb-card.is-blocked {
-  border-color: rgba(var(--c-err-rgb), 0.55);
-}
 .tb-title {
-  font-size: var(--fs-s);
+  font-size: var(--fs-base);
   font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -225,12 +267,21 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-.tb-card-meta {
+/* The card's second line (STA-15): its word, who has it, «↑ Alta», the #id
+   at the right. It wraps; the word is never cut. */
+.tb-card-line {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 6px 10px;
   font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.tb-card-line > .tb-id {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.tb-nobody {
   color: var(--c-muted);
 }
 .tb-id {
@@ -247,6 +298,10 @@
   font-weight: 600;
   color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
 }
+/* In «Te esperan»'s sentence it sits on the text's line. */
+.tb-wait-sub .tb-who {
+  vertical-align: bottom;
+}
 .tb-face {
   flex: none;
   width: 18px;
@@ -255,44 +310,9 @@
   font-weight: 700;
 }
 .tb-prio {
-  padding: 0 6px;
-  border-radius: 9px;
   font-size: var(--fs-xs);
-  font-weight: 650;
-  line-height: 18px;
-}
-.tb-prio.is-high {
-  color: var(--c-warn);
-  background: rgba(var(--c-warn-rgb), 0.1);
-}
-.tb-prio.is-low {
-  color: var(--c-muted);
-  border: 1px solid var(--c-border);
-}
-.tb-chip {
-  display: inline-block;
-  max-width: 100%;
-  padding: 0 7px;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-m);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  line-height: 18px;
-  color: var(--c-muted);
-}
-.tb-chip.is-live {
-  border-color: rgba(var(--c-accent-rgb), 0.5);
-  color: var(--c-accent);
-}
-.tb-goal-line {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-xs);
-  color: var(--c-muted);
+  font-weight: 600;
+  color: var(--c-text-2);
 }
 
 /* Signals: a flag has an icon, «ahora» a dot — never a pill or a column. */
@@ -420,6 +440,36 @@
   gap: 8px;
   padding: 0 12px;
 }
+/* The list (a phone, or any board under 860 px): each task a full-width row
+   over a separator, its ⋯ and «Te esperan»'s buttons sized for a finger. */
+.tb-scroll:not(.is-kanban) .tb-group {
+  gap: 0;
+}
+.tb-scroll:not(.is-kanban) :is(.tb-card, .tb-goal-row) {
+  justify-content: center;
+  min-height: 56px;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--c-border-soft);
+  border-radius: 0;
+  background: transparent;
+}
+.tb-scroll:not(.is-kanban) .tb-kebab {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+}
+.tb-scroll:not(.is-kanban) .tb-card-top > .tb-kebab {
+  margin: -10px -10px -10px 0;
+}
+.tb-scroll:not(.is-kanban) .tb-wait-row > .btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: var(--fs-m);
+}
+.tb-scroll:not(.is-kanban) .tb-wait-more {
+  min-height: 44px;
+}
 .tb-scroll:not(.is-kanban) > .tb-more {
   padding: 14px 16px 0;
 }
@@ -431,47 +481,6 @@
   border: 1px solid var(--c-border-soft);
   border-radius: var(--radius-m);
   background: var(--c-surface);
-}
-.tb-progress {
-  height: 4px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: var(--c-border-soft);
-}
-.tb-progress i {
-  display: block;
-  height: 100%;
-  background: var(--c-ok-muted);
-}
-
-/* ── «Cómo se lee» ── */
-.tb-legend {
-  width: min(440px, calc(100vw - 24px));
-}
-.tb-legend-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 4px;
-  font-size: var(--fs-s);
-  color: var(--c-text-2);
-}
-.tb-legend-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 10px 12px;
-  border: 1px solid var(--c-border-soft);
-  border-radius: var(--radius-m);
-  background: var(--c-bg);
-  font-size: var(--fs-xs);
-}
-.tb-legend-small {
-  font-size: var(--fs-xs);
-}
-.tb-legend-foot {
-  display: flex;
-  justify-content: flex-end;
 }
 
 /* ── The rail's row ── */
@@ -487,20 +496,6 @@
 }
 
 @media (max-width: 768px) {
-  .tb-legend-long {
-    display: none;
-  }
-  .tb-legend-short {
-    display: inline;
-  }
-  .tb-legend-btn {
-    width: 40px;
-    min-width: 40px;
-    height: 44px;
-    padding: 0;
-    border-color: transparent;
-    background: transparent;
-  }
   .tb-stale {
     margin: 8px 12px 0;
   }
@@ -553,12 +548,6 @@
 .tb-goal-row:hover,
 .tb-child:hover {
   border-color: var(--c-border);
-}
-.tb-card.is-blocked:hover {
-  border-color: rgba(var(--c-err-rgb), 0.75);
-}
-.tb-card.is-contra:hover {
-  border-color: rgba(var(--c-warn-rgb), 0.75);
 }
 .tb-card.is-open {
   border-color: var(--c-accent);

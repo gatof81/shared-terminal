@@ -741,7 +741,7 @@ test("320, 390, 1280 and 1440 px: no sideways scroll, the reason continues under
 	}
 });
 
-test("the board: the reason in words; the detail leads to the topic", async ({
+test("the board: the word on the card, the reason in the detail, which leads to the topic", async ({
 	app,
 	backend,
 	page,
@@ -755,8 +755,8 @@ test("the board: the reason in words; the detail leads to the topic", async ({
 	m.task_id = t.id;
 	await app.login("alice", `#/projects/${HZ}/tasks`);
 	const card = page.locator(`.tb-card[data-task="${t.id}"]`);
-	await expect(card).toContainText("en cola para @dev — ocupado en «Optimización de CI»");
-	await expect(card.locator(".tb-act.is-queued button")).toHaveCount(0);
+	// The card says only its word; the reason is the detail's.
+	await expect(card.locator(".tb-word")).toHaveText("en cola");
 	await card.locator(".tb-open").click();
 	const line = page.locator(".tb-detail .tb-act.is-queued");
 	await expect(line).toContainText("en cola para @dev — ocupado en «Optimización de CI»");
@@ -768,7 +768,7 @@ test("the board: the reason in words; the detail leads to the topic", async ({
 		location.hash = h;
 	}, `#/projects/${HZ}/tasks`);
 	await expect(card).toBeVisible();
-	await expect(card.locator(".tb-act.is-queued")).toHaveCount(0);
+	await expect(card.locator(".tb-word")).toHaveCount(0);
 });
 
 test("settings over the Terminal, a cancel and an edit in a topic: nothing touches the terminal", async ({

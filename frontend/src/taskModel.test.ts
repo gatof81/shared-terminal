@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { AcpMessage, AcpQuestion, AcpTask, AcpTaskPage, AcpWork, TaskEvent } from "./api.js";
+import type {
+	AcpMessage,
+	AcpQuestion,
+	AcpTask,
+	AcpTaskPage,
+	AcpWork,
+	TaskActivity,
+	TaskEvent,
+} from "./api.js";
 import {
 	activityLines,
 	addPage,
@@ -25,7 +33,10 @@ import {
 	prUrl,
 	reread,
 	summaryText,
+	taskWord,
 	topicGoal,
+	waitCount,
+	waitingItems,
 	when,
 } from "./taskModel.js";
 
@@ -532,5 +543,169 @@ describe("a task's detail", () => {
 		expect(topicGoal(board(g(1, { status: "done" }), g(2, { status: "done" })), "c1")!.id).toBe(2);
 		expect(topicGoal(board(g(1)), "c2")).toBeNull();
 		expect(topicGoal(board(task(1, { conversationId: "c1" })), "c1")).toBeNull();
+	});
+});
+
+describe("Tablero B: one word per card (STA-15)", () => {
+	const act = (kind: TaskActivity["kind"], extra: Partial<TaskActivity> = {}): TaskActivity => ({
+		kind,
+		agent: "dev",
+		conversationId: null,
+		since: "2026-10-31T10:00:00.000Z",
+		messageId: 1,
+		...extra,
+	});
+	const spent = { used: 40, limit: 40, exhausted: true };
+	const word = (t: AcpTask, ...others: AcpTask[]) => taskWord(t, board(t, ...others))?.text ?? null;
+
+	it("each word wins over the next one in the order", () => {
+		const ask = act("waitOwner", { questionId: 7 });
+		// 1 over 2: a question in a task that waits for approval.
+		expect(word(task(1, { status: "review", activity: [ask] }))).toBe("espera tu respuesta");
+		// 2 over 3.
+		expect(word(task(1, { status: "review", activity: [act("uncertain")] }))).toBe(
+			"espera tu aprobación",
+		);
+		// 3 over 4.
+		expect(
+			word(task(1, { status: "doing", activity: [act("uncertain")], taskBudget: spent })),
+		).toBe("ejecución interrumpida");
+		// 4 over 5: a done task's budget is nothing to raise, so 4 is checked on an open one over 6.
+		expect(word(task(1, { status: "doing", taskBudget: spent, blockedReason: "x" }))).toBe(
+			"sin presupuesto",
+		);
+		// 5 over 6 (a done task is never «bloqueada»), and 5 over 7.
+		expect(
+			word(
+				task(1, { status: "done", contradiction: "done-with-running", activity: [act("running")] }),
+			),
+		).toBe("terminada con actividad");
+		// 6 over 7.
+		expect(word(task(1, { status: "doing", blockedReason: "x", activity: [act("queued")] }))).toBe(
+			"bloqueada",
+		);
+		// 7 over 8.
+		expect(
+			word(
+				task(1, { status: "doing", activity: [act("running"), act("queued", { messageId: 2 })] }),
+			),
+		).toBe("trabajando");
+		// 8 over 9.
+		expect(
+			word(
+				task(1, {
+					activity: [act("queued")],
+					dependencies: [{ taskId: 2, title: "T2", status: "doing" }],
+				}),
+			),
+		).toBe("en cola");
+		// 9 over 10.
+		const ext = { kind: "external" as const, ref: "DNS", createdBy: "arq", createdAt: "" };
+		expect(
+			word(
+				task(1, {
+					dependencies: [{ taskId: 2, title: "T2", status: "todo" }],
+					links: [ext],
+				}),
+			),
+		).toBe("espera a #2");
+		// 10 over 11.
+		expect(word(task(1, { status: "doing", links: [ext] }))).toBe("espera algo externo");
+		expect(word(task(1, { status: "doing" }))).toBe("sin actividad");
+		// A goal in course with nothing of its own running: its tasks say it.
+		expect(word(task(1, { status: "doing" }), task(2, { parentId: 1 }))).toBeNull();
+	});
+
+	it("the two collisions of §1.2", () => {
+		// Blocked with a run in course: what was declared leads.
+		expect(word(task(1, { status: "doing", blockedReason: "x", activity: [act("running")] }))).toBe(
+			"bloqueada",
+		);
+		// A question whose run is also running: it waits for the person.
+		expect(
+			word(
+				task(1, {
+					status: "doing",
+					activity: [act("running"), act("waitOwner", { questionId: 7 })],
+				}),
+			),
+		).toBe("espera tu respuesta");
+	});
+
+	it("tone, the board's newer status of a dependency, a loose root's budget, and no word", () => {
+		expect(taskWord(task(1, { status: "doing" }), board(task(1)))).toEqual({
+			text: "sin actividad",
+			tone: "off",
+		});
+		// The read said «doing», the board has it done: nothing to wait for.
+		const dep = task(1, { dependencies: [{ taskId: 2, title: "T2", status: "doing" }] });
+		expect(word(dep, task(2, { status: "done" }))).toBeNull();
+		expect(word(task(1, { budget: spent }))).toBe("sin presupuesto");
+		expect(word(task(2, { parentId: 1, budget: spent }))).toBeNull();
+		expect(word(task(1))).toBeNull();
+		expect(word(task(1, { status: "review", reviewer: "qa" }))).toBeNull();
+		expect(word(task(1, { status: "done" }))).toBeNull();
+	});
+});
+
+describe("Tablero B: «Te esperan»", () => {
+	const act = (kind: TaskActivity["kind"], since: string, extra: Partial<TaskActivity> = {}) => ({
+		kind,
+		agent: "dev",
+		conversationId: null,
+		since,
+		messageId: 1,
+		...extra,
+	});
+	const spent = { used: 40, limit: 40, exhausted: true };
+	const rows = (b: Board) =>
+		waitingItems(b).map((w) => `${w.kind}:${w.task.id}${w.budget ? `:${w.budget}` : ""}`);
+
+	it("one row per thing, by kind, oldest first, then by id", () => {
+		const b = board(
+			task(1, { status: "review", updatedAt: "2026-10-31T09:30:00.000Z" }),
+			task(2, {
+				status: "review",
+				updatedAt: "2026-10-31T09:10:00.000Z",
+				activity: [act("waitOwner", "2026-10-31T10:05:00.000Z", { questionId: 8 })],
+			}),
+			task(3, {
+				status: "doing",
+				activity: [
+					act("waitOwner", "2026-10-31T10:01:00.000Z", { questionId: 9 }),
+					act("uncertain", "2026-10-31T10:00:00.000Z", { messageId: 4 }),
+				],
+				taskBudget: spent,
+			}),
+			task(4, { budget: spent, taskBudget: spent, updatedAt: "2026-10-31T08:00:00.000Z" }),
+			task(5, { status: "review", updatedAt: "2026-10-31T09:30:00.000Z" }),
+			// Done: its budget is nothing to raise.
+			task(6, { status: "done", taskBudget: spent }),
+		);
+		expect(rows(b)).toEqual([
+			"question:3",
+			"question:2",
+			"approval:2",
+			"approval:1",
+			"approval:5",
+			"interrupted:3",
+			"budget:4:goal",
+			"budget:4:task",
+			"budget:3:task",
+		]);
+	});
+
+	it("a question or an interruption on two tasks is one row", () => {
+		const ask = act("waitOwner", "2026-10-31T10:00:00.000Z", { questionId: 7 });
+		const cut = act("uncertain", "2026-10-31T10:00:00.000Z", { messageId: 3 });
+		const b = board(task(1, { activity: [ask, cut] }), task(2, { activity: [ask, cut] }));
+		expect(rows(b)).toEqual(["question:1", "interrupted:1"]);
+	});
+
+	it("the count says «N+» while open tasks are not read", () => {
+		const t = task(1, { status: "review" });
+		expect(waitCount(board(t), 1)).toBe("1");
+		expect(waitCount(boardOf(page([t], { nextOpen: 50 })), 1)).toBe("1+");
+		expect(waitCount(boardOf(page([t], { nextDone: "x~1" })), 1)).toBe("1");
 	});
 });

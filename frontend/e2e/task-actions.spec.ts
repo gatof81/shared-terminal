@@ -12,14 +12,26 @@ const BOARD = `#/projects/${HZ}/tasks`;
 const DETAIL = ".tb-detail";
 const card = (page: Page, id: number) => page.locator(`.tb-card[data-task="${id}"]`);
 const menu = (page: Page) => page.locator('[role="menu"].action-menu');
+/** «Te esperan»'s «Aprobar» of #41, the one task that awaits the person's approval. */
+const approve41 = (page: Page) =>
+	page
+		.locator(".tb-wait")
+		.getByRole("button", { name: "Aprobar «Contraste de los chips de estado»" });
 
-async function open(app: App, backend: MockBackend, page: Page, hash = BOARD): Promise<void> {
+async function open(
+	app: App,
+	backend: MockBackend,
+	page: Page,
+	hash = BOARD,
+	before?: () => void,
+): Promise<void> {
 	backend.enableConversations();
 	backend.enableTasks();
 	backend.enableWorks();
 	backend.enableTaskDetails();
 	const arq = backend.acpAgents.find((a) => a.name === "arq")!;
 	backend.acpAgents.push({ ...arq, name: "qa" });
+	before?.();
 	await app.login("alice", hash);
 	await expect(card(page, 21)).toBeAttached();
 }
@@ -69,13 +81,25 @@ test.describe("task actions", () => {
 		expect(sends(backend)).toBe(0);
 	});
 
-	test("«Aprobar» on the face of a card that awaits the person", async ({ app, backend, page }) => {
+	test("«Aprobar» in «Te esperan»: the task moves, its row goes, the focus takes the next", async ({
+		app,
+		backend,
+		page,
+	}) => {
 		await open(app, backend, page);
-		// Exact: the header's «Pendientes: 1 tarea por aprobar» is not the card's button.
-		await expect(page.getByRole("button", { name: "Aprobar", exact: true })).toHaveCount(1);
-		await card(page, 41).getByRole("button", { name: "Aprobar" }).click();
+		// A card has no action on its face: only its ⋯.
+		await expect(page.locator(".tb-card .btn:not(.tb-kebab)")).toHaveCount(0);
+		const rows = page.locator(".tb-wait-row");
+		await expect(rows).toHaveCount(3);
+		await approve41(page).focus();
+		await page.keyboard.press("Enter");
 		await expect(inColumn(page, 41, "Terminado")).toBeVisible();
 		await expect(app.toast("#41: aprobaste: Terminado")).toBeVisible();
+		// Its row went; the one that took its place has the focus.
+		await expect(approve41(page)).toHaveCount(0);
+		await expect(
+			page.getByRole("button", { name: "Revisar «Dividir la suite e2e en shards»" }),
+		).toBeFocused();
 		expect(backend.taskWrites).toEqual([{ id: 41, version: 1, status: "done" }]);
 		expect(sends(backend)).toBe(0);
 	});
@@ -179,7 +203,7 @@ test.describe("task actions", () => {
 	}) => {
 		await open(app, backend, page);
 		changedElsewhere(backend, 41, { status: "doing" });
-		await card(page, 41).getByRole("button", { name: "Aprobar" }).click();
+		await approve41(page).click();
 		const box = page.locator(".tb-conflict");
 		await expect(page).toHaveURL(new RegExp(`${BOARD}/41$`));
 		await expect(box).toContainText("La tarea cambió antes de guardar tu cambio");
@@ -196,16 +220,26 @@ test.describe("task actions", () => {
 		expect(backend.taskWrites.map((w) => w.version)).toEqual([1, 2]);
 	});
 
-	test("approving by keyboard leaves the focus on the task: its card's link, its detail's title", async ({
+	test("approving by keyboard leaves the focus in «Te esperan», then the board's title; the detail's title", async ({
 		app,
 		backend,
 		page,
 	}) => {
-		await open(app, backend, page);
-		await card(page, 41).getByRole("button", { name: "Aprobar" }).focus();
+		// Only #41 waits: when its row goes, the focus goes to the board's title, never the page.
+		await open(app, backend, page, BOARD, () => {
+			const t = (id: number) => backend.acpTasks.find((x) => x.id === id)!;
+			t(24).activity = [];
+			t(32).activity = [];
+			t(30).budget = { used: 1, limit: 150, exhausted: false };
+			t(32).taskBudget = { used: 1, limit: 40, exhausted: false };
+		});
+		await expect(page.locator(".tb-wait-row")).toHaveCount(1);
+		await approve41(page).focus();
 		await page.keyboard.press("Enter");
 		await expect(inColumn(page, 41, "Terminado")).toBeVisible();
-		await expect(card(page, 41).getByRole("link")).toBeFocused();
+		await expect(page.locator(".tb-wait")).toHaveCount(0);
+		await expect(page.locator("#ps-board-title")).toBeFocused();
+		await card(page, 41).getByRole("link").focus();
 		// The detail: saved.
 		backend.updateTask(41, { status: "review" });
 		await expect(inColumn(page, 41, "En revisión")).toBeVisible();
@@ -244,14 +278,14 @@ test.describe("task actions", () => {
 			id: 950,
 			to_id: "arq",
 			body: "@arq mirá esto",
-			state: "running",
-			started_at: new Date().toISOString(),
+			state: "uncertain",
+			finished_at: new Date().toISOString(),
 			project_id: HZ,
 			conversation_id: CONV_IDS.ui,
 			task_id: 21,
 		});
 		backend.pushAcp({ type: "message", message: m });
-		await expect(card(page, 21)).toContainText("@arq trabajando");
+		await expect(card(page, 21)).toContainText("ejecución interrumpida");
 		await ask.getByRole("button", { name: "Marcar Terminado igual" }).click();
 		await expect(inColumn(page, 21, "Terminado")).toBeVisible();
 		await expect(card(page, 21).getByRole("link")).toBeFocused();
@@ -314,7 +348,7 @@ test.describe("task actions", () => {
 		test.skip(!app.mobile, "the phone's targets");
 		await open(app, backend, page);
 		changedElsewhere(backend, 41, { status: "doing" });
-		await card(page, 41).getByRole("button", { name: "Aprobar" }).click();
+		await approve41(page).click();
 		for (const b of await page.locator(".tb-conflict-acts .btn").all())
 			expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 		for (const b of await page.locator(".tb-fields .tb-open, .tb-fields dd").all())
@@ -460,11 +494,10 @@ test.describe("task actions", () => {
 		backend,
 		page,
 	}) => {
-		await open(app, backend, page, app.mobile ? `${BOARD}/30` : BOARD);
-		await (app.mobile
-			? page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" })
-			: page.getByRole("button", { name: "Ampliar el presupuesto de «Optimización de CI»" })
-		).click();
+		await open(app, backend, page);
+		// «Te esperan»: the fourth row, past «Ver 2 más».
+		await page.locator(".tb-wait").getByRole("button", { name: "Ver 2 más" }).click();
+		await page.getByRole("button", { name: "Ampliar «Optimización de CI»" }).click();
 		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
 		await expect(d).toContainText("Usados 150 de 150 pedidos entre agentes (agotado)");
 		await expect(d.getByRole("radio")).toHaveCount(3);

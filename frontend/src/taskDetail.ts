@@ -394,7 +394,9 @@ function render(p: string): void {
 			);
 		const contra = signals.flags.find((f) => f.kind === "contra");
 		// A goal's «Ahora» only when there is something: its tasks have theirs.
-		if (!goal || contra || signals.lines.length) parts.push(now(p, contra, signals.lines));
+		const before = t.previousRunActive ?? [];
+		if (!goal || contra || signals.lines.length || before.length)
+			parts.push(now(p, contra, signals.lines, before));
 		parts.push(fields(p, t, goal, parent));
 		if (goal) {
 			const spent = budget(t);
@@ -498,10 +500,15 @@ function small(s: HTMLElement, text: string): HTMLElement {
 }
 
 /** «Ahora»: what the messages and works say; it never changes the declared state. */
-function now(p: string, contra: Flag | undefined, lines: ActivityLine[]): HTMLElement {
+function now(
+	p: string,
+	contra: Flag | undefined,
+	lines: ActivityLine[],
+	before: NonNullable<AcpTask["previousRunActive"]>,
+): HTMLElement {
 	// The question's words come with Pendientes, read apart.
 	const built = lines.map((l) => activityEl(l, { go: (x) => leadsTo(p, x) }));
-	return part("now", [contra, lines, built.map((x) => x.textContent)], () => {
+	return part("now", [contra, lines, built.map((x) => x.textContent), before], () => {
 		const box = el("div", "tb-now");
 		if (contra)
 			box.append(
@@ -511,6 +518,16 @@ function now(p: string, contra: Flag | undefined, lines: ActivityLine[]): HTMLEl
 				}),
 			);
 		box.append(...built);
+		// A run that outlived a reassignment: its line says it runs, not that
+		// whoever runs it no longer has the task.
+		for (const r of before)
+			box.append(
+				el(
+					"p",
+					"tb-detail-note",
+					`@${r.agent} sigue con una ejecución de antes de la reasignación`,
+				),
+			);
 		if (!box.childNodes.length)
 			box.append(el("p", "tb-detail-note", "Nadie está trabajando en esta tarea ahora."));
 		return small(section("Ahora", box), "según mensajes y trabajos · no cambia el estado");

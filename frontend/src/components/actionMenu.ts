@@ -223,8 +223,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 		vv?.addEventListener("resize", place);
 	}
 	// Every opening — anchored, a sheet or centred — says so on its button
-	// (A11Y-11). A popup type the caller set is kept (the board's legend
-	// opens a "dialog").
+	// (A11Y-11). A popup type the caller set is kept.
 	if (expands && !expands.hasAttribute("aria-haspopup"))
 		expands.setAttribute("aria-haspopup", "menu");
 	expands?.setAttribute("aria-expanded", "true");

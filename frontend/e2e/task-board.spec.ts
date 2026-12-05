@@ -71,7 +71,11 @@ test.describe("task board", () => {
 		expect(summaries() - before).toBe(1);
 	});
 
-	test("declared places the card; derived state is lines on it", async ({ app, backend, page }) => {
+	test("declared places the card; derived state is its one word", async ({
+		app,
+		backend,
+		page,
+	}) => {
 		await board(app, backend, page, () => {
 			backend.acpAgents
 				.find((a) => a.name === "dev")!
@@ -93,9 +97,8 @@ test.describe("task board", () => {
 				/Por hacer\s+3/,
 				/Terminado\s+2/,
 			]);
-			await expect(page.locator(".tb-goal-row").first()).toContainText("1/5 terminadas");
-			await expect(card(page, 21)).toContainText("◆ Login con OAuth");
-			await expect(card(page, 40)).toContainText("Sin objetivo");
+			await expect(page.locator(".tb-goal-row").first()).toContainText("1 de 5 terminadas");
+			await expect(page.locator(".tb-goal-row").nth(1)).toContainText("sin presupuesto");
 		} else {
 			await expect(page.locator(".tb-col-h")).toHaveText([
 				/Por hacer\s+3/,
@@ -104,35 +107,96 @@ test.describe("task board", () => {
 				/Terminado\s+2/,
 			]);
 			const lane = page.getByRole("region", { name: "Objetivo Login con OAuth" });
-			await expect(lane.locator(".tb-lane-h")).toContainText("1/5 terminadas");
-			await expect(lane.locator(".tb-lane-h")).toContainText("31/150 pedidos");
+			// One line: the goal, how far, its word (none: its tasks say it), its ⋯.
+			await expect(lane.locator(".tb-lane-h")).toHaveText(
+				/^◆ Login con OAuth #20\s*1 de 5 terminadas⋯$/,
+			);
 			await expect(
 				lane.getByRole("group", { name: "En progreso" }).locator(".tb-card"),
 			).toHaveCount(1);
 			await expect(
 				page.getByRole("region", { name: "Objetivo Optimización de CI" }).locator(".tb-lane-h"),
-			).toContainText("Presupuesto agotado 150/150");
+			).toContainText("sin presupuesto");
 			await expect(
 				page.getByRole("region", { name: "Tareas sin objetivo" }).locator(".tb-card"),
 			).toHaveCount(2);
 		}
-		await expect(card(page, 21)).toContainText(
-			"@dev trabajando en «Mejoras del backend» desde 10:11",
-		);
-		await expect(card(page, 21)).toContainText("trabajo ⎇ oauth-callback activo");
+		// One word per card, the first that applies (STA-15); none where the column says it.
+		const word = (id: number) => card(page, id).locator(".tb-word");
+		await expect(word(21)).toHaveText("trabajando");
+		await expect(word(21)).toHaveClass(/tone-busy/);
 		await expect(card(page, 21)).toContainText("↑ Alta");
-		await expect(card(page, 31)).toContainText(
-			"en cola para @dev — ocupado en «Mejoras del backend»",
+		await expect(word(22)).toHaveText("en cola");
+		await expect(word(23)).toHaveText("espera a #21");
+		await expect(word(23)).toHaveClass(/tone-off/);
+		// Blocked, waiting for something external, and asking: the question leads.
+		await expect(word(24)).toHaveText("espera tu respuesta");
+		await expect(word(24)).toHaveClass(/tone-warn/);
+		await expect(word(25)).toHaveText("terminada con actividad");
+		await expect(word(31)).toHaveText("en cola");
+		await expect(word(32)).toHaveText("ejecución interrumpida");
+		await expect(word(32)).toHaveClass(/tone-err/);
+		await expect(word(41)).toHaveText("espera tu aprobación");
+		await expect(word(40)).toHaveCount(0);
+		await expect(card(page, 40)).toContainText("@arq");
+		await expect(card(page, 24)).toHaveAccessibleName(
+			"#24 Registrar la app en el proveedor, Por hacer, espera tu respuesta, @arq, prioridad alta",
 		);
-		await expect(card(page, 23)).toContainText("Depende de #21 (en progreso)");
-		await expect(card(page, 24)).toContainText("Bloqueada: Falta el client secret");
-		await expect(card(page, 24)).toContainText("Espera algo externo: Alta de la app");
-		await expect(card(page, 25)).toContainText("Terminado, pero con trabajo activo");
-		await expect(card(page, 32)).toContainText("Presupuesto de la tarea agotado (40/40)");
-		await expect(card(page, 41)).toContainText("Espera tu aprobación");
-		await expect(card(page, 22)).not.toContainText("Espera tu aprobación");
-		// «Responder» and «Revisar» lead elsewhere; the rest is its ⋯, «Aprobar» and «Ampliar».
-		await expect(page.locator(".tb-scroll .tb-cta")).toHaveCount(2);
+		// What left the face is in the detail; a card's only button is its ⋯.
+		await expect(card(page, 21)).not.toContainText("oauth-callback");
+		await expect(page.locator(".tb-card .btn:not(.tb-kebab), .tb-scroll .tb-cta")).toHaveCount(0);
+	});
+
+	test("«Te esperan»: one row per thing, three shown, «Ver N más»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await board(app, backend, page);
+		const strip = page.getByRole("region", { name: "Te esperan" });
+		await expect(strip.locator(".psig-pill")).toHaveText("5");
+		const rows = strip.locator(".tb-wait-row");
+		await expect(rows).toHaveText([
+			// (the avatar's letter is in the text, hidden from the reader)
+			/^Registrar la app en el proveedor #24A@arq te hizo una preguntaResponder$/,
+			/^Contraste de los chips de estado #41U@ux la dejó lista · nadie más la revisaAprobar$/,
+			/^Dividir la suite e2e en shards #32la ejecución de Q@qa se cortóRevisar$/,
+		]);
+		const more = strip.locator(".tb-wait-more");
+		await expect(more).toHaveText("Ver 2 más");
+		await expect(more).toHaveAttribute("aria-expanded", "false");
+		await more.click();
+		await expect(rows).toHaveCount(5);
+		await expect(rows.nth(3)).toContainText("◆ Optimización de CI #30");
+		await expect(rows.nth(3)).toContainText("se gastaron los 150 pedidos del objetivo");
+		await expect(rows.nth(4)).toContainText("se gastaron los 40 pedidos de la tarea");
+		await expect(more).toHaveText("Ver menos");
+		await expect(more).toHaveAttribute("aria-expanded", "true");
+		await expect(more).toBeFocused();
+		await more.click();
+		await expect(rows).toHaveCount(3);
+		// The strip goes first, over the columns or the list.
+		const top = async (sel: string) => (await page.locator(sel).first().boundingBox())!.y;
+		expect(await top(".tb-wait")).toBeLessThan(await top(app.mobile ? ".tb-group-h" : ".tb-cols"));
+		// «Ampliar» opens the goal's budget.
+		await more.click();
+		await rows.nth(3).getByRole("button", { name: "Ampliar «Optimización de CI»" }).click();
+		await expect(
+			page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" }),
+		).toBeVisible();
+	});
+
+	test("nothing waits: no strip at all", async ({ app, backend, page }) => {
+		await board(app, backend, page, () => {
+			const t = (id: number) => backend.acpTasks.find((x) => x.id === id)!;
+			t(24).activity = [];
+			t(32).activity = [];
+			t(41).reviewer = "qa";
+			t(30).budget = { used: 1, limit: 150, exhausted: false };
+			t(32).taskBudget = { used: 1, limit: 40, exhausted: false };
+		});
+		await expect(page.locator(".tb-wait")).toHaveCount(0);
+		await expect(page.getByText("Te esperan")).toHaveCount(0);
 	});
 
 	test("live: frames move the card, add one, and a run never changes its column", async ({
@@ -166,17 +230,18 @@ test.describe("task board", () => {
 			task_id: 50,
 		});
 		backend.pushAcp({ type: "message", message: m });
-		await expect(card(page, 50)).toContainText(
-			"@arq trabajando en «Rediseño de UI/UX» desde 10:25",
-		);
+		const word = card(page, 50).locator(".tb-word");
+		await expect(word).toHaveText("trabajando");
 		await expect(inDoing(50)).toHaveCount(0);
-		// It asks: the line says it waits on the person, and Responder opens Pendientes.
+		// It asks: the word says it waits on the person, and «Te esperan» has a row for it.
 		const q = { id: 71, agent: "arq", message_id: 950, request: "{}", state: "open" };
 		backend.pushAcp({ type: "question", question: { ...q, created_at: at(1510) } });
-		await expect(card(page, 50).locator(".tb-act")).toHaveText([/espera tu respuesta/]);
+		await expect(word).toHaveText("espera tu respuesta");
+		await expect(page.locator('.tb-wait-row[data-row="wait:question:71"]')).toBeAttached();
 		backend.pushAcp({ type: "question", question: { ...q, state: "answered" } });
 		backend.updateAcpMessage(950, { state: "done", finished_at: at(1600) });
-		await expect(card(page, 50).locator(".tb-act")).toHaveCount(0);
+		await expect(word).toHaveCount(0);
+		await expect(page.locator('.tb-wait-row[data-row="wait:question:71"]')).toHaveCount(0);
 		// All of it from the frames: not one more read of the board.
 		expect(reads(backend)).toBe(before);
 	});
@@ -189,7 +254,7 @@ test.describe("task board", () => {
 		await expect(page.locator('.tb-card[data-kept="1"]')).toHaveCount(1);
 	});
 
-	test("«Revisar» opens the interruption's review; «Responder», Pendientes", async ({
+	test("«Te esperan»: «Revisar» opens the interruption's review; «Responder», Pendientes", async ({
 		app,
 		backend,
 		page,
@@ -210,13 +275,12 @@ test.describe("task board", () => {
 		await app.login("alice", BOARD);
 		// The interruption and the task waiting for the person's approval (R-B: in the badge).
 		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("2");
-		await card(page, 32)
-			.getByRole("button", { name: /^Revisar/ })
-			.click();
+		const strip = page.locator(".tb-wait");
+		await strip.getByRole("button", { name: "Revisar «Dividir la suite e2e en shards»" }).click();
 		await expect(page.locator(".acp-review-card")).toContainText(cut.body);
 		await page.keyboard.press("Escape");
-		await card(page, 24)
-			.getByRole("button", { name: /^Responder/ })
+		await strip
+			.getByRole("button", { name: "Responder «Registrar la app en el proveedor»" })
 			.click();
 		await expect(page.locator(".acp-inbox-card")).toBeVisible();
 	});
@@ -306,19 +370,8 @@ test.describe("task board", () => {
 		await page.getByRole("button", { name: "Ver terminadas anteriores" }).click();
 		await expect(card(page, 33)).toBeVisible();
 		await expect(done).toHaveText(/Terminado\s+2$/);
-		await expect(goal).toContainText("1/5 terminadas");
+		await expect(goal).toContainText("1 de 5 terminadas");
 		await expect(page.getByRole("button", { name: "Ver terminadas anteriores" })).toHaveCount(0);
-	});
-
-	test("«Cómo se lee» opens and gives the focus back", async ({ app, backend, page }) => {
-		await board(app, backend, page);
-		const btn = page.getByRole("button", { name: "Cómo se lee el tablero" });
-		await btn.click();
-		const dlg = page.getByRole("dialog", { name: "Cómo se lee el tablero" });
-		await expect(dlg).toContainText("Nunca mueven la tarea de lugar");
-		await dlg.getByRole("button", { name: "Entendido" }).click();
-		await expect(dlg).toBeHidden();
-		await expect(btn).toBeFocused();
 	});
 
 	test("an archived project's board does not pretend", async ({ app, backend, page }) => {
