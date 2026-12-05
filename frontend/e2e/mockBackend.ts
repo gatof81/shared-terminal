@@ -3085,10 +3085,11 @@ export class MockBackend {
 					{ path: "references/rules.md", size: 2100, script: false, text: true },
 					...(withScripts
 						? [
+								{ path: "assets/config.json", size: 300, script: false, text: false },
 								{ path: "scripts/snapshot.mjs", size: 3400, script: true, text: false },
 								{ path: "scripts/story.mjs", size: 2800, script: true, text: false },
 							]
-						: []),
+						: [{ path: "LICENSE.txt", size: 1100, script: false, text: false }]),
 				];
 				const review = {
 					name: skillName,

@@ -3,9 +3,11 @@
  * skills as they are on its disk (backend acp/agentSkills.ts), in three groups
  * by origin; «Ver» (SKILL.md and its files, read-only), «Quitar…» (only its
  * own) and «Instalar skill…» in two steps — the origin pinned to a commit,
- * then the review (`dryRun`: nothing is written) and the install. The safe
- * choice is the default (only the text); scripts need a confirmation that
- * names them and asks for the skill's name (DEC-2, CMP-23).
+ * then the review (`dryRun`: nothing is written) and the install. A skill
+ * without scripts installs whole, with nothing to choose; with scripts the
+ * safe choice is the default (only the text, naming what it leaves out) and
+ * «Todo» needs a confirmation that names them and asks for the skill's name
+ * (DEC-2, CMP-23).
  *
  * Everything happens inside the tab's panel (a list, a skill, a step), so the
  * dialog keeps one layer and the terminal its box (INV-1).
@@ -696,8 +698,10 @@ async function review(name: string, v: Extract<View, { kind: "form" }>): Promise
 			kind: "review",
 			form,
 			review: r,
-			// The safe choice by default; with nothing but text there is nothing to choose.
-			include: r.runsCommands ? null : "text",
+			// Nothing executable to set apart ⇒ the whole skill (a LICENSE.txt, a
+			// .json are part of it); with scripts, the safe choice by default.
+			// runsCommands puts SKILL.md among the scripts, so it never lands here.
+			include: r.scripts.length === 0 ? "all" : r.runsCommands ? null : "text",
 			busy: false,
 			problem: null,
 		};
@@ -784,7 +788,12 @@ function reviewView(
 		box.append(warn);
 		const fs = el("fieldset", "skill-choice");
 		fs.append(el("legend", undefined, "Qué instalar"));
-		const opt = (value: "text" | "all", label: string, disabled: string | null): HTMLElement => {
+		const opt = (
+			value: "text" | "all",
+			label: string,
+			disabled: string | null,
+			note: string | null = null,
+		): HTMLElement => {
 			const lab = el("label", "skill-radio");
 			const input = el("input");
 			input.type = "radio";
@@ -801,11 +810,12 @@ function reviewView(
 					?.focus();
 			});
 			lab.append(input, el("span", undefined, label));
-			if (disabled) {
-				const why = el("span", "skill-radio-why", disabled);
-				why.id = `skill-include-${value}-why`;
-				input.setAttribute("aria-describedby", why.id);
-				lab.append(why);
+			const why = disabled ?? note;
+			if (why) {
+				const line = el("span", "skill-radio-why", why);
+				line.id = `skill-include-${value}-why`;
+				input.setAttribute("aria-describedby", line.id);
+				lab.append(line);
 			}
 			return lab;
 		};
@@ -816,6 +826,7 @@ function reviewView(
 				r.runsCommands
 					? "Su SKILL.md ejecuta comandos al cargarse: no hay una versión solo texto."
 					: null,
+				leftOut(r.files),
 			),
 			opt("all", `Todo, incluidos ${n === 1 ? "el script" : `los ${n} scripts`}`, null),
 		);
@@ -855,6 +866,17 @@ function reviewView(
 	bar.append(back, go);
 	box.append(bar);
 	return box;
+}
+
+const LEFT_OUT_SHOWN = 5;
+
+/** What «Solo el texto» does not install (the backend's own `text` mark), by name. */
+function leftOut(files: SkillReview["files"]): string | null {
+	const out = files.filter((f) => !f.text).map((f) => f.path);
+	if (out.length === 0) return null;
+	const shown = out.slice(0, LEFT_OUT_SHOWN).join(", ");
+	const more = out.length - LEFT_OUT_SHOWN;
+	return `No se instalan: ${shown}${more > 0 ? ` y ${more} más` : ""}.`;
 }
 
 async function install(
