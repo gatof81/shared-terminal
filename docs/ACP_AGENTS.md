@@ -77,6 +77,26 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   `PROTOCOL`), and a resumed session whose file names another one (or none: a session from before
   4A) gets the current text once, as a second `[st-protocolo]` block of its next prompt; the mark is
   written when that prompt is answered.
+- **The agent's instructions (`~/.claude/CLAUDE.md`, #938) are not the system prompt**: Claude Code
+  re-reads its CLAUDE.md files at every session start, a resume included, and adds a file that
+  changed since to the conversation once (an `instructions` attachment, `changed: true`,
+  `reason: "session_start"`); an OPEN session re-reads nothing (verified 2026-12-05 against
+  claude-agent-acp 0.108.0 / Claude Code 2.1.326, for the user file and a project one: the new text
+  arrives once, the context is kept, a later resume with nothing changed adds nothing). So the
+  runner sends no text of its own: each session file records `instructions` (the hash of
+  `~/.claude/CLAUDE.md` the session was opened with), and a slot about to run the next message of
+  the session it has open closes and resumes it when the file changed since — idle, never with an
+  open task (the change then waits for a later message) — in a conversation or a work alike. A
+  failed resume is the usual "cannot open the session" path; the session file stays.
+- `GET`/`PUT /api/acp/agents/:name/instructions` (owner only): read and written INSIDE the agent's
+  container by fixed scripts (`acp/agentDisk.ts`; the write is Files' own script, #895, with
+  `workspace/.st/claude-state` as its root). `GET` → `{exists, content, sha256, size, truncated,
+  editable}`; past 1 MiB (or not UTF-8) the first MiB is shown and `editable: false`. `PUT {content,
+  baseHash}` (`baseHash` = the `sha256` read, `null` = there was no file) → `{sha256, size}`, or
+  `409 stale {sha256}` when the file changed meanwhile, `409 not-a-file` for a symlink or anything
+  but a regular file, `409 unavailable` when the state directory is missing or not itself,
+  `409 session-not-running`, `413 too-large`, `503 outcome-unknown` (re-read before deciding).
+  Saving never touches a running message: it takes effect from the next message of each topic.
 - `PROTOCOL` carries only the short classification rule (direct / goal with tasks / plan with one
   initial approval of the scope; the person's explicit instructions win); the procedure is the skill.
 
