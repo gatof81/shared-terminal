@@ -516,6 +516,54 @@ describe("runner: shared skills and the protocol of a resumed session (4A)", () 
 	}, 60_000);
 });
 
+describe("runner: the agent's instructions changed (~/.claude/CLAUDE.md, #938)", () => {
+	const instructions = () => path.join(tmp, "rc", "home", ".claude", "CLAUDE.md");
+	const session = () => {
+		const { sessionId } = JSON.parse(
+			readFileSync(path.join(stateOf("rc"), "conv", `${A}.json`), "utf8"),
+		) as { sessionId: string };
+		return JSON.parse(
+			readFileSync(path.join(stateOf("rc"), "test-agent", `session-${sessionId}.json`), "utf8"),
+		) as { instructionsDelivered?: number };
+	};
+	const delivered = () => session().instructionsDelivered ?? 0;
+	const reopened = () =>
+		((logs.get("rc") ?? "").match(/instructions changed: reopened/g) ?? []).length;
+
+	it("the next message of the open session gets the change once, in the same session (context kept)", async () => {
+		const first = await settled((await post("rc", "antes del cambio", A)).id);
+		const [d0, r0] = [delivered(), reopened()];
+		writeFileSync(instructions(), "# Instrucciones\n\nNuevas.\n");
+		const next = await settled((await post("rc", "después del cambio", A)).id);
+		expect(next.state).toBe("done");
+		expect(count(next)).toBe(count(first) + 1); // the same ACP session, its history kept
+		expect([delivered(), reopened()]).toEqual([d0 + 1, r0 + 1]);
+		// Once: the next message, with nothing changed, runs in the open session.
+		const again = await settled((await post("rc", "sin cambios", A)).id);
+		expect(count(again)).toBe(count(next) + 1);
+		expect([delivered(), reopened()]).toEqual([d0 + 1, r0 + 1]);
+	}, 60_000);
+
+	it("never with an open task: the session stays as it is until the task ends", async () => {
+		const pers = await settled((await post("rc", "persistente 12: consultá a @rd: tarde", A)).id);
+		expect(pers.state).toBe("done");
+		const [d0, r0] = [delivered(), reopened()];
+		writeFileSync(instructions(), "# Instrucciones\n\nOtra vez.\n");
+		const held = await settled((await post("rc", "con la tarea abierta", A)).id);
+		expect(held.state).toBe("done");
+		expect([delivered(), reopened()]).toEqual([d0, r0]);
+		// The task ended: the next message reopens and gets it.
+		const ended = (logs.get("rc") ?? "").split("-> completed").length;
+		await until(
+			"the task ended",
+			() => (logs.get("rc") ?? "").split("-> completed").length > ended,
+		);
+		const after = await settled((await post("rc", "tarea terminada", A)).id);
+		expect(count(after)).toBe(count(held) + 1);
+		expect([delivered(), reopened()]).toEqual([d0 + 1, r0 + 1]);
+	}, 60_000);
+});
+
 describe("runner: interchangeable slots, conversations in parallel (4.5)", () => {
 	const state = (f: string) => JSON.parse(readFileSync(path.join(stateOf("rp"), f), "utf8"));
 	const start = (slot: number) => startRunner("rp", slot);

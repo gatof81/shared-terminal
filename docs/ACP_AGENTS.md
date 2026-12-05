@@ -77,6 +77,56 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   `PROTOCOL`), and a resumed session whose file names another one (or none: a session from before
   4A) gets the current text once, as a second `[st-protocolo]` block of its next prompt; the mark is
   written when that prompt is answered.
+- **The agent's instructions (`~/.claude/CLAUDE.md`, #938) are not the system prompt**: Claude Code
+  re-reads its CLAUDE.md files at every session start, a resume included, and adds a file that
+  changed since to the conversation once (an `instructions` attachment, `changed: true`,
+  `reason: "session_start"`); an OPEN session re-reads nothing (verified 2026-12-05 against
+  claude-agent-acp 0.108.0 / Claude Code 2.1.326, for the user file and a project one: the new text
+  arrives once, the context is kept, a later resume with nothing changed adds nothing). So the
+  runner sends no text of its own: each session file records `instructions` (the hash of
+  `~/.claude/CLAUDE.md` the session was opened with), and a slot about to run the next message of
+  the session it has open closes and resumes it when the file changed since — idle, never with an
+  open task (the change then waits for a later message) — in a conversation or a work alike. A
+  failed resume is the usual "cannot open the session" path; the session file stays.
+- `GET`/`PUT /api/acp/agents/:name/instructions` (owner only): read and written INSIDE the agent's
+  container by fixed scripts (`acp/agentDisk.ts`; the write is Files' own script, #895, with
+  `workspace/.st/claude-state` as its root). `GET` → `{exists, content, sha256, size, truncated,
+  editable}`; past 1 MiB (or not UTF-8) the first MiB is shown and `editable: false`. `PUT {content,
+  baseHash}` (`baseHash` = the `sha256` read, `null` = there was no file) → `{sha256, size}`, or
+  `409 stale {sha256}` when the file changed meanwhile, `409 not-a-file` for a symlink or anything
+  but a regular file, `409 unavailable` when the state directory is missing or not itself,
+  `409 session-not-running`, `413 too-large`, `503 outcome-unknown` (re-read before deciding).
+  Saving never touches a running message: it takes effect from the next message of each topic.
+- **Skills from the UI (#938, `acp/agentSkills.ts` + `acp/skillsScript.ts`, owner only, inside the
+  agent's container as `developer`)**:
+  - `GET /api/acp/agents/:name/skills` → `{skills: [{name, origin: shared|own|project, source?,
+    description, disableModelInvocation, runsCommands, hasScripts, files, filesTruncated,
+    symlink?}]}`, read from the disk (`~/.claude/skills`: `.st-managed` = shared, else own;
+    `workspace/.claude/skills` = the project's). `source` = the `.st-source.json` an install wrote (with `onBranch`: true, or null when it could
+    not be proved at install time — the UI says «sin verificar»).
+    `GET …/skills/:skill?origin=own|shared|project` → `{skillMd, skillMdTruncated, files}` («Ver»).
+  - `POST …/skills {repo, commit, path, include: "text"|"all", dryRun?}`: `repo` only
+    `https://github.com/<owner>/<repo>`, `commit` 40 hex, `path` plain segments (none = the repo's
+    root); the skill's name is the last segment. `dryRun` → the review (`files` with size, script
+    and text marks, `scripts`, `skillMd`, `totalBytes`, `exists`); else 201 with `installed`.
+    Partial fetch of that one commit, no checkout, nothing of the repo runs, own git configuration
+    only (no hooks, no submodules, https only, no redirects). Refused whole: a symlink or a
+    submodule in the folder, a file named `.st-managed`/`.st-source.json`, no `SKILL.md`, more than
+    300 files, a file over 2 MiB or 10 MiB in all (422 with the code), a folder that is not in the
+    commit (404), an existing skill of that name (409 `exists`: never replaced — update = remove and
+    install the new commit), a download that failed (502), a commit on no branch or tag of that repo
+    (422 `not-in-repo`: GitHub serves any commit of the repo's fork network by id, so one only a
+    fork has would show the original as its origin; the review says `onBranch: false`, and `null`
+    when the history was too big to tell), the name of a shared skill the runtime ships
+    (400 `reserved-name`). `text` copies only `.md` and images;
+    a SKILL.md that runs commands itself (`hooks` in its header, `!` + a command in backticks, or a
+    fenced block opened with ```` ```! ````: Claude Code runs both forms when the skill loads)
+    is a script and `text` refuses it (422 `runs-commands`). Built beside the destination and
+    renamed into place (`RENAME_NOREPLACE`); only `~/.claude/skills/<name>` is ever written.
+  - Every skills route: 30 calls a minute per caller (`ACP_SKILLS_PER_MINUTE`; each is a docker
+    exec), one install at a time per agent (409 `busy`).
+  - `DELETE …/skills/:skill`: only an own one (a shared one is 409 `shared`; a link is unlinked,
+    never what it points at; the project's are changed in the repo).
 - `PROTOCOL` carries only the short classification rule (direct / goal with tasks / plan with one
   initial approval of the scope; the person's explicit instructions win); the procedure is the skill.
 
@@ -822,6 +872,15 @@ Owner only (an agent's credential gets 403). Design: #141 `search.md`; contract 
   project's archive too), and nothing re-pins. Changes go out as `{type: "conversation"}`.
 - **A link to a message** opens the topic with `feed?around=<id>`: the message and up to 50 on each side,
   plus `page: {older, newer}`; `feed?after=<id>` reads forward from there.
+
+## 4g. Message templates (#938, v42)
+
+The person's reusable texts for the composer (`acp/messageTemplates.ts`). Owner cookie only (an agent token gets 403 `owner-only`; another owner's id is 404).
+
+- `GET /api/acp/message-templates` → `{templates: [{id, name, body, projectId, projectName, projectArchived, uses, createdAt, updatedAt}], limit: 100}`, most used first. `projectId` null = every project; the composer shows the topic's project's ones, then the global ones.
+- `POST /message-templates {name, body, projectId?}` → 201. `PATCH /message-templates/:id {name?, body?, projectId?}`. `DELETE /message-templates/:id` → 204. `POST /message-templates/:id/use` → `{uses}` (one insertion from the composer).
+- Name trimmed, 1–60 characters, one line, unique per owner and scope (409 `name-taken`); body 1–8000 characters; a project must be the owner's and live (404 `project-not-found`); 100 per owner (409 `limit-reached`), decided in the INSERT. A template whose project was archived stays (`projectArchived: true`) and keeps its scope when edited.
+- No variables: `‹…›` is plain text the composer selects.
 
 ## 4e. Shared files (#894 R-C, v35)
 
