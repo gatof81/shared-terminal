@@ -190,6 +190,52 @@ test.describe("message templates", () => {
 		expect(backend.messageTemplates.map((t) => t.name)).not.toContain("Resumen del día (copia)");
 	});
 
+	test("the list's keys: ↑↓ keep the focus in the field, Tab inserts, Ctrl+Z undoes it", async ({
+		app,
+		page,
+	}) => {
+		const { input, list } = await openTopic(page, app);
+		await input.click();
+		await input.pressSequentially("/");
+		const opts = list.locator("[role=option]");
+		await expect(opts.first()).toHaveAttribute("aria-selected", "true");
+		await input.press("ArrowDown");
+		await expect(opts.nth(1)).toHaveAttribute("aria-selected", "true");
+		await expect(input).toHaveAttribute(
+			"aria-activedescendant",
+			(await opts.nth(1).getAttribute("id"))!,
+		);
+		await input.press("ArrowUp");
+		await input.press("ArrowUp");
+		await expect(opts.nth(2)).toHaveAttribute("aria-selected", "true");
+		await expect(input).toBeFocused();
+		await input.press("Tab");
+		await expect(input).toHaveValue("Contame qué hiciste hoy y qué te falta.");
+		await expect(input).toBeFocused();
+		await input.press("ControlOrMeta+z");
+		await expect(input).toHaveValue("/");
+	});
+
+	test("editing a template deleted elsewhere: it says so and the row leaves the list", async ({
+		app,
+		page,
+		backend,
+	}) => {
+		await app.login("alice");
+		await app.appMenu("templates");
+		await page.locator("#tpl-tab-message").click();
+		const rows = page.locator("#tpl-panel-message .mt-row");
+		await expect(rows).toHaveCount(3);
+		await rows.first().locator(".mt-open").click();
+		const editor = page.locator(".mt-editor .modal-card");
+		await editor.getByLabel("Nombre").fill("Otro nombre");
+		backend.messageTemplates = backend.messageTemplates.filter((t) => t.name !== "Resumen del día");
+		await editor.getByRole("button", { name: "Guardar" }).click();
+		await expect(editor.getByText("La plantilla ya no existe.")).toBeVisible();
+		await expect(editor.getByRole("button", { name: "Guardar" })).toBeHidden();
+		await expect(rows).toHaveCount(2);
+	});
+
 	test("empty: the page says how to create one", async ({ app, page, backend }) => {
 		backend.messageTemplates = [];
 		await app.login("alice");

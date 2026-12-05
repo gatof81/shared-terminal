@@ -114,9 +114,9 @@ function saveError(err: unknown): { field?: "name" | "body"; text: string } {
 		return {
 			text: `Ya hay ${TEMPLATES_MAX} plantillas de mensaje: eliminá alguna para guardar otra.`,
 		};
-	if (code === "project-not-found")
+	if (code === "project-not-found" || code === "invalid-project")
 		return { text: "Ese proyecto ya no existe. Elegí otro alcance." };
-	if (code === "not-found") return { text: "La plantilla ya no existe." };
+	if (code === "template-not-found") return { text: "La plantilla ya no existe." };
 	return { text: "No se pudo guardar la plantilla. Volvé a intentar." };
 }
 
@@ -292,6 +292,13 @@ export function openTemplateEditor(o: EditorOptions): void {
 		} catch (err) {
 			saving = false;
 			const e = saveError(err);
+			// Deleted elsewhere (another tab, another device): it leaves the list;
+			// saving again could never work. The text written stays in the editor.
+			if (editing && (err as { code?: string }).code === "template-not-found") {
+				cache = (cache ?? []).filter((x) => x.id !== editing.id);
+				changed();
+				save.hidden = true;
+			}
 			paint(e);
 			if (e.field === "name") name.focus();
 			else if (e.field === "body") text.focus();
