@@ -118,7 +118,8 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
     fork has would show the original as its origin; the review says `onBranch: false`, and `null`
     when the history was too big to tell), the name of a shared skill the runtime ships
     (400 `reserved-name`). `text` copies only `.md` and images;
-    a SKILL.md that runs commands itself (`hooks` in its header, or `!` + a command in backticks)
+    a SKILL.md that runs commands itself (`hooks` in its header, `!` + a command in backticks, or a
+    fenced block opened with ```` ```! ````: Claude Code runs both forms when the skill loads)
     is a script and `text` refuses it (422 `runs-commands`). Built beside the destination and
     renamed into place (`RENAME_NOREPLACE`); only `~/.claude/skills/<name>` is ever written.
   - Every skills route: 30 calls a minute per caller (`ACP_SKILLS_PER_MINUTE`; each is a docker

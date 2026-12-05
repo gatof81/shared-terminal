@@ -102,9 +102,13 @@ def frontmatter(text):
     return meta
 
 # What makes Claude Code run something from SKILL.md itself, text or not: a
-# \`hooks\` key in its header, and \`!\`command\`\` (dynamic context: run before
-# the skill reaches the model). Such a SKILL.md counts as a script.
-INJECT_RE = re.compile(r"!\`[^\`\n]+\`")
+# hooks key in its header, and dynamic context — run before the skill reaches
+# the model, whether inline (an exclamation mark then a command in backticks)
+# or as a fenced block whose opening fence is followed by an exclamation mark
+# (both verified to run with Claude Code 2.1.326, 2026-12-05; a tilde fence
+# is counted too, unverified, at worst a false "script"). Such a SKILL.md
+# counts as a script.
+INJECT_RE = re.compile(r"!\`[^\`\n]+\`|^[ \t]*(?:\`{3,}|~{3,})!", re.MULTILINE)
 
 def skill_meta(md_bytes):
     text = md_bytes.decode("utf-8", "replace")
