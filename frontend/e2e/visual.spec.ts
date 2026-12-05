@@ -471,8 +471,8 @@ test.describe("visual", () => {
 		backend.enableTasks();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
 		await expect(page.locator(".tb-card")).toHaveCount(10);
-		// The rail's works and topics, and the titles the cards name, are read.
-		await expect(page.locator(".tb-card", { hasText: "Mejoras del backend" })).toHaveCount(1);
+		// «Te esperan», folded at three, over the columns.
+		await expect(page.locator(".tb-wait-row")).toHaveCount(3);
 		await shot(page, "task-board");
 	});
 
@@ -511,7 +511,7 @@ test.describe("visual", () => {
 	test("a card's menu", async ({ app, backend, page }) => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
-		await expect(page.locator(".tb-card", { hasText: "Mejoras del backend" })).toHaveCount(1);
+		await expect(page.locator(".tb-wait-row")).toHaveCount(3);
 		await page.getByRole("button", { name: /^Acciones de #21/ }).click();
 		await expect(page.locator(".action-menu")).toBeVisible();
 		await shot(page, "task-menu");
