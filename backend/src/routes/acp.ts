@@ -21,6 +21,7 @@ import { pipeline } from "node:stream/promises";
 import express, { type NextFunction, type Request, type Response, Router } from "express";
 import rateLimit from "express-rate-limit";
 import multer from "multer";
+import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
 import {
 	type AcpAgents,
 	AGENT_NAME_RE,
@@ -78,6 +79,7 @@ import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
 import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
 import { logger } from "../logger.js";
+import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 /** How long an idle runner's claim waits for work (below the runner's 30 s API timeout). */
@@ -135,6 +137,13 @@ function libraryFilterOf(q: Record<string, unknown>): LibraryFilter | null {
 	if (deleted === "1") f.deleted = true;
 	return f;
 }
+// The instructions editor's JSON body: 1 MiB of UTF-8 may grow up to 6× as
+// JSON escapes (\u0001), as Files' write (routes/files.ts).
+const INSTRUCTIONS_BODY_LIMIT = 7 * WRITE_MAX_BYTES;
+// A JSON string may carry a lone surrogate, which no UTF-8 encodes: refused
+// rather than silently written as U+FFFD (as routes/files.ts).
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 /** Recipients of one post (`to` as a list). */
 const MAX_RECIPIENTS = 16;
 
@@ -150,13 +159,22 @@ declare module "express-serve-static-core" {
 	}
 }
 
-export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedStore): Router {
+export function buildAcpRouter(
+	acp: AcpAgents,
+	works: AcpWorks,
+	shared?: SharedStore,
+	disk?: AgentDisk,
+): Router {
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
 	const secrets = new ProjectSecrets();
 	const search = new AcpSearch(acp);
 	const metrics = new AcpMetrics();
+	// The instructions editor's body (≤ 1 MiB of UTF-8) is larger than a
+	// message's: its own parser first (Files' limit, routes/files.ts); the
+	// general one then skips a body already parsed.
+	router.use("/agents/:name/instructions", express.json({ limit: INSTRUCTIONS_BODY_LIMIT }));
 	router.use(express.json({ limit: acp.config.maxMessageBytes + 64 * 1024 }));
 
 	// Bearer acp1.* ⇒ agent; anything else ⇒ the cookie session.
@@ -1104,6 +1122,52 @@ export function buildAcpRouter(acp: AcpAgents, works: AcpWorks, shared?: SharedS
 					? "not-editable"
 					: "not-pending",
 			);
+		}),
+	);
+
+	// ── The agent's instructions (Release 5, #938) ──────────────────────────
+	// ~/.claude/CLAUDE.md read and written inside the agent's container
+	// (acp/agentDisk.ts). Owner only; a stopped session is 409
+	// `session-not-running`; a write carries the sha256 it was read with
+	// (`baseHash`, null = there was no file) and gets 409 `stale` with the
+	// current one when the file changed meanwhile.
+
+	const diskRoute = (
+		fn: (agent: AgentRow, d: AgentDisk, req: Request, res: Response) => Promise<void>,
+	) =>
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			if (!disk) return void res.status(503).json({ error: "unavailable" });
+			const agent = await acp.byName(owner, req.params.name);
+			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
+			try {
+				await fn(agent, disk, req, res);
+			} catch (err) {
+				if (!(err instanceof AgentDiskError)) throw err;
+				res.status(err.status).json({ error: err.code, ...err.detail });
+			}
+		});
+	router.get(
+		"/agents/:name/instructions",
+		diskRoute(async (agent, d, _req, res) => {
+			res.json(await d.readInstructions(agent));
+		}),
+	);
+	router.put(
+		"/agents/:name/instructions",
+		diskRoute(async (agent, d, req, res) => {
+			const body = (req.body ?? {}) as { content?: unknown; baseHash?: unknown };
+			if (typeof body.content !== "string" || LONE_SURROGATE_RE.test(body.content))
+				return void res.status(400).json({ error: "content must be a UTF-8 string" });
+			const baseHash = body.baseHash;
+			if (baseHash !== null && (typeof baseHash !== "string" || !/^[0-9a-f]{64}$/.test(baseHash)))
+				return void res.status(400).json({ error: "baseHash must be a sha256 or null" });
+			const content = Buffer.from(body.content, "utf8");
+			if (content.length > WRITE_MAX_BYTES)
+				return void res.status(413).json({ error: "too-large" });
+			res.json(await d.writeInstructions(agent, content, baseHash));
 		}),
 	);
 

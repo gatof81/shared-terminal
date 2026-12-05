@@ -12,6 +12,7 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { WebSocketServer } from "ws";
+import { AgentDisk } from "./acp/agentDisk.js";
 import { AcpAgents, acpConfigFromEnv } from "./acp/agents.js";
 import { startAcpPush } from "./acp/push.js";
 import { SharedStore } from "./acp/shared.js";
@@ -363,6 +364,7 @@ app.use(
 		acpAgents,
 		new AcpWorks(acpAgents.config, docker),
 		SharedStore.fromEnv(WORKSPACE_ROOT),
+		new AgentDisk(docker),
 	),
 );
 app.use(

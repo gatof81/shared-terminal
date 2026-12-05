@@ -392,8 +392,18 @@ export function containerRoot(work: string | undefined): string {
 }
 
 type Exec = Pick<DockerManager, "execCapture">;
-/** Where a write goes: the session, its container and, for a work, the work's id. */
-export type WriteTarget = { docker: Exec; sessionId: string; containerId: string; work?: string };
+/**
+ * Where a write goes: the session, its container and, for a work, the work's
+ * id. `root`: another container-side directory (an agent's Claude state,
+ * acp/agentDisk.ts) — a fixed path of the backend's, never a client's.
+ */
+export type WriteTarget = {
+	docker: Exec;
+	sessionId: string;
+	containerId: string;
+	work?: string;
+	root?: string;
+};
 
 async function runScript(
 	t: WriteTarget,
@@ -409,7 +419,7 @@ async function runScript(
 			"-c",
 			FS_WRITE_SCRIPT,
 			args[0] as string,
-			containerRoot(t.work),
+			t.root ?? containerRoot(t.work),
 			...args.slice(1),
 		],
 		{

@@ -66,6 +66,10 @@
 // session and is refused with -32002 (a session that dies again on reopen).
 // Attachments the header lists (« · adjuntos: …») show in that context too,
 // each with its size as read from disk.
+// Like Claude Code, every session start (new or resume) reads
+// ~/.claude/CLAUDE.md, and a resume whose file changed since the session last
+// read it counts one delivery in the session's file (`instructionsDelivered`);
+// an open session reads nothing.
 // A prompt block starting with "[st-protocolo]" (the runner's protocol update
 // for a resumed session) is counted in the session's file (`protocolUpdates`)
 // and left out of the message.
@@ -95,6 +99,13 @@ if (process.argv.includes("--login")) {
 	wf(CREDS, JSON.stringify({ test: true, at: new Date().toISOString() }), { mode: 0o600 });
 	console.log("Login de prueba completo: credenciales guardadas en ~/.claude.");
 	process.exit(0);
+}
+function instructionsHash() {
+	try {
+		return createHash("sha256").update(readFileSync(`${process.env.HOME}/.claude/CLAUDE.md`)).digest("hex");
+	} catch {
+		return "none";
+	}
 }
 const DIR = `${process.env.RUNNER_STATE ?? `${process.env.HOME}/.st-test-agent`}/test-agent`;
 // One file per session: the adapters of an agent's slots share this directory,
@@ -490,7 +501,7 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 		else if (method === "session/new") {
 			const sessionId = randomUUID();
 			load(params, sessionId);
-			sessions[sessionId] = { prompts: 0 };
+			sessions[sessionId] = { prompts: 0, instructions: instructionsHash() };
 			save();
 			result = { sessionId, configOptions: configOptions(sessions[sessionId]) };
 		} else if (method === "session/resume") {
@@ -498,7 +509,14 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 			// Like the real adapter: reloading restarts the session — what it left running stops.
 			unload(params.sessionId);
 			load(params, params.sessionId);
-			result = { configOptions: configOptions(sessions[params.sessionId]) };
+			const s = sessions[params.sessionId];
+			const h = instructionsHash();
+			if (s.instructions !== h) {
+				s.instructions = h;
+				s.instructionsDelivered = (s.instructionsDelivered ?? 0) + 1;
+				save();
+			}
+			result = { configOptions: configOptions(s) };
 		} else if (method === "session/close") {
 			unload(params.sessionId);
 			loaded.delete(params.sessionId);
