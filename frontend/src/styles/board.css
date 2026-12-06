@@ -282,9 +282,10 @@
 .tb-card-line > .tb-word {
   flex-shrink: 1;
   min-width: 0;
+  /* Same box as a chip on one line (1.25rem, line-height 1); only taller
+     when it wraps. */
   height: auto;
   min-height: 1.25rem;
-  line-height: var(--lh-ui);
   white-space: normal;
 }
 .tb-card-line > .tb-id {
