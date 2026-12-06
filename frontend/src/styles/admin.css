@@ -689,4 +689,10 @@
     grid-column: 1;
     grid-row: auto;
   }
+  /* Five lines to start on a phone (it grows with resize): at 360 px and
+     125 %, eight pushed «Insertar campo ‹…›» and the counter under the fold. */
+  .modal-field textarea.mt-editor-text {
+    height: calc(5 * 1.45em + 1rem);
+    min-height: calc(5 * 1.45em + 1rem);
+  }
 }

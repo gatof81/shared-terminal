@@ -382,15 +382,19 @@
   margin: 0;
   color: var(--c-muted);
 }
-/* The step's buttons stay at the bottom of the panel while the review scrolls. */
+/* The step's buttons stay at the bottom of the panel while the review scrolls.
+   Sticky stops at the scroller's padding (.agent-disk's --s-4 at the bottom),
+   which left a strip where the list showed under the foot: the foot goes
+   down over that padding (bottom and margin) and fills it with its own. */
 .skill-actions {
   position: sticky;
-  bottom: 0;
+  bottom: calc(-1 * var(--s-4));
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--s-2);
-  padding: var(--s-2) 0;
+  margin-bottom: calc(-1 * var(--s-4));
+  padding: var(--s-2) 0 calc(var(--s-2) + var(--s-4));
   border-top: 1px solid var(--c-border);
   background: var(--c-surface);
 }
@@ -421,7 +425,7 @@
     min-height: 44px;
   }
   .skill-actions {
-    padding-bottom: calc(var(--s-2) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--s-2) + var(--s-4) + env(safe-area-inset-bottom));
   }
   /* «Instalar skill…» goes to the foot, across, in reach of the thumb. */
   .skill-install-head {
