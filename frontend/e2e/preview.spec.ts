@@ -108,6 +108,73 @@ test.describe("preview", () => {
 		await expect(dialog.locator("#ports-modal-cancel")).toHaveClass(/dialog-cancel/);
 	});
 
+	test("the dialog: the help folds behind «Más ▸», < 1024 is said only when typed; a phone gets one card per port", async ({
+		app,
+		backend,
+		page,
+		isMobile,
+	}) => {
+		setup(backend, [{ container: 3000, public: false }]);
+		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await page.locator("#session-menu-btn").click();
+		await page.getByRole("menuitem", { name: /Puertos expuestos/ }).click();
+		const dialog = page.locator("#ports-modal");
+		const row = dialog.locator(".ports-modal-row");
+		await expect(row).toHaveCount(1);
+		if (!isMobile) {
+			// «+ Agregar puerto» keeps its distance from «Cancelar / Guardar».
+			const add = await dialog.locator("#ports-modal-add-row").boundingBox();
+			const actions = await dialog.locator(".modal-actions").boundingBox();
+			expect((actions?.y ?? 0) - ((add?.y ?? 0) + (add?.height ?? 0))).toBeGreaterThanOrEqual(8);
+		}
+		const more = dialog.locator("#ports-modal-more");
+		await expect(dialog.locator("#ports-modal-help-more")).toBeHidden();
+		await more.click();
+		await expect(more).toHaveAttribute("aria-expanded", "true");
+		await expect(dialog.locator("#ports-modal-help-more")).toContainText("Los puertos públicos");
+		// Under the field that asks for it (CMP-3), never before.
+		const hint = row.locator(".ports-modal-row-error");
+		await expect(hint).toBeHidden();
+		await row.locator(".ports-modal-port-input").fill("80");
+		await expect(hint).toContainText("menor a 1024");
+		await expect(row.locator(".ports-modal-port-input")).toHaveAttribute("aria-invalid", "true");
+		await row.locator(".ports-modal-port-input").fill("3000");
+		await expect(hint).toBeHidden();
+		const path = row.locator(".ports-modal-readiness-path-input");
+		const fold = row.getByRole("button", { name: /Disponibilidad/ });
+		if (!isMobile) {
+			// The table: both readiness columns open, no fold.
+			await expect(path).toBeVisible();
+			await expect(fold).toBeHidden();
+			return;
+		}
+		// A card: no sideways scroll, «Público» named, 44-px controls, readiness folded.
+		expect(
+			await dialog.locator("#ports-modal-table").evaluate((t) => t.scrollWidth <= t.clientWidth),
+		).toBe(true);
+		await expect(row.getByText("Público", { exact: true })).toBeVisible();
+		for (const c of [row.locator(".ports-modal-port-input"), row.locator(".ports-modal-remove")]) {
+			expect((await c.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		}
+		// A full-screen sheet ≤ 600 px, like Plantillas (MOB-9).
+		const card = await dialog.locator(".modal-card").boundingBox();
+		expect(card?.x).toBe(0);
+		expect(card?.width).toBe(page.viewportSize()?.width);
+		await expect(path).toBeHidden();
+		await expect(fold).toHaveAttribute("aria-expanded", "false");
+		await fold.click();
+		await expect(path).toBeVisible();
+		await expect(row.getByRole("button", { name: /Disponibilidad/ })).toBeFocused();
+		// A readiness mistake opens the folded row: the message names a field in view.
+		await row.locator(".ports-modal-readiness-timeout-input").fill("30");
+		await row.getByRole("button", { name: /Disponibilidad/ }).click();
+		await expect(path).toBeHidden();
+		await dialog.locator("#ports-modal-save").click();
+		await expect(dialog.locator("#ports-modal-error")).toContainText("tiene tiempo de espera pero no ruta");
+		await expect(path).toBeVisible();
+		await expect(row.locator(".ports-modal-readiness-timeout-input")).toHaveValue("30");
+	});
+
 	test("a stopped session: the strip says so and the rail offers no «Abrir ↗»", async ({
 		app,
 		backend,

@@ -400,6 +400,194 @@ button.rail-row:focus-visible {
 .ports-modal-open {
   font-size: var(--fs-xs);
 }
+/* What only a card (below) shows: the table says it in its header, and the
+   readiness fold is a narrow screen's — the table has both columns open. */
+.ports-modal-card-only,
+.ports-modal-readiness-toggle {
+  display: none;
+}
+.ports-modal-public label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+/* The < 1024 rule, under the field that asks for one (CMP-3); nothing reserved until then. */
+.ports-modal-row-error {
+  display: block;
+  max-width: 16rem;
+  margin-top: 0.25rem;
+}
+.ports-modal-row-error:empty {
+  display: none;
+}
+/* «Más ▸» of the help: the dialog opens with one line, the rest on demand. */
+.ports-modal-more {
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+/* Narrow (a phone, or 125 % on a small window): one card per port instead of
+   a seven-column table that scrolls sideways and cuts «Público». Measured in
+   rem so a larger text size reaches it sooner (RSP-4). Row 1: the port, its
+   «Abrir ↗» and ×; row 2: the work and «Público»; row 3: «Disponibilidad ▸»,
+   which unfolds the path and the wait. */
+@media (max-width: 48rem) {
+  #ports-modal-table,
+  #ports-modal-table tbody {
+    display: block;
+    overflow-x: visible;
+  }
+  #ports-modal-table thead {
+    display: none;
+  }
+  #ports-modal-table tr.ports-modal-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "port open remove"
+      "err err err"
+      "work public public"
+      "fold fold fold"
+      "path path path"
+      "wait wait wait";
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    /* Each port its own card: two ports never read as one block. */
+    margin-bottom: var(--s-3);
+    padding: var(--s-3);
+    border: 1px solid var(--c-border-soft);
+    border-radius: var(--radius-m);
+  }
+  #ports-modal-table tr.ports-modal-row > td {
+    padding: 0;
+    min-width: 0;
+  }
+  /* The port's cell lends its field and its note to the card's grid: the
+     note (< 1024) takes the card's whole width, under the row. */
+  #ports-modal-table tr.ports-modal-row > td:first-child {
+    display: contents;
+  }
+  #ports-modal-table .ports-modal-port-input {
+    grid-area: port;
+  }
+  #ports-modal-table .ports-modal-row-error {
+    grid-area: err;
+    max-width: none;
+    margin-top: 0;
+  }
+  #ports-modal-table .ports-modal-work {
+    grid-area: work;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #ports-modal-table .ports-modal-open {
+    grid-area: open;
+    text-align: right;
+  }
+  #ports-modal-table .ports-modal-public {
+    grid-area: public;
+    justify-self: end;
+  }
+  #ports-modal-table .ports-modal-readiness-toggle {
+    display: block;
+    grid-area: fold;
+  }
+  #ports-modal-table .ports-modal-remove-cell {
+    grid-area: remove;
+  }
+  #ports-modal-table .ports-modal-readiness {
+    display: none;
+  }
+  #ports-modal-table .readiness-open .ports-modal-readiness {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  #ports-modal-table .ports-modal-readiness:nth-child(5) {
+    grid-area: path;
+  }
+  #ports-modal-table .ports-modal-readiness:nth-child(6) {
+    grid-area: wait;
+  }
+  .ports-modal-card-only {
+    display: inline;
+    color: var(--c-muted);
+    font-size: var(--fs-xs);
+  }
+  /* #ports-modal: session-form.css's 7rem loads later at the same weight. */
+  #ports-modal .ports-modal-row .ports-modal-port-input,
+  #ports-modal .ports-modal-row .ports-modal-readiness-path-input {
+    width: 100%;
+  }
+  #ports-modal .ports-modal-row .ports-modal-readiness-timeout-input {
+    width: 5rem;
+  }
+  .ports-modal-open .ports-modal-unsaved {
+    display: inline;
+  }
+  /* The card's own «Público» says it already. */
+  .ports-modal-open .ports-modal-public-note {
+    display: none;
+  }
+}
+/* «+ Agregar puerto» sits right above the actions; the <1024 note that used
+   to separate them is now under its field. The sheet below overrides it. */
+#ports-modal .modal-actions {
+  margin-top: var(--s-3);
+}
+/* ≤ 600 px: a full-screen sheet, like Plantillas and Ajustes del agente
+   (MOB-9), as tall as what the keyboard leaves; the card scrolls, the foot
+   stays in view. */
+@media (max-width: 600px) {
+  #ports-modal .modal-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    height: var(--app-vh, 100dvh);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+    padding-bottom: 0;
+  }
+  #ports-modal .modal-actions {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding: var(--s-3) 0;
+    background: var(--c-surface);
+  }
+}
+/* Touch (RSP-1): every control of a card at 44 px, inputs at 16 px (MOB-5). */
+@media (max-width: 48rem) and (pointer: coarse) {
+  .ports-modal-row .ports-modal-port-input,
+  .ports-modal-row .ports-modal-readiness-path-input,
+  .ports-modal-row .ports-modal-readiness-timeout-input {
+    min-height: 2.75rem;
+    font-size: var(--fs-base);
+  }
+  .ports-modal-public label,
+  .ports-modal-readiness-toggle .acp-link,
+  .ports-modal-more,
+  #ports-modal-add-row {
+    min-height: 2.75rem;
+  }
+  .ports-modal-readiness-toggle .acp-link {
+    display: inline-flex;
+    align-items: center;
+  }
+  .ports-modal-public-input {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  .ports-modal-remove {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
 #ports-modal-cancel,
 #ports-modal-save {
   min-height: 2rem;
