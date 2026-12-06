@@ -47,15 +47,29 @@ export function topicTemplates(
 	};
 }
 
-/** The `/` list: the topic's templates in order whose name contains the query. */
+/**
+ * The `/` list: the topic's templates whose name contains the query, in the
+ * button menu's groups and order (this project's, then «Todos los proyectos»).
+ */
+export function matchTemplateGroups(
+	list: readonly MessageTemplate[],
+	projectId: string | null,
+	query: string,
+): { project: MessageTemplate[]; global: MessageTemplate[] } {
+	const q = fold(query.trim());
+	const g = topicTemplates(list, projectId);
+	const has = (t: MessageTemplate) => fold(t.name).includes(q);
+	return { project: g.project.filter(has), global: g.global.filter(has) };
+}
+
+/** The `/` list flat, in order. */
 export function matchTemplates(
 	list: readonly MessageTemplate[],
 	projectId: string | null,
 	query: string,
 ): MessageTemplate[] {
-	const q = fold(query.trim());
-	const g = topicTemplates(list, projectId);
-	return [...g.project, ...g.global].filter((t) => fold(t.name).includes(q));
+	const g = matchTemplateGroups(list, projectId, query);
+	return [...g.project, ...g.global];
 }
 
 /** The first `‹…›` of a text, as a selection range; null without one. */

@@ -551,6 +551,22 @@
   font-size: var(--fs-xs);
   color: var(--c-muted);
 }
+/* «Insertar campo ‹…›» and the counter on one line, under the text. */
+.mt-editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.mt-editor-tools .mt-editor-count:empty {
+  margin-top: 0;
+}
+@media (pointer: coarse) {
+  .mt-insert-field {
+    min-height: 2.75rem;
+  }
+}
 .mt-editor-status {
   margin: 0;
   font-size: var(--fs-s);
@@ -672,5 +688,11 @@
   .mt-scope {
     grid-column: 1;
     grid-row: auto;
+  }
+  /* Five lines to start on a phone (it grows with resize): at 360 px and
+     125 %, eight pushed «Insertar campo ‹…›» and the counter under the fold. */
+  .modal-field textarea.mt-editor-text {
+    height: calc(5 * 1.45em + 1rem);
+    min-height: calc(5 * 1.45em + 1rem);
   }
 }
