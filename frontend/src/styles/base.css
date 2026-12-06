@@ -137,7 +137,7 @@ a.rail-row:active,
 /* The app's ring, never the browser's (#907 C3: the recipient check, the
    inline link button and the drawer's ☰ had the black-and-white one; Estudio
    II: Pendientes' tabs, Files' segmented, the viewer's buttons and ×, the
-   Métricas row's «Abrir», the ports' «Público»). */
+   Métricas row's «Abrir», the ports' «Público» and ×). */
 .btn:focus-visible,
 .acp-rs-check:focus-visible,
 .acp-link:focus-visible,
@@ -148,7 +148,8 @@ a.rail-row:active,
 .sv-btn:focus-visible,
 .modal-close:focus-visible,
 .mt-open:focus-visible,
-.ports-modal-public-input:focus-visible {
+.ports-modal-public-input:focus-visible,
+.ports-modal-remove:focus-visible {
   outline: 2px solid var(--c-accent);
   outline-offset: 2px;
 }

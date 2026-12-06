@@ -529,6 +529,11 @@ button.rail-row:focus-visible {
     display: none;
   }
 }
+/* «+ Agregar puerto» sits right above the actions; the <1024 note that used
+   to separate them is now under its field. The sheet below overrides it. */
+#ports-modal .modal-actions {
+  margin-top: var(--s-3);
+}
 /* ≤ 600 px: a full-screen sheet, like Plantillas and Ajustes del agente
    (MOB-9), as tall as what the keyboard leaves; the card scrolls, the foot
    stays in view. */

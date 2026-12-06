@@ -121,6 +121,12 @@ test.describe("preview", () => {
 		const dialog = page.locator("#ports-modal");
 		const row = dialog.locator(".ports-modal-row");
 		await expect(row).toHaveCount(1);
+		if (!isMobile) {
+			// «+ Agregar puerto» keeps its distance from «Cancelar / Guardar».
+			const add = await dialog.locator("#ports-modal-add-row").boundingBox();
+			const actions = await dialog.locator(".modal-actions").boundingBox();
+			expect((actions?.y ?? 0) - ((add?.y ?? 0) + (add?.height ?? 0))).toBeGreaterThanOrEqual(8);
+		}
 		const more = dialog.locator("#ports-modal-more");
 		await expect(dialog.locator("#ports-modal-help-more")).toBeHidden();
 		await more.click();
