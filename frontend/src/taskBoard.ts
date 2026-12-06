@@ -646,7 +646,7 @@ function waitRow(w: WaitItem, b: Board): HTMLElement {
 
 function runWait(w: WaitItem, opener: HTMLElement): void {
 	const cur = now(w.task.id);
-	if (w.kind === "question") openInbox(opener);
+	if (w.kind === "question") openInbox(opener, { question: w.activity?.questionId });
 	else if (w.kind === "interrupted") review(w.activity?.messageId ?? 0, opener);
 	else if (cur && w.kind === "approval") void moveTask(cur, "done");
 	else if (cur) openBudget(cur, w.budget ?? "task");

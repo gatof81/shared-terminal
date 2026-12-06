@@ -312,6 +312,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Para qué:** «Para:» del compositor: a quién va el mensaje.
 - **No se ocupa de:** mostrar un estado (chip de estado, CMP-8).
 - **Variantes:** chips (`.acp-chip`) que se quitan con su ×, menú `@` anclado y «Todo el equipo».
+- **Nota bajo el campo:** «Llega a @a, @b, a cada uno por separado.» solo cuando la persona cambió los destinatarios del tema y van a todo el equipo; con los del tema (los que el servidor guardó) el chip ya lo dice y la línea no aparece. Se va al enviar.
 - **Estados:** con nombres largos (un `@agente` puede tener 32 caracteres) el nombre del chip se corta en `14ch` con «…» y `title`; si la fila de chips desborda, una máscara de degradé de 16 px en el borde dice que se puede deslizar. En los menús, los avatares no se encogen (`flex-shrink: 0`) y cada fila tiene un alto fijo (40 px con puntero, 44 táctil) con el estado siempre en la segunda línea, en una línea y con «…».
 - **Lo verifica:** `e2e/acp-composer.spec.ts`.
 - **Brecha:** nombres largos en el compositor (§18).
@@ -379,7 +380,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 
 #### Receta: barra de búsqueda en el lugar — `topicSearch.ts`
 
-Para buscar dentro de lo que se está leyendo sin taparlo (un tema): una barra bajo la cabecera con el campo, «N de M» (`role=status`), Anterior/Siguiente (↑ ↓, 44 px en el teléfono) y ×. Enter va al siguiente y Shift+Enter al anterior; Escape o × la cierran y devuelven el foco a lo que la abrió, con el hilo donde quedó. La coincidencia actual lleva un borde izquierdo de 2 px `--c-accent`; no se marca la palabra dentro del texto (Markdown ya renderizado).
+Para buscar dentro de lo que se está leyendo sin taparlo (un tema): una barra bajo la cabecera con el campo, «N de M» (`role=status`), Anterior/Siguiente (↑ ↓, 44 px en el teléfono) y ×. Enter va al siguiente y Shift+Enter al anterior; Escape o × la cierran y devuelven el foco a lo que la abrió, con el hilo donde quedó. La coincidencia actual lleva un anillo interior de 2 px `--c-accent` en su burbuja (nunca en toda la fila); no se marca la palabra dentro del texto (Markdown ya renderizado). El mismo criterio vale para el resalte de un mensaje al que se salta (enlace, resultado, «↑ Tu último mensaje»): la burbuja, sin cambiar su fondo ni sus esquinas.
 
 #### Receta: pastillas flotantes del hilo — `chatScroll.ts`, `acpThread.ts` (DEC-34)
 

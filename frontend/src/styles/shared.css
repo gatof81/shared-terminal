@@ -991,17 +991,25 @@
 .sl > .sl-body {
 	order: 2;
 }
-/* The box column exists only in the selection (reserved: nothing moves inside it). */
-.sl-check {
+/* The box column exists only in the selection (reserved: nothing moves inside it).
+   Its label is the target: 44 px square around the box on a touch screen. */
+.sl-check-hit {
 	display: none;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	margin: 0 0 0 4px;
+	cursor: pointer;
+}
+.sl-list.is-selecting .sl-check-hit {
+	display: flex;
+}
+.sl-check {
 	flex: none;
 	width: 18px;
 	height: 18px;
-	margin: 0 4px 0 8px;
+	margin: 0 4px;
 	accent-color: var(--c-accent);
-}
-.sl-list.is-selecting .sl-check {
-	display: block;
 }
 .sl-row.is-selected {
 	background: var(--c-accent-bg);
@@ -1060,9 +1068,15 @@
 	}
 }
 @media (pointer: coarse) {
+	.sl-check-hit {
+		min-width: 44px;
+		min-height: 44px;
+		margin: 0;
+	}
 	.sl-check {
 		width: 22px;
 		height: 22px;
+		margin: 0;
 	}
 }
 .pset-meter:empty {
