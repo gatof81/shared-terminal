@@ -155,13 +155,6 @@ button.sgroup-title:focus-visible {
   flex: none;
   margin-right: 2px;
 }
-.sgroup-count {
-  flex-shrink: 0;
-  padding: 0 8px 0 6px;
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  color: var(--c-muted);
-}
 /* The guide line that hangs a group's rows from its heading. */
 .sgroup-rows {
   margin-left: 12px;
@@ -543,10 +536,6 @@ body.project-page-on #actions-btn {
   .sidebar-tree .session-list-grouped .session-actions > :not(.start) {
     opacity: 1;
   }
-}
-/* A folded section with something waiting: the warn pill instead of the count. */
-.sgroup-head:has(.sgroup-asks) .sgroup-count {
-  display: none;
 }
 .sidebar-tree .sgroup-asks {
   margin-right: 4px;

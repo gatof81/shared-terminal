@@ -243,7 +243,7 @@ test.describe("sidebar tree while the project list is not known", () => {
 	const group = (key: string) => `.sgroup[data-group="${key}"]`;
 	const agentRow = (name: string) => `.session-select[data-session-name="${name}"]`;
 
-	test("projects still loading: placeholder rows, no count, no agent shown out of its project", async ({
+	test("projects still loading: placeholder rows, no agent shown out of its project", async ({
 		app,
 		backend,
 		page,
@@ -255,7 +255,6 @@ test.describe("sidebar tree while the project list is not known", () => {
 		await expect(app.sessionRow("scratch")).toBeVisible();
 		await expect(projects.locator(".sgroup-skeleton")).toHaveCount(2);
 		await expect(projects.locator(".sgroup-rows")).toHaveAttribute("aria-busy", "true");
-		await expect(projects.locator(".sgroup-count")).toHaveCount(0);
 		// The agent without a project is where it is; the project's are not anywhere yet.
 		await expect(page.locator(group("~agents")).locator(agentRow("scratch"))).toHaveCount(1);
 		await expect(page.locator(agentRow("hz-architect"))).toHaveCount(0);
@@ -263,7 +262,8 @@ test.describe("sidebar tree while the project list is not known", () => {
 		// The list lands: the project's row, and still none of its agents outside it.
 		await expect(projects.locator("a.project-row")).toHaveCount(1, { timeout: 6000 });
 		await expect(projects.locator(".sgroup-skeleton")).toHaveCount(0);
-		await expect(projects.locator(".sgroup-count")).toHaveText("1");
+		// No row count on a heading: numbers are only for what waits (STA-11).
+		await expect(projects.locator(".sgroup-head")).not.toContainText(/\d/);
 		await expect(page.locator(agentRow("hz-architect"))).toHaveCount(0);
 		expect(app.errors).toEqual([]);
 	});

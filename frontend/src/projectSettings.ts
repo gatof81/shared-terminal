@@ -106,23 +106,14 @@ const secSection = el("section", "pset-section");
 const secHeading = el("h3", "pset-h", "Secretos");
 secHeading.id = "pset-secrets-h";
 secSection.setAttribute("aria-labelledby", secHeading.id);
-const secHelp = el("div", "pset-help");
-{
-	const p1 = el("p");
-	p1.append(
-		"Los agentes de este proyecto los usan con ",
-		el("code", undefined, "st secret run -- <comando>"),
-		", que se los entrega como variables de entorno. Acá solo se ven los nombres: un valor guardado no se puede volver a leer.",
-	);
-	const p2 = el("p");
-	p2.append(
-		el("strong", undefined, "Lo que guardes acá se oculta en los mensajes de los agentes:"),
-		" un valor de 8 caracteres o más aparece como ",
-		el("code", undefined, "[secreto:NOMBRE]"),
-		".",
-	);
-	secHelp.append(p1, p2);
-}
+// One line above the list; what they do in the messages and what they do
+// not protect, at its foot (#174).
+const secHelp = el("p", "pset-help");
+secHelp.append(
+	"Los agentes los usan con ",
+	el("code", undefined, "st secret run -- <comando>"),
+	". Acá solo se ven los nombres: un valor guardado no se vuelve a leer.",
+);
 const secBody = el("div", "pset-secrets");
 const secList = el("ul", "pset-list");
 secList.setAttribute("aria-labelledby", secHeading.id);
@@ -130,10 +121,11 @@ const addRow = el("div", "pset-add-row");
 const addBtn = button("+ Agregar secreto", "btn sm", () => openAdd());
 const addWhy = el("span", "pset-why");
 addRow.append(addBtn, addWhy);
-const limitNote = el(
-	"p",
-	"pset-note",
-	"ⓘ No los protege del agente: un agente puede imprimirlos. Usalos para credenciales de prueba, de alcance bajo y que se puedan rotar. Un valor de menos de 8 caracteres no se oculta en los mensajes.",
+const limitNote = el("p", "pset-note");
+limitNote.append(
+	"En los mensajes de los agentes, un valor guardado (de 8 caracteres o más) se ve como ",
+	el("code", undefined, "[secreto:NOMBRE]"),
+	". Eso no lo protege del agente: lo puede leer y escribir en un archivo, un commit o de otra forma. Guardá solo credenciales de prueba, de alcance bajo y que se puedan rotar.",
 );
 const archiveNote = el("p", "pset-note", "Si archivás el proyecto, sus secretos se borran.");
 secSection.append(secHeading, secHelp, secBody, limitNote, archiveNote);

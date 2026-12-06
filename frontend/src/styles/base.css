@@ -85,6 +85,9 @@ html[data-kb="open"] body {
   font-size: var(--fs-m);
   font-weight: 500;
   line-height: 1;
+  /* An <a class="btn"> (a link that looks like a button, «Abrir ›») has one
+     shape: a button's, never also a link's underline (CMP-2). */
+  text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;

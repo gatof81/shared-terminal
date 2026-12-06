@@ -426,7 +426,7 @@ describe("what a card says", () => {
 		});
 		expect(budgetText({ used: 1, limit: null })).toBeNull();
 		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 2 })).toEqual({
-			text: "2 por aprobar",
+			text: "2 esperan tu aprobación",
 			warn: true,
 		});
 		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 0 })).toEqual({

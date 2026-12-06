@@ -13,7 +13,7 @@ import { showToastEx } from "./components/toast.js";
 import { projectName } from "./projectDirectory.js";
 import { agentAvatar } from "./searchAvatar.js";
 import { messageMeta, who } from "./searchResults.js";
-import { button, el } from "./ui.js";
+import { button, el, swallowFollowUpPress } from "./ui.js";
 
 type Load = "loading" | "ready" | "error";
 
@@ -172,7 +172,10 @@ export class SavedList {
 			el("span", "sr-snippet", (m.excerpt || m.resultExcerpt || "").replace(/\s+/g, " ").trim()),
 		);
 		open.append(face, text);
-		open.addEventListener("click", () => this.onOpen(m));
+		open.addEventListener("click", (e) => {
+			swallowFollowUpPress(e);
+			this.onOpen(m);
+		});
 		li.append(open, quit);
 		return li;
 	}

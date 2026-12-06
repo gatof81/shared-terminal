@@ -413,7 +413,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await expect(page.locator("#ps-topic-title")).toHaveText("Rediseño de UI/UX");
 		const answer = page.locator(`${THREAD} > [data-result]`, { hasText: "Faltan los estados" });
 		await expect(answer).toBeInViewport();
-		await expect(answer).toHaveClass(/acp-msg-flash/);
+		await expect(answer.locator(":scope > .acp-bubble")).toHaveClass(/acp-msg-flash/);
 		// The other interruption, from its own row in its topic.
 		if (app.mobile) await page.locator(".ps-back").click();
 		await convRow(page, "Mejoras del backend").click();

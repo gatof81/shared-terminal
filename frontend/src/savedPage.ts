@@ -9,7 +9,7 @@ import { SavedList } from "./savedList.js";
 import { openSaved } from "./searchDialog.js";
 import { el, syncChildren } from "./ui.js";
 
-export const savedHeader = el("div", "pv-header ps-topic-head saved-head");
+export const savedHeader = el("div", "pv-header ps-topic-head pset-head");
 const back = el("a", "btn btn-icon ps-back", "‹");
 back.setAttribute("aria-label", "Volver al proyecto");
 back.title = "Volver al proyecto";

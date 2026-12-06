@@ -138,6 +138,14 @@
 	outline: 2px solid var(--c-accent);
 	outline-offset: 2px;
 }
+/* A finger's target (SPC-3): 44 px tall, the text where it was. */
+@media (pointer: coarse) {
+	.search-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
+}
 .search-group + .search-group {
 	margin-top: 6px;
 }
@@ -280,6 +288,7 @@
 		align-self: flex-start;
 		margin: 0 16px 4px;
 		min-height: 44px;
+		min-width: 44px;
 		padding: 0;
 		border: 0;
 		background: transparent;

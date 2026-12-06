@@ -46,6 +46,22 @@ export function button(
 }
 
 /**
+ * A pointer click that opens something in place of what was under it (a
+ * search result, a saved message): a double click's second press would land
+ * on what opened and select a word of it. For a moment after, a press that
+ * is the second of a double click selects nothing (only the default action
+ * of that press is cancelled; a fresh single click still works).
+ */
+export function swallowFollowUpPress(e: MouseEvent): void {
+	if (e.detail === 0) return; // keyboard: no second press coming
+	const stop = (ev: MouseEvent) => {
+		if (ev.detail > 1) ev.preventDefault();
+	};
+	document.addEventListener("mousedown", stop, true);
+	setTimeout(() => document.removeEventListener("mousedown", stop, true), 600);
+}
+
+/**
  * What a failed read says, in Spanish, whatever the transport said (#907
  * mejora 4): never «Request failed (502)» on screen — that goes to the
  * box's tooltip (errorState's `detail`).

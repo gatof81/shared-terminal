@@ -113,6 +113,49 @@ test.describe("global search", () => {
 		await expect(dialog(page)).toBeHidden();
 	});
 
+	test("a double click on a result opens it once and selects nothing of the thread", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		longTopic(backend);
+		await app.login("alice", topic(CONV_IDS.ci));
+		await page.locator("#search-btn").click();
+		await field(page).fill("shards");
+		const first = dialog(page).getByRole("listbox").getByRole("option").first();
+		await expect(first).toBeVisible();
+		await first.dblclick();
+		await expect(dialog(page)).toBeHidden();
+		await expect(page.locator("#ps-topic-title")).toHaveText("Mejoras del backend");
+		expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+	});
+
+	test("a phone: the dialog's text links and «Filtros» are 44-px targets (SPC-3)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(!app.mobile, "the touch screen's targets");
+		backend.enableConversations();
+		await app.login("alice", topic(CONV_IDS.ci));
+		await page.locator("#search-btn").click();
+		const tall = async (name: string | RegExp) => {
+			const target = dialog(page).getByRole("button", { name });
+			await expect(target).toBeVisible();
+			const b = (await target.boundingBox())!;
+			expect(b.height, String(name)).toBeGreaterThanOrEqual(44);
+			expect(b.width, String(name)).toBeGreaterThanOrEqual(44);
+		};
+		await tall("Filtros");
+		await tall("Guardados ›");
+		await dialog(page).getByRole("button", { name: "Guardados ›" }).click();
+		await tall("‹ Buscar");
+		await dialog(page).getByRole("button", { name: "‹ Buscar" }).click();
+		await field(page).fill("despliégue");
+		await tall(/^Buscar también en el Archivo/);
+	});
+
 	test("an error says so and retries", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.searchFailure = 500;

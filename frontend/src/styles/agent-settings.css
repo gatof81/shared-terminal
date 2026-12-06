@@ -16,20 +16,10 @@
 .acp-settings-tabs .acp-inbox-tab {
   font-size: var(--fs-m);
 }
-/* General (acpSettings.ts, CMP-16) in the wide dialog: each label on one
-   line, and the same left edge as the other two tabs. */
+/* General (acpSettings.ts, CMP-16) in the wide dialog: the same left edge
+   as the other two tabs. */
 .acp-settings-card .acp-settings {
   padding-inline: var(--s-1);
-}
-@media (min-width: 769px) {
-  .acp-settings-card .acp-set-row {
-    grid-template-columns: 11rem minmax(0, 1fr);
-  }
-}
-/* A label that still wraps reads as one: normal line height, by the select's top. */
-.acp-settings-card .acp-set-label {
-  line-height: var(--lh-ui);
-  padding-top: calc((2rem - 1lh) / 2);
 }
 /* Each panel scrolls on its own; the head and the tabs stay. */
 .acp-settings-card > [role="tabpanel"] {

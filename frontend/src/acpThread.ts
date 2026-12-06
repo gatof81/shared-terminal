@@ -367,7 +367,7 @@ export class AcpThread {
 	/** «Para:» — the chips and "+" (a topic's composer only). */
 	private readonly toRow = el("div", "acp-to-row");
 	private readonly chipBox = el("div", "acp-to-chips");
-	/** Under the field: «Llega a …, a cada uno por separado.» */
+	/** Under the field, once the person changed the recipients: «Llega a …, a cada uno por separado.» */
 	private readonly toNotes = el("div", "acp-to-notes");
 	/**
 	 * A touch screen: the notes folded into one line (`toSum`) that unfolds
@@ -786,7 +786,9 @@ export class AcpThread {
 		// "esperando tu respuesta": the destination is the open question's card.
 		const card =
 			inner || top !== undefined ? null : row.querySelector<HTMLElement>(".acp-question-open");
-		const target = inner ?? card ?? row;
+		// The highlight is the message's own bubble, never the whole row (its
+		// width is the thread's): the row is only the fallback.
+		const target = inner ?? card ?? row.querySelector<HTMLElement>(":scope > .acp-bubble") ?? row;
 		const lead = target.getBoundingClientRect().top - row.getBoundingClientRect().top;
 		this.putRow({ anchor, offset: (top ?? Math.round(t.clientHeight * 0.25)) - lead });
 		this.box = t.clientHeight;
@@ -3143,8 +3145,12 @@ export class AcpThread {
 		this.chipBox.replaceChildren(...nodes);
 		this.paintChipsFade();
 		// Under the field: who it reaches. Not whether it will wait: that is the
-		// backend's to say, once the message exists (its row).
-		const reach = c.team && names.length > 0;
+		// backend's to say, once the message exists (its row). Only once the
+		// person changed the recipients: with the topic's own, the chip already
+		// says it, and the line would take a row of reading for nothing.
+		const cid = this.topicId();
+		const changed = cid !== null && this.chips.has(cid);
+		const reach = changed && c.team && names.length > 0;
 		const said = reach
 			? `Llega a ${names.map((n) => `@${n}`).join(", ")}, a cada uno por separado.`
 			: "";

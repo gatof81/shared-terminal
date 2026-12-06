@@ -35,6 +35,7 @@ import {
 	removeAdminGroupMember,
 	updateAdminGroup,
 } from "./api.js";
+import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { formatBytes, formatCpuCores, formatCpuPercent } from "./format.js";
@@ -334,6 +335,7 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 		if (s.status === "running") {
 			const openBtn = document.createElement("button");
 			openBtn.type = "button";
+			openBtn.className = "btn sm";
 			openBtn.textContent = "Abrir";
 			openBtn.addEventListener("click", () => openAdminObserve(s));
 			actions.appendChild(openBtn);
@@ -344,6 +346,7 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 		// misleading on a stopped/terminated session.
 		const stopBtn = document.createElement("button");
 		stopBtn.type = "button";
+		stopBtn.className = "btn sm";
 		stopBtn.textContent = "Detener";
 		stopBtn.disabled = s.status !== "running";
 		stopBtn.addEventListener("click", () =>
@@ -361,38 +364,29 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 			),
 		);
 
-		// #270 — Edit caps. Disabled when the limits haven't loaded
-		// (stats fetch failure) because we need them for input bounds.
-		// Toggles the inline edit form below the header.
-		const editBtn = document.createElement("button");
-		editBtn.type = "button";
-		editBtn.textContent = "Editar límites";
-		editBtn.disabled = adminResourceLimits === null;
+		// The rest behind a ⋯ (CMP-5): «Editar límites», then the two
+		// destructive verbs at the end, each with its own confirmation.
+		const more = document.createElement("button");
+		more.type = "button";
+		more.className = "btn btn-icon sm admin-session-more";
+		more.textContent = "⋯";
+		more.setAttribute("aria-label", `Más acciones de ${s.name}`);
+		more.setAttribute("aria-haspopup", "menu");
 
-		const deleteBtn = document.createElement("button");
-		deleteBtn.type = "button";
-		deleteBtn.textContent = "Terminar";
-		deleteBtn.className = "admin-session-delete";
-		deleteBtn.addEventListener("click", () =>
+		const terminate = (): Promise<void> =>
 			confirmAndAct(
 				{
 					title: "Terminar la sesión",
 					message: `¿Terminar «${s.name}» (${s.ownerUsername})?\n\nEl contenedor se detiene y la sesión queda terminada; los archivos se conservan y el dueño puede restaurarla.`,
 					confirmLabel: "Terminar",
 				},
-				deleteBtn,
+				more,
 				async () => {
 					await adminForceDelete(s.sessionId, false);
 					showToast(`«${s.name}» terminada`);
 				},
-			),
-		);
-
-		const hardBtn = document.createElement("button");
-		hardBtn.type = "button";
-		hardBtn.textContent = "Eliminar definitivamente";
-		hardBtn.className = "admin-session-delete";
-		hardBtn.addEventListener("click", () =>
+			);
+		const purge = (): Promise<void> =>
 			confirmAndAct(
 				{
 					title: "Eliminar definitivamente",
@@ -403,28 +397,24 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 						label: `Escribí el nombre de la sesión (${s.name}) para confirmar`,
 					},
 				},
-				hardBtn,
+				more,
 				async () => {
 					await adminForceDelete(s.sessionId, true);
 					showToast(`«${s.name}» eliminada`);
 				},
-			),
-		);
+			);
 
 		actions.appendChild(stopBtn);
-		actions.appendChild(editBtn);
-		actions.appendChild(deleteBtn);
-		actions.appendChild(hardBtn);
+		actions.appendChild(more);
 		header.appendChild(meta);
 		header.appendChild(actions);
 		row.appendChild(header);
 
-		// Build the inline edit form lazily — only the first time the
-		// admin clicks Edit. Then toggle its visibility on subsequent
-		// clicks. This keeps the initial render cheap for a 500-row
-		// list where most rows will never have their caps edited.
+		// #270 — Edit caps. Built lazily the first time it is asked for, then
+		// toggled: most of a 500-row list never has its caps edited. Not
+		// offered while the limits haven't loaded (they bound the inputs).
 		let editForm: HTMLElement | null = null;
-		editBtn.addEventListener("click", () => {
+		const toggleEdit = (): void => {
 			if (adminResourceLimits === null) return;
 			if (editForm === null) {
 				editForm = buildEditCapsForm(s, adminResourceLimits);
@@ -432,7 +422,36 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 			} else {
 				editForm.hidden = !editForm.hidden;
 			}
-		});
+			// After the menu has given the focus back to the ⋯.
+			if (!editForm.hidden) {
+				const form = editForm;
+				requestAnimationFrame(() => form.querySelector<HTMLElement>("input")?.focus());
+			}
+		};
+
+		more.addEventListener("click", () =>
+			openActionMenu({
+				title: s.name,
+				opener: more,
+				anchor: more,
+				anchorAlign: "end",
+				items: [
+					{
+						id: "edit",
+						label: "Editar límites",
+						enabled: adminResourceLimits !== null,
+						reason: "No se pudieron leer los límites del servidor",
+					},
+					{ id: "terminate", label: "Terminar…", kind: "danger", sepBefore: true },
+					{ id: "purge", label: "Eliminar definitivamente…", kind: "danger" },
+				],
+				onPick: (id) => {
+					if (id === "edit") toggleEdit();
+					else if (id === "terminate") void terminate();
+					else if (id === "purge") void purge();
+				},
+			}),
+		);
 
 		adminSessionsListEl.appendChild(row);
 	}

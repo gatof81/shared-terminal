@@ -19,20 +19,17 @@
 	padding: 8px 16px 16px;
 	font-size: var(--fs-s);
 }
-/* Two even columns: the labels, then each setting's controls and notes. */
+/* Each setting: its label above, then its controls and notes (#174: a
+   column of labels split «Conversaciones a la vez» in two lines). */
 .acp-set-row {
-	display: grid;
-	grid-template-columns: 6.5rem minmax(0, 1fr);
-	/* Top: a setting with a note under its select keeps its label by the select. */
-	align-items: start;
-	column-gap: 12px;
-	min-height: 2.5rem;
-	margin-top: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+	margin-top: 0.75rem;
 }
 .acp-set-label {
-	color: var(--c-text-2);
-	/* The select's height (2rem; 44 px to the touch): the label sits on its line. */
-	line-height: 2rem;
+	color: var(--c-text);
+	font-weight: 600;
 }
 .acp-set-ctl {
 	min-height: 2rem;
@@ -76,17 +73,18 @@
 	border-radius: var(--radius-s);
 	padding: 2px 6px;
 }
-/* The model's state is a note next to the select, not a line of the header. */
+/* The model's state is a note next to the select, not a line of the header.
+   Help is read: 14 px, the muted colour (not an opacity, whose contrast
+   depends on what is under it). */
 .acp-model-state,
 .acp-effort-state,
 .acp-effort-note {
-	font-size: var(--fs-xs);
-	opacity: 0.75;
+	font-size: var(--fs-s);
+	color: var(--c-muted);
 }
 .acp-model-state.acp-model-failed,
 .acp-effort-state.acp-effort-failed {
 	color: var(--c-warn);
-	opacity: 1;
 }
 .acp-link {
 	color: var(--c-accent);
@@ -614,9 +612,6 @@
 	.acp-settings .acp-effort-select {
 		min-height: 44px;
 	}
-	.acp-set-label {
-		line-height: 44px;
-	}
 	.acp-set-ctl {
 		min-height: 44px;
 	}
@@ -745,22 +740,38 @@
    600 ms (acpThread.flash); with reduced motion, no transition at all.
    Shadow and background only: nothing in the layout moves. */
 .acp-msg-flash {
-	border-radius: var(--radius-m);
-	background: var(--c-accent-bg);
 	box-shadow: 0 0 0 2px var(--c-accent);
 }
 .acp-msg-flash.acp-msg-flash-warn {
-	background: rgba(var(--c-warn-rgb), 0.12);
 	box-shadow: 0 0 0 2px var(--c-warn);
 }
+/* A bubble keeps its own fill and corners and the ring alone marks it, drawn
+   inside: a bubble against the thread's edge would have it cut. The tint is
+   only off a bubble (an open question's card, a nested answer). */
+.acp-bubble.acp-msg-flash {
+	box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+.acp-bubble.acp-msg-flash.acp-msg-flash-out {
+	box-shadow: inset 0 0 0 2px transparent;
+}
+.acp-msg-flash:not(.acp-bubble) {
+	border-radius: var(--radius-m);
+	background: var(--c-accent-bg);
+}
+.acp-msg-flash.acp-msg-flash-warn:not(.acp-bubble) {
+	background: rgba(var(--c-warn-rgb), 0.12);
+}
 .acp-msg-flash.acp-msg-flash-out {
-	background: transparent;
 	box-shadow: 0 0 0 2px transparent;
 	transition:
 		background var(--dur-flash) var(--ease-out),
 		box-shadow var(--dur-flash) var(--ease-out);
 }
-.acp-msg-flash:focus {
+.acp-msg-flash.acp-msg-flash-out:not(.acp-bubble) {
+	background: transparent;
+}
+.acp-msg-flash:focus,
+.acp-chat-thread > :focus:has(> .acp-msg-flash) {
 	outline: none;
 }
 @media (prefers-reduced-motion: reduce) {

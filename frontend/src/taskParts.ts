@@ -135,7 +135,9 @@ export function activityEl(
 		b.setAttribute("aria-label", `Revisar: ${l.text}`);
 		line.append(b);
 	} else if (l.kind === "waitOwner") {
-		const b = button("Responder", "tb-cta", () => openInbox(b));
+		const b = button("Responder", "tb-cta", () =>
+			openInbox(b, { question: l.activity.questionId }),
+		);
 		b.setAttribute("aria-label", `Responder: ${l.text}`);
 		line.append(b);
 	} else {
