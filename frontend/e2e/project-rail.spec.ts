@@ -397,6 +397,62 @@ test.describe("project rail and topics", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("deleting a live topic: an unanswered deletion is said as unknown, never «quedó archivada»; a 404 is deleted", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const FREE = "c0000000-0000-4000-8000-0000000000c8";
+		backend.acpConversations.push({
+			id: FREE,
+			projectId: HZ,
+			title: "Pruebas de carga",
+			createdAt: at(500),
+			archivedAt: null,
+			readAt: null,
+			recipients: null,
+		});
+		await app.login("alice", app.mobile ? RAIL : topic(CONV_IDS.ci));
+		const remove = async (title: string) => {
+			await convRow(page, title)
+				.locator("..")
+				.getByRole("button", { name: `Más acciones de «${title}»` })
+				.click();
+			await page.getByRole("menuitem", { name: /^Eliminar/ }).click();
+			await page.locator(".dialog-card .dialog-require input").fill(title);
+			await page.locator(".dialog-card .modal-danger-action").click();
+		};
+		const dlg = page.locator(".dialog-card");
+		// The DELETE's answer never arrives: unknown, and the rail re-reads.
+		await page.route(`**/api/acp/conversations/${CONV_IDS.backend}`, (route) =>
+			route.request().method() === "DELETE" ? route.abort() : route.fallback(),
+		);
+		await remove("Mejoras del backend");
+		await expect(dlg.locator("h2")).toHaveText("No sabemos si se eliminó");
+		await expect(dlg).toContainText("la respuesta al borrado no llegó");
+		await expect(dlg).toContainText("Revisá Archivo");
+		await dlg.getByRole("button", { name: "Entendido" }).click();
+		expect(
+			backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.archivedAt,
+		).not.toBeNull();
+		await expect(convRow(page, "Mejoras del backend")).toHaveCount(0);
+		// A 404 on the DELETE: it is gone, as asked.
+		await page.route(`**/api/acp/conversations/${FREE}`, (route) =>
+			route.request().method() === "DELETE"
+				? route.fulfill({
+						status: 404,
+						contentType: "application/json",
+						body: JSON.stringify({ error: "conversation-not-found" }),
+					})
+				: route.fallback(),
+		);
+		await remove("Pruebas de carga");
+		await expect(page.locator("#toast")).toContainText("Se eliminó «Pruebas de carga».");
+		await expect(dlg).toHaveCount(0);
+		await expect(convRow(page, "Pruebas de carga")).toHaveCount(0);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("only cleaned works: the rail draws no «Trabajos»", async ({ app, backend, page }) => {
 		backend.enableWorks();
 		backend.acpWorks = backend.acpWorks.filter((w) => w.state === "cleaned");

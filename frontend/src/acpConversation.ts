@@ -678,19 +678,39 @@ async function deleteLiveTopic(c: AcpConversation): Promise<void> {
 	try {
 		await acpDeleteConversation(c.id);
 	} catch (err) {
-		const e = err as { code?: string; body?: { reasons?: string[]; taskIds?: number[] } };
-		await alertDialog({
-			title: "Quedó archivada, no eliminada",
-			message:
-				e.code === "in-use"
-					? `«${c.title}» se archivó, pero no se pudo eliminar:`
-					: `«${c.title}» se archivó, pero no se pudo eliminar: ${refusal(err, "el servidor no respondió")}`,
-			lines: e.code === "in-use" ? inUseLines(c, e.body ?? {}) : undefined,
-			after: "La encontrás en Archivo, en el panel del proyecto.",
-			okLabel: "Entendido",
-		});
-		if (cid === c.id && pid) upToProject(pid);
-		return;
+		const e = err as {
+			status?: number;
+			code?: string;
+			body?: { reasons?: string[]; taskIds?: number[] };
+		};
+		// No answer (network, timeout): the deletion may or may not have
+		// happened — say so, never «quedó archivada», and show what the server has.
+		if (e.status === undefined) {
+			await alertDialog({
+				title: "No sabemos si se eliminó",
+				message: `«${c.title}» se archivó; la respuesta al borrado no llegó.`,
+				after: "Revisá Archivo: si sigue ahí, podés eliminarla desde su ⋯.",
+				okLabel: "Entendido",
+			});
+			void reloadConversations();
+			if (cid === c.id && pid) upToProject(pid);
+			return;
+		}
+		// 404: it is gone already — deleted, as asked.
+		if (e.status !== 404) {
+			await alertDialog({
+				title: "Quedó archivada, no eliminada",
+				message:
+					e.code === "in-use"
+						? `«${c.title}» se archivó, pero no se pudo eliminar:`
+						: `«${c.title}» se archivó, pero no se pudo eliminar: ${refusal(err, "No se pudo eliminar")}`,
+				lines: e.code === "in-use" ? inUseLines(c, e.body ?? {}) : undefined,
+				after: "La encontrás en Archivo, en el panel del proyecto.",
+				okLabel: "Entendido",
+			});
+			if (cid === c.id && pid) upToProject(pid);
+			return;
+		}
 	}
 	dropConversation(c.id);
 	refreshInbox();
