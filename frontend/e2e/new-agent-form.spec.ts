@@ -146,7 +146,7 @@ test.describe("new agent form", () => {
 		await expect(session).toBeFocused();
 		const agent = page.locator("#new-session-acp-agent");
 		await expect(agent).not.toHaveAttribute("required", "");
-		await expect(page.locator("label", { has: agent })).toContainText("Agente ACP (opcional)");
+		await expect(page.locator("label", { has: agent })).toContainText("Agente (opcional)");
 		expect((await session.boundingBox())!.y).toBeLessThan((await agent.boundingBox())!.y);
 		// Empty name: said next to the field, nothing sent.
 		await page.click("#new-session-submit");

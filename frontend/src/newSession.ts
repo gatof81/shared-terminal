@@ -182,7 +182,7 @@ function ensureAcpAgentField(): void {
 	acpAgentInput.pattern = "[a-z][a-z0-9-]{1,31}";
 	acpAgentInput.autocomplete = "off";
 	acpAgentInput.title = "Minúsculas, números y guiones. Se lo nombra con @nombre.";
-	const agentLabel = acpField("Agente ACP (opcional)", acpAgentInput);
+	const agentLabel = acpField("Agente (opcional)", acpAgentInput);
 	acpAgentLabel = agentLabel;
 	acpAgentError = fieldError("new-session-acp-agent-error");
 	agentLabel.append(acpAgentError);
@@ -280,7 +280,7 @@ function applyAgentMode(on: boolean): void {
 	if (!acpAgentInput || !acpAgentLabel) return;
 	acpAgentInput.required = on;
 	const cap = acpAgentLabel.querySelector(".session-field-label");
-	if (cap) cap.textContent = on ? "Nombre del agente" : "Agente ACP (opcional)";
+	if (cap) cap.textContent = on ? "Nombre del agente" : "Agente (opcional)";
 	const sessionLabel = newSessionInput.closest("label");
 	// The agent's field comes first in agent mode, after the session name otherwise.
 	if (on) sessionLabel?.before(acpAgentLabel);
