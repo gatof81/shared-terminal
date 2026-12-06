@@ -48,6 +48,13 @@ test.describe("message templates", () => {
 			"Revisión de PR",
 			"Resumen del día",
 		]);
+		// The button menu's groups and headings: this project's, then the rest.
+		await expect(list.getByRole("group")).toHaveCount(2);
+		await expect(list.getByRole("group", { name: "Educación HZ" }).getByRole("option")).toHaveCount(1);
+		await expect(
+			list.getByRole("group", { name: "Todos los proyectos" }).getByRole("option"),
+		).toHaveCount(2);
+		await expect(list.locator(".acp-slash-head")).toHaveText(["Educación HZ", "Todos los proyectos"]);
 		// A11Y-13: a textbox that offers a list, the active option named.
 		await expect(input).toHaveAttribute("aria-autocomplete", "list");
 		await expect(input).toHaveAttribute("aria-controls", (await list.getAttribute("id"))!);
@@ -177,6 +184,14 @@ test.describe("message templates", () => {
 		await rows.nth(1).locator(".mt-open").click();
 		const editor = page.locator(".mt-editor .modal-card");
 		await editor.getByLabel("Nombre").fill("Revisión de un PR");
+		// ‹ › without a keyboard that has them: the button writes a field, selected.
+		const body = editor.getByLabel("Texto");
+		await body.fill("Hola ");
+		await editor.getByRole("button", { name: "Insertar campo ‹…›" }).click();
+		await expect(body).toHaveValue("Hola ‹campo›");
+		await expect(body).toBeFocused();
+		await page.keyboard.type("nombre");
+		await expect(body).toHaveValue("Hola ‹nombre›");
 		await editor.getByRole("button", { name: "Guardar" }).click();
 		await expect(editor).toBeHidden();
 		await expect(rows.locator(".mt-name")).toContainText(["Revisión de un PR"]);

@@ -205,6 +205,12 @@ html[data-kb="open"] .acp-to-notes {
 .acp-slash-menu {
 	width: min(28rem, 100%);
 }
+/* Its groups, as the templates button's menu says them (.action-menu-caption). */
+.acp-slash-head {
+	padding: 6px 8px 4px;
+	font-size: var(--fs-xs);
+	color: var(--c-muted);
+}
 .acp-slash-row .acp-mention-text {
 	flex: 1;
 }

@@ -44,10 +44,21 @@ import {
 } from "./taskModel.js";
 import { idEl, kebab, keepFocus, review, taskLink, who } from "./taskParts.js";
 import { loadMoreTasks, needTasks, onTasks, reloadTasks, tasksNow } from "./taskStore.js";
+import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, syncChildren } from "./ui.js";
 
-/** Room for four columns. */
-const WIDE_PX = 860;
+/**
+ * Room for four columns, in rem of the app's text size (860 px at 100 %):
+ * at 125 % the same window has narrower columns, titles cut and chips out of
+ * their card — the grouped list instead.
+ */
+const WIDE_REM = 53.75;
+function isWide(w: number): boolean {
+	const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+	// A margin between the two ways (as in Métricas): a switch can add or drop
+	// a classic scrollbar, which must not flip it back.
+	return w / rem >= (wide ? WIDE_REM - 1 : WIDE_REM);
+}
 
 // ── Elements ────────────────────────────────────────────────────────────────
 
@@ -215,13 +226,16 @@ export function repaintBoard(): void {
 	paint();
 }
 
-new ResizeObserver(() => {
+function checkWide(): void {
 	const w = root.clientWidth;
-	if (w > 0 && w >= WIDE_PX !== wide) {
-		wide = w >= WIDE_PX;
+	const now = w > 0 && isWide(w);
+	if (w > 0 && now !== wide) {
+		wide = now;
 		paint();
 	}
-}).observe(root);
+}
+new ResizeObserver(checkWide).observe(root);
+window.addEventListener(TEXT_SIZE_EVENT, checkWide);
 
 // ── Rendering ───────────────────────────────────────────────────────────────
 
@@ -550,8 +564,13 @@ function card(t: AcpTask, b: Board): HTMLElement {
 
 // ── «Te esperan» ────────────────────────────────────────────────────────────
 
-/** Rows shown folded. */
-const WAIT_SHOWN = 3;
+/**
+ * Rows shown folded: three wide; two on a phone, where three took about
+ * half the screen and the board started below the fold (Estudio II).
+ */
+const phoneMq = window.matchMedia?.("(max-width: 768px)") ?? null;
+const waitShown = (): number => (phoneMq?.matches ? 2 : 3);
+phoneMq?.addEventListener?.("change", () => paint());
 /** Unfolded: kept while the tab is open, never stored. */
 let waitOpen = false;
 
@@ -579,10 +598,11 @@ function waitStrip(b: Board): HTMLElement[] {
 	const n = waitCount(b, items.length);
 	if (waitPill.textContent !== n) waitPill.textContent = n;
 	waitPill.setAttribute("aria-label", `${n} ${items.length === 1 ? "te espera" : "te esperan"}`);
-	const extra = items.length - WAIT_SHOWN;
+	const shown = waitShown();
+	const extra = items.length - shown;
 	syncChildren(
 		waitList,
-		(waitOpen || extra <= 0 ? items : items.slice(0, WAIT_SHOWN)).map((w) => waitRow(w, b)),
+		(waitOpen || extra <= 0 ? items : items.slice(0, shown)).map((w) => waitRow(w, b)),
 	);
 	waitMore.hidden = extra <= 0;
 	const said = waitOpen ? "Ver menos" : `Ver ${extra} más`;

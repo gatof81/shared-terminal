@@ -218,17 +218,33 @@ export function openTemplateEditor(o: EditorOptions): void {
 	const tip = el(
 		"span",
 		"mt-editor-tip",
-		"Para un dato que cambia cada vez, escribí ‹así›: al insertarla queda seleccionado para escribir encima.",
+		"Para un dato que cambia cada vez, escribí ‹así› (o «Insertar campo ‹…›»): al insertarla queda seleccionado para escribir encima.",
 	);
 	tip.id = `${id}-tip`;
 
 	const status = el("p", "mt-editor-status");
 	status.setAttribute("role", "status");
+	// ‹ › are not on a keyboard (less on a phone's): a button writes them.
+	// Around a selection it makes it the field; else ‹campo›, «campo» selected
+	// to type over.
+	const insertField = el("button", "btn sm mt-insert-field", "Insertar campo ‹…›");
+	insertField.type = "button";
+	insertField.addEventListener("click", () => {
+		const a = text.selectionStart;
+		const b = text.selectionEnd;
+		const inner = text.value.slice(a, b) || "campo";
+		text.focus();
+		text.setRangeText(`‹${inner}›`, a, b, "end");
+		text.setSelectionRange(a + 1, a + 1 + inner.length);
+		text.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	const tools = el("div", "mt-editor-tools");
+	tools.append(insertField, counter);
 	body.append(
 		field("Nombre", name, nameErr),
 		field("Alcance", scope, scopeErr),
 		field("Texto", text, textErr, tip),
-		counter,
+		tools,
 		status,
 	);
 
@@ -266,7 +282,8 @@ export function openTemplateEditor(o: EditorOptions): void {
 		status.textContent = server && !server.field ? server.text : "";
 		save.textContent = saving ? "Guardando…" : "Guardar";
 		save.disabled = saving;
-		for (const c of [name, scope, text, cancel, x]) (c as HTMLButtonElement).disabled = saving;
+		for (const c of [name, scope, text, cancel, x, insertField])
+			(c as HTMLButtonElement).disabled = saving;
 	};
 
 	const submit = async () => {
@@ -397,7 +414,7 @@ function paintPanel(): void {
 	hint.append(
 		"Escribí ",
 		el("code", undefined, "/"),
-		" al principio de una línea del mensaje, o usá el botón de plantillas junto a 📎.",
+		" al principio de una línea del mensaje, o usá el botón de plantillas junto al clip.",
 	);
 	head.append(hint);
 	if (panelState === "loading") {

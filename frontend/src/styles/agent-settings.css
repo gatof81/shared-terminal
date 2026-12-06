@@ -13,7 +13,12 @@
   flex-shrink: 0;
   margin: 0 0 var(--s-2);
 }
+/* Each tab as wide as its word, the rest shared: at 360 px and 125 % the
+   equal thirds cut «Instrucciones» against «Skills». */
 .acp-settings-tabs .acp-inbox-tab {
+  flex: 1 1 auto;
+  min-width: max-content;
+  padding-inline: var(--s-2);
   font-size: var(--fs-m);
 }
 /* General (acpSettings.ts, CMP-16) in the wide dialog: the same left edge
@@ -259,7 +264,9 @@
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--fs-s);
-  overflow-wrap: anywhere;
+  /* Breaks after a «/» (<wbr>, agentSkills.pathEl); inside a name only when
+     that name alone is wider than the line. */
+  overflow-wrap: break-word;
 }
 .skill-file-meta {
   flex-shrink: 0;
