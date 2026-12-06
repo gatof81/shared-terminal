@@ -8,6 +8,7 @@ import { type IDisposable, type ILink, type ILinkProvider, Terminal } from "@xte
 import "@xterm/xterm/css/xterm.css";
 import { type SpecialKey, specialKeySequence } from "./keys.js";
 import { isRetryableCloseCode, MAX_RECONNECT_ATTEMPTS, reconnectDelayMs } from "./reconnect.js";
+import { createRendererChain } from "./rendererChain.js";
 import { deviceCellKey, fitTerminal } from "./terminalFit.js";
 import { deferFit, isGeometryFrozen } from "./terminalGeometry.js";
 import { readXtermTheme } from "./theme.js";
@@ -50,16 +51,19 @@ export interface TerminalSession {
 	 *  search box (#357) to hand focus back on Escape so copy-mode keys
 	 *  (n/N/q) work immediately after a search. */
 	focus(): void;
+	/** The tab was shown again: if a lost GPU context left it on the
+	 *  slower DOM renderer, try the GPU renderer once more (bounded, see
+	 *  rendererChain.ts). No-op while the GPU renderer is live, or for a
+	 *  tab that isn't the active one. */
+	retryRenderer(): void;
 }
 
 export type StatusCallback = (status: SessionStatus) => void;
 export type ErrorCallback = (message: string) => void;
-/** Notice fired when the renderer degrades on this tab: WebGL → DOM
- *  (xterm 6.x removed the canvas addon, so the #340 three-tier chain
- *  collapsed to two — see the renderer block below). Fires at most
- *  once per terminal lifetime, so a flapping driver still can't spam
- *  (#55). Used by main.ts to surface a toast so the user knows why
- *  their session feels slower. */
+/** Notice fired when this tab stays on the DOM renderer for good: WebGL
+ *  never worked here, or kept failing after the bounded retries
+ *  (rendererChain.ts). A loss the terminal recovers from says nothing.
+ *  Fires at most once per terminal lifetime (#55). */
 export type RendererNoticeCallback = (message: string) => void;
 /** Fired after a clipboard write attempt (Cmd-C or auto-copy on
  *  selection-finalize). `ok=true` on success, `false` on rejection
@@ -157,21 +161,6 @@ export function openTerminalSession(opts: {
 		canReconnect,
 		observe = false,
 	} = opts;
-	// Fires the fallback notice at most once per terminal lifetime,
-	// regardless of how many times the WebGL context flaps (#55). With
-	// the 6.x two-tier chain there is only one downward step (WebGL →
-	// DOM), so the old per-tier gate collapsed to a boolean. A later
-	// successful WebGL restore deliberately does NOT re-arm it: a
-	// flapping driver would otherwise toast on every loss cycle.
-	let noticedFallback = false;
-	const noticeFallback = (reason: string) => {
-		if (noticedFallback) return;
-		noticedFallback = true;
-		// `reason` is for the log, not the person (#896 H17: no jargon).
-		console.info(`[terminal] renderer fallback: ${reason}`);
-		onRendererFallback?.("La terminal usa el modo compatible (sin GPU).");
-	};
-
 	// ── xterm.js setup ──────────────────────────────────────────────────────
 	const term = new Terminal({
 		theme: readXtermTheme(),
@@ -243,35 +232,35 @@ export function openTerminalSession(opts: {
 	// known case), the alternative is pinning 5.5 — there is no third
 	// renderer to reach for in 6.x.
 	//
-	// Invariant: at most one renderer addon is loaded at any time — the
-	// addon's activation swaps xterm's render service, so the restore path
-	// below must never construct a second live addon.
-	let webgl: WebglAddon | null = null;
-	// A renderer swap changes the device cell (WebGL floors it, DOM does
-	// not) with the same box: refit. Bound to scheduleFit once it exists —
-	// the init-time fallback below runs before it and before the first fit.
+	// The addon, its loss handling and the bounded way back to it live in
+	// rendererChain.ts (what xterm does on a lost context, and why waiting
+	// for the browser's restore event is not a way back, is documented
+	// there). A renderer swap changes the device cell (WebGL floors it,
+	// DOM does not) with the same box: refit. Bound to scheduleFit once it
+	// exists — the init-time fallback runs before it and before the first fit.
 	let onRendererChange = () => {};
-	const dropToDomFallback = (reason: string) => {
-		// Dispose-only: with no renderer addon loaded, xterm is already on
-		// the DOM renderer the moment the WebGL addon goes away.
-		webgl?.dispose();
-		webgl = null;
-		noticeFallback(reason);
-		onRendererChange();
+	const gpu = createRendererChain({
+		create: () => new WebglAddon(),
+		load: (addon) => term.loadAddon(addon),
+		onChange: () => onRendererChange(),
+		// Once per terminal lifetime: only when the GPU renderer is really
+		// not coming back (never worked, or kept failing). `reason` is for
+		// the log, not the person (#896 H17: no jargon).
+		onGiveUp: (reason) => {
+			console.info(`[terminal] renderer fallback: ${reason}`);
+			onRendererFallback?.(
+				"La terminal se dibuja en modo simple en este dispositivo: funciona igual, algo más lenta.",
+			);
+		},
+	});
+	// Back to the GPU renderer if a loss left us on DOM — only for the tab
+	// the person is looking at (a new context may evict a hidden tab's,
+	// never the other way round). A no-op while the addon is live.
+	const retryRenderer = () => {
+		if (document.hidden) return;
+		if (isActive && !isActive()) return;
+		gpu.retry();
 	};
-	try {
-		webgl = new WebglAddon();
-		webgl.onContextLoss(() => {
-			dropToDomFallback("context lost");
-		});
-		term.loadAddon(webgl);
-	} catch (err) {
-		// If the constructor threw, `webgl` is still null (no-op dispose);
-		// if loadAddon threw after construction, dispose the half-live addon
-		// so its GL context doesn't leak.
-		console.warn("[terminal] WebGL renderer unavailable:", err);
-		dropToDomFallback("addon init failed");
-	}
 
 	// Clear the WebGL renderer's glyph texture atlas. It caches glyph
 	// textures, and a stale atlas after a DPR change or font-size cycle
@@ -281,77 +270,14 @@ export function openTerminalSession(opts: {
 	// this is a no-op.)
 	const clearRendererAtlas = () => {
 		try {
-			webgl?.clearTextureAtlas();
+			gpu.current()?.clearTextureAtlas();
 		} catch (err) {
-			// Log the underlying throw — the toast only says the tier
-			// changed, and a field report of intermittent degradation
-			// needs the actual error in the console to be diagnosable.
+			// Log the underlying throw — a field report of intermittent
+			// degradation needs the actual error in the console.
 			console.warn("[terminal] WebGL atlas clear failed, degrading to DOM:", err);
-			dropToDomFallback("atlas clear failed");
+			gpu.drop("atlas clear failed");
 		}
 	};
-
-	// webglcontextlost bubbles; webglcontextrestored does not — listen on the
-	// canvas obtained from the loss event's target.
-	let pendingRestoreCanvas: HTMLCanvasElement | null = null;
-	const onContextRestored = () => {
-		// Don't load a second addon while one is already live (prior loss handler nulls webgl).
-		if (webgl) return;
-		pendingRestoreCanvas = null;
-		// We're on the addon-less DOM renderer here (the loss handler
-		// disposed the WebGL addon) — nothing to leave before loading the
-		// fresh addon; the single-live-renderer invariant holds trivially.
-		// The let/const split is deliberate. `restoredAddon` (let, outer) is
-		// the catch-block's only handle for disposing a partially-initialised
-		// addon if `term.loadAddon(addon)` throws after construction —
-		// otherwise the just-allocated WebGL context would leak. `addon`
-		// (const, inner) is what the onContextLoss closure binds to: a
-		// const here keeps the closure immune to a future refactor that
-		// reassigns `restoredAddon` between construction and the closure
-		// firing, which would otherwise have the closure dispose the wrong
-		// addon. Both bindings point at the same object on the success path;
-		// they only diverge on the partial-failure path. Don't collapse them.
-		let restoredAddon: WebglAddon | undefined;
-		try {
-			const addon = new WebglAddon();
-			restoredAddon = addon;
-			addon.onContextLoss(() => {
-				addon.dispose();
-				webgl = null;
-				onRendererChange();
-				// The notice gate already fired on the first loss, so a
-				// re-loss after a successful restore is silent — the user
-				// was told once; a flapping driver shouldn't toast per cycle.
-				noticeFallback("context lost");
-			});
-			term.loadAddon(addon);
-			webgl = addon;
-			onRendererChange();
-			console.debug("[terminal] WebGL context restored, re-enabled GPU renderer");
-		} catch (err) {
-			restoredAddon?.dispose();
-			console.warn("[terminal] WebGL restore failed:", err);
-			// Already on DOM (loss handler disposed the addon); nothing to
-			// re-enter — the failed restore just leaves us there.
-		}
-	};
-	const onContextLost = (ev: Event) => {
-		if (!(ev.target instanceof HTMLCanvasElement)) return;
-		pendingRestoreCanvas?.removeEventListener("webglcontextrestored", onContextRestored);
-		pendingRestoreCanvas = ev.target;
-		pendingRestoreCanvas.addEventListener("webglcontextrestored", onContextRestored, {
-			once: true,
-		});
-	};
-	// Listener is registered unconditionally. The cost is one no-op
-	// attach when WebGL never initialised (no canvas under `container`
-	// ever fires webglcontextlost), but in exchange a future code path
-	// that hot-swaps the renderer — disposing the addon and replacing it
-	// without a full navigate-away — gets the loss/restore plumbing
-	// already wired for free, instead of having to re-register the
-	// listener from inside that swap. The dispose path was already
-	// unconditional, so the symmetry is now properly established.
-	container.addEventListener("webglcontextlost", onContextLost);
 
 	// What the grid depends on: the container's box as FitAddon reads it
 	// (parseInt of the computed width/height), the font size, the
@@ -1169,6 +1095,10 @@ export function openTerminalSession(opts: {
 		// that streamed in while rAF was throttled. The double-fire on the
 		// dimension-change path is harmless: refresh is idempotent and
 		// atlas clear is cheap.
+		// A phone that backgrounded the app may have taken the GPU context
+		// away: try the GPU renderer again before the fit, so one fit covers
+		// both the renderer swap and any size change.
+		retryRenderer();
 		scheduleFit();
 		clearRendererAtlas();
 		term.refresh(0, term.rows - 1);
@@ -1311,9 +1241,7 @@ export function openTerminalSession(opts: {
 		// with other dispose pairs above is intentional.
 		selectionDisposable.dispose();
 		if (selectionDebounceTimer !== null) clearTimeout(selectionDebounceTimer);
-		pendingRestoreCanvas?.removeEventListener("webglcontextrestored", onContextRestored);
-		container.removeEventListener("webglcontextlost", onContextLost);
-		webgl?.dispose();
+		gpu.dispose();
 		ws.close(1000, "User navigated away");
 		term.dispose();
 	}
@@ -1323,7 +1251,16 @@ export function openTerminalSession(opts: {
 	// tmux's copy-mode result (n/N/q) without a mouse round-trip.
 	const focus = () => term.focus();
 
-	return { dispose, setFontSize, paste, copySelection, enterSelectMode, sendSpecialKey, focus };
+	return {
+		dispose,
+		setFontSize,
+		paste,
+		copySelection,
+		enterSelectMode,
+		sendSpecialKey,
+		focus,
+		retryRenderer,
+	};
 }
 
 // ── Multiline URL link provider ─────────────────────────────────────────────

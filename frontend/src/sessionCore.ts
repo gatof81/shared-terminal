@@ -1954,21 +1954,10 @@ function openTab(tabId: string) {
 					showToast(msg, true);
 				},
 				onRendererFallback: (msg: string) => {
-					// Show even for non-active tabs — a backgrounded tab
-					// that loses its WebGL context will surface the
-					// notice when it next becomes active or, in this
-					// flow, immediately. Toast is once per renderer tier
-					// (webgl→canvas, canvas→dom; gated inside
-					// terminal.ts) so a flapping driver can't spam it —
-					// worst case two toasts per tab. Surfaced as a
-					// non-error toast because the terminal still works,
-					// just slower.
-					// Suffix is tier-agnostic on purpose: for the webgl→canvas
-					// notice a reload genuinely retries GPU rendering, but for
-					// the canvas→dom notice (both tiers failing on this
-					// hardware) promising "GPU rendering" back would be
-					// over-selling what a reload can do.
-					showToast(`${msg} Recargá para reintentar.`);
+					// Only when the GPU renderer is not coming back (terminal.ts
+					// recovers a lost context by itself and says nothing). Once
+					// per tab, informational: the terminal still works.
+					showToast(msg);
 				},
 				onCopy: (ok: boolean) => {
 					// Identity guards mirror onStatus / onError above:
@@ -2022,6 +2011,8 @@ function openTab(tabId: string) {
 	entry.pane.classList.add("active");
 	terminalContainer.style.display = "block";
 	setCurrentActiveTabId(tabId);
+	// After the active id moves: the retry only runs for the active tab.
+	entry.term.retryRenderer();
 	disconnectedTabId = null;
 	updateToolbar();
 	reflectRoute({ push: false });
