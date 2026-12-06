@@ -147,7 +147,26 @@ test.describe("task board", () => {
 		await expect(page.locator(".tb-card .btn:not(.tb-kebab), .tb-scroll .tb-cta")).toHaveCount(0);
 	});
 
-	test("«Te esperan»: one row per thing, three shown, «Ver N más»", async ({
+	test("the Kanban's cut is in rem: «Muy grande» on the same window gives the grouped list", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(app.mobile, "the wide screen's cut");
+		await board(app, backend, page);
+		await expect(page.locator(".tb-cols")).toBeVisible();
+		await app.openUserMenu();
+		await page.getByRole("menuitemradio", { name: "Muy grande" }).click();
+		await app.escape();
+		await expect(page.locator(".tb-cols")).toHaveCount(0);
+		await expect(page.locator(".tb-group-h").first()).toBeVisible();
+		await app.openUserMenu();
+		await page.getByRole("menuitemradio", { name: "Normal" }).click();
+		await app.escape();
+		await expect(page.locator(".tb-cols")).toBeVisible();
+	});
+
+	test("«Te esperan»: one row per thing, three shown (two on a phone), «Ver N más»", async ({
 		app,
 		backend,
 		page,
@@ -156,14 +175,17 @@ test.describe("task board", () => {
 		const strip = page.getByRole("region", { name: "Te esperan" });
 		await expect(strip.locator(".psig-pill")).toHaveText("5");
 		const rows = strip.locator(".tb-wait-row");
-		await expect(rows).toHaveText([
+		const first = [
 			// (the avatar's letter is in the text, hidden from the reader)
 			/^Registrar la app en el proveedor #24A@arq te hizo una preguntaResponder$/,
 			/^Contraste de los chips de estado #41U@ux la dejó lista · nadie más la revisaAprobar$/,
 			/^Dividir la suite e2e en shards #32la ejecución de Q@qa se cortóRevisar$/,
-		]);
+		];
+		// A phone shows two: three took half its screen.
+		const shown = app.mobile ? 2 : 3;
+		await expect(rows).toHaveText(first.slice(0, shown));
 		const more = strip.locator(".tb-wait-more");
-		await expect(more).toHaveText("Ver 2 más");
+		await expect(more).toHaveText(`Ver ${5 - shown} más`);
 		await expect(more).toHaveAttribute("aria-expanded", "false");
 		await more.click();
 		await expect(rows).toHaveCount(5);
@@ -174,7 +196,7 @@ test.describe("task board", () => {
 		await expect(more).toHaveAttribute("aria-expanded", "true");
 		await expect(more).toBeFocused();
 		await more.click();
-		await expect(rows).toHaveCount(3);
+		await expect(rows).toHaveCount(shown);
 		// The strip goes first, over the columns or the list.
 		const top = async (sel: string) => (await page.locator(sel).first().boundingBox())!.y;
 		expect(await top(".tb-wait")).toBeLessThan(await top(app.mobile ? ".tb-group-h" : ".tb-cols"));
@@ -297,6 +319,8 @@ test.describe("task board", () => {
 		// The question, the interruption and the task waiting for the person's approval (R-B: in the badge).
 		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("3");
 		const strip = page.locator(".tb-wait");
+		// A phone folds «Te esperan» to two rows: the third is behind «Ver N más».
+		if (app.mobile) await strip.locator(".tb-wait-more").click();
 		await strip.getByRole("button", { name: "Revisar «Dividir la suite e2e en shards»" }).click();
 		await expect(page.locator(".acp-review-card")).toContainText(cut.body);
 		await page.keyboard.press("Escape");

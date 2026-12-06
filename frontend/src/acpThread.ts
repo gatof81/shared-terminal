@@ -89,7 +89,12 @@ import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
-import { firstLine, matchTemplates, placeholderRange, slashQuery } from "./messageTemplateModel.js";
+import {
+	firstLine,
+	matchTemplateGroups,
+	placeholderRange,
+	slashQuery,
+} from "./messageTemplateModel.js";
 import {
 	countUse,
 	loadTemplates,
@@ -97,6 +102,7 @@ import {
 	templatesLoaded,
 	templatesNow,
 } from "./messageTemplates.js";
+import { projectName } from "./projectDirectory.js";
 import { projectRouteHash } from "./router.js";
 import { personBody } from "./sharedMedia.js";
 import { personParts, refFor, withRefs } from "./sharedRefs.js";
@@ -3440,7 +3446,9 @@ export class AcpThread {
 	private renderSlash(): void {
 		const s = this.slash;
 		if (!s) return;
-		const opts = matchTemplates(templatesNow(), this.topicProject(), s.query);
+		const pid = this.topicProject();
+		const groups = matchTemplateGroups(templatesNow(), pid, s.query);
+		const opts = [...groups.project, ...groups.global];
 		if (opts.length === 0) {
 			this.hideSlashList();
 			this.saySlash(
@@ -3467,7 +3475,23 @@ export class AcpThread {
 			r.addEventListener("click", () => this.pickSlash(t));
 			return r;
 		});
-		this.slashList.replaceChildren(...rows);
+		// The button menu's groups and headings (Estudio II): this project's,
+		// then «Todos los proyectos» — a heading only when it has rows.
+		const parts: HTMLElement[] = [];
+		const group = (label: string, from: number, count: number) => {
+			if (count === 0) return;
+			const g = el("div", "acp-slash-group");
+			g.setAttribute("role", "group");
+			g.setAttribute("aria-label", label);
+			const h = el("div", "acp-slash-head", label);
+			h.setAttribute("aria-hidden", "true");
+			g.append(h, ...rows.slice(from, from + count));
+			parts.push(g);
+		};
+		const np = groups.project.length;
+		group(pid ? (projectName(pid) ?? "Este proyecto") : "", 0, np);
+		group("Todos los proyectos", np, groups.global.length);
+		this.slashList.replaceChildren(...parts);
 		this.slashList.hidden = false;
 		rows[active]!.scrollIntoView?.({ block: "nearest" });
 		this.closePicker(false);
@@ -3520,7 +3544,8 @@ export class AcpThread {
 	/** The `/` list's keys while it is open; true when the key was its. */
 	private slashKey(e: KeyboardEvent): boolean {
 		if (!this.slash || this.slashList.hidden) return false;
-		const n = this.slashList.childElementCount;
+		const options = this.slashList.querySelectorAll<HTMLElement>('[role="option"]');
+		const n = options.length;
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault();
 			this.slash.active = (this.slash.active + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
@@ -3530,7 +3555,7 @@ export class AcpThread {
 		if (e.key === "Enter" || e.key === "Tab") {
 			if (e.isComposing || e.keyCode === 229) return false;
 			e.preventDefault();
-			const row = this.slashList.children[this.slash.active] as HTMLElement | undefined;
+			const row = options[this.slash.active];
 			const t = templatesNow().find((x) => String(x.id) === row?.dataset.pick);
 			if (t) this.pickSlash(t);
 			return true;

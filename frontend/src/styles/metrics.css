@@ -247,6 +247,21 @@ th[aria-sort="descending"] .mx-sort-btn {
   width: 100%;
   background: var(--c-err);
 }
+/* Each bar's day, in the bars' own columns (same flex and gap). */
+.mx-days-ticks {
+  display: flex;
+  gap: 2px;
+  margin-top: 2px;
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.mx-days-ticks > span {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  white-space: nowrap;
+}
 .mx-days-axis {
   display: flex;
   justify-content: space-between;
@@ -274,9 +289,11 @@ th[aria-sort="descending"] .mx-sort-btn {
 }
 
 /* Cards (a phone): one per agent, term and value. */
+/* A grid, so a desktop at a large text size (cards because the table no
+   longer fits) gets two or three across instead of stretched pairs. */
 .mx-cards {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
   gap: var(--s-3);
   margin: 0;
   padding: 0;

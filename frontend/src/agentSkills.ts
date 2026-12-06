@@ -443,6 +443,19 @@ function showView(a: AcpAgentInfo, s: AgentState, v: Extract<View, { kind: "show
 	return box;
 }
 
+/**
+ * A path that breaks after its «/», never inside a name («snapshot.m / js»):
+ * a <wbr> after each slash; CSS breaks a name only when it alone is wider.
+ */
+function pathEl(cls: string, path: string): HTMLElement {
+	const span = el("span", cls);
+	path.split("/").forEach((part, i, all) => {
+		span.append(i < all.length - 1 ? `${part}/` : part);
+		if (i < all.length - 1) span.append(el("wbr"));
+	});
+	return span;
+}
+
 function fileList(
 	files: Array<{ path: string; size: number; script?: boolean }>,
 	truncated: boolean,
@@ -459,7 +472,7 @@ function fileList(
 	const ul = el("ul", "skill-file-list");
 	for (const f of files) {
 		const li = el("li", "skill-file");
-		li.append(el("span", "skill-file-path skill-mono", f.path));
+		li.append(pathEl("skill-file-path skill-mono", f.path));
 		const meta = [formatBytes(f.size)];
 		if (f.script) meta.push("script");
 		li.append(el("span", "skill-file-meta", meta.join(" · ")));
@@ -775,17 +788,23 @@ function reviewView(
 	box.append(el("h4", "skill-group-title", "SKILL.md"), md);
 	if (r.skillMdTruncated)
 		box.append(el("p", "agent-disk-note", "Se muestra solo el principio de SKILL.md."));
-	box.append(fileList(r.files, false));
 	const n = r.scripts.length;
+	// The scripts are said before the files' list, not under it: on a phone
+	// the list scrolls and the sticky foot covered a warning placed after it.
 	if (n > 0) {
 		const warn = el("div", "skill-warn");
 		const line = el("p", undefined, `⚠ Trae ${n} ${n === 1 ? "script" : "scripts"}: `);
 		r.scripts.forEach((path, i) => {
 			if (i > 0) line.append(", ");
-			line.append(el("code", "skill-mono", path));
+			const code = el("code", "skill-mono");
+			code.append(pathEl("", path));
+			line.append(code);
 		});
 		warn.append(line);
 		box.append(warn);
+	}
+	box.append(fileList(r.files, false));
+	if (n > 0) {
 		const fs = el("fieldset", "skill-choice");
 		fs.append(el("legend", undefined, "Qué instalar"));
 		const opt = (

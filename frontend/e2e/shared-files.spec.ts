@@ -84,7 +84,7 @@ test.describe("shared files in a topic", () => {
 		await expect(tiles.nth(0)).toHaveAttribute("data-state", "ok");
 	});
 
-	test("the image viewer: the message's images, ← →, download, 1:1, and focus back", async ({
+	test("the image viewer: the message's images, ← →, download, zoom, and focus back", async ({
 		app,
 		backend,
 		page,
@@ -104,7 +104,7 @@ test.describe("shared files in a topic", () => {
 		await viewer.getByRole("button", { name: "Imagen siguiente" }).click();
 		await expect(viewer.locator(".sv-caption")).toHaveText("paso-2.png");
 		await expect(viewer.locator(".sv-img")).toBeVisible();
-		await viewer.getByRole("button", { name: "Tamaño real" }).click();
+		await viewer.getByRole("button", { name: "Ampliar" }).click();
 		await expect(viewer.getByRole("button", { name: "Ajustar" })).toBeVisible();
 		const dl = page.waitForEvent("download");
 		await viewer.getByRole("button", { name: "Descargar" }).click();
