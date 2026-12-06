@@ -62,10 +62,6 @@ body.metrics-on #actions-btn {
   align-items: baseline;
   column-gap: 0.3em;
 }
-.ov-server-more::before {
-  content: "· ";
-  color: var(--c-muted);
-}
 .ov-server-line[hidden] {
   display: none;
 }
@@ -411,7 +407,9 @@ body.metrics-on #actions-btn {
   .ov-group-links .ov-link {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     min-height: 2.75rem;
+    min-width: 2.75rem;
   }
   .ov-group-tasks {
     order: 2;
@@ -426,10 +424,6 @@ body.metrics-on #actions-btn {
   }
   .ov-facts dd {
     margin-bottom: var(--s-2);
-  }
-  /* The section is right below: the line says only the facts. */
-  .ov-server-more {
-    display: none;
   }
   /* Links and buttons a finger reaches: 44 px tall, on lines of their own
      (a 44-px box inside running text would open a gap in it). */

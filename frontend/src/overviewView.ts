@@ -407,28 +407,9 @@ function paintServerLine(): void {
 		} else serverLine.hidden = true;
 		return;
 	}
-	serverLine.hidden = false;
-	const running = stats.sessions.byStatus.running;
-	const link = el("a", "ov-link", "Estado del servidor ›");
-	link.href = "#/overview";
-	link.addEventListener("click", (e) => {
-		e.preventDefault();
-		serverHead.scrollIntoView({ block: "start" });
-		serverHead.focus({ preventScroll: true });
-	});
-	// On a phone the section is right below: the link (and its «·») goes.
-	// Flex items, so the link is not «in a block of text» (axe): the «·»
-	// before it is the item's CSS.
-	const more = el("span", "ov-server-more");
-	more.append(link);
-	serverLine.replaceChildren(
-		el(
-			"span",
-			undefined,
-			`Servidor en marcha desde ${since(stats.bootedAt)} · ${running} ${running === 1 ? "sesión" : "sesiones"} en marcha`,
-		),
-		more,
-	);
+	// Read: the facts are said once, in «Estado del servidor» below (Estudio
+	// II); the line above is only for what needs saying — a failed read.
+	serverLine.hidden = true;
 }
 
 function paintWaits(): void {
@@ -823,8 +804,7 @@ function serverList(s: AdminStats): HTMLElement {
 		dd.append(value);
 		dl.append(dt, dd);
 	};
-	// «En marcha desde» is the page's head line, just above (Estudio II).
-	fact("Servidor", "responde");
+	fact("Servidor", `responde · en marcha desde ${since(s.bootedAt)}`);
 	const by = s.sessions.byStatus;
 	const said = STATUS_WORDS.filter(([k]) => by[k] > 0).map(
 		([k, one, many]) => `${by[k]} ${by[k] === 1 ? one : many}`,
