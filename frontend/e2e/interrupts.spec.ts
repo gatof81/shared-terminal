@@ -77,12 +77,10 @@ test.describe("readable interruptions in Pendientes", () => {
 		await expect(row.locator(".acp-ib-quote")).toHaveText(
 			"«@dev medí también la variante sin shards.»",
 		);
-		await expect(row.locator(".acp-ib-chip:visible")).toHaveText([
-			"✓ Dejó informe",
-			"Ya no está corriendo",
-			// The mock's @dev is working on another message.
-			"Ahora: trabajando en otro",
-		]);
+		// The three facts in one sentence; the mock's @dev works on another message.
+		await expect(row.locator(".acp-ib-facts")).toHaveText(
+			"✓ Dejó informe · ya no corre · ahora trabajando en otro",
+		);
 		// Never the runner's raw text in the panel.
 		await expect(panel).not.toContainText("adapter exited");
 

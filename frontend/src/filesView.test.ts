@@ -129,7 +129,7 @@ beforeAll(async () => {
 				<div id="files-selbar" hidden></div>
 				<div id="files-result" hidden></div>
 				<button id="files-search-btn"></button>
-				<div id="files-body"><div id="files-side"><div id="files-search"><input id="files-search-input" /><button id="files-search-cancel"></button><p id="files-search-scope"></p></div><div id="files-tree"></div><div id="files-results" hidden></div><p id="files-git-line" hidden></p></div><div id="files-preview"></div></div>
+				<div id="files-body"><div id="files-side"><div id="files-search"><input id="files-search-input" /><button id="files-search-cancel"></button></div><div id="files-tree"></div><div id="files-results" hidden></div><p id="files-git-line" hidden></p></div><div id="files-preview"></div></div>
 			</div>
 			<div id="git-view" hidden>
 				<div id="git-summary"></div>

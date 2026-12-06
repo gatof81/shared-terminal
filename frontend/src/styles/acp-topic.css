@@ -658,7 +658,8 @@ button.acp-rs-check {
 }
 .acp-inbox-card {
 	margin: 56px 0 0 8px;
-	width: 400px;
+	/* 480: an interruption's three actions fit in one row (#186). */
+	width: min(480px, calc(100vw - 16px));
 	max-height: calc(var(--app-vh, 100dvh) - 72px);
 	padding: 0;
 }
@@ -797,8 +798,8 @@ button.acp-rs-check {
 	font-weight: 600;
 	box-shadow: 0 0 0 1px var(--c-border);
 }
-/* By project, then by topic. */
-.acp-inbox-proj {
+/* Actividad: by project, then by topic. */
+h3.acp-inbox-proj {
 	margin: 16px 0 2px;
 	font-size: var(--fs-xs);
 	font-weight: 600;
@@ -806,21 +807,41 @@ button.acp-rs-check {
 	text-transform: uppercase;
 	color: var(--c-muted);
 }
+/* Requiere tu decisión: one heading per topic, «Proyecto › Tema» (#186). */
 .acp-inbox-topic {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	margin-top: 8px;
+	margin-top: 14px;
 }
-.acp-inbox-topic-title {
+.acp-inbox-topic-line {
 	flex: 1;
+	display: flex;
 	min-width: 0;
 	margin: 0;
 	font-size: var(--fs-s);
 	font-weight: 600;
+	white-space: nowrap;
+}
+/* The project gives way first (to half the line), then the topic. */
+.acp-inbox-topic-line .acp-inbox-proj {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 50%;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	white-space: nowrap;
+	color: var(--c-muted);
+}
+.acp-inbox-topic-sep {
+	flex: none;
+	white-space: pre;
+	color: var(--c-muted);
+}
+.acp-inbox-topic-title {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .acp-inbox-link {
 	flex: none;
@@ -915,37 +936,23 @@ button.acp-rs-check {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.acp-ib-chips {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	margin-top: 6px;
-}
-/* A chip says its fact in words: the colour only repeats it. */
-.acp-ib-chip {
-	display: inline-flex;
-	align-items: center;
-	height: 22px;
-	padding: 0 8px;
-	border: 1px solid var(--c-border);
-	border-radius: 999px;
-	font-size: var(--fs-xs);
+/* «✓ Dejó informe · ya no corre · ahora disponible»: one sentence, not three
+   pills (#186). The report's word says its fact; the colour only repeats it. */
+.acp-ib-facts {
+	margin: 6px 0 0;
+	font-size: var(--fs-s);
 	color: var(--c-text-2);
-	white-space: nowrap;
 }
-.acp-ib-chip[hidden] {
-	display: none;
+.acp-ib-fact {
+	font-weight: 600;
 }
-.acp-ib-chip.is-ok {
-	border-color: rgba(var(--c-ok-rgb), 0.45);
+.acp-ib-fact.is-ok {
 	color: var(--c-ok);
 }
-.acp-ib-chip.is-busy {
-	border-color: rgba(var(--c-accent-rgb), 0.45);
+.acp-ib-fact.is-busy {
 	color: var(--c-accent);
 }
-.acp-ib-chip.is-warn {
-	border-color: rgba(var(--c-warn-rgb), 0.5);
+.acp-ib-fact.is-warn {
 	color: var(--c-warn);
 }
 .btn.acp-ib-textbtn {
@@ -1018,6 +1025,24 @@ button.acp-rs-check {
 	.acp-inbox-head .modal-close {
 		min-width: 44px;
 		min-height: 44px;
+	}
+	/* «Ver en el tema» as a link (#186): the row's actions stay on one line. */
+	.acp-ib-acts {
+		column-gap: 4px;
+	}
+	.acp-ib-acts .btn {
+		padding: 0 8px;
+	}
+	.acp-ib-acts .btn.acp-ib-go {
+		padding: 0 2px;
+		font-size: var(--fs-xs);
+		font-weight: 400;
+		/* At 360 px it goes to the next line whole, at its start; its
+		   touch target stays 44 px (the rule below, MOB-4). */
+		white-space: nowrap;
+		background: none;
+		border-color: transparent;
+		color: var(--c-accent);
 	}
 	.acp-ib-acts .btn,
 	.acp-ib-topicacts .btn,

@@ -1058,26 +1058,26 @@ export function agentNow(a: {
 	running: readonly unknown[];
 	pending: number;
 	heldBy?: readonly unknown[];
-}): { chip: string; sentence: string; tone: "ok" | "busy" | "warn" } {
+}): { fact: string; sentence: string; tone: "ok" | "busy" | "warn" } {
 	if (a.heldBy?.length)
 		return {
-			chip: "Ahora: proceso abierto",
+			fact: "ahora con un proceso abierto",
 			sentence: "dejó un proceso abierto: no toma otro tema hasta que termine.",
 			tone: "warn",
 		};
 	if (a.running.length)
 		return {
-			chip: "Ahora: trabajando en otro",
+			fact: "ahora trabajando en otro",
 			sentence: "está trabajando en otro mensaje.",
 			tone: "busy",
 		};
 	if (a.pending)
 		return {
-			chip: `Ahora: ${a.pending} en cola`,
+			fact: `ahora ${a.pending} en cola`,
 			sentence: `tiene ${a.pending} en cola.`,
 			tone: "busy",
 		};
-	return { chip: "Ahora: disponible", sentence: "está disponible.", tone: "ok" };
+	return { fact: "ahora disponible", sentence: "está disponible.", tone: "ok" };
 }
 
 /**

@@ -10,8 +10,14 @@ import { el } from "./ui.js";
 // not an IDE, and the server already caps the patch bytes.
 export const MAX_DIFF_ROWS = 5000;
 
+// git's raw file header (`diff --git`, `index`, `---`, `+++`) only repeats
+// the name the pane's header already shows (#186). What is NOT the name stays:
+// a rename's or a mode's lines, «Binary files … differ».
+const RAW_HEADER = /^(diff --(git|cc|combined) |index |--- |\+\+\+ )/;
+
 /** The rows, capped at MAX_DIFF_ROWS on every path that renders them. */
-export function appendDiffRows(scroller: HTMLElement, rows: readonly DiffRow[]): void {
+export function appendDiffRows(scroller: HTMLElement, all: readonly DiffRow[]): void {
+	const rows = all.filter((r) => r.kind !== "meta" || !RAW_HEADER.test(r.text));
 	if (rows.length === 0) return;
 	scroller.appendChild(diffTable(rows.slice(0, MAX_DIFF_ROWS)));
 	if (rows.length > MAX_DIFF_ROWS) {

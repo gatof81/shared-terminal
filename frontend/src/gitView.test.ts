@@ -425,22 +425,14 @@ describe("diff", () => {
 		expect(rowFor("unstaged:src/app.ts")?.classList.contains("selected")).toBe(true);
 		const rows = [...document.querySelectorAll<HTMLElement>(".git-diff-row")];
 		const kinds = rows.map((r) => r.className.replace("git-diff-row ", ""));
-		expect(kinds).toEqual([
-			"kind-meta",
-			"kind-meta",
-			"kind-meta",
-			"kind-hunk",
-			"kind-context",
-			"kind-del",
-			"kind-add",
-			"kind-add",
-		]);
+		// git's raw header (diff --git, ---, +++) repeats the name: not shown.
+		expect(kinds).toEqual(["kind-hunk", "kind-context", "kind-del", "kind-add", "kind-add"]);
 		const nums = (r: HTMLElement) =>
 			[...r.querySelectorAll(".git-diff-no")].map((n) => n.textContent).join("|");
-		expect(nums(rows[4] as HTMLElement)).toBe("1|1");
-		expect(nums(rows[5] as HTMLElement)).toBe("2|");
-		expect(nums(rows[6] as HTMLElement)).toBe("|2");
-		expect(rows[6]?.querySelector(".git-diff-text")?.textContent).toBe("new");
+		expect(nums(rows[1] as HTMLElement)).toBe("1|1");
+		expect(nums(rows[2] as HTMLElement)).toBe("2|");
+		expect(nums(rows[3] as HTMLElement)).toBe("|2");
+		expect(rows[3]?.querySelector(".git-diff-text")?.textContent).toBe("new");
 		expect($("git-diff").textContent).toContain("+2");
 		expect($("git-diff").textContent).toContain("−1");
 	});

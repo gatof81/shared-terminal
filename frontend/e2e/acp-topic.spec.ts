@@ -357,7 +357,11 @@ test.describe("Pendientes and the review of an interruption", () => {
 		).toHaveAttribute("aria-selected", "true");
 		await expect(panel.getByRole("tab", { name: "Actividad · 1 tema" })).toBeVisible();
 		await expect(panel.locator(".acp-inbox-sec")).toHaveText(["Interrupciones · 2"]);
-		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
+		// One heading per topic, «Proyecto › Tema».
+		await expect(panel.locator(".acp-inbox-topic-line")).toHaveText([
+			"Educación HZ › Mejoras del backend",
+			"Educación HZ › Optimización de CI",
+		]);
 		const item = panel.locator(".acp-ib-item.is-interrupted", { hasText: "variante sin shards" });
 		await expect(item.locator(".acp-ib-what")).toHaveText("@arq se reinició mientras trabajaba");
 		await expect(item.locator(".acp-ib-where")).toHaveText(/^@arq · \d\d:\d\d$/);
