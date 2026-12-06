@@ -10,15 +10,18 @@
 // the same DOM and the reader's place.
 
 import { openInbox } from "./acpInbox.js";
+import { refreshInbox } from "./acpInboxStore.js";
 import { AcpThread, type ThreadState } from "./acpThread.js";
 import {
 	type AcpConversation,
+	acpArchiveConversation,
 	acpCreateConversation,
 	acpDeleteConversation,
+	acpReadMany,
 	acpRenameConversation,
 } from "./api.js";
-import { openActionMenu } from "./components/actionMenu.js";
-import { confirmDialog, promptDialog } from "./components/dialog.js";
+import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
+import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
 import { projectName, projectState } from "./projectDirectory.js";
@@ -32,6 +35,8 @@ import {
 	railAgents,
 	railConversation,
 	railTasksOpen,
+	reloadConversations,
+	topicInUse,
 	topicTitle,
 } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
@@ -40,7 +45,14 @@ import { setTitlePage } from "./tabTitle.js";
 import { childrenOf, goalIds, progress, topicGoal } from "./taskModel.js";
 import { boardNow, needTasks, onTasks } from "./taskStore.js";
 import { openAgentMenu, openTools } from "./toolsView.js";
-import { archiveTopic as archiveOne, inUseDialog, muteTopic, pinTopic } from "./topicActions.js";
+import {
+	archiveTopic as archiveOne,
+	inUseDialog,
+	inUseLines,
+	muteTopic,
+	pinTopic,
+} from "./topicActions.js";
+import { reasonText } from "./topicReasons.js";
 import { TopicSearch } from "./topicSearch.js";
 import { button, el, syncChildren } from "./ui.js";
 
@@ -442,42 +454,84 @@ export function placeTopicHeader(inPage: boolean): void {
 function openMenu(): void {
 	const c = topic();
 	if (!c) return;
+	openTopicMenu(c, menuBtn, [
+		// Herramientas: the agents of the project, the ones working here first.
+		...teamForTools().map((name) => ({
+			id: `t:${name}`,
+			label: `Herramientas de @${name}`,
+			hint: "Files · Git · Terminal",
+		})),
+		...(phoneMq?.matches ? [{ id: "search", label: "Buscar en el tema" }] : []),
+	]);
+}
+
+/**
+ * A live topic's ONE list of actions (DESIGN.md CMP-11): its header's ⋯ and
+ * its rail row's ⋯ draw the same items. `lead`: what only the header adds
+ * before them (Herramientas, search), handled here too.
+ */
+export function openTopicMenu(
+	c: AcpConversation,
+	opener: HTMLElement,
+	lead: MenuItem[] = [],
+): void {
+	// What the rail already knows keeps the two destructive actions off,
+	// with the reason in sight; the rest (an open task) the server's 409 says.
+	const busy = topicInUse(c);
+	const reason = busy ? `${capitalised(reasonText(busy))}.` : undefined;
 	openActionMenu({
 		title: c.title,
-		opener: menuBtn,
+		opener,
+		anchor: opener,
+		anchorAlign: "end",
+		className: "topic-menu",
 		items: [
-			// Herramientas: the agents of the project, the ones working here first.
-			...teamForTools().map((name) => ({
-				id: `t:${name}`,
-				label: `Herramientas de @${name}`,
-				hint: "Files · Git · Terminal",
-			})),
-			...(phoneMq?.matches ? [{ id: "search", label: "Buscar en el tema" }] : []),
+			...lead,
+			...((c.unread ?? 0) > 0 ? [{ id: "read", label: "Marcar como leída" }] : []),
 			c.pinnedAt ? { id: "unpin", label: "Desfijar" } : { id: "pin", label: "Fijar arriba" },
-			{ id: "rename", label: "Renombrar" },
+			{ id: "rename", label: "Renombrar…" },
 			c.mutedAt
 				? { id: "unmute", label: "Dejar de silenciar" }
 				: {
 						id: "mute",
-						label: "Silenciar tema",
+						label: "Silenciar",
 						hint: "Sus resultados no aparecen en Actividad; preguntas e interrupciones sí.",
 					},
 			{
 				id: "archive",
-				label: "Archivar",
+				label: "Archivar…",
 				kind: "danger",
-				hint: "Sale de la lista y no admite mensajes nuevos; su historial sigue legible.",
+				sepBefore: true,
+				hint: "Sale de la lista; su historial sigue legible en Archivo.",
+				enabled: !busy,
+				reason,
 			},
+			{ id: "delete", label: "Eliminar…", kind: "danger", enabled: !busy, reason },
 		],
 		onPick: (id) => {
 			if (id.startsWith("t:")) openTools({ agent: id.slice(2), work: null, tool: "files" });
-			else if (id === "search") openSearch(menuBtn);
+			else if (id === "search") openSearch(opener);
+			else if (id === "read") void readTopic(c);
 			else if (id === "pin" || id === "unpin") void pinTopic(c, id === "pin");
 			else if (id === "rename") void renameTopic(c);
 			else if (id === "mute" || id === "unmute") void muteTopic(c, id === "mute");
-			else void archiveTopic(c);
+			else if (id === "archive") void archiveTopic(c);
+			else if (id === "delete") void deleteLiveTopic(c);
 		},
 	});
+}
+
+const capitalised = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** «Marcar como leída»: up to what the topic lists (the server's), never «now». */
+async function readTopic(c: AcpConversation): Promise<void> {
+	try {
+		const r = await acpReadMany([c.id]);
+		if (r.done.includes(c.id)) patchConversation({ ...c, unread: 0 });
+		void reloadConversations();
+	} catch (err) {
+		showToast(refusal(err, "No se pudo marcar como leída"), true);
+	}
 }
 
 /** The project's agents, the ones working in this topic first. */
@@ -562,7 +616,7 @@ async function archiveTopic(c: AcpConversation): Promise<void> {
 		cancelLabel: "Cancelar",
 		title: `Archivar «${c.title}»`,
 		message:
-			"Sale de la lista de conversaciones y no admite mensajes nuevos. Su historial sigue legible desde «Conversaciones archivadas», en el panel del proyecto.",
+			"Sale de la lista de conversaciones y no admite mensajes nuevos. Su historial sigue legible en Archivo, en el panel del proyecto.",
 		confirmLabel: "Archivar",
 		danger: true,
 	}).catch(() => false);
@@ -578,13 +632,7 @@ async function archiveTopic(c: AcpConversation): Promise<void> {
  * with the reasons, which stay on screen in a dialog. True when deleted.
  */
 export async function deleteTopic(c: AcpConversation): Promise<boolean> {
-	const ok = await confirmDialog({
-		cancelLabel: "Cancelar",
-		title: "Eliminar el tema definitivamente",
-		message: `Se borran todos los mensajes de «${c.title}»: los tuyos, las respuestas de los agentes y las consultas entre agentes, con sus preguntas. Las interrupciones sin revisar también se borran y salen de Pendientes.\n\nSe conservan las tareas y su historial, los trabajos (worktrees y ramas) y los transcripts de los agentes.\n\nNo se puede deshacer desde la app.`,
-		confirmLabel: "Eliminar definitivamente",
-		requireText: { expected: c.title, label: `Escribí «${c.title}» para confirmar` },
-	}).catch(() => false);
+	const ok = await confirmDelete(c, false);
 	if (!ok) return false;
 	try {
 		await acpDeleteConversation(c.id);
@@ -599,6 +647,90 @@ export async function deleteTopic(c: AcpConversation): Promise<boolean> {
 		else showToast(refusal(err, "No se pudo eliminar"), true);
 		return false;
 	}
+}
+
+/**
+ * «Eliminar…» a LIVE topic (DESIGN.md DEC-35): archive, then delete, with
+ * ONE confirmation that asks for its title — the archived topic's dialog,
+ * saying it is archived first. Never left half-way unexplained: archiving
+ * refused (`in-use`) changes nothing and shows the reasons; archived but
+ * not deleted says so, and where it is now (the API cannot unarchive).
+ */
+async function deleteLiveTopic(c: AcpConversation): Promise<void> {
+	if (!(await confirmDelete(c, true))) return;
+	let archivedRow: AcpConversation;
+	try {
+		archivedRow = await acpArchiveConversation(c.id);
+	} catch (err) {
+		const e = err as {
+			status?: number;
+			code?: string;
+			body?: { reasons?: string[]; taskIds?: number[] };
+		};
+		if (e.code === "in-use") await inUseDialog("eliminar", c, e.body ?? {});
+		else if (e.status === 404) {
+			dropConversation(c.id);
+			showToast("Ese tema ya no existe", true);
+		} else showToast(refusal(err, "No se pudo eliminar"), true);
+		return;
+	}
+	patchConversation(archivedRow);
+	try {
+		await acpDeleteConversation(c.id);
+	} catch (err) {
+		const e = err as {
+			status?: number;
+			code?: string;
+			body?: { reasons?: string[]; taskIds?: number[] };
+		};
+		// No answer (network, timeout): the deletion may or may not have
+		// happened — say so, never «quedó archivada», and show what the server has.
+		if (e.status === undefined) {
+			await alertDialog({
+				title: "No sabemos si se eliminó",
+				message: `«${c.title}» se archivó; la respuesta al borrado no llegó.`,
+				after: "Revisá Archivo: si sigue ahí, podés eliminarla desde su ⋯.",
+				okLabel: "Entendido",
+			});
+			void reloadConversations();
+			if (cid === c.id && pid) upToProject(pid);
+			return;
+		}
+		// 404: it is gone already — deleted, as asked.
+		if (e.status !== 404) {
+			await alertDialog({
+				title: "Quedó archivada, no eliminada",
+				message:
+					e.code === "in-use"
+						? `«${c.title}» se archivó, pero no se pudo eliminar:`
+						: `«${c.title}» se archivó, pero no se pudo eliminar: ${refusal(err, "No se pudo eliminar")}`,
+				lines: e.code === "in-use" ? inUseLines(c, e.body ?? {}) : undefined,
+				after: "La encontrás en Archivo, en el panel del proyecto.",
+				okLabel: "Entendido",
+			});
+			if (cid === c.id && pid) upToProject(pid);
+			return;
+		}
+	}
+	dropConversation(c.id);
+	refreshInbox();
+	showToast(`Se eliminó «${c.title}».`);
+	if (cid === c.id && pid) upToProject(pid);
+}
+
+/** The one confirmation of a deletion (DEC-2): it asks for the title. */
+function confirmDelete(c: AcpConversation, live: boolean): Promise<boolean> {
+	return confirmDialog({
+		cancelLabel: "Cancelar",
+		title: live ? "Eliminar la conversación" : "Eliminar el tema definitivamente",
+		message: `Se borran todos los mensajes de «${c.title}»: los tuyos, las respuestas de los agentes y las consultas entre agentes, con sus preguntas. Las interrupciones sin revisar también se borran y salen de Pendientes.\n\nSe conservan las tareas y su historial, los trabajos (worktrees y ramas) y los transcripts de los agentes.\n\n${
+			live
+				? "Primero se archiva y después se elimina. Si algo sigue en curso no se toca nada y te decimos qué. No se puede deshacer desde la app."
+				: "No se puede deshacer desde la app."
+		}`,
+		confirmLabel: live ? "Eliminar" : "Eliminar definitivamente",
+		requireText: { expected: c.title, label: `Escribí «${c.title}» para confirmar` },
+	}).catch(() => false);
 }
 
 /** Fixed words for a refused write (never the server's code alone). */

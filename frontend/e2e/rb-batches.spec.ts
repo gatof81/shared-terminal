@@ -130,32 +130,41 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		expect(app.errors).toEqual([]);
 	});
 
-	test("archiving a topic in use: a dialog with each reason and where to act; «Ver tarea ›» goes to it", async ({
+	test("archiving a topic in use: off with its reason when the rail knows; else the 409's dialog, each reason with where to act", async ({
 		app,
 		backend,
 		page,
 	}) => {
 		backend.enableConversations();
-		backend.addTask({ id: 77, title: "Cachear la suite", conversationId: CONV_IDS.ci });
+		// @dev runs a message in «Optimización de CI»: the rail knows, so
+		// Archivar and Eliminar are off, with the reason in sight (STA-5).
 		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ci}`);
+		await page.locator(".ps-topic-head .pv-menu-btn").click();
+		for (const name of [/^Archivar/, /^Eliminar/]) {
+			const item = page.getByRole("menuitem", { name });
+			await expect(item).toBeDisabled();
+			await expect(item).toContainText("Tiene mensajes en cola o en curso.");
+		}
+		await app.escape();
+		// An open task the rail does not read: the server's 409 says it.
+		backend.addTask({ id: 77, title: "Cachear la suite", conversationId: CONV_IDS.backend });
+		await page.goto(`/#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await expect(page.locator("#ps-topic-title")).toHaveText("Mejoras del backend");
 		await page.locator(".ps-topic-head .pv-menu-btn").click();
 		await page.getByRole("menuitem", { name: /^Archivar/ }).click();
 		await dialog(page).locator(".modal-danger-action").click();
 		await expect(dialog(page).locator("h2")).toHaveText("Todavía no se puede archivar");
 		await expect(dialog(page).locator(".modal-hint")).toHaveText([
-			"«Optimización de CI» tiene cosas en curso:",
+			"«Mejoras del backend» tiene cosas en curso:",
 			"Cuando terminen, volvé a intentarlo.",
 		]);
 		const lines = dialog(page).locator(".dialog-line");
-		await expect(lines.locator(".dialog-line-text")).toHaveText([
-			"· tiene mensajes en cola o en curso",
-			"· tiene una tarea sin terminar",
-		]);
-		await expect(lines.locator(".dialog-line-link")).toHaveText(["Abrir tema ›", "Ver tarea ›"]);
+		await expect(lines.locator(".dialog-line-text")).toHaveText(["· tiene una tarea sin terminar"]);
+		await expect(lines.locator(".dialog-line-link")).toHaveText(["Ver tarea ›"]);
 		await lines.getByRole("button", { name: "Ver tarea ›" }).click();
 		await expect(dialog(page)).toHaveCount(0);
 		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/77$`));
-		expect(backend.acpConversations.find((c) => c.id === CONV_IDS.ci)!.archivedAt).toBeNull();
+		expect(backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.archivedAt).toBeNull();
 		expect(app.errors).toEqual([]);
 	});
 

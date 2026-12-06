@@ -33,6 +33,7 @@ import {
 	deleteTopic,
 	newTopicDialog,
 	onTopicWork,
+	openTopicMenu,
 	placeTopicHeader,
 	repaintTopic,
 	resetTopic,
@@ -143,7 +144,6 @@ import {
 	resetTools,
 	showTools,
 } from "./toolsView.js";
-import { pinTopic } from "./topicActions.js";
 import { openTopicSort, resetTopicSort } from "./topicSort.js";
 import { button, el } from "./ui.js";
 
@@ -805,7 +805,7 @@ function wire(): void {
 		agentMenu: (name, opener) => openAgentMenu(name, opener, { terminal: false }),
 		openWork: (w) => openTools({ agent: w.agent, work: w.id, tool: "git" }),
 		deleteTopic: (c) => deleteTopic(c),
-		pinTopic: (c, pinned) => void pinTopic(c, pinned),
+		topicMenu: (c, opener) => openTopicMenu(c, opener),
 		sortConversations: (pid, opener) => openTopicSort(pid, opener),
 	});
 	// Pendientes and «Revisar interrupción» lead into a topic, or into the

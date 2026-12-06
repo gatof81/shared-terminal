@@ -254,8 +254,10 @@ test.describe("visual", () => {
 		page,
 	}) => {
 		backend.enableConversations();
-		backend.addTask({ id: 77, title: "Cachear la suite", conversationId: CONV_IDS.ci });
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}`);
+		// In use by what the rail does not read (a work, a task): the server's 409.
+		backend.convInUse = ["work-open"];
+		backend.addTask({ id: 77, title: "Cachear la suite", conversationId: CONV_IDS.backend });
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
 		await page.locator(".ps-topic-head .pv-menu-btn").click();
 		await page.getByRole("menuitem", { name: /^Archivar/ }).click();
 		await page.locator(".dialog-card .modal-danger-action").click();

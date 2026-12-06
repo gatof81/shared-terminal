@@ -56,3 +56,25 @@ export function libraryDate(iso: string | number | Date, time = true): string {
 	const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 	return time ? `${day} ${clockTime(d)}` : day;
 }
+
+const WEEKDAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+
+/**
+ * A list's time (DESIGN.md CMP-11): «10:27» today, «ayer», the weekday
+ * («vie») within the last week, else «2 dic» (and the year when it is not
+ * this one: «2 dic 2025»). Calendar days in the browser's zone, not 24 h
+ * spans — «ayer» at 00:10 is what happened before midnight.
+ */
+export function listTime(iso: string | number | Date, now: number | Date = Date.now()): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	const n = new Date(now);
+	const day0 = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+	// Rounded: a day across a DST change is 23 or 25 h long.
+	const days = Math.round((day0(n) - day0(d)) / 86_400_000);
+	if (days <= 0) return clockTime(d);
+	if (days === 1) return "ayer";
+	if (days < 7) return WEEKDAYS[d.getDay()]!;
+	const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+	return d.getFullYear() === n.getFullYear() ? day : `${day} ${d.getFullYear()}`;
+}

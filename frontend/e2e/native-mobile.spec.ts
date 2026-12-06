@@ -132,7 +132,8 @@ test.describe("native floor on the phone (#120)", () => {
 		backend.enableConversations();
 		await app.login("alice", `#/projects/${HZ}`);
 		// «Conversaciones archivadas»: a row that toggles in place (its text changes).
-		const toggle = page.locator(".rail-body .rail-more").first();
+		await page.getByRole("button", { name: /^Desplegar Archivo/ }).tap();
+		const toggle = page.locator(".rail-body .rail-archived-toggle");
 		const bg = () => toggle.evaluate((e) => getComputedStyle(e).backgroundColor);
 		const rest = await bg();
 		await toggle.tap();
