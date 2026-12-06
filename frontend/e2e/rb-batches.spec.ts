@@ -251,7 +251,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		await expect(row.locator(".psig-pill")).toHaveText("1");
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
-			"Pendientes: 1 tarea por aprobar",
+			"Pendientes: 1 tarea espera tu aprobación",
 		);
 	});
 

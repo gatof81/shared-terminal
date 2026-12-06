@@ -41,7 +41,7 @@ test.describe("Pendientes: two tabs", () => {
 		await app.login("alice", landing(app.mobile));
 		const inbox = page.locator("#inbox-btn");
 		// The tasks to approve are in the header's count (R-B), said in words.
-		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 tarea por aprobar");
+		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 tarea espera tu aprobación");
 		await expect(inbox.locator(".inbox-count")).toHaveText("1");
 		await inbox.click();
 		const panel = page.locator(PANEL);
