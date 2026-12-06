@@ -93,7 +93,7 @@ let convs: AcpConversation[] = [];
 let convsRead: "loading" | "ok" | "error" = "loading";
 let archived: AcpConversation[] | null = null;
 let showArchived = false;
-/** «Anteriores a 7 días» unfolded (per showing of a project, not kept). */
+/** «Hace más de 7 días» unfolded (per showing of a project, not kept). */
 let showOlder = false;
 let agents: AcpAgentInfo[] = [];
 let agentsRead = false;
@@ -273,7 +273,7 @@ convMore.addEventListener("click", () =>
 convHead.head.querySelector(".rail-add")?.before(convMore);
 const convList = el("ul", "rail-list rail-convs");
 const convNote = el("p", "rail-note");
-// «Anteriores a 7 días (N)»: what has been quiet a week folds at the end.
+// «Hace más de 7 días (N)»: what has been quiet a week folds at the end.
 const olderToggle = el("button", "rail-more rail-older", "");
 olderToggle.type = "button";
 olderToggle.addEventListener("click", () => {
@@ -435,7 +435,7 @@ function sectionHead(
 			toggle!.click();
 		});
 		head.classList.add("is-foldable");
-	} else head.append(el("span", "rail-fold-space"));
+	}
 	const h2 = el("h2", "rail-section-title");
 	const sum = el("span", "rail-section-sum");
 	h2.append(el("span", "rail-section-name", title), sum);
@@ -857,8 +857,8 @@ function paint(): void {
 				: "Sin conversaciones todavía. Creá una con +.";
 	olderToggle.hidden = older.length === 0;
 	olderToggle.textContent = showOlder
-		? "Ocultar anteriores"
-		: `Anteriores a 7 días (${older.length})`;
+		? "Ocultar los de hace más de 7 días"
+		: `Hace más de 7 días (${older.length})`;
 	olderToggle.setAttribute("aria-expanded", String(showOlder));
 
 	// Equipo; folded, its heading says only what waits for the person or failed (STA-11).
@@ -960,7 +960,7 @@ function paint(): void {
 	]);
 }
 
-/** «Anteriores a 7 días»: a topic with no activity in that long. */
+/** «Hace más de 7 días»: a topic with no activity in that long. */
 const OLDER_MS = 7 * 86_400_000;
 
 const OPEN_WORK = new Set(["creating", "active", "closing"]);

@@ -206,7 +206,7 @@ test.describe("project rail and topics", () => {
 		expect(app.errors).toEqual([]);
 	});
 
-	test("a topic's row: two lines — its time and who, or its state; a quiet week folds under «Anteriores»", async ({
+	test("a topic's row: two lines — its time and who, or its state; a quiet week folds under «Hace más de 7 días»", async ({
 		app,
 		backend,
 		page,
@@ -253,14 +253,20 @@ test.describe("project rail and topics", () => {
 		// Eleven days quiet: folded at the end, on demand.
 		const old = convRow(page, "Plantillas de mensaje");
 		await expect(old).toHaveCount(0);
-		await rail(page).getByRole("button", { name: "Anteriores a 7 días (1)" }).click();
+		await rail(page).getByRole("button", { name: "Hace más de 7 días (1)" }).click();
 		await expect(old.locator(".rail-conv-time")).toHaveText("20 oct");
 		await expect(old.locator(".rail-row-sub")).toHaveText("@dev, @arq");
 		await expect(rail(page).locator(".rail-conv .rail-row-title").last()).toHaveText(
 			"Plantillas de mensaje",
 		);
-		await rail(page).getByRole("button", { name: "Ocultar anteriores" }).click();
+		await rail(page).getByRole("button", { name: "Ocultar los de hace más de 7 días" }).click();
 		await expect(old).toHaveCount(0);
+		// One left edge for the titles: «Conversaciones» (no chevron) starts where Equipo's chevron does.
+		const left = (l: ReturnType<Page["locator"]>) =>
+			l.evaluate((e) => e.getBoundingClientRect().left);
+		const conv = await left(rail(page).locator(".rail-section-name").first());
+		const chevron = await left(rail(page).locator(".rail-section-team .sgroup-toggle path"));
+		expect(Math.abs(conv - chevron)).toBeLessThanOrEqual(1);
 		// Equipo folds; its heading then says only what waits or failed. Kept on reload.
 		await rail(page).getByRole("button", { name: "Plegar Equipo" }).click();
 		await expect(rail(page).locator(".rail-team")).toBeHidden();

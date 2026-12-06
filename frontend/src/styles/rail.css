@@ -197,10 +197,12 @@ body.ps-gone #project-rail {
     background: var(--c-border-soft);
   }
 }
-/* Conversaciones does not fold: its name lines up with the others'. */
-.rail-fold-space {
-  flex: none;
-  width: 24px;
+/* Conversaciones does not fold: no chevron, and its name starts where the
+   others' chevrons do — one left edge for every title, the chevron a prefix
+   of the ones that fold. The drawn chevron (path from x=6 of 16, minus its
+   stroke) starts a quarter of the svg in, inside a toggle that centres it. */
+.rail-section-head:not(.is-foldable) .rail-section-title {
+  padding-left: calc((24px - 14px) / 2 + 14px / 4);
 }
 .rail-section-title {
   display: flex;
@@ -588,6 +590,9 @@ a.rail-row:focus-visible,
     min-height: 56px;
     align-content: center;
     padding-right: 48px;
+    /* The time on the second line keeps --s-2 from the state beside it
+       (360 px at 125 %: they touched). */
+    column-gap: var(--s-2);
   }
   .rail-conv .rail-row-titleline {
     grid-column: 2 / 4;
@@ -890,8 +895,8 @@ a.rail-row:focus-visible,
   body.project-space-on:not(.ps-on-topic):not(.tools-on):not(.ps-gone) header #sidebar-toggle {
     display: none;
   }
-  .rail-fold-space {
-    width: 2.75rem;
+  .rail-section-head:not(.is-foldable) .rail-section-title {
+    padding-left: calc((2.75rem - 16px) / 2 + 16px / 4);
   }
   .ps-rail-slot .rail-pages {
     padding: var(--s-2) 12px;
