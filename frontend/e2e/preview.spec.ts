@@ -126,10 +126,12 @@ test.describe("preview", () => {
 		await more.click();
 		await expect(more).toHaveAttribute("aria-expanded", "true");
 		await expect(dialog.locator("#ports-modal-help-more")).toContainText("Los puertos públicos");
-		const hint = dialog.locator("#ports-modal-privileged-hint");
+		// Under the field that asks for it (CMP-3), never before.
+		const hint = row.locator(".ports-modal-row-error");
 		await expect(hint).toBeHidden();
 		await row.locator(".ports-modal-port-input").fill("80");
-		await expect(hint).toBeVisible();
+		await expect(hint).toContainText("menor a 1024");
+		await expect(row.locator(".ports-modal-port-input")).toHaveAttribute("aria-invalid", "true");
 		await row.locator(".ports-modal-port-input").fill("3000");
 		await expect(hint).toBeHidden();
 		const path = row.locator(".ports-modal-readiness-path-input");
@@ -148,6 +150,10 @@ test.describe("preview", () => {
 		for (const c of [row.locator(".ports-modal-port-input"), row.locator(".ports-modal-remove")]) {
 			expect((await c.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 		}
+		// A full-screen sheet ≤ 600 px, like Plantillas (MOB-9).
+		const card = await dialog.locator(".modal-card").boundingBox();
+		expect(card?.x).toBe(0);
+		expect(card?.width).toBe(page.viewportSize()?.width);
 		await expect(path).toBeHidden();
 		await expect(fold).toHaveAttribute("aria-expanded", "false");
 		await fold.click();

@@ -411,6 +411,15 @@ button.rail-row:focus-visible {
   align-items: center;
   gap: 0.4em;
 }
+/* The < 1024 rule, under the field that asks for one (CMP-3); nothing reserved until then. */
+.ports-modal-row-error {
+  display: block;
+  max-width: 16rem;
+  margin-top: 0.25rem;
+}
+.ports-modal-row-error:empty {
+  display: none;
+}
 /* «Más ▸» of the help: the dialog opens with one line, the rest on demand. */
 .ports-modal-more {
   font-size: var(--fs-xs);
@@ -435,21 +444,35 @@ button.rail-row:focus-visible {
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
       "port open remove"
+      "err err err"
       "work public public"
       "fold fold fold"
       "path path path"
       "wait wait wait";
     align-items: center;
     gap: 0.25rem 0.5rem;
-    padding: 0.5rem 0;
-    border-bottom: 1px solid var(--c-border-soft);
+    /* Each port its own card: two ports never read as one block. */
+    margin-bottom: var(--s-3);
+    padding: var(--s-3);
+    border: 1px solid var(--c-border-soft);
+    border-radius: var(--radius-m);
   }
   #ports-modal-table tr.ports-modal-row > td {
     padding: 0;
     min-width: 0;
   }
-  #ports-modal-table tr > td:first-child {
+  /* The port's cell lends its field and its note to the card's grid: the
+     note (< 1024) takes the card's whole width, under the row. */
+  #ports-modal-table tr.ports-modal-row > td:first-child {
+    display: contents;
+  }
+  #ports-modal-table .ports-modal-port-input {
     grid-area: port;
+  }
+  #ports-modal-table .ports-modal-row-error {
+    grid-area: err;
+    max-width: none;
+    margin-top: 0;
   }
   #ports-modal-table .ports-modal-work {
     grid-area: work;
@@ -504,6 +527,33 @@ button.rail-row:focus-visible {
   /* The card's own «Público» says it already. */
   .ports-modal-open .ports-modal-public-note {
     display: none;
+  }
+}
+/* ≤ 600 px: a full-screen sheet, like Plantillas and Ajustes del agente
+   (MOB-9), as tall as what the keyboard leaves; the card scrolls, the foot
+   stays in view. */
+@media (max-width: 600px) {
+  #ports-modal .modal-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    height: var(--app-vh, 100dvh);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+    padding-bottom: 0;
+  }
+  #ports-modal .modal-actions {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding: var(--s-3) 0;
+    background: var(--c-surface);
   }
 }
 /* Touch (RSP-1): every control of a card at 44 px, inputs at 16 px (MOB-5). */

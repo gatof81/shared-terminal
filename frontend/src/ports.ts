@@ -27,9 +27,6 @@ const portsModalTableBody = document.getElementById(
 const portsModalAddRowBtn = document.getElementById("ports-modal-add-row") as HTMLButtonElement;
 const portsModalSaveBtn = document.getElementById("ports-modal-save") as HTMLButtonElement;
 const portsModalErrorEl = document.getElementById("ports-modal-error") as HTMLParagraphElement;
-const portsModalPrivilegedHint = document.getElementById(
-	"ports-modal-privileged-hint",
-) as HTMLParagraphElement;
 const portsModalTitle = document.getElementById("ports-modal-title") as HTMLElement;
 const portsModalMoreBtn = document.getElementById("ports-modal-more") as HTMLButtonElement;
 const portsModalHelpMore = document.getElementById("ports-modal-help-more") as HTMLElement;
@@ -138,7 +135,11 @@ function renderPortsModalRows(): void {
 		input.placeholder = "p. ej. 3000";
 		input.className = "ports-modal-port-input";
 		input.value = row.container;
-		portTd.appendChild(input);
+		const note = document.createElement("span");
+		note.className = "modal-field-error ports-modal-row-error";
+		note.id = `${row.id}-err`;
+		input.setAttribute("aria-describedby", note.id);
+		portTd.append(input, note);
 
 		const publicTd = document.createElement("td");
 		publicTd.className = "ports-modal-public";
@@ -222,6 +223,7 @@ function renderPortsModalRows(): void {
 		tr.appendChild(removeTd);
 		portsModalTableBody.appendChild(tr);
 		paintRowPreview(tr, row);
+		paintPrivilegedNote(tr, row);
 	}
 }
 
@@ -234,17 +236,27 @@ function cardLabel(text: string): HTMLSpanElement {
 	return span;
 }
 
+const PRIVILEGED_NOTE =
+	"Un puerto menor a 1024 necesita una sesión creada con los puertos privilegiados permitidos.";
+
 /**
- * The < 1024 rule is said only when a row asks for one: before that it is
- * a paragraph about something the person is not doing.
+ * The < 1024 rule is said only where a row asks for one, under its field
+ * (CMP-3): before that it is a paragraph about something nobody is doing.
  */
-function paintPrivilegedHint(): void {
-	portsModalPrivilegedHint.hidden =
-		portsModalPrivilegedAllowed ||
-		!portsModalRows.some((r) => {
-			const n = Number(r.container.trim());
-			return r.container.trim() !== "" && Number.isInteger(n) && n >= 1 && n < 1024;
-		});
+function paintPrivilegedNote(tr: HTMLTableRowElement, row: PortsModalRow): void {
+	const note = tr.querySelector<HTMLElement>(".ports-modal-row-error");
+	const input = tr.querySelector<HTMLInputElement>(".ports-modal-port-input");
+	if (!note || !input) return;
+	const n = Number(row.container.trim());
+	const asks =
+		!portsModalPrivilegedAllowed &&
+		row.container.trim() !== "" &&
+		Number.isInteger(n) &&
+		n >= 1 &&
+		n < 1024;
+	note.textContent = asks ? PRIVILEGED_NOTE : "";
+	if (asks) input.setAttribute("aria-invalid", "true");
+	else input.removeAttribute("aria-invalid");
 }
 
 /**
@@ -302,7 +314,6 @@ export function openPortsModalFor(sessionId: string, opts: { addRow?: boolean } 
 	// privileged-port check reads it). The server still enforces the cap.
 	portsModalPrivilegedAllowed = false;
 	setPortsModalError(null);
-	portsModalPrivilegedHint.hidden = true;
 	portsModalHelpMore.hidden = true;
 	portsModalMoreBtn.setAttribute("aria-expanded", "false");
 	portsModalMoreBtn.textContent = "Más ▸";
@@ -349,7 +360,6 @@ export function openPortsModalFor(sessionId: string, opts: { addRow?: boolean } 
 				saved: { container: p.container, public: p.public, url: p.url ?? null },
 			}));
 			renderPortsModalRows();
-			paintPrivilegedHint();
 			if (opts.addRow) portsModalAddRowBtn.click();
 		} catch (err) {
 			// Same stale-session guard as the success branch above: if the
@@ -503,7 +513,6 @@ portsModalTableBody.addEventListener("click", (e) => {
 	syncPortsModalRowsFromDom();
 	portsModalRows = portsModalRows.filter((r) => r.id !== id);
 	renderPortsModalRows();
-	paintPrivilegedHint();
 });
 
 // The row's «Trabajo» and «Abrir ↗ / sin guardar» follow what is typed.
@@ -512,8 +521,10 @@ portsModalTableBody.addEventListener("input", (e) => {
 	if (!tr) return;
 	syncPortsModalRowsFromDom();
 	const row = portsModalRows.find((r) => r.id === tr.dataset.rowId);
-	if (row) paintRowPreview(tr, row);
-	paintPrivilegedHint();
+	if (row) {
+		paintRowPreview(tr, row);
+		paintPrivilegedNote(tr, row);
+	}
 });
 
 portsModalMoreBtn.addEventListener("click", () => {
