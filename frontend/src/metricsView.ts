@@ -60,7 +60,10 @@ function asCards(): boolean {
 	const w = pageEl.clientWidth;
 	if (w === 0) return false;
 	const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-	return w / rem < TABLE_MIN_REM;
+	// A margin between the two ways: switching can add or drop a classic
+	// scrollbar (~15 px), which would flip the choice back, again and again.
+	const cut = cardsShown ? TABLE_MIN_REM + 1 : TABLE_MIN_REM;
+	return w / rem < cut;
 }
 
 // ── Elements ────────────────────────────────────────────────────────────────
