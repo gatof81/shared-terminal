@@ -183,7 +183,12 @@ const rows = new Map<string, { sig: string; el: HTMLElement }>();
 const titles = new Map<string, string>();
 const titlesRead = new Set<string>();
 
-export function openInbox(opener?: Element | null): void {
+/**
+ * `question`: the one question to answer (the Tablero's «Responder»): the
+ * panel opens on «Decidir» with that question's card open, in view and
+ * focused as soon as it is listed — not Pendientes in general.
+ */
+export function openInbox(opener?: Element | null, opts: { question?: number } = {}): void {
 	if (dialog?.isOpen()) return;
 	build();
 	openGen++;
@@ -192,7 +197,9 @@ export function openInbox(opener?: Element | null): void {
 	answered.clear();
 	unfolded.clear();
 	topicsOpen.clear();
-	tab = chosenTab;
+	focusQuestion = opts.question ?? null;
+	if (focusQuestion !== null) unfolded.add(focusQuestion);
+	tab = focusQuestion !== null ? "decide" : chosenTab;
 	readAll = null;
 	render();
 	refreshInbox(0);
@@ -211,6 +218,23 @@ export function openInbox(opener?: Element | null): void {
 	const fromHeader = opener instanceof Element && opener.id === "inbox-btn";
 	root!.classList.toggle("from-header", fromHeader);
 	dialog!.open(opener ?? document.activeElement);
+	// After the dialog's own first focus (its close button).
+	if (focusQuestion !== null) requestAnimationFrame(focusAskedQuestion);
+}
+
+/** The question `openInbox` was asked for, until its card took the focus once. */
+let focusQuestion: number | null = null;
+
+function focusAskedQuestion(): void {
+	if (focusQuestion === null || !dialog?.isOpen()) return;
+	const card = listEl?.querySelector<HTMLElement>(`[data-question="${focusQuestion}"]`);
+	const field = card?.querySelector<HTMLElement>(
+		":is(input, textarea, select, button):not(:disabled)",
+	);
+	if (!card || !field) return;
+	focusQuestion = null;
+	card.scrollIntoView?.({ block: "nearest" });
+	field.focus({ preventScroll: true });
 }
 
 export function closeInbox(): void {
@@ -251,6 +275,7 @@ function build(): void {
 			unsub?.();
 			unsub = null;
 			openGen++;
+			focusQuestion = null;
 		},
 	});
 }
@@ -566,6 +591,8 @@ function render(): void {
 	// A row that left (reviewed, marked read) took the focus with it: keep it in the panel.
 	if (focusWasIn && !list.contains(document.activeElement))
 		(tabEls?.[tab ?? "decide"] ?? closeEl)?.focus();
+	// A question asked for by `openInbox` that the read just listed.
+	if (focusQuestion !== null && dialog?.isOpen()) focusAskedQuestion();
 }
 
 function decideNodes(

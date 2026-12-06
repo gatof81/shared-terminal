@@ -40,7 +40,7 @@ import { iconOf } from "./sharedMedia.js";
 import { typeLabel } from "./sharedRefs.js";
 import { canOpen, downloadShared, openShared } from "./sharedViewer.js";
 import { STATUS } from "./taskModel.js";
-import { button, el } from "./ui.js";
+import { button, el, swallowFollowUpPress } from "./ui.js";
 
 export const SEARCH_MIN = 2;
 const SEARCH_WAIT_MS = 250;
@@ -534,8 +534,9 @@ function option(key: string, content: HTMLElement, run: (opt: HTMLElement) => vo
 	const index = options.length;
 	// The field keeps the focus (combobox): a pointer picks without blurring it.
 	o.addEventListener("mousedown", (e) => e.preventDefault());
-	o.addEventListener("click", () => {
+	o.addEventListener("click", (e) => {
 		setActive(index);
+		swallowFollowUpPress(e);
 		run(o);
 	});
 	options.push({ el: o, run: () => run(o) });

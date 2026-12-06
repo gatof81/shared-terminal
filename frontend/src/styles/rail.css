@@ -503,13 +503,20 @@ a.rail-row:focus-visible,
 .ps-topic > .pv-status[hidden] {
   display: none;
 }
-/* A link to a message that is not in the topic (#147): above the thread until closed. */
+/* A link to a message that is not in the topic (#147): a band above the
+   thread until closed (STA-12, step 2). On a phone .ps-topic has no side
+   padding, so the band keeps its own margin off the screen's edge. */
 .ps-topic > .ps-link-note {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: var(--s-2);
-  margin: 4px 0;
+  margin: var(--s-2) 0;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-m);
+  background: var(--c-surface-2);
   font-size: var(--fs-s);
   color: var(--c-text-2);
 }
@@ -693,6 +700,9 @@ a.rail-row:focus-visible,
   }
   .ps-topic {
     padding: 0;
+  }
+  .ps-topic > .ps-link-note {
+    margin: var(--s-2) 10px;
   }
   /* A topic: ‹ is the way back up (to the rail); the ☰ beside it would be a
      second, heavier way out. The header keeps its height (44-px controls). */

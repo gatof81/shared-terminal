@@ -624,7 +624,7 @@ function paintAgentStatus(): void {
 }
 
 /**
- * A folded section heading's warn pill (instead of its count): N things wait
+ * A folded section heading's warn pill: N things wait
  * for the person in it — the same pill as a project row's. 0 removes it.
  */
 function setGroupFlag(head: HTMLElement, n: number, text: string): void {
@@ -642,7 +642,7 @@ function setGroupFlag(head: HTMLElement, n: number, text: string): void {
 		flag = document.createElement("span");
 		flag.className = "sgroup-asks psig-pill psig-waits";
 		flag.id = `sgroup-asks-${group.replace(/[^a-zA-Z0-9-]/g, "_")}`;
-		head.querySelector(".sgroup-count")?.before(flag);
+		head.querySelector(".sgroup-title")?.after(flag);
 	}
 	flag.textContent = pillText(n);
 	flag.title = text;
@@ -740,7 +740,6 @@ function renderGroupedSessions(): void {
 				: projectsLoadFailed()
 					? "No se pudieron cargar los proyectos; reintentando."
 					: "Cargando proyectos…",
-			countLabel: (n) => (n === 1 ? "1 proyecto" : `${n} proyectos`),
 		}),
 	);
 	if (agents.length > 0)
@@ -987,9 +986,8 @@ function buildGroup(g: {
 	/** A control at the heading's end (Proyectos' +, Sesiones' ⋯). */
 	head?: HTMLElement;
 	empty?: string;
-	/** Not read yet: placeholder rows (with `empty` said to a screen reader) and no count. */
+	/** Not read yet: placeholder rows (with `empty` said to a screen reader). */
 	loading?: boolean;
-	countLabel?: (n: number) => string;
 }): HTMLElement {
 	const isCollapsed = collapsed().has(g.key);
 	const section = document.createElement("section");
@@ -1041,15 +1039,7 @@ function buildGroup(g: {
 	title.title = g.title;
 	head.appendChild(title);
 
-	const count = document.createElement("span");
-	count.className = "sgroup-count";
-	count.textContent = String(g.rows.length);
-	count.title =
-		g.countLabel?.(g.rows.length) ??
-		(g.rows.length === 1 ? "1 sesión" : `${g.rows.length} sesiones`);
-	count.setAttribute("aria-label", count.title);
-	// A count of what has not been read would be a 0 that later jumps.
-	if (!g.loading) head.appendChild(count);
+	// No count of rows: numbers are only for what waits for the person (STA-11).
 	if (g.head) head.appendChild(g.head);
 	section.appendChild(head);
 
