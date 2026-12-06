@@ -183,7 +183,7 @@ export function openImageViewer(
 	let token = 0;
 	let zoom: Zoom = FIT;
 
-	const zoomBtn = iconBtn("+", "Ampliar", "sv-btn sv-zoom", () => toggleZoom(null));
+	const zoomBtn = iconBtn("Ampliar", "Ampliar", "sv-btn sv-zoom", () => toggleZoom(null));
 	const dlBtn = iconBtn("⤓", "Descargar", "sv-btn", () => {
 		const ref = refs[i];
 		if (!ref) return;
@@ -220,7 +220,7 @@ export function openImageViewer(
 		img.style.transform = on ? `translate(${z.x}px, ${z.y}px) scale(${z.s})` : "";
 		stage.classList.toggle("is-zoomed", on);
 		const label = on ? "Ajustar" : "Ampliar";
-		zoomBtn.textContent = on ? "Ajustar" : "+";
+		zoomBtn.textContent = label;
 		zoomBtn.title = label;
 		zoomBtn.setAttribute("aria-label", label);
 		zoomBtn.disabled = !canZoom();
