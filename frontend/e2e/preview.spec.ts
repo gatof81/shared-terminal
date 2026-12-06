@@ -170,7 +170,9 @@ test.describe("preview", () => {
 		await row.getByRole("button", { name: /Disponibilidad/ }).click();
 		await expect(path).toBeHidden();
 		await dialog.locator("#ports-modal-save").click();
-		await expect(dialog.locator("#ports-modal-error")).toContainText("tiene tiempo de espera pero no ruta");
+		await expect(dialog.locator("#ports-modal-error")).toContainText(
+			"tiene tiempo de espera pero no ruta",
+		);
 		await expect(path).toBeVisible();
 		await expect(row.locator(".ports-modal-readiness-timeout-input")).toHaveValue("30");
 	});
@@ -186,6 +188,7 @@ test.describe("preview", () => {
 		await expect(strip(page)).toContainText("sesión detenida");
 		await expect(strip(page).locator(".preview-open")).toHaveCount(0);
 		await page.goto(`/#/projects/${HZ}`);
+		await page.getByRole("button", { name: /^Desplegar Trabajos/ }).click();
 		const row = page.locator(".rail-body .rail-work-item", { hasText: "ci-cache" });
 		await expect(row).toBeVisible();
 		await expect(row.locator(".rail-work-preview")).toHaveCount(0);

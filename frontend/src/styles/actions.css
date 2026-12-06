@@ -339,6 +339,17 @@
   white-space: nowrap;
   text-align: right;
 }
+/* A topic's ⋯ (acpConversation.openTopicMenu): why an action is off, or
+   what it does, under its label — a reason cut by «…» is not read. */
+.topic-menu .actions-menu-item {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.topic-menu .actions-menu-item-hint {
+  flex: 1 0 100%;
+  white-space: normal;
+  text-align: left;
+}
 /* The danger item is set apart by its separator, not by a border of its own. */
 .action-menu-anchored .actions-menu-item:not(.kind-danger) + .actions-menu-item.kind-danger {
   border-top: 0;

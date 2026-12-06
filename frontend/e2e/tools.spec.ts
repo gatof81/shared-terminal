@@ -164,6 +164,7 @@ test.describe("Herramientas", () => {
 		// Its row in the rail. A phone's project screen has no topic: «‹» names
 		// the project; wide, the project opened a topic, which «‹» names.
 		await page.goto(`/${RAIL}`);
+		await page.getByRole("button", { name: /^Desplegar Trabajos/ }).click();
 		await page.locator(".rail-body .rail-work", { hasText: "ci-cache" }).click();
 		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}(/c/[^/]+)?/tools/dev/ci-cache/git$`));
 		if (app.mobile) {

@@ -145,10 +145,14 @@ test.describe("project rail and topics", () => {
 			"Optimización de CI",
 			"Mejoras del backend",
 		]);
-		// News: the title in bold and said in words, never a number.
+		// News: the title in --c-text and 600 (read: --c-text-2, 400), said in words, never a number.
 		const news = convRow(page, "Rediseño de UI/UX");
 		await expect(news).toHaveClass(/\bhas-unread\b/);
-		await expect(news.locator(".rail-row-title")).toHaveCSS("font-weight", "700");
+		await expect(news.locator(".rail-row-title")).toHaveCSS("font-weight", "600");
+		await expect(convRow(page, "Mejoras del backend").locator(".rail-row-title")).toHaveCSS(
+			"font-weight",
+			"400",
+		);
 		await expect(news).toHaveAccessibleName(/novedades sin ver/);
 		await expect(rail(page).locator(".rail-unread")).toHaveCount(0);
 		await expect(convRow(page, "Mejoras del backend")).not.toHaveClass(/\bhas-unread\b/);
@@ -159,10 +163,22 @@ test.describe("project rail and topics", () => {
 		await expect(team.filter({ hasText: "@dev" })).toContainText(
 			app.mobile ? "ocupado en «Optimización de CI» · 1 en cola" : "trabajando aquí · 1 en cola",
 		);
-		// Works: the active one; the closed ones on demand; a cleaned one never.
+		// Works, folded by default with its inventory: the active one (with
+		// its topic); the closed ones on demand; a cleaned one never.
+		const worksToggle = rail(page).getByRole("button", { name: "Desplegar Trabajos, 1 activo" });
+		await expect(
+			rail(page).locator(".rail-section-sum").filter({ hasText: "1 activo" }),
+		).toBeVisible();
+		await expect(rail(page).locator(".rail-work")).toBeHidden();
+		await worksToggle.click();
+		await expect(
+			rail(page).getByRole("button", { name: "Plegar Trabajos, 1 activo" }),
+		).toHaveAttribute("aria-expanded", "true");
 		await expect(rail(page).locator(".rail-work")).toHaveCount(1);
 		await expect(rail(page).locator(".rail-work")).toContainText("ci-cache");
-		await expect(rail(page).locator(".rail-work")).toContainText("@dev · activo");
+		await expect(rail(page).locator(".rail-work")).toContainText(
+			"@dev · activo · «Optimización de CI»",
+		);
 		await rail(page).getByRole("button", { name: "Ver cerrados (1)" }).click();
 		await expect(rail(page).locator(".rail-work")).toHaveCount(2);
 		await expect(rail(page).locator(".rail-work", { hasText: "gone-try" })).toHaveCount(0);
@@ -187,6 +203,197 @@ test.describe("project rail and topics", () => {
 		// No attention row in the rail: Pendientes is the header's icon.
 		await expect(page.locator(".rail-attention")).toHaveCount(0);
 		await expect(team.filter({ hasText: "@arq" })).toContainText("ejecución interrumpida");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("a topic's row: two lines — its time and who, or its state; a quiet week folds under «Anteriores»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.acpConversations.find((c) => c.id === CONV_IDS.ui)!.recipients = { agents: ["arq"] };
+		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.recipients = { team: true };
+		backend.acpConversations.push({
+			id: "c0000000-0000-4000-8000-0000000000c9",
+			projectId: HZ,
+			title: "Plantillas de mensaje",
+			createdAt: "2026-10-20T09:00:00Z",
+			archivedAt: null,
+			readAt: null,
+			recipients: { agents: ["dev", "arq"] },
+		});
+		// An interruption of @arq to review: Equipo's heading says it when folded.
+		backend.addAcpMessage({
+			to_id: "arq",
+			body: "@arq migrá la tabla",
+			state: "uncertain",
+			project_id: HZ,
+			conversation_id: null,
+		});
+		await app.login("alice", app.mobile ? RAIL : topic(CONV_IDS.ci));
+		const ui = convRow(page, "Rediseño de UI/UX");
+		await expect(ui.locator(".rail-conv-time")).toHaveText(/^\d\d:\d\d$/);
+		await expect(ui.locator(".rail-row-sub")).toHaveText("@arq");
+		await expect(convRow(page, "Mejoras del backend").locator(".rail-row-sub")).toHaveText(
+			"todo el equipo",
+		);
+		// A state takes the second line, in its tone; the dot says an agent works there.
+		const ci = convRow(page, "Optimización de CI");
+		await expect(ci.locator(".rail-row-sub")).toHaveText("@dev trabajando…");
+		await expect(ci.locator(".rail-row-sub")).toHaveClass(/tone-busy/);
+		await expect(ci.locator(".rail-conv-dot")).toHaveClass(/is-busy/);
+		await expect(convRow(page, "Mejoras del backend").locator(".rail-conv-dot")).not.toHaveClass(
+			/is-busy/,
+		);
+		// Every row is as tall as the others: two lines, with or without a state.
+		const h = async (t: string) => (await convRow(page, t).boundingBox())!.height;
+		expect(
+			Math.abs((await h("Mejoras del backend")) - (await h("Optimización de CI"))),
+		).toBeLessThan(1);
+		// Eleven days quiet: folded at the end, on demand.
+		const old = convRow(page, "Plantillas de mensaje");
+		await expect(old).toHaveCount(0);
+		await rail(page).getByRole("button", { name: "Anteriores a 7 días (1)" }).click();
+		await expect(old.locator(".rail-conv-time")).toHaveText("20 oct");
+		await expect(old.locator(".rail-row-sub")).toHaveText("@dev, @arq");
+		await expect(rail(page).locator(".rail-conv .rail-row-title").last()).toHaveText(
+			"Plantillas de mensaje",
+		);
+		await rail(page).getByRole("button", { name: "Ocultar anteriores" }).click();
+		await expect(old).toHaveCount(0);
+		// Equipo folds; its heading then says only what waits or failed. Kept on reload.
+		await rail(page).getByRole("button", { name: "Plegar Equipo" }).click();
+		await expect(rail(page).locator(".rail-team")).toBeHidden();
+		const sum = rail(page).locator(".rail-section-team .rail-section-sum");
+		await expect(sum).toHaveText("1 interrumpida");
+		await expect(sum).toHaveClass(/tone-err/);
+		await page.reload();
+		await expect(
+			rail(page).getByRole("button", { name: "Desplegar Equipo, 1 interrumpida" }),
+		).toHaveAttribute("aria-expanded", "false");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("a live topic's ⋯: its header's actions; «Marcar como leída»; «Eliminar…» archives, then deletes, typing its title", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("alice", app.mobile ? RAIL : topic(CONV_IDS.ci));
+		const titles = () => page.locator(".action-menu .actions-menu-item-title");
+		// «Rediseño»: news, and @dev has a message queued there (in use).
+		await convRow(page, "Rediseño de UI/UX")
+			.locator("..")
+			.getByRole("button", { name: "Más acciones de «Rediseño de UI/UX»" })
+			.click();
+		await expect(titles()).toHaveText([
+			"Marcar como leída",
+			"Fijar arriba",
+			"Renombrar…",
+			"Silenciar",
+			"Archivar…",
+			"Eliminar…",
+		]);
+		await expect(page.getByRole("menuitem", { name: /^Eliminar/ })).toBeDisabled();
+		await expect(page.getByRole("menuitem", { name: /^Eliminar/ })).toContainText(
+			"Tiene mensajes en cola o en curso.",
+		);
+		await page.getByRole("menuitem", { name: "Marcar como leída" }).click();
+		await expect(convRow(page, "Rediseño de UI/UX")).not.toHaveClass(/\bhas-unread\b/);
+		expect(backend.batchCalls.filter((c) => c.path === "/acp/conversations/read")).toEqual([
+			{ path: "/acp/conversations/read", body: { ids: [CONV_IDS.ui] } },
+		]);
+		if (!app.mobile) {
+			// The header's ⋯ of the topic on screen: the same items after its own.
+			await page.locator(".ps-topic-head .pv-menu-btn").click();
+			await expect(titles()).toHaveText([
+				"Herramientas de @dev",
+				"Herramientas de @arq",
+				"Fijar arriba",
+				"Renombrar…",
+				"Silenciar",
+				"Archivar…",
+				"Eliminar…",
+			]);
+			await app.escape();
+		}
+		// «Mejoras del backend» is free: one confirmation, the title typed.
+		await convRow(page, "Mejoras del backend")
+			.locator("..")
+			.getByRole("button", { name: "Más acciones de «Mejoras del backend»" })
+			.click();
+		await page.getByRole("menuitem", { name: /^Eliminar/ }).click();
+		const dlg = page.locator(".dialog-card");
+		await expect(dlg.locator("h2")).toHaveText("Eliminar la conversación");
+		await expect(dlg).toContainText("Primero se archiva y después se elimina.");
+		const confirm = dlg.locator(".modal-danger-action");
+		await expect(confirm).toBeDisabled();
+		await dlg.locator(".dialog-require input").fill("Mejoras del backend");
+		await confirm.click();
+		await expect(convRow(page, "Mejoras del backend")).toHaveCount(0);
+		await expect(page.locator("#toast")).toContainText("Se eliminó «Mejoras del backend».");
+		expect(
+			backend.requests
+				.filter(
+					(r) => r.method !== "GET" && r.path.startsWith(`/acp/conversations/${CONV_IDS.backend}`),
+				)
+				.map((r) => `${r.method} ${r.path}`),
+		).toEqual([
+			`POST /acp/conversations/${CONV_IDS.backend}/archive`,
+			`DELETE /acp/conversations/${CONV_IDS.backend}`,
+		]);
+		expect(backend.acpConversations.some((c) => c.id === CONV_IDS.backend)).toBe(false);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("deleting a live topic is never left half-way unexplained: archiving refused changes nothing; archived but not deleted says where it is", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("alice", app.mobile ? RAIL : topic(CONV_IDS.ci));
+		const c = backend.acpConversations.find((x) => x.id === CONV_IDS.backend)!;
+		const remove = async () => {
+			await convRow(page, "Mejoras del backend")
+				.locator("..")
+				.getByRole("button", { name: "Más acciones de «Mejoras del backend»" })
+				.click();
+			await page.getByRole("menuitem", { name: /^Eliminar/ }).click();
+			await page.locator(".dialog-card .dialog-require input").fill("Mejoras del backend");
+			await page.locator(".dialog-card .modal-danger-action").click();
+		};
+		const dlg = page.locator(".dialog-card");
+		// A work the rail does not know of: the archive's 409, nothing changed.
+		backend.convInUse = ["work-open"];
+		await remove();
+		await expect(dlg.locator("h2")).toHaveText("Todavía no se puede eliminar");
+		await expect(dlg.locator(".dialog-line-text")).toHaveText(["· tiene un trabajo sin limpiar"]);
+		await dlg.getByRole("button", { name: "Entendido" }).click();
+		expect(c.archivedAt).toBeNull();
+		await expect(convRow(page, "Mejoras del backend")).toHaveCount(1);
+		// Archived, then the deletion refused: said, and where it is now.
+		backend.convInUse = [];
+		await page.route(`**/api/acp/conversations/${CONV_IDS.backend}`, (route) =>
+			route.request().method() === "DELETE"
+				? route.fulfill({
+						status: 409,
+						contentType: "application/json",
+						body: JSON.stringify({ error: "in-use", reasons: ["task-open"] }),
+					})
+				: route.fallback(),
+		);
+		await remove();
+		await expect(dlg.locator("h2")).toHaveText("Quedó archivada, no eliminada");
+		await expect(dlg.locator(".dialog-line-text")).toHaveText(["· tiene una tarea sin terminar"]);
+		await expect(dlg).toContainText("La encontrás en Archivo");
+		await dlg.getByRole("button", { name: "Entendido" }).click();
+		expect(c.archivedAt).not.toBeNull();
+		await expect(convRow(page, "Mejoras del backend")).toHaveCount(0);
+		await rail(page)
+			.getByRole("button", { name: /^Desplegar Archivo/ })
+			.click();
+		await rail(page).getByRole("button", { name: "Conversaciones archivadas" }).click();
+		await expect(convRow(page, "Mejoras del backend")).toHaveClass(/is-archived/);
 		expect(app.errors).toEqual([]);
 	});
 
@@ -250,6 +457,9 @@ test.describe("project rail and topics", () => {
 		else await expect(page).toHaveURL(new RegExp(`/c/${CONV_IDS.ui}$`));
 		await expect(convRow(page, "Carga y estrés")).toHaveCount(0);
 		expect(created.archivedAt).not.toBeNull();
+		await rail(page)
+			.getByRole("button", { name: /^Desplegar Archivo/ })
+			.click();
 		await rail(page).getByRole("button", { name: "Conversaciones archivadas" }).click();
 		await convRow(page, "Carga y estrés").click();
 		await expect(page.locator("#project-view .ps-topic")).toContainText(
@@ -411,6 +621,12 @@ test.describe("project rail and topics", () => {
 			await dev.locator(".rail-state-fixed").last().boundingBox(),
 		])
 			expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+		// Cut by whole glyphs, its «…» fills the box: no gap before «»» («Opti…   »»).
+		// The DOM keeps the whole title; the box is narrowed to the prefix CSS draws.
+		const cut = dev.locator(".rail-state-topic");
+		await expect(cut).toHaveText(long);
+		expect(await cut.evaluate((e) => e.style.maxWidth)).toMatch(/px$/);
+		await expect(dev).toHaveAttribute("title", `ocupado en «${long}» · 1 en cola`);
 		expect(app.errors).toEqual([]);
 	});
 
@@ -441,7 +657,7 @@ test.describe("project rail and topics", () => {
 			// The project's screen is the rail: Equipo (with its +) leads it.
 			const y = async (title: string) =>
 				(await rail(page).locator(".rail-section-head h2", { hasText: title }).boundingBox())!.y;
-			await expect(rail(page).locator(".rail-section-team > .rail-note")).toHaveText(
+			await expect(rail(page).locator(".rail-section-team .rail-note")).toHaveText(
 				"Sin agentes en este proyecto.",
 			);
 			expect(await y("Equipo")).toBeLessThan(await y("Conversaciones"));

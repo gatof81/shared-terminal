@@ -29,15 +29,20 @@ async function board(
 }
 
 test.describe("task board", () => {
-	test("the rail's row: counts, into the board and back", async ({ app, backend, page }) => {
+	test("the rail's strip: the Tablero's pill, into the board and back", async ({
+		app,
+		backend,
+		page,
+	}) => {
 		backend.enableConversations();
 		backend.enableTasks();
 		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
 		const row = page.locator(".rail-body .rail-board-row");
 		await expect(row).toContainText("Tablero");
-		// What waits for the person's approval, in warn; the counts only without it.
-		await expect(row.locator(".rail-row-sub")).toHaveText("1 espera tu aprobación");
-		await expect(row.locator(".rail-row-sub")).toHaveClass(/tone-warn/);
+		// Only what waits for the person's approval: an amber number, said in words.
+		await expect(row.locator(".rail-page-pill")).toHaveText("1");
+		await expect(row.locator(".rail-page-pill")).toHaveClass(/psig-waits/);
+		await expect(row).toHaveAccessibleName("Tablero 1 espera tu aprobación");
 		await row.click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}$`));
 		await expect(page.locator("#ps-board-title")).toHaveText("Tablero");
@@ -54,20 +59,20 @@ test.describe("task board", () => {
 		}
 	});
 
-	test("the rail's counts follow a task written, in one read", async ({ app, backend, page }) => {
+	test("the Tablero's pill follows a task written, in one read", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableTasks();
 		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
-		const sub = page.locator(".rail-board-row .rail-row-sub");
-		await expect(sub).toHaveText("1 espera tu aprobación");
+		const pill = page.locator(".rail-board-row .rail-page-pill");
+		await expect(pill).toHaveText("1");
 		const summaries = () =>
 			backend.requests.filter((r) => r.path.startsWith("/acp/tasks/summary")).length;
 		const before = summaries();
 		backend.updateTask(41, { status: "done", doneAt: at(1700) });
 		backend.updateTask(24, { blockedReason: null });
-		// Nothing to approve: the counts, muted (a blocked one is not the person's decision).
-		await expect(sub).toHaveText("9 abiertas");
-		await expect(sub).not.toHaveClass(/tone-warn/);
+		// Nothing to approve: no number (open or blocked tasks are not the person's decision).
+		await expect(pill).toBeHidden();
+		await expect(page.locator(".rail-board-row")).toHaveAccessibleName("Tablero");
 		expect(summaries() - before).toBe(1);
 	});
 
@@ -396,7 +401,8 @@ test.describe("task board", () => {
 		await expect(page.locator(".tb-empty")).toContainText("Todavía no hay tareas en este proyecto");
 		await page.getByRole("button", { name: "Ir a las conversaciones" }).click();
 		if (app.mobile) {
-			await expect(page.locator(".rail-board-row")).toContainText("Sin tareas abiertas");
+			await expect(page.locator(".rail-board-row")).toBeVisible();
+			await expect(page.locator(".rail-board-row .rail-page-pill")).toBeHidden();
 		} else await expect(page.locator("#ps-topic-title")).toBeVisible();
 	});
 
