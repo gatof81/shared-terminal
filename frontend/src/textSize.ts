@@ -9,6 +9,7 @@
 export type TextSize = "normal" | "large" | "xlarge";
 
 const KEY = "st:text-size";
+export const TEXT_SIZE_EVENT = "st:text-size";
 // Keep in step with public/text-size.js.
 const ROOT: Record<TextSize, string> = { normal: "", large: "112.5%", xlarge: "125%" };
 export const TEXT_SIZES: ReadonlyArray<{ id: TextSize; label: string }> = [
@@ -38,6 +39,9 @@ export function setTextSize(size: TextSize): void {
 		/* no storage: applied for this page only */
 	}
 	document.documentElement.style.fontSize = ROOT[size];
+	// Layouts cut in rem (Métricas, Tablero) measure a width that did not
+	// change: this tells them the rem did.
+	window.dispatchEvent(new Event(TEXT_SIZE_EVENT));
 }
 
 /**

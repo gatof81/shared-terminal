@@ -39,6 +39,7 @@ import {
 	pushSessionAddress,
 } from "./router.js";
 import { setTitlePage } from "./tabTitle.js";
+import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, serverErrorText, stateBox, syncChildren } from "./ui.js";
 
 const TOKENS_NOTE =
@@ -680,11 +681,13 @@ function wire(): void {
 	window.addEventListener("popstate", sync);
 	window.addEventListener("hashchange", sync);
 	phoneMq?.addEventListener?.("change", () => paint());
-	// The window or the text size moved the page across the table's width.
-	if (typeof ResizeObserver === "function")
-		new ResizeObserver(() => {
-			if (shown && cardsShown !== null && asCards() !== cardsShown) paint();
-		}).observe(pageEl);
+	// The window moved the page across the table's width; or the text size
+	// changed the rem with the same width (no resize to observe).
+	const recheck = () => {
+		if (shown && cardsShown !== null && asCards() !== cardsShown) paint();
+	};
+	if (typeof ResizeObserver === "function") new ResizeObserver(recheck).observe(pageEl);
+	window.addEventListener(TEXT_SIZE_EVENT, recheck);
 	onAcpAgentsRead(() => paint());
 	document.getElementById("session-list")?.addEventListener(
 		"click",

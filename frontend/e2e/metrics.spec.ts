@@ -139,15 +139,16 @@ test.describe("Métricas", () => {
 		await expect(ticks).toHaveCount(await page.locator(".mx-day").count());
 		await expect(ticks.first()).not.toHaveText("");
 		// «Muy grande» (125 %): the same window, measured in rem, no longer fits.
-		await page.evaluate(() => {
-			document.documentElement.style.fontSize = "125%";
-		});
+		// Through the account menu: the same width, only the rem changes (st:text-size).
+		await app.openUserMenu();
+		await page.getByRole("menuitemradio", { name: "Muy grande" }).click();
+		await app.escape();
 		await expect(page.locator(".mx-cards")).toBeVisible();
 		await expect(page.locator(".mx-table")).toHaveCount(0);
 		await expect(page.locator(".mx-sort-field")).toBeVisible();
-		await page.evaluate(() => {
-			document.documentElement.style.fontSize = "";
-		});
+		await app.openUserMenu();
+		await page.getByRole("menuitemradio", { name: "Normal" }).click();
+		await app.escape();
 		await expect(page.locator(".mx-table")).toBeVisible();
 	});
 
