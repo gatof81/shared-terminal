@@ -1046,7 +1046,9 @@ function nameEl(name: string): HTMLElement {
 	return span;
 }
 
-function checkbox(f: AcpLibraryItem): HTMLInputElement {
+/** The box inside a 44-px label (SPC-3): a tap beside it still ticks it. */
+function checkbox(f: AcpLibraryItem): HTMLElement {
+	const hit = el("label", "sl-check-hit");
 	const cb = el("input", "sl-check");
 	cb.type = "checkbox";
 	cb.setAttribute("aria-label", `Seleccionar ${f.name}`);
@@ -1054,7 +1056,8 @@ function checkbox(f: AcpLibraryItem): HTMLInputElement {
 	// back the old `checked` AFTER this handler, over what render() just set —
 	// the box stayed empty while the row was counted (#169, an iPhone).
 	cb.addEventListener("click", (e) => toggle(f.id, e.shiftKey));
-	return cb;
+	hit.append(cb);
+	return hit;
 }
 
 function face(f: AcpLibraryItem, thumb: boolean): HTMLElement {

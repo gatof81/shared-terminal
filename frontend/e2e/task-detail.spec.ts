@@ -364,6 +364,11 @@ test.describe("task detail", () => {
 		);
 		await d.getByRole("button", { name: /^Responder/ }).click();
 		await expect(page.locator(".acp-inbox-card")).toBeVisible();
+		// That question, open and with the focus — not Pendientes in general.
+		const asked = page.locator('.acp-inbox-card [data-question="70"]');
+		await expect(asked).not.toHaveClass(/is-folded/);
+		await expect(asked).toContainText("¿Cuenta de la organización o una nueva?");
+		await expect(asked.locator(":focus")).toHaveCount(1);
 		// That Esc is Pendientes': the detail stays.
 		await page.keyboard.press("Escape");
 		await expect(page.locator(".acp-inbox-card")).toBeHidden();

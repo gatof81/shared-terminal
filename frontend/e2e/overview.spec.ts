@@ -153,7 +153,7 @@ test.describe("Resumen", () => {
 		await expect(page.locator(".ov-name").first()).toHaveText("@arq");
 		await page.unroute(/\/api\/acp\/tasks\/summary/);
 		await tasks.getByRole("button", { name: "Reintentar" }).click();
-		await expect(tasks).toHaveText(/^Tareas: \d+ (abiertas?|por aprobar)/);
+		await expect(tasks).toHaveText(/^Tareas: \d+ (abiertas?|esperan? tu aprobación)/);
 	});
 
 	test("an admin sees the server's line and state, read on entry and with ↻", async ({

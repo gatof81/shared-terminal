@@ -162,6 +162,26 @@ test.describe("the Biblioteca: the space meter", () => {
 });
 
 test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio", () => {
+	test("a phone: each box is a 44-px target, and a tap beside the box ticks it (SPC-3)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(!app.mobile, "the touch screen's targets");
+		seed(backend);
+		await app.login("alice", LIB);
+		await page.getByRole("button", { name: "Seleccionar" }).click();
+		const box = page.getByRole("checkbox", { name: "Seleccionar boton-ok.png" });
+		const hit = page.locator(".sl-check-hit", { has: box });
+		const b = (await hit.boundingBox())!;
+		expect(b.width).toBeGreaterThanOrEqual(44);
+		expect(b.height).toBeGreaterThanOrEqual(44);
+		// Its corner, off the 22-px box: still the box's tap.
+		await hit.click({ position: { x: 3, y: 3 } });
+		await expect(box).toBeChecked();
+		await expect(page.getByRole("toolbar", { name: "Selección" })).toContainText("1 seleccionado");
+	});
+
 	test("5 selected and deleted at once, then «Deshacer» restores them; Escape leaves the selection", async ({
 		app,
 		backend,

@@ -36,7 +36,7 @@ test.describe("task board", () => {
 		const row = page.locator(".rail-body .rail-board-row");
 		await expect(row).toContainText("Tablero");
 		// What waits for the person's approval, in warn; the counts only without it.
-		await expect(row.locator(".rail-row-sub")).toHaveText("1 por aprobar");
+		await expect(row.locator(".rail-row-sub")).toHaveText("1 espera tu aprobación");
 		await expect(row.locator(".rail-row-sub")).toHaveClass(/tone-warn/);
 		await row.click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}$`));
@@ -59,7 +59,7 @@ test.describe("task board", () => {
 		backend.enableTasks();
 		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
 		const sub = page.locator(".rail-board-row .rail-row-sub");
-		await expect(sub).toHaveText("1 por aprobar");
+		await expect(sub).toHaveText("1 espera tu aprobación");
 		const summaries = () =>
 			backend.requests.filter((r) => r.path.startsWith("/acp/tasks/summary")).length;
 		const before = summaries();
@@ -254,13 +254,34 @@ test.describe("task board", () => {
 		await expect(page.locator('.tb-card[data-kept="1"]')).toHaveCount(1);
 	});
 
-	test("«Te esperan»: «Revisar» opens the interruption's review; «Responder», Pendientes", async ({
+	test("«Te esperan»: «Revisar» opens the interruption's review; «Responder», that question in Pendientes", async ({
 		app,
 		backend,
 		page,
 	}) => {
 		backend.enableConversations();
 		backend.enableTasks();
+		backend.addAcpMessage({
+			id: 902,
+			to_id: "arq",
+			body: "@arq registrá la app",
+			state: "running",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			task_id: 24,
+		});
+		backend.acpQuestions.push({
+			id: 70,
+			agent: "arq",
+			message_id: 902,
+			request: JSON.stringify({ message: "¿Qué cuenta uso para el alta?" }),
+			state: "open",
+			answer: null,
+			created_at: at(720),
+			answered_at: null,
+			delivered_at: null,
+			note: null,
+		});
 		const cut = backend.addAcpMessage({
 			id: 904,
 			to_id: "dev",
@@ -273,8 +294,8 @@ test.describe("task board", () => {
 			finished_at: at(360),
 		});
 		await app.login("alice", BOARD);
-		// The interruption and the task waiting for the person's approval (R-B: in the badge).
-		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("2");
+		// The question, the interruption and the task waiting for the person's approval (R-B: in the badge).
+		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("3");
 		const strip = page.locator(".tb-wait");
 		await strip.getByRole("button", { name: "Revisar «Dividir la suite e2e en shards»" }).click();
 		await expect(page.locator(".acp-review-card")).toContainText(cut.body);
@@ -283,6 +304,11 @@ test.describe("task board", () => {
 			.getByRole("button", { name: "Responder «Registrar la app en el proveedor»" })
 			.click();
 		await expect(page.locator(".acp-inbox-card")).toBeVisible();
+		// That question, open and with the focus — not Pendientes in general.
+		const asked = page.locator('.acp-inbox-card [data-question="70"]');
+		await expect(asked).not.toHaveClass(/is-folded/);
+		await expect(asked).toContainText("¿Qué cuenta uso para el alta?");
+		await expect(asked.locator(":focus")).toHaveCount(1);
 	});
 
 	test("a reconnect reads the board again; a failed re-read keeps it, paused", async ({
