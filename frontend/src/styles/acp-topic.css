@@ -1031,6 +1031,9 @@ h3.acp-inbox-proj {
 		padding: 0 2px;
 		font-size: var(--fs-xs);
 		font-weight: 400;
+		/* At 360 px it goes to the next line whole, at its start; its
+		   touch target stays 44 px (the rule below, MOB-4). */
+		white-space: nowrap;
 		background: none;
 		border-color: transparent;
 		color: var(--c-accent);
