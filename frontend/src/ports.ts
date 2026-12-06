@@ -80,6 +80,18 @@ function newPortsModalRowId(): string {
 	return `pm-${portsModalRowSeq}`;
 }
 
+/**
+ * A readiness mistake: a card keeps Disponibilidad folded, so the row opens
+ * first — the message names a field the person can then see.
+ */
+function readinessError(row: PortsModalRow, message: string): void {
+	if (!row.readinessOpen) {
+		row.readinessOpen = true;
+		renderPortsModalRows();
+	}
+	setPortsModalError(message);
+}
+
 function setPortsModalError(message: string | null): void {
 	if (message) {
 		portsModalErrorEl.textContent = message;
@@ -431,7 +443,8 @@ async function savePortsModal(): Promise<void> {
 			// control chars, ≤ 512) so typos get an instant message.
 			// biome-ignore lint/suspicious/noControlCharactersInRegex: mirrors the backend schema — control bytes would corrupt the probe request line.
 			if (path.length > 512 || !/^\/[^\s\x00-\x1f]*$/.test(path)) {
-				setPortsModalError(
+				readinessError(
+					row,
 					`La ruta de disponibilidad del puerto ${n} tiene que empezar con «/» y no tener espacios (máximo 512 caracteres).`,
 				);
 				return;
@@ -439,14 +452,16 @@ async function savePortsModal(): Promise<void> {
 			const rawTimeout = row.readinessTimeout.trim();
 			const timeoutSec = rawTimeout === "" ? READINESS_TIMEOUT_DEFAULT_S : Number(rawTimeout);
 			if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 600) {
-				setPortsModalError(
+				readinessError(
+					row,
 					`El tiempo de espera del puerto ${n} tiene que ser un número entero de segundos (1–600).`,
 				);
 				return;
 			}
 			readiness = { path, timeoutSec };
 		} else if (row.readinessTimeout.trim() !== "") {
-			setPortsModalError(
+			readinessError(
+				row,
 				`El puerto ${n} tiene tiempo de espera pero no ruta. Agregá una ruta (p. ej. /health) o borrá el tiempo de espera.`,
 			);
 			return;

@@ -159,6 +159,14 @@ test.describe("preview", () => {
 		await fold.click();
 		await expect(path).toBeVisible();
 		await expect(row.getByRole("button", { name: /Disponibilidad/ })).toBeFocused();
+		// A readiness mistake opens the folded row: the message names a field in view.
+		await row.locator(".ports-modal-readiness-timeout-input").fill("30");
+		await row.getByRole("button", { name: /Disponibilidad/ }).click();
+		await expect(path).toBeHidden();
+		await dialog.locator("#ports-modal-save").click();
+		await expect(dialog.locator("#ports-modal-error")).toContainText("tiene tiempo de espera pero no ruta");
+		await expect(path).toBeVisible();
+		await expect(row.locator(".ports-modal-readiness-timeout-input")).toHaveValue("30");
 	});
 
 	test("a stopped session: the strip says so and the rail offers no «Abrir ↗»", async ({
