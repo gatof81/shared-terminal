@@ -62,10 +62,6 @@ body.metrics-on #actions-btn {
   align-items: baseline;
   column-gap: 0.3em;
 }
-.ov-server-more::before {
-  content: "· ";
-  color: var(--c-muted);
-}
 .ov-server-line[hidden] {
   display: none;
 }
@@ -211,7 +207,9 @@ body.metrics-on #actions-btn {
   display: grid;
   /* Read in one go: the state right after a fixed name column, the
      capacity at the row's end. */
-  grid-template-columns: 1.75rem 12rem minmax(0, 1fr) minmax(0, 10rem) auto;
+  /* The work right after the state (no hole between them on a wide
+     screen); the free width goes after the work, before the capacity. */
+  grid-template-columns: 1.75rem 12rem minmax(0, 14rem) minmax(0, 1fr) auto;
   grid-template-areas: "face name state work slots";
   align-items: center;
   gap: var(--s-3);
@@ -394,7 +392,30 @@ body.metrics-on #actions-btn {
     flex-wrap: wrap;
     column-gap: var(--s-3);
   }
-  .ov-slots-tail {
+  /* «Métricas › Abrir ›» stay on the project's line, 44 px tall; «Tareas: …»
+     takes the line below. */
+  .ov-group-head {
+    flex-wrap: wrap;
+    column-gap: var(--s-2);
+  }
+  .ov-group-title {
+    flex: 0 1 auto;
+  }
+  .ov-group-links {
+    order: 1;
+  }
+  .ov-group-links .ov-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  .ov-group-tasks {
+    order: 2;
+    flex-basis: 100%;
+  }
+  .ov-group-tasks:empty {
     display: none;
   }
   .ov-facts {
@@ -403,10 +424,6 @@ body.metrics-on #actions-btn {
   }
   .ov-facts dd {
     margin-bottom: var(--s-2);
-  }
-  /* The section is right below: the line says only the facts. */
-  .ov-server-more {
-    display: none;
   }
   /* Links and buttons a finger reaches: 44 px tall, on lines of their own
      (a 44-px box inside running text would open a gap in it). */

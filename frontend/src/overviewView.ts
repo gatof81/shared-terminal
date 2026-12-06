@@ -407,28 +407,9 @@ function paintServerLine(): void {
 		} else serverLine.hidden = true;
 		return;
 	}
-	serverLine.hidden = false;
-	const running = stats.sessions.byStatus.running;
-	const link = el("a", "ov-link", "Estado del servidor ›");
-	link.href = "#/overview";
-	link.addEventListener("click", (e) => {
-		e.preventDefault();
-		serverHead.scrollIntoView({ block: "start" });
-		serverHead.focus({ preventScroll: true });
-	});
-	// On a phone the section is right below: the link (and its «·») goes.
-	// Flex items, so the link is not «in a block of text» (axe): the «·»
-	// before it is the item's CSS.
-	const more = el("span", "ov-server-more");
-	more.append(link);
-	serverLine.replaceChildren(
-		el(
-			"span",
-			undefined,
-			`Servidor en marcha desde ${since(stats.bootedAt)} · ${running} ${running === 1 ? "sesión" : "sesiones"} en marcha`,
-		),
-		more,
-	);
+	// Read: the facts are said once, in «Estado del servidor» below (Estudio
+	// II); the line above is only for what needs saying — a failed read.
+	serverLine.hidden = true;
 }
 
 function paintWaits(): void {
@@ -723,7 +704,7 @@ function agentRow(a: AcpAgentInfo, pid: string | null): HTMLElement {
 		face.setAttribute("aria-hidden", "true");
 		const name = el("span", "ov-name", `@${a.name}`);
 		name.title = `@${a.name}`;
-		// «a la vez», not «slots» (TYP-7); a phone says «2 de 2» beside the name.
+		// «a la vez», not «slots» (TYP-7); a phone says it too, beside the name.
 		const slots = el("span", "ov-slots", `${now} de ${max}`);
 		slots.append(el("span", "ov-slots-tail", " a la vez"));
 		const state = el("span", `ov-state tone-${st.tone}`, st.short ?? st.label);

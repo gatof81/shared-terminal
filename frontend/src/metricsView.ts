@@ -39,6 +39,7 @@ import {
 	pushSessionAddress,
 } from "./router.js";
 import { setTitlePage } from "./tabTitle.js";
+import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, serverErrorText, stateBox, syncChildren } from "./ui.js";
 
 const TOKENS_NOTE =
@@ -48,6 +49,23 @@ const host = document.getElementById("metrics-view");
 const terminalArea = document.getElementById("terminal-area");
 const phoneMq = typeof window !== "undefined" ? window.matchMedia?.("(max-width: 768px)") : null;
 const isPhone = () => phoneMq?.matches === true;
+/**
+ * The table needs about this many rem (its min-content is ~51); narrower — a phone, or a larger
+ * «Tamaño del texto» on a desktop (1280 at 125 % lost «Tokens») — the agents
+ * are cards. Measured on the page in rem, not as a media query: a media
+ * query's rem is the browser's 16 px, never the app's root size.
+ */
+const TABLE_MIN_REM = 54;
+function asCards(): boolean {
+	if (isPhone()) return true;
+	const w = pageEl.clientWidth;
+	if (w === 0) return false;
+	const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+	// A margin between the two ways: switching can add or drop a classic
+	// scrollbar (~15 px), which would flip the choice back, again and again.
+	const cut = cardsShown ? TABLE_MIN_REM + 1 : TABLE_MIN_REM;
+	return w / rem < cut;
+}
 
 // ── Elements ────────────────────────────────────────────────────────────────
 
@@ -228,6 +246,8 @@ function read(): void {
 // ── Painting ────────────────────────────────────────────────────────────────
 
 let paintQueued = false;
+/** What the last paint chose, so a resize repaints only when it flips. */
+let cardsShown: boolean | null = null;
 function paint(): void {
 	if (paintQueued || !shown) return;
 	paintQueued = true;
@@ -242,7 +262,10 @@ function paintNow(): void {
 	for (const [p, b] of segBtns) b.setAttribute("aria-pressed", String(p === route.period));
 	paintProjects();
 	sortSel.value = sortKey;
-	sortLabel.hidden = !isPhone();
+	const cardsNow = asCards();
+	cardsShown = cardsNow;
+	// Cards have no column heads to sort by: the selector does it.
+	sortLabel.hidden = !cardsNow;
 	const key = keyOf(route);
 	const words = PERIOD_WORDS[route.period];
 	// First read (nothing to show yet).
@@ -312,7 +335,7 @@ function paintNow(): void {
 	const rows = sortRows(data.agents, sortKey, sortDir);
 	const chart =
 		data.days && data.window !== "24h" ? daysChart(data.days, data.from, data.to) : null;
-	const list = isPhone() ? cards(rows) : table(rows);
+	const list = cardsNow ? cards(rows) : table(rows);
 	syncChildren(body, chart ? [chart, list] : [list]);
 }
 
@@ -622,6 +645,14 @@ function daysChart(days: NonNullable<AcpMetrics["days"]>, from: string, to: stri
 		"aria-label",
 		`Mensajes terminados por día, del ${first ? name(first) : ""} al ${last ? name(last) : ""}: entre ${Math.min(...counts)} y ${most} por día, ${errors} con error`,
 	);
+	// The day under each bar (its number; every few on 30 days, so they fit).
+	const every = days.length > 10 ? 5 : 1;
+	const ticks = el("div", "mx-days-ticks");
+	ticks.setAttribute("aria-hidden", "true");
+	days.forEach((d, i) => {
+		const n = /-(\d{2})$/.exec(d.date)?.[1];
+		ticks.append(el("span", undefined, i % every === 0 && n ? String(Number(n)) : ""));
+	});
 	const axis = el("div", "mx-days-axis");
 	axis.setAttribute("aria-hidden", "true");
 	axis.append(
@@ -636,7 +667,7 @@ function daysChart(days: NonNullable<AcpMetrics["days"]>, from: string, to: stri
 		el("span", "mx-key mx-key-err"),
 		" con error",
 	);
-	fig.append(cap, scale, ol, axis, legend);
+	fig.append(cap, scale, ol, ticks, axis, legend);
 	return fig;
 }
 
@@ -650,6 +681,13 @@ function wire(): void {
 	window.addEventListener("popstate", sync);
 	window.addEventListener("hashchange", sync);
 	phoneMq?.addEventListener?.("change", () => paint());
+	// The window moved the page across the table's width; or the text size
+	// changed the rem with the same width (no resize to observe).
+	const recheck = () => {
+		if (shown && cardsShown !== null && asCards() !== cardsShown) paint();
+	};
+	if (typeof ResizeObserver === "function") new ResizeObserver(recheck).observe(pageEl);
+	window.addEventListener(TEXT_SIZE_EVENT, recheck);
 	onAcpAgentsRead(() => paint());
 	document.getElementById("session-list")?.addEventListener(
 		"click",
