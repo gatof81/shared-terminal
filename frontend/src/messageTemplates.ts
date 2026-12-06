@@ -234,6 +234,12 @@ export function openTemplateEditor(o: EditorOptions): void {
 		const b = text.selectionEnd;
 		const inner = text.value.slice(a, b) || "campo";
 		text.focus();
+		// setRangeText ignores maxLength: past BODY_MAX it would only fail at Guardar.
+		if (text.value.length - (b - a) + inner.length + 2 > BODY_MAX) {
+			textErr.textContent = `No entra el campo: el texto llega al máximo de ${BODY_MAX} caracteres.`;
+			text.setAttribute("aria-invalid", "true");
+			return;
+		}
 		text.setRangeText(`‹${inner}›`, a, b, "end");
 		text.setSelectionRange(a + 1, a + 1 + inner.length);
 		text.dispatchEvent(new Event("input", { bubbles: true }));

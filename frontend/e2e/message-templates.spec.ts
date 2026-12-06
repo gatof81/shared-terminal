@@ -192,6 +192,13 @@ test.describe("message templates", () => {
 		await expect(body).toBeFocused();
 		await page.keyboard.type("nombre");
 		await expect(body).toHaveValue("Hola ‹nombre›");
+		// At the maximum it says so instead of passing it (setRangeText ignores maxLength).
+		const full = "x".repeat(Number(await body.getAttribute("maxlength")));
+		await body.fill(full);
+		await editor.getByRole("button", { name: "Insertar campo ‹…›" }).click();
+		await expect(body).toHaveValue(full);
+		await expect(editor).toContainText("No entra el campo");
+		await body.fill("Revisá el PR ‹número› y decime qué hay que cambiar.");
 		await editor.getByRole("button", { name: "Guardar" }).click();
 		await expect(editor).toBeHidden();
 		await expect(rows.locator(".mt-name")).toContainText(["Revisión de un PR"]);
