@@ -261,6 +261,12 @@ test.describe("project rail and topics", () => {
 		);
 		await rail(page).getByRole("button", { name: "Ocultar los de hace más de 7 días" }).click();
 		await expect(old).toHaveCount(0);
+		// One left edge for the titles: «Conversaciones» (no chevron) starts where Equipo's chevron does.
+		const left = (l: ReturnType<Page["locator"]>) =>
+			l.evaluate((e) => e.getBoundingClientRect().left);
+		const conv = await left(rail(page).locator(".rail-section-name").first());
+		const chevron = await left(rail(page).locator(".rail-section-team .sgroup-toggle path"));
+		expect(Math.abs(conv - chevron)).toBeLessThanOrEqual(1);
 		// Equipo folds; its heading then says only what waits or failed. Kept on reload.
 		await rail(page).getByRole("button", { name: "Plegar Equipo" }).click();
 		await expect(rail(page).locator(".rail-team")).toBeHidden();
