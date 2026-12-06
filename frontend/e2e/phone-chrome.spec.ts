@@ -41,7 +41,7 @@ test.describe("phone chrome", () => {
 		await expect(toast).toBeVisible();
 		const t = (await toast.boundingBox())!;
 		await expect(toast).toHaveText(
-			"La terminal usa el modo compatible (sin GPU). Recargá para reintentar.",
+			"La terminal se dibuja en modo simple en este dispositivo: funciona igual, algo más lenta.",
 		);
 		const keys = (await page.locator("#key-bar").boundingBox())!;
 		const tabs = (await page.locator("#terminal-tabs").boundingBox())!;
