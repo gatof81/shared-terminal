@@ -19,20 +19,17 @@
 	padding: 8px 16px 16px;
 	font-size: var(--fs-s);
 }
-/* Two even columns: the labels, then each setting's controls and notes. */
+/* Each setting: its label above, then its controls and notes (#174: a
+   column of labels split «Conversaciones a la vez» in two lines). */
 .acp-set-row {
-	display: grid;
-	grid-template-columns: 6.5rem minmax(0, 1fr);
-	/* Top: a setting with a note under its select keeps its label by the select. */
-	align-items: start;
-	column-gap: 12px;
-	min-height: 2.5rem;
-	margin-top: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+	margin-top: 0.75rem;
 }
 .acp-set-label {
-	color: var(--c-text-2);
-	/* The select's height (2rem; 44 px to the touch): the label sits on its line. */
-	line-height: 2rem;
+	color: var(--c-text);
+	font-weight: 600;
 }
 .acp-set-ctl {
 	min-height: 2rem;
@@ -76,17 +73,18 @@
 	border-radius: var(--radius-s);
 	padding: 2px 6px;
 }
-/* The model's state is a note next to the select, not a line of the header. */
+/* The model's state is a note next to the select, not a line of the header.
+   Help is read: 14 px, the muted colour (not an opacity, whose contrast
+   depends on what is under it). */
 .acp-model-state,
 .acp-effort-state,
 .acp-effort-note {
-	font-size: var(--fs-xs);
-	opacity: 0.75;
+	font-size: var(--fs-s);
+	color: var(--c-muted);
 }
 .acp-model-state.acp-model-failed,
 .acp-effort-state.acp-effort-failed {
 	color: var(--c-warn);
-	opacity: 1;
 }
 .acp-link {
 	color: var(--c-accent);
@@ -613,9 +611,6 @@
 	.acp-settings .acp-parallel-select,
 	.acp-settings .acp-effort-select {
 		min-height: 44px;
-	}
-	.acp-set-label {
-		line-height: 44px;
 	}
 	.acp-set-ctl {
 		min-height: 44px;

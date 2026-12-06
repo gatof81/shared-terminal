@@ -45,10 +45,11 @@
   font-size: var(--fs-s, 0.875rem);
   color: var(--c-muted);
 }
-.pset-help p {
+p.pset-help {
   margin: 0 0 0.5rem;
 }
 .pset-help code,
+.pset-note code,
 .pset-name,
 .pset-input.is-mono {
   font-family: var(--font-mono);

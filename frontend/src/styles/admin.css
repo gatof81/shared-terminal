@@ -153,8 +153,10 @@
 .admin-stat-key {
   color: var(--c-text-2);
 }
+/* A value is read, not followed: the text colour (the accent is for links
+   and selection, #174). */
 .admin-stat-value {
-  color: var(--c-accent);
+  color: var(--c-text);
   font-variant-numeric: tabular-nums;
 }
 .admin-section-title {
@@ -222,7 +224,9 @@
   gap: 0.35rem;
   flex-shrink: 0;
 }
-.admin-session-actions button {
+/* The session rows' controls are .btn (Abrir, Detener, ⋯); the other
+   lists' rows still use this older shape. */
+.admin-session-actions button:not(.btn) {
   background: var(--c-border-soft);
   border: 1px solid var(--c-border);
   border-radius: var(--radius-xs);
@@ -231,16 +235,15 @@
   color: var(--c-text-2);
   cursor: pointer;
 }
-.admin-session-actions button:hover {
+.admin-session-actions button:not(.btn):hover {
   background: var(--c-border);
   border-color: var(--c-accent);
 }
-.admin-session-actions button:disabled {
+.admin-session-actions button:not(.btn):disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
-/* «Terminar» and «Eliminar definitivamente» look destructive before the
-   pointer reaches them, as in the session's ⋯ (#896 H11). */
+/* A destructive row action looks so before the pointer reaches it (#896 H11). */
 .admin-session-actions button.admin-session-delete {
   color: var(--c-err-text);
 }
