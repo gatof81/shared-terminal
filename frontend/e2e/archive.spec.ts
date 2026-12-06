@@ -26,6 +26,7 @@ test.describe("the Archive", () => {
 		page,
 	}) => {
 		await app.login("alice", `#/projects/${HZ}`);
+		await page.getByRole("button", { name: /^Desplegar Archivo/ }).click();
 		await page.locator(".rail-body .rail-archive-row").click();
 		await expect(page).toHaveURL(new RegExp(`${LIST}$`));
 		await expect(page.locator("#ps-archive-title")).toHaveText("Archivo · solo lectura");
@@ -262,6 +263,7 @@ test.describe("the Archive", () => {
 	}) => {
 		test.skip(!app.mobile, "a phone");
 		await app.login("alice", `#/projects/${HZ}`);
+		await page.getByRole("button", { name: /^Desplegar Archivo/ }).click();
 		await page.locator(".rail-body .rail-archive-row").click();
 		const back = page.locator("#header-project .ps-back");
 		await expect(back).toHaveAccessibleName("Volver al proyecto");

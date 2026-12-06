@@ -29,6 +29,9 @@ test.describe("definitive deletion", () => {
 		const c = backend.acpConversations.find((x) => x.id === CONV_IDS.backend)!;
 		c.archivedAt = "2026-10-31T11:00:00Z";
 		await app.login("alice", `#/projects/${HZ}`);
+		await rail(page)
+			.getByRole("button", { name: /^Desplegar Archivo/ })
+			.click();
 		await rail(page).getByRole("button", { name: "Conversaciones archivadas" }).click();
 		const row = archivedRow(page, "Mejoras del backend");
 		await row.getByRole("button", { name: "Más acciones de «Mejoras del backend»" }).click();
@@ -46,7 +49,9 @@ test.describe("definitive deletion", () => {
 		await expect(row).toHaveCount(0);
 		await expect(page.locator("#toast")).toContainText("Se eliminó «Mejoras del backend».");
 		// No archived row left: the focus goes to the list's toggle.
-		await expect(rail(page).getByRole("button", { name: "Ocultar archivadas" })).toBeFocused();
+		await expect(
+			rail(page).getByRole("button", { name: "Ocultar conversaciones archivadas" }),
+		).toBeFocused();
 		expect(backend.acpConversations.some((x) => x.id === CONV_IDS.backend)).toBe(false);
 		expect(backend.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([
 			`/acp/conversations/${CONV_IDS.backend}`,
@@ -63,6 +68,9 @@ test.describe("definitive deletion", () => {
 		c.archivedAt = "2026-10-31T11:00:00Z";
 		backend.convInUse = ["question-open", "work-open", "task-open"];
 		await app.login("alice", `#/projects/${HZ}`);
+		await rail(page)
+			.getByRole("button", { name: /^Desplegar Archivo/ })
+			.click();
 		await rail(page).getByRole("button", { name: "Conversaciones archivadas" }).click();
 		await archivedRow(page, "Optimización de CI")
 			.getByRole("button", { name: "Más acciones de «Optimización de CI»" })

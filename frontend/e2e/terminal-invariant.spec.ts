@@ -325,6 +325,7 @@ test.describe("terminal invariant", () => {
 		// The project, its Archive, the previous Project Chat.
 		await app.openSidebar();
 		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.getByRole("button", { name: /^Desplegar Archivo/ }).click();
 		await page.locator(".rail-body .rail-archive-row").click();
 		await page.locator(".ps-archive-row", { hasText: "Project Chat anterior" }).click();
 		await expect(page.locator("#ps-archive-title")).toHaveText("Project Chat anterior");

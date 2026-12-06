@@ -99,25 +99,138 @@ body.ps-gone #project-rail {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 8px 12px;
+  padding: 4px 8px 12px;
 }
-.rail-section {
-  margin-top: 12px;
+
+/* The project's pages (Tablero · Biblioteca · Guardados): three buttons in
+   one strip under the head, out of the scroll. */
+.rail-pages {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-1);
+  padding: var(--s-2);
+  border-bottom: 1px solid var(--c-border-soft);
 }
-.rail-section-head {
+.rail-page {
+  position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  min-height: 28px;
-  padding: 0 0 0 6px;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 4px 2px;
+  border-radius: var(--radius-s);
+  color: var(--c-text-2);
+  font-size: var(--fs-xs);
+  text-decoration: none;
 }
-.rail-section-head h2 {
+.rail-page-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-page-icon {
+  display: grid;
+  place-items: center;
+  color: var(--c-muted);
+}
+.rail-page-icon svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rail-page:hover {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
+}
+.rail-page:active {
+  background: var(--c-surface-2);
+}
+.rail-page[aria-current="page"] {
+  background: var(--c-accent-bg);
+  color: var(--c-text);
+}
+.rail-page[aria-current="page"] .rail-page-icon {
+  color: var(--c-accent);
+}
+.rail-page:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
+/* Only what waits for the person's approval (STA-11). */
+.rail-page-pill {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+}
+.rail-page-pill[hidden] {
+  display: none;
+}
+
+/* Sections: the sidebar's heading shape (.sgroup, TYP-6), a soft line and
+   --s-2 of air between them; no backgrounds. */
+.rail-section {
+  padding-top: var(--s-2);
+}
+.rail-section + .rail-section {
+  margin-top: var(--s-2);
+  border-top: 1px solid var(--c-border-soft);
+}
+.rail-section[hidden],
+.rail-section-body[hidden] {
+  display: none;
+}
+.rail-section-head.is-foldable {
+  cursor: pointer;
+}
+/* The sidebar's heading hover, only under a fine pointer (STA-1). */
+.rail-section-head.sgroup-head:hover {
+  background: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rail-section-head.is-foldable:hover {
+    background: var(--c-border-soft);
+  }
+}
+/* Conversaciones does not fold: its name lines up with the others'. */
+.rail-fold-space {
+  flex: none;
+  width: 24px;
+}
+.rail-section-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
   flex: 1;
+  min-width: 0;
   margin: 0;
+  padding: 0 2px;
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  color: var(--c-text);
+}
+.rail-section-name {
+  flex: none;
+}
+/* A folded heading's words: an inventory in --c-muted, or what waits in its tone. */
+.rail-section-sum {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
   color: var(--c-muted);
+}
+.rail-section-sum.tone-warn {
+  color: var(--c-warn);
+}
+.rail-section-sum.tone-err {
+  color: var(--c-err-text);
 }
 .rail-add {
   display: grid;
@@ -195,10 +308,7 @@ a.rail-row:focus-visible,
   white-space: nowrap;
 }
 .rail-row-title {
-  font-size: var(--fs-s);
-}
-.rail-conv.has-unread .rail-row-title {
-  font-weight: 700;
+  font-size: var(--fs-m);
 }
 /* A silenced topic: its title and 🔕 on one line (the title still truncates). */
 .rail-row-titleline {
@@ -221,8 +331,59 @@ a.rail-row:focus-visible,
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.rail-conv.is-archived .rail-row-title {
+
+/* ── A topic's row (CMP-11): two lines always ──
+   Above: the title and its time; below: its state in its tone, else who it
+   goes to. Read in --c-text-2 / 400; news in --c-text / 600 (contrast and
+   weight, not weight alone). A dot on the left while an agent works there. */
+.rail-row.rail-conv {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  /* .rail-row's `gap` would also part the two lines. */
+  gap: 0 6px;
+  align-items: baseline;
+  padding: 6px 8px 6px 4px;
   color: var(--c-text-2);
+}
+.rail-conv-dot {
+  grid-row: 1;
+  grid-column: 1;
+  align-self: center;
+  justify-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.rail-conv-dot.is-busy {
+  background: var(--c-accent);
+}
+.rail-conv .rail-row-titleline {
+  grid-row: 1;
+  grid-column: 2;
+}
+.rail-conv-time {
+  grid-row: 1;
+  grid-column: 3;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--c-muted);
+  white-space: nowrap;
+}
+.rail-conv .rail-row-sub {
+  grid-row: 2;
+  grid-column: 2 / 4;
+}
+.rail-conv.has-unread {
+  color: var(--c-text);
+}
+.rail-conv.has-unread .rail-row-title {
+  font-weight: 600;
+}
+.rail-conv.has-unread .rail-conv-time {
+  color: var(--c-text-2);
+}
+.rail-conv.is-archived .rail-row-title {
+  color: var(--c-muted);
 }
 .rail-row-sub {
   font-size: var(--fs-xs);
@@ -386,11 +547,29 @@ a.rail-row:focus-visible,
 .rail-agent-item.is-after-pinned {
   border-top: 1px solid var(--c-border-soft);
 }
-/* Every topic's row has a ⋯ (Fijar arriba; archived: Eliminar definitivamente). */
+/* A topic's ⋯ takes its time's place under the pointer or the focus. */
 .rail-agent-item > .rail-conv {
   flex: 1;
   min-width: 0;
-  padding-right: 36px;
+}
+.rail-agent-more.rail-conv-more {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  margin: 0;
+  background: var(--c-surface-2);
+}
+.rail-conv-item:focus-within .rail-conv-time,
+.rail-conv-item:has(> .rail-conv-more[aria-expanded="true"]) .rail-conv-time {
+  visibility: hidden;
+}
+.rail-agent-more.rail-conv-more[aria-expanded="true"] {
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rail-conv-item:hover .rail-conv-time {
+    visibility: hidden;
+  }
 }
 /* The state line stops before the ⋯ (it overlays the row's end). */
 .rail-agent-item > .rail-agent {
@@ -398,6 +577,36 @@ a.rail-row:focus-visible,
 }
 @media (pointer: coarse) {
   .rail-agent-more {
+    opacity: 1;
+  }
+}
+/* Touch (a phone, or a coarse pointer at any width): the ⋯ always shows,
+   44 px at the row's end, and the time goes to the second line so the
+   title keeps the width. */
+@media (max-width: 768px), (pointer: coarse) {
+  .rail-row.rail-conv {
+    min-height: 56px;
+    align-content: center;
+    padding-right: 48px;
+  }
+  .rail-conv .rail-row-titleline {
+    grid-column: 2 / 4;
+  }
+  .rail-conv .rail-row-sub {
+    grid-column: 2;
+  }
+  .rail-conv-time,
+  .rail-conv-item:is(:hover, :focus-within) .rail-conv-time {
+    grid-row: 2;
+    visibility: visible;
+  }
+  .rail-agent-more.rail-conv-more {
+    top: 50%;
+    right: 0;
+    width: 44px;
+    height: 44px;
+    transform: translateY(-50%);
+    background: transparent;
     opacity: 1;
   }
 }
@@ -681,11 +890,14 @@ a.rail-row:focus-visible,
   body.project-space-on:not(.ps-on-topic):not(.tools-on):not(.ps-gone) header #sidebar-toggle {
     display: none;
   }
-  .rail-row-title {
-    font-size: var(--fs-m);
+  .rail-fold-space {
+    width: 2.75rem;
   }
-  .rail-row-sub {
-    font-size: var(--fs-xs);
+  .ps-rail-slot .rail-pages {
+    padding: var(--s-2) 12px;
+  }
+  .rail-page {
+    min-height: 56px;
   }
   /* The head in the app's header: as tall as the session bar it replaces. */
   #header-project .rail-head {
@@ -740,10 +952,19 @@ a.rail-row:focus-visible,
   flex: none;
 }
 .rail-state-topic {
+  position: relative;
   flex: 0 1 auto;
   min-width: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* fitStateTopics' ruler: out of the flow and of the accessibility tree. */
+.rail-state-probe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  white-space: nowrap;
 }
 
 /* «Sin conexión con el servidor · reintentando…» (connectionBar.ts, #907
