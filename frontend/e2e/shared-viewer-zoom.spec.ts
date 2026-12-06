@@ -165,6 +165,77 @@ test.describe("the image viewer's zoom, and ‹ › outside a message", () => {
 		await expect(v.locator(".sv-count")).not.toHaveText(count ?? "");
 	});
 
+	test("a pinch that starts on ‹ zooms and does not change the image", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.enableShared();
+		await app.login("alice", LIB);
+		await page.getByRole("button", { name: "Ver imagen: paso-3.png" }).click();
+		const v = viewer(page);
+		const img = v.locator(".sv-img");
+		await expect(img).toBeVisible();
+		const count = (await v.locator(".sv-count").textContent()) ?? "";
+		const prev = v.locator(".sv-prev");
+		await expect(prev).toBeEnabled();
+		const p = (await prev.boundingBox())!;
+		const s = (await v.locator(".sv-stage").boundingBox())!;
+		const px = p.x + p.width / 2;
+		const y = p.y + p.height / 2;
+		const sx = s.x + s.width / 2;
+		// Finger 1 on ‹, finger 2 on the stage, spreading apart; finger 1 lifts
+		// first, on ‹: a browser then clicks it (detail 1).
+		await v.evaluate(
+			(card, { px, sx, y }) => {
+				const prevEl = card.querySelector(".sv-prev")!;
+				const stageEl = card.querySelector(".sv-stage")!;
+				const fire = (el: Element, type: string, id: number, x: number) =>
+					el.dispatchEvent(
+						new PointerEvent(type, {
+							pointerId: id,
+							pointerType: "touch",
+							clientX: x,
+							clientY: y,
+							isPrimary: id === 1,
+							bubbles: true,
+						}),
+					);
+				fire(prevEl, "pointerdown", 1, px);
+				fire(stageEl, "pointerdown", 2, sx);
+				fire(stageEl, "pointermove", 2, sx + (sx - px));
+				fire(prevEl, "pointerup", 1, px);
+				prevEl.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+				fire(stageEl, "pointerup", 2, sx + (sx - px));
+			},
+			{ px, sx, y },
+		);
+		await expect.poll(() => scale(img)).toBeGreaterThan(1.5);
+		await expect(v.locator(".sv-count")).toHaveText(count);
+		// One finger's tap on ‹ is still a step.
+		await page.keyboard.press("0");
+		await v.evaluate(
+			(card, { px, y }) => {
+				const prevEl = card.querySelector(".sv-prev")!;
+				for (const type of ["pointerdown", "pointerup"])
+					prevEl.dispatchEvent(
+						new PointerEvent(type, {
+							pointerId: 3,
+							pointerType: "touch",
+							clientX: px,
+							clientY: y,
+							isPrimary: true,
+							bubbles: true,
+						}),
+					);
+				prevEl.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+			},
+			{ px, y },
+		);
+		await expect(v.locator(".sv-count")).not.toHaveText(count);
+	});
+
 	test("from the search: ‹ › walk the found images that are loaded", async ({
 		app,
 		backend,

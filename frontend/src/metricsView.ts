@@ -50,12 +50,13 @@ const terminalArea = document.getElementById("terminal-area");
 const phoneMq = typeof window !== "undefined" ? window.matchMedia?.("(max-width: 768px)") : null;
 const isPhone = () => phoneMq?.matches === true;
 /**
- * The table needs about this many rem (its min-content is ~51); narrower — a phone, or a larger
+ * The table needs about this many rem (min-content + the page's padding
+ * measured at 55.2: 54 overflowed between ~1160 and 1178 px); narrower — a phone, or a larger
  * «Tamaño del texto» on a desktop (1280 at 125 % lost «Tokens») — the agents
  * are cards. Measured on the page in rem, not as a media query: a media
  * query's rem is the browser's 16 px, never the app's root size.
  */
-const TABLE_MIN_REM = 54;
+const TABLE_MIN_REM = 56;
 function asCards(): boolean {
 	if (isPhone()) return true;
 	const w = pageEl.clientWidth;

@@ -113,7 +113,7 @@ export function mountInboxButton(): void {
 	paint();
 }
 
-/** «2 preguntas, 1 interrupción, 3 tareas por aprobar»: what the badge counts, in words. */
+/** «2 preguntas, 1 interrupción, 3 tareas esperan tu aprobación»: what the badge counts, in words. */
 export function badgeWords(box: AcpInbox): string {
 	const t = box.totals;
 	const q = t?.questions ?? box.action.questions.length;
@@ -122,7 +122,8 @@ export function badgeWords(box: AcpInbox): string {
 	const parts = [
 		q ? (q === 1 ? "1 pregunta" : `${q} preguntas`) : "",
 		i ? (i === 1 ? "1 interrupción" : `${i} interrupciones`) : "",
-		k ? (k === 1 ? "1 tarea por aprobar" : `${k} tareas por aprobar`) : "",
+		// The rail's and the Tablero's words (taskModel), not a second phrasing.
+		k ? (k === 1 ? "1 tarea espera tu aprobación" : `${k} tareas esperan tu aprobación`) : "",
 	].filter(Boolean);
 	if (!parts.length) return `${box.count} te ${box.count === 1 ? "espera" : "esperan"}`;
 	// The number the badge shows is in the name (WCAG 2.5.3, axe's

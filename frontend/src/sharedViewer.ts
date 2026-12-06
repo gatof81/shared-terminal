@@ -130,7 +130,12 @@ function shell(cls: string, label: string) {
 	return { root, card };
 }
 
-function iconBtn(text: string, label: string, cls: string, onClick: () => void): HTMLButtonElement {
+function iconBtn(
+	text: string,
+	label: string,
+	cls: string,
+	onClick: (e: MouseEvent) => void,
+): HTMLButtonElement {
 	const b = el("button", cls, text);
 	b.type = "button";
 	b.title = label;
@@ -190,8 +195,14 @@ export function openImageViewer(
 		if (current) saveBlob(current.blob, downloadName(ref, current.blob.type));
 		else void downloadShared(ref);
 	});
-	const prev = iconBtn("‹", "Imagen anterior", "sv-nav sv-prev", () => go(i - 1));
-	const next = iconBtn("›", "Imagen siguiente", "sv-nav sv-next", () => go(i + 1));
+	// A click that ends a pinch or a pan (a finger that began on ‹ or ›) is not
+	// a step; a keyboard's (detail 0) always is.
+	const step = (d: number) => (e: MouseEvent) => {
+		if (e.detail > 0 && moved) return;
+		go(i + d);
+	};
+	const prev = iconBtn("‹", "Imagen anterior", "sv-nav sv-prev", step(-1));
+	const next = iconBtn("›", "Imagen siguiente", "sv-nav sv-next", step(1));
 	bar.append(caption, count, dlBtn, zoomBtn, closeBtn());
 	card.append(bar, stage, prev, next);
 
@@ -328,7 +339,7 @@ export function openImageViewer(
 	// down closes, a tap toggles the bar (late, so a double tap can zoom
 	// instead). Two fingers pinch; zoomed, one finger or the mouse pans.
 	const pts = new Map<number, Point>();
-	let down: { x: number; y: number; id: number; touch: boolean } | null = null;
+	let down: { x: number; y: number; id: number; touch: boolean; nav: boolean } | null = null;
 	/** The gesture was a pinch or a pan: its end is not a swipe nor a tap. */
 	let moved = false;
 	let pinchFrom: { z: Zoom; mid: Point; dist: number } | null = null;
@@ -346,25 +357,38 @@ export function openImageViewer(
 	const startPinch = () => {
 		pinchFrom = canZoom() ? { z: zoom, mid: mid(), dist: dist() } : null;
 	};
-	stage.addEventListener("pointerdown", (e) => {
+	const press = (e: PointerEvent, nav: boolean) => {
 		const touch = e.pointerType !== "mouse";
+		if (nav && !touch) {
+			// A mouse on ‹ › is a click, never part of a gesture.
+			if (pts.size === 0) moved = false;
+			return;
+		}
 		if (!touch && (e.button !== 0 || !isZoomed(zoom))) return;
 		pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-		try {
-			// The moves stay the stage's when a finger slides over the bar or ‹ ›.
-			stage.setPointerCapture(e.pointerId);
-		} catch {
-			// Not an active pointer (a synthetic event): its moves still reach the stage.
+		// A finger on ‹ › is not captured: alone, its tap is the button's click.
+		if (!nav) {
+			try {
+				// The moves stay the stage's when a finger slides over the bar or ‹ ›.
+				stage.setPointerCapture(e.pointerId);
+			} catch {
+				// Not an active pointer (a synthetic event): its moves still reach the stage.
+			}
 		}
 		if (pts.size === 1) {
-			down = { x: e.clientX, y: e.clientY, id: e.pointerId, touch };
+			down = { x: e.clientX, y: e.clientY, id: e.pointerId, touch, nav };
 			moved = false;
 		} else if (pts.size === 2) {
 			moved = true;
 			startPinch();
 		}
-	});
-	stage.addEventListener("pointermove", (e) => {
+	};
+	stage.addEventListener("pointerdown", (e) => press(e, false));
+	// A pinch may start with one finger on ‹ or ›: that finger is one of the
+	// two (the buttons sit over the stage, not in it), and its lift is no step.
+	for (const b of [prev, next]) b.addEventListener("pointerdown", (e) => press(e, true));
+	// The card hears the stage's captured fingers and the uncaptured ones on ‹ ›.
+	card.addEventListener("pointermove", (e) => {
 		const p = pts.get(e.pointerId);
 		if (!p) return;
 		const dx = e.clientX - p.x;
@@ -395,12 +419,12 @@ export function openImageViewer(
 		if (pts.size === 1) pinchFrom = null;
 		return true;
 	};
-	stage.addEventListener("pointerup", (e) => {
+	card.addEventListener("pointerup", (e) => {
 		if (!lift(e)) return;
 		const from = down;
 		if (pts.size > 0 || !from) return;
 		down = null;
-		if (!from.touch || moved) return;
+		if (!from.touch || moved || from.nav) return;
 		lastTouchUp = e.timeStamp;
 		const dx = e.clientX - from.x;
 		const dy = e.clientY - from.y;
@@ -409,7 +433,7 @@ export function openImageViewer(
 		if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? i + 1 : i - 1);
 		else if (dy > 80 && dy > Math.abs(dx)) dialog.close();
 	});
-	stage.addEventListener("pointercancel", (e) => {
+	card.addEventListener("pointercancel", (e) => {
 		lift(e);
 		if (pts.size === 0) down = null;
 	});
