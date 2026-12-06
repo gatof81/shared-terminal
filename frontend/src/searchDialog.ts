@@ -37,6 +37,7 @@ import { SavedList } from "./savedList.js";
 import { agentAvatar } from "./searchAvatar.js";
 import { countText, messageMeta, snippetNodes, who } from "./searchResults.js";
 import { iconOf } from "./sharedMedia.js";
+import type { SharedRef } from "./sharedRefs.js";
 import { typeLabel } from "./sharedRefs.js";
 import { canOpen, downloadShared, openShared } from "./sharedViewer.js";
 import { STATUS } from "./taskModel.js";
@@ -389,10 +390,16 @@ export function openSaved(m: SavedMessage): void {
 	});
 }
 
+function fileRef(f: SearchFile): SharedRef {
+	return { id: f.id, name: f.name.text, image: f.mime.startsWith("image/") };
+}
+
 function openFile(f: SearchFile, opener: HTMLElement): void {
-	const ref = { id: f.id, name: f.name.text, image: f.mime.startsWith("image/") };
+	const ref = fileRef(f);
+	// The files the search found (what is loaded of them): the viewer's ‹ ›.
+	const siblings = results?.files.items.map(fileRef) ?? [];
 	go(() => {
-		if (canOpen(ref)) openShared(ref, opener);
+		if (canOpen(ref)) openShared(ref, opener, siblings);
 		else void downloadShared(ref);
 	});
 }

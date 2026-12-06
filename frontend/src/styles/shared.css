@@ -238,6 +238,8 @@
 	background: rgba(0, 0, 0, 0.92);
 }
 .modal.shared-viewer .modal-card {
+	/* Two fingers anywhere on the viewer (its bar too) never zoom the page. */
+	touch-action: none;
 	width: 100vw;
 	max-width: 100vw;
 	height: var(--app-vh, 100dvh);
@@ -292,7 +294,11 @@
 	font-size: var(--fs-m, 0.9375rem);
 	cursor: pointer;
 }
-.sv-btn:hover,
+.sv-btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+.sv-btn:hover:not(:disabled),
 .sv-nav:hover:not(:disabled) {
 	background: rgba(255, 255, 255, 0.12);
 }
@@ -302,24 +308,25 @@
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	overflow: hidden;
 	touch-action: none;
 }
-/* Fitted: the whole screen, a small image scaled up as a large one down. */
+/* Fitted: the whole screen, a small image scaled up as a large one down.
+   The zoom is a transform on it (sharedViewer.ts): nothing else moves. */
 .sv-img {
 	width: 100%;
 	height: 100%;
 	object-fit: contain;
+	transform-origin: 50% 50%;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
 }
-.sv-stage.is-real {
-	display: block;
-	overflow: auto;
-	touch-action: auto;
+.sv-stage.is-zoomed {
+	cursor: grab;
 }
-.sv-stage.is-real .sv-img {
-	width: auto;
-	height: auto;
-	max-width: none;
-	max-height: none;
+.sv-stage.is-zoomed:active {
+	cursor: grabbing;
 }
 .sv-img[hidden],
 .sv-state[hidden],
