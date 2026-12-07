@@ -107,6 +107,7 @@ const ACTIVITY_ORDER: readonly TaskActivity["kind"][] = [
 	"uncertain",
 	"waitOwner",
 	"work",
+	"externalWait",
 ];
 
 /** The task with another activity: what follows from it (as the backend derives it) with it. */
@@ -435,7 +436,18 @@ function lineText(a: TaskActivity, ctx: LineContext): string {
 			return `@${a.agent} espera tu respuesta`;
 		case "work":
 			return `trabajo ⎇ ${a.workId} activo`;
+		case "externalWait":
+			return `@${a.agent} espera ${waitText(a.wait)}`;
 	}
+}
+
+// Until the Tablero's «Esperas» (5B frontend): one plain line per open wait.
+function waitText(w: TaskActivity["wait"]): string {
+	if (!w) return "algo externo";
+	if (w.kind === "pr-checks") return `los checks del PR #${w.ref}`;
+	if (w.kind === "pr-merged") return `el merge del PR #${w.ref}`;
+	if (w.kind === "run") return `la corrida ${w.ref}`;
+	return `el deploy de ${w.ref.slice(0, 7)}`;
 }
 
 export interface Flag {

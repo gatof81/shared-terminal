@@ -41,6 +41,7 @@
 
 import { dbQuery } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
+import { ExternalWaits, waitView } from "./externalWaits.js";
 import { redactorFor } from "./projectSecrets.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
@@ -133,13 +134,25 @@ export class TaskError extends Error {
 }
 
 export interface Activity {
-	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work";
+	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work" | "externalWait";
 	agent: string;
 	conversationId: string | null;
 	since: string | null;
 	messageId?: number;
 	questionId?: number;
 	workId?: string;
+	/** `externalWait`: what the task waits for outside (externalWaits.ts) and what was last seen. */
+	wait?: {
+		id: number;
+		kind: string;
+		ref: string;
+		declaredSha: string | null;
+		headSha: string | null;
+		checkedAt: string | null;
+		observed: unknown;
+		automation: string;
+		readState: string | null;
+	};
 }
 
 /** Derived on read (never stored): see AcpTasks.derive. */
@@ -581,7 +594,7 @@ export class AcpTasks {
 	/** One task with its links, its root (a child's) or children (a root's), and its latest history. */
 	async show(ownerUserId: string, actor: TaskActor, id: unknown) {
 		const t = await this.mustSee(ownerUserId, actor, id);
-		const [links, related, events] = await Promise.all([
+		const [links, related, events, waits] = await Promise.all([
 			this.linksOf(ownerUserId, [t.id]),
 			t.parent_id === null
 				? dbQuery<TaskRow>(
@@ -597,6 +610,8 @@ export class AcpTasks {
 				 ORDER BY id`,
 				[ownerUserId, t.id, EVENTS_MAX],
 			),
+			// «Esperas» (Stage 5B): open and closed in the last 30 days. They write no task_events.
+			new ExternalWaits(this.acp).ofTask(ownerUserId, t.id),
 		]);
 		const childLinks =
 			t.parent_id === null
@@ -612,6 +627,7 @@ export class AcpTasks {
 		);
 		return {
 			task: taskView(t, links, states.get(t.id)),
+			waits: waits.map(waitView),
 			parent:
 				t.parent_id === null
 					? null
@@ -975,7 +991,7 @@ export class AcpTasks {
 	 * waitOwner / work, each with its agent, conversation and since),
 	 * `contradiction`, the dependencies with the other task's status, the run
 	 * still going after a reassignment, and the budgets (`budget` on a root).
-	 * Five fixed statements whatever the number of rows; no N+1.
+	 * Six fixed statements whatever the number of rows; no N+1.
 	 */
 	private async derive(
 		ownerUserId: string,
@@ -1001,7 +1017,7 @@ export class AcpTasks {
 			finished_at: string | null;
 		};
 		const none = <T>() => Promise.resolve({ results: [] as T[] });
-		const [active, interrupted, questions, works, deps] = await Promise.all([
+		const [active, interrupted, questions, works, deps, waits] = await Promise.all([
 			dbQuery<Msg>(
 				`SELECT id, task_id, to_id, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
 				 WHERE owner_user_id = ? AND task_id IN (SELECT value FROM json_each(?)) AND state IN ('pending', 'running')
@@ -1055,6 +1071,10 @@ export class AcpTasks {
 						[JSON.stringify(depIds), ownerUserId],
 					)
 				: none<{ id: number; title: string; status: TaskStatus }>(),
+			new ExternalWaits(this.acp).openOfTasks(
+				ownerUserId,
+				rows.map((t) => t.id),
+			),
 		]);
 		const work = new Map(works.results.map((w) => [w.id, w]));
 		const dep = new Map(deps.results.map((d) => [d.id, d]));
@@ -1094,6 +1114,30 @@ export class AcpTasks {
 						conversationId: w?.conversation_id ?? null,
 						since: w?.created_at ?? null,
 						workId: w?.id,
+					})),
+				...waits
+					.filter((w) => w.task_id === t.id)
+					.map((w) => ({
+						kind: "externalWait" as const,
+						agent: w.agent,
+						conversationId: w.conversation_id,
+						since: w.created_at,
+						// No `messageId`: the declaring message has ended, and clients
+						// patch activity by message id when its frames arrive.
+						...(w.context ? { workId: w.context } : {}),
+						wait: {
+							id: w.id,
+							kind: w.kind,
+							ref: w.ref,
+							declaredSha: w.declared_sha,
+							headSha: w.head_sha,
+							checkedAt: w.checked_at,
+							observed: w.observed ? JSON.parse(w.observed) : null,
+							// The card's word: «no se puede leer GitHub» only when the project
+							// reads and cannot; nothing when automation is off on purpose.
+							automation: w.p_automation,
+							readState: w.p_read_state,
+						},
 					})),
 			];
 			const has = (k: Activity["kind"]) => activity.some((a) => a.kind === k);

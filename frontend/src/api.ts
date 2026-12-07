@@ -2408,13 +2408,25 @@ export type TaskPriority = "low" | "normal" | "high";
 
 /** What really happens around a task, derived on read (docs/ACP_AGENTS.md §4c). */
 export interface TaskActivity {
-	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work";
+	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work" | "externalWait";
 	agent: string;
 	conversationId: string | null;
 	since: string | null;
 	messageId?: number;
 	questionId?: number;
 	workId?: string;
+	/** `externalWait` (Stage 5B): what the task waits for on GitHub. */
+	wait?: {
+		id: number;
+		kind: string;
+		ref: string;
+		declaredSha: string | null;
+		headSha: string | null;
+		checkedAt: string | null;
+		observed: unknown;
+		automation: string;
+		readState: string | null;
+	};
 }
 
 export interface TaskLink {
