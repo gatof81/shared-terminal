@@ -96,7 +96,7 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 			if (t.doneBy === "owner") return;
 			if (!once(`goal-done:${t.id}`)) return;
 			void deliver(owner, {
-				title: "Objetivo terminado",
+				title: "Épica terminada",
 				body: clip(typeof t.title === "string" ? t.title : ""),
 				url:
 					typeof t.projectId === "string"

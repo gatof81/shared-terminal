@@ -87,7 +87,7 @@ describe("ACP push notices (#893)", () => {
 		await flush();
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0][1]).toEqual({
-			title: "Objetivo terminado",
+			title: "Épica terminada",
 			body: "Lanzar R-B",
 			url: "#/projects/p1/tasks/3",
 			tag: "acp-goal-3",
