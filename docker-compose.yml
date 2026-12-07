@@ -106,6 +106,10 @@ services:
       - ACP_SHARED_RETAIN_DAYS=${ACP_SHARED_RETAIN_DAYS:-30}
       - ACP_SHARED_VIDEO_MAX_MB=${ACP_SHARED_VIDEO_MAX_MB:-95}
       - ACP_SHARE_PER_MINUTE=${ACP_SHARE_PER_MINUTE:-30}
+      # Reads/writes of an agent's instructions and its skills, per caller and
+      # minute (routes/acp.ts; each one is a docker exec).
+      - ACP_INSTRUCTIONS_PER_MINUTE=${ACP_INSTRUCTIONS_PER_MINUTE:-30}
+      - ACP_SKILLS_PER_MINUTE=${ACP_SKILLS_PER_MINUTE:-30}
       # 1 ⇒ also installs the deterministic test adapter as runtime
       # `st-test-agent` (no model, no credentials) for end-to-end checks.
       - ACP_TEST_RUNTIME=${ACP_TEST_RUNTIME:-}
