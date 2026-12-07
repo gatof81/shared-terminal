@@ -41,7 +41,7 @@ interface ProjectTree {
 }
 const trees = new Map<string, ProjectTree>();
 
-function treeOf(pid: string, b: Board | null): ProjectTree {
+function treeOf(pid: string, _b: Board | null): ProjectTree {
 	let t = trees.get(pid);
 	if (!t) {
 		let raw: string | null = null;
@@ -49,7 +49,8 @@ function treeOf(pid: string, b: Board | null): ProjectTree {
 			raw = localStorage.getItem(KEY(pid));
 		} catch {}
 		t = {
-			expanded: rememberedIds(raw, b),
+			// Not cut to what this page loaded: not loaded is not gone (a done parent of another page).
+			expanded: rememberedIds(raw, null),
 			doneOpen: new Set(),
 			moreOpen: new Set(),
 			noMatchOpen: new Set(),
