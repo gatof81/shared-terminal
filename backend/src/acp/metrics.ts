@@ -29,7 +29,12 @@
  * message is left out of `waitMs`. Its duration and tokens are the last
  * attempt's (requeue clears `usage_json`).
  *
- * `days` (7 d / 30 d): finished and failed (+ uncertain) per local day, for
+ * `uncertain` counts INTERRUPTIONS: the run still `uncertain` plus every one
+ * the person requeued (`requeues`, v43), on the day the message finished. An
+ * `uncertain` run is out of `durationMs`/`busyMs`: its end is when the
+ * interruption was detected, not when it stopped.
+ *
+ * `days` (7 d / 30 d): finished and failed (+ interruptions) per local day, for
  * every day of the range, cut with the browser's offset (`tz`, minutes east
  * of UTC), over the same agents as the rest.
  *
@@ -57,8 +62,8 @@ export const TZ_MAX = 840;
 /** Rows read at most per request (each carries a usage_json of ~1–2 KB). */
 export const ROW_CAP = 20_000;
 
-const COUNTERS = ["input", "output", "cacheRead", "cacheWrite"] as const;
-type Counter = (typeof COUNTERS)[number];
+export const COUNTERS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+export type Counter = (typeof COUNTERS)[number];
 // model_usage's own names for them.
 const SOURCE: Record<Counter, string> = {
 	input: "inputTokens",
@@ -103,6 +108,7 @@ interface Row {
 	started_at: string | null;
 	finished_at: string;
 	usage_json: string | null;
+	requeues: number;
 }
 
 /** Lower median of an ascending list, and its max. */
@@ -117,7 +123,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 const counter = (v: unknown): number | null =>
 	typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
 
-type Counts = Partial<Record<Counter, number>>;
+export type Counts = Partial<Record<Counter, number>>;
 
 /** Adds one message's counters: each counter it carries counts it once in `n`. */
 function addMessage(into: TokenCounters, counts: Counts): void {
@@ -135,7 +141,7 @@ function addMessage(into: TokenCounters, counts: Counts): void {
  * One message's `model_usage`, summed over its prompts (its own and an
  * `[st-check]`), per model; null when it carries none.
  */
-function modelUsageOf(raw: string): Map<string, Counts> | null {
+export function modelUsageOf(raw: string): Map<string, Counts> | null {
 	let entries: unknown;
 	try {
 		entries = JSON.parse(raw);
@@ -190,7 +196,7 @@ export class AcpMetrics {
 		const rows = agents.length
 			? (
 					await dbQuery<Row>(
-						`SELECT to_id, state, attempts, created_at, started_at, finished_at, usage_json
+						`SELECT to_id, state, attempts, created_at, started_at, finished_at, usage_json, requeues
 						 FROM agent_messages INDEXED BY idx_agent_messages_finished
 						 WHERE owner_user_id = ? AND finished_at IS NOT NULL AND finished_at >= ? AND finished_at <= ?
 							AND state IN ('done', 'failed', 'uncertain') AND cancelled_at IS NULL
@@ -242,17 +248,26 @@ export class AcpMetrics {
 			if (!a) continue;
 			const finishedAt = parseDbUtc(r.finished_at, "agent_messages.finished_at").getTime();
 			a.m.finished++;
-			if (r.state !== "done") a.m[r.state]++;
+			// Interruptions: the one it may still be in plus every one the person
+			// requeued (v43) — a requeued run that then finished is no longer
+			// `uncertain`, and would otherwise vanish from the count.
+			const interrupted = (r.state === "uncertain" ? 1 : 0) + r.requeues;
+			if (r.state === "failed") a.m.failed++;
+			a.m.uncertain += interrupted;
 			const day = days.get(localDate(finishedAt, tz));
 			if (day) {
 				day.finished++;
-				if (r.state !== "done") day.failed++;
+				day.failed += (r.state === "failed" ? 1 : 0) + interrupted;
 			}
 			if (r.started_at) {
 				const started = parseDbUtc(r.started_at, "agent_messages.started_at").getTime();
 				if (r.attempts === 1)
 					a.wait.push(started - parseDbUtc(r.created_at, "agent_messages.created_at").getTime());
-				a.duration.push(finishedAt - started);
+				// An interrupted run's end is when the interruption was DETECTED (a
+				// runner or backend restart), not when it stopped: with the container
+				// or the backend down, hours that nobody worked. Out of the duration
+				// and the busy time; it is counted as interrupted.
+				if (r.state !== "uncertain") a.duration.push(finishedAt - started);
 			}
 			const models = r.usage_json ? modelUsageOf(r.usage_json) : null;
 			if (!models) {

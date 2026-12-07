@@ -500,15 +500,24 @@ export class SharedStore {
 		return r.results;
 	}
 
-	/** Attached to a message addressed to this agent (its read rule for the person's files). */
-	async attachedTo(ownerUserId: string, agentName: string, sharedId: number): Promise<boolean> {
+	/**
+	 * Attached to a message addressed to this agent (its read rule for the
+	 * person's files) during its life (`since`, `agentSince`): a message to an
+	 * earlier agent of the same name is not this one's (#209).
+	 */
+	async attachedTo(
+		ownerUserId: string,
+		agentName: string,
+		since: string,
+		sharedId: number,
+	): Promise<boolean> {
 		const r = await dbQuery(
 			`SELECT 1 FROM message_attachments a JOIN agent_messages m
 				ON m.owner_user_id = a.owner_user_id AND m.client_id = a.client_id AND m.to_id = ?
 				-- an agent chooses its own client ids: only the person's posts carry attachments
-				AND m.from_id = 'owner'
+				AND m.from_id = 'owner' AND m.created_at >= ?
 			 WHERE a.shared_id = ? AND a.owner_user_id = ? LIMIT 1`,
-			[agentName, sharedId, ownerUserId],
+			[agentName, since, sharedId, ownerUserId],
 		);
 		return r.results.length > 0;
 	}

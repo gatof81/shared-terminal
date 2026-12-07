@@ -153,7 +153,12 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   backend under `ACP_MAX_RUNNING`. Different agents work in parallel. See §3b.
 - **Never resent.** An interrupted run becomes `uncertain`; only the person can requeue it
   (`POST /api/acp/messages/:id/requeue`). After a restart the agent receives one `system` message
-  asking for a read-only report of what was left done or undone.
+  asking for a read-only report of what was left done or undone. A turn cut by the adapter (or the
+  Claude process under it) dying — the adapter exits, or the prompt fails with an error — takes the
+  same path: the runner settles nothing, writes `{abandoned: <why>}` in the message's log and exits;
+  its restart marks it `uncertain` with that note and sends the report in the message's session, so
+  the orphan turn the resumed session opens is closed by the report and never by the next message
+  (E5 #201). A report that is itself cut is `uncertain` with no report of its own (no chain).
 - **Reviewed, not requeued.** The person may instead mark it reviewed (`POST …/:id/review`, §4b): it
   leaves the inbox and stays `uncertain`.
 - A message given back before its prompt left (e.g. the agent is not logged in) returns to `pending`,
@@ -185,19 +190,30 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   (`usage_update.cost`, `_claude/rateLimit`), nor the context-window occupancy. The Métricas view (`#/metrics`) reads it through `GET /api/acp/metrics` (below).
 - **Metrics (#148, v41).** `GET /api/acp/metrics?window=24h|7d|30d[&project=<pid>][&tz=<min>]` (owner
   only; 30/min) reads, per agent, the messages that finished in the window, cancelled ones excluded from
-  everything: `finished` (done + failed + uncertain), `failed`, `uncertain`; `waitMs`/`durationMs` as
-  `{n, p50, max}` in ms (null when `n` = 0; a message with `attempts > 1` is out of the wait — its
-  `started_at` is the last attempt's —, its duration and tokens are the last attempt's); `busyMs` (sum of
-  the durations); `tokens {reported, missing, input?, output?, cacheRead?, cacheWrite?, byModel?}`, each
+  everything: `finished` (done + failed + uncertain), `failed`, `uncertain` (interruptions: the run still
+  `uncertain` plus the message's `requeues`, v43 — a requeued run that then ended still counts);
+  `waitMs`/`durationMs` as `{n, p50, max}` in ms (null when `n` = 0; a message with `attempts > 1` is out
+  of the wait — its `started_at` is the last attempt's —, its duration and tokens are the last attempt's;
+  an `uncertain` run is out of the duration: its end is when the interruption was detected); `busyMs`
+  (sum of the durations); `tokens {reported, missing, input?, output?, cacheRead?, cacheWrite?, byModel?}`, each
   counter `{sum, n}` (`n` = messages that reported it; one nobody reported is absent, never 0). ONE token
   source: `_meta.quota.model_usage`, per turn (checked in production: not cumulative over the ACP
   session), every model of the run including subagents and compaction; the four totals are the sum of
   the models, `byModel` only when there is model data; a message with `usage` but no `model_usage` is
   `missing`. No cost, quota, limit or grand total. On 7d/30d `days: [{date, finished, failed}]` (failed
-  = failed + uncertain), every calendar day the window touches at `tz` (8 on 7d, 31 on 30d), ascending, zeros included, the first counted from `from`'s time and the last up to `to`'s (their sum = the agents' `finished`; on `truncated` they start on `from`'s day), cut with `tz` (minutes east of
+  = failed + interruptions), every calendar day the window touches at `tz` (8 on 7d, 31 on 30d), ascending, zeros included, the first counted from `from`'s time and the last up to `to`'s (their sum = the agents' `finished`; on `truncated` they start on `from`'s day), cut with `tz` (minutes east of
   UTC, −840…840, absent = UTC), over the same agents. One range of the owner's finished messages on
   `idx_agent_messages_finished (owner_user_id, finished_at)`, newest first, agents filtered in JS; past
   20 000 rows `truncated: true` and `from` is the oldest row kept. `acp/metrics.ts`.
+- **Baseline (#204, Etapa 5).** `npm run -s db:baseline -- <db.sqlite> [--since ISO] [--until ISO] [--json]
+  [--names]` (`acp/baseline.ts`): read only, on a CLOSED copy (a backup's or a restored `db.sqlite`;
+  one with a `-wal` next to it is refused), numbers only — no statement selects a body, result,
+  question, title or link ref; the one-line/acknowledgement heuristic runs inside SQLite. Per project
+  and aggregate: queue and run time by origin (p50/p90), slot use per agent, agent requests per task
+  and goal (checked against `requests_used`/`budget_used`), one-line results and acknowledgements,
+  interruptions and requeues, questions and time to answer, tokens per task and goal (`model_usage`,
+  as Métricas), and idle stretches of tasks with a `pr`/`external` link. Each figure says whether it is
+  exact or an estimate.
 
 ### 3a. Cancelling or editing a message that waits (v31)
 
@@ -374,7 +390,8 @@ work's first message — never by the runner, which fails a message whose direct
   on `0.0.0.0`: bound to `127.0.0.1` it is unreachable from the dispatcher and the person gets
   «Nada escucha en el puerto N» (docs/API.md → Port-exposure dispatcher).
 - **Close** (`POST /api/acp/works/:id/close`, `st work close`; the person or an agent of the work's
-  project): refused while a message of it is `pending`/`running` (409 `work-busy`); `closed` from
+  project): refused while a message of it is `pending`/`running`, or a request sent from it is still
+  unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
 - **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
   every 30 s); a work no longer `active` gets `X-ST-Release` back and the runner closes that session
@@ -646,6 +663,13 @@ transaction across calls, and a requeue or a runner's write can land between two
 
 ### Agents' state
 
+An agent's credential gets this view only for itself and the agents of its current project; every
+other agent comes as `{name, projectId}` (what `st agents` prints, #209). And an agent reads only the
+messages of its own life — `GET /messages`, `/messages/:id`, cancel/edit, and the person's attachments
+(`/shared/:id`) — from `acp_agents.created_at` on: a name taken again after a hard delete inherits
+nothing; the person still sees every message under the name. Archiving a project refreshes the agents'
+cached rows, so a former member's live credential loses the project's tasks and files at once.
+
 `GET /api/acp/agents` (and every feed's `agents`) adds, per agent, the facts for the vocabulary of
 PROPUESTA §4 (never slots):
 
@@ -821,7 +845,13 @@ running, without the value passing through the chat, the model or the database i
 - The person's routes: owner cookie, a live project of theirs (else 404); the body is never logged.
 - The agent's: the credential of an ACP **session** (the runner's gets 403), only while a message of
   that session runs (`409 execution-ended`), for the project the agent is in **now** (none or archived:
-  `404 no-project`). One log line per values read: agent, message, names — never a value.
+  `404 no-project`), and only for a chain of that project (`403 chain-outside-project`, #209): the
+  running message comes from the person, Shared Terminal or an agent of the project, and its root (the
+  person's message the chain started from, `root_id ?? id`) was posted in the project or sent directly
+  to an agent of it. A direct request from another project's agent, or a chain started elsewhere and
+  relayed by an agent of the project, gets nothing. A recovery report inherits the root (and depth) of
+  the run it replaces, and is not counted as a round of the chain. One log line per values read:
+  agent, message, names — never a value; one warning per refusal.
 - `st secret run [--only A,B] -- <command> [args…]`: one read per run, no cache, nothing on disk; the
   command gets the values in its environment, its exit code and signals go through. A variable used
   inside the command is written `st secret run -- sh -c '… "$NAME" …'` (unquoted, the agent's shell
@@ -1126,7 +1156,14 @@ session.
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
-- **Deleting.** A soft delete keeps the agent (restartable). A hard delete of an agent's session:
+- **Deleting.** A soft delete keeps the agent (restartable) and what the person sent it (a `/start`
+  takes it up), but answers OTHER AGENTS' requests to it with the unfinished reply above instead of
+  leaving their senders waiting for ever (`onTerminated`, on every DELETE, idempotent): a pending one
+  ends `failed`; a running one (its container was killed mid-turn) is told `uncertain` now but stays
+  `running`, so a `/start` recovers it like any cut — `uncertain` plus the report in its session,
+  which closes the orphan turn (never the next message) — with no second notice; its open questions
+  are orphaned.
+  A hard delete of an agent's session:
   - closes what was queued or running for it as `failed`, and agents that had asked it something get
     the unfinished reply above;
   - orphans its open questions;
