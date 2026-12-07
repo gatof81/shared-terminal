@@ -781,6 +781,28 @@
 .tb-link-row .tb-link-text .tb-open {
   color: var(--c-accent);
 }
+/* «Esperas» (5B): what is waited for, then «@agente · estado» under it. */
+.tb-ext-what {
+  display: block;
+}
+/* «@agente · estado · resultado»: one line while it fits, each part whole. */
+.tb-ext-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  color: var(--c-muted);
+}
+.tb-ext-line .chip {
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: normal;
+  height: auto;
+}
+.tb-sec .tb-links + .tb-link,
+.tb-sec .tb-link + .tb-links {
+  margin-top: 6px;
+}
 .tb-link-go {
   flex: none;
   min-height: 28px;

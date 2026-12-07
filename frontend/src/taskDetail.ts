@@ -9,7 +9,14 @@
 import { revealInTopic } from "./acpConversation.js";
 import { onInbox } from "./acpInboxStore.js";
 import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
-import { type AcpTask, type AcpTaskShow, acpTask, type TaskLink } from "./api.js";
+import {
+	type AcpTask,
+	type AcpTaskShow,
+	acpTask,
+	type ExternalWait,
+	type TaskLink,
+} from "./api.js";
+import { automationOf, ensureAutomation, onAutomation } from "./automationStore.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
@@ -56,6 +63,8 @@ import {
 import { boardNow, onTasks, onTaskWritten, tasksNow } from "./taskStore.js";
 import { openTools } from "./toolsView.js";
 import { button, el, syncChildren } from "./ui.js";
+import { openWaitMenu } from "./waitActions.js";
+import { upsertWait, waitOutcome, waitState, waitUrl, waitWhat } from "./waitModel.js";
 
 const REREAD_MS = 400;
 const REPEAT_GUARD_MS = 500;
@@ -101,6 +110,8 @@ let opener: "board" | "topic" | "other" = "other";
 let shown: AcpTaskShow | null = null;
 let failed: "" | "missing" | "error" = "";
 let allHistory = false;
+/** «N esperas anteriores» unfolded. */
+let pastWaits = false;
 let gen = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** The task as a write answered it while this read was on its way. */
@@ -128,6 +139,7 @@ export function showDetail(
 	shown = null;
 	failed = "";
 	allHistory = false;
+	pastWaits = false;
 	focusDue = true;
 	if (timer) clearTimeout(timer);
 	timer = null;
@@ -232,7 +244,16 @@ watchAcpEvents((ev: AcpLiveEvent) => {
 		const t = ev.task;
 		if (t.id === id || t.parentId === id || t.id === shown?.task.parentId) soon();
 	} else if (ev.type === "message" && ev.message.task_id === id && !onBoard()) soon();
+	else if (ev.type === "wait" && ev.wait.taskId === id && shown) landWait(ev.wait);
 });
+
+/** A wait of this task as a frame or «Dejar de esperar» left it. */
+function landWait(w: ExternalWait): void {
+	if (!shown || w.taskId !== id) return;
+	shown = { ...shown, waits: upsertWait(shown.waits ?? [], w) };
+	paint();
+}
+onAutomation(() => paint());
 document.addEventListener("visibilitychange", () => {
 	if (document.hidden || !dueOnShow) return;
 	dueOnShow = false;
@@ -411,6 +432,8 @@ function render(p: string): void {
 			);
 		const links = linksSection(p, t, parent, b);
 		if (links) parts.push(links);
+		const waits = waitsSection(p);
+		if (waits) parts.push(waits);
 		parts.push(history_(goal));
 		if (tasksNow().stale)
 			parts.push(
@@ -799,6 +822,83 @@ function linkRow(
 		li.append(b);
 	}
 	return li;
+}
+
+// ── Esperas (Stage 5B, spec A2) ─────────────────────────────────────────────
+
+/**
+ * What the task waits for on GitHub: the open ones, then the closed ones
+ * folded («2 esperas anteriores»). None: no section. Its timeline is here —
+ * waits write no task history.
+ */
+function waitsSection(p: string): HTMLElement | null {
+	const waits = shown?.waits ?? [];
+	if (!waits.length) return null;
+	ensureAutomation(p);
+	const project = automationOf(p);
+	const words = project ? { automation: project.automation, readState: project.read.state } : null;
+	const repo = project?.repo ?? null;
+	const nowMs = Date.now();
+	const open = waits.filter((w) => w.state === "open");
+	const past = waits.filter((w) => w.state !== "open");
+	const lineOf = (w: ExternalWait) => {
+		const s = waitState(w, words, nowMs);
+		const out = w.state === "open" ? null : waitOutcome(w, repo);
+		return { s, out };
+	};
+	const sig = [waits.map((w) => [w.id, w.state, lineOf(w).s.text, lineOf(w).out]), repo, pastWaits];
+	return part("waits", sig, () => {
+		const ul = el("ul", "tb-links");
+		const row = (w: ExternalWait) => {
+			const { s, out } = lineOf(w);
+			const li = el("li", "tb-link-row tb-ext-row");
+			li.dataset.wait = String(w.id);
+			const text = el("span", "tb-link-text");
+			text.append(
+				el("span", "tb-ext-what", waitWhat(w)),
+				el("span", "tb-ext-line", `@${w.agent} · `),
+			);
+			(text.lastChild as HTMLElement).append(
+				el("span", `chip bare tone-${s.tone}`, s.text),
+				...(out ? [` · ${out}`] : []),
+			);
+			li.append(icon("clock"), text);
+			const url = waitUrl(w, repo);
+			if (url) {
+				const a = el("a", "tb-link-go", "GitHub ↗");
+				a.href = url;
+				a.target = "_blank";
+				a.rel = "noopener noreferrer";
+				a.setAttribute("aria-label", `${waitWhat(w)} en GitHub (pestaña nueva)`);
+				li.append(a);
+			}
+			if (w.state === "open")
+				li.append(
+					kebab(`Acciones de la espera: ${waitWhat(w)}`, (opener) =>
+						openWaitMenu(w, opener, landWait),
+					),
+				);
+			return li;
+		};
+		for (const w of open) ul.append(row(w));
+		const s = section("Esperas", ul);
+		if (past.length) {
+			const label = `${past.length} ${past.length === 1 ? "espera anterior" : "esperas anteriores"}`;
+			const fold = button(label, "tb-link", () => {
+				pastWaits = !pastWaits;
+				paint();
+			});
+			fold.setAttribute("aria-expanded", String(pastWaits));
+			fold.dataset.focus = "past-waits";
+			s.append(fold);
+			if (pastWaits) {
+				const old = el("ul", "tb-links");
+				for (const w of past) old.append(row(w));
+				s.append(old);
+			}
+		}
+		return s;
+	});
 }
 
 // ── History ─────────────────────────────────────────────────────────────────

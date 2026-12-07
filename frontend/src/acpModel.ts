@@ -3,6 +3,7 @@
 // status words. No DOM, no network: unit-tested in acpModel.test.ts.
 
 import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
+import { agentWaitText } from "./waitModel.js";
 
 /** The models offered for an ACP agent; the first is the default. */
 export const ACP_MODELS: ReadonlyArray<{ id: string; label: string }> = [
@@ -419,6 +420,7 @@ export function teamState(
 		| "questions"
 		| "waitingInput"
 		| "heldBy"
+		| "externalWaits"
 	>,
 	ctx: {
 		here: string | null;
@@ -463,6 +465,11 @@ export function teamState(
 	}
 	const waiting = a.waitingFor?.[0];
 	if (waiting) return { label: `esperando a @${waiting.agent}`, tone: "idle" };
+	// What it waits for on GitHub (5B), the one of the topic on screen first;
+	// said whatever the project's mode: the agent does wait.
+	const ext = a.externalWaits ?? [];
+	const gh = ext.find((w) => ctx.here !== null && w.conversationId === ctx.here) ?? ext[0];
+	if (gh) return { label: agentWaitText(gh), tone: "idle" };
 	if (queued) {
 		const first = a.queue?.[0]?.wait?.reason;
 		const why =
@@ -761,7 +768,7 @@ export type RecipientKind =
 export function recipientState(
 	m: AcpMessage,
 	ctx: {
-		agent?: Pick<AcpAgentInfo, "runningIn" | "queue">;
+		agent?: Pick<AcpAgentInfo, "runningIn" | "queue" | "externalWaits">;
 		titleOf: (id: string) => string | null;
 		/** An open question of this message. */
 		asking: boolean;
@@ -802,7 +809,12 @@ export function recipientState(
 		const parts: WaitPart[] = [{ text: why.length ? "en cola — " : "en cola" }, ...why];
 		return { kind: "pending", label: parts.map((p) => p.text).join(""), parts };
 	}
-	if (m.state === "done") return { kind: "done", label: m.result_text ? "respondió" : "terminó" };
+	if (m.state === "done") {
+		// It declared, while working on this message, a wait still open (5B).
+		const gh = ctx.agent?.externalWaits?.find((w) => w.messageId === m.id);
+		if (gh) return { kind: "done", label: agentWaitText(gh) };
+		return { kind: "done", label: m.result_text ? "respondió" : "terminó" };
+	}
 	if (m.state === "failed") return { kind: "failed", label: "falló" };
 	return m.reviewed_at
 		? { kind: "reviewed", label: "interrumpida · revisada, no reencolada" }

@@ -14,12 +14,15 @@ import type {
 	AcpTaskPage,
 	AcpTaskSummary,
 	AcpWork,
+	ExternalWait,
+	ProjectAutomation,
 	TaskActivity,
 	TaskBudget,
 	TaskEvent,
 	TaskPriority,
 	TaskStatus,
 } from "./api.js";
+import { cardWaitText, waitWhat } from "./waitModel.js";
 
 export const STATUS: Record<TaskStatus, string> = {
 	todo: "Por hacer",
@@ -242,6 +245,79 @@ export function applyQuestion(b: Board, q: AcpQuestion): Board {
 	return patched(b, changed);
 }
 
+/**
+ * A wait as its frame left it (Stage 5B): an open one is its task's
+ * `externalWait` activity (as the backend derives it), a closed one leaves
+ * it. `project`: the mode and read state the card's word needs (unknown:
+ * what another wait of the project on the board says, else as if reading).
+ */
+export function applyWait(b: Board, w: ExternalWait, project: ProjectAutomation | null): Board {
+	const changed: AcpTask[] = [];
+	const sibling = [...b.tasks.values()]
+		.flatMap((t) => t.activity ?? [])
+		.find((a) => a.kind === "externalWait" && a.wait)?.wait;
+	for (const t of b.tasks.values()) {
+		const list = t.activity ?? [];
+		const was = list.find((a) => a.kind === "externalWait" && a.wait?.id === w.id);
+		const mine = w.state === "open" && w.taskId === t.id;
+		if (!was && !mine) continue;
+		const rest = list.filter((a) => a !== was);
+		if (mine)
+			rest.push({
+				kind: "externalWait",
+				agent: w.agent,
+				conversationId: w.conversationId,
+				since: w.createdAt,
+				...(w.context ? { workId: w.context } : {}),
+				wait: {
+					id: w.id,
+					kind: w.kind,
+					ref: w.ref,
+					declaredSha: w.declaredSha,
+					headSha: w.headSha,
+					checkedAt: w.checkedAt,
+					observed: w.observed,
+					automation:
+						project?.automation ?? was?.wait?.automation ?? sibling?.automation ?? "observe",
+					readState: project
+						? project.read.state
+						: (was?.wait?.readState ?? sibling?.readState ?? null),
+				},
+			});
+		changed.push(withActivity(t, rest));
+	}
+	return patched(b, changed);
+}
+
+/** A project's mode or read state changed: its tasks' open waits say it (the card's word). */
+export function applyAutomation(b: Board, a: ProjectAutomation): Board {
+	const changed: AcpTask[] = [];
+	for (const t of b.tasks.values()) {
+		if (t.projectId !== a.projectId) continue;
+		const list = t.activity ?? [];
+		if (
+			!list.some(
+				(x) =>
+					x.kind === "externalWait" &&
+					x.wait &&
+					(x.wait.automation !== a.automation || x.wait.readState !== a.read.state),
+			)
+		)
+			continue;
+		changed.push(
+			withActivity(
+				t,
+				list.map((x) =>
+					x.kind === "externalWait" && x.wait
+						? { ...x, wait: { ...x.wait, automation: a.automation, readState: a.read.state } }
+						: x,
+				),
+			),
+		);
+	}
+	return patched(b, changed);
+}
+
 /** The works as the rail just read them: which linked ones are active. */
 export function applyWorks(b: Board, works: readonly AcpWork[]): Board {
 	const byId = new Map(works.map((w) => [w.id, w]));
@@ -437,17 +513,8 @@ function lineText(a: TaskActivity, ctx: LineContext): string {
 		case "work":
 			return `trabajo ⎇ ${a.workId} activo`;
 		case "externalWait":
-			return `@${a.agent} espera ${waitText(a.wait)}`;
+			return `@${a.agent} espera ${a.wait ? waitWhat(a.wait) : "algo externo"}`;
 	}
-}
-
-// Until the Tablero's «Esperas» (5B frontend): one plain line per open wait.
-function waitText(w: TaskActivity["wait"]): string {
-	if (!w) return "algo externo";
-	if (w.kind === "pr-checks") return `los checks del PR #${w.ref}`;
-	if (w.kind === "pr-merged") return `el merge del PR #${w.ref}`;
-	if (w.kind === "run") return `la corrida ${w.ref}`;
-	return `el deploy de ${w.ref.slice(0, 7)}`;
 }
 
 export interface Flag {
@@ -527,6 +594,11 @@ export function taskWord(t: AcpTask, b: Board): TaskWord | null {
 	if (has("waitOwner")) return { text: "espera tu respuesta", tone: "warn" };
 	if (awaitsOwner(t)) return { text: "espera tu aprobación", tone: "warn" };
 	if (has("uncertain")) return { text: "ejecución interrumpida", tone: "err" };
+	// Open waits of a project that cannot read GitHub (one turned off on purpose
+	// says nothing: the card does not alarm about what the person switched off).
+	const waits = list.flatMap((a) => (a.kind === "externalWait" && a.wait ? [a.wait] : []));
+	if (waits.some((w) => w.readState === "unreadable" && w.automation !== "off"))
+		return { text: "no se puede leer GitHub", tone: "err" };
 	if (open && (t.taskBudget?.exhausted || rootSpent(t)))
 		return { text: "sin presupuesto", tone: "warn" };
 	if (t.contradiction) return { text: "terminada con actividad", tone: "err" };
@@ -540,6 +612,8 @@ export function taskWord(t: AcpTask, b: Board): TaskWord | null {
 			return status !== null && status !== "done";
 		});
 		if (dep) return { text: `espera a #${dep.taskId}`, tone: "off" };
+		const waiting = cardWaitText(waits);
+		if (waiting) return { text: waiting, tone: "off" };
 		if ((t.links ?? []).some((l) => l.kind === "external"))
 			return { text: "espera algo externo", tone: "off" };
 	}
