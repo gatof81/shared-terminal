@@ -1,6 +1,6 @@
 # D1 in production: first pilot, and the validation criteria for two agents
 
-Status: D1 (`PROJECT_CONVERSATION_ENABLED`) has been active on VM100 since 2026-11-12 17:16Z. It runs
+Status: D1 (`PROJECT_CONVERSATION_ENABLED`) has been active on the production host since 2026-11-12 17:16Z. It runs
 image `faddf7f01408`, built from `0fb3685`, and the origin flag stays `observe`. D2 and D3 are off.
 This document records what the first real use showed and fixes the criteria that a two-agent
 conversation must meet before D1 counts as stable. It contains no message text and no ids: only the

@@ -1,7 +1,7 @@
 # D3 consult: isolated pilot runbook
 
 Status: **stage 1 approved by the owner (2026-11-14), with the conditions of §2.1. Not executed
-yet.** Stages 2 and 3 are not approved. Nothing here runs on VM100 or VM120, and none of it is a GO
+yet.** Stages 2 and 3 are not approved. Nothing here runs on the production host or the pilot VM, and none of it is a GO
 to deploy, to turn a flag on or to touch a production session. The contract is
 `docs/PROJECT_CONVERSATION.md` §7 (v0.4). The code under test is the main that contains #643, #645,
 #646 and #647; the run checks out one exact SHA, recorded in the evidence.
@@ -32,12 +32,12 @@ What it does **not** cover, and this pilot adds:
 | --- | --- | --- | --- |
 | 1 | Two disposable sessions on a disposable host | The mock (`session-image/test/mock-anthropic.mjs`; it answers a consult's header block with the matching Write) | The owner's GO for the host and the run |
 | 2 | The same two sessions | A real model | A separate decision: it puts a model credential on the disposable host |
-| 3 | Claude A ↔ Claude B on VM100 | Real | Its own gate (§7). Out of scope here |
+| 3 | Claude A ↔ Claude B on the production host | Real | Its own gate (§7). Out of scope here |
 
 ### 2.1 The owner's conditions for stage 1
 
-- A new disposable host. Not VM100, not VM120. No credentials for, and no route to, production or
-  the NAS. Earlier evidence (D2, PASS-B, VM120) stays untouched.
+- A new disposable host. Not the production host, not the pilot VM. No credentials for, and no route to, production or
+  the NAS. Earlier evidence (D2, PASS-B, the pilot VM) stays untouched.
 - Real backend and real Composer. The session image's CLI is the version production runs, or the
   difference is written in the report.
 - The mock model only. No model credential on the host; no production credential of any kind.
@@ -49,8 +49,8 @@ What it does **not** cover, and this pilot adds:
 ## 3. Environment
 
 The host is the one `22-d2-validation-runbook.md` §2 describes, requirements E1–E7 unchanged
-(disposable VM that is not VM100 **and not VM120**, own Docker daemon, new empty D1, fresh secrets,
-no route to VM100 or the NAS, backend on loopback only, no session egress, root on the host). Roles
+(disposable VM that is not the production host **and not the pilot VM**, own Docker daemon, new empty D1, fresh secrets,
+no route to the production host or the NAS, backend on loopback only, no session egress, root on the host). Roles
 as in that runbook §1: A operates, B diagnoses and reports, the owner decides.
 
 The `.env` is the one of doc 22 §2 (including `CONVERSATION_ALLOW_USERS` and
@@ -192,7 +192,7 @@ under it; any Bash command. The first two are the scripted model's `ST_SCENARIO=
 `ST_SCENARIO=m3neg:2` (fixed paths; stage 1 could not exercise them) — reject the dialog, or remove the target before
 repeating one: an existing file may be refused by the tool before any permission step. Record `/status` in the session (which managed source applied).
 
-## 7. Before stage 3 (A ↔ B on VM100)
+## 7. Before stage 3 (A ↔ B on the production host)
 
 Not requested here; listed so the gate is known in advance.
 
