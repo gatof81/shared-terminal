@@ -1539,7 +1539,14 @@ export class AcpAgents {
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id
 				AND x.reply_to = m.id AND x.kind = 'reply'
-				AND CASE WHEN m.cancelled_at IS NOT NULL THEN x.created_at >= m.cancelled_at ELSE x.note = 'unfinished:' || COALESCE(?3, m.state) END)
+				-- By the notice's fixed text, never its note: the note is the reply's
+				-- run's (its settle, a release, an interrupt write it), so a notice the
+				-- sender already processed would no longer be found, and a later
+				-- settle of the same request (the /start's recovery after
+				-- onTerminated, a re-posted result) would write a second one (#1021).
+				AND CASE WHEN m.cancelled_at IS NOT NULL THEN x.created_at >= m.cancelled_at
+					ELSE x.body LIKE 'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' ||
+						CASE COALESCE(?3, m.state) WHEN 'failed' THEN 'falló' ELSE 'se interrumpió' END || '%' END)
 			 RETURNING *`,
 			[ownerUserId, id, runningAs],
 		);

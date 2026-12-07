@@ -1916,6 +1916,11 @@ describe("ACP soft delete of an agent's session", () => {
 		await acp.onTerminated(SIDB);
 		expect(notice(queued)).toHaveLength(1);
 		expect(notice(running)).toHaveLength(1);
+		// The sender processes the notice before the /start (the usual order):
+		// its run rewrites the reply's note — the dedupe must not depend on it.
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done', note = NULL WHERE reply_to = ? AND kind = 'reply'",
+		).run(running);
 		// /start: the slot's runner finds it running and recovers it — uncertain,
 		// with its report in its session; the sender is not told twice.
 		const baja = (await acp.byName(OWNER, "baja"))!;
@@ -3166,7 +3171,8 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			for (const sql of [
 				"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
 				`SELECT 1 FROM agent_messages m WHERE m.owner_user_id = ? AND m.id = ? AND NOT EXISTS (SELECT 1 FROM agent_messages x
-					WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply' AND x.note = 'unfinished:' || m.state)`,
+					WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply'
+					AND x.body LIKE 'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' || CASE m.state WHEN 'failed' THEN 'falló' ELSE 'se interrumpió' END || '%')`,
 			]) {
 				const plan = (
 					db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(OWNER, 1) as Array<{ detail: string }>
