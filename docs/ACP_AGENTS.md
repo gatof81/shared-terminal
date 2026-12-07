@@ -153,7 +153,12 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   backend under `ACP_MAX_RUNNING`. Different agents work in parallel. See §3b.
 - **Never resent.** An interrupted run becomes `uncertain`; only the person can requeue it
   (`POST /api/acp/messages/:id/requeue`). After a restart the agent receives one `system` message
-  asking for a read-only report of what was left done or undone.
+  asking for a read-only report of what was left done or undone. A turn cut by the adapter (or the
+  Claude process under it) dying — the adapter exits, or the prompt fails with an error — takes the
+  same path: the runner settles nothing, writes `{abandoned: <why>}` in the message's log and exits;
+  its restart marks it `uncertain` with that note and sends the report in the message's session, so
+  the orphan turn the resumed session opens is closed by the report and never by the next message
+  (E5 #201). A report that is itself cut is `uncertain` with no report of its own (no chain).
 - **Reviewed, not requeued.** The person may instead mark it reviewed (`POST …/:id/review`, §4b): it
   leaves the inbox and stays `uncertain`.
 - A message given back before its prompt left (e.g. the agent is not logged in) returns to `pending`,
