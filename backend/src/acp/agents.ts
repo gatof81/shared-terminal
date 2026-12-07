@@ -1513,7 +1513,12 @@ export class AcpAgents {
 	 * tells the agent not to either, and leaves the retry to the person
 	 * (requeue). A repeat the agent sends anyway is still bounded by depth.
 	 */
-	private async noticeUnfinished(ownerUserId: string, id: number): Promise<void> {
+	private async noticeUnfinished(
+		ownerUserId: string,
+		id: number,
+		/** A `running` request told now as `uncertain` (onTerminated): its run ends only at the restart's recovery. */
+		runningAs: "uncertain" | null = null,
+	): Promise<void> {
 		const r = await dbQuery<MessageRow>(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, note, context, root_id, conversation_id, task_id)
 			 SELECT m.owner_user_id, m.to_id, m.from_id, 'reply', m.id,
@@ -1523,20 +1528,20 @@ export class AcpAgents {
 				'. No hay respuesta. No lo reenvíes por tu cuenta: decí en tu respuesta que fue cancelado y seguí solo con lo que no dependa de él.'
 				ELSE
 				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' ||
-				CASE m.state WHEN 'failed' THEN 'falló' ELSE 'se interrumpió y su estado es incierto: pudo haber hecho parte del trabajo' END ||
+				CASE COALESCE(?3, m.state) WHEN 'failed' THEN 'falló' ELSE 'se interrumpió y su estado es incierto: pudo haber hecho parte del trabajo' END ||
 				COALESCE(' — ' || m.note, '') || '. No hay respuesta de @' || m.to_id || ' para ese pedido. ' ||
 				'No lo repitas ni lo reenvíes por tu cuenta: puede haber tenido efectos, y si se reintenta lo decide la persona. ' ||
 				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.'
 				END,
-				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || m.state END, m.from_context, m.root_id, m.conversation_id, m.task_id
+				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || COALESCE(?3, m.state) END, m.from_context, m.root_id, m.conversation_id, m.task_id
 			 FROM agent_messages m
-			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND m.state IN ('failed', 'uncertain')
+			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND (m.state IN ('failed', 'uncertain') OR (?3 IS NOT NULL AND m.state = 'running'))
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id
 				AND x.reply_to = m.id AND x.kind = 'reply'
-				AND CASE WHEN m.cancelled_at IS NOT NULL THEN x.created_at >= m.cancelled_at ELSE x.note = 'unfinished:' || m.state END)
+				AND CASE WHEN m.cancelled_at IS NOT NULL THEN x.created_at >= m.cancelled_at ELSE x.note = 'unfinished:' || COALESCE(?3, m.state) END)
 			 RETURNING *`,
-			[ownerUserId, id],
+			[ownerUserId, id, runningAs],
 		);
 		this.published(r.results[0]);
 	}
@@ -1643,45 +1648,57 @@ export class AcpAgents {
 	 * Soft delete of an agent's session (`terminated`; E5 #201). Nothing runs
 	 * there until the person starts it again — maybe never — and an agent that
 	 * asked it something was told the answer arrives by itself: it would wait
-	 * for ever. So OTHER AGENTS' requests to it end now and their senders get
-	 * the usual unfinished notice: a pending one `failed` (it never ran), a
-	 * running one `uncertain` (its container was just killed mid-turn; never
-	 * resent), with that one's open questions orphaned (nobody will deliver
-	 * their answer). The person's messages and every reply stay as they are:
-	 * a `/start` takes them up again (the runner recovers a running one).
-	 * Best-effort, like `onPurged`: a failure logs and the soft delete stands;
-	 * both DELETE routes call it every time (idempotent), so a retry finishes it.
+	 * for ever. So OTHER AGENTS' requests to it are answered now with the usual
+	 * unfinished notice:
+	 * - a pending one ends `failed` (it never ran);
+	 * - a running one (its container was just killed mid-turn) STAYS `running`
+	 *   and its sender is told now that it is uncertain. It is not settled
+	 *   here: a `/start` gives it to its slot's runner, whose recovery marks it
+	 *   `uncertain` and sends the report in its ACP session — the prompt that
+	 *   closes the orphan turn the resumed session opens. Settled here, that
+	 *   turn would be closed by the next message of the conversation, which
+	 *   could redo the cut work (#1021 review). The recovery's own notice finds
+	 *   this one (`unfinished:uncertain`) and writes no second one. Its open
+	 *   questions are orphaned now (nobody will deliver their answer).
+	 * The person's messages and every reply stay as they are: a `/start` takes
+	 * them up. Best-effort, like `onPurged`: a failure logs and the soft delete
+	 * stands; both DELETE routes call it every time (idempotent), so a retry
+	 * finishes it.
 	 */
 	async onTerminated(sessionId: string): Promise<void> {
 		const agent = await this.bySession(sessionId);
 		if (!agent) return;
 		const note = "the agent it was addressed to was deleted (session terminated)";
-		const r = await dbQuery<MessageRow>(
-			`UPDATE agent_messages SET state = CASE state WHEN 'pending' THEN 'failed' ELSE 'uncertain' END,
-				note = ?, finished_at = ${NOW}
-			 WHERE owner_user_id = ? AND to_id = ? AND state IN ('pending', 'running') AND kind = 'request'
+		const failed = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET state = 'failed', note = ?, finished_at = ${NOW}
+			 WHERE owner_user_id = ? AND to_id = ? AND state = 'pending' AND kind = 'request'
 			 AND from_id NOT IN ('owner', 'system')
 			 RETURNING *`,
 			[note, agent.owner_user_id, agent.name],
 		);
-		const ended = r.results.filter((m) => m.state === "uncertain").map((m) => m.id);
-		if (ended.length) {
+		for (const m of failed.results) {
+			this.published(m);
+			await this.noticeUnfinished(agent.owner_user_id, m.id);
+		}
+		const running = await dbQuery<MessageRow>(
+			`SELECT * FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND kind = 'request'
+			 AND from_id NOT IN ('owner', 'system')`,
+			[agent.owner_user_id, agent.name],
+		);
+		if (running.results.length) {
 			const q = await dbQuery<QuestionRow>(
 				`UPDATE agent_questions SET state = 'orphaned', note = ?
 				 WHERE owner_user_id = ? AND agent = ? AND state IN ('open', 'answered')
 				 AND message_id IN (SELECT value FROM json_each(?)) RETURNING *`,
-				[note, agent.owner_user_id, agent.name, JSON.stringify(ended)],
+				[note, agent.owner_user_id, agent.name, JSON.stringify(running.results.map((m) => m.id))],
 			);
 			for (const row of q.results) this.publishedQuestion(row);
 		}
-		for (const m of r.results) {
-			this.published(m);
-			await this.noticeUnfinished(agent.owner_user_id, m.id);
-		}
-		if (r.results.length)
-			logger.info(
-				`[acp] @${agent.name} terminated: ${r.results.length} request(s) from other agents ended`,
-			);
+		for (const m of running.results)
+			await this.noticeUnfinished(agent.owner_user_id, m.id, "uncertain");
+		const n = failed.results.length + running.results.length;
+		if (n)
+			logger.info(`[acp] @${agent.name} terminated: ${n} request(s) from other agents answered`);
 	}
 
 	/**

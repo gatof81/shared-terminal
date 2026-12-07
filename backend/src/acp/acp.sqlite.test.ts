@@ -1896,7 +1896,9 @@ describe("ACP soft delete of an agent's session", () => {
 		db.prepare("UPDATE sessions SET status = 'terminated' WHERE session_id = ?").run(SIDB);
 		await acp.onTerminated(SIDB);
 		expect(row(queued).state).toBe("failed");
-		expect(row(running).state).toBe("uncertain");
+		// The running one is answered now but NOT settled: the /start's recovery
+		// must send the report that closes its orphan turn (#1021 review).
+		expect(row(running).state).toBe("running");
 		expect(row(queued).note).toMatch(/session terminated/);
 		expect(notice(queued)).toEqual([
 			{ to_id: "developer", note: "unfinished:failed", state: "pending" },
@@ -1913,6 +1915,19 @@ describe("ACP soft delete of an agent's session", () => {
 		// Again (a retried delete): nothing more, no second notice.
 		await acp.onTerminated(SIDB);
 		expect(notice(queued)).toHaveLength(1);
+		expect(notice(running)).toHaveLength(1);
+		// /start: the slot's runner finds it running and recovers it — uncertain,
+		// with its report in its session; the sender is not told twice.
+		const baja = (await acp.byName(OWNER, "baja"))!;
+		const report = await acp.interrupt(
+			baja,
+			running,
+			1,
+			"runner restarted: turn in progress",
+			"[st-recovery] …",
+		);
+		expect(report).toMatchObject({ from_id: "system", recovery_of: running, state: "running" });
+		expect(row(running).state).toBe("uncertain");
 		expect(notice(running)).toHaveLength(1);
 	});
 });

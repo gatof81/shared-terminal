@@ -1157,9 +1157,12 @@ session.
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
 - **Deleting.** A soft delete keeps the agent (restartable) and what the person sent it (a `/start`
-  takes it up), but ends OTHER AGENTS' requests to it — pending ⇒ `failed`, running ⇒ `uncertain` (its
-  container was killed mid-turn; never resent), their open questions orphaned — and each sender gets
-  the unfinished reply above instead of waiting for ever (`onTerminated`, on every DELETE, idempotent).
+  takes it up), but answers OTHER AGENTS' requests to it with the unfinished reply above instead of
+  leaving their senders waiting for ever (`onTerminated`, on every DELETE, idempotent): a pending one
+  ends `failed`; a running one (its container was killed mid-turn) is told `uncertain` now but stays
+  `running`, so a `/start` recovers it like any cut — `uncertain` plus the report in its session,
+  which closes the orphan turn (never the next message) — with no second notice; its open questions
+  are orphaned.
   A hard delete of an agent's session:
   - closes what was queued or running for it as `failed`, and agents that had asked it something get
     the unfinished reply above;
