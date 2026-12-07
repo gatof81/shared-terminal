@@ -428,7 +428,7 @@ export class AcpThread {
 			onChanged: (row, mark) => this.applyRow(row, mark),
 		});
 	/** What a task is called and whether it is a goal, as far as it is known (4B). */
-	taskOf: (id: number) => { title: string; goal: boolean } | null = () => null;
+	taskOf: (id: number) => { title: string; goal: boolean; kind: string } | null = () => null;
 	/** A message's task chip leads to the task on the board; null: it only names it. */
 	onOpenTask: ((id: number) => void) | null = null;
 	/**
@@ -2599,7 +2599,7 @@ export class AcpThread {
 		return out;
 	}
 
-	/** `▦ #21 título` (a goal: `◆`): the task a message belongs to; it opens on the board (4B). */
+	/** `▦ #21 título` (an epic: `◆`): the element a message belongs to; it opens on the board (4B). */
 	private taskChip(id: number): HTMLElement {
 		const t = this.taskOf(id);
 		const said = `#${id}${t ? ` ${t.title}` : ""}`;
@@ -2609,13 +2609,10 @@ export class AcpThread {
 		if (t?.goal) chip.append("◆ ");
 		else chip.append(icon("board"));
 		chip.append(el("span", "acp-task-chip-text", said));
-		chip.title = `${t?.goal ? "Objetivo" : "Tarea"} ${said}`;
+		chip.title = `${t?.kind ?? "Tarea"} ${said}`;
 		if (open && chip instanceof HTMLButtonElement) {
 			chip.type = "button";
-			chip.setAttribute(
-				"aria-label",
-				`${t?.goal ? "Objetivo" : "Tarea"} ${said}: abrir en el tablero`,
-			);
+			chip.setAttribute("aria-label", `${t?.kind ?? "Tarea"} ${said}: abrir en el tablero`);
 			chip.addEventListener("click", () => open(id));
 		}
 		return chip;

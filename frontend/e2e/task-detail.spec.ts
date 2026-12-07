@@ -84,8 +84,8 @@ test.describe("task detail", () => {
 		await expect(fields).toContainText("Responsable");
 		await expect(fields).toContainText("@qa");
 		await expect(fields).toContainText("Alta");
-		await expect(fields).toContainText("◆ Login con OAuth");
-		await expect(fields).toContainText("6 de 40 de esta tarea");
+		await expect(d.locator(".tb-path")).toContainText("Login con OAuth");
+		await expect(fields).toContainText("6 de 40 propios");
 		await expect(d).toContainText("Intercambio del código");
 		// The last 5 of 6, then all.
 		const entries = d.locator(".tb-history li");
@@ -127,11 +127,17 @@ test.describe("task detail", () => {
 	}) => {
 		await open(app, backend, `${BOARD}/30`);
 		const d = page.locator(DETAIL);
-		await expect(page.locator(".tb-crumb")).toHaveText("Objetivo");
+		await expect(page.locator(".tb-crumb")).toHaveText("Épica");
 		await expect(d.locator(".tb-sec", { hasText: "Presupuesto" }).first()).toContainText(
 			"Agotado: 150 de 150",
 		);
-		await expect(d).toContainText("1/3 terminadas");
+		await expect(d).toContainText("Contiene (3)1 de 3");
+		// The open ones; the done one folded until asked for (#1022 §6.4).
+		await expect(d.locator(".tb-child .tb-open")).toHaveText([
+			"Cache de dependencias en CI",
+			"Dividir la suite e2e en shards",
+		]);
+		await d.getByRole("button", { name: "1 terminada" }).click();
 		await expect(d.locator(".tb-child .tb-open")).toHaveText([
 			"Cache de dependencias en CI",
 			"Dividir la suite e2e en shards",
@@ -142,8 +148,9 @@ test.describe("task detail", () => {
 		);
 		await d.locator(".tb-child .tb-open").first().click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}/31$`));
-		await expect(page.locator(".tb-crumb")).toHaveText("◆ Optimización de CI");
-		await d.locator(".tb-fields .tb-open").click();
+		await expect(page.locator(".tb-crumb")).toHaveText("Tarea");
+		await expect(page.locator(".tb-path")).toContainText("Optimización de CI");
+		await d.locator(".tb-path .tb-open").click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}/30$`));
 	});
 
@@ -160,7 +167,7 @@ test.describe("task detail", () => {
 		const pr = d.getByRole("link", { name: "PR #812 en GitHub (pestaña nueva)" });
 		await expect(pr).toHaveAttribute("href", "https://github.com/acme/app/pull/812");
 		await expect(pr).toHaveAttribute("rel", /noopener/);
-		await d.locator(".tb-links .tb-open").click();
+		await d.locator(".tb-relations .tb-open").click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}/21$`));
 	});
 
@@ -220,7 +227,8 @@ test.describe("task detail", () => {
 		backend.taskDonePage = 1;
 		await open(app, backend, `${BOARD}/33`);
 		await expect(page.locator(".tb-detail-title")).toContainText("Medir tiempos actuales");
-		await expect(page.locator(".tb-crumb")).toHaveText("◆ Optimización de CI");
+		await expect(page.locator(".tb-crumb")).toHaveText("Tarea");
+		await expect(page.locator(".tb-path")).toContainText("Optimización de CI");
 		await page.goto(`/${BOARD}/999`);
 		await expect(page.locator(".tb-detail-title")).toHaveText("Esta tarea ya no existe");
 		await page.getByRole("button", { name: "Volver al tablero" }).click();
@@ -238,7 +246,7 @@ test.describe("task detail", () => {
 		await expect(chip).toContainText("#21 Callback OAuth en el backend");
 		const pill = page.locator(".ps-goal-pill");
 		await expect(pill).toHaveAccessibleName(
-			"Objetivo Login con OAuth, 1/5 terminadas: abrir en el tablero",
+			"Épica Login con OAuth, 1/5 terminadas: abrir en el tablero",
 		);
 		await expect(pill).toContainText("1/5");
 		// The whole board is one read, shared: the titles, the pill and the board itself.

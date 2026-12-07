@@ -24,17 +24,8 @@ import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
 import { agentState, railAgents, topicTitle } from "./projectRail.js";
 import { navigateProject, readProjectRoute } from "./router.js";
-import {
-	type Board,
-	budgetText,
-	COLUMNS,
-	childrenOf,
-	eventText,
-	goalIds,
-	PRIORITY,
-	STATUS,
-	when,
-} from "./taskModel.js";
+import { hierItems, openClose, runHier } from "./taskHierActions.js";
+import { type Board, budgetText, COLUMNS, eventText, PRIORITY, STATUS, when } from "./taskModel.js";
 import { linesOf, who } from "./taskParts.js";
 import { awaitTask, boardNow, rereadTask } from "./taskStore.js";
 import { button, el } from "./ui.js";
@@ -90,17 +81,28 @@ export function resetActions(): void {
 	busy.clear();
 }
 
-/** One versioned write. `label` names it («Mover a En revisión»), `done` says it was made. */
-async function write(
+/** A refusal a caller shows itself (a dialog that stays open with it): true = handled. */
+export type Refusal = (e: {
+	status?: number;
+	code?: string;
+	body?: Record<string, unknown>;
+}) => boolean;
+
+/**
+ * One versioned write. `label` names it («Mover a En revisión»), `done` says
+ * it was made. `handle`: a refusal its caller shows itself. True when saved.
+ */
+export async function write(
 	t: AcpTask,
 	change: TaskChange,
 	label: string,
 	done: string,
 	repeat: (now: AcpTask) => void,
-): Promise<void> {
+	handle?: Refusal,
+): Promise<boolean> {
 	if (busy.has(t.id)) {
 		showToast("Esperá a que termine el cambio anterior de esta tarea.", true);
-		return;
+		return false;
 	}
 	busy.add(t.id);
 	conflicts.delete(t.id);
@@ -110,21 +112,25 @@ async function write(
 	const answer = awaitTask();
 	try {
 		const now = await acpPatchTask(t.id, { version: t.version, ...change });
-		if (g !== gen) return;
+		if (g !== gen) return false;
 		answer.take(now);
 		hooks.flash(t.id);
 		showToast(`#${t.id}: ${done}`);
+		return true;
 	} catch (err) {
-		if (g !== gen) return;
+		if (g !== gen) return false;
 		const e = err as {
 			status?: number;
 			code?: string;
 			body?: { task?: AcpTask; lastEvent?: TaskEvent | null; agent?: string };
 		};
+		if (handle?.(e as Parameters<Refusal>[0])) return false;
 		if (e.status === 409 && e.code === "stale" && e.body?.task) {
 			const now = answer.take(e.body.task);
 			const last = e.body.lastEvent;
-			const said = last ? eventText(last, isGoal(now)) : null;
+			const said = last
+				? eventText(last, now.type, (id) => boardNow(now.projectId)?.tasks.get(id)?.title ?? null)
+				: null;
 			conflicts.set(t.id, {
 				what: said ? (said.who ? `${said.who} ${said.text}` : said.text) : null,
 				tried: label,
@@ -149,6 +155,19 @@ async function write(
 					action: { label: "Ver", run: () => navigateProject(route) },
 				});
 		} else if (e.status === 404) showToast(`La tarea #${t.id} ya no existe.`, true);
+		else if (e.code === "open-children") {
+			const n = (e.body as { children?: unknown[] } | undefined)?.children?.length ?? 0;
+			showToast(
+				`No se puede terminar #${t.id}: tiene ${n} ${n === 1 ? "elemento abierto" : "elementos abiertos"} adentro. Cerralos, descartalos o movelos antes.`,
+				true,
+			);
+		} else if (e.code === "parent-done")
+			showToast(
+				`No se aplicó «${label}»: el padre de #${t.id} está terminado. Reabrilo primero.`,
+				true,
+			);
+		else if (e.code === "archived")
+			showToast(`No se aplicó «${label}»: la épica #${t.id} está archivada.`, true);
 		else if (e.code === "not-in-project")
 			showToast(`@${e.body?.agent ?? "ese agente"} ya no está en el proyecto.`, true);
 		else if (e.status && e.status < 500)
@@ -158,6 +177,7 @@ async function write(
 			showToast(`No se pudo confirmar «${label}». Se vuelve a leer la tarea #${t.id}.`, true);
 			void rereadTask(t.id);
 		}
+		return false;
 	} finally {
 		answer.end();
 		if (g === gen) {
@@ -178,8 +198,9 @@ function boardOfTask(t: AcpTask): Board {
 	return boardNow(t.projectId) ?? { tasks: new Map([[t.id, t]]), nextOpen: null, nextDone: null };
 }
 
+/** An epic: a root with the root's own menu (coordinator, budget). */
 function isGoal(t: AcpTask): boolean {
-	return t.parentId === null && goalIds(boardOfTask(t)).has(t.id);
+	return t.type === "epic";
 }
 
 // ── Move, approve ───────────────────────────────────────────────────────────
@@ -192,26 +213,19 @@ export async function moveTask(t: AcpTask, to: TaskStatus): Promise<void> {
 	if (t.status === to) return;
 	const approving = to === "done" && t.status === "review";
 	if (to === "done") {
-		const b = boardOfTask(t);
 		const live = linesOf(t).filter((l) => l.kind !== "uncertain");
-		const open = isGoal(t) ? childrenOf(b, t.id).filter((c) => c.status !== "done").length : 0;
+		// Open descendants: the server refuses (409 `open-children`) and says how many.
 		const said: string[] = [];
 		if (live.length)
 			said.push(
 				`Ahora: ${live.map((l) => l.text).join("; ")}.`,
 				"Marcarla Terminado no detiene nada. El tablero va a mostrar la contradicción hasta que eso termine o se cierre.",
 			);
-		if (open)
-			said.push(
-				`Tiene ${open} ${open === 1 ? "tarea sin terminar, que queda como está" : "tareas sin terminar, que quedan como están"}; podés ${open === 1 ? "moverla" : "moverlas"} después.`,
-			);
 		if (said.length) {
 			const ok = await confirmDialog({
-				title: live.length
-					? "¿Marcar Terminado con trabajo activo?"
-					: "¿Dar el objetivo por terminado?",
+				title: "¿Marcar Terminado con trabajo activo?",
 				message: said.join("\n\n"),
-				confirmLabel: live.length ? "Marcar Terminado igual" : "Terminar el objetivo",
+				confirmLabel: "Marcar Terminado igual",
 				cancelLabel: "Cancelar",
 			}).catch(() => false);
 			if (!ok) return;
@@ -251,7 +265,10 @@ function pick(t: AcpTask, id: string): void {
 	// A menu left open over a row that changed: the choice was made on the old
 	// one, so its version goes with it and the server says what changed. Only a
 	// budget, which has no version, is raised on the row as it is now.
-	if (id.startsWith("s:")) void moveTask(t, id.slice(2) as TaskStatus);
+	if (runHier(t, id)) return;
+	// «Terminado» asks how (§5.4); approving from review is the same dialog's «Hecho».
+	if (id === "s:done" && t.status !== "done") openClose(t);
+	else if (id.startsWith("s:")) void moveTask(t, id.slice(2) as TaskStatus);
 	else if (id.startsWith("p:")) setPriority(t, id.slice(2) as TaskPriority);
 	else if (id === "assign") openReassign(t);
 	else if (id === "coord") openCoordinator(t);
@@ -262,7 +279,7 @@ function pick(t: AcpTask, id: string): void {
 
 export function openMoveMenu(t: AcpTask, opener: HTMLElement): void {
 	openActionMenu({
-		title: `#${t.id} · Mover a…`,
+		title: `#${t.id} · Estado`,
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
@@ -275,7 +292,7 @@ export function openMoveMenu(t: AcpTask, opener: HTMLElement): void {
 export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false): void {
 	const goal = isGoal(t);
 	openActionMenu({
-		title: `#${t.id} · Mover a…`,
+		title: `#${t.id} · Estado`,
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
@@ -296,6 +313,7 @@ export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false):
 						{ id: "assign", label: "Reasignar…", sepBefore: true },
 						{ id: "budget-task", label: "Ampliar pedidos de la tarea…" },
 					]),
+			...hierItems(t),
 			...(inDetail ? [] : [{ id: "open", label: "Abrir detalle" }]),
 		],
 		onPick: (id) => pick(t, id),
@@ -307,7 +325,7 @@ export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false):
 let seq = 0;
 
 /** A card with a title, its content, and Cancelar + the action (disabled until it can be made). */
-function card(title: string, okLabel: string) {
+export function card(title: string, okLabel: string) {
 	const id = `tb-dialog-${++seq}`;
 	const root = el("div", "modal");
 	root.setAttribute("aria-hidden", "true");
@@ -357,7 +375,7 @@ function card(title: string, okLabel: string) {
 }
 
 /** The project's team as a choice of one, each with its state in 3B's words. */
-function teamChoice(
+export function teamChoice(
 	projectId: string,
 	current: string | null,
 	name: string,
@@ -383,7 +401,7 @@ function teamChoice(
 	return group;
 }
 
-function warnBox(...nodes: Array<Node | string>): HTMLElement {
+export function warnBox(...nodes: Array<Node | string>): HTMLElement {
 	const w = el("p", "tb-warnbox");
 	w.append(...nodes);
 	return w;
@@ -461,7 +479,7 @@ export function openCoordinator(t: AcpTask): void {
 		el(
 			"p",
 			"tb-dialog-small",
-			"El coordinador crea y asigna las tareas del objetivo y puede aprobarlas. El anterior deja de poder hacerlo; lo que tenga en curso sigue. Nadie recibe un mensaje.",
+			"El coordinador crea y asigna los elementos de la épica y puede aprobarlos. El anterior deja de poder hacerlo; lo que tenga en curso sigue. Nadie recibe un mensaje.",
 		),
 	);
 	c.ok.addEventListener("click", () => {
@@ -499,7 +517,7 @@ const ADD: Record<"goal" | "task", readonly number[]> = {
  */
 export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 	const isGoalScope = scope === "goal";
-	const what = isGoalScope ? "del objetivo" : "de la tarea";
+	const what = isGoalScope ? (t.type === "epic" ? "de la épica" : "de la raíz") : "de la tarea";
 	let now = t;
 	let add: number | null = null;
 	/** The limit was read again (or could not be): until then nothing is sent. */
@@ -642,7 +660,7 @@ export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 function crossed(t: AcpTask, scope: "goal" | "task"): HTMLElement[] {
 	const b = boardOfTask(t);
 	if (scope === "task") {
-		const root = t.parentId === null ? t : b.tasks.get(t.parentId);
+		const root = t.parentId === null ? t : b.tasks.get(t.rootId);
 		const spent = root && budgetText(root.budget);
 		return root && spent?.spent && root.budget
 			? [
@@ -652,7 +670,8 @@ function crossed(t: AcpTask, scope: "goal" | "task"): HTMLElement[] {
 				]
 			: [];
 	}
-	const capped = [t, ...childrenOf(b, t.id)].filter((x) => x.taskBudget?.exhausted);
+	// Everything under the root spends its budget, however deep.
+	const capped = [...b.tasks.values()].filter((x) => x.rootId === t.id && x.taskBudget?.exhausted);
 	if (!capped.length) return [];
 	return [
 		warnBox(

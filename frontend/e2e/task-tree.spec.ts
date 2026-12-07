@@ -1,0 +1,359 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
+import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+
+/**
+ * The board's Árbol view and the bar both views share (Etapa 5E, #1022 §2–§4):
+ * the view as a preference of the device, the epics contracted on entry, what
+ * is unfolded remembered per project, the search and the filters keeping the
+ * context, and the Columns view filtered by the same bar.
+ */
+const HZ = PROJECT_IDS.hz;
+const BOARD = `#/projects/${HZ}/tasks`;
+
+const row = (page: Page, id: number) => page.locator(`.tb-trow[data-task="${id}"]`);
+const chevOf = (page: Page, id: number) => row(page, id).locator(".tb-chev");
+
+async function tree(
+	app: { login: (u: "alice", h: string) => Promise<void> },
+	backend: MockBackend,
+	page: Page,
+): Promise<void> {
+	backend.enableConversations();
+	backend.enableTaskTree();
+	await app.login("alice", BOARD);
+	await expect(page.locator(".tb-card").first()).toBeVisible();
+	await page.getByRole("button", { name: "Árbol", exact: true }).click();
+	await expect(page.getByRole("list", { name: "Árbol de tareas" })).toBeVisible();
+}
+
+test.describe("task tree", () => {
+	test("Árbol: the epics contracted, «Sin épica» and «Épicas terminadas» apart; the view is the device's", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await expect(page.getByRole("button", { name: "Árbol", exact: true })).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		// The open epics, contracted: nothing under them shows.
+		await expect(row(page, 20)).toBeVisible();
+		await expect(row(page, 30)).toBeVisible();
+		await expect(row(page, 60)).toHaveCount(0);
+		await expect(chevOf(page, 20)).toHaveAttribute("aria-expanded", "false");
+		await expect(row(page, 20)).toHaveAccessibleName(
+			/^Épica, Login con OAuth, número 20, en progreso/,
+		);
+		await expect(page.getByRole("button", { name: /Expandir Sin épica \(\d+\)/ })).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Expandir Épicas terminadas (1)" }),
+		).toBeVisible();
+		// The archived one is not on the tree; its list is at the foot.
+		await expect(row(page, 75)).toHaveCount(0);
+		await page.getByRole("button", { name: /^Archivadas/ }).click();
+		await expect(page.locator(".tb-archived")).toContainText("Lanzamiento viejo");
+		// The view is a preference of the device: it stays after a reload.
+		await page.reload();
+		await expect(page.getByRole("list", { name: "Árbol de tareas" })).toBeVisible();
+	});
+
+	test("unfolding: in place, remembered per project; done children folded; past 20, «Ver N más»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await chevOf(page, 20).click();
+		await expect(chevOf(page, 20)).toHaveAttribute("aria-expanded", "true");
+		await expect(row(page, 60)).toBeVisible();
+		// The done one is folded in a row of its own.
+		await expect(page.getByRole("button", { name: "1 terminada" }).first()).toBeVisible();
+		await chevOf(page, 60).click();
+		await chevOf(page, 61).click();
+		await expect(row(page, 62)).toBeVisible();
+		await expect(row(page, 61)).toContainText("Pantalla de error con un título largo");
+		await page.reload();
+		await expect(row(page, 62)).toBeVisible();
+		// A story with 25 children: 20 and «Ver 5 más».
+		await chevOf(page, 30).click();
+		await chevOf(page, 90).click();
+		const tests = page.locator(".tb-ttitle", { hasText: /^Test \d+$/ });
+		await expect(tests).toHaveCount(20);
+		await page.getByRole("button", { name: "Ver 5 más" }).click();
+		await expect(tests).toHaveCount(25);
+	});
+
+	test("a search keeps the context: the path opens by itself, muted, and the match is marked", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await page.getByRole("searchbox", { name: "Buscar por título o #id" }).fill("reintentar");
+		await expect(row(page, 62)).toBeVisible();
+		await expect(row(page, 62).locator("mark")).toHaveText("Reintentar");
+		await expect(row(page, 20)).toHaveAccessibleName(/no coincide; contiene coincidencias$/);
+		await expect(row(page, 30)).toHaveCount(0);
+		await expect(page.getByRole("status").filter({ hasText: "Mostrando" })).toHaveText(
+			/^Mostrando 1 de \d+$/,
+		);
+		// By #id.
+		await page.getByRole("searchbox", { name: "Buscar por título o #id" }).fill("#81");
+		await expect(row(page, 81)).toBeVisible();
+		await expect(row(page, 62)).toHaveCount(0);
+		await page.getByRole("button", { name: "Limpiar filtros" }).click();
+		await expect(row(page, 62)).toHaveCount(0);
+		await expect(row(page, 30)).toBeVisible();
+	});
+
+	test("filters: type, blocked; their chips; the Columns view filtered by the same bar", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await page.getByRole("button", { name: "Filtros" }).click();
+		await page
+			.getByRole("group", { name: "Filtros" })
+			.getByRole("checkbox", { name: "Bug" })
+			.check();
+		await expect(page.getByRole("button", { name: "Filtros · 1" })).toBeVisible();
+		await expect(row(page, 62)).toBeVisible();
+		await expect(row(page, 82)).toBeVisible();
+		await expect(row(page, 21)).toHaveCount(0);
+		await expect(page.locator(".tb-fchip")).toHaveText(["Bug×"]);
+		// The same filter on the Columns view: only bugs, and an empty stripe hides.
+		await page.getByRole("button", { name: "Columnas", exact: true }).click();
+		// #62 and #82 open, #63 discarded (in Terminado): the bugs, nothing else.
+		await expect(page.locator(".tb-card")).toHaveCount(3);
+		await page.getByRole("button", { name: "Quitar el filtro Bug" }).click();
+		await expect(page.getByRole("button", { name: "Filtros", exact: true })).toBeVisible();
+		// Only blocked: a reason or a dependency not done (#64 waits for a discarded bug: resolved).
+		// The panel stays open while it is used.
+		await page.getByRole("switch", { name: "Solo bloqueadas" }).check();
+		await expect(page.locator(".tb-card[data-task='24']")).toBeVisible();
+		await expect(page.locator(".tb-card[data-task='64']")).toHaveCount(0);
+	});
+});
+
+test("filtering what is done with older pages not read says so, and reads them from the same line", async ({
+	app,
+	backend,
+	page,
+}) => {
+	backend.taskDonePage = 2;
+	await tree(app, backend, page);
+	await page.getByRole("button", { name: "Filtros" }).click();
+	await page
+		.getByRole("group", { name: "Filtros" })
+		.getByRole("checkbox", { name: "Terminado" })
+		.check();
+	const chips = page.locator(".tb-chips");
+	await expect(chips.getByRole("status")).toHaveText(
+		/^Mostrando \d+ de las 2 terminadas más recientes$/,
+	);
+	await chips.getByRole("button", { name: "Ver terminadas anteriores" }).click();
+	await expect(chips.getByRole("status")).toHaveText(/de las 4 terminadas más recientes$/);
+	// Without the filter on what is done, the plain count.
+	await page
+		.getByRole("group", { name: "Filtros" })
+		.getByRole("checkbox", { name: "Terminado" })
+		.uncheck();
+	await page.getByRole("group", { name: "Filtros" }).getByRole("checkbox", { name: "Bug" }).check();
+	await expect(chips.getByRole("status")).toHaveText(/^Mostrando \d+ de \d+$/);
+});
+
+test.describe("task tree at the person's text size (#1028 review)", () => {
+	test("«Muy grande» on a desktop window: the narrow tree, laid out in two lines, and «Te esperan» a finger's size", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(app.mobile, "a desktop window at 125 %");
+		await tree(app, backend, page);
+		await expect(page.locator(".tb-tree")).not.toHaveClass(/is-narrow/);
+		await app.openUserMenu();
+		await page.getByRole("menuitemradio", { name: "Muy grande" }).click();
+		await app.escape();
+		await expect(page.locator(".tb-tree")).toHaveClass(/is-narrow/);
+		await expect(page.locator(".tb-scroll")).toHaveClass(/is-narrow/);
+		// Two lines: the meta under the title (a grid row of its own), never squeezed beside it.
+		const r = row(page, 20);
+		const title = await r.locator(".tb-ttitle").boundingBox();
+		const meta = await r.locator(".tb-tmeta").boundingBox();
+		expect(meta!.y).toBeGreaterThan(title!.y + title!.height - 1);
+		const btn = page.locator(".tb-wait-row > .btn").first();
+		expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	});
+});
+
+test.describe("task hierarchy actions (§5)", () => {
+	const menuOf = (page: Page) => page.getByRole("menu");
+
+	test("create in context: the types the parent admits, the default following it; the new row marked", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await chevOf(page, 20).click();
+		await chevOf(page, 60).click();
+		await row(page, 61).locator(".tb-kebab").click();
+		await menuOf(page).getByRole("menuitem", { name: "Agregar hijo…" }).click();
+		const d = page.getByRole("dialog", { name: /^Agregar dentro de «Pantalla de error/ });
+		// Under a task only a bug fits.
+		await expect(d.getByRole("radio")).toHaveCount(1);
+		await expect(d.getByRole("radio", { name: "Bug" })).toBeChecked();
+		await expect(d).toContainText("Esto no le avisa a nadie.");
+		await d.getByRole("textbox", { name: "Título" }).fill("El spinner no para");
+		// Enter in the title creates.
+		await d.getByRole("textbox", { name: "Título" }).press("Enter");
+		await expect(d).toHaveCount(0);
+		await expect(app.toast(/^Creada #\d+$/)).toBeVisible();
+		const made = backend.acpTasks.find((t) => t.title === "El spinner no para")!;
+		expect(made).toMatchObject({ type: "bug", parentId: 61, rootId: 20 });
+		await expect(row(page, made.id)).toBeVisible();
+		// The new row has the focus, in its place (§5.1).
+		await expect(row(page, made.id).locator(".tb-ttitle")).toBeFocused();
+	});
+
+	test("move: only valid destinations, the current one marked; the consequence said before", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await page.getByRole("button", { name: /Expandir Sin épica/ }).click();
+		await chevOf(page, 80).click();
+		await row(page, 81).locator(".tb-kebab").click();
+		await menuOf(page).getByRole("menuitem", { name: "Mover a…" }).click();
+		const d = page.getByRole("dialog", { name: "Mover «Guía de instalación» #81" });
+		await expect(d).toContainText("una tarea va bajo una épica o una historia");
+		// A task never goes under a task or a bug; the current parent is there, disabled.
+		await expect(d.getByRole("radio", { name: /Callback OAuth/ })).toHaveCount(0);
+		await expect(d.getByRole("radio", { name: /Documentación #80/ })).toBeDisabled();
+		// A done epic is not a place for an open element: offered disabled, with its reason.
+		await expect(d.getByRole("radio", { name: /Migración de datos #70/ })).toBeDisabled();
+		await expect(d.locator(".tb-pick-option", { hasText: "Migración de datos" })).toContainText(
+			"no: está terminada",
+		);
+		await d.getByRole("searchbox").fill("pantallas");
+		await d.getByRole("radio", { name: /Pantallas de login #60/ }).check();
+		await expect(d.locator(".tb-move-foot")).toContainText("Pasa a «Pantallas de login».");
+		await d.getByRole("button", { name: "Mover" }).click();
+		await expect(app.toast("Movida a «Pantallas de login»")).toBeVisible();
+		expect(backend.acpTasks.find((t) => t.id === 81)).toMatchObject({ parentId: 60, rootId: 20 });
+		await expect(row(page, 81)).toBeVisible();
+		// The moved row has the focus in its new place (§3.4).
+		await expect(row(page, 81).locator(".tb-ttitle")).toBeFocused();
+	});
+
+	test("change type: the ones that do not fit are disabled with their reason in sight", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await row(page, 20).locator(".tb-kebab").click();
+		await menuOf(page).getByRole("menuitem", { name: "Cambiar tipo…" }).click();
+		const d = page.getByRole("dialog", { name: "Cambiar el tipo de #20" });
+		// #20 is the goal of a request: it keeps its type.
+		await expect(d.getByRole("radio", { name: "Historia" })).toBeDisabled();
+		await expect(d).toContainText("no: es el objetivo de un pedido");
+		await d.getByRole("button", { name: "Cancelar" }).click();
+		await page.goto(`/${BOARD}/60`);
+		await page.locator(".tb-fields").getByRole("button", { name: "Cambiar" }).click();
+		const s = page.getByRole("dialog", { name: "Cambiar el tipo de #60" });
+		await expect(s.getByRole("radio", { name: "Épica" })).toBeDisabled();
+		await expect(s).toContainText("no: tiene un padre");
+		await expect(s.getByRole("radio", { name: "Bug" })).toBeDisabled();
+		await expect(s).toContainText(/no: tiene \d hijos/);
+	});
+
+	test("close with a resolution; with open descendants, the list and nothing written", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.enableTaskTree();
+		await app.login("alice", `${BOARD}/61`);
+		await page.getByRole("button", { name: /^Estado: En progreso/ }).click();
+		await page.getByRole("menuitemradio", { name: "Terminado" }).click();
+		const d = page.getByRole("dialog", { name: "Terminar #61" });
+		await d.getByRole("button", { name: "Terminar" }).click();
+		await expect(d.getByRole("alert")).toContainText("No se puede terminar: tiene 1 abierto");
+		await expect(d.locator(".tb-open-children")).toContainText(
+			"#62 El botón Reintentar no responde",
+		);
+		expect(backend.acpTasks.find((t) => t.id === 61)!.status).toBe("doing");
+		await d.getByRole("button", { name: "Cancelar" }).click();
+		// The bug, discarded.
+		await page.goto(`/${BOARD}/62`);
+		await page.getByRole("button", { name: /^Estado: Por hacer/ }).click();
+		await page.getByRole("menuitemradio", { name: "Terminado" }).click();
+		const b = page.getByRole("dialog", { name: "Terminar #62" });
+		await b.getByRole("radio", { name: "No se hace" }).check();
+		await b.getByRole("button", { name: "Descartar" }).click();
+		await expect(b).toHaveCount(0);
+		await expect(page.locator(".tb-detail-state")).toContainText("no se hace");
+		expect(backend.acpTasks.find((t) => t.id === 62)).toMatchObject({
+			status: "done",
+			resolution: "wontdo",
+		});
+	});
+
+	test("relations: added from the detail, refused when they would close a cycle, removed", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.enableTaskTree();
+		await app.login("alice", `${BOARD}/64`);
+		const rel = page.locator(".tb-sec", { hasText: "Relaciones" });
+		await expect(rel).toContainText("Bloqueada por");
+		await expect(rel.locator(".tb-child.is-resolved")).toContainText("resuelta");
+		await rel.getByRole("button", { name: "+ Agregar relación" }).click();
+		const d = page.getByRole("dialog", { name: "Agregar relación a #64" });
+		await d.getByRole("radio", { name: "Relacionada con" }).check();
+		await d.getByRole("searchbox").fill("#81");
+		await d.getByRole("radio", { name: /Guía de instalación #81/ }).check();
+		await d.getByRole("button", { name: "Agregar" }).click();
+		await expect(app.toast("Relación agregada")).toBeVisible();
+		await expect(rel).toContainText("Relacionada con");
+		await rel.getByRole("button", { name: "Quitar la relación «relacionada con #81»" }).click();
+		await expect(app.toast("Relación quitada")).toBeVisible();
+		await expect(rel).not.toContainText("Guía de instalación");
+		// #63 blocks #64; #63 blocked by #64 would close the circle.
+		await page.goto(`/${BOARD}/63`);
+		await page
+			.locator(".tb-sec", { hasText: "Relaciones" })
+			.getByRole("button", { name: "+ Agregar relación" })
+			.click();
+		const c = page.getByRole("dialog", { name: "Agregar relación a #63" });
+		await c.getByRole("searchbox").fill("#64");
+		await c.getByRole("radio", { name: /Textos de la pantalla #64/ }).check();
+		await c.getByRole("button", { name: "Agregar" }).click();
+		await expect(c.getByRole("alert")).toContainText("#64 ya depende de esta");
+	});
+
+	test("archive an epic done, and bring it back from «Archivadas»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await page.getByRole("button", { name: "Expandir Épicas terminadas (1)" }).click();
+		await row(page, 70).locator(".tb-kebab").click();
+		await menuOf(page).getByRole("menuitem", { name: "Archivar" }).click();
+		await expect(app.toast("Archivaste «Migración de datos»")).toBeVisible();
+		await expect(row(page, 70)).toHaveCount(0);
+		await page.getByRole("button", { name: /^Archivadas/ }).click();
+		await page.getByRole("button", { name: "Desarchivar «Migración de datos»" }).click();
+		await expect(app.toast("Desarchivaste «Migración de datos»")).toBeVisible();
+		expect(backend.acpTasks.find((t) => t.id === 70)!.archivedAt).toBeNull();
+	});
+});

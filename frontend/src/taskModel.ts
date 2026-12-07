@@ -18,7 +18,9 @@ import type {
 	TaskBudget,
 	TaskEvent,
 	TaskPriority,
+	TaskProgress,
 	TaskStatus,
+	TaskType,
 } from "./api.js";
 
 export const STATUS: Record<TaskStatus, string> = {
@@ -38,6 +40,19 @@ export const NOTHING: Record<TaskStatus, string> = {
 	review: "Nada en revisión",
 	done: "Nada terminado",
 };
+/** The types' names in the interface (S7: the API keeps epic|story|task|bug). */
+export const TYPE: Record<TaskType, string> = {
+	epic: "Épica",
+	story: "Historia",
+	task: "Tarea",
+	bug: "Bug",
+};
+/** epic > story > task > bug: a parent's rank is strictly greater (#1022). */
+export const RANK: Record<TaskType, number> = { epic: 4, story: 3, task: 2, bug: 1 };
+/** «la épica», «el bug»: the type with its article, lower case. */
+export function typeNoun(t: TaskType): string {
+	return `${t === "bug" ? "el" : "la"} ${TYPE[t].toLowerCase()}`;
+}
 export const PRIORITY: Record<TaskPriority, string> = {
 	low: "Baja",
 	normal: "Normal",
@@ -59,7 +74,8 @@ function withBudget(b: TaskBudget | null | undefined): TaskBudget | null {
 
 export function boardOf(page: AcpTaskPage): Board {
 	return {
-		tasks: new Map([...page.open, ...page.done].map((t) => [t.id, t])),
+		// The ancestors first: a page's own rows are as new or newer.
+		tasks: new Map([...(page.ancestors ?? []), ...page.open, ...page.done].map((t) => [t.id, t])),
 		nextOpen: page.nextOpen,
 		nextDone: page.nextDone,
 	};
@@ -181,6 +197,7 @@ export function applyTask(b: Board, t: AcpTask): Board {
 						taskId: id,
 						title: on?.title ?? was?.title ?? null,
 						status: on?.status ?? was?.status ?? null,
+						resolution: on?.resolution ?? was?.resolution ?? null,
 					};
 				}),
 	};
@@ -277,24 +294,35 @@ export function applyWorks(b: Board, works: readonly AcpWork[]): Board {
 
 // ── What is where ───────────────────────────────────────────────────────────
 
-/**
- * A goal: a root made for a request of the person, or with tasks under it.
- * (Any other root is a loose task.)
- */
-export function goalIds(b: Board): Set<number> {
+/** The epics (an epic is always a root: nothing outranks it). A goal is an epic. */
+export function epicIds(b: Board): Set<number> {
 	const ids = new Set<number>();
-	for (const t of b.tasks.values()) {
-		if (t.parentId !== null) ids.add(t.parentId);
-		else if (t.originKey !== null) ids.add(t.id);
-	}
+	for (const t of b.tasks.values()) if (t.type === "epic") ids.add(t.id);
 	return ids;
 }
 
+/** Its root: an epic's stripe, or «Sin épica». */
+const rootOf = (t: AcpTask) => t.rootId ?? t.id;
+
+/** The ancestors of `t` on the board, root first (as far as they are read). */
+export function pathOf(b: Board, t: AcpTask): AcpTask[] {
+	const out: AcpTask[] = [];
+	const seen = new Set<number>([t.id]);
+	for (let p = t.parentId === null ? null : b.tasks.get(t.parentId); p; ) {
+		if (seen.has(p.id)) break;
+		seen.add(p.id);
+		out.unshift(p);
+		p = p.parentId === null ? undefined : b.tasks.get(p.parentId);
+	}
+	return out;
+}
+
 export interface Lane {
-	/** The goal's id; null: the tasks of no goal. */
+	/** The epic's id; null: «Sin épica» (the other roots and what is under them). */
 	goalId: number | null;
-	/** The goal's row (null when it is not on a page read so far). */
+	/** The epic's row (null when it is not on a page read so far). */
 	goal: AcpTask | null;
+	/** Every descendant, flattened (#1022 §4). */
 	tasks: AcpTask[];
 	/** Done, with nothing open under it as far as it is read. */
 	finished: boolean;
@@ -307,15 +335,17 @@ function byPlace(a: AcpTask, b: AcpTask): number {
 	return a.id - b.id;
 }
 
-/** The board's stripes: the goals in course, the loose tasks, the finished goals (newest first). */
+/** The board's stripes: the epics in course, «Sin épica», the finished epics (newest first). */
 export function lanes(b: Board): Lane[] {
-	const ids = goalIds(b);
+	const ids = epicIds(b);
 	const under = new Map<number | null, AcpTask[]>();
 	for (const t of b.tasks.values()) {
 		if (ids.has(t.id)) continue;
-		const list = under.get(t.parentId);
+		const root = rootOf(t);
+		const key = ids.has(root) ? root : null;
+		const list = under.get(key);
 		if (list) list.push(t);
-		else under.set(t.parentId, [t]);
+		else under.set(key, [t]);
 	}
 	const goals = [...ids]
 		.sort((x, y) => x - y)
@@ -337,9 +367,9 @@ export function lanes(b: Board): Lane[] {
 	];
 }
 
-/** The tasks that are not goals, by declared status. */
+/** The elements that are not epics, by declared status. */
 export function byStatus(b: Board): Record<TaskStatus, AcpTask[]> {
-	const ids = goalIds(b);
+	const ids = epicIds(b);
 	const out: Record<TaskStatus, AcpTask[]> = { todo: [], doing: [], review: [], done: [] };
 	for (const t of b.tasks.values()) if (!ids.has(t.id)) out[t.status].push(t);
 	for (const s of COLUMNS) out[s].sort(byPlace);
@@ -352,35 +382,57 @@ export function countText(b: Board, s: TaskStatus, n: number): string {
 	return more ? `${n}+` : String(n);
 }
 
-/** The board's line under its title. */
+/** The board's line under its title: «3 épicas · 14 abiertas». */
 export function boardSub(b: Board): string {
-	const ids = goalIds(b);
-	let goals = 0;
+	const ids = epicIds(b);
+	let epics = 0;
 	let open = 0;
 	for (const t of b.tasks.values()) {
 		if (t.status === "done") continue;
-		if (ids.has(t.id)) goals++;
+		if (ids.has(t.id)) epics++;
 		else open++;
 	}
 	const more = b.nextOpen !== null ? "+" : "";
-	const parts = goals ? [`${goals}${more} ${goals === 1 && !more ? "objetivo" : "objetivos"}`] : [];
-	parts.push(`${open}${more} ${open === 1 && !more ? "tarea abierta" : "tareas abiertas"}`);
+	const parts = epics ? [`${epics}${more} ${epics === 1 && !more ? "épica" : "épicas"}`] : [];
+	parts.push(`${open}${more} ${open === 1 && !more ? "abierta" : "abiertas"}`);
 	return parts.join(" · ");
 }
 
 /**
- * How far a goal is: «1/5 terminadas» only when every task under it is here —
- * the done ones come in pages, and an incomplete count would read as a fact.
+ * How far an element with children is (#1022: computed by the backend over
+ * its leaf descendants, done ones included — never counted from the pages
+ * read). `short`: «3 de 8»; `text`: with what else applies; `label`: in words.
  */
-export function progress(
-	b: Board,
-	tasks: readonly AcpTask[],
-): { text: string; done: number; total: number | null } {
-	const done = tasks.filter((t) => t.status === "done").length;
-	if (b.nextDone === null && b.nextOpen === null)
-		return { text: `${done}/${tasks.length} terminadas`, done, total: tasks.length };
-	const open = tasks.length - done;
-	return { text: `${open}${b.nextOpen !== null ? "+" : ""} sin terminar`, done, total: null };
+export function progressText(p: TaskProgress | undefined | null): {
+	short: string;
+	text: string;
+	label: string;
+} | null {
+	if (!p || p.total === 0) return null;
+	const short = `${p.done} de ${p.total}`;
+	const more: string[] = [];
+	if (p.doing) more.push(`${p.doing} en curso`);
+	if (p.blocked) more.push(`${p.blocked} ${p.blocked === 1 ? "bloqueada" : "bloqueadas"}`);
+	return {
+		short,
+		text: [short, ...more].join(" · "),
+		label: [`${short} terminadas`, ...more].join(", "),
+	};
+}
+
+/** «2 bugs abiertos». */
+export function bugsLabel(n: number): string {
+	return `${n} ${n === 1 ? "bug abierto" : "bugs abiertos"}`;
+}
+
+/**
+ * An element's progress as a stripe or a pill says it: the backend's, else
+ * (a frame before the first read) nothing — never a count of the pages read.
+ */
+export function progress(t: AcpTask | null): { text: string; done: number; total: number | null } {
+	const p = t?.progress;
+	if (!p || p.total === 0) return { text: "", done: 0, total: null };
+	return { text: `${p.done} de ${p.total} terminadas`, done: p.done, total: p.total };
 }
 
 // ── What a card says ────────────────────────────────────────────────────────
@@ -484,7 +536,7 @@ export function flags(t: AcpTask, b: Board): Flag[] {
 			});
 	}
 	// A loose task's root limit shows only when it is what stops it (a goal's is in its stripe).
-	if (t.parentId === null && t.budget?.exhausted && !goalIds(b).has(t.id))
+	if (t.parentId === null && t.budget?.exhausted && !epicIds(b).has(t.id))
 		out.push({
 			kind: "spent",
 			text: `Presupuesto de la raíz agotado (${t.budget.used}/${t.budget.limit})`,
@@ -543,8 +595,13 @@ export function taskWord(t: AcpTask, b: Board): TaskWord | null {
 		if ((t.links ?? []).some((l) => l.kind === "external"))
 			return { text: "espera algo externo", tone: "off" };
 	}
-	// A goal's work runs in its tasks: its own silence says nothing (the mockups' stripes).
-	if (t.status === "doing" && !goalIds(b).has(t.id)) return { text: "sin actividad", tone: "off" };
+	// A parent's work runs in what it contains: its own silence says nothing (the mockups' stripes).
+	if (t.status === "doing" && !epicIds(b).has(t.id) && !t.progress?.total)
+		return { text: "sin actividad", tone: "off" };
+	// Closed another way than done (#1022 §1.2): said, muted, never struck through.
+	if (t.status === "done" && t.resolution === "wontdo") return { text: "no se hace", tone: "off" };
+	if (t.status === "done" && t.resolution === "duplicate")
+		return { text: `duplicada de #${t.duplicateOf ?? "?"}`, tone: "off" };
 	return null;
 }
 
@@ -656,11 +713,22 @@ const at = (n: unknown) => `@${String(n)}`;
  * in the second person for the person. One write may have changed several
  * fields: one phrase each.
  */
-export function eventText(e: TaskEvent, goal: boolean): { who: string | null; text: string } {
+export function eventText(
+	e: TaskEvent,
+	type: TaskType,
+	titleOf: (id: number) => string | null = () => null,
+): { who: string | null; text: string } {
 	const me = e.actor === "owner";
 	const v = (other: string, own: string) => (me ? own : other);
 	const d = e.data ?? {};
-	const what = goal ? "el objetivo" : "la tarea";
+	const what = typeNoun(type);
+	// «la» / «lo»: the pronoun of the element's type.
+	const it = type === "bug" ? "lo" : "la";
+	const place = (id: unknown) => {
+		if (id === null || id === undefined) return "sin padre";
+		const title = titleOf(Number(id));
+		return title ? `«${title}»` : `#${String(id)}`;
+	};
 	const said = (text: string) => ({
 		who: me ? "Vos" : e.actor === "system" ? null : at(e.actor),
 		text,
@@ -669,11 +737,27 @@ export function eventText(e: TaskEvent, goal: boolean): { who: string | null; te
 		case "created":
 			return said(
 				`${v("creó", "creaste")} ${what}${
-					d.assignee ? ` y la ${v("asignó", "asignaste")} a ${at(d.assignee)}` : ""
+					d.assignee ? ` y ${it} ${v("asignó", "asignaste")} a ${at(d.assignee)}` : ""
 				}`,
 			);
-		case "link": {
+		case "link":
+		case "unlink": {
 			const ref = String(d.ref ?? "");
+			const gone = e.kind === "unlink";
+			// Relations between elements (#1022 §6.7): what it became, not «enlazó».
+			if (d.kind === "dep" || d.kind === "relates" || d.kind === "duplicates") {
+				const rel =
+					d.kind === "dep"
+						? `bloqueada por #${ref}`
+						: d.kind === "relates"
+							? `relacionada con #${ref}`
+							: `duplicada de #${ref}`;
+				return said(
+					gone
+						? `${v("quitó", "quitaste")} la relación «${rel}»`
+						: `${it} ${v("marcó", "marcaste")} ${rel}`,
+				);
+			}
 			const named =
 				d.kind === "work"
 					? `el trabajo ⎇ ${ref}`
@@ -684,8 +768,28 @@ export function eventText(e: TaskEvent, goal: boolean): { who: string | null; te
 							: /^\d+$/.test(ref)
 								? `el PR #${ref}`
 								: `el PR ${ref}`;
-			return said(`${v("enlazó", "enlazaste")} ${named}`);
+			return said(`${gone ? v("quitó", "quitaste") : v("enlazó", "enlazaste")} ${named}`);
 		}
+		case "reparented": {
+			const pa = Array.isArray(d.parentId) ? d.parentId : [null, null];
+			return said(`${it} ${v("movió", "moviste")} de ${place(pa[0])} a ${place(pa[1])}`);
+		}
+		case "type-changed": {
+			const ty = Array.isArray(d.type) ? d.type : [null, null];
+			const name = (x: unknown) => TYPE[x as TaskType] ?? String(x);
+			return said(`${v("cambió", "cambiaste")} el tipo de ${name(ty[0])} a ${name(ty[1])}`);
+		}
+		case "resolution": {
+			const re = Array.isArray(d.resolution) ? d.resolution[1] : null;
+			const dup = Array.isArray(d.duplicateOf) ? d.duplicateOf[1] : null;
+			return said(
+				`${it} ${v("cerró", "cerraste")}: ${re === "duplicate" ? `duplicada de #${String(dup ?? "?")}` : "no se hace"}`,
+			);
+		}
+		case "archived":
+			return said(`${v("archivó", "archivaste")} ${what}`);
+		case "unarchived":
+			return said(`${v("desarchivó", "desarchivaste")} ${what}`);
 		case "scope-approved":
 			return said(`${v("registró", "registraste")} la aprobación del alcance`);
 		case "budget-exhausted":
@@ -767,16 +871,16 @@ export function prUrl(ref: string): URL | null {
 	}
 }
 
-/** A topic's goal: the latest in course it originated, else the latest it did. */
+/** A topic's epic: the latest in course it originated, else the latest it did. */
 export function topicGoal(b: Board, conversationId: string): AcpTask | null {
-	const ids = goalIds(b);
+	const ids = epicIds(b);
 	const mine = [...b.tasks.values()]
-		.filter((t) => t.parentId === null && ids.has(t.id) && t.conversationId === conversationId)
+		.filter((t) => ids.has(t.id) && t.conversationId === conversationId)
 		.sort((x, y) => y.id - x.id);
 	return mine.find((t) => t.status !== "done") ?? mine[0] ?? null;
 }
 
-/** The tasks under goal `id`, as far as they are read. */
+/** The direct children of `id`, as far as they are read. */
 export function childrenOf(b: Board, id: number): AcpTask[] {
 	return [...b.tasks.values()].filter((t) => t.parentId === id).sort(byPlace);
 }

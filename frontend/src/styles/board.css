@@ -453,10 +453,10 @@
 }
 /* The list (a phone, or any board under 860 px): each task a full-width row
    over a separator, its ⋯ and «Te esperan»'s buttons sized for a finger. */
-.tb-scroll:not(.is-kanban) .tb-group {
+.tb-scroll.is-narrow .tb-group {
   gap: 0;
 }
-.tb-scroll:not(.is-kanban) :is(.tb-card, .tb-goal-row) {
+.tb-scroll.is-narrow :is(.tb-card, .tb-goal-row) {
   justify-content: center;
   min-height: 56px;
   padding: 8px 4px;
@@ -465,20 +465,20 @@
   border-radius: 0;
   background: transparent;
 }
-.tb-scroll:not(.is-kanban) .tb-kebab {
+.tb-scroll.is-narrow .tb-kebab {
   width: 44px;
   min-width: 44px;
   height: 44px;
 }
-.tb-scroll:not(.is-kanban) .tb-card-top > .tb-kebab {
+.tb-scroll.is-narrow .tb-card-top > .tb-kebab {
   margin: -10px -10px -10px 0;
 }
-.tb-scroll:not(.is-kanban) .tb-wait-row > .btn {
+.tb-scroll.is-narrow .tb-wait-row > .btn {
   min-height: 44px;
   padding: 0 16px;
   font-size: var(--fs-m);
 }
-.tb-scroll:not(.is-kanban) .tb-wait-more {
+.tb-scroll.is-narrow .tb-wait-more {
   min-height: 44px;
 }
 .tb-scroll:not(.is-kanban) > .tb-more {
@@ -1200,4 +1200,445 @@ button.tb-decl:focus-visible,
   .tb-conflict-acts .btn {
     min-height: 44px;
   }
+}
+
+/* ── Hierarchy (Etapa 5E, #1022 §1) ────────────────────────────────────── */
+
+/* The type's mark: the shape tells the type apart, the colour only goes with
+   it. Tokens only: there is no violet nor «info» token, so an epic takes the
+   accent (as the goal's ◆ did) and a task the muted text. */
+.tb-type {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  vertical-align: middle;
+}
+.tb-type .tb-icon {
+  width: 1rem;
+  height: 1rem;
+}
+.tb-type.is-epic {
+  color: var(--c-accent);
+}
+.tb-type.is-epic .tb-icon {
+  fill: currentColor;
+}
+.tb-type.is-story {
+  color: var(--c-ok);
+}
+.tb-type.is-task {
+  color: var(--c-muted);
+}
+.tb-type.is-bug {
+  color: var(--c-err-soft);
+}
+
+/* «3 de 8» with its bar (decorative: the text says it). */
+.tb-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  white-space: nowrap;
+}
+.tb-bar {
+  position: relative;
+  display: inline-flex;
+  width: 4rem;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--c-border);
+  overflow: hidden;
+}
+.tb-bar-done {
+  background: var(--c-ok);
+}
+.tb-bar-doing {
+  background: var(--c-accent);
+}
+.tb-bugs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--fs-xs);
+  color: var(--c-err-soft);
+  white-space: nowrap;
+}
+
+/* The path of ancestors: wraps, never cut in the middle (§1.6). */
+.tb-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.tb-path-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.tb-path-link {
+  overflow-wrap: anywhere;
+}
+.tb-path-sep {
+  color: var(--c-muted);
+}
+/* A card whose parent is not its stripe's epic: where it is, on one line (cut at the end). */
+.tb-card-parent {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  min-width: 0;
+}
+.tb-card-parent .tb-type {
+  flex: none;
+}
+.tb-card-parent > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-title .tb-type,
+.tb-goal-title .tb-type {
+  margin-right: 4px;
+  vertical-align: -0.2em;
+}
+/* The detail's «Contiene» and «Relaciones» (#1022 §6.4–6.5). */
+.tb-contains-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+}
+.tb-child-main .tb-type {
+  margin-right: 4px;
+  vertical-align: -0.2em;
+}
+.tb-child-fold {
+  list-style: none;
+  padding: 4px 0;
+}
+.tb-child.is-resolved .tb-child-main,
+.tb-child.is-resolved .tb-child-status {
+  color: var(--c-muted);
+}
+.tb-rel-h {
+  margin: 10px 0 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--c-muted);
+}
+.tb-rel-h:first-child {
+  margin-top: 0;
+}
+.tb-type-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tb-detail-title .tb-type {
+  margin-right: 6px;
+  vertical-align: -0.15em;
+}
+
+/* ── The board's bar: view, search, filters (#1022 §2) ─────────────────── */
+.tb-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px;
+}
+/* `display` would override the attribute: hidden is hidden. */
+.tb-bar-row[hidden],
+.tb-filters[hidden],
+.tb-chips[hidden],
+.tb-all-btn[hidden] {
+  display: none;
+}
+.tb-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tb-viewseg button {
+  min-height: 36px;
+  font-size: var(--fs-s);
+}
+.tb-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 24rem;
+}
+.tb-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 24px;
+  padding: 12px;
+  border: 1px solid var(--c-border-soft);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+}
+.tb-fgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.tb-fgroup legend,
+.tb-flabel {
+  margin-bottom: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--c-muted);
+}
+.tb-within {
+  max-width: 20rem;
+}
+.tb-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: var(--fs-s);
+  cursor: pointer;
+}
+.tb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.tb-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.tb-fchip-x {
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--c-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tb-showing {
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+
+/* ── The tree (#1022 §3): a nested list with a disclosure per row ───────── */
+.tb-tree,
+.tb-tree-sub {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tb-tree {
+  padding: 0 8px 16px;
+}
+.tb-trow {
+  --indent: 1.5rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 2.75rem;
+  padding-left: calc(var(--depth, 0) * var(--indent));
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.tb-trow.is-open {
+  background: var(--c-accent-bg);
+}
+.tb-trow.is-context .tb-ttitle,
+.tb-trow.is-context .tb-tstatus {
+  color: var(--c-muted);
+}
+.tb-chev,
+.tb-chev-space {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.tb-chev {
+  border: 0;
+  background: transparent;
+  color: var(--c-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tb-chev:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
+.tb-tmain {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tb-ttitle {
+  min-width: 0;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-tnode:not(.is-group) > .tb-trow .tb-type.is-epic + .tb-ttitle {
+  font-weight: 600;
+}
+.tb-ttitle mark {
+  background: var(--c-accent-bg);
+  color: inherit;
+}
+.tb-tmeta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tb-tcol {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.tb-tstatus {
+  width: 6rem;
+}
+.tb-twho {
+  width: 7.5rem;
+  min-width: 0;
+  overflow: hidden;
+}
+/* A long @name is cut at the end in its column (RSP-4); the row's name says it whole. */
+.tb-twho .tb-who,
+.tb-twho .tb-who > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-tprog {
+  width: 7.5rem;
+}
+.tb-tsig {
+  width: 6.5rem;
+  gap: 6px;
+}
+.tb-tgroup-title {
+  font-size: var(--fs-m);
+  font-weight: 600;
+}
+.tb-tfold {
+  padding: 4px 0 4px calc(var(--depth, 0) * 1.5rem + 44px);
+}
+.tb-archived {
+  padding: 8px 16px 24px;
+}
+
+/* A phone's bar: two lines; every control a finger's size (SPC-3). */
+@media (max-width: 768px) {
+  .tb-bar-row {
+    padding: 8px 12px;
+  }
+  .tb-check {
+    min-height: 44px;
+  }
+  /* «Solo bloqueadas» on a line of its own, under Estado. */
+  .tb-filters > .tb-check {
+    flex-basis: 100%;
+  }
+  .tb-fchip {
+    min-height: 36px;
+  }
+  .tb-fchip-x {
+    min-width: 44px;
+    min-height: 44px;
+    margin: -4px -8px -4px -6px;
+  }
+  /* First line: the view and «Expandir todo»; second: the search and «Filtros» (§2). */
+  .tb-all-btn {
+    order: 1;
+    margin-left: auto;
+  }
+  .tb-search {
+    order: 2;
+    flex: 1 1 60%;
+    max-width: none;
+    font-size: var(--fs-base);
+  }
+  .tb-filters-btn {
+    order: 3;
+  }
+  .tb-bar-controls .btn,
+  .tb-viewseg button {
+    min-height: 44px;
+  }
+}
+
+/* The narrow tree (a phone, or a desktop window under 860 px at its text size — 125 % included):
+   two lines, chevron · type and title · ⋯, then #id · state · @who · progress. On the same
+   measure as the layout (`is-narrow`, set by the JS), never the viewport's media query. */
+/* The ⋯ of a row the same size as its chevron (44 px), wide or narrow. */
+.tb-tree .tb-kebab {
+  min-width: 44px;
+  height: 44px;
+}
+.tb-tree.is-narrow .tb-trow {
+  --indent: 0.75rem;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  column-gap: 4px;
+  padding-top: 2px;
+  padding-bottom: 4px;
+}
+.tb-tree.is-narrow .tb-trow > .tb-kebab {
+  grid-column: 3;
+  grid-row: 1;
+}
+.tb-tree.is-narrow .tb-ttitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tb-tree.is-narrow .tb-tmeta {
+  grid-column: 2 / 4;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.tb-tree.is-narrow .tb-tmeta .tb-who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tb-tree.is-narrow .tb-tfold {
+  padding-left: calc(var(--depth, 0) * 0.75rem + 44px);
+}
+
+/* A row whose whole face is its link (`.tb-open::after`) keeps its own buttons over it. */
+.tb-child > button,
+.tb-child > .tb-link {
+  position: relative;
+  z-index: 1;
 }

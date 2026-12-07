@@ -2405,6 +2405,21 @@ export interface AcpWork {
 
 export type TaskStatus = "todo" | "doing" | "review" | "done";
 export type TaskPriority = "low" | "normal" | "high";
+/** epic > story > task > bug: a parent is always of greater rank (v45, #1022). */
+export type TaskType = "epic" | "story" | "task" | "bug";
+/** How a `done` element was closed. */
+export type TaskResolution = "done" | "wontdo" | "duplicate";
+
+/** An element with children, over its leaf descendants (computed on read, docs/ACP_AGENTS.md §4c). */
+export interface TaskProgress {
+	total: number;
+	done: number;
+	doing: number;
+	blocked: number;
+	openBugs: number;
+	awaitingOwner: number;
+	requestsUsed: number;
+}
 
 /** What really happens around a task, derived on read (docs/ACP_AGENTS.md §4c). */
 export interface TaskActivity {
@@ -2430,7 +2445,7 @@ export interface TaskActivity {
 }
 
 export interface TaskLink {
-	kind: "work" | "pr" | "dep" | "external";
+	kind: "work" | "pr" | "dep" | "external" | "relates" | "duplicates";
 	ref: string;
 	createdBy: string;
 	createdAt: string;
@@ -2450,6 +2465,9 @@ export interface AcpTask {
 	id: number;
 	projectId: string;
 	parentId: number | null;
+	/** Its root (its own id on a root). */
+	rootId: number;
+	type: TaskType;
 	title: string;
 	description: string;
 	assignee: string | null;
@@ -2471,13 +2489,23 @@ export interface AcpTask {
 	updatedAt: string;
 	doneAt: string | null;
 	doneBy: string | null;
+	resolution: TaskResolution | null;
+	duplicateOf: number | null;
+	archivedAt: string | null;
 	links?: TaskLink[];
 	activity?: TaskActivity[];
 	contradiction?: string | null;
-	dependencies?: Array<{ taskId: number; title: string | null; status: TaskStatus | null }>;
+	dependencies?: Array<{
+		taskId: number;
+		title: string | null;
+		status: TaskStatus | null;
+		resolution?: TaskResolution | null;
+	}>;
 	previousRunActive?: Array<{ messageId: number; agent: string }>;
 	/** This task's own cap of agent requests. */
 	taskBudget?: TaskBudget;
+	/** Only on an element with children, and only in a read (a frame keeps the last one). */
+	progress?: TaskProgress;
 }
 
 /** GET /api/acp/tasks: one page of a project's board. */
@@ -2485,8 +2513,37 @@ export interface AcpTaskPage {
 	projectId: string;
 	open: AcpTask[];
 	done: AcpTask[];
+	/** The elements above the page's that the page does not carry. */
+	ancestors?: AcpTask[];
 	nextOpen: number | null;
 	nextDone: string | null;
+}
+
+/** GET /api/acp/tasks?archived=1: the archived epics, newest first. */
+export interface AcpArchivedPage {
+	projectId: string;
+	archived: AcpTask[];
+	nextArchived: string | null;
+}
+
+/** An element another one names, as a detail lists it. */
+export interface TaskBrief {
+	id: number;
+	type: TaskType;
+	title: string;
+	status: TaskStatus;
+	resolution: TaskResolution | null;
+}
+
+/** The tokens the adapters reported for a subtree's messages (only counters some reported). */
+export interface TaskTokens {
+	input?: number;
+	output?: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+	reported: number;
+	missing: number;
+	truncated: boolean;
 }
 
 /** One entry of a task's history: `data` per kind (the v29 triggers). */
@@ -2498,11 +2555,21 @@ export interface TaskEvent {
 	at: string;
 }
 
-/** GET /api/acp/tasks/:id: its root (a child's) or its tasks (a root's), and its latest history. */
+/** GET /api/acp/tasks/:id: its path, its children, its relations both ways and its latest history. */
 export interface AcpTaskShow {
 	task: AcpTask;
 	parent: AcpTask | null;
+	/** Root first. */
+	ancestors: Array<{ id: number; type: TaskType; title: string; status: TaskStatus }>;
 	children: AcpTask[];
+	relations: {
+		blockedBy: TaskBrief[];
+		blocks: TaskBrief[];
+		relates: TaskBrief[];
+		duplicates: TaskBrief[];
+		duplicatedBy: TaskBrief[];
+	};
+	tokens: TaskTokens;
 	events: TaskEvent[];
 }
 
@@ -2511,6 +2578,8 @@ export interface AcpTaskSummary {
 	blocked: number;
 	/** In review with no reviewer: only the person can approve it. */
 	awaitingOwner: number;
+	/** Archived epics. */
+	archived: number;
 }
 
 async function acpJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -3071,10 +3140,56 @@ export interface TaskChange {
 	priority?: TaskPriority;
 	assignee?: string | null;
 	coordinator?: string | null;
+	type?: TaskType;
+	resolution?: TaskResolution;
+	duplicateOf?: number;
 }
 /** A change decided on `version`: 409 `stale` with `body.task` (the row now) and `body.lastEvent`. */
 export const acpPatchTask = (id: number, change: TaskChange & { version: number }) =>
 	acpJson<AcpTask>(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify(change) });
+/** The archived epics of a project. */
+export const acpArchivedTasks = (projectId: string, before?: string | null) => {
+	const q = new URLSearchParams({ projectId, archived: "1" });
+	if (before) q.set("archivedBefore", before);
+	return acpJson<AcpArchivedPage>(`/tasks?${q}`);
+};
+/** A new element (the person: `projectId` for a root; `parentId` for a child). */
+export const acpCreateTask = (body: {
+	title: string;
+	type?: TaskType;
+	parentId?: number;
+	projectId?: string;
+	assignee?: string;
+	description?: string;
+}) =>
+	acpJson<AcpTask & { existing: boolean }>("/tasks", {
+		method: "POST",
+		body: JSON.stringify(body),
+	});
+/** Moves it under `parentId` (null: no parent); 409 `hierarchy` / `parent-done` / `stale`. */
+export const acpMoveTask = (id: number, version: number, parentId: number | null) =>
+	acpJson<{ task: AcpTask; moved: { requests: number; from: number; to: number } }>(
+		`/tasks/${id}/parent`,
+		{ method: "POST", body: JSON.stringify({ version, parentId }) },
+	);
+/** An epic done out of (or back into) the board. */
+export const acpArchiveTask = (id: number, version: number, archived: boolean) =>
+	acpJson<AcpTask>(`/tasks/${id}/archive`, {
+		method: "POST",
+		body: JSON.stringify({ version, archived }),
+	});
+/** A relation (or any link) added; 409 `dep-cycle`. */
+export const acpLinkTask = (id: number, version: number, kind: TaskLink["kind"], ref: string) =>
+	acpJson<AcpTask>(`/tasks/${id}/links`, {
+		method: "POST",
+		body: JSON.stringify({ version, kind, ref }),
+	});
+/** «Quitar relación». */
+export const acpUnlinkTask = (id: number, version: number, kind: TaskLink["kind"], ref: string) =>
+	acpJson<AcpTask>(`/tasks/${id}/links/remove`, {
+		method: "POST",
+		body: JSON.stringify({ version, kind, ref }),
+	});
 /** Adds to a limit; no version — sent twice, it adds twice. */
 export const acpRaiseTaskBudget = (id: number, add: number, scope: "goal" | "task") =>
 	acpJson<AcpTask>(`/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ add, scope }) });
