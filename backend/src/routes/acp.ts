@@ -866,6 +866,14 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// POST /tasks/:id/links/remove {version, kind, ref} — «Quitar relación» (acp/tasks.ts unlink).
+	router.post(
+		"/tasks/:id/links/remove",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.view(owner, await tasks.unlink(owner, actor, req.params.id, req.body)));
+		}),
+	);
+
 	// POST /tasks/:id/budget {add, scope?: "goal"|"task"} — the person only:
 	// raises the goal's budget (a root, by default) or one task's own cap.
 	router.post(

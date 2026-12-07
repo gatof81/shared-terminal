@@ -75,7 +75,7 @@ const RESOLUTIONS: readonly Resolution[] = ["done", "wontdo", "duplicate"];
 const LINK_KINDS: readonly LinkKind[] = ["work", "pr", "dep", "external", "relates", "duplicates"];
 /** Links whose `ref` is another element of the project. */
 const TASK_REF_KINDS: readonly LinkKind[] = ["dep", "relates", "duplicates"];
-/** epic > story > task > bug: a parent's rank is strictly greater (v43). */
+/** epic > story > task > bug: a parent's rank is strictly greater (v45). */
 const RANK: Record<TaskType, number> = { epic: 4, story: 3, task: 2, bug: 1 };
 /** Rows a subtree read takes at most (`tree`, the tokens of `show`). */
 const SUBTREE_MAX = 500;
@@ -90,7 +90,7 @@ export interface TaskRow {
 	project_id: string;
 	parent_id: number | null;
 	type: TaskType;
-	/** The root (v43); NULL only on a root's RETURNING, before `trg_task_root` ran: its own id. */
+	/** The root (v45); NULL only on a root's RETURNING, before `trg_task_root` ran: its own id. */
 	root_id: number | null;
 	title: string;
 	description: string;
@@ -166,7 +166,7 @@ export interface Activity {
 }
 
 /**
- * An element with children, over its LEAF descendants (v43, computed on read,
+ * An element with children, over its LEAF descendants (v45, computed on read,
  * never written): total, done (any resolution), doing (doing or review),
  * blocked (a blocked reason or a dependency not done); over all of them: open
  * bugs, those with something waiting for the person (an open question, an
@@ -304,7 +304,7 @@ const actorName = (a: TaskActor) => (a.kind === "owner" ? "owner" : a.agent.name
 const RANK_SQL = TASK_RANK_SQL;
 
 /**
- * Who CONTROLS an element (v43, the coordinator's powers: create children,
+ * Who CONTROLS an element (v45, the coordinator's powers: create children,
  * title, description, priority, assign, links between elements), as SQL:
  * agent `me` is the coordinator of the root `root`, or the assignee of an
  * epic or story among `start` and its ancestors — a delegated epic or story
@@ -1264,6 +1264,67 @@ export class AcpTasks {
 		return now;
 	}
 
+	/**
+	 * POST /tasks/:id/links/remove {version, kind, ref} — «Quitar relación»
+	 * (or any link): the same roles as adding it. A `relates` is one row for
+	 * both ends, so it is removed from whichever end names it. The DELETE is
+	 * decided on this element's version; the v45 trigger moves the version of
+	 * the element that held the row and records `unlink` there.
+	 */
+	async unlink(
+		ownerUserId: string,
+		actor: TaskActor,
+		id: unknown,
+		body: unknown,
+	): Promise<TaskRow> {
+		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+		const version = b.version;
+		if (typeof version !== "number" || !Number.isSafeInteger(version))
+			throw new TaskError(400, "version-required");
+		const kind = oneOf(b.kind, LINK_KINDS, "bad-link-kind");
+		const ref = String(b.ref ?? "").trim();
+		if (!ref) throw new TaskError(400, "bad-ref");
+		const t = await this.mustSee(ownerUserId, actor, id);
+		const me = actor.kind === "agent" ? actor.agent.name : null;
+		const ctl = await this.controlsTask(t, me);
+		if (actor.kind === "agent") {
+			const ctlOnly = kind === "dep" || kind === "duplicates";
+			if (!(ctlOnly ? ctl : ctl || me === t.assignee))
+				throw new TaskError(403, "not-allowed", {
+					field: "links",
+					need: ctlOnly ? "coordinator" : "assignee-or-coordinator",
+				});
+		}
+		// Who removes it, for the trigger's event: written on the element(s) that
+		// may hold the row first (no version, no event: `updated_by` is not
+		// tracked). A write landing in between only changes whose name the
+		// history shows, never what was removed.
+		await dbQuery(
+			`UPDATE tasks SET updated_by = ?1 WHERE owner_user_id = ?2 AND id IN (?3, CASE WHEN ?4 = 'relates' THEN CAST(?5 AS INTEGER) END)`,
+			[actorName(actor), ownerUserId, t.id, kind, ref],
+		);
+		const r = await dbQuery<LinkRow>(
+			`DELETE FROM task_links WHERE owner_user_id = ?1
+				AND ((task_id = ?2 AND kind = ?3 AND ref = ?4)
+					OR (?3 = 'relates' AND kind = 'relates' AND ref = ?6 AND task_id = CAST(?4 AS INTEGER)))
+				AND (SELECT v.version FROM tasks v WHERE v.id = ?2 AND v.owner_user_id = ?1) = ?5
+			 RETURNING *`,
+			// The id as text too: a JS number binds as a REAL, whose text is "7.0".
+			[ownerUserId, t.id, kind, ref, version, String(t.id)],
+		);
+		const now = await this.row(ownerUserId, t.id);
+		if (!now) throw new TaskError(404, "task-not-found");
+		if (!r.results[0]) {
+			if (now.version !== version) throw await this.staleOrGone(ownerUserId, now.id);
+			throw new TaskError(404, "link-not-found", { kind, ref });
+		}
+		for (const x of r.results) {
+			const held = x.task_id === now.id ? now : await this.row(ownerUserId, x.task_id);
+			if (held) this.publish(held, await this.linksOf(ownerUserId, [held.id]));
+		}
+		return now;
+	}
+
 	/** Element `from` depends, directly or not, on `to` (or is it). */
 	private async depPath(ownerUserId: string, from: number, to: number): Promise<boolean> {
 		const r = await dbQuery(
@@ -1606,7 +1667,7 @@ export class AcpTasks {
 	 * waitOwner / work, each with its agent, conversation and since),
 	 * `contradiction`, the dependencies with the other task's status, the run
 	 * still going after a reassignment, the budgets (`budget` on a root) and,
-	 * on an element with children, its `progress` (v43). Six fixed statements
+	 * on an element with children, its `progress` (v45). Six fixed statements
 	 * whatever the number of rows; no N+1.
 	 */
 	private async derive(

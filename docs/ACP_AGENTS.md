@@ -700,7 +700,7 @@ heard yet is given 90 s.
 and a `{type: "conversation", conversation}` frame (the view above) on create, rename, archive, read
 and every post's recipients. `lastActivityAt` changes ride the message frames.
 
-## 4c. Tasks (v29, hierarchy v43)
+## 4c. Tasks (v29, hierarchy v45)
 
 What a project's agents are working on (`acp/tasks.ts`, issues #794 and #1022). Every element has a
 **type** — `epic` > `story` > `task` > `bug` — and a parent of strictly greater rank (or none), so
@@ -724,6 +724,7 @@ is read with it (`state`, below) and never written over it.
 | `POST /api/acp/tasks/:id/parent {version, parentId \| null}` | move it (*Hierarchy*); answers `{task, moved: {requests, from, to}}` |
 | `POST /api/acp/tasks/:id/archive {version, archived}` | an epic root `done` out of (or back into) the default view; the person or its coordinator (409 `not-archivable`) |
 | `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (an element of the project this one is blocked by; never itself, never a cycle — 409 `dep-cycle`), `relates` (symmetric: one row, read from both ends), `duplicates`, `external` (a wait the system cannot see); the same link again changes nothing |
+| `POST /api/acp/tasks/:id/links/remove {version, kind, ref}` | «Quitar relación» (any link): the same roles as adding it; a `relates` from either end; 404 `link-not-found`; the `unlink` event on the element that held it |
 | `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
 | `POST /api/acp/tasks/:id/budget {add, scope?}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version |
 
@@ -757,7 +758,7 @@ requires that control to still hold, in the same statement (the same SQL as the 
 coordinator, or an epic/story ancestor still assigned to the caller). The rules are checked against
 the token's identity.
 
-### Hierarchy (v43, #1022 + Addendum 1)
+### Hierarchy (v45, #1022 + Addendum 1)
 
 - **Close**: `status: "done"` with `resolution` `done` (default) | `wontdo` | `duplicate` (with
   `duplicateOf`: the `duplicates` link is written by trigger in the same statement). Never with a
@@ -791,8 +792,8 @@ the token's identity.
 
 `task_events` is append-only, written by the v29 triggers in the statement that made the change:
 `created`, `status`, `assigned`, `coordinator`, `blocked`/`unblocked`, `approved`/`reopened`, `link`,
-`budget`, `updated`, `scope-approved`, and since v43 `resolution` (closed as wontdo/duplicate),
-`reparented`, `type-changed`, `archived`/`unarchived` — with the actor and every changed field as `[old, new]`. Every write pushes
+`budget`, `updated`, `scope-approved`, and since v45 `resolution` (closed as wontdo/duplicate),
+`reparented`, `type-changed`, `archived`/`unarchived`, `unlink` — with the actor and every changed field as `[old, new]`. Every write pushes
 `{type: "task", task}` over `/ws/acp` to the owner.
 
 ### Messages and budgets
@@ -815,7 +816,7 @@ and the person's messages count nothing.
 ### Derived state (the board's reading contract, #794 third comment)
 
 Every task the API shows (board, task page, the answer to a write) carries, computed on read in six
-fixed statements per page (the sixth, v43: the descendants for `progress`, down `idx_tasks_parent`) (each by the task's partial index; questions from the open ones; no N+1):
+fixed statements per page (the sixth, v45: the descendants for `progress`, down `idx_tasks_parent`) (each by the task's partial index; questions from the open ones; no N+1):
 
 - `activity[]`: `{kind, agent, conversationId, since, messageId?, questionId?, workId?}` with `kind`
   `running` | `queued` | `uncertain` (interrupted, not reviewed) | `waitOwner` (an open question asked
@@ -838,7 +839,7 @@ A 409 `stale` answers the whole current task (as a read shows it) and `lastEvent
 
 ### Backup
 
-The tables travel in the database file (`backup()`), as everything else. v43 adds columns to `tasks`
+The tables travel in the database file (`backup()`), as everything else. v45 adds columns to `tasks`
 (no rebuild: ids, versions, history and the id sequence stay) and rebuilds `task_links` with its new
 CHECK in steps that a cut-short migration finishes on the next boot (`rebuildTaskLinks`).
 

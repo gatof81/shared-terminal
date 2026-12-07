@@ -36,7 +36,7 @@ const message = (id: number, state: string, reviewed_at: string | null = null) =
 });
 const task = (id: number, parentId: number | null, status: string) => ({
 	type: "task",
-	// v43: only an epic's close is a notice (a root task, a story or a bug is not).
+	// v45: only an epic's close is a notice (a root task, a story or a bug is not).
 	task: {
 		id,
 		parentId,

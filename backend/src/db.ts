@@ -1371,7 +1371,7 @@ export const MIGRATIONS: readonly Migration[] = [
 	{
 		// Etapa 5E (#1022, Addendum 1): epic / story / task / bug — see ACP_TASK_HIERARCHY_DDL.
 		// The backfill writes only new columns; `task_links` is rebuilt with the same rows.
-		version: 43,
+		version: 45,
 		description:
 			"ACP tasks: hierarchy (type, root, resolution, archive) and relates/duplicates links",
 		apply: applyTaskHierarchy,
@@ -1510,7 +1510,7 @@ export const SHARED_FILES_DDL: readonly string[] = [
 	"CREATE INDEX IF NOT EXISTS idx_message_attachments_shared ON message_attachments(shared_id)",
 ];
 
-// A link bumps its task's version and leaves one event (v29). A constant: v43
+// A link bumps its task's version and leaves one event (v29). A constant: v45
 // rebuilds `task_links` (a new CHECK) and the trigger goes with the table.
 const TASK_LINK_ADDED_TRIGGER = `CREATE TRIGGER IF NOT EXISTS trg_task_link_added
 	AFTER INSERT ON task_links
@@ -1699,12 +1699,12 @@ export const ACP_TASKS_DDL: readonly string[] = [
 	END`,
 ];
 
-/** A type's rank (v43): a parent's is strictly greater than its child's. */
+/** A type's rank (v45): a parent's is strictly greater than its child's. */
 export const TASK_RANK_SQL = (x: string) =>
 	`(CASE ${x} WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END)`;
 
 /**
- * v43. HIERARCHY (Etapa 5E, issue #1022 + its Addendum 1): epic / story /
+ * v45. HIERARCHY (Etapa 5E, issue #1022 + its Addendum 1): epic / story /
  * task / bug on the same `tasks` table. No rebuild of `tasks` (a DROP and
  * RENAME with no transaction across statements, foreign keys and the id
  * sequence at stake): new columns only, every id, version and event kept.
@@ -1745,7 +1745,7 @@ export const ACP_TASK_HIERARCHY_BACKFILL: readonly string[] = [
 	"UPDATE tasks SET resolution = 'done' WHERE status = 'done' AND resolution IS NULL",
 ];
 
-const TASK_LINKS_V43 = `CREATE TABLE task_links_v43 (
+const TASK_LINKS_V43 = `CREATE TABLE task_links_v45 (
 		owner_user_id TEXT NOT NULL,
 		task_id       INTEGER NOT NULL REFERENCES tasks(id),
 		kind          TEXT NOT NULL CHECK (kind IN ('work', 'pr', 'dep', 'external', 'relates', 'duplicates')),
@@ -1756,7 +1756,7 @@ const TASK_LINKS_V43 = `CREATE TABLE task_links_v43 (
 	)`;
 
 /**
- * `task_links` with the v43 CHECK. Each step can be cut short and the
+ * `task_links` with the v45 CHECK. Each step can be cut short and the
  * migration run again: the copy is made whole before the old table is
  * dropped, and a copy without its original is renamed into place.
  */
@@ -1770,16 +1770,16 @@ async function rebuildTaskLinks(): Promise<void> {
 		).results[0]?.sql ?? null;
 	const cur = await sqlOf("task_links");
 	if (cur !== null && !cur.includes("'relates'")) {
-		await dbQuery("DROP TABLE IF EXISTS task_links_v43");
+		await dbQuery("DROP TABLE IF EXISTS task_links_v45");
 		await dbQuery(TASK_LINKS_V43);
 		await dbQuery(
-			`INSERT INTO task_links_v43 (owner_user_id, task_id, kind, ref, created_by, created_at)
+			`INSERT INTO task_links_v45 (owner_user_id, task_id, kind, ref, created_by, created_at)
 			 SELECT owner_user_id, task_id, kind, ref, created_by, created_at FROM task_links`,
 		);
 		await dbQuery("DROP TABLE task_links");
 	}
-	if ((await sqlOf("task_links")) === null && (await sqlOf("task_links_v43")) !== null)
-		await dbQuery("ALTER TABLE task_links_v43 RENAME TO task_links");
+	if ((await sqlOf("task_links")) === null && (await sqlOf("task_links_v45")) !== null)
+		await dbQuery("ALTER TABLE task_links_v45 RENAME TO task_links");
 	await dbQuery(
 		"CREATE INDEX IF NOT EXISTS idx_task_links_ref ON task_links(kind, ref, owner_user_id)",
 	);
@@ -1884,6 +1884,18 @@ export const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
 				))
 			) WHERE o IS NOT n),
 			NEW.updated_at);
+	END`,
+	// A removed link (Quitar relación): its task's version moves and the history keeps it.
+	`CREATE TRIGGER IF NOT EXISTS trg_task_link_removed
+	AFTER DELETE ON task_links
+	BEGIN
+		UPDATE tasks SET version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE id = OLD.task_id AND owner_user_id = OLD.owner_user_id;
+		-- The actor: acp/tasks.ts unlink writes it on the element just before.
+		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data)
+		VALUES (OLD.owner_user_id, OLD.task_id,
+			COALESCE((SELECT updated_by FROM tasks WHERE id = OLD.task_id AND owner_user_id = OLD.owner_user_id), 'owner'),
+			'unlink', json_object('kind', OLD.kind, 'ref', OLD.ref));
 	END`,
 	// v29's counter by the root (`root_id`), however deep the task.
 	"DROP TRIGGER IF EXISTS trg_task_request_counted",

@@ -4,7 +4,7 @@
 //   st send @agent [--work <id>] "text"   st send @agent [--work <id>] -f file.md
 //   st work new @agent <id> [--base <ref>]   st work list   st work close|clean <id>
 //   st port check <port>   st agents   st list   st get <id>   st cancel <id>
-//   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|parent|type|done|handoff|archive …   st send --task <id>
+//   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive …   st send --task <id>
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 import { spawn } from "node:child_process";
@@ -65,6 +65,7 @@ const REASONS = {
 	"nothing-to-change": "no hay nada que cambiar",
 	"bad-type": "tipo inválido: epic, story, task o bug",
 	"bad-resolution": "resolución inválida: done, wontdo o duplicate",
+	"link-not-found": "no hay ese enlace",
 	"self-approval": "el responsable de una tarea no la aprueba: la aprueba su reviewer, el coordinador o la persona",
 	"no-project": "no estás en un proyecto: no hay tareas",
 	"not-in-project": "ese agente no es de este proyecto",
@@ -237,6 +238,7 @@ function taskUsage() {
   st task block <id> "motivo" | st task unblock <id> (el responsable)
   st task link <id> dep|relates|duplicates <id>     (dep = bloqueada por; sin ciclos)
   st task link <id> work|pr|external <ref>
+  st task unlink <id> <tipo de enlace> <ref>        quitar un enlace o una relación (los mismos permisos que agregarlo)
   st task parent <id> <padre|none>                  moverla (quien la controla a ella y al padre nuevo); none = sin padre
   st task type <id> epic|story|task|bug             cambiar el tipo (si el padre y los hijos lo permiten)
   st task done <id> [--resolution wontdo|duplicate [--of <id>]]   (el reviewer o quien la controla; nunca el responsable; sin descendientes abiertos)
@@ -419,7 +421,14 @@ async function task(list) {
 		});
 		console.log(`${r.recorded ? "registrado" : "ya estaba registrado"}: alcance aprobado del objetivo #${id}${r.question ? ` (pregunta #${r.question})` : r.message ? ` (mensaje #${r.message})` : ""}`);
 	}
-	else if (sub === "link" && rest1[1] && rest1[2]) {
+	else if (sub === "unlink" && rest1[1] && rest1[2]) {
+		const t = await call("POST", `/tasks/${encodeURIComponent(id)}/links/remove`, {
+			version: await versionOf(),
+			kind: rest1[1],
+			ref: rest1.slice(2).join(" "),
+		});
+		console.log(taskLine(t));
+	} else if (sub === "link" && rest1[1] && rest1[2]) {
 		const t = await call("POST", `/tasks/${encodeURIComponent(id)}/links`, {
 			version: await versionOf(),
 			kind: rest1[1],

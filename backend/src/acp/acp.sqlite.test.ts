@@ -3261,7 +3261,7 @@ describe("ACP tasks (v29)", () => {
 		expect(
 			(await call(as("dev2"), "POST", "/tasks", { parentId: goal, title: "x" })).body.error,
 		).toBe("not-coordinator");
-		// v43: a task's child is a bug by default; nothing goes under a bug.
+		// v45: a task's child is a bug by default; nothing goes under a bug.
 		expect(c.body.type).toBe("task");
 		const story = await call(as("coord"), "POST", "/tasks", {
 			parentId: child,
@@ -4362,7 +4362,7 @@ describe("indexed reads: the board goes by index (v29)", () => {
 					/idx_agent_messages_task_unreviewed \(owner_user_id=\? AND task_id=\?\)/,
 				);
 				expect(lines).toMatch(/idx_agent_questions_state \(owner_user_id=\? AND state=\?\)/);
-				// v43 (Addendum 1 §4): the progress walks down the parents' index, by key.
+				// v45 (Addendum 1 §4): the progress walks down the parents' index, by key.
 				const progress = ps.find((p) => /WITH RECURSIVE d\(anc, id\)/.test(p.sql));
 				expect(progress?.plan.join("\n")).toMatch(
 					/idx_tasks_parent \(owner_user_id=\? AND parent_id=\?\)/,
@@ -4425,7 +4425,7 @@ describe("indexed reads: the board goes by index (v29)", () => {
 	});
 });
 
-describe("ACP tasks: hierarchy — epic / story / task / bug (v43)", () => {
+describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 	const PH = "p-h";
 	const SIDS: Record<string, string> = {
 		harq: "e4300000-0000-4000-8000-000000000001",
@@ -4476,8 +4476,8 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v43)", () => {
 		}
 	});
 
-	it("v43: the rank rule — epic > story > task > bug, any level optional; rootId everywhere; the trigger has the last word", async () => {
-		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 43").get()).toBeTruthy();
+	it("v45: the rank rule — epic > story > task > bug, any level optional; rootId everywhere; the trigger has the last word", async () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 45").get()).toBeTruthy();
 		const epic = await mk(owner, { title: "Login", type: "epic", coordinator: "harq" });
 		expect(epic).toMatchObject({ type: "epic", parentId: null, rootId: epic.id, resolution: null });
 		const story = await mk(as("harq"), { parentId: epic.id, title: "OAuth", type: "story" });
@@ -4678,6 +4678,25 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v43)", () => {
 		const far = (await call(owner, "POST", "/tasks", { projectId: "p-2", title: "Lejos" }))
 			.body as T;
 		expect((await link(a.id, "relates", far.id)).status).toBe(404);
+		// «Quitar relación»: a relates from either end; a dep; each leaves `unlink` on the element that held it.
+		const unlink = async (from: number, kind: string, to: number, who: Who = owner) =>
+			call(who, "POST", `/tasks/${from}/links/remove`, { version: await ver(from), kind, ref: to });
+		expect((await unlink(c.id, "relates", a.id)).status).toBe(200);
+		expect((await get(a.id)).relations.relates).toEqual([]);
+		expect(lastEvent(a.id)).toMatchObject({ kind: "unlink" });
+		expect((await unlink(a.id, "relates", c.id)).body.error).toBe("link-not-found");
+		const v = await ver(a.id);
+		expect((await unlink(a.id, "dep", b.id)).body.dependencies).toEqual([]);
+		expect(await ver(a.id)).toBe(v + 1);
+		expect(
+			(
+				await call(owner, "POST", `/tasks/${a.id}/links/remove`, {
+					version: v,
+					kind: "dep",
+					ref: b.id,
+				})
+			).body.error,
+		).toBe("stale");
 	});
 
 	it("reparent: one statement moves the subtree's root and its consumption; a root that gets a parent hands over its coordinator and limit; to «sin padre» it becomes a root", async () => {

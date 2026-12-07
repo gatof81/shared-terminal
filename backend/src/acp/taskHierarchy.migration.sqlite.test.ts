@@ -1,5 +1,5 @@
 /**
- * v43 (Etapa 5E, #1022 Addendum 1) on data written with the v42 schema: the
+ * v45 (Etapa 5E, #1022 Addendum 1) on data written with the v42 schema: the
  * migration adds columns and backfills them — no rebuild of `tasks`, every id,
  * version, event and the id sequence kept — and rebuilds `task_links` with its
  * new CHECK in steps that can be cut short and run again.
@@ -63,7 +63,7 @@ afterAll(async () => {
 	await t?.close();
 });
 
-describe("v43 migration on v42 data", () => {
+describe("v45 migration on v42 data", () => {
 	it("keeps every row, version, link and event; backfills type, root, resolution; writes no history", async () => {
 		const before = pick(tasks(), V29_COLS);
 		const links = db.prepare("SELECT * FROM task_links ORDER BY task_id, kind").all();
@@ -92,7 +92,7 @@ describe("v43 migration on v42 data", () => {
 		).run(O);
 		expect(
 			(db.prepare("SELECT version FROM tasks WHERE id = 4").get() as { version: number }).version,
-		).toBe(3); // 2 after its dep, before v43
+		).toBe(3); // 2 after its dep, before v45
 		expect(() =>
 			db
 				.prepare(
@@ -116,13 +116,13 @@ describe("v43 migration on v42 data", () => {
 		await applyTaskHierarchy();
 		expect(db.prepare("SELECT * FROM task_links ORDER BY task_id, kind").all()).toEqual(links);
 		// Cut after the old table was dropped: only the copy is left.
-		db.exec("ALTER TABLE task_links RENAME TO task_links_v43");
+		db.exec("ALTER TABLE task_links RENAME TO task_links_v45");
 		await applyTaskHierarchy();
 		expect(db.prepare("SELECT * FROM task_links ORDER BY task_id, kind").all()).toEqual(links);
 		expect(
 			db
 				.prepare(
-					"SELECT name FROM sqlite_master WHERE name IN ('task_links_v43', 'trg_task_link_added') ORDER BY name",
+					"SELECT name FROM sqlite_master WHERE name IN ('task_links_v45', 'trg_task_link_added') ORDER BY name",
 				)
 				.all(),
 		).toEqual([{ name: "trg_task_link_added" }]);
