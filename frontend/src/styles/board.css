@@ -1201,3 +1201,144 @@ button.tb-decl:focus-visible,
     min-height: 44px;
   }
 }
+
+/* ── Hierarchy (Etapa 5E, #1022 §1) ────────────────────────────────────── */
+
+/* The type's mark: the shape tells the type apart, the colour only goes with
+   it. Tokens only: there is no violet nor «info» token, so an epic takes the
+   accent (as the goal's ◆ did) and a task the muted text. */
+.tb-type {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  vertical-align: middle;
+}
+.tb-type .tb-icon {
+  width: 1rem;
+  height: 1rem;
+}
+.tb-type.is-epic {
+  color: var(--c-accent);
+}
+.tb-type.is-epic .tb-icon {
+  fill: currentColor;
+}
+.tb-type.is-story {
+  color: var(--c-ok);
+}
+.tb-type.is-task {
+  color: var(--c-muted);
+}
+.tb-type.is-bug {
+  color: var(--c-err-soft);
+}
+
+/* «3 de 8» with its bar (decorative: the text says it). */
+.tb-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  white-space: nowrap;
+}
+.tb-bar {
+  position: relative;
+  display: inline-flex;
+  width: 4rem;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--c-border);
+  overflow: hidden;
+}
+.tb-bar-done {
+  background: var(--c-ok);
+}
+.tb-bar-doing {
+  background: var(--c-accent);
+}
+.tb-bugs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--fs-xs);
+  color: var(--c-err-soft);
+  white-space: nowrap;
+}
+
+/* The path of ancestors: wraps, never cut in the middle (§1.6). */
+.tb-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.tb-path-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.tb-path-link {
+  overflow-wrap: anywhere;
+}
+.tb-path-sep {
+  color: var(--c-muted);
+}
+/* A card whose parent is not its stripe's epic: where it is. */
+.tb-card-parent {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tb-title .tb-type,
+.tb-goal-title .tb-type {
+  margin-right: 4px;
+  vertical-align: -0.2em;
+}
+/* The detail's «Contiene» and «Relaciones» (#1022 §6.4–6.5). */
+.tb-contains-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+}
+.tb-child-main .tb-type {
+  margin-right: 4px;
+  vertical-align: -0.2em;
+}
+.tb-child-fold {
+  list-style: none;
+  padding: 4px 0;
+}
+.tb-child.is-resolved .tb-child-main,
+.tb-child.is-resolved .tb-child-status {
+  color: var(--c-muted);
+}
+.tb-rel-h {
+  margin: 10px 0 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--c-muted);
+}
+.tb-rel-h:first-child {
+  margin-top: 0;
+}
+.tb-type-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tb-detail-title .tb-type {
+  margin-right: 6px;
+  vertical-align: -0.15em;
+}

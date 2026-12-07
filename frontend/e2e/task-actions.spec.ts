@@ -130,14 +130,18 @@ test.describe("task actions", () => {
 		expect(sends(backend)).toBe(0);
 	});
 
-	test("a goal with open tasks asks before it ends", async ({ app, backend, page }) => {
+	test("an epic with open elements under it is not closed: the server says how many", async ({
+		app,
+		backend,
+		page,
+	}) => {
 		await open(app, backend, page, `${BOARD}/20`);
 		await page.getByRole("button", { name: "Estado: En progreso. Mover a…" }).click();
 		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
-		const ask = page.getByRole("dialog", { name: "¿Dar el objetivo por terminado?" });
-		await expect(ask).toContainText("Tiene 4 tareas sin terminar, que quedan como están");
-		await ask.getByRole("button", { name: "Terminar el objetivo" }).click();
-		await expect(page.locator(".tb-decl")).toContainText("Terminado");
+		await expect(
+			app.toast("No se puede terminar #20: tiene 4 elementos abiertos adentro."),
+		).toBeVisible();
+		await expect(page.locator(".tb-decl")).toContainText("En progreso");
 		expect(backend.taskWrites).toEqual([{ id: 20, version: 1, status: "done" }]);
 	});
 
@@ -502,7 +506,7 @@ test.describe("task actions", () => {
 			.getByRole("button", { name: app.mobile ? "Ver 3 más" : "Ver 2 más" })
 			.click();
 		await page.getByRole("button", { name: "Ampliar «Optimización de CI»" }).click();
-		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
 		await expect(d).toContainText("Usados 150 de 150 pedidos entre agentes (agotado)");
 		await expect(d.getByRole("radio")).toHaveCount(3);
 		for (const r of await d.getByRole("radio").all()) await expect(r).not.toBeChecked();
@@ -531,13 +535,14 @@ test.describe("task actions", () => {
 		);
 		await d.getByRole("radio", { name: "+20 pedidos" }).check();
 		await d.getByRole("button", { name: "Ampliar +20" }).click();
-		await expect(page.locator(".tb-fields")).toContainText("40 de 60 de esta tarea");
+		await expect(page.locator(".tb-fields")).toContainText("40 de 60 propios");
 		expect(backend.taskWrites).toEqual([{ id: 32, add: 20, scope: "task" }]);
 	});
 
 	test("nothing is sent until the limit was read again", async ({ app, backend, page }) => {
 		await open(app, backend, page, `${BOARD}/30`);
-		await expect(page.locator(".tb-child")).toHaveCount(3);
+		// Two open; the done one folded.
+		await expect(page.locator(".tb-child")).toHaveCount(2);
 		let release = () => {};
 		const held = new Promise<void>((r) => {
 			release = r;
@@ -547,7 +552,7 @@ test.describe("task actions", () => {
 			return false;
 		};
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
-		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
 		await d.getByRole("radio", { name: "+25 pedidos" }).check();
 		const ok = d.getByRole("button", { name: "Ampliar +25" });
 		await expect(ok).toBeDisabled();
@@ -572,7 +577,7 @@ test.describe("task actions", () => {
 			return true;
 		};
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
-		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" });
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
 		await d.getByRole("radio", { name: "+25 pedidos" }).check();
 		await d.getByRole("button", { name: "Ampliar +25" }).click();
 		await expect(d).toContainText("No sabemos si se amplió: antes el tope era 150 y ahora es 175.");

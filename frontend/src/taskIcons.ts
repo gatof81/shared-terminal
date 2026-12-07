@@ -17,6 +17,20 @@ const PATHS = {
 		"M9 3.5 7.5 5 9 6.5",
 	],
 	board: ["M2 2.5h3.5v11H2z", "M6.25 2.5h3.5v7h-3.5z", "M10.5 2.5H14v9h-3.5z"],
+	// The types (#1022 §1.1): the shape tells them apart, the colour only goes with it.
+	epic: ["M8 1.5 14.5 8 8 14.5 1.5 8z"],
+	story: ["M4 2h8v12l-4-3-4 3z"],
+	task: ["M2.5 2.5h11v11h-11z", "M5 8.2l2 2 4-4.4"],
+	bug: [
+		"M8 5.5a3 3.5 0 0 1 3 3.5v1.5a3 3 0 0 1-6 0V9a3 3.5 0 0 1 3-3.5z",
+		"M6 5.5 5 3.5",
+		"M10 5.5 11 3.5",
+		"M8 6v7.5",
+		"M5 8.5H2.5",
+		"M11 8.5h2.5",
+		"M5 11.5 3 13",
+		"M11 11.5 13 13",
+	],
 } as const;
 
 export type IconName = keyof typeof PATHS;

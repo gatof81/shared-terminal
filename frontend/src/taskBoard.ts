@@ -24,25 +24,38 @@ import {
 import {
 	type Board,
 	boardSub,
+	bugsLabel,
 	byStatus,
 	COLUMNS,
 	countText,
+	epicIds,
 	GROUPS,
-	goalIds,
 	type Lane,
 	lanes,
 	NOTHING,
 	PRIORITY,
-	progress,
+	progressText,
 	STATUS,
 	type TaskWord,
+	TYPE,
 	taskWord,
 	type WaitItem,
 	waitCount,
 	waitingItems,
 	when,
 } from "./taskModel.js";
-import { idEl, kebab, keepFocus, review, taskLink, who } from "./taskParts.js";
+import {
+	bugsEl,
+	idEl,
+	kebab,
+	keepFocus,
+	progressEl,
+	review,
+	taskLink,
+	typeMark,
+	waitsEl,
+	who,
+} from "./taskParts.js";
 import { loadMoreTasks, needTasks, onTasks, reloadTasks, tasksNow } from "./taskStore.js";
 import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, syncChildren } from "./ui.js";
@@ -380,7 +393,7 @@ function lane(l: Lane, b: Board): HTMLElement {
 	);
 	box.setAttribute(
 		"aria-label",
-		l.goalId === null ? "Tareas sin objetivo" : `Objetivo ${l.goal?.title ?? `#${l.goalId}`}`,
+		l.goalId === null ? "Sin épica" : `Épica ${l.goal?.title ?? `#${l.goalId}`}`,
 	);
 	const grid = holder(`grid:${key}`, () => el("div", "tb-grid"));
 	syncChildren(
@@ -396,7 +409,7 @@ function lane(l: Lane, b: Board): HTMLElement {
 			syncChildren(
 				stack,
 				mine.length
-					? mine.map((t) => card(t, b))
+					? mine.map((t) => card(t, b, l.goalId))
 					: [
 							holder(`none:${key}:${s}`, () => {
 								const n = el("div", "tb-none", "—");
@@ -416,17 +429,19 @@ function laneHead(l: Lane, b: Board, key: string): HTMLElement {
 	if (l.goalId === null)
 		return holder("lane-h:loose", () => {
 			const h = el("div", "tb-lane-h");
-			h.append(el("h3", "tb-goal-title", "Sin objetivo"), el("span", "tb-meta", "tareas sueltas"));
+			h.append(
+				el("h3", "tb-goal-title", "Sin épica"),
+				el("span", "tb-meta", "lo que no está dentro de una épica"),
+			);
 			return h;
 		});
 	const id = l.goalId;
 	const g = l.goal;
-	const far = doneText(b, l.tasks);
 	const said = g ? taskWord(g, b) : null;
-	return row(`lane-h:${key}`, [g && face(g), far, said], () => {
+	return row(`lane-h:${key}`, [g && face(g), g?.progress, said], () => {
 		const h = el("div", "tb-lane-h");
 		h.dataset.row = `goal:${id}`;
-		h.append(goalTitle(id, g), el("span", "tb-meta", far));
+		h.append(goalTitle(id, g), ...signals(g));
 		if (said) h.append(wordEl(said));
 		if (g) {
 			const acts = el("span", "tb-lane-acts");
@@ -437,10 +452,16 @@ function laneHead(l: Lane, b: Board, key: string): HTMLElement {
 	});
 }
 
-/** «2 de 5 terminadas» only with every page here (else «3 sin terminar»). */
-function doneText(b: Board, tasks: readonly AcpTask[]): string {
-	const far = progress(b, tasks);
-	return far.total === null ? far.text : `${far.done} de ${far.total} terminadas`;
+/**
+ * What an element with children adds (#1022 §1.3–1.5): its progress, its
+ * open bugs and what under it waits for the person — from the backend's
+ * `progress`, never counted from the pages read.
+ */
+function signals(t: AcpTask | null, bar = true): HTMLElement[] {
+	const p = t?.progress;
+	return [progressEl(p, false, bar), bugsEl(p?.openBugs), waitsEl(p?.awaitingOwner)].filter(
+		(x): x is HTMLElement => x !== null,
+	);
 }
 
 /** A task's one word (STA-15): a bare chip, never cut. */
@@ -450,9 +471,7 @@ function wordEl(w: TaskWord): HTMLElement {
 
 function goalTitle(id: number, g: AcpTask | null): HTMLElement {
 	const h = el("h3", "tb-goal-title");
-	const mark = el("span", "tb-goal-mark", "◆");
-	mark.setAttribute("aria-hidden", "true");
-	h.append(mark, " ", taskLink(pid ?? "", id, g?.title ?? "Objetivo"), " ", idEl(id));
+	h.append(typeMark("epic"), taskLink(pid ?? "", id, g?.title ?? "Épica"), " ", idEl(id));
 	return h;
 }
 
@@ -466,16 +485,16 @@ function list(b: Board, loadingMore: boolean): HTMLElement[] {
 	const out: HTMLElement[] = waitStrip(b);
 	if (open.length)
 		out.push(
-			groupHead("goals", "Objetivos", b.nextOpen !== null ? `${open.length}+` : `${open.length}`),
+			groupHead("goals", "Épicas", b.nextOpen !== null ? `${open.length}+` : `${open.length}`),
 			group(
 				"goals",
-				"Objetivos",
+				"Épicas",
 				open.map((l) => goalRow(l, b)),
 			),
 		);
 	for (const s of GROUPS) {
 		const goals = s === "done" ? finished.map((l) => goalRow(l, b)) : [];
-		const cards = all[s].map((t) => card(t, b));
+		const cards = all[s].map((t) => card(t, b, null));
 		out.push(
 			groupHead(s, STATUS[s], countText(b, s, all[s].length)),
 			group(
@@ -512,16 +531,15 @@ function group(key: string, title: string, items: HTMLElement[]): HTMLElement {
 function goalRow(l: Lane, b: Board): HTMLElement {
 	const id = l.goalId as number;
 	const g = l.goal;
-	const far = doneText(b, l.tasks);
 	const said = g ? taskWord(g, b) : null;
-	return row(`goal:${id}`, [g && face(g), far, said], () => {
+	return row(`goal:${id}`, [g && face(g), g?.progress, said], () => {
 		const box = el("article", "tb-goal-row");
 		box.dataset.row = `goal:${id}`;
 		const top = el("div", "tb-card-top");
 		top.append(goalTitle(id, g));
 		if (g) top.append(menuOf(g));
 		const line = el("div", "tb-card-line");
-		line.append(el("span", "tb-meta", far));
+		line.append(...signals(g, false));
 		if (said) line.append(wordEl(said));
 		box.append(top, line);
 		return box;
@@ -535,31 +553,53 @@ function face(t: AcpTask): unknown[] {
 	return [t.title, t.status, t.assignee, t.priority, t.coordinator, t.budget];
 }
 
-/** Two lines: the title, and its word, who has it, «↑ Alta» and the #id (DESIGN.md STA-15). */
-function card(t: AcpTask, b: Board): HTMLElement {
+/**
+ * Two lines: the title with its type, and its word, who has it, «↑ Alta» and
+ * the #id (DESIGN.md STA-15). Under a stripe whose epic is not its parent, a
+ * line says where it is (#1022 §4); with children, its progress and bugs.
+ * `lane`: the stripe's epic (null: none, or the phone's list — the parent
+ * line goes on every card with one).
+ */
+function card(t: AcpTask, b: Board, lane: number | null): HTMLElement {
 	const said = taskWord(t, b);
-	return row(`card:${t.id}`, [face(t), said, t.id === task], () => {
-		const c = el("article", "tb-card");
-		c.dataset.task = String(t.id);
-		c.dataset.row = String(t.id);
-		const label = [`#${t.id} ${t.title}`, STATUS[t.status]];
-		if (said) label.push(said.text);
-		label.push(t.assignee ? `@${t.assignee}` : "sin responsable");
-		if (t.priority === "high") label.push(`prioridad ${PRIORITY.high.toLowerCase()}`);
-		c.setAttribute("aria-label", label.join(", "));
-		const title = el("h4", "tb-title");
-		title.append(taskLink(t.projectId, t.id, t.title));
-		const top = el("div", "tb-card-top");
-		top.append(title, menuOf(t));
-		c.classList.toggle("is-open", t.id === task);
-		const line = el("div", "tb-card-line");
-		if (said) line.append(wordEl(said));
-		line.append(t.assignee ? who(t.assignee) : el("span", "tb-nobody", "sin responsable"));
-		if (t.priority === "high") line.append(el("span", "tb-prio", "↑ Alta"));
-		line.append(idEl(t.id));
-		c.append(top, line);
-		return c;
-	});
+	const parent =
+		t.parentId !== null && t.parentId !== lane ? (b.tasks.get(t.parentId) ?? null) : null;
+	return row(
+		`card:${t.id}`,
+		[face(t), said, t.id === task, parent && [parent.id, parent.title, parent.type], t.progress],
+		() => {
+			const c = el("article", "tb-card");
+			c.dataset.task = String(t.id);
+			c.dataset.row = String(t.id);
+			const label = [`${TYPE[t.type]} #${t.id} ${t.title}`, STATUS[t.status]];
+			if (said) label.push(said.text);
+			label.push(t.assignee ? `@${t.assignee}` : "sin responsable");
+			if (t.priority === "high") label.push(`prioridad ${PRIORITY.high.toLowerCase()}`);
+			const far = progressText(t.progress);
+			if (far) label.push(far.label);
+			if (t.progress?.openBugs) label.push(bugsLabel(t.progress.openBugs));
+			if (parent) label.push(`dentro de ${TYPE[parent.type].toLowerCase()} ${parent.title}`);
+			c.setAttribute("aria-label", label.join(", "));
+			const title = el("h4", "tb-title");
+			title.append(typeMark(t.type), taskLink(t.projectId, t.id, t.title));
+			const top = el("div", "tb-card-top");
+			top.append(title, menuOf(t));
+			c.classList.toggle("is-open", t.id === task);
+			c.append(top);
+			if (parent) {
+				const where = el("p", "tb-card-parent");
+				where.append(typeMark(parent.type), el("span", undefined, parent.title));
+				c.append(where);
+			}
+			const line = el("div", "tb-card-line");
+			if (said) line.append(wordEl(said));
+			line.append(t.assignee ? who(t.assignee) : el("span", "tb-nobody", "sin responsable"));
+			if (t.priority === "high") line.append(el("span", "tb-prio", "↑ Alta"));
+			line.append(...signals(t, false), idEl(t.id));
+			c.append(line);
+			return c;
+		},
+	);
 }
 
 // ── «Te esperan» ────────────────────────────────────────────────────────────
@@ -633,7 +673,7 @@ const WAIT_ACTION: Record<WaitItem["kind"], string> = {
 
 function waitRow(w: WaitItem, b: Board): HTMLElement {
 	const t = w.task;
-	const goal = goalIds(b).has(t.id);
+	const goal = epicIds(b).has(t.id);
 	const key = waitKey(w);
 	const limit = w.budget === "task" ? t.taskBudget?.limit : t.budget?.limit;
 	return row(key, [t.title, t.assignee, goal, w.activity?.agent, limit], () => {
@@ -641,7 +681,7 @@ function waitRow(w: WaitItem, b: Board): HTMLElement {
 		li.dataset.row = key;
 		const text = el("div", "tb-wait-text");
 		const title = el("p", "tb-wait-task");
-		title.append(goal ? "◆ " : "", taskLink(t.projectId, t.id, t.title), " ", idEl(t.id));
+		title.append(typeMark(t.type), taskLink(t.projectId, t.id, t.title), " ", idEl(t.id));
 		const sub = el("p", "tb-wait-sub");
 		const agent = w.activity?.agent ?? "";
 		if (w.kind === "question") sub.append(who(agent), " te hizo una pregunta");
@@ -651,7 +691,7 @@ function waitRow(w: WaitItem, b: Board): HTMLElement {
 			else sub.append("está en revisión · nadie más la revisa");
 		else
 			sub.append(
-				`se gastaron los ${limit ?? ""} pedidos ${goal && w.budget === "goal" ? "del objetivo" : "de la tarea"}`,
+				`se gastaron los ${limit ?? ""} pedidos ${w.budget === "goal" ? (goal ? "de la épica" : "de la raíz") : "de la tarea"}`,
 			);
 		text.append(title, sub);
 		const label = WAIT_ACTION[w.kind];

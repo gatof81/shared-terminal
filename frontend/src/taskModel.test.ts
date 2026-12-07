@@ -24,17 +24,22 @@ import {
 	childrenOf,
 	countText,
 	declaredBy,
+	epicIds,
 	eventText,
 	flags,
 	joined,
 	lanes,
 	newest,
+	pathOf,
 	progress,
+	progressText,
 	prUrl,
 	reread,
 	summaryText,
+	TYPE,
 	taskWord,
 	topicGoal,
+	typeNoun,
 	waitCount,
 	waitingItems,
 	when,
@@ -53,6 +58,10 @@ function task(id: number, t: Partial<AcpTask> = {}): AcpTask {
 		id,
 		projectId: "p",
 		parentId: null,
+		// A root is its own root; a child of a root, under it (deeper ones say theirs).
+		rootId: t.rootId ?? t.parentId ?? id,
+		// What the v45 migration made of the old shapes: a goal is an epic.
+		type: t.type ?? (t.parentId == null && t.originKey ? "epic" : "task"),
 		title: `T${id}`,
 		description: "",
 		assignee: null,
@@ -73,6 +82,9 @@ function task(id: number, t: Partial<AcpTask> = {}): AcpTask {
 		updatedAt: "2026-10-31T09:00:00.000Z",
 		doneAt: t.status === "done" ? `2026-10-31T09:${String(id).padStart(2, "0")}:00.000Z` : null,
 		doneBy: null,
+		resolution: t.status === "done" ? "done" : null,
+		duplicateOf: null,
+		archivedAt: null,
 		links: [],
 		activity: [],
 		contradiction: null,
@@ -151,17 +163,24 @@ describe("lanes", () => {
 		expect(lanes(b)[1]!.tasks.map((t) => t.id)).toEqual([30, 31]);
 	});
 
-	it("a root with tasks under it is a goal without an origin; one alone is a loose task", () => {
-		const b = board(task(1), task(2), task(3, { parentId: 2 }));
+	it("an epic holds every descendant, flattened; any other root goes, with what is under it, to «Sin épica»", () => {
+		const b = board(
+			task(1),
+			task(2, { type: "epic" }),
+			task(3, { parentId: 2, type: "story" }),
+			task(4, { parentId: 3, rootId: 2 }),
+			task(5, { type: "story" }),
+			task(6, { parentId: 5 }),
+		);
 		expect(lanes(b).map((l) => [l.goalId, l.tasks.map((t) => t.id)])).toEqual([
-			[2, [3]],
-			[null, [1]],
+			[2, [3, 4]],
+			[null, [1, 5, 6]],
 		]);
 	});
 
-	it("a goal that is not on a page read yet still holds its tasks", () => {
+	it("an element whose root is not an epic read is in «Sin épica» (a page carries its ancestors)", () => {
 		const b = board(task(3, { parentId: 2, status: "done" }));
-		expect(lanes(b)).toMatchObject([{ goalId: 2, goal: null, finished: true }]);
+		expect(lanes(b)).toMatchObject([{ goalId: null, goal: null }]);
 	});
 
 	it("a done goal with open tasks under it stays among the ones in course", () => {
@@ -189,27 +208,37 @@ describe("counts never claim what was not read", () => {
 		task(2, { parentId: 1, status: "done" }),
 		task(3, { parentId: 1 }),
 	];
-	it("«1/2 terminadas» only with every page here", () => {
-		const b = board(...tasks);
-		expect(progress(b, [tasks[1]!, tasks[2]!])).toEqual({
-			text: "1/2 terminadas",
-			done: 1,
-			total: 2,
+	it("progress is the backend's (over every leaf, done ones of other pages too), never a count of the pages", () => {
+		const p = {
+			total: 8,
+			done: 3,
+			doing: 2,
+			blocked: 1,
+			openBugs: 2,
+			awaitingOwner: 1,
+			requestsUsed: 12,
+		};
+		expect(progress(task(1, { type: "epic", progress: p }))).toEqual({
+			text: "3 de 8 terminadas",
+			done: 3,
+			total: 8,
 		});
+		// A frame before the first read carries none: nothing is said.
+		expect(progress(tasks[0]!)).toEqual({ text: "", done: 0, total: null });
+		expect(progressText(p)).toEqual({
+			short: "3 de 8",
+			text: "3 de 8 · 2 en curso · 1 bloqueada",
+			label: "3 de 8 terminadas, 2 en curso, 1 bloqueada",
+		});
+		expect(progressText({ ...p, total: 0 })).toBeNull();
 		const more = boardOf(page(tasks, { nextDone: "2026-10-31T09:02:00.000Z~2" }));
-		expect(progress(more, [tasks[1]!, tasks[2]!])).toMatchObject({
-			text: "1 sin terminar",
-			total: null,
-		});
 		expect(countText(more, "done", 1)).toBe("1+");
 		expect(countText(more, "todo", 1)).toBe("1");
 	});
 	it("the line under the title", () => {
-		expect(boardSub(board(...tasks))).toBe("1 objetivo · 1 tarea abierta");
-		expect(boardSub(board(task(1)))).toBe("1 tarea abierta");
-		expect(boardSub(boardOf(page(tasks, { nextOpen: 3 })))).toBe(
-			"1+ objetivos · 1+ tareas abiertas",
-		);
+		expect(boardSub(board(...tasks))).toBe("1 épica · 1 abierta");
+		expect(boardSub(board(task(1)))).toBe("1 abierta");
+		expect(boardSub(boardOf(page(tasks, { nextOpen: 3 })))).toBe("1+ épicas · 1+ abiertas");
 	});
 });
 
@@ -425,19 +454,21 @@ describe("what a card says", () => {
 			spent: true,
 		});
 		expect(budgetText({ used: 1, limit: null })).toBeNull();
-		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 2 })).toEqual({
+		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 2, archived: 0 })).toEqual({
 			text: "2 esperan tu aprobación",
 			warn: true,
 		});
-		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 0 })).toEqual({
+		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 0, archived: 0 })).toEqual({
 			text: "9 abiertas · 1 bloqueada",
 			warn: false,
 		});
-		expect(summaryText({ open: 1, blocked: 0, awaitingOwner: 0 })).toEqual({
+		expect(summaryText({ open: 1, blocked: 0, awaitingOwner: 0, archived: 0 })).toEqual({
 			text: "1 abierta",
 			warn: false,
 		});
-		expect(summaryText({ open: 0, blocked: 0, awaitingOwner: 0 }).text).toBe("Sin tareas abiertas");
+		expect(summaryText({ open: 0, blocked: 0, awaitingOwner: 0, archived: 0 }).text).toBe(
+			"Sin tareas abiertas",
+		);
 	});
 
 	it("a time of another day says the day", () => {
@@ -456,7 +487,9 @@ describe("a task's detail", () => {
 		at: "2026-10-31T10:00:00.000Z",
 	});
 	const said = (e: TaskEvent, goal = false) => {
-		const { who, text } = eventText(e, goal);
+		const { who, text } = eventText(e, goal ? "epic" : "task", (id) =>
+			id === 3 ? "Pantallas" : null,
+		);
 		return who ? `${who} ${text}` : text;
 	};
 
@@ -464,7 +497,7 @@ describe("a task's detail", () => {
 		expect(said(ev("arq", "created", { assignee: "dev" }))).toBe(
 			"@arq creó la tarea y la asignó a @dev",
 		);
-		expect(said(ev("arq", "created", { assignee: null }), true)).toBe("@arq creó el objetivo");
+		expect(said(ev("arq", "created", { assignee: null }), true)).toBe("@arq creó la épica");
 		expect(said(ev("dev", "status", { status: ["todo", "review"] }))).toBe(
 			"@dev movió a En revisión",
 		);
@@ -612,8 +645,23 @@ describe("Tablero B: one word per card (STA-15)", () => {
 		// 10 over 11.
 		expect(word(task(1, { status: "doing", links: [ext] }))).toBe("espera algo externo");
 		expect(word(task(1, { status: "doing" }))).toBe("sin actividad");
-		// A goal in course with nothing of its own running: its tasks say it.
-		expect(word(task(1, { status: "doing" }), task(2, { parentId: 1 }))).toBeNull();
+		// An epic (or any parent) in course with nothing of its own running: what it contains says it.
+		expect(word(task(1, { status: "doing", type: "epic" }), task(2, { parentId: 1 }))).toBeNull();
+		const p = {
+			total: 2,
+			done: 0,
+			doing: 1,
+			blocked: 0,
+			openBugs: 0,
+			awaitingOwner: 0,
+			requestsUsed: 0,
+		};
+		expect(word(task(1, { status: "doing", type: "story", progress: p }))).toBeNull();
+		// Closed another way than done: said, muted.
+		expect(word(task(1, { status: "done", resolution: "wontdo" }))).toBe("no se hace");
+		expect(word(task(1, { status: "done", resolution: "duplicate", duplicateOf: 12 }))).toBe(
+			"duplicada de #12",
+		);
 	});
 
 	it("the two collisions of §1.2", () => {
@@ -707,5 +755,78 @@ describe("Tablero B: «Te esperan»", () => {
 		expect(waitCount(board(t), 1)).toBe("1");
 		expect(waitCount(boardOf(page([t], { nextOpen: 50 })), 1)).toBe("1+");
 		expect(waitCount(boardOf(page([t], { nextDone: "x~1" })), 1)).toBe("1");
+	});
+});
+
+describe("hierarchy (Etapa 5E, #1022)", () => {
+	const ev = (actor: string, kind: string, data: Record<string, unknown> | null): TaskEvent => ({
+		id: 1,
+		actor,
+		kind,
+		data,
+		at: "2026-10-31T10:00:00.000Z",
+	});
+	const titles = (id: number) => ({ 3: "Pantallas", 20: "Login con OAuth" })[id] ?? null;
+	const said = (e: TaskEvent, type: "epic" | "story" | "task" | "bug" = "task") => {
+		const { who, text } = eventText(e, type, titles);
+		return who ? `${who} ${text}` : text;
+	};
+
+	it("a page's ancestors are on the board; the path of an element, root first", () => {
+		const b = boardOf(
+			page([task(30, { parentId: 21, rootId: 20 })], {
+				ancestors: [task(20, { type: "epic" }), task(21, { parentId: 20, type: "story" })],
+			}),
+		);
+		expect([...b.tasks.keys()].sort()).toEqual([20, 21, 30]);
+		expect(pathOf(b, b.tasks.get(30)!).map((t) => t.id)).toEqual([20, 21]);
+		expect(pathOf(b, b.tasks.get(20)!)).toEqual([]);
+		expect([...epicIds(b)]).toEqual([20]);
+	});
+
+	it("a frame keeps the progress the last read brought (frames carry none)", () => {
+		const p = {
+			total: 2,
+			done: 1,
+			doing: 0,
+			blocked: 0,
+			openBugs: 0,
+			awaitingOwner: 0,
+			requestsUsed: 3,
+		};
+		const b = board(task(1, { type: "epic", progress: p }));
+		const { progress: _drop, ...frame } = task(1, { type: "epic", version: 2, title: "Otro" });
+		const next = applyTask(b, frame as AcpTask);
+		expect(next.tasks.get(1)).toMatchObject({ title: "Otro", progress: p });
+	});
+
+	it("the new history in words: moved, retyped, closed another way, relations, archived", () => {
+		expect(said(ev("arq", "reparented", { parentId: [3, 20] }))).toBe(
+			"@arq la movió de «Pantallas» a «Login con OAuth»",
+		);
+		expect(said(ev("owner", "reparented", { parentId: [3, null] }), "bug")).toBe(
+			"Vos lo moviste de «Pantallas» a sin padre",
+		);
+		expect(said(ev("arq", "type-changed", { type: ["task", "story"] }))).toBe(
+			"@arq cambió el tipo de Tarea a Historia",
+		);
+		expect(said(ev("qa", "resolution", { resolution: [null, "wontdo"] }))).toBe(
+			"@qa la cerró: no se hace",
+		);
+		expect(
+			said(ev("qa", "resolution", { resolution: [null, "duplicate"], duplicateOf: [null, 12] })),
+		).toBe("@qa la cerró: duplicada de #12");
+		expect(said(ev("dev", "link", { kind: "dep", ref: "23" }))).toBe(
+			"@dev la marcó bloqueada por #23",
+		);
+		expect(said(ev("dev", "link", { kind: "relates", ref: "30" }))).toBe(
+			"@dev la marcó relacionada con #30",
+		);
+		expect(said(ev("owner", "unlink", { kind: "relates", ref: "30" }))).toBe(
+			"Vos quitaste la relación «relacionada con #30»",
+		);
+		expect(said(ev("owner", "archived", {}), "epic")).toBe("Vos archivaste la épica");
+		expect(typeNoun("bug")).toBe("el bug");
+		expect(TYPE.story).toBe("Historia");
 	});
 });

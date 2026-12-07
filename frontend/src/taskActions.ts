@@ -24,17 +24,7 @@ import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
 import { agentState, railAgents, topicTitle } from "./projectRail.js";
 import { navigateProject, readProjectRoute } from "./router.js";
-import {
-	type Board,
-	budgetText,
-	COLUMNS,
-	childrenOf,
-	eventText,
-	goalIds,
-	PRIORITY,
-	STATUS,
-	when,
-} from "./taskModel.js";
+import { type Board, budgetText, COLUMNS, eventText, PRIORITY, STATUS, when } from "./taskModel.js";
 import { linesOf, who } from "./taskParts.js";
 import { awaitTask, boardNow, rereadTask } from "./taskStore.js";
 import { button, el } from "./ui.js";
@@ -124,7 +114,9 @@ async function write(
 		if (e.status === 409 && e.code === "stale" && e.body?.task) {
 			const now = answer.take(e.body.task);
 			const last = e.body.lastEvent;
-			const said = last ? eventText(last, isGoal(now)) : null;
+			const said = last
+				? eventText(last, now.type, (id) => boardNow(now.projectId)?.tasks.get(id)?.title ?? null)
+				: null;
 			conflicts.set(t.id, {
 				what: said ? (said.who ? `${said.who} ${said.text}` : said.text) : null,
 				tried: label,
@@ -149,6 +141,19 @@ async function write(
 					action: { label: "Ver", run: () => navigateProject(route) },
 				});
 		} else if (e.status === 404) showToast(`La tarea #${t.id} ya no existe.`, true);
+		else if (e.code === "open-children") {
+			const n = (e.body as { children?: unknown[] } | undefined)?.children?.length ?? 0;
+			showToast(
+				`No se puede terminar #${t.id}: tiene ${n} ${n === 1 ? "elemento abierto" : "elementos abiertos"} adentro. Cerralos, descartalos o movelos antes.`,
+				true,
+			);
+		} else if (e.code === "parent-done")
+			showToast(
+				`No se aplicó «${label}»: el padre de #${t.id} está terminado. Reabrilo primero.`,
+				true,
+			);
+		else if (e.code === "archived")
+			showToast(`No se aplicó «${label}»: la épica #${t.id} está archivada.`, true);
 		else if (e.code === "not-in-project")
 			showToast(`@${e.body?.agent ?? "ese agente"} ya no está en el proyecto.`, true);
 		else if (e.status && e.status < 500)
@@ -178,8 +183,9 @@ function boardOfTask(t: AcpTask): Board {
 	return boardNow(t.projectId) ?? { tasks: new Map([[t.id, t]]), nextOpen: null, nextDone: null };
 }
 
+/** An epic: a root with the root's own menu (coordinator, budget). */
 function isGoal(t: AcpTask): boolean {
-	return t.parentId === null && goalIds(boardOfTask(t)).has(t.id);
+	return t.type === "epic";
 }
 
 // ── Move, approve ───────────────────────────────────────────────────────────
@@ -192,26 +198,19 @@ export async function moveTask(t: AcpTask, to: TaskStatus): Promise<void> {
 	if (t.status === to) return;
 	const approving = to === "done" && t.status === "review";
 	if (to === "done") {
-		const b = boardOfTask(t);
 		const live = linesOf(t).filter((l) => l.kind !== "uncertain");
-		const open = isGoal(t) ? childrenOf(b, t.id).filter((c) => c.status !== "done").length : 0;
+		// Open descendants: the server refuses (409 `open-children`) and says how many.
 		const said: string[] = [];
 		if (live.length)
 			said.push(
 				`Ahora: ${live.map((l) => l.text).join("; ")}.`,
 				"Marcarla Terminado no detiene nada. El tablero va a mostrar la contradicción hasta que eso termine o se cierre.",
 			);
-		if (open)
-			said.push(
-				`Tiene ${open} ${open === 1 ? "tarea sin terminar, que queda como está" : "tareas sin terminar, que quedan como están"}; podés ${open === 1 ? "moverla" : "moverlas"} después.`,
-			);
 		if (said.length) {
 			const ok = await confirmDialog({
-				title: live.length
-					? "¿Marcar Terminado con trabajo activo?"
-					: "¿Dar el objetivo por terminado?",
+				title: "¿Marcar Terminado con trabajo activo?",
 				message: said.join("\n\n"),
-				confirmLabel: live.length ? "Marcar Terminado igual" : "Terminar el objetivo",
+				confirmLabel: "Marcar Terminado igual",
 				cancelLabel: "Cancelar",
 			}).catch(() => false);
 			if (!ok) return;
@@ -461,7 +460,7 @@ export function openCoordinator(t: AcpTask): void {
 		el(
 			"p",
 			"tb-dialog-small",
-			"El coordinador crea y asigna las tareas del objetivo y puede aprobarlas. El anterior deja de poder hacerlo; lo que tenga en curso sigue. Nadie recibe un mensaje.",
+			"El coordinador crea y asigna los elementos de la épica y puede aprobarlos. El anterior deja de poder hacerlo; lo que tenga en curso sigue. Nadie recibe un mensaje.",
 		),
 	);
 	c.ok.addEventListener("click", () => {
@@ -499,7 +498,7 @@ const ADD: Record<"goal" | "task", readonly number[]> = {
  */
 export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 	const isGoalScope = scope === "goal";
-	const what = isGoalScope ? "del objetivo" : "de la tarea";
+	const what = isGoalScope ? (t.type === "epic" ? "de la épica" : "de la raíz") : "de la tarea";
 	let now = t;
 	let add: number | null = null;
 	/** The limit was read again (or could not be): until then nothing is sent. */
@@ -642,7 +641,7 @@ export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
 function crossed(t: AcpTask, scope: "goal" | "task"): HTMLElement[] {
 	const b = boardOfTask(t);
 	if (scope === "task") {
-		const root = t.parentId === null ? t : b.tasks.get(t.parentId);
+		const root = t.parentId === null ? t : b.tasks.get(t.rootId);
 		const spent = root && budgetText(root.budget);
 		return root && spent?.spent && root.budget
 			? [
@@ -652,7 +651,8 @@ function crossed(t: AcpTask, scope: "goal" | "task"): HTMLElement[] {
 				]
 			: [];
 	}
-	const capped = [t, ...childrenOf(b, t.id)].filter((x) => x.taskBudget?.exhausted);
+	// Everything under the root spends its budget, however deep.
+	const capped = [...b.tasks.values()].filter((x) => x.rootId === t.id && x.taskBudget?.exhausted);
 	if (!capped.length) return [];
 	return [
 		warnBox(

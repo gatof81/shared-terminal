@@ -20,6 +20,7 @@ import {
 	applyWorks,
 	type Board,
 	boardOf,
+	pathOf,
 	reread,
 } from "./taskModel.js";
 
@@ -255,22 +256,79 @@ function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 			return;
 		case "task": {
 			const t = ev.task;
-			if (t.projectId === s.projectId) apply((b) => applyTask(b, t));
+			if (t.projectId !== s.projectId) return;
+			const prev = s.board?.tasks.get(t.id);
+			apply((b) => applyTask(b, t));
+			// The structure changed (a new element, a move, another type): where
+			// rows go and every progress above them come from a read, not a guess.
+			if (!prev || prev.parentId !== t.parentId || prev.type !== t.type) structureChanged();
+			else if (
+				prev.status !== t.status ||
+				prev.blockedReason !== t.blockedReason ||
+				prev.reviewer !== t.reviewer
+			)
+				above(t.id);
 			return;
 		}
 		case "message": {
 			const m = ev.message;
 			apply((b) => applyMessage(b, m));
+			// What waits for the person under a parent (an interruption) counts in its progress.
+			if (m.task_id !== null && m.task_id !== undefined && m.state === "uncertain")
+				above(m.task_id);
 			return;
 		}
 		case "question": {
 			const q = ev.question;
 			apply((b) => applyQuestion(b, q));
+			const of = s.board
+				? [...s.board.tasks.values()].find((t) =>
+						(t.activity ?? []).some((a) => a.messageId === q.message_id),
+					)
+				: undefined;
+			if (of) above(of.id);
 			return;
 		}
 		default:
 			return;
 	}
+}
+
+// ── Progress (#1022: computed by the backend, never counted here) ───────────
+
+const ABOVE_MS = 600;
+let aboveDue = new Set<number>();
+let aboveTimer: ReturnType<typeof setTimeout> | null = null;
+let structureTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** A row under parents changed what their progress counts: read them again, once, soon. */
+function above(id: number): void {
+	const b = s.board;
+	const t = b?.tasks.get(id);
+	if (!b || !t || t.parentId === null) return;
+	for (const a of pathOf(b, t)) aboveDue.add(a.id);
+	if (aboveTimer) return;
+	const g = gen;
+	aboveTimer = setTimeout(() => {
+		aboveTimer = null;
+		const ids = [...aboveDue];
+		aboveDue = new Set();
+		if (g !== gen || s.stale) return;
+		// One by one: a handful of rows at most (the depth is 4).
+		void (async () => {
+			for (const a of ids) if (g === gen) await rereadTask(a);
+		})();
+	}, ABOVE_MS);
+}
+
+/** Rows were added or moved: the board's first page is read again (debounced). */
+function structureChanged(): void {
+	if (structureTimer) return;
+	const g = gen;
+	structureTimer = setTimeout(() => {
+		structureTimer = null;
+		if (g === gen) void load();
+	}, ABOVE_MS);
 }
 
 // The rail read its works: which linked ones are active follows it.

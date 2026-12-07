@@ -9,7 +9,7 @@
 import { revealInTopic } from "./acpConversation.js";
 import { onInbox } from "./acpInboxStore.js";
 import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
-import { type AcpTask, type AcpTaskShow, acpTask, type TaskLink } from "./api.js";
+import { type AcpTask, type AcpTaskShow, acpTask, type TaskBrief } from "./api.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
@@ -34,23 +34,30 @@ import {
 	eventText,
 	type Flag,
 	GROUPS,
-	goalIds,
 	joined,
 	newest,
 	PRIORITY,
+	pathOf,
 	prUrl,
 	STATUS,
+	TYPE,
+	taskWord,
 	when,
 } from "./taskModel.js";
 import {
 	activityEl,
 	approveEl,
+	bugsEl,
 	flagEl,
 	kebab,
 	keepFocus,
+	pathEl,
 	prLabel,
+	progressEl,
 	signalsOf,
 	taskLink,
+	typeMark,
+	waitsEl,
 	who,
 } from "./taskParts.js";
 import { boardNow, onTasks, onTaskWritten, tasksNow } from "./taskStore.js";
@@ -198,7 +205,12 @@ async function load(): Promise<void> {
 		if (r.task.projectId !== pid) failed = "missing";
 		else {
 			// An answer to a write that landed meanwhile knows more than this read.
-			shown = { ...r, task: newest(written, r.task) ?? r.task };
+			shown = {
+				...r,
+				ancestors: r.ancestors ?? [],
+				children: r.children ?? [],
+				task: newest(written, r.task) ?? r.task,
+			};
 			failed = "";
 		}
 	} catch (err) {
@@ -230,7 +242,13 @@ watchAcpEvents((ev: AcpLiveEvent) => {
 	if (ev.type === "open") soon();
 	else if (ev.type === "task") {
 		const t = ev.task;
-		if (t.id === id || t.parentId === id || t.id === shown?.task.parentId) soon();
+		if (
+			t.id === id ||
+			t.parentId === id ||
+			shown?.ancestors.some((a) => a.id === t.id) ||
+			shown?.children.some((c) => c.id === t.id)
+		)
+			soon();
 	} else if (ev.type === "message" && ev.message.task_id === id && !onBoard()) soon();
 });
 document.addEventListener("visibilitychange", () => {
@@ -294,14 +312,13 @@ function part(key: string, sig: unknown, build: () => HTMLElement): HTMLElement 
 function render(p: string): void {
 	const t = failed === "missing" ? null : detailTask();
 	const b = family();
-	const goal = t !== null && t.parentId === null && goalIds(b).has(t.id);
-	const parent = t?.parentId ? (b.tasks.get(t.parentId) ?? null) : null;
+	const goal = t?.type === "epic";
 	const fromTopic = opener === "topic" && depth() > 0;
 	const where = fromTopic ? "Volver a la conversación" : "Volver al tablero";
 	back.href = projectRouteHash({ projectId: p, page: "tasks" });
 	back.setAttribute("aria-label", where);
 	back.title = where;
-	const said = !t ? "" : goal ? "Objetivo" : parent ? `◆ ${parent.title}` : "Sin objetivo";
+	const said = !t ? "" : TYPE[t.type];
 	if (crumb.textContent !== said) crumb.textContent = said;
 	crumb.title = said;
 	menuBtn.hidden = !t;
@@ -338,16 +355,27 @@ function render(p: string): void {
 				}),
 			);
 	} else {
-		const heading = `#${t.id} ${goal ? "◆ " : ""}${t.title}`;
+		const heading = `${t.type} #${t.id} ${t.title}`;
 		if (titleEl.dataset.said !== heading) {
 			titleEl.dataset.said = heading;
-			titleEl.replaceChildren(el("span", "tb-id", `#${t.id}`), ` ${goal ? "◆ " : ""}${t.title}`);
+			titleEl.replaceChildren(typeMark(t.type), el("span", "tb-id", `#${t.id}`), ` ${t.title}`);
 		}
 		const stamp = shown && declaredBy(shown.events);
+		// The path (§6.1): the detail's read has it whole; before it, what the board knows.
+		const path = shown?.task.id === t.id ? shown.ancestors : pathOf(b, t);
 		parts.push(
 			...conflict(t),
+			...(path.length
+				? [
+						part(
+							"path",
+							path.map((a) => [a.id, a.type, a.title]),
+							() => pathEl(p, path),
+						),
+					]
+				: []),
 			titleEl,
-			part("state", [t.status, stamp, isBusy(t.id)], () => {
+			part("state", [t.status, t.resolution, t.duplicateOf, stamp, isBusy(t.id)], () => {
 				const box = el("div", "tb-detail-state");
 				const pill = button(STATUS[t.status], `tb-decl is-${t.status}`, () => {
 					const now = detailTask();
@@ -360,6 +388,14 @@ function render(p: string): void {
 				caret.setAttribute("aria-hidden", "true");
 				pill.append(" ", caret);
 				box.append(pill);
+				// Closed another way (§6.6): «Terminado · no se hace» / «· duplicada de #12».
+				if (t.status === "done" && t.resolution === "wontdo")
+					box.append(el("span", "tb-detail-stamp", "no se hace"));
+				else if (t.status === "done" && t.resolution === "duplicate" && t.duplicateOf !== null) {
+					const dup = el("span", "tb-detail-stamp");
+					dup.append("duplicada de ", taskLink(p, t.duplicateOf, `#${t.duplicateOf}`));
+					box.append(dup);
+				}
 				if (stamp)
 					box.append(
 						el(
@@ -397,21 +433,25 @@ function render(p: string): void {
 		const before = t.previousRunActive ?? [];
 		if (!goal || contra || signals.lines.length || before.length)
 			parts.push(now(p, contra, signals.lines, before));
-		parts.push(fields(p, t, goal, parent));
-		if (goal) {
+		parts.push(fields(p, t, goal, b));
+		if (t.parentId === null) {
 			const spent = budget(t);
 			if (spent) parts.push(spent);
-			parts.push(children(p, t, b));
 		}
+		// «Contiene» (§6.4): what has children, and the types that hold them (a bug never does).
+		if (t.type !== "bug" && (goal || t.type === "story" || t.progress || shown?.children.length))
+			parts.push(children(p, t, b));
+		const rel = relations(p);
+		if (rel) parts.push(rel);
 		if (t.description)
 			parts.push(
 				part("desc", t.description, () =>
 					section("Descripción", el("div", "tb-desc", t.description)),
 				),
 			);
-		const links = linksSection(p, t, parent, b);
+		const links = linksSection(p, t, b.tasks.get(t.rootId) ?? null);
 		if (links) parts.push(links);
-		parts.push(history_(goal));
+		parts.push(history_(t.type, b));
 		if (tasksNow().stale)
 			parts.push(
 				part("stale", 0, () =>
@@ -550,17 +590,20 @@ function leadsTo(p: string, l: ActivityLine): { label: string; run: () => void }
 	return null;
 }
 
-function fields(p: string, t: AcpTask, goal: boolean, parent: AcpTask | null): HTMLElement {
+function fields(p: string, t: AcpTask, goal: boolean, b: Board): HTMLElement {
+	const root = t.parentId === null ? t : (b.tasks.get(t.rootId) ?? null);
 	const sig = [
+		t.type,
 		t.assignee,
 		t.reviewer,
 		t.priority,
 		t.coordinator,
 		goal,
-		parent && [parent.id, parent.title, parent.coordinator],
+		root && [root.id, root.coordinator],
 		t.parentId,
 		t.taskBudget,
 		t.budget,
+		t.progress?.requestsUsed,
 	];
 	return part("fields", sig, () => {
 		const dl = el("dl", "tb-fields");
@@ -570,16 +613,18 @@ function fields(p: string, t: AcpTask, goal: boolean, parent: AcpTask | null): H
 			dl.append(el("dt", undefined, k), dd);
 		};
 		const nobody = () => el("span", "tb-detail-note", "nadie");
-		if (!goal) {
-			add(
-				"Responsable",
-				t.assignee ? who(t.assignee) : nobody(),
-				act(t.assignee ? "Reasignar" : "Asignar", "tb-link", "assign", openReassign),
-			);
-			add("Revisa", t.reviewer ? who(t.reviewer) : "vos");
-		}
-		const coordinator = goal || t.parentId === null ? t.coordinator : parent?.coordinator;
-		if (goal)
+		const kind = el("span", "tb-type-name");
+		kind.append(typeMark(t.type), TYPE[t.type]);
+		add("Tipo", kind);
+		// An epic or a story has an assignee too: it runs what it contains (#1022).
+		add(
+			"Responsable",
+			t.assignee ? who(t.assignee) : nobody(),
+			act(t.assignee ? "Reasignar" : "Asignar", "tb-link", "assign", openReassign),
+		);
+		if (!goal) add("Revisa", t.reviewer ? who(t.reviewer) : "vos");
+		const coordinator = root?.coordinator ?? null;
+		if (t.parentId === null)
 			add(
 				"Coordina",
 				coordinator ? who(coordinator) : nobody(),
@@ -595,36 +640,31 @@ function fields(p: string, t: AcpTask, goal: boolean, parent: AcpTask | null): H
 			seg.append(opt);
 		}
 		add("Prioridad", seg);
-		if (!goal)
+		const tb = t.taskBudget;
+		const all = t.progress?.requestsUsed;
+		if (tb && tb.limit !== null)
 			add(
-				"Objetivo",
-				t.parentId === null
-					? el("span", "tb-detail-note", "Sin objetivo")
-					: taskLink(p, t.parentId, `◆ ${parent?.title ?? `#${t.parentId}`}`),
-			);
-		const b = t.taskBudget;
-		if (b && b.limit !== null)
-			add(
-				goal ? "Pedidos propios" : "Pedidos",
+				"Pedidos",
 				el(
 					"span",
-					b.exhausted ? "tb-alert" : "tb-detail-note",
-					`${b.used} de ${b.limit}${goal ? " fuera de sus tareas" : " de esta tarea"}`,
+					tb.exhausted ? "tb-alert" : "tb-detail-note",
+					`${tb.used} de ${tb.limit} propios${all !== undefined && all !== tb.used ? ` · ${all} en todo lo que contiene` : ""}`,
 				),
 				act("Ampliar", "tb-link", "budget-task", (now) => openBudget(now, "task")),
 			);
-		const root = t.budget;
-		if (!goal && t.parentId === null && root?.exhausted)
+		const rb = t.budget;
+		if (!goal && t.parentId === null && rb?.exhausted)
 			add(
 				"Tope de raíz",
-				el("span", "tb-alert", `${root.used} de ${root.limit}`),
+				el("span", "tb-alert", `${rb.used} de ${rb.limit}`),
 				act("Ampliar", "tb-link", "budget-goal", (now) => openBudget(now, "goal")),
 			);
+		void p;
 		return section("Datos", dl);
 	});
 }
 
-/** A goal's budget of agent requests. */
+/** A root's budget of agent requests (everything under it spends it). */
 function budget(t: AcpTask): HTMLElement | null {
 	const b = t.budget;
 	if (!b || b.limit === null) return null;
@@ -651,47 +691,138 @@ function budget(t: AcpTask): HTMLElement | null {
 	});
 }
 
-/** A goal's tasks, in the order one supervises. */
+/** Folded done children: opened here, kept while the tab lives. */
+let doneOpen = false;
+
+/**
+ * «Contiene» (§6.4): its direct children in the order one supervises, the
+ * done ones folded; progress and open bugs on top (the backend's, over all
+ * its leaves). A child with children is not unfolded here: its title opens it.
+ */
 function children(p: string, t: AcpTask, b: Board): HTMLElement {
 	const list = childrenOf(b, t.id);
-	const done = list.filter((c) => c.status === "done").length;
-	// All of them are here once this read answered (a goal's read has every task).
-	const far = shown ? `${done}/${list.length} terminadas` : "";
-	const sorted = GROUPS.flatMap((s) => list.filter((c) => c.status === s));
-	const sig = sorted.map((c) => [
+	const open = GROUPS.filter((s) => s !== "done").flatMap((s) =>
+		list.filter((c) => c.status === s),
+	);
+	const done = list.filter((c) => c.status === "done");
+	const row = (c: AcpTask) => [
 		c.id,
+		c.type,
 		c.title,
 		c.status,
+		c.resolution,
 		c.assignee,
-		c.blockedReason !== null,
-		c.contradiction,
-	]);
-	return part("children", [sig, far], () => {
+		taskWord(c, b)?.text,
+		c.progress?.done,
+		c.progress?.total,
+		c.progress?.openBugs,
+	];
+	return part("children", [open.map(row), done.map(row), doneOpen, t.progress], () => {
 		const ul = el("ul", "tb-children");
-		for (const c of sorted) {
+		const item = (c: AcpTask) => {
 			const li = el("li", "tb-child");
 			const main = el("span", "tb-child-main");
-			main.append(taskLink(p, c.id, c.title));
+			main.append(typeMark(c.type), taskLink(p, c.id, c.title));
+			const w = taskWord(c, b);
+			if (w) main.append(" ", el("span", `chip bare tone-${w.tone} tb-word`, w.text));
 			if (c.assignee) main.append(" ", who(c.assignee));
-			if (c.blockedReason && c.status !== "done")
-				main.append(" ", el("span", "tb-alert", "bloqueada"));
-			if (c.contradiction) main.append(" ", el("span", "tb-warn", "con actividad"));
+			const far = progressEl(c.progress, false, false);
+			if (far) main.append(" ", far);
+			const bugs = bugsEl(c.progress?.openBugs);
+			if (bugs) main.append(" ", bugs);
 			li.append(main, el("span", "tb-child-status", STATUS[c.status]));
+			return li;
+		};
+		for (const c of open) ul.append(item(c));
+		if (done.length) {
+			const li = el("li", "tb-child-fold");
+			const toggle = button(
+				`${done.length} ${done.length === 1 ? "terminada" : "terminadas"}`,
+				"tb-link",
+				() => {
+					doneOpen = !doneOpen;
+					paint();
+				},
+			);
+			toggle.setAttribute("aria-expanded", String(doneOpen));
+			toggle.dataset.focus = "done-fold";
+			li.append(toggle);
 			ul.append(li);
+			if (doneOpen) for (const c of done) ul.append(item(c));
 		}
-		const none = sorted.length ? null : el("p", "tb-detail-note", "Todavía no tiene tareas.");
-		return small(section("Tareas", sorted.length ? ul : null, none), far);
+		const none = list.length ? null : el("p", "tb-detail-note", "Todavía no contiene nada.");
+		const head = el("div", "tb-contains-head");
+		const far = progressEl(t.progress, true);
+		if (far) head.append(far);
+		const bugs = bugsEl(t.progress?.openBugs);
+		if (bugs) head.append(bugs);
+		const waits = waitsEl(t.progress?.awaitingOwner);
+		if (waits) head.append(waits);
+		const s = section(
+			`Contiene (${list.length})`,
+			head.childNodes.length ? head : null,
+			list.length ? ul : null,
+			none,
+		);
+		return s;
+	});
+}
+
+/** «Relaciones» (§6.5): one list per kind, only those with something; from the detail's read. */
+function relations(p: string): HTMLElement | null {
+	const r = shown?.relations;
+	if (!r) return null;
+	const kinds: Array<[string, TaskBrief[]]> = [
+		["Bloqueada por", r.blockedBy],
+		["Bloquea", r.blocks],
+		["Relacionada con", r.relates],
+		["Duplicada de", r.duplicates],
+		["Duplicadas", r.duplicatedBy],
+	];
+	if (!kinds.some(([, xs]) => xs.length)) return null;
+	return part("relations", kinds, () => {
+		const box = el("div", "tb-relations");
+		for (const [label, xs] of kinds) {
+			if (!xs.length) continue;
+			const ul = el("ul", "tb-children");
+			ul.setAttribute("aria-label", label);
+			for (const x of xs) {
+				const li = el("li", "tb-child");
+				const main = el("span", "tb-child-main");
+				main.append(typeMark(x.type), taskLink(p, x.id, `#${x.id} ${x.title}`));
+				// A dependency closed in any way is resolved (#1022): said, muted.
+				const resolved = label === "Bloqueada por" && x.status === "done";
+				li.classList.toggle("is-resolved", resolved);
+				li.append(
+					main,
+					el(
+						"span",
+						"tb-child-status",
+						resolved
+							? "resuelta"
+							: x.status === "done" && x.resolution === "wontdo"
+								? "no se hace"
+								: STATUS[x.status],
+					),
+				);
+				ul.append(li);
+			}
+			box.append(el("h4", "tb-rel-h", label), ul);
+		}
+		return section("Relaciones", box);
 	});
 }
 
 // ── Links ───────────────────────────────────────────────────────────────────
 
-function linksSection(p: string, t: AcpTask, parent: AcpTask | null, b: Board): HTMLElement | null {
+function linksSection(p: string, t: AcpTask, root: AcpTask | null): HTMLElement | null {
 	const topic = t.conversationId;
-	const origin = t.originMessageId ?? parent?.originMessageId ?? null;
+	// The person's request it comes from: its own, or its root's (the epic made for it).
+	const origin = t.originMessageId ?? root?.originMessageId ?? null;
 	const title = topic ? topicTitle(topic) : null;
 	const works = new Map(railWorks().map((w) => [w.id, w]));
-	const links = (t.links ?? []).filter((l) => l.kind !== "external");
+	// Links between elements are «Relaciones»: here only work, PR and topic.
+	const links = (t.links ?? []).filter((l) => l.kind === "work" || l.kind === "pr");
 	if (!topic && !links.length) return null;
 	const sig = [
 		topic,
@@ -701,7 +832,6 @@ function linksSection(p: string, t: AcpTask, parent: AcpTask | null, b: Board): 
 			l.kind,
 			l.ref,
 			l.kind === "work" ? [works.get(l.ref)?.agent, works.get(l.ref)?.state] : null,
-			l.kind === "dep" ? depOf(t, b, l) : null,
 		]),
 	];
 	return part("links", sig, () => {
@@ -760,27 +890,10 @@ function linksSection(p: string, t: AcpTask, parent: AcpTask | null, b: Board): 
 					li.append(a);
 				}
 				ul.append(li);
-			} else {
-				const d = depOf(t, b, l);
-				const name = el("span");
-				name.append(
-					"Depende de ",
-					taskLink(p, Number(l.ref), `#${l.ref}${d.title ? ` ${d.title}` : ""}`),
-				);
-				ul.append(
-					linkRow("dep", [name, d.status ? ` (${STATUS[d.status].toLowerCase()})` : ""], null),
-				);
 			}
 		}
 		return section("Enlaces", ul);
 	});
-}
-
-function depOf(t: AcpTask, b: Board, l: TaskLink) {
-	const n = Number(l.ref);
-	const on = b.tasks.get(n);
-	const was = t.dependencies?.find((d) => d.taskId === n);
-	return { title: on?.title ?? was?.title ?? null, status: on?.status ?? was?.status ?? null };
 }
 
 function linkRow(
@@ -803,16 +916,16 @@ function linkRow(
 
 // ── History ─────────────────────────────────────────────────────────────────
 
-function history_(goal: boolean): HTMLElement {
+function history_(type: AcpTask["type"], b: Board): HTMLElement {
 	const events = shown ? [...shown.events].reverse() : null;
-	return part("history", [events?.[0]?.id ?? null, events?.length, allHistory, goal], () => {
+	return part("history", [events?.[0]?.id ?? null, events?.length, allHistory, type], () => {
 		if (!events) return section("Historial", el("p", "tb-detail-note", "Cargando…"));
 		const ol = el("ol", "tb-history");
 		for (const e of allHistory ? events : events.slice(0, SHORT_HISTORY)) {
 			const li = el("li");
 			const time = el("time", undefined, when(e.at, Date.now()));
 			time.dateTime = e.at;
-			const { who: by, text } = eventText(e, goal);
+			const { who: by, text } = eventText(e, type, (n) => b.tasks.get(n)?.title ?? null);
 			li.append(time, el("span", undefined, by ? `${by} ${text}` : text));
 			ol.append(li);
 		}

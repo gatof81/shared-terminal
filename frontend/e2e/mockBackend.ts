@@ -208,6 +208,12 @@ export interface MockTask {
 	id: number;
 	projectId: string;
 	parentId: number | null;
+	/** v45 (#1022): its root, its type, how it was closed, archived. */
+	rootId: number;
+	type: "epic" | "story" | "task" | "bug";
+	resolution: "done" | "wontdo" | "duplicate" | null;
+	duplicateOf: number | null;
+	archivedAt: string | null;
 	title: string;
 	description: string;
 	assignee: string | null;
@@ -1027,10 +1033,17 @@ export class MockBackend {
 		const id = t.id ?? ++this.taskSeq;
 		this.taskSeq = Math.max(this.taskSeq, id);
 		const root = (t.parentId ?? null) === null;
+		const parent = root ? null : this.acpTasks.find((x) => x.id === t.parentId);
 		const row: MockTask = {
 			id,
 			projectId: PROJECT_IDS.hz,
 			parentId: null,
+			rootId: parent ? parent.rootId : id,
+			// What the v45 migration made of the old shapes: a goal is an epic.
+			type: root && t.originKey ? "epic" : "task",
+			resolution: t.status === "done" ? "done" : null,
+			duplicateOf: null,
+			archivedAt: null,
 			description: "",
 			assignee: null,
 			reviewer: null,
@@ -1341,6 +1354,72 @@ export class MockBackend {
 		});
 	}
 
+	/** The ancestors of `t`, root first. */
+	pathOf(t: MockTask): MockTask[] {
+		const out: MockTask[] = [];
+		for (let p = this.acpTasks.find((x) => x.id === t.parentId); p; ) {
+			out.unshift(p);
+			const up = p.parentId;
+			p = this.acpTasks.find((x) => x.id === up);
+		}
+		return out;
+	}
+
+	/** A task as a read answers it: with its progress when it has children (the backend's rule). */
+	taskRead(t: MockTask): MockTask & { progress?: Record<string, number> } {
+		const under = this.acpTasks.filter((x) => this.pathOf(x).includes(t));
+		if (!under.length) return t;
+		const leaf = (x: MockTask) => !this.acpTasks.some((k) => k.parentId === x.id);
+		const leaves = under.filter(leaf);
+		const openDep = (x: MockTask) =>
+			x.links.some(
+				(l) =>
+					l.kind === "dep" && this.acpTasks.find((o) => o.id === Number(l.ref))?.status !== "done",
+			);
+		return {
+			...t,
+			progress: {
+				total: leaves.length,
+				done: leaves.filter((x) => x.status === "done").length,
+				doing: leaves.filter((x) => x.status === "doing" || x.status === "review").length,
+				blocked: leaves.filter(
+					(x) => x.status !== "done" && (x.blockedReason !== null || openDep(x)),
+				).length,
+				openBugs: under.filter((x) => x.type === "bug" && x.status !== "done").length,
+				awaitingOwner: under.filter(
+					(x) =>
+						x.status !== "done" &&
+						((x.status === "review" && x.reviewer === null) ||
+							x.activity.some((a) => a.kind === "waitOwner" || a.kind === "uncertain")),
+				).length,
+				requestsUsed: [t, ...under].reduce((n, x) => n + x.requestsUsed, 0),
+			},
+		};
+	}
+
+	/** Its relations both ways, as `GET /tasks/:id` lists them. */
+	private relationsOf(t: MockTask) {
+		const brief = (id: number) => {
+			const x = this.acpTasks.find((o) => o.id === id);
+			return x
+				? [{ id: x.id, type: x.type, title: x.title, status: x.status, resolution: x.resolution }]
+				: [];
+		};
+		const out = (k: string) =>
+			t.links.filter((l) => l.kind === k).flatMap((l) => brief(Number(l.ref)));
+		const into = (k: string) =>
+			this.acpTasks
+				.filter((o) => o.links.some((l) => l.kind === k && l.ref === String(t.id)))
+				.flatMap((o) => brief(o.id));
+		return {
+			blockedBy: out("dep"),
+			blocks: into("dep"),
+			relates: [...out("relates"), ...into("relates")],
+			duplicates: out("duplicates"),
+			duplicatedBy: into("duplicates"),
+		};
+	}
+
 	/** A write of someone else's: the task changes (a version up) and is pushed live. */
 	updateTask(id: number, patch: Partial<MockTask>): MockTask {
 		const t = this.acpTasks.find((x) => x.id === id);
@@ -1366,17 +1445,35 @@ export class MockBackend {
 				await json(404, { error: "project-not-found" });
 				return true;
 			}
+			if (q.get("archived") === "1") {
+				await json(200, {
+					projectId: pid,
+					archived: mine.filter((t) => t.archivedAt !== null).map((t) => this.taskRead(t)),
+					nextArchived: null,
+				});
+				return true;
+			}
+			const archivedRoot = (t: MockTask) =>
+				this.acpTasks.find((x) => x.id === t.rootId)?.archivedAt != null;
 			const done = mine
-				.filter((t) => t.status === "done")
+				.filter((t) => t.status === "done" && !archivedRoot(t))
 				.sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "") || b.id - a.id);
 			const before = Number(/~(\d+)$/.exec(q.get("doneBefore") ?? "")?.[1] ?? 0);
 			const from = before ? done.findIndex((t) => t.id === before) + 1 : 0;
 			const page = done.slice(from, from + this.taskDonePage);
 			const last = page.at(-1);
+			const open = mine.filter((t) => t.status !== "done").sort((a, b) => a.id - b.id);
+			const have = new Set([...open, ...page].map((t) => t.id));
+			const ancestors = [
+				...new Set([...open, ...page].flatMap((t) => this.pathOf(t).map((a) => a.id))),
+			]
+				.filter((id) => !have.has(id))
+				.map((id) => this.taskRead(this.acpTasks.find((x) => x.id === id)!));
 			await json(200, {
 				projectId: pid,
-				open: mine.filter((t) => t.status !== "done").sort((a, b) => a.id - b.id),
-				done: page,
+				open: open.map((t) => this.taskRead(t)),
+				done: page.map((t) => this.taskRead(t)),
+				ancestors,
 				nextOpen: null,
 				nextDone: last && from + page.length < done.length ? `${last.doneAt}~${last.id}` : null,
 			});
@@ -1389,6 +1486,7 @@ export class MockBackend {
 				open: open.length,
 				blocked: open.filter((t) => t.blockedReason !== null).length,
 				awaitingOwner: open.filter((t) => t.status === "review" && t.reviewer === null).length,
+				archived: mine.filter((t) => t.archivedAt !== null).length,
 			});
 			return true;
 		}
@@ -1398,9 +1496,17 @@ export class MockBackend {
 			if (!t) await json(404, { error: "task-not-found" });
 			else
 				await json(200, {
-					task: t,
+					task: this.taskRead(t),
 					parent: this.acpTasks.find((x) => x.id === t.parentId) ?? null,
-					children: this.acpTasks.filter((x) => x.parentId === t.id),
+					ancestors: this.pathOf(t).map((a) => ({
+						id: a.id,
+						type: a.type,
+						title: a.title,
+						status: a.status,
+					})),
+					children: this.acpTasks.filter((x) => x.parentId === t.id).map((x) => this.taskRead(x)),
+					relations: this.relationsOf(t),
+					tokens: { reported: 0, missing: 0, truncated: false },
 					events: this.taskEvents.get(t.id) ?? [this.createdEvent(t)],
 				});
 			return true;
@@ -1423,15 +1529,34 @@ export class MockBackend {
 				});
 				return true;
 			}
+			// Never closed with something open under it (409 `open-children`, #1022).
+			const open =
+				b.status === "done" && t.status !== "done"
+					? this.acpTasks.filter((x) => x.status !== "done" && this.pathOf(x).includes(t))
+					: [];
+			if (open.length) {
+				await json(409, {
+					error: "open-children",
+					children: open.map((x) => ({ id: x.id, type: x.type, title: x.title, status: x.status })),
+				});
+				return true;
+			}
 			const data: Record<string, unknown> = {};
 			const row = t as unknown as Record<string, unknown>;
-			for (const k of ["status", "priority", "assignee", "coordinator"]) {
+			for (const k of ["status", "priority", "assignee", "coordinator", "type"]) {
 				if (!(k in b) || row[k] === b[k]) continue;
 				data[k] = [row[k], b[k]];
 				row[k] = b[k];
 			}
-			if (b.status === "done") Object.assign(t, { doneAt: iso(1790), doneBy: "owner" });
-			else if (b.status) Object.assign(t, { doneAt: null, doneBy: null });
+			if (b.status === "done") {
+				Object.assign(t, {
+					doneAt: iso(1790),
+					doneBy: "owner",
+					resolution: (b.resolution as MockTask["resolution"]) ?? "done",
+					duplicateOf: (b.duplicateOf as number | undefined) ?? null,
+				});
+			} else if (b.status)
+				Object.assign(t, { doneAt: null, doneBy: null, resolution: null, duplicateOf: null });
 			const has = (k: string) => t.activity.some((a) => a.kind === k);
 			t.contradiction =
 				t.status !== "done"
@@ -1454,7 +1579,7 @@ export class MockBackend {
 								: "updated";
 			this.addTaskEvent(t.id, "owner", kind, data);
 			this.pushTask(t.id);
-			await json(200, t);
+			await json(200, this.taskRead(t));
 			return true;
 		}
 		const raise = /^\/acp\/tasks\/(\d+)\/budget$/.exec(path);

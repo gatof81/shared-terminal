@@ -6,7 +6,7 @@ import { inboxNow } from "./acpInboxStore.js";
 import { agentHue, boardWait, questionForm, waitOf } from "./acpModel.js";
 import { openReview } from "./acpReview.js";
 import { acpAgentsList } from "./acpStatusFeed.js";
-import type { AcpTask } from "./api.js";
+import type { AcpTask, TaskProgress, TaskType } from "./api.js";
 import { agentStopped, topicTitle } from "./projectRail.js";
 import { navigateProject, projectRouteHash, readProjectRoute } from "./router.js";
 import { type IconName, icon } from "./taskIcons.js";
@@ -15,8 +15,11 @@ import {
 	activityLines,
 	awaitsOwner,
 	type Board,
+	bugsLabel,
 	type Flag,
 	flags,
+	progressText,
+	TYPE,
 } from "./taskModel.js";
 import { button, el } from "./ui.js";
 
@@ -198,4 +201,86 @@ export function taskLink(projectId: string, id: number, title: string): HTMLAnch
 
 export function idEl(id: number): HTMLElement {
 	return el("span", "tb-id", `#${id}`);
+}
+
+// ── Hierarchy (#1022 §1) ────────────────────────────────────────────────────
+
+/** The type's mark: its shape, coloured by type; its name is what a reader hears. */
+export function typeMark(type: TaskType): HTMLElement {
+	const m = el("span", `tb-type is-${type}`);
+	m.setAttribute("role", "img");
+	m.setAttribute("aria-label", TYPE[type]);
+	m.append(icon(type));
+	return m;
+}
+
+/**
+ * «3 de 8» with its bar (decorative: the text says it). `full`: with what
+ * is in course and blocked; the accessible name always has it all.
+ */
+export function progressEl(
+	p: TaskProgress | undefined,
+	full = false,
+	bar = true,
+): HTMLElement | null {
+	const said = progressText(p);
+	if (!said || !p) return null;
+	const box = el("span", "tb-progress");
+	box.setAttribute("aria-label", said.label);
+	if (bar) {
+		const track = el("span", "tb-bar");
+		track.setAttribute("aria-hidden", "true");
+		const done = el("span", "tb-bar-done");
+		done.style.width = `${(100 * p.done) / p.total}%`;
+		const doing = el("span", "tb-bar-doing");
+		doing.style.width = `${(100 * Math.min(p.doing, p.total - p.done)) / p.total}%`;
+		track.append(done, doing);
+		box.append(track);
+	}
+	const text = el("span", "tb-progress-text", full ? said.text : said.short);
+	text.setAttribute("aria-hidden", "true");
+	box.append(text);
+	return box;
+}
+
+/** Open bugs under it: the bug's mark and the count, in err. Null when none. */
+export function bugsEl(n: number | undefined): HTMLElement | null {
+	if (!n) return null;
+	const b = el("span", "tb-bugs");
+	b.setAttribute("aria-label", bugsLabel(n));
+	const i = icon("bug");
+	b.append(i);
+	const c = el("span", undefined, String(n));
+	c.setAttribute("aria-hidden", "true");
+	b.append(c);
+	return b;
+}
+
+/** «1 te espera»: something under it waits for the person, even folded (#1022 §1.5). */
+export function waitsEl(n: number | undefined): HTMLElement | null {
+	if (!n) return null;
+	return el("span", "chip bare tone-warn tb-word", `${n} te ${n === 1 ? "espera" : "esperan"}`);
+}
+
+/** The path of ancestors, root first: each link opens that element (§1.6). Wraps, never cut. */
+export function pathEl(
+	projectId: string,
+	path: ReadonlyArray<{ id: number; type: TaskType; title: string }>,
+): HTMLElement {
+	const nav = el("nav", "tb-path");
+	nav.setAttribute("aria-label", "Ruta");
+	path.forEach((a, i) => {
+		if (i) {
+			const sep = el("span", "tb-path-sep", "›");
+			sep.setAttribute("aria-hidden", "true");
+			nav.append(sep);
+		}
+		const link = taskLink(projectId, a.id, a.title);
+		link.classList.add("tb-path-link");
+		link.dataset.focus = `path:${a.id}`;
+		const item = el("span", "tb-path-item");
+		item.append(typeMark(a.type), link);
+		nav.append(item);
+	});
+	return nav;
 }
