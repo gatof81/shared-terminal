@@ -788,7 +788,10 @@ function relations(p: string, t: AcpTask, b: Board): HTMLElement | null {
 		{ label: "Duplicada de", xs: r.duplicates, on: "self", link: "duplicates" },
 		{ label: "Duplicadas", xs: r.duplicatedBy, on: "other", link: "duplicates" },
 	];
-	return part("relations", [kinds.map((k) => k.xs), t.version], () => {
+	// Whether each row can be removed depends on the board having the other element: rebuilt
+	// when it arrives (else a section built before the board's read kept no «Quitar»).
+	const removable = kinds.map((k) => k.xs.map((x) => k.on === "self" || b.tasks.has(x.id)));
+	return part("relations", [kinds.map((k) => k.xs), t.version, removable], () => {
 		const box = el("div", "tb-relations");
 		for (const k of kinds) {
 			if (!k.xs.length) continue;
