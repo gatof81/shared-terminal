@@ -8,6 +8,7 @@ import type { TaskStatus, TaskType } from "./api.js";
 import { railAgents } from "./projectRail.js";
 import { type Board, STATUS, TYPE } from "./taskModel.js";
 import { typeMark } from "./taskParts.js";
+import { loadMoreTasks } from "./taskStore.js";
 import { filterCount, isFiltered, NO_FILTER, type TreeFilter } from "./taskTree.js";
 import { button, el } from "./ui.js";
 
@@ -263,13 +264,21 @@ function syncChips(b: Board, f: TreeFilter, shown: number, total: number): void 
 	if (f.statuses.size)
 		chip([...f.statuses].map((s) => STATUS[s]).join(", "), { statuses: new Set() });
 	if (f.blockedOnly) chip("Solo bloqueadas", { blockedOnly: false });
-	const said = isFiltered(f) ? `Mostrando ${shown} de ${total}` : "";
+	// Filtering what is done while older pages are not read: say what was searched (#1028, @designer).
+	const olderDone = f.statuses.has("done") && b.nextDone !== null;
+	const doneRead = [...b.tasks.values()].filter((t) => t.status === "done").length;
+	const said = !isFiltered(f)
+		? ""
+		: olderDone
+			? `Mostrando ${shown} de las ${doneRead} terminadas más recientes`
+			: `Mostrando ${shown} de ${total}`;
 	if (status.textContent !== said) status.textContent = said;
-	if (isFiltered(f))
-		out.push(
-			status,
-			button("Limpiar filtros", "tb-link", () => clearAll()),
-		);
+	if (isFiltered(f)) {
+		out.push(status);
+		if (olderDone)
+			out.push(button("Ver terminadas anteriores", "tb-link", () => void loadMoreTasks("done")));
+		out.push(button("Limpiar filtros", "tb-link", () => clearAll()));
+	}
 	chips.replaceChildren(...out);
 	chips.hidden = !out.length;
 }

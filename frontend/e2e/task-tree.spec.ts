@@ -138,6 +138,33 @@ test.describe("task tree", () => {
 	});
 });
 
+test("filtering what is done with older pages not read says so, and reads them from the same line", async ({
+	app,
+	backend,
+	page,
+}) => {
+	backend.taskDonePage = 2;
+	await tree(app, backend, page);
+	await page.getByRole("button", { name: "Filtros" }).click();
+	await page
+		.getByRole("group", { name: "Filtros" })
+		.getByRole("checkbox", { name: "Terminado" })
+		.check();
+	const chips = page.locator(".tb-chips");
+	await expect(chips.getByRole("status")).toHaveText(
+		/^Mostrando \d+ de las 2 terminadas más recientes$/,
+	);
+	await chips.getByRole("button", { name: "Ver terminadas anteriores" }).click();
+	await expect(chips.getByRole("status")).toHaveText(/de las 4 terminadas más recientes$/);
+	// Without the filter on what is done, the plain count.
+	await page
+		.getByRole("group", { name: "Filtros" })
+		.getByRole("checkbox", { name: "Terminado" })
+		.uncheck();
+	await page.getByRole("group", { name: "Filtros" }).getByRole("checkbox", { name: "Bug" }).check();
+	await expect(chips.getByRole("status")).toHaveText(/^Mostrando \d+ de \d+$/);
+});
+
 test.describe("task tree at the person's text size (#1028 review)", () => {
 	test("«Muy grande» on a desktop window: the narrow tree, laid out in two lines, and «Te esperan» a finger's size", async ({
 		app,
