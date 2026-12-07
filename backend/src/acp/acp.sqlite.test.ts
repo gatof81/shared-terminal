@@ -5737,6 +5737,92 @@ describe("project secrets (#892)", () => {
 		expect(res.status).toBe(403);
 	});
 
+	it("#209: only a chain of the project — not a request from another project's agent, nor a detour", async () => {
+		/** A row written as the claim leaves it (or a pending one, a chain's root). */
+		const msg = (
+			from: string,
+			to: string,
+			o: { root?: number; project?: string; state?: string } = {},
+		) =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, slot, started_at, attempts, root_id, project_id)
+						 VALUES (?, ?, ?, 'request', 'x', ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1, ?, ?)`,
+					)
+					.run(OWNER, from, to, o.state ?? "running", o.root ?? null, o.project ?? null)
+					.lastInsertRowid,
+			);
+		const read = async () => {
+			const r = await call(as("sec"), "GET", "/secrets/values");
+			return [r.status, r.status === 200 ? Object.keys(r.body) : r.body.error];
+		};
+		const refused = [403, "chain-outside-project"];
+		const allowed = [200, ["DEMO_PASS"]];
+		const cases: [string, () => number, unknown][] = [
+			// @lejano (another project) asks @sec directly, in a chain the person started there.
+			[
+				"direct request from another project",
+				() => msg("lejano", "sec", { root: msg("owner", "lejano", { state: "done" }) }),
+				refused,
+			],
+			// The detour: an agent of the project relays a chain that started in another project.
+			[
+				"detour through an agent of the project",
+				() => msg("sec2", "sec", { root: msg("owner", "lejano", { state: "done", project: PO }) }),
+				refused,
+			],
+			// Posted in the other project's chat, to @sec (who is not there): not this project's.
+			[
+				"the person, in another project's scope",
+				() => msg("owner", "sec", { project: PO }),
+				refused,
+			],
+			// A chain of the project: posted in its chat, or direct to one of its agents.
+			[
+				"consult within the project's chat",
+				() =>
+					msg("sec2", "sec", {
+						root: msg("owner", "sec2", { state: "done", project: PS }),
+						project: PS,
+					}),
+				allowed,
+			],
+			[
+				"consult from the person's direct message to an agent of it",
+				() => msg("sec2", "sec", { root: msg("owner", "sec2", { state: "done" }) }),
+				allowed,
+			],
+		];
+		for (const [name, make, want] of cases) {
+			const id = make();
+			expect([name, await read()]).toEqual([name, want]);
+			await finish("sec", id);
+		}
+		// The CLI says why and runs nothing.
+		const id = msg("lejano", "sec", { root: msg("owner", "lejano", { state: "done" }) });
+		const run = await stCli("sec", "secret", "run", "--", "sh", "-c", "exit 7");
+		expect(run.code).toBe(1);
+		expect(run.err).toContain("chain-outside-project");
+		// A recovery report (from system) replaces the run with ITS root: still refused,
+		// and Shared Terminal's request is not a round of the chain.
+		const agent = (await acp.byName(OWNER, "sec"))!;
+		const report = (await acp.interrupt(agent, id, 1, "test", "informá"))!;
+		const root = (
+			db.prepare("SELECT root_id FROM agent_messages WHERE id = ?").get(id) as { root_id: number }
+		).root_id;
+		expect([report.from_id, report.root_id, report.recovery_of]).toEqual(["system", root, id]);
+		expect(await acp.chainRequests(OWNER, root)).toBe(1);
+		expect(await read()).toEqual(refused);
+		await finish("sec", report.id);
+		// …and one of a project's chain keeps it.
+		const own = msg("owner", "sec");
+		const ownReport = (await acp.interrupt(agent, own, 1, "test", "informá"))!;
+		expect(ownReport.root_id).toBe(own);
+		expect(await read()).toEqual(allowed);
+		await finish("sec", ownReport.id);
+	});
+
 	it("archiving a project deletes its secrets in the same statement; another project's stay", async () => {
 		db.prepare(
 			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-sec-arch', ?, 'A', 'c-p-sec-arch', 'h')",

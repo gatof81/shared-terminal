@@ -1219,10 +1219,35 @@ export class AcpAgents {
 		return r.results.map((m) => m.id);
 	}
 
-	/** Agent → agent requests already sent under one root (the round budget). */
+	/**
+	 * Whether the chain `msg` runs in may read `projectId`'s secrets (#209): the
+	 * message comes from the person, Shared Terminal or an agent of the project,
+	 * AND its root (the person's message the chain started from) was posted in
+	 * that project or sent directly to an agent of it. An agent of the project
+	 * working on a direct request of an agent of another project — or on any
+	 * link of a chain started elsewhere, however many agents it went through —
+	 * gets nothing: that chain is not the project's. Membership is read now.
+	 */
+	async chainOfProject(msg: MessageRow, projectId: string): Promise<boolean> {
+		const r = await dbQuery(
+			`SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.id = ?2 AND r.from_id = 'owner'
+			 AND (r.project_id = ?3 OR (r.project_id IS NULL
+				AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = ?1 AND a.name = r.to_id AND a.project_id = ?3)))
+			 AND (?4 IN ('owner', 'system')
+				OR EXISTS (SELECT 1 FROM acp_agents s WHERE s.owner_user_id = ?1 AND s.name = ?4 AND s.project_id = ?3))`,
+			[msg.owner_user_id, msg.root_id ?? msg.id, projectId, msg.from_id],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * Agent → agent requests already sent under one root (the round budget).
+	 * Shared Terminal's own requests (a recovery report inherits its root) are
+	 * not rounds.
+	 */
 	async chainRequests(ownerUserId: string, rootId: number): Promise<number> {
 		const r = await dbQuery<{ n: number }>(
-			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request'",
+			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request' AND from_id <> 'system'",
 			[ownerUserId, rootId],
 		);
 		return Number(r.results[0]?.n ?? 0);
@@ -1325,8 +1350,8 @@ export class AcpAgents {
 	): Promise<MessageRow | null> {
 		const body = await redactSecrets(agent.owner_user_id, rawBody);
 		await dbQuery(
-			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id)
-			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id, root_id, depth)
+			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id, COALESCE(o.root_id, o.id), o.depth
 			 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?5
 			 AND o.state = 'running' AND o.slot = ?3
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.recovery_of = o.id AND r.state = 'running')`,

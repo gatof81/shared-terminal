@@ -522,7 +522,8 @@ export function buildAcpRouter(
 				fromContext = cur.context;
 				depth = cur.depth + 1;
 				// The chain's root: the person's message it started from (a root
-				// itself, or a system message, has none and is its own).
+				// itself has none and is its own; a recovery report carries the
+				// root of the run it replaces).
 				rootId = cur.root_id ?? cur.id;
 				// No `--task`: the request is in the task of the message being run,
 				// when the recipient is of that task's project (else it is in none).
@@ -1372,7 +1373,10 @@ export function buildAcpRouter(
 
 	// The agent's side: its project's secrets, only while a message of this
 	// session runs (409 `execution-ended`: a process that outlived its message
-	// gets nothing), by the project it is in NOW (none, or archived: 404).
+	// gets nothing), by the project it is in NOW (none, or archived: 404), and
+	// only for that project's chains (403 `chain-outside-project`, #209): being
+	// in the project is not enough — an agent of another project could otherwise
+	// send it a direct request and have it run a command with the values.
 	const agentSecrets = async (res: Response) => {
 		const c = caller(res);
 		if (c.kind !== "agent") {
@@ -1389,6 +1393,13 @@ export function buildAcpRouter(
 		const projectId = c.agent.project_id;
 		if (!projectId || !(await acp.ownsProject(owner, projectId))) {
 			res.status(404).json({ error: "no-project" });
+			return null;
+		}
+		if (!(await acp.chainOfProject(running, projectId))) {
+			logger.warn(
+				`[acp] secrets refused to @${c.agent.name} for message #${running.id} (from @${running.from_id}, root #${running.root_id ?? running.id}): chain outside project ${projectId}`,
+			);
+			res.status(403).json({ error: "chain-outside-project" });
 			return null;
 		}
 		return { agent: c.agent, running, owner, projectId };
