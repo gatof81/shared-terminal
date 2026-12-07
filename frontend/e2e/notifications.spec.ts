@@ -94,13 +94,13 @@ test.describe("Notificaciones en este dispositivo", () => {
 		await expect(card.locator(".notif-kind")).toHaveText([
 			"Un agente te hace una pregunta",
 			"Se interrumpe una ejecución y hay que revisarla",
-			"Termina un objetivo",
+			"Termina una épica",
 			"Una sesión de terminal pide atención",
 		]);
 		await expect(card).toContainText(
 			"No se avisa mientras la app está visible en este dispositivo.",
 		);
-		await box(page, "Termina un objetivo").uncheck();
+		await box(page, "Termina una épica").uncheck();
 		await expect(card.locator(".notif-status")).toHaveText("Guardado");
 		expect(backend.pushPrefWrites).toEqual([{ endpoint: ENDPOINT, goal: false }]);
 		for (const l of [
@@ -117,7 +117,7 @@ test.describe("Notificaciones en este dispositivo", () => {
 		// Opened again: what the server keeps.
 		await app.escape();
 		await openDialog(app, page);
-		await expect(box(page, "Termina un objetivo")).not.toBeChecked();
+		await expect(box(page, "Termina una épica")).not.toBeChecked();
 		expect(app.errors).toEqual([]);
 	});
 
@@ -134,11 +134,11 @@ test.describe("Notificaciones en este dispositivo", () => {
 		await openDialog(app, page);
 		const card = page.locator(".notif-card");
 		await expect(card.locator(".notif-state-text")).toHaveText("Estado: Desactivadas");
-		await expect(box(page, "Termina un objetivo")).toBeDisabled();
-		await expect(box(page, "Termina un objetivo")).toBeChecked();
+		await expect(box(page, "Termina una épica")).toBeDisabled();
+		await expect(box(page, "Termina una épica")).toBeChecked();
 		await card.getByRole("button", { name: "Activar en este dispositivo" }).click();
 		await expect(card.locator(".notif-state-text")).toHaveText("Estado: Activadas");
-		await expect(box(page, "Termina un objetivo")).toBeEnabled();
+		await expect(box(page, "Termina una épica")).toBeEnabled();
 		expect([...backend.pushSubs.keys()]).toEqual([ENDPOINT]);
 	});
 
