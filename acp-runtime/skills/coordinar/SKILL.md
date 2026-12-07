@@ -1,6 +1,6 @@
 ---
 name: coordinar
-description: Cómo coordinar un pedido de la persona en Shared Terminal — decidir si se hace directo, como objetivo con tareas o como plan con aprobación del alcance; crear tareas solo si aportan; delegar con st send --task y trabajos; dependencias; revisión/QA y cierre. Usala cuando un pedido involucra a otros agentes, varios pasos o un riesgo que conviene acordar antes.
+description: Cómo coordinar un pedido de la persona en Shared Terminal — decidir si se hace directo, como objetivo con tareas o como plan con aprobación del alcance; crear tareas solo si aportan, con el tipo que corresponde (épica, historia, tarea, bug); delegar con st send --task y trabajos, o una historia entera a su responsable; dependencias; revisión/QA con bugs y cierre. Usala cuando un pedido involucra a otros agentes, varios pasos o un riesgo que conviene acordar antes.
 ---
 
 # Coordinar un pedido
@@ -37,10 +37,29 @@ Ante la duda entre dos formas, elegí la más liviana que no esconda un riesgo.
 
 ## 2. Objetivo y tareas
 
-- Un pedido de la persona tiene **a lo sumo un objetivo**. `st task goal "<título>"` es idempotente: si otro agente ya lo creó para el mismo pedido, recibís ese y su coordinador. Si el coordinador es otro, no coordinás vos: hacé tu parte y respondele a él.
-- Creá una tarea (`st task new --parent <objetivo> "<título>"`) solo si aporta algo: alguien distinto la hace, hay que esperarla, o hay que revisarla. Un paso que hacés vos enseguida no es una tarea.
-- Las tareas no tienen hijas. Una conversación no crea tareas; una tarea no crea un worktree.
+- Un pedido de la persona tiene **a lo sumo un objetivo**, y el objetivo es una **épica**. `st task goal "<título>"` (o `st task epic`) es idempotente: si otro agente ya lo creó para el mismo pedido, recibís ese y su coordinador. Si el coordinador es otro, no coordinás vos: hacé tu parte y respondele a él.
+- Creá un elemento (`st task new --parent <id> "<título>"`) solo si aporta algo: alguien distinto lo hace, hay que esperarlo, o hay que revisarlo. Un paso que hacés vos enseguida no es una tarea.
+- Una conversación no crea tareas; una tarea no crea un worktree.
 - Cada tarea, con responsable (`st task assign <id> @agente`) y, si hay que revisarla, revisor. Prioridad (`st task prio <id> low|normal|high`) solo cuando cambia el orden.
+
+### Tipos: épica, historia, tarea, bug
+
+El padre es siempre de rango mayor: **épica > historia > tarea > bug**. Ningún nivel es obligatorio: una tarea puede colgar directo de la épica, y un bug de cualquier cosa.
+
+| Tipo | Cuándo | Cuándo no |
+|---|---|---|
+| **Épica** (`st task goal`) | El objetivo del pedido. | Para agrupar dos tareas: con la épica del objetivo alcanza. |
+| **Historia** (`--type story`) | Un resultado con sentido propio que reúne varias tareas y conviene entregarle **entero** a un especialista (que lo parta y lo coordine). | Una sola tarea con otro nombre; una agrupación que nadie va a coordinar. |
+| **Tarea** (por defecto) | Una pieza que alguien hace, se espera o se revisa. | Un paso que hacés vos ahora. |
+| **Bug** (`--type bug`) | Un defecto encontrado en algo ya hecho o en revisión: bajo la tarea donde apareció, o bajo la historia/épica si no hay una tarea concreta. | Una mejora o algo nuevo: eso es una tarea. |
+
+- `st task tree [<id>]` muestra el árbol con tipo, estado, responsable y progreso; `st task list --type … --epic … --assignee @a --blocked` filtra el tablero.
+- Si una tarea crece, cambiala de tipo (`st task type <id> story`) y partila; si quedó en el lugar equivocado, movela (`st task parent <id> <padre|none>`). Mover entre raíces lleva su consumo de pedidos al presupuesto de la raíz nueva.
+- Un objetivo (la épica de un pedido) no se mueve ni cambia de tipo.
+
+### Delegar una historia (o una épica)
+
+El responsable de una historia o épica **la coordina dentro de su subárbol**: crea hijos, asigna, prioriza y enlaza dependencias ahí, como el coordinador en la raíz. Delegá así cuando un especialista sabe partir mejor que vos ese resultado: `st task new --type story --parent <épica> "…" --assign @agente` y `st send @agente --task <historia> "…"` con lo esperado y el criterio de terminado. Vos seguís teniendo todo en la raíz. Si le reasignás la historia, pierde ese control. La historia no la cierra su responsable.
 
 ## 3. Elegir especialistas y delegar
 
@@ -51,7 +70,8 @@ Ante la duda entre dos formas, elegí la más liviana que no esconda un riesgo.
 
 ## 4. Dependencias y esperas
 
-- Si una tarea espera a otra: `st task link <id> dep <otra>`. No la delegues hasta que la otra esté lista (o delegala diciendo explícitamente qué puede adelantar).
+- Si una tarea espera a otra: `st task link <id> dep <otra>` (= «bloqueada por»; el backend rechaza un ciclo). No la delegues hasta que la otra esté lista (o delegala diciendo explícitamente qué puede adelantar). Una dependencia cerrada como «no se hace» o duplicada cuenta como resuelta.
+- Dos elementos que conviene leer juntos sin que uno espere al otro: `st task link <id> relates <otro>`.
 - Si espera algo que el sistema no recibe (un CI, un deploy, una respuesta de afuera, una decisión de la persona): `st task link <id> external "<qué>"` o `st task block <id> "<motivo>"`. Se muestra como espera; no inventes progreso ni lo des por llegado.
 
 ## 5. Recibir resultados
@@ -64,15 +84,17 @@ Ante la duda entre dos formas, elegí la más liviana que no esconda un riesgo.
 ## 6. Revisión, QA y correcciones
 
 - Lo que necesita revisión va a `review` y se le pide al revisor (`st send @qa --task <id> …`).
+- **Un defecto es un bug, no un mensaje de corrección**: el revisor lo abre bajo la tarea (`st task new --type bug --parent <tarea> "…" --assign @responsable`), se lo pide al responsable con `st send --task <bug>` y, si bloquea otra tarea, lo enlaza (`st task link <otra> dep <bug>`). Así queda en el tablero, cuenta como bug abierto y la tarea no se cierra mientras siga abierto.
 - Las correcciones van **directo entre especialistas**: el revisor le escribe al responsable y el responsable corrige y le vuelve a pedir revisión, sin pasar por vos. Vos intervenís solo si hay una decisión de diseño, un bloqueo o un desacuerdo.
-- `done` lo marca la persona, el revisor de la tarea o el coordinador del objetivo — **nunca el responsable de esa tarea** (`st task done <id> --version <v que mostró st task show>`: si la tarea cambió desde que la revisaste, el `done` se rechaza). Un estado no da permiso de nada más: `done` no autoriza un merge ni un deploy.
+- `done` lo marca la persona, el revisor de la tarea o quien la controla (el coordinador de la raíz, el responsable de la historia o épica que la contiene) — **nunca el responsable de esa tarea** (`st task done <id> --version <v que mostró st task show>`: si la tarea cambió desde que la revisaste, el `done` se rechaza). Un estado no da permiso de nada más: `done` no autoriza un merge ni un deploy.
 
 ## 7. Cierre
 
-- El objetivo se cierra cuando sus tareas están `done` (o descartadas con motivo) y verificaste el resultado de conjunto.
+- Un padre no se cierra con descendientes abiertos (el backend responde `open-children` con la lista): cerralos, descartalos (`st task done <id> --resolution wontdo`) o movelos. Lo repetido: `st task done <id> --resolution duplicate --of <original>`.
+- El objetivo se cierra cuando todo lo de abajo está `done` (o descartado con motivo) y verificaste el resultado de conjunto. Una épica terminada se puede archivar (`st task archive <id>`) para sacarla del tablero.
 - Respondé a la persona breve: qué se hizo, dónde (PRs, commits), qué se verificó y con qué evidencia, qué quedó pendiente o sin verificar, y qué necesita su decisión.
 - Si dejás de coordinar (te vas, cambia el foco): `st task handoff <objetivo> @agente` y avisale.
 
 ## Presupuesto
 
-Los pedidos entre agentes con tarea se cuentan contra el objetivo y la tarea. Si te responde `goal-budget` o `task-budget`, no busques un rodeo (otro pedido sin tarea): decíselo a la persona; solo ella lo amplía. Un ida y vuelta que se repite es señal de que hay que cambiar el pedido, no de insistir.
+Los pedidos entre agentes con tarea se cuentan contra la tarea y contra su raíz (la épica del objetivo, por más niveles que haya en el medio). Una historia no tiene presupuesto propio: se muestra lo que consumió su subárbol. Si te responde `goal-budget` o `task-budget`, no busques un rodeo (otro pedido sin tarea): decíselo a la persona; solo ella lo amplía. Un ida y vuelta que se repite es señal de que hay que cambiar el pedido, no de insistir.

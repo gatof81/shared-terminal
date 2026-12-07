@@ -4875,6 +4875,51 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v43)", () => {
 		expect((await call(as("hfar"), "GET", `/tasks/${s.id}/tree`)).status).toBe(404);
 	});
 
+	it("st task: new --type/--parent, tree, list filters, parent, type, done --resolution, link relates", async () => {
+		const e = await mk(owner, { title: "CLI", type: "epic", coordinator: "harq" });
+		const st = async (...args: string[]) => {
+			const r = await stCli("harq", "task", ...args);
+			expect(r.code, r.err).toBe(0);
+			return r.out;
+		};
+		const idOf = (out: string) => Number(/#(\d+)/.exec(out)?.[1]);
+		const story = idOf(await st("new", "Historia", "--type", "story", "--parent", String(e.id)));
+		const task = idOf(await st("new", "Tarea", "--parent", String(story), "--assign", "@hdev"));
+		const bug = idOf(await st("new", "Bug", "--parent", String(task)));
+		expect([row(story).type, row(task).type, row(bug).type]).toEqual(["story", "task", "bug"]);
+		const tree = await st("tree", String(e.id));
+		expect(tree).toMatch(
+			new RegExp(`#${e.id} epic.*\\n  #${story} story.*\\n    #${task} task.*\\n      #${bug} bug`),
+		);
+		expect(tree).toMatch(/0\/1 hechas/);
+		expect(await st("list", "--type", "bug", "--epic", String(e.id))).toMatch(
+			new RegExp(`^#${bug} bug`),
+		);
+		expect(await st("list", "--assignee", "@hdev")).toMatch(new RegExp(`#${task} task`));
+		const refused = await stCli("harq", "task", "done", String(task));
+		expect(refused.code).toBe(1);
+		expect(refused.err).toMatch(/descendientes abiertos.*open-children/);
+		expect(await st("done", String(bug), "--resolution", "wontdo")).toMatch(/done: wontdo/);
+		const asEpic = await stCli("harq", "task", "type", String(story), "epic");
+		expect(asEpic.code).toBe(1);
+		expect(asEpic.err).toMatch(/hierarchy; reason: parent/);
+		const loose = idOf(await st("new", "Suelta"));
+		expect(await st("parent", String(loose), String(story))).toMatch(
+			new RegExp(`#${loose} task \\(de #${story}\\)`),
+		);
+		expect(await st("link", String(loose), "relates", String(task))).toMatch(
+			new RegExp(`#${loose}`),
+		);
+		expect(await st("show", String(task))).toMatch(
+			new RegExp(
+				`ruta: #${e.id} epic CLI › #${story} story Historia[\\s\\S]*relacionada con: #${loose}`,
+			),
+		);
+		expect(await st("parent", String(loose), "none")).toMatch(
+			new RegExp(`#${loose} task \\[todo\\].*coordina @harq`),
+		);
+	});
+
 	it("an agent's request in a bug three levels down spends its own cap and the epic's budget (root_id)", async () => {
 		const e = await mk(owner, { title: "Presupuesto", type: "epic", coordinator: "harq" });
 		const s = await mk(owner, { parentId: e.id, title: "S", type: "story" });
