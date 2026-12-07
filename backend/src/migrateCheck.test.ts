@@ -130,7 +130,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(19);
-		expect(r.schemaTo).toBe(42);
+		expect(r.schemaTo).toBe(43);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
 			rowsBefore: 2,
@@ -241,13 +241,13 @@ describe("db:migrate-check (release gate)", () => {
 		]);
 	});
 
-	it("PASS from a v20 backup to the latest (v42): data unchanged, the ACP tables new and empty", async () => {
+	it("PASS from a v20 backup to the latest (v43): data unchanged, the ACP tables new and empty", async () => {
 		await writeBackup(fixture(), 20);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(20);
-		expect(r.schemaTo).toBe(42);
+		expect(r.schemaTo).toBe(43);
 		expect(r.newTables).toEqual(
 			expect.arrayContaining([
 				{ name: "acp_agents", rows: 0 },
@@ -258,7 +258,7 @@ describe("db:migrate-check (release gate)", () => {
 	});
 
 	it("refuses a backup already at the build's latest migration, a directory without a manifest, and a manifest or a database that is not what it says", async () => {
-		await writeBackup(fixture(), 42);
+		await writeBackup(fixture(), 43);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
 		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
@@ -310,7 +310,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(21);
-		expect(r.schemaTo).toBe(42);
+		expect(r.schemaTo).toBe(43);
 		const acp = r.tables.filter((x) => x.name === "acp_agents" || x.name === "agent_messages");
 		expect(
 			acp.map((x) => [x.name, x.rowsBefore, x.rowsAfter, x.hashBefore === x.hashAfter]),
@@ -423,7 +423,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.migrateMs).toBeGreaterThanOrEqual(0);
 		const text = formatReport(dir, r);
 		expect(text).toContain("derived OK");
-		expect(text).toMatch(/schema v39 → v42 in \d+ ms/);
+		expect(text).toMatch(/schema v39 → v43 in \d+ ms/);
 		expect(text).not.toContain(SECRET);
 
 		// An index entry for a message that is not there: only the content check sees it.

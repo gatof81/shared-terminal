@@ -811,9 +811,12 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 			usage: [turn],
 		});
 		expect(JSON.parse(r3.body.usage_json)).toEqual([turn]);
+		expect(r3.body.requeues).toBe(0);
 		const q = await call(owner, "POST", `/messages/${u.body.id}/requeue`);
 		expect(q.status).toBe(200);
 		expect(q.body.usage_json).toBeNull();
+		// Counted (v43): the requeue leaves `uncertain`, the count keeps it.
+		expect(q.body.requeues).toBe(1);
 	});
 
 	it("a question names a message only if it is the asking agent's running one", async () => {
@@ -6009,8 +6012,9 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 			usage(20, 6, "claude-opus-5-5", 60),
 		);
 		ins.run(MO, "medidor", "uncertain", 1, at(200 * MIN), at(197 * MIN), at(167 * MIN), null, null);
-		// A requeued run: out of the wait (its created_at is the original one), in the duration.
-		ins.run(
+		// A requeued run: out of the wait (its created_at is the original one),
+		// in the duration, and its interruption counted (requeues = 1).
+		const requeued = ins.run(
 			MO,
 			"medidor",
 			"done",
@@ -6021,6 +6025,7 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 			null,
 			usage(1, 1, "claude-sonnet-5-5", 9),
 		);
+		db.prepare("UPDATE agent_messages SET requeues = 1 WHERE id = ?").run(requeued.lastInsertRowid);
 		// Cancelled before running: in no figure at all.
 		ins.run(MO, "medidor", "failed", 0, at(50 * MIN), null, at(40 * MIN), at(40 * MIN), null);
 		// Usage without model_usage: counts as missing (one source only).
@@ -6096,12 +6101,13 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 			// The cancelled one is in no count.
 			finished: 5,
 			failed: 1,
-			uncertain: 1,
+			// The one still interrupted and the requeued one that then ended done.
+			uncertain: 2,
 			// 1, 2, 3 min and the failed one's 1 min; the requeued one is out.
 			waitMs: { n: 4, p50: MIN, max: 3 * MIN },
-			// 10, 20, 30, 5 and 1 min.
-			durationMs: { n: 5, p50: 10 * MIN, max: 30 * MIN },
-			busyMs: 66 * MIN,
+			// 10, 20, 5 and 1 min: the uncertain run's 30 min (to its detection) is out.
+			durationMs: { n: 4, p50: 5 * MIN, max: 20 * MIN },
+			busyMs: 36 * MIN,
 		});
 		expect(Object.keys(m).sort()).toEqual(
 			[
@@ -6159,9 +6165,9 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 		expect(days).toHaveLength(8);
 		for (let i = 1; i < days.length; i++)
 			expect(Date.parse(days[i].date) - Date.parse(days[i - 1].date)).toBe(DAY);
-		// medidor 6 + suelto 1; failed = failed + uncertain.
+		// medidor 6 + suelto 1; failed = failed + interrupted (still uncertain + requeued).
 		expect(days.reduce((s, d) => s + d.finished, 0)).toBe(7);
-		expect(days.reduce((s, d) => s + d.failed, 0)).toBe(2);
+		expect(days.reduce((s, d) => s + d.failed, 0)).toBe(3);
 		expect(days.find((d) => d.date === day(now - 3 * DAY + 2 * MIN))?.finished).toBeGreaterThan(0);
 		const project = await call(mo, "GET", `/metrics?window=7d&project=p-m&tz=${tz}`);
 		expect(

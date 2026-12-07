@@ -229,10 +229,12 @@ describe("Etapa 5 baseline (#204)", () => {
 			p50: p2.waitMs.value.all.p50,
 			max: p2.waitMs.value.all.max,
 		});
-		// beta: /metrics counts the uncertain run's 59 min (to its detection) in its duration; the baseline keeps it apart.
+		// beta: neither counts the uncertain run's 59 min (to its detection) as work;
+		// /metrics counts it as an interruption, the baseline as uncertainRunMs.
 		const beta = m.agents.find((x) => x.agent === "beta");
-		expect(beta?.durationMs.max).toBe(59 * MIN);
-		expect(beta?.busyMs).toBe((2 + 59 + 2 + 2) * MIN);
+		expect(beta?.durationMs.max).toBe(2 * MIN);
+		expect(beta?.busyMs).toBe((2 + 2 + 2) * MIN);
+		expect(beta?.uncertain).toBe(1);
 		// Tokens: the same source (model_usage), summed by goal instead of by agent.
 		const goal = computeBaseline(t.db).aggregate.tokens.perGoal.value;
 		const sumAgents = m.agents.reduce((s, x) => s + (x.tokens.input?.sum ?? 0), 0);
