@@ -153,7 +153,12 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   backend under `ACP_MAX_RUNNING`. Different agents work in parallel. See §3b.
 - **Never resent.** An interrupted run becomes `uncertain`; only the person can requeue it
   (`POST /api/acp/messages/:id/requeue`). After a restart the agent receives one `system` message
-  asking for a read-only report of what was left done or undone.
+  asking for a read-only report of what was left done or undone. A turn cut by the adapter (or the
+  Claude process under it) dying — the adapter exits, or the prompt fails with an error — takes the
+  same path: the runner settles nothing, writes `{abandoned: <why>}` in the message's log and exits;
+  its restart marks it `uncertain` with that note and sends the report in the message's session, so
+  the orphan turn the resumed session opens is closed by the report and never by the next message
+  (E5 #201). A report that is itself cut is `uncertain` with no report of its own (no chain).
 - **Reviewed, not requeued.** The person may instead mark it reviewed (`POST …/:id/review`, §4b): it
   leaves the inbox and stays `uncertain`.
 - A message given back before its prompt left (e.g. the agent is not logged in) returns to `pending`,
@@ -385,7 +390,8 @@ work's first message — never by the runner, which fails a message whose direct
   on `0.0.0.0`: bound to `127.0.0.1` it is unreachable from the dispatcher and the person gets
   «Nada escucha en el puerto N» (docs/API.md → Port-exposure dispatcher).
 - **Close** (`POST /api/acp/works/:id/close`, `st work close`; the person or an agent of the work's
-  project): refused while a message of it is `pending`/`running` (409 `work-busy`); `closed` from
+  project): refused while a message of it is `pending`/`running`, or a request sent from it is still
+  unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
 - **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
   every 30 s); a work no longer `active` gets `X-ST-Release` back and the runner closes that session
@@ -1150,7 +1156,14 @@ session.
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
-- **Deleting.** A soft delete keeps the agent (restartable). A hard delete of an agent's session:
+- **Deleting.** A soft delete keeps the agent (restartable) and what the person sent it (a `/start`
+  takes it up), but answers OTHER AGENTS' requests to it with the unfinished reply above instead of
+  leaving their senders waiting for ever (`onTerminated`, on every DELETE, idempotent): a pending one
+  ends `failed`; a running one (its container was killed mid-turn) is told `uncertain` now but stays
+  `running`, so a `/start` recovers it like any cut — `uncertain` plus the report in its session,
+  which closes the orphan turn (never the next message) — with no second notice; its open questions
+  are orphaned.
+  A hard delete of an agent's session:
   - closes what was queued or running for it as `failed`, and agents that had asked it something get
     the unfinished reply above;
   - orphans its open questions;

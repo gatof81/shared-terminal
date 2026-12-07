@@ -324,6 +324,43 @@ describe("runner: one ACP session per conversation (B2)", () => {
 	}, 90_000);
 });
 
+// E5 #201: a turn cut mid-way by the adapter (or the Claude process under it)
+// dying is never settled by the runner that saw it: it exits, and its restart
+// recovers the message like after a runner kill — `uncertain` and the report,
+// in the message's session, so the orphan turn is closed by the report and
+// not by the next message.
+describe("runner: a turn cut by the adapter goes through the recovery", () => {
+	for (const [cmd, note] of [
+		["adaptador muere", "adapter exited"],
+		["error de prompt", "prompt error"],
+	] as const)
+		it(`${cmd}: left running, the restarted runner marks it uncertain and sends the report`, async () => {
+			const before = count(await settled((await post("rc", "antes del corte", A)).id));
+			const exited = new Promise((ok) => runners.get("rc")?.once("exit", ok));
+			const cut = await post("rc", cmd, A);
+			await exited;
+			// Nothing settled it: it waits, running, for the recovery.
+			expect(msg(cut.id).state).toBe("running");
+			startRunner("rc");
+			const u = await settled(cut.id);
+			expect(u.state).toBe("uncertain");
+			expect(u.note).toContain(note);
+			expect(u.attempts).toBe(1);
+			const report = await until(
+				"report",
+				() =>
+					db.prepare("SELECT * FROM agent_messages WHERE recovery_of = ?").get(cut.id) as
+						| Msg
+						| undefined,
+			);
+			expect(report).toMatchObject({ from_id: "system", conversation_id: A });
+			const r = await settled(report.id);
+			expect(r.state).toBe("done");
+			// The report ran in A's session, right after the cut prompt.
+			expect(count(r)).toBe(before + 2);
+		}, 90_000);
+});
+
 describe("runner: what the adapter does on its own (#757)", () => {
 	it("a prompt refused because the adapter lost the session goes back to pending and runs after a reopen", async () => {
 		const died = await settled((await post("rc", "morí", A)).id);
@@ -441,6 +478,44 @@ describe("runner: the log under a message's id may be another message's (a resto
 			expect(report.state).toBe("done");
 		}
 	}, 90_000);
+
+	// E5 #201: a report that is itself cut gets no report of its own — one that
+	// kept failing would otherwise chain reports, a restart each, for ever.
+	it("a recovery report cut mid-turn: uncertain, and no report of the report", async () => {
+		runners.get("rd")?.kill("SIGKILL");
+		await new Promise((ok) => setTimeout(ok, 300));
+		const orig = Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, finished_at)
+					 VALUES (?, 'owner', 'rd', 'request', 'el interrumpido', 'uncertain', 1, ?)`,
+				)
+				.run(OWNER, CREATED).lastInsertRowid,
+		);
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, created_at, started_at, slot, recovery_of)
+					 VALUES (?, 'system', 'rd', 'request', '[st-recovery] …', 'running', 1, ?, ?, 1, ?)`,
+				)
+				.run(OWNER, CREATED, CREATED, orig).lastInsertRowid,
+		);
+		mkdirSync(logDir(), { recursive: true });
+		writeFileSync(
+			path.join(logDir(), `m-${id}.ndjson`),
+			`${JSON.stringify({ prompt: id, createdAt: CREATED })}\n${JSON.stringify({ abandoned: "prompt error: boom" })}\n`,
+		);
+		startRunner("rd");
+		const m = await settled(id);
+		expect(m.state).toBe("uncertain");
+		expect(m.note).toContain("prompt error: boom");
+		await new Promise((ok) => setTimeout(ok, 1_500));
+		expect(
+			db.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE recovery_of = ?").get(id),
+		).toEqual({
+			n: 0,
+		});
+	}, 60_000);
 
 	it("a log with no date (an earlier runner's) is its own", async () => {
 		const { m } = await found({});

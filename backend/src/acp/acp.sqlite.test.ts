@@ -1724,6 +1724,51 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		expect((await act(owner, "no-existe", "close")).status).toBe(404);
 	});
 
+	// E5 #201: the answer to a request sent from a work comes back INTO the work
+	// (from_context). Closed before it landed, the reply was left pending in a
+	// closed work — run in a worktree that may already be removed, or lost.
+	it("close: refused while a request sent from the work waits for its answer, and while that answer waits", async () => {
+		const id = (await mk("consulta")).id;
+		const m = (await call(owner, "POST", "/messages", { to: "cerrador", body: "x", work: id }))
+			.body;
+		expect((await call(as("cerrador"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(m.id);
+		const ask = await call(as("cerrador"), "POST", "/messages", { to: "arquitecto", body: "¿?" });
+		expect(ask.status).toBe(201);
+		expect(ask.body.from_context).toBe(id);
+		await call(as("cerrador"), "POST", `/runner/messages/${m.id}/result`, {
+			state: "done",
+			text: ".",
+		});
+		expect((await act(owner, id, "close")).body).toMatchObject({
+			error: "work-busy",
+			messages: [ask.body.id],
+		});
+		// The consulted agent answers: the reply lands in the work, which stays busy until it runs.
+		db.prepare(
+			"UPDATE agent_messages SET state = 'running', attempts = 1, slot = 4 WHERE id = ?",
+		).run(ask.body.id);
+		const arq = (await acp.byName(OWNER, "arquitecto"))!;
+		await acp.settle(arq, ask.body.id, { state: "done", text: "sí" });
+		const reply = db
+			.prepare(
+				"SELECT id, context, state FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
+			)
+			.get(ask.body.id) as { id: number; context: string; state: string };
+		expect(reply).toMatchObject({ context: id, state: "pending" });
+		expect((await act(owner, id, "close")).body).toMatchObject({
+			error: "work-busy",
+			messages: [reply.id],
+		});
+		expect((await call(as("cerrador"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(
+			reply.id,
+		);
+		await call(as("cerrador"), "POST", `/runner/messages/${reply.id}/result`, {
+			state: "done",
+			text: ".",
+		});
+		expect((await act(owner, id, "close")).body.state).toBe("closed");
+	});
+
 	it("the claim tells a slot holding a work that is no longer active to release its session", async () => {
 		const open = (id: string) =>
 			call(as("cerrador"), "POST", "/runner/claim", { slot: 2, open: id });
@@ -1798,6 +1843,100 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 	});
 });
 
+// E5 #201 R3: a soft-deleted agent's session runs nothing until the person
+// starts it again (maybe never). The agents that asked it something were told
+// the answer arrives by itself: their requests end now, with the usual notice.
+describe("ACP soft delete of an agent's session", () => {
+	const SIDB = "bbbbbbbb-0000-4bbb-8bbb-bbbbbbbbbbbb";
+	const put = (from: string, state: string, kind = "request", extra = "") =>
+		(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, slot, started_at${extra ? ", reply_to" : ""})
+					 VALUES (?, ?, 'baja', ?, 'x', ?, ?, ?, ?${extra ? ", ?" : ""}) RETURNING id`,
+				)
+				.get(
+					OWNER,
+					from,
+					kind,
+					state,
+					state === "running" ? 1 : 0,
+					state === "running" ? 1 : null,
+					state === "running" ? new Date().toISOString() : null,
+					...(extra ? [Number(extra)] : []),
+				) as { id: number }
+		).id;
+	const row = (id: number) =>
+		db.prepare("SELECT state, note FROM agent_messages WHERE id = ?").get(id) as {
+			state: string;
+			note: string | null;
+		};
+	const notice = (id: number) =>
+		db
+			.prepare(
+				"SELECT to_id, note, state FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
+			)
+			.all(id);
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'baja', ?, 'running')",
+		).run(SIDB, OWNER, `st-${SIDB.slice(0, 12)}`);
+		await acp.create(SIDB, OWNER, "baja", { projectId: "p-1" });
+	});
+
+	it("other agents' requests end with a notice to their sender; the person's messages and replies wait for /start", async () => {
+		const queued = put("developer", "pending");
+		const running = put("arquitecto", "running");
+		const mine = put("owner", "pending");
+		const reply = put("developer", "pending", "reply", "999999");
+		const q = (
+			await acp.openQuestion((await acp.byName(OWNER, "baja"))!, running, { message: "¿?" })
+		).id;
+		db.prepare("UPDATE sessions SET status = 'terminated' WHERE session_id = ?").run(SIDB);
+		await acp.onTerminated(SIDB);
+		expect(row(queued).state).toBe("failed");
+		// The running one is answered now but NOT settled: the /start's recovery
+		// must send the report that closes its orphan turn (#1021 review).
+		expect(row(running).state).toBe("running");
+		expect(row(queued).note).toMatch(/session terminated/);
+		expect(notice(queued)).toEqual([
+			{ to_id: "developer", note: "unfinished:failed", state: "pending" },
+		]);
+		expect(notice(running)).toEqual([
+			expect.objectContaining({ to_id: "arquitecto", note: "unfinished:uncertain" }),
+		]);
+		expect(
+			(db.prepare("SELECT state FROM agent_questions WHERE id = ?").get(q) as { state: string })
+				.state,
+		).toBe("orphaned");
+		expect(row(mine).state).toBe("pending");
+		expect(row(reply).state).toBe("pending");
+		// Again (a retried delete): nothing more, no second notice.
+		await acp.onTerminated(SIDB);
+		expect(notice(queued)).toHaveLength(1);
+		expect(notice(running)).toHaveLength(1);
+		// The sender processes the notice before the /start (the usual order):
+		// its run rewrites the reply's note — the dedupe must not depend on it.
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done', note = NULL WHERE reply_to = ? AND kind = 'reply'",
+		).run(running);
+		// /start: the slot's runner finds it running and recovers it — uncertain,
+		// with its report in its session; the sender is not told twice.
+		const baja = (await acp.byName(OWNER, "baja"))!;
+		const report = await acp.interrupt(
+			baja,
+			running,
+			1,
+			"runner restarted: turn in progress",
+			"[st-recovery] …",
+		);
+		expect(report).toMatchObject({ from_id: "system", recovery_of: running, state: "running" });
+		expect(row(running).state).toBe("uncertain");
+		expect(notice(running)).toHaveLength(1);
+	});
+});
+
 // A context's ACP session stays open in the slot that last ran it: its next
 // message goes to that slot, never to a second one that would open it again.
 describe("ACP slots: context affinity", () => {
@@ -1855,6 +1994,39 @@ describe("ACP slots: context affinity", () => {
 		const f2 = await to("af-f");
 		expect((await claim(2)).body.id).toBe(f2.id);
 		await done(f2.id);
+	});
+
+	// E5 #201: the cap is lowered while slot 3 runs; the container restarts.
+	// Only slot 3's runner may judge that message (the launch now starts it
+	// too): it is recovered like after any restart, and the slot then claims
+	// nothing more — the key and the cap's place come back.
+	it("a message left running past a lowered cap is recovered by its slot's runner, which then claims nothing", async () => {
+		await acp.setMaxConcurrency(OWNER, "afin", 3);
+		// af-c: slot 3 still holds its session (c4), so slot 3 takes it.
+		const f3 = await to("af-c");
+		expect((await claim(3)).body.id).toBe(f3.id);
+		await acp.setMaxConcurrency(OWNER, "afin", 2);
+		const f4 = await to("af-c");
+		// Its key is excluded while f3 runs: nobody takes f4.
+		expect((await claim(1)).status).toBe(204);
+		const left = await call(as("afin"), "GET", "/runner/running?slot=3");
+		expect(left.body.id).toBe(f3.id);
+		const rep = await call(as("afin"), "POST", `/runner/messages/${f3.id}/interrupted`, {
+			slot: 3,
+			note: "runner restarted: turn in progress",
+			body: "[st-recovery] …",
+		});
+		expect(rep.status).toBe(200);
+		expect(rep.body).toMatchObject({ from_id: "system", slot: 3, recovery_of: f3.id });
+		await done(rep.body.id);
+		expect(db.prepare("SELECT state FROM agent_messages WHERE id = ?").get(f3.id)).toEqual({
+			state: "uncertain",
+		});
+		const past = await claim(3);
+		expect(past.status).toBe(204);
+		expect(past.headers.get("x-st-release")).toBe("*");
+		expect((await claim(2)).body.id).toBe(f4.id);
+		await done(f4.id);
 	});
 });
 
@@ -2999,7 +3171,8 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			for (const sql of [
 				"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
 				`SELECT 1 FROM agent_messages m WHERE m.owner_user_id = ? AND m.id = ? AND NOT EXISTS (SELECT 1 FROM agent_messages x
-					WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply' AND x.note = 'unfinished:' || m.state)`,
+					WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply'
+					AND x.body LIKE 'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' || CASE m.state WHEN 'failed' THEN 'falló' ELSE 'se interrumpió' END || '%')`,
 			]) {
 				const plan = (
 					db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(OWNER, 1) as Array<{ detail: string }>
