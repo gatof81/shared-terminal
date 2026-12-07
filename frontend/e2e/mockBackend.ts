@@ -1256,6 +1256,69 @@ export class MockBackend {
 		});
 	}
 
+	/**
+	 * The hierarchy (Etapa 5E, #1022 §8), over `enableTasks()`: a story with a
+	 * long-titled task and its bugs (one open, one discarded that a dependency
+	 * waited for), a done epic, an archived one, a loose story with its task, a
+	 * loose bug, and a story with 25 children.
+	 */
+	enableTaskTree(): void {
+		this.enableTasks();
+		const add = (t: Partial<MockTask> & { title: string }) => this.addTask(t);
+		add({
+			id: 60,
+			parentId: 20,
+			type: "story",
+			title: "Pantallas de login",
+			status: "doing",
+			assignee: "ux",
+		});
+		add({
+			id: 61,
+			parentId: 60,
+			title:
+				"Pantalla de error con un título largo de verdad para ver cómo se corta en una fila del árbol y se envuelve",
+			status: "doing",
+			assignee: "especialista-de-integraciones-01",
+		});
+		add({
+			id: 62,
+			parentId: 61,
+			type: "bug",
+			title: "El botón Reintentar no responde",
+			assignee: "dev",
+		});
+		add({
+			id: 63,
+			parentId: 61,
+			type: "bug",
+			title: "Parpadeo al cargar",
+			status: "done",
+			resolution: "wontdo",
+		});
+		add({
+			id: 64,
+			parentId: 60,
+			title: "Textos de la pantalla",
+			links: [this.link("dep", "63")],
+			dependencies: [{ taskId: 63, title: "Parpadeo al cargar", status: "done" }],
+		});
+		add({ id: 70, type: "epic", title: "Migración de datos", status: "done", coordinator: "arq" });
+		add({ id: 71, parentId: 70, title: "Copiar las tablas", status: "done" });
+		add({
+			id: 75,
+			type: "epic",
+			title: "Lanzamiento viejo",
+			status: "done",
+			archivedAt: "2026-10-01T00:00:00.000Z",
+		});
+		add({ id: 80, type: "story", title: "Documentación", coordinator: "arq" });
+		add({ id: 81, parentId: 80, title: "Guía de instalación", assignee: "arq" });
+		add({ id: 82, type: "bug", title: "El tablero tarda en abrir", coordinator: "qa" });
+		add({ id: 90, parentId: 30, type: "story", title: "Refactor de tests", assignee: "qa" });
+		for (let i = 0; i < 25; i++) add({ id: 100 + i, parentId: 90, title: `Test ${i + 1}` });
+	}
+
 	/** Histories, an origin and a work the rail knows, for a task's detail (after `enableWorks`). */
 	enableTaskDetails(): void {
 		this.addTaskEvent(21, "dev", "status", { status: ["todo", "doing"] });

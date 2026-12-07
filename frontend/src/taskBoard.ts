@@ -12,6 +12,7 @@ import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { skipLink } from "./skipLink.js";
 import { configureActions, moveTask, openBudget, openTaskMenu } from "./taskActions.js";
+import { boardView, closeBar, configureBar, filterOf, syncBar } from "./taskBar.js";
 import {
 	detailEl,
 	detailHeader,
@@ -57,6 +58,14 @@ import {
 	who,
 } from "./taskParts.js";
 import { loadMoreTasks, needTasks, onTasks, reloadTasks, tasksNow } from "./taskStore.js";
+import { cardFilter, isFiltered } from "./taskTree.js";
+import {
+	allExpanded,
+	reorderTree,
+	resetTreeRows,
+	toggleAllTree,
+	treeParts,
+} from "./taskTreeView.js";
 import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, syncChildren } from "./ui.js";
 
@@ -124,6 +133,14 @@ let wide = true;
 const places = new Map<string, number>();
 
 onTasks(() => paint());
+configureBar({
+	changed: () => paint(),
+	toggleAll: () => {
+		const b = tasksNow().board;
+		if (pid && b) toggleAllTree(pid, b);
+		paint();
+	},
+});
 
 // ── The page (projectsView.ts) ──────────────────────────────────────────────
 
@@ -139,8 +156,11 @@ export function boardPage(
 	const returning = pid !== projectId;
 	if (builtFor !== projectId) {
 		rows.clear();
+		resetTreeRows();
 		builtFor = projectId;
 	}
+	// Shown again: the tree's epics take their order anew (a frame never reorders them).
+	if (returning) reorderTree(projectId);
 	pid = projectId;
 	back.href = projectRouteHash({ projectId });
 	needTasks(projectId);
@@ -165,6 +185,7 @@ export function boardPage(
 export function suspendBoard(): void {
 	if (pid === null) return;
 	places.set(pid, scroller.scrollTop);
+	closeBar();
 	pid = null;
 	task = null;
 	hideDetail();
@@ -289,6 +310,25 @@ function render(p: string): void {
 	const said = `No se pudo actualizar. Mostrando lo cargado a las ${when(new Date(readAt).toISOString(), Date.now())}; los cambios en vivo están en pausa.`;
 	if (stale && staleText.textContent !== said) staleText.textContent = said;
 
+	const f = filterOf(p);
+	let counts = { shown: 0, total: 0 };
+	const tree = () => {
+		const r = treeParts(p, b as Board, f, {
+			paint,
+			menuOf,
+			wordEl,
+			open: task,
+			wide,
+		});
+		counts = { shown: r.view.shown, total: r.view.total };
+		return [...waitStrip(b as Board), ...r.parts, ...more(b as Board, loadingMore)];
+	};
+	const columns = (bb: Board) => {
+		const keep = cardFilter(bb, f);
+		const all = [...bb.tasks.values()].filter((t) => t.archivedAt === null);
+		counts = { shown: all.filter(keep).length, total: all.length };
+		return wide ? kanban(bb, loadingMore) : list(bb, loadingMore);
+	};
 	const parts = () =>
 		gone
 			? [empty("gone", "Proyecto no encontrado", "No existe o fue archivado.")]
@@ -314,10 +354,13 @@ function render(p: string): void {
 								),
 							),
 						]
-					: wide
-						? kanban(b, loadingMore)
-						: list(b, loadingMore);
-	scroller.classList.toggle("is-kanban", Boolean(b?.tasks.size) && wide);
+					: boardView() === "tree"
+						? tree()
+						: columns(b);
+	scroller.classList.toggle(
+		"is-kanban",
+		Boolean(b?.tasks.size) && wide && boardView() === "columns",
+	);
 	keepWaitFocus(() => keepFocus(scroller, scroller, () => syncChildren(scroller, parts())));
 	const marked =
 		flashDue === null
@@ -332,8 +375,17 @@ function render(p: string): void {
 	const covered = task !== null && !headerInPage;
 	scroller.inert = covered;
 	staleEl.inert = covered;
+	const bar = syncBar(
+		p,
+		gone || !b?.tasks.size ? null : b,
+		counts,
+		Boolean(b && boardView() === "tree" && allExpanded(p, b)),
+	);
+	bar.hidden = gone || !b?.tasks.size;
+	bar.inert = covered;
 	syncChildren(root, [
 		...(headerInPage ? [boardHeader] : []),
+		bar,
 		staleEl,
 		scroller,
 		...(task !== null && !gone ? [detailEl] : []),
@@ -371,8 +423,25 @@ function more(b: Board, loadingMore: boolean): HTMLElement[] {
 
 // ── Kanban ──────────────────────────────────────────────────────────────────
 
-function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
+/** The filter's cards (§4): the epics' stripes keep only what matches; an empty one hides. */
+function filtered(b: Board): { all: ReturnType<typeof byStatus>; stripes: Lane[] } {
+	const f = filterOf(pid ?? "");
+	const keep = cardFilter(b, f);
+	const on = isFiltered(f);
 	const all = byStatus(b);
+	for (const s of COLUMNS) all[s] = all[s].filter((t) => t.archivedAt === null && keep(t));
+	const showDone = f.statuses.has("done");
+	const stripes = lanes(b)
+		.filter((l) => !l.goal?.archivedAt)
+		// A finished epic has no stripe unless the filter asks for what is done (§4).
+		.filter((l) => !l.finished || showDone)
+		.map((l) => ({ ...l, tasks: l.tasks.filter(keep) }))
+		.filter((l) => !on || l.tasks.length > 0 || (l.goal !== null && keep(l.goal)));
+	return { all, stripes };
+}
+
+function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
+	const { all, stripes } = filtered(b);
 	const counts = COLUMNS.map((s) => countText(b, s, all[s].length));
 	const head = row("cols", counts, () => {
 		const cols = el("div", "tb-cols");
@@ -383,7 +452,7 @@ function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
 		});
 		return cols;
 	});
-	return [...waitStrip(b), head, ...lanes(b).map((l) => lane(l, b)), ...more(b, loadingMore)];
+	return [...waitStrip(b), head, ...stripes.map((l) => lane(l, b)), ...more(b, loadingMore)];
 }
 
 function lane(l: Lane, b: Board): HTMLElement {
@@ -478,8 +547,8 @@ function goalTitle(id: number, g: AcpTask | null): HTMLElement {
 // ── List ────────────────────────────────────────────────────────────────────
 
 function list(b: Board, loadingMore: boolean): HTMLElement[] {
-	const all = byStatus(b);
-	const stripes = lanes(b).filter((l) => l.goalId !== null);
+	const { all, stripes: lanesShown } = filtered(b);
+	const stripes = lanesShown.filter((l) => l.goalId !== null);
 	const open = stripes.filter((l) => !l.finished);
 	const finished = stripes.filter((l) => l.finished && l.goal);
 	const out: HTMLElement[] = waitStrip(b);

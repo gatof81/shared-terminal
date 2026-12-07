@@ -1342,3 +1342,265 @@ button.tb-decl:focus-visible,
   margin-right: 6px;
   vertical-align: -0.15em;
 }
+
+/* ── The board's bar: view, search, filters (#1022 §2) ─────────────────── */
+.tb-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px 8px;
+}
+/* `display` would override the attribute: hidden is hidden. */
+.tb-bar-row[hidden],
+.tb-filters[hidden],
+.tb-chips[hidden],
+.tb-all-btn[hidden] {
+  display: none;
+}
+.tb-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tb-viewseg button {
+  min-height: 36px;
+  font-size: var(--fs-s);
+}
+.tb-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 24rem;
+}
+.tb-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 24px;
+  padding: 12px;
+  border: 1px solid var(--c-border-soft);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+}
+.tb-fgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.tb-fgroup legend,
+.tb-flabel {
+  margin-bottom: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--c-muted);
+}
+.tb-within {
+  max-width: 20rem;
+}
+.tb-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: var(--fs-s);
+  cursor: pointer;
+}
+.tb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.tb-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.tb-fchip-x {
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--c-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tb-showing {
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+
+/* ── The tree (#1022 §3): a nested list with a disclosure per row ───────── */
+.tb-tree,
+.tb-tree-sub {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tb-tree {
+  padding: 0 8px 16px;
+}
+.tb-trow {
+  --indent: 1.5rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 2.75rem;
+  padding-left: calc(var(--depth, 0) * var(--indent));
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.tb-trow.is-open {
+  background: var(--c-accent-bg);
+}
+.tb-trow.is-context .tb-ttitle,
+.tb-trow.is-context .tb-tstatus {
+  color: var(--c-muted);
+}
+.tb-chev,
+.tb-chev-space {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.tb-chev {
+  border: 0;
+  background: transparent;
+  color: var(--c-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tb-chev:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
+.tb-tmain {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tb-ttitle {
+  min-width: 0;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-tnode:not(.is-group) > .tb-trow .tb-type.is-epic + .tb-ttitle {
+  font-weight: 600;
+}
+.tb-ttitle mark {
+  background: var(--c-accent-bg);
+  color: inherit;
+}
+.tb-tmeta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tb-tcol {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.tb-tstatus {
+  width: 6rem;
+}
+.tb-twho {
+  width: 7.5rem;
+  min-width: 0;
+  overflow: hidden;
+}
+/* A long @name is cut at the end in its column (RSP-4); the row's name says it whole. */
+.tb-twho .tb-who,
+.tb-twho .tb-who > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-tprog {
+  width: 7.5rem;
+}
+.tb-tsig {
+  width: 6.5rem;
+  gap: 6px;
+}
+.tb-tgroup-title {
+  font-size: var(--fs-m);
+  font-weight: 600;
+}
+.tb-tfold {
+  padding: 4px 0 4px calc(var(--depth, 0) * 1.5rem + 44px);
+}
+.tb-archived {
+  padding: 8px 16px 24px;
+}
+
+/* A phone: two lines per row; less indent (at most 2.25 rem). */
+@media (max-width: 768px) {
+  .tb-bar-row {
+    padding: 0 12px 8px;
+  }
+  /* First line: the view and «Expandir todo»; second: the search and «Filtros» (§2). */
+  .tb-all-btn {
+    order: 1;
+    margin-left: auto;
+  }
+  .tb-search {
+    order: 2;
+    flex: 1 1 60%;
+    max-width: none;
+    font-size: var(--fs-base);
+  }
+  .tb-filters-btn {
+    order: 3;
+  }
+  .tb-bar-controls .btn,
+  .tb-viewseg button {
+    min-height: 44px;
+  }
+  /* Two lines: chevron · type and title · ⋯, then #id · state · @who · progress. */
+  .tb-trow {
+    --indent: 0.75rem;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    align-items: center;
+    column-gap: 4px;
+    padding-top: 2px;
+    padding-bottom: 4px;
+  }
+  .tb-trow > .tb-kebab {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .tb-ttitle {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .tb-tmeta {
+    grid-column: 2 / 4;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    min-width: 0;
+    font-size: var(--fs-xs);
+    color: var(--c-muted);
+  }
+  .tb-tmeta .tb-who {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .tb-tfold {
+    padding-left: calc(var(--depth, 0) * 0.75rem + 44px);
+  }
+}

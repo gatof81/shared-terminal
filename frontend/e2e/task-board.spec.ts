@@ -122,9 +122,9 @@ test.describe("task board", () => {
 			await expect(
 				page.getByRole("region", { name: "Épica Optimización de CI" }).locator(".tb-lane-h"),
 			).toContainText("sin presupuesto");
-			await expect(
-				page.getByRole("region", { name: "Sin épica" }).locator(".tb-card"),
-			).toHaveCount(2);
+			await expect(page.getByRole("region", { name: "Sin épica" }).locator(".tb-card")).toHaveCount(
+				2,
+			);
 		}
 		// One word per card, the first that applies (STA-15); none where the column says it.
 		const word = (id: number) => card(page, id).locator(".tb-word");

@@ -225,3 +225,16 @@ describe("the tree (§3)", () => {
 		expect(rememberedIds(JSON.stringify([...Array(300).keys()]), null).size).toBe(200);
 	});
 });
+
+describe("the Columns view's filter (§4)", () => {
+	it("a card shows when it matches; «Dentro de» keeps its subtree", async () => {
+		const { cardFilter } = await import("./taskTree.js");
+		const b = fixture();
+		const ids = (f: Partial<TreeFilter>) =>
+			[...b.tasks.values()].filter(cardFilter(b, filter(f))).map((t) => t.id);
+		expect(ids({})).toHaveLength(9);
+		expect(ids({ within: 2 })).toEqual([2, 3, 4]);
+		expect(ids({ within: 2, types: new Set(["bug"]) })).toEqual([4]);
+		expect(ids({ query: "#5" })).toEqual([5]);
+	});
+});

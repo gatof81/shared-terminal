@@ -213,8 +213,10 @@ export function buildTree(b: Board, o: TreeOpts, order: readonly number[] = []):
 			for (const c of kids(t.id)) walk(c);
 		};
 		walk(scope);
-		for (let p = scope.parentId === null ? undefined : b.tasks.get(scope.parentId); p; )
-			p = (pathToScope.add(p.id), p.parentId === null ? undefined : b.tasks.get(p.parentId));
+		for (let p = scope.parentId === null ? undefined : b.tasks.get(scope.parentId); p; ) {
+			pathToScope.add(p.id);
+			p = p.parentId === null ? undefined : b.tasks.get(p.parentId);
+		}
 	}
 	const self = (t: AcpTask) =>
 		(scope === undefined || scope === null || inScope.has(t.id)) &&
@@ -339,4 +341,23 @@ export function rememberedIds(raw: string | null, b: Board | null): Set<number> 
 	if (!Array.isArray(list)) return new Set();
 	const ids = list.filter((x): x is number => Number.isSafeInteger(x)).slice(-200);
 	return new Set(b ? ids.filter((id) => b.tasks.has(id)) : ids);
+}
+
+/**
+ * The Columns view's filter (§4): a card shows when it matches; «Dentro de»
+ * keeps its subtree. No context there — a card's parent line gives it.
+ */
+export function cardFilter(b: Board, f: TreeFilter): (t: AcpTask) => boolean {
+	if (!isFiltered(f)) return () => true;
+	const inside = (t: AcpTask) => {
+		if (f.within === null) return true;
+		for (
+			let x: AcpTask | undefined = t;
+			x;
+			x = x.parentId === null ? undefined : b.tasks.get(x.parentId)
+		)
+			if (x.id === f.within) return true;
+		return false;
+	};
+	return (t) => inside(t) && matches(t, b, f);
 }
