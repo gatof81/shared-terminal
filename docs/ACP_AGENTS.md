@@ -723,7 +723,7 @@ is read with it (`state`, below) and never written over it.
 | `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s |
 | `POST /api/acp/tasks/:id/parent {version, parentId \| null}` | move it (*Hierarchy*); answers `{task, moved: {requests, from, to}}` |
 | `POST /api/acp/tasks/:id/archive {version, archived}` | an epic root `done` out of (or back into) the default view; the person or its coordinator (409 `not-archivable`) |
-| `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (an element of the project this one is blocked by; never itself, never a cycle — 409 `dep-cycle`), `relates` (symmetric: one row, read from both ends), `duplicates`, `external` (a wait the system cannot see); the same link again changes nothing |
+| `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (an element of the project this one is blocked by; never itself, never a cycle, never one of its own ancestors — 409 `dep-cycle`, `reason: "ancestor"` for the last; on a descendant it is allowed), `relates` (symmetric: one row, read from both ends), `duplicates`, `external` (a wait the system cannot see); the same link again changes nothing |
 | `POST /api/acp/tasks/:id/links/remove {version, kind, ref}` | «Quitar relación» (any link): the same roles as adding it; a `relates` from either end; 404 `link-not-found`; the `unlink` event on the element that held it |
 | `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
 | `POST /api/acp/tasks/:id/budget {add, scope?}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version |
@@ -786,7 +786,13 @@ the token's identity.
   included). Tokens only on `show`/`tree` (≤ 2000 messages, `truncated`) and in Métricas — never on
   the board.
 - Nothing structural sends a message: history (`type-changed`, `reparented`, `resolution`,
-  `archived`/`unarchived`) and `task` frames (a move pushes every row it changed).
+  `archived`/`unarchived`) and `task` frames. A move pushes ONE frame, the moved element's, with
+  `reparented: true`: the client reads its page again, as after a reconnect (Addendum 2, G6).
+- Reopening clears `resolution`; a `duplicates` link stays as a relation (history) — removed by
+  hand if it no longer applies (G4).
+- **Existing data** (G3): the migration corrects nothing that already breaks these rules (a done
+  parent with an open child, a `dep` cycle, a `dep` on an ancestor); it logs their ids and counts
+  (`[db] v45: …`) and does not fail for them. The rules hold for new writes.
 
 ### History and live
 

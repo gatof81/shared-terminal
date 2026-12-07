@@ -128,4 +128,19 @@ describe("v45 migration on v42 data", () => {
 		).toEqual([{ name: "trg_task_link_added" }]);
 		expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
 	});
+
+	it("reports what the data already breaks of the new rules, and corrects nothing (G3)", async () => {
+		const { applyTaskHierarchy } = await import("../db.js");
+		// Rows the writes of v45 refuse, as v42 data could hold them.
+		db.prepare("UPDATE tasks SET status = 'done' WHERE id = 2").run();
+		const dep = db.prepare(
+			"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner')",
+		);
+		dep.run(O, 4, "2");
+		dep.run(O, 1, "5");
+		dep.run(O, 5, "1");
+		const report = await applyTaskHierarchy();
+		expect(report).toEqual({ doneWithOpen: [2], depCycles: [1, 5], depOnAncestor: [4] });
+		expect(db.prepare("SELECT status FROM tasks WHERE id = 2").get()).toEqual({ status: "done" });
+	});
 });

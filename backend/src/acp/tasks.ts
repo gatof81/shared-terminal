@@ -1211,6 +1211,13 @@ export class AcpTasks {
 					dep: other.id,
 					message: `#${other.id} ya depende (directa o indirectamente) de #${t.id}`,
 				});
+			// On an ancestor: it would wait for a parent that cannot close with it open (Addendum 2, G1).
+			if (kind === "dep" && (await this.isAncestor(ownerUserId, other.id, t)))
+				throw new TaskError(409, "dep-cycle", {
+					dep: other.id,
+					reason: "ancestor",
+					message: `#${other.id} contiene a #${t.id}: no puede esperarlo`,
+				});
 			// `relates` is one row for both ends: the other end's row counts as this one.
 			if (kind === "relates") {
 				const back = await dbQuery(
@@ -1252,6 +1259,13 @@ export class AcpTasks {
 							AND x.kind = 'relates' AND x.ref = CAST(t.id AS TEXT))`
 						: ""
 				}
+				${
+					kind === "dep"
+						? `AND NOT EXISTS (WITH RECURSIVE up(id) AS (SELECT t.parent_id UNION ALL
+							SELECT u.parent_id FROM up CROSS JOIN tasks u ON u.id = up.id WHERE u.parent_id IS NOT NULL)
+						SELECT 1 FROM up WHERE up.id = CAST(?2 AS INTEGER))`
+						: ""
+				}
 			 ON CONFLICT DO NOTHING RETURNING *`,
 			[kind, ref, actorName(actor), t.id, ownerUserId, version],
 		);
@@ -1263,7 +1277,11 @@ export class AcpTasks {
 			if (now.version !== version) throw await this.staleOrGone(ownerUserId, now.id);
 			if (guard && !(await this.controlsTask(now, me)))
 				throw await this.staleOrGone(ownerUserId, now.id);
-			if (kind === "dep" && (await this.depPath(ownerUserId, Number(ref), now.id)))
+			if (
+				kind === "dep" &&
+				((await this.depPath(ownerUserId, Number(ref), now.id)) ||
+					(await this.isAncestor(ownerUserId, Number(ref), now)))
+			)
 				throw new TaskError(409, "dep-cycle", { dep: Number(ref) });
 		}
 		const links = await this.linksOf(ownerUserId, [now.id]);
@@ -1330,6 +1348,18 @@ export class AcpTasks {
 			if (held) this.publish(held, await this.linksOf(ownerUserId, [held.id]));
 		}
 		return now;
+	}
+
+	/** `anc` is a parent of `t`, or a parent of one, up to the root. */
+	private async isAncestor(ownerUserId: string, anc: number, t: TaskRow): Promise<boolean> {
+		if (t.parent_id === null) return false;
+		const r = await dbQuery(
+			`WITH RECURSIVE up(id) AS (SELECT ?2 UNION ALL
+				SELECT u.parent_id FROM up CROSS JOIN tasks u ON u.id = up.id AND u.owner_user_id = ?1 WHERE u.parent_id IS NOT NULL)
+			 SELECT 1 FROM up WHERE id = ?3 LIMIT 1`,
+			[ownerUserId, t.parent_id, anc],
+		);
+		return r.results.length > 0;
 	}
 
 	/** Element `from` depends, directly or not, on `to` (or is it). */
@@ -1463,7 +1493,8 @@ export class AcpTasks {
 			}
 			throw await this.staleOrGone(ownerUserId, t.id);
 		}
-		for (const x of r.results) this.publish(x);
+		// One frame, the moved element's, marked: the client reads its page again (Addendum 2, G6).
+		this.acp.emit(ownerUserId, { type: "task", task: { ...taskView(moved), reparented: true } });
 		return {
 			task: await this.view(ownerUserId, moved),
 			// The consumption that changed root: the person sees what it costs.

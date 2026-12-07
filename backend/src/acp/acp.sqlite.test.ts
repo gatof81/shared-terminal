@@ -4652,6 +4652,13 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		expect(cyc.status).toBe(409);
 		expect(cyc.body.error).toBe("dep-cycle");
 		expect((await link(a.id, "dep", a.id)).body.error).toBe("self-dependency");
+		// On its own ancestor: refused (it would wait for a parent that cannot close with it open, G1);
+		// an ancestor on a descendant is allowed.
+		expect((await link(a.id, "dep", epic.id)).body).toMatchObject({
+			error: "dep-cycle",
+			reason: "ancestor",
+		});
+		expect((await link(epic.id, "dep", c.id)).status).toBe(200);
 		// Progress: A and B blocked by open deps.
 		expect((await get(epic.id)).task.progress).toMatchObject({ total: 3, done: 0, blocked: 2 });
 		await patch(owner, c.id, { status: "done", resolution: "wontdo" });
@@ -4709,8 +4716,15 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		db.prepare("UPDATE tasks SET requests_used = 2 WHERE id IN (?, ?)").run(story.id, b.id);
 		db.prepare("UPDATE tasks SET requests_used = 1 WHERE id = ?").run(t.id);
 		db.prepare("UPDATE tasks SET budget_used = 7 WHERE id = ?").run(e1.id);
+		const frames: Array<Record<string, unknown>> = [];
+		const off = acp.onEvent((_o, ev) => {
+			if (ev.type === "task") frames.push(ev.task as Record<string, unknown>);
+		});
 		const r = await move(owner, story.id, e2.id);
+		off();
 		expect(r.status).toBe(200);
+		// One frame, the moved element's, marked: the client reads its page again (G6).
+		expect(frames).toEqual([expect.objectContaining({ id: story.id, reparented: true })]);
 		expect(r.body.moved).toEqual({ requests: 5, from: e1.id, to: e2.id });
 		expect(r.body.task).toMatchObject({ parentId: e2.id, rootId: e2.id });
 		for (const id of [story.id, t.id, b.id]) expect(row(id).root_id).toBe(e2.id);

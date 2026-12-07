@@ -1374,7 +1374,9 @@ export const MIGRATIONS: readonly Migration[] = [
 		version: 45,
 		description:
 			"ACP tasks: hierarchy (type, root, resolution, archive) and relates/duplicates links",
-		apply: applyTaskHierarchy,
+		apply: async () => {
+			await applyTaskHierarchy();
+		},
 	},
 ];
 
@@ -1910,11 +1912,57 @@ export const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
 	END`,
 ];
 
-export async function applyTaskHierarchy(): Promise<void> {
+/** What existing data already breaks of the v45 rules: reported, never corrected (Addendum 2, G3). */
+export interface TaskHierarchyReport {
+	/** Done parents with an open child. */
+	doneWithOpen: number[];
+	/** Elements in a cycle of `dep`. */
+	depCycles: number[];
+	/** Elements with a `dep` on one of their ancestors (their parent or root, in v44 data). */
+	depOnAncestor: number[];
+}
+
+const REPORT_IDS = 50;
+
+async function taskHierarchyReport(): Promise<TaskHierarchyReport> {
+	const ids = async (sql: string) =>
+		(await dbQuery<{ id: number }>(sql)).results.map((r) => Number(r.id));
+	return {
+		doneWithOpen: await ids(`SELECT DISTINCT p.id FROM tasks p JOIN tasks c ON c.parent_id = p.id
+			WHERE p.status = 'done' AND c.status != 'done' ORDER BY p.id LIMIT ${REPORT_IDS}`),
+		depCycles: await ids(`WITH RECURSIVE r(start, id) AS (
+				SELECT task_id, CAST(ref AS INTEGER) FROM task_links WHERE kind = 'dep'
+				UNION SELECT r.start, CAST(l.ref AS INTEGER) FROM r JOIN task_links l ON l.task_id = r.id AND l.kind = 'dep')
+			SELECT DISTINCT start AS id FROM r WHERE id = start ORDER BY start LIMIT ${REPORT_IDS}`),
+		depOnAncestor: await ids(`WITH RECURSIVE up(task, id) AS (
+				SELECT t.id, t.parent_id FROM tasks t WHERE t.parent_id IS NOT NULL
+				UNION SELECT up.task, u.parent_id FROM up JOIN tasks u ON u.id = up.id WHERE u.parent_id IS NOT NULL)
+			SELECT DISTINCT l.task_id AS id FROM task_links l JOIN up ON up.task = l.task_id AND up.id = CAST(l.ref AS INTEGER)
+			WHERE l.kind = 'dep' ORDER BY l.task_id LIMIT ${REPORT_IDS}`),
+	};
+}
+
+export async function applyTaskHierarchy(): Promise<TaskHierarchyReport> {
 	for (const c of ACP_TASK_HIERARCHY_COLUMNS) await addColumnIfMissing("tasks", c);
 	await dbBatch([...ACP_TASK_HIERARCHY_BACKFILL]);
 	await rebuildTaskLinks();
 	await dbBatch([...ACP_TASK_HIERARCHY_DDL]);
+	// The rules hold for new writes; what the data already breaks is said, not fixed (G3).
+	const report = await taskHierarchyReport();
+	const said = (what: string, list: number[]) =>
+		list.length
+			? `${what}: ${list.length}${list.length >= REPORT_IDS ? "+" : ""} (#${list.join(", #")})`
+			: "";
+	const lines = [
+		said("done parents with an open child", report.doneWithOpen),
+		said("elements in a dep cycle", report.depCycles),
+		said("elements with a dep on an ancestor", report.depOnAncestor),
+	].filter(Boolean);
+	if (lines.length)
+		logger.warn(
+			`[db] v45: existing tasks that break the new rules (left as they are): ${lines.join("; ")}`,
+		);
+	return report;
 }
 
 /**
