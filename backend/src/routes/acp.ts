@@ -351,11 +351,14 @@ export function buildAcpRouter(
 	router.get(
 		"/agents",
 		wrap(async (_req, res) => {
-			const owner = ownerOf(caller(res));
+			const c = caller(res);
+			const owner = ownerOf(c);
 			const [rows, loads, open] = await Promise.all([
 				acp.list(owner),
 				acp.loads(owner),
-				waits.openByAgent(owner),
+				// An agent sees only its own project's waits: PR numbers and check
+				// names of another project's repo are not its business.
+				waits.openByAgent(owner, c.kind === "agent" ? acp.current(c.agent).project_id : undefined),
 			]);
 			res.json(rows.map((a) => agentView(a, loads, open)));
 		}),

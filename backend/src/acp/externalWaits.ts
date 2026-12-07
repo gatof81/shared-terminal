@@ -45,7 +45,7 @@ const AGENT_LIST = 50;
 /** Below this many requests left on the token, the project is skipped until the reset. */
 const QUOTA_FLOOR = 500;
 /** A failing/passing check list kept with the outcome. */
-const CHECKS_MAX = 50;
+const CHECKS_MAX = 10;
 const ETAG_CACHE_MAX = 1000;
 
 /**
@@ -376,14 +376,21 @@ export class ExternalWaits {
 	}
 
 	/** Every open wait of the owner, by agent name (GET /agents). */
-	async openByAgent(ownerUserId: string): Promise<Map<string, WaitView[]>> {
+	/** `projectId`: only that project's (an agent's view; null = an agent with no project sees none). */
+	async openByAgent(
+		ownerUserId: string,
+		projectId?: string | null,
+	): Promise<Map<string, WaitView[]>> {
+		const out = new Map<string, WaitView[]>();
+		if (projectId === null) return out;
 		const r = await dbQuery<WaitRow>(
 			`SELECT * FROM external_waits INDEXED BY idx_external_waits_open_owner
 			 WHERE owner_user_id = ? AND state = 'open' ORDER BY id`,
 			[ownerUserId],
 		);
-		const out = new Map<string, WaitView[]>();
-		for (const w of r.results) out.set(w.agent, [...(out.get(w.agent) ?? []), waitView(w)]);
+		for (const w of r.results)
+			if (projectId === undefined || w.project_id === projectId)
+				out.set(w.agent, [...(out.get(w.agent) ?? []), waitView(w)]);
 		return out;
 	}
 
@@ -517,12 +524,16 @@ export class ExternalWaits {
 			),
 		]);
 		return {
-			unreadable: unreadable.results.map((p) => ({
-				projectId: p.project_id,
-				reason: p.read_reason,
-				since: p.read_at,
-				openWaits: Number(p.open),
-			})),
+			// Only the reader rewrites read_state, and it only visits projects with
+			// open waits: without any, the row would never clear.
+			unreadable: unreadable.results
+				.filter((p) => Number(p.open) > 0)
+				.map((p) => ({
+					projectId: p.project_id,
+					reason: p.read_reason,
+					since: p.read_at,
+					openWaits: Number(p.open),
+				})),
 			held: held.results.map(waitView),
 		};
 	}
@@ -617,8 +628,8 @@ export function evaluateChecks(
 	).length;
 	const observed = {
 		required: `${reqDone}/${req.length}`,
-		pending: pending.slice(0, 20),
-		missing,
+		pending: pending.slice(0, CHECKS_MAX),
+		missing: missing.slice(0, CHECKS_MAX),
 		...(pr.truncated ? { truncated: true } : {}),
 	};
 	// Nothing reported on the head yet is not «passed (0 of 0)»: right after a
@@ -694,6 +705,27 @@ export function evaluateRun(run: {
 
 // ── GitHub client ──────────────────────────────────────────────────────────
 
+/**
+ * Text GitHub hands us that someone else wrote (a check's name is the PR's
+ * workflow author's): it reaches an agent (`st wait list`, 5C's message), so
+ * it is one line, without control or format characters (bidi overrides,
+ * zero-width), at most 80 characters (Adenda 2 of #1019).
+ */
+export function externalText(s: unknown): string {
+	const one = String(s ?? "")
+		.replace(/[\p{C}\s]+/gu, " ")
+		.trim();
+	const chars = Array.from(one);
+	return chars.length > 80 ? `${chars.slice(0, 79).join("")}…` : one;
+}
+
+/**
+ * The project's repo still the one this round read: a repo changed mid-round
+ * cancels its waits, and a wait declared after the change must never get the
+ * old repo's answer for the same number.
+ */
+const SAME_REPO = "(SELECT repo FROM projects WHERE project_id = external_waits.project_id) IS ?";
+
 /** The token was refused, or the repo is not visible with it: the project is unreadable. */
 class RejectedError extends Error {}
 class QuotaError extends Error {
@@ -725,6 +757,19 @@ class GitHubReader {
 		private readonly cacheKey: string,
 	) {}
 
+	/** The web address of this repo (from the API base: api.github.com → github.com). */
+	html(): string {
+		const u = new URL(this.api);
+		const host = u.host === "api.github.com" ? "github.com" : u.host;
+		return `${u.protocol}//${host}/${this.repo}`;
+	}
+
+	/** A check's link only when it points into this repo on GitHub (Adenda 2: never an outside URL). */
+	private link(u: unknown): string | null {
+		const prefix = `${this.html()}/`;
+		return typeof u === "string" && u.startsWith(prefix) && !/[\s\p{C}]/u.test(u) ? u : null;
+	}
+
 	private headers(): Record<string, string> {
 		return {
 			Authorization: `Bearer ${this.token}`,
@@ -742,18 +787,20 @@ class GitHubReader {
 	}
 
 	private refused(res: Response): never {
-		if (
-			(res.status === 403 || res.status === 429) &&
-			res.headers.get("x-ratelimit-remaining") === "0"
-		)
-			throw new QuotaError(Number(res.headers.get("x-ratelimit-reset") ?? 0) * 1000);
+		if (res.status === 403 || res.status === 429) {
+			if (res.headers.get("x-ratelimit-remaining") === "0")
+				throw new QuotaError(Number(res.headers.get("x-ratelimit-reset") ?? 0) * 1000);
+			// A secondary limit answers 403 with retry-after: a pause, not a refused token.
+			const after = Number(res.headers.get("retry-after"));
+			if (Number.isFinite(after) && after > 0) throw new QuotaError(Date.now() + after * 1000);
+		}
 		if (res.status === 401 || res.status === 403) throw new RejectedError(`HTTP ${res.status}`);
 		throw new Error(`GitHub ${res.status}`);
 	}
 
-	/** A conditional GET: 304 answers the cached body and costs no quota. null = 404. */
+	/** A conditional GET: 304 answers the cached body and costs no quota. null = 404. "" = the repo itself. */
 	async rest<T>(path: string): Promise<T | null> {
-		const url = `${this.api}/repos/${this.repo}/${path}`;
+		const url = `${this.api}/repos/${this.repo}${path ? `/${path}` : ""}`;
 		const key = `${this.cacheKey} ${url}`;
 		const prior = this.etags.get(key);
 		const res = await this.fetchFn(url, {
@@ -795,11 +842,11 @@ class GitHubReader {
 		]);
 		const out = new Map<string, number | null>();
 		for (const c of branch?.protection?.required_status_checks?.checks ?? [])
-			out.set(c.context, c.app_id ?? null);
+			out.set(externalText(c.context), c.app_id ?? null);
 		for (const r of Array.isArray(rules) ? rules : [])
 			if (r.type === "required_status_checks")
 				for (const c of r.parameters?.required_status_checks ?? [])
-					out.set(c.context, c.integration_id ?? null);
+					out.set(externalText(c.context), c.integration_id ?? null);
 		return [...out].map(([context, appId]) => ({ context, appId }));
 	}
 
@@ -837,22 +884,22 @@ class GitHubReader {
 			(c: any): CheckContext =>
 				c.__typename === "StatusContext"
 					? {
-							name: c.context,
+							name: externalText(c.context),
 							status: c.state,
 							conclusion: null,
 							isStatus: true,
 							isRequired: Boolean(c.isRequired),
 							appId: null,
-							url: c.targetUrl ?? null,
+							url: this.link(c.targetUrl),
 						}
 					: {
-							name: c.name,
+							name: externalText(c.name),
 							status: c.status,
 							conclusion: c.conclusion ?? null,
 							isStatus: false,
 							isRequired: Boolean(c.isRequired),
 							appId: c.checkSuite?.app?.databaseId ?? null,
-							url: c.detailsUrl ?? null,
+							url: this.link(c.detailsUrl),
 						},
 		);
 		return {
@@ -860,7 +907,8 @@ class GitHubReader {
 			merged: Boolean(p.merged),
 			head: p.headRefOid,
 			mergeCommit: p.mergeCommit?.oid ?? null,
-			url: p.url ?? null,
+			// Built from the number, never copied from the answer (Adenda 2).
+			url: `${this.html()}/pull/${n}`,
 			base: p.baseRefName,
 			contexts,
 			// The rollup is of the last commit: if it is not the head yet, nothing is final.
@@ -1034,6 +1082,9 @@ export class WaitReader {
 				name: string | null;
 				html_url: string | null;
 			}>(`actions/runs/${w.ref}`);
+			// A 404 is also what a repo the token cannot see answers: only a visible
+			// repo makes it «no such run» (else the project is unreadable, waits open).
+			if (!run && !(await gh.rest(""))) throw new RejectedError("repo not visible");
 			if (!run)
 				return {
 					done: true,
@@ -1042,7 +1093,11 @@ export class WaitReader {
 					sha: null,
 					result: { error: "run-not-found" },
 				};
-			return evaluateRun(run);
+			return evaluateRun({
+				...run,
+				name: run.name === null ? null : externalText(run.name),
+				html_url: `${gh.html()}/actions/runs/${w.ref}`,
+			});
 		}
 		const pr = await gh.pr(Number(w.ref));
 		if (!pr)
@@ -1068,17 +1123,17 @@ export class WaitReader {
 		// evaluation) must precede the outcome's in the record, and two triggers
 		// of one statement fire in no order worth relying on.
 		if (ev.head !== null && w.head_sha !== null && ev.head !== w.head_sha)
-			await dbQuery("UPDATE external_waits SET head_sha = ? WHERE id = ? AND state = 'open'", [
-				ev.head,
-				w.id,
-			]);
+			await dbQuery(
+				`UPDATE external_waits SET head_sha = ? WHERE id = ? AND state = 'open' AND ${SAME_REPO}`,
+				[ev.head, w.id, p.repo],
+			);
 		if (!ev.done) {
 			const observed = JSON.stringify(ev.observed);
 			const r = await dbQuery<WaitRow>(
 				`UPDATE external_waits SET declared_sha = COALESCE(declared_sha, ?), head_sha = COALESCE(?, head_sha),
 					observed = ?, checked_at = ${NOW}, read_error = NULL
-				 WHERE id = ? AND state = 'open' RETURNING *`,
-				[ev.head, ev.head, observed, w.id],
+				 WHERE id = ? AND state = 'open' AND ${SAME_REPO} RETURNING *`,
+				[ev.head, ev.head, observed, w.id, p.repo],
 			);
 			if (r.results[0] && (observed !== w.observed || (ev.head !== null && ev.head !== w.head_sha)))
 				publishWait(this.acp, r.results[0]);
@@ -1092,8 +1147,8 @@ export class WaitReader {
 			`UPDATE external_waits SET declared_sha = COALESCE(declared_sha, ?), head_sha = COALESCE(?, head_sha),
 				checked_at = ${NOW}, read_error = NULL, state = 'met', outcome = ?, outcome_sha = ?, outcome_json = ?,
 				outcome_at = ${NOW}, delivery = 'suppressed', delivery_note = ?, closed_at = ${NOW}
-			 WHERE id = ? AND state = 'open' RETURNING *`,
-			[ev.head, ev.head, ev.outcome, ev.sha, JSON.stringify(ev.result), note, w.id],
+			 WHERE id = ? AND state = 'open' AND ${SAME_REPO} RETURNING *`,
+			[ev.head, ev.head, ev.outcome, ev.sha, JSON.stringify(ev.result), note, w.id, p.repo],
 		);
 		if (r.results[0]) {
 			logger.info(`[waits] #${w.id} ${w.kind} ${w.ref} → ${ev.outcome} (${note})`);
