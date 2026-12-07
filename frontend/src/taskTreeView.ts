@@ -443,6 +443,8 @@ function archivedEl(c: Ctx): HTMLElement {
 				const back = button("Desarchivar", "tb-link", async () => {
 					back.disabled = true;
 					await archiveEpic(t, false);
+					// A refusal (stale, network) leaves the row as it was: it can be tried again.
+					back.disabled = false;
 					st.archived = null;
 					await readArchived(c);
 				});
