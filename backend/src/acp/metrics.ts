@@ -57,8 +57,8 @@ export const TZ_MAX = 840;
 /** Rows read at most per request (each carries a usage_json of ~1–2 KB). */
 export const ROW_CAP = 20_000;
 
-const COUNTERS = ["input", "output", "cacheRead", "cacheWrite"] as const;
-type Counter = (typeof COUNTERS)[number];
+export const COUNTERS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+export type Counter = (typeof COUNTERS)[number];
 // model_usage's own names for them.
 const SOURCE: Record<Counter, string> = {
 	input: "inputTokens",
@@ -117,7 +117,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 const counter = (v: unknown): number | null =>
 	typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
 
-type Counts = Partial<Record<Counter, number>>;
+export type Counts = Partial<Record<Counter, number>>;
 
 /** Adds one message's counters: each counter it carries counts it once in `n`. */
 function addMessage(into: TokenCounters, counts: Counts): void {
@@ -135,7 +135,7 @@ function addMessage(into: TokenCounters, counts: Counts): void {
  * One message's `model_usage`, summed over its prompts (its own and an
  * `[st-check]`), per model; null when it carries none.
  */
-function modelUsageOf(raw: string): Map<string, Counts> | null {
+export function modelUsageOf(raw: string): Map<string, Counts> | null {
 	let entries: unknown;
 	try {
 		entries = JSON.parse(raw);
