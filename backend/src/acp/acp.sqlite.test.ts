@@ -194,6 +194,16 @@ beforeAll(async () => {
 	for (const a of [arq, dev, solo, alien]) tokens[a.name] = acp.tokenFor(a.agent_id);
 	const app = express();
 	app.use("/api/acp", buildAcpRouter(acp, works));
+	// The project routes too (archiving refreshes the agents' cache, #209).
+	const { ProjectDirectory } = await import("../projects/directory.js");
+	const { registerProjectRoutes } = await import("./../routes/projects.js");
+	const projectRouter = express.Router();
+	registerProjectRoutes(projectRouter, {
+		projects: new ProjectDirectory(),
+		acp,
+		limiters: { projectIp: (_q: unknown, _r: unknown, next: () => void) => next() },
+	} as never);
+	app.use("/api", projectRouter);
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 });
@@ -6362,3 +6372,108 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 });
 
 type MessageRowT = import("./agents.js").MessageRow;
+
+describe("#209: an agent's reads end at its life, its project and itself", () => {
+	const [PA, PB, PC] = [
+		"f3000000-0000-4000-8000-00000000000a",
+		"f3000000-0000-4000-8000-00000000000b",
+		"f3000000-0000-4000-8000-00000000000c",
+	];
+	const SIDS = {
+		old: "f3000000-0000-4000-8000-000000000001",
+		zz: "f3000000-0000-4000-8000-000000000002",
+		yy: "f3000000-0000-4000-8000-000000000003",
+		xx: "f3000000-0000-4000-8000-000000000004",
+	};
+	const msg = (
+		from: string,
+		to: string,
+		o: { state?: string; clientId?: string; at?: string } = {},
+	) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, slot, started_at, attempts, client_id, created_at)
+					 VALUES (?, ?, ?, 'request', 'x', ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`,
+				)
+				.run(OWNER, from, to, o.state ?? "done", o.clientId ?? null, o.at ?? null).lastInsertRowid,
+		);
+	const agent = async (key: keyof typeof SIDS, name: string, projectId: string) => {
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+		).run(SIDS[key], OWNER, name, `st-${SIDS[key].slice(0, 12)}`);
+		const a = await acp.create(SIDS[key], OWNER, name, { projectId });
+		tokens[name] = acp.tokenFor(a.agent_id);
+		return a;
+	};
+	const OLD = "2026-01-01T00:00:00.000Z";
+	let oldIds: { direct: number; pending: number };
+
+	beforeAll(async () => {
+		for (const pid of [PA, PB, PC])
+			db.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, ?, ?, 'h')",
+			).run(pid, OWNER, pid, `c-${pid}`);
+		// An earlier @zz, in PA: a direct message with an attachment, and its own pending request.
+		await agent("old", "zz", PA);
+		oldIds = {
+			direct: msg("owner", "zz", { clientId: "c-iso-old", at: OLD }),
+			pending: msg("zz", "yy", { state: "pending", at: OLD }),
+		};
+		db.prepare("DELETE FROM sessions WHERE session_id = ?").run(SIDS.old);
+		await agent("zz", "zz", PB);
+		await agent("yy", "yy", PB);
+		await agent("xx", "xx", PC);
+	});
+
+	it("H2: a name taken again inherits no message (attachments: shared.sqlite.test.ts); the person still sees them all", async () => {
+		const run = msg("owner", "zz", { state: "running", clientId: "c-iso-new" });
+		const listed = (await call(as("zz"), "GET", "/messages")).body.map((m: { id: number }) => m.id);
+		expect(listed).toContain(run);
+		expect(listed).not.toContain(oldIds.direct);
+		expect(listed).not.toContain(oldIds.pending);
+		expect((await call(as("zz"), "GET", `/messages/${oldIds.direct}`)).status).toBe(404);
+		expect((await call(as("zz"), "GET", `/messages/${run}`)).status).toBe(200);
+		expect((await call(as("zz"), "POST", `/messages/${oldIds.pending}/cancel`, {})).status).toBe(
+			404,
+		);
+		const all = (await call(owner, "GET", "/messages?agent=zz")).body.map(
+			(m: { id: number }) => m.id,
+		);
+		expect(all).toEqual(expect.arrayContaining([oldIds.direct, oldIds.pending, run]));
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(run);
+	});
+
+	it("H3: GET /agents shows an agent itself and its project whole, the rest by name and project only", async () => {
+		const run = msg("owner", "zz", { state: "running" });
+		const rows: Array<Record<string, unknown>> = (await call(as("zz"), "GET", "/agents")).body;
+		const by = (n: string) => rows.find((a) => a.name === n) as Record<string, unknown>;
+		expect(by("zz")).toHaveProperty("queue");
+		expect(by("yy")).toHaveProperty("sessionId");
+		expect(by("xx")).toEqual({ name: "xx", projectId: PC });
+		expect(by("solo")).toEqual({ name: "solo", projectId: null });
+		expect(
+			(await call(owner, "GET", "/agents")).body.find((a: { name: string }) => a.name === "xx"),
+		).toHaveProperty("queue");
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(run);
+	});
+
+	it("H4: archiving a project takes it from its former members' credentials at once", async () => {
+		const run = msg("owner", "xx", { state: "running" });
+		// The agent's row is in the cache, as a live credential leaves it.
+		expect((await call(as("xx"), "GET", `/tasks?project=${PC}`)).status).toBe(200);
+		const projectsBase = base.replace(/\/acp$/, "");
+		const del = await realFetch(`${projectsBase}/projects/${PC}`, {
+			method: "DELETE",
+			headers: { "x-test-user": OWNER },
+		});
+		expect(del.status).toBe(204);
+		expect((await call(as("xx"), "GET", `/tasks?project=${PC}`)).status).toBeGreaterThanOrEqual(
+			400,
+		);
+		expect(
+			(await call(as("xx"), "GET", "/agents")).body.find((a: { name: string }) => a.name === "xx"),
+		).toHaveProperty("projectId", null);
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(run);
+	});
+});

@@ -646,6 +646,13 @@ transaction across calls, and a requeue or a runner's write can land between two
 
 ### Agents' state
 
+An agent's credential gets this view only for itself and the agents of its current project; every
+other agent comes as `{name, projectId}` (what `st agents` prints, #209). And an agent reads only the
+messages of its own life — `GET /messages`, `/messages/:id`, cancel/edit, and the person's attachments
+(`/shared/:id`) — from `acp_agents.created_at` on: a name taken again after a hard delete inherits
+nothing; the person still sees every message under the name. Archiving a project refreshes the agents'
+cached rows, so a former member's live credential loses the project's tasks and files at once.
+
 `GET /api/acp/agents` (and every feed's `agents`) adds, per agent, the facts for the vocabulary of
 PROPUESTA §4 (never slots):
 

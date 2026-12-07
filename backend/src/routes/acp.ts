@@ -29,12 +29,14 @@ import {
 	AGENT_NAME_RE,
 	type AgentLoad,
 	type AgentRow,
+	agentSince,
 	BudgetError,
 	ClientIdConflictError,
 	CONTEXT_RE,
 	effortOf,
 	MAX_SLOTS,
 	type MessageRow,
+	ofAgentLife,
 	sessionKey,
 } from "../acp/agents.js";
 import {
@@ -287,6 +289,9 @@ export function buildAcpRouter(
 
 	// The agent's state in the words of the UI (PROPUESTA §4), never slots:
 	// what it runs and where, its queue, what it waits for, its open question.
+	/** A message an agent may read: to it or from it, during its life (#209). */
+	const agentsMessage = (agent: AgentRow, msg: MessageRow) =>
+		(msg.to_id === agent.name || msg.from_id === agent.name) && ofAgentLife(agent, msg);
 	const agentView = (a: AgentRow, loads: Map<string, AgentLoad>) => ({
 		waitingInput: Boolean(loads.get(a.name)?.questions.length),
 		questions: loads.get(a.name)?.questions ?? [],
@@ -338,9 +343,21 @@ export function buildAcpRouter(
 	router.get(
 		"/agents",
 		wrap(async (_req, res) => {
-			const owner = ownerOf(caller(res));
+			const c = caller(res);
+			const owner = ownerOf(c);
 			const [rows, loads] = await Promise.all([acp.list(owner), acp.loads(owner)]);
-			res.json(rows.map((a) => agentView(a, loads)));
+			if (c.kind === "owner") return void res.json(rows.map((a) => agentView(a, loads)));
+			// An agent sees itself and its project's agents whole; of the rest only
+			// who they are and where (what `st agents` prints), never their queue,
+			// sessions or questions (#209).
+			const project = acp.current(c.agent).project_id;
+			res.json(
+				rows.map((a) =>
+					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
+						? agentView(a, loads)
+						: { name: a.name, projectId: a.project_id ?? null },
+				),
+			);
 		}),
 	);
 
@@ -750,13 +767,11 @@ export function buildAcpRouter(
 		"/messages",
 		wrap(async (req, res) => {
 			const c = caller(res);
-			const agent =
+			const source =
 				c.kind === "agent"
-					? c.agent.name
-					: typeof req.query.agent === "string"
-						? req.query.agent
-						: null;
-			res.json(await acp.messages(ownerOf(c), { agent }, beforeOf(req)));
+					? { agent: c.agent.name, since: agentSince(c.agent) }
+					: { agent: typeof req.query.agent === "string" ? req.query.agent : null };
+			res.json(await acp.messages(ownerOf(c), source, beforeOf(req)));
 		}),
 	);
 
@@ -765,10 +780,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const c = caller(res);
 			const msg = await acp.message(ownerOf(c), Number(req.params.id));
-			if (
-				!msg ||
-				(c.kind === "agent" && msg.to_id !== c.agent.name && msg.from_id !== c.agent.name)
-			)
+			if (!msg || (c.kind === "agent" && !agentsMessage(c.agent, msg)))
 				return void res.status(404).json({ error: "not-found" });
 			res.json(msg);
 		}),
@@ -1070,10 +1082,7 @@ export function buildAcpRouter(
 			return null;
 		}
 		const msg = Number.isSafeInteger(id) ? await acp.message(ownerOf(c), id) : null;
-		if (
-			!msg ||
-			(c.kind === "agent" && msg.to_id !== c.agent.name && msg.from_id !== c.agent.name)
-		) {
+		if (!msg || (c.kind === "agent" && !agentsMessage(c.agent, msg))) {
 			res.status(404).json({ error: "not-found" });
 			return null;
 		}
@@ -2043,7 +2052,9 @@ export function buildAcpRouter(
 			)
 				return row;
 			// The person's attachment to a message addressed to it (a direct one too).
-			return (await shared.attachedTo(row.owner_user_id, c.agent.name, row.id)) ? row : null;
+			return (await shared.attachedTo(row.owner_user_id, c.agent.name, agentSince(c.agent), row.id))
+				? row
+				: null;
 		};
 
 		// GET /shared/:id/meta — the record (`st shared get` names the file by it).

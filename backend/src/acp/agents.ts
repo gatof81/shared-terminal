@@ -142,6 +142,26 @@ export function agentNameError(name: unknown): string | null {
 
 // ── Rows ──────────────────────────────────────────────────────────────────
 
+/**
+ * When this agent began, in `agent_messages.created_at`'s format (#209). A
+ * name can be taken again after its agent's session was deleted, and messages
+ * and attachments name their agent by name: an agent's own reads start here,
+ * so a new @x never reads what was said to or by an earlier @x.
+ * `acp_agents.created_at` is `datetime('now')` (seconds, no zone).
+ */
+export function agentSince(agent: Pick<AgentRow, "created_at">): string {
+	const t = agent.created_at;
+	return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t) ? `${t.replace(" ", "T")}.000Z` : t;
+}
+
+/** Whether a message is of this agent's life (see `agentSince`). */
+export function ofAgentLife(
+	agent: Pick<AgentRow, "created_at">,
+	msg: Pick<MessageRow, "created_at">,
+): boolean {
+	return msg.created_at >= agentSince(agent);
+}
+
 export interface AgentRow {
 	agent_id: string;
 	session_id: string;
@@ -1070,7 +1090,7 @@ export class AcpAgents {
 			| { conversation: string }
 			| { projectArchive: string }
 			| { agentArchive: string }
-			| { agent: string | null },
+			| { agent: string | null; since?: string },
 		before: number | null,
 		limit = 100,
 	): Promise<MessageRow[]> {
@@ -1095,14 +1115,29 @@ export class AcpAgents {
 		} else if (source.agent !== null) {
 			// To it and from it: two ranges, each newest first by its own index and
 			// cut at `limit`, merged — never every message the agent ever had.
+			// `since`: an agent's own read starts at its life (`agentSince`); the
+			// person's (no `since`) sees every message under the name.
 			const page = (col: "to_id" | "from_id", idx: string) =>
 				`SELECT * FROM (SELECT * FROM agent_messages INDEXED BY ${idx}
-					WHERE owner_user_id = ? AND ${col} = ? AND id < ? ORDER BY id DESC LIMIT ?)`;
+					WHERE owner_user_id = ? AND ${col} = ? AND id < ? AND created_at >= ? ORDER BY id DESC LIMIT ?)`;
 			const b = before ?? Number.MAX_SAFE_INTEGER;
+			const since = source.since ?? "";
 			const r = await dbQuery<MessageRow>(
 				`SELECT * FROM (${page("to_id", "idx_agent_messages_to")} UNION ${page("from_id", "idx_agent_messages_from")}
 				 ORDER BY id DESC LIMIT ?) ORDER BY id`,
-				[ownerUserId, source.agent, b, limit, ownerUserId, source.agent, b, limit, limit],
+				[
+					ownerUserId,
+					source.agent,
+					b,
+					since,
+					limit,
+					ownerUserId,
+					source.agent,
+					b,
+					since,
+					limit,
+					limit,
+				],
 			);
 			return r.results;
 		} else {
