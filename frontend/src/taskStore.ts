@@ -261,7 +261,10 @@ function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 			apply((b) => applyTask(b, t));
 			// The structure changed (a new element, a move, another type): where
 			// rows go and every progress above them come from a read, not a guess.
-			if (!prev || prev.parentId !== t.parentId || prev.type !== t.type) structureChanged();
+			// A move says so (`reparented`, Addendum 2 G6): its subtree and both roots changed unseen.
+			const moved = (t as { reparented?: boolean }).reparented === true;
+			if (moved || !prev || prev.parentId !== t.parentId || prev.type !== t.type)
+				structureChanged();
 			else if (
 				prev.status !== t.status ||
 				prev.blockedReason !== t.blockedReason ||

@@ -157,6 +157,8 @@ function errorText(e: unknown): string {
 				: "No se puede: el padre tiene que ser de un tipo mayor (épica › historia › tarea › bug).";
 	}
 	if (x.code === "parent-done") return "No se puede: el padre está terminado. Reabrilo primero.";
+	if (x.code === "dep-cycle" && x.body?.reason === "ancestor")
+		return `No se puede: #${String(x.body?.dep ?? "")} la contiene, y no puede cerrarse con ella abierta.`;
 	if (x.code === "dep-cycle")
 		return `No se puede: #${String(x.body?.dep ?? "")} ya depende de esta, directa o indirectamente.`;
 	if (x.code === "stale")
