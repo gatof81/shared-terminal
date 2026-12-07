@@ -6,6 +6,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
@@ -48,7 +49,7 @@ test.describe("an answer in another topic", () => {
 		await expect(notice).toHaveText(/@dev respondió en «Optimización de CI»\s*·\s*Ver/);
 		await expect(page.locator(".acp-reply-anchor")).toHaveAttribute("role", "status");
 		const box = (await notice.boundingBox())!;
-		expect(box.height).toBeGreaterThanOrEqual(44);
+		expectMinPx(box.height, 44);
 		// Right above the message box on every screen, over the thread: nothing
 		// in it moved. Wide, aligned to the thread's right edge, ≤ 380 px.
 		const composer = (await page.locator("#project-view .acp-chat-composer").boundingBox())!;

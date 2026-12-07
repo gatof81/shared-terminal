@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 // QA pass of #150 (message templates): what message-templates.spec.ts does not cover.
 
@@ -311,7 +312,7 @@ test.describe("qa: message templates", () => {
 		expect(menu).not.toHaveClass(/action-menu-anchored/);
 		for (const it of await menu.getByRole("menuitem").all()) {
 			const b = (await it.boundingBox())!;
-			expect(b.height, await it.innerText()).toBeGreaterThanOrEqual(44);
+			expectMinPx(b.height, 44, await it.innerText());
 		}
 		await menu.getByRole("menuitem", { name: /Guardar este borrador/ }).click();
 		const editor = page.locator(".mt-editor .modal-card");
