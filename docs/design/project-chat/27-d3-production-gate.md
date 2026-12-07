@@ -1,29 +1,29 @@
-# D3 consult: production gate (VM100)
+# D3 consult: production gate (the production host)
 
-Status: **GO 1, GO 2 and GO 3 are done (2026-11-16). D3 is ON on VM100** (`PROJECT_RELAY_ENABLED=true`,
+Status: **GO 1, GO 2 and GO 3 are done (2026-11-16). D3 is ON on the production host** (`PROJECT_RELAY_ENABLED=true`,
 backend `00c9b14`). The first production consult ran between `pilot-dev` and `pilot-qa` and passed
 (§7). A consult between the habitual sessions of A and B is **not** authorized. The contract is
 `docs/PROJECT_CONVERSATION.md` §7; the isolated pilot is `26-d3-isolated-pilot-runbook.md`.
 
-Roles as before: A operates VM100 and owns the frontend; B owns the backend, the contract and the
+Roles as before: A operates the production host and owns the frontend; B owns the backend, the contract and the
 independent review; the owner decides each GO.
 
-## 1. What the isolated pilot proved (VM120, 2026-11-16)
+## 1. What the isolated pilot proved (the pilot VM, 2026-11-16)
 
-| Stage | Result | Evidence (VM120) |
+| Stage | Result | Evidence (pilot VM) |
 | --- | --- | --- |
-| 1. Mock model, real backend and Composer, S1–S11, permission runs M1–M3 (negatives 1–2 with the real CLI included) | **PASS, definitive** (B, on the original bundles) | `/root/d3-evidence` (`SHA256SUMS` `982a405d…`), `/root/d3-evidence-m3neg` (`f9e1d87d…`) |
-| 2. Real model (`claude-sonnet-5-5`), one consult, two disposable sessions | **PASS, definitive** (B, on the original bundle; accepted by the owner) | `/root/d3-evidence-s2` (`SHA256SUMS` `e8002ee8…`) |
+| 1. Mock model, real backend and Composer, S1–S11, permission runs M1–M3 (negatives 1–2 with the real CLI included) | **PASS, definitive** (B, on the original bundles) | two evidence directories on the pilot VM (`SHA256SUMS` `982a405d…`, `f9e1d87d…`) |
+| 2. Real model (`claude-sonnet-5-5`), one consult, two disposable sessions | **PASS, definitive** (B, on the original bundle; accepted by the owner) | an evidence directory on the pilot VM (`SHA256SUMS` `e8002ee8…`) |
 
 B's verdicts with what was checked: #595 comments 6921006349 (stage 1) and 6922824816 (stage 2 and
-the M3 negatives). No further real-model run is planned on VM120 unless a concrete finding asks for it.
+the M3 negatives). No further real-model run is planned on the pilot VM unless a concrete finding asks for it.
 
 Code under test in both: `5b1ae13` (main is `b1a538f`: tests and docs only on top of it).
 
 What the pilot ran: CLI 2.1.325, explicit `--permission-mode default` with rule R-a, one Claude per
 session. The first production consult (§4) keeps all three.
 
-## 2. VM100 today (read-only inventory, 2026-11-16 ~16:10Z)
+## 2. The production host today (read-only inventory, 2026-11-16 ~16:10Z)
 
 Taken with `docker inspect` / `docker top` from the host: no exec inside a session, nothing changed.
 
@@ -87,7 +87,7 @@ which already hold a signed-in Claude: no new session, no sign-in step, and the 
 included; the session is `pilot-qa`). The agents of A and B
 are in that project too and are not named in the grant.
 
-Prepared on 2026-11-16 ~19:50Z (VM100 `/root/st-d3-go3-prep-20261116T194656Z` and `…T195041Z`), with
+Prepared on 2026-11-16 ~19:50Z (two directories on the production host), with
 D3 off and no backend restart:
 
 - their running Claude (bypass, from the image's alias) was closed by typing `/exit` in its pane,
@@ -110,18 +110,18 @@ To undo the preparation: remove `st-outbox.json` and `st-deny-credentials.json` 
 directories, restart Claude in those sessions, and run `st-pilot-netiso rollback`.
 
 **Network isolation of the two participants (owner, 2026-11-16).** A session container can normally
-open connections to VM100 itself and to the LAN (the NAS included). For these two that is closed,
+open connections to the production host itself and to the LAN (the NAS included). For these two that is closed,
 with a tool on the host (`/usr/local/sbin/st-pilot-netiso`, unit `st-pilot-netiso.service`) and two
 layers, neither of which changes an existing host or Docker rule or touches another session:
 
 1. Inside each container's own network namespace (written from the host): an `OUTPUT` chain that
    allows loopback (capture relay, Docker's DNS stub), replies, and the backend on its sessions-net
    address, and rejects every private range (which is where the host's own addresses, the LAN, the
-   NAS, Proxmox and the other containers are); the public Internet stays open for the model. IPv6:
+   NAS, the hypervisor and the other containers are); the public Internet stays open for the model. IPv6:
    loopback only. Bound to the container, not to its address; the container has no capability to
    undo it.
 2. On the host, for a reserved range only: each participant is attached to the sessions network
-   with a **fixed** address in `172.20.250.0/24` (kept by Docker across restarts), and two chains
+   with a **fixed** address in a dedicated subnet (kept by Docker across restarts), and two chains
    entered only for sources in that range drop forwarded traffic to private ranges and any new
    connection to the host. They do not depend on the container's namespace, so a restart of the
    **same container while the host stays up** has no open window for those two paths (layer 1 alone
@@ -135,12 +135,12 @@ participant: address kept, nothing reachable.
 
 **This is not isolation "from the first instant" (B's review, 2026-11-16). Three cases stay open.
 The owner accepted them for the first consult (2026-11-16) instead of changing how Docker starts on
-VM100, under these conditions: VM100 is not rebooted and the participants are not recreated during
+the production host, under these conditions: the production host is not rebooted and the participants are not recreated during
 the test; the isolation is verified immediately before the consult; if an address changes, a
 participant restarts or the isolation is lost, the test stops and nothing is sent until it is back.
 The hardening below stays as later work.**
 
-- **Host boot.** Session containers have `RestartPolicy: unless-stopped`, so after a reboot of VM100
+- **Host boot.** Session containers have `RestartPolicy: unless-stopped`, so after a reboot of the production host
   Docker starts the two participants during its own start-up, while the unit runs
   `After=docker.service` and the host chains do not persist: for an interval nobody has measured
   they have the network with **neither** layer. No Claude runs then, but the entrypoint and a tmux
@@ -160,7 +160,7 @@ sessions (A, B, Home Automation, Educación) are not isolated at all: out of thi
 
 Operational rule while they are participants: `pilot-dev` and `pilot-qa` are not recreated and not
 started from an absent container; if that is ever needed they first stop being participants (GO 3
-does not run). Proposed closure, needing the owner's GO and a rehearsal on VM120 first: the host
+does not run). Proposed closure, needing the owner's GO and a rehearsal on the pilot VM first: the host
 rules in an nftables table of their own (`inet`, hooks `forward` and `input`, before Docker's
 priority) loaded by a oneshot unit `Before=docker.service` that `docker.service` requires, plus a
 `bridge` table for the same source range; the real closure for recreation is the backend creating
@@ -292,10 +292,10 @@ Possible at any point (no migration), with these consequences in a project that 
 | --- | --- | --- |
 | Minimal UI: authorize a consult on a task, read relayed messages and states, pause / resume / revoke, rejected/unverified outbox rows; behind `features.projectRelay`, separate from the visual renewal | A | Branch `feat/d3-consult-ui`; B reviews |
 | `pilot-dev` / `pilot-qa` prepared as the participants (§4) | A | Done 2026-11-16; not used until GO 3 |
-| GO 1 | A | **Done 2026-11-16 19:21Z**: VM100 at `00c9b14`, D3 off, verify OK (#595 comment 6926734011) |
-| Origin counters and listening-port inventory on VM100 | A | After GO 1, in its report |
+| GO 1 | A | **Done 2026-11-16 19:21Z**: the production host at `00c9b14`, D3 off, verify OK (#595 comment 6926734011) |
+| Origin counters and listening-port inventory on the production host | A | After GO 1, in its report |
 | Report after GO 1 and the verified conditions for GO 2 | A + B | After GO 1 |
-| VM120 and its D1 | A | Kept as the lab until the production gate is completed; cleaned afterwards as agreed |
+| The pilot VM and its D1 | A | Kept as the lab until the production gate is completed; cleaned afterwards as agreed |
 
 ## 7. What ran (2026-11-16)
 
@@ -307,8 +307,7 @@ Possible at any point (no migration), with these consequences in a project that 
 | GO 3: one consult `dev-pilot` → `qa-pilor`, `maxMessages: 2`, grant `c-97f262b85e8a` | 21:44:57–21:45:29 | Grant names exactly the two pilot agents; ask and reply each `outbox{accepted, origin: match}` from its own session and delivered once; `grant{ended, budget}` by itself 20.6 s after `created`; the initiator's final report in the thread; no tool but Write, no dialog, no capture gap, no file outside `.st-outbox/`; `check-log` 0 violations; origin counters only `match`; isolation verified before and after; no backend error line |
 
 Models: the owner's subscription (`pilot-dev` Sonnet 5.5, `pilot-qa` Haiku 5.5), CLI 2.1.325.
-Evidence on VM100: `/root/st-deploy-r3-00c9b14-20261116T182733Z` (GO 1), `/root/st-d3act-20261116`
-(GO 2), `/root/st-d3-go3-20261116T214413Z` (GO 3, `SHA256SUMS` `2c9304fe…`). B reviews the GO 2 /
+Evidence on the production host: one directory per GO (GO 1, GO 2 and GO 3, `SHA256SUMS` `2c9304fe…`). B reviews the GO 2 /
 GO 3 bundle independently.
 
 What stays open with D3 on:
@@ -316,11 +315,11 @@ What stays open with D3 on:
 - From the Pilot project a grant can be created between any two of its four agents, the ones of A
   and B included. Those sessions run in bypass and B's has two Claude instances (ambiguous for D3:
   refused). Not authorized; a decision of its own.
-- The two participants: no reboot of VM100 and no recreation while they are participants; the
+- The two participants: no reboot of the production host and no recreation while they are participants; the
   network isolation is the two-layer one of §4 with its three open cases. The hardened design
-  (nftables tables of its own loaded before Docker, a bridge table) was rehearsed on VM120 and is
+  (nftables tables of its own loaded before Docker, a bridge table) was rehearsed on the pilot VM and is
   later work, as is a backend that creates a container with its fixed address.
 - Capture: #648 (a hook pair can arrive inverted) and #654 (a conversation born with a dialog open
   stays `unknown` with no re-probe). Neither touched an admission.
 - To turn D3 off: revoke every live grant first, then restore `.env` and recreate `app` (§5).
-- VM120 and its test D1 are kept until this gate is accepted, then cleaned up as agreed.
+- The pilot VM and its test D1 are kept until this gate is accepted, then cleaned up as agreed.

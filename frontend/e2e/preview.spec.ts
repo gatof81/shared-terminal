@@ -6,6 +6,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const DEV = PROJECT_SESSION_IDS.developer2;
@@ -154,7 +155,7 @@ test.describe("preview", () => {
 		).toBe(true);
 		await expect(row.getByText("Público", { exact: true })).toBeVisible();
 		for (const c of [row.locator(".ports-modal-port-input"), row.locator(".ports-modal-remove")]) {
-			expect((await c.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+			expectMinPx((await c.boundingBox())?.height, 44);
 		}
 		// A full-screen sheet ≤ 600 px, like Plantillas (MOB-9).
 		const card = await dialog.locator(".modal-card").boundingBox();

@@ -64,6 +64,12 @@ export function registerProjectRoutes(router: Router, ctx: RouteContext): void {
 			} finally {
 				// Its secrets went with the archive (v34 trigger): their values must not stay cached.
 				forgetRedactor(userId);
+				// Its agents left it in the database; the cached rows an agent's
+				// credential resolves to (verifyToken) must say so too, or a
+				// former member keeps reading the project's tasks and files (#209).
+				await ctx.acp?.list(userId).catch((err: Error) => {
+					logger.warn(`[projects] agent cache refresh after archive failed: ${err.message}`);
+				});
 			}
 			res.status(204).send();
 		} catch (err) {

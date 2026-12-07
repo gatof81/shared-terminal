@@ -721,6 +721,40 @@ describe("attachments on a message", () => {
 		expect((await read({ agent: "developer" }, a.body.id)).status).toBe(404);
 	});
 
+	it("#209: a name taken again does not inherit the attachments sent to the earlier agent", async () => {
+		const sids = ["f4000000-0000-4000-8000-000000000001", "f4000000-0000-4000-8000-000000000002"];
+		const make = async (sid: string) => {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'reusado', ?, 'running')",
+			).run(sid, OWNER, `st-${sid.slice(0, 12)}`);
+			agentIds.reusado = (await acp.create(sid, OWNER, "reusado", {})).agent_id;
+		};
+		await make(sids[0] as string);
+		const a = await upload("privado.txt", "para el primero");
+		expect(
+			(
+				await post({
+					to: "reusado",
+					body: "mirá",
+					clientId: "client-reused-1",
+					attachments: [a.body.id],
+				})
+			).status,
+		).toBe(201);
+		expect((await claim("reusado")).body?.attachments).toHaveLength(1);
+		expect((await read({ agent: "reusado" }, a.body.id)).status).toBe(200);
+		// Before the new agent: its creation is second-grained.
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done', created_at = '2026-01-01T00:00:00.000Z' WHERE client_id = 'client-reused-1'",
+		).run();
+		db.prepare("DELETE FROM sessions WHERE session_id = ?").run(sids[0]);
+		await make(sids[1] as string);
+		await running("reusado");
+		expect((await read({ agent: "reusado" }, a.body.id, "/meta")).status).toBe(404);
+		expect((await read({ agent: "reusado" }, a.body.id)).status).toBe(404);
+		expect((await read({ user: OWNER }, a.body.id)).status).toBe(200);
+	});
+
 	it("refuses what cannot be attached, before anything is sent", async () => {
 		const inP1 = await upload("a.png", "P1", "?projectId=p-1");
 		const direct = await upload("b.txt", "D");

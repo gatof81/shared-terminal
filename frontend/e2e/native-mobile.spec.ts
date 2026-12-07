@@ -9,6 +9,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
@@ -75,7 +76,7 @@ test.describe("native floor on the phone (#120)", () => {
 				expect(box).toBeLessThanOrEqual(vw);
 			const btn = row.getByRole("button", { name: "Revisar interrupción" });
 			await expect(btn).toBeInViewport({ ratio: 1 });
-			expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+			expectMinPx((await btn.boundingBox())?.height, 44);
 			// The name gives way with «…».
 			const name = row.locator(".acp-rs-name");
 			expect(await name.evaluate((e) => getComputedStyle(e).textOverflow)).toBe("ellipsis");
@@ -186,7 +187,7 @@ test.describe("native floor on the phone (#120)", () => {
 			const t = (await tab.boundingBox())!;
 			const n = (await tab.locator(".acp-inbox-tab-n").boundingBox())!;
 			expect(n.x + n.width).toBeLessThanOrEqual(t.x + t.width + 0.5);
-			expect(t.height).toBeGreaterThanOrEqual(44);
+			expectMinPx(t.height, 44);
 		}
 		expect(await whole(page, ".acp-inbox-card #acp-inbox-tab-decide .acp-inbox-tab-n")).toBe(true);
 	});

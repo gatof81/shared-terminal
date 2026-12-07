@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures.js";
 import { SESSION_IDS } from "./mockBackend.js";
+import { expectMinPx, expectTarget } from "./px.js";
 
 /**
  * Session actions (docs/design/ui-unificada.md §5.5, PR 4): one registry
@@ -150,10 +151,9 @@ test.describe("session actions", () => {
 		await expect(row.locator('[data-action="stop"]')).toHaveCount(1);
 		await expect(row.locator('[data-action="stop"]')).toBeHidden();
 		const box = await row.locator(".session-menu-btn").boundingBox();
-		expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
-		expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+		expectTarget(box, 44);
 		const start = await app.sessionRow("docs").locator('[data-action="start"]').boundingBox();
-		expect(start?.height ?? 0).toBeGreaterThanOrEqual(44);
+		expectMinPx(start?.height, 44);
 	});
 
 	test("a stopped session: Start from the terminal's state panel attaches the terminal", async ({

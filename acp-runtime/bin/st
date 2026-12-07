@@ -67,6 +67,7 @@ const REASONS = {
 	"message-other-conversation": "ese mensaje es de otra conversación que la del objetivo",
 	"goal-budget": "el objetivo usó su presupuesto de pedidos entre agentes: no se envió nada; informá el estado y esperá a la persona",
 	"no-project": "no estás en un proyecto vivo: no hay secretos",
+	"chain-outside-project": "el mensaje en curso no es de una cadena de tu proyecto (lo pidió un agente de otro proyecto o empezó fuera de él): no hay secretos",
 	"secret-not-found": "el proyecto no tiene ese secreto",
 	"invalid-name": "nombre de secreto inválido (MAYÚSCULAS, dígitos y _, empieza con letra)",
 	"agent-only": "solo un agente lo usa",
