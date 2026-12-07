@@ -113,6 +113,10 @@ type Row = Record<string, string | number | null>;
 const AGE = (col: string) => `CAST(ROUND((julianday(?1) - julianday(${col})) * 1440) AS INTEGER)`;
 const KEY = (m: string) =>
 	`COALESCE('w:' || ${m}.context, 'c:' || COALESCE(${m}.conversation_id, ''))`;
+// Every task with each of its ancestors and itself (anc, id), whatever the
+// depth: the hierarchy is one level in 4B and several in 5E.
+const DESCS = `WITH RECURSIVE descs(anc, id) AS (SELECT id, id FROM tasks
+	UNION ALL SELECT d.anc, c.id FROM descs d JOIN tasks c ON c.parent_id = d.id)`;
 // An agent's row for a message addressed to it.
 const AGENT_OF = (m: string) =>
 	`acp_agents a ON a.owner_user_id = ${m}.owner_user_id AND a.name = ${m}.to_id`;
@@ -122,9 +126,13 @@ function checks(t: Thresholds): Check[] {
 		// ── Messages ──────────────────────────────────────────────────────
 		{
 			code: "message-to-no-agent",
-			class: "violation",
-			what: "pending/running message addressed to an agent that does not exist: nobody will ever claim or settle it",
-			sql: `SELECT m.id, m.state, m.to_id AS agent, m.project_id AS project, ${AGE("m.created_at")} AS age_min
+			// A request: its sender (the person, or an agent told the answer
+			// arrives by itself) waits for it. A reply: its addressee is gone and
+			// nobody waits for it. Either way a new agent taking the name fails it
+			// at create (AcpAgents.create → failInbox) instead of running it.
+			class: (r) => (r.kind === "reply" ? "info" : "violation"),
+			what: "pending/running message addressed to an agent that does not exist: nobody will ever claim or settle it (a request: the person may cancel it; a reply: nobody waits for it)",
+			sql: `SELECT m.id, m.state, m.kind, m.from_id AS sender, m.to_id AS agent, m.project_id AS project, ${AGE("m.created_at")} AS age_min
 				FROM agent_messages m
 				WHERE m.state IN ('pending', 'running')
 				AND NOT EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.to_id)`,
@@ -175,7 +183,21 @@ function checks(t: Thresholds): Check[] {
 			what: "an agent's request ended (done/failed/uncertain) with no reply: its sender, told the answer arrives by itself, waits for ever",
 			sql: `SELECT m.id, m.state, m.from_id AS sender, m.to_id AS agent, a.project_id AS project, ${AGE("m.finished_at")} AS age_min
 				FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.from_id
-				WHERE m.kind = 'request' AND m.state IN ('done', 'failed', 'uncertain')
+				WHERE m.kind = 'request' AND m.state IN ('done', 'failed', 'uncertain') AND m.cancelled_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply')`,
+			ref: (r) => `m:${r.id}`,
+		},
+		{
+			// A cancel from the very session that sent the request writes no
+			// notice by design (routes/acp.ts `senderKnows`: it knows, a notice
+			// would only start another run); the database does not record who
+			// cancelled, so this cannot tell that case from a missing notice.
+			code: "cancelled-request-unanswered",
+			class: "info",
+			what: "an agent's request cancelled with no reply: expected when its own sending session cancelled it (st cancel); a cancel by anyone else writes a notice",
+			sql: `SELECT m.id, m.from_id AS sender, m.to_id AS agent, m.attempts, a.project_id AS project, ${AGE("m.cancelled_at")} AS age_min
+				FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.from_id
+				WHERE m.kind = 'request' AND m.state = 'failed' AND m.cancelled_at IS NOT NULL
 				AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply')`,
 			ref: (r) => `m:${r.id}`,
 		},
@@ -334,17 +356,17 @@ function checks(t: Thresholds): Check[] {
 		{
 			code: "task-doing-idle",
 			class: "blocked",
-			what: `task 'doing', not blocked, untouched for more than ${t.idleHours} h, with no message pending/running, no active work and no open question — its own or its children's: it seems to advance with nothing alive behind it`,
-			sql: `SELECT t.id, t.assignee, t.parent_id, t.project_id AS project, ${AGE("t.updated_at")} AS age_min
+			what: `task 'doing', not blocked, untouched for more than ${t.idleHours} h, with no message pending/running, no active work and no open question — its own or its subtree's: it seems to advance with nothing alive behind it`,
+			sql: `${DESCS} SELECT t.id, t.assignee, t.parent_id, t.project_id AS project, ${AGE("t.updated_at")} AS age_min
 				FROM tasks t
 				WHERE t.status = 'doing' AND t.blocked_reason IS NULL AND ${AGE("t.updated_at")} > ${t.idleHours * 60}
 				AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.owner_user_id = t.owner_user_id
-					AND m.task_id IN (SELECT t.id UNION ALL SELECT c.id FROM tasks c WHERE c.owner_user_id = t.owner_user_id AND c.parent_id = t.id)
+					AND m.task_id IN (SELECT d.id FROM descs d WHERE d.anc = t.id)
 					AND (m.state IN ('pending', 'running')
 						OR EXISTS (SELECT 1 FROM agent_questions q WHERE q.owner_user_id = m.owner_user_id AND q.message_id = m.id AND q.state IN ('open', 'answered'))))
 				AND NOT EXISTS (SELECT 1 FROM task_links l JOIN agent_works w ON w.owner_user_id = l.owner_user_id AND w.id = l.ref
 					WHERE l.owner_user_id = t.owner_user_id AND l.kind = 'work' AND w.state IN ('active', 'creating')
-					AND l.task_id IN (SELECT t.id UNION ALL SELECT c.id FROM tasks c WHERE c.owner_user_id = t.owner_user_id AND c.parent_id = t.id))`,
+					AND l.task_id IN (SELECT d.id FROM descs d WHERE d.anc = t.id))`,
 			ref: (r) => `t:${r.id}`,
 		},
 		{
@@ -381,14 +403,6 @@ function checks(t: Thresholds): Check[] {
 			ref: (r) => `t:${r.id}`,
 		},
 		{
-			code: "task-two-levels",
-			class: "violation",
-			what: "a child task whose parent is itself a child (tasks are one level deep)",
-			sql: `SELECT c.id, c.parent_id, c.project_id AS project FROM tasks c JOIN tasks p ON p.id = c.parent_id
-				WHERE p.parent_id IS NOT NULL`,
-			ref: (r) => `t:${r.id}`,
-		},
-		{
 			code: "task-requests-undercounted",
 			class: "violation",
 			what: "requests_used behind the agent requests recorded in the task: the task budget lets more through than it should",
@@ -402,13 +416,28 @@ function checks(t: Thresholds): Check[] {
 		{
 			code: "goal-budget-undercounted",
 			class: "violation",
-			what: "a root's budget_used behind the agent requests recorded in it and its children: the goal budget lets more through",
-			sql: `SELECT t.id, t.budget_used AS counter, n.recorded, t.project_id AS project FROM tasks t
-				JOIN (SELECT m.owner_user_id, COALESCE(x.parent_id, x.id) AS root, COUNT(*) AS recorded
-					FROM agent_messages m JOIN tasks x ON x.id = m.task_id AND x.owner_user_id = m.owner_user_id
+			what: "a root's budget_used behind the agent requests recorded in its subtree: the goal budget lets more through",
+			sql: `${DESCS} SELECT t.id, t.budget_used AS counter, n.recorded, t.project_id AS project FROM tasks t
+				JOIN (SELECT d.anc AS root, COUNT(*) AS recorded
+					FROM descs d JOIN agent_messages m ON m.task_id = d.id
 					WHERE m.kind = 'request' AND m.from_id NOT IN ('owner', 'system')
-					GROUP BY m.owner_user_id, COALESCE(x.parent_id, x.id)) n ON n.owner_user_id = t.owner_user_id AND n.root = t.id
+					GROUP BY d.anc) n ON n.root = t.id
 				WHERE t.parent_id IS NULL AND t.budget_used < n.recorded`,
+			ref: (r) => `t:${r.id}`,
+		},
+		{
+			// Both counters grow in the same trigger, so a root's budget_used is
+			// the sum of its subtree's requests_used — what moving a subtree
+			// between roots transfers (5E reparent: SUM(requests_used), never a
+			// recount of messages). Deleted messages do not break it; only a
+			// counter written by hand would.
+			code: "goal-budget-vs-tree",
+			class: "violation",
+			what: "a root's budget_used differs from the sum of its subtree's requests_used: moving part of it to another root would transfer the wrong consumption",
+			sql: `${DESCS} SELECT t.id, t.budget_used AS counter, s.tree, t.project_id AS project FROM tasks t
+				JOIN (SELECT d.anc AS root, SUM(x.requests_used) AS tree FROM descs d JOIN tasks x ON x.id = d.id GROUP BY d.anc) s
+					ON s.root = t.id
+				WHERE t.parent_id IS NULL AND t.budget_used <> s.tree`,
 			ref: (r) => `t:${r.id}`,
 		},
 		{

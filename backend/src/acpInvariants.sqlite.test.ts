@@ -118,8 +118,17 @@ describe("ACP invariants", () => {
 		agent("gone", { status: "terminated" });
 		agent("lento");
 		agent("quieto");
-		// Addressed to nobody: never claimed.
+		// Addressed to nobody: never claimed. A request waits; a reply nobody waits for.
 		msg({ to_id: "nadie", state: "pending" });
+		msg({ to_id: "nadie", state: "pending", kind: "reply", from_id: "ana" });
+		// Cancelled by its own sending session: no notice by design (info, not a violation).
+		msg({
+			to_id: "lento",
+			from_id: "ana",
+			state: "failed",
+			cancelled_at: ago(7),
+			finished_at: ago(7),
+		});
 		// Two in one slot, and the same key twice (both conversation-less, main checkout).
 		msg({ to_id: "ana", state: "running", slot: 1, attempts: 1, started_at: ago(3) });
 		msg({ to_id: "ana", state: "running", slot: 1, attempts: 1, started_at: ago(2) });
@@ -146,6 +155,8 @@ describe("ACP invariants", () => {
 			"blocked:pending-session-down:1",
 			"blocked:queue-stalled:1",
 			"blocked:running-slot-over-cap:1",
+			"info:cancelled-request-unanswered:1",
+			"info:message-to-no-agent:1",
 			"info:running-long:1",
 			"violation:checkout-doubled:1",
 			"violation:key-doubled:1",
@@ -250,6 +261,14 @@ describe("ACP invariants", () => {
 		// A done task with a queued message.
 		const busy = id(null, "done", null, 0, 0, ago(10));
 		msg({ to_id: "ana", state: "pending", task_id: busy });
+		// Several levels (5E): a grandchild's live message keeps its root alive.
+		const deep = id(null, "doing", null, 0, 0, ago(600));
+		const mid = id(deep, "todo", null, 0, 0, ago(600));
+		const leaf = id(mid, "todo", null, 0, 0, ago(600));
+		msg({ to_id: "ana", state: "pending", task_id: leaf });
+		// A root whose budget_used is not its subtree's requests_used (written by hand).
+		const skewed = id(null, "todo", null, 0, 0, ago(10));
+		t.db.prepare("UPDATE tasks SET budget_used = 7 WHERE id = ?").run(skewed);
 		// Counters: the INSERT trigger counts every agent request; zero them behind its back.
 		const counted = id(null, "todo", null, 0, 0, ago(10));
 		msg({ to_id: "ana", from_id: "beto", state: "done", task_id: counted, finished_at: ago(5) });
@@ -260,8 +279,13 @@ describe("ACP invariants", () => {
 			"blocked:task-doing-idle:1",
 			"blocked:task-done-contradiction:1",
 			"violation:goal-budget-undercounted:1",
+			"violation:goal-budget-vs-tree:1",
 			"violation:task-requests-undercounted:1",
 		]);
+		expect(check(r, "goal-budget-vs-tree")?.findings[0]).toMatchObject({
+			ref: `t:${skewed}`,
+			facts: { counter: 7, tree: 0 },
+		});
 		expect(check(r, "task-doing-idle")?.findings[0].ref).toBe(`t:${idle}`);
 	});
 
