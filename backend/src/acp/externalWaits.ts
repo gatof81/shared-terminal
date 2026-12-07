@@ -244,7 +244,7 @@ export class ExternalWaits {
 		msg: MessageRow,
 		body: { kind?: unknown; ref?: unknown },
 		taskId: number | null = msg.task_id,
-	): Promise<{ wait: WaitRow; existing: boolean }> {
+	): Promise<{ wait: WaitRow; existing: boolean; delivers: boolean }> {
 		const kind = body.kind as WaitKind;
 		if (!WAIT_KINDS.includes(kind))
 			throw new WaitError(400, "bad-wait-kind", { allowed: WAIT_KINDS });
@@ -283,7 +283,7 @@ export class ExternalWaits {
 				`[waits] @${made.agent} declared #${made.id} ${kind} ${ref} (project ${made.project_id})`,
 			);
 			publishWait(this.acp, made);
-			return { wait: made, existing: false };
+			return { wait: made, existing: false, delivers: await this.delivers(made.project_id) };
 		}
 		// Why not: the same wait already open, or which condition failed.
 		const same = await dbQuery<WaitRow>(
@@ -291,7 +291,12 @@ export class ExternalWaits {
 			 WHERE owner_user_id = ? AND agent_id = ? AND state = 'open' AND kind = ? AND ref = ? AND IFNULL(task_id, 0) = ?`,
 			[agent.owner_user_id, agent.agent_id, kind, ref, taskId ?? 0],
 		);
-		if (same.results[0]) return { wait: same.results[0], existing: true };
+		if (same.results[0])
+			return {
+				wait: same.results[0],
+				existing: true,
+				delivers: await this.delivers(same.results[0].project_id),
+			};
 		const why = await dbQuery<{
 			project_id: string | null;
 			live: number | null;
@@ -315,6 +320,19 @@ export class ExternalWaits {
 			throw new WaitError(409, "too-many-waits", { max: MAX_OPEN_WAITS });
 		if (taskId !== null && !x.task_ok) throw new WaitError(409, "task-closed", { task: taskId });
 		throw new Error("wait insert returned nothing");
+	}
+
+	/**
+	 * Whether a result of this project would reach the agent now: only an
+	 * `active` project (5C; refused in 5B). `st wait` says it in so many words,
+	 * so an agent never sits waiting for a notice that will not come.
+	 */
+	private async delivers(projectId: string): Promise<boolean> {
+		const r = await dbQuery<{ automation: Automation }>(
+			"SELECT automation FROM projects WHERE project_id = ?",
+			[projectId],
+		);
+		return r.results[0]?.automation === "active";
 	}
 
 	/** An open wait cancelled by its agent or by the person (never anyone else's: the same 404). */

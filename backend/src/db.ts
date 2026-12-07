@@ -1372,7 +1372,8 @@ export const MIGRATIONS: readonly Migration[] = [
 		// Stage 5B (#1019 spec v1, acp/externalWaits.ts): explicit waits on
 		// GitHub state, the project's repo and automation mode, and the
 		// append-only record of what the reader saw.
-		version: 43,
+		// Numbered by release order (#1019): R-5A = v43, R-5B = v44, R-5E = v45.
+		version: 44,
 		description: "ACP: external waits (GitHub state) and project automation",
 		apply: async () => {
 			for (const col of [
@@ -1390,7 +1391,7 @@ export const MIGRATIONS: readonly Migration[] = [
 ];
 
 /**
- * v43. EXTERNAL WAITS (acp/externalWaits.ts, #1019 spec v1).
+ * v44. EXTERNAL WAITS (acp/externalWaits.ts, #1019 spec v1).
  *
  * - `external_waits`: one row per wait an agent declared while a message of
  *   it ran: what (`kind`, `ref` — never a repo: the repo is the project's),

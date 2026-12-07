@@ -351,7 +351,10 @@ async function task(list) {
 			...(waitOn ? { wait: waitOn } : {}),
 		});
 		console.log(taskLine(t));
-		if (t.wait) console.log(`${t.waitExisting ? "ya estaba declarada: " : ""}${waitLine(t.wait)}`);
+		if (t.wait) {
+			console.log(`${t.waitExisting ? "ya estaba declarada: " : ""}${waitLine(t.wait)}`);
+			console.log(deliveryLine(t.waitDelivers));
+		}
 	} else taskUsage();
 }
 
@@ -472,6 +475,12 @@ function waitLine(w) {
 		: `se cumplió: ${w.outcome}${w.deliveryNote ? ` · ${w.deliveryNote}` : ""}`;
 	return `espera #${w.id} · ${what} · ${end}${w.taskId ? ` · tarea #${w.taskId}` : ""}${w.context ? ` · trabajo ${w.context}` : ""}${seen}`;
 }
+// Whether anyone will tell the agent: in observation nobody does (#1019).
+function deliveryLine(delivers) {
+	return delivers
+		? "este proyecto ENTREGA resultados: cuando se cumpla, te llega un mensaje de Shared Terminal en esta misma sesión"
+		: "registrada; este proyecto no entrega resultados todavía: nadie te va a avisar, seguí como hasta ahora (verificá vos con gh pr checks cuando lo necesites)";
+}
 async function wait(list) {
 	const [sub, a, b] = list;
 	let body = null;
@@ -492,4 +501,5 @@ async function wait(list) {
 	}
 	const w = await call("POST", "/waits", body);
 	console.log(`${w.existing ? "ya estaba declarada: " : ""}${waitLine(w)}`);
+	console.log(deliveryLine(w.delivers));
 }

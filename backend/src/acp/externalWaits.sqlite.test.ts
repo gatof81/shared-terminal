@@ -187,7 +187,12 @@ describe("declaring (spec §5)", () => {
 				.status,
 		).toBe(200);
 		const ok = await declare("dev", "pr-checks", "5");
-		expect([ok.status, ok.body.state, ok.body.existing]).toEqual([201, "open", false]);
+		expect([ok.status, ok.body.state, ok.body.existing, ok.body.delivers]).toEqual([
+			201,
+			"open",
+			false,
+			false,
+		]);
 	});
 
 	it("takes the message's key, task and root; is idempotent; refuses bad refs and past the cap", async () => {
@@ -702,6 +707,10 @@ describe("st wait (the CLI)", () => {
 		running("dev");
 		const a = await st("wait", "pr", "42", "checks");
 		expect(a.out).toMatch(/^espera #\d+ · checks del PR #42 · abierta/);
+		// In observation nobody delivers, and the agent is told so.
+		expect(a.out).toContain(
+			"registrada; este proyecto no entrega resultados todavía: nadie te va a avisar",
+		);
 		expect((await st("wait", "pr", "42", "checks")).out).toMatch(/^ya estaba declarada: /);
 		expect((await st("wait", "pr", "42", "soon")).code).toBe(2);
 		const id = /#(\d+)/.exec(a.out)?.[1] as string;

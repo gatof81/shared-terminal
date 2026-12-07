@@ -887,7 +887,7 @@ The person's reusable texts for the composer (`acp/messageTemplates.ts`). Owner 
 - Name trimmed, 1–60 characters, one line, unique per owner and scope (409 `name-taken`); body 1–8000 characters; a project must be the owner's and live (404 `project-not-found`); 100 per owner (409 `limit-reached`), decided in the INSERT. A template whose project was archived stays (`projectArchived: true`) and keeps its scope when edited.
 - No variables: `‹…›` is plain text the composer selects.
 
-## 4h. External waits — GitHub state (Stage 5B, #1019 spec v1, v43)
+## 4h. External waits — GitHub state (Stage 5B, #1019 spec v1, v44)
 
 An agent declares what it waits for outside; the backend reads GitHub's STATE (polling, no webhooks)
 for those waits only (`acp/externalWaits.ts`). **5B delivers nothing**: a result is recorded.
