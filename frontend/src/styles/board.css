@@ -193,7 +193,7 @@
   border-radius: var(--radius-m);
   background: color-mix(in srgb, var(--c-warn) 6%, transparent);
 }
-.tb-scroll:not(.is-kanban) > .tb-wait {
+.tb-scroll.is-narrow > .tb-wait {
   margin: 12px 12px 0;
 }
 .tb-wait-head {
@@ -453,10 +453,10 @@
 }
 /* The list (a phone, or any board under 860 px): each task a full-width row
    over a separator, its ⋯ and «Te esperan»'s buttons sized for a finger. */
-.tb-scroll:not(.is-kanban) .tb-group {
+.tb-scroll.is-narrow .tb-group {
   gap: 0;
 }
-.tb-scroll:not(.is-kanban) :is(.tb-card, .tb-goal-row) {
+.tb-scroll.is-narrow :is(.tb-card, .tb-goal-row) {
   justify-content: center;
   min-height: 56px;
   padding: 8px 4px;
@@ -465,23 +465,23 @@
   border-radius: 0;
   background: transparent;
 }
-.tb-scroll:not(.is-kanban) .tb-kebab {
+.tb-scroll.is-narrow .tb-kebab {
   width: 44px;
   min-width: 44px;
   height: 44px;
 }
-.tb-scroll:not(.is-kanban) .tb-card-top > .tb-kebab {
+.tb-scroll.is-narrow .tb-card-top > .tb-kebab {
   margin: -10px -10px -10px 0;
 }
-.tb-scroll:not(.is-kanban) .tb-wait-row > .btn {
+.tb-scroll.is-narrow .tb-wait-row > .btn {
   min-height: 44px;
   padding: 0 16px;
   font-size: var(--fs-m);
 }
-.tb-scroll:not(.is-kanban) .tb-wait-more {
+.tb-scroll.is-narrow .tb-wait-more {
   min-height: 44px;
 }
-.tb-scroll:not(.is-kanban) > .tb-more {
+.tb-scroll.is-narrow > .tb-more {
   padding: 14px 16px 0;
 }
 .tb-goal-row {
@@ -1289,7 +1289,7 @@ button.tb-decl:focus-visible,
 .tb-path-sep {
   color: var(--c-muted);
 }
-/* A card whose parent is not its stripe's epic: where it is. */
+/* A card whose parent is not its stripe's epic: where it is, on one line (cut at the end). */
 .tb-card-parent {
   display: flex;
   align-items: center;
@@ -1297,7 +1297,15 @@ button.tb-decl:focus-visible,
   font-size: var(--fs-xs);
   color: var(--c-muted);
   min-width: 0;
-  overflow-wrap: anywhere;
+}
+.tb-card-parent .tb-type {
+  flex: none;
+}
+.tb-card-parent > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tb-title .tb-type,
 .tb-goal-title .tb-type {
@@ -1348,7 +1356,7 @@ button.tb-decl:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 16px 8px;
+  padding: 8px 16px;
 }
 /* `display` would override the attribute: hidden is hidden. */
 .tb-bar-row[hidden],
@@ -1547,10 +1555,25 @@ button.tb-decl:focus-visible,
   padding: 8px 16px 24px;
 }
 
-/* A phone: two lines per row; less indent (at most 2.25 rem). */
+/* A phone's bar: two lines; every control a finger's size (SPC-3). */
 @media (max-width: 768px) {
   .tb-bar-row {
-    padding: 0 12px 8px;
+    padding: 8px 12px;
+  }
+  .tb-check {
+    min-height: 44px;
+  }
+  /* «Solo bloqueadas» on a line of its own, under Estado. */
+  .tb-filters > .tb-check {
+    flex-basis: 100%;
+  }
+  .tb-fchip {
+    min-height: 36px;
+  }
+  .tb-fchip-x {
+    min-width: 44px;
+    min-height: 44px;
+    margin: -4px -8px -4px -6px;
   }
   /* First line: the view and «Expandir todo»; second: the search and «Filtros» (§2). */
   .tb-all-btn {
@@ -1570,40 +1593,44 @@ button.tb-decl:focus-visible,
   .tb-viewseg button {
     min-height: 44px;
   }
-  /* Two lines: chevron · type and title · ⋯, then #id · state · @who · progress. */
-  .tb-trow {
-    --indent: 0.75rem;
-    display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 44px;
-    align-items: center;
-    column-gap: 4px;
-    padding-top: 2px;
-    padding-bottom: 4px;
-  }
-  .tb-trow > .tb-kebab {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .tb-ttitle {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .tb-tmeta {
-    grid-column: 2 / 4;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-    min-width: 0;
-    font-size: var(--fs-xs);
-    color: var(--c-muted);
-  }
-  .tb-tmeta .tb-who {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .tb-tfold {
-    padding-left: calc(var(--depth, 0) * 0.75rem + 44px);
-  }
 }
+
+/* The narrow tree (a phone, or a desktop window under 860 px at its text size — 125 % included):
+   two lines, chevron · type and title · ⋯, then #id · state · @who · progress. On the same
+   measure as the layout (`is-narrow`, set by the JS), never the viewport's media query. */
+.tb-tree.is-narrow .tb-trow {
+  --indent: 0.75rem;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  column-gap: 4px;
+  padding-top: 2px;
+  padding-bottom: 4px;
+}
+.tb-tree.is-narrow .tb-trow > .tb-kebab {
+  grid-column: 3;
+  grid-row: 1;
+}
+.tb-tree.is-narrow .tb-ttitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tb-tree.is-narrow .tb-tmeta {
+  grid-column: 2 / 4;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.tb-tree.is-narrow .tb-tmeta .tb-who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tb-tree.is-narrow .tb-tfold {
+  padding-left: calc(var(--depth, 0) * 0.75rem + 44px);
+}
+
 /* A row whose whole face is its link (`.tb-open::after`) keeps its own buttons over it. */
 .tb-child > button,
 .tb-child > .tb-link {

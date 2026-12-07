@@ -138,6 +138,30 @@ test.describe("task tree", () => {
 	});
 });
 
+test.describe("task tree at the person's text size (#1028 review)", () => {
+	test("«Muy grande» on a desktop window: the narrow tree, laid out in two lines, and «Te esperan» a finger's size", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(app.mobile, "a desktop window at 125 %");
+		await tree(app, backend, page);
+		await expect(page.locator(".tb-tree")).not.toHaveClass(/is-narrow/);
+		await app.openUserMenu();
+		await page.getByRole("menuitemradio", { name: "Muy grande" }).click();
+		await app.escape();
+		await expect(page.locator(".tb-tree")).toHaveClass(/is-narrow/);
+		await expect(page.locator(".tb-scroll")).toHaveClass(/is-narrow/);
+		// Two lines: the meta under the title (a grid row of its own), never squeezed beside it.
+		const r = row(page, 20);
+		const title = await r.locator(".tb-ttitle").boundingBox();
+		const meta = await r.locator(".tb-tmeta").boundingBox();
+		expect(meta!.y).toBeGreaterThan(title!.y + title!.height - 1);
+		const btn = page.locator(".tb-wait-row > .btn").first();
+		expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	});
+});
+
 test.describe("task hierarchy actions (§5)", () => {
 	const menuOf = (page: Page) => page.getByRole("menu");
 
@@ -157,12 +181,15 @@ test.describe("task hierarchy actions (§5)", () => {
 		await expect(d.getByRole("radio", { name: "Bug" })).toBeChecked();
 		await expect(d).toContainText("Esto no le avisa a nadie.");
 		await d.getByRole("textbox", { name: "Título" }).fill("El spinner no para");
-		await d.getByRole("button", { name: "Crear" }).click();
+		// Enter in the title creates.
+		await d.getByRole("textbox", { name: "Título" }).press("Enter");
 		await expect(d).toHaveCount(0);
 		await expect(app.toast(/^Creada #\d+$/)).toBeVisible();
 		const made = backend.acpTasks.find((t) => t.title === "El spinner no para")!;
 		expect(made).toMatchObject({ type: "bug", parentId: 61, rootId: 20 });
 		await expect(row(page, made.id)).toBeVisible();
+		// The new row has the focus, in its place (§5.1).
+		await expect(row(page, made.id).locator(".tb-ttitle")).toBeFocused();
 	});
 
 	test("move: only valid destinations, the current one marked; the consequence said before", async ({
@@ -180,6 +207,11 @@ test.describe("task hierarchy actions (§5)", () => {
 		// A task never goes under a task or a bug; the current parent is there, disabled.
 		await expect(d.getByRole("radio", { name: /Callback OAuth/ })).toHaveCount(0);
 		await expect(d.getByRole("radio", { name: /Documentación #80/ })).toBeDisabled();
+		// A done epic is not a place for an open element: offered disabled, with its reason.
+		await expect(d.getByRole("radio", { name: /Migración de datos #70/ })).toBeDisabled();
+		await expect(d.locator(".tb-pick-option", { hasText: "Migración de datos" })).toContainText(
+			"no: está terminada",
+		);
 		await d.getByRole("searchbox").fill("pantallas");
 		await d.getByRole("radio", { name: /Pantallas de login #60/ }).check();
 		await expect(d.locator(".tb-move-foot")).toContainText("Pasa a «Pantallas de login».");
@@ -187,6 +219,8 @@ test.describe("task hierarchy actions (§5)", () => {
 		await expect(app.toast("Movida a «Pantallas de login»")).toBeVisible();
 		expect(backend.acpTasks.find((t) => t.id === 81)).toMatchObject({ parentId: 60, rootId: 20 });
 		await expect(row(page, 81)).toBeVisible();
+		// The moved row has the focus in its new place (§3.4).
+		await expect(row(page, 81).locator(".tb-ttitle")).toBeFocused();
 	});
 
 	test("change type: the ones that do not fit are disabled with their reason in sight", async ({

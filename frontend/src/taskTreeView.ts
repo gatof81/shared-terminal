@@ -185,6 +185,7 @@ export function treeParts(
 				view.doneEpics.map((n) => nodeEl(n, 1, ctx)),
 			),
 		);
+	top.classList.toggle("is-narrow", !h.wide);
 	syncChildren(top, items);
 	if (!items.length)
 		parts.push(

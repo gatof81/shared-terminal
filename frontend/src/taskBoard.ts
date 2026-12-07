@@ -139,6 +139,8 @@ onHierFlash((id) => {
 	const b = tasksNow().board;
 	if (pid && b) revealInTree(pid, b, id);
 	flashDue = id;
+	// The new or moved row takes the focus in its place (§3.4, §5.1) — not while a detail is over it.
+	focusDue = task === null ? id : null;
 	paint();
 });
 configureBar({
@@ -225,6 +227,8 @@ function focusCard(id: number): void {
 
 /** The card to mark for a moment: what the person just changed, where it is now. */
 let flashDue: number | null = null;
+/** The row to focus once it is painted (made or moved by the person). */
+let focusDue: number | null = null;
 configureActions({
 	changed: () => {
 		paint();
@@ -372,6 +376,9 @@ function render(p: string): void {
 		"is-kanban",
 		Boolean(b?.tasks.size) && wide && boardView() === "columns",
 	);
+	// The narrow forms (a phone's, or a desktop at 125 % under 860 px) hang on the same
+	// measure as the layout, never on the viewport's media query (#1028 review).
+	scroller.classList.toggle("is-narrow", !wide);
 	keepWaitFocus(() => keepFocus(scroller, scroller, () => syncChildren(scroller, parts())));
 	const marked =
 		flashDue === null
@@ -379,6 +386,10 @@ function render(p: string): void {
 			: scroller.querySelector<HTMLElement>(`:is(.tb-card, .tb-trow)[data-task="${flashDue}"]`);
 	if (marked) {
 		flashDue = null;
+		if (focusDue !== null && marked.dataset.task === String(focusDue)) {
+			focusDue = null;
+			marked.querySelector<HTMLElement>('[data-focus="open"]')?.focus();
+		}
 		marked.classList.add("is-flash");
 		setTimeout(() => marked.classList.remove("is-flash"), 1_800);
 	}
@@ -668,6 +679,8 @@ function card(t: AcpTask, b: Board, lane: number | null): HTMLElement {
 			c.append(top);
 			if (parent) {
 				const where = el("p", "tb-card-parent");
+				// Cut on one line: the whole name is in its title and in the card's name.
+				where.title = parent.title;
 				where.append(typeMark(parent.type), el("span", undefined, parent.title));
 				c.append(where);
 			}

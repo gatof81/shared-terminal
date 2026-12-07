@@ -279,7 +279,7 @@ function pick(t: AcpTask, id: string): void {
 
 export function openMoveMenu(t: AcpTask, opener: HTMLElement): void {
 	openActionMenu({
-		title: `#${t.id} · Mover a…`,
+		title: `#${t.id} · Estado`,
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
@@ -292,7 +292,7 @@ export function openMoveMenu(t: AcpTask, opener: HTMLElement): void {
 export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false): void {
 	const goal = isGoal(t);
 	openActionMenu({
-		title: `#${t.id} · Mover a…`,
+		title: `#${t.id} · Estado`,
 		opener,
 		anchor: opener,
 		anchorAlign: "end",

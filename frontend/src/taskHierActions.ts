@@ -87,7 +87,13 @@ function treeOrder(b: Board, keep: (t: AcpTask) => boolean): Array<{ t: AcpTask;
  */
 function picker(
 	items: Array<{ t: AcpTask; depth: number }>,
-	opts: { label: string; current?: number | null; extra?: { label: string; value: string } },
+	opts: {
+		label: string;
+		current?: number | null;
+		extra?: { label: string; value: string };
+		/** Why an element cannot be chosen, said next to it (never only in a title). */
+		refusal?: (t: AcpTask) => string | null;
+	},
 	onPick: (value: string) => void,
 ): HTMLElement {
 	const box = el("div", "tb-picker");
@@ -128,15 +134,16 @@ function picker(
 			...(opts.extra && !text
 				? [option(opts.extra.value, [document.createTextNode(opts.extra.label)], 0, false)]
 				: []),
-			...shown.map(({ t, depth }) =>
-				option(
+			...shown.map(({ t, depth }) => {
+				const no = t.id === opts.current ? null : (opts.refusal?.(t) ?? null);
+				return option(
 					String(t.id),
 					[typeMark(t.type), document.createTextNode(`${t.title} #${t.id}`)],
 					text ? 0 : depth,
-					t.id === opts.current,
-					t.id === opts.current ? "actual" : undefined,
-				),
-			),
+					t.id === opts.current || no !== null,
+					t.id === opts.current ? "actual" : (no ?? undefined),
+				);
+			}),
 		);
 		if (!list.childElementCount) list.append(el("p", "tb-detail-note", "Nada coincide."));
 	};
@@ -228,6 +235,12 @@ export function openCreate(projectId: string, parent: AcpTask | null): void {
 		el("p", "tb-dialog-small", NOBODY),
 	);
 	title.addEventListener("input", () => (c.ok.disabled = !title.value.trim()));
+	// Enter in the title creates, as a form would.
+	title.addEventListener("keydown", (e) => {
+		if (e.key !== "Enter" || e.isComposing || c.ok.disabled) return;
+		e.preventDefault();
+		c.ok.click();
+	});
 	c.ok.addEventListener("click", async () => {
 		if (!title.value.trim()) return;
 		c.setSending(true);
@@ -288,6 +301,8 @@ export function openMove(t: AcpTask): void {
 			{
 				label: "Destino",
 				current: t.parentId,
+				// Under a done parent an open element is refused (409 `parent-done`): never offered.
+				refusal: (x) => (x.status === "done" && t.status !== "done" ? "no: está terminada" : null),
 				...(t.parentId !== null
 					? { extra: { label: "Sin padre (queda como raíz)", value: "none" } }
 					: {}),
@@ -338,7 +353,13 @@ function consequence(t: AcpTask, to: number | null, b: Board): Array<Node | stri
 		out.push(
 			`Pasa a «${dest.title}».${bugs ? ` Sus ${bugs} ${bugs === 1 ? "bug va" : "bugs van"} con ella.` : ""}`,
 		);
-	if (dest && t.parentId === null && newRoot) {
+	// With nothing spent, there is no budget to speak of: only who coordinates it.
+	if (dest && t.parentId === null && newRoot && used === 0)
+		out.push(
+			" ",
+			`Deja de ser raíz: su coordinador pasa a ser ${newRoot.coordinator ? `@${newRoot.coordinator}` : "el de la raíz"}.`,
+		);
+	else if (dest && t.parentId === null && newRoot) {
 		const limit = newRoot.budget?.limit ?? null;
 		const left = limit === null ? null : limit - (newRoot.budget?.used ?? 0) - used;
 		const text = `Deja de ser raíz: su coordinador pasa a ser ${newRoot.coordinator ? `@${newRoot.coordinator}` : "el de la raíz"} y sus ${used} pedidos cuentan en el presupuesto de «${newRoot.title}»${left !== null ? ` (quedarían ${Math.max(left, 0)} de ${limit})` : ""}.`;
