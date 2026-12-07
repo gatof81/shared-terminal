@@ -41,7 +41,7 @@
 
 import { dbQuery } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
-import { ExternalWaits } from "./externalWaits.js";
+import { ExternalWaits, waitView } from "./externalWaits.js";
 import { redactorFor } from "./projectSecrets.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
@@ -142,7 +142,17 @@ export interface Activity {
 	questionId?: number;
 	workId?: string;
 	/** `externalWait`: what the task waits for outside (externalWaits.ts) and what was last seen. */
-	wait?: { id: number; kind: string; ref: string; headSha: string | null; observed: unknown };
+	wait?: {
+		id: number;
+		kind: string;
+		ref: string;
+		declaredSha: string | null;
+		headSha: string | null;
+		checkedAt: string | null;
+		observed: unknown;
+		automation: string;
+		readState: string | null;
+	};
 }
 
 /** Derived on read (never stored): see AcpTasks.derive. */
@@ -584,7 +594,7 @@ export class AcpTasks {
 	/** One task with its links, its root (a child's) or children (a root's), and its latest history. */
 	async show(ownerUserId: string, actor: TaskActor, id: unknown) {
 		const t = await this.mustSee(ownerUserId, actor, id);
-		const [links, related, events] = await Promise.all([
+		const [links, related, events, waits] = await Promise.all([
 			this.linksOf(ownerUserId, [t.id]),
 			t.parent_id === null
 				? dbQuery<TaskRow>(
@@ -600,6 +610,8 @@ export class AcpTasks {
 				 ORDER BY id`,
 				[ownerUserId, t.id, EVENTS_MAX],
 			),
+			// «Esperas» (Stage 5B): open and closed in the last 30 days. They write no task_events.
+			new ExternalWaits(this.acp).ofTask(ownerUserId, t.id),
 		]);
 		const childLinks =
 			t.parent_id === null
@@ -615,6 +627,7 @@ export class AcpTasks {
 		);
 		return {
 			task: taskView(t, links, states.get(t.id)),
+			waits: waits.map(waitView),
 			parent:
 				t.parent_id === null
 					? null
@@ -1116,8 +1129,14 @@ export class AcpTasks {
 							id: w.id,
 							kind: w.kind,
 							ref: w.ref,
+							declaredSha: w.declared_sha,
 							headSha: w.head_sha,
+							checkedAt: w.checked_at,
 							observed: w.observed ? JSON.parse(w.observed) : null,
+							// The card's word: «no se puede leer GitHub» only when the project
+							// reads and cannot; nothing when automation is off on purpose.
+							automation: w.p_automation,
+							readState: w.p_read_state,
 						},
 					})),
 			];

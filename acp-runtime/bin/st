@@ -465,8 +465,12 @@ async function secretRun(list) {
 function waitLine(w) {
 	const what = `${WAIT_KIND[w.kind] ?? w.kind} ${w.kind === "deploy" ? w.ref.slice(0, 12) : `#${w.ref}`}`;
 	const seen = w.observed ? ` · visto: ${JSON.stringify(w.observed)}` : "";
-	const end = w.state === "open" ? "abierta" : w.state === "cancelled" ? `cancelada (${w.reason})` : `resuelta: ${w.outcome}${w.deliveryNote ? ` · ${w.deliveryNote}` : ""}`;
-	return `espera #${w.id} · ${what} · ${end}${w.taskId ? ` · tarea #${w.taskId}` : ""}${w.work ? ` · trabajo ${w.work}` : ""}${seen}`;
+	const end =
+		w.state === "open" ? "abierta"
+		: w.state === "cancelled" ? `cancelada (${w.reason})`
+		: w.state === "expired" ? "venció sin resultado"
+		: `se cumplió: ${w.outcome}${w.deliveryNote ? ` · ${w.deliveryNote}` : ""}`;
+	return `espera #${w.id} · ${what} · ${end}${w.taskId ? ` · tarea #${w.taskId}` : ""}${w.context ? ` · trabajo ${w.context}` : ""}${seen}`;
 }
 async function wait(list) {
 	const [sub, a, b] = list;

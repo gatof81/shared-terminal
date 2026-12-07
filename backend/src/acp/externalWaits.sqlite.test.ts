@@ -198,7 +198,7 @@ describe("declaring (spec §5)", () => {
 			agent: "dev",
 			taskId: t,
 			messageId: mid,
-			work: null,
+			context: null,
 			kind: "pr-merged",
 		});
 		expect(db.prepare("SELECT root_id FROM external_waits WHERE id = ?").get(a.id)).toEqual({
@@ -230,7 +230,7 @@ describe("declaring (spec §5)", () => {
 		).run(OWNER, devId);
 		running("dev", { context: "wk1" });
 		const w = (await call("devWork", "POST", "/waits", { kind: "pr-checks", ref: "9" })).body;
-		expect(w.work).toBe("wk1");
+		expect(w.context).toBe("wk1");
 		const t = task("linked");
 		const link = await call("devWork", "POST", `/tasks/${t}/links`, {
 			version: 1,
@@ -240,7 +240,12 @@ describe("declaring (spec §5)", () => {
 		});
 		expect(link.status).toBe(200);
 		expect(link.body.links.map((l: { ref: string }) => l.ref)).toEqual(["33"]);
-		expect(link.body.wait).toMatchObject({ kind: "pr-checks", ref: "33", taskId: t, work: "wk1" });
+		expect(link.body.wait).toMatchObject({
+			kind: "pr-checks",
+			ref: "33",
+			taskId: t,
+			context: "wk1",
+		});
 		const bad = await call("devWork", "POST", `/tasks/${t}/links`, {
 			version: 2,
 			kind: "pr",
@@ -268,6 +273,11 @@ describe("declaring (spec §5)", () => {
 			externalWaits: unknown[];
 		}>;
 		expect(agents.find((a) => a.name === "dev")?.externalWaits).toHaveLength(2);
+		// The detail's «Esperas»: the task's waits, open and recently closed.
+		const detail = (await call(OWNER, "GET", `/tasks/${t}`)).body;
+		expect(detail.waits).toEqual([
+			expect.objectContaining({ ref: "33", state: "open", context: "wk1", declaredSha: null }),
+		]);
 	});
 });
 
@@ -332,8 +342,15 @@ describe("automation (spec §10, §12)", () => {
 		expect((await call("dev", "GET", "/projects/p-1/automation")).status).toBe(403);
 		const ok = await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "observe" });
 		expect(ok.body).toMatchObject({ automation: "observe", repo: "gatof81/shared-terminal" });
+		expect(ok.body.read).toMatchObject({ state: null, reason: null });
+		// The record: closed waits without delivery (earlier tests cancelled several).
 		expect(ok.body.log.length).toBeGreaterThan(0);
-		expect(ok.body.log[0]).toMatchObject({ event: expect.any(String), agent: expect.any(String) });
+		expect(ok.body.log[0]).toMatchObject({
+			state: "cancelled",
+			reason: expect.any(String),
+			agent: expect.any(String),
+		});
+		expect(ok.body.log.every((w: { state: string }) => w.state !== "open")).toBe(true);
 	});
 });
 
@@ -497,14 +514,15 @@ describe("the reader (spec §4, §6)", () => {
 		];
 		await reader.tick();
 		expect(row(id)).toMatchObject({
-			state: "resolved",
+			state: "met",
 			outcome: "success",
+			declared_sha: HEAD,
 			outcome_sha: HEAD2,
 			delivery: "suppressed",
 			delivery_note: "modo observación: se habría entregado a @dev",
 			delivered_message_id: null,
 		});
-		expect(eventsOf(id)).toEqual(["declared", "observed", "head-changed", "resolved"]);
+		expect(eventsOf(id)).toEqual(["declared", "observed", "head-changed", "met"]);
 		// Nothing was sent to any agent.
 		expect((db.prepare("SELECT COUNT(*) AS n FROM agent_messages").get() as { n: number }).n).toBe(
 			before,
@@ -531,10 +549,22 @@ describe("the reader (spec §4, §6)", () => {
 			{ name: "e2e", status: "COMPLETED", conclusion: "FAILURE" },
 		];
 		await reader.tick();
-		expect(row(id)).toMatchObject({ state: "resolved", outcome: "failure" });
+		expect(row(id)).toMatchObject({ state: "met", outcome: "failure" });
 		expect(JSON.parse(row(id).outcome_json as string).failed).toEqual([
 			{ name: "e2e", required: false, conclusion: "FAILURE", url: "u" },
 		]);
+		// The UI's «fallaron (1 de 2)», in the record of Ajustes.
+		const log = (await call(OWNER, "GET", "/projects/p-1/automation")).body.log as Array<{
+			id: number;
+		}>;
+		expect(log.find((w) => w.id === id)).toMatchObject({
+			state: "met",
+			outcome: "failure",
+			failed: 1,
+			total: 2,
+			outcomeAt: expect.any(String),
+			deliveryNote: "modo observación: se habría entregado a @dev",
+		});
 		const closed = (await declare("dev", "pr-checks", "6")).body.id;
 		const merged = (await declare("dev", "pr-merged", "6")).body.id;
 		gh.pr = { state: "CLOSED", merged: false, head: HEAD, contexts: [] };
@@ -563,18 +593,18 @@ describe("the reader (spec §4, §6)", () => {
 		gh.run = { status: "completed", conclusion: "success" };
 		gh.runEtag = "e2";
 		await reader.tick();
-		expect(row(id)).toMatchObject({ state: "resolved", outcome: "success", outcome_sha: HEAD });
+		expect(row(id)).toMatchObject({ state: "met", outcome: "success", outcome_sha: HEAD });
 
 		const open = (await declare("dev", "run", "78")).body.id;
 		gh.auth = 401;
 		await reader.tick();
 		const p = () =>
 			db.prepare("SELECT read_state, read_reason FROM projects WHERE project_id = 'p-1'").get();
-		expect(p()).toEqual({ read_state: "unreadable", read_reason: "token-rejected (401)" });
+		expect(p()).toEqual({ read_state: "unreadable", read_reason: "rejected" });
 		expect(row(open).state).toBe("open");
 		const inbox = (await call(OWNER, "GET", "/inbox")).body;
 		expect(inbox.automation.unreadable).toEqual([
-			{ projectId: "p-1", reason: "token-rejected (401)", since: expect.any(String) },
+			{ projectId: "p-1", reason: "rejected", since: expect.any(String), openWaits: 1 },
 		]);
 		expect(inbox.totals.automation).toBe(1);
 		db.exec("DELETE FROM project_secrets WHERE name = 'ST_GITHUB_TOKEN'");
@@ -588,6 +618,50 @@ describe("the reader (spec §4, §6)", () => {
 		gh.runEtag = "e3";
 		await reader.tick();
 		expect(p()).toEqual({ read_state: "ok", read_reason: null });
+		const a = (await call(OWNER, "GET", "/projects/p-1/automation")).body;
+		expect(a.read).toMatchObject({ state: "ok", reason: null, lastReadAt: expect.any(String) });
+		expect(events.some((e) => e.type === "automation")).toBe(true);
+	});
+
+	it("network trouble and low quota are `retrying` (no Pendientes row); the API base comes from the config", async () => {
+		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
+		const cfg = waitConfigFromEnv({
+			ACP_GITHUB_API_URL: "http://gh.test/api/",
+			ACP_WAIT_POLL_MS: "5000",
+		});
+		expect(cfg).toEqual({ githubApiUrl: "http://gh.test/api", pollMs: 5000, ttlMs: 86_400_000 });
+		expect(() => waitConfigFromEnv({ ACP_WAIT_TTL_MS: "5" })).toThrow();
+		expect(() => waitConfigFromEnv({ ACP_GITHUB_API_URL: "file:///x" })).toThrow();
+		const urls: string[] = [];
+		let mode: "down" | "quota" = "down";
+		const lab = (async (url: string) => {
+			urls.push(url);
+			if (mode === "down") throw new TypeError("fetch failed");
+			return new Response("{}", {
+				status: 403,
+				headers: {
+					"x-ratelimit-remaining": "0",
+					"x-ratelimit-reset": String(Date.now() / 1000 + 600),
+				},
+			});
+		}) as unknown as typeof fetch;
+		const r = new WaitReader(acp, lab, cfg);
+		running("dev");
+		const id = (await declare("dev", "run", "91")).body.id;
+		await r.tick();
+		expect(urls.every((u) => u.startsWith("http://gh.test/api/"))).toBe(true);
+		const p = () =>
+			db.prepare("SELECT read_state, read_reason FROM projects WHERE project_id = 'p-1'").get();
+		expect(p()).toEqual({ read_state: "retrying", read_reason: "network" });
+		expect(row(id)).toMatchObject({ state: "open", read_error: "fetch failed" });
+		mode = "quota";
+		await r.tick();
+		expect(p()).toEqual({ read_state: "retrying", read_reason: "quota" });
+		// Paused until the reset: the next round asks nothing.
+		const n = urls.length;
+		await r.tick();
+		expect(urls.length).toBe(n);
+		expect((await call(OWNER, "GET", "/inbox")).body.automation.unreadable).toEqual([]);
 	});
 
 	it("expiry: 24 h later it ends `timeout`, recorded, never delivered", async () => {
@@ -598,7 +672,7 @@ describe("the reader (spec §4, §6)", () => {
 		).run(id);
 		await reader.tick();
 		expect(row(id)).toMatchObject({
-			state: "resolved",
+			state: "expired",
 			outcome: "timeout",
 			delivery: "suppressed",
 		});

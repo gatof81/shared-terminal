@@ -15,14 +15,18 @@
  * or an outage the next round reads the current state, so there is nothing to
  * reconcile. All state is in SQLite; the ETag cache is memory only.
  *
- * 5B delivers NOTHING: a wait that resolves is recorded with
+ * 5B delivers NOTHING: a wait that is met or expires is recorded with
  * `delivery = 'suppressed'` (observe: «se habría entregado a @x»; off: only
- * the local expiry can resolve one). `active` is refused until 5C.
+ * the local expiry can close one). `active` is refused until 5C.
  *
  * The token is the project's reserved secret `ST_GITHUB_TOKEN`
  * (projectSecrets.ts RESERVED_SECRETS): read here and nowhere an agent
- * reaches. No token, or one GitHub rejects, makes the project `unreadable`
- * (one state per project, shown in Pendientes); its waits stay open.
+ * reaches. No repo, no token, or one GitHub rejects makes the project
+ * `unreadable` (one row per project in Pendientes); quota and network
+ * trouble make it `retrying` (it recovers alone). Its waits stay open.
+ *
+ * The views (`waitView`, `projectView`) are the UI contract of #1019's UX
+ * spec (P4): field names there are the ones here.
  */
 
 import { dbQuery } from "../db.js";
@@ -33,24 +37,55 @@ import { ProjectSecrets } from "./projectSecrets.js";
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** Open waits per agent (spec §5). */
 export const MAX_OPEN_WAITS = 10;
-/** A wait that nothing resolved ends as `timeout` (spec §8). */
-const WAIT_TTL = "+24 hours";
-/** The project's record as the UI reads it (spec §12). */
+/** Ajustes' record (closed waits) and a task's «Esperas»: the last 30 days. */
 const LOG_PAGE = 200;
 const LOG_DAYS = 30;
+const TASK_WAITS = 100;
 const AGENT_LIST = 50;
-export const POLL_MS = 60_000;
 /** Below this many requests left on the token, the project is skipped until the reset. */
 const QUOTA_FLOOR = 500;
 /** A failing/passing check list kept with the outcome. */
 const CHECKS_MAX = 50;
 const ETAG_CACHE_MAX = 1000;
-const GITHUB = "https://api.github.com";
+
+/**
+ * Spec addendum 1: a simulated GitHub for the lab (`ACP_GITHUB_API_URL`, REST
+ * and GraphQL base), the reader's interval and a wait's lifetime. Unset = the
+ * production values.
+ */
+export interface WaitConfig {
+	githubApiUrl: string;
+	pollMs: number;
+	ttlMs: number;
+}
+export function waitConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WaitConfig {
+	const ms = (name: string, dflt: number) => {
+		const raw = env[name];
+		if (raw === undefined || raw === "") return dflt;
+		const n = Number(raw);
+		if (!Number.isInteger(n) || n < 1000) throw new Error(`${name} must be an integer ≥ 1000 (ms)`);
+		return n;
+	};
+	const url = (env.ACP_GITHUB_API_URL ?? "").trim() || "https://api.github.com";
+	if (!/^https?:\/\/\S+$/.test(url)) throw new Error("ACP_GITHUB_API_URL must be an http(s) URL");
+	return {
+		githubApiUrl: url.replace(/\/+$/, ""),
+		pollMs: ms("ACP_WAIT_POLL_MS", 60_000),
+		ttlMs: ms("ACP_WAIT_TTL_MS", 24 * 3600_000),
+	};
+}
 
 export type WaitKind = "pr-checks" | "pr-merged" | "run" | "deploy";
 export const WAIT_KINDS: readonly WaitKind[] = ["pr-checks", "pr-merged", "run", "deploy"];
 export type Automation = "off" | "observe" | "active";
 type Outcome = "success" | "failure" | "closed" | "timeout";
+/**
+ * A project's read state: `ok`; `unreadable` (no-repo, no-token, rejected —
+ * GitHub refused the token or does not show it the repo — for Pendientes);
+ * `retrying` (quota: paused until the reset; network): it recovers alone.
+ */
+export type ReadState = "ok" | "unreadable" | "retrying";
+export type ReadReason = "no-repo" | "no-token" | "rejected" | "quota" | "network";
 
 const REF_RE: Record<WaitKind, RegExp> = {
 	"pr-checks": /^[1-9]\d{0,8}$/,
@@ -74,17 +109,26 @@ export interface WaitRow {
 	message_id: number;
 	kind: WaitKind;
 	ref: string;
-	state: "open" | "resolved" | "cancelled";
+	state: "open" | "met" | "expired" | "cancelled";
+	/**
+	 * Why it was cancelled (typed): task-done, work-closed, project-archived,
+	 * repo-changed, agent-left-project, agent-deleted, cancelled-by-agent,
+	 * cancelled-by-owner.
+	 */
 	reason: string | null;
+	declared_sha: string | null;
 	head_sha: string | null;
 	observed: string | null;
 	checked_at: string | null;
+	read_error: string | null;
 	outcome: Outcome | null;
 	outcome_sha: string | null;
 	outcome_json: string | null;
+	outcome_at: string | null;
 	delivery: "suppressed" | "held" | "delivered" | null;
 	delivery_note: string | null;
 	delivered_message_id: number | null;
+	reviewed_at: string | null;
 	created_at: string;
 	expires_at: string;
 	closed_at: string | null;
@@ -95,10 +139,13 @@ interface ProjectRow {
 	owner_user_id: string;
 	repo: string | null;
 	automation: Automation;
-	read_state: string | null;
-	read_reason: string | null;
+	read_state: ReadState | null;
+	read_reason: ReadReason | null;
 	read_at: string | null;
+	last_read_at: string | null;
 }
+const PROJECT_COLS =
+	"project_id, owner_user_id, repo, automation, read_state, read_reason, read_at, last_read_at";
 
 export class WaitError extends Error {
 	constructor(
@@ -120,11 +167,12 @@ const parse = (s: string | null): unknown => {
 };
 
 export function waitView(w: WaitRow) {
+	const result = parse(w.outcome_json) as { failed?: unknown[]; total?: number } | null;
 	return {
 		id: w.id,
 		projectId: w.project_id,
 		agent: w.agent,
-		work: w.context,
+		context: w.context,
 		conversationId: w.conversation_id,
 		taskId: w.task_id,
 		messageId: w.message_id,
@@ -132,14 +180,20 @@ export function waitView(w: WaitRow) {
 		ref: w.ref,
 		state: w.state,
 		reason: w.reason,
+		declaredSha: w.declared_sha,
 		headSha: w.head_sha,
 		observed: parse(w.observed),
 		checkedAt: w.checked_at,
+		readError: w.read_error,
 		outcome: w.outcome,
 		outcomeSha: w.outcome_sha,
-		result: parse(w.outcome_json),
+		outcomeAt: w.outcome_at,
+		failed: Array.isArray(result?.failed) ? result.failed.length : null,
+		total: typeof result?.total === "number" ? result.total : null,
+		result,
 		delivery: w.delivery,
 		deliveryNote: w.delivery_note,
+		reviewedAt: w.reviewed_at,
 		createdAt: w.created_at,
 		expiresAt: w.expires_at,
 		closedAt: w.closed_at,
@@ -147,20 +201,37 @@ export function waitView(w: WaitRow) {
 }
 export type WaitView = ReturnType<typeof waitView>;
 
+/** The project's automation, as Ajustes reads it and the `automation` frame carries it. */
+function projectView(p: ProjectRow) {
+	return {
+		projectId: p.project_id,
+		automation: p.automation,
+		repo: p.repo,
+		read: {
+			state: p.read_state,
+			reason: p.read_reason,
+			since: p.read_at,
+			lastReadAt: p.last_read_at,
+		},
+	};
+}
+
 export function cleanRepo(v: unknown): string | null {
 	if (v === null) return null;
 	if (typeof v !== "string" || !REPO_RE.test(v.trim())) throw new WaitError(400, "invalid-repo");
 	return v.trim();
 }
 
+const publishWait = (acp: AcpAgents, w: WaitRow) =>
+	acp.emit(w.owner_user_id, { type: "wait", projectId: w.project_id, wait: waitView(w) });
+
 // ── Service: declare, cancel, read (routes) ───────────────────────────────
 
 export class ExternalWaits {
-	constructor(private readonly acp: AcpAgents) {}
-
-	private publish(w: WaitRow): void {
-		this.acp.emit(w.owner_user_id, { type: "wait", projectId: w.project_id, wait: waitView(w) });
-	}
+	constructor(
+		private readonly acp: AcpAgents,
+		private readonly config: WaitConfig = waitConfigFromEnv(),
+	) {}
 
 	/**
 	 * An agent declares a wait while `msg` (its running message) runs. One
@@ -184,7 +255,8 @@ export class ExternalWaits {
 		const root = msg.root_id ?? msg.id;
 		const r = await dbQuery<WaitRow>(
 			`INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id, kind, ref, expires_at)
-			 SELECT a.owner_user_id, a.project_id, a.agent_id, a.name, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '${WAIT_TTL}')
+			 SELECT a.owner_user_id, a.project_id, a.agent_id, a.name, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+				strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || ?10 || ' seconds')
 			 FROM acp_agents a JOIN projects p ON p.project_id = a.project_id AND p.owner_user_id = a.owner_user_id
 			 WHERE a.agent_id = ?1 AND p.archived_at IS NULL AND p.repo IS NOT NULL
 			 AND (SELECT COUNT(*) FROM external_waits w INDEXED BY idx_external_waits_open_owner
@@ -202,6 +274,7 @@ export class ExternalWaits {
 				kind,
 				ref,
 				MAX_OPEN_WAITS,
+				this.config.ttlMs / 1000,
 			],
 		);
 		const made = r.results[0];
@@ -209,7 +282,7 @@ export class ExternalWaits {
 			logger.info(
 				`[waits] @${made.agent} declared #${made.id} ${kind} ${ref} (project ${made.project_id})`,
 			);
-			this.publish(made);
+			publishWait(this.acp, made);
 			return { wait: made, existing: false };
 		}
 		// Why not: the same wait already open, or which condition failed.
@@ -262,7 +335,7 @@ export class ExternalWaits {
 			],
 		);
 		if (r.results[0]) {
-			this.publish(r.results[0]);
+			publishWait(this.acp, r.results[0]);
 			return r.results[0];
 		}
 		const now = await dbQuery<WaitRow>(
@@ -295,20 +368,38 @@ export class ExternalWaits {
 		return out;
 	}
 
-	/** Open waits of these tasks (the board's derived state). */
-	async openOfTasks(ownerUserId: string, taskIds: number[]): Promise<WaitRow[]> {
+	/**
+	 * Open waits of these tasks (the board's derived state), with their
+	 * project's mode and read state: the card says «no se puede leer GitHub».
+	 */
+	async openOfTasks(ownerUserId: string, taskIds: number[]): Promise<OpenOfTask[]> {
 		if (!taskIds.length) return [];
-		const r = await dbQuery<WaitRow>(
-			`SELECT * FROM external_waits INDEXED BY idx_external_waits_open_task
-			 WHERE owner_user_id = ? AND task_id IN (SELECT value FROM json_each(?)) AND state = 'open' ORDER BY id`,
+		const r = await dbQuery<OpenOfTask>(
+			`SELECT w.*, p.automation AS p_automation, p.read_state AS p_read_state
+			 FROM external_waits w INDEXED BY idx_external_waits_open_task
+			 JOIN projects p ON p.project_id = w.project_id
+			 WHERE w.owner_user_id = ? AND w.task_id IN (SELECT value FROM json_each(?)) AND w.state = 'open'
+			 ORDER BY w.id`,
 			[ownerUserId, JSON.stringify(taskIds)],
+		);
+		return r.results;
+	}
+
+	/** A task's «Esperas» (`GET /tasks/:id` → `waits`): open, and closed in the last 30 days; newest first. */
+	async ofTask(ownerUserId: string, taskId: number): Promise<WaitRow[]> {
+		const r = await dbQuery<WaitRow>(
+			`SELECT * FROM external_waits INDEXED BY idx_external_waits_task
+			 WHERE owner_user_id = ? AND task_id = ?
+			 AND (state = 'open' OR closed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${LOG_DAYS} days'))
+			 ORDER BY id DESC LIMIT ?`,
+			[ownerUserId, taskId, TASK_WAITS],
 		);
 		return r.results;
 	}
 
 	private async project(ownerUserId: string, projectId: string): Promise<ProjectRow> {
 		const r = await dbQuery<ProjectRow>(
-			`SELECT project_id, owner_user_id, repo, automation, read_state, read_reason, read_at FROM projects
+			`SELECT ${PROJECT_COLS} FROM projects
 			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL`,
 			[projectId, ownerUserId],
 		);
@@ -318,56 +409,32 @@ export class ExternalWaits {
 
 	/**
 	 * GET /projects/:pid/automation — the mode, the repo, the read state, the
-	 * open waits and a page of the record (newest first, last 30 days, 200 a page).
+	 * open waits (newest first) and a page of the record: the waits CLOSED
+	 * WITHOUT DELIVERY in the last 30 days (met + suppressed/held, expired,
+	 * cancelled), newest first, 200 a page — a delivered one lives in its topic.
 	 */
 	async automation(ownerUserId: string, projectId: string, before: number | null) {
 		const p = await this.project(ownerUserId, projectId);
 		const [open, log] = await Promise.all([
 			dbQuery<WaitRow>(
 				`SELECT * FROM external_waits INDEXED BY idx_external_waits_open
-				 WHERE project_id = ? AND state = 'open' AND owner_user_id = ? ORDER BY id`,
+				 WHERE project_id = ? AND state = 'open' AND owner_user_id = ? ORDER BY id DESC`,
 				[projectId, ownerUserId],
 			),
-			dbQuery<{
-				id: number;
-				wait_id: number;
-				kind: string;
-				sha: string | null;
-				data: string | null;
-				created_at: string;
-				agent: string | null;
-				wait_kind: string | null;
-				ref: string | null;
-				task_id: number | null;
-			}>(
-				`SELECT e.id, e.wait_id, e.kind, e.sha, e.data, e.created_at, w.agent, w.kind AS wait_kind, w.ref, w.task_id
-				 FROM external_wait_events e INDEXED BY idx_external_wait_events_project
-				 LEFT JOIN external_waits w ON w.id = e.wait_id
-				 WHERE e.owner_user_id = ? AND e.project_id = ? AND e.id < ?
-				 AND e.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${LOG_DAYS} days')
-				 ORDER BY e.id DESC LIMIT ?`,
+			dbQuery<WaitRow>(
+				`SELECT * FROM external_waits INDEXED BY idx_external_waits_project
+				 WHERE owner_user_id = ? AND project_id = ? AND id < ? AND state != 'open'
+				 AND (delivery IS NULL OR delivery != 'delivered')
+				 AND closed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${LOG_DAYS} days')
+				 ORDER BY id DESC LIMIT ?`,
 				[ownerUserId, projectId, before ?? Number.MAX_SAFE_INTEGER, LOG_PAGE + 1],
 			),
 		]);
 		const page = log.results.slice(0, LOG_PAGE);
 		return {
-			projectId,
-			automation: p.automation,
-			repo: p.repo,
-			read: { state: p.read_state, reason: p.read_reason, at: p.read_at },
+			...projectView(p),
 			open: open.results.map(waitView),
-			log: page.map((e) => ({
-				id: e.id,
-				waitId: e.wait_id,
-				event: e.kind,
-				sha: e.sha,
-				data: parse(e.data),
-				at: e.created_at,
-				agent: e.agent,
-				kind: e.wait_kind,
-				ref: e.ref,
-				taskId: e.task_id,
-			})),
+			log: page.map(waitView),
 			nextBefore: log.results.length > LOG_PAGE ? (page.at(-1)?.id ?? null) : null,
 		};
 	}
@@ -375,7 +442,7 @@ export class ExternalWaits {
 	/**
 	 * PATCH /projects/:pid/automation {automation?, repo?} (the person).
 	 * `active` waits for 5C. A new repo resets the read state; its trigger
-	 * cancels the open waits (they named PRs of the old one).
+	 * cancels the open waits in the same statement (they named PRs of the old one).
 	 */
 	async setAutomation(ownerUserId: string, projectId: string, body: unknown) {
 		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
@@ -389,36 +456,44 @@ export class ExternalWaits {
 			params.push(b.automation);
 		}
 		if (b.repo !== undefined) {
-			sets.push(
-				"read_state = CASE WHEN repo IS ? THEN read_state END, read_reason = CASE WHEN repo IS ? THEN read_reason END, repo = ?",
-			);
 			const repo = cleanRepo(b.repo);
-			params.push(repo, repo, repo);
+			// SET reads the OLD repo on its right-hand sides.
+			sets.push(
+				`read_state = CASE WHEN repo IS ? THEN read_state END,
+				 read_reason = CASE WHEN repo IS ? THEN read_reason END,
+				 read_at = CASE WHEN repo IS ? THEN read_at END,
+				 last_read_at = CASE WHEN repo IS ? THEN last_read_at END,
+				 repo = ?`,
+			);
+			params.push(repo, repo, repo, repo, repo);
 		}
 		if (!sets.length) throw new WaitError(400, "nothing-to-change");
 		const r = await dbQuery<ProjectRow>(
 			`UPDATE projects SET ${sets.join(", ")} WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL
-			 RETURNING project_id`,
+			 RETURNING ${PROJECT_COLS}`,
 			[...params, projectId, ownerUserId],
 		);
 		if (!r.results[0]) throw new WaitError(404, "project-not-found");
 		logger.info(`[waits] project ${projectId} automation ← ${JSON.stringify(b)}`);
-		this.acp.emit(ownerUserId, { type: "wait", projectId });
+		this.acp.emit(ownerUserId, { type: "automation", ...projectView(r.results[0]) });
 		return this.automation(ownerUserId, projectId, null);
 	}
 
-	/** Pendientes' part (spec §3, §12): unreadable projects, and results held for the person (5C). */
+	/** Pendientes' part (spec §3, §12): unreadable projects, and held results not yet seen (5C). */
 	async inbox(ownerUserId: string) {
 		const [unreadable, held] = await Promise.all([
-			dbQuery<{ project_id: string; read_reason: string | null; read_at: string | null }>(
-				`SELECT project_id, read_reason, read_at FROM projects INDEXED BY idx_projects_unreadable
+			dbQuery<ProjectRow & { open: number }>(
+				`SELECT ${PROJECT_COLS},
+					(SELECT COUNT(*) FROM external_waits w INDEXED BY idx_external_waits_open
+						WHERE w.project_id = projects.project_id AND w.state = 'open') AS open
+				 FROM projects INDEXED BY idx_projects_unreadable
 				 WHERE owner_user_id = ? AND archived_at IS NULL AND automation != 'off' AND read_state = 'unreadable'
 				 ORDER BY project_id`,
 				[ownerUserId],
 			),
 			dbQuery<WaitRow>(
 				`SELECT * FROM external_waits INDEXED BY idx_external_waits_held
-				 WHERE owner_user_id = ? AND delivery = 'held' ORDER BY id LIMIT 200`,
+				 WHERE owner_user_id = ? AND delivery = 'held' AND reviewed_at IS NULL ORDER BY id LIMIT 200`,
 				[ownerUserId],
 			),
 		]);
@@ -427,11 +502,14 @@ export class ExternalWaits {
 				projectId: p.project_id,
 				reason: p.read_reason,
 				since: p.read_at,
+				openWaits: Number(p.open),
 			})),
 			held: held.results.map(waitView),
 		};
 	}
 }
+
+export type OpenOfTask = WaitRow & { p_automation: Automation; p_read_state: ReadState | null };
 
 // ── Evaluation (pure) ──────────────────────────────────────────────────────
 
@@ -455,7 +533,7 @@ export interface PrState {
 	mergeCommit: string | null;
 	url: string | null;
 	contexts: CheckContext[];
-	/** More contexts than one page: nothing can be said to be finished. */
+	/** More contexts than one page, or a rollup not of the head yet: nothing can be said to be finished. */
 	truncated: boolean;
 }
 
@@ -491,6 +569,11 @@ function ctxState(c: CheckContext): "pending" | "success" | "failure" {
  * still running wakes nobody early. `success` only when no check failed,
  * required or not; else `failure` with the list. A PR closed unmerged is
  * `closed`.
+ *
+ * The required set is the base's protection and rulesets (REST, with the app
+ * that must report each) plus whatever GraphQL flags `isRequired`: GraphQL
+ * only flags checks that ALREADY reported, so a required check that never
+ * showed up would otherwise go unnoticed.
  */
 export function evaluateChecks(pr: PrState, required: Required): Evaluation {
 	if (pr.state === "CLOSED" && !pr.merged)
@@ -535,8 +618,9 @@ export function evaluateChecks(pr: PrState, required: Required): Evaluation {
 		result: {
 			url: pr.url,
 			required: req.length,
+			total: checks.length,
 			failed: failed.slice(0, CHECKS_MAX),
-			checks: (failed.length ? failed : checks).slice(0, CHECKS_MAX),
+			checks: checks.slice(0, CHECKS_MAX),
 		},
 	};
 }
@@ -576,7 +660,7 @@ export function evaluateRun(run: {
 // ── GitHub client ──────────────────────────────────────────────────────────
 
 /** The token was refused, or the repo is not visible with it: the project is unreadable. */
-class UnreadableError extends Error {}
+class RejectedError extends Error {}
 class QuotaError extends Error {
 	constructor(readonly resetAt: number) {
 		super("quota");
@@ -597,6 +681,7 @@ const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!){
 /** One project's reads: its token, its ETag cache entries, its quota. */
 class GitHubReader {
 	constructor(
+		private readonly api: string,
 		private readonly token: string,
 		private readonly repo: string,
 		private readonly fetchFn: Fetch,
@@ -627,14 +712,13 @@ class GitHubReader {
 			res.headers.get("x-ratelimit-remaining") === "0"
 		)
 			throw new QuotaError(Number(res.headers.get("x-ratelimit-reset") ?? 0) * 1000);
-		if (res.status === 401 || res.status === 403)
-			throw new UnreadableError(`token-rejected (${res.status})`);
+		if (res.status === 401 || res.status === 403) throw new RejectedError(`HTTP ${res.status}`);
 		throw new Error(`GitHub ${res.status}`);
 	}
 
 	/** A conditional GET: 304 answers the cached body and costs no quota. null = 404. */
 	async rest<T>(path: string): Promise<T | null> {
-		const url = `${GITHUB}/repos/${this.repo}/${path}`;
+		const url = `${this.api}/repos/${this.repo}/${path}`;
 		const key = `${this.cacheKey} ${url}`;
 		const prior = this.etags.get(key);
 		const res = await this.fetchFn(url, {
@@ -687,7 +771,7 @@ class GitHubReader {
 	/** The PR, its head and the head's rollup (one GraphQL query: 1 point, no ETag). null = no such PR. */
 	async pr(n: number): Promise<(PrState & { base: string }) | null> {
 		const [owner, name] = this.repo.split("/");
-		const res = await this.fetchFn(`${GITHUB}/graphql`, {
+		const res = await this.fetchFn(`${this.api}/graphql`, {
 			method: "POST",
 			headers: { ...this.headers(), "Content-Type": "application/json" },
 			body: JSON.stringify({ query: PR_QUERY, variables: { owner, name, n } }),
@@ -701,9 +785,11 @@ class GitHubReader {
 			this.quota.resetAt = Date.parse(j.data.rateLimit.resetAt);
 		}
 		const errs: Array<{ type?: string; path?: string[] }> = j.errors ?? [];
-		if (errs.some((e) => e.type === "NOT_FOUND" && e.path?.length === 1))
-			throw new UnreadableError("repo-not-found");
-		if (errs.some((e) => e.type === "FORBIDDEN")) throw new UnreadableError("forbidden");
+		// The repo not visible with this token, or refused: the token is what to fix.
+		if (
+			errs.some((e) => (e.type === "NOT_FOUND" && e.path?.length === 1) || e.type === "FORBIDDEN")
+		)
+			throw new RejectedError(errs.map((e) => e.type).join(", "));
 		const p = j.data?.repository?.pullRequest;
 		if (!p) {
 			if (errs.some((e) => e.type === "NOT_FOUND")) return null;
@@ -752,10 +838,10 @@ class GitHubReader {
 // ── The reader (timer) ─────────────────────────────────────────────────────
 
 /**
- * Every POLL_MS: expire what passed its 24 h, then, project by project (not
- * `off`, live, with open waits), read the state each open wait needs —
+ * Every `pollMs`: expire what passed its lifetime, then, project by project
+ * (not `off`, live, with open waits), read the state each open wait needs —
  * serially, never in parallel (GitHub's secondary limits) — and record what
- * changed. A network error is recorded on the wait (`reason`) and retried
+ * changed. A network error is recorded on the wait (`read_error`) and retried
  * next round; a rejected token makes the project `unreadable`; below the
  * quota floor the project is skipped until the reset. No backoff of its own.
  */
@@ -769,22 +855,19 @@ export class WaitReader {
 	constructor(
 		private readonly acp: AcpAgents,
 		private readonly fetchFn: Fetch = fetch,
+		private readonly config: WaitConfig = waitConfigFromEnv(),
 		private readonly now: () => number = Date.now,
 	) {}
 
 	start(): void {
 		if (this.timer) return;
-		this.timer = setInterval(() => void this.tick(), POLL_MS);
+		this.timer = setInterval(() => void this.tick(), this.config.pollMs);
 		this.timer.unref();
 	}
 
 	stop(): void {
 		if (this.timer) clearInterval(this.timer);
 		this.timer = null;
-	}
-
-	private publish(w: WaitRow): void {
-		this.acp.emit(w.owner_user_id, { type: "wait", projectId: w.project_id, wait: waitView(w) });
 	}
 
 	/** One round; overlapping rounds never run (a slow round skips the next). */
@@ -794,7 +877,9 @@ export class WaitReader {
 		try {
 			await this.expire();
 			const projects = await dbQuery<ProjectRow>(
-				`SELECT p.project_id, p.owner_user_id, p.repo, p.automation, p.read_state, p.read_reason, p.read_at
+				`SELECT ${PROJECT_COLS.split(", ")
+					.map((c) => `p.${c}`)
+					.join(", ")}
 				 FROM (SELECT DISTINCT project_id FROM external_waits INDEXED BY idx_external_waits_open WHERE state = 'open') w
 				 CROSS JOIN projects p ON p.project_id = w.project_id
 				 WHERE p.archived_at IS NULL AND p.automation != 'off'`,
@@ -816,28 +901,30 @@ export class WaitReader {
 	/** Every mode: a local fact, no read. Never delivered in 5B. */
 	private async expire(): Promise<void> {
 		const r = await dbQuery<WaitRow>(
-			`UPDATE external_waits SET state = 'resolved', outcome = 'timeout', closed_at = ${NOW}, delivery = 'suppressed',
+			`UPDATE external_waits SET state = 'expired', outcome = 'timeout', outcome_at = ${NOW}, closed_at = ${NOW},
+				delivery = 'suppressed',
 				delivery_note = (SELECT CASE p.automation WHEN 'observe' THEN 'modo observación: se habría entregado a @' || external_waits.agent
 					ELSE 'automatización apagada: no se entrega' END FROM projects p WHERE p.project_id = external_waits.project_id)
 			 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open WHERE state = 'open')
 			 AND expires_at <= ${NOW} RETURNING *`,
 		);
-		for (const w of r.results) this.publish(w);
+		for (const w of r.results) publishWait(this.acp, w);
 	}
 
-	private async setRead(
-		p: ProjectRow,
-		state: "ok" | "unreadable",
-		reason: string | null,
-	): Promise<void> {
-		if (p.read_state === state && p.read_reason === reason) return;
-		await dbQuery(
-			`UPDATE projects SET read_state = ?, read_reason = ?, read_at = ${NOW} WHERE project_id = ? AND repo IS ?`,
-			[state, reason, p.project_id, p.repo],
+	/** The project's read state, written (and pushed) only when it changes; `ok` also stamps the read. */
+	private async setRead(p: ProjectRow, state: ReadState, reason: ReadReason | null): Promise<void> {
+		const changed = p.read_state !== state || p.read_reason !== reason;
+		if (!changed && state !== "ok") return;
+		const r = await dbQuery<ProjectRow>(
+			`UPDATE projects SET read_state = ?, read_reason = ?,
+				read_at = CASE WHEN read_state IS ? AND read_reason IS ? THEN read_at ELSE ${NOW} END,
+				last_read_at = CASE WHEN ? = 'ok' THEN ${NOW} ELSE last_read_at END
+			 WHERE project_id = ? AND repo IS ? RETURNING ${PROJECT_COLS}`,
+			[state, reason, state, reason, state, p.project_id, p.repo],
 		);
-		if (state === "unreadable")
-			logger.warn(`[waits] project ${p.project_id} unreadable: ${reason}`);
-		this.acp.emit(p.owner_user_id, { type: "wait", projectId: p.project_id });
+		if (!changed || !r.results[0]) return;
+		if (state !== "ok") logger.warn(`[waits] project ${p.project_id}: ${state} (${reason})`);
+		this.acp.emit(p.owner_user_id, { type: "automation", ...projectView(r.results[0]) });
 	}
 
 	private async readProject(p: ProjectRow): Promise<void> {
@@ -846,44 +933,55 @@ export class WaitReader {
 		if (!token) return this.setRead(p, "unreadable", "no-token");
 		const quota = this.quotas.get(p.project_id) ?? { remaining: null, resetAt: 0 };
 		this.quotas.set(p.project_id, quota);
-		const gh = new GitHubReader(token, p.repo, this.fetchFn, this.etags, quota, p.project_id);
+		if (quota.remaining !== null && quota.remaining < QUOTA_FLOOR && this.now() < quota.resetAt)
+			return this.setRead(p, "retrying", "quota");
+		const gh = new GitHubReader(
+			this.config.githubApiUrl,
+			token,
+			p.repo,
+			this.fetchFn,
+			this.etags,
+			quota,
+			p.project_id,
+		);
 		const waits = await dbQuery<WaitRow>(
 			`SELECT * FROM external_waits INDEXED BY idx_external_waits_open
 			 WHERE project_id = ? AND state = 'open' ORDER BY id`,
 			[p.project_id],
 		);
 		const required = new Map<string, Required>();
-		let read = false;
+		let read = 0;
+		let failed = 0;
 		for (const w of waits.results) {
 			if (quota.remaining !== null && quota.remaining < QUOTA_FLOOR && this.now() < quota.resetAt) {
-				logger.warn(
-					`[waits] project ${p.project_id}: ${quota.remaining} requests left, skipped until the reset`,
-				);
-				break;
+				logger.warn(`[waits] project ${p.project_id}: ${quota.remaining} requests left, paused`);
+				return this.setRead(p, "retrying", "quota");
 			}
 			let ev: Evaluation | null;
 			try {
 				ev = await this.evaluate(gh, w, required);
-				read = true;
 			} catch (err) {
-				if (err instanceof UnreadableError) return this.setRead(p, "unreadable", err.message);
+				if (err instanceof RejectedError) {
+					logger.warn(`[waits] project ${p.project_id}: token rejected (${err.message})`);
+					return this.setRead(p, "unreadable", "rejected");
+				}
 				if (err instanceof QuotaError) {
 					quota.remaining = 0;
 					quota.resetAt = err.resetAt;
-					logger.warn(
-						`[waits] project ${p.project_id}: rate limited until ${new Date(err.resetAt).toISOString()}`,
-					);
-					break;
+					return this.setRead(p, "retrying", "quota");
 				}
+				failed++;
 				await dbQuery(
-					`UPDATE external_waits SET checked_at = ${NOW}, reason = ? WHERE id = ? AND state = 'open'`,
-					[`read-error: ${(err as Error).message}`.slice(0, 300), w.id],
+					`UPDATE external_waits SET checked_at = ${NOW}, read_error = ? WHERE id = ? AND state = 'open'`,
+					[(err as Error).message.slice(0, 300), w.id],
 				);
 				continue;
 			}
+			read++;
 			if (ev) await this.apply(p, w, ev);
 		}
 		if (read) await this.setRead(p, "ok", null);
+		else if (failed) await this.setRead(p, "retrying", "network");
 	}
 
 	/** null = nothing to read for it in 5B (`deploy` is evaluated at boot in 5C). */
@@ -931,38 +1029,40 @@ export class WaitReader {
 
 	/** Records what changed — nothing at all when nothing did (no event, no frame). */
 	private async apply(p: ProjectRow, w: WaitRow, ev: Evaluation): Promise<void> {
-		if (!ev.done) {
-			const observed = JSON.stringify(ev.observed);
-			const r = await dbQuery<WaitRow>(
-				`UPDATE external_waits SET head_sha = COALESCE(?, head_sha), observed = ?, checked_at = ${NOW}, reason = NULL
-				 WHERE id = ? AND state = 'open' RETURNING *`,
-				[ev.head, observed, w.id],
-			);
-			if (r.results[0] && (observed !== w.observed || (ev.head !== null && ev.head !== w.head_sha)))
-				this.publish(r.results[0]);
-			return;
-		}
-		// A new head first, on its own: its event (the old head's evaluation) must
-		// precede the resolution's in the record, and two triggers of one statement
-		// fire in no order worth relying on.
+		// A new head first, on its own statement: its event (the old head's last
+		// evaluation) must precede the outcome's in the record, and two triggers
+		// of one statement fire in no order worth relying on.
 		if (ev.head !== null && w.head_sha !== null && ev.head !== w.head_sha)
 			await dbQuery("UPDATE external_waits SET head_sha = ? WHERE id = ? AND state = 'open'", [
 				ev.head,
 				w.id,
 			]);
+		if (!ev.done) {
+			const observed = JSON.stringify(ev.observed);
+			const r = await dbQuery<WaitRow>(
+				`UPDATE external_waits SET declared_sha = COALESCE(declared_sha, ?), head_sha = COALESCE(?, head_sha),
+					observed = ?, checked_at = ${NOW}, read_error = NULL
+				 WHERE id = ? AND state = 'open' RETURNING *`,
+				[ev.head, ev.head, observed, w.id],
+			);
+			if (r.results[0] && (observed !== w.observed || (ev.head !== null && ev.head !== w.head_sha)))
+				publishWait(this.acp, r.results[0]);
+			return;
+		}
 		const note =
 			p.automation === "observe"
 				? `modo observación: se habría entregado a @${w.agent}`
 				: "automatización apagada: no se entrega";
 		const r = await dbQuery<WaitRow>(
-			`UPDATE external_waits SET head_sha = COALESCE(?, head_sha), checked_at = ${NOW}, reason = NULL,
-				state = 'resolved', outcome = ?, outcome_sha = ?, outcome_json = ?, delivery = 'suppressed', delivery_note = ?, closed_at = ${NOW}
+			`UPDATE external_waits SET declared_sha = COALESCE(declared_sha, ?), head_sha = COALESCE(?, head_sha),
+				checked_at = ${NOW}, read_error = NULL, state = 'met', outcome = ?, outcome_sha = ?, outcome_json = ?,
+				outcome_at = ${NOW}, delivery = 'suppressed', delivery_note = ?, closed_at = ${NOW}
 			 WHERE id = ? AND state = 'open' RETURNING *`,
-			[ev.head, ev.outcome, ev.sha, JSON.stringify(ev.result), note, w.id],
+			[ev.head, ev.head, ev.outcome, ev.sha, JSON.stringify(ev.result), note, w.id],
 		);
 		if (r.results[0]) {
 			logger.info(`[waits] #${w.id} ${w.kind} ${w.ref} → ${ev.outcome} (${note})`);
-			this.publish(r.results[0]);
+			publishWait(this.acp, r.results[0]);
 		}
 	}
 }

@@ -2416,7 +2416,17 @@ export interface TaskActivity {
 	questionId?: number;
 	workId?: string;
 	/** `externalWait` (Stage 5B): what the task waits for on GitHub. */
-	wait?: { id: number; kind: string; ref: string; headSha: string | null; observed: unknown };
+	wait?: {
+		id: number;
+		kind: string;
+		ref: string;
+		declaredSha: string | null;
+		headSha: string | null;
+		checkedAt: string | null;
+		observed: unknown;
+		automation: string;
+		readState: string | null;
+	};
 }
 
 export interface TaskLink {

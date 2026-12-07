@@ -1381,6 +1381,7 @@ export const MIGRATIONS: readonly Migration[] = [
 				"read_state TEXT",
 				"read_reason TEXT",
 				"read_at TEXT",
+				"last_read_at TEXT",
 			])
 				await addColumnIfMissing("projects", col);
 			for (const sql of EXTERNAL_WAITS_DDL) await dbQuery(sql);
@@ -1394,15 +1395,18 @@ export const MIGRATIONS: readonly Migration[] = [
  * - `external_waits`: one row per wait an agent declared while a message of
  *   it ran: what (`kind`, `ref` — never a repo: the repo is the project's),
  *   for whom (agent, session key = `context`/`conversation_id`, task, chain
- *   root) and how it ended. `state` open → resolved (with `outcome`) |
- *   cancelled (with `reason`). `delivery` is what happened to the result:
+ *   root) and how it ended. `state` open → met (with `outcome` success |
+ *   failure | closed) | expired (`outcome` timeout) | cancelled (with a typed
+ *   `reason`). `declared_sha` is the head first read, `head_sha` the current
+ *   one; `read_error` the last failed read (retried next round); `reviewed_at`
+ *   is «Dar por vista» on a held result (5C). `delivery` is what happened to the result:
  *   `suppressed` (observe/off: recorded, never delivered — not later either),
  *   `held` / `delivered` (5C). Declaring is idempotent: one OPEN row per
  *   (owner, agent, kind, ref, task).
  * - `external_wait_events`: append-only, written ONLY by the triggers below in
  *   the statement that made each change — declared, observed (the reader's
  *   summary changed), head-changed (the previous head's evaluation stays
- *   here and wakes nobody), resolved, cancelled. Carries `project_id` so the
+ *   here and wakes nobody), met, expired, cancelled. Carries `project_id` so the
  *   project's record pages by its own index.
  * - Cancellation, in the statement that closes what the wait belongs to: a
  *   task marked done, a work leaving `active`, the project archived or its repo
@@ -1422,14 +1426,18 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 		message_id    INTEGER NOT NULL,
 		kind          TEXT NOT NULL CHECK (kind IN ('pr-checks', 'pr-merged', 'run', 'deploy')),
 		ref           TEXT NOT NULL,
-		state         TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved', 'cancelled')),
+		state         TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'met', 'expired', 'cancelled')),
 		reason        TEXT,
+		declared_sha  TEXT,
 		head_sha      TEXT,
 		observed      TEXT,
 		checked_at    TEXT,
+		read_error    TEXT,
 		outcome       TEXT CHECK (outcome IN ('success', 'failure', 'closed', 'timeout')),
 		outcome_sha   TEXT,
 		outcome_json  TEXT,
+		outcome_at    TEXT,
+		reviewed_at   TEXT,
 		delivery      TEXT CHECK (delivery IN ('suppressed', 'held', 'delivered')),
 		delivery_note TEXT,
 		delivered_message_id INTEGER,
@@ -1444,7 +1452,10 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 	"CREATE INDEX IF NOT EXISTS idx_external_waits_open_task ON external_waits(owner_user_id, task_id) WHERE state = 'open'",
 	"CREATE INDEX IF NOT EXISTS idx_external_waits_open_owner ON external_waits(owner_user_id, agent_id) WHERE state = 'open'",
 	"CREATE INDEX IF NOT EXISTS idx_external_waits_agent ON external_waits(owner_user_id, agent_id, id)",
-	"CREATE INDEX IF NOT EXISTS idx_external_waits_held ON external_waits(owner_user_id, id) WHERE delivery = 'held'",
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_held ON external_waits(owner_user_id, id) WHERE delivery = 'held' AND reviewed_at IS NULL",
+	// Ajustes' record (a project's closed waits) and a task's «Esperas».
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_project ON external_waits(owner_user_id, project_id, id)",
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_task ON external_waits(owner_user_id, task_id, id) WHERE task_id IS NOT NULL",
 	// Pendientes' «no se puede leer GitHub» rows: the few unreadable projects.
 	"CREATE INDEX IF NOT EXISTS idx_projects_unreadable ON projects(owner_user_id, project_id) WHERE read_state = 'unreadable'",
 	`CREATE TABLE IF NOT EXISTS external_wait_events (
