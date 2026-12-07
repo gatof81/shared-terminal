@@ -1604,3 +1604,9 @@ button.tb-decl:focus-visible,
     padding-left: calc(var(--depth, 0) * 0.75rem + 44px);
   }
 }
+/* A row whose whole face is its link (`.tb-open::after`) keeps its own buttons over it. */
+.tb-child > button,
+.tb-child > .tb-link {
+  position: relative;
+  z-index: 1;
+}

@@ -114,14 +114,15 @@ test.describe("task actions", () => {
 		const pill = page.getByRole("button", { name: "Estado: En progreso. Mover a…" });
 		await pill.click();
 		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
-		const ask = page.getByRole("dialog", { name: "¿Marcar Terminado con trabajo activo?" });
+		// «Terminado» asks how it closes (§5.4), and says what is in course.
+		const ask = page.getByRole("dialog", { name: "Terminar #21" });
 		await expect(ask).toContainText("@dev trabajando en «Mejoras del backend»");
 		await expect(ask).toContainText("no detiene nada");
 		await ask.getByRole("button", { name: "Cancelar" }).click();
 		expect(backend.taskWrites).toEqual([]);
 		await pill.click();
 		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
-		await ask.getByRole("button", { name: "Marcar Terminado igual" }).click();
+		await ask.getByRole("button", { name: "Terminar" }).click();
 		await expect(page.locator(".tb-decl")).toContainText("Terminado");
 		// The contradiction stays in sight; nothing else left the page.
 		await expect(page.locator(DETAIL)).toContainText("Terminado, pero con trabajo activo");
@@ -138,9 +139,13 @@ test.describe("task actions", () => {
 		await open(app, backend, page, `${BOARD}/20`);
 		await page.getByRole("button", { name: "Estado: En progreso. Mover a…" }).click();
 		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
-		await expect(
-			app.toast("No se puede terminar #20: tiene 4 elementos abiertos adentro."),
-		).toBeVisible();
+		const ask = page.getByRole("dialog", { name: "Terminar #20" });
+		await ask.getByRole("button", { name: "Terminar" }).click();
+		// The dialog stays, with the list: nothing was closed.
+		await expect(ask.locator(".tb-open-children")).toContainText(
+			"No se puede terminar: tiene 4 abiertos",
+		);
+		await expect(ask.locator(".tb-open-children .tb-child")).toHaveCount(4);
 		await expect(page.locator(".tb-decl")).toContainText("En progreso");
 		expect(backend.taskWrites).toEqual([{ id: 20, version: 1, status: "done" }]);
 	});
@@ -276,7 +281,7 @@ test.describe("task actions", () => {
 			.getByRole("button", { name: /^Acciones de #21/ })
 			.click();
 		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
-		const ask = page.getByRole("dialog", { name: "¿Marcar Terminado con trabajo activo?" });
+		const ask = page.getByRole("dialog", { name: "Terminar #21" });
 		await expect(ask).toBeVisible();
 		// Its derived part only: the version stays, the card's elements do not.
 		const m = backend.addAcpMessage({
@@ -291,7 +296,7 @@ test.describe("task actions", () => {
 		});
 		backend.pushAcp({ type: "message", message: m });
 		await expect(card(page, 21)).toContainText("ejecución interrumpida");
-		await ask.getByRole("button", { name: "Marcar Terminado igual" }).click();
+		await ask.getByRole("button", { name: "Terminar" }).click();
 		await expect(inColumn(page, 21, "Terminado")).toBeVisible();
 		await expect(card(page, 21).getByRole("link")).toBeFocused();
 	});

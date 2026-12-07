@@ -37,8 +37,10 @@ export interface BarHooks {
 	changed: () => void;
 	/** «Expandir todo» / «Contraer todo» (the tree view's). */
 	toggleAll: () => void;
+	/** «+ Nuevo»: an element with no parent (§5.1). */
+	create: () => void;
 }
-let hooks: BarHooks = { changed: () => {}, toggleAll: () => {} };
+let hooks: BarHooks = { changed: () => {}, toggleAll: () => {}, create: () => {} };
 export function configureBar(h: BarHooks): void {
 	hooks = h;
 }
@@ -75,9 +77,10 @@ const filtersBtn = button("Filtros", "btn sm tb-filters-btn", () => {
 });
 filtersBtn.setAttribute("aria-controls", "tb-filters");
 const allBtn = button("Expandir todo", "btn sm tb-all-btn", () => hooks.toggleAll());
+const newBtn = button("+ Nuevo", "btn sm tb-new-btn", () => hooks.create());
 
 const controls = el("div", "tb-bar-controls");
-controls.append(seg, search, filtersBtn, allBtn);
+controls.append(seg, search, filtersBtn, allBtn, newBtn);
 
 const panel = el("div", "tb-filters");
 panel.id = "tb-filters";

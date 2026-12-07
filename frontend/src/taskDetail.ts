@@ -9,7 +9,7 @@
 import { revealInTopic } from "./acpConversation.js";
 import { onInbox } from "./acpInboxStore.js";
 import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
-import { type AcpTask, type AcpTaskShow, acpTask, type TaskBrief } from "./api.js";
+import { type AcpTask, type AcpTaskShow, acpTask, type TaskBrief, type TaskLink } from "./api.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
@@ -25,6 +25,7 @@ import {
 	openTaskMenu,
 	setPriority,
 } from "./taskActions.js";
+import { openChangeType, openCreate, openRelation, unlinkRelation } from "./taskHierActions.js";
 import { icon } from "./taskIcons.js";
 import {
 	type ActivityLine,
@@ -441,7 +442,7 @@ function render(p: string): void {
 		// «Contiene» (§6.4): what has children, and the types that hold them (a bug never does).
 		if (t.type !== "bug" && (goal || t.type === "story" || t.progress || shown?.children.length))
 			parts.push(children(p, t, b));
-		const rel = relations(p);
+		const rel = relations(p, t, b);
 		if (rel) parts.push(rel);
 		if (t.description)
 			parts.push(
@@ -615,7 +616,7 @@ function fields(p: string, t: AcpTask, goal: boolean, b: Board): HTMLElement {
 		const nobody = () => el("span", "tb-detail-note", "nadie");
 		const kind = el("span", "tb-type-name");
 		kind.append(typeMark(t.type), TYPE[t.type]);
-		add("Tipo", kind);
+		add("Tipo", kind, act("Cambiar", "tb-link", "type", openChangeType));
 		// An epic or a story has an assignee too: it runs what it contains (#1022).
 		add(
 			"Responsable",
@@ -751,6 +752,10 @@ function children(p: string, t: AcpTask, b: Board): HTMLElement {
 			if (doneOpen) for (const c of done) ul.append(item(c));
 		}
 		const none = list.length ? null : el("p", "tb-detail-note", "Todavía no contiene nada.");
+		const addBtn =
+			t.status === "done"
+				? null
+				: act("+ Agregar", "tb-link", "add-child", (now) => openCreate(p, now));
 		const head = el("div", "tb-contains-head");
 		const far = progressEl(t.progress, true);
 		if (far) head.append(far);
@@ -763,35 +768,37 @@ function children(p: string, t: AcpTask, b: Board): HTMLElement {
 			head.childNodes.length ? head : null,
 			list.length ? ul : null,
 			none,
+			addBtn,
 		);
 		return s;
 	});
 }
 
 /** «Relaciones» (§6.5): one list per kind, only those with something; from the detail's read. */
-function relations(p: string): HTMLElement | null {
+function relations(p: string, t: AcpTask, b: Board): HTMLElement | null {
 	const r = shown?.relations;
 	if (!r) return null;
-	const kinds: Array<[string, TaskBrief[]]> = [
-		["Bloqueada por", r.blockedBy],
-		["Bloquea", r.blocks],
-		["Relacionada con", r.relates],
-		["Duplicada de", r.duplicates],
-		["Duplicadas", r.duplicatedBy],
+	// Which link to remove for each kind: on this element, or on the other one (its dependency on this).
+	type Kind = { label: string; xs: TaskBrief[]; on: "self" | "other"; link: TaskLink["kind"] };
+	const kinds: Kind[] = [
+		{ label: "Bloqueada por", xs: r.blockedBy, on: "self", link: "dep" },
+		{ label: "Bloquea", xs: r.blocks, on: "other", link: "dep" },
+		{ label: "Relacionada con", xs: r.relates, on: "self", link: "relates" },
+		{ label: "Duplicada de", xs: r.duplicates, on: "self", link: "duplicates" },
+		{ label: "Duplicadas", xs: r.duplicatedBy, on: "other", link: "duplicates" },
 	];
-	if (!kinds.some(([, xs]) => xs.length)) return null;
-	return part("relations", kinds, () => {
+	return part("relations", [kinds.map((k) => k.xs), t.version], () => {
 		const box = el("div", "tb-relations");
-		for (const [label, xs] of kinds) {
-			if (!xs.length) continue;
+		for (const k of kinds) {
+			if (!k.xs.length) continue;
 			const ul = el("ul", "tb-children");
-			ul.setAttribute("aria-label", label);
-			for (const x of xs) {
+			ul.setAttribute("aria-label", k.label);
+			for (const x of k.xs) {
 				const li = el("li", "tb-child");
 				const main = el("span", "tb-child-main");
 				main.append(typeMark(x.type), taskLink(p, x.id, `#${x.id} ${x.title}`));
 				// A dependency closed in any way is resolved (#1022): said, muted.
-				const resolved = label === "Bloqueada por" && x.status === "done";
+				const resolved = k.label === "Bloqueada por" && x.status === "done";
 				li.classList.toggle("is-resolved", resolved);
 				li.append(
 					main,
@@ -805,11 +812,26 @@ function relations(p: string): HTMLElement | null {
 								: STATUS[x.status],
 					),
 				);
+				// «Quitar relación»: no confirmation, it is added back the same way (§6.5).
+				const holder = k.on === "self" ? detailTask() : (b.tasks.get(x.id) ?? null);
+				if (holder) {
+					const ref = k.on === "self" ? x.id : t.id;
+					const rm = button("Quitar", "tb-link", async () => {
+						rm.disabled = true;
+						const cur = k.on === "self" ? detailTask() : (boardNow(pid)?.tasks.get(x.id) ?? holder);
+						if (cur && (await unlinkRelation(cur, k.link, ref))) void load();
+						else rm.disabled = false;
+					});
+					rm.setAttribute("aria-label", `Quitar la relación «${k.label.toLowerCase()} #${x.id}»`);
+					rm.dataset.focus = `unlink:${k.link}:${x.id}`;
+					li.append(rm);
+				}
 				ul.append(li);
 			}
-			box.append(el("h4", "tb-rel-h", label), ul);
+			box.append(el("h4", "tb-rel-h", k.label), ul);
 		}
-		return section("Relaciones", box);
+		const add = act("+ Agregar relación", "tb-link", "add-rel", openRelation);
+		return section("Relaciones", box.childElementCount ? box : null, add);
 	});
 }
 

@@ -137,3 +137,162 @@ test.describe("task tree", () => {
 		await expect(page.locator(".tb-card[data-task='64']")).toHaveCount(0);
 	});
 });
+
+test.describe("task hierarchy actions (§5)", () => {
+	const menuOf = (page: Page) => page.getByRole("menu");
+
+	test("create in context: the types the parent admits, the default following it; the new row marked", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await chevOf(page, 20).click();
+		await chevOf(page, 60).click();
+		await row(page, 61).locator(".tb-kebab").click();
+		await menuOf(page).getByRole("menuitem", { name: "Agregar hijo…" }).click();
+		const d = page.getByRole("dialog", { name: /^Agregar dentro de «Pantalla de error/ });
+		// Under a task only a bug fits.
+		await expect(d.getByRole("radio")).toHaveCount(1);
+		await expect(d.getByRole("radio", { name: "Bug" })).toBeChecked();
+		await expect(d).toContainText("Esto no le avisa a nadie.");
+		await d.getByRole("textbox", { name: "Título" }).fill("El spinner no para");
+		await d.getByRole("button", { name: "Crear" }).click();
+		await expect(d).toHaveCount(0);
+		await expect(app.toast(/^Creada #\d+$/)).toBeVisible();
+		const made = backend.acpTasks.find((t) => t.title === "El spinner no para")!;
+		expect(made).toMatchObject({ type: "bug", parentId: 61, rootId: 20 });
+		await expect(row(page, made.id)).toBeVisible();
+	});
+
+	test("move: only valid destinations, the current one marked; the consequence said before", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await page.getByRole("button", { name: /Expandir Sin épica/ }).click();
+		await chevOf(page, 80).click();
+		await row(page, 81).locator(".tb-kebab").click();
+		await menuOf(page).getByRole("menuitem", { name: "Mover a…" }).click();
+		const d = page.getByRole("dialog", { name: "Mover «Guía de instalación» #81" });
+		await expect(d).toContainText("una tarea va bajo una épica o una historia");
+		// A task never goes under a task or a bug; the current parent is there, disabled.
+		await expect(d.getByRole("radio", { name: /Callback OAuth/ })).toHaveCount(0);
+		await expect(d.getByRole("radio", { name: /Documentación #80/ })).toBeDisabled();
+		await d.getByRole("searchbox").fill("pantallas");
+		await d.getByRole("radio", { name: /Pantallas de login #60/ }).check();
+		await expect(d.locator(".tb-move-foot")).toContainText("Pasa a «Pantallas de login».");
+		await d.getByRole("button", { name: "Mover" }).click();
+		await expect(app.toast("Movida a «Pantallas de login»")).toBeVisible();
+		expect(backend.acpTasks.find((t) => t.id === 81)).toMatchObject({ parentId: 60, rootId: 20 });
+		await expect(row(page, 81)).toBeVisible();
+	});
+
+	test("change type: the ones that do not fit are disabled with their reason in sight", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await row(page, 20).locator(".tb-kebab").click();
+		await menuOf(page).getByRole("menuitem", { name: "Cambiar tipo…" }).click();
+		const d = page.getByRole("dialog", { name: "Cambiar el tipo de #20" });
+		// #20 is the goal of a request: it keeps its type.
+		await expect(d.getByRole("radio", { name: "Historia" })).toBeDisabled();
+		await expect(d).toContainText("no: es el objetivo de un pedido");
+		await d.getByRole("button", { name: "Cancelar" }).click();
+		await page.goto(`/${BOARD}/60`);
+		await page.locator(".tb-fields").getByRole("button", { name: "Cambiar" }).click();
+		const s = page.getByRole("dialog", { name: "Cambiar el tipo de #60" });
+		await expect(s.getByRole("radio", { name: "Épica" })).toBeDisabled();
+		await expect(s).toContainText("no: tiene un padre");
+		await expect(s.getByRole("radio", { name: "Bug" })).toBeDisabled();
+		await expect(s).toContainText(/no: tiene \d hijos/);
+	});
+
+	test("close with a resolution; with open descendants, the list and nothing written", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.enableTaskTree();
+		await app.login("alice", `${BOARD}/61`);
+		await page.getByRole("button", { name: /^Estado: En progreso/ }).click();
+		await page.getByRole("menuitemradio", { name: "Terminado" }).click();
+		const d = page.getByRole("dialog", { name: "Terminar #61" });
+		await d.getByRole("button", { name: "Terminar" }).click();
+		await expect(d.getByRole("alert")).toContainText("No se puede terminar: tiene 1 abierto");
+		await expect(d.locator(".tb-open-children")).toContainText(
+			"#62 El botón Reintentar no responde",
+		);
+		expect(backend.acpTasks.find((t) => t.id === 61)!.status).toBe("doing");
+		await d.getByRole("button", { name: "Cancelar" }).click();
+		// The bug, discarded.
+		await page.goto(`/${BOARD}/62`);
+		await page.getByRole("button", { name: /^Estado: Por hacer/ }).click();
+		await page.getByRole("menuitemradio", { name: "Terminado" }).click();
+		const b = page.getByRole("dialog", { name: "Terminar #62" });
+		await b.getByRole("radio", { name: "No se hace" }).check();
+		await b.getByRole("button", { name: "Descartar" }).click();
+		await expect(b).toHaveCount(0);
+		await expect(page.locator(".tb-detail-state")).toContainText("no se hace");
+		expect(backend.acpTasks.find((t) => t.id === 62)).toMatchObject({
+			status: "done",
+			resolution: "wontdo",
+		});
+	});
+
+	test("relations: added from the detail, refused when they would close a cycle, removed", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.enableTaskTree();
+		await app.login("alice", `${BOARD}/64`);
+		const rel = page.locator(".tb-sec", { hasText: "Relaciones" });
+		await expect(rel).toContainText("Bloqueada por");
+		await expect(rel.locator(".tb-child.is-resolved")).toContainText("resuelta");
+		await rel.getByRole("button", { name: "+ Agregar relación" }).click();
+		const d = page.getByRole("dialog", { name: "Agregar relación a #64" });
+		await d.getByRole("radio", { name: "Relacionada con" }).check();
+		await d.getByRole("searchbox").fill("#81");
+		await d.getByRole("radio", { name: /Guía de instalación #81/ }).check();
+		await d.getByRole("button", { name: "Agregar" }).click();
+		await expect(app.toast("Relación agregada")).toBeVisible();
+		await expect(rel).toContainText("Relacionada con");
+		await rel.getByRole("button", { name: "Quitar la relación «relacionada con #81»" }).click();
+		await expect(app.toast("Relación quitada")).toBeVisible();
+		await expect(rel).not.toContainText("Guía de instalación");
+		// #63 blocks #64; #63 blocked by #64 would close the circle.
+		await page.goto(`/${BOARD}/63`);
+		await page
+			.locator(".tb-sec", { hasText: "Relaciones" })
+			.getByRole("button", { name: "+ Agregar relación" })
+			.click();
+		const c = page.getByRole("dialog", { name: "Agregar relación a #63" });
+		await c.getByRole("searchbox").fill("#64");
+		await c.getByRole("radio", { name: /Textos de la pantalla #64/ }).check();
+		await c.getByRole("button", { name: "Agregar" }).click();
+		await expect(c.getByRole("alert")).toContainText("#64 ya depende de esta");
+	});
+
+	test("archive an epic done, and bring it back from «Archivadas»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await page.getByRole("button", { name: "Expandir Épicas terminadas (1)" }).click();
+		await row(page, 70).locator(".tb-kebab").click();
+		await menuOf(page).getByRole("menuitem", { name: "Archivar" }).click();
+		await expect(app.toast("Archivaste «Migración de datos»")).toBeVisible();
+		await expect(row(page, 70)).toHaveCount(0);
+		await page.getByRole("button", { name: /^Archivadas/ }).click();
+		await page.getByRole("button", { name: "Desarchivar «Migración de datos»" }).click();
+		await expect(app.toast("Desarchivaste «Migración de datos»")).toBeVisible();
+		expect(backend.acpTasks.find((t) => t.id === 70)!.archivedAt).toBeNull();
+	});
+});

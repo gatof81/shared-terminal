@@ -1645,6 +1645,130 @@ export class MockBackend {
 			await json(200, this.taskRead(t));
 			return true;
 		}
+		// ── v45 hierarchy writes (#1022): the backend's rules, simplified ──
+		const RANK = { epic: 4, story: 3, task: 2, bug: 1 } as const;
+		const body = () => JSON.parse(req.postData() ?? "{}") as Record<string, unknown>;
+		const find = (id: unknown) => this.acpTasks.find((x) => x.id === Number(id));
+		if (path === "/acp/tasks" && method === "POST") {
+			const b = body();
+			this.taskWrites.push({ create: b });
+			const parent = b.parentId ? find(b.parentId) : undefined;
+			const type =
+				(b.type as MockTask["type"] | undefined) ?? (parent?.type === "task" ? "bug" : "task");
+			if (parent && RANK[parent.type] <= RANK[type]) {
+				await json(409, { error: "hierarchy", reason: "parent" });
+				return true;
+			}
+			if (parent?.status === "done") {
+				await json(409, { error: "parent-done" });
+				return true;
+			}
+			const t = this.addTask({
+				title: String(b.title),
+				type,
+				parentId: parent?.id ?? null,
+				assignee: (b.assignee as string | undefined) ?? null,
+				description: (b.description as string | undefined) ?? "",
+				createdBy: "owner",
+			});
+			this.pushTask(t.id);
+			await json(201, { ...this.taskRead(t), existing: false });
+			return true;
+		}
+		const sub = /^\/acp\/tasks\/(\d+)\/(parent|archive|links|links\/remove)$/.exec(path);
+		if (sub && method === "POST") {
+			const t = find(sub[1]);
+			const b = body();
+			this.taskWrites.push({ id: Number(sub[1]), op: sub[2], ...b });
+			if (!t) {
+				await json(404, { error: "task-not-found" });
+				return true;
+			}
+			if (b.version !== t.version) {
+				await json(409, { error: "stale", task: t, lastEvent: null });
+				return true;
+			}
+			if (sub[2] === "parent") {
+				const to = b.parentId === null ? null : find(b.parentId);
+				if (to && RANK[to.type] <= RANK[t.type]) {
+					await json(409, { error: "hierarchy", reason: "parent" });
+					return true;
+				}
+				if (to && to.status === "done" && t.status !== "done") {
+					await json(409, { error: "parent-done" });
+					return true;
+				}
+				const from = t.parentId;
+				t.parentId = to ? to.id : null;
+				const root = to ? to.rootId : t.id;
+				for (const x of [t, ...this.acpTasks.filter((y) => this.pathOf(y).includes(t))])
+					x.rootId = root;
+				t.version++;
+				this.addTaskEvent(t.id, "owner", "reparented", { parentId: [from, t.parentId] });
+				this.pushTask(t.id);
+				await json(200, { task: this.taskRead(t), moved: { requests: 0, from: 0, to: root } });
+				return true;
+			}
+			if (sub[2] === "archive") {
+				t.archivedAt = b.archived ? iso(1795) : null;
+				t.version++;
+				this.pushTask(t.id);
+				await json(200, this.taskRead(t));
+				return true;
+			}
+			const kind = String(b.kind);
+			const ref = String(b.ref);
+			if (sub[2] === "links") {
+				if (kind === "dep") {
+					// A cycle: `ref` already depends (directly or not) on `t`.
+					const deps = (id: number, seen = new Set<number>()): boolean =>
+						id === t.id ||
+						(!seen.has(id) &&
+							(seen.add(id),
+							(find(id)?.links ?? []).some((l) => l.kind === "dep" && deps(Number(l.ref), seen))));
+					if (deps(Number(ref))) {
+						await json(409, { error: "dep-cycle", dep: Number(ref) });
+						return true;
+					}
+				}
+				if (!t.links.some((l) => l.kind === kind && l.ref === ref)) {
+					t.links.push(this.link(kind, ref));
+					if (kind === "dep") {
+						const d = find(ref);
+						t.dependencies.push({
+							taskId: Number(ref),
+							title: d?.title ?? null,
+							status: d?.status ?? null,
+						});
+					}
+					t.version++;
+					this.addTaskEvent(t.id, "owner", "link", { kind, ref });
+					this.pushTask(t.id);
+				}
+				await json(200, this.taskRead(t));
+				return true;
+			}
+			// links/remove: a relates from either end.
+			const holder =
+				t.links.some((l) => l.kind === kind && l.ref === ref) || kind !== "relates"
+					? t
+					: (find(ref) ?? t);
+			const r = holder === t ? ref : String(t.id);
+			const before = holder.links.length;
+			holder.links = holder.links.filter((l) => !(l.kind === kind && l.ref === r));
+			holder.dependencies = holder.dependencies.filter(
+				(d) => !(kind === "dep" && String(d.taskId) === r),
+			);
+			if (holder.links.length === before) {
+				await json(404, { error: "link-not-found" });
+				return true;
+			}
+			holder.version++;
+			this.addTaskEvent(holder.id, "owner", "unlink", { kind, ref: r });
+			this.pushTask(holder.id);
+			await json(200, this.taskRead(t));
+			return true;
+		}
 		const raise = /^\/acp\/tasks\/(\d+)\/budget$/.exec(path);
 		if (raise && method === "POST") {
 			const t = this.acpTasks.find((x) => x.id === Number(raise[1]));

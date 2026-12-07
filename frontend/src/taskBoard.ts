@@ -22,6 +22,7 @@ import {
 	repaintDetail,
 	showDetail,
 } from "./taskDetail.js";
+import { onHierFlash, openCreate } from "./taskHierActions.js";
 import {
 	type Board,
 	boardSub,
@@ -63,6 +64,7 @@ import {
 	allExpanded,
 	reorderTree,
 	resetTreeRows,
+	revealInTree,
 	toggleAllTree,
 	treeParts,
 } from "./taskTreeView.js";
@@ -133,7 +135,16 @@ let wide = true;
 const places = new Map<string, number>();
 
 onTasks(() => paint());
+onHierFlash((id) => {
+	const b = tasksNow().board;
+	if (pid && b) revealInTree(pid, b, id);
+	flashDue = id;
+	paint();
+});
 configureBar({
+	create: () => {
+		if (pid) openCreate(pid, null);
+	},
 	changed: () => paint(),
 	toggleAll: () => {
 		const b = tasksNow().board;
@@ -365,7 +376,7 @@ function render(p: string): void {
 	const marked =
 		flashDue === null
 			? null
-			: scroller.querySelector<HTMLElement>(`.tb-card[data-task="${flashDue}"]`);
+			: scroller.querySelector<HTMLElement>(`:is(.tb-card, .tb-trow)[data-task="${flashDue}"]`);
 	if (marked) {
 		flashDue = null;
 		marked.classList.add("is-flash");

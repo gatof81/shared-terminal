@@ -7,6 +7,7 @@
 // row it changed, never the list, so focus and scroll survive.
 
 import { type AcpArchivedPage, type AcpTask, acpArchivedTasks } from "./api.js";
+import { archiveEpic } from "./taskHierActions.js";
 import { type Board, STATUS, type TaskWord, TYPE, taskWord } from "./taskModel.js";
 import { bugsEl, idEl, progressEl, taskLink, typeMark, waitsEl, who } from "./taskParts.js";
 import {
@@ -83,6 +84,13 @@ export interface TreeHooks {
 	/** The task whose detail is open (its path opens in the view, not in what is remembered). */
 	open: number | null;
 	wide: boolean;
+}
+
+/** What the person just made or moved: its path opens, and stays open (§5.1–5.2). */
+export function revealInTree(pid: string, b: Board, id: number): void {
+	const t = treeOf(pid, b);
+	for (const a of pathIds(b, id)) t.expanded.add(a);
+	remember(pid, t);
 }
 
 /** Whether every expandable row is open (the bar's «Contraer todo»). */
@@ -430,7 +438,14 @@ function archivedEl(c: Ctx): HTMLElement {
 				const li = el("li", "tb-child");
 				const main = el("span", "tb-child-main");
 				main.append(typeMark(t.type), taskLink(t.projectId, t.id, t.title));
-				li.append(main, el("span", "tb-child-status", "archivada"));
+				const back = button("Desarchivar", "tb-link", async () => {
+					back.disabled = true;
+					await archiveEpic(t, false);
+					st.archived = null;
+					await readArchived(c);
+				});
+				back.setAttribute("aria-label", `Desarchivar «${t.title}»`);
+				li.append(main, back);
 				ul.append(li);
 			}
 			return ul;

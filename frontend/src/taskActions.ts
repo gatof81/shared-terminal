@@ -24,6 +24,7 @@ import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
 import { agentState, railAgents, topicTitle } from "./projectRail.js";
 import { navigateProject, readProjectRoute } from "./router.js";
+import { hierItems, openClose, runHier } from "./taskHierActions.js";
 import { type Board, budgetText, COLUMNS, eventText, PRIORITY, STATUS, when } from "./taskModel.js";
 import { linesOf, who } from "./taskParts.js";
 import { awaitTask, boardNow, rereadTask } from "./taskStore.js";
@@ -80,17 +81,28 @@ export function resetActions(): void {
 	busy.clear();
 }
 
-/** One versioned write. `label` names it («Mover a En revisión»), `done` says it was made. */
-async function write(
+/** A refusal a caller shows itself (a dialog that stays open with it): true = handled. */
+export type Refusal = (e: {
+	status?: number;
+	code?: string;
+	body?: Record<string, unknown>;
+}) => boolean;
+
+/**
+ * One versioned write. `label` names it («Mover a En revisión»), `done` says
+ * it was made. `handle`: a refusal its caller shows itself. True when saved.
+ */
+export async function write(
 	t: AcpTask,
 	change: TaskChange,
 	label: string,
 	done: string,
 	repeat: (now: AcpTask) => void,
-): Promise<void> {
+	handle?: Refusal,
+): Promise<boolean> {
 	if (busy.has(t.id)) {
 		showToast("Esperá a que termine el cambio anterior de esta tarea.", true);
-		return;
+		return false;
 	}
 	busy.add(t.id);
 	conflicts.delete(t.id);
@@ -100,17 +112,19 @@ async function write(
 	const answer = awaitTask();
 	try {
 		const now = await acpPatchTask(t.id, { version: t.version, ...change });
-		if (g !== gen) return;
+		if (g !== gen) return false;
 		answer.take(now);
 		hooks.flash(t.id);
 		showToast(`#${t.id}: ${done}`);
+		return true;
 	} catch (err) {
-		if (g !== gen) return;
+		if (g !== gen) return false;
 		const e = err as {
 			status?: number;
 			code?: string;
 			body?: { task?: AcpTask; lastEvent?: TaskEvent | null; agent?: string };
 		};
+		if (handle?.(e as Parameters<Refusal>[0])) return false;
 		if (e.status === 409 && e.code === "stale" && e.body?.task) {
 			const now = answer.take(e.body.task);
 			const last = e.body.lastEvent;
@@ -163,6 +177,7 @@ async function write(
 			showToast(`No se pudo confirmar «${label}». Se vuelve a leer la tarea #${t.id}.`, true);
 			void rereadTask(t.id);
 		}
+		return false;
 	} finally {
 		answer.end();
 		if (g === gen) {
@@ -250,7 +265,10 @@ function pick(t: AcpTask, id: string): void {
 	// A menu left open over a row that changed: the choice was made on the old
 	// one, so its version goes with it and the server says what changed. Only a
 	// budget, which has no version, is raised on the row as it is now.
-	if (id.startsWith("s:")) void moveTask(t, id.slice(2) as TaskStatus);
+	if (runHier(t, id)) return;
+	// «Terminado» asks how (§5.4); approving from review is the same dialog's «Hecho».
+	if (id === "s:done" && t.status !== "done") openClose(t);
+	else if (id.startsWith("s:")) void moveTask(t, id.slice(2) as TaskStatus);
 	else if (id.startsWith("p:")) setPriority(t, id.slice(2) as TaskPriority);
 	else if (id === "assign") openReassign(t);
 	else if (id === "coord") openCoordinator(t);
@@ -295,6 +313,7 @@ export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false):
 						{ id: "assign", label: "Reasignar…", sepBefore: true },
 						{ id: "budget-task", label: "Ampliar pedidos de la tarea…" },
 					]),
+			...hierItems(t),
 			...(inDetail ? [] : [{ id: "open", label: "Abrir detalle" }]),
 		],
 		onPick: (id) => pick(t, id),
@@ -306,7 +325,7 @@ export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false):
 let seq = 0;
 
 /** A card with a title, its content, and Cancelar + the action (disabled until it can be made). */
-function card(title: string, okLabel: string) {
+export function card(title: string, okLabel: string) {
 	const id = `tb-dialog-${++seq}`;
 	const root = el("div", "modal");
 	root.setAttribute("aria-hidden", "true");
@@ -356,7 +375,7 @@ function card(title: string, okLabel: string) {
 }
 
 /** The project's team as a choice of one, each with its state in 3B's words. */
-function teamChoice(
+export function teamChoice(
 	projectId: string,
 	current: string | null,
 	name: string,
@@ -382,7 +401,7 @@ function teamChoice(
 	return group;
 }
 
-function warnBox(...nodes: Array<Node | string>): HTMLElement {
+export function warnBox(...nodes: Array<Node | string>): HTMLElement {
 	const w = el("p", "tb-warnbox");
 	w.append(...nodes);
 	return w;
