@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // st — the agent's side of the Shared Terminal message API (same API the person
 // uses from the web). The sender is the token (ST_TOKEN), never an argument.
-//   st send @agent [--work <id>] "text"   st send @agent [--work <id>] -f file.md
+//   st send @agent [--work <id>] [--notice] "text"   st send @agent [--work <id>] -f file.md
 //   st work new @agent <id> [--base <ref>]   st work list   st work close|clean <id>
 //   st port check <port>   st agents   st list   st get <id>   st cancel <id>
 //   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive …   st send --task <id>
@@ -139,7 +139,7 @@ function option(list, name) {
 }
 function usage() {
 	console.error(
-		'uso: st send @agente [--work <id>] [--task <id>] "texto" | st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id> | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
+		'uso: st send @agente [--work <id>] [--task <id>] [--notice] "texto" | st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id> | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] [--notice] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
 	);
 	process.exit(2);
 }
@@ -148,7 +148,10 @@ const workLine = (w) =>
 
 if (cmd === "send") {
 	const [work, rest0] = option(args, "--work");
-	const [task, rest] = option(rest0, "--task");
+	const [task, rest1] = option(rest0, "--task");
+	// --notice: a notice that needs no answer — no reply wakes you when it is done.
+	const notice = rest1.includes("--notice");
+	const rest = rest1.filter((a) => a !== "--notice");
 	if (rest.length < 2) usage();
 	const body = rest[1] === "-f" ? readFileSync(rest[2], "utf8") : rest.slice(1).join(" ");
 	const m = await call("POST", "/messages", {
@@ -156,9 +159,10 @@ if (cmd === "send") {
 		body,
 		...(work ? { work } : {}),
 		...(task ? { task: Number(task) } : {}),
+		...(notice ? { notice: true } : {}),
 	});
 	console.log(
-		`mensaje #${m.id} para @${m.to_id}${m.context ? ` en el trabajo ${m.context}` : ""}: ${m.state} (persistido${m.project_id ? ", en el proyecto" : ", directo"})`,
+		`${m.notice ? "aviso" : "mensaje"} #${m.id} para @${m.to_id}${m.context ? ` en el trabajo ${m.context}` : ""}: ${m.state} (persistido${m.project_id ? ", en el proyecto" : ", directo"}${m.notice ? "; no se espera respuesta" : ""})`,
 	);
 } else if (cmd === "work" && args[0] === "new") {
 	const [base, rest] = option(args.slice(1), "--base");

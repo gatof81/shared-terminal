@@ -5165,6 +5165,101 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 	});
 });
 
+// E5 #217: a notice (`st send --notice`) is an agent's request that needs no
+// answer — worked as usual, its result on the row, but no reply wakes the
+// sender. An unfinished one is still told, like any request.
+describe("ACP notices (v46)", () => {
+	const SIDS = {
+		avisa: "a1000000-0000-4000-8000-000000000001",
+		recibe: "a1000000-0000-4000-8000-000000000002",
+	};
+	const claim = (agent: string) => call(as(agent), "POST", "/runner/claim", { slot: 1 });
+	const replies = (id: number) =>
+		db
+			.prepare("SELECT note FROM agent_messages WHERE reply_to = ? AND kind = 'reply'")
+			.all(id) as Array<{ note: string | null }>;
+
+	// Earlier cases leave runs of their own: this one is about notices, not the global cap.
+	let cap = 0;
+	beforeAll(async () => {
+		cap = acp.config.maxRunning;
+		acp.config.maxRunning = 1000;
+		for (const [name, sid] of Object.entries(SIDS)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			const a = await acp.create(sid, OWNER, name, { projectId: "p-1" });
+			tokens[name] = acp.tokenFor(a.agent_id);
+		}
+	});
+
+	afterAll(() => {
+		acp.config.maxRunning = cap;
+	});
+
+	it("is marked, worked as usual and wakes no one when done; an unfinished one is still told; the person sends none", async () => {
+		expect(
+			(await call(owner, "POST", "/messages", { to: "avisa", body: "x", notice: true })).body,
+		).toEqual({ error: "notice-agent-only" });
+		const root = (await call(owner, "POST", "/messages", { to: "avisa", body: "avisale a recibe" }))
+			.body;
+		expect((await claim("avisa")).body.id).toBe(root.id);
+		expect(
+			(await call(as("avisa"), "POST", "/messages", { to: "recibe", body: "ok", notice: "sí" }))
+				.body,
+		).toEqual({ error: "bad-notice" });
+		const sent = await call(as("avisa"), "POST", "/messages", {
+			to: "recibe",
+			body: "decidido: va por B",
+			notice: true,
+		});
+		expect(sent.status).toBe(201);
+		expect(sent.body).toMatchObject({
+			kind: "request",
+			notice: 1,
+			from_id: "avisa",
+			root_id: root.id,
+		});
+		const got = await claim("recibe");
+		expect(got.body).toMatchObject({ id: sent.body.id, notice: 1 });
+		const done = await call(as("recibe"), "POST", `/runner/messages/${sent.body.id}/result`, {
+			state: "done",
+			text: "entendido",
+		});
+		expect(done.body).toMatchObject({ state: "done", result_text: "entendido" });
+		expect(replies(sent.body.id)).toEqual([]);
+		// A regular request still gets its reply (the trigger is v29's otherwise).
+		const asked = (await call(as("avisa"), "POST", "/messages", { to: "recibe", body: "¿y?" }))
+			.body;
+		expect(asked.notice).toBe(0);
+		expect((await claim("recibe")).body.id).toBe(asked.id);
+		await call(as("recibe"), "POST", `/runner/messages/${asked.id}/result`, {
+			state: "done",
+			text: "y",
+		});
+		expect(replies(asked.id)).toHaveLength(1);
+		// A notice that fails still tells its sender.
+		const failing = (
+			await call(as("avisa"), "POST", "/messages", { to: "recibe", body: "otro", notice: true })
+		).body;
+		expect((await claim("recibe")).body.id).toBe(failing.id);
+		await call(as("recibe"), "POST", `/runner/messages/${failing.id}/result`, {
+			state: "failed",
+			note: "boom",
+		});
+		expect(replies(failing.id)).toEqual([{ note: "unfinished:failed" }]);
+		// The real `st send --notice`.
+		const cli = await stCli("avisa", "send", "@recibe", "--notice", "listo,", "sin", "respuesta");
+		expect(cli.code).toBe(0);
+		expect(cli.out).toMatch(/^aviso #(\d+) para @recibe: pending .*no se espera respuesta/);
+		const id = Number(/#(\d+)/.exec(cli.out)?.[1]);
+		expect(db.prepare("SELECT body, notice FROM agent_messages WHERE id = ?").get(id)).toEqual({
+			body: "listo, sin respuesta",
+			notice: 1,
+		});
+	});
+});
+
 // Last in the file: its final case calls stopWaiting(), which is for good.
 describe("ACP idle runners: the claim waits for work (R21)", () => {
 	const SID_W = "e4000000-0000-4000-8000-000000000001";
