@@ -226,6 +226,8 @@ export function progressEl(
 	const said = progressText(p);
 	if (!said || !p) return null;
 	const box = el("span", "tb-progress");
+	// A name needs a role: a bare span may not carry one (axe aria-prohibited-attr).
+	box.setAttribute("role", "img");
 	box.setAttribute("aria-label", said.label);
 	if (bar) {
 		const track = el("span", "tb-bar");
@@ -247,6 +249,7 @@ export function progressEl(
 export function bugsEl(n: number | undefined): HTMLElement | null {
 	if (!n) return null;
 	const b = el("span", "tb-bugs");
+	b.setAttribute("role", "img");
 	b.setAttribute("aria-label", bugsLabel(n));
 	const i = icon("bug");
 	b.append(i);

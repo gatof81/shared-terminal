@@ -497,7 +497,8 @@ test.describe("visual", () => {
 	test("a goal's detail", async ({ app, backend, page }) => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
-		await expect(page.locator(".tb-child")).toHaveCount(3);
+		// Two open; the done one folded (#1022 §6.4).
+		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await expect(page.locator(".tb-links")).toContainText("Optimización de CI");
 		await shot(page, "task-goal");
 	});
@@ -531,7 +532,8 @@ test.describe("visual", () => {
 	test("raise a goal's budget", async ({ app, backend, page }) => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
-		await expect(page.locator(".tb-child")).toHaveCount(3);
+		// Two open; the done one folded (#1022 §6.4).
+		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
 		await page.getByRole("radio", { name: "+50 pedidos" }).check();
 		await expect(page.locator(".tb-budget-sum")).toContainText("200");

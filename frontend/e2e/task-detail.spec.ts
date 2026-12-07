@@ -246,7 +246,7 @@ test.describe("task detail", () => {
 		await expect(chip).toContainText("#21 Callback OAuth en el backend");
 		const pill = page.locator(".ps-goal-pill");
 		await expect(pill).toHaveAccessibleName(
-			"Épica Login con OAuth, 1 de 5 terminadas: abrir en el tablero",
+			"Épica Login con OAuth, 1/5 terminadas: abrir en el tablero",
 		);
 		await expect(pill).toContainText("1/5");
 		// The whole board is one read, shared: the titles, the pill and the board itself.

@@ -436,7 +436,7 @@ function paintGoal(p: string, c: string): void {
 	goalPill.title = `Épica #${g.id} ${g.title}`;
 	goalPill.setAttribute(
 		"aria-label",
-		`Épica ${g.title}${count ? `, ${far.text}` : ""}: abrir en el tablero`,
+		`Épica ${g.title}${count ? `, ${count} terminadas` : ""}: abrir en el tablero`,
 	);
 	goalPill.replaceChildren("◆ ", el("span", "ps-goal-name", g.title));
 	if (count) goalPill.append(el("span", "ps-goal-sep", " · "), el("span", "ps-goal-count", count));

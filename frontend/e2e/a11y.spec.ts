@@ -121,6 +121,26 @@ test.describe("accessibility — axe on the main views", () => {
 		await expectClean(page, "task board");
 	});
 
+	test("the board's Árbol view, unfolded and searched, with its filters open (#1022)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.enableTaskTree();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await expect(page.locator(".tb-card").first()).toBeVisible();
+		await page.getByRole("button", { name: "Árbol", exact: true }).click();
+		for (const id of [20, 60, 61])
+			await page.locator(`.tb-trow[data-task="${id}"] .tb-chev`).click();
+		await expect(page.locator('.tb-trow[data-task="62"]')).toBeVisible();
+		await expectClean(page, "task tree");
+		await page.getByRole("button", { name: "Filtros" }).click();
+		await page.getByRole("searchbox", { name: "Buscar por título o #id" }).fill("reintentar");
+		await expect(page.locator(".tb-trow mark")).toHaveText("Reintentar");
+		await expectClean(page, "task tree searched, filters open");
+	});
+
 	test("a task's and a goal's detail, and a topic with its chips", async ({
 		app,
 		backend,
@@ -136,7 +156,8 @@ test.describe("accessibility — axe on the main views", () => {
 		await page.evaluate((h) => {
 			location.hash = h;
 		}, `#/projects/${PROJECT_IDS.hz}/tasks/30`);
-		await expect(page.locator(".tb-child")).toHaveCount(3);
+		// Two open; the done one folded (#1022 §6.4).
+		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await expectClean(page, "goal detail");
 		await page.evaluate((h) => {
 			location.hash = h;
