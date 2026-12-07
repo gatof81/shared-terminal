@@ -160,6 +160,33 @@ function modelUsageOf(raw: string): Map<string, Counts> | null {
 	return perModel.size ? perModel : null;
 }
 
+/**
+ * The tokens of a set of messages' `usage_json` (an element's subtree,
+ * acp/tasks.ts): each counter summed over every model, only the counters
+ * some message reported (absent, never 0); `reported`/`missing` as above.
+ */
+export function sumTokens(usages: string[]): Partial<Record<Counter, number>> & {
+	reported: number;
+	missing: number;
+} {
+	const out: Partial<Record<Counter, number>> & { reported: number; missing: number } = {
+		reported: 0,
+		missing: 0,
+	};
+	for (const raw of usages) {
+		const per = modelUsageOf(raw);
+		if (!per) {
+			out.missing++;
+			continue;
+		}
+		out.reported++;
+		for (const counts of per.values())
+			for (const k of COUNTERS)
+				if (counts[k] !== undefined) out[k] = (out[k] ?? 0) + (counts[k] as number);
+	}
+	return out;
+}
+
 /** `YYYY-MM-DD` of an instant at `tz` minutes east of UTC. */
 const localDate = (ms: number, tz: number) => new Date(ms + tz * 60_000).toISOString().slice(0, 10);
 

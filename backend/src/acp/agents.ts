@@ -992,7 +992,7 @@ export class AcpAgents {
 			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
 			 WHERE ?13 IS NULL OR ?2 IN ('owner', 'system') OR (
 				(SELECT t.requests_used < COALESCE(t.requests_limit, ?14) FROM tasks t WHERE t.id = ?13 AND t.owner_user_id = ?1)
-				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.parent_id, t.id)
+				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1))
 			 RETURNING *`,
 			[...params, this.config.taskBudget, this.config.goalBudget],
@@ -1036,7 +1036,7 @@ export class AcpAgents {
 			t_limit: number | null;
 		}>(
 			`SELECT g.id AS goal, g.budget_used AS g_used, g.budget_limit AS g_limit, t.requests_used AS t_used, t.requests_limit AS t_limit
-			 FROM tasks t JOIN tasks g ON g.id = COALESCE(t.parent_id, t.id) WHERE t.id = ? AND t.owner_user_id = ?`,
+			 FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id) WHERE t.id = ? AND t.owner_user_id = ?`,
 			[taskId, ownerUserId],
 		);
 		const x = r.results[0];

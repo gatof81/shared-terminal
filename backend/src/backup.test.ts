@@ -190,7 +190,7 @@ describe("runBackup", () => {
 			version: 2,
 			schemaVersion: LATEST,
 			database: { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") },
-			tables: { users: 1, sessions: 2, templates: 0, schema_migrations: LATEST },
+			tables: { users: 1, sessions: 2, templates: 0, schema_migrations: MIGRATIONS.length },
 		});
 		// One file, not in WAL mode (header bytes 18 and 19), nothing beside it.
 		expect([bytes[18], bytes[19]]).toEqual([1, 1]);

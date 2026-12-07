@@ -788,7 +788,7 @@ export function buildAcpRouter(
 			}
 		});
 
-	// POST /tasks {title, description?, parentId?, goal?, assignee?, reviewer?,
+	// POST /tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?,
 	// priority?; the person: projectId, originMessageId?, coordinator?} — a goal
 	// already created for the same request of the person answers 200 with it
 	// (`existing: true`) and its coordinator.
@@ -800,7 +800,8 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// GET /tasks?project=&openAfter=&doneBefore= (or projectId=) — the board (an agent: its project).
+	// GET /tasks?project=&openAfter=&doneBefore= (or projectId=) — the board (an agent: its project);
+	// &archived=1[&archivedBefore=] — the archived epics.
 	router.get(
 		"/tasks",
 		taskRoute(async (owner, actor, req, res) => {
@@ -808,7 +809,7 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// GET /tasks/summary?project= — the rail: {open, blocked, awaitingOwner}.
+	// GET /tasks/summary?project= — the rail: {open, blocked, awaitingOwner, archived}.
 	router.get(
 		"/tasks/summary",
 		taskRoute(async (owner, actor, req, res) => {
@@ -823,8 +824,17 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// GET /tasks/:id/tree — the element's subtree (acp/tasks.ts tree).
+	router.get(
+		"/tasks/:id/tree",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.tree(owner, actor, req.params.id));
+		}),
+	);
+
 	// PATCH /tasks/:id {version, title?, description?, assignee?, reviewer?,
-	// priority?, status?, blockedReason?, coordinator?} — 409 stale with the row.
+	// priority?, status?, resolution?, duplicateOf?, type?, blockedReason?,
+	// coordinator?} — 409 stale with the row; hierarchy / open-children / parent-done.
 	router.patch(
 		"/tasks/:id",
 		taskRoute(async (owner, actor, req, res) => {
@@ -832,11 +842,35 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// POST /tasks/:id/links {version, kind: work|pr|dep|external, ref}
+	// POST /tasks/:id/parent {version, parentId | null} — move it (acp/tasks.ts reparent).
+	router.post(
+		"/tasks/:id/parent",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.reparent(owner, actor, req.params.id, req.body));
+		}),
+	);
+
+	// POST /tasks/:id/archive {version, archived} — an epic done in or out of the default view.
+	router.post(
+		"/tasks/:id/archive",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.archive(owner, actor, req.params.id, req.body));
+		}),
+	);
+
+	// POST /tasks/:id/links {version, kind: work|pr|dep|external|relates|duplicates, ref}
 	router.post(
 		"/tasks/:id/links",
 		taskRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.view(owner, await tasks.link(owner, actor, req.params.id, req.body)));
+		}),
+	);
+
+	// POST /tasks/:id/links/remove {version, kind, ref} — «Quitar relación» (acp/tasks.ts unlink).
+	router.post(
+		"/tasks/:id/links/remove",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.view(owner, await tasks.unlink(owner, actor, req.params.id, req.body)));
 		}),
 	);
 
