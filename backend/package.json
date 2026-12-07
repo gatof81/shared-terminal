@@ -19,6 +19,7 @@
     "db:search-index": "LOG_LEVEL=${LOG_LEVEL:-warn} node --disable-warning=ExperimentalWarning dist/searchIndex.js",
     "db:baseline": "LOG_LEVEL=${LOG_LEVEL:-warn} node --disable-warning=ExperimentalWarning dist/acp/baseline.js",
     "db:migrate-check": "LOG_LEVEL=${LOG_LEVEL:-warn} node --disable-warning=ExperimentalWarning dist/migrateCheck.js",
+    "acp:invariants": "node --disable-warning=ExperimentalWarning dist/acpInvariants.js",
     "backup": "node --disable-warning=ExperimentalWarning dist/backup.js backup",
     "images:pins": "node dist/imagePinsCli.js",
     "restore": "node --disable-warning=ExperimentalWarning dist/backup.js restore",

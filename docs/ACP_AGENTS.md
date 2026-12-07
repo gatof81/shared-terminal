@@ -385,7 +385,8 @@ work's first message — never by the runner, which fails a message whose direct
   on `0.0.0.0`: bound to `127.0.0.1` it is unreachable from the dispatcher and the person gets
   «Nada escucha en el puerto N» (docs/API.md → Port-exposure dispatcher).
 - **Close** (`POST /api/acp/works/:id/close`, `st work close`; the person or an agent of the work's
-  project): refused while a message of it is `pending`/`running` (409 `work-busy`); `closed` from
+  project): refused while a message of it is `pending`/`running`, or a request sent from it is still
+  unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
 - **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
   every 30 s); a work no longer `active` gets `X-ST-Release` back and the runner closes that session

@@ -1724,6 +1724,51 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		expect((await act(owner, "no-existe", "close")).status).toBe(404);
 	});
 
+	// E5 #201: the answer to a request sent from a work comes back INTO the work
+	// (from_context). Closed before it landed, the reply was left pending in a
+	// closed work — run in a worktree that may already be removed, or lost.
+	it("close: refused while a request sent from the work waits for its answer, and while that answer waits", async () => {
+		const id = (await mk("consulta")).id;
+		const m = (await call(owner, "POST", "/messages", { to: "cerrador", body: "x", work: id }))
+			.body;
+		expect((await call(as("cerrador"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(m.id);
+		const ask = await call(as("cerrador"), "POST", "/messages", { to: "arquitecto", body: "¿?" });
+		expect(ask.status).toBe(201);
+		expect(ask.body.from_context).toBe(id);
+		await call(as("cerrador"), "POST", `/runner/messages/${m.id}/result`, {
+			state: "done",
+			text: ".",
+		});
+		expect((await act(owner, id, "close")).body).toMatchObject({
+			error: "work-busy",
+			messages: [ask.body.id],
+		});
+		// The consulted agent answers: the reply lands in the work, which stays busy until it runs.
+		db.prepare(
+			"UPDATE agent_messages SET state = 'running', attempts = 1, slot = 4 WHERE id = ?",
+		).run(ask.body.id);
+		const arq = (await acp.byName(OWNER, "arquitecto"))!;
+		await acp.settle(arq, ask.body.id, { state: "done", text: "sí" });
+		const reply = db
+			.prepare(
+				"SELECT id, context, state FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
+			)
+			.get(ask.body.id) as { id: number; context: string; state: string };
+		expect(reply).toMatchObject({ context: id, state: "pending" });
+		expect((await act(owner, id, "close")).body).toMatchObject({
+			error: "work-busy",
+			messages: [reply.id],
+		});
+		expect((await call(as("cerrador"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(
+			reply.id,
+		);
+		await call(as("cerrador"), "POST", `/runner/messages/${reply.id}/result`, {
+			state: "done",
+			text: ".",
+		});
+		expect((await act(owner, id, "close")).body.state).toBe("closed");
+	});
+
 	it("the claim tells a slot holding a work that is no longer active to release its session", async () => {
 		const open = (id: string) =>
 			call(as("cerrador"), "POST", "/runner/claim", { slot: 2, open: id });
@@ -1855,6 +1900,39 @@ describe("ACP slots: context affinity", () => {
 		const f2 = await to("af-f");
 		expect((await claim(2)).body.id).toBe(f2.id);
 		await done(f2.id);
+	});
+
+	// E5 #201: the cap is lowered while slot 3 runs; the container restarts.
+	// Only slot 3's runner may judge that message (the launch now starts it
+	// too): it is recovered like after any restart, and the slot then claims
+	// nothing more — the key and the cap's place come back.
+	it("a message left running past a lowered cap is recovered by its slot's runner, which then claims nothing", async () => {
+		await acp.setMaxConcurrency(OWNER, "afin", 3);
+		// af-c: slot 3 still holds its session (c4), so slot 3 takes it.
+		const f3 = await to("af-c");
+		expect((await claim(3)).body.id).toBe(f3.id);
+		await acp.setMaxConcurrency(OWNER, "afin", 2);
+		const f4 = await to("af-c");
+		// Its key is excluded while f3 runs: nobody takes f4.
+		expect((await claim(1)).status).toBe(204);
+		const left = await call(as("afin"), "GET", "/runner/running?slot=3");
+		expect(left.body.id).toBe(f3.id);
+		const rep = await call(as("afin"), "POST", `/runner/messages/${f3.id}/interrupted`, {
+			slot: 3,
+			note: "runner restarted: turn in progress",
+			body: "[st-recovery] …",
+		});
+		expect(rep.status).toBe(200);
+		expect(rep.body).toMatchObject({ from_id: "system", slot: 3, recovery_of: f3.id });
+		await done(rep.body.id);
+		expect(db.prepare("SELECT state FROM agent_messages WHERE id = ?").get(f3.id)).toEqual({
+			state: "uncertain",
+		});
+		const past = await claim(3);
+		expect(past.status).toBe(204);
+		expect(past.headers.get("x-st-release")).toBe("*");
+		expect((await claim(2)).body.id).toBe(f4.id);
+		await done(f4.id);
 	});
 });
 

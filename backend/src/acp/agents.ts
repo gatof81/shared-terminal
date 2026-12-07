@@ -2148,8 +2148,9 @@ export class AcpAgents {
 		}
 		const agent = await this.bySession(sessionId);
 		if (!agent) return false;
+		slots ??= await this.launchSlots(agent);
 		const runtimeRoot = `${RUNTIME_MOUNT}/${agent.runtime}`;
-		for (const slot of slots ?? slotsOf(agent))
+		for (const slot of slots)
 			await this.docker.execDetached(
 				containerId,
 				[
@@ -2174,14 +2175,42 @@ export class AcpAgents {
 				},
 			);
 		logger.info(
-			`[acp] runner ensured for @${agent.name} (${sessionId}) on ${agent.runtime}, slots ${(slots ?? slotsOf(agent)).join(",")}`,
+			`[acp] runner ensured for @${agent.name} (${sessionId}) on ${agent.runtime}, slots ${slots.join(",")}`,
 		);
 		return true;
 	}
 
+	/**
+	 * The slots whose runner must be up: 1..max_concurrency, plus any slot past
+	 * it that still has a message `running` (E5 #201). A cap lowered while a
+	 * slot ran leaves that message to that slot alone — only its runner judges
+	 * it (`/runner/running?slot=`), and the claim never gives it to another.
+	 * Without its runner (a container restart, a host reboot) it stayed
+	 * `running` for ever: its conversation or work blocked by the exclusion and
+	 * one place of the cap taken. Launched, the runner recovers it as after any
+	 * restart (`uncertain` + report), then claims nothing more (`X-ST-Release: *`)
+	 * — and is not launched again once nothing of its slot runs.
+	 */
+	private async launchSlots(agent: AgentRow): Promise<number[]> {
+		const slots = slotsOf(agent);
+		const r = await dbQuery<{ slot: number | null }>(
+			`SELECT DISTINCT slot FROM agent_messages INDEXED BY idx_agent_messages_running
+			 WHERE state = 'running' AND owner_user_id = ? AND to_id = ? AND slot > ?`,
+			[agent.owner_user_id, agent.name, slots.length],
+		);
+		for (const { slot } of r.results)
+			if (
+				Number.isInteger(slot) &&
+				(slot as number) > slots.length &&
+				(slot as number) <= MAX_SLOTS
+			)
+				slots.push(slot as number);
+		return slots.sort((a, b) => a - b);
+	}
+
 	// ── Watchdog ────────────────────────────────────────────────────────────
 	// Autonomous: every ACP_WATCHDOG_MS, for each known agent whose container is
-	// RUNNING (one Docker inspect by name, no database call), the runner's restart loop is
+	// RUNNING (one Docker inspect by name, and one indexed read of its running slots), the runner's restart loop is
 	// checked for real — the process holding its launch lock exists or not
 	// (pgrep, not the lock itself) — and only a loop proven dead is launched again. Silence is never a
 	// death: a runner busy in a long turn says nothing for minutes. The probe
@@ -2243,7 +2272,7 @@ export class AcpAgents {
 			);
 			if (!containerId) return;
 			// Each slot on its own: a busy slot is alive, only a dead one is launched.
-			for (const slot of slotsOf(agent)) {
+			for (const slot of await this.launchSlots(agent)) {
 				const key = `${agent.agent_id}:${slot}`;
 				const state = await this.probeRunner(agent.session_id, containerId, slot);
 				if (state === "orphaned" && !this.orphanReported.has(key)) {
