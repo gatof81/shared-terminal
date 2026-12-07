@@ -1,12 +1,12 @@
 # D1 pilot: backend evidence (delivery, attribution, owner_ack, persistence)
 
-Status: D1 has been active on VM100 since GO 2 (2026-11-12 17:16Z), running image `faddf7f01408`
+Status: D1 has been active on the production host since GO 2 (2026-11-12 17:16Z), running image `faddf7f01408`
 built from `0fb3685`. This document checks the first production use against the binding contract
 (`docs/PROJECT_CONVERSATION.md`) from the **backend's** side: the project log, its files and its
 lock. A's #597 (`20-d1-pilot-and-validation.md`) covers what the person saw and the remaining
 validation criteria. This document does not repeat them.
 
-**Source.** On 2026-11-12 A read the following on VM100, without changing anything there:
+**Source.** On 2026-11-12 A read the following on the production host, without changing anything there:
 - `GET …/conversation/events?limit=500`;
 - `find .projects -ls`;
 - `/proc/locks`;
