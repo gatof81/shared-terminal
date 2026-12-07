@@ -193,7 +193,7 @@
   border-radius: var(--radius-m);
   background: color-mix(in srgb, var(--c-warn) 6%, transparent);
 }
-.tb-scroll.is-narrow > .tb-wait {
+.tb-scroll:not(.is-kanban) > .tb-wait {
   margin: 12px 12px 0;
 }
 .tb-wait-head {
@@ -481,7 +481,7 @@
 .tb-scroll.is-narrow .tb-wait-more {
   min-height: 44px;
 }
-.tb-scroll.is-narrow > .tb-more {
+.tb-scroll:not(.is-kanban) > .tb-more {
   padding: 14px 16px 0;
 }
 .tb-goal-row {
@@ -1598,6 +1598,11 @@ button.tb-decl:focus-visible,
 /* The narrow tree (a phone, or a desktop window under 860 px at its text size — 125 % included):
    two lines, chevron · type and title · ⋯, then #id · state · @who · progress. On the same
    measure as the layout (`is-narrow`, set by the JS), never the viewport's media query. */
+/* The ⋯ of a row the same size as its chevron (44 px), wide or narrow. */
+.tb-tree .tb-kebab {
+  min-width: 44px;
+  height: 44px;
+}
 .tb-tree.is-narrow .tb-trow {
   --indent: 0.75rem;
   display: grid;
