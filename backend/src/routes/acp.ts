@@ -394,6 +394,7 @@ export function buildAcpRouter(
 				team,
 				task,
 				attachments,
+				notice,
 				context: freeContext,
 			} = (req.body ?? {}) as Record<string, unknown>;
 			// The free `context` is gone (v26): a caller still sending it meant an
@@ -421,6 +422,12 @@ export function buildAcpRouter(
 			const isTeam = team === true;
 			if (team !== undefined && team !== null && typeof team !== "boolean")
 				return void res.status(400).json({ error: "bad-team" });
+			// A notice (v44, `st send --notice`): an agent's request that needs no
+			// answer. The person's messages have no reply to drop.
+			if (notice !== undefined && notice !== null && typeof notice !== "boolean")
+				return void res.status(400).json({ error: "bad-notice" });
+			if (notice === true && c.kind !== "agent")
+				return void res.status(400).json({ error: "notice-agent-only" });
 			const hasConv = conversationId !== undefined && conversationId !== null;
 			const many = Array.isArray(to) || isTeam;
 			if (c.kind === "agent" && (hasConv || many))
@@ -608,6 +615,7 @@ export function buildAcpRouter(
 						conversationId: convId,
 						team: isTeam,
 						taskId,
+						notice: notice === true,
 					})
 					.catch((err: unknown) => {
 						if (err instanceof ClientIdConflictError || err instanceof BudgetError) return err;

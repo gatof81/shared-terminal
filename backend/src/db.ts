@@ -1388,6 +1388,19 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of EXTERNAL_WAITS_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Notices (E5 #217, acp/agents.ts `send`): an agent's request sent with
+		// `notice` is worked as usual and its result stays on the row, but the
+		// reply that would wake its sender is not written — the trigger below is
+		// v29's plus `NEW.notice = 0`. An unfinished one is still told
+		// (noticeUnfinished, unchanged). v46: v43 = 5A, v44 = 5B's waits, v45 = 5E.
+		version: 46,
+		description: "agent_messages: notices (no reply to the sender)",
+		apply: async () => {
+			await addColumnIfMissing("agent_messages", "notice INTEGER NOT NULL DEFAULT 0");
+			for (const sql of ACP_NOTICE_DDL) await dbQuery(sql);
+		},
+	},
 ];
 
 /**
@@ -1857,6 +1870,21 @@ export const ACP_TASKS_DDL: readonly string[] = [
 	`CREATE TRIGGER IF NOT EXISTS trg_agent_message_reply
 	AFTER UPDATE OF state ON agent_messages
 	WHEN OLD.state = 'running' AND NEW.state = 'done' AND NEW.kind = 'request'
+		AND EXISTS (SELECT 1 FROM acp_agents WHERE owner_user_id = NEW.owner_user_id AND name = NEW.from_id)
+	BEGIN
+		INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, context, root_id, conversation_id, task_id)
+		VALUES (NEW.owner_user_id, NEW.to_id, NEW.from_id, 'reply', NEW.id,
+			'Respuesta de @' || NEW.to_id || ' a tu mensaje #' || NEW.id || ':' || char(10) || char(10) || COALESCE(NEW.result_text, '(sin texto)'),
+			'pending', NEW.project_id, MAX(NEW.depth - 1, 0), NEW.from_context, NEW.root_id, NEW.conversation_id, NEW.task_id);
+	END`,
+];
+
+/** v46: v29's reply trigger, except for a notice (`notice = 1`): its sender is not woken. */
+export const ACP_NOTICE_DDL: readonly string[] = [
+	"DROP TRIGGER IF EXISTS trg_agent_message_reply",
+	`CREATE TRIGGER IF NOT EXISTS trg_agent_message_reply
+	AFTER UPDATE OF state ON agent_messages
+	WHEN OLD.state = 'running' AND NEW.state = 'done' AND NEW.kind = 'request' AND NEW.notice = 0
 		AND EXISTS (SELECT 1 FROM acp_agents WHERE owner_user_id = NEW.owner_user_id AND name = NEW.from_id)
 	BEGIN
 		INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, context, root_id, conversation_id, task_id)

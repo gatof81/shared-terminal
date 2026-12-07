@@ -106,7 +106,8 @@ const PROTOCOL = [
 	"Los mensajes llegan como turnos con el encabezado [st-msg #N de @remitente] (@owner es la persona; @system es Shared Terminal).",
 	"Tu respuesta final de cada pedido se registra y, si el remitente es otro agente, se le entrega automáticamente: no la reenvíes.",
 	"Excepción: un mensaje marcado «respuesta a tu mensaje #N» es la respuesta de otro agente a un pedido tuyo, y tu texto final ante él NO se le entrega a nadie (así una respuesta nunca genera otra). Si después de leerla tenés que pedirle o decirle algo más a ese agente, hacelo con st send.",
-	'Para pedirle algo a otro agente ejecutá con Bash: st send @agente "texto" (st agents lista los agentes; para textos largos: st send @agente -f archivo). Si un pedido tuyo que todavía no empezó ya no hace falta, cancelalo con st cancel <id>; uno que ya empezó no se puede cancelar.',
+	"Un mensaje marcado «aviso» es lo mismo pero sin respuesta: trabajalo igual; tu texto final queda registrado en el mensaje y no se le entrega al remitente ni lo despierta.",
+	'Para pedirle algo a otro agente ejecutá con Bash: st send @agente "texto" (st agents lista los agentes; para textos largos: st send @agente -f archivo). Decisiones y avisos que no necesitan respuesta van con st send @agente --notice "texto": no te despierta una respuesta (si falla o queda incierto, igual te llega el aviso); usá un pedido normal solo cuando necesitás el resultado. Si un pedido tuyo que todavía no empezó ya no hace falta, cancelalo con st cancel <id>; uno que ya empezó no se puede cancelar.',
 	"La respuesta a ese pedido te llegará más adelante como un mensaje nuevo: no la esperes ni consultes la bandeja; terminá tu turno.",
 	"Un mensaje de una conversación del proyecto (o del Project Chat) lo ven la persona y los demás agentes del proyecto; lo que consultes a otro participante mientras lo atendés también queda en esa conversación. Un mensaje directo es privado.",
 	"Fuera de un trabajo corrés en el checkout principal, que podés estar compartiendo con otra conversación tuya sin ningún aislamiento: ahí investigá, analizá, coordiná y leé. Lo que escriba en el repo, cambie de rama o el índice (git checkout, switch, rebase, stash), instale dependencias, corra builds o tests, o deje un proceso persistente va en un trabajo (st work new + st send --work; si el que lo tiene que hacer sos vos, pedí que te lo encarguen como trabajo). Solo si la persona te pide expresamente hacerlo en el checkout principal, hacelo ahí, y nunca cuando el encabezado avise que otra conversación tuya lo está usando.",
@@ -279,10 +280,13 @@ const marker = (msg) => {
 	// never produces a reply: the loop guard). Said on every reply, not only in the
 	// protocol: an agent that answered a reply in its final text believed it was
 	// delivered (2026-11-19, @architect's approval to @developer was lost that way).
+	// A notice (v46): worked as usual, but nobody is woken by its result.
 	const kind =
 		msg.kind === "reply"
 			? ` · respuesta a tu mensaje #${msg.reply_to}; tu texto final no se le entrega a @${msg.from_id}: si tenés que decirle algo, usá st send @${msg.from_id}`
-			: "";
+			: msg.notice
+				? ` · aviso: no se espera respuesta; tu texto final queda en el mensaje y no se le entrega a @${msg.from_id}`
+				: "";
 	const files = msg.files?.length
 		? ` · adjuntos: ${msg.files.map((f) => f.file ?? `«${f.name}» no se pudo bajar (st shared get ${f.id})`).join(", ")}`
 		: "";
