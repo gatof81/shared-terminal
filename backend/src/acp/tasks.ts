@@ -1245,6 +1245,13 @@ export class AcpTasks {
 						SELECT 1 FROM r WHERE r.id = t.id)`
 						: ""
 				}
+				${
+					// One row for both ends, in the statement: two opposite sends at once cannot both land.
+					kind === "relates"
+						? `AND NOT EXISTS (SELECT 1 FROM task_links x WHERE x.task_id = CAST(?2 AS INTEGER)
+							AND x.kind = 'relates' AND x.ref = CAST(t.id AS TEXT))`
+						: ""
+				}
 			 ON CONFLICT DO NOTHING RETURNING *`,
 			[kind, ref, actorName(actor), t.id, ownerUserId, version],
 		);
