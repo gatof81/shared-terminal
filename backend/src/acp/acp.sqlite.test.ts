@@ -132,7 +132,7 @@ vi.mock("../db.js", async (orig) => {
 		dbQuery: (sql: string, params: unknown[] = []) => {
 			if (
 				captured &&
-				/^\s*(SELECT|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c)\b/i.test(
+				/^\s*(SELECT|WITH|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c)\b/i.test(
 					sql,
 				)
 			)
@@ -3239,8 +3239,9 @@ describe("ACP tasks (v29)", () => {
 
 	let goal: number;
 	let child: number;
-	it("children: one level, created by the coordinator or the person", async () => {
-		goal = (await call(as("coord"), "POST", "/tasks", { title: "Objetivo suelto" })).body.id;
+	it("children: by rank, created by the coordinator or the person", async () => {
+		goal = (await call(as("coord"), "POST", "/tasks", { title: "Objetivo suelto", type: "epic" }))
+			.body.id;
 		const c = await call(as("coord"), "POST", "/tasks", {
 			parentId: goal,
 			title: "Medir tiempos",
@@ -3260,9 +3261,23 @@ describe("ACP tasks (v29)", () => {
 		expect(
 			(await call(as("dev2"), "POST", "/tasks", { parentId: goal, title: "x" })).body.error,
 		).toBe("not-coordinator");
-		const grand = await call(as("coord"), "POST", "/tasks", { parentId: child, title: "nieta" });
-		expect(grand.status).toBe(400);
-		expect(grand.body.error).toBe("one-level");
+		// v43: a task's child is a bug by default; nothing goes under a bug.
+		expect(c.body.type).toBe("task");
+		const story = await call(as("coord"), "POST", "/tasks", {
+			parentId: child,
+			title: "h",
+			type: "story",
+		});
+		expect(story.status).toBe(409);
+		expect(story.body).toMatchObject({ error: "hierarchy", reason: "parent" });
+		const bug = (
+			await call(owner, "POST", "/tasks", { parentId: goal, title: "suelto", type: "bug" })
+		).body.id as number;
+		const under = await call(as("coord"), "POST", "/tasks", { parentId: bug, title: "nieta" });
+		expect(under.status).toBe(409);
+		expect(under.body).toMatchObject({ error: "hierarchy", parent: { id: bug, type: "bug" } });
+		db.prepare("DELETE FROM task_events WHERE task_id = ?").run(bug);
+		db.prepare("DELETE FROM tasks WHERE id = ?").run(bug);
 		expect(
 			(await call(owner, "POST", "/tasks", { parentId: goal, title: "de la persona" })).status,
 		).toBe(201);
@@ -3272,14 +3287,21 @@ describe("ACP tasks (v29)", () => {
 		).toMatchObject({
 			error: "not-in-project",
 		});
-		// The statement itself refuses a grandchild, whatever the caller checked.
+		// The schema itself: a child carries no coordinator (CHECK), and its rank is below its parent's (trigger).
 		expect(() =>
 			db
 				.prepare(
-					"INSERT INTO tasks (owner_user_id, project_id, parent_id, title, created_by, updated_by, coordinator) VALUES (?, ?, ?, 't', 'x', 'x', 'x')",
+					"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, created_by, updated_by, coordinator) VALUES (?, ?, ?, 'task', 't', 'x', 'x', 'x')",
+				)
+				.run(OWNER, PT, goal),
+		).toThrow(/CHECK/);
+		expect(() =>
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, created_by, updated_by) VALUES (?, ?, ?, 'task', 't', 'x', 'x')",
 				)
 				.run(OWNER, PT, child),
-		).toThrow(/CHECK/);
+		).toThrow(/hierarchy/);
 	});
 
 	it("the matrix: the assignee moves and blocks its task, the coordinator assigns; nobody else", async () => {
@@ -4192,7 +4214,7 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 			"done-with-active-work",
 		);
 		expect(board.open.find((x: { id: number }) => x.id === other.id).dependencies).toEqual([
-			{ taskId: t.id, title: "Hacer", status: "done" },
+			{ taskId: t.id, title: "Hacer", status: "done", resolution: "done" },
 		]);
 		const root = board.open.find((x: { id: number }) => x.id === goal.id);
 		expect(root.budget).toEqual({ used: 0, limit: 150, exhausted: false });
@@ -4224,6 +4246,7 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 			open: before.open + 2,
 			blocked: before.blocked + 1,
 			awaitingOwner: before.awaitingOwner + 1,
+			archived: 0,
 		});
 		// «Espera tu aprobación» is in the inbox per project, and in its counter (#893).
 		const now = (await call(owner, "GET", "/inbox")).body;
@@ -4240,8 +4263,8 @@ describe("indexed reads: the board goes by index (v29)", () => {
 			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Board', 'c-pb', 'h')",
 		).run(PB, OWNER);
 		const ins = db.prepare(
-			`INSERT INTO tasks (owner_user_id, project_id, parent_id, title, status, done_at, coordinator, created_by, updated_by)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, 'owner', 'owner')`,
+			`INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, done_at, coordinator, created_by, updated_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'owner', 'owner')`,
 		);
 		const link = db.prepare(
 			"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'pr', ?, 'owner')",
@@ -4257,6 +4280,7 @@ describe("indexed reads: the board goes by index (v29)", () => {
 					OWNER,
 					pid,
 					isRoot ? null : root,
+					isRoot ? "epic" : "task",
 					`t${i}`,
 					st,
 					st === "done" ? new Date(Date.UTC(2026, 5, 1) + i * 1000).toISOString() : null,
@@ -4338,6 +4362,12 @@ describe("indexed reads: the board goes by index (v29)", () => {
 					/idx_agent_messages_task_unreviewed \(owner_user_id=\? AND task_id=\?\)/,
 				);
 				expect(lines).toMatch(/idx_agent_questions_state \(owner_user_id=\? AND state=\?\)/);
+				// v43 (Addendum 1 §4): the progress walks down the parents' index, by key.
+				const progress = ps.find((p) => /WITH RECURSIVE d\(anc, id\)/.test(p.sql));
+				expect(progress?.plan.join("\n")).toMatch(
+					/idx_tasks_parent \(owner_user_id=\? AND parent_id=\?\)/,
+				);
+				expect(progress?.plan.join("\n")).not.toMatch(/idx_tasks_parent \(owner_user_id=\?\)$/m);
 			}
 		});
 
@@ -4391,6 +4421,482 @@ describe("indexed reads: the board goes by index (v29)", () => {
 				expect(plan.filter((l) => /^SCAN\b/.test(l))).toEqual([]);
 				expect(plan.join("\n")).toMatch(/SEARCH (tasks|t) USING INTEGER PRIMARY KEY \(rowid=\?\)/);
 			}
+		});
+	});
+});
+
+describe("ACP tasks: hierarchy — epic / story / task / bug (v43)", () => {
+	const PH = "p-h";
+	const SIDS: Record<string, string> = {
+		harq: "e4300000-0000-4000-8000-000000000001",
+		hdev: "e4300000-0000-4000-8000-000000000002",
+		hqa: "e4300000-0000-4000-8000-000000000003",
+		hfar: "e4300000-0000-4000-8000-000000000004",
+	};
+	type T = Record<string, unknown> & { id: number; version: number };
+	const row = (id: number) =>
+		db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Record<
+			string,
+			number | string | null
+		>;
+	const get = async (id: number) => (await call(owner, "GET", `/tasks/${id}`)).body;
+	const ver = async (id: number) => (await get(id)).task.version as number;
+	const mk = async (who: Who, body: Record<string, unknown>) => {
+		const r = await call(
+			who,
+			"POST",
+			"/tasks",
+			"parentId" in body ? body : { projectId: PH, ...body },
+		);
+		expect(r.status, JSON.stringify(r.body)).toBe(201);
+		return r.body as T;
+	};
+	const patch = async (who: Who, id: number, body: Record<string, unknown>) =>
+		call(who, "PATCH", `/tasks/${id}`, { version: await ver(id), ...body });
+	const move = async (who: Who, id: number, parentId: number | null) =>
+		call(who, "POST", `/tasks/${id}/parent`, { version: await ver(id), parentId });
+	const lastEvent = (id: number) =>
+		db
+			.prepare("SELECT kind, data FROM task_events WHERE task_id = ? ORDER BY id DESC LIMIT 1")
+			.get(id) as {
+			kind: string;
+			data: string;
+		};
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Jerarquía', 'c-ph', 'h')",
+		).run(PH, OWNER);
+		for (const [name, sid] of Object.entries(SIDS)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			const a = await acp.create(sid, OWNER, name, { projectId: name === "hfar" ? "p-2" : PH });
+			tokens[name] = acp.tokenFor(a.agent_id);
+		}
+	});
+
+	it("v43: the rank rule — epic > story > task > bug, any level optional; rootId everywhere; the trigger has the last word", async () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 43").get()).toBeTruthy();
+		const epic = await mk(owner, { title: "Login", type: "epic", coordinator: "harq" });
+		expect(epic).toMatchObject({ type: "epic", parentId: null, rootId: epic.id, resolution: null });
+		const story = await mk(as("harq"), { parentId: epic.id, title: "OAuth", type: "story" });
+		const task = await mk(as("harq"), { parentId: story.id, title: "Callback" });
+		const bug = await mk(as("harq"), { parentId: task.id, title: "Falla el redirect" });
+		const direct = await mk(as("harq"), { parentId: epic.id, title: "Sin historia", type: "bug" });
+		expect([story.type, task.type, bug.type, direct.type]).toEqual(["story", "task", "bug", "bug"]);
+		for (const x of [story, task, bug, direct]) {
+			expect(x.rootId).toBe(epic.id);
+			expect(row(x.id).root_id).toBe(epic.id);
+		}
+		// A root of its own has itself as root (written by trg_task_root).
+		expect(row(epic.id).root_id).toBe(epic.id);
+		for (const [parent, type] of [
+			[bug.id, "bug"],
+			[task.id, "story"],
+			[story.id, "epic"],
+			[epic.id, "epic"],
+		] as const) {
+			const r = await call(owner, "POST", "/tasks", { parentId: parent, title: "x", type });
+			expect(r.status).toBe(409);
+			expect(r.body).toMatchObject({ error: "hierarchy", reason: "parent" });
+		}
+		// Another project's element is the same 404, as a parent too.
+		expect(
+			(await call(as("hfar"), "POST", "/tasks", { parentId: epic.id, title: "x" })).status,
+		).toBe(404);
+		expect(() => db.prepare("UPDATE tasks SET type = 'bug' WHERE id = ?").run(story.id)).toThrow(
+			/hierarchy/,
+		);
+		expect(() =>
+			db.prepare("UPDATE tasks SET parent_id = ? WHERE id = ?").run(bug.id, direct.id),
+		).toThrow(/hierarchy/);
+		// A goal is an epic; a goal of another type is refused.
+		const m = await call(owner, "POST", "/messages", { to: "harq", body: "armá el plan" });
+		const goal = await mk(owner, {
+			title: "Objetivo",
+			originMessageId: m.body.id,
+			coordinator: "harq",
+		});
+		expect(goal.type).toBe("epic");
+		const bad = await call(owner, "POST", "/tasks", {
+			projectId: PH,
+			title: "x",
+			originMessageId: m.body.id,
+			type: "story",
+		});
+		expect(bad.body.error).toBe("bad-type");
+	});
+
+	it("delegation: the assignee of a story runs its subtree — create, assign, prioritize, link — and loses it when reassigned; done never on its own", async () => {
+		const epic = await mk(owner, { title: "Pagos", type: "epic", coordinator: "harq" });
+		const story = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Tarjetas",
+			type: "story",
+			assignee: "hdev",
+		});
+		const sib = await mk(as("harq"), { parentId: epic.id, title: "Otra", type: "story" });
+		// Inside its story: yes.
+		const t1 = await mk(as("hdev"), { parentId: story.id, title: "Validar", assignee: "hqa" });
+		const t2 = await mk(as("hdev"), { parentId: story.id, title: "Cobrar" });
+		expect((await patch(as("hdev"), t2.id, { priority: "high", assignee: "hqa" })).status).toBe(
+			200,
+		);
+		const dep = await call(as("hdev"), "POST", `/tasks/${t2.id}/links`, {
+			version: await ver(t2.id),
+			kind: "dep",
+			ref: t1.id,
+		});
+		expect(dep.status).toBe(200);
+		// The coordinator of the root keeps everything.
+		expect((await patch(as("harq"), t1.id, { priority: "low" })).status).toBe(200);
+		// Outside it: no.
+		expect(
+			(await call(as("hdev"), "POST", "/tasks", { parentId: sib.id, title: "x" })).body.error,
+		).toBe("not-coordinator");
+		expect(
+			(await call(as("hdev"), "POST", "/tasks", { parentId: epic.id, title: "x" })).body.error,
+		).toBe("not-coordinator");
+		expect((await patch(as("hdev"), story.id, { priority: "high" })).status).toBe(403);
+		expect((await patch(as("hdev"), sib.id, { title: "y" })).status).toBe(403);
+		// It approves a child of its story that is not its own…
+		await patch(as("hqa"), t1.id, { status: "review" });
+		expect((await patch(as("hdev"), t1.id, { status: "done" })).status).toBe(200);
+		// …but never its own story.
+		const own = await patch(as("hdev"), story.id, { status: "done" });
+		expect(own.status).toBe(403);
+		expect(own.body.error).toBe("self-approval");
+		// Reassigned: the subtree is not its own any more.
+		expect((await patch(as("harq"), story.id, { assignee: "hqa" })).status).toBe(200);
+		expect((await patch(as("hdev"), t2.id, { priority: "low" })).status).toBe(403);
+		expect(
+			(await call(as("hdev"), "POST", "/tasks", { parentId: story.id, title: "x" })).status,
+		).toBe(403);
+		expect((await mk(as("hqa"), { parentId: story.id, title: "Ahora mía" })).type).toBe("task");
+		// A delegated task (not a story) runs nothing: only epics and stories delegate.
+		const bugOk = await call(as("hqa"), "POST", "/tasks", { parentId: t2.id, title: "b" });
+		expect(bugOk.status).toBe(201); // hqa controls it through the story, not through t2
+		expect((await call(as("hdev"), "POST", "/tasks", { parentId: t2.id, title: "b" })).status).toBe(
+			403,
+		);
+	});
+
+	it("closing: never with open descendants (409 open-children), wontdo and duplicate as resolutions, nothing open under a done parent", async () => {
+		const epic = await mk(owner, { title: "Cierre", type: "epic" });
+		const task = await mk(owner, { parentId: epic.id, title: "Hacer" });
+		const bug = await mk(owner, { parentId: task.id, title: "Bug abierto" });
+		const other = await mk(owner, { parentId: epic.id, title: "La original" });
+		const dup = await mk(owner, { parentId: epic.id, title: "La repetida" });
+		const r = await patch(owner, epic.id, { status: "done" });
+		expect(r.status).toBe(409);
+		expect(r.body.error).toBe("open-children");
+		expect(r.body.children.map((c: T) => c.id)).toEqual([task.id, other.id, dup.id, bug.id]);
+		// A bug open under a task holds the task too.
+		expect((await patch(owner, task.id, { status: "done" })).body.error).toBe("open-children");
+		const wont = await patch(owner, bug.id, { status: "done", resolution: "wontdo" });
+		expect(wont.body).toMatchObject({ status: "done", resolution: "wontdo" });
+		expect(lastEvent(bug.id).kind).toBe("resolution");
+		expect((await patch(owner, task.id, { status: "done" })).body.resolution).toBe("done");
+		expect(lastEvent(task.id).kind).toBe("approved");
+		// Duplicate: needs the original; closing links it in the same statement.
+		expect((await patch(owner, dup.id, { status: "done", resolution: "duplicate" })).status).toBe(
+			404,
+		);
+		const d = await patch(owner, dup.id, {
+			status: "done",
+			resolution: "duplicate",
+			duplicateOf: other.id,
+		});
+		expect(d.status).toBe(200);
+		expect(d.body).toMatchObject({
+			resolution: "duplicate",
+			duplicateOf: other.id,
+			version: await ver(dup.id),
+		});
+		expect(d.body.links).toContainEqual(
+			expect.objectContaining({ kind: "duplicates", ref: String(other.id) }),
+		);
+		expect((await get(other.id)).relations.duplicatedBy.map((x: T) => x.id)).toEqual([dup.id]);
+		expect((await patch(owner, other.id, { status: "done" })).status).toBe(200);
+		expect((await patch(owner, epic.id, { status: "done" })).status).toBe(200);
+		// Under a done parent: no new child, no reopening one, no moving an open one in.
+		expect(
+			(await call(owner, "POST", "/tasks", { parentId: epic.id, title: "x" })).body.error,
+		).toBe("parent-done");
+		expect((await patch(owner, task.id, { status: "doing" })).body.error).toBe("parent-done");
+		const loose = await mk(owner, { title: "Suelta" });
+		expect((await move(owner, loose.id, epic.id)).body.error).toBe("parent-done");
+		// Reopened, the parent lets them be reopened; a reopen clears the resolution.
+		expect((await patch(owner, epic.id, { status: "doing" })).body.resolution).toBe(null);
+		const re = await patch(owner, dup.id, { status: "todo" });
+		expect(re.body).toMatchObject({ status: "todo", resolution: null, duplicateOf: null });
+		// A resolution without closing is refused.
+		expect((await patch(owner, dup.id, { resolution: "wontdo" })).body.error).toBe(
+			"resolution-needs-done",
+		);
+	});
+
+	it("dependencies: no cycle, no self; one on a discarded element counts as resolved; relates is one row read from both ends", async () => {
+		const epic = await mk(owner, { title: "Deps", type: "epic" });
+		const [a, b, c] = [
+			await mk(owner, { parentId: epic.id, title: "A" }),
+			await mk(owner, { parentId: epic.id, title: "B" }),
+			await mk(owner, { parentId: epic.id, title: "C" }),
+		];
+		const link = async (from: number, kind: string, to: number) =>
+			call(owner, "POST", `/tasks/${from}/links`, { version: await ver(from), kind, ref: to });
+		expect((await link(a.id, "dep", b.id)).status).toBe(200);
+		expect((await link(b.id, "dep", c.id)).status).toBe(200);
+		const cyc = await link(c.id, "dep", a.id);
+		expect(cyc.status).toBe(409);
+		expect(cyc.body.error).toBe("dep-cycle");
+		expect((await link(a.id, "dep", a.id)).body.error).toBe("self-dependency");
+		// Progress: A and B blocked by open deps.
+		expect((await get(epic.id)).task.progress).toMatchObject({ total: 3, done: 0, blocked: 2 });
+		await patch(owner, c.id, { status: "done", resolution: "wontdo" });
+		const show = await get(b.id);
+		expect(show.task.dependencies).toEqual([
+			{ taskId: c.id, title: "C", status: "done", resolution: "wontdo" },
+		]);
+		expect(show.relations.blocks.map((x: T) => x.id)).toEqual([a.id]);
+		expect((await get(epic.id)).task.progress).toMatchObject({ total: 3, done: 1, blocked: 1 });
+		// relates: symmetric.
+		expect((await link(a.id, "relates", c.id)).status).toBe(200);
+		const back = await link(c.id, "relates", a.id);
+		expect(back.status).toBe(200);
+		expect(
+			db
+				.prepare(
+					"SELECT COUNT(*) AS n FROM task_links WHERE kind = 'relates' AND task_id IN (?, ?)",
+				)
+				.get(a.id, c.id),
+		).toEqual({ n: 1 });
+		expect((await get(c.id)).relations.relates.map((x: T) => x.id)).toEqual([a.id]);
+		expect((await get(a.id)).relations.relates.map((x: T) => x.id)).toEqual([c.id]);
+		// Another project's element: the same 404.
+		const far = (await call(owner, "POST", "/tasks", { projectId: "p-2", title: "Lejos" }))
+			.body as T;
+		expect((await link(a.id, "relates", far.id)).status).toBe(404);
+	});
+
+	it("reparent: one statement moves the subtree's root and its consumption; a root that gets a parent hands over its coordinator and limit; to «sin padre» it becomes a root", async () => {
+		const e1 = await mk(owner, { title: "E1", type: "epic", coordinator: "harq" });
+		const e2 = await mk(owner, { title: "E2", type: "epic", coordinator: "hqa" });
+		const story = await mk(owner, { parentId: e1.id, title: "S", type: "story" });
+		const t = await mk(owner, { parentId: story.id, title: "T" });
+		const b = await mk(owner, { parentId: t.id, title: "B" });
+		// Consumption as the request trigger leaves it: per element and summed on the root.
+		db.prepare("UPDATE tasks SET requests_used = 2 WHERE id IN (?, ?)").run(story.id, b.id);
+		db.prepare("UPDATE tasks SET requests_used = 1 WHERE id = ?").run(t.id);
+		db.prepare("UPDATE tasks SET budget_used = 7 WHERE id = ?").run(e1.id);
+		const r = await move(owner, story.id, e2.id);
+		expect(r.status).toBe(200);
+		expect(r.body.moved).toEqual({ requests: 5, from: e1.id, to: e2.id });
+		expect(r.body.task).toMatchObject({ parentId: e2.id, rootId: e2.id });
+		for (const id of [story.id, t.id, b.id]) expect(row(id).root_id).toBe(e2.id);
+		expect([row(e1.id).budget_used, row(e2.id).budget_used]).toEqual([2, 5]);
+		expect(lastEvent(story.id).kind).toBe("reparented");
+		expect(JSON.parse(lastEvent(story.id).data)).toMatchObject({
+			parentId: [e1.id, e2.id],
+			rootId: [e1.id, e2.id],
+		});
+		// Now under e2: harq controls it no more, hqa does.
+		expect((await patch(as("harq"), t.id, { priority: "high" })).status).toBe(403);
+		expect((await patch(as("hqa"), t.id, { priority: "high" })).status).toBe(200);
+		// To «sin padre»: a root, coordinated by the mover, with its consumption and the default limit.
+		const out = await move(as("hqa"), t.id, null);
+		expect(out.status).toBe(200);
+		expect(out.body.task).toMatchObject({
+			parentId: null,
+			rootId: t.id,
+			coordinator: "hqa",
+			budget: { used: 3, limit: 150 },
+		});
+		expect(row(b.id).root_id).toBe(t.id);
+		expect(row(e2.id).budget_used).toBe(2);
+		// A root that gets a parent hands its coordinator and limit over (kept in the event).
+		const back = await move(owner, t.id, story.id);
+		expect(back.body.task).toMatchObject({
+			parentId: story.id,
+			rootId: e2.id,
+			coordinator: null,
+			budget: null,
+		});
+		expect(row(e2.id).budget_used).toBe(5);
+		expect(JSON.parse(lastEvent(t.id).data)).toMatchObject({
+			coordinator: ["hqa", null],
+			budgetLimit: [150, null],
+			budgetUsed: [3, 0],
+		});
+		// Within one tree nothing moves between roots.
+		const s2 = await mk(owner, { parentId: e2.id, title: "S2", type: "story" });
+		expect((await move(owner, t.id, s2.id)).body.moved).toEqual({
+			requests: 0,
+			from: e2.id,
+			to: e2.id,
+		});
+		expect(row(e2.id).budget_used).toBe(5);
+		// Refused: an epic under anything, a bug under a bug, an element under its own type, nothing to change.
+		expect((await move(owner, e1.id, e2.id)).body).toMatchObject({
+			error: "hierarchy",
+			reason: "parent",
+		});
+		expect((await move(owner, story.id, s2.id)).body.error).toBe("hierarchy");
+		expect((await move(owner, t.id, s2.id)).body.error).toBe("nothing-to-change");
+		// An agent needs control over the element AND the new parent.
+		expect((await move(as("harq"), b.id, e1.id)).status).toBe(403);
+		// A stale version.
+		const st = await call(owner, "POST", `/tasks/${b.id}/parent`, { version: 0, parentId: e1.id });
+		expect(st.body.error).toBe("stale");
+	});
+
+	it("a goal (origin_key) neither gets a parent nor changes type; a type changes only if parent and children allow it", async () => {
+		const m = await call(owner, "POST", "/messages", { to: "harq", body: "objetivo 2" });
+		const goal = await mk(owner, { title: "G", originMessageId: m.body.id });
+		const e = await mk(owner, { title: "E", type: "epic" });
+		expect((await patch(owner, goal.id, { type: "story" })).body).toMatchObject({
+			error: "hierarchy",
+			reason: "goal",
+		});
+		const story = await mk(owner, { title: "Suelta", type: "story" });
+		const task = await mk(owner, { parentId: story.id, title: "T" });
+		await mk(owner, { parentId: task.id, title: "B" });
+		// story → task: its task child would not fit.
+		const no = await patch(owner, story.id, { type: "task" });
+		expect(no.body).toMatchObject({ error: "hierarchy", reason: "children" });
+		expect(no.body.children.map((c: T) => c.id)).toEqual([task.id]);
+		// task → story: fits (its parent is a story? no: a story under a story is refused).
+		expect((await patch(owner, task.id, { type: "story" })).body.reason).toBe("parent");
+		// The root story becomes an epic; an epic with a parent never exists.
+		const up = await patch(owner, story.id, { type: "epic" });
+		expect(up.body.type).toBe("epic");
+		expect(lastEvent(story.id).kind).toBe("type-changed");
+		expect((await move(owner, story.id, e.id)).body.error).toBe("hierarchy");
+		expect((await move(owner, goal.id, e.id)).body.reason).toBe("goal");
+	});
+
+	it("the board: progress over the leaves, ancestors of the page, archived epics out of view; summary counts them", async () => {
+		const e = await mk(owner, { title: "Prog", type: "epic" });
+		const s = await mk(owner, { parentId: e.id, title: "S", type: "story" });
+		const t1 = await mk(owner, { parentId: s.id, title: "T1" });
+		const t2 = await mk(owner, { parentId: s.id, title: "T2", assignee: "hdev" });
+		const b = await mk(owner, { parentId: t1.id, title: "B" });
+		await patch(as("hdev"), t2.id, { status: "review" });
+		db.prepare("UPDATE tasks SET requests_used = 4 WHERE id = ?").run(b.id);
+		const board = (await call(owner, "GET", `/tasks?projectId=${PH}`)).body;
+		const of = (id: number) => [...board.open, ...board.done].find((x: T) => x.id === id);
+		// Leaves of e: b (todo) and t2 (review); t1 has a child, so it is not a leaf.
+		expect(of(e.id).progress).toEqual({
+			total: 2,
+			done: 0,
+			doing: 1,
+			blocked: 0,
+			openBugs: 1,
+			awaitingOwner: 1,
+			requestsUsed: 4,
+		});
+		expect(of(t1.id).progress).toMatchObject({ total: 1, openBugs: 1 });
+		expect(of(b.id).progress).toBeUndefined();
+		// Close it all and archive.
+		for (const id of [b.id, t1.id, t2.id, s.id, e.id])
+			expect((await patch(owner, id, { status: "done" })).status).toBe(200);
+		const arch = await call(owner, "POST", `/tasks/${e.id}/archive`, {
+			version: await ver(e.id),
+			archived: true,
+		});
+		expect(arch.body.archivedAt).toBeTruthy();
+		expect(lastEvent(e.id).kind).toBe("archived");
+		const after = (await call(owner, "GET", `/tasks?projectId=${PH}`)).body;
+		const ids = new Set([...after.open, ...after.done].map((x: T) => x.id));
+		for (const id of [e.id, s.id, t1.id, t2.id, b.id]) expect(ids.has(id)).toBe(false);
+		const list = (await call(owner, "GET", `/tasks?projectId=${PH}&archived=1`)).body;
+		expect(list.archived.map((x: T) => x.id)).toEqual([e.id]);
+		expect((await call(owner, "GET", `/tasks/summary?project=${PH}`)).body.archived).toBe(1);
+		// Not archivable: a story, an open epic.
+		expect(
+			(
+				await call(owner, "POST", `/tasks/${s.id}/archive`, {
+					version: await ver(s.id),
+					archived: true,
+				})
+			).body.error,
+		).toBe("not-archivable");
+		// Reopening an archived epic needs unarchiving first.
+		expect((await patch(owner, e.id, { status: "doing" })).body.error).toBe("archived");
+		await call(owner, "POST", `/tasks/${e.id}/archive`, {
+			version: await ver(e.id),
+			archived: false,
+		});
+		expect((await call(owner, "GET", `/tasks/summary?project=${PH}`)).body.archived).toBe(0);
+		// A page carries the ancestors it does not hold: an open child of a done parent's page.
+		const deep = await mk(owner, { title: "Raíz", type: "epic" });
+		const mid = await mk(owner, { parentId: deep.id, title: "Medio", type: "story" });
+		const leaf = await mk(owner, { parentId: mid.id, title: "Hoja" });
+		const page = (await call(owner, "GET", `/tasks?projectId=${PH}&openAfter=${mid.id}`)).body;
+		expect(page.open.map((x: T) => x.id)).toContain(leaf.id);
+		expect(page.ancestors.map((x: T) => x.id)).toEqual(expect.arrayContaining([deep.id, mid.id]));
+		expect(page.ancestors.map((x: T) => x.id)).not.toContain(leaf.id);
+	});
+
+	it("show and tree: the path of ancestors, children with progress, the subtree's tokens", async () => {
+		const e = await mk(owner, { title: "Árbol", type: "epic" });
+		const s = await mk(owner, { parentId: e.id, title: "S", type: "story" });
+		const t = await mk(owner, { parentId: s.id, title: "T" });
+		const b = await mk(owner, { parentId: t.id, title: "B" });
+		const usage = JSON.stringify([
+			{
+				quota: { model_usage: [{ model: "m", token_count: { inputTokens: 10, outputTokens: 5 } }] },
+			},
+		]);
+		const ins = db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id, usage_json)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', 'done', ?, ?)`,
+		);
+		ins.run(OWNER, t.id, usage);
+		ins.run(OWNER, b.id, usage);
+		const show = await get(b.id);
+		expect(show.ancestors.map((a: T) => a.id)).toEqual([e.id, s.id, t.id]);
+		expect(show.parent.id).toBe(t.id);
+		const top = await get(s.id);
+		expect(top.children.map((c: T) => c.id)).toEqual([t.id]);
+		expect(top.children[0].progress).toMatchObject({ total: 1 });
+		expect(top.tokens).toEqual({
+			input: 20,
+			output: 10,
+			reported: 2,
+			missing: 0,
+			truncated: false,
+		});
+		const tree = (await call(owner, "GET", `/tasks/${s.id}/tree`)).body;
+		expect(tree.tasks.map((x: T) => x.id)).toEqual([s.id, t.id, b.id]);
+		expect(tree.ancestors.map((a: T) => a.id)).toEqual([e.id]);
+		expect(tree.tokens.input).toBe(20);
+		expect((await call(as("hfar"), "GET", `/tasks/${s.id}/tree`)).status).toBe(404);
+	});
+
+	it("an agent's request in a bug three levels down spends its own cap and the epic's budget (root_id)", async () => {
+		const e = await mk(owner, { title: "Presupuesto", type: "epic", coordinator: "harq" });
+		const s = await mk(owner, { parentId: e.id, title: "S", type: "story" });
+		const t = await mk(owner, { parentId: s.id, title: "T" });
+		const b = await mk(owner, { parentId: t.id, title: "B" });
+		await call(owner, "POST", "/messages", { to: "hdev", body: "arreglalo", task: b.id });
+		let c = await call(as("hdev"), "POST", "/runner/claim");
+		while (c.status === 200 && c.body.task_id !== b.id) {
+			await call(as("hdev"), "POST", `/runner/messages/${c.body.id}/result`, {
+				state: "done",
+				text: "ok",
+			});
+			c = await call(as("hdev"), "POST", "/runner/claim");
+		}
+		expect(c.body.task_id).toBe(b.id);
+		const req = await call(as("hdev"), "POST", "/messages", { to: "hqa", body: "¿lo probás?" });
+		expect(req.status).toBe(201);
+		expect(req.body.task_id).toBe(b.id);
+		expect([row(b.id).requests_used, row(e.id).budget_used]).toEqual([1, 1]);
+		await call(as("hdev"), "POST", `/runner/messages/${c.body.id}/result`, {
+			state: "done",
+			text: "ok",
 		});
 	});
 });

@@ -1368,6 +1368,14 @@ export const MIGRATIONS: readonly Migration[] = [
 				ON message_templates(owner_user_id, IFNULL(project_id, ''), name)`);
 		},
 	},
+	{
+		// Etapa 5E (#1022, Addendum 1): epic / story / task / bug — see ACP_TASK_HIERARCHY_DDL.
+		// The backfill writes only new columns; `task_links` is rebuilt with the same rows.
+		version: 43,
+		description:
+			"ACP tasks: hierarchy (type, root, resolution, archive) and relates/duplicates links",
+		apply: applyTaskHierarchy,
+	},
 ];
 
 /**
@@ -1501,6 +1509,19 @@ export const SHARED_FILES_DDL: readonly string[] = [
 	) WITHOUT ROWID`,
 	"CREATE INDEX IF NOT EXISTS idx_message_attachments_shared ON message_attachments(shared_id)",
 ];
+
+// A link bumps its task's version and leaves one event (v29). A constant: v43
+// rebuilds `task_links` (a new CHECK) and the trigger goes with the table.
+const TASK_LINK_ADDED_TRIGGER = `CREATE TRIGGER IF NOT EXISTS trg_task_link_added
+	AFTER INSERT ON task_links
+	WHEN NOT EXISTS (SELECT 1 FROM task_events e WHERE e.owner_user_id = NEW.owner_user_id AND e.task_id = NEW.task_id
+		AND e.kind = 'link' AND json_extract(e.data, '$.kind') = NEW.kind AND json_extract(e.data, '$.ref') = NEW.ref)
+	BEGIN
+		UPDATE tasks SET version = version + 1, updated_at = NEW.created_at, updated_by = NEW.created_by
+		WHERE id = NEW.task_id AND owner_user_id = NEW.owner_user_id;
+		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.task_id, NEW.created_by, 'link', json_object('kind', NEW.kind, 'ref', NEW.ref), NEW.created_at);
+	END`;
 
 /**
  * v29. TASKS (acp/tasks.ts, issue #794 §2–§4): what a project's agents are
@@ -1650,16 +1671,7 @@ export const ACP_TASKS_DDL: readonly string[] = [
 			) WHERE o IS NOT n),
 			NEW.updated_at);
 	END`,
-	`CREATE TRIGGER IF NOT EXISTS trg_task_link_added
-	AFTER INSERT ON task_links
-	WHEN NOT EXISTS (SELECT 1 FROM task_events e WHERE e.owner_user_id = NEW.owner_user_id AND e.task_id = NEW.task_id
-		AND e.kind = 'link' AND json_extract(e.data, '$.kind') = NEW.kind AND json_extract(e.data, '$.ref') = NEW.ref)
-	BEGIN
-		UPDATE tasks SET version = version + 1, updated_at = NEW.created_at, updated_by = NEW.created_by
-		WHERE id = NEW.task_id AND owner_user_id = NEW.owner_user_id;
-		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at)
-		VALUES (NEW.owner_user_id, NEW.task_id, NEW.created_by, 'link', json_object('kind', NEW.kind, 'ref', NEW.ref), NEW.created_at);
-	END`,
+	TASK_LINK_ADDED_TRIGGER,
 	// The budgets (§5): an agent's request in a task counts against that task
 	// (`requests_used`) and its root (`budget_used`), in the INSERT itself. The
 	// person's and the system's messages, and replies, count nothing. Counters
@@ -1686,6 +1698,212 @@ export const ACP_TASKS_DDL: readonly string[] = [
 			'pending', NEW.project_id, MAX(NEW.depth - 1, 0), NEW.from_context, NEW.root_id, NEW.conversation_id, NEW.task_id);
 	END`,
 ];
+
+/** A type's rank (v43): a parent's is strictly greater than its child's. */
+export const TASK_RANK_SQL = (x: string) =>
+	`(CASE ${x} WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END)`;
+
+/**
+ * v43. HIERARCHY (Etapa 5E, issue #1022 + its Addendum 1): epic / story /
+ * task / bug on the same `tasks` table. No rebuild of `tasks` (a DROP and
+ * RENAME with no transaction across statements, foreign keys and the id
+ * sequence at stake): new columns only, every id, version and event kept.
+ *
+ * - `type`: epic > story > task > bug — a parent's rank is STRICTLY greater,
+ *   so there is no cycle, the depth is at most 4 and no level is required.
+ *   Parent and child of the same project. Checked by the writing statements
+ *   and, as the last word, by the BEFORE triggers below (`RAISE` = not applied).
+ * - `root_id`: the element's root (its own id for a root), so the budget check
+ *   in the INSERT and the coordinator's authority stay a read by key. Written
+ *   by the statement for a child and by `trg_task_root` for a root (its id is
+ *   not known before the INSERT; RETURNING shows NULL then — `taskView` reads
+ *   NULL as its own id). A reparent rewrites it for the whole subtree in one
+ *   statement (acp/tasks.ts `reparent`).
+ * - `resolution`: how a `done` element was closed — done / wontdo / duplicate
+ *   (`duplicate_of` = the original, and the `duplicates` link written by
+ *   `trg_task_duplicate` in the same statement). NULL while open.
+ * - `archived_at`: an epic `done` taken out of the default view; reversible.
+ * - `task_links.kind` gains `relates` and `duplicates`: its CHECK changes, so
+ *   that table (no ids of its own, nothing references it) IS rebuilt, in
+ *   restartable steps (`rebuildTaskLinks`).
+ * - Backfill: a root with an `origin_key` or with children → epic; every
+ *   other row stays `task`; `resolution = 'done'` on what is already done.
+ *   Before the new history trigger exists, so it writes no event.
+ */
+export const ACP_TASK_HIERARCHY_COLUMNS: readonly string[] = [
+	"type TEXT NOT NULL DEFAULT 'task' CHECK (type IN ('epic', 'story', 'task', 'bug'))",
+	"root_id INTEGER",
+	"resolution TEXT CHECK (resolution IN ('done', 'wontdo', 'duplicate'))",
+	"duplicate_of INTEGER",
+	"archived_at TEXT",
+];
+
+export const ACP_TASK_HIERARCHY_BACKFILL: readonly string[] = [
+	`UPDATE tasks SET type = 'epic' WHERE parent_id IS NULL AND type = 'task'
+		AND (origin_key IS NOT NULL OR EXISTS (SELECT 1 FROM tasks c WHERE c.owner_user_id = tasks.owner_user_id AND c.parent_id = tasks.id))`,
+	"UPDATE tasks SET root_id = COALESCE(parent_id, id) WHERE root_id IS NULL",
+	"UPDATE tasks SET resolution = 'done' WHERE status = 'done' AND resolution IS NULL",
+];
+
+const TASK_LINKS_V43 = `CREATE TABLE task_links_v43 (
+		owner_user_id TEXT NOT NULL,
+		task_id       INTEGER NOT NULL REFERENCES tasks(id),
+		kind          TEXT NOT NULL CHECK (kind IN ('work', 'pr', 'dep', 'external', 'relates', 'duplicates')),
+		ref           TEXT NOT NULL,
+		created_by    TEXT NOT NULL,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		PRIMARY KEY (task_id, kind, ref)
+	)`;
+
+/**
+ * `task_links` with the v43 CHECK. Each step can be cut short and the
+ * migration run again: the copy is made whole before the old table is
+ * dropped, and a copy without its original is renamed into place.
+ */
+async function rebuildTaskLinks(): Promise<void> {
+	const sqlOf = async (name: string) =>
+		(
+			await dbQuery<{ sql: string }>(
+				"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+				[name],
+			)
+		).results[0]?.sql ?? null;
+	const cur = await sqlOf("task_links");
+	if (cur !== null && !cur.includes("'relates'")) {
+		await dbQuery("DROP TABLE IF EXISTS task_links_v43");
+		await dbQuery(TASK_LINKS_V43);
+		await dbQuery(
+			`INSERT INTO task_links_v43 (owner_user_id, task_id, kind, ref, created_by, created_at)
+			 SELECT owner_user_id, task_id, kind, ref, created_by, created_at FROM task_links`,
+		);
+		await dbQuery("DROP TABLE task_links");
+	}
+	if ((await sqlOf("task_links")) === null && (await sqlOf("task_links_v43")) !== null)
+		await dbQuery("ALTER TABLE task_links_v43 RENAME TO task_links");
+	await dbQuery(
+		"CREATE INDEX IF NOT EXISTS idx_task_links_ref ON task_links(kind, ref, owner_user_id)",
+	);
+	await dbQuery(TASK_LINK_ADDED_TRIGGER);
+}
+
+const RANK = TASK_RANK_SQL;
+
+export const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
+	// The archived epics of a project, newest first («Archivadas (N)»).
+	`CREATE INDEX IF NOT EXISTS idx_tasks_archived ON tasks(owner_user_id, project_id, archived_at, id)
+		WHERE archived_at IS NOT NULL`,
+	`CREATE TRIGGER IF NOT EXISTS trg_task_rank_insert
+	BEFORE INSERT ON tasks
+	WHEN NEW.parent_id IS NOT NULL
+	BEGIN
+		SELECT RAISE(ABORT, 'hierarchy') WHERE NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = NEW.parent_id
+			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND ${RANK("p.type")} > ${RANK("NEW.type")});
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_task_rank_update
+	BEFORE UPDATE OF parent_id, type, project_id ON tasks
+	BEGIN
+		SELECT RAISE(ABORT, 'hierarchy') WHERE NEW.parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = NEW.parent_id
+			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND ${RANK("p.type")} > ${RANK("NEW.type")});
+		SELECT RAISE(ABORT, 'hierarchy') WHERE EXISTS (SELECT 1 FROM tasks c WHERE c.owner_user_id = NEW.owner_user_id
+			AND c.parent_id = NEW.id AND ${RANK("c.type")} >= ${RANK("NEW.type")});
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_task_root
+	AFTER INSERT ON tasks
+	WHEN NEW.root_id IS NULL
+	BEGIN
+		UPDATE tasks SET root_id = COALESCE((SELECT p.root_id FROM tasks p WHERE p.id = NEW.parent_id), NEW.id) WHERE id = NEW.id;
+	END`,
+	// Closing as a duplicate links the original in the same statement.
+	`CREATE TRIGGER IF NOT EXISTS trg_task_duplicate
+	AFTER UPDATE OF resolution ON tasks
+	WHEN NEW.resolution = 'duplicate' AND OLD.resolution IS NOT 'duplicate' AND NEW.duplicate_of IS NOT NULL
+	BEGIN
+		INSERT OR IGNORE INTO task_links (owner_user_id, task_id, kind, ref, created_by, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, 'duplicates', CAST(NEW.duplicate_of AS TEXT), NEW.updated_by, NEW.updated_at);
+	END`,
+	"DROP TRIGGER IF EXISTS trg_task_created",
+	`CREATE TRIGGER IF NOT EXISTS trg_task_created
+	AFTER INSERT ON tasks
+	WHEN NOT EXISTS (SELECT 1 FROM task_events e WHERE e.owner_user_id = NEW.owner_user_id AND e.task_id = NEW.id AND e.kind = 'created')
+	BEGIN
+		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, NEW.created_by, 'created',
+			json_object('title', NEW.title, 'type', NEW.type, 'parentId', NEW.parent_id, 'assignee', NEW.assignee, 'reviewer', NEW.reviewer,
+				'coordinator', NEW.coordinator, 'priority', NEW.priority, 'status', NEW.status, 'originKey', NEW.origin_key),
+			NEW.created_at);
+	END`,
+	// v29's history trigger with the hierarchy's fields and headlines: a close
+	// with another resolution than `done` is `resolution`, a new parent
+	// `reparented` (with the coordinator and limit a root hands over, and its
+	// consumption, `budgetUsed`), a new type `type-changed`.
+	"DROP TRIGGER IF EXISTS trg_task_updated",
+	`CREATE TRIGGER IF NOT EXISTS trg_task_updated
+	AFTER UPDATE ON tasks
+	WHEN OLD.title IS NOT NEW.title OR OLD.description IS NOT NEW.description OR OLD.assignee IS NOT NEW.assignee
+		OR OLD.reviewer IS NOT NEW.reviewer OR OLD.coordinator IS NOT NEW.coordinator OR OLD.priority IS NOT NEW.priority
+		OR OLD.status IS NOT NEW.status OR OLD.blocked_reason IS NOT NEW.blocked_reason OR OLD.budget_limit IS NOT NEW.budget_limit
+		OR OLD.requests_limit IS NOT NEW.requests_limit OR OLD.type IS NOT NEW.type OR OLD.parent_id IS NOT NEW.parent_id
+		OR OLD.resolution IS NOT NEW.resolution OR OLD.archived_at IS NOT NEW.archived_at
+	BEGIN
+		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, NEW.updated_by,
+			CASE
+				WHEN NEW.status = 'done' AND OLD.status != 'done' THEN
+					CASE WHEN NEW.resolution IS NOT NULL AND NEW.resolution != 'done' THEN 'resolution' ELSE 'approved' END
+				WHEN OLD.status = 'done' AND NEW.status != 'done' THEN 'reopened'
+				WHEN NEW.parent_id IS NOT OLD.parent_id THEN 'reparented'
+				WHEN NEW.type IS NOT OLD.type THEN 'type-changed'
+				WHEN NEW.archived_at IS NOT OLD.archived_at THEN CASE WHEN NEW.archived_at IS NULL THEN 'unarchived' ELSE 'archived' END
+				WHEN NEW.coordinator IS NOT OLD.coordinator THEN 'coordinator'
+				WHEN NEW.assignee IS NOT OLD.assignee THEN 'assigned'
+				WHEN NEW.status != OLD.status THEN 'status'
+				WHEN NEW.blocked_reason IS NOT OLD.blocked_reason THEN CASE WHEN NEW.blocked_reason IS NULL THEN 'unblocked' ELSE 'blocked' END
+				WHEN NEW.budget_limit IS NOT OLD.budget_limit OR NEW.requests_limit IS NOT OLD.requests_limit THEN 'budget'
+				ELSE 'updated'
+			END,
+			(SELECT json_group_object(f, json_array(o, n)) FROM (
+				SELECT json_extract(value, '$[0]') AS f, json_extract(value, '$[1]') AS o, json_extract(value, '$[2]') AS n
+				FROM json_each(json_array(
+					json_array('title', OLD.title, NEW.title),
+					json_array('description', OLD.description, NEW.description),
+					json_array('assignee', OLD.assignee, NEW.assignee),
+					json_array('reviewer', OLD.reviewer, NEW.reviewer),
+					json_array('coordinator', OLD.coordinator, NEW.coordinator),
+					json_array('priority', OLD.priority, NEW.priority),
+					json_array('status', OLD.status, NEW.status),
+					json_array('blockedReason', OLD.blocked_reason, NEW.blocked_reason),
+					json_array('budgetLimit', OLD.budget_limit, NEW.budget_limit),
+					json_array('requestsLimit', OLD.requests_limit, NEW.requests_limit),
+					json_array('type', OLD.type, NEW.type),
+					json_array('parentId', OLD.parent_id, NEW.parent_id),
+					json_array('rootId', OLD.root_id, NEW.root_id),
+					json_array('budgetUsed', OLD.budget_used, NEW.budget_used),
+					json_array('resolution', OLD.resolution, NEW.resolution),
+					json_array('duplicateOf', OLD.duplicate_of, NEW.duplicate_of),
+					json_array('archivedAt', OLD.archived_at, NEW.archived_at)
+				))
+			) WHERE o IS NOT n),
+			NEW.updated_at);
+	END`,
+	// v29's counter by the root (`root_id`), however deep the task.
+	"DROP TRIGGER IF EXISTS trg_task_request_counted",
+	`CREATE TRIGGER IF NOT EXISTS trg_task_request_counted
+	AFTER INSERT ON agent_messages
+	WHEN NEW.task_id IS NOT NULL AND NEW.kind = 'request' AND NEW.from_id NOT IN ('owner', 'system')
+	BEGIN
+		UPDATE tasks SET requests_used = requests_used + 1 WHERE id = NEW.task_id AND owner_user_id = NEW.owner_user_id;
+		UPDATE tasks SET budget_used = budget_used + 1
+		WHERE owner_user_id = NEW.owner_user_id
+			AND id = (SELECT COALESCE(t.root_id, t.id) FROM tasks t WHERE t.id = NEW.task_id AND t.owner_user_id = NEW.owner_user_id);
+	END`,
+];
+
+export async function applyTaskHierarchy(): Promise<void> {
+	for (const c of ACP_TASK_HIERARCHY_COLUMNS) await addColumnIfMissing("tasks", c);
+	await dbBatch([...ACP_TASK_HIERARCHY_BACKFILL]);
+	await rebuildTaskLinks();
+	await dbBatch([...ACP_TASK_HIERARCHY_DDL]);
+}
 
 /**
  * v28. Indexes only (the hot reads walked whole histories). Each serves a read

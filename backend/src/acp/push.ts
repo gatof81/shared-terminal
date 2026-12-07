@@ -84,14 +84,14 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 		} else if (ev.type === "task") {
 			const t = ev.task as {
 				id?: unknown;
-				parentId?: unknown;
+				type?: unknown;
 				status?: unknown;
 				title?: unknown;
 				projectId?: unknown;
 				conversationId?: unknown;
 				doneBy?: unknown;
 			};
-			if (t.parentId !== null || t.status !== "done" || typeof t.id !== "number") return;
+			if (t.type !== "epic" || t.status !== "done" || typeof t.id !== "number") return;
 			// The person closed it: nothing to tell them.
 			if (t.doneBy === "owner") return;
 			if (!once(`goal-done:${t.id}`)) return;
