@@ -483,23 +483,25 @@ docker compose start app
 
 ## Projects (`docs/PROJECTS.md`)
 
-Always on. A project only groups ACP agents and gives them Project Chat. The legacy tables of the retired P3a directory and project
+Always on. A project only groups ACP agents and gives them topics (conversations). The legacy tables of the retired P3a directory and project
 conversation (`project_agents`, `agent_bindings`, `project_agent_creations`) and the
 `<WORKSPACE_ROOT>/.projects` directory are no longer read or written. Leave them in place: removing
-them is a separate, owner-approved data step (planned migration v23), after a fresh backup is on the
+them is a separate, owner-approved data step (a later migration), after a fresh backup is on the
 NAS. New backups do not carry `.projects`.
 
 ## ACP agents (`docs/ACP_AGENTS.md`)
 
-Always on. `docker-compose.yml` forwards the `ACP_*` variables with their defaults. Migrations
-v21–v22 (`acp_agents`, `agent_messages`, `agent_questions`) are additive.
+Always on. `docker-compose.yml` forwards the `ACP_*` variables with their defaults. Its migrations
+(v21 onwards: agents, messages, questions, slots, works, conversations, tasks, project secrets, shared
+files, token usage, search, message templates) run at boot; v36 rewrites existing rows on purpose
+(archiving a project archives its topics) — run the release gate above before deploying one.
 
 The backend:
 
 - mounts `/api/acp` and `/ws/acp`;
 - copies the runner files into `<WORKSPACE_ROOT>/.acp-runtime/st` at boot;
 - mounts that directory read-only into agent sessions;
-- supervises one runner per running agent.
+- supervises one runner loop per slot of each running agent.
 
 Adapters are installed per version into the same directory with `acp-runtime/install.sh`, with no
 session-image rebuild. Runners reach the backend over `SESSIONS_NETWORK` at `ACP_BACKEND_URL` (default
@@ -510,6 +512,22 @@ session-image rebuild. Runners reach the backend over `SESSIONS_NETWORK` at `ACP
 - **Backups:** `npm run backup` copies the whole database, and the workspaces include each runner's
   state.
 - **Stopping an agent:** stop its session; nothing of it runs while the container is down.
+
+## Web Push (optional)
+
+Notifications (a question waiting, an interrupted run, a finished goal, a session's bell) need a VAPID
+keypair in `.env`; `docker-compose.yml` forwards the variables. Generate one once:
+
+```bash
+docker compose run --rm --no-deps app node -e "console.log(require('web-push').generateVAPIDKeys())"
+```
+
+Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`mailto:` or `https:`, e.g.
+`mailto:you@example.com`); with any of them missing push is disabled (one warning at boot). The frontend
+reads the public key from `GET /api/push/vapid-key`, so it needs no build-time variable. Changing the
+keypair invalidates every browser subscription. `PUSH_ENDPOINT_HOSTS` narrows or replaces the push
+services an endpoint may name ([SECURITY.md → Web Push endpoints](./SECURITY.md#web-push-endpoints-566)).
+Each device chooses which kinds it receives (`/api/push/preferences`, [API.md → Push](./API.md#push-cookie-authed)).
 
 ## Backup & restore (#240)
 

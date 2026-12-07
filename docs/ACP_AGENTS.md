@@ -182,7 +182,7 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   compaction, so it may add up to more). Stored in `usage_json` as one entry per prompt, known counters
   only (`acp/usage.ts`); a counter not sent is absent, a run with no answer (interrupted, released) is
   NULL. Never stored: the money cost and the subscription limits the adapter also reports
-  (`usage_update.cost`, `_claude/rateLimit`), nor the context-window occupancy. No UI reads it yet.
+  (`usage_update.cost`, `_claude/rateLimit`), nor the context-window occupancy. The Métricas view (`#/metrics`) reads it through `GET /api/acp/metrics` (below).
 - **Metrics (#148, v41).** `GET /api/acp/metrics?window=24h|7d|30d[&project=<pid>][&tz=<min>]` (owner
   only; 30/min) reads, per agent, the messages that finished in the window, cancelled ones excluded from
   everything: `finished` (done + failed + uncertain), `failed`, `uncertain`; `waitMs`/`durationMs` as
@@ -309,7 +309,7 @@ interrupted row becomes `uncertain`, so neither the main checkout nor a cap is f
 other run can keep the report out; it inherits the place, whatever the cap or the option say by then. A
 runner that stops before prompting it sends it back to the queue; a session that cannot be opened ends
 it `failed`. A question orphaned with no interrupted
-run opens nothing: the question says so in Chat.
+run opens nothing: the question says so in its thread.
 
 **Parallel conversations (v31).** `acp_agents.parallel_conversations` (0 by default;
 `PATCH /api/acp/agents/:name {parallelConversations: boolean}`, `GET /agents` → `parallelConversations`)
@@ -403,11 +403,13 @@ A message's `project_id` is its **scope**:
 
 | | Individual Chat | Project Chat |
 | --- | --- | --- |
-| Where | the agent's session, Chat view | `#/projects/<pid>/chat` (the rail's Archive entry; a project's topics live at `#/projects/<pid>/c/<cid>`) |
+| Where | read-only, in the project's Archive: `#/projects/<pid>/archive/@<agent>` | read-only, in the project's Archive: `#/projects/<pid>/archive/project` (a project's topics live at `#/projects/<pid>/c/<cid>`) |
 | Shows | everything to or from that agent, any scope | only what was posted in that project |
 | Scope of a person's message | direct (`projectId` absent) | the project (`projectId`, the agent must be in it) |
 | Recipients | the agent | the `@mentions` at the start of the message, all of which must be agents of the project (one unknown name refuses the whole post); without them, the one agent mentioned or the project's only agent. The API receives one `POST` per recipient, each checked to be in the project |
 
+- The web UI posts only in a project's topics (§4b); messages with no topic stay readable in the
+  Archive, and the API still accepts a post without one.
 - An agent takes part in at most one project (`acp_agents.project_id`), chosen at creation or with
   `PATCH /api/acp/agents/:name {projectId}` (an explicit button in the UI). It keeps its session,
   context and history when it joins or leaves.
@@ -1009,7 +1011,7 @@ from `SECRETS_ENCRYPTION_KEY`: recomputable, never stored, limited to `/api/acp`
 
 When the agent needs a decision (Claude's `AskUserQuestion`, or an MCP form), the adapter sends an
 ACP `elicitation/create`. The runner registers it (`agent_questions`, v22) and keeps the ACP request
-open; the Chat shows the form (single/multiple choice, *Other*, text) and the agent as *esperando tu
+open; the topic's thread and Pendientes show the form (single/multiple choice, *Other*, text) and the agent as *esperando tu
 respuesta*. A question is attached to a message only if it is the message the agent is running, so it
 shows in that message's chat and nowhere else.
 
@@ -1028,7 +1030,7 @@ The agent authenticates like Claude Code in that session (the login lives in the
 `~/.claude`, shared with the Terminal), or with a `CLAUDE_CODE_OAUTH_TOKEN` secret env var on the
 session.
 
-- **From Chat:** *Conectar cuenta* opens a Terminal tab of the agent's session running the adapter's
+- **From «Ajustes del agente»:** *Conectar cuenta* opens a Terminal tab of the agent's session running the adapter's
   own login command (its advertised terminal-auth method; only programs under `/opt/st-acp` or
   `/usr/(local/)bin` with plain arguments are accepted).
 - **From Terminal:** run `claude` and `/login`.
@@ -1066,7 +1068,8 @@ session.
      --entrypoint bash shared-terminal-session /src/install.sh $WORKSPACE_ROOT/.acp-runtime 0.108.0
    ```
 
-3. **Restart the backend.** Migrations v21–v25 are additive and run at boot.
+3. **Restart the backend.** Migrations run at boot (`migrateDb()`); before deploying a release that
+   adds one, run the release gate ([DEPLOYMENT.md → Release gate](./DEPLOYMENT.md#release-gate-a-migration-against-the-real-data-on-the-host)).
 
 4. **Create an agent session:** the New session form's agent fields (name, project, runtime), or `POST /api/sessions` with
    `acpAgent: {name, model?, runtime?, projectId?}`. The name is `[a-z][a-z0-9-]{1,31}`, unique per

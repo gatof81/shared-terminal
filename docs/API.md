@@ -49,7 +49,7 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | GET    | /api/sessions/:id/exec/:execId | Exec status: `running` / `exited` / `unknown`                  |
 | POST   | /api/sessions/:id/exec/:execId/kill | Kill the exec's process group (race-free, idempotent)     |
 
-`POST /api/sessions` accepts a typed `body.config` mirroring `SessionConfigSchema` in `backend/src/sessionConfig.ts`: `envVars` (typed entries with `plain` / `secret` discriminator), `repo` + `auth`, `ports[]` + `allowPrivilegedPorts`, `gitIdentity`, `dotfiles`, `agentSeed`, `postCreateCmd`, `postStartCmd`, `cpuLimit`, `memLimit`, `idleTtlSeconds`. Every field is optional; a bare `POST` (no `config`) creates a default session. With `ACP_AGENTS_ENABLED`, a top-level `acpAgent: {name, model?, runtime?, projectId?}` makes the session an ACP agent session (without the flag the field is refused with 400 `acp-agents-disabled`) — see [ACP_AGENTS.md](./ACP_AGENTS.md).
+`POST /api/sessions` accepts a typed `body.config` mirroring `SessionConfigSchema` in `backend/src/sessionConfig.ts`: `envVars` (typed entries with `plain` / `secret` discriminator), `repo` + `auth`, `ports[]` + `allowPrivilegedPorts`, `gitIdentity`, `dotfiles`, `agentSeed`, `postCreateCmd`, `postStartCmd`, `cpuLimit`, `memLimit`, `idleTtlSeconds`. Every field is optional; a bare `POST` (no `config`) creates a default session. A top-level `acpAgent: {name, model?, effort?, runtime?, projectId?}` makes the session an ACP agent session — see [ACP_AGENTS.md](./ACP_AGENTS.md).
 
 **What can change on an existing session.** Its id, container name (`st-<sid[:12]>`) and workspace path derive from the id, so none of these edits touches them:
 
@@ -58,14 +58,17 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | Name | `PATCH /api/sessions/:id {name}` | At once. Same rules as create (trimmed, 1–64 characters, not unique); operate tier (owner or admin). An ACP agent's `@name` is a separate identity and does not change |
 | External ref | `PATCH /api/sessions/:id {externalRef}` | At once (`null` clears) |
 | Exposed ports | `PATCH /api/sessions/:id/ports` | At once on a running session (a new port `< 1024` needs `allowPrivilegedPorts` from create) |
-| CPU / memory caps | `PATCH /api/admin/sessions/:id/resources` (admin) | At once (`docker update`) |
-| ACP agent: project, model | `PATCH /api/acp/agents/:name` | At once; the model is switched by the runner while the agent is idle |
+| CPU / memory / PIDs caps | `PATCH /api/admin/sessions/:id/resources` (admin) | At once (`docker update`), and persisted for the session's next container |
+| ACP agent: project, model, effort, slots, parallel conversations | `PATCH /api/acp/agents/:name` | At once; model and effort are switched by the runner while the agent is idle |
+| ACP agent: instructions (`~/.claude/CLAUDE.md`), skills | `GET`/`PUT /api/acp/agents/:name/instructions`, `/api/acp/agents/:name/skills` | Written inside the running container; instructions take effect from the next message of each topic ([ACP_AGENTS.md §2a](./ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a)) |
 | Environment variables | `PATCH /api/sessions/:id/env` | Stored at once; a container gets its environment when it is **created**, so a running or stopped container keeps the old one until it is re-created (soft delete + start) |
 | Image, repository, auth, hooks, dotfiles, agent seed | — | Fixed at creation; the image changes when the container is re-created (soft delete + start); the rest needs a new session |
 
 A `PATCH /api/sessions/:id` carrying both fields writes them in one statement; an invalid field fails the whole request with 400 and writes nothing, and an unknown key is a 400 too.
 
 The Git routes are strictly read-only (no stage / commit / checkout / push exists) and run git **inside the session container**, so they answer `409 {code:"session-not-running"}` for a stopped session. `status` returns `{repo:false, candidates:[…]}` (top-level dirs holding a `.git`) when `dir` isn't a repository, otherwise `{repo:true, root, branch, detached, head, upstream, ahead, behind, changes[], truncated}` where each change is `{area: staged|unstaged|untracked|conflict, status, xy, path, oldPath, additions, deletions, binary, restricted}`. `area` on `diff` selects index-vs-HEAD (`staged`), worktree-vs-index (`unstaged`/`conflict`) or worktree-vs-`/dev/null` (`untracked`); `dir` must be the `root` reported by `status`; `oldPath` is only a hint that lets git detect a rename — the names git itself reports are what is checked and diffed. Errors carry `code`: `timeout` (504), `unsafe-repository` (409, git's `safe.directory` refusal), `git-failed` (502), `outside-workspace` (403, `dir` reaches a repository through a symlink or a redirected worktree), `restricted` (403, a path git resolved for this diff is on the credential denylist), `not-a-single-file` (400, the pathspec is a directory or matches several entries). Concurrency: at most 2 git requests in flight per user and 8 per process (429 + `Retry-After`), a slot being held until the git process has ended — not until the client disconnects.
+
+**`?work=<id>`** on the Files and Git routes runs the operation on an ACP work's worktree (`<workspace>/.st/ctx/<id>`) instead of the workspace: the work must belong to this session's agent and not be `cleaned`, else the same 404 as a missing session (`backend/src/routes/workRoot.ts`).
 
 ## Templates (cookie-authed)
 
@@ -98,6 +101,20 @@ Cross-user observability + force-actions surfaced to the admin dashboard. All ro
 | DELETE | /api/admin/sessions/:id?hard=true | Force hard-delete (also purges workspace + drops the session's row)                             |
 | GET    | /api/admin/users                | Users list with quota overrides, effective quotas, and current usage (#202)                  |
 | PATCH  | /api/admin/users/:id/quotas     | Set per-user quota overrides; `null` clears back to the deployment default (#202)            |
+| PATCH  | /api/admin/sessions/:id/resources | `{cpuLimit?, memLimit?, pidsLimit?}` (at least one) — persist, then `docker update` the running container; 409 when memory can't shrink below current usage |
+
+## Push (cookie-authed)
+
+Web Push needs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (see `.env.example`); without them push is disabled. Endpoint checks: [SECURITY.md → Web Push endpoints](./SECURITY.md#web-push-endpoints-566).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET    | /api/push/vapid-key | `{key}` — the public key (404 when push is not configured) |
+| GET    | /api/push/status | `{enabled, subscribed}` |
+| POST   | /api/push/subscribe | Store the browser's subscription `{endpoint, keys: {p256dh, auth}}` (400 `endpoint-not-allowed`) |
+| DELETE | /api/push/subscribe | `{endpoint}` — delete the caller's own row (always 204) |
+| POST   | /api/push/preferences | `{endpoint}` — read the notice kinds THAT subscription receives |
+| PATCH  | /api/push/preferences | `{endpoint, question?, uncertain?, goal?, session?}` — change them (booleans, partial; 404 `subscription-not-found`) |
 
 ## Projects
 
@@ -116,14 +133,27 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 
 | Method | Path | Caller | Description |
 | ------ | ---- | ------ | ----------- |
-| GET    | /api/acp/agents | both | The owner's agents: `name`, `sessionId`, `runtime`, `model`, `projectId`, `running`, `pending`, `waitingInput`, `authRequired`, `loginMethods`, `runnerSeenAt` |
-| POST   | /api/acp/messages | both | `{to: "@name", body, projectId?, clientId?}` — stored before the 201 (200 `replayed` for a retried `clientId`). Errors: 400 `empty-body` / `unknown-recipient` / `not-in-project` / `self` / `bad-client-id`, 404 `project-not-found`, 409 `depth-limit` / `client-id-reused`, 413 `too-large` |
+| GET    | /api/acp/agents | both | The owner's agents with their state (`running`, `runningIn`, `queue` with `wait`, `waitingFor`, `heldBy`, `waitingInput`, `skills`, …) — [ACP_AGENTS.md → Agents' state](./ACP_AGENTS.md#agents-state) |
+| POST   | /api/acp/messages | both | `{to, body, conversationId?, team?, work?, task?, projectId?, clientId?, attachments?}` — stored before the 201 (200 `replayed` for a retried `clientId`). Errors include 400 `empty-body` / `unknown-recipient` / `not-in-project` / `self` / `bad-client-id`, 404 `project-not-found`, 409 `depth-limit` / `chain-budget` / `client-id-reused`, 413 `too-large` ([ACP_AGENTS.md §3](./ACP_AGENTS.md#3-messages)) |
 | GET    | /api/acp/messages[?agent=&before=] | both | Messages, newest page first returned oldest-first (an agent sees its own) |
 | GET    | /api/acp/messages/:id | both | One message with its result |
 | GET    | /api/acp/runtimes | person | `{default, available}` — installed adapter runtimes |
 | PATCH  | /api/acp/agents/:name | person | any of `{projectId \| null}` — join or leave a project; `{model}`, `{effort \| null}`; `{maxConcurrency}` 1–4; `{parallelConversations: boolean}` — conversations at once in the main checkout |
-| GET    | /api/acp/agents/:name/feed[?before=] | person | Individual Chat: messages (any scope), questions, activity |
-| GET    | /api/acp/projects/:pid/feed[?before=] | person | Project Chat: messages posted there, its agents, questions, activity |
+| GET    | /api/acp/conversations/:id/feed[?before= \| ?around= \| ?after=] | person | A topic: messages, its agents, questions, activity, saved ids |
+| GET    | /api/acp/agents/:name/feed[?before=] | person | The Archive's direct chat of an agent (messages with no topic, any scope) |
+| GET    | /api/acp/projects/:pid/feed[?before=] | person | The Archive's old Project Chat (messages posted there with no topic) |
+| *      | /api/acp/conversations… | person | Topics: create, list, rename, archive, read marks, mute, pin, delete, and their batches — [ACP_AGENTS.md §4b](./ACP_AGENTS.md#4b-conversations-v27) |
+| GET    | /api/acp/inbox | person | Pendientes: open questions, unreviewed interruptions, tasks awaiting review, unseen results |
+| POST   | /api/acp/messages/:id/review · /api/acp/messages/review | person | «Dar por revisada» one interruption, or a batch `{ids}` \| `{all: true}` |
+| *      | /api/acp/works… | both | `POST /works {agent, id, base?}`, `GET /works`, `POST /works/:id/close\|clean` — [ACP_AGENTS.md §3c](./ACP_AGENTS.md#3c-works-v26) |
+| *      | /api/acp/tasks… | both | `POST`/`GET /tasks`, `GET /tasks/summary`, `GET`/`PATCH /tasks/:id`, `POST /tasks/:id/links\|scope-approved`, `POST /tasks/:id/budget` (person) — [ACP_AGENTS.md §4c](./ACP_AGENTS.md#4c-tasks-v29) |
+| GET/PUT | /api/acp/agents/:name/instructions | person | The agent's `~/.claude/CLAUDE.md`; `PUT {content, baseHash}` (409 `stale`) — [ACP_AGENTS.md §2a](./ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a) |
+| GET/POST/DELETE | /api/acp/agents/:name/skills[/:skill] | person | List, read, install from a pinned GitHub commit (`dryRun` = the review), remove an own skill — §2a |
+| *      | /api/acp/projects/:pid/secrets[/:name] | person | Project secrets: list names, create, replace, delete — never a value ([ACP_AGENTS.md §4d](./ACP_AGENTS.md#4d-project-secrets-892-v34)) |
+| GET    | /api/acp/secrets · /api/acp/secrets/values[?only=] | agent | Names / values for `st secret`, only while a message of that session runs |
+| *      | /api/acp/shared… | both | Shared files: `POST /shared` (multipart; the person with `X-ST-Upload: 1`), `GET /shared/:id[/meta]`, the library `GET /projects/:pid/shared[/facets]`, `POST /projects/:pid/shared/delete\|restore\|purge`, `GET\|POST /projects/:pid/shared/collect` — [ACP_AGENTS.md §4e](./ACP_AGENTS.md#4e-shared-files-894-r-c-v35) |
+| *      | /api/acp/message-templates[/:id[/use]] | person | Message templates: list, create, edit, delete, count a use — [ACP_AGENTS.md §4g](./ACP_AGENTS.md#4g-message-templates-938-v42) |
+| GET    | /api/acp/metrics?window=24h\|7d\|30d[&project=][&tz=] | person | Per-agent metrics over finished messages — [ACP_AGENTS.md §3](./ACP_AGENTS.md#3-messages) |
 | POST   | /api/acp/messages/:id/cancel | both | `{group?}` — a message that still waits; an agent: its own request. 409 `not-pending` / `not-cancellable` with its state ([ACP_AGENTS.md §3a](./ACP_AGENTS.md)) |
 | POST   | /api/acp/messages/:id/edit | person | `{body, group?}` — the text of the person's message that still waits and had no attempt; 409 `not-pending` / `not-editable` |
 | POST   | /api/acp/messages/:id/requeue | person | `uncertain` → `pending` (409 `not-uncertain`) |
@@ -131,7 +161,7 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | POST   | /api/acp/questions/:id/answer | person | `{action: accept\|decline\|cancel, content?}` — once (409 `not-open`) |
 | GET    | /api/acp/search?q=[&projectId=][&archived=1][&type=&cursor=&limit=] | person | Grouped search (topics, tasks, messages, files) with ranges on the original text — [ACP_AGENTS.md §4f](./ACP_AGENTS.md#4f-search-saved-messages-pinned-topics-147-v40) |
 | PUT/DELETE | /api/acp/messages/:id/saved | person | Save / unsave a message; `GET /api/acp/saved`; `POST /api/acp/conversations/:id/pin\|unpin`; `GET /api/acp/conversations/:id/search` — §4f |
-| *      | /api/acp/runner/… | runner | Runner protocol (the runner's own token; a session's gets 403, and the runner's gets 403 anywhere else) — internal: `running`, `claim`, `system-message`, `messages/:id/result`, `messages/:id/release`, `auth-methods`, `questions`, `questions/:id`, `questions/:id/{delivered,withdrawn}`, `questions-orphan`, `activity` |
+| *      | /api/acp/runner/… | runner | Runner protocol (the runner's own token; a session's gets 403, and the runner's gets 403 anywhere else) — internal: `running`, `claim`, `messages/:id/interrupted`, `messages/:id/result`, `messages/:id/release`, `model`, `effort`, `skills`, `auth-methods`, `questions`, `questions/:id`, `questions/:id/{delivered,withdrawn}`, `questions-orphan`, `activity` |
 
 ## WebSocket
 
@@ -146,6 +176,7 @@ wss://host/ws/acp                                  # ACP messages, questions and
 **Terminal — Client → Server:** `input`, `resize`
 **Terminal — Server → Client:** `output`, `status`, `error`
 **Bootstrap — Server → Client:** `output`, `done`, `fail`, `error`
+**ACP — Server → Client:** `hello` first, then every message row, question, activity batch, agents change, topic (`conversation`), `task`, `saved` and `deleted` frame of the owner. Nothing is replayed: a client reloads its page over REST on every (re)connect.
 
 ## Port-exposure dispatcher
 

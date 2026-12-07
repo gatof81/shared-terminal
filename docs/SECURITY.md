@@ -423,8 +423,9 @@ Always available; a session is an agent only when created with `acpAgent`
   subkey of `SECRETS_ENCRYPTION_KEY`; they are never stored and are recomputed on launch. They tell an
   agent's own executions apart so that a send is not attributed to the wrong one; they are not a boundary between
   them: everything in the container runs as one user. Together they authorize only the
-  `/api/acp` surface for that owner's agents: sending and reading the owner's agent messages and the
-  runner protocol — no session, file, exec or admin route, no project feed, and it cannot answer a
+  `/api/acp` surface for that owner's agents: sending and reading the owner's agent messages, the
+  works and tasks of the agent's project, shared files (§4e of ACP_AGENTS.md), its project's secret
+  values while a message of it runs (below) and the runner protocol — no session, file, exec or admin route, no project feed, and it cannot answer a
   question addressed to the person or start a login. Anything running in the container (the
   agent, a dependency it installs) can read them from the processes' environment, so treat an agent
   session as able to message every agent of the same owner. Rotating `SECRETS_ENCRYPTION_KEY`
@@ -432,17 +433,26 @@ Always available; a session is an agent only when created with `acpAgent`
 - **Runtime mount.** The runner and adapters are bound read-only at `/opt/st-acp`; an agent cannot
   modify the code that drives it or other agents' runtime. Adapter versions are pinned by directory;
   installing one runs `npm install` of that exact version on the host's workspace volume.
-- **Message content** is stored in the database (`agent_messages`, and the questions and answers in
-  `agent_questions`) in clear text, like session metadata, and is included in backups. Do not send
+- **Message content** is stored in the database (`agent_messages` and its search index
+  `agent_messages_fts`, and the questions and answers in `agent_questions`) in clear text, like session metadata, and is included in backups. Do not send
   secrets in messages or answers.
-- **Scope is decided by the server.** A person chooses whether a message is direct or posted in a
-  project; an agent never does (its requests inherit the scope of the message it is working on), so
+- **Scope is decided by the server.** A person chooses where a message goes (the web UI posts in a
+  project's topic); an agent never chooses scope or topic (its requests inherit them from the message
+  it is working on), so
   an agent cannot move a private exchange into a project's chat. Live events (`/ws/acp`) go only to
   the owner's own sockets.
-- **Login from Chat** (*Conectar cuenta*) runs, in a Terminal tab of that agent's session, a command
+- **Login from «Ajustes del agente»** (*Conectar cuenta*) runs, in a Terminal tab of that agent's session, a command
   the adapter advertised. The backend accepts only a program under `/opt/st-acp` or `/usr/(local/)bin`
   with arguments from a plain alphabet (no shell syntax), and only the owner can start it. The
   credentials land in that session's own `~/.claude`.
+- **Instructions and skills from the UI** (#938, owner only; ACP_AGENTS.md §2a). Both are read and
+  written inside the agent's running container as `developer` by fixed scripts, never on the host.
+  A skill is installed only from `https://github.com/<owner>/<repo>` at a 40-hex commit, by a partial
+  fetch with hooks and submodules off and nothing of the repository run; a symlink or submodule in the
+  folder refuses it whole, and an existing skill is never replaced. `include: "text"` copies only
+  `.md` and images and refuses a `SKILL.md` that runs commands when it loads; `include: "all"` copies
+  scripts too, and an installed script then runs with the agent's `bypassPermissions` — installing one
+  is trusting that commit's code. An agent's credential gets 403 on these routes.
 - **Network.** Runners reach the backend over `SESSIONS_NETWORK`; the backend authenticates them by
   token, not by source address.
 
