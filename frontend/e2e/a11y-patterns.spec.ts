@@ -335,8 +335,10 @@ test.describe("accessibility contract per pattern: the composer (A11Y-13, A11Y-1
 
 		await input.fill("@arq segunda");
 		await send.click();
-		// One sentence for this send (the topic's recipients may join @arq).
-		await expect(said).toHaveText(/^Enviado a (@\w+, )*@arq$/);
+		// One sentence for this send, naming @arq (the topic's recipients may
+		// join it, in any order).
+		await expect(said).toHaveText(/^Enviado a @\w+(, @\w+)*$/);
+		await expect(said).toContainText("@arq");
 		// The same region, its text replaced: no new region, no second line.
 		await expect(said).toHaveCount(1);
 		await expect(said).toHaveAttribute("data-e2e-before", "");
