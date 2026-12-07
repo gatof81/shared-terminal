@@ -298,20 +298,32 @@ export class AcpWorks {
 			});
 	}
 
-	/** Messages of the work that are still to run or running (ids). */
+	/**
+	 * Messages of the work that are still to run or running (ids), and the
+	 * work's requests to other agents not finished yet: their answer (the
+	 * reply trigger's, or the unfinished notice) comes back INTO the work
+	 * (`from_context`), so closing before it lands would leave that answer
+	 * pending in a closed work — run in a worktree that may be gone, or
+	 * failed, i.e. lost (E5 #201).
+	 */
 	private async busy(w: WorkRow): Promise<number[]> {
 		const r = await dbQuery<{ id: number }>(
 			`SELECT m.id FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id
-			 WHERE m.owner_user_id = ? AND a.agent_id = ? AND m.context = ? AND m.state IN ('pending', 'running') ORDER BY m.id`,
+			 WHERE m.owner_user_id = ?1 AND a.agent_id = ?2 AND m.context = ?3 AND m.state IN ('pending', 'running')
+			 UNION
+			 SELECT m.id FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.from_id
+			 WHERE m.owner_user_id = ?1 AND a.agent_id = ?2 AND m.from_context = ?3 AND m.kind = 'request' AND m.state IN ('pending', 'running')
+			 ORDER BY 1`,
 			[w.owner_user_id, w.agent_id, w.id],
 		);
 		return r.results.map((x) => x.id);
 	}
 
 	/**
-	 * active → closed: no message of it pending or running (checked in the
-	 * UPDATE itself). From then on nothing more is sent into it; nothing is
-	 * removed. No reopening.
+	 * active → closed: no message of it pending or running, and no request
+	 * sent from it still unanswered (`busy`; checked in the UPDATE itself).
+	 * From then on nothing more is sent into it; nothing is removed. No
+	 * reopening.
 	 */
 	async close(w: WorkRow): Promise<WorkRow> {
 		const r = await dbQuery<WorkRow>(
@@ -319,6 +331,8 @@ export class AcpWorks {
 			 WHERE owner_user_id = ?1 AND id = ?2 AND state = 'active'
 				AND NOT EXISTS (SELECT 1 FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id
 					WHERE m.owner_user_id = ?1 AND a.agent_id = ?3 AND m.context = ?2 AND m.state IN ('pending', 'running'))
+				AND NOT EXISTS (SELECT 1 FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.from_id
+					WHERE m.owner_user_id = ?1 AND a.agent_id = ?3 AND m.from_context = ?2 AND m.kind = 'request' AND m.state IN ('pending', 'running'))
 			 RETURNING *`,
 			[w.owner_user_id, w.id, w.agent_id],
 		);

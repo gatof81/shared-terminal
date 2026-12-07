@@ -526,8 +526,10 @@ createInterface({ input: adapter.stdout }).on("line", (line) => {
 adapter.on("exit", (code, signal) => {
 	log(`adapter exited (${code ?? signal})`);
 	for (const p of pending.values()) p.reject(new Error("adapter exited"));
-	// Whatever the current message was doing is unknown; the shell loop restarts us.
-	if (current) current.settle({ state: "uncertain", note: `adapter exited (${code ?? signal})` }, true);
+	// Whatever the current message was doing is unknown: it is left `running`
+	// and the shell loop restarts us, so the restart's recovery judges it
+	// (`uncertain` + the report that closes the orphan turn) — E5 #201.
+	if (current) current.abandon(`adapter exited (${code ?? signal})`);
 	else process.exit(1);
 });
 
@@ -851,6 +853,24 @@ async function run(sessionId, msg) {
 				log(`message #${msg.id}: back to pending (${note})`);
 				resolve();
 			},
+			// The turn was cut mid-way (the adapter or the Claude process under it
+			// died): what it did is unknown. Settling it `uncertain` here would
+			// leave the orphan turn the resumed session opens to be closed by
+			// whatever message comes next — which could redo the interrupted work
+			// under another request. So nothing is settled: the message stays
+			// `running`, the line below gives the restart's judgement its note,
+			// and the runner exits; its loop starts a new one, whose recovery
+			// writes `uncertain` and sends the report in this message's session
+			// (E5 #201, the same path as a runner killed mid-turn).
+			abandon(note) {
+				if (current?.msg !== msg) return;
+				clearTimeout(current.timer);
+				clearTimeout(current.bgTimer);
+				record({ abandoned: note });
+				current = null;
+				log(`message #${msg.id}: ${note}; left running for the restart's recovery`);
+				process.exit(1);
+			},
 			async settle(s, exitAfter = false) {
 				if (current?.msg !== msg) return;
 				clearTimeout(current.timer);
@@ -919,7 +939,7 @@ async function run(sessionId, msg) {
 						note: `la sesión ACP tampoco estaba tras reabrirla: ${err.message}`,
 					});
 				}
-				current.settle({ state: "uncertain", note: `prompt error: ${err.message}` });
+				current.abandon(`prompt error: ${err.message}`);
 			});
 	});
 }
@@ -1005,7 +1025,8 @@ async function judgeInterrupted(msg) {
 		if (u?.sessionUpdate === "async_task_state_update" && TERMINAL.has(u.state)) open.delete(u.asyncTaskId);
 	}
 	const answered = attempt.some((l) => l.promptResult);
-	return `runner restarted: ${answered ? "turn answered" : "turn in progress"}${open.size ? `; background open at the time: ${[...open].map(([id, t]) => `${id}(${t})`).join(" ")}` : ""}`;
+	const cut = attempt.findLast((l) => l.abandoned)?.abandoned;
+	return `runner restarted: ${cut ?? (answered ? "turn answered" : "turn in progress")}${open.size ? `; background open at the time: ${[...open].map(([id, t]) => `${id}(${t})`).join(" ")}` : ""}`;
 }
 
 // The controlled continuation of an uncertain run: one message from Shared
@@ -1017,6 +1038,14 @@ async function judgeInterrupted(msg) {
 async function recover(msg, questionsOrphaned) {
 	const note = await judgeInterrupted(msg);
 	if (note === null) return;
+	// The report itself was cut: it is `uncertain`, with no report of the
+	// report — one that keeps failing (a prompt error, an adapter that dies on
+	// it) would otherwise chain reports for ever, a restart each.
+	if (msg.recovery_of !== null && msg.recovery_of !== undefined) {
+		await api("POST", `/runner/messages/${msg.id}/result`, { state: "uncertain", note });
+		log(`report #${msg.id} interrupted (${note}): uncertain, no new report`);
+		return;
+	}
 	const body = [
 		"[st-recovery] El runner de Shared Terminal se reinició.",
 		`Tu ejecución del mensaje #${msg.id} quedó interrumpida (${note}) y quedó registrada como incierta; no se va a reenviar.`,

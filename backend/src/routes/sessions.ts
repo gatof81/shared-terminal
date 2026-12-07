@@ -885,6 +885,15 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 					res.locals.skipIdleBump = true;
 					idleSweeper?.forget(req.params.id);
 				}
+				// Other agents' requests to an agent's session end with a notice
+				// (acp/agents.ts onTerminated) — on every delete, like kill(): it is
+				// idempotent, so a retried delete finishes one a failure cut short.
+				// Best-effort: never blocks the delete.
+				await ctx.acp
+					?.onTerminated(req.params.id)
+					.catch((err) =>
+						logger.warn(`[acp] terminate cleanup for ${req.params.id}: ${(err as Error).message}`),
+					);
 
 				if (hard) {
 					// Wipe workspace files, then drop the row. The row is the

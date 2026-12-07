@@ -72,7 +72,8 @@ El responsable de una historia o épica **la coordina dentro de su subárbol**: 
 
 - Si una tarea espera a otra: `st task link <id> dep <otra>` (= «bloqueada por»; el backend rechaza un ciclo). No la delegues hasta que la otra esté lista (o delegala diciendo explícitamente qué puede adelantar). Una dependencia cerrada como «no se hace» o duplicada cuenta como resuelta.
 - Dos elementos que conviene leer juntos sin que uno espere al otro: `st task link <id> relates <otro>`.
-- Si espera algo que el sistema no recibe (un CI, un deploy, una respuesta de afuera, una decisión de la persona): `st task link <id> external "<qué>"` o `st task block <id> "<motivo>"`. Se muestra como espera; no inventes progreso ni lo des por llegado.
+- Cuando quedás esperando un CI o un merge de GitHub, **declaralo con `st wait`** en vez de dejarlo solo en texto: `st wait pr <n> checks` (los checks del PR sobre su último commit), `st wait pr <n> merged`, `st wait run <id>`, o al enlazar el PR `st task link <id> pr <n> --wait checks|merged`. Queda visible en el tablero como motivo de espera. **Leé la salida**: dice si el proyecto ENTREGA el resultado o SOLO LO REGISTRA. Si solo registra («nadie te va a avisar»), seguí como hasta ahora: no te quedes esperando un aviso que no llega; verificá vos (`gh pr checks`) cuando lo necesites.
+- Si espera algo que el sistema no recibe (un deploy, una respuesta de afuera, una decisión de la persona): `st task link <id> external "<qué>"` o `st task block <id> "<motivo>"`. Se muestra como espera; no inventes progreso ni lo des por llegado.
 
 ## 5. Recibir resultados
 
