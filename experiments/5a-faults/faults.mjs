@@ -581,6 +581,72 @@ async function workCreating(variant) {
 	check("…and a message runs in it", m.state === "done" && (m.result_text ?? "").includes(`trabajo ${id}`), short(m.result_text));
 }
 
+// F15: soft delete of @b (DELETE /sessions/:id) while it runs a request of @a in C1, with
+// another request of @a pending and a message of the person pending in C1; then /start.
+// Expected (#1021): the pending request of @a ends `failed` with ONE unfinished notice;
+// the running one STAYS running with ONE `unfinished:uncertain` notice to @a now; the
+// person's message stays pending. After /start: the running one is `uncertain` with its
+// report (`recovery_of`) in C1, before any other message of C1 starts; no second notice.
+async function softDelete() {
+	SCEN = "soft-delete";
+	const ask = await send(A, `consultá a @${B}: esperá 30`, { conv: C1 });
+	const req = await waitFor(async () => (await msgsOf(B)).messages.find((x) => x.from_id === A && x.kind === "request" && x.id > ask.id), 60_000, 300);
+	check("@a's request to @b exists", !!req, req && `#${req.id}`);
+	SENT.push(req.id);
+	await waitTurnStarted(B, req.id);
+	const ask2 = await send(A, `consultá a @${B}: segundo pedido`, { conv: C2 });
+	const req2 = await waitFor(async () => (await msgsOf(B)).messages.find((x) => x.from_id === A && x.kind === "request" && x.id > ask2.id), 60_000, 300);
+	check("…and a second request of @a to @b, pending", req2?.state === "pending", req2 && `#${req2.id} ${req2.state}`);
+	const own = await send(B, "de la persona en C1", { conv: C1 });
+	await waitMsg(ask.id);
+	await waitMsg(ask2.id);
+	const del = await api("DELETE", `/api/sessions/${SIDS[B]}`);
+	check("soft delete of @b's session", del.status < 300, String(del.status));
+	// Every reply to the request: a settled notice loses its `note` (the settle writes its own).
+	const notices = (id) => db("SELECT id, note, state FROM agent_messages WHERE reply_to = ? AND kind = 'reply'", id);
+	const after = db("SELECT id, state FROM agent_messages WHERE id IN (?, ?, ?) ORDER BY id", req.id, req2.id, own.id);
+	check(
+		"right after: running one still running, pending request failed, the person's message pending",
+		after.map((r) => r.state).join(",") === "running,failed,pending",
+		JSON.stringify(after),
+	);
+	const n1 = notices(req.id);
+	const n2 = notices(req2.id);
+	check("…@a told now: one unfinished:uncertain for the running one", n1.length === 1 && n1[0].note === "unfinished:uncertain", JSON.stringify(n1));
+	check("…and one unfinished:failed for the pending one", n2.length === 1 && n2[0].note === "unfinished:failed", JSON.stringify(n2));
+	// The usual order: @a has handled both notices long before the person starts @b again.
+	const handled = await waitFor(async () => {
+		const n = [...notices(req.id), ...notices(req2.id)];
+		return n.length === 2 && n.every((x) => x.state === "done") ? n : null;
+	}, 60_000);
+	check("@a handled both notices before the /start", !!handled, JSON.stringify(handled ?? [...notices(req.id), ...notices(req2.id)]));
+	const t = Date.now();
+	const st = await api("POST", `/api/sessions/${SIDS[B]}/start`);
+	check("/start of @b's session", st.status < 300, String(st.status));
+	check("@b's runner back", !!(await runnerFresh(B, t)));
+	const [r] = await audit([req.id], { uncertain: [req.id], name: SCEN });
+	const rep = db("SELECT id, conversation_id, started_at FROM agent_messages WHERE recovery_of = ?", req.id)[0];
+	const ownDone = await waitMsg(own.id);
+	const firstAfter = db(
+		"SELECT id, started_at FROM agent_messages WHERE to_id = ? AND conversation_id = ? AND started_at >= ? AND id <> ? ORDER BY started_at LIMIT 1",
+		B,
+		C1,
+		rep?.started_at ?? "",
+		req.id,
+	)[0];
+	check(
+		"the report runs in C1 before any other message of C1",
+		!!rep && rep.conversation_id === C1 && firstAfter?.id === rep.id && Date.parse(ownDone.started_at) > Date.parse(rep.started_at),
+		`report #${rep?.id} ${rep?.started_at}; the person's #${own.id} ${ownDone.started_at} (${ownDone.state})`,
+	);
+	await sleep(5_000);
+	const n1b = notices(req.id);
+	check("no second notice after the recovery (one reply to the request in all)", n1b.length === 1, JSON.stringify(n1b));
+	check("the person's message ran once after the restart", ownDone.state === "done" && promptsOf(SIDS[B], own.id) === 1, `${ownDone.state} prompts ${promptsOf(SIDS[B], own.id)}`);
+	await quietState(SCEN, [A, B]);
+	return r;
+}
+
 const ALL = {
 	"backend-sigterm": () => backendDies("sigterm"),
 	"backend-sigkill": () => backendDies("sigkill"),
@@ -597,6 +663,7 @@ const ALL = {
 	"question-runner": () => question("runner"),
 	"work-creating-a": () => workCreating("a"),
 	"work-creating-b": () => workCreating("b"),
+	"soft-delete": softDelete,
 };
 
 async function main() {
