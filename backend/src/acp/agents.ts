@@ -207,6 +207,8 @@ export interface MessageRow {
 	edited_at: string | null;
 	/** Token usage the adapter reported for the run (v38, `usage.ts`); NULL = none reported. */
 	usage_json: string | null;
+	/** Times the person requeued it after an interruption (v43). */
+	requeues: number;
 }
 
 /**
@@ -1627,7 +1629,7 @@ export class AcpAgents {
 	 */
 	async requeue(ownerUserId: string, id: number): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
-			"UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL, usage_json = NULL WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *",
+			"UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL, usage_json = NULL, requeues = requeues + 1 WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *",
 			[id, ownerUserId],
 		);
 		return this.published(r.results[0]);
