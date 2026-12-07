@@ -7,6 +7,7 @@
 //   st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   st send --task <id>
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
+//   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait list   st wait cancel <id>
 import { spawn } from "node:child_process";
 import { mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -19,7 +20,9 @@ const headers = { authorization: `Bearer ${process.env.ST_TOKEN ?? ""}`, "conten
 // Module constants go ABOVE the command dispatch: the hoisted functions below
 // it run during the dispatch, and a `const` they read further down is still in
 // its temporal dead zone (once: `st task show` of a task with activity died).
-const ACTIVITY = { running: "en curso", queued: "en cola", uncertain: "interrumpido sin revisar", waitOwner: "pregunta abierta a la persona", work: "trabajo activo" };
+const ACTIVITY = { running: "en curso", queued: "en cola", uncertain: "interrumpido sin revisar", waitOwner: "pregunta abierta a la persona", work: "trabajo activo", externalWait: "espera externa" };
+// What an external wait waits for (st wait), as its line says it.
+const WAIT_KIND = { "pr-checks": "checks del PR", "pr-merged": "merge del PR", run: "corrida", deploy: "deploy de" };
 // The backend's refusals, said in a line: the code's meaning and the details it sent.
 const REASONS = {
 	"unknown-recipient": "no hay un agente con ese nombre",
@@ -75,6 +78,14 @@ const REASONS = {
 	"content-missing": "el contenido de ese compartido no está en el almacén",
 	"rate-limited": "demasiados pedidos seguidos: esperá un minuto",
 	"task-budget": "la tarea usó su presupuesto de pedidos entre agentes: no se envió nada; informá el estado y esperá a la persona",
+	"no-repo": "el proyecto no tiene un repo de GitHub configurado (lo fija la persona en Ajustes)",
+	"too-many-waits": "ya tenés el máximo de esperas abiertas: cancelá alguna (st wait cancel <id>)",
+	"task-closed": "la tarea ya está terminada: no se espera nada para ella",
+	"bad-wait-kind": "tipo de espera inválido",
+	"bad-wait-ref": "referencia inválida (un número de PR o de corrida, o un sha completo de 40 caracteres)",
+	"bad-wait": "--wait acepta checks o merged, y solo en un enlace pr con número",
+	"wait-not-found": "no hay una espera tuya con ese id",
+	"wait-not-open": "esa espera ya no está abierta",
 };
 
 async function call(method, path, body) {
@@ -112,7 +123,7 @@ function option(list, name) {
 }
 function usage() {
 	console.error(
-		'uso: st send @agente [--work <id>] [--task <id>] "texto" | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
+		'uso: st send @agente [--work <id>] [--task <id>] "texto" | st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id> | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
 	);
 	process.exit(2);
 }
@@ -170,6 +181,8 @@ if (cmd === "send") {
 	await secretRun(args.slice(1));
 } else if (cmd === "task") {
 	await task(args);
+} else if (cmd === "wait") {
+	await wait(args);
 } else if (cmd === "share") {
 	await share(args);
 } else if (cmd === "shared" && args[0] === "get" && /^\d+$/.test(args[1] ?? "") && args.length <= 3) {
@@ -220,6 +233,7 @@ function taskUsage() {
   st task prio <id> low|normal|high                 (el coordinador)
   st task block <id> "motivo" | st task unblock <id> (el responsable)
   st task link <id> work|pr|dep|external <ref>
+  st task link <id> pr <n> --wait checks|merged     (además declara la espera, para esta tarea)
   st task done <id>                                 (el reviewer o el coordinador; nunca el responsable)
   st task handoff <id> @agente                      (el coordinador pasa el objetivo)
   st task scope-approved <id> [--question <id> | --message <id>]  (también: approve; el coordinador declara el alcance aprobado, por la pregunta que la persona respondió o por un mensaje suyo; queda su texto)
@@ -329,12 +343,15 @@ async function task(list) {
 		console.log(`${r.recorded ? "registrado" : "ya estaba registrado"}: alcance aprobado del objetivo #${id}${r.question ? ` (pregunta #${r.question})` : r.message ? ` (mensaje #${r.message})` : ""}`);
 	}
 	else if (sub === "link" && rest1[1] && rest1[2]) {
+		const [waitOn, r] = option(rest1, "--wait");
 		const t = await call("POST", `/tasks/${encodeURIComponent(id)}/links`, {
 			version: await versionOf(),
-			kind: rest1[1],
-			ref: rest1.slice(2).join(" "),
+			kind: r[1],
+			ref: r.slice(2).join(" "),
+			...(waitOn ? { wait: waitOn } : {}),
 		});
 		console.log(taskLine(t));
+		if (t.wait) console.log(`${t.waitExisting ? "ya estaba declarada: " : ""}${waitLine(t.wait)}`);
 	} else taskUsage();
 }
 
@@ -439,4 +456,36 @@ async function secretRun(list) {
 			process.kill(process.pid, signal);
 		} else process.exit(code ?? 1);
 	});
+}
+
+// ── st wait ───────────────────────────────────────────────────────────────
+// What this session waits for outside (GitHub state), declared while a message
+// of it runs: the wait takes that message's work/conversation, task and root.
+// The backend reads the state; nothing is polled from here.
+function waitLine(w) {
+	const what = `${WAIT_KIND[w.kind] ?? w.kind} ${w.kind === "deploy" ? w.ref.slice(0, 12) : `#${w.ref}`}`;
+	const seen = w.observed ? ` · visto: ${JSON.stringify(w.observed)}` : "";
+	const end = w.state === "open" ? "abierta" : w.state === "cancelled" ? `cancelada (${w.reason})` : `resuelta: ${w.outcome}${w.deliveryNote ? ` · ${w.deliveryNote}` : ""}`;
+	return `espera #${w.id} · ${what} · ${end}${w.taskId ? ` · tarea #${w.taskId}` : ""}${w.work ? ` · trabajo ${w.work}` : ""}${seen}`;
+}
+async function wait(list) {
+	const [sub, a, b] = list;
+	let body = null;
+	if (sub === "pr" && /^\d+$/.test(a ?? "") && (b === "checks" || b === "merged") && list.length === 3) body = { kind: `pr-${b}`, ref: a };
+	else if (sub === "run" && /^\d+$/.test(a ?? "") && list.length === 2) body = { kind: "run", ref: a };
+	else if (sub === "deploy" && a && list.length === 2) body = { kind: "deploy", ref: a };
+	else if (sub === "list" && list.length === 1) {
+		const all = await call("GET", "/waits");
+		if (!all.length) console.log("no tenés esperas");
+		for (const w of all) console.log(waitLine(w));
+		return;
+	} else if (sub === "cancel" && /^#?\d+$/.test(a ?? "") && list.length === 2) {
+		console.log(waitLine(await call("POST", `/waits/${a.replace("#", "")}/cancel`)));
+		return;
+	} else {
+		console.error("uso: st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id>");
+		process.exit(2);
+	}
+	const w = await call("POST", "/waits", body);
+	console.log(`${w.existing ? "ya estaba declarada: " : ""}${waitLine(w)}`);
 }

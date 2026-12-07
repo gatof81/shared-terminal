@@ -462,6 +462,9 @@ Per-project secrets for ACP agents (docs/ACP_AGENTS.md §4d): credentials the pe
 project's settings and every agent of the project uses by name with `st secret run`, in a container
 that is already running, without the value passing through the chat or the model.
 
+`ST_GITHUB_TOKEN` is reserved: the backend reads it for the external waits (docs/ACP_AGENTS.md §4h)
+and no agent receives it by any route (`st secret list` / `st secret run`, `--only` included).
+
 **What it protects (accidental exposure).**
 
 - At rest, `project_secrets` holds AES-256-GCM ciphertext (`secrets.ts`, `SECRETS_ENCRYPTION_KEY`);

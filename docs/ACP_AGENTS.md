@@ -814,6 +814,9 @@ running, without the value passing through the chat, the model or the database i
 
 - Names: `^[A-Z][A-Z0-9_]{0,63}$`, and not one `envVarValidation.ts` refuses (`PATH`, `LD_*`,
   `NODE_OPTIONS`…) nor `ST_*` (`st`'s own environment): `400 invalid-name` / `reserved-name`. Values: 1–4096 chars, no NUL.
+- **Reserved names** (`RESERVED_SECRETS`): `ST_GITHUB_TOKEN` — the backend's own (§4h). The person
+  creates it like any other; no agent ever gets it: not in `GET /secrets`, not in `/secrets/values`,
+  and `?only=ST_GITHUB_TOKEN` is the same `404 secret-not-found` as a missing name. Still redacted.
 - Archiving the project deletes its secrets in the same statement (trigger `trg_project_secrets_archive`): an
   archived project is out of reach of every route, and no agent can read them afterwards.
 - At rest: AES-256-GCM by `secrets.ts` (`SECRETS_ENCRYPTION_KEY`); the database and its backups carry
@@ -883,6 +886,55 @@ The person's reusable texts for the composer (`acp/messageTemplates.ts`). Owner 
 - `POST /message-templates {name, body, projectId?}` → 201. `PATCH /message-templates/:id {name?, body?, projectId?}`. `DELETE /message-templates/:id` → 204. `POST /message-templates/:id/use` → `{uses}` (one insertion from the composer).
 - Name trimmed, 1–60 characters, one line, unique per owner and scope (409 `name-taken`); body 1–8000 characters; a project must be the owner's and live (404 `project-not-found`); 100 per owner (409 `limit-reached`), decided in the INSERT. A template whose project was archived stays (`projectArchived: true`) and keeps its scope when edited.
 - No variables: `‹…›` is plain text the composer selects.
+
+## 4h. External waits — GitHub state (Stage 5B, #1019 spec v1, v43)
+
+An agent declares what it waits for outside; the backend reads GitHub's STATE (polling, no webhooks)
+for those waits only (`acp/externalWaits.ts`). **5B delivers nothing**: a result is recorded.
+
+- **Project:** `projects.repo` (`owner/name`, set by the person), `projects.automation` `off` (default)
+  | `observe` | `active` (refused, `409 automation-unavailable`, until 5C), and the read state
+  `read_state` `ok` | `unreadable` + `read_reason` (`no-repo`, `no-token`, `token-rejected (401|403)`,
+  `forbidden`, `repo-not-found`). The token is the project secret `ST_GITHUB_TOKEN` (§4d): fine-grained,
+  one repo, read-only — Metadata, Contents, Pull requests, Checks, Commit statuses, Actions.
+- **Declare** (an agent session, while a message of it runs — `409 execution-ended`; the agent's live
+  project must have a repo — `409 no-repo`): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
+  `pr-merged` (a PR number), `run` (a workflow run id), `deploy` (a 40-char sha) — `st wait pr <n>
+  checks|merged`, `st wait run <id>`, `st wait deploy <sha>`; or with a task link: `POST
+  /tasks/:id/links {kind: "pr", ref: <n>, wait: checks|merged}` (`st task link <id> pr <n> --wait …`;
+  a link without `wait` creates no wait). The wait takes the message's agent, session key (work /
+  conversation), task (the link's, with `--wait`) and chain root. Idempotent per (agent, kind, ref,
+  task) while open (`200 existing`); 10 open per agent (`409 too-many-waits`); a done task is `409
+  task-closed`. `GET /waits` (the agent's, newest 50), `POST /waits/:id/cancel` (its agent, or the
+  person — the only thing the person does to a wait).
+- **Reader** (`WaitReader`, every 60 s): expires waits past 24 h (`timeout`, every mode, no read);
+  then each live project not `off` with open waits, serially: PRs by one GraphQL query (head, merged,
+  the head's rollup with `isRequired`), the base's required checks by REST `branches/<b>` +
+  `rules/branches/<b>` (no admin), runs by REST `actions/runs/<id>`; REST is conditional (ETag, a 304
+  costs no quota; the cache is memory only). Below 500 requests left the project is skipped until the
+  reset. A network error is recorded on the wait (`reason: read-error: …`) and retried next round; a
+  rejected token makes the project `unreadable` and leaves the waits open. `deploy` is not evaluated
+  in 5B (5C, at boot); it can only expire.
+- **«checks»:** done when every required check (protection + rulesets + `isRequired`) reported on the
+  CURRENT head AND nothing on the head (check or status) is pending — a non-required e2e still running
+  keeps it open. `success` only when nothing failed, required or not; else `failure` with the list
+  (name, required, conclusion, url). A PR closed unmerged ⇒ `closed`. A new head is recorded
+  (`head-changed`, with the old head's last evaluation) and the wait follows the new one.
+  **merged:** `success` with the merge commit, or `closed`. **run:** completed ⇒ `success`
+  (success/neutral/skipped) or `failure`.
+- **Tables:** `external_waits` (state `open` → `resolved` with `outcome` success | failure | closed |
+  timeout, or `cancelled` with `reason`; `delivery` `suppressed` in 5B with `delivery_note` «modo
+  observación: se habría entregado a @x») and `external_wait_events` (append-only, written only by
+  triggers: declared, observed — the reader's summary changed —, head-changed, resolved, cancelled).
+  Triggers cancel the open waits of a task marked done, a work leaving active, an archived project, a
+  changed repo, an agent deleted or moved to another project.
+- **Reads:** `GET /projects/:pid/automation[?before=]` (person: mode, repo, read state, open waits, the
+  record — 30 days, 200 a page, `nextBefore`); `PATCH /projects/:pid/automation {automation?: off|observe,
+  repo?: "owner/name"|null}`; the board's `activity[]` gets `externalWait` (`wait: {id, kind, ref,
+  headSha, observed}`); `GET /agents` carries `externalWaits` (open ones); `/ws/acp` pushes `{type:
+  "wait", projectId, wait?}` (no `wait`: the project's mode, repo or read state changed); `GET /inbox`
+  carries `automation: {unreadable: [{projectId, reason, since}], held: []}` and `totals.automation`,
+  not counted in `count` until Pendientes renders them.
 
 ## 4e. Shared files (#894 R-C, v35)
 

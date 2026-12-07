@@ -150,7 +150,9 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | GET/PUT | /api/acp/agents/:name/instructions | person | The agent's `~/.claude/CLAUDE.md`; `PUT {content, baseHash}` (409 `stale`) — [ACP_AGENTS.md §2a](./ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a) |
 | GET/POST/DELETE | /api/acp/agents/:name/skills[/:skill] | person | List, read, install from a pinned GitHub commit (`dryRun` = the review), remove an own skill — §2a |
 | *      | /api/acp/projects/:pid/secrets[/:name] | person | Project secrets: list names, create, replace, delete — never a value ([ACP_AGENTS.md §4d](./ACP_AGENTS.md#4d-project-secrets-892-v34)) |
-| GET    | /api/acp/secrets · /api/acp/secrets/values[?only=] | agent | Names / values for `st secret`, only while a message of that session runs |
+| GET    | /api/acp/secrets · /api/acp/secrets/values[?only=] | agent | Names / values for `st secret`, only while a message of that session runs (never `ST_GITHUB_TOKEN`) |
+| *      | /api/acp/waits[/:id/cancel] | both | External waits: `POST /waits {kind, ref}` and `GET /waits` (agent), cancel (its agent or the person) — [ACP_AGENTS.md §4h](./ACP_AGENTS.md#4h-external-waits--github-state-stage-5b-1019-spec-v1-v43) |
+| GET/PATCH | /api/acp/projects/:pid/automation | person | `{automation: off\|observe, repo}`, read state, open waits, the record — §4h |
 | *      | /api/acp/shared… | both | Shared files: `POST /shared` (multipart; the person with `X-ST-Upload: 1`), `GET /shared/:id[/meta]`, the library `GET /projects/:pid/shared[/facets]`, `POST /projects/:pid/shared/delete\|restore\|purge`, `GET\|POST /projects/:pid/shared/collect` — [ACP_AGENTS.md §4e](./ACP_AGENTS.md#4e-shared-files-894-r-c-v35) |
 | *      | /api/acp/message-templates[/:id[/use]] | person | Message templates: list, create, edit, delete, count a use — [ACP_AGENTS.md §4g](./ACP_AGENTS.md#4g-message-templates-938-v42) |
 | GET    | /api/acp/metrics?window=24h\|7d\|30d[&project=][&tz=] | person | Per-agent metrics over finished messages — [ACP_AGENTS.md §3](./ACP_AGENTS.md#3-messages) |

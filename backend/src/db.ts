@@ -1368,6 +1368,173 @@ export const MIGRATIONS: readonly Migration[] = [
 				ON message_templates(owner_user_id, IFNULL(project_id, ''), name)`);
 		},
 	},
+	{
+		// Stage 5B (#1019 spec v1, acp/externalWaits.ts): explicit waits on
+		// GitHub state, the project's repo and automation mode, and the
+		// append-only record of what the reader saw.
+		version: 43,
+		description: "ACP: external waits (GitHub state) and project automation",
+		apply: async () => {
+			for (const col of [
+				"repo TEXT",
+				"automation TEXT NOT NULL DEFAULT 'off' CHECK (automation IN ('off', 'observe', 'active'))",
+				"read_state TEXT",
+				"read_reason TEXT",
+				"read_at TEXT",
+			])
+				await addColumnIfMissing("projects", col);
+			for (const sql of EXTERNAL_WAITS_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v43. EXTERNAL WAITS (acp/externalWaits.ts, #1019 spec v1).
+ *
+ * - `external_waits`: one row per wait an agent declared while a message of
+ *   it ran: what (`kind`, `ref` — never a repo: the repo is the project's),
+ *   for whom (agent, session key = `context`/`conversation_id`, task, chain
+ *   root) and how it ended. `state` open → resolved (with `outcome`) |
+ *   cancelled (with `reason`). `delivery` is what happened to the result:
+ *   `suppressed` (observe/off: recorded, never delivered — not later either),
+ *   `held` / `delivered` (5C). Declaring is idempotent: one OPEN row per
+ *   (owner, agent, kind, ref, task).
+ * - `external_wait_events`: append-only, written ONLY by the triggers below in
+ *   the statement that made each change — declared, observed (the reader's
+ *   summary changed), head-changed (the previous head's evaluation stays
+ *   here and wakes nobody), resolved, cancelled. Carries `project_id` so the
+ *   project's record pages by its own index.
+ * - Cancellation, in the statement that closes what the wait belongs to: a
+ *   task marked done, a work leaving `active`, the project archived or its repo
+ *   changed, the agent deleted or moved to another project.
+ */
+const EXTERNAL_WAITS_DDL: readonly string[] = [
+	`CREATE TABLE IF NOT EXISTS external_waits (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_user_id TEXT NOT NULL REFERENCES users(id),
+		project_id    TEXT NOT NULL,
+		agent_id      TEXT NOT NULL,
+		agent         TEXT NOT NULL,
+		context       TEXT,
+		conversation_id TEXT,
+		task_id       INTEGER,
+		root_id       INTEGER,
+		message_id    INTEGER NOT NULL,
+		kind          TEXT NOT NULL CHECK (kind IN ('pr-checks', 'pr-merged', 'run', 'deploy')),
+		ref           TEXT NOT NULL,
+		state         TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved', 'cancelled')),
+		reason        TEXT,
+		head_sha      TEXT,
+		observed      TEXT,
+		checked_at    TEXT,
+		outcome       TEXT CHECK (outcome IN ('success', 'failure', 'closed', 'timeout')),
+		outcome_sha   TEXT,
+		outcome_json  TEXT,
+		delivery      TEXT CHECK (delivery IN ('suppressed', 'held', 'delivered')),
+		delivery_note TEXT,
+		delivered_message_id INTEGER,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		expires_at    TEXT NOT NULL,
+		closed_at     TEXT
+	)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS idx_external_waits_one_open
+		ON external_waits(owner_user_id, agent_id, kind, ref, IFNULL(task_id, 0)) WHERE state = 'open'`,
+	// The reader's walk and expiry: the few open ones.
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_open ON external_waits(project_id, id) WHERE state = 'open'",
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_open_task ON external_waits(owner_user_id, task_id) WHERE state = 'open'",
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_open_owner ON external_waits(owner_user_id, agent_id) WHERE state = 'open'",
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_agent ON external_waits(owner_user_id, agent_id, id)",
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_held ON external_waits(owner_user_id, id) WHERE delivery = 'held'",
+	// Pendientes' «no se puede leer GitHub» rows: the few unreadable projects.
+	"CREATE INDEX IF NOT EXISTS idx_projects_unreadable ON projects(owner_user_id, project_id) WHERE read_state = 'unreadable'",
+	`CREATE TABLE IF NOT EXISTS external_wait_events (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_user_id TEXT NOT NULL,
+		project_id    TEXT NOT NULL,
+		wait_id       INTEGER NOT NULL,
+		kind          TEXT NOT NULL,
+		sha           TEXT,
+		data          TEXT,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+	)`,
+	"CREATE INDEX IF NOT EXISTS idx_external_wait_events_project ON external_wait_events(owner_user_id, project_id, id)",
+	"CREATE INDEX IF NOT EXISTS idx_external_wait_events_wait ON external_wait_events(wait_id, id)",
+	`CREATE TRIGGER IF NOT EXISTS trg_external_wait_declared
+	AFTER INSERT ON external_waits
+	BEGIN
+		INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.project_id, NEW.id, 'declared',
+			json_object('agent', NEW.agent, 'kind', NEW.kind, 'ref', NEW.ref, 'taskId', NEW.task_id, 'messageId', NEW.message_id),
+			NEW.created_at);
+	END`,
+	// A new head: the old head's last evaluation is kept here, and wakes nobody.
+	`CREATE TRIGGER IF NOT EXISTS trg_external_wait_head
+	AFTER UPDATE OF head_sha ON external_waits
+	WHEN OLD.head_sha IS NOT NULL AND NEW.head_sha IS NOT OLD.head_sha
+	BEGIN
+		INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, sha, data)
+		VALUES (NEW.owner_user_id, NEW.project_id, NEW.id, 'head-changed', OLD.head_sha,
+			json_object('from', OLD.head_sha, 'to', NEW.head_sha, 'lastObserved', json(OLD.observed)));
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_wait_observed
+	AFTER UPDATE OF observed ON external_waits
+	WHEN NEW.state = 'open' AND NEW.observed IS NOT NULL AND NEW.observed IS NOT OLD.observed
+	BEGIN
+		INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, sha, data)
+		VALUES (NEW.owner_user_id, NEW.project_id, NEW.id, 'observed', NEW.head_sha, json(NEW.observed));
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_wait_closed
+	AFTER UPDATE OF state ON external_waits
+	WHEN OLD.state = 'open' AND NEW.state != 'open'
+	BEGIN
+		INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, sha, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.project_id, NEW.id, NEW.state, NEW.outcome_sha,
+			json_object('outcome', NEW.outcome, 'reason', NEW.reason, 'delivery', NEW.delivery, 'note', NEW.delivery_note,
+				'result', json(NEW.outcome_json)),
+			COALESCE(NEW.closed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_waits_task_done
+	AFTER UPDATE OF status ON tasks
+	WHEN NEW.status = 'done' AND OLD.status != 'done'
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'task-done', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE owner_user_id = NEW.owner_user_id AND task_id = NEW.id AND state = 'open';
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_waits_work_closed
+	AFTER UPDATE OF state ON agent_works
+	WHEN OLD.state IN ('creating', 'active') AND NEW.state NOT IN ('creating', 'active')
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'work-closed', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE owner_user_id = NEW.owner_user_id AND agent_id = NEW.agent_id AND context = NEW.id AND state = 'open';
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_waits_project_archived
+	AFTER UPDATE OF archived_at ON projects
+	WHEN OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'project-archived', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE project_id = NEW.project_id AND state = 'open';
+	END`,
+	// A wait names a PR or run of THE project's repo: another repo makes it meaningless.
+	`CREATE TRIGGER IF NOT EXISTS trg_external_waits_repo_changed
+	AFTER UPDATE OF repo ON projects
+	WHEN NEW.repo IS NOT OLD.repo
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'repo-changed', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE project_id = NEW.project_id AND state = 'open';
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_waits_agent_moved
+	AFTER UPDATE OF project_id ON acp_agents
+	WHEN NEW.project_id IS NOT OLD.project_id
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'agent-left-project', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE owner_user_id = NEW.owner_user_id AND agent_id = NEW.agent_id AND state = 'open';
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_waits_agent_deleted
+	AFTER DELETE ON acp_agents
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'agent-deleted', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE owner_user_id = OLD.owner_user_id AND agent_id = OLD.agent_id AND state = 'open';
+	END`,
 ];
 
 /**

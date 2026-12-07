@@ -250,7 +250,9 @@ export type AcpEvent =
 	/** The person saved a message, or unsaved it (acp/search.ts). */
 	| { type: "saved"; messageId: number; saved: boolean }
 	/** Deleted for good (#13): a topic, or one part of the Archive. The client reloads. */
-	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string };
+	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string }
+	/** An external wait changed (externalWaits.ts); without `wait`: the project's mode, repo or read state. */
+	| { type: "wait"; projectId: string; wait?: Record<string, unknown> };
 
 /** A message as an agent's state names it: where it is (conversation, work). */
 export interface MessageRef {

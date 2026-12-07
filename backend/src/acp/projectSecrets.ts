@@ -25,6 +25,12 @@ const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** Secrets per project at most. */
 export const MAX_PROJECT_SECRETS = 64;
+/**
+ * Names the BACKEND uses and no agent ever receives (#1019 spec v1 §3): not
+ * in `st secret list`, not in `st secret run` — `--only` naming one is the same
+ * 404 as a name that does not exist. Still redacted like any other value.
+ */
+export const RESERVED_SECRETS: ReadonlySet<string> = new Set(["ST_GITHUB_TOKEN"]);
 
 export class SecretError extends Error {
 	constructor(
@@ -51,7 +57,8 @@ export function cleanSecretName(v: unknown): string {
 	if (typeof v !== "string" || !NAME_RE.test(v)) throw new SecretError(400, "invalid-name");
 	// `ST_*` is `st`'s own environment (ST_URL, ST_TOKEN, ST_WORK…): a secret
 	// named so would redirect or misattribute an `st` run inside `st secret run`.
-	if (v.startsWith("ST_")) throw new SecretError(400, "reserved-name");
+	// The reserved ones are the exception: the backend's, never in that environment.
+	if (v.startsWith("ST_") && !RESERVED_SECRETS.has(v)) throw new SecretError(400, "reserved-name");
 	try {
 		checkEnvVarSafety(v, "");
 	} catch {
@@ -272,7 +279,8 @@ export class ProjectSecrets {
 			"SELECT * FROM project_secrets WHERE owner_user_id = ? AND project_id = ? ORDER BY name",
 			[ownerUserId, projectId],
 		);
-		const rows = only ? r.results.filter((s) => only.includes(s.name)) : r.results;
+		const given = r.results.filter((s) => !RESERVED_SECRETS.has(s.name));
+		const rows = only ? given.filter((s) => only.includes(s.name)) : given;
 		if (only) {
 			const missing = only.filter((n) => !rows.some((s) => s.name === n));
 			if (missing.length) throw new SecretError(404, "secret-not-found", { names: missing });
@@ -280,5 +288,15 @@ export class ProjectSecrets {
 		const out: Record<string, string> = {};
 		for (const s of rows) out[s.name] = decryptSecret(s);
 		return out;
+	}
+
+	/** A reserved secret's value, for the backend itself (never an agent); null = not set. */
+	async reserved(ownerUserId: string, projectId: string, name: string): Promise<string | null> {
+		if (!RESERVED_SECRETS.has(name)) throw new Error(`${name} is not a reserved secret`);
+		const r = await dbQuery<SecretRow>(
+			"SELECT * FROM project_secrets WHERE owner_user_id = ? AND project_id = ? AND name = ?",
+			[ownerUserId, projectId, name],
+		);
+		return r.results[0] ? decryptSecret(r.results[0]) : null;
 	}
 }
