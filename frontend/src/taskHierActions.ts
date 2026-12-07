@@ -585,10 +585,16 @@ export function openRelation(t: AcpTask): void {
 		c.setSending(true);
 		const answer = awaitTask();
 		try {
-			// «Bloquea» is the other one's dependency on this one.
+			// «Bloquea» is the other one's dependency on this one (it may have gone meanwhile).
+			const holder = kind === "blocks" ? b.tasks.get(o) : t;
+			if (!holder) {
+				c.setSending(false);
+				say(err, "Ya no existe.");
+				return;
+			}
 			const [on, ref, k]: [AcpTask, number, TaskLink["kind"]] =
 				kind === "blocks"
-					? [b.tasks.get(o) as AcpTask, t.id, "dep"]
+					? [holder, t.id, "dep"]
 					: [t, o, kind === "blockedBy" ? "dep" : "relates"];
 			const row = await acpLinkTask(on.id, latestVersion(on), k, String(ref));
 			answer.take(row);

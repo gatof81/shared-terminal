@@ -136,6 +136,7 @@ export function showDetail(
 	shown = null;
 	failed = "";
 	allHistory = false;
+	doneOpen = false;
 	focusDue = true;
 	if (timer) clearTimeout(timer);
 	timer = null;
