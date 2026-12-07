@@ -6,6 +6,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { type MockBackend, PROJECT_IDS, USERS } from "./mockBackend.js";
+import { expectTarget } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const SHOTS = process.env.ACP_SHOTS;
@@ -219,8 +220,7 @@ test.describe("Resumen", () => {
 		// Same line: their vertical centres within a few px.
 		expect(Math.abs(tb.y + tb.height / 2 - (ob.y + ob.height / 2))).toBeLessThan(6);
 		if (app.mobile) {
-			expect(ob.height).toBeGreaterThanOrEqual(44);
-			expect(ob.width).toBeGreaterThanOrEqual(44);
+			expectTarget(ob, 44);
 		}
 		await expect(g.locator(".ov-slots").first()).toContainText(/\d+ de \d+ a la vez/);
 		await expect(g.locator(".ov-slots-tail").first()).toBeVisible();

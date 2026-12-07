@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures.js";
 import { PROJECT_IDS, PROJECT_SESSION_IDS, SESSION_IDS } from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 /**
  * The sidebar tree (UX iter3 §1, ui-nav): "+ New session" first, then three
@@ -37,7 +38,7 @@ test.describe("sidebar tree", () => {
 			const acct = (await page.locator("#sidebar-account-btn").boundingBox())!;
 			const vh = page.viewportSize()!.height;
 			expect(btn.y + btn.height).toBeGreaterThan(vh - 70);
-			expect(btn.height).toBeGreaterThanOrEqual(44);
+			expectMinPx(btn.height, 44);
 			expect(Math.abs(btn.y - acct.y)).toBeLessThan(2);
 			expect(btn.x).toBeLessThan(acct.x);
 		}
@@ -213,7 +214,7 @@ test.describe("sidebar tree on a phone", () => {
 			).toBe("1");
 		const vw = page.viewportSize()!.width;
 		const drawer = (await page.locator("#sidebar").boundingBox())!;
-		expect(vw - (drawer.x + drawer.width)).toBeGreaterThanOrEqual(44);
+		expectMinPx(vw - (drawer.x + drawer.width), 44);
 		// Scrolled to its end, the last row sits above the footer (when there is one).
 		const clear = await page.evaluate(() => {
 			const list = document.getElementById("session-list")!;
