@@ -284,7 +284,9 @@ describe("declaring (spec §5)", () => {
 				?.externalWaits;
 		expect(await seen("dev")).toHaveLength(2);
 		expect((await call(OWNER, "PATCH", "/agents/qa", { projectId: "p-2" })).status).toBe(200);
-		expect(await seen("qa")).toEqual([]);
+		// Since #209 an agent of another project gets only {name, projectId} of
+		// the others: no queue, no waits at all (the field is absent).
+		expect(await seen("qa")).toBeUndefined();
 		await call(OWNER, "PATCH", "/agents/qa", { projectId: "p-1" });
 		// The detail's «Esperas»: the task's waits, open and recently closed.
 		const detail = (await call(OWNER, "GET", `/tasks/${t}`)).body;

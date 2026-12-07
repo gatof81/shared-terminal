@@ -17,7 +17,15 @@ const row = {
 	created_at: "2026-11-17 00:00:00",
 	max_concurrency: 1,
 };
-vi.mock("../db.js", () => ({ dbQuery: vi.fn(async () => ({ results: [row] })) }));
+/** Slots with a message `running` past the cap (the launch's read of them). */
+const runningSlots: number[] = [];
+vi.mock("../db.js", () => ({
+	dbQuery: vi.fn(async (sql: string) =>
+		sql.includes("SELECT DISTINCT slot")
+			? { results: runningSlots.map((slot) => ({ slot })) }
+			: { results: [row] },
+	),
+}));
 
 type Probe = { exitCode: number | null } | Error;
 
@@ -46,6 +54,8 @@ function fakeDocker(opts: { running: string | null; probe: Probe | (() => Promis
 	};
 }
 
+const acp_onStarted = (acp: InstanceType<typeof AcpAgents>) =>
+	acp.hooks().onStarted(row.session_id, "c1");
 let AcpAgents: typeof import("./agents.js").AcpAgents;
 let acpConfigFromEnv: typeof import("./agents.js").acpConfigFromEnv;
 beforeAll(async () => {
@@ -142,6 +152,40 @@ describe("ACP runner watchdog with slots", () => {
 			"while true; do node --no-warnings /opt/st-acp/st/runner.mjs 2 >> /tmp/st-acp-runner-2.log 2>&1; sleep 3; done",
 		);
 		expect(calls.launches[0].at(-1)).toBe("st-acp-runner-loop-2");
+	});
+
+	// E5 #201: a cap lowered while slot 3 ran left its message to slot 3 alone;
+	// after a container restart nothing launched slot 3, and the message stayed
+	// `running` for ever (its key blocked, one place of the cap taken).
+	it("a slot past a lowered cap that still has a message running is launched too, on start and by the watchdog", async () => {
+		row.max_concurrency = 2;
+		runningSlots.splice(0, Infinity, 3);
+		try {
+			const lock = (cmd: string[]) => cmd[2];
+			const started = await make({ running: "c1", probe: { exitCode: 1 } });
+			acp_onStarted(started.acp);
+			await vi.waitFor(() => expect(started.calls.launches).toHaveLength(3));
+			expect(started.calls.launches.map(lock)).toEqual([
+				"/tmp/st-acp-runner.lock",
+				"/tmp/st-acp-runner-2.lock",
+				"/tmp/st-acp-runner-3.lock",
+			]);
+			const probes = [{ exitCode: 0 }, { exitCode: 0 }, { exitCode: 1 }];
+			const watched = await make({ running: "c1", probe: async () => probes.shift() as Probe });
+			await watched.acp.watchdogTick();
+			expect(watched.calls.probes).toBe(3);
+			expect(watched.calls.launches.map(lock)).toEqual(["/tmp/st-acp-runner-3.lock"]);
+			// Nothing running there any more: past the cap, it is not launched again.
+			runningSlots.length = 0;
+			const idle = await make({ running: "c1", probe: { exitCode: 1 } });
+			await idle.acp.watchdogTick();
+			expect(idle.calls.launches.map(lock)).toEqual([
+				"/tmp/st-acp-runner.lock",
+				"/tmp/st-acp-runner-2.lock",
+			]);
+		} finally {
+			runningSlots.length = 0;
+		}
 	});
 
 	it("a one-slot agent launches exactly the runner of always", async () => {

@@ -1369,6 +1369,18 @@ export const MIGRATIONS: readonly Migration[] = [
 		},
 	},
 	{
+		// How many times the person requeued an interrupted run (#204): the
+		// requeue leaves `uncertain` and its note is overwritten when the run
+		// ends, so without it an interruption that was requeued is invisible
+		// (and `attempts > 1` mixes it with a runner's release). Incremented in
+		// requeue()'s own UPDATE.
+		version: 43,
+		description: "agent_messages.requeues (interruptions the person requeued)",
+		apply: async () => {
+			await addColumnIfMissing("agent_messages", "requeues INTEGER NOT NULL DEFAULT 0");
+		},
+	},
+	{
 		// Stage 5B (#1019 spec v1, acp/externalWaits.ts): explicit waits on
 		// GitHub state, the project's repo and automation mode, and the
 		// append-only record of what the reader saw.

@@ -144,21 +144,32 @@ afterEach(async () => {
 	}
 });
 
-async function spinUp(sessions: SessionManager, docker: DockerManager) {
+async function spinUp(
+	sessions: SessionManager,
+	docker: DockerManager,
+	acp?: { onTerminated: (sid: string) => Promise<void> },
+) {
 	const broadcaster = {} as BootstrapBroadcaster;
-	const router = buildRouter(sessions, docker, broadcaster, {
-		login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-		register: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
-		logout: { ipMax: 1000, ipWindowMs: 60_000 },
-		authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
-		exec: { ipMax: 1000, ipWindowMs: 60_000 },
-	});
+	const router = buildRouter(
+		sessions,
+		docker,
+		broadcaster,
+		{
+			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
+			register: { ipMax: 1000, ipWindowMs: 60_000 },
+			invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
+			invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
+			invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
+			fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
+			logout: { ipMax: 1000, ipWindowMs: 60_000 },
+			authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
+			adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
+			adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
+			exec: { ipMax: 1000, ipWindowMs: 60_000 },
+		},
+		undefined,
+		acp ? { acp: acp as never } : {},
+	);
 	const app = express();
 	app.use(express.json());
 	app.use("/api", router);
@@ -312,4 +323,25 @@ describe("DELETE on a status=terminated session that still has a container (P1-C
 		expect(dockerSpies.purgeWorkspace).not.toHaveBeenCalled();
 		expect(spies.deleteRow).not.toHaveBeenCalled();
 	});
+});
+
+// E5 #201 R3: a soft delete ends other agents' requests to an agent's session
+// (AcpAgents.onTerminated), from both routes, on every delete (idempotent) — and a
+// failure there never blocks the delete.
+describe("DELETE soft — the ACP agent's queue is told (onTerminated)", () => {
+	for (const path of ["/api/sessions/sess-1", "/api/admin/sessions/sess-1"])
+		it(`${path}: called on the delete, and again on a retried one (idempotent); its failure never blocks the delete`, async () => {
+			for (const status of ["running", "terminated"] as const) {
+				const { sessions } = makeFakeSessions(status);
+				const { docker } = makeFakeDocker();
+				const onTerminated = vi.fn(async () => {
+					throw new Error("db hiccup");
+				});
+				await spinUp(sessions, docker, { onTerminated });
+				expect((await fetch(baseUrl + path, { method: "DELETE" })).status).toBe(204);
+				expect(onTerminated).toHaveBeenCalledWith("sess-1");
+				await new Promise<void>((ok) => server?.close(() => ok()));
+				server = null;
+			}
+		});
 });
