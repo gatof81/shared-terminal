@@ -17,6 +17,7 @@ import {
 	createPortDispatcher,
 	handleNavigationProxyError,
 	makeHostParser,
+	NOTHING_LISTENS_RETRY_SECONDS,
 	nothingListensPage,
 } from "./portDispatcher.js";
 import { portUrl } from "./portMappings.js";
@@ -96,7 +97,17 @@ describe("dispatcher: target refuses the connection", () => {
 		);
 		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(res.body).toContain(`Nada escucha en el puerto ${deadPort}`);
-		expect(res.body).toContain('<a href="">Reintentar</a>');
+		expect(res.body).toContain('<a href="">Reintentar ya</a>');
+		// Retries by itself without script: a fixed-interval refresh of the
+		// same document (no URL in `content`), and says so in plain words.
+		expect(res.body).toContain(
+			`<meta http-equiv="refresh" content="${NOTHING_LISTENS_RETRY_SECONDS}">`,
+		);
+		expect(NOTHING_LISTENS_RETRY_SECONDS).toBeGreaterThanOrEqual(3);
+		expect(res.body).toContain(
+			`vuelve a intentarlo sola cada ${NOTHING_LISTENS_RETRY_SECONDS} segundos`,
+		);
+		expect(res.body.match(/http-equiv/g)).toHaveLength(1);
 		// Nothing of the session but the port: no id, no path, no script.
 		expect(res.body).not.toContain(SID);
 		expect(res.body).not.toContain("/app");
@@ -109,6 +120,7 @@ describe("dispatcher: target refuses the connection", () => {
 		expect(res.status).toBe(502);
 		expect(res.headers["content-type"]).toBe("text/plain");
 		expect(res.body).toBe("Bad Gateway: target unreachable");
+		expect(res.headers.refresh).toBeUndefined();
 	});
 
 	it("a private port's POST, even asking for HTML, keeps the plain-text 502", async () => {
@@ -116,6 +128,7 @@ describe("dispatcher: target refuses the connection", () => {
 		const res = await request({ method: "POST", accept: NAV_ACCEPT, cookie: "st_token=good" });
 		expect(res.status).toBe(502);
 		expect(res.body).toBe("Bad Gateway: target unreachable");
+		expect(res.headers.refresh).toBeUndefined();
 	});
 
 	it("a public port's navigation keeps the plain-text 502", async () => {
@@ -124,6 +137,7 @@ describe("dispatcher: target refuses the connection", () => {
 		expect(res.status).toBe(502);
 		expect(res.headers["content-type"]).toBe("text/plain");
 		expect(res.body).toBe("Bad Gateway: target unreachable");
+		expect(res.headers.refresh).toBeUndefined();
 	});
 
 	it("an unauthenticated navigation to a private port is still 401 (the page is after authorize)", async () => {
@@ -166,6 +180,7 @@ describe("handleNavigationProxyError", () => {
 		handleNavigationProxyError(err, req, res, 3000);
 		expect(calls.status).toBe(502);
 		expect(calls.body).toBe("Bad Gateway: target unreachable");
+		expect(calls.body).not.toContain("refresh");
 	});
 
 	it("after the response started it only tears down, like handleProxyError", () => {
