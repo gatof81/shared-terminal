@@ -1843,6 +1843,80 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 	});
 });
 
+// E5 #201 R3: a soft-deleted agent's session runs nothing until the person
+// starts it again (maybe never). The agents that asked it something were told
+// the answer arrives by itself: their requests end now, with the usual notice.
+describe("ACP soft delete of an agent's session", () => {
+	const SIDB = "bbbbbbbb-0000-4bbb-8bbb-bbbbbbbbbbbb";
+	const put = (from: string, state: string, kind = "request", extra = "") =>
+		(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, slot, started_at${extra ? ", reply_to" : ""})
+					 VALUES (?, ?, 'baja', ?, 'x', ?, ?, ?, ?${extra ? ", ?" : ""}) RETURNING id`,
+				)
+				.get(
+					OWNER,
+					from,
+					kind,
+					state,
+					state === "running" ? 1 : 0,
+					state === "running" ? 1 : null,
+					state === "running" ? new Date().toISOString() : null,
+					...(extra ? [Number(extra)] : []),
+				) as { id: number }
+		).id;
+	const row = (id: number) =>
+		db.prepare("SELECT state, note FROM agent_messages WHERE id = ?").get(id) as {
+			state: string;
+			note: string | null;
+		};
+	const notice = (id: number) =>
+		db
+			.prepare(
+				"SELECT to_id, note, state FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
+			)
+			.all(id);
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'baja', ?, 'running')",
+		).run(SIDB, OWNER, `st-${SIDB.slice(0, 12)}`);
+		await acp.create(SIDB, OWNER, "baja", { projectId: "p-1" });
+	});
+
+	it("other agents' requests end with a notice to their sender; the person's messages and replies wait for /start", async () => {
+		const queued = put("developer", "pending");
+		const running = put("arquitecto", "running");
+		const mine = put("owner", "pending");
+		const reply = put("developer", "pending", "reply", "999999");
+		const q = (
+			await acp.openQuestion((await acp.byName(OWNER, "baja"))!, running, { message: "¿?" })
+		).id;
+		db.prepare("UPDATE sessions SET status = 'terminated' WHERE session_id = ?").run(SIDB);
+		await acp.onTerminated(SIDB);
+		expect(row(queued).state).toBe("failed");
+		expect(row(running).state).toBe("uncertain");
+		expect(row(queued).note).toMatch(/session terminated/);
+		expect(notice(queued)).toEqual([
+			{ to_id: "developer", note: "unfinished:failed", state: "pending" },
+		]);
+		expect(notice(running)).toEqual([
+			expect.objectContaining({ to_id: "arquitecto", note: "unfinished:uncertain" }),
+		]);
+		expect(
+			(db.prepare("SELECT state FROM agent_questions WHERE id = ?").get(q) as { state: string })
+				.state,
+		).toBe("orphaned");
+		expect(row(mine).state).toBe("pending");
+		expect(row(reply).state).toBe("pending");
+		// Again (a retried delete): nothing more, no second notice.
+		await acp.onTerminated(SIDB);
+		expect(notice(queued)).toHaveLength(1);
+		expect(notice(running)).toHaveLength(1);
+	});
+});
+
 // A context's ACP session stays open in the slot that last ran it: its next
 // message goes to that slot, never to a second one that would open it again.
 describe("ACP slots: context affinity", () => {

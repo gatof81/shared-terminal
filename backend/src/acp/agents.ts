@@ -1640,6 +1640,51 @@ export class AcpAgents {
 	}
 
 	/**
+	 * Soft delete of an agent's session (`terminated`; E5 #201). Nothing runs
+	 * there until the person starts it again — maybe never — and an agent that
+	 * asked it something was told the answer arrives by itself: it would wait
+	 * for ever. So OTHER AGENTS' requests to it end now and their senders get
+	 * the usual unfinished notice: a pending one `failed` (it never ran), a
+	 * running one `uncertain` (its container was just killed mid-turn; never
+	 * resent), with that one's open questions orphaned (nobody will deliver
+	 * their answer). The person's messages and every reply stay as they are:
+	 * a `/start` takes them up again (the runner recovers a running one).
+	 * Best-effort, like `onPurged`: a failure logs and the soft delete stands;
+	 * both DELETE routes call it every time (idempotent), so a retry finishes it.
+	 */
+	async onTerminated(sessionId: string): Promise<void> {
+		const agent = await this.bySession(sessionId);
+		if (!agent) return;
+		const note = "the agent it was addressed to was deleted (session terminated)";
+		const r = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET state = CASE state WHEN 'pending' THEN 'failed' ELSE 'uncertain' END,
+				note = ?, finished_at = ${NOW}
+			 WHERE owner_user_id = ? AND to_id = ? AND state IN ('pending', 'running') AND kind = 'request'
+			 AND from_id NOT IN ('owner', 'system')
+			 RETURNING *`,
+			[note, agent.owner_user_id, agent.name],
+		);
+		const ended = r.results.filter((m) => m.state === "uncertain").map((m) => m.id);
+		if (ended.length) {
+			const q = await dbQuery<QuestionRow>(
+				`UPDATE agent_questions SET state = 'orphaned', note = ?
+				 WHERE owner_user_id = ? AND agent = ? AND state IN ('open', 'answered')
+				 AND message_id IN (SELECT value FROM json_each(?)) RETURNING *`,
+				[note, agent.owner_user_id, agent.name, JSON.stringify(ended)],
+			);
+			for (const row of q.results) this.publishedQuestion(row);
+		}
+		for (const m of r.results) {
+			this.published(m);
+			await this.noticeUnfinished(agent.owner_user_id, m.id);
+		}
+		if (r.results.length)
+			logger.info(
+				`[acp] @${agent.name} terminated: ${r.results.length} request(s) from other agents ended`,
+			);
+	}
+
+	/**
 	 * Hard delete of an agent's session (before its row goes, by cascade):
 	 * nothing will ever take what is queued for it, so it is closed now — not
 	 * left `pending`/`running` in Project Chat until the name is reused — its

@@ -1151,7 +1151,11 @@ session.
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
-- **Deleting.** A soft delete keeps the agent (restartable). A hard delete of an agent's session:
+- **Deleting.** A soft delete keeps the agent (restartable) and what the person sent it (a `/start`
+  takes it up), but ends OTHER AGENTS' requests to it — pending ⇒ `failed`, running ⇒ `uncertain` (its
+  container was killed mid-turn; never resent), their open questions orphaned — and each sender gets
+  the unfinished reply above instead of waiting for ever (`onTerminated`, on every DELETE, idempotent).
+  A hard delete of an agent's session:
   - closes what was queued or running for it as `failed`, and agents that had asked it something get
     the unfinished reply above;
   - orphans its open questions;
