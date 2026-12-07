@@ -194,6 +194,16 @@ beforeAll(async () => {
 	for (const a of [arq, dev, solo, alien]) tokens[a.name] = acp.tokenFor(a.agent_id);
 	const app = express();
 	app.use("/api/acp", buildAcpRouter(acp, works));
+	// The project routes too (archiving refreshes the agents' cache, #209).
+	const { ProjectDirectory } = await import("../projects/directory.js");
+	const { registerProjectRoutes } = await import("./../routes/projects.js");
+	const projectRouter = express.Router();
+	registerProjectRoutes(projectRouter, {
+		projects: new ProjectDirectory(),
+		acp,
+		limiters: { projectIp: (_q: unknown, _r: unknown, next: () => void) => next() },
+	} as never);
+	app.use("/api", projectRouter);
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 });
@@ -5740,6 +5750,92 @@ describe("project secrets (#892)", () => {
 		expect(res.status).toBe(403);
 	});
 
+	it("#209: only a chain of the project — not a request from another project's agent, nor a detour", async () => {
+		/** A row written as the claim leaves it (or a pending one, a chain's root). */
+		const msg = (
+			from: string,
+			to: string,
+			o: { root?: number; project?: string; state?: string } = {},
+		) =>
+			Number(
+				db
+					.prepare(
+						`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, slot, started_at, attempts, root_id, project_id)
+						 VALUES (?, ?, ?, 'request', 'x', ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1, ?, ?)`,
+					)
+					.run(OWNER, from, to, o.state ?? "running", o.root ?? null, o.project ?? null)
+					.lastInsertRowid,
+			);
+		const read = async () => {
+			const r = await call(as("sec"), "GET", "/secrets/values");
+			return [r.status, r.status === 200 ? Object.keys(r.body) : r.body.error];
+		};
+		const refused = [403, "chain-outside-project"];
+		const allowed = [200, ["DEMO_PASS"]];
+		const cases: [string, () => number, unknown][] = [
+			// @lejano (another project) asks @sec directly, in a chain the person started there.
+			[
+				"direct request from another project",
+				() => msg("lejano", "sec", { root: msg("owner", "lejano", { state: "done" }) }),
+				refused,
+			],
+			// The detour: an agent of the project relays a chain that started in another project.
+			[
+				"detour through an agent of the project",
+				() => msg("sec2", "sec", { root: msg("owner", "lejano", { state: "done", project: PO }) }),
+				refused,
+			],
+			// Posted in the other project's chat, to @sec (who is not there): not this project's.
+			[
+				"the person, in another project's scope",
+				() => msg("owner", "sec", { project: PO }),
+				refused,
+			],
+			// A chain of the project: posted in its chat, or direct to one of its agents.
+			[
+				"consult within the project's chat",
+				() =>
+					msg("sec2", "sec", {
+						root: msg("owner", "sec2", { state: "done", project: PS }),
+						project: PS,
+					}),
+				allowed,
+			],
+			[
+				"consult from the person's direct message to an agent of it",
+				() => msg("sec2", "sec", { root: msg("owner", "sec2", { state: "done" }) }),
+				allowed,
+			],
+		];
+		for (const [name, make, want] of cases) {
+			const id = make();
+			expect([name, await read()]).toEqual([name, want]);
+			await finish("sec", id);
+		}
+		// The CLI says why and runs nothing.
+		const id = msg("lejano", "sec", { root: msg("owner", "lejano", { state: "done" }) });
+		const run = await stCli("sec", "secret", "run", "--", "sh", "-c", "exit 7");
+		expect(run.code).toBe(1);
+		expect(run.err).toContain("chain-outside-project");
+		// A recovery report (from system) replaces the run with ITS root: still refused,
+		// and Shared Terminal's request is not a round of the chain.
+		const agent = (await acp.byName(OWNER, "sec"))!;
+		const report = (await acp.interrupt(agent, id, 1, "test", "informá"))!;
+		const root = (
+			db.prepare("SELECT root_id FROM agent_messages WHERE id = ?").get(id) as { root_id: number }
+		).root_id;
+		expect([report.from_id, report.root_id, report.recovery_of]).toEqual(["system", root, id]);
+		expect(await acp.chainRequests(OWNER, root)).toBe(1);
+		expect(await read()).toEqual(refused);
+		await finish("sec", report.id);
+		// …and one of a project's chain keeps it.
+		const own = msg("owner", "sec");
+		const ownReport = (await acp.interrupt(agent, own, 1, "test", "informá"))!;
+		expect(ownReport.root_id).toBe(own);
+		expect(await read()).toEqual(allowed);
+		await finish("sec", ownReport.id);
+	});
+
 	it("archiving a project deletes its secrets in the same statement; another project's stay", async () => {
 		db.prepare(
 			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-sec-arch', ?, 'A', 'c-p-sec-arch', 'h')",
@@ -6282,3 +6378,108 @@ describe("agent metrics (#148): finished messages in a window, by index", () => 
 });
 
 type MessageRowT = import("./agents.js").MessageRow;
+
+describe("#209: an agent's reads end at its life, its project and itself", () => {
+	const [PA, PB, PC] = [
+		"f3000000-0000-4000-8000-00000000000a",
+		"f3000000-0000-4000-8000-00000000000b",
+		"f3000000-0000-4000-8000-00000000000c",
+	];
+	const SIDS = {
+		old: "f3000000-0000-4000-8000-000000000001",
+		zz: "f3000000-0000-4000-8000-000000000002",
+		yy: "f3000000-0000-4000-8000-000000000003",
+		xx: "f3000000-0000-4000-8000-000000000004",
+	};
+	const msg = (
+		from: string,
+		to: string,
+		o: { state?: string; clientId?: string; at?: string } = {},
+	) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, slot, started_at, attempts, client_id, created_at)
+					 VALUES (?, ?, ?, 'request', 'x', ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`,
+				)
+				.run(OWNER, from, to, o.state ?? "done", o.clientId ?? null, o.at ?? null).lastInsertRowid,
+		);
+	const agent = async (key: keyof typeof SIDS, name: string, projectId: string) => {
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+		).run(SIDS[key], OWNER, name, `st-${SIDS[key].slice(0, 12)}`);
+		const a = await acp.create(SIDS[key], OWNER, name, { projectId });
+		tokens[name] = acp.tokenFor(a.agent_id);
+		return a;
+	};
+	const OLD = "2026-01-01T00:00:00.000Z";
+	let oldIds: { direct: number; pending: number };
+
+	beforeAll(async () => {
+		for (const pid of [PA, PB, PC])
+			db.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, ?, ?, 'h')",
+			).run(pid, OWNER, pid, `c-${pid}`);
+		// An earlier @zz, in PA: a direct message with an attachment, and its own pending request.
+		await agent("old", "zz", PA);
+		oldIds = {
+			direct: msg("owner", "zz", { clientId: "c-iso-old", at: OLD }),
+			pending: msg("zz", "yy", { state: "pending", at: OLD }),
+		};
+		db.prepare("DELETE FROM sessions WHERE session_id = ?").run(SIDS.old);
+		await agent("zz", "zz", PB);
+		await agent("yy", "yy", PB);
+		await agent("xx", "xx", PC);
+	});
+
+	it("H2: a name taken again inherits no message (attachments: shared.sqlite.test.ts); the person still sees them all", async () => {
+		const run = msg("owner", "zz", { state: "running", clientId: "c-iso-new" });
+		const listed = (await call(as("zz"), "GET", "/messages")).body.map((m: { id: number }) => m.id);
+		expect(listed).toContain(run);
+		expect(listed).not.toContain(oldIds.direct);
+		expect(listed).not.toContain(oldIds.pending);
+		expect((await call(as("zz"), "GET", `/messages/${oldIds.direct}`)).status).toBe(404);
+		expect((await call(as("zz"), "GET", `/messages/${run}`)).status).toBe(200);
+		expect((await call(as("zz"), "POST", `/messages/${oldIds.pending}/cancel`, {})).status).toBe(
+			404,
+		);
+		const all = (await call(owner, "GET", "/messages?agent=zz")).body.map(
+			(m: { id: number }) => m.id,
+		);
+		expect(all).toEqual(expect.arrayContaining([oldIds.direct, oldIds.pending, run]));
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(run);
+	});
+
+	it("H3: GET /agents shows an agent itself and its project whole, the rest by name and project only", async () => {
+		const run = msg("owner", "zz", { state: "running" });
+		const rows: Array<Record<string, unknown>> = (await call(as("zz"), "GET", "/agents")).body;
+		const by = (n: string) => rows.find((a) => a.name === n) as Record<string, unknown>;
+		expect(by("zz")).toHaveProperty("queue");
+		expect(by("yy")).toHaveProperty("sessionId");
+		expect(by("xx")).toEqual({ name: "xx", projectId: PC });
+		expect(by("solo")).toEqual({ name: "solo", projectId: null });
+		expect(
+			(await call(owner, "GET", "/agents")).body.find((a: { name: string }) => a.name === "xx"),
+		).toHaveProperty("queue");
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(run);
+	});
+
+	it("H4: archiving a project takes it from its former members' credentials at once", async () => {
+		const run = msg("owner", "xx", { state: "running" });
+		// The agent's row is in the cache, as a live credential leaves it.
+		expect((await call(as("xx"), "GET", `/tasks?project=${PC}`)).status).toBe(200);
+		const projectsBase = base.replace(/\/acp$/, "");
+		const del = await realFetch(`${projectsBase}/projects/${PC}`, {
+			method: "DELETE",
+			headers: { "x-test-user": OWNER },
+		});
+		expect(del.status).toBe(204);
+		expect((await call(as("xx"), "GET", `/tasks?project=${PC}`)).status).toBeGreaterThanOrEqual(
+			400,
+		);
+		expect(
+			(await call(as("xx"), "GET", "/agents")).body.find((a: { name: string }) => a.name === "xx"),
+		).toHaveProperty("projectId", null);
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(run);
+	});
+});

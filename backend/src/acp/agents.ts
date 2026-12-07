@@ -142,6 +142,26 @@ export function agentNameError(name: unknown): string | null {
 
 // ── Rows ──────────────────────────────────────────────────────────────────
 
+/**
+ * When this agent began, in `agent_messages.created_at`'s format (#209). A
+ * name can be taken again after its agent's session was deleted, and messages
+ * and attachments name their agent by name: an agent's own reads start here,
+ * so a new @x never reads what was said to or by an earlier @x.
+ * `acp_agents.created_at` is `datetime('now')` (seconds, no zone).
+ */
+export function agentSince(agent: Pick<AgentRow, "created_at">): string {
+	const t = agent.created_at;
+	return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t) ? `${t.replace(" ", "T")}.000Z` : t;
+}
+
+/** Whether a message is of this agent's life (see `agentSince`). */
+export function ofAgentLife(
+	agent: Pick<AgentRow, "created_at">,
+	msg: Pick<MessageRow, "created_at">,
+): boolean {
+	return msg.created_at >= agentSince(agent);
+}
+
 export interface AgentRow {
 	agent_id: string;
 	session_id: string;
@@ -1072,7 +1092,7 @@ export class AcpAgents {
 			| { conversation: string }
 			| { projectArchive: string }
 			| { agentArchive: string }
-			| { agent: string | null },
+			| { agent: string | null; since?: string },
 		before: number | null,
 		limit = 100,
 	): Promise<MessageRow[]> {
@@ -1097,14 +1117,29 @@ export class AcpAgents {
 		} else if (source.agent !== null) {
 			// To it and from it: two ranges, each newest first by its own index and
 			// cut at `limit`, merged — never every message the agent ever had.
+			// `since`: an agent's own read starts at its life (`agentSince`); the
+			// person's (no `since`) sees every message under the name.
 			const page = (col: "to_id" | "from_id", idx: string) =>
 				`SELECT * FROM (SELECT * FROM agent_messages INDEXED BY ${idx}
-					WHERE owner_user_id = ? AND ${col} = ? AND id < ? ORDER BY id DESC LIMIT ?)`;
+					WHERE owner_user_id = ? AND ${col} = ? AND id < ? AND created_at >= ? ORDER BY id DESC LIMIT ?)`;
 			const b = before ?? Number.MAX_SAFE_INTEGER;
+			const since = source.since ?? "";
 			const r = await dbQuery<MessageRow>(
 				`SELECT * FROM (${page("to_id", "idx_agent_messages_to")} UNION ${page("from_id", "idx_agent_messages_from")}
 				 ORDER BY id DESC LIMIT ?) ORDER BY id`,
-				[ownerUserId, source.agent, b, limit, ownerUserId, source.agent, b, limit, limit],
+				[
+					ownerUserId,
+					source.agent,
+					b,
+					since,
+					limit,
+					ownerUserId,
+					source.agent,
+					b,
+					since,
+					limit,
+					limit,
+				],
 			);
 			return r.results;
 		} else {
@@ -1221,10 +1256,35 @@ export class AcpAgents {
 		return r.results.map((m) => m.id);
 	}
 
-	/** Agent → agent requests already sent under one root (the round budget). */
+	/**
+	 * Whether the chain `msg` runs in may read `projectId`'s secrets (#209): the
+	 * message comes from the person, Shared Terminal or an agent of the project,
+	 * AND its root (the person's message the chain started from) was posted in
+	 * that project or sent directly to an agent of it. An agent of the project
+	 * working on a direct request of an agent of another project — or on any
+	 * link of a chain started elsewhere, however many agents it went through —
+	 * gets nothing: that chain is not the project's. Membership is read now.
+	 */
+	async chainOfProject(msg: MessageRow, projectId: string): Promise<boolean> {
+		const r = await dbQuery(
+			`SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.id = ?2 AND r.from_id = 'owner'
+			 AND (r.project_id = ?3 OR (r.project_id IS NULL
+				AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = ?1 AND a.name = r.to_id AND a.project_id = ?3)))
+			 AND (?4 IN ('owner', 'system')
+				OR EXISTS (SELECT 1 FROM acp_agents s WHERE s.owner_user_id = ?1 AND s.name = ?4 AND s.project_id = ?3))`,
+			[msg.owner_user_id, msg.root_id ?? msg.id, projectId, msg.from_id],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * Agent → agent requests already sent under one root (the round budget).
+	 * Shared Terminal's own requests (a recovery report inherits its root) are
+	 * not rounds.
+	 */
 	async chainRequests(ownerUserId: string, rootId: number): Promise<number> {
 		const r = await dbQuery<{ n: number }>(
-			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request'",
+			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request' AND from_id <> 'system'",
 			[ownerUserId, rootId],
 		);
 		return Number(r.results[0]?.n ?? 0);
@@ -1327,8 +1387,8 @@ export class AcpAgents {
 	): Promise<MessageRow | null> {
 		const body = await redactSecrets(agent.owner_user_id, rawBody);
 		await dbQuery(
-			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id)
-			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id, root_id, depth)
+			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id, COALESCE(o.root_id, o.id), o.depth
 			 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?5
 			 AND o.state = 'running' AND o.slot = ?3
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.recovery_of = o.id AND r.state = 'running')`,

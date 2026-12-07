@@ -657,6 +657,13 @@ transaction across calls, and a requeue or a runner's write can land between two
 
 ### Agents' state
 
+An agent's credential gets this view only for itself and the agents of its current project; every
+other agent comes as `{name, projectId}` (what `st agents` prints, #209). And an agent reads only the
+messages of its own life — `GET /messages`, `/messages/:id`, cancel/edit, and the person's attachments
+(`/shared/:id`) — from `acp_agents.created_at` on: a name taken again after a hard delete inherits
+nothing; the person still sees every message under the name. Archiving a project refreshes the agents'
+cached rows, so a former member's live credential loses the project's tasks and files at once.
+
 `GET /api/acp/agents` (and every feed's `agents`) adds, per agent, the facts for the vocabulary of
 PROPUESTA §4 (never slots):
 
@@ -832,7 +839,13 @@ running, without the value passing through the chat, the model or the database i
 - The person's routes: owner cookie, a live project of theirs (else 404); the body is never logged.
 - The agent's: the credential of an ACP **session** (the runner's gets 403), only while a message of
   that session runs (`409 execution-ended`), for the project the agent is in **now** (none or archived:
-  `404 no-project`). One log line per values read: agent, message, names — never a value.
+  `404 no-project`), and only for a chain of that project (`403 chain-outside-project`, #209): the
+  running message comes from the person, Shared Terminal or an agent of the project, and its root (the
+  person's message the chain started from, `root_id ?? id`) was posted in the project or sent directly
+  to an agent of it. A direct request from another project's agent, or a chain started elsewhere and
+  relayed by an agent of the project, gets nothing. A recovery report inherits the root (and depth) of
+  the run it replaces, and is not counted as a round of the chain. One log line per values read:
+  agent, message, names — never a value; one warning per refusal.
 - `st secret run [--only A,B] -- <command> [args…]`: one read per run, no cache, nothing on disk; the
   command gets the values in its environment, its exit code and signals go through. A variable used
   inside the command is written `st secret run -- sh -c '… "$NAME" …'` (unquoted, the agent's shell
