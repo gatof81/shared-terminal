@@ -306,16 +306,36 @@ export function isNavigation(req: IncomingMessage): boolean {
  * The page a private, authorised navigation gets when nothing accepts the
  * connection. Static and self-contained on purpose: no script, no external
  * resource, and nothing of the session but the port — an integer the host
- * parser already range-checked, so it cannot carry markup. «Reintentar» is
+ * parser already range-checked, so it cannot carry markup. «Reintentar ya» is
  * `href=""`, the document's own URL, so the path and query are never echoed.
+ *
+ * It retries by itself with `<meta http-equiv="refresh">` (no URL: the same
+ * document again) — the CSP stays `default-src 'none'`, which does not govern
+ * a refresh, and needs no script. The usual case is an agent's server still
+ * starting: the next reload after it binds gets the app, and the refresh
+ * ends with this page.
+ *
+ * It never gives up, deliberately. Stopping after N tries needs a count, and
+ * the only place a stateless page can keep one is the URL — which this page
+ * must not touch (the query and path belong to the proxied app). And there is
+ * nothing to protect by stopping: each try is one GET that costs a refused
+ * TCP connect inside the sessions network, 12 a minute against the
+ * dispatcher's 300/min per-IP limit, and the loop ends without help as soon
+ * as anything changes — the server answers (the app loads), the session
+ * stops (the lookup's 404 has no refresh), the cookie expires (401) or the
+ * tab is closed.
  */
+export const NOTHING_LISTENS_RETRY_SECONDS = 5;
+
 export function nothingListensPage(port: number): string {
 	const n = String(Math.trunc(port));
+	const every = NOTHING_LISTENS_RETRY_SECONDS;
 	return `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="${every}">
 <title>Nada escucha en el puerto ${n}</title>
 <style>
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:16px/1.5 system-ui,sans-serif;background:#111418;color:#e6e8eb}
@@ -329,7 +349,8 @@ a{display:inline-block;padding:10px 16px;border-radius:6px;background:#2f6feb;co
 <main>
 <h1>Nada escucha en el puerto ${n}</h1>
 <p>La sesión está en marcha, pero ningún proceso atiende ese puerto ahora. Si el servidor ya corre, tiene que escuchar en 0.0.0.0, no en localhost.</p>
-<a href="">Reintentar</a>
+<p>Esta página vuelve a intentarlo sola cada ${every} segundos y abre la aplicación en cuanto el servidor responda.</p>
+<a href="">Reintentar ya</a>
 </main>
 </body>
 </html>
