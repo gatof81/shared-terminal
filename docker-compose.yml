@@ -69,6 +69,11 @@ services:
       - SESSION_IMAGE=${SESSION_IMAGE:-shared-terminal-session}
       - SESSION_IMAGE_PINS=${SESSION_IMAGE_PINS:-on}
       - SESSION_IMAGE_PIN_REPO=${SESSION_IMAGE_PIN_REPO:-shared-terminal-session-pin}
+      # A path INSIDE this container. The default is imagePins.ts's
+      # defaultExceptionsPath(WORKSPACE_ROOT) for the WORKSPACE_ROOT below;
+      # it must not be empty: the code reads it with `??`, so "" would be a
+      # file name, not "unset".
+      - SESSION_IMAGE_PIN_EXCEPTIONS=${SESSION_IMAGE_PIN_EXCEPTIONS:-/var/shared-terminal/workspaces/.st-image-pins/exceptions.json}
       - WORKSPACE_ROOT=/var/shared-terminal/workspaces
       # Shared network the dispatcher uses to reach session containers by
       # name. Must equal the `sessions-net` network defined below; forwarded
@@ -82,6 +87,16 @@ services:
       # `:-` defaults keep an .env-less dev boot byte-identical.
       - MAX_SESSION_CPU=${MAX_SESSION_CPU:-}
       - MAX_SESSION_MEM=${MAX_SESSION_MEM:-}
+      # Per-user quotas (#202) and invite TTL: documented in .env.example,
+      # not forwarded until now (same trap). Counts with a code default get
+      # that default (auth.ts / sessionManager.ts / dockerManager.ts also
+      # treat "" as unset); the CPU/RAM budgets stay EMPTY, because unset
+      # means unlimited (userQuotas.ts) and any number would impose a cap.
+      - INVITE_EXPIRY_DAYS=${INVITE_EXPIRY_DAYS:-30}
+      - MAX_ACTIVE_SESSIONS_PER_USER=${MAX_ACTIVE_SESSIONS_PER_USER:-20}
+      - USER_MAX_TOTAL_CPU=${USER_MAX_TOTAL_CPU:-}
+      - USER_MAX_TOTAL_MEM=${USER_MAX_TOTAL_MEM:-}
+      - UPLOAD_QUOTA_BYTES=${UPLOAD_QUOTA_BYTES:-1073741824}
       # Web Push (#355). All three unset → push is silently disabled (the
       # backend logs one warn at boot and never sends). Public key is served
       # to the frontend via GET /api/push/vapid-key so no frontend build-time
