@@ -7,6 +7,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { expectTarget } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const LIB = `#/projects/${HZ}/shared`;
@@ -174,8 +175,7 @@ test.describe("the Biblioteca: selection, Deshacer, Eliminados, Liberar espacio"
 		const box = page.getByRole("checkbox", { name: "Seleccionar boton-ok.png" });
 		const hit = page.locator(".sl-check-hit", { has: box });
 		const b = (await hit.boundingBox())!;
-		expect(b.width).toBeGreaterThanOrEqual(44);
-		expect(b.height).toBeGreaterThanOrEqual(44);
+		expectTarget(b, 44);
 		// Its corner, off the 22-px box: still the box's tap.
 		await hit.click({ position: { x: 3, y: 3 } });
 		await expect(box).toBeChecked();

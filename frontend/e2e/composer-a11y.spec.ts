@@ -6,6 +6,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { expectPx } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const P = "#project-view .ps-topic";
@@ -76,7 +77,7 @@ test.describe("composer with long names (#122, mejora 5)", () => {
 			els.map((e) => e.getBoundingClientRect().height),
 		);
 		expect(new Set(heights).size).toBe(1);
-		expect(heights[0]).toBe(app.mobile ? 44 : 40);
+		expectPx(heights[0], app.mobile ? 44 : 40);
 		const busy = page.locator(`${P} .acp-pick-row[data-agent="${LONGS[0]}"] .acp-pick-state`);
 		await expect(busy).toContainText("ocupado");
 		expect(await busy.evaluate((e) => getComputedStyle(e).whiteSpace)).toBe("nowrap");
