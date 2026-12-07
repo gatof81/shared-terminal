@@ -3621,7 +3621,7 @@ describe("ACP tasks (v29)", () => {
 			);
 		await teamRequest("team-goal-cli1", ["coord", "dev2"]);
 		const g = await st("coord", "task", "goal", "Bajar", "el", "tiempo");
-		expect(g.out).toMatch(/^creada #(\d+) \[todo\] Bajar el tiempo · coordina @coord · v1/);
+		expect(g.out).toMatch(/^creada #(\d+) epic \[todo\] Bajar el tiempo · coordina @coord · v1/);
 		const gid = /#(\d+)/.exec(g.out)?.[1] as string;
 		expect((await st("dev2", "task", "goal", "otro")).out).toMatch(
 			new RegExp(`ya existe el objetivo de esta solicitud: #${gid} .*coordina @coord`),
@@ -3653,7 +3653,7 @@ describe("ACP tasks (v29)", () => {
 		);
 		expect((await st("qa2", "task", "done", cid)).out).toMatch("[done]");
 		const show = await st("dev2", "task", "show", cid);
-		expect(show.out).toMatch(`objetivo: #${gid}`);
+		expect(show.out).toMatch(`ruta: #${gid} epic`);
 		expect(show.out).toMatch("enlace pr: 812");
 		expect(show.out).toMatch(/@qa2 approved/);
 		expect((await st("dev2", "task", "list")).out).toMatch(/— terminadas recientes —[\s\S]*Medir/);
@@ -3669,9 +3669,9 @@ describe("ACP tasks (v29)", () => {
 		const lineOf = async (id: string) =>
 			(await st("dev2", "task", "list")).out.split("\n").find((l) => l.startsWith(`#${id} `));
 		expect(await lineOf(wid)).toBe(
-			`#${wid} (de #${gid}) [todo] Validar · @dev2 · v4 · espera a #${did} · espera a #${did2}`,
+			`#${wid} task (de #${gid}) [todo] Validar · @dev2 · v4 · espera a #${did} · espera a #${did2}`,
 		);
-		expect(await lineOf(did)).toBe(`#${did} (de #${gid}) [todo] Preparar · v1`);
+		expect(await lineOf(did)).toBe(`#${did} task (de #${gid}) [todo] Preparar · v1`);
 		expect(await lineOf(cid)).not.toMatch(/espera/);
 		const sent = await st("coord", "send", "@dev2", "--task", cid, "mirá", "esto");
 		expect(sent.code).toBe(0);
