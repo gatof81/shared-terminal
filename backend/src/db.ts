@@ -1434,7 +1434,7 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 		observed      TEXT,
 		checked_at    TEXT,
 		read_error    TEXT,
-		outcome       TEXT CHECK (outcome IN ('success', 'failure', 'closed', 'timeout')),
+		outcome       TEXT CHECK (outcome IN ('success', 'failure', 'closed', 'timeout', 'not-found')),
 		outcome_sha   TEXT,
 		outcome_json  TEXT,
 		outcome_at    TEXT,

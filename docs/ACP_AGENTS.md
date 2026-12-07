@@ -909,7 +909,7 @@ for those waits only (`acp/externalWaits.ts`). **5B delivers nothing**: a result
   task) while open (`200 existing`); 10 open per agent (`409 too-many-waits`); a done task is `409
   task-closed`. `GET /waits` (the agent's, newest 50), `POST /waits/:id/cancel` (its agent, or the
   person — «Dejar de esperar», the only thing the person does to a wait).
-- **States:** `open` → `met` (`outcome` success | failure | closed) | `expired` (`outcome` timeout) |
+- **States:** `open` → `met` (`outcome` success | failure | closed | not-found) | `expired` (`outcome` timeout) |
   `cancelled` (`reason` task-done, work-closed, project-archived, repo-changed, agent-left-project,
   agent-deleted, cancelled-by-agent, cancelled-by-owner — the triggers cancel in the statement that
   closes the task, work or project, changes the repo or moves/deletes the agent). `delivery` is
@@ -925,8 +925,11 @@ for those waits only (`acp/externalWaits.ts`). **5B delivers nothing**: a result
   evaluated in 5B (5C, at boot); it can only expire.
 - **«checks»:** done when every required check (protection + rulesets + `isRequired`) reported on the
   CURRENT head AND nothing on the head (check or status) is pending — a non-required e2e still running
-  keeps it open. `success` only when nothing failed, required or not; else `failure` with the list
-  (name, required, conclusion, url). A PR closed unmerged ⇒ `closed`. `declared_sha` is the head first
+  keeps it open. An empty rollup never counts as done; with no required checks at all (an unprotected
+  base, every `integration/*`) the same terminal result must be read twice on the same head (a check
+  that registers late looks like one that does not exist). `success` only when nothing failed,
+  required or not; else `failure` with the list (name, required, conclusion, url). A PR or run that
+  does not exist ends `not-found` (a mistyped number, never «the checks failed»). A PR closed unmerged ⇒ `closed`. `declared_sha` is the head first
   read; a new head is recorded (`head-changed`, with the old head's last evaluation) and the wait
   follows it. **merged:** `success` with the merge commit, or `closed`. **run:** completed ⇒
   `success` (success/neutral/skipped) or `failure`.

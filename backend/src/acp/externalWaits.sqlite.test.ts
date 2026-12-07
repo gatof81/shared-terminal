@@ -376,6 +376,7 @@ const gh = {
 		head: string;
 		contexts: Ctx[];
 		mergeCommit?: string;
+		base?: string;
 	} | null,
 	auth: 200,
 	run: { status: "in_progress", conclusion: null as string | null },
@@ -409,7 +410,7 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 						merged: p.merged,
 						url: "https://github.com/o/r/pull/5",
 						headRefOid: p.head,
-						baseRefName: "main",
+						baseRefName: p.base ?? "main",
 						mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null,
 						commits: {
 							nodes: [
@@ -457,7 +458,10 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 			200,
 			{ etag: '"b1"' },
 		);
-	if (url.includes("/rules/branches/main")) return json([], 200, { etag: '"r1"' });
+	if (url.includes("/rules/branches/")) return json([], 200, { etag: '"r1"' });
+	// Any other base: no protection (as every integration/* branch).
+	if (url.includes("/branches/"))
+		return json({ name: "x", protected: false }, 200, { etag: '"b2"' });
 	if (url.includes("/actions/runs/")) {
 		if (h["If-None-Match"] === gh.runEtag) return new Response(null, { status: 304 });
 		return json({ ...gh.run, head_sha: HEAD, name: "CI", html_url: "https://run" }, 200, {
@@ -583,7 +587,33 @@ describe("the reader (spec §4, §6)", () => {
 		gh.pr = null;
 		const gone = (await declare("dev", "pr-merged", "8")).body.id;
 		await reader.tick();
-		expect(row(gone)).toMatchObject({ outcome: "failure" });
+		// A mistyped number is «not found», never «the checks failed».
+		expect(row(gone)).toMatchObject({ state: "met", outcome: "not-found" });
+	});
+
+	it("a base with no required checks: nothing reported is not «passed», and the result must hold for two reads", async () => {
+		running("dev");
+		const id = (await declare("dev", "pr-checks", "20")).body.id;
+		const ok = (name: string) => ({ name, status: "COMPLETED", conclusion: "SUCCESS" });
+		// Right after a push: an empty rollup on an unprotected base.
+		gh.pr = { state: "OPEN", merged: false, head: HEAD, base: "integration/e5b", contexts: [] };
+		await reader.tick();
+		expect(row(id)).toMatchObject({ state: "open" });
+		expect(JSON.parse(row(id).observed as string)).toMatchObject({ required: "0/0" });
+		// CI done, Cloudflare not registered yet: one read is not enough…
+		gh.pr.contexts = [ok("CI")];
+		await reader.tick();
+		expect(row(id)).toMatchObject({ state: "open" });
+		// …and it shows up running: still open; then done, read once: still open.
+		gh.pr.contexts = [ok("CI"), { name: "Cloudflare Pages", status: "IN_PROGRESS" }];
+		await reader.tick();
+		gh.pr.contexts = [ok("CI"), ok("Cloudflare Pages")];
+		await reader.tick();
+		expect(row(id)).toMatchObject({ state: "open" });
+		// The same terminal result on the same head, read again: met.
+		await reader.tick();
+		expect(row(id)).toMatchObject({ state: "met", outcome: "success", outcome_sha: HEAD });
+		expect(JSON.parse(row(id).outcome_json as string)).toMatchObject({ required: 0, total: 2 });
 	});
 
 	it("runs: REST with ETag (a 304 reuses the body); a rejected token makes the project unreadable, once", async () => {

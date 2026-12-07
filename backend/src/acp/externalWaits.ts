@@ -78,7 +78,8 @@ export function waitConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WaitCon
 export type WaitKind = "pr-checks" | "pr-merged" | "run" | "deploy";
 export const WAIT_KINDS: readonly WaitKind[] = ["pr-checks", "pr-merged", "run", "deploy"];
 export type Automation = "off" | "observe" | "active";
-type Outcome = "success" | "failure" | "closed" | "timeout";
+/** `not-found`: the PR or run does not exist (a mistyped number) — not «the checks failed». */
+type Outcome = "success" | "failure" | "closed" | "timeout" | "not-found";
 /**
  * A project's read state: `ok`; `unreadable` (no-repo, no-token, rejected —
  * GitHub refused the token or does not show it the repo — for Pendientes);
@@ -593,7 +594,11 @@ function ctxState(c: CheckContext): "pending" | "success" | "failure" {
  * only flags checks that ALREADY reported, so a required check that never
  * showed up would otherwise go unnoticed.
  */
-export function evaluateChecks(pr: PrState, required: Required): Evaluation {
+export function evaluateChecks(
+	pr: PrState,
+	required: Required,
+	prev: { head: string | null; observed: unknown } = { head: null, observed: null },
+): Evaluation {
 	if (pr.state === "CLOSED" && !pr.merged)
 		return { done: true, head: pr.head, outcome: "closed", sha: pr.head, result: { url: pr.url } };
 	const matches = (r: Required[number], c: CheckContext) =>
@@ -610,23 +615,35 @@ export function evaluateChecks(pr: PrState, required: Required): Evaluation {
 	const reqDone = req.filter((r) =>
 		pr.contexts.some((c) => matches(r, c) && ctxState(c) !== "pending"),
 	).length;
-	if (missing.length || pending.length || pr.truncated)
-		return {
-			done: false,
-			head: pr.head,
-			observed: {
-				required: `${reqDone}/${req.length}`,
-				pending: pending.slice(0, 20),
-				missing,
-				...(pr.truncated ? { truncated: true } : {}),
-			},
-		};
+	const observed = {
+		required: `${reqDone}/${req.length}`,
+		pending: pending.slice(0, 20),
+		missing,
+		...(pr.truncated ? { truncated: true } : {}),
+	};
+	// Nothing reported on the head yet is not «passed (0 of 0)»: right after a
+	// push GitHub has queued nothing, and a base without protection (every
+	// `integration/*`) requires nothing that would hold it open.
+	if (missing.length || pending.length || pr.truncated || !pr.contexts.length)
+		return { done: false, head: pr.head, observed };
 	const checks = pr.contexts.map((c) => ({
 		name: c.name,
 		required: isReq(c),
 		conclusion: c.isStatus ? c.status : c.conclusion,
 		url: c.url,
 	}));
+	// With no required checks, nothing says the rollup is complete (a check
+	// that registers late — Cloudflare Pages — looks like one that does not
+	// exist): the same terminal result must be read twice on the same head.
+	if (!req.length) {
+		const settling = checks
+			.map((c) => `${c.name}=${c.conclusion}`)
+			.sort()
+			.join("\n");
+		const before = (prev.observed as { settling?: unknown } | null)?.settling;
+		if (prev.head !== pr.head || before !== settling)
+			return { done: false, head: pr.head, observed: { ...observed, settling } };
+	}
 	const failed = checks.filter((_, i) => ctxState(pr.contexts[i] as CheckContext) === "failure");
 	return {
 		done: true,
@@ -1021,7 +1038,7 @@ export class WaitReader {
 				return {
 					done: true,
 					head: null,
-					outcome: "failure",
+					outcome: "not-found",
 					sha: null,
 					result: { error: "run-not-found" },
 				};
@@ -1032,7 +1049,7 @@ export class WaitReader {
 			return {
 				done: true,
 				head: null,
-				outcome: "failure",
+				outcome: "not-found",
 				sha: null,
 				result: { error: "pr-not-found" },
 			};
@@ -1042,7 +1059,7 @@ export class WaitReader {
 			req = await gh.required(pr.base);
 			required.set(pr.base, req);
 		}
-		return evaluateChecks(pr, req);
+		return evaluateChecks(pr, req, { head: w.head_sha, observed: parse(w.observed) });
 	}
 
 	/** Records what changed — nothing at all when nothing did (no event, no frame). */
