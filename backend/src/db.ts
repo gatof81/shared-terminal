@@ -1367,7 +1367,8 @@ export const MIGRATIONS: readonly Migration[] = [
 			await dbQuery(`CREATE UNIQUE INDEX IF NOT EXISTS idx_message_templates_name
 				ON message_templates(owner_user_id, IFNULL(project_id, ''), name)`);
 		},
-	},	{
+	},
+	{
 		// How many times the person requeued an interrupted run (#204): the
 		// requeue leaves `uncertain` and its note is overwritten when the run
 		// ends, so without it an interruption that was requeued is invisible
