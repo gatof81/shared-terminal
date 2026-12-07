@@ -42,7 +42,21 @@ about the OS-level separation between containers).
 | H1–H4 | @architect's hypotheses (#5283) | a FAIL demonstrates the finding |
 | C1–C7 | the same refusals through the real `st` CLI in the session | exit 1, nothing of PB |
 
-## Results — main fbe89032 (2026-12-07, three runs, the last 127 PASS / 9 FAIL)
+## Results
+
+| Code | Run | Result |
+|---|---|---|
+| main fbe89032 | all groups (harness 7f17bdd7) | 127 PASS / 9 FAIL = H1–H4 |
+| main fbe89032 | H1 H4 (final harness) | 22 PASS / 3 FAIL = H1 ×2, H4 |
+| #1024 260b974e (#209: H1–H4) | all groups + H4 again (final harness) | 137 + 18 PASS / 0 FAIL |
+
+With #209 the read of `/secrets/values` from a chain outside the project is 403
+`chain-outside-project` (st exit 1), the new `zz` sees nothing of the old one, `GET /agents`
+gives `{name, projectId}` of other projects' agents, and archiving refreshes the agents'
+cache (PC's tasks 409 `no-project`, its file 404). A former member still lists its OWN
+work of the archived project (its worktree, on its disk); closing it is 403.
+
+### main fbe89032 (2026-12-07, three runs, the last 127 PASS / 9 FAIL)
 
 Every N, P, C case holds. The 9 FAIL are exactly H1–H4:
 
