@@ -1,7 +1,7 @@
 # D3: colaboración autónoma entre agentes — diseño (revisión 3)
 
 Estado: **investigación y diseño para el responsable. Sin código, sin PR, sin cambios en producción.**
-Referencias a main `1595497` (R2 `44c56b1` desplegado; D1 y D2 activos en VM100).
+Referencias a main `1595497` (R2 `44c56b1` desplegado; D1 y D2 activos en el host de producción).
 
 - **Revisión 1** (2026-11-13): relevo con mención de texto `ST-TO`, cola y pausa. El responsable no
   dio el GO y pidió ampliar la investigación (2026-11-13, 10 puntos).
@@ -106,7 +106,7 @@ por observación directa en una sesión real, sin cambiar nada):
 | H3 | `crossSessionInbound: refuse` + `deny` administrados cierran el canal en 2.1.314, también en bypass y para un script que escribe directo en el socket | X2 en VM descartable | la medida de §6.5 |
 | H4 | Un Write del CLI vigente pasa `file_path` absoluto, y `tool_start` precede a `tool_end` con el mismo `tool_use_id`; un subagente trae `agent_id` | L2: lectura de la captura de esta sesión (los Write de hoy) o X4 en VM descartable | la regla 1 de §12.3 |
 | H5 | El veredicto de origen por evento distingue en la práctica el contenedor correcto de otro contenedor, de loopback y del túnel | X5: smoke contra Docker real (el job Session Image ya corre smokes así) | D-3; es criterio de aceptación del PR |
-| H6 | Las sesiones de A y de B tienen origen `match` de forma estable (sin `inspect_timeout` ni `no_address`) | L3: `originObservedSinceBoot` e inventario en VM100 (pedido a A) | el piloto |
+| H6 | Las sesiones de A y de B tienen origen `match` de forma estable (sin `inspect_timeout` ni `no_address`) | L3: `originObservedSinceBoot` e inventario en el host de producción (pedido a A) | el piloto |
 | H7 | Una regla administrada nueva llega a una sesión ya iniciada | X3 en VM descartable (D-9) | perfiles de política, no el MVP |
 
 **Por qué no hay resultados de X1–X5 todavía.** Esta sesión es una sesión real de Shared Terminal:
@@ -566,7 +566,7 @@ contrato v0.3 §1 decía «sin migración de D1»: es un cambio declarado (D-1).
 | Worktree enlazado | solo si está **dentro** del workspace | — | uno en `/home/developer/wt-x` es invisible y además **no está en el bind**: se pierde al recrear |
 | Archivos editados | sí, por Write/Edit | `tool_start.summary.file_path` de la captura, con pane y agente | lo que cambie **Bash es invisible** |
 | Repo remoto | no hoy | D4 propone leerlo y normalizarlo | — |
-| Base de datos, contenedores, VM100 | no | — | solo se pueden **declarar** |
+| Base de datos, contenedores, el host de producción | no | — | solo se pueden **declarar** |
 | Credenciales de la sesión | parcial | `repo.auth` (none/pat/ssh), nombres de secretos | nada dice si puede hacer push |
 
 ### 5.2 Reserva de escritura `[MVP: solo `ws`; el resto `[+]`]`
@@ -580,7 +580,7 @@ recurso, para esta colaboración, hasta tal hora.
 | worktree enlazado dentro del workspace `[+]` | `ws:<sid>:<ruta>` | ese árbol |
 | rama `[+]` | `branch:<repo>#<rama>` | identidad de repo de D4 §14.6 |
 | área del repo `[+]` | `path:<repo>:<prefijo>` | misma normalización de rutas que D4 |
-| recurso declarado | `named:<nombre>` (`vm100`, `d1-prod`, …) | lista corta por proyecto, la define la persona |
+| recurso declarado | `named:<nombre>` (`prod-host`, `d1-prod`, …) | lista corta por proyecto, la define la persona |
 
 Reglas:
 1. **Solo la persona la crea**, al autorizar una colaboración con acceso de escritura (o a mano
@@ -655,7 +655,7 @@ La reserva coordina; no aísla. Lo que sí separa, de más fuerte a más débil:
 | Mecanismo | Qué separa | Costo | Límite |
 | --- | --- | --- | --- |
 | **Sesión propia por escritor** (otro contenedor, otro workspace, su propio clon y rama) | sistema de archivos, procesos, token de ingesta, configuración administrada, credenciales | una sesión más; integrar por git (push/PR) | comparten red `sessions-net` y lo que sus credenciales alcancen fuera |
-| **Sesión sin la credencial** (por ejemplo, sin clave de push ni acceso a VM100) | la operación directamente no es posible | decidirlo al crear la sesión | hay que saber qué credenciales tiene cada una (descriptor de §6.2) |
+| **Sesión sin la credencial** (por ejemplo, sin clave de push ni acceso al host de producción) | la operación directamente no es posible | decidirlo al crear la sesión | hay que saber qué credenciales tiene cada una (descriptor de §6.2) |
 | **Perfil de permisos administrado** por sesión (`deny` de Edit/Write fuera de `.st-outbox`, `ask` de push) | lo que el CLI deja hacer, también en bypass (V13) | experimento X3 y autorización | un patrón sobre Bash se esquiva; es por sesión, no por pestaña |
 | **Worktree + rama propios dentro del mismo workspace** | el árbol de trabajo y la rama | bajo | mismo contenedor: ningún aislamiento de procesos ni de credenciales; un worktree fuera del workspace no persiste a una recreación |
 | **Reserva** (§5.2) | nada físico: evita que D3 autorice dos escritores y detecta | bajo | lo de Bash no se ve |
@@ -742,7 +742,7 @@ Hoy `INGEST_REQUIRE_SESSION_ORIGIN=observe` en producción. La revisión 1 exig�
 - Causas esperables de falso rechazo, a medir antes de cualquier piloto: `inspect_timeout` e
   `inspect_pending` bajo carga de Docker; `container_replaced` y `not_running` durante una
   recreación o parada; `no_address` en una sesión que no se reinició desde que existe la red.
-- **Ningún piloto empieza sin esta verificación** (lectura de A en VM100, sin cambios): contadores
+- **Ningún piloto empieza sin esta verificación** (lectura de A en el host de producción, sin cambios): contadores
   `originObservedSinceBoot` con las sesiones de los participantes en `sessionsMatched` y ninguna
   causa sin explicar durante ≥ 24 h.
 - Residual declarado: el veredicto positivo se cachea 10 s; un contenedor caído puede seguir
@@ -758,7 +758,7 @@ Hoy `INGEST_REQUIRE_SESSION_ORIGIN=observe` en producción. La revisión 1 exig�
 | Dos escritores | reserva exclusiva + detección | lo que haga Bash no se observa |
 | Bucle | presupuesto reservado al aceptar; plazo; inactividad; mismo sha256 dos veces ⇒ pausa; tope de rechazos; avisos acotados (§3.5) | hasta el presupuesto |
 | Fuga por artefacto | solo `.st-outbox/`, abridor de Files, denylist, texto ≤ 1 MiB | el agente puede copiar un secreto ahí por su cuenta |
-| A es operador de VM100 y participante | Piloto 1 solo en modalidades de lectura; deploys fuera de una colaboración viva | un mensaje puede influir en lo que A decide hacer con sus propias credenciales |
+| A es operador del host de producción y participante | Piloto 1 solo en modalidades de lectura; deploys fuera de una colaboración viva | un mensaje puede influir en lo que A decide hacer con sus propias credenciales |
 
 ---
 
@@ -946,7 +946,7 @@ Formato: **F** flujo · **E** estados · **P** permisos · **R** riesgo · **Rec
 **K. Dos colaboraciones necesitan el mismo recurso** `[+]` (con `named` y `branch`)
 - **F:** la segunda recibe 409 `resource-busy`. La persona elige: esperar, hacerla de solo lectura,
   compartir explícitamente, o romper la primera.
-- **T:** T87 dos creaciones simultáneas sobre `named:vm100`: una gana, la otra 409.
+- **T:** T87 dos creaciones simultáneas sobre `named:prod-host`: una gana, la otra 409.
 
 **L. La persona cancela con mensajes en cola** `[MVP]`
 - **F/E:** §4.5 caso 6. Los mensajes no entregados quedan visibles para la persona; los agentes no
@@ -965,7 +965,7 @@ Todo detrás de banderas apagadas. Un merge no autoriza deploy ni activación.
 
 | Fase | Contenido | Depende de | Aceptación |
 | --- | --- | --- | --- |
-| **E. Experimentos** (sin producción) | E1: regla administrada `deny`/`ask` en bypass y si llega a una sesión ya iniciada (contenedor descartable). E2: forma real de los eventos de Write del CLI vigente (ruta absoluta, orden `tool_start`/`tool_end`, `agent_id` de subagentes). E3: lectura de `originObservedSinceBoot` e inventario en VM100 (A, solo lectura) | — | resultados escritos; E2 y E3 condicionan F3; E1 condiciona F6 |
+| **E. Experimentos** (sin producción) | E1: regla administrada `deny`/`ask` en bypass y si llega a una sesión ya iniciada (contenedor descartable). E2: forma real de los eventos de Write del CLI vigente (ruta absoluta, orden `tool_start`/`tool_end`, `agent_id` de subagentes). E3: lectura de `originObservedSinceBoot` e inventario en el host de producción (A, solo lectura) | — | resultados escritos; E2 y E3 condicionan F3; E1 condiciona F6 |
 | **F0. Contratos** | PROJECT_CONVERSATION v0.4 §7; PROJECTS.md §2–§4 (puestos); nota en CONVERSATION.md §3.1.1 (veredicto por evento) | GO de §11 | revisión independiente; aprobación |
 | **F1. Puestos** `[MVP]` | migración v21, alta/religado/retiro, pestaña del puesto creada por el backend en cada arranque, destino resuelto por pane, presencia por puesto, `to` con puesto, `bindings[]` en `GET /api/sessions` | F0 | T71, T71b, T72; con un solo puesto por agente, comportamiento idéntico al actual; v21 validada en D1 descartable. **Arregla por sí sola el `ambiguous-target` de hoy** |
 | **F2. Permisos y cola** `[MVP]` | `grant` (modalidades `ask` y `review`), pausa/reanudación/revocación, `queued`, puerta con evidencia nueva, recuperación, avisos acotados (§3.5), push, **reglas nuevas de `logCheck`** | F1 | T77–T81, T88; T18–T22 de v0.3 que siguen vigentes |
@@ -1117,7 +1117,7 @@ sesión autorizada; no se afirma más. El contenido es dato no confiable.
   sesión con el token de la primera ⇒ no aceptado; (c) desde loopback del backend ⇒ no; (d) con la
   inspección de Docker demorada > 500 ms ⇒ no; (e) tras recrear el contenedor, con la dirección
   vieja ⇒ no; (f) con la bandera en `false` ⇒ `PROJECT_RELAY_ENABLED` no arranca.
-- Sin un PASS de ese smoke y sin la lectura L3 de VM100, no hay piloto.
+- Sin un PASS de ese smoke y sin la lectura L3 del host de producción, no hay piloto.
 
 ### 12.5 Contenido: almacenamiento, ACL y lo que recibe el destinatario (D-4)
 
@@ -1210,7 +1210,7 @@ cuerpo ni tiene controles. B no toca esos archivos.
   `grant{paused, reason: write-observed}` y visible. Lo que haga por Bash no se ve.
 - **No es una restricción técnica.** Las sesiones corren en bypass y cada una conserva sus
   credenciales. Impedirlo de verdad es el perfil de permisos administrado (D-9, experimento X3) o
-  una sesión sin esas credenciales. Para el piloto A ↔ B: A tiene acceso a VM100; la consulta
+  una sesión sin esas credenciales. Para el piloto A ↔ B: A tiene acceso al host de producción; la consulta
   puede influir en lo que A decide hacer. Queda declarado y es la razón de empezar por consultas.
 
 ### 12.10 Pruebas de aceptación
@@ -1241,7 +1241,7 @@ cuerpo ni tiene controles. B no toca esos archivos.
 
 | Fase | Contenido | Quién | Necesita |
 | --- | --- | --- | --- |
-| **M0** | Lecturas L1–L3 en VM100 (solo lectura). Experimentos X1–X4 en VM descartable | A opera; B escribe los guiones | tu OK para que A los corra |
+| **M0** | Lecturas L1–L3 en el host de producción (solo lectura). Experimentos X1–X4 en VM descartable | A opera; B escribe los guiones | tu OK para que A los corra |
 | **M1** | PR de contrato: §12 como `PROJECT_CONVERSATION.md` §7 v0.4 (mínimo), con sus enmiendas a §0.1, §1, §2, §3.1, §7 | B | **GO de implementación** |
 | **M2** | PR backend 1: permisos, cola, pausa/revocación, recuperación, `logCheck` (M1, M2, M7–M13, M16, M18, M19) | B | M1 |
 | **M3** | PR backend 2: veredicto de origen por evento, aceptación del outbox, almacenamiento, avisos, detección de escritura (M3–M6, M14, M15, M17) + revisión de seguridad independiente + smoke X5 | B | M2 |

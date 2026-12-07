@@ -93,4 +93,4 @@ One directory on the isolated host: mode 700, with a `SHA256SUMS` of every file.
   B also confirms, from the evidence and not from the summary, that the blocking FAILs of §1 are absent.
 - **A FAIL in D2** gets an issue with the evidence and a fix PR with a regression test (owner's GO for a functional change). **A fix is a new experiment**: a new frozen SHA, recorded in section 1, and a re-run **from P0**. A partial re-run that mixes builds is allowed only if the owner explicitly accepts it, and then the report records the SHA of every step.
 - **The host stays intact** until the owner accepts the report (runbook P9). It is not reused for anything else meanwhile.
-- **Activation on VM100** is a separate operational plan with A and a separate GO: the flag only, `--no-build`, and rollback means turning the flag off (runbook P8).
+- **Activation on the production host** is a separate operational plan with A and a separate GO: the flag only, `--no-build`, and rollback means turning the flag off (runbook P8).

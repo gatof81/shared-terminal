@@ -544,7 +544,7 @@ decision", sin audit trail de lectura) y queda fuera de esta propuesta.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ ☰  ⬛ Shared Terminal                                        🔔   diego ▾   │
+│ ☰  ⬛ Shared Terminal                                        🔔   owner ▾   │
 ├──────────────┬──────────────────────────────────────────────────────────────┤
 │ Sessions  ↻ ⚙│ ● my-project  RUNNING   ┌──────┬──────────┬───────┬─────┐  ⋯│
 │──────────────│                         │ Chat•│ Terminal │ Files │ Git │    │
