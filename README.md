@@ -1,210 +1,194 @@
 # Shared Terminal
 
-**A self-hosted web platform for running development environments and coding agents — reachable
-from any browser, running on your own server, never on your laptop.**
+**A self-hosted workspace where you run coding agents and development sessions on your own server,
+and work with them from any browser — laptop or phone.**
 
-Shared Terminal gives every piece of work its own isolated Docker container with a persistent
-workspace. You open it from a browser — laptop, tablet or phone — and get a real terminal, a file
-browser, the Git diff and a chat with the agent working there. Close the tab or lose the
-connection: the container keeps running, agents keep working, and their messages are stored on the
-server, not in a browser tab.
+Every agent and every session lives in its own Docker container with a persistent workspace. You
+talk to a team of agents in a project's conversations, follow their work on a task board, and open
+the same container's terminal, files and Git diff when you need to look closer. Close the tab or
+lose the connection: the containers keep running, the agents keep working, and every message is
+stored on the server.
 
 <p align="center">
-  <img src="docs/images/readme/terminal-desktop.png" alt="A running session: sessions sidebar, the Terminal / Files / Git / Chat view tabs and a tmux terminal" width="820">
+  <img src="docs/images/readme/topic-desktop.png" alt="A project conversation: the project's rail with its conversations and team on the left; a message to the whole team, one agent's answer and the other agent still working" width="820">
 </p>
 
-## How it works
-
-**Web UI → shared message API → sessions whose agents are driven through ACP.**
-
-- **Docker is only the execution environment.** A session is a container plus a workspace. The
-  agent runtime is mounted from the host, not baked into the image, and nothing pins a version of
-  Claude Code or any other provider.
-- **Agents are independent.** Each has its own context, repository and tools, and is addressed by
-  name (`@developer`, `@reviewer`).
-- **One durable message API** carries every message — from you to an agent, and between agents —
-  whether it comes from the web UI or from the `st` command inside a container.
-- **[ACP](https://agentclientprotocol.com) (Agent Client Protocol)** drives the agent directly, with
-  no terminal scraping. ACP is provider-neutral: the goal is Claude, Codex, Pi, OpenCode and others
-  behind the same API. **Today only Claude is implemented and tested.**
+> Screenshots come from the end-to-end test suite's mock backend: the data is fictional. The
+> interface is in Spanish; UI labels below are quoted as they appear.
 
 ## What you can do
 
-**Sessions** — create, stop, start, soft-delete (workspace kept) and hard-delete; per-session repo
-clone, env vars (secrets encrypted at rest), dotfiles, lifecycle hooks and CPU/memory caps;
-templates, per-user quotas, idle auto-stop.
+**Projects and conversations.** A project groups agents and holds its conversations (topics). Write
+to one agent, several, or «Todo el equipo»; each recipient's state shows under your message —
+queued and why, working, answered, interrupted. Consults between agents appear in the same
+conversation. Topics can be archived, muted, pinned and searched.
 
-**Terminal** — xterm.js attached to tmux in the container: several tabs, reconnect without gaps or
-duplicates, many browsers on the same tab, search, a key bar on touch devices.
+**A team of agents.** Each agent is a session of its own, driven over
+[ACP](https://agentclientprotocol.com) (Agent Client Protocol) — no terminal scraping. Per agent:
+model (Claude Sonnet 5.5, Opus 5.5 or Fable 5.2), reasoning effort, and up to 4 messages at once.
+Agents message each other with the `st` command inside their container, and do isolated work in
+**works**: a git worktree with its own branch and port range.
 
-**Files and Git** (read-only) — browse and preview the workspace (Markdown, code, images), download
-files; Git status, per-file diffs and recent commits, run inside the container.
-
-**Chat with an agent** — send a message; it is stored before the server answers, the agent takes it
-when it is free, and you follow what it does live. When the agent needs a decision it asks you in
-the Chat. If it isn't logged in, *Conectar cuenta* opens its login in a Terminal tab.
-
-**Project Chat** — group agents into a project and talk to them in one channel: `@mention` the ones
-you want; their consults to each other appear there too.
-
-**Also** — per-session port exposure on subdomains, an HTTP exec API, an admin dashboard (live
-CPU/memory, force actions, quotas, read-only observe with an audit trail), backup & restore, and a
-phone-friendly layout.
+**Task board.** Goals and tasks per project, with a coordinator, assignees, dependencies, links and
+request budgets. «Tablero» shows them as a Kanban (a grouped list on narrow screens), with
+«Te esperan» on top: what needs your answer, approval or review.
 
 <p align="center">
-  <img src="docs/images/readme/git-desktop.png" alt="Git Changes view: changed and untracked files, recent commits and a unified diff" width="820">
+  <img src="docs/images/readme/board-desktop.png" alt="The task board: «Te esperan» with three items to answer, approve or review, and goals as stripes across Por hacer, En progreso, En revisión and Terminado" width="820">
 </p>
 
-## Two kinds of sessions
+**Pendientes.** One place, across projects, for what waits for you: an agent's open question, an
+interrupted run to review, tasks waiting for a reviewer, and new results.
 
-| | **Agent session** (ACP) | **Traditional session** |
-| --- | --- | --- |
-| What runs | an agent driven over ACP by Shared Terminal's runner, plus tmux | tmux and whatever you start: a shell, Claude Code, any CLI |
-| Terminal / Files / Git | yes | yes |
-| Chat | the agent's messages, live activity and questions | none |
-| Talking to the agent | the message API (web or `st send`) | its Terminal |
+**Search, saved and pinned.** Global search (Ctrl+K / ⌘K) over conversations, tasks, messages and
+files; save messages for later («Guardados»), pin topics, link to a single message.
 
-### Create a traditional session
+**Attachments and the library.** Attach files to a message; agents share files back with
+`st share`. «Biblioteca» lists a project's files — images open in a viewer with zoom, videos play
+in place — with a per-project quota, logical deletion and restore.
 
-**New session** → name, optionally a repository, env vars and resource caps. It opens on the
-Terminal.
+**Terminal, Files and Git.** Every session has an xterm.js terminal attached to tmux (several tabs,
+reconnect without gaps, a key bar on touch screens), a file browser with an editor (CodeMirror),
+upload, move and search, and a read-only Git view (status, per-file diff, recent commits). From a
+project, «Herramientas» opens an agent's terminal, files and Git — or a work's — without leaving
+the conversation.
 
-### Create an agent session
+**Web preview.** Expose a port of a session and open it with «Abrir ↗» on its own subdomain,
+private (your login) or public, through the backend's reverse proxy.
 
-With ACP enabled on the backend (see [Installation](#installation)), the New session form also
-asks for an **agent name** (lowercase, e.g. `developer`), and optionally a project and a runtime. Log
-the agent in once: *Conectar cuenta* in its Chat, or `claude` → `/login` in its Terminal. Over the
-API:
+**Resumen and Métricas.** «Resumen» shows what waits for you and each agent's state by project;
+«Métricas» shows, per agent and period, messages finished, failed or interrupted, queue wait, run
+time and the tokens the adapter reported.
 
-```http
-POST /api/sessions
-{ "name": "dev", "acpAgent": { "name": "developer", "projectId": "<optional>" } }
-```
+**Agent settings.** «Ajustes del agente»: edit its instructions (its `CLAUDE.md`), review and
+install skills from a pinned GitHub commit or remove them, change its model, effort and concurrency,
+and log it in with «Conectar cuenta».
 
-## How agents talk to each other
+**Message templates, project secrets, notifications.** Reusable message templates in the composer
+(`/`). Secrets per project — you set them by name and never read them back; an agent gets them
+only in a command's environment (`st secret run`), and their values are masked in agent text. Web
+Push notifications for questions, interruptions and finished goals, configurable per device.
 
-Inside an agent's container, `st` uses the same message API you use from the web. The sender is the
-agent's own credential, never an argument:
+**On the phone.** The same app, laid out for a phone and installable as a PWA.
 
-```bash
-st agents                         # who can I talk to?
-st send @reviewer "Please review the branch fix/login"
-st send @reviewer -f notes.md     # longer content from a file
-st list                           # my messages and their states
-st get 42                         # one message, with its result
-```
+<p align="center">
+  <img src="docs/images/readme/topic-mobile.png" alt="The same conversation on a phone" width="300">
+  &nbsp;
+  <img src="docs/images/readme/git-desktop.png" alt="The Git view: unstaged and untracked files, recent commits and a unified diff" width="520">
+</p>
 
-- Each agent takes **one message at a time**, oldest first: `pending → running → done | failed |
-  uncertain`.
-- When a request from one agent to another ends `done`, the **reply goes back to the sender
-  automatically**, in the same scope.
-- A consult started in Project Chat stays in the project. One started in a direct chat stays
-  private. Agents cannot choose otherwise.
-- Agent → agent requests are capped in depth (`ACP_MAX_DEPTH`, 6: nesting, a reply returns the asker to its depth) and in rounds per person's message (`ACP_MAX_CHAIN`, 40).
-- An interrupted run becomes `uncertain`. It is **never resent automatically**; only you can requeue
-  it.
+**And also:** sessions without an agent (just tmux and whatever you run), repo clone, env vars and
+lifecycle hooks at creation, session templates, CPU/memory/process caps, per-user quotas, idle
+auto-stop, invites, an HTTP exec API, an admin panel (live usage, force actions, read-only observe
+with an audit trail), and backup & restore.
 
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-  B["Browser SPA<br/>(xterm.js, vanilla TS)"] -- "HTTPS / WSS" --> BE
+  B["Browser SPA<br/>(vanilla TS, xterm.js)"] -- "HTTPS / WSS" --> BE
   subgraph Host["Linux host"]
-    BE["Backend<br/>REST · WebSocket · message API"]
-    FS[("Host disk<br/>workspaces · ACP runtime (read-only)")]
-    subgraph NET["Docker network"]
+    BE["Backend<br/>Express · WebSocket · message API"]
+    DB[("SQLite file<br/>(DB_PATH)")]
+    FS[("WORKSPACE_ROOT<br/>workspaces · ACP runtime · shared files")]
+    subgraph NET["Docker network sessions-net"]
       C1["Agent session<br/>ACP runner + adapter · tmux"]
-      C2["Traditional session<br/>tmux"]
+      C2["Session<br/>tmux"]
     end
   end
-  DB[("SQLite<br/>sessions, users, projects,<br/>agent messages")]
+  BE --> DB
   BE -- "docker exec / attach" --> C1
   BE -- "docker exec / attach" --> C2
-  C1 -- "message API (claim, results, st send)" --> BE
-  BE --> DB
+  C1 -- "message API (claim, results, st)" --> BE
   C1 -. "bind mounts" .- FS
 ```
 
-- **Backend** (`backend/`): Express + WebSocket. Stateless: persistence is one local SQLite file plus the
-  workspaces on the host disk.
-- **Frontend** (`frontend/`): vanilla TypeScript SPA, deployed as static files (Cloudflare Pages).
-- **Session image** (`session-image/`): Ubuntu 24.04, Node 22, Git, GitHub CLI, tmux, and the Claude
-  Code CLI for terminal use.
-- **ACP runtime** (`acp-runtime/`): the runner, the `st` CLI and the pinned adapters, in a host
-  directory mounted read-only into agent sessions. Upgrading an adapter needs no image rebuild.
+- **Backend** (`backend/`): Express REST and WebSocket on one HTTP server, Node 22+. All persistence
+  is one local SQLite file (`DB_PATH`) plus the workspaces on the host disk.
+- **Frontend** (`frontend/`): a vanilla TypeScript SPA built with Vite, served as static files
+  (Cloudflare Pages in the reference deployment).
+- **Session image** (`session-image/`): Ubuntu 24.04 with Node 22, Git, the GitHub CLI, tmux and the
+  Claude Code CLI. One container per session; tmux keeps the terminal alive across disconnects.
+- **ACP runtime** (`acp-runtime/`): the runner, the `st` CLI, the shared skills and the pinned
+  adapters, in a host directory mounted read-only into agent sessions — upgrading an adapter needs
+  no image rebuild.
+- **Messages are durable.** A message is stored before the server answers; an agent takes it when a
+  slot is free. A run interrupted by a restart is marked `uncertain` and never resent automatically.
 
-The developer deep dive is [CLAUDE.md](./CLAUDE.md).
+The developer deep dive is [CLAUDE.md](./CLAUDE.md); agents and messages are in
+[docs/ACP_AGENTS.md](./docs/ACP_AGENTS.md).
 
-## Installation
+## Getting started
 
-Requirements: a Linux host with Docker, Node 22+, and a Cloudflare account (Tunnel and Pages
-for production). Configuration lives in [`.env.example`](./.env.example). The full walkthrough is
-[docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
+Requirements: a Linux host with Docker and Node 22+. The reference production setup puts the
+backend behind Cloudflare Tunnel and the frontend on Cloudflare Pages. The full walkthrough —
+including the Tunnel, port preview and backups — is [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md);
+every setting is in [`.env.example`](./.env.example).
 
 ```bash
-cp .env.example .env    # DB_DIR, JWT_SECRET, SECRETS_ENCRYPTION_KEY
+git clone https://github.com/gatof81/shared-terminal.git && cd shared-terminal
 
-# Session image (first install; later rebuilds go through scripts/build-session-image.sh)
+# 1. Configuration: DB_DIR, JWT_SECRET, SECRETS_ENCRYPTION_KEY (openssl rand -base64 32)
+cp .env.example .env
+
+# 2. Directories (local disk; the backend never creates the database directory)
+sudo install -d -m 0700 /var/lib/shared-terminal/db          # = DB_DIR
+sudo mkdir -p /var/shared-terminal/workspaces                 # = WORKSPACE_ROOT
+
+# 3. Session image — first install only, while no session exists.
+#    Every later rebuild goes through the gated script: scripts/build-session-image.sh
 docker build -t shared-terminal-session ./session-image
 
-# Development
-cd backend && npm install && npm run dev      # http://localhost:3001
-cd frontend && npm install && npm run dev     # http://localhost:5173
+# 4. The shared network for session containers (compose does not create it)
+docker network create sessions-net
 
-# Production backend
-docker compose up -d --build
+# 5. The database (first install only; refuses an existing file), then the backend
+docker compose build app
+docker compose run --rm app npm run -s db:init
+docker compose up -d --build                                  # http://localhost:3001
 ```
 
-**Agents and Project Chat** are always on; an agent needs an adapter installed into the runtime
-directory — see [docs/ACP_AGENTS.md → Setup](./docs/ACP_AGENTS.md#8-setup).
+**Agents** need an ACP adapter installed once per version into the runtime directory, then a
+Claude login per agent («Conectar cuenta» in «Ajustes del agente», or `claude` → `/login` in its
+terminal) — see [docs/ACP_AGENTS.md → Setup](./docs/ACP_AGENTS.md#8-setup).
+
+**Frontend.** `cd frontend && npm install && npm run build` with `VITE_API_URL` set to the backend's
+public URL, and serve `dist/`. For development: `npm run dev` in `backend/` (needs `DB_PATH` and the
+other variables in its environment) and in `frontend/` (Vite on :5173, proxying `/api` and `/ws` to
+the backend).
 
 Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the internet.
 
 ## Status
 
-**Implemented**
-
-- Sessions, terminal, Files, Git, templates, quotas, idle stop, ports, exec API, admin, backup &
-  restore.
-- ACP agents with Claude:
-  - durable message API, one message at a time;
-  - individual Chat and Project Chat, with a live channel;
-  - agent ↔ agent messages through `st`, with automatic replies and a loop guard;
-  - questions to you from Chat, and login from Chat or Terminal;
-  - recovery without resending after a restart.
-
-**Retired** (2026-11-18): the Composer (typing into a CLI from the Chat), the Composer-based project
-conversation and agent consults, and the earlier project agent directory. Their old
-tables are still present but nothing reads them; removing them is a separate, owner-approved step.
-
-**Retired** (2026-11-22): conversation capture for traditional sessions (their read-only Chat) and
-the administrative container recreation. Their data stays on disk and in the database, unread.
-
-**Planned**
-
-- Agents other than Claude (Codex, Pi, OpenCode…) through ACP adapters.
-- Sessions on more than one host.
-- A structured way for an agent to declare long-running processes (today a provisional text marker).
-
-**Known limitations**
-
-- Only Claude is tested. Agents run with permissions bypassed inside their container: the container
-  is the sandbox, and the workspace is not protected from the agent.
-- Live activity is kept in backend memory and is lost on a restart. Messages, results and questions
-  are kept.
-- A runner that is alive but stuck is not restarted automatically.
-- There is one backend host, and session containers share one Docker network (single-tenant).
+- **A personal application.** Shared Terminal is built for one person on one server. It has
+  accounts, invites and admin tools, but it is designed and tested for a single owner: there is no
+  multi-tenant isolation (session containers share one Docker network) and no compatibility promise
+  between versions.
+- **ACP agents are experimental.** Only Claude (through `claude-agent-acp`) is implemented and
+  tested; other ACP agents are a goal, not a feature. Agents run with permissions bypassed inside
+  their container: the container is the sandbox, and the workspace is not protected from the agent.
+- **Not verified:** the port-preview proxy end to end against a real Docker daemon
+  ([#290](https://github.com/gatof81/shared-terminal/issues/290)); iPhone Safari (CI runs
+  Playwright's WebKit with an iPhone profile, which is not Safari on iOS).
+- **Known limits:** live agent activity is kept in backend memory and lost on a restart (messages,
+  results and questions are kept); a runner that is alive but stuck is not restarted automatically;
+  an agent declares a long-running process with a provisional text marker (`ST-PERSISTENT`).
 
 ## Documentation
 
 | | |
 | --- | --- |
-| [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) | Install, production, Cloudflare Tunnel, backup & restore |
-| [docs/ACP_AGENTS.md](./docs/ACP_AGENTS.md) | Agents, messages, Project Chat, questions, login, runtime, operation |
-| [docs/SECURITY.md](./docs/SECURITY.md) | Threat model and recommended posture |
+| [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) | Install, production, Cloudflare Tunnel, session image pins, backup & restore |
+| [docs/ACP_AGENTS.md](./docs/ACP_AGENTS.md) | Agents: runtime, messages, slots and works, conversations, tasks, secrets, search, shared files, templates, `st`, login, operation |
+| [docs/PROJECTS.md](./docs/PROJECTS.md) | Projects: create, rename, archive |
 | [docs/API.md](./docs/API.md) | REST endpoints and WebSocket channels |
 | [docs/EXEC_API.md](./docs/EXEC_API.md) | HTTP exec API contract |
-| [docs/PROJECTS.md](./docs/PROJECTS.md) | Projects |
+| [docs/SECURITY.md](./docs/SECURITY.md) | Threat model and recommended posture |
+| [docs/SECRETS_ENCRYPTION_KEY.md](./docs/SECRETS_ENCRYPTION_KEY.md) | Operator runbook for the key that encrypts secrets at rest |
+| [docs/REMOTE-EDITING.md](./docs/REMOTE-EDITING.md) | Opening a session in a local VS Code (Remote – Tunnels) |
+| [DESIGN.md](./DESIGN.md) | The frontend's design system |
+| [CLAUDE.md](./CLAUDE.md) | Architecture deep dive for contributors |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Workflow, branches, code style |
 
 ## License
