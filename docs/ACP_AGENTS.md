@@ -198,6 +198,15 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
   UTC, −840…840, absent = UTC), over the same agents. One range of the owner's finished messages on
   `idx_agent_messages_finished (owner_user_id, finished_at)`, newest first, agents filtered in JS; past
   20 000 rows `truncated: true` and `from` is the oldest row kept. `acp/metrics.ts`.
+- **Baseline (#204, Etapa 5).** `npm run -s db:baseline -- <db.sqlite> [--since ISO] [--until ISO] [--json]
+  [--names]` (`acp/baseline.ts`): read only, on a CLOSED copy (a backup's or a restored `db.sqlite`;
+  one with a `-wal` next to it is refused), numbers only — no statement selects a body, result,
+  question, title or link ref; the one-line/acknowledgement heuristic runs inside SQLite. Per project
+  and aggregate: queue and run time by origin (p50/p90), slot use per agent, agent requests per task
+  and goal (checked against `requests_used`/`budget_used`), one-line results and acknowledgements,
+  interruptions and requeues, questions and time to answer, tokens per task and goal (`model_usage`,
+  as Métricas), and idle stretches of tasks with a `pr`/`external` link. Each figure says whether it is
+  exact or an estimate.
 
 ### 3a. Cancelling or editing a message that waits (v31)
 
