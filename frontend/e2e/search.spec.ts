@@ -5,6 +5,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { expectMinPx, expectTarget } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
@@ -144,8 +145,7 @@ test.describe("global search", () => {
 			const target = dialog(page).getByRole("button", { name });
 			await expect(target).toBeVisible();
 			const b = (await target.boundingBox())!;
-			expect(b.height, String(name)).toBeGreaterThanOrEqual(44);
-			expect(b.width, String(name)).toBeGreaterThanOrEqual(44);
+			expectTarget(b, 44, String(name));
 		};
 		await tall("Filtros");
 		await tall("Guardados ›");
@@ -242,7 +242,7 @@ test.describe("search in a topic", () => {
 		// #4594: the field never shrinks away (8rem), and is a touch target on a phone.
 		const box = await input.boundingBox();
 		expect(box?.width).toBeGreaterThanOrEqual(128);
-		if (app.mobile) expect(box?.height).toBeGreaterThanOrEqual(44);
+		if (app.mobile) expectMinPx(box?.height, 44);
 	});
 });
 
