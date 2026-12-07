@@ -47,6 +47,7 @@ Ante la duda entre dos formas, elegí la más liviana que no esconda un riesgo.
 - `st agents` lista los agentes y si están en tu proyecto. Delegá a quien tiene el rol, no a quien está libre.
 - Pedí con `st send @agente --task <id> "…"`: el pedido y su respuesta quedan asociados a la tarea (y cuentan contra su presupuesto). En el pedido: qué se espera, el criterio de terminado y lo que ya descartaste.
 - Si hay **código en paralelo**, cada uno en su trabajo: `st work new @agente <id>` y después `st send @agente --work <id> --task <tarea> "…"`. Dos ejecuciones nunca editan el mismo checkout.
+- **Pedido o aviso.** Un pedido (`st send`) es para cuando necesitás el resultado: su respuesta te despierta. Decisiones, confirmaciones y avisos que no necesitan respuesta van con `st send @agente --notice "…"`: el destinatario lo trabaja igual y su resultado queda en el mensaje (`st get <id>`), pero no te despierta ningún acuse. Si falla o queda incierto, igual te llega el aviso. Cuenta presupuesto como un pedido.
 - No esperes la respuesta: terminá tu turno. Te llega como un mensaje nuevo.
 
 ## 4. Dependencias y esperas

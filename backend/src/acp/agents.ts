@@ -207,6 +207,8 @@ export interface MessageRow {
 	edited_at: string | null;
 	/** Token usage the adapter reported for the run (v38, `usage.ts`); NULL = none reported. */
 	usage_json: string | null;
+	/** 1 = a notice (v46): an agent's request whose done result wakes no one (no reply). */
+	notice: number;
 }
 
 /**
@@ -976,6 +978,11 @@ export class AcpAgents {
 		team?: boolean;
 		/** The task it is part of (v29). */
 		taskId?: number | null;
+		/**
+		 * An agent's request that needs no answer (v46, `st send --notice`): run
+		 * as usual, its result stays on the row, but no reply wakes the sender.
+		 */
+		notice?: boolean;
 	}): Promise<{ message: MessageRow; replayed: boolean }> {
 		// An agent's (or Shared Terminal's) text, never the person's own post.
 		const body = m.from === "owner" ? m.body : await redactSecrets(m.ownerUserId, m.body);
@@ -998,14 +1005,14 @@ export class AcpAgents {
 		// goal are under their budgets — checked in the INSERT, so concurrent
 		// sends cannot overshoot; v29's trigger counts it in the same statement.
 		const r = await dbQuery<MessageRow>(
-			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id)
-			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id, notice)
+			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?16
 			 WHERE ?13 IS NULL OR ?2 IN ('owner', 'system') OR (
 				(SELECT t.requests_used < COALESCE(t.requests_limit, ?14) FROM tasks t WHERE t.id = ?13 AND t.owner_user_id = ?1)
 				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.parent_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1))
 			 RETURNING *`,
-			[...params, this.config.taskBudget, this.config.goalBudget],
+			[...params, this.config.taskBudget, this.config.goalBudget, m.notice ? 1 : 0],
 		);
 		if (r.results[0])
 			return { message: this.published(r.results[0]) as MessageRow, replayed: false };
@@ -1030,7 +1037,8 @@ export class AcpAgents {
 			p.context !== (m.context ?? null) ||
 			p.conversation_id !== (m.conversationId ?? null) ||
 			Boolean(p.team) !== Boolean(m.team) ||
-			p.task_id !== (m.taskId ?? null)
+			p.task_id !== (m.taskId ?? null) ||
+			Boolean(p.notice) !== Boolean(m.notice)
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };

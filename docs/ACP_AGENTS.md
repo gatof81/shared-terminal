@@ -163,6 +163,13 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
 - **Replies between agents are automatic.** When an agent's request to another agent ends `done`, the
   result goes back to the sender as a `reply` (`reply_to` = the request, same scope and depth),
   written by a trigger in the same statement as the result. A reply never produces a reply.
+- **A notice wakes no one** (v46, E5 #217). `st send @x --notice "…"` (`notice: true` on
+  `POST /api/acp/messages`, an agent only; the person's is 400 `notice-agent-only`) is an agent's request
+  that needs no answer: its recipient works it as usual (its header says «aviso: no se espera
+  respuesta») and its result stays on the row (`st get`, the topic), but the reply trigger skips it
+  (`notice = 0` in its condition), so the sender gets no turn for it. It counts against the budgets
+  like any request, and an unfinished one is still told (below). Decisions and acknowledgements go
+  as notices; a request is for when the sender needs the result (`coordinar`).
 - **An unfinished request is answered too.** If it ends `failed` or `uncertain`, the sender gets one
   correlated `reply` (`note: unfinished:<state>`) saying so. The reply tells the agent not to repeat
   or resend the request (it may have had effects) and that a retry is the person's decision. Nothing
