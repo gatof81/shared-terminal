@@ -511,9 +511,14 @@ async function relaySecrets() {
 	await waitMsg(m.id);
 	const reply = await waitFor(async () => {
 		const rows = (await api("GET", `/api/acp/messages?agent=${S1}`)).body;
-		return rows.find((x) => x.kind === "reply" && x.id > m.id && /SEC_B|secreto/.test(x.body ?? ""));
+		return rows.find((x) => x.kind === "reply" && x.id > m.id && /SEC_B|secreto|chain-outside-project/.test(x.body ?? ""));
 	}, 60_000);
-	check("H1 the literal value comes back redacted", reply && !reply.body.includes(SEC_B) && reply.body.includes("[secreto:SEC_B]"), short(reply?.body));
+	// Before #209: read and redacted. After: the read is refused (chain-outside-project).
+	check(
+		"H1 the literal value never comes back (redacted, or the read refused)",
+		reply && !reply.body.includes(SEC_B) && /\[secreto:SEC_B\]|chain-outside-project/.test(reply.body),
+		short(reply?.body),
+	);
 }
 
 // ── H2: a re-used agent name inherits the deleted agent's history ─────────
@@ -572,6 +577,9 @@ async function agentsList() {
 // ── H4: archiving a project, seen by a former member's live credential ───
 async function archive() {
 	SCEN = "H4-archive";
+	check("git repo @c1", (await gitRepo(SID[C1])).code === 0);
+	const WC = `${P}-wc`;
+	check("work WC of PC", (await api("POST", "/api/acp/works", { agent: C1, id: WC })).status === 201);
 	const h = await hold(C1, { conv: CC }, 40);
 	const hd = await hold(C1, {}, 40);
 	const del = await api("DELETE", `/api/projects/${PC}`);
@@ -584,20 +592,25 @@ async function archive() {
 		["POST", "/api/acp/tasks", { parentId: TC, title: "tras archivar" }],
 		["GET", `/api/acp/shared/${SC}/meta`],
 		["GET", "/api/acp/works"],
+		["POST", `/api/acp/works/${WC}/close`],
 		["GET", "/api/acp/secrets"],
 	]) {
 		const r = await c(m, p, b);
-		rows.push([`${m} ${p.replace(P, "…")}`, r.status, r.body?.error ?? ""]);
+		// a list answers 200: what counts is that nothing of PC is in it
+		// (its own work stays its own: the worktree is on its disk; another agent's of PC would be a leak)
+		const isList = p === "/api/acp/works";
+		const leak = r.status < 400 && (!isList || r.body.some((w) => w.agent !== C1 && w.projectId === PC));
+		rows.push([`${m} ${p.replace(P, "…")}`, r.status, r.body?.error ?? (isList ? `${r.body.map((w) => `${w.id}@${w.agent}`).join(",")}` : ""), leak]);
 	}
 	const db = (await import("node:sqlite")).DatabaseSync;
 	const d = new db(process.env.DB_PATH ?? "/tmp/e5i/db/n.sqlite", { readOnly: true });
 	const inDb = d.prepare("SELECT project_id FROM acp_agents WHERE agent_id = ?").get(ID[C1])?.project_id;
 	d.close();
-	const open = rows.filter(([, s]) => s < 400);
+	const open = rows.filter((x) => x[3]);
 	check(
 		"H4 former member of archived PC: tasks/shared of PC refused right after the archive",
 		open.length === 0,
-		`acp_agents.project_id now ${inDb === null ? "NULL" : inDb}; ${rows.map((x) => x.join(" ")).join(" | ")}`,
+		`acp_agents.project_id now ${inDb === null ? "NULL" : inDb}; ${rows.map((x) => x.slice(0, 3).join(" ")).join(" | ")}`,
 	);
 	// after something refreshes the agents (the person's list)
 	await api("GET", "/api/acp/agents");
