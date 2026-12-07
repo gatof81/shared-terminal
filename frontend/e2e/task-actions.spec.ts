@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 /**
  * What the person does on the board (4B F3): every write carries its version,
@@ -351,9 +352,9 @@ test.describe("task actions", () => {
 		changedElsewhere(backend, 41, { status: "doing" });
 		await approve41(page).click();
 		for (const b of await page.locator(".tb-conflict-acts .btn").all())
-			expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+			expectMinPx((await b.boundingBox())?.height, 44);
 		for (const b of await page.locator(".tb-fields .tb-open, .tb-fields dd").all())
-			expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+			expectMinPx((await b.boundingBox())?.height, 44);
 		await page.evaluate((h) => {
 			location.hash = h;
 		}, `#/projects/${HZ}/c/${CONV_IDS.backend}`);
@@ -367,9 +368,7 @@ test.describe("task actions", () => {
 			return [r.top - 12, r.bottom + 12].map((y) => document.elementFromPoint(x, y) === c);
 		});
 		expect(hits).toEqual([true, true]);
-		expect(
-			await chip.evaluate((c) => c.getBoundingClientRect().height + 2 * 14),
-		).toBeGreaterThanOrEqual(44);
+		expectMinPx(await chip.evaluate((c) => c.getBoundingClientRect().height + 2 * 14), 44);
 	});
 
 	test("a double click on «Aprobar» that loses does not repeat itself", async ({

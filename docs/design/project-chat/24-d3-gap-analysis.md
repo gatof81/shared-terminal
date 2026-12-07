@@ -125,7 +125,7 @@ Also missing:
 | §12 | Exists | Missing |
 | --- | --- | --- |
 | 1. `observe` evidence | Counters `originObservedSinceBoot{byCause, sessionsMatched, sessionsNotMatched}`; DEPLOYMENT.md's gate procedure | **No reading of them is recorded.** They reset on every boot, without timestamps or ids: it needs a backend up ≥ 24 h and a second source to explain causes. **Inconsistency:** DEPLOYMENT.md step 4 says PASS only with `match` and nothing else; §12 allows "explained" rejections. Reconcile before asking for the GO |
-| 2. Inventory of capturing sessions (container, `sessions-net` address, relay `="2"`) | `inspectSessionNetwork`; the label check | A tool or a recorded inventory: a read-only job for A on VM100 |
+| 2. Inventory of capturing sessions (container, `sessions-net` address, relay `="2"`) | `inspectSessionNetwork`; the label check | A tool or a recorded inventory: a read-only job for A on the production host |
 | 3. Window procedure | DEPLOYMENT.md step 5 | A runbook with preflight (`b_idle`, outside 08–09Z, no backup, SHA) |
 | 4. Only with the GO | — | The owner's GO |
 

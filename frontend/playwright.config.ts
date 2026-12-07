@@ -99,14 +99,15 @@ export default defineConfig({
 			// the app — #151): what a phone's touch and keyboard decide — the
 			// terminal invariant, the soft keyboard, the phone's chrome and
 			// 44-px targets, Pendientes, the topic's thread and composer,
-			// dialogs, notifications, attachments and selection by tap. No
+			// dialogs, notifications, attachments, selection by tap and the
+			// accessibility contract per pattern (A11Y-10..14). No
 			// screenshots (no WebKit baselines). The Chromium flags of
 			// `use.launchOptions` do not apply to WebKit: fixtures.ts turns
 			// WebGL off there.
 			name: "webkit",
 			grepInvert: /@any-viewport/,
 			testMatch:
-				/(terminal-invariant|keyboard|phone-chrome|controls|inbox-tabs|interrupts|acp-topic-thread|acp-composer|dialogs|notifications|shared-attach|selection-touch|files-select)\.spec\.ts/,
+				/(terminal-invariant|keyboard|a11y-patterns|phone-chrome|controls|inbox-tabs|interrupts|acp-topic-thread|acp-composer|dialogs|notifications|shared-attach|selection-touch|files-select)\.spec\.ts/,
 			use: {
 				...devices["iPhone 13"],
 				viewport: { width: 390, height: 844 },

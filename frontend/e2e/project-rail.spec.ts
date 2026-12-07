@@ -8,6 +8,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { SUBPIXEL } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const RAIL = `#/projects/${HZ}`;
@@ -767,14 +768,14 @@ test.describe("project rail and topics", () => {
 		await expect(page).toHaveURL(new RegExp(`${topic(CONV_IDS.backend)}$`));
 		// Every target of the project's screen is at least 44 px tall.
 		await page.goBack();
-		const small = await page
-			.locator(".ps-rail-slot a.rail-row, .ps-rail-slot button")
-			.evaluateAll((els) =>
+		const small = await page.locator(".ps-rail-slot a.rail-row, .ps-rail-slot button").evaluateAll(
+			(els, min) =>
 				els
 					.filter((e) => (e as HTMLElement).offsetParent !== null)
-					.filter((e) => e.getBoundingClientRect().height < 44)
+					.filter((e) => e.getBoundingClientRect().height < min)
 					.map((e) => e.textContent),
-			);
+			44 - SUBPIXEL,
+		);
 		expect(small).toEqual([]);
 		expect(app.errors).toEqual([]);
 	});

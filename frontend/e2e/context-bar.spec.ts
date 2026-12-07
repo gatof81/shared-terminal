@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures.js";
 import { PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 /**
  * The session bar as the context bar (UX iter3 §2 and E): one identity zone
@@ -140,11 +141,11 @@ test.describe("context bar on a phone", () => {
 			await expect(page.locator("#terminal-session-name")).toHaveText("@solo");
 			for (const b of await page.locator("header #view-switch button").all()) {
 				const r = (await b.boundingBox())!;
-				expect(Math.round(r.height)).toBeGreaterThanOrEqual(44);
-				expect(Math.round(r.width)).toBeGreaterThanOrEqual(40);
+				expectMinPx(r.height, 44);
+				expectMinPx(r.width, 40);
 			}
 			const more = (await page.locator("#session-menu-btn").boundingBox())!;
-			expect(Math.round(more.height)).toBeGreaterThanOrEqual(44);
+			expectMinPx(more.height, 44);
 			// The ⋯ is the topmost thing at its centre (the account does not cover it).
 			expect(
 				await page.evaluate(
