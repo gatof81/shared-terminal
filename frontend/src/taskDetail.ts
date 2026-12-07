@@ -443,7 +443,7 @@ function render(p: string): void {
 		// «Contiene» (§6.4): what has children, and the types that hold them (a bug never does).
 		if (t.type !== "bug" && (goal || t.type === "story" || t.progress || shown?.children.length))
 			parts.push(children(p, t, b));
-		const rel = relations(p, t, b);
+		const rel = relations(p, t);
 		if (rel) parts.push(rel);
 		if (t.description)
 			parts.push(
@@ -776,7 +776,7 @@ function children(p: string, t: AcpTask, b: Board): HTMLElement {
 }
 
 /** «Relaciones» (§6.5): one list per kind, only those with something; from the detail's read. */
-function relations(p: string, t: AcpTask, b: Board): HTMLElement | null {
+function relations(p: string, t: AcpTask): HTMLElement | null {
 	const r = shown?.relations;
 	if (!r) return null;
 	// Which link to remove for each kind: on this element, or on the other one (its dependency on this).
@@ -788,10 +788,7 @@ function relations(p: string, t: AcpTask, b: Board): HTMLElement | null {
 		{ label: "Duplicada de", xs: r.duplicates, on: "self", link: "duplicates" },
 		{ label: "Duplicadas", xs: r.duplicatedBy, on: "other", link: "duplicates" },
 	];
-	// Whether each row can be removed depends on the board having the other element: rebuilt
-	// when it arrives (else a section built before the board's read kept no «Quitar»).
-	const removable = kinds.map((k) => k.xs.map((x) => k.on === "self" || b.tasks.has(x.id)));
-	return part("relations", [kinds.map((k) => k.xs), t.version, removable], () => {
+	return part("relations", [kinds.map((k) => k.xs), t.version], () => {
 		const box = el("div", "tb-relations");
 		for (const k of kinds) {
 			if (!k.xs.length) continue;
@@ -817,19 +814,23 @@ function relations(p: string, t: AcpTask, b: Board): HTMLElement | null {
 					),
 				);
 				// «Quitar relación»: no confirmation, it is added back the same way (§6.5).
-				const holder = k.on === "self" ? detailTask() : (b.tasks.get(x.id) ?? null);
-				if (holder) {
-					const ref = k.on === "self" ? x.id : t.id;
-					const rm = button("Quitar", "tb-link", async () => {
-						rm.disabled = true;
-						const cur = k.on === "self" ? detailTask() : (boardNow(pid)?.tasks.get(x.id) ?? holder);
-						if (cur && (await unlinkRelation(cur, k.link, ref))) void load();
-						else rm.disabled = false;
-					});
-					rm.setAttribute("aria-label", `Quitar la relación «${k.label.toLowerCase()} #${x.id}»`);
-					rm.dataset.focus = `unlink:${k.link}:${x.id}`;
-					li.append(rm);
-				}
+				// Always offered: the element that holds the link (this one, or the other end
+				// for «Bloquea» / «Duplicadas») is looked up on the click — the board's copy,
+				// else one read of it — never a condition for showing the button.
+				const ref = k.on === "self" ? x.id : t.id;
+				const rm = button("Quitar", "tb-link", async () => {
+					rm.disabled = true;
+					let cur = k.on === "self" ? detailTask() : (boardNow(pid)?.tasks.get(x.id) ?? null);
+					if (!cur && k.on === "other")
+						cur = await acpTask(x.id)
+							.then((r) => r.task)
+							.catch(() => null);
+					if (cur && (await unlinkRelation(cur, k.link, ref))) void load();
+					else rm.disabled = false;
+				});
+				rm.setAttribute("aria-label", `Quitar la relación «${k.label.toLowerCase()} #${x.id}»`);
+				rm.dataset.focus = `unlink:${k.link}:${x.id}`;
+				li.append(rm);
 				ul.append(li);
 			}
 			box.append(el("h4", "tb-rel-h", k.label), ul);
