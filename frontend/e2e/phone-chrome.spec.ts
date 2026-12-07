@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures.js";
 import { SESSION_IDS } from "./mockBackend.js";
+import { expectTarget } from "./px.js";
 
 /**
  * Phone chrome (UX audit 2026-11-13, N3 / M6; #896 H5, H6, H17): the drawer
@@ -83,8 +84,7 @@ test.describe("phone chrome", () => {
 			"#actions-btn",
 		]) {
 			const b = (await page.locator(sel).first().boundingBox())!;
-			expect(b.width, `${sel} width`).toBeGreaterThanOrEqual(40);
-			expect(b.height, `${sel} height`).toBeGreaterThanOrEqual(40);
+			expectTarget(b, 40, sel);
 		}
 		const row = async () => (await page.locator("#terminal-tabs").boundingBox())!.height;
 		const h = await row();

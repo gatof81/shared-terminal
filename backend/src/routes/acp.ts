@@ -29,12 +29,14 @@ import {
 	AGENT_NAME_RE,
 	type AgentLoad,
 	type AgentRow,
+	agentSince,
 	BudgetError,
 	ClientIdConflictError,
 	CONTEXT_RE,
 	effortOf,
 	MAX_SLOTS,
 	type MessageRow,
+	ofAgentLife,
 	sessionKey,
 } from "../acp/agents.js";
 import {
@@ -45,11 +47,13 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
+import { ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
 	cleanSecretName,
 	ProjectSecrets,
+	RESERVED_SECRETS,
 	redactDeep,
 	redactorFor,
 	SecretError,
@@ -175,6 +179,7 @@ export function buildAcpRouter(
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
+	const waits = new ExternalWaits(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
 	const search = new AcpSearch(acp);
@@ -274,7 +279,12 @@ export function buildAcpRouter(
 	const refuse = (res: Response, err: unknown) => {
 		if (err instanceof ConversationError)
 			return void res.status(err.status).json({ error: err.code, ...err.detail });
-		if (!(err instanceof WorkError) && !(err instanceof TaskError) && !(err instanceof SecretError))
+		if (
+			!(err instanceof WorkError) &&
+			!(err instanceof TaskError) &&
+			!(err instanceof SecretError) &&
+			!(err instanceof WaitError)
+		)
 			throw err;
 		res.status(err.status).json({ error: err.code, ...err.detail });
 	};
@@ -287,7 +297,15 @@ export function buildAcpRouter(
 
 	// The agent's state in the words of the UI (PROPUESTA §4), never slots:
 	// what it runs and where, its queue, what it waits for, its open question.
-	const agentView = (a: AgentRow, loads: Map<string, AgentLoad>) => ({
+	/** A message an agent may read: to it or from it, during its life (#209). */
+	const agentsMessage = (agent: AgentRow, msg: MessageRow) =>
+		(msg.to_id === agent.name || msg.from_id === agent.name) && ofAgentLife(agent, msg);
+	const agentView = (
+		a: AgentRow,
+		loads: Map<string, AgentLoad>,
+		open: Map<string, unknown[]> = new Map(),
+	) => ({
+		externalWaits: open.get(a.name) ?? [],
 		waitingInput: Boolean(loads.get(a.name)?.questions.length),
 		questions: loads.get(a.name)?.questions ?? [],
 		runningIn: loads.get(a.name)?.runningIn ?? [],
@@ -338,9 +356,27 @@ export function buildAcpRouter(
 	router.get(
 		"/agents",
 		wrap(async (_req, res) => {
-			const owner = ownerOf(caller(res));
-			const [rows, loads] = await Promise.all([acp.list(owner), acp.loads(owner)]);
-			res.json(rows.map((a) => agentView(a, loads)));
+			const c = caller(res);
+			const owner = ownerOf(c);
+			const [rows, loads, open] = await Promise.all([
+				acp.list(owner),
+				acp.loads(owner),
+				// An agent sees only its own project's waits: PR numbers and check
+				// names of another project's repo are not its business.
+				waits.openByAgent(owner, c.kind === "agent" ? acp.current(c.agent).project_id : undefined),
+			]);
+			if (c.kind === "owner") return void res.json(rows.map((a) => agentView(a, loads, open)));
+			// An agent sees itself and its project's agents whole; of the rest only
+			// who they are and where (what `st agents` prints), never their queue,
+			// sessions or questions (#209).
+			const project = acp.current(c.agent).project_id;
+			res.json(
+				rows.map((a) =>
+					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
+						? agentView(a, loads, open)
+						: { name: a.name, projectId: a.project_id ?? null },
+				),
+			);
 		}),
 	);
 
@@ -374,6 +410,7 @@ export function buildAcpRouter(
 				team,
 				task,
 				attachments,
+				notice,
 				context: freeContext,
 			} = (req.body ?? {}) as Record<string, unknown>;
 			// The free `context` is gone (v26): a caller still sending it meant an
@@ -401,6 +438,12 @@ export function buildAcpRouter(
 			const isTeam = team === true;
 			if (team !== undefined && team !== null && typeof team !== "boolean")
 				return void res.status(400).json({ error: "bad-team" });
+			// A notice (v44, `st send --notice`): an agent's request that needs no
+			// answer. The person's messages have no reply to drop.
+			if (notice !== undefined && notice !== null && typeof notice !== "boolean")
+				return void res.status(400).json({ error: "bad-notice" });
+			if (notice === true && c.kind !== "agent")
+				return void res.status(400).json({ error: "notice-agent-only" });
 			const hasConv = conversationId !== undefined && conversationId !== null;
 			const many = Array.isArray(to) || isTeam;
 			if (c.kind === "agent" && (hasConv || many))
@@ -522,7 +565,8 @@ export function buildAcpRouter(
 				fromContext = cur.context;
 				depth = cur.depth + 1;
 				// The chain's root: the person's message it started from (a root
-				// itself, or a system message, has none and is its own).
+				// itself has none and is its own; a recovery report carries the
+				// root of the run it replaces).
 				rootId = cur.root_id ?? cur.id;
 				// No `--task`: the request is in the task of the message being run,
 				// when the recipient is of that task's project (else it is in none).
@@ -588,6 +632,7 @@ export function buildAcpRouter(
 						conversationId: convId,
 						team: isTeam,
 						taskId,
+						notice: notice === true,
 					})
 					.catch((err: unknown) => {
 						if (err instanceof ClientIdConflictError || err instanceof BudgetError) return err;
@@ -749,13 +794,11 @@ export function buildAcpRouter(
 		"/messages",
 		wrap(async (req, res) => {
 			const c = caller(res);
-			const agent =
+			const source =
 				c.kind === "agent"
-					? c.agent.name
-					: typeof req.query.agent === "string"
-						? req.query.agent
-						: null;
-			res.json(await acp.messages(ownerOf(c), { agent }, beforeOf(req)));
+					? { agent: c.agent.name, since: agentSince(c.agent) }
+					: { agent: typeof req.query.agent === "string" ? req.query.agent : null };
+			res.json(await acp.messages(ownerOf(c), source, beforeOf(req)));
 		}),
 	);
 
@@ -764,10 +807,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const c = caller(res);
 			const msg = await acp.message(ownerOf(c), Number(req.params.id));
-			if (
-				!msg ||
-				(c.kind === "agent" && msg.to_id !== c.agent.name && msg.from_id !== c.agent.name)
-			)
+			if (!msg || (c.kind === "agent" && !agentsMessage(c.agent, msg)))
 				return void res.status(404).json({ error: "not-found" });
 			res.json(msg);
 		}),
@@ -858,11 +898,81 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// POST /tasks/:id/links {version, kind: work|pr|dep|external|relates|duplicates, ref}
+	// POST /tasks/:id/links {version, kind: work|pr|dep|external|relates|duplicates, ref, wait?: checks|merged}
+	// — `wait` (an agent, on a `pr` link with a number): also declares that
+	// external wait for this task (st task link … --wait). The wait's
+	// preconditions are checked before the link is written; a wait refused after
+	// it answers the refusal with `linked: true`.
 	router.post(
 		"/tasks/:id/links",
 		taskRoute(async (owner, actor, req, res) => {
-			res.json(await tasks.view(owner, await tasks.link(owner, actor, req.params.id, req.body)));
+			const b = (req.body ?? {}) as { kind?: unknown; ref?: unknown; wait?: unknown };
+			if (b.wait === undefined) {
+				res.json(await tasks.view(owner, await tasks.link(owner, actor, req.params.id, req.body)));
+				return;
+			}
+			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
+			if (b.kind !== "pr" || (b.wait !== "checks" && b.wait !== "merged"))
+				return void res.status(400).json({ error: "bad-wait", allowed: ["checks", "merged"] });
+			const running = await acp.runningIn(actor.agent, actor.key);
+			if (!running) return void res.status(409).json({ error: "execution-ended" });
+			const t = await tasks.link(owner, actor, req.params.id, req.body);
+			try {
+				const w = await waits.declare(
+					actor.agent,
+					running,
+					{ kind: `pr-${b.wait}`, ref: b.ref },
+					t.id,
+				);
+				res.json({
+					...(await tasks.view(owner, t)),
+					wait: waitView(w.wait),
+					waitExisting: w.existing,
+					waitDelivers: w.delivers,
+				});
+			} catch (err) {
+				if (!(err instanceof WaitError)) throw err;
+				res.status(err.status).json({ error: err.code, ...err.detail, linked: true });
+			}
+		}),
+	);
+
+	// ── External waits (#1019 spec v1, acp/externalWaits.ts) ─────────────
+	// POST /waits {kind: pr-checks|pr-merged|run|deploy, ref} — an agent, while a
+	// message of this session runs; the wait takes that message's key, task and root.
+	router.post(
+		"/waits",
+		taskRoute(async (_owner, actor, req, res) => {
+			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
+			const running = await acp.runningIn(actor.agent, actor.key);
+			if (!running) return void res.status(409).json({ error: "execution-ended" });
+			const r = await waits.declare(actor.agent, running, req.body ?? {});
+			res
+				.status(r.existing ? 200 : 201)
+				.json({ ...waitView(r.wait), existing: r.existing, delivers: r.delivers });
+		}),
+	);
+	// GET /waits — the agent's own waits, newest first.
+	router.get(
+		"/waits",
+		taskRoute(async (_owner, actor, _req, res) => {
+			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
+			res.json((await waits.ofAgent(actor.agent)).map(waitView));
+		}),
+	);
+	// POST /waits/:id/cancel — its agent, or the person (the only thing the person does to a wait).
+	router.post(
+		"/waits/:id/cancel",
+		taskRoute(async (owner, actor, req, res) => {
+			const id = Number(req.params.id);
+			if (!Number.isSafeInteger(id) || id < 1)
+				return void res.status(404).json({ error: "wait-not-found" });
+			const w = await waits.cancel(
+				owner,
+				actor.kind === "owner" ? "owner" : { agentId: actor.agent.agent_id },
+				id,
+			);
+			res.json(waitView(w));
 		}),
 	);
 
@@ -1103,10 +1213,7 @@ export function buildAcpRouter(
 			return null;
 		}
 		const msg = Number.isSafeInteger(id) ? await acp.message(ownerOf(c), id) : null;
-		if (
-			!msg ||
-			(c.kind === "agent" && msg.to_id !== c.agent.name && msg.from_id !== c.agent.name)
-		) {
+		if (!msg || (c.kind === "agent" && !agentsMessage(c.agent, msg))) {
 			res.status(404).json({ error: "not-found" });
 			return null;
 		}
@@ -1324,6 +1431,23 @@ export function buildAcpRouter(
 				refuse(res, err);
 			}
 		});
+	// GET /projects/:pid/automation[?before=] — mode, repo, read state, open waits, record page.
+	router.get(
+		"/projects/:pid/automation",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await waits.automation(owner, req.params.pid, beforeOf(req)));
+		}),
+	);
+	// PATCH /projects/:pid/automation {automation?: off|observe, repo?: "owner/name"|null}
+	router.patch(
+		"/projects/:pid/automation",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await waits.setAutomation(owner, req.params.pid, req.body));
+		}),
+	);
+
 	router.get(
 		"/projects/:pid/secrets",
 		secretRoute(async (owner, req, res) => {
@@ -1406,7 +1530,10 @@ export function buildAcpRouter(
 
 	// The agent's side: its project's secrets, only while a message of this
 	// session runs (409 `execution-ended`: a process that outlived its message
-	// gets nothing), by the project it is in NOW (none, or archived: 404).
+	// gets nothing), by the project it is in NOW (none, or archived: 404), and
+	// only for that project's chains (403 `chain-outside-project`, #209): being
+	// in the project is not enough — an agent of another project could otherwise
+	// send it a direct request and have it run a command with the values.
 	const agentSecrets = async (res: Response) => {
 		const c = caller(res);
 		if (c.kind !== "agent") {
@@ -1425,6 +1552,13 @@ export function buildAcpRouter(
 			res.status(404).json({ error: "no-project" });
 			return null;
 		}
+		if (!(await acp.chainOfProject(running, projectId))) {
+			logger.warn(
+				`[acp] secrets refused to @${c.agent.name} for message #${running.id} (from @${running.from_id}, root #${running.root_id ?? running.id}): chain outside project ${projectId}`,
+			);
+			res.status(403).json({ error: "chain-outside-project" });
+			return null;
+		}
 		return { agent: c.agent, running, owner, projectId };
 	};
 	// GET /secrets — the names (st secret list).
@@ -1433,7 +1567,11 @@ export function buildAcpRouter(
 		wrap(async (_req, res) => {
 			const a = await agentSecrets(res);
 			if (!a) return;
-			res.json((await secrets.list(a.owner, a.projectId)).map((s) => s.name));
+			res.json(
+				(await secrets.list(a.owner, a.projectId))
+					.map((s) => s.name)
+					.filter((n) => !RESERVED_SECRETS.has(n)),
+			);
 		}),
 	);
 	// GET /secrets/values[?only=A,B] — the values (st secret run). One log line
@@ -1866,7 +2004,20 @@ export function buildAcpRouter(
 	router.get(
 		"/inbox",
 		conversationRoute(async (owner, _req, res) => {
-			res.json(await conversations.inbox(owner));
+			const [inbox, automation] = await Promise.all([
+				conversations.inbox(owner),
+				waits.inbox(owner),
+			]);
+			// Not in `count` yet: Pendientes renders these rows with the frontend
+			// release of 5B; until then the badge counts only what it shows.
+			res.json({
+				...inbox,
+				automation,
+				totals: {
+					...inbox.totals,
+					automation: automation.unreadable.length + automation.held.length,
+				},
+			});
 		}),
 	);
 
@@ -2066,7 +2217,9 @@ export function buildAcpRouter(
 			)
 				return row;
 			// The person's attachment to a message addressed to it (a direct one too).
-			return (await shared.attachedTo(row.owner_user_id, c.agent.name, row.id)) ? row : null;
+			return (await shared.attachedTo(row.owner_user_id, c.agent.name, agentSince(c.agent), row.id))
+				? row
+				: null;
 		};
 
 		// GET /shared/:id/meta — the record (`st shared get` names the file by it).

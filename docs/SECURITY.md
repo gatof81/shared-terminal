@@ -462,6 +462,9 @@ Per-project secrets for ACP agents (docs/ACP_AGENTS.md §4d): credentials the pe
 project's settings and every agent of the project uses by name with `st secret run`, in a container
 that is already running, without the value passing through the chat or the model.
 
+`ST_GITHUB_TOKEN` is reserved: the backend reads it for the external waits (docs/ACP_AGENTS.md §4h)
+and no agent receives it by any route (`st secret list` / `st secret run`, `--only` included).
+
 **What it protects (accidental exposure).**
 
 - At rest, `project_secrets` holds AES-256-GCM ciphertext (`secrets.ts`, `SECRETS_ENCRYPTION_KEY`);
@@ -470,7 +473,11 @@ that is already running, without the value passing through the chat or the model
 - The person's API never returns a value (names and times only); the request body is never logged.
 - An agent reads values only with an ACP **session** credential (the runner's own is refused), only
   while a message of that session is `running` (a process that outlived it gets `409
-  execution-ended`), and only for the live project the agent is in at that moment. Each read logs
+  execution-ended`), only for the live project the agent is in at that moment, and only when that
+  message belongs to a chain of the project (`403 chain-outside-project`): sent by the person, Shared
+  Terminal or an agent of the project, with a root posted in the project or sent directly to one of
+  its agents — so an agent of another project cannot have it run a command with the values, directly
+  or through a second agent. Each read logs
   the agent, the message and the names — never a value.
 - `st secret run` reads once per run, caches nothing, writes nothing to disk: the values live only in
   its process and the command's environment.

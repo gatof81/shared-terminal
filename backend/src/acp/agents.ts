@@ -142,6 +142,26 @@ export function agentNameError(name: unknown): string | null {
 
 // ── Rows ──────────────────────────────────────────────────────────────────
 
+/**
+ * When this agent began, in `agent_messages.created_at`'s format (#209). A
+ * name can be taken again after its agent's session was deleted, and messages
+ * and attachments name their agent by name: an agent's own reads start here,
+ * so a new @x never reads what was said to or by an earlier @x.
+ * `acp_agents.created_at` is `datetime('now')` (seconds, no zone).
+ */
+export function agentSince(agent: Pick<AgentRow, "created_at">): string {
+	const t = agent.created_at;
+	return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t) ? `${t.replace(" ", "T")}.000Z` : t;
+}
+
+/** Whether a message is of this agent's life (see `agentSince`). */
+export function ofAgentLife(
+	agent: Pick<AgentRow, "created_at">,
+	msg: Pick<MessageRow, "created_at">,
+): boolean {
+	return msg.created_at >= agentSince(agent);
+}
+
 export interface AgentRow {
 	agent_id: string;
 	session_id: string;
@@ -207,6 +227,10 @@ export interface MessageRow {
 	edited_at: string | null;
 	/** Token usage the adapter reported for the run (v38, `usage.ts`); NULL = none reported. */
 	usage_json: string | null;
+	/** Times the person requeued it after an interruption (v43). */
+	requeues: number;
+	/** 1 = a notice (v46): an agent's request whose done result wakes no one (no reply). */
+	notice: number;
 }
 
 /**
@@ -250,7 +274,17 @@ export type AcpEvent =
 	/** The person saved a message, or unsaved it (acp/search.ts). */
 	| { type: "saved"; messageId: number; saved: boolean }
 	/** Deleted for good (#13): a topic, or one part of the Archive. The client reloads. */
-	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string };
+	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string }
+	/** An external wait changed (externalWaits.ts `waitView`). */
+	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
+	/** A project's automation changed: mode, repo or read state (externalWaits.ts `projectView`). */
+	| {
+			type: "automation";
+			projectId: string;
+			automation: string;
+			repo: string | null;
+			read: Record<string, unknown>;
+	  };
 
 /** A message as an agent's state names it: where it is (conversation, work). */
 export interface MessageRef {
@@ -966,6 +1000,11 @@ export class AcpAgents {
 		team?: boolean;
 		/** The task it is part of (v29). */
 		taskId?: number | null;
+		/**
+		 * An agent's request that needs no answer (v46, `st send --notice`): run
+		 * as usual, its result stays on the row, but no reply wakes the sender.
+		 */
+		notice?: boolean;
 	}): Promise<{ message: MessageRow; replayed: boolean }> {
 		// An agent's (or Shared Terminal's) text, never the person's own post.
 		const body = m.from === "owner" ? m.body : await redactSecrets(m.ownerUserId, m.body);
@@ -988,14 +1027,14 @@ export class AcpAgents {
 		// goal are under their budgets — checked in the INSERT, so concurrent
 		// sends cannot overshoot; v29's trigger counts it in the same statement.
 		const r = await dbQuery<MessageRow>(
-			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id)
-			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id, notice)
+			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?16
 			 WHERE ?13 IS NULL OR ?2 IN ('owner', 'system') OR (
 				(SELECT t.requests_used < COALESCE(t.requests_limit, ?14) FROM tasks t WHERE t.id = ?13 AND t.owner_user_id = ?1)
 				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1))
 			 RETURNING *`,
-			[...params, this.config.taskBudget, this.config.goalBudget],
+			[...params, this.config.taskBudget, this.config.goalBudget, m.notice ? 1 : 0],
 		);
 		if (r.results[0])
 			return { message: this.published(r.results[0]) as MessageRow, replayed: false };
@@ -1020,7 +1059,8 @@ export class AcpAgents {
 			p.context !== (m.context ?? null) ||
 			p.conversation_id !== (m.conversationId ?? null) ||
 			Boolean(p.team) !== Boolean(m.team) ||
-			p.task_id !== (m.taskId ?? null)
+			p.task_id !== (m.taskId ?? null) ||
+			Boolean(p.notice) !== Boolean(m.notice)
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };
@@ -1070,7 +1110,7 @@ export class AcpAgents {
 			| { conversation: string }
 			| { projectArchive: string }
 			| { agentArchive: string }
-			| { agent: string | null },
+			| { agent: string | null; since?: string },
 		before: number | null,
 		limit = 100,
 	): Promise<MessageRow[]> {
@@ -1095,14 +1135,29 @@ export class AcpAgents {
 		} else if (source.agent !== null) {
 			// To it and from it: two ranges, each newest first by its own index and
 			// cut at `limit`, merged — never every message the agent ever had.
+			// `since`: an agent's own read starts at its life (`agentSince`); the
+			// person's (no `since`) sees every message under the name.
 			const page = (col: "to_id" | "from_id", idx: string) =>
 				`SELECT * FROM (SELECT * FROM agent_messages INDEXED BY ${idx}
-					WHERE owner_user_id = ? AND ${col} = ? AND id < ? ORDER BY id DESC LIMIT ?)`;
+					WHERE owner_user_id = ? AND ${col} = ? AND id < ? AND created_at >= ? ORDER BY id DESC LIMIT ?)`;
 			const b = before ?? Number.MAX_SAFE_INTEGER;
+			const since = source.since ?? "";
 			const r = await dbQuery<MessageRow>(
 				`SELECT * FROM (${page("to_id", "idx_agent_messages_to")} UNION ${page("from_id", "idx_agent_messages_from")}
 				 ORDER BY id DESC LIMIT ?) ORDER BY id`,
-				[ownerUserId, source.agent, b, limit, ownerUserId, source.agent, b, limit, limit],
+				[
+					ownerUserId,
+					source.agent,
+					b,
+					since,
+					limit,
+					ownerUserId,
+					source.agent,
+					b,
+					since,
+					limit,
+					limit,
+				],
 			);
 			return r.results;
 		} else {
@@ -1219,10 +1274,35 @@ export class AcpAgents {
 		return r.results.map((m) => m.id);
 	}
 
-	/** Agent → agent requests already sent under one root (the round budget). */
+	/**
+	 * Whether the chain `msg` runs in may read `projectId`'s secrets (#209): the
+	 * message comes from the person, Shared Terminal or an agent of the project,
+	 * AND its root (the person's message the chain started from) was posted in
+	 * that project or sent directly to an agent of it. An agent of the project
+	 * working on a direct request of an agent of another project — or on any
+	 * link of a chain started elsewhere, however many agents it went through —
+	 * gets nothing: that chain is not the project's. Membership is read now.
+	 */
+	async chainOfProject(msg: MessageRow, projectId: string): Promise<boolean> {
+		const r = await dbQuery(
+			`SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.id = ?2 AND r.from_id = 'owner'
+			 AND (r.project_id = ?3 OR (r.project_id IS NULL
+				AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = ?1 AND a.name = r.to_id AND a.project_id = ?3)))
+			 AND (?4 IN ('owner', 'system')
+				OR EXISTS (SELECT 1 FROM acp_agents s WHERE s.owner_user_id = ?1 AND s.name = ?4 AND s.project_id = ?3))`,
+			[msg.owner_user_id, msg.root_id ?? msg.id, projectId, msg.from_id],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * Agent → agent requests already sent under one root (the round budget).
+	 * Shared Terminal's own requests (a recovery report inherits its root) are
+	 * not rounds.
+	 */
 	async chainRequests(ownerUserId: string, rootId: number): Promise<number> {
 		const r = await dbQuery<{ n: number }>(
-			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request'",
+			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request' AND from_id <> 'system'",
 			[ownerUserId, rootId],
 		);
 		return Number(r.results[0]?.n ?? 0);
@@ -1325,8 +1405,8 @@ export class AcpAgents {
 	): Promise<MessageRow | null> {
 		const body = await redactSecrets(agent.owner_user_id, rawBody);
 		await dbQuery(
-			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id)
-			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id, root_id, depth)
+			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id, COALESCE(o.root_id, o.id), o.depth
 			 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?5
 			 AND o.state = 'running' AND o.slot = ?3
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.recovery_of = o.id AND r.state = 'running')`,
@@ -1451,7 +1531,12 @@ export class AcpAgents {
 	 * tells the agent not to either, and leaves the retry to the person
 	 * (requeue). A repeat the agent sends anyway is still bounded by depth.
 	 */
-	private async noticeUnfinished(ownerUserId: string, id: number): Promise<void> {
+	private async noticeUnfinished(
+		ownerUserId: string,
+		id: number,
+		/** A `running` request told now as `uncertain` (onTerminated): its run ends only at the restart's recovery. */
+		runningAs: "uncertain" | null = null,
+	): Promise<void> {
 		const r = await dbQuery<MessageRow>(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, note, context, root_id, conversation_id, task_id)
 			 SELECT m.owner_user_id, m.to_id, m.from_id, 'reply', m.id,
@@ -1461,20 +1546,27 @@ export class AcpAgents {
 				'. No hay respuesta. No lo reenvíes por tu cuenta: decí en tu respuesta que fue cancelado y seguí solo con lo que no dependa de él.'
 				ELSE
 				'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' ||
-				CASE m.state WHEN 'failed' THEN 'falló' ELSE 'se interrumpió y su estado es incierto: pudo haber hecho parte del trabajo' END ||
+				CASE COALESCE(?3, m.state) WHEN 'failed' THEN 'falló' ELSE 'se interrumpió y su estado es incierto: pudo haber hecho parte del trabajo' END ||
 				COALESCE(' — ' || m.note, '') || '. No hay respuesta de @' || m.to_id || ' para ese pedido. ' ||
 				'No lo repitas ni lo reenvíes por tu cuenta: puede haber tenido efectos, y si se reintenta lo decide la persona. ' ||
 				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.'
 				END,
-				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || m.state END, m.from_context, m.root_id, m.conversation_id, m.task_id
+				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || COALESCE(?3, m.state) END, m.from_context, m.root_id, m.conversation_id, m.task_id
 			 FROM agent_messages m
-			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND m.state IN ('failed', 'uncertain')
+			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND (m.state IN ('failed', 'uncertain') OR (?3 IS NOT NULL AND m.state = 'running'))
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id
 				AND x.reply_to = m.id AND x.kind = 'reply'
-				AND CASE WHEN m.cancelled_at IS NOT NULL THEN x.created_at >= m.cancelled_at ELSE x.note = 'unfinished:' || m.state END)
+				-- By the notice's fixed text, never its note: the note is the reply's
+				-- run's (its settle, a release, an interrupt write it), so a notice the
+				-- sender already processed would no longer be found, and a later
+				-- settle of the same request (the /start's recovery after
+				-- onTerminated, a re-posted result) would write a second one (#1021).
+				AND CASE WHEN m.cancelled_at IS NOT NULL THEN x.created_at >= m.cancelled_at
+					ELSE x.body LIKE 'Tu mensaje #' || m.id || ' a @' || m.to_id || ' no terminó: ' ||
+						CASE COALESCE(?3, m.state) WHEN 'failed' THEN 'falló' ELSE 'se interrumpió' END || '%' END)
 			 RETURNING *`,
-			[ownerUserId, id],
+			[ownerUserId, id, runningAs],
 		);
 		this.published(r.results[0]);
 	}
@@ -1578,6 +1670,63 @@ export class AcpAgents {
 	}
 
 	/**
+	 * Soft delete of an agent's session (`terminated`; E5 #201). Nothing runs
+	 * there until the person starts it again — maybe never — and an agent that
+	 * asked it something was told the answer arrives by itself: it would wait
+	 * for ever. So OTHER AGENTS' requests to it are answered now with the usual
+	 * unfinished notice:
+	 * - a pending one ends `failed` (it never ran);
+	 * - a running one (its container was just killed mid-turn) STAYS `running`
+	 *   and its sender is told now that it is uncertain. It is not settled
+	 *   here: a `/start` gives it to its slot's runner, whose recovery marks it
+	 *   `uncertain` and sends the report in its ACP session — the prompt that
+	 *   closes the orphan turn the resumed session opens. Settled here, that
+	 *   turn would be closed by the next message of the conversation, which
+	 *   could redo the cut work (#1021 review). The recovery's own notice finds
+	 *   this one (`unfinished:uncertain`) and writes no second one. Its open
+	 *   questions are orphaned now (nobody will deliver their answer).
+	 * The person's messages and every reply stay as they are: a `/start` takes
+	 * them up. Best-effort, like `onPurged`: a failure logs and the soft delete
+	 * stands; both DELETE routes call it every time (idempotent), so a retry
+	 * finishes it.
+	 */
+	async onTerminated(sessionId: string): Promise<void> {
+		const agent = await this.bySession(sessionId);
+		if (!agent) return;
+		const note = "the agent it was addressed to was deleted (session terminated)";
+		const failed = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET state = 'failed', note = ?, finished_at = ${NOW}
+			 WHERE owner_user_id = ? AND to_id = ? AND state = 'pending' AND kind = 'request'
+			 AND from_id NOT IN ('owner', 'system')
+			 RETURNING *`,
+			[note, agent.owner_user_id, agent.name],
+		);
+		for (const m of failed.results) {
+			this.published(m);
+			await this.noticeUnfinished(agent.owner_user_id, m.id);
+		}
+		const running = await dbQuery<MessageRow>(
+			`SELECT * FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND kind = 'request'
+			 AND from_id NOT IN ('owner', 'system')`,
+			[agent.owner_user_id, agent.name],
+		);
+		if (running.results.length) {
+			const q = await dbQuery<QuestionRow>(
+				`UPDATE agent_questions SET state = 'orphaned', note = ?
+				 WHERE owner_user_id = ? AND agent = ? AND state IN ('open', 'answered')
+				 AND message_id IN (SELECT value FROM json_each(?)) RETURNING *`,
+				[note, agent.owner_user_id, agent.name, JSON.stringify(running.results.map((m) => m.id))],
+			);
+			for (const row of q.results) this.publishedQuestion(row);
+		}
+		for (const m of running.results)
+			await this.noticeUnfinished(agent.owner_user_id, m.id, "uncertain");
+		const n = failed.results.length + running.results.length;
+		if (n)
+			logger.info(`[acp] @${agent.name} terminated: ${n} request(s) from other agents answered`);
+	}
+
+	/**
 	 * Hard delete of an agent's session (before its row goes, by cascade):
 	 * nothing will ever take what is queued for it, so it is closed now — not
 	 * left `pending`/`running` in Project Chat until the name is reused — its
@@ -1627,7 +1776,7 @@ export class AcpAgents {
 	 */
 	async requeue(ownerUserId: string, id: number): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
-			"UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL, usage_json = NULL WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *",
+			"UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL, usage_json = NULL, requeues = requeues + 1 WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *",
 			[id, ownerUserId],
 		);
 		return this.published(r.results[0]);
@@ -2086,8 +2235,9 @@ export class AcpAgents {
 		}
 		const agent = await this.bySession(sessionId);
 		if (!agent) return false;
+		slots ??= await this.launchSlots(agent);
 		const runtimeRoot = `${RUNTIME_MOUNT}/${agent.runtime}`;
-		for (const slot of slots ?? slotsOf(agent))
+		for (const slot of slots)
 			await this.docker.execDetached(
 				containerId,
 				[
@@ -2112,14 +2262,42 @@ export class AcpAgents {
 				},
 			);
 		logger.info(
-			`[acp] runner ensured for @${agent.name} (${sessionId}) on ${agent.runtime}, slots ${(slots ?? slotsOf(agent)).join(",")}`,
+			`[acp] runner ensured for @${agent.name} (${sessionId}) on ${agent.runtime}, slots ${slots.join(",")}`,
 		);
 		return true;
 	}
 
+	/**
+	 * The slots whose runner must be up: 1..max_concurrency, plus any slot past
+	 * it that still has a message `running` (E5 #201). A cap lowered while a
+	 * slot ran leaves that message to that slot alone — only its runner judges
+	 * it (`/runner/running?slot=`), and the claim never gives it to another.
+	 * Without its runner (a container restart, a host reboot) it stayed
+	 * `running` for ever: its conversation or work blocked by the exclusion and
+	 * one place of the cap taken. Launched, the runner recovers it as after any
+	 * restart (`uncertain` + report), then claims nothing more (`X-ST-Release: *`)
+	 * — and is not launched again once nothing of its slot runs.
+	 */
+	private async launchSlots(agent: AgentRow): Promise<number[]> {
+		const slots = slotsOf(agent);
+		const r = await dbQuery<{ slot: number | null }>(
+			`SELECT DISTINCT slot FROM agent_messages INDEXED BY idx_agent_messages_running
+			 WHERE state = 'running' AND owner_user_id = ? AND to_id = ? AND slot > ?`,
+			[agent.owner_user_id, agent.name, slots.length],
+		);
+		for (const { slot } of r.results)
+			if (
+				Number.isInteger(slot) &&
+				(slot as number) > slots.length &&
+				(slot as number) <= MAX_SLOTS
+			)
+				slots.push(slot as number);
+		return slots.sort((a, b) => a - b);
+	}
+
 	// ── Watchdog ────────────────────────────────────────────────────────────
 	// Autonomous: every ACP_WATCHDOG_MS, for each known agent whose container is
-	// RUNNING (one Docker inspect by name, no database call), the runner's restart loop is
+	// RUNNING (one Docker inspect by name, and one indexed read of its running slots), the runner's restart loop is
 	// checked for real — the process holding its launch lock exists or not
 	// (pgrep, not the lock itself) — and only a loop proven dead is launched again. Silence is never a
 	// death: a runner busy in a long turn says nothing for minutes. The probe
@@ -2181,7 +2359,7 @@ export class AcpAgents {
 			);
 			if (!containerId) return;
 			// Each slot on its own: a busy slot is alive, only a dead one is launched.
-			for (const slot of slotsOf(agent)) {
+			for (const slot of await this.launchSlots(agent)) {
 				const key = `${agent.agent_id}:${slot}`;
 				const state = await this.probeRunner(agent.session_id, containerId, slot);
 				if (state === "orphaned" && !this.orphanReported.has(key)) {

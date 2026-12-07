@@ -2,7 +2,7 @@
 
 Status: **scope approved by the owner (2026-11-12, decisions in §9). Not executed.** Approving the
 scope is not a GO to run it: execution needs a **separate operational GO**, after the owner has
-reviewed A's exact VM, resources and preflight. None of it runs on VM100.
+reviewed A's exact VM, resources and preflight. None of it runs on the production host.
 
 The code under test is **`a09bf8a`, the experiment's frozen SHA**. That is the main at which D2
 was merged; it is **not** "whatever main is now". The run checks out exactly that commit even if main
@@ -21,7 +21,7 @@ under **"needs a real smoke"**:
 | Who | Does |
 | --- | --- |
 | Owner | Approves this scope, the environment and the GO to run it. Decides PASS/FAIL on the report |
-| A (operator) | Provisions the isolated host, runs every step, collects the evidence, tears down. A also owns VM100, the frontend and deploys; none of them are touched here |
+| A (operator) | Provisions the isolated host, runs every step, collects the evidence, tears down. A also owns the production host, the frontend and deploys; none of them are touched here |
 | B (backend) | Answers questions during the run. Diagnoses a FAIL from the evidence. Writes the report against the contract. Never runs anything on the hosts |
 
 ## 2. The isolated environment (requirements)
@@ -31,10 +31,10 @@ preflight (§5, P0).
 
 | # | Requirement | How it is checked (evidence) |
 | --- | --- | --- |
-| E1 | A **disposable host** (VM), not VM100. A VM on the same Proxmox is acceptable only if it is isolated in disks, networks, credentials and access, as in the PASS-B preflight handoff | `hostnamectl`, `cat /etc/machine-id` ≠ VM100's (compare the hash only) |
+| E1 | A **disposable host** (VM), not the production host. A VM on the same hypervisor is acceptable only if it is isolated in disks, networks, credentials and access, as in the PASS-B preflight handoff | `hostnamectl`, `cat /etc/machine-id` ≠ the production host's (compare the hash only) |
 | E2 | Its own Docker daemon. A dedicated disk mounted **at `/var/shared-terminal/workspaces`**, the path the backend uses inside its container **and** hands to the host daemon as each session's bind source (`dockerManager.ts`). A different host path would split the backend's view of the workspaces from the sessions' | `docker info --format '{{.ID}}'`; `findmnt -T /var/shared-terminal/workspaces`; after the fixtures, `docker inspect <session> --format '{{json .HostConfig.Binds}}'` names that same path |
-| E3 | **No production credentials.** A **new, empty D1 database** in the dedicated account, created for this run, with a token scoped to it. Fresh `JWT_SECRET` and `SECRETS_ENCRYPTION_KEY` generated on the host. No VM100 `.env` is copied | `D1_DATABASE_ID` ≠ production's (compare the hash only). `GET /api/auth/status` → `needsSetup: true` before setup |
-| E4 | No mount or route to the NAS, to VM100 or to its backups | `findmnt`, `ip route` (no VM100 or NAS subnet routes beyond what the hypervisor needs) |
+| E3 | **No production credentials.** A **new, empty D1 database** in the dedicated account, created for this run, with a token scoped to it. Fresh `JWT_SECRET` and `SECRETS_ENCRYPTION_KEY` generated on the host. No the production host `.env` is copied | `D1_DATABASE_ID` ≠ production's (compare the hash only). `GET /api/auth/status` → `needsSetup: true` before setup |
+| E4 | No mount or route to the NAS, to the production host or to its backups | `findmnt`, `ip route` (no the production host or NAS subnet routes beyond what the hypervisor needs) |
 | E5 | No public exposure: no Cloudflare Tunnel, and the backend published **on loopback only** (`PORT=127.0.0.1:3001` in `.env`; compose publishes `${PORT}:3001`, and Docker's NAT bypasses a host firewall) | `ss -ltnp` shows `127.0.0.1:3001` only |
 | E6 | **No model credentials, no session egress** (details below the table) | `docker exec <s> printenv ANTHROPIC_BASE_URL` only, plus `printenv ANTHROPIC_API_KEY \| sha256sum`, never the value. An in-session `curl -m 5 https://example.com` **must fail**. The mock's request log is non-empty |
 | E7 | Root on the host (the backend container runs as root, as in production) and the session image's `developer` = uid/gid 1000 (`WORKSPACE_UID/GID` unset) | `docker exec <ctr> id developer` |
@@ -54,7 +54,7 @@ preflight (§5, P0).
 - **After every app start** (P2, K1, K2, P7, P8):
   - the boot log reaches `[server] listening on`, which comes only after the D1 migrations finished, so D1 is reachable;
   - `docker inspect "$(docker compose ps -q app)" --format '{{(index .NetworkSettings.Networks "sessions-net").IPAddress}}'` shows the pinned address. If not, the egress rule no longer matches: **stop and fix the environment**, it is not a D2 FAIL.
-- **Backend:** `docker compose up -d --build`. Record the image id and the sha256 of `dist/**/*.js` (same method as the VM100 deploys).
+- **Backend:** `docker compose up -d --build`. Record the image id and the sha256 of `dist/**/*.js` (same method as the the production host deploys).
 - **Network,** before `up`:
   - `docker network create --subnet <cidr> --ip-range <cidr that excludes the reserved address> sessions-net`;
   - a host-only `docker-compose.override.yml` pins `app`: `services: { app: { networks: { sessions-net: { ipv4_address: <reserved> } } } }`. The mock runs as uid 1000 and dies on its first request if it cannot write its log, so create its directory first: `install -d -o 1000 -g 1000 -m 0700 <evidence>/mock`. The mock runs on it as a container named and aliased `mock-api`, exactly like `conversation-smoke.sh` Phase 1: `docker run -d --name mock-api --network sessions-net --network-alias mock-api -v <repo-at-O2-sha>/session-image/test:/t:ro -v <evidence>/mock:/out --entrypoint node shared-terminal-session /t/mock-anthropic.mjs 8080 /out/model-requests.jsonl`.
@@ -339,7 +339,7 @@ This is the production rollback: no data step, only the flag.
 - a hang over 30 s;
 - any sign that the host is not isolated (E1–E7).
 
-Rollback inside the run is P8, the flag only. Nothing in this runbook touches VM100, so there is
+Rollback inside the run is P8, the flag only. Nothing in this runbook touches the production host, so there is
 nothing to roll back there.
 
 ## 8. What this run does not prove
@@ -354,7 +354,7 @@ nothing to roll back there.
 
 | # | Decision |
 | --- | --- |
-| O1 | A **new, disposable VM on the same Proxmox**. E1–E7 isolation is mandatory |
+| O1 | A **new, disposable VM on the same hypervisor**. E1–E7 isolation is mandatory |
 | O2 | **Approved:** extend the stand-in so the receiving CLI computes the SHA-256 (P3.5). Its own PR, only under `session-image/test/`, with tests and strict validation of the path the scenario accepts. No production change |
 | O3 | **K6 (disk full) excluded** from this first run |
 | O4 | **T17 included**, altering only a **copy** of the backup |
@@ -364,5 +364,5 @@ nothing to roll back there.
 **Scope approval is not an execution GO.** The run starts only after the owner reviews A's exact
 environment, resources and procedure, and gives the operational GO.
 
-After a PASS, activation on VM100 is still a separate operational GO with its own plan, prepared with
+After a PASS, activation on the production host is still a separate operational GO with its own plan, prepared with
 A: flag only, `--no-build`, rollback = P8.

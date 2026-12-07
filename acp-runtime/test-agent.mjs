@@ -43,6 +43,9 @@
 //   preguntá: <q> | a | b    → asks the person (ACP elicitation/create, the form
 //                              claude-agent-acp makes of AskUserQuestion) and
 //                              continues with the answer
+//   adaptador muere          → starts a tool call, then the adapter exits (mid-turn)
+//   error de prompt          → starts a tool call, then the prompt fails with
+//                              -32603 "process exited unexpectedly"
 //   morí                     → answers, then drops the session from memory
 //                              (like claude-agent-acp when the Claude process
 //                              dies while idle): its next prompt gets -32002
@@ -438,6 +441,18 @@ async function prompt(sessionId, text) {
 		update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: id, status: res.action === "accept" ? "completed" : "failed" });
 		const pick = res.action === "accept" ? res.content?.question_0_custom?.trim() || res.content?.question_0 : null;
 		await say(pick ? `Elegiste: ${pick}. Sigo con eso. ${ctx}` : `Sin respuesta (${res.action}); no elijo por vos. ${ctx}`);
+	} else if (/^adaptador muere\s*$/im.test(body)) {
+		// Like the adapter (or the Claude process under it) dying mid-turn: a
+		// tool call started, then the process is gone.
+		update(sessionId, { sessionUpdate: "tool_call", toolCallId: `t${++tool}`, title: "rm -rf build", kind: "execute", status: "in_progress" });
+		await sleep(300);
+		process.exit(1);
+	} else if (/^error de prompt\s*$/im.test(body)) {
+		// claude-agent-acp's answer when the Claude process exits mid-turn: the
+		// prompt fails with -32603 and the adapter itself stays up.
+		update(sessionId, { sessionUpdate: "tool_call", toolCallId: `t${++tool}`, title: "rm -rf build", kind: "execute", status: "in_progress" });
+		await sleep(300);
+		throw Object.assign(new Error("Claude Code process exited unexpectedly"), { code: -32603 });
 	} else if ((m = /esper[aá] (\d+)/i.exec(body))) {
 		const id = `t${++tool}`;
 		update(sessionId, { sessionUpdate: "tool_call", toolCallId: id, title: `sleep ${m[1]}`, kind: "execute", status: "in_progress" });
