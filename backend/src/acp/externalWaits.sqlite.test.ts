@@ -1052,10 +1052,17 @@ describe("delivery (5C, spec §7–§11)", () => {
 		).run(id);
 		await reader.deliverPending();
 		await reader.deliverPending();
+		// The push reads the project's name first: it lands a moment later.
+		await vi.waitFor(() =>
+			expect(sent).toEqual([
+				expect.objectContaining({
+					kind: "wait",
+					url: `#/projects/p-1/tasks/${t}`,
+					body: "Proyecto p-1 · corrida 63 · retenido: sin presupuesto",
+				}),
+			]),
+		);
 		stopPush();
-		expect(sent).toEqual([
-			expect.objectContaining({ kind: "wait", url: `#/projects/p-1/tasks/${t}` }),
-		]);
 	});
 
 	it("3 failures in a row delivered to one task for one reference: the next one is held (loop); a success is progress", async () => {

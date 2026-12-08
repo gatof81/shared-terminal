@@ -42,6 +42,34 @@ function questionText(q: QuestionRow): string {
 	return "Tiene una pregunta para vos.";
 }
 
+/** A wait's short reason in a push (UX B4). */
+const HELD_SHORT = new Map<string, string>([
+	["task-budget", "retenido: sin presupuesto"],
+	["goal-budget", "retenido: sin presupuesto"],
+	["chain-budget", "retenido: sin presupuesto"],
+	["no-recipient", "retenido: sin destinatario"],
+	["loop", "retenido: bucle"],
+]);
+
+/** What a wait is about, from its kind and ref only (the same words as the frontend's waitWhat). */
+function waitWhat(kind: unknown, ref: unknown): string {
+	const r = String(ref ?? "");
+	switch (kind) {
+		case "pr-checks":
+			return `checks del PR #${r}`;
+		case "pr-merged":
+			return `merge del PR #${r}`;
+		case "run":
+			return `corrida ${r}`;
+		case "deploy":
+			return `deploy de ${r.slice(0, 7)}`;
+		case "task-deps":
+			return `dependencias de la tarea #${r}`;
+		default:
+			return "una espera";
+	}
+}
+
 /** Starts the notices; returns the unsubscribe. */
 export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 	const seen = new Set<string>();
@@ -93,6 +121,8 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 				reviewedAt?: unknown;
 				taskId?: unknown;
 				projectId?: unknown;
+				ref?: unknown;
+				heldReason?: unknown;
 			};
 			const born = w.delivery === "held" || (w.kind === "deploy" && w.state === "expired");
 			if (!born || w.reviewedAt || typeof w.id !== "number") return;
@@ -101,25 +131,42 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 				typeof w.projectId === "string"
 					? `#/projects/${encodeURIComponent(w.projectId)}`
 					: undefined;
-			void deliver(owner, {
-				title: "Un resultado de GitHub necesita tu decisión",
-				body: "Revisalo en Pendientes.",
-				url: project && typeof w.taskId === "number" ? `${project}/tasks/${w.taskId}` : project,
-				tag: `acp-wait-${w.id}`,
-				kind: "wait",
-			});
+			const id = w.id;
+			// «<Proyecto> · <qué> · <motivo corto>» (UX B4): never GitHub's text.
+			void (async () => {
+				const name =
+					typeof w.projectId === "string"
+						? ((await acp.projectContext(owner, w.projectId).catch(() => null))?.name ?? null)
+						: null;
+				const why =
+					w.delivery === "held"
+						? (HELD_SHORT.get(String(w.heldReason)) ?? "retenido")
+						: "deploy vencido";
+				await deliver(owner, {
+					title: "Un resultado de GitHub necesita tu decisión",
+					body: clip([name, waitWhat(w.kind, w.ref), why].filter(Boolean).join(" · ")),
+					url: project && typeof w.taskId === "number" ? `${project}/tasks/${w.taskId}` : project,
+					tag: `acp-wait-${id}`,
+					kind: "wait",
+				});
+			})();
 		} else if (ev.type === "automation") {
 			// A project that became unreadable: once per transition (its `since`).
 			const read = ev.read as { state?: unknown; since?: unknown };
 			if (read.state !== "unreadable") return;
 			if (!once(`unreadable:${ev.projectId}:${String(read.since)}`)) return;
-			void deliver(owner, {
-				title: "Un resultado de GitHub necesita tu decisión",
-				body: "No se puede leer GitHub en un proyecto: revisá sus Ajustes.",
-				url: `#/projects/${encodeURIComponent(ev.projectId)}`,
-				tag: `acp-unreadable-${ev.projectId}`,
-				kind: "wait",
-			});
+			const pid = ev.projectId;
+			void (async () => {
+				const name =
+					(await acp.projectContext(owner, pid).catch(() => null))?.name ?? "Un proyecto";
+				await deliver(owner, {
+					title: "Un resultado de GitHub necesita tu decisión",
+					body: clip(`${name} · no se puede leer GitHub`),
+					url: `#/projects/${encodeURIComponent(pid)}`,
+					tag: `acp-unreadable-${pid}`,
+					kind: "wait",
+				});
+			})();
 		} else if (ev.type === "task") {
 			const t = ev.task as {
 				id?: unknown;
