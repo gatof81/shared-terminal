@@ -40,7 +40,7 @@ test.describe("5C: delivery", () => {
 		);
 		// Not an admin: the server's line, no button.
 		await expect(s).toContainText("Todo el servidor");
-		await expect(s).toContainText("entregando en 1 proyecto");
+		await expect(s).toContainText("activa en 1 proyecto");
 		await expect(s.getByRole("button", { name: "Detener todo" })).toHaveCount(0);
 		const log = s.locator(".pset-list").nth(1);
 		await expect(log).toContainText("retenida: te espera en Pendientes");
@@ -77,7 +77,7 @@ test.describe("5C: delivery", () => {
 		await expect(s.getByRole("radio", { name: /Activa/ })).toBeChecked();
 		await s.getByRole("button", { name: "Reanudar" }).click();
 		await expect(page.locator(".toast-text").getByText("Automatización reanudada")).toBeVisible();
-		await expect(s).toContainText("entregando en 1 proyecto");
+		await expect(s).toContainText("activa en 1 proyecto");
 		// Another tab stopped it: the frame alone changes this page.
 		backend.setAutomationStop(true);
 		await expect(s.getByRole("button", { name: "Reanudar" })).toBeVisible();

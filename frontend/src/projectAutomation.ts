@@ -483,8 +483,8 @@ function renderStop(p: AutomationPage): HTMLElement {
 				tone: "warn",
 			}
 		: n > 0
-			? { text: `entregando en ${n === 1 ? "1 proyecto" : `${n} proyectos`}`, tone: "ok" }
-			: { text: "ningún proyecto entrega", tone: "off" };
+			? { text: `activa en ${n === 1 ? "1 proyecto" : `${n} proyectos`}`, tone: "ok" }
+			: { text: "ningún proyecto activo", tone: "off" };
 	stopChip.className = `chip tone-${line.tone}`;
 	if (stopChip.textContent !== line.text) stopChip.textContent = line.text;
 	stopBtn.textContent = stop.stopped ? "Reanudar" : "Detener todo";
