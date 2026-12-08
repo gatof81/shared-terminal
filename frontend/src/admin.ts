@@ -38,7 +38,7 @@ import {
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { formatBytes, formatCpuCores, formatCpuPercent } from "./format.js";
+import { formatBytes, formatCpuCores, formatCpuPercent, libraryDate } from "./format.js";
 import { openObserveModalFor } from "./observeModal.js";
 import { type CapsForm, capsPatch } from "./resourceCaps.js";
 
@@ -168,7 +168,7 @@ const STATE_WORD = new Map([
 let adminResourceLimits: AdminStats["resources"]["limits"] | null = null;
 
 function renderAdminStats(stats: AdminStats): void {
-	adminUptimeEl.textContent = `En marcha hace ${formatUptime(stats.uptimeSeconds)} · arrancó el ${new Date(stats.bootedAt).toLocaleString()}`;
+	adminUptimeEl.textContent = `En marcha hace ${formatUptime(stats.uptimeSeconds)} · arrancó el ${libraryDate(stats.bootedAt)}`;
 	adminResourceLimits = stats.resources.limits;
 	adminStatsEl.textContent = "";
 
@@ -310,7 +310,7 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 		name.textContent = s.name;
 		const sub = document.createElement("span");
 		sub.className = "admin-session-sub";
-		sub.textContent = `${s.ownerUsername} · ${STATE_WORD.get(s.status) ?? s.status} · ${new Date(s.createdAt).toLocaleString()}`;
+		sub.textContent = `${s.ownerUsername} · ${STATE_WORD.get(s.status) ?? s.status} · ${libraryDate(s.createdAt)}`;
 		meta.appendChild(name);
 		meta.appendChild(sub);
 
@@ -495,7 +495,7 @@ function renderAdminUsers(users: AdminUser[]): void {
 		name.textContent = u.isAdmin ? `${u.username} (admin)` : u.username;
 		const sub = document.createElement("span");
 		sub.className = "admin-session-sub";
-		sub.textContent = `desde el ${new Date(u.createdAt).toLocaleDateString()}`;
+		sub.textContent = `desde el ${libraryDate(u.createdAt, false)}`;
 		const quotaLine = document.createElement("span");
 		quotaLine.className = "admin-session-sub admin-session-resources";
 		quotaLine.textContent =
@@ -1015,8 +1015,8 @@ async function refreshAdminGroupMembers(groupId: string, leadUserId: string): Pr
 		sub.className = "admin-session-sub";
 		sub.textContent =
 			m.userId === leadUserId
-				? `líder · agregado el ${new Date(m.addedAt).toLocaleString()}`
-				: `agregado el ${new Date(m.addedAt).toLocaleString()}`;
+				? `líder · agregado el ${libraryDate(m.addedAt)}`
+				: `agregado el ${libraryDate(m.addedAt)}`;
 		meta.appendChild(sub);
 		row.appendChild(meta);
 
@@ -1127,8 +1127,8 @@ function renderAdminObserveLog(entries: AdminObserveLogEntry[]): void {
 		nameLine.appendChild(observeModePill(e.mode));
 		const sub = document.createElement("span");
 		sub.className = "admin-session-sub";
-		const started = new Date(e.startedAt).toLocaleString();
-		const ended = e.endedAt ? new Date(e.endedAt).toLocaleString() : "sigue observando";
+		const started = libraryDate(e.startedAt);
+		const ended = e.endedAt ? libraryDate(e.endedAt) : "sigue observando";
 		sub.textContent = `sesión ${e.sessionId.slice(0, 8)}… · ${started} → ${ended}`;
 		meta.appendChild(nameLine);
 		meta.appendChild(sub);
@@ -1193,8 +1193,8 @@ async function refreshObserversModal(sessionId: string): Promise<void> {
 		nameLine.appendChild(observeModePill(e.mode));
 		const sub = document.createElement("span");
 		sub.className = "admin-session-sub";
-		const started = new Date(e.startedAt).toLocaleString();
-		const ended = e.endedAt ? new Date(e.endedAt).toLocaleString() : "sigue observando";
+		const started = libraryDate(e.startedAt);
+		const ended = e.endedAt ? libraryDate(e.endedAt) : "sigue observando";
 		sub.textContent = `${started} → ${ended}`;
 		meta.appendChild(nameLine);
 		meta.appendChild(sub);
