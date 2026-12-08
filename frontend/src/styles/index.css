@@ -49,3 +49,5 @@
 @import "./metrics.css";
 /* Motion (#123, DESIGN.md §12): last, over every surface it animates. */
 @import "./motion.css";
+/* Prototipo del estudio minimalista (#5843): una dirección visual. */
+@import "./direction.css";

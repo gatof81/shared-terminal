@@ -1,0 +1,55 @@
+/* ── Prototipo A «Trazo» (estudio minimalista, owner #5843) ─────────
+   Una sola superficie; la estructura la dan líneas finas medidas:
+   separadores --c-line 1.9:1, bordes de control --c-border 4.3:1 (WCAG
+   1.4.11 pide 3:1 en lo que delimita un control). Sin rellenos de
+   tarjeta ni de burbuja, radios chicos, encabezados en minúscula.
+   Conserva el color: acento azul, verde de la acción principal, tono
+   del agente en avatar y nombre. NO es para mergear. */
+:root {
+  --c-bg: #0e1116;
+  --c-surface: #0e1116;
+  --c-surface-2: #151920;
+  --c-border: #707985;
+  --c-border-soft: #3d444e;
+  --c-line: #3d444e;
+  --c-muted: #9aa3ae;
+  --c-user-bg: transparent;
+  --c-user-border: #3d444e;
+  --radius-xs: 2px;
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --radius-l: 8px;
+}
+/* Estructura: líneas, no tonos */
+header, #sidebar, #sidebar-header, .rail-head, .rail-foot, .ps-topic-head,
+.acp-chat-composer, .acp-inbox-head { border-color: var(--c-line) !important; }
+/* Los botones: sin relleno; el borde de control dice qué es un control */
+.btn { background: transparent; }
+.btn:hover:not(:disabled) { background: var(--c-surface-2); }
+.btn.primary { background: var(--c-ok-bg); border-color: var(--c-ok-bg); }
+#sidebar-toggle, #user-menu-btn { border-color: transparent; }
+/* Hilo: sin burbujas rellenas. El agente habla sobre el fondo, separado
+   por una línea arriba; la persona, a la derecha, con un contorno. */
+.acp-in { background: transparent; border: 0; border-top: 1px solid var(--c-line); border-radius: 0; padding-left: 0; padding-right: 0; max-width: min(100%, 46rem); }
+.acp-voice { border-left: 0; }
+.acp-out { background: transparent; border: 1px solid var(--c-line); border-radius: var(--radius-l); }
+.acp-nested { background: transparent; border: 0; border-left: 1px solid var(--c-line); border-radius: 0; }
+.acp-chat-field { background: transparent; border-color: var(--c-border); }
+.acp-chip { background: transparent; border-color: var(--c-line); }
+/* Encabezados: minúscula, sin espaciado */
+.tb-col-h, .tb-group-h, .ov-section-title, .acp-inbox-sec, .search-group-name,
+.pset-section, .pset-h, .tools-field-label, .mx-days-cap, .admin-stat-card h4, .tb-sec-h, .acp-set-sub, h3.acp-inbox-proj, .acp-review-reco-head {
+  text-transform: none !important; letter-spacing: 0 !important; font-size: var(--fs-s) !important; color: var(--c-text-2) !important; font-weight: 600 !important;
+}
+/* Tablero: tarjetas de contorno; «Te esperan» sin marco ámbar */
+.tb-card { background: transparent; border-color: var(--c-line); border-radius: var(--radius-m); }
+.tb-lane-h { background: transparent; border: 0; border-bottom: 1px solid var(--c-line); border-radius: 0; padding-left: 0; }
+.tb-wait { background: transparent; border: 0; border-top: 1px solid var(--c-line); border-bottom: 1px solid var(--c-line); border-radius: 0; padding-left: 0; padding-right: 0; }
+.tb-wait-row { border-top-color: var(--c-line); }
+.tb-wait-title { color: var(--c-text); }
+.tb-title, .tb-wait-task { font-weight: 500; }
+/* Rail y sidebar: selección = línea de acento, no bloque */
+.rail-page[aria-current="page"], .rail-row[aria-current="page"], .project-row[aria-current="page"],
+.sidebar-tree .session-list-grouped .session-item.active { background: transparent; box-shadow: inset 0 -1px 0 var(--c-accent); }
+.rail-page-icon svg { background: transparent; }
+.ov-waits.is-some { background: transparent; }
