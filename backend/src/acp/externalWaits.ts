@@ -106,7 +106,8 @@ export type Automation = "off" | "observe" | "active";
 /** `not-started`: GitHub Actions did not start (`startup_failure`) — not a failed check. */
 type Outcome = "success" | "failure" | "closed" | "timeout" | "not-found" | "not-started";
 /** Why a result that should have gone to the agent went to Pendientes (v47). */
-export type HeldReason = "no-recipient" | "task-budget" | "goal-budget" | "loop";
+/** `chain-budget`: a delivery outside any task whose chain (root) spent ACP_MAX_CHAIN. */
+export type HeldReason = "no-recipient" | "task-budget" | "goal-budget" | "chain-budget" | "loop";
 /** no-recipient's detail: why there is nobody safe to deliver to. */
 export type HeldDetail =
 	| "work-inactive"
@@ -1468,10 +1469,20 @@ export class WaitReader {
 			);
 		if (w.task_id !== null && Number(x.t_used) >= (x.t_limit ?? cfg.taskBudget))
 			return this.hold(w, "task-budget", `la tarea #${w.task_id} se quedó sin presupuesto`);
+		if (
+			w.task_id === null &&
+			w.root_id !== null &&
+			(await this.acp.chainRequests(w.owner_user_id, w.root_id)) >= cfg.maxChain
+		)
+			return this.hold(
+				w,
+				"chain-budget",
+				`la cadena del mensaje #${w.root_id} ya tiene ${cfg.maxChain} pedidos`,
+			);
 		logger.warn(`[waits] delivery of #${w.id} refused for no known reason; retried next round`);
 	}
 
-	/** The last LOOP_FAILURES deliveries of this reference to this task, by this agent, all failures. */
+	/** The last LOOP_FAILURES deliveries of this reference to this task, by this agent, none a success. */
 	private async looping(w: WaitRow): Promise<boolean> {
 		const r = await dbQuery<{ outcome: string | null }>(
 			`SELECT outcome FROM external_waits INDEXED BY idx_external_waits_delivered
@@ -1479,7 +1490,8 @@ export class WaitReader {
 			 AND delivery = 'delivered' AND id < ? ORDER BY id DESC LIMIT ?`,
 			[w.owner_user_id, w.agent_id, w.kind, w.ref, w.task_id ?? 0, w.id, LOOP_FAILURES],
 		);
-		return r.results.length === LOOP_FAILURES && r.results.every((x) => x.outcome === "failure");
+		// Anything but a success is no progress (failure, not-started, timeout, closed…).
+		return r.results.length === LOOP_FAILURES && r.results.every((x) => x.outcome !== "success");
 	}
 
 	private hold(

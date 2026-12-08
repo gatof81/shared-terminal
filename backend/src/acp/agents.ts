@@ -1076,6 +1076,9 @@ export class AcpAgents {
 				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1)))
 			 AND (?17 IS NULL OR (${WAIT_DELIVERY_GUARD}))
+			 -- A delivery outside any task spends its chain's round budget (ACP_MAX_CHAIN), as an agent's request does.
+			 AND (?17 IS NULL OR ?13 IS NOT NULL OR ?10 IS NULL OR (SELECT COUNT(*) FROM agent_messages c
+				WHERE c.owner_user_id = ?1 AND c.root_id = ?10 AND c.kind = 'request' AND (c.from_id <> 'system' OR c.wait_id IS NOT NULL)) < ?19)
 			 RETURNING *`,
 			[
 				...params,
@@ -1084,6 +1087,7 @@ export class AcpAgents {
 				m.notice ? 1 : 0,
 				waitId,
 				waitId === null ? null : (m.waitJson ?? null),
+				this.config.maxChain,
 			],
 		);
 		if (r.results[0])
@@ -1355,7 +1359,7 @@ export class AcpAgents {
 	 */
 	async chainRequests(ownerUserId: string, rootId: number): Promise<number> {
 		const r = await dbQuery<{ n: number }>(
-			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request' AND from_id <> 'system'",
+			"SELECT COUNT(*) AS n FROM agent_messages WHERE owner_user_id = ? AND root_id = ? AND kind = 'request' AND (from_id <> 'system' OR wait_id IS NOT NULL)",
 			[ownerUserId, rootId],
 		);
 		return Number(r.results[0]?.n ?? 0);

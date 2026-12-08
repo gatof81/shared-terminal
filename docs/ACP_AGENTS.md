@@ -1048,9 +1048,10 @@ only in an `active` project with the server not stopped (5C, below).
   `suppressed` («ya se entregó»). The INSERT itself checks: project live and `active`, server not
   stopped, the recipient an agent of the project with a session not terminated, its work `active`, its
   task not done, and the task's and goal's budget (a delivery spends one request of each, counted by
-  `trg_task_request_counted`). What cannot go is `held` → Pendientes, with `held_reason`
-  `task-budget` | `goal-budget` | `loop` (the last 3 results of the same reference delivered to the
-  same task were failures and this one is not a success) | `no-recipient` with `held_detail`
+  `trg_task_request_counted`) — or, outside any task, its chain's (`ACP_MAX_CHAIN` under the
+  declaration's root; a delivery counts in the chain like an agent's request). What cannot go is `held` → Pendientes, with `held_reason`
+  `task-budget` | `goal-budget` | `chain-budget` | `loop` (none of the last 3 results of the same
+  reference delivered to the same task was a success, and this one is not either) | `no-recipient` with `held_detail`
   `work-inactive` | `agent-left` | `task-done` | `session-ended` | `no-assignee`. Held is final: raising
   the budget does not resend it. A deploy wait that expires is delivered like any result (the text
   says what the backend runs, `result.running`) AND listed in Pendientes until «Dar por vista».
@@ -1059,7 +1060,8 @@ only in an `active` project with the server not stopped (5C, below).
   instruction, and authorizes no merge or deploy.
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
-  the dep that closed, no declaring message) for its assignee; it takes the same delivery path.
+  the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A
+  project in `off` gets no row (`observe` records it suppressed).
 - **Server-wide stop (admin):** `automation_stop` (one row = stopped). `GET /api/admin/automation`,
   `POST /api/admin/automation/stop|resume` → `{stop: {stopped, since, by}, activeProjects}`; the same
   two fields in `GET /admin/stats` → `automation` and in `GET /projects/:pid/automation`; frame

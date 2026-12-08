@@ -1432,7 +1432,6 @@ export const MIGRATIONS: readonly Migration[] = [
 		apply: async () => {
 			await addColumnIfMissing("agent_messages", "wait_id INTEGER");
 			await addColumnIfMissing("agent_messages", "wait_json TEXT");
-			await rebuildExternalWaits();
 			for (const sql of EXTERNAL_WAITS_V47_DDL) await dbQuery(sql);
 		},
 	},
@@ -1500,7 +1499,7 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
 		expires_at    TEXT NOT NULL,
 		closed_at     TEXT,
-		held_reason   TEXT CHECK (held_reason IN ('no-recipient', 'task-budget', 'goal-budget', 'loop')),
+		held_reason   TEXT CHECK (held_reason IN ('no-recipient', 'task-budget', 'goal-budget', 'chain-budget', 'loop')),
 		held_detail   TEXT
 	)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_external_waits_one_open
@@ -1609,7 +1608,7 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 /**
  * v47. DELIVERY OF A WAIT'S RESULT (5C, #1019 spec v1 §7–§11; #1022 task-deps).
  *
- * `external_waits` is rebuilt (SQLite cannot change a CHECK) with:
+ * `external_waits` already has 5C's shape since v44 (never deployed before 5C):
  * - kind `task-deps`: an INTERNAL wait, written already met by
  *   `trg_task_deps_met` when the last open `dep` of a task closes, for its
  *   assignee; `ref` = the unblocked task, `outcome_sha` = the dep that closed
@@ -1617,7 +1616,7 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
  *   assignee who is an agent of the project, no agent (held: no-recipient).
  * - outcome `not-started`: GitHub Actions did not start (`startup_failure`),
  *   reported as such and never as a failed check.
- * - `held_reason` (no-recipient | task-budget | goal-budget | loop) and
+ * - `held_reason` (no-recipient | task-budget | goal-budget | chain-budget | loop) and
  *   `held_detail` (no-recipient's: work-inactive | agent-left | task-done |
  *   session-ended | no-assignee): why a result that should have been
  *   delivered went to Pendientes instead. Held is final.
@@ -1638,97 +1637,6 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
  * `automation_stop`: the server-wide stop (one row = stopped, admin). The
  * reader keeps reading and recording; nothing is delivered.
  */
-const EXTERNAL_WAITS_COLUMNS =
-	"id, owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id, kind, ref, state, reason, declared_sha, head_sha, observed, checked_at, read_error, outcome, outcome_sha, outcome_json, outcome_at, reviewed_at, delivery, delivery_note, delivered_message_id, created_at, expires_at, closed_at";
-
-const externalWaitsTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
-		id            INTEGER PRIMARY KEY AUTOINCREMENT,
-		owner_user_id TEXT NOT NULL REFERENCES users(id),
-		project_id    TEXT NOT NULL,
-		agent_id      TEXT,
-		agent         TEXT,
-		context       TEXT,
-		conversation_id TEXT,
-		task_id       INTEGER,
-		root_id       INTEGER,
-		message_id    INTEGER,
-		kind          TEXT NOT NULL CHECK (kind IN ('pr-checks', 'pr-merged', 'run', 'deploy', 'task-deps')),
-		ref           TEXT NOT NULL,
-		state         TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'met', 'expired', 'cancelled')),
-		reason        TEXT,
-		declared_sha  TEXT,
-		head_sha      TEXT,
-		observed      TEXT,
-		checked_at    TEXT,
-		read_error    TEXT,
-		outcome       TEXT CHECK (outcome IN ('success', 'failure', 'closed', 'timeout', 'not-found', 'not-started')),
-		outcome_sha   TEXT,
-		outcome_json  TEXT,
-		outcome_at    TEXT,
-		reviewed_at   TEXT,
-		delivery      TEXT CHECK (delivery IN ('suppressed', 'stopped', 'held', 'delivered')),
-		delivery_note TEXT,
-		delivered_message_id INTEGER,
-		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-		expires_at    TEXT NOT NULL,
-		closed_at     TEXT,
-		held_reason   TEXT CHECK (held_reason IN ('no-recipient', 'task-budget', 'goal-budget', 'loop')),
-		held_detail   TEXT
-	)`;
-
-/** v44's triggers on OTHER tables that name external_waits: dropped around the rebuild, recreated by EXTERNAL_WAITS_DDL. */
-const EXTERNAL_WAITS_FOREIGN_TRIGGERS = [
-	"trg_external_waits_task_done",
-	"trg_external_waits_work_closed",
-	"trg_external_waits_project_archived",
-	"trg_external_waits_repo_changed",
-	"trg_external_waits_agent_moved",
-	"trg_external_waits_agent_deleted",
-];
-
-/**
- * Restartable, like v45's task_links: copy into `external_waits_v47`, drop the
- * old one, rename. A crash before the drop redoes the copy; after it, only the
- * rename is left. The triggers of other tables that name the table are
- * dropped first: a RENAME re-parses every trigger, and one naming a table
- * that does not exist at that moment fails it.
- */
-async function rebuildExternalWaits(): Promise<void> {
-	const sqlOf = async (name: string) =>
-		(
-			await dbQuery<{ sql: string }>(
-				"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
-				[name],
-			)
-		).results[0]?.sql ?? null;
-	const cur = await sqlOf("external_waits");
-	if (cur !== null && !cur.includes("'task-deps'")) {
-		for (const t of EXTERNAL_WAITS_FOREIGN_TRIGGERS) await dbQuery(`DROP TRIGGER IF EXISTS ${t}`);
-		await dbQuery("DROP TABLE IF EXISTS external_waits_v47");
-		await dbQuery(externalWaitsTable("external_waits_v47"));
-		await dbQuery(
-			`INSERT INTO external_waits_v47 (${EXTERNAL_WAITS_COLUMNS}) SELECT ${EXTERNAL_WAITS_COLUMNS} FROM external_waits`,
-		);
-		// The id sequence too: a deleted last id must never be handed out again
-		// (a wait id is referenced by agent_messages.wait_id and the record).
-		await dbQuery(
-			`INSERT INTO sqlite_sequence (name, seq) SELECT 'external_waits_v47', 0
-			 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'external_waits_v47')`,
-		);
-		await dbQuery(
-			`UPDATE sqlite_sequence SET seq = MAX(seq, IFNULL((SELECT seq FROM sqlite_sequence WHERE name = 'external_waits'), 0))
-			 WHERE name = 'external_waits_v47'`,
-		);
-		await dbQuery("DROP TABLE external_waits");
-	}
-	if ((await sqlOf("external_waits")) === null && (await sqlOf("external_waits_v47")) !== null) {
-		for (const t of EXTERNAL_WAITS_FOREIGN_TRIGGERS) await dbQuery(`DROP TRIGGER IF EXISTS ${t}`);
-		await dbQuery("ALTER TABLE external_waits_v47 RENAME TO external_waits");
-	}
-	// Indexes and triggers (its own went with the old table; the others were dropped above).
-	for (const sql of EXTERNAL_WAITS_DDL) await dbQuery(sql);
-}
-
 const TASK_DEPS_DELIVERY = waitDeliverySql("t.project_id", "a.name");
 
 const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
@@ -1779,7 +1687,7 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 	END`,
 	// #1022: the last open dep of a task closed ⇒ an internal wait, already met,
 	// for its assignee, delivered by the same pass as GitHub's (once, with
-	// budget, only in an `active` project). No assignee that is an agent of the
+	// budget, only in an `active` project; recorded in `observe`, nothing in `off`). No assignee that is an agent of the
 	// project ⇒ held, no-recipient. In the statement that closed the dep.
 	`CREATE TRIGGER IF NOT EXISTS trg_task_deps_met
 	AFTER UPDATE OF status ON tasks
@@ -1799,7 +1707,8 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		FROM task_links l
 		JOIN tasks t ON t.id = l.task_id AND t.owner_user_id = l.owner_user_id
-		JOIN projects p ON p.project_id = t.project_id AND p.archived_at IS NULL
+		-- An «off» project reads nothing and records nothing new (review of #1043).
+		JOIN projects p ON p.project_id = t.project_id AND p.archived_at IS NULL AND p.automation != 'off'
 		LEFT JOIN acp_agents a ON a.owner_user_id = t.owner_user_id AND a.name = t.assignee AND a.project_id = t.project_id
 		WHERE l.kind = 'dep' AND l.ref = CAST(NEW.id AS TEXT) AND l.owner_user_id = NEW.owner_user_id
 			AND t.status != 'done'

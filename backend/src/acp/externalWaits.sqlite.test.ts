@@ -1073,7 +1073,8 @@ describe("delivery (5C, spec §7–§11)", () => {
 					{
 						name: "Backend",
 						status: "COMPLETED",
-						conclusion: i === 4 ? "SUCCESS" : "FAILURE",
+						// Anything but a success keeps the streak (a run Actions did not start too).
+						conclusion: i === 4 ? "SUCCESS" : i === 1 ? "STARTUP_FAILURE" : "FAILURE",
 						required: true,
 					},
 				],
@@ -1083,7 +1084,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 		}
 		expect(outcomes).toEqual([
 			["failure", "delivered", null],
-			["failure", "delivered", null],
+			["not-started", "delivered", null],
 			["failure", "delivered", null],
 			["failure", "held", "loop"],
 			["success", "delivered", null],
@@ -1113,6 +1114,35 @@ describe("delivery (5C, spec §7–§11)", () => {
 		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(t);
 		await reader.deliverPending();
 		expect(row(late)).toMatchObject({ delivery: "held", held_detail: "task-done" });
+	});
+
+	it("outside any task, a delivery spends its chain's budget (ACP_MAX_CHAIN): past it, held", async () => {
+		const root = (
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id) VALUES (?, 'owner', 'dev', 'request', 'raíz', 'done', 'p-1') RETURNING id",
+				)
+				.get(OWNER) as { id: number }
+		).id;
+		running("dev", { root });
+		const first = (await declare("dev", "run", "70")).body.id;
+		const before = await acp.chainRequests(OWNER, root);
+		runDone("failure");
+		await reader.tick();
+		expect(row(first)).toMatchObject({ delivery: "delivered" });
+		// The delivery itself counted in the chain.
+		expect(await acp.chainRequests(OWNER, root)).toBe(before + 1);
+		const fill = db.prepare(
+			"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, root_id) VALUES (?, 'qa', 'dev', 'request', 'x', 'done', 'p-1', ?)",
+		);
+		for (let i = await acp.chainRequests(OWNER, root); i < acp.config.maxChain - 1; i++)
+			fill.run(OWNER, root);
+		running("dev", { root });
+		const second = (await declare("dev", "run", "71")).body.id;
+		runDone("success");
+		await reader.tick();
+		expect(row(second)).toMatchObject({ delivery: "held", held_reason: "chain-budget" });
+		expect(msgsOf(second)).toEqual([]);
 	});
 
 	it("Actions that did not start is «Actions no arrancó», not a failed check", async () => {
@@ -1189,6 +1219,13 @@ describe("delivery (5C, spec §7–§11)", () => {
 		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(d4);
 		expect(of(quiet)[0]).toMatchObject({ delivery: "suppressed" });
 		expect(String(of(quiet)[0]?.delivery_note)).toContain("@dev");
+		// Off: nothing is written at all.
+		await mode("off");
+		const silent = task("silent");
+		const d5 = task("dep5");
+		dep.run(OWNER, silent, String(d5));
+		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(d5);
+		expect(of(silent)).toEqual([]);
 	});
 
 	it("deploy <sha>: met when this backend runs it or a descendant, read once per process; expired is «deploy fallido»", async () => {
