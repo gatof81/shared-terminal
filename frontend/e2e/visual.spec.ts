@@ -222,7 +222,9 @@ test.describe("visual", () => {
 			{ name: "DB_PASSWORD", createdAt: "2026-10-30T10:00:00Z", updatedAt: "2026-10-30T10:00:00Z" },
 		]);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
-		await expect(page.locator(".pset-row")).toHaveCount(2);
+		await expect(page.getByRole("region", { name: "Secretos" }).locator(".pset-row")).toHaveCount(
+			2,
+		);
 		await shot(page, "project-settings");
 	});
 
@@ -506,9 +508,9 @@ test.describe("visual", () => {
 		await page.getByRole("button", { name: "2 esperas anteriores" }).click();
 		await expect(page.locator(".tb-ext-row")).toHaveCount(3);
 		// The section at the top of the detail's scroller, wherever the panel stood.
-		await page.getByRole("heading", { name: "Esperas" }).evaluate((h) =>
-			h.scrollIntoView({ block: "start" }),
-		);
+		await page
+			.getByRole("heading", { name: "Esperas" })
+			.evaluate((h) => h.scrollIntoView({ block: "start" }));
 		await page.getByRole("button", { name: "2 esperas anteriores" }).blur();
 		await shot(page, "task-waits");
 	});

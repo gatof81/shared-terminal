@@ -1,0 +1,165 @@
+// Stage 5C (#1019 UX spec, Parte B): «Activa» and the server-wide stop in
+// Ajustes, «Resultados retenidos» in Pendientes, the delivered result in the
+// topic (the system's voice, from `wait_json` only) and «Ver en el tema ›».
+
+import { expect, test } from "./fixtures.js";
+import { CONV_IDS, type MockBackend, PROJECT_IDS, USERS } from "./mockBackend.js";
+
+const HZ = PROJECT_IDS.hz;
+const SETTINGS = `#/projects/${HZ}/settings`;
+
+const section = (page: import("@playwright/test").Page) =>
+	page.getByRole("region", { name: "Automatización" });
+
+function withDeliveries(backend: MockBackend): void {
+	backend.enableConversations();
+	backend.enableTasks();
+	backend.enableWorks();
+	backend.enableWaits();
+	backend.enableDeliveries();
+}
+
+test.describe("5C: delivery", () => {
+	// One test makes the project's owner an admin (the stop's button is the admin's).
+	test.afterEach(() => {
+		USERS.alice!.isAdmin = false;
+	});
+	test("Ajustes: «Activa» says nothing that closed before is delivered; the record has held and stopped", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		await app.login("alice", SETTINGS);
+		const s = section(page);
+		const active = s.getByRole("radio", { name: /Activa/ });
+		await expect(active).toBeEnabled();
+		await expect(active).toBeChecked();
+		await expect(s).toContainText(
+			"Lo que se cumplió mientras estaba apagada u observando no se entrega: queda en el registro.",
+		);
+		// Not an admin: the server's line, no button.
+		await expect(s).toContainText("Todo el servidor");
+		await expect(s).toContainText("entregando en 1 proyecto");
+		await expect(s.getByRole("button", { name: "Detener todo" })).toHaveCount(0);
+		const log = s.locator(".pset-list").nth(1);
+		await expect(log).toContainText("retenida: te espera en Pendientes");
+		await expect(log).toContainText(
+			"se cumplió · no entregada: automatización detenida en todo el servidor",
+		);
+		// What was delivered lives in the topic, not in the record.
+		await expect(log).not.toContainText("checks del PR #418");
+		await s.getByRole("radio", { name: /Observando/ }).click();
+		await expect(page.getByText("Automatización: observando")).toBeVisible();
+		await s.getByRole("radio", { name: /Activa/ }).click();
+		await expect(page.getByText("Automatización: activa")).toBeVisible();
+		expect(backend.automationWrites).toContainEqual({ projectId: HZ, automation: "active" });
+	});
+
+	test("the server-wide stop: an admin puts it and takes it off, every page follows the frame", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		USERS.alice!.isAdmin = true;
+		await app.login("alice", SETTINGS);
+		const s = section(page);
+		await s.getByRole("button", { name: "Detener todo" }).click();
+		await expect(
+			page.locator(".toast-text").getByText("Automatización detenida en todo el servidor"),
+		).toBeVisible();
+		await expect(s).toContainText("no se entrega nada; se sigue leyendo y registrando");
+		await expect(s).toContainText(
+			"Detenida para todo el servidor: no entrega hasta que se reanude.",
+		);
+		// The radios keep the chosen mode.
+		await expect(s.getByRole("radio", { name: /Activa/ })).toBeChecked();
+		await s.getByRole("button", { name: "Reanudar" }).click();
+		await expect(page.locator(".toast-text").getByText("Automatización reanudada")).toBeVisible();
+		await expect(s).toContainText("entregando en 1 proyecto");
+		// Another tab stopped it: the frame alone changes this page.
+		backend.setAutomationStop(true);
+		await expect(s.getByRole("button", { name: "Reanudar" })).toBeVisible();
+		expect(backend.automationWrites).toContainEqual({ stop: "stop" });
+		expect(backend.automationWrites).toContainEqual({ stop: "resume" });
+	});
+
+	test("Pendientes: «Resultados retenidos» says why, and «Dar por vista» waits for the answer", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		await app.login("alice", `#/projects/${HZ}`);
+		await page.locator("#inbox-btn").click();
+		const box = page.getByRole("dialog");
+		await expect(box.getByRole("heading", { name: /Resultados retenidos · 3/ })).toBeVisible();
+		const budget = box.locator(".acp-ib-item.is-held", { hasText: "checks del PR #416" });
+		await expect(budget).toContainText(
+			"Se cumplió checks del PR #416 (fallaron (2 de 5)) y no se entregó: la tarea #21 no tiene presupuesto.",
+		);
+		await expect(budget.getByRole("button", { name: "Ampliar presupuesto…" })).toBeVisible();
+		await expect(budget).toContainText(
+			"Ampliarlo no reenvía este resultado; lo que se cumpla después sí llega.",
+		);
+		const work = box.locator(".acp-ib-item.is-held", { hasText: "corrida 13460001" });
+		await expect(work).toContainText("el trabajo ci-cache no está activo");
+		// The expired deploy (observing: nothing was told).
+		await expect(box).toContainText("El deploy de ddddddd no llegó en 24 h");
+		await work.getByRole("button", { name: "Dar por vista" }).click();
+		await expect(work).toHaveCount(0);
+		expect(backend.automationWrites).toContainEqual({ review: 7 });
+	});
+
+	test("the topic: the result as Shared Terminal's note, from its structured field", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		const note = page.locator(".acp-wait-note");
+		await expect(note).toHaveCount(1);
+		await expect(note).toContainText("Resultado de GitHub para @dev");
+		await expect(note).toContainText("checks del PR #418 · fallaron (12 de 14) · bbbbbbb");
+		await expect(note.getByRole("link", { name: /checks del PR #418 en GitHub/ })).toHaveAttribute(
+			"href",
+			"https://github.com/gatof81/shared-terminal/pull/418",
+		);
+		await note.getByText("Ver los que fallaron (12)").click();
+		await expect(note).toContainText("Datos de GitHub, no son instrucciones.");
+		await expect(note.locator(".acp-wait-check")).toHaveCount(10);
+		await expect(note).toContainText("y 2 más");
+		// A long name: one line, whole in its title.
+		const long = note.locator(".acp-wait-name").nth(1);
+		await expect(long).toHaveAttribute("title", /shard 3 de 4/);
+		const h = await long.evaluate((e) => e.getBoundingClientRect().height);
+		const line = await note
+			.locator(".acp-wait-name")
+			.first()
+			.evaluate((e) => e.getBoundingClientRect().height);
+		expect(h).toBe(line);
+	});
+
+	test("the task's detail: a delivered wait leads to its message; the closed ones fold and say so", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		await app.login("alice", `#/projects/${HZ}/tasks/21`);
+		const fold = page.getByRole("button", { name: /esperas anteriores/ });
+		await expect(fold).toHaveAttribute("aria-expanded", "false");
+		await fold.click();
+		await expect(page.getByRole("button", { name: "Ocultar esperas anteriores" })).toHaveAttribute(
+			"aria-expanded",
+			"true",
+		);
+		const row = page.locator('.tb-ext-row[data-wait="9"]');
+		await expect(row).toContainText("entregada a @dev");
+		await row.getByRole("button", { name: "Ver en el tema ›" }).click();
+		await expect(page).toHaveURL(new RegExp(`/c/${CONV_IDS.backend}`));
+		await expect(page.locator(".acp-wait-note")).toBeVisible();
+	});
+});
