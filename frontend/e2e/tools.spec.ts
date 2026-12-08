@@ -438,4 +438,32 @@ test.describe("Herramientas", () => {
 		);
 		expect(app.errors).toEqual([]);
 	});
+
+	test("with Herramientas up, nothing of the project's page under it shows through", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice", RAIL);
+		// The rail's topic times: on a phone (pointer: coarse) they are set
+		// visible on their own, which beat the page's inherited `hidden`.
+		await expect(page.locator(".rail-conv-time").first()).toBeAttached();
+		await page.getByRole("button", { name: "Más acciones de @arq" }).click();
+		await page
+			.locator('[role="menu"].action-menu')
+			.getByRole("menuitem", { name: /^Files · principal/ })
+			.click();
+		await app.expectView("files");
+		await expect(page.locator("#files-tree")).toContainText("README.md");
+		// Any descendant with an explicit `visibility: visible` paints over
+		// the tools whatever its ancestors say: none may compute to visible.
+		const shown = await page
+			.locator("#project-view")
+			.evaluate((root) =>
+				[root, ...root.querySelectorAll("*")]
+					.filter((e) => getComputedStyle(e).visibility === "visible")
+					.map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")}`),
+			);
+		expect(shown).toEqual([]);
+		expect(app.errors).toEqual([]);
+	});
 });
