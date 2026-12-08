@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	ACCEPT_ATTR,
 	downloadName,
+	extOf,
 	formatBytes,
 	kindOf,
 	maxBytesFor,
@@ -10,6 +11,7 @@ import {
 	refFor,
 	refsAsText,
 	sharedIdOf,
+	typeLabel,
 	withRefs,
 } from "./sharedRefs.js";
 
@@ -107,6 +109,18 @@ describe("compact text", () => {
 });
 
 describe("types and names", () => {
+	it("an extension is 1–8 letters or digits up to the end; a link's sentence has none (#225)", () => {
+		const text = "request.txt R33 (R-5A) 20261207T210505Z-767fc034e9fd";
+		expect(extOf(text)).toBe("");
+		expect(typeLabel(text)).toBe("ARCHIVO");
+		expect(kindOf(text)).toBe("other");
+		expect(extOf("informe.PDF")).toBe("pdf");
+		expect(extOf("backup.tar.gz")).toBe("gz");
+		expect(extOf("captura.verylongx")).toBe("");
+		expect(extOf(".env")).toBe("");
+		expect(extOf("sin-punto")).toBe("");
+		expect(extOf("termina.")).toBe("");
+	});
 	it("kind by extension", () => {
 		expect(kindOf("a.PNG")).toBe("image");
 		expect(kindOf("a.log")).toBe("text");
