@@ -2693,12 +2693,7 @@ export class MockBackend {
 			if (!w) await json(404, { error: "wait-not-found" });
 			else if (w.state !== "open") await json(409, { error: "wait-not-open" });
 			else {
-				Object.assign(w, { state: "cancelled", reason: "cancelled-by-owner", closedAt: iso(1800) });
-				for (const t of this.acpTasks)
-					t.activity = t.activity.filter(
-						(a) => !(a.kind === "externalWait" && (a.wait as { id: number }).id === w.id),
-					);
-				this.pushWait(w);
+				this.cancelWait(w, "cancelled-by-owner");
 				await json(200, w);
 			}
 			return true;
@@ -2729,6 +2724,18 @@ export class MockBackend {
 			await json(400, { error: "invalid-repo" });
 			return true;
 		}
+		this.setAutomation(pid, b);
+		await json(200, this.automationPage(pid));
+		return true;
+	}
+
+	/**
+	 * PATCH /acp/projects/:pid/automation's effect, frames included — also
+	 * called by a spec as «another tab changed it». As the backend: a new repo
+	 * cancels the project's open waits by trigger, each announced with its
+	 * `wait` frame, and then the `automation` frame.
+	 */
+	setAutomation(pid: string, b: { automation?: string; repo?: string | null }): void {
 		const was = this.automation.get(pid) ?? {
 			automation: "off" as const,
 			repo: null,
@@ -2739,16 +2746,21 @@ export class MockBackend {
 		if (b.repo !== undefined && b.repo !== was.repo) {
 			next.repo = b.repo;
 			next.read = { state: null, reason: null, since: null, lastReadAt: null };
-			// The backend's trigger: a new repo cancels the open waits (they named the old one's PRs).
-			for (const w of this.waits.filter((x) => x.projectId === pid && x.state === "open")) {
-				Object.assign(w, { state: "cancelled", reason: "repo-changed", closedAt: iso(1800) });
-				this.pushWait(w);
-			}
+			for (const w of this.waits.filter((x) => x.projectId === pid && x.state === "open"))
+				this.cancelWait(w, "repo-changed");
 		}
 		this.automation.set(pid, next);
 		this.pushAcp({ type: "automation", projectId: pid, ...next });
-		await json(200, this.automationPage(pid));
-		return true;
+	}
+
+	/** A wait closes as cancelled: the tasks' reads stop listing it, and its frame says so. */
+	private cancelWait(w: MockWait, reason: string): void {
+		Object.assign(w, { state: "cancelled", reason, closedAt: iso(1800) });
+		for (const t of this.acpTasks)
+			t.activity = t.activity.filter(
+				(a) => !(a.kind === "externalWait" && (a.wait as { id: number }).id === w.id),
+			);
+		this.pushWait(w);
 	}
 
 	/** `/acp/projects/:pid/secrets[/:name]` (#892): the person's routes, as the backend answers them. */

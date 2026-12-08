@@ -203,3 +203,43 @@ test.describe("the task's «Esperas»", () => {
 		await expect(s.getByRole("button", { name: "3 esperas anteriores" })).toBeVisible();
 	});
 });
+
+// QA on #1034: the repo's trigger cancels the open waits in its statement; the
+// backend announces each with a `wait` frame (#1042). The card and the detail
+// follow those frames — no re-read, as when another tab changed the repo.
+test.describe("a new repo cancels the open waits everywhere", () => {
+	const taskReads = (backend: MockBackend) =>
+		backend.requests.filter((r) => /^\/acp\/tasks(\?|\/|$)/.test(r.path)).length;
+
+	test("the card stops saying it waits", async ({ app, backend, page }) => {
+		withWaits(backend);
+		// Only its wait, so the wait is the card's one word (running would come first).
+		const t21 = backend.acpTasks.find((t) => t.id === 21)!;
+		t21.activity = t21.activity.filter((a) => a.kind === "externalWait");
+		await app.login("alice", `#/projects/${HZ}/tasks`);
+		const word = page.locator('.tb-card[data-task="21"] .tb-word');
+		await expect(word).toHaveText("espera checks del PR #412");
+		const before = taskReads(backend);
+		backend.setAutomation(HZ, { repo: "gatof81/otro" });
+		await expect(word).not.toHaveText("espera checks del PR #412");
+		expect(taskReads(backend)).toBe(before);
+	});
+
+	test("the detail's open wait goes to the record", async ({ app, backend, page }) => {
+		withWaits(backend);
+		await app.login("alice", `#/projects/${HZ}/tasks/21`);
+		const s = page
+			.locator(".tb-sec")
+			.filter({ has: page.getByRole("heading", { name: "Esperas" }) });
+		const actions = s.getByRole("button", {
+			name: "Acciones de la espera: checks del PR #412",
+		});
+		await expect(actions).toBeVisible();
+		await expect(s.getByRole("button", { name: "2 esperas anteriores" })).toBeVisible();
+		const before = taskReads(backend);
+		backend.setAutomation(HZ, { repo: "gatof81/otro" });
+		await expect(actions).toHaveCount(0);
+		await expect(s.getByRole("button", { name: "3 esperas anteriores" })).toBeVisible();
+		expect(taskReads(backend)).toBe(before);
+	});
+});
