@@ -182,8 +182,9 @@ test.describe("the task's «Esperas»", () => {
 			.locator(".tb-sec")
 			.filter({ has: page.getByRole("heading", { name: "Esperas" }) });
 		await expect(s.locator(".tb-ext-row")).toHaveCount(1);
-		await expect(s).toContainText("checks del PR #412");
-		await expect(s).toContainText("@dev · esperando · sigue al commit eeeeeee");
+		// «qué · @agente» on the first line, the state as prose on the second.
+		await expect(s.locator(".tb-ext-what")).toHaveText("checks del PR #412 · @dev");
+		await expect(s.locator(".tb-ext-line")).toHaveText("esperando · sigue al commit eeeeeee");
 		await expect(
 			s.getByRole("link", { name: "checks del PR #412 en GitHub (pestaña nueva)" }),
 		).toHaveAttribute("href", "https://github.com/gatof81/shared-terminal/pull/412");

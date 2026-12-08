@@ -802,6 +802,13 @@
   display: inline;
   white-space: normal;
   height: auto;
+  line-height: inherit;
+}
+/* Inline, the chip's dot needs a box of its own (else it draws as a line). */
+.tb-ext-line .chip::before {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 0.05em;
 }
 /* GitHub ↗ + ⋯: one block, to the right; it wraps whole, never one of them alone. */
 .tb-ext-acts {
