@@ -116,9 +116,16 @@ test.describe("accessibility — axe on the main views", () => {
 		backend.enableConversations();
 		backend.enableTasks();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
-		await expect(page.locator(".tb-card")).toHaveCount(10);
+		await expect(page.locator(".tb-card")).toHaveCount(app.mobile ? 10 : 8);
 		await expect(page.locator(".tb-wait")).toBeVisible();
 		await expectClean(page, "task board");
+		// The lanes' Terminado unfolded, and a lane folded (#237).
+		if (!app.mobile) {
+			for (const b of await page.locator(".tb-done-btn").all()) await b.click();
+			await expect(page.locator(".tb-card")).toHaveCount(10);
+			await page.getByRole("button", { name: "Contraer Login con OAuth" }).click();
+			await expectClean(page, "task board, lanes folded and unfolded");
+		}
 	});
 
 	test("the board's Árbol view, unfolded and searched, with its filters open (#1022)", async ({

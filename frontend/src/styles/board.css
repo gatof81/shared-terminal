@@ -75,10 +75,12 @@
 }
 
 /* ── Kanban ── */
+/* Three open columns share the width; Terminado is a narrow one with a count
+   per lane (#237): `WIDE_REM` in taskBoard.ts measures this. */
 .tb-cols,
 .tb-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(190px, 1fr));
+  grid-template-columns: repeat(3, minmax(190px, 1fr)) 8.5rem;
   gap: 12px;
 }
 .tb-cols {
@@ -119,6 +121,11 @@
   border-radius: var(--radius-m);
   background: var(--c-surface);
 }
+.tb-lane-h > .tb-chev {
+  width: 44px;
+  height: 44px;
+  margin: -10px -6px -10px -10px;
+}
 .tb-lane.is-loose .tb-lane-h {
   background: transparent;
   border-style: dashed;
@@ -158,6 +165,50 @@
   font-size: var(--fs-xs);
   color: var(--c-muted);
   text-align: center;
+}
+/* Terminado in a lane: its count, a button the column's width (SPC-3). */
+.tb-done-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px dashed var(--c-border);
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--c-accent);
+  font: inherit;
+  font-size: var(--fs-s);
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+@media (hover: hover) {
+  .tb-done-btn:hover {
+    border-color: var(--c-muted);
+  }
+}
+.tb-done-btn:active {
+  background: var(--c-surface-2);
+}
+.tb-done-btn:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+.tb-done-btn > .tb-word {
+  display: flex;
+  justify-content: center;
+  height: auto;
+  min-height: 1.25rem;
+  margin-top: 4px;
+  white-space: normal;
+}
+/* Unfolded, the lane's done cards under its columns, at an open column's width. */
+.tb-done-open {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--c-border-soft);
 }
 .tb-more {
   flex: none;
