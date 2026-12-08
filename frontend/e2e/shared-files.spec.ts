@@ -213,11 +213,23 @@ test.describe("shared files in a topic", () => {
 					card.locator(".shared-card-type").boundingBox(),
 					card.locator(".shared-card-name").boundingBox(),
 				]);
-				// The chip stays a chip; the name gets the rest of the card's width.
-				expect(type!.width).toBeLessThanOrEqual(96.5);
-				expect(name!.x + name!.width).toBeLessThanOrEqual(box!.x + box!.width + 0.5);
-				expect(name!.width).toBeGreaterThan(box!.width / 2);
+				// The chip stays a chip (5rem); the name gets the rest of the card's width.
+				expect(type!.width).toBeLessThanOrEqual(80.5);
+				// Card padding 0.75rem + 1px border: the name fills the column up to it.
+				const end = box!.x + box!.width - 13;
+				expect(name!.x).toBeGreaterThanOrEqual(type!.x + type!.width);
+				expect(Math.abs(name!.x + name!.width - end)).toBeLessThanOrEqual(1);
+				// The buttons, on their own row, stay inside the card.
+				for (const b of await card.getByRole("button").all()) {
+					const bb = (await b.boundingBox())!;
+					expect(bb.x + bb.width).toBeLessThanOrEqual(box!.x + box!.width + 0.5);
+				}
 			}
+			// One chip width: consecutive cards' names line up.
+			const [n0, n1] = await Promise.all(
+				[0, 1].map((i) => cards.nth(i).locator(".shared-card-name").boundingBox()),
+			);
+			expect(Math.abs(n0!.x - n1!.x)).toBeLessThanOrEqual(0.5);
 		}
 	});
 
