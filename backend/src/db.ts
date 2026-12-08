@@ -1444,6 +1444,13 @@ export const MIGRATIONS: readonly Migration[] = [
  *   summary changed), head-changed (the previous head's evaluation stays
  *   here and wakes nobody), met, expired, cancelled. Carries `project_id` so the
  *   project's record pages by its own index.
+ * - The table has its FINAL shape for 5C already (#1019 review of #1043): v44
+ *   was never deployed, so 5C's values are in its CHECKs now and v47 only adds
+ *   columns elsewhere, indexes and triggers — no rebuild. 5C-only: kind
+ *   `task-deps` (internal, no declaring message, `agent` NULL when its task has
+ *   no agent assignee), outcome `not-started` (Actions did not start), delivery
+ *   `stopped` (closed under the server-wide stop), `held_reason` /
+ *   `held_detail` (why a result went to Pendientes).
  * - Cancellation, in the statement that closes what the wait belongs to: a
  *   task marked done, a work leaving `active`, the project archived or its repo
  *   changed, the agent deleted or moved to another project.
@@ -1453,14 +1460,14 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 		id            INTEGER PRIMARY KEY AUTOINCREMENT,
 		owner_user_id TEXT NOT NULL REFERENCES users(id),
 		project_id    TEXT NOT NULL,
-		agent_id      TEXT NOT NULL,
-		agent         TEXT NOT NULL,
+		agent_id      TEXT,
+		agent         TEXT,
 		context       TEXT,
 		conversation_id TEXT,
 		task_id       INTEGER,
 		root_id       INTEGER,
-		message_id    INTEGER NOT NULL,
-		kind          TEXT NOT NULL CHECK (kind IN ('pr-checks', 'pr-merged', 'run', 'deploy')),
+		message_id    INTEGER,
+		kind          TEXT NOT NULL CHECK (kind IN ('pr-checks', 'pr-merged', 'run', 'deploy', 'task-deps')),
 		ref           TEXT NOT NULL,
 		state         TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'met', 'expired', 'cancelled')),
 		reason        TEXT,
@@ -1469,17 +1476,19 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 		observed      TEXT,
 		checked_at    TEXT,
 		read_error    TEXT,
-		outcome       TEXT CHECK (outcome IN ('success', 'failure', 'closed', 'timeout', 'not-found')),
+		outcome       TEXT CHECK (outcome IN ('success', 'failure', 'closed', 'timeout', 'not-found', 'not-started')),
 		outcome_sha   TEXT,
 		outcome_json  TEXT,
 		outcome_at    TEXT,
 		reviewed_at   TEXT,
-		delivery      TEXT CHECK (delivery IN ('suppressed', 'held', 'delivered')),
+		delivery      TEXT CHECK (delivery IN ('suppressed', 'stopped', 'held', 'delivered')),
 		delivery_note TEXT,
 		delivered_message_id INTEGER,
 		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
 		expires_at    TEXT NOT NULL,
-		closed_at     TEXT
+		closed_at     TEXT,
+		held_reason   TEXT CHECK (held_reason IN ('no-recipient', 'task-budget', 'goal-budget', 'chain-budget', 'loop')),
+		held_detail   TEXT
 	)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_external_waits_one_open
 		ON external_waits(owner_user_id, agent_id, kind, ref, IFNULL(task_id, 0)) WHERE state = 'open'`,
