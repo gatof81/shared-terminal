@@ -176,6 +176,26 @@ describe("ACP invariants", () => {
 		expect(JSON.stringify(r)).not.toContain("SECRETO");
 	});
 
+	it("a notice done with no reply is by design; a request done with no reply, or a notice unfinished, is not", () => {
+		agent("ana");
+		agent("lento");
+		msg({ to_id: "lento", from_id: "ana", state: "done", notice: 1, finished_at: ago(3) });
+		expect(check(run(), "request-unanswered")).toBeUndefined();
+		const plain = msg({ to_id: "lento", from_id: "ana", state: "done", finished_at: ago(2) });
+		const failed = msg({
+			to_id: "lento",
+			from_id: "ana",
+			state: "failed",
+			notice: 1,
+			finished_at: ago(1),
+		});
+		expect(
+			check(run(), "request-unanswered")
+				?.findings.map((f) => f.ref)
+				.sort(),
+		).toEqual([`m:${plain}`, `m:${failed}`].sort());
+	});
+
 	it("the global cap explains a queue that waits: not stalled", () => {
 		agent("quieto");
 		msg({ to_id: "quieto", state: "pending", created_at: ago(45) });
