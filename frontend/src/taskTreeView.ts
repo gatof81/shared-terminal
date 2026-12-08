@@ -371,7 +371,12 @@ function rowEl(n: TreeNode, depth: number, c: Ctx): HTMLElement {
 		link.replaceChildren(...titleWithMarks(t.title, c.f.query));
 		link.classList.add("tb-ttitle");
 		main.append(typeMark(t.type), link);
-		if (said) main.append(c.h.wordEl(said));
+		// The #id (wide) and the word on a line of their own under the title: beside
+		// it they took its width — a phone's title squeezed to ~90 px (#236).
+		const sub = el("span", "tb-tsub");
+		if (c.h.wide) sub.append(idEl(t.id));
+		if (said) sub.append(c.h.wordEl(said));
+		if (sub.childElementCount) main.append(sub);
 		d.append(main);
 		const meta = el("span", "tb-tmeta");
 		if (c.h.wide) {
@@ -399,7 +404,6 @@ function rowEl(n: TreeNode, depth: number, c: Ctx): HTMLElement {
 			])
 				if (x) meta.append(x);
 		}
-		if (c.h.wide) main.append(" ", idEl(t.id));
 		d.append(meta, c.h.menuOf(t));
 		return d;
 	});
