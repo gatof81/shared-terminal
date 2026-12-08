@@ -273,9 +273,7 @@ export function fileCard(ref: SharedRef): HTMLElement {
 	const type = el("span", "shared-card-type");
 	type.setAttribute("aria-hidden", "true");
 	type.append(fileIcon(iconOf(ref.name)), el("span", undefined, typeLabel(ref.name)));
-	const main = el("div", "shared-card-main");
 	const name = ref.name || `compartido ${ref.id}`;
-	main.append(el("span", "shared-card-name", name));
 	const acts = el("div", "shared-card-acts");
 	if (canOpen(ref)) {
 		const open = el("button", "btn sm shared-card-open", "Abrir");
@@ -289,8 +287,7 @@ export function fileCard(ref: SharedRef): HTMLElement {
 	dl.setAttribute("aria-label", `Descargar ${name}`);
 	dl.addEventListener("click", () => void downloadShared(ref));
 	acts.append(dl);
-	main.append(acts);
-	card.append(type, main);
+	card.append(type, el("span", "shared-card-name", name), acts);
 	return card;
 }
 
