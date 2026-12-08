@@ -27,6 +27,8 @@ export function waitWhat(w: Pick<ExternalWait, "kind" | "ref">): string {
 			return `corrida ${w.ref}`;
 		case "deploy":
 			return `deploy de ${short(w.ref)}`;
+		case "task-deps":
+			return `que terminen las dependencias de #${w.ref}`;
 		default:
 			return "algo externo";
 	}
@@ -84,27 +86,44 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 					text: `entregada a @${w.agent}${w.outcomeAt ? ` · ${clock(w.outcomeAt)}` : ""}`,
 					tone: "ok",
 				};
-			if (w.delivery === "held") return { text: "retenida: te espera en Pendientes", tone: "warn" };
-			return { text: "se cumplió · no se entregó", tone: "off" };
+			if (w.delivery === "held" || w.delivery === "stopped") return heldOrStopped(w);
+			// null: closed in an active project, the reader's next pass delivers it.
+			return { text: "se cumplió · entregando…", tone: "off" };
 		case "expired":
+			if (w.delivery === "held" || w.delivery === "stopped") return heldOrStopped(w);
+			if (w.kind === "deploy" && w.delivery === "delivered")
+				return { text: `venció sin resultado (24 h) · se le avisó a @${w.agent}`, tone: "off" };
 			return { text: "venció sin resultado (24 h)", tone: "off" };
 		default: {
-			const why = w.reason ? CANCELLED.get(w.reason)?.(w.agent) : undefined;
+			const why = w.reason ? CANCELLED.get(w.reason)?.(w.agent ?? "") : undefined;
 			return { text: why ? `cancelada: ${why}` : "cancelada", tone: "off" };
 		}
 	}
 }
 
-function clock(iso: string): string {
+function heldOrStopped(w: ExternalWait): WaitLine {
+	if (w.delivery === "stopped")
+		return {
+			text: "se cumplió · no entregada: automatización detenida en todo el servidor",
+			tone: "off",
+		};
+	return w.reviewedAt
+		? { text: "retenida · la diste por vista", tone: "off" }
+		: { text: "retenida: te espera en Pendientes", tone: "warn" };
+}
+
+export function clock(iso: string): string {
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return "";
 	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /** The result, when there is one: «pasaron», «fallaron (2 de 5)», «mergeado»… null: none. */
-export function waitOutcome(w: ExternalWait, repo: string | null = null): string | null {
+export type OutcomeOf = Pick<ExternalWait, "kind" | "ref" | "outcome" | "failed" | "total" | "result">;
+export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | null {
 	switch (w.outcome) {
 		case "success":
+			if (w.kind === "task-deps") return "terminaron";
 			return w.kind === "pr-merged"
 				? "mergeado"
 				: w.kind === "deploy"
@@ -116,6 +135,11 @@ export function waitOutcome(w: ExternalWait, repo: string | null = null): string
 				: w.failed !== null && w.total !== null
 					? `fallaron (${w.failed} de ${w.total})`
 					: "fallaron";
+		case "not-started": {
+			// GitHub Actions did not start them — not a failed check (@designer, 5C).
+			const n = notStartedCount(w);
+			return n !== null && w.total !== null ? `no arrancaron (${n} de ${w.total})` : "no arrancaron";
+		}
 		case "closed":
 			return "cerrado sin merge";
 		case "timeout":
@@ -126,6 +150,21 @@ export function waitOutcome(w: ExternalWait, repo: string | null = null): string
 		default:
 			return null;
 	}
+}
+
+/** How many checks did not start: the stored list (≤ 10, as the reader keeps it). */
+function notStartedCount(w: OutcomeOf): number | null {
+	// A delivered result's `result` is already that list; a wait's is the reader's summary.
+	const list = Array.isArray(w.result) ? w.result : (w.result as { notStarted?: unknown } | null)?.notStarted;
+	return Array.isArray(list) ? list.length : null;
+}
+
+/** The result's tone where it is a chip (the topic's delivery, Pendientes). */
+export function outcomeTone(outcome: ExternalWait["outcome"]): WaitTone {
+	if (outcome === "success") return "ok";
+	if (outcome === "failure" || outcome === "closed") return "err";
+	if (outcome === "not-started") return "warn";
+	return "off";
 }
 
 /**
@@ -183,6 +222,8 @@ export function waitShort(w: Pick<ExternalWait, "kind" | "ref">): string {
 			return `corrida ${w.ref}`;
 		case "deploy":
 			return `deploy ${short(w.ref)}`;
+		case "task-deps":
+			return `dependencias de #${w.ref}`;
 		default:
 			return "algo externo";
 	}
@@ -209,4 +250,124 @@ export function repoProblem(repo: string): string | null {
 /** A list of waits with `w` as a frame or an answer left it: newest first, by id. */
 export function upsertWait(list: readonly ExternalWait[], w: ExternalWait): ExternalWait[] {
 	return [w, ...list.filter((x) => x.id !== w.id)].sort((a, b) => b.id - a.id);
+}
+
+// ── 5C: held results (Pendientes) and the delivered result (the topic) ──────
+
+/** Why a held result did not reach its agent (@designer #5661/#5672). */
+export function heldReasonText(w: ExternalWait): string {
+	const task = w.taskId ? `la tarea #${w.taskId}` : "la tarea";
+	const who = w.agent ? `@${w.agent}` : "el agente";
+	switch (w.heldReason) {
+		case "task-budget":
+			return `${task} no tiene presupuesto`;
+		case "goal-budget":
+			return w.taskId ? `la épica de la tarea #${w.taskId} no tiene presupuesto` : "la épica no tiene presupuesto";
+		case "chain-budget":
+			return "esta conversación ya usó su tope de pedidos entre agentes";
+		case "loop":
+			return `3 resultados fallidos seguidos para ${task}: el cuarto no se le entregó a ${who}`;
+		case "no-recipient":
+			switch (w.heldDetail) {
+				case "work-inactive":
+					return w.context ? `el trabajo ${w.context} no está activo` : "su trabajo no está activo";
+				case "agent-left":
+					return `${who} ya no está en el proyecto`;
+				case "task-done":
+					return `${task} ya terminó`;
+				case "session-ended":
+					return `la sesión de ${who} está terminada`;
+				case "no-assignee":
+					return `${task} no tiene un agente responsable`;
+				default:
+					return `no le llegó a ${who}`;
+			}
+		default:
+			return "no se pudo entregar";
+	}
+}
+
+/** Pendientes' sentence for a held result or an expired deploy. */
+export function pendingText(w: ExternalWait): string {
+	if (w.kind === "deploy" && w.state === "expired") {
+		const running = (w.result as { running?: unknown } | null)?.running;
+		const runs =
+			typeof running === "string" && running
+				? `el backend corre ${short(running)}`
+				: "no se sabe qué versión corre el backend";
+		const told =
+			w.delivery === "delivered"
+				? ` Se le avisó a @${w.agent}.`
+				: w.delivery === "held"
+					? ` No se le avisó: ${heldReasonText(w)}.`
+					: "";
+		return `El deploy de ${short(w.ref)} no llegó en 24 h: ${runs}.${told}`;
+	}
+	const out = waitOutcome(w);
+	return `Se cumplió ${waitWhat(w)}${out ? ` (${out})` : ""} y no se entregó: ${heldReasonText(w)}.`;
+}
+
+/** The row's way out: the budget dialog, the topic (no task, or the chain's cap) or the task. */
+export function pendingAction(w: ExternalWait): "budget-task" | "budget-goal" | "topic" | "task" | null {
+	if (w.heldReason === "task-budget" && w.taskId) return "budget-task";
+	if (w.heldReason === "goal-budget" && w.taskId) return "budget-goal";
+	if (w.heldReason === "chain-budget" || !w.taskId) return w.conversationId ? "topic" : null;
+	return "task";
+}
+
+/** A check of a delivered result, as the backend wrote it (`wait_json`). */
+export interface DeliveredCheck {
+	name: string;
+	conclusion: string | null;
+	url: string | null;
+}
+/** A `system` message's structured result (5C): what the thread's variant draws. */
+export interface DeliveredWait {
+	id: number;
+	kind: ExternalWait["kind"];
+	ref: string;
+	outcome: ExternalWait["outcome"];
+	outcomeSha: string | null;
+	failed: number | null;
+	total: number | null;
+	result: DeliveredCheck[];
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/**
+ * The delivered result of a message, or null: only from its structured field,
+ * never from the text. Anything malformed is null (the generic note).
+ */
+export function deliveredWait(m: { from_id: string; wait_json?: string | null }): DeliveredWait | null {
+	if (m.from_id !== "system" || !m.wait_json) return null;
+	let o: Record<string, unknown>;
+	try {
+		o = JSON.parse(m.wait_json) as Record<string, unknown>;
+	} catch {
+		return null;
+	}
+	if (!o || typeof o !== "object") return null;
+	const id = num(o.id);
+	const kind = str(o.kind) as ExternalWait["kind"] | null;
+	const ref = str(o.ref);
+	if (id === null || !kind || ref === null) return null;
+	const list = Array.isArray(o.result) ? o.result : [];
+	return {
+		id,
+		kind,
+		ref,
+		outcome: str(o.outcome) as ExternalWait["outcome"],
+		outcomeSha: str(o.outcomeSha),
+		failed: num(o.failed),
+		total: num(o.total),
+		result: list
+			.filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+			.map((c) => ({
+				name: str(c.name) ?? "",
+				conclusion: str(c.conclusion),
+				url: str(c.url)?.startsWith("https://") ? (c.url as string) : null,
+			})),
+	};
 }

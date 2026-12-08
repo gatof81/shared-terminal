@@ -1,7 +1,7 @@
 // projectAutomation.ts — Ajustes del proyecto › «Automatización» (Stage 5B,
-// #1019 UX spec A1): the repo, the read state, the mode (off / observe;
-// active comes with 5C), the open waits and the record of what closed without
-// delivery. One read (GET /projects/:pid/automation), then only the `wait`
+// #1019 UX spec A1, 5C B1): the server-wide stop (admin), the repo, the read
+// state, the mode (off / observe / active), the open waits and the record of
+// what closed without delivery (suppressed, stopped, held). One read (GET /projects/:pid/automation), then only the `wait`
 // and `automation` frames; a reconnect reads again. It loads on its own: a
 // failure here leaves Secretos readable.
 //
@@ -15,6 +15,8 @@ import {
 	acpAutomation,
 	acpSetAutomation,
 	type ExternalWait,
+	isAdmin,
+	setAutomationStop,
 } from "./api.js";
 import { landAutomation } from "./automationStore.js";
 import { confirmDialog } from "./components/dialog.js";
@@ -24,6 +26,7 @@ import { when } from "./taskModel.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
 import { openWaitMenu } from "./waitActions.js";
 import {
+	clock,
 	readLine,
 	repoProblem,
 	upsertWait,
@@ -145,6 +148,8 @@ const MODES: ReadonlyArray<{ id: AutomationMode; title: string; effect: string }
 	},
 	{ id: "active", title: "Activa", effect: "Entrega cada resultado al agente que lo espera." },
 ];
+// No dialog for «Activa»: nothing that closed before is delivered (v1 point 10) — said once, fixed.
+const ACTIVE_NOTE = "Lo que se cumplió mientras estaba apagada u observando no se entrega: queda en el registro.";
 const radios = new Map<AutomationMode, { input: HTMLInputElement; why: HTMLElement }>();
 modeSet.append(legend);
 for (const m of MODES) {
@@ -155,7 +160,9 @@ for (const m of MODES) {
 	input.value = m.id;
 	const text = el("span", "pset-auto-mode-text");
 	const why = el("span", "pset-why");
-	text.append(el("span", "pset-auto-mode-title", m.title), el("span", "pset-help", m.effect), why);
+	text.append(el("span", "pset-auto-mode-title", m.title), el("span", "pset-help", m.effect));
+	if (m.id === "active") text.append(el("span", "pset-help", ACTIVE_NOTE));
+	text.append(why);
 	row.append(input, text);
 	input.addEventListener("change", () => {
 		if (input.checked) void setMode(m.id);
@@ -164,6 +171,16 @@ for (const m of MODES) {
 	modeSet.append(row);
 }
 modeSet.append(modeErr);
+
+// Todo el servidor: the stop, above «Estado». The button only for an admin.
+const stopRow = el("div", "pset-row pset-stop");
+const stopMain = el("div", "pset-row-main");
+const stopChip = el("span", "chip");
+stopMain.append(el("span", "pset-label", "Todo el servidor"), stopChip);
+const stopBtn = button("Detener todo", "btn sm", () => void toggleStop());
+const stopActs = el("span", "pset-acts");
+stopActs.append(stopBtn);
+let stopping = false;
 
 const openHead = el("h4", "pset-sub");
 const openList = el("ul", "pset-list");
@@ -258,6 +275,11 @@ watchAcpEvents((ev: AcpLiveEvent) => {
 		render();
 	} else if (ev.type === "wait" && ev.projectId === pid && page) {
 		landWait(ev.wait);
+	} else if (ev.type === "automation-stop" && page) {
+		// Every open page changes without reading again (B1).
+		const by = ev.stopped ? (page.stop?.by ?? null) : null;
+		page = { ...page, stop: { stopped: ev.stopped, since: ev.since, by } };
+		render();
 	}
 });
 
@@ -306,7 +328,9 @@ function render(): void {
 	renderModes(p);
 	const words: WaitProject = { automation: p.automation, readState: p.read.state };
 	openHead.textContent = `Esperas abiertas (${p.open.length})`;
-	const parts: HTMLElement[] = [repoBox, modeSet, openHead];
+	const parts: HTMLElement[] = [];
+	if (p.stop) parts.push(renderStop(p));
+	parts.push(repoBox, modeSet, openHead);
 	if (p.open.length) {
 		syncChildren(
 			openList,
@@ -360,15 +384,18 @@ function renderModes(p: AutomationPage): void {
 		const r = radios.get(m.id);
 		if (!r) continue;
 		r.input.checked = (choosing ?? p.automation) === m.id;
-		const why =
-			m.id === "active"
-				? "Llega en la próxima etapa."
-				: m.id === "observe" && !p.repo
-					? "Definí el repositorio primero."
-					: "";
-		r.input.disabled = saving || why !== "";
+		const noRepo = m.id !== "off" && !p.repo;
+		// With the stop on, the radios keep the chosen mode; «Activa» says it delivers nothing.
+		const stopped = m.id === "active" && !noRepo && p.stop?.stopped === true;
+		const why = noRepo
+			? "Definí el repositorio primero."
+			: stopped
+				? "Detenida para todo el servidor: no entrega hasta que se reanude."
+				: "";
+		r.input.disabled = saving || noRepo;
 		r.why.textContent = why;
 		r.why.hidden = !why;
+		r.why.classList.toggle("tone-warn", stopped);
 	}
 }
 
@@ -384,7 +411,7 @@ function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boole
 	const li = el("li", "pset-row pset-wait");
 	li.dataset.wait = String(w.id);
 	const main = el("div", "pset-row-main");
-	const where = [`@${w.agent}`];
+	const where = w.agent ? [`@${w.agent}`] : [];
 	if (w.taskId !== null) where.push(`tarea #${w.taskId}`);
 	if (w.context) where.push(`⎇ ${w.context}`);
 	const chip = el("span", `chip bare tone-${s.tone}`, s.text);
@@ -444,6 +471,50 @@ function goOf(w: ExternalWait): HTMLButtonElement | null {
 		return b;
 	}
 	return null;
+}
+
+function renderStop(p: AutomationPage): HTMLElement {
+	const stop = p.stop ?? { stopped: false, since: null, by: null };
+	const n = p.activeProjects ?? 0;
+	const line = stop.stopped
+		? {
+				text: `detenida${stop.since ? ` desde ${clock(stop.since)}` : ""}: no se entrega nada; se sigue leyendo y registrando`,
+				tone: "warn",
+			}
+		: n > 0
+			? { text: `entregando en ${n === 1 ? "1 proyecto" : `${n} proyectos`}`, tone: "ok" }
+			: { text: "ningún proyecto entrega", tone: "off" };
+	stopChip.className = `chip tone-${line.tone}`;
+	if (stopChip.textContent !== line.text) stopChip.textContent = line.text;
+	stopBtn.textContent = stop.stopped ? "Reanudar" : "Detener todo";
+	stopBtn.disabled = stopping;
+	syncChildren(stopRow, isAdmin() ? [stopMain, stopActs] : [stopMain]);
+	return stopRow;
+}
+
+/** No dialog either way: stopping is the safe direction, and resuming delivers nothing that waited. */
+async function toggleStop(): Promise<void> {
+	if (!page?.stop || stopping) return;
+	const stop = !page.stop.stopped;
+	stopping = true;
+	render();
+	try {
+		const r = await setAutomationStop(stop);
+		if (page) page = { ...page, stop: r.stop, activeProjects: r.activeProjects };
+		showToast(stop ? "Automatización detenida en todo el servidor" : "Automatización reanudada");
+	} catch (err) {
+		const e = err as { status?: number };
+		showToast(
+			e.status === undefined
+				? "No se pudo conectar. Volvé a intentar."
+				: `No se pudo ${stop ? "detener" : "reanudar"} la automatización (${e.status}).`,
+			true,
+		);
+	} finally {
+		stopping = false;
+		render();
+		stopBtn.focus({ preventScroll: true });
+	}
 }
 
 // ── Repo ────────────────────────────────────────────────────────────────────
@@ -536,14 +607,14 @@ async function setMode(mode: AutomationMode): Promise<void> {
 		if (pid !== p) return;
 		page = r;
 		landAutomation(r);
-		showToast(`Automatización: ${r.automation === "off" ? "apagada" : "observando"}`);
+		showToast(
+			`Automatización: ${r.automation === "off" ? "apagada" : r.automation === "observe" ? "observando" : "activa"}`,
+		);
 	} catch (err) {
 		if (pid !== p) return;
 		const e = err as { status?: number; code?: string };
 		setModeError(
-			e.code === "automation-unavailable"
-				? "Llega en la próxima etapa."
-				: e.status === undefined
+			e.status === undefined
 					? "No se pudo conectar. Volvé a intentar."
 					: `No se pudo cambiar el estado (${e.code ?? e.status}).`,
 		);

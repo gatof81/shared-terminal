@@ -1315,7 +1315,7 @@ export class AcpThread {
 				return;
 			// An agent's open waits (5B) are its recipients' words («esperando GitHub · …»).
 			case "wait":
-				if (this.agents.has(ev.wait.agent)) this.refreshAgentsSoon(0);
+				if (ev.wait.agent && this.agents.has(ev.wait.agent)) this.refreshAgentsSoon(0);
 				return;
 			case "deleted": {
 				const src = this.source;

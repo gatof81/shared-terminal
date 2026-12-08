@@ -211,6 +211,19 @@ p.pset-help {
 .pset-auto-mode:has(input:disabled) .pset-auto-mode-title {
   color: var(--c-muted);
 }
+/* A disabled native radio draws a filled grey disc: it read as a checked one (#1034 NIT). */
+.pset-auto-mode input:disabled {
+  opacity: 0.45;
+}
+/* Todo el servidor (5C B1): label + state chip, the button wraps below on a phone. */
+.pset-stop {
+  margin-bottom: 0.75rem;
+  border-top: 1px solid var(--c-border);
+}
+.pset-stop .chip {
+  white-space: normal;
+  height: auto;
+}
 .pset-auto-mode-text {
   display: flex;
   flex-direction: column;
@@ -219,6 +232,9 @@ p.pset-help {
 }
 .pset-auto-mode-title {
   font-size: var(--fs-m, 0.9375rem);
+}
+.pset-auto-modes .pset-why.tone-warn {
+  color: var(--c-warn);
 }
 .pset-auto-modes .pset-why[hidden] {
   display: none;
