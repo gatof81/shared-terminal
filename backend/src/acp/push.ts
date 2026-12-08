@@ -46,7 +46,7 @@ function questionText(q: QuestionRow): string {
 const HELD_SHORT = new Map<string, string>([
 	["task-budget", "retenido: sin presupuesto"],
 	["goal-budget", "retenido: sin presupuesto"],
-	["chain-budget", "retenido: sin presupuesto"],
+	["chain-budget", "retenido: tope de la conversación"],
 	["no-recipient", "retenido: sin destinatario"],
 	["loop", "retenido: bucle"],
 ]);
@@ -64,7 +64,7 @@ function waitWhat(kind: unknown, ref: unknown): string {
 		case "deploy":
 			return `deploy de ${r.slice(0, 7)}`;
 		case "task-deps":
-			return `dependencias de la tarea #${r}`;
+			return `que terminen las dependencias de #${r}`;
 		default:
 			return "una espera";
 	}
