@@ -1,0 +1,288 @@
+/* ── Prototipo «Apple en oscuro» (estudio minimalista II, owner #5857) ──
+   El lenguaje de las apps de Apple en modo oscuro (Notas, Mail, Ajustes)
+   y de las secciones oscuras de apple.com, sin su marca: negro de fondo,
+   capas elevadas grises sin borde, material translúcido con desenfoque
+   en lo que flota o queda pegado arriba, títulos grandes y apretados,
+   listas agrupadas con esquinas amplias, un solo acento azul (también
+   para la acción principal), controles en cápsula y segmentados.
+   Legibilidad medida (presbicia): texto principal 15.6–19:1, secundario
+   #a1a1a6 ≥ 5.4:1 en todas las capas, enlaces #2997ff ≥ 4.6:1, rojo de
+   texto #ff6961 ≥ 4.9:1, borde de campos #6e6e73 ≥ 3.4:1; los
+   separadores (#38383a) son decorativos. El material lleva un piso
+   opaco que mantiene AA con un fondo blanco detrás (ver informe).
+   Solo CSS, sin dependencias ni fuentes: system-ui ya es SF en Apple.
+   NO es para mergear. */
+:root {
+  --c-bg: #000000;
+  --c-surface: #1c1c1e;
+  --c-surface-2: #2c2c2e;
+  --c-raised: #242426;
+  --c-border: #6e6e73;
+  --c-border-soft: #38383a;
+  --c-text: #f5f5f7;
+  --c-text-2: #e3e3e8;
+  --c-muted: #a1a1a6;
+  --c-dim: #48484a;
+  --c-accent: #2997ff;
+  --c-accent-rgb: 41, 151, 255;
+  --c-accent-strong: #0071e3;
+  --c-accent-bg: rgba(41, 151, 255, 0.16);
+  --c-ok: #30d158;
+  --c-ok-muted: #30d158;
+  --c-warn: #ff9f0a;
+  --c-warn-rgb: 255, 159, 10;
+  --c-err: #ff453a;
+  --c-err-text: #ff6961;
+  /* The main action is Apple's blue capsule: white on #0071e3 is 4.7:1. */
+  --c-ok-bg: #0071e3;
+  --c-ok-strong: #0071e3;
+  --c-ok-hover: #0062cc;
+  --c-user-bg: #11264a;
+  --c-user-border: transparent;
+  --c-selection: #1f4f8a;
+  --radius-xs: 6px;
+  --radius-s: 10px;
+  --radius-m: 14px;
+  --radius-l: 20px;
+  --radius-pill: 980px;
+  /* Material: the bars, the column heads, menus, sheets and dialogs.
+     The floor alpha (0.93 menus, 0.88 bars) keeps #a1a1a6 ≥ 5.3:1 and #2997ff ≥ 4.5:1 even with a white
+     area blurred right behind it (worst case, measured). */
+  --mat: rgba(28, 28, 30, 0.93);
+  --mat-bar: rgba(12, 12, 13, 0.88);
+  --mat-blur: saturate(180%) blur(20px);
+  --font-ui: -apple-system, system-ui, "SF Pro Text", sans-serif;
+}
+
+/* ── Type: large, tight titles; body at reading size ── */
+body { -webkit-font-smoothing: antialiased; letter-spacing: -0.003em; }
+.ov-title, .pv-title, .tb-page-title, .saved-page h2, .sl-page h2, .pset-head h2, .mx-page h1 {
+  font-weight: 700 !important;
+  letter-spacing: -0.022em;
+}
+.ov-title { font-size: 2.125rem !important; line-height: 1.1; }
+@media (min-width: 769px) {
+  .ps-topic-title, .tb-head .pv-title, .pv-title { font-size: 1.5rem !important; line-height: 1.15; }
+}
+.ps-topic-sub { font-size: var(--fs-s); color: var(--c-muted); margin-top: 2px; }
+#app-title { font-weight: 600; letter-spacing: -0.01em; }
+/* Section heads: sentence case, quiet, over a grouped list (Ajustes). */
+.tb-col-h, .tb-group-h, .ov-section-title, .acp-inbox-sec, .search-group-name, .pset-section > h3,
+.pset-h, .tools-field-label, .mx-days-cap, .admin-stat-card h4, .tb-sec-h, .acp-set-sub,
+h3.acp-inbox-proj, .acp-review-reco-head, #sidebar-header h2 {
+  text-transform: none !important;
+  letter-spacing: -0.005em !important;
+  font-size: var(--fs-s) !important;
+  font-weight: 600 !important;
+  color: var(--c-muted) !important;
+}
+
+/* ── Bars: translucent material, no rule under them ── */
+header {
+  background: var(--mat-bar);
+  -webkit-backdrop-filter: var(--mat-blur);
+  backdrop-filter: var(--mat-blur);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+#sidebar-toggle, #user-menu-btn { border-color: transparent; background: transparent; }
+#sidebar-toggle:hover, #user-menu-btn:hover { background: rgba(255, 255, 255, 0.08); }
+
+/* ── Sidebar and rail: macOS source list ── */
+#sidebar { background: #0f0f10; border-right: 1px solid rgba(255, 255, 255, 0.08); }
+#sidebar-header, .rail-head, .rail-pages, .rail-foot, .rail-section + .rail-section { border-color: transparent !important; }
+.rail-head { padding-top: 6px; }
+.rail-project { border-radius: var(--radius-s); }
+.rail-project-name { font-size: var(--fs-l); font-weight: 700; letter-spacing: -0.015em; }
+/* The three pages: a segmented row of tiles, accent icons */
+.rail-pages { gap: 6px; padding: 6px 10px 12px; }
+.rail-page { background: var(--c-surface); border-radius: 12px; }
+.rail-page-icon svg { color: var(--c-accent); background: transparent !important; }
+.rail-page[aria-current="page"] { background: var(--c-accent-strong) !important; color: #fff; }
+.rail-page[aria-current="page"] .rail-page-icon svg { color: #fff; }
+.rail-row, .project-row, .sidebar-tree .session-list-grouped .session-item, .overview-row { border-radius: 8px; }
+.rail-row[aria-current="page"], .project-row[aria-current="page"],
+.sidebar-tree .session-list-grouped .session-item.active, .overview-row[aria-current="page"] {
+  background: rgba(255, 255, 255, 0.11) !important;
+  box-shadow: none !important;
+}
+.rail-row[aria-current="page"]::before, .overview-row[aria-current="page"]::before,
+.sidebar-tree .session-list-grouped .session-item.active::before { display: none !important; }
+.sgroup-rows { border-left-color: transparent !important; }
+#sidebar.sidebar-tree #new-session-btn { border-radius: var(--radius-pill); border-color: transparent !important; }
+.rail-foot-btn { border-radius: var(--radius-pill); }
+
+/* ── Buttons: capsules; secondary is a grey fill, no border ── */
+.btn {
+  border-color: transparent;
+  background: var(--c-surface-2);
+  border-radius: var(--radius-pill);
+  font-weight: 500;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+.btn:hover:not(:disabled) { background: #3a3a3c; }
+.btn.primary { background: var(--c-ok-bg); color: #fff; }
+.btn.primary:hover:not(:disabled) { background: var(--c-ok-hover); }
+.btn.btn-icon { border-radius: 50%; padding: 0; background: transparent; }
+.btn.btn-icon:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
+/* Fields: a filled rounded box with the 3:1 control edge */
+.input, :where(select:not(.tools-select)), .tb-search, .pset-input {
+  background: var(--c-surface) !important;
+  border-color: var(--c-border) !important;
+  border-radius: var(--radius-s) !important;
+}
+/* Segmented controls: a grey track, a raised pill */
+.tb-viewseg, .acp-inbox-tabs, .files-seg, .ps-seg {
+  background: rgba(118, 118, 128, 0.24) !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  padding: 2px !important;
+  gap: 2px;
+}
+.tb-viewseg button, .acp-inbox-tab, .files-seg-btn {
+  border: 0 !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.tb-viewseg button[aria-pressed="true"], .tb-viewseg button[aria-selected="true"], .tb-viewseg button.is-on,
+.acp-inbox-tab[aria-pressed="true"], .acp-inbox-tab[aria-selected="true"], .files-seg-btn[aria-pressed="true"] {
+  background: #636366 !important;
+  color: #fff !important;
+}
+
+/* ── A topic: large title on the bar's material, bubbles ── */
+/* The head stays in the flow: the topic's search bar, the link note and the
+   live banner sit between it and the thread, and an overlay covered them. */
+@media (min-width: 769px) {
+  .ps-topic > .ps-topic-head {
+    margin: 0 -12px !important;
+    padding: 14px 24px 12px !important;
+    background: var(--mat-bar);
+    -webkit-backdrop-filter: var(--mat-blur);
+    backdrop-filter: var(--mat-blur);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  }
+  .ps-topic .acp-chat-thread { padding-top: 20px; gap: 22px; padding-left: 24px; padding-right: 24px; }
+}
+.ps-goal-pill { border-radius: var(--radius-pill); }
+.acp-bubble { border-radius: 20px; padding: 10px 14px; }
+.acp-in { background: var(--c-surface); border: 0; }
+.acp-voice { border-left: 0; }
+.acp-out { background: var(--c-user-bg); border-bottom-right-radius: 6px; }
+.acp-in { border-bottom-left-radius: 6px; }
+.acp-nested { background: var(--c-surface-2) !important; border: 0 !important; border-radius: 14px; }
+.acp-system > .acp-bubble:first-child { border-left: 0; padding-left: 0; text-align: center; align-self: center; }
+.acp-msg-head { font-size: var(--fs-xs); }
+.acp-msg-time { color: var(--c-muted); }
+.acp-avatar { box-shadow: none; }
+/* The composer: a capsule field on the bar's material */
+.acp-chat-composer {
+  border-top: 0 !important;
+  padding: 10px 24px 16px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0), #000 14px);
+}
+.acp-chat-field {
+  background: var(--c-surface) !important;
+  border-color: var(--c-border) !important;
+  border-radius: 24px !important;
+}
+.acp-chat-field:focus-within { border-color: var(--c-accent) !important; box-shadow: 0 0 0 3px rgba(41, 151, 255, 0.25) !important; }
+.acp-chat-send .acp-cbtn-face, .acp-chat-send svg { color: var(--c-accent); }
+.acp-chip { background: var(--c-surface-2); border-color: transparent; border-radius: var(--radius-pill); }
+
+/* ── Tablero: material column heads, elevated cards, grouped «Te esperan» ── */
+.tb-cols {
+  background: var(--mat-bar) !important;
+  -webkit-backdrop-filter: var(--mat-blur);
+  backdrop-filter: var(--mat-blur);
+  border-bottom: 0 !important;
+}
+.tb-col-h { color: var(--c-text) !important; font-size: var(--fs-m) !important; }
+.tb-col-h .tb-n { color: var(--c-muted); }
+.tb-card {
+  background: var(--c-surface);
+  border: 0;
+  border-radius: 14px;
+  padding: 14px 14px 12px 16px;
+  gap: 8px;
+}
+.tb-card:hover { background: var(--c-raised); }
+.tb-title { font-weight: 600; letter-spacing: -0.01em; }
+.tb-lane-h { background: transparent !important; border: 0 !important; padding: 6px 2px !important; }
+.tb-goal-title { font-size: var(--fs-l) !important; font-weight: 700 !important; letter-spacing: -0.015em; }
+.tb-lane { margin-top: 26px; }
+.tb-wait {
+  background: var(--c-surface) !important;
+  border: 0 !important;
+  border-radius: 16px !important;
+  padding: 6px 18px 8px !important;
+}
+.tb-wait-title { color: var(--c-text) !important; font-size: var(--fs-l) !important; font-weight: 700 !important; letter-spacing: -0.015em; }
+.tb-wait-head .count, .tb-wait-head .tb-wait-n, .tb-wait-count { background: var(--c-warn) !important; color: #000 !important; }
+.tb-wait-row { border-top-color: var(--c-border-soft) !important; }
+.tb-wait-task { font-weight: 600; }
+
+/* The task's detail: an inspector on material over the board */
+.tb-detail {
+  background: var(--mat) !important;
+  -webkit-backdrop-filter: var(--mat-blur);
+  backdrop-filter: var(--mat-blur);
+  border-left: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow: -20px 0 50px rgba(0, 0, 0, 0.5);
+}
+.tb-now, .tb-rel-list, .tb-links { background: rgba(255, 255, 255, 0.05) !important; border: 0 !important; border-radius: 12px !important; }
+
+/* ── Resumen: Ajustes-style grouped lists ── */
+.ov-page { padding-top: 40px; }
+.ov-section { margin-top: 28px; }
+.ov-section-title { margin-bottom: 8px !important; padding-left: 16px; }
+.ov-group, .ov-server-body, .ov-waits.is-some {
+  background: var(--c-surface);
+  border: 0 !important;
+  border-radius: 14px;
+  padding: 4px 16px;
+  margin-bottom: 14px;
+}
+.ov-group-head { border-bottom-color: var(--c-border-soft) !important; padding: 10px 0; }
+.ov-group-title { font-size: var(--fs-base); font-weight: 600; }
+.ov-row + .ov-row { border-top-color: var(--c-border-soft) !important; }
+.ov-row { min-height: 44px; }
+.ov-waits { padding: 12px 16px; background: var(--c-surface); border-radius: 14px; }
+
+/* ── Ajustes del proyecto: the same grouped lists ── */
+.pset-list { border-top: 0 !important; background: var(--c-surface); border-radius: 14px; padding: 0 16px; }
+.pset-row { border-bottom-color: var(--c-border-soft) !important; min-height: 44px; }
+.pset-row:last-child { border-bottom: 0 !important; }
+.pset-section { padding-top: 28px; }
+.pset-auto-modes { background: var(--c-surface); border-radius: 14px; padding: 4px 16px; border: 0 !important; }
+
+/* ── Menus, sheets, dialogs, Pendientes: material, big radii, no border ── */
+.modal-card, .acp-inbox-card {
+  background: var(--mat) !important;
+  -webkit-backdrop-filter: var(--mat-blur);
+  backdrop-filter: var(--mat-blur);
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: var(--radius-l) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+.modal-card.action-menu-anchored { border-radius: 14px !important; padding: 6px !important; }
+.action-menu [role="menuitem"], .action-menu-anchored [role="menuitem"] { border-radius: 8px; }
+.action-menu-anchored [role="menuitem"]:hover, .action-menu-anchored [role="menuitem"]:focus-visible {
+  background: var(--c-accent-strong) !important;
+  color: #fff !important;
+}
+.modal-backdrop, .modal.open::before { background: rgba(0, 0, 0, 0.5); }
+.modal-header h2, .modal-card h2 { font-size: var(--fs-l); font-weight: 700; letter-spacing: -0.015em; }
+.acp-inbox-head { border-bottom-color: transparent !important; }
+.acp-ib-item { border-bottom-color: var(--c-border-soft) !important; }
+
+/* ── Phone ── */
+@media (max-width: 768px) {
+  .ps-topic .acp-chat-thread { padding-left: 12px; padding-right: 12px; gap: 18px; }
+  .acp-chat-composer { padding: 8px 12px 12px; }
+  .ov-title { font-size: 1.875rem !important; }
+  .ov-page { padding: 20px 16px; }
+  #sidebar { background: rgba(15, 15, 16, 0.9); -webkit-backdrop-filter: var(--mat-blur); backdrop-filter: var(--mat-blur); }
+}
+.psig-pill.psig-waits { background: var(--c-warn) !important; color: #000 !important; }
