@@ -976,6 +976,18 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// POST /waits/:id/review — «Dar por vista» on a held result (the person only).
+	router.post(
+		"/waits/:id/review",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			const id = Number(req.params.id);
+			if (!Number.isSafeInteger(id) || id < 1)
+				return void res.status(404).json({ error: "wait-not-found" });
+			res.json(waitView(await waits.review(owner, id)));
+		}),
+	);
+
 	// POST /tasks/:id/links/remove {version, kind, ref} — «Quitar relación» (acp/tasks.ts unlink).
 	router.post(
 		"/tasks/:id/links/remove",

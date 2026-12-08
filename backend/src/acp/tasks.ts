@@ -1851,7 +1851,8 @@ export class AcpTasks {
 					.filter((w) => w.task_id === t.id)
 					.map((w) => ({
 						kind: "externalWait" as const,
-						agent: w.agent,
+						// An open wait always has its agent (only an internal task-deps one may not, and it is born closed).
+						agent: w.agent ?? "",
 						conversationId: w.conversation_id,
 						since: w.created_at,
 						// No `messageId`: the declaring message has ended, and clients

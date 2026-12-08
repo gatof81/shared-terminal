@@ -81,6 +81,29 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 				tag: `acp-uncertain-${m.id}`,
 				kind: "uncertain",
 			});
+		} else if (ev.type === "wait") {
+			// 5C (UX B4): only a result held for the person's decision — never a
+			// delivery, an observation or an expiry of checks.
+			const w = ev.wait as {
+				id?: unknown;
+				delivery?: unknown;
+				reviewedAt?: unknown;
+				taskId?: unknown;
+				projectId?: unknown;
+			};
+			if (w.delivery !== "held" || w.reviewedAt || typeof w.id !== "number") return;
+			if (!once(`wait-held:${w.id}`)) return;
+			const project =
+				typeof w.projectId === "string"
+					? `#/projects/${encodeURIComponent(w.projectId)}`
+					: undefined;
+			void deliver(owner, {
+				title: "Un resultado de GitHub necesita tu decisión",
+				body: "No se entregó al agente: revisalo en Pendientes.",
+				url: project && typeof w.taskId === "number" ? `${project}/tasks/${w.taskId}` : project,
+				tag: `acp-wait-${w.id}`,
+				kind: "wait",
+			});
 		} else if (ev.type === "task") {
 			const t = ev.task as {
 				id?: unknown;

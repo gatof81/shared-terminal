@@ -231,6 +231,8 @@ export interface MessageRow {
 	requeues: number;
 	/** 1 = a notice (v46): an agent's request whose done result wakes no one (no reply). */
 	notice: number;
+	/** The external wait whose result this message delivers (v47, 5C); NULL = none. */
+	wait_id: number | null;
 }
 
 /**
@@ -277,6 +279,8 @@ export type AcpEvent =
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string }
 	/** An external wait changed (externalWaits.ts `waitView`). */
 	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
+	/** The server-wide automation stop changed (externalWaits.ts `setAutomationStop`). */
+	| { type: "automation-stop"; stoppedAt: string | null }
 	/** A project's automation changed: mode, repo or read state (externalWaits.ts `projectView`). */
 	| {
 			type: "automation";
@@ -412,6 +416,32 @@ export class BudgetError extends Error {
 }
 
 /** A `clientId` already used for a different message to the same recipient. */
+/** A wait's delivery whose INSERT wrote nothing (budget, recipient, mode, stop): the caller says why. */
+export class WaitRefusedError extends Error {
+	constructor(readonly waitId: number) {
+		super("wait delivery refused");
+	}
+}
+
+/**
+ * Every condition of a wait's delivery (spec §7), in the INSERT that writes it
+ * (send's parameters: ?1 owner, ?3 recipient, ?5 project, ?8 context, ?13
+ * task, ?17 wait): the project live and `active`, the server not stopped, the
+ * recipient an agent of that project whose session is not terminated, its work
+ * `active`, its task not done, and the wait closed with its delivery still to
+ * make. Atomic with the triggers that cancel a wait, whatever the order.
+ */
+const WAIT_DELIVERY_GUARD = `EXISTS (SELECT 1 FROM projects p WHERE p.project_id = ?5 AND p.owner_user_id = ?1
+		AND p.archived_at IS NULL AND p.automation = 'active')
+	AND NOT EXISTS (SELECT 1 FROM automation_stop)
+	AND EXISTS (SELECT 1 FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id
+		WHERE a.owner_user_id = ?1 AND a.name = ?3 AND a.project_id = ?5 AND s.status != 'terminated')
+	AND (?8 IS NULL OR EXISTS (SELECT 1 FROM agent_works k JOIN acp_agents a ON a.agent_id = k.agent_id
+		WHERE k.owner_user_id = ?1 AND k.id = ?8 AND k.state = 'active' AND a.name = ?3))
+	AND (?13 IS NULL OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?13 AND t.owner_user_id = ?1 AND t.status != 'done'))
+	AND EXISTS (SELECT 1 FROM external_waits w WHERE w.id = ?17 AND w.owner_user_id = ?1
+		AND w.state IN ('met', 'expired') AND w.delivery IS NULL)`;
+
 export class ClientIdConflictError extends Error {
 	constructor(readonly existingId: number) {
 		super("clientId already used for a different message");
@@ -1005,6 +1035,12 @@ export class AcpAgents {
 		 * as usual, its result stays on the row, but no reply wakes the sender.
 		 */
 		notice?: boolean;
+		/**
+		 * The external wait whose result this delivers (5C, from `system` only):
+		 * it spends the task's and goal's budget like an agent's request, and is
+		 * written only while every condition of a delivery holds (WAIT_DELIVERY_GUARD).
+		 */
+		waitId?: number | null;
 	}): Promise<{ message: MessageRow; replayed: boolean }> {
 		// An agent's (or Shared Terminal's) text, never the person's own post.
 		const body = m.from === "owner" ? m.body : await redactSecrets(m.ownerUserId, m.body);
@@ -1026,15 +1062,18 @@ export class AcpAgents {
 		// An agent's request in a task is written only while the task and its
 		// goal are under their budgets — checked in the INSERT, so concurrent
 		// sends cannot overshoot; v29's trigger counts it in the same statement.
+		const waitId = m.waitId ?? null;
+		if (waitId !== null && m.from !== "system") throw new Error("only system delivers a wait");
 		const r = await dbQuery<MessageRow>(
-			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id, notice)
-			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?16
-			 WHERE ?13 IS NULL OR ?2 IN ('owner', 'system') OR (
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id, notice, wait_id)
+			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?16, ?17
+			 WHERE (?13 IS NULL OR (?2 IN ('owner', 'system') AND ?17 IS NULL) OR (
 				(SELECT t.requests_used < COALESCE(t.requests_limit, ?14) FROM tasks t WHERE t.id = ?13 AND t.owner_user_id = ?1)
 				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
-					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1))
+					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1)))
+			 AND (?17 IS NULL OR (${WAIT_DELIVERY_GUARD}))
 			 RETURNING *`,
-			[...params, this.config.taskBudget, this.config.goalBudget, m.notice ? 1 : 0],
+			[...params, this.config.taskBudget, this.config.goalBudget, m.notice ? 1 : 0, waitId],
 		);
 		if (r.results[0])
 			return { message: this.published(r.results[0]) as MessageRow, replayed: false };
@@ -1045,6 +1084,8 @@ export class AcpAgents {
 				)
 			: null;
 		const p = prior?.results[0];
+		// A delivery refused: which condition is the caller's diagnosis (externalWaits.ts).
+		if (!p && waitId !== null) throw new WaitRefusedError(waitId);
 		if (!p && m.taskId != null) throw await this.budgetRefusal(m.ownerUserId, m.taskId);
 		if (!p) throw new Error("message insert returned nothing");
 		// A replay is the SAME send retried: same sender, text and scope. The key
@@ -1060,7 +1101,8 @@ export class AcpAgents {
 			p.conversation_id !== (m.conversationId ?? null) ||
 			Boolean(p.team) !== Boolean(m.team) ||
 			p.task_id !== (m.taskId ?? null) ||
-			Boolean(p.notice) !== Boolean(m.notice)
+			Boolean(p.notice) !== Boolean(m.notice) ||
+			(p.wait_id ?? null) !== waitId
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };

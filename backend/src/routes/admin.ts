@@ -1,5 +1,6 @@
 import { statfs } from "node:fs/promises";
 import type { Request, Response, Router } from "express";
+import { automationSummary, setAutomationStop } from "../acp/externalWaits.js";
 import { requireAdmin } from "../auth.js";
 import { invalidateStatsCache } from "../containerStats.js";
 import { getDbCallsSinceBoot, getDbFileBytes, getWalBytes } from "../db.js";
@@ -120,12 +121,37 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 				},
 				disk: await workspaceDisk(),
 				resources: resourceSnapshot,
+				// 5C: the server-wide stop and how many projects deliver (Resumen).
+				automation: await automationSummary().catch(() => null),
 			});
 		} catch (err) {
 			logger.error(`[admin] stats failed: ${(err as Error).message}`);
 			res.status(500).json({ error: "Internal server error" });
 		}
 	});
+
+	// ── Automation stop (5C, #1019 spec §10) ───────────────────────────────
+	// One switch for the whole server: stopped, no wait result is delivered
+	// to any agent; the reader keeps reading and recording. Resuming delivers
+	// nothing that closed meanwhile (it was recorded `suppressed`).
+	router.get("/admin/automation", adminStatsIp, requireAdmin, async (_req, res) => {
+		res.json(await automationSummary());
+	});
+	for (const [path, stopped] of [
+		["/admin/automation/stop", true],
+		["/admin/automation/resume", false],
+	] as const)
+		router.post(path, adminActionIp, requireAdmin, async (req: Request, res: Response) => {
+			try {
+				const userId = (req as Request & { userId: string }).userId;
+				const stop = await setAutomationStop(stopped, userId);
+				ctx.acp?.emit(userId, { type: "automation-stop", stoppedAt: stop.stoppedAt });
+				res.json(await automationSummary());
+			} catch (err) {
+				logger.error(`[admin] automation stop failed: ${(err as Error).message}`);
+				res.status(500).json({ error: "Internal server error" });
+			}
+		});
 
 	// Cross-user sessions list for the admin dashboard (#241d). Returns
 	// every session row across every user (capped at ADMIN_LIST_LIMIT),
