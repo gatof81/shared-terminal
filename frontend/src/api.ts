@@ -2294,6 +2294,8 @@ export interface AcpAgentInfo {
 	parallelConversations?: boolean;
 	/** Its open questions to the person, oldest first. */
 	questions?: { id: number; messageId: number | null; conversationId: string | null }[];
+	/** Stage 5B: what it waits for on GitHub (open waits; an agent sees only its project's). */
+	externalWaits?: ExternalWait[];
 	/** Login methods its adapter advertises (terminal-auth), for "Conectar cuenta". */
 	loginMethods?: Array<{ id: string; name: string; description: string }>;
 	/** The shared skills its runner installed at its last start (memory only). */
@@ -2405,20 +2407,47 @@ export interface AcpWork {
 
 export type TaskStatus = "todo" | "doing" | "review" | "done";
 export type TaskPriority = "low" | "normal" | "high";
+/** epic > story > task > bug: a parent is always of greater rank (v45, #1022). */
+export type TaskType = "epic" | "story" | "task" | "bug";
+/** How a `done` element was closed. */
+export type TaskResolution = "done" | "wontdo" | "duplicate";
+
+/** An element with children, over its leaf descendants (computed on read, docs/ACP_AGENTS.md §4c). */
+export interface TaskProgress {
+	total: number;
+	done: number;
+	doing: number;
+	blocked: number;
+	openBugs: number;
+	awaitingOwner: number;
+	requestsUsed: number;
+}
 
 /** What really happens around a task, derived on read (docs/ACP_AGENTS.md §4c). */
 export interface TaskActivity {
-	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work";
+	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work" | "externalWait";
 	agent: string;
 	conversationId: string | null;
 	since: string | null;
 	messageId?: number;
 	questionId?: number;
 	workId?: string;
+	/** `externalWait` (Stage 5B): what the task waits for on GitHub. */
+	wait?: {
+		id: number;
+		kind: ExternalWaitKind;
+		ref: string;
+		declaredSha: string | null;
+		headSha: string | null;
+		checkedAt: string | null;
+		observed: unknown;
+		automation: string;
+		readState: string | null;
+	};
 }
 
 export interface TaskLink {
-	kind: "work" | "pr" | "dep" | "external";
+	kind: "work" | "pr" | "dep" | "external" | "relates" | "duplicates";
 	ref: string;
 	createdBy: string;
 	createdAt: string;
@@ -2438,6 +2467,9 @@ export interface AcpTask {
 	id: number;
 	projectId: string;
 	parentId: number | null;
+	/** Its root (its own id on a root). */
+	rootId: number;
+	type: TaskType;
 	title: string;
 	description: string;
 	assignee: string | null;
@@ -2459,13 +2491,23 @@ export interface AcpTask {
 	updatedAt: string;
 	doneAt: string | null;
 	doneBy: string | null;
+	resolution: TaskResolution | null;
+	duplicateOf: number | null;
+	archivedAt: string | null;
 	links?: TaskLink[];
 	activity?: TaskActivity[];
 	contradiction?: string | null;
-	dependencies?: Array<{ taskId: number; title: string | null; status: TaskStatus | null }>;
+	dependencies?: Array<{
+		taskId: number;
+		title: string | null;
+		status: TaskStatus | null;
+		resolution?: TaskResolution | null;
+	}>;
 	previousRunActive?: Array<{ messageId: number; agent: string }>;
 	/** This task's own cap of agent requests. */
 	taskBudget?: TaskBudget;
+	/** Only on an element with children, and only in a read (a frame keeps the last one). */
+	progress?: TaskProgress;
 }
 
 /** GET /api/acp/tasks: one page of a project's board. */
@@ -2473,8 +2515,37 @@ export interface AcpTaskPage {
 	projectId: string;
 	open: AcpTask[];
 	done: AcpTask[];
+	/** The elements above the page's that the page does not carry. */
+	ancestors?: AcpTask[];
 	nextOpen: number | null;
 	nextDone: string | null;
+}
+
+/** GET /api/acp/tasks?archived=1: the archived epics, newest first. */
+export interface AcpArchivedPage {
+	projectId: string;
+	archived: AcpTask[];
+	nextArchived: string | null;
+}
+
+/** An element another one names, as a detail lists it. */
+export interface TaskBrief {
+	id: number;
+	type: TaskType;
+	title: string;
+	status: TaskStatus;
+	resolution: TaskResolution | null;
+}
+
+/** The tokens the adapters reported for a subtree's messages (only counters some reported). */
+export interface TaskTokens {
+	input?: number;
+	output?: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+	reported: number;
+	missing: number;
+	truncated: boolean;
 }
 
 /** One entry of a task's history: `data` per kind (the v29 triggers). */
@@ -2486,12 +2557,102 @@ export interface TaskEvent {
 	at: string;
 }
 
-/** GET /api/acp/tasks/:id: its root (a child's) or its tasks (a root's), and its latest history. */
+/** GET /api/acp/tasks/:id: its path, its children, its relations both ways and its latest history. */
 export interface AcpTaskShow {
 	task: AcpTask;
 	parent: AcpTask | null;
+	/** Root first. */
+	ancestors: Array<{ id: number; type: TaskType; title: string; status: TaskStatus }>;
 	children: AcpTask[];
+	relations: {
+		blockedBy: TaskBrief[];
+		blocks: TaskBrief[];
+		relates: TaskBrief[];
+		duplicates: TaskBrief[];
+		duplicatedBy: TaskBrief[];
+	};
+	tokens: TaskTokens;
 	events: TaskEvent[];
+	/** Stage 5B: its external waits, open and closed in the last 30 days. */
+	waits?: ExternalWait[];
+}
+
+// ── External waits (Stage 5B, docs/ACP_AGENTS.md §4h) ─────────────────────
+
+export type ExternalWaitKind = "pr-checks" | "pr-merged" | "run" | "deploy";
+/** A wait as every read and the `{type: "wait"}` frame carry it (#1019's UI contract). */
+export interface ExternalWait {
+	id: number;
+	projectId: string;
+	agent: string;
+	context: string | null;
+	conversationId: string | null;
+	taskId: number | null;
+	messageId: number | null;
+	kind: ExternalWaitKind;
+	ref: string;
+	state: "open" | "met" | "expired" | "cancelled";
+	reason: string | null;
+	declaredSha: string | null;
+	headSha: string | null;
+	observed: unknown;
+	checkedAt: string | null;
+	readError: string | null;
+	outcome: "success" | "failure" | "closed" | "timeout" | "not-found" | null;
+	outcomeSha: string | null;
+	outcomeAt: string | null;
+	failed: number | null;
+	total: number | null;
+	result: unknown;
+	delivery: "suppressed" | "held" | "delivered" | null;
+	deliveryNote: string | null;
+	reviewedAt: string | null;
+	createdAt: string;
+	expiresAt: string;
+	closedAt: string | null;
+}
+
+export type AutomationMode = "off" | "observe" | "active";
+/** A project's automation, as Ajustes reads it and the `{type: "automation"}` frame carries it. */
+export interface ProjectAutomation {
+	projectId: string;
+	automation: AutomationMode;
+	repo: string | null;
+	read: {
+		state: "ok" | "unreadable" | "retrying" | null;
+		reason: "no-repo" | "no-token" | "rejected" | "quota" | "network" | null;
+		since: string | null;
+		lastReadAt: string | null;
+	};
+}
+export interface AutomationPage extends ProjectAutomation {
+	/** Open waits, newest first. */
+	open: ExternalWait[];
+	/** Closed without delivery in the last 30 days, newest first. */
+	log: ExternalWait[];
+	nextBefore: number | null;
+}
+
+export async function acpAutomation(projectId: string, before?: number): Promise<AutomationPage> {
+	const q = before ? `?before=${before}` : "";
+	return acpJson(`/projects/${encodeURIComponent(projectId)}/automation${q}`);
+}
+
+/** PATCH: the mode and/or the repo (null clears it); a new repo cancels the open waits. */
+export async function acpSetAutomation(
+	projectId: string,
+	body: { automation?: AutomationMode; repo?: string | null },
+): Promise<AutomationPage> {
+	return acpJson(`/projects/${encodeURIComponent(projectId)}/automation`, {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+/** «Dejar de esperar» (the person). 409 `wait-not-open`: it closed meanwhile. */
+export async function acpCancelWait(id: number): Promise<ExternalWait> {
+	return acpJson(`/waits/${id}/cancel`, { method: "POST" });
 }
 
 export interface AcpTaskSummary {
@@ -2499,6 +2660,8 @@ export interface AcpTaskSummary {
 	blocked: number;
 	/** In review with no reviewer: only the person can approve it. */
 	awaitingOwner: number;
+	/** Archived epics. */
+	archived: number;
 }
 
 async function acpJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -3059,10 +3222,56 @@ export interface TaskChange {
 	priority?: TaskPriority;
 	assignee?: string | null;
 	coordinator?: string | null;
+	type?: TaskType;
+	resolution?: TaskResolution;
+	duplicateOf?: number;
 }
 /** A change decided on `version`: 409 `stale` with `body.task` (the row now) and `body.lastEvent`. */
 export const acpPatchTask = (id: number, change: TaskChange & { version: number }) =>
 	acpJson<AcpTask>(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify(change) });
+/** The archived epics of a project. */
+export const acpArchivedTasks = (projectId: string, before?: string | null) => {
+	const q = new URLSearchParams({ projectId, archived: "1" });
+	if (before) q.set("archivedBefore", before);
+	return acpJson<AcpArchivedPage>(`/tasks?${q}`);
+};
+/** A new element (the person: `projectId` for a root; `parentId` for a child). */
+export const acpCreateTask = (body: {
+	title: string;
+	type?: TaskType;
+	parentId?: number;
+	projectId?: string;
+	assignee?: string;
+	description?: string;
+}) =>
+	acpJson<AcpTask & { existing: boolean }>("/tasks", {
+		method: "POST",
+		body: JSON.stringify(body),
+	});
+/** Moves it under `parentId` (null: no parent); 409 `hierarchy` / `parent-done` / `stale`. */
+export const acpMoveTask = (id: number, version: number, parentId: number | null) =>
+	acpJson<{ task: AcpTask; moved: { requests: number; from: number; to: number } }>(
+		`/tasks/${id}/parent`,
+		{ method: "POST", body: JSON.stringify({ version, parentId }) },
+	);
+/** An epic done out of (or back into) the board. */
+export const acpArchiveTask = (id: number, version: number, archived: boolean) =>
+	acpJson<AcpTask>(`/tasks/${id}/archive`, {
+		method: "POST",
+		body: JSON.stringify({ version, archived }),
+	});
+/** A relation (or any link) added; 409 `dep-cycle`. */
+export const acpLinkTask = (id: number, version: number, kind: TaskLink["kind"], ref: string) =>
+	acpJson<AcpTask>(`/tasks/${id}/links`, {
+		method: "POST",
+		body: JSON.stringify({ version, kind, ref }),
+	});
+/** «Quitar relación». */
+export const acpUnlinkTask = (id: number, version: number, kind: TaskLink["kind"], ref: string) =>
+	acpJson<AcpTask>(`/tasks/${id}/links/remove`, {
+		method: "POST",
+		body: JSON.stringify({ version, kind, ref }),
+	});
 /** Adds to a limit; no version — sent twice, it adds twice. */
 export const acpRaiseTaskBudget = (id: number, add: number, scope: "goal" | "task") =>
 	acpJson<AcpTask>(`/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ add, scope }) });

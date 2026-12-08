@@ -26,7 +26,7 @@ import { el } from "./ui.js";
 const KINDS: Array<[PushKind, string]> = [
 	["question", "Un agente te hace una pregunta"],
 	["uncertain", "Se interrumpe una ejecución y hay que revisarla"],
-	["goal", "Termina un objetivo"],
+	["goal", "Termina una épica"],
 	["session", "Una sesión de terminal pide atención"],
 ];
 const ALL_ON: PushPrefs = { question: true, uncertain: true, goal: true, session: true };

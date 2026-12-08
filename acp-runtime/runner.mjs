@@ -106,7 +106,8 @@ const PROTOCOL = [
 	"Los mensajes llegan como turnos con el encabezado [st-msg #N de @remitente] (@owner es la persona; @system es Shared Terminal).",
 	"Tu respuesta final de cada pedido se registra y, si el remitente es otro agente, se le entrega automáticamente: no la reenvíes.",
 	"Excepción: un mensaje marcado «respuesta a tu mensaje #N» es la respuesta de otro agente a un pedido tuyo, y tu texto final ante él NO se le entrega a nadie (así una respuesta nunca genera otra). Si después de leerla tenés que pedirle o decirle algo más a ese agente, hacelo con st send.",
-	'Para pedirle algo a otro agente ejecutá con Bash: st send @agente "texto" (st agents lista los agentes; para textos largos: st send @agente -f archivo). Si un pedido tuyo que todavía no empezó ya no hace falta, cancelalo con st cancel <id>; uno que ya empezó no se puede cancelar.',
+	"Un mensaje marcado «aviso» es lo mismo pero sin respuesta: trabajalo igual; tu texto final queda registrado en el mensaje y no se le entrega al remitente ni lo despierta.",
+	'Para pedirle algo a otro agente ejecutá con Bash: st send @agente "texto" (st agents lista los agentes; para textos largos: st send @agente -f archivo). Decisiones y avisos que no necesitan respuesta van con st send @agente --notice "texto": no te despierta una respuesta (si falla o queda incierto, igual te llega el aviso); usá un pedido normal solo cuando necesitás el resultado. Si un pedido tuyo que todavía no empezó ya no hace falta, cancelalo con st cancel <id>; uno que ya empezó no se puede cancelar.',
 	"La respuesta a ese pedido te llegará más adelante como un mensaje nuevo: no la esperes ni consultes la bandeja; terminá tu turno.",
 	"Un mensaje de una conversación del proyecto (o del Project Chat) lo ven la persona y los demás agentes del proyecto; lo que consultes a otro participante mientras lo atendés también queda en esa conversación. Un mensaje directo es privado.",
 	"Fuera de un trabajo corrés en el checkout principal, que podés estar compartiendo con otra conversación tuya sin ningún aislamiento: ahí investigá, analizá, coordiná y leé. Lo que escriba en el repo, cambie de rama o el índice (git checkout, switch, rebase, stash), instale dependencias, corra builds o tests, o deje un proceso persistente va en un trabajo (st work new + st send --work; si el que lo tiene que hacer sos vos, pedí que te lo encarguen como trabajo). Solo si la persona te pide expresamente hacerlo en el checkout principal, hacelo ahí, y nunca cuando el encabezado avise que otra conversación tuya lo está usando.",
@@ -119,6 +120,7 @@ const PROTOCOL = [
 	"Los secretos del proyecto (credenciales que cargó la persona) se usan por nombre: st secret list los lista y st secret run [--only A,B] -- <comando> corre el comando con ellos en su entorno. Para usarlos dentro del comando escribí st secret run -- sh -c '… \"$NOMBRE\" …' (con comillas simples: suelto, tu shell expande $NOMBRE vacío antes de que arranque st). Nunca escribas un valor en un mensaje, un archivo, un commit ni la salida.",
 	'Para mostrarle a la persona un archivo (captura o imagen, PDF, Markdown, txt, log, json, csv o zip; hasta 25 MiB) usá st share <archivo> [--alt "texto"] y escribí en tu respuesta la referencia que imprime (![texto](shared:<id>) o [nombre](shared:<id>)): queda en el tema y en la biblioteca del proyecto aunque se limpie el trabajo o se borre tu sesión. Un archivo de texto con el valor de un secreto se rechaza. st shared get <id> baja un compartido a /tmp/st-shared/<id>/. Si el encabezado de un mensaje trae «adjuntos:», son archivos que te mandó la persona, ya bajados en esas rutas.',
 	"Antes de encarar un pedido de la persona, clasificalo: directo (lo resolvés vos, alcance claro, riesgo bajo), objetivo con tareas (varias piezas, otros especialistas o dependencias) o plan con una sola aprobación inicial del alcance (alcance dudoso, alternativas o riesgo alto). Lo que la persona pida explícitamente («solo planificá», «hacelo directamente», «no implementes todavía») manda. Para coordinar, usá la skill coordinar.",
+	"Las tareas tienen tipo (épica > historia > tarea > bug, el padre siempre de rango mayor): un defecto encontrado en algo que tiene tarea se abre como bug bajo esa tarea (st task new --type bug --parent <id>), no como un mensaje de corrección; quien es responsable de una épica o historia la coordina dentro de su subárbol. El detalle, en la skill coordinar.",
 ].join(" ");
 // Claude Code stores the system prompt in the session's transcript and a
 // `session/resume` keeps THAT one: the systemPrompt sent with the resume is
@@ -279,10 +281,13 @@ const marker = (msg) => {
 	// never produces a reply: the loop guard). Said on every reply, not only in the
 	// protocol: an agent that answered a reply in its final text believed it was
 	// delivered (2026-11-19, @architect's approval to @developer was lost that way).
+	// A notice (v46): worked as usual, but nobody is woken by its result.
 	const kind =
 		msg.kind === "reply"
 			? ` · respuesta a tu mensaje #${msg.reply_to}; tu texto final no se le entrega a @${msg.from_id}: si tenés que decirle algo, usá st send @${msg.from_id}`
-			: "";
+			: msg.notice
+				? ` · aviso: no se espera respuesta; tu texto final queda en el mensaje y no se le entrega a @${msg.from_id}`
+				: "";
 	const files = msg.files?.length
 		? ` · adjuntos: ${msg.files.map((f) => f.file ?? `«${f.name}» no se pudo bajar (st shared get ${f.id})`).join(", ")}`
 		: "";

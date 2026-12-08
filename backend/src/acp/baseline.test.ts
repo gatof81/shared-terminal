@@ -59,6 +59,9 @@ beforeAll(async () => {
 				.run(U, parent, title, status, at(0)).lastInsertRowid,
 		);
 	ids.goal = task(SECRET, null, "doing");
+	// 5E (v45) ranks the hierarchy: the parent must be of a greater type.
+	if (db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'type'").all().length)
+		db.prepare("UPDATE tasks SET type = 'story' WHERE id = ?").run(ids.goal);
 	ids.child = task(SECRET, ids.goal, "doing");
 	db.prepare(
 		"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by, created_at) VALUES (?, ?, 'pr', ?, 'beta', ?)",

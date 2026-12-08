@@ -10,6 +10,7 @@ import type { NextFunction, Request, Response, Router } from "express";
 import multer from "multer";
 import { v4 as uuidv4 } from "uuid";
 import { agentNameError, effortOf } from "../acp/agents.js";
+import { closingWaits } from "../acp/externalWaits.js";
 import type { AuthedRequest } from "../auth.js";
 import { isUserAdmin, requireAuth } from "../auth.js";
 import { runAsyncBootstrap } from "../bootstrap.js";
@@ -905,7 +906,10 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 					await docker.purgeWorkspace(req.params.id).catch((err) => {
 						throw new TeardownFailedError("purge", err);
 					});
-					await sessions.deleteRow(req.params.id);
+					// Its agent row goes with it (cascade), which cancels its open waits (v44 trigger).
+					await closingWaits(ctx.acp, { sessionId: req.params.id }, () =>
+						sessions.deleteRow(req.params.id),
+					);
 					// Hard-delete also drops the activity entry — covers
 					// the path where a user goes straight to ?hard=true on
 					// an already-terminated session. Same `skipIdleBump`

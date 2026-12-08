@@ -36,7 +36,15 @@ const message = (id: number, state: string, reviewed_at: string | null = null) =
 });
 const task = (id: number, parentId: number | null, status: string) => ({
 	type: "task",
-	task: { id, parentId, status, title: "Lanzar R-B", projectId: "p1" },
+	// v45: only an epic's close is a notice (a root task, a story or a bug is not).
+	task: {
+		id,
+		parentId,
+		type: parentId === null ? "epic" : "task",
+		status,
+		title: "Lanzar R-B",
+		projectId: "p1",
+	},
 });
 
 describe("ACP push notices (#893)", () => {
@@ -68,9 +76,10 @@ describe("ACP push notices (#893)", () => {
 		expect(send.mock.calls[0][1]).toMatchObject({ url: "#/projects/p1", tag: "acp-uncertain-5" });
 	});
 
-	it("a goal (root task) done, once; a child task, another status or one the person closed never", async () => {
+	it("an epic done, once; a loose root task, a child, another status or one the person closed never", async () => {
 		const { send, emit, flush } = setup();
 		emit(task(3, null, "review"));
+		emit({ type: "task", task: { ...task(6, null, "done").task, type: "task" } });
 		emit(task(4, 3, "done"));
 		emit({ type: "task", task: { ...task(5, null, "done").task, doneBy: "owner" } });
 		emit(task(3, null, "done"));
@@ -78,7 +87,7 @@ describe("ACP push notices (#893)", () => {
 		await flush();
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0][1]).toEqual({
-			title: "Objetivo terminado",
+			title: "Épica terminada",
 			body: "Lanzar R-B",
 			url: "#/projects/p1/tasks/3",
 			tag: "acp-goal-3",

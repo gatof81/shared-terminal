@@ -121,6 +121,11 @@ services:
       - ACP_SHARED_RETAIN_DAYS=${ACP_SHARED_RETAIN_DAYS:-30}
       - ACP_SHARED_VIDEO_MAX_MB=${ACP_SHARED_VIDEO_MAX_MB:-95}
       - ACP_SHARE_PER_MINUTE=${ACP_SHARE_PER_MINUTE:-30}
+      # Stage 5B external waits (acp/externalWaits.ts). Empty ⇒ production
+      # values (api.github.com, 60 s, 24 h); the URL is for a lab's simulated GitHub.
+      - ACP_GITHUB_API_URL=${ACP_GITHUB_API_URL:-}
+      - ACP_WAIT_POLL_MS=${ACP_WAIT_POLL_MS:-}
+      - ACP_WAIT_TTL_MS=${ACP_WAIT_TTL_MS:-}
       # Reads/writes of an agent's instructions and its skills, per caller and
       # minute (routes/acp.ts; each one is a docker exec).
       - ACP_INSTRUCTIONS_PER_MINUTE=${ACP_INSTRUCTIONS_PER_MINUTE:-30}

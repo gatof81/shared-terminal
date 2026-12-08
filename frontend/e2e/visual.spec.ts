@@ -226,6 +226,20 @@ test.describe("visual", () => {
 		await shot(page, "project-settings");
 	});
 
+	test("project settings › Automatización observing, with waits (5B)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		backend.enableTasks();
+		backend.enableWorks();
+		backend.enableWaits();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await expect(page.locator(".pset-wait")).toHaveCount(5);
+		await shot(page, "project-automation");
+	});
+
 	test("«Ordenar conversaciones…» with a batch's result", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		await app.login(
@@ -485,6 +499,20 @@ test.describe("visual", () => {
 		backend.enableTaskDetails();
 	};
 
+	test("a task's detail with «Esperas» (5B)", async ({ app, backend, page }) => {
+		withDetails(backend);
+		backend.enableWaits();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await page.getByRole("button", { name: "2 esperas anteriores" }).click();
+		await expect(page.locator(".tb-ext-row")).toHaveCount(3);
+		// The section at the top of the detail's scroller, wherever the panel stood.
+		await page.getByRole("heading", { name: "Esperas" }).evaluate((h) =>
+			h.scrollIntoView({ block: "start" }),
+		);
+		await page.getByRole("button", { name: "2 esperas anteriores" }).blur();
+		await shot(page, "task-waits");
+	});
+
 	test("a task's detail", async ({ app, backend, page }) => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
@@ -497,7 +525,8 @@ test.describe("visual", () => {
 	test("a goal's detail", async ({ app, backend, page }) => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
-		await expect(page.locator(".tb-child")).toHaveCount(3);
+		// Two open; the done one folded (#1022 §6.4).
+		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await expect(page.locator(".tb-links")).toContainText("Optimización de CI");
 		await shot(page, "task-goal");
 	});
@@ -531,7 +560,8 @@ test.describe("visual", () => {
 	test("raise a goal's budget", async ({ app, backend, page }) => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
-		await expect(page.locator(".tb-child")).toHaveCount(3);
+		// Two open; the done one folded (#1022 §6.4).
+		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
 		await page.getByRole("radio", { name: "+50 pedidos" }).check();
 		await expect(page.locator(".tb-budget-sum")).toContainText("200");

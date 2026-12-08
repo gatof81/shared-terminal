@@ -47,7 +47,7 @@ test.describe("task board", () => {
 		await expect(page).toHaveURL(new RegExp(`${BOARD}$`));
 		await expect(page.locator("#ps-board-title")).toHaveText("Tablero");
 		await expect(page.locator(".ps-topic-sub", { hasText: "Educación HZ" }).last()).toContainText(
-			"2 objetivos · 8 tareas abiertas",
+			"2 épicas · 8 abiertas",
 		);
 		if (app.mobile) {
 			await page.getByRole("link", { name: "Volver al proyecto" }).click();
@@ -96,13 +96,13 @@ test.describe("task board", () => {
 		});
 		if (app.mobile) {
 			await expect(page.locator(".tb-group-h")).toHaveText([
-				/Objetivos\s+2/,
+				/Épicas\s+2/,
 				/En progreso\s+3/,
 				/En revisión\s+2/,
 				/Por hacer\s+3/,
 				/Terminado\s+2/,
 			]);
-			await expect(page.locator(".tb-goal-row").first()).toContainText("1 de 5 terminadas");
+			await expect(page.locator(".tb-goal-row").first()).toContainText("1 de 5");
 			await expect(page.locator(".tb-goal-row").nth(1)).toContainText("sin presupuesto");
 		} else {
 			await expect(page.locator(".tb-col-h")).toHaveText([
@@ -111,20 +111,20 @@ test.describe("task board", () => {
 				/En revisión\s+2/,
 				/Terminado\s+2/,
 			]);
-			const lane = page.getByRole("region", { name: "Objetivo Login con OAuth" });
-			// One line: the goal, how far, its word (none: its tasks say it), its ⋯.
+			const lane = page.getByRole("region", { name: "Épica Login con OAuth" });
+			// One line: the epic, how far (the backend's), what waits under it, its ⋯.
 			await expect(lane.locator(".tb-lane-h")).toHaveText(
-				/^◆ Login con OAuth #20\s*1 de 5 terminadas⋯$/,
+				/^Login con OAuth #20\s*1 de 5\s*1 te espera⋯$/,
 			);
 			await expect(
 				lane.getByRole("group", { name: "En progreso" }).locator(".tb-card"),
 			).toHaveCount(1);
 			await expect(
-				page.getByRole("region", { name: "Objetivo Optimización de CI" }).locator(".tb-lane-h"),
+				page.getByRole("region", { name: "Épica Optimización de CI" }).locator(".tb-lane-h"),
 			).toContainText("sin presupuesto");
-			await expect(
-				page.getByRole("region", { name: "Tareas sin objetivo" }).locator(".tb-card"),
-			).toHaveCount(2);
+			await expect(page.getByRole("region", { name: "Sin épica" }).locator(".tb-card")).toHaveCount(
+				2,
+			);
 		}
 		// One word per card, the first that applies (STA-15); none where the column says it.
 		const word = (id: number) => card(page, id).locator(".tb-word");
@@ -144,8 +144,9 @@ test.describe("task board", () => {
 		await expect(word(41)).toHaveText("espera tu aprobación");
 		await expect(word(40)).toHaveCount(0);
 		await expect(card(page, 40)).toContainText("@arq");
+		// A phone's list says where each card is (its parent); a stripe already does.
 		await expect(card(page, 24)).toHaveAccessibleName(
-			"#24 Registrar la app en el proveedor, Por hacer, espera tu respuesta, @arq, prioridad alta",
+			`Tarea #24 Registrar la app en el proveedor, Por hacer, espera tu respuesta, @arq, prioridad alta${app.mobile ? ", dentro de épica Login con OAuth" : ""}`,
 		);
 		// What left the face is in the detail; a card's only button is its ⋯.
 		await expect(card(page, 21)).not.toContainText("oauth-callback");
@@ -194,8 +195,8 @@ test.describe("task board", () => {
 		await expect(more).toHaveAttribute("aria-expanded", "false");
 		await more.click();
 		await expect(rows).toHaveCount(5);
-		await expect(rows.nth(3)).toContainText("◆ Optimización de CI #30");
-		await expect(rows.nth(3)).toContainText("se gastaron los 150 pedidos del objetivo");
+		await expect(rows.nth(3)).toContainText("Optimización de CI #30");
+		await expect(rows.nth(3)).toContainText("se gastaron los 150 pedidos de la épica");
 		await expect(rows.nth(4)).toContainText("se gastaron los 40 pedidos de la tarea");
 		await expect(more).toHaveText("Ver menos");
 		await expect(more).toHaveAttribute("aria-expanded", "true");
@@ -209,7 +210,7 @@ test.describe("task board", () => {
 		await more.click();
 		await rows.nth(3).getByRole("button", { name: "Ampliar «Optimización de CI»" }).click();
 		await expect(
-			page.getByRole("dialog", { name: "Ampliar el presupuesto del objetivo" }),
+			page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" }),
 		).toBeVisible();
 	});
 
@@ -238,7 +239,7 @@ test.describe("task board", () => {
 			app.mobile
 				? page.getByRole("group", { name: "En progreso" }).locator(`.tb-card[data-task="${id}"]`)
 				: page
-						.getByRole("region", { name: "Tareas sin objetivo" })
+						.getByRole("region", { name: "Sin épica" })
 						.getByRole("group", { name: "En progreso" })
 						.locator(`.tb-card[data-task="${id}"]`);
 		await expect(inDoing(40)).toBeVisible();
@@ -422,11 +423,12 @@ test.describe("task board", () => {
 		const goal = app.mobile
 			? page.locator(".tb-goal-row").first()
 			: page.locator(".tb-lane-h").first();
-		await expect(goal).toContainText("4 sin terminar");
+		// The epic's progress is the backend's: every leaf, whatever page it is on.
+		await expect(goal).toContainText("1 de 5");
 		await page.getByRole("button", { name: "Ver terminadas anteriores" }).click();
 		await expect(card(page, 33)).toBeVisible();
 		await expect(done).toHaveText(/Terminado\s+2$/);
-		await expect(goal).toContainText("1 de 5 terminadas");
+		await expect(goal).toContainText("1 de 5");
 		await expect(page.getByRole("button", { name: "Ver terminadas anteriores" })).toHaveCount(0);
 	});
 

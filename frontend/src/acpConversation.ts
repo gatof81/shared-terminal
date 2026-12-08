@@ -42,7 +42,7 @@ import {
 import { depth, navigateProject, projectRouteHash } from "./router.js";
 import { skipLink } from "./skipLink.js";
 import { setTitlePage } from "./tabTitle.js";
-import { childrenOf, goalIds, progress, topicGoal } from "./taskModel.js";
+import { epicIds, progress, TYPE, topicGoal } from "./taskModel.js";
 import { boardNow, needTasks, onTasks } from "./taskStore.js";
 import { openAgentMenu, openTools } from "./toolsView.js";
 import {
@@ -104,7 +104,7 @@ const menuBtn = button(
 	"Acciones de la conversación",
 );
 menuBtn.setAttribute("aria-haspopup", "menu");
-// «◆ objetivo · 1/5»: the goal this topic originated, on the task board (4B).
+// «◆ épica · 1/5»: the epic this topic originated, on the task board (4B).
 const goalPill = el("a", "ps-goal-pill");
 goalPill.hidden = true;
 goalPill.addEventListener("click", (e) => {
@@ -159,7 +159,9 @@ thread.onOpenTopic = (conversationId, messageId) => {
 thread.taskOf = (id) => {
 	const b = boardNow(pid);
 	const t = b?.tasks.get(id);
-	return t && b ? { title: t.title, goal: goalIds(b).has(id) } : null;
+	return t && b
+		? { title: t.title, goal: epicIds(b).has(id), kind: TYPE[t.type] ?? "Tarea" }
+		: null;
 };
 thread.onOpenTask = (id) => {
 	if (pid) navigateProject({ projectId: pid, page: "tasks", taskId: id });
@@ -424,17 +426,17 @@ function paintGoal(p: string, c: string): void {
 	const g = b && topicGoal(b, c);
 	goalPill.hidden = !g;
 	if (!b || !g) return;
-	const far = progress(b, childrenOf(b, g.id));
+	const far = progress(g);
 	const count = far.total ? `${far.done}/${far.total}` : "";
 	const said = JSON.stringify([g.id, g.title, count]);
 	if (goalPill.dataset.said === said) return;
 	goalPill.dataset.said = said;
 	goalPill.dataset.task = String(g.id);
 	goalPill.href = projectRouteHash({ projectId: p, page: "tasks", taskId: g.id });
-	goalPill.title = `Objetivo #${g.id} ${g.title}`;
+	goalPill.title = `Épica #${g.id} ${g.title}`;
 	goalPill.setAttribute(
 		"aria-label",
-		`Objetivo ${g.title}${count ? `, ${far.text}` : ""}: abrir en el tablero`,
+		`Épica ${g.title}${count ? `, ${count} terminadas` : ""}: abrir en el tablero`,
 	);
 	goalPill.replaceChildren("◆ ", el("span", "ps-goal-name", g.title));
 	if (count) goalPill.append(el("span", "ps-goal-sep", " · "), el("span", "ps-goal-count", count));

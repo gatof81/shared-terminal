@@ -26,6 +26,7 @@ import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
+import { closingWaits } from "./externalWaits.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
 import { usageJson } from "./usage.js";
 import { type Wait, waitReasons } from "./waitReason.js";
@@ -229,6 +230,8 @@ export interface MessageRow {
 	usage_json: string | null;
 	/** Times the person requeued it after an interruption (v43). */
 	requeues: number;
+	/** 1 = a notice (v46): an agent's request whose done result wakes no one (no reply). */
+	notice: number;
 }
 
 /**
@@ -272,7 +275,17 @@ export type AcpEvent =
 	/** The person saved a message, or unsaved it (acp/search.ts). */
 	| { type: "saved"; messageId: number; saved: boolean }
 	/** Deleted for good (#13): a topic, or one part of the Archive. The client reloads. */
-	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string };
+	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string }
+	/** An external wait changed (externalWaits.ts `waitView`). */
+	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
+	/** A project's automation changed: mode, repo or read state (externalWaits.ts `projectView`). */
+	| {
+			type: "automation";
+			projectId: string;
+			automation: string;
+			repo: string | null;
+			read: Record<string, unknown>;
+	  };
 
 /** A message as an agent's state names it: where it is (conversation, work). */
 export interface MessageRef {
@@ -583,10 +596,13 @@ export class AcpAgents {
 		name: string,
 		projectId: string | null,
 	): Promise<AgentRow | null> {
-		const r = await dbQuery<AgentRow>(
-			"UPDATE acp_agents SET project_id = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
-			[projectId, ownerUserId, name],
-		);
+		const write = () =>
+			dbQuery<AgentRow>(
+				"UPDATE acp_agents SET project_id = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
+				[projectId, ownerUserId, name],
+			);
+		// Moving cancels its open waits (v44 trigger): say so.
+		const r = await closingWaits(this, { ownerUserId, agentName: name }, write);
 		const row = r.results[0] ?? null;
 		if (row) {
 			this.byId.set(row.agent_id, row);
@@ -988,6 +1004,11 @@ export class AcpAgents {
 		team?: boolean;
 		/** The task it is part of (v29). */
 		taskId?: number | null;
+		/**
+		 * An agent's request that needs no answer (v46, `st send --notice`): run
+		 * as usual, its result stays on the row, but no reply wakes the sender.
+		 */
+		notice?: boolean;
 	}): Promise<{ message: MessageRow; replayed: boolean }> {
 		// An agent's (or Shared Terminal's) text, never the person's own post.
 		const body = m.from === "owner" ? m.body : await redactSecrets(m.ownerUserId, m.body);
@@ -1010,14 +1031,14 @@ export class AcpAgents {
 		// goal are under their budgets — checked in the INSERT, so concurrent
 		// sends cannot overshoot; v29's trigger counts it in the same statement.
 		const r = await dbQuery<MessageRow>(
-			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id)
-			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id, notice)
+			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?16
 			 WHERE ?13 IS NULL OR ?2 IN ('owner', 'system') OR (
 				(SELECT t.requests_used < COALESCE(t.requests_limit, ?14) FROM tasks t WHERE t.id = ?13 AND t.owner_user_id = ?1)
-				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.parent_id, t.id)
+				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1))
 			 RETURNING *`,
-			[...params, this.config.taskBudget, this.config.goalBudget],
+			[...params, this.config.taskBudget, this.config.goalBudget, m.notice ? 1 : 0],
 		);
 		if (r.results[0])
 			return { message: this.published(r.results[0]) as MessageRow, replayed: false };
@@ -1042,7 +1063,8 @@ export class AcpAgents {
 			p.context !== (m.context ?? null) ||
 			p.conversation_id !== (m.conversationId ?? null) ||
 			Boolean(p.team) !== Boolean(m.team) ||
-			p.task_id !== (m.taskId ?? null)
+			p.task_id !== (m.taskId ?? null) ||
+			Boolean(p.notice) !== Boolean(m.notice)
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };
@@ -1058,7 +1080,7 @@ export class AcpAgents {
 			t_limit: number | null;
 		}>(
 			`SELECT g.id AS goal, g.budget_used AS g_used, g.budget_limit AS g_limit, t.requests_used AS t_used, t.requests_limit AS t_limit
-			 FROM tasks t JOIN tasks g ON g.id = COALESCE(t.parent_id, t.id) WHERE t.id = ? AND t.owner_user_id = ?`,
+			 FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id) WHERE t.id = ? AND t.owner_user_id = ?`,
 			[taskId, ownerUserId],
 		);
 		const x = r.results[0];

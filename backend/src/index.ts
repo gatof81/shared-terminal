@@ -15,6 +15,7 @@ import { WebSocketServer } from "ws";
 import { AgentDisk } from "./acp/agentDisk.js";
 import { AgentSkills } from "./acp/agentSkills.js";
 import { AcpAgents, acpConfigFromEnv } from "./acp/agents.js";
+import { WaitReader } from "./acp/externalWaits.js";
 import { startAcpPush } from "./acp/push.js";
 import { SharedStore } from "./acp/shared.js";
 import { AcpWorks } from "./acp/works.js";
@@ -125,6 +126,8 @@ const docker = new DockerManager(sessions);
 const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT ?? "/var/shared-terminal/workspaces";
 // ACP agents (acp/agents.ts).
 const acpAgents = new AcpAgents(acpConfigFromEnv(WORKSPACE_ROOT, PORT), docker);
+// Stage 5B: reads GitHub state for the open external waits (acp/externalWaits.ts).
+const waitReader = new WaitReader(acpAgents);
 docker.setAgentHooks(acpAgents.hooks());
 // A runner held back during a creation bootstrap starts when it ends.
 onBootstrapReleased((sessionId) => {
@@ -463,6 +466,7 @@ async function start() {
 		await acpAgents.installRunnerFiles();
 		await acpAgents.ensureAllRunning();
 		acpAgents.startWatchdog();
+		waitReader.start();
 	} catch (err) {
 		logger.warn(`[server] ACP agents boot failed: ${(err as Error).message}`);
 	}
@@ -539,6 +543,7 @@ function shutdown() {
 	// path is about to close. Idempotent — `stop()` is safe to call
 	// even if `start()` never ran.
 	idleSweeper.stop();
+	waitReader.stop();
 	// #355 — same reason: stop the bell sweeper so a sweep can't fire a
 	// docker exec / database query / push mid-teardown. Null when push disabled
 	// (never started). PR #417 review SHOULD-FIX.

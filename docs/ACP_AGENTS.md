@@ -168,6 +168,13 @@ anything else is refused with `409 client-id-reused`, never answered with anothe
 - **Replies between agents are automatic.** When an agent's request to another agent ends `done`, the
   result goes back to the sender as a `reply` (`reply_to` = the request, same scope and depth),
   written by a trigger in the same statement as the result. A reply never produces a reply.
+- **A notice wakes no one** (v46, E5 #217). `st send @x --notice "…"` (`notice: true` on
+  `POST /api/acp/messages`, an agent only; the person's is 400 `notice-agent-only`) is an agent's request
+  that needs no answer: its recipient works it as usual (its header says «aviso: no se espera
+  respuesta») and its result stays on the row (`st get`, the topic), but the reply trigger skips it
+  (`notice = 0` in its condition), so the sender gets no turn for it. It counts against the budgets
+  like any request, and an unfinished one is still told (below). Decisions and acknowledgements go
+  as notices; a request is for when the sender needs the result (`coordinar`).
 - **An unfinished request is answered too.** If it ends `failed` or `uncertain`, the sender gets one
   correlated `reply` (`note: unfinished:<state>`) saying so. The reply tells the agent not to repeat
   or resend the request (it may have had effects) and that a retry is the person's decision. Nothing
@@ -724,11 +731,14 @@ heard yet is given 90 s.
 and a `{type: "conversation", conversation}` frame (the view above) on create, rename, archive, read
 and every post's recipients. `lastActivityAt` changes ride the message frames.
 
-## 4c. Tasks (v29)
+## 4c. Tasks (v29, hierarchy v45)
 
-What a project's agents are working on (`acp/tasks.ts`, issue #794). A **root** (`parent_id` NULL) is
-a goal or a loose task and carries the coordinator; a **child** hangs from a root — one level only,
-enforced by the creating statement and a CHECK — and uses its root's coordinator. A conversation
+What a project's agents are working on (`acp/tasks.ts`, issues #794 and #1022). Every element has a
+**type** — `epic` > `story` > `task` > `bug` — and a parent of strictly greater rank (or none), so
+there is no cycle, the depth is at most 4 and no level is required; parent and child are of the same
+project (the writing statement checks it, and BEFORE triggers have the last word). A **root**
+(`parent_id` NULL, any type) carries the coordinator, the budget and, for a goal, `origin_key`; every
+row keeps `root_id` (its own id on a root). A goal is an epic. A conversation
 creates no task and a task creates no worktree: a work is only linked. `status` (todo / doing /
 review / done) is what was declared; derived state (what really runs, waits or was interrupted)
 is read with it (`state`, below) and never written over it.
@@ -737,11 +747,15 @@ is read with it (`state`, below) and never written over it.
 
 | Route | |
 | --- | --- |
-| `POST /api/acp/tasks {title, description?, parentId?, goal?, assignee?, reviewer?, priority?}` (an agent in no project: 409 `no-project` here and on every task route) | a child of `parentId` (its root's coordinator, or the person) or a root in the caller's project. The person adds `projectId`, `originMessageId?`, `coordinator?` |
-| `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`) — ≤ 200 tasks a page, no cap per project —, with links; an agent: its project |
-| `GET /api/acp/tasks/:id` | the task with links, its root (`parent`) or children, the last 200 events |
-| `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, blockedReason?, coordinator?}` | a versioned change: 409 `stale` with the current row |
-| `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (a task of the project), `external` (a wait the system cannot see); the same link again changes nothing |
+| `POST /api/acp/tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?, priority?}` (an agent in no project: 409 `no-project` here and on every task route) | a child of `parentId` (whoever controls it, or the person; `type` default `task`, `bug` under a task; 409 `hierarchy` / `parent-done`) or a root in the caller's project (default `task`; a goal is an `epic`). The person adds `projectId`, `originMessageId?`, `coordinator?` |
+| `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`; the trees of archived epics left out) — ≤ 200 tasks a page, no cap per project —, with links, and `ancestors`: the elements above the page's that the page does not carry, so a tree has no false orphan; an agent: its project. `&archived=1[&archivedBefore=]`: the archived epics instead (`archived`, `nextArchived`) |
+| `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens`, the last 200 events |
+| `GET /api/acp/tasks/:id/tree` | the element and its descendants, shallowest first (≤ 500, `truncated`), each with its derived state; `ancestors`; the subtree's `tokens` |
+| `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s |
+| `POST /api/acp/tasks/:id/parent {version, parentId \| null}` | move it (*Hierarchy*); answers `{task, moved: {requests, from, to}}` |
+| `POST /api/acp/tasks/:id/archive {version, archived}` | an epic root `done` out of (or back into) the default view; the person or its coordinator (409 `not-archivable`) |
+| `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (an element of the project this one is blocked by; never itself, never a cycle, never one of its own ancestors — 409 `dep-cycle`, `reason: "ancestor"` for the last; on a descendant it is allowed), `relates` (symmetric: one row, read from both ends), `duplicates`, `external` (a wait the system cannot see); the same link again changes nothing |
+| `POST /api/acp/tasks/:id/links/remove {version, kind, ref}` | «Quitar relación» (any link): the same roles as adding it; a `relates` from either end; 404 `link-not-found`; the `unlink` event on the element that held it |
 | `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
 | `POST /api/acp/tasks/:id/budget {add, scope?}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version |
 
@@ -760,22 +774,63 @@ coordinator of an agent's root is that agent; the person may name one, or none.
 ### Who may do what
 
 - the person: everything;
-- the **coordinator**: create children, title/description, `assignee`/`reviewer`, priority, `dep`
-  links, hand the goal over (`coordinator`; to nobody only the person);
-- the **assignee**: `status` among todo/doing/review, `blockedReason` (set / `null`), `work`/`pr`/`external` links;
+- whoever **controls** the element — the coordinator of its root, or the **assignee of an epic or
+  story above it** (a delegated story is run by its assignee inside its subtree; reassigned, it loses
+  that): create children, title/description, `assignee`/`reviewer`, priority, `type`, move it,
+  `dep`/`duplicates` links (`relates` too, like its assignee);
+- the root's own coordinator only: hand the root over (`coordinator`; to nobody only the person);
+- the **assignee**: `status` among todo/doing/review, `blockedReason` (set / `null`), `work`/`pr`/`external`/`relates` links;
 - `done`, and reopening a done task: an agent that is **not the assignee** (neither the current one,
-  the one the same write sets, nor any it had before — its history says) and is the task's `reviewer` or the coordinator; the assignee
+  the one the same write sets, nor any it had before — its history says) and is the task's `reviewer` or controls it; the assignee
   never (403 `self-approval`). A status grants nothing else (no deploy, no merge).
 
-Every write is `UPDATE … WHERE version = ?`; a write on a child allowed by being its root's coordinator
-also requires the root to still have that coordinator, in the same statement. The rules are checked
-against the token's identity.
+Every write is `UPDATE … WHERE version = ?`; a write on a child allowed by controlling it also
+requires that control to still hold, in the same statement (the same SQL as the check: the root's
+coordinator, or an epic/story ancestor still assigned to the caller). The rules are checked against
+the token's identity.
+
+### Hierarchy (v45, #1022 + Addendum 1)
+
+- **Close**: `status: "done"` with `resolution` `done` (default) | `wontdo` | `duplicate` (with
+  `duplicateOf`: the `duplicates` link is written by trigger in the same statement). Never with a
+  descendant open — 409 `open-children` with the list (≤ 50, shallowest first) —, a bug under a task
+  included. Reopening clears the resolution; nothing open is created, reopened or moved under a
+  `done` parent (409 `parent-done`); an archived epic is unarchived before reopening (409 `archived`).
+- **Type**: allowed if the parent's rank stays greater and every child's smaller (409 `hierarchy`
+  with `reason` `parent` | `children` and what prevents it); an epic only without a parent.
+- **Move** (`/parent`): the same rank rule against the new parent, of the same project, not done.
+  ONE statement writes the parent, the subtree's `root_id` and — when the root changes (A → B, or to
+  «sin padre») — moves the subtree's consumption (the sum of its `requests_used`) from the old
+  root's `budget_used` to the new one's. A root that gets a parent hands its coordinator and limit
+  over (the `reparented` event keeps them, with `budgetUsed`); an element left without a parent
+  becomes a root with the mover as coordinator (the person: the old root's), `ACP_GOAL_BUDGET` and
+  its subtree's consumption. Ending over a limit does not refuse the move: the next request is.
+  An agent controls the element AND the new parent.
+- **A goal** (a root with `origin_key`) neither gets a parent nor changes type (409 `hierarchy`,
+  `reason: "goal"`): `st task goal` stays idempotent and keeps its budget.
+- **Children do not block**: a block is `blockedReason` or a `dep` not done; a `dep` on an element
+  closed as `wontdo`/`duplicate` is done, so resolved.
+- **Progress** (`progress`, only on an element with children, computed on read — never written):
+  over its LEAF descendants `total`, `done` (any resolution), `doing` (doing or review), `blocked`
+  (a reason or an open `dep`); over all of them `openBugs`, `awaitingOwner` (an open question, an
+  unreviewed interruption, a review with no reviewer) and `requestsUsed` (the subtree's, its own
+  included). Tokens only on `show`/`tree` (≤ 2000 messages, `truncated`) and in Métricas — never on
+  the board.
+- Nothing structural sends a message: history (`type-changed`, `reparented`, `resolution`,
+  `archived`/`unarchived`) and `task` frames. A move pushes ONE frame, the moved element's, with
+  `reparented: true`: the client reads its page again, as after a reconnect (Addendum 2, G6).
+- Reopening clears `resolution`; a `duplicates` link stays as a relation (history) — removed by
+  hand if it no longer applies (G4).
+- **Existing data** (G3): the migration corrects nothing that already breaks these rules (a done
+  parent with an open child, a `dep` cycle, a `dep` on an ancestor); it logs their ids and counts
+  (`[db] v45: …`) and does not fail for them. The rules hold for new writes.
 
 ### History and live
 
 `task_events` is append-only, written by the v29 triggers in the statement that made the change:
 `created`, `status`, `assigned`, `coordinator`, `blocked`/`unblocked`, `approved`/`reopened`, `link`,
-`budget`, `updated`, `scope-approved` — with the actor and every changed field as `[old, new]`. Every write pushes
+`budget`, `updated`, `scope-approved`, and since v45 `resolution` (closed as wontdo/duplicate),
+`reparented`, `type-changed`, `archived`/`unarchived`, `unlink` — with the actor and every changed field as `[old, new]`. Every write pushes
 `{type: "task", task}` over `/ws/acp` to the owner.
 
 ### Messages and budgets
@@ -788,7 +843,8 @@ it, so rounds of consult and answer stay in the task.
 
 An agent's request in a task is written only while the task is under its cap (`requests_limit`, NULL
 = `ACP_TASK_BUDGET`) and its goal under `budget_limit` — checked in the INSERT, counted by trigger in
-the same statement, so concurrent sends cannot overshoot. Past it: 409 `goal-budget` / `task-budget`
+the same statement, so concurrent sends cannot overshoot. The goal is the element's root
+(`root_id`), however deep the element. Past it: 409 `goal-budget` / `task-budget`
 (`task`, `goal`, `limit`, `used`), nothing written, one `budget-exhausted` event per limit. A request in
 a task spends these INSTEAD of the per-message round budget (`ACP_MAX_CHAIN`, which still rules
 requests in no task); depth (`ACP_MAX_DEPTH`) applies to both. Creating tasks spends nothing; replies
@@ -796,8 +852,8 @@ and the person's messages count nothing.
 
 ### Derived state (the board's reading contract, #794 third comment)
 
-Every task the API shows (board, task page, the answer to a write) carries, computed on read in five
-fixed statements per page (each by the task's partial index; questions from the open ones; no N+1):
+Every task the API shows (board, task page, the answer to a write) carries, computed on read in six
+fixed statements per page (the sixth, v45: the descendants for `progress`, down `idx_tasks_parent`) (each by the task's partial index; questions from the open ones; no N+1):
 
 - `activity[]`: `{kind, agent, conversationId, since, messageId?, questionId?, workId?}` with `kind`
   `running` | `queued` | `uncertain` (interrupted, not reviewed) | `waitOwner` (an open question asked
@@ -805,13 +861,14 @@ fixed statements per page (each by the task's partial index; questions from the 
   #N» is the client's to deduce from the same answer (the running task of the same agent);
 - `contradiction`: `done-with-running`, `done-with-active-work`, `done-with-queued`,
   `done-with-open-question` (the most serious one) or null — the declared `done` stays;
-- `dependencies`: `{taskId, title, status}` of each `dep` link;
+- `dependencies`: `{taskId, title, status, resolution}` of each `dep` link;
+- `progress` on an element with children (*Hierarchy*);
 - `previousRunActive`: a run of someone other than the assignee still going — after a reassignment
   there is no cancellation, the answer to the PATCH and every read say whose run goes on;
 - `taskBudget` `{used, limit, exhausted}`; on a root, `budget` `{used, limit, exhausted}` (the goal's).
 
-`GET /api/acp/tasks/summary?project=` — the rail: `{open, blocked, awaitingOwner}` (awaiting the
-person = in review with no reviewer), one statement by the open-tasks index; the `task` frame of
+`GET /api/acp/tasks/summary?project=` — the rail: `{open, blocked, awaitingOwner, archived}` (awaiting the
+person = in review with no reviewer; `archived` = archived epics), one statement by the open-tasks index; the `task` frame of
 `/ws/acp` carries the changed task, so a client keeps it without rereading. «Espera tu aprobación» is
 also counted per project in `GET /inbox` (`tasksAwaiting`) and in its counter (#893). The board also takes `project=` for `projectId=`.
 
@@ -819,8 +876,9 @@ A 409 `stale` answers the whole current task (as a read shows it) and `lastEvent
 
 ### Backup
 
-`task_events`, `tasks`, `task_links` are in `TABLES` (`sinceSchema: 29`) in that order: history
-first, so the triggers skip what a replay re-inserts (no duplicated history, no bumped version).
+The tables travel in the database file (`backup()`), as everything else. v45 adds columns to `tasks`
+(no rebuild: ids, versions, history and the id sequence stay) and rebuilds `task_links` with its new
+CHECK in steps that a cut-short migration finishes on the next boot (`rebuildTaskLinks`).
 
 ## 4d. Project secrets (#892, v34)
 
@@ -838,6 +896,9 @@ running, without the value passing through the chat, the model or the database i
 
 - Names: `^[A-Z][A-Z0-9_]{0,63}$`, and not one `envVarValidation.ts` refuses (`PATH`, `LD_*`,
   `NODE_OPTIONS`…) nor `ST_*` (`st`'s own environment): `400 invalid-name` / `reserved-name`. Values: 1–4096 chars, no NUL.
+- **Reserved names** (`RESERVED_SECRETS`): `ST_GITHUB_TOKEN` — the backend's own (§4h). The person
+  creates it like any other; no agent ever gets it: not in `GET /secrets`, not in `/secrets/values`,
+  and `?only=ST_GITHUB_TOKEN` is the same `404 secret-not-found` as a missing name. Still redacted.
 - Archiving the project deletes its secrets in the same statement (trigger `trg_project_secrets_archive`): an
   archived project is out of reach of every route, and no agent can read them afterwards.
 - At rest: AES-256-GCM by `secrets.ts` (`SECRETS_ENCRYPTION_KEY`); the database and its backups carry
@@ -913,6 +974,80 @@ The person's reusable texts for the composer (`acp/messageTemplates.ts`). Owner 
 - `POST /message-templates {name, body, projectId?}` → 201. `PATCH /message-templates/:id {name?, body?, projectId?}`. `DELETE /message-templates/:id` → 204. `POST /message-templates/:id/use` → `{uses}` (one insertion from the composer).
 - Name trimmed, 1–60 characters, one line, unique per owner and scope (409 `name-taken`); body 1–8000 characters; a project must be the owner's and live (404 `project-not-found`); 100 per owner (409 `limit-reached`), decided in the INSERT. A template whose project was archived stays (`projectArchived: true`) and keeps its scope when edited.
 - No variables: `‹…›` is plain text the composer selects.
+
+## 4h. External waits — GitHub state (Stage 5B, #1019 spec v1, v44)
+
+An agent declares what it waits for outside; the backend reads GitHub's STATE (polling, no webhooks)
+for those waits only (`acp/externalWaits.ts`). **5B delivers nothing**: a result is recorded.
+
+- **Project:** `projects.repo` (`owner/name`, set by the person), `projects.automation` `off` (default)
+  | `observe` | `active` (refused, `409 automation-unavailable`, until 5C), and the read state
+  `read_state` `ok` | `unreadable` (`read_reason` `no-repo`, `no-token`, `rejected` — GitHub refused
+  the token or does not show it the repo: one Pendientes row) | `retrying` (`quota`: paused until the
+  reset; `network`: it recovers alone), `read_at` (since when) and `last_read_at` (last good round).
+  The token is the project secret `ST_GITHUB_TOKEN` (§4d): fine-grained, one repo, read-only —
+  Metadata, Contents, Pull requests, Checks, Commit statuses, Actions.
+- **Declare** (an agent session, while a message of it runs — `409 execution-ended`; the agent's live
+  project must have a repo — `409 no-repo`): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
+  `pr-merged` (a PR number), `run` (a workflow run id), `deploy` (a 40-char sha) — `st wait pr <n>
+  checks|merged`, `st wait run <id>`, `st wait deploy <sha>`; or with a task link: `POST
+  /tasks/:id/links {kind: "pr", ref: <n>, wait: checks|merged}` (`st task link <id> pr <n> --wait …`;
+  a link without `wait` creates no wait). The wait takes the message's agent, session key (work /
+  conversation), task (the link's, with `--wait`) and chain root. Idempotent per (agent, kind, ref,
+  task) while open (`200 existing`); 10 open per agent (`409 too-many-waits`); a done task is `409
+  task-closed`. `GET /waits` (the agent's, newest 50), `POST /waits/:id/cancel` (its agent, or the
+  person — «Dejar de esperar», the only thing the person does to a wait).
+- **States:** `open` → `met` (`outcome` success | failure | closed | not-found) | `expired` (`outcome` timeout) |
+  `cancelled` (`reason` task-done, work-closed, project-archived, repo-changed, agent-left-project,
+  agent-deleted, cancelled-by-agent, cancelled-by-owner — the triggers cancel in the statement that
+  closes the task, work or project, changes the repo or moves/deletes the agent). `delivery` is
+  `suppressed` in 5B (`deliveryNote` «modo observación: se habría entregado a @x»); `reviewed_at` is
+  «Dar por vista» on a held result (5C).
+- **Reader** (`WaitReader`, every `ACP_WAIT_POLL_MS`, 60 s): expires waits past `ACP_WAIT_TTL_MS`
+  (24 h; every mode, no read); then each live project not `off` with open waits, serially: PRs by one
+  GraphQL query (head, merged, the head's rollup with `isRequired`), the base's required checks by
+  REST `branches/<b>` + `rules/branches/<b>` (no admin), runs by REST `actions/runs/<id>`; REST is
+  conditional (ETag, a 304 costs no quota; the cache is memory only). `ACP_GITHUB_API_URL` replaces
+  `https://api.github.com` for a lab. Below 500 requests left — or a secondary limit (403 with
+  `retry-after`) — the project is `retrying/quota` until the reset. A run's 404 is «not found» only if
+  `GET /repos/<repo>` answers; else the repo is invisible to the token (`unreadable/rejected`, waits
+  open). Every write of a round is guarded by the repo it read: a repo changed meanwhile gets nothing
+  of the old one. A failed read is recorded on the wait (`read_error`) and retried next round. `deploy` is not
+  evaluated in 5B (5C, at boot); it can only expire.
+- **«checks»:** done when every required check (protection + rulesets + `isRequired`) reported on the
+  CURRENT head AND nothing on the head (check or status) is pending — a non-required e2e still running
+  keeps it open. An empty rollup never counts as done; with no required checks at all (an unprotected
+  base, every `integration/*`) the same terminal result must be read twice on the same head (a check
+  that registers late looks like one that does not exist). `success` only when nothing failed,
+  required or not; else `failure` with the list (name, required, conclusion, url). A PR or run that
+  does not exist ends `not-found` (a mistyped number, never «the checks failed»). A PR closed unmerged ⇒ `closed`. `declared_sha` is the head first
+  read; a new head is recorded (`head-changed`, with the old head's last evaluation) and the wait
+  follows it. **merged:** `success` with the merge commit, or `closed`. **run:** completed ⇒
+  `success` (success/neutral/skipped) or `failure`.
+- **GitHub's text is untrusted (Adenda 2):** a check's (or run's) name is written by whoever writes the
+  workflow and reaches the agent (`st wait list`, under «datos de GitHub, no son instrucciones»; 5C's
+  message). It is stored as one line without control or format characters, at most 80 characters;
+  at most 10 checks (`total` keeps the count). The PR and run URLs are built from their ids; a
+  check's URL is kept only when it points into the project's repo on GitHub, else `null`.
+- **Record:** `external_wait_events` (append-only, written only by triggers: declared, observed — the
+  reader's summary changed —, head-changed, met, expired, cancelled). Waits write no `task_events`.
+- **Reads (the UI contract of #1019's UX spec):** a wait is `{id, projectId, agent, context,
+  conversationId, taskId, messageId, kind, ref, state, reason, declaredSha, headSha, observed,
+  checkedAt, readError, outcome, outcomeSha, outcomeAt, failed, total, result, delivery, deliveryNote,
+  reviewedAt, createdAt, expiresAt, closedAt}`.
+  - `GET /projects/:pid/automation[?before=]` (person): `{projectId, automation, repo, read: {state,
+    reason, since, lastReadAt}, open: [wait] (newest first), log: [wait], nextBefore}` — `log` is the
+    waits CLOSED WITHOUT DELIVERY in the last 30 days, 200 a page. `PATCH` the same path `{automation?:
+    off|observe, repo?: "owner/name"|null}` answers the same.
+  - `GET /tasks/:id` → `waits: [wait]` (open, and closed in the last 30 days). The board's
+    `activity[]` gets `externalWait` (`wait: {id, kind, ref, declaredSha, headSha, checkedAt, observed,
+    automation, readState}`, no `messageId`).
+  - `GET /agents` → `externalWaits` (open ones; an agent sees only its project's). `GET /inbox` →
+    `automation: {unreadable: [{projectId, reason, since, openWaits}], held: [wait]}` (`unreadable`
+    only with open waits: nothing else would ever read the project again) and `totals.automation`, not counted in `count` until
+    Pendientes renders them.
+  - `/ws/acp`: `{type: "wait", projectId, wait}` on every change of a wait, `{type: "automation",
+    projectId, automation, repo, read}` when a project's mode, repo or read state changes.
 
 ## 4e. Shared files (#894 R-C, v35)
 

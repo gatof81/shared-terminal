@@ -50,11 +50,16 @@ test.describe("message templates", () => {
 		]);
 		// The button menu's groups and headings: this project's, then the rest.
 		await expect(list.getByRole("group")).toHaveCount(2);
-		await expect(list.getByRole("group", { name: "Educación HZ" }).getByRole("option")).toHaveCount(1);
+		await expect(list.getByRole("group", { name: "Educación HZ" }).getByRole("option")).toHaveCount(
+			1,
+		);
 		await expect(
 			list.getByRole("group", { name: "Todos los proyectos" }).getByRole("option"),
 		).toHaveCount(2);
-		await expect(list.locator(".acp-slash-head")).toHaveText(["Educación HZ", "Todos los proyectos"]);
+		await expect(list.locator(".acp-slash-head")).toHaveText([
+			"Educación HZ",
+			"Todos los proyectos",
+		]);
 		// A11Y-13: a textbox that offers a list, the active option named.
 		await expect(input).toHaveAttribute("aria-autocomplete", "list");
 		await expect(input).toHaveAttribute("aria-controls", (await list.getAttribute("id"))!);

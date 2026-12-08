@@ -244,8 +244,17 @@ describe("ACP invariants", () => {
 		);
 		const id = (...a: unknown[]) =>
 			(task.get(OWNER, ...(a as Array<string | number | null>)) as { id: number }).id;
+		// 5E (v45) ranks the hierarchy: a parent is of a greater type than its
+		// children. Before v45 there is no type and any parent will do.
+		const typed = t.db
+			.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'type'")
+			.all().length;
+		const as = (tid: number, type: "epic" | "story") => {
+			if (typed) t.db.prepare("UPDATE tasks SET type = ? WHERE id = ?").run(type, tid);
+			return tid;
+		};
 		// A goal 'doing' whose child has a live message: alive (no finding).
-		const goal = id(null, "doing", null, 0, 0, ago(600));
+		const goal = as(id(null, "doing", null, 0, 0, ago(600)), "story");
 		const child = id(goal, "todo", null, 0, 0, ago(600));
 		msg({ to_id: "ana", from_id: "beto", state: "pending", task_id: child });
 		// 'doing' with nothing behind it.
@@ -262,8 +271,8 @@ describe("ACP invariants", () => {
 		const busy = id(null, "done", null, 0, 0, ago(10));
 		msg({ to_id: "ana", state: "pending", task_id: busy });
 		// Several levels (5E): a grandchild's live message keeps its root alive.
-		const deep = id(null, "doing", null, 0, 0, ago(600));
-		const mid = id(deep, "todo", null, 0, 0, ago(600));
+		const deep = as(id(null, "doing", null, 0, 0, ago(600)), "epic");
+		const mid = as(id(deep, "todo", null, 0, 0, ago(600)), "story");
 		const leaf = id(mid, "todo", null, 0, 0, ago(600));
 		msg({ to_id: "ana", state: "pending", task_id: leaf });
 		// A root whose budget_used is not its subtree's requests_used (written by hand).

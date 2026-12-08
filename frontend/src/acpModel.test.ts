@@ -42,6 +42,7 @@ import {
 	upsert,
 } from "./acpModel.js";
 import type { AcpActivity, AcpMessage, AcpWait } from "./api.js";
+import { wait } from "./waitModel.testutil.js";
 
 const msg = (id: number, over: Partial<AcpMessage> = {}): AcpMessage => ({
 	id,
@@ -353,6 +354,17 @@ describe("teamState (the seven words)", () => {
 	};
 	it("is available with nothing to do", () => {
 		expect(teamState({}, ctx).label).toBe("disponible");
+	});
+	it("waits for GitHub like it waits for an agent (5B), behind work and questions", () => {
+		const gh = {
+			externalWaits: [wait(1), wait(2, { kind: "run", ref: "9", conversationId: "c1" })],
+		};
+		expect(teamState(gh, ctx)).toEqual({ label: "esperando GitHub · corrida 9", tone: "idle" });
+		expect(teamState({ externalWaits: [wait(1)] }, ctx).label).toBe("esperando GitHub · PR #412");
+		expect(teamState({ ...gh, waitingInput: true }, ctx).label).toBe("espera tu decisión");
+		expect(
+			teamState({ ...gh, runningIn: [{ id: 1, conversationId: "c1", work: null }] }, ctx).label,
+		).toBe("trabajando aquí");
 	});
 	it("works here, or is busy in another topic by its title", () => {
 		expect(teamState({ runningIn: [{ id: 1, conversationId: "c1", work: null }] }, ctx).label).toBe(

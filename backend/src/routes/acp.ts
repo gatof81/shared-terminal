@@ -47,11 +47,13 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
+import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
 	cleanSecretName,
 	ProjectSecrets,
+	RESERVED_SECRETS,
 	redactDeep,
 	redactorFor,
 	SecretError,
@@ -177,6 +179,7 @@ export function buildAcpRouter(
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
+	const waits = new ExternalWaits(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
 	const search = new AcpSearch(acp);
@@ -276,7 +279,12 @@ export function buildAcpRouter(
 	const refuse = (res: Response, err: unknown) => {
 		if (err instanceof ConversationError)
 			return void res.status(err.status).json({ error: err.code, ...err.detail });
-		if (!(err instanceof WorkError) && !(err instanceof TaskError) && !(err instanceof SecretError))
+		if (
+			!(err instanceof WorkError) &&
+			!(err instanceof TaskError) &&
+			!(err instanceof SecretError) &&
+			!(err instanceof WaitError)
+		)
 			throw err;
 		res.status(err.status).json({ error: err.code, ...err.detail });
 	};
@@ -292,7 +300,12 @@ export function buildAcpRouter(
 	/** A message an agent may read: to it or from it, during its life (#209). */
 	const agentsMessage = (agent: AgentRow, msg: MessageRow) =>
 		(msg.to_id === agent.name || msg.from_id === agent.name) && ofAgentLife(agent, msg);
-	const agentView = (a: AgentRow, loads: Map<string, AgentLoad>) => ({
+	const agentView = (
+		a: AgentRow,
+		loads: Map<string, AgentLoad>,
+		open: Map<string, unknown[]> = new Map(),
+	) => ({
+		externalWaits: open.get(a.name) ?? [],
 		waitingInput: Boolean(loads.get(a.name)?.questions.length),
 		questions: loads.get(a.name)?.questions ?? [],
 		runningIn: loads.get(a.name)?.runningIn ?? [],
@@ -345,8 +358,14 @@ export function buildAcpRouter(
 		wrap(async (_req, res) => {
 			const c = caller(res);
 			const owner = ownerOf(c);
-			const [rows, loads] = await Promise.all([acp.list(owner), acp.loads(owner)]);
-			if (c.kind === "owner") return void res.json(rows.map((a) => agentView(a, loads)));
+			const [rows, loads, open] = await Promise.all([
+				acp.list(owner),
+				acp.loads(owner),
+				// An agent sees only its own project's waits: PR numbers and check
+				// names of another project's repo are not its business.
+				waits.openByAgent(owner, c.kind === "agent" ? acp.current(c.agent).project_id : undefined),
+			]);
+			if (c.kind === "owner") return void res.json(rows.map((a) => agentView(a, loads, open)));
 			// An agent sees itself and its project's agents whole; of the rest only
 			// who they are and where (what `st agents` prints), never their queue,
 			// sessions or questions (#209).
@@ -354,7 +373,7 @@ export function buildAcpRouter(
 			res.json(
 				rows.map((a) =>
 					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
-						? agentView(a, loads)
+						? agentView(a, loads, open)
 						: { name: a.name, projectId: a.project_id ?? null },
 				),
 			);
@@ -391,6 +410,7 @@ export function buildAcpRouter(
 				team,
 				task,
 				attachments,
+				notice,
 				context: freeContext,
 			} = (req.body ?? {}) as Record<string, unknown>;
 			// The free `context` is gone (v26): a caller still sending it meant an
@@ -418,6 +438,12 @@ export function buildAcpRouter(
 			const isTeam = team === true;
 			if (team !== undefined && team !== null && typeof team !== "boolean")
 				return void res.status(400).json({ error: "bad-team" });
+			// A notice (v44, `st send --notice`): an agent's request that needs no
+			// answer. The person's messages have no reply to drop.
+			if (notice !== undefined && notice !== null && typeof notice !== "boolean")
+				return void res.status(400).json({ error: "bad-notice" });
+			if (notice === true && c.kind !== "agent")
+				return void res.status(400).json({ error: "notice-agent-only" });
 			const hasConv = conversationId !== undefined && conversationId !== null;
 			const many = Array.isArray(to) || isTeam;
 			if (c.kind === "agent" && (hasConv || many))
@@ -606,6 +632,7 @@ export function buildAcpRouter(
 						conversationId: convId,
 						team: isTeam,
 						taskId,
+						notice: notice === true,
 					})
 					.catch((err: unknown) => {
 						if (err instanceof ClientIdConflictError || err instanceof BudgetError) return err;
@@ -733,7 +760,13 @@ export function buildAcpRouter(
 			const found = await ownWork(req, res);
 			if (!found) return;
 			try {
-				res.json(workView({ ...(await works.close(found.w)), agent: found.agent.name }));
+				// Closing cancels the work's open waits (v44 trigger): say so.
+				const closed = await closingWaits(
+					acp,
+					{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
+					() => works.close(found.w),
+				);
+				res.json(workView({ ...closed, agent: found.agent.name }));
 			} catch (err) {
 				refuse(res, err);
 			}
@@ -801,7 +834,7 @@ export function buildAcpRouter(
 			}
 		});
 
-	// POST /tasks {title, description?, parentId?, goal?, assignee?, reviewer?,
+	// POST /tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?,
 	// priority?; the person: projectId, originMessageId?, coordinator?} — a goal
 	// already created for the same request of the person answers 200 with it
 	// (`existing: true`) and its coordinator.
@@ -813,7 +846,8 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// GET /tasks?project=&openAfter=&doneBefore= (or projectId=) — the board (an agent: its project).
+	// GET /tasks?project=&openAfter=&doneBefore= (or projectId=) — the board (an agent: its project);
+	// &archived=1[&archivedBefore=] — the archived epics.
 	router.get(
 		"/tasks",
 		taskRoute(async (owner, actor, req, res) => {
@@ -821,7 +855,7 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// GET /tasks/summary?project= — the rail: {open, blocked, awaitingOwner}.
+	// GET /tasks/summary?project= — the rail: {open, blocked, awaitingOwner, archived}.
 	router.get(
 		"/tasks/summary",
 		taskRoute(async (owner, actor, req, res) => {
@@ -836,8 +870,17 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// GET /tasks/:id/tree — the element's subtree (acp/tasks.ts tree).
+	router.get(
+		"/tasks/:id/tree",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.tree(owner, actor, req.params.id));
+		}),
+	);
+
 	// PATCH /tasks/:id {version, title?, description?, assignee?, reviewer?,
-	// priority?, status?, blockedReason?, coordinator?} — 409 stale with the row.
+	// priority?, status?, resolution?, duplicateOf?, type?, blockedReason?,
+	// coordinator?} — 409 stale with the row; hierarchy / open-children / parent-done.
 	router.patch(
 		"/tasks/:id",
 		taskRoute(async (owner, actor, req, res) => {
@@ -845,11 +888,105 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// POST /tasks/:id/links {version, kind: work|pr|dep|external, ref}
+	// POST /tasks/:id/parent {version, parentId | null} — move it (acp/tasks.ts reparent).
+	router.post(
+		"/tasks/:id/parent",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.reparent(owner, actor, req.params.id, req.body));
+		}),
+	);
+
+	// POST /tasks/:id/archive {version, archived} — an epic done in or out of the default view.
+	router.post(
+		"/tasks/:id/archive",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.archive(owner, actor, req.params.id, req.body));
+		}),
+	);
+
+	// POST /tasks/:id/links {version, kind: work|pr|dep|external|relates|duplicates, ref, wait?: checks|merged}
+	// — `wait` (an agent, on a `pr` link with a number): also declares that
+	// external wait for this task (st task link … --wait). The wait's
+	// preconditions are checked before the link is written; a wait refused after
+	// it answers the refusal with `linked: true`.
 	router.post(
 		"/tasks/:id/links",
 		taskRoute(async (owner, actor, req, res) => {
-			res.json(await tasks.view(owner, await tasks.link(owner, actor, req.params.id, req.body)));
+			const b = (req.body ?? {}) as { kind?: unknown; ref?: unknown; wait?: unknown };
+			if (b.wait === undefined) {
+				res.json(await tasks.view(owner, await tasks.link(owner, actor, req.params.id, req.body)));
+				return;
+			}
+			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
+			if (b.kind !== "pr" || (b.wait !== "checks" && b.wait !== "merged"))
+				return void res.status(400).json({ error: "bad-wait", allowed: ["checks", "merged"] });
+			const running = await acp.runningIn(actor.agent, actor.key);
+			if (!running) return void res.status(409).json({ error: "execution-ended" });
+			const t = await tasks.link(owner, actor, req.params.id, req.body);
+			try {
+				const w = await waits.declare(
+					actor.agent,
+					running,
+					{ kind: `pr-${b.wait}`, ref: b.ref },
+					t.id,
+				);
+				res.json({
+					...(await tasks.view(owner, t)),
+					wait: waitView(w.wait),
+					waitExisting: w.existing,
+					waitDelivers: w.delivers,
+				});
+			} catch (err) {
+				if (!(err instanceof WaitError)) throw err;
+				res.status(err.status).json({ error: err.code, ...err.detail, linked: true });
+			}
+		}),
+	);
+
+	// ── External waits (#1019 spec v1, acp/externalWaits.ts) ─────────────
+	// POST /waits {kind: pr-checks|pr-merged|run|deploy, ref} — an agent, while a
+	// message of this session runs; the wait takes that message's key, task and root.
+	router.post(
+		"/waits",
+		taskRoute(async (_owner, actor, req, res) => {
+			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
+			const running = await acp.runningIn(actor.agent, actor.key);
+			if (!running) return void res.status(409).json({ error: "execution-ended" });
+			const r = await waits.declare(actor.agent, running, req.body ?? {});
+			res
+				.status(r.existing ? 200 : 201)
+				.json({ ...waitView(r.wait), existing: r.existing, delivers: r.delivers });
+		}),
+	);
+	// GET /waits — the agent's own waits, newest first.
+	router.get(
+		"/waits",
+		taskRoute(async (_owner, actor, _req, res) => {
+			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
+			res.json((await waits.ofAgent(actor.agent)).map(waitView));
+		}),
+	);
+	// POST /waits/:id/cancel — its agent, or the person (the only thing the person does to a wait).
+	router.post(
+		"/waits/:id/cancel",
+		taskRoute(async (owner, actor, req, res) => {
+			const id = Number(req.params.id);
+			if (!Number.isSafeInteger(id) || id < 1)
+				return void res.status(404).json({ error: "wait-not-found" });
+			const w = await waits.cancel(
+				owner,
+				actor.kind === "owner" ? "owner" : { agentId: actor.agent.agent_id },
+				id,
+			);
+			res.json(waitView(w));
+		}),
+	);
+
+	// POST /tasks/:id/links/remove {version, kind, ref} — «Quitar relación» (acp/tasks.ts unlink).
+	router.post(
+		"/tasks/:id/links/remove",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.view(owner, await tasks.unlink(owner, actor, req.params.id, req.body)));
 		}),
 	);
 
@@ -1300,6 +1437,23 @@ export function buildAcpRouter(
 				refuse(res, err);
 			}
 		});
+	// GET /projects/:pid/automation[?before=] — mode, repo, read state, open waits, record page.
+	router.get(
+		"/projects/:pid/automation",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await waits.automation(owner, req.params.pid, beforeOf(req)));
+		}),
+	);
+	// PATCH /projects/:pid/automation {automation?: off|observe, repo?: "owner/name"|null}
+	router.patch(
+		"/projects/:pid/automation",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await waits.setAutomation(owner, req.params.pid, req.body));
+		}),
+	);
+
 	router.get(
 		"/projects/:pid/secrets",
 		secretRoute(async (owner, req, res) => {
@@ -1419,7 +1573,11 @@ export function buildAcpRouter(
 		wrap(async (_req, res) => {
 			const a = await agentSecrets(res);
 			if (!a) return;
-			res.json((await secrets.list(a.owner, a.projectId)).map((s) => s.name));
+			res.json(
+				(await secrets.list(a.owner, a.projectId))
+					.map((s) => s.name)
+					.filter((n) => !RESERVED_SECRETS.has(n)),
+			);
 		}),
 	);
 	// GET /secrets/values[?only=A,B] — the values (st secret run). One log line
@@ -1852,7 +2010,20 @@ export function buildAcpRouter(
 	router.get(
 		"/inbox",
 		conversationRoute(async (owner, _req, res) => {
-			res.json(await conversations.inbox(owner));
+			const [inbox, automation] = await Promise.all([
+				conversations.inbox(owner),
+				waits.inbox(owner),
+			]);
+			// Not in `count` yet: Pendientes renders these rows with the frontend
+			// release of 5B; until then the badge counts only what it shows.
+			res.json({
+				...inbox,
+				automation,
+				totals: {
+					...inbox.totals,
+					automation: automation.unreadable.length + automation.held.length,
+				},
+			});
 		}),
 	);
 
