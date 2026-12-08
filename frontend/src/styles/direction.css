@@ -1,0 +1,61 @@
+/* ── Prototipo B «Capas» (estudio minimalista, owner #5843) ─────────
+   Sin líneas de estructura: los bloques se separan por tono y por aire.
+   Cuatro escalones de gris (fondo 1 → superficie → elevado → control),
+   radios más grandes, más espacio entre turnos y filas. Una sola línea
+   sobrevive: el borde de los campos de texto, a 3.8:1 (WCAG 1.4.11).
+   Conserva acento azul, verde de acción y tono del agente. NO es para mergear. */
+:root {
+  --c-bg: #101216;
+  --c-surface: #171a1f;
+  --c-surface-2: #1f232a;
+  --c-raised: #262b33;
+  --c-border: #6e7782;
+  --c-border-soft: transparent;
+  --c-muted: #a3acb7;
+  --c-user-bg: #1b2638;
+  --c-user-border: transparent;
+  --radius-xs: 6px;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+}
+/* Estructura por tono: barras y paneles en superficie, sin bordes */
+header, #sidebar, #sidebar-header, .rail-head, .rail-foot, .rail-pages, .ps-topic-head,
+.acp-chat-composer, .acp-inbox-head, .rail-section + .rail-section, .tb-col-h, .tb-colheads,
+.ov-group-head, .ov-row + .ov-row, .acp-ib-item { border-color: transparent !important; }
+header { background: var(--c-bg); }
+#sidebar, .rail-body { background: var(--c-surface); }
+/* Botones: tono, sin borde */
+.btn { border-color: transparent; background: var(--c-surface-2); }
+.btn:hover:not(:disabled) { background: var(--c-raised); }
+.btn.primary { background: var(--c-ok-bg); }
+#sidebar-toggle, #user-menu-btn { border-color: transparent; }
+/* Hilo: burbujas por tono, más aire entre turnos */
+.acp-chat-thread { gap: 28px; padding-top: 20px; }
+.acp-in { background: var(--c-surface); border: 0; }
+.acp-voice { border-left: 0; }
+.acp-out { background: var(--c-user-bg); }
+.acp-nested { background: var(--c-bg); border: 0; }
+.acp-chat-field { background: var(--c-surface-2); border-color: var(--c-border); border-radius: var(--radius-l); }
+.acp-chat-composer { background: var(--c-bg); }
+.acp-chip { border-color: transparent; background: var(--c-surface-2); }
+/* Encabezados: minúscula */
+.tb-col-h, .tb-group-h, .ov-section-title, .acp-inbox-sec, .search-group-name,
+.pset-section, .pset-h, .tools-field-label, .mx-days-cap, .admin-stat-card h4, .tb-sec-h, .acp-set-sub, h3.acp-inbox-proj, .acp-review-reco-head {
+  text-transform: none !important; letter-spacing: 0 !important; font-size: var(--fs-m) !important; color: var(--c-text) !important; font-weight: 600 !important;
+}
+/* Tablero: tarjetas elevadas sin borde; carril como banda de superficie */
+.tb-card { background: var(--c-surface-2); border-color: transparent; padding: 14px 14px 12px; }
+.tb-lane-h { background: transparent; border: 0; padding-left: 4px; }
+.tb-lane { margin-top: 28px; }
+.tb-wait { background: color-mix(in srgb, var(--c-warn) 7%, var(--c-surface)); border: 0; padding: 8px 18px 10px; }
+.tb-wait-row { border-top-color: transparent; }
+.tb-title, .tb-wait-task { font-weight: 500; }
+/* Resumen: filas en bloques de superficie */
+.ov-group { background: var(--c-surface); border-radius: var(--radius-l); padding: 8px 16px; }
+.ov-waits.is-some { border: 0; }
+.rail-page[aria-current="page"], .rail-row[aria-current="page"], .project-row[aria-current="page"],
+.sidebar-tree .session-list-grouped .session-item.active { background: var(--c-raised); }
+.rail-page-icon svg { background: transparent; }
+.sgroup-rows { border-left-color: transparent; }
+.acp-out .btn { background: var(--c-raised); }
