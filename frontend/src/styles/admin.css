@@ -148,15 +148,20 @@
 .admin-stat-row {
   display: flex;
   justify-content: space-between;
+  /* A long value («6 (con estadísticas: 6/6)») would touch its key. */
+  gap: var(--s-2);
   font-size: var(--fs-xs);
 }
 .admin-stat-key {
   color: var(--c-text-2);
+  /* The value wraps, not the key («CPU en / uso»). */
+  flex-shrink: 0;
 }
 /* A value is read, not followed: the text colour (the accent is for links
    and selection, #174). */
 .admin-stat-value {
   color: var(--c-text);
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .admin-section-title {
