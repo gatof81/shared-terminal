@@ -162,6 +162,65 @@ test.describe("shared files in a topic", () => {
 		await expect(frame).toHaveAttribute("data-state", "ok");
 	});
 
+	test("a long name never widens the thread: a card in a list item and in a person's group (#225)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		// The owner's case: a link text with a dot that is not an extension.
+		const sentence = "request.txt R33 (R-5A) 20261207T210505Z-767fc034e9fd";
+		const long = "informe-de-la-etapa-5-sin-espacios-20261207T210505Z-767fc034e9fd-v43.txt";
+		const file = (name: string) =>
+			backend.addShared({
+				name,
+				mime: "text/plain",
+				content: Buffer.from("x"),
+				author: "dev",
+				conversationId: CONV_IDS.backend,
+			});
+		const a = file(sentence);
+		const b = file(long);
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: `@dev el pedido\n\n[${long}](shared:${b.id})`,
+			state: "done",
+			result_text: `Listo:\n\n- [${sentence}](shared:${a.id})\n- [${long}](shared:${b.id})`,
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			client_id: "shared-long",
+			finished_at: new Date().toISOString(),
+		});
+		await app.login("alice");
+		await openTopic(page);
+		const item = page.locator(`${THREAD} article`, { hasText: "Listo:" });
+		const cards = item.locator("li .shared-card");
+		await expect(cards.locator(".shared-card-type")).toHaveText(["ARCHIVO", "TXT"]);
+		await expect(cards.locator(".shared-card-name")).toHaveText([sentence, long]);
+		const post = page.locator(`${THREAD} .acp-post`, { hasText: "el pedido" });
+		const all = [cards.nth(0), cards.nth(1), post.locator(".md-media-group .shared-card")];
+		for (const w of app.mobile ? [320, 390] : [1280]) {
+			await page.setViewportSize({ width: w, height: 800 });
+			const t = page.locator(THREAD);
+			await expect
+				.poll(() => t.evaluate((e) => e.scrollWidth - e.clientWidth), { message: `thread at ${w}` })
+				.toBeLessThanOrEqual(0);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(w);
+			for (const card of all) {
+				await card.scrollIntoViewIfNeeded();
+				const [box, type, name] = await Promise.all([
+					card.boundingBox(),
+					card.locator(".shared-card-type").boundingBox(),
+					card.locator(".shared-card-name").boundingBox(),
+				]);
+				// The chip stays a chip; the name gets the rest of the card's width.
+				expect(type!.width).toBeLessThanOrEqual(96.5);
+				expect(name!.x + name!.width).toBeLessThanOrEqual(box!.x + box!.width + 0.5);
+				expect(name!.width).toBeGreaterThan(box!.width / 2);
+			}
+		}
+	});
+
 	test("viewers send nothing to a terminal", async ({ app, backend, page }) => {
 		seed(backend);
 		await app.login("alice");

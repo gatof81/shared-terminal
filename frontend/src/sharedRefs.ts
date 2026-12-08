@@ -131,9 +131,15 @@ const KIND_BY_EXT = new Map<string, SharedKind>([
 	["zip", "zip"],
 ]);
 
+/**
+ * The extension: 1–8 letters or digits after the last dot, up to the end.
+ * A reference's text is free (`[request.txt R33 (R-5A) 2026…](shared:254)`):
+ * whatever follows a dot is not an extension unless it looks like one, or the
+ * card's type chip would carry the whole sentence (#225). None ⇒ "".
+ */
 export function extOf(name: string): string {
-	const dot = name.lastIndexOf(".");
-	return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+	const m = /^.+\.([A-Za-z0-9]{1,8})$/.exec(name);
+	return m ? (m[1] as string).toLowerCase() : "";
 }
 
 export function kindOf(name: string, mime?: string): SharedKind {
