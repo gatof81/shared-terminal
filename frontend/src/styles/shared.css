@@ -177,10 +177,14 @@
 }
 
 /* A file that is not an image. */
+/* Chip and name on the first row, the buttons on a row of their own across
+   the whole card: in a narrow column (a list's indent, a phone at 125 %)
+   they never leave the card nor squeeze the name (#225). */
 .shared-card {
-	display: flex;
-	gap: 0.75rem;
-	align-items: flex-start;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0.5rem 0.75rem;
+	align-items: start;
 	box-sizing: border-box;
 	width: 28rem;
 	max-width: 100%;
@@ -193,9 +197,11 @@
 .md-media-group .shared-card {
 	margin: 0;
 }
+/* One fixed width, so consecutive cards' names line up; the label clips. */
 .shared-card-type {
-	flex: none;
-	min-width: 2.75rem;
+	box-sizing: border-box;
+	width: 5rem;
+	overflow: hidden;
 	padding: 0.25rem 0.375rem;
 	border-radius: 4px;
 	background: var(--c-bg);
@@ -204,18 +210,14 @@
 	font-weight: 600;
 	text-align: center;
 }
-.shared-card-main {
-	min-width: 0;
-	display: flex;
-	flex-direction: column;
-	gap: 0.5rem;
-}
 .shared-card-name {
 	color: var(--c-text);
 	font-size: var(--fs-m, 0.9375rem);
 	overflow-wrap: anywhere;
 }
 .shared-card-acts {
+	grid-column: 1 / -1;
+	min-width: 0;
 	display: flex;
 	flex-wrap: wrap;
 	gap: 0.5rem;
@@ -759,6 +761,12 @@
 .shared-card-type .file-icon {
 	width: 1.125rem;
 	height: 1.125rem;
+}
+.shared-card-type > span {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 /* A video: 16:9 from its first paint, every state inside the same box (the
