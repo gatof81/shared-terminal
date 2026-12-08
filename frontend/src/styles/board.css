@@ -1719,6 +1719,8 @@ button.tb-decl:focus-visible,
 .tb-tree.is-narrow .tb-tmeta {
   grid-column: 2 / 4;
   min-height: 0;
+  /* Under the title, not under the type's mark: one left edge per row. */
+  padding-left: calc(1.25rem + 6px);
   flex-wrap: wrap;
   gap: 4px 8px;
   min-width: 0;
