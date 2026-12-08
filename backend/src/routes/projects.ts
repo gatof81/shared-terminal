@@ -4,6 +4,7 @@
  */
 
 import type { Request, Response, Router } from "express";
+import { closingWaits } from "../acp/externalWaits.js";
 import { forgetRedactor } from "../acp/projectSecrets.js";
 import type { AuthedRequest } from "../auth.js";
 import { requireAuth } from "../auth.js";
@@ -60,7 +61,10 @@ export function registerProjectRoutes(router: Router, ctx: RouteContext): void {
 		const { userId } = req as AuthedRequest;
 		try {
 			try {
-				await projects.archiveProject(userId, req.params.pid);
+				// Its agents leave it and it is archived: both cancel its open waits (v44 triggers).
+				await closingWaits(ctx.acp, { projectId: req.params.pid }, () =>
+					projects.archiveProject(userId, req.params.pid),
+				);
 			} finally {
 				// Its secrets went with the archive (v34 trigger): their values must not stay cached.
 				forgetRedactor(userId);

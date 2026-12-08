@@ -1,0 +1,557 @@
+// projectAutomation.ts — Ajustes del proyecto › «Automatización» (Stage 5B,
+// #1019 UX spec A1): the repo, the read state, the mode (off / observe;
+// active comes with 5C), the open waits and the record of what closed without
+// delivery. One read (GET /projects/:pid/automation), then only the `wait`
+// and `automation` frames; a reconnect reads again. It loads on its own: a
+// failure here leaves Secretos readable.
+//
+// Nothing is optimistic: the mode's radios wait for the PATCH's answer, a
+// repo is the server's once it answered, a wait closes with its frame.
+
+import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
+import {
+	type AutomationMode,
+	type AutomationPage,
+	acpAutomation,
+	acpSetAutomation,
+	type ExternalWait,
+} from "./api.js";
+import { landAutomation } from "./automationStore.js";
+import { confirmDialog } from "./components/dialog.js";
+import { showToast } from "./components/toast.js";
+import { navigateProject } from "./router.js";
+import { when } from "./taskModel.js";
+import { button, el, stateBox, syncChildren } from "./ui.js";
+import { openWaitMenu } from "./waitActions.js";
+import {
+	readLine,
+	repoProblem,
+	upsertWait,
+	type WaitProject,
+	waitOutcome,
+	waitState,
+	waitWhat,
+} from "./waitModel.js";
+
+/** How the section asks Ajustes for what is not its own (the token goes into Secretos). */
+export interface AutomationHooks {
+	/** Opens «Agregar secreto» with this name written. */
+	addSecret: (name: string) => void;
+}
+let hooks: AutomationHooks | null = null;
+export function setAutomationHooks(h: AutomationHooks): void {
+	hooks = h;
+}
+
+// ── Elements ────────────────────────────────────────────────────────────────
+
+export const automationSection = el("section", "pset-section");
+const heading = el("h3", "pset-h", "Automatización");
+heading.id = "pset-automation-h";
+automationSection.setAttribute("aria-labelledby", heading.id);
+const help = el(
+	"p",
+	"pset-help",
+	"Shared Terminal lee GitHub para avisar a un agente cuando se cumple lo que espera (checks o merge de un PR, una corrida, un deploy). Nunca aprueba ni mergea nada.",
+);
+const body = el("div", "pset-auto");
+automationSection.append(heading, help, body);
+
+// Repositorio
+const repoBox = el("div", "pset-auto-repo");
+const repoLabel = el("span", "pset-label", "Repositorio");
+const repoValue = el("span", "pset-name");
+const repoNone = el(
+	"span",
+	"pset-help",
+	"Sin repositorio: los agentes no pueden declarar esperas.",
+);
+const repoBtn = button("Cambiar", "btn sm", () => openRepo());
+const repoLine = el("div", "pset-auto-repo-line");
+const readEl = el("span", "chip bare");
+const tokenLink = button("Agregarlo en Secretos ↓", "tb-link", () =>
+	hooks?.addSecret("ST_GITHUB_TOKEN"),
+);
+const readRow = el("div", "pset-auto-read");
+repoBox.append(repoLabel, repoLine, readRow);
+
+const repoForm = (() => {
+	const form = el("form", "pset-form");
+	form.setAttribute("aria-label", "Repositorio");
+	const wrap = el("div", "pset-field");
+	const label = el("label", "pset-label", "Repositorio (owner/nombre)");
+	label.htmlFor = "pset-repo";
+	const input = el("input", "pset-input is-mono");
+	input.id = "pset-repo";
+	input.type = "text";
+	input.autocomplete = "off";
+	input.spellcheck = false;
+	input.autocapitalize = "off";
+	input.placeholder = "gatof81/shared-terminal";
+	const err = el("p", "pset-err");
+	err.id = "pset-repo-err";
+	err.hidden = true;
+	wrap.append(label, input, err);
+	const save = el("button", "btn sm primary", "Guardar");
+	save.type = "submit";
+	const cancel = button("Cancelar", "btn sm", () => closeRepo());
+	const actions = el("div", "pset-form-actions");
+	actions.append(save, cancel);
+	form.append(wrap, actions);
+	input.addEventListener("input", () => {
+		if (!err.hidden) setRepoError(null);
+	});
+	form.addEventListener("submit", (e) => {
+		e.preventDefault();
+		void saveRepo();
+	});
+	form.addEventListener("keydown", (e) => {
+		if (e.key === "Escape") {
+			e.stopPropagation();
+			closeRepo();
+		}
+	});
+	return { el: form, input, err, save, cancel };
+})();
+
+function setRepoError(text: string | null): void {
+	repoForm.err.textContent = text ?? "";
+	repoForm.err.hidden = !text;
+	if (text) {
+		repoForm.input.setAttribute("aria-invalid", "true");
+		repoForm.input.setAttribute("aria-describedby", repoForm.err.id);
+	} else {
+		repoForm.input.removeAttribute("aria-invalid");
+		repoForm.input.removeAttribute("aria-describedby");
+	}
+}
+
+// Estado: a fieldset of three full-row radios, each with its effect.
+const modeSet = el("fieldset", "pset-auto-modes");
+const legend = el("legend", "pset-label", "Estado");
+const modeErr = el("p", "pset-err");
+modeErr.id = "pset-mode-err";
+modeErr.hidden = true;
+const MODES: ReadonlyArray<{ id: AutomationMode; title: string; effect: string }> = [
+	{
+		id: "off",
+		title: "Apagada",
+		effect: "No lee GitHub. Las esperas que declaren los agentes quedan abiertas, sin leer.",
+	},
+	{
+		id: "observe",
+		title: "Observando",
+		effect: "Lee las esperas y registra a quién se habría entregado cada una. No entrega nada.",
+	},
+	{ id: "active", title: "Activa", effect: "Entrega cada resultado al agente que lo espera." },
+];
+const radios = new Map<AutomationMode, { input: HTMLInputElement; why: HTMLElement }>();
+modeSet.append(legend);
+for (const m of MODES) {
+	const row = el("label", "pset-auto-mode");
+	const input = el("input");
+	input.type = "radio";
+	input.name = "pset-automation";
+	input.value = m.id;
+	const text = el("span", "pset-auto-mode-text");
+	const why = el("span", "pset-why");
+	text.append(el("span", "pset-auto-mode-title", m.title), el("span", "pset-help", m.effect), why);
+	row.append(input, text);
+	input.addEventListener("change", () => {
+		if (input.checked) void setMode(m.id);
+	});
+	radios.set(m.id, { input, why });
+	modeSet.append(row);
+}
+modeSet.append(modeErr);
+
+const openHead = el("h4", "pset-sub");
+const openList = el("ul", "pset-list");
+const logHead = el("h4", "pset-sub", "Registro · últimos 30 días");
+const logList = el("ul", "pset-list");
+const moreBtn = button("Ver más", "btn sm", () => void loadMore());
+
+// ── State ───────────────────────────────────────────────────────────────────
+
+let pid: string | null = null;
+let gen = 0;
+let state: "loading" | "error" | "ready" = "loading";
+let page: AutomationPage | null = null;
+let editing = false;
+let saving = false;
+/** The mode the person chose while its PATCH is on its way (the radios wait, disabled). */
+let choosing: AutomationMode | null = null;
+let loadingMore = false;
+let tick: ReturnType<typeof setInterval> | null = null;
+
+/** Ajustes shows this project (or another: everything is read again). */
+export function showAutomation(projectId: string): void {
+	if (pid === projectId) return;
+	pid = projectId;
+	gen++;
+	editing = false;
+	if (page?.projectId !== projectId) {
+		page = null;
+		state = "loading";
+	}
+	void load();
+	// «leído hace 40 s» moves on its own.
+	tick ??= setInterval(() => {
+		if (pid && !document.hidden) render();
+	}, 15_000);
+}
+
+export function suspendAutomation(): void {
+	pid = null;
+	gen++;
+	editing = false;
+	if (tick) clearInterval(tick);
+	tick = null;
+}
+
+async function load(): Promise<void> {
+	const p = pid;
+	if (!p) return;
+	const g = ++gen;
+	try {
+		const r = await acpAutomation(p);
+		if (g !== gen || pid !== p) return;
+		page = r;
+		state = "ready";
+		landAutomation(r);
+	} catch {
+		if (g !== gen || pid !== p) return;
+		// What was read stays; only a first read shows the error.
+		if (!page) state = "error";
+	}
+	render();
+}
+
+async function loadMore(): Promise<void> {
+	const p = pid;
+	const before = page?.nextBefore;
+	if (!p || !before || loadingMore) return;
+	loadingMore = true;
+	render();
+	try {
+		const r = await acpAutomation(p, before);
+		if (pid !== p || !page) return;
+		const known = new Set(page.log.map((w) => w.id));
+		page = {
+			...page,
+			log: [...page.log, ...r.log.filter((w) => !known.has(w.id))],
+			nextBefore: r.nextBefore,
+		};
+	} catch {
+		showToast("No se pudo cargar más del registro.", true);
+	} finally {
+		loadingMore = false;
+		render();
+	}
+}
+
+watchAcpEvents((ev: AcpLiveEvent) => {
+	if (!pid) return;
+	if (ev.type === "open" && !ev.initial) void load();
+	else if (ev.type === "automation" && ev.projectId === pid && page) {
+		page = { ...page, automation: ev.automation, repo: ev.repo, read: ev.read };
+		render();
+	} else if (ev.type === "wait" && ev.projectId === pid && page) {
+		landWait(ev.wait);
+	}
+});
+
+/** A wait as its frame or an answer left it: open, or in the record when it closed undelivered. */
+function landWait(w: ExternalWait): void {
+	if (!page || w.projectId !== page.projectId) return;
+	const open = page.open.filter((x) => x.id !== w.id);
+	const log = page.log.filter((x) => x.id !== w.id);
+	page = {
+		...page,
+		open: w.state === "open" ? upsertWait(open, w) : open,
+		log: w.state !== "open" && w.delivery !== "delivered" ? upsertWait(log, w) : log,
+	};
+	render();
+}
+
+// ── Rendering ───────────────────────────────────────────────────────────────
+
+export function renderAutomation(): void {
+	render();
+}
+
+function render(): void {
+	if (!pid) return;
+	if (state === "loading" && !page) {
+		syncChildren(body, [stateBox("loading", "Cargando…")]);
+		return;
+	}
+	if (!page) {
+		syncChildren(body, [
+			stateBox(
+				"error",
+				"No se pudo cargar la automatización.",
+				button("Reintentar", "btn sm", () => {
+					state = "loading";
+					render();
+					void load();
+				}),
+			),
+		]);
+		return;
+	}
+	const p = page;
+	const nowMs = Date.now();
+	renderRepo(p, nowMs);
+	renderModes(p);
+	const words: WaitProject = { automation: p.automation, readState: p.read.state };
+	openHead.textContent = `Esperas abiertas (${p.open.length})`;
+	const parts: HTMLElement[] = [repoBox, modeSet, openHead];
+	if (p.open.length) {
+		syncChildren(
+			openList,
+			p.open.map((w) => waitRow(w, words, nowMs, false)),
+		);
+		parts.push(openList);
+	} else parts.push(el("p", "pset-empty", "Ninguna espera abierta."));
+	parts.push(logHead);
+	if (p.log.length) {
+		syncChildren(
+			logList,
+			p.log.map((w) => waitRow(w, words, nowMs, true)),
+		);
+		parts.push(logList);
+		if (p.nextBefore) {
+			moreBtn.disabled = loadingMore;
+			moreBtn.textContent = loadingMore ? "Cargando…" : "Ver más";
+			parts.push(moreBtn);
+		}
+	} else parts.push(el("p", "pset-empty", "Nada registrado en los últimos 30 días."));
+	syncChildren(body, parts);
+}
+
+function renderRepo(p: AutomationPage, nowMs: number): void {
+	repoBtn.textContent = p.repo ? "Cambiar" : "+ Definir repositorio";
+	repoBtn.setAttribute(
+		"aria-label",
+		p.repo ? `Cambiar el repositorio ${p.repo}` : "Definir el repositorio",
+	);
+	repoBtn.disabled = saving;
+	repoValue.textContent = p.repo ?? "";
+	if (editing) syncChildren(repoLine, [repoForm.el]);
+	else syncChildren(repoLine, [p.repo ? repoValue : repoNone, repoBtn]);
+	if (!p.repo) {
+		syncChildren(readRow, []);
+		return;
+	}
+	const r = readLine(p, p.open.length, nowMs);
+	readEl.className = `chip bare tone-${r.tone}`;
+	if (readEl.textContent !== r.text) readEl.textContent = r.text;
+	const noToken =
+		p.automation !== "off" &&
+		p.open.length > 0 &&
+		p.read.state === "unreadable" &&
+		p.read.reason === "no-token";
+	syncChildren(readRow, noToken ? [readEl, tokenLink] : [readEl]);
+}
+
+function renderModes(p: AutomationPage): void {
+	for (const m of MODES) {
+		const r = radios.get(m.id);
+		if (!r) continue;
+		r.input.checked = (choosing ?? p.automation) === m.id;
+		const why =
+			m.id === "active"
+				? "Llega en la próxima etapa."
+				: m.id === "observe" && !p.repo
+					? "Definí el repositorio primero."
+					: "";
+		r.input.disabled = saving || why !== "";
+		r.why.textContent = why;
+		r.why.hidden = !why;
+	}
+}
+
+/** Rows kept while what they show does not change (focus on their buttons survives). */
+const rowEls = new Map<string, { sig: string; li: HTMLLIElement }>();
+function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boolean): HTMLLIElement {
+	const s = waitState(w, words, nowMs);
+	const out = past ? waitOutcome(w, page?.repo ?? null) : null;
+	const sig = JSON.stringify([w.state, s, out, w.taskId, w.conversationId, w.context, w.closedAt]);
+	const key = `${past ? "l" : "o"}${w.id}`;
+	const kept = rowEls.get(key);
+	if (kept?.sig === sig) return kept.li;
+	const li = el("li", "pset-row pset-wait");
+	li.dataset.wait = String(w.id);
+	const main = el("div", "pset-row-main");
+	const where = [`@${w.agent}`];
+	if (w.taskId !== null) where.push(`tarea #${w.taskId}`);
+	if (w.context) where.push(`⎇ ${w.context}`);
+	const chip = el("span", `chip bare tone-${s.tone}`, s.text);
+	if (past) {
+		// An expired one: the state line already says «venció» (no second time here).
+		const top = [
+			when(w.closedAt ?? w.createdAt, nowMs),
+			waitWhat(w),
+			...(out && w.state !== "expired" ? [out] : []),
+		];
+		main.append(el("span", "pset-wait-what", top.join(" · ")), el("span", "pset-wait-sub", ""));
+		(main.lastChild as HTMLElement).append(chip, w.taskId !== null ? ` · tarea #${w.taskId}` : "");
+	} else {
+		main.append(
+			el("span", "pset-wait-what", waitWhat(w)),
+			chip,
+			el("span", "pset-wait-sub pset-when", where.join(" · ")),
+		);
+	}
+	li.append(main);
+	// [Tarea ›][⋯] move as one block (never the ⋯ alone on a row of its own).
+	const acts = el("span", "pset-acts");
+	const go = goOf(w);
+	if (go) acts.append(go);
+	if (!past) {
+		const more = button(
+			"⋯",
+			"btn btn-icon pset-more",
+			() => openWaitMenu(w, more, landWait),
+			`Acciones de la espera: ${waitWhat(w)}`,
+		);
+		more.setAttribute("aria-haspopup", "menu");
+		acts.append(more);
+	}
+	if (acts.childElementCount) li.append(acts);
+	rowEls.set(key, { sig, li });
+	return li;
+}
+
+/** «Tarea ›», else «Tema ›», else nothing (no dead button). */
+function goOf(w: ExternalWait): HTMLButtonElement | null {
+	const p = w.projectId;
+	if (w.taskId !== null) {
+		const taskId = w.taskId;
+		const b = button("Tarea ›", "btn sm pset-go", () =>
+			navigateProject({ projectId: p, page: "tasks", taskId }),
+		);
+		b.setAttribute("aria-label", `Abrir la tarea #${taskId}`);
+		return b;
+	}
+	if (w.conversationId) {
+		const conversationId = w.conversationId;
+		const b = button("Tema ›", "btn sm pset-go", () =>
+			navigateProject({ projectId: p, page: "conversation", conversationId }),
+		);
+		b.setAttribute("aria-label", "Abrir el tema donde se declaró");
+		return b;
+	}
+	return null;
+}
+
+// ── Repo ────────────────────────────────────────────────────────────────────
+
+function openRepo(): void {
+	if (saving || !page) return;
+	editing = true;
+	repoForm.input.value = page.repo ?? "";
+	setRepoError(null);
+	render();
+	repoForm.input.focus();
+}
+
+function closeRepo(focus = true): void {
+	editing = false;
+	setRepoError(null);
+	render();
+	if (focus) repoBtn.focus();
+}
+
+async function saveRepo(): Promise<void> {
+	const p = pid;
+	const before = page;
+	if (!p || !before || saving) return;
+	const repo = repoForm.input.value.trim();
+	const problem = repoProblem(repo);
+	setRepoError(problem);
+	if (problem) return repoForm.input.focus();
+	if (repo === before.repo) return closeRepo();
+	const n = before.open.length;
+	if (before.repo && n) {
+		const ok = await confirmDialog({
+			title: "¿Cambiar el repositorio?",
+			message: `${n === 1 ? "La espera abierta es" : `Las ${n} esperas abiertas son`} del repositorio anterior y se ${n === 1 ? "cancela" : "cancelan"}.`,
+			confirmLabel: "Cambiar",
+			cancelLabel: "Cancelar",
+		}).catch(() => false);
+		if (!ok || pid !== p) return;
+	}
+	saving = true;
+	repoForm.save.disabled = true;
+	repoForm.cancel.disabled = true;
+	repoForm.input.readOnly = true;
+	try {
+		const r = await acpSetAutomation(p, { repo });
+		if (pid !== p) return;
+		page = r;
+		landAutomation(r);
+		editing = false;
+		showToast(`Repositorio: ${r.repo}.`);
+	} catch (err) {
+		if (pid !== p) return;
+		const e = err as { status?: number; code?: string };
+		if (e.code === "invalid-repo") setRepoError(repoProblem(""));
+		else
+			showToast(
+				e.status === undefined
+					? "No se pudo conectar. Volvé a intentar."
+					: `No se pudo guardar el repositorio (${e.code ?? e.status}).`,
+				true,
+			);
+	} finally {
+		saving = false;
+		repoForm.save.disabled = false;
+		repoForm.cancel.disabled = false;
+		repoForm.input.readOnly = false;
+		render();
+		if (!editing && pid === p) repoBtn.focus();
+	}
+}
+
+// ── Mode ────────────────────────────────────────────────────────────────────
+
+function setModeError(text: string | null): void {
+	modeErr.textContent = text ?? "";
+	modeErr.hidden = !text;
+	if (text) modeSet.setAttribute("aria-describedby", modeErr.id);
+	else modeSet.removeAttribute("aria-describedby");
+}
+
+async function setMode(mode: AutomationMode): Promise<void> {
+	const p = pid;
+	if (!p || !page || saving || page.automation === mode) return;
+	saving = true;
+	choosing = mode;
+	setModeError(null);
+	render();
+	try {
+		const r = await acpSetAutomation(p, { automation: mode });
+		if (pid !== p) return;
+		page = r;
+		landAutomation(r);
+		showToast(`Automatización: ${r.automation === "off" ? "apagada" : "observando"}`);
+	} catch (err) {
+		if (pid !== p) return;
+		const e = err as { status?: number; code?: string };
+		setModeError(
+			e.code === "automation-unavailable"
+				? "Llega en la próxima etapa."
+				: e.status === undefined
+					? "No se pudo conectar. Volvé a intentar."
+					: `No se pudo cambiar el estado (${e.code ?? e.status}).`,
+		);
+	} finally {
+		saving = false;
+		choosing = null;
+		// The radios show what the server holds (the previous one after a failure).
+		render();
+		radios.get(page?.automation ?? "off")?.input.focus({ preventScroll: true });
+	}
+}

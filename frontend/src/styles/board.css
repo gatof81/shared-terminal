@@ -781,6 +781,47 @@
 .tb-link-row .tb-link-text .tb-open {
   color: var(--c-accent);
 }
+/* «Esperas» (5B): «what · @agente», then the state read as prose under it. */
+.tb-ext-row {
+  flex-wrap: wrap;
+}
+.tb-ext-row .tb-link-text {
+  flex: 1 1 12rem;
+}
+.tb-ext-what {
+  display: block;
+}
+.tb-ext-who {
+  color: var(--c-muted);
+}
+.tb-ext-line {
+  display: block;
+  color: var(--c-muted);
+}
+.tb-ext-line .chip {
+  display: inline;
+  white-space: normal;
+  height: auto;
+  line-height: inherit;
+}
+/* Inline, the chip's dot needs a box of its own (else it draws as a line). */
+.tb-ext-line .chip::before {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 0.05em;
+}
+/* GitHub ↗ + ⋯: one block, to the right; it wraps whole, never one of them alone. */
+.tb-ext-acts {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+.tb-sec .tb-links + .tb-link,
+.tb-sec .tb-link + .tb-links {
+  margin-top: 6px;
+}
 .tb-link-go {
   flex: none;
   min-height: 28px;

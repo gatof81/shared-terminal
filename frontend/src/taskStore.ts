@@ -10,13 +10,16 @@
 
 import { subscribeAcp } from "./acpLive.js";
 import { type AcpTask, acpTask, acpTasks } from "./api.js";
+import { automationOf } from "./automationStore.js";
 import { showToast } from "./components/toast.js";
 import { onRailChange, railWorks } from "./projectRail.js";
 import {
 	addPage,
+	applyAutomation,
 	applyMessage,
 	applyQuestion,
 	applyTask,
+	applyWait,
 	applyWorks,
 	type Board,
 	boardOf,
@@ -290,6 +293,16 @@ function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 					)
 				: undefined;
 			if (of) above(of.id);
+			return;
+		}
+		case "wait": {
+			const w = ev.wait;
+			if (w.projectId === s.projectId) apply((b) => applyWait(b, w, automationOf(w.projectId)));
+			return;
+		}
+		case "automation": {
+			const a = ev;
+			if (a.projectId === s.projectId) apply((b) => applyAutomation(b, a));
 			return;
 		}
 		default:

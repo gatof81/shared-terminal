@@ -62,8 +62,16 @@ test.describe("project settings", () => {
 		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
 		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
 		await expect(page).toHaveTitle(/Ajustes del proyecto/);
-		await expect(page.locator(".pset-h")).toHaveText(["Secretos", "Biblioteca", "Notificaciones"]);
-		await expect(page.locator(".pset-help").first()).toContainText("st secret run -- <comando>");
+		await expect(page.locator(".pset-h")).toHaveText([
+			"Automatización",
+			"Secretos",
+			"Biblioteca",
+			"Notificaciones",
+		]);
+		const secretsRegion = page.getByRole("region", { name: "Secretos" });
+		await expect(secretsRegion.locator(".pset-help").first()).toContainText(
+			"st secret run -- <comando>",
+		);
 		await expect(row(page, "API_TOKEN")).toContainText("API_TOKEN");
 		await expect(row(page, "API_TOKEN")).toContainText("actualizado 2 dic");
 		await expect(page.locator(".pset-note").first()).toContainText("[secreto:NOMBRE]");
@@ -182,7 +190,9 @@ test.describe("project settings", () => {
 		await expect(page.locator(".dialog-card .dialog-body")).toContainText("no se puede recuperar");
 		await page.locator(".dialog-card .modal-primary-action").click();
 		await expect(row(page, "API_TOKEN")).toHaveCount(0);
-		await expect(page.locator(".pset-empty")).toHaveText("Sin secretos todavía.");
+		await expect(page.getByRole("region", { name: "Secretos" }).locator(".pset-empty")).toHaveText(
+			"Sin secretos todavía.",
+		);
 		expect(app.errors).toEqual([]);
 	});
 
@@ -203,7 +213,9 @@ test.describe("project settings", () => {
 		await page.getByRole("button", { name: "Reintentar" }).click();
 		await expect(page.locator(".pset-row")).toHaveCount(64);
 		await expect(page.getByRole("button", { name: "+ Agregar secreto" })).toBeDisabled();
-		await expect(page.locator(".pset-why")).toHaveText("Llegaste al máximo de 64 secretos.");
+		await expect(page.getByRole("region", { name: "Secretos" }).locator(".pset-why")).toHaveText(
+			"Llegaste al máximo de 64 secretos.",
+		);
 		// Archived meanwhile: the page's state, no error per secret.
 		backend.projects[0]!.archivedAt = "2026-12-02T00:00:00Z";
 		await row(page, "S_00").getByRole("button", { name: "Acciones de S_00" }).click();

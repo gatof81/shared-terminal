@@ -1,6 +1,7 @@
 // projectSettings.ts — «Ajustes del proyecto» (#892 R-B,
 // `#/projects/<pid>/settings`): a page of the project, the rail beside it
-// (a phone: a screen of its own with ‹). Today: Secretos. Each section loads
+// (a phone: a screen of its own with ‹). Automatización (5B,
+// projectAutomation.ts), Secretos, Biblioteca, Notificaciones. Each section loads
 // on its own, so one that fails leaves the others readable; Notificaciones
 // is a bridge to the account's dialog (the notices are per device).
 //
@@ -20,6 +21,13 @@ import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { openNotifications } from "./notificationsDialog.js";
+import {
+	automationSection,
+	renderAutomation,
+	setAutomationHooks,
+	showAutomation,
+	suspendAutomation,
+} from "./projectAutomation.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { meterEl } from "./sharedMeter.js";
@@ -36,10 +44,14 @@ export const SECRET_VALUE_MAX = 4096;
 export function nameProblem(name: string): string | null {
 	if (!SECRET_NAME_RE.test(name))
 		return "Usá mayúsculas, números y _; empezá con una letra (hasta 64).";
-	if (name.startsWith("ST_"))
+	// The one ST_ name the person may store: the token Automatización reads with (5B).
+	if (name.startsWith("ST_") && name !== GITHUB_TOKEN)
 		return "Los nombres que empiezan con ST_ son de Shared Terminal. Elegí otro.";
 	return null;
 }
+
+/** The reserved secret GitHub is read with; never given to an agent (backend RESERVED_SECRETS). */
+export const GITHUB_TOKEN = "ST_GITHUB_TOKEN";
 
 export function valueProblem(value: string): string | null {
 	return value.length === 0
@@ -226,6 +238,7 @@ export function settingsPage(projectId: string): HTMLElement {
 		adding = false;
 		replacing = null;
 		void loadMeter(projectId);
+		showAutomation(projectId);
 		if (readFor !== projectId) {
 			secrets = [];
 			secLoad = "loading";
@@ -244,6 +257,7 @@ export function suspendSettings(): void {
 	adding = false;
 	replacing = null;
 	clearForms();
+	suspendAutomation();
 }
 
 export function resetSettings(): void {
@@ -305,7 +319,8 @@ function render(): void {
 		syncChildren(column, [goneBox]);
 	} else {
 		renderSecrets();
-		syncChildren(column, [secSection, libSection, notifSection]);
+		renderAutomation();
+		syncChildren(column, [automationSection, secSection, libSection, notifSection]);
 	}
 	syncChildren(root, [...(headerInPage ? [settingsHeader] : []), scroller]);
 }
@@ -505,14 +520,23 @@ function setBusy(b: boolean): void {
 	replaceForm.value.input.readOnly = b;
 }
 
-function openAdd(): void {
+function openAdd(name = ""): void {
 	if (busy || secrets.length >= SECRETS_MAX) return;
 	closeReplace();
 	adding = true;
 	clearForms();
+	addForm.name.input.value = name;
 	render();
-	addForm.name.input.focus();
+	(name ? addForm.value.input : addForm.name.input).focus();
 }
+
+// «Agregarlo en Secretos ↓» (Automatización): the form, with the name written.
+setAutomationHooks({
+	addSecret: (name) => {
+		openAdd(name);
+		addForm.el.scrollIntoView({ block: "nearest" });
+	},
+});
 
 function closeAdd(focus = true): void {
 	adding = false;
