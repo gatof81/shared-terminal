@@ -511,7 +511,7 @@ test.describe("visual", () => {
 		await page
 			.getByRole("heading", { name: "Esperas" })
 			.evaluate((h) => h.scrollIntoView({ block: "start" }));
-		await page.getByRole("button", { name: "2 esperas anteriores" }).blur();
+		await page.getByRole("button", { name: "Ocultar esperas anteriores" }).blur();
 		await shot(page, "task-waits");
 	});
 
@@ -567,6 +567,11 @@ test.describe("visual", () => {
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
 		await page.getByRole("radio", { name: "+50 pedidos" }).check();
 		await expect(page.locator(".tb-budget-sum")).toContainText("200");
+		// The click may scroll the detail to reach «Ampliar» while it still lays
+		// out (timing): the shot shows it from its top, as the baseline does.
+		await page.locator(".tb-detail-body").evaluate((e) => {
+			e.scrollTop = 0;
+		});
 		await shot(page, "task-budget");
 	});
 

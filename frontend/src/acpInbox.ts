@@ -63,7 +63,6 @@ import { relativeDate } from "./format.js";
 import { projectName } from "./projectDirectory.js";
 import { navigateProject } from "./router.js";
 import { refsAsText } from "./sharedRefs.js";
-import { openBudget } from "./taskActions.js";
 import { icon } from "./taskIcons.js";
 import { archiveTopic, muteTopic } from "./topicActions.js";
 import { el, syncChildren } from "./ui.js";
@@ -1340,8 +1339,10 @@ function heldItem(w: ExternalWait): HTMLElement {
 			const taskId = w.taskId as number;
 			const b = go("Ampliar presupuesto…", () => {
 				b.disabled = true;
-				void acpTask(taskId)
-					.then((show) => {
+				// Loaded on use: a static import would move taskActions (and what it
+				// pulls in) ahead in the app's module order.
+				void Promise.all([acpTask(taskId), import("./taskActions.js")])
+					.then(([show, { openBudget }]) => {
 						dialog?.close();
 						openBudget(show.task, act === "budget-goal" ? "goal" : "task");
 					})
