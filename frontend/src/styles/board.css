@@ -224,7 +224,8 @@
 }
 .tb-done-open {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  /* An open column's width: (the lane − Terminado's 8.5 rem − three gaps) / 3. */
+  grid-template-columns: repeat(auto-fill, minmax(max(190px, calc((100% - 8.5rem - 36px) / 3)), 1fr));
   gap: 8px 12px;
 }
 .tb-more {
