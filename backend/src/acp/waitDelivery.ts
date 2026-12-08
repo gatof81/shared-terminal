@@ -7,8 +7,8 @@
 /**
  * Where a result closing now goes, decided in the closing statement (spec
  * §10): an `active` project with the server not stopped leaves `delivery`
- * NULL (to deliver); anything else records it `suppressed`, never delivered
- * later. `projectId` / `agent`: SQL expressions of the closing row.
+ * NULL (to deliver); the stop records it `stopped`, any other mode
+ * `suppressed` — neither is ever delivered later. `projectId` / `agent`: SQL expressions of the closing row.
  */
 export const WAIT_STOPPED_SQL = "EXISTS (SELECT 1 FROM automation_stop)";
 export function waitDeliverySql(
@@ -17,7 +17,7 @@ export function waitDeliverySql(
 ): { delivery: string; note: string } {
 	const mode = `(SELECT p.automation FROM projects p WHERE p.project_id = ${projectId})`;
 	return {
-		delivery: `CASE WHEN ${mode} = 'active' AND NOT ${WAIT_STOPPED_SQL} THEN NULL ELSE 'suppressed' END`,
+		delivery: `CASE WHEN ${WAIT_STOPPED_SQL} THEN 'stopped' WHEN ${mode} = 'active' THEN NULL ELSE 'suppressed' END`,
 		note: `CASE WHEN ${mode} = 'active' AND NOT ${WAIT_STOPPED_SQL} THEN NULL
 			WHEN ${WAIT_STOPPED_SQL} THEN 'automatización detenida en el servidor: no se entrega'
 			WHEN ${mode} = 'observe' THEN 'modo observación: se habría entregado a @' || COALESCE(${agent}, '(nadie)')

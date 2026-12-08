@@ -233,6 +233,8 @@ export interface MessageRow {
 	notice: number;
 	/** The external wait whose result this message delivers (v47, 5C); NULL = none. */
 	wait_id: number | null;
+	/** That wait's structured summary as delivered (JSON, externalWaits.ts `waitSummary`): the UI's variant. */
+	wait_json: string | null;
 }
 
 /**
@@ -280,7 +282,7 @@ export type AcpEvent =
 	/** An external wait changed (externalWaits.ts `waitView`). */
 	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
 	/** The server-wide automation stop changed (externalWaits.ts `setAutomationStop`). */
-	| { type: "automation-stop"; stoppedAt: string | null }
+	| { type: "automation-stop"; stopped: boolean; since: string | null }
 	/** A project's automation changed: mode, repo or read state (externalWaits.ts `projectView`). */
 	| {
 			type: "automation";
@@ -1041,6 +1043,8 @@ export class AcpAgents {
 		 * written only while every condition of a delivery holds (WAIT_DELIVERY_GUARD).
 		 */
 		waitId?: number | null;
+		/** With `waitId`: the wait's summary (JSON) stored on the message for the UI. */
+		waitJson?: string | null;
 	}): Promise<{ message: MessageRow; replayed: boolean }> {
 		// An agent's (or Shared Terminal's) text, never the person's own post.
 		const body = m.from === "owner" ? m.body : await redactSecrets(m.ownerUserId, m.body);
@@ -1065,15 +1069,22 @@ export class AcpAgents {
 		const waitId = m.waitId ?? null;
 		if (waitId !== null && m.from !== "system") throw new Error("only system delivers a wait");
 		const r = await dbQuery<MessageRow>(
-			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id, notice, wait_id)
-			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?16, ?17
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth, client_id, context, from_context, root_id, conversation_id, team, task_id, notice, wait_id, wait_json)
+			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?16, ?17, ?18
 			 WHERE (?13 IS NULL OR (?2 IN ('owner', 'system') AND ?17 IS NULL) OR (
 				(SELECT t.requests_used < COALESCE(t.requests_limit, ?14) FROM tasks t WHERE t.id = ?13 AND t.owner_user_id = ?1)
 				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1)))
 			 AND (?17 IS NULL OR (${WAIT_DELIVERY_GUARD}))
 			 RETURNING *`,
-			[...params, this.config.taskBudget, this.config.goalBudget, m.notice ? 1 : 0, waitId],
+			[
+				...params,
+				this.config.taskBudget,
+				this.config.goalBudget,
+				m.notice ? 1 : 0,
+				waitId,
+				waitId === null ? null : (m.waitJson ?? null),
+			],
 		);
 		if (r.results[0])
 			return { message: this.published(r.results[0]) as MessageRow, replayed: false };

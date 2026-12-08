@@ -145,7 +145,11 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 			try {
 				const userId = (req as Request & { userId: string }).userId;
 				const stop = await setAutomationStop(stopped, userId);
-				ctx.acp?.emit(userId, { type: "automation-stop", stoppedAt: stop.stoppedAt });
+				ctx.acp?.emit(userId, {
+					type: "automation-stop",
+					stopped: stop.stop.stopped,
+					since: stop.stop.since,
+				});
 				res.json(await automationSummary());
 			} catch (err) {
 				logger.error(`[admin] automation stop failed: ${(err as Error).message}`);

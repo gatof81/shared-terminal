@@ -57,7 +57,7 @@ describe("v47: external_waits rebuilt", () => {
 		await v47.apply();
 		await v47.apply();
 		const after = waits();
-		expect(after.map(({ held_reason: _h, ...r }) => r)).toEqual(before);
+		expect(after.map(({ held_reason: _h, held_detail: _d, ...r }) => r)).toEqual(before);
 		const sql = (
 			db.prepare("SELECT sql FROM sqlite_master WHERE name = 'external_waits'").get() as {
 				sql: string;

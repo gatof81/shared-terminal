@@ -1431,6 +1431,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		description: "ACP: external wait delivery (5C), task-deps waits, automation stop",
 		apply: async () => {
 			await addColumnIfMissing("agent_messages", "wait_id INTEGER");
+			await addColumnIfMissing("agent_messages", "wait_json TEXT");
 			await rebuildExternalWaits();
 			for (const sql of EXTERNAL_WAITS_V47_DDL) await dbQuery(sql);
 		},
@@ -1607,16 +1608,22 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
  *   assignee who is an agent of the project, no agent (held: no-recipient).
  * - outcome `not-started`: GitHub Actions did not start (`startup_failure`),
  *   reported as such and never as a failed check.
- * - `held_reason` (budget | no-recipient | loop | deploy-failed): why a result
- *   that should have been delivered went to Pendientes instead.
+ * - `held_reason` (no-recipient | task-budget | goal-budget | loop) and
+ *   `held_detail` (no-recipient's: work-inactive | agent-left | task-done |
+ *   session-ended | no-assignee): why a result that should have been
+ *   delivered went to Pendientes instead. Held is final.
+ * - delivery `stopped`: closed while the server-wide stop was on (never
+ *   delivered on resuming, like `suppressed`, but told apart in the UI).
  * A met/expired wait with `delivery` NULL is a delivery still to make: the
  * reader's delivery pass sends it (acp/externalWaits.ts `deliverPending`) —
  * the closing statement already decided `suppressed` for a project that was
  * not `active` (or the server stopped), so nothing met while observing is
  * delivered later.
  *
- * `agent_messages.wait_id`: the delivered message's wait (the UI's variant is
- * chosen by it, never by the text); such a request counts against the task's
+ * `agent_messages.wait_id` / `wait_json`: the delivered message's wait and its
+ * structured summary as delivered (`{id, kind, ref, outcome, outcomeSha,
+ * failed, total, result: [{name, conclusion, url}]}`): the UI's variant is
+ * chosen by it, never by the text. Such a request counts against the task's
  * and the goal's budget like an agent's (`trg_task_request_counted`).
  *
  * `automation_stop`: the server-wide stop (one row = stopped, admin). The
@@ -1650,13 +1657,14 @@ const externalWaitsTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name}
 		outcome_json  TEXT,
 		outcome_at    TEXT,
 		reviewed_at   TEXT,
-		delivery      TEXT CHECK (delivery IN ('suppressed', 'held', 'delivered')),
+		delivery      TEXT CHECK (delivery IN ('suppressed', 'stopped', 'held', 'delivered')),
 		delivery_note TEXT,
 		delivered_message_id INTEGER,
 		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
 		expires_at    TEXT NOT NULL,
 		closed_at     TEXT,
-		held_reason   TEXT CHECK (held_reason IN ('budget', 'no-recipient', 'loop', 'deploy-failed'))
+		held_reason   TEXT CHECK (held_reason IN ('no-recipient', 'task-budget', 'goal-budget', 'loop')),
+		held_detail   TEXT
 	)`;
 
 /** v44's triggers on OTHER tables that name external_waits: dropped around the rebuild, recreated by EXTERNAL_WAITS_DDL. */
@@ -1723,6 +1731,9 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 	// The delivery pass: the few results still to deliver.
 	"CREATE INDEX IF NOT EXISTS idx_external_waits_undelivered ON external_waits(id) WHERE delivery IS NULL AND state IN ('met', 'expired')",
 	// The loop rule (§8): the last deliveries of one reference to one task.
+	// Pendientes: a deploy that never arrived, until the person sees it (whatever its delivery).
+	`CREATE INDEX IF NOT EXISTS idx_external_waits_deploy_expired ON external_waits(owner_user_id, id)
+		WHERE kind = 'deploy' AND state = 'expired' AND reviewed_at IS NULL`,
 	`CREATE INDEX IF NOT EXISTS idx_external_waits_delivered
 		ON external_waits(owner_user_id, agent_id, kind, ref, IFNULL(task_id, 0), id) WHERE delivery = 'delivered'`,
 	// A wait that is born met (task-deps) has its close in the record too.
@@ -1743,7 +1754,8 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 	BEGIN
 		INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, sha, data)
 		VALUES (NEW.owner_user_id, NEW.project_id, NEW.id, NEW.delivery, NEW.outcome_sha,
-			json_object('note', NEW.delivery_note, 'heldReason', NEW.held_reason, 'messageId', NEW.delivered_message_id));
+			json_object('note', NEW.delivery_note, 'heldReason', NEW.held_reason, 'heldDetail', NEW.held_detail,
+				'messageId', NEW.delivered_message_id));
 	END`,
 	// v45's counter, plus a wait's delivery: it spends the task's and the goal's budget (§7).
 	"DROP TRIGGER IF EXISTS trg_task_request_counted",
@@ -1765,7 +1777,7 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 	WHEN NEW.status = 'done' AND OLD.status != 'done'
 	BEGIN
 		INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id,
-			kind, ref, state, outcome, outcome_sha, outcome_json, outcome_at, delivery, delivery_note, held_reason, expires_at, closed_at)
+			kind, ref, state, outcome, outcome_sha, outcome_json, outcome_at, delivery, delivery_note, held_reason, held_detail, expires_at, closed_at)
 		SELECT t.owner_user_id, t.project_id, a.agent_id, a.name, NULL, t.conversation_id, t.id, NULL, NULL,
 			'task-deps', CAST(t.id AS TEXT), 'met', 'success', CAST(NEW.id AS TEXT),
 			json_object('task', t.id, 'unblockedBy', NEW.id, 'assignee', t.assignee),
@@ -1774,6 +1786,7 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 			CASE WHEN a.agent_id IS NULL AND (${TASK_DEPS_DELIVERY.delivery}) IS NULL
 				THEN 'la tarea no tiene un responsable que sea agente del proyecto' ELSE ${TASK_DEPS_DELIVERY.note} END,
 			CASE WHEN a.agent_id IS NULL AND (${TASK_DEPS_DELIVERY.delivery}) IS NULL THEN 'no-recipient' END,
+			CASE WHEN a.agent_id IS NULL AND (${TASK_DEPS_DELIVERY.delivery}) IS NULL THEN 'no-assignee' END,
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		FROM task_links l
 		JOIN tasks t ON t.id = l.task_id AND t.owner_user_id = l.owner_user_id

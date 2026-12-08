@@ -82,16 +82,20 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 				kind: "uncertain",
 			});
 		} else if (ev.type === "wait") {
-			// 5C (UX B4): only a result held for the person's decision — never a
-			// delivery, an observation or an expiry of checks.
+			// 5C (UX B4): only when a row of Pendientes is born — a held result or
+			// a deploy that never arrived; never a delivery, an observation, an
+			// expiry of checks or the stop.
 			const w = ev.wait as {
 				id?: unknown;
+				kind?: unknown;
+				state?: unknown;
 				delivery?: unknown;
 				reviewedAt?: unknown;
 				taskId?: unknown;
 				projectId?: unknown;
 			};
-			if (w.delivery !== "held" || w.reviewedAt || typeof w.id !== "number") return;
+			const born = w.delivery === "held" || (w.kind === "deploy" && w.state === "expired");
+			if (!born || w.reviewedAt || typeof w.id !== "number") return;
 			if (!once(`wait-held:${w.id}`)) return;
 			const project =
 				typeof w.projectId === "string"
@@ -99,9 +103,21 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 					: undefined;
 			void deliver(owner, {
 				title: "Un resultado de GitHub necesita tu decisión",
-				body: "No se entregó al agente: revisalo en Pendientes.",
+				body: "Revisalo en Pendientes.",
 				url: project && typeof w.taskId === "number" ? `${project}/tasks/${w.taskId}` : project,
 				tag: `acp-wait-${w.id}`,
+				kind: "wait",
+			});
+		} else if (ev.type === "automation") {
+			// A project that became unreadable: once per transition (its `since`).
+			const read = ev.read as { state?: unknown; since?: unknown };
+			if (read.state !== "unreadable") return;
+			if (!once(`unreadable:${ev.projectId}:${String(read.since)}`)) return;
+			void deliver(owner, {
+				title: "Un resultado de GitHub necesita tu decisión",
+				body: "No se puede leer GitHub en un proyecto: revisá sus Ajustes.",
+				url: `#/projects/${encodeURIComponent(ev.projectId)}`,
+				tag: `acp-unreadable-${ev.projectId}`,
 				kind: "wait",
 			});
 		} else if (ev.type === "task") {

@@ -346,7 +346,12 @@ describe("closing what a wait belongs to cancels it (triggers)", () => {
 describe("automation (spec §10, §12)", () => {
 	it("off|observe|active; a valid repo; GET has open waits, the record and the server stop", async () => {
 		const r = await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "active" });
-		expect([r.status, r.body.automation, r.body.stoppedAt]).toEqual([200, "active", null]);
+		expect([r.status, r.body.automation, r.body.stop.stopped, r.body.activeProjects]).toEqual([
+			200,
+			"active",
+			false,
+			1,
+		]);
 		expect(
 			(await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "on" })).body.error,
 		).toBe("bad-automation");
@@ -923,6 +928,23 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(body).toContain("Resultado: fallaron 1 de 2");
 		expect(body).toContain(`"e2e" · failure · https://github.com/gatof81/shared-terminal/runs/9`);
 		expect(used(t)).toEqual({ t: before.t + 1, g: before.g + 1 });
+		// The UI's variant comes from the structured summary, never from the text.
+		expect(JSON.parse(String(m?.wait_json))).toEqual({
+			id: d.id,
+			kind: "pr-checks",
+			ref: "50",
+			outcome: "failure",
+			outcomeSha: HEAD,
+			failed: 1,
+			total: 2,
+			result: [
+				{
+					name: "e2e",
+					conclusion: "failure",
+					url: "https://github.com/gatof81/shared-terminal/runs/9",
+				},
+			],
+		});
 		expect(eventsOf(d.id).slice(-2)).toEqual(["met", "delivered"]);
 		// Another round: nothing more.
 		await reader.tick();
@@ -971,27 +993,26 @@ describe("delivery (5C, spec §7–§11)", () => {
 
 	it("the server-wide stop: nothing is delivered, the reader keeps recording; resuming delivers nothing that closed meanwhile", async () => {
 		const { setAutomationStop, automationSummary } = await import("./externalWaits.js");
-		const stop = await setAutomationStop(true, OWNER);
-		expect(stop.stoppedAt).toEqual(expect.any(String));
-		expect((await setAutomationStop(true, "other")).stoppedAt).toBe(stop.stoppedAt);
-		expect(await automationSummary()).toMatchObject({ stoppedBy: OWNER, activeProjects: 1 });
-		expect((await call(OWNER, "GET", "/projects/p-1/automation")).body.stoppedAt).toBe(
-			stop.stoppedAt,
-		);
+		const { stop } = await setAutomationStop(true, OWNER);
+		expect(stop).toEqual({ stopped: true, since: expect.any(String), by: OWNER });
+		expect((await setAutomationStop(true, "other")).stop.since).toBe(stop.since);
+		expect(await automationSummary()).toEqual({ stop, activeProjects: 1 });
+		const page = (await call(OWNER, "GET", "/projects/p-1/automation")).body;
+		expect([page.stop, page.activeProjects]).toEqual([stop, 1]);
 		running("dev");
 		const d = (await declare("dev", "run", "62")).body;
 		expect(d.delivers).toBe(false);
 		runDone("success");
 		await reader.tick();
-		expect(row(d.id)).toMatchObject({ state: "met", delivery: "suppressed" });
+		expect(row(d.id)).toMatchObject({ state: "met", delivery: "stopped" });
 		expect(String(row(d.id).delivery_note)).toMatch(/detenida/);
 		// One that was already to deliver when the stop came: refused, recorded.
 		db.prepare("UPDATE external_waits SET delivery = NULL, delivery_note = NULL WHERE id = ?").run(
 			d.id,
 		);
 		await reader.deliverPending();
-		expect(row(d.id)).toMatchObject({ delivery: "suppressed" });
-		await setAutomationStop(false, OWNER);
+		expect(row(d.id)).toMatchObject({ delivery: "stopped" });
+		expect((await setAutomationStop(false, OWNER)).stop.stopped).toBe(false);
 		await reader.tick();
 		expect(msgsOf(d.id)).toEqual([]);
 	});
@@ -1003,13 +1024,13 @@ describe("delivery (5C, spec §7–§11)", () => {
 		const id = (await declare("dev", "run", "63")).body.id;
 		runDone("failure");
 		await reader.tick();
-		expect(row(id)).toMatchObject({ delivery: "held", held_reason: "budget" });
+		expect(row(id)).toMatchObject({ delivery: "held", held_reason: "task-budget" });
 		expect(String(row(id).delivery_note)).toContain(`#${t}`);
 		await reader.tick();
 		expect(msgsOf(id)).toEqual([]);
 		const inbox = (await call(OWNER, "GET", "/inbox")).body;
 		expect(inbox.automation.held).toContainEqual(
-			expect.objectContaining({ id, heldReason: "budget", taskId: t }),
+			expect.objectContaining({ id, heldReason: "task-budget", taskId: t }),
 		);
 		expect((await call("dev", "POST", `/waits/${id}/review`)).status).toBe(403);
 		const seen = await call(OWNER, "POST", `/waits/${id}/review`);
@@ -1075,8 +1096,23 @@ describe("delivery (5C, spec §7–§11)", () => {
 		db.prepare("UPDATE sessions SET status = 'terminated' WHERE session_id = ?").run(SID);
 		runDone("success");
 		await reader.tick();
-		expect(row(id)).toMatchObject({ delivery: "held", held_reason: "no-recipient" });
+		expect(row(id)).toMatchObject({
+			delivery: "held",
+			held_reason: "no-recipient",
+			held_detail: "session-ended",
+		});
 		expect(String(row(id).delivery_note)).toContain("terminada");
+		// A result still to deliver whose task closed meanwhile: held, task-done.
+		db.exec("UPDATE sessions SET status = 'running'");
+		const t = task("closing");
+		running("dev", { taskId: t });
+		const late = (await declare("dev", "run", "69")).body.id;
+		db.prepare(
+			"UPDATE external_waits SET state = 'met', outcome = 'success', closed_at = 'x' WHERE id = ?",
+		).run(late);
+		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(t);
+		await reader.deliverPending();
+		expect(row(late)).toMatchObject({ delivery: "held", held_detail: "task-done" });
 	});
 
 	it("Actions that did not start is «Actions no arrancó», not a failed check", async () => {
@@ -1142,6 +1178,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(of(orphan)[0]).toMatchObject({
 			delivery: "held",
 			held_reason: "no-recipient",
+			held_detail: "no-assignee",
 			agent: null,
 		});
 		// Observing: recorded, never delivered.
@@ -1171,19 +1208,21 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(row(older)).toMatchObject({ state: "open" });
 		await new WaitReader(acp, fakeFetch, cfg).tick();
 		expect(row(older)).toMatchObject({ state: "met", outcome: "success" });
-		// Without ST_BUILD_SHA nothing can be said; expired, it goes to the person.
+		// Without ST_BUILD_SHA nothing can be said; expired, the agent is told and it is in Pendientes.
 		running("dev");
 		const lost = (await declare("dev", "deploy", "c".repeat(40))).body.id;
 		db.prepare(
 			"UPDATE external_waits SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?",
 		).run(lost);
 		await reader.tick();
-		expect(row(lost)).toMatchObject({
-			state: "expired",
-			delivery: "held",
-			held_reason: "deploy-failed",
-		});
-		expect(String(row(lost).delivery_note)).toContain("ccccccc");
+		expect(row(lost)).toMatchObject({ state: "expired", delivery: "delivered" });
+		expect(String(msgsOf(lost)[0]?.body)).toContain("no llegó en 24 h");
+		const held = (await call(OWNER, "GET", "/inbox")).body;
+		expect(held.automation.held).toContainEqual(
+			expect.objectContaining({ id: lost, kind: "deploy", state: "expired" }),
+		);
+		expect(held.count).toBeGreaterThanOrEqual(held.automation.held.length);
+		expect((await call(OWNER, "POST", `/waits/${lost}/review`)).status).toBe(200);
 	});
 
 	it("the text: names quoted on one line, at most 10 and «y N más», links only into the repo (Adenda 2)", async () => {

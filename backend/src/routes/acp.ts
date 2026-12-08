@@ -2020,15 +2020,14 @@ export function buildAcpRouter(
 				conversations.inbox(owner),
 				waits.inbox(owner),
 			]);
-			// Not in `count` yet: Pendientes renders these rows with the frontend
-			// release of 5B; until then the badge counts only what it shows.
+			// From 5C they count in the badge, like interruptions (UX B3): held
+			// results, expired deploys and unreadable projects.
+			const pending = automation.unreadable.length + automation.held.length;
 			res.json({
 				...inbox,
+				count: inbox.count + pending,
 				automation,
-				totals: {
-					...inbox.totals,
-					automation: automation.unreadable.length + automation.held.length,
-				},
+				totals: { ...inbox.totals, automation: pending },
 			});
 		}),
 	);

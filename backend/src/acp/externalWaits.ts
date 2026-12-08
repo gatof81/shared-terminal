@@ -106,7 +106,14 @@ export type Automation = "off" | "observe" | "active";
 /** `not-started`: GitHub Actions did not start (`startup_failure`) — not a failed check. */
 type Outcome = "success" | "failure" | "closed" | "timeout" | "not-found" | "not-started";
 /** Why a result that should have gone to the agent went to Pendientes (v47). */
-export type HeldReason = "budget" | "no-recipient" | "loop" | "deploy-failed";
+export type HeldReason = "no-recipient" | "task-budget" | "goal-budget" | "loop";
+/** no-recipient's detail: why there is nobody safe to deliver to. */
+export type HeldDetail =
+	| "work-inactive"
+	| "agent-left"
+	| "task-done"
+	| "session-ended"
+	| "no-assignee";
 /** Delivered results that failed in a row, to one task for one reference, before the next is held (§8). */
 export const LOOP_FAILURES = 3;
 /**
@@ -157,10 +164,12 @@ export interface WaitRow {
 	outcome_sha: string | null;
 	outcome_json: string | null;
 	outcome_at: string | null;
-	delivery: "suppressed" | "held" | "delivered" | null;
+	/** `stopped`: closed while the server-wide stop was on; like `suppressed`, never delivered later. */
+	delivery: "suppressed" | "stopped" | "held" | "delivered" | null;
 	delivery_note: string | null;
 	delivered_message_id: number | null;
 	held_reason: HeldReason | null;
+	held_detail: HeldDetail | null;
 	reviewed_at: string | null;
 	created_at: string;
 	expires_at: string;
@@ -227,6 +236,7 @@ export function waitView(w: WaitRow) {
 		delivery: w.delivery,
 		deliveryNote: w.delivery_note,
 		heldReason: w.held_reason,
+		heldDetail: w.held_detail,
 		deliveredMessageId: w.delivered_message_id,
 		reviewedAt: w.reviewed_at,
 		createdAt: w.created_at,
@@ -494,7 +504,7 @@ export class ExternalWaits {
 		const page = log.results.slice(0, LOG_PAGE);
 		return {
 			...projectView(p),
-			stoppedAt: (await automationStop()).stoppedAt,
+			...(await automationSummary()),
 			open: open.results.map(waitView),
 			log: page.map(waitView),
 			nextBefore: log.results.length > LOG_PAGE ? (page.at(-1)?.id ?? null) : null,
@@ -555,8 +565,13 @@ export class ExternalWaits {
 				[ownerUserId],
 			),
 			dbQuery<WaitRow>(
-				`SELECT * FROM external_waits INDEXED BY idx_external_waits_held
-				 WHERE owner_user_id = ? AND delivery = 'held' AND reviewed_at IS NULL ORDER BY id LIMIT 200`,
+				// Held results, and deploys that never arrived (whatever their delivery:
+				// the person decides about a deploy), until «Dar por vista».
+				`SELECT * FROM (SELECT * FROM external_waits INDEXED BY idx_external_waits_held
+					WHERE owner_user_id = ?1 AND delivery = 'held' AND reviewed_at IS NULL
+				 UNION SELECT * FROM external_waits INDEXED BY idx_external_waits_deploy_expired
+					WHERE owner_user_id = ?1 AND kind = 'deploy' AND state = 'expired' AND reviewed_at IS NULL)
+				 ORDER BY id LIMIT 200`,
 				[ownerUserId],
 			),
 		]);
@@ -575,11 +590,12 @@ export class ExternalWaits {
 		};
 	}
 
-	/** «Dar por vista» on a held result (the person): it leaves Pendientes; nothing is delivered. */
+	/** «Dar por vista» on a held result or an expired deploy (the person): it leaves Pendientes; nothing is sent. */
 	async review(ownerUserId: string, id: number): Promise<WaitRow> {
 		const r = await dbQuery<WaitRow>(
 			`UPDATE external_waits SET reviewed_at = COALESCE(reviewed_at, ${NOW})
-			 WHERE id = ? AND owner_user_id = ? AND delivery = 'held' RETURNING *`,
+			 WHERE id = ? AND owner_user_id = ? AND (delivery = 'held' OR (kind = 'deploy' AND state = 'expired'))
+			 RETURNING *`,
 			[id, ownerUserId],
 		);
 		if (r.results[0]) {
@@ -598,8 +614,7 @@ export class ExternalWaits {
 // ── Server-wide stop (admin, spec §10) ─────────────────────────────────────
 
 export interface AutomationStop {
-	stoppedAt: string | null;
-	stoppedBy: string | null;
+	stop: { stopped: boolean; since: string | null; by: string | null };
 }
 
 /** One row = stopped: the reader keeps reading and recording; nothing is delivered. */
@@ -607,10 +622,8 @@ export async function automationStop(): Promise<AutomationStop> {
 	const r = await dbQuery<{ stopped_at: string; stopped_by: string }>(
 		"SELECT stopped_at, stopped_by FROM automation_stop WHERE id = 1",
 	);
-	return {
-		stoppedAt: r.results[0]?.stopped_at ?? null,
-		stoppedBy: r.results[0]?.stopped_by ?? null,
-	};
+	const x = r.results[0];
+	return { stop: { stopped: Boolean(x), since: x?.stopped_at ?? null, by: x?.stopped_by ?? null } };
 }
 
 /** Stop (idempotent: keeps the first time) or resume. Resuming delivers nothing that closed meanwhile. */
@@ -1106,9 +1119,12 @@ export class WaitReader {
 	private async expire(): Promise<void> {
 		const r = await dbQuery<WaitRow>(
 			`UPDATE external_waits SET state = 'expired', outcome = 'timeout', outcome_at = ${NOW}, closed_at = ${NOW},
-				delivery = ${CLOSING.delivery}, delivery_note = ${CLOSING.note}
+				delivery = ${CLOSING.delivery}, delivery_note = ${CLOSING.note},
+				-- A deploy that never arrived: what this backend runs instead (Pendientes says it).
+				outcome_json = CASE WHEN kind = 'deploy' THEN json_object('running', ?) END
 			 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open WHERE state = 'open')
 			 AND expires_at <= ${NOW} RETURNING *`,
+			[this.config.buildSha],
 		);
 		for (const w of r.results) publishWait(this.acp, w);
 	}
@@ -1340,10 +1356,8 @@ export class WaitReader {
 	}
 
 	private async deliver(w: WaitRow, repo: string | null): Promise<void> {
-		if (w.kind === "deploy" && w.state === "expired")
-			return this.hold(w, "deploy-failed", deployFailedNote(w, this.config.buildSha));
 		if (!w.agent || !w.agent_id)
-			return this.hold(w, "no-recipient", "la espera no tiene un agente destinatario");
+			return this.hold(w, "no-recipient", "la tarea no tiene un responsable agente", "no-assignee");
 		if (w.outcome !== "success" && (await this.looping(w)))
 			return this.hold(
 				w,
@@ -1365,6 +1379,7 @@ export class WaitReader {
 				conversationId: w.conversation_id,
 				taskId: w.task_id,
 				waitId: w.id,
+				waitJson: JSON.stringify(waitSummary(w, repo, this.config)),
 			});
 			await this.settle(w, "delivered", null, null, message.id);
 			logger.info(
@@ -1389,18 +1404,25 @@ export class WaitReader {
 			automation: Automation | null;
 			stopped: number;
 			task_status: string | null;
+			t_used: number | null;
+			t_limit: number | null;
+			g_used: number | null;
+			g_limit: number | null;
 			session_status: string | null;
 			work_state: string | null;
 			delivery: string | null;
 		}>(
 			`SELECT (SELECT p.automation FROM projects p WHERE p.project_id = ?1 AND p.archived_at IS NULL) AS automation,
 				${WAIT_STOPPED_SQL} AS stopped,
-				(SELECT t.status FROM tasks t WHERE t.id = ?2 AND t.owner_user_id = ?3) AS task_status,
+				t.status AS task_status, t.requests_used AS t_used, t.requests_limit AS t_limit,
+				g.budget_used AS g_used, g.budget_limit AS g_limit,
 				(SELECT s.status FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id
 					WHERE a.owner_user_id = ?3 AND a.name = ?4 AND a.project_id = ?1) AS session_status,
 				(SELECT k.state FROM agent_works k JOIN acp_agents a ON a.agent_id = k.agent_id
 					WHERE k.owner_user_id = ?3 AND k.id = ?5 AND a.name = ?4) AS work_state,
-				(SELECT delivery FROM external_waits WHERE id = ?6) AS delivery`,
+				(SELECT delivery FROM external_waits WHERE id = ?6) AS delivery
+			 FROM (SELECT 1) LEFT JOIN tasks t ON t.id = ?2 AND t.owner_user_id = ?3
+			 LEFT JOIN tasks g ON g.id = COALESCE(t.root_id, t.id) AND g.owner_user_id = ?3`,
 			[w.project_id, w.task_id, w.owner_user_id, w.agent, w.context, w.id],
 		);
 		const x = r.results[0];
@@ -1408,7 +1430,7 @@ export class WaitReader {
 		if (x.stopped)
 			return this.settle(
 				w,
-				"suppressed",
+				"stopped",
 				null,
 				"automatización detenida en el servidor: no se entrega",
 			);
@@ -1420,20 +1442,32 @@ export class WaitReader {
 				"la automatización del proyecto ya no está activa: no se entrega",
 			);
 		if (w.task_id !== null && (x.task_status === null || x.task_status === "done"))
-			return this.settle(
-				w,
-				"suppressed",
-				null,
-				`la tarea #${w.task_id} ya está cerrada: no se entrega`,
-			);
+			return this.hold(w, "no-recipient", `la tarea #${w.task_id} ya está terminada`, "task-done");
 		if (x.session_status === null)
-			return this.hold(w, "no-recipient", `@${w.agent} ya no es agente de este proyecto`);
+			return this.hold(w, "no-recipient", `@${w.agent} ya no está en el proyecto`, "agent-left");
 		if (x.session_status === "terminated")
-			return this.hold(w, "no-recipient", `la sesión de @${w.agent} está terminada`);
+			return this.hold(
+				w,
+				"no-recipient",
+				`la sesión de @${w.agent} está terminada`,
+				"session-ended",
+			);
 		if (w.context !== null && x.work_state !== "active")
-			return this.hold(w, "no-recipient", `el trabajo ${w.context} no está activo`);
-		if (w.task_id !== null)
-			return this.hold(w, "budget", `la tarea #${w.task_id} o su objetivo no tienen presupuesto`);
+			return this.hold(
+				w,
+				"no-recipient",
+				`el trabajo ${w.context} ya no está activo`,
+				"work-inactive",
+			);
+		const cfg = this.acp.config;
+		if (w.task_id !== null && Number(x.g_used) >= (x.g_limit ?? cfg.goalBudget))
+			return this.hold(
+				w,
+				"goal-budget",
+				`el objetivo de la tarea #${w.task_id} se quedó sin presupuesto`,
+			);
+		if (w.task_id !== null && Number(x.t_used) >= (x.t_limit ?? cfg.taskBudget))
+			return this.hold(w, "task-budget", `la tarea #${w.task_id} se quedó sin presupuesto`);
 		logger.warn(`[waits] delivery of #${w.id} refused for no known reason; retried next round`);
 	}
 
@@ -1448,23 +1482,29 @@ export class WaitReader {
 		return r.results.length === LOOP_FAILURES && r.results.every((x) => x.outcome === "failure");
 	}
 
-	private hold(w: WaitRow, reason: HeldReason, note: string): Promise<void> {
-		logger.info(`[waits] #${w.id} held (${reason}): ${note}`);
-		return this.settle(w, "held", reason, note);
+	private hold(
+		w: WaitRow,
+		reason: HeldReason,
+		note: string,
+		detail: HeldDetail | null = null,
+	): Promise<void> {
+		logger.info(`[waits] #${w.id} held (${reason}${detail ? `/${detail}` : ""}): ${note}`);
+		return this.settle(w, "held", reason, note, null, detail);
 	}
 
 	/** Records the delivery's fate once (`delivery IS NULL`), and pushes it. */
 	private async settle(
 		w: WaitRow,
-		delivery: "delivered" | "held" | "suppressed",
+		delivery: "delivered" | "held" | "suppressed" | "stopped",
 		reason: HeldReason | null,
 		note: string | null,
 		messageId: number | null = null,
+		detail: HeldDetail | null = null,
 	): Promise<void> {
 		const r = await dbQuery<WaitRow>(
-			`UPDATE external_waits SET delivery = ?, held_reason = ?, delivery_note = ?, delivered_message_id = ?
+			`UPDATE external_waits SET delivery = ?, held_reason = ?, held_detail = ?, delivery_note = ?, delivered_message_id = ?
 			 WHERE id = ? AND delivery IS NULL RETURNING *`,
-			[delivery, reason, note, messageId, w.id],
+			[delivery, reason, detail, note, messageId, w.id],
 		);
 		if (r.results[0]) publishWait(this.acp, r.results[0]);
 	}
@@ -1475,8 +1515,48 @@ export class WaitReader {
 const short = (sha: unknown) =>
 	typeof sha === "string" && /^[0-9a-f]{7,40}$/.test(sha) ? sha.slice(0, 7) : "?";
 
-function deployFailedNote(w: WaitRow, build: string | null): string {
-	return `el deploy de ${short(w.ref)} no llegó antes del vencimiento: el backend sigue en ${build ? short(build) : "un commit desconocido"}`;
+/**
+ * The wait as delivered, structured (`agent_messages.wait_json`): the topic's
+ * variant is chosen by it, never by the text (UX B2). Check names are already
+ * one line ≤ 80 (externalText); links only into the project's repo.
+ */
+export function waitSummary(
+	w: Pick<WaitRow, "id" | "kind" | "ref" | "outcome" | "outcome_sha" | "outcome_json">,
+	repo: string | null,
+	config: Pick<WaitConfig, "githubApiUrl">,
+) {
+	const res = (parse(w.outcome_json) ?? {}) as Record<string, unknown>;
+	const base = repo ? `${repoHtml(config.githubApiUrl, repo)}/` : null;
+	const list =
+		w.outcome === "failure"
+			? res.failed
+			: w.outcome === "not-started"
+				? res.notStarted
+				: res.checks;
+	return {
+		id: w.id,
+		kind: w.kind,
+		ref: w.ref,
+		outcome: w.outcome,
+		outcomeSha: w.outcome_sha,
+		failed: typeof res.failedCount === "number" ? res.failedCount : null,
+		total: typeof res.total === "number" ? res.total : null,
+		result: Array.isArray(list)
+			? (list.slice(0, CHECKS_MAX) as Array<Record<string, unknown>>).map((c) => ({
+					name: externalText(c.name),
+					conclusion: /^[A-Za-z_]{1,30}$/.test(String(c.conclusion))
+						? String(c.conclusion).toLowerCase()
+						: null,
+					url:
+						base &&
+						typeof c.url === "string" &&
+						c.url.startsWith(base) &&
+						!/[\s\p{C}"]/u.test(c.url)
+							? c.url
+							: null,
+				}))
+			: [],
+	};
 }
 
 /**
@@ -1523,7 +1603,9 @@ export function deliveryText(
 	const result = (() => {
 		switch (w.outcome) {
 			case "timeout":
-				return `venció sin resultado (${ttlH} h)`;
+				return w.kind === "deploy"
+					? `no llegó en ${ttlH} h: el backend sigue en ${res.running ? short(res.running) : "un commit desconocido"}`
+					: `venció sin resultado (${ttlH} h)`;
 			case "not-found":
 				return w.kind === "run"
 					? "no existe esa corrida en el repositorio"

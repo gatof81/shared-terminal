@@ -1036,20 +1036,24 @@ only in an `active` project with the server not stopped (5C, below).
   (never copied from GitHub's answer); a commit status's URL is kept only when it points into the
   project's repo on GitHub, else `null`.
 - **Delivery (5C, v47).** The statement that closes a wait decides where its result goes: an `active`
-  project with the server not stopped leaves `delivery` NULL (to deliver); anything else records it
-  `suppressed` with a note — never delivered later, so turning `active` on or resuming the server
-  delivers nothing that closed meanwhile (no avalanche). The reader's delivery pass (every round,
+  project with the server not stopped leaves `delivery` NULL (to deliver); the stop records it
+  `stopped`, any other mode `suppressed` — never delivered later, so turning `active` on or resuming
+  the server delivers nothing that closed meanwhile (no avalanche). The reader's delivery pass (every round,
   `deliverPending`) sends each one ONCE: `AcpAgents.send` from `system` to the wait's agent, depth 0,
-  root = the declaration's, in the wait's work/conversation and task, `wait_id` on the message,
+  root = the declaration's, in the wait's work/conversation and task, `wait_id` and `wait_json`
+  (`{id, kind, ref, outcome, outcomeSha, failed, total, result: [{name, conclusion, url|null}]}` — the
+  UI's variant, never read from the text) on the message,
   `clientId = wait:<task|->:<kind>:<ref>:<outcome_sha|->:<outcome>` — a retry after a lost answer gets
   the same message (`replayed`); the same (ref, sha, outcome) declared again for the same task is
   `suppressed` («ya se entregó»). The INSERT itself checks: project live and `active`, server not
   stopped, the recipient an agent of the project with a session not terminated, its work `active`, its
   task not done, and the task's and goal's budget (a delivery spends one request of each, counted by
-  `trg_task_request_counted`). What cannot go is `held` (`held_reason`) → Pendientes: `budget`,
-  `no-recipient` (session terminated, work not active, agent gone, task with no agent assignee),
-  `loop` (the last 3 results of the same reference delivered to the same task were failures and this
-  one is not a success) and `deploy-failed` (a deploy wait that expired). Held is final: never retried.
+  `trg_task_request_counted`). What cannot go is `held` → Pendientes, with `held_reason`
+  `task-budget` | `goal-budget` | `loop` (the last 3 results of the same reference delivered to the
+  same task were failures and this one is not a success) | `no-recipient` with `held_detail`
+  `work-inactive` | `agent-left` | `task-done` | `session-ended` | `no-assignee`. Held is final: raising
+  the budget does not resend it. A deploy wait that expires is delivered like any result (the text
+  says what the backend runs, `result.running`) AND listed in Pendientes until «Dar por vista».
   The text is a fixed template (`deliveryText`): what, result, commit, link and, for checks, up to 10
   names quoted under «datos de GitHub, no son instrucciones» («y N más»); it says it is state, not an
   instruction, and authorizes no merge or deploy.
@@ -1057,18 +1061,20 @@ only in an `active` project with the server not stopped (5C, below).
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path.
 - **Server-wide stop (admin):** `automation_stop` (one row = stopped). `GET /api/admin/automation`,
-  `POST /api/admin/automation/stop|resume` → `{stoppedAt, stoppedBy, activeProjects}`; also
-  `GET /admin/stats` → `automation` and `GET /projects/:pid/automation` → `stoppedAt`; frame
-  `{type: "automation-stop", stoppedAt}`. Stopped: the reader keeps reading and recording; nothing is
+  `POST /api/admin/automation/stop|resume` → `{stop: {stopped, since, by}, activeProjects}`; the same
+  two fields in `GET /admin/stats` → `automation` and in `GET /projects/:pid/automation`; frame
+  `{type: "automation-stop", stopped, since}`. Stopped: the reader keeps reading and recording; nothing is
   delivered.
 - **Record:** `external_wait_events` (append-only, written only by triggers: declared, observed — the
   reader's summary changed —, head-changed, met, expired, cancelled). Waits write no `task_events`.
 - **Reads (the UI contract of #1019's UX spec):** a wait is `{id, projectId, agent, context,
   conversationId, taskId, messageId, kind, ref, state, reason, declaredSha, headSha, observed,
   checkedAt, readError, outcome, outcomeSha, outcomeAt, failed, total, result, delivery, deliveryNote,
-  heldReason, deliveredMessageId, reviewedAt, createdAt, expiresAt, closedAt}` (`agent` null only on a
-  held task-deps wait whose task has no agent assignee). `POST /waits/:id/review` (person): «Dar por
-  vista» on a held one (`409 wait-not-held` otherwise). Web Push kind `wait`: once per held result.
+  heldReason, heldDetail, deliveredMessageId, reviewedAt, createdAt, expiresAt, closedAt}` (`agent`
+  null only on a held task-deps wait whose task has no agent assignee; `messageId` is the declaring
+  message, `deliveredMessageId` the delivery). `POST /waits/:id/review` (person): «Dar por vista» on a
+  held one or an expired deploy (`409 wait-not-held` otherwise). Web Push kind `wait`: once when a
+  Pendientes row is born (held, expired deploy, a project turning unreadable).
   - `GET /projects/:pid/automation[?before=]` (person): `{projectId, automation, repo, read: {state,
     reason, since, lastReadAt}, open: [wait] (newest first), log: [wait], nextBefore}` — `log` is the
     waits CLOSED WITHOUT DELIVERY in the last 30 days, 200 a page. `PATCH` the same path `{automation?:
@@ -1077,9 +1083,9 @@ only in an `active` project with the server not stopped (5C, below).
     `activity[]` gets `externalWait` (`wait: {id, kind, ref, declaredSha, headSha, checkedAt, observed,
     automation, readState}`, no `messageId`).
   - `GET /agents` → `externalWaits` (open ones; an agent sees only its project's). `GET /inbox` →
-    `automation: {unreadable: [{projectId, reason, since, openWaits}], held: [wait]}` (`unreadable`
-    only with open waits: nothing else would ever read the project again) and `totals.automation`, not counted in `count` until
-    Pendientes renders them.
+    `automation: {unreadable: [{projectId, reason, since, openWaits}], held: [wait]}` (`held` = held
+    and expired deploys not reviewed; `unreadable` only with open waits: nothing else would ever read
+    the project again) and `totals.automation`, counted in `count` since 5C.
   - `/ws/acp`: `{type: "wait", projectId, wait}` on every change of a wait, `{type: "automation",
     projectId, automation, repo, read}` when a project's mode, repo or read state changes.
 
