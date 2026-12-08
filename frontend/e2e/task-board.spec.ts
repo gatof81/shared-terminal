@@ -180,12 +180,14 @@ test.describe("task board", () => {
 		await board(app, backend, page);
 		const strip = page.getByRole("region", { name: "Te esperan" });
 		await expect(strip.locator(".psig-pill")).toHaveText("5");
+		// On the board an agent is its @name in its colour, without an avatar (owner, #236).
+		await expect(page.locator(".tb-who").first()).toBeVisible();
+		await expect(page.locator(".tb .acp-avatar")).toHaveCount(0);
 		const rows = strip.locator(".tb-wait-row");
 		const first = [
-			// (the avatar's letter is in the text, hidden from the reader)
-			/^Registrar la app en el proveedor #24A@arq te hizo una preguntaResponder$/,
-			/^Contraste de los chips de estado #41U@ux la dejó lista · nadie más la revisaAprobar$/,
-			/^Dividir la suite e2e en shards #32la ejecución de Q@qa se cortóRevisar$/,
+			/^Registrar la app en el proveedor #24@arq te hizo una preguntaResponder$/,
+			/^Contraste de los chips de estado #41@ux la dejó lista · nadie más la revisaAprobar$/,
+			/^Dividir la suite e2e en shards #32la ejecución de @qa se cortóRevisar$/,
 		];
 		// Two: three took half a phone's screen, a third of a desktop's (#236).
 		const shown = 2;

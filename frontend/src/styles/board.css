@@ -332,23 +332,10 @@
   color: var(--c-muted);
 }
 .tb-who {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
+  display: inline-block;
+  max-width: 100%;
   font-weight: 600;
   color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
-}
-/* In «Te esperan»'s sentence it sits on the text's line. */
-.tb-wait-sub .tb-who {
-  vertical-align: bottom;
-}
-.tb-face {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  font-size: var(--fs-xs);
-  font-weight: 700;
 }
 .tb-prio {
   font-size: var(--fs-xs);
@@ -1636,8 +1623,7 @@ button.tb-decl:focus-visible,
   overflow: hidden;
 }
 /* A long @name is cut at the end in its column (RSP-4); the row's name says it whole. */
-.tb-twho .tb-who,
-.tb-twho .tb-who > span:last-child {
+.tb-twho .tb-who {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
