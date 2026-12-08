@@ -1,0 +1,211 @@
+import { describe, expect, it } from "vitest";
+import type { ExternalWait, ProjectAutomation } from "./api.js";
+import { applyAutomation, applyWait, type Board, boardOf, taskWord } from "./taskModel.js";
+import {
+	agentWaitShort,
+	agentWaitText,
+	cardWaitText,
+	readLine,
+	repoProblem,
+	upsertWait,
+	waitOutcome,
+	waitState,
+	waitUrl,
+	waitWhat,
+} from "./waitModel.js";
+import { wait } from "./waitModel.testutil.js";
+
+const NOW = Date.parse("2026-12-07T14:00:00Z");
+const SHA = "a1b2c3d4e5f6".padEnd(40, "0");
+const SHA2 = "e4f5a6b7c8d9".padEnd(40, "0");
+
+const project = (
+	a: Partial<ProjectAutomation> = {},
+	read: Partial<ProjectAutomation["read"]> = {},
+) =>
+	({
+		projectId: "p",
+		automation: "observe",
+		repo: "gatof81/shared-terminal",
+		...a,
+		read: { state: "ok", reason: null, since: null, lastReadAt: null, ...read },
+	}) as ProjectAutomation;
+
+describe("waitWhat (spec §0)", () => {
+	it("says what is waited for, a deploy by its short sha", () => {
+		expect(waitWhat(wait(1))).toBe("checks del PR #412");
+		expect(waitWhat(wait(1, { kind: "pr-merged" }))).toBe("merge del PR #412");
+		expect(waitWhat(wait(1, { kind: "run", ref: "123456789" }))).toBe("corrida 123456789");
+		expect(waitWhat(wait(1, { kind: "deploy", ref: SHA }))).toBe("deploy de a1b2c3d");
+	});
+});
+
+describe("waitState: the first rule that applies", () => {
+	const reading = { automation: "observe", readState: "ok" };
+	it("open: off, unreadable, a new head, last read, never read", () => {
+		const w = wait(1, { checkedAt: "2026-12-07T13:59:20.000Z" });
+		expect(waitState(w, { automation: "off", readState: "unreadable" }, NOW)).toEqual({
+			text: "sin leer: automatización apagada",
+			tone: "off",
+		});
+		expect(waitState(w, { automation: "observe", readState: "unreadable" }, NOW)).toEqual({
+			text: "sin leer: no se puede leer GitHub",
+			tone: "err",
+		});
+		expect(waitState(wait(1, { declaredSha: SHA, headSha: SHA2 }), reading, NOW).text).toBe(
+			"esperando · sigue al commit e4f5a6b",
+		);
+		expect(waitState(w, reading, NOW).text).toBe("esperando · leído hace 40 s");
+		expect(waitState(wait(1), reading, NOW).text).toBe("esperando · todavía sin leer");
+	});
+	it("closed: by delivery, expiry, cancellation with its reason", () => {
+		const met = (delivery: ExternalWait["delivery"]) =>
+			waitState(wait(1, { state: "met", delivery }), reading, NOW);
+		expect(met("suppressed").text).toBe("se cumplió · se habría entregado a @developer");
+		expect(met("held")).toEqual({ text: "retenida: te espera en Pendientes", tone: "warn" });
+		expect(met(null).text).toBe("se cumplió · no se entregó");
+		expect(waitState(wait(1, { state: "expired" }), reading, NOW).text).toBe(
+			"venció sin resultado (24 h)",
+		);
+		const cancelled = (reason: string) =>
+			waitState(wait(1, { state: "cancelled", reason }), reading, NOW).text;
+		expect(cancelled("task-done")).toBe("cancelada: la tarea terminó");
+		expect(cancelled("cancelled-by-owner")).toBe("cancelada: la cancelaste");
+		expect(cancelled("cancelled-by-agent")).toBe("cancelada: la canceló @developer");
+		expect(cancelled("repo-changed")).toBe("cancelada: cambió el repositorio");
+		expect(cancelled("unknown")).toBe("cancelada");
+	});
+});
+
+describe("waitOutcome: GitHub's result, never ours", () => {
+	it("says passed / failed with the count / merged / not found with the repo", () => {
+		const done = (w: Partial<ExternalWait>) => waitOutcome(wait(1, { state: "met", ...w }), "o/r");
+		expect(done({ outcome: "success" })).toBe("pasaron");
+		expect(done({ outcome: "failure", failed: 2, total: 5 })).toBe("fallaron (2 de 5)");
+		expect(done({ kind: "pr-merged", outcome: "success" })).toBe("mergeado");
+		expect(done({ outcome: "closed" })).toBe("cerrado sin merge");
+		expect(done({ outcome: "not-found" })).toBe("el PR #412 no existe en o/r");
+		expect(done({ kind: "run", ref: "9", outcome: "not-found" })).toBe(
+			"la corrida 9 no existe en o/r",
+		);
+		expect(waitOutcome(wait(1))).toBeNull();
+	});
+});
+
+describe("waitUrl: built from the repo and the number (Adenda 2)", () => {
+	it("links a PR or a run; nothing for a deploy or without a repo", () => {
+		expect(waitUrl(wait(1), "o/r")).toBe("https://github.com/o/r/pull/412");
+		expect(waitUrl(wait(1, { kind: "run", ref: "77" }), "o/r")).toBe(
+			"https://github.com/o/r/actions/runs/77",
+		);
+		expect(waitUrl(wait(1, { kind: "deploy", ref: SHA }), "o/r")).toBeNull();
+		expect(waitUrl(wait(1), null)).toBeNull();
+		expect(waitUrl(wait(1), "evil.com/x/../y")).toBeNull();
+	});
+});
+
+describe("readLine (A1)", () => {
+	it("says off, nothing to read, each reason, and the last read", () => {
+		expect(readLine(project({ automation: "off" }), 3, NOW).text).toBe(
+			"sin leer: la automatización está apagada",
+		);
+		expect(readLine(project(), 0, NOW).text).toBe("nada que leer: ninguna espera abierta");
+		expect(readLine(project({}, { state: "unreadable", reason: "no-token" }), 1, NOW)).toEqual({
+			text: "no se puede leer: falta el secreto ST_GITHUB_TOKEN",
+			tone: "err",
+		});
+		expect(readLine(project({}, { state: "unreadable", reason: "rejected" }), 1, NOW).text).toMatch(
+			/GitHub rechazó el token/,
+		);
+		expect(readLine(project({}, { state: "retrying", reason: "quota" }), 1, NOW).tone).toBe("warn");
+		// The network recovers alone: not an error's tone.
+		expect(readLine(project({}, { state: "retrying", reason: "network" }), 1, NOW).tone).toBe(
+			"off",
+		);
+		expect(readLine(project({}, { lastReadAt: "2026-12-07T13:59:30.000Z" }), 1, NOW).text).toBe(
+			"leyendo · última lectura hace 30 s",
+		);
+	});
+});
+
+describe("the agent's and the card's words, the repo's format", () => {
+	it("words them", () => {
+		expect(agentWaitText(wait(1))).toBe("esperando GitHub · checks del PR #412");
+		// The rail's line is narrow: the number must fit (NIT of #1034).
+		expect(agentWaitShort(wait(1))).toBe("esperando GitHub · PR #412");
+		expect(agentWaitShort(wait(2, { kind: "deploy", ref: "a1b2c3d4e5" }))).toBe(
+			"esperando GitHub · deploy a1b2c3d",
+		);
+		expect(cardWaitText([wait(1), wait(2, { kind: "run", ref: "5" })])).toBe(
+			"espera checks del PR #412 y 1 más",
+		);
+		expect(cardWaitText([])).toBeNull();
+		expect(repoProblem("gatof81/shared-terminal")).toBeNull();
+		expect(repoProblem("https://github.com/o/r")).not.toBeNull();
+		expect(repoProblem("o/..")).not.toBeNull();
+	});
+	it("upsertWait keeps the newest first and replaces by id", () => {
+		const list = upsertWait([wait(3), wait(1)], wait(2));
+		expect(list.map((w) => w.id)).toEqual([3, 2, 1]);
+		expect(upsertWait(list, wait(2, { state: "met" }))[1]?.state).toBe("met");
+	});
+});
+
+describe("the board follows the wait frames (A2)", () => {
+	const t1 = {
+		id: 1,
+		projectId: "p",
+		parentId: null,
+		title: "T",
+		description: "",
+		assignee: "developer",
+		reviewer: null,
+		coordinator: null,
+		priority: "normal" as const,
+		status: "doing" as const,
+		blockedReason: null,
+		version: 1,
+		originKey: null,
+		originMessageId: null,
+		conversationId: null,
+		budget: null,
+		requestsUsed: 0,
+		createdBy: "o",
+		updatedBy: "o",
+		createdAt: "2026-12-07T10:00:00.000Z",
+		updatedAt: "2026-12-07T10:00:00.000Z",
+		doneAt: null,
+		doneBy: null,
+		links: [],
+		activity: [],
+		contradiction: null,
+		dependencies: [],
+		previousRunActive: [],
+	};
+	const b0: Board = boardOf({
+		projectId: "p",
+		open: [t1],
+		done: [],
+		nextOpen: null,
+		nextDone: null,
+	} as never);
+	const word = (b: Board) => taskWord(b.tasks.get(1)!, b);
+	it("an open wait is the card's word; closed, it leaves", () => {
+		const b = applyWait(b0, wait(7, { taskId: 1 }), project());
+		expect(word(b)).toEqual({ text: "espera checks del PR #412", tone: "off" });
+		const two = applyWait(b, wait(8, { taskId: 1, kind: "pr-merged" }), project());
+		expect(word(two)?.text).toBe("espera checks del PR #412 y 1 más");
+		const gone = applyWait(two, wait(7, { taskId: 1, state: "met" }), project());
+		expect(word(gone)?.text).toBe("espera merge del PR #412");
+	});
+	it("unreadable: an error word unless automation is off on purpose", () => {
+		const b = applyWait(b0, wait(7, { taskId: 1 }), project());
+		const bad = applyAutomation(b, project({}, { state: "unreadable", reason: "rejected" }));
+		expect(word(bad)).toEqual({ text: "no se puede leer GitHub", tone: "err" });
+		const off = applyAutomation(
+			b,
+			project({ automation: "off" }, { state: "unreadable", reason: "rejected" }),
+		);
+		expect(word(off)?.text).toBe("espera checks del PR #412");
+	});
+});
