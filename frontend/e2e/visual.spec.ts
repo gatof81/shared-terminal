@@ -534,7 +534,9 @@ test.describe("visual", () => {
 			since: "2026-10-31T09:02:00Z",
 			lastReadAt: null,
 		};
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		// Over Ajustes: a still page behind the panel (a topic's scroll is timing).
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await expect(page.locator(".pset-wait").first()).toBeVisible();
 		await page.locator("#inbox-btn").click();
 		const held = page.getByRole("dialog").locator(".acp-ib-item.is-held");
 		await expect(held).toHaveCount(4);
