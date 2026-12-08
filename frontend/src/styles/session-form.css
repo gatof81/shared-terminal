@@ -91,7 +91,7 @@
 }
 .session-field input[type="text"] {
   background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-s);
   padding: 0.45rem 0.6rem;
   font-size: var(--fs-s);
@@ -125,7 +125,7 @@
 .modal-field select,
 .modal-field textarea {
   background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-s);
   padding: 0.45rem 0.6rem;
   font-size: var(--fs-s);
@@ -296,7 +296,7 @@
 }
 .env-paste-panel textarea {
   background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-s);
   padding: 0.45rem 0.6rem;
   color: var(--c-text);
@@ -354,7 +354,7 @@
 .env-row .env-input {
   width: 100%;
   background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
@@ -436,7 +436,7 @@
 .ports-row .env-input {
   width: 6rem;
   background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
@@ -452,7 +452,7 @@
 .ports-modal-row .ports-modal-port-input {
   width: 7rem;
   background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);
@@ -468,7 +468,7 @@
 .ports-modal-row .ports-modal-readiness-path-input,
 .ports-modal-row .ports-modal-readiness-timeout-input {
   background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-xs);
   padding: 0.3rem 0.5rem;
   color: var(--c-text);

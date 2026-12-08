@@ -160,7 +160,7 @@
 /* ── Modal (paste) ─────────────────────────────────────────── */
 #paste-textarea {
   background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-s);
   color: var(--c-text);
   font-family: var(--font-mono);

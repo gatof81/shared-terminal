@@ -149,7 +149,7 @@
 }
 .agent-disk-edit {
   min-height: 16rem;
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-s);
   overflow: hidden;
 }
