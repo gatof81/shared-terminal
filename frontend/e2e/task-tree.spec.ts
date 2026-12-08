@@ -212,6 +212,42 @@ test.describe("task tree at the person's text size (#1028 review)", () => {
 	});
 });
 
+test.describe("the Árbol's bar on a phone (#239)", () => {
+	test("«Grande»: two lines — the view and «+ Nuevo», the search and «Filtros»; «Expandir todo» in «Filtros»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(!app.mobile, "a phone's bar");
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "large"));
+		await tree(app, backend, page);
+		const controls = page.locator(".tb-bar-controls");
+		// Rows by their vertical centre (a button and an input differ by a pixel or two).
+		const centres = await controls.locator(":scope > :visible").evaluateAll((els) =>
+			els.map((e) => {
+				const r = e.getBoundingClientRect();
+				return r.top + r.height / 2;
+			}),
+		);
+		const rows = centres
+			.sort((x, y) => x - y)
+			.filter((c, i, all) => i === 0 || c - all[i - 1]! > 10);
+		expect(rows).toHaveLength(2);
+		await expect(controls.getByRole("button", { name: "Expandir todo" })).toBeHidden();
+		await page.getByRole("button", { name: "Filtros" }).click();
+		const all = page
+			.getByRole("group", { name: "Filtros" })
+			.getByRole("button", { name: "Expandir todo" });
+		await expect(all).toBeVisible();
+		expect((await all.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		await all.click();
+		await expect(chevOf(page, 20)).toHaveAttribute("aria-expanded", "true");
+		await expect(
+			page.getByRole("group", { name: "Filtros" }).getByRole("button", { name: "Contraer todo" }),
+		).toBeVisible();
+	});
+});
+
 test.describe("task hierarchy actions (§5)", () => {
 	const menuOf = (page: Page) => page.getByRole("menu");
 
