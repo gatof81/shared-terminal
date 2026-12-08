@@ -501,6 +501,60 @@ test.describe("visual", () => {
 		backend.enableTaskDetails();
 	};
 
+	const withDeliveries = (backend: MockBackend) => {
+		withDetails(backend);
+		backend.enableWaits();
+		backend.enableDeliveries();
+	};
+
+	test("5C: a result delivered in the topic, its checks folded and open", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		const note = page.locator(".acp-wait-note");
+		await expect(note).toBeVisible();
+		await note.evaluate((e) => e.scrollIntoView({ block: "start" }));
+		await shot(page, "wait-note");
+		await note.getByText("Ver los que fallaron (12)").click();
+		await expect(note.locator(".acp-wait-check")).toHaveCount(10);
+		await note.evaluate((e) => e.scrollIntoView({ block: "start" }));
+		await shot(page, "wait-note-open");
+	});
+
+	test("5C: Pendientes › «Resultados retenidos»", async ({ app, backend, page }) => {
+		withDeliveries(backend);
+		// The project cannot be read either: its row too.
+		const a = backend.automation.get(PROJECT_IDS.hz)!;
+		a.read = {
+			state: "unreadable",
+			reason: "no-token",
+			since: "2026-10-31T09:02:00Z",
+			lastReadAt: null,
+		};
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await page.locator("#inbox-btn").click();
+		const held = page.getByRole("dialog").locator(".acp-ib-item.is-held");
+		await expect(held).toHaveCount(4);
+		await held.first().evaluate((e) => e.scrollIntoView({ block: "start" }));
+		await shot(page, "inbox-held");
+	});
+
+	test("5C: Ajustes with the server stopped (admin)", async ({ app, backend, page }) => {
+		withDeliveries(backend);
+		backend.automationStop = { stopped: true, since: "2026-10-31T09:02:00Z", by: "u-alice" };
+		USERS.alice!.isAdmin = true;
+		try {
+			await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+			await expect(page.getByRole("button", { name: "Reanudar" })).toBeVisible();
+			await shot(page, "project-automation-stopped");
+		} finally {
+			USERS.alice!.isAdmin = false;
+		}
+	});
+
 	test("a task's detail with «Esperas» (5B)", async ({ app, backend, page }) => {
 		withDetails(backend);
 		backend.enableWaits();

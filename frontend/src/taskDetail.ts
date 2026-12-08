@@ -1007,7 +1007,8 @@ function waitsSection(p: string): HTMLElement | null {
 			line.append(el("span", `chip bare tone-${s.tone}`, s.text), ...(out ? [` · ${out}`] : []));
 			text.append(what, line);
 			li.append(icon("clock"), text);
-			// GitHub ↗ (or «Ver en el tema ›») stays by the text; on a narrow row only the ⋯ goes under it.
+			// GitHub ↗ (or «Ver en el tema ›») and ⋯: one block to the right of the text, which
+			// wraps first; only when even that leaves no room does the pair go under it, whole.
 			const acts = el("span", "tb-ext-acts");
 			const delivered = w.delivery === "delivered" ? w.deliveredMessageId : null;
 			if (delivered && w.conversationId) {
@@ -1027,14 +1028,13 @@ function waitsSection(p: string): HTMLElement | null {
 				a.setAttribute("aria-label", `${waitWhat(w)} en GitHub (pestaña nueva)`);
 				acts.append(a);
 			}
-			if (acts.childElementCount) li.append(acts);
-			if (w.state === "open") {
-				const more = kebab(`Acciones de la espera: ${waitWhat(w)}`, (opener) =>
-					openWaitMenu(w, opener, landWait),
+			if (w.state === "open")
+				acts.append(
+					kebab(`Acciones de la espera: ${waitWhat(w)}`, (opener) =>
+						openWaitMenu(w, opener, landWait),
+					),
 				);
-				more.classList.add("tb-ext-more");
-				li.append(more);
-			}
+			if (acts.childElementCount) li.append(acts);
 			return li;
 		};
 		for (const w of open) ul.append(row(w));
