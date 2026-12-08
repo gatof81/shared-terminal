@@ -1477,7 +1477,7 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
 		expires_at    TEXT NOT NULL,
 		closed_at     TEXT,
-		held_reason   TEXT CHECK (held_reason IN ('no-recipient', 'task-budget', 'goal-budget', 'loop')),
+		held_reason   TEXT CHECK (held_reason IN ('no-recipient', 'task-budget', 'goal-budget', 'chain-budget', 'loop')),
 		held_detail   TEXT
 	)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_external_waits_one_open
