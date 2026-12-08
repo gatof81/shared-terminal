@@ -1,0 +1,69 @@
+/* ── Prototipo C «Tinta» (estudio minimalista, owner #5843) ─────────
+   Grafito neutro, sin tinte azul. El color queda SOLO para significar:
+   los puntos de estado (vivo, trabajando, te espera, falló). Avatares y
+   nombres de agente en gris (cambia DEC-21), acento azul apagado
+   (#7aa2d6, 7.2:1) solo para enlaces y foco, acción principal en blanco
+   roto con texto oscuro (15:1, cambia DEC-6). Más denso: menos relleno,
+   horas e ids en mono. Separadores 1.9:1, bordes de control 4.8:1.
+   NO es para mergear. */
+:root {
+  --c-bg: #111111;
+  --c-surface: #141414;
+  --c-surface-2: #1d1d1d;
+  --c-border: #808080;
+  --c-border-soft: #444444;
+  --c-text: #ededed;
+  --c-text-2: #c8c8c8;
+  --c-muted: #a8a8a8;
+  --c-accent: #7aa2d6;
+  --c-accent-rgb: 122, 162, 214;
+  --c-accent-bg: rgba(255, 255, 255, 0.07);
+  --c-user-bg: #1d1d1d;
+  --c-user-border: transparent;
+  --c-ok-bg: #e6e6e6;
+  --c-ok-hover: #ffffff;
+  --c-on-primary: #111111;
+  --c-ok-strong: #e6e6e6;
+  --agent-name-s: 0%;
+  --agent-name-l: 84%;
+  --radius-xs: 3px;
+  --radius-s: 5px;
+  --radius-m: 6px;
+  --radius-l: 8px;
+}
+header, #sidebar, #sidebar-header, .rail-head, .rail-foot, .ps-topic-head, .acp-chat-composer,
+.rail-pages, .rail-section + .rail-section { border-color: var(--c-border-soft) !important; }
+#sidebar, .rail-body, header { background: var(--c-bg); }
+.btn { background: transparent; border-color: var(--c-border-soft); padding-left: 10px; padding-right: 10px; }
+.btn:hover:not(:disabled) { background: var(--c-surface-2); }
+.btn.primary { background: var(--c-ok-bg); color: #111; border-color: var(--c-ok-bg); }
+#new-session-btn { background: var(--c-ok-bg) !important; color: #111 !important; border-color: var(--c-ok-bg) !important; }
+#sidebar-toggle, #user-menu-btn { border-color: transparent; }
+/* Agentes en gris: el estado lleva el color, no la identidad */
+.acp-avatar { background: #3a3a3a !important; color: #ededed !important; }
+.btn.primary *, #new-session-btn * { color: #111 !important; }
+/* Hilo denso: el agente sin caja; la persona con el único relleno */
+.acp-chat-thread { gap: 12px; }
+.acp-in { background: transparent; border: 0; padding-left: 0; padding-right: 0; }
+.acp-voice { border-left: 0; }
+.acp-out { background: var(--c-user-bg); border-radius: var(--radius-m); }
+.acp-nested { background: transparent; border: 0; border-left: 1px solid var(--c-border-soft); border-radius: 0; }
+.acp-chat-field { background: transparent; border-color: var(--c-border); border-radius: var(--radius-m); }
+.acp-chip { background: transparent; }
+.acp-msg-time, .tb-id, .rail-conv-time, time { font-family: var(--font-mono); font-size: var(--fs-xs); }
+.tb-col-h, .tb-group-h, .ov-section-title, .acp-inbox-sec, .search-group-name,
+.pset-section, .pset-h, .tools-field-label, .mx-days-cap, .admin-stat-card h4, .tb-sec-h, .acp-set-sub, h3.acp-inbox-proj, .acp-review-reco-head {
+  text-transform: none !important; letter-spacing: 0 !important; font-size: var(--fs-s) !important; color: var(--c-muted) !important; font-weight: 500 !important;
+}
+/* Tablero: tarjeta = fila con línea; «Te esperan» solo con el título ámbar */
+.tb-card { background: transparent; border: 0; border-top: 1px solid var(--c-border-soft); border-radius: 0; padding: 8px 4px 6px; gap: 4px; }
+.tb-lane-h { background: transparent; border: 0; padding: 4px 0; }
+.tb-lane { margin-top: 12px; }
+.tb-wait { background: transparent; border: 0; border-radius: 0; padding: 0; }
+.tb-wait-title { color: var(--c-warn); }
+.tb-title, .tb-wait-task { font-weight: 500; }
+.tb-goal-mark { color: var(--c-muted); }
+.ov-waits.is-some { background: transparent; }
+.rail-page[aria-current="page"], .rail-row[aria-current="page"], .project-row[aria-current="page"],
+.sidebar-tree .session-list-grouped .session-item.active { background: var(--c-surface-2); }
+.rail-page-icon svg { background: transparent; }
