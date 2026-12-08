@@ -1,5 +1,5 @@
 // Stage 5B (#1019 UX spec, Parte A): Ajustes › «Automatización» — the repo
-// and its read line, the mode (never optimistic; «Activa» waits for 5C), the
+// and its read line, the mode (never optimistic), the
 // open waits and the record —, «Dejar de esperar», and the task's «Esperas».
 
 import { expect, test } from "./fixtures.js";
@@ -34,9 +34,8 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(s).toContainText("gatof81/shared-terminal");
 		await expect(s).toContainText("leyendo · última lectura hace 30 s");
 		await expect(s.getByRole("radio", { name: /Observando/ })).toBeChecked();
-		const active = s.getByRole("radio", { name: /Activa/ });
-		await expect(active).toBeDisabled();
-		await expect(s).toContainText("Llega en la próxima etapa.");
+		// 5C: with a repo, «Activa» can be chosen.
+		await expect(s.getByRole("radio", { name: /Activa/ })).toBeEnabled();
 		await expect(s.getByRole("heading", { name: "Esperas abiertas (2)" })).toBeVisible();
 		const open = s.locator(".pset-list").first().locator(".pset-wait");
 		await expect(open).toHaveCount(2);
@@ -201,7 +200,9 @@ test.describe("the task's «Esperas»", () => {
 		await s.getByRole("button", { name: "Acciones de la espera: checks del PR #412" }).click();
 		await page.getByRole("menuitem", { name: "Dejar de esperar…" }).click();
 		await page.getByRole("alertdialog").getByRole("button", { name: "Dejar de esperar" }).click();
-		await expect(s.getByRole("button", { name: "3 esperas anteriores" })).toBeVisible();
+		// Unfolded, the button says how to fold them (#1034 NIT); the cancelled one joined them.
+		await expect(s.getByRole("button", { name: "Ocultar esperas anteriores" })).toBeVisible();
+		await expect(s.locator(".tb-ext-row")).toHaveCount(3);
 	});
 });
 

@@ -10,7 +10,7 @@
  * is not shown is a silent push, which Safari may punish by revoking the
  * subscription and Chrome answers with its own generic notice.
  */
-export const PUSH_KINDS = ["question", "uncertain", "goal", "session"] as const;
+export const PUSH_KINDS = ["question", "uncertain", "goal", "session", "wait"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 export type PushPrefs = Record<PushKind, boolean>;
 

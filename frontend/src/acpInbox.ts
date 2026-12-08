@@ -51,7 +51,10 @@ import {
 	acpReadConversation,
 	acpReview,
 	acpReviewMany,
+	acpReviewWait,
+	acpTask,
 	type BatchResult,
+	type ExternalWait,
 } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { createDialog, type Dialog } from "./components/dialog.js";
@@ -60,9 +63,17 @@ import { relativeDate } from "./format.js";
 import { projectName } from "./projectDirectory.js";
 import { navigateProject } from "./router.js";
 import { refsAsText } from "./sharedRefs.js";
+import { openBudget } from "./taskActions.js";
 import { icon } from "./taskIcons.js";
 import { archiveTopic, muteTopic } from "./topicActions.js";
 import { el, syncChildren } from "./ui.js";
+import {
+	pendingAction,
+	pendingText,
+	unreadableReason,
+	waitOutcome,
+	waitWhat,
+} from "./waitModel.js";
 
 /** What GET /inbox lists at most of each kind (conversations.ts INBOX_MAX). */
 const INBOX_MAX = 200;
@@ -119,11 +130,13 @@ export function badgeWords(box: AcpInbox): string {
 	const q = t?.questions ?? box.action.questions.length;
 	const i = t?.interrupted ?? box.action.interrupted.length;
 	const k = t?.tasksAwaiting ?? 0;
+	const r = t?.automation ?? 0;
 	const parts = [
 		q ? (q === 1 ? "1 pregunta" : `${q} preguntas`) : "",
 		i ? (i === 1 ? "1 interrupción" : `${i} interrupciones`) : "",
 		// The rail's and the Tablero's words (taskModel), not a second phrasing.
 		k ? (k === 1 ? "1 tarea espera tu aprobación" : `${k} tareas esperan tu aprobación`) : "",
+		r ? (r === 1 ? "1 resultado retenido" : `${r} resultados retenidos`) : "",
 	].filter(Boolean);
 	if (!parts.length) return `${box.count} te ${box.count === 1 ? "espera" : "esperan"}`;
 	// The number the badge shows is in the name (WCAG 2.5.3, axe's
@@ -561,9 +574,16 @@ function render(): void {
 	for (const n of awaiting.values()) tasks += n;
 	const t = box?.totals;
 	// The real sizes when the server says them (lists are pages of INBOX_MAX).
+	const auto = box?.automation;
+	const held = (auto?.held ?? []).filter((w) => !reviewedWaits.has(w.id));
+	const unreadable = auto?.unreadable ?? [];
+	const autoCount = Math.max(
+		(t?.automation ?? held.length + unreadable.length) - reviewedGone(auto),
+		0,
+	);
 	const decideCount = t
-		? Math.max(t.questions - answered.size, 0) + t.interrupted + t.tasksAwaiting
-		: open.length + interrupted.length + tasks;
+		? Math.max(t.questions - answered.size, 0) + t.interrupted + t.tasksAwaiting + autoCount
+		: open.length + interrupted.length + tasks + held.length + unreadable.length;
 	// The first tab: what waits, if anything does; with nothing at all, «Nada pendiente».
 	if (tab === null && box !== null)
 		tab = decideCount > 0 || byTopic.size === 0 ? "decide" : "activity";
@@ -584,7 +604,10 @@ function render(): void {
 		nodes.push(keep("loading", 0, () => el("p", "acp-inbox-none", "Cargando…")));
 	else if ((tab ?? "decide") === "decide")
 		nodes.push(
-			...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0, awaiting, t),
+			...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0, awaiting, t, {
+				held,
+				unreadable,
+			}),
 		);
 	else nodes.push(...activityNodes(byTopic, resultsMore ? { total: t?.results } : null));
 	const focusWasIn = list.contains(document.activeElement);
@@ -602,6 +625,7 @@ function decideNodes(
 	anything: boolean,
 	awaiting: Map<string, number>,
 	totals: AcpInbox["totals"],
+	auto: { held: ExternalWait[]; unreadable: Unreadable[] },
 ): HTMLElement[] {
 	if (!anything) return [keep("none:decide", 0, () => el("p", "acp-inbox-none", "Nada pendiente"))];
 	const nodes: HTMLElement[] = [];
@@ -634,7 +658,21 @@ function decideNodes(
 		nodes.push(interruptsHead(interrupted, totals?.interrupted ?? interrupted.length));
 		if (batch) nodes.push(batch.el);
 	}
-	for (const pid of awaiting.keys())
+	const heldBy = new Map<string, HTMLElement[]>();
+	for (const u of auto.unreadable)
+		heldBy.set(u.projectId, [...(heldBy.get(u.projectId) ?? []), unreadableItem(u)]);
+	for (const w of auto.held)
+		heldBy.set(w.projectId, [...(heldBy.get(w.projectId) ?? []), heldItem(w)]);
+	const nHeld = auto.held.length + auto.unreadable.length;
+	if (nHeld)
+		nodes.push(
+			keep("h:held", nHeld, () => {
+				const h = el("div", "acp-inbox-sechead is-held");
+				h.append(el("h3", "acp-inbox-sec", `Resultados retenidos · ${nHeld}`));
+				return h;
+			}),
+		);
+	for (const pid of [...awaiting.keys(), ...heldBy.keys()])
 		if (!groups.byProject.has(pid))
 			groups.byProject.set(pid, { pid, latest: 0, topics: new Map() });
 	// One heading per topic, «Proyecto › Tema» (#186): not a project's and
@@ -643,6 +681,9 @@ function decideNodes(
 		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest)) {
 			nodes.push(topicHead("decide", t, p.pid), ...capped(t));
 		}
+		// After the interruptions, before the tasks that wait for approval (5C B3).
+		const h = heldBy.get(p.pid);
+		if (h) nodes.push(heldHead(p.pid), ...h);
 		const n = awaiting.get(p.pid);
 		if (n) nodes.push(tasksHead(p.pid), tasksRow(p.pid, n));
 	}
@@ -1242,6 +1283,161 @@ function runBatch(which: number[] | "all"): void {
 		acts.append(retry, close);
 		render();
 	})();
+}
+
+// ── Resultados retenidos (5C B3) ────────────────────────────────────────────
+
+type Unreadable = NonNullable<AcpInbox["automation"]>["unreadable"][number];
+/** Reviewed here, until the read that no longer lists them (the row goes at once). */
+const reviewedWaits = new Set<number>();
+/** How many reviewed here the last read still counted. */
+function reviewedGone(auto: AcpInbox["automation"]): number {
+	const listed = new Set((auto?.held ?? []).map((w) => w.id));
+	for (const id of reviewedWaits) if (!listed.has(id)) reviewedWaits.delete(id);
+	return reviewedWaits.size;
+}
+
+function heldHead(pid: string): HTMLElement {
+	const name = projectLabel(pid);
+	return keep(`hh:${pid}`, name, () => {
+		const h = el("div", "acp-inbox-topic");
+		h.append(headLine(pid, "Resultados retenidos"));
+		return h;
+	});
+}
+
+/** A held result or an expired deploy: what, why it did not reach the agent, and the way out. */
+function heldItem(w: ExternalWait): HTMLElement {
+	const agent = w.agent ?? "";
+	const act = pendingAction(w);
+	return keep(`w:${w.id}`, [pendingText(w), act, w.closedAt, w.taskId, w.conversationId], () => {
+		const { item, main } = itemShell(
+			"is-held",
+			agent || "?",
+			agent ? `@${agent}` : "sin agente",
+			!agent,
+		);
+		if (w.closedAt)
+			main
+				.querySelector(".acp-ib-where")
+				?.append(el("span", "acp-ib-time", ` · ${clockTime(w.closedAt)}`));
+		const out = waitOutcome(w);
+		main.append(
+			el("p", "acp-ib-what", `${waitWhat(w)}${out && w.state !== "expired" ? ` · ${out}` : ""}`),
+		);
+		main.append(el("p", "acp-ib-quote", pendingText(w)));
+		const acts = el("div", "acp-ib-acts");
+		const status = el("p", "acp-ib-status");
+		status.setAttribute("role", "status");
+		const go = (label: string, run: () => void) => {
+			const b = el("button", "btn sm", label);
+			b.type = "button";
+			b.addEventListener("click", run);
+			return b;
+		};
+		const pid = w.projectId;
+		if (act === "budget-task" || act === "budget-goal") {
+			const taskId = w.taskId as number;
+			const b = go("Ampliar presupuesto…", () => {
+				b.disabled = true;
+				void acpTask(taskId)
+					.then((show) => {
+						dialog?.close();
+						openBudget(show.task, act === "budget-goal" ? "goal" : "task");
+					})
+					.catch(() => {
+						status.textContent = "No se pudo leer la tarea. Volvé a intentar.";
+					})
+					.finally(() => {
+						b.disabled = false;
+					});
+			});
+			acts.append(b);
+		} else if (act === "task" && w.taskId !== null) {
+			const taskId = w.taskId;
+			acts.append(
+				go("Tarea ›", () => {
+					dialog?.close();
+					navigateProject({ projectId: pid, page: "tasks", taskId });
+				}),
+			);
+		} else if (act === "topic" && w.conversationId) {
+			const conversationId = w.conversationId;
+			acts.append(
+				go("Tema ›", () => {
+					dialog?.close();
+					navigateProject({ projectId: pid, page: "conversation", conversationId });
+				}),
+			);
+		}
+		const seen = go("Dar por vista", () => {
+			// Not optimistic: the row leaves with the answer (or the next read).
+			seen.disabled = true;
+			status.textContent = "";
+			void acpReviewWait(w.id)
+				.then(() => {
+					reviewedWaits.add(w.id);
+					refreshInbox(0);
+					render();
+				})
+				.catch((err: { status?: number; code?: string }) => {
+					if (err.code === "wait-not-held") {
+						reviewedWaits.add(w.id);
+						refreshInbox(0);
+						render();
+						return;
+					}
+					seen.disabled = false;
+					status.textContent =
+						err.status === undefined
+							? "No se pudo conectar. Volvé a intentar."
+							: "No se pudo dar por vista.";
+				});
+		});
+		acts.append(seen);
+		main.append(acts);
+		if (act === "budget-task" || act === "budget-goal")
+			main.append(
+				el(
+					"p",
+					"acp-ib-help",
+					"Ampliarlo no reenvía este resultado; lo que se cumpla después sí llega.",
+				),
+			);
+		main.append(status);
+		return item;
+	});
+}
+
+/** A project GitHub cannot be read for: it goes by itself once it reads again. */
+function unreadableItem(u: Unreadable): HTMLElement {
+	const name = projectLabel(u.projectId);
+	return keep(`ur:${u.projectId}`, [name, u.reason, u.since, u.openWaits], () => {
+		const item = el("div", "acp-ib-item is-held");
+		const face = el("span", "acp-ib-tasks-icon");
+		face.append(icon("clock"));
+		const main = el("div", "acp-ib-main");
+		main.append(el("p", "acp-ib-what", `No se puede leer GitHub en ${name}`));
+		const n = u.openWaits;
+		main.append(
+			el(
+				"p",
+				"acp-ib-quote",
+				`${unreadableReason(u.reason)} · ${n === 1 ? "1 espera sin leer" : `${n} esperas sin leer`}${u.since ? ` desde ${clockTime(u.since)}` : ""}`,
+			),
+		);
+		const acts = el("div", "acp-ib-acts");
+		const b = el("button", "btn sm", "Ir a Ajustes ›");
+		b.type = "button";
+		b.addEventListener("click", () => {
+			dialog?.close();
+			navigateProject({ projectId: u.projectId, page: "settings" });
+		});
+		acts.append(b);
+		main.append(acts);
+		item.append(face, main);
+		return item;
+	});
 }
 
 function keep(key: string, sig: unknown, build: () => HTMLElement): HTMLElement {

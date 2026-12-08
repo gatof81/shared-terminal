@@ -15,6 +15,7 @@ const live = vi.hoisted(() => ({
 }));
 vi.mock("./acpLive.js", () => ({
 	acpLiveUp: () => true,
+	watchAcpEvents: () => () => {},
 	// As the real one with the socket up: the first signal, an initial open (the first load).
 	subscribeAcp: (fn: (ev: unknown) => void) => {
 		live.listener = fn;

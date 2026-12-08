@@ -982,6 +982,18 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// POST /waits/:id/review — «Dar por vista» on a held result (the person only).
+	router.post(
+		"/waits/:id/review",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			const id = Number(req.params.id);
+			if (!Number.isSafeInteger(id) || id < 1)
+				return void res.status(404).json({ error: "wait-not-found" });
+			res.json(waitView(await waits.review(owner, id)));
+		}),
+	);
+
 	// POST /tasks/:id/links/remove {version, kind, ref} — «Quitar relación» (acp/tasks.ts unlink).
 	router.post(
 		"/tasks/:id/links/remove",
@@ -2014,15 +2026,14 @@ export function buildAcpRouter(
 				conversations.inbox(owner),
 				waits.inbox(owner),
 			]);
-			// Not in `count` yet: Pendientes renders these rows with the frontend
-			// release of 5B; until then the badge counts only what it shows.
+			// From 5C they count in the badge, like interruptions (UX B3): held
+			// results, expired deploys and unreadable projects.
+			const pending = automation.unreadable.length + automation.held.length;
 			res.json({
 				...inbox,
+				count: inbox.count + pending,
 				automation,
-				totals: {
-					...inbox.totals,
-					automation: automation.unreadable.length + automation.held.length,
-				},
+				totals: { ...inbox.totals, automation: pending },
 			});
 		}),
 	);

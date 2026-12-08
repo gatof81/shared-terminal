@@ -17,6 +17,7 @@ import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
+import { waitDeliverySql } from "./acp/waitDelivery.js";
 import { logger } from "./logger.js";
 
 interface DbQueryResult<T = Record<string, unknown>> {
@@ -1423,6 +1424,17 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of ACP_NOTICE_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Stage 5C (#1019 spec v1 §7–§11, #1022 task-deps): delivery of a wait's
+		// result, the server-wide stop, held results — see EXTERNAL_WAITS_V47.
+		version: 47,
+		description: "ACP: external wait delivery (5C), task-deps waits, automation stop",
+		apply: async () => {
+			await addColumnIfMissing("agent_messages", "wait_id INTEGER");
+			await addColumnIfMissing("agent_messages", "wait_json TEXT");
+			for (const sql of EXTERNAL_WAITS_V47_DDL) await dbQuery(sql);
+		},
+	},
 ];
 
 /**
@@ -1590,6 +1602,117 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
 	BEGIN
 		UPDATE external_waits SET state = 'cancelled', reason = 'agent-deleted', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		WHERE owner_user_id = OLD.owner_user_id AND agent_id = OLD.agent_id AND state = 'open';
+	END`,
+];
+
+/**
+ * v47. DELIVERY OF A WAIT'S RESULT (5C, #1019 spec v1 §7–§11; #1022 task-deps).
+ *
+ * `external_waits` already has 5C's shape since v44 (never deployed before 5C):
+ * - kind `task-deps`: an INTERNAL wait, written already met by
+ *   `trg_task_deps_met` when the last open `dep` of a task closes, for its
+ *   assignee; `ref` = the unblocked task, `outcome_sha` = the dep that closed
+ *   it. No declaring message (`message_id` NULL) and, for a task with no
+ *   assignee who is an agent of the project, no agent (held: no-recipient).
+ * - outcome `not-started`: GitHub Actions did not start (`startup_failure`),
+ *   reported as such and never as a failed check.
+ * - `held_reason` (no-recipient | task-budget | goal-budget | chain-budget | loop) and
+ *   `held_detail` (no-recipient's: work-inactive | agent-left | task-done |
+ *   session-ended | no-assignee): why a result that should have been
+ *   delivered went to Pendientes instead. Held is final.
+ * - delivery `stopped`: closed while the server-wide stop was on (never
+ *   delivered on resuming, like `suppressed`, but told apart in the UI).
+ * A met/expired wait with `delivery` NULL is a delivery still to make: the
+ * reader's delivery pass sends it (acp/externalWaits.ts `deliverPending`) —
+ * the closing statement already decided `suppressed` for a project that was
+ * not `active` (or the server stopped), so nothing met while observing is
+ * delivered later.
+ *
+ * `agent_messages.wait_id` / `wait_json`: the delivered message's wait and its
+ * structured summary as delivered (`{id, kind, ref, outcome, outcomeSha,
+ * failed, total, result: [{name, conclusion, url}]}`): the UI's variant is
+ * chosen by it, never by the text. Such a request counts against the task's
+ * and the goal's budget like an agent's (`trg_task_request_counted`).
+ *
+ * `automation_stop`: the server-wide stop (one row = stopped, admin). The
+ * reader keeps reading and recording; nothing is delivered.
+ */
+const TASK_DEPS_DELIVERY = waitDeliverySql("t.project_id", "a.name");
+
+const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
+	`CREATE TABLE IF NOT EXISTS automation_stop (
+		id         INTEGER PRIMARY KEY CHECK (id = 1),
+		stopped_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		stopped_by TEXT NOT NULL
+	)`,
+	// The delivery pass: the few results still to deliver.
+	"CREATE INDEX IF NOT EXISTS idx_external_waits_undelivered ON external_waits(id) WHERE delivery IS NULL AND state IN ('met', 'expired')",
+	// The loop rule (§8): the last deliveries of one reference to one task.
+	// Pendientes: a deploy that never arrived, until the person sees it (whatever its delivery).
+	`CREATE INDEX IF NOT EXISTS idx_external_waits_deploy_expired ON external_waits(owner_user_id, id)
+		WHERE kind = 'deploy' AND state = 'expired' AND reviewed_at IS NULL`,
+	`CREATE INDEX IF NOT EXISTS idx_external_waits_delivered
+		ON external_waits(owner_user_id, agent_id, kind, ref, IFNULL(task_id, 0), id) WHERE delivery = 'delivered'`,
+	// A wait that is born met (task-deps) has its close in the record too.
+	`CREATE TRIGGER IF NOT EXISTS trg_external_wait_born_closed
+	AFTER INSERT ON external_waits
+	WHEN NEW.state != 'open'
+	BEGIN
+		INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, sha, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.project_id, NEW.id, NEW.state, NEW.outcome_sha,
+			json_object('outcome', NEW.outcome, 'delivery', NEW.delivery, 'note', NEW.delivery_note, 'heldReason', NEW.held_reason,
+				'result', json(NEW.outcome_json)),
+			COALESCE(NEW.closed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+	END`,
+	// What the delivery pass decided, after the close: delivered (with the message), held (why) or suppressed.
+	`CREATE TRIGGER IF NOT EXISTS trg_external_wait_delivery
+	AFTER UPDATE OF delivery ON external_waits
+	WHEN OLD.delivery IS NULL AND NEW.delivery IS NOT NULL AND OLD.state != 'open'
+	BEGIN
+		INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, sha, data)
+		VALUES (NEW.owner_user_id, NEW.project_id, NEW.id, NEW.delivery, NEW.outcome_sha,
+			json_object('note', NEW.delivery_note, 'heldReason', NEW.held_reason, 'heldDetail', NEW.held_detail,
+				'messageId', NEW.delivered_message_id));
+	END`,
+	// v45's counter, plus a wait's delivery: it spends the task's and the goal's budget (§7).
+	"DROP TRIGGER IF EXISTS trg_task_request_counted",
+	`CREATE TRIGGER IF NOT EXISTS trg_task_request_counted
+	AFTER INSERT ON agent_messages
+	WHEN NEW.task_id IS NOT NULL AND NEW.kind = 'request' AND (NEW.from_id NOT IN ('owner', 'system') OR NEW.wait_id IS NOT NULL)
+	BEGIN
+		UPDATE tasks SET requests_used = requests_used + 1 WHERE id = NEW.task_id AND owner_user_id = NEW.owner_user_id;
+		UPDATE tasks SET budget_used = budget_used + 1
+		WHERE owner_user_id = NEW.owner_user_id
+			AND id = (SELECT COALESCE(t.root_id, t.id) FROM tasks t WHERE t.id = NEW.task_id AND t.owner_user_id = NEW.owner_user_id);
+	END`,
+	// #1022: the last open dep of a task closed ⇒ an internal wait, already met,
+	// for its assignee, delivered by the same pass as GitHub's (once, with
+	// budget, only in an `active` project; recorded in `observe`, nothing in `off`). No assignee that is an agent of the
+	// project ⇒ held, no-recipient, by the delivery pass (it emits the frame and the
+	// push; a trigger cannot). In the statement that closed the dep.
+	`CREATE TRIGGER IF NOT EXISTS trg_task_deps_met
+	AFTER UPDATE OF status ON tasks
+	WHEN NEW.status = 'done' AND OLD.status != 'done'
+	BEGIN
+		INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id,
+			kind, ref, state, outcome, outcome_sha, outcome_json, outcome_at, delivery, delivery_note, held_reason, held_detail, expires_at, closed_at)
+		SELECT t.owner_user_id, t.project_id, a.agent_id, a.name, NULL, t.conversation_id, t.id, NULL, NULL,
+			'task-deps', CAST(t.id AS TEXT), 'met', 'success', CAST(NEW.id AS TEXT),
+			json_object('task', t.id, 'unblockedBy', NEW.id, 'assignee', t.assignee),
+			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+			-- No agent assignee: left to deliver all the same; the delivery pass holds it
+			-- (no-recipient / no-assignee) and that emits the frame and the push.
+			${TASK_DEPS_DELIVERY.delivery}, ${TASK_DEPS_DELIVERY.note}, NULL, NULL,
+			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		FROM task_links l
+		JOIN tasks t ON t.id = l.task_id AND t.owner_user_id = l.owner_user_id
+		-- An «off» project reads nothing and records nothing new (review of #1043).
+		JOIN projects p ON p.project_id = t.project_id AND p.archived_at IS NULL AND p.automation != 'off'
+		LEFT JOIN acp_agents a ON a.owner_user_id = t.owner_user_id AND a.name = t.assignee AND a.project_id = t.project_id
+		WHERE l.kind = 'dep' AND l.ref = CAST(NEW.id AS TEXT) AND l.owner_user_id = NEW.owner_user_id
+			AND t.status != 'done'
+			AND NOT EXISTS (SELECT 1 FROM task_links d JOIN tasks o ON o.id = CAST(d.ref AS INTEGER) AND o.owner_user_id = d.owner_user_id
+				WHERE d.task_id = t.id AND d.kind = 'dep' AND d.owner_user_id = t.owner_user_id AND o.status != 'done');
 	END`,
 ];
 

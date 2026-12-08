@@ -222,7 +222,9 @@ test.describe("visual", () => {
 			{ name: "DB_PASSWORD", createdAt: "2026-10-30T10:00:00Z", updatedAt: "2026-10-30T10:00:00Z" },
 		]);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
-		await expect(page.locator(".pset-row")).toHaveCount(2);
+		await expect(page.getByRole("region", { name: "Secretos" }).locator(".pset-row")).toHaveCount(
+			2,
+		);
 		await shot(page, "project-settings");
 	});
 
@@ -499,6 +501,62 @@ test.describe("visual", () => {
 		backend.enableTaskDetails();
 	};
 
+	const withDeliveries = (backend: MockBackend) => {
+		withDetails(backend);
+		backend.enableWaits();
+		backend.enableDeliveries();
+	};
+
+	test("5C: a result delivered in the topic, its checks folded and open", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		const note = page.locator(".acp-wait-note");
+		await expect(note).toBeVisible();
+		await note.evaluate((e) => e.scrollIntoView({ block: "start" }));
+		await shot(page, "wait-note");
+		await note.getByText("Ver los que fallaron (12)").click();
+		await expect(note.locator(".acp-wait-check")).toHaveCount(10);
+		await note.evaluate((e) => e.scrollIntoView({ block: "start" }));
+		await shot(page, "wait-note-open");
+	});
+
+	test("5C: Pendientes › «Resultados retenidos»", async ({ app, backend, page }) => {
+		withDeliveries(backend);
+		// The project cannot be read either: its row too.
+		const a = backend.automation.get(PROJECT_IDS.hz)!;
+		a.read = {
+			state: "unreadable",
+			reason: "no-token",
+			since: "2026-10-31T09:02:00Z",
+			lastReadAt: null,
+		};
+		// Over Ajustes: a still page behind the panel (a topic's scroll is timing).
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await expect(page.locator(".pset-wait").first()).toBeVisible();
+		await page.locator("#inbox-btn").click();
+		const held = page.getByRole("dialog").locator(".acp-ib-item.is-held");
+		await expect(held).toHaveCount(4);
+		await held.first().evaluate((e) => e.scrollIntoView({ block: "start" }));
+		await shot(page, "inbox-held");
+	});
+
+	test("5C: Ajustes with the server stopped (admin)", async ({ app, backend, page }) => {
+		withDeliveries(backend);
+		backend.automationStop = { stopped: true, since: "2026-10-31T09:02:00Z", by: "u-alice" };
+		USERS.alice!.isAdmin = true;
+		try {
+			await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+			await expect(page.getByRole("button", { name: "Reanudar" })).toBeVisible();
+			await shot(page, "project-automation-stopped");
+		} finally {
+			USERS.alice!.isAdmin = false;
+		}
+	});
+
 	test("a task's detail with «Esperas» (5B)", async ({ app, backend, page }) => {
 		withDetails(backend);
 		backend.enableWaits();
@@ -506,10 +564,10 @@ test.describe("visual", () => {
 		await page.getByRole("button", { name: "2 esperas anteriores" }).click();
 		await expect(page.locator(".tb-ext-row")).toHaveCount(3);
 		// The section at the top of the detail's scroller, wherever the panel stood.
-		await page.getByRole("heading", { name: "Esperas" }).evaluate((h) =>
-			h.scrollIntoView({ block: "start" }),
-		);
-		await page.getByRole("button", { name: "2 esperas anteriores" }).blur();
+		await page
+			.getByRole("heading", { name: "Esperas" })
+			.evaluate((h) => h.scrollIntoView({ block: "start" }));
+		await page.getByRole("button", { name: "Ocultar esperas anteriores" }).blur();
 		await shot(page, "task-waits");
 	});
 
@@ -565,6 +623,11 @@ test.describe("visual", () => {
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
 		await page.getByRole("radio", { name: "+50 pedidos" }).check();
 		await expect(page.locator(".tb-budget-sum")).toContainText("200");
+		// The click may scroll the detail to reach «Ampliar» while it still lays
+		// out (timing): the shot shows it from its top, as the baseline does.
+		await page.locator(".tb-detail-body").evaluate((e) => {
+			e.scrollTop = 0;
+		});
 		await shot(page, "task-budget");
 	});
 

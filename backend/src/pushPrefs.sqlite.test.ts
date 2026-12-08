@@ -82,13 +82,20 @@ describe("push preferences per subscription (#893)", () => {
 			uncertain: true,
 			goal: true,
 			session: true,
+			wait: true,
 		});
 	});
 
 	it("a partial change keeps the other kinds; only the caller's own subscription; bad input is 400", async () => {
 		const r = await call("PATCH", { endpoint: PHONE, goal: false });
 		expect(r.status).toBe(200);
-		expect(r.body).toEqual({ question: true, uncertain: true, goal: false, session: true });
+		expect(r.body).toEqual({
+			question: true,
+			uncertain: true,
+			goal: false,
+			session: true,
+			wait: true,
+		});
 		expect((await call("PATCH", { endpoint: PHONE, session: false })).body).toMatchObject({
 			goal: false,
 			session: false,

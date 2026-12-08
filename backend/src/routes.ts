@@ -10,6 +10,7 @@
  */
 
 import { Router } from "express";
+import { buildShaFromEnv } from "./acp/externalWaits.js";
 import { requireAuth } from "./auth.js";
 import type { BootstrapBroadcaster } from "./bootstrap.js";
 import type { DockerManager } from "./dockerManager.js";
@@ -86,6 +87,11 @@ export function buildRouter(
 	router.use("/groups", requireAuth);
 	// Web Push subscription management (#355) — authed, per-user.
 	router.use("/push", requireAuth);
+	// The commit this backend runs (`ST_BUILD_SHA`, baked into the image;
+	// null = a build without it). What `st wait deploy` compares (5C, #1019 §11).
+	router.get("/version", requireAuth, (_req, res) => {
+		res.json({ sha: buildShaFromEnv() });
+	});
 
 	// Idle-sweeper bumper. Mounted AFTER `requireAuth` so unauth
 	// requests don't reset the activity timer. The `:id` capture is

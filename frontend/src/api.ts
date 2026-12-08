@@ -1108,7 +1108,8 @@ export async function unsubscribePush(endpoint: string): Promise<void> {
 }
 
 /** The notice kinds a push subscription takes (#893 R-B); the server keeps them per subscription. */
-export type PushKind = "question" | "uncertain" | "goal" | "session";
+/** `wait` (5C): a GitHub result needs the person (held, expired deploy, unreadable project). */
+export type PushKind = "question" | "uncertain" | "goal" | "session" | "wait";
 export type PushPrefs = Record<PushKind, boolean>;
 
 async function pushPrefsRequest(method: string, body: unknown): Promise<PushPrefs> {
@@ -2230,6 +2231,10 @@ export interface AcpMessage {
 	cancelled_at?: string | null;
 	/** v31: its text was changed while it waited. */
 	edited_at?: string | null;
+	/** 5C: a `system` message delivering this external wait's result. */
+	wait_id?: number | null;
+	/** Its result, structured (`DeliveredWait`, JSON): the thread's variant reads this, never the text. */
+	wait_json?: string | null;
 }
 
 /** Why a queued message waits (docs/ACP_AGENTS.md §4b), derived by the backend. */
@@ -2377,7 +2382,13 @@ export interface AcpInbox {
 	/** The badge: questions + interrupted + tasks awaiting the person, from the real totals. */
 	count: number;
 	/** The real sizes (each list below is a page of up to 200). */
-	totals?: { questions: number; interrupted: number; results: number; tasksAwaiting: number };
+	totals?: {
+		questions: number;
+		interrupted: number;
+		results: number;
+		tasksAwaiting: number;
+		automation?: number;
+	};
 	/** Per live project, its tasks in review with no reviewer (only the person approves them). */
 	tasksAwaiting?: Array<{ projectId: string; count: number }>;
 	action: {
@@ -2386,6 +2397,17 @@ export interface AcpInbox {
 	};
 	results: AcpMessage[];
 	reports: AcpMessage[];
+	/** 5C: what of GitHub needs the person — counted in `count`. */
+	automation?: {
+		unreadable: Array<{
+			projectId: string;
+			reason: string | null;
+			since: string | null;
+			openWaits: number;
+		}>;
+		/** Held results and expired deploys not yet reviewed. */
+		held: ExternalWait[];
+	};
 }
 
 /** A work (`st work`) as GET /api/acp/works shows it. */
@@ -2579,12 +2601,27 @@ export interface AcpTaskShow {
 
 // ── External waits (Stage 5B, docs/ACP_AGENTS.md §4h) ─────────────────────
 
-export type ExternalWaitKind = "pr-checks" | "pr-merged" | "run" | "deploy";
+/** `task-deps` (5C) is internal: written when a task's last dependency closes, never declared. */
+export type ExternalWaitKind = "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps";
+/** Why a result was held (5C): final, it goes to Pendientes. */
+export type WaitHeldReason =
+	| "no-recipient"
+	| "task-budget"
+	| "goal-budget"
+	| "chain-budget"
+	| "loop";
+export type WaitHeldDetail =
+	| "work-inactive"
+	| "agent-left"
+	| "task-done"
+	| "session-ended"
+	| "no-assignee";
 /** A wait as every read and the `{type: "wait"}` frame carry it (#1019's UI contract). */
 export interface ExternalWait {
 	id: number;
 	projectId: string;
-	agent: string;
+	/** null only on a held task-deps wait whose task has no agent assignee. */
+	agent: string | null;
 	context: string | null;
 	conversationId: string | null;
 	taskId: number | null;
@@ -2598,14 +2635,19 @@ export interface ExternalWait {
 	observed: unknown;
 	checkedAt: string | null;
 	readError: string | null;
-	outcome: "success" | "failure" | "closed" | "timeout" | "not-found" | null;
+	outcome: "success" | "failure" | "not-started" | "closed" | "timeout" | "not-found" | null;
 	outcomeSha: string | null;
 	outcomeAt: string | null;
 	failed: number | null;
 	total: number | null;
 	result: unknown;
-	delivery: "suppressed" | "held" | "delivered" | null;
+	/** null on a closed one: still to deliver (5C); `stopped`: closed while the server was stopped. */
+	delivery: "suppressed" | "stopped" | "held" | "delivered" | null;
 	deliveryNote: string | null;
+	heldReason?: WaitHeldReason | null;
+	heldDetail?: WaitHeldDetail | null;
+	/** The message that delivered it (5C), for «Ver en el tema ›». */
+	deliveredMessageId?: number | null;
 	reviewedAt: string | null;
 	createdAt: string;
 	expiresAt: string;
@@ -2625,7 +2667,12 @@ export interface ProjectAutomation {
 		lastReadAt: string | null;
 	};
 }
-export interface AutomationPage extends ProjectAutomation {
+/** The server-wide stop (5C, admin): nothing is delivered while it is on. */
+export interface AutomationStop {
+	stop: { stopped: boolean; since: string | null; by: string | null };
+	activeProjects: number;
+}
+export interface AutomationPage extends ProjectAutomation, Partial<AutomationStop> {
 	/** Open waits, newest first. */
 	open: ExternalWait[];
 	/** Closed without delivery in the last 30 days, newest first. */
@@ -2648,6 +2695,22 @@ export async function acpSetAutomation(
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify(body),
 	});
+}
+
+/** «Dar por vista» on a held result or an expired deploy. 409 `wait-not-held`. */
+export async function acpReviewWait(id: number): Promise<ExternalWait> {
+	return acpJson(`/waits/${id}/review`, { method: "POST" });
+}
+
+/** The server-wide stop (admin only): put or take it off; the answer is the new state. */
+export async function setAutomationStop(stopped: boolean): Promise<AutomationStop> {
+	const res = await apiFetch(`/admin/automation/${stopped ? "stop" : "resume"}`, {
+		method: "POST",
+	});
+	const body = (await res.json().catch(() => ({}))) as AutomationStop & { error?: string };
+	if (!res.ok)
+		throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), { status: res.status });
+	return body;
 }
 
 /** «Dejar de esperar» (the person). 409 `wait-not-open`: it closed meanwhile. */
