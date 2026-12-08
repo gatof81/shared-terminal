@@ -41,7 +41,7 @@
 
 import { dbQuery, TASK_RANK_SQL } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
-import { ExternalWaits, waitView } from "./externalWaits.js";
+import { closingWaits, ExternalWaits, waitView } from "./externalWaits.js";
 import { sumTokens } from "./metrics.js";
 import { redactorFor } from "./projectSecrets.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
@@ -1137,20 +1137,25 @@ export class AcpTasks {
 		const closing = to === "done" && t.status !== "done";
 		const reopening = to !== null && to !== "done" && t.status === "done";
 		const n = params.length;
-		const r = await dbQuery<TaskRow>(
-			`UPDATE tasks SET ${set.join(", ")}, version = version + 1, updated_at = ${NOW}, updated_by = ?${n + 1}
+		const write = () =>
+			dbQuery<TaskRow>(
+				`UPDATE tasks SET ${set.join(", ")}, version = version + 1, updated_at = ${NOW}, updated_by = ?${n + 1}
 			 WHERE id = ?${n + 2} AND owner_user_id = ?${n + 3} AND version = ?${n + 4}
 				${guard ? `AND ${ctlSql("tasks.parent_id", "COALESCE(tasks.root_id, tasks.id)", `?${n + 1}`, `?${n + 3}`)}` : ""}
 				${closing ? `AND NOT ${openBelowSql("tasks.id", `?${n + 3}`)}` : ""}
 				${reopening ? "AND archived_at IS NULL AND (parent_id IS NULL OR (SELECT p.status FROM tasks p WHERE p.id = tasks.parent_id) != 'done')" : ""}
 				${type !== null ? `AND origin_key IS NULL AND (parent_id IS NULL OR ${RANK_SQL("(SELECT p.type FROM tasks p WHERE p.id = tasks.parent_id)")} > ${RANK_SQL(`?${n + 5}`)})` : ""}
 			 RETURNING *`,
-			[...params, actorName(actor), t.id, ownerUserId, version, ...(type !== null ? [type] : [])],
-		).catch((e: unknown) => {
-			// The rank triggers' last word (a child of a new type's rank landed in between).
-			if (/hierarchy/.test(String((e as Error)?.message))) return { results: [] as TaskRow[] };
-			throw e;
-		});
+				[...params, actorName(actor), t.id, ownerUserId, version, ...(type !== null ? [type] : [])],
+			).catch((e: unknown) => {
+				// The rank triggers' last word (a child of a new type's rank landed in between).
+				if (/hierarchy/.test(String((e as Error)?.message))) return { results: [] as TaskRow[] };
+				throw e;
+			});
+		// Done cancels the task's open waits (v44 trigger): say so (#1042).
+		const r = closing
+			? await closingWaits(this.acp, { ownerUserId, taskId: t.id }, write)
+			: await write();
 		const row = r.results[0];
 		if (row) {
 			// Closing as a duplicate linked the original (a version later, by trigger).

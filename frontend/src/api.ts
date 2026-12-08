@@ -2294,6 +2294,8 @@ export interface AcpAgentInfo {
 	parallelConversations?: boolean;
 	/** Its open questions to the person, oldest first. */
 	questions?: { id: number; messageId: number | null; conversationId: string | null }[];
+	/** Stage 5B: what it waits for on GitHub (open waits; an agent sees only its project's). */
+	externalWaits?: ExternalWait[];
 	/** Login methods its adapter advertises (terminal-auth), for "Conectar cuenta". */
 	loginMethods?: Array<{ id: string; name: string; description: string }>;
 	/** The shared skills its runner installed at its last start (memory only). */
@@ -2433,7 +2435,7 @@ export interface TaskActivity {
 	/** `externalWait` (Stage 5B): what the task waits for on GitHub. */
 	wait?: {
 		id: number;
-		kind: string;
+		kind: ExternalWaitKind;
 		ref: string;
 		declaredSha: string | null;
 		headSha: string | null;
@@ -2571,6 +2573,86 @@ export interface AcpTaskShow {
 	};
 	tokens: TaskTokens;
 	events: TaskEvent[];
+	/** Stage 5B: its external waits, open and closed in the last 30 days. */
+	waits?: ExternalWait[];
+}
+
+// ── External waits (Stage 5B, docs/ACP_AGENTS.md §4h) ─────────────────────
+
+export type ExternalWaitKind = "pr-checks" | "pr-merged" | "run" | "deploy";
+/** A wait as every read and the `{type: "wait"}` frame carry it (#1019's UI contract). */
+export interface ExternalWait {
+	id: number;
+	projectId: string;
+	agent: string;
+	context: string | null;
+	conversationId: string | null;
+	taskId: number | null;
+	messageId: number | null;
+	kind: ExternalWaitKind;
+	ref: string;
+	state: "open" | "met" | "expired" | "cancelled";
+	reason: string | null;
+	declaredSha: string | null;
+	headSha: string | null;
+	observed: unknown;
+	checkedAt: string | null;
+	readError: string | null;
+	outcome: "success" | "failure" | "closed" | "timeout" | "not-found" | null;
+	outcomeSha: string | null;
+	outcomeAt: string | null;
+	failed: number | null;
+	total: number | null;
+	result: unknown;
+	delivery: "suppressed" | "held" | "delivered" | null;
+	deliveryNote: string | null;
+	reviewedAt: string | null;
+	createdAt: string;
+	expiresAt: string;
+	closedAt: string | null;
+}
+
+export type AutomationMode = "off" | "observe" | "active";
+/** A project's automation, as Ajustes reads it and the `{type: "automation"}` frame carries it. */
+export interface ProjectAutomation {
+	projectId: string;
+	automation: AutomationMode;
+	repo: string | null;
+	read: {
+		state: "ok" | "unreadable" | "retrying" | null;
+		reason: "no-repo" | "no-token" | "rejected" | "quota" | "network" | null;
+		since: string | null;
+		lastReadAt: string | null;
+	};
+}
+export interface AutomationPage extends ProjectAutomation {
+	/** Open waits, newest first. */
+	open: ExternalWait[];
+	/** Closed without delivery in the last 30 days, newest first. */
+	log: ExternalWait[];
+	nextBefore: number | null;
+}
+
+export async function acpAutomation(projectId: string, before?: number): Promise<AutomationPage> {
+	const q = before ? `?before=${before}` : "";
+	return acpJson(`/projects/${encodeURIComponent(projectId)}/automation${q}`);
+}
+
+/** PATCH: the mode and/or the repo (null clears it); a new repo cancels the open waits. */
+export async function acpSetAutomation(
+	projectId: string,
+	body: { automation?: AutomationMode; repo?: string | null },
+): Promise<AutomationPage> {
+	return acpJson(`/projects/${encodeURIComponent(projectId)}/automation`, {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+/** «Dejar de esperar» (the person). 409 `wait-not-open`: it closed meanwhile. */
+export async function acpCancelWait(id: number): Promise<ExternalWait> {
+	return acpJson(`/waits/${id}/cancel`, { method: "POST" });
 }
 
 export interface AcpTaskSummary {

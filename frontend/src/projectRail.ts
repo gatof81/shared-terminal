@@ -744,6 +744,10 @@ function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 		case "agents":
 			soon("agents", 0);
 			return;
+		// An agent's open waits (5B) are its state's words («esperando GitHub · …»).
+		case "wait":
+			if (ev.projectId === pid) soon("agents", 0);
+			return;
 		case "conversation": {
 			const c = ev.conversation;
 			if (c.projectId !== pid) return;

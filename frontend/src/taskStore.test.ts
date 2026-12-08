@@ -16,6 +16,7 @@ vi.mock("./acpLive.js", () => ({
 	},
 }));
 vi.mock("./projectRail.js", () => ({ onRailChange: () => {}, railWorks: () => [] }));
+vi.mock("./automationStore.js", () => ({ automationOf: () => null }));
 vi.mock("./components/toast.js", () => ({ showToast: vi.fn() }));
 const api = vi.hoisted(() => ({ acpTasks: vi.fn(), acpTask: vi.fn() }));
 vi.mock("./api.js", () => api);

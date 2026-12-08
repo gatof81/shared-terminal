@@ -289,6 +289,8 @@ export function startAcpStatusFeed(): void {
 				else readSoon();
 				return;
 			case "agents":
+			// An agent's open waits (5B) are its state's words.
+			case "wait":
 				readSoon();
 				return;
 			case "activity": {
