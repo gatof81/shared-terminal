@@ -220,9 +220,17 @@ p.pset-help {
   margin-bottom: 0.75rem;
   border-top: 1px solid var(--c-border);
 }
+/* The stopped line is a sentence: it wraps (inline, as the task's waits do), never overflows. */
 .pset-stop .chip {
+  display: inline;
   white-space: normal;
   height: auto;
+  line-height: inherit;
+}
+.pset-stop .chip::before {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 0.05em;
 }
 .pset-auto-mode-text {
   display: flex;
