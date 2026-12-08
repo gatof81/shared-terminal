@@ -1688,7 +1688,8 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 	// #1022: the last open dep of a task closed ⇒ an internal wait, already met,
 	// for its assignee, delivered by the same pass as GitHub's (once, with
 	// budget, only in an `active` project; recorded in `observe`, nothing in `off`). No assignee that is an agent of the
-	// project ⇒ held, no-recipient. In the statement that closed the dep.
+	// project ⇒ held, no-recipient, by the delivery pass (it emits the frame and the
+	// push; a trigger cannot). In the statement that closed the dep.
 	`CREATE TRIGGER IF NOT EXISTS trg_task_deps_met
 	AFTER UPDATE OF status ON tasks
 	WHEN NEW.status = 'done' AND OLD.status != 'done'
@@ -1699,11 +1700,9 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 			'task-deps', CAST(t.id AS TEXT), 'met', 'success', CAST(NEW.id AS TEXT),
 			json_object('task', t.id, 'unblockedBy', NEW.id, 'assignee', t.assignee),
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-			CASE WHEN a.agent_id IS NULL AND (${TASK_DEPS_DELIVERY.delivery}) IS NULL THEN 'held' ELSE ${TASK_DEPS_DELIVERY.delivery} END,
-			CASE WHEN a.agent_id IS NULL AND (${TASK_DEPS_DELIVERY.delivery}) IS NULL
-				THEN 'la tarea no tiene un responsable que sea agente del proyecto' ELSE ${TASK_DEPS_DELIVERY.note} END,
-			CASE WHEN a.agent_id IS NULL AND (${TASK_DEPS_DELIVERY.delivery}) IS NULL THEN 'no-recipient' END,
-			CASE WHEN a.agent_id IS NULL AND (${TASK_DEPS_DELIVERY.delivery}) IS NULL THEN 'no-assignee' END,
+			-- No agent assignee: left to deliver all the same; the delivery pass holds it
+			-- (no-recipient / no-assignee) and that emits the frame and the push.
+			${TASK_DEPS_DELIVERY.delivery}, ${TASK_DEPS_DELIVERY.note}, NULL, NULL,
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		FROM task_links l
 		JOIN tasks t ON t.id = l.task_id AND t.owner_user_id = l.owner_user_id

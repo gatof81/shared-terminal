@@ -1205,12 +1205,25 @@ describe("delivery (5C, spec §7–§11)", () => {
 		db.prepare("UPDATE tasks SET assignee = NULL WHERE id = ?").run(orphan);
 		dep.run(OWNER, orphan, String(d3));
 		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(d3);
+		// The trigger leaves it to deliver; the pass holds it, with its frame.
+		expect(of(orphan)[0]).toMatchObject({ delivery: null, agent: null });
+		const seen = events.length;
+		await reader.tick();
 		expect(of(orphan)[0]).toMatchObject({
 			delivery: "held",
 			held_reason: "no-recipient",
 			held_detail: "no-assignee",
 			agent: null,
 		});
+		expect(
+			events
+				.slice(seen)
+				.some(
+					(e) =>
+						e.type === "wait" &&
+						(e as unknown as { wait: { delivery: string } }).wait.delivery === "held",
+				),
+		).toBe(true);
 		// Observing: recorded, never delivered.
 		await mode("observe");
 		const quiet = task("quiet");
