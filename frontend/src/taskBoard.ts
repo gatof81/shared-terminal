@@ -392,6 +392,11 @@ function render(p: string): void {
 	// measure as the layout, never on the viewport's media query (#1028 review).
 	scroller.classList.toggle("is-narrow", boardView() === "tree" ? !treeWide : !wide);
 	keepWaitFocus(() => keepFocus(scroller, scroller, () => syncChildren(scroller, parts())));
+	if (shelfFocus !== null) {
+		const key = shelfFocus === 0 ? "loose" : String(shelfFocus);
+		shelfFocus = null;
+		scroller.querySelector<HTMLElement>(`[data-shelf="${CSS.escape(key)}"] .tb-open`)?.focus();
+	}
 	const marked =
 		flashDue === null
 			? null
@@ -498,9 +503,13 @@ function laneState(p: string): LaneState {
 	}
 	return st;
 }
-function flipLane(p: string, which: keyof LaneState, id: number): void {
+/** A Terminado the person just unfolded: the focus goes to its first card. */
+let shelfFocus: number | null = null;
+
+function flipLane(p: string, which: keyof LaneState, id: number, byPerson = true): void {
 	const st = laneState(p);
 	const set = st[which];
+	if (byPerson && which === "doneOpen" && !set.has(id)) shelfFocus = id;
 	if (set.has(id)) set.delete(id);
 	else set.add(id);
 	try {
@@ -522,7 +531,8 @@ function revealInLanes(p: string, b: Board, id: number): void {
 	const st = laneState(p);
 	const lid = l.goalId ?? 0;
 	if (st.folded.has(lid)) flipLane(p, "folded", lid);
-	if (b.tasks.get(id)?.status === "done" && !st.doneOpen.has(lid)) flipLane(p, "doneOpen", lid);
+	if (b.tasks.get(id)?.status === "done" && !st.doneOpen.has(lid))
+		flipLane(p, "doneOpen", lid, false);
 }
 
 function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
@@ -593,15 +603,29 @@ function lane(l: Lane, b: Board): HTMLElement {
 	const parts = [head, grid];
 	if (doneOpen) {
 		const shelf = holder(`done:${key}`, () => {
-			const d = el("div", "tb-done-open");
+			const d = el("div", "tb-done-shelf");
+			d.dataset.shelf = key;
 			d.setAttribute("role", "group");
 			d.setAttribute("aria-label", `${STATUS.done}: ${l.goal?.title ?? "Sin épica"}`);
 			return d;
 		});
+		// Its own head the whole width: under the columns, the cards would pass for Por hacer's.
+		const head = row(`done-h:${key}`, done.length, () => {
+			const h = el("div", "tb-done-h");
+			h.append(el("span", "tb-done-title", `Terminadas · ${done.length}`));
+			const hide = button("Ocultar", "tb-link", () => flipLane(pid ?? "", "doneOpen", id));
+			hide.setAttribute("aria-label", `Ocultar las terminadas de ${l.goal?.title ?? "Sin épica"}`);
+			// Its counterpart, once hidden, is the lane's toggle: the focus goes back there.
+			hide.dataset.focus = `done:${key}`;
+			h.append(hide);
+			return h;
+		});
+		const cards = holder(`done-cards:${key}`, () => el("div", "tb-done-open"));
 		syncChildren(
-			shelf,
+			cards,
 			done.map((t) => card(t, b, l.goalId)),
 		);
+		syncChildren(shelf, [head, cards]);
 		parts.push(shelf);
 	}
 	syncChildren(box, parts);
@@ -631,7 +655,7 @@ function doneToggle(
 		.map((t) => taskWord(t, b))
 		.filter((w): w is TaskWord => w !== null && (w.tone === "err" || w.tone === "warn"));
 	const w = words[0];
-	const said = w && (words.length === 1 ? w.text : `${w.text} · ${words.length}`);
+	const said = w && (words.length === 1 ? w.text : `${words.length} con actividad`);
 	return row(`done-btn:${key}`, [n, partial, open, said, w?.tone], () => {
 		const label = `${n} ${n === 1 ? "terminada" : "terminadas"}${partial ? (n === 1 ? " cargada" : " cargadas") : ""}`;
 		const btn = button(`${label} ${open ? "‹" : "›"}`, "tb-done-btn", () =>

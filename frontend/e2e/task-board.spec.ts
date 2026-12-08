@@ -177,7 +177,14 @@ test.describe("task board", () => {
 		await expect(card(page, 25)).toHaveCount(0);
 		await done.click();
 		await expect(done).toHaveAttribute("aria-expanded", "true");
+		// Under a head of its own; the focus on its first card, and back on the button once hidden.
+		const shelf = lane.getByRole("group", { name: "Terminado: Login con OAuth" });
+		await expect(shelf.locator(".tb-done-h")).toHaveText("Terminadas · 1Ocultar");
+		await expect(shelf.locator(".tb-card[data-task='25'] .tb-open")).toBeFocused();
+		await shelf.getByRole("button", { name: "Ocultar las terminadas de Login con OAuth" }).click();
+		await expect(shelf).toHaveCount(0);
 		await expect(done).toBeFocused();
+		await done.press("Enter");
 		await expect(lane.locator(".tb-done-open .tb-card[data-task='25']")).toBeVisible();
 		// Folded by keyboard: only its head stays, with what it says.
 		await chev.focus();

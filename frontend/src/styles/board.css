@@ -201,14 +201,31 @@
   margin-top: 4px;
   white-space: normal;
 }
-/* Unfolded, the lane's done cards under its columns, at an open column's width. */
+/* Unfolded, the lane's done cards under its columns, at an open column's
+   width, under a head of their own: «Terminadas · N», «Ocultar». */
+.tb-done-shelf {
+  margin-top: 12px;
+}
+.tb-done-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed var(--c-border-soft);
+}
+.tb-done-title {
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--c-muted);
+}
 .tb-done-open {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 8px 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--c-border-soft);
 }
 .tb-more {
   flex: none;
