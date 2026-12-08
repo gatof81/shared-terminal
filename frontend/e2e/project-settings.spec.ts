@@ -211,7 +211,9 @@ test.describe("project settings", () => {
 			"No se pudieron cargar los secretos.",
 		);
 		await page.getByRole("button", { name: "Reintentar" }).click();
-		await expect(page.locator(".pset-row")).toHaveCount(64);
+		await expect(page.getByRole("region", { name: "Secretos" }).locator(".pset-row")).toHaveCount(
+			64,
+		);
 		await expect(page.getByRole("button", { name: "+ Agregar secreto" })).toBeDisabled();
 		await expect(page.getByRole("region", { name: "Secretos" }).locator(".pset-why")).toHaveText(
 			"Llegaste al máximo de 64 secretos.",

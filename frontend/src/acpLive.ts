@@ -49,6 +49,8 @@ export type AcpLiveEvent =
 	| { type: "wait"; projectId: string; wait: ExternalWait }
 	/** Stage 5B: a project's mode, repo or read state changed. */
 	| ({ type: "automation" } & ProjectAutomation)
+	/** 5C: the server-wide stop was put or taken off (admin). */
+	| { type: "automation-stop"; stopped: boolean; since: string | null }
 	/** Deleted for good: a topic (`conversationId`), or one part of the Archive (`projectId` | `agent`). */
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string };
 
@@ -136,7 +138,8 @@ function connect(): void {
 			ev.type === "deleted" ||
 			ev.type === "saved" ||
 			ev.type === "wait" ||
-			ev.type === "automation"
+			ev.type === "automation" ||
+			ev.type === "automation-stop"
 		)
 			emit(ev as AcpLiveEvent);
 	};

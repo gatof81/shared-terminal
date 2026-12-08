@@ -558,6 +558,67 @@ button.acp-rs-check {
 	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
+/* A result brought from GitHub (5C B2): the system's voice, its result as a chip. */
+/* The result wraps as text (not the chip's one-line box), and GitHub ↗ goes
+   under it with the normal leading when it does not fit beside it. */
+.acp-wait-line {
+	row-gap: 4px;
+}
+.acp-wait-line .chip {
+	display: block;
+	flex: 0 1 auto;
+	min-width: 0;
+	white-space: normal;
+	height: auto;
+	line-height: 1.4;
+	color: var(--c-text);
+}
+/* On a phone a link button borrows height with negative margins (mobile.css);
+   wrapped under the result, that would lay it over the text. */
+.acp-wait-line .acp-link {
+	margin-block: 0;
+	padding-block: 4px;
+}
+.acp-wait-line .chip::before {
+	display: inline-block;
+	margin-right: 5px;
+	vertical-align: 0.05em;
+}
+.acp-wait-sha {
+	font-family: var(--font-mono);
+}
+.acp-wait-checks {
+	max-width: 36rem;
+	margin: 4px auto 0;
+	text-align: left;
+}
+.acp-wait-warn,
+.acp-wait-more {
+	margin: 0 0 4px;
+	color: var(--c-muted);
+}
+.acp-wait-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+/* GitHub's name: one line, cut by CSS, whole in its title. */
+.acp-wait-check {
+	display: flex;
+	align-items: baseline;
+	gap: 0 4px;
+	min-width: 0;
+}
+.acp-wait-name {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.acp-wait-concl {
+	flex: none;
+	color: var(--c-muted);
+}
 .acp-topic-note > .acp-details {
 	text-align: center;
 	font-size: var(--fs-xs);
@@ -906,6 +967,11 @@ h3.acp-inbox-proj {
 	align-items: center;
 	gap: 8px;
 }
+/* No button beside it: the room «Dar por revisadas…» gives the interruptions' heading. */
+.acp-inbox-sechead.is-held {
+	margin-top: 8px;
+	min-height: 32px;
+}
 .acp-inbox-sechead .acp-inbox-sec {
 	flex: 1;
 }
@@ -935,6 +1001,21 @@ h3.acp-inbox-proj {
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+/* Resultados retenidos (5C B3): the why is a sentence, read whole. */
+.acp-ib-item.is-held .acp-ib-what {
+	font-weight: 600;
+}
+.acp-ib-item.is-held .acp-ib-quote {
+	white-space: normal;
+	overflow: visible;
+	font-size: var(--fs-s);
+	color: var(--c-text);
+}
+.acp-ib-help {
+	margin: 4px 0 0;
+	font-size: var(--fs-xs);
+	color: var(--c-muted);
 }
 /* «✓ Dejó informe · ya no corre · ahora disponible»: one sentence, not three
    pills (#186). The report's word says its fact; the colour only repeats it. */
