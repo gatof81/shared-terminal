@@ -810,7 +810,10 @@
   margin-right: 5px;
   vertical-align: 0.05em;
 }
-/* GitHub ↗ + ⋯: one block, to the right; it wraps whole, never one of them alone. */
+/* GitHub ↗ / «Ver en el tema ›» to the right of the text; the ⋯ alone may wrap under it. */
+.tb-ext-more {
+  margin-left: auto;
+}
 .tb-ext-acts {
   display: flex;
   flex-wrap: nowrap;

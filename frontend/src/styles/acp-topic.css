@@ -936,6 +936,21 @@ h3.acp-inbox-proj {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* Resultados retenidos (5C B3): the why is a sentence, read whole. */
+.acp-ib-item.is-held .acp-ib-what {
+	font-weight: 600;
+}
+.acp-ib-item.is-held .acp-ib-quote {
+	white-space: normal;
+	overflow: visible;
+	font-size: var(--fs-s);
+	color: var(--c-text);
+}
+.acp-ib-help {
+	margin: 4px 0 0;
+	font-size: var(--fs-xs);
+	color: var(--c-muted);
+}
 /* «✓ Dejó informe · ya no corre · ahora disponible»: one sentence, not three
    pills (#186). The report's word says its fact; the colour only repeats it. */
 .acp-ib-facts {

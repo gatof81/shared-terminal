@@ -185,16 +185,7 @@ export function readLine(a: ProjectAutomation, openWaits: number, now: number): 
 		return { text: "sin leer: la automatización está apagada", tone: "off" };
 	if (!openWaits) return { text: "nada que leer: ninguna espera abierta", tone: "off" };
 	const r = a.read;
-	if (r.state === "unreadable") {
-		if (r.reason === "no-token")
-			return { text: "no se puede leer: falta el secreto ST_GITHUB_TOKEN", tone: "err" };
-		if (r.reason === "no-repo")
-			return { text: "no se puede leer: falta el repositorio", tone: "err" };
-		return {
-			text: "no se puede leer: GitHub rechazó el token (vencido o sin permiso para este repositorio)",
-			tone: "err",
-		};
-	}
+	if (r.state === "unreadable") return { text: `no se puede leer: ${unreadableReason(r.reason)}`, tone: "err" };
 	if (r.state === "retrying")
 		return r.reason === "quota"
 			? { text: "en pausa: queda poca cuota de GitHub · se reintenta sola", tone: "warn" }
@@ -205,6 +196,13 @@ export function readLine(a: ProjectAutomation, openWaits: number, now: number): 
 	if (r.lastReadAt)
 		return { text: `leyendo · última lectura ${ago(r.lastReadAt, now)}`, tone: "ok" };
 	return { text: "leyendo · todavía sin leer", tone: "ok" };
+}
+
+/** Why a project cannot be read — Ajustes' read line and Pendientes' row say the same. */
+export function unreadableReason(reason: string | null): string {
+	if (reason === "no-token") return "falta el secreto ST_GITHUB_TOKEN";
+	if (reason === "no-repo") return "falta el repositorio";
+	return "GitHub rechazó el token (vencido o sin permiso para este repositorio)";
 }
 
 /** The agent's reason (A4): «esperando GitHub · checks del PR #412». */

@@ -55,7 +55,12 @@ export function startInbox(): void {
 			ev.type === "message" ||
 			ev.type === "question" ||
 			ev.type === "conversation" ||
-			ev.type === "deleted"
+			ev.type === "deleted" ||
+			// 5C: a project's read state changed (unreadable rows), or a held result
+			// / an expired deploy was born or reviewed — not every read of a wait.
+			ev.type === "automation" ||
+			(ev.type === "wait" &&
+				(ev.wait.delivery === "held" || (ev.wait.kind === "deploy" && ev.wait.state === "expired")))
 		)
 			refreshInbox();
 	});
