@@ -1404,6 +1404,19 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(text).toContain("Commit: aaaaaaa");
 		expect(text).toContain("Enlace: https://github.com/o/r/pull/7");
 	});
+
+	it("waitView: «fallaron (12 de 14)» from failedCount, not from the list cut at 10", async () => {
+		const { waitView } = await import("./externalWaits.js");
+		const failed = Array.from({ length: 10 }, (_, i) => ({ name: `c${i}`, conclusion: "FAILURE" }));
+		const v = waitView({
+			outcome_json: JSON.stringify({ total: 14, failedCount: 12, failed }),
+		} as never);
+		expect(v).toMatchObject({ failed: 12, total: 14 });
+		const old = waitView({
+			outcome_json: JSON.stringify({ total: 5, failed: failed.slice(0, 2) }),
+		} as never);
+		expect(old.failed).toBe(2);
+	});
 });
 
 describe("st wait (the CLI)", () => {

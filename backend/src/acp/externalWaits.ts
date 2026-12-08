@@ -210,7 +210,11 @@ const parse = (s: string | null): unknown => {
 };
 
 export function waitView(w: WaitRow) {
-	const result = parse(w.outcome_json) as { failed?: unknown[]; total?: number } | null;
+	const result = parse(w.outcome_json) as {
+		failed?: unknown[];
+		failedCount?: number;
+		total?: number;
+	} | null;
 	return {
 		id: w.id,
 		projectId: w.project_id,
@@ -231,7 +235,13 @@ export function waitView(w: WaitRow) {
 		outcome: w.outcome,
 		outcomeSha: w.outcome_sha,
 		outcomeAt: w.outcome_at,
-		failed: Array.isArray(result?.failed) ? result.failed.length : null,
+		// The list keeps at most 10 (CHECKS_MAX); `failedCount` is the real number.
+		failed:
+			typeof result?.failedCount === "number"
+				? result.failedCount
+				: Array.isArray(result?.failed)
+					? result.failed.length
+					: null,
 		total: typeof result?.total === "number" ? result.total : null,
 		result,
 		delivery: w.delivery,
