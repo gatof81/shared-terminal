@@ -343,6 +343,93 @@ describe("closing what a wait belongs to cancels it (triggers)", () => {
 	});
 });
 
+describe("a write whose trigger cancels waits announces them (`wait` frames)", () => {
+	beforeEach(clear);
+	const closedFrames = () =>
+		(
+			events as unknown as Array<{
+				type: string;
+				wait?: { id: number; state: string; reason: string };
+			}>
+		)
+			.filter((e) => e.type === "wait" && e.wait?.state === "cancelled")
+			.map((e) => ({ id: e.wait?.id, reason: e.wait?.reason }));
+
+	it("repo changed, agent moved, task done, work closed, project archived, agent deleted", async () => {
+		const { closingWaits } = await import("./externalWaits.js");
+		// Repo: the PATCH that changes it; one that keeps it closes nothing.
+		running("dev");
+		const a = (await declare("dev", "run", "11")).body.id;
+		events.length = 0;
+		await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "observe" });
+		expect(closedFrames()).toEqual([]);
+		await call(OWNER, "PATCH", "/projects/p-1/automation", { repo: "gatof81/other" });
+		expect(closedFrames()).toEqual([{ id: a, reason: "repo-changed" }]);
+		await call(OWNER, "PATCH", "/projects/p-1/automation", { repo: "gatof81/shared-terminal" });
+
+		// Agent moved (PATCH /agents/:name {projectId}); qa's wait stays open, unannounced.
+		running("qa");
+		const theirs = (await declare("qa", "run", "12")).body.id;
+		running("dev");
+		const b = (await declare("dev", "run", "13")).body.id;
+		events.length = 0;
+		await acp.setProject(OWNER, "dev", "p-2");
+		await acp.setProject(OWNER, "dev", "p-1");
+		expect(closedFrames()).toEqual([{ id: b, reason: "agent-left-project" }]);
+
+		// Task done, by the person through the route.
+		const t = task("frames");
+		running("dev", { taskId: t });
+		const c = (await declare("dev", "pr-checks", "14")).body.id;
+		events.length = 0;
+		const v = (db.prepare("SELECT version FROM tasks WHERE id = ?").get(t) as { version: number })
+			.version;
+		expect((await call(OWNER, "PATCH", `/tasks/${t}`, { version: v, status: "done" })).status).toBe(
+			200,
+		);
+		expect(closedFrames()).toEqual([{ id: c, reason: "task-done" }]);
+
+		// Work closed, through the route.
+		db.prepare("UPDATE agent_works SET state = 'active' WHERE id = 'wk1'").run();
+		running("dev", { context: "wk1" });
+		const d = (await call("devWork", "POST", "/waits", { kind: "run", ref: "15" })).body.id;
+		running("dev");
+		const e = (await declare("dev", "run", "16")).body.id;
+		events.length = 0;
+		expect((await call(OWNER, "POST", "/works/wk1/close")).status).toBe(200);
+		expect(closedFrames()).toEqual([{ id: d, reason: "work-closed" }]);
+
+		// Project archived (routes/projects.ts wraps archiveProject): its agents leave first.
+		events.length = 0;
+		await closingWaits(acp, { projectId: "p-1" }, async () => {
+			db.prepare(
+				"UPDATE acp_agents SET project_id = NULL WHERE project_id = 'p-1' AND agent_id = ?",
+			).run(qaId);
+		});
+		expect(closedFrames()).toEqual([{ id: theirs, reason: "agent-left-project" }]);
+		db.prepare("UPDATE acp_agents SET project_id = 'p-1' WHERE agent_id = ?").run(qaId);
+
+		// Agent deleted with its session (hard delete; the routes wrap deleteRow).
+		const SID3 = "a1b2c3d4-0000-4000-8000-000000000003";
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'tmp', 'st-tmp', 'running')",
+		).run(SID3, OWNER);
+		const tmp = await acp.create(SID3, OWNER, "tmp", { projectId: "p-1" });
+		tokens.tmp = acp.tokenFor(tmp.agent_id, "c:");
+		running("tmp");
+		const f = (await declare("tmp", "run", "17")).body.id;
+		events.length = 0;
+		await closingWaits(acp, { sessionId: SID3 }, async () => {
+			db.prepare("DELETE FROM sessions WHERE session_id = ?").run(SID3);
+		});
+		expect(closedFrames()).toEqual([{ id: f, reason: "agent-deleted" }]);
+		// dev's wait in the main checkout was never touched.
+		expect(db.prepare("SELECT state FROM external_waits WHERE id = ?").get(e)).toEqual({
+			state: "open",
+		});
+	});
+});
+
 describe("automation (spec §10, §12)", () => {
 	it("off|observe|active; a valid repo; GET has open waits, the record and the server stop", async () => {
 		const r = await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "active" });
@@ -1381,6 +1468,15 @@ describe("reads by index (spec §12)", () => {
 		await declare("dev", "run", "95");
 		await new WaitReader(acp, fakeFetch).tick();
 		expect(captured.some((c) => /wait_id/.test(c.sql))).toBe(true);
+		const { closingWaits } = await import("./externalWaits.js");
+		for (const scope of [
+			{ projectId: "p-1" },
+			{ ownerUserId: OWNER, taskId: t },
+			{ ownerUserId: OWNER, agentId: devId, context: "wk1" },
+			{ ownerUserId: OWNER, agentName: "dev" },
+			{ sessionId: SID },
+		])
+			await closingWaits(acp, scope, async () => {});
 		const sqls = captured;
 		captured = null;
 		expect(sqls.length).toBeGreaterThan(8);

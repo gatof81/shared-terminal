@@ -26,6 +26,7 @@ import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
+import { closingWaits } from "./externalWaits.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
 import { usageJson } from "./usage.js";
 import { type Wait, waitReasons } from "./waitReason.js";
@@ -627,10 +628,13 @@ export class AcpAgents {
 		name: string,
 		projectId: string | null,
 	): Promise<AgentRow | null> {
-		const r = await dbQuery<AgentRow>(
-			"UPDATE acp_agents SET project_id = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
-			[projectId, ownerUserId, name],
-		);
+		const write = () =>
+			dbQuery<AgentRow>(
+				"UPDATE acp_agents SET project_id = ? WHERE owner_user_id = ? AND name = ? RETURNING *",
+				[projectId, ownerUserId, name],
+			);
+		// Moving cancels its open waits (v44 trigger): say so.
+		const r = await closingWaits(this, { ownerUserId, agentName: name }, write);
 		const row = r.results[0] ?? null;
 		if (row) {
 			this.byId.set(row.agent_id, row);

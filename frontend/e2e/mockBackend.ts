@@ -113,7 +113,50 @@ export const PROJECT_SESSION_IDS = {
 // @dev in "Educación HZ", @solo without a project — a few finished messages,
 // and `/ws/acp` (hello on connect; `pushAcp` delivers a live event).
 
+/** Stage 5B: an external wait, as the backend's `waitView` answers it. */
+export interface MockWait {
+	id: number;
+	projectId: string;
+	agent: string;
+	context: string | null;
+	conversationId: string | null;
+	taskId: number | null;
+	messageId: number | null;
+	kind: "pr-checks" | "pr-merged" | "run" | "deploy";
+	ref: string;
+	state: "open" | "met" | "expired" | "cancelled";
+	reason: string | null;
+	declaredSha: string | null;
+	headSha: string | null;
+	observed: unknown;
+	checkedAt: string | null;
+	readError: string | null;
+	outcome: string | null;
+	outcomeSha: string | null;
+	outcomeAt: string | null;
+	failed: number | null;
+	total: number | null;
+	result: unknown;
+	delivery: "suppressed" | "held" | "delivered" | null;
+	deliveryNote: string | null;
+	reviewedAt: string | null;
+	createdAt: string;
+	expiresAt: string;
+	closedAt: string | null;
+}
+export interface MockAutomation {
+	automation: "off" | "observe" | "active";
+	repo: string | null;
+	read: {
+		state: "ok" | "unreadable" | "retrying" | null;
+		reason: string | null;
+		since: string | null;
+		lastReadAt: string | null;
+	};
+}
+
 export interface MockAcpAgent {
+	externalWaits?: MockWait[];
 	name: string;
 	sessionId: string;
 	runtime: string;
@@ -714,6 +757,11 @@ export class MockBackend {
 	secretWrites: Array<{ method: string; name: string; value?: string }> = [];
 	/** Answer the next secrets read with this status (an error state). */
 	secretsReadFails = 0;
+	/** Stage 5B: each project's automation (absent: off, no repo), and the waits. */
+	automation = new Map<string, MockAutomation>();
+	waits: MockWait[] = [];
+	/** Every automation PATCH and wait cancel the app sent, in order. */
+	automationWrites: Array<Record<string, unknown>> = [];
 	private eventSeq = 0;
 	private taskSeq = 19;
 	private convCreations = new Map<string, string>();
@@ -1084,6 +1132,158 @@ export class MockBackend {
 	 * «Login con OAuth», «Optimización de CI» with its budget spent — and two
 	 * loose tasks, one awaiting the person.
 	 */
+	/**
+	 * Stage 5B: «Horizonte» observes gatof81/shared-terminal; task 21 waits for
+	 * PR #412's checks (open) with two closed waits; @qa waits for a merge with
+	 * no task (a topic's); one more expired in the record. Needs enableTasks().
+	 */
+	enableWaits(): void {
+		this.automation.set(PROJECT_IDS.hz, {
+			automation: "observe",
+			repo: "gatof81/shared-terminal",
+			read: { state: "ok", reason: null, since: null, lastReadAt: iso(1770) },
+		});
+		const sha = (c: string) => c.repeat(40);
+		const add = (w: Partial<MockWait> & Pick<MockWait, "id" | "agent" | "kind" | "ref">) => {
+			const row: MockWait = {
+				projectId: PROJECT_IDS.hz,
+				context: null,
+				conversationId: CONV_IDS.backend,
+				taskId: null,
+				messageId: null,
+				state: "open",
+				reason: null,
+				declaredSha: null,
+				headSha: null,
+				observed: null,
+				checkedAt: null,
+				readError: null,
+				outcome: null,
+				outcomeSha: null,
+				outcomeAt: null,
+				failed: null,
+				total: null,
+				result: null,
+				delivery: null,
+				deliveryNote: null,
+				reviewedAt: null,
+				createdAt: iso(600),
+				expiresAt: iso(600 + 86_400),
+				closedAt: null,
+				...w,
+			};
+			this.waits.push(row);
+			return row;
+		};
+		add({
+			id: 1,
+			agent: "dev",
+			taskId: 21,
+			kind: "run",
+			ref: "13453118",
+			state: "cancelled",
+			reason: "cancelled-by-agent",
+			closedAt: iso(700),
+		});
+		add({
+			id: 2,
+			agent: "dev",
+			taskId: 21,
+			context: "oauth-callback",
+			kind: "pr-checks",
+			ref: "409",
+			state: "met",
+			declaredSha: sha("c"),
+			headSha: sha("c"),
+			checkedAt: iso(1300),
+			outcome: "failure",
+			outcomeSha: sha("c"),
+			outcomeAt: iso(1300),
+			failed: 2,
+			total: 5,
+			delivery: "suppressed",
+			deliveryNote: "modo observación: se habría entregado a @dev",
+			closedAt: iso(1300),
+		});
+		add({
+			id: 3,
+			agent: "qa",
+			taskId: 23,
+			conversationId: CONV_IDS.backend,
+			kind: "deploy",
+			ref: sha("d"),
+			state: "expired",
+			outcome: "timeout",
+			delivery: "suppressed",
+			deliveryNote: "modo observación: se habría entregado a @qa",
+			closedAt: iso(1400),
+		});
+		const checks = add({
+			id: 4,
+			agent: "dev",
+			taskId: 21,
+			context: "oauth-callback",
+			kind: "pr-checks",
+			ref: "412",
+			declaredSha: sha("a"),
+			headSha: sha("e"),
+			checkedAt: iso(1760),
+			createdAt: iso(1400),
+		});
+		const merge = add({ id: 5, agent: "qa", kind: "pr-merged", ref: "415", createdAt: iso(1790) });
+		const t21 = this.acpTasks.find((t) => t.id === 21);
+		t21?.activity.push(this.waitActivity(checks));
+		for (const a of this.acpAgents)
+			a.externalWaits = this.waits.filter((w) => w.state === "open" && w.agent === a.name);
+		void merge;
+	}
+
+	private waitActivity(w: MockWait): Record<string, unknown> {
+		const a = this.automation.get(w.projectId);
+		return {
+			kind: "externalWait",
+			agent: w.agent,
+			conversationId: w.conversationId,
+			since: w.createdAt,
+			...(w.context ? { workId: w.context } : {}),
+			wait: {
+				id: w.id,
+				kind: w.kind,
+				ref: w.ref,
+				declaredSha: w.declaredSha,
+				headSha: w.headSha,
+				checkedAt: w.checkedAt,
+				observed: w.observed,
+				automation: a?.automation ?? "off",
+				readState: a?.read.state ?? null,
+			},
+		};
+	}
+
+	/** The automation page of `pid`, as GET /acp/projects/:pid/automation answers it. */
+	automationPage(pid: string): Record<string, unknown> {
+		const a = this.automation.get(pid) ?? {
+			automation: "off",
+			repo: null,
+			read: { state: null, reason: null, since: null, lastReadAt: null },
+		};
+		const mine = this.waits.filter((w) => w.projectId === pid).sort((x, y) => y.id - x.id);
+		return {
+			projectId: pid,
+			...a,
+			open: mine.filter((w) => w.state === "open"),
+			log: mine.filter((w) => w.state !== "open" && w.delivery !== "delivered"),
+			nextBefore: null,
+		};
+	}
+
+	/** A wait changed (as the backend's frame says it), and the agents' copies follow. */
+	pushWait(w: MockWait): void {
+		for (const a of this.acpAgents)
+			a.externalWaits = this.waits.filter((x) => x.state === "open" && x.agent === a.name);
+		this.pushAcp({ type: "wait", projectId: w.projectId, wait: w });
+	}
+
 	enableTasks(): void {
 		const at = (min: number) => iso(min * 60);
 		const login = this.addTask({
@@ -1571,6 +1771,7 @@ export class MockBackend {
 					relations: this.relationsOf(t),
 					tokens: { reported: 0, missing: 0, truncated: false },
 					events: this.taskEvents.get(t.id) ?? [this.createdEvent(t)],
+					waits: this.waits.filter((w) => w.taskId === t.id).sort((x, y) => y.id - x.id),
 				});
 			return true;
 		}
@@ -2790,6 +2991,90 @@ export class MockBackend {
 		return true;
 	}
 
+	/** Stage 5B: `/acp/projects/:pid/automation` and `/acp/waits/:id/cancel`, as the backend answers them. */
+	private async handleAutomation(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		const cancel = /^\/acp\/waits\/(\d+)\/cancel$/.exec(path);
+		if (cancel && method === "POST") {
+			const w = this.waits.find((x) => x.id === Number(cancel[1]));
+			this.automationWrites.push({ cancel: Number(cancel[1]) });
+			if (!w) await json(404, { error: "wait-not-found" });
+			else if (w.state !== "open") await json(409, { error: "wait-not-open" });
+			else {
+				this.cancelWait(w, "cancelled-by-owner");
+				await json(200, w);
+			}
+			return true;
+		}
+		const m = /^\/acp\/projects\/([^/]+)\/automation$/.exec(path);
+		if (!m) return false;
+		const pid = decodeURIComponent(m[1]!);
+		if (!this.projects.some((p) => p.projectId === pid && !p.archivedAt)) {
+			await json(404, { error: "project-not-found" });
+			return true;
+		}
+		if (method === "GET") {
+			await json(200, this.automationPage(pid));
+			return true;
+		}
+		if (method !== "PATCH") return false;
+		const b = JSON.parse(req.postData() ?? "{}") as { automation?: string; repo?: string | null };
+		this.automationWrites.push({ projectId: pid, ...b });
+		if (b.automation === "active") {
+			await json(409, { error: "automation-unavailable" });
+			return true;
+		}
+		if (b.automation !== undefined && b.automation !== "off" && b.automation !== "observe") {
+			await json(400, { error: "bad-automation" });
+			return true;
+		}
+		if (b.repo !== undefined && b.repo !== null && !/^[\w-]+\/[\w.-]+$/.test(b.repo)) {
+			await json(400, { error: "invalid-repo" });
+			return true;
+		}
+		this.setAutomation(pid, b);
+		await json(200, this.automationPage(pid));
+		return true;
+	}
+
+	/**
+	 * PATCH /acp/projects/:pid/automation's effect, frames included — also
+	 * called by a spec as «another tab changed it». As the backend: a new repo
+	 * cancels the project's open waits by trigger, each announced with its
+	 * `wait` frame, and then the `automation` frame.
+	 */
+	setAutomation(pid: string, b: { automation?: string; repo?: string | null }): void {
+		const was = this.automation.get(pid) ?? {
+			automation: "off" as const,
+			repo: null,
+			read: { state: null, reason: null, since: null, lastReadAt: null },
+		};
+		const next: MockAutomation = { ...was, read: { ...was.read } };
+		if (b.automation) next.automation = b.automation as MockAutomation["automation"];
+		if (b.repo !== undefined && b.repo !== was.repo) {
+			next.repo = b.repo;
+			next.read = { state: null, reason: null, since: null, lastReadAt: null };
+			for (const w of this.waits.filter((x) => x.projectId === pid && x.state === "open"))
+				this.cancelWait(w, "repo-changed");
+		}
+		this.automation.set(pid, next);
+		this.pushAcp({ type: "automation", projectId: pid, ...next });
+	}
+
+	/** A wait closes as cancelled: the tasks' reads stop listing it, and its frame says so. */
+	private cancelWait(w: MockWait, reason: string): void {
+		Object.assign(w, { state: "cancelled", reason, closedAt: iso(1800) });
+		for (const t of this.acpTasks)
+			t.activity = t.activity.filter(
+				(a) => !(a.kind === "externalWait" && (a.wait as { id: number }).id === w.id),
+			);
+		this.pushWait(w);
+	}
+
 	/** `/acp/projects/:pid/secrets[/:name]` (#892): the person's routes, as the backend answers them. */
 	private async handleSecrets(
 		method: string,
@@ -3019,6 +3304,7 @@ export class MockBackend {
 		}
 		if (await this.handleTasks(method, path, req, json)) return true;
 		if (await this.handleSecrets(method, path, req, json, route)) return true;
+		if (await this.handleAutomation(method, path, req, json)) return true;
 		if (await this.handleBatches(method, path, req, json)) return true;
 		if (await this.handleShared(method, path, json, route)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;

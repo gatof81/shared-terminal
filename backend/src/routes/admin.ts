@@ -1,6 +1,6 @@
 import { statfs } from "node:fs/promises";
 import type { Request, Response, Router } from "express";
-import { automationSummary, setAutomationStop } from "../acp/externalWaits.js";
+import { automationSummary, closingWaits, setAutomationStop } from "../acp/externalWaits.js";
 import { requireAdmin } from "../auth.js";
 import { invalidateStatsCache } from "../containerStats.js";
 import { getDbCallsSinceBoot, getDbFileBytes, getWalBytes } from "../db.js";
@@ -428,7 +428,10 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 						await docker.purgeWorkspace(req.params.id).catch((err) => {
 							throw new TeardownFailedError("purge", err);
 						});
-						await sessions.deleteRow(req.params.id);
+						// Its agent row goes with it (cascade), which cancels its open waits (v44 trigger).
+						await closingWaits(ctx.acp, { sessionId: req.params.id }, () =>
+							sessions.deleteRow(req.params.id),
+						);
 						idleSweeper?.forget(req.params.id);
 					}
 				});

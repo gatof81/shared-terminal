@@ -11,7 +11,15 @@
 // what happens until it. Past the wait it gets `slow` and loads over REST at
 // once; the hello that follows is an `open` like any other and reads again.
 
-import type { AcpActivity, AcpConversation, AcpMessage, AcpQuestion, AcpTask } from "./api.js";
+import type {
+	AcpActivity,
+	AcpConversation,
+	AcpMessage,
+	AcpQuestion,
+	AcpTask,
+	ExternalWait,
+	ProjectAutomation,
+} from "./api.js";
 import { openAcpSocket } from "./api.js";
 
 export type AcpLiveEvent =
@@ -37,6 +45,10 @@ export type AcpLiveEvent =
 	| { type: "task"; task: AcpTask }
 	/** The person saved a message, or unsaved it (#147). */
 	| { type: "saved"; messageId: number; saved: boolean }
+	/** Stage 5B: a wait changed (declared, read, met, expired, cancelled). */
+	| { type: "wait"; projectId: string; wait: ExternalWait }
+	/** Stage 5B: a project's mode, repo or read state changed. */
+	| ({ type: "automation" } & ProjectAutomation)
 	/** Deleted for good: a topic (`conversationId`), or one part of the Archive (`projectId` | `agent`). */
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string };
 
@@ -122,7 +134,9 @@ function connect(): void {
 			ev.type === "conversation" ||
 			ev.type === "task" ||
 			ev.type === "deleted" ||
-			ev.type === "saved"
+			ev.type === "saved" ||
+			ev.type === "wait" ||
+			ev.type === "automation"
 		)
 			emit(ev as AcpLiveEvent);
 	};
