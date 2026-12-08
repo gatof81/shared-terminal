@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ExternalWait, ProjectAutomation } from "./api.js";
 import { applyAutomation, applyWait, type Board, boardOf, taskWord } from "./taskModel.js";
 import {
+	agentWaitShort,
 	agentWaitText,
 	cardWaitText,
 	readLine,
@@ -130,6 +131,11 @@ describe("readLine (A1)", () => {
 describe("the agent's and the card's words, the repo's format", () => {
 	it("words them", () => {
 		expect(agentWaitText(wait(1))).toBe("esperando GitHub · checks del PR #412");
+		// The rail's line is narrow: the number must fit (NIT of #1034).
+		expect(agentWaitShort(wait(1))).toBe("esperando GitHub · PR #412");
+		expect(agentWaitShort(wait(2, { kind: "deploy", ref: "a1b2c3d4e5" }))).toBe(
+			"esperando GitHub · deploy a1b2c3d",
+		);
 		expect(cardWaitText([wait(1), wait(2, { kind: "run", ref: "5" })])).toBe(
 			"espera checks del PR #412 y 1 más",
 		);

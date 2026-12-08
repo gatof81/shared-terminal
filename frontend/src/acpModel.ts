@@ -3,7 +3,7 @@
 // status words. No DOM, no network: unit-tested in acpModel.test.ts.
 
 import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
-import { agentWaitText } from "./waitModel.js";
+import { agentWaitShort, agentWaitText } from "./waitModel.js";
 
 /** The models offered for an ACP agent; the first is the default. */
 export const ACP_MODELS: ReadonlyArray<{ id: string; label: string }> = [
@@ -469,7 +469,7 @@ export function teamState(
 	// said whatever the project's mode: the agent does wait.
 	const ext = a.externalWaits ?? [];
 	const gh = ext.find((w) => ctx.here !== null && w.conversationId === ctx.here) ?? ext[0];
-	if (gh) return { label: agentWaitText(gh), tone: "idle" };
+	if (gh) return { label: agentWaitShort(gh), tone: "idle" };
 	if (queued) {
 		const first = a.queue?.[0]?.wait?.reason;
 		const why =

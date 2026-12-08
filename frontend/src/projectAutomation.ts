@@ -389,7 +389,12 @@ function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boole
 	if (w.context) where.push(`⎇ ${w.context}`);
 	const chip = el("span", `chip bare tone-${s.tone}`, s.text);
 	if (past) {
-		const top = [when(w.closedAt ?? w.createdAt, nowMs), waitWhat(w), ...(out ? [out] : [])];
+		// An expired one: the state line already says «venció» (no second time here).
+		const top = [
+			when(w.closedAt ?? w.createdAt, nowMs),
+			waitWhat(w),
+			...(out && w.state !== "expired" ? [out] : []),
+		];
 		main.append(el("span", "pset-wait-what", top.join(" · ")), el("span", "pset-wait-sub", ""));
 		(main.lastChild as HTMLElement).append(chip, w.taskId !== null ? ` · tarea #${w.taskId}` : "");
 	} else {
@@ -400,8 +405,10 @@ function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boole
 		);
 	}
 	li.append(main);
+	// [Tarea ›][⋯] move as one block (never the ⋯ alone on a row of its own).
+	const acts = el("span", "pset-acts");
 	const go = goOf(w);
-	if (go) li.append(go);
+	if (go) acts.append(go);
 	if (!past) {
 		const more = button(
 			"⋯",
@@ -410,8 +417,9 @@ function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boole
 			`Acciones de la espera: ${waitWhat(w)}`,
 		);
 		more.setAttribute("aria-haspopup", "menu");
-		li.append(more);
+		acts.append(more);
 	}
+	if (acts.childElementCount) li.append(acts);
 	rowEls.set(key, { sig, li });
 	return li;
 }

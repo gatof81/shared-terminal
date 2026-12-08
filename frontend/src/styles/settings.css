@@ -229,7 +229,15 @@ p.pset-help {
   font-weight: 600;
 }
 .pset-wait .pset-row-main {
-  flex-basis: 16rem;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.pset-acts {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
 }
 .pset-wait-what {
   font-size: var(--fs-m, 0.9375rem);

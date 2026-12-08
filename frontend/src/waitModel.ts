@@ -173,6 +173,26 @@ export function agentWaitText(w: Pick<ExternalWait, "kind" | "ref">): string {
 	return `esperando GitHub · ${waitWhat(w)}`;
 }
 
+/** The short form, for the rail's narrow line: what identifies it (the number) must fit. */
+export function waitShort(w: Pick<ExternalWait, "kind" | "ref">): string {
+	switch (w.kind) {
+		case "pr-checks":
+		case "pr-merged":
+			return `PR #${w.ref}`;
+		case "run":
+			return `corrida ${w.ref}`;
+		case "deploy":
+			return `deploy ${short(w.ref)}`;
+		default:
+			return "algo externo";
+	}
+}
+
+/** The rail's reason (Equipo): «esperando GitHub · PR #412». */
+export function agentWaitShort(w: Pick<ExternalWait, "kind" | "ref">): string {
+	return `esperando GitHub · ${waitShort(w)}`;
+}
+
 /** The card's word for its open waits (A2): «espera checks del PR #412 y 1 más». */
 export function cardWaitText(waits: Array<Pick<ExternalWait, "kind" | "ref">>): string | null {
 	const first = waits[0];

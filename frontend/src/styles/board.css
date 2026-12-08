@@ -781,23 +781,35 @@
 .tb-link-row .tb-link-text .tb-open {
   color: var(--c-accent);
 }
-/* «Esperas» (5B): what is waited for, then «@agente · estado» under it. */
+/* «Esperas» (5B): «what · @agente», then the state read as prose under it. */
+.tb-ext-row {
+  flex-wrap: wrap;
+}
+.tb-ext-row .tb-link-text {
+  flex: 1 1 12rem;
+}
 .tb-ext-what {
   display: block;
 }
-/* «@agente · estado · resultado»: one line while it fits, each part whole. */
+.tb-ext-who {
+  color: var(--c-muted);
+}
 .tb-ext-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 6px;
+  display: block;
   color: var(--c-muted);
 }
 .tb-ext-line .chip {
-  flex-shrink: 1;
-  min-width: 0;
+  display: inline;
   white-space: normal;
   height: auto;
+}
+/* GitHub ↗ + ⋯: one block, to the right; it wraps whole, never one of them alone. */
+.tb-ext-acts {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
 }
 .tb-sec .tb-links + .tb-link,
 .tb-sec .tb-link + .tb-links {

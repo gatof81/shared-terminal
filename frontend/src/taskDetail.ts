@@ -854,15 +854,16 @@ function waitsSection(p: string): HTMLElement | null {
 			const li = el("li", "tb-link-row tb-ext-row");
 			li.dataset.wait = String(w.id);
 			const text = el("span", "tb-link-text");
-			text.append(
-				el("span", "tb-ext-what", waitWhat(w)),
-				el("span", "tb-ext-line", `@${w.agent} · `),
-			);
-			(text.lastChild as HTMLElement).append(
-				el("span", `chip bare tone-${s.tone}`, s.text),
-				...(out ? [` · ${out}`] : []),
-			);
+			// Line 1: what, and whose (muted); line 2: the state read as prose —
+			// the chip is inline, so «· fallaron» never starts a line on its own.
+			const what = el("span", "tb-ext-what", waitWhat(w));
+			what.append(el("span", "tb-ext-who", ` · @${w.agent}`));
+			const line = el("span", "tb-ext-line");
+			line.append(el("span", `chip bare tone-${s.tone}`, s.text), ...(out ? [` · ${out}`] : []));
+			text.append(what, line);
 			li.append(icon("clock"), text);
+			// GitHub ↗ and ⋯ move as one block: under the text only when it would get less than 12rem.
+			const acts = el("span", "tb-ext-acts");
 			const url = waitUrl(w, repo);
 			if (url) {
 				const a = el("a", "tb-link-go", "GitHub ↗");
@@ -870,14 +871,15 @@ function waitsSection(p: string): HTMLElement | null {
 				a.target = "_blank";
 				a.rel = "noopener noreferrer";
 				a.setAttribute("aria-label", `${waitWhat(w)} en GitHub (pestaña nueva)`);
-				li.append(a);
+				acts.append(a);
 			}
 			if (w.state === "open")
-				li.append(
+				acts.append(
 					kebab(`Acciones de la espera: ${waitWhat(w)}`, (opener) =>
 						openWaitMenu(w, opener, landWait),
 					),
 				);
+			if (acts.childElementCount) li.append(acts);
 			return li;
 		};
 		for (const w of open) ul.append(row(w));

@@ -360,6 +360,7 @@ describe("teamState (the seven words)", () => {
 			externalWaits: [wait(1), wait(2, { kind: "run", ref: "9", conversationId: "c1" })],
 		};
 		expect(teamState(gh, ctx)).toEqual({ label: "esperando GitHub · corrida 9", tone: "idle" });
+		expect(teamState({ externalWaits: [wait(1)] }, ctx).label).toBe("esperando GitHub · PR #412");
 		expect(teamState({ ...gh, waitingInput: true }, ctx).label).toBe("espera tu decisión");
 		expect(
 			teamState({ ...gh, runningIn: [{ id: 1, conversationId: "c1", work: null }] }, ctx).label,
