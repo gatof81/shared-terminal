@@ -603,7 +603,9 @@ a.rail-row:focus-visible,
   .rail-conv-time,
   .rail-conv-item:is(:hover, :focus-within) .rail-conv-time {
     grid-row: 2;
-    visibility: visible;
+    /* Undoes the hover/focus `hidden` above, but never `visible`: an explicit
+       visible beats the `hidden` the page inherits under Herramientas. */
+    visibility: inherit;
   }
   .rail-agent-more.rail-conv-more {
     top: 50%;

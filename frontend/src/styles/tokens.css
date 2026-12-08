@@ -18,6 +18,10 @@
   --c-surface-2: #1c2128;
   --c-border: #30363d;
   --c-border-soft: #21262d;
+  /* The edge that identifies a control nothing else outlines (fields, the
+     composer): ≥ 3:1 on every surface (WCAG 1.4.11) — 4.12 bg · 3.77 surface ·
+     3.52 surface-2. Structure lines stay on --c-border / --c-border-soft. */
+  --c-border-control: #6e7681;
 
   /* Text */
   --c-text: #e6edf3;

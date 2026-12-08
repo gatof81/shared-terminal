@@ -100,7 +100,8 @@ Valores en `tokens.css`. `COL-6` Cada color tiene **un** trabajo; usarlo para ot
 | `--c-bg` | `#0d1117` | Fondo de la app, del terminal y de los inputs. |
 | `--c-surface` | `#161b22` | Barras, sidebar, rail, tarjetas, diálogos. |
 | `--c-surface-2` | `#1c2128` | Controles (`.btn`), elementos elevados, segmentado. |
-| `--c-border` / `--c-border-soft` | `#30363d` / `#21262d` | Bordes de controles / separadores suaves. |
+| `--c-border` / `--c-border-soft` | `#30363d` / `#21262d` | Líneas de estructura: barras, sidebar, tarjetas, menús, separadores; y el borde de botones, chips y segmentados (los identifica su texto y su relleno). |
+| `--c-border-control` | `#6e7681` | Borde de los campos (input, select, textarea, el compositor): el único indicio de que ahí hay un control (≥ 3:1, COL-8). |
 | `--c-text` | `#e6edf3` | Texto principal. |
 | `--c-text-2` | `#c9d1d9` | Texto de lectura larga y controles no seleccionados. |
 | `--c-muted` | `#9da7b3` | El **único** gris secundario: estados, horas, ayudas (DEC-9). |
@@ -142,8 +143,11 @@ Valores en `tokens.css`. `COL-6` Cada color tiene **un** trabajo; usarlo para ot
 | `--c-warn` | te espera; el medidor de espacio desde el 90 % (CMP-19) | sí | translúcido; relleno de la barra del medidor | sí | 9.7 / 8.9 / 8.3 / 7.3 / 7.6 |
 | `--c-err` | falló, destructivo | **no** (4.2 en fila seleccionada) | sí; relleno del medidor al 100 % (CMP-19) | sí | — |
 | `--c-err-text` | rojo como texto (COL-2) | sí | — | — | 7.5 / 6.9 / 6.4 / 5.6 / 5.9 |
-| `--c-border` / `--c-border-soft` | bordes de control / separadores | **no** | — | sí | 1.4 / 1.1 sobre surface |
+| `--c-border` / `--c-border-soft` | estructura; borde de botones, chips y segmentados | **no** | — | sí | 1.6 / 1.4 / 1.3 · 1.2 / 1.1 / 1.1 (decorativo) |
+| `--c-border-control` | borde de campos | **no** | — | sí | 4.1 / 3.8 / 3.5 / 3.2 / 3.2 (≥ 3:1, WCAG 1.4.11) |
 | `--c-white` | texto sobre relleno (`.primary`, avatar) | sí, solo sobre relleno | — | — | 4.6 sobre `--c-ok-bg` |
+
+`COL-8` **Qué borde usar.** Si el borde es lo único que muestra que ahí hay un control (un campo donde se escribe o se elige: input, select, textarea, el compositor), va `--c-border-control`: ≥ 3:1 sobre los fondos (WCAG 1.4.11). Si al control lo identifican su texto, su ícono o su relleno (`.btn`, chips «Para:», pestañas, segmentados), o si es una línea que separa zonas (barras, sidebar, tarjetas, menús, separadores), va `--c-border` / `--c-border-soft`. El foco no cambia: borde `--c-accent` y halo. Checkbox y radio son nativos (`accent-color`) y no se tocan.
 
 Los que sobran o faltan no se renombran ahora: van como deuda en §18 (COL-7).
 
@@ -239,7 +243,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Para qué:** que la persona escriba o elija un valor en un formulario.
 - **No se ocupa de:** el compositor del chat (`acpThread.ts`); el select de la barra de Herramientas (`.tools-select`), cuyo alto es parte de la caja del terminal (INV-5).
 - **Variantes:** `.input`; todo `select` sigue la misma regla (`:where(select:not(.tools-select))` en `base.css`).
-- **Estados:** 32 px, fondo `--c-bg`, borde `--c-border`, radio `--radius-s`. Foco: borde acento y halo `0 0 0 3px var(--c-accent-bg)`. Error: `aria-invalid="true"` (borde rojo) y el mensaje en texto debajo. Táctil: 44 px y 16 px de letra (iOS no hace zoom).
+- **Estados:** 32 px, fondo `--c-bg`, borde `--c-border-control`, radio `--radius-s`. Foco: borde acento y halo `0 0 0 3px var(--c-accent-bg)`. Error: `aria-invalid="true"` (borde rojo) y el mensaje en texto debajo. Táctil: 44 px y 16 px de letra (iOS no hace zoom).
 - **Teclado y foco:** cada campo con su `<label>`; el anillo de STA-4.
 - **Hacé / no hagas:** usá `aria-invalid` + el texto debajo del campo en lugar de solo un borde rojo o un toast.
 - **Lo verifica:** `e2e/controls.spec.ts`, `e2e/new-agent-form.spec.ts` (`aria-invalid`), `e2e/a11y.spec.ts`.
