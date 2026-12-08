@@ -311,8 +311,8 @@ export function pendingText(w: ExternalWait): string {
 					: "";
 		return `El deploy de ${short(w.ref)} no llegó en 24 h: ${runs}.${told}`;
 	}
-	const out = waitOutcome(w);
-	return `Se cumplió ${waitWhat(w)}${out ? ` (${out})` : ""} y no se entregó: ${heldReasonText(w)}.`;
+	// The row's bold line already says what and with what result: this one gives only the why.
+	return `${w.agent ? `No se le entregó a @${w.agent}` : "No se entregó"}: ${heldReasonText(w)}.`;
 }
 
 /** The row's way out: the budget dialog, the topic (no task, or the chain's cap) or the task. */

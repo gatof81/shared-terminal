@@ -261,7 +261,7 @@ describe("5C: delivery, held results and the delivered note", () => {
 				conversationId: "c1",
 			});
 		expect(pendingText(held("task-budget"))).toBe(
-			"Se cumplió checks del PR #412 (fallaron (2 de 5)) y no se entregó: la tarea #210 no tiene presupuesto.",
+			"No se le entregó a @developer: la tarea #210 no tiene presupuesto.",
 		);
 		expect(pendingAction(held("task-budget"))).toBe("budget-task");
 		expect(pendingAction(held("goal-budget"))).toBe("budget-goal");

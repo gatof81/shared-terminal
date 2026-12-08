@@ -97,7 +97,7 @@ test.describe("5C: delivery", () => {
 		await expect(box.getByRole("heading", { name: /Resultados retenidos · 3/ })).toBeVisible();
 		const budget = box.locator(".acp-ib-item.is-held", { hasText: "checks del PR #416" });
 		await expect(budget).toContainText(
-			"Se cumplió checks del PR #416 (fallaron (2 de 5)) y no se entregó: la tarea #21 no tiene presupuesto.",
+			"No se le entregó a @dev: la tarea #21 no tiene presupuesto.",
 		);
 		await expect(budget.getByRole("button", { name: "Ampliar presupuesto…" })).toBeVisible();
 		await expect(budget).toContainText(

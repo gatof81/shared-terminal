@@ -559,10 +559,30 @@ button.acp-rs-check {
 	color: var(--c-muted);
 }
 /* A result brought from GitHub (5C B2): the system's voice, its result as a chip. */
+/* The result wraps as text (not the chip's one-line box), and GitHub ↗ goes
+   under it with the normal leading when it does not fit beside it. */
+.acp-wait-line {
+	row-gap: 4px;
+}
 .acp-wait-line .chip {
+	display: block;
+	flex: 0 1 auto;
+	min-width: 0;
 	white-space: normal;
 	height: auto;
+	line-height: 1.4;
 	color: var(--c-text);
+}
+/* On a phone a link button borrows height with negative margins (mobile.css);
+   wrapped under the result, that would lay it over the text. */
+.acp-wait-line .acp-link {
+	margin-block: 0;
+	padding-block: 4px;
+}
+.acp-wait-line .chip::before {
+	display: inline-block;
+	margin-right: 5px;
+	vertical-align: 0.05em;
 }
 .acp-wait-sha {
 	font-family: var(--font-mono);
@@ -946,6 +966,11 @@ h3.acp-inbox-proj {
 	display: flex;
 	align-items: center;
 	gap: 8px;
+}
+/* No button beside it: the room «Dar por revisadas…» gives the interruptions' heading. */
+.acp-inbox-sechead.is-held {
+	margin-top: 8px;
+	min-height: 32px;
 }
 .acp-inbox-sechead .acp-inbox-sec {
 	flex: 1;

@@ -667,7 +667,7 @@ function decideNodes(
 	if (nHeld)
 		nodes.push(
 			keep("h:held", nHeld, () => {
-				const h = el("div", "acp-inbox-sechead");
+				const h = el("div", "acp-inbox-sechead is-held");
 				h.append(el("h3", "acp-inbox-sec", `Resultados retenidos · ${nHeld}`));
 				return h;
 			}),
