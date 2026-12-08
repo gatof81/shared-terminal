@@ -202,6 +202,48 @@ test.describe("task board", () => {
 		await expect(lane.locator(".tb-done-open .tb-card[data-task='25']")).toBeVisible();
 	});
 
+	test("an epic's lane by story: the story a head, its tasks under it; a done story folded (#238)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(app.mobile, "the Kanban's lanes");
+		backend.enableConversations();
+		backend.enableTaskTree();
+		backend.addTask({ id: 95, parentId: 20, type: "story", title: "Sesiones", status: "done" });
+		backend.addTask({ id: 96, parentId: 95, title: "Cerrar sesión", status: "done" });
+		await app.login("alice", BOARD);
+		const lane = page.getByRole("region", { name: "Épica Login con OAuth" });
+		const story = lane.getByRole("region", { name: "Historia Pantallas de login" });
+		// The story is the group's head, not a card; what is directly under the epic goes first.
+		await expect(story.locator(".tb-sub-h")).toContainText("Pantallas de login #60");
+		await expect(story.locator(".tb-sub-h")).toContainText("@ux");
+		await expect(card(page, 60)).toHaveCount(0);
+		const first = await lane.locator(".tb-grid").first().boundingBox();
+		expect(first!.y).toBeLessThan((await story.boundingBox())!.y);
+		await expect(
+			lane.locator(".tb-grid").first().locator(".tb-card[data-task='21']"),
+		).toBeVisible();
+		// Its task without the parent line (the head says it); a task's bug with it.
+		await expect(story.locator(".tb-card[data-task='61'] .tb-card-parent")).toHaveCount(0);
+		await expect(story.locator(".tb-card[data-task='62'] .tb-card-parent")).toContainText(
+			"Pantalla de error",
+		);
+		// A done story: one line, folded; unfolded on request, and remembered.
+		const done = lane.getByRole("region", { name: "Historia Sesiones" });
+		const open = done.getByRole("button", { name: "Expandir Sesiones" });
+		await expect(open).toHaveAttribute("aria-expanded", "false");
+		await expect(done.locator(".tb-grid")).toHaveCount(0);
+		await open.click();
+		await expect(done.locator(".tb-done-btn")).toHaveText(/^1 terminada ›/);
+		// An open story folds the same way.
+		await story.getByRole("button", { name: "Contraer Pantallas de login" }).click();
+		await expect(story.locator(".tb-card")).toHaveCount(0);
+		await page.reload();
+		await expect(story.getByRole("button", { name: "Expandir Pantallas de login" })).toBeVisible();
+		await expect(done.getByRole("button", { name: "Contraer Sesiones" })).toBeVisible();
+	});
+
 	test("the Kanban's cut is in rem: «Grande» keeps it at 1280 px, «Muy grande» on a narrower window gives the grouped list", async ({
 		app,
 		backend,

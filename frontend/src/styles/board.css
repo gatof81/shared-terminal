@@ -126,6 +126,26 @@
   height: 44px;
   margin: -10px -6px -10px -10px;
 }
+/* A story in its epic's lane (#238): a head the whole width, as the lane's
+   without its box, and its tasks in the same four columns under it. */
+.tb-sub {
+  margin-top: 14px;
+}
+.tb-sub-h {
+  border-color: transparent;
+  border-bottom-color: var(--c-border-soft);
+  border-radius: 0;
+  background: transparent;
+}
+.tb-sub-h .tb-who {
+  font-size: var(--fs-s);
+}
+.tb-sub-title {
+  min-width: 0;
+  font-size: var(--fs-m);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .tb-lane.is-loose .tb-lane-h {
   background: transparent;
   border-style: dashed;
@@ -363,7 +383,8 @@
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  /* Three: prefixes like «5E — QA:» took half of two (#238). */
+  -webkit-line-clamp: 3;
   overflow: hidden;
 }
 /* The card's second line (STA-15): its word, who has it, «↑ Alta», the #id
@@ -1436,7 +1457,8 @@ button.tb-decl:focus-visible,
   white-space: nowrap;
 }
 .tb-title .tb-type,
-.tb-goal-title .tb-type {
+.tb-goal-title .tb-type,
+.tb-sub-title .tb-type {
   margin-right: 4px;
   vertical-align: -0.2em;
 }
