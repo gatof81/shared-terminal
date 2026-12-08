@@ -226,6 +226,81 @@ export function cleanRepo(v: unknown): string | null {
 const publishWait = (acp: AcpAgents, w: WaitRow) =>
 	acp.emit(w.owner_user_id, { type: "wait", projectId: w.project_id, wait: waitView(w) });
 
+/** Which open waits a statement may close by a v44 trigger (task done, work closed, …). */
+export type WaitScope =
+	| { projectId: string }
+	| { ownerUserId: string; agentId: string; context?: string }
+	| { ownerUserId: string; taskId: number }
+	| { ownerUserId: string; agentName: string }
+	| { sessionId: string };
+
+function openWaitsQuery(s: WaitScope): [string, unknown[]] {
+	const base = "SELECT id FROM external_waits";
+	if ("projectId" in s)
+		return [
+			`${base} INDEXED BY idx_external_waits_open WHERE project_id = ? AND state = 'open'`,
+			[s.projectId],
+		];
+	if ("taskId" in s)
+		return [
+			`${base} INDEXED BY idx_external_waits_open_task WHERE owner_user_id = ? AND task_id = ? AND state = 'open'`,
+			[s.ownerUserId, s.taskId],
+		];
+	if ("agentName" in s)
+		return [
+			`${base} INDEXED BY idx_external_waits_open_owner WHERE owner_user_id = ?1
+				AND agent_id = (SELECT agent_id FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2) AND state = 'open'`,
+			[s.ownerUserId, s.agentName],
+		];
+	if ("sessionId" in s)
+		return [
+			`${base} INDEXED BY idx_external_waits_open_owner
+				WHERE owner_user_id = (SELECT owner_user_id FROM acp_agents WHERE session_id = ?1)
+				AND agent_id = (SELECT agent_id FROM acp_agents WHERE session_id = ?1) AND state = 'open'`,
+			[s.sessionId],
+		];
+	return [
+		`${base} INDEXED BY idx_external_waits_open_owner WHERE owner_user_id = ? AND agent_id = ? AND state = 'open'${
+			s.context === undefined ? "" : " AND context IS ?"
+		}`,
+		s.context === undefined ? [s.ownerUserId, s.agentId] : [s.ownerUserId, s.agentId, s.context],
+	];
+}
+
+/**
+ * Runs `write` — a statement whose v44 trigger may cancel open waits — and
+ * pushes a `wait` frame for each one it closed. The trigger writes in the
+ * statement and says nothing, so without this a client keeps showing the wait
+ * open (its card, the task's detail, the agent "esperando GitHub") until it
+ * reloads. The ids are read BEFORE the write (afterwards the trigger's rows
+ * are indistinguishable from earlier cancellations); a wait declared between
+ * the read and the write is closed without a frame — the next read shows it.
+ * The frames are best-effort: the write already happened, so a failure to
+ * read them back is logged, never thrown.
+ */
+export async function closingWaits<T>(
+	acp: AcpAgents | undefined,
+	scope: WaitScope,
+	write: () => Promise<T>,
+): Promise<T> {
+	if (!acp) return write();
+	const [sql, params] = openWaitsQuery(scope);
+	const ids = (await dbQuery<{ id: number }>(sql, params)).results.map((r) => r.id);
+	const out = await write();
+	if (ids.length) {
+		await dbQuery<WaitRow>(
+			`SELECT * FROM external_waits WHERE id IN (${ids.map(() => "?").join(", ")}) AND state != 'open'`,
+			ids,
+		).then(
+			(r) => {
+				for (const w of r.results) publishWait(acp, w);
+			},
+			(err: Error) => logger.warn(`[waits] frames for closed waits failed: ${err.message}`),
+		);
+	}
+	return out;
+}
+
 // ── Service: declare, cancel, read (routes) ───────────────────────────────
 
 export class ExternalWaits {
@@ -494,11 +569,15 @@ export class ExternalWaits {
 			params.push(repo, repo, repo, repo, repo);
 		}
 		if (!sets.length) throw new WaitError(400, "nothing-to-change");
-		const r = await dbQuery<ProjectRow>(
-			`UPDATE projects SET ${sets.join(", ")} WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL
-			 RETURNING ${PROJECT_COLS}`,
-			[...params, projectId, ownerUserId],
-		);
+		// A new repo cancels the project's open waits (v44 trigger): say so.
+		const write = () =>
+			dbQuery<ProjectRow>(
+				`UPDATE projects SET ${sets.join(", ")} WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL
+				 RETURNING ${PROJECT_COLS}`,
+				[...params, projectId, ownerUserId],
+			);
+		const r =
+			b.repo === undefined ? await write() : await closingWaits(this.acp, { projectId }, write);
 		if (!r.results[0]) throw new WaitError(404, "project-not-found");
 		logger.info(`[waits] project ${projectId} automation ← ${JSON.stringify(b)}`);
 		this.acp.emit(ownerUserId, { type: "automation", ...projectView(r.results[0]) });

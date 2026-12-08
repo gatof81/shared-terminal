@@ -47,7 +47,7 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
-import { ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
+import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
@@ -760,7 +760,13 @@ export function buildAcpRouter(
 			const found = await ownWork(req, res);
 			if (!found) return;
 			try {
-				res.json(workView({ ...(await works.close(found.w)), agent: found.agent.name }));
+				// Closing cancels the work's open waits (v44 trigger): say so.
+				const closed = await closingWaits(
+					acp,
+					{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
+					() => works.close(found.w),
+				);
+				res.json(workView({ ...closed, agent: found.agent.name }));
 			} catch (err) {
 				refuse(res, err);
 			}

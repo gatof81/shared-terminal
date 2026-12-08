@@ -41,7 +41,7 @@
 
 import { dbQuery } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
-import { ExternalWaits, waitView } from "./externalWaits.js";
+import { closingWaits, ExternalWaits, waitView } from "./externalWaits.js";
 import { redactorFor } from "./projectSecrets.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
@@ -741,13 +741,19 @@ export class AcpTasks {
 		// A child's coordinator is its root's: the authority checked above must
 		// still hold when the row is written (the root may have been handed over).
 		const guard = actor.kind === "agent" && t.parent_id !== null && isCoord;
-		const r = await dbQuery<TaskRow>(
-			`UPDATE tasks SET ${set.join(", ")}, version = version + 1, updated_at = ${NOW}, updated_by = ?
-			 WHERE id = ? AND owner_user_id = ? AND version = ?
-				${guard ? "AND (SELECT p.coordinator FROM tasks p WHERE p.id = tasks.parent_id AND p.owner_user_id = tasks.owner_user_id) IS ?" : ""}
-			 RETURNING *`,
-			[...params, actorName(actor), t.id, ownerUserId, version, ...(guard ? [coord] : [])],
-		);
+		const write = () =>
+			dbQuery<TaskRow>(
+				`UPDATE tasks SET ${set.join(", ")}, version = version + 1, updated_at = ${NOW}, updated_by = ?
+				 WHERE id = ? AND owner_user_id = ? AND version = ?
+					${guard ? "AND (SELECT p.coordinator FROM tasks p WHERE p.id = tasks.parent_id AND p.owner_user_id = tasks.owner_user_id) IS ?" : ""}
+				 RETURNING *`,
+				[...params, actorName(actor), t.id, ownerUserId, version, ...(guard ? [coord] : [])],
+			);
+		// Done cancels the task's open waits (v44 trigger): say so.
+		const r =
+			b.status === "done" && t.status !== "done"
+				? await closingWaits(this.acp, { ownerUserId, taskId: t.id }, write)
+				: await write();
 		const row = r.results[0];
 		if (row) {
 			this.publish(row);
