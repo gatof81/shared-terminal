@@ -119,7 +119,10 @@ export function clock(iso: string): string {
 }
 
 /** The result, when there is one: «pasaron», «fallaron (2 de 5)», «mergeado»… null: none. */
-export type OutcomeOf = Pick<ExternalWait, "kind" | "ref" | "outcome" | "failed" | "total" | "result">;
+export type OutcomeOf = Pick<
+	ExternalWait,
+	"kind" | "ref" | "outcome" | "failed" | "total" | "result"
+>;
 export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | null {
 	switch (w.outcome) {
 		case "success":
@@ -138,7 +141,9 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 		case "not-started": {
 			// GitHub Actions did not start them — not a failed check (@designer, 5C).
 			const n = notStartedCount(w);
-			return n !== null && w.total !== null ? `no arrancaron (${n} de ${w.total})` : "no arrancaron";
+			return n !== null && w.total !== null
+				? `no arrancaron (${n} de ${w.total})`
+				: "no arrancaron";
 		}
 		case "closed":
 			return "cerrado sin merge";
@@ -155,7 +160,9 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 /** How many checks did not start: the stored list (≤ 10, as the reader keeps it). */
 function notStartedCount(w: OutcomeOf): number | null {
 	// A delivered result's `result` is already that list; a wait's is the reader's summary.
-	const list = Array.isArray(w.result) ? w.result : (w.result as { notStarted?: unknown } | null)?.notStarted;
+	const list = Array.isArray(w.result)
+		? w.result
+		: (w.result as { notStarted?: unknown } | null)?.notStarted;
 	return Array.isArray(list) ? list.length : null;
 }
 
@@ -185,7 +192,8 @@ export function readLine(a: ProjectAutomation, openWaits: number, now: number): 
 		return { text: "sin leer: la automatización está apagada", tone: "off" };
 	if (!openWaits) return { text: "nada que leer: ninguna espera abierta", tone: "off" };
 	const r = a.read;
-	if (r.state === "unreadable") return { text: `no se puede leer: ${unreadableReason(r.reason)}`, tone: "err" };
+	if (r.state === "unreadable")
+		return { text: `no se puede leer: ${unreadableReason(r.reason)}`, tone: "err" };
 	if (r.state === "retrying")
 		return r.reason === "quota"
 			? { text: "en pausa: queda poca cuota de GitHub · se reintenta sola", tone: "warn" }
@@ -260,7 +268,9 @@ export function heldReasonText(w: ExternalWait): string {
 		case "task-budget":
 			return `${task} no tiene presupuesto`;
 		case "goal-budget":
-			return w.taskId ? `la épica de la tarea #${w.taskId} no tiene presupuesto` : "la épica no tiene presupuesto";
+			return w.taskId
+				? `la épica de la tarea #${w.taskId} no tiene presupuesto`
+				: "la épica no tiene presupuesto";
 		case "chain-budget":
 			return "esta conversación ya usó su tope de pedidos entre agentes";
 		case "loop":
@@ -306,7 +316,9 @@ export function pendingText(w: ExternalWait): string {
 }
 
 /** The row's way out: the budget dialog, the topic (no task, or the chain's cap) or the task. */
-export function pendingAction(w: ExternalWait): "budget-task" | "budget-goal" | "topic" | "task" | null {
+export function pendingAction(
+	w: ExternalWait,
+): "budget-task" | "budget-goal" | "topic" | "task" | null {
 	if (w.heldReason === "task-budget" && w.taskId) return "budget-task";
 	if (w.heldReason === "goal-budget" && w.taskId) return "budget-goal";
 	if (w.heldReason === "chain-budget" || !w.taskId) return w.conversationId ? "topic" : null;
@@ -338,7 +350,10 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
  * The delivered result of a message, or null: only from its structured field,
  * never from the text. Anything malformed is null (the generic note).
  */
-export function deliveredWait(m: { from_id: string; wait_json?: string | null }): DeliveredWait | null {
+export function deliveredWait(m: {
+	from_id: string;
+	wait_json?: string | null;
+}): DeliveredWait | null {
 	if (m.from_id !== "system" || !m.wait_json) return null;
 	let o: Record<string, unknown>;
 	try {

@@ -30,7 +30,13 @@ const KINDS: Array<[PushKind, string]> = [
 	["session", "Una sesión de terminal pide atención"],
 	["wait", "Un resultado de GitHub necesita tu decisión"],
 ];
-const ALL_ON: PushPrefs = { question: true, uncertain: true, goal: true, session: true, wait: true };
+const ALL_ON: PushPrefs = {
+	question: true,
+	uncertain: true,
+	goal: true,
+	session: true,
+	wait: true,
+};
 
 let dialog: Dialog | null = null;
 let stateEl: HTMLElement;

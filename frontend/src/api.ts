@@ -2399,7 +2399,12 @@ export interface AcpInbox {
 	reports: AcpMessage[];
 	/** 5C: what of GitHub needs the person — counted in `count`. */
 	automation?: {
-		unreadable: Array<{ projectId: string; reason: string | null; since: string | null; openWaits: number }>;
+		unreadable: Array<{
+			projectId: string;
+			reason: string | null;
+			since: string | null;
+			openWaits: number;
+		}>;
 		/** Held results and expired deploys not yet reviewed. */
 		held: ExternalWait[];
 	};
@@ -2599,8 +2604,18 @@ export interface AcpTaskShow {
 /** `task-deps` (5C) is internal: written when a task's last dependency closes, never declared. */
 export type ExternalWaitKind = "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps";
 /** Why a result was held (5C): final, it goes to Pendientes. */
-export type WaitHeldReason = "no-recipient" | "task-budget" | "goal-budget" | "chain-budget" | "loop";
-export type WaitHeldDetail = "work-inactive" | "agent-left" | "task-done" | "session-ended" | "no-assignee";
+export type WaitHeldReason =
+	| "no-recipient"
+	| "task-budget"
+	| "goal-budget"
+	| "chain-budget"
+	| "loop";
+export type WaitHeldDetail =
+	| "work-inactive"
+	| "agent-left"
+	| "task-done"
+	| "session-ended"
+	| "no-assignee";
 /** A wait as every read and the `{type: "wait"}` frame carry it (#1019's UI contract). */
 export interface ExternalWait {
 	id: number;
@@ -2689,9 +2704,12 @@ export async function acpReviewWait(id: number): Promise<ExternalWait> {
 
 /** The server-wide stop (admin only): put or take it off; the answer is the new state. */
 export async function setAutomationStop(stopped: boolean): Promise<AutomationStop> {
-	const res = await apiFetch(`/admin/automation/${stopped ? "stop" : "resume"}`, { method: "POST" });
+	const res = await apiFetch(`/admin/automation/${stopped ? "stop" : "resume"}`, {
+		method: "POST",
+	});
 	const body = (await res.json().catch(() => ({}))) as AutomationStop & { error?: string };
-	if (!res.ok) throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), { status: res.status });
+	if (!res.ok)
+		throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), { status: res.status });
 	return body;
 }
 

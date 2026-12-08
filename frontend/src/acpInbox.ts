@@ -67,7 +67,13 @@ import { openBudget } from "./taskActions.js";
 import { icon } from "./taskIcons.js";
 import { archiveTopic, muteTopic } from "./topicActions.js";
 import { el, syncChildren } from "./ui.js";
-import { pendingAction, pendingText, unreadableReason, waitOutcome, waitWhat } from "./waitModel.js";
+import {
+	pendingAction,
+	pendingText,
+	unreadableReason,
+	waitOutcome,
+	waitWhat,
+} from "./waitModel.js";
 
 /** What GET /inbox lists at most of each kind (conversations.ts INBOX_MAX). */
 const INBOX_MAX = 200;
@@ -571,7 +577,10 @@ function render(): void {
 	const auto = box?.automation;
 	const held = (auto?.held ?? []).filter((w) => !reviewedWaits.has(w.id));
 	const unreadable = auto?.unreadable ?? [];
-	const autoCount = Math.max((t?.automation ?? held.length + unreadable.length) - reviewedGone(auto), 0);
+	const autoCount = Math.max(
+		(t?.automation ?? held.length + unreadable.length) - reviewedGone(auto),
+		0,
+	);
 	const decideCount = t
 		? Math.max(t.questions - answered.size, 0) + t.interrupted + t.tasksAwaiting + autoCount
 		: open.length + interrupted.length + tasks + held.length + unreadable.length;
@@ -595,14 +604,10 @@ function render(): void {
 		nodes.push(keep("loading", 0, () => el("p", "acp-inbox-none", "Cargando…")));
 	else if ((tab ?? "decide") === "decide")
 		nodes.push(
-			...decideNodes(
-				questions,
-				interrupted,
-				decideCount > 0 || answered.size > 0,
-				awaiting,
-				t,
-				{ held, unreadable },
-			),
+			...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0, awaiting, t, {
+				held,
+				unreadable,
+			}),
 		);
 	else nodes.push(...activityNodes(byTopic, resultsMore ? { total: t?.results } : null));
 	const focusWasIn = list.contains(document.activeElement);
@@ -656,7 +661,8 @@ function decideNodes(
 	const heldBy = new Map<string, HTMLElement[]>();
 	for (const u of auto.unreadable)
 		heldBy.set(u.projectId, [...(heldBy.get(u.projectId) ?? []), unreadableItem(u)]);
-	for (const w of auto.held) heldBy.set(w.projectId, [...(heldBy.get(w.projectId) ?? []), heldItem(w)]);
+	for (const w of auto.held)
+		heldBy.set(w.projectId, [...(heldBy.get(w.projectId) ?? []), heldItem(w)]);
 	const nHeld = auto.held.length + auto.unreadable.length;
 	if (nHeld)
 		nodes.push(
@@ -1305,11 +1311,20 @@ function heldItem(w: ExternalWait): HTMLElement {
 	const agent = w.agent ?? "";
 	const act = pendingAction(w);
 	return keep(`w:${w.id}`, [pendingText(w), act, w.closedAt, w.taskId, w.conversationId], () => {
-		const { item, main } = itemShell("is-held", agent || "?", agent ? `@${agent}` : "sin agente", !agent);
+		const { item, main } = itemShell(
+			"is-held",
+			agent || "?",
+			agent ? `@${agent}` : "sin agente",
+			!agent,
+		);
 		if (w.closedAt)
-			main.querySelector(".acp-ib-where")?.append(el("span", "acp-ib-time", ` · ${clockTime(w.closedAt)}`));
+			main
+				.querySelector(".acp-ib-where")
+				?.append(el("span", "acp-ib-time", ` · ${clockTime(w.closedAt)}`));
 		const out = waitOutcome(w);
-		main.append(el("p", "acp-ib-what", `${waitWhat(w)}${out && w.state !== "expired" ? ` · ${out}` : ""}`));
+		main.append(
+			el("p", "acp-ib-what", `${waitWhat(w)}${out && w.state !== "expired" ? ` · ${out}` : ""}`),
+		);
 		main.append(el("p", "acp-ib-quote", pendingText(w)));
 		const acts = el("div", "acp-ib-acts");
 		const status = el("p", "acp-ib-status");
@@ -1374,14 +1389,20 @@ function heldItem(w: ExternalWait): HTMLElement {
 					}
 					seen.disabled = false;
 					status.textContent =
-						err.status === undefined ? "No se pudo conectar. Volvé a intentar." : "No se pudo dar por vista.";
+						err.status === undefined
+							? "No se pudo conectar. Volvé a intentar."
+							: "No se pudo dar por vista.";
 				});
 		});
 		acts.append(seen);
 		main.append(acts);
 		if (act === "budget-task" || act === "budget-goal")
 			main.append(
-				el("p", "acp-ib-help", "Ampliarlo no reenvía este resultado; lo que se cumpla después sí llega."),
+				el(
+					"p",
+					"acp-ib-help",
+					"Ampliarlo no reenvía este resultado; lo que se cumpla después sí llega.",
+				),
 			);
 		main.append(status);
 		return item;

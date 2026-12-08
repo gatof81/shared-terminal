@@ -149,7 +149,8 @@ const MODES: ReadonlyArray<{ id: AutomationMode; title: string; effect: string }
 	{ id: "active", title: "Activa", effect: "Entrega cada resultado al agente que lo espera." },
 ];
 // No dialog for «Activa»: nothing that closed before is delivered (v1 point 10) — said once, fixed.
-const ACTIVE_NOTE = "Lo que se cumplió mientras estaba apagada u observando no se entrega: queda en el registro.";
+const ACTIVE_NOTE =
+	"Lo que se cumplió mientras estaba apagada u observando no se entrega: queda en el registro.";
 const radios = new Map<AutomationMode, { input: HTMLInputElement; why: HTMLElement }>();
 modeSet.append(legend);
 for (const m of MODES) {
@@ -615,8 +616,8 @@ async function setMode(mode: AutomationMode): Promise<void> {
 		const e = err as { status?: number; code?: string };
 		setModeError(
 			e.status === undefined
-					? "No se pudo conectar. Volvé a intentar."
-					: `No se pudo cambiar el estado (${e.code ?? e.status}).`,
+				? "No se pudo conectar. Volvé a intentar."
+				: `No se pudo cambiar el estado (${e.code ?? e.status}).`,
 		);
 	} finally {
 		saving = false;

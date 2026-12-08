@@ -558,6 +558,47 @@ button.acp-rs-check {
 	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
+/* A result brought from GitHub (5C B2): the system's voice, its result as a chip. */
+.acp-wait-line .chip {
+	white-space: normal;
+	height: auto;
+	color: var(--c-text);
+}
+.acp-wait-sha {
+	font-family: var(--font-mono);
+}
+.acp-wait-checks {
+	max-width: 36rem;
+	margin: 4px auto 0;
+	text-align: left;
+}
+.acp-wait-warn,
+.acp-wait-more {
+	margin: 0 0 4px;
+	color: var(--c-muted);
+}
+.acp-wait-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+/* GitHub's name: one line, cut by CSS, whole in its title. */
+.acp-wait-check {
+	display: flex;
+	align-items: baseline;
+	gap: 0 4px;
+	min-width: 0;
+}
+.acp-wait-name {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.acp-wait-concl {
+	flex: none;
+	color: var(--c-muted);
+}
 .acp-topic-note > .acp-details {
 	text-align: center;
 	font-size: var(--fs-xs);
