@@ -78,6 +78,9 @@ const filtersBtn = button("Filtros", "btn sm tb-filters-btn", () => {
 });
 filtersBtn.setAttribute("aria-controls", "tb-filters");
 const allBtn = button("Expandir todo", "btn sm tb-all-btn", () => hooks.toggleAll());
+// A phone's copy, at the head of «Filtros»: beside the view and «+ Nuevo» it
+// took a third line at «Grande» (#239). CSS shows one or the other.
+const allInPanel = button("Expandir todo", "btn sm tb-all-panel", () => hooks.toggleAll());
 const newBtn = button("+ Nuevo", "btn sm tb-new-btn", () => hooks.create());
 
 const controls = el("div", "tb-bar-controls");
@@ -201,6 +204,7 @@ function syncPanel(b: Board, f: TreeFilter): void {
 	const lab = el("label", "tb-flabel", "Dentro de");
 	inside.append(lab, sel);
 	panel.replaceChildren(
+		allInPanel,
 		inside,
 		group(
 			"Tipo",
@@ -307,9 +311,11 @@ export function syncBar(
 	const label = n ? `Filtros · ${n}` : "Filtros";
 	if (filtersBtn.textContent !== label) filtersBtn.textContent = label;
 	filtersBtn.setAttribute("aria-expanded", String(panelOpen));
-	allBtn.hidden = view !== "tree";
 	const all = allOpen ? "Contraer todo" : "Expandir todo";
-	if (allBtn.textContent !== all) allBtn.textContent = all;
+	for (const x of [allBtn, allInPanel]) {
+		x.hidden = view !== "tree";
+		if (x.textContent !== all) x.textContent = all;
+	}
 	panel.hidden = !panelOpen || !b;
 	if (panelOpen && b) syncPanel(b, f);
 	if (b) syncChips(b, f, counts.shown, counts.total);

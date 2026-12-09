@@ -1490,7 +1490,8 @@ button.tb-decl:focus-visible,
 .tb-bar-row[hidden],
 .tb-filters[hidden],
 .tb-chips[hidden],
-.tb-all-btn[hidden] {
+.tb-all-btn[hidden],
+.tb-all-panel {
   display: none;
 }
 .tb-bar-controls {
@@ -1736,10 +1737,17 @@ button.tb-decl:focus-visible,
     min-height: 44px;
     margin: -4px -8px -4px -6px;
   }
-  /* First line: the view and «Expandir todo»; second: the search and «Filtros» (§2). */
+  /* First line: the view and «+ Nuevo»; second: the search and «Filtros» (§2).
+     «Expandir todo» goes to the head of «Filtros»: on the first line it took a
+     third one at «Grande» (#239). */
   .tb-all-btn {
-    order: 1;
-    margin-left: auto;
+    display: none;
+  }
+  .tb-all-panel:not([hidden]) {
+    display: inline-flex;
+    flex-basis: 100%;
+    justify-content: center;
+    min-height: 44px;
   }
   .tb-search {
     order: 2;
