@@ -148,7 +148,7 @@ test.describe("project management", () => {
 		await app.login("alice", `#/projects/${HZ}`);
 		// Short enough that the menu meets its max-height.
 		const vw = page.viewportSize()!.width;
-		await page.setViewportSize({ width: vw, height: app.mobile ? 420 : 480 });
+		await page.setViewportSize({ width: vw, height: app.mobile ? 420 : 340 });
 		const selector = page.locator(app.mobile ? "#header-project .rail-project" : ".rail-project");
 		const menu = page.locator('[role="menu"].action-menu-anchored');
 		const list = menu.locator(".action-menu-scroll");
@@ -179,5 +179,17 @@ test.describe("project management", () => {
 		m = await measure();
 		expect(m.inner).toBeGreaterThan(0);
 		expect(m.rows).toBeGreaterThanOrEqual(6);
+
+		// With room, the whole menu shows: as tall as the screen leaves under the head.
+		await page.keyboard.press("Escape");
+		if (!app.mobile) {
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await selector.click();
+			m = await measure();
+			expect(m.outer).toBe(0);
+			await expect(menu.getByRole("menuitem", { name: "Archivar proyecto…" })).toBeInViewport({
+				ratio: 1,
+			});
+		}
 	});
 });
