@@ -62,6 +62,24 @@ describe("waitState: the first rule that applies", () => {
 		expect(waitState(w, reading, NOW).text).toBe("esperando · leído hace 40 s");
 		expect(waitState(wait(1), reading, NOW).text).toBe("esperando · todavía sin leer");
 	});
+	it("open «checks» with hidden check runs (#1065): its own line, the project still readable", () => {
+		const hidden = wait(1, {
+			readError: "checks-unreadable",
+			checkedAt: "2026-12-07T13:59:20.000Z",
+		});
+		expect(waitState(hidden, reading, NOW)).toEqual({
+			text: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+			tone: "warn",
+		});
+		// A project that cannot be read at all says so first.
+		expect(waitState(hidden, { automation: "observe", readState: "unreadable" }, NOW).tone).toBe(
+			"err",
+		);
+		// Any other read error is the usual retry.
+		expect(waitState(wait(1, { readError: "GitHub 502" }), reading, NOW).text).toBe(
+			"esperando · todavía sin leer",
+		);
+	});
 	it("closed: by delivery, expiry, cancellation with its reason", () => {
 		const met = (delivery: ExternalWait["delivery"]) =>
 			waitState(wait(1, { state: "met", delivery }), reading, NOW);

@@ -759,13 +759,29 @@ export interface PrState {
 	contexts: CheckContext[];
 	/** More contexts than one page, or a rollup not of the head yet: nothing can be said to be finished. */
 	truncated: boolean;
+	/**
+	 * Rollup nodes GitHub refused to show this token (FORBIDDEN on
+	 * `…contexts.nodes.<n>`): a fine-grained token has no Checks permission,
+	 * so in a PRIVATE repo every check run is hidden (#1065). The PR itself
+	 * was read; only «checks» cannot be judged.
+	 */
+	unreadableChecks: number;
 }
+
+/** `read_error` of a «checks» wait whose check runs the token cannot read (#1065): a fixed code, not a failure. */
+export const CHECKS_UNREADABLE = "checks-unreadable";
 
 /** The base branch's required checks (protection + rulesets), each with the app that must report it. */
 export type Required = Array<{ context: string; appId: number | null }>;
 
 export type Evaluation =
-	| { done: false; head: string | null; observed: Record<string, unknown> }
+	| {
+			done: false;
+			head: string | null;
+			observed: Record<string, unknown>;
+			/** Recorded on the open wait (`read_error`); absent = the read went well. */
+			readError?: string;
+	  }
 	| {
 			done: true;
 			head: string | null;
@@ -811,6 +827,15 @@ export function evaluateChecks(
 ): Evaluation {
 	if (pr.state === "CLOSED" && !pr.merged)
 		return { done: true, head: pr.head, outcome: "closed", sha: pr.head, result: { url: pr.url } };
+	// Hidden check runs: what is visible is a partial rollup, and judging it would
+	// pass or fail the PR on checks nobody saw. Open, marked, never decided.
+	if (pr.unreadableChecks)
+		return {
+			done: false,
+			head: pr.head,
+			observed: { unreadable: pr.unreadableChecks },
+			readError: CHECKS_UNREADABLE,
+		};
 	const matches = (r: Required[number], c: CheckContext) =>
 		c.name === r.context && (r.appId === null || c.isStatus || c.appId === r.appId);
 	const req = [
@@ -954,6 +979,37 @@ export function repoHtml(api: string, repo: string): string {
 	return `${u.protocol}//${host}/${repo}`;
 }
 
+type GraphQLError = { type?: unknown; path?: unknown[]; message?: unknown };
+
+/** Where PR_QUERY's rollup nodes sit: an error at or under `<prefix>.<n>` is about check n. */
+const CONTEXT_NODES = [
+	"repository",
+	"pullRequest",
+	"commits",
+	"nodes",
+	0,
+	"commit",
+	"statusCheckRollup",
+	"contexts",
+	"nodes",
+];
+
+/** The rollup node an error's path is at or under; null = anywhere else. Classified by path, never by message. */
+export function contextNodeIndex(path: unknown): number | null {
+	if (!Array.isArray(path) || path.length <= CONTEXT_NODES.length) return null;
+	if (!CONTEXT_NODES.every((seg, i) => String(path[i]) === String(seg))) return null;
+	const n = path[CONTEXT_NODES.length];
+	return Number.isSafeInteger(n) && (n as number) >= 0 ? (n as number) : null;
+}
+
+/** GraphQL errors for the log: type, path and message — GitHub's text, so externalText, at most 10. */
+export function graphQLErrorsLog(errs: readonly GraphQLError[]): string {
+	const one = (e: GraphQLError) =>
+		`${externalText(e.type)} at ${externalText(Array.isArray(e.path) ? e.path.join(".") : "-")}: ${JSON.stringify(externalText(e.message))}`;
+	const shown = errs.slice(0, 10).map(one);
+	return errs.length > 10 ? `${shown.join("; ")}; y ${errs.length - 10} más` : shown.join("; ");
+}
+
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!){
  rateLimit{remaining resetAt}
  repository(owner:$owner,name:$name){
@@ -973,6 +1029,8 @@ class GitHubReader {
 		private readonly etags: Map<string, { etag: string; body: unknown }>,
 		private readonly quota: { remaining: number | null; resetAt: number },
 		private readonly cacheKey: string,
+		/** The last GraphQL errors logged per PR (type + path): the same ones every round are logged once. */
+		private readonly logged: Map<string, string> = new Map(),
 	) {}
 
 	/** The web address of this repo (from the API base: api.github.com → github.com). */
@@ -1082,12 +1140,34 @@ class GitHubReader {
 			this.quota.remaining = j.data.rateLimit.remaining;
 			this.quota.resetAt = Date.parse(j.data.rateLimit.resetAt);
 		}
-		const errs: Array<{ type?: string; path?: string[] }> = j.errors ?? [];
-		// The repo not visible with this token, or refused: the token is what to fix.
+		const errs: GraphQLError[] = Array.isArray(j.errors) ? j.errors : [];
+		const logKey = `${this.cacheKey} ${this.repo}#${n}`;
+		const signature = errs
+			.map((e) => `${String(e.type)}@${Array.isArray(e.path) ? e.path.join(".") : "-"}`)
+			.join(";");
+		if (!signature) this.logged.delete(logKey);
+		else if (this.logged.get(logKey) !== signature) {
+			logger.warn(`[waits] ${this.repo} PR #${n}: ${graphQLErrorsLog(errs)}`);
+			this.logged.delete(logKey);
+			this.logged.set(logKey, signature);
+			if (this.logged.size > ETAG_CACHE_MAX)
+				this.logged.delete(this.logged.keys().next().value as string);
+		}
+		// A FORBIDDEN on a rollup node only hides that check (#1065); the PR was read.
+		const hidden = new Set<number>();
+		for (const e of errs) {
+			const i = e.type === "FORBIDDEN" ? contextNodeIndex(e.path) : null;
+			if (i !== null) hidden.add(i);
+		}
+		// The repo not visible with this token, or refused anywhere else: the token is what to fix.
 		if (
-			errs.some((e) => (e.type === "NOT_FOUND" && e.path?.length === 1) || e.type === "FORBIDDEN")
+			errs.some(
+				(e) =>
+					(e.type === "NOT_FOUND" && e.path?.length === 1) ||
+					(e.type === "FORBIDDEN" && contextNodeIndex(e.path) === null),
+			)
 		)
-			throw new RejectedError(errs.map((e) => e.type).join(", "));
+			throw new RejectedError(errs.map((e) => externalText(e.type)).join(", "));
 		const p = j.data?.repository?.pullRequest;
 		if (!p) {
 			if (errs.some((e) => e.type === "NOT_FOUND")) return null;
@@ -1095,7 +1175,8 @@ class GitHubReader {
 		}
 		const commit = p.commits?.nodes?.[0]?.commit;
 		const ctx = commit?.statusCheckRollup?.contexts;
-		const contexts: CheckContext[] = (ctx?.nodes ?? []).map(
+		// A hidden node comes back null in its slot.
+		const contexts: CheckContext[] = (ctx?.nodes ?? []).filter(Boolean).map(
 			// biome-ignore lint/suspicious/noExplicitAny: one GraphQL node
 			(c: any): CheckContext =>
 				c.__typename === "StatusContext"
@@ -1133,6 +1214,7 @@ class GitHubReader {
 			// The rollup is of the last commit: if it is not the head yet, nothing is final.
 			truncated:
 				Boolean(ctx?.pageInfo?.hasNextPage) || (commit?.oid ?? p.headRefOid) !== p.headRefOid,
+			unreadableChecks: hidden.size,
 		};
 	}
 }
@@ -1151,6 +1233,7 @@ export class WaitReader {
 	private timer: NodeJS.Timeout | null = null;
 	private running = false;
 	private readonly etags = new Map<string, { etag: string; body: unknown }>();
+	private readonly loggedErrors = new Map<string, string>();
 	private readonly quotas = new Map<string, { remaining: number | null; resetAt: number }>();
 	private readonly secrets = new ProjectSecrets();
 	/** Deploy waits already compared with this process's build (once per process). */
@@ -1251,6 +1334,7 @@ export class WaitReader {
 			this.etags,
 			quota,
 			p.project_id,
+			this.loggedErrors,
 		);
 		const waits = await dbQuery<WaitRow>(
 			`SELECT * FROM external_waits INDEXED BY idx_external_waits_open
@@ -1335,6 +1419,10 @@ export class WaitReader {
 				result: { error: "pr-not-found" },
 			};
 		if (w.kind === "pr-merged") return evaluateMerged(pr);
+		// Hidden checks decide nothing: the base's required checks would not be
+		// used, and their two REST reads could answer 403 to this very token (#1065).
+		if (pr.unreadableChecks)
+			return evaluateChecks(pr, [], { head: w.head_sha, observed: parse(w.observed) });
 		let req = required.get(pr.base);
 		if (!req) {
 			req = await gh.required(pr.base);
@@ -1395,11 +1483,17 @@ export class WaitReader {
 			const observed = JSON.stringify(ev.observed);
 			const r = await dbQuery<WaitRow>(
 				`UPDATE external_waits SET declared_sha = COALESCE(declared_sha, ?), head_sha = COALESCE(?, head_sha),
-					observed = ?, checked_at = ${NOW}, read_error = NULL
+					observed = ?, checked_at = ${NOW}, read_error = ?
 				 WHERE id = ? AND state = 'open' AND ${SAME_REPO} RETURNING *`,
-				[ev.head, ev.head, observed, w.id, p.repo],
+				[ev.head, ev.head, observed, ev.readError ?? null, w.id, p.repo],
 			);
-			if (r.results[0] && (observed !== w.observed || (ev.head !== null && ev.head !== w.head_sha)))
+			const readError = ev.readError ?? null;
+			if (
+				r.results[0] &&
+				(observed !== w.observed ||
+					readError !== w.read_error ||
+					(ev.head !== null && ev.head !== w.head_sha))
+			)
 				publishWait(this.acp, r.results[0]);
 			return;
 		}
