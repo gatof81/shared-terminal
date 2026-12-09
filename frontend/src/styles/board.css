@@ -137,9 +137,6 @@
   border-radius: 0;
   background: transparent;
 }
-.tb-sub-h .tb-who {
-  font-size: var(--fs-s);
-}
 .tb-sub-title {
   min-width: 0;
   font-size: var(--fs-m);
@@ -867,6 +864,9 @@
 .tb-link-text {
   flex: 1;
   min-width: 0;
+}
+.tb-sub-h .tb-who {
+  font-size: var(--fs-s);
 }
 .tb-child-main .tb-who {
   font-size: var(--fs-xs);
