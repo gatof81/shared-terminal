@@ -146,9 +146,14 @@
   align-items: center;
   gap: 4px 10px;
   margin-top: -4px;
-  padding-bottom: 8px;
+  /* From the title's text, past its type mark (1.25rem + 4px), as in the Árbol. */
+  padding: 0 0 8px calc(1.25rem + 4px);
   font-size: var(--fs-xs);
   color: var(--c-muted);
+}
+/* «Sin épica» has no type mark: its line starts with its title. */
+.tb-lane.is-loose .tb-lane-sub {
+  padding-left: 0;
 }
 .tb-lane-sub > .tb-word {
   height: auto;
