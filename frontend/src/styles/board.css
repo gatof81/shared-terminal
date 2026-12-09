@@ -453,6 +453,13 @@
   font-weight: 600;
   color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
 }
+/* A long @name on one line, cut with «…» (its title says it whole), as in the Árbol. */
+.tb-card-line > .tb-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tb-prio {
   font-size: var(--fs-xs);
   font-weight: 600;

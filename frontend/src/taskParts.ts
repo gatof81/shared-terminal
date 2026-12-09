@@ -179,6 +179,8 @@ export function who(name: string): HTMLElement {
 	// detail (owner, #236) — the threads, the rail's team and Pendientes keep theirs.
 	const w = el("span", "tb-who", `@${name}`);
 	w.style.setProperty("--acp-hue", String(agentHue(name)));
+	// Cut with «…» where it has no room (a card, the Árbol's column): whole here.
+	w.title = `@${name}`;
 	return w;
 }
 
