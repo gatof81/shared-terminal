@@ -1046,6 +1046,17 @@ describe("delivery (5C, spec §7–§11)", () => {
 	});
 
 	it("a retry after a lost answer finds the same message: never a second delivery (Adenda 1)", async () => {
+		// Its own setup (repo + token), so it also passes run alone (`-t`).
+		expect(
+			(await call(OWNER, "PATCH", "/projects/p-1/automation", { repo: "gatof81/shared-terminal" }))
+				.status,
+		).toBe(200);
+		// 409 = already set by an earlier test of the file.
+		const token = await call(OWNER, "POST", "/projects/p-1/secrets", {
+			name: "ST_GITHUB_TOKEN",
+			value: "github_pat_secret_value_1234",
+		});
+		expect([201, 409]).toContain(token.status);
 		const t = task("lost");
 		running("dev", { taskId: t });
 		const id = (await declare("dev", "run", "60")).body.id;
