@@ -350,6 +350,23 @@
   white-space: normal;
   text-align: left;
 }
+/* The project selector (projectRail.openSelector): its projects are read
+   in one go — the list never shrinks to a one-row window when the menu
+   meets its max-height; up to 6 rows show whole (6.5 past that, the half
+   row says there is more), and what does not fit scrolls the whole menu. */
+.project-menu {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.project-menu .action-menu-scroll {
+  flex: none;
+  max-height: calc(6.5 * 36px);
+}
+@media (max-width: 768px) {
+  .project-menu .action-menu-scroll {
+    max-height: calc(6.5 * 44px);
+  }
+}
 /* The danger item is set apart by its separator, not by a border of its own. */
 .action-menu-anchored .actions-menu-item:not(.kind-danger) + .actions-menu-item.kind-danger {
   border-top: 0;

@@ -1345,6 +1345,7 @@ function openSelector(): void {
 		title: "Proyectos",
 		caption: recent.length ? "Recientes" : "Cambiar de proyecto",
 		opener: selector,
+		className: "project-menu",
 		// Wide: under the rail's head. A phone places it under the app's header.
 		anchor: railHead,
 		items: [
