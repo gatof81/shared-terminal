@@ -37,10 +37,15 @@ export default defineConfig({
 			// same code render byte-identical screenshots (0 differing pixels),
 			// while the old 2% ratio let a real layout regression through — the
 			// Git diff's code column moved half a pane (0.78% of pixels, #526)
-			// and stale baselines kept passing (#525). An absolute margin keeps
-			// a little slack for noise without hiding a moved column or a
-			// restyled button.
-			maxDiffPixels: 100,
+			// and stale baselines kept passing (#525). Then 100 px of margin hid
+			// stale baselines too: three sidebar digits #1003 removed and a
+			// control border #1055 changed (4–60 px each) passed for days. With
+			// those baselines replaced, three CI runs (2026-12-09, #1057) gave 0
+			// px on every screenshot, so there is no noise to absorb: any pixel
+			// past the YIQ threshold below is a change. The screenshots that move
+			// between runs take their own margin in visual.spec.ts until their
+			// bug (task #241) closes.
+			maxDiffPixels: 0,
 			// pixelmatch's default YIQ threshold (0.2) lets a dark-grey toast on
 			// the near-black background pass as "same pixel"; 0.1 counts it —
 			// and with it any stale baseline (`--update-snapshots` only rewrites

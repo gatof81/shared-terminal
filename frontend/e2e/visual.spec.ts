@@ -123,7 +123,14 @@ function topicStates(backend: MockBackend): void {
 	conv.recipients = { team: true };
 }
 
-async function shot(page: Page, name: string): Promise<void> {
+// The margin of before (playwright.config.ts) for the screenshots that change
+// between runs of the same code (task #241: the budget dialog's detail pane
+// scrolled ~14 px; the library's <select> text 1 px lower; topic-shared).
+// It does not absorb those flakes (453–18 000 px; the CI's retry does), it only
+// keeps these from failing on a smaller difference. Remove with #241.
+const FLAKY_MARGIN_241 = 100;
+
+async function shot(page: Page, name: string, maxDiffPixels = 0): Promise<void> {
 	// The overlays sit absolutely over the terminal's box, so masking the
 	// terminal would paint over Files / Git too: mask it only when it
 	// is the view on screen.
@@ -134,6 +141,7 @@ async function shot(page: Page, name: string): Promise<void> {
 	const mask = terminalShown ? [page.locator("#terminal-container")] : [];
 	await expect(page).toHaveScreenshot(`${name}.png`, {
 		mask,
+		maxDiffPixels,
 		fullPage: false,
 		// Toasts are timing-dependent (the GPU-fallback notice, a copy chip):
 		// hidden rather than masked, so no block covers what sits under them.
@@ -338,7 +346,7 @@ test.describe("visual", () => {
 		// (wide, where the rail shows), else its count depends on that answer's timing.
 		if (!app.mobile)
 			await expect(page.locator(".rail-conv[aria-current] .rail-unread")).toHaveCount(0);
-		await shot(page, "topic-shared");
+		await shot(page, "topic-shared", FLAKY_MARGIN_241);
 	});
 
 	test("shared image viewer", async ({ app, backend, page }) => {
@@ -356,7 +364,7 @@ test.describe("visual", () => {
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/shared`);
 		await expect(page.locator(".sl-row")).toHaveCount(11);
 		await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
-		await shot(page, "shared-library");
+		await shot(page, "shared-library", FLAKY_MARGIN_241);
 	});
 
 	// The meter near and at the quota (CMP-19): amber «te espera», then full.
@@ -372,7 +380,7 @@ test.describe("visual", () => {
 			await expect(page.locator(".sl-row")).toHaveCount(11);
 			await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
 			await expect(page.getByRole("meter", { name: "Espacio usado" })).toBeVisible();
-			await shot(page, `shared-library-${pct}`);
+			await shot(page, `shared-library-${pct}`, FLAKY_MARGIN_241);
 		});
 
 	test("composer with attachments", async ({ app, backend, page }) => {
@@ -565,7 +573,7 @@ test.describe("visual", () => {
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
 		await page.getByRole("radio", { name: "+50 pedidos" }).check();
 		await expect(page.locator(".tb-budget-sum")).toContainText("200");
-		await shot(page, "task-budget");
+		await shot(page, "task-budget", FLAKY_MARGIN_241);
 	});
 
 	test("a change that lost to another (409)", async ({ app, backend, page }) => {
