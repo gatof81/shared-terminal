@@ -475,6 +475,8 @@ type Ctx = {
 	url?: string;
 	/** A check run's id (GraphQL databaseId): its link is built from it. */
 	id?: number;
+	/** Hidden from the token (a private repo, fine-grained token — #1065): null node + FORBIDDEN at its path. */
+	forbidden?: boolean;
 };
 const gh = {
 	calls: [] as Array<{ url: string; ifNoneMatch: string | null }>,
@@ -495,7 +497,20 @@ const gh = {
 	during: null as null | (() => void),
 	/** `compare/<a>...<b>`'s status (deploy waits). */
 	compare: "ahead" as string,
+	/** More GraphQL errors on the PR's answer (its data still sent). */
+	prErrors: [] as Array<{ type: string; path: Array<string | number>; message: string }>,
 };
+const ROLLUP_NODES = [
+	"repository",
+	"pullRequest",
+	"commits",
+	"nodes",
+	0,
+	"commit",
+	"statusCheckRollup",
+	"contexts",
+	"nodes",
+];
 const fakeFetch = (async (url: string, init?: RequestInit) => {
 	const h = (init?.headers ?? {}) as Record<string, string>;
 	gh.calls.push({ url, ifNoneMatch: h["If-None-Match"] ?? null });
@@ -516,7 +531,22 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 				errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"] }],
 			});
 		const p = gh.pr;
+		const errors = [
+			...p.contexts.flatMap((c, i) =>
+				c.forbidden
+					? [
+							{
+								type: "FORBIDDEN",
+								path: [...ROLLUP_NODES, i],
+								message: "Resource not accessible by personal access token",
+							},
+						]
+					: [],
+			),
+			...gh.prErrors,
+		];
 		return json({
+			...(errors.length ? { errors } : {}),
 			data: {
 				rateLimit: { remaining: 4000, resetAt: new Date().toISOString() },
 				repository: {
@@ -536,24 +566,26 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 											contexts: {
 												pageInfo: { hasNextPage: false },
 												nodes: p.contexts.map((c) =>
-													c.status_ctx
-														? {
-																__typename: "StatusContext",
-																context: c.name,
-																state: c.status,
-																targetUrl: c.url ?? "u",
-																isRequired: Boolean(c.required),
-															}
-														: {
-																__typename: "CheckRun",
-																databaseId: c.id ?? null,
-																name: c.name,
-																status: c.status,
-																conclusion: c.conclusion ?? null,
-																detailsUrl: c.url ?? "u",
-																isRequired: Boolean(c.required),
-																checkSuite: { app: { databaseId: 15368 } },
-															},
+													c.forbidden
+														? null
+														: c.status_ctx
+															? {
+																	__typename: "StatusContext",
+																	context: c.name,
+																	state: c.status,
+																	targetUrl: c.url ?? "u",
+																	isRequired: Boolean(c.required),
+																}
+															: {
+																	__typename: "CheckRun",
+																	databaseId: c.id ?? null,
+																	name: c.name,
+																	status: c.status,
+																	conclusion: c.conclusion ?? null,
+																	detailsUrl: c.url ?? "u",
+																	isRequired: Boolean(c.required),
+																	checkSuite: { app: { databaseId: 15368 } },
+																},
 												),
 											},
 										},
@@ -604,6 +636,7 @@ describe("the reader (spec §4, §6)", () => {
 		gh.runMissing = false;
 		gh.repoVisible = true;
 		gh.during = null;
+		gh.prErrors = [];
 	});
 	const row = (id: number) =>
 		db.prepare("SELECT * FROM external_waits WHERE id = ?").get(id) as Record<string, unknown>;
@@ -817,6 +850,30 @@ describe("the reader (spec §4, §6)", () => {
 		expect(JSON.parse(row(id).outcome_json as string)).toMatchObject({ required: 0, total: 2 });
 	});
 
+	it("FORBIDDEN anywhere but a rollup node, or the repo NOT_FOUND, is still a rejected token (#1065)", async () => {
+		running("dev");
+		const id = (await declare("dev", "pr-merged", "90")).body.id;
+		gh.pr = { state: "OPEN", merged: false, head: HEAD, contexts: [] };
+		const p = () =>
+			db.prepare("SELECT read_state, read_reason FROM projects WHERE project_id = 'p-1'").get();
+		const cases = [
+			{ type: "FORBIDDEN", path: ["repository", "pullRequest"] },
+			// Above the nodes (the rollup itself), not one check.
+			{ type: "FORBIDDEN", path: ROLLUP_NODES.slice(0, 7) },
+			{ type: "FORBIDDEN", path: ROLLUP_NODES },
+			{ type: "NOT_FOUND", path: ["repository"] },
+		];
+		for (const e of cases) {
+			gh.prErrors = [];
+			await reader.tick();
+			expect(p()).toEqual({ read_state: "ok", read_reason: null });
+			gh.prErrors = [{ ...e, message: "Resource not accessible by personal access token" }];
+			await reader.tick();
+			expect(p(), JSON.stringify(e)).toEqual({ read_state: "unreadable", read_reason: "rejected" });
+			expect(row(id).state).toBe("open");
+		}
+	});
+
 	it("runs: REST with ETag (a 304 reuses the body); a rejected token makes the project unreadable, once", async () => {
 		running("dev");
 		const id = (await declare("dev", "run", "77")).body.id;
@@ -962,6 +1019,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 		gh.runMissing = false;
 		gh.repoVisible = true;
 		gh.during = null;
+		gh.prErrors = [];
 		db.exec("DELETE FROM automation_stop");
 		db.exec("UPDATE sessions SET status = 'running'");
 		expect((await mode("active")).status).toBe(200);
@@ -1043,6 +1101,59 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(msgsOf(again.id)).toEqual([]);
 		expect(row(again.id)).toMatchObject({ state: "met", delivery: "suppressed" });
 		expect(String(row(again.id).delivery_note)).toMatch(/ya se entregó .*mensaje #/);
+	});
+
+	it("private repo, fine-grained token: hidden check runs leave the project readable; merged delivers, checks stay open and marked (#1065)", async () => {
+		const t = task("private");
+		running("dev", { taskId: t, root: 78 });
+		const checks = (await declare("dev", "pr-checks", "61")).body.id;
+		const merged = (await declare("dev", "pr-merged", "61")).body.id;
+		const hidden = (name: string) => ({
+			name,
+			status: "COMPLETED",
+			conclusion: "SUCCESS",
+			required: true,
+			forbidden: true,
+		});
+		gh.pr = {
+			state: "OPEN",
+			merged: false,
+			head: HEAD,
+			// The visible part alone would be «all green»: it must never be judged.
+			contexts: [
+				hidden("Backend"),
+				hidden("Frontend"),
+				{ name: "Cloudflare Pages", status: "SUCCESS", status_ctx: true },
+				hidden("e2e"),
+			],
+		};
+		const project = () =>
+			db.prepare("SELECT read_state, read_reason FROM projects WHERE project_id = 'p-1'").get();
+		await reader.tick();
+		expect(project()).toEqual({ read_state: "ok", read_reason: null });
+		expect(row(checks)).toMatchObject({ state: "open", read_error: "checks-unreadable" });
+		expect(JSON.parse(row(checks).observed as string)).toEqual({ unreadable: 3 });
+		expect(row(merged)).toMatchObject({ state: "open", read_error: null });
+		// Marked on the wait the person and the agent read.
+		const mine = (await call("dev", "GET", "/waits")).body as Array<{
+			id: number;
+			readError: string | null;
+		}>;
+		expect(mine.find((w) => w.id === checks)?.readError).toBe("checks-unreadable");
+
+		gh.pr = { ...gh.pr, state: "MERGED", merged: true, mergeCommit: HEAD2 };
+		await reader.tick();
+		await reader.tick();
+		expect(project()).toEqual({ read_state: "ok", read_reason: null });
+		expect(row(merged)).toMatchObject({ state: "met", outcome: "success", delivery: "delivered" });
+		expect(msgsOf(merged)).toHaveLength(1);
+		// A merged PR does not decide «checks»: still open, marked, nothing sent.
+		expect(row(checks)).toMatchObject({ state: "open", read_error: "checks-unreadable" });
+		expect(msgsOf(checks)).toEqual([]);
+		// Closed unmerged: the rule for a closed PR, as always.
+		gh.pr = { ...gh.pr, state: "CLOSED", merged: false, mergeCommit: undefined };
+		await reader.tick();
+		expect(row(checks)).toMatchObject({ state: "met", outcome: "closed", read_error: null });
 	});
 
 	it("a retry after a lost answer finds the same message: never a second delivery (Adenda 1)", async () => {

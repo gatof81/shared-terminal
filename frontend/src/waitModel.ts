@@ -53,6 +53,9 @@ const CANCELLED = new Map<string, (agent: string) => string>([
 	["agent-deleted", (a) => `se eliminó @${a}`],
 ]);
 
+/** The reader's `read_error` for a «checks» wait whose check runs the token cannot see (backend's CHECKS_UNREADABLE). */
+export const CHECKS_UNREADABLE = "checks-unreadable";
+
 /** The project's side of a wait's line (its mode and whether GitHub can be read). */
 export interface WaitProject {
 	automation: string;
@@ -70,6 +73,12 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 				return { text: "sin leer: automatización apagada", tone: "off" };
 			if (project?.readState === "unreadable")
 				return { text: "sin leer: no se puede leer GitHub", tone: "err" };
+			// The project reads fine; only this wait's checks are hidden (#1065): never decided on part of them.
+			if (w.kind === "pr-checks" && w.readError === CHECKS_UNREADABLE)
+				return {
+					text: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+					tone: "warn",
+				};
 			if (w.declaredSha && w.headSha && w.headSha !== w.declaredSha)
 				return { text: `esperando · sigue al commit ${short(w.headSha)}`, tone: "off" };
 			const read = w.checkedAt ? ago(w.checkedAt, now) : "";

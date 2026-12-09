@@ -987,7 +987,14 @@ only in an `active` project with the server not stopped (5C, below).
   the token or does not show it the repo: one Pendientes row) | `retrying` (`quota`: paused until the
   reset; `network`: it recovers alone), `read_at` (since when) and `last_read_at` (last good round).
   The token is the project secret `ST_GITHUB_TOKEN` (§4d): fine-grained, one repo, read-only —
-  Metadata, Contents, Pull requests, Checks, Commit statuses, Actions.
+  Metadata, Contents, Pull requests, Commit statuses, Actions (a fine-grained token has no «Checks»
+  permission). **Limitation (#1065):** in a PRIVATE repo such a token cannot read check runs —
+  GitHub answers the PR with `FORBIDDEN` on each `statusCheckRollup.contexts.nodes.<n>` (null node).
+  That is not a refused token: the project stays `ok`, `pr-merged`/`run`/`deploy`/`task-deps` are
+  read and delivered, and a `pr-checks` wait stays open with `read_error = checks-unreadable`
+  (`observed: {unreadable: N}`) — never met or failed on the visible part; a PR closed unmerged still
+  ends it `closed`, a merged one does not. Every GraphQL error is logged (type, path, message through
+  `externalText`). Any other `FORBIDDEN`, or the repo `NOT_FOUND`, is still `unreadable/rejected`.
 - **Declare** (an agent session, while a message of it runs — `409 execution-ended`; the agent's live
   project must have a repo — `409 no-repo`): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
   `pr-merged` (a PR number), `run` (a workflow run id), `deploy` (a 40-char sha) — `st wait pr <n>
