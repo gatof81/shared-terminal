@@ -616,7 +616,7 @@ test.describe("6 · scroll", () => {
 
 // ── 6b · «↑ Tu último mensaje» (DEC-34) ──────────────────────────────────
 
-test("6b · «↑ Tu último mensaje»: only while it is wholly above; a tap puts it 8 px under the top, focused, and says each recipient's state", async ({
+test("6b · «↑ Tu último mensaje»: only while it is 1.5 views above; a tap puts it 8 px under the top, focused, and says each recipient's state", async ({
 	app,
 	backend,
 	page,
@@ -708,6 +708,44 @@ test("6b · «↑ Tu último mensaje»: only while it is wholly above; a tap put
 	await expect(own).toBeHidden();
 	await scrollTo(t, -1);
 	await expect(own).toBeVisible();
+
+	// The distance (owner, #6014): its bottom `views` thread heights (+ `px`)
+	// over the thread's top. Wholly above but a short scroll away: no pill.
+	const farBy = (views: number, px = 0) =>
+		t.evaluate(
+			(el, [id, views, px]) => {
+				const row = el.querySelector<HTMLElement>(`:scope > [data-ids~="${id}"]`)!;
+				el.style.scrollBehavior = "auto";
+				const v = el.getBoundingClientRect();
+				const target = v.top - views * v.height - px;
+				el.scrollTop += row.getBoundingClientRect().bottom - target;
+				el.style.scrollBehavior = "";
+			},
+			[mine.id, views, px] as const,
+		);
+	await farBy(0, 1);
+	await expect(own).toBeHidden();
+	await farBy(1.5, -2);
+	await expect(own).toBeHidden();
+	await farBy(1.5, 2);
+	await expect(own).toBeVisible();
+	await farBy(1.5, -2);
+	await expect(own).toBeHidden();
+	// Crossing the threshold one way, a px per frame (an inertial scroll):
+	// it turns on once and stays — no flicker.
+	const flips = await t.evaluate(async (el, sel) => {
+		const b = document.querySelector<HTMLElement>(sel)!;
+		el.style.scrollBehavior = "auto";
+		const seen: boolean[] = [];
+		for (let i = 0; i < 12; i++) {
+			el.scrollTop += 1;
+			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+			if (seen.at(-1) !== !b.hidden) seen.push(!b.hidden);
+		}
+		el.style.scrollBehavior = "";
+		return seen;
+	}, `${ROOT} .chat-own`);
+	expect(flips).toEqual([false, true]);
 	expect(app.errors).toEqual([]);
 });
 

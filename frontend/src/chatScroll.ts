@@ -188,17 +188,30 @@ export function restAbove(
 
 /**
  * «↑ Tu último mensaje» (DEC-34): only while the person's last message of
- * the thread is WHOLLY above the view — its bottom edge at or over the
- * thread's top. Partly in view, in view or below: the reader is next to it.
- * No message of theirs loaded (`row` null): never.
+ * the thread is FAR above the view — its bottom edge at least `OWN_FAR`
+ * view heights over the thread's top. Closer, partly in view, in view or
+ * below: the reader is a short scroll from it and the pill is noise. No
+ * message of theirs loaded (`row` null): never.
  */
-export function ownAbove(row: { bottom: number } | null, view: { top: number }): boolean {
-	return row !== null && row.bottom <= view.top + 0.5;
+export function ownAbove(
+	row: { bottom: number } | null,
+	view: { top: number; height: number },
+): boolean {
+	return row !== null && row.bottom <= view.top - OWN_FAR * view.height + 0.5;
 }
 
 /** Where it rests: 12 px above what is under the thread, 12 px from its right (chat.css). */
 export const REST = 12;
 export const RIGHT = 12;
+/**
+ * How far above the view, in view heights, the person's message must be
+ * for «↑» to show (owner, #6014): a distance, not a count of messages,
+ * because one long answer leaves it as far as many short ones, and five
+ * one-line answers leave it a flick away. Measured in view heights, so a
+ * view shortened by the phone's keyboard asks for less scroll in px — the
+ * same number of screens.
+ */
+export const OWN_FAR = 1.5;
 /** Its 44-px touch target reaches this far past the visible pill. */
 const REACH = 3;
 
