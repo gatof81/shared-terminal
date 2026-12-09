@@ -123,14 +123,22 @@ function topicStates(backend: MockBackend): void {
 	conv.recipients = { team: true };
 }
 
-// The margin of before (playwright.config.ts) for the screenshots that change
-// between runs of the same code (task #241: the budget dialog's detail pane
-// scrolled ~14 px; the library's <select> text 1 px lower; topic-shared).
-// It does not absorb those flakes (453–18 000 px; the CI's retry does), it only
-// keeps these from failing on a smaller difference. Remove with #241.
-const FLAKY_MARGIN_241 = 100;
+/**
+ * The task detail's entrance (motion.css: in from 16 px to the right) is over.
+ * A click on a control of the detail while it still moves fails Playwright's
+ * stability check, and each retry first scrolls the control with a forced
+ * alignment — end, center, start in turn (playwright-core server/dom.js,
+ * `_retryPointerAction`) — which stays as the detail's scroll: «center» was the
+ * budget dialog's 14 px, «start» the reassign's (task #241). How many retries
+ * there were was the timing.
+ */
+async function detailSettled(page: Page): Promise<void> {
+	await page
+		.locator(".tb-detail")
+		.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+}
 
-async function shot(page: Page, name: string, maxDiffPixels = 0): Promise<void> {
+async function shot(page: Page, name: string): Promise<void> {
 	// The overlays sit absolutely over the terminal's box, so masking the
 	// terminal would paint over Files / Git too: mask it only when it
 	// is the view on screen.
@@ -141,7 +149,6 @@ async function shot(page: Page, name: string, maxDiffPixels = 0): Promise<void> 
 	const mask = terminalShown ? [page.locator("#terminal-container")] : [];
 	await expect(page).toHaveScreenshot(`${name}.png`, {
 		mask,
-		maxDiffPixels,
 		fullPage: false,
 		// Toasts are timing-dependent (the GPU-fallback notice, a copy chip):
 		// hidden rather than masked, so no block covers what sits under them.
@@ -345,10 +352,10 @@ test.describe("visual", () => {
 		await expect(answer.locator(".md-media")).toHaveAttribute("data-state", "ok");
 		await expect(answer.locator('.md-tile[data-state="ok"]')).toHaveCount(4);
 		// What was on screen is marked read: the shot waits for the rail to say so
-		// (wide, where the rail shows), else its count depends on that answer's timing.
+		// (wide, where the rail shows), else its bold title depends on that answer's timing.
 		if (!app.mobile)
-			await expect(page.locator(".rail-conv[aria-current] .rail-unread")).toHaveCount(0);
-		await shot(page, "topic-shared", FLAKY_MARGIN_241);
+			await expect(page.locator(".rail-conv[aria-current]")).not.toHaveClass(/\bhas-unread\b/);
+		await shot(page, "topic-shared");
 	});
 
 	test("shared image viewer", async ({ app, backend, page }) => {
@@ -366,7 +373,7 @@ test.describe("visual", () => {
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/shared`);
 		await expect(page.locator(".sl-row")).toHaveCount(11);
 		await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
-		await shot(page, "shared-library", FLAKY_MARGIN_241);
+		await shot(page, "shared-library");
 	});
 
 	// The meter near and at the quota (CMP-19): amber «te espera», then full.
@@ -382,7 +389,7 @@ test.describe("visual", () => {
 			await expect(page.locator(".sl-row")).toHaveCount(11);
 			await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
 			await expect(page.getByRole("meter", { name: "Espacio usado" })).toBeVisible();
-			await shot(page, `shared-library-${pct}`, FLAKY_MARGIN_241);
+			await shot(page, `shared-library-${pct}`);
 		});
 
 	test("composer with attachments", async ({ app, backend, page }) => {
@@ -618,6 +625,7 @@ test.describe("visual", () => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
 		await expect(page.locator(".tb-history li")).toHaveCount(5);
+		await detailSettled(page);
 		await page.getByRole("button", { name: "Reasignar" }).click();
 		await page.getByRole("radio", { name: /@arq/ }).check();
 		await shot(page, "task-reassign");
@@ -628,15 +636,11 @@ test.describe("visual", () => {
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
 		// Two open; the done one folded (#1022 §6.4).
 		await expect(page.locator(".tb-child")).toHaveCount(2);
+		await detailSettled(page);
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
 		await page.getByRole("radio", { name: "+50 pedidos" }).check();
 		await expect(page.locator(".tb-budget-sum")).toContainText("200");
-		// The click may scroll the detail to reach «Ampliar» while it still lays
-		// out (timing): the shot shows it from its top, as the baseline does.
-		await page.locator(".tb-detail-body").evaluate((e) => {
-			e.scrollTop = 0;
-		});
-		await shot(page, "task-budget", FLAKY_MARGIN_241);
+		await shot(page, "task-budget");
 	});
 
 	test("a change that lost to another (409)", async ({ app, backend, page }) => {

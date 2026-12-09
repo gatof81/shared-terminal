@@ -19,36 +19,44 @@ export const FIXED_NOW = "2026-10-31T10:30:00Z";
 export type View = "terminal" | "files" | "git";
 
 const FONTS_DIR = fileURLToPath(new URL("./fonts/", import.meta.url));
+// The faces go in from their bytes (FontFace + ArrayBuffer), not from an
+// @font-face url(): a url() face loads when text first needs it, AFTER the
+// first layout, and what was laid out with the fallback's metrics does not
+// always follow the swap — a <select>'s text stayed 1 px off for good
+// (task #241), so a capture depended on whether the font beat the app's first
+// render. A face built from bytes is `loaded` the moment it is added, before
+// the document has any content.
+const FONT_FACES = [
+	{ family: "E2E Sans", file: "LiberationSans-Regular.ttf", weight: "400" },
+	{ family: "E2E Sans", file: "LiberationSans-Bold.ttf", weight: "500 800" },
+	{ family: "E2E Mono", file: "LiberationMono-Regular.ttf", weight: "400" },
+].map((f) => ({ ...f, data: readFileSync(path.join(FONTS_DIR, f.file)).toString("base64") }));
 // Monospace is decided by the class NAME, not by the element's real
 // font-family: a text the app draws in mono must carry «mono» or «code» in a
 // class (e.g. `ov-work-mono`), or the captures show it in sans.
 const FONT_CSS = `
-@font-face { font-family: "E2E Sans"; src: url(/e2e-fonts/LiberationSans-Regular.ttf); font-weight: 400; }
-@font-face { font-family: "E2E Sans"; src: url(/e2e-fonts/LiberationSans-Bold.ttf); font-weight: 500 800; }
-@font-face { font-family: "E2E Mono"; src: url(/e2e-fonts/LiberationMono-Regular.ttf); }
 * { font-family: "E2E Sans" !important; }
 pre, code, kbd, [class*="code"], [class*="diff"], [class*="mono"], .xterm, #key-bar button { font-family: "E2E Mono" !important; }
 `;
 
 async function installFonts(page: Page): Promise<void> {
-	await page.route("**/e2e-fonts/*", (route) => {
-		const name = path.basename(new URL(route.request().url()).pathname);
-		route.fulfill({
-			status: 200,
-			contentType: "font/ttf",
-			body: readFileSync(path.join(FONTS_DIR, name)),
-		});
-	});
-	await page.addInitScript((css: string) => {
-		const inject = () => {
-			const style = document.createElement("style");
-			style.id = "e2e-fonts";
-			style.textContent = css;
-			document.head.appendChild(style);
-		};
-		if (document.head) inject();
-		else document.addEventListener("DOMContentLoaded", inject);
-	}, FONT_CSS);
+	await page.addInitScript(
+		({ css, faces }: { css: string; faces: typeof FONT_FACES }) => {
+			for (const f of faces) {
+				const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+				document.fonts.add(new FontFace(f.family, bytes, { weight: f.weight }));
+			}
+			const inject = () => {
+				const style = document.createElement("style");
+				style.id = "e2e-fonts";
+				style.textContent = css;
+				document.head.appendChild(style);
+			};
+			if (document.head) inject();
+			else document.addEventListener("DOMContentLoaded", inject);
+		},
+		{ css: FONT_CSS, faces: FONT_FACES },
+	);
 }
 
 export class App {
