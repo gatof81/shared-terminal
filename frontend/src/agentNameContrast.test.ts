@@ -51,12 +51,27 @@ function over(top: Rgb, alpha: number, under: Rgb): Rgb {
 	return top.map((t, i) => alpha * t + (1 - alpha) * under[i]!) as Rgb;
 }
 
+/**
+ * The body of the one rule of `file` whose selector list holds exactly
+ * `selector`. Matched on the parsed selector, not on a substring: `.tb-who {`
+ * is also the tail of `.tb-twho .tb-who {`, so a substring search would read
+ * whichever rule comes first. None, or more than one, is an error.
+ */
+function ruleBody(file: string, selector: string): string {
+	const src = css(file).replace(/\/\*[\s\S]*?\*\//g, "");
+	// Innermost `selectors { declarations }`: an @media's own `{` never matches,
+	// the rules inside it do.
+	const bodies = [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+		.filter((r) => r[1]!.split(",").some((s) => s.trim().replace(/\s+/g, " ") === selector))
+		.map((r) => r[2]!);
+	if (bodies.length === 0) throw new Error(`${file} has no rule ${selector}`);
+	if (bodies.length > 1) throw new Error(`${file} has ${bodies.length} rules ${selector}`);
+	return bodies[0]!;
+}
+
 /** The S and L of the name colour in the rule `selector` of `file` (tokens resolved). */
 function nameColour(file: string, selector: string): { s: number; l: number } {
-	const src = css(file);
-	const at = src.indexOf(`${selector} {`);
-	if (at < 0) throw new Error(`${file} has no rule ${selector}`);
-	const body = src.slice(at, src.indexOf("}", at));
+	const body = ruleBody(file, selector);
 	const m =
 		/color:\s*hsl\(var\(--acp-hue, \d+\) (var\([^)]+\)|[\d.]+%) (var\([^)]+\)|[\d.]+%)\)/.exec(
 			body,
@@ -110,6 +125,13 @@ describe("an agent's name reaches 4.5:1 on every hue (A11Y-1, #135)", () => {
 
 	it("the worst hue is the blue one, not the default 210", () => {
 		expect(worst(nameColour("acp-chat.css", ".acp-agent-id"), surface).hue).toBe(240);
+	});
+
+	it("a rule is found by its exact selector, never by a suffix", () => {
+		// `.tb-twho .tb-who` also ends in `.tb-who {`: it is a rule of its own.
+		expect(ruleBody("board.css", ".tb-twho .tb-who")).not.toBe(ruleBody("board.css", ".tb-who"));
+		expect(() => ruleBody("board.css", ".tb-who-missing")).toThrow(/has no rule/);
+		expect(ruleBody("board.css", ".tb-who")).toMatch(/--acp-hue/);
 	});
 
 	it("the contrast arithmetic", () => {
