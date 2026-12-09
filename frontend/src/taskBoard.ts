@@ -393,7 +393,7 @@ function render(p: string): void {
 	scroller.classList.toggle("is-narrow", boardView() === "tree" ? !treeWide : !wide);
 	keepWaitFocus(() => keepFocus(scroller, scroller, () => syncChildren(scroller, parts())));
 	if (shelfFocus !== null) {
-		const key = shelfFocus === 0 ? "loose" : String(shelfFocus);
+		const key = String(shelfFocus);
 		shelfFocus = null;
 		scroller.querySelector<HTMLElement>(`[data-shelf="${CSS.escape(key)}"] .tb-open`)?.focus();
 	}
@@ -481,11 +481,14 @@ function filtered(b: Board): { all: ReturnType<typeof byStatus>; stripes: Lane[]
 
 /**
  * What the person folded and unfolded in the Columns view, per project and
- * remembered (as the Árbol's, #237): the lanes folded, and the lanes whose
- * Terminado shows its cards. A lane is by its epic's id; «Sin épica» is 0.
+ * remembered (as the Árbol's, #237): the lanes and story groups folded, the
+ * done stories unfolded (they start folded, #238), and the groups whose
+ * Terminado shows its cards. A lane is by its epic's id, a group by its
+ * story's; «Sin épica» is 0.
  */
 interface LaneState {
 	folded: Set<number>;
+	opened: Set<number>;
 	doneOpen: Set<number>;
 }
 const LANES_KEY = (p: string) => `st.board.${p}`;
@@ -493,12 +496,12 @@ const laneStates = new Map<string, LaneState>();
 function laneState(p: string): LaneState {
 	let st = laneStates.get(p);
 	if (!st) {
-		let saved: { folded?: unknown; doneOpen?: unknown } = {};
+		let saved: { folded?: unknown; opened?: unknown; doneOpen?: unknown } = {};
 		try {
 			saved = JSON.parse(localStorage.getItem(LANES_KEY(p)) ?? "{}") ?? {};
 		} catch {}
 		const ids = (x: unknown) => rememberedIds(JSON.stringify(Array.isArray(x) ? x : []), null);
-		st = { folded: ids(saved.folded), doneOpen: ids(saved.doneOpen) };
+		st = { folded: ids(saved.folded), opened: ids(saved.opened), doneOpen: ids(saved.doneOpen) };
 		laneStates.set(p, st);
 	}
 	return st;
@@ -517,6 +520,7 @@ function flipLane(p: string, which: keyof LaneState, id: number, byPerson = true
 			LANES_KEY(p),
 			JSON.stringify({
 				folded: [...st.folded].slice(-200),
+				opened: [...st.opened].slice(-200),
 				doneOpen: [...st.doneOpen].slice(-200),
 			}),
 		);
@@ -531,13 +535,73 @@ function revealInLanes(p: string, b: Board, id: number): void {
 	const st = laneState(p);
 	const lid = l.goalId ?? 0;
 	if (st.folded.has(lid)) flipLane(p, "folded", lid);
-	if (b.tasks.get(id)?.status === "done" && !st.doneOpen.has(lid))
-		flipLane(p, "doneOpen", lid, false);
+	const t = b.tasks.get(id);
+	const sid = t && l.goalId !== null ? storyOf(b, t, l.goalId) : null;
+	const story = sid === null ? null : b.tasks.get(sid);
+	if (story && storyFolded(st, story))
+		flipLane(p, story.status === "done" ? "opened" : "folded", story.id);
+	const gid = sid ?? lid;
+	if (t?.status === "done" && !st.doneOpen.has(gid)) flipLane(p, "doneOpen", gid, false);
+}
+
+/** The story a task of an epic's lane is under (null: directly under the epic, or not read). */
+function storyOf(b: Board, t: AcpTask, laneId: number): number | null {
+	let at = t.parentId;
+	while (at !== null && at !== laneId) {
+		const x = b.tasks.get(at);
+		if (!x) return null;
+		if (x.type === "story") return x.id;
+		at = x.parentId;
+	}
+	return null;
+}
+
+/** A story group is folded by the person; a done one starts folded, on one line. */
+function storyFolded(st: LaneState, s: AcpTask): boolean {
+	return s.status === "done" ? !st.opened.has(s.id) : st.folded.has(s.id);
+}
+
+/**
+ * An epic's lane by story (#238): what is directly under the epic first, then
+ * each story with what is under it. A story is the group's head, not a card.
+ */
+function storyGroups(l: Lane, b: Board): { story: AcpTask | null; tasks: AcpTask[] }[] {
+	const direct: AcpTask[] = [];
+	const groups = new Map<number, AcpTask[]>();
+	const at = (sid: number) => {
+		let g = groups.get(sid);
+		if (!g) {
+			g = [];
+			groups.set(sid, g);
+		}
+		return g;
+	};
+	for (const t of l.tasks) {
+		if (t.type === "story" && t.parentId === l.goalId) {
+			at(t.id);
+			continue;
+		}
+		const sid = l.goalId === null ? null : storyOf(b, t, l.goalId);
+		if (sid === null) direct.push(t);
+		else at(sid).push(t);
+	}
+	const out: { story: AcpTask | null; tasks: AcpTask[] }[] = [{ story: null, tasks: direct }];
+	for (const [sid, tasks] of groups) {
+		const story = b.tasks.get(sid);
+		if (story) out.push({ story, tasks });
+		else direct.push(...tasks);
+	}
+	return out;
 }
 
 function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
 	const { all, stripes } = filtered(b);
-	const counts = COLUMNS.map((s) => countText(b, s, all[s].length));
+	// What is a card: a story under an epic is its group's head, not counted (#238).
+	const epics = epicIds(b);
+	const cards = (s: (typeof COLUMNS)[number]) =>
+		all[s].filter((t) => !(t.type === "story" && t.parentId !== null && epics.has(t.parentId)))
+			.length;
+	const counts = COLUMNS.map((s) => countText(b, s, cards(s)));
 	const head = row("cols", counts, () => {
 		const cols = el("div", "tb-cols");
 		COLUMNS.forEach((s, i) => {
@@ -558,8 +622,6 @@ function lane(l: Lane, b: Board): HTMLElement {
 	const f = filterOf(p);
 	// A filter shows what matched: nothing of it stays behind a fold.
 	const folded = st.folded.has(id) && !isFiltered(f);
-	const done = l.tasks.filter((t) => t.status === "done");
-	const doneOpen = done.length > 0 && (st.doneOpen.has(id) || f.statuses.has("done"));
 	const box = holder(`lane:${key}`, () =>
 		el("section", `tb-lane${l.goalId === null ? " is-loose" : ""}`),
 	);
@@ -572,6 +634,61 @@ function lane(l: Lane, b: Board): HTMLElement {
 		syncChildren(box, [head]);
 		return box;
 	}
+	const filtering = isFiltered(f);
+	const parts: HTMLElement[] = [head];
+	// «Sin épica» keeps its flat columns: its roots are of any type.
+	const groups = l.goalId === null ? [{ story: null, tasks: l.tasks }] : storyGroups(l, b);
+	for (const g of groups) {
+		if (!g.story) {
+			if (g.tasks.length || groups.length === 1)
+				parts.push(
+					...columns(
+						key,
+						id,
+						g.tasks,
+						b,
+						[id],
+						l.goal?.title ?? "Sin épica",
+						f.statuses.has("done"),
+					),
+				);
+			continue;
+		}
+		const s = g.story;
+		const sKey = `${key}:${s.id}`;
+		const sFolded = !filtering && storyFolded(st, s);
+		const sub = holder(`sub:${sKey}`, () => el("section", "tb-sub"));
+		sub.setAttribute("aria-label", `Historia ${s.title}`);
+		const sHead = storyHead(s, b, sFolded);
+		syncChildren(
+			sub,
+			sFolded
+				? [sHead]
+				: [sHead, ...columns(sKey, s.id, g.tasks, b, [id, s.id], s.title, f.statuses.has("done"))],
+		);
+		parts.push(sub);
+	}
+	syncChildren(box, parts);
+	return box;
+}
+
+/**
+ * A group's four columns (a lane, or a story in it), Terminado folded to its
+ * count (#237) and, unfolded, its cards under them. `here`: the lane's and
+ * the group's ids — a card says its parent only when it is neither (#238).
+ */
+function columns(
+	key: string,
+	id: number,
+	tasks: AcpTask[],
+	b: Board,
+	here: number[],
+	title: string,
+	showDone: boolean,
+): HTMLElement[] {
+	const st = laneState(pid ?? "");
+	const done = tasks.filter((t) => t.status === "done");
+	const doneOpen = done.length > 0 && (st.doneOpen.has(id) || showDone);
 	const grid = holder(`grid:${key}`, () => el("div", "tb-grid"));
 	syncChildren(
 		grid,
@@ -582,7 +699,7 @@ function lane(l: Lane, b: Board): HTMLElement {
 				d.setAttribute("aria-label", STATUS[s]);
 				return d;
 			});
-			const mine = l.tasks.filter((t) => t.status === s);
+			const mine = tasks.filter((t) => t.status === s);
 			syncChildren(
 				stack,
 				!mine.length
@@ -595,41 +712,64 @@ function lane(l: Lane, b: Board): HTMLElement {
 						]
 					: s === "done"
 						? [doneToggle(key, id, mine, b, doneOpen)]
-						: mine.map((t) => card(t, b, l.goalId)),
+						: mine.map((t) => card(t, b, here)),
 			);
 			return stack;
 		}),
 	);
-	const parts = [head, grid];
-	if (doneOpen) {
-		const shelf = holder(`done:${key}`, () => {
-			const d = el("div", "tb-done-shelf");
-			d.dataset.shelf = key;
-			d.setAttribute("role", "group");
-			d.setAttribute("aria-label", `${STATUS.done}: ${l.goal?.title ?? "Sin épica"}`);
-			return d;
-		});
-		// Its own head the whole width: under the columns, the cards would pass for Por hacer's.
-		const head = row(`done-h:${key}`, done.length, () => {
-			const h = el("div", "tb-done-h");
-			h.append(el("span", "tb-done-title", `Terminadas · ${done.length}`));
-			const hide = button("Ocultar", "tb-link", () => flipLane(pid ?? "", "doneOpen", id));
-			hide.setAttribute("aria-label", `Ocultar las terminadas de ${l.goal?.title ?? "Sin épica"}`);
-			// Its counterpart, once hidden, is the lane's toggle: the focus goes back there.
-			hide.dataset.focus = `done:${key}`;
-			h.append(hide);
-			return h;
-		});
-		const cards = holder(`done-cards:${key}`, () => el("div", "tb-done-open"));
-		syncChildren(
-			cards,
-			done.map((t) => card(t, b, l.goalId)),
+	if (!doneOpen) return [grid];
+	const shelf = holder(`done:${key}`, () => {
+		const d = el("div", "tb-done-shelf");
+		d.dataset.shelf = String(id);
+		d.setAttribute("role", "group");
+		d.setAttribute("aria-label", `${STATUS.done}: ${title}`);
+		return d;
+	});
+	// Its own head the whole width: under the columns, the cards would pass for Por hacer's.
+	const head = row(`done-h:${key}`, [done.length, title], () => {
+		const h = el("div", "tb-done-h");
+		h.append(el("span", "tb-done-title", `Terminadas · ${done.length}`));
+		const hide = button("Ocultar", "tb-link", () => flipLane(pid ?? "", "doneOpen", id));
+		hide.setAttribute("aria-label", `Ocultar las terminadas de ${title}`);
+		// Its counterpart, once hidden, is the group's toggle: the focus goes back there.
+		hide.dataset.focus = `done:${key}`;
+		h.append(hide);
+		return h;
+	});
+	const cards = holder(`done-cards:${key}`, () => el("div", "tb-done-open"));
+	syncChildren(
+		cards,
+		done.map((t) => card(t, b, here)),
+	);
+	syncChildren(shelf, [head, cards]);
+	return [grid, shelf];
+}
+
+/**
+ * A story's head in its epic's lane (#238): the whole width — chevron, mark,
+ * the whole title, #id, its word, who has it, how far, ⋯.
+ */
+function storyHead(s: AcpTask, b: Board, folded: boolean): HTMLElement {
+	const said = taskWord(s, b);
+	return row(`story-h:${s.id}`, [face(s), s.progress, said, folded], () => {
+		const h = el("div", "tb-lane-h tb-sub-h");
+		h.dataset.row = `story:${s.id}`;
+		const title = el("h4", "tb-sub-title");
+		title.append(typeMark(s.type), taskLink(s.projectId, s.id, s.title), " ", idEl(s.id));
+		const chev = laneChev(s.id, s.title, folded, () =>
+			flipLane(pid ?? "", s.status === "done" ? "opened" : "folded", s.id),
 		);
-		syncChildren(shelf, [head, cards]);
-		parts.push(shelf);
-	}
-	syncChildren(box, parts);
-	return box;
+		const acts = el("span", "tb-lane-acts");
+		acts.append(menuOf(s));
+		h.append(chev, title, acts);
+		const sub = [
+			...(said ? [wordEl(said)] : []),
+			...(s.assignee ? [who(s.assignee)] : []),
+			...signals(s),
+		];
+		if (sub.length) h.append(laneSub(sub));
+		return h;
+	});
 }
 
 /**
@@ -673,8 +813,13 @@ function doneToggle(
 }
 
 /** A lane's chevron (44 px, as the Árbol's): folded, the lane keeps only its head. */
-function laneChev(id: number, title: string, folded: boolean): HTMLElement {
-	const chev = button(folded ? "▸" : "▾", "tb-chev", () => flipLane(pid ?? "", "folded", id));
+function laneChev(
+	id: number,
+	title: string,
+	folded: boolean,
+	flip = () => flipLane(pid ?? "", "folded", id),
+): HTMLElement {
+	const chev = button(folded ? "▸" : "▾", "tb-chev", flip);
 	chev.setAttribute("aria-expanded", String(!folded));
 	chev.setAttribute("aria-label", `${folded ? "Expandir" : "Contraer"} ${title}`);
 	chev.dataset.focus = "chev";
@@ -689,7 +834,7 @@ function laneHead(l: Lane, b: Board, key: string, folded: boolean): HTMLElement 
 			h.append(
 				laneChev(0, "Sin épica", folded),
 				el("h3", "tb-goal-title", "Sin épica"),
-				el("span", "tb-meta", "lo que no está dentro de una épica"),
+				laneSub([el("span", "tb-meta", "lo que no está dentro de una épica")]),
 			);
 			return h;
 		});
@@ -699,15 +844,27 @@ function laneHead(l: Lane, b: Board, key: string, folded: boolean): HTMLElement 
 	return row(`lane-h:${key}`, [g && face(g), g?.progress, said, folded], () => {
 		const h = el("div", "tb-lane-h");
 		h.dataset.row = `goal:${id}`;
-		h.append(laneChev(id, g?.title ?? `#${id}`, folded), goalTitle(id, g), ...signals(g));
-		if (said) h.append(wordEl(said));
+		h.append(laneChev(id, g?.title ?? `#${id}`, folded), goalTitle(id, g));
 		if (g) {
 			const acts = el("span", "tb-lane-acts");
 			acts.append(menuOf(g));
 			h.append(acts);
 		}
+		const sub = [...(said ? [wordEl(said)] : []), ...signals(g)];
+		if (sub.length) h.append(laneSub(sub));
 		return h;
 	});
+}
+
+/**
+ * A lane's or a story's head, as an Árbol row (#238 review): the chevron, the
+ * title and its ⋯ on the first line; its word, who has it, how far and its
+ * signals on a second one, from the title's column.
+ */
+function laneSub(items: HTMLElement[]): HTMLElement {
+	const d = el("div", "tb-lane-sub");
+	d.append(...items);
+	return d;
 }
 
 /**
@@ -752,7 +909,7 @@ function list(b: Board, loadingMore: boolean): HTMLElement[] {
 		);
 	for (const s of GROUPS) {
 		const goals = s === "done" ? finished.map((l) => goalRow(l, b)) : [];
-		const cards = all[s].map((t) => card(t, b, null));
+		const cards = all[s].map((t) => card(t, b, []));
 		out.push(
 			groupHead(s, STATUS[s], countText(b, s, all[s].length)),
 			group(
@@ -813,15 +970,16 @@ function face(t: AcpTask): unknown[] {
 
 /**
  * Two lines: the title with its type, and its word, who has it, «↑ Alta» and
- * the #id (DESIGN.md STA-15). Under a stripe whose epic is not its parent, a
- * line says where it is (#1022 §4); with children, its progress and bugs.
- * `lane`: the stripe's epic (null: none, or the phone's list — the parent
- * line goes on every card with one).
+ * the #id (DESIGN.md STA-15). When its parent is not what it is drawn under, a
+ * line says where it is (#1022 §4; a task's bug in a story's group); with
+ * children, its progress and bugs. `here`: the lane's epic and the story
+ * group it is in (none on the phone's list: the parent line goes on every
+ * card with one).
  */
-function card(t: AcpTask, b: Board, lane: number | null): HTMLElement {
+function card(t: AcpTask, b: Board, here: number[]): HTMLElement {
 	const said = taskWord(t, b);
 	const parent =
-		t.parentId !== null && t.parentId !== lane ? (b.tasks.get(t.parentId) ?? null) : null;
+		t.parentId !== null && !here.includes(t.parentId) ? (b.tasks.get(t.parentId) ?? null) : null;
 	return row(
 		`card:${t.id}`,
 		[face(t), said, t.id === task, parent && [parent.id, parent.title, parent.type], t.progress],
