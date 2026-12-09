@@ -97,6 +97,10 @@ describe("an agent's name reaches 4.5:1 on every hue (A11Y-1, #135)", () => {
 		["a recipient row, in the person's message", "acp-topic.css", ".acp-rs-name", outBubble],
 		// A consult's answer, nested (.acp-nested, sunk to --c-bg): its head's name.
 		["a nested answer's head", "acp-chat.css", ".acp-agent-id", bg],
+		// The board shows the name alone, without an avatar (#236): every place it sits.
+		["an Árbol row", "board.css", ".tb-who", bg],
+		["the open Árbol row (accent-bg)", "board.css", ".tb-who", over(accent, 0.12, bg)],
+		["«Te esperan» (warn at 6 %)", "board.css", ".tb-who", over(hex(token("--c-warn")), 0.06, bg)],
 	];
 	for (const [where, file, selector, under] of places)
 		it(where, () => {

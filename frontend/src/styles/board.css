@@ -237,6 +237,36 @@
 .tb-wait-more {
   padding: 0;
 }
+/* A desktop board: one line per item — mark, title cut with «…», #id, who and
+   why, the button (#236); the whole title is in the button's name and the
+   detail. A phone keeps two lines: on one, the title would be lost. */
+.tb-scroll:not(.is-narrow) .tb-wait-text {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.tb-scroll:not(.is-narrow) .tb-wait-task {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.tb-scroll:not(.is-narrow) .tb-wait-task > .tb-open {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tb-scroll:not(.is-narrow) .tb-wait-task > :not(.tb-open) {
+  flex: none;
+}
+.tb-scroll:not(.is-narrow) .tb-wait-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 @container (max-width: 299px) {
   .tb-wait-row {
     grid-template-columns: minmax(0, 1fr);
@@ -302,23 +332,10 @@
   color: var(--c-muted);
 }
 .tb-who {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
+  display: inline-block;
+  max-width: 100%;
   font-weight: 600;
   color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l));
-}
-/* In «Te esperan»'s sentence it sits on the text's line. */
-.tb-wait-sub .tb-who {
-  vertical-align: bottom;
-}
-.tb-face {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  font-size: var(--fs-xs);
-  font-weight: 700;
 }
 .tb-prio {
   font-size: var(--fs-xs);
@@ -1499,11 +1516,15 @@ button.tb-decl:focus-visible,
 .tb-trow {
   --indent: 1.5rem;
   display: flex;
-  align-items: center;
+  /* Top: a title on two lines keeps its chevron, mark, columns and ⋯ on its first line. */
+  align-items: flex-start;
   gap: 6px;
   min-height: 2.75rem;
   padding-left: calc(var(--depth, 0) * var(--indent));
   border-bottom: 1px solid var(--c-border-soft);
+}
+.tb-trow.is-group {
+  align-items: center;
 }
 .tb-trow.is-open {
   background: var(--c-accent-bg);
@@ -1529,20 +1550,49 @@ button.tb-decl:focus-visible,
   outline: 2px solid var(--c-accent);
   outline-offset: -2px;
 }
+/* The title column: the mark and the title (up to two lines; the whole of it is
+   in the row's name and the detail), then #id and the word under it (#236).
+   The top padding centres the title's first line on the 44 px chevron. */
 .tb-tmain {
+  --tline: 1.3rem;
   flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 6px;
   min-width: 0;
+  padding: calc((44px - var(--tline)) / 2) 0 6px;
+}
+.tb-tmain > .tb-type {
+  height: var(--tline);
 }
 .tb-ttitle {
   min-width: 0;
   font-size: var(--fs-base);
   font-weight: 500;
+  line-height: var(--tline);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.tb-tsub {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+/* The word is never cut (STA-15): in a narrow row it wraps instead. */
+.tb-tsub > .tb-word {
+  min-width: 0;
+  height: auto;
+  min-height: 1.25rem;
+  white-space: normal;
 }
 .tb-tnode:not(.is-group) > .tb-trow .tb-type.is-epic + .tb-ttitle {
   font-weight: 600;
@@ -1556,6 +1606,7 @@ button.tb-decl:focus-visible,
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
 }
 .tb-tcol {
   display: inline-flex;
@@ -1572,8 +1623,7 @@ button.tb-decl:focus-visible,
   overflow: hidden;
 }
 /* A long @name is cut at the end in its column (RSP-4); the row's name says it whole. */
-.tb-twho .tb-who,
-.tb-twho .tb-who > span:last-child {
+.tb-twho .tb-who {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1649,7 +1699,7 @@ button.tb-decl:focus-visible,
   --indent: 0.75rem;
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
-  align-items: center;
+  align-items: start;
   column-gap: 4px;
   padding-top: 2px;
   padding-bottom: 4px;
@@ -1658,12 +1708,19 @@ button.tb-decl:focus-visible,
   grid-column: 3;
   grid-row: 1;
 }
+.tb-tree.is-narrow .tb-tmain {
+  padding-bottom: 2px;
+}
+/* A phone shows the whole title: it is the row's reason to be read. */
 .tb-tree.is-narrow .tb-ttitle {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  display: block;
+  -webkit-line-clamp: unset;
 }
 .tb-tree.is-narrow .tb-tmeta {
   grid-column: 2 / 4;
+  min-height: 0;
+  /* Under the title, not under the type's mark: one left edge per row. */
+  padding-left: calc(1.25rem + 6px);
   flex-wrap: wrap;
   gap: 4px 8px;
   min-width: 0;

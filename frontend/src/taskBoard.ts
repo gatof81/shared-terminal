@@ -698,12 +698,10 @@ function card(t: AcpTask, b: Board, lane: number | null): HTMLElement {
 // ── «Te esperan» ────────────────────────────────────────────────────────────
 
 /**
- * Rows shown folded: three wide; two on a phone, where three took about
- * half the screen and the board started below the fold (Estudio II).
+ * Rows shown folded: two. On a phone three took about half the screen and the
+ * board started below the fold (Estudio II); on a desktop, a third of it (#236).
  */
-const phoneMq = window.matchMedia?.("(max-width: 768px)") ?? null;
-const waitShown = (): number => (phoneMq?.matches ? 2 : 3);
-phoneMq?.addEventListener?.("change", () => paint());
+const WAIT_SHOWN = 2;
 /** Unfolded: kept while the tab is open, never stored. */
 let waitOpen = false;
 
@@ -731,7 +729,7 @@ function waitStrip(b: Board): HTMLElement[] {
 	const n = waitCount(b, items.length);
 	if (waitPill.textContent !== n) waitPill.textContent = n;
 	waitPill.setAttribute("aria-label", `${n} ${items.length === 1 ? "te espera" : "te esperan"}`);
-	const shown = waitShown();
+	const shown = WAIT_SHOWN;
 	const extra = items.length - shown;
 	syncChildren(
 		waitList,

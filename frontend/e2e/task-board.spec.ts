@@ -172,7 +172,7 @@ test.describe("task board", () => {
 		await expect(page.locator(".tb-cols")).toBeVisible();
 	});
 
-	test("«Te esperan»: one row per thing, three shown (two on a phone), «Ver N más»", async ({
+	test("«Te esperan»: one row per thing, two shown, «Ver N más»", async ({
 		app,
 		backend,
 		page,
@@ -180,15 +180,17 @@ test.describe("task board", () => {
 		await board(app, backend, page);
 		const strip = page.getByRole("region", { name: "Te esperan" });
 		await expect(strip.locator(".psig-pill")).toHaveText("5");
+		// On the board an agent is its @name in its colour, without an avatar (owner, #236).
+		await expect(page.locator(".tb-who").first()).toBeVisible();
+		await expect(page.locator(".tb .acp-avatar")).toHaveCount(0);
 		const rows = strip.locator(".tb-wait-row");
 		const first = [
-			// (the avatar's letter is in the text, hidden from the reader)
-			/^Registrar la app en el proveedor #24A@arq te hizo una preguntaResponder$/,
-			/^Contraste de los chips de estado #41U@ux la dejó lista · nadie más la revisaAprobar$/,
-			/^Dividir la suite e2e en shards #32la ejecución de Q@qa se cortóRevisar$/,
+			/^Registrar la app en el proveedor #24@arq te hizo una preguntaResponder$/,
+			/^Contraste de los chips de estado #41@ux la dejó lista · nadie más la revisaAprobar$/,
+			/^Dividir la suite e2e en shards #32la ejecución de @qa se cortóRevisar$/,
 		];
-		// A phone shows two: three took half its screen.
-		const shown = app.mobile ? 2 : 3;
+		// Two: three took half a phone's screen, a third of a desktop's (#236).
+		const shown = 2;
 		await expect(rows).toHaveText(first.slice(0, shown));
 		const more = strip.locator(".tb-wait-more");
 		await expect(more).toHaveText(`Ver ${5 - shown} más`);
@@ -325,8 +327,8 @@ test.describe("task board", () => {
 		// The question, the interruption and the task waiting for the person's approval (R-B: in the badge).
 		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("3");
 		const strip = page.locator(".tb-wait");
-		// A phone folds «Te esperan» to two rows: the third is behind «Ver N más».
-		if (app.mobile) await strip.locator(".tb-wait-more").click();
+		// «Te esperan» folds to two rows: the third is behind «Ver N más».
+		await strip.locator(".tb-wait-more").click();
 		await strip.getByRole("button", { name: "Revisar «Dividir la suite e2e en shards»" }).click();
 		await expect(page.locator(".acp-review-card")).toContainText(cut.body);
 		await page.keyboard.press("Escape");

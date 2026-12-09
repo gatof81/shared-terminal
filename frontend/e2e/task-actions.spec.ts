@@ -91,8 +91,8 @@ test.describe("task actions", () => {
 		// A card has no action on its face: only its ⋯.
 		await expect(page.locator(".tb-card .btn:not(.tb-kebab)")).toHaveCount(0);
 		const rows = page.locator(".tb-wait-row");
-		// Three shown wide, two on a phone (the third behind «Ver N más»).
-		await expect(rows).toHaveCount(app.mobile ? 2 : 3);
+		// Two shown (the third behind «Ver N más»).
+		await expect(rows).toHaveCount(2);
 		await approve41(page).focus();
 		await page.keyboard.press("Enter");
 		await expect(inColumn(page, 41, "Terminado")).toBeVisible();
@@ -504,11 +504,8 @@ test.describe("task actions", () => {
 		page,
 	}) => {
 		await open(app, backend, page);
-		// «Te esperan»: the fourth row, past «Ver N más» (2 wide, 3 on a phone).
-		await page
-			.locator(".tb-wait")
-			.getByRole("button", { name: app.mobile ? "Ver 3 más" : "Ver 2 más" })
-			.click();
+		// «Te esperan»: the fourth row, past «Ver N más» (two shown).
+		await page.locator(".tb-wait").getByRole("button", { name: "Ver 3 más" }).click();
 		await page.getByRole("button", { name: "Ampliar «Optimización de CI»" }).click();
 		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
 		await expect(d).toContainText("Usados 150 de 150 pedidos entre agentes (agotado)");

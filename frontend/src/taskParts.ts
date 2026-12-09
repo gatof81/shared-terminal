@@ -175,11 +175,10 @@ export function review(messageId: number, opener: HTMLElement): void {
 }
 
 export function who(name: string): HTMLElement {
-	const w = el("span", "tb-who");
+	// The @name alone, in the agent's colour: no avatar on the board or a task's
+	// detail (owner, #236) — the threads, the rail's team and Pendientes keep theirs.
+	const w = el("span", "tb-who", `@${name}`);
 	w.style.setProperty("--acp-hue", String(agentHue(name)));
-	const a = el("span", "acp-avatar tb-face", name.slice(0, 1).toUpperCase());
-	a.setAttribute("aria-hidden", "true");
-	w.append(a, el("span", undefined, `@${name}`));
 	return w;
 }
 

@@ -85,6 +85,25 @@ test.describe("task tree", () => {
 		await expect(tests).toHaveCount(25);
 	});
 
+	test("a row's word goes under its title, which keeps the row's width (#236)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		await page.getByRole("button", { name: "Expandir todo" }).click();
+		const rows = page.locator(".tb-trow:has(.tb-tsub .tb-word)");
+		await expect(rows.first()).toBeVisible();
+		for (const r of await rows.all()) {
+			const box = (await r.boundingBox())!;
+			const title = (await r.locator(".tb-ttitle").boundingBox())!;
+			const word = (await r.locator(".tb-tsub .tb-word").boundingBox())!;
+			// On a phone the word once sat beside the title and left it ~90 px of a 350 px row.
+			if (app.mobile) expect(title.width).toBeGreaterThanOrEqual(box.width * 0.6);
+			expect(word.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+		}
+	});
+
 	test("a search keeps the context: the path opens by itself, muted, and the match is marked", async ({
 		app,
 		backend,
