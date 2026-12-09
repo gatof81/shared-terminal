@@ -242,7 +242,8 @@ const PHONE = "(max-width: 768px)";
 
 /**
  * Wide: 4 px under the anchor's box, from its left edge, its width minus
- * 16 px within 240–320 px, at most min(60vh, 420px) tall. Phone: right
+ * 16 px within 240–320 px, as tall as the viewport leaves under it minus
+ * 16 px (a menu that fits shows whole; only one that does not scrolls). Phone: right
  * under the app's header, 8 px from each side, as tall as the visual
  * viewport leaves (the soft keyboard included) minus 16 px.
  */
@@ -260,10 +261,12 @@ function placeAnchored(card: HTMLElement, anchor: HTMLElement): void {
 		return;
 	}
 	const box = anchor.getBoundingClientRect();
-	s.top = `${Math.round(box.bottom + 4)}px`;
+	const vh = window.visualViewport?.height ?? window.innerHeight;
+	const top = box.bottom + 4;
+	s.top = `${Math.round(top)}px`;
 	s.left = `${Math.round(box.left + 8)}px`;
 	s.width = `${Math.round(Math.min(320, Math.max(240, box.width - 16)))}px`;
-	s.maxHeight = "min(60vh, 420px)";
+	s.maxHeight = `${Math.max(120, Math.round(vh - top - 16))}px`;
 }
 
 /** `anchorAlign` (see ActionMenuOptions): under the anchor, or above it with no room below. */

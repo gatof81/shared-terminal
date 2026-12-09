@@ -29,16 +29,19 @@ body.ps-gone #project-rail {
   padding: 4px 8px 4px 6px;
   border-bottom: 1px solid var(--c-border);
 }
+/* The project selector: a `select` (CMP-3) — a control's border on the
+   app's background, the whole width the head leaves, the chevron at its
+   right edge — so it reads as something that opens, not as a title. */
 .rail-project {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 40px;
-  padding: 0 8px;
-  background: transparent;
-  border: 0;
+  padding: 0 8px 0 10px;
+  background: var(--c-bg);
+  border: 1px solid var(--c-border-control);
   border-radius: var(--radius-s);
   color: var(--c-text);
   font: inherit;
@@ -52,25 +55,35 @@ body.ps-gone #project-rail {
     background: var(--c-surface-2);
   }
 }
+.rail-project:active,
+.rail-project[aria-expanded="true"] {
+  background: var(--c-surface-2);
+}
+.rail-project:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
 .rail-project-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rail-project[aria-expanded="true"] {
-  background: var(--c-surface-2);
-}
-/* The sections' chevron, pointing down, right after the name. */
+/* Pointing down at the right edge; up while the menu is open (no
+   transition, as the sidebar sections' chevron). */
 .rail-project-caret {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
   fill: none;
-  stroke: var(--c-muted);
+  stroke: var(--c-text-2);
   stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.rail-project[aria-expanded="true"] .rail-project-caret {
+  transform: rotate(180deg);
 }
 /* ‹ out of the project (`.ps-back`'s glyph): wide, the rail replaces the
    sidebar, so this is the visible way back to it. */
