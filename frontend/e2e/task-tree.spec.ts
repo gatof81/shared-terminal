@@ -91,6 +91,8 @@ test.describe("task tree", () => {
 		page,
 	}) => {
 		await tree(app, backend, page);
+		// A phone has «Expandir todo» at the head of «Filtros» (#239).
+		if (app.mobile) await page.getByRole("button", { name: "Filtros" }).click();
 		await page.getByRole("button", { name: "Expandir todo" }).click();
 		const rows = page.locator(".tb-trow:has(.tb-tsub .tb-word)");
 		await expect(rows.first()).toBeVisible();
