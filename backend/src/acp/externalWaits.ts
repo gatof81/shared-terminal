@@ -1029,6 +1029,8 @@ class GitHubReader {
 		private readonly etags: Map<string, { etag: string; body: unknown }>,
 		private readonly quota: { remaining: number | null; resetAt: number },
 		private readonly cacheKey: string,
+		/** The last GraphQL errors logged per PR (type + path): the same ones every round are logged once. */
+		private readonly logged: Map<string, string> = new Map(),
 	) {}
 
 	/** The web address of this repo (from the API base: api.github.com → github.com). */
@@ -1139,7 +1141,18 @@ class GitHubReader {
 			this.quota.resetAt = Date.parse(j.data.rateLimit.resetAt);
 		}
 		const errs: GraphQLError[] = Array.isArray(j.errors) ? j.errors : [];
-		if (errs.length) logger.warn(`[waits] ${this.repo} PR #${n}: ${graphQLErrorsLog(errs)}`);
+		const logKey = `${this.cacheKey} ${this.repo}#${n}`;
+		const signature = errs
+			.map((e) => `${String(e.type)}@${Array.isArray(e.path) ? e.path.join(".") : "-"}`)
+			.join(";");
+		if (!signature) this.logged.delete(logKey);
+		else if (this.logged.get(logKey) !== signature) {
+			logger.warn(`[waits] ${this.repo} PR #${n}: ${graphQLErrorsLog(errs)}`);
+			this.logged.delete(logKey);
+			this.logged.set(logKey, signature);
+			if (this.logged.size > ETAG_CACHE_MAX)
+				this.logged.delete(this.logged.keys().next().value as string);
+		}
 		// A FORBIDDEN on a rollup node only hides that check (#1065); the PR was read.
 		const hidden = new Set<number>();
 		for (const e of errs) {
@@ -1220,6 +1233,7 @@ export class WaitReader {
 	private timer: NodeJS.Timeout | null = null;
 	private running = false;
 	private readonly etags = new Map<string, { etag: string; body: unknown }>();
+	private readonly loggedErrors = new Map<string, string>();
 	private readonly quotas = new Map<string, { remaining: number | null; resetAt: number }>();
 	private readonly secrets = new ProjectSecrets();
 	/** Deploy waits already compared with this process's build (once per process). */
@@ -1320,6 +1334,7 @@ export class WaitReader {
 			this.etags,
 			quota,
 			p.project_id,
+			this.loggedErrors,
 		);
 		const waits = await dbQuery<WaitRow>(
 			`SELECT * FROM external_waits INDEXED BY idx_external_waits_open
@@ -1404,6 +1419,10 @@ export class WaitReader {
 				result: { error: "pr-not-found" },
 			};
 		if (w.kind === "pr-merged") return evaluateMerged(pr);
+		// Hidden checks decide nothing: the base's required checks would not be
+		// used, and their two REST reads could answer 403 to this very token (#1065).
+		if (pr.unreadableChecks)
+			return evaluateChecks(pr, [], { head: w.head_sha, observed: parse(w.observed) });
 		let req = required.get(pr.base);
 		if (!req) {
 			req = await gh.required(pr.base);

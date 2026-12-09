@@ -493,6 +493,8 @@ const gh = {
 	runEtag: "e1",
 	runMissing: false,
 	repoVisible: true,
+	/** The base's protection reads (`branches/…`, `rules/branches/…`) answer 403. */
+	protectionForbidden: false,
 	/** Runs inside a fetch: what happens on our side while the reader waits on GitHub. */
 	during: null as null | (() => void),
 	/** `compare/<a>...<b>`'s status (deploy waits). */
@@ -598,6 +600,8 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 			},
 		});
 	}
+	if (gh.protectionForbidden && url.includes("/branches/"))
+		return json({ message: "Resource not accessible by personal access token" }, 403);
 	if (url.endsWith("/repos/gatof81/shared-terminal/branches/main"))
 		return json(
 			{
@@ -637,6 +641,7 @@ describe("the reader (spec §4, §6)", () => {
 		gh.repoVisible = true;
 		gh.during = null;
 		gh.prErrors = [];
+		gh.protectionForbidden = false;
 	});
 	const row = (id: number) =>
 		db.prepare("SELECT * FROM external_waits WHERE id = ?").get(id) as Record<string, unknown>;
@@ -1020,6 +1025,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 		gh.repoVisible = true;
 		gh.during = null;
 		gh.prErrors = [];
+		gh.protectionForbidden = false;
 		db.exec("DELETE FROM automation_stop");
 		db.exec("UPDATE sessions SET status = 'running'");
 		expect((await mode("active")).status).toBe(200);
@@ -1127,10 +1133,14 @@ describe("delivery (5C, spec §7–§11)", () => {
 				hidden("e2e"),
 			],
 		};
+		// The base's protection is not readable either: it must not even be asked.
+		gh.protectionForbidden = true;
+		gh.calls = [];
 		const project = () =>
 			db.prepare("SELECT read_state, read_reason FROM projects WHERE project_id = 'p-1'").get();
 		await reader.tick();
 		expect(project()).toEqual({ read_state: "ok", read_reason: null });
+		expect(gh.calls.filter((c) => c.url.includes("/branches/"))).toEqual([]);
 		expect(row(checks)).toMatchObject({ state: "open", read_error: "checks-unreadable" });
 		expect(JSON.parse(row(checks).observed as string)).toEqual({ unreadable: 3 });
 		expect(row(merged)).toMatchObject({ state: "open", read_error: null });
