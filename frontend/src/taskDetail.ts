@@ -987,7 +987,11 @@ function waitsSection(p: string): HTMLElement | null {
 		const out = w.state === "open" ? null : waitOutcome(w, repo);
 		return { s, out };
 	};
-	const sig = [waits.map((w) => [w.id, w.state, lineOf(w).s.text, lineOf(w).out]), repo, pastWaits];
+	const sig = [
+		waits.map((w) => [w.id, w.state, lineOf(w).s.text, lineOf(w).out, w.deliveredMessageId]),
+		repo,
+		pastWaits,
+	];
 	return part("waits", sig, () => {
 		const ul = el("ul", "tb-links");
 		const row = (w: ExternalWait) => {
@@ -998,13 +1002,23 @@ function waitsSection(p: string): HTMLElement | null {
 			// Line 1: what, and whose (muted); line 2: the state read as prose —
 			// the chip is inline, so «· fallaron» never starts a line on its own.
 			const what = el("span", "tb-ext-what", waitWhat(w));
-			what.append(el("span", "tb-ext-who", ` · @${w.agent}`));
+			if (w.agent) what.append(el("span", "tb-ext-who", ` · @${w.agent}`));
 			const line = el("span", "tb-ext-line");
 			line.append(el("span", `chip bare tone-${s.tone}`, s.text), ...(out ? [` · ${out}`] : []));
 			text.append(what, line);
 			li.append(icon("clock"), text);
-			// GitHub ↗ and ⋯ move as one block: under the text only when it would get less than 12rem.
+			// GitHub ↗ (or «Ver en el tema ›») and ⋯: one block to the right of the text, which
+			// wraps first; only when even that leaves no room does the pair go under it, whole.
 			const acts = el("span", "tb-ext-acts");
+			const delivered = w.delivery === "delivered" ? w.deliveredMessageId : null;
+			if (delivered && w.conversationId) {
+				const conversationId = w.conversationId;
+				acts.append(
+					button("Ver en el tema ›", "tb-link-go", () =>
+						revealInTopic(p, conversationId, delivered, false),
+					),
+				);
+			}
 			const url = waitUrl(w, repo);
 			if (url) {
 				const a = el("a", "tb-link-go", "GitHub ↗");
@@ -1026,7 +1040,9 @@ function waitsSection(p: string): HTMLElement | null {
 		for (const w of open) ul.append(row(w));
 		const s = section("Esperas", ul);
 		if (past.length) {
-			const label = `${past.length} ${past.length === 1 ? "espera anterior" : "esperas anteriores"}`;
+			const label = pastWaits
+				? "Ocultar esperas anteriores"
+				: `${past.length} ${past.length === 1 ? "espera anterior" : "esperas anteriores"}`;
 			const fold = button(label, "tb-link", () => {
 				pastWaits = !pastWaits;
 				paint();

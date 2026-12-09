@@ -33,5 +33,12 @@ COPY --from=build /build/dist ./dist
 # that is installed per version with acp-runtime/install.sh.
 COPY acp-runtime /acp-runtime
 
+# The commit this image is built from (5C: `st wait deploy <sha>`, GET
+# /api/version). The deploy kit passes `git rev-parse HEAD` of the checkout it
+# builds; empty = unknown, and a deploy wait then stays open until it expires.
+# Last, so a new commit only rebuilds this layer.
+ARG ST_BUILD_SHA=
+ENV ST_BUILD_SHA=${ST_BUILD_SHA}
+
 EXPOSE 3001
 CMD ["node", "--disable-warning=ExperimentalWarning", "dist/index.js"]

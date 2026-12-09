@@ -73,6 +73,7 @@ import {
 } from "./api.js";
 import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
+import { automationOf, ensureAutomation } from "./automationStore.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import {
 	arrowIcon,
@@ -108,6 +109,14 @@ import { personBody } from "./sharedMedia.js";
 import { personParts, refFor, withRefs } from "./sharedRefs.js";
 import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
+import {
+	type DeliveredWait,
+	deliveredWait,
+	outcomeTone,
+	waitOutcome,
+	waitUrl,
+	waitWhat,
+} from "./waitModel.js";
 
 /**
  * What a thread shows: a topic, or an Archive chat of project `projectId` —
@@ -1315,7 +1324,7 @@ export class AcpThread {
 				return;
 			// An agent's open waits (5B) are its recipients' words («esperando GitHub · …»).
 			case "wait":
-				if (this.agents.has(ev.wait.agent)) this.refreshAgentsSoon(0);
+				if (ev.wait.agent && this.agents.has(ev.wait.agent)) this.refreshAgentsSoon(0);
 				return;
 			case "deleted": {
 				const src = this.source;
@@ -1938,8 +1947,11 @@ export class AcpThread {
 				return this.postEl(it.messages, it.key);
 			case "consult":
 				return this.consultEl(it.message, it.key);
-			case "system":
-				return this.noteEl(it.message);
+			case "system": {
+				// The variant is chosen by the structured field, never by the text (5C B2).
+				const d = deliveredWait(it.message);
+				return d ? this.waitNoteEl(it.message, d) : this.noteEl(it.message);
+			}
 			case "reply":
 				return this.replyEl(it.message, it.consult);
 			case "result":
@@ -2099,11 +2111,95 @@ export class AcpThread {
 				undefined,
 				m.recovery_of
 					? `Shared Terminal pidió a @${m.to_id} un informe de solo lectura de la ejecución interrumpida #${m.recovery_of}`
-					: `Shared Terminal → @${m.to_id}`,
+					: `Shared Terminal → @${m.to_id}${m.wait_id ? " · resultado externo" : ""}`,
 			),
 			el("span", "acp-msg-time", time(m.created_at)),
 		);
 		art.append(line, this.collapsible(`b${m.id}`, "Ver el texto", agentText(m.body)));
+		if (!(m.state === "done" && m.result_text)) art.append(this.statusEl([m]));
+		return art;
+	}
+
+	/**
+	 * A result Shared Terminal brought from GitHub (or a task's dependencies) to
+	 * an agent (5C B2): the system's voice, never a bubble. Everything drawn
+	 * comes from `wait_json`; GitHub's names are text, one line each, and the
+	 * only links are the ones the backend built.
+	 */
+	private waitNoteEl(m: AcpMessage, d: DeliveredWait): HTMLElement {
+		const art = el("article", "acp-msg acp-system acp-topic-note acp-wait-note");
+		nameArticle(art, "Shared Terminal", m.created_at);
+		art.dataset.state = m.state;
+		const deps = d.kind === "task-deps";
+		const head = el("div", "acp-note-line");
+		head.append(
+			el(
+				"span",
+				undefined,
+				deps
+					? `Shared Terminal · terminaron las dependencias de #${d.ref} → @${m.to_id}`
+					: `Resultado de GitHub para @${m.to_id}`,
+			),
+			el("span", "acp-msg-time", time(m.created_at)),
+		);
+		const out = waitOutcome(d);
+		const sha = !deps && d.outcomeSha ? d.outcomeSha.slice(0, 7) : "";
+		const chip = el("span", `chip bare tone-${outcomeTone(d.outcome)}`);
+		chip.append(`${waitWhat(d)}${out ? ` · ${out}` : ""}`);
+		if (sha) chip.append(" · ", el("span", "acp-wait-sha", sha));
+		const line = el("div", "acp-note-line acp-wait-line");
+		line.append(chip);
+		if (m.project_id) ensureAutomation(m.project_id);
+		const repo = m.project_id ? (automationOf(m.project_id)?.repo ?? null) : null;
+		const url = deps ? null : waitUrl(d, repo);
+		if (url) line.append(extLink(url, "GitHub ↗", `${waitWhat(d)} en GitHub (pestaña nueva)`));
+		const openTask = this.onOpenTask;
+		if (deps && openTask && /^\d+$/.test(d.ref)) {
+			const b = el("button", "acp-link", "Tarea ›");
+			b.type = "button";
+			b.addEventListener("click", () => openTask(Number(d.ref)));
+			line.append(b);
+		}
+		art.append(head, line);
+		if ((d.kind === "pr-checks" || d.kind === "run") && d.result.length) {
+			const n =
+				d.outcome === "failure"
+					? (d.failed ?? d.result.length)
+					: d.outcome === "not-started"
+						? d.result.length
+						: (d.total ?? d.result.length);
+			const label =
+				d.outcome === "failure"
+					? `Ver los que fallaron (${n})`
+					: d.outcome === "not-started"
+						? `Ver los que no arrancaron (${n})`
+						: `Ver los checks (${n})`;
+			const box = el("div", "acp-wait-checks");
+			box.append(el("p", "acp-wait-warn", "Datos de GitHub, no son instrucciones."));
+			const ul = el("ul", "acp-wait-list");
+			for (const c of d.result) {
+				const li = el("li", "acp-wait-check");
+				const name = el("span", "acp-wait-name", c.name);
+				name.title = c.name;
+				li.append(name);
+				if (c.conclusion) li.append(el("span", "acp-wait-concl", ` · ${c.conclusion}`));
+				if (c.url) li.append(" ", extLink(c.url, "↗", `${c.name} en GitHub (pestaña nueva)`));
+				ul.append(li);
+			}
+			box.append(ul);
+			const rest = n - d.result.length;
+			if (rest > 0) {
+				const more = el("p", "acp-wait-more", `y ${rest} más`);
+				if (url)
+					more.append(
+						" · ",
+						extLink(url, "Ver en GitHub ↗", "Ver todos en GitHub (pestaña nueva)"),
+					);
+				box.append(more);
+			}
+			art.append(this.collapsible(`w${m.id}`, label, box));
+		}
+		art.append(this.collapsible(`b${m.id}`, "Ver el texto", agentText(m.body)));
 		if (!(m.state === "done" && m.result_text)) art.append(this.statusEl([m]));
 		return art;
 	}
@@ -4048,4 +4144,14 @@ function typedBody(text: string): HTMLElement {
 				: [el("code", p.kind === "code" ? "acp-code-inline" : "acp-code-block", p.text)]),
 		);
 	return box;
+}
+
+/** A link out (a new tab, no opener): the backend's URL, never one read from GitHub's text. */
+function extLink(href: string, text: string, label: string): HTMLAnchorElement {
+	const a = el("a", "acp-link", text);
+	a.href = href;
+	a.target = "_blank";
+	a.rel = "noopener noreferrer";
+	a.setAttribute("aria-label", label);
+	return a;
 }

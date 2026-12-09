@@ -181,9 +181,12 @@ function checks(t: Thresholds): Check[] {
 			code: "request-unanswered",
 			class: "violation",
 			what: "an agent's request ended (done/failed/uncertain) with no reply: its sender, told the answer arrives by itself, waits for ever",
+			// A notice done has no reply by design (v46: nobody is woken); an
+			// unfinished one is still told (noticeUnfinished), so only `done` is excluded.
 			sql: `SELECT m.id, m.state, m.from_id AS sender, m.to_id AS agent, a.project_id AS project, ${AGE("m.finished_at")} AS age_min
 				FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.from_id
 				WHERE m.kind = 'request' AND m.state IN ('done', 'failed', 'uncertain') AND m.cancelled_at IS NULL
+				AND NOT (m.notice = 1 AND m.state = 'done')
 				AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply')`,
 			ref: (r) => `m:${r.id}`,
 		},

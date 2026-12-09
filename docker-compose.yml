@@ -3,6 +3,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # Baked into the image (Dockerfile ARG): ST_BUILD_SHA=$(git rev-parse HEAD)
+      # docker compose up -d --build. Never set under `environment:` — that would
+      # override the image's value with whatever .env says.
+      args:
+        ST_BUILD_SHA: ${ST_BUILD_SHA:-}
     # The backend serves every session's terminal and API: under CPU contention
     # it gets 4x the default weight (1024) the session containers keep, so a
     # busy session never starves it (applied live in #741, OPS-RESULT 1).

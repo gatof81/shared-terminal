@@ -282,7 +282,7 @@ export function applyWait(b: Board, w: ExternalWait, project: ProjectAutomation 
 		if (mine)
 			rest.push({
 				kind: "externalWait",
-				agent: w.agent,
+				agent: w.agent ?? "",
 				conversationId: w.conversationId,
 				since: w.createdAt,
 				...(w.context ? { workId: w.context } : {}),

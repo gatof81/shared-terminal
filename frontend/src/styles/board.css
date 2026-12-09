@@ -786,7 +786,7 @@
   flex-wrap: wrap;
 }
 .tb-ext-row .tb-link-text {
-  flex: 1 1 12rem;
+  flex: 1 1 8rem;
 }
 .tb-ext-what {
   display: block;
@@ -810,7 +810,8 @@
   margin-right: 5px;
   vertical-align: 0.05em;
 }
-/* GitHub ↗ + ⋯: one block, to the right; it wraps whole, never one of them alone. */
+/* GitHub ↗ + ⋯: one block, to the right; the text gives way first (a phone keeps
+   them on its line), and the block wraps whole, never the ⋯ alone. */
 .tb-ext-acts {
   display: flex;
   flex-wrap: nowrap;

@@ -5,6 +5,10 @@ import {
 	agentWaitShort,
 	agentWaitText,
 	cardWaitText,
+	deliveredWait,
+	heldReasonText,
+	pendingAction,
+	pendingText,
 	readLine,
 	repoProblem,
 	upsertWait,
@@ -63,7 +67,7 @@ describe("waitState: the first rule that applies", () => {
 			waitState(wait(1, { state: "met", delivery }), reading, NOW);
 		expect(met("suppressed").text).toBe("se cumplió · se habría entregado a @developer");
 		expect(met("held")).toEqual({ text: "retenida: te espera en Pendientes", tone: "warn" });
-		expect(met(null).text).toBe("se cumplió · no se entregó");
+		expect(met(null).text).toBe("se cumplió · entregando…");
 		expect(waitState(wait(1, { state: "expired" }), reading, NOW).text).toBe(
 			"venció sin resultado (24 h)",
 		);
@@ -207,5 +211,106 @@ describe("the board follows the wait frames (A2)", () => {
 			project({ automation: "off" }, { state: "unreadable", reason: "rejected" }),
 		);
 		expect(word(off)?.text).toBe("espera checks del PR #412");
+	});
+});
+
+describe("5C: delivery, held results and the delivered note", () => {
+	const reading = { automation: "active", readState: "ok" };
+	it("states: stopped, held reviewed, an expired deploy told", () => {
+		expect(waitState(wait(1, { state: "met", delivery: "stopped" }), reading, NOW).text).toBe(
+			"se cumplió · no entregada: automatización detenida en todo el servidor",
+		);
+		expect(
+			waitState(wait(1, { state: "met", delivery: "held", reviewedAt: "x" }), reading, NOW),
+		).toEqual({ text: "retenida · la diste por vista", tone: "off" });
+		expect(
+			waitState(
+				wait(1, { kind: "deploy", ref: SHA, state: "expired", delivery: "delivered" }),
+				reading,
+				NOW,
+			).text,
+		).toBe("venció sin resultado (24 h) · se le avisó a @developer");
+	});
+	it("task-deps and not-started words", () => {
+		const deps = wait(1, { kind: "task-deps", ref: "210", state: "met", outcome: "success" });
+		expect(waitWhat(deps)).toBe("que terminen las dependencias de #210");
+		expect(waitOutcome(deps)).toBe("terminaron");
+		const ns = wait(1, {
+			state: "met",
+			outcome: "not-started",
+			total: 5,
+			result: { notStarted: [{}, {}] },
+		});
+		expect(waitOutcome(ns)).toBe("no arrancaron (2 de 5)");
+	});
+	it("Pendientes: the sentence and the way out per reason", () => {
+		const held = (
+			heldReason: ExternalWait["heldReason"],
+			heldDetail: ExternalWait["heldDetail"] = null,
+		) =>
+			wait(1, {
+				state: "met",
+				outcome: "failure",
+				failed: 2,
+				total: 5,
+				delivery: "held",
+				heldReason,
+				heldDetail,
+				taskId: 210,
+				context: "e5-wait",
+				conversationId: "c1",
+			});
+		expect(pendingText(held("task-budget"))).toBe(
+			"No se le entregó a @developer: la tarea #210 no tiene presupuesto.",
+		);
+		expect(pendingAction(held("task-budget"))).toBe("budget-task");
+		expect(pendingAction(held("goal-budget"))).toBe("budget-goal");
+		expect(pendingAction(held("chain-budget"))).toBe("topic");
+		expect(pendingAction(held("loop"))).toBe("task");
+		expect(heldReasonText(held("no-recipient", "work-inactive"))).toBe(
+			"el trabajo e5-wait no está activo",
+		);
+		expect(heldReasonText(held("no-recipient", "session-ended"))).toBe(
+			"la sesión de @developer está terminada",
+		);
+		expect(heldReasonText(held("no-recipient", "no-assignee"))).toBe(
+			"la tarea #210 no tiene un agente responsable",
+		);
+		expect(heldReasonText(held("chain-budget"))).toBe(
+			"esta conversación ya usó su tope de pedidos entre agentes",
+		);
+		const deploy = wait(2, {
+			kind: "deploy",
+			ref: SHA,
+			state: "expired",
+			delivery: "delivered",
+			result: { running: SHA2 },
+		});
+		expect(pendingText(deploy)).toBe(
+			"El deploy de a1b2c3d no llegó en 24 h: el backend corre e4f5a6b. Se le avisó a @developer.",
+		);
+		expect(pendingText({ ...deploy, result: { running: null } })).toContain(
+			"no se sabe qué versión corre el backend",
+		);
+	});
+	it("deliveredWait: only from system's structured field; malformed is null; only https links", () => {
+		const json = JSON.stringify({
+			id: 7,
+			kind: "pr-checks",
+			ref: "412",
+			outcome: "failure",
+			outcomeSha: SHA,
+			failed: 2,
+			total: 5,
+			result: [
+				{ name: "e2e", conclusion: "failure", url: "https://github.com/o/r/runs/1" },
+				{ name: "lint", conclusion: "failure", url: "javascript:alert(1)" },
+			],
+		});
+		const d = deliveredWait({ from_id: "system", wait_json: json });
+		expect(d?.result.map((c) => c.url)).toEqual(["https://github.com/o/r/runs/1", null]);
+		expect(deliveredWait({ from_id: "developer", wait_json: json })).toBeNull();
+		expect(deliveredWait({ from_id: "system", wait_json: "{not json" })).toBeNull();
+		expect(deliveredWait({ from_id: "system", wait_json: null })).toBeNull();
 	});
 });

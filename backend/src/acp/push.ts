@@ -42,6 +42,34 @@ function questionText(q: QuestionRow): string {
 	return "Tiene una pregunta para vos.";
 }
 
+/** A wait's short reason in a push (UX B4). */
+const HELD_SHORT = new Map<string, string>([
+	["task-budget", "retenido: sin presupuesto"],
+	["goal-budget", "retenido: sin presupuesto"],
+	["chain-budget", "retenido: tope de la conversación"],
+	["no-recipient", "retenido: sin destinatario"],
+	["loop", "retenido: bucle"],
+]);
+
+/** What a wait is about, from its kind and ref only (the same words as the frontend's waitWhat). */
+function waitWhat(kind: unknown, ref: unknown): string {
+	const r = String(ref ?? "");
+	switch (kind) {
+		case "pr-checks":
+			return `checks del PR #${r}`;
+		case "pr-merged":
+			return `merge del PR #${r}`;
+		case "run":
+			return `corrida ${r}`;
+		case "deploy":
+			return `deploy de ${r.slice(0, 7)}`;
+		case "task-deps":
+			return `que terminen las dependencias de #${r}`;
+		default:
+			return "una espera";
+	}
+}
+
 /** Starts the notices; returns the unsubscribe. */
 export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 	const seen = new Set<string>();
@@ -81,6 +109,64 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 				tag: `acp-uncertain-${m.id}`,
 				kind: "uncertain",
 			});
+		} else if (ev.type === "wait") {
+			// 5C (UX B4): only when a row of Pendientes is born — a held result or
+			// a deploy that never arrived; never a delivery, an observation, an
+			// expiry of checks or the stop.
+			const w = ev.wait as {
+				id?: unknown;
+				kind?: unknown;
+				state?: unknown;
+				delivery?: unknown;
+				reviewedAt?: unknown;
+				taskId?: unknown;
+				projectId?: unknown;
+				ref?: unknown;
+				heldReason?: unknown;
+			};
+			const born = w.delivery === "held" || (w.kind === "deploy" && w.state === "expired");
+			if (!born || w.reviewedAt || typeof w.id !== "number") return;
+			if (!once(`wait-held:${w.id}`)) return;
+			const project =
+				typeof w.projectId === "string"
+					? `#/projects/${encodeURIComponent(w.projectId)}`
+					: undefined;
+			const id = w.id;
+			// «<Proyecto> · <qué> · <motivo corto>» (UX B4): never GitHub's text.
+			void (async () => {
+				const name =
+					typeof w.projectId === "string"
+						? ((await acp.projectContext(owner, w.projectId).catch(() => null))?.name ?? null)
+						: null;
+				const why =
+					w.delivery === "held"
+						? (HELD_SHORT.get(String(w.heldReason)) ?? "retenido")
+						: "deploy vencido";
+				await deliver(owner, {
+					title: "Un resultado de GitHub necesita tu decisión",
+					body: clip([name, waitWhat(w.kind, w.ref), why].filter(Boolean).join(" · ")),
+					url: project && typeof w.taskId === "number" ? `${project}/tasks/${w.taskId}` : project,
+					tag: `acp-wait-${id}`,
+					kind: "wait",
+				});
+			})();
+		} else if (ev.type === "automation") {
+			// A project that became unreadable: once per transition (its `since`).
+			const read = ev.read as { state?: unknown; since?: unknown };
+			if (read.state !== "unreadable") return;
+			if (!once(`unreadable:${ev.projectId}:${String(read.since)}`)) return;
+			const pid = ev.projectId;
+			void (async () => {
+				const name =
+					(await acp.projectContext(owner, pid).catch(() => null))?.name ?? "Un proyecto";
+				await deliver(owner, {
+					title: "Un resultado de GitHub necesita tu decisión",
+					body: clip(`${name} · no se puede leer GitHub`),
+					url: `#/projects/${encodeURIComponent(pid)}`,
+					tag: `acp-unreadable-${pid}`,
+					kind: "wait",
+				});
+			})();
 		} else if (ev.type === "task") {
 			const t = ev.task as {
 				id?: unknown;
