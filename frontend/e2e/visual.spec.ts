@@ -496,7 +496,7 @@ test.describe("visual", () => {
 		backend.enableConversations();
 		backend.enableTasks();
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
-		await expect(page.locator(".tb-card")).toHaveCount(10);
+		await expect(page.locator(".tb-card")).toHaveCount(app.mobile ? 10 : 8);
 		// «Te esperan», folded at two, over the columns.
 		await expect(page.locator(".tb-wait-row")).toHaveCount(2);
 		await shot(page, "task-board");

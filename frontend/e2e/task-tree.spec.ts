@@ -145,8 +145,12 @@ test.describe("task tree", () => {
 		await expect(page.locator(".tb-fchip")).toHaveText(["Bug×"]);
 		// The same filter on the Columns view: only bugs, and an empty stripe hides.
 		await page.getByRole("button", { name: "Columnas", exact: true }).click();
-		// #62 and #82 open, #63 discarded (in Terminado): the bugs, nothing else.
-		await expect(page.locator(".tb-card")).toHaveCount(3);
+		// #62 and #82 open, #63 discarded (on a wide board, folded in its lane's Terminado).
+		if (app.mobile) await expect(page.locator(".tb-card")).toHaveCount(3);
+		else {
+			await expect(page.locator(".tb-card")).toHaveCount(2);
+			await expect(page.locator(".tb-done-btn")).toHaveText(["1 terminada ›"]);
+		}
 		await page.getByRole("button", { name: "Quitar el filtro Bug" }).click();
 		await expect(page.getByRole("button", { name: "Filtros", exact: true })).toBeVisible();
 		// Only blocked: a reason or a dependency not done (#64 waits for a discarded bug: resolved).

@@ -59,7 +59,7 @@ import {
 	who,
 } from "./taskParts.js";
 import { loadMoreTasks, needTasks, onTasks, reloadTasks, tasksNow } from "./taskStore.js";
-import { cardFilter, isFiltered } from "./taskTree.js";
+import { cardFilter, isFiltered, rememberedIds } from "./taskTree.js";
 import {
 	allExpanded,
 	reorderTree,
@@ -72,16 +72,19 @@ import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, syncChildren } from "./ui.js";
 
 /**
- * Room for four columns, in rem of the app's text size (860 px at 100 %):
- * at 125 % the same window has narrower columns, titles cut and chips out of
- * their card — the grouped list instead.
+ * Room for the Kanban, in rem of the app's text size: three open columns and
+ * Terminado's narrow one (#237) — 736 px at 100 %, and at «Grande» a 1280 px
+ * window keeps its columns (the combination a presbyope uses). Under it, the
+ * grouped list: narrower columns cut titles and push chips out of their card.
  */
-const WIDE_REM = 53.75;
-function isWide(w: number): boolean {
+const WIDE_REM = 46;
+/** The Árbol's wide row: a title column beside ~28 rem of Estado, Responsable, Progreso and Señales. */
+const TREE_WIDE_REM = 53.75;
+function isWide(w: number, limit: number, was: boolean): boolean {
 	const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 	// A margin between the two ways (as in Métricas): a switch can add or drop
 	// a classic scrollbar, which must not flip it back.
-	return w / rem >= (wide ? WIDE_REM - 1 : WIDE_REM);
+	return w / rem >= (was ? limit - 1 : limit);
 }
 
 // ── Elements ────────────────────────────────────────────────────────────────
@@ -131,13 +134,17 @@ let task: number | null = null;
 /** What the rows kept were built for. */
 let builtFor: string | null = null;
 let wide = true;
+let treeWide = true;
 /** Where the reader was, per project (leaving the page takes the DOM out). */
 const places = new Map<string, number>();
 
 onTasks(() => paint());
 onHierFlash((id) => {
 	const b = tasksNow().board;
-	if (pid && b) revealInTree(pid, b, id);
+	if (pid && b) {
+		revealInTree(pid, b, id);
+		revealInLanes(pid, b, id);
+	}
 	flashDue = id;
 	// The new or moved row takes the focus in its place (§3.4, §5.1) — not while a detail is over it.
 	focusDue = task === null ? id : null;
@@ -235,6 +242,8 @@ configureActions({
 		repaintDetail();
 	},
 	flash: (id) => {
+		const b = tasksNow().board;
+		if (pid && b) revealInLanes(pid, b, id);
 		flashDue = id;
 		paint();
 	},
@@ -277,9 +286,12 @@ export function repaintBoard(): void {
 
 function checkWide(): void {
 	const w = root.clientWidth;
-	const now = w > 0 && isWide(w);
-	if (w > 0 && now !== wide) {
-		wide = now;
+	if (w <= 0) return;
+	const k = isWide(w, WIDE_REM, wide);
+	const t = isWide(w, TREE_WIDE_REM, treeWide);
+	if (k !== wide || t !== treeWide) {
+		wide = k;
+		treeWide = t;
 		paint();
 	}
 }
@@ -333,7 +345,7 @@ function render(p: string): void {
 			menuOf,
 			wordEl,
 			open: task,
-			wide,
+			wide: treeWide,
 		});
 		counts = { shown: r.view.shown, total: r.view.total };
 		return [...waitStrip(b as Board), ...r.parts, ...more(b as Board, loadingMore)];
@@ -378,8 +390,13 @@ function render(p: string): void {
 	);
 	// The narrow forms (a phone's, or a desktop at 125 % under 860 px) hang on the same
 	// measure as the layout, never on the viewport's media query (#1028 review).
-	scroller.classList.toggle("is-narrow", !wide);
+	scroller.classList.toggle("is-narrow", boardView() === "tree" ? !treeWide : !wide);
 	keepWaitFocus(() => keepFocus(scroller, scroller, () => syncChildren(scroller, parts())));
+	if (shelfFocus !== null) {
+		const key = shelfFocus === 0 ? "loose" : String(shelfFocus);
+		shelfFocus = null;
+		scroller.querySelector<HTMLElement>(`[data-shelf="${CSS.escape(key)}"] .tb-open`)?.focus();
+	}
 	const marked =
 		flashDue === null
 			? null
@@ -462,6 +479,62 @@ function filtered(b: Board): { all: ReturnType<typeof byStatus>; stripes: Lane[]
 	return { all, stripes };
 }
 
+/**
+ * What the person folded and unfolded in the Columns view, per project and
+ * remembered (as the Árbol's, #237): the lanes folded, and the lanes whose
+ * Terminado shows its cards. A lane is by its epic's id; «Sin épica» is 0.
+ */
+interface LaneState {
+	folded: Set<number>;
+	doneOpen: Set<number>;
+}
+const LANES_KEY = (p: string) => `st.board.${p}`;
+const laneStates = new Map<string, LaneState>();
+function laneState(p: string): LaneState {
+	let st = laneStates.get(p);
+	if (!st) {
+		let saved: { folded?: unknown; doneOpen?: unknown } = {};
+		try {
+			saved = JSON.parse(localStorage.getItem(LANES_KEY(p)) ?? "{}") ?? {};
+		} catch {}
+		const ids = (x: unknown) => rememberedIds(JSON.stringify(Array.isArray(x) ? x : []), null);
+		st = { folded: ids(saved.folded), doneOpen: ids(saved.doneOpen) };
+		laneStates.set(p, st);
+	}
+	return st;
+}
+/** A Terminado the person just unfolded: the focus goes to its first card. */
+let shelfFocus: number | null = null;
+
+function flipLane(p: string, which: keyof LaneState, id: number, byPerson = true): void {
+	const st = laneState(p);
+	const set = st[which];
+	if (byPerson && which === "doneOpen" && !set.has(id)) shelfFocus = id;
+	if (set.has(id)) set.delete(id);
+	else set.add(id);
+	try {
+		localStorage.setItem(
+			LANES_KEY(p),
+			JSON.stringify({
+				folded: [...st.folded].slice(-200),
+				doneOpen: [...st.doneOpen].slice(-200),
+			}),
+		);
+	} catch {}
+	paint();
+}
+
+/** What the person just made or moved shows: its lane unfolds, and its Terminado if it is done. */
+function revealInLanes(p: string, b: Board, id: number): void {
+	const l = lanes(b).find((x) => x.goalId === id || x.tasks.some((t) => t.id === id));
+	if (!l) return;
+	const st = laneState(p);
+	const lid = l.goalId ?? 0;
+	if (st.folded.has(lid)) flipLane(p, "folded", lid);
+	if (b.tasks.get(id)?.status === "done" && !st.doneOpen.has(lid))
+		flipLane(p, "doneOpen", lid, false);
+}
+
 function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
 	const { all, stripes } = filtered(b);
 	const counts = COLUMNS.map((s) => countText(b, s, all[s].length));
@@ -479,6 +552,14 @@ function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
 
 function lane(l: Lane, b: Board): HTMLElement {
 	const key = l.goalId === null ? "loose" : String(l.goalId);
+	const id = l.goalId ?? 0;
+	const p = pid ?? "";
+	const st = laneState(p);
+	const f = filterOf(p);
+	// A filter shows what matched: nothing of it stays behind a fold.
+	const folded = st.folded.has(id) && !isFiltered(f);
+	const done = l.tasks.filter((t) => t.status === "done");
+	const doneOpen = done.length > 0 && (st.doneOpen.has(id) || f.statuses.has("done"));
 	const box = holder(`lane:${key}`, () =>
 		el("section", `tb-lane${l.goalId === null ? " is-loose" : ""}`),
 	);
@@ -486,6 +567,11 @@ function lane(l: Lane, b: Board): HTMLElement {
 		"aria-label",
 		l.goalId === null ? "Sin épica" : `Épica ${l.goal?.title ?? `#${l.goalId}`}`,
 	);
+	const head = laneHead(l, b, key, folded);
+	if (folded) {
+		syncChildren(box, [head]);
+		return box;
+	}
 	const grid = holder(`grid:${key}`, () => el("div", "tb-grid"));
 	syncChildren(
 		grid,
@@ -499,28 +585,109 @@ function lane(l: Lane, b: Board): HTMLElement {
 			const mine = l.tasks.filter((t) => t.status === s);
 			syncChildren(
 				stack,
-				mine.length
-					? mine.map((t) => card(t, b, l.goalId))
-					: [
+				!mine.length
+					? [
 							holder(`none:${key}:${s}`, () => {
 								const n = el("div", "tb-none", "—");
 								n.setAttribute("aria-hidden", "true");
 								return n;
 							}),
-						],
+						]
+					: s === "done"
+						? [doneToggle(key, id, mine, b, doneOpen)]
+						: mine.map((t) => card(t, b, l.goalId)),
 			);
 			return stack;
 		}),
 	);
-	syncChildren(box, [laneHead(l, b, key), grid]);
+	const parts = [head, grid];
+	if (doneOpen) {
+		const shelf = holder(`done:${key}`, () => {
+			const d = el("div", "tb-done-shelf");
+			d.dataset.shelf = key;
+			d.setAttribute("role", "group");
+			d.setAttribute("aria-label", `${STATUS.done}: ${l.goal?.title ?? "Sin épica"}`);
+			return d;
+		});
+		// Its own head the whole width: under the columns, the cards would pass for Por hacer's.
+		const head = row(`done-h:${key}`, done.length, () => {
+			const h = el("div", "tb-done-h");
+			h.append(el("span", "tb-done-title", `Terminadas · ${done.length}`));
+			const hide = button("Ocultar", "tb-link", () => flipLane(pid ?? "", "doneOpen", id));
+			hide.setAttribute("aria-label", `Ocultar las terminadas de ${l.goal?.title ?? "Sin épica"}`);
+			// Its counterpart, once hidden, is the lane's toggle: the focus goes back there.
+			hide.dataset.focus = `done:${key}`;
+			h.append(hide);
+			return h;
+		});
+		const cards = holder(`done-cards:${key}`, () => el("div", "tb-done-open"));
+		syncChildren(
+			cards,
+			done.map((t) => card(t, b, l.goalId)),
+		);
+		syncChildren(shelf, [head, cards]);
+		parts.push(shelf);
+	}
+	syncChildren(box, parts);
 	return box;
 }
 
-function laneHead(l: Lane, b: Board, key: string): HTMLElement {
+/**
+ * Terminado in a lane: one button with its count (#237) — what is done is a
+ * quarter of the cards and one of four columns in every lane. Unfolded, its
+ * cards go under the lane's columns, at their width. The count is of what is
+ * read: with pages of done tasks not read yet it says «cargadas», and «Ver
+ * terminadas anteriores» stays at the foot.
+ */
+function doneToggle(
+	key: string,
+	id: number,
+	done: AcpTask[],
+	b: Board,
+	open: boolean,
+): HTMLElement {
+	const n = done.length;
+	const partial = b.nextDone !== null;
+	// A done card that still asks for attention («terminada con actividad») is
+	// not folded away in silence: its word goes on the button. A quiet one («no
+	// se hace») stays with its card.
+	const words = done
+		.map((t) => taskWord(t, b))
+		.filter((w): w is TaskWord => w !== null && (w.tone === "err" || w.tone === "warn"));
+	const w = words[0];
+	const said = w && (words.length === 1 ? w.text : `${words.length} con actividad`);
+	return row(`done-btn:${key}`, [n, partial, open, said, w?.tone], () => {
+		const label = `${n} ${n === 1 ? "terminada" : "terminadas"}${partial ? (n === 1 ? " cargada" : " cargadas") : ""}`;
+		const btn = button(`${label} ${open ? "‹" : "›"}`, "tb-done-btn", () =>
+			flipLane(pid ?? "", "doneOpen", id),
+		);
+		if (w && said) btn.append(el("span", `chip bare tone-${w.tone} tb-word`, said));
+		btn.setAttribute("aria-expanded", String(open));
+		btn.setAttribute(
+			"aria-label",
+			`${open ? "Ocultar" : "Mostrar"} ${label}${said ? `, ${said}` : ""}`,
+		);
+		btn.dataset.focus = `done:${key}`;
+		return btn;
+	});
+}
+
+/** A lane's chevron (44 px, as the Árbol's): folded, the lane keeps only its head. */
+function laneChev(id: number, title: string, folded: boolean): HTMLElement {
+	const chev = button(folded ? "▸" : "▾", "tb-chev", () => flipLane(pid ?? "", "folded", id));
+	chev.setAttribute("aria-expanded", String(!folded));
+	chev.setAttribute("aria-label", `${folded ? "Expandir" : "Contraer"} ${title}`);
+	chev.dataset.focus = "chev";
+	return chev;
+}
+
+function laneHead(l: Lane, b: Board, key: string, folded: boolean): HTMLElement {
 	if (l.goalId === null)
-		return holder("lane-h:loose", () => {
+		return row("lane-h:loose", folded, () => {
 			const h = el("div", "tb-lane-h");
+			h.dataset.row = "goal:loose";
 			h.append(
+				laneChev(0, "Sin épica", folded),
 				el("h3", "tb-goal-title", "Sin épica"),
 				el("span", "tb-meta", "lo que no está dentro de una épica"),
 			);
@@ -529,10 +696,10 @@ function laneHead(l: Lane, b: Board, key: string): HTMLElement {
 	const id = l.goalId;
 	const g = l.goal;
 	const said = g ? taskWord(g, b) : null;
-	return row(`lane-h:${key}`, [g && face(g), g?.progress, said], () => {
+	return row(`lane-h:${key}`, [g && face(g), g?.progress, said, folded], () => {
 		const h = el("div", "tb-lane-h");
 		h.dataset.row = `goal:${id}`;
-		h.append(goalTitle(id, g), ...signals(g));
+		h.append(laneChev(id, g?.title ?? `#${id}`, folded), goalTitle(id, g), ...signals(g));
 		if (said) h.append(wordEl(said));
 		if (g) {
 			const acts = el("span", "tb-lane-acts");

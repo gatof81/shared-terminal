@@ -282,7 +282,7 @@ test.describe("terminal invariant", () => {
 		await app.openSidebar();
 		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
 		await page.locator(".rail-board-row").click();
-		await expect(page.locator(".tb-card")).toHaveCount(10);
+		await expect(page.locator(".tb-card")).toHaveCount(app.mobile ? 10 : 8);
 		const place = await page.locator(".tb-scroll").evaluate((e) => {
 			e.scrollTop = 200;
 			return e.scrollTop;

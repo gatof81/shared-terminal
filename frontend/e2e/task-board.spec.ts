@@ -112,10 +112,15 @@ test.describe("task board", () => {
 				/Terminado\s+2/,
 			]);
 			const lane = page.getByRole("region", { name: "Épica Login con OAuth" });
-			// One line: the epic, how far (the backend's), what waits under it, its ⋯.
+			// One line: its chevron, the epic, how far (the backend's), what waits under it, its ⋯.
 			await expect(lane.locator(".tb-lane-h")).toHaveText(
-				/^Login con OAuth #20\s*1 de 5\s*1 te espera⋯$/,
+				/^▾Login con OAuth #20\s*1 de 5\s*1 te espera⋯$/,
 			);
+			// Terminado folded to its count; a done card that still says something says it there.
+			const done = lane.locator(".tb-done-btn");
+			await expect(done).toHaveText(/^1 terminada ›terminada con actividad$/);
+			await expect(done).toHaveAccessibleName("Mostrar 1 terminada, terminada con actividad");
+			await done.click();
 			await expect(
 				lane.getByRole("group", { name: "En progreso" }).locator(".tb-card"),
 			).toHaveCount(1);
@@ -153,7 +158,51 @@ test.describe("task board", () => {
 		await expect(page.locator(".tb-card .btn:not(.tb-kebab), .tb-scroll .tb-cta")).toHaveCount(0);
 	});
 
-	test("the Kanban's cut is in rem: «Muy grande» on the same window gives the grouped list", async ({
+	test("lanes fold, and Terminado unfolds in its lane; both remembered per project (#237)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(app.mobile, "the Kanban's lanes");
+		await board(app, backend, page);
+		const lane = page.getByRole("region", { name: "Épica Login con OAuth" });
+		const chev = lane.getByRole("button", { name: "Contraer Login con OAuth" });
+		await expect(chev).toHaveAttribute("aria-expanded", "true");
+		const box = (await chev.boundingBox())!;
+		expect(box.width).toBeGreaterThanOrEqual(44);
+		expect(box.height).toBeGreaterThanOrEqual(44);
+		// Terminado: a narrow column with the lane's count; its cards under the columns.
+		const done = lane.locator(".tb-done-btn");
+		await expect(done).toHaveAttribute("aria-expanded", "false");
+		await expect(card(page, 25)).toHaveCount(0);
+		await done.click();
+		await expect(done).toHaveAttribute("aria-expanded", "true");
+		// Under a head of its own; the focus on its first card, and back on the button once hidden.
+		const shelf = lane.getByRole("group", { name: "Terminado: Login con OAuth" });
+		await expect(shelf.locator(".tb-done-h")).toHaveText("Terminadas · 1Ocultar");
+		await expect(shelf.locator(".tb-card[data-task='25'] .tb-open")).toBeFocused();
+		await shelf.getByRole("button", { name: "Ocultar las terminadas de Login con OAuth" }).click();
+		await expect(shelf).toHaveCount(0);
+		await expect(done).toBeFocused();
+		await done.press("Enter");
+		await expect(lane.locator(".tb-done-open .tb-card[data-task='25']")).toBeVisible();
+		// Folded by keyboard: only its head stays, with what it says.
+		await chev.focus();
+		await page.keyboard.press("Enter");
+		const unfold = lane.getByRole("button", { name: "Expandir Login con OAuth" });
+		await expect(unfold).toHaveAttribute("aria-expanded", "false");
+		await expect(unfold).toBeFocused();
+		await expect(lane.locator(".tb-card")).toHaveCount(0);
+		await expect(lane.locator(".tb-lane-h")).toContainText("1 te espera");
+		// Remembered: after a reload the lane is still folded, and unfolded its Terminado open.
+		await page.reload();
+		await expect(unfold).toBeVisible();
+		await expect(lane.locator(".tb-card")).toHaveCount(0);
+		await unfold.click();
+		await expect(lane.locator(".tb-done-open .tb-card[data-task='25']")).toBeVisible();
+	});
+
+	test("the Kanban's cut is in rem: «Grande» keeps it at 1280 px, «Muy grande» on a narrower window gives the grouped list", async ({
 		app,
 		backend,
 		page,
@@ -161,6 +210,12 @@ test.describe("task board", () => {
 		test.skip(app.mobile, "the wide screen's cut");
 		await board(app, backend, page);
 		await expect(page.locator(".tb-cols")).toBeVisible();
+		// Three open columns and a narrow Terminado fit a 1280 px window at «Grande» (#237).
+		await app.openUserMenu();
+		await page.getByRole("menuitemradio", { name: "Grande", exact: true }).click();
+		await app.escape();
+		await expect(page.locator(".tb-cols")).toBeVisible();
+		await page.setViewportSize({ width: 1100, height: 800 });
 		await app.openUserMenu();
 		await page.getByRole("menuitemradio", { name: "Muy grande" }).click();
 		await app.escape();
@@ -416,6 +471,12 @@ test.describe("task board", () => {
 	}) => {
 		backend.taskDonePage = 1;
 		await board(app, backend, page);
+		if (!app.mobile) {
+			// A lane counts what is read: «cargada» while older pages are not.
+			const lane = page.getByRole("region", { name: "Épica Login con OAuth" });
+			await expect(lane.locator(".tb-done-btn")).toHaveText(/^1 terminada cargada ›/);
+			await lane.locator(".tb-done-btn").click();
+		}
 		await expect(card(page, 25)).toBeVisible();
 		await expect(card(page, 33)).toHaveCount(0);
 		const done = app.mobile
@@ -428,6 +489,11 @@ test.describe("task board", () => {
 		// The epic's progress is the backend's: every leaf, whatever page it is on.
 		await expect(goal).toContainText("1 de 5");
 		await page.getByRole("button", { name: "Ver terminadas anteriores" }).click();
+		if (!app.mobile) {
+			const btn = page.locator(".tb-done-btn[aria-expanded='false']");
+			await expect(btn).toHaveText(/^\d+ terminadas? ›/);
+			await btn.click();
+		}
 		await expect(card(page, 33)).toBeVisible();
 		await expect(done).toHaveText(/Terminado\s+2$/);
 		await expect(goal).toContainText("1 de 5");
