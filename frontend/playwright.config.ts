@@ -42,9 +42,11 @@ export default defineConfig({
 			// control border #1055 changed (4–60 px each) passed for days. With
 			// those baselines replaced, three CI runs (2026-12-09, #1057) gave 0
 			// px on every screenshot, so there is no noise to absorb: any pixel
-			// past the YIQ threshold below is a change. The screenshots that move
-			// between runs take their own margin in visual.spec.ts until their
-			// bug (task #241) closes.
+			// past the YIQ threshold below is a change. A screenshot that moves
+			// between runs is a test that shoots too early, not noise: find what
+			// it does not wait for (task #241: a click during an entrance, a font
+			// that came after the first layout, a wait on a selector that no
+			// longer exists).
 			maxDiffPixels: 0,
 			// pixelmatch's default YIQ threshold (0.2) lets a dark-grey toast on
 			// the near-black background pass as "same pixel"; 0.1 counts it —
