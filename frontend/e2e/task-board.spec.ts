@@ -112,9 +112,9 @@ test.describe("task board", () => {
 				/Terminado\s+2/,
 			]);
 			const lane = page.getByRole("region", { name: "Épica Login con OAuth" });
-			// One line: its chevron, the epic, how far (the backend's), what waits under it, its ⋯.
+			// Its chevron, the epic and its ⋯; under the title, how far (the backend's) and what waits under it.
 			await expect(lane.locator(".tb-lane-h")).toHaveText(
-				/^▾Login con OAuth #20\s*1 de 5\s*1 te espera⋯$/,
+				/^▾Login con OAuth #20⋯1 de 5\s*1 te espera$/,
 			);
 			// Terminado folded to its count; a done card that still says something says it there.
 			const done = lane.locator(".tb-done-btn");
@@ -219,6 +219,13 @@ test.describe("task board", () => {
 		await expect(story.locator(".tb-sub-h")).toContainText("Pantallas de login #60");
 		await expect(story.locator(".tb-sub-h")).toContainText("@ux");
 		await expect(card(page, 60)).toHaveCount(0);
+		// A column's count is of its cards: a story in an epic is a head, not counted.
+		for (const col of ["Por hacer", "En progreso", "En revisión"]) {
+			const n = await page.locator(`.tb-stack[aria-label="${col}"] .tb-card`).count();
+			await expect(page.locator(".tb-col-h", { hasText: col }).locator(".tb-n")).toHaveText(
+				String(n),
+			);
+		}
 		const first = await lane.locator(".tb-grid").first().boundingBox();
 		expect(first!.y).toBeLessThan((await story.boundingBox())!.y);
 		await expect(

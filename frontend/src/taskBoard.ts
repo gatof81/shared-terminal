@@ -596,7 +596,12 @@ function storyGroups(l: Lane, b: Board): { story: AcpTask | null; tasks: AcpTask
 
 function kanban(b: Board, loadingMore: boolean): HTMLElement[] {
 	const { all, stripes } = filtered(b);
-	const counts = COLUMNS.map((s) => countText(b, s, all[s].length));
+	// What is a card: a story under an epic is its group's head, not counted (#238).
+	const epics = epicIds(b);
+	const cards = (s: (typeof COLUMNS)[number]) =>
+		all[s].filter((t) => !(t.type === "story" && t.parentId !== null && epics.has(t.parentId)))
+			.length;
+	const counts = COLUMNS.map((s) => countText(b, s, cards(s)));
 	const head = row("cols", counts, () => {
 		const cols = el("div", "tb-cols");
 		COLUMNS.forEach((s, i) => {
@@ -754,13 +759,15 @@ function storyHead(s: AcpTask, b: Board, folded: boolean): HTMLElement {
 		const chev = laneChev(s.id, s.title, folded, () =>
 			flipLane(pid ?? "", s.status === "done" ? "opened" : "folded", s.id),
 		);
-		h.append(chev, title);
-		if (said) h.append(wordEl(said));
-		if (s.assignee) h.append(who(s.assignee));
-		h.append(...signals(s));
 		const acts = el("span", "tb-lane-acts");
 		acts.append(menuOf(s));
-		h.append(acts);
+		h.append(chev, title, acts);
+		const sub = [
+			...(said ? [wordEl(said)] : []),
+			...(s.assignee ? [who(s.assignee)] : []),
+			...signals(s),
+		];
+		if (sub.length) h.append(laneSub(sub));
 		return h;
 	});
 }
@@ -827,7 +834,7 @@ function laneHead(l: Lane, b: Board, key: string, folded: boolean): HTMLElement 
 			h.append(
 				laneChev(0, "Sin épica", folded),
 				el("h3", "tb-goal-title", "Sin épica"),
-				el("span", "tb-meta", "lo que no está dentro de una épica"),
+				laneSub([el("span", "tb-meta", "lo que no está dentro de una épica")]),
 			);
 			return h;
 		});
@@ -837,15 +844,27 @@ function laneHead(l: Lane, b: Board, key: string, folded: boolean): HTMLElement 
 	return row(`lane-h:${key}`, [g && face(g), g?.progress, said, folded], () => {
 		const h = el("div", "tb-lane-h");
 		h.dataset.row = `goal:${id}`;
-		h.append(laneChev(id, g?.title ?? `#${id}`, folded), goalTitle(id, g), ...signals(g));
-		if (said) h.append(wordEl(said));
+		h.append(laneChev(id, g?.title ?? `#${id}`, folded), goalTitle(id, g));
 		if (g) {
 			const acts = el("span", "tb-lane-acts");
 			acts.append(menuOf(g));
 			h.append(acts);
 		}
+		const sub = [...(said ? [wordEl(said)] : []), ...signals(g)];
+		if (sub.length) h.append(laneSub(sub));
 		return h;
 	});
+}
+
+/**
+ * A lane's or a story's head, as an Árbol row (#238 review): the chevron, the
+ * title and its ⋯ on the first line; its word, who has it, how far and its
+ * signals on a second one, from the title's column.
+ */
+function laneSub(items: HTMLElement[]): HTMLElement {
+	const d = el("div", "tb-lane-sub");
+	d.append(...items);
+	return d;
 }
 
 /**

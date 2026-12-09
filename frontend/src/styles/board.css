@@ -111,20 +111,49 @@
   margin-top: 18px;
 }
 .tb-lane-h {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+  /* As an Árbol row: chevron · title · ⋯ on the first line, the rest under the title. */
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 4px;
   margin-bottom: 8px;
-  padding: 8px 10px;
+  padding: 0 6px 0 0;
   border: 1px solid var(--c-border-soft);
   border-radius: var(--radius-m);
   background: var(--c-surface);
 }
 .tb-lane-h > .tb-chev {
-  width: 44px;
+  grid-row: 1;
+  grid-column: 1;
+}
+/* The title's first line centred on the 44 px chevron. */
+.tb-lane-h > :is(.tb-goal-title, .tb-sub-title) {
+  grid-row: 1;
+  grid-column: 2;
+  padding: calc((44px - 1.4em) / 2) 0;
+  line-height: 1.4;
+}
+.tb-lane-h > .tb-lane-acts {
+  grid-row: 1;
+  grid-column: 3;
   height: 44px;
-  margin: -10px -6px -10px -10px;
+}
+.tb-lane-sub {
+  grid-row: 2;
+  grid-column: 2 / 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: -4px;
+  padding-bottom: 8px;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.tb-lane-sub > .tb-word {
+  height: auto;
+  min-height: 1.25rem;
+  white-space: normal;
 }
 /* A story in its epic's lane (#238): a head the whole width, as the lane's
    without its box, and its tasks in the same four columns under it. */
@@ -864,9 +893,6 @@
 .tb-link-text {
   flex: 1;
   min-width: 0;
-}
-.tb-sub-h .tb-who {
-  font-size: var(--fs-s);
 }
 .tb-child-main .tb-who {
   font-size: var(--fs-xs);
