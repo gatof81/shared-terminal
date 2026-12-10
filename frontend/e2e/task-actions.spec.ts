@@ -610,3 +610,63 @@ test.describe("task actions", () => {
 		expect(backend.taskWrites).toEqual([]);
 	});
 });
+
+// #325 / #326: a row's ⋯ shows whole when the viewport can hold it (on
+// either side of its row or moved to fit), and its labels fit, at the larger
+// text sizes too — for every card of the board, wherever it sits.
+for (const size of ["large", "xlarge"] as const) {
+	test(`the cards' ⋯ at text size ${size}: every item shown whole, no scroll, no label cut`, async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await page.addInitScript((s) => localStorage.setItem("st:text-size", s), size);
+		await open(app, backend, page);
+		const cards = page.locator(".tb-card");
+		const n = await cards.count();
+		expect(n).toBeGreaterThan(5);
+		for (let i = 0; i < n; i++) {
+			const c = cards.nth(i);
+			await c.scrollIntoViewIfNeeded();
+			const more = c.getByRole("button", { name: /^Acciones de #/ });
+			await more.click();
+			const m = menu(page);
+			await expect(m).toBeVisible();
+			const geo = await m.evaluate((card) => {
+				const vh = window.visualViewport?.height ?? window.innerHeight;
+				const r = card.getBoundingClientRect();
+				const items = [...card.querySelectorAll<HTMLElement>(".actions-menu-item")];
+				const lastItem = items[items.length - 1]!.getBoundingClientRect();
+				const cut = [...card.querySelectorAll<HTMLElement>(".actions-menu-item-title")]
+					.filter((t) => t.scrollWidth > t.clientWidth)
+					.map((t) => t.textContent);
+				return {
+					fitsViewport: r.top >= 0 && r.bottom <= vh && r.left >= 0 && r.right <= window.innerWidth,
+					scrolls: card.scrollHeight > card.clientHeight,
+					lastInside: lastItem.bottom <= r.bottom,
+					cut,
+				};
+			});
+			const task = await c.getAttribute("data-task");
+			expect(geo, `#${task}`).toEqual({
+				fitsViewport: true,
+				scrolls: false,
+				lastInside: true,
+				cut: [],
+			});
+			if (!app.mobile) {
+				// Never over the ⋯ that opened it.
+				const b = (await more.boundingBox())!;
+				const r = (await m.boundingBox())!;
+				const overlaps =
+					b.x < r.x + r.width &&
+					r.x < b.x + b.width &&
+					b.y < r.y + r.height &&
+					r.y < b.y + b.height;
+				expect(overlaps, `#${task}`).toBe(false);
+			}
+			await app.escape();
+			await expect(m).toHaveCount(0);
+		}
+	});
+}
