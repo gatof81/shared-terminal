@@ -90,6 +90,8 @@ import { logger } from "../logger.js";
 import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+/** The claim a runner's result or release names: the `attempts` that claim returned (#344). */
+const isAttempt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1;
 /** How long an idle runner's claim waits for work (below the runner's 30 s API timeout). */
 const CLAIM_WAIT_MS = 20_000;
 /**
@@ -2575,10 +2577,15 @@ export function buildAcpRouter(
 				stopReason?: string | null;
 				note?: string | null;
 				usage?: unknown;
+				attempt?: unknown;
 			};
 			if (s.state !== "done" && s.state !== "failed" && s.state !== "uncertain")
 				return void res.status(400).json({ error: "bad-state" });
-			const msg = await acp.settle(agent, Number(req.params.id), { ...s, state: s.state });
+			if (!isAttempt(s.attempt)) return void res.status(400).json({ error: "bad-attempt" });
+			const msg = await acp.settle(agent, Number(req.params.id), s.attempt, {
+				...s,
+				state: s.state,
+			});
 			msg ? res.json(msg) : res.status(409).json({ error: "not-running" });
 		}),
 	);
@@ -2593,12 +2600,11 @@ export function buildAcpRouter(
 				open?: unknown;
 				attempt?: unknown;
 			};
-			if (!Number.isSafeInteger(attempt) || (attempt as number) < 1)
-				return void res.status(400).json({ error: "bad-attempt" });
+			if (!isAttempt(attempt)) return void res.status(400).json({ error: "bad-attempt" });
 			const msg = await acp.release(
 				agent,
 				Number(req.params.id),
-				attempt as number,
+				attempt,
 				// The runner's note may carry the adapter's error text (#892).
 				(await redactorFor(agent.owner_user_id))(String(note ?? "released")),
 				open === true,

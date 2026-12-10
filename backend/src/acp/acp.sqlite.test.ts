@@ -238,6 +238,11 @@ async function call(who: Who, method: string, path: string, body?: unknown) {
 	else headers.authorization = `Bearer ${credential(who.agent, path)}`;
 	// As the runner of this build claims, unless the case says otherwise.
 	if (path === "/runner/claim") body = { contract: 2, ...(body as object | undefined) };
+	// …and as its runner settles or releases: naming the claim it holds now, unless
+	// the case names one (#344).
+	const run = /^\/runner\/messages\/(\d+)\/(result|release)$/.exec(path);
+	if (run && !(body && typeof body === "object" && "attempt" in body))
+		body = { attempt: attemptOf(Number(run[1])), ...(body as object | undefined) };
 	const res = await realFetch(base + path, {
 		method,
 		headers,
@@ -1752,7 +1757,7 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 			"UPDATE agent_messages SET state = 'running', attempts = 1, slot = 4 WHERE id = ?",
 		).run(ask.body.id);
 		const arq = (await acp.byName(OWNER, "arquitecto"))!;
-		await acp.settle(arq, ask.body.id, { state: "done", text: "sí" });
+		await acp.settle(arq, ask.body.id, attemptOf(ask.body.id), { state: "done", text: "sí" });
 		const reply = db
 			.prepare(
 				"SELECT id, context, state FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
@@ -2047,11 +2052,7 @@ describe("ACP sessions by key: parallel conversations (4.5)", () => {
 	const settle = (m: number, state = "done") =>
 		call(as("par"), "POST", `/runner/messages/${m}/result`, { state, text: "." });
 	const release = (m: number, open?: boolean) =>
-		call(as("par"), "POST", `/runner/messages/${m}/release`, {
-			note: "x",
-			open,
-			attempt: attemptOf(m),
-		});
+		call(as("par"), "POST", `/runner/messages/${m}/release`, { note: "x", open });
 	const post = async (conversationId: string | null, work?: string) =>
 		(
 			await call(owner, "POST", "/messages", {
@@ -5552,10 +5553,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		const pending = waitAs("suelta", 1);
 		await until(() => acp.waitingClaims === 1);
 		expect(acp.waitingClaims).toBe(1);
-		await call(as("suelta"), "POST", `/runner/messages/${w}/release`, {
-			note: "x",
-			attempt: attemptOf(w),
-		});
+		await call(as("suelta"), "POST", `/runner/messages/${w}/release`, { note: "x" });
 		const res = await quick(pending);
 		expect(((await res?.json()) as { id: number } | undefined)?.id).toBe(w);
 		await settle("suelta", w);
@@ -5609,6 +5607,34 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		await settle("reintento", m);
 	});
 
+	it("a result re-posted after its answer was lost does not close a later run of the message (requeued, claimed by another slot) (#344)", async () => {
+		await newAgent("repost", "e4000000-0000-4000-8000-000000000012", 2);
+		const m = queue("repost", "r");
+		const claimIn = (slot: number) =>
+			call(as("repost"), "POST", "/runner/claim", { contract: 2, slot });
+		const result = (attempt: unknown) =>
+			call(as("repost"), "POST", `/runner/messages/${m}/result`, {
+				state: "uncertain",
+				note: "cut",
+				attempt,
+			});
+		expect((await claimIn(2)).body).toMatchObject({ id: m, attempts: 1 });
+		expect((await result(1)).status).toBe(200);
+		// Slot 2's answer was lost. The person requeues it; slot 2 is now past the
+		// cap, so its key goes to slot 1, which runs it.
+		expect((await call(owner, "POST", `/messages/${m}/requeue`)).status).toBe(200);
+		await acp.setMaxConcurrency(OWNER, "repost", 1);
+		expect((await claimIn(1)).body).toMatchObject({ id: m, attempts: 2, slot: 1 });
+		// Slot 2's runner posts the same result again.
+		expect((await result(1)).status).toBe(409);
+		const row = db.prepare("SELECT state, slot, attempts FROM agent_messages WHERE id = ?").get(m);
+		expect(row).toEqual({ state: "running", slot: 1, attempts: 2 });
+		// A result that names no claim settles nothing.
+		expect((await result(undefined)).status).toBe(400);
+		expect((await result(0)).status).toBe(400);
+		await settle("repost", m);
+	});
+
 	it("releases and lost-answer retries at chosen points: a message is claimed again only after its run released it, never by two slots at once (#344)", async () => {
 		const SLOTS = 3;
 		const agent = await newAgent("carrera", "e4000000-0000-4000-8000-000000000011", SLOTS);
@@ -5659,7 +5685,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 						const ok = await acp.release(agent, r.id, r.attempt, "x", rnd() < 0.5);
 						if (!ok) bad.push(`#${r.id}: its own release refused`);
 						if (rnd() < 0.5) lost.push(r);
-					} else await acp.settle(agent, r.id, { state: "done", text: "." });
+					} else await acp.settle(agent, r.id, r.attempt, { state: "done", text: "." });
 					running.delete(slot);
 				} else if (lost.length) {
 					const r = lost.splice(Math.floor(rnd() * lost.length), 1)[0];
@@ -5671,7 +5697,8 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 						);
 				}
 			}
-			for (const [, r] of running) await acp.settle(agent, r.id, { state: "done", text: "." });
+			for (const [, r] of running)
+				await acp.settle(agent, r.id, r.attempt, { state: "done", text: "." });
 		} finally {
 			off();
 			db.prepare(
@@ -7024,7 +7051,6 @@ describe("project secrets (#892)", () => {
 		const freed = await claim("sec");
 		await call(as("sec"), "POST", `/runner/messages/${freed}/release`, {
 			note: `adapter: ${SECRET}`,
-			attempt: attemptOf(freed),
 		});
 		expect(msgRow(freed).note).toBe("adapter: [secreto:API_KEY]");
 		finish("sec", freed);

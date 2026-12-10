@@ -1554,7 +1554,7 @@ export class AcpAgents {
 			[agent.owner_user_id, agent.name, id, slot],
 		);
 		if (!report.results[0]) return null;
-		await this.settle(agent, id, { state: "uncertain", note });
+		await this.settle(agent, id, null, { state: "uncertain", note });
 		return this.published(report.results[0]);
 	}
 
@@ -1597,10 +1597,17 @@ export class AcpAgents {
 		return row;
 	}
 
-	/** Records the run's result; the reply to an agent's request is the v21 trigger's, same statement. */
+	/**
+	 * Records the run's result; the reply to an agent's request is the v21 trigger's, same statement.
+	 * `attempt`: the claim whose run this is, as for `release` — a result
+	 * re-posted after its answer was lost must not close a later run of the same
+	 * message (requeued and claimed by another slot meanwhile, #344). Null only
+	 * for `interrupt`, which judges the run by its slot.
+	 */
 	async settle(
 		agent: AgentRow,
 		id: number,
+		attempt: number | null,
 		s: {
 			state: MessageState;
 			text?: string | null;
@@ -1620,7 +1627,7 @@ export class AcpAgents {
 		};
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = ?, result_text = ?, stop_reason = ?, note = ?, usage_json = ?, finished_at = ${NOW}
-			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
+			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' AND (? IS NULL OR attempts = ?) RETURNING *`,
 			[
 				s.state,
 				s.text ?? null,
@@ -1630,6 +1637,8 @@ export class AcpAgents {
 				id,
 				agent.owner_user_id,
 				agent.name,
+				attempt,
+				attempt,
 			],
 		);
 		const row = this.published(r.results[0]);
