@@ -388,8 +388,13 @@ work's first message — never by the runner, which fails a message whose direct
 - The free `context` field is gone: a message that still sends it is refused (400
   `context-removed`), never run in the default context.
 - `{work}` on a message: the work must exist (404 `work-not-found`), be the recipient's (409
-  `work-not-yours`) and `active` (409 `work-not-active`); an agent sender must share its project
-  (403 `work-other-project`). Claim, slots, caps, depth and rounds are unchanged.
+  `work-not-yours`) and `active` (409 `work-not-active`). To an agent sender, a work outside its
+  project is the same 404 as a missing one, before anything else about it is said; a recipient that
+  moved to another project is 403 `work-other-project` (#295). Claim, slots, caps, depth and rounds
+  are unchanged.
+- An agent's session credential creates, closes or cleans a work only while a message of that
+  session runs (409 `execution-ended`); close/clean of a work outside its project is 404
+  `work-not-found` (#295).
 - `GET /api/acp/works` (`st work list`): the person sees all; an agent its own and its project's.
 - **Ports.** The protocol tells the agent to use only its range and to check with
   `st port check <port>` that the listener is its own process — an HTTP 200 proves nothing. From
@@ -773,7 +778,9 @@ is read with it (`state`, below) and never written over it.
 | `POST /api/acp/tasks/:id/archive {version, archived}` | an epic root `done` out of (or back into) the default view; the person or its coordinator (409 `not-archivable`) |
 | `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (an element of the project this one is blocked by; never itself, never a cycle, never one of its own ancestors — 409 `dep-cycle`, `reason: "ancestor"` for the last; on a descendant it is allowed), `relates` (symmetric: one row, read from both ends), `duplicates`, `external` (a wait the system cannot see); the same link again changes nothing |
 | `POST /api/acp/tasks/:id/links/remove {version, kind, ref}` | «Quitar relación» (any link): the same roles as adding it; a `relates` from either end; 404 `link-not-found`; the `unlink` event on the element that held it |
-| `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
+| `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). An agent names only a post that
+reached it (its row, or another row of the same post): one addressed only to other agents is the
+same 404 — its text would reach the coordinator through the history (#295). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
 | `POST /api/acp/tasks/:id/budget {add, scope?}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version |
 
 The person may also start a root with `budgetLimit` (0–10000) instead of `ACP_GOAL_BUDGET`.
@@ -789,6 +796,9 @@ created. The person reaches the same goal with `originMessageId` (any row of the
 coordinator of an agent's root is that agent; the person may name one, or none.
 
 ### Who may do what
+
+An agent writes (any route but `GET`) only with the credential of a session whose message is running
+(409 `execution-ended`, #295): a process that outlived its message acts for nobody. Reads answer.
 
 - the person: everything;
 - whoever **controls** the element — the coordinator of its root, or the **assignee of an epic or

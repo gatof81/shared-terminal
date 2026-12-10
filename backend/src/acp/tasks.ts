@@ -1346,17 +1346,20 @@ export class AcpTasks {
 		// tracked). A write landing in between only changes whose name the
 		// history shows, never what was removed.
 		await dbQuery(
-			`UPDATE tasks SET updated_by = ?1 WHERE owner_user_id = ?2 AND id IN (?3, CASE WHEN ?4 = 'relates' THEN CAST(?5 AS INTEGER) END)`,
-			[actorName(actor), ownerUserId, t.id, kind, ref],
+			// Only within the task's project: `ref` is the caller's (#295).
+			`UPDATE tasks SET updated_by = ?1 WHERE owner_user_id = ?2 AND project_id = ?6
+				AND id IN (?3, CASE WHEN ?4 = 'relates' THEN CAST(?5 AS INTEGER) END)`,
+			[actorName(actor), ownerUserId, t.id, kind, ref, t.project_id],
 		);
 		const r = await dbQuery<LinkRow>(
 			`DELETE FROM task_links WHERE owner_user_id = ?1
 				AND ((task_id = ?2 AND kind = ?3 AND ref = ?4)
-					OR (?3 = 'relates' AND kind = 'relates' AND ref = ?6 AND task_id = CAST(?4 AS INTEGER)))
+					OR (?3 = 'relates' AND kind = 'relates' AND ref = ?6 AND task_id = CAST(?4 AS INTEGER)
+						AND task_id IN (SELECT p.id FROM tasks p WHERE p.owner_user_id = ?1 AND p.project_id = ?7)))
 				AND (SELECT v.version FROM tasks v WHERE v.id = ?2 AND v.owner_user_id = ?1) = ?5
 			 RETURNING *`,
 			// The id as text too: a JS number binds as a REAL, whose text is "7.0".
-			[ownerUserId, t.id, kind, ref, version, String(t.id)],
+			[ownerUserId, t.id, kind, ref, version, String(t.id), t.project_id],
 		);
 		const now = await this.row(ownerUserId, t.id);
 		if (!now) throw new TaskError(404, "task-not-found");
@@ -1691,6 +1694,18 @@ export class AcpTasks {
 		// A direct message or another project's is the same 404 as a missing one:
 		// an agent does not learn what exists outside its project.
 		if (!m || m.project_id !== t.project_id) throw new TaskError(404, "message-not-found");
+		// The event keeps the message's text, which the coordinator then reads: an
+		// agent names only a post of the person that reached it (that row, or
+		// another row of the same post), never one sent to another agent (#295).
+		if (actor.kind === "agent" && m.to_id !== actor.agent.name) {
+			const mine = m.client_id
+				? await dbQuery<{ n: number }>(
+						"SELECT 1 AS n FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ? AND from_id = 'owner' LIMIT 1",
+						[ownerUserId, m.client_id, actor.agent.name],
+					)
+				: { results: [] };
+			if (!mine.results.length) throw new TaskError(404, "message-not-found");
+		}
 		if (m.from_id !== "owner" || m.kind !== "request")
 			throw new TaskError(409, "message-not-person", { message: m.id, from: m.from_id });
 		if (t.conversation_id !== null && m.conversation_id !== t.conversation_id)
