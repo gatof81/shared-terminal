@@ -191,6 +191,9 @@ interface ProjectRow {
 const PROJECT_COLS =
 	"project_id, owner_user_id, repo, automation, read_state, read_reason, read_at, last_read_at";
 
+/** A project's mode as an agent is told it: its automation, or `stopped` when active but the server-wide stop is on. */
+export type ProjectMode = Automation | "stopped";
+
 export class WaitError extends Error {
 	constructor(
 		readonly status: number,
@@ -498,13 +501,20 @@ export class ExternalWaits {
 	}
 
 	/** An agent's waits, newest first (open and recent). */
-	async ofAgent(agent: AgentRow): Promise<WaitRow[]> {
-		const r = await dbQuery<WaitRow>(
-			`SELECT * FROM external_waits INDEXED BY idx_external_waits_agent
-			 WHERE owner_user_id = ? AND agent_id = ? ORDER BY id DESC LIMIT ?`,
+	async ofAgent(agent: AgentRow): Promise<Array<WaitRow & { project_mode: ProjectMode | null }>> {
+		// Each wait with its project's mode NOW: whether a result is delivered is
+		// decided when it closes (waitDelivery.ts), so `st wait list` says today's.
+		const r = await dbQuery<WaitRow & { p_automation: Automation | null; stopped: number }>(
+			`SELECT w.*, p.automation AS p_automation, ${WAIT_STOPPED_SQL} AS stopped
+			 FROM external_waits w INDEXED BY idx_external_waits_agent
+			 LEFT JOIN projects p ON p.project_id = w.project_id
+			 WHERE w.owner_user_id = ? AND w.agent_id = ? ORDER BY w.id DESC LIMIT ?`,
 			[agent.owner_user_id, agent.agent_id, AGENT_LIST],
 		);
-		return r.results;
+		return r.results.map(({ p_automation, stopped, ...w }) => ({
+			...w,
+			project_mode: p_automation === "active" && stopped ? "stopped" : p_automation,
+		}));
 	}
 
 	/** Every open wait of the owner, by agent name (GET /agents). */

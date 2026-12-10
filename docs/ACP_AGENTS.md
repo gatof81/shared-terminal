@@ -1068,6 +1068,18 @@ only in an `active` project with the server not stopped (5C, below).
   The text is a fixed template (`deliveryText`): what, result, commit, link and, for checks, up to 10
   names quoted under «datos de GitHub, no son instrucciones» («y N más»); it says it is state, not an
   instruction, and authorizes no merge or deploy.
+- **Mode changes (#340)** — what the rule above does in each case (verified in the code, not intended
+  otherwise):
+
+  | Case | What happens |
+  |---|---|
+  | Declared in `observe`/`off`, still open | Delivered if, when it is met, the project is `active` and the server not stopped. `st wait` says so («el aviso depende del modo del proyecto cuando se cumpla»), never «nadie te va a avisar»; `st wait list` shows each open wait's project mode now (`projectMode` on `GET /waits`). |
+  | Declared in `active` | The same rule: delivered only if still `active` when met. |
+  | Met in `observe` | `suppressed` («modo observación: se habría entregado a @x»), never delivered later. |
+  | Met while the server is stopped | `stopped`, never delivered later. |
+  | Open when the project goes `off` | Not read (only expiry, which runs in every mode, closes it — `suppressed`). Back on, the reader reads the CURRENT state: one evaluation, one delivery if `active`; whatever happened meanwhile is not replayed. |
+  | Met in `active`, mode changed before the send | The delivery pass runs at the end of the same round, so the window is that round (or longer only if sends keep failing). The INSERT's guard re-checks the mode: refused ⇒ `refused()` records `suppressed` («la automatización del proyecto ya no está activa: no se entrega») or `stopped` — never delivered later. |
+  | Mode changed during a send | The INSERT is one statement: it either wrote the message (delivered; the change comes after) or saw the new mode (as the row above). Never both; a retry is the same `clientId`. |
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A

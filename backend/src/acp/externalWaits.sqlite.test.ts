@@ -1663,14 +1663,36 @@ describe("st wait (the CLI)", () => {
 		running("dev");
 		const a = await st("wait", "pr", "42", "checks");
 		expect(a.out).toMatch(/^espera #\d+ · checks del PR #42 · abierta/);
-		// In observation nobody delivers, and the agent is told so.
+		// Outside `active` the notice is decided when the wait is met: never a promise either way (#340).
 		expect(a.out).toContain(
-			"registrada; este proyecto no entrega resultados todavía: nadie te va a avisar",
+			"registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy está en observación (o apagado), así que no cuentes con él",
 		);
+		expect(a.out).toContain("si el owner lo activa antes, te llega en esta sesión");
+		expect(a.out).not.toContain("nadie te va a avisar");
 		expect((await st("wait", "pr", "42", "checks")).out).toMatch(/^ya estaba declarada: /);
 		expect((await st("wait", "pr", "42", "soon")).code).toBe(2);
 		const id = /#(\d+)/.exec(a.out)?.[1] as string;
-		expect((await st("wait", "list")).out).toContain(`espera #${id} · checks del PR #42 · abierta`);
+		// Each open wait says its project's mode now.
+		expect((await st("wait", "list")).out).toContain(
+			`espera #${id} · checks del PR #42 · abierta · proyecto en observación: hoy no avisa`,
+		);
+		await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "active" });
+		try {
+			expect((await st("wait", "list")).out).toContain(
+				`espera #${id} · checks del PR #42 · abierta · proyecto activo: si se cumple así, te avisa`,
+			);
+			db.exec("INSERT INTO automation_stop (id, stopped_by) VALUES (1, 'test')");
+			expect((await st("wait", "list")).out).toContain(
+				"abierta · automatización detenida en el servidor: hoy no avisa",
+			);
+			db.exec("DELETE FROM automation_stop");
+			const b = await st("wait", "pr", "43", "merged");
+			expect(b.out).toContain("este proyecto ENTREGA resultados");
+			expect((await st("wait", "cancel", /#(\d+)/.exec(b.out)?.[1] as string)).code).toBe(0);
+		} finally {
+			db.exec("DELETE FROM automation_stop");
+			await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "observe" });
+		}
 		expect((await st("wait", "cancel", id)).out).toContain("cancelada (cancelled-by-agent)");
 		const twice = await st("wait", "cancel", id);
 		expect([twice.code, twice.err]).toEqual([
