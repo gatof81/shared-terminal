@@ -268,4 +268,51 @@ describe("installRunnerFiles", () => {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	// #374: runners restart when runner.mjs's mtime moves, so a boot with the
+	// same package must not touch it; any change in the package must.
+	it("rewrites nothing when the package is unchanged, and moves runner.mjs on any change", async () => {
+		const fs = await import("node:fs");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-runtime-"));
+		const src = fs.mkdtempSync(path.join(os.tmpdir(), "st-runner-src-"));
+		try {
+			fs.cpSync(path.resolve(__dirname, "../../../acp-runtime"), src, { recursive: true });
+			const acp = new AcpAgents(
+				{ ...acpConfigFromEnv("/ws", 3001), runtimeDir: dir, runnerSrc: src, testRuntime: false },
+				{} as never,
+			);
+			const runner = path.join(dir, "st", "runner.mjs");
+			const old = new Date("2026-01-01T00:00:00Z");
+			const age = () => fs.utimesSync(runner, old, old);
+			const mtime = () => fs.statSync(runner).mtimeMs;
+			await acp.installRunnerFiles();
+			age();
+			await acp.installRunnerFiles();
+			expect(mtime()).toBe(old.getTime());
+
+			fs.appendFileSync(path.join(src, "skills", "coordinar", "SKILL.md"), "\nnuevo\n");
+			await acp.installRunnerFiles();
+			expect(mtime()).not.toBe(old.getTime());
+			expect(
+				fs.readFileSync(path.join(dir, "st", "skills", "coordinar", "SKILL.md"), "utf8"),
+			).toMatch(/nuevo/);
+
+			age();
+			fs.mkdirSync(path.join(src, "skills", "otra"));
+			fs.writeFileSync(path.join(src, "skills", "otra", "SKILL.md"), "x\n");
+			await acp.installRunnerFiles();
+			expect(mtime()).not.toBe(old.getTime());
+
+			age();
+			fs.chmodSync(path.join(dir, "st", "bin", "st"), 0o644);
+			await acp.installRunnerFiles();
+			expect(mtime()).not.toBe(old.getTime());
+			expect(fs.statSync(path.join(dir, "st", "bin", "st")).mode & 0o777).toBe(0o755);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+			fs.rmSync(src, { recursive: true, force: true });
+		}
+	});
 });

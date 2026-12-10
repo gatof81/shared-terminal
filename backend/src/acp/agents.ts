@@ -400,6 +400,29 @@ export interface EffortApplied {
  * which levels exist is the adapter's answer for the agent's model. "default"
  * is stored as NULL (no level pinned). Returns undefined for a bad value.
  */
+/** Same bytes at both paths; a missing or unreadable `b` is not the same. */
+async function sameFile(a: string, b: string): Promise<boolean> {
+	const [x, y] = await Promise.all([fs.readFile(a), fs.readFile(b).catch(() => null)]);
+	return y !== null && x.equals(y);
+}
+
+/** Same entries (names, kinds, file bytes) under both directories, recursively. */
+async function sameTree(a: string, b: string): Promise<boolean> {
+	const [xs, ys] = await Promise.all([
+		fs.readdir(a, { withFileTypes: true }),
+		fs.readdir(b, { withFileTypes: true }).catch(() => null),
+	]);
+	if (ys === null || xs.length !== ys.length) return false;
+	const kinds = new Map(ys.map((e) => [e.name, e.isDirectory()]));
+	for (const e of xs) {
+		const dir = kinds.get(e.name);
+		if (dir === undefined || dir !== e.isDirectory()) return false;
+		const [pa, pb] = [path.join(a, e.name), path.join(b, e.name)];
+		if (!(await (dir ? sameTree(pa, pb) : sameFile(pa, pb)))) return false;
+	}
+	return true;
+}
+
 export function effortOf(v: unknown): string | null | undefined {
 	if (v === null || v === "default") return null;
 	return typeof v === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(v) ? v : undefined;
@@ -536,6 +559,34 @@ export class AcpAgents {
 	async installRunnerFiles(): Promise<void> {
 		const dest = path.join(this.config.runtimeDir, "st");
 		await fs.mkdir(path.join(dest, "bin"), { recursive: true });
+		// Every running runner restarts (and with it its adapter, #374) when
+		// runner.mjs's mtime changes, so a boot with the same package writes
+		// nothing: the files are compared, not just copied. Skills and bin/st
+		// count too — a skill reaches ~/.claude/skills only when the runner
+		// starts, so a change there must also move runner.mjs.
+		if (await this.runnerPackageInstalled(dest)) {
+			logger.info(`[acp] runner already installed in ${dest} (unchanged)`);
+		} else await this.copyRunnerPackage(dest);
+		await this.installTestRuntime(dest);
+		const runtimes = await fs.readdir(this.config.runtimeDir).catch(() => []);
+		logger.info(
+			`[acp] runtimes present: ${runtimes.filter((r) => r !== "st").join(", ") || "none"}`,
+		);
+	}
+
+	private static readonly RUNNER_FILES = ["runner.mjs", "bin/st", "package.json"];
+
+	private async runnerPackageInstalled(dest: string): Promise<boolean> {
+		const src = this.config.runnerSrc;
+		for (const f of AcpAgents.RUNNER_FILES) {
+			if (!(await sameFile(path.join(src, f), path.join(dest, f)))) return false;
+			// A file with the right bytes but not executable is not installed.
+			if (((await fs.stat(path.join(dest, f))).mode & 0o777) !== 0o755) return false;
+		}
+		return sameTree(path.join(src, "skills"), path.join(dest, "skills"));
+	}
+
+	private async copyRunnerPackage(dest: string): Promise<void> {
 		// The shared skills (acp-runtime/skills/<name>/) BEFORE the runner: a
 		// runner restarts itself when its file changes, and installs into the
 		// agent's ~/.claude/skills whatever skills/ holds at that moment. Swapped
@@ -545,12 +596,16 @@ export class AcpAgents {
 		await fs.cp(path.join(this.config.runnerSrc, "skills"), skillsTmp, { recursive: true });
 		await fs.rm(path.join(dest, "skills"), { recursive: true, force: true });
 		await fs.rename(skillsTmp, path.join(dest, "skills"));
-		for (const f of ["runner.mjs", "bin/st", "package.json"]) {
+		for (const f of AcpAgents.RUNNER_FILES) {
 			const tmp = path.join(dest, `${f}.tmp`);
 			await fs.copyFile(path.join(this.config.runnerSrc, f), tmp);
 			await fs.chmod(tmp, 0o755);
 			await fs.rename(tmp, path.join(dest, f));
 		}
+		logger.info(`[acp] runner installed in ${dest}`);
+	}
+
+	private async installTestRuntime(dest: string): Promise<void> {
 		// The deterministic test adapter (acp-runtime/test-agent.mjs): a runtime
 		// like any other, present only when asked for.
 		const testDir = path.join(this.config.runtimeDir, TEST_RUNTIME);
@@ -568,10 +623,6 @@ export class AcpAgents {
 			);
 			await fs.rename(path.join(testDir, "agent.tmp"), path.join(testDir, "agent"));
 		} else await fs.rm(testDir, { recursive: true, force: true });
-		const runtimes = await fs.readdir(this.config.runtimeDir).catch(() => []);
-		logger.info(
-			`[acp] runner installed in ${dest}; runtimes present: ${runtimes.filter((r) => r !== "st").join(", ") || "none"}`,
-		);
 	}
 
 	// ── Agents ─────────────────────────────────────────────────────────────
