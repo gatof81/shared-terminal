@@ -617,11 +617,12 @@ async function closeSession(why) {
 
 // Another slot's claim of a new key frees the one it held, and its runner closes
 // that session right after: this slot may get here first. Bounded: a runner that
-// died left its mark and closes nothing.
-async function closedElsewhere(file) {
+// died left its mark and closes nothing — not waited for at all when the backend
+// saw it leave (`gone`: the claim's goneSlots).
+async function closedElsewhere(file, gone = []) {
 	for (const end = Date.now() + CLOSE_WAIT_MS; Date.now() < end; ) {
 		const { slot = null } = readSession(file);
-		if (slot === null || slot === SLOT) return;
+		if (slot === null || slot === SLOT || gone.includes(slot)) return;
 		await new Promise((ok) => setTimeout(ok, 100));
 	}
 	log(`${file}: still marked open by another slot`);
@@ -656,7 +657,7 @@ async function openSession(msg) {
 	const _meta = { claudeCode: { options: { env: sessionEnv } } };
 	let sessionId;
 	if (existsSync(file)) {
-		await closedElsewhere(file);
+		await closedElsewhere(file, Array.isArray(msg.goneSlots) ? msg.goneSlots : []);
 		const saved = readSession(file);
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's

@@ -477,14 +477,15 @@ const excluded = (m: string) => `EXISTS (SELECT 1 FROM agent_messages x
 			OR (x.context IS NULL AND ${m}.context IS NULL AND NOT EXISTS (SELECT 1 FROM acp_agents p
 				WHERE p.owner_user_id = ?1 AND p.name = ?2 AND p.parallel_conversations = 1))))`;
 // Affinity (AcpAgents.claim): the last message each slot under the cap started —
-// the session it may still hold open. One index search per slot, worked out
+// the session it may still hold open; not a slot whose runner left (?6, goneSlots). One index search per slot, worked out
 // ONCE per claim: never the agent's history (R25), whatever the candidates.
 const LAST_OF_SLOT = `last AS MATERIALIZED (SELECT h.slot, ${keySql("h")} AS key, h.started_at, h.id
 	FROM json_each('[${Array.from({ length: MAX_SLOTS }, (_, i) => i + 1)}]') k
 	JOIN agent_messages h ON h.id = (SELECT x.id FROM agent_messages x INDEXED BY idx_agent_messages_slot
 		WHERE x.owner_user_id = ?1 AND x.to_id = ?2 AND x.slot = k.value
 		ORDER BY x.started_at DESC, x.id DESC LIMIT 1)
-	WHERE k.value <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2))`;
+	WHERE k.value <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2)
+	AND k.value NOT IN (SELECT value FROM json_each(?6)))`;
 const ACTIVITY_MAX = 500;
 /** Agent → agent hops allowed below one person's message (ACP_MAX_DEPTH). */
 export const DEFAULT_MAX_DEPTH = 6;
@@ -1421,8 +1422,9 @@ export class AcpAgents {
 	 *   again: two adapters on one transcript, and L's copy, stale, used for the
 	 *   next message L takes. It blocks nothing: L, if busy, runs that very key,
 	 *   which excludes it anyway; a restarted L holds nothing and still takes it.
-	 *   Any slot takes a key that never ran, whose slot moved on to another key
-	 *   or is past the cap. Two slots with the key as their latest (a cap lowered
+	 *   Any slot takes a key that never ran, whose slot moved on to another key,
+	 *   is past the cap or whose runner left (`goneSlots`: it holds nothing, and
+	 *   waiting for it is waiting for the watchdog). Two slots with the key as their latest (a cap lowered
 	 *   and raised again): the one that started it last;
 	 * - the agent's running count < max_concurrency and the backend's < maxRunning.
 	 * Eligibility depends on the key and the agent alone, so the order by id is
@@ -1438,6 +1440,7 @@ export class AcpAgents {
 		onlyKey: string | null = null,
 	): Promise<MessageRow | null> {
 		this.touch(agent.agent_id);
+		this.gone.delete(`${agent.agent_id}:${slot}`);
 		if (this.waitingClosed) return null;
 		const queued = await dbQuery(
 			`SELECT 1 FROM agent_messages m WHERE m.owner_user_id = ? AND m.to_id = ? AND m.state = 'pending'
@@ -1457,7 +1460,14 @@ export class AcpAgents {
 				ORDER BY m.id LIMIT 1)
 			 AND ${RUN_GUARD}
 			 RETURNING *`,
-			[agent.owner_user_id, agent.name, slot, onlyKey, this.config.maxRunning],
+			[
+				agent.owner_user_id,
+				agent.name,
+				slot,
+				onlyKey,
+				this.config.maxRunning,
+				JSON.stringify(this.goneSlots(agent.agent_id)),
+			],
 		);
 		if (r.results[0]) this.turns.delete(`${agent.agent_id}:${slot}`);
 		return this.published(r.results[0]);
@@ -1828,7 +1838,10 @@ export class AcpAgents {
 		this.effortApplied.delete(agent.agent_id);
 		this.skillsApplied.delete(agent.agent_id);
 		this.held.delete(agent.agent_id);
-		for (let k = 1; k <= MAX_SLOTS; k++) this.turns.delete(`${agent.agent_id}:${k}`);
+		for (let k = 1; k <= MAX_SLOTS; k++) {
+			this.turns.delete(`${agent.agent_id}:${k}`);
+			this.gone.delete(`${agent.agent_id}:${k}`);
+		}
 		this.publish(agent.owner_user_id, { type: "agents" });
 	}
 
@@ -2157,6 +2170,24 @@ export class AcpAgents {
 	private readonly turns = new Map<string, number>();
 	private turnSeq = 0;
 
+	/**
+	 * Slots (`agentId:slot`) whose runner left while its claim waited: the
+	 * connection closed before the answer, which an idle runner — nearly always
+	 * in that wait — does only by dying (its request times out after the wait).
+	 * Its adapter went with it, so the slot holds no session: affinity does not
+	 * keep a key for it (else the key waits for the watchdog with other slots
+	 * free). Cleared by its next claim. A runner that dies outside the wait is
+	 * not seen here and waits for the watchdog as before.
+	 */
+	private readonly gone = new Set<string>();
+
+	/** The agent's slots whose runner left (see `gone`), for the claim and the runner. */
+	goneSlots(agentId: string): number[] {
+		const out: number[] = [];
+		for (let k = 1; k <= MAX_SLOTS; k++) if (this.gone.has(`${agentId}:${k}`)) out.push(k);
+		return out;
+	}
+
 	/** Taken before a claim and given to waitForWork: what happens in between ends the wait at once. */
 	wakeMark(): number {
 		return this.wakes;
@@ -2173,8 +2204,13 @@ export class AcpAgents {
 		if (this.waitingClosed || signal?.aborted) return Promise.resolve(false);
 		if (mark !== this.wakes) return Promise.resolve(true);
 		return new Promise((resolve) => {
-			const onAbort = () => w.wake(false);
 			const turn = `${agent.agent_id}:${slot}`;
+			const onAbort = () => {
+				w.wake(false);
+				this.gone.add(turn);
+				// A key this slot kept may now go to a slot that waits.
+				this.wakeWhere((a, k) => a.agent_id === agent.agent_id && k !== slot);
+			};
 			const since = this.turns.get(turn) ?? ++this.turnSeq;
 			this.turns.set(turn, since);
 			const w = {

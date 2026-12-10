@@ -2028,6 +2028,35 @@ describe("ACP slots: context affinity", () => {
 		expect((await claim(2)).body.id).toBe(f4.id);
 		await done(f4.id);
 	});
+
+	// #375: slot 2's runner dies while its claim waits; the key it last ran must
+	// not wait for the watchdog with slot 1 free.
+	it("a slot whose runner left while its claim waited keeps no key: another slot takes it", async () => {
+		await acp.setMaxConcurrency(OWNER, "afin", 2);
+		const agent = (await acp.byName(OWNER, "afin")) as NonNullable<
+			Awaited<ReturnType<typeof acp.byName>>
+		>;
+		const e5 = await to("af-e");
+		expect((await claim(2)).body.id).toBe(e5.id);
+		await done(e5.id);
+		const e6 = await to("af-e");
+		expect((await claim(1)).status).toBe(204); // affinity: slot 2 may hold af-e open
+		// Slot 1 waits; slot 2's runner waits too, then its connection drops.
+		const gone = new AbortController();
+		const w1 = acp.waitForWork(agent, 1, acp.wakeMark(), 5_000);
+		const w2 = acp.waitForWork(agent, 2, acp.wakeMark(), 5_000, gone.signal);
+		gone.abort();
+		expect(await w2).toBe(false);
+		expect(await w1).toBe(true); // woken: slot 1 may now take what slot 2 kept
+		expect(acp.goneSlots(agent.agent_id)).toEqual([2]);
+		const got = await claim(1);
+		expect(got.body.id).toBe(e6.id);
+		expect(got.body.goneSlots).toEqual([2]);
+		await done(e6.id);
+		// Its next claim says it is back.
+		expect((await claim(2)).status).toBe(204);
+		expect(acp.goneSlots(agent.agent_id)).toEqual([]);
+	});
 });
 
 // 4.5: the session key (a work, or a conversation of the main checkout) is the

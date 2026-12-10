@@ -257,6 +257,9 @@ export function buildAcpRouter(
 				: null,
 			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
 			sharedCheckout: await acp.othersInCheckout(agent, msg),
+			// Slots whose runner left: a session file they still mark open is not
+			// waited for (closedElsewhere) — nobody will close it.
+			goneSlots: acp.goneSlots(agent.agent_id),
 			// The person's attachments (only the person's posts carry them: an agent
 			// picks its own client ids): the runner downloads them before the prompt.
 			attachments: shared
