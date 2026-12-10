@@ -34,7 +34,8 @@
 // - `session/close` (and a resume) kills what the session left running
 //   — verified against claude-agent-acp 0.108.0 — so a slot never closes a
 //   session with an open task (a process declared ST-PERSISTENT): it keeps that
-//   key and claims only its messages until the process ends.
+//   key and claims only its messages until the process ends. Except a CLOSED
+//   work's session: closed with its tasks, which are ended (`closeWithTasks`).
 // - The `st` credential belongs to the SESSION (`acp1.<agent>.<w|c>.<id>.<hmac>`,
 //   from the claim): it goes into that session's environment, in a work with
 //   ST_WORK and ST_PORT_BASE (the work's 100 ports)
@@ -615,6 +616,97 @@ async function closeSession(why) {
 	forgetSession();
 }
 
+// ── A closed work's session: closed with what it still runs (#373) ────────────
+// The one deliberate exception to "a session is never closed with an open
+// task": the work was closed (an explicit act of the person or an agent), so
+// what the agent left running there — a dev server, a watcher, ST-PERSISTENT or
+// not — has no one left to serve, and keeping it would hold this slot for good
+// (only the closed work's key, which gets no more messages).
+// Ended by PROCESS GROUP, never by name or cwd: Claude Code starts each
+// background shell detached (a group of its own) under this slot's adapter, and
+// the adapter holds one session at a time, so a group led by one of its
+// descendants is this session's. What it does not reach — a terminal's
+// process, anything already reparented away from the adapter — is not touched
+// (`st work clean` still reports it).
+const KILL_GRACE_MS = Number(env.KILL_GRACE_MS ?? 5_000);
+
+/** pid → {ppid, pgrp, start} of every process /proc shows (one that vanishes mid-read is skipped). */
+function processTable() {
+	const table = new Map();
+	for (const name of readdirSync("/proc")) {
+		if (!/^\d+$/.test(name)) continue;
+		try {
+			const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+			// `comm` may hold spaces and parentheses: the fields start after the LAST ")".
+			const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+			table.set(Number(name), { ppid: Number(f[1]), pgrp: Number(f[2]), start: f[19] });
+		} catch {}
+	}
+	return table;
+}
+
+/** The process groups led by a descendant of `root`, other than this runner's own. */
+function groupsUnder(root) {
+	const table = processTable();
+	const own = table.get(process.pid)?.pgrp;
+	const groups = [];
+	for (const [pid, p] of table) {
+		if (pid !== p.pgrp || p.pgrp === own || pid === root) continue;
+		// Walk up to `root` (bounded: a cycle cannot happen in /proc, a vanished parent ends it).
+		for (let up = p.ppid, n = 0; up > 1 && n < 64; up = table.get(up)?.ppid ?? 0, n++) {
+			if (up === root) {
+				groups.push({ pgid: pid, start: p.start });
+				break;
+			}
+		}
+	}
+	return groups;
+}
+
+const groupAlive = (pgid) => {
+	try {
+		process.kill(-pgid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+/** SIGTERM to each group, SIGKILL to what is left after KILL_GRACE_MS. Returns the groups signalled. */
+async function endGroups(groups) {
+	// Only a leader that is still the very process seen (same start time): a pid
+	// reused since the snapshot is somebody else's.
+	const now = processTable();
+	const mine = groups.filter((g) => now.get(g.pgid)?.start === g.start || (!now.has(g.pgid) && groupAlive(g.pgid)));
+	for (const g of mine) {
+		try {
+			process.kill(-g.pgid, "SIGTERM");
+		} catch {}
+	}
+	const end = Date.now() + KILL_GRACE_MS;
+	while (mine.some((g) => groupAlive(g.pgid)) && Date.now() < end) await new Promise((ok) => setTimeout(ok, 100));
+	for (const g of mine.filter((x) => groupAlive(x.pgid))) {
+		log(`process group ${g.pgid}: still alive after ${KILL_GRACE_MS} ms, SIGKILL`);
+		try {
+			process.kill(-g.pgid, "SIGKILL");
+		} catch {}
+	}
+	return mine;
+}
+
+async function closeWithTasks(work) {
+	const tasks = [...live].filter(([, t]) => !orphanTurn(t)).map(([id, t]) => `${id}${persistent.has(id) ? " (ST-PERSISTENT)" : ""} ${t.name ?? t.taskType}`);
+	// Taken before the close: once the adapter lets go of them, nothing ties
+	// those groups to this session any more.
+	const groups = groupsUnder(adapter.pid);
+	for (const [id] of live) emit({ kind: "task", taskId: id, state: "stopped" });
+	// `session/close` ends what the adapter itself tracks; the groups are the
+	// backstop for what it leaves behind.
+	await closeSession("work closed: ended its open task(s) and closed");
+	const ended = await endGroups(groups);
+	log(`work ${work} closed: ended ${tasks.length} task(s) [${tasks.join("; ")}], ${ended.length} process group(s) [${ended.map((g) => g.pgid).join(" ")}]`);
+}
+
 // Another slot's claim of a new key frees the one it held, and its runner closes
 // that session right after: this slot may get here first. Bounded: a runner that
 // died left its mark and closes nothing.
@@ -1130,10 +1222,12 @@ async function main() {
 			continue;
 		}
 		// A session that still has an open task (a process the agent left
-		// running) cannot be closed: the slot takes only the messages of its key.
+		// running) is not closed for another key: the slot takes only the
+		// messages of its own.
 		const keep = open && holding() ? open : null;
 		// Now and then the slot says which work's session it holds: a work no
-		// longer active gets its session closed (below), freeing its processes.
+		// longer active gets its session closed (below) — with the tasks it still
+		// has open, which are ended (`closeWithTasks`, #373).
 		const ask = open && open.ctx !== null && Date.now() - openAskedAt >= OPEN_ASK_MS ? open.ctx : null;
 		if (ask) openAskedAt = Date.now();
 		// `wait`: with nothing to claim, the backend holds the answer until
@@ -1147,11 +1241,16 @@ async function main() {
 			...(keep ? (keep.ctx !== null ? { context: keep.ctx } : { conversation: keep.conv }) : {}),
 			...(ask ? { open: ask } : {}),
 		});
-		// Only idle with no open task: a process the agent left running there
-		// wins and the session stays (closing it would kill the process).
-		// `*`: this slot is past the agent's cap, whatever it has open.
-		if (r.status !== 200 && open && r.release && (r.release === "*" || r.release === open.ctx) && !holding() && !current) {
-			await closeSession(`released (${r.release === "*" ? "slot past the cap" : "work no longer active"})`);
+		// Only idle. `*`: this slot is past the agent's cap — a process the agent
+		// left running there wins and the session stays (closing it would kill
+		// the process). A work no longer active: its session is closed WITH what
+		// it still runs (`closeWithTasks`, #373), or it would hold this slot for good.
+		if (r.status !== 200 && open && r.release && !current) {
+			if (r.release === "*" && !holding()) await closeSession("released (slot past the cap)");
+			else if (r.release === open.ctx) {
+				if (holding()) await closeWithTasks(open.ctx);
+				else await closeSession("released (work no longer active)");
+			}
 		}
 		// A backend rolled back to one that knows no session credentials: the
 		// message goes back unsent, and its own runner (the file on disk) takes it.
