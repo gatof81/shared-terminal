@@ -1025,7 +1025,9 @@ only in an `active` project with the server not stopped (5C, below).
   `failure` with what visibly failed, or «falló un check que este token no puede ver»
   (`hiddenFailure`, `failed` unknown) when nothing visible failed and something is hidden; visible and
   aggregate in contradiction ⇒ open with `read_error = checks-contradiction`, never decided; nothing
-  visible at all ⇒ SUCCESS read twice on the same head. The result carries `via: "actions"`, `hidden`,
+  visible at all ⇒ SUCCESS read twice on the same head. Accepted edge case: more jobs than hidden nodes (runs
+  of the same commit that are not in the rollup) leave `hidden` at 0, so a required external check that
+  is not visible keeps the wait open until it expires — conservative, never a false success. The result carries `via: "actions"`, `hidden`,
   and the delivery says so («Fuente: jobs de Actions + estado agregado de GitHub; N checks no
   visibles»). A 401/403 on Actions (or the base's protection) leaves the wait open with
   `read_error = checks-unreadable` and `observed.missing` (`Actions: read`) — never the project. A PR
