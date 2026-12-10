@@ -105,11 +105,39 @@ test.describe("5C: delivery", () => {
 		);
 		const work = box.locator(".acp-ib-item.is-held", { hasText: "corrida 13460001" });
 		await expect(work).toContainText("el trabajo ci-cache no está activo");
+		// Going to the topic is a link (CMP-2, #327), 44 px tall on a phone.
+		const go = work.getByRole("button", { name: "Abrir el tema donde se declaró" });
+		await expect(go).toHaveClass(/acp-inbox-link/);
+		if ((page.viewportSize()?.width ?? 0) <= 768)
+			expect((await go.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
 		// The expired deploy (observing: nothing was told).
 		await expect(box).toContainText("El deploy de ddddddd no llegó en 24 h");
 		await work.getByRole("button", { name: "Dar por vista" }).click();
 		await expect(work).toHaveCount(0);
 		expect(backend.automationWrites).toContainEqual({ review: 7 });
+	});
+
+	test("Pendientes: «Ir a Ajustes ›» of an unreadable project is a link (CMP-2, #327)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		const a = backend.automation.get(HZ)!;
+		a.read = {
+			state: "unreadable",
+			reason: "no-token",
+			since: "2026-10-31T09:02:00Z",
+			lastReadAt: null,
+		};
+		await app.login("alice", `#/projects/${HZ}`);
+		await page.locator("#inbox-btn").click();
+		const go = page.getByRole("dialog").getByRole("button", { name: /^Ir a Ajustes de / });
+		await expect(go).toHaveClass(/acp-inbox-link/);
+		if ((page.viewportSize()?.width ?? 0) <= 768)
+			expect((await go.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+		await go.click();
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
 	});
 
 	test("the topic: the result as Shared Terminal's note, from its structured field", async ({
