@@ -61,3 +61,41 @@ describe("st --help", () => {
 		expect(seen).toEqual(["GET /api/acp/secrets/values"]);
 	});
 });
+
+// An id that is not a positive integer is a usage error before any request:
+// `Number("abc")` is NaN, which JSON sends as null — «not given» to the backend.
+describe("st with an id that is not one", () => {
+	const bad = ["abc", "0", "-1", "1.5", "1e3", "12abc"];
+	const cases: [string, (v: string) => string[], string][] = [
+		["task new --parent", (v) => ["task", "new", "título", "--parent", v], "--parent"],
+		["send --task", (v) => ["send", "@qa", "--task", v, "hola"], "--task"],
+		[
+			"task done --of",
+			(v) => ["task", "done", "7", "--resolution", "duplicate", "--of", v],
+			"--of",
+		],
+		[
+			"task scope-approved --question",
+			(v) => ["task", "scope-approved", "7", "--question", v],
+			"--question",
+		],
+		[
+			"task scope-approved --message",
+			(v) => ["task", "scope-approved", "7", "--message", v],
+			"--message",
+		],
+	];
+	describe.each(cases)("st %s", (_name, argv, flag) => {
+		it.each(bad)("«%s» exits 2 and calls nothing", async (v) => {
+			const r = await st(...argv(v));
+			expect(r.code).toBe(2);
+			expect(r.err).toContain(`${flag} espera un id`);
+			expect(seen).toEqual([]);
+		});
+	});
+
+	it("a valid id goes through to the backend", async () => {
+		await st("send", "@qa", "--task", "12", "hola");
+		expect(seen).toEqual(["POST /api/acp/messages"]);
+	});
+});

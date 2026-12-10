@@ -4092,7 +4092,7 @@ describe("ACP tasks (v29)", () => {
 				.filter((e: { kind: string }) => e.kind === "scope-approved")
 				.map((e: { actor: string; data: unknown }) => [e.actor, e.data]);
 		// An id that is not one is never sent (it would read as «not given»).
-		expect(await cli("--message", "abc")).toMatch(/^uso:/);
+		expect(await cli("--message", "abc")).toMatch(/^st: --message espera un id/);
 		expect(await cli("--message", String(ok.id), "--question", "1")).toMatch(/^uso:/);
 		expect(await events()).toEqual([]);
 		expect(await cli("--message", String(ok.id))).toMatch(
