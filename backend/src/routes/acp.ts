@@ -529,19 +529,20 @@ export function buildAcpRouter(
 				if (typeof work !== "string" || !CONTEXT_RE.test(work))
 					return void res.status(400).json({ error: "bad-work-id" });
 				const w = await works.get(owner, work);
-				if (!w) return void res.status(404).json({ error: "work-not-found", work });
+				// To an agent, a work outside its project is the same 404 as a missing
+				// one, before anything about it is told (#295) — as a task is.
+				if (
+					!w ||
+					(c.kind === "agent" && (w.project_id === null || w.project_id !== c.agent.project_id))
+				)
+					return void res.status(404).json({ error: "work-not-found", work });
 				if (w.agent_id !== target.agent_id)
 					return void res.status(409).json({ error: "work-not-yours", work, agent: target.name });
 				if (w.state !== "active")
 					return void res.status(409).json({ error: "work-not-active", work, state: w.state });
-				// The work's project, and the recipient still in it: an agent that moved
-				// to another project no longer takes work delegated from the old one.
-				if (
-					c.kind === "agent" &&
-					(w.project_id === null ||
-						w.project_id !== c.agent.project_id ||
-						w.project_id !== target.project_id)
-				)
+				// The recipient still in the work's project: an agent that moved to
+				// another project no longer takes work delegated from the old one.
+				if (c.kind === "agent" && w.project_id !== target.project_id)
 					return void res.status(403).json({ error: "work-other-project", work });
 				context = work;
 			}
@@ -711,9 +712,12 @@ export function buildAcpRouter(
 			)
 				return void res.status(403).json({ error: "work-other-project", agent: target.name });
 			let origin: string | null = null;
-			if (c.kind === "agent")
-				origin = (await acp.runningIn(c.agent, c.key))?.conversation_id ?? null;
-			else if (conversationId !== undefined && conversationId !== null) {
+			if (c.kind === "agent") {
+				const running = await acp.runningIn(c.agent, c.key);
+				// The credential is that run: none ⇒ it acts for nobody (#295).
+				if (!running) return void res.status(409).json({ error: "execution-ended" });
+				origin = running.conversation_id;
+			} else if (conversationId !== undefined && conversationId !== null) {
 				const conv =
 					typeof conversationId === "string"
 						? await conversations.get(owner, conversationId)
@@ -743,24 +747,26 @@ export function buildAcpRouter(
 
 	// POST /works/:id/close | /works/:id/clean — the person, or an agent of the
 	// work's project (a project there must be).
+	// An agent acts only from within a run of its session (#295), and a work
+	// outside its project is the same 404 as a missing one.
 	const ownWork = async (req: Request, res: Response) => {
 		const c = caller(res);
+		if (c.kind === "agent" && !(await acp.runningIn(c.agent, c.key))) {
+			res.status(409).json({ error: "execution-ended" });
+			return null;
+		}
 		const w = await works.get(ownerOf(c), String(req.params.id));
-		if (!w) {
-			res.status(404).json({ error: "work-not-found" });
-			return null;
-		}
-		const agent = (await acp.list(w.owner_user_id)).find((a) => a.agent_id === w.agent_id);
-		if (!agent) {
-			res.status(404).json({ error: "work-not-found" });
-			return null;
-		}
+		const agent = w && (await acp.list(w.owner_user_id)).find((a) => a.agent_id === w.agent_id);
 		if (
-			c.kind === "agent" &&
-			(w.project_id === null ||
-				w.project_id !== c.agent.project_id ||
-				w.project_id !== agent.project_id)
+			!w ||
+			!agent ||
+			(c.kind === "agent" && (w.project_id === null || w.project_id !== c.agent.project_id))
 		) {
+			res.status(404).json({ error: "work-not-found" });
+			return null;
+		}
+		// Its agent moved to another project: the old one no longer acts on it.
+		if (c.kind === "agent" && w.project_id !== agent.project_id) {
 			res.status(403).json({ error: "work-other-project" });
 			return null;
 		}
@@ -839,6 +845,12 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const c = caller(res);
 			res.setHeader("Cache-Control", "no-store");
+			// An agent's session credential writes only while a message of that
+			// session runs: the credential IS that execution, and a process that
+			// outlived its message (a server it left) acts for nobody (#295) — as
+			// `st send`, waits and secrets. Reading the board is not acting.
+			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
+				return void res.status(409).json({ error: "execution-ended" });
 			try {
 				await fn(ownerOf(c), actorOf(c), req, res);
 			} catch (err) {

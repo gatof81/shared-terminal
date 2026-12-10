@@ -218,7 +218,7 @@ afterAll(async () => {
 	vi.unstubAllEnvs();
 });
 
-type Who = { user: string } | { agent: string };
+type Who = { user: string } | { agent: string; idle?: boolean };
 /** `tokens` holds each agent's runner credential; its `st` speaks with the one of the session it is running in. */
 function credential(agent: string, path: string): string {
 	const token = tokens[agent];
@@ -232,7 +232,52 @@ function credential(agent: string, path: string): string {
 		.get(id) as { context: string | null; conversation_id: string | null } | undefined;
 	return acp.tokenFor(id, m?.context ? `w:${m.context}` : `c:${m?.conversation_id ?? ""}`);
 }
-async function call(who: Who, method: string, path: string, body?: unknown) {
+/**
+ * An agent writes to the board or a work from within a run of its session
+ * (#295: a credential with nothing running gets `execution-ended`). When the
+ * case has none running, one is started for the call and removed after it, so
+ * cases about something else need not stage a run around every write.
+ */
+async function inRun<T>(agent: string, fn: () => Promise<T>): Promise<T> {
+	const id = tokens[agent]?.split(".")[1];
+	const a = db
+		.prepare("SELECT owner_user_id, name FROM acp_agents WHERE agent_id = ?")
+		.get(id ?? "") as { owner_user_id: string; name: string } | undefined;
+	const busy =
+		a &&
+		db
+			.prepare(
+				"SELECT 1 FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running'",
+			)
+			.get(a.owner_user_id, a.name);
+	if (!a || busy) return fn();
+	const run = Number(
+		db
+			.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot) VALUES (?, 'owner', ?, 'request', '(test run)', 'running', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4)",
+			)
+			.run(a.owner_user_id, a.name).lastInsertRowid,
+	);
+	try {
+		return await fn();
+	} finally {
+		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(run);
+	}
+}
+const actsOnBoard = (method: string, path: string) =>
+	method !== "GET" && /^\/(tasks|works)(\/|$|\?)/.test(path);
+async function call(
+	who: Who,
+	method: string,
+	path: string,
+	body?: unknown,
+): Promise<{
+	status: number;
+	body: any;
+	headers: Headers;
+}> {
+	if ("agent" in who && !who.idle && actsOnBoard(method, path))
+		return inRun(who.agent, () => call({ ...who, idle: true }, method, path, body));
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if ("user" in who) headers["x-test-user"] = who.user;
 	else headers.authorization = `Bearer ${credential(who.agent, path)}`;
@@ -255,6 +300,10 @@ const owner: Who = { user: OWNER };
 const as = (agent: string): Who => ({ agent });
 /** The real `st` CLI, as an agent runs it in its container. */
 async function stCli(agent: string, ...args: string[]) {
+	if (args[0] === "task" || args[0] === "work") return inRun(agent, () => stCliRaw(agent, ...args));
+	return stCliRaw(agent, ...args);
+}
+async function stCliRaw(agent: string, ...args: string[]) {
 	const { execFile } = await import("node:child_process");
 	const bin = new URL("../../../acp-runtime/bin/st", import.meta.url).pathname;
 	return new Promise<{ code: number; out: string; err: string }>((resolve) =>
@@ -1644,7 +1693,7 @@ describe("ACP works: creation, delegation (v26)", () => {
 		expect(del.status).toBe(201);
 		expect(del.body).toMatchObject({ context: "perdido", from_id: "arquitecto", depth: 1 });
 		// solo is in no project: never into a work.
-		expect((await send(as("solo"), "perdido")).body.error).toBe("work-other-project");
+		expect((await send(as("solo"), "perdido")).body.error).toBe("work-not-found");
 		// The recipient moved to another project: its old project no longer delegates to it.
 		db.prepare("UPDATE acp_agents SET project_id = 'p-2' WHERE name = 'obrero'").run();
 		const moved = await send(as("arquitecto"), "perdido");
@@ -1717,7 +1766,7 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 			state: "done",
 			text: ".",
 		});
-		expect((await act(as("solo"), w, "close")).body.error).toBe("work-other-project");
+		expect((await act(as("solo"), w, "close")).body.error).toBe("work-not-found");
 		// An agent of the work's project may close it.
 		const closed = await act(as("arquitecto"), w, "close");
 		expect(closed.status).toBe(200);
@@ -3472,7 +3521,10 @@ describe("ACP tasks (v29)", () => {
 	});
 
 	it("an agent's goal needs a running message; the origin is never an argument", async () => {
-		const r = await call(as("coord"), "POST", "/tasks", { goal: true, title: "sin mensaje" });
+		const r = await call({ agent: "coord", idle: true }, "POST", "/tasks", {
+			goal: true,
+			title: "sin mensaje",
+		});
 		expect(r.status).toBe(409);
 		expect(r.body.error).toBe("execution-ended");
 		expect(
@@ -3669,6 +3721,40 @@ describe("ACP tasks (v29)", () => {
 		expect((await call({ user: OTHER }, "GET", `/tasks?projectId=${PT}`)).status).toBe(404);
 	});
 
+	it("#295: a session credential with nothing running writes nothing (reads still answer); unlink never touches another project's task", async () => {
+		const idle = { agent: "coord", idle: true };
+		const v = await version(child);
+		for (const [m, path, body] of [
+			["POST", "/tasks", { title: "x" }],
+			["PATCH", `/tasks/${child}`, { version: v, priority: "low" }],
+			["POST", `/tasks/${child}/links`, { version: v, kind: "pr", ref: "1" }],
+			["POST", `/tasks/${child}/links/remove`, { version: v, kind: "pr", ref: "1" }],
+			["POST", "/works", { agent: "dev2", id: "sin-run" }],
+			["POST", "/works/sin-run/close", {}],
+			["POST", "/works/sin-run/clean", {}],
+		] as const)
+			expect((await call(idle, m, path, body)).body, `${m} ${path}`).toEqual({
+				error: "execution-ended",
+			});
+		expect(await version(child)).toBe(v);
+		expect((await call(idle, "GET", `/tasks/${child}`)).status).toBe(200);
+		expect((await call(idle, "GET", "/tasks")).status).toBe(200);
+		// `relates` names another task: a task of another project is never written.
+		const far = (await call(owner, "POST", "/tasks", { projectId: "p-2", title: "lejana" })).body
+			.id;
+		const by = () =>
+			(db.prepare("SELECT updated_by FROM tasks WHERE id = ?").get(far) as { updated_by: string })
+				.updated_by;
+		const before = by();
+		const r = await call(as("coord"), "POST", `/tasks/${child}/links/remove`, {
+			version: v,
+			kind: "relates",
+			ref: String(far),
+		});
+		expect(r.body.error).toBe("link-not-found");
+		expect(by()).toBe(before);
+	});
+
 	it("links: dependencies by the coordinator, work/pr/external by the assignee; versioned; one per ref", async () => {
 		let v = await version(child);
 		const pr = await call(as("dev2"), "POST", `/tasks/${child}/links`, {
@@ -3853,24 +3939,7 @@ describe("ACP tasks (v29)", () => {
 	});
 
 	it("st task: the CLI speaks the same API, with the token as the caller", async () => {
-		const { execFile } = await import("node:child_process");
-		const bin = new URL("../../../acp-runtime/bin/st", import.meta.url).pathname;
-		const st = (agent: string, ...args: string[]) =>
-			new Promise<{ code: number; out: string; err: string }>((resolve) =>
-				execFile(
-					process.execPath,
-					[bin, ...args],
-					{
-						env: {
-							...process.env,
-							ST_URL: base.replace(/\/api\/acp$/, ""),
-							ST_TOKEN: credential(agent, ""),
-							ST_AGENT: agent,
-						},
-					},
-					(e, out, err) => resolve({ code: e ? Number(e.code ?? 1) : 0, out, err }),
-				),
-			);
+		const st = stCli;
 		await teamRequest("team-goal-cli1", ["coord", "dev2"]);
 		const g = await st("coord", "task", "goal", "Bajar", "el", "tiempo");
 		expect(g.out).toMatch(/^creada #(\d+) epic \[todo\] Bajar el tiempo · coordina @coord · v1/);
@@ -4037,11 +4106,14 @@ describe("ACP tasks (v29)", () => {
 			expect([r.status, r.body.error]).toEqual([status, error]);
 		};
 		const long = `dale, aprobado. ${"x".repeat(2000)}`;
-		const ok = await post({ to: "dev2", body: long, conversationId: conv });
-
-		// Not the person's: an agent's request, its reply, a system report.
+		const ok = await post({ to: "coord", body: long, conversationId: conv });
+		// A post that did not reach the coordinator: its text is not the coordinator's
+		// to read (#295) — the same 404, whoever sent it.
+		const toOther = await post({ to: "dev2", body: "apruebo", conversationId: conv });
+		await refused(toOther.id, 404, "message-not-found");
 		const fromAgent = await call(as("coord"), "POST", "/messages", { to: "dev2", body: "¿va?" });
-		await refused(fromAgent.body.id, 409, "message-not-person");
+		await refused(fromAgent.body.id, 404, "message-not-found");
+		// Not the person's: a system report, an agent's reply.
 		const ins = db.prepare(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, reply_to)
 			 VALUES (?, ?, 'coord', ?, 'apruebo', 'done', ?, ?, ?)`,
@@ -4066,7 +4138,7 @@ describe("ACP tasks (v29)", () => {
 				clientRequestId: "f0000000-0000-4000-8000-0000000000a2",
 			})
 		).body.id;
-		const elsewhere = await post({ to: "dev2", body: "apruebo", conversationId: conv2 });
+		const elsewhere = await post({ to: "coord", body: "apruebo", conversationId: conv2 });
 		await refused(elsewhere.id, 409, "message-other-conversation");
 		for (const bad of ["12", 1.5, {}]) await refused(bad, 400, "bad-message");
 		expect((await approve(as("coord"), ok.id, { questionId: 1 })).body.error).toBe(
@@ -4111,7 +4183,8 @@ describe("ACP tasks (v29)", () => {
 		expect(again.status).toBe(200);
 		expect(again.body).toMatchObject({ recorded: false, message: ok.id, question: null });
 		expect(await events()).toEqual([["coord", { message: ok.id, answer: long.slice(0, 1000) }]]);
-		// One post to several agents is one message, whichever row is named.
+		// One post to several agents is one message, whichever row is named — also
+		// another agent's row of a post that reached the coordinator too.
 		expect(rows.length).toBeGreaterThan(1);
 		expect((await approve(as("coord"), rows[0].id)).status).toBe(201);
 		expect((await approve(as("coord"), rows[1].id)).body.recorded).toBe(false);
