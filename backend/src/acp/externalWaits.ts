@@ -234,6 +234,7 @@ export function waitView(w: WaitRow) {
 		failed?: unknown[];
 		failedCount?: number;
 		total?: number;
+		hiddenFailure?: boolean;
 	} | null;
 	return {
 		id: w.id,
@@ -256,8 +257,10 @@ export function waitView(w: WaitRow) {
 		outcomeSha: w.outcome_sha,
 		outcomeAt: w.outcome_at,
 		// The list keeps at most 10 (CHECKS_MAX); `failedCount` is the real number.
-		failed:
-			typeof result?.failedCount === "number"
+		// A check this token cannot see failed: how many is not known.
+		failed: result?.hiddenFailure
+			? null
+			: typeof result?.failedCount === "number"
 				? result.failedCount
 				: Array.isArray(result?.failed)
 					? result.failed.length
@@ -864,6 +867,110 @@ export interface PrState {
 	 * was read; only «checks» cannot be judged.
 	 */
 	unreadableChecks: number;
+	/**
+	 * The rollup's aggregate state (SUCCESS | FAILURE | ERROR | PENDING |
+	 * EXPECTED; null = nothing reported). GitHub gives it even when the nodes
+	 * are hidden, and it covers them: the authority on the set (#263).
+	 */
+	rollupState: string | null;
+}
+
+/** The GitHub Actions app: the app a job of Actions reports as (a required check's `app_id`). */
+const ACTIONS_APP_ID = 15368;
+/** Workflow runs of one head read for their jobs (each a request, conditional). */
+const ACTIONS_RUNS_MAX = 20;
+/** `read_error` of a «checks» wait whose visible checks and GitHub's aggregate state disagree (#263): open, never decided. */
+export const CHECKS_CONTRADICTION = "checks-contradiction";
+
+/**
+ * «checks» when the token cannot see the check runs (#263, #1065 probe: a
+ * fine-grained token in a private repo). The command's meaning does not
+ * change — every check of the current head, the required ones reported,
+ * nothing pending —; the source does: the visible contexts are the head's
+ * Actions jobs (`filter=latest`: a re-run is its latest attempt) plus the
+ * commit statuses that do arrive, and the rollup's aggregate state — which
+ * includes what is hidden — is the authority on the set:
+ * - PENDING / EXPECTED / none ⇒ open;
+ * - SUCCESS ⇒ success only if the visible evaluation finds nothing pending
+ *   or failed and the base's required checks are reported: each by name
+ *   among the visible ones, or the missing ones fit in the hidden nodes no
+ *   job explains (more missing than that ⇒ open: one did not start);
+ * - FAILURE / ERROR ⇒ failure with what visibly failed, or «a check this
+ *   token cannot see failed» when nothing visible did and something hidden
+ *   is unexplained;
+ * - visible and aggregate in contradiction ⇒ open and marked, never decided.
+ * The result says where it came from (`via`, `hidden`).
+ */
+export function evaluateHiddenChecks(
+	pr: PrState,
+	required: Required,
+	jobs: CheckContext[],
+	prev: { head: string | null; observed: unknown } = { head: null, observed: null },
+): Evaluation {
+	const statuses = pr.contexts.filter((c) => c.isStatus);
+	const runs = pr.contexts.filter((c) => !c.isStatus && !jobs.some((j) => j.name === c.name));
+	const contexts = [...statuses, ...runs, ...jobs];
+	const hidden = Math.max(0, pr.unreadableChecks - jobs.length);
+	const via = { via: "actions", hidden };
+	const rollup = pr.rollupState;
+	const seen = (r: Required[number]) =>
+		contexts.some(
+			(c) => c.name === r.context && (r.appId === null || c.isStatus || c.appId === r.appId),
+		);
+	const missing = required.filter((r) => !seen(r));
+	// Missing required checks that hidden nodes can account for count as reported.
+	const req = missing.length && missing.length <= hidden ? required.filter(seen) : required;
+	const ev = evaluateChecks({ ...pr, contexts, unreadableChecks: 0 }, req, prev);
+	if (ev.done && ev.outcome === "closed") return ev;
+	const open = (extra: Record<string, unknown> = {}, readError?: string): Evaluation => ({
+		done: false,
+		head: pr.head,
+		observed: { ...(ev.done ? {} : ev.observed), ...via, rollup, ...extra },
+		...(readError ? { readError } : {}),
+	});
+	const contradiction = () => open({}, CHECKS_CONTRADICTION);
+	if (rollup !== "SUCCESS" && rollup !== "FAILURE" && rollup !== "ERROR") return open();
+	// Nothing visible at all (every check hidden and none of Actions): only the
+	// aggregate can say it, read SUCCESS twice on the same head (as the settling
+	// rule of a base without required checks), and the required ones accounted for.
+	if (!contexts.length && hidden && rollup === "SUCCESS" && missing.length <= hidden) {
+		const before = prev.observed as { rollup?: unknown; via?: unknown } | null;
+		if (prev.head !== pr.head || before?.via !== "actions" || before.rollup !== "SUCCESS")
+			return open();
+		return {
+			done: true,
+			head: pr.head,
+			outcome: "success",
+			sha: pr.head,
+			result: {
+				url: pr.url,
+				required: required.length,
+				total: 0,
+				failedCount: 0,
+				failed: [],
+				notStarted: [],
+				checks: [],
+				...via,
+			},
+		};
+	}
+	if (!ev.done) {
+		const pending = contexts.filter((c) => ctxState(c) === "pending").length;
+		// GitHub says the set is done while a visible check still runs.
+		return rollup === "SUCCESS" && pending ? contradiction() : open();
+	}
+	const failed = rollup !== "SUCCESS";
+	if (ev.outcome === "success") {
+		if (!failed) return { ...ev, result: { ...ev.result, ...via } };
+		if (!hidden) return contradiction();
+		return {
+			...ev,
+			outcome: "failure",
+			result: { ...ev.result, failedCount: undefined, failed: [], hiddenFailure: true, ...via },
+		};
+	}
+	// failure or not-started: the aggregate must say it too.
+	return failed ? { ...ev, result: { ...ev.result, ...via } } : contradiction();
 }
 
 /** `read_error` of a «checks» wait whose check runs the token cannot read (#1065): a fixed code, not a failure. */
@@ -1113,7 +1220,7 @@ const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!){
  repository(owner:$owner,name:$name){
   pullRequest(number:$n){
    state merged url headRefOid baseRefName mergeCommit{oid}
-   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename
+   commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){totalCount pageInfo{hasNextPage} nodes{__typename
     ... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$n) checkSuite{app{databaseId}}}
     ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$n)}}}}}}}}}}`;
 
@@ -1222,6 +1329,44 @@ class GitHubReader {
 		return [...out].map(([context, appId]) => ({ context, appId }));
 	}
 
+	/**
+	 * The head's GitHub Actions jobs as check contexts (#263): `actions/runs?head_sha=`
+	 * then each run's `jobs?filter=latest` (a re-run = its latest attempt). Names are
+	 * external text; links are built from the ids. A 401/403 (no Actions: read) throws
+	 * RejectedError: the caller marks the wait, never the project.
+	 */
+	async actionsJobs(head: string): Promise<CheckContext[]> {
+		const runs = await this.rest<{ workflow_runs?: Array<{ id?: unknown }> }>(
+			`actions/runs?head_sha=${head}&per_page=100`,
+		);
+		const out: CheckContext[] = [];
+		const ids = (Array.isArray(runs?.workflow_runs) ? runs.workflow_runs : [])
+			.map((r) => r.id)
+			.filter((id): id is number => Number.isSafeInteger(id))
+			.slice(0, ACTIONS_RUNS_MAX);
+		for (const run of ids) {
+			const r = await this.rest<{
+				jobs?: Array<{ id?: unknown; name?: unknown; status?: unknown; conclusion?: unknown }>;
+			}>(`actions/runs/${run}/jobs?filter=latest&per_page=100`);
+			for (const j of Array.isArray(r?.jobs) ? r.jobs : [])
+				out.push({
+					name: externalText(j.name),
+					status: /^[a-z_]{1,20}$/.test(String(j.status))
+						? String(j.status).toUpperCase()
+						: "PENDING",
+					conclusion:
+						typeof j.conclusion === "string" && /^[a-z_]{1,30}$/.test(j.conclusion)
+							? j.conclusion.toUpperCase()
+							: null,
+					isStatus: false,
+					isRequired: false,
+					appId: ACTIONS_APP_ID,
+					url: Number.isSafeInteger(j.id) ? `${this.html()}/actions/runs/${run}/job/${j.id}` : null,
+				});
+		}
+		return out;
+	}
+
 	/** The PR, its head and the head's rollup (one GraphQL query: 1 point, no ETag). null = no such PR. */
 	async pr(n: number): Promise<(PrState & { base: string }) | null> {
 		const [owner, name] = this.repo.split("/");
@@ -1313,6 +1458,11 @@ class GitHubReader {
 			truncated:
 				Boolean(ctx?.pageInfo?.hasNextPage) || (commit?.oid ?? p.headRefOid) !== p.headRefOid,
 			unreadableChecks: hidden.size,
+			rollupState:
+				typeof commit?.statusCheckRollup?.state === "string" &&
+				/^[A-Z_]{1,20}$/.test(commit.statusCheckRollup.state)
+					? commit.statusCheckRollup.state
+					: null,
 		};
 	}
 }
@@ -1527,16 +1677,37 @@ export class WaitReader {
 				result: { error: "pr-not-found" },
 			};
 		if (w.kind === "pr-merged") return evaluateMerged(pr);
-		// Hidden checks decide nothing: the base's required checks would not be
-		// used, and their two REST reads could answer 403 to this very token (#1065).
-		if (pr.unreadableChecks)
-			return evaluateChecks(pr, [], { head: w.head_sha, observed: parse(w.observed) });
+		const prev = { head: w.head_sha, observed: parse(w.observed) };
+		// Hidden check runs (#263): read through Actions. Whatever this token is
+		// refused on that path marks the wait, never the project (#1065).
+		if (pr.unreadableChecks) {
+			if (pr.state === "CLOSED" && !pr.merged) return evaluateChecks(pr, [], prev);
+			let stage = "Actions";
+			try {
+				const jobs = await gh.actionsJobs(pr.head);
+				stage = "Contents";
+				let req = required.get(pr.base);
+				if (!req) {
+					req = await gh.required(pr.base);
+					required.set(pr.base, req);
+				}
+				return evaluateHiddenChecks(pr, req, jobs, prev);
+			} catch (err) {
+				if (!(err instanceof RejectedError)) throw err;
+				return {
+					done: false,
+					head: pr.head,
+					observed: { unreadable: pr.unreadableChecks, missing: `${stage}: read` },
+					readError: CHECKS_UNREADABLE,
+				};
+			}
+		}
 		let req = required.get(pr.base);
 		if (!req) {
 			req = await gh.required(pr.base);
 			required.set(pr.base, req);
 		}
-		return evaluateChecks(pr, req, { head: w.head_sha, observed: parse(w.observed) });
+		return evaluateChecks(pr, req, prev);
 	}
 
 	/**
@@ -2012,10 +2183,16 @@ export function deliveryText(
 			case "not-started":
 				return "Actions no arrancó (startup_failure): no es un check fallido";
 			case "failure":
-				if (w.kind === "pr-checks") return `fallaron ${failedCount} de ${total}`;
+				if (w.kind === "pr-checks")
+					return res.hiddenFailure
+						? "falló un check que este token no puede ver (miralo en GitHub)"
+						: `fallaron ${failedCount} de ${total}`;
 				return `falló (${/^[a-z_]{1,30}$/.test(String(res.conclusion)) ? res.conclusion : "failure"})`;
 			default:
-				if (w.kind === "pr-checks") return `pasaron (${total} de ${total})`;
+				if (w.kind === "pr-checks")
+					return res.via === "actions" && !total
+						? "pasaron (según el estado agregado de GitHub: ninguno visible con este token)"
+						: `pasaron (${total} de ${total})`;
 				if (w.kind === "pr-merged") return `mergeado (commit ${short(res.mergeCommit)})`;
 				if (w.kind === "deploy")
 					return typeof res.environment === "string"
@@ -2032,6 +2209,13 @@ export function deliveryText(
 		`Resultado: ${result}`,
 	);
 	if (w.outcome_sha && w.kind !== "deploy") lines.push(`Commit: ${short(w.outcome_sha)}`);
+	// Never the partial as complete (#263): where the result came from.
+	if (w.kind === "pr-checks" && res.via === "actions") {
+		const hidden = Number(res.hidden ?? 0);
+		lines.push(
+			`Fuente: jobs de Actions + estado agregado de GitHub${hidden > 0 ? `; ${hidden} ${hidden === 1 ? "check no visible" : "checks no visibles"} con este token` : ""}`,
+		);
+	}
 	const url = link(res.url);
 	if (url) lines.push(`Enlace: ${url}`);
 	const list =

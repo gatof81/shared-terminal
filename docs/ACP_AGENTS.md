@@ -1014,9 +1014,22 @@ only in an `active` project with the server not stopped (5C, below).
   and set no project to `server` — the owner chooses. **Limitation (#1065):** in a PRIVATE repo such a token cannot read check runs —
   GitHub answers the PR with `FORBIDDEN` on each `statusCheckRollup.contexts.nodes.<n>` (null node).
   That is not a refused token: the project stays `ok`, `pr-merged`/`run`/`deploy`/`task-deps` are
-  read and delivered, and a `pr-checks` wait stays open with `read_error = checks-unreadable`
-  (`observed: {unreadable: N}`) — never met or failed on the visible part; a PR closed unmerged still
-  ends it `closed`, a merged one does not. Every GraphQL error is logged (type, path, message through
+  read and delivered, and «checks» are read another way (#263, `evaluateHiddenChecks`): the visible
+  contexts are the head's Actions jobs (`actions/runs?head_sha=<head>` → each run's
+  `jobs?filter=latest`, so a re-run is its latest attempt; app = GitHub Actions; links built from the
+  ids) plus the `StatusContext`s that do arrive; hidden nodes no job explains are `hidden`; the
+  rollup's aggregate `statusCheckRollup.state` (readable even when the nodes are not; `contexts.totalCount`
+  too) is the authority on the set: PENDING/EXPECTED/none ⇒ open; SUCCESS ⇒ `success` only if the
+  visible evaluation finds nothing pending or failed and every required check of the base is visible
+  by name or the missing ones fit in `hidden` (more missing ⇒ open: one did not start); FAILURE/ERROR ⇒
+  `failure` with what visibly failed, or «falló un check que este token no puede ver»
+  (`hiddenFailure`, `failed` unknown) when nothing visible failed and something is hidden; visible and
+  aggregate in contradiction ⇒ open with `read_error = checks-contradiction`, never decided; nothing
+  visible at all ⇒ SUCCESS read twice on the same head. The result carries `via: "actions"`, `hidden`,
+  and the delivery says so («Fuente: jobs de Actions + estado agregado de GitHub; N checks no
+  visibles»). A 401/403 on Actions (or the base's protection) leaves the wait open with
+  `read_error = checks-unreadable` and `observed.missing` (`Actions: read`) — never the project. A PR
+  closed unmerged still ends it `closed`; the semantics of `st wait pr <n> checks` do not change. Every GraphQL error is logged (type, path, message through
   `externalText`). Any other `FORBIDDEN`, or the repo `NOT_FOUND`, is still `unreadable/rejected`.
 - **Declare** (an agent session, while a message of it runs — `409 execution-ended`; the agent's live
   project must have a repo — `409 no-repo`; a `deploy` needs the project's deploy source — `409
