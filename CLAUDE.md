@@ -100,6 +100,8 @@ Each one breaks silently; the pointer has the why.
 - A new WebSocket route goes on `WS_PATH_PREFIXES` (`wsUpgrade.ts`) with a case in `wsUpgrade.test.ts`, or it is a 404 in production — ARCHITECTURE → Auth.
 - `assertCanObserve` (read) and `assertCanOperate` (write) stay separate primitives — ARCHITECTURE → Auth.
 - Teardown is fail-closed: only Docker's own 404 (304 on stop) means "already done"; a hard delete never drops the row after a failed purge — ARCHITECTURE → Delete semantics.
+- Every ACP write goes through `AcpAgents` (`acp/agents.ts`): its in-process events are what makes `/ws/acp`, push and the claim's wake-up complete; a write around it is invisible to all three — ARCHITECTURE → ACP agents: implementation.
+- Why a message waits (`acp/waitReason.ts`) mirrors the claim's conditions: a change to one is a change to both (`queue.sqlite.test.ts` compares them) — same.
 - Agent text passes through `redactSecrets` before it is stored or shown (ACP_AGENTS §4d); content from outside (GitHub) through `externalText` (ACP_AGENTS §4h).
 - DOM is built with `textContent` (`ui.ts` builders, `el()`), never `innerHTML` — ARCHITECTURE → Workspace Explorer.
 - A backend deploy, and any change that could lose data, sessions, repos, backups or secrets, needs the owner's explicit GO.

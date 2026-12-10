@@ -143,6 +143,8 @@ questions, login, recovery) is [ACP_AGENTS.md](./ACP_AGENTS.md); this is how the
 
 `ACP_TEST_RUNTIME=1` installs `acp-runtime/test-agent.mjs` as runtime `st-test-agent`: a deterministic ACP agent (no model, no credentials) that acts only through `st`, used by `experiments/acp-agents/acp-acceptance.mjs` (API, any deployment) and `acp-ui-check.mjs` (browser, desktop + mobile).
 
+Live: live changes over `/ws/acp` (`acp/ws.ts`: every row written and every activity batch, pushed to the owner's sockets from AcpAgents' in-process events — complete because every write goes through it; the client reloads its page on (re)connect, nothing is replayed; `/ws/acp` is on `WS_PATH_PREFIXES`).
+
 Why one waits is `queue[].wait {reason, by?}` on `/agents` and the feeds, derived by the pure `acp/waitReason.ts` from what the claim judges (a change to the claim's conditions goes there too; `queue.sqlite.test.ts` compares the two).
 
 Tasks: the assignee of an epic/story controls its subtree like the root's coordinator, by the same SQL in the check and the write (`ctlSql`).
