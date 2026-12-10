@@ -4,53 +4,10 @@ Thanks for your interest in contributing! Here's how to get started.
 
 ## Development Setup
 
-### Prerequisites
-
-- Node.js 22+
-- Docker (with the daemon running)
-
-### 1. Clone the repo
-
-```bash
-git clone https://github.com/gatof81/shared-terminal.git
-cd shared-terminal
-```
-
-### 2. Install dependencies
-
-```bash
-cd backend && npm install && cd ..
-cd frontend && npm install && cd ..
-```
-
-### 3. Set up environment
-
-```bash
-cp .env.example .env
-# Set DB_DIR / DB_PATH (docs/DEPLOYMENT.md) and a JWT secret
-```
-
-### 4. Build the session container image
-
-```bash
-docker build -t shared-terminal-session ./session-image   # dev host without sessions
-```
-
-On a host that already has sessions use `scripts/build-session-image.sh`
-instead: rebuilding the tag directly can delete images running sessions use
-(docs/DEPLOYMENT.md "Session image pins").
-
-### 5. Run in development mode
-
-```bash
-# Terminal 1 — Backend (auto-restarts on changes)
-cd backend && npm run dev
-
-# Terminal 2 — Frontend (Vite dev server with HMR)
-cd frontend && npx vite
-```
-
-Open [http://localhost:5173](http://localhost:5173) in your browser.
+Follow [docs/DEPLOYMENT.md → Quick Start (Development)](./docs/DEPLOYMENT.md#quick-start-development):
+Node.js 22+, Docker, the database directory, `.env`, the session image, and
+the dev servers (the backend needs its variables exported: `npm run dev` does
+not read `.env`). Open [http://localhost:5173](http://localhost:5173).
 
 ## Project Structure
 
@@ -78,9 +35,12 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 3. **Build and verify** before pushing:
 
    ```bash
-   cd backend && npm run build && cd ..
-   cd frontend && npm run build && cd ..
+   cd backend && npm run lint && npm run build && npm test && cd ..
+   cd frontend && npm run lint && npm run build && npm test && cd ..
    ```
+
+   CI runs the same (Biome, `tsc`, vitest) in both workspaces plus the
+   frontend's Playwright suite (`npm run test:e2e`); any failure blocks the merge.
 
 4. **Open a Pull Request** against `main` with a clear description of the change.
 
@@ -106,14 +66,14 @@ refactor: extract auth middleware
 
 - Use GitHub Issues
 - Include reproduction steps, expected vs. actual behavior
-- For security issues, email directly instead of opening a public issue
+- For security issues, contact the repository owner privately instead of opening a public issue
 
 ## Architecture Decisions
 
 - **Local SQLite**: one file on the backend's host (`backend/src/db.ts`)
 - **Docker containers over node-pty**: Isolation, reproducibility, resource limits
 - **tmux inside containers**: Persistent sessions that survive disconnects
-- **No frontend framework**: Keeps the bundle small (~300KB) and dependencies minimal
+- **No frontend framework**: vanilla TypeScript, few dependencies
 - **Cloudflare Pages for frontend**: CDN-backed, automatic HTTPS, zero server config
 
 ## License

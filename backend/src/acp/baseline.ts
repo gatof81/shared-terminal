@@ -80,6 +80,8 @@ interface MsgRow {
 	/** The run's result was a reply text at all. */
 	has_result: number;
 	requeued_note: number;
+	/** v47: a wait's result delivered to the agent (from `system`), counted by the budget trigger. */
+	wait_id: number | null;
 }
 
 // Words of an acknowledgement, matched on the lower-cased (ASCII) one-line
@@ -269,7 +271,8 @@ export function computeBaseline(db: DatabaseSync, opts: BaselineOptions = {}): B
 				m.cancelled_at, m.reviewed_at, m.recovery_of, m.task_id, m.project_id AS project, m.usage_json,
 				${ONE_LINE} AS one_line, ${ACK_SQL} AS ack,
 				(m.result_text IS NOT NULL AND trim(m.result_text) != '') AS has_result,
-				(m.note IS 'requeued by owner') AS requeued_note
+				(m.note IS 'requeued by owner') AS requeued_note,
+				${cols.has("wait_id") ? "m.wait_id" : "NULL"} AS wait_id
 			 FROM agent_messages m ORDER BY m.id`,
 		)
 		.all() as unknown as MsgRow[];
@@ -285,13 +288,19 @@ export function computeBaseline(db: DatabaseSync, opts: BaselineOptions = {}): B
 	const untilMs = opts.until ? ms(opts.until, "--until") : nowMs;
 	const inRange = (t: number) => t >= sinceMs && t <= untilMs;
 
+	// v45 nests up to four levels and keeps each row's root in `root_id`;
+	// before it a task had at most a parent, which was the root.
+	const hasRootId =
+		db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'root_id'").all().length > 0;
 	const tasks = db
 		.prepare(
-			"SELECT id, parent_id, project_id, status, requests_used, budget_used, created_at FROM tasks",
+			`SELECT id, parent_id, ${hasRootId ? "COALESCE(root_id, id)" : "COALESCE(parent_id, id)"} AS root,
+				project_id, status, requests_used, budget_used, created_at FROM tasks`,
 		)
 		.all() as Array<{
 		id: number;
 		parent_id: number | null;
+		root: number;
 		project_id: string;
 		status: string;
 		requests_used: number;
@@ -299,20 +308,20 @@ export function computeBaseline(db: DatabaseSync, opts: BaselineOptions = {}): B
 		created_at: string;
 	}>;
 	const taskById = new Map(tasks.map((t) => [t.id, t]));
-	const rootOf = (id: number) => taskById.get(id)?.parent_id ?? id;
+	const rootOf = (id: number) => taskById.get(id)?.root ?? id;
 	const byId = new Map(msgs.map((m) => [m.id, m]));
 
 	// ── Consistency: the budget counters against the rows they count ──
-	// trg_task_request_counted counts an agent's request at INSERT, cancelled
-	// or not. A mismatch means rows were removed (a deleted topic) or the
-	// counter drifted: the count is then the counter's, not the rows'.
+	// trg_task_request_counted counts at INSERT, cancelled or not, an agent's
+	// request and (v47) a wait's result delivered from `system` (`wait_id`).
+	// A mismatch means rows were removed (a deleted topic) or the counter
+	// drifted: the count is then the counter's, not the rows'.
 	const reqRows = new Map<number, number>();
 	for (const m of msgs)
 		if (
 			m.task_id !== null &&
 			m.kind === "request" &&
-			m.from_id !== "owner" &&
-			m.from_id !== "system"
+			((m.from_id !== "owner" && m.from_id !== "system") || m.wait_id !== null)
 		)
 			reqRows.set(m.task_id, (reqRows.get(m.task_id) ?? 0) + 1);
 	let reqMismatch = 0;

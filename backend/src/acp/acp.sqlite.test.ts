@@ -9,8 +9,10 @@
  * idempotent sends, and what each feed shows.
  */
 
+import { readFileSync } from "node:fs";
 import type http from "node:http";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -347,6 +349,22 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 			["developer", "p-1"],
 			["solo", null],
 		]);
+	});
+
+	// The frontend reads /agents through its hand-written `AcpAgentInfo`
+	// (frontend/src/api.ts), and the e2e suite answers it from a mock: a field
+	// renamed or dropped here keeps every backend and e2e test green while the
+	// UI silently loses it (an unset `authRequired` hides «Conectar cuenta»).
+	// So the two lists are compared: a contract change updates both sides.
+	it("GET /agents answers exactly the fields the frontend's AcpAgentInfo declares", async () => {
+		const api = readFileSync(path.resolve(__dirname, "../../../frontend/src/api.ts"), "utf8");
+		const decl = /^export interface AcpAgentInfo \{\n([\s\S]*?)^\}/m.exec(api)?.[1];
+		expect(decl).toBeDefined();
+		const declared = [...(decl as string).matchAll(/^\t(\w+)\??:/gm)].map((m) => m[1]).sort();
+		const r = await call(owner, "GET", "/agents");
+		expect(r.status).toBe(200);
+		for (const a of r.body as Array<Record<string, unknown>>)
+			expect(Object.keys(a).sort()).toEqual(declared);
 	});
 
 	it("a person's message is direct unless posted in a project the agent is in", async () => {
@@ -6061,9 +6079,22 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			await until(() => acp.waitingClaims === loops.length);
 			for (let n = 0; n < 108; n++) {
 				const name = Object.keys(CAPS)[n % 3];
-				const id = queue(name, ...places[name][Math.floor(n / 3) % places[name].length]);
+				const [context, conversation_id] = places[name][Math.floor(n / 3) % places[name].length];
+				const id = queue(name, context, conversation_id);
 				ids.push(id);
-				const message = db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id);
+				// The event says what was written: queued. Never the row read back: this
+				// connection is not the backend's, whose worker thread runs a claim
+				// already sent to it in parallel with this loop — between the INSERT and
+				// a read here it may take the row, and that read would be a second
+				// `running` event of a message claimed once (#344).
+				const message = {
+					id,
+					owner_user_id: OWNER,
+					to_id: name,
+					state: "pending",
+					context,
+					conversation_id,
+				};
 				acp.emit(OWNER, { type: "message", message: message as unknown as MessageRowT });
 				// Bursts, with gaps that leave slots waiting.
 				if (n % 9 === 8) await new Promise((ok) => setTimeout(ok, 60));

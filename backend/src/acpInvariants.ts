@@ -117,6 +117,10 @@ const KEY = (m: string) =>
 // depth: the hierarchy is one level in 4B and several in 5E.
 const DESCS = `WITH RECURSIVE descs(anc, id) AS (SELECT id, id FROM tasks
 	UNION ALL SELECT d.anc, c.id FROM descs d JOIN tasks c ON c.parent_id = d.id)`;
+// What trg_task_request_counted counts (besides `kind = 'request'`): an
+// agent's request and, since v47, a wait's result delivered from `system`.
+const COUNTED = (m: string) =>
+	`(${m}.from_id NOT IN ('owner', 'system') OR ${m}.wait_id IS NOT NULL)`;
 // An agent's row for a message addressed to it.
 const AGENT_OF = (m: string) =>
 	`acp_agents a ON a.owner_user_id = ${m}.owner_user_id AND a.name = ${m}.to_id`;
@@ -411,7 +415,7 @@ function checks(t: Thresholds): Check[] {
 			what: "requests_used behind the agent requests recorded in the task: the task budget lets more through than it should",
 			sql: `SELECT t.id, t.requests_used AS counter, n.recorded, t.project_id AS project FROM tasks t
 				JOIN (SELECT owner_user_id, task_id, COUNT(*) AS recorded FROM agent_messages
-					WHERE task_id IS NOT NULL AND kind = 'request' AND from_id NOT IN ('owner', 'system')
+					WHERE task_id IS NOT NULL AND kind = 'request' AND ${COUNTED("agent_messages")}
 					GROUP BY owner_user_id, task_id) n ON n.owner_user_id = t.owner_user_id AND n.task_id = t.id
 				WHERE t.requests_used < n.recorded`,
 			ref: (r) => `t:${r.id}`,
@@ -423,7 +427,7 @@ function checks(t: Thresholds): Check[] {
 			sql: `${DESCS} SELECT t.id, t.budget_used AS counter, n.recorded, t.project_id AS project FROM tasks t
 				JOIN (SELECT d.anc AS root, COUNT(*) AS recorded
 					FROM descs d JOIN agent_messages m ON m.task_id = d.id
-					WHERE m.kind = 'request' AND m.from_id NOT IN ('owner', 'system')
+					WHERE m.kind = 'request' AND ${COUNTED("m")}
 					GROUP BY d.anc) n ON n.root = t.id
 				WHERE t.parent_id IS NULL AND t.budget_used < n.recorded`,
 			ref: (r) => `t:${r.id}`,
@@ -449,7 +453,7 @@ function checks(t: Thresholds): Check[] {
 			what: "a task's counter ahead of its recorded requests: legitimate when topics were deleted for good (their messages went, the spend stays)",
 			sql: `SELECT t.id, t.requests_used AS counter,
 					(SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = t.owner_user_id AND m.task_id = t.id
-						AND m.kind = 'request' AND m.from_id NOT IN ('owner', 'system')) AS recorded, t.project_id AS project
+						AND m.kind = 'request' AND ${COUNTED("m")}) AS recorded, t.project_id AS project
 				FROM tasks t WHERE t.requests_used > recorded`,
 			ref: (r) => `t:${r.id}`,
 		},

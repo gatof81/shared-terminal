@@ -1,6 +1,6 @@
 # ops/
 
-This folder holds the generic, tested building blocks of the VM100 deploy and activation scripts.
+This folder holds the generic, tested building blocks of the host's deploy and activation scripts.
 
 `lib/checks.sh` contains the checks those scripts depend on. Each one is a function with tests
 (`test/checks.test.sh`), and CI runs the tests and `shellcheck` on every PR that touches `ops/`.
@@ -14,12 +14,12 @@ Every function exists because an inline version of it was wrong during the proje
 
 ## The host-specific scripts are not in this repository
 
-The scripts that run on VM100 (`01-preflight` … `08-deactivate`, rollback notes, dist manifests)
-hard-code the deployment: paths, the public hostname, image and session ids, groups. They are
-versioned in a private git repository on the host, `/root/st-deploy-scripts-d1/` (root, 0700).
-That repository keeps:
+The scripts that run on the production host (`01-preflight` … `08-deactivate`, rollback notes, dist
+manifests) hard-code the deployment: paths, the public hostname, image and session ids, groups. They are
+versioned in a private git repository on the host (root, 0700); the real values (host, paths, network,
+backup window) live in its `host.conf`, never here. That repository keeps:
 
-- the exact scripts as executed in GO 1 and GO 2;
+- the exact scripts as executed in each release;
 - every later change, as its own commit;
 - `lib/checks.sh`, a copy of this repository's file, which the scripts source.
 
@@ -36,8 +36,7 @@ logic, it lands here first, with a test. The copy on the host is then updated fr
 2. It copies it to the NAS and compares the NAS's checksums with the local files.
 3. Only then it uploads `<name>.COMPLETE`. That marker is the publication: a directory without it
    is reported by `status`, never counted and never removed.
-4. The host keeps its newest backup (a recreation needs a manifest younger than 24 h) and drops an
-   older one only once it is published.
+4. The host keeps its newest backup and drops an older one only once it is published.
 5. NAS retention removes backups by name (`backup/retention.py`: 3 daily + the newest of the
    previous ISO week by default), and only in a run that has just published one.
 
@@ -48,7 +47,7 @@ holds every host-specific value; the script's header lists the keys.
 
 ## `st-ops/` — the restricted account that runs the deploy kit
 
-`st-ops/` lets an operator session run the host's deploy kit (`/root/st-deploy-kit`) over SSH without root, the
+`st-ops/` lets an operator session run the host's deploy kit (`<kit>`) over SSH without root, the
 docker group or another session's key; every writing step needs the owner's signature. See `st-ops/README.md`.
 
 ## Run the tests

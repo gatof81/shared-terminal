@@ -71,6 +71,39 @@ function seed(table: string, rows: Row[], file = source): void {
 		}
 	});
 }
+/**
+ * Changes one byte of `key` inside the b-tree page of the `table` index that
+ * holds it: the file still opens and its row counts are what they were, and
+ * only SQLite's integrity_check sees the index no longer match its table
+ * ("row N missing from index"). The damage a sha/size/count check cannot see.
+ */
+async function damageIndexKey(file: string, table: string, key: string): Promise<void> {
+	const { roots, pageSize } = withDb(file, (db) => ({
+		roots: (
+			db
+				.prepare("SELECT rootpage FROM sqlite_master WHERE type = 'index' AND tbl_name = ?")
+				.all(table) as Array<{
+				rootpage: number;
+			}>
+		).map((r) => r.rootpage),
+		pageSize: (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size,
+	}));
+	const bytes = await fs.readFile(file);
+	const page = roots
+		.map((root) => bytes.subarray((root - 1) * pageSize, root * pageSize))
+		.find((p) => p.includes(Buffer.from(key)));
+	if (!page) throw new Error(`${key} is in no index page of ${table}`);
+	const last = page.indexOf(Buffer.from(key)) + key.length - 1;
+	page[last] = (page[last]! + 1) & 255;
+	await fs.writeFile(file, bytes);
+	expect(withDb(file, (db) => db.prepare("PRAGMA integrity_check").all())).not.toEqual([
+		{ integrity_check: "ok" },
+	]);
+	expect(withDb(file, (db) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).all())).not.toEqual([
+		{ n: 0 },
+	]);
+}
+
 const all = (sql: string, file = target) =>
 	withDb(file, (db) =>
 		db
@@ -213,6 +246,13 @@ describe("runBackup", () => {
 			db.exec("INSERT INTO session_configs (session_id) VALUES ('nobody')");
 		});
 		await expect(runBackup(outDir)).rejects.toThrow(/foreign_key_check: 1 violation/);
+		expect(existsSync(path.join(outDir, "manifest.json"))).toBe(false);
+	});
+
+	it("a database whose index does not match its table fails the backup: no manifest", async () => {
+		seed("users", [{ id: "u-integrity", username: "integrity-probe" }]);
+		await damageIndexKey(source, "users", "integrity-probe");
+		await expect(runBackup(outDir)).rejects.toThrow(/integrity_check failed/);
 		expect(existsSync(path.join(outDir, "manifest.json"))).toBe(false);
 	});
 
@@ -765,6 +805,20 @@ describe("runRestore", () => {
 			m.tables.users = 2;
 		});
 		await noWrites(() => runRestore(outDir), /users: 1 row\(s\), the manifest says 2/);
+	});
+
+	it("a snapshot the manifest describes but SQLite finds damaged refuses before any write", async () => {
+		seed("users", [{ id: "u-integrity", username: "integrity-probe" }]);
+		await runBackup(outDir);
+		newHost();
+		const snapshot = path.join(outDir, "db.sqlite");
+		await damageIndexKey(snapshot, "users", "integrity-probe");
+		const bytes = await fs.readFile(snapshot);
+		await patchManifest((m) => {
+			m.database.sha256 = createHash("sha256").update(bytes).digest("hex");
+			m.database.bytes = bytes.length;
+		});
+		await noWrites(() => runRestore(outDir), /integrity_check failed/);
 	});
 
 	it("aborts before any write when the key can't decrypt a sampled secret — even with --force", async () => {

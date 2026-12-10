@@ -150,11 +150,6 @@ function noSessionOpen(): boolean {
 	return emptyState !== null && emptyState.style.display !== "none";
 }
 
-/** Resumen is on screen (the sidebar's row marks itself with the same rule, sessionCore.ts). */
-export function overviewShown(): boolean {
-	return where !== null;
-}
-
 function sync(): void {
 	const next: typeof where = !active
 		? null

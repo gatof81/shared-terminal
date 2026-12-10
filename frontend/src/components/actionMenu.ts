@@ -48,10 +48,12 @@ export interface ActionMenuOptions {
 	anchor?: HTMLElement;
 	/**
 	 * `"end"`: a menu of the anchor itself (a row's ⋯), not of a header —
-	 * wide, 240 px under it aligned to its right edge; on a phone, under it
-	 * across the screen (8 px from each side), above it when there is no
-	 * room below. `"start"`: the same for a button at the left of its row
-	 * (the composer's «Insertar plantilla»): 320 px from its left edge.
+	 * wide, 15rem (at most the viewport minus 16 px) under its row aligned
+	 * to the anchor's right edge; on a phone across the screen (8 px from
+	 * each side). Above the row when it does not fit below; moved to show
+	 * whole when it fits on neither side (see placeAtEnd). `"start"`: the
+	 * same for a button at the left of its row (the composer's «Insertar
+	 * plantilla»): 20rem from its left edge.
 	 */
 	anchorAlign?: "end" | "start";
 	/** A class of the card, for a menu whose rows look different (the composer's templates). */
@@ -122,6 +124,8 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 
 	if (opts.prelude) card.appendChild(opts.prelude);
 	let picked: string | null = null;
+	let overOpener = false;
+	const openedAt = performance.now();
 	let scroller: HTMLElement | null = null;
 	for (const item of opts.items) {
 		if (item.sepBefore) {
@@ -156,8 +160,22 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 		const hint = !enabled && item.reason ? item.reason : item.hint;
 		if (hint) b.appendChild(el("span", "actions-menu-item-hint", hint));
 		if (item.trailing) b.appendChild(item.trailing);
-		b.addEventListener("click", () => {
+		b.addEventListener("click", (e) => {
 			if (!enabled) return;
+			// A menu that had to open over its ⋯: the second tap of a double
+			// tap lands on an item there, never a choice. Only a pointer click
+			// on the ⋯'s own box right after opening (a keyboard one has detail 0).
+			if (overOpener && e.detail > 0 && performance.now() - openedAt < 600) {
+				const a = opts.anchor?.getBoundingClientRect();
+				if (
+					a &&
+					e.clientX >= a.left &&
+					e.clientX <= a.right &&
+					e.clientY >= a.top &&
+					e.clientY <= a.bottom
+				)
+					return;
+			}
 			picked = item.id;
 			dialog.close();
 		});
@@ -206,7 +224,7 @@ export function openActionMenu(opts: ActionMenuOptions): void {
 	const expands = opts.opener instanceof HTMLElement ? opts.opener : null;
 	const place = (): void => {
 		if (!anchor) return;
-		if (opts.anchorAlign) placeAtEnd(card, anchor, opts.anchorAlign);
+		if (opts.anchorAlign) overOpener = placeAtEnd(card, anchor, opts.anchorAlign);
 		else placeAnchored(card, anchor);
 	};
 	const vv = typeof window !== "undefined" ? window.visualViewport : null;
@@ -269,37 +287,71 @@ function placeAnchored(card: HTMLElement, anchor: HTMLElement): void {
 	s.maxHeight = `${Math.max(120, Math.round(vh - top - 16))}px`;
 }
 
-/** `anchorAlign` (see ActionMenuOptions): under the anchor, or above it with no room below. */
-function placeAtEnd(card: HTMLElement, anchor: HTMLElement, align: "end" | "start"): void {
+/** One rem in px now: the menu's width follows «Tamaño del texto» (TYP-8). */
+function rem(): number {
+	return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+}
+
+/**
+ * `anchorAlign` (see ActionMenuOptions). Under the row the anchor sits in,
+ * else above it; a menu that fits on neither side but in the viewport is
+ * moved to show whole — on a phone over the row but clear of its ⋯ when it
+ * can, on a wide screen beside its ⋯ when there is room; only one taller
+ * than the viewport scrolls inside, as tall as the viewport allows.
+ * Answers whether the menu ended up over the anchor.
+ */
+function placeAtEnd(card: HTMLElement, anchor: HTMLElement, align: "end" | "start"): boolean {
 	const s = card.style;
 	const box = anchor.getBoundingClientRect();
-	// Above or below the whole row the anchor sits in (a row's ⋯), never over it.
 	const row = (anchor.closest("li") ?? anchor).getBoundingClientRect();
 	const vh = window.visualViewport?.height ?? window.innerHeight;
+	const vw = window.innerWidth;
 	const phone = window.matchMedia?.(PHONE).matches ?? false;
+	let w = 0;
 	if (phone) {
 		s.left = "8px";
 		s.right = "8px";
 		s.width = "auto";
 	} else {
-		const w = align === "start" ? Math.min(320, window.innerWidth - 16) : 240;
+		w = Math.round(Math.min((align === "start" ? 20 : 15) * rem(), vw - 16));
 		const left = align === "start" ? box.left : box.right - w;
-		s.left = `${Math.round(Math.max(8, Math.min(left, window.innerWidth - w - 8)))}px`;
+		s.left = `${Math.round(Math.max(8, Math.min(left, vw - w - 8)))}px`;
 		s.width = `${w}px`;
 	}
-	const below = vh - row.bottom - 12;
-	const above = row.top - 12;
 	// Its whole height: not the one a previous placement's max-height cut
 	// (re-placed with that, it grew back over the row once the cap moved).
 	s.maxHeight = "none";
 	const h = card.offsetHeight;
-	if (h > below && above > below) {
-		// What does not fit scrolls inside; the bottom stays 4 px over the row.
-		const room = Math.max(0, Math.round(above - 4));
-		s.maxHeight = `${room}px`;
-		s.top = `${Math.round(row.top - 4 - Math.min(h, room))}px`;
-	} else {
-		s.maxHeight = `${Math.max(120, Math.round(below))}px`;
-		s.top = `${Math.round(row.bottom + 4)}px`;
+	const covers = (): boolean => {
+		const r = card.getBoundingClientRect();
+		return r.left < box.right && box.left < r.right && r.top < box.bottom && box.top < r.bottom;
+	};
+	// Under or above a box (the row, else the ⋯ alone), 4 px from it.
+	const beside = (b: DOMRect): boolean => {
+		if (h <= vh - b.bottom - 12) s.top = `${Math.round(b.bottom + 4)}px`;
+		else if (h <= b.top - 12) s.top = `${Math.round(b.top - 4 - h)}px`;
+		else return false;
+		return true;
+	};
+	if (beside(row)) return false;
+	if (h > vh - 16) {
+		// Taller than the viewport: the most it can show, the rest scrolls.
+		s.top = "8px";
+		s.maxHeight = `${Math.round(vh - 16)}px`;
+		return covers();
 	}
+	// Fits the viewport, not a side of the row: whole, over the row (MOB-9
+	// on a phone) but clear of the ⋯ that opened it when it can be.
+	if (phone) {
+		if (beside(box)) return false;
+		s.top = `${Math.round(Math.max(8, Math.min(row.bottom + 4, vh - 8 - h)))}px`;
+		return covers();
+	}
+	const before = box.left - 4 - w;
+	const after = box.right + 4;
+	if (align === "end" && before >= 8) s.left = `${Math.round(before)}px`;
+	else if (after + w <= vw - 8) s.left = `${Math.round(after)}px`;
+	else if (before >= 8) s.left = `${Math.round(before)}px`;
+	s.top = `${Math.round(Math.max(8, Math.min(box.top, vh - 8 - h)))}px`;
+	return covers();
 }

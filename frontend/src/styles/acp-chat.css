@@ -332,11 +332,6 @@
 	border: 1px solid var(--c-border-control);
 	border-radius: var(--radius-m);
 }
-/* No "+" (the individual chat, one agent): the field starts 12 px in. */
-.acp-chat-field.no-plus {
-	grid-template-columns: minmax(0, 1fr) auto;
-	padding-left: 12px;
-}
 .acp-chat-field:focus-within {
 	border-color: var(--c-accent);
 	box-shadow: 0 0 0 3px var(--c-accent-bg);

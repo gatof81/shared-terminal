@@ -121,10 +121,6 @@ export function openSearch(opener?: Element | null): void {
 	if (input.value.trim().length >= SEARCH_MIN) void run();
 }
 
-export function closeSearch(): void {
-	dialog?.close();
-}
-
 function scope(): { projectId: string | null; archived: boolean } {
 	return { projectId: projectSel.value || null, archived: archivedBox.checked };
 }
@@ -199,6 +195,7 @@ function build(): void {
 	root.append(backdrop, card);
 	document.body.append(root);
 	dialog = createDialog(root, {
+		history: true,
 		initialFocus: () => input,
 		onClose: () => {
 			gen++;

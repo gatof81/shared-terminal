@@ -1023,6 +1023,58 @@ describe("the reader (spec §4, §6)", () => {
 		expect(events.some((e) => e.type === "automation")).toBe(true);
 	});
 
+	it("#294: read_error is a fixed code, never an error's text; a token with CR/LF is never sent", async () => {
+		const { WaitReader } = await import("./externalWaits.js");
+		const { logger } = await import("../logger.js");
+		const TOKEN = "github_pat_secret_value_1234";
+		const warn = vi.spyOn(logger, "warn");
+		const logged = () => warn.mock.calls.map((c) => String(c[0])).join("\n");
+		const p = () =>
+			db.prepare("SELECT read_state, read_reason FROM projects WHERE project_id = 'p-1'").get();
+		try {
+			running("dev");
+			const id = (await declare("dev", "run", "93")).body.id;
+			// An error whose message quotes what was sent: never on the row, never in the log.
+			const leaky = (async () => {
+				throw new TypeError(`invalid header value "Bearer ${TOKEN}"`);
+			}) as unknown as typeof fetch;
+			await new WaitReader(acp, leaky).tick();
+			expect(row(id)).toMatchObject({ state: "open", read_error: "network" });
+			expect(logged()).not.toContain(TOKEN);
+			expect(logged()).toContain("[token]");
+			const status = (async () => new Response("{}", { status: 502 })) as unknown as typeof fetch;
+			await new WaitReader(acp, status).tick();
+			expect(row(id)).toMatchObject({ state: "open", read_error: "http-502" });
+			const notJson = (async () =>
+				new Response("<html>", { status: 200 })) as unknown as typeof fetch;
+			await new WaitReader(acp, notJson).tick();
+			expect(row(id)).toMatchObject({ state: "open", read_error: "bad-answer" });
+
+			// A stored value with a line break: fetch would throw quoting it. Not sent at all.
+			const BAD = "github_pat_abc\nX-Injected: 1";
+			const put = await call(OWNER, "PUT", "/projects/p-1/secrets/ST_GITHUB_TOKEN", { value: BAD });
+			expect(put.status, JSON.stringify(put.body)).toBe(200);
+			let sent = 0;
+			const realHeaders = (async (_u: string, init?: RequestInit) => {
+				sent++;
+				new Headers(init?.headers);
+				return new Response("{}", { status: 200 });
+			}) as unknown as typeof fetch;
+			await new WaitReader(acp, realHeaders).tick();
+			expect(sent).toBe(0);
+			expect(p()).toEqual({ read_state: "unreadable", read_reason: "rejected" });
+			const all = JSON.stringify([
+				db.prepare("SELECT read_error FROM external_waits").all(),
+				(await call("dev", "GET", "/waits")).body,
+				logged(),
+			]);
+			expect(all).not.toContain("github_pat_abc");
+		} finally {
+			warn.mockRestore();
+			await call(OWNER, "PUT", "/projects/p-1/secrets/ST_GITHUB_TOKEN", { value: TOKEN });
+		}
+	});
+
 	it("network trouble and low quota are `retrying` (no Pendientes row); the API base comes from the config", async () => {
 		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
 		const cfg = waitConfigFromEnv({
@@ -1060,7 +1112,7 @@ describe("the reader (spec §4, §6)", () => {
 		const p = () =>
 			db.prepare("SELECT read_state, read_reason FROM projects WHERE project_id = 'p-1'").get();
 		expect(p()).toEqual({ read_state: "retrying", read_reason: "network" });
-		expect(row(id)).toMatchObject({ state: "open", read_error: "fetch failed" });
+		expect(row(id)).toMatchObject({ state: "open", read_error: "network" });
 		mode = "quota";
 		await r.tick();
 		expect(p()).toEqual({ read_state: "retrying", read_reason: "quota" });

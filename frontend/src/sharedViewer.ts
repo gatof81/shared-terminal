@@ -463,6 +463,7 @@ export function openImageViewer(
 
 	document.body.append(root);
 	const dialog = createDialog(root, {
+		history: true,
 		initialFocus: () => card.querySelector<HTMLElement>(".modal-close"),
 		onClose: () => {
 			token++;
@@ -509,6 +510,7 @@ export function openTextViewer(ref: SharedRef, opener: HTMLElement | null): void
 	let live = true;
 	document.body.append(root);
 	const dialog = createDialog(root, {
+		history: true,
 		initialFocus: () => card.querySelector<HTMLElement>(".modal-close"),
 		onClose: () => {
 			live = false;

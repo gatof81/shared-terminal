@@ -1,9 +1,11 @@
-# ops/st-ops — operar el kit de deploy de VM100 sin root general
+# ops/st-ops — operar el kit de deploy del host sin root general
 
-Estado: **instalado en VM100 (desde R14, 2026-11-20); aprobación por Chat desde 2026-11-23.** Reemplaza el pipeline propio de #517 (`ops/vm100/`, que
-queda abierto como referencia de seguridad): `st-ops` ya no construye, no hace backup ni reinicia; **solo valida,
-registra y llama a los scripts fijos del kit** instalado en `/root/st-deploy-kit` (privado del host, no está en
-este repo).
+`st-ops` no construye, no hace backup ni reinicia: **solo valida, registra y llama a los scripts fijos del kit**
+de deploy instalado en el host (`<kit>`: privado del host, no está en este repo).
+
+Los valores de la instalación real — nombre del host, ruta del kit (`<kit>`) y de sus LOG (`<log-root>`), subred de
+`sessions-net` (`<sessions-subnet>`), ventana del backup nocturno (`<backup-window>`), el agente operador — no están en
+este repo: viven en el `host.conf` del kit privado.
 
 ## Modelo
 
@@ -11,7 +13,7 @@ este repo).
 operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TTY ni forwarding, ExposeAuthInfo)
                           └─▶ st-ops-dispatch   (como st-ops: ≤ 4 palabras [A-Za-z0-9._:-], huella de la clave)
                                └─▶ sudo -n st-ops-root <huella> <palabras>   (única línea de sudoers)
-                                    └─▶ verbo ─▶ /root/st-deploy-kit/bin/0N-*.sh (argv por elementos, nunca un shell)
+                                    └─▶ verbo ─▶ <kit>/bin/0N-*.sh (argv por elementos, nunca un shell)
 ```
 
 | Pieza | Propiedad |
@@ -57,22 +59,21 @@ tal cual en `rNN.conf`: primero las claves de los datos de la release (las de r3
 `PINS_STALE`, `PINS_EXCEPTIONS_SHA256`, en ese orden), después el resto como comentarios (`# KIT_HEAD=…`,
 `# LOCAL_BACKUPS=…`), que son para el operador y ningún parser de datos lee. Un dato que no se pudo leer sale
 `CLAVE=unknown` (o `# CLAVE=unknown`) con el motivo en stderr (`release-data: CLAVE: …`), y cualquiera de los dos
-grupos deja el verbo en exit 1; nunca se completa ni se adivina. Cada método es el del kit (`a48f511`, respuesta de
-A en [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282)), con menos permiso donde
+grupos deja el verbo en exit 1; nunca se completa ni se adivina. Cada método es el del kit (respuesta de quien lo mantiene en [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282)), con menos permiso donde
 da lo mismo.
 
-Del `host.conf` del kit (`/root/st-deploy-kit/host.conf`) se leen `ST_DIR` y `APP_CONTAINER`, como `st-ops.conf`:
+Del `host.conf` del kit (`<kit>/host.conf`) se leen `ST_DIR` y `APP_CONTAINER`, como `st-ops.conf`:
 por regex, nunca con `source`, y solo valores simples (ruta absoluta; nombre de contenedor).
 
-| Clave | Cómo se obtiene | Confirmado por A |
+| Clave | Cómo se obtiene | Confirmado por quien mantiene el kit |
 | --- | --- | --- |
-| `KIT_HEAD` | `git rev-parse HEAD` de `/root/st-deploy-kit` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `KIT_HEAD` | `git rev-parse HEAD` de `<kit>` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `FROM_IMAGE` | `docker inspect APP_CONTAINER` → `.Image` (y que esté corriendo) | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | `<LOG>/new-image-dist-all.txt` del último pedido `closed done` (el LOG que st-ops registró en su `log`): ruta, líneas, sha256. Cuenta el `closed` ya escrito: `release-data` no hace `settle`, así que un pedido cuya aceptación terminó pero que nadie consultó después todavía no cuenta — correr `status` (o `result <id>`) antes | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `P_DIST_MATCHES_RUNNING` | `yes`/`no`: `cd /app && find dist -type f \| LC_ALL=C sort \| xargs sha256sum` (el comando de 04 y 01) sobre la raíz del contenedor en `/proc/<pid>/root`, sin exec, comparado byte a byte con ese archivo | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
-| `FROM` | `git rev-parse HEAD` de `ST_DIR` (`-c safe.directory=…`), solo si `HEAD` es el `target` de ese pedido `closed done` y `P_DIST_MATCHES_RUNNING=yes`: eso prueba qué corre. Sin `git status`: en VM100 el 04 del kit deja `.git/index` de root 0600 y el dueño no lo puede leer | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `FROM` | `git rev-parse HEAD` de `ST_DIR` (`-c safe.directory=…`), solo si `HEAD` es el `target` de ese pedido `closed done` y `P_DIST_MATCHES_RUNNING=yes`: eso prueba qué corre. Sin `git status`: en el host el 04 del kit deja `.git/index` de root 0600 y el dueño no lo puede leer | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `LEDGER_VERSION` | `max(version)` de `schema_migrations` por el backend que corre (ve el WAL): `docker exec <app> node -e …` con `node:sqlite` en `readOnly`, solo `.all()`, sin PRAGMA (el kit usa el `dbQuery` del backend, una conexión que escribe: misma respuesta). Como 01, exige máximo == cantidad de filas | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
-| `DB_BYTES`, `DB_WAL_BYTES` | `stat` de `docker exec <app> printenv DB_PATH` (misma ruta dentro y fuera en este host) y su `-wal`. Nunca el `Env` de `docker inspect`: trae secretos | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
+| `DB_BYTES`, `DB_WAL_BYTES` | `stat` de `docker exec <app> printenv DB_PATH` (misma ruta dentro y fuera del contenedor) y su `-wal`. Nunca el `Env` de `docker inspect`: trae secretos | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | `docker exec <app> node dist/imagePinsCli.js status` = `npm run images:pins -- status` (el gate, solo lectura, con el modo nombrado: nunca `pin` ni `prune`); armado como `pins_summary` del kit: `PINS_STALE` = los 12 primeros caracteres del `containerId` de cada excepción obsoleta, ordenados, o `none`. NO-GO es un dato | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `PINS_EXCEPTIONS_SHA256` | sha256 de `$WR/.st-image-pins/exceptions.json` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
 | `WORKSPACE_ROOT_FREE_BYTES`, `WORKSPACE_ROOT_SIZE_BYTES` | `df` de `$WR` = origen del montaje del contenedor en `/var/shared-terminal/workspaces` | sí, [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282) |
@@ -83,7 +84,7 @@ Solo lectura: no escribe en `/var/lib/st-ops` (lee el `closed` de cada pedido ta
 pedidos, no cambia contenedores ni imágenes, no construye nada (`db:migrate-check` no está). Docker: un `inspect`
 del contenedor y tres `exec` fijos (`printenv DB_PATH`, el gate, el ledger). git en `ST_DIR`: sin locks opcionales
 (un solo comando, `rev-parse HEAD`, que no lee el índice), sin configuración de sistema ni global, `core.fsmonitor=false`, entorno limpio
-(`env -i`), y **con el uid/gid del dueño de `ST_DIR`** (`setpriv --reuid --regid --clear-groups`; en VM100 es el usuario
+(`env -i`), y **con el uid/gid del dueño de `ST_DIR`** (`setpriv --reuid --regid --clear-groups`; es el usuario
 del host): lo que su `.git/config` pueda ejecutar corre con sus privilegios, nunca como root. `ST_DIR`, `.git` y
 `.git/config` no son enlaces y tienen el mismo dueño; si ese dueño es root, además nadie más puede escribirlos. Sin
 `setpriv`, o si no logra bajar, `FROM=unknown`: nunca se cae a correr git como root.
@@ -110,7 +111,7 @@ sudoedit /etc/st-ops/github-token     # una sola línea: el token (fine-grained,
 
 ### Lo que se verifica antes de cada paso (preflight, approve, step y verify)
 
-1. `git -C /root/st-deploy-kit rev-parse HEAD` == `kit-head` del pedido (la ruta es una constante de `st-ops-root`).
+1. `git -C <kit> rev-parse HEAD` == `kit-head` del pedido (la ruta es una constante de `st-ops-root`).
 2. sha256 de los datos guardados == `release-conf-sha256` del pedido; y, una vez que preflight los congeló, también
    `<LOG>/release.conf` y que `<LOG>/run.conf` diga `KIT_HEAD=<kit-head>` y `RELEASE_CONF_SHA256=<el del pedido>`.
 3. Orden, un solo uso y aprobación: `approve` se consume una vez; cada paso corre a lo sumo una vez (`mkdir`
@@ -123,7 +124,7 @@ sudoedit /etc/st-ops/github-token     # una sola línea: el token (fine-grained,
 
 ### La aprobación del owner (decisión del owner, 2026-11-23)
 
-VM100 y la app tienen un solo usuario: la aprobación es un mensaje de Chat del owner, no una firma. `approve <id>
+El host y la app tienen un solo usuario: la aprobación es un mensaje de Chat del owner, no una firma. `approve <id>
 <mensaje>` pide al kit `bin/owner-approval.sh <mensaje> <agente> <código>` (solo lectura, una SELECT; el texto se
 compara dentro de la base y nunca se lee ni se imprime) y acepta solo rc 0, última línea `RESULT owner-approval OK rc=0` y
 exactamente una línea de cada una de: `MESSAGE_ID=<mensaje>`, `FROM=owner`, `TO=<agente de la identidad>`,
@@ -138,7 +139,7 @@ owner (`routes/acp.ts`); el `st send` de un agente queda con el nombre del agent
 reservado. El código nombra la release y el commit exacto: un "OK" para R16 no aprueba otra cosa, y uno escrito antes
 del `propose` no aprueba nada.
 
-El `LOG` de preflight se acepta solo si es `/root/st-deploy-r<RELEASE>-<sha7 del TARGET>-<UTC>`, un directorio (no un
+El `LOG` de preflight se acepta solo si es `<log-root>/st-deploy-r<RELEASE>-<sha7 del TARGET>-<UTC>`, un directorio (no un
 enlace) de root, y contiene los datos y el kit del pedido; si no, el pedido se cierra.
 
 ## El pedido
@@ -146,20 +147,20 @@ enlace) de root, y contiene los datos y el kit del pedido; si no, el pedido se c
 ```
 st-ops kit request v1
 id: 20261119T120000Z-0123456789ab
-host: vm100
-requested-by: qa
+host: <host>
+requested-by: <operador>
 release: r13
 release-conf-sha256: <sha256 de los datos>
 from: <sha40>
 target: <sha40>
-kit-head: <commit de /root/st-deploy-kit>
+kit-head: <commit de <kit>>
 compare: https://github.com/gatof81/shared-terminal/compare/<from>...<target>
 commits (first-parent, N):
   <sha7> <asunto, solo imprimibles>
 ci:
   ci: run <id> of .github/workflows/ci.yml: completed/success
   ci: ok <cada check requerido> (completed/success)
-runs-as: root (kit /root/st-deploy-kit at kit-head: preflight backup offhost rollback-proof deploy verify acceptance)
+runs-as: root (kit <kit> at kit-head: preflight backup offhost rollback-proof deploy verify acceptance)
 release-conf:
   <los datos, línea por línea>
 approval-valid-for: 86400s
@@ -181,7 +182,7 @@ operador: ssh st-ops approve <id> <msg del owner> ; ssh st-ops step <id> backup 
 
 ## Un deploy, paso a paso
 
-Flujo del owner desde 2026-11-23 (reemplaza al de R14 con firma). El operador es un agente ACP (hoy @qa); `<msg>`
+Flujo del owner desde 2026-11-23 (reemplaza al de R14 con firma). El operador es un agente ACP; `<msg>`
 es el id del mensaje en el que el operador está trabajando **en ese momento**. Solo `preflight` y `deploy` aceptan
 `<msg>` (`STEP_EXCLUDABLE`: son los únicos pasos con gate de operaciones); con cualquier otro paso es `ERROR usage`
 sin consumir nada. Mientras el operador trabaja nadie le escribe: un mensaje nuevo para él es una operación abierta
@@ -207,7 +208,7 @@ y el gate da BUSY.
 
 **BUSY** no cambió nada: se repite el mismo paso, con a lo sumo **3 intentos por paso** (contando todos los
 mensajes) y 5 minutos entre intentos; después el operador se detiene e informa (por ejemplo durante la ventana
-del backup nocturno, 08:00–09:00 UTC). El gate del deploy corre dentro de la unidad desacoplada, así que su BUSY
+del backup nocturno, `<backup-window>`). El gate del deploy corre dentro de la unidad desacoplada, así que su BUSY
 aparece recién en `result` (paso 4, `chain: stopped: deploy BUSY`): el operador relanza `step <id> deploy <msg del
 mensaje actual>`, que arranca otra cadena, y termina el turno. **FAIL** cierra el camino: el operador no sigue e informa con la
 salida. **Si el operador se interrumpe** a mitad de un mensaje, no se reenvía ese mensaje: se le pide `result <id>`
@@ -221,10 +222,10 @@ cierra con `cancel <id>`: no deshace nada y deja proponer el siguiente.
    `authorized_keys` e `identities` quedan vacíos (y nunca se sobrescriben), y `st-ops.conf` nace con
    `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result` y `cancel`.
    El owner añade la clave pública del operador (generada dentro de su sesión; la privada no sale):
-   - `/etc/st-ops/authorized_keys`: `restrict,from="172.20.0.0/16" ssh-ed25519 AAAA… st-ops@qa`
-   - `/etc/st-ops/identities`: `qa SHA256:… qa`
+   - `/etc/st-ops/authorized_keys`: `restrict,from="<sessions-subnet>" ssh-ed25519 AAAA… st-ops@<operador>`
+   - `/etc/st-ops/identities`: `<operador> SHA256:… <operador>`
 2. **Escritura**, tras probar la etapa 1: `WRITE_VERBS=on` en `/etc/st-ops/st-ops.conf`. La identidad del operador
-   tiene que nombrar su agente (`qa SHA256:… qa`): la aprobación es un mensaje del owner a ESE agente. El kit
+   tiene que nombrar su agente (`<operador> SHA256:… <operador>`): la aprobación es un mensaje del owner a ESE agente. El kit
    instalado tiene que traer `bin/owner-approval.sh`.
 
 **Desde la firma (antes del 2026-11-23):** reinstalar con `install.sh` (no toca `st-ops.conf` ni las claves; avisa
@@ -237,12 +238,12 @@ cierra con `cancel` y se propone de nuevo.
 
 ## Interfaz del kit
 
-Todo está en `lib/st-ops-lib.sh`, sección "The kit's interface". Los pasos corren como root desde `/root/st-deploy-kit`
+Todo está en `lib/st-ops-lib.sh`, sección "The kit's interface". Los pasos corren como root desde `<kit>`
 (`bash bin/0N-….sh`), con stdin `/dev/null`, `PATH` fijo y `LC_ALL=C`.
 
 | Paso | argv | Resultado |
 | --- | --- | --- |
-| preflight | `01-preflight.sh --release-file <requests/<id>/r<RELEASE>.conf> [--exclude-message <id>]` | `LOG=/root/st-deploy-r<RELEASE>-<sha7 TARGET>-<UTC>`; `release.conf` y `run.conf` (`KIT_HEAD=<sha40>`, `RELEASE_CONF_SHA256=<64 hex>`) |
+| preflight | `01-preflight.sh --release-file <requests/<id>/r<RELEASE>.conf> [--exclude-message <id>]` | `LOG=<log-root>/st-deploy-r<RELEASE>-<sha7 TARGET>-<UTC>`; `release.conf` y `run.conf` (`KIT_HEAD=<sha40>`, `RELEASE_CONF_SHA256=<64 hex>`) |
 | backup | `02-backup.sh <LOG>` | línea `RESULT` |
 | offhost | `02b-offhost.sh --detach <LOG>` | `<LOG>/02b-offhost.result` |
 | rollback-proof | `03-rollback-proof.sh <LOG>` | línea `RESULT` |
@@ -250,7 +251,7 @@ Todo está en `lib/st-ops-lib.sh`, sección "The kit's interface". Los pasos cor
 | verify | `05-verify.sh <LOG>` | línea `RESULT` |
 | acceptance | `06-acp-acceptance.sh <LOG>` | línea `RESULT` |
 
-Contrastado con la sesión A (kits 9fd4f01, 17dd041 y aa87577):
+Contrastado con el kit real (por quien lo mantiene):
 - Los argv de la tabla.
 - `--exclude-message` lo aceptan solo 01 y 04.
 - Formatos de `run.conf` y del nombre del LOG.
@@ -258,7 +259,7 @@ Contrastado con la sesión A (kits 9fd4f01, 17dd041 y aa87577):
 - `--detach` se puede relanzar sobre el mismo LOG solo si el `.result` anterior fue `RESULT=BUSY` (el viejo pasa a `.result.busy-<fecha>`).
 - No hay modo "solo validar datos": la validación completa ocurre en 01.
 
-`message-info.sh <id>` sigue el contrato revisado en 17dd041. A declaró en aa87577 una forma alternativa,
+`message-info.sh <id>` sigue el contrato revisado. Existe una forma alternativa declarada,
 `message-info.sh <id> <agente>`, con exit 0 solo para un mensaje `running` a ese agente existente; todavía no está revisada.
 
 ## Límites conocidos
@@ -266,7 +267,7 @@ Contrastado con la sesión A (kits 9fd4f01, 17dd041 y aa87577):
 - **El mensaje del owner es el único control que el operador no puede producir.** El operador escribe el código,
   puede mergearlo (actúa en GitHub como el owner) y redacta los datos y el resumen que el owner lee; el kit corre como
   root. Lo que el owner aprueba es el código `rNN-<sha7>`: release y commit exactos de `main` con CI verde. Quien
-  tenga el login del owner (o root en VM100) puede aprobar: con un solo usuario, es el mismo límite que antes tenía
+  tenga el login del owner (o root en el host) puede aprobar: con un solo usuario, es el mismo límite que antes tenía
   la clave de firma en su máquina.
 - Un pedido se aprueba antes de `expires` y sus pasos que escriben corren dentro de `approval-valid-for` desde la
   aprobación (`APPROVAL_TTL`). Un paso que murió sin registrar su resultado (`RUNNING`) bloquea nuevos pedidos
@@ -279,7 +280,7 @@ Contrastado con la sesión A (kits 9fd4f01, 17dd041 y aa87577):
 - La integridad del kit (repo limpio + `SHA256SUMS`) la verifica cada script del kit; st-ops solo ata el commit.
 - El kit no tiene un modo "solo validar datos": `propose` lee solo `RELEASE`, `FROM`, `TARGET` y `P_DIST_FILE`, y la
   validación completa de los datos ocurre en `preflight` (01). Un dato inválido cierra el pedido allí.
-- `from="172.20.0.0/16"` admite cualquier contenedor de `sessions-net`: identifica la clave, no la IP.
+- `from="<sessions-subnet>"` admite cualquier contenedor de `sessions-net`: identifica la clave, no la IP.
 
 ## Tests
 

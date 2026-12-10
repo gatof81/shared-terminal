@@ -383,7 +383,7 @@ export function navigateMetrics(r: MetricsRoute, opts: { replace?: boolean } = {
 	if (opts.replace) history.replaceState(history.state, "", url);
 	else {
 		historyNav = false;
-		history.pushState({ st: { n: depth() + 1 } }, "", url);
+		pushEntry(url);
 	}
 	for (const l of writeListeners) l();
 }
@@ -415,7 +415,7 @@ export function navigateOverview(): void {
 	if (isOverviewAddress()) return;
 	overviewFromHome = isHomeAddress();
 	historyNav = false;
-	history.pushState({ st: { n: depth() + 1 } }, "", bare() + OVERVIEW_HASH);
+	pushEntry(bare() + OVERVIEW_HASH);
 	for (const l of writeListeners) l();
 }
 
@@ -432,6 +432,42 @@ function isOurs(state: unknown): state is OurState {
 		"st" in state &&
 		typeof (state as OurState).st?.n === "number"
 	);
+}
+
+// ── Dialog entries (components/dialog.ts, `history: true`) ──────────────────
+//
+// A dialog that is a step of the person's history (Pendientes, Buscar, the
+// file viewer) sits on an entry of its own with the SAME address, marked
+// `layer: "dialog:<key>"`. Navigating from it («Tema ›», a search result)
+// must not stack the destination over that entry — Back from the
+// destination would land on the dialog's entry, i.e. the page it was opened
+// over with nothing open — so every push of this module takes its place
+// instead (a replace at the same depth: exactly what a push from the page
+// under it would have written).
+
+export const DIALOG_LAYER = "dialog:";
+
+/** The dialog key of the entry on screen, or null. */
+export function dialogLayerKey(state: unknown = history.state): string | null {
+	const l = (state as { layer?: unknown } | null)?.layer;
+	return typeof l === "string" && l.startsWith(DIALOG_LAYER) ? l : null;
+}
+
+// Dialog entries a navigation replaced: gone from the history, whatever
+// dialog.ts still holds for them (it must not swallow a Back that leaves
+// the destination thinking it consumed one).
+const replacedLayers = new Set<string>();
+
+export function wasDialogEntryReplaced(key: string): boolean {
+	return replacedLayers.has(key);
+}
+
+function pushEntry(url: string): void {
+	const key = dialogLayerKey();
+	if (key !== null) {
+		replacedLayers.add(key);
+		history.replaceState({ st: { n: depth() } }, "", url);
+	} else history.pushState({ st: { n: depth() + 1 } }, "", url);
 }
 
 /** Entries THIS page pushed since it loaded, as stored on the current entry. */
@@ -531,7 +567,7 @@ function write(hash: string, replace: boolean): void {
 		history.replaceState({ st: { n: depth() } }, "", url);
 	} else {
 		historyNav = false;
-		history.pushState({ st: { n: depth() + 1 } }, "", url);
+		pushEntry(url);
 	}
 	for (const l of writeListeners) l();
 }
@@ -546,11 +582,6 @@ let sessionAddress: ((route: Route) => string | null) | null = null;
  */
 export function mapSessionAddress(fn: ((route: Route) => string | null) | null): void {
 	sessionAddress = fn;
-}
-
-/** toolsView.ts: the session route a tools address applied is what is shown now. */
-export function setCurrentRoute(route: Route | null): void {
-	current = route;
 }
 
 // ── Project pages over the session ──────────────────────────────────────────
@@ -587,7 +618,7 @@ export function navigateProject(route: ProjectRoute, opts: { replace?: boolean }
 	else {
 		pushedFromHome = isHomeAddress();
 		historyNav = false;
-		history.pushState({ st: { n: depth() + 1 } }, "", url);
+		pushEntry(url);
 	}
 	for (const l of writeListeners) l();
 }
@@ -603,7 +634,7 @@ export function navigateProject(route: ProjectRoute, opts: { replace?: boolean }
  */
 export function pushHome(): void {
 	historyNav = false;
-	history.pushState({ st: { n: depth() + 1 } }, "", bare());
+	pushEntry(bare());
 	for (const l of writeListeners) l();
 }
 
@@ -631,7 +662,7 @@ export function lastPushFromHome(): boolean {
 export function pushSessionAddress(): void {
 	historyNav = false;
 	const url = bare() + (current === null ? "" : routeHash(current));
-	history.pushState({ st: { n: depth() + 1 } }, "", url);
+	pushEntry(url);
 	for (const l of writeListeners) l();
 }
 
