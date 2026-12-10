@@ -72,10 +72,13 @@ jobs:
               Node/Express backend on Proxmox behind a Cloudflare Tunnel.
             - Terminal-server product: each session spawns a Docker container,
               backend relays tmux over WebSocket to xterm.js in the browser.
-            - Persistence is Cloudflare D1: SQLite-flavored but REMOTE over
-              HTTP — every query is a network round-trip and there is no
-              local database file, so local-file/transaction assumptions
-              don't apply. JWT for auth. Invite-code onboarding.
+            - Persistence is ONE local SQLite file (`node:sqlite`, WAL,
+              `synchronous=FULL`, `foreign_keys=ON`) behind a single worker
+              thread with one connection (`backend/src/db.ts` → `dbWorker.ts`,
+              FIFO). Multi-row invariants live in single statements and
+              triggers, not in JS read-then-write; the process never opens the
+              db/-wal/-shm through `fs`; migrations are append-only. JWT for
+              auth. Invite-code onboarding.
             - Solo repo, no human reviewer — be direct. No praise. No emojis.
             - Threat model: (a) logged-in user trying to escape their container
               or reach another user's session; (b) unauthenticated attacker on
