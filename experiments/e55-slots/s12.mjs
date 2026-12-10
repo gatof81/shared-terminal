@@ -760,6 +760,42 @@ S.C5 = async () => {
 	kill(alive.map((p) => p.pid), "SIGTERM");
 };
 
+// C5t — #1097, @architect's check: a process NOT started by the agent (a terminal / exec in the worktree)
+// survives the work's close (only the adapter's descendants are ended) and clean reports it.
+S.C5t = async () => {
+	const W = await newWork(Z, `${P}-c5t`);
+	await msgDone((await send(Z, "servidor", { work: W })).id);
+	const d = `${WS}/.st/ctx/${W}`;
+	await execOut(SID[Z], `cd ${d} && (setsid sleep 900 >/dev/null 2>&1 &) ; sleep .3`);
+	// not an agent process (no ST_AGENT in its environment): found by its cwd in this worktree
+	const term = () =>
+		readdirSync("/proc")
+			.filter((x) => /^\d+$/.test(x))
+			.flatMap((x) => {
+				try {
+					const cwd = execFileSync("readlink", [`/proc/${x}/cwd`]).toString().trim();
+					const cmd = readFileSync(`/proc/${x}/cmdline`, "latin1").split("\0").join(" ").trim();
+					const f = readFileSync(`/proc/${x}/stat`, "latin1");
+					const g = f.slice(f.lastIndexOf(")") + 2).split(" ");
+					return cwd.endsWith(`/.st/ctx/${W}`) && /^sleep 900/.test(cmd) ? [{ pid: Number(x), ppid: Number(g[1]), pgid: Number(g[2]) }] : [];
+				} catch {
+					return [];
+				}
+			});
+	const srv = () => procs().filter((p) => p.agent === Z && /st-work-server/.test(p.cmd) && p.work === W);
+	check("a terminal-like process (exec, its own session) and the agent's server, both in the worktree", term().length === 1 && srv().length === 1, { term: term().map((p) => [p.pid, p.ppid, p.pgid]), srv: srv().map((p) => [p.pid, p.ppid, p.pgid]) });
+	const tc = term()[0]?.pid;
+	await api("POST", `/api/acp/works/${W}/close`);
+	const gone = await until(async () => (srv().length === 0 ? true : null), 60_000, 500);
+	check("after close: the agent's server is ended, the terminal process is NOT", !!gone && term().length === 1 && term()[0].pid === tc, { srv: srv().length, term: term().map((p) => p.pid) });
+	const cl = await api("POST", `/api/acp/works/${W}/clean`);
+	check("clean reports the terminal process (cleanup-pending, cwd en el trabajo)", cl.status === 409 && (cl.body?.reasons ?? []).some((x) => x.includes(String(tc)) && /cwd en el trabajo/.test(x)), ev(cl));
+	kill([tc], "SIGTERM");
+	await sleep(500);
+	const cl2 = await api("POST", `/api/acp/works/${W}/clean`);
+	check("ended by hand → clean goes through", cl2.status === 200, ev(cl2));
+};
+
 // C6 — a work on an agent whose workspace is no git repository.
 S.C6 = async () => {
 	const r = await api("POST", "/api/acp/works", { agent: X, id: `${P}-c6` });
@@ -953,6 +989,37 @@ S.D8 = async () => {
 	check("every message ended done (released and run again, never lost)", fin.every((m) => m?.state === "done"), fin.map((m) => `${m?.id}:${m?.state}:${m?.attempts}:${short(m?.note, 60)}`));
 };
 
+// D9 — #1092 (#344): a release / result retried after its answer was lost, once another slot claimed the
+// message: 409, one run. Runners frozen (SIGSTOP, loops alive) so the claims are ours; needs the PR's build.
+S.D9 = async () => {
+	const tok = runnerToken(AID[Z]);
+	const call = (path, slot, body) => raw("POST", `/api/acp/runner/${path}?slot=${slot}`, JSON.stringify(body), { authorization: `Bearer ${tok}` });
+	const rz = procs().filter((p) => p.agent === Z && p.kind === "runner");
+	kill(rz.map((r) => r.pid), "SIGSTOP");
+	await sleep(23_000);
+	const W = await newWork(Z, `${P}-d9`);
+	const M = await send(Z, "hola", { work: W });
+	const c1 = await call("claim", 1, { contract: 2 });
+	check("slot 1 claims M (attempt 1)", c1.status === 200 && c1.body.id === M.id && c1.body.attempts === 1, ev(c1));
+	const r1 = await call(`messages/${M.id}/release`, 1, { note: "lab", attempt: 1 });
+	check("slot 1 releases it (attempt 1) → pending", r1.status === 200 && row(M.id).state === "pending", ev(r1));
+	const c2 = await call("claim", 2, { contract: 2 });
+	check("slot 2 claims it (attempt 2)", c2.status === 200 && c2.body.id === M.id && c2.body.attempts === 2, ev(c2));
+	const r1b = await call(`messages/${M.id}/release`, 1, { note: "lab retry", attempt: 1 });
+	check("slot 1's release retried (lost answer) → 409, M stays running in slot 2", r1b.status === 409 && row(M.id).state === "running" && row(M.id).slot === 2, { r: ev(r1b), state: row(M.id).state, slot: row(M.id).slot });
+	const r0 = await call(`messages/${M.id}/release`, 2, { note: "lab" });
+	check("a release without attempt → 400", r0.status === 400, ev(r0));
+	const s1 = await call(`messages/${M.id}/result`, 1, { state: "done", text: "viejo", attempt: 1 });
+	check("a result of attempt 1 (stale) → 409, nothing closed", s1.status === 409 && row(M.id).state === "running", { r: ev(s1), state: row(M.id).state });
+	const s2 = await call(`messages/${M.id}/result`, 2, { state: "done", text: "bueno", attempt: 2 });
+	const m = row(M.id);
+	check("the result of attempt 2 → done with its text; one run (attempts 2)", s2.status === 200 && m.state === "done" && m.result_text === "bueno" && m.attempts === 2, { r: s2.status, state: m.state, text: m.result_text, attempts: m.attempts });
+	kill(rz.map((r) => r.pid), "SIGCONT");
+	await sleep(3000);
+	const after = await msgDone((await send(Z, "hola", { work: W })).id, 60_000);
+	check("runners resumed: the agent works normally", after?.state === "done", after?.state);
+};
+
 // ══ E · waitReason against the claim ════════════════════════════════════════
 
 // E1 — the slot a key is affine to has no runner: the key waits for it (how long, and what it is told).
@@ -978,6 +1045,29 @@ S.E1 = async () => {
 	void t;
 };
 
+// E1n — #1100's negative case: a LIVE slot (open session) whose claim connection is gone (runner frozen
+// with SIGSTOP: loop alive, no claim in flight) keeps its key — no other slot takes it, nothing relaunched.
+S.E1n = async () => {
+	const m0 = await msgDone((await send(X, "hola", { conv: C3 })).id);
+	const L = m0.slot;
+	const rn = procs().filter((p) => p.agent === X && p.kind === "runner" && p.slot === L);
+	check("the key's slot has one live runner", rn.length === 1, rn.map((r) => r.pid));
+	kill(rn.map((r) => r.pid), "SIGSTOP");
+	await sleep(23_000); // its long-poll claim ends (≤ 20 s): no claim in flight from now on
+	const smp = sampler(() => q("SELECT id FROM agent_messages WHERE to_id = ? AND conversation_id = ? AND id > ?", X, C3, m0.id).map((x) => x.id));
+	const n = await send(X, "hola", { conv: C3 });
+	await sleep(15_000);
+	const st = row(n.id);
+	const runners = procs().filter((p) => p.agent === X && p.kind === "runner" && p.slot === L);
+	check("15 s later: still pending (no other slot took the key)", st.state === "pending", { state: st.state, slot: st.slot });
+	check("…and no second runner was launched for that slot (the probe saw a live loop)", runners.length === 1 && runners[0].pid === rn[0].pid, runners.map((r) => r.pid));
+	kill(rn.map((r) => r.pid), "SIGCONT");
+	const nd = await msgDone(n.id, 60_000);
+	await smp.stop();
+	check("resumed: it runs in its own slot", nd?.state === "done" && nd.slot === L, { state: nd?.state, slot: nd?.slot, L });
+	note("what /agents said meanwhile", smp.reasons(n.id));
+};
+
 // E2 — after everything: nothing pending is left with its agent idle (a reason stuck after its condition went).
 S.E2 = async () => {
 	await sleep(5000);
@@ -989,7 +1079,7 @@ S.E2 = async () => {
 // ── Main ──────────────────────────────────────────────────────────────────
 async function main() {
 	await setup();
-	const order = ["A1", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "D1", "D3", "D4", "D5", "D6", "D7", "D8", "E1", "B10", "E2"];
+	const order = ["A1", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "C1", "C2", "C3", "C4", "C5", "C5t", "C6", "C7", "D1", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "E1", "E1n", "B10", "E2"];
 	for (const k of order) {
 		if (ONLY.length && !ONLY.includes(k)) continue;
 		SCEN = k;
