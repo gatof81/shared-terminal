@@ -3,7 +3,7 @@
 Status: always on. Code: `backend/src/projects/directory.ts`,
 `backend/src/routes/projects.ts`. Everything that happens inside a project is part of the ACP API
 (`/api/acp`): its topics (conversations) and the Archive of its old Project Chat
-([ACP_AGENTS.md §4–§4b](./ACP_AGENTS.md#4-individual-chat-and-project-chat)), tasks (§4c), project
+([ACP_AGENTS.md §4–§4b](./ACP_AGENTS.md#4-scope-direct-or-project)), tasks (§4c), project
 secrets (§4d), shared files and the library (§4e), search (§4f) and message templates scoped to it
 (§4g).
 

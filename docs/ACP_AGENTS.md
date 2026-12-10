@@ -1,4 +1,4 @@
-# ACP agents and Project Chat
+# ACP agents and projects
 
 > **Status:** implemented, always on. Tested with
 > Claude only (adapter `@agentclientprotocol/claude-agent-acp`). This page describes the code on `main`.
@@ -17,19 +17,17 @@
 - Inside the container, Shared Terminal's **runner** (`acp-runtime/runner.mjs`) is a direct
   [ACP](https://agentclientprotocol.com) client: JSON-RPC over the stdio of a provider **adapter**.
   No tmux, no terminal scraping.
-- All messages — person → agent and agent → agent, individual chat and Project Chat — go through
+- All messages — person → agent and agent → agent, in a project's topics or direct — go through
   **one durable message API** (`/api/acp`, table `agent_messages`).
 
 ```
 person (web) ──┐                                  ┌── runner ──ACP──▶ adapter ──▶ model
-               ├──▶ POST /api/acp/messages ──▶ DB ┤   (session container, one message at a time)
+               ├──▶ POST /api/acp/messages ──▶ DB ┤   (session container, one message per slot)
 agent (st send)┘      (stored before the 201)     └── results, replies, questions, activity
                                                         └──▶ /ws/acp ──▶ web
 ```
 
-**Traditional sessions** (no agent) are worked from their Terminal and have no Chat. The Composer —
-typing into a CLI in tmux from the Chat — and the Composer-based project conversation were
-**removed** on 2026-11-18; the read-only conversation capture, on 2026-11-22.
+**Traditional sessions** (no agent) are worked from their Terminal.
 
 ## 2. Runtime independent of the image
 
@@ -263,7 +261,7 @@ A cancelled row that had an attempt keeps that attempt's `started_at`, and its `
 cancellation: the span between them is no duration.
 
 > **Provisional.** A background process meant to keep running (a dev server) is declared by the agent
-> writing `ST-PERSISTENT: <task id>` in its answer. It depends on the model writing that line, cannot
+> writing `ST-PERSISTENT: <task id> [description]` in its answer (the runner reads the id). It depends on the model writing that line, cannot
 > be revoked, and the process is not tracked after the message closes. Without it the message stays
 > `running` until the task ends (plus one check question after `BG_CHECK_MS`, 10 min). To be replaced
 > by a structured signal.
@@ -421,7 +419,7 @@ work's first message — never by the runner, which fails a message whose direct
 backend memory** (last 500 events per agent). It is the live view; history is the messages. A backend
 restart loses activity, never messages.
 
-## 4. Individual Chat and Project Chat
+## 4. Scope: direct or project
 
 A message's `project_id` is its **scope**:
 
@@ -430,18 +428,18 @@ A message's `project_id` is its **scope**:
 | Where | read-only, in the project's Archive: `#/projects/<pid>/archive/@<agent>` | read-only, in the project's Archive: `#/projects/<pid>/archive/project` (a project's topics live at `#/projects/<pid>/c/<cid>`) |
 | Shows | everything to or from that agent, any scope | only what was posted in that project |
 | Scope of a person's message | direct (`projectId` absent) | the project (`projectId`, the agent must be in it) |
-| Recipients | the agent | the `@mentions` at the start of the message, all of which must be agents of the project (one unknown name refuses the whole post); without them, the one agent mentioned or the project's only agent. The API receives one `POST` per recipient, each checked to be in the project |
 
-- The web UI posts only in a project's topics (§4b); messages with no topic stay readable in the
-  Archive, and the API still accepts a post without one.
+- The web UI posts only in a project's topics (§4b), whose recipients are the topic's «Para:»; the
+  individual chat and the Project Chat screens were removed (3B F5), and messages with no topic stay
+  readable in the Archive. The API still accepts a post without a topic.
 - An agent takes part in at most one project (`acp_agents.project_id`), chosen at creation or with
   `PATCH /api/acp/agents/:name {projectId}` (an explicit button in the UI). It keeps its session,
   context and history when it joins or leaves.
 - An agent **never chooses** scope: a request it sends takes the scope of the message it is working
-  on when the recipient is in that project, and is direct otherwise. A consult started in Project
-  Chat stays there; a private one stays private.
-- Projects themselves (`/api/projects`) only group agents and give
-  them Project Chat. Archiving a project makes its agents leave it.
+  on when the recipient is in that project, and is direct otherwise. A consult started in a project
+  stays in it; a private one stays private.
+- Projects themselves (`/api/projects`) only group agents and give them topics, tasks and shared
+  files. Archiving a project makes its agents leave it.
 - **Live:** `/ws/acp` pushes every message row, question and activity batch to the owner's browsers.
   The client loads a page over REST (`…/feed?before=` for older pages), applies pushed rows by id,
   reloads after a reconnect, and polls slowly only while the socket is down.
@@ -499,7 +497,7 @@ A conversation as the API shows it:
 | `{conversationId, to: "@a", body, clientId?}` | one row in the conversation (`project_id` = the conversation's project). Answer: the row (as before). |
 | `{conversationId, to: ["a", "b"], body, clientId}` | one row per recipient under one `clientId` (required). Answer: `{messages: [rows], replayed}`. |
 | `{conversationId, team: true, body, clientId}` | the project's agents **now** (who joins later does not get it), one row each, every row `team: 1` — for "→ Todo el equipo (N)". `to` must be absent. |
-| `{to, body, projectId?}` without `conversationId` | the Archive's paths the current UI uses (direct, or the old Project Chat): `conversation_id` NULL. They go away with the old UI. |
+| `{to, body, projectId?}` without `conversationId` | API only (the web UI always sends a topic): direct, or in the project's scope; `conversation_id` NULL, shown in the Archive. |
 
 Every recipient must be in the conversation's project (`400 not-in-project`); `projectId`, if sent too,
 must be the conversation's (`400 project-mismatch`); lists and `team` need a conversation
@@ -545,15 +543,17 @@ messages ended `done` with a result and `finished_at > read_at`.
 
 ```json
 { "count": 3,
-  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1},
+  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1, "automation": 0},
   "tasksAwaiting": [{"projectId": "…", "count": 1}],
   "action": { "questions": [question rows + conversation_id, project_id],
               "interrupted": [uncertain message rows without reviewed_at] },
   "results": [the person's messages done with a result, unseen, in live conversations of live projects],
-  "reports": [system recovery messages whose recovery_of is one of the interrupted] }
+  "reports": [system recovery messages whose recovery_of is one of the interrupted],
+  "automation": {held results, expired deploys, unreadable projects (§4h)} }
 ```
 
-`count` = questions + interrupted + tasks awaiting the person (the badge), from the real `totals`.
+`count` = questions + interrupted + tasks awaiting the person + `totals.automation` (held results and
+unreadable projects of §4h) — the badge, from the real `totals`.
 `tasksAwaiting`: per live project, its tasks in review with no reviewer (only the person can approve
 them). `results` is informative. Every project, and the Archive too (an interruption there is no less
 one: `conversation_id` null). Each list is a page of up to 200; `totals` are the real sizes.
@@ -615,10 +615,10 @@ runs one statement at a time); each verb is one of two kinds:
 
 With Web Push configured, `acp/push.ts` subscribes to the same in-process bus as `/ws/acp` and sends
 the person a notice for: a question that is `open`, a message that becomes `uncertain` (not reviewed),
-a goal (root task) that reaches `done`. Payload `{title, body, url, tag, kind}` — `url` is the app's hash
-route (the topic, the project, or the task); `kind` is `question`, `uncertain` or `goal` (the bell sweeper's
-is `session`). **Per device**: `POST /api/push/preferences {endpoint}` reads and `PATCH /api/push/preferences
-{endpoint, question?, uncertain?, goal?, session?}` changes (booleans, partial) the kinds THAT subscription
+a goal (root task) that reaches `done`, and an external wait that needs the person (§4h). Payload
+`{title, body, url, tag, kind}` — `url` is the app's hash route (the topic, the project, or the task);
+`kind` is `question`, `uncertain`, `goal` or `wait` (the bell sweeper's is `session`). **Per device**: `POST /api/push/preferences {endpoint}` reads and `PATCH /api/push/preferences
+{endpoint, question?, uncertain?, goal?, session?, wait?}` changes (booleans, partial) the kinds THAT subscription
 receives (`push_subscriptions.prefs`, v37; NULL = all on; 404 for an endpoint that is not the caller's;
 the endpoint goes in the body, never the URL). `sendToUser` skips a subscription that turned the kind off —
 the service worker does not filter, since a push that arrives and is not shown is a silent push. A device
@@ -846,8 +846,10 @@ An agent's request in a task is written only while the task is under its cap (`r
 the same statement, so concurrent sends cannot overshoot. The goal is the element's root
 (`root_id`), however deep the element. Past it: 409 `goal-budget` / `task-budget`
 (`task`, `goal`, `limit`, `used`), nothing written, one `budget-exhausted` event per limit. A request in
-a task spends these INSTEAD of the per-message round budget (`ACP_MAX_CHAIN`, which still rules
-requests in no task); depth (`ACP_MAX_DEPTH`) applies to both. Creating tasks spends nothing; replies
+a task is not checked against the per-message round budget (`ACP_MAX_CHAIN`), which checks only
+requests in no task — but counts every request under the root, task requests included, so a chain
+that spent its rounds inside tasks has none left outside them. That check is a read before the
+INSERT, not in it. Depth (`ACP_MAX_DEPTH`) applies to both. Creating tasks spends nothing; replies
 and the person's messages count nothing.
 
 ### Derived state (the board's reading contract, #794 third comment)
@@ -1253,27 +1255,12 @@ session.
 
 ## 8. Setup
 
-1. **Backend env** (`.env`; `docker-compose.yml` forwards the `ACP_*` variables):
-
-   | Variable | Default | |
-   | --- | --- | --- |
-   | `ACP_DEFAULT_RUNTIME` | `claude-acp-0.108.0` | adapter directory for new agents |
-   | `ACP_DEFAULT_MODEL` | `claude-sonnet-5-5` | model when the create request names none |
-   | `ACP_MESSAGE_MAX_BYTES` | `262144` | per-message cap |
-   | `ACP_MAX_DEPTH` | `6` | agent → agent nesting limit |
-   | `ACP_MAX_CHAIN` | `40` | agent → agent requests under one person's message |
-   | `ACP_GOAL_BUDGET` | `150` | agent → agent requests a goal starts with (§4c) |
-   | `ACP_TASK_BUDGET` | `40` | agent → agent requests one task allows (§4c) |
-   | `ACP_MAX_RUNNING` | `6` | messages running at once on this backend, all agents (each agent: `max_concurrency`) |
-   | `ACP_WORK_MIN_FREE_MB` | `20480` | free space an agent's workspace needs to create a work |
-   | `ACP_SHARED_QUOTA_MB` | `2048` | shared files per project (live rows, §4e) |
-   | `ACP_SHARED_RETAIN_DAYS` | `30` | how long `shared:collect` keeps a deleted row (and its file) |
-   | `ACP_SHARED_VIDEO_MAX_MB` | `95` | one shared mp4/webm/mov at most (§4e) |
-   | `ACP_SHARE_PER_MINUTE` | `30` | shares (`st share` and the person's uploads) per caller and minute |
-   | `ACP_TEST_RUNTIME` | unset | `1` installs the deterministic `st-test-agent` runtime |
-   | `ACP_RUNTIME_DIR` | `<WORKSPACE_ROOT>/.acp-runtime` | runtime directory (same path on host and backend) |
-   | `ACP_BACKEND_URL` | `http://st-backend:<PORT>` | how runners reach the backend over the sessions network |
-   | `ACP_WATCHDOG_MS` | `30000` | runner liveness check period |
+1. **Backend env.** Every `ACP_*` knob, with its default, is in `.env.example` → «ACP agents»
+   (the source of truth; `docker-compose.yml` forwards each of them). Three more are read by the
+   code but not forwarded by compose, so under compose they keep their defaults: `ACP_RUNTIME_DIR`
+   (`<WORKSPACE_ROOT>/.acp-runtime`, the same path on host and backend), `ACP_BACKEND_URL`
+   (`http://st-backend:<PORT>`, how runners reach the backend over the sessions network) and
+   `ACP_WATCHDOG_MS` (30000, the runner liveness check period).
 
 2. **Install an adapter** once per version:
 
@@ -1314,7 +1301,7 @@ session.
   until it ends or the session is restarted. Before an upgrade that raises the contract: nothing
   `running` and `heldBy` empty in `GET /agents`.
 - **Watchdog.** Every `ACP_WATCHDOG_MS`, each running agent's loop is checked through its processes
-  (no database call). Only a loop **proven dead** is relaunched; silence is never taken as death, a probe
+  (one Docker inspect by container name and one indexed read of the agent's running slots). Only a loop **proven dead** is relaunched; silence is never taken as death, a probe
   that cannot answer does nothing, and a runner alive without its loop is left alone (logged once). A
   runner that is alive but stuck is not detected.
 - **Adapter gone.** If the adapter exits mid-message, the message becomes `uncertain` and the runner
@@ -1336,7 +1323,7 @@ session.
   has, so the log's `prompt` line carries the message's `created_at`: a log whose last one names another
   is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`. A log
   with a line that does not parse is `uncertain`: the line is never skipped.
-- **Logs:** `/tmp/st-acp-runner.log` in the container; backend lines prefixed `[acp]`.
+- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container; backend lines prefixed `[acp]`.
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
@@ -1367,7 +1354,7 @@ session.
 - Claude is the only adapter tested. Codex, Pi, OpenCode and others are planned, not implemented.
 - The runner sets `bypassPermissions`: the container is the sandbox, the workspace is not protected
   from the agent ([SECURITY.md](./SECURITY.md#acp-agents)).
-- `ST-PERSISTENT` is provisional (§3).
+- `ST-PERSISTENT` is provisional (§3a).
 - Activity and the "needs login" state are in backend memory; after a backend restart a runner
   waiting for login reports it again within about a minute.
 - A runner that is alive but stuck is not restarted automatically.
