@@ -2588,10 +2588,17 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			const { note, open } = (req.body ?? {}) as { note?: unknown; open?: unknown };
+			const { note, open, attempt } = (req.body ?? {}) as {
+				note?: unknown;
+				open?: unknown;
+				attempt?: unknown;
+			};
+			if (!Number.isSafeInteger(attempt) || (attempt as number) < 1)
+				return void res.status(400).json({ error: "bad-attempt" });
 			const msg = await acp.release(
 				agent,
 				Number(req.params.id),
+				attempt as number,
 				// The runner's note may carry the adapter's error text (#892).
 				(await redactorFor(agent.owner_user_id))(String(note ?? "released")),
 				open === true,

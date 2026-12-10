@@ -1891,17 +1891,26 @@ export class AcpAgents {
 	 * session before, or none), the claim's mark is undone: affinity reads a
 	 * slot's latest started message as the session it holds, and this one would
 	 * hand the session really open there to another slot.
+	 *
+	 * `attempt`: the claim being undone (the row's `attempts` as that claim
+	 * returned it). `running` alone does not say whose run it is: the runner
+	 * retries a release whose answer it lost (`api()`), and by then the first
+	 * one may have put the message back and another slot claimed it — a retry
+	 * judged by state would take it from under that run, and a third claim would
+	 * execute it again while it still runs (#344). Every claim adds one to
+	 * `attempts`, so a later claim never matches.
 	 */
 	async release(
 		agent: AgentRow,
 		id: number,
+		attempt: number,
 		note: string,
 		open: boolean,
 	): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = 'pending', note = ?${open ? "" : ", slot = NULL, started_at = NULL"}
-			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
-			[note, id, agent.owner_user_id, agent.name],
+			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' AND attempts = ? RETURNING *`,
+			[note, id, agent.owner_user_id, agent.name, attempt],
 		);
 		return this.published(r.results[0]);
 	}

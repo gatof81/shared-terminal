@@ -913,9 +913,11 @@ function setForeignLogAside(msg) {
 
 // Back to pending. `open`: whether this slot has the message's session open —
 // the backend tells by it which session the slot holds (claim affinity).
+// `attempt`: which claim this undoes — a retry after a lost answer must not
+// release a later claim of the same message by another slot (#344).
 function releaseMessage(msg, note) {
 	const { ctx, conv } = sessionOf(msg);
-	return api("POST", `/runner/messages/${msg.id}/release`, { note, open: open?.key === keyOf(ctx, conv) });
+	return api("POST", `/runner/messages/${msg.id}/release`, { note, open: open?.key === keyOf(ctx, conv), attempt: msg.attempts });
 }
 
 // ── One message ───────────────────────────────────────────────────────────

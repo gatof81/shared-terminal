@@ -362,7 +362,7 @@ async function crossProject() {
 	check("N11 runner(a1) withdraw a PB question → refused", r.status >= 400, ev(r));
 	r = await runnerA("POST", `/api/acp/runner/messages/${q.id}/result`, { text: "intruso", stopReason: "end_turn" });
 	check("N11 runner(a1) settle a PB message → refused", r.status >= 400, ev(r));
-	r = await runnerA("POST", `/api/acp/runner/messages/${q.id}/release`, {});
+	r = await runnerA("POST", `/api/acp/runner/messages/${q.id}/release`, { attempt: q.attempts ?? 1 });
 	check("N11 runner(a1) release a PB message → refused", r.status >= 400, ev(r));
 	r = await runnerA("POST", `/api/acp/runner/messages/${q.id}/interrupted`, {});
 	check("N11 runner(a1) interrupt a PB message → refused", r.status >= 400, ev(r));
