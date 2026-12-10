@@ -117,6 +117,29 @@ test.describe("5C: delivery", () => {
 		expect(backend.automationWrites).toContainEqual({ review: 7 });
 	});
 
+	test("Pendientes: «Ir a Ajustes ›» of an unreadable project is a link (CMP-2, #327)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withDeliveries(backend);
+		const a = backend.automation.get(HZ)!;
+		a.read = {
+			state: "unreadable",
+			reason: "no-token",
+			since: "2026-10-31T09:02:00Z",
+			lastReadAt: null,
+		};
+		await app.login("alice", `#/projects/${HZ}`);
+		await page.locator("#inbox-btn").click();
+		const go = page.getByRole("dialog").getByRole("button", { name: /^Ir a Ajustes de / });
+		await expect(go).toHaveClass(/acp-inbox-link/);
+		if ((page.viewportSize()?.width ?? 0) <= 768)
+			expect((await go.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+		await go.click();
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
+	});
+
 	test("the topic: the result as Shared Terminal's note, from its structured field", async ({
 		app,
 		backend,

@@ -1430,8 +1430,10 @@ function unreadableItem(u: Unreadable): HTMLElement {
 			),
 		);
 		const acts = el("div", "acp-ib-acts");
-		const b = el("button", "btn sm", "Ir a Ajustes ›");
+		// Going somewhere is a link (CMP-2), the same one as «Abrir tablero ›».
+		const b = el("button", "acp-inbox-link", "Ir a Ajustes ›");
 		b.type = "button";
+		b.setAttribute("aria-label", `Ir a Ajustes de ${name}`);
 		b.addEventListener("click", () => {
 			dialog?.close();
 			navigateProject({ projectId: u.projectId, page: "settings" });
