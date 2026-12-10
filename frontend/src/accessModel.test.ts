@@ -80,14 +80,12 @@ describe("accessModel (#335, @designer #6555)", () => {
 		const rows = accessRows(a, true);
 		expect(accessCount(rows)).toEqual({ up: 6, total: 7, all: false });
 		expect(accessSummary(a, rows, NOW)).toEqual({
-			text: "Acceso a GitHub · 6 de 7 disponibles · Probado 14:02",
+			text: "6 de 7 disponibles · Probado 14:02",
 			tone: "warn",
 		});
 		expect(testedTime(at(9, 14, 2), NOW)).toBe("9 dic 14:02");
 		expect(accessSummary({ ...a, testing: true }, rows, NOW).text).toBe("Probando acceso…");
-		expect(accessSummary(access({ testedAt: null }), rows, NOW).text).toBe(
-			"Acceso a GitHub · Sin probar",
-		);
+		expect(accessSummary(access({ testedAt: null }), rows, NOW).text).toBe("Sin probar");
 		expect(accessSummary({ ...a, failedAt: at(10, 14, 30) }, rows, NOW)).toEqual({
 			text: "No se pudo probar el acceso: GitHub no respondió. Último resultado: 14:02.",
 			tone: "warn",

@@ -93,7 +93,7 @@ export function accessCount(rows: AccessItem[]): { up: number; total: number; al
 	return { up, total: rows.length, all: rows.length > 0 && up === rows.length };
 }
 
-/** The summary line and its tone (@designer #6555 §2, §4). */
+/** The summary line and its tone (@designer #6555 §2, §4); the block's title is a label of its own (#6598). */
 export function accessSummary(
 	a: ProjectAccess,
 	rows: AccessItem[],
@@ -105,10 +105,10 @@ export function accessSummary(
 			text: `No se pudo probar el acceso: GitHub no respondió.${a.testedAt ? ` Último resultado: ${testedTime(a.testedAt, now)}.` : ""}`,
 			tone: "warn",
 		};
-	if (!a.testedAt) return { text: "Acceso a GitHub · Sin probar", tone: "off" };
+	if (!a.testedAt) return { text: "Sin probar", tone: "off" };
 	const c = accessCount(rows);
 	return {
-		text: `Acceso a GitHub · ${c.up} de ${c.total} disponibles · Probado ${testedTime(a.testedAt, now)}`,
+		text: `${c.up} de ${c.total} disponibles · Probado ${testedTime(a.testedAt, now)}`,
 		tone: c.all ? "ok" : "warn",
 	};
 }

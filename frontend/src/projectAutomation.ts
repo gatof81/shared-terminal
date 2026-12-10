@@ -143,6 +143,8 @@ function setRepoError(text: string | null): void {
 // repo and above «Estado». A summary with «Probar acceso», then one row per
 // capability (dot + word in its tone); folded in «Ver detalle» when all is available.
 const accessBox = el("div", "pset-auto-access");
+// Its title as the other blocks' (#6598): the result's tone never colours the name.
+const accessLabel = el("span", "pset-label", "Acceso a GitHub");
 const accessHead = el("div", "pset-auto-access-head");
 const accessSum = el("span", "chip bare");
 const probeBtn = button("Probar acceso", "btn sm", () => void probe());
@@ -554,7 +556,7 @@ function renderModes(p: AutomationPage): void {
 
 function renderAccess(p: AutomationPage, nowMs: number): HTMLElement {
 	if (!p.repo) {
-		syncChildren(accessBox, [accessNoRepo]);
+		syncChildren(accessBox, [accessLabel, accessNoRepo]);
 		return accessBox;
 	}
 	const a = p.access ?? {
@@ -590,8 +592,8 @@ function renderAccess(p: AutomationPage, nowMs: number): HTMLElement {
 	const fold = a.testedAt !== null && accessCount(rows).all;
 	if (fold) {
 		syncChildren(accessFold, [accessFoldSum, accessList]);
-		syncChildren(accessBox, [accessHead, accessFold, accessLive]);
-	} else syncChildren(accessBox, [accessHead, accessList, accessLive]);
+		syncChildren(accessBox, [accessLabel, accessHead, accessFold, accessLive]);
+	} else syncChildren(accessBox, [accessLabel, accessHead, accessList, accessLive]);
 	return accessBox;
 }
 

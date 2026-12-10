@@ -179,6 +179,9 @@ p.pset-help {
 }
 /* Acceso a GitHub (#335): summary + «Probar acceso», then name · dot + word per row. */
 .pset-auto-access {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
   margin: 0 0 1rem;
 }
 .pset-auto-access-head {

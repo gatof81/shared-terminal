@@ -207,7 +207,7 @@ test.describe("Ajustes › Automatización", () => {
 		const s = section(page);
 		const box = s.locator(".pset-auto-access");
 		await expect(box.locator(".pset-auto-access-head")).toContainText(
-			/Acceso a GitHub · 6 de 6 disponibles · Probado \d\d:\d\d/,
+			/^6 de 6 disponibles · Probado \d\d:\d\d/,
 		);
 		// All available: the list folds into «Ver detalle».
 		await expect(box.locator("details > summary", { hasText: "Ver detalle" })).toBeVisible();
@@ -234,7 +234,7 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(btn).toHaveAttribute("aria-busy", "true");
 		release();
 		await expect(box.locator(".pset-auto-access-head")).toContainText(
-			"Acceso a GitHub · 5 de 6 disponibles · Probado",
+			"5 de 6 disponibles · Probado",
 		);
 		await expect(box.locator('[aria-live="polite"]')).toHaveText(
 			"Acceso probado: 5 de 6 disponibles.",
@@ -275,11 +275,11 @@ test.describe("Ajustes › Automatización", () => {
 		});
 		await app.login("alice", SETTINGS);
 		const box = section(page).locator(".pset-auto-access");
-		await expect(box).toContainText("Acceso a GitHub · Sin probar");
+		await expect(box).toContainText("Sin probar");
 		await expect(box.getByText("sin probar").first()).toBeVisible();
 		await expect(box.locator("details")).toHaveCount(0);
 		backend.setAutomation(HZ, { repo: null });
-		await expect(box).toHaveText("Definí el repositorio para probar el acceso.");
+		await expect(box).toHaveText("Acceso a GitHubDefiní el repositorio para probar el acceso.");
 	});
 
 	test("no token: the read line leads to Secretos with the name written", async ({
