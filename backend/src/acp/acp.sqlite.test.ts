@@ -58,6 +58,9 @@ const fx = {
 	calls: [] as string[],
 	/** What the cleaning script reports (its reason lines, or removed / absent). */
 	clean: ["removed"] as string[],
+	/** What PROCS finds of a work left running (`proc=` lines); what is left after its kill. */
+	procs: [] as string[],
+	procsAfterKill: [] as string[],
 };
 const out = (s: string, exitCode = 0) => ({
 	stdout: Buffer.from(s),
@@ -85,6 +88,12 @@ const container = {
 					`sha=${arg === "v1" ? "1".repeat(40) : "b".repeat(40)}`,
 				);
 			return out(`${lines.join("\n")}\n`);
+		}
+		if (script.includes("proc=$pid")) {
+			fx.calls.push(`procs ${id} ${arg}`);
+			if (arg !== "kill") return out(fx.procs.map((l) => `${l}\n`).join(""));
+			fx.procs = fx.procsAfterKill;
+			return out(["killed", ...fx.procs].map((l) => `${l}\n`).join(""));
 		}
 		if (script.includes("worktree remove")) {
 			fx.calls.push(`clean ${id} ${cmd[6]}`);
@@ -1767,6 +1776,84 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 			text: ".",
 		});
 		expect((await act(owner, id, "close")).body.state).toBe("closed");
+	});
+
+	it("close: refused while something of it is left running — a process no slot would end, a slot held by its open task; --kill ends them and closes (#373)", async () => {
+		const id = (await mk("vivo-373")).id;
+		const TOKEN = "tok-373-abcdefghij";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_373", value: TOKEN }))
+				.status,
+		).toBe(201);
+		const close = (body?: object) => call(owner, "POST", `/works/${id}/close`, body);
+		try {
+			fx.calls = [];
+			fx.procs = [`proc=4242 cwd node vite --port 20100 --token ${TOKEN}`];
+			// The command line is redacted like any agent text.
+			expect((await close()).body).toEqual({
+				error: "work-busy",
+				messages: [],
+				held: [],
+				processes: [
+					{ pid: 4242, why: "cwd", command: "node vite --port 20100 --token [secreto:TOK_373]" },
+				],
+			});
+			expect(state(id).state).toBe("active");
+			expect(fx.calls).toEqual([`procs ${id} check`]);
+			// A slot holding its session with an open task (the claim's restriction).
+			fx.procs = [];
+			expect(
+				(await call(as("cerrador"), "POST", "/runner/claim", { slot: 2, context: id })).status,
+			).toBe(204);
+			expect((await close()).body).toMatchObject({
+				error: "work-busy",
+				held: [{ since: expect.any(String) }],
+				processes: [],
+			});
+			// A kill that leaves one alive closes nothing.
+			fx.procs = ["proc=4242 cwd node vite", "proc=4243 env sleep 99"];
+			fx.procsAfterKill = ["proc=4243 env sleep 99"];
+			fx.calls = [];
+			expect((await close({ kill: true })).body).toMatchObject({
+				error: "work-busy",
+				processes: [{ pid: 4243, why: "env", command: "sleep 99" }],
+			});
+			expect(fx.calls).toEqual([`procs ${id} kill`]);
+			expect(state(id).state).toBe("active");
+			// --kill: what is left ends, and the held session is the slot's to close.
+			fx.procsAfterKill = [];
+			const closed = await close({ kill: true });
+			expect(closed.status).toBe(200);
+			expect(closed.body.state).toBe("closed");
+			// …which it is told with its next claim.
+			const next = await call(as("cerrador"), "POST", "/runner/claim", {
+				slot: 2,
+				context: id,
+				open: id,
+			});
+			expect(next.headers.get("x-st-release")).toBe(id);
+			// A message is never killed: it still refuses.
+			const other = (await mk("vivo-373b")).id;
+			const m = (await call(owner, "POST", "/messages", { to: "cerrador", body: "x", work: other }))
+				.body;
+			fx.calls = [];
+			expect((await call(owner, "POST", `/works/${other}/close`, { kill: true })).body).toEqual({
+				error: "work-busy",
+				messages: [m.id],
+			});
+			expect(fx.calls).toEqual([]);
+			db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(m.id);
+			// The session's container stopped: nothing of it runs.
+			fx.running = false;
+			fx.procs = ["proc=1 cwd x"];
+			expect((await call(owner, "POST", `/works/${other}/close`)).body.state).toBe("closed");
+		} finally {
+			fx.running = true;
+			fx.procs = [];
+			fx.procsAfterKill = [];
+			await call(as("cerrador"), "POST", "/runner/claim", { slot: 2 });
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_373");
+		}
 	});
 
 	it("the claim tells a slot holding a work that is no longer active to release its session", async () => {

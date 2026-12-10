@@ -1133,7 +1133,8 @@ async function main() {
 		// running) cannot be closed: the slot takes only the messages of its key.
 		const keep = open && holding() ? open : null;
 		// Now and then the slot says which work's session it holds: a work no
-		// longer active gets its session closed (below), freeing its processes.
+		// longer active gets its session closed (below), ending its processes —
+		// an open task too (#373).
 		const ask = open && open.ctx !== null && Date.now() - openAskedAt >= OPEN_ASK_MS ? open.ctx : null;
 		if (ask) openAskedAt = Date.now();
 		// `wait`: with nothing to claim, the backend holds the answer until
@@ -1147,10 +1148,14 @@ async function main() {
 			...(keep ? (keep.ctx !== null ? { context: keep.ctx } : { conversation: keep.conv }) : {}),
 			...(ask ? { open: ask } : {}),
 		});
-		// Only idle with no open task: a process the agent left running there
-		// wins and the session stays (closing it would kill the process).
-		// `*`: this slot is past the agent's cap, whatever it has open.
-		if (r.status !== 200 && open && r.release && (r.release === "*" || r.release === open.ctx) && !holding() && !current) {
+		// Only idle. `*`: this slot is past the agent's cap, whatever it has open
+		// — an open task there wins and the session stays (closing it would kill
+		// a process the agent left running in work still going on). A work no
+		// longer active: closed even with an open task, which ends it — closing
+		// a work declares it finished (`close` refuses while a task holds it,
+		// unless told to kill), and kept, the slot would take only that key,
+		// which can no longer receive anything: a slot lost for good (#373).
+		if (r.status !== 200 && open && r.release && !current && (r.release === "*" ? !holding() : r.release === open.ctx)) {
 			await closeSession(`released (${r.release === "*" ? "slot past the cap" : "work no longer active"})`);
 		}
 		// A backend rolled back to one that knows no session credentials: the

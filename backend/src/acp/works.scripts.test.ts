@@ -5,11 +5,12 @@
  */
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CLEAN, CREATE, INSPECT, PREFLIGHT, WORKSPACE } from "./works.js";
+import { RUNNER_FILE } from "./agents.js";
+import { CLEAN, CREATE, INSPECT, PREFLIGHT, PROCS, WORKSPACE } from "./works.js";
 
 let root: string;
 let ws: string;
@@ -26,8 +27,14 @@ const git = (...a: string[]) => execFileSync("git", a, { env }).toString().trim(
 // the readable ones of this user, as there.
 const OWN_PROCS =
 	'for p in $(for q in /proc/[0-9]*; do [ -O "$q" ] && readlink "$q/cwd" >/dev/null 2>&1 && [ -r "$q/environ" ] && echo "$q"; done); do';
+// The runner's path as these tests' fake one: run from inside an agent's session,
+// every process here descends from a real runner.
+const RUNNER = `/tmp/st-test-runner-${process.pid}.mjs`;
 function run(script: string, ...args: string[]) {
-	const text = script.replaceAll(WORKSPACE, ws).replace("for p in /proc/[0-9]*; do", OWN_PROCS);
+	const text = script
+		.replaceAll(WORKSPACE, ws)
+		.replaceAll(RUNNER_FILE, RUNNER)
+		.replace("for p in /proc/[0-9]*; do", OWN_PROCS);
 	const r = spawnSync("sh", ["-c", text, "sh", ...args], { env });
 	const lines = r.stdout.toString().trim().split("\n").filter(Boolean);
 	return { code: r.status, lines: lines.filter((l) => !l.startsWith("free_kb=")), all: lines };
@@ -144,4 +151,95 @@ describe("works: the cleaning's checks", () => {
 		await new Promise((ok) => setTimeout(ok, 200));
 		expect(clean("vivo")).toEqual(["removed"]);
 	});
+});
+
+describe("works: what a close would leave running (#373)", () => {
+	let sha = "";
+	const wt = (id: string) => path.join(ws, ".st/ctx", id);
+	const procs = (id: string, mode = "check") => run(PROCS, id, mode).lines.map((l) => l.trimEnd());
+	const alive = (pid?: number) => {
+		try {
+			process.kill(pid as number, 0);
+			return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+		} catch {
+			return false;
+		}
+	};
+	const settle = () => new Promise((ok) => setTimeout(ok, 200));
+	beforeAll(() => {
+		sha = git("-C", ws, "rev-parse", "origin/main");
+		run(CREATE, "suelto", sha);
+	});
+
+	it("lists what no slot would end; an open session's processes (a runner's descendants) are not listed", async () => {
+		// Its own group (setsid), as a server started with nohup/setsid is.
+		const loose = spawn("sleep", ["30"], { cwd: wt("suelto"), detached: true, stdio: "ignore" });
+		const tagged = spawn("sleep", ["30"], {
+			cwd: root,
+			env: { ...process.env, ST_WORK: "suelto" },
+			stdio: "ignore",
+		});
+		// A slot's session: what the runner started (here a shell named like it).
+		const runner = spawn("sh", ["-c", "sleep 30; :", RUNNER], {
+			cwd: wt("suelto"),
+			env: { ...process.env, ST_WORK: "suelto" },
+			stdio: "ignore",
+		});
+		try {
+			await settle();
+			const r = procs("suelto");
+			expect(r).toEqual(
+				expect.arrayContaining([
+					`proc=${loose.pid} cwd sleep 30`,
+					`proc=${tagged.pid} env sleep 30`,
+				]),
+			);
+			expect(r).toHaveLength(2);
+			expect(procs("otro")).toEqual([]);
+		} finally {
+			for (const p of [loose, tagged, runner]) p.kill();
+			if (loose.pid) process.kill(-loose.pid, "SIGKILL");
+		}
+	});
+
+	it("kill: ends them (the group when it is wholly theirs, else the process alone) and lists what is left: nothing", async () => {
+		const loose = spawn("sh", ["-c", "sleep 30 & sleep 30; :"], {
+			cwd: wt("suelto"),
+			detached: true,
+			stdio: "ignore",
+		});
+		// Shares this test process's group: only it may be signalled.
+		const tagged = spawn("sleep", ["30"], {
+			cwd: root,
+			env: { ...process.env, ST_WORK: "suelto" },
+			stdio: "ignore",
+		});
+		// Ignores TERM: KILL after the wait.
+		const stubborn = spawn("sh", ["-c", "trap '' TERM; sleep 30; :"], {
+			cwd: wt("suelto"),
+			detached: true,
+			stdio: "ignore",
+		});
+		const runner = spawn("sh", ["-c", "sleep 30; :", RUNNER], {
+			cwd: wt("suelto"),
+			env: { ...process.env, ST_WORK: "suelto" },
+			stdio: "ignore",
+		});
+		try {
+			await settle();
+			expect(procs("suelto").length).toBeGreaterThanOrEqual(4);
+			expect(procs("suelto", "kill")).toEqual(["killed"]);
+			await settle();
+			for (const p of [loose, tagged, stubborn]) expect(alive(p.pid)).toBe(false);
+			expect(alive(runner.pid)).toBe(true);
+			expect(procs("suelto")).toEqual([]);
+		} finally {
+			for (const p of [loose, tagged, stubborn, runner]) p.kill("SIGKILL");
+			for (const p of [loose, stubborn])
+				if (p.pid)
+					try {
+						process.kill(-p.pid, "SIGKILL");
+					} catch {}
+		}
+	}, 20_000);
 });

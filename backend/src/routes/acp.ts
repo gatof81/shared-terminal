@@ -774,7 +774,11 @@ export function buildAcpRouter(
 				const closed = await closingWaits(
 					acp,
 					{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
-					() => works.close(found.w),
+					() =>
+						works.close(found.w, found.agent, {
+							kill: (req.body as { kill?: unknown } | undefined)?.kill === true,
+							held: acp.heldOf(found.agent.agent_id),
+						}),
 				);
 				res.json(workView({ ...closed, agent: found.agent.name }));
 			} catch (err) {

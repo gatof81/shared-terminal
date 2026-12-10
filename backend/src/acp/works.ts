@@ -23,7 +23,8 @@
 import { dbQuery } from "../db.js";
 import type { DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
-import { type AcpConfig, type AgentRow, CONTEXT_RE } from "./agents.js";
+import { type AcpConfig, type AgentRow, CONTEXT_RE, type HeldBy, RUNNER_FILE } from "./agents.js";
+import { redactorFor } from "./projectSecrets.js";
 
 export const WORK_ID_RE = CONTEXT_RE;
 // A ref or sha as `git rev-parse` reads it: no leading `-` (never an option),
@@ -108,6 +109,87 @@ if [ "$top" = "$dir" ] && [ "$br" = "work/$id" ]; then echo state=ok; echo "sha=
 // Ignored paths a cleaning may lose: regenerable build output only. Fixed list
 // (D8): anything else ignored — a .env, test results, screenshots — holds it.
 const REGENERABLE = ["node_modules", "dist"];
+// Whether /proc/<pid> ($1) is a process of work $id: `why` = cwd (its cwd in
+// the worktree $dir), env (ST_WORK=<id> in its environment), unreadable (a
+// doubt — unless, a moment later, it has ended: it was exiting) or empty; `cmd`
+// its command line, cut. A zombie has no cwd and runs nothing.
+const OF_WORK = String.raw`zombie() { [ "$(sed -n 's/.*) \(.\).*/\1/p' "$1/stat" 2>/dev/null)" = Z ]; }
+gone() { sleep 0.2; ! [ -d "$1" ] || zombie "$1"; }
+ofWork() {
+	why= cmd=
+	zombie "$1" && return
+	cwd=$(readlink "$1/cwd" 2>/dev/null)
+	if [ -z "$cwd" ]; then gone "$1" || why=unreadable; return; fi
+	cmd=$(tr '\0' ' ' < "$1/cmdline" 2>/dev/null | cut -c1-60)
+	case "$cwd" in "$dir" | "$dir"/*) why=cwd; return ;; esac
+	if ! e=$(tr '\0' '\n' < "$1/environ" 2>/dev/null); then gone "$1" || why=unreadable; return; fi
+	printf '%s\n' "$e" | grep -qxF "ST_WORK=$id" && why=env
+}`;
+// What of work $1 is still running that closing it would leave behind ($2 =
+// "kill": and first, ends it). Not the processes of an ACP session still open
+// in a slot — the agent's CLI, its MCP servers, a task it started: they
+// descend from that slot's runner, and the slot closes that session for a work
+// no longer active (the claim's X-ST-Release), which ends them. What does not
+// descend from a runner (started with setsid/nohup, from the Terminal, left by
+// a session already closed) nothing would ever end. One `proc=<pid> <why>
+// <cmd>` line each. The kill: TERM, up to 5 s, then KILL, up to 1 s; a process
+// group only when every member of it is one of these (a background job of a
+// non-interactive shell shares that shell's group), else the process alone —
+// never a runner, its adapter or anything else that is not of the work.
+export const PROCS = String.raw`id=$1 mode=$2 dir=${ws}/.st/ctx/$1
+${OF_WORK}
+field() { sed -n "s/.*) . \([0-9]*\) \([0-9]*\) .*/\\$1/p" "/proc/$2/stat" 2>/dev/null; }
+session() {
+	q=$1 n=0
+	while [ -n "$q" ] && [ "$q" -gt 1 ] && [ "$n" -lt 100 ]; do
+		tr '\0' ' ' < "/proc/$q/cmdline" 2>/dev/null | grep -qF "${RUNNER_FILE}" && return 0
+		q=$(field 1 "$q") n=$((n + 1))
+	done
+	return 1
+}
+sweep() {
+	found= lines=
+	for p in /proc/[0-9]*; do
+		pid=$(basename "$p")
+		[ "$pid" = "$$" ] && continue
+		ofWork "$p"
+		[ -n "$why" ] || continue
+		session "$pid" && continue
+		found="$found $pid"
+		lines="$lines
+proc=$pid $why $cmd"
+	done
+}
+signal() {
+	for pid in $found; do
+		pg=$(field 2 "$pid")
+		[ -n "$pg" ] || continue
+		whole=1
+		for q in /proc/[0-9]*; do
+			[ "$(field 2 "$(basename "$q")")" = "$pg" ] || continue
+			case " $found " in *" $(basename "$q") "*) ;; *) whole=0; break ;; esac
+		done
+		if [ "$whole" = 1 ]; then kill -s "$1" -- "-$pg" 2>/dev/null; else kill -s "$1" "$pid" 2>/dev/null; fi
+	done
+}
+sweep
+if [ "$mode" = kill ] && [ -n "$found" ]; then
+	signal TERM
+	i=0
+	while [ "$i" -lt 25 ]; do
+		sleep 0.2
+		left=
+		for pid in $found; do [ -d "/proc/$pid" ] && ! zombie "/proc/$pid" && left="$left $pid"; done
+		found=$left
+		[ -z "$found" ] && break
+		i=$((i + 1))
+	done
+	if [ -n "$found" ]; then signal KILL; sleep 1; fi
+	echo killed
+	sweep
+fi
+[ -n "$lines" ] && printf '%s\n' "$lines" | sed '/^$/d'
+exit 0`;
 // Every check of a cleaning ($3 = "remove": and, with no reason, the removal).
 // One `reason=` line per doubt; any doubt ⇒ nothing is removed. Processes: one
 // with its cwd in the worktree or ST_WORK=<id> in its environment (the work's
@@ -124,20 +206,16 @@ cd ${ws} || exit 3
 [ -e "$dir" ] || { echo absent; exit 0; }
 bad=0
 r() { echo "reason=$*"; bad=1; }
-# A zombie has no cwd and runs nothing.
-zombie() { [ "$(sed -n 's/.*) \(.\).*/\1/p' "$1/stat" 2>/dev/null)" = Z ]; }
-# Unreadable: a doubt — unless, a moment later, it has ended (it was exiting).
-unreadable() { sleep 0.2; [ -d "$1" ] && ! zombie "$1" && r "proceso $(basename "$1") ilegible"; }
+${OF_WORK}
 for p in /proc/[0-9]*; do
 	pid=$(basename "$p")
 	[ "$pid" = "$$" ] && continue
-	zombie "$p" && continue
-	cwd=$(readlink "$p/cwd" 2>/dev/null)
-	if [ -z "$cwd" ]; then unreadable "$p"; continue; fi
-	cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | cut -c1-60)
-	case "$cwd" in "$dir" | "$dir"/*) r "proceso $pid ($cmd) con cwd en el trabajo"; continue ;; esac
-	if ! e=$(tr '\0' '\n' < "$p/environ" 2>/dev/null); then unreadable "$p"; continue; fi
-	printf '%s\n' "$e" | grep -qxF "ST_WORK=$id" && r "proceso $pid ($cmd) del trabajo (ST_WORK)"
+	ofWork "$p"
+	case "$why" in
+	cwd) r "proceso $pid ($cmd) con cwd en el trabajo" ;;
+	env) r "proceso $pid ($cmd) del trabajo (ST_WORK)" ;;
+	unreadable) r "proceso $pid ilegible" ;;
+	esac
 done
 st=$(git -C "$dir" status --porcelain 2>/dev/null) || r "git status falló"
 [ -n "$st" ] && r "cambios sin commitear: $(printf '%s\n' "$st" | head -5 | tr '\n' ' ')"
@@ -324,8 +402,28 @@ export class AcpWorks {
 	 * sent from it still unanswered (`busy`; checked in the UPDATE itself).
 	 * From then on nothing more is sent into it; nothing is removed. No
 	 * reopening.
+	 *
+	 * Closing declares the work finished, so nothing of it may be left running
+	 * (#373): a slot holding its session with an open task (`held`: the slot
+	 * would keep only that key, which can no longer receive anything), or a
+	 * process of it that no slot would end (PROCS). `kill` — explicit, never
+	 * automatic — ends those processes first; a held session's tasks end when
+	 * its slot closes the session, which it does for a work no longer active.
+	 * A message of it pending or running is never killed: still `work-busy`.
 	 */
-	async close(w: WorkRow): Promise<WorkRow> {
+	async close(
+		w: WorkRow,
+		target: AgentRow,
+		o: { kill: boolean; held: HeldBy[] },
+	): Promise<WorkRow> {
+		if (w.state !== "active") throw new WorkError(409, "work-not-active", { state: w.state });
+		const messages = await this.busy(w);
+		if (messages.length) throw new WorkError(409, "work-busy", { messages });
+		const held = o.held.filter((h) => h.work === w.id).map(({ since }) => ({ since }));
+		if (held.length && !o.kill)
+			throw new WorkError(409, "work-busy", { messages: [], held, processes: [] });
+		const processes = await this.leftRunning(w, target, o.kill);
+		if (processes.length) throw new WorkError(409, "work-busy", { messages: [], held, processes });
 		const r = await dbQuery<WorkRow>(
 			`UPDATE agent_works SET state = 'closed', closed_at = ${NOW}
 			 WHERE owner_user_id = ?1 AND id = ?2 AND state = 'active'
@@ -344,6 +442,32 @@ export class AcpWorks {
 		if (now?.state !== "active")
 			throw new WorkError(409, "work-not-active", { state: now?.state ?? null });
 		throw new WorkError(409, "work-busy", { messages: await this.busy(w) });
+	}
+
+	/** PROCS in the agent's container (none if it is not running: nothing runs there), its findings redacted. */
+	private async leftRunning(
+		w: WorkRow,
+		target: AgentRow,
+		kill: boolean,
+	): Promise<Array<{ pid: number; why: string; command: string }>> {
+		const sh = await this.shell(target);
+		if (!sh) return [];
+		let out: Map<string, string[]>;
+		try {
+			const r = await sh(PROCS, w.id, kill ? "kill" : "check");
+			out = parse(r.stdout);
+			if (r.exitCode !== 0) throw new Error(`exit ${r.exitCode ?? "desconocido"}`);
+		} catch (err) {
+			throw new WorkError(503, "work-unchecked", {
+				reason: `no se pudo comprobar qué procesos del trabajo siguen vivos: ${(err as Error).message}`,
+			});
+		}
+		if (kill) logger.info(`[acp] work ${w.id}: its processes killed on close`);
+		const redact = await redactorFor(w.owner_user_id);
+		return (out.get("proc") ?? []).map((line) => {
+			const [pid, why, ...cmd] = line.split(" ");
+			return { pid: Number(pid), why, command: redact(cmd.join(" ").trim()) };
+		});
 	}
 
 	/**

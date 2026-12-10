@@ -85,7 +85,9 @@ beforeAll(async () => {
 	tokens.qa = acp.tokenFor(qaId, "c:");
 	tokens.devWork = acp.tokenFor(devId, "w:wk1");
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
+	// No container running: a close finds nothing of a work left running.
+	const docker = { runningContainerId: async () => null } as never;
+	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, docker)));
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 });

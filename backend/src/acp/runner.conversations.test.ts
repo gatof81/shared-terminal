@@ -167,7 +167,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd", "rp", "rv"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -782,6 +782,45 @@ describe("runner: interchangeable slots, conversations in parallel (4.5)", () =>
 		const seen = path.join(stateOf("rp"), "test-agent", "violations.ndjson");
 		expect(existsSync(seen) ? readFileSync(seen, "utf8") : "").toBe("");
 	});
+});
+
+// #373: a slot whose session holds an open task takes only that key. If its
+// work is closed, that key receives nothing more: the slot was lost for good.
+describe("runner: the session of a closed work, held by an open task", () => {
+	afterAll(() => runners.get("rw")?.kill("SIGKILL"));
+
+	it("is closed once the slot is idle — the task ends with it — and the slot takes another key", async () => {
+		// The slot asks about its work's session every 300 ms, not every 30 s.
+		process.env.OPEN_ASK_MS = "300";
+		startRunner("rw");
+		Reflect.deleteProperty(process.env, "OPEN_ASK_MS");
+		const agent = (await acp.byName(OWNER, "rw")) as { agent_id: string };
+		mkdirSync(path.join(tmp, "rw", "workspace", ".st", "ctx", "w-373"), { recursive: true });
+		db.prepare(
+			"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, 'w-373', ?, ?, 'work/w-373', 20000, 'active', 'owner')",
+		).run(OWNER, agent.agent_id, PID);
+		const task = (await call("POST", "/messages", { to: "rw", body: "proceso 300", work: "w-373" }))
+			.body as Msg;
+		const pid = Number(/pid (\d+)/.exec((await settled(task.id)).result_text ?? "")?.[1]);
+		expect(pid).toBeGreaterThan(0);
+		const other = await post("rw", "fuera del trabajo", A);
+		await new Promise((ok) => setTimeout(ok, 1_500));
+		expect(msg(other.id).state).toBe("pending"); // the slot holds w-373
+		db.prepare("UPDATE agent_works SET state = 'closed' WHERE id = 'w-373'").run();
+		await until("released", () =>
+			(logs.get("rw") ?? "").includes("released (work no longer active) the session w:w-373"),
+		);
+		const done = await settled(other.id);
+		expect(done).toMatchObject({ state: "done", slot: 1 });
+		await until("its task ended", () => {
+			try {
+				process.kill(pid, 0);
+				return false;
+			} catch {
+				return true;
+			}
+		});
+	}, 60_000);
 });
 
 // Deploy: a runner of before 4.5 is still there when the new backend answers

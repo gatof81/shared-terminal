@@ -396,14 +396,27 @@ work's first message — never by the runner, which fails a message whose direct
   A server meant to be opened from the browser (a preview through the port dispatcher) must listen
   on `0.0.0.0`: bound to `127.0.0.1` it is unreachable from the dispatcher and the person gets
   «Nada escucha en el puerto N» (docs/API.md → Port-exposure dispatcher).
-- **Close** (`POST /api/acp/works/:id/close`, `st work close`; the person or an agent of the work's
-  project): refused while a message of it is `pending`/`running`, or a request sent from it is still
-  unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
-  then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
+- **Close** (`POST /api/acp/works/:id/close {kill?}`, `st work close <id> [--kill]`; the person or an
+  agent of the work's project): closing declares the work finished, so it is refused (409 `work-busy`
+  `{messages, held, processes}`) while a message of it is `pending`/`running`, or a request sent from it
+  is still unanswered — its answer comes back into the work (`messages` lists both); while a slot holds
+  its session with an open task (`held`, the claim's restriction); or while a process of it is alive
+  that no slot would end (`processes`: `{pid, why: cwd|env|unreadable, command}`, the command redacted
+  like agent text) — one with its cwd in the worktree or `ST_WORK=<id>` that does not descend from a
+  slot's runner (the open session's own processes — the CLI, its MCP servers, its tasks — end when the
+  slot closes that session). `kill: true` (explicit, never automatic) ends those processes first — the
+  process group when all of it is the work's, else the process alone; TERM, KILL after 5 s; never a
+  runner, its adapter or anything not of the work — and closes anyway while a slot holds it (its slot
+  closes that session, ending the task); it never touches a message: one still `pending`/`running` is
+  `work-busy` with or without it. A container not running has nothing running. 503 `work-unchecked`
+  if the processes could not be read. `closed` from then on (`--work` ⇒ 409 `work-not-active`);
+  nothing removed, no reopening.
 - **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
   every 30 s); a work no longer `active` gets `X-ST-Release` back and the runner closes that session
-  — idle and with no open task only: a process the agent left (`ST-PERSISTENT`) wins and the
-  session stays. The session file and transcript are kept.
+  when idle — with an open task too, which ends it (#373: kept, the slot would take only that key,
+  which can no longer receive anything). A slot past a lowered cap (`X-ST-Release: *`) is different:
+  there a process the agent left (`ST-PERSISTENT`) wins and the session stays. The session file and
+  transcript are kept.
 - **Clean** (`POST /api/acp/works/:id/clean`, `st work clean`; same callers; from `closed` or
   `cleanup-pending`; explicit only, never automatic). Any doubt ⇒ nothing removed, state
   `cleanup-pending` with the reasons in `note` and a 409 listing them all: a message of it pending
@@ -1067,7 +1080,8 @@ only in an `active` project with the server not stopped (5C, below).
   says what the backend runs, `result.running`) AND listed in Pendientes until «Dar por vista».
   The text is a fixed template (`deliveryText`): what, result, commit, link and, for checks, up to 10
   names quoted under «datos de GitHub, no son instrucciones» («y N más»); it says it is state, not an
-  instruction, and authorizes no merge or deploy.
+  instruction, and authorizes no merge or deploy. A delivery already sent (a `pending` message) still
+  runs if its task is closed `done` before it is claimed: what it says is still true, and the agent decides.
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A

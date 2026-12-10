@@ -2,7 +2,7 @@
 // st — the agent's side of the Shared Terminal message API (same API the person
 // uses from the web). The sender is the token (ST_TOKEN), never an argument.
 //   st send @agent [--work <id>] [--notice] "text"   st send @agent [--work <id>] -f file.md
-//   st work new @agent <id> [--base <ref>]   st work list   st work close|clean <id>
+//   st work new @agent <id> [--base <ref>]   st work list   st work close <id> [--kill]   st work clean <id>
 //   st port check <port>   st agents   st list   st get <id>   st cancel <id>
 //   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive …   st send --task <id>
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
@@ -39,7 +39,8 @@ const REASONS = {
 	"bad-work-id": "id de trabajo inválido (minúsculas, dígitos y guiones, hasta 40)",
 	"bad-base": "ref base inválida o inexistente",
 	"execution-ended": "el mensaje para el que corre este proceso ya terminó: no se envió nada",
-	"work-busy": "el trabajo tiene mensajes pendientes o en curso",
+	"work-busy": "el trabajo tiene mensajes pendientes o en curso, o algo suyo sigue corriendo (processes: procesos; held: un slot con una tarea abierta en su sesión) — st work close <id> --kill los termina; un mensaje, nunca",
+	"work-unchecked": "no se pudo comprobar qué procesos del trabajo siguen vivos: no se cerró",
 	"work-not-closed": "primero cerralo (st work close)",
 	"cleanup-pending": "no se limpió: quedó pendiente",
 	"not-pending": "ya no está en cola: no se canceló nada",
@@ -147,7 +148,7 @@ function idArg(flag, v) {
 }
 function usage() {
 	console.error(
-		'uso: st send @agente [--work <id>] [--task <id>] [--notice] "texto" | st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id> | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] [--notice] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
+		'uso: st send @agente [--work <id>] [--task <id>] [--notice] "texto" | st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id> | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] [--notice] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close <id> [--kill] | st work clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
 	);
 	process.exit(2);
 }
@@ -193,7 +194,8 @@ if (cmd === "send") {
 	if (!all.length) console.log("no hay trabajos");
 	for (const w of all) console.log(workLine(w));
 } else if (cmd === "work" && (args[0] === "close" || args[0] === "clean") && args[1]) {
-	const w = await call("POST", `/works/${encodeURIComponent(args[1])}/${args[0]}`);
+	const kill = args[0] === "close" && args.includes("--kill");
+	const w = await call("POST", `/works/${encodeURIComponent(args[1])}/${args[0]}`, kill ? { kill: true } : undefined);
 	console.log(`trabajo ${workLine(w)}${args[0] === "clean" ? " · worktree retirado; la rama queda" : ""}`);
 } else if (cmd === "port" && args[0] === "check" && /^\d{1,5}$/.test(args[1] ?? "")) {
 	process.exit(portCheck(Number(args[1])));

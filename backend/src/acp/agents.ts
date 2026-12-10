@@ -103,8 +103,10 @@ export const TEST_RUNTIME = "st-test-agent";
 const sfx = (slot: number) => (slot === 1 ? "" : `-${slot}`);
 const runnerLock = (slot: number) => `/tmp/st-acp-runner${sfx(slot)}.lock`;
 const runnerLog = (slot: number) => `/tmp/st-acp-runner${sfx(slot)}.log`;
+/** The runner's file in the container: every slot's process names it in its command line. */
+export const RUNNER_FILE = `${RUNTIME_MOUNT}/st/runner.mjs`;
 const runnerCmd = (slot: number) =>
-	`node --no-warnings ${RUNTIME_MOUNT}/st/runner.mjs${slot === 1 ? "" : ` ${slot}`}`;
+	`node --no-warnings ${RUNNER_FILE}${slot === 1 ? "" : ` ${slot}`}`;
 /** Upper bound of `max_concurrency` (PATCH /agents/:name). */
 export const MAX_SLOTS = 4;
 // Liveness of ONE slot from the processes themselves (never from silence, never
