@@ -192,6 +192,7 @@ test.describe("Ajustes › Automatización", () => {
 		backend.automation.set(HZ, {
 			automation: "observe",
 			repo: "gatof81/shared-terminal",
+			deploy: { source: null, env: null },
 			read: { state: "unreadable", reason: "no-token", since: null, lastReadAt: null },
 		});
 		await app.login("alice", SETTINGS);
