@@ -296,6 +296,8 @@ export function heldReasonText(w: ExternalWait): string {
 					return `la sesión de ${who} está terminada`;
 				case "no-assignee":
 					return `${task} no tiene un agente responsable`;
+				case "topic-archived":
+					return "su tema ya no está activo";
 				default:
 					return `no le llegó a ${who}`;
 			}

@@ -2719,6 +2719,63 @@ describe("ACP conversations (v27)", () => {
 		expect((await listed()).lastActivityAt).toBe(fin);
 	});
 
+	it("archived between the route's read and the INSERT (#347): 409 conversation-archived, nothing written", async () => {
+		const { AcpConversations } = await import("./conversations.js");
+		const c = (await newConv(347, "Carrera")).body.id as string;
+		const before = Number(
+			(
+				db.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE conversation_id = ?").get(c) as {
+					n: number;
+				}
+			).n,
+		);
+		// The person archives it from another tab right after the route read it live.
+		const real = AcpConversations.prototype.get;
+		const spy = vi.spyOn(AcpConversations.prototype, "get").mockImplementation(async function (
+			this: InstanceType<typeof AcpConversations>,
+			...args: Parameters<typeof real>
+		) {
+			const read = await real.apply(this, args);
+			if (read?.id === c)
+				db.prepare(
+					"UPDATE conversations SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+				).run(c);
+			return read;
+		});
+		try {
+			for (const body of [
+				{ to: "ana", body: "x", conversationId: c },
+				{ to: ["ana", "beto"], body: "x", conversationId: c, clientId: "race-347" },
+				{ team: true, body: "x", conversationId: c, clientId: "race-347-team" },
+			]) {
+				db.prepare("UPDATE conversations SET archived_at = NULL WHERE id = ?").run(c);
+				const r = await call(owner, "POST", "/messages", body);
+				expect(r.status).toBe(409);
+				expect(r.body.error).toBe("conversation-archived");
+			}
+		} finally {
+			spy.mockRestore();
+		}
+		const after = db
+			.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE conversation_id = ?")
+			.get(c) as { n: number };
+		expect(Number(after.n)).toBe(before);
+		// The guard is in send() itself: an agent's or a delivery's send into it is refused too.
+		const { ConversationArchivedError } = await import("./agents.js");
+		await expect(
+			acp.send({
+				ownerUserId: OWNER,
+				from: "ana",
+				to: "beto",
+				body: "x",
+				projectId: PC,
+				conversationId: c,
+			}),
+		).rejects.toBeInstanceOf(ConversationArchivedError);
+		// Out of the way of the Archive list below: nothing names it.
+		db.prepare("DELETE FROM conversations WHERE id = ?").run(c);
+	});
+
 	it("rename, archive: an archived conversation leaves the list and takes no post; works record their conversation", async () => {
 		expect(
 			(await call(owner, "PATCH", `/conversations/${c2}`, { title: "Diseño v2" })).body.title,

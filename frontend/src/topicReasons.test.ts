@@ -27,4 +27,13 @@ describe("topicReasons: the words of a batch's reasons (#893 R-B)", () => {
 		expect(primaryReason(["message-active", "question-open"])).toBe("question-open");
 		expect(primaryReason(["retry"])).toBeUndefined();
 	});
+
+	it("wait-open (#345): its words, its topic, and last of the reasons", () => {
+		expect(reasonsText(["wait-open", "work-open"])).toBe(
+			"tiene una espera de GitHub sin cumplir y un trabajo sin limpiar",
+		);
+		expect(linkSpec("wait-open")).toEqual({ label: "Abrir tema ›", to: "topic" });
+		expect(primaryReason(["wait-open", "work-open"])).toBe("work-open");
+		expect(primaryReason(["wait-open"])).toBe("wait-open");
+	});
 });

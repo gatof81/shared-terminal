@@ -445,6 +445,13 @@ const WAIT_DELIVERY_GUARD = `EXISTS (SELECT 1 FROM projects p WHERE p.project_id
 	AND EXISTS (SELECT 1 FROM external_waits w WHERE w.id = ?17 AND w.owner_user_id = ?1
 		AND w.state IN ('met', 'expired') AND w.delivery IS NULL)`;
 
+/** A send into a topic archived (or deleted) after the caller read it (#347). */
+export class ConversationArchivedError extends Error {
+	constructor(readonly conversationId: string) {
+		super("conversation-archived");
+	}
+}
+
 export class ClientIdConflictError extends Error {
 	constructor(readonly existingId: number) {
 		super("clientId already used for a different message");
@@ -1080,6 +1087,11 @@ export class AcpAgents {
 				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1)))
 			 AND (?17 IS NULL OR (${WAIT_DELIVERY_GUARD}))
+			 -- Only into a live topic, checked in the INSERT: a route's earlier read
+			 -- would let an archive land in between (#347), and a delivery names the
+			 -- topic its wait was declared in (#345).
+			 AND (?11 IS NULL OR EXISTS (SELECT 1 FROM conversations cv
+				WHERE cv.id = ?11 AND cv.owner_user_id = ?1 AND cv.archived_at IS NULL))
 			 -- A delivery outside any task spends its chain's round budget (ACP_MAX_CHAIN), as an agent's request does.
 			 AND (?17 IS NULL OR ?13 IS NOT NULL OR ?10 IS NULL OR (SELECT COUNT(*) FROM agent_messages c
 				WHERE c.owner_user_id = ?1 AND c.root_id = ?10 AND c.kind = 'request' AND (c.from_id <> 'system' OR c.wait_id IS NOT NULL)) < ?19)
@@ -1105,6 +1117,8 @@ export class AcpAgents {
 		const p = prior?.results[0];
 		// A delivery refused: which condition is the caller's diagnosis (externalWaits.ts).
 		if (!p && waitId !== null) throw new WaitRefusedError(waitId);
+		if (!p && m.conversationId != null && !(await this.topicLive(m.ownerUserId, m.conversationId)))
+			throw new ConversationArchivedError(m.conversationId);
 		if (!p && m.taskId != null) throw await this.budgetRefusal(m.ownerUserId, m.taskId);
 		if (!p) throw new Error("message insert returned nothing");
 		// A replay is the SAME send retried: same sender, text and scope. The key
@@ -1125,6 +1139,14 @@ export class AcpAgents {
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };
+	}
+
+	private async topicLive(ownerUserId: string, conversationId: string): Promise<boolean> {
+		const r = await dbQuery<{ n: number }>(
+			"SELECT COUNT(*) AS n FROM conversations WHERE id = ? AND owner_user_id = ? AND archived_at IS NULL",
+			[conversationId, ownerUserId],
+		);
+		return Number(r.results[0]?.n) > 0;
 	}
 
 	/** Which budget refused a send in task `taskId` (the goal's first). */

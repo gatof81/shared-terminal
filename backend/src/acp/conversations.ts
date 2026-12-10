@@ -89,7 +89,12 @@ export interface ConversationRow {
  * Why a topic cannot be deleted yet (409 `in-use`): something of it is still
  * being worked on, or waits for the person, or names it.
  */
-export type InUseReason = "message-active" | "question-open" | "work-open" | "task-open";
+export type InUseReason =
+	| "message-active"
+	| "question-open"
+	| "work-open"
+	| "task-open"
+	| "wait-open";
 
 /** Why a topic of a batch was left as it was (`{done, skipped}`). */
 export type SkipReason = InUseReason | "not-found" | "not-archived" | "retry";
@@ -122,6 +127,13 @@ const BUSY: Record<InUseReason, string> = {
 		AND w.state != 'cleaned')`,
 	"task-open": `EXISTS (SELECT 1 FROM tasks t WHERE t.owner_user_id = c.owner_user_id AND t.project_id = c.project_id
 		AND t.status != 'done' AND t.conversation_id = c.id)`,
+	// An external wait declared in the topic: open, or closed with its result
+	// still to deliver (`deliverPending`) — the delivery is written into the
+	// wait's conversation, so an archived or deleted topic would get it where
+	// nobody sees it (#345). Open waits have delivery NULL as well (v48's index).
+	"wait-open": `EXISTS (SELECT 1 FROM external_waits w INDEXED BY idx_external_waits_conv_undelivered
+		WHERE w.owner_user_id = c.owner_user_id AND w.conversation_id = c.id AND w.delivery IS NULL
+		AND w.state IN ('open', 'met', 'expired'))`,
 };
 const REASONS = Object.keys(BUSY) as InUseReason[];
 const FREE = `NOT (${REASONS.map((k) => BUSY[k]).join(" OR ")})`;

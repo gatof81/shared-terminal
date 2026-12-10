@@ -1435,6 +1435,22 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of EXTERNAL_WAITS_V47_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #345: a topic with a wait not yet delivered (open, or closed with its
+		// result still to send) cannot be archived or deleted (conversations.ts
+		// `wait-open`). That guard runs per topic in every archive/delete batch,
+		// so it reads by (owner, topic), never the server's waits. Open waits
+		// have delivery NULL too (it is set only after the close); cancelled
+		// ones stay in it, few per topic, and the state column skips them.
+		version: 48,
+		description: "ACP: index of a topic's undelivered external waits",
+		apply: async () => {
+			await dbQuery(
+				`CREATE INDEX IF NOT EXISTS idx_external_waits_conv_undelivered
+				 ON external_waits(owner_user_id, conversation_id, state) WHERE delivery IS NULL`,
+			);
+		},
+	},
 ];
 
 /**
