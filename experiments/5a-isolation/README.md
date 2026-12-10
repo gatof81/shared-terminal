@@ -17,7 +17,12 @@ LAB=/tmp/e5i PORT_BASE=20300 local/lab.sh build HEAD [/path/to/backend/node_modu
 LAB=/tmp/e5i local/lab.sh reset
 eval "export $(LAB=/tmp/e5i local/lab.sh env)"
 DB_PATH=/tmp/e5i/db/n.sqlite RESULTS=/tmp/e5i/run.json node --no-warnings iso.mjs [cross|H1|H2|H3|H4|cli]
+LAB=/tmp/e5i local/lab.sh down   # always, before removing $LAB
 ```
+
+Removing `$LAB` without `down` leaves the fake containers' runners and agents
+alive, retrying the dead backend every 2 s into deleted log files (one lab left
+70 processes and 2.4 GiB for three days, #308).
 
 `local/` is the fake-Docker lab of `5a-faults` (no Docker; the fake containers'
 processes share this host's `/proc` and network, so nothing here says anything
