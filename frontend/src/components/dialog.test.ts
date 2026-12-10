@@ -510,3 +510,75 @@ describe("Escape closes one layer at a time", () => {
 		}
 	});
 });
+
+describe("history: true (#333)", () => {
+	// jsdom traverses asynchronously, as browsers do, and the popstate of a
+	// dialog's entry reaches no listener but dialog.ts's: wait on the state.
+	const tick = () => new Promise((r) => setTimeout(r, 0));
+	const layer = () => (history.state as { layer?: string } | null)?.layer ?? null;
+	const back = async () => {
+		const before = history.state;
+		history.back();
+		await vi.waitFor(() => expect(history.state).not.toBe(before));
+		await tick();
+	};
+
+	it("one entry per level with the same address; Back closes only the topmost and reaches no other listener", async () => {
+		const url = window.location.href;
+		const len = history.length;
+		const a = createDialog(modal("ha"), { history: true });
+		const b = createDialog(modal("hb"), { history: true });
+		const plain = createDialog(modal("hp"));
+		a.open();
+		b.open();
+		plain.open();
+		expect(history.length).toBe(len + 2);
+		expect(window.location.href).toBe(url);
+		const others = vi.fn();
+		window.addEventListener("popstate", others);
+		try {
+			await back();
+			// b's entry went: b closes, and the plain dialog above it with it.
+			expect(b.isOpen()).toBe(false);
+			expect(plain.isOpen()).toBe(false);
+			expect(a.isOpen()).toBe(true);
+			await back();
+			expect(a.isOpen()).toBe(false);
+			expect(others).not.toHaveBeenCalled();
+		} finally {
+			window.removeEventListener("popstate", others);
+		}
+	});
+
+	it("closed by ×: one back() over its entry, swallowed too", async () => {
+		const d = createDialog(modal("hx"), { history: true });
+		d.open();
+		const len = history.length;
+		document.getElementById("hx-x")!.click();
+		expect(d.isOpen()).toBe(false);
+		await vi.waitFor(() => expect(layer()).toBeNull());
+		expect(history.length).toBe(len);
+	});
+
+	it("a navigation right after the close replaces the entry: no back() undoes it", async () => {
+		const d = createDialog(modal("hn"), { history: true });
+		d.open();
+		d.close();
+		history.replaceState({ st: { n: 1 } }, "", "#/elsewhere");
+		await tick();
+		await tick();
+		expect(window.location.hash).toBe("#/elsewhere");
+	});
+
+	it("a dialog that cannot be dismissed keeps its entry on Back", async () => {
+		let busy = true;
+		const d = createDialog(modal("hc"), { history: true, canDismiss: () => !busy });
+		d.open();
+		await back();
+		expect(d.isOpen()).toBe(true);
+		expect(String(layer())).toMatch(/^dialog:/);
+		busy = false;
+		await back();
+		expect(d.isOpen()).toBe(false);
+	});
+});

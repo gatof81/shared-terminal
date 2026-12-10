@@ -284,6 +284,7 @@ function build(): void {
 	root.append(backdrop, card);
 	document.body.append(root);
 	dialog = createDialog(root, {
+		history: true,
 		initialFocus: () => close,
 		onClose: () => {
 			unsub?.();
