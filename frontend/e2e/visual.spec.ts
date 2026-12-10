@@ -257,6 +257,26 @@ test.describe("visual", () => {
 		await shot(page, "project-automation");
 	});
 
+	test("project settings › Esperas on a phone with «Grande» (#328)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip((page.viewportSize()?.width ?? 0) > 768, "the phone's stacked row");
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "large"));
+		backend.enableConversations();
+		backend.enableTasks();
+		backend.enableWorks();
+		backend.enableWaits();
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await expect(page.locator(".pset-wait")).toHaveCount(5);
+		await page
+			.locator(".pset-sub")
+			.first()
+			.evaluate((e) => e.scrollIntoView({ block: "start" }));
+		await shot(page, "project-automation-large");
+	});
+
 	test("«Ordenar conversaciones…» with a batch's result", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		await app.login(

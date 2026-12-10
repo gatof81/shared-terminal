@@ -284,8 +284,12 @@ p.pset-help {
   font-size: var(--fs-s, 0.875rem);
   color: var(--c-muted);
 }
+/* A record row's state may be longer than a phone's line (360 px, Muy grande):
+   it wraps inside the line instead of pushing past it (a chip never shrinks). */
 .pset-wait-sub .chip {
   margin-left: 0;
+  flex-shrink: 1;
+  min-width: 0;
 }
 .pset .files-state {
   margin: 0.5rem 0;
@@ -308,9 +312,32 @@ p.pset-help {
   .pset-add-row .btn {
     min-height: 44px;
   }
-  /* The row's state goes under what is waited for. */
-  .pset-wait .chip {
-    flex-basis: 100%;
+  /* A wait on a phone (#328): what is waited for and its [Tarea ›][⋯] on the
+     first line, then the state and who/where, each the row's whole width. The
+     text column beside the actions halved the state and the author at 390 px
+     with Grande. `display: contents` lifts the text's parts into the row's
+     grid (a plain div: no role is lost). */
+  .pset-wait {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    row-gap: 0.125rem;
+  }
+  .pset-wait .pset-row-main {
+    display: contents;
+  }
+  .pset-wait-what {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .pset-wait > .pset-acts {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .pset-wait-what ~ .chip,
+  .pset-wait-what ~ .pset-wait-sub {
+    grid-column: 1 / -1;
+    justify-self: start;
     margin-left: 0;
   }
   .pset-more {

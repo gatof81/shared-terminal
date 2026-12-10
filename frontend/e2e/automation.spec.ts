@@ -62,6 +62,52 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
 	});
 
+	// #328: on a phone a wait is what + [Tarea ›][⋯] on one line, then its state and
+	// who/where each at the row's whole width — never a text column halved beside the buttons.
+	for (const [width, size] of [
+		[390, "large"],
+		[360, "xlarge"],
+	] as const) {
+		test(`a phone at ${width} px with ${size}: the wait rows stack, nothing overflows`, async ({
+			app,
+			backend,
+			page,
+		}) => {
+			test.skip((page.viewportSize()?.width ?? 0) > 768, "the phone's layout");
+			await page.setViewportSize({ width, height: 844 });
+			await page.addInitScript((v) => localStorage.setItem("st:text-size", v), size);
+			withWaits(backend);
+			await app.login("alice", SETTINGS);
+			const rows = section(page).locator(".pset-wait");
+			await expect(rows).toHaveCount(5);
+			for (const row of await rows.all()) {
+				const box = (sel: string) => row.locator(sel).first().boundingBox();
+				const [r, what, acts, sub] = await Promise.all([
+					row.boundingBox(),
+					box(".pset-wait-what"),
+					box(".pset-acts"),
+					box(".pset-wait-sub"),
+				]);
+				if (!r || !what || !acts || !sub) throw new Error("a wait row without its parts");
+				// The actions sit on the title's line, at the row's end.
+				expect(acts.y).toBeLessThan(what.y + what.height);
+				expect(Math.abs(acts.x + acts.width - (r.x + r.width))).toBeLessThanOrEqual(1);
+				// The rest starts at the row's left edge, under the title and the actions.
+				expect(Math.abs(sub.x - r.x)).toBeLessThanOrEqual(1);
+				expect(sub.y).toBeGreaterThanOrEqual(
+					Math.max(what.y + what.height, acts.y + acts.height) - 1,
+				);
+			}
+			expect(
+				await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+				),
+			).toBeLessThanOrEqual(0);
+			const scroll = page.locator(".pset-scroll");
+			expect(await scroll.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+		});
+	}
+
 	test("the mode changes with the server's answer, never before it", async ({
 		app,
 		backend,
