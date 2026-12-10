@@ -945,6 +945,7 @@ export function buildAcpRouter(
 					wait: waitView(w.wait),
 					waitExisting: w.existing,
 					waitDelivers: w.delivers,
+					waitMode: w.mode,
 				});
 			} catch (err) {
 				if (!(err instanceof WaitError)) throw err;
@@ -963,9 +964,12 @@ export function buildAcpRouter(
 			const running = await acp.runningIn(actor.agent, actor.key);
 			if (!running) return void res.status(409).json({ error: "execution-ended" });
 			const r = await waits.declare(actor.agent, running, req.body ?? {});
-			res
-				.status(r.existing ? 200 : 201)
-				.json({ ...waitView(r.wait), existing: r.existing, delivers: r.delivers });
+			res.status(r.existing ? 200 : 201).json({
+				...waitView(r.wait),
+				existing: r.existing,
+				delivers: r.delivers,
+				projectMode: r.mode,
+			});
 		}),
 	);
 	// GET /waits — the agent's own waits, newest first.

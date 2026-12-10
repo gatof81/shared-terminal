@@ -2182,7 +2182,7 @@ describe("st wait (the CLI)", () => {
 		expect(a.out).toMatch(/^espera #\d+ · checks del PR #42 · abierta/);
 		// Outside `active` the notice is decided when the wait is met: never a promise either way (#340).
 		expect(a.out).toContain(
-			"registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy está en observación (o apagado), así que no cuentes con él",
+			"registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy el proyecto está en observación, así que no cuentes con él",
 		);
 		expect(a.out).toContain("si el owner lo activa antes, te llega en esta sesión");
 		expect(a.out).not.toContain("nadie te va a avisar");
@@ -2202,6 +2202,14 @@ describe("st wait (the CLI)", () => {
 			expect((await st("wait", "list")).out).toContain(
 				"abierta · automatización detenida en el servidor: hoy no avisa",
 			);
+			// Declared under the stop (#377): the real mode, not «en observación».
+			const c = await st("wait", "pr", "44", "merged");
+			expect(c.out).toContain(
+				"hoy el proyecto está activo pero la automatización está detenida en todo el servidor, así que no cuentes con él",
+			);
+			expect(c.out).toContain("si se reanuda antes, te llega en esta sesión");
+			expect(c.out).not.toContain("observación");
+			expect((await st("wait", "cancel", /#(\d+)/.exec(c.out)?.[1] as string)).code).toBe(0);
 			db.exec("DELETE FROM automation_stop");
 			const b = await st("wait", "pr", "43", "merged");
 			expect(b.out).toContain("este proyecto ENTREGA resultados");

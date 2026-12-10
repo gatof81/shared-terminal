@@ -485,7 +485,7 @@ async function task(list) {
 		console.log(taskLine(t));
 		if (t.wait) {
 			console.log(`${t.waitExisting ? "ya estaba declarada: " : ""}${waitLine(t.wait)}`);
-			console.log(deliveryLine(t.waitDelivers));
+			console.log(deliveryLine(t.waitDelivers, t.waitMode));
 		}
 	} else taskUsage();
 }
@@ -642,10 +642,16 @@ function projectModeText(m) {
 }
 // Whether anyone will tell the agent. Decided when the wait is MET, with the
 // mode of that moment — so outside `active` it is never a promise either way.
-function deliveryLine(delivers) {
-	return delivers
-		? "este proyecto ENTREGA resultados: cuando se cumpla, te llega un mensaje de Shared Terminal en esta misma sesión"
-		: "registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy está en observación (o apagado), así que no cuentes con él — verificá vos (gh pr checks, gh run view); si el owner lo activa antes, te llega en esta sesión";
+function deliveryLine(delivers, mode) {
+	if (delivers)
+		return "este proyecto ENTREGA resultados: cuando se cumpla, te llega un mensaje de Shared Terminal en esta misma sesión";
+	// The real mode (#377): «en observación (o apagado)» was wrong for an active project under the server-wide stop.
+	const today =
+		mode === "stopped" ? "el proyecto está activo pero la automatización está detenida en todo el servidor"
+		: mode === "off" ? "la automatización del proyecto está apagada (ni se lee)"
+		: "el proyecto está en observación";
+	const unless = mode === "stopped" ? "si se reanuda antes" : "si el owner lo activa antes";
+	return `registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy ${today}, así que no cuentes con él — verificá vos (gh pr checks, gh run view); ${unless}, te llega en esta sesión`;
 }
 async function wait(list) {
 	const [sub, a, b] = list;
@@ -667,5 +673,5 @@ async function wait(list) {
 	}
 	const w = await call("POST", "/waits", body);
 	console.log(`${w.existing ? "ya estaba declarada: " : ""}${waitLine(w)}`);
-	console.log(deliveryLine(w.delivers));
+	console.log(deliveryLine(w.delivers, w.projectMode));
 }

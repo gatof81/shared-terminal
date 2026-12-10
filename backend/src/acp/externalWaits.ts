@@ -408,7 +408,7 @@ export class ExternalWaits {
 		msg: MessageRow,
 		body: { kind?: unknown; ref?: unknown },
 		taskId: number | null = msg.task_id,
-	): Promise<{ wait: WaitRow; existing: boolean; delivers: boolean }> {
+	): Promise<{ wait: WaitRow; existing: boolean; delivers: boolean; mode: ProjectMode | null }> {
 		const kind = body.kind as WaitKind;
 		if (!WAIT_KINDS.includes(kind))
 			throw new WaitError(400, "bad-wait-kind", { allowed: WAIT_KINDS });
@@ -452,7 +452,7 @@ export class ExternalWaits {
 				`[waits] @${made.agent} declared #${made.id} ${kind} ${ref} (project ${made.project_id})`,
 			);
 			publishWait(this.acp, made);
-			return { wait: made, existing: false, delivers: await this.delivers(made.project_id) };
+			return { wait: made, existing: false, ...(await this.delivers(made.project_id)) };
 		}
 		// Why not: the same wait already open, or which condition failed.
 		const same = await dbQuery<WaitRow>(
@@ -464,7 +464,7 @@ export class ExternalWaits {
 			return {
 				wait: same.results[0],
 				existing: true,
-				delivers: await this.delivers(same.results[0].project_id),
+				...(await this.delivers(same.results[0].project_id)),
 			};
 		const why = await dbQuery<{
 			project_id: string | null;
@@ -628,12 +628,21 @@ export class ExternalWaits {
 	 * `active` project (5C; refused in 5B). `st wait` says it in so many words,
 	 * so an agent never sits waiting for a notice that will not come.
 	 */
-	private async delivers(projectId: string): Promise<boolean> {
+	private async delivers(
+		projectId: string,
+	): Promise<{ delivers: boolean; mode: ProjectMode | null }> {
 		const r = await dbQuery<{ automation: Automation; stopped: number }>(
 			`SELECT automation, ${WAIT_STOPPED_SQL} AS stopped FROM projects WHERE project_id = ?`,
 			[projectId],
 		);
-		return r.results[0]?.automation === "active" && !r.results[0].stopped;
+		const x = r.results[0];
+		// The mode as the agent is told it (#377): active under the server-wide stop is `stopped`.
+		const mode: ProjectMode | null = !x
+			? null
+			: x.automation === "active" && x.stopped
+				? "stopped"
+				: x.automation;
+		return { delivers: mode === "active", mode };
 	}
 
 	/** An open wait cancelled by its agent or by the person (never anyone else's: the same 404). */
