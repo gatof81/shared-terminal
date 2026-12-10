@@ -1,42 +1,22 @@
-# ACP two-agent PoC
+# ACP agents: lab and acceptance scripts
 
-Durable inbox + one runner per agent + acpx/claude-agent-acp. Experimental; not
-wired into the backend.
+Scripts that drive a **lab** Shared Terminal (never production unless a script says so and is
+given an owner token) through the same HTTP API and web UI the person uses. Agents run the
+deterministic test adapter (runtime `st-test-agent`, backend with `ACP_TEST_RUNTIME=1`): no model,
+no credentials; everything else is real — session containers, runner, `st`, database, recovery.
 
-```
-owner / agent ──st send──▶ server.mjs (SQLite, persisted before 201)
-                                │ claim (one running per agent)
-                                ▼
-                 runner.mjs ──acpx prompt──▶ claude-agent-acp ──▶ Claude
-                                │ turn result (stopReason, final text)
-                                ▼
-          result recorded; a request from an agent gets an automatic reply
-```
+| Script | What it checks |
+| --- | --- |
+| `lab-st.sh` | The lab itself: `SRC=<repo snapshot> ./lab-st.sh up \| web <dist-dir> \| down` — own network, `WORKSPACE_ROOT` and database file, published on 127.0.0.1 only. |
+| `acp-acceptance.mjs` | End-to-end acceptance of ACP agents and project topics over the API (agents work with no browser open). |
+| `acp-ui-check.mjs` | The same in the real web UI, desktop and phone (run from `frontend/`, needs `@playwright/test`). |
+| `tasks-acceptance.mjs` | Tasks (Etapa 4A): versions, scope by project, approval rules, budgets, restore. Refuses a non-loopback `ST`. |
+| `slots-pilot.mjs` | Slots (`max_concurrency`, `ACP_MAX_RUNNING`), works, depth and chain limits. |
+| `acp-r8-docker-check.mjs` | Real-Docker release check for #679 (hard delete of an active agent session, interrupted requests). |
 
-- `server.mjs` — `POST /v1/messages {to, body}` (sender = token), `POST /v1/agents/:a/claim`,
-  `POST /v1/messages/:id/result|release|requeue`, `GET /v1/messages[/:id]`. States:
-  `pending → running → done | failed | uncertain`; only the owner requeues `uncertain`.
-- `runner.mjs` — agent-agnostic (`ACP_AGENT_CMD` is a stable wrapper path, so the acpx
-  session identity survives adapter upgrades). After a restart it settles the
-  `running` message from acpx's own event log (`sessions watch`): completed ⇒ `done`,
-  anything else ⇒ `uncertain`, never resent.
-- `runner-direct.mjs` — same inbox protocol over a direct ACP client (plain JSON-RPC
-  on the adapter's stdio, no acpx, no SDK). Declares the adapter's AIR `asyncTasks`
-  capability, so a message is `done` only when the prompt is answered AND every async
-  task (background shell, monitor, Claude's own follow-up turn) has ended. Own state:
-  `~/.st-agent/session.json` (session id) and one event log per message (recovery).
-  `./lab.sh agent-direct <name>`. `probe-raw.mjs` prints what the adapter emits.
-- `bin/st` — `st send @agent "text"`, `st list`, `st get`, `st requeue`.
-- `lab.sh` — Docker lab (`setup`, `st`, `agent <name>`, `owner …`, `runtime <ver>`, `down`).
-  The image only needs Node ≥ 22.13; the ACP runtime is a read-only volume with one
-  pinned directory per adapter version. Autonomy: `permissions.defaultMode:
-  bypassPermissions` in the agent's `~/.claude/settings.json` (see the report: the
-  adapter's default is `auto`, and `acpx --approve-all` only answers requests that
-  reach it).
+Each script's header has its exact invocation and environment. Isolation between projects with
+the agents' real credentials is `../5a-isolation/`.
 
-```bash
-TOKEN_ENV=~/acp-lab/.tok.env ./lab.sh setup && ./lab.sh st && ./lab.sh agent arquitecto && ./lab.sh agent developer
-./lab.sh owner send @arquitecto "Pedile a @developer que …"
-./lab.sh owner list
-./lab.sh down
-```
+The first proof of concept (an inbox server, an acpx-based runner, a direct runner and its lab,
+2026-11-17) was removed once `acp-runtime/runner.mjs` and the backend replaced it; it is in the
+git history.
