@@ -30,6 +30,7 @@ export function landAutomation(p: ProjectAutomation): void {
 		projectId: p.projectId,
 		automation: p.automation,
 		repo: p.repo,
+		deploy: p.deploy,
 		read: p.read,
 	});
 	for (const fn of [...listeners]) fn();

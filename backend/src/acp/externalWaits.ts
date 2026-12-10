@@ -154,7 +154,7 @@ export interface WaitRow {
 	/**
 	 * Why it was cancelled (typed): task-done, work-closed, project-archived,
 	 * repo-changed, agent-left-project, agent-deleted, cancelled-by-agent,
-	 * cancelled-by-owner.
+	 * cancelled-by-owner, deploy-source-changed, deploy-not-configured (v49).
 	 */
 	reason: string | null;
 	declared_sha: string | null;
@@ -187,9 +187,25 @@ interface ProjectRow {
 	read_reason: ReadReason | null;
 	read_at: string | null;
 	last_read_at: string | null;
+	deploy_source: DeploySource | null;
+	deploy_env: string | null;
 }
 const PROJECT_COLS =
-	"project_id, owner_user_id, repo, automation, read_state, read_reason, read_at, last_read_at";
+	"project_id, owner_user_id, repo, automation, read_state, read_reason, read_at, last_read_at, deploy_source, deploy_env";
+
+/**
+ * How a project verifies `st wait deploy <sha>` (#338, v49), chosen by the
+ * person: `server` = THIS backend runs it (`ST_BUILD_SHA`); `github` = the
+ * latest successful deployment of `deploy_env`. NULL = not configured: a
+ * deploy wait is refused, never left open with no way to be met.
+ */
+export type DeploySource = "server" | "github";
+/** A GitHub environment name as the person types it: one line, 1–64 characters. */
+const DEPLOY_ENV_RE = /^[^\p{C}]{1,64}$/u;
+/** `read_error` of a github deploy wait whose deployments the token cannot read. */
+export const DEPLOY_UNREADABLE = "deploy-unreadable";
+/** Deployments of the environment looked at, newest first, for the latest successful one. */
+const DEPLOYS_SCANNED = 10;
 
 export class WaitError extends Error {
 	constructor(
@@ -264,6 +280,7 @@ function projectView(p: ProjectRow) {
 		projectId: p.project_id,
 		automation: p.automation,
 		repo: p.repo,
+		deploy: { source: p.deploy_source, env: p.deploy_env },
 		read: {
 			state: p.read_state,
 			reason: p.read_reason,
@@ -363,6 +380,8 @@ export class ExternalWaits {
 	constructor(
 		private readonly acp: AcpAgents,
 		private readonly config: WaitConfig = waitConfigFromEnv(),
+		// Resolved at call time: tests stub the global for GitHub's host only.
+		private readonly fetchFn: Fetch = (...a) => fetch(...a),
 	) {}
 
 	/**
@@ -385,6 +404,7 @@ export class ExternalWaits {
 			.toLowerCase();
 		if (kind === "task-deps" || !REF_RE[kind].test(ref))
 			throw new WaitError(400, "bad-wait-ref", { kind });
+		if (kind === "deploy") await this.deployDeclarable(agent);
 		const root = msg.root_id ?? msg.id;
 		const r = await dbQuery<WaitRow>(
 			`INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id, kind, ref, expires_at)
@@ -453,6 +473,58 @@ export class ExternalWaits {
 			throw new WaitError(409, "too-many-waits", { max: MAX_OPEN_WAITS });
 		if (taskId !== null && !x.task_ok) throw new WaitError(409, "task-closed", { task: taskId });
 		throw new Error("wait insert returned nothing");
+	}
+
+	/**
+	 * A deploy wait only where it can be met (#338): the agent's project has a
+	 * deploy source, and with `github` the token can read the environment's
+	 * deployments — a 401/403 there is refused now, naming the permission,
+	 * rather than an open wait no read will ever close. A network error or no
+	 * token yet does not refuse: the reader reports those on the project.
+	 */
+	private async deployDeclarable(agent: AgentRow): Promise<void> {
+		const r = await dbQuery<ProjectRow>(
+			`SELECT ${PROJECT_COLS.split(", ")
+				.map((c) => `p.${c}`)
+				.join(", ")}
+			 FROM acp_agents a JOIN projects p ON p.project_id = a.project_id AND p.owner_user_id = a.owner_user_id
+			 WHERE a.agent_id = ? AND p.archived_at IS NULL`,
+			[agent.agent_id],
+		);
+		const p = r.results[0];
+		if (!p) return; // the INSERT's diagnosis says no-project
+		if (!p.deploy_source)
+			throw new WaitError(409, "deploy-not-configured", {
+				message:
+					"este proyecto no tiene configurado cómo verificar un deploy; usá st wait run <id> o pedile al owner que lo configure (Ajustes › Automatización)",
+			});
+		if (p.deploy_source !== "github" || !p.repo || !p.deploy_env) return;
+		const token = await new ProjectSecrets().reserved(
+			p.owner_user_id,
+			p.project_id,
+			"ST_GITHUB_TOKEN",
+		);
+		if (!token) return;
+		const gh = new GitHubReader(
+			this.config.githubApiUrl,
+			token,
+			p.repo,
+			this.fetchFn,
+			new Map(),
+			{ remaining: null, resetAt: 0 },
+			p.project_id,
+		);
+		try {
+			await gh.rest(`deployments?environment=${encodeURIComponent(p.deploy_env)}&per_page=1`);
+		} catch (err) {
+			if (err instanceof RejectedError)
+				throw new WaitError(409, "deploy-permission", {
+					missing: "Deployments: read",
+					message:
+						"el token del proyecto no puede leer los deployments de este repositorio: falta el permiso Deployments (lectura)",
+				});
+			logger.warn(`[waits] deploy declare check: ${(err as Error).message}`);
+		}
 	}
 
 	/**
@@ -627,8 +699,21 @@ export class ExternalWaits {
 			);
 			params.push(repo, repo, repo, repo, repo);
 		}
+		if (b.deploySource !== undefined) {
+			const src = b.deploySource;
+			if (src !== null && src !== "server" && src !== "github")
+				throw new WaitError(400, "bad-deploy-source", { allowed: [null, "server", "github"] });
+			const env = typeof b.deployEnv === "string" ? b.deployEnv.trim() : null;
+			if (src === "github" && (!env || !DEPLOY_ENV_RE.test(env)))
+				throw new WaitError(400, "bad-deploy-env");
+			if (src !== "github" && b.deployEnv !== undefined && b.deployEnv !== null)
+				throw new WaitError(400, "deploy-env-needs-github");
+			sets.push("deploy_source = ?", "deploy_env = ?");
+			params.push(src, src === "github" ? env : null);
+		} else if (b.deployEnv !== undefined) throw new WaitError(400, "deploy-env-needs-github");
 		if (!sets.length) throw new WaitError(400, "nothing-to-change");
-		// A new repo cancels the project's open waits (v44 trigger): say so.
+		// A new repo cancels the project's open waits (v44 trigger), a new deploy
+		// source or environment its open deploy waits (v49): say so.
 		const write = () =>
 			dbQuery<ProjectRow>(
 				`UPDATE projects SET ${sets.join(", ")} WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL
@@ -636,7 +721,9 @@ export class ExternalWaits {
 				[...params, projectId, ownerUserId],
 			);
 		const r =
-			b.repo === undefined ? await write() : await closingWaits(this.acp, { projectId }, write);
+			b.repo === undefined && b.deploySource === undefined
+				? await write()
+				: await closingWaits(this.acp, { projectId }, write);
 		if (!r.results[0]) throw new WaitError(404, "project-not-found");
 		logger.info(`[waits] project ${projectId} automation ← ${JSON.stringify(b)}`);
 		this.acp.emit(ownerUserId, { type: "automation", ...projectView(r.results[0]) });
@@ -1294,8 +1381,12 @@ export class WaitReader {
 		const r = await dbQuery<WaitRow>(
 			`UPDATE external_waits SET state = 'expired', outcome = 'timeout', outcome_at = ${NOW}, closed_at = ${NOW},
 				delivery = ${CLOSING.delivery}, delivery_note = ${CLOSING.note},
-				-- A deploy that never arrived: what this backend runs instead (Pendientes says it).
-				outcome_json = CASE WHEN kind = 'deploy' THEN json_object('running', ?) END
+				-- A deploy that never arrived: what this backend runs instead, or which
+				-- environment was watched (Pendientes says it). Never our build elsewhere.
+				outcome_json = CASE WHEN kind = 'deploy' THEN
+					(SELECT CASE p.deploy_source WHEN 'server' THEN json_object('running', ?)
+						WHEN 'github' THEN json_object('environment', p.deploy_env) END
+					 FROM projects p WHERE p.project_id = external_waits.project_id) END
 			 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open WHERE state = 'open')
 			 AND expires_at <= ${NOW} RETURNING *`,
 			[this.config.buildSha],
@@ -1352,7 +1443,7 @@ export class WaitReader {
 			}
 			let ev: Evaluation | null;
 			try {
-				ev = await this.evaluate(gh, w, required);
+				ev = await this.evaluate(p, gh, w, required);
 			} catch (err) {
 				if (err instanceof RejectedError) {
 					logger.warn(`[waits] project ${p.project_id}: token rejected (${err.message})`);
@@ -1379,11 +1470,17 @@ export class WaitReader {
 
 	/** null = nothing to read for it this round. */
 	private async evaluate(
+		p: ProjectRow,
 		gh: GitHubReader,
 		w: WaitRow,
 		required: Map<string, Required>,
 	): Promise<Evaluation | null> {
-		if (w.kind === "deploy") return this.evaluateDeploy(gh, w);
+		if (w.kind === "deploy")
+			return p.deploy_source === "server"
+				? this.evaluateDeploy(gh, w)
+				: p.deploy_source === "github" && p.deploy_env
+					? this.evaluateGithubDeploy(gh, w, p.deploy_env)
+					: null;
 		if (w.kind === "task-deps") return null;
 		if (w.kind === "run") {
 			const run = await gh.rest<{
@@ -1468,6 +1565,86 @@ export class WaitReader {
 				compare: /^[a-z-]{1,20}$/.test(status) ? status : "unknown",
 			},
 		};
+	}
+
+	/**
+	 * `deploy <sha>` with source `github` (#338, #1065 probe): met `success`
+	 * when the LATEST deployment of the environment whose latest status is
+	 * `success` is that commit or a descendant (`compare` identical | ahead) —
+	 * a rollback to an older commit is `behind`, so an old success does not
+	 * count. `failure` when a deployment of exactly that commit in that
+	 * environment has `failure`/`error` as its latest status. Else open (until
+	 * it expires). Deployments the token cannot read never make the project
+	 * unreadable: the wait is marked (`deploy-unreadable`) and stays open.
+	 */
+	private async evaluateGithubDeploy(
+		gh: GitHubReader,
+		w: WaitRow,
+		env: string,
+	): Promise<Evaluation> {
+		const e = encodeURIComponent(env);
+		const latest = async (id: number) =>
+			(await gh.rest<Array<{ state?: unknown }>>(`deployments/${id}/statuses?per_page=1`))?.[0]
+				?.state;
+		type Deployment = { id?: unknown; sha?: unknown };
+		const valid = (d: Deployment) =>
+			Number.isSafeInteger(d.id) && typeof d.sha === "string" && /^[0-9a-f]{40}$/.test(d.sha);
+		try {
+			const list = await gh.rest<Deployment[]>(
+				`deployments?environment=${e}&per_page=${DEPLOYS_SCANNED}`,
+			);
+			let deployed: string | null = null;
+			for (const d of (Array.isArray(list) ? list : []).filter(valid).slice(0, DEPLOYS_SCANNED))
+				if ((await latest(d.id as number)) === "success") {
+					deployed = d.sha as string;
+					break;
+				}
+			let compare: string | null = null;
+			if (deployed) {
+				if (deployed === w.ref) compare = "identical";
+				else {
+					const c = await gh.rest<{ status?: unknown }>(`compare/${w.ref}...${deployed}`);
+					compare =
+						typeof c?.status === "string" && /^[a-z-]{1,20}$/.test(c.status) ? c.status : "unknown";
+				}
+				if (compare === "identical" || compare === "ahead")
+					return {
+						done: true,
+						head: null,
+						outcome: "success",
+						sha: deployed,
+						result: { environment: env, deployed, compare },
+					};
+			}
+			const mine = await gh.rest<Deployment[]>(
+				`deployments?sha=${w.ref}&environment=${e}&per_page=5`,
+			);
+			for (const d of (Array.isArray(mine) ? mine : []).filter(valid).slice(0, 5)) {
+				if (d.sha !== w.ref) continue;
+				const state = await latest(d.id as number);
+				if (state === "failure" || state === "error")
+					return {
+						done: true,
+						head: null,
+						outcome: "failure",
+						sha: w.ref,
+						result: { environment: env, conclusion: state },
+					};
+			}
+			return {
+				done: false,
+				head: null,
+				observed: { environment: env, deployed: deployed ? deployed.slice(0, 7) : null, compare },
+			};
+		} catch (err) {
+			if (!(err instanceof RejectedError)) throw err;
+			return {
+				done: false,
+				head: null,
+				observed: { environment: env },
+				readError: DEPLOY_UNREADABLE,
+			};
+		}
 	}
 
 	/** Records what changed — nothing at all when nothing did (no event, no frame). */
@@ -1812,9 +1989,10 @@ export function deliveryText(
 	const result = (() => {
 		switch (w.outcome) {
 			case "timeout":
-				return w.kind === "deploy"
-					? `no llegó en ${ttlH} h: el backend sigue en ${res.running ? short(res.running) : "un commit desconocido"}`
-					: `venció sin resultado (${ttlH} h)`;
+				if (w.kind !== "deploy") return `venció sin resultado (${ttlH} h)`;
+				return typeof res.environment === "string"
+					? `no llegó en ${ttlH} h: ningún deployment exitoso de ese commit (o un descendiente) en ${JSON.stringify(externalText(res.environment))}`
+					: `no llegó en ${ttlH} h: el backend sigue en ${res.running ? short(res.running) : "un commit desconocido"}`;
 			case "not-found":
 				return w.kind === "run"
 					? "no existe esa corrida en el repositorio"
@@ -1830,7 +2008,9 @@ export function deliveryText(
 				if (w.kind === "pr-checks") return `pasaron (${total} de ${total})`;
 				if (w.kind === "pr-merged") return `mergeado (commit ${short(res.mergeCommit)})`;
 				if (w.kind === "deploy")
-					return `el backend corre ${short(res.running)} (ese commit o un descendiente)`;
+					return typeof res.environment === "string"
+						? `desplegado en ${JSON.stringify(externalText(res.environment))}: ${short(res.deployed)} (ese commit o un descendiente)`
+						: `el backend corre ${short(res.running)} (ese commit o un descendiente)`;
 				return "terminó bien";
 		}
 	})();

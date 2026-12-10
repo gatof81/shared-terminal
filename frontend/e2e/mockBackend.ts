@@ -150,6 +150,7 @@ export interface MockWait {
 export interface MockAutomation {
 	automation: "off" | "observe" | "active";
 	repo: string | null;
+	deploy: { source: "server" | "github" | null; env: string | null };
 	read: {
 		state: "ok" | "unreadable" | "retrying" | null;
 		reason: string | null;
@@ -1153,6 +1154,7 @@ export class MockBackend {
 		this.automation.set(PROJECT_IDS.hz, {
 			automation: "observe",
 			repo: "gatof81/shared-terminal",
+			deploy: { source: null, env: null },
 			read: { state: "ok", reason: null, since: null, lastReadAt: iso(1770) },
 		});
 		const sha = (c: string) => c.repeat(40);
@@ -1392,6 +1394,7 @@ export class MockBackend {
 		const a = this.automation.get(pid) ?? {
 			automation: "off",
 			repo: null,
+			deploy: { source: null, env: null },
 			read: { state: null, reason: null, since: null, lastReadAt: null },
 		};
 		const mine = this.waits.filter((w) => w.projectId === pid).sort((x, y) => y.id - x.id);
@@ -3218,10 +3221,19 @@ export class MockBackend {
 	 * cancels the project's open waits by trigger, each announced with its
 	 * `wait` frame, and then the `automation` frame.
 	 */
-	setAutomation(pid: string, b: { automation?: string; repo?: string | null }): void {
+	setAutomation(
+		pid: string,
+		b: {
+			automation?: string;
+			repo?: string | null;
+			deploySource?: "server" | "github" | null;
+			deployEnv?: string;
+		},
+	): void {
 		const was = this.automation.get(pid) ?? {
 			automation: "off" as const,
 			repo: null,
+			deploy: { source: null, env: null },
 			read: { state: null, reason: null, since: null, lastReadAt: null },
 		};
 		const next: MockAutomation = { ...was, read: { ...was.read } };
@@ -3231,6 +3243,19 @@ export class MockBackend {
 			next.read = { state: null, reason: null, since: null, lastReadAt: null };
 			for (const w of this.waits.filter((x) => x.projectId === pid && x.state === "open"))
 				this.cancelWait(w, "repo-changed");
+		}
+		if (b.deploySource !== undefined) {
+			const deploy = {
+				source: b.deploySource,
+				env: b.deploySource === "github" ? (b.deployEnv ?? null) : null,
+			};
+			// As the v49 trigger: another source or environment cancels the open deploy waits.
+			if (deploy.source !== was.deploy.source || deploy.env !== was.deploy.env)
+				for (const w of this.waits.filter(
+					(x) => x.projectId === pid && x.state === "open" && x.kind === "deploy",
+				))
+					this.cancelWait(w, "deploy-source-changed");
+			next.deploy = deploy;
 		}
 		this.automation.set(pid, next);
 		this.pushAcp({ type: "automation", projectId: pid, ...next });

@@ -989,8 +989,16 @@ only in an `active` project with the server not stopped (5C, below).
   the token or does not show it the repo: one Pendientes row) | `retrying` (`quota`: paused until the
   reset; `network`: it recovers alone), `read_at` (since when) and `last_read_at` (last good round).
   The token is the project secret `ST_GITHUB_TOKEN` (§4d): fine-grained, one repo, read-only —
-  Metadata, Contents, Pull requests, Commit statuses, Actions (a fine-grained token has no «Checks»
-  permission). **Limitation (#1065):** in a PRIVATE repo such a token cannot read check runs —
+  Metadata, Contents, Pull requests, Commit statuses, Actions, and Deployments only when the project
+  verifies deploys on GitHub (a fine-grained token has no «Checks» permission).
+  **Deploy source (#338, v49):** `projects.deploy_source` NULL | `server` | `github` and `deploy_env`
+  (a GitHub environment, one line ≤ 64, only with `github`), set by the person with `PATCH
+  /projects/:pid/automation {deploySource, deployEnv?}` (400 `bad-deploy-source` / `bad-deploy-env` /
+  `deploy-env-needs-github`; an agent never sets it); `deploy: {source, env}` on the automation page
+  and frames. A change of source or environment cancels the project's open deploy waits in the same
+  statement (`trg_external_waits_deploy_source_changed`, reason `deploy-source-changed`, with their
+  frames); v49 cancelled every open deploy wait of a project with no source (`deploy-not-configured`)
+  and set no project to `server` — the owner chooses. **Limitation (#1065):** in a PRIVATE repo such a token cannot read check runs —
   GitHub answers the PR with `FORBIDDEN` on each `statusCheckRollup.contexts.nodes.<n>` (null node).
   That is not a refused token: the project stays `ok`, `pr-merged`/`run`/`deploy`/`task-deps` are
   read and delivered, and a `pr-checks` wait stays open with `read_error = checks-unreadable`
@@ -998,7 +1006,11 @@ only in an `active` project with the server not stopped (5C, below).
   ends it `closed`, a merged one does not. Every GraphQL error is logged (type, path, message through
   `externalText`). Any other `FORBIDDEN`, or the repo `NOT_FOUND`, is still `unreadable/rejected`.
 - **Declare** (an agent session, while a message of it runs — `409 execution-ended`; the agent's live
-  project must have a repo — `409 no-repo`): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
+  project must have a repo — `409 no-repo`; a `deploy` needs the project's deploy source — `409
+  deploy-not-configured` with a message to use `st wait run <id>` or ask the owner, never an open wait
+  with no way to be met — and with `github` a token that can read the environment's deployments, tried
+  at declare: a 401/403 is `409 deploy-permission {missing: "Deployments: read"}`; a network error or
+  no token yet does not refuse): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
   `pr-merged` (a PR number), `run` (a workflow run id), `deploy` (a 40-char sha) — `st wait pr <n>
   checks|merged`, `st wait run <id>`, `st wait deploy <sha>`; or with a task link: `POST
   /tasks/:id/links {kind: "pr", ref: <n>, wait: checks|merged}` (`st task link <id> pr <n> --wait …`;
@@ -1009,7 +1021,7 @@ only in an `active` project with the server not stopped (5C, below).
   person — «Dejar de esperar», the only thing the person does to a wait).
 - **States:** `open` → `met` (`outcome` success | failure | closed | not-found | not-started) | `expired` (`outcome` timeout) |
   `cancelled` (`reason` task-done, work-closed, project-archived, repo-changed, agent-left-project,
-  agent-deleted, cancelled-by-agent, cancelled-by-owner — the triggers cancel in the statement that
+  agent-deleted, cancelled-by-agent, cancelled-by-owner, deploy-source-changed, deploy-not-configured — the triggers cancel in the statement that
   closes the task, work or project, changes the repo or moves/deletes the agent). `delivery`: see
   Delivery below; `reviewed_at` is «Dar por vista» on a held result.
 - **Reader** (`WaitReader`, every `ACP_WAIT_POLL_MS`, 60 s): expires waits past `ACP_WAIT_TTL_MS`
@@ -1022,10 +1034,18 @@ only in an `active` project with the server not stopped (5C, below).
   `GET /repos/<repo>` answers; else the repo is invisible to the token (`unreadable/rejected`, waits
   open). Every write of a round is guarded by the repo it read: a repo changed meanwhile gets nothing
   of the old one. A failed read is recorded on the wait (`read_error`) and retried next round.
-  **deploy `<sha>`:** met when this backend runs that commit or a descendant — `ST_BUILD_SHA` (baked into
+  **deploy `<sha>`, source `server`:** met when this backend runs that commit or a descendant — `ST_BUILD_SHA` (baked into
   the image by the deploy, `GET /api/version` → `{sha}`) equals it, or `compare/<sha>...<build>` is
   `identical`/`ahead`. Read once per process per wait (a deploy restarts the backend); without
-  `ST_BUILD_SHA` it stays open until it expires.
+  `ST_BUILD_SHA` it stays open until it expires; expired, `outcome_json.running` is this build.
+  **source `github`:** met `success` when the LATEST deployment of `deploy_env` whose latest status is
+  `success` (newest first, at most 10 looked at; `deployments/<id>/statuses?per_page=1`) is that commit
+  or a descendant (`compare/<sha>...<deployed>` `identical` | `ahead`; a rollback answers `behind`, so
+  an older success does not count); `failure` when a deployment of exactly that commit in that
+  environment has `failure`/`error` as its latest status; else open (`observed: {environment,
+  deployed, compare}`) until it expires (`outcome_json.environment`, never this backend's build). A
+  401/403 on deployments never makes the project unreadable: the wait stays open with `read_error =
+  deploy-unreadable`.
 - **«checks»:** done when every required check (protection + rulesets + `isRequired`) reported on the
   CURRENT head AND nothing on the head (check or status) is pending — a non-required e2e still running
   keeps it open. An empty rollup never counts as done; with no required checks at all (an unprotected

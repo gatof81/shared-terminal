@@ -102,6 +102,8 @@ const REASONS = {
 	"bad-wait": "--wait acepta checks o merged, y solo en un enlace pr con número",
 	"wait-not-found": "no hay una espera tuya con ese id",
 	"wait-not-open": "esa espera ya no está abierta",
+	"deploy-not-configured": "este proyecto no tiene configurado cómo verificar un deploy; usá st wait run <id> o pedile al owner que lo configure (Ajustes › Automatización)",
+	"deploy-permission": "el token del proyecto no puede leer los deployments del repositorio: falta el permiso Deployments (lectura); pedile al owner que lo agregue, o usá st wait run <id>",
 };
 
 async function call(method, path, body) {

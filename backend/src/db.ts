@@ -1451,6 +1451,45 @@ export const MIGRATIONS: readonly Migration[] = [
 			);
 		},
 	},
+	{
+		// #338: how a project verifies `st wait deploy <sha>` — see DEPLOY_SOURCE_DDL.
+		version: 49,
+		description:
+			"projects: deploy source (server | github + environment); unconfigured deploy waits cancelled",
+		apply: async () => {
+			await addColumnIfMissing(
+				"projects",
+				"deploy_source TEXT CHECK (deploy_source IN ('server', 'github'))",
+			);
+			await addColumnIfMissing("projects", "deploy_env TEXT");
+			for (const sql of DEPLOY_SOURCE_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v49 (#338). A deploy wait used to compare the sha with THIS backend's build
+ * (`ST_BUILD_SHA`) in every project: in another project's repo that commit
+ * does not exist, so the wait stayed open for ever and showed our build. Now
+ * the person chooses per project (`projects.deploy_source`): `server` (the old
+ * meaning, «this backend runs it»), `github` (the latest successful deployment
+ * of `deploy_env`), or NULL — then `st wait deploy` is refused. Nothing is set
+ * to `server` here: the owner picks it. Open deploy waits of a project with no
+ * source cannot be met: cancelled (not delivered, cancelled never is). A
+ * change of source or environment cancels the open deploy waits too — they
+ * were declared against what the project no longer verifies.
+ */
+const DEPLOY_SOURCE_DDL = [
+	`UPDATE external_waits SET state = 'cancelled', reason = 'deploy-not-configured', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+	 WHERE state = 'open' AND kind = 'deploy'
+	 AND (SELECT p.deploy_source FROM projects p WHERE p.project_id = external_waits.project_id) IS NULL`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_waits_deploy_source_changed
+	AFTER UPDATE OF deploy_source, deploy_env ON projects
+	WHEN NEW.deploy_source IS NOT OLD.deploy_source OR NEW.deploy_env IS NOT OLD.deploy_env
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'deploy-source-changed', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE project_id = NEW.project_id AND state = 'open' AND kind = 'deploy';
+	END`,
 ];
 
 /**

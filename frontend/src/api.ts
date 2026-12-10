@@ -2656,11 +2656,14 @@ export interface ExternalWait {
 }
 
 export type AutomationMode = "off" | "observe" | "active";
+export type DeploySource = "server" | "github";
 /** A project's automation, as Ajustes reads it and the `{type: "automation"}` frame carries it. */
 export interface ProjectAutomation {
 	projectId: string;
 	automation: AutomationMode;
 	repo: string | null;
+	/** How `st wait deploy` is verified (#338): not configured, this backend, or a GitHub environment. */
+	deploy: { source: DeploySource | null; env: string | null };
 	read: {
 		state: "ok" | "unreadable" | "retrying" | null;
 		reason: "no-repo" | "no-token" | "rejected" | "quota" | "network" | null;
@@ -2689,7 +2692,12 @@ export async function acpAutomation(projectId: string, before?: number): Promise
 /** PATCH: the mode and/or the repo (null clears it); a new repo cancels the open waits. */
 export async function acpSetAutomation(
 	projectId: string,
-	body: { automation?: AutomationMode; repo?: string | null },
+	body: {
+		automation?: AutomationMode;
+		repo?: string | null;
+		deploySource?: DeploySource | null;
+		deployEnv?: string;
+	},
 ): Promise<AutomationPage> {
 	return acpJson(`/projects/${encodeURIComponent(projectId)}/automation`, {
 		method: "PATCH",

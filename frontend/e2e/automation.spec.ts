@@ -124,6 +124,65 @@ test.describe("Ajustes › Automatización", () => {
 		);
 	});
 
+	test("deploy source (#338): disabled without a repo; server saves on choosing; GitHub asks its environment, and confirms when it cancels open deploy waits", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("alice", SETTINGS);
+		let s = section(page);
+		const deploy = () => s.getByRole("group", { name: "Cómo se verifica un deploy" });
+		await expect(deploy().getByRole("radio", { name: /No configurado/ })).toBeChecked();
+		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeDisabled();
+		await expect(deploy().getByRole("radio", { name: /GitHub Deployments/ })).toBeDisabled();
+		await expect(deploy()).toContainText("Definí el repositorio primero.");
+
+		withWaits(backend);
+		await page.reload();
+		s = section(page);
+		await deploy()
+			.getByRole("radio", { name: /Este servidor/ })
+			.check();
+		await expect(page.getByText("Deploy: Este servidor.")).toBeVisible();
+		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeChecked();
+		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "server", env: null });
+
+		// GitHub: the form opens with the focus; nothing is saved until Guardar; Cancelar goes back.
+		await deploy()
+			.getByRole("radio", { name: /GitHub Deployments/ })
+			.check();
+		const env = deploy().getByLabel("Environment", { exact: true });
+		await expect(env).toBeFocused();
+		await deploy().getByRole("button", { name: "Guardar" }).click();
+		await expect(deploy()).toContainText(
+			"Escribí el nombre del environment (hasta 64 caracteres).",
+		);
+		await deploy().getByRole("button", { name: "Cancelar" }).click();
+		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeChecked();
+		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeFocused();
+		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "server", env: null });
+
+		// An open deploy wait: the change cancels it, so it asks first.
+		const open = backend.waits.find((w) => w.projectId === HZ && w.state === "open");
+		if (!open) throw new Error("no open wait in the mock");
+		Object.assign(open, { kind: "deploy", ref: "e".repeat(40) });
+		await page.reload();
+		s = section(page);
+		await deploy()
+			.getByRole("radio", { name: /GitHub Deployments/ })
+			.check();
+		await env.fill("production");
+		await deploy().getByRole("button", { name: "Guardar" }).click();
+		const dialog = page.getByRole("dialog", { name: "¿Cambiar cómo se verifica un deploy?" });
+		await expect(dialog).toContainText("Se cancela 1 espera de deploy abierta.");
+		await dialog.getByRole("button", { name: "Cambiar y cancelar 1 espera" }).click();
+		await expect(page.getByText("Deploy: GitHub · production.")).toBeVisible();
+		await expect(deploy()).toContainText("Environment:production");
+		await expect(deploy().getByRole("button", { name: "Cambiar el environment" })).toBeFocused();
+		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "github", env: "production" });
+		expect(open.state).toBe("cancelled");
+	});
+
 	test("no token: the read line leads to Secretos with the name written", async ({
 		app,
 		backend,
