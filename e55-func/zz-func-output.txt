@@ -1,0 +1,49 @@
+# zz-func · main e30aabfb (incluye #1083 y #1087) · Chromium sobre el mock del e2e · desktop 1280×800 + mobile 390×844 · 2026-12-10
+# Correr: copiar a frontend/e2e/ y npx playwright test e2e/zz-func.spec.ts --project=desktop --project=mobile
+PASS [desktop] J1 · árbol activo tras click 
+PASS [desktop] J1 · árbol sigue tras ir y volver 
+PASS [desktop] J1 · árbol sigue tras recargar 
+PASS [desktop] J1 · Back vuelve al tablero #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks
+PASS [desktop] J2 · abre el detalle #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks/430 Relleno 30
+PASS [desktop] J2 · Back cierra el detalle #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks
+PASS [desktop] J2 · búsqueda conservada 
+PASS [desktop] J2 · tras Atrás, la tarjeta abierta sigue a la vista scrollTop 900→2202
+PASS [desktop] J3 · Back de Herramientas vuelve al tema #/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c3
+PASS [desktop] J3 · borrador tras cambiar de tema y Back 
+PASS [desktop] J3 · borrador tras Herramientas 
+PASS [desktop] J4 · Back vuelve a donde estaba (tablero) #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks
+PASS [desktop] J4 · contador baja tras Dar por vista 4→3
+PASS [desktop] J4 · Tema › abre el tema y cierra Pendientes #/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c3
+PASS [desktop] J5 · Back vuelve al tablero #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks
+PASS [desktop] J5 · resultado navega #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks/60 hit=#60 Pantallas de loginen progr
+PASS [desktop] J6 · archivo sigue abierto tras Terminal→Files #/sessions/aaaaaaaa-1111-4111-8111-111111111111/files/README.md vs #/sessions/aaaaaaaa-1111-4111-8111-111111111111/files/README.md
+PASS [desktop] J6 · Back sale del archivo/vista #/sessions/aaaaaaaa-1111-4111-8111-111111111111/terminal/tab-1
+PASS [desktop] J7 · Back cierra el visor y queda en la Biblioteca #/projects/6b1f2c3d-0000-4000-8000-000000000001/shared → #/projects/6b1f2c3d-0000-4000-8000-000000000001/shared → #/projects/6b1f2c3d-0000-4000-8000-000000000001/shared
+PASS [desktop] J7 · hay archivos en la Biblioteca #/projects/6b1f2c3d-0000-4000-8000-000000000001/shared
+PASS [desktop] J8 · Back desde detalle abierto por URL 
+PASS [desktop] J8 · prioridad Alta marcada 
+PASS [desktop] J9 · Atrás con Pendientes abierto: cierra el diálogo y queda en el tema #/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c3
+PASS [mobile] J1 · árbol activo tras click 
+PASS [mobile] J1 · árbol sigue tras ir y volver 
+PASS [mobile] J1 · árbol sigue tras recargar 
+PASS [mobile] J1 · Back vuelve al tablero #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks
+PASS [mobile] J2 · abre el detalle #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks/430 Relleno 30
+PASS [mobile] J2 · Back cierra el detalle #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks
+PASS [mobile] J2 · búsqueda conservada 
+PASS [mobile] J2 · tras Atrás, la tarjeta abierta sigue a la vista scrollTop 900→2860
+PASS [mobile] J3 · Back de Herramientas vuelve al tema #/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c3
+PASS [mobile] J3 · borrador tras cambiar de tema y Back 
+PASS [mobile] J3 · borrador tras Herramientas 
+PASS [mobile] J4 · Back vuelve a donde estaba (tablero) #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks
+PASS [mobile] J4 · contador baja tras Dar por vista 4→3
+PASS [mobile] J4 · Tema › abre el tema y cierra Pendientes #/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c3
+PASS [mobile] J5 · Back vuelve al tablero #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks
+PASS [mobile] J5 · resultado navega #/projects/6b1f2c3d-0000-4000-8000-000000000001/tasks/60 hit=#60 Pantallas de loginen progr
+PASS [mobile] J6 · archivo sigue abierto tras Terminal→Files #/sessions/aaaaaaaa-1111-4111-8111-111111111111/files/README.md vs #/sessions/aaaaaaaa-1111-4111-8111-111111111111/files/README.md
+PASS [mobile] J6 · Back sale del archivo/vista #/sessions/aaaaaaaa-1111-4111-8111-111111111111/terminal/tab-1
+PASS [mobile] J7 · Back cierra el visor y queda en la Biblioteca #/projects/6b1f2c3d-0000-4000-8000-000000000001/shared → #/projects/6b1f2c3d-0000-4000-8000-000000000001/shared → #/projects/6b1f2c3d-0000-4000-8000-000000000001/shared
+PASS [mobile] J7 · hay archivos en la Biblioteca #/projects/6b1f2c3d-0000-4000-8000-000000000001/shared
+PASS [mobile] J8 · Back desde detalle abierto por URL 
+PASS [mobile] J8 · prioridad Alta marcada 
+PASS [mobile] J9 · Atrás con Pendientes abierto: cierra el diálogo y queda en el tema #/projects/6b1f2c3d-0000-4000-8000-000000000001/c/c0000000-0000-4000-8000-0000000000c3
+  18 passed (52.8s)
