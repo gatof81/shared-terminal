@@ -179,6 +179,20 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(page.getByText("Deploy: GitHub · production.")).toBeVisible();
 		await expect(deploy()).toContainText("Environment:production");
 		await expect(deploy().getByRole("button", { name: "Cambiar el environment" })).toBeFocused();
+		// The saved environment hangs from the GitHub row's text, not from the fieldset's edge.
+		const left = (sel: string) =>
+			deploy()
+				.locator(sel)
+				.first()
+				.evaluate((n) => n.getBoundingClientRect().left);
+		const textLeft = await deploy()
+			.locator(".pset-auto-mode", { hasText: "GitHub Deployments" })
+			.locator(".pset-auto-mode-text")
+			.evaluate((n) => n.getBoundingClientRect().left);
+		expect(Math.abs((await left(".pset-auto-mode-extra > :first-child")) - textLeft)).toBeLessThan(
+			1,
+		);
+		await expect(deploy().locator("code", { hasText: "st wait deploy" })).toBeVisible();
 		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "github", env: "production" });
 		expect(open.state).toBe("cancelled");
 	});

@@ -208,7 +208,12 @@ for (const d of DEPLOYS) {
 	input.value = d.id;
 	const text = el("span", "pset-auto-mode-text");
 	const why = el("span", "pset-why");
-	text.append(el("span", "pset-auto-mode-title", d.title), el("span", "pset-help", d.effect), why);
+	const effect = el("span", "pset-help");
+	// The command in <code>, the rest as text (textContent only).
+	const [before, after] = d.effect.split("st wait deploy");
+	if (after === undefined) effect.textContent = d.effect;
+	else effect.append(before ?? "", el("code", "", "st wait deploy"), after);
+	text.append(el("span", "pset-auto-mode-title", d.title), effect, why);
 	row.append(input, text);
 	input.addEventListener("change", () => {
 		if (input.checked) void chooseDeploy(d.id);
@@ -217,7 +222,7 @@ for (const d of DEPLOYS) {
 	deploySet.append(row);
 }
 // Below the GitHub row (never inside its label: a form in a label is invalid HTML).
-const deployEnvLine = el("div", "pset-auto-repo-line");
+const deployEnvLine = el("div", "pset-auto-repo-line pset-auto-mode-extra");
 const deployEnvValue = el("span", "pset-name");
 const deployEnvBtn = button("Cambiar", "btn sm", () => openDeployEnv());
 deployEnvBtn.setAttribute("aria-label", "Cambiar el environment");

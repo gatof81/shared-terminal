@@ -198,8 +198,20 @@ p.pset-help {
   border-top: 1px solid var(--c-border);
 }
 .pset-auto-mode input {
-  margin-top: 0.25rem;
+  /* A fixed box (not the UA's margins): what hangs under a row indents to its text by the same sum. */
+  width: 1rem;
+  height: 1rem;
+  margin: 0.25rem 0 0;
   flex: none;
+}
+/* Under a row (#338: «Environment: production · Cambiar»): from its text's left edge —
+   the row's padding + the radio + the gap of .pset-auto-mode. */
+.pset-auto-mode-extra {
+  padding-left: calc(0.25rem + 1rem + 0.625rem);
+  margin-top: 4px;
+}
+.pset-auto-mode-extra:empty {
+  display: none;
 }
 .pset-auto-mode input:focus-visible {
   outline: 2px solid var(--c-accent);
