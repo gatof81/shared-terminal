@@ -1021,7 +1021,10 @@ only in an `active` project with the server not stopped (5C, below).
   `retry-after`) — the project is `retrying/quota` until the reset. A run's 404 is «not found» only if
   `GET /repos/<repo>` answers; else the repo is invisible to the token (`unreadable/rejected`, waits
   open). Every write of a round is guarded by the repo it read: a repo changed meanwhile gets nothing
-  of the old one. A failed read is recorded on the wait (`read_error`) and retried next round.
+  of the old one. A failed read is recorded on the wait (`read_error`) and retried next round. `read_error` is read by
+  agents, so it only ever holds a fixed code — `network`, `bad-answer`, `http-<status>`,
+  `checks-unreadable` —, never an error's text; the detail goes to the backend log without the token.
+  A `ST_GITHUB_TOKEN` that is not printable ASCII without spaces is never sent (`unreadable/rejected`).
   **deploy `<sha>`:** met when this backend runs that commit or a descendant — `ST_BUILD_SHA` (baked into
   the image by the deploy, `GET /api/version` → `{sha}`) equals it, or `compare/<sha>...<build>` is
   `identical`/`ahead`. Read once per process per wait (a deploy restarts the backend); without

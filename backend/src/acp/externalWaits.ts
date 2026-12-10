@@ -964,6 +964,38 @@ const CLOSING = waitDeliverySql("external_waits.project_id", "external_waits.age
 
 /** The token was refused, or the repo is not visible with it: the project is unreadable. */
 class RejectedError extends Error {}
+/** GitHub answered with a status that is neither ok, 404, a refusal nor a quota: `http-<status>`. */
+class HttpStatusError extends Error {
+	constructor(readonly status: number) {
+		super(`GitHub ${status}`);
+	}
+}
+/** GitHub answered something this reader cannot use (no data, not JSON). */
+class BadAnswerError extends Error {}
+
+/**
+ * A token GitHub could accept: printable ASCII, no space. Anything else is
+ * never sent — and must not be: fetch refuses a header value with CR/LF by
+ * throwing an error whose message quotes the value, i.e. the token.
+ */
+export const TOKEN_RE = /^[\x21-\x7e]+$/;
+
+/**
+ * `read_error` is read by agents (`GET /waits`, `/agents`, frames): only a
+ * fixed code, never an error's message (it can carry what was sent, the
+ * token included). The detail goes to the log, see `readFailureLog`.
+ */
+export function readErrorCode(err: unknown): string {
+	if (err instanceof HttpStatusError) return `http-${err.status}`;
+	if (err instanceof BadAnswerError || err instanceof SyntaxError) return "bad-answer";
+	return "network";
+}
+
+/** An error's message for the log: one line, ≤ 80 chars (externalText), with every copy of the token taken out. */
+export function readFailureLog(err: unknown, token: string): string {
+	const msg = String((err as Error)?.message ?? err);
+	return externalText(token ? msg.split(token).join("[token]") : msg);
+}
 class QuotaError extends Error {
 	constructor(readonly resetAt: number) {
 		super("quota");
@@ -1069,7 +1101,7 @@ class GitHubReader {
 			if (Number.isFinite(after) && after > 0) throw new QuotaError(Date.now() + after * 1000);
 		}
 		if (res.status === 401 || res.status === 403) throw new RejectedError(`HTTP ${res.status}`);
-		throw new Error(`GitHub ${res.status}`);
+		throw new HttpStatusError(res.status);
 	}
 
 	/** A conditional GET: 304 answers the cached body and costs no quota. null = 404. "" = the repo itself. */
@@ -1171,7 +1203,7 @@ class GitHubReader {
 		const p = j.data?.repository?.pullRequest;
 		if (!p) {
 			if (errs.some((e) => e.type === "NOT_FOUND")) return null;
-			throw new Error(`GraphQL: ${errs.map((e) => e.type).join(", ") || "no data"}`);
+			throw new BadAnswerError(`GraphQL: ${errs.map((e) => e.type).join(", ") || "no data"}`);
 		}
 		const commit = p.commits?.nodes?.[0]?.commit;
 		const ctx = commit?.statusCheckRollup?.contexts;
@@ -1322,6 +1354,12 @@ export class WaitReader {
 		if (!p.repo) return this.setRead(p, "unreadable", "no-repo");
 		const token = await this.secrets.reserved(p.owner_user_id, p.project_id, "ST_GITHUB_TOKEN");
 		if (!token) return this.setRead(p, "unreadable", "no-token");
+		if (!TOKEN_RE.test(token)) {
+			logger.warn(
+				`[waits] project ${p.project_id}: ST_GITHUB_TOKEN is not a token (not printable ASCII), not sent`,
+			);
+			return this.setRead(p, "unreadable", "rejected");
+		}
 		const quota = this.quotas.get(p.project_id) ?? { remaining: null, resetAt: 0 };
 		this.quotas.set(p.project_id, quota);
 		if (quota.remaining !== null && quota.remaining < QUOTA_FLOOR && this.now() < quota.resetAt)
@@ -1363,9 +1401,15 @@ export class WaitReader {
 					return this.setRead(p, "retrying", "quota");
 				}
 				failed++;
+				const code = readErrorCode(err);
+				// Once per change, not every round of an outage.
+				if (code !== w.read_error)
+					logger.warn(
+						`[waits] project ${p.project_id} wait ${w.id}: ${code} (${readFailureLog(err, token)})`,
+					);
 				await dbQuery(
 					`UPDATE external_waits SET checked_at = ${NOW}, read_error = ? WHERE id = ? AND state = 'open'`,
-					[(err as Error).message.slice(0, 300), w.id],
+					[code, w.id],
 				);
 				continue;
 			}
