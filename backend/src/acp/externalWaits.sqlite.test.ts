@@ -2022,6 +2022,192 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(text).toContain("Enlace: https://github.com/o/r/pull/7");
 	});
 
+	// #376: a delivery is an ordinary message — it waits in the agent's queue for
+	// the same reasons as the person's, and only the claim starts it.
+	describe("goes through the queue and the claim (#376)", () => {
+		type Q = { id: number; wait: { reason: string; by?: { messageId?: number } } };
+		const topic = (n: number) => {
+			const id = `e3760000-0000-4000-8000-00000000000${n}`;
+			db.prepare(
+				"INSERT OR IGNORE INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Tema', ?, 'h')",
+			).run(id, OWNER, id);
+			return id;
+		};
+		/** A person's message to dev, queued at that place. */
+		const queued = (conversation: string | null, context: string | null = null) =>
+			Number(
+				db
+					.prepare(
+						"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, context) VALUES (?, 'owner', 'dev', 'request', 'x', 'pending', 'p-1', ?, ?)",
+					)
+					.run(OWNER, conversation, context).lastInsertRowid,
+			);
+		const claimIn = async (slot: number) => {
+			const r = await call("devRunner", "POST", "/runner/claim", { contract: 2, slot });
+			return r.status === 200 ? (r.body.id as number) : null;
+		};
+		const msg = (id: number) =>
+			db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id) as Record<string, unknown>;
+		const finish = (id: number) =>
+			call("devRunner", "POST", `/runner/messages/${id}/result`, {
+				state: "done",
+				text: ".",
+				attempt: msg(id).attempts,
+			});
+		const waitOf = async (id: number) => {
+			const dev = (await call(OWNER, "GET", "/agents")).body.find(
+				(a: { name: string }) => a.name === "dev",
+			);
+			return (dev.queue as Q[]).find((q) => q.id === id)?.wait;
+		};
+		/** The run wait `ref` of dev's session at `key`, delivered by the reader: its message. */
+		const delivered = async (credential: string, ref: string) => {
+			tokens.devAt = acp.tokenFor(devId, credential);
+			const d = (await declare("devAt", "run", ref)).body;
+			expect(d.delivers).toBe(true);
+			runDone("success");
+			await reader.tick();
+			const [m] = msgsOf(d.id);
+			// (4) Born pending, never started: only the claim starts it.
+			expect(m).toMatchObject({
+				from_id: "system",
+				state: "pending",
+				attempts: 0,
+				slot: null,
+				started_at: null,
+			});
+			return Number(m.id);
+		};
+		beforeAll(() => {
+			tokens.devRunner = acp.tokenFor(devId);
+		});
+		beforeEach(async () => {
+			db.exec(
+				"UPDATE agent_messages SET state = 'done' WHERE to_id = 'dev' AND state IN ('pending', 'running')",
+			);
+			await acp.setMaxConcurrency(OWNER, "dev", 2);
+			await acp.setParallelConversations(OWNER, "dev", true);
+		});
+		afterAll(async () => {
+			db.exec(
+				"UPDATE agent_messages SET state = 'done' WHERE to_id = 'dev' AND state IN ('pending', 'running')",
+			);
+			await acp.setMaxConcurrency(OWNER, "dev", 1);
+			await acp.setParallelConversations(OWNER, "dev", false);
+		});
+
+		it("(1) written while its key runs: session-busy by that run; the SAME slot takes it when it ends", async () => {
+			const c = topic(1);
+			const x = queued(c);
+			expect(await claimIn(1)).toBe(x);
+			const m = await delivered(`c:${c}`, "3761");
+			expect(await waitOf(m)).toEqual({
+				reason: "session-busy",
+				by: { messageId: x, conversationId: c, work: null },
+			});
+			// No other slot takes it while its key runs.
+			expect(await claimIn(2)).toBeNull();
+			await finish(x);
+			// Its key's session is slot 1's (affinity): slot 2, free, does not take it.
+			expect(await waitOf(m)).toEqual({ reason: "starting" });
+			expect(await claimIn(2)).toBeNull();
+			expect(await claimIn(1)).toBe(m);
+			const [ran, before] = [msg(m), msg(x)];
+			expect(ran).toMatchObject({ state: "running", attempts: 1, slot: 1 });
+			expect(String(ran.started_at) >= String(before.finished_at)).toBe(true);
+			await finish(m);
+		});
+
+		it("(2) every slot busy: agent-full, and the first slot to free takes it", async () => {
+			const [c1, c2, c3] = [topic(2), topic(3), topic(4)];
+			const x = queued(c1);
+			const y = queued(c2);
+			expect(await claimIn(1)).toBe(x);
+			expect(await claimIn(2)).toBe(y);
+			// Ahead of the delivery (FIFO): slot 1 takes it when x ends.
+			const z = queued(c3);
+			const m = await delivered(`c:${c1}`, "3762");
+			await finish(x);
+			// Both slots busy again, the delivery's key free.
+			expect(await claimIn(1)).toBe(z);
+			expect(await waitOf(m)).toEqual({ reason: "agent-full" });
+			await finish(y);
+			expect(await waitOf(m)).toEqual({ reason: "starting" });
+			expect(await claimIn(2)).toBe(m);
+			expect(msg(m)).toMatchObject({ state: "running", attempts: 1, slot: 2 });
+			await finish(m);
+			await finish(z);
+		});
+
+		it("(3) task-deps with no free place: checkout-busy and agent-full, like a person's message there", async () => {
+			await acp.setMaxConcurrency(OWNER, "dev", 1);
+			await acp.setParallelConversations(OWNER, "dev", false);
+			const deps = (blocked: number) => {
+				const d = task("dep-376");
+				db.prepare(
+					"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner')",
+				).run(OWNER, blocked, String(d));
+				db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(d);
+			};
+			const deliveryOf = async (blocked: number) => {
+				await reader.tick();
+				const w = db
+					.prepare("SELECT id FROM external_waits WHERE kind = 'task-deps' AND ref = ?")
+					.get(String(blocked)) as { id: number };
+				const [m] = msgsOf(w.id);
+				expect(m).toMatchObject({ state: "pending", attempts: 0, slot: null, started_at: null });
+				return Number(m.id);
+			};
+			// The main checkout runs another topic: the delivery (main checkout) waits for it.
+			const c = topic(5);
+			const x = queued(c);
+			expect(await claimIn(1)).toBe(x);
+			const t1 = task("blocked-376a");
+			deps(t1);
+			const m1 = await deliveryOf(t1);
+			const person = queued(null);
+			const by = { messageId: x, conversationId: c, work: null };
+			expect(await waitOf(m1)).toEqual({ reason: "checkout-busy", by });
+			expect(await waitOf(person)).toEqual({
+				reason: "session-busy",
+				by: { messageId: m1, conversationId: null, work: null },
+			});
+			await finish(x);
+			// FIFO: the delivery first, then the person's.
+			expect(await claimIn(1)).toBe(m1);
+			await finish(m1);
+			expect(await claimIn(1)).toBe(person);
+			// Its only slot runs a work: agent-full, as a person's message is.
+			await finish(person);
+			const w = queued(null, "w376");
+			expect(await claimIn(1)).toBe(w);
+			const t2 = task("blocked-376b");
+			deps(t2);
+			const m2 = await deliveryOf(t2);
+			const other = queued(topic(6));
+			expect(await waitOf(m2)).toEqual({ reason: "agent-full" });
+			expect(await waitOf(other)).toEqual({ reason: "agent-full" });
+			expect(await claimIn(1)).toBeNull();
+			await finish(w);
+			expect(await claimIn(1)).toBe(m2);
+			expect(msg(m2)).toMatchObject({ state: "running", attempts: 1, slot: 1 });
+			await finish(m2);
+		});
+
+		it("(4) every delivery was first pushed pending: `running` only ever comes from a claim", () => {
+			// interrupt() is the one other writer of `running` (its report), never a delivery.
+			const first = new Map<number, string>();
+			for (const ev of events as Array<{
+				type: string;
+				message?: { id: number; wait_id?: number | null; state: string };
+			}>)
+				if (ev.type === "message" && ev.message?.wait_id && !first.has(ev.message.id))
+					first.set(ev.message.id, ev.message.state);
+			expect(first.size).toBeGreaterThanOrEqual(3);
+			expect([...new Set(first.values())]).toEqual(["pending"]);
+		});
+	});
+
 	it("waitView: «fallaron (12 de 14)» from failedCount, not from the list cut at 10", async () => {
 		const { waitView } = await import("./externalWaits.js");
 		const failed = Array.from({ length: 10 }, (_, i) => ({ name: `c${i}`, conclusion: "FAILURE" }));
