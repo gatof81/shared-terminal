@@ -22,7 +22,8 @@
 //   POST /_sim/run    {repo, id, ...fields}
 //   POST /_sim/compare {repo, base, head, status}
 //   POST /_sim/fault  {match, mode, times, repo?} (times -1 = until cleared) mode: timeout|500|reset|401|403|quota|retry-after|graphql-forbidden
-//   POST /_sim/quota  {remaining, resetInS}
+//   POST /_sim/quota  {remaining, resetInS, token?}  a token's quota (GitHub counts per token); none = every token
+//   /_sim/repo also takes forbidCheckRuns: true — a fine-grained PAT: 200, each CheckRun node null + FORBIDDEN at its path
 //   GET  /_sim/log[?since=<seq>]                every read request: seq, t, method, path, token label, status
 //   GET  /_sim/state
 //   PORT=20401 node ghsim.mjs
@@ -34,6 +35,8 @@ let S;
 let LOG;
 let FAULTS;
 let QUOTA;
+let QUOTAS; // token → {remaining, reset}
+let CUR; // the quota of the request being answered
 let SEQ = 0;
 const held = new Set(); // sockets held open by a `timeout` fault
 function reset() {
@@ -41,6 +44,8 @@ function reset() {
 	LOG = [];
 	FAULTS = [];
 	QUOTA = { remaining: 5000, reset: Math.floor(Date.now() / 1000) + 3600 };
+	QUOTAS = new Map();
+	CUR = QUOTA;
 	for (const s of held) s.destroy();
 	held.clear();
 }
@@ -102,8 +107,8 @@ function send(res, status, body, extra = {}) {
 	const text = body === undefined ? "" : JSON.stringify(body);
 	res.writeHead(status, {
 		"content-type": "application/json",
-		"x-ratelimit-remaining": String(QUOTA.remaining),
-		"x-ratelimit-reset": String(QUOTA.reset),
+		"x-ratelimit-remaining": String(CUR.remaining),
+		"x-ratelimit-reset": String(CUR.reset),
 		...extra,
 	});
 	res.end(text);
@@ -125,6 +130,11 @@ function read(req, res, body) {
 	const auth = req.headers.authorization;
 	const v = body?.variables;
 	const reqRepo = path === "/graphql" ? `${v?.owner}/${v?.name}` : (/^\/repos\/([^/]+\/[^/]+)/.exec(path)?.[1] ?? null);
+	const tok = /^Bearer (.+)$/.exec(auth ?? "")?.[1] ?? "-";
+	if (!QUOTAS.has(tok)) QUOTAS.set(tok, { remaining: QUOTA.remaining, reset: QUOTA.reset });
+	CUR = QUOTAS.get(tok);
+	// Like GitHub: past its reset time a token's quota is full again.
+	if (CUR.reset * 1000 <= Date.now()) Object.assign(CUR, { remaining: 5000, reset: Math.floor(Date.now() / 1000) + 3600 });
 	const mode = fault(path, reqRepo);
 	if (mode === "timeout") {
 		held.add(req.socket);
@@ -138,18 +148,18 @@ function read(req, res, body) {
 	if (mode === "401") return send(res, 401, { message: "Bad credentials" });
 	if (mode === "403") return send(res, 403, { message: "Resource not accessible by personal access token" });
 	if (mode === "quota") {
-		QUOTA.remaining = 0;
+		CUR.remaining = 0;
 		return send(res, 403, { message: "API rate limit exceeded" });
 	}
 	if (mode === "retry-after") return send(res, 403, { message: "secondary rate limit" }, { "retry-after": "2" });
 	if (!tokenKnown(auth)) return send(res, 401, { message: "Bad credentials" });
-	if (QUOTA.remaining <= 0) return send(res, 403, { message: "API rate limit exceeded" });
+	if (CUR.remaining <= 0) return send(res, 403, { message: "API rate limit exceeded" });
 
 	if (path === "/graphql" && req.method === "POST") {
-		QUOTA.remaining--;
+		CUR.remaining--;
 		const { owner, name, n } = body?.variables ?? {};
 		const repo = `${owner}/${name}`;
-		const rateLimit = { remaining: QUOTA.remaining, resetAt: new Date(QUOTA.reset * 1000).toISOString() };
+		const rateLimit = { remaining: CUR.remaining, resetAt: new Date(CUR.reset * 1000).toISOString() };
 		if (mode === "graphql-forbidden")
 			return send(res, 200, { data: { rateLimit, repository: null }, errors: [{ type: "FORBIDDEN", path: ["repository"] }] });
 		if (!tokenOk(auth, repo) || !S.repos[repo])
@@ -163,7 +173,11 @@ function read(req, res, body) {
 				data: { rateLimit, repository: { pullRequest: null } },
 				errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"] }],
 			});
+		const forbid = S.repos[repo].forbidCheckRuns;
+		const nodes = pr.contexts.map((c) => (forbid && c.type !== "status" ? null : graphqlNode(c)));
+		const hidden = nodes.flatMap((x, i) => (x === null ? [{ type: "FORBIDDEN", path: ["repository", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup", "contexts", "nodes", i], message: "Resource not accessible by personal access token" }] : []));
 		return send(res, 200, {
+			...(hidden.length ? { errors: hidden } : {}),
 			data: {
 				rateLimit,
 				repository: {
@@ -180,7 +194,7 @@ function read(req, res, body) {
 									commit: {
 										oid: pr.rollupOid ?? pr.head,
 										statusCheckRollup: {
-											contexts: { pageInfo: { hasNextPage: pr.hasNextPage }, nodes: pr.contexts.map(graphqlNode) },
+											contexts: { pageInfo: { hasNextPage: pr.hasNextPage }, nodes },
 										},
 									},
 								},
@@ -215,7 +229,7 @@ function read(req, res, body) {
 	if (out === undefined) return send(res, 404, { message: "Not Found" });
 	const etag = `"${createHash("sha1").update(JSON.stringify(out)).digest("hex")}"`;
 	if (req.headers["if-none-match"] === etag) return send(res, 304, undefined, { etag });
-	QUOTA.remaining--;
+	CUR.remaining--;
 	return send(res, 200, out, { etag });
 }
 
@@ -224,6 +238,7 @@ function control(path, body, res) {
 	else if (path === "/_sim/repo") {
 		S.repos[body.repo] = {
 			tokens: body.tokens ?? [],
+			forbidCheckRuns: Boolean(body.forbidCheckRuns),
 			required: body.required ?? {},
 			rules: body.rules ?? {},
 			prs: S.repos[body.repo]?.prs ?? {},
@@ -244,7 +259,14 @@ function control(path, body, res) {
 	} else if (path === "/_sim/compare") repoOf(body.repo).compare[`${body.base}...${body.head}`] = body.status;
 	else if (path === "/_sim/fault") FAULTS.push({ match: body.match, mode: body.mode, times: body.times ?? 1, repo: body.repo ?? null });
 	else if (path === "/_sim/faults/clear") FAULTS = [];
-	else if (path === "/_sim/quota") QUOTA = { remaining: body.remaining, reset: Math.floor(Date.now() / 1000) + (body.resetInS ?? 3600) };
+	else if (path === "/_sim/quota") {
+		const q = { remaining: body.remaining, reset: Math.floor(Date.now() / 1000) + (body.resetInS ?? 3600) };
+		if (body.token) QUOTAS.set(body.token, q);
+		else {
+			QUOTA = q;
+			for (const k of QUOTAS.keys()) QUOTAS.set(k, { ...q });
+		}
+	}
 	else return send(res, 404, { error: "no such control" });
 	return send(res, 200, { ok: true });
 }
@@ -262,12 +284,13 @@ const server = createServer(async (req, res) => {
 			const since = Number(new URL(req.url, "http://x").searchParams.get("since") ?? 0);
 			return send(res, 200, LOG.filter((l) => l.seq > since));
 		}
-		if (path === "/_sim/state") return send(res, 200, { S, FAULTS, QUOTA });
+		if (path === "/_sim/state") return send(res, 200, { S, FAULTS, QUOTA, QUOTAS: Object.fromEntries([...QUOTAS].map(([k, v]) => [`${k.slice(0, 6)}…`, v])) });
 		if (path.startsWith("/_sim/")) return control(path, body, res);
 		const entry = { seq: ++SEQ, t: Date.now(), method: req.method, path, token: tokenLabel(req.headers.authorization), inm: req.headers["if-none-match"] ? 1 : 0, vars: path === "/graphql" ? body?.variables : undefined, op: path === "/graphql" ? String(body?.query ?? "").trim().split(/[\s({]/)[0] : undefined };
 		LOG.push(entry);
 		if (LOG.length > 20000) LOG.splice(0, 5000);
 		entry.status = read(req, res, body);
+		entry.remaining = CUR?.remaining;
 	} catch (err) {
 		send(res, err.status ?? 500, { error: err.message });
 	}
