@@ -506,6 +506,8 @@ const gh = {
 		contexts: Ctx[];
 		mergeCommit?: string;
 		base?: string;
+		/** statusCheckRollup.state (#263): GitHub gives it even with every node hidden. */
+		rollup?: string | null;
 	} | null,
 	auth: 200,
 	run: { status: "in_progress", conclusion: null as string | null },
@@ -518,6 +520,16 @@ const gh = {
 	during: null as null | (() => void),
 	/** `compare/<a>...<b>`'s status (deploy waits). */
 	compare: "ahead" as string,
+	/** The head's Actions jobs (#263), latest attempt; `run` groups them in workflow runs. */
+	jobs: [] as Array<{
+		run: number;
+		id: number;
+		name: string;
+		status: string;
+		conclusion?: string | null;
+	}>,
+	/** actions/runs and jobs answer 403 (a token without Actions: read). */
+	actionsForbidden: false,
 	/** The repo's deployments, newest first, each with its latest status (#338). */
 	deployments: [] as Array<{ id: number; sha: string; env: string; state: string }>,
 	/** Deployments answer 403 (a token without Deployments: read). */
@@ -588,7 +600,9 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 									commit: {
 										oid: p.head,
 										statusCheckRollup: {
+											state: p.rollup ?? null,
 											contexts: {
+												totalCount: p.contexts.length,
 												pageInfo: { hasNextPage: false },
 												nodes: p.contexts.map((c) =>
 													c.forbidden
@@ -656,6 +670,26 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 				.map((d) => ({ id: d.id, sha: d.sha, environment: d.env })),
 		);
 	}
+	if (/\/actions\/runs(\?|\/\d+\/jobs)/.test(url)) {
+		if (gh.actionsForbidden)
+			return json({ message: "Resource not accessible by personal access token" }, 403);
+		const jobs = /\/actions\/runs\/(\d+)\/jobs/.exec(url);
+		if (jobs) {
+			expect(url).toContain("filter=latest");
+			return json({
+				jobs: gh.jobs
+					.filter((j) => j.run === Number(jobs[1]))
+					.map((j) => ({
+						id: j.id,
+						name: j.name,
+						status: j.status,
+						conclusion: j.conclusion ?? null,
+					})),
+			});
+		}
+		expect(url).toContain(`head_sha=${gh.pr?.head}`);
+		return json({ workflow_runs: [...new Set(gh.jobs.map((j) => j.run))].map((id) => ({ id })) });
+	}
 	if (url.includes("/actions/runs/") && gh.runMissing) return json({ message: "Not Found" }, 404);
 	if (url.includes("/actions/runs/")) {
 		if (h["If-None-Match"] === gh.runEtag) return new Response(null, { status: 304 });
@@ -681,6 +715,8 @@ describe("the reader (spec §4, §6)", () => {
 		gh.during = null;
 		gh.prErrors = [];
 		gh.protectionForbidden = false;
+		gh.jobs = [];
+		gh.actionsForbidden = false;
 	});
 	const row = (id: number) =>
 		db.prepare("SELECT * FROM external_waits WHERE id = ?").get(id) as Record<string, unknown>;
@@ -1066,6 +1102,8 @@ describe("delivery (5C, spec §7–§11)", () => {
 		gh.during = null;
 		gh.prErrors = [];
 		gh.protectionForbidden = false;
+		gh.jobs = [];
+		gh.actionsForbidden = false;
 		db.exec("DELETE FROM automation_stop");
 		db.exec("UPDATE sessions SET status = 'running'");
 		expect((await mode("active")).status).toBe(200);
@@ -1173,6 +1211,8 @@ describe("delivery (5C, spec §7–§11)", () => {
 				hidden("e2e"),
 			],
 		};
+		// No Actions: read either (#263's path refused): the checks cannot be read at all.
+		gh.actionsForbidden = true;
 		// The base's protection is not readable either: it must not even be asked.
 		gh.protectionForbidden = true;
 		gh.calls = [];
@@ -1182,7 +1222,10 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(project()).toEqual({ read_state: "ok", read_reason: null });
 		expect(gh.calls.filter((c) => c.url.includes("/branches/"))).toEqual([]);
 		expect(row(checks)).toMatchObject({ state: "open", read_error: "checks-unreadable" });
-		expect(JSON.parse(row(checks).observed as string)).toEqual({ unreadable: 3 });
+		expect(JSON.parse(row(checks).observed as string)).toEqual({
+			unreadable: 3,
+			missing: "Actions: read",
+		});
 		expect(row(merged)).toMatchObject({ state: "open", read_error: null });
 		// Marked on the wait the person and the agent read.
 		const mine = (await call("dev", "GET", "/waits")).body as Array<{
@@ -1204,6 +1247,162 @@ describe("delivery (5C, spec §7–§11)", () => {
 		gh.pr = { ...gh.pr, state: "CLOSED", merged: false, mergeCommit: undefined };
 		await reader.tick();
 		expect(row(checks)).toMatchObject({ state: "met", outcome: "closed", read_error: null });
+	});
+
+	it("hidden check runs read through Actions + the aggregate state (#263): every case of the rule", async () => {
+		const t = task("via actions");
+		const hidden = (name: string) => ({
+			name,
+			status: "COMPLETED",
+			conclusion: "SUCCESS",
+			forbidden: true,
+		});
+		const job = (
+			name: string,
+			status = "completed",
+			conclusion: string | null = "success",
+			run = 1,
+			id = 10,
+		) => ({
+			run,
+			id,
+			name,
+			status,
+			conclusion,
+		});
+		const one = async (n: string) => {
+			running("dev", { taskId: t, root: 90 });
+			return (await declare("dev", "pr-checks", n)).body.id as number;
+		};
+		const text = (id: number) => String(msgsOf(id)[0]?.body ?? "");
+		const pr = (contexts: Ctx[], rollup: string | null, head = HEAD) => {
+			gh.pr = { state: "OPEN", merged: false, head, contexts, rollup };
+		};
+
+		// All of CI is Actions and green: success, and the text says where it came from.
+		pr([hidden("Backend"), hidden("e2e")], "SUCCESS");
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "success", 1, 12),
+		];
+		const green = await one("81");
+		await reader.tick();
+		expect(row(green)).toMatchObject({ state: "met", outcome: "success", delivery: "delivered" });
+		expect(JSON.parse(String(row(green).outcome_json))).toMatchObject({
+			via: "actions",
+			hidden: 0,
+			total: 2,
+		});
+		expect(text(green)).toContain("Resultado: pasaron (2 de 2)");
+		expect(text(green)).toContain("Fuente: jobs de Actions + estado agregado de GitHub");
+		expect(text(green)).not.toContain("no visible");
+
+		// One job red: failure with that job, its link built from the ids.
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "failure", 1, 12),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "FAILURE");
+		const red = await one("82");
+		await reader.tick();
+		expect(row(red)).toMatchObject({ state: "met", outcome: "failure" });
+		expect(text(red)).toContain("fallaron 1 de 2");
+		expect(text(red)).toContain(
+			`"e2e" · failure · https://github.com/gatof81/shared-terminal/actions/runs/1/job/12`,
+		);
+
+		// One job still running: open, whatever the rest says.
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "in_progress", null, 1, 12),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "PENDING");
+		const running1 = await one("83");
+		await reader.tick();
+		expect(row(running1)).toMatchObject({ state: "open", read_error: null });
+		expect(JSON.parse(String(row(running1).observed))).toMatchObject({
+			pending: ["e2e"],
+			via: "actions",
+			rollup: "PENDING",
+		});
+		clear();
+
+		// An external check no job explains (3 hidden, 2 jobs): the aggregate decides.
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "success", 1, 12),
+		];
+		pr([hidden("Backend"), hidden("e2e"), hidden("Vercel")], "SUCCESS");
+		const extOk = await one("84");
+		await reader.tick();
+		expect(row(extOk)).toMatchObject({ state: "met", outcome: "success" });
+		expect(text(extOk)).toContain("; 1 check no visible con este token");
+		pr([hidden("Backend"), hidden("e2e"), hidden("Vercel")], "FAILURE");
+		const extBad = await one("85");
+		await reader.tick();
+		expect(row(extBad)).toMatchObject({ state: "met", outcome: "failure" });
+		expect(text(extBad)).toContain("Resultado: falló un check que este token no puede ver");
+		const view = (await call("dev", "GET", "/waits")).body as Array<{
+			id: number;
+			failed: number | null;
+		}>;
+		expect(view.find((w) => w.id === extBad)?.failed).toBeNull();
+		pr([hidden("Backend"), hidden("e2e"), hidden("Vercel")], "PENDING");
+		const extWait = await one("86");
+		await reader.tick();
+		expect(row(extWait)).toMatchObject({ state: "open", read_error: null });
+		clear();
+
+		// A required check that never started (Backend, no hidden node left for it): open.
+		gh.jobs = [job("e2e", "completed", "success", 1, 12)];
+		pr([hidden("e2e")], "SUCCESS");
+		const notStarted = await one("87");
+		await reader.tick();
+		expect(row(notStarted)).toMatchObject({ state: "open", read_error: null });
+		expect(JSON.parse(String(row(notStarted).observed))).toMatchObject({ missing: ["Backend"] });
+		clear();
+
+		// Visible and aggregate disagree: open and marked, never decided.
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "success", 1, 12),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "FAILURE");
+		const contra = await one("88");
+		await reader.tick();
+		expect(row(contra)).toMatchObject({ state: "open", read_error: "checks-contradiction" });
+		expect(msgsOf(contra)).toEqual([]);
+		clear();
+
+		// A re-run: the latest attempt (filter=latest, asserted by the simulator) decides.
+		gh.jobs = [job("Backend", "completed", "success", 1, 11), job("e2e", "queued", null, 1, 13)];
+		pr([hidden("Backend"), hidden("e2e")], "PENDING");
+		const rerun = await one("89");
+		await reader.tick();
+		expect(row(rerun).state).toBe("open");
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "success", 1, 13),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "SUCCESS");
+		await reader.tick();
+		expect(row(rerun)).toMatchObject({ state: "met", outcome: "success" });
+
+		// A new head: followed (head-changed), and the runs are asked for that head.
+		gh.jobs = [job("Backend", "in_progress", null, 2, 21), job("e2e", "in_progress", null, 2, 22)];
+		pr([hidden("Backend"), hidden("e2e")], "PENDING", HEAD);
+		const moved = await one("90");
+		await reader.tick();
+		expect(row(moved)).toMatchObject({ state: "open", head_sha: HEAD });
+		gh.jobs = [
+			job("Backend", "completed", "success", 3, 31),
+			job("e2e", "completed", "success", 3, 32),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "SUCCESS", HEAD2);
+		await reader.tick();
+		expect(row(moved)).toMatchObject({ state: "met", outcome: "success", outcome_sha: HEAD2 });
+		expect(eventsOf(moved)).toContain("head-changed");
+		expect(gh.calls.some((c) => c.url.includes(`head_sha=${HEAD2}`))).toBe(true);
 	});
 
 	it("a retry after a lost answer finds the same message: never a second delivery (Adenda 1)", async () => {

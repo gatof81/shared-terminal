@@ -57,6 +57,8 @@ const CANCELLED = new Map<string, (agent: string) => string>([
 
 /** The reader's `read_error` for a «checks» wait whose check runs the token cannot see (backend's CHECKS_UNREADABLE). */
 export const CHECKS_UNREADABLE = "checks-unreadable";
+/** The reader's `read_error` when the visible checks and GitHub's aggregate state disagree (#263): open, never decided. */
+export const CHECKS_CONTRADICTION = "checks-contradiction";
 /** The reader's `read_error` for a deploy wait whose GitHub deployments the token cannot read (#338). */
 export const DEPLOY_UNREADABLE = "deploy-unreadable";
 
@@ -78,9 +80,20 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 			if (project?.readState === "unreadable")
 				return { text: "sin leer: no se puede leer GitHub", tone: "err" };
 			// The project reads fine; only this wait's checks are hidden (#1065): never decided on part of them.
-			if (w.kind === "pr-checks" && w.readError === CHECKS_UNREADABLE)
+			if (w.kind === "pr-checks" && w.readError === CHECKS_UNREADABLE) {
+				// #263: the checks are read through Actions; what is refused there is a permission.
+				const missing = (w.observed as { missing?: unknown } | null)?.missing;
 				return {
-					text: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+					text:
+						missing === "Actions: read"
+							? "sin leer los checks: el token no puede leer los checks ni Actions (falta el permiso Actions)"
+							: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+					tone: "warn",
+				};
+			}
+			if (w.kind === "pr-checks" && w.readError === CHECKS_CONTRADICTION)
+				return {
+					text: "sin decidir: lo que se ve de los checks y el estado de GitHub no coinciden · se vuelve a leer",
 					tone: "warn",
 				};
 			if (w.kind === "deploy" && w.readError === DEPLOY_UNREADABLE)

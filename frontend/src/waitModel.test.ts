@@ -85,6 +85,22 @@ describe("waitState: the first rule that applies", () => {
 			text: "sin leer el deploy: el token no puede leer los deployments (falta el permiso Deployments)",
 			tone: "warn",
 		});
+		expect(
+			waitState(
+				wait(1, {
+					readError: "checks-unreadable",
+					observed: { unreadable: 3, missing: "Actions: read" },
+				}),
+				reading,
+				NOW,
+			).text,
+		).toBe(
+			"sin leer los checks: el token no puede leer los checks ni Actions (falta el permiso Actions)",
+		);
+		expect(waitState(wait(1, { readError: "checks-contradiction" }), reading, NOW)).toEqual({
+			text: "sin decidir: lo que se ve de los checks y el estado de GitHub no coinciden · se vuelve a leer",
+			tone: "warn",
+		});
 		// Any other read error is the usual retry.
 		expect(waitState(wait(1, { readError: "GitHub 502" }), reading, NOW).text).toBe(
 			"esperando · todavía sin leer",
