@@ -2,7 +2,7 @@
 
 > **Status:** implemented, always on. Tested with
 > Claude only (adapter `@agentclientprotocol/claude-agent-acp`). This page describes the code on `main`.
-> Developer-level detail: [CLAUDE.md → ACP agents](../CLAUDE.md) and the code (`backend/src/acp/`,
+> Developer-level detail: [ARCHITECTURE.md → ACP agents: implementation](./ARCHITECTURE.md#acp-agents-implementation) and the code (`backend/src/acp/`,
 > `backend/src/routes/acp.ts`, `acp-runtime/`). Anything marked *provisional* may change.
 
 ## 1. Model
@@ -1252,6 +1252,10 @@ session.
 - **From Terminal:** run `claude` and `/login`.
 - While not authenticated, messages stay `pending` (*esperando login*). The runner restarts its
   adapter as soon as the credentials file changes, or every 60 s otherwise.
+
+## 7a. Model
+
+Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, Opus 5.5 and Fable 5.2; ACP agents run the Claude Code bundled with the adapter's SDK — 2.1.326 in claude-acp-0.108.0 — not the image's CLI) and changed with `PATCH /api/acp/agents/:name {model}` (stored in `acp_agents.model`, nothing restarted). The backend sends the requested model with every claim (`X-ST-Model`); the runner switches the live ACP session with the adapter's own `session/set_config_option {configId: "model"}` while idle (a running message finishes on its model) and again after every adapter (re)start — on a resume claude-agent-acp would otherwise go back to the launch-time `ANTHROPIC_MODEL` — and reports the adapter's answer (`POST /runner/model`, memory only; `/agents` → `modelApplied`); the adapter matches ids loosely, so a row that does not name the requested family and version is reported as an error, never as applied.
 
 ## 8. Setup
 

@@ -78,7 +78,7 @@ The Git routes are strictly read-only (no stage / commit / checkout / push exist
 
 | Method | Path                | Description                                                  |
 | ------ | ------------------- | ------------------------------------------------------------ |
-| POST   | /api/templates      | Create a template (config must be secret-stripped — see CLAUDE.md) |
+| POST   | /api/templates      | Create a template (config must be secret-stripped — [ARCHITECTURE.md → Templates](./ARCHITECTURE.md#templates-195)) |
 | GET    | /api/templates      | List the user's templates (summary shape, no config)         |
 | GET    | /api/templates/:id  | Get a template (full config)                                 |
 | PUT    | /api/templates/:id  | Update name / description / config (owner-gated)             |
@@ -94,7 +94,7 @@ The Git routes are strictly read-only (no stage / commit / checkout / push exist
 
 ## Admin (admin)
 
-Cross-user observability + force-actions surfaced to the admin dashboard. All routes are `requireAuth` + `requireAdmin`; see `CLAUDE.md` → "Admin endpoints" for the data shape.
+Cross-user observability + force-actions surfaced to the admin dashboard. All routes are `requireAuth` + `requireAdmin`; see [ARCHITECTURE.md → Admin endpoints](./ARCHITECTURE.md#admin-endpoints-241) for the data shape.
 
 | Method | Path                            | Description                                                                                  |
 | ------ | ------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -205,7 +205,7 @@ wss://host/ws/acp                                  # ACP messages, questions and
 
 ## Port-exposure dispatcher
 
-When `PORT_PROXY_BASE_DOMAIN` is set, requests to `https://p<containerPort>-<sessionId>.<base>` are diverted from the API/WS routes to the per-session reverse proxy (see `CLAUDE.md` → "Port-exposure dispatcher"). Auth gate: `public: false` ports require the `st_token` cookie owned by the session's owner; `public: true` ports skip auth (webhook / OAuth-callback shape).
+When `PORT_PROXY_BASE_DOMAIN` is set, requests to `https://p<containerPort>-<sessionId>.<base>` are diverted from the API/WS routes to the per-session reverse proxy (see [ARCHITECTURE.md → Port-exposure dispatcher](./ARCHITECTURE.md#port-exposure-dispatcher-190)). Auth gate: `public: false` ports require the `st_token` cookie owned by the session's owner; `public: true` ports skip auth (webhook / OAuth-callback shape).
 
 The dispatcher reverse-proxies to `http://<container_name>:<containerPort>` over the shared `SESSIONS_NETWORK` (Docker embedded DNS) rather than a published host port, which is why opening/closing/re-scoping a port is a live edit with no container recycle.
 
