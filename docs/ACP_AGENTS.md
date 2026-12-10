@@ -39,7 +39,7 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
 
 ```
 .acp-runtime/
-  st/                       runner.mjs, bin/st, skills/ — copied from the backend image at every boot
+  st/                       runner.mjs, bin/st, skills/ — copied from the backend image at a boot whose package differs
   claude-acp-0.108.0/       one directory per adapter version (acp-runtime/install.sh)
     agent                   the entry point the runner executes
   st-test-agent/            only with ACP_TEST_RUNTIME=1: deterministic adapter, no model
@@ -48,6 +48,8 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
 - An adapter upgrade is a new directory, not an image rebuild. Each agent keeps the runtime it was
   created with; `GET /api/acp/runtimes` lists the installed ones and the new-session form offers them.
 - A backend upgrade replaces `st/`; a running runner restarts into the new version as soon as it is idle.
+  A boot of the same package (runner, `st`, package.json and skills byte for byte) writes nothing, so no
+  runner restarts (#374); a skill-only change rewrites the runner too, which installs the skills at start.
 - The session image still ships the Claude Code CLI, used for the Terminal (and for logging in from
   it). Nothing in Shared Terminal checks its version.
 

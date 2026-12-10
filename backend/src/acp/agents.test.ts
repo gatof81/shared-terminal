@@ -268,4 +268,49 @@ describe("installRunnerFiles", () => {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	// #374: every runner restarts itself (adapter and all) when its file's mtime
+	// changes; a boot of the same build must not touch it.
+	it("writes nothing when the package is the same; any change of it, a skill's too, rewrites the runner", async () => {
+		const fs = await import("node:fs");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-runtime-"));
+		try {
+			const src = path.join(dir, "src");
+			fs.cpSync(path.resolve(__dirname, "../../../acp-runtime"), src, { recursive: true });
+			const acp = new AcpAgents(
+				{ ...acpConfigFromEnv("/ws", 3001), runtimeDir: dir, runnerSrc: src, testRuntime: false },
+				{} as never,
+			);
+			const runner = path.join(dir, "st", "runner.mjs");
+			const stamp = () => {
+				const st = fs.statSync(runner);
+				return `${st.ino} ${st.mtimeMs}`;
+			};
+			await acp.installRunnerFiles();
+			const first = stamp();
+			await acp.installRunnerFiles();
+			expect(stamp()).toBe(first);
+			// A skill changed, nothing else: the runner is rewritten (it installs skills at start).
+			fs.appendFileSync(path.join(src, "skills", "coordinar", "SKILL.md"), "\nmás\n");
+			await acp.installRunnerFiles();
+			const second = stamp();
+			expect(second).not.toBe(first);
+			expect(
+				fs.readFileSync(path.join(dir, "st", "skills", "coordinar", "SKILL.md"), "utf8"),
+			).toMatch(/más\n$/);
+			// A skill added, or `st` changed: the same.
+			fs.mkdirSync(path.join(src, "skills", "nueva"));
+			fs.writeFileSync(path.join(src, "skills", "nueva", "SKILL.md"), "x\n");
+			await acp.installRunnerFiles();
+			const third = stamp();
+			expect(third).not.toBe(second);
+			fs.appendFileSync(path.join(src, "bin", "st"), "\n");
+			await acp.installRunnerFiles();
+			expect(stamp()).not.toBe(third);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });
