@@ -530,6 +530,10 @@ const gh = {
 	}>,
 	/** actions/runs and jobs answer 403 (a token without Actions: read). */
 	actionsForbidden: false,
+	/** commits/<sha>/check-runs answers 403 (a fine-grained token in a private repo — #335). */
+	checkRunsForbidden: false,
+	/** #335: an access probe's URL part → a temporary answer (403 = secondary limit with retry-after, or a 5xx). */
+	accessTemporary: {} as Record<string, number>,
 	/** The repo's deployments, newest first, each with its latest status (#338). */
 	deployments: [] as Array<{ id: number; sha: string; env: string; state: string }>,
 	/** Deployments answer 403 (a token without Deployments: read). */
@@ -642,6 +646,7 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 	if (url.endsWith("/repos/gatof81/shared-terminal/branches/main"))
 		return json(
 			{
+				commit: { sha: HEAD },
 				protection: { required_status_checks: { checks: [{ context: "Backend", app_id: 15368 }] } },
 			},
 			200,
@@ -652,7 +657,23 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 	if (url.includes("/branches/"))
 		return json({ name: "x", protected: false }, 200, { etag: '"b2"' });
 	if (url.endsWith("/repos/gatof81/shared-terminal"))
-		return gh.repoVisible ? json({ full_name: "gatof81/shared-terminal" }) : json({}, 404);
+		return gh.repoVisible
+			? json({ full_name: "gatof81/shared-terminal", default_branch: "main" })
+			: json({}, 404);
+	// The access diagnosis (#335): one GET per capability.
+	for (const [part, status] of Object.entries(gh.accessTemporary))
+		if (url.includes(part))
+			return json(
+				{ message: "temporary" },
+				status,
+				status === 403 ? { "x-ratelimit-remaining": "3000", "retry-after": "60" } : {},
+			);
+	if (url.includes("/pulls?per_page=1")) return json([]);
+	if (url.includes("/check-runs"))
+		return gh.checkRunsForbidden
+			? json({ message: "Resource not accessible by personal access token" }, 403)
+			: json({ total_count: 0, check_runs: [] });
+	if (/\/commits\/[0-9a-f]{40}\/status$/.test(url)) return json({ state: "success", statuses: [] });
 	if (url.includes("/compare/")) return json({ status: gh.compare });
 	if (url.includes("/deployments")) {
 		if (gh.deploymentsForbidden)
@@ -687,6 +708,7 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 					})),
 			});
 		}
+		if (!url.includes("head_sha=")) return json({ total_count: 0, workflow_runs: [] });
 		expect(url).toContain(`head_sha=${gh.pr?.head}`);
 		return json({ workflow_runs: [...new Set(gh.jobs.map((j) => j.run))].map((id) => ({ id })) });
 	}
@@ -717,6 +739,7 @@ describe("the reader (spec §4, §6)", () => {
 		gh.protectionForbidden = false;
 		gh.jobs = [];
 		gh.actionsForbidden = false;
+		gh.checkRunsForbidden = false;
 	});
 	const row = (id: number) =>
 		db.prepare("SELECT * FROM external_waits WHERE id = ?").get(id) as Record<string, unknown>;
@@ -1011,7 +1034,9 @@ describe("the reader (spec §4, §6)", () => {
 			pollMs: 5000,
 			ttlMs: 86_400_000,
 			buildSha: null,
+			accessProbe: true,
 		});
+		expect(waitConfigFromEnv({ ACP_ACCESS_PROBE: "off" }).accessProbe).toBe(false);
 		expect(() => waitConfigFromEnv({ ACP_WAIT_TTL_MS: "5" })).toThrow();
 		expect(() => waitConfigFromEnv({ ACP_GITHUB_API_URL: "file:///x" })).toThrow();
 		const urls: string[] = [];
@@ -1104,6 +1129,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 		gh.protectionForbidden = false;
 		gh.jobs = [];
 		gh.actionsForbidden = false;
+		gh.checkRunsForbidden = false;
 		db.exec("DELETE FROM automation_stop");
 		db.exec("UPDATE sessions SET status = 'running'");
 		expect((await mode("active")).status).toBe(200);
@@ -1403,6 +1429,153 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(row(moved)).toMatchObject({ state: "met", outcome: "success", outcome_sha: HEAD2 });
 		expect(eventsOf(moved)).toContain("head-changed");
 		expect(gh.calls.some((c) => c.url.includes(`head_sha=${HEAD2}`))).toBe(true);
+	});
+
+	it("access diagnosis (#335): «Probar acceso», checks direct / via Actions / unavailable, refusal at declare, open waits closed", async () => {
+		const probe = async () => (await call(OWNER, "POST", "/projects/p-1/automation/probe")).body;
+		const state = (
+			a: { items: Array<{ key: string; state: string; permission?: string }> },
+			k: string,
+		) => a.items.find((i) => i.key === k);
+		// Everything readable: checks direct; deployments only with a github source.
+		let a = await probe();
+		expect(a.testedAt).toEqual(expect.any(String));
+		expect(a.failedAt).toBeNull();
+		expect(
+			Object.fromEntries(a.items.map((i: { key: string; state: string }) => [i.key, i.state])),
+		).toEqual({
+			repo: "available",
+			pulls: "available",
+			actions: "available",
+			checks: "available",
+			statuses: "available",
+			protection: "available",
+			deployments: "not-configured",
+		});
+		// The automation page carries it.
+		expect((await call(OWNER, "GET", "/projects/p-1/automation")).body.access).toMatchObject({
+			testedAt: a.testedAt,
+		});
+		// A private repo with a fine-grained token: check-runs refused, Actions readable ⇒ via Actions.
+		gh.checkRunsForbidden = true;
+		a = await probe();
+		expect(state(a, "checks")).toEqual({ key: "checks", state: "via-actions" });
+		running("dev");
+		expect((await declare("dev", "pr-checks", "120")).status).toBe(201);
+		// Without Actions either: checks unavailable — the open checks and run waits are closed, a merge one stays.
+		const checks = (await declare("dev", "pr-checks", "121")).body.id;
+		const run = (await declare("dev", "run", "122")).body.id;
+		const merged = (await declare("dev", "pr-merged", "121")).body.id;
+		gh.actionsForbidden = true;
+		events.length = 0;
+		a = await probe();
+		expect(state(a, "checks")).toEqual({
+			key: "checks",
+			state: "unavailable",
+			permission: "Actions",
+		});
+		expect(state(a, "actions")).toEqual({
+			key: "actions",
+			state: "missing-permission",
+			permission: "Actions",
+		});
+		// Closed by the normal path (met · not-found + error access-unavailable, #335) and delivered:
+		// the agent is woken with what to do.
+		expect(row(checks)).toMatchObject({ state: "met", outcome: "not-found", delivery: null });
+		expect(JSON.parse(String(row(checks).outcome_json))).toEqual({
+			error: "access-unavailable",
+			capability: "checks",
+			state: "unavailable",
+			missing: "Actions",
+		});
+		expect(row(run)).toMatchObject({ state: "met", outcome: "not-found" });
+		expect(row(merged).state).toBe("open");
+		expect(events).toContainEqual(expect.objectContaining({ type: "wait" }));
+		await reader.deliverPending();
+		expect(row(checks)).toMatchObject({ delivery: "delivered" });
+		const [m] = msgsOf(checks);
+		expect(String(m?.body)).toContain(
+			"Resultado: la espera se cerró: el token del proyecto no puede leer los checks (falta el permiso Actions); verificá vos o pedile al owner el permiso",
+		);
+		expect(String(m?.body)).not.toContain("no existe");
+		expect(JSON.parse(String(m?.wait_json))).toMatchObject({
+			outcome: "not-found",
+			error: "access-unavailable",
+		});
+		expect(String(msgsOf(run)[0]?.body)).toContain(
+			"no puede leer las corridas de Actions (falta el permiso Actions)",
+		);
+		expect(events).toContainEqual(
+			expect.objectContaining({ type: "automation-access", testing: false }),
+		);
+		// Declaring it now is refused in one line, with the reason and an alternative.
+		const no = await declare("dev", "pr-checks", "415");
+		expect([no.status, no.body.error, no.body.capability, no.body.permission]).toEqual([
+			409,
+			"access-unavailable",
+			"checks",
+			"Actions",
+		]);
+		expect(no.body.message).toBe(
+			"No se puede esperar checks: el token del proyecto no tiene permiso “Actions” (lectura). Alternativa: st wait pr 415 merged, o pedile a la persona que agregue el permiso.",
+		);
+		expect((await declare("dev", "pr-merged", "415")).status).toBe(201);
+		// GitHub unreachable: the last result stays, the failure is dated.
+		const before = a.testedAt;
+		const { ExternalWaits, waitConfigFromEnv } = await import("./externalWaits.js");
+		const down = (async () => {
+			throw new Error("ECONNREFUSED");
+		}) as unknown as typeof fetch;
+		const offline = await new ExternalWaits(acp, waitConfigFromEnv({}), down).probeAccess(
+			OWNER,
+			"p-1",
+		);
+		expect(offline).toMatchObject({ testedAt: before, failedAt: expect.any(String) });
+		expect(state(offline, "checks")?.state).toBe("unavailable");
+		// A change that can alter access tests again by itself (when automatic probes are on).
+		gh.actionsForbidden = false;
+		gh.checkRunsForbidden = false;
+		const auto = new ExternalWaits(acp, { ...waitConfigFromEnv({}), accessProbe: true }, fakeFetch);
+		await auto.setAutomation(OWNER, "p-1", { automation: "active" });
+		const again = await auto.probeAccess(OWNER, "p-1");
+		expect(state(again, "checks")?.state).toBe("available");
+	});
+
+	it("access diagnosis (#335): a temporary answer (403 with retry-after, 502) never refuses nor closes anything", async () => {
+		const probe = async () => (await call(OWNER, "POST", "/projects/p-1/automation/probe")).body;
+		running("dev");
+		const checks = (await declare("dev", "pr-checks", "140")).body.id;
+		const run = (await declare("dev", "run", "141")).body.id;
+		try {
+			// Actions answers a secondary limit, check-runs a 502: nothing definitive.
+			gh.accessTemporary = { "/actions/runs?per_page=1": 403, "/check-runs": 502 };
+			const a = await probe();
+			const st = (k: string) => a.items.find((i: { key: string }) => i.key === k)?.state;
+			expect([st("actions"), st("checks")]).toEqual(["temporary-error", "temporary-error"]);
+			expect(row(checks).state).toBe("open");
+			expect(row(run).state).toBe("open");
+			// Declaring is not refused on a temporary answer either.
+			expect((await declare("dev", "pr-checks", "142")).status).toBe(201);
+			expect((await declare("dev", "run", "143")).status).toBe(201);
+		} finally {
+			gh.accessTemporary = {};
+		}
+	});
+
+	it("st wait list: an open wait says why it is not read — the project's reason or its own (#335)", async () => {
+		running("dev");
+		const id = (await declare("dev", "pr-merged", "130")).body.id;
+		db.exec(
+			"UPDATE projects SET read_state = 'unreadable', read_reason = 'rejected' WHERE project_id = 'p-1'",
+		);
+		try {
+			const mine = (await call("dev", "GET", "/waits")).body as Array<Record<string, unknown>>;
+			expect(mine.find((w) => w.id === id)).toMatchObject({ projectUnreadable: "rejected" });
+		} finally {
+			db.exec("UPDATE projects SET read_state = 'ok', read_reason = NULL WHERE project_id = 'p-1'");
+		}
+		const mine = (await call("dev", "GET", "/waits")).body as Array<Record<string, unknown>>;
+		expect(mine.find((w) => w.id === id)).toMatchObject({ projectUnreadable: null });
 	});
 
 	it("a retry after a lost answer finds the same message: never a second delivery (Adenda 1)", async () => {
@@ -2247,7 +2420,7 @@ describe("st wait (the CLI)", () => {
 		expect(a.out).toMatch(/^espera #\d+ · checks del PR #42 · abierta/);
 		// Outside `active` the notice is decided when the wait is met: never a promise either way (#340).
 		expect(a.out).toContain(
-			"registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy está en observación (o apagado), así que no cuentes con él",
+			"registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy el proyecto está en observación, así que no cuentes con él",
 		);
 		expect(a.out).toContain("si el owner lo activa antes, te llega en esta sesión");
 		expect(a.out).not.toContain("nadie te va a avisar");
@@ -2267,6 +2440,14 @@ describe("st wait (the CLI)", () => {
 			expect((await st("wait", "list")).out).toContain(
 				"abierta · automatización detenida en el servidor: hoy no avisa",
 			);
+			// Declared under the stop (#377): the real mode, not «en observación».
+			const c = await st("wait", "pr", "44", "merged");
+			expect(c.out).toContain(
+				"hoy el proyecto está activo pero la automatización está detenida en todo el servidor, así que no cuentes con él",
+			);
+			expect(c.out).toContain("si se reanuda antes, te llega en esta sesión");
+			expect(c.out).not.toContain("observación");
+			expect((await st("wait", "cancel", /#(\d+)/.exec(c.out)?.[1] as string)).code).toBe(0);
 			db.exec("DELETE FROM automation_stop");
 			const b = await st("wait", "pr", "43", "merged");
 			expect(b.out).toContain("este proyecto ENTREGA resultados");
@@ -2275,6 +2456,20 @@ describe("st wait (the CLI)", () => {
 			db.exec("DELETE FROM automation_stop");
 			await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "observe" });
 		}
+		// Why an open wait is not read (#335): the project's reason, then the wait's own.
+		db.exec(
+			"UPDATE projects SET read_state = 'unreadable', read_reason = 'rejected' WHERE project_id = 'p-1'",
+		);
+		expect((await st("wait", "list")).out).toContain(
+			"sin leer: GitHub rechazó el token del proyecto (vencido o sin acceso a este repositorio); avisale a la persona",
+		);
+		db.exec("UPDATE projects SET read_state = 'ok', read_reason = NULL WHERE project_id = 'p-1'");
+		db.prepare(
+			`UPDATE external_waits SET read_error = 'checks-unreadable', observed = '{"unreadable":2}' WHERE id = ?`,
+		).run(Number(id));
+		expect((await st("wait", "list")).out).toContain(
+			"sin leer los checks: GitHub no deja leer el detalle de los checks con este tipo de token",
+		);
 		expect((await st("wait", "cancel", id)).out).toContain("cancelada (cancelled-by-agent)");
 		const twice = await st("wait", "cancel", id);
 		expect([twice.code, twice.err]).toEqual([

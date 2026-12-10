@@ -35,6 +35,25 @@ const project = (
 		read: { state: "ok", reason: null, since: null, lastReadAt: null, ...read },
 	}) as ProjectAutomation;
 
+describe("closed by the access diagnosis (#335)", () => {
+	it("a not-found with error access-unavailable: its own words, never «no existe»", () => {
+		const w = wait(1, {
+			state: "met",
+			outcome: "not-found",
+			result: { error: "access-unavailable", capability: "checks", missing: "Actions" },
+		});
+		expect(waitOutcome(w)).toBe("no se puede leer con este token");
+		expect(waitOutcome({ ...w, result: [], error: "access-unavailable" })).toBe(
+			"no se puede leer con este token",
+		);
+		expect(
+			waitOutcome(
+				wait(1, { state: "met", outcome: "not-found", result: { error: "pr-not-found" } }),
+			),
+		).toBe("el PR #412 no existe");
+	});
+});
+
 describe("waitWhat (spec §0)", () => {
 	it("says what is waited for, a deploy by its short sha", () => {
 		expect(waitWhat(wait(1))).toBe("checks del PR #412");
@@ -56,6 +75,15 @@ describe("waitState: the first rule that applies", () => {
 			text: "sin leer: no se puede leer GitHub",
 			tone: "err",
 		});
+		// With the project's reason (#335): the wait says why, as Ajustes does.
+		expect(
+			waitState(w, { automation: "observe", readState: "unreadable", readReason: "rejected" }, NOW)
+				.text,
+		).toBe("sin leer: GitHub rechazó el token (vencido o sin permiso para este repositorio)");
+		expect(
+			waitState(w, { automation: "observe", readState: "unreadable", readReason: "no-token" }, NOW)
+				.text,
+		).toBe("sin leer: falta el secreto ST_GITHUB_TOKEN");
 		expect(waitState(wait(1, { declaredSha: SHA, headSha: SHA2 }), reading, NOW).text).toBe(
 			"esperando · sigue al commit e4f5a6b",
 		);
@@ -68,7 +96,7 @@ describe("waitState: the first rule that applies", () => {
 			checkedAt: "2026-12-07T13:59:20.000Z",
 		});
 		expect(waitState(hidden, reading, NOW)).toEqual({
-			text: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+			text: "sin leer los checks: GitHub no deja leer el detalle de los checks con este tipo de token",
 			tone: "warn",
 		});
 		// A project that cannot be read at all says so first.

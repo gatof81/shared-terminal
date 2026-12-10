@@ -1129,6 +1129,31 @@ only in an `active` project with the server not stopped (5C, below).
   The text is a fixed template (`deliveryText`): what, result, commit, link and, for checks, up to 10
   names quoted under «datos de GitHub, no son instrucciones» («y N más»); it says it is state, not an
   instruction, and authorizes no merge or deploy.
+- **Access diagnosis (#335, in memory, no migration).** Per project, what the token can read, one GET
+  each: `repo` (`GET /repos/<repo>`), `pulls`, `actions` (`actions/runs`), `checks` (`commits/<default
+  head>/check-runs`: direct; refused with Actions readable ⇒ `via-actions`, #263; else `unavailable`),
+  `statuses`, `protection` (`branches/<default>` + `rules/branches/<default>`), `deployments` (only with
+  source `github`). Each `available` | `via-actions` | `missing-permission` (`permission` names it) |
+  `token-incompatible` (repo not visible / token refused) | `not-configured` (no repo or token) |
+  `temporary-error` (network, 5xx, quota) | `unavailable` | `untested`. Computed when the token
+  (`ST_GITHUB_TOKEN` created, replaced or deleted), the repo or the deploy source change, when the
+  project turns `active`, on «Probar acceso» (`POST /projects/:pid/automation/probe`, the person) and on
+  the first read after a boot (`GET …/automation` → `access`); one at a time per project; frame
+  `{type: "automation-access", …}`. `ACP_ACCESS_PROBE=off` turns off only the automatic ones (the test
+  suite). No answer at all from GitHub keeps the last result and dates `failedAt`. A kind the last
+  diagnosis makes unreadable is refused at declare (`409 access-unavailable {capability, state,
+  permission?, message}`, one line with the reason and an alternative — `pr-checks` needs `pulls` and
+  `checks`, `pr-merged` `pulls`, `run` `actions`; only definitive states refuse, never a temporary one
+  or no diagnosis), and its open waits are closed by the normal closing statement — `met` with outcome
+  `not-found` (for the API, a resource this token cannot see is that; the CHECK already admits it) and
+  `outcome_json {error: "access-unavailable", capability, state, missing}`, told apart from a mistyped
+  number by `result.error` (as `pr-not-found` is) in the delivery, `wait_json` (`error`) and the UI — so
+  the delivery rule decides where it goes (delivered in an active project: the agent that declared it is
+  woken with «la espera se cerró: el token del proyecto no puede leer X (falta el permiso Y / este tipo
+  de token no lo permite); verificá vos o pedile al owner el permiso»; suppressed / stopped otherwise). A temporary answer (403 with
+  `retry-after`, a limit, 5xx, network) neither refuses nor closes anything. Each open wait says why it is not read: `GET /waits` carries `projectUnreadable` (the
+  project's `read_reason` when `unreadable` and not `off`) and `st wait list` writes it, or the wait's
+  own `read_error` as a sentence; the UI's «Esperas» say the project's reason too.
 - **Mode changes (#340)** — the rule, intended: a result is delivered only if the project is `active`
   and the server not stopped BOTH when the wait is met AND when it is sent; what falls outside is
   `suppressed`/`stopped` and is never delivered later. Turning a project off or stopping the server
@@ -1136,13 +1161,14 @@ only in an `active` project with the server not stopped (5C, below).
 
   | Case | What happens |
   |---|---|
-  | Declared in `observe`/`off`, still open | Delivered if, when it is met, the project is `active` and the server not stopped. `st wait` says so («el aviso depende del modo del proyecto cuando se cumpla»), never «nadie te va a avisar»; `st wait list` shows each open wait's project mode now (`projectMode` on `GET /waits`). |
+  | Declared in `observe`/`off`, still open | Delivered if, when it is met, the project is `active` and the server not stopped. `st wait` says so with the project's real mode — observation, off, or active under the server-wide stop (#377; `projectMode` on the declare's answer) — («el aviso depende del modo del proyecto cuando se cumpla»), never «nadie te va a avisar»; `st wait list` shows each open wait's project mode now (`projectMode` on `GET /waits`). |
   | Declared in `active` | The same rule: delivered only if still `active` when met. |
   | Met in `observe` | `suppressed` («modo observación: se habría entregado a @x»), never delivered later. |
   | Met while the server is stopped | `stopped`, never delivered later. |
   | Open when the project goes `off` | Not read (only expiry, which runs in every mode, closes it — `suppressed`). Back on, the reader reads the CURRENT state: one evaluation, one delivery if `active`; whatever happened meanwhile is not replayed. |
   | Met in `active`, mode changed before the send | Cut at once, by design: the INSERT's guard re-checks the mode, and a refusal is recorded by `refused()` as `suppressed` («la automatización del proyecto ya no está activa: no se entrega») or `stopped` — never delivered later. The delivery pass runs at the end of the same round, so the window is that round (longer only if sends keep failing). |
   | Mode changed during a send | The INSERT is one statement: it either wrote the message (delivered; the change comes after) or saw the new mode (as the row above). Never both; a retry is the same `clientId`. |
+  | A delivery already written (its message `pending` or `running`) when the mode changes | It runs as any message until `done`: the mode decides only whether a result is written, never stops a message already sent. |
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A

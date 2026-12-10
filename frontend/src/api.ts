@@ -2676,7 +2676,49 @@ export interface AutomationStop {
 	stop: { stopped: boolean; since: string | null; by: string | null };
 	activeProjects: number;
 }
+/** What a project's token can read (#335): one row per capability, in Ajustes' order. */
+export type AccessKey =
+	| "repo"
+	| "pulls"
+	| "actions"
+	| "checks"
+	| "statuses"
+	| "protection"
+	| "deployments";
+export interface AccessItem {
+	key: AccessKey;
+	state:
+		| "available"
+		| "via-actions"
+		| "missing-permission"
+		| "token-incompatible"
+		| "not-configured"
+		| "temporary-error"
+		| "unavailable"
+		| "untested";
+	permission?: string;
+	env?: string;
+}
+export interface ProjectAccess {
+	projectId: string;
+	testedAt: string | null;
+	items: AccessItem[];
+	failedAt: string | null;
+	testing: boolean;
+}
+
+/** «Probar acceso»: the diagnosis, now (the frame brings it to other tabs too). */
+export async function acpProbeAccess(projectId: string): Promise<ProjectAccess> {
+	return acpJson(`/projects/${encodeURIComponent(projectId)}/automation/probe`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: "{}",
+	});
+}
+
 export interface AutomationPage extends ProjectAutomation, Partial<AutomationStop> {
+	/** The access diagnosis (#335); absent from an older backend. */
+	access?: ProjectAccess;
 	/** Open waits, newest first. */
 	open: ExternalWait[];
 	/** Closed without delivery in the last 30 days, newest first. */

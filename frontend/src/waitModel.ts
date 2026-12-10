@@ -66,6 +66,8 @@ export const DEPLOY_UNREADABLE = "deploy-unreadable";
 export interface WaitProject {
 	automation: string;
 	readState: string | null;
+	/** Why it cannot be read (#335): each open wait says it, not only Ajustes. */
+	readReason?: string | null;
 }
 
 /**
@@ -78,7 +80,13 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 			if (project?.automation === "off")
 				return { text: "sin leer: automatización apagada", tone: "off" };
 			if (project?.readState === "unreadable")
-				return { text: "sin leer: no se puede leer GitHub", tone: "err" };
+				return {
+					text:
+						project.readReason === undefined
+							? "sin leer: no se puede leer GitHub"
+							: `sin leer: ${unreadableReason(project.readReason)}`,
+					tone: "err",
+				};
 			// The project reads fine; only this wait's checks are hidden (#1065): never decided on part of them.
 			if (w.kind === "pr-checks" && w.readError === CHECKS_UNREADABLE) {
 				// #263: the checks are read through Actions; what is refused there is a permission.
@@ -87,7 +95,7 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 					text:
 						missing === "Actions: read"
 							? "sin leer los checks: el token no puede leer los checks ni Actions (falta el permiso Actions)"
-							: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+							: "sin leer los checks: GitHub no deja leer el detalle de los checks con este tipo de token",
 					tone: "warn",
 				};
 			}
@@ -153,7 +161,10 @@ export function clock(iso: string): string {
 export type OutcomeOf = Pick<
 	ExternalWait,
 	"kind" | "ref" | "outcome" | "failed" | "total" | "result"
->;
+> & {
+	/** A delivered result's structured `error` (wait_json): `access-unavailable` (#335). */
+	error?: string | null;
+};
 export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | null {
 	switch (w.outcome) {
 		case "success":
@@ -181,11 +192,20 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 		case "timeout":
 			return "venció";
 		case "not-found":
+			// #335: closed because the project's token cannot read it — not a mistyped number.
+			if (accessError(w)) return "no se puede leer con este token";
 			// A mistyped number — never «fallaron» (@designer, #1019).
 			return `${w.kind === "run" ? `la corrida ${w.ref}` : `el PR #${w.ref}`} no existe${repo ? ` en ${repo}` : ""}`;
 		default:
 			return null;
 	}
+}
+
+/** A `not-found` that is the access diagnosis's close (#335): by the structured field, never the text. */
+function accessError(w: OutcomeOf): boolean {
+	if (w.error === "access-unavailable") return true;
+	const r = w.result as { error?: unknown } | null;
+	return !Array.isArray(r) && r?.error === "access-unavailable";
 }
 
 /** How many checks did not start: the stored list (≤ 10, as the reader keeps it). */
@@ -373,6 +393,8 @@ export interface DeliveredWait {
 	ref: string;
 	outcome: ExternalWait["outcome"];
 	outcomeSha: string | null;
+	/** `access-unavailable` (#335): a `not-found` that is the token's, not a mistyped number. */
+	error: string | null;
 	failed: number | null;
 	total: number | null;
 	result: DeliveredCheck[];
@@ -408,6 +430,7 @@ export function deliveredWait(m: {
 		ref,
 		outcome: str(o.outcome) as ExternalWait["outcome"],
 		outcomeSha: str(o.outcomeSha),
+		error: str(o.error),
 		failed: num(o.failed),
 		total: num(o.total),
 		result: list

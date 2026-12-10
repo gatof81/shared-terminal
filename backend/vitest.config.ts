@@ -4,6 +4,8 @@ export default defineConfig({
 	test: {
 		environment: "node",
 		include: ["src/**/*.test.ts"],
+		// No automatic GitHub access diagnosis in tests (#335); a test that wants one asks for it.
+		env: { ACP_ACCESS_PROBE: "off" },
 		poolOptions: {
 			forks: {
 				// dbWorker.ts, loaded by Node itself, warns twice per database opened.

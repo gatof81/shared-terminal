@@ -197,6 +197,91 @@ test.describe("Ajustes › Automatización", () => {
 		expect(open.state).toBe("cancelled");
 	});
 
+	test("Acceso a GitHub (#335): folded when all is available; «Probar acceso» busy, then the rows say what to do; no answer keeps the last result; never tested", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withWaits(backend);
+		await app.login("alice", SETTINGS);
+		const s = section(page);
+		const box = s.locator(".pset-auto-access");
+		await expect(box.locator(".pset-auto-access-head")).toContainText(
+			/^6 de 6 disponibles · Probado \d\d:\d\d/,
+		);
+		// All available: the list folds into «Ver detalle».
+		await expect(box.locator("details > summary", { hasText: "Ver detalle" })).toBeVisible();
+		await expect(box.getByText("Repositorio visible")).toBeHidden();
+
+		// A missing permission, checks through Actions: the list opens with what to do.
+		backend.probeItems = [
+			{ key: "repo", state: "available" },
+			{ key: "pulls", state: "available" },
+			{ key: "actions", state: "available" },
+			{ key: "checks", state: "via-actions" },
+			{ key: "statuses", state: "missing-permission", permission: "Commit statuses" },
+			{ key: "protection", state: "available" },
+			{ key: "deployments", state: "not-configured" },
+		];
+		let release = () => {};
+		backend.probeGate = new Promise<void>((r) => {
+			release = r;
+		});
+		const btn = box.getByRole("button", { name: "Probar acceso" });
+		await btn.click();
+		await expect(box).toContainText("Probando acceso…");
+		await expect(btn).toBeDisabled();
+		await expect(btn).toHaveAttribute("aria-busy", "true");
+		release();
+		await expect(box.locator(".pset-auto-access-head")).toContainText(
+			"5 de 6 disponibles · Probado",
+		);
+		await expect(box.locator('[aria-live="polite"]')).toHaveText(
+			"Acceso probado: 5 de 6 disponibles.",
+		);
+		await expect(box).toContainText("vía Actions");
+		await expect(box).toContainText(
+			"El token no ve los checks directamente; se leen de los jobs de Actions. Lo que no sea de Actions no se ve.",
+		);
+		await expect(box).toContainText("falta permiso: Commit statuses");
+		await expect(box).toContainText(
+			"Agregá el permiso de lectura “Commit statuses” al token en GitHub › Settings › Fine-grained tokens.",
+		);
+		await expect(btn).toBeEnabled();
+
+		// GitHub does not answer: the rows stay, the summary says it with the last time.
+		backend.probeGate = null;
+		backend.probeUnreachable = true;
+		await btn.click();
+		await expect(box.locator(".pset-auto-access-head")).toContainText(
+			/No se pudo probar el acceso: GitHub no respondió\. Último resultado: \d\d:\d\d\./,
+		);
+		await expect(box).toContainText("falta permiso: Commit statuses");
+	});
+
+	test("Acceso a GitHub: never tested, and without a repo", async ({ app, backend, page }) => {
+		withWaits(backend);
+		backend.access.set(HZ, {
+			projectId: HZ,
+			testedAt: null,
+			items: ["repo", "pulls", "actions", "checks", "statuses", "protection", "deployments"].map(
+				(key) => ({
+					key,
+					state: "untested",
+				}),
+			),
+			failedAt: null,
+			testing: false,
+		});
+		await app.login("alice", SETTINGS);
+		const box = section(page).locator(".pset-auto-access");
+		await expect(box).toContainText("Sin probar");
+		await expect(box.getByText("sin probar").first()).toBeVisible();
+		await expect(box.locator("details")).toHaveCount(0);
+		backend.setAutomation(HZ, { repo: null });
+		await expect(box).toHaveText("Acceso a GitHubDefiní el repositorio para probar el acceso.");
+	});
+
 	test("no token: the read line leads to Secretos with the name written", async ({
 		app,
 		backend,
@@ -213,7 +298,7 @@ test.describe("Ajustes › Automatización", () => {
 		const s = section(page);
 		await expect(s).toContainText("no se puede leer: falta el secreto ST_GITHUB_TOKEN");
 		await expect(s.locator(".pset-wait").first()).toContainText(
-			"sin leer: no se puede leer GitHub",
+			"sin leer: falta el secreto ST_GITHUB_TOKEN",
 		);
 		await s.getByRole("button", { name: "Agregarlo en Secretos ↓" }).click();
 		const form = page.getByRole("form", { name: "Agregar secreto" });

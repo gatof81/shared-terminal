@@ -977,7 +977,13 @@ function waitsSection(p: string): HTMLElement | null {
 	if (!waits.length) return null;
 	ensureAutomation(p);
 	const project = automationOf(p);
-	const words = project ? { automation: project.automation, readState: project.read.state } : null;
+	const words = project
+		? {
+				automation: project.automation,
+				readState: project.read.state,
+				readReason: project.read.reason,
+			}
+		: null;
 	const repo = project?.repo ?? null;
 	const nowMs = Date.now();
 	const open = waits.filter((w) => w.state === "open");

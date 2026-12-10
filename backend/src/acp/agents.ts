@@ -282,6 +282,15 @@ export type AcpEvent =
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string }
 	/** An external wait changed (externalWaits.ts `waitView`). */
 	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
+	/** A project's access diagnosis changed or started (#335, externalWaits.ts `ProjectAccess`). */
+	| {
+			type: "automation-access";
+			projectId: string;
+			testedAt: string | null;
+			items: Array<{ key: string; state: string; permission?: string; env?: string }>;
+			failedAt: string | null;
+			testing: boolean;
+	  }
 	/** The server-wide automation stop changed (externalWaits.ts `setAutomationStop`). */
 	| { type: "automation-stop"; stopped: boolean; since: string | null }
 	/** A project's automation changed: mode, repo or read state (externalWaits.ts `projectView`). */

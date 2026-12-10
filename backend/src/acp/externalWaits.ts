@@ -72,6 +72,12 @@ export interface WaitConfig {
 	ttlMs: number;
 	/** The commit this backend was built from (`ST_BUILD_SHA`, baked into the image); null = unknown. */
 	buildSha: string | null;
+	/**
+	 * Automatic access diagnoses (#335: after a change, on the first read).
+	 * `ACP_ACCESS_PROBE=off` turns only those off (the test suite: no request to
+	 * GitHub nobody asked for); «Probar acceso» always runs.
+	 */
+	accessProbe: boolean;
 }
 export function waitConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WaitConfig {
 	const ms = (name: string, dflt: number) => {
@@ -88,6 +94,7 @@ export function waitConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WaitCon
 		pollMs: ms("ACP_WAIT_POLL_MS", 60_000),
 		ttlMs: ms("ACP_WAIT_TTL_MS", 24 * 3600_000),
 		buildSha: buildShaFromEnv(env),
+		accessProbe: (env.ACP_ACCESS_PROBE ?? "").trim() !== "off",
 	};
 }
 
@@ -401,7 +408,7 @@ export class ExternalWaits {
 		msg: MessageRow,
 		body: { kind?: unknown; ref?: unknown },
 		taskId: number | null = msg.task_id,
-	): Promise<{ wait: WaitRow; existing: boolean; delivers: boolean }> {
+	): Promise<{ wait: WaitRow; existing: boolean; delivers: boolean; mode: ProjectMode | null }> {
 		const kind = body.kind as WaitKind;
 		if (!WAIT_KINDS.includes(kind))
 			throw new WaitError(400, "bad-wait-kind", { allowed: WAIT_KINDS });
@@ -411,6 +418,9 @@ export class ExternalWaits {
 		if (kind === "task-deps" || !REF_RE[kind].test(ref))
 			throw new WaitError(400, "bad-wait-ref", { kind });
 		if (kind === "deploy") await this.deployDeclarable(agent);
+		// A kind the project's last diagnosis says its token cannot read (#335): refused now.
+		const blocked = agent.project_id ? blockedBy(kind, access.get(agent.project_id)) : null;
+		if (blocked) throw accessRefusal(kind, ref, blocked);
 		const root = msg.root_id ?? msg.id;
 		const r = await dbQuery<WaitRow>(
 			`INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id, kind, ref, expires_at)
@@ -442,7 +452,7 @@ export class ExternalWaits {
 				`[waits] @${made.agent} declared #${made.id} ${kind} ${ref} (project ${made.project_id})`,
 			);
 			publishWait(this.acp, made);
-			return { wait: made, existing: false, delivers: await this.delivers(made.project_id) };
+			return { wait: made, existing: false, ...(await this.delivers(made.project_id)) };
 		}
 		// Why not: the same wait already open, or which condition failed.
 		const same = await dbQuery<WaitRow>(
@@ -454,7 +464,7 @@ export class ExternalWaits {
 			return {
 				wait: same.results[0],
 				existing: true,
-				delivers: await this.delivers(same.results[0].project_id),
+				...(await this.delivers(same.results[0].project_id)),
 			};
 		const why = await dbQuery<{
 			project_id: string | null;
@@ -534,16 +544,119 @@ export class ExternalWaits {
 	}
 
 	/**
+	 * The project's access diagnosis (#335) as memory has it. With a repo and
+	 * none yet (a boot, a new project), the first read starts one: its frame
+	 * brings the result.
+	 */
+	async access(ownerUserId: string, projectId: string): Promise<ProjectAccess> {
+		const known = access.get(projectId);
+		if (known) return { ...known, testing: probing.has(projectId) };
+		const p = await this.ownedProject(ownerUserId, projectId);
+		const start = Boolean(p?.repo) && this.config.accessProbe;
+		if (start) void this.probeAccess(ownerUserId, projectId).catch(() => undefined);
+		return { ...untested(projectId), testing: start };
+	}
+
+	private async ownedProject(ownerUserId: string, projectId: string): Promise<ProjectRow | null> {
+		const r = await dbQuery<ProjectRow>(
+			`SELECT ${PROJECT_COLS} FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL`,
+			[projectId, ownerUserId],
+		);
+		return r.results[0] ?? null;
+	}
+
+	/**
+	 * Tests the project's access now (one at a time per project; a second call
+	 * joins the first). A complete answer replaces the items and closes the open
+	 * waits whose kind it makes unreadable (`access-unavailable`, with frames); no
+	 * answer at all from GitHub keeps the previous items and records `failedAt`.
+	 * Each change is a `{type: "automation-access"}` frame.
+	 */
+	probeAccess(ownerUserId: string, projectId: string): Promise<ProjectAccess> {
+		const running = probing.get(projectId);
+		if (running) return running;
+		const run = (async () => {
+			const p = await this.ownedProject(ownerUserId, projectId);
+			if (!p) throw new WaitError(404, "project-not-found");
+			const before = access.get(projectId) ?? untested(projectId);
+			this.acp.emit(ownerUserId, { type: "automation-access", ...before, testing: true });
+			const token = p.repo
+				? await new ProjectSecrets().reserved(ownerUserId, projectId, "ST_GITHUB_TOKEN")
+				: null;
+			const { items, reached } = await diagnose(p, token, this.config, this.fetchFn);
+			const now = new Date().toISOString();
+			const next: ProjectAccess = reached
+				? { projectId, testedAt: now, items, failedAt: null, testing: false }
+				: { ...before, failedAt: now, testing: false };
+			access.set(projectId, next);
+			if (reached) await this.closeBlocked(p, next);
+			logger.info(
+				`[waits] project ${projectId} access ${reached ? items.map((i) => `${i.key}=${i.state}`).join(" ") : "not reached"}`,
+			);
+			this.acp.emit(ownerUserId, { type: "automation-access", ...next });
+			return next;
+		})().finally(() => probing.delete(projectId));
+		probing.set(projectId, run);
+		return run;
+	}
+
+	/** Fire-and-forget after a change that can alter access (token, repo, deploy source, `active`). */
+	refreshAccess(ownerUserId: string, projectId: string): void {
+		if (!this.config.accessProbe) return;
+		void this.probeAccess(ownerUserId, projectId).catch((err: Error) =>
+			logger.warn(`[waits] access probe of ${projectId} failed: ${err.message}`),
+		);
+	}
+
+	/**
+	 * Open waits of a kind the diagnosis makes unreadable: closed `met` with
+	 * outcome `not-found` (for the API, a resource this token cannot see is
+	 * that — the CHECK admits it, no table rebuild) and `outcome_json.error =
+	 * access-unavailable`, by the normal closing statement — so where the
+	 * result goes is decided as for any other (CLOSING: delivered in an
+	 * active project, suppressed or stopped otherwise) and the reader's
+	 * delivery pass wakes the agent that declared it with what to do. Never
+	 * cancelled in silence, never left open for ever.
+	 */
+	private async closeBlocked(p: ProjectRow, a: ProjectAccess): Promise<void> {
+		const kinds = blockedKinds(a);
+		if (!kinds.length) return;
+		await closingWaits(this.acp, { projectId: p.project_id }, async () => {
+			for (const kind of kinds) {
+				const it = blockedBy(kind, a) as AccessItem;
+				await dbQuery(
+					`UPDATE external_waits SET state = 'met', outcome = 'not-found', outcome_at = ${NOW}, closed_at = ${NOW},
+						outcome_json = json_object('error', 'access-unavailable', 'capability', ?, 'state', ?, 'missing', ?),
+						delivery = ${CLOSING.delivery}, delivery_note = ${CLOSING.note}
+					 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open
+						WHERE state = 'open' AND project_id = ?)
+					 AND kind = ?`,
+					[it.key, it.state, it.permission ?? null, p.project_id, kind],
+				);
+			}
+		});
+	}
+
+	/**
 	 * Whether a result of this project would reach the agent now: only an
 	 * `active` project (5C; refused in 5B). `st wait` says it in so many words,
 	 * so an agent never sits waiting for a notice that will not come.
 	 */
-	private async delivers(projectId: string): Promise<boolean> {
+	private async delivers(
+		projectId: string,
+	): Promise<{ delivers: boolean; mode: ProjectMode | null }> {
 		const r = await dbQuery<{ automation: Automation; stopped: number }>(
 			`SELECT automation, ${WAIT_STOPPED_SQL} AS stopped FROM projects WHERE project_id = ?`,
 			[projectId],
 		);
-		return r.results[0]?.automation === "active" && !r.results[0].stopped;
+		const x = r.results[0];
+		// The mode as the agent is told it (#377): active under the server-wide stop is `stopped`.
+		const mode: ProjectMode | null = !x
+			? null
+			: x.automation === "active" && x.stopped
+				? "stopped"
+				: x.automation;
+		return { delivers: mode === "active", mode };
 	}
 
 	/** An open wait cancelled by its agent or by the person (never anyone else's: the same 404). */
@@ -576,19 +689,35 @@ export class ExternalWaits {
 	}
 
 	/** An agent's waits, newest first (open and recent). */
-	async ofAgent(agent: AgentRow): Promise<Array<WaitRow & { project_mode: ProjectMode | null }>> {
+	async ofAgent(
+		agent: AgentRow,
+	): Promise<
+		Array<WaitRow & { project_mode: ProjectMode | null; project_unreadable: ReadReason | null }>
+	> {
 		// Each wait with its project's mode NOW: whether a result is delivered is
 		// decided when it closes (waitDelivery.ts), so `st wait list` says today's.
-		const r = await dbQuery<WaitRow & { p_automation: Automation | null; stopped: number }>(
-			`SELECT w.*, p.automation AS p_automation, ${WAIT_STOPPED_SQL} AS stopped
+		// And why the project is not read (#335): an open wait of an unreadable
+		// project says so itself, not only Ajustes.
+		const r = await dbQuery<
+			WaitRow & {
+				p_automation: Automation | null;
+				p_read_state: ReadState | null;
+				p_read_reason: ReadReason | null;
+				stopped: number;
+			}
+		>(
+			`SELECT w.*, p.automation AS p_automation, p.read_state AS p_read_state, p.read_reason AS p_read_reason,
+				${WAIT_STOPPED_SQL} AS stopped
 			 FROM external_waits w INDEXED BY idx_external_waits_agent
 			 LEFT JOIN projects p ON p.project_id = w.project_id
 			 WHERE w.owner_user_id = ? AND w.agent_id = ? ORDER BY w.id DESC LIMIT ?`,
 			[agent.owner_user_id, agent.agent_id, AGENT_LIST],
 		);
-		return r.results.map(({ p_automation, stopped, ...w }) => ({
+		return r.results.map(({ p_automation, p_read_state, p_read_reason, stopped, ...w }) => ({
 			...w,
 			project_mode: p_automation === "active" && stopped ? "stopped" : p_automation,
+			project_unreadable:
+				p_read_state === "unreadable" && p_automation !== "off" ? p_read_reason : null,
 		}));
 	}
 
@@ -677,6 +806,7 @@ export class ExternalWaits {
 		return {
 			...projectView(p),
 			...(await automationSummary()),
+			access: await this.access(ownerUserId, projectId),
 			open: open.results.map(waitView),
 			log: page.map(waitView),
 			nextBefore: log.results.length > LOG_PAGE ? (page.at(-1)?.id ?? null) : null,
@@ -740,6 +870,9 @@ export class ExternalWaits {
 		if (!r.results[0]) throw new WaitError(404, "project-not-found");
 		logger.info(`[waits] project ${projectId} automation ← ${JSON.stringify(b)}`);
 		this.acp.emit(ownerUserId, { type: "automation", ...projectView(r.results[0]) });
+		// What the token can read may have changed (#335): test again, in the background.
+		if (b.repo !== undefined || b.deploySource !== undefined || b.automation === "active")
+			this.refreshAccess(ownerUserId, projectId);
 		return this.automation(ownerUserId, projectId, null);
 	}
 
@@ -1277,6 +1410,27 @@ class GitHubReader {
 		throw new Error(`GitHub ${res.status}`);
 	}
 
+	/**
+	 * One plain GET for the access diagnosis (#335): the status as GitHub gave
+	 * it, never thrown — a 403 is the answer being looked for. `limited` = a
+	 * rate limit (a pause, not a missing permission). No ETag: it is asked rarely.
+	 */
+	async status(path: string): Promise<{ status: number; body: unknown; limited: boolean }> {
+		const url = `${this.api}/repos/${this.repo}${path ? `/${path}` : ""}`;
+		const res = await this.fetchFn(url, {
+			headers: this.headers(),
+			signal: AbortSignal.timeout(20_000),
+		});
+		this.track(res);
+		const limited =
+			(res.status === 403 || res.status === 429) &&
+			(res.headers.get("x-ratelimit-remaining") === "0" ||
+				Number(res.headers.get("retry-after")) > 0);
+		const body = res.ok ? await res.json().catch(() => null) : null;
+		if (!res.ok) await res.body?.cancel().catch(() => undefined);
+		return { status: res.status, body, limited };
+	}
+
 	/** A conditional GET: 304 answers the cached body and costs no quota. null = 404. "" = the repo itself. */
 	async rest<T>(path: string): Promise<T | null> {
 		const url = `${this.api}/repos/${this.repo}${path ? `/${path}` : ""}`;
@@ -1465,6 +1619,227 @@ class GitHubReader {
 					: null,
 		};
 	}
+}
+
+// ── Access diagnosis (#335) ────────────────────────────────────────────────
+
+/** What the project's token can read, in Ajustes' order (@designer, #337). */
+export type AccessKey =
+	| "repo"
+	| "pulls"
+	| "actions"
+	| "checks"
+	| "statuses"
+	| "protection"
+	| "deployments";
+/**
+ * available; via-actions (checks only: not directly, through Actions jobs —
+ * #263); missing-permission (`permission` names it); token-incompatible (the
+ * repo is not visible or the token is refused); not-configured; temporary-error
+ * (network, 5xx, quota: tried again by itself); unavailable (checks: neither
+ * way); untested.
+ */
+export type AccessState =
+	| "available"
+	| "via-actions"
+	| "missing-permission"
+	| "token-incompatible"
+	| "not-configured"
+	| "temporary-error"
+	| "unavailable"
+	| "untested";
+export interface AccessItem {
+	key: AccessKey;
+	state: AccessState;
+	/** The fine-grained permission to add (missing-permission; unavailable checks). */
+	permission?: string;
+	/** deployments: the environment it was tried on. */
+	env?: string;
+}
+export interface ProjectAccess {
+	projectId: string;
+	/** The last complete diagnosis; null = never tested. */
+	testedAt: string | null;
+	items: AccessItem[];
+	/** The last attempt that got no answer at all from GitHub (the items stay the previous ones). */
+	failedAt: string | null;
+	testing: boolean;
+}
+const ACCESS_KEYS: readonly AccessKey[] = [
+	"repo",
+	"pulls",
+	"actions",
+	"checks",
+	"statuses",
+	"protection",
+	"deployments",
+];
+/**
+ * In memory, process-local, per project (no migration): computed when the
+ * token, the repo or the deploy source change, when the project is turned
+ * `active`, on «Probar acceso», and on the first read after a boot.
+ */
+const access = new Map<string, ProjectAccess>();
+const probing = new Map<string, Promise<ProjectAccess>>();
+const untested = (projectId: string): ProjectAccess => ({
+	projectId,
+	testedAt: null,
+	items: ACCESS_KEYS.map((key) => ({ key, state: "untested" })),
+	failedAt: null,
+	testing: false,
+});
+
+/** A probe's answer as a state: 2xx available; 401 refused; a limit or 5xx temporary; 403/404 a permission. */
+function accessState(
+	r: { status: number; limited: boolean } | null,
+	permission: string,
+): Pick<AccessItem, "state" | "permission"> {
+	if (!r || r.limited || r.status >= 500 || r.status === 429) return { state: "temporary-error" };
+	if (r.status >= 200 && r.status < 300) return { state: "available" };
+	if (r.status === 401) return { state: "token-incompatible" };
+	return { state: "missing-permission", permission };
+}
+
+/**
+ * The diagnosis (#335, #1065 probe): one GET per capability, the default
+ * branch's head as the commit asked about. Checks: `check-runs` 200 =
+ * direct; refused with Actions readable = via Actions (#263); else unavailable.
+ */
+async function diagnose(
+	p: ProjectRow,
+	token: string | null,
+	config: WaitConfig,
+	fetchFn: Fetch,
+): Promise<{ items: AccessItem[]; reached: boolean }> {
+	const deployItem = (state: AccessItem): AccessItem => state;
+	if (!p.repo || !token)
+		return {
+			items: ACCESS_KEYS.map((key) => ({ key, state: "not-configured" })),
+			reached: true,
+		};
+	const gh = new GitHubReader(
+		config.githubApiUrl,
+		token,
+		p.repo,
+		fetchFn,
+		new Map(),
+		{ remaining: null, resetAt: 0 },
+		p.project_id,
+	);
+	const get = (path: string) => gh.status(path).catch(() => null);
+	const repo = await get("");
+	if (!repo) return { items: [], reached: false };
+	const repoState =
+		repo.status === 404 ? { state: "token-incompatible" as const } : accessState(repo, "Metadata");
+	if (repoState.state !== "available") {
+		const items = ACCESS_KEYS.map((key) => ({ key, ...repoState }));
+		return { items, reached: repoState.state !== "temporary-error" };
+	}
+	const branch = (repo.body as { default_branch?: unknown } | null)?.default_branch;
+	const b = encodeURIComponent(typeof branch === "string" ? branch : "main");
+	const [pulls, actions, branchRes, rules] = await Promise.all([
+		get("pulls?per_page=1"),
+		get("actions/runs?per_page=1"),
+		get(`branches/${b}`),
+		get(`rules/branches/${b}`),
+	]);
+	const sha = (branchRes?.body as { commit?: { sha?: unknown } } | null)?.commit?.sha;
+	const head = typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+	const [checkRuns, status] = head
+		? await Promise.all([
+				get(`commits/${head}/check-runs?per_page=1`),
+				get(`commits/${head}/status`),
+			])
+		: [null, null];
+	const actionsState = accessState(actions, "Actions");
+	const protection = accessState(
+		branchRes && rules && rules.status !== 200 && branchRes.status === 200 ? rules : branchRes,
+		"Contents",
+	);
+	let checks: Pick<AccessItem, "state" | "permission">;
+	if (!head) checks = { state: "temporary-error" };
+	else {
+		const direct = accessState(checkRuns, "Checks");
+		checks =
+			direct.state === "available" || direct.state === "temporary-error"
+				? direct
+				: actionsState.state === "available"
+					? { state: "via-actions" }
+					: actionsState.state === "temporary-error"
+						? actionsState
+						: { state: "unavailable", permission: "Actions" };
+	}
+	let deployments: AccessItem = { key: "deployments", state: "not-configured" };
+	if (p.deploy_source === "github" && p.deploy_env)
+		deployments = deployItem({
+			key: "deployments",
+			env: p.deploy_env,
+			...accessState(
+				await get(`deployments?environment=${encodeURIComponent(p.deploy_env)}&per_page=1`),
+				"Deployments",
+			),
+		});
+	const items: AccessItem[] = [
+		{ key: "repo", state: "available" },
+		{ key: "pulls", ...accessState(pulls, "Pull requests") },
+		{ key: "actions", ...actionsState },
+		{ key: "checks", ...checks },
+		{
+			key: "statuses",
+			...(head ? accessState(status, "Commit statuses") : { state: "temporary-error" as const }),
+		},
+		{ key: "protection", ...protection },
+		deployments,
+	];
+	return { items, reached: true };
+}
+
+/** What a wait kind needs, and whether a known diagnosis says it cannot be read (definitive states only). */
+const BLOCKING: ReadonlySet<AccessState> = new Set([
+	"missing-permission",
+	"token-incompatible",
+	"unavailable",
+]);
+function blockedBy(kind: WaitKind, a: ProjectAccess | undefined): AccessItem | null {
+	if (!a?.testedAt) return null;
+	const need: AccessKey[] =
+		kind === "pr-checks"
+			? ["pulls", "checks"]
+			: kind === "pr-merged"
+				? ["pulls"]
+				: kind === "run"
+					? ["actions"]
+					: [];
+	for (const k of need) {
+		const it = a.items.find((x) => x.key === k);
+		if (it && BLOCKING.has(it.state)) return it;
+	}
+	return null;
+}
+
+/** The wait kinds a diagnosis makes unreadable (their open waits are closed with `access-unavailable`). */
+function blockedKinds(a: ProjectAccess): WaitKind[] {
+	return (["pr-checks", "pr-merged", "run"] as WaitKind[]).filter((k) => blockedBy(k, a));
+}
+
+const ACCESS_PERMISSION_TEXT = (it: AccessItem) =>
+	it.state === "token-incompatible"
+		? "el token del proyecto no ve este repositorio (o GitHub lo rechazó)"
+		: `el token del proyecto no tiene permiso “${it.permission ?? "?"}” (lectura)`;
+
+/** The refusal at declare (@designer #6555): one line, the reason and an alternative. */
+function accessRefusal(kind: WaitKind, ref: string, it: AccessItem): WaitError {
+	const what = kind === "pr-checks" ? "checks" : kind === "pr-merged" ? "un merge" : "una corrida";
+	const alternative =
+		kind === "pr-checks" && it.key === "checks"
+			? `st wait pr ${ref} merged, o pedile a la persona que agregue el permiso`
+			: "pedile a la persona que lo arregle en Ajustes › Automatización (Probar acceso)";
+	return new WaitError(409, "access-unavailable", {
+		capability: it.key,
+		state: it.state,
+		...(it.permission ? { permission: it.permission } : {}),
+		message: `No se puede esperar ${what}: ${ACCESS_PERMISSION_TEXT(it)}. Alternativa: ${alternative}.`,
+	});
 }
 
 // ── The reader (timer) ─────────────────────────────────────────────────────
@@ -2106,6 +2481,8 @@ export function waitSummary(
 		ref: w.ref,
 		outcome: w.outcome,
 		outcomeSha: w.outcome_sha,
+		// The UI tells «no se puede leer» from «no existe» by it (#335), never from the text.
+		...(res.error === "access-unavailable" ? { error: "access-unavailable" } : {}),
 		failed: typeof res.failedCount === "number" ? res.failedCount : null,
 		total: typeof res.total === "number" ? res.total : null,
 		result: Array.isArray(list)
@@ -2175,6 +2552,24 @@ export function deliveryText(
 					? `no llegó en ${ttlH} h: ningún deployment exitoso de ese commit (o un descendiente) en ${JSON.stringify(externalText(res.environment))}`
 					: `no llegó en ${ttlH} h: el backend sigue en ${res.running ? short(res.running) : "un commit desconocido"}`;
 			case "not-found":
+				// #335: not a mistyped number — what the project's token cannot read.
+				if (res.error === "access-unavailable") {
+					const what =
+						res.capability === "checks"
+							? "los checks"
+							: res.capability === "actions"
+								? "las corridas de Actions"
+								: "los pull requests";
+					const perm =
+						typeof res.missing === "string" && /^[A-Za-z ]{1,30}$/.test(res.missing)
+							? res.missing
+							: null;
+					const why =
+						res.state === "token-incompatible" || !perm
+							? "este tipo de token no lo permite"
+							: `falta el permiso ${perm}`;
+					return `la espera se cerró: el token del proyecto no puede leer ${what} (${why}); verificá vos o pedile al owner el permiso`;
+				}
 				return w.kind === "run"
 					? "no existe esa corrida en el repositorio"
 					: "no existe ese PR en el repositorio";

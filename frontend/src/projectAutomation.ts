@@ -8,11 +8,20 @@
 // Nothing is optimistic: the mode's radios wait for the PATCH's answer, a
 // repo is the server's once it answered, a wait closes with its frame.
 
+import {
+	accessAnnouncement,
+	accessCount,
+	accessName,
+	accessRows,
+	accessState,
+	accessSummary,
+} from "./accessModel.js";
 import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
 import {
 	type AutomationMode,
 	type AutomationPage,
 	acpAutomation,
+	acpProbeAccess,
 	acpSetAutomation,
 	type DeploySource,
 	type ExternalWait,
@@ -129,6 +138,26 @@ function setRepoError(text: string | null): void {
 		repoForm.input.removeAttribute("aria-describedby");
 	}
 }
+
+// Acceso a GitHub (#335, @designer #6555): what the token can read, under the
+// repo and above «Estado». A summary with «Probar acceso», then one row per
+// capability (dot + word in its tone); folded in «Ver detalle» when all is available.
+const accessBox = el("div", "pset-auto-access");
+// Its title as the other blocks' (#6598): the result's tone never colours the name.
+const accessLabel = el("span", "pset-label", "Acceso a GitHub");
+const accessHead = el("div", "pset-auto-access-head");
+const accessSum = el("span", "chip bare");
+const probeBtn = button("Probar acceso", "btn sm", () => void probe());
+accessHead.append(accessSum, probeBtn);
+const accessLive = el("p", "visually-hidden");
+accessLive.setAttribute("aria-live", "polite");
+const accessList = el("ul", "pset-auto-access-list");
+const accessFold = el("details", "pset-auto-access-fold");
+const accessFoldSum = el("summary", "", "Ver detalle");
+accessFold.append(accessFoldSum);
+const accessNoRepo = el("p", "pset-help", "Definí el repositorio para probar el acceso.");
+/** «Probar acceso» on its way (the frame may not come back when the socket is down). */
+let probingHere = false;
 
 // Estado: a fieldset of three full-row radios, each with its effect.
 const modeSet = el("fieldset", "pset-auto-modes");
@@ -386,6 +415,14 @@ watchAcpEvents((ev: AcpLiveEvent) => {
 	else if (ev.type === "automation" && ev.projectId === pid && page) {
 		page = { ...page, automation: ev.automation, repo: ev.repo, deploy: ev.deploy, read: ev.read };
 		render();
+	} else if (ev.type === "automation-access" && ev.projectId === pid && page) {
+		landAccess({
+			projectId: ev.projectId,
+			testedAt: ev.testedAt,
+			items: ev.items,
+			failedAt: ev.failedAt,
+			testing: ev.testing,
+		});
 	} else if (ev.type === "wait" && ev.projectId === pid && page) {
 		landWait(ev.wait);
 	} else if (ev.type === "automation-stop" && page) {
@@ -439,12 +476,16 @@ function render(): void {
 	const nowMs = Date.now();
 	renderRepo(p, nowMs);
 	renderModes(p);
-	const words: WaitProject = { automation: p.automation, readState: p.read.state };
+	const words: WaitProject = {
+		automation: p.automation,
+		readState: p.read.state,
+		readReason: p.read.reason,
+	};
 	openHead.textContent = `Esperas abiertas (${p.open.length})`;
 	const parts: HTMLElement[] = [];
 	if (p.stop) parts.push(renderStop(p));
 	renderDeploy(p);
-	parts.push(repoBox, modeSet, deploySet, openHead);
+	parts.push(repoBox, renderAccess(p, nowMs), modeSet, deploySet, openHead);
 	if (p.open.length) {
 		syncChildren(
 			openList,
@@ -510,6 +551,88 @@ function renderModes(p: AutomationPage): void {
 		r.why.textContent = why;
 		r.why.hidden = !why;
 		r.why.classList.toggle("tone-warn", stopped);
+	}
+}
+
+function renderAccess(p: AutomationPage, nowMs: number): HTMLElement {
+	if (!p.repo) {
+		syncChildren(accessBox, [accessLabel, accessNoRepo]);
+		return accessBox;
+	}
+	const a = p.access ?? {
+		projectId: p.projectId,
+		testedAt: null,
+		items: [],
+		failedAt: null,
+		testing: false,
+	};
+	const testing = a.testing || probingHere;
+	const rows = accessRows(a, p.deploy?.source === "github");
+	const sum = accessSummary({ ...a, testing }, rows, nowMs);
+	accessSum.className = `chip bare tone-${sum.tone}`;
+	if (accessSum.textContent !== sum.text) accessSum.textContent = sum.text;
+	probeBtn.disabled = testing;
+	probeBtn.setAttribute("aria-busy", String(testing));
+	syncChildren(
+		accessList,
+		rows.map((i) => {
+			const st = accessState(i);
+			const li = el("li", "pset-auto-access-row");
+			const line = el("div", "pset-auto-access-line");
+			line.append(
+				el("span", "pset-auto-access-name", accessName(i)),
+				el("span", `chip bare tone-${st.tone}`, st.word),
+			);
+			li.append(line);
+			if (st.help) li.append(el("p", "pset-help", st.help));
+			return li;
+		}),
+	);
+	// All available: folded (less to read); anything missing or never tested: open.
+	const fold = a.testedAt !== null && accessCount(rows).all;
+	if (fold) {
+		syncChildren(accessFold, [accessFoldSum, accessList]);
+		syncChildren(accessBox, [accessLabel, accessHead, accessFold, accessLive]);
+	} else syncChildren(accessBox, [accessLabel, accessHead, accessList, accessLive]);
+	return accessBox;
+}
+
+/** A diagnosis arrived (frame or answer): a finished test is announced, by hand or by itself. */
+function landAccess(a: NonNullable<AutomationPage["access"]>): void {
+	if (!page) return;
+	const was = page.access;
+	page = { ...page, access: a };
+	if (!a.testing && (a.testedAt !== was?.testedAt || a.failedAt !== was?.failedAt)) {
+		accessLive.textContent =
+			a.failedAt && (!a.testedAt || a.failedAt > a.testedAt)
+				? "No se pudo probar el acceso: GitHub no respondió."
+				: accessAnnouncement(accessRows(a, page.deploy?.source === "github"));
+	}
+	render();
+}
+
+async function probe(): Promise<void> {
+	const p = pid;
+	if (!p || !page || probingHere) return;
+	probingHere = true;
+	render();
+	try {
+		const r = await acpProbeAccess(p);
+		if (pid === p) landAccess(r);
+	} catch (err) {
+		if (pid !== p || !page) return;
+		const e = err as { status?: number };
+		// No answer from us at all: the same line as GitHub not answering (the block says it).
+		landAccess({
+			...(page.access ?? { projectId: p, testedAt: null, items: [], testing: false }),
+			failedAt: new Date().toISOString(),
+			testing: false,
+		});
+		if (e.status !== undefined && e.status !== 502 && e.status !== 503)
+			showToast(`No se pudo probar el acceso (${e.status}).`, true);
+	} finally {
+		probingHere = false;
+		render();
 	}
 }
 
