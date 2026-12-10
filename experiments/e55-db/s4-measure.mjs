@@ -84,9 +84,10 @@ const GROWTH = {
 	tasks: "created_at",
 	conversations: "created_at",
 };
-const newest = one("SELECT MAX(created_at) FROM agent_messages")
-	? rows("SELECT MAX(created_at) AS m FROM agent_messages")[0].m
-	: null;
+// A text timestamp: through one() it became Number(…) = NaN, and every
+// growth field came out null (E55-D1).
+const newest =
+	rows("SELECT MAX(created_at) AS m FROM agent_messages")[0]?.m ?? null;
 out.growth = { asOf: newest };
 for (const [t, col] of Object.entries(GROWTH)) {
 	if (!tables.includes(t)) continue;
