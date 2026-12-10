@@ -711,12 +711,12 @@ function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boole
 	return li;
 }
 
-/** «Tarea ›», else «Tema ›», else nothing (no dead button). */
+/** «Tarea ›», else «Tema ›», else nothing: a link (CMP-2), the inbox's «Abrir tablero ›». */
 function goOf(w: ExternalWait): HTMLButtonElement | null {
 	const p = w.projectId;
 	if (w.taskId !== null) {
 		const taskId = w.taskId;
-		const b = button("Tarea ›", "btn sm pset-go", () =>
+		const b = button("Tarea ›", "acp-inbox-link pset-go", () =>
 			navigateProject({ projectId: p, page: "tasks", taskId }),
 		);
 		b.setAttribute("aria-label", `Abrir la tarea #${taskId}`);
@@ -724,7 +724,7 @@ function goOf(w: ExternalWait): HTMLButtonElement | null {
 	}
 	if (w.conversationId) {
 		const conversationId = w.conversationId;
-		const b = button("Tema ›", "btn sm pset-go", () =>
+		const b = button("Tema ›", "acp-inbox-link pset-go", () =>
 			navigateProject({ projectId: p, page: "conversation", conversationId }),
 		);
 		b.setAttribute("aria-label", "Abrir el tema donde se declaró");

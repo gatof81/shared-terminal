@@ -877,12 +877,6 @@ export function whenRunning(run: () => void): boolean {
 	return false;
 }
 
-/** The file has a draft that is not saved (changes, a save in flight or a problem). */
-export function hasUnsaved(path: string): boolean {
-	const d = current(path);
-	return d !== null && (d.editor.dirty() || d.saving || d.problem !== null);
-}
-
 /** Some unsaved draft is at `path` or under it (a folder). */
 export function hasUnsavedUnder(path: string): boolean {
 	const sid = host.sessionId();

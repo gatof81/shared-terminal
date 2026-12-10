@@ -2138,7 +2138,7 @@ export class DockerManager {
 	 * which proxies to `POST /containers/<id>/update`, the same API
 	 * `docker update --memory --cpus` uses.
 	 *
-	 * Why this is allowed when CLAUDE.md says "config is bound at create
+	 * Why this is allowed when docs/ARCHITECTURE.md says "config is bound at create
 	 * time": resource caps are the one HostConfig field Docker exposes
 	 * as cgroup-tunable post-spawn. Env vars, mounts, hostnames, port
 	 * bindings are NOT — those still require recycling the container.

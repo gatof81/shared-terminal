@@ -111,11 +111,6 @@ export function acpAgentsLoaded(): boolean {
 	return loaded;
 }
 
-/** Is the session an ACP agent's? null while the list has not been read yet. */
-export function isAcpAgentSession(sessionId: string): boolean | null {
-	return loaded ? bySession.has(sessionId) : null;
-}
-
 export function acpEntry(sessionId: string): AcpSessionEntry | null {
 	return bySession.get(sessionId) ?? null;
 }

@@ -270,6 +270,70 @@ test.describe("task detail", () => {
 		await expect(page).toHaveURL(new RegExp(`${BOARD}/20$`));
 	});
 
+	// #329: on a phone the goal's pill is on the header's second line, after the project's
+	// name, and the title has the first line's whole width — cut with …, never moving a button.
+	for (const [width, size, long] of [
+		[390, "large", false],
+		[390, "large", true],
+		[360, "xlarge", true],
+	] as const) {
+		test(`a phone at ${width} px with ${size}${long ? ", a 120-character title" : ""}: the topic's header`, async ({
+			app,
+			backend,
+			page,
+		}) => {
+			test.skip(!app.mobile, "the phone's header");
+			await page.setViewportSize({ width, height: 844 });
+			await page.addInitScript((v) => localStorage.setItem("st:text-size", v), size);
+			const title = long ? `Mejoras del backend ${"y algo más ".repeat(10)}`.slice(0, 120) : "";
+			await open(app, backend, `#/projects/${HZ}/c/${CONV_IDS.backend}`, () => {
+				if (!long) return;
+				const c = backend.acpConversations.find((x) => x.id === CONV_IDS.backend);
+				if (c) c.title = title;
+			});
+			const head = page.locator("#header-project .ps-topic-head");
+			const pill = head.locator(".ps-goal-pill");
+			await expect(pill).toContainText("1/5");
+			const t = head.locator("#ps-topic-title");
+			const box = async (l: import("@playwright/test").Locator) => {
+				const b = await l.boundingBox();
+				if (!b) throw new Error("not laid out");
+				return b;
+			};
+			const [tb, sb, pb, mb, back] = await Promise.all([
+				box(t),
+				box(head.locator(".ps-topic-sub")),
+				box(pill),
+				box(head.locator(".pv-menu-btn")),
+				box(head.locator(".ps-back")),
+			]);
+			// The pill: on the second line, right after the project's name.
+			expect(pb.y).toBeGreaterThanOrEqual(tb.y + tb.height - 2);
+			expect(pb.x).toBeGreaterThanOrEqual(sb.x + sb.width - 1);
+			expect(pb.x - (sb.x + sb.width)).toBeLessThanOrEqual(8);
+			// The title: from ‹ to ⋯, the line's whole width.
+			expect(tb.x).toBeLessThanOrEqual(back.x + back.width + 4);
+			expect(mb.x - (tb.x + tb.width)).toBeLessThanOrEqual(4);
+			// Every control stays on screen; a long title is cut, not wrapped.
+			const vw = page.viewportSize()?.width ?? width;
+			for (const sel of ["#inbox-btn", "#search-btn"]) {
+				const b = await box(page.locator(sel));
+				expect(b.x + b.width).toBeLessThanOrEqual(vw);
+			}
+			expect(mb.x + mb.width).toBeLessThanOrEqual(vw);
+			if (long) {
+				await expect(t).toHaveText(title);
+				expect(await t.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+				expect(tb.height).toBeLessThan(40);
+			}
+			expect(
+				await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+				),
+			).toBeLessThanOrEqual(0);
+		});
+	}
+
 	test("the board's first read, naming a topic's chips, does not move its reader", async ({
 		app,
 		backend,

@@ -790,7 +790,6 @@ export const SessionConfigSchema = z
 	});
 
 export type SessionConfig = z.infer<typeof SessionConfigSchema>;
-export type RepoSpecInput = z.infer<typeof RepoSpec>;
 export type AuthInput = z.infer<typeof WireAuthSpec>;
 export type GitIdentityInput = z.infer<typeof GitIdentitySpec>;
 export type DotfilesInput = z.infer<typeof DotfilesSpec>;

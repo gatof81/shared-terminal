@@ -302,6 +302,17 @@ describe("ACP invariants", () => {
 		const counted = id(null, "todo", null, 0, 0, ago(10));
 		msg({ to_id: "ana", from_id: "beto", state: "done", task_id: counted, finished_at: ago(5) });
 		t.db.prepare("UPDATE tasks SET requests_used = 0, budget_used = 0 WHERE id = ?").run(counted);
+		// A wait's result delivered from `system` (v47) is counted by the same
+		// trigger: the checks count it too, or it reads as an overcount.
+		const waited = id(null, "todo", null, 0, 0, ago(10));
+		msg({
+			to_id: "ana",
+			from_id: "system",
+			state: "done",
+			task_id: waited,
+			wait_id: 1,
+			finished_at: ago(5),
+		});
 		const r = run();
 		expect(codes(r)).toEqual([
 			"blocked:task-blocked-deps-done:1",

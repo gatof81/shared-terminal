@@ -135,9 +135,19 @@ sudo chown $USER /var/shared-terminal/workspaces
 
 ### 6. Start dev servers
 
+`npm run dev` does not read `.env` (tsx has no dotenv loader): export what
+the backend needs in the shell that runs it, and create the database once
+(as a non-root dev user, own the directory first: `sudo chown $USER /var/lib/shared-terminal/db`).
+
 ```bash
 # Terminal 1: Backend — runs migrateDb() on the database at DB_PATH at every start
-cd backend && npm run dev
+cd backend
+export DB_PATH=/var/lib/shared-terminal/db/db.sqlite      # inside DB_DIR
+export SECRETS_ENCRYPTION_KEY=<the value from .env>      # openssl rand -base64 32
+export JWT_SECRET=<the value from .env>
+export WORKSPACE_ROOT=/var/shared-terminal/workspaces
+npm run build && npm run db:init                         # first time only; refuses an existing file
+npm run dev
 
 # Terminal 2: Frontend
 cd frontend && npx vite
@@ -152,7 +162,10 @@ Open http://localhost:5173 — on first visit you'll be prompted to create an ac
 ```bash
 # Copy and edit environment variables
 cp .env.example .env
-# IMPORTANT: change JWT_SECRET and set DB_DIR
+# IMPORTANT: change JWT_SECRET and set DB_DIR. Leave WORKSPACE_ROOT at
+# /var/shared-terminal/workspaces: the backend gives Docker that path as the
+# HOST source of every session's bind mount, so under compose the host path and
+# the path inside the backend container must be the same.
 nano .env
 
 # Build the session image.
@@ -185,12 +198,8 @@ The backend will be available at `http://localhost:3001`.
 > **Port exposure & the shared network.** Sessions expose ports (`config.ports[]`,
 > editable live from the terminal toolbar's **Ports** button) by being reachable
 > from the backend over the `sessions-net` network — the dispatcher proxies to
-> `http://<container_name>:<port>` rather than publishing a host port. Two
-> consequences: (1) `docker network create sessions-net` must exist before
-> `docker compose up`, and (2) **after upgrading to this version, any session
-> that was already running must be stopped and started once** so it re-joins the
-> new network — until then the dispatcher can't reach its ports. This is a
-> one-time cutover, the same shape as the `COOKIE_DOMAIN` cutover below.
+> `http://<container_name>:<port>` rather than publishing a host port, so
+> `docker network create sessions-net` must exist before `docker compose up`.
 >
 > End-to-end verification of the live proxy path against a real Docker daemon is
 > tracked in [#290](https://github.com/gatof81/shared-terminal/issues/290).
@@ -218,22 +227,11 @@ The backend will be available at `http://localhost:3001`.
 > not depend on it at runtime — it just needs the `shared-terminal-session` image
 > to exist in Docker's image store before creating sessions.
 
-> **Claude CLI state persistence (upgrade note).** The session image now
-> symlinks `~/.claude` and `~/.claude.json` into the workspace bind mount, so
-> Claude login, `--resume`/`--continue` transcripts, and agent-seeded
-> settings survive container recreation. Existing sessions adopt this on
-> their next **recreate** (`POST /sessions/:id/start` respawns from the
-> rebuilt image) — a plain container stop+start keeps running the old
-> entrypoint baked into the old image. Claude state that lived in the old
-> container's layer is lost in that one recreate (it always was — that's the
-> bug this fixes), so expect a one-time `claude` re-login per session after
-> the upgrade. The state lives under `<workspace>/.st/` (a self-gitignored
-> dir) — the first image generation targeted `<workspace>/.claude{,.json}`
-> directly, which collided with a cloned repo's project-level `.claude/`
-> config dir (#377); workspaces that picked up that interim layout are
-> migrated to `.st/` automatically on their next recreate. Security
-> implications of transcripts living on the host are covered in
-> [docs/SECURITY.md → Claude CLI state at
+> **Claude CLI state.** The session image symlinks `~/.claude` and
+> `~/.claude.json` into `<workspace>/.st/` (a self-gitignored dir), so Claude
+> login, `--resume`/`--continue` transcripts and agent-seeded settings survive
+> a soft delete + start. Security implications of transcripts living on the
+> host: [docs/SECURITY.md → Claude CLI state at
 > rest](./SECURITY.md#claude-cli-state-at-rest).
 
 ### Frontend (Cloudflare Pages)
@@ -267,7 +265,7 @@ Add three records under your zone in the Cloudflare dashboard:
 
 Cloudflare DNS resolves exact records before the wildcard, so the explicit `api.terminal` and `app.terminal` rows always win — the wildcard catches only the per-session `p<port>-<sessionId>.terminal.example.com` hosts. Skip the `app.terminal` row and the wildcard silently swallows your frontend hostname, routing it through the tunnel into the backend's 404 / auth surface instead of serving the SPA.
 
-If the wildcard slot is already taken by your registrar's parking record (e.g. Porkbun's `pixie.porkbun.com` placeholder), edit that record rather than trying to add a second — Cloudflare disallows two records with the same name+type. Parking records are virtually always safe to replace.
+If the wildcard slot is already taken by your registrar's parking record (a registrar's placeholder), edit that record rather than trying to add a second — Cloudflare disallows two records with the same name+type. Parking records are virtually always safe to replace.
 
 > **Universal SSL footnote.** Cloudflare's free cert covers exactly one level of subdomain (`*.terminal.example.com` works). It does NOT cover two levels (`*.foo.terminal.example.com`). The port dispatcher only uses one level, so this is fine — but nesting deeper requires Advanced Certificate Manager.
 
@@ -285,8 +283,8 @@ ingress:
 
   # Per-session port dispatcher (#190) — hostnames of the form
   # p<port>-<sessionId>.terminal.example.com are intercepted by
-  # portDispatcher.ts and reverse-proxied to the right container's
-  # kernel-assigned host port.
+  # portDispatcher.ts and reverse-proxied to the session container by
+  # name over sessions-net (no host port is published).
   - hostname: "*.terminal.example.com"
     service: http://localhost:3001
 
@@ -327,7 +325,7 @@ CORS_ORIGINS=https://app.terminal.example.com,https://<your-project>.pages.dev
 
 ```bash
 # Confirms the dispatcher env reached the container:
-docker logs shared-terminal-app-1 --tail 50 | grep -i 'port dispatcher'
+docker compose logs app --tail 50 | grep -i 'port dispatcher'
 # → "[server] port dispatcher enabled at *.terminal.example.com"
 
 # External smoke tests:
@@ -355,7 +353,7 @@ Each session runs in a Docker container based on `session-image/Dockerfile`:
 - **OS:** Ubuntu 24.04
 - **Dev tools:** git, curl, build-essential, python3, Node.js 22, vim, nano, htop, jq
 - **Claude CLI:** `@anthropic-ai/claude-code` (globally installed; aliased to `claude --dangerously-skip-permissions` in interactive shells. The container sandbox prevents host compromise / privilege escalation, but **does not protect workspace files from in-session destructive actions** — Claude can run `rm -rf ~/workspace/…` or overwrite a tracked file without asking. Bypass the alias with `\claude` or `command claude` for one call, `unalias claude` for the rest of the shell.)
-  - Login, transcripts (`--resume`/`--continue`), and settings persist in the workspace across container recreation — see [SECURITY.md → Claude CLI state at rest](./SECURITY.md#claude-cli-state-at-rest)
+  - Login, transcripts (`--resume`/`--continue`), and settings persist in the workspace across a soft delete + start — see [SECURITY.md → Claude CLI state at rest](./SECURITY.md#claude-cli-state-at-rest)
 - **VS Code CLI:** `code` (standalone) — see [REMOTE-EDITING.md](./REMOTE-EDITING.md)
 - **GitHub CLI:** `gh` (standalone) — auth once with `gh auth login`, then drive PRs / issues / `gh api …` from the session
 - **Terminal:** tmux, 50k scrollback, mouse support. No tmux session exists at container boot (PID 1 is a plain `tail -f /dev/null`) — each browser tab provisions its own tmux session on demand via `tmux new-session -A -s <tabId>` at WS attach
@@ -544,6 +542,8 @@ docker compose exec app npm run backup -- /var/shared-terminal/workspaces/.backu
 
 # Restore into the CURRENT env's DB_PATH + WORKSPACE_ROOT (no db:init needed on a new host):
 docker compose stop app
+# <backupDir> is a path INSIDE the container: the backup must be under WORKSPACE_ROOT
+# (e.g. /var/shared-terminal/workspaces/.backups/<timestamp>), the only host directory it sees.
 docker compose run --rm --no-deps app npm run restore -- <backupDir>
 docker compose run --rm --no-deps app npm run restore -- <backupDir> --force   # REPLACES an existing database
 docker compose up -d app
@@ -598,7 +598,7 @@ provisioning (docs/SECRETS_ENCRYPTION_KEY.md → "Backup obligations": the passw
 manager, not this host). On the new host: install the source's `.env` values (at least the same
 `SECRETS_ENCRYPTION_KEY`; a new `JWT_SECRET` only logs everyone out), create `DB_DIR` and
 `WORKSPACE_ROOT`, copy the backup directory from the NAS (a published one: its `.COMPLETE` marker is
-there), build the images and run the restore as above — no `db:init`.
+there) to `<WORKSPACE_ROOT>/.backups/`, build the images and run the restore as above — no `db:init`.
 
 **If the key is lost**, the encrypted values cannot be read again by anyone: session `secret` env
 entries, repo PATs and SSH keys (`session_configs`), and project secrets (`project_secrets`). The
@@ -607,7 +607,7 @@ it): with a lost key, `npm run restore` cannot restore that backup at all. The r
 database's other rows, workspaces, shared files — is plain files in the backup directory and is not
 lost, but there is no supported command that installs it under a new key. Do not improvise one under
 pressure; the manual path (install the database with a new key, then clear the stranded values as in
-docs/SECRETS_ENCRYPTION_KEY.md → "Loss-impact recovery", plus `DELETE FROM project_secrets`) is a
+docs/SECRETS_ENCRYPTION_KEY.md → "Loss-impact recovery") is a
 decision to take with the owner. Every stranded credential must then be rotated at its source.
 
 **Backups from before the local database** (`<table>.jsonl` files, manifest
@@ -649,8 +649,9 @@ anything is written into it, and every directory and file is then given:
 | a numeric GID | 0750 | 0640, group = that GID | root and that group, e.g. a dedicated `st-backup` group that the mirror's user belongs to |
 
 The group mode applies to **daily** backups only: a directory whose name
-starts with `20`, the glob the nightly cron rotates and mirrors (`npm run
-backup`'s default name is an ISO time, so it matches). A backup written
+starts with `20` (`npm run backup`'s default name is an ISO time, so it
+matches; the nightly off-host copy, `ops/backup/st-backup-nas.sh`, copies
+only those). A backup written
 anywhere else (`npm run backup -- /path/pre-<sha>`, `st-control-*`, …) is made
 for one operation, is not mirrored, and is always 0700/0600, whatever
 `BACKUP_GROUP_GID` says.
@@ -661,27 +662,19 @@ then to the daily mode (0750 in the group when `BACKUP_GROUP_GID` is set),
 whatever the first backup's name: it is the dailies' container, and the
 mirror has to go through it.
 
-- **Gate before deploying this change (#562).** Don't deploy it until these
-  hold, or the nightly off-host copy fails on the first new backup:
-  1. Decide who the copy runs as. If it runs as **root**, the default
-     (`BACKUP_GROUP_GID` unset) is enough; go to step 4.
-  2. On the host, create a dedicated group and add the copy's user to it
+- **When the off-host copy runs as a non-root user** (`ops/backup/st-backup-nas.sh`,
+  see `ops/README.md`), in this order:
+  1. On the host, create a dedicated group and add the copy's user to it
      (`groupadd st-backup`; `usermod -aG st-backup <user>`). Note the
      numeric GID (`getent group st-backup`). This comes **before** the first
-     backup with the GID: a 0640 daily the copy can't read makes `rsync`
-     exit 23, and rsync then skips `--delete` too.
-  3. Set `BACKUP_GROUP_GID=<gid>` in `.env` and **recreate** the app container
+     backup with the GID: a 0640 file the copy can't read fails the copy.
+  2. Set `BACKUP_GROUP_GID=<gid>` in `.env` and **recreate** the app container
      (`docker compose up -d --no-deps --force-recreate app`). The variable is
      a compose `environment:` entry, so `docker compose exec app npm run
      backup` only sees it after the recreate. Check it with
      `docker compose exec app printenv BACKUP_GROUP_GID`.
-  4. Run one backup by hand, then the copy **as its user**, and check that it
-     reads every file. Do this before the next nightly run. Test the copy
-     **without** the cron's retention and **without** `--delete`: run its
-     `rsync` line yourself, limited to the new backup and with `--delete`
-     removed, rather than the whole cron script. A first run of the full
-     script would rotate (`KEEP`) and delete on the destination before you
-     know the copy works.
+  3. Run one backup by hand, then the copy **as its user** (its `adopt
+     <name>` publishes that one backup and nothing else), and check `status`.
 
   A backup that finds `.backups` readable by others while
   `BACKUP_GROUP_GID` is unset logs a `WARN`: that combination means a copy
