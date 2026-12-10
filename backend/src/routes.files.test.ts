@@ -1060,8 +1060,15 @@ describe("GET /fs/search", () => {
 });
 
 describe("GET /fs/archive", () => {
+	// Removed after the group: left behind, /tmp grew by one per untar on every run.
+	const untarred: string[] = [];
+	afterAll(async () => {
+		await Promise.all(untarred.map((d) => fs.rm(d, { recursive: true, force: true })));
+	});
+
 	async function untar(res: Response): Promise<{ list: string[]; dir: string }> {
 		const dir = mkdtempSync(path.join(os.tmpdir(), "st-archive-test-"));
+		untarred.push(dir);
 		await fs.writeFile(path.join(dir, "a.tar.gz"), Buffer.from(await res.arrayBuffer()));
 		const { execFileSync } = await import("node:child_process");
 		const list = execFileSync("tar", ["-tzf", path.join(dir, "a.tar.gz")], { encoding: "utf8" })
