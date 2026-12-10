@@ -24,6 +24,7 @@ import {
 	ensureAuthReady,
 	originMatches,
 	parseCorsOrigins,
+	requireAllowedOrigin,
 	resolveCookieDomain,
 	validateJwtSecret,
 	warnIfWildcardCorsInProduction,
@@ -356,6 +357,10 @@ app.use((_req, res, next) => {
 	}
 	next();
 });
+// CSRF: a write from a browser origin not in CORS_ORIGINS stops here (403
+// `bad-origin`), before any route — see `requireAllowedOrigin`. After the
+// CORS block so a preflight still gets its answer.
+app.use(requireAllowedOrigin(CORS_ORIGINS, process.env.NODE_ENV));
 
 // Threading the broadcaster through as the third positional arg —
 // rateLimitConfig defaults to DEFAULT_RATE_LIMIT_CONFIG. Required

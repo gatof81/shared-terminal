@@ -1,6 +1,6 @@
 # API reference
 
-Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `POST /api/auth/register`. JS cannot read the token. CSRF for state-changing JSON routes is handled by the CORS preflight + `Content-Type: application/json` requirement.
+Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `POST /api/auth/register`. JS cannot read the token. Every POST/PUT/PATCH/DELETE whose `Origin` is not in `CORS_ORIGINS` (or is `null`) is refused with `403 {error: "bad-origin"}` before any route runs; a request with no `Origin` (a non-browser client) passes — see [SECURITY.md → Cookie-authenticated writes and CSRF](./SECURITY.md#cookie-authenticated-writes-and-csrf).
 
 ## Auth (public)
 

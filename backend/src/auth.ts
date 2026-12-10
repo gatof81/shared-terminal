@@ -502,9 +502,11 @@ export const AUTH_COOKIE_NAME = "st_token";
 // guaranteed there and `Secure` would refuse to set on plain HTTP.
 //
 // CSRF guarantees with `SameSite=None`:
-//   - State-changing routes are POST/DELETE/PATCH with
-//     `Content-Type: application/json`, so the browser preflights them.
-//     CORS rejects unlisted origins → the actual request never fires.
+//   - Every non-safe HTTP method goes through `requireAllowedOrigin`: a
+//     browser request whose `Origin` is not in CORS_ORIGINS is answered 403
+//     before any route runs. CORS alone does not stop it — CORS only decides
+//     whether the page may READ the answer, and a form POST or a body-less
+//     `fetch` is a "simple" request that is sent without a preflight.
 //   - WebSocket upgrades go through `isAllowedWsOrigin` (CSWSH) which
 //     enforces the same allowlist independently of SameSite.
 const isProduction = (): boolean => process.env.NODE_ENV === "production";
@@ -860,6 +862,47 @@ export function isAllowedWsOrigin(
 
 	// Branch 4.
 	return false;
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * Whether a state-changing HTTP request with this `Origin` may run. Same
+ * policy as `isAllowedWsOrigin` (no Origin = not a browser: `st`, the
+ * runner, curl, the ops kit; listed origins; `*` only outside production),
+ * plus: the opaque `Origin: null` (sandboxed iframe, `data:` page, some
+ * cross-site redirects) is always refused — it can never be our frontend,
+ * and outside production `*` would otherwise let it through.
+ */
+export function isAllowedWriteOrigin(
+	origin: string | undefined,
+	allowedOrigins: readonly string[],
+	nodeEnv: string | undefined,
+): boolean {
+	if (origin === "null") return false;
+	return isAllowedWsOrigin(origin, allowedOrigins, nodeEnv);
+}
+
+/**
+ * CSRF guard for every cookie-authenticated write (see the SameSite note
+ * next to AUTH_COOKIE_NAME). Mounted in index.ts after the port dispatcher
+ * (proxied container apps have their own Origin gate) and before every
+ * route. Safe methods pass untouched: they must not change state.
+ */
+export function requireAllowedOrigin(
+	allowedOrigins: readonly string[],
+	nodeEnv: string | undefined,
+): (req: Request, res: Response, next: NextFunction) => void {
+	return (req, res, next) => {
+		if (
+			SAFE_METHODS.has(req.method) ||
+			isAllowedWriteOrigin(req.headers.origin, allowedOrigins, nodeEnv)
+		) {
+			next();
+			return;
+		}
+		res.status(403).json({ error: "bad-origin", code: "bad-origin" });
+	};
 }
 
 /**
