@@ -456,14 +456,14 @@ marcadas con ★, agrupadas por cómo se corren:
 
 **Falta automatizar** (pedido a @developer como tareas de S6, #274; ver el tablero):
 
-1. **Terminal contra backend y Docker reales** (bloque C): crear sesión, E/S por WS, cortar y
+1. **Terminal contra backend y Docker reales** (bloque C, #351): crear sesión, E/S por WS, cortar y
    reconectar (replay en orden), resize, dos clientes, reinicio del backend, borrar. Hoy solo
    hay e2e contra el mock y los smokes de tmux.
-2. **Un comando para el bloque B**: `lab-st.sh up` + los tres scripts, con resumen PASS/FAIL,
+2. **Un comando para el bloque B** (#352): `lab-st.sh up` + los tres scripts, con resumen PASS/FAIL,
    tiempo total y salida a un archivo que se adjunta como evidencia.
-3. **Salida masiva** (1.10): ningún test hoy.
-4. **Dispatcher contra Docker real** (15.02, 20.09; gh#290).
-5. **Contrato frontend ↔ backend** más allá de `/agents` (#1085): los payloads que lee el
+3. **Salida masiva** (1.10, #354): ningún test hoy.
+4. **Dispatcher contra Docker real** (15.02, 20.09): issue gh#290, sin tarea en la Etapa 5.5.
+5. **Contrato frontend ↔ backend** (#353) más allá de `/agents` (#1085): los payloads que lee el
    frontend, comparados con lo que el backend devuelve.
 
 ## Historial
