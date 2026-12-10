@@ -350,6 +350,7 @@ describe("5C: delivery, held results and the delivered note", () => {
 			id: 7,
 			kind: "pr-checks",
 			ref: "412",
+			repoUrl: "https://github.com/o/r",
 			outcome: "failure",
 			outcomeSha: SHA,
 			failed: 2,
@@ -357,10 +358,26 @@ describe("5C: delivery, held results and the delivered note", () => {
 			result: [
 				{ name: "e2e", conclusion: "failure", url: "https://github.com/o/r/runs/1" },
 				{ name: "lint", conclusion: "failure", url: "javascript:alert(1)" },
+				// Another repo, or one whose name only starts like it: no link (#303).
+				{ name: "otro", conclusion: "failure", url: "https://github.com/x/y/runs/2" },
+				{ name: "prefijo", conclusion: "failure", url: "https://github.com/o/r-evil/runs/3" },
 			],
 		});
 		const d = deliveredWait({ from_id: "system", wait_json: json });
-		expect(d?.result.map((c) => c.url)).toEqual(["https://github.com/o/r/runs/1", null]);
+		expect(d?.result.map((c) => c.url)).toEqual([
+			"https://github.com/o/r/runs/1",
+			null,
+			null,
+			null,
+		]);
+		// No repo said (a result of before): no link at all.
+		const old = JSON.parse(json);
+		delete old.repoUrl;
+		expect(
+			deliveredWait({ from_id: "system", wait_json: JSON.stringify(old) })?.result.every(
+				(c) => c.url === null,
+			),
+		).toBe(true);
 		expect(deliveredWait({ from_id: "developer", wait_json: json })).toBeNull();
 		expect(deliveredWait({ from_id: "system", wait_json: "{not json" })).toBeNull();
 		expect(deliveredWait({ from_id: "system", wait_json: null })).toBeNull();
