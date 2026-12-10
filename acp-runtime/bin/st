@@ -601,13 +601,24 @@ function waitLine(w) {
 		: w.state === "cancelled" ? `cancelada (${w.reason})`
 		: w.state === "expired" ? "venció sin resultado"
 		: `se cumplió: ${w.outcome}${w.deliveryNote ? ` · ${w.deliveryNote}` : ""}`;
-	return `espera #${w.id} · ${what} · ${end}${w.taskId ? ` · tarea #${w.taskId}` : ""}${w.context ? ` · trabajo ${w.context}` : ""}${seen}`;
+	const mode = w.state === "open" && w.projectMode !== undefined ? ` · ${projectModeText(w.projectMode)}` : "";
+	return `espera #${w.id} · ${what} · ${end}${w.taskId ? ` · tarea #${w.taskId}` : ""}${w.context ? ` · trabajo ${w.context}` : ""}${mode}${seen}`;
 }
-// Whether anyone will tell the agent: in observation nobody does (#1019).
+// An open wait's project as it is NOW: the notice depends on the mode when it is met (#340).
+// (A function, not a table: main() runs before a top-level const below it exists.)
+function projectModeText(m) {
+	if (m === "active") return "proyecto activo: si se cumple así, te avisa";
+	if (m === "observe") return "proyecto en observación: hoy no avisa";
+	if (m === "off") return "automatización apagada: hoy no se lee ni avisa";
+	if (m === "stopped") return "automatización detenida en el servidor: hoy no avisa";
+	return `proyecto: ${m}`;
+}
+// Whether anyone will tell the agent. Decided when the wait is MET, with the
+// mode of that moment — so outside `active` it is never a promise either way.
 function deliveryLine(delivers) {
 	return delivers
 		? "este proyecto ENTREGA resultados: cuando se cumpla, te llega un mensaje de Shared Terminal en esta misma sesión"
-		: "registrada; este proyecto no entrega resultados todavía: nadie te va a avisar, seguí como hasta ahora (verificá vos con gh pr checks cuando lo necesites)";
+		: "registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy está en observación (o apagado), así que no cuentes con él — verificá vos (gh pr checks, gh run view); si el owner lo activa antes, te llega en esta sesión";
 }
 async function wait(list) {
 	const [sub, a, b] = list;

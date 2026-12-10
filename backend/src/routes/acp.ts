@@ -973,7 +973,12 @@ export function buildAcpRouter(
 		"/waits",
 		taskRoute(async (_owner, actor, _req, res) => {
 			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
-			res.json((await waits.ofAgent(actor.agent)).map(waitView));
+			res.json(
+				(await waits.ofAgent(actor.agent)).map((w) => ({
+					...waitView(w),
+					...(w.state === "open" ? { projectMode: w.project_mode } : {}),
+				})),
+			);
 		}),
 	);
 	// POST /waits/:id/cancel — its agent, or the person (the only thing the person does to a wait).
