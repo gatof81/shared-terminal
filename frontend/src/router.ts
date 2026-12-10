@@ -548,11 +548,6 @@ export function mapSessionAddress(fn: ((route: Route) => string | null) | null):
 	sessionAddress = fn;
 }
 
-/** toolsView.ts: the session route a tools address applied is what is shown now. */
-export function setCurrentRoute(route: Route | null): void {
-	current = route;
-}
-
 // ── Project pages over the session ──────────────────────────────────────────
 
 // Set only while signed in (projectsView.ts): signed out, nothing here

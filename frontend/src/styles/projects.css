@@ -246,12 +246,6 @@ button.sgroup-title:focus-visible {
   color: var(--c-warn);
 }
 
-.session-group-note {
-  font-size: var(--fs-xs);
-  color: var(--c-warn);
-  padding: 0 0.6rem 0.3rem;
-}
-
 /* ── The page, over the session ──
    Its siblings in #terminal-area turn visibility:hidden — never
    display:none: the terminal keeps its box (no fit, no resize sent) and

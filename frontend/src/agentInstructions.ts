@@ -796,13 +796,3 @@ window.addEventListener("beforeunload", (e) => {
 	e.preventDefault();
 	e.returnValue = "";
 });
-
-/** For tests. */
-export function resetInstructionsForTest(): void {
-	for (const s of states.values()) s.draft?.editor.unmount();
-	states.clear();
-	layout = null;
-	parts = null;
-	panel = null;
-	agent = null;
-}

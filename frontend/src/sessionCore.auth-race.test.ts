@@ -102,7 +102,6 @@ vi.mock("./acpRegistry.js", () => ({
 	acpAgentsLoaded: () => true,
 	acpAgentsReadAt: () => 0,
 	acpEntry: () => null,
-	isAcpAgentSession: () => false,
 }));
 vi.mock("./acpStatusFeed.js", () => ({
 	readAcpAgents: vi.fn(async () => {}),

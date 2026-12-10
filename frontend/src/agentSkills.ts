@@ -957,10 +957,3 @@ async function install(
 		render();
 	}
 }
-
-/** For tests. */
-export function resetSkillsForTest(): void {
-	states.clear();
-	panel = null;
-	agent = null;
-}

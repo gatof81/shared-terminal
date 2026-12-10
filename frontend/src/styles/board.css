@@ -187,10 +187,6 @@
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.tb-goal-mark {
-  color: var(--c-accent);
-  font-size: var(--fs-xs);
-}
 .tb-meta {
   display: inline-flex;
   align-items: center;
