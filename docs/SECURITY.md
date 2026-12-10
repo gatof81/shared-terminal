@@ -25,7 +25,8 @@ the consequences need to be explicit:
   rootfs and chroots into it. There is no container-level mitigation
   for this once the socket is reachable.
 - **The session containers themselves run unprivileged** (no
-  `--privileged`, no extra capabilities, no host PID/net namespaces).
+  `--privileged`, no extra capabilities — except `NET_BIND_SERVICE` for a
+  session created with `allowPrivilegedPorts` —, no host PID/net namespaces).
   The socket exposure is a backend-trust property, not a session-
   trust property.
 
@@ -36,8 +37,8 @@ scoped-up user. Beyond the cross-user dashboard (list, force-stop,
 force-delete, edit resource caps), an admin can **operate any user's
 session** — attach to the live terminal with full write, edit its env
 vars and exposed ports, create/delete/search its tabs, run exec, and
-**start** a stopped session (#429) — via the same `is_admin` claim
-(`assertCanOperate`, owner-OR-admin). Stop and delete stay owner-driven
+**start** a stopped session (#429) — via the same `is_admin` flag, read
+from the database on each check (`assertCanOperate`, owner-OR-admin). Stop and delete stay owner-driven
 (the owner and the idle sweeper own teardown). This is
 distinct from the read-only **tech-lead** role (`assertCanObserve`,
 group-scoped, no write). Every cross-user attach is recorded in
@@ -64,9 +65,11 @@ are `/api/acp/shared`, `POST /sessions/:id/files` and `POST
 - **Do not expose port 3001 directly to the internet.** Treat the
   backend as a private service.
 - **Run behind Cloudflare Tunnel** (see [DEPLOYMENT.md → With Cloudflare Tunnel](./DEPLOYMENT.md#with-cloudflare-tunnel))
-  so the origin has no inbound ports open at all. The tunnel
-  terminates at Cloudflare; the home server only makes outbound
-  connections.
+  so the origin needs no inbound ports. The tunnel terminates at
+  Cloudflare; the home server only makes outbound connections. The
+  project's `docker-compose.yml` publishes `${PORT:-3001}:3001` on every
+  interface, and Docker's published ports bypass host firewalls such as
+  ufw: behind a tunnel, change it to `127.0.0.1:${PORT:-3001}:3001`.
 - **Gate the tunnel hostname with Cloudflare Access.** A short Access
   policy ("emails matching me@example.com") in front of the tunnel
   hostname turns "anyone on the internet" into "people who can prove
@@ -537,130 +540,94 @@ the command does with them is out of Shared Terminal's hands. So:
 
 For deployments that want to shrink the backend's daemon surface
 below "all of the Docker API", you can interpose a proxy that only
-exposes the endpoints this app actually needs. The backend uses the
-daemon for: container create, start, stop, remove, inspect, exec
-create + start + resize. The split between HTTP verbs matters for
-the proxy's allowlist:
+exposes the endpoints this app actually needs. What the backend asks
+the daemon for (`dockerManager.ts`, `imagePins.ts`, `containerStats.ts`):
 
-- `POST` paths: `containers/create`, `containers/{id}/start`,
-  `containers/{id}/stop`, `exec/create`, `exec/{id}/start`,
-  `exec/{id}/resize`.
-- `GET` paths: `containers/{id}/json` (called by `isAlive()`,
-  `startContainer()`, `reconcile()`) and `exec/{id}/json` (called
-  by `execOneShot()` to read tmux exit codes — every
-  `capture-pane`, `list-sessions`, `kill-session`, `new-session
--d`, `set-option` runs through this path). Without `GET=1` the
-  backend boots fine and authenticates fine, but `reconcile()`
-  silently 403s at startup, every `POST /api/sessions/:id/start`
-  fails when it inspects the container, and every tab attach
-  fails when the tmux exec exit code can't be read.
-- `DELETE` paths: `containers/{id}` (full removal at session kill).
+- containers: create, start, stop, inspect, update (live resource caps),
+  stats, list (the `images:pins` gate), and remove with `force` (session
+  kill — `DELETE /containers/{id}` with `force`, never `POST …/kill`);
+- exec: create, start, resize, inspect (every tmux/git one-shot reads its
+  exit code through `GET /exec/{id}/json`);
+- images: inspect, list, tag (every spawn pins its image before the
+  create, #521).
 
-(`DockerManager.kill()` is a method name, not a daemon endpoint —
-it routes through `stop` + `remove`, so `POST /containers/{id}/kill`
-is never issued.)
+Teardown is fail-closed: a refused `DELETE` (or any other non-404
+answer) is a 500 `teardown-failed` and the row keeps its container
+id, so a missing verb shows up at the first kill, not as a silent leak.
 
 [`tecnativa/docker-socket-proxy`](https://github.com/Tecnativa/docker-socket-proxy)
 is a small HAProxy-based filter that does exactly this. With the
 ruleset below, an RCE in the backend can't pull or build images,
 reach the Swarm/network/volume APIs, or touch any daemon surface
-outside `/containers/*` and `/exec/*`. It **can** still create a
-container — including one that bind-mounts the host rootfs
+outside `/containers/*`, `/exec/*` and `/images/*`. It **can** still
+create a container — including one that bind-mounts the host rootfs
 (`HostConfig.Binds`) — and inspect existing containers (which
 exposes their environment variables). The proxy is blast-radius
 reduction, not a privilege boundary: a determined attacker with
 RCE can still escape via a new privileged container, just not via
-the image/network/volume side of the API. Treat it as one layer of
+the network/volume side of the API. Treat it as one layer of
 defence in depth, paired with the tunnel + Access posture above.
 
-The snippet below is a **drop-in replacement** for the project's
-`docker-compose.yml`, not a `docker-compose.override.yml` overlay.
-This matters because Compose merges `volumes:` lists from override
-files onto the base service rather than replacing them — the base
-file's `/var/run/docker.sock:/var/run/docker.sock` mount would
-survive the override and an RCE would still find the live socket
-file descriptor inside the container even with `DOCKER_HOST`
-pointed at the proxy. Either replace `docker-compose.yml`
-wholesale (the simpler path), or remove the socket mount from
-the base file before layering an override.
+**Edit `docker-compose.yml` in place** — do not replace it, and do not
+use a `docker-compose.override.yml`. Compose merges `volumes:` lists
+from an override onto the base service, so the base file's
+`/var/run/docker.sock` mount would survive and an RCE would still find
+the live socket inside the container. Every other line of the
+project's file (the `DB_DIR` bind and `DB_PATH`, the environment,
+`sessions-net` with the `st-backend` alias) is required and stays.
+Three changes:
 
-```yaml
-networks:
-  # Internal-only network for the backend ↔ proxy hop. `internal:
-  # true` blocks egress to the default bridge AND prevents the
-  # session containers (which the backend creates on the default
-  # network) from reaching the proxy: a compromised session
-  # container can't issue Docker API calls through this hop to
-  # inspect other sessions' env vars or spawn its own containers.
-  # `expose:` alone would NOT achieve this — it gates host-level
-  # publishing, not inter-container reachability on a shared
-  # bridge, so the proxy port would otherwise be a flat lateral-
-  # movement target.
-  docker-proxy:
-    internal: true
+1. In `services.app.volumes`, **delete** the line
+   `- /var/run/docker.sock:/var/run/docker.sock`.
+2. In `services.app`, add `DOCKER_HOST` to `environment`, the
+   dependency, and the proxy network next to `sessions-net`:
 
-services:
-  docker-socket-proxy:
-    # Pin to an immutable digest in production (`image:
-    # tecnativa/docker-socket-proxy@sha256:…`) so a future
-    # `docker compose pull` can't silently swap the proxy out from
-    # under the operator. A floating `:latest` defeats the
-    # blast-radius story this whole section is selling. The
-    # explicit version tag below is the minimum bar; the digest is
-    # the right answer.
-    image: tecnativa/docker-socket-proxy:v0.4.2
-    restart: unless-stopped
-    networks: [docker-proxy]
-    environment:
-      # Endpoints required by dockerManager.ts. The proxy enforces
-      # HTTP-verb ACLs (POST/GET/DELETE) SEPARATELY from the
-      # resource flags (CONTAINERS/EXEC/…), and every verb defaults
-      # to 0. All four of POST/GET/DELETE + the two resource flags
-      # are required; dropping any one silently breaks a different
-      # part of the app:
-      CONTAINERS: 1 # /containers/* — create, inspect, start, stop, remove
-      EXEC: 1 # /exec/* — create + start + resize + inspect (WS attach path)
-      GET: 1 # GET /containers/{id}/json (isAlive/start/reconcile)
-      # and GET /exec/{id}/json (execOneShot exit-code read).
-      # Without this the backend boots and authenticates fine but
-      # is non-functional: reconcile silently 403s, /start fails,
-      # every tab attach fails when execOneShot can't read its
-      # exit code.
-      POST: 1 # POST verbs (create/start/exec/resize/stop)
-      IMAGES: 1 # /images/* — image inspect + tag. Since the session image
-      # pins (#521) EVERY spawn resolves its image to an id
-      # and pins it (POST /images/{id}/tag) before the create; without this
-      # flag every POST /sessions and every respawn fails, even with
-      # SESSION_IMAGE_PINS=off (the create still resolves the id).
-      DELETE: 1 # DELETE /containers/{id} for container.remove() on
-      # session kill — without this the call is silently swallowed
-      # by dockerManager's try/catch and stopped containers pile up
-      # on the host indefinitely.
-      # Default-deny everything else: NETWORKS, VOLUMES,
-      # SERVICES, SWARM, NODES, INFO, AUTH, BUILD, COMMIT, etc.
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    # No `expose:` and no `ports:`: the internal network already
-    # makes the proxy reachable to peers on `docker-proxy` and
-    # unreachable to anything else, including session containers
-    # the backend creates on the default Docker network.
+   ```yaml
+       environment:
+         # … every existing entry stays …
+         - DOCKER_HOST=tcp://docker-socket-proxy:2375
+       depends_on:
+         - docker-socket-proxy
+       networks:
+         sessions-net:
+           aliases:
+             - st-backend
+         docker-proxy: {}
+   ```
 
-  app:
-    # Replace the direct socket mount with a network connection to
-    # the proxy. The backend joins BOTH networks: `docker-proxy`
-    # for the daemon hop, `default` for everything else (Cloudflare
-    # Tunnel egress, the session containers it creates, etc.).
-    environment:
-      - DOCKER_HOST=tcp://docker-socket-proxy:2375
-    depends_on:
-      - docker-socket-proxy
-    networks: [docker-proxy, default]
-    # No /var/run/docker.sock bind mount at all: this snippet is a
-    # full replacement for docker-compose.yml's `volumes:`, not
-    # additive on top of it.
-    volumes:
-      - ${WORKSPACE_ROOT:-/var/shared-terminal/workspaces}:/var/shared-terminal/workspaces
-```
+3. Add the proxy service and its network:
+
+   ```yaml
+   services:
+     docker-socket-proxy:
+       # Pin to an immutable digest in production
+       # (`tecnativa/docker-socket-proxy@sha256:…`): a floating tag lets a
+       # future `docker compose pull` swap the proxy under you.
+       image: tecnativa/docker-socket-proxy:v0.4.2
+       restart: unless-stopped
+       networks: [docker-proxy]
+       environment:
+         # Verb ACLs (POST/GET/DELETE) are enforced SEPARATELY from the
+         # resource flags, and every one defaults to 0.
+         CONTAINERS: 1 # /containers/*
+         EXEC: 1       # /exec/*
+         IMAGES: 1     # /images/* — inspect, list, tag (spawn pins; without it every create fails)
+         GET: 1        # inspect/list/stats; exec exit codes
+         POST: 1       # create/start/stop/update/exec/resize/tag
+         DELETE: 1     # container remove on kill
+         # Everything else stays default-deny: NETWORKS, VOLUMES, SERVICES,
+         # SWARM, NODES, INFO, AUTH, BUILD, COMMIT, …
+       volumes:
+         - /var/run/docker.sock:/var/run/docker.sock:ro
+       # No `ports:`/`expose:`: the internal network makes it reachable
+       # only from the backend. Session containers are on sessions-net,
+       # not on this network, so they can't reach it.
+
+   networks:
+     # … sessions-net stays as it is …
+     docker-proxy:
+       internal: true
+   ```
 
 Caveats:
 
@@ -668,17 +635,10 @@ Caveats:
   var present, the `DockerManager` constructor passes no explicit
   connection options to dockerode and lets docker-modem read the
   URL from the environment. With `DOCKER_HOST` unset it falls back
-  to `/var/run/docker.sock`, so the default `docker-compose.yml`
-  stack continues to work untouched. If you also bind-mount
-  `/var/run/docker.sock` while `DOCKER_HOST` is set, the bind-mount
-  is silently ignored — `DOCKER_HOST` wins because no `socketPath`
-  is forwarded to dockerode at all in that branch. The replacement
-  snippet above already drops the bind-mount; if you instead layer
-  a `docker-compose.override.yml`, Compose merges `volumes:` lists
-  and the base mount survives, so the live socket file descriptor
-  is still inside the container even though the backend is using
-  the proxy. Replace `docker-compose.yml` wholesale rather than
-  overriding it so there's nothing left for an RCE to fall back to.
+  to `/var/run/docker.sock`. A socket bind-mount left in place while
+  `DOCKER_HOST` is set is unused by the backend but still reachable
+  by an RCE — that is why step 1 deletes it. `npm run images:pins`
+  honours `DOCKER_HOST` the same way.
 - Bind-mount paths the backend asks for (`<WORKSPACE_ROOT>/<id>`,
   `.uploads/<id>`) must still exist on the _host_ — the proxy
   forwards container-create requests verbatim, so the daemon

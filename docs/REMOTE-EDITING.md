@@ -38,9 +38,11 @@ code tunnel
 > command line:
 >
 > ```bash
-> docker build \
+> scripts/build-session-image.sh \
 >   --build-arg VSCODE_CLI_VERSION=commit:<sha> \
 >   --build-arg VSCODE_CLI_SHA256_AMD64=<x64 sha256 of the .tar.gz> \
->   --build-arg VSCODE_CLI_SHA256_ARM64=<arm64 sha256 of the .tar.gz> \
->   -t shared-terminal-session ./session-image
+>   --build-arg VSCODE_CLI_SHA256_ARM64=<arm64 sha256 of the .tar.gz>
 > ```
+>
+> (The gated script, never `docker build -t shared-terminal-session` on a host
+> with sessions: see [DEPLOYMENT.md → Session image pins](./DEPLOYMENT.md#session-image-pins-incident-2026-11-03-backendsrcimagepinsts).)

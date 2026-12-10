@@ -2,9 +2,7 @@
 
 Structured command execution in a session container over HTTP: NDJSON
 streaming output, exit codes, and race-free cancellation (#381). This is
-the canonical contract — it originated as a draft in the
-[agenthub repo](https://github.com/gatof81/agenthub/blob/main/docs/contracts/shared-terminal-exec-api.md),
-which now tracks this file.
+the canonical contract.
 
 The API is a thin HTTP surface over the in-process primitives
 `streamExec` / `killExecProcessGroup` (`backend/src/dockerManager.ts`) —
@@ -24,7 +22,7 @@ mechanism, no wire-shape change.
 
 ## Correlation
 
-Every exec-API response carries `X-Request-Id: <16-hex>` — the same id
+Every exec-API response past authentication and validation carries `X-Request-Id: <16-hex>` (a 4xx refused before that — auth, body, not running, concurrency, rate limit — does not) — the same id
 stamped on every backend log line (`requestContext.ts`), so a consumer-side
 run can be joined to substrate logs after the fact. The `started` event
 echoes it. A caller-supplied `X-Request-Id` header is ignored; the response
@@ -46,7 +44,7 @@ header is always the substrate's authoritative id.
 | Field | Type | Required | Semantics |
 | --- | --- | --- | --- |
 | `cmd` | `string[]` | yes | argv array; `cmd[0]` resolved via container `PATH`. Never shell-interpreted — it rides positional parameters into `setsid`/exec, same no-shell-meta invariant as the clone runner |
-| `env` | `object` | no | extra environment; values are opaque strings, never logged or echoed in events. Validated by the same rules as session-config env vars (name charset, ≤ 64 entries, ≤ 4096 bytes/value, ≤ 64 KiB total) |
+| `env` | `object` | no | extra environment; values are opaque strings, never logged or echoed in events. Validated by `validateEnvVars` (name charset, ≤ 64 entries, ≤ 4096 bytes/value, ≤ 64 KiB total — stricter than session-config env values) |
 | `workingDir` | `string` | no | default `/home/developer/workspace` (the session workspace) |
 | `maxDurationMs` | `number` | no | wall-clock cap, max **1 hour** — which is also the default when omitted: an exec at this seam is always bounded. On expiry the server runs the kill procedure and the exit is attributed `reason: "timeout"` |
 

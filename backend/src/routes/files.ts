@@ -1,9 +1,13 @@
 /**
- * routes/files.ts — Workspace Explorer read-only file browsing.
+ * routes/files.ts — the Workspace Explorer (Files view).
  *
  *   GET /sessions/:id/fs/list?path=<dir>      one directory level (JSON)
  *   GET /sessions/:id/fs/preview?path=<file>  bounded text preview / kind sniff (JSON)
  *   GET /sessions/:id/fs/raw?path=<image>     image bytes for inline preview
+ *   GET /sessions/:id/fs/search · /fs/archive name search · tar.gz download
+ *   PUT /fs/file · POST /fs/entry|rename|upload|batch · DELETE /fs/entry
+ *                                             writes (workspaceWrite.ts: INSIDE the
+ *                                             running container, never on the host)
  *
  * Each takes an optional `work=<id>`: the root is then that work's
  * worktree and nothing else (routes/workRoot.ts); `list` answers the
@@ -21,7 +25,7 @@
  * no audit row for "admin read file X". Widening either is a product
  * decision for a follow-up, with an observe-log story attached.
  *
- * Everything reads the host bind mount — no docker exec — so stopped and
+ * Every READ goes to the host bind mount — no docker exec — so stopped and
  * soft-deleted sessions (workspace preserved) are browsable too.
  */
 

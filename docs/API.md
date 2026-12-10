@@ -16,19 +16,23 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | Method | Path                          | Description                                                     |
 | ------ | ----------------------------- | --------------------------------------------------------------- |
 | POST   | /api/sessions                 | Create session + container; accepts `body.config` (see below)   |
-| GET    | /api/sessions                 | List sessions (append `?all=true` to include terminated)        |
+| GET    | /api/sessions                 | List sessions (`?all=true` includes terminated; `?externalRef=` exact-match filter) |
+| GET    | /api/quotas                   | The caller's own effective quotas + current usage (#202)        |
 | GET    | /api/sessions/:id             | Get session details                                             |
+| GET    | /api/sessions/:id/bootstrap-log | `{log: string \| null}` — output of the last bootstrap run (owner) |
+| GET    | /api/sessions/:id/observe-log | Who watched / drove this session (`mode: observe\|operate`); observe tier (owner, admin, group lead) |
 | DELETE | /api/sessions/:id             | Soft delete (container killed, workspace kept, row→terminated)  |
 | DELETE | /api/sessions/:id?hard=true   | Hard delete (also purge workspace dir + drop the session's row) |
 | POST   | /api/sessions/:id/stop        | Stop container (workspace preserved)                            |
 | POST   | /api/sessions/:id/start       | Restart or respawn stopped container                            |
 | PATCH  | /api/sessions/:id             | Metadata: `{name?, externalRef?}` — rename / set or clear the external ref |
 | PATCH  | /api/sessions/:id/env         | Update environment variables                                    |
-| GET    | /api/sessions/:id/ports       | Get the declared exposed-port set + `allowPrivilegedPorts`      |
-| PATCH  | /api/sessions/:id/ports       | Live-edit the exposed-port set (applied without a recycle)      |
+| GET    | /api/sessions/:id/ports       | Get the declared exposed-port set + `allowPrivilegedPorts` (observe tier: owner, admin, group lead) |
+| PATCH  | /api/sessions/:id/ports       | Live-edit the exposed-port set, applied without a recycle (operate tier: owner or admin) |
 | GET    | /api/sessions/:id/tabs        | List tmux tabs for a session                                    |
 | POST   | /api/sessions/:id/tabs        | Create a tab                                                    |
 | DELETE | /api/sessions/:id/tabs/:tabId | Delete a tab                                                    |
+| POST   | /api/sessions/:id/tabs/:tabId/search | `{action: search\|next\|prev\|exit, query?}` — tmux copy-mode search over the tab's whole history (#357) |
 | POST   | /api/sessions/:id/files       | Multipart file upload into the per-session uploads dir, with `X-ST-Upload: 1` (CSRF) |
 | GET    | /api/sessions/:id/files?path= | Download one workspace file (owner-only; restricted paths 403)  |
 | GET    | /api/sessions/:id/fs/list?path= | Workspace Explorer: list one directory level (owner-only)     |
@@ -94,7 +98,10 @@ Cross-user observability + force-actions surfaced to the admin dashboard. All ro
 
 | Method | Path                            | Description                                                                                  |
 | ------ | ------------------------------- | -------------------------------------------------------------------------------------------- |
-| GET    | /api/admin/stats                | Boot time, uptime, sessions by status, idle-sweeper / reconcile / dispatcher / `db` (`callsSinceBoot`, `walBytes`) counters |
+| GET    | /api/admin/stats                | Boot time, uptime, sessions by status, idle-sweeper / reconcile / dispatcher counters, `db` (`callsSinceBoot`, `fileBytes`, `walBytes`), `disk`, `resources`, `automation` |
+| GET    | /api/admin/observe-log          | Cross-user observe/operate log (who watched or drove whose session) |
+| GET    | /api/admin/automation           | The server-wide automation stop and what it holds (Stage 5C)        |
+| POST   | /api/admin/automation/stop\|resume | Stop / resume delivery of external-wait results on the whole server ([ACP_AGENTS.md §4h](./ACP_AGENTS.md)) |
 | GET    | /api/admin/sessions             | Cross-user session list (capped at 500 rows, includes `userId` + `ownerUsername`)            |
 | POST   | /api/admin/sessions/:id/stop    | Force-stop any session (no ownership gate). Returns 204                                      |
 | DELETE | /api/admin/sessions/:id         | Force soft-delete any session                                                                |
@@ -102,6 +109,22 @@ Cross-user observability + force-actions surfaced to the admin dashboard. All ro
 | GET    | /api/admin/users                | Users list with quota overrides, effective quotas, and current usage (#202)                  |
 | PATCH  | /api/admin/users/:id/quotas     | Set per-user quota overrides; `null` clears back to the deployment default (#202)            |
 | PATCH  | /api/admin/sessions/:id/resources | `{cpuLimit?, memLimit?, pidsLimit?}` (at least one) — persist, then `docker update` the running container; 409 when memory can't shrink below current usage |
+
+## Groups
+
+Admin-defined user groups with a lead, who gets the observe tier (read-only) on its members' sessions.
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET    | /api/admin/groups | Groups with `leadUsername` and `memberCount` (admin) |
+| POST   | /api/admin/groups | Create a group (admin) |
+| GET    | /api/admin/groups/:id | One group with its members (admin) |
+| PUT    | /api/admin/groups/:id | Update name / description / lead (admin) |
+| DELETE | /api/admin/groups/:id | Delete a group (admin) |
+| POST   | /api/admin/groups/:id/members | Add a member (admin) |
+| DELETE | /api/admin/groups/:id/members/:userId | Remove a member (admin) |
+| GET    | /api/groups/mine | The groups the caller leads |
+| GET    | /api/groups/mine/sessions | Sessions of the members of the groups the caller leads |
 
 ## Push (cookie-authed)
 
@@ -114,7 +137,7 @@ Web Push needs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (see 
 | POST   | /api/push/subscribe | Store the browser's subscription `{endpoint, keys: {p256dh, auth}}` (400 `endpoint-not-allowed`) |
 | DELETE | /api/push/subscribe | `{endpoint}` — delete the caller's own row (always 204) |
 | POST   | /api/push/preferences | `{endpoint}` — read the notice kinds THAT subscription receives |
-| PATCH  | /api/push/preferences | `{endpoint, question?, uncertain?, goal?, session?}` — change them (booleans, partial; 404 `subscription-not-found`) |
+| PATCH  | /api/push/preferences | `{endpoint, question?, uncertain?, goal?, session?, wait?}` — change them (booleans, partial; 404 `subscription-not-found`) |
 
 ## Projects
 
@@ -142,17 +165,17 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | GET    | /api/acp/conversations/:id/feed[?before= \| ?around= \| ?after=] | person | A topic: messages, its agents, questions, activity, saved ids |
 | GET    | /api/acp/agents/:name/feed[?before=] | person | The Archive's direct chat of an agent (messages with no topic, any scope) |
 | GET    | /api/acp/projects/:pid/feed[?before=] | person | The Archive's old Project Chat (messages posted there with no topic) |
-| *      | /api/acp/conversations… | person | Topics: create, list, rename, archive, read marks, mute, pin, delete, and their batches — [ACP_AGENTS.md §4b](./ACP_AGENTS.md#4b-conversations-v27) |
+| *      | /api/acp/conversations… · /api/acp/projects/:pid/conversations | person | Topics: create, list (a project's: `GET /projects/:pid/conversations`), rename, archive, read marks, mute, pin, delete, and their batches — [ACP_AGENTS.md §4b](./ACP_AGENTS.md#4b-conversations-v27) |
 | GET    | /api/acp/inbox | person | Pendientes: open questions, unreviewed interruptions, tasks awaiting review, unseen results |
 | POST   | /api/acp/messages/:id/review · /api/acp/messages/review | person | «Dar por revisada» one interruption, or a batch `{ids}` \| `{all: true}` |
 | *      | /api/acp/works… | both | `POST /works {agent, id, base?}`, `GET /works`, `POST /works/:id/close\|clean` — [ACP_AGENTS.md §3c](./ACP_AGENTS.md#3c-works-v26) |
-| *      | /api/acp/tasks… | both | `POST`/`GET /tasks`, `GET /tasks/summary`, `GET`/`PATCH /tasks/:id`, `POST /tasks/:id/links\|scope-approved`, `POST /tasks/:id/budget` (person) — [ACP_AGENTS.md §4c](./ACP_AGENTS.md#4c-tasks-v29) |
+| *      | /api/acp/tasks… | both | `POST`/`GET /tasks`, `GET /tasks/summary`, `GET`/`PATCH /tasks/:id`, `GET /tasks/:id/tree`, `POST /tasks/:id/parent\|archive\|links\|links/remove\|scope-approved`, `POST /tasks/:id/budget` (person) — [ACP_AGENTS.md §4c](./ACP_AGENTS.md#4c-tasks-v29-hierarchy-v45) |
 | GET/PUT | /api/acp/agents/:name/instructions | person | The agent's `~/.claude/CLAUDE.md`; `PUT {content, baseHash}` (409 `stale`) — [ACP_AGENTS.md §2a](./ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a) |
 | GET/POST/DELETE | /api/acp/agents/:name/skills[/:skill] | person | List, read, install from a pinned GitHub commit (`dryRun` = the review), remove an own skill — §2a |
 | *      | /api/acp/projects/:pid/secrets[/:name] | person | Project secrets: list names, create, replace, delete — never a value ([ACP_AGENTS.md §4d](./ACP_AGENTS.md#4d-project-secrets-892-v34)) |
 | GET    | /api/acp/secrets · /api/acp/secrets/values[?only=] | agent | Names / values for `st secret`, only while a message of that session runs (never `ST_GITHUB_TOKEN`) |
-| *      | /api/acp/waits[/:id/cancel] | both | External waits: `POST /waits {kind, ref}` and `GET /waits` (agent), cancel (its agent or the person) — [ACP_AGENTS.md §4h](./ACP_AGENTS.md#4h-external-waits--github-state-stage-5b-1019-spec-v1-v44) |
-| GET/PATCH | /api/acp/projects/:pid/automation | person | `{automation: off\|observe, repo}`, read state, open waits, the record — §4h |
+| *      | /api/acp/waits[/:id/cancel\|review] | both | External waits: `POST /waits {kind, ref}` and `GET /waits` (agent), cancel (its agent or the person), review a held one (person) — [ACP_AGENTS.md §4h](./ACP_AGENTS.md#4h-external-waits--github-state-stage-5b5c-1019-spec-v1--adendas-12-v44-v47) |
+| GET/PATCH | /api/acp/projects/:pid/automation | person | `{automation: off\|observe\|active, repo}` (only `active` delivers results), read state, open waits, the record — §4h |
 | *      | /api/acp/shared… | both | Shared files: `POST /shared` (multipart; the person with `X-ST-Upload: 1`), `GET /shared/:id[/meta]`, the library `GET /projects/:pid/shared[/facets]`, `POST /projects/:pid/shared/delete\|restore\|purge`, `GET\|POST /projects/:pid/shared/collect` — [ACP_AGENTS.md §4e](./ACP_AGENTS.md#4e-shared-files-894-r-c-v35) |
 | *      | /api/acp/message-templates[/:id[/use]] | person | Message templates: list, create, edit, delete, count a use — [ACP_AGENTS.md §4g](./ACP_AGENTS.md#4g-message-templates-938-v42) |
 | GET    | /api/acp/metrics?window=24h\|7d\|30d[&project=][&tz=] | person | Per-agent metrics over finished messages — [ACP_AGENTS.md §3](./ACP_AGENTS.md#3-messages) |
