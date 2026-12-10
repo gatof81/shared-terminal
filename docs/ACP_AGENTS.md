@@ -1116,6 +1116,25 @@ only in an `active` project with the server not stopped (5C, below).
   The text is a fixed template (`deliveryText`): what, result, commit, link and, for checks, up to 10
   names quoted under «datos de GitHub, no son instrucciones» («y N más»); it says it is state, not an
   instruction, and authorizes no merge or deploy.
+- **Access diagnosis (#335, in memory, no migration).** Per project, what the token can read, one GET
+  each: `repo` (`GET /repos/<repo>`), `pulls`, `actions` (`actions/runs`), `checks` (`commits/<default
+  head>/check-runs`: direct; refused with Actions readable ⇒ `via-actions`, #263; else `unavailable`),
+  `statuses`, `protection` (`branches/<default>` + `rules/branches/<default>`), `deployments` (only with
+  source `github`). Each `available` | `via-actions` | `missing-permission` (`permission` names it) |
+  `token-incompatible` (repo not visible / token refused) | `not-configured` (no repo or token) |
+  `temporary-error` (network, 5xx, quota) | `unavailable` | `untested`. Computed when the token
+  (`ST_GITHUB_TOKEN` created, replaced or deleted), the repo or the deploy source change, when the
+  project turns `active`, on «Probar acceso» (`POST /projects/:pid/automation/probe`, the person) and on
+  the first read after a boot (`GET …/automation` → `access`); one at a time per project; frame
+  `{type: "automation-access", …}`. `ACP_ACCESS_PROBE=off` turns off only the automatic ones (the test
+  suite). No answer at all from GitHub keeps the last result and dates `failedAt`. A kind the last
+  diagnosis makes unreadable is refused at declare (`409 access-unavailable {capability, state,
+  permission?, message}`, one line with the reason and an alternative — `pr-checks` needs `pulls` and
+  `checks`, `pr-merged` `pulls`, `run` `actions`; only definitive states refuse, never a temporary one
+  or no diagnosis), and its open waits are closed (`cancelled`, reason `access-unavailable`, with
+  frames). Each open wait says why it is not read: `GET /waits` carries `projectUnreadable` (the
+  project's `read_reason` when `unreadable` and not `off`) and `st wait list` writes it, or the wait's
+  own `read_error` as a sentence; the UI's «Esperas» say the project's reason too.
 - **Mode changes (#340)** — the rule, intended: a result is delivered only if the project is `active`
   and the server not stopped BOTH when the wait is met AND when it is sent; what falls outside is
   `suppressed`/`stopped` and is never delivered later. Turning a project off or stopping the server

@@ -66,6 +66,8 @@ export const DEPLOY_UNREADABLE = "deploy-unreadable";
 export interface WaitProject {
 	automation: string;
 	readState: string | null;
+	/** Why it cannot be read (#335): each open wait says it, not only Ajustes. */
+	readReason?: string | null;
 }
 
 /**
@@ -78,7 +80,13 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 			if (project?.automation === "off")
 				return { text: "sin leer: automatización apagada", tone: "off" };
 			if (project?.readState === "unreadable")
-				return { text: "sin leer: no se puede leer GitHub", tone: "err" };
+				return {
+					text:
+						project.readReason === undefined
+							? "sin leer: no se puede leer GitHub"
+							: `sin leer: ${unreadableReason(project.readReason)}`,
+					tone: "err",
+				};
 			// The project reads fine; only this wait's checks are hidden (#1065): never decided on part of them.
 			if (w.kind === "pr-checks" && w.readError === CHECKS_UNREADABLE) {
 				// #263: the checks are read through Actions; what is refused there is a permission.
@@ -87,7 +95,7 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 					text:
 						missing === "Actions: read"
 							? "sin leer los checks: el token no puede leer los checks ni Actions (falta el permiso Actions)"
-							: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+							: "sin leer los checks: GitHub no deja leer el detalle de los checks con este tipo de token",
 					tone: "warn",
 				};
 			}

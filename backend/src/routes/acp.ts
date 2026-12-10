@@ -976,7 +976,9 @@ export function buildAcpRouter(
 			res.json(
 				(await waits.ofAgent(actor.agent)).map((w) => ({
 					...waitView(w),
-					...(w.state === "open" ? { projectMode: w.project_mode } : {}),
+					...(w.state === "open"
+						? { projectMode: w.project_mode, projectUnreadable: w.project_unreadable }
+						: {}),
 				})),
 			);
 		}),
@@ -1480,7 +1482,19 @@ export function buildAcpRouter(
 			res.json(await waits.setAutomation(owner, req.params.pid, req.body));
 		}),
 	);
+	// POST /projects/:pid/automation/probe — «Probar acceso» (#335): the diagnosis, now.
+	router.post(
+		"/projects/:pid/automation/probe",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await waits.probeAccess(owner, req.params.pid));
+		}),
+	);
 
+	// The project's GitHub token changed: what it can read is tested again (#335).
+	const tokenChanged = (owner: string, pid: string | undefined, name: unknown) => {
+		if (name === "ST_GITHUB_TOKEN" && pid) waits.refreshAccess(owner, pid);
+	};
 	router.get(
 		"/projects/:pid/secrets",
 		secretRoute(async (owner, req, res) => {
@@ -1491,12 +1505,14 @@ export function buildAcpRouter(
 		"/projects/:pid/secrets",
 		secretRoute(async (owner, req, res) => {
 			res.status(201).json(await secrets.create(owner, req.params.pid, req.body));
+			tokenChanged(owner, req.params.pid, (req.body as { name?: unknown } | null)?.name);
 		}),
 	);
 	router.put(
 		"/projects/:pid/secrets/:name",
 		secretRoute(async (owner, req, res) => {
 			res.json(await secrets.replace(owner, req.params.pid, req.params.name, req.body));
+			tokenChanged(owner, req.params.pid, req.params.name);
 		}),
 	);
 	router.delete(
@@ -1504,6 +1520,7 @@ export function buildAcpRouter(
 		secretRoute(async (owner, req, res) => {
 			await secrets.remove(owner, req.params.pid, req.params.name);
 			res.status(204).end();
+			tokenChanged(owner, req.params.pid, req.params.name);
 		}),
 	);
 

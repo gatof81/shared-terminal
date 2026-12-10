@@ -1389,6 +1389,33 @@ export class MockBackend {
 		w.deliveredMessageId = m.id;
 	}
 
+	/**
+	 * #335: each project's access diagnosis as the backend keeps it. Absent with a
+	 * repo = every capability available, tested at 17:50 (the common case).
+	 */
+	access = new Map<string, Record<string, unknown>>();
+	/** «Probar acceso»: its answer is held until this resolves (the «Probando…» state). */
+	probeGate: Promise<void> | null = null;
+	/** «Probar acceso» reaches no GitHub: the last result stays, `failedAt` is now. */
+	probeUnreachable = false;
+	/** What the next «Probar acceso» finds (the items); null = the same as before. */
+	probeItems: Array<Record<string, unknown>> | null = null;
+
+	accessOf(pid: string): Record<string, unknown> | undefined {
+		const known = this.access.get(pid);
+		if (known) return known;
+		if (!this.automation.get(pid)?.repo) return undefined;
+		return {
+			projectId: pid,
+			testedAt: iso(1750),
+			items: ["repo", "pulls", "actions", "checks", "statuses", "protection", "deployments"].map(
+				(key) => ({ key, state: key === "deployments" ? "not-configured" : "available" }),
+			),
+			failedAt: null,
+			testing: false,
+		};
+	}
+
 	/** The automation page of `pid`, as GET /acp/projects/:pid/automation answers it. */
 	automationPage(pid: string): Record<string, unknown> {
 		const a = this.automation.get(pid) ?? {
@@ -1402,6 +1429,7 @@ export class MockBackend {
 			projectId: pid,
 			...a,
 			...this.automationSummary(),
+			access: this.accessOf(pid),
 			open: mine.filter((w) => w.state === "open"),
 			log: mine.filter((w) => w.state !== "open" && w.delivery !== "delivered"),
 			nextBefore: null,
@@ -3181,6 +3209,31 @@ export class MockBackend {
 				this.cancelWait(w, "cancelled-by-owner");
 				await json(200, w);
 			}
+			return true;
+		}
+		const probe = /^\/acp\/projects\/([^/]+)\/automation\/probe$/.exec(path);
+		if (probe && method === "POST") {
+			const pid = decodeURIComponent(probe[1]!);
+			const before = this.accessOf(pid) ?? {
+				projectId: pid,
+				testedAt: null,
+				items: [],
+				failedAt: null,
+			};
+			this.pushAcp({ type: "automation-access", ...before, testing: true });
+			if (this.probeGate) await this.probeGate;
+			const next = this.probeUnreachable
+				? { ...before, failedAt: iso(1815), testing: false }
+				: {
+						...before,
+						testedAt: iso(1810),
+						items: this.probeItems ?? before.items,
+						failedAt: null,
+						testing: false,
+					};
+			this.access.set(pid, next);
+			this.pushAcp({ type: "automation-access", ...next });
+			await json(200, next);
 			return true;
 		}
 		const m = /^\/acp\/projects\/([^/]+)\/automation$/.exec(path);

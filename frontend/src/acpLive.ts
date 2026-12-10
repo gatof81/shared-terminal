@@ -18,6 +18,7 @@ import type {
 	AcpQuestion,
 	AcpTask,
 	ExternalWait,
+	ProjectAccess,
 	ProjectAutomation,
 } from "./api.js";
 import { openAcpSocket } from "./api.js";
@@ -49,6 +50,7 @@ export type AcpLiveEvent =
 	| { type: "wait"; projectId: string; wait: ExternalWait }
 	/** Stage 5B: a project's mode, repo or read state changed. */
 	| ({ type: "automation" } & ProjectAutomation)
+	| ({ type: "automation-access" } & ProjectAccess)
 	/** 5C: the server-wide stop was put or taken off (admin). */
 	| { type: "automation-stop"; stopped: boolean; since: string | null }
 	/** Deleted for good: a topic (`conversationId`), or one part of the Archive (`projectId` | `agent`). */
@@ -139,6 +141,7 @@ function connect(): void {
 			ev.type === "saved" ||
 			ev.type === "wait" ||
 			ev.type === "automation" ||
+			ev.type === "automation-access" ||
 			ev.type === "automation-stop"
 		)
 			emit(ev as AcpLiveEvent);
