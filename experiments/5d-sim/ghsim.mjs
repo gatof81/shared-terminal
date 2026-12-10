@@ -15,6 +15,7 @@
 //   GET  /repos/:o/:r/actions/runs/:id/jobs      a run's jobs (latest attempt)
 //   GET  /repos/:o/:r/deployments?environment=&sha=   newest first (#338)
 //   GET  /repos/:o/:r/deployments/:id/statuses   newest first
+//   GET  /repos/:o/:r/pulls, commits/:sha/check-runs (403 with forbidCheckRuns), commits/:sha/status   (#335 diagnosis)
 // REST answers carry an ETag; `If-None-Match` with it answers 304 (no quota).
 // Every answer carries x-ratelimit-remaining/-reset; a 200 spends one point.
 //
@@ -223,14 +224,21 @@ function read(req, res, body) {
 	const r = S.repos[repo];
 	let out;
 	let x;
-	if (rest === "") out = { full_name: repo, private: true };
+	if (rest === "") out = { full_name: repo, private: true, default_branch: "main" };
 	else if ((x = /^branches\/(.+)$/.exec(rest)))
 		out = {
 			name: x[1],
+			commit: { sha: r.branchHead ?? "b".repeat(40) },
 			protection: { required_status_checks: { checks: r.required[x[1]] ?? [] } },
 		};
 	else if ((x = /^rules\/branches\/(.+)$/.exec(rest))) out = r.rules[x[1]] ?? [];
 	else if ((x = /^actions\/runs\/(\d+)$/.exec(rest))) out = r.runs[x[1]];
+	else if (rest === "pulls") out = Object.values(r.prs).slice(0, 1).map((x) => ({ number: Number(x.n) }));
+	else if ((x = /^commits\/([0-9a-f]{40})\/check-runs$/.exec(rest))) {
+		// A fine-grained PAT has no Checks permission: GitHub answers 403 on check-runs.
+		if (r.forbidCheckRuns) return send(res, 403, { message: "Resource not accessible by personal access token" });
+		out = { total_count: 0, check_runs: [] };
+	} else if ((x = /^commits\/([0-9a-f]{40})\/status$/.exec(rest))) out = { state: "success", sha: x[1], statuses: [] };
 	else if (rest === "actions/runs") {
 		const head = url.searchParams.get("head_sha");
 		const runs = head ? (r.actions[head] ?? []) : Object.values(r.actions).flat();

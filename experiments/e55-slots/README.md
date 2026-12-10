@@ -21,3 +21,8 @@ con `/_sim/actions`, `/_sim/deploy` y `rollupState`.
     LAB=/tmp/e55m PORT_BASE=20300 ../5d-sim/local/lab.sh reset
     eval "export $(LAB=/tmp/e55m PORT_BASE=20300 ../5d-sim/local/lab.sh env)"
     RESULTS=/tmp/e55m/w339.json node --no-warnings w339.mjs [D1 H3 …]
+
+`w335.mjs` (#335): diagnóstico de acceso a GitHub por proyecto (X1–X7): rechazo al declarar, cierre
+`access-unavailable` de lo abierto (una entrega en activo, suprimida en observar), 403 con
+retry-after / 502 que no cierran nada, recálculo al cambiar el token o pasar a activo, y el motivo
+en `st wait list`. Mismo laboratorio que `w339.mjs`.
