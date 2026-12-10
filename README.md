@@ -115,7 +115,7 @@ flowchart LR
 - **Messages are durable.** A message is stored before the server answers; an agent takes it when a
   slot is free. A run interrupted by a restart is marked `uncertain` and never resent automatically.
 
-The developer deep dive is [CLAUDE.md](./CLAUDE.md); agents and messages are in
+The developer deep dive is [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) (rules and invariants: [CLAUDE.md](./CLAUDE.md)); agents and messages are in
 [docs/ACP_AGENTS.md](./docs/ACP_AGENTS.md).
 
 ## Getting started
@@ -188,7 +188,8 @@ Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the i
 | [docs/SECRETS_ENCRYPTION_KEY.md](./docs/SECRETS_ENCRYPTION_KEY.md) | Operator runbook for the key that encrypts secrets at rest |
 | [docs/REMOTE-EDITING.md](./docs/REMOTE-EDITING.md) | Opening a session in a local VS Code (Remote – Tunnels) |
 | [DESIGN.md](./DESIGN.md) | The frontend's design system |
-| [CLAUDE.md](./CLAUDE.md) | Architecture deep dive for contributors |
+| [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | Architecture deep dive for contributors |
+| [CLAUDE.md](./CLAUDE.md) | Rules, map and invariants for anyone (or any agent) changing the code |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Workflow, branches, code style |
 
 ## License
