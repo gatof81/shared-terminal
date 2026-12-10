@@ -31,6 +31,8 @@
  * ask for the session's name before an irreversible delete (§9.5).
  */
 
+import { DIALOG_LAYER, depth, dialogLayerKey, wasDialogEntryReplaced } from "../router.js";
+
 export interface DialogOptions {
 	/**
 	 * Runs after the dialog closed by ANY path — ×, backdrop, Escape,
@@ -49,6 +51,14 @@ export interface DialogOptions {
 	 * parent closing underneath are not affected. Default: always allowed.
 	 */
 	canDismiss?: () => boolean;
+	/**
+	 * The dialog is a step of the person's history (Pendientes, Buscar, the
+	 * shared-file viewer): opening it adds an entry with the SAME address,
+	 * so the system's Back — the phone's gesture — closes it instead of
+	 * moving the page underneath it. Default false: confirmations, menus
+	 * and edit dialogs are not steps. See «History» below.
+	 */
+	history?: boolean;
 }
 
 export interface Dialog {
@@ -64,6 +74,9 @@ interface Entry {
 	dialog: DialogImpl;
 	opener: HTMLElement | null;
 	prevFocus: HTMLElement | null;
+	/** `history: true`: the key its entry is marked with, and that entry's address. */
+	historyKey: string | null;
+	href: string;
 }
 
 // ── Stack ───────────────────────────────────────────────────────────────────
@@ -215,6 +228,112 @@ document.addEventListener("focusin", (e) => {
 	focusInto(t);
 });
 
+// ── History (`history: true`) ───────────────────────────────────────────────
+//
+// Opening pushes an entry with the address on screen, marked with the
+// dialog's key (router.ts DIALOG_LAYER); one entry per level, so Back
+// closes only the topmost. Closing it any other way (×, Escape, an action)
+// goes back over that entry — only when it is still the one on top: a
+// navigation from the dialog replaced it (router.ts pushEntry), and then
+// Back from the destination must return to the page, not to the dialog.
+//
+// The `popstate` of those entries leaves the address as it was, so it must
+// reach nobody else: the router would re-apply the route and the views
+// re-sync (a topic re-placed, a board re-read). It is stopped in capture,
+// on window, by a listener registered when this module loads — before
+// router.start() registers its own — so no other listener runs for it.
+// That is also why nothing here sends a resize (terminal invariant).
+
+let keySeq = 0;
+// A reload keeps the entries and restarts the count: keys from another
+// load of the page must never match a dialog of this one.
+const loadId = Date.now().toString(36);
+// Set while a Back closes dialogs: their entries are already gone.
+let closingByHistory = false;
+// History dialogs closed some other way in this task, newest first.
+let closing: Entry[] = [];
+// The address a back() over closed dialogs' entries was sent from.
+let backFrom: string | null = null;
+// Entries left under a navigation's destination (a dialog under the one
+// the navigation replaced): landing on one is a real change of address.
+const buried = new Set<string>();
+
+function pushDialogEntry(entry: Entry): void {
+	const key = `${DIALOG_LAYER}${loadId}-${++keySeq}`;
+	const onTop = dialogLayerKey();
+	const state = { st: { n: depth() + 1 }, layer: key };
+	// The entry of a dialog that just closed and has not been gone back
+	// over yet (Buscar closes, then opens the viewer): this one takes it.
+	if (onTop !== null && !stack.some((s) => s.historyKey === onTop)) {
+		state.st.n = depth();
+		history.replaceState(state, "", window.location.href);
+	} else history.pushState(state, "", window.location.href);
+	entry.historyKey = key;
+	entry.href = window.location.href;
+}
+
+function scheduleBack(entry: Entry): void {
+	closing.push(entry);
+	// After the task: the code that closed it may navigate right after
+	// (`close(); navigateProject(…)`), and the navigation must find the
+	// entry still there to replace it — a back() sent first would undo it.
+	if (closing.length === 1) setTimeout(flushBack, 0);
+}
+
+function flushBack(): void {
+	const batch = closing;
+	closing = [];
+	const at = batch.findIndex((e) => e.historyKey === dialogLayerKey());
+	if (at === -1) {
+		// Replaced (a navigation, the next dialog): whatever of the batch is
+		// still in the history lies under the replacement.
+		for (const e of batch) if (e.historyKey) buried.add(e.historyKey);
+		return;
+	}
+	// Newest first: the one on top and those under it, one entry each.
+	backFrom = window.location.href;
+	history.go(-(batch.length - at));
+}
+
+if (typeof window !== "undefined") {
+	window.addEventListener(
+		"popstate",
+		(e) => {
+			const landed = dialogLayerKey(e.state);
+			const sentFrom = backFrom;
+			backFrom = null;
+			// The history dialogs above the entry landed on lost theirs.
+			const keep = landed === null ? -1 : stack.findIndex((s) => s.historyKey === landed);
+			const first = stack.findIndex((s, i) => i > keep && s.historyKey !== null);
+			let consumed = false;
+			if (first !== -1) {
+				const gone = stack.slice(first);
+				if (gone.some((s) => s.dialog.opts.canDismiss && !s.dialog.opts.canDismiss())) {
+					// Busy (its action runs): the entries go back and it stays.
+					for (const s of gone)
+						if (s.historyKey !== null)
+							history.pushState({ st: { n: depth() + 1 }, layer: s.historyKey }, "", s.href);
+					e.stopImmediatePropagation();
+					return;
+				}
+				const entry = stack[first]!;
+				consumed =
+					entry.href === window.location.href && !wasDialogEntryReplaced(entry.historyKey!);
+				closingByHistory = true;
+				try {
+					entry.dialog.close();
+				} finally {
+					closingByHistory = false;
+				}
+			}
+			// Forward onto a closed dialog's entry: the same page, nothing reopens.
+			const stale = landed !== null && keep === -1 && !buried.has(landed);
+			if (consumed || sentFrom === window.location.href || stale) e.stopImmediatePropagation();
+		},
+		{ capture: true },
+	);
+}
+
 // ── Dialog ──────────────────────────────────────────────────────────────────
 
 class DialogImpl implements Dialog {
@@ -253,7 +372,10 @@ class DialogImpl implements Dialog {
 			dialog: this,
 			opener: opener instanceof HTMLElement ? opener : null,
 			prevFocus: active instanceof HTMLElement && active !== document.body ? active : null,
+			historyKey: null,
+			href: "",
 		};
+		if (this.opts.history) pushDialogEntry(entry);
 		stack.push(entry);
 		this.el.classList.add("open");
 		this.el.setAttribute("aria-hidden", "false");
@@ -268,6 +390,7 @@ class DialogImpl implements Dialog {
 		// through its own close so its onClose runs.
 		while (stack.length - 1 > idx) stack[stack.length - 1]!.dialog.close();
 		const entry = stack.pop()!;
+		if (entry.historyKey !== null && !closingByHistory) scheduleBack(entry);
 		this.el.classList.remove("open");
 		this.el.setAttribute("aria-hidden", "true");
 		this.el.removeAttribute("inert");
