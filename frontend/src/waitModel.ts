@@ -186,6 +186,9 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 		}
 		case "closed":
 			return "cerrado sin merge";
+		case "unavailable":
+			// #335: the token cannot read it — what to fix is in Ajustes › Automatización.
+			return "no se puede leer con este token";
 		case "timeout":
 			return "venció";
 		case "not-found":
@@ -209,7 +212,7 @@ function notStartedCount(w: OutcomeOf): number | null {
 export function outcomeTone(outcome: ExternalWait["outcome"]): WaitTone {
 	if (outcome === "success") return "ok";
 	if (outcome === "failure" || outcome === "closed") return "err";
-	if (outcome === "not-started") return "warn";
+	if (outcome === "not-started" || outcome === "unavailable") return "warn";
 	return "off";
 }
 

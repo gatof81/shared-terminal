@@ -2636,7 +2636,16 @@ export interface ExternalWait {
 	observed: unknown;
 	checkedAt: string | null;
 	readError: string | null;
-	outcome: "success" | "failure" | "not-started" | "closed" | "timeout" | "not-found" | null;
+	/** `unavailable` (#335): the project's token cannot read what the wait needs. */
+	outcome:
+		| "success"
+		| "failure"
+		| "not-started"
+		| "closed"
+		| "timeout"
+		| "not-found"
+		| "unavailable"
+		| null;
 	outcomeSha: string | null;
 	outcomeAt: string | null;
 	failed: number | null;

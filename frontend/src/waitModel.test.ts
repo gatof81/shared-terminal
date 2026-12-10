@@ -7,6 +7,7 @@ import {
 	cardWaitText,
 	deliveredWait,
 	heldReasonText,
+	outcomeTone,
 	pendingAction,
 	pendingText,
 	readLine,
@@ -34,6 +35,15 @@ const project = (
 		...a,
 		read: { state: "ok", reason: null, since: null, lastReadAt: null, ...read },
 	}) as ProjectAutomation;
+
+describe("unavailable (#335)", () => {
+	it("a wait the token cannot read: its own words and a warn tone, never «fallaron»", () => {
+		expect(waitOutcome(wait(1, { state: "met", outcome: "unavailable" }))).toBe(
+			"no se puede leer con este token",
+		);
+		expect(outcomeTone("unavailable")).toBe("warn");
+	});
+});
 
 describe("waitWhat (spec §0)", () => {
 	it("says what is waited for, a deploy by its short sha", () => {

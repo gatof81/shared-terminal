@@ -532,6 +532,8 @@ const gh = {
 	actionsForbidden: false,
 	/** commits/<sha>/check-runs answers 403 (a fine-grained token in a private repo — #335). */
 	checkRunsForbidden: false,
+	/** #335: an access probe's URL part → a temporary answer (403 = secondary limit with retry-after, or a 5xx). */
+	accessTemporary: {} as Record<string, number>,
 	/** The repo's deployments, newest first, each with its latest status (#338). */
 	deployments: [] as Array<{ id: number; sha: string; env: string; state: string }>,
 	/** Deployments answer 403 (a token without Deployments: read). */
@@ -659,6 +661,13 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 			? json({ full_name: "gatof81/shared-terminal", default_branch: "main" })
 			: json({}, 404);
 	// The access diagnosis (#335): one GET per capability.
+	for (const [part, status] of Object.entries(gh.accessTemporary))
+		if (url.includes(part))
+			return json(
+				{ message: "temporary" },
+				status,
+				status === 403 ? { "x-ratelimit-remaining": "3000", "retry-after": "60" } : {},
+			);
 	if (url.includes("/pulls?per_page=1")) return json([]);
 	if (url.includes("/check-runs"))
 		return gh.checkRunsForbidden
@@ -1470,10 +1479,22 @@ describe("delivery (5C, spec §7–§11)", () => {
 			state: "missing-permission",
 			permission: "Actions",
 		});
-		expect(row(checks)).toMatchObject({ state: "cancelled", reason: "access-unavailable" });
-		expect(row(run)).toMatchObject({ state: "cancelled", reason: "access-unavailable" });
+		// Closed by the normal path (met · unavailable) and delivered: the agent is woken with what to do.
+		expect(row(checks)).toMatchObject({ state: "met", outcome: "unavailable", delivery: null });
+		expect(JSON.parse(String(row(checks).outcome_json))).toEqual({
+			capability: "checks",
+			state: "unavailable",
+			permission: "Actions",
+		});
+		expect(row(run)).toMatchObject({ state: "met", outcome: "unavailable" });
 		expect(row(merged).state).toBe("open");
 		expect(events).toContainEqual(expect.objectContaining({ type: "wait" }));
+		await reader.deliverPending();
+		expect(row(checks)).toMatchObject({ delivery: "delivered" });
+		expect(String(msgsOf(checks)[0]?.body)).toContain(
+			"Resultado: no se puede leer: el token del proyecto no tiene permiso “Actions” (lectura); pedile a la persona que lo agregue, y verificá vos mientras tanto",
+		);
+		expect(String(msgsOf(run)[0]?.body)).toContain("permiso “Actions”");
 		expect(events).toContainEqual(
 			expect.objectContaining({ type: "automation-access", testing: false }),
 		);
@@ -1508,6 +1529,27 @@ describe("delivery (5C, spec §7–§11)", () => {
 		await auto.setAutomation(OWNER, "p-1", { automation: "active" });
 		const again = await auto.probeAccess(OWNER, "p-1");
 		expect(state(again, "checks")?.state).toBe("available");
+	});
+
+	it("access diagnosis (#335): a temporary answer (403 with retry-after, 502) never refuses nor closes anything", async () => {
+		const probe = async () => (await call(OWNER, "POST", "/projects/p-1/automation/probe")).body;
+		running("dev");
+		const checks = (await declare("dev", "pr-checks", "140")).body.id;
+		const run = (await declare("dev", "run", "141")).body.id;
+		try {
+			// Actions answers a secondary limit, check-runs a 502: nothing definitive.
+			gh.accessTemporary = { "/actions/runs?per_page=1": 403, "/check-runs": 502 };
+			const a = await probe();
+			const st = (k: string) => a.items.find((i: { key: string }) => i.key === k)?.state;
+			expect([st("actions"), st("checks")]).toEqual(["temporary-error", "temporary-error"]);
+			expect(row(checks).state).toBe("open");
+			expect(row(run).state).toBe("open");
+			// Declaring is not refused on a temporary answer either.
+			expect((await declare("dev", "pr-checks", "142")).status).toBe(201);
+			expect((await declare("dev", "run", "143")).status).toBe(201);
+		} finally {
+			gh.accessTemporary = {};
+		}
 	});
 
 	it("st wait list: an open wait says why it is not read — the project's reason or its own (#335)", async () => {

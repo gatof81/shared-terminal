@@ -1047,7 +1047,7 @@ only in an `active` project with the server not stopped (5C, below).
   task) while open (`200 existing`); 10 open per agent (`409 too-many-waits`); a done task is `409
   task-closed`. `GET /waits` (the agent's, newest 50), `POST /waits/:id/cancel` (its agent, or the
   person — «Dejar de esperar», the only thing the person does to a wait).
-- **States:** `open` → `met` (`outcome` success | failure | closed | not-found | not-started) | `expired` (`outcome` timeout) |
+- **States:** `open` → `met` (`outcome` success | failure | closed | not-found | not-started | unavailable) | `expired` (`outcome` timeout) |
   `cancelled` (`reason` task-done, work-closed, project-archived, repo-changed, agent-left-project,
   agent-deleted, cancelled-by-agent, cancelled-by-owner, deploy-source-changed, deploy-not-configured — the triggers cancel in the statement that
   closes the task, work or project, changes the repo or moves/deletes the agent). `delivery`: see
@@ -1131,8 +1131,13 @@ only in an `active` project with the server not stopped (5C, below).
   diagnosis makes unreadable is refused at declare (`409 access-unavailable {capability, state,
   permission?, message}`, one line with the reason and an alternative — `pr-checks` needs `pulls` and
   `checks`, `pr-merged` `pulls`, `run` `actions`; only definitive states refuse, never a temporary one
-  or no diagnosis), and its open waits are closed (`cancelled`, reason `access-unavailable`, with
-  frames). Each open wait says why it is not read: `GET /waits` carries `projectUnreadable` (the
+  or no diagnosis), and its open waits are closed by the normal closing statement — `met` with outcome
+  `unavailable` (v50 added it to the CHECK by rebuilding `external_waits` in one transaction; triggers
+  and indexes recreated from their own text, the AUTOINCREMENT sequence kept) and `outcome_json
+  {capability, state, permission}` — so the delivery rule decides where it goes (delivered in an active
+  project: the agent that declared it is woken with «no se puede leer: el token del proyecto no tiene
+  permiso “X” (lectura)…»; suppressed / stopped otherwise). A temporary answer (403 with
+  `retry-after`, a limit, 5xx, network) neither refuses nor closes anything. Each open wait says why it is not read: `GET /waits` carries `projectUnreadable` (the
   project's `read_reason` when `unreadable` and not `off`) and `st wait list` writes it, or the wait's
   own `read_error` as a sentence; the UI's «Esperas» say the project's reason too.
 - **Mode changes (#340)** — the rule, intended: a result is delivered only if the project is `active`

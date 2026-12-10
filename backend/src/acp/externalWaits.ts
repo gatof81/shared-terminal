@@ -111,7 +111,15 @@ export const WAIT_KINDS: readonly WaitKind[] = ["pr-checks", "pr-merged", "run",
 export type Automation = "off" | "observe" | "active";
 /** `not-found`: the PR or run does not exist (a mistyped number) — not «the checks failed». */
 /** `not-started`: GitHub Actions did not start (`startup_failure`) — not a failed check. */
-type Outcome = "success" | "failure" | "closed" | "timeout" | "not-found" | "not-started";
+/** `unavailable` (v50, #335): the project's token cannot read what the wait needs — not a result of GitHub's. */
+type Outcome =
+	| "success"
+	| "failure"
+	| "closed"
+	| "timeout"
+	| "not-found"
+	| "not-started"
+	| "unavailable";
 /** Why a result that should have gone to the agent went to Pendientes (v47). */
 /** `chain-budget`: a delivery outside any task whose chain (root) spent ACP_MAX_CHAIN. */
 export type HeldReason = "no-recipient" | "task-budget" | "goal-budget" | "chain-budget" | "loop";
@@ -608,19 +616,31 @@ export class ExternalWaits {
 		);
 	}
 
-	/** Open waits of a kind the diagnosis makes unreadable: closed with that reason, never left open for ever. */
+	/**
+	 * Open waits of a kind the diagnosis makes unreadable: closed `met` with
+	 * outcome `unavailable` by the normal closing statement — so where the
+	 * result goes is decided as for any other (CLOSING: delivered in an
+	 * active project, suppressed or stopped otherwise) and the reader's
+	 * delivery pass wakes the agent that declared it with what to do. Never
+	 * cancelled in silence, never left open for ever.
+	 */
 	private async closeBlocked(p: ProjectRow, a: ProjectAccess): Promise<void> {
 		const kinds = blockedKinds(a);
 		if (!kinds.length) return;
-		await closingWaits(this.acp, { projectId: p.project_id }, () =>
-			dbQuery(
-				`UPDATE external_waits SET state = 'cancelled', reason = 'access-unavailable', closed_at = ${NOW}
-				 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open
-					WHERE state = 'open' AND project_id = ?)
-				 AND kind IN (${kinds.map(() => "?").join(", ")})`,
-				[p.project_id, ...kinds],
-			),
-		);
+		await closingWaits(this.acp, { projectId: p.project_id }, async () => {
+			for (const kind of kinds) {
+				const it = blockedBy(kind, a) as AccessItem;
+				await dbQuery(
+					`UPDATE external_waits SET state = 'met', outcome = 'unavailable', outcome_at = ${NOW}, closed_at = ${NOW},
+						outcome_json = json_object('capability', ?, 'state', ?, 'permission', ?),
+						delivery = ${CLOSING.delivery}, delivery_note = ${CLOSING.note}
+					 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open
+						WHERE state = 'open' AND project_id = ?)
+					 AND kind = ?`,
+					[it.key, it.state, it.permission ?? null, p.project_id, kind],
+				);
+			}
+		});
 	}
 
 	/**
@@ -2541,6 +2561,16 @@ export function deliveryText(
 					: "no existe ese PR en el repositorio";
 			case "closed":
 				return "el PR se cerró sin merge";
+			case "unavailable": {
+				// #335: what the project's token cannot read, and what to do — never «fallaron».
+				const perm =
+					typeof res.permission === "string" && /^[A-Za-z ]{1,30}$/.test(res.permission)
+						? res.permission
+						: null;
+				return res.state === "token-incompatible" || !perm
+					? "no se puede leer: el token del proyecto no ve este repositorio (o GitHub lo rechazó); pedile a la persona que lo revise en Ajustes › Automatización, y verificá vos mientras tanto"
+					: `no se puede leer: el token del proyecto no tiene permiso “${perm}” (lectura); pedile a la persona que lo agregue, y verificá vos mientras tanto`;
+			}
 			case "not-started":
 				return "Actions no arrancó (startup_failure): no es un check fallido";
 			case "failure":

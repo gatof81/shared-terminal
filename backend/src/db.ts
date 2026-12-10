@@ -1465,7 +1465,78 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of DEPLOY_SOURCE_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #335: a wait the access diagnosis makes unreadable is closed `met`
+		// with outcome `unavailable` and delivered like any result — see rebuildExternalWaitsOutcome.
+		version: 50,
+		description: "external_waits: outcome 'unavailable' (access diagnosis)",
+		apply: () => rebuildExternalWaitsOutcome(),
+	},
 ];
+
+/**
+ * v50 (#335). `external_waits.outcome` had a CHECK of six values since v44;
+ * SQLite cannot alter a CHECK, so the table is rebuilt from its own stored
+ * DDL with `'unavailable'` added (column order, columns and every other
+ * constraint unchanged). Triggers ON OTHER TABLES name it (repo changed,
+ * project archived, task done, task-deps…): a RENAME refuses while they
+ * point at a missing table, so every trigger and index that mentions it is
+ * saved, dropped and recreated from its own text. All in one IMMEDIATE
+ * transaction: cut short, nothing changed, and the migration runs again.
+ * Nothing else uses the connection while migrations run (boot).
+ */
+export async function rebuildExternalWaitsOutcome(): Promise<void> {
+	const table = (
+		await dbQuery<{ sql: string }>(
+			"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'external_waits'",
+		)
+	).results[0]?.sql;
+	const OLD =
+		"CHECK (outcome IN ('success', 'failure', 'closed', 'timeout', 'not-found', 'not-started'))";
+	if (!table || table.includes("'unavailable'")) return; // no table yet, or already rebuilt
+	// A shape this does not know would make every close of an unreadable wait fail: stop here instead.
+	if (!table.includes(OLD)) throw new Error("external_waits: outcome CHECK not as v44 wrote it");
+	const fresh = table
+		.replace(OLD, OLD.replace("'not-started')", "'not-started', 'unavailable')"))
+		.replace(
+			/^CREATE TABLE (IF NOT EXISTS )?"?external_waits"?/,
+			"CREATE TABLE external_waits_v50",
+		);
+	await dbQuery("BEGIN IMMEDIATE");
+	try {
+		const deps = (
+			await dbQuery<{ type: string; name: string; sql: string }>(
+				`SELECT type, name, sql FROM sqlite_master
+				 WHERE sql IS NOT NULL AND ((type = 'index' AND tbl_name = 'external_waits')
+					OR (type = 'trigger' AND sql LIKE '%external_waits%'))`,
+			)
+		).results;
+		// AUTOINCREMENT: ids are never reused (a dropped table loses its sequence row).
+		const seq = (
+			await dbQuery<{ seq: number }>(
+				"SELECT seq FROM sqlite_sequence WHERE name = 'external_waits'",
+			)
+		).results[0]?.seq;
+		for (const t of deps.filter((d) => d.type === "trigger"))
+			await dbQuery(`DROP TRIGGER "${t.name.replace(/"/g, '""')}"`);
+		await dbQuery("DROP TABLE IF EXISTS external_waits_v50");
+		await dbQuery(fresh);
+		await dbQuery("INSERT INTO external_waits_v50 SELECT * FROM external_waits");
+		await dbQuery("DROP TABLE external_waits");
+		await dbQuery("ALTER TABLE external_waits_v50 RENAME TO external_waits");
+		// Indexes first (dropped with the table), then the triggers, each from its own text.
+		for (const d of deps.filter((x) => x.type === "index")) await dbQuery(d.sql);
+		for (const d of deps.filter((x) => x.type === "trigger")) await dbQuery(d.sql);
+		if (seq !== undefined)
+			await dbQuery("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'external_waits'", [
+				seq,
+			]);
+		await dbQuery("COMMIT");
+	} catch (err) {
+		await dbQuery("ROLLBACK").catch(() => undefined);
+		throw err;
+	}
+}
 
 /**
  * v49 (#338). A deploy wait used to compare the sha with THIS backend's build
