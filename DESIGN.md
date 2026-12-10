@@ -262,10 +262,10 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 
 - **Para qué:** las acciones de un objeto detrás de un `⋯`. Un `⋯` siempre abre un `actionMenu`.
 - **No se ocupa de:** elegir un valor (select o segmentado); navegar (enlace).
-- **Variantes:** escritorio (≥ 769 px), **anclado** al botón que lo abre (`anchor`; `anchorAlign: "end"` para el ⋯ de una fila). Teléfono: **hoja**.
+- **Variantes:** escritorio (≥ 769 px), **anclado** al botón que lo abre (`anchor`; `anchorAlign: "end"` para el ⋯ de una fila), 15rem de ancho (sigue a TYP-8). Teléfono (≤ 768 px): el mismo menú **anclado a lo ancho**, con 8 px por lado (MOB-9). Se abre debajo de la fila o encima; si no entra en ningún lado pero sí en la ventana, se mueve para verse entero (en el teléfono puede tapar la fila; en escritorio se pone al lado del ⋯); solo uno más alto que la ventana tiene scroll interno, con todo el alto disponible.
 - **Estados:** un ítem deshabilitado deja su razón visible debajo. Lo destructivo va al final, separado (`sepBefore`) y con `kind: "danger"`.
 - **Teclado y foco:** ítems con `role="menuitem"`; flechas; Escape cierra y devuelve el foco.
-- **Hacé / no hagas:** en escritorio, usá el menú anclado en lugar de un modal centrado de tarjetas grandes para dos ítems (H4, DEC-12); en el teléfono, la hoja en lugar de un menú flotante chico.
+- **Hacé / no hagas:** en escritorio, usá el menú anclado en lugar de un modal centrado de tarjetas grandes para dos ítems (H4, DEC-12); en el teléfono, el menú a lo ancho en lugar de un menú flotante chico; nunca una caja con la mitad de las acciones escondidas cuando la ventana tiene lugar (#325).
 - **Lo verifica:** `e2e/actions.spec.ts`, `e2e/a11y.spec.ts`. Sin test unitario.
 - **Brecha:** ⋯ que todavía no se anclan en escritorio (§18).
 - **El ⋯ de un mensaje (#147):** todo mensaje de un tema tiene ⋯ («Copiar enlace», «Guardar» / «Quitar de guardados»; editar y cancelar solo mientras espera). Con puntero fino se ve al pasar o con foco dentro del mensaje; el de un mensaje que espera, siempre; al tacto, siempre, en `--c-muted`.
@@ -749,7 +749,7 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-9 | 2026-12-02 | vigente | Un solo gris (`--c-muted` #9da7b3), rojo de texto #ff7b72, el gris tenue eliminado | El gris tenue y el rojo no llegaban a AA en fila seleccionada | #896 (7351089855) |
 | DEC-10 | 2026-12-02 | vigente | Mensajes de la persona en sans; mono solo para código | El mono pesa y corta más líneas en el teléfono | #896 H24 |
 | DEC-11 | 2026-12-02 | vigente | «Tamaño del texto» global (100/112.5/125 %), un `resize` permitido | Un control para todo lo que se lee; el «Aa» queda para el terminal | #896 (7351089855) |
-| DEC-12 | 2026-12-02 | vigente | ⋯ anclado en escritorio, hoja en el teléfono | Un modal grande lejos del puntero para dos ítems | #896 H4 (pulido 2) |
+| DEC-12 | 2026-12-02 | vigente | ⋯ anclado en escritorio; en el teléfono, anclado a lo ancho (MOB-9) — texto corregido el 2026-12-10, #331: el código nunca abrió una hoja | Un modal grande lejos del puntero para dos ítems | #896 H4 (pulido 2) |
 | DEC-13 | 2026-12-02 | vigente | Toasts abajo en el teléfono | Arriba tapaban la barra de sesión | #896 H17 |
 | DEC-14 | 2026-12-02 | vigente | Una acción sin backend no se muestra, ni deshabilitada | Un control sin función es ruido y promete algo falso | #893 |
 | DEC-15 | 2026-12-02 | vigente | Motion: animan diálogos, menús, hojas, drawer, toast y la presión de botones; nunca el cambio de vista, la navegación del teléfono ni los estados en vivo. Un solo juego de tokens (§12) | Lo ocasional explica de dónde viene; lo frecuente con animación se siente lento y el terminal no puede cambiar de caja | #118 (auditoría B) |
