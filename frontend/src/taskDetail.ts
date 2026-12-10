@@ -71,7 +71,7 @@ import {
 } from "./taskParts.js";
 import { boardNow, onTasks, onTaskWritten, tasksNow } from "./taskStore.js";
 import { openTools } from "./toolsView.js";
-import { button, el, syncChildren } from "./ui.js";
+import { button, el, segmentedKeys, setPressed, syncChildren } from "./ui.js";
 import { openWaitMenu } from "./waitActions.js";
 import { upsertWait, waitOutcome, waitState, waitUrl, waitWhat } from "./waitModel.js";
 
@@ -662,9 +662,10 @@ function fields(p: string, t: AcpTask, goal: boolean, b: Board): HTMLElement {
 		seg.setAttribute("aria-label", "Prioridad");
 		for (const prio of ["low", "normal", "high"] as const) {
 			const opt = act(PRIORITY[prio], "", `prio-${prio}`, (now) => setPriority(now, prio));
-			opt.setAttribute("aria-pressed", String(t.priority === prio));
+			setPressed(opt, t.priority === prio);
 			seg.append(opt);
 		}
+		segmentedKeys(seg);
 		add("Prioridad", seg);
 		const tb = t.taskBudget;
 		const all = t.progress?.requestsUsed;

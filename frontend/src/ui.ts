@@ -45,6 +45,43 @@ export function button(
 	return b;
 }
 
+// ── Segmented control (CMP-9) ───────────────────────────────────────────────
+
+/** One option of a segmented control: pressed, and the group's only tab stop (roving tabindex). */
+export function setPressed(b: HTMLButtonElement, on: boolean): void {
+	b.setAttribute("aria-pressed", String(on));
+	b.tabIndex = on ? 0 : -1;
+}
+
+/**
+ * ←/→ (wrapping), Home and End on a segmented control of `aria-pressed`
+ * buttons (`setPressed`) press that option with its own click, so the action
+ * is the click's, and leave the focus on it.
+ */
+export function segmentedKeys(group: HTMLElement): void {
+	group.addEventListener("keydown", (e) => {
+		if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+		const opts = [...group.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")];
+		const i = opts.indexOf(document.activeElement as HTMLButtonElement);
+		if (i < 0) return;
+		e.preventDefault();
+		const n = opts.length;
+		const to =
+			opts[
+				e.key === "Home"
+					? 0
+					: e.key === "End"
+						? n - 1
+						: (i + (e.key === "ArrowRight" ? 1 : n - 1)) % n
+			];
+		if (!to || to === opts[i] || to.disabled) return;
+		// Focus before the click: a click that rebuilds the group (the task's
+		// detail) carries the focus over from the option that has it.
+		to.focus();
+		to.click();
+	});
+}
+
 /**
  * A pointer click that opens something in place of what was under it (a
  * search result, a saved message): a double click's second press would land
