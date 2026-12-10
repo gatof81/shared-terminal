@@ -51,14 +51,27 @@ user's session data; scope admin accounts accordingly.
 ### Cookie-authenticated writes and CSRF
 
 The session cookie is `SameSite=None` in production (Pages → Tunnel is
-cross-site), so it rides along with requests from any site. A JSON route
-is safe because `Content-Type: application/json` forces a CORS preflight,
-which only the app's origins pass. A multipart POST is a "simple" request
-with no preflight. **Rule: every cookie-authenticated multipart route
-requires `X-ST-Upload: 1`** (which forces the preflight) and answers
-`403 upload-header-required` before the parser reads a byte. Today these
-are `/api/acp/shared`, `POST /sessions/:id/files` and `POST
-/sessions/:id/fs/upload`; a new multipart route adds the same check.
+cross-site), so it rides along with requests from any site. CORS does not
+stop such a request: it only decides whether the foreign page may READ the
+answer, and a "simple" request — an HTML form POST, a `fetch` with no body
+or a `text/plain`/multipart one — is sent without a preflight.
+
+**Rule: every non-safe method (POST/PUT/PATCH/DELETE) passes
+`requireAllowedOrigin`** (`auth.ts`, mounted in `index.ts` before every
+route, after the port dispatcher): a request whose `Origin` is not in
+`CORS_ORIGINS` gets `403 bad-origin` before any route runs. `Origin: null`
+(a sandboxed iframe, a `data:` page, some redirects) is always refused. A
+request with no `Origin` passes — that is not a browser (`st`, the runner,
+curl, the ops kit). `CORS_ORIGINS=*` blocks nothing outside production and
+admits no browser origin in production. GET/HEAD/OPTIONS are not gated,
+so a GET route must never change state. WebSocket upgrades have their own
+gate with the same allowlist (`isAllowedWsOrigin`), and so do the apps
+behind the port dispatcher (`portDispatcher.ts`).
+
+On top of that, every cookie-authenticated multipart route requires
+`X-ST-Upload: 1` (which forces the preflight) and answers `403
+upload-header-required` before the parser reads a byte: `/api/acp/shared`,
+`POST /sessions/:id/files` and `POST /sessions/:id/fs/upload`.
 
 ## Recommended deployment posture
 
