@@ -59,6 +59,35 @@ test.describe("task tree", () => {
 		await expect(page.getByRole("list", { name: "Árbol de tareas" })).toBeVisible();
 	});
 
+	test("the view's segmented by keyboard: one tab stop, ←/→ and Home/End choose (CMP-9, #386)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		const cols = page.getByRole("button", { name: "Columnas", exact: true });
+		const treeBtn = page.getByRole("button", { name: "Árbol", exact: true });
+		// The chosen one is the only tab stop.
+		await expect(treeBtn).toHaveAttribute("tabindex", "0");
+		await expect(cols).toHaveAttribute("tabindex", "-1");
+		await treeBtn.focus();
+		await page.keyboard.press("ArrowRight");
+		await expect(cols).toHaveAttribute("aria-pressed", "true");
+		await expect(cols).toBeFocused();
+		await expect(page.locator(".tb-card").first()).toBeVisible();
+		await expect(cols).toHaveAttribute("tabindex", "0");
+		await expect(treeBtn).toHaveAttribute("tabindex", "-1");
+		await page.keyboard.press("End");
+		await expect(treeBtn).toHaveAttribute("aria-pressed", "true");
+		await expect(treeBtn).toBeFocused();
+		await expect(page.getByRole("list", { name: "Árbol de tareas" })).toBeVisible();
+		await page.keyboard.press("Home");
+		await expect(cols).toHaveAttribute("aria-pressed", "true");
+		await page.keyboard.press("ArrowLeft");
+		await expect(treeBtn).toHaveAttribute("aria-pressed", "true");
+		await expect(treeBtn).toBeFocused();
+	});
+
 	test("unfolding: in place, remembered per project; done children folded; past 20, «Ver N más»", async ({
 		app,
 		backend,

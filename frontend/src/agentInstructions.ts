@@ -38,7 +38,7 @@ import { codeView, MARKDOWN_RENDER_MAX_CHARS } from "./filesView.js";
 import { clockTime, formatBytes } from "./format.js";
 import { renderMarkdown } from "./markdown.js";
 import { routeHash } from "./router.js";
-import { button, el, errorState, stateBox } from "./ui.js";
+import { button, el, errorState, segmentedKeys, setPressed, stateBox } from "./ui.js";
 
 const FILE = "CLAUDE.md";
 const PATH_LABEL = "~/.claude/CLAUDE.md";
@@ -272,9 +272,10 @@ function viewBody(a: AcpAgentInfo, s: AgentState, stopped: boolean): HTMLElement
 				render();
 				parts?.content.querySelector<HTMLElement>('.files-seg-btn[aria-pressed="true"]')?.focus();
 			});
-			b.setAttribute("aria-pressed", String(mode === m));
+			setPressed(b, mode === m);
 			seg.append(b);
 		}
+		segmentedKeys(seg);
 		bar.append(seg);
 	}
 	if (data.editable) {

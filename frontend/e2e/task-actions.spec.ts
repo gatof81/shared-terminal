@@ -170,6 +170,33 @@ test.describe("task actions", () => {
 		expect(backend.taskWrites).toEqual([{ id: 23, version: 1, priority: "high" }]);
 	});
 
+	test("priority by keyboard: one tab stop, the arrows write like the click (CMP-9, #386)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/23`);
+		const prio = page.getByRole("group", { name: "Prioridad" });
+		const opt = (name: string) => prio.getByRole("button", { name });
+		await expect(opt("Normal")).toHaveAttribute("tabindex", "0");
+		await expect(opt("Baja")).toHaveAttribute("tabindex", "-1");
+		await expect(opt("Alta")).toHaveAttribute("tabindex", "-1");
+		await opt("Normal").focus();
+		await page.keyboard.press("ArrowRight");
+		await expect(opt("Alta")).toHaveAttribute("aria-pressed", "true");
+		await expect(opt("Alta")).toBeFocused();
+		await expect(opt("Alta")).toHaveAttribute("tabindex", "0");
+		await expect(opt("Normal")).toHaveAttribute("tabindex", "-1");
+		await page.keyboard.press("Home");
+		await expect(opt("Baja")).toHaveAttribute("aria-pressed", "true");
+		await expect(opt("Baja")).toBeFocused();
+		// Each one is the click's write, with the version it read.
+		expect(backend.taskWrites).toEqual([
+			{ id: 23, version: 1, priority: "high" },
+			{ id: 23, version: 2, priority: "low" },
+		]);
+	});
+
 	test("reassign: the team with its states, what goes on, no message", async ({
 		app,
 		backend,
