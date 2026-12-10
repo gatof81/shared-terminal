@@ -155,3 +155,54 @@ test.describe("Files editor with an agent at work", () => {
 		expect(backend.fileWrites).toHaveLength(2);
 	});
 });
+
+// #387: a 360 px phone at «Grande» / «Muy grande» with a draft (the «● 1»
+// chip): the path bar stays one row (↻ goes into ⋯) and «Guardar» stays on
+// the name's row, so the file starts two rows under the session's bar.
+for (const size of [
+	{ id: "large", name: "Grande" },
+	{ id: "xlarge", name: "Muy grande" },
+])
+	test(`360 px at «${size.name}»: the bar one row, «Guardar» by the name (#387)`, async ({
+		app,
+		page,
+	}, info) => {
+		test.skip(!app.mobile, "a phone's width");
+		await page.setViewportSize({ width: 360, height: 844 });
+		await page.addInitScript((s) => localStorage.setItem("st:text-size", s), size.id);
+		await openReadme(app, page);
+		await page.getByRole("button", { name: "Editar README.md" }).click();
+		await editor(page).click();
+		await page.keyboard.type("MINE ");
+		await expect(meta(page)).toHaveText("Sin guardar");
+		const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
+		const crumbs = await box("#files-breadcrumbs");
+		await expect(page.locator("#files-drafts-btn")).toBeVisible();
+		await expect(page.locator("#files-refresh-btn")).toBeHidden();
+		for (const id of [
+			"#files-drafts-btn",
+			"#files-search-btn",
+			"#files-new-btn",
+			"#files-more-btn",
+		])
+			expect((await box(id)).y, `${id} on the trail's row`).toBeLessThan(crumbs.y + crumbs.height);
+		const save = await box("#files-preview .files-edit-header .btn.primary");
+		const name = await box("#files-preview .files-preview-name");
+		expect(save.y, "«Guardar» on the name's row").toBeLessThan(name.y + name.height);
+		// Two rows (the path bar and the file's header) between the session's bar and the file.
+		const bar = await box("#files-header");
+		const head = await box("#files-preview .files-edit-header");
+		const code = await box("#files-preview .cm-editor");
+		expect(head.height).toBeLessThan(2 * save.height);
+		expect(code.y - bar.y).toBeLessThanOrEqual(2 * (save.height + 20));
+		await info.attach(`files-360-${size.id}`, {
+			body: await page.screenshot(),
+			contentType: "image/png",
+		});
+		// ↻ is in ⋯.
+		await page.locator("#files-more-btn").click();
+		const item = page.getByRole("menuitem", { name: "Actualizar" });
+		await expect(item).toBeVisible();
+		await item.click();
+		await expect(meta(page)).toHaveText("Sin guardar");
+	});
