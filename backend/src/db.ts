@@ -1634,7 +1634,7 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
  *   reported as such and never as a failed check.
  * - `held_reason` (no-recipient | task-budget | goal-budget | chain-budget | loop) and
  *   `held_detail` (no-recipient's: work-inactive | agent-left | task-done |
- *   session-ended | no-assignee): why a result that should have been
+ *   session-ended | no-assignee | topic-archived, #345): why a result that should have been
  *   delivered went to Pendientes instead. Held is final.
  * - delivery `stopped`: closed while the server-wide stop was on (never
  *   delivered on resuming, like `suppressed`, but told apart in the UI).
