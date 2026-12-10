@@ -102,6 +102,8 @@ const REASONS = {
 	"bad-wait": "--wait acepta checks o merged, y solo en un enlace pr con número",
 	"wait-not-found": "no hay una espera tuya con ese id",
 	"wait-not-open": "esa espera ya no está abierta",
+	"deploy-not-configured": "este proyecto no tiene configurado cómo verificar un deploy; usá st wait run <id> o pedile al owner que lo configure (Ajustes › Automatización)",
+	"deploy-permission": "el token del proyecto no puede leer los deployments del repositorio: falta el permiso Deployments (lectura); pedile al owner que lo agregue, o usá st wait run <id>",
 };
 
 async function call(method, path, body) {
@@ -122,7 +124,9 @@ function fail(res, text) {
 		const extra = Object.entries(detail)
 			.map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
 			.join("; ");
-		console.error(`st: ${REASONS[error] ?? error} (${error}${extra ? `; ${extra}` : ""})`);
+		// A refusal that already says why and what to do instead (#335): one line, as is.
+		if (error === "access-unavailable" && typeof detail.message === "string") console.error(`st: ${detail.message}`);
+		else console.error(`st: ${REASONS[error] ?? error} (${error}${extra ? `; ${extra}` : ""})`);
 		// A stale write answers with the task as it is now.
 		if (current && typeof current === "object") console.error(`  ahora: ${taskLine(current)}`);
 		if (lastEvent) console.error(`  último cambio: @${lastEvent.actor} ${lastEvent.kind} ${lastEvent.data ? JSON.stringify(lastEvent.data) : ""} (${lastEvent.at})`);
@@ -137,18 +141,37 @@ function option(list, name) {
 	if (!list[i + 1]) usage();
 	return [list[i + 1], [...list.slice(0, i), ...list.slice(i + 2)]];
 }
+// A task / question / message id: a positive integer, said as one. Anything else
+// stops here, before any request: `Number("abc")` is NaN, which JSON sends as
+// null and reads as «not given»; 0, -1, 1.5 and 1e3 are no id either.
+function idArg(flag, v) {
+	if (/^[1-9]\d*$/.test(v) && Number.isSafeInteger(Number(v))) return Number(v);
+	console.error(`st: ${flag} espera un id (entero positivo), no «${v}»`);
+	process.exit(2);
+}
 function usage() {
 	console.error(
 		'uso: st send @agente [--work <id>] [--task <id>] [--notice] "texto" | st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id> | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] [--notice] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
 	);
 	process.exit(2);
 }
+// `--help` / `-h` before a `--` asks for the usage and is never a value:
+// `st task new --help` used to create a task titled «--help» (#240, #259, #290).
+// After `--` it belongs to the command `st secret run` starts.
+const beforeSep = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+if ([cmd, ...beforeSep].some((a) => a === "--help" || a === "-h")) {
+	if (cmd === "task") taskUsage();
+	usage();
+}
+
 const workLine = (w) =>
+
 	`${w.id} · @${w.agent} · ${w.state} · rama ${w.branch} · puertos ${w.portBase}–${w.portBase + 99}${w.note ? ` · ${w.note}` : ""}`;
 
 if (cmd === "send") {
 	const [work, rest0] = option(args, "--work");
 	const [task, rest1] = option(rest0, "--task");
+	const taskId = task !== null ? idArg("--task", task) : null;
 	// --notice: a notice that needs no answer — no reply wakes you when it is done.
 	const notice = rest1.includes("--notice");
 	const rest = rest1.filter((a) => a !== "--notice");
@@ -158,7 +181,7 @@ if (cmd === "send") {
 		to: rest[0],
 		body,
 		...(work ? { work } : {}),
-		...(task ? { task: Number(task) } : {}),
+		...(taskId !== null ? { task: taskId } : {}),
 		...(notice ? { notice: true } : {}),
 	});
 	console.log(
@@ -333,12 +356,13 @@ async function task(list) {
 		const [prio, r5a] = option(r4, "--prio");
 		const [type, r5] = option(r5a, "--type");
 		if (r5.length < 1 || (type && sub !== "new")) taskUsage();
+		const parentId = parent !== null ? idArg("--parent", parent) : null;
 		const t = await call("POST", "/tasks", {
 			title: r5.join(" "),
 			...(sub !== "new" ? { goal: true } : {}),
 			...(type ? { type } : {}),
 			...(d ? { description: d } : {}),
-			...(parent ? { parentId: Number(parent) } : {}),
+			...(parentId !== null ? { parentId } : {}),
 			...(assign ? { assignee: name(assign) } : {}),
 			...(review ? { reviewer: name(review) } : {}),
 			...(prio ? { priority: prio } : {}),
@@ -404,7 +428,8 @@ async function task(list) {
 		const [res, r1] = option(rest1, "--resolution");
 		const [of, r2] = option(r1, "--of");
 		if (r2.length !== 1 || (of && res !== "duplicate")) taskUsage();
-		await change({ status: "done", ...(res ? { resolution: res } : {}), ...(of ? { duplicateOf: Number(of) } : {}) });
+		const ofId = of !== null ? idArg("--of", of) : null;
+		await change({ status: "done", ...(res ? { resolution: res } : {}), ...(ofId !== null ? { duplicateOf: ofId } : {}) });
 	} else if (sub === "type" && rest1[1]) await change({ type: rest1[1] });
 	else if (sub === "parent" && rest1[1]) {
 		const to = rest1[1] === "none" ? null : Number(rest1[1]);
@@ -432,11 +457,13 @@ async function task(list) {
 		const [qid, r1] = option(rest1, "--question");
 		const [mid, r2] = option(r1, "--message");
 		const q = qid ?? r2[1];
-		if (mid !== null && (q || !/^\d+$/.test(mid))) taskUsage();
+		if (mid !== null && q) taskUsage();
+		const questionId = q ? idArg("--question", q) : null;
+		const messageId = mid !== null ? idArg("--message", mid) : null;
 		const r = await call("POST", `/tasks/${encodeURIComponent(id)}/scope-approved`, {
 			version: await versionOf(),
-			...(q ? { questionId: Number(q) } : {}),
-			...(mid !== null ? { messageId: Number(mid) } : {}),
+			...(questionId !== null ? { questionId } : {}),
+			...(messageId !== null ? { messageId } : {}),
 		});
 		console.log(`${r.recorded ? "registrado" : "ya estaba registrado"}: alcance aprobado del objetivo #${id}${r.question ? ` (pregunta #${r.question})` : r.message ? ` (mensaje #${r.message})` : ""}`);
 	}
@@ -458,7 +485,7 @@ async function task(list) {
 		console.log(taskLine(t));
 		if (t.wait) {
 			console.log(`${t.waitExisting ? "ya estaba declarada: " : ""}${waitLine(t.wait)}`);
-			console.log(deliveryLine(t.waitDelivers));
+			console.log(deliveryLine(t.waitDelivers, t.waitMode));
 		}
 	} else taskUsage();
 }
@@ -578,13 +605,53 @@ function waitLine(w) {
 		: w.state === "cancelled" ? `cancelada (${w.reason})`
 		: w.state === "expired" ? "venció sin resultado"
 		: `se cumplió: ${w.outcome}${w.deliveryNote ? ` · ${w.deliveryNote}` : ""}`;
-	return `espera #${w.id} · ${what} · ${end}${w.taskId ? ` · tarea #${w.taskId}` : ""}${w.context ? ` · trabajo ${w.context}` : ""}${seen}`;
+	const mode = w.state === "open" && w.projectMode !== undefined ? ` · ${projectModeText(w.projectMode)}` : "";
+	// Why it is not being read or decided (#335): the project's reason first, then the wait's own.
+	const why =
+		w.state !== "open" ? ""
+		: w.projectUnreadable ? ` · sin leer: ${unreadableText(w.projectUnreadable)}`
+		: w.readError ? ` · ${readErrorText(w)}`
+		: "";
+	return `espera #${w.id} · ${what} · ${end}${w.taskId ? ` · tarea #${w.taskId}` : ""}${w.context ? ` · trabajo ${w.context}` : ""}${mode}${why}${seen}`;
 }
-// Whether anyone will tell the agent: in observation nobody does (#1019).
-function deliveryLine(delivers) {
-	return delivers
-		? "este proyecto ENTREGA resultados: cuando se cumpla, te llega un mensaje de Shared Terminal en esta misma sesión"
-		: "registrada; este proyecto no entrega resultados todavía: nadie te va a avisar, seguí como hasta ahora (verificá vos con gh pr checks cuando lo necesites)";
+// The project's read reason (read_reason), as Ajustes says it.
+function unreadableText(reason) {
+	if (reason === "no-token") return "el proyecto no tiene el secreto ST_GITHUB_TOKEN (lo agrega la persona)";
+	if (reason === "no-repo") return "el proyecto no tiene repositorio";
+	return "GitHub rechazó el token del proyecto (vencido o sin acceso a este repositorio); avisale a la persona";
+}
+// A wait's read_error as a sentence, never a bare code.
+function readErrorText(w) {
+	const missing = w.observed && typeof w.observed.missing === "string" ? w.observed.missing : null;
+	if (w.readError === "checks-unreadable")
+		return missing
+			? `sin leer los checks: al token le falta el permiso ${missing.replace(": read", "")} (lectura)`
+			: "sin leer los checks: GitHub no deja leer el detalle de los checks con este tipo de token";
+	if (w.readError === "checks-contradiction") return "sin decidir: lo visible de los checks y el estado de GitHub no coinciden; se vuelve a leer";
+	if (w.readError === "deploy-unreadable") return "sin leer el deploy: al token le falta el permiso Deployments (lectura)";
+	return "la última lectura falló (se reintenta sola)";
+}
+// An open wait's project as it is NOW: the notice depends on the mode when it is met (#340).
+// (A function, not a table: main() runs before a top-level const below it exists.)
+function projectModeText(m) {
+	if (m === "active") return "proyecto activo: si se cumple así, te avisa";
+	if (m === "observe") return "proyecto en observación: hoy no avisa";
+	if (m === "off") return "automatización apagada: hoy no se lee ni avisa";
+	if (m === "stopped") return "automatización detenida en el servidor: hoy no avisa";
+	return `proyecto: ${m}`;
+}
+// Whether anyone will tell the agent. Decided when the wait is MET, with the
+// mode of that moment — so outside `active` it is never a promise either way.
+function deliveryLine(delivers, mode) {
+	if (delivers)
+		return "este proyecto ENTREGA resultados: cuando se cumpla, te llega un mensaje de Shared Terminal en esta misma sesión";
+	// The real mode (#377): «en observación (o apagado)» was wrong for an active project under the server-wide stop.
+	const today =
+		mode === "stopped" ? "el proyecto está activo pero la automatización está detenida en todo el servidor"
+		: mode === "off" ? "la automatización del proyecto está apagada (ni se lee)"
+		: "el proyecto está en observación";
+	const unless = mode === "stopped" ? "si se reanuda antes" : "si el owner lo activa antes";
+	return `registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy ${today}, así que no cuentes con él — verificá vos (gh pr checks, gh run view); ${unless}, te llega en esta sesión`;
 }
 async function wait(list) {
 	const [sub, a, b] = list;
@@ -606,5 +673,5 @@ async function wait(list) {
 	}
 	const w = await call("POST", "/waits", body);
 	console.log(`${w.existing ? "ya estaba declarada: " : ""}${waitLine(w)}`);
-	console.log(deliveryLine(w.delivers));
+	console.log(deliveryLine(w.delivers, w.projectMode));
 }

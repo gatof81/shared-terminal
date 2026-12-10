@@ -120,7 +120,11 @@ const post = async (to: string | string[], body = "hacé algo", extra: object = 
 	(await call("owner", "POST", "/messages", { to, body, conversationId: conv, ...extra })).body;
 const claim = (agent: string) => call(agent, "POST", "/runner/claim", { contract: 2 });
 const settle = (agent: string, id: number, state = "done") =>
-	call(agent, "POST", `/runner/messages/${id}/result`, { state, text: "ok" });
+	call(agent, "POST", `/runner/messages/${id}/result`, {
+		state,
+		text: "ok",
+		attempt: row(id).attempts,
+	});
 const row = (id: number) =>
 	testDb.db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id) as unknown as MessageRow;
 const repliesTo = (id: number) =>

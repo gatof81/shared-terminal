@@ -1435,6 +1435,61 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of EXTERNAL_WAITS_V47_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #345: a topic with a wait not yet delivered (open, or closed with its
+		// result still to send) cannot be archived or deleted (conversations.ts
+		// `wait-open`). That guard runs per topic in every archive/delete batch,
+		// so it reads by (owner, topic), never the server's waits. Open waits
+		// have delivery NULL too (it is set only after the close); cancelled
+		// ones stay in it, few per topic, and the state column skips them.
+		version: 48,
+		description: "ACP: index of a topic's undelivered external waits",
+		apply: async () => {
+			await dbQuery(
+				`CREATE INDEX IF NOT EXISTS idx_external_waits_conv_undelivered
+				 ON external_waits(owner_user_id, conversation_id, state) WHERE delivery IS NULL`,
+			);
+		},
+	},
+	{
+		// #338: how a project verifies `st wait deploy <sha>` — see DEPLOY_SOURCE_DDL.
+		version: 49,
+		description:
+			"projects: deploy source (server | github + environment); unconfigured deploy waits cancelled",
+		apply: async () => {
+			await addColumnIfMissing(
+				"projects",
+				"deploy_source TEXT CHECK (deploy_source IN ('server', 'github'))",
+			);
+			await addColumnIfMissing("projects", "deploy_env TEXT");
+			for (const sql of DEPLOY_SOURCE_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v49 (#338). A deploy wait used to compare the sha with THIS backend's build
+ * (`ST_BUILD_SHA`) in every project: in another project's repo that commit
+ * does not exist, so the wait stayed open for ever and showed our build. Now
+ * the person chooses per project (`projects.deploy_source`): `server` (the old
+ * meaning, «this backend runs it»), `github` (the latest successful deployment
+ * of `deploy_env`), or NULL — then `st wait deploy` is refused. Nothing is set
+ * to `server` here: the owner picks it. Open deploy waits of a project with no
+ * source cannot be met: cancelled (not delivered, cancelled never is). A
+ * change of source or environment cancels the open deploy waits too — they
+ * were declared against what the project no longer verifies.
+ */
+const DEPLOY_SOURCE_DDL = [
+	`UPDATE external_waits SET state = 'cancelled', reason = 'deploy-not-configured', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+	 WHERE state = 'open' AND kind = 'deploy'
+	 AND (SELECT p.deploy_source FROM projects p WHERE p.project_id = external_waits.project_id) IS NULL`,
+	`CREATE TRIGGER IF NOT EXISTS trg_external_waits_deploy_source_changed
+	AFTER UPDATE OF deploy_source, deploy_env ON projects
+	WHEN NEW.deploy_source IS NOT OLD.deploy_source OR NEW.deploy_env IS NOT OLD.deploy_env
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'deploy-source-changed', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE project_id = NEW.project_id AND state = 'open' AND kind = 'deploy';
+	END`,
 ];
 
 /**
@@ -1618,7 +1673,7 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
  *   reported as such and never as a failed check.
  * - `held_reason` (no-recipient | task-budget | goal-budget | chain-budget | loop) and
  *   `held_detail` (no-recipient's: work-inactive | agent-left | task-done |
- *   session-ended | no-assignee): why a result that should have been
+ *   session-ended | no-assignee | topic-archived, #345): why a result that should have been
  *   delivered went to Pendientes instead. Held is final.
  * - delivery `stopped`: closed while the server-wide stop was on (never
  *   delivered on resuming, like `suppressed`, but told apart in the UI).

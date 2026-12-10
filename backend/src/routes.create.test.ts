@@ -97,7 +97,7 @@ vi.mock("./sessionConfig.js", async () => {
 });
 
 import type { BootstrapBroadcaster } from "./bootstrap.js";
-import type { DockerManager } from "./dockerManager.js";
+import { type DockerManager, SpawnPersistError } from "./dockerManager.js";
 import { buildRouter } from "./routes.js";
 import type { SessionManager } from "./sessionManager.js";
 import { SessionQuotaExceededError } from "./sessionManager.js";
@@ -450,7 +450,8 @@ describe("POST /sessions — async bootstrap dispatch (PR 185b2b)", () => {
 		});
 		expect(res.status).toBe(500);
 		const body = (await res.json()) as { error: string };
-		expect(body.error).toBe("database down");
+		// The database's own words stay in the log (#296).
+		expect(body.error).toBe("Failed to create the session");
 		expect(spies.spawn).not.toHaveBeenCalled();
 		expect(spies.kill).not.toHaveBeenCalled();
 		expect(spies.deleteRow).not.toHaveBeenCalled();
@@ -460,6 +461,21 @@ describe("POST /sessions — async bootstrap dispatch (PR 185b2b)", () => {
 	// P1-A — the rollback after a post-spawn failure must not drop the row
 	// unless the kill was confirmed: the row is the only reference to a
 	// container Docker may still be running.
+	it("a spawn whose id write failed: the client gets SpawnPersistError's own text, nothing else", async () => {
+		const { sessions, docker, spies } = makeFakes();
+		spies.spawn.mockRejectedValueOnce(new SpawnPersistError(true));
+		await spinUp(sessions, docker);
+		const res = await fetch(`${baseUrl}/api/sessions`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ name: "test" }),
+		});
+		expect(res.status).toBe(500);
+		expect(((await res.json()) as { error: string }).error).toBe(
+			"The session could not be registered; its container was removed. Retry.",
+		);
+	});
+
 	it("post-spawn failure, rollback kill confirmed: row dropped, 500", async () => {
 		const { sessions, docker, spies } = makeFakes();
 		(sessions.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);

@@ -149,6 +149,10 @@ vi.mock("../db.js", async (orig) => {
 });
 
 const OWNER = "u-owner";
+// The `attempts` a claim left on the row: what the runner names when it releases it.
+const attemptOf = (id: number) =>
+	(db.prepare("SELECT attempts FROM agent_messages WHERE id = ?").get(id) as { attempts: number })
+		.attempts;
 const OTHER = "u-other";
 const SID = {
 	arq: "11111111-1111-4111-8111-111111111111",
@@ -216,7 +220,7 @@ afterAll(async () => {
 	vi.unstubAllEnvs();
 });
 
-type Who = { user: string } | { agent: string };
+type Who = { user: string } | { agent: string; idle?: boolean };
 /** `tokens` holds each agent's runner credential; its `st` speaks with the one of the session it is running in. */
 function credential(agent: string, path: string): string {
 	const token = tokens[agent];
@@ -230,12 +234,62 @@ function credential(agent: string, path: string): string {
 		.get(id) as { context: string | null; conversation_id: string | null } | undefined;
 	return acp.tokenFor(id, m?.context ? `w:${m.context}` : `c:${m?.conversation_id ?? ""}`);
 }
-async function call(who: Who, method: string, path: string, body?: unknown) {
+/**
+ * An agent writes to the board or a work from within a run of its session
+ * (#295: a credential with nothing running gets `execution-ended`). When the
+ * case has none running, one is started for the call and removed after it, so
+ * cases about something else need not stage a run around every write.
+ */
+async function inRun<T>(agent: string, fn: () => Promise<T>): Promise<T> {
+	const id = tokens[agent]?.split(".")[1];
+	const a = db
+		.prepare("SELECT owner_user_id, name FROM acp_agents WHERE agent_id = ?")
+		.get(id ?? "") as { owner_user_id: string; name: string } | undefined;
+	const busy =
+		a &&
+		db
+			.prepare(
+				"SELECT 1 FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running'",
+			)
+			.get(a.owner_user_id, a.name);
+	if (!a || busy) return fn();
+	const run = Number(
+		db
+			.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot) VALUES (?, 'owner', ?, 'request', '(test run)', 'running', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4)",
+			)
+			.run(a.owner_user_id, a.name).lastInsertRowid,
+	);
+	try {
+		return await fn();
+	} finally {
+		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(run);
+	}
+}
+const actsOnBoard = (method: string, path: string) =>
+	method !== "GET" && /^\/(tasks|works)(\/|$|\?)/.test(path);
+async function call(
+	who: Who,
+	method: string,
+	path: string,
+	body?: unknown,
+): Promise<{
+	status: number;
+	body: any;
+	headers: Headers;
+}> {
+	if ("agent" in who && !who.idle && actsOnBoard(method, path))
+		return inRun(who.agent, () => call({ ...who, idle: true }, method, path, body));
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if ("user" in who) headers["x-test-user"] = who.user;
 	else headers.authorization = `Bearer ${credential(who.agent, path)}`;
 	// As the runner of this build claims, unless the case says otherwise.
 	if (path === "/runner/claim") body = { contract: 2, ...(body as object | undefined) };
+	// …and as its runner settles or releases: naming the claim it holds now, unless
+	// the case names one (#344).
+	const run = /^\/runner\/messages\/(\d+)\/(result|release)$/.exec(path);
+	if (run && !(body && typeof body === "object" && "attempt" in body))
+		body = { attempt: attemptOf(Number(run[1])), ...(body as object | undefined) };
 	const res = await realFetch(base + path, {
 		method,
 		headers,
@@ -248,6 +302,10 @@ const owner: Who = { user: OWNER };
 const as = (agent: string): Who => ({ agent });
 /** The real `st` CLI, as an agent runs it in its container. */
 async function stCli(agent: string, ...args: string[]) {
+	if (args[0] === "task" || args[0] === "work") return inRun(agent, () => stCliRaw(agent, ...args));
+	return stCliRaw(agent, ...args);
+}
+async function stCliRaw(agent: string, ...args: string[]) {
 	const { execFile } = await import("node:child_process");
 	const bin = new URL("../../../acp-runtime/bin/st", import.meta.url).pathname;
 	return new Promise<{ code: number; out: string; err: string }>((resolve) =>
@@ -1022,6 +1080,43 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 		expect(events.some((e) => e.type === "agents")).toBe(true);
 	});
 
+	it("#296: an adapter's error (model, skills, effort) is shown redacted and on one line", async () => {
+		const TOKEN = "tok-296-abcdefghij";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_296", value: TOKEN }))
+				.status,
+		).toBe(201);
+		try {
+			const error = `fallo: --token ${TOKEN}\nsegunda línea\u202e\u0007 fin`;
+			const said = "fallo: --token [secreto:TOK_296] segunda línea fin";
+			for (const [path, body] of [
+				["/runner/model", { requested: "claude-opus-5-5", current: null, error }],
+				["/runner/skills", { hash: null, names: [], error }],
+				["/runner/effort", { requested: "high", current: null, levels: [], error }],
+			] as const)
+				expect((await call(as("developer"), "POST", path, body)).status).toBe(204);
+			const dev = (await call(owner, "GET", "/agents")).body.find(
+				(a: { name: string }) => a.name === "developer",
+			);
+			expect(dev.modelApplied.error).toBe(said);
+			expect(dev.skills.error).toBe(said);
+			expect(dev.effortApplied.error).toBe(said);
+			// Cut at 300 characters, not dropped.
+			await call(as("developer"), "POST", "/runner/model", {
+				requested: "claude-opus-5-5",
+				error: "x".repeat(400),
+			});
+			const long = (await call(owner, "GET", "/agents")).body.find(
+				(a: { name: string }) => a.name === "developer",
+			).modelApplied.error as string;
+			expect(Array.from(long)).toHaveLength(300);
+		} finally {
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_296");
+			await call(as("developer"), "POST", "/runner/model", { requested: "claude-opus-5-5" });
+			await call(as("developer"), "POST", "/runner/skills", { hash: null, names: [] });
+		}
+	});
+
 	it("effort: stored per agent (default = NULL), sent with every claim, the adapter's report kept as sent", async () => {
 		const sid = "77777777-7777-4777-8777-777777777777";
 		db.prepare(
@@ -1653,7 +1748,7 @@ describe("ACP works: creation, delegation (v26)", () => {
 		expect(del.status).toBe(201);
 		expect(del.body).toMatchObject({ context: "perdido", from_id: "arquitecto", depth: 1 });
 		// solo is in no project: never into a work.
-		expect((await send(as("solo"), "perdido")).body.error).toBe("work-other-project");
+		expect((await send(as("solo"), "perdido")).body.error).toBe("work-not-found");
 		// The recipient moved to another project: its old project no longer delegates to it.
 		db.prepare("UPDATE acp_agents SET project_id = 'p-2' WHERE name = 'obrero'").run();
 		const moved = await send(as("arquitecto"), "perdido");
@@ -1726,7 +1821,7 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 			state: "done",
 			text: ".",
 		});
-		expect((await act(as("solo"), w, "close")).body.error).toBe("work-other-project");
+		expect((await act(as("solo"), w, "close")).body.error).toBe("work-not-found");
 		// An agent of the work's project may close it.
 		const closed = await act(as("arquitecto"), w, "close");
 		expect(closed.status).toBe(200);
@@ -1766,7 +1861,7 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 			"UPDATE agent_messages SET state = 'running', attempts = 1, slot = 4 WHERE id = ?",
 		).run(ask.body.id);
 		const arq = (await acp.byName(OWNER, "arquitecto"))!;
-		await acp.settle(arq, ask.body.id, { state: "done", text: "sí" });
+		await acp.settle(arq, ask.body.id, attemptOf(ask.body.id), { state: "done", text: "sí" });
 		const reply = db
 			.prepare(
 				"SELECT id, context, state FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
@@ -1858,6 +1953,32 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		expect((await act(owner, id, "clean")).status).toBe(409);
 		fx.clean = ["absent"];
 		expect((await act(owner, id, "clean")).body.state).toBe("cleaned");
+	});
+
+	it("#296: what the cleaning found is said and kept redacted and on one line", async () => {
+		const TOKEN = "tok-296-clean-abcdef";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_296C", value: TOKEN }))
+				.status,
+		).toBe(201);
+		try {
+			const id = (await mk("redacta")).id;
+			await act(owner, id, "close");
+			fx.clean = [
+				`reason=proceso 42 (node srv --token ${TOKEN}) con cwd en el trabajo`,
+				"reason=git worktree remove falló: fatal\u0007 \u202emal",
+			];
+			const r = await act(owner, id, "clean");
+			const reasons = [
+				"proceso 42 (node srv --token [secreto:TOK_296C]) con cwd en el trabajo",
+				"git worktree remove falló: fatal mal",
+			];
+			expect(r.body).toEqual({ error: "cleanup-pending", reasons });
+			expect(state(id).note).toBe(reasons.join("; "));
+		} finally {
+			fx.clean = ["removed"];
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_296C");
+		}
 	});
 });
 
@@ -2737,6 +2858,63 @@ describe("ACP conversations (v27)", () => {
 		expect((await listed()).lastActivityAt).toBe(fin);
 	});
 
+	it("archived between the route's read and the INSERT (#347): 409 conversation-archived, nothing written", async () => {
+		const { AcpConversations } = await import("./conversations.js");
+		const c = (await newConv(347, "Carrera")).body.id as string;
+		const before = Number(
+			(
+				db.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE conversation_id = ?").get(c) as {
+					n: number;
+				}
+			).n,
+		);
+		// The person archives it from another tab right after the route read it live.
+		const real = AcpConversations.prototype.get;
+		const spy = vi.spyOn(AcpConversations.prototype, "get").mockImplementation(async function (
+			this: InstanceType<typeof AcpConversations>,
+			...args: Parameters<typeof real>
+		) {
+			const read = await real.apply(this, args);
+			if (read?.id === c)
+				db.prepare(
+					"UPDATE conversations SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+				).run(c);
+			return read;
+		});
+		try {
+			for (const body of [
+				{ to: "ana", body: "x", conversationId: c },
+				{ to: ["ana", "beto"], body: "x", conversationId: c, clientId: "race-347" },
+				{ team: true, body: "x", conversationId: c, clientId: "race-347-team" },
+			]) {
+				db.prepare("UPDATE conversations SET archived_at = NULL WHERE id = ?").run(c);
+				const r = await call(owner, "POST", "/messages", body);
+				expect(r.status).toBe(409);
+				expect(r.body.error).toBe("conversation-archived");
+			}
+		} finally {
+			spy.mockRestore();
+		}
+		const after = db
+			.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE conversation_id = ?")
+			.get(c) as { n: number };
+		expect(Number(after.n)).toBe(before);
+		// The guard is in send() itself: an agent's or a delivery's send into it is refused too.
+		const { ConversationArchivedError } = await import("./agents.js");
+		await expect(
+			acp.send({
+				ownerUserId: OWNER,
+				from: "ana",
+				to: "beto",
+				body: "x",
+				projectId: PC,
+				conversationId: c,
+			}),
+		).rejects.toBeInstanceOf(ConversationArchivedError);
+		// Out of the way of the Archive list below: nothing names it.
+		db.prepare("DELETE FROM conversations WHERE id = ?").run(c);
+	});
+
 	it("rename, archive: an archived conversation leaves the list and takes no post; works record their conversation", async () => {
 		expect(
 			(await call(owner, "PATCH", `/conversations/${c2}`, { title: "Diseño v2" })).body.title,
@@ -3424,7 +3602,10 @@ describe("ACP tasks (v29)", () => {
 	});
 
 	it("an agent's goal needs a running message; the origin is never an argument", async () => {
-		const r = await call(as("coord"), "POST", "/tasks", { goal: true, title: "sin mensaje" });
+		const r = await call({ agent: "coord", idle: true }, "POST", "/tasks", {
+			goal: true,
+			title: "sin mensaje",
+		});
 		expect(r.status).toBe(409);
 		expect(r.body.error).toBe("execution-ended");
 		expect(
@@ -3621,6 +3802,40 @@ describe("ACP tasks (v29)", () => {
 		expect((await call({ user: OTHER }, "GET", `/tasks?projectId=${PT}`)).status).toBe(404);
 	});
 
+	it("#295: a session credential with nothing running writes nothing (reads still answer); unlink never touches another project's task", async () => {
+		const idle = { agent: "coord", idle: true };
+		const v = await version(child);
+		for (const [m, path, body] of [
+			["POST", "/tasks", { title: "x" }],
+			["PATCH", `/tasks/${child}`, { version: v, priority: "low" }],
+			["POST", `/tasks/${child}/links`, { version: v, kind: "pr", ref: "1" }],
+			["POST", `/tasks/${child}/links/remove`, { version: v, kind: "pr", ref: "1" }],
+			["POST", "/works", { agent: "dev2", id: "sin-run" }],
+			["POST", "/works/sin-run/close", {}],
+			["POST", "/works/sin-run/clean", {}],
+		] as const)
+			expect((await call(idle, m, path, body)).body, `${m} ${path}`).toEqual({
+				error: "execution-ended",
+			});
+		expect(await version(child)).toBe(v);
+		expect((await call(idle, "GET", `/tasks/${child}`)).status).toBe(200);
+		expect((await call(idle, "GET", "/tasks")).status).toBe(200);
+		// `relates` names another task: a task of another project is never written.
+		const far = (await call(owner, "POST", "/tasks", { projectId: "p-2", title: "lejana" })).body
+			.id;
+		const by = () =>
+			(db.prepare("SELECT updated_by FROM tasks WHERE id = ?").get(far) as { updated_by: string })
+				.updated_by;
+		const before = by();
+		const r = await call(as("coord"), "POST", `/tasks/${child}/links/remove`, {
+			version: v,
+			kind: "relates",
+			ref: String(far),
+		});
+		expect(r.body.error).toBe("link-not-found");
+		expect(by()).toBe(before);
+	});
+
 	it("links: dependencies by the coordinator, work/pr/external by the assignee; versioned; one per ref", async () => {
 		let v = await version(child);
 		const pr = await call(as("dev2"), "POST", `/tasks/${child}/links`, {
@@ -3805,24 +4020,7 @@ describe("ACP tasks (v29)", () => {
 	});
 
 	it("st task: the CLI speaks the same API, with the token as the caller", async () => {
-		const { execFile } = await import("node:child_process");
-		const bin = new URL("../../../acp-runtime/bin/st", import.meta.url).pathname;
-		const st = (agent: string, ...args: string[]) =>
-			new Promise<{ code: number; out: string; err: string }>((resolve) =>
-				execFile(
-					process.execPath,
-					[bin, ...args],
-					{
-						env: {
-							...process.env,
-							ST_URL: base.replace(/\/api\/acp$/, ""),
-							ST_TOKEN: credential(agent, ""),
-							ST_AGENT: agent,
-						},
-					},
-					(e, out, err) => resolve({ code: e ? Number(e.code ?? 1) : 0, out, err }),
-				),
-			);
+		const st = stCli;
 		await teamRequest("team-goal-cli1", ["coord", "dev2"]);
 		const g = await st("coord", "task", "goal", "Bajar", "el", "tiempo");
 		expect(g.out).toMatch(/^creada #(\d+) epic \[todo\] Bajar el tiempo · coordina @coord · v1/);
@@ -3989,11 +4187,14 @@ describe("ACP tasks (v29)", () => {
 			expect([r.status, r.body.error]).toEqual([status, error]);
 		};
 		const long = `dale, aprobado. ${"x".repeat(2000)}`;
-		const ok = await post({ to: "dev2", body: long, conversationId: conv });
-
-		// Not the person's: an agent's request, its reply, a system report.
+		const ok = await post({ to: "coord", body: long, conversationId: conv });
+		// A post that did not reach the coordinator: its text is not the coordinator's
+		// to read (#295) — the same 404, whoever sent it.
+		const toOther = await post({ to: "dev2", body: "apruebo", conversationId: conv });
+		await refused(toOther.id, 404, "message-not-found");
 		const fromAgent = await call(as("coord"), "POST", "/messages", { to: "dev2", body: "¿va?" });
-		await refused(fromAgent.body.id, 409, "message-not-person");
+		await refused(fromAgent.body.id, 404, "message-not-found");
+		// Not the person's: a system report, an agent's reply.
 		const ins = db.prepare(
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, reply_to)
 			 VALUES (?, ?, 'coord', ?, 'apruebo', 'done', ?, ?, ?)`,
@@ -4018,7 +4219,7 @@ describe("ACP tasks (v29)", () => {
 				clientRequestId: "f0000000-0000-4000-8000-0000000000a2",
 			})
 		).body.id;
-		const elsewhere = await post({ to: "dev2", body: "apruebo", conversationId: conv2 });
+		const elsewhere = await post({ to: "coord", body: "apruebo", conversationId: conv2 });
 		await refused(elsewhere.id, 409, "message-other-conversation");
 		for (const bad of ["12", 1.5, {}]) await refused(bad, 400, "bad-message");
 		expect((await approve(as("coord"), ok.id, { questionId: 1 })).body.error).toBe(
@@ -4053,7 +4254,7 @@ describe("ACP tasks (v29)", () => {
 				.filter((e: { kind: string }) => e.kind === "scope-approved")
 				.map((e: { actor: string; data: unknown }) => [e.actor, e.data]);
 		// An id that is not one is never sent (it would read as «not given»).
-		expect(await cli("--message", "abc")).toMatch(/^uso:/);
+		expect(await cli("--message", "abc")).toMatch(/^st: --message espera un id/);
 		expect(await cli("--message", String(ok.id), "--question", "1")).toMatch(/^uso:/);
 		expect(await events()).toEqual([]);
 		expect(await cli("--message", String(ok.id))).toMatch(
@@ -4063,7 +4264,8 @@ describe("ACP tasks (v29)", () => {
 		expect(again.status).toBe(200);
 		expect(again.body).toMatchObject({ recorded: false, message: ok.id, question: null });
 		expect(await events()).toEqual([["coord", { message: ok.id, answer: long.slice(0, 1000) }]]);
-		// One post to several agents is one message, whichever row is named.
+		// One post to several agents is one message, whichever row is named — also
+		// another agent's row of a post that reached the coordinator too.
 		expect(rows.length).toBeGreaterThan(1);
 		expect((await approve(as("coord"), rows[0].id)).status).toBe(201);
 		expect((await approve(as("coord"), rows[1].id)).body.recorded).toBe(false);
@@ -5509,6 +5711,166 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		const res = await quick(pending);
 		expect(((await res?.json()) as { id: number } | undefined)?.id).toBe(w);
 		await settle("suelta", w);
+	});
+
+	it("#375: the slots a queued key is pinned to that run nothing — what asks for the probe; relaunched, that slot takes it", async () => {
+		const a = await newAgent("afin375", "e4000000-0000-4000-8000-000000000013", 2);
+		const claimIn = (slot: number) =>
+			call(as("afin375"), "POST", "/runner/claim", { contract: 2, slot });
+		const k1 = queue("afin375", "k");
+		// A key that never ran is pinned to no slot.
+		expect(await acp.affineIdleSlots(a)).toEqual([]);
+		expect((await claimIn(2)).body.id).toBe(k1);
+		// Running in its slot: nothing to probe.
+		const k2 = queue("afin375", "k");
+		expect(await acp.affineIdleSlots(a)).toEqual([]);
+		await settle("afin375", k1);
+		// Pinned to slot 2, which runs nothing: slot 1, free, does not take it.
+		expect(await acp.affineIdleSlots(a)).toEqual([2]);
+		expect((await claimIn(1)).status).toBe(204);
+		// Slot 2's runner (relaunched) takes it.
+		expect((await claimIn(2)).body.id).toBe(k2);
+		await settle("afin375", k2);
+		// Past a lowered cap the affinity no longer holds: nothing pinned.
+		const k3 = queue("afin375", "k");
+		await acp.setMaxConcurrency(OWNER, "afin375", 1);
+		expect(await acp.affineIdleSlots(a)).toEqual([]);
+		expect((await claimIn(1)).body.id).toBe(k3);
+		await settle("afin375", k3);
+	});
+
+	it("a release retried after its answer was lost does not take back another slot's later claim (#344)", async () => {
+		await newAgent("reintento", "e4000000-0000-4000-8000-000000000010", 2);
+		const m = queue("reintento", "r");
+		const claimIn = (slot: number) =>
+			call(as("reintento"), "POST", "/runner/claim", { contract: 2, slot });
+		const release = (attempt: unknown) =>
+			call(as("reintento"), "POST", `/runner/messages/${m}/release`, { note: "x", attempt });
+		expect((await claimIn(1)).body).toMatchObject({ id: m, attempts: 1 });
+		expect((await release(1)).status).toBe(200);
+		// The answer was lost; meanwhile slot 2 takes it and runs it.
+		expect((await claimIn(2)).body).toMatchObject({ id: m, attempts: 2, slot: 2 });
+		// Slot 1's retry of the same release.
+		expect((await release(1)).status).toBe(409);
+		const row = db.prepare("SELECT state, slot FROM agent_messages WHERE id = ?").get(m);
+		expect(row).toEqual({ state: "running", slot: 2 });
+		expect((await claimIn(1)).status).toBe(204);
+		// A release that names no claim releases nothing.
+		expect((await release(undefined)).status).toBe(400);
+		expect((await release("2")).status).toBe(400);
+		await settle("reintento", m);
+	});
+
+	it("a result re-posted after its answer was lost does not close a later run of the message (requeued, claimed by another slot) (#344)", async () => {
+		await newAgent("repost", "e4000000-0000-4000-8000-000000000012", 2);
+		const m = queue("repost", "r");
+		const claimIn = (slot: number) =>
+			call(as("repost"), "POST", "/runner/claim", { contract: 2, slot });
+		const result = (attempt: unknown) =>
+			call(as("repost"), "POST", `/runner/messages/${m}/result`, {
+				state: "uncertain",
+				note: "cut",
+				attempt,
+			});
+		expect((await claimIn(2)).body).toMatchObject({ id: m, attempts: 1 });
+		expect((await result(1)).status).toBe(200);
+		// Slot 2's answer was lost. The person requeues it; slot 2 is now past the
+		// cap, so its key goes to slot 1, which runs it.
+		expect((await call(owner, "POST", `/messages/${m}/requeue`)).status).toBe(200);
+		await acp.setMaxConcurrency(OWNER, "repost", 1);
+		expect((await claimIn(1)).body).toMatchObject({ id: m, attempts: 2, slot: 1 });
+		// Slot 2's runner posts the same result again.
+		expect((await result(1)).status).toBe(409);
+		const row = db.prepare("SELECT state, slot, attempts FROM agent_messages WHERE id = ?").get(m);
+		expect(row).toEqual({ state: "running", slot: 1, attempts: 2 });
+		// A result that names no claim settles nothing.
+		expect((await result(undefined)).status).toBe(400);
+		expect((await result(0)).status).toBe(400);
+		await settle("repost", m);
+	});
+
+	it("releases and lost-answer retries at chosen points: a message is claimed again only after its run released it, never by two slots at once (#344)", async () => {
+		const SLOTS = 3;
+		const agent = await newAgent("carrera", "e4000000-0000-4000-8000-000000000011", SLOTS);
+		const CONTEXTS = [null, "k1", "k2", "k3"];
+		const ids = Array.from({ length: 16 }, (_, i) =>
+			queue("carrera", CONTEXTS[i % CONTEXTS.length]),
+		);
+		// Deterministic: a fixed seed chooses every step, each step is awaited, and
+		// the claims sent together reach the database's one worker in the order sent.
+		let seed = 344;
+		const rnd = () => {
+			seed = (seed * 1103515245 + 12345) % 2 ** 31;
+			return seed / 2 ** 31;
+		};
+		// What each slot's runner is executing, as the runner itself knows it.
+		const running = new Map<number, { id: number; attempt: number }>();
+		// Releases whose answer was lost: the runner posts them again later.
+		const lost: Array<{ id: number; attempt: number }> = [];
+		const bad: string[] = [];
+		const events = new Map<number, string[]>();
+		const off = acp.onEvent((_o, ev) => {
+			if (ev.type !== "message" || ev.message.to_id !== "carrera") return;
+			const seen = events.get(ev.message.id) ?? [];
+			seen.push(ev.message.state);
+			events.set(ev.message.id, seen);
+		});
+		let stale = 0;
+		const holderOf = (id: number) => [...running].find(([, r]) => r.id === id)?.[0];
+		try {
+			for (let step = 0; step < 400; step++) {
+				const roll = rnd();
+				if (roll < 0.4) {
+					const idle = Array.from({ length: SLOTS }, (_, i) => i + 1).filter(
+						(k) => !running.has(k),
+					);
+					const got = await Promise.all(idle.map((k) => acp.claim(agent, k)));
+					got.forEach((m, i) => {
+						if (!m) return;
+						const other = holderOf(m.id);
+						if (other !== undefined)
+							bad.push(`#${m.id} claimed by slot ${idle[i]} while slot ${other} runs it`);
+						running.set(idle[i], { id: m.id, attempt: m.attempts });
+					});
+				} else if (roll < 0.85 && running.size) {
+					const [slot, r] = [...running][Math.floor(rnd() * running.size)];
+					const release = rnd() < 0.6;
+					if (release) {
+						const ok = await acp.release(agent, r.id, r.attempt, "x", rnd() < 0.5);
+						if (!ok) bad.push(`#${r.id}: its own release refused`);
+						if (rnd() < 0.5) lost.push(r);
+					} else await acp.settle(agent, r.id, r.attempt, { state: "done", text: "." });
+					running.delete(slot);
+				} else if (lost.length) {
+					const r = lost.splice(Math.floor(rnd() * lost.length), 1)[0];
+					const holder = holderOf(r.id);
+					if (attemptOf(r.id) > r.attempt) stale++;
+					if (await acp.release(agent, r.id, r.attempt, "x", false))
+						bad.push(
+							`#${r.id}: a retried release took it back${holder ? ` from slot ${holder}` : ""}`,
+						);
+				}
+			}
+			for (const [, r] of running)
+				await acp.settle(agent, r.id, r.attempt, { state: "done", text: "." });
+		} finally {
+			off();
+			db.prepare(
+				"UPDATE agent_messages SET state = 'done' WHERE to_id = 'carrera' AND state <> 'done'",
+			).run();
+		}
+		expect(bad).toEqual([]);
+		// Every message ran, some more than once — each time after a release.
+		for (const id of ids) {
+			const seen = (events.get(id) ?? []).filter((s) => s === "running" || s === "pending");
+			expect(seen[0]).toBe("running");
+			for (let i = 1; i < seen.length; i++) expect(seen[i]).not.toBe(seen[i - 1]);
+		}
+		expect([...events.values()].some((s) => s.filter((x) => x === "running").length > 1)).toBe(
+			true,
+		);
+		// The case that matters happened: a retry reached a message claimed again since.
+		expect(stale).toBeGreaterThan(0);
 	});
 
 	it("a slot that moves to another key hands the one it held to a slot that waits (affinity)", async () => {

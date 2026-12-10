@@ -33,6 +33,7 @@ import {
 	BudgetError,
 	ClientIdConflictError,
 	CONTEXT_RE,
+	ConversationArchivedError,
 	effortOf,
 	MAX_SLOTS,
 	type MessageRow,
@@ -89,6 +90,8 @@ import { logger } from "../logger.js";
 import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+/** The claim a runner's result or release names: the `attempts` that claim returned (#344). */
+const isAttempt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1;
 /** How long an idle runner's claim waits for work (below the runner's 30 s API timeout). */
 const CLAIM_WAIT_MS = 20_000;
 /**
@@ -526,19 +529,20 @@ export function buildAcpRouter(
 				if (typeof work !== "string" || !CONTEXT_RE.test(work))
 					return void res.status(400).json({ error: "bad-work-id" });
 				const w = await works.get(owner, work);
-				if (!w) return void res.status(404).json({ error: "work-not-found", work });
+				// To an agent, a work outside its project is the same 404 as a missing
+				// one, before anything about it is told (#295) — as a task is.
+				if (
+					!w ||
+					(c.kind === "agent" && (w.project_id === null || w.project_id !== c.agent.project_id))
+				)
+					return void res.status(404).json({ error: "work-not-found", work });
 				if (w.agent_id !== target.agent_id)
 					return void res.status(409).json({ error: "work-not-yours", work, agent: target.name });
 				if (w.state !== "active")
 					return void res.status(409).json({ error: "work-not-active", work, state: w.state });
-				// The work's project, and the recipient still in it: an agent that moved
-				// to another project no longer takes work delegated from the old one.
-				if (
-					c.kind === "agent" &&
-					(w.project_id === null ||
-						w.project_id !== c.agent.project_id ||
-						w.project_id !== target.project_id)
-				)
+				// The recipient still in the work's project: an agent that moved to
+				// another project no longer takes work delegated from the old one.
+				if (c.kind === "agent" && w.project_id !== target.project_id)
 					return void res.status(403).json({ error: "work-other-project", work });
 				context = work;
 			}
@@ -635,9 +639,18 @@ export function buildAcpRouter(
 						notice: notice === true,
 					})
 					.catch((err: unknown) => {
-						if (err instanceof ClientIdConflictError || err instanceof BudgetError) return err;
+						if (
+							err instanceof ClientIdConflictError ||
+							err instanceof BudgetError ||
+							err instanceof ConversationArchivedError
+						)
+							return err;
 						throw err;
 					});
+				// Archived after the read above (#347): the first INSERT is refused, and
+				// a later one cannot be — the first row holds the topic (`message-active`).
+				if (r instanceof ConversationArchivedError)
+					return void res.status(409).json({ error: "conversation-archived" });
 				if (r instanceof ClientIdConflictError)
 					return void res.status(409).json({ error: "client-id-reused", id: r.existingId });
 				if (r instanceof BudgetError) {
@@ -699,9 +712,12 @@ export function buildAcpRouter(
 			)
 				return void res.status(403).json({ error: "work-other-project", agent: target.name });
 			let origin: string | null = null;
-			if (c.kind === "agent")
-				origin = (await acp.runningIn(c.agent, c.key))?.conversation_id ?? null;
-			else if (conversationId !== undefined && conversationId !== null) {
+			if (c.kind === "agent") {
+				const running = await acp.runningIn(c.agent, c.key);
+				// The credential is that run: none ⇒ it acts for nobody (#295).
+				if (!running) return void res.status(409).json({ error: "execution-ended" });
+				origin = running.conversation_id;
+			} else if (conversationId !== undefined && conversationId !== null) {
 				const conv =
 					typeof conversationId === "string"
 						? await conversations.get(owner, conversationId)
@@ -731,24 +747,26 @@ export function buildAcpRouter(
 
 	// POST /works/:id/close | /works/:id/clean — the person, or an agent of the
 	// work's project (a project there must be).
+	// An agent acts only from within a run of its session (#295), and a work
+	// outside its project is the same 404 as a missing one.
 	const ownWork = async (req: Request, res: Response) => {
 		const c = caller(res);
+		if (c.kind === "agent" && !(await acp.runningIn(c.agent, c.key))) {
+			res.status(409).json({ error: "execution-ended" });
+			return null;
+		}
 		const w = await works.get(ownerOf(c), String(req.params.id));
-		if (!w) {
-			res.status(404).json({ error: "work-not-found" });
-			return null;
-		}
-		const agent = (await acp.list(w.owner_user_id)).find((a) => a.agent_id === w.agent_id);
-		if (!agent) {
-			res.status(404).json({ error: "work-not-found" });
-			return null;
-		}
+		const agent = w && (await acp.list(w.owner_user_id)).find((a) => a.agent_id === w.agent_id);
 		if (
-			c.kind === "agent" &&
-			(w.project_id === null ||
-				w.project_id !== c.agent.project_id ||
-				w.project_id !== agent.project_id)
+			!w ||
+			!agent ||
+			(c.kind === "agent" && (w.project_id === null || w.project_id !== c.agent.project_id))
 		) {
+			res.status(404).json({ error: "work-not-found" });
+			return null;
+		}
+		// Its agent moved to another project: the old one no longer acts on it.
+		if (c.kind === "agent" && w.project_id !== agent.project_id) {
 			res.status(403).json({ error: "work-other-project" });
 			return null;
 		}
@@ -827,6 +845,12 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const c = caller(res);
 			res.setHeader("Cache-Control", "no-store");
+			// An agent's session credential writes only while a message of that
+			// session runs: the credential IS that execution, and a process that
+			// outlived its message (a server it left) acts for nobody (#295) — as
+			// `st send`, waits and secrets. Reading the board is not acting.
+			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
+				return void res.status(409).json({ error: "execution-ended" });
 			try {
 				await fn(ownerOf(c), actorOf(c), req, res);
 			} catch (err) {
@@ -935,6 +959,7 @@ export function buildAcpRouter(
 					wait: waitView(w.wait),
 					waitExisting: w.existing,
 					waitDelivers: w.delivers,
+					waitMode: w.mode,
 				});
 			} catch (err) {
 				if (!(err instanceof WaitError)) throw err;
@@ -953,9 +978,12 @@ export function buildAcpRouter(
 			const running = await acp.runningIn(actor.agent, actor.key);
 			if (!running) return void res.status(409).json({ error: "execution-ended" });
 			const r = await waits.declare(actor.agent, running, req.body ?? {});
-			res
-				.status(r.existing ? 200 : 201)
-				.json({ ...waitView(r.wait), existing: r.existing, delivers: r.delivers });
+			res.status(r.existing ? 200 : 201).json({
+				...waitView(r.wait),
+				existing: r.existing,
+				delivers: r.delivers,
+				projectMode: r.mode,
+			});
 		}),
 	);
 	// GET /waits — the agent's own waits, newest first.
@@ -963,7 +991,14 @@ export function buildAcpRouter(
 		"/waits",
 		taskRoute(async (_owner, actor, _req, res) => {
 			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
-			res.json((await waits.ofAgent(actor.agent)).map(waitView));
+			res.json(
+				(await waits.ofAgent(actor.agent)).map((w) => ({
+					...waitView(w),
+					...(w.state === "open"
+						? { projectMode: w.project_mode, projectUnreadable: w.project_unreadable }
+						: {}),
+				})),
+			);
 		}),
 	);
 	// POST /waits/:id/cancel — its agent, or the person (the only thing the person does to a wait).
@@ -1465,7 +1500,19 @@ export function buildAcpRouter(
 			res.json(await waits.setAutomation(owner, req.params.pid, req.body));
 		}),
 	);
+	// POST /projects/:pid/automation/probe — «Probar acceso» (#335): the diagnosis, now.
+	router.post(
+		"/projects/:pid/automation/probe",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await waits.probeAccess(owner, req.params.pid));
+		}),
+	);
 
+	// The project's GitHub token changed: what it can read is tested again (#335).
+	const tokenChanged = (owner: string, pid: string | undefined, name: unknown) => {
+		if (name === "ST_GITHUB_TOKEN" && pid) waits.refreshAccess(owner, pid);
+	};
 	router.get(
 		"/projects/:pid/secrets",
 		secretRoute(async (owner, req, res) => {
@@ -1476,12 +1523,14 @@ export function buildAcpRouter(
 		"/projects/:pid/secrets",
 		secretRoute(async (owner, req, res) => {
 			res.status(201).json(await secrets.create(owner, req.params.pid, req.body));
+			tokenChanged(owner, req.params.pid, (req.body as { name?: unknown } | null)?.name);
 		}),
 	);
 	router.put(
 		"/projects/:pid/secrets/:name",
 		secretRoute(async (owner, req, res) => {
 			res.json(await secrets.replace(owner, req.params.pid, req.params.name, req.body));
+			tokenChanged(owner, req.params.pid, req.params.name);
 		}),
 	);
 	router.delete(
@@ -1489,6 +1538,7 @@ export function buildAcpRouter(
 		secretRoute(async (owner, req, res) => {
 			await secrets.remove(owner, req.params.pid, req.params.name);
 			res.status(204).end();
+			tokenChanged(owner, req.params.pid, req.params.name);
 		}),
 	);
 
@@ -2433,6 +2483,8 @@ export function buildAcpRouter(
 			if (!agent) return;
 			const slot = slotOf(req);
 			if (slot === null) return void res.status(400).json({ error: "bad-slot" });
+			// The slot's runner is alive and asking: no probe on its behalf (#375).
+			res.once("close", acp.claimInFlight(agent, slot));
 			// `context`: the slot holds that work's session open (processes the
 			// agent left running there) and can take only its messages.
 			const only = (req.body as { context?: unknown } | undefined)?.context;
@@ -2558,10 +2610,15 @@ export function buildAcpRouter(
 				stopReason?: string | null;
 				note?: string | null;
 				usage?: unknown;
+				attempt?: unknown;
 			};
 			if (s.state !== "done" && s.state !== "failed" && s.state !== "uncertain")
 				return void res.status(400).json({ error: "bad-state" });
-			const msg = await acp.settle(agent, Number(req.params.id), { ...s, state: s.state });
+			if (!isAttempt(s.attempt)) return void res.status(400).json({ error: "bad-attempt" });
+			const msg = await acp.settle(agent, Number(req.params.id), s.attempt, {
+				...s,
+				state: s.state,
+			});
 			msg ? res.json(msg) : res.status(409).json({ error: "not-running" });
 		}),
 	);
@@ -2571,10 +2628,16 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			const { note, open } = (req.body ?? {}) as { note?: unknown; open?: unknown };
+			const { note, open, attempt } = (req.body ?? {}) as {
+				note?: unknown;
+				open?: unknown;
+				attempt?: unknown;
+			};
+			if (!isAttempt(attempt)) return void res.status(400).json({ error: "bad-attempt" });
 			const msg = await acp.release(
 				agent,
 				Number(req.params.id),
+				attempt,
 				// The runner's note may carry the adapter's error text (#892).
 				(await redactorFor(agent.owner_user_id))(String(note ?? "released")),
 				open === true,
@@ -2590,7 +2653,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			acp.setModelApplied(agent, req.body);
+			await acp.setModelApplied(agent, req.body);
 			res.status(204).end();
 		}),
 	);
@@ -2601,7 +2664,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			acp.setSkillsApplied(agent, req.body);
+			await acp.setSkillsApplied(agent, req.body);
 			res.status(204).end();
 		}),
 	);
@@ -2612,7 +2675,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			acp.setEffortApplied(agent, req.body);
+			await acp.setEffortApplied(agent, req.body);
 			res.status(204).end();
 		}),
 	);

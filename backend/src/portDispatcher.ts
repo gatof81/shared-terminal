@@ -32,7 +32,12 @@
  * Logged once at startup so the unset case is visible.
  */
 
-import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
+import type {
+	ClientRequest,
+	IncomingHttpHeaders,
+	IncomingMessage,
+	ServerResponse,
+} from "node:http";
 import type { Duplex } from "node:stream";
 import httpProxy from "http-proxy";
 import { AUTH_COOKIE_NAME, isAllowedWsOrigin, verifyJwt } from "./auth.js";
@@ -239,6 +244,27 @@ export function stripAuthCookie(cookieHeader: string | undefined): string | unde
 			return name !== AUTH_COOKIE_NAME;
 		});
 	return kept.length > 0 ? kept.join("; ") : undefined;
+}
+
+/**
+ * Drop every `Set-Cookie` of the app's auth cookie from a proxied answer,
+ * whatever its Domain/Path. A container app on `p<port>-<sid>.<base>` can
+ * set a cookie on the shared parent domain (`COOKIE_DOMAIN`): one named
+ * `st_token` would log the owner out or fix them into another account's
+ * session. It cannot mint a valid JWT, so this is a nuisance, not a
+ * takeover. Not covered: the proxied page's own JS writing `document.cookie`
+ * (docs/SECURITY.md → port dispatcher, accepted residual risk).
+ */
+export function stripAuthSetCookie(headers: IncomingHttpHeaders): void {
+	const all = headers["set-cookie"];
+	if (!all) return;
+	const kept = all.filter((c) => {
+		const pair = c.split(";", 1)[0] ?? "";
+		const eq = pair.indexOf("=");
+		return (eq === -1 ? pair : pair.slice(0, eq)).trim() !== AUTH_COOKIE_NAME;
+	});
+	if (kept.length > 0) headers["set-cookie"] = kept;
+	else delete headers["set-cookie"];
 }
 
 /**
@@ -580,7 +606,18 @@ function buildProxy(): httpProxy {
 		followRedirects: false,
 	} as Parameters<typeof httpProxy.createProxyServer>[0] & { followRedirects: boolean });
 	proxy.on("error", handleProxyError);
-	proxy.on("proxyRes", handleProxyRes);
+	proxy.on("proxyRes", (proxyRes) => {
+		stripAuthSetCookie(proxyRes.headers);
+		handleProxyRes(proxyRes);
+	});
+	// The WS path writes the upstream's answer (101, or any other status)
+	// straight to the socket from its own `upgrade` / `response` listeners,
+	// with no `proxyRes` event. Ours are added here, while `proxyReqWs` is
+	// being emitted — before http-proxy adds its own — so they run first.
+	proxy.on("proxyReqWs", (proxyReq) => {
+		proxyReq.on("response", (res) => stripAuthSetCookie(res.headers));
+		proxyReq.on("upgrade", (res) => stripAuthSetCookie(res.headers));
+	});
 	// `proxyReq` event is `(proxyReq, req, res, options)` — we only need the
 	// request (to hook its timeout) and the client response (to terminate).
 	proxy.on("proxyReq", (proxyReq, _req, res) => handleProxyReqTimeout(proxyReq, res));

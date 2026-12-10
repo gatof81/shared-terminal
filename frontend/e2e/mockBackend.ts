@@ -150,6 +150,7 @@ export interface MockWait {
 export interface MockAutomation {
 	automation: "off" | "observe" | "active";
 	repo: string | null;
+	deploy: { source: "server" | "github" | null; env: string | null };
 	read: {
 		state: "ok" | "unreadable" | "retrying" | null;
 		reason: string | null;
@@ -1153,6 +1154,7 @@ export class MockBackend {
 		this.automation.set(PROJECT_IDS.hz, {
 			automation: "observe",
 			repo: "gatof81/shared-terminal",
+			deploy: { source: null, env: null },
 			read: { state: "ok", reason: null, since: null, lastReadAt: iso(1770) },
 		});
 		const sha = (c: string) => c.repeat(40);
@@ -1387,11 +1389,39 @@ export class MockBackend {
 		w.deliveredMessageId = m.id;
 	}
 
+	/**
+	 * #335: each project's access diagnosis as the backend keeps it. Absent with a
+	 * repo = every capability available, tested at 17:50 (the common case).
+	 */
+	access = new Map<string, Record<string, unknown>>();
+	/** «Probar acceso»: its answer is held until this resolves (the «Probando…» state). */
+	probeGate: Promise<void> | null = null;
+	/** «Probar acceso» reaches no GitHub: the last result stays, `failedAt` is now. */
+	probeUnreachable = false;
+	/** What the next «Probar acceso» finds (the items); null = the same as before. */
+	probeItems: Array<Record<string, unknown>> | null = null;
+
+	accessOf(pid: string): Record<string, unknown> | undefined {
+		const known = this.access.get(pid);
+		if (known) return known;
+		if (!this.automation.get(pid)?.repo) return undefined;
+		return {
+			projectId: pid,
+			testedAt: iso(1750),
+			items: ["repo", "pulls", "actions", "checks", "statuses", "protection", "deployments"].map(
+				(key) => ({ key, state: key === "deployments" ? "not-configured" : "available" }),
+			),
+			failedAt: null,
+			testing: false,
+		};
+	}
+
 	/** The automation page of `pid`, as GET /acp/projects/:pid/automation answers it. */
 	automationPage(pid: string): Record<string, unknown> {
 		const a = this.automation.get(pid) ?? {
 			automation: "off",
 			repo: null,
+			deploy: { source: null, env: null },
 			read: { state: null, reason: null, since: null, lastReadAt: null },
 		};
 		const mine = this.waits.filter((w) => w.projectId === pid).sort((x, y) => y.id - x.id);
@@ -1399,6 +1429,7 @@ export class MockBackend {
 			projectId: pid,
 			...a,
 			...this.automationSummary(),
+			access: this.accessOf(pid),
 			open: mine.filter((w) => w.state === "open"),
 			log: mine.filter((w) => w.state !== "open" && w.delivery !== "delivered"),
 			nextBefore: null,
@@ -3180,6 +3211,31 @@ export class MockBackend {
 			}
 			return true;
 		}
+		const probe = /^\/acp\/projects\/([^/]+)\/automation\/probe$/.exec(path);
+		if (probe && method === "POST") {
+			const pid = decodeURIComponent(probe[1]!);
+			const before = this.accessOf(pid) ?? {
+				projectId: pid,
+				testedAt: null,
+				items: [],
+				failedAt: null,
+			};
+			this.pushAcp({ type: "automation-access", ...before, testing: true });
+			if (this.probeGate) await this.probeGate;
+			const next = this.probeUnreachable
+				? { ...before, failedAt: iso(1815), testing: false }
+				: {
+						...before,
+						testedAt: iso(1810),
+						items: this.probeItems ?? before.items,
+						failedAt: null,
+						testing: false,
+					};
+			this.access.set(pid, next);
+			this.pushAcp({ type: "automation-access", ...next });
+			await json(200, next);
+			return true;
+		}
 		const m = /^\/acp\/projects\/([^/]+)\/automation$/.exec(path);
 		if (!m) return false;
 		const pid = decodeURIComponent(m[1]!);
@@ -3218,10 +3274,19 @@ export class MockBackend {
 	 * cancels the project's open waits by trigger, each announced with its
 	 * `wait` frame, and then the `automation` frame.
 	 */
-	setAutomation(pid: string, b: { automation?: string; repo?: string | null }): void {
+	setAutomation(
+		pid: string,
+		b: {
+			automation?: string;
+			repo?: string | null;
+			deploySource?: "server" | "github" | null;
+			deployEnv?: string;
+		},
+	): void {
 		const was = this.automation.get(pid) ?? {
 			automation: "off" as const,
 			repo: null,
+			deploy: { source: null, env: null },
 			read: { state: null, reason: null, since: null, lastReadAt: null },
 		};
 		const next: MockAutomation = { ...was, read: { ...was.read } };
@@ -3231,6 +3296,19 @@ export class MockBackend {
 			next.read = { state: null, reason: null, since: null, lastReadAt: null };
 			for (const w of this.waits.filter((x) => x.projectId === pid && x.state === "open"))
 				this.cancelWait(w, "repo-changed");
+		}
+		if (b.deploySource !== undefined) {
+			const deploy = {
+				source: b.deploySource,
+				env: b.deploySource === "github" ? (b.deployEnv ?? null) : null,
+			};
+			// As the v49 trigger: another source or environment cancels the open deploy waits.
+			if (deploy.source !== was.deploy.source || deploy.env !== was.deploy.env)
+				for (const w of this.waits.filter(
+					(x) => x.projectId === pid && x.state === "open" && x.kind === "deploy",
+				))
+					this.cancelWait(w, "deploy-source-changed");
+			next.deploy = deploy;
 		}
 		this.automation.set(pid, next);
 		this.pushAcp({ type: "automation", projectId: pid, ...next });

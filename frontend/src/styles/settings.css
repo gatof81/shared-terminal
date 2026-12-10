@@ -177,6 +177,54 @@ p.pset-help {
   height: auto;
   font-size: var(--fs-s, 0.875rem);
 }
+/* Acceso a GitHub (#335): summary + «Probar acceso», then name · dot + word per row. */
+.pset-auto-access {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0 0 1rem;
+}
+.pset-auto-access-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+}
+.pset-auto-access-head .chip,
+.pset-auto-access-line .chip {
+  white-space: normal;
+  height: auto;
+  font-size: var(--fs-s, 0.875rem);
+}
+.pset-auto-access-list {
+  list-style: none;
+  margin: 0.375rem 0 0;
+  padding: 0;
+}
+.pset-auto-access-row {
+  padding: 0.375rem 0;
+  border-bottom: 1px solid var(--c-border);
+}
+.pset-auto-access-row:first-child {
+  border-top: 1px solid var(--c-border);
+}
+.pset-auto-access-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.125rem 0.75rem;
+}
+.pset-auto-access-row > .pset-help {
+  margin: 4px 0 0;
+}
+.pset-auto-access-fold > summary {
+  margin-top: 0.375rem;
+  cursor: pointer;
+  color: var(--c-muted);
+  font-size: var(--fs-s, 0.875rem);
+}
 .pset-auto-modes {
   margin: 0 0 1rem;
   padding: 0;
@@ -198,8 +246,20 @@ p.pset-help {
   border-top: 1px solid var(--c-border);
 }
 .pset-auto-mode input {
-  margin-top: 0.25rem;
+  /* A fixed box (not the UA's margins): what hangs under a row indents to its text by the same sum. */
+  width: 1rem;
+  height: 1rem;
+  margin: 0.25rem 0 0;
   flex: none;
+}
+/* Under a row (#338: «Environment: production · Cambiar»): from its text's left edge —
+   the row's padding + the radio + the gap of .pset-auto-mode. */
+.pset-auto-mode-extra {
+  padding-left: calc(0.25rem + 1rem + 0.625rem);
+  margin-top: 4px;
+}
+.pset-auto-mode-extra:empty {
+  display: none;
 }
 .pset-auto-mode input:focus-visible {
   outline: 2px solid var(--c-accent);
@@ -311,6 +371,18 @@ p.pset-help {
   .pset-form-actions .btn,
   .pset-add-row .btn {
     min-height: 44px;
+  }
+  /* Acceso a GitHub: the button on its own line; each row's state under its name. */
+  .pset-auto-access-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .pset-auto-access-head .btn {
+    min-height: 44px;
+  }
+  .pset-auto-access-line {
+    flex-direction: column;
+    align-items: flex-start;
   }
   /* A wait on a phone (#328): what is waited for and its [Tarea ›][⋯] on the
      first line, then the state and who/where, each the row's whole width. The

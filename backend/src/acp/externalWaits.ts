@@ -72,6 +72,12 @@ export interface WaitConfig {
 	ttlMs: number;
 	/** The commit this backend was built from (`ST_BUILD_SHA`, baked into the image); null = unknown. */
 	buildSha: string | null;
+	/**
+	 * Automatic access diagnoses (#335: after a change, on the first read).
+	 * `ACP_ACCESS_PROBE=off` turns only those off (the test suite: no request to
+	 * GitHub nobody asked for); «Probar acceso» always runs.
+	 */
+	accessProbe: boolean;
 }
 export function waitConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WaitConfig {
 	const ms = (name: string, dflt: number) => {
@@ -88,6 +94,7 @@ export function waitConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WaitCon
 		pollMs: ms("ACP_WAIT_POLL_MS", 60_000),
 		ttlMs: ms("ACP_WAIT_TTL_MS", 24 * 3600_000),
 		buildSha: buildShaFromEnv(env),
+		accessProbe: (env.ACP_ACCESS_PROBE ?? "").trim() !== "off",
 	};
 }
 
@@ -114,7 +121,8 @@ export type HeldDetail =
 	| "agent-left"
 	| "task-done"
 	| "session-ended"
-	| "no-assignee";
+	| "no-assignee"
+	| "topic-archived";
 /** Delivered results that failed in a row, to one task for one reference, before the next is held (§8). */
 export const LOOP_FAILURES = 3;
 /**
@@ -153,7 +161,7 @@ export interface WaitRow {
 	/**
 	 * Why it was cancelled (typed): task-done, work-closed, project-archived,
 	 * repo-changed, agent-left-project, agent-deleted, cancelled-by-agent,
-	 * cancelled-by-owner.
+	 * cancelled-by-owner, deploy-source-changed, deploy-not-configured (v49).
 	 */
 	reason: string | null;
 	declared_sha: string | null;
@@ -186,9 +194,28 @@ interface ProjectRow {
 	read_reason: ReadReason | null;
 	read_at: string | null;
 	last_read_at: string | null;
+	deploy_source: DeploySource | null;
+	deploy_env: string | null;
 }
 const PROJECT_COLS =
-	"project_id, owner_user_id, repo, automation, read_state, read_reason, read_at, last_read_at";
+	"project_id, owner_user_id, repo, automation, read_state, read_reason, read_at, last_read_at, deploy_source, deploy_env";
+
+/**
+ * How a project verifies `st wait deploy <sha>` (#338, v49), chosen by the
+ * person: `server` = THIS backend runs it (`ST_BUILD_SHA`); `github` = the
+ * latest successful deployment of `deploy_env`. NULL = not configured: a
+ * deploy wait is refused, never left open with no way to be met.
+ */
+export type DeploySource = "server" | "github";
+/** A GitHub environment name as the person types it: one line, 1–64 characters. */
+const DEPLOY_ENV_RE = /^[^\p{C}]{1,64}$/u;
+/** `read_error` of a github deploy wait whose deployments the token cannot read. */
+export const DEPLOY_UNREADABLE = "deploy-unreadable";
+/** Deployments of the environment looked at, newest first, for the latest successful one. */
+const DEPLOYS_SCANNED = 10;
+
+/** A project's mode as an agent is told it: its automation, or `stopped` when active but the server-wide stop is on. */
+export type ProjectMode = Automation | "stopped";
 
 export class WaitError extends Error {
 	constructor(
@@ -214,6 +241,7 @@ export function waitView(w: WaitRow) {
 		failed?: unknown[];
 		failedCount?: number;
 		total?: number;
+		hiddenFailure?: boolean;
 	} | null;
 	return {
 		id: w.id,
@@ -236,8 +264,10 @@ export function waitView(w: WaitRow) {
 		outcomeSha: w.outcome_sha,
 		outcomeAt: w.outcome_at,
 		// The list keeps at most 10 (CHECKS_MAX); `failedCount` is the real number.
-		failed:
-			typeof result?.failedCount === "number"
+		// A check this token cannot see failed: how many is not known.
+		failed: result?.hiddenFailure
+			? null
+			: typeof result?.failedCount === "number"
 				? result.failedCount
 				: Array.isArray(result?.failed)
 					? result.failed.length
@@ -263,6 +293,7 @@ function projectView(p: ProjectRow) {
 		projectId: p.project_id,
 		automation: p.automation,
 		repo: p.repo,
+		deploy: { source: p.deploy_source, env: p.deploy_env },
 		read: {
 			state: p.read_state,
 			reason: p.read_reason,
@@ -362,6 +393,8 @@ export class ExternalWaits {
 	constructor(
 		private readonly acp: AcpAgents,
 		private readonly config: WaitConfig = waitConfigFromEnv(),
+		// Resolved at call time: tests stub the global for GitHub's host only.
+		private readonly fetchFn: Fetch = (...a) => fetch(...a),
 	) {}
 
 	/**
@@ -375,7 +408,7 @@ export class ExternalWaits {
 		msg: MessageRow,
 		body: { kind?: unknown; ref?: unknown },
 		taskId: number | null = msg.task_id,
-	): Promise<{ wait: WaitRow; existing: boolean; delivers: boolean }> {
+	): Promise<{ wait: WaitRow; existing: boolean; delivers: boolean; mode: ProjectMode | null }> {
 		const kind = body.kind as WaitKind;
 		if (!WAIT_KINDS.includes(kind))
 			throw new WaitError(400, "bad-wait-kind", { allowed: WAIT_KINDS });
@@ -384,6 +417,10 @@ export class ExternalWaits {
 			.toLowerCase();
 		if (kind === "task-deps" || !REF_RE[kind].test(ref))
 			throw new WaitError(400, "bad-wait-ref", { kind });
+		if (kind === "deploy") await this.deployDeclarable(agent);
+		// A kind the project's last diagnosis says its token cannot read (#335): refused now.
+		const blocked = agent.project_id ? blockedBy(kind, access.get(agent.project_id)) : null;
+		if (blocked) throw accessRefusal(kind, ref, blocked);
 		const root = msg.root_id ?? msg.id;
 		const r = await dbQuery<WaitRow>(
 			`INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id, kind, ref, expires_at)
@@ -415,7 +452,7 @@ export class ExternalWaits {
 				`[waits] @${made.agent} declared #${made.id} ${kind} ${ref} (project ${made.project_id})`,
 			);
 			publishWait(this.acp, made);
-			return { wait: made, existing: false, delivers: await this.delivers(made.project_id) };
+			return { wait: made, existing: false, ...(await this.delivers(made.project_id)) };
 		}
 		// Why not: the same wait already open, or which condition failed.
 		const same = await dbQuery<WaitRow>(
@@ -427,7 +464,7 @@ export class ExternalWaits {
 			return {
 				wait: same.results[0],
 				existing: true,
-				delivers: await this.delivers(same.results[0].project_id),
+				...(await this.delivers(same.results[0].project_id)),
 			};
 		const why = await dbQuery<{
 			project_id: string | null;
@@ -455,16 +492,171 @@ export class ExternalWaits {
 	}
 
 	/**
+	 * A deploy wait only where it can be met (#338): the agent's project has a
+	 * deploy source, and with `github` the token can read the environment's
+	 * deployments — a 401/403 there is refused now, naming the permission,
+	 * rather than an open wait no read will ever close. A network error or no
+	 * token yet does not refuse: the reader reports those on the project.
+	 */
+	private async deployDeclarable(agent: AgentRow): Promise<void> {
+		const r = await dbQuery<ProjectRow>(
+			`SELECT ${PROJECT_COLS.split(", ")
+				.map((c) => `p.${c}`)
+				.join(", ")}
+			 FROM acp_agents a JOIN projects p ON p.project_id = a.project_id AND p.owner_user_id = a.owner_user_id
+			 WHERE a.agent_id = ? AND p.archived_at IS NULL`,
+			[agent.agent_id],
+		);
+		const p = r.results[0];
+		if (!p) return; // the INSERT's diagnosis says no-project
+		if (!p.deploy_source)
+			throw new WaitError(409, "deploy-not-configured", {
+				message:
+					"este proyecto no tiene configurado cómo verificar un deploy; usá st wait run <id> o pedile al owner que lo configure (Ajustes › Automatización)",
+			});
+		if (p.deploy_source !== "github" || !p.repo || !p.deploy_env) return;
+		const token = await new ProjectSecrets().reserved(
+			p.owner_user_id,
+			p.project_id,
+			"ST_GITHUB_TOKEN",
+		);
+		if (!token) return;
+		const gh = new GitHubReader(
+			this.config.githubApiUrl,
+			token,
+			p.repo,
+			this.fetchFn,
+			new Map(),
+			{ remaining: null, resetAt: 0 },
+			p.project_id,
+		);
+		try {
+			await gh.rest(`deployments?environment=${encodeURIComponent(p.deploy_env)}&per_page=1`);
+		} catch (err) {
+			if (err instanceof RejectedError)
+				throw new WaitError(409, "deploy-permission", {
+					missing: "Deployments: read",
+					message:
+						"el token del proyecto no puede leer los deployments de este repositorio: falta el permiso Deployments (lectura)",
+				});
+			logger.warn(`[waits] deploy declare check: ${(err as Error).message}`);
+		}
+	}
+
+	/**
+	 * The project's access diagnosis (#335) as memory has it. With a repo and
+	 * none yet (a boot, a new project), the first read starts one: its frame
+	 * brings the result.
+	 */
+	async access(ownerUserId: string, projectId: string): Promise<ProjectAccess> {
+		const known = access.get(projectId);
+		if (known) return { ...known, testing: probing.has(projectId) };
+		const p = await this.ownedProject(ownerUserId, projectId);
+		const start = Boolean(p?.repo) && this.config.accessProbe;
+		if (start) void this.probeAccess(ownerUserId, projectId).catch(() => undefined);
+		return { ...untested(projectId), testing: start };
+	}
+
+	private async ownedProject(ownerUserId: string, projectId: string): Promise<ProjectRow | null> {
+		const r = await dbQuery<ProjectRow>(
+			`SELECT ${PROJECT_COLS} FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL`,
+			[projectId, ownerUserId],
+		);
+		return r.results[0] ?? null;
+	}
+
+	/**
+	 * Tests the project's access now (one at a time per project; a second call
+	 * joins the first). A complete answer replaces the items and closes the open
+	 * waits whose kind it makes unreadable (`access-unavailable`, with frames); no
+	 * answer at all from GitHub keeps the previous items and records `failedAt`.
+	 * Each change is a `{type: "automation-access"}` frame.
+	 */
+	probeAccess(ownerUserId: string, projectId: string): Promise<ProjectAccess> {
+		const running = probing.get(projectId);
+		if (running) return running;
+		const run = (async () => {
+			const p = await this.ownedProject(ownerUserId, projectId);
+			if (!p) throw new WaitError(404, "project-not-found");
+			const before = access.get(projectId) ?? untested(projectId);
+			this.acp.emit(ownerUserId, { type: "automation-access", ...before, testing: true });
+			const token = p.repo
+				? await new ProjectSecrets().reserved(ownerUserId, projectId, "ST_GITHUB_TOKEN")
+				: null;
+			const { items, reached } = await diagnose(p, token, this.config, this.fetchFn);
+			const now = new Date().toISOString();
+			const next: ProjectAccess = reached
+				? { projectId, testedAt: now, items, failedAt: null, testing: false }
+				: { ...before, failedAt: now, testing: false };
+			access.set(projectId, next);
+			if (reached) await this.closeBlocked(p, next);
+			logger.info(
+				`[waits] project ${projectId} access ${reached ? items.map((i) => `${i.key}=${i.state}`).join(" ") : "not reached"}`,
+			);
+			this.acp.emit(ownerUserId, { type: "automation-access", ...next });
+			return next;
+		})().finally(() => probing.delete(projectId));
+		probing.set(projectId, run);
+		return run;
+	}
+
+	/** Fire-and-forget after a change that can alter access (token, repo, deploy source, `active`). */
+	refreshAccess(ownerUserId: string, projectId: string): void {
+		if (!this.config.accessProbe) return;
+		void this.probeAccess(ownerUserId, projectId).catch((err: Error) =>
+			logger.warn(`[waits] access probe of ${projectId} failed: ${err.message}`),
+		);
+	}
+
+	/**
+	 * Open waits of a kind the diagnosis makes unreadable: closed `met` with
+	 * outcome `not-found` (for the API, a resource this token cannot see is
+	 * that — the CHECK admits it, no table rebuild) and `outcome_json.error =
+	 * access-unavailable`, by the normal closing statement — so where the
+	 * result goes is decided as for any other (CLOSING: delivered in an
+	 * active project, suppressed or stopped otherwise) and the reader's
+	 * delivery pass wakes the agent that declared it with what to do. Never
+	 * cancelled in silence, never left open for ever.
+	 */
+	private async closeBlocked(p: ProjectRow, a: ProjectAccess): Promise<void> {
+		const kinds = blockedKinds(a);
+		if (!kinds.length) return;
+		await closingWaits(this.acp, { projectId: p.project_id }, async () => {
+			for (const kind of kinds) {
+				const it = blockedBy(kind, a) as AccessItem;
+				await dbQuery(
+					`UPDATE external_waits SET state = 'met', outcome = 'not-found', outcome_at = ${NOW}, closed_at = ${NOW},
+						outcome_json = json_object('error', 'access-unavailable', 'capability', ?, 'state', ?, 'missing', ?),
+						delivery = ${CLOSING.delivery}, delivery_note = ${CLOSING.note}
+					 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open
+						WHERE state = 'open' AND project_id = ?)
+					 AND kind = ?`,
+					[it.key, it.state, it.permission ?? null, p.project_id, kind],
+				);
+			}
+		});
+	}
+
+	/**
 	 * Whether a result of this project would reach the agent now: only an
 	 * `active` project (5C; refused in 5B). `st wait` says it in so many words,
 	 * so an agent never sits waiting for a notice that will not come.
 	 */
-	private async delivers(projectId: string): Promise<boolean> {
+	private async delivers(
+		projectId: string,
+	): Promise<{ delivers: boolean; mode: ProjectMode | null }> {
 		const r = await dbQuery<{ automation: Automation; stopped: number }>(
 			`SELECT automation, ${WAIT_STOPPED_SQL} AS stopped FROM projects WHERE project_id = ?`,
 			[projectId],
 		);
-		return r.results[0]?.automation === "active" && !r.results[0].stopped;
+		const x = r.results[0];
+		// The mode as the agent is told it (#377): active under the server-wide stop is `stopped`.
+		const mode: ProjectMode | null = !x
+			? null
+			: x.automation === "active" && x.stopped
+				? "stopped"
+				: x.automation;
+		return { delivers: mode === "active", mode };
 	}
 
 	/** An open wait cancelled by its agent or by the person (never anyone else's: the same 404). */
@@ -497,13 +689,36 @@ export class ExternalWaits {
 	}
 
 	/** An agent's waits, newest first (open and recent). */
-	async ofAgent(agent: AgentRow): Promise<WaitRow[]> {
-		const r = await dbQuery<WaitRow>(
-			`SELECT * FROM external_waits INDEXED BY idx_external_waits_agent
-			 WHERE owner_user_id = ? AND agent_id = ? ORDER BY id DESC LIMIT ?`,
+	async ofAgent(
+		agent: AgentRow,
+	): Promise<
+		Array<WaitRow & { project_mode: ProjectMode | null; project_unreadable: ReadReason | null }>
+	> {
+		// Each wait with its project's mode NOW: whether a result is delivered is
+		// decided when it closes (waitDelivery.ts), so `st wait list` says today's.
+		// And why the project is not read (#335): an open wait of an unreadable
+		// project says so itself, not only Ajustes.
+		const r = await dbQuery<
+			WaitRow & {
+				p_automation: Automation | null;
+				p_read_state: ReadState | null;
+				p_read_reason: ReadReason | null;
+				stopped: number;
+			}
+		>(
+			`SELECT w.*, p.automation AS p_automation, p.read_state AS p_read_state, p.read_reason AS p_read_reason,
+				${WAIT_STOPPED_SQL} AS stopped
+			 FROM external_waits w INDEXED BY idx_external_waits_agent
+			 LEFT JOIN projects p ON p.project_id = w.project_id
+			 WHERE w.owner_user_id = ? AND w.agent_id = ? ORDER BY w.id DESC LIMIT ?`,
 			[agent.owner_user_id, agent.agent_id, AGENT_LIST],
 		);
-		return r.results;
+		return r.results.map(({ p_automation, p_read_state, p_read_reason, stopped, ...w }) => ({
+			...w,
+			project_mode: p_automation === "active" && stopped ? "stopped" : p_automation,
+			project_unreadable:
+				p_read_state === "unreadable" && p_automation !== "off" ? p_read_reason : null,
+		}));
 	}
 
 	/** Every open wait of the owner, by agent name (GET /agents). */
@@ -591,6 +806,7 @@ export class ExternalWaits {
 		return {
 			...projectView(p),
 			...(await automationSummary()),
+			access: await this.access(ownerUserId, projectId),
 			open: open.results.map(waitView),
 			log: page.map(waitView),
 			nextBefore: log.results.length > LOG_PAGE ? (page.at(-1)?.id ?? null) : null,
@@ -626,8 +842,21 @@ export class ExternalWaits {
 			);
 			params.push(repo, repo, repo, repo, repo);
 		}
+		if (b.deploySource !== undefined) {
+			const src = b.deploySource;
+			if (src !== null && src !== "server" && src !== "github")
+				throw new WaitError(400, "bad-deploy-source", { allowed: [null, "server", "github"] });
+			const env = typeof b.deployEnv === "string" ? b.deployEnv.trim() : null;
+			if (src === "github" && (!env || !DEPLOY_ENV_RE.test(env)))
+				throw new WaitError(400, "bad-deploy-env");
+			if (src !== "github" && b.deployEnv !== undefined && b.deployEnv !== null)
+				throw new WaitError(400, "deploy-env-needs-github");
+			sets.push("deploy_source = ?", "deploy_env = ?");
+			params.push(src, src === "github" ? env : null);
+		} else if (b.deployEnv !== undefined) throw new WaitError(400, "deploy-env-needs-github");
 		if (!sets.length) throw new WaitError(400, "nothing-to-change");
-		// A new repo cancels the project's open waits (v44 trigger): say so.
+		// A new repo cancels the project's open waits (v44 trigger), a new deploy
+		// source or environment its open deploy waits (v49): say so.
 		const write = () =>
 			dbQuery<ProjectRow>(
 				`UPDATE projects SET ${sets.join(", ")} WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL
@@ -635,10 +864,15 @@ export class ExternalWaits {
 				[...params, projectId, ownerUserId],
 			);
 		const r =
-			b.repo === undefined ? await write() : await closingWaits(this.acp, { projectId }, write);
+			b.repo === undefined && b.deploySource === undefined
+				? await write()
+				: await closingWaits(this.acp, { projectId }, write);
 		if (!r.results[0]) throw new WaitError(404, "project-not-found");
 		logger.info(`[waits] project ${projectId} automation ← ${JSON.stringify(b)}`);
 		this.acp.emit(ownerUserId, { type: "automation", ...projectView(r.results[0]) });
+		// What the token can read may have changed (#335): test again, in the background.
+		if (b.repo !== undefined || b.deploySource !== undefined || b.automation === "active")
+			this.refreshAccess(ownerUserId, projectId);
 		return this.automation(ownerUserId, projectId, null);
 	}
 
@@ -766,6 +1000,110 @@ export interface PrState {
 	 * was read; only «checks» cannot be judged.
 	 */
 	unreadableChecks: number;
+	/**
+	 * The rollup's aggregate state (SUCCESS | FAILURE | ERROR | PENDING |
+	 * EXPECTED; null = nothing reported). GitHub gives it even when the nodes
+	 * are hidden, and it covers them: the authority on the set (#263).
+	 */
+	rollupState: string | null;
+}
+
+/** The GitHub Actions app: the app a job of Actions reports as (a required check's `app_id`). */
+const ACTIONS_APP_ID = 15368;
+/** Workflow runs of one head read for their jobs (each a request, conditional). */
+const ACTIONS_RUNS_MAX = 20;
+/** `read_error` of a «checks» wait whose visible checks and GitHub's aggregate state disagree (#263): open, never decided. */
+export const CHECKS_CONTRADICTION = "checks-contradiction";
+
+/**
+ * «checks» when the token cannot see the check runs (#263, #1065 probe: a
+ * fine-grained token in a private repo). The command's meaning does not
+ * change — every check of the current head, the required ones reported,
+ * nothing pending —; the source does: the visible contexts are the head's
+ * Actions jobs (`filter=latest`: a re-run is its latest attempt) plus the
+ * commit statuses that do arrive, and the rollup's aggregate state — which
+ * includes what is hidden — is the authority on the set:
+ * - PENDING / EXPECTED / none ⇒ open;
+ * - SUCCESS ⇒ success only if the visible evaluation finds nothing pending
+ *   or failed and the base's required checks are reported: each by name
+ *   among the visible ones, or the missing ones fit in the hidden nodes no
+ *   job explains (more missing than that ⇒ open: one did not start);
+ * - FAILURE / ERROR ⇒ failure with what visibly failed, or «a check this
+ *   token cannot see failed» when nothing visible did and something hidden
+ *   is unexplained;
+ * - visible and aggregate in contradiction ⇒ open and marked, never decided.
+ * The result says where it came from (`via`, `hidden`).
+ */
+export function evaluateHiddenChecks(
+	pr: PrState,
+	required: Required,
+	jobs: CheckContext[],
+	prev: { head: string | null; observed: unknown } = { head: null, observed: null },
+): Evaluation {
+	const statuses = pr.contexts.filter((c) => c.isStatus);
+	const runs = pr.contexts.filter((c) => !c.isStatus && !jobs.some((j) => j.name === c.name));
+	const contexts = [...statuses, ...runs, ...jobs];
+	const hidden = Math.max(0, pr.unreadableChecks - jobs.length);
+	const via = { via: "actions", hidden };
+	const rollup = pr.rollupState;
+	const seen = (r: Required[number]) =>
+		contexts.some(
+			(c) => c.name === r.context && (r.appId === null || c.isStatus || c.appId === r.appId),
+		);
+	const missing = required.filter((r) => !seen(r));
+	// Missing required checks that hidden nodes can account for count as reported.
+	const req = missing.length && missing.length <= hidden ? required.filter(seen) : required;
+	const ev = evaluateChecks({ ...pr, contexts, unreadableChecks: 0 }, req, prev);
+	if (ev.done && ev.outcome === "closed") return ev;
+	const open = (extra: Record<string, unknown> = {}, readError?: string): Evaluation => ({
+		done: false,
+		head: pr.head,
+		observed: { ...(ev.done ? {} : ev.observed), ...via, rollup, ...extra },
+		...(readError ? { readError } : {}),
+	});
+	const contradiction = () => open({}, CHECKS_CONTRADICTION);
+	if (rollup !== "SUCCESS" && rollup !== "FAILURE" && rollup !== "ERROR") return open();
+	// Nothing visible at all (every check hidden and none of Actions): only the
+	// aggregate can say it, read SUCCESS twice on the same head (as the settling
+	// rule of a base without required checks), and the required ones accounted for.
+	if (!contexts.length && hidden && rollup === "SUCCESS" && missing.length <= hidden) {
+		const before = prev.observed as { rollup?: unknown; via?: unknown } | null;
+		if (prev.head !== pr.head || before?.via !== "actions" || before.rollup !== "SUCCESS")
+			return open();
+		return {
+			done: true,
+			head: pr.head,
+			outcome: "success",
+			sha: pr.head,
+			result: {
+				url: pr.url,
+				required: required.length,
+				total: 0,
+				failedCount: 0,
+				failed: [],
+				notStarted: [],
+				checks: [],
+				...via,
+			},
+		};
+	}
+	if (!ev.done) {
+		const pending = contexts.filter((c) => ctxState(c) === "pending").length;
+		// GitHub says the set is done while a visible check still runs.
+		return rollup === "SUCCESS" && pending ? contradiction() : open();
+	}
+	const failed = rollup !== "SUCCESS";
+	if (ev.outcome === "success") {
+		if (!failed) return { ...ev, result: { ...ev.result, ...via } };
+		if (!hidden) return contradiction();
+		return {
+			...ev,
+			outcome: "failure",
+			result: { ...ev.result, failedCount: undefined, failed: [], hiddenFailure: true, ...via },
+		};
+	}
+	// failure or not-started: the aggregate must say it too.
+	return failed ? { ...ev, result: { ...ev.result, ...via } } : contradiction();
 }
 
 /** `read_error` of a «checks» wait whose check runs the token cannot read (#1065): a fixed code, not a failure. */
@@ -1047,7 +1385,7 @@ const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!){
  repository(owner:$owner,name:$name){
   pullRequest(number:$n){
    state merged url headRefOid baseRefName mergeCommit{oid}
-   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename
+   commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){totalCount pageInfo{hasNextPage} nodes{__typename
     ... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$n) checkSuite{app{databaseId}}}
     ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$n)}}}}}}}}}}`;
 
@@ -1104,6 +1442,27 @@ class GitHubReader {
 		throw new HttpStatusError(res.status);
 	}
 
+	/**
+	 * One plain GET for the access diagnosis (#335): the status as GitHub gave
+	 * it, never thrown — a 403 is the answer being looked for. `limited` = a
+	 * rate limit (a pause, not a missing permission). No ETag: it is asked rarely.
+	 */
+	async status(path: string): Promise<{ status: number; body: unknown; limited: boolean }> {
+		const url = `${this.api}/repos/${this.repo}${path ? `/${path}` : ""}`;
+		const res = await this.fetchFn(url, {
+			headers: this.headers(),
+			signal: AbortSignal.timeout(20_000),
+		});
+		this.track(res);
+		const limited =
+			(res.status === 403 || res.status === 429) &&
+			(res.headers.get("x-ratelimit-remaining") === "0" ||
+				Number(res.headers.get("retry-after")) > 0);
+		const body = res.ok ? await res.json().catch(() => null) : null;
+		if (!res.ok) await res.body?.cancel().catch(() => undefined);
+		return { status: res.status, body, limited };
+	}
+
 	/** A conditional GET: 304 answers the cached body and costs no quota. null = 404. "" = the repo itself. */
 	async rest<T>(path: string): Promise<T | null> {
 		const url = `${this.api}/repos/${this.repo}${path ? `/${path}` : ""}`;
@@ -1154,6 +1513,44 @@ class GitHubReader {
 				for (const c of r.parameters?.required_status_checks ?? [])
 					out.set(externalText(c.context), c.integration_id ?? null);
 		return [...out].map(([context, appId]) => ({ context, appId }));
+	}
+
+	/**
+	 * The head's GitHub Actions jobs as check contexts (#263): `actions/runs?head_sha=`
+	 * then each run's `jobs?filter=latest` (a re-run = its latest attempt). Names are
+	 * external text; links are built from the ids. A 401/403 (no Actions: read) throws
+	 * RejectedError: the caller marks the wait, never the project.
+	 */
+	async actionsJobs(head: string): Promise<CheckContext[]> {
+		const runs = await this.rest<{ workflow_runs?: Array<{ id?: unknown }> }>(
+			`actions/runs?head_sha=${head}&per_page=100`,
+		);
+		const out: CheckContext[] = [];
+		const ids = (Array.isArray(runs?.workflow_runs) ? runs.workflow_runs : [])
+			.map((r) => r.id)
+			.filter((id): id is number => Number.isSafeInteger(id))
+			.slice(0, ACTIONS_RUNS_MAX);
+		for (const run of ids) {
+			const r = await this.rest<{
+				jobs?: Array<{ id?: unknown; name?: unknown; status?: unknown; conclusion?: unknown }>;
+			}>(`actions/runs/${run}/jobs?filter=latest&per_page=100`);
+			for (const j of Array.isArray(r?.jobs) ? r.jobs : [])
+				out.push({
+					name: externalText(j.name),
+					status: /^[a-z_]{1,20}$/.test(String(j.status))
+						? String(j.status).toUpperCase()
+						: "PENDING",
+					conclusion:
+						typeof j.conclusion === "string" && /^[a-z_]{1,30}$/.test(j.conclusion)
+							? j.conclusion.toUpperCase()
+							: null,
+					isStatus: false,
+					isRequired: false,
+					appId: ACTIONS_APP_ID,
+					url: Number.isSafeInteger(j.id) ? `${this.html()}/actions/runs/${run}/job/${j.id}` : null,
+				});
+		}
+		return out;
 	}
 
 	/** The PR, its head and the head's rollup (one GraphQL query: 1 point, no ETag). null = no such PR. */
@@ -1247,8 +1644,234 @@ class GitHubReader {
 			truncated:
 				Boolean(ctx?.pageInfo?.hasNextPage) || (commit?.oid ?? p.headRefOid) !== p.headRefOid,
 			unreadableChecks: hidden.size,
+			rollupState:
+				typeof commit?.statusCheckRollup?.state === "string" &&
+				/^[A-Z_]{1,20}$/.test(commit.statusCheckRollup.state)
+					? commit.statusCheckRollup.state
+					: null,
 		};
 	}
+}
+
+// ── Access diagnosis (#335) ────────────────────────────────────────────────
+
+/** What the project's token can read, in Ajustes' order (@designer, #337). */
+export type AccessKey =
+	| "repo"
+	| "pulls"
+	| "actions"
+	| "checks"
+	| "statuses"
+	| "protection"
+	| "deployments";
+/**
+ * available; via-actions (checks only: not directly, through Actions jobs —
+ * #263); missing-permission (`permission` names it); token-incompatible (the
+ * repo is not visible or the token is refused); not-configured; temporary-error
+ * (network, 5xx, quota: tried again by itself); unavailable (checks: neither
+ * way); untested.
+ */
+export type AccessState =
+	| "available"
+	| "via-actions"
+	| "missing-permission"
+	| "token-incompatible"
+	| "not-configured"
+	| "temporary-error"
+	| "unavailable"
+	| "untested";
+export interface AccessItem {
+	key: AccessKey;
+	state: AccessState;
+	/** The fine-grained permission to add (missing-permission; unavailable checks). */
+	permission?: string;
+	/** deployments: the environment it was tried on. */
+	env?: string;
+}
+export interface ProjectAccess {
+	projectId: string;
+	/** The last complete diagnosis; null = never tested. */
+	testedAt: string | null;
+	items: AccessItem[];
+	/** The last attempt that got no answer at all from GitHub (the items stay the previous ones). */
+	failedAt: string | null;
+	testing: boolean;
+}
+const ACCESS_KEYS: readonly AccessKey[] = [
+	"repo",
+	"pulls",
+	"actions",
+	"checks",
+	"statuses",
+	"protection",
+	"deployments",
+];
+/**
+ * In memory, process-local, per project (no migration): computed when the
+ * token, the repo or the deploy source change, when the project is turned
+ * `active`, on «Probar acceso», and on the first read after a boot.
+ */
+const access = new Map<string, ProjectAccess>();
+const probing = new Map<string, Promise<ProjectAccess>>();
+const untested = (projectId: string): ProjectAccess => ({
+	projectId,
+	testedAt: null,
+	items: ACCESS_KEYS.map((key) => ({ key, state: "untested" })),
+	failedAt: null,
+	testing: false,
+});
+
+/** A probe's answer as a state: 2xx available; 401 refused; a limit or 5xx temporary; 403/404 a permission. */
+function accessState(
+	r: { status: number; limited: boolean } | null,
+	permission: string,
+): Pick<AccessItem, "state" | "permission"> {
+	if (!r || r.limited || r.status >= 500 || r.status === 429) return { state: "temporary-error" };
+	if (r.status >= 200 && r.status < 300) return { state: "available" };
+	if (r.status === 401) return { state: "token-incompatible" };
+	return { state: "missing-permission", permission };
+}
+
+/**
+ * The diagnosis (#335, #1065 probe): one GET per capability, the default
+ * branch's head as the commit asked about. Checks: `check-runs` 200 =
+ * direct; refused with Actions readable = via Actions (#263); else unavailable.
+ */
+async function diagnose(
+	p: ProjectRow,
+	token: string | null,
+	config: WaitConfig,
+	fetchFn: Fetch,
+): Promise<{ items: AccessItem[]; reached: boolean }> {
+	const deployItem = (state: AccessItem): AccessItem => state;
+	if (!p.repo || !token)
+		return {
+			items: ACCESS_KEYS.map((key) => ({ key, state: "not-configured" })),
+			reached: true,
+		};
+	const gh = new GitHubReader(
+		config.githubApiUrl,
+		token,
+		p.repo,
+		fetchFn,
+		new Map(),
+		{ remaining: null, resetAt: 0 },
+		p.project_id,
+	);
+	const get = (path: string) => gh.status(path).catch(() => null);
+	const repo = await get("");
+	if (!repo) return { items: [], reached: false };
+	const repoState =
+		repo.status === 404 ? { state: "token-incompatible" as const } : accessState(repo, "Metadata");
+	if (repoState.state !== "available") {
+		const items = ACCESS_KEYS.map((key) => ({ key, ...repoState }));
+		return { items, reached: repoState.state !== "temporary-error" };
+	}
+	const branch = (repo.body as { default_branch?: unknown } | null)?.default_branch;
+	const b = encodeURIComponent(typeof branch === "string" ? branch : "main");
+	const [pulls, actions, branchRes, rules] = await Promise.all([
+		get("pulls?per_page=1"),
+		get("actions/runs?per_page=1"),
+		get(`branches/${b}`),
+		get(`rules/branches/${b}`),
+	]);
+	const sha = (branchRes?.body as { commit?: { sha?: unknown } } | null)?.commit?.sha;
+	const head = typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+	const [checkRuns, status] = head
+		? await Promise.all([
+				get(`commits/${head}/check-runs?per_page=1`),
+				get(`commits/${head}/status`),
+			])
+		: [null, null];
+	const actionsState = accessState(actions, "Actions");
+	const protection = accessState(
+		branchRes && rules && rules.status !== 200 && branchRes.status === 200 ? rules : branchRes,
+		"Contents",
+	);
+	let checks: Pick<AccessItem, "state" | "permission">;
+	if (!head) checks = { state: "temporary-error" };
+	else {
+		const direct = accessState(checkRuns, "Checks");
+		checks =
+			direct.state === "available" || direct.state === "temporary-error"
+				? direct
+				: actionsState.state === "available"
+					? { state: "via-actions" }
+					: actionsState.state === "temporary-error"
+						? actionsState
+						: { state: "unavailable", permission: "Actions" };
+	}
+	let deployments: AccessItem = { key: "deployments", state: "not-configured" };
+	if (p.deploy_source === "github" && p.deploy_env)
+		deployments = deployItem({
+			key: "deployments",
+			env: p.deploy_env,
+			...accessState(
+				await get(`deployments?environment=${encodeURIComponent(p.deploy_env)}&per_page=1`),
+				"Deployments",
+			),
+		});
+	const items: AccessItem[] = [
+		{ key: "repo", state: "available" },
+		{ key: "pulls", ...accessState(pulls, "Pull requests") },
+		{ key: "actions", ...actionsState },
+		{ key: "checks", ...checks },
+		{
+			key: "statuses",
+			...(head ? accessState(status, "Commit statuses") : { state: "temporary-error" as const }),
+		},
+		{ key: "protection", ...protection },
+		deployments,
+	];
+	return { items, reached: true };
+}
+
+/** What a wait kind needs, and whether a known diagnosis says it cannot be read (definitive states only). */
+const BLOCKING: ReadonlySet<AccessState> = new Set([
+	"missing-permission",
+	"token-incompatible",
+	"unavailable",
+]);
+function blockedBy(kind: WaitKind, a: ProjectAccess | undefined): AccessItem | null {
+	if (!a?.testedAt) return null;
+	const need: AccessKey[] =
+		kind === "pr-checks"
+			? ["pulls", "checks"]
+			: kind === "pr-merged"
+				? ["pulls"]
+				: kind === "run"
+					? ["actions"]
+					: [];
+	for (const k of need) {
+		const it = a.items.find((x) => x.key === k);
+		if (it && BLOCKING.has(it.state)) return it;
+	}
+	return null;
+}
+
+/** The wait kinds a diagnosis makes unreadable (their open waits are closed with `access-unavailable`). */
+function blockedKinds(a: ProjectAccess): WaitKind[] {
+	return (["pr-checks", "pr-merged", "run"] as WaitKind[]).filter((k) => blockedBy(k, a));
+}
+
+const ACCESS_PERMISSION_TEXT = (it: AccessItem) =>
+	it.state === "token-incompatible"
+		? "el token del proyecto no ve este repositorio (o GitHub lo rechazó)"
+		: `el token del proyecto no tiene permiso “${it.permission ?? "?"}” (lectura)`;
+
+/** The refusal at declare (@designer #6555): one line, the reason and an alternative. */
+function accessRefusal(kind: WaitKind, ref: string, it: AccessItem): WaitError {
+	const what = kind === "pr-checks" ? "checks" : kind === "pr-merged" ? "un merge" : "una corrida";
+	const alternative =
+		kind === "pr-checks" && it.key === "checks"
+			? `st wait pr ${ref} merged, o pedile a la persona que agregue el permiso`
+			: "pedile a la persona que lo arregle en Ajustes › Automatización (Probar acceso)";
+	return new WaitError(409, "access-unavailable", {
+		capability: it.key,
+		state: it.state,
+		...(it.permission ? { permission: it.permission } : {}),
+		message: `No se puede esperar ${what}: ${ACCESS_PERMISSION_TEXT(it)}. Alternativa: ${alternative}.`,
+	});
 }
 
 // ── The reader (timer) ─────────────────────────────────────────────────────
@@ -1325,8 +1948,12 @@ export class WaitReader {
 		const r = await dbQuery<WaitRow>(
 			`UPDATE external_waits SET state = 'expired', outcome = 'timeout', outcome_at = ${NOW}, closed_at = ${NOW},
 				delivery = ${CLOSING.delivery}, delivery_note = ${CLOSING.note},
-				-- A deploy that never arrived: what this backend runs instead (Pendientes says it).
-				outcome_json = CASE WHEN kind = 'deploy' THEN json_object('running', ?) END
+				-- A deploy that never arrived: what this backend runs instead, or which
+				-- environment was watched (Pendientes says it). Never our build elsewhere.
+				outcome_json = CASE WHEN kind = 'deploy' THEN
+					(SELECT CASE p.deploy_source WHEN 'server' THEN json_object('running', ?)
+						WHEN 'github' THEN json_object('environment', p.deploy_env) END
+					 FROM projects p WHERE p.project_id = external_waits.project_id) END
 			 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open WHERE state = 'open')
 			 AND expires_at <= ${NOW} RETURNING *`,
 			[this.config.buildSha],
@@ -1389,7 +2016,7 @@ export class WaitReader {
 			}
 			let ev: Evaluation | null;
 			try {
-				ev = await this.evaluate(gh, w, required);
+				ev = await this.evaluate(p, gh, w, required);
 			} catch (err) {
 				if (err instanceof RejectedError) {
 					logger.warn(`[waits] project ${p.project_id}: token rejected (${err.message})`);
@@ -1422,11 +2049,17 @@ export class WaitReader {
 
 	/** null = nothing to read for it this round. */
 	private async evaluate(
+		p: ProjectRow,
 		gh: GitHubReader,
 		w: WaitRow,
 		required: Map<string, Required>,
 	): Promise<Evaluation | null> {
-		if (w.kind === "deploy") return this.evaluateDeploy(gh, w);
+		if (w.kind === "deploy")
+			return p.deploy_source === "server"
+				? this.evaluateDeploy(gh, w)
+				: p.deploy_source === "github" && p.deploy_env
+					? this.evaluateGithubDeploy(gh, w, p.deploy_env)
+					: null;
 		if (w.kind === "task-deps") return null;
 		if (w.kind === "run") {
 			const run = await gh.rest<{
@@ -1463,16 +2096,37 @@ export class WaitReader {
 				result: { error: "pr-not-found" },
 			};
 		if (w.kind === "pr-merged") return evaluateMerged(pr);
-		// Hidden checks decide nothing: the base's required checks would not be
-		// used, and their two REST reads could answer 403 to this very token (#1065).
-		if (pr.unreadableChecks)
-			return evaluateChecks(pr, [], { head: w.head_sha, observed: parse(w.observed) });
+		const prev = { head: w.head_sha, observed: parse(w.observed) };
+		// Hidden check runs (#263): read through Actions. Whatever this token is
+		// refused on that path marks the wait, never the project (#1065).
+		if (pr.unreadableChecks) {
+			if (pr.state === "CLOSED" && !pr.merged) return evaluateChecks(pr, [], prev);
+			let stage = "Actions";
+			try {
+				const jobs = await gh.actionsJobs(pr.head);
+				stage = "Contents";
+				let req = required.get(pr.base);
+				if (!req) {
+					req = await gh.required(pr.base);
+					required.set(pr.base, req);
+				}
+				return evaluateHiddenChecks(pr, req, jobs, prev);
+			} catch (err) {
+				if (!(err instanceof RejectedError)) throw err;
+				return {
+					done: false,
+					head: pr.head,
+					observed: { unreadable: pr.unreadableChecks, missing: `${stage}: read` },
+					readError: CHECKS_UNREADABLE,
+				};
+			}
+		}
 		let req = required.get(pr.base);
 		if (!req) {
 			req = await gh.required(pr.base);
 			required.set(pr.base, req);
 		}
-		return evaluateChecks(pr, req, { head: w.head_sha, observed: parse(w.observed) });
+		return evaluateChecks(pr, req, prev);
 	}
 
 	/**
@@ -1511,6 +2165,86 @@ export class WaitReader {
 				compare: /^[a-z-]{1,20}$/.test(status) ? status : "unknown",
 			},
 		};
+	}
+
+	/**
+	 * `deploy <sha>` with source `github` (#338, #1065 probe): met `success`
+	 * when the LATEST deployment of the environment whose latest status is
+	 * `success` is that commit or a descendant (`compare` identical | ahead) —
+	 * a rollback to an older commit is `behind`, so an old success does not
+	 * count. `failure` when a deployment of exactly that commit in that
+	 * environment has `failure`/`error` as its latest status. Else open (until
+	 * it expires). Deployments the token cannot read never make the project
+	 * unreadable: the wait is marked (`deploy-unreadable`) and stays open.
+	 */
+	private async evaluateGithubDeploy(
+		gh: GitHubReader,
+		w: WaitRow,
+		env: string,
+	): Promise<Evaluation> {
+		const e = encodeURIComponent(env);
+		const latest = async (id: number) =>
+			(await gh.rest<Array<{ state?: unknown }>>(`deployments/${id}/statuses?per_page=1`))?.[0]
+				?.state;
+		type Deployment = { id?: unknown; sha?: unknown };
+		const valid = (d: Deployment) =>
+			Number.isSafeInteger(d.id) && typeof d.sha === "string" && /^[0-9a-f]{40}$/.test(d.sha);
+		try {
+			const list = await gh.rest<Deployment[]>(
+				`deployments?environment=${e}&per_page=${DEPLOYS_SCANNED}`,
+			);
+			let deployed: string | null = null;
+			for (const d of (Array.isArray(list) ? list : []).filter(valid).slice(0, DEPLOYS_SCANNED))
+				if ((await latest(d.id as number)) === "success") {
+					deployed = d.sha as string;
+					break;
+				}
+			let compare: string | null = null;
+			if (deployed) {
+				if (deployed === w.ref) compare = "identical";
+				else {
+					const c = await gh.rest<{ status?: unknown }>(`compare/${w.ref}...${deployed}`);
+					compare =
+						typeof c?.status === "string" && /^[a-z-]{1,20}$/.test(c.status) ? c.status : "unknown";
+				}
+				if (compare === "identical" || compare === "ahead")
+					return {
+						done: true,
+						head: null,
+						outcome: "success",
+						sha: deployed,
+						result: { environment: env, deployed, compare },
+					};
+			}
+			const mine = await gh.rest<Deployment[]>(
+				`deployments?sha=${w.ref}&environment=${e}&per_page=5`,
+			);
+			for (const d of (Array.isArray(mine) ? mine : []).filter(valid).slice(0, 5)) {
+				if (d.sha !== w.ref) continue;
+				const state = await latest(d.id as number);
+				if (state === "failure" || state === "error")
+					return {
+						done: true,
+						head: null,
+						outcome: "failure",
+						sha: w.ref,
+						result: { environment: env, conclusion: state },
+					};
+			}
+			return {
+				done: false,
+				head: null,
+				observed: { environment: env, deployed: deployed ? deployed.slice(0, 7) : null, compare },
+			};
+		} catch (err) {
+			if (!(err instanceof RejectedError)) throw err;
+			return {
+				done: false,
+				head: null,
+				observed: { environment: env },
+				readError: DEPLOY_UNREADABLE,
+			};
+		}
 	}
 
 	/** Records what changed — nothing at all when nothing did (no event, no frame). */
@@ -1639,6 +2373,7 @@ export class WaitReader {
 			session_status: string | null;
 			work_state: string | null;
 			delivery: string | null;
+			topic_live: number;
 		}>(
 			`SELECT (SELECT p.automation FROM projects p WHERE p.project_id = ?1 AND p.archived_at IS NULL) AS automation,
 				${WAIT_STOPPED_SQL} AS stopped,
@@ -1648,10 +2383,12 @@ export class WaitReader {
 					WHERE a.owner_user_id = ?3 AND a.name = ?4 AND a.project_id = ?1) AS session_status,
 				(SELECT k.state FROM agent_works k JOIN acp_agents a ON a.agent_id = k.agent_id
 					WHERE k.owner_user_id = ?3 AND k.id = ?5 AND a.name = ?4) AS work_state,
-				(SELECT delivery FROM external_waits WHERE id = ?6) AS delivery
+				(SELECT delivery FROM external_waits WHERE id = ?6) AS delivery,
+				(?7 IS NULL OR EXISTS (SELECT 1 FROM conversations c WHERE c.id = ?7 AND c.owner_user_id = ?3
+					AND c.archived_at IS NULL)) AS topic_live
 			 FROM (SELECT 1) LEFT JOIN tasks t ON t.id = ?2 AND t.owner_user_id = ?3
 			 LEFT JOIN tasks g ON g.id = COALESCE(t.root_id, t.id) AND g.owner_user_id = ?3`,
-			[w.project_id, w.task_id, w.owner_user_id, w.agent, w.context, w.id],
+			[w.project_id, w.task_id, w.owner_user_id, w.agent, w.context, w.id, w.conversation_id],
 		);
 		const x = r.results[0];
 		if (!x || x.delivery !== null) return;
@@ -1679,6 +2416,16 @@ export class WaitReader {
 				"no-recipient",
 				`la sesión de @${w.agent} está terminada`,
 				"session-ended",
+			);
+		// The topic holds an undelivered wait (conversations.ts `wait-open`), so
+		// this is only a wait recorded before that guard: never into a topic
+		// nobody sees (#345).
+		if (!Number(x.topic_live))
+			return this.hold(
+				w,
+				"no-recipient",
+				"el tema de la espera ya no está activo",
+				"topic-archived",
 			);
 		if (w.context !== null && x.work_state !== "active")
 			return this.hold(
@@ -1778,6 +2525,8 @@ export function waitSummary(
 		ref: w.ref,
 		outcome: w.outcome,
 		outcomeSha: w.outcome_sha,
+		// The UI tells «no se puede leer» from «no existe» by it (#335), never from the text.
+		...(res.error === "access-unavailable" ? { error: "access-unavailable" } : {}),
 		failed: typeof res.failedCount === "number" ? res.failedCount : null,
 		total: typeof res.total === "number" ? res.total : null,
 		result: Array.isArray(list)
@@ -1842,10 +2591,29 @@ export function deliveryText(
 	const result = (() => {
 		switch (w.outcome) {
 			case "timeout":
-				return w.kind === "deploy"
-					? `no llegó en ${ttlH} h: el backend sigue en ${res.running ? short(res.running) : "un commit desconocido"}`
-					: `venció sin resultado (${ttlH} h)`;
+				if (w.kind !== "deploy") return `venció sin resultado (${ttlH} h)`;
+				return typeof res.environment === "string"
+					? `no llegó en ${ttlH} h: ningún deployment exitoso de ese commit (o un descendiente) en ${JSON.stringify(externalText(res.environment))}`
+					: `no llegó en ${ttlH} h: el backend sigue en ${res.running ? short(res.running) : "un commit desconocido"}`;
 			case "not-found":
+				// #335: not a mistyped number — what the project's token cannot read.
+				if (res.error === "access-unavailable") {
+					const what =
+						res.capability === "checks"
+							? "los checks"
+							: res.capability === "actions"
+								? "las corridas de Actions"
+								: "los pull requests";
+					const perm =
+						typeof res.missing === "string" && /^[A-Za-z ]{1,30}$/.test(res.missing)
+							? res.missing
+							: null;
+					const why =
+						res.state === "token-incompatible" || !perm
+							? "este tipo de token no lo permite"
+							: `falta el permiso ${perm}`;
+					return `la espera se cerró: el token del proyecto no puede leer ${what} (${why}); verificá vos o pedile al owner el permiso`;
+				}
 				return w.kind === "run"
 					? "no existe esa corrida en el repositorio"
 					: "no existe ese PR en el repositorio";
@@ -1854,13 +2622,21 @@ export function deliveryText(
 			case "not-started":
 				return "Actions no arrancó (startup_failure): no es un check fallido";
 			case "failure":
-				if (w.kind === "pr-checks") return `fallaron ${failedCount} de ${total}`;
+				if (w.kind === "pr-checks")
+					return res.hiddenFailure
+						? "falló un check que este token no puede ver (miralo en GitHub)"
+						: `fallaron ${failedCount} de ${total}`;
 				return `falló (${/^[a-z_]{1,30}$/.test(String(res.conclusion)) ? res.conclusion : "failure"})`;
 			default:
-				if (w.kind === "pr-checks") return `pasaron (${total} de ${total})`;
+				if (w.kind === "pr-checks")
+					return res.via === "actions" && !total
+						? "pasaron (según el estado agregado de GitHub: ninguno visible con este token)"
+						: `pasaron (${total} de ${total})`;
 				if (w.kind === "pr-merged") return `mergeado (commit ${short(res.mergeCommit)})`;
 				if (w.kind === "deploy")
-					return `el backend corre ${short(res.running)} (ese commit o un descendiente)`;
+					return typeof res.environment === "string"
+						? `desplegado en ${JSON.stringify(externalText(res.environment))}: ${short(res.deployed)} (ese commit o un descendiente)`
+						: `el backend corre ${short(res.running)} (ese commit o un descendiente)`;
 				return "terminó bien";
 		}
 	})();
@@ -1872,6 +2648,13 @@ export function deliveryText(
 		`Resultado: ${result}`,
 	);
 	if (w.outcome_sha && w.kind !== "deploy") lines.push(`Commit: ${short(w.outcome_sha)}`);
+	// Never the partial as complete (#263): where the result came from.
+	if (w.kind === "pr-checks" && res.via === "actions") {
+		const hidden = Number(res.hidden ?? 0);
+		lines.push(
+			`Fuente: jobs de Actions + estado agregado de GitHub${hidden > 0 ? `; ${hidden} ${hidden === 1 ? "check no visible" : "checks no visibles"} con este token` : ""}`,
+		);
+	}
 	const url = link(res.url);
 	if (url) lines.push(`Enlace: ${url}`);
 	const list =

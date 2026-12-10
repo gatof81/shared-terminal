@@ -282,6 +282,15 @@ export type AcpEvent =
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string }
 	/** An external wait changed (externalWaits.ts `waitView`). */
 	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
+	/** A project's access diagnosis changed or started (#335, externalWaits.ts `ProjectAccess`). */
+	| {
+			type: "automation-access";
+			projectId: string;
+			testedAt: string | null;
+			items: Array<{ key: string; state: string; permission?: string; env?: string }>;
+			failedAt: string | null;
+			testing: boolean;
+	  }
 	/** The server-wide automation stop changed (externalWaits.ts `setAutomationStop`). */
 	| { type: "automation-stop"; stopped: boolean; since: string | null }
 	/** A project's automation changed: mode, repo or read state (externalWaits.ts `projectView`). */
@@ -324,11 +333,25 @@ export interface HeldBy {
 }
 const HELD_TTL_MS = 60_000;
 /**
+ * An adapter's error as the runner reports it (#296): it is shown in
+ * `/agents`, so redacted like any agent text — an adapter's message may quote
+ * a command line or an environment — and one line without control or format
+ * characters, at most `max` characters.
+ */
+async function adapterError(ownerUserId: string, v: unknown, max: number): Promise<string | null> {
+	if (typeof v !== "string" || !v) return null;
+	const one = (await redactSecrets(ownerUserId, v)).replace(/[\p{C}\s]+/gu, " ").trim();
+	const chars = Array.from(one);
+	return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : one;
+}
+/**
  * Without a sign of life for this long (and nothing running: a long turn is
  * silent) a runner counts as down. Over the 60 s a runner without a login waits
  * before it exits, so that one reads as `login-needed`.
  */
 const RUNNER_DOWN_MS = 90_000;
+/** How long one slot's probe may take; also the least time between two probes asked for by a queued message (#375). */
+const PROBE_TIMEOUT_MS = 10_000;
 const sameHeld = (a: HeldBy, b: HeldBy) =>
 	a.conversationId === b.conversationId && a.work === b.work;
 
@@ -400,6 +423,29 @@ export interface EffortApplied {
  * which levels exist is the adapter's answer for the agent's model. "default"
  * is stored as NULL (no level pinned). Returns undefined for a bad value.
  */
+/** Same bytes at both paths; a missing or unreadable `b` is not the same. */
+async function sameFile(a: string, b: string): Promise<boolean> {
+	const [x, y] = await Promise.all([fs.readFile(a), fs.readFile(b).catch(() => null)]);
+	return y !== null && x.equals(y);
+}
+
+/** Same entries (names, kinds, file bytes) under both directories, recursively. */
+async function sameTree(a: string, b: string): Promise<boolean> {
+	const [xs, ys] = await Promise.all([
+		fs.readdir(a, { withFileTypes: true }),
+		fs.readdir(b, { withFileTypes: true }).catch(() => null),
+	]);
+	if (ys === null || xs.length !== ys.length) return false;
+	const kinds = new Map(ys.map((e) => [e.name, e.isDirectory()]));
+	for (const e of xs) {
+		const dir = kinds.get(e.name);
+		if (dir === undefined || dir !== e.isDirectory()) return false;
+		const [pa, pb] = [path.join(a, e.name), path.join(b, e.name)];
+		if (!(await (dir ? sameTree(pa, pb) : sameFile(pa, pb)))) return false;
+	}
+	return true;
+}
+
 export function effortOf(v: unknown): string | null | undefined {
 	if (v === null || v === "default") return null;
 	return typeof v === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(v) ? v : undefined;
@@ -444,6 +490,13 @@ const WAIT_DELIVERY_GUARD = `EXISTS (SELECT 1 FROM projects p WHERE p.project_id
 	AND (?13 IS NULL OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?13 AND t.owner_user_id = ?1 AND t.status != 'done'))
 	AND EXISTS (SELECT 1 FROM external_waits w WHERE w.id = ?17 AND w.owner_user_id = ?1
 		AND w.state IN ('met', 'expired') AND w.delivery IS NULL)`;
+
+/** A send into a topic archived (or deleted) after the caller read it (#347). */
+export class ConversationArchivedError extends Error {
+	constructor(readonly conversationId: string) {
+		super("conversation-archived");
+	}
+}
 
 export class ClientIdConflictError extends Error {
 	constructor(readonly existingId: number) {
@@ -529,6 +582,34 @@ export class AcpAgents {
 	async installRunnerFiles(): Promise<void> {
 		const dest = path.join(this.config.runtimeDir, "st");
 		await fs.mkdir(path.join(dest, "bin"), { recursive: true });
+		// Every running runner restarts (and with it its adapter, #374) when
+		// runner.mjs's mtime changes, so a boot with the same package writes
+		// nothing: the files are compared, not just copied. Skills and bin/st
+		// count too — a skill reaches ~/.claude/skills only when the runner
+		// starts, so a change there must also move runner.mjs.
+		if (await this.runnerPackageInstalled(dest)) {
+			logger.info(`[acp] runner already installed in ${dest} (unchanged)`);
+		} else await this.copyRunnerPackage(dest);
+		await this.installTestRuntime(dest);
+		const runtimes = await fs.readdir(this.config.runtimeDir).catch(() => []);
+		logger.info(
+			`[acp] runtimes present: ${runtimes.filter((r) => r !== "st").join(", ") || "none"}`,
+		);
+	}
+
+	private static readonly RUNNER_FILES = ["runner.mjs", "bin/st", "package.json"];
+
+	private async runnerPackageInstalled(dest: string): Promise<boolean> {
+		const src = this.config.runnerSrc;
+		for (const f of AcpAgents.RUNNER_FILES) {
+			if (!(await sameFile(path.join(src, f), path.join(dest, f)))) return false;
+			// A file with the right bytes but not executable is not installed.
+			if (((await fs.stat(path.join(dest, f))).mode & 0o777) !== 0o755) return false;
+		}
+		return sameTree(path.join(src, "skills"), path.join(dest, "skills"));
+	}
+
+	private async copyRunnerPackage(dest: string): Promise<void> {
 		// The shared skills (acp-runtime/skills/<name>/) BEFORE the runner: a
 		// runner restarts itself when its file changes, and installs into the
 		// agent's ~/.claude/skills whatever skills/ holds at that moment. Swapped
@@ -538,12 +619,16 @@ export class AcpAgents {
 		await fs.cp(path.join(this.config.runnerSrc, "skills"), skillsTmp, { recursive: true });
 		await fs.rm(path.join(dest, "skills"), { recursive: true, force: true });
 		await fs.rename(skillsTmp, path.join(dest, "skills"));
-		for (const f of ["runner.mjs", "bin/st", "package.json"]) {
+		for (const f of AcpAgents.RUNNER_FILES) {
 			const tmp = path.join(dest, `${f}.tmp`);
 			await fs.copyFile(path.join(this.config.runnerSrc, f), tmp);
 			await fs.chmod(tmp, 0o755);
 			await fs.rename(tmp, path.join(dest, f));
 		}
+		logger.info(`[acp] runner installed in ${dest}`);
+	}
+
+	private async installTestRuntime(dest: string): Promise<void> {
 		// The deterministic test adapter (acp-runtime/test-agent.mjs): a runtime
 		// like any other, present only when asked for.
 		const testDir = path.join(this.config.runtimeDir, TEST_RUNTIME);
@@ -561,10 +646,6 @@ export class AcpAgents {
 			);
 			await fs.rename(path.join(testDir, "agent.tmp"), path.join(testDir, "agent"));
 		} else await fs.rm(testDir, { recursive: true, force: true });
-		const runtimes = await fs.readdir(this.config.runtimeDir).catch(() => []);
-		logger.info(
-			`[acp] runner installed in ${dest}; runtimes present: ${runtimes.filter((r) => r !== "st").join(", ") || "none"}`,
-		);
 	}
 
 	// ── Agents ─────────────────────────────────────────────────────────────
@@ -699,7 +780,7 @@ export class AcpAgents {
 	/** The model the runner's adapter reports after its last switch (memory only, like activity). */
 	private readonly modelApplied = new Map<string, ModelApplied>();
 
-	setModelApplied(agent: AgentRow, body: unknown): void {
+	async setModelApplied(agent: AgentRow, body: unknown): Promise<void> {
 		const b = (body ?? {}) as { requested?: unknown; current?: unknown; error?: unknown };
 		const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : null);
 		const requested = str(b.requested, 80);
@@ -707,7 +788,7 @@ export class AcpAgents {
 		this.modelApplied.set(agent.agent_id, {
 			requested,
 			current: str(b.current, 120),
-			error: str(b.error, 300),
+			error: await adapterError(agent.owner_user_id, b.error, 300),
 			at: new Date().toISOString(),
 		});
 		this.publish(agent.owner_user_id, { type: "agents" });
@@ -758,9 +839,8 @@ export class AcpAgents {
 	/** The shared skills the runner installed at its last start (memory only, like modelApplied). */
 	private readonly skillsApplied = new Map<string, SkillsApplied>();
 
-	setSkillsApplied(agent: AgentRow, body: unknown): void {
+	async setSkillsApplied(agent: AgentRow, body: unknown): Promise<void> {
 		const b = (body ?? {}) as { hash?: unknown; names?: unknown; error?: unknown };
-		const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : null);
 		const names = Array.isArray(b.names)
 			? b.names
 					.filter((n): n is string => typeof n === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(n))
@@ -769,7 +849,7 @@ export class AcpAgents {
 		this.skillsApplied.set(agent.agent_id, {
 			hash: typeof b.hash === "string" && /^[0-9a-f]{12}$/.test(b.hash) ? b.hash : null,
 			names,
-			error: str(b.error, 300),
+			error: await adapterError(agent.owner_user_id, b.error, 300),
 			at: new Date().toISOString(),
 		});
 		this.publish(agent.owner_user_id, { type: "agents" });
@@ -786,7 +866,7 @@ export class AcpAgents {
 	/** The effort the runner's adapter reports after its last request (memory only). */
 	private readonly effortApplied = new Map<string, EffortApplied>();
 
-	setEffortApplied(agent: AgentRow, body: unknown): void {
+	async setEffortApplied(agent: AgentRow, body: unknown): Promise<void> {
 		const b = (body ?? {}) as {
 			model?: unknown;
 			requested?: unknown;
@@ -808,7 +888,7 @@ export class AcpAgents {
 			requested,
 			current: str(b.current, 32),
 			levels,
-			error: str(b.error, 300),
+			error: await adapterError(agent.owner_user_id, b.error, 300),
 			at: new Date().toISOString(),
 		});
 		this.publish(agent.owner_user_id, { type: "agents" });
@@ -1080,6 +1160,11 @@ export class AcpAgents {
 				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1)))
 			 AND (?17 IS NULL OR (${WAIT_DELIVERY_GUARD}))
+			 -- Only into a live topic, checked in the INSERT: a route's earlier read
+			 -- would let an archive land in between (#347), and a delivery names the
+			 -- topic its wait was declared in (#345).
+			 AND (?11 IS NULL OR EXISTS (SELECT 1 FROM conversations cv
+				WHERE cv.id = ?11 AND cv.owner_user_id = ?1 AND cv.archived_at IS NULL))
 			 -- A delivery outside any task spends its chain's round budget (ACP_MAX_CHAIN), as an agent's request does.
 			 AND (?17 IS NULL OR ?13 IS NOT NULL OR ?10 IS NULL OR (SELECT COUNT(*) FROM agent_messages c
 				WHERE c.owner_user_id = ?1 AND c.root_id = ?10 AND c.kind = 'request' AND (c.from_id <> 'system' OR c.wait_id IS NOT NULL)) < ?19)
@@ -1105,6 +1190,8 @@ export class AcpAgents {
 		const p = prior?.results[0];
 		// A delivery refused: which condition is the caller's diagnosis (externalWaits.ts).
 		if (!p && waitId !== null) throw new WaitRefusedError(waitId);
+		if (!p && m.conversationId != null && !(await this.topicLive(m.ownerUserId, m.conversationId)))
+			throw new ConversationArchivedError(m.conversationId);
 		if (!p && m.taskId != null) throw await this.budgetRefusal(m.ownerUserId, m.taskId);
 		if (!p) throw new Error("message insert returned nothing");
 		// A replay is the SAME send retried: same sender, text and scope. The key
@@ -1125,6 +1212,14 @@ export class AcpAgents {
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };
+	}
+
+	private async topicLive(ownerUserId: string, conversationId: string): Promise<boolean> {
+		const r = await dbQuery<{ n: number }>(
+			"SELECT COUNT(*) AS n FROM conversations WHERE id = ? AND owner_user_id = ? AND archived_at IS NULL",
+			[conversationId, ownerUserId],
+		);
+		return Number(r.results[0]?.n) > 0;
 	}
 
 	/** Which budget refused a send in task `taskId` (the goal's first). */
@@ -1479,7 +1574,7 @@ export class AcpAgents {
 			[agent.owner_user_id, agent.name, id, slot],
 		);
 		if (!report.results[0]) return null;
-		await this.settle(agent, id, { state: "uncertain", note });
+		await this.settle(agent, id, null, { state: "uncertain", note });
 		return this.published(report.results[0]);
 	}
 
@@ -1522,10 +1617,17 @@ export class AcpAgents {
 		return row;
 	}
 
-	/** Records the run's result; the reply to an agent's request is the v21 trigger's, same statement. */
+	/**
+	 * Records the run's result; the reply to an agent's request is the v21 trigger's, same statement.
+	 * `attempt`: the claim whose run this is, as for `release` — a result
+	 * re-posted after its answer was lost must not close a later run of the same
+	 * message (requeued and claimed by another slot meanwhile, #344). Null only
+	 * for `interrupt`, which judges the run by its slot.
+	 */
 	async settle(
 		agent: AgentRow,
 		id: number,
+		attempt: number | null,
 		s: {
 			state: MessageState;
 			text?: string | null;
@@ -1545,7 +1647,7 @@ export class AcpAgents {
 		};
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = ?, result_text = ?, stop_reason = ?, note = ?, usage_json = ?, finished_at = ${NOW}
-			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
+			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' AND (? IS NULL OR attempts = ?) RETURNING *`,
 			[
 				s.state,
 				s.text ?? null,
@@ -1555,6 +1657,8 @@ export class AcpAgents {
 				id,
 				agent.owner_user_id,
 				agent.name,
+				attempt,
+				attempt,
 			],
 		);
 		const row = this.published(r.results[0]);
@@ -1816,17 +1920,26 @@ export class AcpAgents {
 	 * session before, or none), the claim's mark is undone: affinity reads a
 	 * slot's latest started message as the session it holds, and this one would
 	 * hand the session really open there to another slot.
+	 *
+	 * `attempt`: the claim being undone (the row's `attempts` as that claim
+	 * returned it). `running` alone does not say whose run it is: the runner
+	 * retries a release whose answer it lost (`api()`), and by then the first
+	 * one may have put the message back and another slot claimed it — a retry
+	 * judged by state would take it from under that run, and a third claim would
+	 * execute it again while it still runs (#344). Every claim adds one to
+	 * `attempts`, so a later claim never matches.
 	 */
 	async release(
 		agent: AgentRow,
 		id: number,
+		attempt: number,
 		note: string,
 		open: boolean,
 	): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = 'pending', note = ?${open ? "" : ", slot = NULL, started_at = NULL"}
-			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *`,
-			[note, id, agent.owner_user_id, agent.name],
+			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' AND attempts = ? RETURNING *`,
+			[note, id, agent.owner_user_id, agent.name, attempt],
 		);
 		return this.published(r.results[0]);
 	}
@@ -2195,6 +2308,77 @@ export class AcpAgents {
 		if (m.state === "running") this.runningIds.add(m.id);
 		const freed = m.state !== "running" && this.runningIds.delete(m.id) && full;
 		this.wakeWhere((a) => freed || (a.owner_user_id === m.owner_user_id && a.name === m.to_id));
+		if (m.state === "pending") this.probeAffine(m.owner_user_id, m.to_id);
+	}
+
+	/** By `agentId:slot`, the claims being answered now (from the request to its response's end). */
+	private readonly claiming = new Map<string, number>();
+
+	/** A claim of that slot came in; the returned function says its response ended (call it once). */
+	claimInFlight(agent: AgentRow, slot: number): () => void {
+		const k = `${agent.agent_id}:${slot}`;
+		this.claiming.set(k, (this.claiming.get(k) ?? 0) + 1);
+		let done = false;
+		return () => {
+			if (done) return;
+			done = true;
+			const n = (this.claiming.get(k) ?? 1) - 1;
+			if (n > 0) this.claiming.set(k, n);
+			else this.claiming.delete(k);
+		};
+	}
+
+	private readonly affineProbedAt = new Map<string, number>();
+
+	/**
+	 * #375: a key goes to the slot that last ran it (affinity), whether or not
+	 * that slot's runner is alive. Dead, the key waited for the watchdog's tick
+	 * (~30 s) with another slot free. So a message queued for a key pinned to a
+	 * slot k that runs nothing and has no claim in flight asks for the
+	 * watchdog's own probe now, which relaunches k's loop only if it is proven
+	 * dead — the affinity is untouched (never two adapters on one session). A
+	 * live k that does not claim (a turn its adapter opened, the wait after "not
+	 * authenticated") is alive to the probe and nothing is launched. At most one
+	 * probe at a time per agent (checkRunner's single-flight) and one every
+	 * PROBE_TIMEOUT_MS, so a long queue does not probe on every event.
+	 */
+	private probeAffine(ownerUserId: string, name: string): void {
+		const agent = [...this.byId.values()].find(
+			(a) => a.owner_user_id === ownerUserId && a.name === name,
+		);
+		if (!agent || this.checking.has(agent.agent_id)) return;
+		if (Date.now() - (this.affineProbedAt.get(agent.agent_id) ?? 0) < PROBE_TIMEOUT_MS) return;
+		void this.affineIdleSlots(agent)
+			.then((slots) => {
+				const silent = slots.filter((k) => !this.claiming.has(`${agent.agent_id}:${k}`));
+				if (!silent.length || this.checking.has(agent.agent_id)) return;
+				if (Date.now() - (this.affineProbedAt.get(agent.agent_id) ?? 0) < PROBE_TIMEOUT_MS) return;
+				this.affineProbedAt.set(agent.agent_id, Date.now());
+				logger.info(
+					`[acp] @${agent.name}: a queued key waits for slot ${silent.join(", ")}, which runs nothing and does not claim; probing it now`,
+				);
+				return this.checkRunner(agent);
+			})
+			.catch((err) => logger.warn(`[acp] probe for @${agent.name}: ${(err as Error).message}`));
+	}
+
+	/**
+	 * The slots a pending message's key is pinned to (the claim's affinity: the
+	 * slot under the cap that started it last) that run nothing.
+	 */
+	async affineIdleSlots(agent: AgentRow): Promise<number[]> {
+		const r = await dbQuery<{ slot: number }>(
+			`WITH ${LAST_OF_SLOT},
+			 aff AS (SELECT DISTINCT (SELECT l.slot FROM last l WHERE l.key = ${keySql("m")}
+				ORDER BY l.started_at DESC, l.id DESC LIMIT 1) AS slot
+				FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending')
+			 SELECT a.slot FROM aff a WHERE a.slot IS NOT NULL
+				AND NOT EXISTS (SELECT 1 FROM agent_messages y INDEXED BY idx_agent_messages_running
+					WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.state = 'running' AND y.slot = a.slot)
+			 ORDER BY a.slot`,
+			[agent.owner_user_id, agent.name],
+		);
+		return r.results.map((x) => Number(x.slot));
 	}
 
 	/**
@@ -2396,7 +2580,7 @@ export class AcpAgents {
 			const r = await this.docker.execCapture(sessionId, ["sh", "-c", runnerProbe(slot)], {
 				containerId,
 				maxBytes: 256,
-				timeoutMs: 10_000,
+				timeoutMs: PROBE_TIMEOUT_MS,
 			});
 			return r.exitCode === 0
 				? "alive"

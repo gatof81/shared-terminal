@@ -63,6 +63,12 @@ beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
 	testDb = await openTestDb();
 	db = testDb.db;
+	// The declare-time check (`st wait deploy` with source github) reads GitHub
+	// through the global fetch: only GitHub's host goes to the simulator.
+	vi.stubGlobal("fetch", ((url: string, init?: RequestInit) =>
+		String(url).startsWith("https://api.github.com/")
+			? fakeFetch(url, init)
+			: realFetch(url, init)) as typeof fetch);
 	db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'owner', 'x')").run(OWNER);
 	for (const pid of ["p-1", "p-2"])
 		db.prepare(
@@ -94,6 +100,7 @@ afterAll(async () => {
 	server?.close();
 	await testDb?.close();
 	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
 });
 
 async function call(who: string, method: string, path: string, body?: unknown) {
@@ -133,6 +140,11 @@ function task(title = "t"): number {
 			.get(OWNER, title) as { id: number }
 	).id;
 }
+/** p-1 verifies deploys against this backend's build (#338: no source = refused). */
+const useServerDeploys = () =>
+	db.exec(
+		"UPDATE projects SET deploy_source = 'server', deploy_env = NULL WHERE project_id = 'p-1' AND deploy_source IS NOT 'server'",
+	);
 const declare = (who: string, kind: string, ref: string) =>
 	call(who, "POST", "/waits", { kind, ref });
 const clear = () => db.exec("UPDATE external_waits SET state = 'cancelled' WHERE state = 'open'");
@@ -219,6 +231,13 @@ describe("declaring (spec §5)", () => {
 			["nope", "1"],
 		])
 			expect((await declare("dev", kind, ref)).status).toBe(400);
+		// No deploy source: refused, no row (#338).
+		const before = db.prepare("SELECT COUNT(*) AS n FROM external_waits").get();
+		const refused = await declare("dev", "deploy", HEAD);
+		expect([refused.status, refused.body.error]).toEqual([409, "deploy-not-configured"]);
+		expect(refused.body.message).toContain("st wait run <id>");
+		expect(db.prepare("SELECT COUNT(*) AS n FROM external_waits").get()).toEqual(before);
+		useServerDeploys();
 		expect((await declare("dev", "deploy", HEAD)).status).toBe(201);
 		for (let n = 100; n < 108; n++)
 			expect((await declare("dev", "run", String(n))).status).toBe(201);
@@ -487,6 +506,8 @@ const gh = {
 		contexts: Ctx[];
 		mergeCommit?: string;
 		base?: string;
+		/** statusCheckRollup.state (#263): GitHub gives it even with every node hidden. */
+		rollup?: string | null;
 	} | null,
 	auth: 200,
 	run: { status: "in_progress", conclusion: null as string | null },
@@ -499,6 +520,24 @@ const gh = {
 	during: null as null | (() => void),
 	/** `compare/<a>...<b>`'s status (deploy waits). */
 	compare: "ahead" as string,
+	/** The head's Actions jobs (#263), latest attempt; `run` groups them in workflow runs. */
+	jobs: [] as Array<{
+		run: number;
+		id: number;
+		name: string;
+		status: string;
+		conclusion?: string | null;
+	}>,
+	/** actions/runs and jobs answer 403 (a token without Actions: read). */
+	actionsForbidden: false,
+	/** commits/<sha>/check-runs answers 403 (a fine-grained token in a private repo — #335). */
+	checkRunsForbidden: false,
+	/** #335: an access probe's URL part → a temporary answer (403 = secondary limit with retry-after, or a 5xx). */
+	accessTemporary: {} as Record<string, number>,
+	/** The repo's deployments, newest first, each with its latest status (#338). */
+	deployments: [] as Array<{ id: number; sha: string; env: string; state: string }>,
+	/** Deployments answer 403 (a token without Deployments: read). */
+	deploymentsForbidden: false,
 	/** More GraphQL errors on the PR's answer (its data still sent). */
 	prErrors: [] as Array<{ type: string; path: Array<string | number>; message: string }>,
 };
@@ -565,7 +604,9 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 									commit: {
 										oid: p.head,
 										statusCheckRollup: {
+											state: p.rollup ?? null,
 											contexts: {
+												totalCount: p.contexts.length,
 												pageInfo: { hasNextPage: false },
 												nodes: p.contexts.map((c) =>
 													c.forbidden
@@ -605,6 +646,7 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 	if (url.endsWith("/repos/gatof81/shared-terminal/branches/main"))
 		return json(
 			{
+				commit: { sha: HEAD },
 				protection: { required_status_checks: { checks: [{ context: "Backend", app_id: 15368 }] } },
 			},
 			200,
@@ -615,8 +657,61 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 	if (url.includes("/branches/"))
 		return json({ name: "x", protected: false }, 200, { etag: '"b2"' });
 	if (url.endsWith("/repos/gatof81/shared-terminal"))
-		return gh.repoVisible ? json({ full_name: "gatof81/shared-terminal" }) : json({}, 404);
+		return gh.repoVisible
+			? json({ full_name: "gatof81/shared-terminal", default_branch: "main" })
+			: json({}, 404);
+	// The access diagnosis (#335): one GET per capability.
+	for (const [part, status] of Object.entries(gh.accessTemporary))
+		if (url.includes(part))
+			return json(
+				{ message: "temporary" },
+				status,
+				status === 403 ? { "x-ratelimit-remaining": "3000", "retry-after": "60" } : {},
+			);
+	if (url.includes("/pulls?per_page=1")) return json([]);
+	if (url.includes("/check-runs"))
+		return gh.checkRunsForbidden
+			? json({ message: "Resource not accessible by personal access token" }, 403)
+			: json({ total_count: 0, check_runs: [] });
+	if (/\/commits\/[0-9a-f]{40}\/status$/.test(url)) return json({ state: "success", statuses: [] });
 	if (url.includes("/compare/")) return json({ status: gh.compare });
+	if (url.includes("/deployments")) {
+		if (gh.deploymentsForbidden)
+			return json({ message: "Resource not accessible by personal access token" }, 403);
+		const st = /\/deployments\/(\d+)\/statuses/.exec(url);
+		if (st) {
+			const d = gh.deployments.find((x) => x.id === Number(st[1]));
+			return json(d ? [{ state: d.state }] : []);
+		}
+		const q = new URL(url).searchParams;
+		return json(
+			gh.deployments
+				.filter((d) => d.env === q.get("environment") && (!q.get("sha") || d.sha === q.get("sha")))
+				.slice(0, Number(q.get("per_page") ?? 30))
+				.map((d) => ({ id: d.id, sha: d.sha, environment: d.env })),
+		);
+	}
+	if (/\/actions\/runs(\?|\/\d+\/jobs)/.test(url)) {
+		if (gh.actionsForbidden)
+			return json({ message: "Resource not accessible by personal access token" }, 403);
+		const jobs = /\/actions\/runs\/(\d+)\/jobs/.exec(url);
+		if (jobs) {
+			expect(url).toContain("filter=latest");
+			return json({
+				jobs: gh.jobs
+					.filter((j) => j.run === Number(jobs[1]))
+					.map((j) => ({
+						id: j.id,
+						name: j.name,
+						status: j.status,
+						conclusion: j.conclusion ?? null,
+					})),
+			});
+		}
+		if (!url.includes("head_sha=")) return json({ total_count: 0, workflow_runs: [] });
+		expect(url).toContain(`head_sha=${gh.pr?.head}`);
+		return json({ workflow_runs: [...new Set(gh.jobs.map((j) => j.run))].map((id) => ({ id })) });
+	}
 	if (url.includes("/actions/runs/") && gh.runMissing) return json({ message: "Not Found" }, 404);
 	if (url.includes("/actions/runs/")) {
 		if (h["If-None-Match"] === gh.runEtag) return new Response(null, { status: 304 });
@@ -642,6 +737,9 @@ describe("the reader (spec §4, §6)", () => {
 		gh.during = null;
 		gh.prErrors = [];
 		gh.protectionForbidden = false;
+		gh.jobs = [];
+		gh.actionsForbidden = false;
+		gh.checkRunsForbidden = false;
 	});
 	const row = (id: number) =>
 		db.prepare("SELECT * FROM external_waits WHERE id = ?").get(id) as Record<string, unknown>;
@@ -988,7 +1086,9 @@ describe("the reader (spec §4, §6)", () => {
 			pollMs: 5000,
 			ttlMs: 86_400_000,
 			buildSha: null,
+			accessProbe: true,
 		});
+		expect(waitConfigFromEnv({ ACP_ACCESS_PROBE: "off" }).accessProbe).toBe(false);
 		expect(() => waitConfigFromEnv({ ACP_WAIT_TTL_MS: "5" })).toThrow();
 		expect(() => waitConfigFromEnv({ ACP_GITHUB_API_URL: "file:///x" })).toThrow();
 		const urls: string[] = [];
@@ -1032,6 +1132,7 @@ describe("the reader (spec §4, §6)", () => {
 	});
 
 	it("expiry: 24 h later it ends `timeout`, recorded, never delivered", async () => {
+		useServerDeploys();
 		running("dev");
 		const id = (await declare("dev", "deploy", HEAD)).body.id;
 		db.prepare(
@@ -1078,6 +1179,9 @@ describe("delivery (5C, spec §7–§11)", () => {
 		gh.during = null;
 		gh.prErrors = [];
 		gh.protectionForbidden = false;
+		gh.jobs = [];
+		gh.actionsForbidden = false;
+		gh.checkRunsForbidden = false;
 		db.exec("DELETE FROM automation_stop");
 		db.exec("UPDATE sessions SET status = 'running'");
 		expect((await mode("active")).status).toBe(200);
@@ -1185,6 +1289,8 @@ describe("delivery (5C, spec §7–§11)", () => {
 				hidden("e2e"),
 			],
 		};
+		// No Actions: read either (#263's path refused): the checks cannot be read at all.
+		gh.actionsForbidden = true;
 		// The base's protection is not readable either: it must not even be asked.
 		gh.protectionForbidden = true;
 		gh.calls = [];
@@ -1194,7 +1300,10 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(project()).toEqual({ read_state: "ok", read_reason: null });
 		expect(gh.calls.filter((c) => c.url.includes("/branches/"))).toEqual([]);
 		expect(row(checks)).toMatchObject({ state: "open", read_error: "checks-unreadable" });
-		expect(JSON.parse(row(checks).observed as string)).toEqual({ unreadable: 3 });
+		expect(JSON.parse(row(checks).observed as string)).toEqual({
+			unreadable: 3,
+			missing: "Actions: read",
+		});
 		expect(row(merged)).toMatchObject({ state: "open", read_error: null });
 		// Marked on the wait the person and the agent read.
 		const mine = (await call("dev", "GET", "/waits")).body as Array<{
@@ -1216,6 +1325,309 @@ describe("delivery (5C, spec §7–§11)", () => {
 		gh.pr = { ...gh.pr, state: "CLOSED", merged: false, mergeCommit: undefined };
 		await reader.tick();
 		expect(row(checks)).toMatchObject({ state: "met", outcome: "closed", read_error: null });
+	});
+
+	it("hidden check runs read through Actions + the aggregate state (#263): every case of the rule", async () => {
+		const t = task("via actions");
+		const hidden = (name: string) => ({
+			name,
+			status: "COMPLETED",
+			conclusion: "SUCCESS",
+			forbidden: true,
+		});
+		const job = (
+			name: string,
+			status = "completed",
+			conclusion: string | null = "success",
+			run = 1,
+			id = 10,
+		) => ({
+			run,
+			id,
+			name,
+			status,
+			conclusion,
+		});
+		const one = async (n: string) => {
+			running("dev", { taskId: t, root: 90 });
+			return (await declare("dev", "pr-checks", n)).body.id as number;
+		};
+		const text = (id: number) => String(msgsOf(id)[0]?.body ?? "");
+		const pr = (contexts: Ctx[], rollup: string | null, head = HEAD) => {
+			gh.pr = { state: "OPEN", merged: false, head, contexts, rollup };
+		};
+
+		// All of CI is Actions and green: success, and the text says where it came from.
+		pr([hidden("Backend"), hidden("e2e")], "SUCCESS");
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "success", 1, 12),
+		];
+		const green = await one("81");
+		await reader.tick();
+		expect(row(green)).toMatchObject({ state: "met", outcome: "success", delivery: "delivered" });
+		expect(JSON.parse(String(row(green).outcome_json))).toMatchObject({
+			via: "actions",
+			hidden: 0,
+			total: 2,
+		});
+		expect(text(green)).toContain("Resultado: pasaron (2 de 2)");
+		expect(text(green)).toContain("Fuente: jobs de Actions + estado agregado de GitHub");
+		expect(text(green)).not.toContain("no visible");
+
+		// One job red: failure with that job, its link built from the ids.
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "failure", 1, 12),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "FAILURE");
+		const red = await one("82");
+		await reader.tick();
+		expect(row(red)).toMatchObject({ state: "met", outcome: "failure" });
+		expect(text(red)).toContain("fallaron 1 de 2");
+		expect(text(red)).toContain(
+			`"e2e" · failure · https://github.com/gatof81/shared-terminal/actions/runs/1/job/12`,
+		);
+
+		// One job still running: open, whatever the rest says.
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "in_progress", null, 1, 12),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "PENDING");
+		const running1 = await one("83");
+		await reader.tick();
+		expect(row(running1)).toMatchObject({ state: "open", read_error: null });
+		expect(JSON.parse(String(row(running1).observed))).toMatchObject({
+			pending: ["e2e"],
+			via: "actions",
+			rollup: "PENDING",
+		});
+		clear();
+
+		// An external check no job explains (3 hidden, 2 jobs): the aggregate decides.
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "success", 1, 12),
+		];
+		pr([hidden("Backend"), hidden("e2e"), hidden("Vercel")], "SUCCESS");
+		const extOk = await one("84");
+		await reader.tick();
+		expect(row(extOk)).toMatchObject({ state: "met", outcome: "success" });
+		expect(text(extOk)).toContain("; 1 check no visible con este token");
+		pr([hidden("Backend"), hidden("e2e"), hidden("Vercel")], "FAILURE");
+		const extBad = await one("85");
+		await reader.tick();
+		expect(row(extBad)).toMatchObject({ state: "met", outcome: "failure" });
+		expect(text(extBad)).toContain("Resultado: falló un check que este token no puede ver");
+		const view = (await call("dev", "GET", "/waits")).body as Array<{
+			id: number;
+			failed: number | null;
+		}>;
+		expect(view.find((w) => w.id === extBad)?.failed).toBeNull();
+		pr([hidden("Backend"), hidden("e2e"), hidden("Vercel")], "PENDING");
+		const extWait = await one("86");
+		await reader.tick();
+		expect(row(extWait)).toMatchObject({ state: "open", read_error: null });
+		clear();
+
+		// A required check that never started (Backend, no hidden node left for it): open.
+		gh.jobs = [job("e2e", "completed", "success", 1, 12)];
+		pr([hidden("e2e")], "SUCCESS");
+		const notStarted = await one("87");
+		await reader.tick();
+		expect(row(notStarted)).toMatchObject({ state: "open", read_error: null });
+		expect(JSON.parse(String(row(notStarted).observed))).toMatchObject({ missing: ["Backend"] });
+		clear();
+
+		// Visible and aggregate disagree: open and marked, never decided.
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "success", 1, 12),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "FAILURE");
+		const contra = await one("88");
+		await reader.tick();
+		expect(row(contra)).toMatchObject({ state: "open", read_error: "checks-contradiction" });
+		expect(msgsOf(contra)).toEqual([]);
+		clear();
+
+		// A re-run: the latest attempt (filter=latest, asserted by the simulator) decides.
+		gh.jobs = [job("Backend", "completed", "success", 1, 11), job("e2e", "queued", null, 1, 13)];
+		pr([hidden("Backend"), hidden("e2e")], "PENDING");
+		const rerun = await one("89");
+		await reader.tick();
+		expect(row(rerun).state).toBe("open");
+		gh.jobs = [
+			job("Backend", "completed", "success", 1, 11),
+			job("e2e", "completed", "success", 1, 13),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "SUCCESS");
+		await reader.tick();
+		expect(row(rerun)).toMatchObject({ state: "met", outcome: "success" });
+
+		// A new head: followed (head-changed), and the runs are asked for that head.
+		gh.jobs = [job("Backend", "in_progress", null, 2, 21), job("e2e", "in_progress", null, 2, 22)];
+		pr([hidden("Backend"), hidden("e2e")], "PENDING", HEAD);
+		const moved = await one("90");
+		await reader.tick();
+		expect(row(moved)).toMatchObject({ state: "open", head_sha: HEAD });
+		gh.jobs = [
+			job("Backend", "completed", "success", 3, 31),
+			job("e2e", "completed", "success", 3, 32),
+		];
+		pr([hidden("Backend"), hidden("e2e")], "SUCCESS", HEAD2);
+		await reader.tick();
+		expect(row(moved)).toMatchObject({ state: "met", outcome: "success", outcome_sha: HEAD2 });
+		expect(eventsOf(moved)).toContain("head-changed");
+		expect(gh.calls.some((c) => c.url.includes(`head_sha=${HEAD2}`))).toBe(true);
+	});
+
+	it("access diagnosis (#335): «Probar acceso», checks direct / via Actions / unavailable, refusal at declare, open waits closed", async () => {
+		const probe = async () => (await call(OWNER, "POST", "/projects/p-1/automation/probe")).body;
+		const state = (
+			a: { items: Array<{ key: string; state: string; permission?: string }> },
+			k: string,
+		) => a.items.find((i) => i.key === k);
+		// Everything readable: checks direct; deployments only with a github source.
+		let a = await probe();
+		expect(a.testedAt).toEqual(expect.any(String));
+		expect(a.failedAt).toBeNull();
+		expect(
+			Object.fromEntries(a.items.map((i: { key: string; state: string }) => [i.key, i.state])),
+		).toEqual({
+			repo: "available",
+			pulls: "available",
+			actions: "available",
+			checks: "available",
+			statuses: "available",
+			protection: "available",
+			deployments: "not-configured",
+		});
+		// The automation page carries it.
+		expect((await call(OWNER, "GET", "/projects/p-1/automation")).body.access).toMatchObject({
+			testedAt: a.testedAt,
+		});
+		// A private repo with a fine-grained token: check-runs refused, Actions readable ⇒ via Actions.
+		gh.checkRunsForbidden = true;
+		a = await probe();
+		expect(state(a, "checks")).toEqual({ key: "checks", state: "via-actions" });
+		running("dev");
+		expect((await declare("dev", "pr-checks", "120")).status).toBe(201);
+		// Without Actions either: checks unavailable — the open checks and run waits are closed, a merge one stays.
+		const checks = (await declare("dev", "pr-checks", "121")).body.id;
+		const run = (await declare("dev", "run", "122")).body.id;
+		const merged = (await declare("dev", "pr-merged", "121")).body.id;
+		gh.actionsForbidden = true;
+		events.length = 0;
+		a = await probe();
+		expect(state(a, "checks")).toEqual({
+			key: "checks",
+			state: "unavailable",
+			permission: "Actions",
+		});
+		expect(state(a, "actions")).toEqual({
+			key: "actions",
+			state: "missing-permission",
+			permission: "Actions",
+		});
+		// Closed by the normal path (met · not-found + error access-unavailable, #335) and delivered:
+		// the agent is woken with what to do.
+		expect(row(checks)).toMatchObject({ state: "met", outcome: "not-found", delivery: null });
+		expect(JSON.parse(String(row(checks).outcome_json))).toEqual({
+			error: "access-unavailable",
+			capability: "checks",
+			state: "unavailable",
+			missing: "Actions",
+		});
+		expect(row(run)).toMatchObject({ state: "met", outcome: "not-found" });
+		expect(row(merged).state).toBe("open");
+		expect(events).toContainEqual(expect.objectContaining({ type: "wait" }));
+		await reader.deliverPending();
+		expect(row(checks)).toMatchObject({ delivery: "delivered" });
+		const [m] = msgsOf(checks);
+		expect(String(m?.body)).toContain(
+			"Resultado: la espera se cerró: el token del proyecto no puede leer los checks (falta el permiso Actions); verificá vos o pedile al owner el permiso",
+		);
+		expect(String(m?.body)).not.toContain("no existe");
+		expect(JSON.parse(String(m?.wait_json))).toMatchObject({
+			outcome: "not-found",
+			error: "access-unavailable",
+		});
+		expect(String(msgsOf(run)[0]?.body)).toContain(
+			"no puede leer las corridas de Actions (falta el permiso Actions)",
+		);
+		expect(events).toContainEqual(
+			expect.objectContaining({ type: "automation-access", testing: false }),
+		);
+		// Declaring it now is refused in one line, with the reason and an alternative.
+		const no = await declare("dev", "pr-checks", "415");
+		expect([no.status, no.body.error, no.body.capability, no.body.permission]).toEqual([
+			409,
+			"access-unavailable",
+			"checks",
+			"Actions",
+		]);
+		expect(no.body.message).toBe(
+			"No se puede esperar checks: el token del proyecto no tiene permiso “Actions” (lectura). Alternativa: st wait pr 415 merged, o pedile a la persona que agregue el permiso.",
+		);
+		expect((await declare("dev", "pr-merged", "415")).status).toBe(201);
+		// GitHub unreachable: the last result stays, the failure is dated.
+		const before = a.testedAt;
+		const { ExternalWaits, waitConfigFromEnv } = await import("./externalWaits.js");
+		const down = (async () => {
+			throw new Error("ECONNREFUSED");
+		}) as unknown as typeof fetch;
+		const offline = await new ExternalWaits(acp, waitConfigFromEnv({}), down).probeAccess(
+			OWNER,
+			"p-1",
+		);
+		expect(offline).toMatchObject({ testedAt: before, failedAt: expect.any(String) });
+		expect(state(offline, "checks")?.state).toBe("unavailable");
+		// A change that can alter access tests again by itself (when automatic probes are on).
+		gh.actionsForbidden = false;
+		gh.checkRunsForbidden = false;
+		const auto = new ExternalWaits(acp, { ...waitConfigFromEnv({}), accessProbe: true }, fakeFetch);
+		await auto.setAutomation(OWNER, "p-1", { automation: "active" });
+		const again = await auto.probeAccess(OWNER, "p-1");
+		expect(state(again, "checks")?.state).toBe("available");
+	});
+
+	it("access diagnosis (#335): a temporary answer (403 with retry-after, 502) never refuses nor closes anything", async () => {
+		const probe = async () => (await call(OWNER, "POST", "/projects/p-1/automation/probe")).body;
+		running("dev");
+		const checks = (await declare("dev", "pr-checks", "140")).body.id;
+		const run = (await declare("dev", "run", "141")).body.id;
+		try {
+			// Actions answers a secondary limit, check-runs a 502: nothing definitive.
+			gh.accessTemporary = { "/actions/runs?per_page=1": 403, "/check-runs": 502 };
+			const a = await probe();
+			const st = (k: string) => a.items.find((i: { key: string }) => i.key === k)?.state;
+			expect([st("actions"), st("checks")]).toEqual(["temporary-error", "temporary-error"]);
+			expect(row(checks).state).toBe("open");
+			expect(row(run).state).toBe("open");
+			// Declaring is not refused on a temporary answer either.
+			expect((await declare("dev", "pr-checks", "142")).status).toBe(201);
+			expect((await declare("dev", "run", "143")).status).toBe(201);
+		} finally {
+			gh.accessTemporary = {};
+		}
+	});
+
+	it("st wait list: an open wait says why it is not read — the project's reason or its own (#335)", async () => {
+		running("dev");
+		const id = (await declare("dev", "pr-merged", "130")).body.id;
+		db.exec(
+			"UPDATE projects SET read_state = 'unreadable', read_reason = 'rejected' WHERE project_id = 'p-1'",
+		);
+		try {
+			const mine = (await call("dev", "GET", "/waits")).body as Array<Record<string, unknown>>;
+			expect(mine.find((w) => w.id === id)).toMatchObject({ projectUnreadable: "rejected" });
+		} finally {
+			db.exec("UPDATE projects SET read_state = 'ok', read_reason = NULL WHERE project_id = 'p-1'");
+		}
+		const mine = (await call("dev", "GET", "/waits")).body as Array<Record<string, unknown>>;
+		expect(mine.find((w) => w.id === id)).toMatchObject({ projectUnreadable: null });
 	});
 
 	it("a retry after a lost answer finds the same message: never a second delivery (Adenda 1)", async () => {
@@ -1394,6 +1806,95 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(row(late)).toMatchObject({ delivery: "held", held_detail: "task-done" });
 	});
 
+	it("a wait holds its topic (#345): archive and delete are 409 wait-open until its result is delivered or it is cancelled", async () => {
+		const topic = (n: number) => {
+			const id = `e3450000-0000-4000-8000-00000000000${n}`;
+			db.prepare(
+				"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Tema', ?, 'h')",
+			).run(id, OWNER, id);
+			return id;
+		};
+		/** `dev` running a message in topic `c`, and its session's credential. */
+		const inTopic = (c: string) => {
+			running("dev");
+			db.prepare(
+				"UPDATE agent_messages SET conversation_id = ? WHERE to_id = 'dev' AND state = 'running'",
+			).run(c);
+			tokens.devTopic = acp.tokenFor(devId, `c:${c}`);
+		};
+		const finish = () =>
+			db.exec(
+				"UPDATE agent_messages SET state = 'done', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE state IN ('pending', 'running')",
+			);
+		const archive = (c: string) => call(OWNER, "POST", `/conversations/${c}/archive`);
+		const inUse = { error: "in-use", reasons: ["wait-open"] };
+
+		// S22/S23: declared in the topic, its message ended — the topic is held.
+		const x = topic(1);
+		inTopic(x);
+		const id = (await declare("devTopic", "run", "345")).body.id;
+		expect(row(id)).toMatchObject({ state: "open", conversation_id: x });
+		finish();
+		expect(await archive(x)).toMatchObject({ status: 409, body: inUse });
+		const batch = await call(OWNER, "POST", "/conversations/archive", { ids: [x] });
+		expect(batch.body).toEqual({ done: [], skipped: [{ id: x, reasons: ["wait-open"] }] });
+		// Archived before this guard existed: deleting it is refused all the same.
+		db.prepare("UPDATE conversations SET archived_at = 'x' WHERE id = ?").run(x);
+		expect(await call(OWNER, "DELETE", `/conversations/${x}`)).toMatchObject({
+			status: 409,
+			body: inUse,
+		});
+		db.prepare("UPDATE conversations SET archived_at = NULL WHERE id = ?").run(x);
+		// Met, its result still to deliver (a delivery round that failed): still held.
+		db.prepare(
+			"UPDATE external_waits SET state = 'met', outcome = 'success', closed_at = 'x' WHERE id = ?",
+		).run(id);
+		expect(row(id)).toMatchObject({ state: "met", delivery: null });
+		expect(await archive(x)).toMatchObject({ status: 409, body: inUse });
+		// Delivered into the live topic; then its message holds it, and once worked it archives.
+		await reader.deliverPending();
+		const [m] = msgsOf(id);
+		expect(m).toMatchObject({ conversation_id: x, state: "pending" });
+		expect((await archive(x)).body.reasons).toEqual(["message-active"]);
+		finish();
+		expect((await archive(x)).status).toBe(200);
+
+		// Cancelled: nothing holds the topic.
+		const y = topic(2);
+		inTopic(y);
+		const c = (await declare("devTopic", "pr-merged", "346")).body.id;
+		finish();
+		expect(await archive(y)).toMatchObject({ status: 409, body: inUse });
+		expect((await call(OWNER, "POST", `/waits/${c}/cancel`)).status).toBe(200);
+		expect((await archive(y)).status).toBe(200);
+		expect((await call(OWNER, "DELETE", `/conversations/${y}`)).status).toBe(204);
+
+		// A result whose topic was archived before the guard existed: held, never delivered there.
+		const z = topic(3);
+		inTopic(z);
+		const late = (await declare("devTopic", "run", "347")).body.id;
+		finish();
+		db.prepare(
+			"UPDATE external_waits SET state = 'met', outcome = 'success', closed_at = 'x' WHERE id = ?",
+		).run(late);
+		db.prepare("UPDATE conversations SET archived_at = 'x' WHERE id = ?").run(z);
+		await reader.deliverPending();
+		expect(msgsOf(late)).toEqual([]);
+		expect(row(late)).toMatchObject({
+			delivery: "held",
+			held_reason: "no-recipient",
+			held_detail: "topic-archived",
+		});
+		// No message ever names a topic that does not exist.
+		expect(
+			db
+				.prepare(
+					"SELECT COUNT(*) AS n FROM agent_messages a WHERE a.conversation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = a.conversation_id)",
+				)
+				.get(),
+		).toEqual({ n: 0 });
+	});
+
 	it("outside any task, a delivery spends its chain's budget (ACP_MAX_CHAIN): past it, held", async () => {
 		const root = (
 			db
@@ -1523,6 +2024,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
 		const cfg = { ...waitConfigFromEnv({}), buildSha: HEAD };
 		const r1 = new WaitReader(acp, fakeFetch, cfg);
+		useServerDeploys();
 		running("dev");
 		const same = (await declare("dev", "deploy", HEAD)).body.id;
 		const older = (await declare("dev", "deploy", HEAD2)).body.id;
@@ -1551,6 +2053,162 @@ describe("delivery (5C, spec §7–§11)", () => {
 		);
 		expect(held.count).toBeGreaterThanOrEqual(held.automation.held.length);
 		expect((await call(OWNER, "POST", `/waits/${lost}/review`)).status).toBe(200);
+	});
+
+	it("deploy source per project (#338): PATCH, a change cancels open deploy waits, github deployments decide, 403 refuses", async () => {
+		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
+		const auto = (body: unknown) => call(OWNER, "PATCH", "/projects/p-1/automation", body);
+		// Shas of their own: a (ref, sha, outcome) already delivered by an earlier test is not sent twice.
+		const S1 = "1".repeat(40);
+		const S2 = "2".repeat(40);
+		const C = "3".repeat(40);
+		try {
+			// Validation: the environment only with github, one line ≤ 64.
+			for (const bad of [
+				{ deploySource: "s3" },
+				{ deploySource: "github" },
+				{ deploySource: "github", deployEnv: "x".repeat(65) },
+				{ deploySource: "github", deployEnv: "a\nb" },
+				{ deploySource: "server", deployEnv: "production" },
+				{ deployEnv: "production" },
+			])
+				expect((await auto(bad)).status, JSON.stringify(bad)).toBe(400);
+			expect((await auto({ deploySource: "server" })).body.deploy).toEqual({
+				source: "server",
+				env: null,
+			});
+			running("dev");
+			const old = (await declare("dev", "deploy", HEAD)).body.id;
+			// Another source: the open deploy waits are cancelled, with a frame; others stay.
+			const merged = (await declare("dev", "pr-merged", "70")).body.id;
+			events.length = 0;
+			const set = await auto({ deploySource: "github", deployEnv: "production" });
+			expect(set.body.deploy).toEqual({ source: "github", env: "production" });
+			expect(row(old)).toMatchObject({ state: "cancelled", reason: "deploy-source-changed" });
+			expect(row(merged).state).toBe("open");
+			expect(events).toContainEqual(expect.objectContaining({ type: "wait" }));
+
+			// The token cannot read deployments: refused at declare, naming the permission.
+			gh.deploymentsForbidden = true;
+			const no = await declare("dev", "deploy", HEAD);
+			expect([no.status, no.body.error, no.body.missing]).toEqual([
+				409,
+				"deploy-permission",
+				"Deployments: read",
+			]);
+			gh.deploymentsForbidden = false;
+
+			const r = new WaitReader(acp, fakeFetch, { ...waitConfigFromEnv({}), buildSha: HEAD });
+			const same = (await declare("dev", "deploy", S1)).body.id;
+			const rolledBack = (await declare("dev", "deploy", S2)).body.id;
+			const failed = (await declare("dev", "deploy", C)).body.id;
+			// Newest first: an in-progress S2, then a successful S1; C failed in production;
+			// staging is another environment.
+			gh.deployments = [
+				{ id: 9, sha: S2, env: "staging", state: "success" },
+				{ id: 3, sha: S2, env: "production", state: "in_progress" },
+				{ id: 2, sha: S1, env: "production", state: "success" },
+				{ id: 1, sha: C, env: "production", state: "failure" },
+			];
+			gh.compare = "behind";
+			await r.tick();
+			expect(row(same)).toMatchObject({ state: "met", outcome: "success", outcome_sha: S1 });
+			expect(String(msgsOf(same)[0]?.body)).toContain('desplegado en "production": 1111111');
+			// S2 is not what production runs successfully (a rollback answers «behind»).
+			expect(row(rolledBack)).toMatchObject({ state: "open", read_error: null });
+			expect(JSON.parse(String(row(rolledBack).observed))).toEqual({
+				environment: "production",
+				deployed: "1111111",
+				compare: "behind",
+			});
+			// Never this backend's build in a github project.
+			expect(String(row(rolledBack).observed)).not.toContain("running");
+			expect(row(failed)).toMatchObject({ state: "met", outcome: "failure", outcome_sha: C });
+			expect(String(msgsOf(failed)[0]?.body)).toContain("falló (failure)");
+
+			// Deployments that become unreadable: the wait is marked, the project stays readable.
+			gh.deploymentsForbidden = true;
+			await r.tick();
+			expect(row(rolledBack)).toMatchObject({ state: "open", read_error: "deploy-unreadable" });
+			expect(db.prepare("SELECT read_state FROM projects WHERE project_id = 'p-1'").get()).toEqual({
+				read_state: "ok",
+			});
+			gh.deploymentsForbidden = false;
+			// S2 deployed successfully: met.
+			gh.deployments[1] = { id: 3, sha: S2, env: "production", state: "success" };
+			await r.tick();
+			expect(row(rolledBack)).toMatchObject({
+				state: "met",
+				outcome: "success",
+				outcome_sha: S2,
+				read_error: null,
+			});
+			// Expired in a github project: the environment, never our build.
+			running("dev");
+			const lost = (await declare("dev", "deploy", "d".repeat(40))).body.id;
+			db.prepare(
+				"UPDATE external_waits SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?",
+			).run(lost);
+			await r.tick();
+			expect(JSON.parse(String(row(lost).outcome_json))).toEqual({ environment: "production" });
+			expect(String(msgsOf(lost)[0]?.body)).toContain(
+				'ningún deployment exitoso de ese commit (o un descendiente) en "production"',
+			);
+
+			// Not configured any more: open deploy waits cancelled; declaring is refused again.
+			running("dev");
+			const pending = (await declare("dev", "deploy", "e".repeat(40))).body.id;
+			expect((await auto({ deploySource: null })).body.deploy).toEqual({ source: null, env: null });
+			expect(row(pending)).toMatchObject({ state: "cancelled", reason: "deploy-source-changed" });
+			expect((await declare("dev", "deploy", HEAD)).body.error).toBe("deploy-not-configured");
+		} finally {
+			gh.deployments = [];
+			gh.deploymentsForbidden = false;
+			useServerDeploys();
+		}
+	});
+
+	it("two projects: each verifies deploys its own way, and our build never reaches the other (#338)", async () => {
+		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
+		const r = new WaitReader(acp, fakeFetch, { ...waitConfigFromEnv({}), buildSha: HEAD });
+		useServerDeploys();
+		db.exec(
+			"UPDATE projects SET repo = 'gatof81/shared-terminal', automation = 'active', deploy_source = 'github', deploy_env = 'prod' WHERE project_id = 'p-2'",
+		);
+		const token = await call(OWNER, "POST", "/projects/p-2/secrets", {
+			name: "ST_GITHUB_TOKEN",
+			value: "github_pat_secret_value_5678",
+		});
+		expect([201, 409]).toContain(token.status);
+		db.prepare("UPDATE acp_agents SET project_id = 'p-2' WHERE agent_id = ?").run(qaId);
+		try {
+			running("dev");
+			running("qa");
+			// The same sha in both: p-1 asks this backend, p-2 its environment (empty).
+			const here = (await declare("dev", "deploy", HEAD)).body.id;
+			const there = (await declare("qa", "deploy", HEAD)).body.id;
+			expect(row(there).project_id).toBe("p-2");
+			gh.deployments = [];
+			await r.tick();
+			expect(row(here)).toMatchObject({ state: "met", outcome: "success" });
+			expect(row(there)).toMatchObject({ state: "open" });
+			expect(JSON.parse(String(row(there).observed))).toEqual({
+				environment: "prod",
+				deployed: null,
+				compare: null,
+			});
+			db.prepare(
+				"UPDATE external_waits SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?",
+			).run(there);
+			await r.tick();
+			expect(row(there).outcome_json).not.toContain(HEAD);
+			expect(String(msgsOf(there)[0]?.body ?? "")).not.toContain("el backend");
+		} finally {
+			db.prepare("UPDATE acp_agents SET project_id = 'p-1' WHERE agent_id = ?").run(qaId);
+			db.exec(
+				"UPDATE projects SET automation = 'off', deploy_source = NULL, deploy_env = NULL WHERE project_id = 'p-2'",
+			);
+		}
 	});
 
 	it("the text: names quoted on one line, at most 10 and «y N más», links only into the repo (Adenda 2)", async () => {
@@ -1587,6 +2245,192 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(text).not.toContain("evil.example");
 		expect(text).toContain("Commit: aaaaaaa");
 		expect(text).toContain("Enlace: https://github.com/o/r/pull/7");
+	});
+
+	// #376: a delivery is an ordinary message — it waits in the agent's queue for
+	// the same reasons as the person's, and only the claim starts it.
+	describe("goes through the queue and the claim (#376)", () => {
+		type Q = { id: number; wait: { reason: string; by?: { messageId?: number } } };
+		const topic = (n: number) => {
+			const id = `e3760000-0000-4000-8000-00000000000${n}`;
+			db.prepare(
+				"INSERT OR IGNORE INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Tema', ?, 'h')",
+			).run(id, OWNER, id);
+			return id;
+		};
+		/** A person's message to dev, queued at that place. */
+		const queued = (conversation: string | null, context: string | null = null) =>
+			Number(
+				db
+					.prepare(
+						"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, context) VALUES (?, 'owner', 'dev', 'request', 'x', 'pending', 'p-1', ?, ?)",
+					)
+					.run(OWNER, conversation, context).lastInsertRowid,
+			);
+		const claimIn = async (slot: number) => {
+			const r = await call("devRunner", "POST", "/runner/claim", { contract: 2, slot });
+			return r.status === 200 ? (r.body.id as number) : null;
+		};
+		const msg = (id: number) =>
+			db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id) as Record<string, unknown>;
+		const finish = (id: number) =>
+			call("devRunner", "POST", `/runner/messages/${id}/result`, {
+				state: "done",
+				text: ".",
+				attempt: msg(id).attempts,
+			});
+		const waitOf = async (id: number) => {
+			const dev = (await call(OWNER, "GET", "/agents")).body.find(
+				(a: { name: string }) => a.name === "dev",
+			);
+			return (dev.queue as Q[]).find((q) => q.id === id)?.wait;
+		};
+		/** The run wait `ref` of dev's session at `key`, delivered by the reader: its message. */
+		const delivered = async (credential: string, ref: string) => {
+			tokens.devAt = acp.tokenFor(devId, credential);
+			const d = (await declare("devAt", "run", ref)).body;
+			expect(d.delivers).toBe(true);
+			runDone("success");
+			await reader.tick();
+			const [m] = msgsOf(d.id);
+			// (4) Born pending, never started: only the claim starts it.
+			expect(m).toMatchObject({
+				from_id: "system",
+				state: "pending",
+				attempts: 0,
+				slot: null,
+				started_at: null,
+			});
+			return Number(m.id);
+		};
+		beforeAll(() => {
+			tokens.devRunner = acp.tokenFor(devId);
+		});
+		beforeEach(async () => {
+			db.exec(
+				"UPDATE agent_messages SET state = 'done' WHERE to_id = 'dev' AND state IN ('pending', 'running')",
+			);
+			await acp.setMaxConcurrency(OWNER, "dev", 2);
+			await acp.setParallelConversations(OWNER, "dev", true);
+		});
+		afterAll(async () => {
+			db.exec(
+				"UPDATE agent_messages SET state = 'done' WHERE to_id = 'dev' AND state IN ('pending', 'running')",
+			);
+			await acp.setMaxConcurrency(OWNER, "dev", 1);
+			await acp.setParallelConversations(OWNER, "dev", false);
+		});
+
+		it("(1) written while its key runs: session-busy by that run; the SAME slot takes it when it ends", async () => {
+			const c = topic(1);
+			const x = queued(c);
+			expect(await claimIn(1)).toBe(x);
+			const m = await delivered(`c:${c}`, "3761");
+			expect(await waitOf(m)).toEqual({
+				reason: "session-busy",
+				by: { messageId: x, conversationId: c, work: null },
+			});
+			// No other slot takes it while its key runs.
+			expect(await claimIn(2)).toBeNull();
+			await finish(x);
+			// Its key's session is slot 1's (affinity): slot 2, free, does not take it.
+			expect(await waitOf(m)).toEqual({ reason: "starting" });
+			expect(await claimIn(2)).toBeNull();
+			expect(await claimIn(1)).toBe(m);
+			const [ran, before] = [msg(m), msg(x)];
+			expect(ran).toMatchObject({ state: "running", attempts: 1, slot: 1 });
+			expect(String(ran.started_at) >= String(before.finished_at)).toBe(true);
+			await finish(m);
+		});
+
+		it("(2) every slot busy: agent-full, and the first slot to free takes it", async () => {
+			const [c1, c2, c3] = [topic(2), topic(3), topic(4)];
+			const x = queued(c1);
+			const y = queued(c2);
+			expect(await claimIn(1)).toBe(x);
+			expect(await claimIn(2)).toBe(y);
+			// Ahead of the delivery (FIFO): slot 1 takes it when x ends.
+			const z = queued(c3);
+			const m = await delivered(`c:${c1}`, "3762");
+			await finish(x);
+			// Both slots busy again, the delivery's key free.
+			expect(await claimIn(1)).toBe(z);
+			expect(await waitOf(m)).toEqual({ reason: "agent-full" });
+			await finish(y);
+			expect(await waitOf(m)).toEqual({ reason: "starting" });
+			expect(await claimIn(2)).toBe(m);
+			expect(msg(m)).toMatchObject({ state: "running", attempts: 1, slot: 2 });
+			await finish(m);
+			await finish(z);
+		});
+
+		it("(3) task-deps with no free place: checkout-busy and agent-full, like a person's message there", async () => {
+			await acp.setMaxConcurrency(OWNER, "dev", 1);
+			await acp.setParallelConversations(OWNER, "dev", false);
+			const deps = (blocked: number) => {
+				const d = task("dep-376");
+				db.prepare(
+					"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner')",
+				).run(OWNER, blocked, String(d));
+				db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(d);
+			};
+			const deliveryOf = async (blocked: number) => {
+				await reader.tick();
+				const w = db
+					.prepare("SELECT id FROM external_waits WHERE kind = 'task-deps' AND ref = ?")
+					.get(String(blocked)) as { id: number };
+				const [m] = msgsOf(w.id);
+				expect(m).toMatchObject({ state: "pending", attempts: 0, slot: null, started_at: null });
+				return Number(m.id);
+			};
+			// The main checkout runs another topic: the delivery (main checkout) waits for it.
+			const c = topic(5);
+			const x = queued(c);
+			expect(await claimIn(1)).toBe(x);
+			const t1 = task("blocked-376a");
+			deps(t1);
+			const m1 = await deliveryOf(t1);
+			const person = queued(null);
+			const by = { messageId: x, conversationId: c, work: null };
+			expect(await waitOf(m1)).toEqual({ reason: "checkout-busy", by });
+			expect(await waitOf(person)).toEqual({
+				reason: "session-busy",
+				by: { messageId: m1, conversationId: null, work: null },
+			});
+			await finish(x);
+			// FIFO: the delivery first, then the person's.
+			expect(await claimIn(1)).toBe(m1);
+			await finish(m1);
+			expect(await claimIn(1)).toBe(person);
+			// Its only slot runs a work: agent-full, as a person's message is.
+			await finish(person);
+			const w = queued(null, "w376");
+			expect(await claimIn(1)).toBe(w);
+			const t2 = task("blocked-376b");
+			deps(t2);
+			const m2 = await deliveryOf(t2);
+			const other = queued(topic(6));
+			expect(await waitOf(m2)).toEqual({ reason: "agent-full" });
+			expect(await waitOf(other)).toEqual({ reason: "agent-full" });
+			expect(await claimIn(1)).toBeNull();
+			await finish(w);
+			expect(await claimIn(1)).toBe(m2);
+			expect(msg(m2)).toMatchObject({ state: "running", attempts: 1, slot: 1 });
+			await finish(m2);
+		});
+
+		it("(4) every delivery was first pushed pending: `running` only ever comes from a claim", () => {
+			// interrupt() is the one other writer of `running` (its report), never a delivery.
+			const first = new Map<number, string>();
+			for (const ev of events as Array<{
+				type: string;
+				message?: { id: number; wait_id?: number | null; state: string };
+			}>)
+				if (ev.type === "message" && ev.message?.wait_id && !first.has(ev.message.id))
+					first.set(ev.message.id, ev.message.state);
+			expect(first.size).toBeGreaterThanOrEqual(3);
+			expect([...new Set(first.values())]).toEqual(["pending"]);
+		});
 	});
 
 	it("waitView: «fallaron (12 de 14)» from failedCount, not from the list cut at 10", async () => {
@@ -1626,14 +2470,58 @@ describe("st wait (the CLI)", () => {
 		running("dev");
 		const a = await st("wait", "pr", "42", "checks");
 		expect(a.out).toMatch(/^espera #\d+ · checks del PR #42 · abierta/);
-		// In observation nobody delivers, and the agent is told so.
+		// Outside `active` the notice is decided when the wait is met: never a promise either way (#340).
 		expect(a.out).toContain(
-			"registrada; este proyecto no entrega resultados todavía: nadie te va a avisar",
+			"registrada. El aviso depende del modo del proyecto cuando se cumpla: hoy el proyecto está en observación, así que no cuentes con él",
 		);
+		expect(a.out).toContain("si el owner lo activa antes, te llega en esta sesión");
+		expect(a.out).not.toContain("nadie te va a avisar");
 		expect((await st("wait", "pr", "42", "checks")).out).toMatch(/^ya estaba declarada: /);
 		expect((await st("wait", "pr", "42", "soon")).code).toBe(2);
 		const id = /#(\d+)/.exec(a.out)?.[1] as string;
-		expect((await st("wait", "list")).out).toContain(`espera #${id} · checks del PR #42 · abierta`);
+		// Each open wait says its project's mode now.
+		expect((await st("wait", "list")).out).toContain(
+			`espera #${id} · checks del PR #42 · abierta · proyecto en observación: hoy no avisa`,
+		);
+		await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "active" });
+		try {
+			expect((await st("wait", "list")).out).toContain(
+				`espera #${id} · checks del PR #42 · abierta · proyecto activo: si se cumple así, te avisa`,
+			);
+			db.exec("INSERT INTO automation_stop (id, stopped_by) VALUES (1, 'test')");
+			expect((await st("wait", "list")).out).toContain(
+				"abierta · automatización detenida en el servidor: hoy no avisa",
+			);
+			// Declared under the stop (#377): the real mode, not «en observación».
+			const c = await st("wait", "pr", "44", "merged");
+			expect(c.out).toContain(
+				"hoy el proyecto está activo pero la automatización está detenida en todo el servidor, así que no cuentes con él",
+			);
+			expect(c.out).toContain("si se reanuda antes, te llega en esta sesión");
+			expect(c.out).not.toContain("observación");
+			expect((await st("wait", "cancel", /#(\d+)/.exec(c.out)?.[1] as string)).code).toBe(0);
+			db.exec("DELETE FROM automation_stop");
+			const b = await st("wait", "pr", "43", "merged");
+			expect(b.out).toContain("este proyecto ENTREGA resultados");
+			expect((await st("wait", "cancel", /#(\d+)/.exec(b.out)?.[1] as string)).code).toBe(0);
+		} finally {
+			db.exec("DELETE FROM automation_stop");
+			await call(OWNER, "PATCH", "/projects/p-1/automation", { automation: "observe" });
+		}
+		// Why an open wait is not read (#335): the project's reason, then the wait's own.
+		db.exec(
+			"UPDATE projects SET read_state = 'unreadable', read_reason = 'rejected' WHERE project_id = 'p-1'",
+		);
+		expect((await st("wait", "list")).out).toContain(
+			"sin leer: GitHub rechazó el token del proyecto (vencido o sin acceso a este repositorio); avisale a la persona",
+		);
+		db.exec("UPDATE projects SET read_state = 'ok', read_reason = NULL WHERE project_id = 'p-1'");
+		db.prepare(
+			`UPDATE external_waits SET read_error = 'checks-unreadable', observed = '{"unreadable":2}' WHERE id = ?`,
+		).run(Number(id));
+		expect((await st("wait", "list")).out).toContain(
+			"sin leer los checks: GitHub no deja leer el detalle de los checks con este tipo de token",
+		);
 		expect((await st("wait", "cancel", id)).out).toContain("cancelada (cancelled-by-agent)");
 		const twice = await st("wait", "cancel", id);
 		expect([twice.code, twice.err]).toEqual([

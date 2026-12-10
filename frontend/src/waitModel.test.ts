@@ -35,6 +35,25 @@ const project = (
 		read: { state: "ok", reason: null, since: null, lastReadAt: null, ...read },
 	}) as ProjectAutomation;
 
+describe("closed by the access diagnosis (#335)", () => {
+	it("a not-found with error access-unavailable: its own words, never «no existe»", () => {
+		const w = wait(1, {
+			state: "met",
+			outcome: "not-found",
+			result: { error: "access-unavailable", capability: "checks", missing: "Actions" },
+		});
+		expect(waitOutcome(w)).toBe("no se puede leer con este token");
+		expect(waitOutcome({ ...w, result: [], error: "access-unavailable" })).toBe(
+			"no se puede leer con este token",
+		);
+		expect(
+			waitOutcome(
+				wait(1, { state: "met", outcome: "not-found", result: { error: "pr-not-found" } }),
+			),
+		).toBe("el PR #412 no existe");
+	});
+});
+
 describe("waitWhat (spec §0)", () => {
 	it("says what is waited for, a deploy by its short sha", () => {
 		expect(waitWhat(wait(1))).toBe("checks del PR #412");
@@ -56,6 +75,15 @@ describe("waitState: the first rule that applies", () => {
 			text: "sin leer: no se puede leer GitHub",
 			tone: "err",
 		});
+		// With the project's reason (#335): the wait says why, as Ajustes does.
+		expect(
+			waitState(w, { automation: "observe", readState: "unreadable", readReason: "rejected" }, NOW)
+				.text,
+		).toBe("sin leer: GitHub rechazó el token (vencido o sin permiso para este repositorio)");
+		expect(
+			waitState(w, { automation: "observe", readState: "unreadable", readReason: "no-token" }, NOW)
+				.text,
+		).toBe("sin leer: falta el secreto ST_GITHUB_TOKEN");
 		expect(waitState(wait(1, { declaredSha: SHA, headSha: SHA2 }), reading, NOW).text).toBe(
 			"esperando · sigue al commit e4f5a6b",
 		);
@@ -68,13 +96,39 @@ describe("waitState: the first rule that applies", () => {
 			checkedAt: "2026-12-07T13:59:20.000Z",
 		});
 		expect(waitState(hidden, reading, NOW)).toEqual({
-			text: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+			text: "sin leer los checks: GitHub no deja leer el detalle de los checks con este tipo de token",
 			tone: "warn",
 		});
 		// A project that cannot be read at all says so first.
 		expect(waitState(hidden, { automation: "observe", readState: "unreadable" }, NOW).tone).toBe(
 			"err",
 		);
+		expect(
+			waitState(
+				wait(1, { kind: "deploy", ref: SHA, readError: "deploy-unreadable" }),
+				reading,
+				NOW,
+			),
+		).toEqual({
+			text: "sin leer el deploy: el token no puede leer los deployments (falta el permiso Deployments)",
+			tone: "warn",
+		});
+		expect(
+			waitState(
+				wait(1, {
+					readError: "checks-unreadable",
+					observed: { unreadable: 3, missing: "Actions: read" },
+				}),
+				reading,
+				NOW,
+			).text,
+		).toBe(
+			"sin leer los checks: el token no puede leer los checks ni Actions (falta el permiso Actions)",
+		);
+		expect(waitState(wait(1, { readError: "checks-contradiction" }), reading, NOW)).toEqual({
+			text: "sin decidir: lo que se ve de los checks y el estado de GitHub no coinciden · se vuelve a leer",
+			tone: "warn",
+		});
 		// Any other read error is the usual retry.
 		expect(waitState(wait(1, { readError: "GitHub 502" }), reading, NOW).text).toBe(
 			"esperando · todavía sin leer",
@@ -95,6 +149,10 @@ describe("waitState: the first rule that applies", () => {
 		expect(cancelled("cancelled-by-owner")).toBe("cancelada: la cancelaste");
 		expect(cancelled("cancelled-by-agent")).toBe("cancelada: la canceló @developer");
 		expect(cancelled("repo-changed")).toBe("cancelada: cambió el repositorio");
+		expect(cancelled("deploy-source-changed")).toBe("cancelada: cambió cómo se verifica un deploy");
+		expect(cancelled("deploy-not-configured")).toBe(
+			"cancelada: el proyecto no tiene configurado cómo verificar un deploy",
+		);
 		expect(cancelled("unknown")).toBe("cancelada");
 	});
 });
@@ -309,6 +367,10 @@ describe("5C: delivery, held results and the delivered note", () => {
 		);
 		expect(pendingText({ ...deploy, result: { running: null } })).toContain(
 			"no se sabe qué versión corre el backend",
+		);
+		// A project that verifies deploys on GitHub never shows this backend's build (#338).
+		expect(pendingText({ ...deploy, result: { environment: "production" } })).toBe(
+			"El deploy de a1b2c3d no llegó en 24 h: ningún deployment exitoso de ese commit (o uno posterior) en «production». Se le avisó a @developer.",
 		);
 	});
 	it("deliveredWait: only from system's structured field; malformed is null; only https links", () => {

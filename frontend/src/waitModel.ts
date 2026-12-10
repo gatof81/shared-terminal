@@ -49,17 +49,25 @@ const CANCELLED = new Map<string, (agent: string) => string>([
 	["cancelled-by-agent", (a) => `la canceló @${a}`],
 	["project-archived", () => "el proyecto se archivó"],
 	["repo-changed", () => "cambió el repositorio"],
+	["deploy-not-configured", () => "el proyecto no tiene configurado cómo verificar un deploy"],
+	["deploy-source-changed", () => "cambió cómo se verifica un deploy"],
 	["agent-left-project", (a) => `@${a} dejó el proyecto`],
 	["agent-deleted", (a) => `se eliminó @${a}`],
 ]);
 
 /** The reader's `read_error` for a «checks» wait whose check runs the token cannot see (backend's CHECKS_UNREADABLE). */
 export const CHECKS_UNREADABLE = "checks-unreadable";
+/** The reader's `read_error` when the visible checks and GitHub's aggregate state disagree (#263): open, never decided. */
+export const CHECKS_CONTRADICTION = "checks-contradiction";
+/** The reader's `read_error` for a deploy wait whose GitHub deployments the token cannot read (#338). */
+export const DEPLOY_UNREADABLE = "deploy-unreadable";
 
 /** The project's side of a wait's line (its mode and whether GitHub can be read). */
 export interface WaitProject {
 	automation: string;
 	readState: string | null;
+	/** Why it cannot be read (#335): each open wait says it, not only Ajustes. */
+	readReason?: string | null;
 }
 
 /**
@@ -72,11 +80,33 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 			if (project?.automation === "off")
 				return { text: "sin leer: automatización apagada", tone: "off" };
 			if (project?.readState === "unreadable")
-				return { text: "sin leer: no se puede leer GitHub", tone: "err" };
-			// The project reads fine; only this wait's checks are hidden (#1065): never decided on part of them.
-			if (w.kind === "pr-checks" && w.readError === CHECKS_UNREADABLE)
 				return {
-					text: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+					text:
+						project.readReason === undefined
+							? "sin leer: no se puede leer GitHub"
+							: `sin leer: ${unreadableReason(project.readReason)}`,
+					tone: "err",
+				};
+			// The project reads fine; only this wait's checks are hidden (#1065): never decided on part of them.
+			if (w.kind === "pr-checks" && w.readError === CHECKS_UNREADABLE) {
+				// #263: the checks are read through Actions; what is refused there is a permission.
+				const missing = (w.observed as { missing?: unknown } | null)?.missing;
+				return {
+					text:
+						missing === "Actions: read"
+							? "sin leer los checks: el token no puede leer los checks ni Actions (falta el permiso Actions)"
+							: "sin leer los checks: GitHub no deja leer el detalle de los checks con este tipo de token",
+					tone: "warn",
+				};
+			}
+			if (w.kind === "pr-checks" && w.readError === CHECKS_CONTRADICTION)
+				return {
+					text: "sin decidir: lo que se ve de los checks y el estado de GitHub no coinciden · se vuelve a leer",
+					tone: "warn",
+				};
+			if (w.kind === "deploy" && w.readError === DEPLOY_UNREADABLE)
+				return {
+					text: "sin leer el deploy: el token no puede leer los deployments (falta el permiso Deployments)",
 					tone: "warn",
 				};
 			if (w.declaredSha && w.headSha && w.headSha !== w.declaredSha)
@@ -131,7 +161,10 @@ export function clock(iso: string): string {
 export type OutcomeOf = Pick<
 	ExternalWait,
 	"kind" | "ref" | "outcome" | "failed" | "total" | "result"
->;
+> & {
+	/** A delivered result's structured `error` (wait_json): `access-unavailable` (#335). */
+	error?: string | null;
+};
 export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | null {
 	switch (w.outcome) {
 		case "success":
@@ -159,11 +192,20 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 		case "timeout":
 			return "venció";
 		case "not-found":
+			// #335: closed because the project's token cannot read it — not a mistyped number.
+			if (accessError(w)) return "no se puede leer con este token";
 			// A mistyped number — never «fallaron» (@designer, #1019).
 			return `${w.kind === "run" ? `la corrida ${w.ref}` : `el PR #${w.ref}`} no existe${repo ? ` en ${repo}` : ""}`;
 		default:
 			return null;
 	}
+}
+
+/** A `not-found` that is the access diagnosis's close (#335): by the structured field, never the text. */
+function accessError(w: OutcomeOf): boolean {
+	if (w.error === "access-unavailable") return true;
+	const r = w.result as { error?: unknown } | null;
+	return !Array.isArray(r) && r?.error === "access-unavailable";
 }
 
 /** How many checks did not start: the stored list (≤ 10, as the reader keeps it). */
@@ -296,6 +338,8 @@ export function heldReasonText(w: ExternalWait): string {
 					return `la sesión de ${who} está terminada`;
 				case "no-assignee":
 					return `${task} no tiene un agente responsable`;
+				case "topic-archived":
+					return "su tema ya no está activo";
 				default:
 					return `no le llegó a ${who}`;
 			}
@@ -307,11 +351,13 @@ export function heldReasonText(w: ExternalWait): string {
 /** Pendientes' sentence for a held result or an expired deploy. */
 export function pendingText(w: ExternalWait): string {
 	if (w.kind === "deploy" && w.state === "expired") {
-		const running = (w.result as { running?: unknown } | null)?.running;
+		const res = w.result as { running?: unknown; environment?: unknown } | null;
 		const runs =
-			typeof running === "string" && running
-				? `el backend corre ${short(running)}`
-				: "no se sabe qué versión corre el backend";
+			typeof res?.environment === "string"
+				? `ningún deployment exitoso de ese commit (o uno posterior) en «${res.environment}»`
+				: typeof res?.running === "string" && res.running
+					? `el backend corre ${short(res.running)}`
+					: "no se sabe qué versión corre el backend";
 		const told =
 			w.delivery === "delivered"
 				? ` Se le avisó a @${w.agent}.`
@@ -347,6 +393,8 @@ export interface DeliveredWait {
 	ref: string;
 	outcome: ExternalWait["outcome"];
 	outcomeSha: string | null;
+	/** `access-unavailable` (#335): a `not-found` that is the token's, not a mistyped number. */
+	error: string | null;
 	failed: number | null;
 	total: number | null;
 	result: DeliveredCheck[];
@@ -382,6 +430,7 @@ export function deliveredWait(m: {
 		ref,
 		outcome: str(o.outcome) as ExternalWait["outcome"],
 		outcomeSha: str(o.outcomeSha),
+		error: str(o.error),
 		failed: num(o.failed),
 		total: num(o.total),
 		result: list

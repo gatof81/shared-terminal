@@ -174,6 +174,164 @@ test.describe("Ajustes › Automatización", () => {
 		);
 	});
 
+	test("deploy source (#338): disabled without a repo; server saves on choosing; GitHub asks its environment, and confirms when it cancels open deploy waits", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("alice", SETTINGS);
+		let s = section(page);
+		const deploy = () => s.getByRole("group", { name: "Cómo se verifica un deploy" });
+		await expect(deploy().getByRole("radio", { name: /No configurado/ })).toBeChecked();
+		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeDisabled();
+		await expect(deploy().getByRole("radio", { name: /GitHub Deployments/ })).toBeDisabled();
+		await expect(deploy()).toContainText("Definí el repositorio primero.");
+
+		withWaits(backend);
+		await page.reload();
+		s = section(page);
+		await deploy()
+			.getByRole("radio", { name: /Este servidor/ })
+			.check();
+		await expect(page.getByText("Deploy: Este servidor.")).toBeVisible();
+		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeChecked();
+		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "server", env: null });
+
+		// GitHub: the form opens with the focus; nothing is saved until Guardar; Cancelar goes back.
+		await deploy()
+			.getByRole("radio", { name: /GitHub Deployments/ })
+			.check();
+		const env = deploy().getByLabel("Environment", { exact: true });
+		await expect(env).toBeFocused();
+		await deploy().getByRole("button", { name: "Guardar" }).click();
+		await expect(deploy()).toContainText(
+			"Escribí el nombre del environment (hasta 64 caracteres).",
+		);
+		await deploy().getByRole("button", { name: "Cancelar" }).click();
+		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeChecked();
+		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeFocused();
+		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "server", env: null });
+
+		// An open deploy wait: the change cancels it, so it asks first.
+		const open = backend.waits.find((w) => w.projectId === HZ && w.state === "open");
+		if (!open) throw new Error("no open wait in the mock");
+		Object.assign(open, { kind: "deploy", ref: "e".repeat(40) });
+		await page.reload();
+		s = section(page);
+		await deploy()
+			.getByRole("radio", { name: /GitHub Deployments/ })
+			.check();
+		await env.fill("production");
+		await deploy().getByRole("button", { name: "Guardar" }).click();
+		const dialog = page.getByRole("dialog", { name: "¿Cambiar cómo se verifica un deploy?" });
+		await expect(dialog).toContainText("Se cancela 1 espera de deploy abierta.");
+		await dialog.getByRole("button", { name: "Cambiar y cancelar 1 espera" }).click();
+		await expect(page.getByText("Deploy: GitHub · production.")).toBeVisible();
+		await expect(deploy()).toContainText("Environment:production");
+		await expect(deploy().getByRole("button", { name: "Cambiar el environment" })).toBeFocused();
+		// The saved environment hangs from the GitHub row's text, not from the fieldset's edge.
+		const left = (sel: string) =>
+			deploy()
+				.locator(sel)
+				.first()
+				.evaluate((n) => n.getBoundingClientRect().left);
+		const textLeft = await deploy()
+			.locator(".pset-auto-mode", { hasText: "GitHub Deployments" })
+			.locator(".pset-auto-mode-text")
+			.evaluate((n) => n.getBoundingClientRect().left);
+		expect(Math.abs((await left(".pset-auto-mode-extra > :first-child")) - textLeft)).toBeLessThan(
+			1,
+		);
+		await expect(deploy().locator("code", { hasText: "st wait deploy" })).toBeVisible();
+		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "github", env: "production" });
+		expect(open.state).toBe("cancelled");
+	});
+
+	test("Acceso a GitHub (#335): folded when all is available; «Probar acceso» busy, then the rows say what to do; no answer keeps the last result; never tested", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withWaits(backend);
+		await app.login("alice", SETTINGS);
+		const s = section(page);
+		const box = s.locator(".pset-auto-access");
+		await expect(box.locator(".pset-auto-access-head")).toContainText(
+			/^6 de 6 disponibles · Probado \d\d:\d\d/,
+		);
+		// All available: the list folds into «Ver detalle».
+		await expect(box.locator("details > summary", { hasText: "Ver detalle" })).toBeVisible();
+		await expect(box.getByText("Repositorio visible")).toBeHidden();
+
+		// A missing permission, checks through Actions: the list opens with what to do.
+		backend.probeItems = [
+			{ key: "repo", state: "available" },
+			{ key: "pulls", state: "available" },
+			{ key: "actions", state: "available" },
+			{ key: "checks", state: "via-actions" },
+			{ key: "statuses", state: "missing-permission", permission: "Commit statuses" },
+			{ key: "protection", state: "available" },
+			{ key: "deployments", state: "not-configured" },
+		];
+		let release = () => {};
+		backend.probeGate = new Promise<void>((r) => {
+			release = r;
+		});
+		const btn = box.getByRole("button", { name: "Probar acceso" });
+		await btn.click();
+		await expect(box).toContainText("Probando acceso…");
+		await expect(btn).toBeDisabled();
+		await expect(btn).toHaveAttribute("aria-busy", "true");
+		release();
+		await expect(box.locator(".pset-auto-access-head")).toContainText(
+			"5 de 6 disponibles · Probado",
+		);
+		await expect(box.locator('[aria-live="polite"]')).toHaveText(
+			"Acceso probado: 5 de 6 disponibles.",
+		);
+		await expect(box).toContainText("vía Actions");
+		await expect(box).toContainText(
+			"El token no ve los checks directamente; se leen de los jobs de Actions. Lo que no sea de Actions no se ve.",
+		);
+		await expect(box).toContainText("falta permiso: Commit statuses");
+		await expect(box).toContainText(
+			"Agregá el permiso de lectura “Commit statuses” al token en GitHub › Settings › Fine-grained tokens.",
+		);
+		await expect(btn).toBeEnabled();
+
+		// GitHub does not answer: the rows stay, the summary says it with the last time.
+		backend.probeGate = null;
+		backend.probeUnreachable = true;
+		await btn.click();
+		await expect(box.locator(".pset-auto-access-head")).toContainText(
+			/No se pudo probar el acceso: GitHub no respondió\. Último resultado: \d\d:\d\d\./,
+		);
+		await expect(box).toContainText("falta permiso: Commit statuses");
+	});
+
+	test("Acceso a GitHub: never tested, and without a repo", async ({ app, backend, page }) => {
+		withWaits(backend);
+		backend.access.set(HZ, {
+			projectId: HZ,
+			testedAt: null,
+			items: ["repo", "pulls", "actions", "checks", "statuses", "protection", "deployments"].map(
+				(key) => ({
+					key,
+					state: "untested",
+				}),
+			),
+			failedAt: null,
+			testing: false,
+		});
+		await app.login("alice", SETTINGS);
+		const box = section(page).locator(".pset-auto-access");
+		await expect(box).toContainText("Sin probar");
+		await expect(box.getByText("sin probar").first()).toBeVisible();
+		await expect(box.locator("details")).toHaveCount(0);
+		backend.setAutomation(HZ, { repo: null });
+		await expect(box).toHaveText("Acceso a GitHubDefiní el repositorio para probar el acceso.");
+	});
+
 	test("no token: the read line leads to Secretos with the name written", async ({
 		app,
 		backend,
@@ -183,13 +341,14 @@ test.describe("Ajustes › Automatización", () => {
 		backend.automation.set(HZ, {
 			automation: "observe",
 			repo: "gatof81/shared-terminal",
+			deploy: { source: null, env: null },
 			read: { state: "unreadable", reason: "no-token", since: null, lastReadAt: null },
 		});
 		await app.login("alice", SETTINGS);
 		const s = section(page);
 		await expect(s).toContainText("no se puede leer: falta el secreto ST_GITHUB_TOKEN");
 		await expect(s.locator(".pset-wait").first()).toContainText(
-			"sin leer: no se puede leer GitHub",
+			"sin leer: falta el secreto ST_GITHUB_TOKEN",
 		);
 		await s.getByRole("button", { name: "Agregarlo en Secretos ↓" }).click();
 		const form = page.getByRole("form", { name: "Agregar secreto" });

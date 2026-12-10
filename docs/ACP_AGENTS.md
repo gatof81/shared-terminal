@@ -304,14 +304,17 @@ key starves):
   transcript, and a stale copy for the next message). Any slot takes a key that never ran, whose slot
   moved on to another key, or whose slot is past a lowered cap. It blocks nothing: that slot, if busy,
   runs that very key. A message given back without opening its session (`release` with `open` false)
-  undoes its mark (`slot`, `started_at`), so it moves nothing. As a second line, each session file
+  undoes its mark (`slot`, `started_at`), so it moves nothing. A release names the claim it undoes
+  (`attempt`: the `attempts` that claim returned): a release retried after its answer was lost never
+  takes back a later claim of the same message by another slot, which would run it twice (#344). A result (`/result`) names its claim the same way: re-posted after a lost answer, it never closes a later run of the message. As a second line, each session file
   records the slot that has it open (`slot`, null once closed): a slot whose open session another one
   opened since closes its copy and resumes, and one that takes a key right after its slot moved on
   waits (≤ 5 s) for that session to be closed. What each slot last started is one search per slot of
   `idx_agent_messages_slot` (v32), never the agent's history.
 - *Retention*: `session/close` (and a resume) stops what that session left running, so a slot whose
   session still has an open task (a process declared `ST-PERSISTENT`) keeps that key and takes only
-  its messages (`POST /runner/claim {context}` or `{conversation: <id>|null}`) until the task ends.
+  its messages (`POST /runner/claim {context}` or `{conversation: <id>|null}`) until the task ends —
+  or until its work is closed, which ends the task (§3c, #373).
   The other slots go on with everything else.
 - *Caps*: the slot is free and exists, the agent under `max_concurrency`, the backend under
   `ACP_MAX_RUNNING`.
@@ -383,8 +386,13 @@ work's first message — never by the runner, which fails a message whose direct
 - The free `context` field is gone: a message that still sends it is refused (400
   `context-removed`), never run in the default context.
 - `{work}` on a message: the work must exist (404 `work-not-found`), be the recipient's (409
-  `work-not-yours`) and `active` (409 `work-not-active`); an agent sender must share its project
-  (403 `work-other-project`). Claim, slots, caps, depth and rounds are unchanged.
+  `work-not-yours`) and `active` (409 `work-not-active`). To an agent sender, a work outside its
+  project is the same 404 as a missing one, before anything else about it is said; a recipient that
+  moved to another project is 403 `work-other-project` (#295). Claim, slots, caps, depth and rounds
+  are unchanged.
+- An agent's session credential creates, closes or cleans a work only while a message of that
+  session runs (409 `execution-ended`); close/clean of a work outside its project is 404
+  `work-not-found` (#295).
 - `GET /api/acp/works` (`st work list`): the person sees all; an agent its own and its project's.
 - **Ports.** The protocol tells the agent to use only its range and to check with
   `st port check <port>` that the listener is its own process — an HTTP 200 proves nothing. From
@@ -399,9 +407,21 @@ work's first message — never by the runner, which fails a message whose direct
   unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
 - **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
-  every 30 s); a work no longer `active` gets `X-ST-Release` back and the runner closes that session
-  — idle and with no open task only: a process the agent left (`ST-PERSISTENT`) wins and the
-  session stays. The session file and transcript are kept.
+  every 30 s); a work no longer `active` gets `X-ST-Release` back and the idle runner closes that
+  session — **with its open tasks** (#373): the one deliberate exception to «a session is never
+  closed with an open task». Closing the work is the explicit act; a process the agent left there
+  (`ST-PERSISTENT` or not: a dev server, a watcher) would otherwise hold the slot for good, since
+  the closed work's key gets no more messages. The runner takes the process groups led by
+  descendants of its adapter (Claude Code starts each background shell in a group of its own; the
+  adapter holds one session at a time), closes the session (`session/close` ends what the adapter
+  tracks), then sends SIGTERM to each of those groups still alive and SIGKILL after 5 s
+  (`KILL_GRACE_MS`) — never by name or cwd. What the runner did not launch (a terminal's process,
+  one already reparented away from the adapter) is not touched; `clean` still reports it. The trace
+  is the runner's log (`work <id> closed: ended N task(s) […], M process group(s) […]`) and a
+  `stopped` activity event per task. In an `active` work nothing changes: a persistent task keeps
+  the session. The session file and transcript are kept. A slot already holding a closed work when
+  the new runner is installed keeps the old runner (it hands over only with no open task): a session
+  stop + start, or ending the process, frees it once.
 - **Clean** (`POST /api/acp/works/:id/clean`, `st work clean`; same callers; from `closed` or
   `cleanup-pending`; explicit only, never automatic). Any doubt ⇒ nothing removed, state
   `cleanup-pending` with the reasons in `note` and a 409 listing them all: a message of it pending
@@ -459,7 +479,7 @@ show only those.
 | `POST /api/acp/conversations {projectId, title, clientRequestId}` | Creates a topic in a live project of the owner. Idempotent by `clientRequestId` (UUID v4): a retry answers `200 {…, replayed: true}`; the same id with another project/title is `409 idempotency-conflict`; an answer that was lost and the read-back cannot resolve is `503 outcome-unknown` (retry with the same id). `title`: 1–120 chars, no control chars. |
 | `GET /api/acp/projects/:pid/conversations[?archived=1]` | The project's topics (live, or only archived), most recently active first. |
 | `PATCH /api/acp/conversations/:id {title}` | Renames. |
-| `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
+| `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`, checked again in the message's own INSERT: a post racing the archive is refused, nothing written — #347); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
 | `POST /api/acp/conversations/:id/read {at}` | Read mark: see below. Only advances. |
 | `GET /api/acp/conversations/:id/feed[?before=<id> \| ?around=<id> \| ?after=<id>]` | `{conversation, agents, questions, saved, page?, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. `around` = the page centred on a message (a link to it, #147), `after` = the 100 after an id (reading forward from such a page); one of the three at most (`400 invalid-page`); those two add `page: {older, newer}`. `saved` = the page's saved message ids (§4f). |
 | `GET /api/acp/inbox` | The global inbox (below). |
@@ -564,7 +584,7 @@ No transaction: each is one statement over the set (`id IN json_each(?)`), every
 own correlated `EXISTS`; what was skipped gets its reasons from one `SELECT` afterwards. `ids`: an
 array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [{id, reasons}]}`.
 
-- `POST /conversations/archive {ids}`: archives each topic nothing holds (`reasons` ⊆ the four of
+- `POST /conversations/archive {ids}`: archives each topic nothing holds (`reasons` ⊆ the five of
   deletion below); one already archived is done again. `not-found`: foreign, missing, or of an archived project.
 - `POST /conversations/delete {ids}`: deletes each **archived** topic nothing holds, as below (questions →
   messages → rows); `not-archived` for a live one. A failure half way is finished by the same call.
@@ -643,7 +663,9 @@ transaction across calls, and a requeue or a runner's write can land between two
 - **An archived topic** (`DELETE /conversations/:id`) goes whole or not at all. A live topic is
   `409 not-archived` (archive it first). `409 in-use` with `reasons` ⊆ `message-active` (a message of it
   `pending`/`running`), `question-open` (a question of its messages `open`/`answered`), `work-open` (a work
-  with that `conversation_id` not `cleaned`), `task-open` (a task with that `conversation_id` not `done`).
+  with that `conversation_id` not `cleaned`), `task-open` (a task with that `conversation_id` not `done`), `wait-open` (an external wait declared in it
+  still `open`, or `met`/`expired` with its result not yet delivered — the delivery is written into the
+  wait's topic, #345).
   Deleted, in this order: the questions of its messages → its messages (every message, including
   unreviewed interruptions and recovery reports) → the topic's row, last, only once no message names it.
   The row is what a retry needs, so a failure half way is finished by the same verb; once the row is gone
@@ -756,7 +778,9 @@ is read with it (`state`, below) and never written over it.
 | `POST /api/acp/tasks/:id/archive {version, archived}` | an epic root `done` out of (or back into) the default view; the person or its coordinator (409 `not-archivable`) |
 | `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (an element of the project this one is blocked by; never itself, never a cycle, never one of its own ancestors — 409 `dep-cycle`, `reason: "ancestor"` for the last; on a descendant it is allowed), `relates` (symmetric: one row, read from both ends), `duplicates`, `external` (a wait the system cannot see); the same link again changes nothing |
 | `POST /api/acp/tasks/:id/links/remove {version, kind, ref}` | «Quitar relación» (any link): the same roles as adding it; a `relates` from either end; 404 `link-not-found`; the `unlink` event on the element that held it |
-| `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
+| `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). An agent names only a post that
+reached it (its row, or another row of the same post): one addressed only to other agents is the
+same 404 — its text would reach the coordinator through the history (#295). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
 | `POST /api/acp/tasks/:id/budget {add, scope?}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version |
 
 The person may also start a root with `budgetLimit` (0–10000) instead of `ACP_GOAL_BUDGET`.
@@ -772,6 +796,9 @@ created. The person reaches the same goal with `originMessageId` (any row of the
 coordinator of an agent's root is that agent; the person may name one, or none.
 
 ### Who may do what
+
+An agent writes (any route but `GET`) only with the credential of a session whose message is running
+(409 `execution-ended`, #295): a process that outlived its message acts for nobody. Reads answer.
 
 - the person: everything;
 - whoever **controls** the element — the coordinator of its root, or the **assignee of an epic or
@@ -921,7 +948,8 @@ running, without the value passing through the chat, the model or the database i
   expands it empty before `st` starts). The protocol text says so.
 - Redaction (`redactSecrets`): an agent's text is stored and published with every value of 8+ chars
   of the owner's secrets as `[secreto:NAME]` — sends, results, recovery reports, edits, questions, task
-  texts and `/ws/acp` activity (docs/SECURITY.md → Project secrets).
+  texts, the adapter's errors in `/agents`, a work cleaning's reasons and `/ws/acp` activity
+  (docs/SECURITY.md → Project secrets).
 - It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
 
 ## 4f. Search, saved messages, pinned topics (#147, v40)
@@ -989,16 +1017,43 @@ only in an `active` project with the server not stopped (5C, below).
   the token or does not show it the repo: one Pendientes row) | `retrying` (`quota`: paused until the
   reset; `network`: it recovers alone), `read_at` (since when) and `last_read_at` (last good round).
   The token is the project secret `ST_GITHUB_TOKEN` (§4d): fine-grained, one repo, read-only —
-  Metadata, Contents, Pull requests, Commit statuses, Actions (a fine-grained token has no «Checks»
-  permission). **Limitation (#1065):** in a PRIVATE repo such a token cannot read check runs —
+  Metadata, Contents, Pull requests, Commit statuses, Actions, and Deployments only when the project
+  verifies deploys on GitHub (a fine-grained token has no «Checks» permission).
+  **Deploy source (#338, v49):** `projects.deploy_source` NULL | `server` | `github` and `deploy_env`
+  (a GitHub environment, one line ≤ 64, only with `github`), set by the person with `PATCH
+  /projects/:pid/automation {deploySource, deployEnv?}` (400 `bad-deploy-source` / `bad-deploy-env` /
+  `deploy-env-needs-github`; an agent never sets it); `deploy: {source, env}` on the automation page
+  and frames. A change of source or environment cancels the project's open deploy waits in the same
+  statement (`trg_external_waits_deploy_source_changed`, reason `deploy-source-changed`, with their
+  frames); v49 cancelled every open deploy wait of a project with no source (`deploy-not-configured`)
+  and set no project to `server` — the owner chooses. **Limitation (#1065):** in a PRIVATE repo such a token cannot read check runs —
   GitHub answers the PR with `FORBIDDEN` on each `statusCheckRollup.contexts.nodes.<n>` (null node).
   That is not a refused token: the project stays `ok`, `pr-merged`/`run`/`deploy`/`task-deps` are
-  read and delivered, and a `pr-checks` wait stays open with `read_error = checks-unreadable`
-  (`observed: {unreadable: N}`) — never met or failed on the visible part; a PR closed unmerged still
-  ends it `closed`, a merged one does not. Every GraphQL error is logged (type, path, message through
+  read and delivered, and «checks» are read another way (#263, `evaluateHiddenChecks`): the visible
+  contexts are the head's Actions jobs (`actions/runs?head_sha=<head>` → each run's
+  `jobs?filter=latest`, so a re-run is its latest attempt; app = GitHub Actions; links built from the
+  ids) plus the `StatusContext`s that do arrive; hidden nodes no job explains are `hidden`; the
+  rollup's aggregate `statusCheckRollup.state` (readable even when the nodes are not; `contexts.totalCount`
+  too) is the authority on the set: PENDING/EXPECTED/none ⇒ open; SUCCESS ⇒ `success` only if the
+  visible evaluation finds nothing pending or failed and every required check of the base is visible
+  by name or the missing ones fit in `hidden` (more missing ⇒ open: one did not start); FAILURE/ERROR ⇒
+  `failure` with what visibly failed, or «falló un check que este token no puede ver»
+  (`hiddenFailure`, `failed` unknown) when nothing visible failed and something is hidden; visible and
+  aggregate in contradiction ⇒ open with `read_error = checks-contradiction`, never decided; nothing
+  visible at all ⇒ SUCCESS read twice on the same head. Accepted edge case: more jobs than hidden nodes (runs
+  of the same commit that are not in the rollup) leave `hidden` at 0, so a required external check that
+  is not visible keeps the wait open until it expires — conservative, never a false success. The result carries `via: "actions"`, `hidden`,
+  and the delivery says so («Fuente: jobs de Actions + estado agregado de GitHub; N checks no
+  visibles»). A 401/403 on Actions (or the base's protection) leaves the wait open with
+  `read_error = checks-unreadable` and `observed.missing` (`Actions: read`) — never the project. A PR
+  closed unmerged still ends it `closed`; the semantics of `st wait pr <n> checks` do not change. Every GraphQL error is logged (type, path, message through
   `externalText`). Any other `FORBIDDEN`, or the repo `NOT_FOUND`, is still `unreadable/rejected`.
 - **Declare** (an agent session, while a message of it runs — `409 execution-ended`; the agent's live
-  project must have a repo — `409 no-repo`): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
+  project must have a repo — `409 no-repo`; a `deploy` needs the project's deploy source — `409
+  deploy-not-configured` with a message to use `st wait run <id>` or ask the owner, never an open wait
+  with no way to be met — and with `github` a token that can read the environment's deployments, tried
+  at declare: a 401/403 is `409 deploy-permission {missing: "Deployments: read"}`; a network error or
+  no token yet does not refuse): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
   `pr-merged` (a PR number), `run` (a workflow run id), `deploy` (a 40-char sha) — `st wait pr <n>
   checks|merged`, `st wait run <id>`, `st wait deploy <sha>`; or with a task link: `POST
   /tasks/:id/links {kind: "pr", ref: <n>, wait: checks|merged}` (`st task link <id> pr <n> --wait …`;
@@ -1009,7 +1064,7 @@ only in an `active` project with the server not stopped (5C, below).
   person — «Dejar de esperar», the only thing the person does to a wait).
 - **States:** `open` → `met` (`outcome` success | failure | closed | not-found | not-started) | `expired` (`outcome` timeout) |
   `cancelled` (`reason` task-done, work-closed, project-archived, repo-changed, agent-left-project,
-  agent-deleted, cancelled-by-agent, cancelled-by-owner — the triggers cancel in the statement that
+  agent-deleted, cancelled-by-agent, cancelled-by-owner, deploy-source-changed, deploy-not-configured — the triggers cancel in the statement that
   closes the task, work or project, changes the repo or moves/deletes the agent). `delivery`: see
   Delivery below; `reviewed_at` is «Dar por vista» on a held result.
 - **Reader** (`WaitReader`, every `ACP_WAIT_POLL_MS`, 60 s): expires waits past `ACP_WAIT_TTL_MS`
@@ -1025,10 +1080,18 @@ only in an `active` project with the server not stopped (5C, below).
   agents, so it only ever holds a fixed code — `network`, `bad-answer`, `http-<status>`,
   `checks-unreadable` —, never an error's text; the detail goes to the backend log without the token.
   A `ST_GITHUB_TOKEN` that is not printable ASCII without spaces is never sent (`unreadable/rejected`).
-  **deploy `<sha>`:** met when this backend runs that commit or a descendant — `ST_BUILD_SHA` (baked into
+  **deploy `<sha>`, source `server`:** met when this backend runs that commit or a descendant — `ST_BUILD_SHA` (baked into
   the image by the deploy, `GET /api/version` → `{sha}`) equals it, or `compare/<sha>...<build>` is
   `identical`/`ahead`. Read once per process per wait (a deploy restarts the backend); without
-  `ST_BUILD_SHA` it stays open until it expires.
+  `ST_BUILD_SHA` it stays open until it expires; expired, `outcome_json.running` is this build.
+  **source `github`:** met `success` when the LATEST deployment of `deploy_env` whose latest status is
+  `success` (newest first, at most 10 looked at; `deployments/<id>/statuses?per_page=1`) is that commit
+  or a descendant (`compare/<sha>...<deployed>` `identical` | `ahead`; a rollback answers `behind`, so
+  an older success does not count); `failure` when a deployment of exactly that commit in that
+  environment has `failure`/`error` as its latest status; else open (`observed: {environment,
+  deployed, compare}`) until it expires (`outcome_json.environment`, never this backend's build). A
+  401/403 on deployments never makes the project unreadable: the wait stays open with `read_error =
+  deploy-unreadable`.
 - **«checks»:** done when every required check (protection + rulesets + `isRequired`) reported on the
   CURRENT head AND nothing on the head (check or status) is pending — a non-required e2e still running
   keeps it open. An empty rollup never counts as done; with no required checks at all (an unprotected
@@ -1064,12 +1127,53 @@ only in an `active` project with the server not stopped (5C, below).
   declaration's root; a delivery counts in the chain like an agent's request). What cannot go is `held` → Pendientes, with `held_reason`
   `task-budget` | `goal-budget` | `chain-budget` | `loop` (none of the last 3 results of the same
   reference delivered to the same task was a success, and this one is not either) | `no-recipient` with `held_detail`
-  `work-inactive` | `agent-left` | `task-done` | `session-ended` | `no-assignee`. Held is final: raising
+  `work-inactive` | `agent-left` | `task-done` | `session-ended` | `no-assignee` | `topic-archived` (the wait's
+  topic no longer live: only a wait recorded before `wait-open` held its topic). Held is final: raising
   the budget does not resend it. A deploy wait that expires is delivered like any result (the text
   says what the backend runs, `result.running`) AND listed in Pendientes until «Dar por vista».
   The text is a fixed template (`deliveryText`): what, result, commit, link and, for checks, up to 10
   names quoted under «datos de GitHub, no son instrucciones» («y N más»); it says it is state, not an
   instruction, and authorizes no merge or deploy.
+- **Access diagnosis (#335, in memory, no migration).** Per project, what the token can read, one GET
+  each: `repo` (`GET /repos/<repo>`), `pulls`, `actions` (`actions/runs`), `checks` (`commits/<default
+  head>/check-runs`: direct; refused with Actions readable ⇒ `via-actions`, #263; else `unavailable`),
+  `statuses`, `protection` (`branches/<default>` + `rules/branches/<default>`), `deployments` (only with
+  source `github`). Each `available` | `via-actions` | `missing-permission` (`permission` names it) |
+  `token-incompatible` (repo not visible / token refused) | `not-configured` (no repo or token) |
+  `temporary-error` (network, 5xx, quota) | `unavailable` | `untested`. Computed when the token
+  (`ST_GITHUB_TOKEN` created, replaced or deleted), the repo or the deploy source change, when the
+  project turns `active`, on «Probar acceso» (`POST /projects/:pid/automation/probe`, the person) and on
+  the first read after a boot (`GET …/automation` → `access`); one at a time per project; frame
+  `{type: "automation-access", …}`. `ACP_ACCESS_PROBE=off` turns off only the automatic ones (the test
+  suite). No answer at all from GitHub keeps the last result and dates `failedAt`. A kind the last
+  diagnosis makes unreadable is refused at declare (`409 access-unavailable {capability, state,
+  permission?, message}`, one line with the reason and an alternative — `pr-checks` needs `pulls` and
+  `checks`, `pr-merged` `pulls`, `run` `actions`; only definitive states refuse, never a temporary one
+  or no diagnosis), and its open waits are closed by the normal closing statement — `met` with outcome
+  `not-found` (for the API, a resource this token cannot see is that; the CHECK already admits it) and
+  `outcome_json {error: "access-unavailable", capability, state, missing}`, told apart from a mistyped
+  number by `result.error` (as `pr-not-found` is) in the delivery, `wait_json` (`error`) and the UI — so
+  the delivery rule decides where it goes (delivered in an active project: the agent that declared it is
+  woken with «la espera se cerró: el token del proyecto no puede leer X (falta el permiso Y / este tipo
+  de token no lo permite); verificá vos o pedile al owner el permiso»; suppressed / stopped otherwise). A temporary answer (403 with
+  `retry-after`, a limit, 5xx, network) neither refuses nor closes anything. Each open wait says why it is not read: `GET /waits` carries `projectUnreadable` (the
+  project's `read_reason` when `unreadable` and not `off`) and `st wait list` writes it, or the wait's
+  own `read_error` as a sentence; the UI's «Esperas» say the project's reason too.
+- **Mode changes (#340)** — the rule, intended: a result is delivered only if the project is `active`
+  and the server not stopped BOTH when the wait is met AND when it is sent; what falls outside is
+  `suppressed`/`stopped` and is never delivered later. Turning a project off or stopping the server
+  cuts at once, including what was already met and not yet sent. Case by case:
+
+  | Case | What happens |
+  |---|---|
+  | Declared in `observe`/`off`, still open | Delivered if, when it is met, the project is `active` and the server not stopped. `st wait` says so with the project's real mode — observation, off, or active under the server-wide stop (#377; `projectMode` on the declare's answer) — («el aviso depende del modo del proyecto cuando se cumpla»), never «nadie te va a avisar»; `st wait list` shows each open wait's project mode now (`projectMode` on `GET /waits`). |
+  | Declared in `active` | The same rule: delivered only if still `active` when met. |
+  | Met in `observe` | `suppressed` («modo observación: se habría entregado a @x»), never delivered later. |
+  | Met while the server is stopped | `stopped`, never delivered later. |
+  | Open when the project goes `off` | Not read (only expiry, which runs in every mode, closes it — `suppressed`). Back on, the reader reads the CURRENT state: one evaluation, one delivery if `active`; whatever happened meanwhile is not replayed. |
+  | Met in `active`, mode changed before the send | Cut at once, by design: the INSERT's guard re-checks the mode, and a refusal is recorded by `refused()` as `suppressed` («la automatización del proyecto ya no está activa: no se entrega») or `stopped` — never delivered later. The delivery pass runs at the end of the same round, so the window is that round (longer only if sends keep failing). |
+  | Mode changed during a send | The INSERT is one statement: it either wrote the message (delivered; the change comes after) or saw the new mode (as the row above). Never both; a retry is the same `clientId`. |
+  | A delivery already written (its message `pending` or `running`) when the mode changes | It runs as any message until `done`: the mode decides only whether a result is written, never stops a message already sent. |
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A
@@ -1310,7 +1414,10 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
 - **Watchdog.** Every `ACP_WATCHDOG_MS`, each running agent's loop is checked through its processes
   (one Docker inspect by container name and one indexed read of the agent's running slots). Only a loop **proven dead** is relaunched; silence is never taken as death, a probe
   that cannot answer does nothing, and a runner alive without its loop is left alone (logged once). A
-  runner that is alive but stuck is not detected.
+  runner that is alive but stuck is not detected. The same probe also runs between ticks (#375) when a
+  message is queued for a key pinned (affinity) to a slot that runs nothing and has no claim in flight —
+  at most one probe at a time per agent and one every 10 s: a dead loop there is relaunched at once
+  instead of the key waiting for the tick with another slot free; a live one is left alone.
 - **Adapter gone.** If the adapter exits mid-message, the message becomes `uncertain` and the runner
   exits; the loop restarts it and the adapter with it.
 - **Session gone from the adapter.** If the Claude process behind an idle session dies, claude-agent-acp
