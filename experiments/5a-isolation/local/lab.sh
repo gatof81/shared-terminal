@@ -4,6 +4,8 @@
 # processes of the fake containers share this /proc.
 #   LAB=/tmp/e5i PORT_BASE=20300 ./lab.sh build <git ref> [node_modules dir]
 #   ./lab.sh reset            everything down, fresh database, all up
+#   ./lab.sh down             everything down (run it before removing $LAB: the fake
+#                             containers' runners otherwise retry a dead backend for ever)
 #   ./lab.sh be start|stop|crash
 #   ./lab.sh env              the variables faults.mjs needs
 # Ports: PORT_BASE+10 backend, +3 fake Docker.
@@ -55,6 +57,12 @@ be() {
 }
 # Processes of this lab only: by cwd (never by a name that is in our own command line).
 own() { for p in /proc/[0-9]*; do [ "$(readlink "$p/cwd" 2>/dev/null)" = "$1" ] && tr '\0' ' ' <"$p/cmdline" 2>/dev/null | grep -q "^node .*$2" && echo "${p#/proc/}"; done; true; }
+# Backend, fake Docker and every process of the fake containers (runners, agents).
+down() {
+	[ -f "$LAB/be.pid" ] && be stop || true
+	for p in $(own "$LAB" fakedock.mjs); do kill "$p"; done
+	python3 "$HERE/killdir.py" "$LAB/fk"
+}
 case "${1:-}" in
 build)
 	rm -rf "$LAB/src" && mkdir "$LAB/src"
@@ -66,9 +74,7 @@ build)
 	grep -q 'dirname "$0")/../st/test-agent.mjs' "$LAB/src/backend/dist/acp/agents.js"
 	;;
 reset)
-	[ -f "$LAB/be.pid" ] && be stop || true
-	for p in $(own "$LAB" fakedock.mjs); do kill "$p"; done
-	python3 "$HERE/killdir.py" "$LAB/fk"
+	down
 	rm -rf "$LAB/fk" "$LAB/ws" "$LAB/db/n.sqlite"* "$LAB/fk-delay"
 	mkdir -p "$LAB/ws" "$LAB/db"
 	(cd "$LAB" && LAB=$LAB FAKEDOCK_PORT=$FDP setsid -f node "$HERE/fakedock.mjs" >"$LAB/fd.log" 2>&1 </dev/null)
@@ -76,12 +82,13 @@ reset)
 	(cd "$LAB/src/backend" && set -a && . "$LAB/env" && set +a && node -e "require('./dist/db.js').initDb().then(()=>process.exit(0))" >/dev/null 2>&1)
 	be start
 	;;
+down) down ;;
 be) be "${2:?start|stop|crash}" ;;
 env)
 	echo "ST=http://127.0.0.1:$BEP DOCKER=http://127.0.0.1:$FDP DB_PATH=$LAB/db/n.sqlite WORKSPACE_ROOT=$LAB/ws FK_DELAY=$LAB/fk-delay BE='$HERE/lab.sh be'"
 	;;
 *)
-	sed -n 2,9p "$0"
+	sed -n 2,11p "$0"
 	exit 2
 	;;
 esac
