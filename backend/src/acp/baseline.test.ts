@@ -323,3 +323,52 @@ describe("Etapa 5 baseline (#204)", () => {
 		});
 	});
 });
+
+// The budget counters as trg_task_request_counted keeps them: an agent's
+// request and a wait's result (v47) count; a grandchild's go to its root.
+// Inside a transaction rolled back, so the fixture above stays as it is.
+describe("consistency against the trigger (#289)", () => {
+	it("counts what the trigger counts, at the root of any depth", () => {
+		const { db } = t;
+		const before = computeBaseline(db).consistency;
+		db.exec("BEGIN");
+		try {
+			const task = (type: string, parent: number | null) =>
+				Number(
+					db
+						.prepare(
+							"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, created_by, updated_by) VALUES (?, 'p2', ?, ?, 't', 'doing', 'gama', 'gama')",
+						)
+						.run(U, parent, type).lastInsertRowid,
+				);
+			const epic = task("epic", null);
+			const story = task("story", epic);
+			const leaf = task("task", story);
+			const ins = db.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, task_id, wait_id) VALUES (?, ?, 'gama', 'request', 'b', 'done', 'p2', ?, ?)",
+			);
+			ins.run(U, "gama", leaf, null);
+			ins.run(U, "system", leaf, 7);
+			ins.run(U, "owner", leaf, null);
+			const counter = db.prepare(
+				"SELECT requests_used AS r, budget_used AS b FROM tasks WHERE id = ?",
+			);
+			expect([epic, story, leaf].map((id) => counter.get(id))).toEqual([
+				{ r: 0, b: 2 },
+				{ r: 0, b: 0 },
+				{ r: 2, b: 0 },
+			]);
+			const r = computeBaseline(db).consistency;
+			expect(r.requestsUsedMismatch.value).toEqual({
+				tasks: before.requestsUsedMismatch.value.tasks,
+				checked: before.requestsUsedMismatch.value.checked + 3,
+			});
+			expect(r.budgetUsedMismatch.value).toEqual({
+				goals: before.budgetUsedMismatch.value.goals,
+				checked: before.budgetUsedMismatch.value.checked + 1,
+			});
+		} finally {
+			db.exec("ROLLBACK");
+		}
+	});
+});
