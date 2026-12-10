@@ -105,6 +105,11 @@ test.describe("5C: delivery", () => {
 		);
 		const work = box.locator(".acp-ib-item.is-held", { hasText: "corrida 13460001" });
 		await expect(work).toContainText("el trabajo ci-cache no está activo");
+		// Going to the topic is a link (CMP-2, #327), 44 px tall on a phone.
+		const go = work.getByRole("button", { name: "Abrir el tema donde se declaró" });
+		await expect(go).toHaveClass(/acp-inbox-link/);
+		if ((page.viewportSize()?.width ?? 0) <= 768)
+			expect((await go.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
 		// The expired deploy (observing: nothing was told).
 		await expect(box).toContainText("El deploy de ddddddd no llegó en 24 h");
 		await work.getByRole("button", { name: "Dar por vista" }).click();

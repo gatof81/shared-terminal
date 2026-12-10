@@ -1330,12 +1330,13 @@ function heldItem(w: ExternalWait): HTMLElement {
 		const acts = el("div", "acp-ib-acts");
 		const status = el("p", "acp-ib-status");
 		status.setAttribute("role", "status");
-		const go = (label: string, run: () => void) => {
-			const b = el("button", "btn sm", label);
+		const go = (label: string, run: () => void, cls = "btn sm") => {
+			const b = el("button", cls, label);
 			b.type = "button";
 			b.addEventListener("click", run);
 			return b;
 		};
+		const link = (label: string, run: () => void) => go(label, run, "acp-inbox-link");
 		const pid = w.projectId;
 		if (act === "budget-task" || act === "budget-goal") {
 			const taskId = w.taskId as number;
@@ -1355,21 +1356,22 @@ function heldItem(w: ExternalWait): HTMLElement {
 			});
 			acts.append(b);
 		} else if (act === "task" && w.taskId !== null) {
+			// Going somewhere is a link (CMP-2), the same one as «Abrir tablero ›».
 			const taskId = w.taskId;
-			acts.append(
-				go("Tarea ›", () => {
-					dialog?.close();
-					navigateProject({ projectId: pid, page: "tasks", taskId });
-				}),
-			);
+			const b = link("Tarea ›", () => {
+				dialog?.close();
+				navigateProject({ projectId: pid, page: "tasks", taskId });
+			});
+			b.setAttribute("aria-label", `Abrir la tarea #${taskId}`);
+			acts.append(b);
 		} else if (act === "topic" && w.conversationId) {
 			const conversationId = w.conversationId;
-			acts.append(
-				go("Tema ›", () => {
-					dialog?.close();
-					navigateProject({ projectId: pid, page: "conversation", conversationId });
-				}),
-			);
+			const b = link("Tema ›", () => {
+				dialog?.close();
+				navigateProject({ projectId: pid, page: "conversation", conversationId });
+			});
+			b.setAttribute("aria-label", "Abrir el tema donde se declaró");
+			acts.append(b);
 		}
 		const seen = go("Dar por vista", () => {
 			// Not optimistic: the row leaves with the answer (or the next read).

@@ -53,8 +53,12 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(log.nth(1)).toContainText("se cumplió · se habría entregado a @dev");
 		await expect(log.nth(2)).toContainText("cancelada: la canceló @dev");
 		await expect(log.nth(0)).toContainText("venció sin resultado (24 h)");
-		// «Tarea ›» opens the task's detail.
-		await open.nth(1).getByRole("button", { name: "Abrir la tarea #21" }).click();
+		// «Tarea ›» is a link (CMP-2, #327), 44 px tall on a phone, and opens the task's detail.
+		const go = open.nth(1).getByRole("button", { name: "Abrir la tarea #21" });
+		await expect(go).toHaveClass(/acp-inbox-link/);
+		if ((page.viewportSize()?.width ?? 0) <= 768)
+			expect((await go.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+		await go.click();
 		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
 	});
 
