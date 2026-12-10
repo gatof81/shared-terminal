@@ -9,8 +9,10 @@
  * idempotent sends, and what each feed shows.
  */
 
+import { readFileSync } from "node:fs";
 import type http from "node:http";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -289,6 +291,22 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 			["developer", "p-1"],
 			["solo", null],
 		]);
+	});
+
+	// The frontend reads /agents through its hand-written `AcpAgentInfo`
+	// (frontend/src/api.ts), and the e2e suite answers it from a mock: a field
+	// renamed or dropped here keeps every backend and e2e test green while the
+	// UI silently loses it (an unset `authRequired` hides «Conectar cuenta»).
+	// So the two lists are compared: a contract change updates both sides.
+	it("GET /agents answers exactly the fields the frontend's AcpAgentInfo declares", async () => {
+		const api = readFileSync(path.resolve(__dirname, "../../../frontend/src/api.ts"), "utf8");
+		const decl = /^export interface AcpAgentInfo \{\n([\s\S]*?)^\}/m.exec(api)?.[1];
+		expect(decl).toBeDefined();
+		const declared = [...(decl as string).matchAll(/^\t(\w+)\??:/gm)].map((m) => m[1]).sort();
+		const r = await call(owner, "GET", "/agents");
+		expect(r.status).toBe(200);
+		for (const a of r.body as Array<Record<string, unknown>>)
+			expect(Object.keys(a).sort()).toEqual(declared);
 	});
 
 	it("a person's message is direct unless posted in a project the agent is in", async () => {
