@@ -2448,6 +2448,8 @@ export function buildAcpRouter(
 			if (!agent) return;
 			const slot = slotOf(req);
 			if (slot === null) return void res.status(400).json({ error: "bad-slot" });
+			// The slot's runner is alive and asking: no probe on its behalf (#375).
+			res.once("close", acp.claimInFlight(agent, slot));
 			// `context`: the slot holds that work's session open (processes the
 			// agent left running there) and can take only its messages.
 			const only = (req.body as { context?: unknown } | undefined)?.context;

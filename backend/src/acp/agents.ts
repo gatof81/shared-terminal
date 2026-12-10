@@ -329,6 +329,8 @@ const HELD_TTL_MS = 60_000;
  * before it exits, so that one reads as `login-needed`.
  */
 const RUNNER_DOWN_MS = 90_000;
+/** How long one slot's probe may take; also the least time between two probes asked for by a queued message (#375). */
+const PROBE_TIMEOUT_MS = 10_000;
 const sameHeld = (a: HeldBy, b: HeldBy) =>
 	a.conversationId === b.conversationId && a.work === b.work;
 
@@ -2217,6 +2219,77 @@ export class AcpAgents {
 		if (m.state === "running") this.runningIds.add(m.id);
 		const freed = m.state !== "running" && this.runningIds.delete(m.id) && full;
 		this.wakeWhere((a) => freed || (a.owner_user_id === m.owner_user_id && a.name === m.to_id));
+		if (m.state === "pending") this.probeAffine(m.owner_user_id, m.to_id);
+	}
+
+	/** By `agentId:slot`, the claims being answered now (from the request to its response's end). */
+	private readonly claiming = new Map<string, number>();
+
+	/** A claim of that slot came in; the returned function says its response ended (call it once). */
+	claimInFlight(agent: AgentRow, slot: number): () => void {
+		const k = `${agent.agent_id}:${slot}`;
+		this.claiming.set(k, (this.claiming.get(k) ?? 0) + 1);
+		let done = false;
+		return () => {
+			if (done) return;
+			done = true;
+			const n = (this.claiming.get(k) ?? 1) - 1;
+			if (n > 0) this.claiming.set(k, n);
+			else this.claiming.delete(k);
+		};
+	}
+
+	private readonly affineProbedAt = new Map<string, number>();
+
+	/**
+	 * #375: a key goes to the slot that last ran it (affinity), whether or not
+	 * that slot's runner is alive. Dead, the key waited for the watchdog's tick
+	 * (~30 s) with another slot free. So a message queued for a key pinned to a
+	 * slot k that runs nothing and has no claim in flight asks for the
+	 * watchdog's own probe now, which relaunches k's loop only if it is proven
+	 * dead — the affinity is untouched (never two adapters on one session). A
+	 * live k that does not claim (a turn its adapter opened, the wait after "not
+	 * authenticated") is alive to the probe and nothing is launched. At most one
+	 * probe at a time per agent (checkRunner's single-flight) and one every
+	 * PROBE_TIMEOUT_MS, so a long queue does not probe on every event.
+	 */
+	private probeAffine(ownerUserId: string, name: string): void {
+		const agent = [...this.byId.values()].find(
+			(a) => a.owner_user_id === ownerUserId && a.name === name,
+		);
+		if (!agent || this.checking.has(agent.agent_id)) return;
+		if (Date.now() - (this.affineProbedAt.get(agent.agent_id) ?? 0) < PROBE_TIMEOUT_MS) return;
+		void this.affineIdleSlots(agent)
+			.then((slots) => {
+				const silent = slots.filter((k) => !this.claiming.has(`${agent.agent_id}:${k}`));
+				if (!silent.length || this.checking.has(agent.agent_id)) return;
+				if (Date.now() - (this.affineProbedAt.get(agent.agent_id) ?? 0) < PROBE_TIMEOUT_MS) return;
+				this.affineProbedAt.set(agent.agent_id, Date.now());
+				logger.info(
+					`[acp] @${agent.name}: a queued key waits for slot ${silent.join(", ")}, which runs nothing and does not claim; probing it now`,
+				);
+				return this.checkRunner(agent);
+			})
+			.catch((err) => logger.warn(`[acp] probe for @${agent.name}: ${(err as Error).message}`));
+	}
+
+	/**
+	 * The slots a pending message's key is pinned to (the claim's affinity: the
+	 * slot under the cap that started it last) that run nothing.
+	 */
+	async affineIdleSlots(agent: AgentRow): Promise<number[]> {
+		const r = await dbQuery<{ slot: number }>(
+			`WITH ${LAST_OF_SLOT},
+			 aff AS (SELECT DISTINCT (SELECT l.slot FROM last l WHERE l.key = ${keySql("m")}
+				ORDER BY l.started_at DESC, l.id DESC LIMIT 1) AS slot
+				FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending')
+			 SELECT a.slot FROM aff a WHERE a.slot IS NOT NULL
+				AND NOT EXISTS (SELECT 1 FROM agent_messages y INDEXED BY idx_agent_messages_running
+					WHERE y.owner_user_id = ?1 AND y.to_id = ?2 AND y.state = 'running' AND y.slot = a.slot)
+			 ORDER BY a.slot`,
+			[agent.owner_user_id, agent.name],
+		);
+		return r.results.map((x) => Number(x.slot));
 	}
 
 	/**
@@ -2418,7 +2491,7 @@ export class AcpAgents {
 			const r = await this.docker.execCapture(sessionId, ["sh", "-c", runnerProbe(slot)], {
 				containerId,
 				maxBytes: 256,
-				timeoutMs: 10_000,
+				timeoutMs: PROBE_TIMEOUT_MS,
 			});
 			return r.exitCode === 0
 				? "alive"

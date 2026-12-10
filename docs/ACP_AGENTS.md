@@ -1333,7 +1333,10 @@ session.
 - **Watchdog.** Every `ACP_WATCHDOG_MS`, each running agent's loop is checked through its processes
   (no database call). Only a loop **proven dead** is relaunched; silence is never taken as death, a probe
   that cannot answer does nothing, and a runner alive without its loop is left alone (logged once). A
-  runner that is alive but stuck is not detected.
+  runner that is alive but stuck is not detected. The same probe also runs between ticks (#375) when a
+  message is queued for a key pinned (affinity) to a slot that runs nothing and has no claim in flight —
+  at most one probe at a time per agent and one every 10 s: a dead loop there is relaunched at once
+  instead of the key waiting for the tick with another slot free; a live one is left alone.
 - **Adapter gone.** If the adapter exits mid-message, the message becomes `uncertain` and the runner
   exits; the loop restarts it and the adapter with it.
 - **Session gone from the adapter.** If the Claude process behind an idle session dies, claude-agent-acp

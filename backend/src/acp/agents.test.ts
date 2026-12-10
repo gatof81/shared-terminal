@@ -19,11 +19,15 @@ const row = {
 };
 /** Slots with a message `running` past the cap (the launch's read of them). */
 const runningSlots: number[] = [];
+/** The slots a pending key is pinned to that run nothing (AcpAgents.affineIdleSlots). */
+let affine: number[] = [];
 vi.mock("../db.js", () => ({
 	dbQuery: vi.fn(async (sql: string) =>
 		sql.includes("SELECT DISTINCT slot")
 			? { results: runningSlots.map((slot) => ({ slot })) }
-			: { results: [row] },
+			: sql.includes("aff AS")
+				? { results: affine.map((slot) => ({ slot })) }
+				: { results: [row] },
 	),
 }));
 
@@ -240,6 +244,79 @@ describe("ACP runner and the creation bootstrap", () => {
 		const { acp, calls } = await make({ running: "c1", probe: { exitCode: 1 } });
 		acp.hooks().onStarted(row.session_id, "c1");
 		await vi.waitFor(() => expect(calls.launches).toHaveLength(1));
+	});
+});
+
+// #375: a key pinned to a slot whose runner died waited for the tick (~30 s).
+describe("ACP runner probed for a queued key pinned to a silent slot", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.restoreAllMocks();
+		affine = [1];
+	});
+	const queued = (acp: InstanceType<typeof AcpAgents>) =>
+		acp.emit(row.owner_user_id, {
+			type: "message",
+			message: {
+				id: 7,
+				owner_user_id: row.owner_user_id,
+				to_id: row.name,
+				state: "pending",
+			} as never,
+		});
+	// The probe runs after a read: what it did is known once the agent is no longer being checked.
+	const settled = async (
+		acp: InstanceType<typeof AcpAgents>,
+		calls: { probes: number },
+		n: number,
+	) =>
+		vi.waitFor(() => {
+			expect(calls.probes).toBe(n);
+			expect((acp as unknown as { checking: Set<string> }).checking.size).toBe(0);
+		});
+
+	it("its loop proven dead: relaunched at once, without the watchdog's tick", async () => {
+		const { acp, calls } = await make({ running: "c1", probe: { exitCode: 1 } });
+		queued(acp);
+		await vi.waitFor(() => expect(calls.launches).toHaveLength(1));
+		expect(calls.launches[0].slice(0, 3)).toEqual(["flock", "-n", "/tmp/st-acp-runner.lock"]);
+	});
+
+	it("its loop alive though it does not claim (a turn of its adapter, a login wait): nothing launched", async () => {
+		const { acp, calls } = await make({ running: "c1", probe: { exitCode: 0 } });
+		queued(acp);
+		await settled(acp, calls, 1);
+		expect(calls.launches).toHaveLength(0);
+	});
+
+	it("not while that slot has a claim in flight, nor when the key is pinned to no idle slot", async () => {
+		const { acp, calls } = await make({ running: "c1", probe: { exitCode: 1 } });
+		const done = acp.claimInFlight(row as never, 1);
+		queued(acp);
+		affine = [];
+		queued(acp);
+		await new Promise((ok) => setImmediate(ok));
+		await settled(acp, calls, 0);
+		affine = [1];
+		done();
+		queued(acp);
+		await vi.waitFor(() => expect(calls.launches).toHaveLength(1));
+	});
+
+	it("at most one probe per PROBE_TIMEOUT_MS (10 s) however many messages queue", async () => {
+		let now = 1_000_000;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		const { acp, calls } = await make({ running: "c1", probe: { exitCode: 0 } });
+		queued(acp);
+		await settled(acp, calls, 1);
+		for (let i = 0; i < 5; i++) queued(acp);
+		now += 9_999;
+		queued(acp);
+		await new Promise((ok) => setImmediate(ok));
+		await settled(acp, calls, 1);
+		now += 1;
+		queued(acp);
+		await settled(acp, calls, 2);
 	});
 });
 
