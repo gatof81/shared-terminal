@@ -313,7 +313,8 @@ key starves):
   `idx_agent_messages_slot` (v32), never the agent's history.
 - *Retention*: `session/close` (and a resume) stops what that session left running, so a slot whose
   session still has an open task (a process declared `ST-PERSISTENT`) keeps that key and takes only
-  its messages (`POST /runner/claim {context}` or `{conversation: <id>|null}`) until the task ends.
+  its messages (`POST /runner/claim {context}` or `{conversation: <id>|null}`) until the task ends —
+  or until its work is closed, which ends the task (§3c, #373).
   The other slots go on with everything else.
 - *Caps*: the slot is free and exists, the agent under `max_concurrency`, the backend under
   `ACP_MAX_RUNNING`.
@@ -401,9 +402,21 @@ work's first message — never by the runner, which fails a message whose direct
   unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
 - **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
-  every 30 s); a work no longer `active` gets `X-ST-Release` back and the runner closes that session
-  — idle and with no open task only: a process the agent left (`ST-PERSISTENT`) wins and the
-  session stays. The session file and transcript are kept.
+  every 30 s); a work no longer `active` gets `X-ST-Release` back and the idle runner closes that
+  session — **with its open tasks** (#373): the one deliberate exception to «a session is never
+  closed with an open task». Closing the work is the explicit act; a process the agent left there
+  (`ST-PERSISTENT` or not: a dev server, a watcher) would otherwise hold the slot for good, since
+  the closed work's key gets no more messages. The runner takes the process groups led by
+  descendants of its adapter (Claude Code starts each background shell in a group of its own; the
+  adapter holds one session at a time), closes the session (`session/close` ends what the adapter
+  tracks), then sends SIGTERM to each of those groups still alive and SIGKILL after 5 s
+  (`KILL_GRACE_MS`) — never by name or cwd. What the runner did not launch (a terminal's process,
+  one already reparented away from the adapter) is not touched; `clean` still reports it. The trace
+  is the runner's log (`work <id> closed: ended N task(s) […], M process group(s) […]`) and a
+  `stopped` activity event per task. In an `active` work nothing changes: a persistent task keeps
+  the session. The session file and transcript are kept. A slot already holding a closed work when
+  the new runner is installed keeps the old runner (it hands over only with no open task): a session
+  stop + start, or ending the process, frees it once.
 - **Clean** (`POST /api/acp/works/:id/clean`, `st work clean`; same callers; from `closed` or
   `cleanup-pending`; explicit only, never automatic). Any doubt ⇒ nothing removed, state
   `cleanup-pending` with the reasons in `note` and a 409 listing them all: a message of it pending

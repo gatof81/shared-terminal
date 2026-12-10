@@ -29,6 +29,11 @@
 //                              (argv ends in st-work-server, it answers its
 //                              ST_WORK), declared ST-PERSISTENT; it lives until
 //                              it is killed or the session closes
+//   grupo                    → a shell in a process group of its own (two
+//                              processes, SIGTERM ignored), declared
+//                              ST-PERSISTENT, that `session/close` does NOT
+//                              end — what a Claude Code background shell can
+//                              leave behind; its pgid goes to groups.ndjson
 //   trabajo nuevo @x <id>    → st work new @x <id>
 //   delegá <id> a @x: <t>    → st send @x --work <id> "<t>"
 //   puerto <p>               → st port check <p>
@@ -374,6 +379,16 @@ async function prompt(sessionId, text) {
 			update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" });
 		});
 		await say(`Proceso pid ${p.pid}. ${ctx}\nST-PERSISTENT: ${taskId} sleep`);
+	} else if (/^grupo\s*$/im.test(body)) {
+		const taskId = `grp-${randomUUID().slice(0, 8)}`;
+		// Detached = a group of its own; the ignored SIGTERM is inherited by the
+		// sleeps, so only a SIGKILL ends them. Not in `procs`: a close leaves it.
+		const g = spawn("sh", ["-c", "trap '' TERM; sleep 600 & sleep 600; wait"], { detached: true, stdio: "ignore" });
+		appendFileSync(`${DIR}/groups.ndjson`, `${JSON.stringify({ pgid: g.pid, session: sessionId })}\n`);
+		update(sessionId, { sessionUpdate: "async_task_spawned", asyncTaskId: taskId, taskType: "shell", name: "grupo" });
+		g.on("exit", () => update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" }));
+		await sleep(300);
+		await say(`Grupo ${g.pid}. ${ctx}\nST-PERSISTENT: ${taskId} grupo`);
 	} else if ((m = /^tarea tard[ií]a (\d+) (\d+)\s*$/im.exec(body))) {
 		await say(`En ${m[1]} s abro una tarea de ${m[2]} s. ${ctx}`);
 		later(sessionId, Number(m[1]) * 1000, () => {

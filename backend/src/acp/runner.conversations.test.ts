@@ -81,6 +81,7 @@ function startRunner(
 	slot = 1,
 	home = path.join(tmp, name, "home"),
 	file = path.join(RUNTIME, "runner.mjs"),
+	extraEnv: Record<string, string> = {},
 ) {
 	const ws = path.join(tmp, name, "workspace");
 	const argv = ["--no-warnings", file, ...(slot === 1 ? [] : [String(slot)])];
@@ -95,6 +96,7 @@ function startRunner(
 			AGENT_CWD: ws,
 			RUNNER_STATE: stateOf(name),
 			PATH: `${path.join(RUNTIME, "bin")}:${process.env.PATH}`,
+			...extraEnv,
 		},
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -167,7 +169,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd", "rp", "rv"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -782,6 +784,69 @@ describe("runner: interchangeable slots, conversations in parallel (4.5)", () =>
 		const seen = path.join(stateOf("rp"), "test-agent", "violations.ndjson");
 		expect(existsSync(seen) ? readFileSync(seen, "utf8") : "").toBe("");
 	});
+});
+
+// #373: a work closed while its session keeps a process the agent left
+// running (ST-PERSISTENT) — the slot ends that process, by process group, and
+// is free again; while the work is active, the process is never touched.
+describe("runner: a closed work's session is closed with its tasks (#373)", () => {
+	const groupAlive = (pgid: number) => {
+		try {
+			process.kill(-pgid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	let pgid = 0;
+	afterAll(() => {
+		// The shutdown test below counts the claims that wait: this runner is done.
+		runners.get("rw")?.kill("SIGKILL");
+		if (pgid && groupAlive(pgid)) process.kill(-pgid, "SIGKILL");
+	});
+
+	it("active work: the persistent group holds the slot and is not touched; closed: it is ended and the slot runs the next message", async () => {
+		const agent = (await acp.byName(OWNER, "rw")) as { agent_id: string };
+		mkdirSync(path.join(tmp, "rw", "workspace", ".st", "ctx", "w-grupo"), { recursive: true });
+		db.prepare(
+			"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, 'w-grupo', ?, ?, 'work/w-grupo', 20000, 'active', 'owner')",
+		).run(OWNER, agent.agent_id, PID);
+		startRunner("rw", 1, undefined, undefined, { OPEN_ASK_MS: "500", KILL_GRACE_MS: "1000" });
+		const g = (
+			await call("POST", "/messages", {
+				to: "rw",
+				body: "grupo",
+				conversationId: A,
+				work: "w-grupo",
+			})
+		).body as Msg;
+		expect((await settled(g.id)).state).toBe("done");
+		pgid = JSON.parse(
+			readFileSync(path.join(stateOf("rw"), "test-agent", "groups.ndjson"), "utf8").trim(),
+		).pgid;
+		const next = await post("rw", "después del trabajo", B);
+		// Active work: well past several OPEN_ASK_MS rounds, the group lives and the
+		// slot keeps the work's key.
+		await new Promise((ok) => setTimeout(ok, 3_000));
+		expect(groupAlive(pgid)).toBe(true);
+		expect(msg(next.id).state).toBe("pending");
+		expect(
+			(await call("GET", "/agents")).body.find((x: { name: string }) => x.name === "rw").heldBy,
+		).toMatchObject([{ work: "w-grupo" }]);
+		db.prepare("UPDATE agent_works SET state = 'closed' WHERE id = 'w-grupo'").run();
+		const d = await settled(next.id);
+		expect(d.state).toBe("done");
+		// SIGTERM is ignored by the whole group: only the SIGKILL after the grace ended it.
+		expect(groupAlive(pgid)).toBe(false);
+		const log = logs.get("rw") ?? "";
+		expect(log).toContain(`process group ${pgid}: still alive after 1000 ms, SIGKILL`);
+		expect(log).toMatch(
+			/work w-grupo closed: ended 1 task\(s\) \[grp-\S+ \(ST-PERSISTENT\) grupo\], 1 process group\(s\)/,
+		);
+		expect(
+			(await call("GET", "/agents")).body.find((x: { name: string }) => x.name === "rw").heldBy,
+		).toEqual([]);
+	}, 60_000);
 });
 
 // Deploy: a runner of before 4.5 is still there when the new backend answers
