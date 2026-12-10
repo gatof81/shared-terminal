@@ -714,45 +714,50 @@ S.C4 = async () => {
 	check("node_modules/ and dist/ only → cleaned", r.status === 200 && workRow(W).state === "cleaned", ev(r));
 };
 
-// C5 — orphans: a server the agent leaves running in a work survives the work's close (why, from /proc).
-S.C5 = async () => {
-	const W = await newWork(Z, `${P}-c5`);
-	const m = await msgDone((await send(Z, "servidor", { work: W })).id);
-	check("the agent started a server in the work, message done (ST-PERSISTENT)", m.state === "done", short(m.result_text, 160));
-	const srv = () => procs().filter((p) => p.agent === Z && /st-work-server/.test(p.cmd) && p.work === W);
-	const before = srv();
-	check("server process seen in /proc with ST_WORK and cwd in the worktree", before.length === 1 && before[0].cwd?.endsWith(`/.st/ctx/${W}`), before.map((p) => ({ pid: p.pid, ppid: p.ppid, pgid: p.pgid, sid: p.sid, cwd: p.cwd })));
-	const adapters = procs().filter((p) => p.agent === Z && p.kind === "adapter");
-	const parent = adapters.find((a) => a.pid === before[0]?.ppid);
-	note("its parent / group / session", { server: before[0] && { pid: before[0].pid, ppid: before[0].ppid, pgid: before[0].pgid, sid: before[0].sid }, parentIsAdapter: !!parent, adapterPgid: parent?.pgid, adapterSid: parent?.sid });
+// C5 — a process the agent leaves in a work, then the work is closed (#373, fixed by #1097: the slot ends
+// the work's open tasks — process groups under its adapter — closes the session and is free again).
+// `servidor` (a plain child) and `grupo` (its own process group, ignores SIGTERM: SIGKILL after the grace).
+async function leftInClosedWork(directive, re) {
+	const W = await newWork(Z, `${P}-c5${directive[0]}`);
+	const m = await msgDone((await send(Z, directive, { work: W })).id);
+	check(`${directive}: started in the work, message done (ST-PERSISTENT)`, m.state === "done", short(m.result_text, 160));
+	// `grupo` runs in the adapter's cwd and env: found by its process group (the pid it reports)
+	const pg = Number(/Grupo (\d+)/.exec(m.result_text ?? "")?.[1] ?? 0);
+	const mine = () => procs().filter((p) => p.agent === Z && (pg ? p.pgid === pg : re.test(p.cmd) && (p.work === W || p.cwd?.endsWith(`/.st/ctx/${W}`))));
+	const before = mine();
+	check(`${directive}: its processes seen in /proc (ST_WORK / cwd in the worktree)`, before.length >= 1, before.map((p) => ({ pid: p.pid, ppid: p.ppid, pgid: p.pgid, cwd: p.cwd })));
+	const tClose = Date.now();
 	const c = await api("POST", `/api/acp/works/${W}/close`);
-	check("close is accepted with the server alive (it looks only at messages)", c.status === 200, ev(c));
-	await sleep(8000);
-	const after = srv();
-	check("after close (+8 s, the slot told to release the work): the server is still alive", after.length === 1, after.map((p) => p.pid));
-	const cl = await api("POST", `/api/acp/works/${W}/clean`);
-	check("clean refuses it: a process of the work", cl.status === 409 && (cl.body?.reasons ?? []).some((x) => /con cwd en el trabajo|ST_WORK/.test(x)), ev(cl));
-	// What the slot did with the work's session: the runner's log
-	const logs = execFileSync("sh", ["-c", `grep -h "${W}\\|held\\|holding\\|release" $(grep -l "\\[${Z}#" ${LAB}/fk/*/tmp/st-acp-runner*.log) 2>/dev/null | tail -12 || true`]).toString();
-	note("runner log lines about the work after close", short(logs, 1200));
-	// Is the slot that holds the closed work's process still usable? Z has 3 slots: three works at once.
-	const ws3 = [await newWork(Z, `${P}-c5a`), await newWork(Z, `${P}-c5b`), await newWork(Z, `${P}-c5c`)];
+	check(`${directive}: close accepted`, c.status === 200, ev(c));
+	// three works sent right after the close, on an agent of 3 slots
+	const ws3 = [await newWork(Z, `${P}-${directive[0]}a`), await newWork(Z, `${P}-${directive[0]}b`), await newWork(Z, `${P}-${directive[0]}c`)];
 	const smp = sampler(() => q("SELECT id FROM agent_messages WHERE to_id = ? AND context IN (?, ?, ?)", Z, ...ws3).map((x) => x.id));
 	const three = [];
-	for (const w of ws3) three.push(await send(Z, "esperá 6", { work: w }));
-	await sleep(4000);
-	const runningNow = three.map((m) => row(m.id).state);
-	note("three works sent while the closed work's server lives (3 slots)", { runningNow, held: (await api("GET", "/api/acp/agents")).body.find((a) => a.name === Z)?.queue });
-	check("a closed work's server must not take a slot away for good: all three run at once", runningNow.every((s) => s !== "pending"), runningNow);
-	kill(after.map((p) => p.pid), "SIGTERM");
+	for (const w of ws3) three.push(await send(Z, "esperá 4", { work: w }));
+	const gone = await until(async () => (mine().length === 0 ? Date.now() : null), 60_000, 250);
+	check(`${directive}: its processes end after the close, by themselves`, !!gone, { left: mine().map((p) => p.pid), afterMs: gone ? gone - tClose : null });
 	const t3 = [];
-	for (const m of three) t3.push(await msgDone(m.id));
+	for (const m3 of three) t3.push(await msgDone(m3.id, 90_000));
 	await smp.stop();
-	note("…when they ran (the server killed after 4 s)", { spans: t3.map(span), reasons: three.map((m) => smp.reasons(m.id)) });
+	const lastStart = Math.max(...t3.map((x) => ms(x.started_at)));
+	note(`${directive}: close → processes gone, and the 3 works' start`, { goneMs: gone ? gone - tClose : null, spans: t3.map(span), reasons: three.map((m3) => smp.reasons(m3.id)), lastStartAfterCloseMs: lastStart - tClose });
+	check(`${directive}: all three works ran (the slot came back)`, t3.every((x) => x?.state === "done"), t3.map((x) => x?.state));
+	const logs = execFileSync("sh", ["-c", `grep -h "work ${W} closed" $(grep -l "\\[${Z}#" ${LAB}/fk/*/tmp/st-acp-runner*.log) 2>/dev/null | tail -2 || true`]).toString();
+	check(`${directive}: the runner's log says what it ended`, /closed: ended \d+ task/.test(logs), short(logs, 300));
+	const cl = await api("POST", `/api/acp/works/${W}/clean`);
+	check(`${directive}: clean goes through with nothing done by hand`, cl.status === 200 && workRow(W).state === "cleaned", ev(cl));
 	for (const w of ws3) await api("POST", `/api/acp/works/${w}/close`);
-	await sleep(500);
-	const cl2 = await api("POST", `/api/acp/works/${W}/clean`);
-	check("server killed by hand → clean goes through", cl2.status === 200, ev(cl2));
+}
+S.C5 = async () => {
+	await leftInClosedWork("servidor", /st-work-server/);
+	await leftInClosedWork("grupo", /grupo|sleep|sh -c/);
+	// an ACTIVE work keeps its process and its slot (unchanged)
+	const W = await newWork(Z, `${P}-c5act`);
+	await msgDone((await send(Z, "servidor", { work: W })).id);
+	await sleep(35_000);
+	const alive = procs().filter((p) => p.agent === Z && /st-work-server/.test(p.cmd) && p.work === W);
+	check("active work: its server is still alive after > OPEN_ASK_MS", alive.length === 1, alive.map((p) => p.pid));
+	kill(alive.map((p) => p.pid), "SIGTERM");
 };
 
 // C6 — a work on an agent whose workspace is no git repository.
