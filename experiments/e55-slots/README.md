@@ -12,3 +12,12 @@ Bloques: A1 (reinicio del mismo build), B1–B10 (esperas × slots), C1–C7 (tr
 D1–D8 (estados de mensajes, vistas, orden, idempotencia, adjuntos, avisos, requeue, doble claim),
 E1–E2 (waitReason contra el claim). Toda evidencia sale de otra fuente que la llamada que actuó:
 la base (solo lectura), /proc, git dentro de la sesión, los logs del runner.
+
+`w339.mjs` (#339 sobre integration/e55): fuente de deploy por proyecto (#338: D1–D9) y «checks» con
+CheckRun ocultos leídos por jobs de Actions + estado agregado (#263: H1–H12). Necesita el `ghsim.mjs`
+con `/_sim/actions`, `/_sim/deploy` y `rollupState`.
+
+    LAB=/tmp/e55m PORT_BASE=20300 ../5d-sim/local/lab.sh build origin/integration/e55
+    LAB=/tmp/e55m PORT_BASE=20300 ../5d-sim/local/lab.sh reset
+    eval "export $(LAB=/tmp/e55m PORT_BASE=20300 ../5d-sim/local/lab.sh env)"
+    RESULTS=/tmp/e55m/w339.json node --no-warnings w339.mjs [D1 H3 …]

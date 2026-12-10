@@ -11,6 +11,10 @@
 //   GET  /repos/:o/:r/rules/branches/:b         rulesets' required checks
 //   GET  /repos/:o/:r/actions/runs/:id          a workflow run
 //   GET  /repos/:o/:r/compare/:a...:b           {status}
+//   GET  /repos/:o/:r/actions/runs?head_sha=     the head's workflow runs (#263)
+//   GET  /repos/:o/:r/actions/runs/:id/jobs      a run's jobs (latest attempt)
+//   GET  /repos/:o/:r/deployments?environment=&sha=   newest first (#338)
+//   GET  /repos/:o/:r/deployments/:id/statuses   newest first
 // REST answers carry an ETag; `If-None-Match` with it answers 304 (no quota).
 // Every answer carries x-ratelimit-remaining/-reset; a 200 spends one point.
 //
@@ -21,6 +25,9 @@
 //   POST /_sim/checks {repo, n, contexts[]}     replaces the head's rollup
 //   POST /_sim/run    {repo, id, ...fields}
 //   POST /_sim/compare {repo, base, head, status}
+//   POST /_sim/actions {repo, head, runs: [{id, jobs: [{id, name, status, conclusion}]}]}  replaces the head's runs
+//   POST /_sim/deploy  {repo, id, sha?, environment?, state}  a new deployment (id unseen) or a new latest status
+//   /_sim/pr also takes rollupState (the rollup's aggregate: SUCCESS|FAILURE|ERROR|PENDING|EXPECTED)
 //   POST /_sim/fault  {match, mode, times, repo?} (times -1 = until cleared) mode: timeout|500|reset|401|403|quota|retry-after|graphql-forbidden
 //   POST /_sim/quota  {remaining, resetInS, token?}  a token's quota (GitHub counts per token); none = every token
 //   /_sim/repo also takes forbidCheckRuns: true — a fine-grained PAT: 200, each CheckRun node null + FORBIDDEN at its path
@@ -60,6 +67,7 @@ const newPr = (n) => ({
 	mergeCommit: null,
 	// The rollup's commit; by default the head (a lagging rollup = another oid).
 	rollupOid: null,
+	rollupState: null,
 	hasNextPage: false,
 	contexts: [],
 });
@@ -194,7 +202,8 @@ function read(req, res, body) {
 									commit: {
 										oid: pr.rollupOid ?? pr.head,
 										statusCheckRollup: {
-											contexts: { pageInfo: { hasNextPage: pr.hasNextPage }, nodes },
+											state: pr.rollupState ?? null,
+											contexts: { totalCount: nodes.length, pageInfo: { hasNextPage: pr.hasNextPage }, nodes },
 										},
 									},
 								},
@@ -222,6 +231,27 @@ function read(req, res, body) {
 		};
 	else if ((x = /^rules\/branches\/(.+)$/.exec(rest))) out = r.rules[x[1]] ?? [];
 	else if ((x = /^actions\/runs\/(\d+)$/.exec(rest))) out = r.runs[x[1]];
+	else if (rest === "actions/runs") {
+		const head = url.searchParams.get("head_sha");
+		const runs = head ? (r.actions[head] ?? []) : Object.values(r.actions).flat();
+		out = { total_count: runs.length, workflow_runs: runs.map((w) => ({ id: w.id, head_sha: w.head })) };
+	} else if ((x = /^actions\/runs\/(\d+)\/jobs$/.exec(rest))) {
+		const w = Object.values(r.actions).flat().find((y) => String(y.id) === x[1]);
+		out = w ? { total_count: w.jobs.length, jobs: w.jobs } : undefined;
+	} else if (rest === "deployments") {
+		const env = url.searchParams.get("environment");
+		const sha = url.searchParams.get("sha");
+		const per = Number(url.searchParams.get("per_page") ?? 30);
+		out = r.deployments
+			.filter((d) => (!env || d.environment === env) && (!sha || d.sha === sha))
+			.sort((a, b) => b.id - a.id)
+			.slice(0, per)
+			.map((d) => ({ id: d.id, sha: d.sha, environment: d.environment }));
+	} else if ((x = /^deployments\/(\d+)\/statuses$/.exec(rest))) {
+		const d = r.deployments.find((y) => String(y.id) === x[1]);
+		const per = Number(url.searchParams.get("per_page") ?? 30);
+		out = d ? d.statuses.slice(0, per).map((state) => ({ state })) : undefined;
+	}
 	else if ((x = /^compare\/([^.]+)\.\.\.(.+)$/.exec(rest))) {
 		const st = r.compare[`${x[1]}...${x[2]}`];
 		out = st ? { status: st } : undefined;
@@ -244,6 +274,8 @@ function control(path, body, res) {
 			prs: S.repos[body.repo]?.prs ?? {},
 			runs: S.repos[body.repo]?.runs ?? {},
 			compare: S.repos[body.repo]?.compare ?? {},
+			actions: S.repos[body.repo]?.actions ?? {},
+			deployments: S.repos[body.repo]?.deployments ?? [],
 		};
 	} else if (path === "/_sim/pr") {
 		const r = repoOf(body.repo);
@@ -256,6 +288,12 @@ function control(path, body, res) {
 		const r = repoOf(body.repo);
 		const { repo: _r, id, ...fields } = body;
 		r.runs[id] = { id: Number(id), status: "queued", conclusion: null, head_sha: "0".repeat(40), name: "CI", html_url: null, ...(r.runs[id] ?? {}), ...fields };
+	} else if (path === "/_sim/actions") repoOf(body.repo).actions[body.head] = (body.runs ?? []).map((w) => ({ id: Number(w.id), head: body.head, jobs: w.jobs ?? [] }));
+	else if (path === "/_sim/deploy") {
+		const r = repoOf(body.repo);
+		let d = r.deployments.find((y) => y.id === Number(body.id));
+		if (!d) r.deployments.push((d = { id: Number(body.id), sha: body.sha, environment: body.environment ?? "production", statuses: [] }));
+		if (body.state) d.statuses.unshift(body.state);
 	} else if (path === "/_sim/compare") repoOf(body.repo).compare[`${body.base}...${body.head}`] = body.status;
 	else if (path === "/_sim/fault") FAULTS.push({ match: body.match, mode: body.mode, times: body.times ?? 1, repo: body.repo ?? null });
 	else if (path === "/_sim/faults/clear") FAULTS = [];
@@ -286,7 +324,7 @@ const server = createServer(async (req, res) => {
 		}
 		if (path === "/_sim/state") return send(res, 200, { S, FAULTS, QUOTA, QUOTAS: Object.fromEntries([...QUOTAS].map(([k, v]) => [`${k.slice(0, 6)}…`, v])) });
 		if (path.startsWith("/_sim/")) return control(path, body, res);
-		const entry = { seq: ++SEQ, t: Date.now(), method: req.method, path, token: tokenLabel(req.headers.authorization), inm: req.headers["if-none-match"] ? 1 : 0, vars: path === "/graphql" ? body?.variables : undefined, op: path === "/graphql" ? String(body?.query ?? "").trim().split(/[\s({]/)[0] : undefined };
+		const entry = { seq: ++SEQ, t: Date.now(), method: req.method, path, query: new URL(req.url, "http://x").search, token: tokenLabel(req.headers.authorization), inm: req.headers["if-none-match"] ? 1 : 0, vars: path === "/graphql" ? body?.variables : undefined, op: path === "/graphql" ? String(body?.query ?? "").trim().split(/[\s({]/)[0] : undefined };
 		LOG.push(entry);
 		if (LOG.length > 20000) LOG.splice(0, 5000);
 		entry.status = read(req, res, body);
