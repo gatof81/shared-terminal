@@ -5717,9 +5717,22 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			await until(() => acp.waitingClaims === loops.length);
 			for (let n = 0; n < 108; n++) {
 				const name = Object.keys(CAPS)[n % 3];
-				const id = queue(name, ...places[name][Math.floor(n / 3) % places[name].length]);
+				const [context, conversation_id] = places[name][Math.floor(n / 3) % places[name].length];
+				const id = queue(name, context, conversation_id);
 				ids.push(id);
-				const message = db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id);
+				// The event says what was written: queued. Never the row read back: this
+				// connection is not the backend's, whose worker thread runs a claim
+				// already sent to it in parallel with this loop — between the INSERT and
+				// a read here it may take the row, and that read would be a second
+				// `running` event of a message claimed once (#344).
+				const message = {
+					id,
+					owner_user_id: OWNER,
+					to_id: name,
+					state: "pending",
+					context,
+					conversation_id,
+				};
 				acp.emit(OWNER, { type: "message", message: message as unknown as MessageRowT });
 				// Bursts, with gaps that leave slots waiting.
 				if (n % 9 === 8) await new Promise((ok) => setTimeout(ok, 60));
