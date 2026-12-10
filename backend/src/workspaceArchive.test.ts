@@ -5,7 +5,7 @@ import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { type ArchivePlan, archiveSource } from "./workspaceArchive.js";
 import type { openWorkspaceFile } from "./workspaceFiles.js";
 
@@ -56,8 +56,15 @@ function opener(
 	return { open, closed };
 }
 
+// Every run made its dirs and left them: /tmp grew by one per extract, for ever.
+const extracted: string[] = [];
+afterAll(async () => {
+	await Promise.all(extracted.map((d) => fs.rm(d, { recursive: true, force: true })));
+});
+
 async function extract(source: NodeJS.ReadableStream): Promise<string> {
 	const dir = mkdtempSync(path.join(os.tmpdir(), "st-archive-unit-"));
+	extracted.push(dir);
 	const chunks: Buffer[] = [];
 	await pipeline(
 		source,
