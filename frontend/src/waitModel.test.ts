@@ -7,7 +7,6 @@ import {
 	cardWaitText,
 	deliveredWait,
 	heldReasonText,
-	outcomeTone,
 	pendingAction,
 	pendingText,
 	readLine,
@@ -36,12 +35,22 @@ const project = (
 		read: { state: "ok", reason: null, since: null, lastReadAt: null, ...read },
 	}) as ProjectAutomation;
 
-describe("unavailable (#335)", () => {
-	it("a wait the token cannot read: its own words and a warn tone, never «fallaron»", () => {
-		expect(waitOutcome(wait(1, { state: "met", outcome: "unavailable" }))).toBe(
+describe("closed by the access diagnosis (#335)", () => {
+	it("a not-found with error access-unavailable: its own words, never «no existe»", () => {
+		const w = wait(1, {
+			state: "met",
+			outcome: "not-found",
+			result: { error: "access-unavailable", capability: "checks", missing: "Actions" },
+		});
+		expect(waitOutcome(w)).toBe("no se puede leer con este token");
+		expect(waitOutcome({ ...w, result: [], error: "access-unavailable" })).toBe(
 			"no se puede leer con este token",
 		);
-		expect(outcomeTone("unavailable")).toBe("warn");
+		expect(
+			waitOutcome(
+				wait(1, { state: "met", outcome: "not-found", result: { error: "pr-not-found" } }),
+			),
+		).toBe("el PR #412 no existe");
 	});
 });
 

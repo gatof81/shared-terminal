@@ -1479,22 +1479,32 @@ describe("delivery (5C, spec §7–§11)", () => {
 			state: "missing-permission",
 			permission: "Actions",
 		});
-		// Closed by the normal path (met · unavailable) and delivered: the agent is woken with what to do.
-		expect(row(checks)).toMatchObject({ state: "met", outcome: "unavailable", delivery: null });
+		// Closed by the normal path (met · not-found + error access-unavailable, #335) and delivered:
+		// the agent is woken with what to do.
+		expect(row(checks)).toMatchObject({ state: "met", outcome: "not-found", delivery: null });
 		expect(JSON.parse(String(row(checks).outcome_json))).toEqual({
+			error: "access-unavailable",
 			capability: "checks",
 			state: "unavailable",
-			permission: "Actions",
+			missing: "Actions",
 		});
-		expect(row(run)).toMatchObject({ state: "met", outcome: "unavailable" });
+		expect(row(run)).toMatchObject({ state: "met", outcome: "not-found" });
 		expect(row(merged).state).toBe("open");
 		expect(events).toContainEqual(expect.objectContaining({ type: "wait" }));
 		await reader.deliverPending();
 		expect(row(checks)).toMatchObject({ delivery: "delivered" });
-		expect(String(msgsOf(checks)[0]?.body)).toContain(
-			"Resultado: no se puede leer: el token del proyecto no tiene permiso “Actions” (lectura); pedile a la persona que lo agregue, y verificá vos mientras tanto",
+		const [m] = msgsOf(checks);
+		expect(String(m?.body)).toContain(
+			"Resultado: la espera se cerró: el token del proyecto no puede leer los checks (falta el permiso Actions); verificá vos o pedile al owner el permiso",
 		);
-		expect(String(msgsOf(run)[0]?.body)).toContain("permiso “Actions”");
+		expect(String(m?.body)).not.toContain("no existe");
+		expect(JSON.parse(String(m?.wait_json))).toMatchObject({
+			outcome: "not-found",
+			error: "access-unavailable",
+		});
+		expect(String(msgsOf(run)[0]?.body)).toContain(
+			"no puede leer las corridas de Actions (falta el permiso Actions)",
+		);
 		expect(events).toContainEqual(
 			expect.objectContaining({ type: "automation-access", testing: false }),
 		);

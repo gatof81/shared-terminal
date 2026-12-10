@@ -111,15 +111,7 @@ export const WAIT_KINDS: readonly WaitKind[] = ["pr-checks", "pr-merged", "run",
 export type Automation = "off" | "observe" | "active";
 /** `not-found`: the PR or run does not exist (a mistyped number) — not «the checks failed». */
 /** `not-started`: GitHub Actions did not start (`startup_failure`) — not a failed check. */
-/** `unavailable` (v50, #335): the project's token cannot read what the wait needs — not a result of GitHub's. */
-type Outcome =
-	| "success"
-	| "failure"
-	| "closed"
-	| "timeout"
-	| "not-found"
-	| "not-started"
-	| "unavailable";
+type Outcome = "success" | "failure" | "closed" | "timeout" | "not-found" | "not-started";
 /** Why a result that should have gone to the agent went to Pendientes (v47). */
 /** `chain-budget`: a delivery outside any task whose chain (root) spent ACP_MAX_CHAIN. */
 export type HeldReason = "no-recipient" | "task-budget" | "goal-budget" | "chain-budget" | "loop";
@@ -618,7 +610,9 @@ export class ExternalWaits {
 
 	/**
 	 * Open waits of a kind the diagnosis makes unreadable: closed `met` with
-	 * outcome `unavailable` by the normal closing statement — so where the
+	 * outcome `not-found` (for the API, a resource this token cannot see is
+	 * that — the CHECK admits it, no table rebuild) and `outcome_json.error =
+	 * access-unavailable`, by the normal closing statement — so where the
 	 * result goes is decided as for any other (CLOSING: delivered in an
 	 * active project, suppressed or stopped otherwise) and the reader's
 	 * delivery pass wakes the agent that declared it with what to do. Never
@@ -631,8 +625,8 @@ export class ExternalWaits {
 			for (const kind of kinds) {
 				const it = blockedBy(kind, a) as AccessItem;
 				await dbQuery(
-					`UPDATE external_waits SET state = 'met', outcome = 'unavailable', outcome_at = ${NOW}, closed_at = ${NOW},
-						outcome_json = json_object('capability', ?, 'state', ?, 'permission', ?),
+					`UPDATE external_waits SET state = 'met', outcome = 'not-found', outcome_at = ${NOW}, closed_at = ${NOW},
+						outcome_json = json_object('error', 'access-unavailable', 'capability', ?, 'state', ?, 'missing', ?),
 						delivery = ${CLOSING.delivery}, delivery_note = ${CLOSING.note}
 					 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open
 						WHERE state = 'open' AND project_id = ?)
@@ -2487,6 +2481,8 @@ export function waitSummary(
 		ref: w.ref,
 		outcome: w.outcome,
 		outcomeSha: w.outcome_sha,
+		// The UI tells «no se puede leer» from «no existe» by it (#335), never from the text.
+		...(res.error === "access-unavailable" ? { error: "access-unavailable" } : {}),
 		failed: typeof res.failedCount === "number" ? res.failedCount : null,
 		total: typeof res.total === "number" ? res.total : null,
 		result: Array.isArray(list)
@@ -2556,21 +2552,29 @@ export function deliveryText(
 					? `no llegó en ${ttlH} h: ningún deployment exitoso de ese commit (o un descendiente) en ${JSON.stringify(externalText(res.environment))}`
 					: `no llegó en ${ttlH} h: el backend sigue en ${res.running ? short(res.running) : "un commit desconocido"}`;
 			case "not-found":
+				// #335: not a mistyped number — what the project's token cannot read.
+				if (res.error === "access-unavailable") {
+					const what =
+						res.capability === "checks"
+							? "los checks"
+							: res.capability === "actions"
+								? "las corridas de Actions"
+								: "los pull requests";
+					const perm =
+						typeof res.missing === "string" && /^[A-Za-z ]{1,30}$/.test(res.missing)
+							? res.missing
+							: null;
+					const why =
+						res.state === "token-incompatible" || !perm
+							? "este tipo de token no lo permite"
+							: `falta el permiso ${perm}`;
+					return `la espera se cerró: el token del proyecto no puede leer ${what} (${why}); verificá vos o pedile al owner el permiso`;
+				}
 				return w.kind === "run"
 					? "no existe esa corrida en el repositorio"
 					: "no existe ese PR en el repositorio";
 			case "closed":
 				return "el PR se cerró sin merge";
-			case "unavailable": {
-				// #335: what the project's token cannot read, and what to do — never «fallaron».
-				const perm =
-					typeof res.permission === "string" && /^[A-Za-z ]{1,30}$/.test(res.permission)
-						? res.permission
-						: null;
-				return res.state === "token-incompatible" || !perm
-					? "no se puede leer: el token del proyecto no ve este repositorio (o GitHub lo rechazó); pedile a la persona que lo revise en Ajustes › Automatización, y verificá vos mientras tanto"
-					: `no se puede leer: el token del proyecto no tiene permiso “${perm}” (lectura); pedile a la persona que lo agregue, y verificá vos mientras tanto`;
-			}
 			case "not-started":
 				return "Actions no arrancó (startup_failure): no es un check fallido";
 			case "failure":

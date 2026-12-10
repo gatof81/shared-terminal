@@ -161,7 +161,10 @@ export function clock(iso: string): string {
 export type OutcomeOf = Pick<
 	ExternalWait,
 	"kind" | "ref" | "outcome" | "failed" | "total" | "result"
->;
+> & {
+	/** A delivered result's structured `error` (wait_json): `access-unavailable` (#335). */
+	error?: string | null;
+};
 export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | null {
 	switch (w.outcome) {
 		case "success":
@@ -186,17 +189,23 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 		}
 		case "closed":
 			return "cerrado sin merge";
-		case "unavailable":
-			// #335: the token cannot read it — what to fix is in Ajustes › Automatización.
-			return "no se puede leer con este token";
 		case "timeout":
 			return "venció";
 		case "not-found":
+			// #335: closed because the project's token cannot read it — not a mistyped number.
+			if (accessError(w)) return "no se puede leer con este token";
 			// A mistyped number — never «fallaron» (@designer, #1019).
 			return `${w.kind === "run" ? `la corrida ${w.ref}` : `el PR #${w.ref}`} no existe${repo ? ` en ${repo}` : ""}`;
 		default:
 			return null;
 	}
+}
+
+/** A `not-found` that is the access diagnosis's close (#335): by the structured field, never the text. */
+function accessError(w: OutcomeOf): boolean {
+	if (w.error === "access-unavailable") return true;
+	const r = w.result as { error?: unknown } | null;
+	return !Array.isArray(r) && r?.error === "access-unavailable";
 }
 
 /** How many checks did not start: the stored list (≤ 10, as the reader keeps it). */
@@ -212,7 +221,7 @@ function notStartedCount(w: OutcomeOf): number | null {
 export function outcomeTone(outcome: ExternalWait["outcome"]): WaitTone {
 	if (outcome === "success") return "ok";
 	if (outcome === "failure" || outcome === "closed") return "err";
-	if (outcome === "not-started" || outcome === "unavailable") return "warn";
+	if (outcome === "not-started") return "warn";
 	return "off";
 }
 
@@ -384,6 +393,8 @@ export interface DeliveredWait {
 	ref: string;
 	outcome: ExternalWait["outcome"];
 	outcomeSha: string | null;
+	/** `access-unavailable` (#335): a `not-found` that is the token's, not a mistyped number. */
+	error: string | null;
 	failed: number | null;
 	total: number | null;
 	result: DeliveredCheck[];
@@ -419,6 +430,7 @@ export function deliveredWait(m: {
 		ref,
 		outcome: str(o.outcome) as ExternalWait["outcome"],
 		outcomeSha: str(o.outcomeSha),
+		error: str(o.error),
 		failed: num(o.failed),
 		total: num(o.total),
 		result: list
