@@ -1062,6 +1062,43 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 		expect(events.some((e) => e.type === "agents")).toBe(true);
 	});
 
+	it("#296: an adapter's error (model, skills, effort) is shown redacted and on one line", async () => {
+		const TOKEN = "tok-296-abcdefghij";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_296", value: TOKEN }))
+				.status,
+		).toBe(201);
+		try {
+			const error = `fallo: --token ${TOKEN}\nsegunda línea\u202e\u0007 fin`;
+			const said = "fallo: --token [secreto:TOK_296] segunda línea fin";
+			for (const [path, body] of [
+				["/runner/model", { requested: "claude-opus-5-5", current: null, error }],
+				["/runner/skills", { hash: null, names: [], error }],
+				["/runner/effort", { requested: "high", current: null, levels: [], error }],
+			] as const)
+				expect((await call(as("developer"), "POST", path, body)).status).toBe(204);
+			const dev = (await call(owner, "GET", "/agents")).body.find(
+				(a: { name: string }) => a.name === "developer",
+			);
+			expect(dev.modelApplied.error).toBe(said);
+			expect(dev.skills.error).toBe(said);
+			expect(dev.effortApplied.error).toBe(said);
+			// Cut at 300 characters, not dropped.
+			await call(as("developer"), "POST", "/runner/model", {
+				requested: "claude-opus-5-5",
+				error: "x".repeat(400),
+			});
+			const long = (await call(owner, "GET", "/agents")).body.find(
+				(a: { name: string }) => a.name === "developer",
+			).modelApplied.error as string;
+			expect(Array.from(long)).toHaveLength(300);
+		} finally {
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_296");
+			await call(as("developer"), "POST", "/runner/model", { requested: "claude-opus-5-5" });
+			await call(as("developer"), "POST", "/runner/skills", { hash: null, names: [] });
+		}
+	});
+
 	it("effort: stored per agent (default = NULL), sent with every claim, the adapter's report kept as sent", async () => {
 		const sid = "77777777-7777-4777-8777-777777777777";
 		db.prepare(
@@ -1898,6 +1935,32 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		expect((await act(owner, id, "clean")).status).toBe(409);
 		fx.clean = ["absent"];
 		expect((await act(owner, id, "clean")).body.state).toBe("cleaned");
+	});
+
+	it("#296: what the cleaning found is said and kept redacted and on one line", async () => {
+		const TOKEN = "tok-296-clean-abcdef";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_296C", value: TOKEN }))
+				.status,
+		).toBe(201);
+		try {
+			const id = (await mk("redacta")).id;
+			await act(owner, id, "close");
+			fx.clean = [
+				`reason=proceso 42 (node srv --token ${TOKEN}) con cwd en el trabajo`,
+				"reason=git worktree remove falló: fatal\u0007 \u202emal",
+			];
+			const r = await act(owner, id, "clean");
+			const reasons = [
+				"proceso 42 (node srv --token [secreto:TOK_296C]) con cwd en el trabajo",
+				"git worktree remove falló: fatal mal",
+			];
+			expect(r.body).toEqual({ error: "cleanup-pending", reasons });
+			expect(state(id).note).toBe(reasons.join("; "));
+		} finally {
+			fx.clean = ["removed"];
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_296C");
+		}
 	});
 });
 

@@ -2632,7 +2632,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			acp.setModelApplied(agent, req.body);
+			await acp.setModelApplied(agent, req.body);
 			res.status(204).end();
 		}),
 	);
@@ -2643,7 +2643,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			acp.setSkillsApplied(agent, req.body);
+			await acp.setSkillsApplied(agent, req.body);
 			res.status(204).end();
 		}),
 	);
@@ -2654,7 +2654,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const agent = runnerOnly(res);
 			if (!agent) return;
-			acp.setEffortApplied(agent, req.body);
+			await acp.setEffortApplied(agent, req.body);
 			res.status(204).end();
 		}),
 	);

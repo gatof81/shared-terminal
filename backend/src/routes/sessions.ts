@@ -15,6 +15,7 @@ import type { AuthedRequest } from "../auth.js";
 import { isUserAdmin, requireAuth } from "../auth.js";
 import { runAsyncBootstrap } from "../bootstrap.js";
 import { holdUntilBootstrapped, releaseBootstrapHold } from "../bootstrapHold.js";
+import { SpawnPersistError } from "../dockerManager.js";
 import { EnvVarValidationError, validateEnvVars } from "../envVarValidation.js";
 import { logger } from "../logger.js";
 import * as observeLog from "../observeLog.js";
@@ -625,7 +626,12 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 						}
 					}
 				}
-				res.status(500).json({ error: (err as Error).message });
+				// The client gets a fixed text: the error's own message (a daemon's,
+				// a database's) is internal and is in the log above (#296). The one
+				// written for the client is SpawnPersistError's.
+				res.status(500).json({
+					error: err instanceof SpawnPersistError ? err.message : "Failed to create the session",
+				});
 			}
 		});
 	};
