@@ -79,7 +79,8 @@ linkNote.append(
 	}),
 );
 
-export const topicHeader = el("div", "pv-header ps-topic-head");
+// ps-conv-head: this header's own phone layout (#329); ps-topic-head is shared.
+export const topicHeader = el("div", "pv-header ps-topic-head ps-conv-head");
 const back = el("a", "btn btn-icon ps-back", "‹");
 back.setAttribute("aria-label", "Volver al proyecto");
 back.title = "Volver al proyecto";

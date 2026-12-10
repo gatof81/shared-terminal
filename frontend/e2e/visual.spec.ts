@@ -632,6 +632,20 @@ test.describe("visual", () => {
 		await shot(page, "topic-tasks");
 	});
 
+	test("topic: the goal on the header's second line, a phone with «Grande» (#329)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(!app.mobile, "the phone's header");
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "large"));
+		withDetails(backend);
+		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await expect(page.locator(".acp-task-chip")).toContainText("Callback OAuth");
+		await expect(page.locator(".ps-goal-pill")).toContainText("1/5");
+		await shot(page, "topic-tasks-large");
+	});
+
 	test("a card's menu", async ({ app, backend, page }) => {
 		withDetails(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
