@@ -32,10 +32,15 @@
  * Logged once at startup so the unset case is visible.
  */
 
-import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
+import type {
+	ClientRequest,
+	IncomingHttpHeaders,
+	IncomingMessage,
+	ServerResponse,
+} from "node:http";
 import type { Duplex } from "node:stream";
 import httpProxy from "http-proxy";
-import { isAllowedWsOrigin, verifyJwt } from "./auth.js";
+import { AUTH_COOKIE_NAME, isAllowedWsOrigin, verifyJwt } from "./auth.js";
 import { logger } from "./logger.js";
 import { lookupDispatchTarget } from "./portMappings.js";
 import type { JwtPayload } from "./types.js";
@@ -213,6 +218,66 @@ export function isSameOriginRequest(
 }
 
 const TOKEN_COOKIE_REGEX = /(?:^|;\s*)st_token=([^;]+)/;
+
+/**
+ * The `Cookie` header with every `st_token` pair removed, other cookies kept
+ * in order; `undefined` when nothing else is left.
+ *
+ * WHY: with `COOKIE_DOMAIN` on the parent domain the browser sends the
+ * app's session JWT to every `p<port>-<sid>.<base>` host, so without this
+ * whatever listens on an exposed port (an agent's dev server, a dependency
+ * it runs) would receive the owner's credential for the whole API. The
+ * dispatcher is the only consumer of that cookie on these hosts: it is read
+ * by `authorize()` and must never reach the upstream — on public ports too,
+ * since the browser attaches it there just the same. Every occurrence is
+ * dropped (a browser may send the name twice, for different Domain/Path).
+ */
+export function stripAuthCookie(cookieHeader: string | undefined): string | undefined {
+	if (!cookieHeader) return undefined;
+	const kept = cookieHeader
+		.split(";")
+		.map((pair) => pair.trim())
+		.filter((pair) => {
+			if (!pair) return false;
+			const eq = pair.indexOf("=");
+			const name = (eq === -1 ? pair : pair.slice(0, eq)).trim();
+			return name !== AUTH_COOKIE_NAME;
+		});
+	return kept.length > 0 ? kept.join("; ") : undefined;
+}
+
+/**
+ * Drop every `Set-Cookie` of the app's auth cookie from a proxied answer,
+ * whatever its Domain/Path. A container app on `p<port>-<sid>.<base>` can
+ * set a cookie on the shared parent domain (`COOKIE_DOMAIN`): one named
+ * `st_token` would log the owner out or fix them into another account's
+ * session. It cannot mint a valid JWT, so this is a nuisance, not a
+ * takeover. Not covered: the proxied page's own JS writing `document.cookie`
+ * (docs/SECURITY.md → port dispatcher, accepted residual risk).
+ */
+export function stripAuthSetCookie(headers: IncomingHttpHeaders): void {
+	const all = headers["set-cookie"];
+	if (!all) return;
+	const kept = all.filter((c) => {
+		const pair = c.split(";", 1)[0] ?? "";
+		const eq = pair.indexOf("=");
+		return (eq === -1 ? pair : pair.slice(0, eq)).trim() !== AUTH_COOKIE_NAME;
+	});
+	if (kept.length > 0) headers["set-cookie"] = kept;
+	else delete headers["set-cookie"];
+}
+
+/**
+ * Remove the auth cookie from a request about to be proxied (see
+ * `stripAuthCookie`). http-proxy copies `req.headers` into the outgoing
+ * request for both `web` and `ws`, so editing them here is what the
+ * upstream sees.
+ */
+function withoutAuthCookie(req: IncomingMessage): void {
+	const cookie = stripAuthCookie(req.headers.cookie);
+	if (cookie === undefined) delete req.headers.cookie;
+	else req.headers.cookie = cookie;
+}
 
 /**
  * Extract the JWT from the request's `Cookie` header. Returns `null`
@@ -541,7 +606,18 @@ function buildProxy(): httpProxy {
 		followRedirects: false,
 	} as Parameters<typeof httpProxy.createProxyServer>[0] & { followRedirects: boolean });
 	proxy.on("error", handleProxyError);
-	proxy.on("proxyRes", handleProxyRes);
+	proxy.on("proxyRes", (proxyRes) => {
+		stripAuthSetCookie(proxyRes.headers);
+		handleProxyRes(proxyRes);
+	});
+	// The WS path writes the upstream's answer (101, or any other status)
+	// straight to the socket from its own `upgrade` / `response` listeners,
+	// with no `proxyRes` event. Ours are added here, while `proxyReqWs` is
+	// being emitted — before http-proxy adds its own — so they run first.
+	proxy.on("proxyReqWs", (proxyReq) => {
+		proxyReq.on("response", (res) => stripAuthSetCookie(res.headers));
+		proxyReq.on("upgrade", (res) => stripAuthSetCookie(res.headers));
+	});
 	// `proxyReq` event is `(proxyReq, req, res, options)` — we only need the
 	// request (to hook its timeout) and the client response (to terminate).
 	proxy.on("proxyReq", (proxyReq, _req, res) => handleProxyReqTimeout(proxyReq, res));
@@ -754,6 +830,7 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 				// `error`, so every other request keeps `handleProxyError`.
 				// Public ports never get it: an unauthenticated caller learns
 				// nothing new about the session from the dispatcher.
+				withoutAuthCookie(req);
 				if (!result.isPublic && isNavigation(req)) {
 					proxy.web(req, res, options, (err) =>
 						handleNavigationProxyError(err, req, res, parsed.containerPort),
@@ -842,6 +919,7 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 				// Same direct-proxy + Host-rewrite rationale as the HTTP
 				// path above — container WS handlers (Vite HMR, etc.)
 				// host-check the upgrade request and reject mismatches.
+				withoutAuthCookie(req);
 				proxy.ws(req, socket, head, {
 					target: `http://${result.containerName}:${parsed.containerPort}`,
 					changeOrigin: true,

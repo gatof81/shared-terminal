@@ -59,6 +59,17 @@ requires `X-ST-Upload: 1`** (which forces the preflight) and answers
 are `/api/acp/shared`, `POST /sessions/:id/files` and `POST
 /sessions/:id/fs/upload`; a new multipart route adds the same check.
 
+### Exposed ports and the shared parent domain
+
+With `COOKIE_DOMAIN` on the parent domain, the browser sends the session
+cookie to every `p<port>-<sid>.<base>` host. The port dispatcher reads it to
+authorise and removes it before proxying, and drops any `Set-Cookie` named
+`st_token` in the upstream's answer (HTTP and WebSocket handshake). Accepted
+residual risk of the shared parent domain: a page served from an exposed port
+can still write a cookie for the parent with its own JS (`document.cookie`,
+same name and another Path) — it cannot mint a valid JWT, but it can log the
+owner out or fix them into another valid session.
+
 ## Recommended deployment posture
 
 - **Do not expose port 3001 directly to the internet.** Treat the
