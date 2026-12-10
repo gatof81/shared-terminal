@@ -913,9 +913,12 @@ function setForeignLogAside(msg) {
 
 // Back to pending. `open`: whether this slot has the message's session open —
 // the backend tells by it which session the slot holds (claim affinity).
+// `attempt`: which claim this undoes — a retry after a lost answer must not
+// release a later claim of the same message by another slot (#344). Every
+// `/result` names its claim the same way.
 function releaseMessage(msg, note) {
 	const { ctx, conv } = sessionOf(msg);
-	return api("POST", `/runner/messages/${msg.id}/release`, { note, open: open?.key === keyOf(ctx, conv) });
+	return api("POST", `/runner/messages/${msg.id}/release`, { note, open: open?.key === keyOf(ctx, conv), attempt: msg.attempts });
 }
 
 // ── One message ───────────────────────────────────────────────────────────
@@ -985,7 +988,7 @@ async function run(sessionId, msg) {
 				record({ settled: body });
 				emit({ kind: "settled", state: body.state });
 				current = null;
-				await api("POST", `/runner/messages/${msg.id}/result`, body);
+				await api("POST", `/runner/messages/${msg.id}/result`, { ...body, attempt: msg.attempts });
 				log(`message #${msg.id}: ${body.state}${body.note ? ` (${body.note})` : ""}`);
 				if (exitAfter) process.exit(1);
 				resolve();
@@ -1105,7 +1108,7 @@ async function judgeInterrupted(msg) {
 	const p = last((l) => l.prompt !== undefined);
 	const settled = last((l) => l.settled);
 	if (settled > p && p !== -1) {
-		await api("POST", `/runner/messages/${msg.id}/result`, lines[settled].settled);
+		await api("POST", `/runner/messages/${msg.id}/result`, { ...lines[settled].settled, attempt: msg.attempts });
 		return null;
 	}
 	if (p === -1 || last((l) => l.released) > p) {
@@ -1138,7 +1141,7 @@ async function recover(msg, questionsOrphaned) {
 	// report — one that keeps failing (a prompt error, an adapter that dies on
 	// it) would otherwise chain reports for ever, a restart each.
 	if (msg.recovery_of !== null && msg.recovery_of !== undefined) {
-		await api("POST", `/runner/messages/${msg.id}/result`, { state: "uncertain", note });
+		await api("POST", `/runner/messages/${msg.id}/result`, { state: "uncertain", note, attempt: msg.attempts });
 		log(`report #${msg.id} interrupted (${note}): uncertain, no new report`);
 		return;
 	}
@@ -1167,6 +1170,7 @@ async function recover(msg, questionsOrphaned) {
 	} catch (err) {
 		log(`report #${sys.body.id}: cannot open the session: ${err.message}`);
 		await api("POST", `/runner/messages/${sys.body.id}/result`, {
+			attempt: sys.body.attempts,
 			state: "failed",
 			note: `no se pudo abrir la sesión ACP: ${String(err.message).slice(0, 200)}`,
 		});
@@ -1285,6 +1289,7 @@ async function main() {
 				const what = want.ctx !== null ? `del trabajo ${want.ctx}` : `de la conversación ${want.conv ?? "(ninguna)"}`;
 				log(`message #${r.body.id}: cannot open the session ${what}: ${err.message}`);
 				await api("POST", `/runner/messages/${r.body.id}/result`, {
+					attempt: r.body.attempts,
 					state: "failed",
 					note: `no se pudo abrir la sesión ACP ${what}: ${String(err.message).slice(0, 200)}`,
 				});

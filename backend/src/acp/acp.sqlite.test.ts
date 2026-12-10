@@ -147,6 +147,10 @@ vi.mock("../db.js", async (orig) => {
 });
 
 const OWNER = "u-owner";
+// The `attempts` a claim left on the row: what the runner names when it releases it.
+const attemptOf = (id: number) =>
+	(db.prepare("SELECT attempts FROM agent_messages WHERE id = ?").get(id) as { attempts: number })
+		.attempts;
 const OTHER = "u-other";
 const SID = {
 	arq: "11111111-1111-4111-8111-111111111111",
@@ -234,6 +238,11 @@ async function call(who: Who, method: string, path: string, body?: unknown) {
 	else headers.authorization = `Bearer ${credential(who.agent, path)}`;
 	// As the runner of this build claims, unless the case says otherwise.
 	if (path === "/runner/claim") body = { contract: 2, ...(body as object | undefined) };
+	// …and as its runner settles or releases: naming the claim it holds now, unless
+	// the case names one (#344).
+	const run = /^\/runner\/messages\/(\d+)\/(result|release)$/.exec(path);
+	if (run && !(body && typeof body === "object" && "attempt" in body))
+		body = { attempt: attemptOf(Number(run[1])), ...(body as object | undefined) };
 	const res = await realFetch(base + path, {
 		method,
 		headers,
@@ -1748,7 +1757,7 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 			"UPDATE agent_messages SET state = 'running', attempts = 1, slot = 4 WHERE id = ?",
 		).run(ask.body.id);
 		const arq = (await acp.byName(OWNER, "arquitecto"))!;
-		await acp.settle(arq, ask.body.id, { state: "done", text: "sí" });
+		await acp.settle(arq, ask.body.id, attemptOf(ask.body.id), { state: "done", text: "sí" });
 		const reply = db
 			.prepare(
 				"SELECT id, context, state FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
@@ -5574,6 +5583,140 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		expect(await acp.affineIdleSlots(a)).toEqual([]);
 		expect((await claimIn(1)).body.id).toBe(k3);
 		await settle("afin375", k3);
+	});
+
+	it("a release retried after its answer was lost does not take back another slot's later claim (#344)", async () => {
+		await newAgent("reintento", "e4000000-0000-4000-8000-000000000010", 2);
+		const m = queue("reintento", "r");
+		const claimIn = (slot: number) =>
+			call(as("reintento"), "POST", "/runner/claim", { contract: 2, slot });
+		const release = (attempt: unknown) =>
+			call(as("reintento"), "POST", `/runner/messages/${m}/release`, { note: "x", attempt });
+		expect((await claimIn(1)).body).toMatchObject({ id: m, attempts: 1 });
+		expect((await release(1)).status).toBe(200);
+		// The answer was lost; meanwhile slot 2 takes it and runs it.
+		expect((await claimIn(2)).body).toMatchObject({ id: m, attempts: 2, slot: 2 });
+		// Slot 1's retry of the same release.
+		expect((await release(1)).status).toBe(409);
+		const row = db.prepare("SELECT state, slot FROM agent_messages WHERE id = ?").get(m);
+		expect(row).toEqual({ state: "running", slot: 2 });
+		expect((await claimIn(1)).status).toBe(204);
+		// A release that names no claim releases nothing.
+		expect((await release(undefined)).status).toBe(400);
+		expect((await release("2")).status).toBe(400);
+		await settle("reintento", m);
+	});
+
+	it("a result re-posted after its answer was lost does not close a later run of the message (requeued, claimed by another slot) (#344)", async () => {
+		await newAgent("repost", "e4000000-0000-4000-8000-000000000012", 2);
+		const m = queue("repost", "r");
+		const claimIn = (slot: number) =>
+			call(as("repost"), "POST", "/runner/claim", { contract: 2, slot });
+		const result = (attempt: unknown) =>
+			call(as("repost"), "POST", `/runner/messages/${m}/result`, {
+				state: "uncertain",
+				note: "cut",
+				attempt,
+			});
+		expect((await claimIn(2)).body).toMatchObject({ id: m, attempts: 1 });
+		expect((await result(1)).status).toBe(200);
+		// Slot 2's answer was lost. The person requeues it; slot 2 is now past the
+		// cap, so its key goes to slot 1, which runs it.
+		expect((await call(owner, "POST", `/messages/${m}/requeue`)).status).toBe(200);
+		await acp.setMaxConcurrency(OWNER, "repost", 1);
+		expect((await claimIn(1)).body).toMatchObject({ id: m, attempts: 2, slot: 1 });
+		// Slot 2's runner posts the same result again.
+		expect((await result(1)).status).toBe(409);
+		const row = db.prepare("SELECT state, slot, attempts FROM agent_messages WHERE id = ?").get(m);
+		expect(row).toEqual({ state: "running", slot: 1, attempts: 2 });
+		// A result that names no claim settles nothing.
+		expect((await result(undefined)).status).toBe(400);
+		expect((await result(0)).status).toBe(400);
+		await settle("repost", m);
+	});
+
+	it("releases and lost-answer retries at chosen points: a message is claimed again only after its run released it, never by two slots at once (#344)", async () => {
+		const SLOTS = 3;
+		const agent = await newAgent("carrera", "e4000000-0000-4000-8000-000000000011", SLOTS);
+		const CONTEXTS = [null, "k1", "k2", "k3"];
+		const ids = Array.from({ length: 16 }, (_, i) =>
+			queue("carrera", CONTEXTS[i % CONTEXTS.length]),
+		);
+		// Deterministic: a fixed seed chooses every step, each step is awaited, and
+		// the claims sent together reach the database's one worker in the order sent.
+		let seed = 344;
+		const rnd = () => {
+			seed = (seed * 1103515245 + 12345) % 2 ** 31;
+			return seed / 2 ** 31;
+		};
+		// What each slot's runner is executing, as the runner itself knows it.
+		const running = new Map<number, { id: number; attempt: number }>();
+		// Releases whose answer was lost: the runner posts them again later.
+		const lost: Array<{ id: number; attempt: number }> = [];
+		const bad: string[] = [];
+		const events = new Map<number, string[]>();
+		const off = acp.onEvent((_o, ev) => {
+			if (ev.type !== "message" || ev.message.to_id !== "carrera") return;
+			const seen = events.get(ev.message.id) ?? [];
+			seen.push(ev.message.state);
+			events.set(ev.message.id, seen);
+		});
+		let stale = 0;
+		const holderOf = (id: number) => [...running].find(([, r]) => r.id === id)?.[0];
+		try {
+			for (let step = 0; step < 400; step++) {
+				const roll = rnd();
+				if (roll < 0.4) {
+					const idle = Array.from({ length: SLOTS }, (_, i) => i + 1).filter(
+						(k) => !running.has(k),
+					);
+					const got = await Promise.all(idle.map((k) => acp.claim(agent, k)));
+					got.forEach((m, i) => {
+						if (!m) return;
+						const other = holderOf(m.id);
+						if (other !== undefined)
+							bad.push(`#${m.id} claimed by slot ${idle[i]} while slot ${other} runs it`);
+						running.set(idle[i], { id: m.id, attempt: m.attempts });
+					});
+				} else if (roll < 0.85 && running.size) {
+					const [slot, r] = [...running][Math.floor(rnd() * running.size)];
+					const release = rnd() < 0.6;
+					if (release) {
+						const ok = await acp.release(agent, r.id, r.attempt, "x", rnd() < 0.5);
+						if (!ok) bad.push(`#${r.id}: its own release refused`);
+						if (rnd() < 0.5) lost.push(r);
+					} else await acp.settle(agent, r.id, r.attempt, { state: "done", text: "." });
+					running.delete(slot);
+				} else if (lost.length) {
+					const r = lost.splice(Math.floor(rnd() * lost.length), 1)[0];
+					const holder = holderOf(r.id);
+					if (attemptOf(r.id) > r.attempt) stale++;
+					if (await acp.release(agent, r.id, r.attempt, "x", false))
+						bad.push(
+							`#${r.id}: a retried release took it back${holder ? ` from slot ${holder}` : ""}`,
+						);
+				}
+			}
+			for (const [, r] of running)
+				await acp.settle(agent, r.id, r.attempt, { state: "done", text: "." });
+		} finally {
+			off();
+			db.prepare(
+				"UPDATE agent_messages SET state = 'done' WHERE to_id = 'carrera' AND state <> 'done'",
+			).run();
+		}
+		expect(bad).toEqual([]);
+		// Every message ran, some more than once — each time after a release.
+		for (const id of ids) {
+			const seen = (events.get(id) ?? []).filter((s) => s === "running" || s === "pending");
+			expect(seen[0]).toBe("running");
+			for (let i = 1; i < seen.length; i++) expect(seen[i]).not.toBe(seen[i - 1]);
+		}
+		expect([...events.values()].some((s) => s.filter((x) => x === "running").length > 1)).toBe(
+			true,
+		);
+		// The case that matters happened: a retry reached a message claimed again since.
+		expect(stale).toBeGreaterThan(0);
 	});
 
 	it("a slot that moves to another key hands the one it held to a slot that waits (affinity)", async () => {

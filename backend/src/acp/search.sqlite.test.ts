@@ -246,7 +246,7 @@ describe("the index follows agent_messages (v40 triggers)", () => {
 		const done = await call(
 			"POST",
 			`/runner/messages/${id}/result`,
-			{ state: "done", text: "Listo: la remolacha quedó lista." },
+			{ state: "done", text: "Listo: la remolacha quedó lista.", attempt: 1 },
 			{ token: runner },
 		);
 		expect(done.status).toBe(200);
@@ -645,7 +645,7 @@ describe("a damaged index never stops the backend (#147 review)", () => {
 		const done = await call(
 			"POST",
 			`/runner/messages/${id}/result`,
-			{ state: "done", text: "resuelto" },
+			{ state: "done", text: "resuelto", attempt: 1 },
 			{ token: runner },
 		);
 		expect(done.status).toBe(200);

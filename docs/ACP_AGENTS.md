@@ -306,7 +306,9 @@ key starves):
   transcript, and a stale copy for the next message). Any slot takes a key that never ran, whose slot
   moved on to another key, or whose slot is past a lowered cap. It blocks nothing: that slot, if busy,
   runs that very key. A message given back without opening its session (`release` with `open` false)
-  undoes its mark (`slot`, `started_at`), so it moves nothing. As a second line, each session file
+  undoes its mark (`slot`, `started_at`), so it moves nothing. A release names the claim it undoes
+  (`attempt`: the `attempts` that claim returned): a release retried after its answer was lost never
+  takes back a later claim of the same message by another slot, which would run it twice (#344). A result (`/result`) names its claim the same way: re-posted after a lost answer, it never closes a later run of the message. As a second line, each session file
   records the slot that has it open (`slot`, null once closed): a slot whose open session another one
   opened since closes its copy and resumes, and one that takes a key right after its slot moved on
   waits (≤ 5 s) for that session to be closed. What each slot last started is one search per slot of
