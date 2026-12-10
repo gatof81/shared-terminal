@@ -143,7 +143,17 @@ function usage() {
 	);
 	process.exit(2);
 }
+// `--help` / `-h` before a `--` asks for the usage and is never a value:
+// `st task new --help` used to create a task titled «--help» (#240, #259, #290).
+// After `--` it belongs to the command `st secret run` starts.
+const beforeSep = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+if ([cmd, ...beforeSep].some((a) => a === "--help" || a === "-h")) {
+	if (cmd === "task") taskUsage();
+	usage();
+}
+
 const workLine = (w) =>
+
 	`${w.id} · @${w.agent} · ${w.state} · rama ${w.branch} · puertos ${w.portBase}–${w.portBase + 99}${w.note ? ` · ${w.note}` : ""}`;
 
 if (cmd === "send") {
