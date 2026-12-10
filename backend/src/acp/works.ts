@@ -24,6 +24,7 @@ import { dbQuery } from "../db.js";
 import type { DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { type AcpConfig, type AgentRow, CONTEXT_RE } from "./agents.js";
+import { redactorFor } from "./projectSecrets.js";
 
 export const WORK_ID_RE = CONTEXT_RE;
 // A ref or sha as `git rev-parse` reads it: no leading `-` (never an option),
@@ -385,12 +386,21 @@ export class AcpWorks {
 				return r.results[0];
 			}
 		}
-		const note = reasons.join("; ").slice(0, 2000);
+		// What the scripts found in the container — command lines, file names,
+		// git's own errors — is kept in `note` and said to an agent: redacted like
+		// agent text, each one line without control or format characters (#296).
+		const redact = await redactorFor(w.owner_user_id);
+		const said = reasons.map((r) =>
+			redact(r)
+				.replace(/[\p{C}\s]+/gu, " ")
+				.trim(),
+		);
+		const note = said.join("; ").slice(0, 2000);
 		await dbQuery(
 			"UPDATE agent_works SET state = 'cleanup-pending', note = ? WHERE owner_user_id = ? AND id = ? AND state IN ('closed', 'cleanup-pending')",
 			[note, w.owner_user_id, w.id],
 		);
-		throw new WorkError(409, "cleanup-pending", { reasons });
+		throw new WorkError(409, "cleanup-pending", { reasons: said });
 	}
 
 	private async inspect(sh: Shell, id: string): Promise<{ state: string; sha: string | null }> {

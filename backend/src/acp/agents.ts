@@ -324,6 +324,18 @@ export interface HeldBy {
 }
 const HELD_TTL_MS = 60_000;
 /**
+ * An adapter's error as the runner reports it (#296): it is shown in
+ * `/agents`, so redacted like any agent text — an adapter's message may quote
+ * a command line or an environment — and one line without control or format
+ * characters, at most `max` characters.
+ */
+async function adapterError(ownerUserId: string, v: unknown, max: number): Promise<string | null> {
+	if (typeof v !== "string" || !v) return null;
+	const one = (await redactSecrets(ownerUserId, v)).replace(/[\p{C}\s]+/gu, " ").trim();
+	const chars = Array.from(one);
+	return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : one;
+}
+/**
  * Without a sign of life for this long (and nothing running: a long turn is
  * silent) a runner counts as down. Over the 60 s a runner without a login waits
  * before it exits, so that one reads as `login-needed`.
@@ -759,7 +771,7 @@ export class AcpAgents {
 	/** The model the runner's adapter reports after its last switch (memory only, like activity). */
 	private readonly modelApplied = new Map<string, ModelApplied>();
 
-	setModelApplied(agent: AgentRow, body: unknown): void {
+	async setModelApplied(agent: AgentRow, body: unknown): Promise<void> {
 		const b = (body ?? {}) as { requested?: unknown; current?: unknown; error?: unknown };
 		const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : null);
 		const requested = str(b.requested, 80);
@@ -767,7 +779,7 @@ export class AcpAgents {
 		this.modelApplied.set(agent.agent_id, {
 			requested,
 			current: str(b.current, 120),
-			error: str(b.error, 300),
+			error: await adapterError(agent.owner_user_id, b.error, 300),
 			at: new Date().toISOString(),
 		});
 		this.publish(agent.owner_user_id, { type: "agents" });
@@ -818,9 +830,8 @@ export class AcpAgents {
 	/** The shared skills the runner installed at its last start (memory only, like modelApplied). */
 	private readonly skillsApplied = new Map<string, SkillsApplied>();
 
-	setSkillsApplied(agent: AgentRow, body: unknown): void {
+	async setSkillsApplied(agent: AgentRow, body: unknown): Promise<void> {
 		const b = (body ?? {}) as { hash?: unknown; names?: unknown; error?: unknown };
-		const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : null);
 		const names = Array.isArray(b.names)
 			? b.names
 					.filter((n): n is string => typeof n === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(n))
@@ -829,7 +840,7 @@ export class AcpAgents {
 		this.skillsApplied.set(agent.agent_id, {
 			hash: typeof b.hash === "string" && /^[0-9a-f]{12}$/.test(b.hash) ? b.hash : null,
 			names,
-			error: str(b.error, 300),
+			error: await adapterError(agent.owner_user_id, b.error, 300),
 			at: new Date().toISOString(),
 		});
 		this.publish(agent.owner_user_id, { type: "agents" });
@@ -846,7 +857,7 @@ export class AcpAgents {
 	/** The effort the runner's adapter reports after its last request (memory only). */
 	private readonly effortApplied = new Map<string, EffortApplied>();
 
-	setEffortApplied(agent: AgentRow, body: unknown): void {
+	async setEffortApplied(agent: AgentRow, body: unknown): Promise<void> {
 		const b = (body ?? {}) as {
 			model?: unknown;
 			requested?: unknown;
@@ -868,7 +879,7 @@ export class AcpAgents {
 			requested,
 			current: str(b.current, 32),
 			levels,
-			error: str(b.error, 300),
+			error: await adapterError(agent.owner_user_id, b.error, 300),
 			at: new Date().toISOString(),
 		});
 		this.publish(agent.owner_user_id, { type: "agents" });

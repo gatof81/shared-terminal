@@ -496,7 +496,7 @@ and no agent receives it by any route (`st secret list` / `st secret run`, `--on
   passed through it before it is stored or published — a send (`st send`), Shared Terminal's recovery
   report and the run's note, a result (before the UPDATE, so the reply the trigger copies is redacted
   too), an edit of a waiting message, a question's request, a task's title / description / blocked
-  reason and its external and PR links, the runner's notes (release, orphaned questions), and the activity events pushed over `/ws/acp` (and kept for the feeds). Every value of 8 or
+  reason and its external and PR links, the runner's notes (release, orphaned questions), the adapter's errors the runner reports for the model, effort and skills (shown in `/agents`, also made one line), what a work's cleaning found in the container (its reasons, in the 409 and the work's `note`, also one line; #296), and the activity events pushed over `/ws/acp` (and kept for the feeds). Every value of 8 or
   more characters of any of the owner's projects becomes `[secreto:NAME]`, longest first. The decrypted
   values are cached in memory per owner and dropped after every change to that owner's secrets (and
   when a project is archived, which deletes its secrets); a

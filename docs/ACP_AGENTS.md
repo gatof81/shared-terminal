@@ -936,7 +936,8 @@ running, without the value passing through the chat, the model or the database i
   expands it empty before `st` starts). The protocol text says so.
 - Redaction (`redactSecrets`): an agent's text is stored and published with every value of 8+ chars
   of the owner's secrets as `[secreto:NAME]` — sends, results, recovery reports, edits, questions, task
-  texts and `/ws/acp` activity (docs/SECURITY.md → Project secrets).
+  texts, the adapter's errors in `/agents`, a work cleaning's reasons and `/ws/acp` activity
+  (docs/SECURITY.md → Project secrets).
 - It does not protect against the agent (it can print its environment); see docs/SECURITY.md.
 
 ## 4f. Search, saved messages, pinned topics (#147, v40)
