@@ -75,6 +75,16 @@ describe("waitState: the first rule that applies", () => {
 		expect(waitState(hidden, { automation: "observe", readState: "unreadable" }, NOW).tone).toBe(
 			"err",
 		);
+		expect(
+			waitState(
+				wait(1, { kind: "deploy", ref: SHA, readError: "deploy-unreadable" }),
+				reading,
+				NOW,
+			),
+		).toEqual({
+			text: "sin leer el deploy: el token no puede leer los deployments (falta el permiso Deployments)",
+			tone: "warn",
+		});
 		// Any other read error is the usual retry.
 		expect(waitState(wait(1, { readError: "GitHub 502" }), reading, NOW).text).toBe(
 			"esperando · todavía sin leer",
@@ -95,6 +105,10 @@ describe("waitState: the first rule that applies", () => {
 		expect(cancelled("cancelled-by-owner")).toBe("cancelada: la cancelaste");
 		expect(cancelled("cancelled-by-agent")).toBe("cancelada: la canceló @developer");
 		expect(cancelled("repo-changed")).toBe("cancelada: cambió el repositorio");
+		expect(cancelled("deploy-source-changed")).toBe("cancelada: cambió cómo se verifica un deploy");
+		expect(cancelled("deploy-not-configured")).toBe(
+			"cancelada: el proyecto no tiene configurado cómo verificar un deploy",
+		);
 		expect(cancelled("unknown")).toBe("cancelada");
 	});
 });
@@ -309,6 +323,10 @@ describe("5C: delivery, held results and the delivered note", () => {
 		);
 		expect(pendingText({ ...deploy, result: { running: null } })).toContain(
 			"no se sabe qué versión corre el backend",
+		);
+		// A project that verifies deploys on GitHub never shows this backend's build (#338).
+		expect(pendingText({ ...deploy, result: { environment: "production" } })).toBe(
+			"El deploy de a1b2c3d no llegó en 24 h: ningún deployment exitoso de ese commit (o uno posterior) en «production». Se le avisó a @developer.",
 		);
 	});
 	it("deliveredWait: only from system's structured field; malformed is null; only https links", () => {

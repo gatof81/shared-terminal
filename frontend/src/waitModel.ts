@@ -49,12 +49,16 @@ const CANCELLED = new Map<string, (agent: string) => string>([
 	["cancelled-by-agent", (a) => `la canceló @${a}`],
 	["project-archived", () => "el proyecto se archivó"],
 	["repo-changed", () => "cambió el repositorio"],
+	["deploy-not-configured", () => "el proyecto no tiene configurado cómo verificar un deploy"],
+	["deploy-source-changed", () => "cambió cómo se verifica un deploy"],
 	["agent-left-project", (a) => `@${a} dejó el proyecto`],
 	["agent-deleted", (a) => `se eliminó @${a}`],
 ]);
 
 /** The reader's `read_error` for a «checks» wait whose check runs the token cannot see (backend's CHECKS_UNREADABLE). */
 export const CHECKS_UNREADABLE = "checks-unreadable";
+/** The reader's `read_error` for a deploy wait whose GitHub deployments the token cannot read (#338). */
+export const DEPLOY_UNREADABLE = "deploy-unreadable";
 
 /** The project's side of a wait's line (its mode and whether GitHub can be read). */
 export interface WaitProject {
@@ -77,6 +81,11 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 			if (w.kind === "pr-checks" && w.readError === CHECKS_UNREADABLE)
 				return {
 					text: "sin leer los checks: GitHub no deja leer los checks de un repo privado con este tipo de token",
+					tone: "warn",
+				};
+			if (w.kind === "deploy" && w.readError === DEPLOY_UNREADABLE)
+				return {
+					text: "sin leer el deploy: el token no puede leer los deployments (falta el permiso Deployments)",
 					tone: "warn",
 				};
 			if (w.declaredSha && w.headSha && w.headSha !== w.declaredSha)
@@ -309,11 +318,13 @@ export function heldReasonText(w: ExternalWait): string {
 /** Pendientes' sentence for a held result or an expired deploy. */
 export function pendingText(w: ExternalWait): string {
 	if (w.kind === "deploy" && w.state === "expired") {
-		const running = (w.result as { running?: unknown } | null)?.running;
+		const res = w.result as { running?: unknown; environment?: unknown } | null;
 		const runs =
-			typeof running === "string" && running
-				? `el backend corre ${short(running)}`
-				: "no se sabe qué versión corre el backend";
+			typeof res?.environment === "string"
+				? `ningún deployment exitoso de ese commit (o uno posterior) en «${res.environment}»`
+				: typeof res?.running === "string" && res.running
+					? `el backend corre ${short(res.running)}`
+					: "no se sabe qué versión corre el backend";
 		const told =
 			w.delivery === "delivered"
 				? ` Se le avisó a @${w.agent}.`

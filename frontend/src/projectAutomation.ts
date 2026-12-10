@@ -14,6 +14,7 @@ import {
 	type AutomationPage,
 	acpAutomation,
 	acpSetAutomation,
+	type DeploySource,
 	type ExternalWait,
 	isAdmin,
 	setAutomationStop,
@@ -173,6 +174,112 @@ for (const m of MODES) {
 }
 modeSet.append(modeErr);
 
+// Deploy (#338): how `st wait deploy` is verified — the same full-row radios
+// as «Estado»; GitHub needs an environment, typed in a one-line form like the repo's.
+type DeployChoice = "none" | DeploySource;
+const deploySet = el("fieldset", "pset-auto-modes");
+const deployErr = el("p", "pset-err");
+deployErr.id = "pset-deploy-err";
+deployErr.hidden = true;
+const DEPLOYS: ReadonlyArray<{ id: DeployChoice; title: string; effect: string }> = [
+	{
+		id: "none",
+		title: "No configurado",
+		effect: "Los agentes no pueden esperar un deploy: st wait deploy se rechaza.",
+	},
+	{
+		id: "server",
+		title: "Este servidor",
+		effect: "Se cumple cuando este Shared Terminal corre ese commit o uno posterior.",
+	},
+	{
+		id: "github",
+		title: "GitHub Deployments",
+		effect: "Se cumple con el último deployment exitoso de un environment de GitHub.",
+	},
+];
+const deployRadios = new Map<DeployChoice, { input: HTMLInputElement; why: HTMLElement }>();
+deploySet.append(el("legend", "pset-label", "Cómo se verifica un deploy"));
+for (const d of DEPLOYS) {
+	const row = el("label", "pset-auto-mode");
+	const input = el("input");
+	input.type = "radio";
+	input.name = "pset-deploy";
+	input.value = d.id;
+	const text = el("span", "pset-auto-mode-text");
+	const why = el("span", "pset-why");
+	const effect = el("span", "pset-help");
+	// The command in <code>, the rest as text (textContent only).
+	const [before, after] = d.effect.split("st wait deploy");
+	if (after === undefined) effect.textContent = d.effect;
+	else effect.append(before ?? "", el("code", "", "st wait deploy"), after);
+	text.append(el("span", "pset-auto-mode-title", d.title), effect, why);
+	row.append(input, text);
+	input.addEventListener("change", () => {
+		if (input.checked) void chooseDeploy(d.id);
+	});
+	deployRadios.set(d.id, { input, why });
+	deploySet.append(row);
+}
+// Below the GitHub row (never inside its label: a form in a label is invalid HTML).
+const deployEnvLine = el("div", "pset-auto-repo-line pset-auto-mode-extra");
+const deployEnvValue = el("span", "pset-name");
+const deployEnvBtn = button("Cambiar", "btn sm", () => openDeployEnv());
+deployEnvBtn.setAttribute("aria-label", "Cambiar el environment");
+const deployEnvSaved = el("span", "pset-help");
+const deployForm = (() => {
+	const form = el("form", "pset-form");
+	form.setAttribute("aria-label", "Environment de GitHub");
+	const wrap = el("div", "pset-field");
+	const label = el("label", "pset-label", "Environment");
+	label.htmlFor = "pset-deploy-env";
+	const input = el("input", "pset-input is-mono");
+	input.id = "pset-deploy-env";
+	input.type = "text";
+	input.maxLength = 64;
+	input.autocomplete = "off";
+	input.spellcheck = false;
+	input.autocapitalize = "off";
+	input.placeholder = "production";
+	const err = el("p", "pset-err");
+	err.id = "pset-deploy-env-err";
+	err.hidden = true;
+	wrap.append(label, input, err);
+	const save = el("button", "btn sm primary", "Guardar");
+	save.type = "submit";
+	const cancel = button("Cancelar", "btn sm", () => closeDeployEnv());
+	const actions = el("div", "pset-form-actions");
+	actions.append(save, cancel);
+	form.append(wrap, actions);
+	input.addEventListener("input", () => {
+		if (!err.hidden) setDeployEnvError(null);
+	});
+	form.addEventListener("submit", (e) => {
+		e.preventDefault();
+		void saveDeployEnv();
+	});
+	form.addEventListener("keydown", (e) => {
+		if (e.key === "Escape") {
+			e.stopPropagation();
+			closeDeployEnv();
+		}
+	});
+	return { el: form, input, err, save, cancel };
+})();
+deploySet.append(deployEnvLine, deployErr);
+
+function setDeployEnvError(text: string | null): void {
+	deployForm.err.textContent = text ?? "";
+	deployForm.err.hidden = !text;
+	if (text) {
+		deployForm.input.setAttribute("aria-invalid", "true");
+		deployForm.input.setAttribute("aria-describedby", deployForm.err.id);
+	} else {
+		deployForm.input.removeAttribute("aria-invalid");
+		deployForm.input.removeAttribute("aria-describedby");
+	}
+}
+
 // Todo el servidor: the stop, above «Estado». The button only for an admin.
 const stopRow = el("div", "pset-row pset-stop");
 const stopMain = el("div", "pset-row-main");
@@ -199,6 +306,9 @@ let editing = false;
 let saving = false;
 /** The mode the person chose while its PATCH is on its way (the radios wait, disabled). */
 let choosing: AutomationMode | null = null;
+/** The deploy option chosen and not yet saved (the GitHub form open, or a PATCH on its way). */
+let deployChoosing: DeployChoice | null = null;
+let deployEditing = false;
 let loadingMore = false;
 let tick: ReturnType<typeof setInterval> | null = null;
 
@@ -208,6 +318,8 @@ export function showAutomation(projectId: string): void {
 	pid = projectId;
 	gen++;
 	editing = false;
+	deployEditing = false;
+	deployChoosing = null;
 	if (page?.projectId !== projectId) {
 		page = null;
 		state = "loading";
@@ -272,7 +384,7 @@ watchAcpEvents((ev: AcpLiveEvent) => {
 	if (!pid) return;
 	if (ev.type === "open" && !ev.initial) void load();
 	else if (ev.type === "automation" && ev.projectId === pid && page) {
-		page = { ...page, automation: ev.automation, repo: ev.repo, read: ev.read };
+		page = { ...page, automation: ev.automation, repo: ev.repo, deploy: ev.deploy, read: ev.read };
 		render();
 	} else if (ev.type === "wait" && ev.projectId === pid && page) {
 		landWait(ev.wait);
@@ -331,7 +443,8 @@ function render(): void {
 	openHead.textContent = `Esperas abiertas (${p.open.length})`;
 	const parts: HTMLElement[] = [];
 	if (p.stop) parts.push(renderStop(p));
-	parts.push(repoBox, modeSet, openHead);
+	renderDeploy(p);
+	parts.push(repoBox, modeSet, deploySet, openHead);
 	if (p.open.length) {
 		syncChildren(
 			openList,
@@ -398,6 +511,29 @@ function renderModes(p: AutomationPage): void {
 		r.why.hidden = !why;
 		r.why.classList.toggle("tone-warn", stopped);
 	}
+}
+
+function deployOf(p: AutomationPage): DeployChoice {
+	return p.deploy?.source ?? "none";
+}
+
+function renderDeploy(p: AutomationPage): void {
+	for (const d of DEPLOYS) {
+		const r = deployRadios.get(d.id);
+		if (!r) continue;
+		r.input.checked = (deployChoosing ?? deployOf(p)) === d.id;
+		const noRepo = d.id !== "none" && !p.repo;
+		r.input.disabled = saving || noRepo;
+		r.why.textContent = noRepo ? "Definí el repositorio primero." : "";
+		r.why.hidden = !noRepo;
+	}
+	deployEnvBtn.disabled = saving;
+	if (deployEditing) syncChildren(deployEnvLine, [deployForm.el]);
+	else if (p.deploy?.source === "github" && p.deploy.env) {
+		deployEnvValue.textContent = p.deploy.env;
+		deployEnvSaved.textContent = "Environment:";
+		syncChildren(deployEnvLine, [deployEnvSaved, deployEnvValue, deployEnvBtn]);
+	} else syncChildren(deployEnvLine, []);
 }
 
 /** Rows kept while what they show does not change (focus on their buttons survives). */
@@ -584,6 +720,133 @@ async function saveRepo(): Promise<void> {
 		repoForm.input.readOnly = false;
 		render();
 		if (!editing && pid === p) repoBtn.focus();
+	}
+}
+
+// ── Deploy ──────────────────────────────────────────────────────────────────
+
+function setDeployError(text: string | null): void {
+	deployErr.textContent = text ?? "";
+	deployErr.hidden = !text;
+	if (text) deploySet.setAttribute("aria-describedby", deployErr.id);
+	else deploySet.removeAttribute("aria-describedby");
+}
+
+function focusDeployRadio(): void {
+	const id = page ? deployOf(page) : "none";
+	deployRadios.get(id)?.input.focus({ preventScroll: true });
+}
+
+async function chooseDeploy(id: DeployChoice): Promise<void> {
+	if (!page || saving) return;
+	setDeployError(null);
+	if (id === "github") return openDeployEnv();
+	deployEditing = false;
+	if (id === deployOf(page)) {
+		deployChoosing = null;
+		return render();
+	}
+	await saveDeploy(
+		{ deploySource: id === "none" ? null : id },
+		id === "none" ? "No configurado" : "Este servidor",
+	);
+}
+
+function openDeployEnv(): void {
+	if (saving || !page) return;
+	deployChoosing = "github";
+	deployEditing = true;
+	deployForm.input.value = page.deploy?.env ?? "";
+	setDeployEnvError(null);
+	render();
+	deployForm.input.focus();
+}
+
+function closeDeployEnv(): void {
+	deployEditing = false;
+	deployChoosing = null;
+	setDeployEnvError(null);
+	render();
+	// Back to what the server holds: its radio, or «Cambiar» when that is GitHub.
+	if (page?.deploy?.source === "github") deployEnvBtn.focus();
+	else focusDeployRadio();
+}
+
+async function saveDeployEnv(): Promise<void> {
+	if (!page) return;
+	const env = deployForm.input.value.trim();
+	if (!env || env.length > 64) {
+		setDeployEnvError("Escribí el nombre del environment (hasta 64 caracteres).");
+		return deployForm.input.focus();
+	}
+	if (page.deploy?.source === "github" && page.deploy.env === env) return closeDeployEnv();
+	await saveDeploy({ deploySource: "github", deployEnv: env }, `GitHub · ${env}`);
+}
+
+/** One PATCH; with open deploy waits it asks first, since the change cancels them (v49 trigger). */
+async function saveDeploy(
+	body: { deploySource: DeploySource | null; deployEnv?: string },
+	label: string,
+): Promise<void> {
+	const p = pid;
+	const before = page;
+	if (!p || !before || saving) return;
+	const n = before.open.filter((w) => w.kind === "deploy").length;
+	if (n) {
+		const ok = await confirmDialog({
+			title: "¿Cambiar cómo se verifica un deploy?",
+			message: `Se ${n === 1 ? "cancela 1 espera de deploy abierta" : `cancelan ${n} esperas de deploy abiertas`}.`,
+			confirmLabel: `Cambiar y cancelar ${n === 1 ? "1 espera" : `${n} esperas`}`,
+			cancelLabel: "Cancelar",
+		}).catch(() => false);
+		if (pid !== p) return;
+		if (!ok) {
+			if (body.deploySource !== "github") {
+				deployChoosing = null;
+				render();
+				focusDeployRadio();
+			} else deployForm.input.focus();
+			return;
+		}
+	}
+	saving = true;
+	deployChoosing = body.deploySource ?? "none";
+	deployForm.save.disabled = true;
+	deployForm.cancel.disabled = true;
+	deployForm.input.readOnly = true;
+	render();
+	let done = false;
+	try {
+		const r = await acpSetAutomation(p, body);
+		if (pid !== p) return;
+		page = r;
+		landAutomation(r);
+		done = true;
+		deployEditing = false;
+		showToast(`Deploy: ${label}.`);
+	} catch (err) {
+		if (pid !== p) return;
+		const e = err as { status?: number; code?: string };
+		const text =
+			e.status === undefined
+				? "No se pudo conectar. Volvé a intentar."
+				: e.code === "bad-deploy-env"
+					? "Escribí el nombre del environment (hasta 64 caracteres)."
+					: `No se pudo guardar (${e.code ?? e.status}).`;
+		if (deployEditing) setDeployEnvError(text);
+		else setDeployError(text);
+	} finally {
+		saving = false;
+		if (!deployEditing) deployChoosing = null;
+		deployForm.save.disabled = false;
+		deployForm.cancel.disabled = false;
+		deployForm.input.readOnly = false;
+		render();
+		if (pid === p) {
+			if (deployEditing) deployForm.input.focus();
+			else if (done && page?.deploy?.source === "github") deployEnvBtn.focus();
+			else focusDeployRadio();
+		}
 	}
 }
 

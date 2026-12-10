@@ -63,6 +63,12 @@ beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
 	testDb = await openTestDb();
 	db = testDb.db;
+	// The declare-time check (`st wait deploy` with source github) reads GitHub
+	// through the global fetch: only GitHub's host goes to the simulator.
+	vi.stubGlobal("fetch", ((url: string, init?: RequestInit) =>
+		String(url).startsWith("https://api.github.com/")
+			? fakeFetch(url, init)
+			: realFetch(url, init)) as typeof fetch);
 	db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'owner', 'x')").run(OWNER);
 	for (const pid of ["p-1", "p-2"])
 		db.prepare(
@@ -94,6 +100,7 @@ afterAll(async () => {
 	server?.close();
 	await testDb?.close();
 	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
 });
 
 async function call(who: string, method: string, path: string, body?: unknown) {
@@ -133,6 +140,11 @@ function task(title = "t"): number {
 			.get(OWNER, title) as { id: number }
 	).id;
 }
+/** p-1 verifies deploys against this backend's build (#338: no source = refused). */
+const useServerDeploys = () =>
+	db.exec(
+		"UPDATE projects SET deploy_source = 'server', deploy_env = NULL WHERE project_id = 'p-1' AND deploy_source IS NOT 'server'",
+	);
 const declare = (who: string, kind: string, ref: string) =>
 	call(who, "POST", "/waits", { kind, ref });
 const clear = () => db.exec("UPDATE external_waits SET state = 'cancelled' WHERE state = 'open'");
@@ -219,6 +231,13 @@ describe("declaring (spec §5)", () => {
 			["nope", "1"],
 		])
 			expect((await declare("dev", kind, ref)).status).toBe(400);
+		// No deploy source: refused, no row (#338).
+		const before = db.prepare("SELECT COUNT(*) AS n FROM external_waits").get();
+		const refused = await declare("dev", "deploy", HEAD);
+		expect([refused.status, refused.body.error]).toEqual([409, "deploy-not-configured"]);
+		expect(refused.body.message).toContain("st wait run <id>");
+		expect(db.prepare("SELECT COUNT(*) AS n FROM external_waits").get()).toEqual(before);
+		useServerDeploys();
 		expect((await declare("dev", "deploy", HEAD)).status).toBe(201);
 		for (let n = 100; n < 108; n++)
 			expect((await declare("dev", "run", String(n))).status).toBe(201);
@@ -499,6 +518,10 @@ const gh = {
 	during: null as null | (() => void),
 	/** `compare/<a>...<b>`'s status (deploy waits). */
 	compare: "ahead" as string,
+	/** The repo's deployments, newest first, each with its latest status (#338). */
+	deployments: [] as Array<{ id: number; sha: string; env: string; state: string }>,
+	/** Deployments answer 403 (a token without Deployments: read). */
+	deploymentsForbidden: false,
 	/** More GraphQL errors on the PR's answer (its data still sent). */
 	prErrors: [] as Array<{ type: string; path: Array<string | number>; message: string }>,
 };
@@ -617,6 +640,22 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 	if (url.endsWith("/repos/gatof81/shared-terminal"))
 		return gh.repoVisible ? json({ full_name: "gatof81/shared-terminal" }) : json({}, 404);
 	if (url.includes("/compare/")) return json({ status: gh.compare });
+	if (url.includes("/deployments")) {
+		if (gh.deploymentsForbidden)
+			return json({ message: "Resource not accessible by personal access token" }, 403);
+		const st = /\/deployments\/(\d+)\/statuses/.exec(url);
+		if (st) {
+			const d = gh.deployments.find((x) => x.id === Number(st[1]));
+			return json(d ? [{ state: d.state }] : []);
+		}
+		const q = new URL(url).searchParams;
+		return json(
+			gh.deployments
+				.filter((d) => d.env === q.get("environment") && (!q.get("sha") || d.sha === q.get("sha")))
+				.slice(0, Number(q.get("per_page") ?? 30))
+				.map((d) => ({ id: d.id, sha: d.sha, environment: d.env })),
+		);
+	}
 	if (url.includes("/actions/runs/") && gh.runMissing) return json({ message: "Not Found" }, 404);
 	if (url.includes("/actions/runs/")) {
 		if (h["If-None-Match"] === gh.runEtag) return new Response(null, { status: 304 });
@@ -980,6 +1019,7 @@ describe("the reader (spec §4, §6)", () => {
 	});
 
 	it("expiry: 24 h later it ends `timeout`, recorded, never delivered", async () => {
+		useServerDeploys();
 		running("dev");
 		const id = (await declare("dev", "deploy", HEAD)).body.id;
 		db.prepare(
@@ -1560,6 +1600,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
 		const cfg = { ...waitConfigFromEnv({}), buildSha: HEAD };
 		const r1 = new WaitReader(acp, fakeFetch, cfg);
+		useServerDeploys();
 		running("dev");
 		const same = (await declare("dev", "deploy", HEAD)).body.id;
 		const older = (await declare("dev", "deploy", HEAD2)).body.id;
@@ -1588,6 +1629,162 @@ describe("delivery (5C, spec §7–§11)", () => {
 		);
 		expect(held.count).toBeGreaterThanOrEqual(held.automation.held.length);
 		expect((await call(OWNER, "POST", `/waits/${lost}/review`)).status).toBe(200);
+	});
+
+	it("deploy source per project (#338): PATCH, a change cancels open deploy waits, github deployments decide, 403 refuses", async () => {
+		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
+		const auto = (body: unknown) => call(OWNER, "PATCH", "/projects/p-1/automation", body);
+		// Shas of their own: a (ref, sha, outcome) already delivered by an earlier test is not sent twice.
+		const S1 = "1".repeat(40);
+		const S2 = "2".repeat(40);
+		const C = "3".repeat(40);
+		try {
+			// Validation: the environment only with github, one line ≤ 64.
+			for (const bad of [
+				{ deploySource: "s3" },
+				{ deploySource: "github" },
+				{ deploySource: "github", deployEnv: "x".repeat(65) },
+				{ deploySource: "github", deployEnv: "a\nb" },
+				{ deploySource: "server", deployEnv: "production" },
+				{ deployEnv: "production" },
+			])
+				expect((await auto(bad)).status, JSON.stringify(bad)).toBe(400);
+			expect((await auto({ deploySource: "server" })).body.deploy).toEqual({
+				source: "server",
+				env: null,
+			});
+			running("dev");
+			const old = (await declare("dev", "deploy", HEAD)).body.id;
+			// Another source: the open deploy waits are cancelled, with a frame; others stay.
+			const merged = (await declare("dev", "pr-merged", "70")).body.id;
+			events.length = 0;
+			const set = await auto({ deploySource: "github", deployEnv: "production" });
+			expect(set.body.deploy).toEqual({ source: "github", env: "production" });
+			expect(row(old)).toMatchObject({ state: "cancelled", reason: "deploy-source-changed" });
+			expect(row(merged).state).toBe("open");
+			expect(events).toContainEqual(expect.objectContaining({ type: "wait" }));
+
+			// The token cannot read deployments: refused at declare, naming the permission.
+			gh.deploymentsForbidden = true;
+			const no = await declare("dev", "deploy", HEAD);
+			expect([no.status, no.body.error, no.body.missing]).toEqual([
+				409,
+				"deploy-permission",
+				"Deployments: read",
+			]);
+			gh.deploymentsForbidden = false;
+
+			const r = new WaitReader(acp, fakeFetch, { ...waitConfigFromEnv({}), buildSha: HEAD });
+			const same = (await declare("dev", "deploy", S1)).body.id;
+			const rolledBack = (await declare("dev", "deploy", S2)).body.id;
+			const failed = (await declare("dev", "deploy", C)).body.id;
+			// Newest first: an in-progress S2, then a successful S1; C failed in production;
+			// staging is another environment.
+			gh.deployments = [
+				{ id: 9, sha: S2, env: "staging", state: "success" },
+				{ id: 3, sha: S2, env: "production", state: "in_progress" },
+				{ id: 2, sha: S1, env: "production", state: "success" },
+				{ id: 1, sha: C, env: "production", state: "failure" },
+			];
+			gh.compare = "behind";
+			await r.tick();
+			expect(row(same)).toMatchObject({ state: "met", outcome: "success", outcome_sha: S1 });
+			expect(String(msgsOf(same)[0]?.body)).toContain('desplegado en "production": 1111111');
+			// S2 is not what production runs successfully (a rollback answers «behind»).
+			expect(row(rolledBack)).toMatchObject({ state: "open", read_error: null });
+			expect(JSON.parse(String(row(rolledBack).observed))).toEqual({
+				environment: "production",
+				deployed: "1111111",
+				compare: "behind",
+			});
+			// Never this backend's build in a github project.
+			expect(String(row(rolledBack).observed)).not.toContain("running");
+			expect(row(failed)).toMatchObject({ state: "met", outcome: "failure", outcome_sha: C });
+			expect(String(msgsOf(failed)[0]?.body)).toContain("falló (failure)");
+
+			// Deployments that become unreadable: the wait is marked, the project stays readable.
+			gh.deploymentsForbidden = true;
+			await r.tick();
+			expect(row(rolledBack)).toMatchObject({ state: "open", read_error: "deploy-unreadable" });
+			expect(db.prepare("SELECT read_state FROM projects WHERE project_id = 'p-1'").get()).toEqual({
+				read_state: "ok",
+			});
+			gh.deploymentsForbidden = false;
+			// S2 deployed successfully: met.
+			gh.deployments[1] = { id: 3, sha: S2, env: "production", state: "success" };
+			await r.tick();
+			expect(row(rolledBack)).toMatchObject({
+				state: "met",
+				outcome: "success",
+				outcome_sha: S2,
+				read_error: null,
+			});
+			// Expired in a github project: the environment, never our build.
+			running("dev");
+			const lost = (await declare("dev", "deploy", "d".repeat(40))).body.id;
+			db.prepare(
+				"UPDATE external_waits SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?",
+			).run(lost);
+			await r.tick();
+			expect(JSON.parse(String(row(lost).outcome_json))).toEqual({ environment: "production" });
+			expect(String(msgsOf(lost)[0]?.body)).toContain(
+				'ningún deployment exitoso de ese commit (o un descendiente) en "production"',
+			);
+
+			// Not configured any more: open deploy waits cancelled; declaring is refused again.
+			running("dev");
+			const pending = (await declare("dev", "deploy", "e".repeat(40))).body.id;
+			expect((await auto({ deploySource: null })).body.deploy).toEqual({ source: null, env: null });
+			expect(row(pending)).toMatchObject({ state: "cancelled", reason: "deploy-source-changed" });
+			expect((await declare("dev", "deploy", HEAD)).body.error).toBe("deploy-not-configured");
+		} finally {
+			gh.deployments = [];
+			gh.deploymentsForbidden = false;
+			useServerDeploys();
+		}
+	});
+
+	it("two projects: each verifies deploys its own way, and our build never reaches the other (#338)", async () => {
+		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
+		const r = new WaitReader(acp, fakeFetch, { ...waitConfigFromEnv({}), buildSha: HEAD });
+		useServerDeploys();
+		db.exec(
+			"UPDATE projects SET repo = 'gatof81/shared-terminal', automation = 'active', deploy_source = 'github', deploy_env = 'prod' WHERE project_id = 'p-2'",
+		);
+		const token = await call(OWNER, "POST", "/projects/p-2/secrets", {
+			name: "ST_GITHUB_TOKEN",
+			value: "github_pat_secret_value_5678",
+		});
+		expect([201, 409]).toContain(token.status);
+		db.prepare("UPDATE acp_agents SET project_id = 'p-2' WHERE agent_id = ?").run(qaId);
+		try {
+			running("dev");
+			running("qa");
+			// The same sha in both: p-1 asks this backend, p-2 its environment (empty).
+			const here = (await declare("dev", "deploy", HEAD)).body.id;
+			const there = (await declare("qa", "deploy", HEAD)).body.id;
+			expect(row(there).project_id).toBe("p-2");
+			gh.deployments = [];
+			await r.tick();
+			expect(row(here)).toMatchObject({ state: "met", outcome: "success" });
+			expect(row(there)).toMatchObject({ state: "open" });
+			expect(JSON.parse(String(row(there).observed))).toEqual({
+				environment: "prod",
+				deployed: null,
+				compare: null,
+			});
+			db.prepare(
+				"UPDATE external_waits SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?",
+			).run(there);
+			await r.tick();
+			expect(row(there).outcome_json).not.toContain(HEAD);
+			expect(String(msgsOf(there)[0]?.body ?? "")).not.toContain("el backend");
+		} finally {
+			db.prepare("UPDATE acp_agents SET project_id = 'p-1' WHERE agent_id = ?").run(qaId);
+			db.exec(
+				"UPDATE projects SET automation = 'off', deploy_source = NULL, deploy_env = NULL WHERE project_id = 'p-2'",
+			);
+		}
 	});
 
 	it("the text: names quoted on one line, at most 10 and «y N más», links only into the repo (Adenda 2)", async () => {
