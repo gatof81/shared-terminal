@@ -114,7 +114,8 @@ export type HeldDetail =
 	| "agent-left"
 	| "task-done"
 	| "session-ended"
-	| "no-assignee";
+	| "no-assignee"
+	| "topic-archived";
 /** Delivered results that failed in a row, to one task for one reference, before the next is held (§8). */
 export const LOOP_FAILURES = 3;
 /**
@@ -1595,6 +1596,7 @@ export class WaitReader {
 			session_status: string | null;
 			work_state: string | null;
 			delivery: string | null;
+			topic_live: number;
 		}>(
 			`SELECT (SELECT p.automation FROM projects p WHERE p.project_id = ?1 AND p.archived_at IS NULL) AS automation,
 				${WAIT_STOPPED_SQL} AS stopped,
@@ -1604,10 +1606,12 @@ export class WaitReader {
 					WHERE a.owner_user_id = ?3 AND a.name = ?4 AND a.project_id = ?1) AS session_status,
 				(SELECT k.state FROM agent_works k JOIN acp_agents a ON a.agent_id = k.agent_id
 					WHERE k.owner_user_id = ?3 AND k.id = ?5 AND a.name = ?4) AS work_state,
-				(SELECT delivery FROM external_waits WHERE id = ?6) AS delivery
+				(SELECT delivery FROM external_waits WHERE id = ?6) AS delivery,
+				(?7 IS NULL OR EXISTS (SELECT 1 FROM conversations c WHERE c.id = ?7 AND c.owner_user_id = ?3
+					AND c.archived_at IS NULL)) AS topic_live
 			 FROM (SELECT 1) LEFT JOIN tasks t ON t.id = ?2 AND t.owner_user_id = ?3
 			 LEFT JOIN tasks g ON g.id = COALESCE(t.root_id, t.id) AND g.owner_user_id = ?3`,
-			[w.project_id, w.task_id, w.owner_user_id, w.agent, w.context, w.id],
+			[w.project_id, w.task_id, w.owner_user_id, w.agent, w.context, w.id, w.conversation_id],
 		);
 		const x = r.results[0];
 		if (!x || x.delivery !== null) return;
@@ -1635,6 +1639,16 @@ export class WaitReader {
 				"no-recipient",
 				`la sesión de @${w.agent} está terminada`,
 				"session-ended",
+			);
+		// The topic holds an undelivered wait (conversations.ts `wait-open`), so
+		// this is only a wait recorded before that guard: never into a topic
+		// nobody sees (#345).
+		if (!Number(x.topic_live))
+			return this.hold(
+				w,
+				"no-recipient",
+				"el tema de la espera ya no está activo",
+				"topic-archived",
 			);
 		if (w.context !== null && x.work_state !== "active")
 			return this.hold(

@@ -1435,6 +1435,22 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of EXTERNAL_WAITS_V47_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #345: a topic with a wait not yet delivered (open, or closed with its
+		// result still to send) cannot be archived or deleted (conversations.ts
+		// `wait-open`). That guard runs per topic in every archive/delete batch,
+		// so it reads by (owner, topic), never the server's waits. Open waits
+		// have delivery NULL too (it is set only after the close); cancelled
+		// ones stay in it, few per topic, and the state column skips them.
+		version: 48,
+		description: "ACP: index of a topic's undelivered external waits",
+		apply: async () => {
+			await dbQuery(
+				`CREATE INDEX IF NOT EXISTS idx_external_waits_conv_undelivered
+				 ON external_waits(owner_user_id, conversation_id, state) WHERE delivery IS NULL`,
+			);
+		},
+	},
 ];
 
 /**
@@ -1618,7 +1634,7 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
  *   reported as such and never as a failed check.
  * - `held_reason` (no-recipient | task-budget | goal-budget | chain-budget | loop) and
  *   `held_detail` (no-recipient's: work-inactive | agent-left | task-done |
- *   session-ended | no-assignee): why a result that should have been
+ *   session-ended | no-assignee | topic-archived, #345): why a result that should have been
  *   delivered went to Pendientes instead. Held is final.
  * - delivery `stopped`: closed while the server-wide stop was on (never
  *   delivered on resuming, like `suppressed`, but told apart in the UI).

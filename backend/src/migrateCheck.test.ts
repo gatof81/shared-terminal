@@ -130,7 +130,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(19);
-		expect(r.schemaTo).toBe(47);
+		expect(r.schemaTo).toBe(48);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
 			rowsBefore: 2,
@@ -241,13 +241,13 @@ describe("db:migrate-check (release gate)", () => {
 		]);
 	});
 
-	it("PASS from a v20 backup to the latest (v47): data unchanged, the ACP tables new and empty", async () => {
+	it("PASS from a v20 backup to the latest (v48): data unchanged, the ACP tables new and empty", async () => {
 		await writeBackup(fixture(), 20);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(20);
-		expect(r.schemaTo).toBe(47);
+		expect(r.schemaTo).toBe(48);
 		expect(r.newTables).toEqual(
 			expect.arrayContaining([
 				{ name: "acp_agents", rows: 0 },
@@ -258,7 +258,7 @@ describe("db:migrate-check (release gate)", () => {
 	});
 
 	it("refuses a backup already at the build's latest migration, a directory without a manifest, and a manifest or a database that is not what it says", async () => {
-		await writeBackup(fixture(), 47);
+		await writeBackup(fixture(), 48);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
 		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
@@ -310,7 +310,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(21);
-		expect(r.schemaTo).toBe(47);
+		expect(r.schemaTo).toBe(48);
 		const acp = r.tables.filter((x) => x.name === "acp_agents" || x.name === "agent_messages");
 		expect(
 			acp.map((x) => [x.name, x.rowsBefore, x.rowsAfter, x.hashBefore === x.hashAfter]),
@@ -360,7 +360,7 @@ describe("db:migrate-check (release gate)", () => {
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 47]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 48]);
 		const of = (n: string) => r.tables.find((x) => x.name === n);
 		for (const n of ["tasks", "task_links", "task_events"])
 			expect([
@@ -402,7 +402,7 @@ describe("db:migrate-check (release gate)", () => {
 		await writeBackup(t, 46);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 47]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 48]);
 		const w = r.tables.find((x) => x.name === "external_waits");
 		expect([w?.rowsBefore, w?.rowsAfter, w?.hashBefore === w?.hashAfter]).toEqual([2, 2, true]);
 		expect(r.newTables.map((x) => x.name)).toContain("automation_stop");
@@ -510,7 +510,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.migrateMs).toBeGreaterThanOrEqual(0);
 		const text = formatReport(dir, r);
 		expect(text).toContain("derived OK");
-		expect(text).toMatch(/schema v39 → v47 in \d+ ms/);
+		expect(text).toMatch(/schema v39 → v48 in \d+ ms/);
 		expect(text).not.toContain(SECRET);
 
 		// An index entry for a message that is not there: only the content check sees it.

@@ -24,6 +24,8 @@ export function reasonText(r: SkipReason, n = 1): string {
 				: n > 1
 					? `tiene ${n} tareas sin terminar`
 					: "tiene una tarea sin terminar";
+		case "wait-open":
+			return "tiene una espera de GitHub sin cumplir";
 		case "not-archived":
 			return "no está archivado: archivalo antes de eliminarlo";
 		case "not-found":
@@ -63,6 +65,7 @@ export function linkSpec(
 	switch (r) {
 		case "message-active":
 		case "work-open":
+		case "wait-open":
 			return { label: "Abrir tema ›", to: "topic" };
 		case "question-open":
 			return { label: "Responder ›", to: "inbox" };
@@ -78,6 +81,12 @@ export function linkSpec(
 
 /** The one way to act a topic's line offers: the most pressing of its reasons. */
 export function primaryReason(reasons: readonly SkipReason[]): SkipReason | undefined {
-	const order: SkipReason[] = ["question-open", "task-open", "message-active", "work-open"];
+	const order: SkipReason[] = [
+		"question-open",
+		"task-open",
+		"message-active",
+		"work-open",
+		"wait-open",
+	];
 	return order.find((r) => reasons.includes(r));
 }

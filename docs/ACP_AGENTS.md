@@ -461,7 +461,7 @@ show only those.
 | `POST /api/acp/conversations {projectId, title, clientRequestId}` | Creates a topic in a live project of the owner. Idempotent by `clientRequestId` (UUID v4): a retry answers `200 {…, replayed: true}`; the same id with another project/title is `409 idempotency-conflict`; an answer that was lost and the read-back cannot resolve is `503 outcome-unknown` (retry with the same id). `title`: 1–120 chars, no control chars. |
 | `GET /api/acp/projects/:pid/conversations[?archived=1]` | The project's topics (live, or only archived), most recently active first. |
 | `PATCH /api/acp/conversations/:id {title}` | Renames. |
-| `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
+| `POST /api/acp/conversations/:id/archive` | Archives (idempotent): leaves the list, takes no new post (`409 conversation-archived`, checked again in the message's own INSERT: a post racing the archive is refused, nothing written — #347); its history and feed stay. A topic in use is `409 in-use {reasons}` (the reasons of deletion, below). |
 | `POST /api/acp/conversations/:id/read {at}` | Read mark: see below. Only advances. |
 | `GET /api/acp/conversations/:id/feed[?before=<id> \| ?around=<id> \| ?after=<id>]` | `{conversation, agents, questions, saved, page?, messages, activity, activitySeq, maxMessageBytes}` — like the project feed: 100 messages per page, oldest first, full rows; `questions` = those asked while working on the page's messages; `agents` = the project's agents with their state. `around` = the page centred on a message (a link to it, #147), `after` = the 100 after an id (reading forward from such a page); one of the three at most (`400 invalid-page`); those two add `page: {older, newer}`. `saved` = the page's saved message ids (§4f). |
 | `GET /api/acp/inbox` | The global inbox (below). |
@@ -564,7 +564,7 @@ No transaction: each is one statement over the set (`id IN json_each(?)`), every
 own correlated `EXISTS`; what was skipped gets its reasons from one `SELECT` afterwards. `ids`: an
 array of at most 500 (else `400 invalid-ids`). Answer: `{done: [ids], skipped: [{id, reasons}]}`.
 
-- `POST /conversations/archive {ids}`: archives each topic nothing holds (`reasons` ⊆ the four of
+- `POST /conversations/archive {ids}`: archives each topic nothing holds (`reasons` ⊆ the five of
   deletion below); one already archived is done again. `not-found`: foreign, missing, or of an archived project.
 - `POST /conversations/delete {ids}`: deletes each **archived** topic nothing holds, as below (questions →
   messages → rows); `not-archived` for a live one. A failure half way is finished by the same call.
@@ -643,7 +643,9 @@ transaction across calls, and a requeue or a runner's write can land between two
 - **An archived topic** (`DELETE /conversations/:id`) goes whole or not at all. A live topic is
   `409 not-archived` (archive it first). `409 in-use` with `reasons` ⊆ `message-active` (a message of it
   `pending`/`running`), `question-open` (a question of its messages `open`/`answered`), `work-open` (a work
-  with that `conversation_id` not `cleaned`), `task-open` (a task with that `conversation_id` not `done`).
+  with that `conversation_id` not `cleaned`), `task-open` (a task with that `conversation_id` not `done`), `wait-open` (an external wait declared in it
+  still `open`, or `met`/`expired` with its result not yet delivered — the delivery is written into the
+  wait's topic, #345).
   Deleted, in this order: the questions of its messages → its messages (every message, including
   unreviewed interruptions and recovery reports) → the topic's row, last, only once no message names it.
   The row is what a retry needs, so a failure half way is finished by the same verb; once the row is gone
@@ -1059,7 +1061,8 @@ only in an `active` project with the server not stopped (5C, below).
   declaration's root; a delivery counts in the chain like an agent's request). What cannot go is `held` → Pendientes, with `held_reason`
   `task-budget` | `goal-budget` | `chain-budget` | `loop` (none of the last 3 results of the same
   reference delivered to the same task was a success, and this one is not either) | `no-recipient` with `held_detail`
-  `work-inactive` | `agent-left` | `task-done` | `session-ended` | `no-assignee`. Held is final: raising
+  `work-inactive` | `agent-left` | `task-done` | `session-ended` | `no-assignee` | `topic-archived` (the wait's
+  topic no longer live: only a wait recorded before `wait-open` held its topic). Held is final: raising
   the budget does not resend it. A deploy wait that expires is delivered like any result (the text
   says what the backend runs, `result.running`) AND listed in Pendientes until «Dar por vista».
   The text is a fixed template (`deliveryText`): what, result, commit, link and, for checks, up to 10

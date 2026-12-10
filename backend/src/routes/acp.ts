@@ -33,6 +33,7 @@ import {
 	BudgetError,
 	ClientIdConflictError,
 	CONTEXT_RE,
+	ConversationArchivedError,
 	effortOf,
 	MAX_SLOTS,
 	type MessageRow,
@@ -635,9 +636,18 @@ export function buildAcpRouter(
 						notice: notice === true,
 					})
 					.catch((err: unknown) => {
-						if (err instanceof ClientIdConflictError || err instanceof BudgetError) return err;
+						if (
+							err instanceof ClientIdConflictError ||
+							err instanceof BudgetError ||
+							err instanceof ConversationArchivedError
+						)
+							return err;
 						throw err;
 					});
+				// Archived after the read above (#347): the first INSERT is refused, and
+				// a later one cannot be — the first row holds the topic (`message-active`).
+				if (r instanceof ConversationArchivedError)
+					return void res.status(409).json({ error: "conversation-archived" });
 				if (r instanceof ClientIdConflictError)
 					return void res.status(409).json({ error: "client-id-reused", id: r.existingId });
 				if (r instanceof BudgetError) {

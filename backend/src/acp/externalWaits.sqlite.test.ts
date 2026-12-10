@@ -1342,6 +1342,95 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(row(late)).toMatchObject({ delivery: "held", held_detail: "task-done" });
 	});
 
+	it("a wait holds its topic (#345): archive and delete are 409 wait-open until its result is delivered or it is cancelled", async () => {
+		const topic = (n: number) => {
+			const id = `e3450000-0000-4000-8000-00000000000${n}`;
+			db.prepare(
+				"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Tema', ?, 'h')",
+			).run(id, OWNER, id);
+			return id;
+		};
+		/** `dev` running a message in topic `c`, and its session's credential. */
+		const inTopic = (c: string) => {
+			running("dev");
+			db.prepare(
+				"UPDATE agent_messages SET conversation_id = ? WHERE to_id = 'dev' AND state = 'running'",
+			).run(c);
+			tokens.devTopic = acp.tokenFor(devId, `c:${c}`);
+		};
+		const finish = () =>
+			db.exec(
+				"UPDATE agent_messages SET state = 'done', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE state IN ('pending', 'running')",
+			);
+		const archive = (c: string) => call(OWNER, "POST", `/conversations/${c}/archive`);
+		const inUse = { error: "in-use", reasons: ["wait-open"] };
+
+		// S22/S23: declared in the topic, its message ended — the topic is held.
+		const x = topic(1);
+		inTopic(x);
+		const id = (await declare("devTopic", "run", "345")).body.id;
+		expect(row(id)).toMatchObject({ state: "open", conversation_id: x });
+		finish();
+		expect(await archive(x)).toMatchObject({ status: 409, body: inUse });
+		const batch = await call(OWNER, "POST", "/conversations/archive", { ids: [x] });
+		expect(batch.body).toEqual({ done: [], skipped: [{ id: x, reasons: ["wait-open"] }] });
+		// Archived before this guard existed: deleting it is refused all the same.
+		db.prepare("UPDATE conversations SET archived_at = 'x' WHERE id = ?").run(x);
+		expect(await call(OWNER, "DELETE", `/conversations/${x}`)).toMatchObject({
+			status: 409,
+			body: inUse,
+		});
+		db.prepare("UPDATE conversations SET archived_at = NULL WHERE id = ?").run(x);
+		// Met, its result still to deliver (a delivery round that failed): still held.
+		db.prepare(
+			"UPDATE external_waits SET state = 'met', outcome = 'success', closed_at = 'x' WHERE id = ?",
+		).run(id);
+		expect(row(id)).toMatchObject({ state: "met", delivery: null });
+		expect(await archive(x)).toMatchObject({ status: 409, body: inUse });
+		// Delivered into the live topic; then its message holds it, and once worked it archives.
+		await reader.deliverPending();
+		const [m] = msgsOf(id);
+		expect(m).toMatchObject({ conversation_id: x, state: "pending" });
+		expect((await archive(x)).body.reasons).toEqual(["message-active"]);
+		finish();
+		expect((await archive(x)).status).toBe(200);
+
+		// Cancelled: nothing holds the topic.
+		const y = topic(2);
+		inTopic(y);
+		const c = (await declare("devTopic", "pr-merged", "346")).body.id;
+		finish();
+		expect(await archive(y)).toMatchObject({ status: 409, body: inUse });
+		expect((await call(OWNER, "POST", `/waits/${c}/cancel`)).status).toBe(200);
+		expect((await archive(y)).status).toBe(200);
+		expect((await call(OWNER, "DELETE", `/conversations/${y}`)).status).toBe(204);
+
+		// A result whose topic was archived before the guard existed: held, never delivered there.
+		const z = topic(3);
+		inTopic(z);
+		const late = (await declare("devTopic", "run", "347")).body.id;
+		finish();
+		db.prepare(
+			"UPDATE external_waits SET state = 'met', outcome = 'success', closed_at = 'x' WHERE id = ?",
+		).run(late);
+		db.prepare("UPDATE conversations SET archived_at = 'x' WHERE id = ?").run(z);
+		await reader.deliverPending();
+		expect(msgsOf(late)).toEqual([]);
+		expect(row(late)).toMatchObject({
+			delivery: "held",
+			held_reason: "no-recipient",
+			held_detail: "topic-archived",
+		});
+		// No message ever names a topic that does not exist.
+		expect(
+			db
+				.prepare(
+					"SELECT COUNT(*) AS n FROM agent_messages a WHERE a.conversation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = a.conversation_id)",
+				)
+				.get(),
+		).toEqual({ n: 0 });
+	});
+
 	it("outside any task, a delivery spends its chain's budget (ACP_MAX_CHAIN): past it, held", async () => {
 		const root = (
 			db

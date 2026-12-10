@@ -2615,7 +2615,8 @@ export type WaitHeldDetail =
 	| "agent-left"
 	| "task-done"
 	| "session-ended"
-	| "no-assignee";
+	| "no-assignee"
+	| "topic-archived";
 /** A wait as every read and the `{type: "wait"}` frame carry it (#1019's UI contract). */
 export interface ExternalWait {
 	id: number;
@@ -2835,6 +2836,7 @@ export type SkipReason =
 	| "question-open"
 	| "work-open"
 	| "task-open"
+	| "wait-open"
 	| "not-found"
 	| "not-archived"
 	| "retry"
