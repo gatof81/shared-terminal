@@ -5550,6 +5550,32 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		await settle("suelta", w);
 	});
 
+	it("#375: the slots a queued key is pinned to that run nothing — what asks for the probe; relaunched, that slot takes it", async () => {
+		const a = await newAgent("afin375", "e4000000-0000-4000-8000-000000000013", 2);
+		const claimIn = (slot: number) =>
+			call(as("afin375"), "POST", "/runner/claim", { contract: 2, slot });
+		const k1 = queue("afin375", "k");
+		// A key that never ran is pinned to no slot.
+		expect(await acp.affineIdleSlots(a)).toEqual([]);
+		expect((await claimIn(2)).body.id).toBe(k1);
+		// Running in its slot: nothing to probe.
+		const k2 = queue("afin375", "k");
+		expect(await acp.affineIdleSlots(a)).toEqual([]);
+		await settle("afin375", k1);
+		// Pinned to slot 2, which runs nothing: slot 1, free, does not take it.
+		expect(await acp.affineIdleSlots(a)).toEqual([2]);
+		expect((await claimIn(1)).status).toBe(204);
+		// Slot 2's runner (relaunched) takes it.
+		expect((await claimIn(2)).body.id).toBe(k2);
+		await settle("afin375", k2);
+		// Past a lowered cap the affinity no longer holds: nothing pinned.
+		const k3 = queue("afin375", "k");
+		await acp.setMaxConcurrency(OWNER, "afin375", 1);
+		expect(await acp.affineIdleSlots(a)).toEqual([]);
+		expect((await claimIn(1)).body.id).toBe(k3);
+		await settle("afin375", k3);
+	});
+
 	it("a slot that moves to another key hands the one it held to a slot that waits (affinity)", async () => {
 		await newAgent("muda", "e4000000-0000-4000-8000-00000000000e", 3);
 		const c1 = queue("muda", "c");
