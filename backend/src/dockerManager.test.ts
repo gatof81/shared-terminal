@@ -2243,6 +2243,35 @@ describe("DockerManager #444 tmux client release", () => {
 		]);
 	});
 
+	it("holds input until the sentinel is read, then writes it in order (#400)", async () => {
+		const { dm, container } = makeDocker();
+		await attachAndFlush(dm, "s1", "a1", 80, 24, () => {}, "tab-test");
+		const attach = mustFind(container._execs, isAttachExec, "attach exec");
+		const write = vi.spyOn(attach._stream, "write");
+		dm.write("a1", "ls");
+		dm.write("a1", "\r");
+		await tick();
+		// Not yet: the wrapper, not tmux, would read it (echo, or lost on raw mode).
+		expect(write.mock.calls.map(([d]) => String(d))).toEqual([]);
+		attach._stream.write(sentinel("4242"));
+		await tick();
+		dm.write("a1", "x");
+		await tick();
+		expect(write.mock.calls.map(([d]) => String(d))).toEqual([sentinel("4242"), "ls", "\r", "x"]);
+	});
+
+	it("writes held input once the stream shows it carries no sentinel (#400)", async () => {
+		const { dm, container } = makeDocker();
+		await attachAndFlush(dm, "s1", "a1", 80, 24, () => {}, "tab-test");
+		const attach = mustFind(container._execs, isAttachExec, "attach exec");
+		const write = vi.spyOn(attach._stream, "write");
+		dm.write("a1", "ls\r");
+		await tick();
+		attach._stream.write("no sentinel here");
+		await tick();
+		expect(write.mock.calls.map(([d]) => String(d))).toEqual(["no sentinel here", "ls\r"]);
+	});
+
 	it("forwards output untouched when no sentinel arrives (no freeze, no sweep)", async () => {
 		const { dm, container } = makeDocker();
 		const out: string[] = [];
