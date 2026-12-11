@@ -1219,6 +1219,83 @@ only in an `active` project with the server not stopped (5C, below).
   - `/ws/acp`: `{type: "wait", projectId, wait}` on every change of a wait, `{type: "automation",
     projectId, automation, repo, read}` when a project's mode, repo or read state changes.
 
+### Configuring and reading waits — the operator's view (#336)
+
+The contract is above; this is what the person needs to set a project up and to read what Ajustes ›
+Esperas says. Everything here is behaviour and codes — it names no repository, token or run.
+
+**The token (`ST_GITHUB_TOKEN`, a project secret).** A fine-grained personal access token, one
+repository, read-only. The backend reads it; an agent never sees it (`st secret` hides it). The
+permissions, by what each kind of wait reads:
+
+| Wait | What the reader asks GitHub | Read permission it needs |
+| --- | --- | --- |
+| every kind | the repository (`GET /repos/<repo>`) | Metadata (always granted) |
+| `pr-checks` (`st wait pr <n> checks`) | the PR, its head and the head's rollup (GraphQL); the base's required checks (`branches/<b>`, `rules/branches/<b>`); in a private repo, the head's Actions runs and jobs | Pull requests, Contents, Commit statuses, **Actions** |
+| `pr-merged` (`st wait pr <n> merged`) | the PR (GraphQL) | Pull requests |
+| `run` (`st wait run <id>`) | the workflow run (`actions/runs/<id>`) | Actions |
+| `deploy` with source «este servidor» | nothing of GitHub but `compare/<sha>...<build>` | Contents |
+| `deploy` with source GitHub (an environment) | the environment's deployments and their statuses, then `compare` | **Deployments**, Contents |
+| `task-deps` | nothing: the board itself writes it | — |
+
+**What a fine-grained token cannot do.** It has no «Checks» permission, and in a PRIVATE repository
+GitHub hides each check run from it: the PR answers, but every node of the head's rollup comes back
+`FORBIDDEN`. That does not make the project unreadable. `pr-checks` is then read another way: the
+head's Actions jobs (the latest attempt of each) plus the commit statuses that do arrive, judged
+against the rollup's aggregate state, which GitHub still gives. What no job explains counts as
+«no visible» and the result says so («Fuente: jobs de Actions + estado agregado de GitHub; N checks
+no visibles»); a hidden check that fails gives «falló un check que este token no puede ver». Without
+**Actions: read** that path is closed too: the wait stays open with `checks-unreadable` and the
+missing permission is named. In a public repository the check runs are read directly.
+
+**Before declaring: «Acceso a GitHub».** Ajustes › Automatización tests the token once per
+capability («Probar acceso», and by itself when the token, the repo or the deploy source change, or
+the project turns active). Each row is one of: available; «por Actions» (checks read through
+Actions, the private-repo case above); missing permission — it names which one to add to the token;
+incompatible token (the repo is not visible to it); not configured; temporary error (network, quota:
+it is retried, nothing is refused for it). A kind that the last diagnosis cannot read is refused at
+`st wait` with one line that says why and what to do instead; waits of that kind already open are
+closed with that reason, not left open to expire.
+
+**What each state means, and when the agent hears of it.** A wait is read every minute while the
+project is not «Apagada» and lasts 24 h at most.
+
+| The row says | What it is | Delivered to the agent? |
+| --- | --- | --- |
+| esperando · leído hace … / todavía sin leer | open, read on the last round (or not yet) | — |
+| esperando · sigue al commit … | the PR got a new head; the wait judges the new one | — |
+| sin leer: … (the project's reason) | the project as a whole cannot be read: no repo, no token, token refused, quota, network | — |
+| sin leer los checks: … | only this wait's checks are hidden (see above); the rest of the project is read | — |
+| sin decidir: … no coinciden | what is visible and GitHub's aggregate state disagree; read again, never decided on a guess | — |
+| entregada a @x | met, and the result went to the agent once, in the topic or work where it was declared | yes |
+| se cumplió · se habría entregado a @x | met while the project was in «Observando» | no, never later |
+| se cumplió · no entregada: automatización detenida… | met while the server-wide stop was on | no, never later |
+| retenida: te espera en Pendientes | met in an active project, but it could not go (no budget, the agent left, the work or topic closed, a loop of failures): the person decides | no |
+| venció sin resultado (24 h) | nothing happened in a day | only a deploy (its expiry is a result: what the server runs), and only in an active project |
+| cancelada: … | the agent or the person stopped waiting, or the task, work, repo or project changed under it | no |
+
+A result is delivered only if the project is «Activa» and the server not stopped both when the
+wait is met and when it is sent; what falls outside is recorded, not queued (the table in «Mode
+changes» above).
+
+**Reading a row in Ajustes › Esperas (#337).** An open wait's second line ends with how long it has
+waited and when it expires — «desde hace 2 h · vence 14:30» (today), «vence mañana 09:10», «vence
+13 dic 09:10» — the expiry in the warning tone when less than an hour is left. «Detalle ▾» opens, in
+place, what the row does not say, each field only when it has a value:
+
+| Field | From | |
+| --- | --- | --- |
+| Commit | `declaredSha` (→ `headSha` when the wait followed a new head) | linked to the commit when the project has a repo |
+| Desde | `createdAt` | full date |
+| Vence / Cerró | `expiresAt` while open, `closedAt` once closed | |
+| Checks | `passed` / `failed` / `skipped` / `neutral` of `total` | the result's own words |
+| Entrega | `deliveryNote`, or the held reason (`heldReason`, `heldDetail`) as a sentence | |
+| Respuesta de GitHub | `readError`, raw, cut at 300 characters | only an unknown code: the known ones are already the row's state |
+
+`readError` only ever holds a fixed code (`network`, `bad-answer`, `http-<status>`,
+`checks-unreadable`, `checks-contradiction`, `deploy-unreadable`), never GitHub's text or the token:
+the detail goes to the backend log.
+
 ## 4e. Shared files (#894 R-C, v35)
 
 What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
