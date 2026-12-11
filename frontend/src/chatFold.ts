@@ -36,6 +36,11 @@ let seq = 0;
  */
 const FOR_OWNER = /^\s*Para @owner\s*:/i;
 
+/** Whether Markdown `text` has a «Para @owner:» paragraph (a line that starts it, bold or not). */
+export function namesOwner(text: string): boolean {
+	return /(^|\n)[ \t]*(\*\*|__)?Para @owner(\*\*|__)?[ \t]*:/i.test(text);
+}
+
 /**
  * «Para vos» (#419): what the person should read — an agent's answer to
  * their message, a first-level delegation's answer, a «Para @owner:»
@@ -102,7 +107,8 @@ const SHARED = ".md-figure, .md-strip, .md-media-group, .shared-card";
  */
 const UNTIL_FOUND = typeof document !== "undefined" && "onbeforematch" in document.body;
 
-function hide(b: HTMLElement, on: boolean): void {
+/** Hidden (`until-found` where the browser has it) or shown again; also a run of rows (#442). */
+export function hide(b: HTMLElement, on: boolean): void {
 	if (!on) b.hidden = false;
 	else if (UNTIL_FOUND) b.setAttribute("hidden", "until-found");
 	else b.hidden = true;
