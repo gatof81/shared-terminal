@@ -22,7 +22,7 @@ import { type Board, RANK, STATUS, TYPE, typeNoun } from "./taskModel.js";
 import { linesOf, taskLink, typeMark } from "./taskParts.js";
 import { awaitTask, boardNow, reloadTasks } from "./taskStore.js";
 import { fold } from "./taskTree.js";
-import { el } from "./ui.js";
+import { button, el } from "./ui.js";
 
 const TYPES: readonly TaskType[] = ["epic", "story", "task", "bug"];
 const NOBODY = "Esto no le avisa a nadie.";
@@ -501,7 +501,8 @@ export function openClose(t: AcpTask): void {
 		c.setSending(true);
 		err.hidden = true;
 		const ok = await write(
-			t,
+			// A dependency removed from this dialog bumped the version.
+			boardNow(t.projectId)?.tasks.get(t.id) ?? t,
 			{
 				status: "done",
 				...(resolution !== "done" ? { resolution } : {}),
@@ -519,6 +520,12 @@ export function openClose(t: AcpTask): void {
 					showOpen(open, t, (e.body?.children as OpenChild[] | undefined) ?? [], () => c.close());
 					return true;
 				}
+				if (e.code === "open-dependencies") {
+					showDeps(open, t, (e.body?.dependencies as OpenChild[] | undefined) ?? [], () =>
+						c.close(),
+					);
+					return true;
+				}
 				if (e.status === 404 || e.code === "self-duplicate") {
 					say(err, errorText(e));
 					return true;
@@ -533,6 +540,49 @@ export function openClose(t: AcpTask): void {
 }
 
 type OpenChild = { id: number; type: TaskType; title: string; status: AcpTask["status"] };
+
+/**
+ * «No se puede dar por hecha: depende de …» (#396): each open dependency with
+ * «Quitar dependencia» (when it no longer applies); the other way out is «No se hace».
+ */
+function showDeps(box: HTMLElement, t: AcpTask, deps: OpenChild[], leave: () => void): void {
+	const ul = el("ul", "tb-children");
+	const head = el("strong");
+	const left = () => ul.childElementCount;
+	const say = () => {
+		head.textContent = left()
+			? `No se puede dar por hecha: depende de ${left()} ${left() === 1 ? "abierta" : "abiertas"}`
+			: "Ya no depende de nada abierto: podés terminarla";
+	};
+	for (const d of deps) {
+		const li = el("li", "tb-child");
+		const main = el("span", "tb-child-main");
+		const link = taskLink(t.projectId, d.id, `#${d.id} ${d.title}`);
+		link.addEventListener("click", () => leave());
+		main.append(typeMark(d.type), link);
+		const drop = button("Quitar dependencia", "tb-link", async () => {
+			drop.disabled = true;
+			if (await unlinkRelation(boardNow(t.projectId)?.tasks.get(t.id) ?? t, "dep", d.id)) {
+				li.remove();
+				say();
+			} else drop.disabled = false;
+		});
+		drop.setAttribute("aria-label", `Quitar la dependencia de #${d.id}`);
+		li.append(main, el("span", "tb-child-status", STATUS[d.status]), drop);
+		ul.append(li);
+	}
+	say();
+	box.replaceChildren(
+		head,
+		el(
+			"p",
+			"tb-dialog-small",
+			"Quitá la dependencia si ya no aplica, o cerrala como «No se hace».",
+		),
+		ul,
+	);
+	box.hidden = false;
+}
 
 /** «No se puede terminar: tiene 3 abiertos», each with its state and «Abrir ›» (§5.4). */
 function showOpen(box: HTMLElement, t: AcpTask, kids: OpenChild[], leave: () => void): void {
