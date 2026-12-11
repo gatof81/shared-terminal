@@ -472,7 +472,32 @@ function checks(t: Thresholds): Check[] {
 					AND NOT EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = t.owner_user_id AND a.name = t.coordinator)`,
 			ref: (r) => `t:${r.id}`,
 		},
+		{
+			// The hierarchy (v45) is kept by the writing statements and the rank
+			// triggers: a row here means one of them was bypassed or broken.
+			code: "task-rank",
+			class: "violation",
+			what: "element whose parent is not of a greater rank (epic > story > task > bug), or whose root_id is not its top ancestor",
+			sql: `WITH RECURSIVE up(id, top) AS (
+					SELECT id, id FROM tasks WHERE parent_id IS NULL
+					UNION ALL SELECT c.id, up.top FROM up CROSS JOIN tasks c ON c.parent_id = up.id)
+				SELECT c.id, 'rank' AS problem, c.type, p.id AS parent, p.type AS parent_type, NULL AS root_id, NULL AS top,
+					c.project_id AS project
+				FROM tasks c JOIN tasks p ON p.id = c.parent_id
+				WHERE ${RANK("p.type")} <= ${RANK("c.type")}
+				UNION ALL
+				SELECT t.id, 'root', t.type, t.parent_id, NULL, t.root_id, up.top, t.project_id
+				FROM tasks t LEFT JOIN up ON up.id = t.id
+				-- A root may keep root_id NULL (read as its own id, as the baseline does).
+				WHERE up.top IS NULL OR COALESCE(t.root_id, t.id) != up.top`,
+			ref: (r) => `t:${r.id}`,
+		},
 	];
+}
+
+/** SQL: a task type's rank (epic 4 > story 3 > task 2 > bug 1), as `acp/tasks.ts` orders them. */
+function RANK(col: string): string {
+	return `(CASE ${col} WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END)`;
 }
 
 /** Opens `file` read-only (`snapshot`: immutable too). Refuses a missing file instead of creating one. */
