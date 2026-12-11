@@ -1085,6 +1085,8 @@ only in an `active` project with the server not stopped (5C, below).
   the image by the deploy, `GET /api/version` → `{sha}`) equals it, or `compare/<sha>...<build>` is
   `identical`/`ahead`. Read once per process per wait (a deploy restarts the backend); without
   `ST_BUILD_SHA` it stays open until it expires; expired, `outcome_json.running` is this build.
+  The delivery says where the answer came from (#399): «Fuente: este servidor (build <sha corto>)» or
+  «Fuente: GitHub Deployments, environment "<env>"».
   **source `github`:** met `success` when the LATEST deployment of `deploy_env` whose latest status is
   `success` (newest first, at most 10 looked at; `deployments/<id>/statuses?per_page=1`) is that commit
   or a descendant (`compare/<sha>...<deployed>` `identical` | `ahead`; a rollback answers `behind`, so
@@ -1098,7 +1100,9 @@ only in an `active` project with the server not stopped (5C, below).
   keeps it open. An empty rollup never counts as done; with no required checks at all (an unprotected
   base, every `integration/*`) the same terminal result must be read twice on the same head (a check
   that registers late looks like one that does not exist; `observed.settling` keeps a sha256 of it, #303). `success` only when nothing failed,
-  required or not; else `failure` with the list (name, required, conclusion, url). A PR or run that
+  required or not (a skipped or neutral check is not a failure; but it is not «passed» either: the
+  result keeps `passedCount`/`skippedCount`/`neutralCount`, `GET /waits`, `wait_json` carry
+  `passed`/`skipped`/`neutral`, and the headline says «pasaron 2 · salteados 3 (de 5)» — #399); else `failure` with the list (name, required, conclusion, url). A PR or run that
   does not exist ends `not-found` (a mistyped number, never «the checks failed»). A PR closed unmerged ⇒ `closed`. `declared_sha` is the head first
   read; a new head is recorded (`head-changed`, with the old head's last evaluation) and the wait
   follows it. **merged:** `success` with the merge commit, or `closed`. **run:** completed ⇒

@@ -1547,9 +1547,12 @@ describe("delivery (5C, spec §7–§11)", () => {
 		});
 		expect(row(run)).toMatchObject({ state: "met", outcome: "not-found" });
 		expect(row(merged).state).toBe("open");
-		expect(events).toContainEqual(expect.objectContaining({ type: "wait" }));
+		// Still to send: its frame comes with the delivery, not with the close (#1108).
 		await reader.deliverPending();
 		expect(row(checks)).toMatchObject({ delivery: "delivered" });
+		expect(events).toContainEqual(
+			expect.objectContaining({ type: "wait", wait: expect.objectContaining({ id: checks }) }),
+		);
 		const [m] = msgsOf(checks);
 		expect(String(m?.body)).toContain(
 			"Resultado: la espera se cerró: el token del proyecto no puede leer los checks (falta el permiso Actions); verificá vos o pedile al owner el permiso",
@@ -1633,6 +1636,71 @@ describe("delivery (5C, spec §7–§11)", () => {
 		}
 		const mine = (await call("dev", "GET", "/waits")).body as Array<Record<string, unknown>>;
 		expect(mine.find((w) => w.id === id)).toMatchObject({ projectUnreadable: null });
+	});
+
+	it("«pasaron» never counts skipped or neutral checks (#399): read directly and through Actions; the rule does not change", async () => {
+		const t = task("skipped");
+		running("dev", { taskId: t, root: 91 });
+		const text = (id: number) => String(msgsOf(id)[0]?.body ?? "");
+		// Directly: 2 success (one a status), 3 skipped, 1 neutral — met `success` as before.
+		gh.pr = {
+			state: "OPEN",
+			merged: false,
+			head: HEAD,
+			contexts: [
+				{ name: "Backend", status: "COMPLETED", conclusion: "SUCCESS", required: true },
+				{ name: "Pages", status: "SUCCESS", status_ctx: true },
+				{ name: "review", status: "COMPLETED", conclusion: "SKIPPED" },
+				{ name: "e2e", status: "COMPLETED", conclusion: "SKIPPED" },
+				{ name: "ops", status: "COMPLETED", conclusion: "SKIPPED" },
+				{ name: "lint", status: "COMPLETED", conclusion: "NEUTRAL" },
+			],
+		};
+		const direct = (await declare("dev", "pr-checks", "150")).body.id;
+		await reader.tick();
+		expect(row(direct)).toMatchObject({ state: "met", outcome: "success" });
+		expect(text(direct)).toContain("Resultado: pasaron 2 · salteados 3 · neutral 1 (de 6)");
+		expect(JSON.parse(String(msgsOf(direct)[0]?.wait_json))).toMatchObject({
+			total: 6,
+			passed: 2,
+			skipped: 3,
+			neutral: 1,
+		});
+		const view = (await call("dev", "GET", "/waits")).body as Array<Record<string, unknown>>;
+		expect(view.find((w) => w.id === direct)).toMatchObject({ passed: 2, skipped: 3, neutral: 1 });
+		// Through Actions (hidden nodes): the same headline.
+		const hidden = (name: string) => ({
+			name,
+			status: "COMPLETED",
+			conclusion: "SUCCESS",
+			forbidden: true,
+		});
+		gh.pr = {
+			state: "OPEN",
+			merged: false,
+			head: HEAD,
+			rollup: "SUCCESS",
+			contexts: ["Backend", "Frontend", "review", "e2e", "ops"].map(hidden),
+		};
+		gh.jobs = [
+			{ run: 1, id: 11, name: "Backend", status: "completed", conclusion: "success" },
+			{ run: 1, id: 12, name: "Frontend", status: "completed", conclusion: "success" },
+			{ run: 1, id: 13, name: "review", status: "completed", conclusion: "skipped" },
+			{ run: 1, id: 14, name: "e2e", status: "completed", conclusion: "skipped" },
+			{ run: 1, id: 15, name: "ops", status: "completed", conclusion: "skipped" },
+		];
+		running("dev", { taskId: t, root: 91 });
+		const viaActions = (await declare("dev", "pr-checks", "151")).body.id;
+		await reader.tick();
+		expect(row(viaActions)).toMatchObject({ state: "met", outcome: "success" });
+		expect(text(viaActions)).toContain("Resultado: pasaron 2 · salteados 3 (de 5)");
+		expect(text(viaActions)).toContain("Fuente: jobs de Actions + estado agregado de GitHub");
+		// All passed: the headline as always.
+		const { checksPassedText } = await import("./externalWaits.js");
+		expect(checksPassedText({ total: 5, passedCount: 5, skippedCount: 0, neutralCount: 0 })).toBe(
+			"pasaron (5 de 5)",
+		);
+		expect(checksPassedText({ total: 5 })).toBe("pasaron (5 de 5)");
 	});
 
 	it("a retry after a lost answer finds the same message: never a second delivery (Adenda 1)", async () => {
@@ -2037,6 +2105,8 @@ describe("delivery (5C, spec §7–§11)", () => {
 		await r1.tick();
 		expect(row(same)).toMatchObject({ state: "met", outcome: "success", delivery: "delivered" });
 		expect(String(msgsOf(same)[0]?.body)).toContain("el backend corre aaaaaaa");
+		// Where the answer came from (#399).
+		expect(String(msgsOf(same)[0]?.body)).toContain("Fuente: este servidor (build aaaaaaa)");
 		expect(row(older)).toMatchObject({ state: "open" });
 		gh.compare = "ahead";
 		await r1.tick();
@@ -2119,6 +2189,9 @@ describe("delivery (5C, spec §7–§11)", () => {
 			await r.tick();
 			expect(row(same)).toMatchObject({ state: "met", outcome: "success", outcome_sha: S1 });
 			expect(String(msgsOf(same)[0]?.body)).toContain('desplegado en "production": 1111111');
+			expect(String(msgsOf(same)[0]?.body)).toContain(
+				'Fuente: GitHub Deployments, environment "production"',
+			);
 			// S2 is not what production runs successfully (a rollback answers «behind»).
 			expect(row(rolledBack)).toMatchObject({ state: "open", read_error: null });
 			expect(JSON.parse(String(row(rolledBack).observed))).toEqual({

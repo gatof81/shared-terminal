@@ -160,7 +160,7 @@ export function clock(iso: string): string {
 /** The result, when there is one: «pasaron», «fallaron (2 de 5)», «mergeado»… null: none. */
 export type OutcomeOf = Pick<
 	ExternalWait,
-	"kind" | "ref" | "outcome" | "failed" | "total" | "result"
+	"kind" | "ref" | "outcome" | "failed" | "total" | "result" | "passed" | "skipped" | "neutral"
 > & {
 	/** A delivered result's structured `error` (wait_json): `access-unavailable` (#335). */
 	error?: string | null;
@@ -173,7 +173,7 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 				? "mergeado"
 				: w.kind === "deploy"
 					? "deploy en curso"
-					: "pasaron";
+					: passedText(w);
 		case "failure":
 			return w.kind === "run"
 				? "falló"
@@ -206,6 +206,17 @@ function accessError(w: OutcomeOf): boolean {
 	if (w.error === "access-unavailable") return true;
 	const r = w.result as { error?: unknown } | null;
 	return !Array.isArray(r) && r?.error === "access-unavailable";
+}
+
+/** «pasaron», or with skipped / neutral apart (#399): «pasaron 2 · salteados 3 (de 5)» — never counted as passed. */
+function passedText(w: OutcomeOf): string {
+	const skipped = w.skipped ?? 0;
+	const neutral = w.neutral ?? 0;
+	if (w.kind !== "pr-checks" || w.passed == null || (!skipped && !neutral)) return "pasaron";
+	const parts = [`pasaron ${w.passed}`];
+	if (skipped) parts.push(`salteados ${skipped}`);
+	if (neutral) parts.push(`${neutral === 1 ? "neutral" : "neutrales"} ${neutral}`);
+	return `${parts.join(" · ")}${w.total !== null ? ` (de ${w.total})` : ""}`;
 }
 
 /** How many checks did not start: the stored list (≤ 10, as the reader keeps it). */
@@ -397,6 +408,9 @@ export interface DeliveredWait {
 	error: string | null;
 	failed: number | null;
 	total: number | null;
+	passed: number | null;
+	skipped: number | null;
+	neutral: number | null;
 	result: DeliveredCheck[];
 }
 
@@ -437,6 +451,9 @@ export function deliveredWait(m: {
 		error: str(o.error),
 		failed: num(o.failed),
 		total: num(o.total),
+		passed: num(o.passed),
+		skipped: num(o.skipped),
+		neutral: num(o.neutral),
 		result: list
 			.filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
 			.map((c) => ({

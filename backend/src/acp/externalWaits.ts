@@ -275,6 +275,8 @@ export function waitView(w: WaitRow) {
 					? result.failed.length
 					: null,
 		total: typeof result?.total === "number" ? result.total : null,
+		// #399: «pasaron» apart from skipped and neutral (null = a result without the counts).
+		...checkCounts(result),
 		result,
 		delivery: w.delivery,
 		deliveryNote: w.delivery_note,
@@ -1244,6 +1246,16 @@ export function evaluateChecks(
 	const notStarted = checks.filter(
 		(_, i) => ctxState(pr.contexts[i] as CheckContext) === "not-started",
 	);
+	// What «passed» says (#399): a skipped or neutral check does not fail the
+	// wait, but it is not «passed» either (a skipped review is not a review).
+	const conclusionOf = (c: CheckContext) => (c.isStatus ? c.status : (c.conclusion ?? ""));
+	const skippedCount = pr.contexts.filter(
+		(c) => !c.isStatus && conclusionOf(c) === "SKIPPED",
+	).length;
+	const neutralCount = pr.contexts.filter(
+		(c) => !c.isStatus && conclusionOf(c) === "NEUTRAL",
+	).length;
+	const passedCount = pr.contexts.filter((c) => conclusionOf(c) === "SUCCESS").length;
 	return {
 		done: true,
 		head: pr.head,
@@ -1254,11 +1266,43 @@ export function evaluateChecks(
 			required: req.length,
 			total: checks.length,
 			failedCount: failed.length,
+			passedCount,
+			skippedCount,
+			neutralCount,
 			failed: failed.slice(0, CHECKS_MAX),
 			notStarted: notStarted.slice(0, CHECKS_MAX),
 			checks: checks.slice(0, CHECKS_MAX),
 		},
 	};
+}
+
+/**
+ * «pasaron (5 de 5)», or with skipped / neutral checks apart (#399):
+ * «pasaron 2 · salteados 3 (de 5)». A result written before the counts
+ * existed says what it said then.
+ */
+/** The passed / skipped / neutral counts of a «checks» result for the UI (#399); null each when absent. */
+export function checkCounts(res: unknown): {
+	passed: number | null;
+	skipped: number | null;
+	neutral: number | null;
+} {
+	const r = (res ?? {}) as Record<string, unknown>;
+	const n = (k: string) => (typeof r[k] === "number" ? (r[k] as number) : null);
+	return { passed: n("passedCount"), skipped: n("skippedCount"), neutral: n("neutralCount") };
+}
+
+export function checksPassedText(res: Record<string, unknown>): string {
+	const total = Number(res.total ?? 0);
+	const n = (k: string) => (typeof res[k] === "number" ? (res[k] as number) : null);
+	const passed = n("passedCount");
+	const skipped = n("skippedCount") ?? 0;
+	const neutral = n("neutralCount") ?? 0;
+	if (passed === null || (!skipped && !neutral)) return `pasaron (${total} de ${total})`;
+	const parts = [`pasaron ${passed}`];
+	if (skipped) parts.push(`salteados ${skipped}`);
+	if (neutral) parts.push(`${neutral === 1 ? "neutral" : "neutrales"} ${neutral}`);
+	return `${parts.join(" · ")} (de ${total})`;
 }
 
 export function evaluateMerged(pr: PrState): Evaluation {
@@ -2560,6 +2604,8 @@ export function waitSummary(
 		...(res.error === "access-unavailable" ? { error: "access-unavailable" } : {}),
 		failed: typeof res.failedCount === "number" ? res.failedCount : null,
 		total: typeof res.total === "number" ? res.total : null,
+		// Only when the result has them: an older or non-checks result keeps its shape.
+		...(w.outcome === "success" && typeof res.passedCount === "number" ? checkCounts(res) : {}),
 		result: Array.isArray(list)
 			? (list.slice(0, CHECKS_MAX) as Array<Record<string, unknown>>).map((c) => ({
 					name: externalText(c.name),
@@ -2662,7 +2708,7 @@ export function deliveryText(
 				if (w.kind === "pr-checks")
 					return res.via === "actions" && !total
 						? "pasaron (según el estado agregado de GitHub: ninguno visible con este token)"
-						: `pasaron (${total} de ${total})`;
+						: checksPassedText(res);
 				if (w.kind === "pr-merged") return `mergeado (commit ${short(res.mergeCommit)})`;
 				if (w.kind === "deploy")
 					return typeof res.environment === "string"
@@ -2679,6 +2725,15 @@ export function deliveryText(
 		`Resultado: ${result}`,
 	);
 	if (w.outcome_sha && w.kind !== "deploy") lines.push(`Commit: ${short(w.outcome_sha)}`);
+	// Where a deploy's answer came from (#399), as checks say theirs.
+	if (w.kind === "deploy") {
+		if (typeof res.environment === "string")
+			lines.push(
+				`Fuente: GitHub Deployments, environment ${JSON.stringify(externalText(res.environment))}`,
+			);
+		else if (typeof res.running === "string" && res.running)
+			lines.push(`Fuente: este servidor (build ${short(res.running)})`);
+	}
 	// Never the partial as complete (#263): where the result came from.
 	if (w.kind === "pr-checks" && res.via === "actions") {
 		const hidden = Number(res.hidden ?? 0);
