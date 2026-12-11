@@ -1091,9 +1091,73 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		page.addInitScript(() => localStorage.setItem("st:text-size", "large")),
 	);
 
+	/**
+	 * 20 asks of the person, each answered (an answer to the person never
+	 * folds, #418), then @dev's message to @arq carrying `text`: between
+	 * agents, the one that folds.
+	 */
+	function agentSays(backend: MockBackend, text: string) {
+		fill(backend, 20);
+		backend.addAcpMessage({
+			from_id: "dev",
+			to_id: "arq",
+			body: text,
+			state: "done",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(25),
+			finished_at: at(26),
+		});
+	}
+
+	test("the answer to the person and what is addressed to them never fold; only what agents say to each other", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		const toMe = backend.addAcpMessage({
+			from_id: "dev",
+			to_id: "owner",
+			body: "Te aviso: quedó listo.\n\nEl PR es el #1135.\n\nNo necesito respuesta.",
+			state: "done",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(25),
+			finished_at: at(25),
+		});
+		const between = backend.addAcpMessage({
+			from_id: "dev",
+			to_id: "arq",
+			body: "Le pido a @arq que revise.\n\nEl diff es chico.",
+			state: "done",
+			result_text: "Está bien.\n\nNo toca el router.",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(27),
+			finished_at: at(28),
+		});
+		const t = await open(app, page, CONV_IDS.backend, "Está bien.");
+		// @dev's answer to the person's message: whole, every paragraph and the code.
+		const answer = t.locator(".acp-result", { hasText: "Listo: los menús" });
+		await expect(answer.getByText("Y el router no se toca.")).toBeVisible();
+		await expect(answer.locator(".chat-pre")).toBeVisible();
+		await expect(answer.locator(".acp-fold-btn")).toHaveCount(0);
+		// What @dev addressed to the person: whole too.
+		const mine = t.locator(`[data-ids~="${toMe.id}"]`);
+		await expect(mine.getByText("No necesito respuesta.")).toBeVisible();
+		await expect(mine.locator(".acp-fold-btn")).toHaveCount(0);
+		// Between agents: the request and its answer fold.
+		const row = t.locator(`[data-ids~="${between.id}"]`);
+		await expect(row.locator(".acp-fold-btn")).toHaveCount(2);
+		await expect(row.getByText("El diff es chico.")).toBeHidden();
+		await expect(row.getByText("No toca el router.")).toBeHidden();
+		expect(app.errors).toEqual([]);
+	});
+
 	/** 20 answers (the last one folds), the person's long post, a short and a long one-block answer, a consult, a failed one. */
 	function natural(backend: MockBackend) {
-		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		agentSays(backend, ANSWER);
 		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
 			backend.addAcpMessage({
 				state: "done",
@@ -1111,7 +1175,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			},
 			30,
 		);
-		add({ to_id: "dev", body: "@dev contame largo", result_text: LONG_ONE }, 32);
+		add({ from_id: "dev", to_id: "qa", body: LONG_ONE, result_text: null }, 32);
 		const failed = add(
 			{
 				from_id: "dev",
@@ -1153,7 +1217,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(stopped.getByText("Con los tres proyectos.")).toBeVisible();
 		await expect(stopped.locator(".acp-fold-btn")).toHaveCount(0);
 		// One block past 4 lines: cut, with «Ver detalle».
-		const long = t.locator(".acp-result", { hasText: "Un solo párrafo largo" });
+		const long = t.locator(".acp-consult", { hasText: "Un solo párrafo largo" });
 		const longBtn = long.locator(".acp-fold-btn");
 		await expect(longBtn).toBeVisible();
 		await expect(longBtn).toHaveAccessibleName("Ver detalle");
@@ -1178,7 +1242,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(ask.getByText("El diff es chico.")).toBeHidden();
 		await expect(ask.getByText("Le pido a @arq")).toBeVisible();
 
-		const last = t.locator(".acp-result", { hasText: "Listo: los menús" });
+		const last = t.locator(".acp-consult", { hasText: "Listo: los menús" });
 		const btn = last.locator(".acp-fold-btn");
 		await expect(btn).toHaveAccessibleName("Ver detalle (2 párrafos, código)");
 		await expect(btn).toHaveAttribute("aria-expanded", "false");
@@ -1215,7 +1279,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await page.reload();
 		await expect(t).toContainText("Listo: los menús");
 		await expect(
-			t.locator(".acp-result", { hasText: "Listo: los menús" }).locator(".acp-fold-btn"),
+			t.locator(".acp-consult", { hasText: "Listo: los menús" }).locator(".acp-fold-btn"),
 		).toHaveAttribute("aria-expanded", "false");
 		expect(app.errors).toEqual([]);
 	});
@@ -1232,13 +1296,12 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			author: "dev",
 			conversationId: CONV_IDS.backend,
 		});
-		fill(backend, 20, (i) =>
-			i === 20
-				? `Uno: el resumen.\n\nDos: el porqué.\n\n![la pantalla](shared:${img.id})\n\nTres: el cambio.\n\n\`\`\`ts\nconst x = 1;\n\`\`\``
-				: undefined,
+		agentSays(
+			backend,
+			`Uno: el resumen.\n\nDos: el porqué.\n\n![la pantalla](shared:${img.id})\n\nTres: el cambio.\n\n\`\`\`ts\nconst x = 1;\n\`\`\``,
 		);
 		const t = await open(app, page, CONV_IDS.backend, "Uno: el resumen.");
-		const last = t.locator(".acp-result", { hasText: "Uno: el resumen." });
+		const last = t.locator(".acp-consult", { hasText: "Uno: el resumen." });
 		const order = () =>
 			last
 				.locator(".chat-md")
@@ -1274,9 +1337,9 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		page,
 	}) => {
 		const tall = `Resumen.\n\n${Array.from({ length: 30 }, (_, i) => `Párrafo ${i + 1} del detalle.`).join("\n\n")}`;
-		fill(backend, 20, (i) => (i === 20 ? tall : undefined));
+		agentSays(backend, tall);
 		const t = await open(app, page, CONV_IDS.backend, "Resumen.");
-		const last = t.locator(".acp-result", { hasText: "Párrafo 30" });
+		const last = t.locator(".acp-consult", { hasText: "Párrafo 30" });
 		const btn = last.locator(".acp-fold-btn");
 		// From the keyboard: open, read down with the wheel, close with Space.
 		await btn.focus();
@@ -1300,9 +1363,9 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			info.project.name === "webkit",
 			"WebKit has no `hidden=until-found` (plain hidden there)",
 		);
-		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		agentSays(backend, ANSWER);
 		const t = await open(app, page, CONV_IDS.backend, "Listo: los menús");
-		const last = t.locator(".acp-result", { hasText: "Listo: los menús" });
+		const last = t.locator(".acp-consult", { hasText: "Listo: los menús" });
 		const hidden = last.locator(".acp-fold-rest", { hasText: "Cambié actionMenu." });
 		await expect(hidden).toHaveAttribute("hidden", "until-found");
 		await expect(hidden).toBeHidden();
@@ -1323,12 +1386,12 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		backend,
 		page,
 	}) => {
-		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		agentSays(backend, ANSWER);
 		const t = await open(app, page, CONV_IDS.backend, "Listo: los menús");
 		await expect.poll(() => gap(t)).toBeLessThan(2);
 		const top = await rowTop(t, "Listo: los menús");
 		await t
-			.locator(".acp-result", { hasText: "Listo: los menús" })
+			.locator(".acp-consult", { hasText: "Listo: los menús" })
 			.locator(".acp-fold-btn")
 			.click();
 		await expect(t.getByText("Cambié actionMenu.")).toBeVisible();
@@ -1351,7 +1414,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			row.locator(`[data-fold="b${consult.id}"] > .chat-md > .acp-fold-btn`),
 		).toHaveAttribute("aria-expanded", "true");
 		// What is searched for is seen: in the answer to the person's message.
-		const last = page.locator(`${THREAD} .acp-result`, { hasText: "Listo: los menús" });
+		const last = page.locator(`${THREAD} .acp-consult`, { hasText: "Listo: los menús" });
 		await expect(last.getByText("Cambié actionMenu.")).toBeHidden();
 		if (app.mobile) {
 			await page.getByRole("button", { name: "Acciones de la conversación" }).click();
@@ -1373,7 +1436,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 	}) => {
 		test.skip(app.mobile, "the clipboard permission is the desktop project's");
 		await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		agentSays(backend, ANSWER);
 		const t = await open(app, page, CONV_IDS.backend, "Listo: los menús");
 		const copyOf = async (row: Locator) => {
 			await row.hover();
@@ -1385,7 +1448,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			await expect(page.locator("#toast")).toContainText("Texto copiado.");
 			return page.evaluate(() => navigator.clipboard.readText());
 		};
-		const last = t.locator(".acp-result", { hasText: "Listo: los menús" });
+		const last = t.locator(".acp-consult", { hasText: "Listo: los menús" });
 		expect(await copyOf(last)).toBe(ANSWER);
 		await expect(last.getByText("Cambié actionMenu.")).toBeHidden();
 		expect(await copyOf(t.locator(".acp-post", { hasText: "@dev pregunta 20" }))).toBe(

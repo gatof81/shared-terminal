@@ -2146,7 +2146,11 @@ export class AcpThread {
 		head.append(timeEl([m]), ...savedMark(this.savedOf([m])), ...this.menuBtn([m], key));
 		// Cancelled, or failed with its note: read whole, it is short history (#406).
 		const stopped = isCancelled(m) || (m.state === "failed" && !!m.note);
-		said.append(head, stopped ? agentText(m.body) : this.agentFold(`b${m.id}`, agentText(m.body)));
+		const fold = betweenAgents(m);
+		said.append(
+			head,
+			stopped || !fold ? agentText(m.body) : this.agentFold(`b${m.id}`, agentText(m.body)),
+		);
 		if (m.result_text) {
 			const nested = el("div", "acp-nested acp-voice");
 			nested.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
@@ -2158,7 +2162,10 @@ export class AcpThread {
 				el("span", "acp-msg-to", "respondió"),
 				el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)),
 			);
-			nested.append(h, this.agentFold(`r${m.id}`, agentText(m.result_text)));
+			nested.append(
+				h,
+				fold ? this.agentFold(`r${m.id}`, agentText(m.result_text)) : agentText(m.result_text),
+			);
 			said.append(nested);
 		} else said.append(this.statusEl([m]));
 		art.append(said);
@@ -2326,7 +2333,10 @@ export class AcpThread {
 			el("span", "acp-msg-to", `→ @${m.to_id} · respuesta a #${m.reply_to}`),
 			el("span", "acp-msg-time", time(m.created_at)),
 		);
-		said.append(head, this.agentFold(`b${m.id}`, agentText(m.body)));
+		said.append(
+			head,
+			betweenAgents(m) ? this.agentFold(`b${m.id}`, agentText(m.body)) : agentText(m.body),
+		);
 		art.append(said);
 		return art;
 	}
@@ -2349,7 +2359,7 @@ export class AcpThread {
 		);
 		const res = el("div", "acp-msg-result");
 		res.append(markdownBlock(m.result_text ?? ""));
-		said.append(head, this.agentFold(`r${m.id}`, res));
+		said.append(head, betweenAgents(m) ? this.agentFold(`r${m.id}`, res) : res);
 		art.append(said);
 		return art;
 	}
@@ -4251,6 +4261,17 @@ function personText(body: string): HTMLElement {
 		b.classList.replace("acp-msg-body", "acp-msg-text");
 		return b;
 	});
+}
+
+/**
+ * Only what agents say to each other folds (#406, #418): by who wrote the
+ * message and to whom, never by its text. An answer to the person's message
+ * (its request is the person's) or anything addressed to the person is read
+ * whole; so is what Shared Terminal asked or brought.
+ */
+function betweenAgents(m: AcpMessage): boolean {
+	const agent = (id: string) => id !== "owner" && id !== "system";
+	return agent(m.from_id) && agent(m.to_id);
 }
 
 /** An agent's text (its answer, a consult, a system note): Markdown. */
