@@ -59,6 +59,35 @@ test.describe("task tree", () => {
 		await expect(page.getByRole("list", { name: "Árbol de tareas" })).toBeVisible();
 	});
 
+	test("the view's segmented by keyboard: one tab stop, ←/→ and Home/End choose (CMP-9, #386)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await tree(app, backend, page);
+		const cols = page.getByRole("button", { name: "Columnas", exact: true });
+		const treeBtn = page.getByRole("button", { name: "Árbol", exact: true });
+		// The chosen one is the only tab stop.
+		await expect(treeBtn).toHaveAttribute("tabindex", "0");
+		await expect(cols).toHaveAttribute("tabindex", "-1");
+		await treeBtn.focus();
+		await page.keyboard.press("ArrowRight");
+		await expect(cols).toHaveAttribute("aria-pressed", "true");
+		await expect(cols).toBeFocused();
+		await expect(page.locator(".tb-card").first()).toBeVisible();
+		await expect(cols).toHaveAttribute("tabindex", "0");
+		await expect(treeBtn).toHaveAttribute("tabindex", "-1");
+		await page.keyboard.press("End");
+		await expect(treeBtn).toHaveAttribute("aria-pressed", "true");
+		await expect(treeBtn).toBeFocused();
+		await expect(page.getByRole("list", { name: "Árbol de tareas" })).toBeVisible();
+		await page.keyboard.press("Home");
+		await expect(cols).toHaveAttribute("aria-pressed", "true");
+		await page.keyboard.press("ArrowLeft");
+		await expect(treeBtn).toHaveAttribute("aria-pressed", "true");
+		await expect(treeBtn).toBeFocused();
+	});
+
 	test("unfolding: in place, remembered per project; done children folded; past 20, «Ver N más»", async ({
 		app,
 		backend,
@@ -248,6 +277,83 @@ test.describe("the Árbol's bar on a phone (#239)", () => {
 			page.getByRole("group", { name: "Filtros" }).getByRole("button", { name: "Contraer todo" }),
 		).toBeVisible();
 	});
+});
+
+test.describe("the tree's hierarchy on a phone (#405)", () => {
+	for (const size of ["large", "xlarge"] as const)
+		test(`360 px at «${size === "large" ? "Grande" : "Muy grande"}»: parent and child read apart — indent, guide, chevron, weight — with no overflow`, async ({
+			app,
+			backend,
+			page,
+		}) => {
+			test.skip(!app.mobile, "a phone's tree");
+			await page.setViewportSize({ width: 360, height: 844 });
+			await page.addInitScript((s) => localStorage.setItem("st:text-size", s), size);
+			await tree(app, backend, page);
+			await page.getByRole("button", { name: "Filtros", exact: true }).click();
+			await page
+				.getByRole("group", { name: "Filtros" })
+				.getByRole("button", { name: "Expandir todo" })
+				.click();
+			await page.keyboard.press("Escape");
+			// Epic › story › task › bug: four levels.
+			await expect(row(page, 62)).toBeVisible();
+			const m = await page.evaluate(() => {
+				const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+				const r = (id: number) =>
+					document.querySelector<HTMLElement>(`.tb-trow[data-task="${id}"]`)!;
+				const title = (id: number) => r(id).querySelector(".tb-ttitle")!.getBoundingClientRect();
+				const chev = r(20).querySelector(".tb-chev")!;
+				const kids = r(20).parentElement!.querySelector(":scope > .tb-tree-sub")!;
+				const first = kids.firstElementChild!;
+				const last = kids.lastElementChild!;
+				const guide = (e: Element) => getComputedStyle(e, "::before");
+				return {
+					rem,
+					overflow: document.documentElement.scrollWidth - 360,
+					cut: [20, 60, 61, 62].filter(
+						(id) => title(id).right > r(id).getBoundingClientRect().right,
+					),
+					steps: [title(61).left - title(60).left, title(62).left - title(61).left],
+					deepest: title(62).width,
+					weights: [20, 60, 61, 62, 64].map(
+						(id) => getComputedStyle(r(id).querySelector(".tb-ttitle")!).fontWeight,
+					),
+					chevColor: getComputedStyle(chev).color,
+					text2: (() => {
+						const probe = document.body.appendChild(document.createElement("span"));
+						probe.style.color = "var(--c-text-2)";
+						const c = getComputedStyle(probe).color;
+						probe.remove();
+						return c;
+					})(),
+					chevSize: Number.parseFloat(getComputedStyle(chev).fontSize),
+					chevMid:
+						chev.getBoundingClientRect().left +
+						chev.getBoundingClientRect().width / 2 -
+						first.getBoundingClientRect().left,
+					guideLeft: Number.parseFloat(guide(first).left),
+					guideColor: guide(first).backgroundColor,
+					lastGuide: Number.parseFloat(guide(last).height),
+					parentGuide: getComputedStyle(r(20), "::before").content,
+				};
+			});
+			expect(m.overflow).toBeLessThanOrEqual(0);
+			expect(m.cut).toEqual([]);
+			// A level is 1.25rem; from the third on, 1rem.
+			expect(Math.abs(m.steps[0]! - 1.25 * m.rem)).toBeLessThanOrEqual(1);
+			expect(Math.abs(m.steps[1]! - m.rem)).toBeLessThanOrEqual(1);
+			// The 4th level keeps a title that reads in lines of words (~150 px).
+			expect(m.deepest).toBeGreaterThanOrEqual(140);
+			expect(m.weights).toEqual(["700", "700", "700", "500", "500"]);
+			expect(m.chevColor).toBe(m.text2);
+			expect(m.chevSize).toBeCloseTo(1.125 * m.rem, 0);
+			// The guide hangs from the parent's chevron, and stops at its last child's.
+			expect(Math.abs(m.guideLeft - m.chevMid)).toBeLessThanOrEqual(1);
+			expect(m.lastGuide).toBe(24);
+			expect(m.parentGuide).toBe('""');
+			expect(app.errors).toEqual([]);
+		});
 });
 
 test.describe("task hierarchy actions (§5)", () => {

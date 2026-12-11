@@ -10,7 +10,7 @@ import { type Board, STATUS, TYPE } from "./taskModel.js";
 import { typeMark } from "./taskParts.js";
 import { loadMoreTasks } from "./taskStore.js";
 import { filterCount, isFiltered, NO_FILTER, type TreeFilter } from "./taskTree.js";
-import { button, el } from "./ui.js";
+import { button, el, segmentedKeys, setPressed } from "./ui.js";
 
 export type BoardView = "columns" | "tree";
 const VIEW_KEY = "st.board.view";
@@ -55,6 +55,7 @@ seg.setAttribute("aria-label", "Vista");
 const segCols = button("Columnas", "tb-viewbtn", () => setView("columns"));
 const segTree = button("Árbol", "tb-viewbtn", () => setView("tree"));
 seg.append(segCols, segTree);
+segmentedKeys(seg);
 
 const search = el("input", "input tb-search");
 search.type = "search";
@@ -305,8 +306,8 @@ export function syncBar(
 		panelSig = "";
 	}
 	const f = filterOf(projectId);
-	segCols.setAttribute("aria-pressed", String(view === "columns"));
-	segTree.setAttribute("aria-pressed", String(view === "tree"));
+	setPressed(segCols, view === "columns");
+	setPressed(segTree, view === "tree");
 	const n = filterCount(f);
 	const label = n ? `Filtros · ${n}` : "Filtros";
 	if (filtersBtn.textContent !== label) filtersBtn.textContent = label;

@@ -877,6 +877,8 @@ export class MockBackend {
 
 	/** What cancels and edits answer instead of doing it, by message id (one use each). */
 	pendingAnswers = new Map<number, { status: number; body: Record<string, unknown> }>();
+	/** A forced answer to the next requeue of a message (e.g. 409 work-not-active, #410). */
+	requeueAnswers = new Map<number, { status: number; body: Record<string, unknown> }>();
 	/** POST …/cancel and …/edit wait for this before anything (a slow answer). */
 	pendingGate: Promise<void> | null = null;
 	/** Every POST …/cancel and …/edit, in order. */
@@ -1990,6 +1992,26 @@ export class MockBackend {
 				await json(409, {
 					error: "open-children",
 					children: open.map((x) => ({ id: x.id, type: x.type, title: x.title, status: x.status })),
+				});
+				return true;
+			}
+			// Done (not discarded) with a dep still open: 409 `open-dependencies` (#396).
+			const deps =
+				b.status === "done" && t.status !== "done" && (b.resolution ?? "done") === "done"
+					? t.links
+							.filter((l) => l.kind === "dep")
+							.map((l) => this.acpTasks.find((x) => x.id === Number(l.ref)))
+							.filter((x): x is NonNullable<typeof x> => !!x && x.status !== "done")
+					: [];
+			if (deps.length) {
+				await json(409, {
+					error: "open-dependencies",
+					dependencies: deps.map((x) => ({
+						id: x.id,
+						type: x.type,
+						title: x.title,
+						status: x.status,
+					})),
 				});
 				return true;
 			}
@@ -3641,6 +3663,12 @@ export class MockBackend {
 			}
 			if (m.state !== "uncertain") {
 				await json(409, { error: "not-uncertain", state: m.state });
+				return true;
+			}
+			const forced = verb[2] === "requeue" ? this.requeueAnswers.get(m.id) : undefined;
+			if (forced) {
+				this.requeueAnswers.delete(m.id);
+				await json(forced.status, forced.body);
 				return true;
 			}
 			this.reviewCalls.push({ id: m.id, verb: verb[2] as "review" | "requeue" });

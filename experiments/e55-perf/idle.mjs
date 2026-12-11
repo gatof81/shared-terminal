@@ -1,0 +1,34 @@
+import { chromium } from "../../frontend/node_modules/playwright/index.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { execSync } from "node:child_process";
+const BASE = "http://localhost:20420";
+const [P, T0] = process.argv.slice(2);
+const db = new DatabaseSync("/tmp/e55perf-lab/db/n.sqlite", { readOnly: true });
+const busy = () => db.prepare("SELECT COUNT(*) n FROM agent_messages WHERE state IN ('pending','running')").get().n;
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await ctx.newPage();
+let reqs = [];
+page.on("request", (r) => { if (r.url().includes("/api/")) reqs.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+const ws = [];
+page.on("websocket", (w) => ws.push(new URL(w.url()).pathname));
+const tally = () => Object.entries(reqs.reduce((m, x) => ((m[x] = (m[x] ?? 0) + 1), m), {}));
+await page.request.post("http://localhost:20410/api/auth/login", { data: { username: "owner", password: "labpassword123" }, headers: { origin: BASE } });
+const out = {};
+for (const [label, hash] of [["topic", `#/projects/${P}/c/${T0}`], ["board", `#/projects/${P}/tasks`], ["sessions list", "#/"]]) {
+	await page.goto(`${BASE}/${hash}`);
+	await page.waitForTimeout(5000);
+	for (let i = 0; i < 60 && busy() > 0; i++) await page.waitForTimeout(1000);
+	reqs = [];
+	await page.waitForTimeout(60_000);
+	out[`idle60s ${label}`] = tally();
+}
+await page.goto(`${BASE}/#/projects/${P}/c/${T0}`);
+await page.waitForTimeout(5000);
+reqs = [];
+execSync("LAB=/tmp/e55perf-lab PORT_BASE=20400 ../5a-isolation/local/lab.sh be stop && sleep 3 && LAB=/tmp/e55perf-lab PORT_BASE=20400 ../5a-isolation/local/lab.sh be start");
+await page.waitForTimeout(15_000);
+out["backend restart (topic open)"] = tally();
+out.websockets = ws;
+console.log(JSON.stringify(out, null, 1));
+await browser.close();

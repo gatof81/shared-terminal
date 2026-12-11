@@ -267,11 +267,14 @@ export function openReview(m: AcpMessage, ctx: ReviewContext = {}): void {
 				dialog.close();
 				showToast("Reencolado");
 			})
-			.catch((err: { status?: number }) => {
+			.catch((err: { status?: number; code?: string; body?: { work?: string } }) => {
+				// Its work was closed or cleaned: pending again, no slot could open it (R4 of #1019).
 				status.textContent =
-					err.status === 409
-						? "Ya no está interrumpida (se reencoló o terminó)."
-						: "No se pudo reencolar. Volvé a intentar.";
+					err.code === "work-not-active"
+						? `No se puede reencolar: el trabajo «${err.body?.work ?? "?"}» ya no está activo. Dala por revisada y, si hace falta, escribile un mensaje nuevo.`
+						: err.status === 409
+							? "Ya no está interrumpida (se reencoló o terminó)."
+							: "No se pudo reencolar. Volvé a intentar.";
 				requeue.disabled = err.status === 409 || !check.checked;
 			});
 	});

@@ -7,6 +7,7 @@ no credentials; everything else is real — session containers, runner, `st`, da
 
 | Script | What it checks |
 | --- | --- |
+| `block-b.sh` | Block B of the pre-release essential set in one command (docs/REGRESSIONS.md): both labs up, the three acceptance scripts (and the terminal check), a summary and one log file to attach. `DRY=1` prints the steps. |
 | `lab-st.sh` | The lab itself: `SRC=<repo snapshot> ./lab-st.sh up \| web <dist-dir> \| down` — own network, `WORKSPACE_ROOT` and database file, published on 127.0.0.1 only. |
 | `acp-acceptance.mjs` | End-to-end acceptance of ACP agents and project topics over the API (agents work with no browser open). |
 | `acp-ui-check.mjs` | The same in the real web UI, desktop and phone (run from `frontend/`, needs `@playwright/test`). |

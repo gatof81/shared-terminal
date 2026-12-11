@@ -125,7 +125,7 @@ const searchBtn = button(
 searchBtn.append(fileIcon("search"));
 const search = new TopicSearch({
 	conversationId: () => cid,
-	reveal: (id) => thread.revealMessage(id),
+	reveal: (id) => thread.revealMessage(id, { unfold: true }),
 	mark: (id) => thread.markSearchHit(id),
 	changed: () => paint(),
 });
@@ -270,7 +270,7 @@ function revealPending(): void {
 	if (state?.feed === "not-found") return;
 	// After the frame that lays the feed out (the thread renders on the next one).
 	requestAnimationFrame(() => {
-		void thread.revealMessage(p.id, { result: p.result }).then((found) => {
+		void thread.revealMessage(p.id, { result: p.result, unfold: true }).then((found) => {
 			if (found === "missing" && p.link) {
 				linkNote.hidden = false;
 				paint();

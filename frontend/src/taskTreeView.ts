@@ -245,6 +245,8 @@ function nodeEl(n: TreeNode, depth: number, c: Ctx): HTMLElement {
 		return li;
 	}
 	const ul = holder(`t:u:${t.id}`, () => el("ul", "tb-tree-sub"));
+	// Where its guide runs: under this row's chevron (board.css, #405).
+	ul.style.setProperty("--depth", String(depth));
 	const kids: HTMLElement[] = n.children.map((k) => nodeEl(k, depth + 1, c));
 	const fold = (key: string, label: string, expanded: boolean | null, run: () => void) =>
 		row(`t:f:${key}:${t.id}`, [label, expanded, depth], () => {

@@ -161,6 +161,13 @@ export async function write(
 				`No se puede terminar #${t.id}: tiene ${n} ${n === 1 ? "elemento abierto" : "elementos abiertos"} adentro. Cerralos, descartalos o movelos antes.`,
 				true,
 			);
+		} else if (e.code === "open-dependencies") {
+			const deps =
+				(e.body as { dependencies?: Array<{ id: number }> } | undefined)?.dependencies ?? [];
+			showToast(
+				`No se puede dar por hecha #${t.id}: depende de ${deps.map((d) => `#${d.id}`).join(", ") || "una tarea"}, que sigue abierta. Quitá la dependencia o cerrala como «No se hace».`,
+				true,
+			);
 		} else if (e.code === "parent-done")
 			showToast(
 				`No se aplicó «${label}»: el padre de #${t.id} está terminado. Reabrilo primero.`,

@@ -329,6 +329,83 @@ describe("ACP invariants", () => {
 		expect(check(r, "task-doing-idle")?.findings[0].ref).toBe(`t:${idle}`);
 	});
 
+	it("an open root whose coordinator agent was deleted is told (info), with the root and the name", () => {
+		agent("ana");
+		const root = t.db.prepare(
+			"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, coordinator, created_by, updated_by) VALUES (?, 'p-a', NULL, 'epic', 'T', ?, ?, 'owner', 'owner') RETURNING id",
+		);
+		const id = (status: string, coordinator: string | null) =>
+			(root.get(OWNER, status, coordinator) as { id: number }).id;
+		const gone = id("doing", "borrado");
+		id("todo", "ana"); // alive
+		id("doing", null); // the person's: nobody to lose
+		id("done", "borrado"); // closed: nothing to coordinate
+		// Archived — by hand, open, which the API never leaves — : nobody inherits it.
+		t.db
+			.prepare("UPDATE tasks SET archived_at = ? WHERE id = ?")
+			.run(ago(1), id("doing", "borrado"));
+		// A root of an archived project: neither.
+		t.db
+			.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, archived_at) VALUES ('p-arch', ?, 'A', 'c-arch', 'h', ?)",
+			)
+			.run(OWNER, ago(1));
+		t.db
+			.prepare(
+				"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, coordinator, created_by, updated_by) VALUES (?, 'p-arch', NULL, 'epic', 'T', 'doing', 'borrado', 'owner', 'owner')",
+			)
+			.run(OWNER);
+		const r = run();
+		expect(codes(r)).toEqual(["info:root-coordinator-gone:1"]);
+		expect(check(r, "root-coordinator-gone")?.findings[0]).toMatchObject({
+			ref: `t:${gone}`,
+			facts: { coordinator: "borrado" },
+		});
+	});
+
+	it("task-rank: a parent not of a greater rank, or a root_id that is not the top ancestor, is a violation", () => {
+		const ins = t.db.prepare(
+			"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, created_by, updated_by) VALUES (?, 'p-a', ?, ?, 'T', 'todo', 'owner', 'owner') RETURNING id",
+		);
+		const mk = (parent: number | null, type: string) =>
+			(ins.get(OWNER, parent, type) as { id: number }).id;
+		const epic = mk(null, "epic");
+		const story = mk(epic, "story");
+		const task = mk(story, "task");
+		mk(task, "bug");
+		const other = mk(null, "epic");
+		// A root with root_id NULL (read as its own id) and one with root_id = id: both valid.
+		t.db.prepare("UPDATE tasks SET root_id = NULL WHERE id = ?").run(other);
+		expect(
+			(t.db.prepare("SELECT root_id FROM tasks WHERE id = ?").get(epic) as { root_id: number })
+				.root_id,
+		).toBe(epic);
+		expect(codes(run()).filter((c) => c.includes("task-rank"))).toEqual([]);
+		// What the rank triggers refuse, written with them out of the way (and back after).
+		const triggers = t.db
+			.prepare(
+				"SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_task_rank_%'",
+			)
+			.all() as Array<{ name: string; sql: string }>;
+		expect(triggers.length).toBeGreaterThan(0);
+		for (const tr of triggers) t.db.exec(`DROP TRIGGER ${tr.name}`);
+		try {
+			t.db.prepare("UPDATE tasks SET type = 'bug' WHERE id = ?").run(story); // under an epic, above a task
+		} finally {
+			for (const tr of triggers) t.db.exec(tr.sql);
+		}
+		t.db.prepare("UPDATE tasks SET root_id = ? WHERE id = ?").run(other, task); // not its top
+		const r = run();
+		expect(codes(r).filter((c) => c.includes("task-rank"))).toEqual(["violation:task-rank:2"]);
+		const found = check(r, "task-rank")?.findings.map((f) => [f.ref, f.facts.problem]);
+		expect(found).toEqual(
+			expect.arrayContaining([
+				[`t:${task}`, "rank"], // a task under a bug
+				[`t:${task}`, "root"],
+			]),
+		);
+	});
+
 	it("--project details one project and counts the rest; --counts details none", () => {
 		agent("ana", { project: "p-a" });
 		agent("beto", { project: "p-b" });

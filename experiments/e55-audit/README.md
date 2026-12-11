@@ -1,0 +1,33 @@
+# Etapa 5.5 — S1 (#269) y S13 (#306): laboratorio
+
+Scripts de validación funcional contra un backend real (SQLite real, rutas reales,
+runner real con el agente determinista `st-test-agent`) y un **Docker simulado**
+(`../5a-faults/local/fakedock.mjs`: los "contenedores" son directorios y sus procesos
+corren en este host). Los resultados están en `docs/REGRESSIONS.md` (columna
+Evidencia) y en los comentarios de #1067.
+
+```bash
+cd experiments/5a-faults
+LAB=/tmp/e55r PORT_BASE=20060 local/lab.sh build HEAD ../../backend/node_modules
+# previews (area15*): el dispatcher real con un dominio de lab y el nombre del
+# contenedor resuelto a este host
+printf 'PORT_PROXY_BASE_DOMAIN=lab.test\nNODE_OPTIONS=--require=%s\n' \
+  "$PWD/../e55-audit/lab/dnsshim.cjs" >> /tmp/e55r/env
+LAB=/tmp/e55r PORT_BASE=20060 local/lab.sh reset
+cd ../e55-audit
+LABSH="env LAB=/tmp/e55r PORT_BASE=20060 $PWD/../5a-faults/local/lab.sh" node area1.mjs
+node area12.mjs; node area12w.mjs; node area13.mjs
+LABSH=… node area14.mjs; node area15.mjs; node area15w.mjs; node area16.mjs
+node races.mjs [escenario…]           # S1: carreras, datos inválidos por API y por st
+BE="$LABSH be" node reconnect.mjs     # navegador (Chromium); frontend en vite con
+                                      # VITE_API_URL=http://localhost:20070, puerto 20080
+```
+
+Variables: `ST` (backend, 20070), `BASE` (frontend, 20080), `DB_PATH`, `WORKSPACE_ROOT`,
+`DOCKER` (fakedock, 20063). `lab.sh fakedock-stop|fakedock-start` corta y repone el
+daemon simulado (fila 1.04).
+
+Límites del Docker simulado (filas que quedan BLOCKED): el pty no lleva el teclado ni
+el resize a tmux, y los scripts que corren dentro del contenedor con rutas del
+contenedor (git, disco del agente) ven las rutas del host. Para eso hace falta Docker
+real (#351).

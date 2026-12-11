@@ -6,7 +6,14 @@
 
 import type { Locator, Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
-import { CONV_IDS, type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import {
+	CONV_IDS,
+	type MockBackend,
+	PROJECT_IDS,
+	PROJECT_SESSION_IDS,
+	solidPng,
+} from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
@@ -472,6 +479,133 @@ test.describe("6 · scroll", () => {
 		await page.keyboard.press("Enter");
 		await expect(t).toContainText("Respuesta 10.");
 		await stays(t, "pregunta 12", first, "an earlier page");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("live activity does not move a reader at the end: each recipient at work is one line, its last actions open at a fixed height (#404)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "large"));
+		fill(backend, 8);
+		const ms = ["dev", "arq"].map((to_id) =>
+			backend.addAcpMessage({
+				to_id,
+				body: "@dev @arq revisen el plan",
+				client_id: "k-404",
+				state: "running",
+				started_at: at(1795),
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(200),
+			}),
+		);
+		const t = await open(app, page, CONV_IDS.backend, "revisen el plan");
+		await expect.poll(() => gap(t)).toBeLessThan(4);
+		const post = t.locator(".acp-post", { hasText: "revisen el plan" });
+		const rows = post.locator(".acp-rs");
+		await expect(rows).toHaveCount(2);
+
+		let seq = 0;
+		const details = [
+			"a.ts",
+			"una/ruta/larga/que/crece/con/muchos/segmentos/para/que/ocupe/más/de/una/línea/en/un/teléfono.ts",
+			"npm test -- --run src/acpThread.test.ts src/acpModel.test.ts src/projectRail.test.ts",
+			"x",
+		];
+		const burst = async (n: number) => {
+			for (let i = 0; i < n; i++) {
+				const m = ms[i % 2]!;
+				seq++;
+				backend.pushAcp({
+					type: "activity",
+					agent: m.to_id,
+					events: [
+						{
+							seq,
+							at: "2026-10-31T10:29:59Z",
+							messageId: m.id,
+							kind: "tool",
+							toolCallId: `t${seq}`,
+							title: i % 3 ? "Read" : "Bash",
+							detail: details[seq % details.length],
+							status: "in_progress",
+						},
+					],
+				});
+				await page.waitForTimeout(120);
+				await frame(page);
+				samples.push(await geometry());
+			}
+		};
+		const geometry = () =>
+			t.evaluate((el) => {
+				const last = el.querySelector(".acp-post:last-of-type .acp-rs:last-child")!;
+				const bubble = el
+					.querySelector(".acp-post:last-of-type > .acp-out")!
+					.getBoundingClientRect();
+				return {
+					height: el.scrollHeight,
+					left: Math.round(bubble.left),
+					width: Math.round(bubble.width),
+					last: Math.round(last.getBoundingClientRect().top),
+					head: Math.round(
+						document.querySelector("#project-view .ps-topic-head")?.getBoundingClientRect()
+							.height ?? 0,
+					),
+				};
+			});
+		const samples: Awaited<ReturnType<typeof geometry>>[] = [];
+		const steady = (what: string) => {
+			const [first, ...rest] = samples;
+			for (const s of rest) {
+				expect(
+					Math.abs(s.height - first!.height),
+					`${what}: the thread's height`,
+				).toBeLessThanOrEqual(1);
+				expect(Math.abs(s.last - first!.last), `${what}: the last row`).toBeLessThanOrEqual(1);
+				expect(s.head, `${what}: the header`).toBe(first!.head);
+				expect(Math.abs(s.width - first!.width), `${what}: the bubble's width`).toBeLessThanOrEqual(
+					1,
+				);
+				expect(
+					Math.abs(s.left - first!.left),
+					`${what}: the bubble's left edge`,
+				).toBeLessThanOrEqual(1);
+			}
+			samples.length = 0;
+		};
+
+		await burst(2);
+		await expect(rows.first()).toContainText("trabajando ·");
+		samples.length = 0;
+		samples.push(await geometry());
+		await burst(12);
+		steady("closed");
+		for (const r of await rows.all())
+			expect(await r.evaluate((e) => Math.round(e.getBoundingClientRect().height))).toBe(20);
+
+		// Open: the last 3 actions, the 3 lines reserved; the full line in its name.
+		const toggle = rows.first().getByRole("button", { name: /^@dev: trabajando · / });
+		await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await toggle.focus();
+		await page.keyboard.press("Enter");
+		await expect(toggle).toHaveAttribute("aria-expanded", "true");
+		const acts = post.getByRole("list", { name: "Últimas acciones de @dev" });
+		await expect(acts.locator("li")).toHaveCount(3);
+		await expect
+			.poll(() => gap(t), "it opens at the end: the reader still follows")
+			.toBeLessThan(4);
+		samples.push(await geometry());
+		await burst(12);
+		steady("open");
+		await expect(toggle).toBeFocused();
+		expect(await acts.evaluate((e) => Math.round(e.getBoundingClientRect().height))).toBe(60);
+
+		await page.keyboard.press("Enter");
+		await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await expect(acts).toHaveCount(0);
 		expect(app.errors).toEqual([]);
 	});
 
@@ -941,6 +1075,345 @@ test.describe("a phone's visible band with the keyboard up", () => {
 		await input.fill("");
 		await stays(t, "pregunta 20", top, "the keyboard closed");
 		expect(resizes() - r0, "no resize reached a terminal").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+});
+
+// ── 8 · Chat natural (#406) ──────────────────────────────────────────────
+
+test.describe("8 · an agent's message shows its first paragraph; the rest folds", () => {
+	const ANSWER =
+		"Listo: los menús ya se ven enteros.\n\nCambié actionMenu.\n\nY el router no se toca.\n\n```ts\nconst x = 1;\n```";
+	const LONG_ONE = `Un solo párrafo largo: ${"el menú se cortaba con el texto grande y ahora entra entero ".repeat(8)}fin.`;
+
+	// The owner reads with «Grande» (#6789): the fold is measured with it.
+	test.beforeEach(({ page }) =>
+		page.addInitScript(() => localStorage.setItem("st:text-size", "large")),
+	);
+
+	/** 20 answers (the last one folds), the person's long post, a short and a long one-block answer, a consult, a failed one. */
+	function natural(backend: MockBackend) {
+		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+			backend.addAcpMessage({
+				state: "done",
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(sec),
+				finished_at: at(sec + 1),
+				...m,
+			});
+		add(
+			{
+				to_id: "dev",
+				body: "@dev primero esto.\n\nDespués aquello.\n\nY por último lo otro.",
+				result_text: "Hecho, un solo párrafo.",
+			},
+			30,
+		);
+		add({ to_id: "dev", body: "@dev contame largo", result_text: LONG_ONE }, 32);
+		const failed = add(
+			{
+				from_id: "dev",
+				to_id: "qa",
+				body: "Le pido a @qa la matriz.\n\nCon los tres proyectos.",
+				state: "failed",
+				note: "el agente no respondió",
+				result_text: null,
+			},
+			34,
+		);
+		const consult = add(
+			{
+				from_id: "dev",
+				to_id: "arq",
+				body: "Le pido a @arq que revise el arreglo.\n\nEl diff es chico.\n\nTres archivos.",
+				result_text: "Está bien: el cambio es local.\n\nNo toca el router.",
+			},
+			36,
+		);
+		return { consult, failed };
+	}
+
+	test("only the agents fold; «Ver detalle» says what it hides and opens in place, by keyboard and by touch", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const { consult, failed } = natural(backend);
+		const t = await open(app, page, CONV_IDS.backend, "Está bien");
+		// The person's text, a short answer and a failed request with its note: whole.
+		const post = t.locator(".acp-post", { hasText: "primero esto" });
+		await expect(post).toContainText("Y por último lo otro.");
+		await expect(post.locator(".acp-fold-btn")).toHaveCount(0);
+		await expect(
+			t.locator(".acp-result", { hasText: "Hecho, un solo párrafo" }).locator(".acp-fold-btn"),
+		).toBeHidden();
+		const stopped = t.locator(`[data-ids~="${failed.id}"]`);
+		await expect(stopped.getByText("Con los tres proyectos.")).toBeVisible();
+		await expect(stopped.locator(".acp-fold-btn")).toHaveCount(0);
+		// One block past 4 lines: cut, with «Ver detalle».
+		const long = t.locator(".acp-result", { hasText: "Un solo párrafo largo" });
+		const longBtn = long.locator(".acp-fold-btn");
+		await expect(longBtn).toBeVisible();
+		await expect(longBtn).toHaveAccessibleName("Ver detalle");
+		const head = long.locator(".acp-fold-head");
+		const lines = () =>
+			head.evaluate((el) =>
+				Math.round(el.clientHeight / Number.parseFloat(getComputedStyle(el).lineHeight)),
+			);
+		expect(await lines()).toBe(4);
+		await longBtn.click();
+		await expect.poll(lines).toBeGreaterThan(4);
+		// The consult and its nested answer fold, each on its own.
+		const row = t.locator(`[data-ids~="${consult.id}"]`);
+		const ask = row.locator(`[data-fold="b${consult.id}"]`);
+		const said = row.locator(`[data-fold="r${consult.id}"]`);
+		await expect(ask.locator(":scope > .chat-md > .acp-fold-btn")).toHaveText(
+			"Ver detalle (2 párrafos) ▾",
+		);
+		await expect(said.locator(":scope > .chat-md > .acp-fold-btn")).toHaveText(
+			"Ver detalle (1 párrafo) ▾",
+		);
+		await expect(ask.getByText("El diff es chico.")).toBeHidden();
+		await expect(ask.getByText("Le pido a @arq")).toBeVisible();
+
+		const last = t.locator(".acp-result", { hasText: "Listo: los menús" });
+		const btn = last.locator(".acp-fold-btn");
+		await expect(btn).toHaveAccessibleName("Ver detalle (2 párrafos, código)");
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		await expect(last.getByText("Cambié actionMenu.")).toBeHidden();
+		if (app.mobile) expectMinPx((await btn.boundingBox())?.height, 44, "a 44-px target");
+		// Opened from the keyboard: the text above stays where it was.
+		await readAt(page, t, "Listo: los menús", 60);
+		const top = await rowTop(t, "Listo: los menús");
+		await btn.focus();
+		const y0 = (await btn.boundingBox())!.y;
+		await page.keyboard.press("Enter");
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		// The control sits under the first block, open or folded: it does not jump.
+		expect(Math.abs((await btn.boundingBox())!.y - y0)).toBeLessThanOrEqual(1);
+		await expect(btn).toHaveText("Ocultar detalle ▴");
+		await expect(last.getByText("Cambié actionMenu.")).toBeVisible();
+		await expect(last.locator(".chat-pre .chat-copy")).toBeVisible();
+		await stays(t, "Listo: los menús", top, "opening «Ver detalle»");
+		await expect(btn).toBeFocused();
+		// Closed: nothing above it moves either, nor the control.
+		await page.keyboard.press("Space");
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		expect(Math.abs((await btn.boundingBox())!.y - y0)).toBeLessThanOrEqual(1);
+		await stays(t, "Listo: los menús", top, "closing «Ocultar detalle»");
+		// By touch on the phone; a re-render (live news) keeps it as the reader left it.
+		if (app.mobile) await btn.tap();
+		else await btn.click();
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		await stays(t, "Listo: los menús", top, "opening by touch");
+		inTopic(backend, { to_id: "dev", body: "@dev otra cosa" });
+		await expect(t).toContainText("otra cosa");
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		// Never stored: a reload folds it again.
+		await page.reload();
+		await expect(t).toContainText("Listo: los menús");
+		await expect(
+			t.locator(".acp-result", { hasText: "Listo: los menús" }).locator(".acp-fold-btn"),
+		).toHaveAttribute("aria-expanded", "false");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("an image between paragraphs never folds; the control is right after the 1st and does not move", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const img = backend.addShared({
+			name: "menu.png",
+			mime: "image/png",
+			content: solidPng(64, 40, [60, 120, 200]),
+			author: "dev",
+			conversationId: CONV_IDS.backend,
+		});
+		fill(backend, 20, (i) =>
+			i === 20
+				? `Uno: el resumen.\n\nDos: el porqué.\n\n![la pantalla](shared:${img.id})\n\nTres: el cambio.\n\n\`\`\`ts\nconst x = 1;\n\`\`\``
+				: undefined,
+		);
+		const t = await open(app, page, CONV_IDS.backend, "Uno: el resumen.");
+		const last = t.locator(".acp-result", { hasText: "Uno: el resumen." });
+		const order = () =>
+			last
+				.locator(".chat-md")
+				.evaluate((md) =>
+					[...md.children]
+						.filter((c) => !(c as HTMLElement).hidden)
+						.map((c) =>
+							c.classList.contains("acp-fold-btn")
+								? "control"
+								: c.querySelector(".md-media, .md-strip")
+									? "imagen"
+									: c.classList.contains("chat-pre")
+										? "código"
+										: (c.textContent ?? "").split(":")[0],
+						),
+				);
+		const btn = last.locator(".acp-fold-btn");
+		await expect(btn).toHaveAccessibleName("Ver detalle (2 párrafos, código)");
+		expect(await order()).toEqual(["Uno", "control", "imagen"]);
+		await expect(last.locator(".md-media")).toBeVisible();
+		await readAt(page, t, "Uno: el resumen.", 40);
+		const y0 = (await btn.boundingBox())!.y;
+		await btn.click();
+		await expect(btn).toHaveText("Ocultar detalle ▴");
+		expect(await order()).toEqual(["Uno", "control", "Dos", "imagen", "Tres", "código"]);
+		expect(Math.abs((await btn.boundingBox())!.y - y0), "the control's top").toBeLessThanOrEqual(1);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("closed from far down a long body, the control comes back into view", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const tall = `Resumen.\n\n${Array.from({ length: 30 }, (_, i) => `Párrafo ${i + 1} del detalle.`).join("\n\n")}`;
+		fill(backend, 20, (i) => (i === 20 ? tall : undefined));
+		const t = await open(app, page, CONV_IDS.backend, "Resumen.");
+		const last = t.locator(".acp-result", { hasText: "Párrafo 30" });
+		const btn = last.locator(".acp-fold-btn");
+		// From the keyboard: open, read down with the wheel, close with Space.
+		await btn.focus();
+		await page.keyboard.press("Enter");
+		await expect(btn).toHaveText("Ocultar detalle ▴");
+		await last.getByText("Párrafo 30 del detalle.").scrollIntoViewIfNeeded();
+		await expect(btn).not.toBeInViewport();
+		await expect(btn).toBeFocused();
+		await page.keyboard.press("Space");
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		await expect(btn).toBeInViewport();
+		expect(app.errors).toEqual([]);
+	});
+
+	test("folded text is `until-found`: the browser's find opens it, and the control says so", async ({
+		app,
+		backend,
+		page,
+	}, info) => {
+		test.skip(
+			info.project.name === "webkit",
+			"WebKit has no `hidden=until-found` (plain hidden there)",
+		);
+		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		const t = await open(app, page, CONV_IDS.backend, "Listo: los menús");
+		const last = t.locator(".acp-result", { hasText: "Listo: los menús" });
+		const hidden = last.locator(".acp-fold-rest", { hasText: "Cambié actionMenu." });
+		await expect(hidden).toHaveAttribute("hidden", "until-found");
+		await expect(hidden).toBeHidden();
+		// What Ctrl+F does on a match (Playwright cannot drive the find bar):
+		// the browser shows the block and fires `beforematch` on it.
+		await hidden.evaluate((el) => {
+			el.removeAttribute("hidden");
+			el.dispatchEvent(new Event("beforematch"));
+		});
+		const btn = last.locator(".acp-fold-btn");
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		await expect(last.getByText("Y el router no se toca.")).toBeVisible();
+		expect(app.errors).toEqual([]);
+	});
+
+	test("a reader at the end who opens the last answer is not moved, nor pulled by the next one", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		const t = await open(app, page, CONV_IDS.backend, "Listo: los menús");
+		await expect.poll(() => gap(t)).toBeLessThan(2);
+		const top = await rowTop(t, "Listo: los menús");
+		await t
+			.locator(".acp-result", { hasText: "Listo: los menús" })
+			.locator(".acp-fold-btn")
+			.click();
+		await expect(t.getByText("Cambié actionMenu.")).toBeVisible();
+		await stays(t, "Listo: los menús", top, "opened at the end");
+		inTopic(backend, { to_id: "dev", body: "@dev una más" });
+		await expect(t).toContainText("una más");
+		await frame(page);
+		await stays(t, "Listo: los menús", top, "news below while reading it");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("a link to the message and a search open it unfolded", async ({ app, backend, page }) => {
+		const { consult } = natural(backend);
+		await app.login("alice", `${topic(CONV_IDS.backend)}/m/${consult.id}`);
+		const row = page.locator(`${THREAD} > [data-ids~="${consult.id}"]`);
+		await expect(row).toBeInViewport();
+		await expect(row.getByText("El diff es chico.")).toBeVisible();
+		await expect(row.getByText("No toca el router.")).toBeVisible();
+		await expect(
+			row.locator(`[data-fold="b${consult.id}"] > .chat-md > .acp-fold-btn`),
+		).toHaveAttribute("aria-expanded", "true");
+		// What is searched for is seen: in the answer to the person's message.
+		const last = page.locator(`${THREAD} .acp-result`, { hasText: "Listo: los menús" });
+		await expect(last.getByText("Cambié actionMenu.")).toBeHidden();
+		if (app.mobile) {
+			await page.getByRole("button", { name: "Acciones de la conversación" }).click();
+			await page.getByRole("menuitem", { name: "Buscar en el tema" }).click();
+		} else await page.getByRole("button", { name: "Buscar en este tema" }).click();
+		const bar = page.getByRole("search");
+		await bar.getByRole("searchbox").fill("Cambié actionMenu");
+		await expect(bar.getByRole("status")).toHaveText("1 de 1");
+		await expect(last.getByText("Cambié actionMenu.")).toBeVisible();
+		await expect(last.getByText("Cambié actionMenu.")).toBeInViewport();
+		expect(app.errors).toEqual([]);
+	});
+
+	test("«Copiar texto» copies the whole message, folded or not; the person's too", async ({
+		app,
+		backend,
+		page,
+		context,
+	}) => {
+		test.skip(app.mobile, "the clipboard permission is the desktop project's");
+		await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		const t = await open(app, page, CONV_IDS.backend, "Listo: los menús");
+		const copyOf = async (row: Locator) => {
+			await row.hover();
+			await row.getByRole("button", { name: "Acciones del mensaje" }).click();
+			const items = page.getByRole("menuitem");
+			await expect(items.nth(0)).toHaveText("Copiar texto");
+			await expect(items.nth(1)).toHaveText("Copiar enlace");
+			await items.nth(0).click();
+			await expect(page.locator("#toast")).toContainText("Texto copiado.");
+			return page.evaluate(() => navigator.clipboard.readText());
+		};
+		const last = t.locator(".acp-result", { hasText: "Listo: los menús" });
+		expect(await copyOf(last)).toBe(ANSWER);
+		await expect(last.getByText("Cambié actionMenu.")).toBeHidden();
+		expect(await copyOf(t.locator(".acp-post", { hasText: "@dev pregunta 20" }))).toBe(
+			"@dev pregunta 20",
+		);
+		// A consult: its body and its answer, each whole.
+		const consult = inTopic(backend, {
+			from_id: "dev",
+			to_id: "arq",
+			state: "done",
+			body: "Le pido a @arq que revise.\n\nEl diff es chico.",
+			result_text: "Está bien.\n\nNo toca el router.",
+		});
+		const row = t.locator(`[data-ids~="${consult.id}"]`);
+		await expect(row).toContainText("Está bien.");
+		await row.hover();
+		await row.getByRole("button", { name: "Acciones del mensaje" }).click();
+		await expect(page.getByRole("menuitem")).toHaveText([
+			"Copiar texto",
+			"Copiar respuesta",
+			"Copiar enlace",
+			"Guardar",
+		]);
+		await page.getByRole("menuitem", { name: "Copiar respuesta" }).click();
+		await expect(page.locator("#toast")).toContainText("Texto copiado.");
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+			"Está bien.\n\nNo toca el router.",
+		);
 		expect(app.errors).toEqual([]);
 	});
 });

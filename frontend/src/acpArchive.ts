@@ -440,7 +440,7 @@ function revealPending(): void {
 	pendingReveal = null;
 	if (state?.feed === "not-found") return;
 	requestAnimationFrame(() => {
-		void thread.revealMessage(r.id, { result: r.result }).then((found) => {
+		void thread.revealMessage(r.id, { result: r.result, unfold: true }).then((found) => {
 			if (found === "earlier")
 				thread.showNotice(
 					`El mensaje #${r.id} está más atrás en el historial: «Cargar anteriores» sigue buscando.`,

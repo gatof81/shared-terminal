@@ -74,6 +74,7 @@ import {
 import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
 import { automationOf, ensureAutomation } from "./automationStore.js";
+import { foldBody, foldControl, measureFolds, setFold } from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import {
 	arrowIcon,
@@ -276,7 +277,11 @@ export class AcpThread {
 	private cursor: number | null = null;
 	private maxBytes = 256 * 1024;
 	private readonly activity = new Map<number, AcpActivity[]>();
+	/** Recipient rows opened to their last actions (#404), by message: this page only, never stored. */
+	private readonly openActs = new Set<number>();
 	private readonly openDetails = new Set<string>();
+	/** Agents' bodies opened past «Ver detalle» (#406): this visit only, never stored. */
+	private readonly unfolded = new Set<string>();
 	private agents = new Map<string, AcpAgentInfo>();
 	private readonly auth = new Map<string, boolean>();
 	private project: { id: string; name: string } | null = null;
@@ -624,6 +629,8 @@ export class AcpThread {
 				const wasHidden = this.box === 0;
 				this.box = t.clientHeight;
 				if (t.clientHeight === 0) return;
+				// A row re-wrapped (width, text size, a font): a single block may pass 4 lines now.
+				measureFolds(t);
 				// Shown again: the box was rebuilt, its scroll offset is not to be
 				// trusted: the reading place goes back (none: the end).
 				if (wasHidden && !this.placePending) this.restorePlace();
@@ -733,10 +740,12 @@ export class AcpThread {
 	 * meanwhile) — at most 3 pages per call, so one tap never loads an
 	 * unbounded history. "shown": in view; "earlier": still further back
 	 * after those pages; "missing": not in this chat, or the load stopped.
+	 * `unfold`: a message opened from elsewhere (a link, a search) is read
+	 * whole — its «Ver detalle» opened (#406).
 	 */
 	async revealMessage(
 		id: number,
-		opts: { result?: boolean; around?: boolean; top?: number } = {},
+		opts: { result?: boolean; around?: boolean; top?: number; unfold?: boolean } = {},
 	): Promise<"shown" | "earlier" | "missing"> {
 		const gen = this.gen;
 		try {
@@ -749,6 +758,7 @@ export class AcpThread {
 						? this.threadEl.querySelector<HTMLElement>(`:scope > [data-result="${id}"]`)
 						: null) ?? this.threadEl.querySelector<HTMLElement>(`[data-ids~="${id}"]`);
 				if (row) {
+					if (opts.unfold) this.unfold(id);
 					this.goToRow(row, undefined, opts.top);
 					return "shown";
 				}
@@ -894,6 +904,7 @@ export class AcpThread {
 			this.saving.clear();
 			this.activity.clear();
 			this.openDetails.clear();
+			this.unfolded.clear();
 			this.questions.clear();
 			this.cards.clear();
 			this.agents.clear();
@@ -958,8 +969,14 @@ export class AcpThread {
 
 	/** The latest activity this page saw for message `id` (tool and detail), if any. */
 	lastActivity(id: number): string | null {
-		const last = activityRows(this.activity.get(id) ?? []).at(-1);
-		return last ? `${last.label || "herramienta"}${last.detail ? ` ${last.detail}` : ""}` : null;
+		return this.lastActs(id, 1)[0] ?? null;
+	}
+
+	/** The last `n` actions this page saw for message `id`, oldest first. */
+	private lastActs(id: number, n: number): string[] {
+		return activityRows(this.activity.get(id) ?? [], n).map(
+			(a) => `${a.label || "herramienta"}${a.detail ? ` ${a.detail}` : ""}`,
+		);
 	}
 
 	/** An agent's row as a write just answered it (e.g. its project changed here). */
@@ -1442,6 +1459,8 @@ export class AcpThread {
 			focused?.classList.contains("acp-msg-menu") && t.contains(focused)
 				? (focused.closest<HTMLElement>("[data-anchor]")?.dataset.anchor ?? null)
 				: null;
+		// A recipient's row is rebuilt with every event of its agent: its focus goes to the new one.
+		const actsRow = focused && t.contains(focused) ? (focused.dataset.acts ?? null) : null;
 		const atBottom = this.atBottom;
 		const prevTop = t.scrollTop;
 		// A reader further up keeps the row they are looking at where it is,
@@ -1517,10 +1536,14 @@ export class AcpThread {
 			if (q.message_id === null && q.state === "open") nodes.push(this.questionEl(q));
 		if (this.hasLater) nodes.push(this.laterBtn);
 		syncChildren(t, nodes);
+		// Before the place is put back: a button that shows changes the height.
+		measureFolds(t);
 		this.paintSearchHit();
 		this.observeRows(nodes);
 		if (keepFocus?.isConnected) keepFocus.focus({ preventScroll: true });
 		if (menuRow !== null && document.activeElement !== focused) this.focusMenuOf(menuRow);
+		if (actsRow !== null && !focused?.isConnected)
+			t.querySelector<HTMLElement>(`[data-acts="${actsRow}"]`)?.focus({ preventScroll: true });
 		this.editing?.sync();
 		const end = atBottom || this.toBottom;
 		const placed = !end && keep !== null && this.putRow(keep);
@@ -1927,6 +1950,7 @@ export class AcpThread {
 				m.cancelled_at ?? null,
 				m.edited_at ?? null,
 				this.rowState(m),
+				this.openActs.has(m.id) ? this.lastActs(m.id, 3) : null,
 				this.messages.find((x) => x.recovery_of === m.id)?.result_text ? "r" : "",
 				[...this.questions.values()]
 					.filter((q) => q.message_id === m.id)
@@ -2039,6 +2063,11 @@ export class AcpThread {
 			const name = el("span", "acp-rs-name", `@${m.to_id}`);
 			// The name may end in «…» (#907 M1): whole in its tooltip.
 			name.title = `@${m.to_id}`;
+			if (st.kind === "running" || st.kind === "waiting" || st.kind === "login") {
+				li.append(avatarOf(m.to_id), name, this.actsToggle(m, state, st.label));
+				ul.append(li);
+				continue;
+			}
 			li.append(avatarOf(m.to_id), name, state);
 			if (st.kind === "done" && m.result_text) {
 				const ver = el("button", "acp-link", "ver");
@@ -2067,6 +2096,43 @@ export class AcpThread {
 		return ul;
 	}
 
+	/**
+	 * A recipient at work: one line whatever its activity says (the line
+	 * ends in «…»), so live events never change the thread's height — the
+	 * reader at its end saw everything jump on every tool call (#404). The
+	 * line is a button that opens the last 3 actions, their height reserved
+	 * from the start.
+	 */
+	private actsToggle(m: AcpMessage, state: HTMLElement, label: string): DocumentFragment {
+		const open = this.openActs.has(m.id);
+		const btn = el("button", "acp-rs-state acp-rs-toggle");
+		btn.type = "button";
+		btn.dataset.acts = String(m.id);
+		btn.setAttribute("aria-expanded", String(open));
+		btn.setAttribute("aria-label", `@${m.to_id}: ${label}`);
+		btn.title = label;
+		btn.append(...state.childNodes);
+		btn.addEventListener("click", () => {
+			if (this.openActs.has(m.id)) this.openActs.delete(m.id);
+			else this.openActs.add(m.id);
+			this.changed();
+		});
+		const out = document.createDocumentFragment();
+		out.append(btn);
+		if (open) {
+			const acts = el("ol", "acp-rs-acts");
+			acts.setAttribute("aria-label", `Últimas acciones de @${m.to_id}`);
+			const lines = this.lastActs(m.id, 3);
+			for (const text of lines.length ? lines : ["Sin acciones todavía"]) {
+				const li = el("li", "", text);
+				li.title = text;
+				acts.append(li);
+			}
+			out.append(acts);
+		}
+		return out;
+	}
+
 	/** «@a consulta a @b», its answer nested in it (`reply_to`). */
 	private consultEl(m: AcpMessage, key: string): HTMLElement {
 		const art = el("article", "acp-msg acp-consult acp-topic-consult");
@@ -2078,7 +2144,9 @@ export class AcpThread {
 		head.append(agentId(m.from_id), el("span", "acp-msg-to", `consulta a @${m.to_id}`));
 		head.append(...this.placeChips(m));
 		head.append(timeEl([m]), ...savedMark(this.savedOf([m])), ...this.menuBtn([m], key));
-		said.append(head, agentText(m.body));
+		// Cancelled, or failed with its note: read whole, it is short history (#406).
+		const stopped = isCancelled(m) || (m.state === "failed" && !!m.note);
+		said.append(head, stopped ? agentText(m.body) : this.agentFold(`b${m.id}`, agentText(m.body)));
 		if (m.result_text) {
 			const nested = el("div", "acp-nested acp-voice");
 			nested.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
@@ -2090,7 +2158,7 @@ export class AcpThread {
 				el("span", "acp-msg-to", "respondió"),
 				el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)),
 			);
-			nested.append(h, agentText(m.result_text));
+			nested.append(h, this.agentFold(`r${m.id}`, agentText(m.result_text)));
 			said.append(nested);
 		} else said.append(this.statusEl([m]));
 		art.append(said);
@@ -2258,7 +2326,7 @@ export class AcpThread {
 			el("span", "acp-msg-to", `→ @${m.to_id} · respuesta a #${m.reply_to}`),
 			el("span", "acp-msg-time", time(m.created_at)),
 		);
-		said.append(head, agentText(m.body));
+		said.append(head, this.agentFold(`b${m.id}`, agentText(m.body)));
 		art.append(said);
 		return art;
 	}
@@ -2281,7 +2349,7 @@ export class AcpThread {
 		);
 		const res = el("div", "acp-msg-result");
 		res.append(markdownBlock(m.result_text ?? ""));
-		said.append(head, res);
+		said.append(head, this.agentFold(`r${m.id}`, res));
 		art.append(said);
 		return art;
 	}
@@ -2405,9 +2473,27 @@ export class AcpThread {
 		const group = cancel.length > 1;
 		const target = ms[0]!;
 		const isSaved = this.savedOf(ms);
+		// The message's text whole, folded or not (#406): its Markdown as it
+		// came — an answer's result; a post's body.
+		// A consult: its body and its answer, each whole.
+		const texts = (
+			it.kind === "result"
+				? [{ id: "copy", label: "Copiar texto", text: target.result_text ?? "" }]
+				: consult
+					? [
+							{ id: "copy", label: "Copiar texto", text: target.body },
+							{ id: "copy-r", label: "Copiar respuesta", text: target.result_text ?? "" },
+						]
+					: [{ id: "copy", label: "Copiar texto", text: target.body }]
+		).filter((x) => x.text);
 		const common = topic
 			? [
-					{ id: "link", label: "Copiar enlace", sepBefore: cancel.length > 0 },
+					...texts.map((x, i) => ({
+						id: x.id,
+						label: x.label,
+						sepBefore: i === 0 && cancel.length > 0,
+					})),
+					{ id: "link", label: "Copiar enlace", sepBefore: !texts.length && cancel.length > 0 },
 					{
 						id: "save",
 						label: isSaved ? "Quitar de guardados" : "Guardar",
@@ -2445,7 +2531,9 @@ export class AcpThread {
 			},
 			onPick: (id) => {
 				if (gen !== this.gen) return;
-				if (id === "link" && topic) void this.copyLink(topic, target.id, btn);
+				const copy = texts.find((x) => x.id === id);
+				if (copy) void this.copyBody(copy.text, btn);
+				else if (id === "link" && topic) void this.copyLink(topic, target.id, btn);
 				else if (id === "save") void this.toggleSaved(target.id, !isSaved);
 				else if (id === "edit") this.openEditor(ms, key);
 				else if (id === "all") void this.cancel(cancel, true);
@@ -2457,6 +2545,11 @@ export class AcpThread {
 					);
 			},
 		});
+	}
+
+	private async copyBody(text: string, origin: HTMLElement): Promise<void> {
+		if (await copyText(text, origin)) showToast("Texto copiado.");
+		else showToast("No se pudo copiar", true);
 	}
 
 	/** «Copiar enlace»: the whole address of the message (#147). */
@@ -2757,6 +2850,60 @@ export class AcpThread {
 		for (const q of this.questions.values())
 			if (q.message_id === id && q.state === "open") return true;
 		return false;
+	}
+
+	/** An agent's body (consult, answer) folded past its first block (#406, chatFold.ts). */
+	private agentFold(key: string, box: HTMLElement): HTMLElement {
+		return foldBody(box, key, this.unfolded.has(key), (b, open, found) => {
+			// Opened by the browser's find: it scrolls to the match itself.
+			if (found) {
+				this.unfolded.add(key);
+				setFold(b, true);
+			} else this.foldToggled(b, open);
+		});
+	}
+
+	/**
+	 * «Ver detalle» / «Ocultar detalle» in place, without a jump (#406): the
+	 * body's top stays where it is — nothing above the message moves —, the
+	 * text grows or shrinks under it; closed with the control left out of
+	 * view (a long body read down), the control comes back into it. A reader
+	 * at the end who opens one is reading it now, no longer following the
+	 * end: the next answer must not pull it away.
+	 */
+	private foldToggled(box: HTMLElement, open: boolean): void {
+		const key = box.dataset.fold;
+		if (!key) return;
+		if (open) this.unfolded.add(key);
+		else this.unfolded.delete(key);
+		const t = this.threadEl;
+		const before = box.getBoundingClientRect().top;
+		// Before the change: the scroll handler would take the end's pin back.
+		this.atBottom = false;
+		this.held = null;
+		setFold(box, open);
+		t.scrollTop += box.getBoundingClientRect().top - before;
+		if (!open) foldControl(box)?.scrollIntoView({ block: "nearest" });
+		this.atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < END_SLACK;
+		if (this.atBottom) this.pinnedTop = t.scrollTop;
+		// Taken afresh, with the new geometry: the ResizeObserver's report of
+		// this row comes next frame and keeps this place (keepHeld).
+		this.holdPlace(!this.atBottom);
+		this.noteAnchor();
+		this.renderPill();
+	}
+
+	/**
+	 * Message `id`'s folded bodies opened (a link or a search led to it). In
+	 * the whole thread, not only the row gone to: a person's message and the
+	 * answer to it are two rows with the same id, and the match may be in either.
+	 */
+	private unfold(id: number): void {
+		for (const key of [`b${id}`, `r${id}`]) {
+			this.unfolded.add(key);
+			for (const box of this.threadEl.querySelectorAll<HTMLElement>(`[data-fold="${key}"]`))
+				setFold(box, true);
+		}
 	}
 
 	private collapsible(key: string, summary: string, content: HTMLElement): HTMLElement {

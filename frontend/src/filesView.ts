@@ -902,7 +902,33 @@ refreshBtn.append(fileIcon("refresh"));
 newBtn.addEventListener("click", () => actions.openNewMenu(newBtn));
 const moreBtn = document.getElementById("files-more-btn") as HTMLButtonElement;
 moreBtn.append(fileIcon("more"));
-moreBtn.addEventListener("click", () => actions.openHeaderMenu(moreBtn));
+moreBtn.addEventListener("click", () =>
+	actions.openHeaderMenu(moreBtn, refreshBtn.hidden ? () => void refresh() : null),
+);
+
+// A narrow phone at a big text size (#387): ↻ alone on a second row pushes
+// the file half a screen down; it goes into ⋯ instead. Only when hiding it
+// makes the bar one row — a bar wrapped earlier (desktop's «N sin guardar»)
+// keeps it. Re-measured on every size change of the bar (width, text size,
+// the drafts chip appearing), in the next frame: resizing the bar from its
+// own observer's callback is a «ResizeObserver loop» error. The pass that
+// follows ends where this one did, so the observer settles.
+const filesHeader = document.getElementById("files-header")!;
+const below = (a: HTMLElement, b: HTMLElement) =>
+	a.getBoundingClientRect().top >= b.getBoundingClientRect().bottom;
+let fitQueued = false;
+function fitHeader(): void {
+	fitQueued = false;
+	refreshBtn.hidden = false;
+	if (filesHeader.clientWidth === 0 || !below(refreshBtn, breadcrumbsEl)) return;
+	refreshBtn.hidden = true;
+	if (below(moreBtn, breadcrumbsEl)) refreshBtn.hidden = false;
+}
+new ResizeObserver(() => {
+	if (fitQueued) return;
+	fitQueued = true;
+	requestAnimationFrame(fitHeader);
+}).observe(filesHeader);
 
 /** Entries just uploaded: marked in the tree for 2 s. */
 const fresh = new Set<string>();
@@ -1059,9 +1085,16 @@ function previewHeader(
 	more?: HTMLElement,
 ): HTMLElement {
 	const header = el("div", "files-preview-header");
-	header.appendChild(
-		button("‹ Archivos", "files-btn files-mobile-only", routeBack, "Volver a la lista de archivos"),
+	const back = button(
+		"‹",
+		"files-btn files-mobile-only",
+		routeBack,
+		"Volver a la lista de archivos",
 	);
+	// The button is a flex box on a phone: its space goes in the word, kept with
+	// `pre`, or the flex item would drop it (editing hides the word, #387).
+	back.append(el("span", "files-back-word", " Archivos"));
+	header.appendChild(back);
 	const title = el("div", "files-preview-title");
 	title.appendChild(el("span", "files-preview-name", name));
 	if (meta) title.appendChild(el("span", "files-preview-meta", meta));
