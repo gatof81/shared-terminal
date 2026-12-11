@@ -454,3 +454,133 @@ test.describe("a new repo cancels the open waits everywhere", () => {
 		expect(taskReads(backend)).toBe(before);
 	});
 });
+
+// #337 (@designer #7200): an open wait says how long it waits and when it
+// expires; «Detalle ▾» opens in place what the row does not say.
+test.describe("Ajustes › Esperas: time and detail (#337)", () => {
+	const iso = (sec: number) =>
+		new Date(Date.parse("2026-10-31T10:00:00Z") + sec * 1000).toISOString();
+
+	function detailWaits(backend: MockBackend): void {
+		withWaits(backend);
+		const w = (id: number) => backend.waits.find((x) => x.id === id)!;
+		Object.assign(w(4), { total: 7, passed: 4, failed: 1, skipped: 2 });
+		Object.assign(w(5), {
+			expiresAt: iso(3600),
+			readError: `GraphQL: ${"Resource not accessible by integration. ".repeat(12)}`,
+		});
+		backend.waits.push({
+			...w(2),
+			id: 6,
+			ref: "420",
+			outcome: "success",
+			failed: 0,
+			total: null,
+			delivery: "held",
+			deliveryNote: null,
+			heldReason: "no-recipient",
+			heldDetail: "agent-left",
+			closedAt: iso(1500),
+		} as (typeof backend.waits)[number]);
+	}
+
+	test("the row: since when and when it expires, the warn tone under an hour; the detail, open and closed", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		detailWaits(backend);
+		await app.login("alice", SETTINGS);
+		const s = section(page);
+		const checks = s.locator('.pset-wait[data-wait="4"]').first();
+		const merge = s.locator('.pset-wait[data-wait="5"]').first();
+		await expect(checks.locator(".pset-wait-sub")).toHaveText(
+			"@dev · tarea #21 · ⎇ oauth-callback · desde hace 7 min · vence mañana 10:10",
+		);
+		const due = merge.locator(".pset-wait-due");
+		await expect(due).toHaveText("vence 11:00");
+		expect(await due.evaluate((e) => getComputedStyle(e).color)).toBe("rgb(227, 179, 65)");
+		await expect(checks.locator(".pset-wait-due")).not.toHaveClass(/tone-warn/);
+		// Closed by default; a button with aria-expanded and aria-controls.
+		const btn = checks.getByRole("button", { name: "Detalle" });
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		const dl = checks.locator(".pset-wait-detail");
+		await expect(dl).toBeHidden();
+		expect(await btn.getAttribute("aria-controls")).toBe(await dl.getAttribute("id"));
+		if ((page.viewportSize()?.width ?? 0) <= 768)
+			expect((await btn.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+		await btn.click();
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		await expect(btn).toHaveText("Ocultar detalle ▴");
+		await expect(dl.locator("dt")).toHaveText(["Commit", "Desde", "Vence", "Checks"]);
+		await expect(dl.locator("dd")).toHaveText([
+			"aaaaaaa → eeeeeee (sigue al último commit)",
+			"31 oct, 10:23",
+			"1 nov, 10:10",
+			"pasaron 4 · fallaron 1 · salteados 2 (de 7)",
+		]);
+		await expect(dl.locator("dd a").first()).toHaveAttribute(
+			"href",
+			`https://github.com/gatof81/shared-terminal/commit/${"a".repeat(40)}`,
+		);
+		// Redrawn with new data, it stays open.
+		const four = backend.waits.find((x) => x.id === 4)!;
+		Object.assign(four, { passed: 5, failed: 0 });
+		backend.pushWait(four);
+		const redrawn = s.locator('.pset-wait[data-wait="4"] .pset-wait-detail').first();
+		await expect(redrawn.locator("dd").last()).toHaveText("pasaron 5 · salteados 2 (de 7)");
+		await expect(redrawn).toBeVisible();
+		// An unknown answer from GitHub: raw, in mono, cut at 300.
+		await merge.getByRole("button", { name: "Detalle" }).click();
+		const raw = merge.locator(".pset-wait-detail dd").last();
+		await expect(merge.locator(".pset-wait-detail dt").last()).toHaveText("Respuesta de GitHub");
+		expect((await raw.textContent())?.length).toBe(301);
+		// The record: «Cerró» in place of «Vence», no «desde hace» in the row; the held one's delivery.
+		const held = s.locator('.pset-wait[data-wait="6"]').first();
+		await expect(held).not.toContainText("desde hace");
+		await held.getByRole("button", { name: "Detalle" }).click();
+		await expect(held.locator(".pset-wait-detail dt")).toHaveText([
+			"Commit",
+			"Desde",
+			"Cerró",
+			"Entrega",
+		]);
+		await expect(held.locator(".pset-wait-detail dd").last()).toHaveText(
+			"@dev ya no está en el proyecto.",
+		);
+		await held.getByRole("button", { name: "Ocultar detalle" }).click();
+		await expect(held.locator(".pset-wait-detail")).toBeHidden();
+		expect(app.errors).toEqual([]);
+	});
+
+	test("a phone at 360 px with «Muy grande»: each label over its value, nothing overflows", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip((page.viewportSize()?.width ?? 0) > 768, "the phone's layout");
+		await page.setViewportSize({ width: 360, height: 844 });
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "xlarge"));
+		detailWaits(backend);
+		await app.login("alice", SETTINGS);
+		const s = section(page);
+		for (const id of [4, 5, 6]) {
+			const row = s.locator(`.pset-wait[data-wait="${id}"]`).first();
+			await row.getByRole("button", { name: "Detalle" }).click();
+		}
+		const dl = s.locator('.pset-wait[data-wait="4"] .pset-wait-detail').first();
+		const [dt, dd] = await Promise.all([
+			dl.locator("dt").first().boundingBox(),
+			dl.locator("dd").first().boundingBox(),
+		]);
+		expect(dd!.y).toBeGreaterThanOrEqual(dt!.y + dt!.height - 1);
+		expect(
+			await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+			),
+		).toBeLessThanOrEqual(0);
+		const scroll = page.locator(".pset-scroll");
+		expect(await scroll.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+		expect(app.errors).toEqual([]);
+	});
+});

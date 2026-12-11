@@ -37,10 +37,14 @@ import { button, el, stateBox, syncChildren } from "./ui.js";
 import { openWaitMenu } from "./waitActions.js";
 import {
 	clock,
+	type DetailField,
+	dueText,
 	readLine,
 	repoProblem,
+	sinceText,
 	upsertWait,
 	type WaitProject,
+	waitDetail,
 	waitOutcome,
 	waitState,
 	waitWhat,
@@ -661,10 +665,32 @@ function renderDeploy(p: AutomationPage): void {
 
 /** Rows kept while what they show does not change (focus on their buttons survives). */
 const rowEls = new Map<string, { sig: string; li: HTMLLIElement }>();
+/**
+ * The rows whose «Detalle» is open (#337), by row key: kept apart from the
+ * row's signature, so a row redrawn with new data keeps it open; in memory
+ * only (a reload closes it).
+ */
+const detailOpen = new Set<string>();
 function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boolean): HTMLLIElement {
 	const s = waitState(w, words, nowMs);
-	const out = past ? waitOutcome(w, page?.repo ?? null) : null;
-	const sig = JSON.stringify([w.state, s, out, w.taskId, w.conversationId, w.context, w.closedAt]);
+	const repo = page?.repo ?? null;
+	const out = past ? waitOutcome(w, repo) : null;
+	// An open one says how long it waits and when it expires, last (a phone cuts there).
+	const since = past ? "" : sinceText(w, nowMs);
+	const due = past ? null : dueText(w, nowMs);
+	const detail = waitDetail(w, repo);
+	const sig = JSON.stringify([
+		w.state,
+		s,
+		out,
+		w.taskId,
+		w.conversationId,
+		w.context,
+		w.closedAt,
+		since,
+		due,
+		detail,
+	]);
 	const key = `${past ? "l" : "o"}${w.id}`;
 	const kept = rowEls.get(key);
 	if (kept?.sig === sig) return kept.li;
@@ -685,12 +711,18 @@ function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boole
 		main.append(el("span", "pset-wait-what", top.join(" · ")), el("span", "pset-wait-sub", ""));
 		(main.lastChild as HTMLElement).append(chip, w.taskId !== null ? ` · tarea #${w.taskId}` : "");
 	} else {
-		main.append(
-			el("span", "pset-wait-what", waitWhat(w)),
-			chip,
-			el("span", "pset-wait-sub pset-when", where.join(" · ")),
+		const sub = el(
+			"span",
+			"pset-wait-sub pset-when",
+			[...where, ...(since ? [since] : [])].join(" · "),
 		);
+		if (due) {
+			if (sub.textContent) sub.append(" · ");
+			sub.append(el("span", due.soon ? "pset-wait-due tone-warn" : "pset-wait-due", due.text));
+		}
+		main.append(el("span", "pset-wait-what", waitWhat(w)), chip, sub);
 	}
+	if (detail.length) main.append(...detailOf(key, detail));
 	li.append(main);
 	// [Tarea ›][⋯] move as one block (never the ⋯ alone on a row of its own).
 	const acts = el("span", "pset-acts");
@@ -709,6 +741,50 @@ function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boole
 	if (acts.childElementCount) li.append(acts);
 	rowEls.set(key, { sig, li });
 	return li;
+}
+
+/**
+ * «Detalle ▾» and what it opens in place (#337): a `dl`, label and value.
+ * A link-style control, as the chat's «Ver detalle».
+ */
+function detailOf(key: string, fields: DetailField[]): [HTMLButtonElement, HTMLElement] {
+	const id = `pset-wait-detail-${key}`;
+	const dl = el("dl", "pset-wait-detail");
+	dl.id = id;
+	for (const f of fields) {
+		const dd = el("dd");
+		for (const p of f.parts) {
+			const tag = p.href ? "a" : p.mono ? "code" : "span";
+			const part = el(tag, p.mono ? "pset-mono" : "", p.text);
+			if (part instanceof HTMLAnchorElement && p.href) {
+				part.href = p.href;
+				part.target = "_blank";
+				part.rel = "noopener noreferrer";
+			}
+			dd.append(part);
+		}
+		dl.append(el("dt", "", f.label), dd);
+	}
+	const btn = el("button", "acp-link pset-wait-btn");
+	btn.type = "button";
+	btn.setAttribute("aria-controls", id);
+	const paint = (open: boolean) => {
+		dl.hidden = !open;
+		btn.setAttribute("aria-expanded", String(open));
+		btn.replaceChildren(
+			open ? "Ocultar detalle" : "Detalle",
+			el("span", "acp-fold-mark", open ? " ▴" : " ▾"),
+		);
+		btn.lastElementChild?.setAttribute("aria-hidden", "true");
+	};
+	btn.addEventListener("click", () => {
+		const open = !detailOpen.has(key);
+		if (open) detailOpen.add(key);
+		else detailOpen.delete(key);
+		paint(open);
+	});
+	paint(detailOpen.has(key));
+	return [btn, dl];
 }
 
 /** «Tarea ›», else «Tema ›», else nothing: a link (CMP-2), the inbox's «Abrir tablero ›». */
