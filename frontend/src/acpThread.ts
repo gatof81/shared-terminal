@@ -276,6 +276,8 @@ export class AcpThread {
 	private cursor: number | null = null;
 	private maxBytes = 256 * 1024;
 	private readonly activity = new Map<number, AcpActivity[]>();
+	/** Recipient rows opened to their last actions (#404), by message: this page only, never stored. */
+	private readonly openActs = new Set<number>();
 	private readonly openDetails = new Set<string>();
 	private agents = new Map<string, AcpAgentInfo>();
 	private readonly auth = new Map<string, boolean>();
@@ -958,8 +960,14 @@ export class AcpThread {
 
 	/** The latest activity this page saw for message `id` (tool and detail), if any. */
 	lastActivity(id: number): string | null {
-		const last = activityRows(this.activity.get(id) ?? []).at(-1);
-		return last ? `${last.label || "herramienta"}${last.detail ? ` ${last.detail}` : ""}` : null;
+		return this.lastActs(id, 1)[0] ?? null;
+	}
+
+	/** The last `n` actions this page saw for message `id`, oldest first. */
+	private lastActs(id: number, n: number): string[] {
+		return activityRows(this.activity.get(id) ?? [], n).map(
+			(a) => `${a.label || "herramienta"}${a.detail ? ` ${a.detail}` : ""}`,
+		);
 	}
 
 	/** An agent's row as a write just answered it (e.g. its project changed here). */
@@ -1442,6 +1450,8 @@ export class AcpThread {
 			focused?.classList.contains("acp-msg-menu") && t.contains(focused)
 				? (focused.closest<HTMLElement>("[data-anchor]")?.dataset.anchor ?? null)
 				: null;
+		// A recipient's row is rebuilt with every event of its agent: its focus goes to the new one.
+		const actsRow = focused && t.contains(focused) ? (focused.dataset.acts ?? null) : null;
 		const atBottom = this.atBottom;
 		const prevTop = t.scrollTop;
 		// A reader further up keeps the row they are looking at where it is,
@@ -1521,6 +1531,8 @@ export class AcpThread {
 		this.observeRows(nodes);
 		if (keepFocus?.isConnected) keepFocus.focus({ preventScroll: true });
 		if (menuRow !== null && document.activeElement !== focused) this.focusMenuOf(menuRow);
+		if (actsRow !== null && !focused?.isConnected)
+			t.querySelector<HTMLElement>(`[data-acts="${actsRow}"]`)?.focus({ preventScroll: true });
 		this.editing?.sync();
 		const end = atBottom || this.toBottom;
 		const placed = !end && keep !== null && this.putRow(keep);
@@ -1927,6 +1939,7 @@ export class AcpThread {
 				m.cancelled_at ?? null,
 				m.edited_at ?? null,
 				this.rowState(m),
+				this.openActs.has(m.id) ? this.lastActs(m.id, 3) : null,
 				this.messages.find((x) => x.recovery_of === m.id)?.result_text ? "r" : "",
 				[...this.questions.values()]
 					.filter((q) => q.message_id === m.id)
@@ -2039,6 +2052,11 @@ export class AcpThread {
 			const name = el("span", "acp-rs-name", `@${m.to_id}`);
 			// The name may end in «…» (#907 M1): whole in its tooltip.
 			name.title = `@${m.to_id}`;
+			if (st.kind === "running" || st.kind === "waiting" || st.kind === "login") {
+				li.append(avatarOf(m.to_id), name, this.actsToggle(m, state, st.label));
+				ul.append(li);
+				continue;
+			}
 			li.append(avatarOf(m.to_id), name, state);
 			if (st.kind === "done" && m.result_text) {
 				const ver = el("button", "acp-link", "ver");
@@ -2065,6 +2083,43 @@ export class AcpThread {
 			ul.append(li);
 		}
 		return ul;
+	}
+
+	/**
+	 * A recipient at work: one line whatever its activity says (the line
+	 * ends in «…»), so live events never change the thread's height — the
+	 * reader at its end saw everything jump on every tool call (#404). The
+	 * line is a button that opens the last 3 actions, their height reserved
+	 * from the start.
+	 */
+	private actsToggle(m: AcpMessage, state: HTMLElement, label: string): DocumentFragment {
+		const open = this.openActs.has(m.id);
+		const btn = el("button", "acp-rs-state acp-rs-toggle");
+		btn.type = "button";
+		btn.dataset.acts = String(m.id);
+		btn.setAttribute("aria-expanded", String(open));
+		btn.setAttribute("aria-label", `@${m.to_id}: ${label}`);
+		btn.title = label;
+		btn.append(...state.childNodes);
+		btn.addEventListener("click", () => {
+			if (this.openActs.has(m.id)) this.openActs.delete(m.id);
+			else this.openActs.add(m.id);
+			this.changed();
+		});
+		const out = document.createDocumentFragment();
+		out.append(btn);
+		if (open) {
+			const acts = el("ol", "acp-rs-acts");
+			acts.setAttribute("aria-label", `Últimas acciones de @${m.to_id}`);
+			const lines = this.lastActs(m.id, 3);
+			for (const text of lines.length ? lines : ["Sin acciones todavía"]) {
+				const li = el("li", "", text);
+				li.title = text;
+				acts.append(li);
+			}
+			out.append(acts);
+		}
+		return out;
 	}
 
 	/** «@a consulta a @b», its answer nested in it (`reply_to`). */

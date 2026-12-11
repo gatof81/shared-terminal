@@ -475,6 +475,133 @@ test.describe("6 · scroll", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("live activity does not move a reader at the end: each recipient at work is one line, its last actions open at a fixed height (#404)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "large"));
+		fill(backend, 8);
+		const ms = ["dev", "arq"].map((to_id) =>
+			backend.addAcpMessage({
+				to_id,
+				body: "@dev @arq revisen el plan",
+				client_id: "k-404",
+				state: "running",
+				started_at: at(1795),
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(200),
+			}),
+		);
+		const t = await open(app, page, CONV_IDS.backend, "revisen el plan");
+		await expect.poll(() => gap(t)).toBeLessThan(4);
+		const post = t.locator(".acp-post", { hasText: "revisen el plan" });
+		const rows = post.locator(".acp-rs");
+		await expect(rows).toHaveCount(2);
+
+		let seq = 0;
+		const details = [
+			"a.ts",
+			"una/ruta/larga/que/crece/con/muchos/segmentos/para/que/ocupe/más/de/una/línea/en/un/teléfono.ts",
+			"npm test -- --run src/acpThread.test.ts src/acpModel.test.ts src/projectRail.test.ts",
+			"x",
+		];
+		const burst = async (n: number) => {
+			for (let i = 0; i < n; i++) {
+				const m = ms[i % 2]!;
+				seq++;
+				backend.pushAcp({
+					type: "activity",
+					agent: m.to_id,
+					events: [
+						{
+							seq,
+							at: "2026-10-31T10:29:59Z",
+							messageId: m.id,
+							kind: "tool",
+							toolCallId: `t${seq}`,
+							title: i % 3 ? "Read" : "Bash",
+							detail: details[seq % details.length],
+							status: "in_progress",
+						},
+					],
+				});
+				await page.waitForTimeout(120);
+				await frame(page);
+				samples.push(await geometry());
+			}
+		};
+		const geometry = () =>
+			t.evaluate((el) => {
+				const last = el.querySelector(".acp-post:last-of-type .acp-rs:last-child")!;
+				const bubble = el
+					.querySelector(".acp-post:last-of-type > .acp-out")!
+					.getBoundingClientRect();
+				return {
+					height: el.scrollHeight,
+					left: Math.round(bubble.left),
+					width: Math.round(bubble.width),
+					last: Math.round(last.getBoundingClientRect().top),
+					head: Math.round(
+						document.querySelector("#project-view .ps-topic-head")?.getBoundingClientRect()
+							.height ?? 0,
+					),
+				};
+			});
+		const samples: Awaited<ReturnType<typeof geometry>>[] = [];
+		const steady = (what: string) => {
+			const [first, ...rest] = samples;
+			for (const s of rest) {
+				expect(
+					Math.abs(s.height - first!.height),
+					`${what}: the thread's height`,
+				).toBeLessThanOrEqual(1);
+				expect(Math.abs(s.last - first!.last), `${what}: the last row`).toBeLessThanOrEqual(1);
+				expect(s.head, `${what}: the header`).toBe(first!.head);
+				expect(Math.abs(s.width - first!.width), `${what}: the bubble's width`).toBeLessThanOrEqual(
+					1,
+				);
+				expect(
+					Math.abs(s.left - first!.left),
+					`${what}: the bubble's left edge`,
+				).toBeLessThanOrEqual(1);
+			}
+			samples.length = 0;
+		};
+
+		await burst(2);
+		await expect(rows.first()).toContainText("trabajando ·");
+		samples.length = 0;
+		samples.push(await geometry());
+		await burst(12);
+		steady("closed");
+		for (const r of await rows.all())
+			expect(await r.evaluate((e) => Math.round(e.getBoundingClientRect().height))).toBe(20);
+
+		// Open: the last 3 actions, the 3 lines reserved; the full line in its name.
+		const toggle = rows.first().getByRole("button", { name: /^@dev: trabajando · / });
+		await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await toggle.focus();
+		await page.keyboard.press("Enter");
+		await expect(toggle).toHaveAttribute("aria-expanded", "true");
+		const acts = post.getByRole("list", { name: "Últimas acciones de @dev" });
+		await expect(acts.locator("li")).toHaveCount(3);
+		await expect
+			.poll(() => gap(t), "it opens at the end: the reader still follows")
+			.toBeLessThan(4);
+		samples.push(await geometry());
+		await burst(12);
+		steady("open");
+		await expect(toggle).toBeFocused();
+		expect(await acts.evaluate((e) => Math.round(e.getBoundingClientRect().height))).toBe(60);
+
+		await page.keyboard.press("Enter");
+		await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await expect(acts).toHaveCount(0);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("a scroll right after the topic opens is the reader's: it stays, and the button shows", async ({
 		app,
 		backend,
