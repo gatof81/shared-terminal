@@ -877,6 +877,8 @@ export class MockBackend {
 
 	/** What cancels and edits answer instead of doing it, by message id (one use each). */
 	pendingAnswers = new Map<number, { status: number; body: Record<string, unknown> }>();
+	/** A forced answer to the next requeue of a message (e.g. 409 work-not-active, #410). */
+	requeueAnswers = new Map<number, { status: number; body: Record<string, unknown> }>();
 	/** POST …/cancel and …/edit wait for this before anything (a slow answer). */
 	pendingGate: Promise<void> | null = null;
 	/** Every POST …/cancel and …/edit, in order. */
@@ -3660,6 +3662,12 @@ export class MockBackend {
 			}
 			if (m.state !== "uncertain") {
 				await json(409, { error: "not-uncertain", state: m.state });
+				return true;
+			}
+			const forced = verb[2] === "requeue" ? this.requeueAnswers.get(m.id) : undefined;
+			if (forced) {
+				this.requeueAnswers.delete(m.id);
+				await json(forced.status, forced.body);
 				return true;
 			}
 			this.reviewCalls.push({ id: m.id, verb: verb[2] as "review" | "requeue" });
