@@ -174,7 +174,7 @@ export type FoldRef = { kind: "task"; n: number } | { kind: "num"; n: number; ur
 // project's board has it; any other is GitHub's. No paths, no commands, no
 // commits (unlinked, they would only take room).
 const REF =
-	/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)\b|(?<![\p{L}\d])(?:PR|pull request|pull)\s*#(\d+)\b|(?<![\p{L}\d&#/])#(\d+)\b/giu;
+	/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)\b|(?<![\p{L}\d])(?:PR|pull request|pull)\s*#(\d+)\b|(?<![\p{L}\d&#/])#(\d+)\b/giu;
 
 /** The references of `text`, each once, in the order they appear. */
 export function foldRefs(text: string, isTask: (n: number) => boolean): FoldRef[] {

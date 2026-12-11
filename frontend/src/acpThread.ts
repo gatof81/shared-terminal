@@ -4432,7 +4432,13 @@ function typedBody(text: string): HTMLElement {
 	return box;
 }
 
-/** A link out (a new tab, no opener): the backend's URL, never one read from GitHub's text. */
+/**
+ * A link out (a new tab, no opener). `href` is built here — the backend's
+ * URL, or `https://github.com/<repo>/…` from the project's repo — or, for a
+ * folded message's reference (refChip, #418), a URL the REF pattern of
+ * chatFold matched: only `https://github.com/<owner>/<repo>/(pull|issues)/<n>`.
+ * Never another string read from GitHub's or an agent's text.
+ */
 function extLink(href: string, text: string, label: string): HTMLAnchorElement {
 	const a = el("a", "acp-link", text);
 	a.href = href;
