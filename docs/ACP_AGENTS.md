@@ -1322,7 +1322,7 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   absences) and verifies each file's sha256 against its name (docs/DEPLOYMENT.md → Backup & restore).
 - `st share <file> [--alt "text"]` prints the reference to write in the answer — `![text](shared:<id>)`
   for an image, `[name](shared:<id>)` otherwise; `st shared get <id> [dir]` downloads one (default
-  `/tmp/st-shared/<id>/`). The protocol text says so. Logs name a shared file by id and name only.
+  `/tmp/st-shared/<id>/`; a download there older than a week is removed by the next one). The protocol text says so. Logs name a shared file by id and name only.
 
 ## 5. Agent ↔ agent: the `st` CLI
 
@@ -1449,7 +1449,7 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
   has, so the log's `prompt` line carries the message's `created_at`: a log whose last one names another
   is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`. A log
   with a line that does not parse is `uncertain`: the line is never skipped.
-- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container; backend lines prefixed `[acp]`.
+- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container (a runner that starts with its log past 16 MiB keeps one previous copy, `.1`); backend lines prefixed `[acp]`. Per-message event logs (`workspace/.st/acp/log/m-<id>.ndjson`) untouched for 30 days are removed by slot 1 at start, except a message still `running` in any slot (its log decides how an interruption is judged).
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
