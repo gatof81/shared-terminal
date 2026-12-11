@@ -940,15 +940,16 @@ a.acp-ref {
 }
 /* «Para vos» (#419, @designer #7044): what the person should read — an
    answer to their message, a first-level delegation's answer, a «Para
-   @owner:» paragraph — carries a 3-px accent stripe and the label. Not by
+   @owner:» paragraph — carries a 3-px accent stripe and the label
+   (`.is-for-you`, a topic only: never in the Archive). Not by
    colour alone, no smaller text, and no size change: the stripe takes the
    place of the bubble's own left rule (same width). */
-.acp-in.acp-voice.acp-for-you {
+.acp-in.acp-voice.is-for-you {
 	border-left-color: var(--c-accent);
 }
 /* The nested answer's rule is 2 px: the third is drawn inside it, so the
    box keeps its size. */
-.acp-nested.acp-for-you {
+.acp-nested.is-for-you {
 	border-left-color: var(--c-accent);
 	box-shadow: inset 1px 0 0 var(--c-accent);
 }
@@ -974,6 +975,9 @@ a.acp-ref {
    the first paragraph. */
 .acp-fold > .chat-md > .acp-for-owner {
 	color: var(--c-text);
+}
+/* In a topic (not the Archive, where everything is the person's). */
+.acp-fold > .chat-md > .acp-for-owner.is-for-you {
 	background: var(--c-accent-bg);
 	border-left: 3px solid var(--c-accent);
 	padding: 4px 8px;

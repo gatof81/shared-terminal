@@ -1440,7 +1440,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		const sizes = await old.evaluate((e) => {
 			const r1 = e.getBoundingClientRect();
 			const plain = e.cloneNode(true) as HTMLElement;
-			plain.classList.remove("acp-for-you");
+			plain.classList.remove("acp-for-you", "is-for-you");
 			plain.querySelector(".acp-for-you-tag")?.remove();
 			const who = plain.querySelector(".acp-for-you-who");
 			who?.replaceWith(...(who ? [...who.childNodes] : []));

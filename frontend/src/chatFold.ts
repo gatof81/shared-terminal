@@ -63,7 +63,7 @@ export function forYouNew(row: HTMLElement, isNew: boolean): void {
  * nodes in order, and an element left empty goes too.
  */
 function markForOwner(p: HTMLElement): void {
-	p.classList.add("acp-for-owner");
+	p.classList.add("acp-for-owner", "is-for-you");
 	let left = FOR_OWNER.exec(p.textContent ?? "")?.[0].length ?? 0;
 	const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
 	const texts: Node[] = [];
@@ -126,6 +126,10 @@ export function foldBody(
 	key: string,
 	open: boolean,
 	onToggle: (box: HTMLElement, open: boolean, found?: boolean) => void,
+	// «Para vos» on the paragraph (#419): a topic's. In an Archive chat every
+	// answer is the person's and the mark would tell nothing apart: there it
+	// stays in view with its own words, unmarked.
+	mark = true,
 ): HTMLElement {
 	const md = box.querySelector<HTMLElement>(":scope > .chat-md");
 	// What the author marked for the person stays in view, with its own
@@ -136,7 +140,8 @@ export function foldBody(
 			!b.classList.contains("acp-for-owner") &&
 			FOR_OWNER.test(b.textContent ?? "")
 		)
-			markForOwner(b as HTMLElement);
+			if (mark) markForOwner(b as HTMLElement);
+			else b.classList.add("acp-for-owner");
 	const [head, ...after] = md ? [...md.children] : [];
 	const marked = after.filter((b) => b.classList.contains("acp-for-owner"));
 	if (head && marked.length) head.after(...marked);

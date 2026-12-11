@@ -710,6 +710,15 @@ export class AcpThread {
 		};
 	}
 
+	/**
+	 * «Para vos» (#419) only in a topic: in an Archive chat (an agent's
+	 * individual one included) every answer is the person's, and a mark on
+	 * all of them tells nothing apart (@designer, #1157).
+	 */
+	private get marksForYou(): boolean {
+		return this.source?.kind === "conversation";
+	}
+
 	/** An Archive chat: read only, nothing on it writes. */
 	private get readOnly(): boolean {
 		return this.source?.kind === "archive";
@@ -2177,20 +2186,25 @@ export class AcpThread {
 		if (m.result_text) {
 			// The answer to what the person asked, delegated: read whole (#418 b).
 			const forYou = fold && this.firstLevel(m);
+			const marked = forYou && this.marksForYou;
 			const nested = el(
 				"div",
-				forYou ? "acp-nested acp-voice acp-for-you" : "acp-nested acp-voice",
+				marked
+					? "acp-nested acp-voice acp-for-you is-for-you"
+					: forYou
+						? "acp-nested acp-voice acp-for-you"
+						: "acp-nested acp-voice",
 			);
 			nested.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
 			nested.dataset.answer = String(m.id);
 			const h = el("div", "acp-msg-head");
 			h.append(
 				el("span", "acp-nested-mark", "↳"),
-				forYou
+				marked
 					? forYouWho(agentId(m.to_id), el("span", "acp-msg-to", "respondió"))
 					: agentId(m.to_id),
 			);
-			if (!forYou) h.append(el("span", "acp-msg-to", "respondió"));
+			if (!marked) h.append(el("span", "acp-msg-to", "respondió"));
 			h.append(el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)));
 			nested.append(
 				h,
@@ -2382,8 +2396,11 @@ export class AcpThread {
 		nameArticle(art, `@${m.to_id}`, m.finished_at ?? m.created_at);
 		art.dataset.state = m.state;
 		// An agent's answer to the person's message: theirs to read (#419).
-		const forYou = m.from_id === "owner";
-		const said = el("div", forYou ? "acp-bubble acp-in acp-for-you" : "acp-bubble acp-in");
+		const forYou = m.from_id === "owner" && this.marksForYou;
+		const said = el(
+			"div",
+			forYou ? "acp-bubble acp-in acp-for-you is-for-you" : "acp-bubble acp-in",
+		);
 		agentVoice(said, m.to_id);
 		said.dataset.mid = String(m.id);
 		const head = el("div", "acp-msg-head");
@@ -2910,13 +2927,19 @@ export class AcpThread {
 
 	/** An agent's body (consult, answer) folded past its first block (#406, chatFold.ts). */
 	private agentFold(key: string, box: HTMLElement, m: AcpMessage, text: string): HTMLElement {
-		const body = foldBody(box, key, this.unfolded.has(key), (b, open, found) => {
-			// Opened by the browser's find: it scrolls to the match itself.
-			if (found) {
-				this.unfolded.add(key);
-				setFold(b, true);
-			} else this.foldToggled(b, open);
-		});
+		const body = foldBody(
+			box,
+			key,
+			this.unfolded.has(key),
+			(b, open, found) => {
+				// Opened by the browser's find: it scrolls to the match itself.
+				if (found) {
+					this.unfolded.add(key);
+					setFold(b, true);
+				} else this.foldToggled(b, open);
+			},
+			this.marksForYou,
+		);
 		// The tasks and numbers it names, in view (#418): only where there is a
 		// fold — a body read whole already shows them in its text.
 		const refs = body.querySelector(".acp-fold-rest") ? this.refsRow(text, m) : null;

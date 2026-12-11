@@ -63,6 +63,9 @@ test.describe("the Archive", () => {
 		await expect(thread.locator(".acp-post")).toHaveCount(3);
 		await expect(thread).not.toContainText("revisá el diseño");
 		await expect(thread.locator(".acp-result")).toContainText("OAuth con PKCE");
+		// Every answer here is the person's: no «Para vos», no stripe (#419, @designer #1157).
+		await expect(thread.locator(".acp-for-you-tag")).toHaveCount(0);
+		await expect(thread.locator(".is-for-you")).toHaveCount(0);
 		// No box, no chips: the strip says so, with «Continuar…».
 		await expect(page.locator(`${PAGE} .acp-chat-input`)).toBeHidden();
 		await expect(page.locator(`${PAGE} .acp-to-row`)).toBeHidden();
