@@ -643,6 +643,11 @@ async function main() {
 	const budgeted = await api("POST", "/api/acp/tasks", { projectId: pid, title: "Rondas", coordinator: ARQ, budgetLimit: 4 });
 	check("the person creates a goal with a budget of 4", budgeted.status === 201 && budgeted.body.budget?.limit === 4, JSON.stringify(budgeted.body?.budget));
 	const gid = budgeted.body.id;
+	// The rounds go to the goal itself, so they also spend its own task cap (ACP_TASK_BUDGET): block-b.sh
+	// runs the lab with 3 (for tasks-acceptance S11), which would cut round 4 as task-budget before
+	// the goal's 4. Raised past the 8 rounds, the goal's budget is what is tested, under any lab cap.
+	const goalCap = await api("POST", `/api/acp/tasks/${gid}/budget`, { add: 10, scope: "task" });
+	check("…its own task cap raised past the 8 rounds (the goal's budget is what cuts)", goalCap.status === 200, JSON.stringify(goalCap.body?.taskBudget));
 	const taskNow = async () => (await api("GET", `/api/acp/tasks/${gid}`)).body;
 	const settled = async (used) => {
 		const t = await taskNow();

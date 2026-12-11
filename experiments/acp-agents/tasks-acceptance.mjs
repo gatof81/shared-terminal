@@ -228,6 +228,23 @@ async function stBy(agent, args, extra = {}) {
 	const code = Number(/→ exit (\d+)/.exec(m?.result_text ?? "")?.[1] ?? -1);
 	return { m, code, text: m?.result_text ?? "" };
 }
+/**
+ * Since #295 an agent's credential writes a task only while a message of its session runs
+ * (otherwise `409 execution-ended`, before any other check): `fn` runs while each of `names`
+ * runs an `esperá` in the session the token was read from (no conversation, like `credencial`),
+ * and those runs are waited out after it. A run that was not running for the whole of `fn` is a
+ * FAIL: its writes would answer execution-ended and prove nothing about the rule under test.
+ */
+async function inRun(names, fn, secs = 15) {
+	const runs = await Promise.all(names.map((n) => send(n, `esperá ${secs}`)));
+	const running = async () => (await Promise.all(runs.map((r) => get(r.id)))).every((m) => m?.state === "running");
+	const started = await waitFor(running, 120_000, 300);
+	const result = await fn();
+	const held = started && (await running());
+	if (!held) check(`the writes of ${names.map((n) => `@${n}`).join(" ")} ran inside a run of theirs`, false, started ? `a run ended before the writes did (esperá ${secs})` : "no run started");
+	await Promise.all(runs.map((r) => waitMsg(r.id)));
+	return result;
+}
 
 // ── Statement counter (GET /api/admin/stats → db) ────────────────────────
 
@@ -488,8 +505,8 @@ async function main() {
 			console.log("── S7 concurrency");
 			const c = await mkTask({ parentId: G.id, title: "S7 carrera", assignee: DEV });
 			const v = c.version;
-			// Same version, the person and the coordinator, at once.
-			const [p, a] = await Promise.all([patch(c.id, { version: v, priority: "high" }), patch(c.id, { version: v, priority: "low" }, tok[ARQ])]);
+			// Same version, the person and the coordinator (inside a run of its own), at once.
+			const [p, a] = await inRun([ARQ], () => Promise.all([patch(c.id, { version: v, priority: "high" }), patch(c.id, { version: v, priority: "low" }, tok[ARQ])]));
 			const ok = [p, a].filter((r) => r.status === 200);
 			const stale = [p, a].find((r) => r.status === 409);
 			check("S7 two writes on one version: one 200, one 409 stale", ok.length === 1 && stale?.body?.error === "stale", `${p.status} ${a.status}`);
@@ -520,14 +537,14 @@ async function main() {
 			check("S8 @rev moved to project B", mv.status === 200 && mv.body?.projectId === PB, J(mv.body?.projectId));
 			const R = tok[REV];
 			const missing = 999_999_999;
-			const reads = {
+			const reads = await inRun([REV], async () => ({
 				show: await R("GET", `/tasks/${c.id}`),
 				showMissing: await R("GET", `/tasks/${missing}`),
 				patch: await R("PATCH", `/tasks/${c.id}`, { version: c.version, status: "doing" }),
 				patchMissing: await R("PATCH", `/tasks/${missing}`, { version: 1, status: "doing" }),
 				link: await R("POST", `/tasks/${c.id}/links`, { version: c.version, kind: "external", ref: "x" }),
 				child: await R("POST", "/tasks", { parentId: G.id, title: "x" }),
-			};
+			}));
 			check(
 				"S8 an agent of B reads/writes a task of A ⇒ 404, the same body as a missing one",
 				["show", "patch", "link", "child"].every((k) => reads[k].status === 404 && J(reads[k].body) === J(reads.showMissing.body)) && J(reads.patchMissing.body) === J(reads.show.body),
@@ -541,7 +558,7 @@ async function main() {
 			check("S8 …the task did not change", (await taskOf(c.id)).version === c.version);
 			const out = await api("PATCH", `/api/acp/agents/${REV}`, { projectId: null });
 			check("S8 @rev in no project", out.status === 200 && out.body?.projectId === null);
-			const np = [await R("GET", "/tasks"), await R("GET", `/tasks/${c.id}`), await R("POST", "/tasks", { title: "x" })];
+			const np = await inRun([REV], async () => [await R("GET", "/tasks"), await R("GET", `/tasks/${c.id}`), await R("POST", "/tasks", { title: "x" })]);
 			check("S8 an agent in no project ⇒ 409 no-project (board, show, create)", np.every((r) => r.status === 409 && r.body?.error === "no-project"), np.map((r) => `${r.status} ${r.body?.error}`).join(" | "));
 			const cliNp = await stBy(REV, "task list");
 			check("S8 …and `st task list` says so (exit 1, no-project)", cliNp.code === 1 && /no-project/.test(cliNp.text), short(cliNp.text, 200));
@@ -555,7 +572,8 @@ async function main() {
 			const self = await stBy(DEV, `task done ${a.id}`);
 			check("S9 the assignee's `st task done` ⇒ exit 1, 403 self-approval", self.code === 1 && /self-approval/.test(self.text), short(self.text, 200));
 			check("S9 …still not done", (await taskOf(a.id)).status !== "done");
-			const byRev = await patch(a.id, { version: (await taskOf(a.id)).version, status: "done" }, tok[REV]);
+			const av = (await taskOf(a.id)).version;
+			const byRev = await inRun([REV], () => patch(a.id, { version: av, status: "done" }, tok[REV]));
 			check("S9 the reviewer approves ⇒ 200, done by @rev", byRev.status === 200 && byRev.body?.status === "done" && byRev.body?.doneBy === REV, `${byRev.status} ${byRev.body?.doneBy ?? J(byRev.body)}`);
 			const ev = (await show(a.id)).body?.events?.filter((e) => e.kind === "approved") ?? [];
 			check("S9 …recorded as approved by @rev", ev.length === 1 && ev[0].actor === REV, short(ev));
@@ -565,24 +583,28 @@ async function main() {
 			check("S9 the person approves ⇒ 200, done by owner", byOwner.status === 200 && byOwner.body?.doneBy === "owner", `${byOwner.status} ${byOwner.body?.doneBy}`);
 
 			const c = await mkTask({ parentId: G.id, title: "S9 ex responsable", assignee: REV });
-			const re = await patch(c.id, { version: c.version, assignee: DEV, reviewer: REV }, tok[ARQ]);
+			const [re, exA, coord] = await inRun([ARQ, REV], async () => {
+				const re = await patch(c.id, { version: c.version, assignee: DEV, reviewer: REV }, tok[ARQ]);
+				const exA = await patch(c.id, { version: re.body?.version, status: "done" }, tok[REV]);
+				return [re, exA, await patch(c.id, { version: re.body?.version, status: "done" }, tok[ARQ])];
+			});
 			check("S9 the coordinator reassigns @rev's task to @dev, @rev reviews", re.status === 200 && re.body?.assignee === DEV && re.body?.reviewer === REV, `${re.status}`);
-			const exA = await patch(c.id, { version: re.body.version, status: "done" }, tok[REV]);
 			check("S9 an ex-assignee (now reviewer) cannot approve ⇒ 403 self-approval", exA.status === 403 && exA.body?.error === "self-approval", `${exA.status} ${J(exA.body)}`);
-			const coord = await patch(c.id, { version: re.body.version, status: "done" }, tok[ARQ]);
 			check("S9 the coordinator (never its assignee) approves ⇒ 200", coord.status === 200 && coord.body?.doneBy === ARQ, `${coord.status} ${coord.body?.doneBy ?? J(coord.body)}`);
 
 			// The goal itself: @rev was its assignee, now @dev is; neither coordinates it.
 			let gv = (await taskOf(G.id)).version;
 			for (const who of [REV, DEV]) gv = (await patch(G.id, { version: gv, assignee: who })).body.version;
-			const sa = await tok[REV]("POST", `/tasks/${G.id}/scope-approved`, { version: gv });
-			const sd = await tok[DEV]("POST", `/tasks/${G.id}/scope-approved`, { version: gv });
+			const [sa, sd, gdone] = await inRun([REV, DEV], async () => [
+				await tok[REV]("POST", `/tasks/${G.id}/scope-approved`, { version: gv }),
+				await tok[DEV]("POST", `/tasks/${G.id}/scope-approved`, { version: gv }),
+				await patch(G.id, { version: gv, status: "done" }, tok[REV]),
+			]);
 			check(
 				"S9 scope-approved: the goal's ex-assignee and its assignee ⇒ 403 not-coordinator",
 				sa.status === 403 && sa.body?.error === "not-coordinator" && sd.status === 403 && sd.body?.error === "not-coordinator",
 				`${sa.status} ${sa.body?.error} / ${sd.status} ${sd.body?.error}`,
 			);
-			const gdone = await patch(G.id, { version: gv, status: "done" }, tok[REV]);
 			check("S9 …nor `done` on the goal by its ex-assignee (403)", gdone.status === 403, `${gdone.status} ${gdone.body?.error}`);
 			ctx.s9 = [a.id, b.id, c.id];
 		}
@@ -653,7 +675,7 @@ async function main() {
 			check("S11 …the goal was not what cut it", !!cut && !(await taskOf(g.id)).budget.exhausted);
 			const told = await waitFor(async () => (await msgsOf(ARQ)).find((m) => m.to_id === ARQ && m.task_id === c.id && /task-budget/.test(m.result_text ?? "")));
 			check("S11 …@arq was told by st why nothing was sent (task-budget)", !!told, told && short(told.result_text));
-			const byAgent = await tok[ARQ]("POST", `/tasks/${c.id}/budget`, { add: 5 });
+			const byAgent = await inRun([ARQ], () => tok[ARQ]("POST", `/tasks/${c.id}/budget`, { add: 5 }));
 			check("S11 an agent cannot raise a budget ⇒ 403", byAgent.status === 403, `${byAgent.status} ${J(byAgent.body)}`);
 			const raise = await api("POST", `/api/acp/tasks/${c.id}/budget`, { add: 1 });
 			check("S11 the person raises the task's cap by 1", raise.status === 200 && raise.body?.taskBudget?.limit === limit + 1 && !raise.body.taskBudget.exhausted, short(raise.body?.taskBudget));
