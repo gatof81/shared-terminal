@@ -457,6 +457,17 @@ function checks(t: Thresholds): Check[] {
 				FROM tasks t WHERE t.requests_used > recorded`,
 			ref: (r) => `t:${r.id}`,
 		},
+		{
+			// Deleting an agent hands nothing over: its roots keep its name. The
+			// person can still act on them (and `handoff`); an agent cannot coordinate.
+			code: "root-coordinator-gone",
+			class: "info",
+			what: "open root whose coordinator agent no longer exists: no agent coordinates it until the person hands it over or closes it",
+			sql: `SELECT t.id, t.coordinator, t.project_id AS project FROM tasks t
+				WHERE t.parent_id IS NULL AND t.status <> 'done' AND t.coordinator IS NOT NULL
+					AND NOT EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = t.owner_user_id AND a.name = t.coordinator)`,
+			ref: (r) => `t:${r.id}`,
+		},
 	];
 }
 
