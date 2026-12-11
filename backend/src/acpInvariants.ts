@@ -488,7 +488,8 @@ function checks(t: Thresholds): Check[] {
 				UNION ALL
 				SELECT t.id, 'root', t.type, t.parent_id, NULL, t.root_id, up.top, t.project_id
 				FROM tasks t LEFT JOIN up ON up.id = t.id
-				WHERE up.top IS NULL OR t.root_id IS NOT up.top`,
+				-- A root may keep root_id NULL (read as its own id, as the baseline does).
+				WHERE up.top IS NULL OR COALESCE(t.root_id, t.id) != up.top`,
 			ref: (r) => `t:${r.id}`,
 		},
 	];

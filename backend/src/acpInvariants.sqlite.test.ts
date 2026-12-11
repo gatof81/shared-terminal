@@ -374,6 +374,12 @@ describe("ACP invariants", () => {
 		const task = mk(story, "task");
 		mk(task, "bug");
 		const other = mk(null, "epic");
+		// A root with root_id NULL (read as its own id) and one with root_id = id: both valid.
+		t.db.prepare("UPDATE tasks SET root_id = NULL WHERE id = ?").run(other);
+		expect(
+			(t.db.prepare("SELECT root_id FROM tasks WHERE id = ?").get(epic) as { root_id: number })
+				.root_id,
+		).toBe(epic);
 		expect(codes(run()).filter((c) => c.includes("task-rank"))).toEqual([]);
 		// What the rank triggers refuse, written with them out of the way (and back after).
 		const triggers = t.db
