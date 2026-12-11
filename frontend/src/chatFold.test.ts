@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { foldBody, foldLabel, foldRefs, forYouNew, setFold } from "./chatFold.js";
+import { foldBody, foldLabel, foldRefs, forYouNew, namesOwner, setFold } from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 
 function body(text: string): HTMLElement {
@@ -187,5 +187,13 @@ describe("foldRefs", () => {
 
 	it("no paths, anchors, entities or commits", () => {
 		expect(refs("Ver docs/API.md#12, &#35; y commit b93e7862.")).toEqual([]);
+	});
+});
+
+describe("namesOwner", () => {
+	it("a line that starts «Para @owner:», bold or not; never a mention in the middle", () => {
+		expect(namesOwner("Te aviso.\n\nPara @owner: va hoy.")).toBe(true);
+		expect(namesOwner("**Para @owner:** va hoy.")).toBe(true);
+		expect(namesOwner("Uno.\n\nLe dije Para @owner: algo.")).toBe(false);
 	});
 });

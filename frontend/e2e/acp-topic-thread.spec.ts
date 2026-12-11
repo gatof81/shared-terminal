@@ -72,6 +72,14 @@ async function stays(t: Locator, text: string, top: number, what: string): Promi
 	expect(await rowTop(t, text), what).toBeLessThanOrEqual(top + 1);
 }
 
+/** Opens every run between agents shown as one row (#442): the tests that read its messages. */
+async function openRuns(t: Locator): Promise<void> {
+	for (const btn of await t
+		.locator(':scope > .acp-group .acp-group-btn[aria-expanded="false"]')
+		.all())
+		await btn.click();
+}
+
 /**
  * `n` asks of the person to @dev in «Mejoras del backend», each answered;
  * `answer(i)` overrides an answer's text. All read: the topic opens at its end.
@@ -766,10 +774,14 @@ test("6b · «↑ Tu último mensaje»: only while it is 1.5 views above; a tap 
 		finished_at: at(101),
 	});
 	// After it, only agents talk: long enough to push it out of view.
+	// Delegations of a message of the person's not loaded (read whole, never
+	// in a run between agents, #442): they keep their height.
 	for (let i = 0; i < 14; i++)
 		backend.addAcpMessage({
 			from_id: "arq",
 			to_id: "dev",
+			depth: 1,
+			root_id: 99_999,
 			body: `Consulta ${i}.\n\nCon una segunda línea.\n\nY otra.`,
 			state: "done",
 			result_text: `Hecho ${i}.`,
@@ -888,10 +900,14 @@ test("6b · no «↑» in a topic where the person wrote nothing loaded", async 
 	backend,
 	page,
 }) => {
+	// Delegations of a message of the person's not loaded (read whole, never
+	// in a run between agents, #442): they keep their height.
 	for (let i = 0; i < 14; i++)
 		backend.addAcpMessage({
 			from_id: "arq",
 			to_id: "dev",
+			depth: 1,
+			root_id: 99_999,
 			body: `Consulta ${i}.\n\nCon una segunda línea.\n\nY otra.`,
 			state: "done",
 			result_text: `Hecho ${i}.`,
@@ -1195,6 +1211,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			27,
 		);
 		const t = await open(app, page, CONV_IDS.backend, "Te aviso");
+		await openRuns(t);
 		// The answer to the person: 5 paragraphs, whole, no «Ver detalle», no row.
 		const answer = t.locator(".acp-result", { hasText: "Cinco: la respuesta" });
 		await expect(answer.getByText("Tres.")).toBeVisible();
@@ -1561,6 +1578,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 	}) => {
 		const { consult, failed } = natural(backend);
 		const t = await open(app, page, CONV_IDS.backend, "Está bien");
+		await openRuns(t);
 		// The person's text, a short answer and a failed request with its note: whole.
 		const post = t.locator(".acp-post", { hasText: "primero esto" });
 		await expect(post).toContainText("Y por último lo otro.");
@@ -1833,6 +1851,203 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
 			"Está bien.\n\nNo toca el router.",
 		);
+		expect(app.errors).toEqual([]);
+	});
+});
+
+// ── 9 · runs between agents (#442) ───────────────────────────────────────
+
+test.describe("9 · a run of messages between agents reads as one row", () => {
+	test.beforeEach(({ page }) =>
+		page.addInitScript(() => localStorage.setItem("st:text-size", "large")),
+	);
+
+	const add = (backend: MockBackend, m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+		backend.addAcpMessage({
+			state: "done",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(sec),
+			finished_at: at(sec),
+			...m,
+		});
+	/** `n` finished requests between agents from `sec` on, each answered; `who` cycles. */
+	const traffic = (backend: MockBackend, sec: number, n: number) =>
+		Array.from({ length: n }, (_, i) => {
+			const [from, to] = [
+				["arq", "dev"],
+				["dev", "qa"],
+				["qa", "arq"],
+			][(sec + i) % 3]!;
+			return add(
+				backend,
+				{
+					from_id: from,
+					to_id: to,
+					body: `Pedido ${sec + i}: revisá el PR #${1100 + ((sec + i) % 4)}.\n\nEl detalle técnico.`,
+					result_text: `Hecho ${sec + i}.`,
+				},
+				sec + i,
+			);
+		});
+	const group = (t: Locator) => t.locator(":scope > .acp-group");
+
+	test("a run of 6 is one row: the count, who spoke, the union of what they name; 2 are not grouped", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		fill(backend, 3);
+		traffic(backend, 10, 6);
+		fill(backend, 1, undefined, CONV_IDS.backend, 20);
+		traffic(backend, 30, 2);
+		fill(backend, 2, undefined, CONV_IDS.backend, 40);
+		const t = await open(app, page);
+		await expect(group(t)).toHaveCount(1);
+		const row = group(t).first();
+		await expect(row.locator(".acp-group-count")).toHaveText("6 mensajes entre agentes");
+		await expect(row.locator(".acp-group-who")).toHaveText("@dev, @qa, @arq");
+		await expect(row.locator(".acp-refs > *")).toHaveText(["#1102", "#1103", "#1100", "#1101"]);
+		await expect(row.locator(".acp-group-card")).toHaveAttribute(
+			"aria-label",
+			"6 mensajes entre agentes, de @dev, @qa, @arq, referencias #1102, #1103, #1100, #1101",
+		);
+		const btn = row.getByRole("button", { name: "Ver los 6" });
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		// Its rows are in the thread, hidden; the run of 2 is not grouped.
+		await expect(t.locator(":scope > [data-group]")).toHaveCount(6);
+		await expect(t.getByText("Pedido 10:")).toBeHidden();
+		await expect(t.getByText("Pedido 30:")).toBeVisible();
+		await expect(t.getByText("Pedido 31:")).toBeVisible();
+		// The run takes one row's height: no gap left by its hidden rows.
+		const next = t.locator(":scope > *", { hasText: "@dev pregunta 20" }).first();
+		const gapPx = await next.evaluate((n, rowSel) => {
+			const r = n.parentElement!.querySelector(rowSel)!;
+			return Math.round(n.getBoundingClientRect().top - r.getBoundingClientRect().bottom);
+		}, ":scope > .acp-group");
+		expect(gapPx).toBe(18);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("what is the person's breaks a run and stays out: «Para @owner:», a question, an interruption, one at work, the news line", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		fill(backend, 2);
+		traffic(backend, 10, 3);
+		const owner = add(
+			backend,
+			{ from_id: "dev", to_id: "qa", notice: 1, body: "Te aviso.\n\nPara @owner: va hoy." },
+			13,
+		);
+		traffic(backend, 14, 3);
+		const [asking] = traffic(backend, 17, 1);
+		backend.acpQuestions = [
+			{ ...question(asking!.id, ["Sí", "No"]), agent: "dev", state: "answered" },
+		];
+		traffic(backend, 18, 3);
+		const lost = add(
+			backend,
+			{ from_id: "arq", to_id: "dev", body: "Se cortó.", state: "uncertain" },
+			21,
+		);
+		traffic(backend, 22, 3);
+		const busy = add(
+			backend,
+			{ from_id: "arq", to_id: "dev", body: "Trabajando.", state: "running", finished_at: null },
+			25,
+		);
+		traffic(backend, 26, 3);
+		traffic(backend, 1600, 3);
+		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = at(1000);
+		const t = await open(app, page, CONV_IDS.backend, "Hecho 1602.");
+		await expect(group(t)).toHaveCount(6);
+		for (const m of [owner, asking!, lost, busy])
+			await expect(t.locator(`:scope > [data-ids~="${m.id}"]`)).not.toHaveAttribute(
+				"data-group",
+				/.*/,
+			);
+		// The news line is between two runs, never inside one.
+		const order = await t.evaluate((el) =>
+			[...el.children]
+				.filter((c) => !(c as HTMLElement).hidden)
+				.map((c) =>
+					c.classList.contains("acp-divider")
+						? "line"
+						: c.classList.contains("acp-group")
+							? "run"
+							: "row",
+				),
+		);
+		const line = order.indexOf("line");
+		expect(order.slice(line - 1, line + 2)).toEqual(["run", "line", "run"]);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("opening and closing keeps the row in place; from the keyboard, Enter and Space; a link opens it", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		fill(backend, 3);
+		const [first] = traffic(backend, 10, 6);
+		fill(backend, 12, undefined, CONV_IDS.backend, 20);
+		const t = await open(app, page);
+		const row = group(t).first();
+		await readAt(page, t, "6 mensajes entre agentes", 120);
+		const top = await rowTop(t, "6 mensajes entre agentes");
+		const btn = row.locator(".acp-group-btn");
+		await btn.click();
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		await expect(btn).toHaveText("Ocultar ▴");
+		await expect(t.getByText("Pedido 10:")).toBeVisible();
+		// Each one as today: its first paragraph, the rest behind «Ver detalle».
+		await expect(t.getByText("El detalle técnico.").first()).toBeHidden();
+		await stays(t, "6 mensajes entre agentes", top, "opened");
+		await btn.click();
+		await expect(t.getByText("Pedido 10:")).toBeHidden();
+		await stays(t, "6 mensajes entre agentes", top, "closed");
+		// The keyboard reaches it; Enter and Space.
+		await btn.focus();
+		await page.keyboard.press("Enter");
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		await page.keyboard.press("Space");
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		await expect(btn).toBeFocused();
+		// A link to a message inside a closed run opens the run and goes there.
+		await page.goto(`/${topic(CONV_IDS.backend)}/m/${first!.id}`);
+		const target = t.locator(`:scope > [data-ids~="${first!.id}"]`);
+		await expect(target).toBeVisible();
+		await expect(target).toBeInViewport();
+		await expect(group(t).first().locator(".acp-group-btn")).toHaveAttribute(
+			"aria-expanded",
+			"true",
+		);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("phone, 360 px with «Muy grande»: the whole row is the control, 44 px at least, nothing overflows", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(!app.mobile, "phone");
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "xlarge"));
+		await page.setViewportSize({ width: 360, height: 740 });
+		fill(backend, 3);
+		traffic(backend, 10, 6);
+		fill(backend, 2, undefined, CONV_IDS.backend, 20);
+		const t = await open(app, page);
+		const card = group(t).first().locator(".acp-group-card");
+		await card.scrollIntoViewIfNeeded();
+		expectMinPx((await card.boundingBox())?.height, 44, "the run's row, a 44-px target");
+		await card.locator(".acp-group-count").tap();
+		await expect(card.locator(".acp-group-btn")).toHaveAttribute("aria-expanded", "true");
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+			360,
+		);
+		expect(await t.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 		expect(app.errors).toEqual([]);
 	});
 });

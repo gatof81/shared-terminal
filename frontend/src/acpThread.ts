@@ -81,7 +81,9 @@ import {
 	foldRefs,
 	forYouNew,
 	forYouTag,
+	hide as hideRow,
 	measureFolds,
+	namesOwner,
 	setFold,
 } from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
@@ -291,6 +293,16 @@ export class AcpThread {
 	private readonly openDetails = new Set<string>();
 	/** Agents' bodies opened past «Ver detalle» (#406): this visit only, never stored. */
 	private readonly unfolded = new Set<string>();
+	/**
+	 * Runs of finished messages between agents shown as one row (#442): the
+	 * runs the person opened (by the run's key, its first row's), and each
+	 * run's row, kept while it is shown (its control keeps the focus).
+	 */
+	private readonly openGroups = new Set<string>();
+	private readonly groups = new Map<
+		string,
+		{ sig: string; el: HTMLElement; btn: HTMLButtonElement }
+	>();
 	private agents = new Map<string, AcpAgentInfo>();
 	private readonly auth = new Map<string, boolean>();
 	private project: { id: string; name: string } | null = null;
@@ -632,6 +644,12 @@ export class AcpThread {
 		// after the render that placed it (a font that finishes loading
 		// re-wraps its text) with no scroll and no box change, and a reader
 		// pinned to the end was left that many pixels short of it, for good.
+		// The browser's find reached a row of a closed run: the run opens (#442).
+		this.threadEl.addEventListener("beforematch", (e) => {
+			const row = (e.target as HTMLElement).closest<HTMLElement>("[data-group]");
+			const run = row?.parentElement === this.threadEl ? row.dataset.group : undefined;
+			if (run !== undefined && !this.openGroups.has(run)) this.toggleGroup(run, true);
+		});
 		if (typeof ResizeObserver !== "undefined") {
 			this.resizeObs = new ResizeObserver(() => {
 				const t = this.threadEl;
@@ -778,6 +796,12 @@ export class AcpThread {
 					(opts.result
 						? this.threadEl.querySelector<HTMLElement>(`:scope > [data-result="${id}"]`)
 						: null) ?? this.threadEl.querySelector<HTMLElement>(`[data-ids~="${id}"]`);
+				// In a run shown as one row: opened, then gone to.
+				const run = row?.dataset.group;
+				if (row && run !== undefined && row.hidden) {
+					this.openGroups.add(run);
+					continue;
+				}
 				if (row) {
 					if (opts.unfold) this.unfold(id);
 					this.goToRow(row, undefined, opts.top);
@@ -926,6 +950,7 @@ export class AcpThread {
 			this.activity.clear();
 			this.openDetails.clear();
 			this.unfolded.clear();
+			this.openGroups.clear();
 			this.questions.clear();
 			this.cards.clear();
 			this.agents.clear();
@@ -1525,7 +1550,12 @@ export class AcpThread {
 				isUnread(it.message, this.dividerAt ?? null),
 			result: it.kind === "result" ? it.message.id : null,
 		}));
-		for (const row of rows) {
+		// Where the news line goes (a run never crosses it), and the runs.
+		const newsAt = this.dividerAt === undefined ? -1 : rows.findIndex((r) => r.news);
+		const runs = this.marksForYou ? this.runsOf(timeline, newsAt) : new Map<number, number>();
+		const usedGroups = new Set<string>();
+		let group: { key: string; end: number } | null = null;
+		for (const [i, row] of rows.entries()) {
 			const { key, ms } = row;
 			const sig = row.sig();
 			let cached = this.items.get(key);
@@ -1546,8 +1576,25 @@ export class AcpThread {
 			}
 			// «Para vos · nuevo» past the news line; it goes with the line (#419).
 			forYouNew(cached.el, afterDivider);
+			const end = runs.get(i);
+			if (end !== undefined) {
+				group = { key: `group:${key}`, end };
+				usedGroups.add(group.key);
+				nodes.push(this.groupRow(group.key, timeline.slice(i, end)));
+			}
+			if (group && i < group.end) {
+				cached.el.dataset.group = group.key;
+				cached.el.id = `acp-in-${key.replace(":", "-")}`;
+				hideRow(cached.el, !this.openGroups.has(group.key));
+			} else if (cached.el.dataset.group !== undefined) {
+				delete cached.el.dataset.group;
+				cached.el.removeAttribute("id");
+				hideRow(cached.el, false);
+			}
+			if (group && i + 1 >= group.end) group = null;
 			nodes.push(cached.el);
 		}
+		for (const key of [...this.groups.keys()]) if (!usedGroups.has(key)) this.groups.delete(key);
 		for (const key of [...this.items.keys()])
 			if (!used.has(key)) {
 				this.items.delete(key);
@@ -1823,12 +1870,12 @@ export class AcpThread {
 		if (on && !fresh && this.held && Math.abs(t.scrollTop - this.held.top) < 1) return;
 		this.held = null;
 		if (!on || t.clientHeight === 0) return;
-		const hit = firstRowInView(t, (c) => c.dataset.anchor !== undefined);
+		const hit = firstRowInView(t, isPlace);
 		if (!hit) return;
 		let row: Element | null = hit.row;
 		if (hit.offset < 0)
 			for (let n = row.nextElementSibling; n; n = n.nextElementSibling)
-				if ((n as HTMLElement).dataset.anchor !== undefined) {
+				if (isPlace(n as HTMLElement)) {
 					row = n;
 					break;
 				}
@@ -1856,7 +1903,7 @@ export class AcpThread {
 	private rowInView(): ReadingPlace | null {
 		const t = this.threadEl;
 		if (t.clientHeight === 0) return null;
-		const hit = firstRowInView(t, (c) => c.dataset.anchor !== undefined);
+		const hit = firstRowInView(t, isPlace);
 		return hit ? { anchor: hit.row.dataset.anchor!, offset: hit.offset } : null;
 	}
 
@@ -2949,6 +2996,154 @@ export class AcpThread {
 	}
 
 	/**
+	 * Which runs of the timeline show as one row (#442): from index to the
+	 * index past it. A run is 3 or more items in a row that the person need
+	 * not read one by one — finished messages between agents with nothing of
+	 * theirs (groupable) — and never crosses the news line (`newsAt`).
+	 */
+	private runsOf(items: readonly TopicItem[], newsAt: number): Map<number, number> {
+		const runs = new Map<number, number>();
+		let start = -1;
+		for (let i = 0; i <= items.length; i++) {
+			const ok = i < items.length && this.groupable(items[i]!);
+			if (!ok || i === newsAt) {
+				if (start >= 0 && i - start >= RUN_MIN) runs.set(start, i);
+				start = -1;
+			}
+			if (ok && start < 0) start = i;
+		}
+		return runs;
+	}
+
+	/**
+	 * A finished message between agents with nothing for the person: no «Para
+	 * vos» (a first-level delegation's answer), no «Para @owner:», no
+	 * question, no interruption, no wait. Anything else breaks a run.
+	 */
+	private groupable(it: TopicItem): boolean {
+		if (it.kind !== "consult" && it.kind !== "reply") return false;
+		const m = it.message;
+		if (!betweenAgents(m) || (m.state !== "done" && m.state !== "failed") || m.wait_id)
+			return false;
+		if (it.kind === "consult" ? !!m.result_text && this.firstLevel(m) : this.firstLevelOf(m))
+			return false;
+		if (namesOwner(m.body) || namesOwner(m.result_text ?? "")) return false;
+		for (const q of this.questions.values()) if (q.message_id === m.id) return false;
+		return true;
+	}
+
+	/**
+	 * A run's row: «6 mensajes entre agentes», who spoke, the time of the
+	 * last; under it the union of what they name (refChip); «Ver los 6 ▾».
+	 * Kept while the run is shown: what it says is redrawn in place, so its
+	 * control keeps the focus when the run grows live.
+	 */
+	private groupRow(key: string, items: readonly TopicItem[]): HTMLElement {
+		const ms = items.map((it) =>
+			it.kind === "consult" || it.kind === "reply" ? it.message : null,
+		);
+		const msgs = ms.filter((m): m is AcpMessage => m !== null);
+		const names: string[] = [];
+		for (const m of msgs)
+			for (const n of m.result_text ? [m.from_id, m.to_id] : [m.from_id])
+				if (!names.includes(n)) names.push(n);
+		const isTask = (n: number) => this.taskOf(n) !== null;
+		const seen = new Set<string>();
+		const refs: FoldRef[] = [];
+		for (const m of msgs)
+			for (const r of foldRefs(`${m.body}\n${m.result_text ?? ""}`, isTask))
+				if (!seen.has(`${r.kind}:${r.n}`)) {
+					seen.add(`${r.kind}:${r.n}`);
+					refs.push(r);
+				}
+		const last = msgs.at(-1);
+		const when = last ? (last.finished_at ?? last.created_at) : "";
+		const sig = JSON.stringify([items.map((it) => it.key), names, refs, when]);
+		let g = this.groups.get(key);
+		if (!g) {
+			const art = el("article", "acp-msg acp-group");
+			// A reading place like any row: a reader stopped on a closed run comes back to it.
+			art.dataset.anchor = key;
+			const card = el("div", "acp-bubble acp-in acp-voice acp-between acp-group-card");
+			card.setAttribute("role", "group");
+			const btn = el("button", "acp-link acp-group-btn");
+			btn.type = "button";
+			btn.addEventListener("click", () => this.toggleGroup(key, !this.openGroups.has(key)));
+			// On a phone the whole row is the control's target (its links aside).
+			card.addEventListener("click", (e) => {
+				if ((e.target as HTMLElement).closest("a, button")) return;
+				if (matchMedia("(pointer: coarse)").matches) btn.click();
+			});
+			art.append(card);
+			g = { sig: "", el: art, btn };
+			this.groups.set(key, g);
+		}
+		if (g.sig !== sig) {
+			g.sig = sig;
+			const n = msgs.length;
+			const shownNames = names.slice(0, RUN_NAMES).map((x) => `@${x}`);
+			const more = names.length - shownNames.length;
+			const who = `${shownNames.join(", ")}${more > 0 ? ` +${more}` : ""}`;
+			const head = el("div", "acp-msg-head");
+			head.append(
+				el("span", "acp-group-count", `${n} mensajes entre agentes`),
+				el("span", "acp-group-who", who),
+				el("span", "acp-msg-time", when ? time(when) : ""),
+			);
+			const chips = this.refsRowOf(refs, last?.project_id ?? null);
+			const card = g.el.firstElementChild as HTMLElement;
+			card.replaceChildren(head, ...(chips ? [chips] : []), g.btn);
+			const said = refs.map((r) => `#${r.n}`).join(", ");
+			card.setAttribute(
+				"aria-label",
+				`${n} mensajes entre agentes, de ${names.map((x) => `@${x}`).join(", ")}${said ? `, referencias ${said}` : ""}`,
+			);
+			g.btn.setAttribute(
+				"aria-controls",
+				items.map((it) => `acp-in-${it.key.replace(":", "-")}`).join(" "),
+			);
+			g.btn.dataset.count = String(n);
+		}
+		this.paintGroup(g.btn, this.openGroups.has(key));
+		return g.el;
+	}
+
+	private paintGroup(btn: HTMLButtonElement, open: boolean): void {
+		btn.setAttribute("aria-expanded", String(open));
+		btn.replaceChildren(
+			open ? "Ocultar" : `Ver los ${btn.dataset.count ?? ""}`,
+			el("span", "acp-fold-mark", open ? " ▴" : " ▾"),
+		);
+		btn.lastElementChild?.setAttribute("aria-hidden", "true");
+	}
+
+	/**
+	 * Opens or closes a run in place: its row stays where it is on screen
+	 * (±1 px), what opens goes under it. As foldToggled: a reader at the end
+	 * who opens one is reading it now.
+	 */
+	private toggleGroup(key: string, open: boolean): void {
+		const g = this.groups.get(key);
+		if (!g) return;
+		if (open) this.openGroups.add(key);
+		else this.openGroups.delete(key);
+		const t = this.threadEl;
+		const before = g.el.getBoundingClientRect().top;
+		this.atBottom = false;
+		this.held = null;
+		for (const row of t.querySelectorAll<HTMLElement>(":scope > [data-group]"))
+			if (row.dataset.group === key) hideRow(row, !open);
+		this.paintGroup(g.btn, open);
+		measureFolds(t);
+		t.scrollTop += g.el.getBoundingClientRect().top - before;
+		this.atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < END_SLACK;
+		if (this.atBottom) this.pinnedTop = t.scrollTop;
+		this.holdPlace(!this.atBottom);
+		this.noteAnchor();
+		this.renderPill();
+	}
+
+	/**
 	 * «▦ #21 … · #1155 ↗»: what a folded message names, so the person need
 	 * not open it to know what it is about (#418). At most 4 chips; past
 	 * that, «+k» shows the rest in the same row (it does not open the
@@ -2958,9 +3153,14 @@ export class AcpThread {
 		const refs = foldRefs(text, (n) => this.taskOf(n) !== null).filter(
 			(r) => !(r.kind === "task" && r.n === m.task_id),
 		);
+		return this.refsRowOf(refs, m.project_id ?? null);
+	}
+
+	/** The chips of `refs` (at most 4, then «+k»); null with none. */
+	private refsRowOf(refs: FoldRef[], projectId: string | null): HTMLElement | null {
 		if (!refs.length) return null;
-		if (m.project_id) ensureAutomation(m.project_id);
-		const repo = m.project_id ? (automationOf(m.project_id)?.repo ?? null) : null;
+		if (projectId) ensureAutomation(projectId);
+		const repo = projectId ? (automationOf(projectId)?.repo ?? null) : null;
 		const row = el("div", "acp-refs");
 		const chips = refs.map((r) => this.refChip(r, repo));
 		const MAX = 4;
@@ -4431,6 +4631,16 @@ function personText(body: string): HTMLElement {
  * (its request is the person's) or anything addressed to the person is read
  * whole; so is what Shared Terminal asked or brought.
  */
+/** A run of messages between agents shows as one row from this many (#442). */
+const RUN_MIN = 3;
+/** The names a run's row lists before «+N». */
+const RUN_NAMES = 4;
+
+/** A row that can hold the reading place: an anchored one on screen (not inside a closed run). */
+function isPlace(row: HTMLElement): boolean {
+	return row.dataset.anchor !== undefined && !row.hidden;
+}
+
 function betweenAgents(m: AcpMessage): boolean {
 	const agent = (id: string) => id !== "owner" && id !== "system";
 	return agent(m.from_id) && agent(m.to_id);
