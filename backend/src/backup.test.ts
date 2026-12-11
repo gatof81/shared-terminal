@@ -130,7 +130,30 @@ const patchManifest = async (fn: (m: Awaited<ReturnType<typeof manifestOf>>) => 
 
 let outDir: string;
 
+/**
+ * A run that never reaches afterAll (killed, interrupted, a crashed fork)
+ * leaves its /tmp/st-backup-ws-<pid>-<ts> behind: a whole run cleans its own
+ * (#382). Its pid is in the name, so one whose process is gone is swept here.
+ */
+async function sweepStaleRoots(): Promise<void> {
+	const alive = (pid: number) => {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch (err) {
+			// EPERM: it exists, under another user.
+			return (err as NodeJS.ErrnoException).code === "EPERM";
+		}
+	};
+	for (const name of await fs.readdir("/tmp").catch(() => [] as string[])) {
+		const m = /^st-backup-ws-(\d+)-\d+$/.exec(name);
+		if (!m || path.join("/tmp", name) === WORKSPACE_ROOT || alive(Number(m[1]))) continue;
+		await fs.rm(path.join("/tmp", name), { recursive: true, force: true });
+	}
+}
+
 beforeAll(async () => {
+	await sweepStaleRoots();
 	await fs.mkdir(WORKSPACE_ROOT, { recursive: true });
 	template = path.join(mkdtempSync(path.join(os.tmpdir(), "st-backup-tpl-")), "db.sqlite");
 	process.env.DB_PATH = template;
