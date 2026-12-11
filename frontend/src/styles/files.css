@@ -1000,10 +1000,19 @@ span.files-crumb {
   .btn.files-edit-cancel {
     display: none;
   }
-  /* Editing, «Guardar» stays on the name's row: the name gives way down to
-     a few letters before the actions wrap (#387: 360 px at «Grande»). */
-  .files-edit-header .files-preview-title {
-    min-width: 2.5rem;
+  /* Editing, «Guardar» stays on the name's row and the name keeps at least
+     its first word (#387: 360 px at «Muy grande»); «Sin guardar» is the dot
+     alone (it carries the words). */
+  .files-edit-header .files-preview-meta.is-dirty {
+    display: none;
+  }
+  /* The room for it: editing, «‹ Archivos» is «‹» (its name stays). */
+  .files-edit-header .files-back-word {
+    display: none;
+  }
+  .files-edit-header .files-mobile-only {
+    min-width: 44px;
+    justify-content: center;
   }
   .files-edit-header .files-preview-meta {
     overflow: hidden;

@@ -189,6 +189,18 @@ for (const size of [
 		const save = await box("#files-preview .files-edit-header .btn.primary");
 		const name = await box("#files-preview .files-preview-name");
 		expect(save.y, "«Guardar» on the name's row").toBeLessThan(name.y + name.height);
+		// The name keeps at least its first word (5rem); «Sin guardar» is the dot alone.
+		const rem = await page.evaluate(() =>
+			Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+		);
+		expect(name.width).toBeGreaterThanOrEqual(5 * rem - 1);
+		await expect(meta(page)).toBeHidden();
+		await expect(page.getByRole("img", { name: "Sin guardar" })).toBeVisible();
+		const back = await box("#files-preview .files-edit-header .files-mobile-only");
+		expect(back.width).toBeGreaterThanOrEqual(44);
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+		).toBe(true);
 		// Two rows (the path bar and the file's header) between the session's bar and the file.
 		const bar = await box("#files-header");
 		const head = await box("#files-preview .files-edit-header");

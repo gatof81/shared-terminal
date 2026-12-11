@@ -1085,9 +1085,14 @@ function previewHeader(
 	more?: HTMLElement,
 ): HTMLElement {
 	const header = el("div", "files-preview-header");
-	header.appendChild(
-		button("‹ Archivos", "files-btn files-mobile-only", routeBack, "Volver a la lista de archivos"),
+	const back = button(
+		"‹ ",
+		"files-btn files-mobile-only",
+		routeBack,
+		"Volver a la lista de archivos",
 	);
+	back.append(el("span", "files-back-word", "Archivos"));
+	header.appendChild(back);
 	const title = el("div", "files-preview-title");
 	title.appendChild(el("span", "files-preview-name", name));
 	if (meta) title.appendChild(el("span", "files-preview-meta", meta));
