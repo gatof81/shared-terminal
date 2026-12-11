@@ -7798,3 +7798,142 @@ describe("#209: an agent's reads end at its life, its project and itself", () =>
 		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(run);
 	});
 });
+
+// The frontend reads these routes through hand-written interfaces in
+// frontend/src/api.ts, and the e2e suite answers them from a mock (#353; /agents
+// is the case above, #1085). A field the backend renames or drops keeps every
+// backend and e2e test green while the UI silently loses it. So what the real
+// routes answer is checked against those declarations: every key answered is
+// declared, and every field the interface does not mark optional is answered.
+describe("contract: what the frontend's types declare is what the routes answer (#353)", () => {
+	const PK = "p-k";
+	const SIDS: Record<string, string> = {
+		kdev: "f1000000-0000-4000-8000-000000000001",
+		kqa: "f1000000-0000-4000-8000-000000000002",
+	};
+	const api = readFileSync(path.resolve(__dirname, "../../../frontend/src/api.ts"), "utf8");
+	/** An interface's top-level fields (one tab deep): all of them, and the required ones. */
+	function fields(name: string): { all: Set<string>; required: Set<string> } {
+		const body = new RegExp(
+			`^export interface ${name}(?:<\\w+>)? \\{\\n([\\s\\S]*?)^\\}`,
+			"m",
+		).exec(api)?.[1];
+		if (!body) throw new Error(`frontend/src/api.ts has no interface ${name}`);
+		const all = new Set<string>();
+		const required = new Set<string>();
+		for (const m of body.matchAll(/^\t(\w+)(\??):/gm)) {
+			all.add(m[1] as string);
+			if (!m[2]) required.add(m[1] as string);
+		}
+		return { all, required };
+	}
+	function conforms(what: string, obj: unknown, name: string, extra: string[] = []): void {
+		expect(obj, what).toBeTypeOf("object");
+		const { all, required } = fields(name);
+		const keys = Object.keys(obj as object);
+		expect(
+			keys.filter((k) => !all.has(k) && !extra.includes(k)),
+			`${what}: answered but not declared in ${name}`,
+		).toEqual([]);
+		expect(
+			[...required].filter((k) => !keys.includes(k)),
+			`${what}: declared required in ${name} but not answered`,
+		).toEqual([]);
+	}
+	let conv: string;
+	let taskId: number;
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Contrato', 'c-pk', 'h')",
+		).run(PK, OWNER);
+		for (const [name, sid] of Object.entries(SIDS)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			const a = await acp.create(sid, OWNER, name, { projectId: PK });
+			tokens[name] = acp.tokenFor(a.agent_id);
+		}
+		const c = await call(owner, "POST", "/conversations", {
+			projectId: PK,
+			title: "Contrato aguja",
+			clientRequestId: "c1000000-0000-4000-8000-000000000001",
+		});
+		expect(c.status).toBe(201);
+		conv = c.body.id;
+		// A post, an answered one, and an interrupted one (Pendientes reads it).
+		const sent = await call(owner, "POST", "/messages", {
+			to: "@kdev",
+			body: "revisá la aguja",
+			conversationId: conv,
+			clientId: "contract-0001",
+		});
+		expect(sent.status).toBe(201);
+		// States written directly: earlier cases leave running messages, and the
+		// claim's global cap would refuse a run here; the rows are what is compared.
+		await call(owner, "POST", "/messages", {
+			to: "@kqa",
+			body: "probá la aguja",
+			conversationId: conv,
+			clientId: "contract-0002",
+		});
+		const settle = db.prepare(
+			"UPDATE agent_messages SET state = ?, started_at = datetime('now'), finished_at = datetime('now'), result_text = ? WHERE client_id = ?",
+		);
+		settle.run("done", "aguja revisada", "contract-0001");
+		settle.run("uncertain", null, "contract-0002");
+		const t = await call(as("kdev"), "POST", "/tasks", { title: "Tarea aguja" });
+		expect(t.status).toBe(201);
+		taskId = t.body.id;
+	});
+
+	it("a topic's feed: AcpFeed, its messages, its conversation", async () => {
+		const r = await call(owner, "GET", `/conversations/${conv}/feed`);
+		expect(r.status).toBe(200);
+		conforms("topic feed", r.body, "AcpFeed");
+		expect(r.body.messages.length).toBeGreaterThan(0);
+		for (const m of r.body.messages) conforms(`message ${m.id}`, m, "AcpMessage");
+		conforms("feed.conversation", r.body.conversation, "AcpConversation");
+	});
+
+	it("/inbox: AcpInbox, its questions and messages", async () => {
+		const r = await call(owner, "GET", "/inbox");
+		expect(r.status).toBe(200);
+		conforms("inbox", r.body, "AcpInbox");
+		expect(r.body.action.interrupted.length).toBeGreaterThan(0);
+		for (const m of [...r.body.action.interrupted, ...r.body.results, ...r.body.reports])
+			conforms(`inbox message ${m.id}`, m, "AcpMessage");
+		for (const q of r.body.action.questions)
+			conforms(`inbox question ${q.id}`, q, "AcpQuestion", ["conversation_id", "project_id"]);
+	});
+
+	it("/tasks: AcpTaskPage and its tasks", async () => {
+		const r = await call(owner, "GET", `/tasks?projectId=${PK}`);
+		expect(r.status).toBe(200);
+		conforms("task page", r.body, "AcpTaskPage");
+		const all = [...r.body.open, ...r.body.done];
+		expect(all.map((t: { id: number }) => t.id)).toContain(taskId);
+		for (const t of all) conforms(`task ${t.id}`, t, "AcpTask");
+	});
+
+	it("/search: SearchResults, each group and its items", async () => {
+		const r = await call(owner, "GET", "/search?q=aguja");
+		expect(r.status).toBe(200);
+		conforms("search", r.body, "SearchResults");
+		const items: Array<[string, string]> = [
+			["topics", "SearchTopic"],
+			["tasks", "SearchTask"],
+			["messages", "SearchMessage"],
+			["files", "SearchFile"],
+		];
+		for (const [group, type] of items) {
+			conforms(`search.${group}`, r.body[group], "SearchGroup");
+			for (const it of r.body[group].items) conforms(`search.${group} item`, it, type);
+		}
+		for (const group of ["topics", "tasks", "messages"])
+			expect(
+				r.body[group].items.length,
+				`search.${group} found nothing to compare`,
+			).toBeGreaterThan(0);
+	});
+});
