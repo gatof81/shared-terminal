@@ -323,7 +323,7 @@ export type WaitScope =
 	| { sessionId: string };
 
 function openWaitsQuery(s: WaitScope): [string, unknown[]] {
-	const base = "SELECT id FROM external_waits";
+	const base = "SELECT id, state, delivery FROM external_waits";
 	// A project's: its open waits, and the met ones still to send — a repo
 	// change suppresses those too (v50, #303).
 	if ("projectId" in s)
@@ -377,17 +377,25 @@ export async function closingWaits<T>(
 ): Promise<T> {
 	if (!acp) return write();
 	const [sql, params] = openWaitsQuery(scope);
-	const ids = (await dbQuery<{ id: number }>(sql, params)).results.map((r) => r.id);
+	const before = new Map(
+		(
+			await dbQuery<{ id: number; state: string; delivery: string | null }>(sql, params)
+		).results.map((r) => [r.id, `${r.state}/${r.delivery}`]),
+	);
 	const out = await write();
-	if (ids.length) {
+	if (before.size) {
+		const ids = [...before.keys()];
 		await dbQuery<WaitRow>(
-			// What the write closed, or settled without a delivery; not one still to send.
-			`SELECT * FROM external_waits WHERE id IN (${ids.map(() => "?").join(", ")}) AND state != 'open'
-			 AND NOT (state IN ('met', 'expired') AND delivery IS NULL)`,
+			`SELECT * FROM external_waits WHERE id IN (${ids.map(() => "?").join(", ")})`,
 			ids,
 		).then(
 			(r) => {
-				for (const w of r.results) publishWait(acp, w);
+				// What the write changed: an open wait it closed or settled (the
+				// access diagnosis meets one as not-found, #335), a met one it
+				// suppressed (a repo change, v50). A met one still to send that it
+				// did not touch says nothing (#303).
+				for (const w of r.results)
+					if (before.get(w.id) !== `${w.state}/${w.delivery}`) publishWait(acp, w);
 			},
 			(err: Error) => logger.warn(`[waits] frames for closed waits failed: ${err.message}`),
 		);
