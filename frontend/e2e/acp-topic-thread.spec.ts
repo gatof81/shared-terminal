@@ -1150,7 +1150,10 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		const at0 = (await btn.boundingBox())!.y;
 		await page.keyboard.press("Space");
 		await expect(btn).toHaveAttribute("aria-expanded", "false");
-		await expect.poll(async () => Math.round((await btn.boundingBox())!.y)).toBe(Math.round(at0));
+		// ±1 px of rounding, as `stays`.
+		await expect
+			.poll(async () => Math.abs((await btn.boundingBox())!.y - at0), "closing «Ocultar detalle»")
+			.toBeLessThanOrEqual(1);
 		// A re-render (live news) keeps it as the reader left it this visit.
 		await btn.click();
 		inTopic(backend, { to_id: "dev", body: "@dev otra cosa" });

@@ -28,10 +28,16 @@ export function foldLabel(blocks: readonly Element[]): string {
 
 let seq = 0;
 
+/** What hydrateShared draws (an image, a strip, a video, a file card): never folded. */
+const SHARED = ".md-figure, .md-strip, .md-media-group, .shared-card";
+
 /**
- * Folds `box` (an agentText: `.acp-msg-body > .chat-md`) when its Markdown
- * has more than one block; a single block is left whole — even a long one:
- * a fold that hides nothing but the end of a paragraph would be a dead end.
+ * Folds `box` (an agentText: `.acp-msg-body > .chat-md`): its first block
+ * shows, the text blocks after it are hidden where they are. A block that
+ * holds a shared file stays in view — a screenshot or a report is what the
+ * agent meant the person to see, and it is not «detalle». Nothing to hide
+ * (one block, or only files after it): left whole, no button — even a long
+ * paragraph: a fold that hides nothing but its end would be a dead end.
  * The text stays in the DOM (hidden), so the message is still one piece.
  * The button asks `onToggle` to open/close it (the caller calls setFold:
  * it measures the thread around the change, acpThread.foldToggled).
@@ -43,16 +49,18 @@ export function foldBody(
 	onToggle: (box: HTMLElement, open: boolean) => void,
 ): HTMLElement {
 	const md = box.querySelector<HTMLElement>(":scope > .chat-md");
-	const blocks = md ? [...md.children] : [];
-	if (!md || blocks.length < 2) return box;
-	const rest = el("div", "acp-fold-rest");
-	rest.id = `acp-fold-${++seq}`;
-	rest.append(...blocks.slice(1));
-	md.append(rest);
+	const [head, ...after] = md ? [...md.children] : [];
+	const rest = after.filter((b) => !b.matches(SHARED) && !b.querySelector(SHARED));
+	if (!head || !rest.length) return box;
+	if (!head.matches(SHARED) && !head.querySelector(SHARED)) head.classList.add("acp-fold-head");
+	for (const b of rest) {
+		b.classList.add("acp-fold-rest");
+		b.id = `acp-fold-${++seq}`;
+	}
 	const btn = el("button", "acp-link acp-fold-btn");
 	btn.type = "button";
-	btn.setAttribute("aria-controls", rest.id);
-	btn.dataset.label = foldLabel(blocks.slice(1));
+	btn.setAttribute("aria-controls", rest.map((b) => b.id).join(" "));
+	btn.dataset.label = foldLabel(rest);
 	btn.addEventListener("click", () => onToggle(box, box.classList.contains("is-folded")));
 	box.classList.add("acp-fold");
 	box.dataset.fold = key;
@@ -63,10 +71,10 @@ export function foldBody(
 
 /** Opens or closes a folded body (no-op on one that does not fold). */
 export function setFold(box: HTMLElement, open: boolean): void {
-	const rest = box.querySelector<HTMLElement>(":scope > .chat-md > .acp-fold-rest");
 	const btn = box.querySelector<HTMLElement>(":scope > .acp-fold-btn");
-	if (!rest || !btn) return;
-	rest.hidden = !open;
+	if (!btn) return;
+	for (const b of box.querySelectorAll<HTMLElement>(":scope > .chat-md > .acp-fold-rest"))
+		b.hidden = !open;
 	box.classList.toggle("is-folded", !open);
 	btn.setAttribute("aria-expanded", String(open));
 	btn.replaceChildren(

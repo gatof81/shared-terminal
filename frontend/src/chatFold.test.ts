@@ -32,17 +32,16 @@ describe("foldBody", () => {
 	it("folds the rest behind a button with aria-expanded, text still in the DOM", () => {
 		const box = foldBody(body(LONG), "b1", false, () => {});
 		const btn = box.querySelector<HTMLButtonElement>(".acp-fold-btn")!;
-		const rest = box.querySelector<HTMLElement>(".acp-fold-rest")!;
+		const rest = [...box.querySelectorAll<HTMLElement>(".acp-fold-rest")];
+		expect(rest).toHaveLength(3);
 		expect(btn.getAttribute("aria-expanded")).toBe("false");
-		expect(btn.getAttribute("aria-controls")).toBe(rest.id);
+		expect(btn.getAttribute("aria-controls")).toBe(rest.map((r) => r.id).join(" "));
 		expect(btn.textContent).toBe("Ver detalle (2 párrafos, código) ▾");
-		expect(rest.hidden).toBe(true);
+		expect(rest.every((r) => r.hidden)).toBe(true);
 		expect(box.dataset.fold).toBe("b1");
 		expect(box.textContent).toContain("const x = 1;");
-		// The first block is still the first child (the 4-line clamp's target).
-		expect(box.querySelector(".chat-md")!.firstElementChild!.textContent).toBe(
-			"Primero el resumen.",
-		);
+		// The first block: the 4-line clamp's target.
+		expect(box.querySelector(".acp-fold-head")!.textContent).toBe("Primero el resumen.");
 	});
 
 	it("asks the caller to open it; setFold opens and closes", () => {
@@ -57,6 +56,25 @@ describe("foldBody", () => {
 		expect(box.querySelector<HTMLElement>(".acp-fold-rest")!.hidden).toBe(false);
 		btn.click();
 		expect(onToggle).toHaveBeenLastCalledWith(box, false);
+	});
+
+	it("never folds a shared file: only the text blocks around it", () => {
+		const box = foldBody(
+			body("Mirá la captura.\n\n![la pantalla](shared:12)\n\nEl detalle técnico."),
+			"r4",
+			false,
+			() => {},
+		);
+		expect(box.querySelectorAll(".acp-fold-rest")).toHaveLength(1);
+		expect(box.querySelector(".acp-fold-rest")!.textContent).toBe("El detalle técnico.");
+		expect(box.querySelector(".acp-fold-btn")!.textContent).toBe("Ver detalle (1 párrafo) ▾");
+		const only = foldBody(
+			body("Mirá la captura.\n\n![la pantalla](shared:12)"),
+			"r5",
+			false,
+			() => {},
+		);
+		expect(only.querySelector(".acp-fold-btn")).toBeNull();
 	});
 
 	it("starts open when asked (a link or a search led to it)", () => {

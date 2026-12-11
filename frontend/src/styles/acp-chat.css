@@ -298,17 +298,16 @@
 	margin-top: 2px;
 }
 /* An agent's body folded past its first block (#406, chatFold.ts): that
-   block shows at most 4 lines; the rest opens in place under it. */
-.acp-fold.is-folded > .chat-md > :first-child {
+   block shows at most 4 lines; the hidden ones open in place. */
+.acp-fold.is-folded > .chat-md > .acp-fold-head {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 4;
 	line-clamp: 4;
 	overflow: hidden;
-	margin-bottom: 0;
 }
 /* A first block that is not text (a list, code, a table): cut at 4 lines' height. */
-.acp-fold.is-folded > .chat-md > :first-child:not(p, h1, h2, h3, h4, h5, h6, blockquote) {
+.acp-fold.is-folded > .chat-md > .acp-fold-head:not(p, h1, h2, h3, h4, h5, h6, blockquote) {
 	display: block;
 	max-height: calc(4 * var(--lh-read) * 1em);
 }
