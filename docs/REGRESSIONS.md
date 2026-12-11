@@ -482,7 +482,7 @@ máx(A, B, D) + E.
    tiempo total y salida a un archivo que se adjunta como evidencia.
 3. **Salida masiva** (1.10, #354): ningún test hoy.
 4. **Dispatcher contra Docker real** (15.02, 20.09): issue gh#290, sin tarea en la Etapa 5.5.
-5. **Contrato frontend ↔ backend** (#353) más allá de `/agents` (#1085): los payloads que lee el
+5. ~~**Contrato frontend ↔ backend**~~ (#353, `acp.sqlite.test.ts` «contract: …»: feed de tema, `/inbox`, `/tasks`, `/search` contra las interfaces de `api.ts`) más allá de `/agents` (#1085): los payloads que lee el
    frontend, comparados con lo que el backend devuelve.
 
 ## Historial
