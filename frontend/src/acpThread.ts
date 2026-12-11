@@ -2481,7 +2481,7 @@ export class AcpThread {
 				? [{ id: "copy", label: "Copiar texto", text: target.result_text ?? "" }]
 				: consult
 					? [
-							{ id: "copy", label: "Copiar consulta", text: target.body },
+							{ id: "copy", label: "Copiar texto", text: target.body },
 							{ id: "copy-r", label: "Copiar respuesta", text: target.result_text ?? "" },
 						]
 					: [{ id: "copy", label: "Copiar texto", text: target.body }]

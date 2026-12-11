@@ -1350,7 +1350,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await row.hover();
 		await row.getByRole("button", { name: "Acciones del mensaje" }).click();
 		await expect(page.getByRole("menuitem")).toHaveText([
-			"Copiar consulta",
+			"Copiar texto",
 			"Copiar respuesta",
 			"Copiar enlace",
 			"Guardar",
