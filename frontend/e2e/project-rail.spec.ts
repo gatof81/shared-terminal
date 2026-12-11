@@ -580,6 +580,34 @@ test.describe("project rail and topics", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("divider and pill on return: with only messages between agents after the line, «↓ N nuevos» (#442)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		for (let i = 0; i < 12; i++)
+			backend.addAcpMessage({
+				from_id: "arq",
+				to_id: "dev",
+				body: `@dev punto ${i}: revisá esta parte del prototipo.\n\nCon detalle, línea por línea.`,
+				state: "done",
+				result_text: `Revisado el punto ${i}.\n\nTodo bien salvo un detalle de espaciado.`,
+				project_id: HZ,
+				conversation_id: CONV_IDS.ui,
+				created_at: at(1000 + i * 10),
+				finished_at: at(1000 + i * 10),
+			});
+		// The seed's answer to the person (finished at 900) is already read.
+		backend.acpConversations.find((c) => c.id === CONV_IDS.ui)!.readAt = at(950);
+		await app.login("alice", topic(CONV_IDS.ui));
+		await expect(page.locator(`${THREAD} .acp-divider`)).toBeInViewport();
+		// Nothing for the person past the line: the news, as before.
+		const pill = page.locator("#project-view .ps-topic .chat-end");
+		await expect(pill).toContainText(/^\d+ nuevos?$/);
+		await expect(pill).toHaveAttribute("aria-label", /^Ir al final, /);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("divider and pill on return; the read mark is only what was seen", async ({
 		app,
 		backend,
