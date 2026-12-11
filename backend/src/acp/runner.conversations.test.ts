@@ -23,12 +23,16 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import {
+	closeSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import type http from "node:http";
@@ -82,6 +86,7 @@ function startRunner(
 	home = path.join(tmp, name, "home"),
 	file = path.join(RUNTIME, "runner.mjs"),
 	extraEnv: Record<string, string> = {},
+	out?: number,
 ) {
 	const ws = path.join(tmp, name, "workspace");
 	const argv = ["--no-warnings", file, ...(slot === 1 ? [] : [String(slot)])];
@@ -98,7 +103,7 @@ function startRunner(
 			PATH: `${path.join(RUNTIME, "bin")}:${process.env.PATH}`,
 			...extraEnv,
 		},
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: ["ignore", out ?? "pipe", out ?? "pipe"],
 	});
 	const keep = (b: Buffer) => logs.set(name, (logs.get(name) ?? "") + b.toString());
 	p.stdout?.on("data", keep);
@@ -169,7 +174,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -904,6 +909,56 @@ describe("runner: one of another build never runs a message", () => {
 });
 
 // Last in the file: it closes the server, as index.ts does on SIGTERM.
+describe("runner: what it writes stays bounded (#311, #379)", () => {
+	it("its own log past 16 MiB keeps one copy; message logs untouched for 30 days go, never a running message's", async () => {
+		const dir = path.join(stateOf("rl"), "log");
+		mkdirSync(dir, { recursive: true });
+		const running = Number(
+			(
+				db
+					.prepare(
+						`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot)
+						 VALUES (?, 'owner', 'rl', 'request', 'x', 'running', 1, datetime('now'), 2) RETURNING id`,
+					)
+					.get(OWNER) as { id: number }
+			).id,
+		);
+		const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+		const file = (n: string, age?: Date) => {
+			writeFileSync(path.join(dir, n), "{}\n");
+			if (age) utimesSync(path.join(dir, n), age, age);
+			return path.join(dir, n);
+		};
+		const settledOld = file("m-900001.ndjson", old);
+		const asideOld = file("m-900001.other-5.ndjson", old);
+		const recent = file("m-900002.ndjson");
+		const runningOld = file(`m-${running}.ndjson`, old);
+		const own = path.join(tmp, "rl", "st-acp-runner.log");
+		writeFileSync(own, Buffer.alloc(17 * 1024 * 1024, 97));
+		const fd = openSync(own, "a");
+		const p = startRunner("rl", 1, undefined, undefined, {}, fd);
+		closeSync(fd);
+		try {
+			await until(
+				"old message logs removed",
+				() => !existsSync(settledOld) && !existsSync(asideOld),
+				20_000,
+			).catch((err: Error) => {
+				throw new Error(`${err.message.split("\n")[0]}\n${readFileSync(own, "utf8").slice(-3000)}`);
+			});
+			expect(existsSync(recent)).toBe(true);
+			expect(existsSync(runningOld)).toBe(true);
+			expect(statSync(`${own}.1`).size).toBe(17 * 1024 * 1024);
+			expect(statSync(own).size).toBeLessThan(1024 * 1024);
+			// It keeps writing at the new end of the emptied file.
+			expect(readFileSync(own, "utf8")).toContain("message log(s) older than 30 days removed");
+		} finally {
+			p.kill("SIGKILL");
+			db.prepare("UPDATE agent_messages SET state = 'failed' WHERE id = ?").run(running);
+		}
+	}, 30_000);
+});
+
 describe("backend shutdown with runners connected", () => {
 	it("server.close() ends well before the 10 s watchdog, one runner idle and one working", async () => {
 		const busy = await post("rc", "esperá 30", A);
