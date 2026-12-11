@@ -1298,13 +1298,13 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(answer.getByText("Queda en un PR.")).toBeVisible();
 		await expect(answer.locator(".acp-fold-btn")).toHaveCount(0);
 		await expect(answer).toHaveClass(/acp-for-you/);
-		// Told apart by being whole and in the main text colour, header too —
-		// no label, no new mark (@designer #7012).
+		// Whole and in the main text colour, header too (#418), with «Para vos»
+		// and the accent stripe (#419).
 		const color = (l: Locator) => l.evaluate((e) => getComputedStyle(e).color);
 		const main = "rgb(230, 237, 243)";
 		expect(await color(answer.locator(".acp-msg-body"))).toBe(main);
 		expect(await color(answer.locator(".acp-msg-to"))).toBe(main);
-		await expect(answer.getByText("para vos", { exact: true })).toHaveCount(0);
+		await expect(answer.locator(".acp-for-you-tag")).toHaveText("Para vos");
 		const deeperBody = t.locator(`[data-answer="${deeper.id}"] .acp-msg-body`);
 		expect(await color(deeperBody)).not.toBe(main);
 		const deeperAnswer = t.locator(`[data-answer="${deeper.id}"]`);
@@ -1315,9 +1315,19 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		const para = markedRow.locator(".acp-for-owner");
 		await expect(para).toHaveCount(1);
 		await expect(para).toBeVisible();
-		// The author's words, prefix included, with a 2-px accent rule.
-		await expect(para).toHaveText("Para @owner: se publica hoy con tu OK.");
-		expect(await para.evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("2px");
+		// «Para vos» in place of the literal prefix, on its own line, then the
+		// author's words; a 3-px accent stripe on the accent fill (#419).
+		await expect(para).toHaveText("Para vos se publica hoy con tu OK.");
+		await expect(para).not.toContainText("@owner");
+		const tag = para.locator(".acp-for-you-tag");
+		await expect(tag).toHaveText("Para vos");
+		expect(await tag.evaluate((e) => getComputedStyle(e).display)).toBe("block");
+		expect(
+			await para.evaluate((e) => {
+				const c = getComputedStyle(e);
+				return [c.borderLeftWidth, c.borderLeftColor, c.backgroundColor];
+			}),
+		).toEqual(["3px", "rgb(88, 166, 255)", "rgba(88, 166, 255, 0.12)"]);
 		// Right under the first paragraph, before «Ver detalle».
 		expect(
 			await markedRow
@@ -1335,6 +1345,168 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(markedRow.getByText("Detalle del CI.")).toBeVisible();
 		expect(Math.abs((await para.boundingBox())!.y - y0)).toBeLessThanOrEqual(1);
 		await expect(markedRow.locator(".acp-for-owner")).toHaveCount(1);
+		expect(app.errors).toEqual([]);
+	});
+
+	// #419: what the person should read carries «Para vos» and a 3-px accent
+	// stripe — the answer to their message and a first-level delegation's
+	// answer; a consult between agents does not.
+	test("«Para vos»: the answer to the person and a first-level delegation's; never a consult between agents; «· nuevo» past the news line", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+			backend.addAcpMessage({
+				state: "done",
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(sec),
+				finished_at: at(sec + 1),
+				...m,
+			});
+		// An answer as wide as the bubble's cap: its size is the text's, not the header's.
+		const root = add(
+			{
+				to_id: "arq",
+				body: "@arq revisá los menús",
+				result_text: `Hecho: ${"los menús toman el ancho del contenido y el alto de la pantalla; ".repeat(3)}listo.`,
+			},
+			1,
+		);
+		const first = add(
+			{
+				from_id: "arq",
+				to_id: "dev",
+				depth: 1,
+				root_id: root.id,
+				body: "Le pido a @dev que mire los menús.",
+				result_text: "Lo arreglo hoy.",
+			},
+			5,
+		);
+		const deeper = add(
+			{
+				from_id: "dev",
+				to_id: "qa",
+				depth: 2,
+				root_id: root.id,
+				body: "Le pido a @qa que pruebe.\n\nEn 360 px.",
+				result_text: "Probado.",
+			},
+			10,
+		);
+		const later = add({ to_id: "dev", body: "@dev ¿y el router?", result_text: "No se toca." }, 20);
+		// Read up to before the last answer: «Nuevos desde…» goes before it.
+		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = at(15);
+		const t = await open(app, page, CONV_IDS.backend, "No se toca.");
+		const accent = "rgb(88, 166, 255)";
+		const answerOf = (id: number) => t.locator(`.acp-result [data-mid="${id}"]`);
+		const old = answerOf(root.id);
+		// 1 · the answer to the person's message, before the line.
+		await expect(old.locator(".acp-for-you-tag")).toHaveText("Para vos");
+		expect(await old.evaluate((e) => getComputedStyle(e).borderLeftColor)).toBe(accent);
+		expect(await old.evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("3px");
+		// … and past it: «· nuevo».
+		await expect(t.locator(".acp-divider").first()).toBeVisible();
+		await expect(answerOf(later.id).locator(".acp-for-you-tag")).toHaveText("Para vos · nuevo");
+		// 2 · a first-level delegation's answer: label and stripe (2-px rule + 1 inside).
+		const nested = t.locator(`[data-answer="${first.id}"]`);
+		await expect(nested.locator(".acp-for-you-tag")).toHaveText("Para vos");
+		expect(
+			await nested.evaluate((e) => {
+				const c = getComputedStyle(e);
+				return [c.borderLeftColor, c.boxShadow];
+			}),
+		).toEqual([accent, `${accent} 1px 0px 0px 0px inset`]);
+		// A consult between agents (no «Para @owner:»): neither, on the card nor its answer.
+		const between = t.locator(`[data-ids~="${deeper.id}"]`);
+		await expect(between.locator(".acp-for-you-tag")).toHaveCount(0);
+		await expect(between.locator(".acp-for-you")).toHaveCount(0);
+		// The label is read with the message (real text, not aria-hidden).
+		await expect(old).toContainText("@arqPara vos");
+		await expect(old.locator(".acp-for-you-tag")).not.toHaveAttribute("aria-hidden", /.*/);
+		// The time and the ⋯ stay on the name's line: the label never pushes them.
+		const box = async (l: Locator) => (await l.boundingBox())!;
+		const name = await box(old.locator(".acp-agent-id"));
+		for (const sel of [".acp-msg-time", ".acp-msg-menu, .acp-menu-btn"]) {
+			const l = old.locator(".acp-msg-head").first().locator(sel).first();
+			if (!(await l.count())) continue;
+			const b = await box(l);
+			expect(Math.abs(b.y + b.height / 2 - (name.y + name.height / 2)), sel).toBeLessThanOrEqual(2);
+		}
+		// Same size as the same bubble without the highlight (±1 px). A very
+		// short answer is as wide as its header, label included (desktop).
+		const sizes = await old.evaluate((e) => {
+			const r1 = e.getBoundingClientRect();
+			const plain = e.cloneNode(true) as HTMLElement;
+			plain.classList.remove("acp-for-you");
+			plain.querySelector(".acp-for-you-tag")?.remove();
+			const who = plain.querySelector(".acp-for-you-who");
+			who?.replaceWith(...(who ? [...who.childNodes] : []));
+			e.after(plain);
+			const r2 = plain.getBoundingClientRect();
+			plain.remove();
+			return [r1.width, r1.height, r2.width, r2.height];
+		});
+		expect(Math.abs(sizes[0]! - sizes[2]!)).toBeLessThanOrEqual(1);
+		expect(Math.abs(sizes[1]! - sizes[3]!)).toBeLessThanOrEqual(1);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("«Para vos» at 360 px with «Muy grande»: the label wraps under the name, the time and ⋯ keep their place, nothing overflows", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(!app.mobile, "the phone's width");
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "xlarge"));
+		await page.setViewportSize({ width: 360, height: 780 });
+		const root = backend.addAcpMessage({
+			to_id: "arq",
+			body: "@arq revisá",
+			state: "done",
+			result_text: "Hecho.",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(1),
+			finished_at: at(2),
+		});
+		backend.addAcpMessage({
+			from_id: "arq",
+			to_id: "dev",
+			depth: 2,
+			root_id: root.id,
+			notice: 1,
+			body: "Te aviso.\n\nDetalle.\n\nPara @owner: se publica hoy con tu OK.",
+			state: "done",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(5),
+			finished_at: at(6),
+		});
+		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = at(1799);
+		const t = await open(app, page, CONV_IDS.backend, "Te aviso.");
+		const answer = t.locator(`.acp-result [data-mid="${root.id}"]`);
+		await expect(answer.locator(".acp-for-you-tag")).toBeVisible();
+		await expect(t.locator(".acp-for-owner .acp-for-you-tag")).toBeVisible();
+		const box = async (l: Locator) => (await l.boundingBox())!;
+		const head = answer.locator(".acp-msg-head").first();
+		const [name, time, tag] = await Promise.all([
+			box(head.locator(".acp-agent-id")),
+			box(head.locator(".acp-msg-time")),
+			box(head.locator(".acp-for-you-tag")),
+		]);
+		expect(Math.abs(time.y + time.height / 2 - (name.y + name.height / 2))).toBeLessThanOrEqual(2);
+		expect(tag.x + tag.width).toBeLessThanOrEqual(time.x);
+		const vw = 360;
+		for (const b of [name, time, tag]) expect(b.x + b.width).toBeLessThanOrEqual(vw);
+		expect(
+			await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+			),
+		).toBeLessThanOrEqual(0);
+		expect(await t.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
 		expect(app.errors).toEqual([]);
 	});
 

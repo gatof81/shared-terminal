@@ -149,13 +149,18 @@ test.describe("accessibility — axe on the main views", () => {
 		});
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
 		await expect(page.locator("#project-view .acp-for-owner")).toBeVisible();
-		await expect(page.locator("#project-view .acp-for-you")).toBeVisible();
+		await expect(page.locator("#project-view .acp-nested.acp-for-you")).toBeVisible();
+		// «Para vos» (#419): accent on the bubble and on the paragraph's accent fill,
+		// both under axe's color-contrast below.
+		await expect(page.locator("#project-view .acp-result .acp-for-you-tag")).toBeVisible();
+		await expect(page.locator("#project-view .acp-for-owner .acp-for-you-tag")).toBeVisible();
 		const card = page.locator("#project-view .acp-between").first();
 		await expect(card.locator(".acp-refs")).toBeVisible();
 		await card.scrollIntoViewIfNeeded();
 		// color-contrast included: --c-text-2 over the thread's --c-bg (no fill).
 		await expectClean(page, "topic with a folded message between agents", [
 			"#project-view .acp-between",
+			"#project-view .acp-result .acp-for-you",
 		]);
 	});
 

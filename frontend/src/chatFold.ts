@@ -36,6 +36,61 @@ let seq = 0;
  */
 const FOR_OWNER = /^\s*Para @owner\s*:/i;
 
+/**
+ * «Para vos» (#419): what the person should read — an agent's answer to
+ * their message, a first-level delegation's answer, a «Para @owner:»
+ * paragraph — carries this label (real text: a screen reader says it with
+ * the message) beside an accent stripe (acp-chat.css). «· nuevo» when it is
+ * past «Nuevos desde tu última visita» (forYouNew).
+ */
+export function forYouTag(): HTMLElement {
+	return el("span", "acp-for-you-tag", FOR_YOU);
+}
+
+const FOR_YOU = "Para vos";
+
+/** Each «Para vos» in `row` says «· nuevo» when the row is past the news line. */
+export function forYouNew(row: HTMLElement, isNew: boolean): void {
+	const text = isNew ? `${FOR_YOU} · nuevo` : FOR_YOU;
+	for (const tag of row.querySelectorAll<HTMLElement>(".acp-for-you-tag"))
+		if (tag.textContent !== text) tag.textContent = text;
+}
+
+/**
+ * A «Para @owner:» paragraph: the literal prefix gives way to the label, on
+ * its own line above the author's words. The prefix may span inline
+ * elements (a bold, a mention): its characters are taken from the text
+ * nodes in order, and an element left empty goes too.
+ */
+function markForOwner(p: HTMLElement): void {
+	p.classList.add("acp-for-owner");
+	let left = FOR_OWNER.exec(p.textContent ?? "")?.[0].length ?? 0;
+	const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+	const texts: Node[] = [];
+	for (let n = walk.nextNode(); n; n = walk.nextNode()) texts.push(n);
+	const emptied: Node[] = [];
+	for (const n of texts) {
+		const t = n.textContent ?? "";
+		// The prefix's characters, then what follows the colon starts the
+		// line: no leading space.
+		const rest = t.slice(Math.min(left, t.length));
+		left -= Math.min(left, t.length);
+		n.textContent = rest.replace(/^\s+/, "");
+		if (n.textContent) break;
+		emptied.push(n);
+	}
+	for (const n of emptied) {
+		let node: Node | null = n;
+		while (node && node !== p && !node.textContent && !(node as Element).querySelector?.("img")) {
+			const up: Node | null = node.parentNode;
+			node.parentNode?.removeChild(node);
+			node = up;
+		}
+	}
+	// The space keeps «Para vos» a word apart in the paragraph's text.
+	p.prepend(forYouTag(), " ");
+}
+
 /** What hydrateShared draws (an image, a strip, a video, a file card): never folded. */
 const SHARED = ".md-figure, .md-strip, .md-media-group, .shared-card";
 
@@ -76,7 +131,12 @@ export function foldBody(
 	// What the author marked for the person stays in view, with its own
 	// words, right under the first paragraph, in order (#418 c).
 	for (const b of md ? [...md.children] : [])
-		if (b.tagName === "P" && FOR_OWNER.test(b.textContent ?? "")) b.classList.add("acp-for-owner");
+		if (
+			b.tagName === "P" &&
+			!b.classList.contains("acp-for-owner") &&
+			FOR_OWNER.test(b.textContent ?? "")
+		)
+			markForOwner(b as HTMLElement);
 	const [head, ...after] = md ? [...md.children] : [];
 	const marked = after.filter((b) => b.classList.contains("acp-for-owner"));
 	if (head && marked.length) head.after(...marked);
