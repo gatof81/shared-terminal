@@ -1298,13 +1298,15 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(answer.getByText("Queda en un PR.")).toBeVisible();
 		await expect(answer.locator(".acp-fold-btn")).toHaveCount(0);
 		await expect(answer).toHaveClass(/acp-for-you/);
-		await expect(answer.locator(".acp-for-you-label")).toHaveText("para vos");
-		// Filled as an answer to the person, with the accent's 3-px rule.
-		const look = await answer.evaluate((e) => {
-			const cs = getComputedStyle(e);
-			return [cs.backgroundColor, cs.borderLeftWidth, cs.borderLeftColor];
-		});
-		expect(look).toEqual(["rgb(22, 27, 34)", "3px", "rgb(88, 166, 255)"]);
+		// Told apart by being whole and in the main text colour, header too —
+		// no label, no new mark (@designer #7012).
+		const color = (l: Locator) => l.evaluate((e) => getComputedStyle(e).color);
+		const main = "rgb(230, 237, 243)";
+		expect(await color(answer.locator(".acp-msg-body"))).toBe(main);
+		expect(await color(answer.locator(".acp-msg-to"))).toBe(main);
+		await expect(answer.getByText("para vos", { exact: true })).toHaveCount(0);
+		const deeperBody = t.locator(`[data-answer="${deeper.id}"] .acp-msg-body`);
+		expect(await color(deeperBody)).not.toBe(main);
 		const deeperAnswer = t.locator(`[data-answer="${deeper.id}"]`);
 		await expect(deeperAnswer.getByText("Sin desborde.")).toBeHidden();
 		await expect(deeperAnswer.locator(".acp-fold-btn")).toHaveAttribute("aria-expanded", "false");
@@ -1313,9 +1315,9 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		const para = markedRow.locator(".acp-for-owner");
 		await expect(para).toHaveCount(1);
 		await expect(para).toBeVisible();
-		// The label on its own line; the literal prefix gone.
-		await expect(para.locator(".acp-for-owner-label")).toHaveText("Para vos");
-		await expect(para.locator("p")).toHaveText("se publica hoy con tu OK.");
+		// The author's words, prefix included, with a 2-px accent rule.
+		await expect(para).toHaveText("Para @owner: se publica hoy con tu OK.");
+		expect(await para.evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("2px");
 		// Right under the first paragraph, before «Ver detalle».
 		expect(
 			await markedRow
@@ -1327,6 +1329,12 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		).toEqual(["acp-fold-head", "acp-for-owner", "acp-link"]);
 		await expect(markedRow.getByText("Detalle del CI.")).toBeHidden();
 		await expect(markedRow.getByText("Más detalle.")).toBeHidden();
+		// Unfolded: it stays where it is, the rest opens under it.
+		const y0 = (await para.boundingBox())!.y;
+		await markedRow.locator(".acp-fold-btn").click();
+		await expect(markedRow.getByText("Detalle del CI.")).toBeVisible();
+		expect(Math.abs((await para.boundingBox())!.y - y0)).toBeLessThanOrEqual(1);
+		await expect(markedRow.locator(".acp-for-owner")).toHaveCount(1);
 		expect(app.errors).toEqual([]);
 	});
 

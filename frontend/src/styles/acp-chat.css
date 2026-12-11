@@ -929,35 +929,19 @@
 a.acp-ref {
 	text-decoration: none;
 }
-/* «Para vos» (#418, @designer #7007): one accent says it everywhere — the
-   label, the left rule of a delegated answer, the marked paragraph's rule.
-   A first-level delegation's answer, inside an agents' card: filled as an
-   answer to the person, with a 3-px accent rule. */
-.acp-nested.acp-for-you {
-	background: var(--c-surface);
-	border-left: 3px solid var(--c-accent);
-}
-.acp-between .acp-for-you .acp-msg-body {
+/* What is the person's to read inside the agents' work (#418, @designer
+   #7012): read whole and in the main text colour — no label, no new mark.
+   A first-level delegation's answer keeps its nested card; its text and
+   header in --c-text. */
+.acp-between .acp-for-you .acp-msg-body,
+.acp-between .acp-for-you .acp-msg-head,
+.acp-between .acp-for-you .acp-msg-to {
 	color: var(--c-text);
 }
-.acp-for-you-label,
-.acp-for-owner-label {
-	font-size: var(--fs-xs);
-	font-weight: 600;
-	color: var(--c-accent);
-}
-/* «Para @owner: …»: under the first paragraph, its label on a line of its own. */
-.chat-md > .acp-for-owner {
-	margin: 6px 0 0;
-	padding: 8px 10px;
-	border-left: 3px solid var(--c-accent);
-	border-radius: var(--radius-s);
-	background: var(--c-accent-bg);
+/* «Para @owner: …» in a folded message: the author's words, a 2-px accent
+   rule. Never clamped, even as the first paragraph. */
+.acp-fold > .chat-md > .acp-for-owner {
 	color: var(--c-text);
-}
-.acp-for-owner-label {
-	display: block;
-}
-.acp-for-owner > p {
-	margin: 0;
+	border-left: 2px solid var(--c-accent);
+	padding-left: 0.5rem;
 }

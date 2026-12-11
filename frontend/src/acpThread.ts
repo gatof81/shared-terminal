@@ -2183,7 +2183,6 @@ export class AcpThread {
 				agentId(m.to_id),
 				el("span", "acp-msg-to", "respondió"),
 			);
-			if (forYou) h.append(...forYouLabel());
 			h.append(el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)));
 			nested.append(
 				h,
@@ -2359,7 +2358,6 @@ export class AcpThread {
 		head.append(
 			agentId(m.from_id),
 			el("span", "acp-msg-to", `→ @${m.to_id} · respuesta a #${m.reply_to}`),
-			...(forYou ? forYouLabel() : []),
 			el("span", "acp-msg-time", time(m.created_at)),
 		);
 		said.append(
@@ -4392,11 +4390,6 @@ function personText(body: string): HTMLElement {
 function betweenAgents(m: AcpMessage): boolean {
 	const agent = (id: string) => id !== "owner" && id !== "system";
 	return agent(m.from_id) && agent(m.to_id);
-}
-
-/** «· para vos»: what among the agents' work is the person's to read (#418 b). */
-function forYouLabel(): HTMLElement[] {
-	return [el("span", "acp-msg-to", "·"), el("span", "acp-for-you-label", "para vos")];
 }
 
 /** An agent's text (its answer, a consult, a system note): Markdown. */

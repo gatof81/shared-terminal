@@ -34,28 +34,7 @@ let seq = 0;
  * they asked, what is needed from them). The author knows it matters: it is
  * never folded.
  */
-const FOR_OWNER = /^\s*Para @owner\s*:\s*/i;
-
-/**
- * The marked paragraph as a block of its own: the label «Para vos» on a
- * line above, the paragraph without its literal prefix (which may run
- * across a <strong>). The Markdown itself («Copiar texto») keeps it.
- */
-function forOwnerBlock(b: Element): HTMLElement {
-	let left = FOR_OWNER.exec(b.textContent ?? "")?.[0].length ?? 0;
-	const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
-	for (let n = walk.nextNode(); n && left > 0; n = walk.nextNode()) {
-		const t = n.textContent ?? "";
-		const k = Math.min(left, t.length);
-		n.textContent = t.slice(k);
-		left -= k;
-	}
-	for (const e of [...b.querySelectorAll("strong, em, b, i")]) if (!e.textContent) e.remove();
-	const box = el("div", "acp-for-owner");
-	b.replaceWith(box);
-	box.append(el("span", "acp-for-owner-label", "Para vos"), b);
-	return box;
-}
+const FOR_OWNER = /^\s*Para @owner\s*:/i;
 
 /** What hydrateShared draws (an image, a strip, a video, a file card): never folded. */
 const SHARED = ".md-figure, .md-strip, .md-media-group, .shared-card";
@@ -94,10 +73,10 @@ export function foldBody(
 	onToggle: (box: HTMLElement, open: boolean, found?: boolean) => void,
 ): HTMLElement {
 	const md = box.querySelector<HTMLElement>(":scope > .chat-md");
-	// What the author marked for the person stays in view, set apart, right
-	// under the first paragraph, in order (#418 c).
+	// What the author marked for the person stays in view, with its own
+	// words, right under the first paragraph, in order (#418 c).
 	for (const b of md ? [...md.children] : [])
-		if (b.tagName === "P" && FOR_OWNER.test(b.textContent ?? "")) forOwnerBlock(b);
+		if (b.tagName === "P" && FOR_OWNER.test(b.textContent ?? "")) b.classList.add("acp-for-owner");
 	const [head, ...after] = md ? [...md.children] : [];
 	const marked = after.filter((b) => b.classList.contains("acp-for-owner"));
 	if (head && marked.length) head.after(...marked);

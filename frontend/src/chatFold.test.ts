@@ -103,7 +103,7 @@ describe("foldBody", () => {
 		expect(picture.querySelector(".acp-fold-btn")).toBeNull();
 	});
 
-	it("«Para @owner:» never folds: under the 1st paragraph, labelled, without the prefix", () => {
+	it("«Para @owner:» never folds: under the 1st paragraph, in order, in its own words", () => {
 		const box = foldBody(
 			body(
 				"Le pido a @arq la revisión.\n\nDetalle técnico.\n\n**Para @owner:** se publica hoy.\n\nMás detalle.\n\nPara @owner: y mañana otro.",
@@ -115,21 +115,25 @@ describe("foldBody", () => {
 		const md = box.querySelector(".chat-md")!;
 		const kids = [...md.children].map((c) =>
 			c.classList.contains("acp-for-owner")
-				? `vos:${c.querySelector(".acp-for-owner-label")!.textContent}|${c.querySelector("p")!.textContent}`
+				? `vos:${c.textContent}`
 				: c.classList.contains("acp-fold-btn")
 					? "control"
 					: c.textContent,
 		);
 		expect(kids).toEqual([
 			"Le pido a @arq la revisión.",
-			"vos:Para vos|se publica hoy.",
-			"vos:Para vos|y mañana otro.",
+			"vos:Para @owner: se publica hoy.",
+			"vos:Para @owner: y mañana otro.",
 			"control",
 			"Detalle técnico.",
 			"Más detalle.",
 		]);
-		expect(md.querySelector(".acp-for-owner strong")).toBeNull();
 		expect(box.querySelector(".acp-fold-btn")!.textContent).toBe("Ver detalle (2 párrafos) ▾");
+		// The first paragraph marked: its rule, no line cap.
+		const first = foldBody(body("Para @owner: va hoy.\n\nDetalle."), "b10", false, () => {});
+		const head = first.querySelector(".chat-md > :first-child")!;
+		expect(head.classList.contains("acp-for-owner")).toBe(true);
+		expect(head.classList.contains("acp-fold-head")).toBe(false);
 		// Only at the start: a mention in the middle is not a mark.
 		const mid = foldBody(
 			body("Uno.\n\nLe dije Para @owner: algo.\n\nTres."),
