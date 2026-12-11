@@ -34,6 +34,7 @@
  * spec (P4): field names there are the ones here.
  */
 
+import { createHash } from "node:crypto";
 import { dbQuery } from "../db.js";
 import { logger } from "../logger.js";
 import {
@@ -41,6 +42,7 @@ import {
 	type AgentRow,
 	ClientIdConflictError,
 	type MessageRow,
+	sessionKey,
 	WaitRefusedError,
 } from "./agents.js";
 import { ProjectSecrets } from "./projectSecrets.js";
@@ -322,9 +324,13 @@ export type WaitScope =
 
 function openWaitsQuery(s: WaitScope): [string, unknown[]] {
 	const base = "SELECT id FROM external_waits";
+	// A project's: its open waits, and the met ones still to send — a repo
+	// change suppresses those too (v50, #303).
 	if ("projectId" in s)
 		return [
-			`${base} INDEXED BY idx_external_waits_open WHERE project_id = ? AND state = 'open'`,
+			`${base} INDEXED BY idx_external_waits_open WHERE project_id = ?1 AND state = 'open'
+			 UNION ${base} INDEXED BY idx_external_waits_undelivered
+				WHERE delivery IS NULL AND state IN ('met', 'expired') AND project_id = ?1`,
 			[s.projectId],
 		];
 	if ("taskId" in s)
@@ -375,7 +381,9 @@ export async function closingWaits<T>(
 	const out = await write();
 	if (ids.length) {
 		await dbQuery<WaitRow>(
-			`SELECT * FROM external_waits WHERE id IN (${ids.map(() => "?").join(", ")}) AND state != 'open'`,
+			// What the write closed, or settled without a delivery; not one still to send.
+			`SELECT * FROM external_waits WHERE id IN (${ids.map(() => "?").join(", ")}) AND state != 'open'
+			 AND NOT (state IN ('met', 'expired') AND delivery IS NULL)`,
 			ids,
 		).then(
 			(r) => {
@@ -1209,10 +1217,17 @@ export function evaluateChecks(
 	// that registers late — Cloudflare Pages — looks like one that does not
 	// exist): the same terminal result must be read twice on the same head.
 	if (!req.length) {
-		const settling = checks
-			.map((c) => `${c.name}=${c.conclusion}`)
-			.sort()
-			.join("\n");
+		// A digest, not the list: `observed` is stored on every read, and a head
+		// with hundreds of checks would grow it without bound (#303). It is only
+		// ever compared for equality.
+		const settling = createHash("sha256")
+			.update(
+				checks
+					.map((c) => `${c.name}=${c.conclusion}`)
+					.sort()
+					.join("\n"),
+			)
+			.digest("hex");
 		const before = (prev.observed as { settling?: unknown } | null)?.settling;
 		if (prev.head !== pr.head || before !== settling)
 			return { done: false, head: pr.head, observed: { ...observed, settling } };
@@ -2326,7 +2341,12 @@ export class WaitReader {
 				"loop",
 				`${LOOP_FAILURES} resultados fallidos seguidos entregados a @${w.agent}: este no se entregó`,
 			);
-		const clientId = `wait:${w.task_id ?? "-"}:${w.kind}:${w.ref}:${w.outcome_sha ?? "-"}:${w.outcome}`;
+		// Once per task the same result (ref, sha, outcome); with no task, once per
+		// session key — two topics of the agent waiting on the same PR are two
+		// conversations that each asked, not one task told twice (#303).
+		const scope =
+			w.task_id ?? `-:${sessionKey({ context: w.context, conversation_id: w.conversation_id })}`;
+		const clientId = `wait:${scope}:${w.kind}:${w.ref}:${w.outcome_sha ?? "-"}:${w.outcome}`;
 		try {
 			const { message, replayed } = await this.acp.send({
 				ownerUserId: w.owner_user_id,
@@ -2523,6 +2543,9 @@ export function waitSummary(
 		id: w.id,
 		kind: w.kind,
 		ref: w.ref,
+		// The repo's web address the links were checked against: the UI shows a
+		// link only under it (#303).
+		repoUrl: base ? base.slice(0, -1) : null,
 		outcome: w.outcome,
 		outcomeSha: w.outcome_sha,
 		// The UI tells «no se puede leer» from «no existe» by it (#335), never from the text.

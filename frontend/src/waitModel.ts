@@ -424,6 +424,10 @@ export function deliveredWait(m: {
 	const ref = str(o.ref);
 	if (id === null || !kind || ref === null) return null;
 	const list = Array.isArray(o.result) ? o.result : [];
+	// A check's link only under the repo the backend checked it against (#303):
+	// never another host, nor another repo of the same one.
+	const repoUrl = str(o.repoUrl);
+	const base = repoUrl?.startsWith("https://") ? `${repoUrl}/` : null;
 	return {
 		id,
 		kind,
@@ -438,7 +442,7 @@ export function deliveredWait(m: {
 			.map((c) => ({
 				name: str(c.name) ?? "",
 				conclusion: str(c.conclusion),
-				url: str(c.url)?.startsWith("https://") ? (c.url as string) : null,
+				url: base && str(c.url)?.startsWith(base) ? (c.url as string) : null,
 			})),
 	};
 }

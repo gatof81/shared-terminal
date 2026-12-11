@@ -1065,7 +1065,8 @@ only in an `active` project with the server not stopped (5C, below).
 - **States:** `open` → `met` (`outcome` success | failure | closed | not-found | not-started) | `expired` (`outcome` timeout) |
   `cancelled` (`reason` task-done, work-closed, project-archived, repo-changed, agent-left-project,
   agent-deleted, cancelled-by-agent, cancelled-by-owner, deploy-source-changed, deploy-not-configured — the triggers cancel in the statement that
-  closes the task, work or project, changes the repo or moves/deletes the agent). `delivery`: see
+  closes the task, work or project, changes the repo or moves/deletes the agent; a repo change also
+  marks `suppressed` a met wait whose result was not sent yet — it names the old repo, v50 #303). `delivery`: see
   Delivery below; `reviewed_at` is «Dar por vista» on a held result.
 - **Reader** (`WaitReader`, every `ACP_WAIT_POLL_MS`, 60 s): expires waits past `ACP_WAIT_TTL_MS`
   (24 h; every mode, no read); then each live project not `off` with open waits, serially: PRs by one
@@ -1096,7 +1097,7 @@ only in an `active` project with the server not stopped (5C, below).
   CURRENT head AND nothing on the head (check or status) is pending — a non-required e2e still running
   keeps it open. An empty rollup never counts as done; with no required checks at all (an unprotected
   base, every `integration/*`) the same terminal result must be read twice on the same head (a check
-  that registers late looks like one that does not exist). `success` only when nothing failed,
+  that registers late looks like one that does not exist; `observed.settling` keeps a sha256 of it, #303). `success` only when nothing failed,
   required or not; else `failure` with the list (name, required, conclusion, url). A PR or run that
   does not exist ends `not-found` (a mistyped number, never «the checks failed»). A PR closed unmerged ⇒ `closed`. `declared_sha` is the head first
   read; a new head is recorded (`head-changed`, with the old head's last evaluation) and the wait
@@ -1116,11 +1117,11 @@ only in an `active` project with the server not stopped (5C, below).
   the server delivers nothing that closed meanwhile (no avalanche). The reader's delivery pass (every round,
   `deliverPending`) sends each one ONCE: `AcpAgents.send` from `system` to the wait's agent, depth 0,
   root = the declaration's, in the wait's work/conversation and task, `wait_id` and `wait_json`
-  (`{id, kind, ref, outcome, outcomeSha, failed, total, result: [{name, conclusion, url|null}]}` — the
-  UI's variant, never read from the text) on the message,
-  `clientId = wait:<task|->:<kind>:<ref>:<outcome_sha|->:<outcome>` — a retry after a lost answer gets
-  the same message (`replayed`); the same (ref, sha, outcome) declared again for the same task is
-  `suppressed` («ya se entregó»). The INSERT itself checks: project live and `active`, server not
+  (`{id, kind, ref, repoUrl, outcome, outcomeSha, failed, total, result: [{name, conclusion, url|null}]}` —
+  the UI's variant, never read from the text; the UI links a check only under `repoUrl`, #303) on the message,
+  `clientId = wait:<task|-:<session key>>:<kind>:<ref>:<outcome_sha|->:<outcome>` — a retry after a lost
+  answer gets the same message (`replayed`); the same (ref, sha, outcome) declared again for the same task
+  — or, with no task, from the same session (#303) — is `suppressed` («ya se entregó»). The INSERT itself checks: project live and `active`, server not
   stopped, the recipient an agent of the project with a session not terminated, its work `active`, its
   task not done, and the task's and goal's budget (a delivery spends one request of each, counted by
   `trg_task_request_counted`) — or, outside any task, its chain's (`ACP_MAX_CHAIN` under the

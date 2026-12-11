@@ -944,6 +944,10 @@ describe("the reader (spec §4, §6)", () => {
 		// …and it shows up running: still open; then done, read once: still open.
 		gh.pr.contexts = [ok("CI"), { name: "Cloudflare Pages", status: "IN_PROGRESS" }];
 		await reader.tick();
+		// Many checks: what is kept to compare two reads is a fixed-size digest (#303).
+		gh.pr.contexts = Array.from({ length: 300 }, (_, i) => ok(`check-${i}-${"x".repeat(60)}`));
+		await reader.tick();
+		expect(JSON.parse(row(id).observed as string).settling).toMatch(/^[0-9a-f]{64}$/);
 		gh.pr.contexts = [ok("CI"), ok("Cloudflare Pages")];
 		await reader.tick();
 		expect(row(id)).toMatchObject({ state: "open" });
@@ -1240,6 +1244,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 			id: d.id,
 			kind: "pr-checks",
 			ref: "50",
+			repoUrl: "https://github.com/gatof81/shared-terminal",
 			outcome: "failure",
 			outcomeSha: HEAD,
 			failed: 1,
@@ -2431,6 +2436,69 @@ describe("delivery (5C, spec §7–§11)", () => {
 			expect(first.size).toBeGreaterThanOrEqual(3);
 			expect([...new Set(first.values())]).toEqual(["pending"]);
 		});
+	});
+
+	it("#303: a repo changed after a wait met and before its result went out: suppressed in that statement, announced, never delivered", async () => {
+		running("dev");
+		const id = (await declare("dev", "run", "3031")).body.id;
+		// Met, its delivery still to make (the delivery pass runs after the
+		// reading pass; a refused send waits for the next round).
+		db.prepare(
+			"UPDATE external_waits SET state = 'met', outcome = 'success', outcome_sha = ?, closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+		).run(HEAD, id);
+		const seen = events.length;
+		type Frame = { type: string; wait?: { id: number; delivery: string } };
+		try {
+			await call(OWNER, "PATCH", "/projects/p-1/automation", { repo: "gatof81/other" });
+			expect(row(id)).toMatchObject({ state: "met", delivery: "suppressed" });
+			expect(String(row(id).delivery_note)).toMatch(/cambió el repositorio/);
+			expect(eventsOf(id).at(-1)).toBe("suppressed");
+			expect(
+				(events.slice(seen) as Frame[]).some(
+					(e) => e.type === "wait" && e.wait?.id === id && e.wait.delivery === "suppressed",
+				),
+			).toBe(true);
+		} finally {
+			await call(OWNER, "PATCH", "/projects/p-1/automation", { repo: "gatof81/shared-terminal" });
+		}
+		await reader.tick();
+		expect(msgsOf(id)).toEqual([]);
+	});
+
+	it("#303: with no task, the same result goes once per session: another topic of the agent gets it too", async () => {
+		const topic = (n: number) => {
+			const t = `e3030000-0000-4000-8000-00000000000${n}`;
+			db.prepare(
+				"INSERT OR IGNORE INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Tema', ?, 'h')",
+			).run(t, OWNER, t);
+			return t;
+		};
+		const inTopic = async (c: string) => {
+			running("dev");
+			db.prepare(
+				"UPDATE agent_messages SET conversation_id = ? WHERE to_id = 'dev' AND state = 'running'",
+			).run(c);
+			tokens.devTopic = acp.tokenFor(devId, `c:${c}`);
+			return (await declare("devTopic", "run", "3032")).body.id as number;
+		};
+		const [a, b] = [topic(1), topic(2)];
+		runDone("success");
+		const first = await inTopic(a);
+		await reader.tick();
+		expect(msgsOf(first)).toHaveLength(1);
+		const other = await inTopic(b);
+		await reader.tick();
+		const [m] = msgsOf(other);
+		expect(m).toMatchObject({ conversation_id: b, state: "pending" });
+		expect(String(m?.client_id)).toContain(`:-:c:${b}:run:3032:`);
+		// The same session again: once.
+		const again = await inTopic(a);
+		await reader.tick();
+		expect(msgsOf(again)).toEqual([]);
+		expect(row(again)).toMatchObject({ delivery: "suppressed" });
+		db.exec(
+			"UPDATE agent_messages SET state = 'done' WHERE to_id = 'dev' AND state IN ('pending', 'running')",
+		);
 	});
 
 	it("waitView: «fallaron (12 de 14)» from failedCount, not from the list cut at 10", async () => {
