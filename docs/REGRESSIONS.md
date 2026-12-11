@@ -46,8 +46,9 @@ Límites de la cobertura que hay que tener en cuenta al leerla:
 
 - El e2e responde desde un mock escrito a mano. Prueba la UI, no el contrato con el backend
   (S6, #1067 c.7589552189, mutación M11).
-- Los checks requeridos en `main` son solo Backend, Frontend y Pages. e2e, backend-image y ops
-  corren pero no bloquean el merge (S6 #343).
+- Desde el 2026-12-11 los checks requeridos en `main` son Backend, Frontend, Pages, Frontend e2e,
+  Backend image y Ops checks. Los seis corren en todo PR, sin filtro de paths (S6 #343: lo cambió
+  el owner vía Claude A). Un e2e que pasa solo por retry sigue abierto (#342).
 - Los scripts `lab/` e `iso/` no corren en CI.
 
 **Categorías:** smoke · unit · integración · e2e · concurrencia · recuperación · seguridad · operativa.
