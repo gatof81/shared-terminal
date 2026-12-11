@@ -590,15 +590,16 @@ test.describe("project rail and topics", () => {
 		const divider = page.locator(`${THREAD} .acp-divider`);
 		await expect(divider).toHaveText("Nuevos desde tu última visita");
 		await expect(divider).toBeInViewport();
-		// What is new below the view: «↓ N nuevos».
+		// What is new below the view: answers to the person, so «↓ N para vos» (#442).
 		const pill = page.locator("#project-view .ps-topic .chat-end");
 		await expect(pill).toBeVisible();
-		await expect(pill).toContainText(/^\d+ nuevos$/);
+		await expect(pill).toContainText(/^\d+ para vos$/);
 		// Only what reached the screen was marked: not the newest answer.
 		const newest = at(1000 + 11 * 10);
 		await expect.poll(() => backend.readMarks[CONV_IDS.ui]?.length ?? 0).toBeGreaterThan(0);
 		expect(backend.readMarks[CONV_IDS.ui]!.every((m) => m < newest)).toBe(true);
-		await pill.click();
+		// Read down to the end: the newest is marked.
+		await scrollThread(page, 100_000);
 		await expect(pill).toBeHidden();
 		await expect.poll(() => backend.readMarks[CONV_IDS.ui]?.at(-1)).toBe(newest);
 		// A new message while the reader is further up never moves them.

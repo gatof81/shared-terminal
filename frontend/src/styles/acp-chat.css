@@ -1032,3 +1032,15 @@ a.acp-ref {
 		margin-block: -10px -12px;
 	}
 }
+
+/* «↓ N para vos» puts the focus on what it went to (#442): the app's ring
+   when it was pressed from the keyboard, none after a tap. */
+.acp-bubble[tabindex="-1"]:focus-visible,
+.acp-nested[tabindex="-1"]:focus-visible {
+	outline: 2px solid var(--c-accent);
+	outline-offset: 2px;
+}
+.acp-bubble[tabindex="-1"]:focus:not(:focus-visible),
+.acp-nested[tabindex="-1"]:focus:not(:focus-visible) {
+	outline: none;
+}

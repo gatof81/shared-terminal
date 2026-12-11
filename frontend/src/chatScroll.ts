@@ -11,6 +11,8 @@
 //   stays until the reader is at the end again (< END_SLACK), so a reader
 //   moving around the threshold does not make it blink.
 // - Only the arrow without news; the arrow and the count with news.
+// - With something for the person further down (`next`, #442): «↓ N para
+//   vos», and a tap goes to the next one of those instead of the end.
 // - A tap scrolls to the end (smoothly; at once with reduced motion) and
 //   hides it at once. While that scroll runs (`jumping`) the thread must keep
 //   treating the reader as at the end: the animation's own scroll events are
@@ -37,6 +39,17 @@ export interface ChatEndButtonOptions {
 	 * above them, or — with no room left above — does not show.
 	 */
 	avoid?: () => Iterable<Element>;
+	/**
+	 * What is the person's to read further down (#442): while there is any,
+	 * the button names it and a tap goes to the next one (`land`), not to
+	 * the end. `below` is in order, the next first; it is asked on every sync.
+	 */
+	next?: {
+		below: () => HTMLElement[];
+		name: (count: number) => string;
+		count: (count: string) => string;
+		land: (target: HTMLElement) => void;
+	};
 }
 
 export class ChatEndButton {
@@ -44,6 +57,7 @@ export class ChatEndButton {
 	private readonly countEl: HTMLSpanElement;
 	private shown = false;
 	private count = 0;
+	private ahead: HTMLElement[] = [];
 	private jumpUntil = 0;
 	private jumpEl: HTMLElement | null = null;
 
@@ -74,10 +88,12 @@ export class ChatEndButton {
 	sync(count: number, atEnd: boolean): void {
 		const sc = this.opts.scroller();
 		if (atEnd) this.endJump();
+		this.ahead = atEnd || this.jumping ? [] : (this.opts.next?.below() ?? []);
 		if (atEnd || this.jumping || !sc || sc.clientHeight === 0) this.shown = false;
 		else if (!this.shown) {
 			const away = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-			this.shown = count > 0 || away > Math.max(MIN_DISTANCE, sc.clientHeight);
+			this.shown =
+				count > 0 || this.ahead.length > 0 || away > Math.max(MIN_DISTANCE, sc.clientHeight);
 		}
 		this.count = count;
 		this.paint();
@@ -88,10 +104,18 @@ export class ChatEndButton {
 		this.endJump();
 		this.shown = false;
 		this.count = 0;
+		this.ahead = [];
 		this.paint();
 	}
 
 	private jump(): void {
+		const target = this.ahead[0];
+		if (target && this.opts.next) {
+			// The next one for the person, not the end: the button stays (its
+			// count follows the scroll it starts).
+			this.opts.next.land(target);
+			return;
+		}
 		this.shown = false;
 		this.count = 0;
 		this.paint();
@@ -126,13 +150,15 @@ export class ChatEndButton {
 		this.el.hidden = !this.shown;
 		this.el.style.bottom = "";
 		if (this.shown) this.clear();
-		const n = this.count > 99 ? "99+" : this.count > 0 ? String(this.count) : "";
-		const words = n && this.opts.count ? this.opts.count(n) : n;
+		const next = this.ahead.length > 0 ? this.opts.next : undefined;
+		const shown = next ? this.ahead.length : this.count;
+		const n = shown > 99 ? "99+" : shown > 0 ? String(shown) : "";
+		const words = next ? next.count(n) : n && this.opts.count ? this.opts.count(n) : n;
 		// The arrow alone: a 36-px circle (chat.css).
 		this.el.classList.toggle("solo", words === "");
 		if (this.countEl.textContent !== words) this.countEl.textContent = words;
 		this.countEl.hidden = words === "";
-		const name = this.opts.name(this.count);
+		const name = next ? next.name(this.ahead.length) : this.opts.name(this.count);
 		if (this.el.getAttribute("aria-label") !== name) this.el.setAttribute("aria-label", name);
 	}
 

@@ -207,6 +207,13 @@ export class AcpThread {
 		// are the person's to tap: never under the button.
 		avoid: () =>
 			this.threadEl.querySelectorAll(".acp-question-open, .acp-rs-list .btn, .acp-post .btn"),
+		// «↓ N para vos» (#442): what is the person's, one tap each.
+		next: {
+			below: () => this.forYouBelow(),
+			name: (n) => `Ir al siguiente para vos, quedan ${n}`,
+			count: (n) => `${n} para vos`,
+			land: (target) => this.landForYou(target),
+		},
 	});
 	/**
 	 * «↑ Tu último mensaje» (DEC-34): left of «↓», before it in the Tab order,
@@ -303,6 +310,8 @@ export class AcpThread {
 		string,
 		{ sig: string; el: HTMLElement; btn: HTMLButtonElement }
 	>();
+	/** The new «Para vos» that already reached the screen (#442), by row and nested answer. */
+	private readonly forYouSeen = new Set<string>();
 	private agents = new Map<string, AcpAgentInfo>();
 	private readonly auth = new Map<string, boolean>();
 	private project: { id: string; name: string } | null = null;
@@ -951,6 +960,7 @@ export class AcpThread {
 			this.openDetails.clear();
 			this.unfolded.clear();
 			this.openGroups.clear();
+			this.forYouSeen.clear();
 			this.questions.clear();
 			this.cards.clear();
 			this.agents.clear();
@@ -1677,6 +1687,13 @@ export class AcpThread {
 		if (src?.kind !== "conversation" || this.placePending || t.clientHeight === 0) return;
 		if (document.visibilityState === "hidden") return;
 		const bottom = t.getBoundingClientRect().bottom;
+		// «↓ N para vos» (#442): a new one that reached the screen is seen.
+		if (this.marksForYou) {
+			const before = this.forYouSeen.size;
+			for (const { key, target } of this.freshForYou())
+				if (target.getBoundingClientRect().top < bottom - 1) this.forYouSeen.add(key);
+			if (this.forYouSeen.size !== before) this.renderPill();
+		}
 		const byId = new Map(this.messages.map((m) => [m.id, m]));
 		let newest = "";
 		for (const row of t.querySelectorAll<HTMLElement>(":scope > [data-ids]")) {
@@ -1761,6 +1778,81 @@ export class AcpThread {
 		this.endBtn.sync(this.newIds.size, this.atBottom);
 		this.syncOwn();
 		this.reserveFloats();
+	}
+
+	/**
+	 * The new «Para vos» not seen yet, in order (#442, @designer #7209): the
+	 * bubble or nested answer itself, or for a «Para @owner:» paragraph the
+	 * card it is in. New is what «N nuevos» counts: past the news line, or
+	 * arrived while the reader was further up. One is seen once it reaches
+	 * the screen, when the read mark looks (noteSeen: not while the thread is
+	 * being placed); what is left is below the view. Only the rows loaded.
+	 */
+	private forYouBelow(): HTMLElement[] {
+		const t = this.threadEl;
+		if (!this.marksForYou || t.clientHeight === 0) return [];
+		const bottom = t.getBoundingClientRect().bottom;
+		return this.freshForYou()
+			.filter(
+				({ key, target }) =>
+					!this.forYouSeen.has(key) && target.getBoundingClientRect().top >= bottom - 1,
+			)
+			.map(({ target }) => target);
+	}
+
+	/** The new «Para vos» loaded, each with its key (row and nested answer), in order. */
+	private freshForYou(): Array<{ key: string; target: HTMLElement }> {
+		const t = this.threadEl;
+		const line = this.divider.isConnected ? this.divider : null;
+		const out: Array<{ key: string; target: HTMLElement }> = [];
+		for (const m of t.querySelectorAll<HTMLElement>(".is-for-you")) {
+			const target = m.matches(".acp-for-owner")
+				? (m.closest<HTMLElement>(".acp-nested, .acp-bubble") ?? m)
+				: m;
+			if (out.some((x) => x.target === target)) continue;
+			const row = target.closest<HTMLElement>("[data-anchor]");
+			if (!row) continue;
+			const fresh =
+				(line !== null &&
+					(line.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) ||
+				(row.dataset.ids ?? "").split(" ").some((id) => this.newIds.has(Number(id)));
+			if (fresh) out.push({ key: `${row.dataset.anchor}|${target.dataset.answer ?? ""}`, target });
+		}
+		return out;
+	}
+
+	/**
+	 * Its header ~24 px under the thread's top edge; a «Para @owner:»
+	 * paragraph that would still be below the view comes up to that line
+	 * itself. The focus goes to it (no ring after a tap: :focus-visible).
+	 */
+	private landForYou(target: HTMLElement): void {
+		const t = this.threadEl;
+		const top = t.getBoundingClientRect().top;
+		const at = (e: HTMLElement) => t.scrollTop + e.getBoundingClientRect().top - top - FOR_YOU_LAND;
+		let to = at(target);
+		const para = target.querySelector<HTMLElement>(".acp-for-owner.is-for-you");
+		if (para) {
+			const bottom = para.getBoundingClientRect().bottom - target.getBoundingClientRect().top;
+			if (bottom + FOR_YOU_LAND > t.clientHeight) to = at(para);
+		}
+		// At once, as a link to a message goes (goToRow): a smooth scroll is cut
+		// short by the render its own read mark asks for, which puts the reading
+		// place back mid-way.
+		const prev = t.style.scrollBehavior;
+		t.style.scrollBehavior = "auto";
+		t.scrollTop = Math.max(0, to);
+		t.style.scrollBehavior = prev;
+		this.box = t.clientHeight;
+		this.atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < END_SLACK;
+		if (this.atBottom) this.pinnedTop = t.scrollTop;
+		this.held = null;
+		this.holdPlace(!this.atBottom);
+		this.noteAnchor();
+		this.noteSeenSoon();
+		this.renderPill();
+		if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+		target.focus({ preventScroll: true });
 	}
 
 	/**
@@ -4542,6 +4634,9 @@ function shownText(body: HTMLElement): string {
 		.map((b) => b.textContent ?? "")
 		.join("\n");
 }
+
+/** Where «↓ N para vos» lands what it goes to: px under the thread's top edge (#442). */
+const FOR_YOU_LAND = 24;
 
 /**
  * The name (and what follows it) with «Para vos» (#419) in one box that

@@ -647,7 +647,9 @@ test.describe("6 · scroll", () => {
 		page,
 	}) => {
 		fill(backend, 30);
+		// Between agents: news, not «Para vos» (that one takes the button over, #442).
 		const asked = backend.addAcpMessage({
+			from_id: "arq",
 			to_id: "dev",
 			body: "@dev ¿Cómo seguimos?",
 			project_id: HZ,
@@ -1096,6 +1098,59 @@ test.describe("a phone's visible band with the keyboard up", () => {
 });
 
 // ── 8 · Chat natural (#406) ──────────────────────────────────────────────
+
+/** Three new «Para vos» among traffic between agents, all past the news line (#442). */
+function forYouAmongTraffic(backend: MockBackend): void {
+	const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+		backend.addAcpMessage({
+			state: "done",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(sec),
+			finished_at: at(sec + 1),
+			...m,
+		});
+	// Traffic between agents: never «Para vos».
+	const traffic = (from: number, n: number) => {
+		for (let i = from; i < from + n; i++)
+			add(
+				{
+					from_id: "arq",
+					to_id: "dev",
+					body: `Tráfico ${i}: le pido a @dev un detalle.\n\nMás detalle técnico.`,
+					result_text: `Hecho ${i}.\n\nCon su detalle.`,
+				},
+				i,
+			);
+	};
+	traffic(1, 8);
+	const root = add({ to_id: "dev", body: "@dev ¿cómo va?", result_text: "Primero para vos." }, 10);
+	traffic(11, 6);
+	add(
+		{
+			from_id: "dev",
+			to_id: "qa",
+			notice: 1,
+			body: "Te aviso que quedó en verde.\n\nDetalle del CI.\n\nPara @owner: segundo para vos.",
+		},
+		20,
+	);
+	traffic(21, 6);
+	add(
+		{
+			from_id: "dev",
+			to_id: "arq",
+			depth: 1,
+			root_id: root.id,
+			body: "Le pido a @arq la revisión.",
+			result_text: "Tercero para vos.",
+		},
+		30,
+	);
+	traffic(31, 14);
+	// All new: the line goes before the first row; the three are below the first screen.
+	backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = at(0);
+}
 
 test.describe("8 · an agent's message shows its first paragraph; the rest folds", () => {
 	const ANSWER =
@@ -1617,6 +1672,87 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		);
 		return { consult, failed };
 	}
+
+	test("«↓ N para vos»: the end button names what is the person's below and goes to the next one, one tap each (#442)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		forYouAmongTraffic(backend);
+		const t = await open(app, page, CONV_IDS.backend, "Hecho 44.");
+		const btn = endBtn(page);
+		const count = btn.locator(".chat-end-count");
+		// It opens at the news line, and the button already says it.
+		await expect(t.locator(".acp-divider")).toBeInViewport();
+		await expect(count).toHaveText("3 para vos");
+		await expect(btn).toHaveAttribute("aria-label", "Ir al siguiente para vos, quedan 3");
+		const edge = (text: string) =>
+			t.evaluate((el, text) => {
+				const hit = [...el.querySelectorAll<HTMLElement>(".acp-bubble, .acp-nested")].find(
+					(b) => b.querySelector(":scope > .acp-msg-head") && b.textContent?.includes(text),
+				);
+				return hit
+					? Math.round(hit.getBoundingClientRect().top - el.getBoundingClientRect().top)
+					: Number.NaN;
+			}, text);
+		const lands = async (text: string, left: string) => {
+			await btn.click();
+			await expect.poll(() => edge(text), text).toBeLessThanOrEqual(32);
+			expect(await edge(text), text).toBeGreaterThanOrEqual(0);
+			await expect(t.getByText(text)).toBeInViewport();
+			await expect(count).toHaveText(left);
+		};
+		await lands("Primero para vos.", "2 para vos");
+		// The focus is on it, without a ring after a tap.
+		const focused = page.locator(`${THREAD} :focus`);
+		await expect(focused).toContainText("Primero para vos.");
+		expect(await focused.evaluate((e) => getComputedStyle(e).outlineStyle)).toBe("none");
+		await lands("segundo para vos.", "1 para vos");
+		await btn.click();
+		await expect.poll(() => edge("Tercero para vos.")).toBeLessThanOrEqual(32);
+		// None left: the end button it was, with the news still below.
+		await expect(count).toHaveText(/^\d+ nuevos$/);
+		await expect(btn).toHaveAttribute("aria-label", /^Ir al final, /);
+		// An answer to the person arriving below: new and «Para vos», it takes
+		// the button over (never both numbers).
+		inTopic(backend, {
+			to_id: "dev",
+			body: "@dev ¿y ahora?",
+			state: "done",
+			result_text: "Cuarto para vos.",
+			finished_at: at(1791),
+		});
+		await expect(count).toHaveText("1 para vos");
+		await btn.click();
+		// The last row of the thread: as near the top as the end allows.
+		await expect(t.getByText("Cuarto para vos.")).toBeInViewport();
+		// That reached the end: everything below is seen, the button goes.
+		await expect(btn).toBeHidden();
+		expect(app.errors).toEqual([]);
+	});
+
+	test("«↓ N para vos» at 360 px with «Muy grande»: the button fits, nothing overflows (#442)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		test.skip(!app.mobile, "phone");
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "xlarge"));
+		await page.setViewportSize({ width: 360, height: 740 });
+		forYouAmongTraffic(backend);
+		const t = await open(app, page, CONV_IDS.backend, "Hecho 44.");
+		await expect(t.locator(".acp-divider")).toBeInViewport();
+		const btn = endBtn(page);
+		await expect(btn.locator(".chat-end-count")).toHaveText("3 para vos");
+		const box = (await btn.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(360);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+			360,
+		);
+		expect(await t.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+		expect(app.errors).toEqual([]);
+	});
 
 	test("only the agents fold; «Ver detalle» says what it hides and opens in place, by keyboard and by touch", async ({
 		app,
