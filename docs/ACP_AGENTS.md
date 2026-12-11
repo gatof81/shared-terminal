@@ -127,6 +127,10 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
     never what it points at; the project's are changed in the repo).
 - `PROTOCOL` carries only the short classification rule (direct / goal with tasks / plan with one
   initial approval of the scope; the person's explicit instructions win); the procedure is the skill.
+  It also carries three habits (#279): every message opens with a plain line for the person (the
+  chat shows that paragraph and folds the rest); a turn that ends waiting on GitHub declares it with
+  `st wait` in that same work; and each work/conversation is a separate session, so the real state
+  of a PR or task is checked (`gh pr view`, `st task show`) before asking about it or fixing it.
 
 ## 3. Messages
 
