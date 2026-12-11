@@ -28,6 +28,14 @@ export function foldLabel(blocks: readonly Element[]): string {
 
 let seq = 0;
 
+/**
+ * «Para @owner: …»: a paragraph an agent addresses to the person inside a
+ * message to another agent (what was decided, what will be done with what
+ * they asked, what is needed from them). The author knows it matters: it is
+ * never folded.
+ */
+const FOR_OWNER = /^\s*Para @owner\s*:/i;
+
 /** What hydrateShared draws (an image, a strip, a video, a file card): never folded. */
 const SHARED = ".md-figure, .md-strip, .md-media-group, .shared-card";
 
@@ -65,8 +73,13 @@ export function foldBody(
 	onToggle: (box: HTMLElement, open: boolean, found?: boolean) => void,
 ): HTMLElement {
 	const md = box.querySelector<HTMLElement>(":scope > .chat-md");
-	const [head, ...after] = md ? [...md.children] : [];
-	const rest = after.filter((b) => !b.matches(SHARED) && !b.querySelector(SHARED)) as HTMLElement[];
+	const blocks = md ? [...md.children] : [];
+	// What the author marked for the person stays in view, set apart (#418).
+	for (const b of blocks) if (FOR_OWNER.test(b.textContent ?? "")) b.classList.add("acp-for-owner");
+	const [head, ...after] = blocks;
+	const rest = after.filter(
+		(b) => !b.matches(SHARED) && !b.querySelector(SHARED) && !b.classList.contains("acp-for-owner"),
+	) as HTMLElement[];
 	const text = head && !head.matches(SHARED) && !head.querySelector(SHARED);
 	if (!head || (!rest.length && !text)) return box;
 	if (text) head.classList.add("acp-fold-head");

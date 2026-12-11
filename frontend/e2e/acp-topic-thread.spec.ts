@@ -1236,6 +1236,81 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		expect(app.errors).toEqual([]);
 	});
 
+	test("between agents, what is the person's stays in view: a first-level delegation's answer, and «Para @owner:»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+			backend.addAcpMessage({
+				state: "done",
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(sec),
+				finished_at: at(sec + 1),
+				...m,
+			});
+		const root = add(
+			{ to_id: "arq", body: "@arq pedile a @dev que mire los menús", result_text: "Hecho." },
+			1,
+		);
+		// @arq, handling the person's message, asks @dev: its answer is the person's.
+		const first = add(
+			{
+				from_id: "arq",
+				to_id: "dev",
+				depth: 1,
+				root_id: root.id,
+				body: "Le pido a @dev que mire los menús.\n\nEl owner lo pidió.",
+				result_text: "Lo arreglo hoy: el menú toma el ancho del contenido.\n\nQueda en un PR.",
+			},
+			5,
+		);
+		// One step further down: work between agents, folded.
+		const deeper = add(
+			{
+				from_id: "dev",
+				to_id: "qa",
+				depth: 2,
+				root_id: root.id,
+				body: "Le pido a @qa que pruebe.\n\nEn 360 px.",
+				result_text: "Probado.\n\nSin desborde.",
+			},
+			10,
+		);
+		const marked = add(
+			{
+				from_id: "dev",
+				to_id: "arq",
+				depth: 2,
+				root_id: root.id,
+				notice: 1,
+				body: "Te aviso que quedó en verde.\n\nDetalle del CI.\n\nPara @owner: se publica hoy con tu OK.\n\nMás detalle.",
+			},
+			15,
+		);
+		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = at(1799);
+		const t = await open(app, page, CONV_IDS.backend, "Te aviso");
+		const firstRow = t.locator(`[data-ids~="${first.id}"]`);
+		// The request itself folds; the answer to it is read whole.
+		await expect(firstRow.getByText("El owner lo pidió.")).toBeHidden();
+		const answer = firstRow.locator(`[data-answer="${first.id}"]`);
+		await expect(answer.getByText("Queda en un PR.")).toBeVisible();
+		await expect(answer.locator(".acp-fold-btn")).toHaveCount(0);
+		await expect(answer).toHaveClass(/acp-for-you/);
+		const deeperAnswer = t.locator(`[data-answer="${deeper.id}"]`);
+		await expect(deeperAnswer.getByText("Sin desborde.")).toBeHidden();
+		await expect(deeperAnswer.locator(".acp-fold-btn")).toHaveAttribute("aria-expanded", "false");
+		// «Para @owner:» in view, set apart, while the rest of its message folds.
+		const markedRow = t.locator(`[data-ids~="${marked.id}"]`);
+		const para = markedRow.locator(".acp-for-owner");
+		await expect(para).toBeVisible();
+		await expect(para).toHaveText("Para @owner: se publica hoy con tu OK.");
+		await expect(markedRow.getByText("Detalle del CI.")).toBeHidden();
+		await expect(markedRow.getByText("Más detalle.")).toBeHidden();
+		expect(app.errors).toEqual([]);
+	});
+
 	/** 20 answers (the last one folds), the person's long post, a short and a long one-block answer, a consult, a failed one. */
 	function natural(backend: MockBackend) {
 		agentSays(backend, ANSWER);

@@ -1953,7 +1953,7 @@ export class AcpThread {
 				m.context ?? null,
 				m.task_id ? [m.task_id, this.taskOf(m.task_id)] : null,
 				// The reference row (#418) changes when the board or the repo arrives.
-				betweenAgents(m) ? this.refsSig(m) : null,
+				betweenAgents(m) ? [this.refsSig(m), this.firstLevelOf(m)] : null,
 				m.team ?? null,
 				m.created_at,
 				m.finished_at,
@@ -2169,7 +2169,12 @@ export class AcpThread {
 				: this.agentFold(`b${m.id}`, agentText(m.body), m, m.body),
 		);
 		if (m.result_text) {
-			const nested = el("div", "acp-nested acp-voice");
+			// The answer to what the person asked, delegated: read whole (#418 b).
+			const forYou = fold && this.firstLevel(m);
+			const nested = el(
+				"div",
+				forYou ? "acp-nested acp-voice acp-for-you" : "acp-nested acp-voice",
+			);
 			nested.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
 			nested.dataset.answer = String(m.id);
 			const h = el("div", "acp-msg-head");
@@ -2181,7 +2186,7 @@ export class AcpThread {
 			);
 			nested.append(
 				h,
-				fold
+				fold && !forYou
 					? this.agentFold(`r${m.id}`, agentText(m.result_text), m, m.result_text)
 					: agentText(m.result_text),
 			);
@@ -2344,7 +2349,8 @@ export class AcpThread {
 			art.append(line);
 			return art;
 		}
-		const fold = betweenAgents(m);
+		// An answer to a first-level delegation is the person's to read (#418 b).
+		const fold = betweenAgents(m) && !(consult && this.firstLevel(consult));
 		const said = el("div", fold ? "acp-bubble acp-in acp-between" : "acp-bubble acp-in");
 		agentVoice(said, m.from_id);
 		const head = el("div", "acp-msg-head");
@@ -2940,6 +2946,25 @@ export class AcpThread {
 		});
 		row.append(...chips.slice(0, MAX), more, ...extra);
 		return row;
+	}
+
+	/**
+	 * A request an agent made while handling one of the person's messages —
+	 * one step under the person's root (#418 b): its answer is what will be
+	 * done with what they asked, never folded. By data: `depth` 1 and a root
+	 * of the person's; a root not on this page counts as theirs (Shared
+	 * Terminal's own roots are rarer than a page boundary).
+	 */
+	private firstLevel(req: AcpMessage): boolean {
+		if (req.depth !== 1 || req.root_id == null) return false;
+		const root = this.messages.find((x) => x.id === req.root_id);
+		return root ? root.from_id === "owner" : true;
+	}
+
+	/** firstLevel of a request, or of the request a reply answers (its root may arrive later). */
+	private firstLevelOf(m: AcpMessage): boolean {
+		const req = m.kind === "reply" ? this.messages.find((x) => x.id === m.reply_to) : m;
+		return req ? this.firstLevel(req) : false;
 	}
 
 	private refsSig(m: AcpMessage): unknown {

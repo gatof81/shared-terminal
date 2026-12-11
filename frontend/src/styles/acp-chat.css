@@ -929,3 +929,15 @@
 a.acp-ref {
 	text-decoration: none;
 }
+/* Provisional until @designer defines it (#418): what is the person's to
+   read inside the agents' work — a paragraph marked «Para @owner:», and the
+   answer to a first-level delegation — in the main text colour, the marked
+   paragraph with an accent rule. */
+.acp-between .acp-for-you .acp-msg-body {
+	color: var(--c-text);
+}
+.acp-fold > .chat-md > .acp-for-owner {
+	color: var(--c-text);
+	border-left: 2px solid var(--c-accent);
+	padding-left: 8px;
+}

@@ -103,6 +103,23 @@ describe("foldBody", () => {
 		expect(picture.querySelector(".acp-fold-btn")).toBeNull();
 	});
 
+	it("«Para @owner:» never folds, and is marked", () => {
+		const box = foldBody(
+			body(
+				"Le pido a @arq la revisión.\n\nDetalle técnico.\n\n**Para @owner:** se publica hoy.\n\nMás detalle.",
+			),
+			"b8",
+			false,
+			() => {},
+		);
+		const marked = box.querySelector<HTMLElement>(".acp-for-owner")!;
+		expect(marked.textContent).toBe("Para @owner: se publica hoy.");
+		expect(marked.hidden).toBe(false);
+		expect(marked.classList.contains("acp-fold-rest")).toBe(false);
+		expect(box.querySelectorAll(".acp-fold-rest")).toHaveLength(2);
+		expect(box.querySelector(".acp-fold-btn")!.textContent).toBe("Ver detalle (2 párrafos) ▾");
+	});
+
 	it("starts open when asked (a link or a search led to it)", () => {
 		const box = foldBody(body(LONG), "b3", true, () => {});
 		expect(box.classList.contains("is-folded")).toBe(false);
