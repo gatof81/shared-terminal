@@ -953,6 +953,58 @@ describe("the reader (spec §4, §6)", () => {
 		expect(JSON.parse(row(id).outcome_json as string)).toMatchObject({ required: 0, total: 2 });
 	});
 
+	it("a push during the settling restarts it: never met with the old head's result (#388)", async () => {
+		running("dev");
+		const ok = (name: string) => ({ name, status: "COMPLETED", conclusion: "SUCCESS" });
+		const A = "a1".repeat(20);
+		const B = "b2".repeat(20);
+		const C = "c3".repeat(20);
+		const id = (await declare("dev", "pr-checks", "388")).body.id;
+		// Head A, all green: the first read only starts the settling.
+		gh.pr = {
+			state: "OPEN",
+			merged: false,
+			head: A,
+			base: "integration/e5b",
+			contexts: [ok("CI")],
+		};
+		await reader.tick();
+		expect(row(id)).toMatchObject({ state: "open", head_sha: A });
+		// A push: head B with a check still running. Open, on B.
+		gh.pr = {
+			...gh.pr,
+			head: B,
+			contexts: [ok("CI"), { name: "Cloudflare Pages", status: "IN_PROGRESS" }],
+		};
+		await reader.tick();
+		expect(row(id)).toMatchObject({ state: "open", head_sha: B });
+		// B green, read twice: met, on B.
+		gh.pr = { ...gh.pr, contexts: [ok("CI"), ok("Cloudflare Pages")] };
+		await reader.tick();
+		expect(row(id)).toMatchObject({ state: "open" });
+		await reader.tick();
+		expect(row(id)).toMatchObject({ state: "met", outcome: "success", outcome_sha: B });
+
+		// The case only the head comparison catches: the SAME green result on a new
+		// head (same check names and conclusions, so the same settling digest).
+		const id2 = (await declare("dev", "pr-checks", "389")).body.id;
+		gh.pr = {
+			state: "OPEN",
+			merged: false,
+			head: A,
+			base: "integration/e5b",
+			contexts: [ok("CI")],
+		};
+		await reader.tick();
+		expect(row(id2)).toMatchObject({ state: "open", head_sha: A });
+		gh.pr = { ...gh.pr, head: C };
+		await reader.tick();
+		// One read of C is not two: still open, now on C — not met with A's settling.
+		expect(row(id2)).toMatchObject({ state: "open", head_sha: C });
+		await reader.tick();
+		expect(row(id2)).toMatchObject({ state: "met", outcome_sha: C });
+	});
+
 	it("FORBIDDEN anywhere but a rollup node, or the repo NOT_FOUND, is still a rejected token (#1065)", async () => {
 		running("dev");
 		const id = (await declare("dev", "pr-merged", "90")).body.id;
