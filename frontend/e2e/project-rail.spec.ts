@@ -585,7 +585,7 @@ test.describe("project rail and topics", () => {
 		backend,
 		page,
 	}) => {
-		for (let i = 0; i < 12; i++)
+		for (let i = 0; i < 12; i++) {
 			backend.addAcpMessage({
 				from_id: "arq",
 				to_id: "dev",
@@ -597,6 +597,18 @@ test.describe("project rail and topics", () => {
 				created_at: at(1000 + i * 10),
 				finished_at: at(1000 + i * 10),
 			});
+			// Each pair closed by a message of the person's still unanswered:
+			// no run of 3 folds them into one row (#442).
+			if (i % 2 === 1)
+				backend.addAcpMessage({
+					to_id: "qa",
+					body: `@qa mirá el punto ${i}`,
+					state: "pending",
+					project_id: HZ,
+					conversation_id: CONV_IDS.ui,
+					created_at: at(1000 + i * 10),
+				});
+		}
 		// The seed's answer to the person (finished at 900) is already read.
 		backend.acpConversations.find((c) => c.id === CONV_IDS.ui)!.readAt = at(950);
 		await app.login("alice", topic(CONV_IDS.ui));

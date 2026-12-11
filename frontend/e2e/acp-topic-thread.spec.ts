@@ -1110,9 +1110,11 @@ function forYouAmongTraffic(backend: MockBackend): void {
 			finished_at: at(sec + 1),
 			...m,
 		});
-	// Traffic between agents: never «Para vos».
+	// Traffic between agents: never «Para vos». In pairs, each closed by a
+	// message of the person's still unanswered (neither news nor «Para vos»),
+	// so no run of 3 folds it into one row (#442) and the thread keeps its height.
 	const traffic = (from: number, n: number) => {
-		for (let i = from; i < from + n; i++)
+		for (let i = from; i < from + n; i++) {
 			add(
 				{
 					from_id: "arq",
@@ -1122,6 +1124,18 @@ function forYouAmongTraffic(backend: MockBackend): void {
 				},
 				i,
 			);
+			if ((i - from) % 2 === 1)
+				add(
+					{
+						to_id: "qa",
+						body: `@qa mirá ${i}`,
+						state: "pending",
+						result_text: null,
+						finished_at: null,
+					},
+					i,
+				);
+		}
 	};
 	traffic(1, 8);
 	const root = add({ to_id: "dev", body: "@dev ¿cómo va?", result_text: "Primero para vos." }, 10);
