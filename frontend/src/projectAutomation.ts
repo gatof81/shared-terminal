@@ -711,15 +711,21 @@ function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boole
 		main.append(el("span", "pset-wait-what", top.join(" · ")), el("span", "pset-wait-sub", ""));
 		(main.lastChild as HTMLElement).append(chip, w.taskId !== null ? ` · tarea #${w.taskId}` : "");
 	} else {
-		const sub = el(
-			"span",
-			"pset-wait-sub pset-when",
-			[...where, ...(since ? [since] : [])].join(" · "),
+		// Each datum whole (nowrap): the line breaks only between them, and
+		// the «·» goes with what follows it (a no-break space after it).
+		const sub = el("span", "pset-wait-sub pset-wait-line pset-when");
+		const parts = [...where, ...(since ? [since] : [])].map((text) =>
+			el("span", "pset-wait-part", text),
 		);
-		if (due) {
-			if (sub.textContent) sub.append(" · ");
-			sub.append(el("span", due.soon ? "pset-wait-due tone-warn" : "pset-wait-due", due.text));
-		}
+		if (due)
+			parts.push(
+				el(
+					"span",
+					due.soon ? "pset-wait-part pset-wait-due tone-warn" : "pset-wait-part pset-wait-due",
+					due.text,
+				),
+			);
+		for (const [i, part] of parts.entries()) sub.append(...(i ? [" ·\u00a0"] : []), part);
 		main.append(el("span", "pset-wait-what", waitWhat(w)), chip, sub);
 	}
 	if (detail.length) main.append(...detailOf(key, detail));

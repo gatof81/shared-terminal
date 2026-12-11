@@ -351,6 +351,14 @@ p.pset-help {
   flex-shrink: 1;
   min-width: 0;
 }
+/* #337: an open wait's line breaks only between its data (who, task, work,
+   since, expires), never inside one. */
+.pset-wait-sub.pset-wait-line {
+  display: block;
+}
+.pset-wait-part {
+  white-space: nowrap;
+}
 /* #337: when an open wait expires, in the chip's warn tone when under an hour. */
 .pset-wait-due.tone-warn {
   color: var(--c-warn);
