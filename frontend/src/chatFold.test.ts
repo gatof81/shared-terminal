@@ -23,10 +23,12 @@ describe("foldLabel", () => {
 });
 
 describe("foldBody", () => {
-	it("leaves a single block whole: no button", () => {
-		const box = foldBody(body("Una sola cosa, aunque sea larga."), "b1", false, () => {});
-		expect(box.querySelector(".acp-fold-btn")).toBeNull();
-		expect(box.classList.contains("is-folded")).toBe(false);
+	it("a single block: its button waits for measureFolds (shown only past 4 lines)", () => {
+		const box = foldBody(body("Una sola cosa."), "b1", false, () => {});
+		const btn = box.querySelector<HTMLElement>(".acp-fold-btn")!;
+		expect(btn.hidden).toBe(true);
+		expect(btn.hasAttribute("aria-controls")).toBe(false);
+		expect(box.hasAttribute("data-single")).toBe(true);
 	});
 
 	it("folds the rest behind a button with aria-expanded, text still in the DOM", () => {
@@ -74,7 +76,9 @@ describe("foldBody", () => {
 			false,
 			() => {},
 		);
-		expect(only.querySelector(".acp-fold-btn")).toBeNull();
+		expect(only.querySelector<HTMLElement>(".acp-fold-btn")!.hidden).toBe(true);
+		const picture = foldBody(body("![la pantalla](shared:12)"), "r6", false, () => {});
+		expect(picture.querySelector(".acp-fold-btn")).toBeNull();
 	});
 
 	it("starts open when asked (a link or a search led to it)", () => {

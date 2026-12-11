@@ -1078,48 +1078,87 @@ test.describe("a phone's visible band with the keyboard up", () => {
 test.describe("8 · an agent's message shows its first paragraph; the rest folds", () => {
 	const ANSWER =
 		"Listo: los menús ya se ven enteros.\n\nCambié actionMenu.\n\nY el router no se toca.\n\n```ts\nconst x = 1;\n```";
+	const LONG_ONE = `Un solo párrafo largo: ${"el menú se cortaba con el texto grande y ahora entra entero ".repeat(8)}fin.`;
 
-	/** 20 answers (the last one folds), a consult with its answer, the person's long post, a one-block answer. */
+	// The owner reads with «Grande» (#6789): the fold is measured with it.
+	test.beforeEach(({ page }) =>
+		page.addInitScript(() => localStorage.setItem("st:text-size", "large")),
+	);
+
+	/** 20 answers (the last one folds), the person's long post, a short and a long one-block answer, a consult, a failed one. */
 	function natural(backend: MockBackend) {
 		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
-		const mine = backend.addAcpMessage({
-			to_id: "dev",
-			body: "@dev primero esto.\n\nDespués aquello.\n\nY por último lo otro.",
-			state: "done",
-			result_text: "Hecho, un solo párrafo.",
-			project_id: HZ,
-			conversation_id: CONV_IDS.backend,
-			created_at: at(30),
-			finished_at: at(31),
-		});
-		const consult = backend.addAcpMessage({
-			from_id: "dev",
-			to_id: "arq",
-			body: "Le pido a @arq que revise el arreglo.\n\nEl diff es chico.\n\nTres archivos.",
-			state: "done",
-			result_text: "Está bien: el cambio es local.\n\nNo toca el router.",
-			project_id: HZ,
-			conversation_id: CONV_IDS.backend,
-			created_at: at(32),
-			finished_at: at(33),
-		});
-		return { mine, consult };
+		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+			backend.addAcpMessage({
+				state: "done",
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(sec),
+				finished_at: at(sec + 1),
+				...m,
+			});
+		add(
+			{
+				to_id: "dev",
+				body: "@dev primero esto.\n\nDespués aquello.\n\nY por último lo otro.",
+				result_text: "Hecho, un solo párrafo.",
+			},
+			30,
+		);
+		add({ to_id: "dev", body: "@dev contame largo", result_text: LONG_ONE }, 32);
+		const failed = add(
+			{
+				from_id: "dev",
+				to_id: "qa",
+				body: "Le pido a @qa la matriz.\n\nCon los tres proyectos.",
+				state: "failed",
+				note: "el agente no respondió",
+				result_text: null,
+			},
+			34,
+		);
+		const consult = add(
+			{
+				from_id: "dev",
+				to_id: "arq",
+				body: "Le pido a @arq que revise el arreglo.\n\nEl diff es chico.\n\nTres archivos.",
+				result_text: "Está bien: el cambio es local.\n\nNo toca el router.",
+			},
+			36,
+		);
+		return { consult, failed };
 	}
 
-	test("only the agents fold; «Ver detalle» says what it hides and opens in place, by keyboard too", async ({
+	test("only the agents fold; «Ver detalle» says what it hides and opens in place, by keyboard and by touch", async ({
 		app,
 		backend,
 		page,
 	}) => {
-		const { consult } = natural(backend);
+		const { consult, failed } = natural(backend);
 		const t = await open(app, page, CONV_IDS.backend, "Está bien");
-		// The person's text and a one-block answer: whole, no button.
+		// The person's text, a short answer and a failed request with its note: whole.
 		const post = t.locator(".acp-post", { hasText: "primero esto" });
 		await expect(post).toContainText("Y por último lo otro.");
 		await expect(post.locator(".acp-fold-btn")).toHaveCount(0);
 		await expect(
-			t.locator(".acp-result", { hasText: "un solo párrafo" }).locator(".acp-fold-btn"),
-		).toHaveCount(0);
+			t.locator(".acp-result", { hasText: "Hecho, un solo párrafo" }).locator(".acp-fold-btn"),
+		).toBeHidden();
+		const stopped = t.locator(`[data-ids~="${failed.id}"]`);
+		await expect(stopped.getByText("Con los tres proyectos.")).toBeVisible();
+		await expect(stopped.locator(".acp-fold-btn")).toHaveCount(0);
+		// One block past 4 lines: cut, with «Ver detalle».
+		const long = t.locator(".acp-result", { hasText: "Un solo párrafo largo" });
+		const longBtn = long.locator(".acp-fold-btn");
+		await expect(longBtn).toBeVisible();
+		await expect(longBtn).toHaveAccessibleName("Ver detalle");
+		const head = long.locator(".acp-fold-head");
+		const lines = () =>
+			head.evaluate((el) =>
+				Math.round(el.clientHeight / Number.parseFloat(getComputedStyle(el).lineHeight)),
+			);
+		expect(await lines()).toBe(4);
+		await longBtn.click();
+		await expect.poll(lines).toBeGreaterThan(4);
 		// The consult and its nested answer fold, each on its own.
 		const row = t.locator(`[data-ids~="${consult.id}"]`);
 		const ask = row.locator(`[data-fold="b${consult.id}"]`);
@@ -1146,16 +1185,15 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(last.locator(".chat-pre .chat-copy")).toBeVisible();
 		await stays(t, "Listo: los menús", top, "opening «Ver detalle»");
 		await expect(btn).toBeFocused();
-		// Closed: the button stays under the finger.
-		const at0 = (await btn.boundingBox())!.y;
+		// Closed: nothing above it moves either.
 		await page.keyboard.press("Space");
 		await expect(btn).toHaveAttribute("aria-expanded", "false");
-		// ±1 px of rounding, as `stays`.
-		await expect
-			.poll(async () => Math.abs((await btn.boundingBox())!.y - at0), "closing «Ocultar detalle»")
-			.toBeLessThanOrEqual(1);
-		// A re-render (live news) keeps it as the reader left it this visit.
-		await btn.click();
+		await stays(t, "Listo: los menús", top, "closing «Ocultar detalle»");
+		// By touch on the phone; a re-render (live news) keeps it as the reader left it.
+		if (app.mobile) await btn.tap();
+		else await btn.click();
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		await stays(t, "Listo: los menús", top, "opening by touch");
 		inTopic(backend, { to_id: "dev", body: "@dev otra cosa" });
 		await expect(t).toContainText("otra cosa");
 		await expect(btn).toHaveAttribute("aria-expanded", "true");
@@ -1165,6 +1203,26 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(
 			t.locator(".acp-result", { hasText: "Listo: los menús" }).locator(".acp-fold-btn"),
 		).toHaveAttribute("aria-expanded", "false");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("closed from far down a long body, the control comes back into view", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const tall = `Resumen.\n\n${Array.from({ length: 30 }, (_, i) => `Párrafo ${i + 1} del detalle.`).join("\n\n")}`;
+		fill(backend, 20, (i) => (i === 20 ? tall : undefined));
+		const t = await open(app, page, CONV_IDS.backend, "Resumen.");
+		const last = t.locator(".acp-result", { hasText: "Párrafo 30" });
+		const btn = last.locator(".acp-fold-btn");
+		await btn.click();
+		await expect(btn).toHaveText("Ocultar detalle ▴");
+		await btn.scrollIntoViewIfNeeded();
+		await expect(last.getByText("Resumen.")).not.toBeInViewport();
+		await btn.click();
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		await expect(btn).toBeInViewport();
 		expect(app.errors).toEqual([]);
 	});
 
@@ -1190,12 +1248,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		expect(app.errors).toEqual([]);
 	});
 
-	test("a link to the message opens it unfolded; «Copiar el texto» copies it whole", async ({
-		app,
-		backend,
-		page,
-		context,
-	}) => {
+	test("a link to the message and a search open it unfolded", async ({ app, backend, page }) => {
 		const { consult } = natural(backend);
 		await app.login("alice", `${topic(CONV_IDS.backend)}/m/${consult.id}`);
 		const row = page.locator(`${THREAD} > [data-ids~="${consult.id}"]`);
@@ -1206,14 +1259,52 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			"aria-expanded",
 			"true",
 		);
-		if (app.mobile) return; // the clipboard permission is the desktop project's
-		await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+		// What is searched for is seen: in the answer to the person's message.
 		const last = page.locator(`${THREAD} .acp-result`, { hasText: "Listo: los menús" });
+		await expect(last.getByText("Cambié actionMenu.")).toBeHidden();
+		if (app.mobile) {
+			await page.getByRole("button", { name: "Acciones de la conversación" }).click();
+			await page.getByRole("menuitem", { name: "Buscar en el tema" }).click();
+		} else await page.getByRole("button", { name: "Buscar en este tema" }).click();
+		const bar = page.getByRole("search");
+		await bar.getByRole("searchbox").fill("Cambié actionMenu");
+		await expect(bar.getByRole("status")).toHaveText("1 de 1");
+		await expect(last.getByText("Cambié actionMenu.")).toBeVisible();
+		await expect(last.getByText("Cambié actionMenu.")).toBeInViewport();
+		expect(app.errors).toEqual([]);
+	});
+
+	test("«Copiar el texto» and a selection take the whole text, not the summary", async ({
+		app,
+		backend,
+		page,
+		context,
+	}) => {
+		test.skip(app.mobile, "the clipboard permission is the desktop project's");
+		await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		const t = await open(app, page, CONV_IDS.backend, "Listo: los menús");
+		const last = t.locator(".acp-result", { hasText: "Listo: los menús" });
 		await last.hover();
 		await last.getByRole("button", { name: "Acciones del mensaje" }).click();
 		await page.getByRole("menuitem", { name: "Copiar el texto" }).click();
 		await expect(page.locator("#toast")).toContainText("Texto copiado");
 		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ANSWER);
+		// The whole message selected while folded: its hidden paragraphs come too.
+		await last.locator(".acp-msg-result").evaluate((el) => {
+			const r = document.createRange();
+			r.selectNodeContents(el);
+			getSelection()!.removeAllRanges();
+			getSelection()!.addRange(r);
+		});
+		await page.keyboard.press("ControlOrMeta+c");
+		await expect
+			.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+			.toContain("Y el router no se toca.");
+		const copied = await page.evaluate(() => navigator.clipboard.readText());
+		expect(copied).toContain("const x = 1;");
+		expect(copied).not.toContain("Ver detalle");
+		await expect(last.getByText("Cambié actionMenu.")).toBeHidden();
 		expect(app.errors).toEqual([]);
 	});
 });

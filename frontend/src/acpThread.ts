@@ -74,7 +74,7 @@ import {
 import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
 import { automationOf, ensureAutomation } from "./automationStore.js";
-import { foldBody, setFold } from "./chatFold.js";
+import { copyWhole, foldBody, measureFolds, setFold } from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import {
 	arrowIcon,
@@ -562,6 +562,7 @@ export class AcpThread {
 		const wrap = el("div", "acp-thread-wrap");
 		this.ownBtn.addEventListener("click", () => void this.goToOwn());
 		wrap.append(this.threadEl, this.ownBtn, this.endBtn.el, this.newAnnounce);
+		this.threadEl.addEventListener("copy", (e) => copyWhole(e, this.threadEl));
 		this.threadEl.addEventListener(
 			"scroll",
 			() => {
@@ -629,6 +630,8 @@ export class AcpThread {
 				const wasHidden = this.box === 0;
 				this.box = t.clientHeight;
 				if (t.clientHeight === 0) return;
+				// A row re-wrapped (width, text size, a font): a single block may pass 4 lines now.
+				measureFolds(t);
 				// Shown again: the box was rebuilt, its scroll offset is not to be
 				// trusted: the reading place goes back (none: the end).
 				if (wasHidden && !this.placePending) this.restorePlace();
@@ -756,7 +759,7 @@ export class AcpThread {
 						? this.threadEl.querySelector<HTMLElement>(`:scope > [data-result="${id}"]`)
 						: null) ?? this.threadEl.querySelector<HTMLElement>(`[data-ids~="${id}"]`);
 				if (row) {
-					if (opts.unfold) this.unfold(row, id);
+					if (opts.unfold) this.unfold(id);
 					this.goToRow(row, undefined, opts.top);
 					return "shown";
 				}
@@ -1534,6 +1537,8 @@ export class AcpThread {
 			if (q.message_id === null && q.state === "open") nodes.push(this.questionEl(q));
 		if (this.hasLater) nodes.push(this.laterBtn);
 		syncChildren(t, nodes);
+		// Before the place is put back: a button that shows changes the height.
+		measureFolds(t);
 		this.paintSearchHit();
 		this.observeRows(nodes);
 		if (keepFocus?.isConnected) keepFocus.focus({ preventScroll: true });
@@ -2140,7 +2145,9 @@ export class AcpThread {
 		head.append(agentId(m.from_id), el("span", "acp-msg-to", `consulta a @${m.to_id}`));
 		head.append(...this.placeChips(m));
 		head.append(timeEl([m]), ...savedMark(this.savedOf([m])), ...this.menuBtn([m], key));
-		said.append(head, this.agentFold(`b${m.id}`, agentText(m.body)));
+		// Cancelled, or failed with its note: read whole, it is short history (#406).
+		const stopped = isCancelled(m) || (m.state === "failed" && !!m.note);
+		said.append(head, stopped ? agentText(m.body) : this.agentFold(`b${m.id}`, agentText(m.body)));
 		if (m.result_text) {
 			const nested = el("div", "acp-nested acp-voice");
 			nested.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
@@ -2855,11 +2862,12 @@ export class AcpThread {
 	}
 
 	/**
-	 * «Ver detalle» / «Ocultar detalle» in place, without a jump (#406): opening,
-	 * the text above the fold stays where it is and the rest grows under it;
-	 * closing, the button just pressed stays under the finger and what shrinks
-	 * is above it. A reader at the end who opens one is reading it now, no
-	 * longer following the end: the next answer must not pull it away.
+	 * «Ver detalle» / «Ocultar detalle» in place, without a jump (#406): the
+	 * body's top stays where it is — nothing above the message moves —, the
+	 * text grows or shrinks under it; closed with the control left out of
+	 * view (a long body read down), the control comes back into it. A reader
+	 * at the end who opens one is reading it now, no longer following the
+	 * end: the next answer must not pull it away.
 	 */
 	private foldToggled(box: HTMLElement, open: boolean): void {
 		const key = box.dataset.fold;
@@ -2867,13 +2875,16 @@ export class AcpThread {
 		if (open) this.unfolded.add(key);
 		else this.unfolded.delete(key);
 		const t = this.threadEl;
-		const fixed = open ? box : (box.querySelector<HTMLElement>(":scope > .acp-fold-btn") ?? box);
-		const before = fixed.getBoundingClientRect().top;
+		const before = box.getBoundingClientRect().top;
 		// Before the change: the scroll handler would take the end's pin back.
 		this.atBottom = false;
 		this.held = null;
 		setFold(box, open);
-		t.scrollTop += fixed.getBoundingClientRect().top - before;
+		t.scrollTop += box.getBoundingClientRect().top - before;
+		if (!open)
+			box
+				.querySelector<HTMLElement>(":scope > .acp-fold-btn")
+				?.scrollIntoView({ block: "nearest" });
 		this.atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < END_SLACK;
 		if (this.atBottom) this.pinnedTop = t.scrollTop;
 		// Taken afresh, with the new geometry: the ResizeObserver's report of
@@ -2883,12 +2894,16 @@ export class AcpThread {
 		this.renderPill();
 	}
 
-	/** Message `id`'s folded bodies in `row`, opened (a link or a search led to it). */
-	private unfold(row: HTMLElement, id: number): void {
+	/**
+	 * Message `id`'s folded bodies opened (a link or a search led to it). In
+	 * the whole thread, not only the row gone to: a person's message and the
+	 * answer to it are two rows with the same id, and the match may be in either.
+	 */
+	private unfold(id: number): void {
 		for (const key of [`b${id}`, `r${id}`]) {
 			this.unfolded.add(key);
-			const box = row.querySelector<HTMLElement>(`[data-fold="${key}"]`);
-			if (box) setFold(box, true);
+			for (const box of this.threadEl.querySelectorAll<HTMLElement>(`[data-fold="${key}"]`))
+				setFold(box, true);
 		}
 	}
 

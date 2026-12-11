@@ -312,10 +312,18 @@
 	max-height: calc(4 * var(--lh-read) * 1em);
 }
 .acp-fold-btn {
+	/* Not part of a copied selection: the text is (chatFold.copyWhole). */
+	user-select: none;
+	-webkit-user-select: none;
 	display: inline-flex;
 	align-items: center;
 	min-height: 32px;
 	text-align: start;
+}
+/* Their own `display` would beat the attribute (a block, a code frame, the button). */
+.acp-fold > .chat-md > .acp-fold-rest[hidden],
+.acp-fold > .acp-fold-btn[hidden] {
+	display: none;
 }
 .acp-fold-mark {
 	white-space: pre;
