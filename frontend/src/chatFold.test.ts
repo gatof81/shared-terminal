@@ -103,21 +103,41 @@ describe("foldBody", () => {
 		expect(picture.querySelector(".acp-fold-btn")).toBeNull();
 	});
 
-	it("«Para @owner:» never folds, and is marked", () => {
+	it("«Para @owner:» never folds: under the 1st paragraph, labelled, without the prefix", () => {
 		const box = foldBody(
 			body(
-				"Le pido a @arq la revisión.\n\nDetalle técnico.\n\n**Para @owner:** se publica hoy.\n\nMás detalle.",
+				"Le pido a @arq la revisión.\n\nDetalle técnico.\n\n**Para @owner:** se publica hoy.\n\nMás detalle.\n\nPara @owner: y mañana otro.",
 			),
 			"b8",
 			false,
 			() => {},
 		);
-		const marked = box.querySelector<HTMLElement>(".acp-for-owner")!;
-		expect(marked.textContent).toBe("Para @owner: se publica hoy.");
-		expect(marked.hidden).toBe(false);
-		expect(marked.classList.contains("acp-fold-rest")).toBe(false);
-		expect(box.querySelectorAll(".acp-fold-rest")).toHaveLength(2);
+		const md = box.querySelector(".chat-md")!;
+		const kids = [...md.children].map((c) =>
+			c.classList.contains("acp-for-owner")
+				? `vos:${c.querySelector(".acp-for-owner-label")!.textContent}|${c.querySelector("p")!.textContent}`
+				: c.classList.contains("acp-fold-btn")
+					? "control"
+					: c.textContent,
+		);
+		expect(kids).toEqual([
+			"Le pido a @arq la revisión.",
+			"vos:Para vos|se publica hoy.",
+			"vos:Para vos|y mañana otro.",
+			"control",
+			"Detalle técnico.",
+			"Más detalle.",
+		]);
+		expect(md.querySelector(".acp-for-owner strong")).toBeNull();
 		expect(box.querySelector(".acp-fold-btn")!.textContent).toBe("Ver detalle (2 párrafos) ▾");
+		// Only at the start: a mention in the middle is not a mark.
+		const mid = foldBody(
+			body("Uno.\n\nLe dije Para @owner: algo.\n\nTres."),
+			"b9",
+			false,
+			() => {},
+		);
+		expect(mid.querySelector(".acp-for-owner")).toBeNull();
 	});
 
 	it("starts open when asked (a link or a search led to it)", () => {

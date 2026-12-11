@@ -34,7 +34,28 @@ let seq = 0;
  * they asked, what is needed from them). The author knows it matters: it is
  * never folded.
  */
-const FOR_OWNER = /^\s*Para @owner\s*:/i;
+const FOR_OWNER = /^\s*Para @owner\s*:\s*/i;
+
+/**
+ * The marked paragraph as a block of its own: the label «Para vos» on a
+ * line above, the paragraph without its literal prefix (which may run
+ * across a <strong>). The Markdown itself («Copiar texto») keeps it.
+ */
+function forOwnerBlock(b: Element): HTMLElement {
+	let left = FOR_OWNER.exec(b.textContent ?? "")?.[0].length ?? 0;
+	const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+	for (let n = walk.nextNode(); n && left > 0; n = walk.nextNode()) {
+		const t = n.textContent ?? "";
+		const k = Math.min(left, t.length);
+		n.textContent = t.slice(k);
+		left -= k;
+	}
+	for (const e of [...b.querySelectorAll("strong, em, b, i")]) if (!e.textContent) e.remove();
+	const box = el("div", "acp-for-owner");
+	b.replaceWith(box);
+	box.append(el("span", "acp-for-owner-label", "Para vos"), b);
+	return box;
+}
 
 /** What hydrateShared draws (an image, a strip, a video, a file card): never folded. */
 const SHARED = ".md-figure, .md-strip, .md-media-group, .shared-card";
@@ -73,14 +94,21 @@ export function foldBody(
 	onToggle: (box: HTMLElement, open: boolean, found?: boolean) => void,
 ): HTMLElement {
 	const md = box.querySelector<HTMLElement>(":scope > .chat-md");
-	const blocks = md ? [...md.children] : [];
-	// What the author marked for the person stays in view, set apart (#418).
-	for (const b of blocks) if (FOR_OWNER.test(b.textContent ?? "")) b.classList.add("acp-for-owner");
-	const [head, ...after] = blocks;
+	// What the author marked for the person stays in view, set apart, right
+	// under the first paragraph, in order (#418 c).
+	for (const b of md ? [...md.children] : [])
+		if (b.tagName === "P" && FOR_OWNER.test(b.textContent ?? "")) forOwnerBlock(b);
+	const [head, ...after] = md ? [...md.children] : [];
+	const marked = after.filter((b) => b.classList.contains("acp-for-owner"));
+	if (head && marked.length) head.after(...marked);
 	const rest = after.filter(
 		(b) => !b.matches(SHARED) && !b.querySelector(SHARED) && !b.classList.contains("acp-for-owner"),
 	) as HTMLElement[];
-	const text = head && !head.matches(SHARED) && !head.querySelector(SHARED);
+	const text =
+		head &&
+		!head.matches(SHARED) &&
+		!head.querySelector(SHARED) &&
+		!head.classList.contains("acp-for-owner");
 	if (!head || (!rest.length && !text)) return box;
 	if (text) head.classList.add("acp-fold-head");
 	for (const b of rest) {
@@ -100,9 +128,10 @@ export function foldBody(
 	btn.addEventListener("click", () => onToggle(box, box.classList.contains("is-folded")));
 	box.classList.add("acp-fold");
 	box.dataset.fold = key;
-	// Right after the first block, even before a file that does not fold:
-	// «1.er párrafo → Ver detalle → imagen»; open, the same place.
-	head.after(btn);
+	// Right after the first block (and what is marked for the person), even
+	// before a file that does not fold: «1.er párrafo → Ver detalle →
+	// imagen»; open, the same place.
+	(marked.at(-1) ?? head).after(btn);
 	setFold(box, open);
 	return box;
 }

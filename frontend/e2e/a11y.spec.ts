@@ -121,13 +121,35 @@ test.describe("accessibility — axe on the main views", () => {
 		backend.addAcpMessage({
 			from_id: "dev",
 			to_id: "arq",
-			body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #1083.\n\nY en #1155, #1067, #20, #21 y #22.",
+			body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #1083.\n\nPara @owner: se publica hoy con tu OK.\n\nY en #1155, #1067, #20, #21 y #22.",
 			result_text: "Está bien.\n\nNo toca el router.",
 			state: "done",
 			project_id: PROJECT_IDS.hz,
 			conversation_id: CONV_IDS.backend,
 		});
+		// A first-level delegation: its answer is «para vos» (#418 b).
+		const root = backend.addAcpMessage({
+			to_id: "arq",
+			body: "@arq pedile a @dev que mire los menús",
+			result_text: "Hecho.",
+			state: "done",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+		});
+		backend.addAcpMessage({
+			from_id: "arq",
+			to_id: "dev",
+			depth: 1,
+			root_id: root.id,
+			body: "Le pido a @dev que mire los menús.\n\nEl owner lo pidió.",
+			result_text: "Lo arreglo hoy.\n\nQueda en un PR.",
+			state: "done",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+		});
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await expect(page.locator("#project-view .acp-for-owner")).toBeVisible();
+		await expect(page.locator("#project-view .acp-for-you")).toBeVisible();
 		const card = page.locator("#project-view .acp-between").first();
 		await expect(card.locator(".acp-refs")).toBeVisible();
 		await card.scrollIntoViewIfNeeded();

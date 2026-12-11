@@ -2182,8 +2182,9 @@ export class AcpThread {
 				el("span", "acp-nested-mark", "↳"),
 				agentId(m.to_id),
 				el("span", "acp-msg-to", "respondió"),
-				el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)),
 			);
+			if (forYou) h.append(...forYouLabel());
+			h.append(el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)));
 			nested.append(
 				h,
 				fold && !forYou
@@ -2350,13 +2351,15 @@ export class AcpThread {
 			return art;
 		}
 		// An answer to a first-level delegation is the person's to read (#418 b).
-		const fold = betweenAgents(m) && !(consult && this.firstLevel(consult));
+		const forYou = betweenAgents(m) && !!consult && this.firstLevel(consult);
+		const fold = betweenAgents(m) && !forYou;
 		const said = el("div", fold ? "acp-bubble acp-in acp-between" : "acp-bubble acp-in");
 		agentVoice(said, m.from_id);
 		const head = el("div", "acp-msg-head");
 		head.append(
 			agentId(m.from_id),
 			el("span", "acp-msg-to", `→ @${m.to_id} · respuesta a #${m.reply_to}`),
+			...(forYou ? forYouLabel() : []),
 			el("span", "acp-msg-time", time(m.created_at)),
 		);
 		said.append(
@@ -2909,7 +2912,8 @@ export class AcpThread {
 		// The tasks and numbers it names, in view (#418): only where there is a
 		// fold — a body read whole already shows them in its text.
 		const refs = body.querySelector(".acp-fold-rest") ? this.refsRow(text, m) : null;
-		if (refs) body.querySelector(":scope > .chat-md > :first-child")?.after(refs);
+		// After the first paragraph and what is marked for the person, before «Ver detalle».
+		if (refs) foldControl(body)?.before(refs);
 		return body;
 	}
 
@@ -4388,6 +4392,11 @@ function personText(body: string): HTMLElement {
 function betweenAgents(m: AcpMessage): boolean {
 	const agent = (id: string) => id !== "owner" && id !== "system";
 	return agent(m.from_id) && agent(m.to_id);
+}
+
+/** «· para vos»: what among the agents' work is the person's to read (#418 b). */
+function forYouLabel(): HTMLElement[] {
+	return [el("span", "acp-msg-to", "·"), el("span", "acp-for-you-label", "para vos")];
 }
 
 /** An agent's text (its answer, a consult, a system note): Markdown. */

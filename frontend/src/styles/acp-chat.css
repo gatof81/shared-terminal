@@ -929,15 +929,35 @@
 a.acp-ref {
 	text-decoration: none;
 }
-/* Provisional until @designer defines it (#418): what is the person's to
-   read inside the agents' work — a paragraph marked «Para @owner:», and the
-   answer to a first-level delegation — in the main text colour, the marked
-   paragraph with an accent rule. */
+/* «Para vos» (#418, @designer #7007): one accent says it everywhere — the
+   label, the left rule of a delegated answer, the marked paragraph's rule.
+   A first-level delegation's answer, inside an agents' card: filled as an
+   answer to the person, with a 3-px accent rule. */
+.acp-nested.acp-for-you {
+	background: var(--c-surface);
+	border-left: 3px solid var(--c-accent);
+}
 .acp-between .acp-for-you .acp-msg-body {
 	color: var(--c-text);
 }
-.acp-fold > .chat-md > .acp-for-owner {
+.acp-for-you-label,
+.acp-for-owner-label {
+	font-size: var(--fs-xs);
+	font-weight: 600;
+	color: var(--c-accent);
+}
+/* «Para @owner: …»: under the first paragraph, its label on a line of its own. */
+.chat-md > .acp-for-owner {
+	margin: 6px 0 0;
+	padding: 8px 10px;
+	border-left: 3px solid var(--c-accent);
+	border-radius: var(--radius-s);
+	background: var(--c-accent-bg);
 	color: var(--c-text);
-	border-left: 2px solid var(--c-accent);
-	padding-left: 8px;
+}
+.acp-for-owner-label {
+	display: block;
+}
+.acp-for-owner > p {
+	margin: 0;
 }

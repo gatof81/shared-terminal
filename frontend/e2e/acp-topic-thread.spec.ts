@@ -1285,7 +1285,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 				depth: 2,
 				root_id: root.id,
 				notice: 1,
-				body: "Te aviso que quedó en verde.\n\nDetalle del CI.\n\nPara @owner: se publica hoy con tu OK.\n\nMás detalle.",
+				body: "Te aviso que quedó en verde.\n\nDetalle del CI.\n\nPara @owner: se publica hoy con tu OK.\n\nMás detalle. Para @owner: esto no es una marca.",
 			},
 			15,
 		);
@@ -1298,14 +1298,33 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(answer.getByText("Queda en un PR.")).toBeVisible();
 		await expect(answer.locator(".acp-fold-btn")).toHaveCount(0);
 		await expect(answer).toHaveClass(/acp-for-you/);
+		await expect(answer.locator(".acp-for-you-label")).toHaveText("para vos");
+		// Filled as an answer to the person, with the accent's 3-px rule.
+		const look = await answer.evaluate((e) => {
+			const cs = getComputedStyle(e);
+			return [cs.backgroundColor, cs.borderLeftWidth, cs.borderLeftColor];
+		});
+		expect(look).toEqual(["rgb(22, 27, 34)", "3px", "rgb(88, 166, 255)"]);
 		const deeperAnswer = t.locator(`[data-answer="${deeper.id}"]`);
 		await expect(deeperAnswer.getByText("Sin desborde.")).toBeHidden();
 		await expect(deeperAnswer.locator(".acp-fold-btn")).toHaveAttribute("aria-expanded", "false");
 		// «Para @owner:» in view, set apart, while the rest of its message folds.
 		const markedRow = t.locator(`[data-ids~="${marked.id}"]`);
 		const para = markedRow.locator(".acp-for-owner");
+		await expect(para).toHaveCount(1);
 		await expect(para).toBeVisible();
-		await expect(para).toHaveText("Para @owner: se publica hoy con tu OK.");
+		// The label on its own line; the literal prefix gone.
+		await expect(para.locator(".acp-for-owner-label")).toHaveText("Para vos");
+		await expect(para.locator("p")).toHaveText("se publica hoy con tu OK.");
+		// Right under the first paragraph, before «Ver detalle».
+		expect(
+			await markedRow
+				.locator(".chat-md")
+				.first()
+				.evaluate((md) =>
+					[...md.children].slice(0, 3).map((c) => c.className.split(" ")[0] || c.tagName),
+				),
+		).toEqual(["acp-fold-head", "acp-for-owner", "acp-link"]);
 		await expect(markedRow.getByText("Detalle del CI.")).toBeHidden();
 		await expect(markedRow.getByText("Más detalle.")).toBeHidden();
 		expect(app.errors).toEqual([]);
