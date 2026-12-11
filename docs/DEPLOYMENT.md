@@ -201,8 +201,10 @@ The backend will be available at `http://localhost:3001`.
 > `http://<container_name>:<port>` rather than publishing a host port, so
 > `docker network create sessions-net` must exist before `docker compose up`.
 >
-> End-to-end verification of the live proxy path against a real Docker daemon is
-> tracked in [#290](https://github.com/gatof81/shared-terminal/issues/290).
+> The live proxy path is not verified end to end against a real Docker daemon (only
+> with a simulated proxy and a fake Docker). This is an accepted gap with no open issue
+> ([#290](https://github.com/gatof81/shared-terminal/issues/290) was closed as not
+> planned); the Docker-real lab run of the Etapa 5.5 (E55-T1, #1067) will cover part of it.
 
 > **Tenancy / isolation assumption.** All session containers share `sessions-net`,
 > a user-defined bridge with embedded DNS, so any container can resolve and
@@ -219,8 +221,8 @@ The backend will be available at `http://localhost:3001`.
 > untrusted users' sessions on the same host without adding isolation first
 > (per-session Docker networks with backend-only peering, or daemon-level
 > `icc=false` plus a network policy). Hardening for a multi-tenant story is out
-> of scope for this version and tracked in
-> [#291](https://github.com/gatof81/shared-terminal/issues/291).
+> of scope: an accepted risk with no open issue
+> ([#291](https://github.com/gatof81/shared-terminal/issues/291) was closed as not planned).
 
 > **Note:** the `session-image` service lives behind a `build` compose profile so
 > it is only built on demand and never runs as a long-lived container. `app` does

@@ -168,8 +168,9 @@ Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the i
 - **ACP agents are experimental.** Only Claude (through `claude-agent-acp`) is implemented and
   tested; other ACP agents are a goal, not a feature. Agents run with permissions bypassed inside
   their container: the container is the sandbox, and the workspace is not protected from the agent.
-- **Not verified:** the port-preview proxy end to end against a real Docker daemon
-  ([#290](https://github.com/gatof81/shared-terminal/issues/290)); iPhone Safari (CI runs
+- **Not verified:** the port-preview proxy end to end against a real Docker daemon (an
+  accepted gap, no open issue: [#290](https://github.com/gatof81/shared-terminal/issues/290)
+  was closed as not planned); iPhone Safari (CI runs
   Playwright's WebKit with an iPhone profile, which is not Safari on iOS).
 - **Known limits:** live agent activity is kept in backend memory and lost on a restart (messages,
   results and questions are kept); a runner that is alive but stuck is not restarted automatically;

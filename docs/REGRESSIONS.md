@@ -357,7 +357,7 @@ final de su área con el siguiente número; los ids no se reusan.
 | 15.06 | Nada escucha | navegación: página «Nada escucha en el puerto N»; resto 502 | BE | puerto sin servidor | abrir | `b/portDispatcher.unreachable.test.ts` | integración | | PASS 2026-12-11 | main c8709860, lab Docker simulado (`experiments/e55-audit/area15.mjs`): navegación → página «Nada escucha en el puerto N» (CSP `default-src 'none'`, `no-store`), resto 502; servicio muerto con el puerto expuesto → 502, backend sano | — |
 | 15.07 | WebSocket por el dispatcher | upgrade proxied, con límite por IP | BE | app con WS | conectar | `b/portDispatcher.test.ts` «WS upgrade»; `b/wsUpgradeRateLimit.test.ts` | integración | | PASS 2026-12-11 | main c8709860, lab Docker simulado (`experiments/e55-audit/area15.mjs`): WS por el dispatcher: eco con la cookie, 401 sin ella | — |
 | 15.08 | Puertos de un trabajo | menú por puerto: abrir y copiar | FE | trabajo con puertos | — | `e2e/preview.spec.ts` «several ports of a work» | e2e | | PASS 2026-12-11 | main c8709860, lab Docker simulado (`experiments/e55-audit/area15w.mjs`): dos trabajos con bases 20000/20100; el servidor del agente en su `ST_PORT_BASE`; el otro trabajo `EADDRINUSE`; `st port check` «es tuyo» (exit 0) / «NO es tuyo» (exit 1); el preview llega a ese servidor; e2e del menú | — |
-| 15.09 | Aislamiento entre sesiones en `sessions-net` | aceptado como riesgo de un solo inquilino | DK | — | — | — | seguridad | | NOT APPLICABLE | decisión aceptada (gh#291) | gh#291 |
+| 15.09 | Aislamiento entre sesiones en `sessions-net` | aceptado como riesgo de un solo inquilino | DK | — | — | — | seguridad | | NOT APPLICABLE | riesgo aceptado, sin issue abierto (gh#291 cerrado como not planned) | — |
 
 ## 16. Configuración de agentes
 
@@ -430,7 +430,7 @@ laboratorio con Docker real es el lugar natural (S12).
 | 20.06 | Jerarquía + presupuestos | gasto de un nieto cuenta en la raíz; mover un subárbol mueve el gasto | BE | — | — | `b/acp/acp.sqlite.test.ts` «hierarchy»; `b/acp/baseline.test.ts` | integración | | NOT TESTED | — | — |
 | 20.07 | Esperas + slots | la entrega corre en la clave de la espera (su trabajo o tema) | BE RN | espera en un trabajo | — | manual | concurrencia | | NOT TESTED | — | — |
 | 20.08 | Archivos + worktrees | Files del trabajo muestra lo que el agente escribió en él, no en el checkout | BE FE | — | — | `b/routes.workroot.test.ts` | integración | | NOT TESTED | — | — |
-| 20.09 | Previews + trabajos | un servidor en `ST_PORT_BASE` del trabajo se abre por el dispatcher | BE DK CF | — | — | `e2e/preview.spec.ts` «a work» (mock) | integración | | NOT TESTED | — | gh#290 |
+| 20.09 | Previews + trabajos | un servidor en `ST_PORT_BASE` del trabajo se abre por el dispatcher | BE DK CF | — | — | `e2e/preview.spec.ts` «a work» (mock) | integración | | NOT TESTED | — | sin issue abierto (gh#290 cerrado como not planned) |
 | 20.10 | Secretos + aislamiento | un agente de otro proyecto o fuera de la cadena no lee secretos | BE | — | — | `iso/iso.mjs`; `b/acp/acp.sqlite.test.ts` «#209» | seguridad | ★ | NOT TESTED | — | — |
 | 20.11 | Instrucciones + reinicio ACP | instrucciones nuevas valen en la sesión ACP siguiente, no en la reanudada | RN | — | editar; reanudar; tema nuevo | manual | integración | | NOT TESTED | — | — |
 | 20.12 | SQLite + migraciones | una migración sobre la base de producción (copia) conserva conteos e invariantes | DB | backup real | `db:migrate-check`; `acp:invariants` | `b/migrateCheck.test.ts`; `b/acpInvariants.sqlite.test.ts` | operativa | ★ | NOT TESTED | — | — |
@@ -483,7 +483,7 @@ máx(A, B, D) + E.
 2. ~~**Un comando para el bloque B**~~ (#352, `experiments/acp-agents/block-b.sh`): `lab-st.sh up` + los tres scripts, con resumen PASS/FAIL,
    tiempo total y salida a un archivo que se adjunta como evidencia.
 3. ~~**Salida masiva**~~ (1.10, #354): dentro del mismo script (`seq 1 1e7`, latencia del backend durante la inundación, Ctrl-C).
-4. **Dispatcher contra Docker real** (15.02, 20.09): issue gh#290, sin tarea en la Etapa 5.5.
+4. **Dispatcher contra Docker real** (15.02, 20.09): sin issue abierto (gh#290 cerrado como not planned); la corrida E55-T1 lo cubre en parte cuando exista.
 5. ~~**Contrato frontend ↔ backend**~~ (#353, `acp.sqlite.test.ts` «contract: …»: feed de tema, `/inbox`, `/tasks`, `/search` contra las interfaces de `api.ts`) más allá de `/agents` (#1085): los payloads que lee el
    frontend, comparados con lo que el backend devuelve.
 
