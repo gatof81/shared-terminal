@@ -13,7 +13,10 @@ const seen: string[] = [];
 beforeAll(async () => {
 	server = createServer((req, res) => {
 		seen.push(`${req.method} ${req.url}`);
-		res.writeHead(500).end();
+		// The refusal an agent with no live project gets from tasks, secrets and waits.
+		if (/^\/api\/acp\/(tasks|secrets|waits)/.test(req.url ?? ""))
+			res.writeHead(409, { "content-type": "application/json" }).end('{"error":"no-project"}');
+		else res.writeHead(500).end();
 	});
 	await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
 	url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -24,12 +27,12 @@ beforeEach(() => {
 });
 
 const st = (...args: string[]) =>
-	new Promise<{ code: number; err: string }>((resolve) =>
+	new Promise<{ code: number; out: string; err: string }>((resolve) =>
 		execFile(
 			process.execPath,
 			[new URL("../../../acp-runtime/bin/st", import.meta.url).pathname, ...args],
 			{ env: { ...process.env, ST_URL: url, ST_TOKEN: "t", ST_AGENT: "dev" } },
-			(e, _out, err) => resolve({ code: e ? Number(e.code ?? 1) : 0, err }),
+			(e, out, err) => resolve({ code: e ? Number(e.code ?? 1) : 0, out, err }),
 		),
 	);
 
@@ -42,8 +45,9 @@ describe("st --help", () => {
 		].map((a) => [a.join(" "), a]),
 	)("st %s prints the task usage and calls nothing", async (_name, args) => {
 		const r = await st(...(args as string[]));
-		expect(r.code).toBe(2);
-		expect(r.err).toContain('st task new "título"');
+		// Asked for: the usage on stdout and exit 0 (#323).
+		expect(r.code).toBe(0);
+		expect(r.out).toContain('st task new "título"');
 		expect(seen).toEqual([]);
 	});
 
@@ -51,8 +55,8 @@ describe("st --help", () => {
 		[["--help"], ["send", "@qa", "--help"], ["wait", "-h"]].map((a) => [a.join(" "), a]),
 	)("st %s prints the general usage and calls nothing", async (_name, args) => {
 		const r = await st(...(args as string[]));
-		expect(r.code).toBe(2);
-		expect(r.err).toMatch(/^uso: st send/);
+		expect(r.code).toBe(0);
+		expect(r.out).toMatch(/^uso:\n {2}st send/);
 		expect(seen).toEqual([]);
 	});
 
@@ -97,5 +101,73 @@ describe("st with an id that is not one", () => {
 	it("a valid id goes through to the backend", async () => {
 		await st("send", "@qa", "--task", "12", "hola");
 		expect(seen).toEqual(["POST /api/acp/messages"]);
+	});
+});
+
+describe("st usage (#323)", () => {
+	it("the general usage names every command and every task subcommand", async () => {
+		const { out } = await st("--help");
+		for (const c of [
+			"send",
+			"cancel",
+			"list",
+			"get",
+			"agents",
+			"work new",
+			"work list",
+			"work close",
+			"work clean",
+			"port check",
+			"wait pr",
+			"wait run",
+			"wait deploy",
+			"wait list",
+			"wait cancel",
+			"share",
+			"shared get",
+			"secret list",
+			"secret run",
+		])
+			expect(out, c).toContain(`st ${c}`);
+		for (const t of [
+			"goal",
+			"epic",
+			"new",
+			"list",
+			"tree",
+			"show",
+			"move",
+			"assign",
+			"prio",
+			"block",
+			"unblock",
+			"link",
+			"unlink",
+			"parent",
+			"type",
+			"done",
+			"handoff",
+			"archive",
+			"scope-approved",
+			"approve",
+		])
+			expect(out, t).toMatch(new RegExp(`st task [a-z|-]*\\b${t}\\b`));
+	});
+
+	it("a usage error still goes to stderr with exit 2", async () => {
+		const r = await st("nope");
+		expect(r.code).toBe(2);
+		expect(r.err).toMatch(/^uso:/);
+		expect(seen).toEqual([]);
+	});
+
+	it.each([
+		[["task", "list"], "no hay tareas"],
+		[["secret", "list"], "no hay secretos"],
+		[["wait", "list"], "no hay esperas"],
+	])("«no project» is said by the command that got it: st %j", async (args, says) => {
+		const r = await st(...(args as string[]));
+		expect(r.code).toBe(1);
+		expect(r.err).toContain(`no estás en un proyecto vivo: ${says} (no-project`);
 	});
 });
