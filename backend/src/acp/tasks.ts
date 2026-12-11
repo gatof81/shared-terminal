@@ -334,6 +334,12 @@ function ctlSql(start: string, root: string, me: string, owner: string): string 
 			WHERE a.owner_user_id = ${owner} AND a.assignee = ${me} AND a.type IN ('epic', 'story')))`;
 }
 
+/** SQL: element `id` is blocked by a `dep` not done yet (#396). */
+function openDepSql(id: string, owner: string): string {
+	return `EXISTS (SELECT 1 FROM task_links l CROSS JOIN tasks o ON o.id = CAST(l.ref AS INTEGER)
+		WHERE l.task_id = ${id} AND l.kind = 'dep' AND l.owner_user_id = ${owner} AND o.status != 'done')`;
+}
+
 /** SQL: element `id` has a descendant not done. */
 function openBelowSql(id: string, owner: string): string {
 	return `EXISTS (WITH RECURSIVE sub(id) AS (SELECT c.id FROM tasks c WHERE c.owner_user_id = ${owner} AND c.parent_id = ${id}
@@ -485,10 +491,22 @@ export class AcpTasks {
 			throw new TaskError(409, "hierarchy", { reason: "children", children: kids.results, type });
 	}
 
-	/** Closing `t`: no descendant open (409 `open-children`). */
-	private async checkClose(t: TaskRow): Promise<void> {
+	/**
+	 * Closing `t`: no descendant open (409 `open-children`); and, closed as
+	 * done (not discarded: wontdo/duplicate never claim the work was done), no
+	 * `dep` still open (409 `open-dependencies`, #396).
+	 */
+	private async checkClose(t: TaskRow, asDone: boolean): Promise<void> {
 		const open = await this.openDescendants(t);
 		if (open.length) throw new TaskError(409, "open-children", { children: open });
+		if (!asDone) return;
+		const deps = await dbQuery<{ id: number; type: TaskType; title: string; status: TaskStatus }>(
+			`SELECT o.id, o.type, o.title, o.status FROM task_links l CROSS JOIN tasks o ON o.id = CAST(l.ref AS INTEGER)
+			 WHERE l.task_id = ? AND l.kind = 'dep' AND l.owner_user_id = ? AND o.status != 'done' ORDER BY o.id LIMIT ?`,
+			[t.id, t.owner_user_id, OPEN_CHILDREN_MAX],
+		);
+		if (deps.results.length)
+			throw new TaskError(409, "open-dependencies", { dependencies: deps.results });
 	}
 
 	/** An open element under `parent`: the parent is not done (409 `parent-done`). */
@@ -1079,6 +1097,8 @@ export class AcpTasks {
 			} else type = null;
 		}
 		let to: TaskStatus | null = null;
+		// Closed with resolution done: also needs every dep done (#396).
+		let closingAsDone = false;
 		if (has("resolution") || has("duplicateOf"))
 			if (b.status !== "done") throw new TaskError(400, "resolution-needs-done");
 		if (has("status")) {
@@ -1113,7 +1133,8 @@ export class AcpTasks {
 						duplicateOf = orig.id;
 					} else if (b.duplicateOf !== undefined && b.duplicateOf !== null)
 						throw new TaskError(400, "duplicate-of-needs-duplicate");
-					await this.checkClose(t);
+					closingAsDone = resolution === "done";
+					await this.checkClose(t, closingAsDone);
 					set.push(`done_at = ${NOW}`, "done_by = ?", "resolution = ?", "duplicate_of = ?");
 					params.push(actorName(actor), resolution, duplicateOf);
 				} else if (to !== "done") {
@@ -1143,6 +1164,7 @@ export class AcpTasks {
 			 WHERE id = ?${n + 2} AND owner_user_id = ?${n + 3} AND version = ?${n + 4}
 				${guard ? `AND ${ctlSql("tasks.parent_id", "COALESCE(tasks.root_id, tasks.id)", `?${n + 1}`, `?${n + 3}`)}` : ""}
 				${closing ? `AND NOT ${openBelowSql("tasks.id", `?${n + 3}`)}` : ""}
+				${closing && closingAsDone ? `AND NOT ${openDepSql("tasks.id", `?${n + 3}`)}` : ""}
 				${reopening ? "AND archived_at IS NULL AND (parent_id IS NULL OR (SELECT p.status FROM tasks p WHERE p.id = tasks.parent_id) != 'done')" : ""}
 				${type !== null ? `AND origin_key IS NULL AND (parent_id IS NULL OR ${RANK_SQL("(SELECT p.type FROM tasks p WHERE p.id = tasks.parent_id)")} > ${RANK_SQL(`?${n + 5}`)})` : ""}
 			 RETURNING *`,
@@ -1170,7 +1192,7 @@ export class AcpTasks {
 		const now = await this.row(ownerUserId, t.id);
 		if (now && now.version === version) {
 			if (type !== null) await this.checkType(now, type);
-			if (closing) await this.checkClose(now);
+			if (closing) await this.checkClose(now, closingAsDone);
 			if (reopening) {
 				if (now.archived_at !== null) throw new TaskError(409, "archived");
 				this.checkParentOpen(await this.parentOf(now));

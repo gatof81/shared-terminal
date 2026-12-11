@@ -825,7 +825,10 @@ the token's identity.
 - **Close**: `status: "done"` with `resolution` `done` (default) | `wontdo` | `duplicate` (with
   `duplicateOf`: the `duplicates` link is written by trigger in the same statement). Never with a
   descendant open — 409 `open-children` with the list (≤ 50, shallowest first) —, a bug under a task
-  included. Reopening clears the resolution; nothing open is created, reopened or moved under a
+  included. Closed as `done` (not `wontdo`/`duplicate`: discarding claims no work was done), never with
+  a `dep` still open — 409 `open-dependencies` with the list (#396); the ways out are removing the
+  link or discarding it. Both are checked in the closing statement itself, not read before it
+  (`relates`/`duplicates` never hold a close). Reopening clears the resolution; nothing open is created, reopened or moved under a
   `done` parent (409 `parent-done`); an archived epic is unarchived before reopening (409 `archived`).
 - **Type**: allowed if the parent's rank stays greater and every child's smaller (409 `hierarchy`
   with `reason` `parent` | `children` and what prevents it); an epic only without a parent.

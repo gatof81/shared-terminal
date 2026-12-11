@@ -96,6 +96,7 @@ El responsable de una historia o épica **la coordina dentro de su subárbol**: 
 ## 7. Cierre
 
 - Un padre no se cierra con descendientes abiertos (el backend responde `open-children` con la lista): cerralos, descartalos (`st task done <id> --resolution wontdo`) o movelos. Lo repetido: `st task done <id> --resolution duplicate --of <original>`.
+- Tampoco se da por hecha (`done`) una tarea con una dependencia (`dep`) abierta: el backend responde `open-dependencies`. Si la dependencia ya no aplica, quitala (`st task unlink <id> dep <otra>`); si la tarea no se va a hacer, cerrala como `wontdo`.
 - El objetivo se cierra cuando todo lo de abajo está `done` (o descartado con motivo) y verificaste el resultado de conjunto. Una épica terminada se puede archivar (`st task archive <id>`) para sacarla del tablero.
 - Respondé a la persona breve: qué se hizo, dónde (PRs, commits), qué se verificó y con qué evidencia, qué quedó pendiente o sin verificar, y qué necesita su decisión.
 - Si dejás de coordinar (te vas, cambia el foco): `st task handoff <objetivo> @agente` y avisale.

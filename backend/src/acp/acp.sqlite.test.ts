@@ -17,6 +17,7 @@ import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
+import { AcpTasks } from "./tasks.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
@@ -4986,6 +4987,91 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		expect((await call(as("hdev"), "POST", "/tasks", { parentId: t2.id, title: "b" })).status).toBe(
 			403,
 		);
+	});
+
+	it("closing as done with a dep still open: 409 open-dependencies, decided in the statement; wontdo/duplicate are not refused (#396)", async () => {
+		const epic = await mk(owner, { title: "Deps", type: "epic" });
+		const dep = await mk(owner, { parentId: epic.id, title: "La que bloquea" });
+		const task = await mk(owner, { parentId: epic.id, title: "Bloqueada" });
+		const rel = await mk(owner, { parentId: epic.id, title: "Relacionada" });
+		for (const [kind, ref] of [
+			["dep", dep.id],
+			["relates", rel.id],
+		] as const)
+			expect(
+				(
+					await call(owner, "POST", `/tasks/${task.id}/links`, {
+						version: await ver(task.id),
+						kind,
+						ref,
+					})
+				).status,
+			).toBe(200);
+		const events = () =>
+			(
+				db.prepare("SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?").get(task.id) as {
+					n: number;
+				}
+			).n;
+		// Open dep: refused with the list, nothing written (no event); `relates` never holds it.
+		const before = events();
+		const r = await patch(owner, task.id, { status: "done" });
+		expect(r.status).toBe(409);
+		expect(r.body.error).toBe("open-dependencies");
+		expect(r.body.dependencies.map((d: T) => d.id)).toEqual([dep.id]);
+		expect(row(task.id).status).not.toBe("done");
+		expect(events()).toBe(before);
+		// The race: the first read saw the dep done, it was reopened before the write. The
+		// statement decides — and the second look says why.
+		const spy = vi
+			.spyOn(AcpTasks.prototype as unknown as { checkClose: () => Promise<void> }, "checkClose")
+			.mockImplementationOnce(async () => {});
+		try {
+			const raced = await patch(owner, task.id, { status: "done" });
+			expect(raced.status).toBe(409);
+			expect(raced.body.error).toBe("open-dependencies");
+			expect(events()).toBe(before);
+		} finally {
+			spy.mockRestore();
+		}
+		// Discarding claims nothing was done: not refused.
+		const t2 = await mk(owner, { parentId: epic.id, title: "Descartable" });
+		expect(
+			(
+				await call(owner, "POST", `/tasks/${t2.id}/links`, {
+					version: await ver(t2.id),
+					kind: "dep",
+					ref: dep.id,
+				})
+			).status,
+		).toBe(200);
+		expect(
+			(await patch(owner, t2.id, { status: "done", resolution: "wontdo" })).body,
+		).toMatchObject({
+			status: "done",
+			resolution: "wontdo",
+		});
+		// With the dep done, it closes.
+		expect((await patch(owner, dep.id, { status: "done" })).status).toBe(200);
+		const ok = await patch(owner, task.id, { status: "done" });
+		expect(ok.status).toBe(200);
+		expect(ok.body.resolution).toBe("done");
+		// `st task done` says which and the two ways out.
+		const d2 = await mk(owner, { parentId: epic.id, title: "Otra que bloquea" });
+		const t3 = await mk(owner, { parentId: epic.id, title: "Otra bloqueada", reviewer: "hqa" });
+		expect(
+			(
+				await call(owner, "POST", `/tasks/${t3.id}/links`, {
+					version: await ver(t3.id),
+					kind: "dep",
+					ref: d2.id,
+				})
+			).status,
+		).toBe(200);
+		const cli = await stCli("hqa", "task", "done", String(t3.id));
+		expect(cli.code).toBe(1);
+		expect(cli.err).toContain(`no se puede dar por hecha: depende de #${d2.id}, que sigue abierta`);
+		expect(cli.err).toContain("open-dependencies");
 	});
 
 	it("closing: never with open descendants (409 open-children), wontdo and duplicate as resolutions, nothing open under a done parent", async () => {
