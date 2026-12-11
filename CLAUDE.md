@@ -153,6 +153,19 @@ already covered elsewhere / wrong" is a valid objection.
 - Branch names use the commit-type prefix: `feat/…`, `fix/…`, `docs/…`, `ci/…`, `refactor/…`.
 - One PR = one coherent change. Don't bundle unrelated fixes; open separate PRs so the review bot and humans can read each cleanly.
 
+### Agent identification
+
+Every agent works through the owner's GitHub account, so who did what is recorded only by these rules:
+
+1. Commit with git, under the identity configured in `.git/config`. Never override it: no `--author`, no `-c user.name`/`-c user.email`, no `GIT_AUTHOR_*`/`GIT_COMMITTER_*`.
+2. Never commit through the GitHub API or the web without `author`/`committer`: such a commit carries the owner's name.
+3. Every PR description, issue, review and comment ends with the line ``— `@<role>` (Shared Terminal)`` — the id in backticks, since a bare `@name` on GitHub mentions the real user of that name.
+4. A squash merge passes its body (`gh pr merge <n> --squash --body-file <file>`, or `--body`) ending — after a blank line, with nothing after them — in these trailers:
+   - one `Co-authored-by: <Name> <email>` per agent that authored commits in the PR, exactly as `git log --format='%an <%ae>' origin/<base>..origin/<branch> | sort -u` prints them (never from memory);
+   - `Merged-by: <Name>`, the merger's own `git config user.name`.
+
+   An attribution line the PR already carries (`Co-Authored-By: Claude …`) stays with the others. A commit on the branch under the owner's name (older, or made through the API) is not guessed: it is credited to the agent that opened the PR, per the signature of its description.
+
 ## Reporting findings
 
 When reviewing code or reporting issues, format each finding as a structured block — not freeform prose. This mirrors the PR review bot's output (`.github/workflows/claude-review.yml`) so both channels look the same to the reader.
