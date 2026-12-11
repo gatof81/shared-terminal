@@ -460,6 +460,16 @@ export interface Migration {
 	 * reports their rows; every other new table must still be empty.
 	 */
 	derived?: readonly string[];
+	/**
+	 * Tables and columns this migration REMOVES on purpose (data of retired
+	 * features, the owner's decision). `db:migrate-check` lets exactly these
+	 * disappear and reports them; any other table or column that goes is still
+	 * a failure — the net against an accidental loss stays.
+	 */
+	drops?: {
+		tables?: readonly string[];
+		columns?: Readonly<Record<string, readonly string[]>>;
+	};
 }
 
 /** ALTER TABLE … ADD COLUMN, tolerating "already exists". SQLite has no
@@ -475,6 +485,27 @@ async function addColumnIfMissing(table: string, columnDef: string): Promise<voi
 		}
 	}
 }
+
+/**
+ * v51 (#412). Data of retired features nothing reads or writes: the P3a
+ * agent directory (retired 2026-11-18) and the conversation capture
+ * (2026-11-22). The order is the drop order (children first). Older backups
+ * still carry them; a restore migrates them away at the next boot.
+ */
+export const RETIRED_TABLES = [
+	"agent_bindings",
+	"project_agent_creations",
+	"project_agents",
+	"conversation_user_meta",
+	"claude_conversations",
+] as const;
+export const RETIRED_SESSION_COLUMNS = [
+	"ingest_token_hash",
+	"ingest_token_hash_suspended",
+	"conversation_requested",
+	"revocation_seq",
+	"recreate_fence",
+] as const;
 
 /** Exported for tests (ledger bookkeeping asserts against the count).
  *  Order within the array is the application order for a fresh DB and
@@ -1472,6 +1503,32 @@ export const MIGRATIONS: readonly Migration[] = [
 		description: "ACP: a repo change also suppresses met waits not yet delivered",
 		apply: async () => {
 			for (const sql of EXTERNAL_WAITS_V50_DDL) await dbQuery(sql);
+		},
+	},
+	{
+		// #412: the owner authorised dropping the data of the retired P3a agent
+		// directory (2026-11-18) and conversation capture (2026-11-22) — see
+		// RETIRED_TABLES. Its own release (R41), after a migrate-check on a
+		// production copy.
+		version: 51,
+		description:
+			"Drop the retired P3a directory and conversation-capture tables and sessions columns",
+		drops: { tables: RETIRED_TABLES, columns: { sessions: RETIRED_SESSION_COLUMNS } },
+		apply: async () => {
+			// Children before their parent: with foreign_keys=ON, dropping a
+			// table that another still references fails (agent_bindings →
+			// project_agents). IF EXISTS: a second run is a no-op.
+			for (const t of RETIRED_TABLES) await dbQuery(`DROP TABLE IF EXISTS ${t}`);
+			// DROP COLUMN without rebuilding `sessions`: none of these is in an
+			// index, a CHECK, a foreign key, a trigger or a view (they were plain
+			// ADD COLUMNs). Only the ones still there, so the run is idempotent.
+			const have = new Set(
+				(
+					await dbQuery<{ name: string }>("SELECT name FROM pragma_table_info('sessions')")
+				).results.map((r) => r.name),
+			);
+			for (const c of RETIRED_SESSION_COLUMNS)
+				if (have.has(c)) await dbQuery(`ALTER TABLE sessions DROP COLUMN ${c}`);
 		},
 	},
 ];
