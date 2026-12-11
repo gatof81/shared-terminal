@@ -465,7 +465,7 @@ laboratorio de VM100 (Claude A) o la máquina del owner.
 | Bloque | Qué | Cómo | Docker real | Tiempo medido | Estado |
 | --- | --- | --- | --- | --- | --- |
 | A · CI del commit candidato | Backend, Frontend, e2e (3 proyectos), ops; Session Image si cambió la imagen | CI de GitHub sobre **ese** SHA (un CI cancelado por concurrencia no cuenta, #1067 OPS-LOG) | no | **13 min 9 s** de reloj (main `818a2c39`, run 48648555282): e2e 13 min 9 s, Backend 4 min 11 s, Frontend 53 s, imagen 1 min 7 s, ops 1 min 3 s | automatizado |
-| B · Laboratorio con Docker real | 3.x, 4.x, 5.x, 6.x, 8.15, 20.03, 20.04, 20.14 | `lab-st.sh up` + `acp-acceptance.mjs` con `RESTART_CMD` + `tasks-acceptance.mjs` | **sí** | sin medir: falta el comando único (#352) para cronometrarlo | script manual |
+| B · Laboratorio con Docker real | 3.x, 4.x, 5.x, 6.x, 8.15, 20.03, 20.04, 20.14 | `SRC=<snapshot> experiments/acp-agents/block-b.sh`: los dos laboratorios + `acp-acceptance.mjs` (con `RESTART_CMD`) + `tasks-acceptance.mjs` + `slots-pilot.mjs` (+ el bloque C si está), resumen y log | **sí** | sin medir: el comando (#352) imprime el total; falta su primera corrida | un comando (#352) |
 | C · Terminal real | 1.01, 1.05, 1.06, 1.07, 1.10, 1.12, 1.13 | `experiments/terminal/terminal-check.mjs` contra el laboratorio (`ST=… LAB_LOGIN=1 RESTART_CMD=… DOCKER_CLI=1`) | **sí** | con Docker simulado, 23–25 s; falta la corrida con Docker real (OPS-REQUEST E55-T1) | script (#351) |
 | D · Datos | 19.01, 19.02, 19.05, 19.06, 20.12 | restore aislado del último backup + `db:migrate` + `f3-fp` + `acp:invariants` | **sí** (VM100) | **≈ 11 min**: el restore sola son 580–587 s (E55-R1, E55-M1); migrar 0,5 s; invariantes y comparación, segundos | manual (OPS-REQUEST a A); corre en paralelo con A |
 | E · Después del deploy | 19.08, 19.11 | kit `verify` + `step acceptance`; abrir la app en escritorio y teléfono | producción | sin medir por separado: en R38 y R39 la cadena terminó antes de la primera consulta (< 16 min después del deploy); los tiempos por paso están en el LOG del kit (A) | kit automatizado; teléfono manual |
@@ -480,7 +480,7 @@ máx(A, B, D) + E.
    (API + WebSocket + `tmux` del contenedor por la API de exec). Validado contra el backend real con
    el Docker simulado local; falta una corrida con Docker real (1.01 pin de imagen y 1.07 resize solo
    se miden ahí). Encontró #400.
-2. **Un comando para el bloque B** (#352): `lab-st.sh up` + los tres scripts, con resumen PASS/FAIL,
+2. ~~**Un comando para el bloque B**~~ (#352, `experiments/acp-agents/block-b.sh`): `lab-st.sh up` + los tres scripts, con resumen PASS/FAIL,
    tiempo total y salida a un archivo que se adjunta como evidencia.
 3. ~~**Salida masiva**~~ (1.10, #354): dentro del mismo script (`seq 1 1e7`, latencia del backend durante la inundación, Ctrl-C).
 4. **Dispatcher contra Docker real** (15.02, 20.09): issue gh#290, sin tarea en la Etapa 5.5.
