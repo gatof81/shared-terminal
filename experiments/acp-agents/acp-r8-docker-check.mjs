@@ -111,7 +111,12 @@ async function partB() {
 		["exec", container(delSid), "sh", "-c", "tr '\\0' '\\n' < /proc/$(pgrep -f '^node --no-warnings /opt/st-acp/st/runner.mjs' | head -1)/environ | sed -n 's/^ST_TOKEN=//p'"],
 		{ encoding: "utf8" },
 	).trim();
-	check("agent token works before the delete", (await api("GET", "/api/acp/agents", undefined, token)).status === 200);
+	// The runner's ST_TOKEN is the RUNNER credential: it answers only /runner/* (the agent routes
+	// refuse it with 403 session-credential-required, so a 401 there after the delete would prove
+	// nothing). /runner/running is a read: 204 while @del is idle.
+	const asRunner = async () => (await api("GET", "/api/acp/runner/running", undefined, token)).status;
+	const before = await asRunner();
+	check("agent token works before the delete", before === 200 || before === 204, `runner/running ${before}`);
 	const busy = await send(DEL, "esperá 120");
 	await waitMsg(busy.id, ["running"], 30_000);
 	const queued = await send(DEL, "en cola");
@@ -125,7 +130,8 @@ async function partB() {
 		check(`${what} message closed as failed`, (await get(id))?.state === "failed", (await get(id))?.note);
 	const notices = (await all()).filter((m) => m.reply_to === consult?.id && m.kind === "reply");
 	check("@ask told once that its request did not finish", notices.length === 1, notices.map((m) => m.note).join());
-	check("the deleted agent's token is refused", (await api("GET", "/api/acp/agents", undefined, token)).status === 401);
+	const after = await asRunner();
+	check("the deleted agent's token is refused", after === 401, `runner/running ${after}`);
 	let gone = false;
 	try {
 		execFileSync("docker", ["inspect", container(delSid)], { stdio: "ignore" });
