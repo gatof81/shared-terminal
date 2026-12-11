@@ -9,7 +9,7 @@
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait list   st wait cancel <id>
 import { spawn } from "node:child_process";
-import { mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -278,6 +278,16 @@ async function sharedGet(id, dir) {
 	const res = await fetch(`${API}/shared/${id}`, { headers: { authorization: headers.authorization } });
 	if (!res.ok) fail(res, await res.text());
 	const to = dir ?? `/tmp/st-shared/${id}`;
+	// The default place is scratch nothing else cleans (#379): a download older
+	// than a week goes (the original stays in the store, `st shared get` again).
+	if (dir === undefined) {
+		const week = Date.now() - 7 * 24 * 60 * 60 * 1000;
+		for (const d of existsSync("/tmp/st-shared") ? readdirSync("/tmp/st-shared") : []) {
+			try {
+				if (statSync(`/tmp/st-shared/${d}`).mtimeMs < week) rmSync(`/tmp/st-shared/${d}`, { recursive: true, force: true });
+			} catch {}
+		}
+	}
 	mkdirSync(to, { recursive: true });
 	const file = `${to}/${meta.name}`;
 	writeFileSync(file, Buffer.from(await res.arrayBuffer()));

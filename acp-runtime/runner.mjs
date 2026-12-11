@@ -44,7 +44,7 @@
 //   own, so a session that missed it speaks for nobody.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const env = process.env;
@@ -230,6 +230,22 @@ if (SLOT === 1 && existsSync(ATTACH_DIR)) {
 		} catch {}
 	}
 }
+
+// What the runner writes stays bounded (#379, #311): nothing else ever cleans it.
+// - Its own output: the restart loop appends it (`>>`) to a file in /tmp for the
+//   container's whole life. Past 16 MiB, a start keeps one previous copy and
+//   empties it; the loop opened it O_APPEND, so its writes go on at the new end.
+//   The file is the one behind stdout (/proc), never a path rebuilt here.
+// - Per-message event logs: see pruneMessageLogs.
+const OWN_LOG_MAX = 16 * 1024 * 1024;
+const MESSAGE_LOG_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+try {
+	const out = readlinkSync("/proc/self/fd/1");
+	if (/\/st-acp-runner(-\d+)?\.log$/.test(out) && statSync(out).size > OWN_LOG_MAX) {
+		copyFileSync(out, `${out}.1`);
+		truncateSync(out, 0);
+	}
+} catch {}
 
 const log = (...a) => console.log(new Date().toISOString(), `[${AGENT}#${SLOT}]`, ...a);
 // The person's attachments of a message, downloaded into the container before
@@ -924,6 +940,32 @@ function releaseMessage(msg, note) {
 	return api("POST", `/runner/messages/${msg.id}/release`, { note, open: open?.key === keyOf(ctx, conv), attempt: msg.attempts });
 }
 
+// Only a message still `running` needs its log (judgeInterrupted: without it a
+// prompt that left would be taken as never sent and run again). A log untouched
+// for 30 days is of a message long settled, unless that message still runs: a
+// turn can stay open for days on a task that writes nothing. So the running
+// messages of every slot are asked first, and any doubt (an answer that is not
+// 200/204) prunes nothing. Slot 1 does it at start; the slots share the dir.
+async function pruneMessageLogs() {
+	const keep = new Set();
+	for (let s = 1; s <= 4; s++) {
+		const r = await api("GET", `/runner/running?slot=${s}`);
+		if (r.status === 200) keep.add(r.body.id);
+		else if (r.status !== 204) return log(`message logs not pruned: running of slot ${s} answered ${r.status}`);
+	}
+	let n = 0;
+	for (const f of readdirSync(LOG_DIR)) {
+		const id = /^m-(\d+)\..*ndjson$/.exec(f)?.[1];
+		try {
+			if (id && !keep.has(Number(id)) && Date.now() - statSync(`${LOG_DIR}/${f}`).mtimeMs > MESSAGE_LOG_KEEP_MS) {
+				rmSync(`${LOG_DIR}/${f}`, { force: true });
+				n++;
+			}
+		} catch {}
+	}
+	if (n) log(`${n} message log(s) older than 30 days removed`);
+}
+
 // ── One message ───────────────────────────────────────────────────────────
 async function run(sessionId, msg) {
 	setForeignLogAside(msg);
@@ -1204,6 +1246,7 @@ async function main() {
 	});
 	if (orphaned.body?.length) log(`${orphaned.body.length} question(s) of the previous run orphaned`);
 	const running = await api("GET", `/runner/running?slot=${SLOT}`);
+	if (SLOT === 1) await pruneMessageLogs();
 	if (running.status === 200) await recover(running.body, !!orphaned.body?.length);
 	for (;;) {
 		// After "not authenticated", the adapter (and the Claude process it
