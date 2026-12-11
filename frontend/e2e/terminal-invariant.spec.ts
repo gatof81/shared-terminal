@@ -565,10 +565,41 @@ test.describe("terminal invariant", () => {
 		const show = (g: { cols: number; rows: number }) => `${g.cols}×${g.rows}`;
 		const failed: string[] = [];
 		const resizesBefore = sock.sent.filter((f) => f.type === "resize").length;
+		// The window's own refit has to reach the socket before the view
+		// switches start, or its resize is counted against them (#407). It is
+		// a fit in a frame after the ResizeObserver's, then a send debounced
+		// 100 ms after the last fit: on a loaded CI WebKit, after 390 → 501 px
+		// (the 480 px breakpoints re-lay the bar out), it landed after a fixed
+		// 300 ms. So: the frames that carry the fit, then no frame for 400 ms.
+		const windowSettled = async () => {
+			await page.evaluate(
+				() =>
+					new Promise<void>((done) =>
+						requestAnimationFrame(() =>
+							requestAnimationFrame(() => requestAnimationFrame(() => done())),
+						),
+					),
+			);
+			let seen = -1;
+			let since = 0;
+			await expect
+				.poll(
+					() => {
+						if (sock.sent.length !== seen) {
+							seen = sock.sent.length;
+							since = Date.now();
+						}
+						return Date.now() - since >= 400;
+					},
+					{ intervals: [100], timeout: 5_000 },
+				)
+				.toBe(true);
+		};
 		for (const width of widths) {
 			// The window itself changing is a real change: it may resize.
 			await page.setViewportSize({ width, height: base.height });
 			await page.waitForTimeout(300);
+			await windowSettled();
 			const sockets = backend.terminalSockets.length;
 			const frames = sock.sent.length;
 			await app.switchView("files");
