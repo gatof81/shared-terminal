@@ -266,7 +266,7 @@ final de su área con el siguiente número; los ids no se reusan.
 | 9.02 | Fila por destinatario | solo hechos del backend: en curso, en cola y por qué, respondido, cancelado, interrumpido | FE | — | mirar el tema | `f/acpModel.test.ts` «recipient rows»; `e2e/acp-queue.spec.ts` «why a message waits» | e2e | | PASS 2026-12-10 | integration/e55 22cee611, lab local con Docker simulado (`experiments/5d-sim/local/lab.sh`), rama work/e55-slots: `e55-slots/ui-states.mjs` escritorio y teléfono: «en cola — detrás del mensaje anterior» → «trabajando» → «✓», sin desfase > 2,5 s; slot retenido: «ocupado en ⎇ <trabajo> · proceso en curso» (S12 #305) | — |
 | 9.03 | Agente «esperando tu respuesta» | con pregunta abierta, `waitingInput` | BE FE | pregunta | — | `lab/acp-acceptance.mjs` «waiting for the person»; `f/acpModel.test.ts` «teamState» | integración | | PASS 2026-12-11 | Docker real, laboratorio de VM100, E55-M2 (#1067 c.7627145406; log completo c.7627146052) sobre el candidato de R40 `c2830b6a`, 2026-12-11 16:06–16:25Z, bloque B (`block-b.sh`, 0 FAIL): `acp-acceptance` con la pregunta abierta «the agent shows as waiting for the person» (`waitingInput`) y el mensaje sigue `running` | — |
 | 9.04 | Estado del equipo (7 palabras) | cada agente en una de las siete palabras fijas | FE | — | rail del proyecto | `f/acpModel.test.ts` «teamState»; `e2e/sidebar-agents.spec.ts` | e2e | | PASS 2026-12-11 | e2e contra el mock (sin backend real), CI de main `965c52e9` run 48875537571, 2026-12-11: e2e 1350 PASS / 0 FAIL / 0 flaky (desktop, mobile y webkit; 101 omitidos del subconjunto webkit): `e2e/sidebar-agents.spec.ts`; `f/acpModel.test.ts` «teamState» | — |
-| 9.05 | Motivo de una tarea esperando | «espera a #N», esperas externas, presupuesto | FE BE | — | tablero | `f/waitModel.test.ts`; `f/topicReasons.test.ts` | unit | | PASS 2026-12-11 | unitario del frontend contra el mock, CI de main `965c52e9` run 48875537571, 2026-12-11 (Frontend: vitest): `f/waitModel.test.ts`, `f/topicReasons.test.ts` (sin e2e propio) | — |
+| 9.05 | Motivo de una tarea esperando | «espera a #N», esperas externas, presupuesto | FE BE | — | tablero | `f/waitModel.test.ts`; `f/topicReasons.test.ts` | unit | | NOT TESTED | parcial — unitario del frontend contra el mock, CI de main `965c52e9` run 48875537571, 2026-12-11: `f/waitModel.test.ts`, `f/topicReasons.test.ts` dan bien las palabras. **No entra por la regla de frontend** (FE BE, #7199): los motivos («espera a #N», esperas externas, presupuesto) los deriva el backend (`dependencies`, `activity`, `taskBudget`/`budget` de `/tasks`), y no hay una corrida contra el backend real que los muestre | — |
 
 ## 10. Presupuestos y métricas
 
@@ -495,8 +495,8 @@ medido por separado (en R38 y R39 la cadena del kit terminó en < 16 min despué
 ## Estado al cierre de la Etapa 5.5
 
 Recuento al 2026-12-11, con los resultados de E55-T1, E55-M2 y R40 volcados (#350), las filas solo de
-frontend con el e2e contra el mock (#7185) y el laboratorio `w350.mjs`: **251 escenarios: 179 PASS,
-61 NOT TESTED, 5 BLOCKED, 2 FAIL, 4 NOT APPLICABLE.** De las **53 filas ★, 46 tienen PASS**.
+frontend con el e2e contra el mock (#7185) y el laboratorio `w350.mjs`: **251 escenarios: 178 PASS,
+62 NOT TESTED, 5 BLOCKED, 2 FAIL, 4 NOT APPLICABLE.** De las **53 filas ★, 46 tienen PASS**.
 
 Las ★ que **no** tienen PASS, y por qué:
 
@@ -520,7 +520,7 @@ Las ★ que **no** tienen PASS, y por qué:
   - área 19, backup y deploy: 7 de 12.
 
   Todas nombran reglas del backend: tienen cobertura unitaria, pero ninguna corrida contra el backend real.
-- **Filas que pasaron con el e2e contra el mock** (regla de #7185, solo frontend): 6.14, 7.02, 7.06, 7.12, 8.09 (con el progreso verificado en producción), 8.10, 8.11, 9.04, 9.05, 17.04, 18.02, 18.03 y 21.01–21.09. 6.14, 9.05 y 21.09 tienen solo el unitario del frontend.
+- **Filas que pasaron con el e2e contra el mock** (regla de #7185, solo frontend): 6.14, 7.02, 7.06, 7.12, 8.09 (con el progreso verificado en producción), 8.10, 8.11, 9.04, 17.04, 18.02, 18.03 y 21.01–21.09. 6.14 y 21.09 tienen solo el unitario del frontend (aceptado, #7199); 9.05 quedó NOT TESTED porque sus motivos los deriva el backend.
 - **FAIL de fuera del conjunto:** 3.19, borrado de un agente activo. Es un FAIL del script en E55-T1 (#417); el comportamiento observado es correcto y no se repitió con el script corregido.
 
 ## Historial
@@ -534,4 +534,4 @@ Las ★ que **no** tienen PASS, y por qué:
 | 2026-12-10 | Resultados de #339 en lab que no habían llegado a main con #1098 (11.11–11.17, revalidaciones de #373–#375 y #344); 11.07 PASS con la fuente de deploy por proyecto (#338) y 11.18 nueva, checks ocultos por Actions (#263), sobre integration/e55 9bd1703c; 11.19 nueva, diagnóstico de acceso (#335), sobre d139a8dd. | @qa |
 | 2026-12-11 | Resultados de R40 (`9008e7f0`, producción): 4.11 con el adaptador real (#373); 4.12 queda validada solo en laboratorio (#375, decisión #7100); 8.16 nueva, cierre con dependencias abiertas (#396); 19.08 FAIL por el `verify` del kit (#428); 19.12 nueva, kit frente a migraciones que borran (#429). | @qa |
 | 2026-12-11 | Resultados de E55-M2 (Docker real, candidato `c2830b6a`: bloque B 295/0, `docker-real` 8/0, migración v50 sobre una copia de producción), E55-R1 y del 2.º `verify` de R40, volcados fila por fila (#350): 28 filas pasan a PASS (13 ★, entre ellas 1.07; 20.10 con su corrida del 2026-12-07); 9 quedan NOT TESTED con su evidencia parcial; «Esperado» de 19.09 y 20.14 corregido (`running` termina una vez si el runner vive); conjunto esencial con el bloque B verde y medido (894 s); sección «Estado al cierre de la Etapa 5.5». | @qa |
-| 2026-12-11 | Regla de las filas solo de frontend (@architect #7185): 21 filas pasan con el e2e o el unitario del frontend contra el mock (21.01 y 21.02 ★). Laboratorio `w350.mjs` sobre main `f99f303b`, 58/58: 8.12, 8.13 y 8.14 por `st` (#284), 17.01 y 18.05 ★; bug #443 (texto de `not-coordinator`). ★ con PASS: 46 de 53. | @qa |
+| 2026-12-11 | Regla de las filas solo de frontend (@architect #7185): 20 filas pasan con el e2e o el unitario del frontend contra el mock (21.01 y 21.02 ★); 9.05 no, por ser FE BE (#7199). Laboratorio `w350.mjs` sobre main `f99f303b`, 58/58: 8.12, 8.13 y 8.14 por `st` (#284), 17.01 y 18.05 ★; bug #443 (texto de `not-coordinator`). ★ con PASS: 46 de 53. | @qa |
