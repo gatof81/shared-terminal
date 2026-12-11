@@ -577,8 +577,11 @@ function renderEdit(d: Draft, pane?: HTMLElement): void {
 	const header = host.header(name, "", actions);
 	header.classList.add("files-edit-header");
 	const nameEl = header.querySelector(".files-preview-name") as HTMLElement;
+	// On a phone the dot alone says it (#387: «Sin guardar» does not fit by
+	// the name), so it carries the words.
 	const dot = el("span", "files-edit-dot", "●");
-	dot.setAttribute("aria-hidden", "true");
+	dot.setAttribute("role", "img");
+	dot.setAttribute("aria-label", "Sin guardar");
 	nameEl.prepend(dot);
 	let meta = header.querySelector<HTMLElement>(".files-preview-meta");
 	if (!meta) {
@@ -641,6 +644,7 @@ function updateHeader(d: Draft): void {
 	if (!layout || layout.key !== d.key) return;
 	const dirty = d.editor.dirty();
 	layout.dot.hidden = !dirty;
+	layout.meta.classList.toggle("is-dirty", dirty && !d.saving && !d.tooLarge);
 	layout.meta.textContent = d.saving
 		? "Guardando…"
 		: d.tooLarge

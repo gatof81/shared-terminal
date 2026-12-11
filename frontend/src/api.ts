@@ -2235,6 +2235,15 @@ export interface AcpMessage {
 	wait_id?: number | null;
 	/** Its result, structured (`DeliveredWait`, JSON): the thread's variant reads this, never the text. */
 	wait_json?: string | null;
+	// Columns of the row the backend sends and the UI does not read; declared so
+	// the contract test (#353) knows them and catches a rename of the rest.
+	owner_user_id?: string;
+	from_context?: string | null;
+	slot?: number | null;
+	root_id?: number | null;
+	usage_json?: string | null;
+	requeues?: number;
+	notice?: number;
 }
 
 /** Why a queued message waits (docs/ACP_AGENTS.md §4b), derived by the backend. */
@@ -2330,6 +2339,8 @@ export interface AcpQuestion {
 	answered_at: string | null;
 	delivered_at: string | null;
 	note: string | null;
+	/** Sent with the row, not read by the UI (declared for the contract test, #353). */
+	owner_user_id?: string;
 }
 
 export interface AcpActivity {

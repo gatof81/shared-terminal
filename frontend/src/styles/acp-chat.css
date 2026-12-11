@@ -297,6 +297,59 @@
 .acp-msg-result {
 	margin-top: 2px;
 }
+/* An agent's body folded past its first block (#406, chatFold.ts): that
+   block shows at most 4 lines; the hidden ones open in place. */
+.acp-fold.is-folded > .chat-md > .acp-fold-head {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+	line-clamp: 4;
+	overflow: hidden;
+}
+/* A first block that is not text (a list, code, a table): cut at 4 lines' height. */
+.acp-fold.is-folded > .chat-md > .acp-fold-head:not(p, h1, h2, h3, h4, h5, h6, blockquote) {
+	display: block;
+	max-height: calc(4 * var(--lh-read) * 1em);
+}
+.acp-fold-btn {
+	/* Not part of a copied selection: it is not the message's text. */
+	user-select: none;
+	-webkit-user-select: none;
+	display: inline-flex;
+	align-items: center;
+	text-align: start;
+}
+/* Close under what it folds (the Markdown's block gap is for paragraphs).
+   On a phone, a 44-px target that does not move the lines around it
+   (mobile.css's .acp-link pattern, which acp-topic.css's `padding: 0`
+   would undo here), 2 px lower. */
+.acp-fold > .chat-md > .acp-fold-btn {
+	margin-top: 2px;
+}
+@media (max-width: 768px) and (pointer: coarse) {
+	.acp-fold > .chat-md > .acp-fold-btn {
+		padding-block: 12px;
+		margin-block: -10px -12px;
+	}
+}
+/* Their own `display` would beat a plain `hidden` (a block, a code frame,
+   the control). Not `until-found`: that one stays laid out (the browser's
+   find needs it) with no size, and only its margins would show. */
+.acp-fold > .chat-md > .acp-fold-rest[hidden]:not([hidden="until-found"]),
+.acp-fold > .chat-md > .acp-fold-btn[hidden] {
+	display: none;
+}
+.acp-fold > .chat-md > .acp-fold-rest[hidden="until-found"] {
+	margin: 0;
+}
+/* The control reads as part of what is above it, as in the mock (396/397):
+   no paragraph gap before it; its own height is the touch target. */
+.acp-fold > .chat-md > :has(+ .acp-fold-btn) {
+	margin-bottom: 0;
+}
+.acp-fold-mark {
+	white-space: pre;
+}
 .acp-details {
 	margin-top: 2px;
 }

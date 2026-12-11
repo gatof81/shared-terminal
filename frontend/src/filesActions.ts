@@ -386,19 +386,22 @@ export async function downloadPaths(paths: string[], title: string, label: strin
 }
 
 /** The ⋯ of Files' header: the whole root. */
-export function openHeaderMenu(opener: HTMLElement): void {
+/** `refresh`: ↻ when the bar has no room for it (#387). */
+export function openHeaderMenu(opener: HTMLElement, refresh: (() => void) | null): void {
 	openActionMenu({
 		title: "Files",
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
 		items: [
+			...(refresh ? [{ id: "refresh", label: "Actualizar" }] : []),
 			{ id: "select", label: "Seleccionar" },
 			{ id: "download-all", label: "Descargar todo", sepBefore: true },
 			{ id: "copy-root", label: "Copiar ruta de la raíz" },
 		],
 		onPick: (id) => {
-			if (id === "select") host.startSelecting();
+			if (id === "refresh") refresh?.();
+			else if (id === "select") host.startSelecting();
 			else if (id === "download-all") void downloadFolder("");
 			else void copyPath(containerPath(""), opener);
 		},

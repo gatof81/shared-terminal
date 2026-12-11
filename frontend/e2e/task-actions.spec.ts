@@ -151,6 +151,34 @@ test.describe("task actions", () => {
 		expect(backend.taskWrites).toEqual([{ id: 20, version: 1, status: "done" }]);
 	});
 
+	test("a task with an open dependency is not done: the dialog offers «Quitar dependencia» (#396)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/23`);
+		await page.getByRole("button", { name: "Estado: Por hacer. Mover a…" }).click();
+		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
+		const ask = page.getByRole("dialog", { name: "Terminar #23" });
+		await ask.getByRole("button", { name: "Terminar" }).click();
+		const why = ask.locator(".tb-open-children");
+		await expect(why).toContainText("No se puede dar por hecha: depende de 1 abierta");
+		await expect(why).toContainText("#21 Callback OAuth en el backend");
+		await expect(page.locator(".tb-decl")).toContainText("Por hacer");
+		await why.getByRole("button", { name: "Quitar la dependencia de #21" }).click();
+		await expect(why).toContainText("Ya no depende de nada abierto");
+		// The focus does not fall to <body> with the removed row: «Terminar» has it.
+		await expect(ask.getByRole("button", { name: "Terminar" })).toBeFocused();
+		await ask.getByRole("button", { name: "Terminar" }).click();
+		await expect(page.locator(".tb-decl")).toContainText("Terminado");
+		// Refused, the dependency removed, then done with the version the removal left.
+		expect(backend.taskWrites).toEqual([
+			{ id: 23, version: 1, status: "done" },
+			{ id: 23, op: "links/remove", version: 1, kind: "dep", ref: "21" },
+			{ id: 23, version: 2, status: "done" },
+		]);
+	});
+
 	test("priority, from the detail", async ({ app, backend, page }) => {
 		await open(app, backend, page, `${BOARD}/23`);
 		const prio = page.getByRole("group", { name: "Prioridad" });
@@ -168,6 +196,33 @@ test.describe("task actions", () => {
 			"Vos cambiaste la prioridad a Alta",
 		);
 		expect(backend.taskWrites).toEqual([{ id: 23, version: 1, priority: "high" }]);
+	});
+
+	test("priority by keyboard: one tab stop, the arrows write like the click (CMP-9, #386)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/23`);
+		const prio = page.getByRole("group", { name: "Prioridad" });
+		const opt = (name: string) => prio.getByRole("button", { name });
+		await expect(opt("Normal")).toHaveAttribute("tabindex", "0");
+		await expect(opt("Baja")).toHaveAttribute("tabindex", "-1");
+		await expect(opt("Alta")).toHaveAttribute("tabindex", "-1");
+		await opt("Normal").focus();
+		await page.keyboard.press("ArrowRight");
+		await expect(opt("Alta")).toHaveAttribute("aria-pressed", "true");
+		await expect(opt("Alta")).toBeFocused();
+		await expect(opt("Alta")).toHaveAttribute("tabindex", "0");
+		await expect(opt("Normal")).toHaveAttribute("tabindex", "-1");
+		await page.keyboard.press("Home");
+		await expect(opt("Baja")).toHaveAttribute("aria-pressed", "true");
+		await expect(opt("Baja")).toBeFocused();
+		// Each one is the click's write, with the version it read.
+		expect(backend.taskWrites).toEqual([
+			{ id: 23, version: 1, priority: "high" },
+			{ id: 23, version: 2, priority: "low" },
+		]);
 	});
 
 	test("reassign: the team with its states, what goes on, no message", async ({

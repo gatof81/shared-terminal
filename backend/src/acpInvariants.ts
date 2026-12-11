@@ -457,7 +457,47 @@ function checks(t: Thresholds): Check[] {
 				FROM tasks t WHERE t.requests_used > recorded`,
 			ref: (r) => `t:${r.id}`,
 		},
+		{
+			// Deleting an agent hands nothing over: its roots keep its name. The
+			// person can still act on them (and `handoff`); an agent cannot coordinate.
+			code: "root-coordinator-gone",
+			class: "info",
+			what: "open root whose coordinator agent no longer exists: no agent coordinates it until the person hands it over or closes it",
+			sql: `SELECT t.id, t.coordinator, t.project_id AS project FROM tasks t
+				WHERE t.parent_id IS NULL AND t.status <> 'done' AND t.coordinator IS NOT NULL
+					-- Nobody needs to inherit an archived root (always done today: archive
+					-- asks for done, reopening for not archived) or one of an archived project.
+					AND t.archived_at IS NULL
+					AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.project_id = t.project_id AND p.archived_at IS NOT NULL)
+					AND NOT EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = t.owner_user_id AND a.name = t.coordinator)`,
+			ref: (r) => `t:${r.id}`,
+		},
+		{
+			// The hierarchy (v45) is kept by the writing statements and the rank
+			// triggers: a row here means one of them was bypassed or broken.
+			code: "task-rank",
+			class: "violation",
+			what: "element whose parent is not of a greater rank (epic > story > task > bug), or whose root_id is not its top ancestor",
+			sql: `WITH RECURSIVE up(id, top) AS (
+					SELECT id, id FROM tasks WHERE parent_id IS NULL
+					UNION ALL SELECT c.id, up.top FROM up CROSS JOIN tasks c ON c.parent_id = up.id)
+				SELECT c.id, 'rank' AS problem, c.type, p.id AS parent, p.type AS parent_type, NULL AS root_id, NULL AS top,
+					c.project_id AS project
+				FROM tasks c JOIN tasks p ON p.id = c.parent_id
+				WHERE ${RANK("p.type")} <= ${RANK("c.type")}
+				UNION ALL
+				SELECT t.id, 'root', t.type, t.parent_id, NULL, t.root_id, up.top, t.project_id
+				FROM tasks t LEFT JOIN up ON up.id = t.id
+				-- A root may keep root_id NULL (read as its own id, as the baseline does).
+				WHERE up.top IS NULL OR COALESCE(t.root_id, t.id) != up.top`,
+			ref: (r) => `t:${r.id}`,
+		},
 	];
+}
+
+/** SQL: a task type's rank (epic 4 > story 3 > task 2 > bug 1), as `acp/tasks.ts` orders them. */
+function RANK(col: string): string {
+	return `(CASE ${col} WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END)`;
 }
 
 /** Opens `file` read-only (`snapshot`: immutable too). Refuses a missing file instead of creating one. */

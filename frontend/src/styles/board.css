@@ -910,6 +910,14 @@
   font-size: var(--fs-xs);
   color: var(--c-muted);
 }
+/* A dependency with «Quitar dependencia» (#396): when the three do not fit, the
+   title takes its own line and the state and the button go below it. */
+.tb-child.tb-dep {
+  flex-wrap: wrap;
+}
+.tb-dep .tb-child-main {
+  flex: 1 1 10rem;
+}
 .tb-warn {
   color: var(--c-warn);
 }
@@ -1649,12 +1657,13 @@ button.tb-decl:focus-visible,
 }
 .tb-trow {
   --indent: 1.5rem;
+  --pad: calc(var(--depth, 0) * var(--indent));
   display: flex;
   /* Top: a title on two lines keeps its chevron, mark, columns and ⋯ on its first line. */
   align-items: flex-start;
   gap: 6px;
   min-height: 2.75rem;
-  padding-left: calc(var(--depth, 0) * var(--indent));
+  padding-left: var(--pad);
   border-bottom: 1px solid var(--c-border-soft);
 }
 .tb-trow.is-group {
@@ -1679,6 +1688,11 @@ button.tb-decl:focus-visible,
   color: var(--c-muted);
   font: inherit;
   cursor: pointer;
+}
+/* The tree's chevron reads at a glance (#405); the Columns view's epic rows keep theirs. */
+.tb-tree .tb-chev {
+  color: var(--c-text-2);
+  font-size: var(--fs-l);
 }
 .tb-chev:focus-visible {
   outline: 2px solid var(--c-accent);
@@ -1728,8 +1742,44 @@ button.tb-decl:focus-visible,
   min-height: 1.25rem;
   white-space: normal;
 }
-.tb-tnode:not(.is-group) > .tb-trow .tb-type.is-epic + .tb-ttitle {
-  font-weight: 600;
+/* Parent and child apart without reading the type (#405): a row with children is bold. */
+.tb-trow:has(> .tb-chev) .tb-ttitle {
+  font-weight: 700;
+}
+/* The guide (#405): a hairline from a parent's chevron down to its last child's,
+   at the chevron's centre. --gx is where the parent's chevron is (its padding,
+   from the depth the JS puts on the list, + half the 44 px button). */
+.tb-tree {
+  --chev-mid: 22px;
+}
+.tb-tree-sub {
+  --gx: calc(var(--depth, 0) * 1.5rem + 22px);
+}
+.tb-tnode:has(> .tb-tree-sub > li) > .tb-trow,
+.tb-tree-sub > li {
+  position: relative;
+}
+.tb-tnode:has(> .tb-tree-sub > li) > .tb-trow::before,
+.tb-tree-sub > li::before {
+  content: "";
+  position: absolute;
+  width: 1px;
+  background: var(--c-border);
+  pointer-events: none;
+}
+.tb-tnode:has(> .tb-tree-sub > li) > .tb-trow::before {
+  left: calc(var(--pad, 0px) + 22px);
+  top: var(--chev-mid);
+  bottom: -1px;
+}
+.tb-tree-sub > li::before {
+  left: var(--gx);
+  top: 0;
+  bottom: 0;
+}
+.tb-tree-sub > li:last-child::before {
+  bottom: auto;
+  height: var(--chev-mid);
 }
 .tb-ttitle mark {
   background: var(--c-accent-bg);
@@ -1836,8 +1886,16 @@ button.tb-decl:focus-visible,
   min-width: 44px;
   height: 44px;
 }
+/* The narrow tree's indent (#405): 1.25rem a level, 1rem from the third on —
+   at 360 px and «Muy grande» a 4th level's title keeps ~150 px. */
+.tb-tree.is-narrow {
+  --chev-mid: 24px;
+}
+.tb-tree.is-narrow .tb-tree-sub {
+  --gx: calc(min(var(--depth, 0), 2) * 1.25rem + max(var(--depth, 0) - 2, 0) * 1rem + 22px);
+}
 .tb-tree.is-narrow .tb-trow {
-  --indent: 0.75rem;
+  --pad: calc(min(var(--depth, 0), 2) * 1.25rem + max(var(--depth, 0) - 2, 0) * 1rem);
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: start;
@@ -1873,7 +1931,7 @@ button.tb-decl:focus-visible,
   overflow-wrap: anywhere;
 }
 .tb-tree.is-narrow .tb-tfold {
-  padding-left: calc(var(--depth, 0) * 0.75rem + 44px);
+  padding-left: calc(min(var(--depth, 0), 2) * 1.25rem + max(var(--depth, 0) - 2, 0) * 1rem + 44px);
 }
 
 /* A row whose whole face is its link (`.tb-open::after`) keeps its own buttons over it. */

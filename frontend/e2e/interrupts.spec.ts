@@ -217,6 +217,34 @@ test.describe("readable interruptions in Pendientes", () => {
 		expect(backend.acpMessages.find((m) => m.id === dev)!.state).toBe("uncertain");
 	});
 
+	test("requeue refused because its work is no longer active: the card says why and what to do (#410)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const { dev } = seed(backend);
+		backend.requeueAnswers.set(dev, {
+			status: 409,
+			body: { error: "work-not-active", work: "oauth-callback", workState: "cleaned" },
+		});
+		await app.login("alice", `#/projects/${HZ}`);
+		await page.locator("#inbox-btn").click();
+		await page
+			.locator(`${PANEL} .acp-inbox-body > .acp-ib-item.is-interrupted`)
+			.getByRole("button", { name: "Ver informe" })
+			.click();
+		const review = page.locator(".acp-review-card");
+		await review.getByText("Reencolar el mensaje original… (no recomendado)").click();
+		await review.getByText("Revisé el estado y acepto que puede repetir operaciones.").click();
+		await review.getByRole("button", { name: "Reencolar", exact: true }).click();
+		await expect(review.locator(".acp-review-status")).toHaveText(
+			"No se puede reencolar: el trabajo «oauth-callback» ya no está activo. Dala por revisada y, si hace falta, escribile un mensaje nuevo.",
+		);
+		await expect(review.getByRole("button", { name: "Reencolar", exact: true })).toBeDisabled();
+		expect(backend.acpMessages.find((m) => m.id === dev)!.state).toBe("uncertain");
+		expect(backend.reviewCalls).toEqual([]);
+	});
+
 	test("the card: the three facts, «Recomendado»; a deleted agent's offers no tools, no writing, no requeue", async ({
 		app,
 		backend,
