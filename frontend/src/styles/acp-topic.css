@@ -375,6 +375,14 @@ button.acp-work-chip {
 		margin-block: -12px;
 	}
 }
+/* While someone works on it, the person's message takes its widest (the
+   bubble's own cap) on a desktop: sized by its activity, its left edge —
+   aligned right — moved with every event (#404). A phone stretches it already. */
+@media (min-width: 769px) {
+	.acp-post:has(.acp-rs-toggle) > .acp-out {
+		width: min(85%, 46rem);
+	}
+}
 /* Its last 3 actions, open: the 3 lines' height from the start. */
 .acp-rs-acts {
 	grid-column: 2 / -1;

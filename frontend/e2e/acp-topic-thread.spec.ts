@@ -535,8 +535,13 @@ test.describe("6 · scroll", () => {
 		const geometry = () =>
 			t.evaluate((el) => {
 				const last = el.querySelector(".acp-post:last-of-type .acp-rs:last-child")!;
+				const bubble = el
+					.querySelector(".acp-post:last-of-type > .acp-out")!
+					.getBoundingClientRect();
 				return {
 					height: el.scrollHeight,
+					left: Math.round(bubble.left),
+					width: Math.round(bubble.width),
 					last: Math.round(last.getBoundingClientRect().top),
 					head: Math.round(
 						document.querySelector("#project-view .ps-topic-head")?.getBoundingClientRect()
@@ -554,6 +559,13 @@ test.describe("6 · scroll", () => {
 				).toBeLessThanOrEqual(1);
 				expect(Math.abs(s.last - first!.last), `${what}: the last row`).toBeLessThanOrEqual(1);
 				expect(s.head, `${what}: the header`).toBe(first!.head);
+				expect(Math.abs(s.width - first!.width), `${what}: the bubble's width`).toBeLessThanOrEqual(
+					1,
+				);
+				expect(
+					Math.abs(s.left - first!.left),
+					`${what}: the bubble's left edge`,
+				).toBeLessThanOrEqual(1);
 			}
 			samples.length = 0;
 		};
