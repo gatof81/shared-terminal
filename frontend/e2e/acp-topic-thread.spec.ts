@@ -1155,56 +1155,77 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		expect(app.errors).toEqual([]);
 	});
 
-	test("between agents: a secondary card, the verb, and the PRs, tasks and commits in view folded", async ({
+	test("between agents: a secondary card, the verb, and the tasks and numbers in view folded", async ({
 		app,
 		backend,
 		page,
 	}) => {
+		backend.enableTasks();
 		fill(backend, 20, (i) =>
 			i === 20
-				? "Uno.\n\nDos.\n\nTres.\n\nCuatro.\n\nCinco: la respuesta a la persona, entera."
+				? "Uno.\n\nDos.\n\nTres.\n\nCuatro.\n\nCinco: la respuesta a la persona, entera, con la tarea #21."
 				: undefined,
 		);
-		const ask = backend.addAcpMessage({
-			from_id: "dev",
-			to_id: "arq",
-			body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #1083, de la tarea #21.\n\nEl último es commit b93e7862; lo de #999 no es nuestro.",
-			state: "done",
-			project_id: HZ,
-			conversation_id: CONV_IDS.backend,
-			created_at: at(25),
-			finished_at: at(26),
-		});
-		const tell = backend.addAcpMessage({
-			from_id: "dev",
-			to_id: "qa",
-			notice: 1,
-			body: "Te aviso que quedó mergeado.\n\nNo necesito respuesta.",
-			state: "done",
-			project_id: HZ,
-			conversation_id: CONV_IDS.backend,
-			created_at: at(27),
-			finished_at: at(27),
-		});
+		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+			backend.addAcpMessage({
+				from_id: "dev",
+				state: "done",
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(sec),
+				finished_at: at(sec),
+				...m,
+			});
+		const ask = add(
+			{
+				to_id: "arq",
+				body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #21, de la tarea #21; commit b93e7862.\n\nLo de #999 no es nuestro.",
+			},
+			25,
+		);
+		const many = add(
+			{
+				to_id: "qa",
+				body: "Le pido a @qa la matriz.\n\nTareas #20, #21, #22 y #23; PRs #1155 y #1067.",
+			},
+			26,
+		);
+		const tell = add(
+			{ to_id: "qa", notice: 1, body: "Te aviso que quedó mergeado.\n\nNo necesito respuesta." },
+			27,
+		);
 		const t = await open(app, page, CONV_IDS.backend, "Te aviso");
-		// The answer to the person: 5 paragraphs, whole, no «Ver detalle».
+		// The answer to the person: 5 paragraphs, whole, no «Ver detalle», no row.
 		const answer = t.locator(".acp-result", { hasText: "Cinco: la respuesta" });
 		await expect(answer.getByText("Tres.")).toBeVisible();
-		await expect(answer.locator(".acp-fold-btn")).toHaveCount(0);
-		// The verb, by data: a request asks, a notice tells.
+		await expect(answer.locator(".acp-fold-btn, .acp-refs")).toHaveCount(0);
+		// The verb, by data: a request, a notice.
 		const askRow = t.locator(`[data-ids~="${ask.id}"]`);
-		const tellRow = t.locator(`[data-ids~="${tell.id}"]`);
-		await expect(askRow.locator(".acp-msg-to").first()).toHaveText("pide a @arq");
-		await expect(tellRow.locator(".acp-msg-to").first()).toHaveText("avisa a @qa");
-		// Folded, the references named in the hidden paragraphs are in view; #999 is not a task.
-		await expect(askRow.getByText("Está en el PR #1083")).toBeHidden();
+		await expect(askRow.locator(".acp-msg-to").first()).toHaveText("pedido a @arq");
+		await expect(t.locator(`[data-ids~="${tell.id}"] .acp-msg-to`).first()).toHaveText(
+			"aviso a @qa",
+		);
+		// Folded, what the hidden paragraphs name is in view: «PR #21» is
+		// GitHub's even though the board has a #21; «#21» alone is the task;
+		// «#999» is GitHub's too (no repo in the mock: text); no commit.
+		await expect(askRow.getByText("Está en el PR #21")).toBeHidden();
 		const refs = askRow.locator(".acp-refs > *");
 		await expect(refs).toHaveCount(3);
-		await expect(refs.nth(0)).toHaveText(/^PR #1083/);
+		await expect(refs.nth(0)).toHaveText("#21");
+		await expect(refs.nth(0)).not.toHaveAttribute("data-task", /.*/);
 		await expect(refs.nth(1)).toHaveAttribute("data-task", "21");
-		await expect(refs.nth(2)).toHaveText("b93e786");
-		await expect(askRow.locator(".acp-refs")).not.toContainText("999");
-		for (let i = 0; i < 3; i++) await expect(refs.nth(i)).toBeVisible();
+		await expect(refs.nth(2)).toHaveText("#999");
+		await expect(askRow.locator(".acp-refs")).not.toContainText("PR");
+		await expect(askRow.locator(".acp-refs")).not.toContainText("b93e78");
+		// Past 4: «+2» shows the rest in the row; the message stays folded.
+		const manyRow = t.locator(`[data-ids~="${many.id}"]`);
+		const shown = manyRow.locator(".acp-refs > :visible");
+		await expect(shown).toHaveCount(5);
+		const more = manyRow.getByRole("button", { name: "Ver 2 referencias más" });
+		await expect(more).toHaveText("+2");
+		await more.click();
+		await expect(shown).toHaveCount(6);
+		await expect(manyRow.locator(".acp-fold-btn")).toHaveAttribute("aria-expanded", "false");
 		// A secondary card: not the answer bubble's fill.
 		const bg = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
 		const between = askRow.locator(".acp-bubble").first();

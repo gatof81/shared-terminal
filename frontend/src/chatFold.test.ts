@@ -111,38 +111,26 @@ describe("foldBody", () => {
 });
 
 describe("foldRefs", () => {
-	const known = new Set([21, 406]);
+	const known = new Set([21, 406, 1083]);
 	const refs = (t: string) => foldRefs(t, (n) => known.has(n));
 
-	it("PRs, tasks and commits by what names them, once each, in order", () => {
-		expect(
-			refs(
-				"Mergeé el PR #1083 (tarea #21), commit b93e7862abc. Ver https://github.com/o/r/pull/1083 y bug #77; otra vez PR #1083.",
-			),
-		).toEqual([
-			{ kind: "pr", n: 1083, url: null },
+	it("a #N the board has is a task; named as a PR, it is GitHub's even if the board has it", () => {
+		expect(refs("Mergeé el PR #1083 (tarea #21); sigo con #406. Otra vez #21.")).toEqual([
+			{ kind: "num", n: 1083, url: null },
 			{ kind: "task", n: 21 },
-			{ kind: "commit", sha: "b93e7862abc" },
-			{ kind: "task", n: 77 },
+			{ kind: "task", n: 406 },
 		]);
 	});
 
-	it("a bare #N is a task only when the project knows it; else nothing", () => {
-		expect(refs("Sigo con #406 y con #999.")).toEqual([{ kind: "task", n: 406 }]);
-	});
-
-	it("a PR URL alone gives its link; «pull request», «épica» and «historia» count", () => {
-		expect(
-			refs("https://github.com/o/r/pull/12 · pull request #13 · épica #268 · historia #275"),
-		).toEqual([
-			{ kind: "pr", n: 12, url: "https://github.com/o/r/pull/12" },
-			{ kind: "pr", n: 13, url: null },
-			{ kind: "task", n: 268 },
-			{ kind: "task", n: 275 },
+	it("any other number is GitHub's, never called PR; a URL keeps its link", () => {
+		expect(refs("Ver #1155, pull request #13 y https://github.com/o/r/issues/1067")).toEqual([
+			{ kind: "num", n: 1155, url: null },
+			{ kind: "num", n: 13, url: null },
+			{ kind: "num", n: 1067, url: "https://github.com/o/r/issues/1067" },
 		]);
 	});
 
-	it("no paths, no anchors, no hex without «commit»", () => {
-		expect(refs("Ver docs/API.md#12, color &#35; y el hash b93e7862 suelto.")).toEqual([]);
+	it("no paths, anchors, entities or commits", () => {
+		expect(refs("Ver docs/API.md#12, &#35; y commit b93e7862.")).toEqual([]);
 	});
 });

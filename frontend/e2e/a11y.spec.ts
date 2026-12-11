@@ -121,7 +121,7 @@ test.describe("accessibility — axe on the main views", () => {
 		backend.addAcpMessage({
 			from_id: "dev",
 			to_id: "arq",
-			body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #1083, de la tarea #21.\n\nEl último es commit b93e7862.",
+			body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #1083.\n\nY en #1155, #1067, #20, #21 y #22.",
 			result_text: "Está bien.\n\nNo toca el router.",
 			state: "done",
 			project_id: PROJECT_IDS.hz,

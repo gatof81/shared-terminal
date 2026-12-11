@@ -139,37 +139,42 @@ export function measureFolds(root: HTMLElement): void {
 
 // ── References in a folded message (#418) ───────────────────────────
 
-/** A PR, a task or a commit named in an agent's text: chips under its first paragraph. */
-export type FoldRef =
-	| { kind: "pr"; n: number; url: string | null }
-	| { kind: "task"; n: number }
-	| { kind: "commit"; sha: string };
+/**
+ * A task or a GitHub number named in an agent's text: chips under the first
+ * paragraph of a folded message. `num`: a PR or an issue — which one is
+ * not known, so it is never called «PR» (GitHub's /issues/N redirects to
+ * the PR when it is one).
+ */
+export type FoldRef = { kind: "task"; n: number } | { kind: "num"; n: number; url: string | null };
 
-// One pass, leftmost first: at «PR #12» the PR alternative wins before the
-// bare «#12». Words, not language: what is named as a PR, a task or a
-// commit, a GitHub PR URL, or a bare «#N» only when it is a task the
-// project knows (isTask) — a number we cannot tell is not guessed.
+// One pass, leftmost first. A number named as a PR («PR #N», «pull #N»,
+// «pull request #N», a …/pull/N URL) is GitHub's, whatever the board has —
+// task and PR numbers overlap. A bare «#N» is a task only when the
+// project's board has it; any other is GitHub's. No paths, no commands, no
+// commits (unlinked, they would only take room).
 const REF =
-	/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)\b|(?<![\p{L}\d])(?:PR|pull request)\s*#(\d+)\b|(?<![\p{L}\d])(?:tarea|task|bug|historia|épica|epica)\s*#(\d+)\b|(?<![\p{L}\d])commit\s+([0-9a-f]{7,40})\b|(?<![\p{L}\d&#/])#(\d+)\b/giu;
+	/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)\b|(?<![\p{L}\d])(?:PR|pull request|pull)\s*#(\d+)\b|(?<![\p{L}\d&#/])#(\d+)\b/giu;
 
 /** The references of `text`, each once, in the order they appear. */
 export function foldRefs(text: string, isTask: (n: number) => boolean): FoldRef[] {
 	const out: FoldRef[] = [];
 	const seen = new Set<string>();
-	const add = (key: string, ref: FoldRef) => {
+	const add = (ref: FoldRef) => {
+		const key = `${ref.kind}:${ref.n}`;
 		if (seen.has(key)) return;
 		seen.add(key);
 		out.push(ref);
 	};
 	for (const m of text.matchAll(REF)) {
-		const [whole, url, pr, task, sha, bare] = m;
-		if (url) add(`pr:${Number(url)}`, { kind: "pr", n: Number(url), url: whole });
-		else if (pr) add(`pr:${Number(pr)}`, { kind: "pr", n: Number(pr), url: null });
-		else if (task) add(`task:${Number(task)}`, { kind: "task", n: Number(task) });
-		else if (sha)
-			add(`commit:${sha.slice(0, 7).toLowerCase()}`, { kind: "commit", sha: sha.toLowerCase() });
-		else if (bare && isTask(Number(bare)))
-			add(`task:${Number(bare)}`, { kind: "task", n: Number(bare) });
+		const [whole, url, pr, bare] = m;
+		if (url) add({ kind: "num", n: Number(url), url: whole });
+		else if (pr) add({ kind: "num", n: Number(pr), url: null });
+		else if (bare)
+			add(
+				isTask(Number(bare))
+					? { kind: "task", n: Number(bare) }
+					: { kind: "num", n: Number(bare), url: null },
+			);
 	}
 	return out;
 }

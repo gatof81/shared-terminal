@@ -1952,6 +1952,8 @@ export class AcpThread {
 				m.reviewed_at ?? null,
 				m.context ?? null,
 				m.task_id ? [m.task_id, this.taskOf(m.task_id)] : null,
+				// The reference row (#418) changes when the board or the repo arrives.
+				betweenAgents(m) ? this.refsSig(m) : null,
 				m.team ?? null,
 				m.created_at,
 				m.finished_at,
@@ -2154,7 +2156,7 @@ export class AcpThread {
 		agentVoice(said, m.from_id);
 		const head = el("div", "acp-msg-head");
 		// The verb says whether an answer is expected: a request asks, a notice tells.
-		const verb = !fold ? "consulta a" : m.notice ? "avisa a" : "pide a";
+		const verb = !fold ? "consulta a" : m.notice ? "aviso a" : "pedido a";
 		head.append(agentId(m.from_id), el("span", "acp-msg-to", `${verb} @${m.to_id}`));
 		head.append(...this.placeChips(m));
 		head.append(timeEl([m]), ...savedMark(this.savedOf([m])), ...this.menuBtn([m], key));
@@ -2842,9 +2844,15 @@ export class AcpThread {
 		return chip;
 	}
 
-	/** Whether a message shown belongs to a task (its title is then worth reading). */
+	/**
+	 * Whether a message shown belongs to a task (its title is then worth
+	 * reading), or one between agents names a «#N» the board tells apart
+	 * (a task chip or GitHub's, #418).
+	 */
 	hasTasks(): boolean {
-		return this.messages.some((m) => m.task_id);
+		return this.messages.some(
+			(m) => m.task_id || (betweenAgents(m) && /#\d/.test(`${m.body} ${m.result_text ?? ""}`)),
+		);
 	}
 
 	/** `⎇ <work>`: the work a message runs in (its Herramientas: onOpenWork, 3B F4). */
@@ -2892,19 +2900,20 @@ export class AcpThread {
 				setFold(b, true);
 			} else this.foldToggled(b, open);
 		});
-		// The PRs, tasks and commits it names, in view folded or not (#418).
-		const refs = this.refsRow(key, text, m, body);
+		// The tasks and numbers it names, in view (#418): only where there is a
+		// fold — a body read whole already shows them in its text.
+		const refs = body.querySelector(".acp-fold-rest") ? this.refsRow(text, m) : null;
 		if (refs) body.querySelector(":scope > .chat-md > :first-child")?.after(refs);
 		return body;
 	}
 
 	/**
-	 * «PR #1083 ↗ · ▦ #21 … · b93e786»: what a folded message names, so the
-	 * person need not open it to know what it is about (#418). At most 4
-	 * chips; past that the 4th is «+N», which shows the rest and opens the
-	 * body. The message's own task (already in its header) is not repeated.
+	 * «▦ #21 … · #1155 ↗»: what a folded message names, so the person need
+	 * not open it to know what it is about (#418). At most 4 chips; past
+	 * that, «+k» shows the rest in the same row (it does not open the
+	 * message). The message's own task (already in its header) is not repeated.
 	 */
-	private refsRow(key: string, text: string, m: AcpMessage, box: HTMLElement): HTMLElement | null {
+	private refsRow(text: string, m: AcpMessage): HTMLElement | null {
 		const refs = foldRefs(text, (n) => this.taskOf(n) !== null).filter(
 			(r) => !(r.kind === "task" && r.n === m.task_id),
 		);
@@ -2914,48 +2923,47 @@ export class AcpThread {
 		const row = el("div", "acp-refs");
 		const chips = refs.map((r) => this.refChip(r, repo));
 		const MAX = 4;
-		if (chips.length <= MAX || this.unfolded.has(key)) {
+		if (chips.length <= MAX) {
 			row.append(...chips);
 			return row;
 		}
-		const extra = chips.slice(MAX - 1);
+		const extra = chips.slice(MAX);
 		for (const c of extra) c.hidden = true;
-		const more = el("button", "acp-work-chip acp-ref-more", `+${extra.length}`);
+		const more = el("button", "tb-link acp-ref-more", `+${extra.length}`);
 		more.type = "button";
-		more.setAttribute("aria-label", `${extra.length} referencias más`);
+		more.setAttribute("aria-label", `Ver ${extra.length} referencias más`);
 		more.addEventListener("click", () => {
 			for (const c of extra) c.hidden = false;
+			// The focus goes on to what it showed, not to the page's start.
+			(extra[0]?.matches("a, button") ? extra[0] : row).focus?.();
 			more.remove();
-			if (box.classList.contains("is-folded")) this.foldToggled(box, true);
 		});
-		row.append(...chips.slice(0, MAX - 1), more, ...extra);
+		row.append(...chips.slice(0, MAX), more, ...extra);
 		return row;
 	}
 
+	private refsSig(m: AcpMessage): unknown {
+		const text = `${m.body}\n${m.result_text ?? ""}`;
+		if (!text.includes("#")) return null;
+		const known = (n: number) => this.taskOf(n) !== null;
+		const tasks = foldRefs(text, known).flatMap((r) =>
+			r.kind === "task" ? [[r.n, this.taskOf(r.n)]] : [],
+		);
+		return [tasks, m.project_id ? (automationOf(m.project_id)?.repo ?? null) : null];
+	}
+
+	/** A task: its chip (state, opens on the board). A number: «#N ↗» to GitHub — PR or issue, unknown. */
 	private refChip(r: FoldRef, repo: string | null): HTMLElement {
 		if (r.kind === "task") return this.taskChip(r.n);
 		const okRepo = repo && /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null;
-		if (r.kind === "pr") {
-			const href = okRepo ? `https://github.com/${okRepo}/pull/${r.n}` : r.url;
-			const text = `PR #${r.n}${href ? " ↗" : ""}`;
-			const chip = href
-				? extLink(href, text, `PR #${r.n} en GitHub (pestaña nueva)`)
-				: el("span", undefined, text);
-			chip.className = "acp-work-chip acp-ref";
-			return chip;
-		}
-		const short = r.sha.slice(0, 7);
-		const chip = okRepo
-			? extLink(
-					`https://github.com/${okRepo}/commit/${r.sha}`,
-					short,
-					`Commit ${short} en GitHub (pestaña nueva)`,
-				)
-			: el("span", undefined, short);
-		chip.className = "acp-work-chip acp-ref acp-ref-commit";
-		chip.title = `commit ${r.sha}`;
+		const href = okRepo ? `https://github.com/${okRepo}/issues/${r.n}` : r.url;
+		const chip = href
+			? extLink(href, `#${r.n} ↗`, `#${r.n} en GitHub (pestaña nueva)`)
+			: el("span", undefined, `#${r.n}`);
+		chip.className = "acp-work-chip acp-ref";
 		return chip;
 	}
+
 	/**
 	 * «Ver detalle» / «Ocultar detalle» in place, without a jump (#406): the
 	 * body's top stays where it is — nothing above the message moves —, the

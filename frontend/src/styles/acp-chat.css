@@ -902,12 +902,14 @@
 .acp-between .acp-msg-body {
 	color: var(--c-text-2);
 }
-/* The PRs, tasks and commits a folded message names (chatFold.foldRefs). */
+/* The tasks and numbers a folded message names (chatFold.foldRefs). */
 .acp-fold > .chat-md > .acp-refs {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 4px 6px;
+	align-items: center;
+	gap: 0.375rem;
 	margin: 4px 0 0;
+	font-size: var(--fs-xs);
 }
 .acp-refs > [hidden] {
 	display: none;
