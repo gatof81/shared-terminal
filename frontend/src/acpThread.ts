@@ -74,7 +74,7 @@ import {
 import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
 import { automationOf, ensureAutomation } from "./automationStore.js";
-import { copyWhole, foldBody, measureFolds, setFold } from "./chatFold.js";
+import { foldBody, foldControl, measureFolds, setFold } from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import {
 	arrowIcon,
@@ -562,7 +562,6 @@ export class AcpThread {
 		const wrap = el("div", "acp-thread-wrap");
 		this.ownBtn.addEventListener("click", () => void this.goToOwn());
 		wrap.append(this.threadEl, this.ownBtn, this.endBtn.el, this.newAnnounce);
-		this.threadEl.addEventListener("copy", (e) => copyWhole(e, this.threadEl));
 		this.threadEl.addEventListener(
 			"scroll",
 			() => {
@@ -2474,30 +2473,13 @@ export class AcpThread {
 		const group = cancel.length > 1;
 		const target = ms[0]!;
 		const isSaved = this.savedOf(ms);
-		// An agent's text whole, folded or not (#406): its Markdown as it came.
-		const texts: { id: string; label: string; text: string }[] =
-			it.kind === "result"
-				? [{ id: "copy:0", label: "Copiar el texto", text: target.result_text ?? "" }]
-				: consult
-					? [
-							{ id: "copy:0", label: "Copiar la consulta", text: target.body },
-							...(target.result_text
-								? [{ id: "copy:1", label: "Copiar la respuesta", text: target.result_text }]
-								: []),
-						]
-					: [];
+		// The message's text whole, folded or not (#406): its Markdown as it
+		// came — an answer's result; a post's or a consult's body.
+		const whole = it.kind === "result" ? (target.result_text ?? "") : target.body;
 		const common = topic
 			? [
-					...texts.map((x, i) => ({
-						id: x.id,
-						label: x.label,
-						sepBefore: i === 0 && cancel.length > 0,
-					})),
-					{
-						id: "link",
-						label: "Copiar enlace",
-						sepBefore: !texts.length && cancel.length > 0,
-					},
+					...(whole ? [{ id: "copy", label: "Copiar texto", sepBefore: cancel.length > 0 }] : []),
+					{ id: "link", label: "Copiar enlace", sepBefore: !whole && cancel.length > 0 },
 					{
 						id: "save",
 						label: isSaved ? "Quitar de guardados" : "Guardar",
@@ -2535,8 +2517,7 @@ export class AcpThread {
 			},
 			onPick: (id) => {
 				if (gen !== this.gen) return;
-				const copy = texts.find((x) => x.id === id);
-				if (copy) void this.copyBody(copy.text, btn);
+				if (id === "copy") void this.copyBody(whole, btn);
 				else if (id === "link" && topic) void this.copyLink(topic, target.id, btn);
 				else if (id === "save") void this.toggleSaved(target.id, !isSaved);
 				else if (id === "edit") this.openEditor(ms, key);
@@ -2552,7 +2533,7 @@ export class AcpThread {
 	}
 
 	private async copyBody(text: string, origin: HTMLElement): Promise<void> {
-		if (await copyText(text, origin)) showToast("Texto copiado");
+		if (await copyText(text, origin)) showToast("Texto copiado.");
 		else showToast("No se pudo copiar", true);
 	}
 
@@ -2858,7 +2839,13 @@ export class AcpThread {
 
 	/** An agent's body (consult, answer) folded past its first block (#406, chatFold.ts). */
 	private agentFold(key: string, box: HTMLElement): HTMLElement {
-		return foldBody(box, key, this.unfolded.has(key), (b, open) => this.foldToggled(b, open));
+		return foldBody(box, key, this.unfolded.has(key), (b, open, found) => {
+			// Opened by the browser's find: it scrolls to the match itself.
+			if (found) {
+				this.unfolded.add(key);
+				setFold(b, true);
+			} else this.foldToggled(b, open);
+		});
 	}
 
 	/**
@@ -2881,10 +2868,7 @@ export class AcpThread {
 		this.held = null;
 		setFold(box, open);
 		t.scrollTop += box.getBoundingClientRect().top - before;
-		if (!open)
-			box
-				.querySelector<HTMLElement>(":scope > .acp-fold-btn")
-				?.scrollIntoView({ block: "nearest" });
+		if (!open) foldControl(box)?.scrollIntoView({ block: "nearest" });
 		this.atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < END_SLACK;
 		if (this.atBottom) this.pinnedTop = t.scrollTop;
 		// Taken afresh, with the new geometry: the ResizeObserver's report of

@@ -312,7 +312,7 @@
 	max-height: calc(4 * var(--lh-read) * 1em);
 }
 .acp-fold-btn {
-	/* Not part of a copied selection: the text is (chatFold.copyWhole). */
+	/* Not part of a copied selection: it is not the message's text. */
 	user-select: none;
 	-webkit-user-select: none;
 	display: inline-flex;
@@ -320,10 +320,15 @@
 	min-height: 32px;
 	text-align: start;
 }
-/* Their own `display` would beat the attribute (a block, a code frame, the button). */
-.acp-fold > .chat-md > .acp-fold-rest[hidden],
-.acp-fold > .acp-fold-btn[hidden] {
+/* Their own `display` would beat a plain `hidden` (a block, a code frame,
+   the control). Not `until-found`: that one stays laid out (the browser's
+   find needs it) with no size, and only its margins would show. */
+.acp-fold > .chat-md > .acp-fold-rest[hidden]:not([hidden="until-found"]),
+.acp-fold > .chat-md > .acp-fold-btn[hidden] {
 	display: none;
+}
+.acp-fold > .chat-md > .acp-fold-rest[hidden="until-found"] {
+	margin: 0;
 }
 .acp-fold-mark {
 	white-space: pre;

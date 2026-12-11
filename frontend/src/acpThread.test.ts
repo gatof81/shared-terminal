@@ -365,7 +365,9 @@ describe("consistency", () => {
 		);
 		await flush();
 		await flush();
-		expect(t.root.querySelector(".acp-result .acp-msg-result .chat-md")?.textContent).toBe("ok");
+		expect(t.root.querySelector(".acp-result .acp-msg-result .chat-md > p")?.textContent).toBe(
+			"ok",
+		);
 	});
 
 	it("a requeue (from the review, after acknowledging) answered after switching topics changes nothing on screen", async () => {

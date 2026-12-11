@@ -32,37 +32,54 @@ let seq = 0;
 const SHARED = ".md-figure, .md-strip, .md-media-group, .shared-card";
 
 /**
+ * `hidden="until-found"`: the browser's find (Ctrl+F) reaches folded text and
+ * opens it (`beforematch`). Where it is not supported (Safari) the value
+ * would read as plain `hidden` anyway; it is set as that so the CSS that
+ * keeps a block's own `display` from showing it (acp-chat.css) applies.
+ */
+const UNTIL_FOUND = typeof document !== "undefined" && "onbeforematch" in document.body;
+
+function hide(b: HTMLElement, on: boolean): void {
+	if (!on) b.hidden = false;
+	else if (UNTIL_FOUND) b.setAttribute("hidden", "until-found");
+	else b.hidden = true;
+}
+
+/**
  * Folds `box` (an agentText: `.acp-msg-body > .chat-md`): its first block
- * shows (4 lines at most), the text blocks after it are hidden where they
- * are. A block that holds a shared file stays in view — a screenshot or a
- * report is what the agent meant the person to see, and it is not
- * «detalle». A single text block gets a button too, shown only when it
- * passes the 4 lines (measureFolds: that takes layout).
- * The text stays in the DOM (hidden), so the message is still one piece.
- * The button asks `onToggle` to open/close it (the caller calls setFold:
- * it measures the thread around the change, acpThread.foldToggled).
+ * shows (4 lines at most), then the control, then the rest, whose text
+ * blocks are hidden where they are. The control sits under the first block
+ * folded and open alike: it never moves when pressed. A block that holds a
+ * shared file stays in view — a screenshot or a report is what the agent
+ * meant the person to see, and it is not «detalle». A single text block
+ * gets a control too, shown only when it passes the 4 lines (measureFolds:
+ * that takes layout). Folded text stays in the DOM.
+ * The control asks `onToggle` to open/close it (the caller calls setFold:
+ * it measures the thread around the change, acpThread.foldToggled);
+ * `found`: the browser's find already opened a block and scrolls to it.
  */
 export function foldBody(
 	box: HTMLElement,
 	key: string,
 	open: boolean,
-	onToggle: (box: HTMLElement, open: boolean) => void,
+	onToggle: (box: HTMLElement, open: boolean, found?: boolean) => void,
 ): HTMLElement {
 	const md = box.querySelector<HTMLElement>(":scope > .chat-md");
 	const [head, ...after] = md ? [...md.children] : [];
-	const rest = after.filter((b) => !b.matches(SHARED) && !b.querySelector(SHARED));
+	const rest = after.filter((b) => !b.matches(SHARED) && !b.querySelector(SHARED)) as HTMLElement[];
 	const text = head && !head.matches(SHARED) && !head.querySelector(SHARED);
 	if (!head || (!rest.length && !text)) return box;
 	if (text) head.classList.add("acp-fold-head");
 	for (const b of rest) {
 		b.classList.add("acp-fold-rest");
 		b.id = `acp-fold-${++seq}`;
+		b.addEventListener("beforematch", () => onToggle(box, true, true));
 	}
 	const btn = el("button", "acp-link acp-fold-btn");
 	btn.type = "button";
 	if (rest.length) btn.setAttribute("aria-controls", rest.map((b) => b.id).join(" "));
 	else {
-		// One block: the button only if it passes 4 lines (measureFolds).
+		// One block: the control only if it passes 4 lines (measureFolds).
 		box.dataset.single = "";
 		btn.hidden = true;
 	}
@@ -70,17 +87,20 @@ export function foldBody(
 	btn.addEventListener("click", () => onToggle(box, box.classList.contains("is-folded")));
 	box.classList.add("acp-fold");
 	box.dataset.fold = key;
-	box.append(btn);
+	head.after(btn);
 	setFold(box, open);
 	return box;
 }
 
+const controlOf = (box: HTMLElement) =>
+	box.querySelector<HTMLElement>(":scope > .chat-md > .acp-fold-btn");
+
 /** Opens or closes a folded body (no-op on one that does not fold). */
 export function setFold(box: HTMLElement, open: boolean): void {
-	const btn = box.querySelector<HTMLElement>(":scope > .acp-fold-btn");
+	const btn = controlOf(box);
 	if (!btn) return;
 	for (const b of box.querySelectorAll<HTMLElement>(":scope > .chat-md > .acp-fold-rest"))
-		b.hidden = !open;
+		hide(b, !open);
 	box.classList.toggle("is-folded", !open);
 	btn.setAttribute("aria-expanded", String(open));
 	btn.replaceChildren(
@@ -88,6 +108,11 @@ export function setFold(box: HTMLElement, open: boolean): void {
 		el("span", "acp-fold-mark", open ? " ▴" : " ▾"),
 	);
 	btn.lastElementChild?.setAttribute("aria-hidden", "true");
+}
+
+/** The control of a folded body (its place is kept by acpThread.foldToggled). */
+export function foldControl(box: HTMLElement): HTMLElement | null {
+	return controlOf(box);
 }
 
 /**
@@ -98,36 +123,10 @@ export function setFold(box: HTMLElement, open: boolean): void {
 export function measureFolds(root: HTMLElement): void {
 	for (const box of root.querySelectorAll<HTMLElement>(".acp-fold[data-single]")) {
 		const head = box.querySelector<HTMLElement>(":scope > .chat-md > .acp-fold-head");
-		const btn = box.querySelector<HTMLElement>(":scope > .acp-fold-btn");
+		const btn = controlOf(box);
 		if (!head || !btn || head.clientHeight === 0) continue;
 		const lh = Number.parseFloat(getComputedStyle(head).lineHeight);
 		const long = Number.isFinite(lh) ? head.scrollHeight > 4 * lh + 2 : false;
 		if (btn.hidden === long) btn.hidden = !long;
 	}
-}
-
-/**
- * A selection that crosses a folded body copies its whole text, not the
- * summary on screen: hidden blocks and the clamp are left out of what the
- * browser copies, so they are undone for the instant of the read
- * (synchronous: no frame paints it) and the text goes in by hand.
- */
-export function copyWhole(e: ClipboardEvent, root: HTMLElement): void {
-	const sel = getSelection();
-	if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !e.clipboardData) return;
-	const range = sel.getRangeAt(0);
-	const folded = [...root.querySelectorAll<HTMLElement>(".acp-fold.is-folded")].filter((b) =>
-		range.intersectsNode(b),
-	);
-	if (!folded.length) return;
-	const hidden = folded.flatMap((b) => [
-		...b.querySelectorAll<HTMLElement>(":scope > .chat-md > .acp-fold-rest[hidden]"),
-	]);
-	for (const b of folded) b.classList.remove("is-folded");
-	for (const h of hidden) h.hidden = false;
-	const text = sel.toString();
-	for (const h of hidden) h.hidden = true;
-	for (const b of folded) b.classList.add("is-folded");
-	e.clipboardData.setData("text/plain", text);
-	e.preventDefault();
 }
