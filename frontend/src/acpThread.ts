@@ -79,6 +79,8 @@ import {
 	foldBody,
 	foldControl,
 	foldRefs,
+	forYouNew,
+	forYouTag,
 	measureFolds,
 	setFold,
 } from "./chatFold.js";
@@ -706,6 +708,15 @@ export class AcpThread {
 			error: this.error,
 			feed: this.feed,
 		};
+	}
+
+	/**
+	 * «Para vos» (#419) only in a topic: in an Archive chat (an agent's
+	 * individual one included) every answer is the person's, and a mark on
+	 * all of them tells nothing apart (@designer, #1157).
+	 */
+	private get marksForYou(): boolean {
+		return this.source?.kind === "conversation";
 	}
 
 	/** An Archive chat: read only, nothing on it writes. */
@@ -1498,6 +1509,7 @@ export class AcpThread {
 		// «Nuevos desde tu última visita»: before the first item with news
 		// since the mark this topic had when it was opened.
 		let dividerPlaced = this.dividerAt === undefined;
+		let afterDivider = false;
 		const timeline = topicTimeline(this.messages);
 		const own = lastOwnPost(timeline);
 		this.own = own && { key: own.key, ms: own.messages };
@@ -1529,8 +1541,11 @@ export class AcpThread {
 			if (row.result !== null) cached.el.dataset.result = String(row.result);
 			if (!dividerPlaced && row.news) {
 				dividerPlaced = true;
+				afterDivider = true;
 				nodes.push(this.divider);
 			}
+			// «Para vos · nuevo» past the news line; it goes with the line (#419).
+			forYouNew(cached.el, afterDivider);
 			nodes.push(cached.el);
 		}
 		for (const key of [...this.items.keys()])
@@ -2171,18 +2186,25 @@ export class AcpThread {
 		if (m.result_text) {
 			// The answer to what the person asked, delegated: read whole (#418 b).
 			const forYou = fold && this.firstLevel(m);
+			const marked = forYou && this.marksForYou;
 			const nested = el(
 				"div",
-				forYou ? "acp-nested acp-voice acp-for-you" : "acp-nested acp-voice",
+				marked
+					? "acp-nested acp-voice acp-for-you is-for-you"
+					: forYou
+						? "acp-nested acp-voice acp-for-you"
+						: "acp-nested acp-voice",
 			);
 			nested.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
 			nested.dataset.answer = String(m.id);
 			const h = el("div", "acp-msg-head");
 			h.append(
 				el("span", "acp-nested-mark", "↳"),
-				agentId(m.to_id),
-				el("span", "acp-msg-to", "respondió"),
+				marked
+					? forYouWho(agentId(m.to_id), el("span", "acp-msg-to", "respondió"))
+					: agentId(m.to_id),
 			);
+			if (!marked) h.append(el("span", "acp-msg-to", "respondió"));
 			h.append(el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)));
 			nested.append(
 				h,
@@ -2373,11 +2395,16 @@ export class AcpThread {
 		const art = el("article", "acp-msg acp-result");
 		nameArticle(art, `@${m.to_id}`, m.finished_at ?? m.created_at);
 		art.dataset.state = m.state;
-		const said = el("div", "acp-bubble acp-in");
+		// An agent's answer to the person's message: theirs to read (#419).
+		const forYou = m.from_id === "owner" && this.marksForYou;
+		const said = el(
+			"div",
+			forYou ? "acp-bubble acp-in acp-for-you is-for-you" : "acp-bubble acp-in",
+		);
 		agentVoice(said, m.to_id);
 		said.dataset.mid = String(m.id);
 		const head = el("div", "acp-msg-head");
-		head.append(agentId(m.to_id));
+		head.append(forYou ? forYouWho(agentId(m.to_id)) : agentId(m.to_id));
 		if (m.recovery_of) head.append(el("span", "acp-tag", "informe de interrupción"));
 		head.append(...this.placeChips(m));
 		head.append(
@@ -2900,13 +2927,19 @@ export class AcpThread {
 
 	/** An agent's body (consult, answer) folded past its first block (#406, chatFold.ts). */
 	private agentFold(key: string, box: HTMLElement, m: AcpMessage, text: string): HTMLElement {
-		const body = foldBody(box, key, this.unfolded.has(key), (b, open, found) => {
-			// Opened by the browser's find: it scrolls to the match itself.
-			if (found) {
-				this.unfolded.add(key);
-				setFold(b, true);
-			} else this.foldToggled(b, open);
-		});
+		const body = foldBody(
+			box,
+			key,
+			this.unfolded.has(key),
+			(b, open, found) => {
+				// Opened by the browser's find: it scrolls to the match itself.
+				if (found) {
+					this.unfolded.add(key);
+					setFold(b, true);
+				} else this.foldToggled(b, open);
+			},
+			this.marksForYou,
+		);
 		// The tasks and numbers it names, in view (#418): only where there is a
 		// fold — a body read whole already shows them in its text.
 		const refs = body.querySelector(".acp-fold-rest") ? this.refsRow(text, m) : null;
@@ -4293,6 +4326,17 @@ function timeEl(ms: readonly AcpMessage[]): HTMLElement {
  */
 function nameArticle(art: HTMLElement, who: string, at: string | null | undefined): void {
 	art.setAttribute("aria-label", at ? `${who}, ${time(at)}` : who);
+}
+
+/**
+ * The name (and what follows it) with «Para vos» (#419) in one box that
+ * wraps inside itself: on a narrow header the label goes under the name and
+ * the time and the ⋯ keep their place (acp-chat.css).
+ */
+function forYouWho(...parts: HTMLElement[]): HTMLElement {
+	const who = el("span", "acp-for-you-who");
+	who.append(...parts, forYouTag());
+	return who;
 }
 
 function agentId(name: string): HTMLElement {

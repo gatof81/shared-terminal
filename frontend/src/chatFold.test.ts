@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { foldBody, foldLabel, foldRefs, setFold } from "./chatFold.js";
+import { foldBody, foldLabel, foldRefs, forYouNew, setFold } from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 
 function body(text: string): HTMLElement {
@@ -122,13 +122,27 @@ describe("foldBody", () => {
 		);
 		expect(kids).toEqual([
 			"Le pido a @arq la revisión.",
-			"vos:Para @owner: se publica hoy.",
-			"vos:Para @owner: y mañana otro.",
+			"vos:Para vos se publica hoy.",
+			"vos:Para vos y mañana otro.",
 			"control",
 			"Detalle técnico.",
 			"Más detalle.",
 		]);
 		expect(box.querySelector(".acp-fold-btn")!.textContent).toBe("Ver detalle (2 párrafos) ▾");
+		// «Para vos» in place of the prefix (#419) — in bold too, whose empty
+		// <strong> goes — then the author's words; the label is the first child.
+		const marked = [...md.querySelectorAll(".acp-for-owner")];
+		for (const p of marked) {
+			expect(p.firstElementChild?.className).toBe("acp-for-you-tag");
+			expect(p.querySelector("strong")).toBeNull();
+		}
+		forYouNew(box, true);
+		expect(marked.map((p) => p.firstElementChild?.textContent)).toEqual([
+			"Para vos · nuevo",
+			"Para vos · nuevo",
+		]);
+		forYouNew(box, false);
+		expect(marked[0]!.firstElementChild?.textContent).toBe("Para vos");
 		// The first paragraph marked: its rule, no line cap.
 		const first = foldBody(body("Para @owner: va hoy.\n\nDetalle."), "b10", false, () => {});
 		const head = first.querySelector(".chat-md > :first-child")!;

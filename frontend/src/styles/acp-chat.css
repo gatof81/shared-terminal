@@ -938,10 +938,50 @@ a.acp-ref {
 .acp-between .acp-for-you .acp-msg-to {
 	color: var(--c-text);
 }
-/* «Para @owner: …» in a folded message: the author's words, a 2-px accent
-   rule. Never clamped, even as the first paragraph. */
+/* «Para vos» (#419, @designer #7044): what the person should read — an
+   answer to their message, a first-level delegation's answer, a «Para
+   @owner:» paragraph — carries a 3-px accent stripe and the label
+   (`.is-for-you`, a topic only: never in the Archive). Not by
+   colour alone, no smaller text, and no size change: the stripe takes the
+   place of the bubble's own left rule (same width). */
+.acp-in.acp-voice.is-for-you {
+	border-left-color: var(--c-accent);
+}
+/* The nested answer's rule is 2 px: the third is drawn inside it, so the
+   box keeps its size. */
+.acp-nested.is-for-you {
+	border-left-color: var(--c-accent);
+	box-shadow: inset 1px 0 0 var(--c-accent);
+}
+.acp-for-you-tag {
+	font-size: var(--fs-xs);
+	font-weight: 600;
+	color: var(--c-accent);
+}
+/* The name and the label wrap inside their own box (basis 0): when the
+   header is narrow the label goes under the name and never pushes the time
+   or the ⋯ to another line. */
+.acp-for-you-who {
+	display: flex;
+	flex: 1 1 0;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 8px;
+	min-width: min-content;
+}
+/* «Para @owner: …» in a folded message: the author's words under the label
+   (in place of the literal prefix), on the accent fill — it lives in a
+   card one step back and has to stand out of it. Never clamped, even as
+   the first paragraph. */
 .acp-fold > .chat-md > .acp-for-owner {
 	color: var(--c-text);
-	border-left: 2px solid var(--c-accent);
-	padding-left: 0.5rem;
+}
+/* In a topic (not the Archive, where everything is the person's). */
+.acp-fold > .chat-md > .acp-for-owner.is-for-you {
+	background: var(--c-accent-bg);
+	border-left: 3px solid var(--c-accent);
+	padding: 4px 8px;
+}
+.acp-for-owner > .acp-for-you-tag {
+	display: block;
 }
