@@ -395,6 +395,14 @@ try {
 		);
 	else {
 		a.resize(120, 40);
+		// The window is the client minus tmux's status lines: the session image sets
+		// `status on` (tmux.conf), so 40 rows give a 120x39 window. Read from tmux itself
+		// (`status` is off, on or 2–5 lines), not assumed.
+		const lines = (
+			await inContainer(sid, ["tmux", "show-options", "-gv", "status"])
+		).out.trim();
+		const bar = lines === "off" ? 0 : lines === "on" ? 1 : Number(lines);
+		const want = `120x${40 - bar}`;
 		const size = await waitFor(
 			async () => {
 				const r = await inContainer(sid, [
@@ -405,15 +413,15 @@ try {
 					tab,
 					"#{window_width}x#{window_height}",
 				]);
-				return r.out.trim() === "120x40" ? r.out.trim() : null;
+				return r.out.trim() === want ? r.out.trim() : null;
 			},
 			10_000,
 			500,
 		);
 		check(
 			"1.07 a resize reaches tmux",
-			!!size,
-			size ??
+			!!size && Number.isInteger(bar),
+			`${size ??
 				(
 					await inContainer(sid, [
 						"tmux",
@@ -423,7 +431,7 @@ try {
 						tab,
 						"#{window_width}x#{window_height}",
 					])
-				).out.trim(),
+				).out.trim()} (want ${want}: 40 rows − status ${lines})`,
 		);
 	}
 

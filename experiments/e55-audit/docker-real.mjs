@@ -133,7 +133,7 @@ try {
 			const fin = await waitFor(async () => { const x = (await api("GET", `/api/acp/messages/${m.id}`)).body; return ["done", "failed", "uncertain"].includes(x.state) ? x : null; }, 120_000);
 			return { state: fin?.state, n: Number(fin?.result_text?.match(/sesión ACP: (\d+)/)?.[1] ?? NaN) };
 		};
-		const runners = async () => Number((await sh(asid, "pgrep -fc 'st/runner[.]mjs' || true")).out);
+		const runners = async () => Number((await sh(asid, "pgrep -fc '^node .*st/runner[.]mjs' || true")).out);
 		const c0 = (await api("GET", `/api/sessions/${asid}`)).body?.containerId;
 		const a = await turn("uno"); const b2 = await turn("dos");
 		await api("POST", `/api/sessions/${asid}/stop`);

@@ -555,11 +555,18 @@ function showDeps(
 	// Announced when it changes: «Ya no depende de nada abierto…» after the last removal.
 	const head = el("strong");
 	head.setAttribute("aria-live", "polite");
+	const hint = el(
+		"p",
+		"tb-dialog-small",
+		"Quitá la dependencia si ya no aplica, o cerrala como «No se hace».",
+	);
 	const left = () => ul.childElementCount;
 	const say = () => {
 		head.textContent = left()
 			? `No se puede dar por hecha: depende de ${left()} ${left() === 1 ? "abierta" : "abiertas"}`
 			: "Ya no depende de nada abierto: podés terminarla";
+		// With nothing left to remove, the hint would contradict the head (#414).
+		if (!left()) hint.remove();
 	};
 	for (const d of deps) {
 		const li = el("li", "tb-child tb-dep");
@@ -583,15 +590,7 @@ function showDeps(
 		ul.append(li);
 	}
 	say();
-	box.replaceChildren(
-		head,
-		el(
-			"p",
-			"tb-dialog-small",
-			"Quitá la dependencia si ya no aplica, o cerrala como «No se hace».",
-		),
-		ul,
-	);
+	box.replaceChildren(head, hint, ul);
 	box.hidden = false;
 }
 
