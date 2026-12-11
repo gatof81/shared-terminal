@@ -297,6 +297,35 @@
 .acp-msg-result {
 	margin-top: 2px;
 }
+/* An agent's body folded past its first block (#406, chatFold.ts): that
+   block shows at most 4 lines; the rest opens in place under it. */
+.acp-fold.is-folded > .chat-md > :first-child {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+	line-clamp: 4;
+	overflow: hidden;
+	margin-bottom: 0;
+}
+/* A first block that is not text (a list, code, a table): cut at 4 lines' height. */
+.acp-fold.is-folded > .chat-md > :first-child:not(p, h1, h2, h3, h4, h5, h6, blockquote) {
+	display: block;
+	max-height: calc(4 * var(--lh-read) * 1em);
+}
+.acp-fold-btn {
+	display: inline-flex;
+	align-items: center;
+	min-height: 32px;
+	text-align: start;
+}
+.acp-fold-mark {
+	white-space: pre;
+}
+@media (pointer: coarse) {
+	.acp-fold-btn {
+		min-height: 44px;
+	}
+}
 .acp-details {
 	margin-top: 2px;
 }

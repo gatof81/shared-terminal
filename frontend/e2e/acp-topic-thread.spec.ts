@@ -7,6 +7,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import { expectMinPx } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
 const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
@@ -1068,6 +1069,148 @@ test.describe("a phone's visible band with the keyboard up", () => {
 		await input.fill("");
 		await stays(t, "pregunta 20", top, "the keyboard closed");
 		expect(resizes() - r0, "no resize reached a terminal").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+});
+
+// ── 8 · Chat natural (#406) ──────────────────────────────────────────────
+
+test.describe("8 · an agent's message shows its first paragraph; the rest folds", () => {
+	const ANSWER =
+		"Listo: los menús ya se ven enteros.\n\nCambié actionMenu.\n\nY el router no se toca.\n\n```ts\nconst x = 1;\n```";
+
+	/** 20 answers (the last one folds), a consult with its answer, the person's long post, a one-block answer. */
+	function natural(backend: MockBackend) {
+		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		const mine = backend.addAcpMessage({
+			to_id: "dev",
+			body: "@dev primero esto.\n\nDespués aquello.\n\nY por último lo otro.",
+			state: "done",
+			result_text: "Hecho, un solo párrafo.",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(30),
+			finished_at: at(31),
+		});
+		const consult = backend.addAcpMessage({
+			from_id: "dev",
+			to_id: "arq",
+			body: "Le pido a @arq que revise el arreglo.\n\nEl diff es chico.\n\nTres archivos.",
+			state: "done",
+			result_text: "Está bien: el cambio es local.\n\nNo toca el router.",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(32),
+			finished_at: at(33),
+		});
+		return { mine, consult };
+	}
+
+	test("only the agents fold; «Ver detalle» says what it hides and opens in place, by keyboard too", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const { consult } = natural(backend);
+		const t = await open(app, page, CONV_IDS.backend, "Está bien");
+		// The person's text and a one-block answer: whole, no button.
+		const post = t.locator(".acp-post", { hasText: "primero esto" });
+		await expect(post).toContainText("Y por último lo otro.");
+		await expect(post.locator(".acp-fold-btn")).toHaveCount(0);
+		await expect(
+			t.locator(".acp-result", { hasText: "un solo párrafo" }).locator(".acp-fold-btn"),
+		).toHaveCount(0);
+		// The consult and its nested answer fold, each on its own.
+		const row = t.locator(`[data-ids~="${consult.id}"]`);
+		const ask = row.locator(`[data-fold="b${consult.id}"]`);
+		const said = row.locator(`[data-fold="r${consult.id}"]`);
+		await expect(ask.locator(":scope > .acp-fold-btn")).toHaveText("Ver detalle (2 párrafos) ▾");
+		await expect(said.locator(":scope > .acp-fold-btn")).toHaveText("Ver detalle (1 párrafo) ▾");
+		await expect(ask.getByText("El diff es chico.")).toBeHidden();
+		await expect(ask.getByText("Le pido a @arq")).toBeVisible();
+
+		const last = t.locator(".acp-result", { hasText: "Listo: los menús" });
+		const btn = last.locator(".acp-fold-btn");
+		await expect(btn).toHaveAccessibleName("Ver detalle (2 párrafos, código)");
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		await expect(last.getByText("Cambié actionMenu.")).toBeHidden();
+		if (app.mobile) expectMinPx((await btn.boundingBox())?.height, 44, "a 44-px target");
+		// Opened from the keyboard: the text above stays where it was.
+		await readAt(page, t, "Listo: los menús", 60);
+		const top = await rowTop(t, "Listo: los menús");
+		await btn.focus();
+		await page.keyboard.press("Enter");
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		await expect(btn).toHaveText("Ocultar detalle ▴");
+		await expect(last.getByText("Cambié actionMenu.")).toBeVisible();
+		await expect(last.locator(".chat-pre .chat-copy")).toBeVisible();
+		await stays(t, "Listo: los menús", top, "opening «Ver detalle»");
+		await expect(btn).toBeFocused();
+		// Closed: the button stays under the finger.
+		const at0 = (await btn.boundingBox())!.y;
+		await page.keyboard.press("Space");
+		await expect(btn).toHaveAttribute("aria-expanded", "false");
+		await expect.poll(async () => Math.round((await btn.boundingBox())!.y)).toBe(Math.round(at0));
+		// A re-render (live news) keeps it as the reader left it this visit.
+		await btn.click();
+		inTopic(backend, { to_id: "dev", body: "@dev otra cosa" });
+		await expect(t).toContainText("otra cosa");
+		await expect(btn).toHaveAttribute("aria-expanded", "true");
+		// Never stored: a reload folds it again.
+		await page.reload();
+		await expect(t).toContainText("Listo: los menús");
+		await expect(
+			t.locator(".acp-result", { hasText: "Listo: los menús" }).locator(".acp-fold-btn"),
+		).toHaveAttribute("aria-expanded", "false");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("a reader at the end who opens the last answer is not moved, nor pulled by the next one", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		fill(backend, 20, (i) => (i === 20 ? ANSWER : undefined));
+		const t = await open(app, page, CONV_IDS.backend, "Listo: los menús");
+		await expect.poll(() => gap(t)).toBeLessThan(2);
+		const top = await rowTop(t, "Listo: los menús");
+		await t
+			.locator(".acp-result", { hasText: "Listo: los menús" })
+			.locator(".acp-fold-btn")
+			.click();
+		await expect(t.getByText("Cambié actionMenu.")).toBeVisible();
+		await stays(t, "Listo: los menús", top, "opened at the end");
+		inTopic(backend, { to_id: "dev", body: "@dev una más" });
+		await expect(t).toContainText("una más");
+		await frame(page);
+		await stays(t, "Listo: los menús", top, "news below while reading it");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("a link to the message opens it unfolded; «Copiar el texto» copies it whole", async ({
+		app,
+		backend,
+		page,
+		context,
+	}) => {
+		const { consult } = natural(backend);
+		await app.login("alice", `${topic(CONV_IDS.backend)}/m/${consult.id}`);
+		const row = page.locator(`${THREAD} > [data-ids~="${consult.id}"]`);
+		await expect(row).toBeInViewport();
+		await expect(row.getByText("El diff es chico.")).toBeVisible();
+		await expect(row.getByText("No toca el router.")).toBeVisible();
+		await expect(row.locator(`[data-fold="b${consult.id}"] > .acp-fold-btn`)).toHaveAttribute(
+			"aria-expanded",
+			"true",
+		);
+		if (app.mobile) return; // the clipboard permission is the desktop project's
+		await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+		const last = page.locator(`${THREAD} .acp-result`, { hasText: "Listo: los menús" });
+		await last.hover();
+		await last.getByRole("button", { name: "Acciones del mensaje" }).click();
+		await page.getByRole("menuitem", { name: "Copiar el texto" }).click();
+		await expect(page.locator("#toast")).toContainText("Texto copiado");
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ANSWER);
 		expect(app.errors).toEqual([]);
 	});
 });
