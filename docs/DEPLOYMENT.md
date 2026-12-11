@@ -400,10 +400,11 @@ Conversation capture (Claude Code hook events relayed from session containers
 to the backend, the read-only capture Chat) and the administrative container
 recreation were removed, with their routes, CLIs (`conversation:*`,
 `recreate:*`) and variables (`CONVERSATION_*`, `INGEST_*`, `RECREATE_*`; remove
-them from `.env`). Nothing of their data is deleted: `<WORKSPACE_ROOT>/.conversations/`,
-`<WORKSPACE_ROOT>/.st-control/` and the database tables/columns (`claude_conversations`,
+them from `.env`). `<WORKSPACE_ROOT>/.conversations/` and `<WORKSPACE_ROOT>/.st-control/` stay as inert data that
+nothing reads. Their database tables and `sessions` columns (`claude_conversations`,
 `conversation_user_meta`, `sessions.ingest_token_hash*`, `conversation_requested`,
-`revocation_seq`, `recreate_fence`) stay as inert data that nothing reads.
+`revocation_seq`, `recreate_fence`) were dropped by migration v51 (#412, owner-approved, its own
+release); backups taken before it still carry them.
 A hard delete removes the session's `.conversations/<sid>`, `.st-control/<sid>`
 and `.claude-managed/<sid>` along with its workspace. On boot the backend logs
 a read-only warning for any `.st-control/*/recreate-attempt.json` that is not
@@ -484,10 +485,9 @@ docker compose start app
 ## Projects (`docs/PROJECTS.md`)
 
 Always on. A project only groups ACP agents and gives them topics (conversations). The legacy tables of the retired P3a directory and project
-conversation (`project_agents`, `agent_bindings`, `project_agent_creations`) and the
-`<WORKSPACE_ROOT>/.projects` directory are no longer read or written. Leave them in place: removing
-them is a separate, owner-approved data step (a later migration), after a fresh backup is on the
-NAS. New backups do not carry `.projects`.
+conversation (`project_agents`, `agent_bindings`, `project_agent_creations`) were dropped by
+migration v51 (#412). The `<WORKSPACE_ROOT>/.projects` directory is no longer read or written;
+leave it in place: removing files is a separate decision. New backups do not carry `.projects`.
 
 ## ACP agents (`docs/ACP_AGENTS.md`)
 
