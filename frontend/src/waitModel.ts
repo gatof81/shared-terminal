@@ -6,7 +6,7 @@
 // «falló» for the second. No state says «evento» or «webhook».
 
 import type { ExternalWait, ProjectAutomation } from "./api.js";
-import { relativeDate } from "./format.js";
+import { clockTime, libraryDate, relativeDate } from "./format.js";
 
 export type WaitTone = "ok" | "warn" | "err" | "off";
 export interface WaitLine {
@@ -462,4 +462,112 @@ export function deliveredWait(m: {
 				url: base && str(c.url)?.startsWith(base) ? (c.url as string) : null,
 			})),
 	};
+}
+
+// ── #337: the wait's time and its detail (Ajustes › Esperas) ────────────────
+
+const HOUR = 3_600_000;
+
+/** «11 dic, 14:02»: the detail's full date. */
+export function fullDate(iso: string): string {
+	const d = new Date(iso);
+	return Number.isNaN(d.getTime()) ? "" : `${libraryDate(d, false)}, ${clockTime(d)}`;
+}
+
+/** «desde hace 2 h»: how long an open wait has waited (the same words as «leído hace …»). */
+export function sinceText(w: Pick<ExternalWait, "createdAt">, now: number): string {
+	const a = ago(w.createdAt, now);
+	return a ? `desde ${a}` : "";
+}
+
+/**
+ * «vence 14:30» today, «vence mañana 09:10», else «vence 13 dic 09:10»;
+ * `soon` under an hour left (the chip's warn tone, no icon).
+ */
+export function dueText(
+	w: Pick<ExternalWait, "expiresAt">,
+	now: number,
+): { text: string; soon: boolean } | null {
+	const d = new Date(w.expiresAt);
+	if (Number.isNaN(d.getTime())) return null;
+	const day = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
+	const today = new Date(now);
+	const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+	const when =
+		day(d) === day(today)
+			? clockTime(d)
+			: day(d) === day(tomorrow)
+				? `mañana ${clockTime(d)}`
+				: libraryDate(d);
+	return { text: `vence ${when}`, soon: d.getTime() - now < HOUR };
+}
+
+/** «pasaron 4 · fallaron 1 · salteados 2 (de 7)»: the result's own words, counted. */
+export function checksCount(
+	w: Pick<ExternalWait, "passed" | "failed" | "skipped" | "neutral" | "total">,
+): string | null {
+	if (w.total == null) return null;
+	const parts: string[] = [];
+	if (w.passed != null) parts.push(`pasaron ${w.passed}`);
+	if (w.failed) parts.push(`fallaron ${w.failed}`);
+	if (w.skipped) parts.push(`salteados ${w.skipped}`);
+	if (w.neutral) parts.push(`${w.neutral === 1 ? "neutral" : "neutrales"} ${w.neutral}`);
+	return parts.length ? `${parts.join(" · ")} (de ${w.total})` : `${w.total} en total`;
+}
+
+/** A piece of a detail's value: text, a link, in mono. */
+export interface DetailPart {
+	text: string;
+	href?: string;
+	mono?: boolean;
+}
+export interface DetailField {
+	label: string;
+	parts: DetailPart[];
+}
+
+const KNOWN_READ_ERRORS = new Set([CHECKS_UNREADABLE, CHECKS_CONTRADICTION, DEPLOY_UNREADABLE]);
+const RAW_MAX = 300;
+
+const sentence = (s: string) => {
+	const t = s.trim();
+	if (!t) return "";
+	const up = t[0]!.toUpperCase() + t.slice(1);
+	return /[.!?…]$/.test(up) ? up : `${up}.`;
+};
+
+/**
+ * What a wait's «Detalle ▾» shows (@designer, #337), in order; a field with
+ * nothing is left out. The chip already says a known read error: only an
+ * unknown one is shown here, raw.
+ */
+export function waitDetail(w: ExternalWait, repo: string | null): DetailField[] {
+	const out: DetailField[] = [];
+	const commit = (sha: string): DetailPart => ({
+		text: short(sha),
+		mono: true,
+		...(repo ? { href: `https://github.com/${repo}/commit/${sha}` } : {}),
+	});
+	if (w.declaredSha) {
+		const parts = [commit(w.declaredSha)];
+		if (w.headSha && w.headSha !== w.declaredSha)
+			parts.push({ text: " → " }, commit(w.headSha), { text: " (sigue al último commit)" });
+		out.push({ label: "Commit", parts });
+	}
+	out.push({ label: "Desde", parts: [{ text: fullDate(w.createdAt) }] });
+	if (w.state === "open") out.push({ label: "Vence", parts: [{ text: fullDate(w.expiresAt) }] });
+	else out.push({ label: "Cerró", parts: [{ text: fullDate(w.closedAt ?? w.expiresAt) }] });
+	const checks = checksCount(w);
+	if (checks) out.push({ label: "Checks", parts: [{ text: checks }] });
+	const delivery = w.deliveryNote
+		? sentence(w.deliveryNote)
+		: w.heldReason || w.heldDetail
+			? sentence(heldReasonText(w))
+			: "";
+	if (delivery) out.push({ label: "Entrega", parts: [{ text: delivery }] });
+	if (w.readError && !KNOWN_READ_ERRORS.has(w.readError)) {
+		const raw = w.readError.length > RAW_MAX ? `${w.readError.slice(0, RAW_MAX)}…` : w.readError;
+		out.push({ label: "Respuesta de GitHub", parts: [{ text: raw, mono: true }] });
+	}
+	return out;
 }

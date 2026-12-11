@@ -6,12 +6,15 @@ import {
 	agentWaitText,
 	cardWaitText,
 	deliveredWait,
+	dueText,
 	heldReasonText,
 	pendingAction,
 	pendingText,
 	readLine,
 	repoProblem,
+	sinceText,
 	upsertWait,
+	waitDetail,
 	waitOutcome,
 	waitState,
 	waitUrl,
@@ -439,5 +442,69 @@ describe("5C: delivery, held results and the delivered note", () => {
 		expect(deliveredWait({ from_id: "developer", wait_json: json })).toBeNull();
 		expect(deliveredWait({ from_id: "system", wait_json: "{not json" })).toBeNull();
 		expect(deliveredWait({ from_id: "system", wait_json: null })).toBeNull();
+	});
+});
+
+describe("#337: a wait's time and its detail", () => {
+	// Local time: the row says the person's clock.
+	const now = new Date(2026, 11, 11, 12, 0).getTime();
+	const iso = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString();
+
+	it("«vence» today with the time, «mañana», else the date; soon under an hour", () => {
+		expect(dueText({ expiresAt: iso(11, 14, 30) }, now)).toEqual({
+			text: "vence 14:30",
+			soon: false,
+		});
+		expect(dueText({ expiresAt: iso(11, 12, 40) }, now)).toEqual({
+			text: "vence 12:40",
+			soon: true,
+		});
+		expect(dueText({ expiresAt: iso(12, 9, 10) }, now)?.text).toBe("vence mañana 09:10");
+		expect(dueText({ expiresAt: iso(13, 9, 10) }, now)?.text).toBe("vence 13 dic 09:10");
+		expect(sinceText({ createdAt: iso(11, 10) }, now)).toBe("desde hace 2 h");
+	});
+
+	it("the detail, in order, leaving out what is empty", () => {
+		const open = wait(1, {
+			state: "open",
+			declaredSha: SHA,
+			headSha: SHA2,
+			createdAt: iso(11, 14, 2),
+			expiresAt: iso(12, 14, 2),
+			total: 7,
+			passed: 4,
+			failed: 1,
+			skipped: 2,
+			readError: `GraphQL: ${"x".repeat(400)}`,
+		});
+		const d = waitDetail(open, "o/r");
+		expect(d.map((f) => f.label)).toEqual([
+			"Commit",
+			"Desde",
+			"Vence",
+			"Checks",
+			"Respuesta de GitHub",
+		]);
+		expect(d[0]!.parts.map((p) => p.text).join("")).toBe(
+			"a1b2c3d → e4f5a6b (sigue al último commit)",
+		);
+		expect(d[0]!.parts[0]!.href).toBe(`https://github.com/o/r/commit/${SHA}`);
+		expect(d[1]!.parts[0]!.text).toBe("11 dic, 14:02");
+		expect(d[3]!.parts[0]!.text).toBe("pasaron 4 · fallaron 1 · salteados 2 (de 7)");
+		expect(d[4]!.parts[0]!.text).toHaveLength(301);
+		// A known read error is the chip's: not repeated raw. Closed: «Cerró».
+		const closed = wait(2, {
+			state: "met",
+			readError: "checks-unreadable",
+			closedAt: iso(11, 15),
+			delivery: "held",
+			heldReason: "no-recipient",
+			heldDetail: "agent-left",
+			agent: "dev",
+		});
+		const c = waitDetail(closed, null);
+		expect(c.map((f) => f.label)).toEqual(["Desde", "Cerró", "Entrega"]);
+		expect(c[1]!.parts[0]!.text).toBe("11 dic, 15:00");
+		expect(c[2]!.parts[0]!.text).toBe("@dev ya no está en el proyecto.");
 	});
 });

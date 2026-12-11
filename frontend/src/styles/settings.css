@@ -351,6 +351,54 @@ p.pset-help {
   flex-shrink: 1;
   min-width: 0;
 }
+/* #337: an open wait's line breaks only between its data (who, task, work,
+   since, expires), never inside one. */
+.pset-wait-sub.pset-wait-line {
+  display: block;
+}
+.pset-wait-part {
+  white-space: nowrap;
+}
+/* #337: when an open wait expires, in the chip's warn tone when under an hour. */
+.pset-wait-due.tone-warn {
+  color: var(--c-warn);
+}
+/* «Detalle ▾» right under the row's last line, a link as the chat's «Ver detalle». */
+.pset-wait-btn {
+  flex-basis: 100%;
+  align-self: flex-start;
+  text-align: left;
+  font-size: var(--fs-s, 0.875rem);
+}
+.pset-wait-detail {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  margin: 0.25rem 0 0.125rem;
+  font-size: var(--fs-s, 0.875rem);
+}
+.pset-wait-detail[hidden] {
+  display: none;
+}
+.pset-wait-detail dt {
+  color: var(--c-text-2);
+}
+.pset-wait-detail dd {
+  margin: 0;
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+.pset-wait-detail .pset-mono {
+  font-family: var(--font-mono);
+}
+.pset-wait-detail a {
+  color: var(--c-accent);
+}
+/* Opened, the row grows down: its [Tarea ›][⋯] stay on the title's line. */
+.pset-wait:has(> .pset-row-main > .pset-wait-detail:not([hidden])) > .pset-acts {
+  align-self: flex-start;
+}
 .pset .files-state {
   margin: 0.5rem 0;
   padding: 1rem 0;
@@ -407,13 +455,29 @@ p.pset-help {
     grid-row: 1;
   }
   .pset-wait-what ~ .chip,
-  .pset-wait-what ~ .pset-wait-sub {
+  .pset-wait-what ~ .pset-wait-sub,
+  .pset-wait-btn,
+  .pset-wait-detail {
     grid-column: 1 / -1;
     justify-self: start;
     margin-left: 0;
   }
   .pset-more {
     min-width: 44px;
+  }
+  /* The control's 44 px from padding, the row's line kept (SPC-3). */
+  .pset-wait .pset-wait-btn {
+    min-height: 44px;
+    padding-block: 12px;
+    margin-block: -10px -12px;
+  }
+  /* Each label over its value. */
+  .pset-wait-detail {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .pset-wait-detail dd + dt {
+    margin-top: 0.375rem;
   }
 }
 
