@@ -26,3 +26,8 @@ con `/_sim/actions`, `/_sim/deploy` y `rollupState`.
 `access-unavailable` de lo abierto (una entrega en activo, suprimida en observar), 403 con
 retry-after / 502 que no cierran nada, recálculo al cambiar el token o pasar a activo, y el motivo
 en `st wait list`. Mismo laboratorio que `w339.mjs`.
+
+`w350.mjs` (#284, #349, @architect #7185): el tablero por `st` (T12: cada subcomando de `st task`,
+T13: archivar una épica hecha y `--undo`, T14: alcance aprobado por mensaje o pregunta de la
+persona), P17 (crear proyecto idempotente por `clientRequestId`) y O18 (el control de `Origin` en
+escrituras y en el upgrade de `/ws/acp`). Mismo laboratorio que `w339.mjs`.
