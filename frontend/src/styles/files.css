@@ -181,6 +181,9 @@ span.files-crumb {
 .files-mobile-only {
   display: none;
 }
+.files-back-word {
+  white-space: pre;
+}
 /* The header's icons (fileIcons.ts), the size and line of the search's
    .view-icon: 16 px, its 1.8 stroke on a 24 box = 1.2 on these 16 ones. */
 #files-header .file-icon,
@@ -999,6 +1002,25 @@ span.files-crumb {
   }
   .btn.files-edit-cancel {
     display: none;
+  }
+  /* Editing, «Guardar» stays on the name's row and the name keeps at least
+     its first word (#387: 360 px at «Muy grande»); «Sin guardar» is the dot
+     alone (it carries the words). */
+  .files-edit-header .files-preview-meta.is-dirty {
+    display: none;
+  }
+  /* The room for it: editing, «‹ Archivos» is «‹» (its name stays). */
+  .files-edit-header .files-back-word {
+    display: none;
+  }
+  .files-edit-header .files-mobile-only {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .files-edit-header .files-preview-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   /* iOS zooms into a field under 16 px; code stays readable at arm's length. */
   .files-edit .cm-editor {
