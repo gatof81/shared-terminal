@@ -74,7 +74,14 @@ import {
 import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
 import { automationOf, ensureAutomation } from "./automationStore.js";
-import { foldBody, foldControl, measureFolds, setFold } from "./chatFold.js";
+import {
+	type FoldRef,
+	foldBody,
+	foldControl,
+	foldRefs,
+	measureFolds,
+	setFold,
+} from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import {
 	arrowIcon,
@@ -629,8 +636,11 @@ export class AcpThread {
 				const wasHidden = this.box === 0;
 				this.box = t.clientHeight;
 				if (t.clientHeight === 0) return;
-				// A row re-wrapped (width, text size, a font): a single block may pass 4 lines now.
-				measureFolds(t);
+				// A row re-wrapped (width, text size, a font): a single block may
+				// pass its cap now. Next frame: a height changed inside this
+				// callback is a «ResizeObserver loop» error; the observer reports
+				// that change too, and keepHeld puts the reader back then.
+				requestAnimationFrame(() => measureFolds(t));
 				// Shown again: the box was rebuilt, its scroll offset is not to be
 				// trusted: the reading place goes back (none: the end).
 				if (wasHidden && !this.placePending) this.restorePlace();
@@ -1942,6 +1952,8 @@ export class AcpThread {
 				m.reviewed_at ?? null,
 				m.context ?? null,
 				m.task_id ? [m.task_id, this.taskOf(m.task_id)] : null,
+				// The reference row (#418) changes when the board or the repo arrives.
+				betweenAgents(m) ? [this.refsSig(m), this.firstLevelOf(m)] : null,
 				m.team ?? null,
 				m.created_at,
 				m.finished_at,
@@ -2138,21 +2150,31 @@ export class AcpThread {
 		const art = el("article", "acp-msg acp-consult acp-topic-consult");
 		nameArticle(art, `@${m.from_id}`, m.created_at);
 		art.dataset.state = m.state;
-		const said = el("div", "acp-bubble acp-in");
+		const fold = betweenAgents(m);
+		// Between agents: a secondary card, apart from the answers to the person (#418).
+		const said = el("div", fold ? "acp-bubble acp-in acp-between" : "acp-bubble acp-in");
 		agentVoice(said, m.from_id);
 		const head = el("div", "acp-msg-head");
-		head.append(agentId(m.from_id), el("span", "acp-msg-to", `consulta a @${m.to_id}`));
+		// The verb says whether an answer is expected: a request asks, a notice tells.
+		const verb = !fold ? "consulta a" : m.notice ? "aviso a" : "pedido a";
+		head.append(agentId(m.from_id), el("span", "acp-msg-to", `${verb} @${m.to_id}`));
 		head.append(...this.placeChips(m));
 		head.append(timeEl([m]), ...savedMark(this.savedOf([m])), ...this.menuBtn([m], key));
 		// Cancelled, or failed with its note: read whole, it is short history (#406).
 		const stopped = isCancelled(m) || (m.state === "failed" && !!m.note);
-		const fold = betweenAgents(m);
 		said.append(
 			head,
-			stopped || !fold ? agentText(m.body) : this.agentFold(`b${m.id}`, agentText(m.body)),
+			stopped || !fold
+				? agentText(m.body)
+				: this.agentFold(`b${m.id}`, agentText(m.body), m, m.body),
 		);
 		if (m.result_text) {
-			const nested = el("div", "acp-nested acp-voice");
+			// The answer to what the person asked, delegated: read whole (#418 b).
+			const forYou = fold && this.firstLevel(m);
+			const nested = el(
+				"div",
+				forYou ? "acp-nested acp-voice acp-for-you" : "acp-nested acp-voice",
+			);
 			nested.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
 			nested.dataset.answer = String(m.id);
 			const h = el("div", "acp-msg-head");
@@ -2160,11 +2182,13 @@ export class AcpThread {
 				el("span", "acp-nested-mark", "↳"),
 				agentId(m.to_id),
 				el("span", "acp-msg-to", "respondió"),
-				el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)),
 			);
+			h.append(el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)));
 			nested.append(
 				h,
-				fold ? this.agentFold(`r${m.id}`, agentText(m.result_text)) : agentText(m.result_text),
+				fold && !forYou
+					? this.agentFold(`r${m.id}`, agentText(m.result_text), m, m.result_text)
+					: agentText(m.result_text),
 			);
 			said.append(nested);
 		} else said.append(this.statusEl([m]));
@@ -2325,7 +2349,10 @@ export class AcpThread {
 			art.append(line);
 			return art;
 		}
-		const said = el("div", "acp-bubble acp-in");
+		// An answer to a first-level delegation is the person's to read (#418 b).
+		const forYou = betweenAgents(m) && !!consult && this.firstLevel(consult);
+		const fold = betweenAgents(m) && !forYou;
+		const said = el("div", fold ? "acp-bubble acp-in acp-between" : "acp-bubble acp-in");
 		agentVoice(said, m.from_id);
 		const head = el("div", "acp-msg-head");
 		head.append(
@@ -2335,7 +2362,7 @@ export class AcpThread {
 		);
 		said.append(
 			head,
-			betweenAgents(m) ? this.agentFold(`b${m.id}`, agentText(m.body)) : agentText(m.body),
+			fold ? this.agentFold(`b${m.id}`, agentText(m.body), m, m.body) : agentText(m.body),
 		);
 		art.append(said);
 		return art;
@@ -2359,7 +2386,10 @@ export class AcpThread {
 		);
 		const res = el("div", "acp-msg-result");
 		res.append(markdownBlock(m.result_text ?? ""));
-		said.append(head, betweenAgents(m) ? this.agentFold(`r${m.id}`, res) : res);
+		said.append(
+			head,
+			betweenAgents(m) ? this.agentFold(`r${m.id}`, res, m, m.result_text ?? "") : res,
+		);
 		art.append(said);
 		return art;
 	}
@@ -2821,9 +2851,15 @@ export class AcpThread {
 		return chip;
 	}
 
-	/** Whether a message shown belongs to a task (its title is then worth reading). */
+	/**
+	 * Whether a message shown belongs to a task (its title is then worth
+	 * reading), or one between agents names a «#N» the board tells apart
+	 * (a task chip or GitHub's, #418).
+	 */
 	hasTasks(): boolean {
-		return this.messages.some((m) => m.task_id);
+		return this.messages.some(
+			(m) => m.task_id || (betweenAgents(m) && /#\d/.test(`${m.body} ${m.result_text ?? ""}`)),
+		);
 	}
 
 	/** `⎇ <work>`: the work a message runs in (its Herramientas: onOpenWork, 3B F4). */
@@ -2863,14 +2899,96 @@ export class AcpThread {
 	}
 
 	/** An agent's body (consult, answer) folded past its first block (#406, chatFold.ts). */
-	private agentFold(key: string, box: HTMLElement): HTMLElement {
-		return foldBody(box, key, this.unfolded.has(key), (b, open, found) => {
+	private agentFold(key: string, box: HTMLElement, m: AcpMessage, text: string): HTMLElement {
+		const body = foldBody(box, key, this.unfolded.has(key), (b, open, found) => {
 			// Opened by the browser's find: it scrolls to the match itself.
 			if (found) {
 				this.unfolded.add(key);
 				setFold(b, true);
 			} else this.foldToggled(b, open);
 		});
+		// The tasks and numbers it names, in view (#418): only where there is a
+		// fold — a body read whole already shows them in its text.
+		const refs = body.querySelector(".acp-fold-rest") ? this.refsRow(text, m) : null;
+		// After the first paragraph and what is marked for the person, before «Ver detalle».
+		if (refs) foldControl(body)?.before(refs);
+		return body;
+	}
+
+	/**
+	 * «▦ #21 … · #1155 ↗»: what a folded message names, so the person need
+	 * not open it to know what it is about (#418). At most 4 chips; past
+	 * that, «+k» shows the rest in the same row (it does not open the
+	 * message). The message's own task (already in its header) is not repeated.
+	 */
+	private refsRow(text: string, m: AcpMessage): HTMLElement | null {
+		const refs = foldRefs(text, (n) => this.taskOf(n) !== null).filter(
+			(r) => !(r.kind === "task" && r.n === m.task_id),
+		);
+		if (!refs.length) return null;
+		if (m.project_id) ensureAutomation(m.project_id);
+		const repo = m.project_id ? (automationOf(m.project_id)?.repo ?? null) : null;
+		const row = el("div", "acp-refs");
+		const chips = refs.map((r) => this.refChip(r, repo));
+		const MAX = 4;
+		if (chips.length <= MAX) {
+			row.append(...chips);
+			return row;
+		}
+		const extra = chips.slice(MAX);
+		for (const c of extra) c.hidden = true;
+		const more = el("button", "tb-link acp-ref-more", `+${extra.length}`);
+		more.type = "button";
+		more.setAttribute("aria-label", `Ver ${extra.length} referencias más`);
+		more.addEventListener("click", () => {
+			for (const c of extra) c.hidden = false;
+			// The focus goes on to what it showed, not to the page's start.
+			(extra[0]?.matches("a, button") ? extra[0] : row).focus?.();
+			more.remove();
+		});
+		row.append(...chips.slice(0, MAX), more, ...extra);
+		return row;
+	}
+
+	/**
+	 * A request an agent made while handling one of the person's messages —
+	 * one step under the person's root (#418 b): its answer is what will be
+	 * done with what they asked, never folded. By data: `depth` 1 and a root
+	 * of the person's; a root not on this page counts as theirs (Shared
+	 * Terminal's own roots are rarer than a page boundary).
+	 */
+	private firstLevel(req: AcpMessage): boolean {
+		if (req.depth !== 1 || req.root_id == null) return false;
+		const root = this.messages.find((x) => x.id === req.root_id);
+		return root ? root.from_id === "owner" : true;
+	}
+
+	/** firstLevel of a request, or of the request a reply answers (its root may arrive later). */
+	private firstLevelOf(m: AcpMessage): boolean {
+		const req = m.kind === "reply" ? this.messages.find((x) => x.id === m.reply_to) : m;
+		return req ? this.firstLevel(req) : false;
+	}
+
+	private refsSig(m: AcpMessage): unknown {
+		const text = `${m.body}\n${m.result_text ?? ""}`;
+		if (!text.includes("#")) return null;
+		const known = (n: number) => this.taskOf(n) !== null;
+		const tasks = foldRefs(text, known).flatMap((r) =>
+			r.kind === "task" ? [[r.n, this.taskOf(r.n)]] : [],
+		);
+		return [tasks, m.project_id ? (automationOf(m.project_id)?.repo ?? null) : null];
+	}
+
+	/** A task: its chip (state, opens on the board). A number: «#N ↗» to GitHub — PR or issue, unknown. */
+	private refChip(r: FoldRef, repo: string | null): HTMLElement {
+		if (r.kind === "task") return this.taskChip(r.n);
+		const okRepo = repo && /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null;
+		const href = okRepo ? `https://github.com/${okRepo}/issues/${r.n}` : r.url;
+		const chip = href
+			? extLink(href, `#${r.n} ↗`, `#${r.n} en GitHub (pestaña nueva)`)
+			: el("span", undefined, `#${r.n}`);
+		chip.className = "acp-work-chip acp-ref";
+		return chip;
 	}
 
 	/**
@@ -4314,7 +4432,13 @@ function typedBody(text: string): HTMLElement {
 	return box;
 }
 
-/** A link out (a new tab, no opener): the backend's URL, never one read from GitHub's text. */
+/**
+ * A link out (a new tab, no opener). `href` is built here — the backend's
+ * URL, or `https://github.com/<repo>/…` from the project's repo — or, for a
+ * folded message's reference (refChip, #418), a URL the REF pattern of
+ * chatFold matched: only `https://github.com/<owner>/<repo>/(pull|issues)/<n>`.
+ * Never another string read from GitHub's or an agent's text.
+ */
 function extLink(href: string, text: string, label: string): HTMLAnchorElement {
 	const a = el("a", "acp-link", text);
 	a.href = href;

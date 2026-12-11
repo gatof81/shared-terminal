@@ -298,18 +298,27 @@
 	margin-top: 2px;
 }
 /* An agent's body folded past its first block (#406, chatFold.ts): that
-   block shows at most 4 lines; the hidden ones open in place. */
+   block shows at most 4 lines on a phone, 6 on a wide screen (#418; read by
+   chatFold.measureFolds too); the hidden ones open in place. */
+.acp-fold {
+	--fold-lines: 4;
+}
+@media (min-width: 769px) {
+	.acp-fold {
+		--fold-lines: 6;
+	}
+}
 .acp-fold.is-folded > .chat-md > .acp-fold-head {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 4;
-	line-clamp: 4;
+	-webkit-line-clamp: var(--fold-lines);
+	line-clamp: var(--fold-lines);
 	overflow: hidden;
 }
 /* A first block that is not text (a list, code, a table): cut at 4 lines' height. */
 .acp-fold.is-folded > .chat-md > .acp-fold-head:not(p, h1, h2, h3, h4, h5, h6, blockquote) {
 	display: block;
-	max-height: calc(4 * var(--lh-read) * 1em);
+	max-height: calc(var(--fold-lines) * var(--lh-read) * 1em);
 }
 .acp-fold-btn {
 	/* Not part of a copied selection: it is not the message's text. */
@@ -344,7 +353,8 @@
 }
 /* The control reads as part of what is above it, as in the mock (396/397):
    no paragraph gap before it; its own height is the touch target. */
-.acp-fold > .chat-md > :has(+ .acp-fold-btn) {
+.acp-fold > .chat-md > :has(+ .acp-fold-btn),
+.acp-fold > .chat-md > :has(+ .acp-refs) {
 	margin-bottom: 0;
 }
 .acp-fold-mark {
@@ -881,4 +891,57 @@
 }
 .acp-pick-info > .acp-pick-state {
 	font-size: var(--fs-xs);
+}
+
+/* What agents say to each other (#418): a secondary card — no fill, a soft
+   border, the text one step back — so the answers to the person read first. */
+.acp-in.acp-between {
+	background: transparent;
+	border-color: var(--c-border-soft);
+}
+.acp-between .acp-msg-body {
+	color: var(--c-text-2);
+}
+/* The tasks and numbers a folded message names (chatFold.foldRefs). */
+.acp-fold > .chat-md > .acp-refs {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.375rem;
+	margin: 4px 0 0;
+	font-size: var(--fs-xs);
+}
+.acp-refs > [hidden] {
+	display: none;
+}
+/* «+k» on the chips' line, not a taller one; on a phone its 44 px come from
+   padding with a negative margin, as the other link buttons (SPC-3). */
+.acp-refs > .acp-ref-more {
+	min-height: 0;
+	padding: 0 2px;
+}
+@media (max-width: 768px) and (pointer: coarse) {
+	.acp-refs > .acp-ref-more {
+		padding-block: 12px;
+		margin-block: -12px;
+	}
+}
+a.acp-ref {
+	text-decoration: none;
+}
+/* What is the person's to read inside the agents' work (#418, @designer
+   #7012): read whole and in the main text colour — no label, no new mark.
+   A first-level delegation's answer keeps its nested card; its text and
+   header in --c-text. */
+.acp-between .acp-for-you .acp-msg-body,
+.acp-between .acp-for-you .acp-msg-head,
+.acp-between .acp-for-you .acp-msg-to {
+	color: var(--c-text);
+}
+/* «Para @owner: …» in a folded message: the author's words, a 2-px accent
+   rule. Never clamped, even as the first paragraph. */
+.acp-fold > .chat-md > .acp-for-owner {
+	color: var(--c-text);
+	border-left: 2px solid var(--c-accent);
+	padding-left: 0.5rem;
 }

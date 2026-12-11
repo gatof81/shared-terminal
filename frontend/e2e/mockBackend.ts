@@ -230,6 +230,10 @@ export interface MockAcpMessage {
 	recovery_of?: number | null;
 	/** v29: the task it belongs to. */
 	task_id?: number | null;
+	/** The person's (or Shared Terminal's) message a chain started from (#418 b). */
+	root_id?: number | null;
+	/** 1: a notice (no answer expected). */
+	notice?: number;
 	/** v31. */
 	cancelled_at?: string | null;
 	edited_at?: string | null;

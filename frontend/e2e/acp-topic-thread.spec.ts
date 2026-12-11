@@ -1084,7 +1084,7 @@ test.describe("a phone's visible band with the keyboard up", () => {
 test.describe("8 · an agent's message shows its first paragraph; the rest folds", () => {
 	const ANSWER =
 		"Listo: los menús ya se ven enteros.\n\nCambié actionMenu.\n\nY el router no se toca.\n\n```ts\nconst x = 1;\n```";
-	const LONG_ONE = `Un solo párrafo largo: ${"el menú se cortaba con el texto grande y ahora entra entero ".repeat(8)}fin.`;
+	const LONG_ONE = `Un solo párrafo largo: ${"el menú se cortaba con el texto grande y ahora entra entero ".repeat(16)}fin.`;
 
 	// The owner reads with «Grande» (#6789): the fold is measured with it.
 	test.beforeEach(({ page }) =>
@@ -1152,6 +1152,189 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(row.locator(".acp-fold-btn")).toHaveCount(2);
 		await expect(row.getByText("El diff es chico.")).toBeHidden();
 		await expect(row.getByText("No toca el router.")).toBeHidden();
+		expect(app.errors).toEqual([]);
+	});
+
+	test("between agents: a secondary card, the verb, and the tasks and numbers in view folded", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableTasks();
+		fill(backend, 20, (i) =>
+			i === 20
+				? "Uno.\n\nDos.\n\nTres.\n\nCuatro.\n\nCinco: la respuesta a la persona, entera, con la tarea #21."
+				: undefined,
+		);
+		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+			backend.addAcpMessage({
+				from_id: "dev",
+				state: "done",
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(sec),
+				finished_at: at(sec),
+				...m,
+			});
+		const ask = add(
+			{
+				to_id: "arq",
+				body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #21, de la tarea #21; commit b93e7862.\n\nLo de #999 no es nuestro.",
+			},
+			25,
+		);
+		const many = add(
+			{
+				to_id: "qa",
+				body: "Le pido a @qa la matriz.\n\nTareas #20, #21, #22 y #23; PRs #1155 y #1067.",
+			},
+			26,
+		);
+		const tell = add(
+			{ to_id: "qa", notice: 1, body: "Te aviso que quedó mergeado.\n\nNo necesito respuesta." },
+			27,
+		);
+		const t = await open(app, page, CONV_IDS.backend, "Te aviso");
+		// The answer to the person: 5 paragraphs, whole, no «Ver detalle», no row.
+		const answer = t.locator(".acp-result", { hasText: "Cinco: la respuesta" });
+		await expect(answer.getByText("Tres.")).toBeVisible();
+		await expect(answer.locator(".acp-fold-btn, .acp-refs")).toHaveCount(0);
+		// The verb, by data: a request, a notice.
+		const askRow = t.locator(`[data-ids~="${ask.id}"]`);
+		await expect(askRow.locator(".acp-msg-to").first()).toHaveText("pedido a @arq");
+		await expect(t.locator(`[data-ids~="${tell.id}"] .acp-msg-to`).first()).toHaveText(
+			"aviso a @qa",
+		);
+		// Folded, what the hidden paragraphs name is in view: «PR #21» is
+		// GitHub's even though the board has a #21; «#21» alone is the task;
+		// «#999» is GitHub's too (no repo in the mock: text); no commit.
+		await expect(askRow.getByText("Está en el PR #21")).toBeHidden();
+		const refs = askRow.locator(".acp-refs > *");
+		await expect(refs).toHaveCount(3);
+		await expect(refs.nth(0)).toHaveText("#21");
+		await expect(refs.nth(0)).not.toHaveAttribute("data-task", /.*/);
+		await expect(refs.nth(1)).toHaveAttribute("data-task", "21");
+		await expect(refs.nth(2)).toHaveText("#999");
+		await expect(askRow.locator(".acp-refs")).not.toContainText("PR");
+		await expect(askRow.locator(".acp-refs")).not.toContainText("b93e78");
+		// Past 4: «+2» shows the rest in the row; the message stays folded.
+		const manyRow = t.locator(`[data-ids~="${many.id}"]`);
+		const shown = manyRow.locator(".acp-refs > :visible");
+		await expect(shown).toHaveCount(5);
+		const more = manyRow.getByRole("button", { name: "Ver 2 referencias más" });
+		await expect(more).toHaveText("+2");
+		if (app.mobile) expectMinPx((await more.boundingBox())?.height, 44, "«+k», a 44-px target");
+		await more.click();
+		await expect(shown).toHaveCount(6);
+		await expect(manyRow.locator(".acp-fold-btn")).toHaveAttribute("aria-expanded", "false");
+		// A secondary card: not the answer bubble's fill.
+		const bg = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+		const between = askRow.locator(".acp-bubble").first();
+		await expect(between).toHaveClass(/acp-between/);
+		expect(await bg(between)).not.toBe(await bg(answer.locator(".acp-bubble").first()));
+		expect(await bg(between)).toBe("rgba(0, 0, 0, 0)");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("between agents, what is the person's stays in view: a first-level delegation's answer, and «Para @owner:»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
+			backend.addAcpMessage({
+				state: "done",
+				project_id: HZ,
+				conversation_id: CONV_IDS.backend,
+				created_at: at(sec),
+				finished_at: at(sec + 1),
+				...m,
+			});
+		const root = add(
+			{ to_id: "arq", body: "@arq pedile a @dev que mire los menús", result_text: "Hecho." },
+			1,
+		);
+		// @arq, handling the person's message, asks @dev: its answer is the person's.
+		const first = add(
+			{
+				from_id: "arq",
+				to_id: "dev",
+				depth: 1,
+				root_id: root.id,
+				body: "Le pido a @dev que mire los menús.\n\nEl owner lo pidió.",
+				result_text: "Lo arreglo hoy: el menú toma el ancho del contenido.\n\nQueda en un PR.",
+			},
+			5,
+		);
+		// One step further down: work between agents, folded.
+		const deeper = add(
+			{
+				from_id: "dev",
+				to_id: "qa",
+				depth: 2,
+				root_id: root.id,
+				body: "Le pido a @qa que pruebe.\n\nEn 360 px.",
+				result_text: "Probado.\n\nSin desborde.",
+			},
+			10,
+		);
+		const marked = add(
+			{
+				from_id: "dev",
+				to_id: "arq",
+				depth: 2,
+				root_id: root.id,
+				notice: 1,
+				body: "Te aviso que quedó en verde.\n\nDetalle del CI.\n\nPara @owner: se publica hoy con tu OK.\n\nMás detalle. Para @owner: esto no es una marca.",
+			},
+			15,
+		);
+		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = at(1799);
+		const t = await open(app, page, CONV_IDS.backend, "Te aviso");
+		const firstRow = t.locator(`[data-ids~="${first.id}"]`);
+		// The request itself folds; the answer to it is read whole.
+		await expect(firstRow.getByText("El owner lo pidió.")).toBeHidden();
+		const answer = firstRow.locator(`[data-answer="${first.id}"]`);
+		await expect(answer.getByText("Queda en un PR.")).toBeVisible();
+		await expect(answer.locator(".acp-fold-btn")).toHaveCount(0);
+		await expect(answer).toHaveClass(/acp-for-you/);
+		// Told apart by being whole and in the main text colour, header too —
+		// no label, no new mark (@designer #7012).
+		const color = (l: Locator) => l.evaluate((e) => getComputedStyle(e).color);
+		const main = "rgb(230, 237, 243)";
+		expect(await color(answer.locator(".acp-msg-body"))).toBe(main);
+		expect(await color(answer.locator(".acp-msg-to"))).toBe(main);
+		await expect(answer.getByText("para vos", { exact: true })).toHaveCount(0);
+		const deeperBody = t.locator(`[data-answer="${deeper.id}"] .acp-msg-body`);
+		expect(await color(deeperBody)).not.toBe(main);
+		const deeperAnswer = t.locator(`[data-answer="${deeper.id}"]`);
+		await expect(deeperAnswer.getByText("Sin desborde.")).toBeHidden();
+		await expect(deeperAnswer.locator(".acp-fold-btn")).toHaveAttribute("aria-expanded", "false");
+		// «Para @owner:» in view, set apart, while the rest of its message folds.
+		const markedRow = t.locator(`[data-ids~="${marked.id}"]`);
+		const para = markedRow.locator(".acp-for-owner");
+		await expect(para).toHaveCount(1);
+		await expect(para).toBeVisible();
+		// The author's words, prefix included, with a 2-px accent rule.
+		await expect(para).toHaveText("Para @owner: se publica hoy con tu OK.");
+		expect(await para.evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("2px");
+		// Right under the first paragraph, before «Ver detalle».
+		expect(
+			await markedRow
+				.locator(".chat-md")
+				.first()
+				.evaluate((md) =>
+					[...md.children].slice(0, 3).map((c) => c.className.split(" ")[0] || c.tagName),
+				),
+		).toEqual(["acp-fold-head", "acp-for-owner", "acp-link"]);
+		await expect(markedRow.getByText("Detalle del CI.")).toBeHidden();
+		await expect(markedRow.getByText("Más detalle.")).toBeHidden();
+		// Unfolded: it stays where it is, the rest opens under it.
+		const y0 = (await para.boundingBox())!.y;
+		await markedRow.locator(".acp-fold-btn").click();
+		await expect(markedRow.getByText("Detalle del CI.")).toBeVisible();
+		expect(Math.abs((await para.boundingBox())!.y - y0)).toBeLessThanOrEqual(1);
+		await expect(markedRow.locator(".acp-for-owner")).toHaveCount(1);
 		expect(app.errors).toEqual([]);
 	});
 
@@ -1226,9 +1409,10 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			head.evaluate((el) =>
 				Math.round(el.clientHeight / Number.parseFloat(getComputedStyle(el).lineHeight)),
 			);
-		expect(await lines()).toBe(4);
+		// 4 lines on a phone, 6 on a wide screen (#418).
+		expect(await lines()).toBe(app.mobile ? 4 : 6);
 		await longBtn.click();
-		await expect.poll(lines).toBeGreaterThan(4);
+		await expect.poll(lines).toBeGreaterThan(app.mobile ? 4 : 6);
 		// The consult and its nested answer fold, each on its own.
 		const row = t.locator(`[data-ids~="${consult.id}"]`);
 		const ask = row.locator(`[data-fold="b${consult.id}"]`);

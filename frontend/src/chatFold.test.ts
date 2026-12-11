@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { foldBody, foldLabel, setFold } from "./chatFold.js";
+import { foldBody, foldLabel, foldRefs, setFold } from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 
 function body(text: string): HTMLElement {
@@ -103,9 +103,75 @@ describe("foldBody", () => {
 		expect(picture.querySelector(".acp-fold-btn")).toBeNull();
 	});
 
+	it("«Para @owner:» never folds: under the 1st paragraph, in order, in its own words", () => {
+		const box = foldBody(
+			body(
+				"Le pido a @arq la revisión.\n\nDetalle técnico.\n\n**Para @owner:** se publica hoy.\n\nMás detalle.\n\nPara @owner: y mañana otro.",
+			),
+			"b8",
+			false,
+			() => {},
+		);
+		const md = box.querySelector(".chat-md")!;
+		const kids = [...md.children].map((c) =>
+			c.classList.contains("acp-for-owner")
+				? `vos:${c.textContent}`
+				: c.classList.contains("acp-fold-btn")
+					? "control"
+					: c.textContent,
+		);
+		expect(kids).toEqual([
+			"Le pido a @arq la revisión.",
+			"vos:Para @owner: se publica hoy.",
+			"vos:Para @owner: y mañana otro.",
+			"control",
+			"Detalle técnico.",
+			"Más detalle.",
+		]);
+		expect(box.querySelector(".acp-fold-btn")!.textContent).toBe("Ver detalle (2 párrafos) ▾");
+		// The first paragraph marked: its rule, no line cap.
+		const first = foldBody(body("Para @owner: va hoy.\n\nDetalle."), "b10", false, () => {});
+		const head = first.querySelector(".chat-md > :first-child")!;
+		expect(head.classList.contains("acp-for-owner")).toBe(true);
+		expect(head.classList.contains("acp-fold-head")).toBe(false);
+		// Only at the start: a mention in the middle is not a mark.
+		const mid = foldBody(
+			body("Uno.\n\nLe dije Para @owner: algo.\n\nTres."),
+			"b9",
+			false,
+			() => {},
+		);
+		expect(mid.querySelector(".acp-for-owner")).toBeNull();
+	});
+
 	it("starts open when asked (a link or a search led to it)", () => {
 		const box = foldBody(body(LONG), "b3", true, () => {});
 		expect(box.classList.contains("is-folded")).toBe(false);
 		expect(box.querySelector<HTMLElement>(".acp-fold-rest")!.hidden).toBe(false);
+	});
+});
+
+describe("foldRefs", () => {
+	const known = new Set([21, 406, 1083]);
+	const refs = (t: string) => foldRefs(t, (n) => known.has(n));
+
+	it("a #N the board has is a task; named as a PR, it is GitHub's even if the board has it", () => {
+		expect(refs("Mergeé el PR #1083 (tarea #21); sigo con #406. Otra vez #21.")).toEqual([
+			{ kind: "num", n: 1083, url: null },
+			{ kind: "task", n: 21 },
+			{ kind: "task", n: 406 },
+		]);
+	});
+
+	it("any other number is GitHub's, never called PR; a URL keeps its link", () => {
+		expect(refs("Ver #1155, pull request #13 y https://github.com/o/r/issues/1067")).toEqual([
+			{ kind: "num", n: 1155, url: null },
+			{ kind: "num", n: 13, url: null },
+			{ kind: "num", n: 1067, url: "https://github.com/o/r/issues/1067" },
+		]);
+	});
+
+	it("no paths, anchors, entities or commits", () => {
+		expect(refs("Ver docs/API.md#12, &#35; y commit b93e7862.")).toEqual([]);
 	});
 });
