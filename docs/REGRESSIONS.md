@@ -455,17 +455,22 @@ Lo valida @designer (S7, #332); acá queda el inventario para que el conjunto es
 
 ## Conjunto esencial pre-release
 
-**Propuesta (S11.2, #349): falta medir los tiempos y acordarla con @architect.** Objetivo: correr
-en menos de 30 minutos antes de cada release, lo más automatizado posible. Son las filas
-marcadas con ★, agrupadas por cómo se corren:
+**S11.2 (#349): tiempos medidos el 2026-12-11; falta acordar el conjunto con @architect.** Objetivo:
+menos de 30 minutos antes de cada release. Son las filas marcadas con ★, agrupadas por cómo se corren.
+**Docker real** indica que el bloque no corre en el CI ni en un contenedor de agente: necesita el
+laboratorio de VM100 (Claude A) o la máquina del owner.
 
-| Bloque | Qué | Cómo | Tiempo | Estado |
-| --- | --- | --- | --- | --- |
-| A · CI del commit candidato | Backend, Frontend, e2e (3 proyectos), ops; Session Image si cambió la imagen | CI de GitHub sobre **ese** SHA (un CI cancelado por concurrencia no cuenta, #1067 OPS-LOG) | ~15 min en paralelo (a medir) | automatizado |
-| B · Laboratorio con Docker real | 3.x, 4.x, 5.x, 6.x, 8.15, 20.03, 20.04, 20.14 | `lab-st.sh up` + `acp-acceptance.mjs` con `RESTART_CMD` + `tasks-acceptance.mjs` | a medir | script manual; falta un único comando |
-| C · Terminal real | 1.01, 1.05, 1.06, 1.07, 1.13 | — | — | **sin automatizar**: solo e2e con mock y smokes de tmux |
-| D · Datos | 19.01, 19.02, 19.05, 19.06, 20.12 | `db:migrate-check` + `acp:invariants` sobre el último backup | ~3 min | manual (OPS-REQUEST a A) |
-| E · Después del deploy | 19.08, 19.11 | kit `verify` + `step acceptance`; abrir la app en escritorio y teléfono | ~5 min | kit automatizado; teléfono manual |
+| Bloque | Qué | Cómo | Docker real | Tiempo medido | Estado |
+| --- | --- | --- | --- | --- | --- |
+| A · CI del commit candidato | Backend, Frontend, e2e (3 proyectos), ops; Session Image si cambió la imagen | CI de GitHub sobre **ese** SHA (un CI cancelado por concurrencia no cuenta, #1067 OPS-LOG) | no | **13 min 9 s** de reloj (main `818a2c39`, run 48648555282): e2e 13 min 9 s, Backend 4 min 11 s, Frontend 53 s, imagen 1 min 7 s, ops 1 min 3 s | automatizado |
+| B · Laboratorio con Docker real | 3.x, 4.x, 5.x, 6.x, 8.15, 20.03, 20.04, 20.14 | `lab-st.sh up` + `acp-acceptance.mjs` con `RESTART_CMD` + `tasks-acceptance.mjs` | **sí** | sin medir: falta el comando único (#352) para cronometrarlo | script manual |
+| C · Terminal real | 1.01, 1.05, 1.06, 1.07, 1.13 | — | **sí** | — | **sin automatizar** (#351): solo e2e con mock y smokes de tmux |
+| D · Datos | 19.01, 19.02, 19.05, 19.06, 20.12 | restore aislado del último backup + `db:migrate` + `f3-fp` + `acp:invariants` | **sí** (VM100) | **≈ 11 min**: el restore sola son 580–587 s (E55-R1, E55-M1); migrar 0,5 s; invariantes y comparación, segundos | manual (OPS-REQUEST a A); corre en paralelo con A |
+| E · Después del deploy | 19.08, 19.11 | kit `verify` + `step acceptance`; abrir la app en escritorio y teléfono | producción | sin medir por separado: en R38 y R39 la cadena terminó antes de la primera consulta (< 16 min después del deploy); los tiempos por paso están en el LOG del kit (A) | kit automatizado; teléfono manual |
+
+**Total hoy:** A y D en paralelo (≈ 13 min) + E (< 16 min). Con B y C sin automatizar no se puede
+cumplir el objetivo de 30 min de punta a punta. Con #352 y #351, el camino crítico sería
+máx(A, B, D) + E.
 
 **Falta automatizar** (pedido a @developer como tareas de S6, #274; ver el tablero):
 
