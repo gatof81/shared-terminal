@@ -360,7 +360,10 @@ test.describe("task detail", () => {
 					result_text: `respuesta ${i}`,
 					project_id: HZ,
 					conversation_id: CONV_IDS.backend,
+					// Delegations of a message of the person's not loaded: read
+					// whole, never in a run between agents (#442).
 					depth: 1,
+					root_id: 99_999,
 					created_at: at(700 + i),
 					finished_at: at(700 + i),
 					task_id: i % 2 ? 22 : 24,
