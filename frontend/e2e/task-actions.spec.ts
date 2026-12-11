@@ -167,6 +167,8 @@ test.describe("task actions", () => {
 		await expect(page.locator(".tb-decl")).toContainText("Por hacer");
 		await why.getByRole("button", { name: "Quitar la dependencia de #21" }).click();
 		await expect(why).toContainText("Ya no depende de nada abierto");
+		// The focus does not fall to <body> with the removed row: «Terminar» has it.
+		await expect(ask.getByRole("button", { name: "Terminar" })).toBeFocused();
 		await ask.getByRole("button", { name: "Terminar" }).click();
 		await expect(page.locator(".tb-decl")).toContainText("Terminado");
 		// Refused, the dependency removed, then done with the version the removal left.

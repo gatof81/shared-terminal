@@ -521,9 +521,8 @@ export function openClose(t: AcpTask): void {
 					return true;
 				}
 				if (e.code === "open-dependencies") {
-					showDeps(open, t, (e.body?.dependencies as OpenChild[] | undefined) ?? [], () =>
-						c.close(),
-					);
+					const deps = (e.body?.dependencies as OpenChild[] | undefined) ?? [];
+					showDeps(open, t, deps, () => c.close(), c.ok);
 					return true;
 				}
 				if (e.status === 404 || e.code === "self-duplicate") {
@@ -545,9 +544,17 @@ type OpenChild = { id: number; type: TaskType; title: string; status: AcpTask["s
  * «No se puede dar por hecha: depende de …» (#396): each open dependency with
  * «Quitar dependencia» (when it no longer applies); the other way out is «No se hace».
  */
-function showDeps(box: HTMLElement, t: AcpTask, deps: OpenChild[], leave: () => void): void {
+function showDeps(
+	box: HTMLElement,
+	t: AcpTask,
+	deps: OpenChild[],
+	leave: () => void,
+	finish: HTMLElement,
+): void {
 	const ul = el("ul", "tb-children");
+	// Announced when it changes: «Ya no depende de nada abierto…» after the last removal.
 	const head = el("strong");
+	head.setAttribute("aria-live", "polite");
 	const left = () => ul.childElementCount;
 	const say = () => {
 		head.textContent = left()
@@ -555,7 +562,7 @@ function showDeps(box: HTMLElement, t: AcpTask, deps: OpenChild[], leave: () => 
 			: "Ya no depende de nada abierto: podés terminarla";
 	};
 	for (const d of deps) {
-		const li = el("li", "tb-child");
+		const li = el("li", "tb-child tb-dep");
 		const main = el("span", "tb-child-main");
 		const link = taskLink(t.projectId, d.id, `#${d.id} ${d.title}`);
 		link.addEventListener("click", () => leave());
@@ -563,8 +570,12 @@ function showDeps(box: HTMLElement, t: AcpTask, deps: OpenChild[], leave: () => 
 		const drop = button("Quitar dependencia", "tb-link", async () => {
 			drop.disabled = true;
 			if (await unlinkRelation(boardNow(t.projectId)?.tasks.get(t.id) ?? t, "dep", d.id)) {
+				// The focused button leaves with its row: focus the next removal, else «Terminar».
+				const near = li.nextElementSibling ?? li.previousElementSibling;
+				const next = near?.querySelector<HTMLElement>("button") ?? finish;
 				li.remove();
 				say();
+				next.focus();
 			} else drop.disabled = false;
 		});
 		drop.setAttribute("aria-label", `Quitar la dependencia de #${d.id}`);
