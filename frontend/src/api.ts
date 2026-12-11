@@ -2652,6 +2652,10 @@ export interface ExternalWait {
 	outcomeAt: string | null;
 	failed: number | null;
 	total: number | null;
+	/** «checks» (#399): passed apart from skipped and neutral; absent / null on an older result. */
+	passed?: number | null;
+	skipped?: number | null;
+	neutral?: number | null;
 	result: unknown;
 	/** null on a closed one: still to deliver (5C); `stopped`: closed while the server was stopped. */
 	delivery: "suppressed" | "stopped" | "held" | "delivered" | null;

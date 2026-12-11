@@ -34,6 +34,7 @@
  * spec (P4): field names there are the ones here.
  */
 
+import { createHash } from "node:crypto";
 import { dbQuery } from "../db.js";
 import { logger } from "../logger.js";
 import {
@@ -41,6 +42,7 @@ import {
 	type AgentRow,
 	ClientIdConflictError,
 	type MessageRow,
+	sessionKey,
 	WaitRefusedError,
 } from "./agents.js";
 import { ProjectSecrets } from "./projectSecrets.js";
@@ -273,6 +275,8 @@ export function waitView(w: WaitRow) {
 					? result.failed.length
 					: null,
 		total: typeof result?.total === "number" ? result.total : null,
+		// #399: «pasaron» apart from skipped and neutral (null = a result without the counts).
+		...checkCounts(result),
 		result,
 		delivery: w.delivery,
 		deliveryNote: w.delivery_note,
@@ -321,10 +325,14 @@ export type WaitScope =
 	| { sessionId: string };
 
 function openWaitsQuery(s: WaitScope): [string, unknown[]] {
-	const base = "SELECT id FROM external_waits";
+	const base = "SELECT id, state, delivery FROM external_waits";
+	// A project's: its open waits, and the met ones still to send — a repo
+	// change suppresses those too (v50, #303).
 	if ("projectId" in s)
 		return [
-			`${base} INDEXED BY idx_external_waits_open WHERE project_id = ? AND state = 'open'`,
+			`${base} INDEXED BY idx_external_waits_open WHERE project_id = ?1 AND state = 'open'
+			 UNION ${base} INDEXED BY idx_external_waits_undelivered
+				WHERE delivery IS NULL AND state IN ('met', 'expired') AND project_id = ?1`,
 			[s.projectId],
 		];
 	if ("taskId" in s)
@@ -371,15 +379,25 @@ export async function closingWaits<T>(
 ): Promise<T> {
 	if (!acp) return write();
 	const [sql, params] = openWaitsQuery(scope);
-	const ids = (await dbQuery<{ id: number }>(sql, params)).results.map((r) => r.id);
+	const before = new Map(
+		(
+			await dbQuery<{ id: number; state: string; delivery: string | null }>(sql, params)
+		).results.map((r) => [r.id, `${r.state}/${r.delivery}`]),
+	);
 	const out = await write();
-	if (ids.length) {
+	if (before.size) {
+		const ids = [...before.keys()];
 		await dbQuery<WaitRow>(
-			`SELECT * FROM external_waits WHERE id IN (${ids.map(() => "?").join(", ")}) AND state != 'open'`,
+			`SELECT * FROM external_waits WHERE id IN (${ids.map(() => "?").join(", ")})`,
 			ids,
 		).then(
 			(r) => {
-				for (const w of r.results) publishWait(acp, w);
+				// What the write changed: an open wait it closed or settled (the
+				// access diagnosis meets one as not-found, #335), a met one it
+				// suppressed (a repo change, v50). A met one still to send that it
+				// did not touch says nothing (#303).
+				for (const w of r.results)
+					if (before.get(w.id) !== `${w.state}/${w.delivery}`) publishWait(acp, w);
 			},
 			(err: Error) => logger.warn(`[waits] frames for closed waits failed: ${err.message}`),
 		);
@@ -1209,10 +1227,17 @@ export function evaluateChecks(
 	// that registers late — Cloudflare Pages — looks like one that does not
 	// exist): the same terminal result must be read twice on the same head.
 	if (!req.length) {
-		const settling = checks
-			.map((c) => `${c.name}=${c.conclusion}`)
-			.sort()
-			.join("\n");
+		// A digest, not the list: `observed` is stored on every read, and a head
+		// with hundreds of checks would grow it without bound (#303). It is only
+		// ever compared for equality.
+		const settling = createHash("sha256")
+			.update(
+				checks
+					.map((c) => `${c.name}=${c.conclusion}`)
+					.sort()
+					.join("\n"),
+			)
+			.digest("hex");
 		const before = (prev.observed as { settling?: unknown } | null)?.settling;
 		if (prev.head !== pr.head || before !== settling)
 			return { done: false, head: pr.head, observed: { ...observed, settling } };
@@ -1221,6 +1246,16 @@ export function evaluateChecks(
 	const notStarted = checks.filter(
 		(_, i) => ctxState(pr.contexts[i] as CheckContext) === "not-started",
 	);
+	// What «passed» says (#399): a skipped or neutral check does not fail the
+	// wait, but it is not «passed» either (a skipped review is not a review).
+	const conclusionOf = (c: CheckContext) => (c.isStatus ? c.status : (c.conclusion ?? ""));
+	const skippedCount = pr.contexts.filter(
+		(c) => !c.isStatus && conclusionOf(c) === "SKIPPED",
+	).length;
+	const neutralCount = pr.contexts.filter(
+		(c) => !c.isStatus && conclusionOf(c) === "NEUTRAL",
+	).length;
+	const passedCount = pr.contexts.filter((c) => conclusionOf(c) === "SUCCESS").length;
 	return {
 		done: true,
 		head: pr.head,
@@ -1231,11 +1266,43 @@ export function evaluateChecks(
 			required: req.length,
 			total: checks.length,
 			failedCount: failed.length,
+			passedCount,
+			skippedCount,
+			neutralCount,
 			failed: failed.slice(0, CHECKS_MAX),
 			notStarted: notStarted.slice(0, CHECKS_MAX),
 			checks: checks.slice(0, CHECKS_MAX),
 		},
 	};
+}
+
+/**
+ * «pasaron (5 de 5)», or with skipped / neutral checks apart (#399):
+ * «pasaron 2 · salteados 3 (de 5)». A result written before the counts
+ * existed says what it said then.
+ */
+/** The passed / skipped / neutral counts of a «checks» result for the UI (#399); null each when absent. */
+export function checkCounts(res: unknown): {
+	passed: number | null;
+	skipped: number | null;
+	neutral: number | null;
+} {
+	const r = (res ?? {}) as Record<string, unknown>;
+	const n = (k: string) => (typeof r[k] === "number" ? (r[k] as number) : null);
+	return { passed: n("passedCount"), skipped: n("skippedCount"), neutral: n("neutralCount") };
+}
+
+export function checksPassedText(res: Record<string, unknown>): string {
+	const total = Number(res.total ?? 0);
+	const n = (k: string) => (typeof res[k] === "number" ? (res[k] as number) : null);
+	const passed = n("passedCount");
+	const skipped = n("skippedCount") ?? 0;
+	const neutral = n("neutralCount") ?? 0;
+	if (passed === null || (!skipped && !neutral)) return `pasaron (${total} de ${total})`;
+	const parts = [`pasaron ${passed}`];
+	if (skipped) parts.push(`salteados ${skipped}`);
+	if (neutral) parts.push(`${neutral === 1 ? "neutral" : "neutrales"} ${neutral}`);
+	return `${parts.join(" · ")} (de ${total})`;
 }
 
 export function evaluateMerged(pr: PrState): Evaluation {
@@ -2326,7 +2393,12 @@ export class WaitReader {
 				"loop",
 				`${LOOP_FAILURES} resultados fallidos seguidos entregados a @${w.agent}: este no se entregó`,
 			);
-		const clientId = `wait:${w.task_id ?? "-"}:${w.kind}:${w.ref}:${w.outcome_sha ?? "-"}:${w.outcome}`;
+		// Once per task the same result (ref, sha, outcome); with no task, once per
+		// session key — two topics of the agent waiting on the same PR are two
+		// conversations that each asked, not one task told twice (#303).
+		const scope =
+			w.task_id ?? `-:${sessionKey({ context: w.context, conversation_id: w.conversation_id })}`;
+		const clientId = `wait:${scope}:${w.kind}:${w.ref}:${w.outcome_sha ?? "-"}:${w.outcome}`;
 		try {
 			const { message, replayed } = await this.acp.send({
 				ownerUserId: w.owner_user_id,
@@ -2523,12 +2595,17 @@ export function waitSummary(
 		id: w.id,
 		kind: w.kind,
 		ref: w.ref,
+		// The repo's web address the links were checked against: the UI shows a
+		// link only under it (#303).
+		repoUrl: base ? base.slice(0, -1) : null,
 		outcome: w.outcome,
 		outcomeSha: w.outcome_sha,
 		// The UI tells «no se puede leer» from «no existe» by it (#335), never from the text.
 		...(res.error === "access-unavailable" ? { error: "access-unavailable" } : {}),
 		failed: typeof res.failedCount === "number" ? res.failedCount : null,
 		total: typeof res.total === "number" ? res.total : null,
+		// Only when the result has them: an older or non-checks result keeps its shape.
+		...(w.outcome === "success" && typeof res.passedCount === "number" ? checkCounts(res) : {}),
 		result: Array.isArray(list)
 			? (list.slice(0, CHECKS_MAX) as Array<Record<string, unknown>>).map((c) => ({
 					name: externalText(c.name),
@@ -2631,7 +2708,7 @@ export function deliveryText(
 				if (w.kind === "pr-checks")
 					return res.via === "actions" && !total
 						? "pasaron (según el estado agregado de GitHub: ninguno visible con este token)"
-						: `pasaron (${total} de ${total})`;
+						: checksPassedText(res);
 				if (w.kind === "pr-merged") return `mergeado (commit ${short(res.mergeCommit)})`;
 				if (w.kind === "deploy")
 					return typeof res.environment === "string"
@@ -2648,6 +2725,15 @@ export function deliveryText(
 		`Resultado: ${result}`,
 	);
 	if (w.outcome_sha && w.kind !== "deploy") lines.push(`Commit: ${short(w.outcome_sha)}`);
+	// Where a deploy's answer came from (#399), as checks say theirs.
+	if (w.kind === "deploy") {
+		if (typeof res.environment === "string")
+			lines.push(
+				`Fuente: GitHub Deployments, environment ${JSON.stringify(externalText(res.environment))}`,
+			);
+		else if (typeof res.running === "string" && res.running)
+			lines.push(`Fuente: este servidor (build ${short(res.running)})`);
+	}
 	// Never the partial as complete (#263): where the result came from.
 	if (w.kind === "pr-checks" && res.via === "actions") {
 		const hidden = Number(res.hidden ?? 0);

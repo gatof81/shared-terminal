@@ -127,6 +127,10 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
     never what it points at; the project's are changed in the repo).
 - `PROTOCOL` carries only the short classification rule (direct / goal with tasks / plan with one
   initial approval of the scope; the person's explicit instructions win); the procedure is the skill.
+  It also carries three habits (#279): every message opens with a plain line for the person (the
+  chat shows that paragraph and folds the rest); a turn that ends waiting on GitHub declares it with
+  `st wait` in that same work; and each work/conversation is a separate session, so the real state
+  of a PR or task is checked (`gh pr view`, `st task show`) before asking about it or fixing it.
 
 ## 3. Messages
 
@@ -821,7 +825,10 @@ the token's identity.
 - **Close**: `status: "done"` with `resolution` `done` (default) | `wontdo` | `duplicate` (with
   `duplicateOf`: the `duplicates` link is written by trigger in the same statement). Never with a
   descendant open — 409 `open-children` with the list (≤ 50, shallowest first) —, a bug under a task
-  included. Reopening clears the resolution; nothing open is created, reopened or moved under a
+  included. Closed as `done` (not `wontdo`/`duplicate`: discarding claims no work was done), never with
+  a `dep` still open — 409 `open-dependencies` with the list (#396); the ways out are removing the
+  link or discarding it. Both are checked in the closing statement itself, not read before it
+  (`relates`/`duplicates` never hold a close). Reopening clears the resolution; nothing open is created, reopened or moved under a
   `done` parent (409 `parent-done`); an archived epic is unarchived before reopening (409 `archived`).
 - **Type**: allowed if the parent's rank stays greater and every child's smaller (409 `hierarchy`
   with `reason` `parent` | `children` and what prevents it); an epic only without a parent.
@@ -1065,7 +1072,8 @@ only in an `active` project with the server not stopped (5C, below).
 - **States:** `open` → `met` (`outcome` success | failure | closed | not-found | not-started) | `expired` (`outcome` timeout) |
   `cancelled` (`reason` task-done, work-closed, project-archived, repo-changed, agent-left-project,
   agent-deleted, cancelled-by-agent, cancelled-by-owner, deploy-source-changed, deploy-not-configured — the triggers cancel in the statement that
-  closes the task, work or project, changes the repo or moves/deletes the agent). `delivery`: see
+  closes the task, work or project, changes the repo or moves/deletes the agent; a repo change also
+  marks `suppressed` a met wait whose result was not sent yet — it names the old repo, v50 #303). `delivery`: see
   Delivery below; `reviewed_at` is «Dar por vista» on a held result.
 - **Reader** (`WaitReader`, every `ACP_WAIT_POLL_MS`, 60 s): expires waits past `ACP_WAIT_TTL_MS`
   (24 h; every mode, no read); then each live project not `off` with open waits, serially: PRs by one
@@ -1084,6 +1092,8 @@ only in an `active` project with the server not stopped (5C, below).
   the image by the deploy, `GET /api/version` → `{sha}`) equals it, or `compare/<sha>...<build>` is
   `identical`/`ahead`. Read once per process per wait (a deploy restarts the backend); without
   `ST_BUILD_SHA` it stays open until it expires; expired, `outcome_json.running` is this build.
+  The delivery says where the answer came from (#399): «Fuente: este servidor (build <sha corto>)» or
+  «Fuente: GitHub Deployments, environment "<env>"».
   **source `github`:** met `success` when the LATEST deployment of `deploy_env` whose latest status is
   `success` (newest first, at most 10 looked at; `deployments/<id>/statuses?per_page=1`) is that commit
   or a descendant (`compare/<sha>...<deployed>` `identical` | `ahead`; a rollback answers `behind`, so
@@ -1096,8 +1106,10 @@ only in an `active` project with the server not stopped (5C, below).
   CURRENT head AND nothing on the head (check or status) is pending — a non-required e2e still running
   keeps it open. An empty rollup never counts as done; with no required checks at all (an unprotected
   base, every `integration/*`) the same terminal result must be read twice on the same head (a check
-  that registers late looks like one that does not exist). `success` only when nothing failed,
-  required or not; else `failure` with the list (name, required, conclusion, url). A PR or run that
+  that registers late looks like one that does not exist; `observed.settling` keeps a sha256 of it, #303). `success` only when nothing failed,
+  required or not (a skipped or neutral check is not a failure; but it is not «passed» either: the
+  result keeps `passedCount`/`skippedCount`/`neutralCount`, `GET /waits`, `wait_json` carry
+  `passed`/`skipped`/`neutral`, and the headline says «pasaron 2 · salteados 3 (de 5)» — #399); else `failure` with the list (name, required, conclusion, url). A PR or run that
   does not exist ends `not-found` (a mistyped number, never «the checks failed»). A PR closed unmerged ⇒ `closed`. `declared_sha` is the head first
   read; a new head is recorded (`head-changed`, with the old head's last evaluation) and the wait
   follows it. **merged:** `success` with the merge commit, or `closed`. **run:** completed ⇒
@@ -1116,11 +1128,11 @@ only in an `active` project with the server not stopped (5C, below).
   the server delivers nothing that closed meanwhile (no avalanche). The reader's delivery pass (every round,
   `deliverPending`) sends each one ONCE: `AcpAgents.send` from `system` to the wait's agent, depth 0,
   root = the declaration's, in the wait's work/conversation and task, `wait_id` and `wait_json`
-  (`{id, kind, ref, outcome, outcomeSha, failed, total, result: [{name, conclusion, url|null}]}` — the
-  UI's variant, never read from the text) on the message,
-  `clientId = wait:<task|->:<kind>:<ref>:<outcome_sha|->:<outcome>` — a retry after a lost answer gets
-  the same message (`replayed`); the same (ref, sha, outcome) declared again for the same task is
-  `suppressed` («ya se entregó»). The INSERT itself checks: project live and `active`, server not
+  (`{id, kind, ref, repoUrl, outcome, outcomeSha, failed, total, result: [{name, conclusion, url|null}]}` —
+  the UI's variant, never read from the text; the UI links a check only under `repoUrl`, #303) on the message,
+  `clientId = wait:<task|-:<session key>>:<kind>:<ref>:<outcome_sha|->:<outcome>` — a retry after a lost
+  answer gets the same message (`replayed`); the same (ref, sha, outcome) declared again for the same task
+  — or, with no task, from the same session (#303) — is `suppressed` («ya se entregó»). The INSERT itself checks: project live and `active`, server not
   stopped, the recipient an agent of the project with a session not terminated, its work `active`, its
   task not done, and the task's and goal's budget (a delivery spends one request of each, counted by
   `trg_task_request_counted`) — or, outside any task, its chain's (`ACP_MAX_CHAIN` under the
@@ -1310,7 +1322,7 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   absences) and verifies each file's sha256 against its name (docs/DEPLOYMENT.md → Backup & restore).
 - `st share <file> [--alt "text"]` prints the reference to write in the answer — `![text](shared:<id>)`
   for an image, `[name](shared:<id>)` otherwise; `st shared get <id> [dir]` downloads one (default
-  `/tmp/st-shared/<id>/`). The protocol text says so. Logs name a shared file by id and name only.
+  `/tmp/st-shared/<id>/`; a download there older than a week is removed by the next one). The protocol text says so. Logs name a shared file by id and name only.
 
 ## 5. Agent ↔ agent: the `st` CLI
 
@@ -1437,7 +1449,7 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
   has, so the log's `prompt` line carries the message's `created_at`: a log whose last one names another
   is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`. A log
   with a line that does not parse is `uncertain`: the line is never skipped.
-- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container; backend lines prefixed `[acp]`.
+- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container (a runner that starts with its log past 16 MiB keeps one previous copy, `.1`); backend lines prefixed `[acp]`. Per-message event logs (`workspace/.st/acp/log/m-<id>.ndjson`) untouched for 30 days are removed by slot 1 at start, except a message still `running` in any slot (its log decides how an interruption is judged).
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.

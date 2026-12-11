@@ -1465,6 +1465,36 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of DEPLOY_SOURCE_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #303: a repo changed after a wait met but before its result was sent
+		// would deliver it with links built from the NEW repo — see EXTERNAL_WAITS_V50_DDL.
+		version: 50,
+		description: "ACP: a repo change also suppresses met waits not yet delivered",
+		apply: async () => {
+			for (const sql of EXTERNAL_WAITS_V50_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v50 (#303). The repo-changed trigger cancelled only `open` waits. A wait
+ * already met whose result is still to send (`delivery` NULL: the delivery
+ * pass runs after the reading pass, and retries a refused send next round)
+ * names a PR or run of the OLD repo, and its message would be built with the
+ * new repo's links. Now the same statement suppresses those too, with a note.
+ */
+const EXTERNAL_WAITS_V50_DDL = [
+	"DROP TRIGGER IF EXISTS trg_external_waits_repo_changed",
+	`CREATE TRIGGER trg_external_waits_repo_changed
+	AFTER UPDATE OF repo ON projects
+	WHEN NEW.repo IS NOT OLD.repo
+	BEGIN
+		UPDATE external_waits SET state = 'cancelled', reason = 'repo-changed', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE project_id = NEW.project_id AND state = 'open';
+		UPDATE external_waits SET delivery = 'suppressed',
+			delivery_note = 'cambió el repositorio del proyecto antes de entregarse: no se entrega'
+		WHERE project_id = NEW.project_id AND state IN ('met', 'expired') AND delivery IS NULL;
+	END`,
 ];
 
 /**

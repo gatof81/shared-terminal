@@ -35,6 +35,36 @@ const project = (
 		read: { state: "ok", reason: null, since: null, lastReadAt: null, ...read },
 	}) as ProjectAutomation;
 
+describe("«pasaron» apart from skipped and neutral (#399)", () => {
+	it("never counts a skipped or neutral check as passed; an older result says «pasaron»", () => {
+		const ok = (o: Partial<ExternalWait>) =>
+			waitOutcome(wait(1, { state: "met", outcome: "success", ...o }));
+		expect(ok({ total: 5, passed: 2, skipped: 3, neutral: 0 })).toBe(
+			"pasaron 2 · salteados 3 (de 5)",
+		);
+		expect(ok({ total: 6, passed: 2, skipped: 3, neutral: 1 })).toBe(
+			"pasaron 2 · salteados 3 · neutral 1 (de 6)",
+		);
+		expect(ok({ total: 5, passed: 5, skipped: 0, neutral: 0 })).toBe("pasaron");
+		expect(ok({ total: 5 })).toBe("pasaron");
+		const d = deliveredWait({
+			from_id: "system",
+			wait_json: JSON.stringify({
+				id: 1,
+				kind: "pr-checks",
+				ref: "9",
+				outcome: "success",
+				total: 5,
+				passed: 2,
+				skipped: 3,
+				neutral: 0,
+				result: [],
+			}),
+		});
+		expect(d && waitOutcome(d)).toBe("pasaron 2 · salteados 3 (de 5)");
+	});
+});
+
 describe("closed by the access diagnosis (#335)", () => {
 	it("a not-found with error access-unavailable: its own words, never «no existe»", () => {
 		const w = wait(1, {
@@ -378,6 +408,7 @@ describe("5C: delivery, held results and the delivered note", () => {
 			id: 7,
 			kind: "pr-checks",
 			ref: "412",
+			repoUrl: "https://github.com/o/r",
 			outcome: "failure",
 			outcomeSha: SHA,
 			failed: 2,
@@ -385,10 +416,26 @@ describe("5C: delivery, held results and the delivered note", () => {
 			result: [
 				{ name: "e2e", conclusion: "failure", url: "https://github.com/o/r/runs/1" },
 				{ name: "lint", conclusion: "failure", url: "javascript:alert(1)" },
+				// Another repo, or one whose name only starts like it: no link (#303).
+				{ name: "otro", conclusion: "failure", url: "https://github.com/x/y/runs/2" },
+				{ name: "prefijo", conclusion: "failure", url: "https://github.com/o/r-evil/runs/3" },
 			],
 		});
 		const d = deliveredWait({ from_id: "system", wait_json: json });
-		expect(d?.result.map((c) => c.url)).toEqual(["https://github.com/o/r/runs/1", null]);
+		expect(d?.result.map((c) => c.url)).toEqual([
+			"https://github.com/o/r/runs/1",
+			null,
+			null,
+			null,
+		]);
+		// No repo said (a result of before): no link at all.
+		const old = JSON.parse(json);
+		delete old.repoUrl;
+		expect(
+			deliveredWait({ from_id: "system", wait_json: JSON.stringify(old) })?.result.every(
+				(c) => c.url === null,
+			),
+		).toBe(true);
 		expect(deliveredWait({ from_id: "developer", wait_json: json })).toBeNull();
 		expect(deliveredWait({ from_id: "system", wait_json: "{not json" })).toBeNull();
 		expect(deliveredWait({ from_id: "system", wait_json: null })).toBeNull();

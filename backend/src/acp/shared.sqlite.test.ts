@@ -487,6 +487,34 @@ describe("the real st CLI", () => {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
 	});
+	it("st shared get to its default place drops downloads older than a week (#379)", async () => {
+		await running("developer", "p-1");
+		const dir = mkdtempSync(path.join(os.tmpdir(), "st-share-cli-"));
+		const base = "/tmp/st-shared";
+		const oldOne = path.join(base, `zz-test-old-${process.pid}`);
+		const newOne = path.join(base, `zz-test-new-${process.pid}`);
+		let got = "";
+		try {
+			await fs.writeFile(path.join(dir, "nota.md"), "hola");
+			const s = await st("developer", "share", path.join(dir, "nota.md"));
+			const id = /compartido #(\d+)/.exec(s.out)?.[1];
+			await fs.mkdir(oldOne, { recursive: true });
+			await fs.mkdir(newOne, { recursive: true });
+			const weekAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+			await fs.utimes(oldOne, weekAgo, weekAgo);
+			const g = await st("qa", "shared", "get", String(id));
+			expect(g.code, g.err).toBe(0);
+			got = g.out.trim();
+			expect(await fs.readFile(got, "utf8")).toBe("hola");
+			await expect(fs.stat(oldOne)).rejects.toThrow();
+			expect((await fs.stat(newOne)).isDirectory()).toBe(true);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+			await fs.rm(oldOne, { recursive: true, force: true });
+			await fs.rm(newOne, { recursive: true, force: true });
+			if (got) await fs.rm(path.dirname(got), { recursive: true, force: true });
+		}
+	});
 });
 
 describe("limits and plans", () => {

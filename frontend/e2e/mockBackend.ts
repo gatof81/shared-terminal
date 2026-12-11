@@ -1385,6 +1385,7 @@ export class MockBackend {
 				id: w.id,
 				kind: w.kind,
 				ref: w.ref,
+				repoUrl: "https://github.com/gatof81/shared-terminal",
 				outcome: w.outcome,
 				outcomeSha: w.outcomeSha,
 				failed: 12,
