@@ -1363,6 +1363,35 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 				return [c.borderLeftWidth, c.borderLeftColor, c.backgroundColor];
 			}),
 		).toEqual(["3px", "rgb(88, 166, 255)", "rgba(88, 166, 255, 0.12)"]);
+		// The card's own edge carries the stripe too (#442), the same box: only
+		// the colour of its 3-px rule changes; nothing else of the card does.
+		const card = markedRow.locator(".acp-bubble").first();
+		await expect(card).toHaveClass(/acp-between/);
+		const edge = () =>
+			card.evaluate((e) => {
+				const c = getComputedStyle(e);
+				return {
+					w: c.borderLeftWidth,
+					color: c.borderLeftColor,
+					bg: c.backgroundColor,
+					h: e.getBoundingClientRect().height,
+				};
+			});
+		const on = await edge();
+		expect([on.w, on.color, on.bg]).toEqual(["3px", "rgb(88, 166, 255)", "rgba(0, 0, 0, 0)"]);
+		await card.evaluate((e) => e.classList.remove("acp-between"));
+		const off = await edge();
+		await card.evaluate((e) => e.classList.add("acp-between"));
+		expect(off.color).not.toBe(on.color);
+		expect(Math.abs(off.h - on.h)).toBeLessThanOrEqual(1);
+		// A card between agents without «Para @owner:» keeps its soft rule.
+		const plain = t
+			.locator(".acp-between")
+			.filter({ hasNot: page.locator(".acp-for-owner") })
+			.first();
+		expect(await plain.evaluate((e) => getComputedStyle(e).borderLeftColor)).not.toBe(
+			"rgb(88, 166, 255)",
+		);
 		// Right under the first paragraph, before «Ver detalle».
 		expect(
 			await markedRow
