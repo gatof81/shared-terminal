@@ -213,6 +213,23 @@ Unlike `writeEnvFile` this is not opt-in — persistence is the point of
 the feature, and the alternative (state evaporating on every recreate)
 was a standing bug, not a privacy control anyone relied on.
 
+## Backups carry the tools' credentials
+
+`npm run backup` writes one tarball per session with the workspace **as it is on
+disk**, and the uploads with it. That includes everything listed in the section
+above: the agent's tool credentials (the Claude login in
+`.st/claude-state/.credentials.json`, `gh` and the repo token, SSH keys), the
+conversation transcripts and any `.env` that `writeEnvFile` wrote, all in the
+clear. Only the database's `secret`-typed values and project secrets are
+ciphertext (`SECRETS_ENCRYPTION_KEY`).
+
+So **the backup destination needs the same care as the host**: who can read
+`<WORKSPACE_ROOT>/.backups/` or the NAS copy can use those credentials. This is
+an accepted risk — the owner's decision of 2026-12-11 (Etapa 5.5, #1067) — rather
+than stripping or encrypting them in the backup, which would make a restored
+session lose its logins. Revoking a credential at its provider is the only way to
+make an old backup's copy useless.
+
 ## Retired conversation capture data at rest
 
 Conversation capture was removed, but its data was not deleted:

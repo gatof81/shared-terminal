@@ -532,8 +532,16 @@ Each device chooses which kinds it receives (`/api/push/preferences`, [API.md �
 ## Backup & restore (#240)
 
 Operator-level, host-shell only (deliberately not API surface — a dump
-carries every credential hash and secret ciphertext). The backup runs inside
-the running backend container; the restore replaces the database file, so it
+carries every credential hash and secret ciphertext).
+
+> **The workspace tarballs carry the tools' credentials in the clear.** Each one
+> is the session's state as it is on disk — the agent's Claude login, `gh` and
+> repo tokens, SSH keys, transcripts. Keep the backup destination (the
+> `.backups/` dir and the NAS) with the same care as the host. Accepted risk,
+> owner's decision of 2026-12-11; see
+> [SECURITY.md → Backups carry the tools' credentials](./SECURITY.md#backups-carry-the-tools-credentials).
+
+The backup runs inside the running backend container; the restore replaces the database file, so it
 runs in a container of its own **with the backend stopped** (same env:
 `DB_PATH`, `WORKSPACE_ROOT`, `SECRETS_ENCRYPTION_KEY`):
 
