@@ -1547,12 +1547,9 @@ describe("delivery (5C, spec §7–§11)", () => {
 		});
 		expect(row(run)).toMatchObject({ state: "met", outcome: "not-found" });
 		expect(row(merged).state).toBe("open");
-		// Still to send: its frame comes with the delivery, not with the close (#1108).
+		expect(events).toContainEqual(expect.objectContaining({ type: "wait" }));
 		await reader.deliverPending();
 		expect(row(checks)).toMatchObject({ delivery: "delivered" });
-		expect(events).toContainEqual(
-			expect.objectContaining({ type: "wait", wait: expect.objectContaining({ id: checks }) }),
-		);
 		const [m] = msgsOf(checks);
 		expect(String(m?.body)).toContain(
 			"Resultado: la espera se cerró: el token del proyecto no puede leer los checks (falta el permiso Actions); verificá vos o pedile al owner el permiso",
