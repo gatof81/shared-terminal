@@ -20,6 +20,29 @@ test.describe("navigation", () => {
 		await app.expectTerminalReady();
 	});
 
+	test("the plain-renderer notice waits for the terminal: none over Files, once on Terminal (#413)", async ({
+		app,
+		page,
+	}) => {
+		// The harness has no WebGL: a terminal opening gives up on the GPU renderer.
+		const notice = app.toast("La terminal se dibuja en modo simple");
+		await app.login("alice", `#/sessions/${SESSION_IDS.running}/files`);
+		await app.expectView("files");
+		await expect(page.locator("#terminal-container .tab-pane.active .xterm")).toBeAttached();
+		await expect.poll(() => app.backend.terminalSockets.length).toBeGreaterThan(0);
+		await app.switchView("git");
+		await page.waitForTimeout(300);
+		await expect(notice).toHaveCount(0);
+		await app.switchView("terminal");
+		await expect(notice).toHaveCount(1);
+		// Once: back and forth again does not repeat it.
+		await notice.evaluate((e) => e.remove());
+		await app.switchView("files");
+		await app.switchView("terminal");
+		await page.waitForTimeout(300);
+		await expect(notice).toHaveCount(0);
+	});
+
 	test("Terminal ⇄ Files ⇄ Git keep the same session; a traditional session has no Chat", async ({
 		app,
 		page,
