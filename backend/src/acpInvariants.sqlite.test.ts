@@ -329,6 +329,40 @@ describe("ACP invariants", () => {
 		expect(check(r, "task-doing-idle")?.findings[0].ref).toBe(`t:${idle}`);
 	});
 
+	it("an open root whose coordinator agent was deleted is told (info), with the root and the name", () => {
+		agent("ana");
+		const root = t.db.prepare(
+			"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, coordinator, created_by, updated_by) VALUES (?, 'p-a', NULL, 'epic', 'T', ?, ?, 'owner', 'owner') RETURNING id",
+		);
+		const id = (status: string, coordinator: string | null) =>
+			(root.get(OWNER, status, coordinator) as { id: number }).id;
+		const gone = id("doing", "borrado");
+		id("todo", "ana"); // alive
+		id("doing", null); // the person's: nobody to lose
+		id("done", "borrado"); // closed: nothing to coordinate
+		// Archived — by hand, open, which the API never leaves — : nobody inherits it.
+		t.db
+			.prepare("UPDATE tasks SET archived_at = ? WHERE id = ?")
+			.run(ago(1), id("doing", "borrado"));
+		// A root of an archived project: neither.
+		t.db
+			.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, archived_at) VALUES ('p-arch', ?, 'A', 'c-arch', 'h', ?)",
+			)
+			.run(OWNER, ago(1));
+		t.db
+			.prepare(
+				"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, coordinator, created_by, updated_by) VALUES (?, 'p-arch', NULL, 'epic', 'T', 'doing', 'borrado', 'owner', 'owner')",
+			)
+			.run(OWNER);
+		const r = run();
+		expect(codes(r)).toEqual(["info:root-coordinator-gone:1"]);
+		expect(check(r, "root-coordinator-gone")?.findings[0]).toMatchObject({
+			ref: `t:${gone}`,
+			facts: { coordinator: "borrado" },
+		});
+	});
+
 	it("--project details one project and counts the rest; --counts details none", () => {
 		agent("ana", { project: "p-a" });
 		agent("beto", { project: "p-b" });
