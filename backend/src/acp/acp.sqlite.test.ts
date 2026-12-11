@@ -4828,6 +4828,76 @@ describe("indexed reads: the board goes by index (v29)", () => {
 				expect(plan.join("\n")).toMatch(/SEARCH (tasks|t) USING INTEGER PRIMARY KEY \(rowid=\?\)/);
 			}
 		});
+
+		// S4 (#272): the hot reads of 5/5E the cases above do not reach.
+		it("a subtree, the archived epics, Pendientes with held waits: by index (S4)", async () => {
+			const root = (
+				db
+					.prepare("SELECT id FROM tasks WHERE project_id = ? AND parent_id IS NULL LIMIT 1")
+					.get(PB) as { id: number }
+			).id;
+			const tree = await plans(`/tasks/${root}/tree`);
+			expect(tree.flatMap((p) => p.plan).join("\n")).toMatch(
+				/idx_tasks_parent \(owner_user_id=\? AND parent_id=\?\)/,
+			);
+			const archived = await plans(`/tasks?projectId=${PB}&archived=1`);
+			expect(archived.flatMap((p) => p.plan).join("\n")).toMatch(
+				/idx_tasks_archived \(owner_user_id=\? AND project_id=\?/,
+			);
+			// Pendientes, per owner: only what is open or held, never the history.
+			const inbox = await plans("/inbox");
+			// Its held and expired-deploy waits are read `INDEXED BY` their partial
+			// indexes (externalWaits.ts inbox): SQLite refuses the statement rather
+			// than plan it any other way. Its tasks in review, by the open-tasks index.
+			expect(inbox.flatMap((p) => p.plan).join("\n")).toMatch(
+				/idx_tasks_open \(owner_user_id=\?\)/,
+			);
+			for (const ps of [tree, archived, inbox]) {
+				const bad = ps.flatMap((p) =>
+					p.plan
+						.filter(
+							(l) =>
+								// The open tasks of every project: bounded by what is open, not by the history.
+								(BAD.test(l) && !/INDEX idx_tasks_open \(owner_user_id=\?\)$/.test(l)) ||
+								/^SCAN (external_waits|external_wait_events|w)\b/.test(l) ||
+								/USING (?:COVERING )?INDEX idx_external_waits_(?:agent|project) \(owner_user_id=\?\)$/.test(
+									l,
+								),
+						)
+						.map((l) => `${l} ← ${p.sql}`),
+				);
+				expect(bad).toEqual([]);
+			}
+		});
+
+		// #375: runs for every message that enters a queue (probeAffine).
+		it("affineIdleSlots reads the agent's pending and its slots' last runs, by index (S4)", async () => {
+			const got: Array<{ sql: string; params: unknown[] }> = [];
+			captured = got;
+			try {
+				await acp.affineIdleSlots({ owner_user_id: OWNER, name: "nadie" } as never);
+			} finally {
+				captured = null;
+			}
+			expect(got).toHaveLength(1);
+			const plan = (
+				db.prepare(`EXPLAIN QUERY PLAN ${got[0].sql}`).all(...bindOf(got[0].params)) as Array<{
+					detail: string;
+				}>
+			).map((r) => r.detail);
+			const all = plan.join("\n");
+			// The pending (m) and the running (y) by the agent's state, each slot's last run (x) by the slot.
+			expect(all).toMatch(
+				/SEARCH m USING INDEX idx_agent_messages_running \(state=\? AND owner_user_id=\? AND to_id=\?\)/,
+			);
+			expect(all).toMatch(
+				/SEARCH y USING INDEX idx_agent_messages_running \(state=\? AND owner_user_id=\? AND to_id=\?\)/,
+			);
+			expect(all).toMatch(/idx_agent_messages_slot \(owner_user_id=\? AND to_id=\? AND slot=\?\)/);
+			expect(plan.filter((l) => BAD.test(l) || /^SCAN (agent_messages|m|h|x|y)\b/.test(l))).toEqual(
+				[],
+			);
+		});
 	});
 });
 
