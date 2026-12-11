@@ -6,7 +6,13 @@
 
 import type { Locator, Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
-import { CONV_IDS, type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import {
+	CONV_IDS,
+	type MockBackend,
+	PROJECT_IDS,
+	PROJECT_SESSION_IDS,
+	solidPng,
+} from "./mockBackend.js";
 import { expectMinPx } from "./px.js";
 
 const HZ = PROJECT_IDS.hz;
@@ -1211,6 +1217,54 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(
 			t.locator(".acp-result", { hasText: "Listo: los menús" }).locator(".acp-fold-btn"),
 		).toHaveAttribute("aria-expanded", "false");
+		expect(app.errors).toEqual([]);
+	});
+
+	test("an image between paragraphs never folds; the control is right after the 1st and does not move", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const img = backend.addShared({
+			name: "menu.png",
+			mime: "image/png",
+			content: solidPng(64, 40, [60, 120, 200]),
+			author: "dev",
+			conversationId: CONV_IDS.backend,
+		});
+		fill(backend, 20, (i) =>
+			i === 20
+				? `Uno: el resumen.\n\nDos: el porqué.\n\n![la pantalla](shared:${img.id})\n\nTres: el cambio.\n\n\`\`\`ts\nconst x = 1;\n\`\`\``
+				: undefined,
+		);
+		const t = await open(app, page, CONV_IDS.backend, "Uno: el resumen.");
+		const last = t.locator(".acp-result", { hasText: "Uno: el resumen." });
+		const order = () =>
+			last
+				.locator(".chat-md")
+				.evaluate((md) =>
+					[...md.children]
+						.filter((c) => !(c as HTMLElement).hidden)
+						.map((c) =>
+							c.classList.contains("acp-fold-btn")
+								? "control"
+								: c.querySelector(".md-media, .md-strip")
+									? "imagen"
+									: c.classList.contains("chat-pre")
+										? "código"
+										: (c.textContent ?? "").split(":")[0],
+						),
+				);
+		const btn = last.locator(".acp-fold-btn");
+		await expect(btn).toHaveAccessibleName("Ver detalle (2 párrafos, código)");
+		expect(await order()).toEqual(["Uno", "control", "imagen"]);
+		await expect(last.locator(".md-media")).toBeVisible();
+		await readAt(page, t, "Uno: el resumen.", 40);
+		const y0 = (await btn.boundingBox())!.y;
+		await btn.click();
+		await expect(btn).toHaveText("Ocultar detalle ▴");
+		expect(await order()).toEqual(["Uno", "control", "Dos", "imagen", "Tres", "código"]);
+		expect(Math.abs((await btn.boundingBox())!.y - y0), "the control's top").toBeLessThanOrEqual(1);
 		expect(app.errors).toEqual([]);
 	});
 

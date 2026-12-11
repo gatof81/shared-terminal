@@ -78,7 +78,7 @@ describe("foldBody", () => {
 						? "imagen"
 						: c.textContent,
 			);
-		expect(order()).toEqual(["Mirá la captura.", "imagen", "control", "El detalle técnico."]);
+		expect(order()).toEqual(["Mirá la captura.", "control", "imagen", "El detalle técnico."]);
 		const between = foldBody(
 			body("Uno.\n\nDos.\n\n![la pantalla](shared:12)\n\nTres."),
 			"r7",
@@ -91,7 +91,7 @@ describe("foldBody", () => {
 				c.classList.contains("acp-fold-btn") ? "control" : c.textContent ? c.textContent : "imagen",
 			);
 		expect(shown[0]).toBe("Uno.");
-		expect(shown.at(-1)).toBe("control");
+		expect(shown[1]).toBe("control");
 		const only = foldBody(
 			body("Mirá la captura.\n\n![la pantalla](shared:12)"),
 			"r5",
