@@ -1677,10 +1677,14 @@ button.tb-decl:focus-visible,
 .tb-chev {
   border: 0;
   background: transparent;
-  color: var(--c-text-2);
+  color: var(--c-muted);
   font: inherit;
-  font-size: var(--fs-l);
   cursor: pointer;
+}
+/* The tree's chevron reads at a glance (#405); the Columns view's epic rows keep theirs. */
+.tb-tree .tb-chev {
+  color: var(--c-text-2);
+  font-size: var(--fs-l);
 }
 .tb-chev:focus-visible {
   outline: 2px solid var(--c-accent);
