@@ -4,11 +4,18 @@
 // production: it creates sessions and hard-deletes them). API + exec API only; each
 // result is checked against what tmux / git / the filesystem say inside the container.
 //   ST=http://127.0.0.1:3101 LAB_LOGIN=1 [ORIGIN=…] [AGENT_RUNTIME=st-test-agent] node docker-real.mjs
+//   (a non-loopback ST needs I_KNOW_THIS_IS_A_LAB=1)
 // Rows: 1.08 scrollback + search, 1.11 tabs, 1.14 stop/start, 12.11 git status/diff/log,
 // 12.12 hostile git config, 16.04 instructions written to the agent's disk (needs
 // ACP_TEST_RUNTIME=1 for the agent part; unset AGENT_RUNTIME ⇒ SKIP).
 // One PASS/FAIL/SKIP line per check; exit 1 on any FAIL.
 const ST = process.env.ST ?? "http://127.0.0.1:3101";
+// It creates sessions and hard-deletes them: a lab only. A non-loopback ST is refused
+// unless the operator says, explicitly, that it is a lab.
+if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(ST).hostname) && process.env.I_KNOW_THIS_IS_A_LAB !== "1") {
+	console.error(`docker-real: ST=${ST} is not loopback; set I_KNOW_THIS_IS_A_LAB=1 if it really is a lab`);
+	process.exit(2);
+}
 const ORIGIN = process.env.ORIGIN;
 const RUNTIME = process.env.AGENT_RUNTIME;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
