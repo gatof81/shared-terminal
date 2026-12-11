@@ -128,7 +128,13 @@ function fail(res, text) {
 			.join("; ");
 		// A refusal that already says why and what to do instead (#335): one line, as is.
 		if (error === "access-unavailable" && typeof detail.message === "string") console.error(`st: ${detail.message}`);
-		else {
+		// Done with a dependency still open (#396): which ones, and the two ways out.
+		else if (error === "open-dependencies" && Array.isArray(detail.dependencies)) {
+			const ids = detail.dependencies.map((d) => `#${d.id}`);
+			console.error(
+				`st: no se puede dar por hecha: depende de ${ids.join(", ")}, que ${ids.length === 1 ? "sigue abierta" : "siguen abiertas"} — quitá la dependencia (st task unlink <id> dep <otra>) o cerrala como wontdo (open-dependencies)`,
+			);
+		} else {
 			const why = error === "no-project" && NO_PROJECT[cmd] ? `${REASONS[error]}: ${NO_PROJECT[cmd]}` : (REASONS[error] ?? error);
 			console.error(`st: ${why} (${error}${extra ? `; ${extra}` : ""})`);
 		}
