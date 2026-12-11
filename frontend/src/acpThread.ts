@@ -2989,7 +2989,9 @@ export class AcpThread {
 		);
 		// The tasks and numbers it names, in view (#418): only where there is a
 		// fold — a body read whole already shows them in its text.
-		const refs = body.querySelector(".acp-fold-rest") ? this.refsRow(text, m) : null;
+		const refs = body.querySelector(".acp-fold-rest")
+			? this.refsRow(text, m, shownText(body))
+			: null;
 		// After the first paragraph and what is marked for the person, before «Ver detalle».
 		if (refs) foldControl(body)?.before(refs);
 		return body;
@@ -3147,11 +3149,15 @@ export class AcpThread {
 	 * «▦ #21 … · #1155 ↗»: what a folded message names, so the person need
 	 * not open it to know what it is about (#418). At most 4 chips; past
 	 * that, «+k» shows the rest in the same row (it does not open the
-	 * message). The message's own task (already in its header) is not repeated.
+	 * message). The message's own task (already in its header) is not repeated,
+	 * nor what `shown` (the part left in view) already names: a chip under
+	 * «Validá el PR #1135 (tarea #406).» was a whole line said twice (#442).
 	 */
-	private refsRow(text: string, m: AcpMessage): HTMLElement | null {
-		const refs = foldRefs(text, (n) => this.taskOf(n) !== null).filter(
-			(r) => !(r.kind === "task" && r.n === m.task_id),
+	private refsRow(text: string, m: AcpMessage, shown: string): HTMLElement | null {
+		const isTask = (n: number) => this.taskOf(n) !== null;
+		const seen = new Set(foldRefs(shown, isTask).map((r) => `${r.kind}:${r.n}`));
+		const refs = foldRefs(text, isTask).filter(
+			(r) => !(r.kind === "task" && r.n === m.task_id) && !seen.has(`${r.kind}:${r.n}`),
 		);
 		return this.refsRowOf(refs, m.project_id ?? null);
 	}
@@ -4526,6 +4532,15 @@ function timeEl(ms: readonly AcpMessage[]): HTMLElement {
  */
 function nameArticle(art: HTMLElement, who: string, at: string | null | undefined): void {
 	art.setAttribute("aria-label", at ? `${who}, ${time(at)}` : who);
+}
+
+/** The text a folded body leaves in view: its first block and what is marked for the person. */
+function shownText(body: HTMLElement): string {
+	const md = body.querySelector(":scope > .chat-md");
+	return [...(md?.children ?? [])]
+		.filter((b) => !b.classList.contains("acp-fold-rest") && !b.classList.contains("acp-fold-btn"))
+		.map((b) => b.textContent ?? "")
+		.join("\n");
 }
 
 /**

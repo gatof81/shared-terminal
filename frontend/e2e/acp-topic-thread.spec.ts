@@ -1210,6 +1210,18 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			{ to_id: "qa", notice: 1, body: "Te aviso que quedó mergeado.\n\nNo necesito respuesta." },
 			27,
 		);
+		// What its first paragraph already names is not said again in chips (#442).
+		const said = add(
+			{
+				to_id: "qa",
+				body: "Validá el PR #1135 (tarea #21).\n\nEl detalle técnico, sin números.\n\nY otra vez el PR #1135.",
+			},
+			28,
+		);
+		const half = add(
+			{ to_id: "qa", body: "Validá el PR #1135 (tarea #21).\n\nDespués seguí con #22." },
+			29,
+		);
 		const t = await open(app, page, CONV_IDS.backend, "Te aviso");
 		await openRuns(t);
 		// The answer to the person: 5 paragraphs, whole, no «Ver detalle», no row.
@@ -1234,6 +1246,12 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(refs.nth(2)).toHaveText("#999");
 		await expect(askRow.locator(".acp-refs")).not.toContainText("PR");
 		await expect(askRow.locator(".acp-refs")).not.toContainText("b93e78");
+		const saidRow = t.locator(`[data-ids~="${said.id}"]`);
+		await expect(saidRow.locator(".acp-fold-btn")).toBeAttached();
+		await expect(saidRow.locator(".acp-refs")).toHaveCount(0);
+		const halfRefs = t.locator(`[data-ids~="${half.id}"] .acp-refs > *`);
+		await expect(halfRefs).toHaveCount(1);
+		await expect(halfRefs.first()).toHaveAttribute("data-task", "22");
 		// Past 4: «+2» shows the rest in the row; the message stays folded.
 		const manyRow = t.locator(`[data-ids~="${many.id}"]`);
 		const shown = manyRow.locator(".acp-refs > :visible");
