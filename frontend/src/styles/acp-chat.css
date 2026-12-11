@@ -914,6 +914,18 @@
 .acp-refs > [hidden] {
 	display: none;
 }
+/* «+k» on the chips' line, not a taller one; on a phone its 44 px come from
+   padding with a negative margin, as the other link buttons (SPC-3). */
+.acp-refs > .acp-ref-more {
+	min-height: 0;
+	padding: 0 2px;
+}
+@media (max-width: 768px) and (pointer: coarse) {
+	.acp-refs > .acp-ref-more {
+		padding-block: 12px;
+		margin-block: -12px;
+	}
+}
 a.acp-ref {
 	text-decoration: none;
 }

@@ -1223,6 +1223,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(shown).toHaveCount(5);
 		const more = manyRow.getByRole("button", { name: "Ver 2 referencias más" });
 		await expect(more).toHaveText("+2");
+		if (app.mobile) expectMinPx((await more.boundingBox())?.height, 44, "«+k», a 44-px target");
 		await more.click();
 		await expect(shown).toHaveCount(6);
 		await expect(manyRow.locator(".acp-fold-btn")).toHaveAttribute("aria-expanded", "false");
