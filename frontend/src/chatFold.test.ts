@@ -70,6 +70,28 @@ describe("foldBody", () => {
 		expect(box.querySelectorAll(".acp-fold-rest")).toHaveLength(1);
 		expect(box.querySelector(".acp-fold-rest")!.textContent).toBe("El detalle técnico.");
 		expect(box.querySelector(".acp-fold-btn")!.textContent).toBe("Ver detalle (1 párrafo) ▾");
+		const order = () =>
+			[...box.querySelector(".chat-md")!.children].map((c) =>
+				c.classList.contains("acp-fold-btn")
+					? "control"
+					: c.matches(".md-figure, .md-media-group")
+						? "imagen"
+						: c.textContent,
+			);
+		expect(order()).toEqual(["Mirá la captura.", "imagen", "control", "El detalle técnico."]);
+		const between = foldBody(
+			body("Uno.\n\nDos.\n\n![la pantalla](shared:12)\n\nTres."),
+			"r7",
+			false,
+			() => {},
+		);
+		const shown = [...between.querySelector(".chat-md")!.children]
+			.filter((c) => !(c as HTMLElement).hidden)
+			.map((c) =>
+				c.classList.contains("acp-fold-btn") ? "control" : c.textContent ? c.textContent : "imagen",
+			);
+		expect(shown[0]).toBe("Uno.");
+		expect(shown.at(-1)).toBe("control");
 		const only = foldBody(
 			body("Mirá la captura.\n\n![la pantalla](shared:12)"),
 			"r5",

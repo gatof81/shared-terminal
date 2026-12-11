@@ -1337,6 +1337,29 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		expect(await copyOf(t.locator(".acp-post", { hasText: "@dev pregunta 20" }))).toBe(
 			"@dev pregunta 20",
 		);
+		// A consult: its body and its answer, each whole.
+		const consult = inTopic(backend, {
+			from_id: "dev",
+			to_id: "arq",
+			state: "done",
+			body: "Le pido a @arq que revise.\n\nEl diff es chico.",
+			result_text: "Está bien.\n\nNo toca el router.",
+		});
+		const row = t.locator(`[data-ids~="${consult.id}"]`);
+		await expect(row).toContainText("Está bien.");
+		await row.hover();
+		await row.getByRole("button", { name: "Acciones del mensaje" }).click();
+		await expect(page.getByRole("menuitem")).toHaveText([
+			"Copiar consulta",
+			"Copiar respuesta",
+			"Copiar enlace",
+			"Guardar",
+		]);
+		await page.getByRole("menuitem", { name: "Copiar respuesta" }).click();
+		await expect(page.locator("#toast")).toContainText("Texto copiado.");
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+			"Está bien.\n\nNo toca el router.",
+		);
 		expect(app.errors).toEqual([]);
 	});
 });

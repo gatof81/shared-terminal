@@ -47,9 +47,9 @@ function hide(b: HTMLElement, on: boolean): void {
 
 /**
  * Folds `box` (an agentText: `.acp-msg-body > .chat-md`): its first block
- * shows (4 lines at most), then the control, then the rest, whose text
- * blocks are hidden where they are. The control sits under the first block
- * folded and open alike: it never moves when pressed. A block that holds a
+ * shows (4 lines at most); the text blocks after it are hidden where they
+ * are. The control goes after the last block left in view and stays in
+ * that place open: it never moves when pressed. A block that holds a
  * shared file stays in view — a screenshot or a report is what the agent
  * meant the person to see, and it is not «detalle». A single text block
  * gets a control too, shown only when it passes the 4 lines (measureFolds:
@@ -87,7 +87,10 @@ export function foldBody(
 	btn.addEventListener("click", () => onToggle(box, box.classList.contains("is-folded")));
 	box.classList.add("acp-fold");
 	box.dataset.fold = key;
-	head.after(btn);
+	// After what stays in view folded (the first block, a file after it):
+	// «1.er párrafo → imagen → Ver detalle»; there it is in the same place open.
+	const shown = [head, ...after].filter((b) => !rest.includes(b as HTMLElement));
+	shown[shown.length - 1]!.after(btn);
 	setFold(box, open);
 	return box;
 }

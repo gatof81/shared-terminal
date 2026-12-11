@@ -2474,12 +2474,26 @@ export class AcpThread {
 		const target = ms[0]!;
 		const isSaved = this.savedOf(ms);
 		// The message's text whole, folded or not (#406): its Markdown as it
-		// came — an answer's result; a post's or a consult's body.
-		const whole = it.kind === "result" ? (target.result_text ?? "") : target.body;
+		// came — an answer's result; a post's body.
+		// A consult: its body and its answer, each whole.
+		const texts = (
+			it.kind === "result"
+				? [{ id: "copy", label: "Copiar texto", text: target.result_text ?? "" }]
+				: consult
+					? [
+							{ id: "copy", label: "Copiar consulta", text: target.body },
+							{ id: "copy-r", label: "Copiar respuesta", text: target.result_text ?? "" },
+						]
+					: [{ id: "copy", label: "Copiar texto", text: target.body }]
+		).filter((x) => x.text);
 		const common = topic
 			? [
-					...(whole ? [{ id: "copy", label: "Copiar texto", sepBefore: cancel.length > 0 }] : []),
-					{ id: "link", label: "Copiar enlace", sepBefore: !whole && cancel.length > 0 },
+					...texts.map((x, i) => ({
+						id: x.id,
+						label: x.label,
+						sepBefore: i === 0 && cancel.length > 0,
+					})),
+					{ id: "link", label: "Copiar enlace", sepBefore: !texts.length && cancel.length > 0 },
 					{
 						id: "save",
 						label: isSaved ? "Quitar de guardados" : "Guardar",
@@ -2517,7 +2531,8 @@ export class AcpThread {
 			},
 			onPick: (id) => {
 				if (gen !== this.gen) return;
-				if (id === "copy") void this.copyBody(whole, btn);
+				const copy = texts.find((x) => x.id === id);
+				if (copy) void this.copyBody(copy.text, btn);
 				else if (id === "link" && topic) void this.copyLink(topic, target.id, btn);
 				else if (id === "save") void this.toggleSaved(target.id, !isSaved);
 				else if (id === "edit") this.openEditor(ms, key);
