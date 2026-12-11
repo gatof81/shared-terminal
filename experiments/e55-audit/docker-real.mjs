@@ -6,9 +6,13 @@
 //   ST=http://127.0.0.1:3101 LAB_LOGIN=1 [ORIGIN=…] [AGENT_RUNTIME=st-test-agent] node docker-real.mjs
 //   (a non-loopback ST needs I_KNOW_THIS_IS_A_LAB=1)
 // Rows: 1.08 scrollback + search, 1.11 tabs, 1.14 stop/start, 12.11 git status/diff/log,
-// 12.12 hostile git config, 16.04 instructions written to the agent's disk (needs
-// ACP_TEST_RUNTIME=1 for the agent part; unset AGENT_RUNTIME ⇒ SKIP).
+// 12.12 hostile git config, 16.04 instructions written to the agent's disk, 3.03 an
+// agent's ACP session resumed across stop/start, and re-creating an agent's container
+// (soft delete + start: new container, the runtime mount, one runner per slot, the same
+// ACP session) — docs/ACP_AGENTS.md §9 «unverified» (needs ACP_TEST_RUNTIME=1 for the
+// agent part; unset AGENT_RUNTIME ⇒ SKIP).
 // One PASS/FAIL/SKIP line per check; exit 1 on any FAIL.
+import { randomUUID } from "node:crypto";
 const ST = process.env.ST ?? "http://127.0.0.1:3101";
 // It creates sessions and hard-deletes them: a lab only. A non-loopback ST is refused
 // unless the operator says, explicitly, that it is a lab.
@@ -122,6 +126,27 @@ try {
 		const disk = await sh(asid, "cat ~/.claude/CLAUDE.md");
 		const again = await api("GET", `/api/acp/agents/${name}/instructions`);
 		check("16.04", "PUT instructions: on the agent's disk byte for byte, read back", put.status === 200 && disk.out === text.trim() && JSON.stringify(again.body).includes("e55"), { get: [cur.status, JSON.stringify(cur.body).slice(0, 100)], put: [put.status, JSON.stringify(put.body).slice(0, 100)], disk: disk.out });
+		// 3.03 + re-creation. The test agent's answer ends with «sesión ACP: N mensajes»: N
+		// counts the prompts of THAT ACP session, so N going on means the same session.
+		const turn = async (body) => {
+			const m = (await api("POST", "/api/acp/messages", { to: name, body, clientId: randomUUID() })).body;
+			const fin = await waitFor(async () => { const x = (await api("GET", `/api/acp/messages/${m.id}`)).body; return ["done", "failed", "uncertain"].includes(x.state) ? x : null; }, 120_000);
+			return { state: fin?.state, n: Number(fin?.result_text?.match(/sesión ACP: (\d+)/)?.[1] ?? NaN) };
+		};
+		const runners = async () => Number((await sh(asid, "pgrep -fc 'st/runner[.]mjs' || true")).out);
+		const c0 = (await api("GET", `/api/sessions/${asid}`)).body?.containerId;
+		const a = await turn("uno"); const b2 = await turn("dos");
+		await api("POST", `/api/sessions/${asid}/stop`);
+		await api("POST", `/api/sessions/${asid}/start`); await ready(asid);
+		const c = await turn("después de stop/start");
+		check("3.03", "stop/start: the next message resumes the same ACP session (its prompt count goes on)", a.n >= 1 && b2.n === a.n + 1 && c.n === b2.n + 1, { counts: [a.n, b2.n, c.n] });
+		const del = await api("DELETE", `/api/sessions/${asid}`);
+		const go = await api("POST", `/api/sessions/${asid}/start`); await ready(asid);
+		const c1 = (await api("GET", `/api/sessions/${asid}`)).body?.containerId;
+		const d = await turn("después de recrear");
+		const mount = await sh(asid, "test -f /opt/st-acp/st/runner.mjs && test ! -w /opt/st-acp/st/runner.mjs && echo ro-mount");
+		const nr = await waitFor(async () => (await runners()) >= 1 || null, 60_000) ? await runners() : 0;
+		check("re-create", "soft delete + start: new container, read-only runtime mount, ONE runner (1 slot), same ACP session resumed", del.status < 300 && go.status < 300 && c1 && c1 !== c0 && mount.out === "ro-mount" && nr === 1 && d.n === c.n + 1, { del: del.status, start: go.status, containers: [String(c0).slice(0, 12), String(c1).slice(0, 12)], mount: mount.out, runners: nr, counts: [c.n, d.n] });
 	}
 } catch (e) {
 	check("-", "the run reached its end", false, String(e?.stack ?? e));
