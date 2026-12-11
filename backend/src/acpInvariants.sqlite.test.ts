@@ -340,6 +340,21 @@ describe("ACP invariants", () => {
 		id("todo", "ana"); // alive
 		id("doing", null); // the person's: nobody to lose
 		id("done", "borrado"); // closed: nothing to coordinate
+		// Archived — by hand, open, which the API never leaves — : nobody inherits it.
+		t.db
+			.prepare("UPDATE tasks SET archived_at = ? WHERE id = ?")
+			.run(ago(1), id("doing", "borrado"));
+		// A root of an archived project: neither.
+		t.db
+			.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, archived_at) VALUES ('p-arch', ?, 'A', 'c-arch', 'h', ?)",
+			)
+			.run(OWNER, ago(1));
+		t.db
+			.prepare(
+				"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, coordinator, created_by, updated_by) VALUES (?, 'p-arch', NULL, 'epic', 'T', 'doing', 'borrado', 'owner', 'owner')",
+			)
+			.run(OWNER);
 		const r = run();
 		expect(codes(r)).toEqual(["info:root-coordinator-gone:1"]);
 		expect(check(r, "root-coordinator-gone")?.findings[0]).toMatchObject({
