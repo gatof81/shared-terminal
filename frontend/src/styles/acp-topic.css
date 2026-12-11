@@ -330,6 +330,65 @@ button.acp-work-chip {
 	color: var(--c-muted);
 	overflow-wrap: anywhere;
 }
+/* A recipient at work: one line, whatever its live activity says (#404). */
+.acp-rs-toggle {
+	display: flex;
+	/* The row's baseline is the label's, not the dot's bottom edge. */
+	align-items: baseline;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font: inherit;
+	line-height: inherit;
+	text-align: left;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.acp-rs-toggle > .acp-rs-dot {
+	flex: none;
+	align-self: center;
+}
+.acp-rs-toggle > .acp-rs-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* What it opens, after the «…»: never cut with it. */
+.acp-rs-toggle::after {
+	content: "▸";
+	flex: none;
+	margin-left: 5px;
+	color: var(--c-muted);
+}
+.acp-rs-toggle[aria-expanded="true"]::after {
+	content: "▾";
+}
+.acp-rs-toggle:focus-visible {
+	outline: 2px solid var(--c-accent);
+	outline-offset: 1px;
+	border-radius: var(--radius-s);
+}
+/* 44 px to the touch, the row still one line: the padding taken back by margin. */
+@media (pointer: coarse) {
+	.acp-rs-toggle {
+		padding-block: 12px;
+		margin-block: -12px;
+	}
+}
+/* Its last 3 actions, open: the 3 lines' height from the start. */
+.acp-rs-acts {
+	grid-column: 2 / -1;
+	height: 60px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	color: var(--c-muted);
+}
+.acp-rs-acts > li {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .acp-rs-dot {
 	display: inline-block;
 	margin-right: 5px;
