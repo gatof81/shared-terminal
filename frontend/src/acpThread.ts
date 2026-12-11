@@ -74,7 +74,14 @@ import {
 import { appLinkParts } from "./appLinks.js";
 import { autoGrow } from "./autoGrow.js";
 import { automationOf, ensureAutomation } from "./automationStore.js";
-import { foldBody, foldControl, measureFolds, setFold } from "./chatFold.js";
+import {
+	type FoldRef,
+	foldBody,
+	foldControl,
+	foldRefs,
+	measureFolds,
+	setFold,
+} from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import {
 	arrowIcon,
@@ -629,8 +636,11 @@ export class AcpThread {
 				const wasHidden = this.box === 0;
 				this.box = t.clientHeight;
 				if (t.clientHeight === 0) return;
-				// A row re-wrapped (width, text size, a font): a single block may pass 4 lines now.
-				measureFolds(t);
+				// A row re-wrapped (width, text size, a font): a single block may
+				// pass its cap now. Next frame: a height changed inside this
+				// callback is a «ResizeObserver loop» error; the observer reports
+				// that change too, and keepHeld puts the reader back then.
+				requestAnimationFrame(() => measureFolds(t));
 				// Shown again: the box was rebuilt, its scroll offset is not to be
 				// trusted: the reading place goes back (none: the end).
 				if (wasHidden && !this.placePending) this.restorePlace();
@@ -2138,18 +2148,23 @@ export class AcpThread {
 		const art = el("article", "acp-msg acp-consult acp-topic-consult");
 		nameArticle(art, `@${m.from_id}`, m.created_at);
 		art.dataset.state = m.state;
-		const said = el("div", "acp-bubble acp-in");
+		const fold = betweenAgents(m);
+		// Between agents: a secondary card, apart from the answers to the person (#418).
+		const said = el("div", fold ? "acp-bubble acp-in acp-between" : "acp-bubble acp-in");
 		agentVoice(said, m.from_id);
 		const head = el("div", "acp-msg-head");
-		head.append(agentId(m.from_id), el("span", "acp-msg-to", `consulta a @${m.to_id}`));
+		// The verb says whether an answer is expected: a request asks, a notice tells.
+		const verb = !fold ? "consulta a" : m.notice ? "avisa a" : "pide a";
+		head.append(agentId(m.from_id), el("span", "acp-msg-to", `${verb} @${m.to_id}`));
 		head.append(...this.placeChips(m));
 		head.append(timeEl([m]), ...savedMark(this.savedOf([m])), ...this.menuBtn([m], key));
 		// Cancelled, or failed with its note: read whole, it is short history (#406).
 		const stopped = isCancelled(m) || (m.state === "failed" && !!m.note);
-		const fold = betweenAgents(m);
 		said.append(
 			head,
-			stopped || !fold ? agentText(m.body) : this.agentFold(`b${m.id}`, agentText(m.body)),
+			stopped || !fold
+				? agentText(m.body)
+				: this.agentFold(`b${m.id}`, agentText(m.body), m, m.body),
 		);
 		if (m.result_text) {
 			const nested = el("div", "acp-nested acp-voice");
@@ -2164,7 +2179,9 @@ export class AcpThread {
 			);
 			nested.append(
 				h,
-				fold ? this.agentFold(`r${m.id}`, agentText(m.result_text)) : agentText(m.result_text),
+				fold
+					? this.agentFold(`r${m.id}`, agentText(m.result_text), m, m.result_text)
+					: agentText(m.result_text),
 			);
 			said.append(nested);
 		} else said.append(this.statusEl([m]));
@@ -2325,7 +2342,8 @@ export class AcpThread {
 			art.append(line);
 			return art;
 		}
-		const said = el("div", "acp-bubble acp-in");
+		const fold = betweenAgents(m);
+		const said = el("div", fold ? "acp-bubble acp-in acp-between" : "acp-bubble acp-in");
 		agentVoice(said, m.from_id);
 		const head = el("div", "acp-msg-head");
 		head.append(
@@ -2335,7 +2353,7 @@ export class AcpThread {
 		);
 		said.append(
 			head,
-			betweenAgents(m) ? this.agentFold(`b${m.id}`, agentText(m.body)) : agentText(m.body),
+			fold ? this.agentFold(`b${m.id}`, agentText(m.body), m, m.body) : agentText(m.body),
 		);
 		art.append(said);
 		return art;
@@ -2359,7 +2377,10 @@ export class AcpThread {
 		);
 		const res = el("div", "acp-msg-result");
 		res.append(markdownBlock(m.result_text ?? ""));
-		said.append(head, betweenAgents(m) ? this.agentFold(`r${m.id}`, res) : res);
+		said.append(
+			head,
+			betweenAgents(m) ? this.agentFold(`r${m.id}`, res, m, m.result_text ?? "") : res,
+		);
 		art.append(said);
 		return art;
 	}
@@ -2863,16 +2884,78 @@ export class AcpThread {
 	}
 
 	/** An agent's body (consult, answer) folded past its first block (#406, chatFold.ts). */
-	private agentFold(key: string, box: HTMLElement): HTMLElement {
-		return foldBody(box, key, this.unfolded.has(key), (b, open, found) => {
+	private agentFold(key: string, box: HTMLElement, m: AcpMessage, text: string): HTMLElement {
+		const body = foldBody(box, key, this.unfolded.has(key), (b, open, found) => {
 			// Opened by the browser's find: it scrolls to the match itself.
 			if (found) {
 				this.unfolded.add(key);
 				setFold(b, true);
 			} else this.foldToggled(b, open);
 		});
+		// The PRs, tasks and commits it names, in view folded or not (#418).
+		const refs = this.refsRow(key, text, m, body);
+		if (refs) body.querySelector(":scope > .chat-md > :first-child")?.after(refs);
+		return body;
 	}
 
+	/**
+	 * «PR #1083 ↗ · ▦ #21 … · b93e786»: what a folded message names, so the
+	 * person need not open it to know what it is about (#418). At most 4
+	 * chips; past that the 4th is «+N», which shows the rest and opens the
+	 * body. The message's own task (already in its header) is not repeated.
+	 */
+	private refsRow(key: string, text: string, m: AcpMessage, box: HTMLElement): HTMLElement | null {
+		const refs = foldRefs(text, (n) => this.taskOf(n) !== null).filter(
+			(r) => !(r.kind === "task" && r.n === m.task_id),
+		);
+		if (!refs.length) return null;
+		if (m.project_id) ensureAutomation(m.project_id);
+		const repo = m.project_id ? (automationOf(m.project_id)?.repo ?? null) : null;
+		const row = el("div", "acp-refs");
+		const chips = refs.map((r) => this.refChip(r, repo));
+		const MAX = 4;
+		if (chips.length <= MAX || this.unfolded.has(key)) {
+			row.append(...chips);
+			return row;
+		}
+		const extra = chips.slice(MAX - 1);
+		for (const c of extra) c.hidden = true;
+		const more = el("button", "acp-work-chip acp-ref-more", `+${extra.length}`);
+		more.type = "button";
+		more.setAttribute("aria-label", `${extra.length} referencias más`);
+		more.addEventListener("click", () => {
+			for (const c of extra) c.hidden = false;
+			more.remove();
+			if (box.classList.contains("is-folded")) this.foldToggled(box, true);
+		});
+		row.append(...chips.slice(0, MAX - 1), more, ...extra);
+		return row;
+	}
+
+	private refChip(r: FoldRef, repo: string | null): HTMLElement {
+		if (r.kind === "task") return this.taskChip(r.n);
+		const okRepo = repo && /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null;
+		if (r.kind === "pr") {
+			const href = okRepo ? `https://github.com/${okRepo}/pull/${r.n}` : r.url;
+			const text = `PR #${r.n}${href ? " ↗" : ""}`;
+			const chip = href
+				? extLink(href, text, `PR #${r.n} en GitHub (pestaña nueva)`)
+				: el("span", undefined, text);
+			chip.className = "acp-work-chip acp-ref";
+			return chip;
+		}
+		const short = r.sha.slice(0, 7);
+		const chip = okRepo
+			? extLink(
+					`https://github.com/${okRepo}/commit/${r.sha}`,
+					short,
+					`Commit ${short} en GitHub (pestaña nueva)`,
+				)
+			: el("span", undefined, short);
+		chip.className = "acp-work-chip acp-ref acp-ref-commit";
+		chip.title = `commit ${r.sha}`;
+		return chip;
+	}
 	/**
 	 * «Ver detalle» / «Ocultar detalle» in place, without a jump (#406): the
 	 * body's top stays where it is — nothing above the message moves —, the

@@ -1084,7 +1084,7 @@ test.describe("a phone's visible band with the keyboard up", () => {
 test.describe("8 · an agent's message shows its first paragraph; the rest folds", () => {
 	const ANSWER =
 		"Listo: los menús ya se ven enteros.\n\nCambié actionMenu.\n\nY el router no se toca.\n\n```ts\nconst x = 1;\n```";
-	const LONG_ONE = `Un solo párrafo largo: ${"el menú se cortaba con el texto grande y ahora entra entero ".repeat(8)}fin.`;
+	const LONG_ONE = `Un solo párrafo largo: ${"el menú se cortaba con el texto grande y ahora entra entero ".repeat(16)}fin.`;
 
 	// The owner reads with «Grande» (#6789): the fold is measured with it.
 	test.beforeEach(({ page }) =>
@@ -1152,6 +1152,65 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		await expect(row.locator(".acp-fold-btn")).toHaveCount(2);
 		await expect(row.getByText("El diff es chico.")).toBeHidden();
 		await expect(row.getByText("No toca el router.")).toBeHidden();
+		expect(app.errors).toEqual([]);
+	});
+
+	test("between agents: a secondary card, the verb, and the PRs, tasks and commits in view folded", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		fill(backend, 20, (i) =>
+			i === 20
+				? "Uno.\n\nDos.\n\nTres.\n\nCuatro.\n\nCinco: la respuesta a la persona, entera."
+				: undefined,
+		);
+		const ask = backend.addAcpMessage({
+			from_id: "dev",
+			to_id: "arq",
+			body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #1083, de la tarea #21.\n\nEl último es commit b93e7862; lo de #999 no es nuestro.",
+			state: "done",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(25),
+			finished_at: at(26),
+		});
+		const tell = backend.addAcpMessage({
+			from_id: "dev",
+			to_id: "qa",
+			notice: 1,
+			body: "Te aviso que quedó mergeado.\n\nNo necesito respuesta.",
+			state: "done",
+			project_id: HZ,
+			conversation_id: CONV_IDS.backend,
+			created_at: at(27),
+			finished_at: at(27),
+		});
+		const t = await open(app, page, CONV_IDS.backend, "Te aviso");
+		// The answer to the person: 5 paragraphs, whole, no «Ver detalle».
+		const answer = t.locator(".acp-result", { hasText: "Cinco: la respuesta" });
+		await expect(answer.getByText("Tres.")).toBeVisible();
+		await expect(answer.locator(".acp-fold-btn")).toHaveCount(0);
+		// The verb, by data: a request asks, a notice tells.
+		const askRow = t.locator(`[data-ids~="${ask.id}"]`);
+		const tellRow = t.locator(`[data-ids~="${tell.id}"]`);
+		await expect(askRow.locator(".acp-msg-to").first()).toHaveText("pide a @arq");
+		await expect(tellRow.locator(".acp-msg-to").first()).toHaveText("avisa a @qa");
+		// Folded, the references named in the hidden paragraphs are in view; #999 is not a task.
+		await expect(askRow.getByText("Está en el PR #1083")).toBeHidden();
+		const refs = askRow.locator(".acp-refs > *");
+		await expect(refs).toHaveCount(3);
+		await expect(refs.nth(0)).toHaveText(/^PR #1083/);
+		await expect(refs.nth(1)).toHaveAttribute("data-task", "21");
+		await expect(refs.nth(2)).toHaveText("b93e786");
+		await expect(askRow.locator(".acp-refs")).not.toContainText("999");
+		for (let i = 0; i < 3; i++) await expect(refs.nth(i)).toBeVisible();
+		// A secondary card: not the answer bubble's fill.
+		const bg = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+		const between = askRow.locator(".acp-bubble").first();
+		await expect(between).toHaveClass(/acp-between/);
+		expect(await bg(between)).not.toBe(await bg(answer.locator(".acp-bubble").first()));
+		expect(await bg(between)).toBe("rgba(0, 0, 0, 0)");
 		expect(app.errors).toEqual([]);
 	});
 
@@ -1226,9 +1285,10 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			head.evaluate((el) =>
 				Math.round(el.clientHeight / Number.parseFloat(getComputedStyle(el).lineHeight)),
 			);
-		expect(await lines()).toBe(4);
+		// 4 lines on a phone, 6 on a wide screen (#418).
+		expect(await lines()).toBe(app.mobile ? 4 : 6);
 		await longBtn.click();
-		await expect.poll(lines).toBeGreaterThan(4);
+		await expect.poll(lines).toBeGreaterThan(app.mobile ? 4 : 6);
 		// The consult and its nested answer fold, each on its own.
 		const row = t.locator(`[data-ids~="${consult.id}"]`);
 		const ask = row.locator(`[data-fold="b${consult.id}"]`);

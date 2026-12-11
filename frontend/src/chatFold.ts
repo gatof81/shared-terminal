@@ -118,17 +118,58 @@ export function foldControl(box: HTMLElement): HTMLElement | null {
 }
 
 /**
- * A single-block body shows «Ver detalle» only when its text passes the 4
- * lines. Measured with layout: after a render puts the rows in, and when
- * the thread's width or the text size changes (they re-wrap).
+ * A single-block body shows «Ver detalle» only when its text passes its
+ * line cap (4 on a phone, 6 wide). Measured with layout: after a render
+ * puts the rows in, and when the thread's width or the text size changes
+ * (they re-wrap).
  */
 export function measureFolds(root: HTMLElement): void {
 	for (const box of root.querySelectorAll<HTMLElement>(".acp-fold[data-single]")) {
 		const head = box.querySelector<HTMLElement>(":scope > .chat-md > .acp-fold-head");
 		const btn = controlOf(box);
 		if (!head || !btn || head.clientHeight === 0) continue;
-		const lh = Number.parseFloat(getComputedStyle(head).lineHeight);
-		const long = Number.isFinite(lh) ? head.scrollHeight > 4 * lh + 2 : false;
+		const css = getComputedStyle(head);
+		const lh = Number.parseFloat(css.lineHeight);
+		// The cap the CSS clamps at (--fold-lines: 4 on a phone, 6 wide).
+		const lines = Number.parseFloat(getComputedStyle(box).getPropertyValue("--fold-lines")) || 4;
+		const long = Number.isFinite(lh) ? head.scrollHeight > lines * lh + 2 : false;
 		if (btn.hidden === long) btn.hidden = !long;
 	}
+}
+
+// ── References in a folded message (#418) ───────────────────────────
+
+/** A PR, a task or a commit named in an agent's text: chips under its first paragraph. */
+export type FoldRef =
+	| { kind: "pr"; n: number; url: string | null }
+	| { kind: "task"; n: number }
+	| { kind: "commit"; sha: string };
+
+// One pass, leftmost first: at «PR #12» the PR alternative wins before the
+// bare «#12». Words, not language: what is named as a PR, a task or a
+// commit, a GitHub PR URL, or a bare «#N» only when it is a task the
+// project knows (isTask) — a number we cannot tell is not guessed.
+const REF =
+	/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)\b|(?<![\p{L}\d])(?:PR|pull request)\s*#(\d+)\b|(?<![\p{L}\d])(?:tarea|task|bug|historia|épica|epica)\s*#(\d+)\b|(?<![\p{L}\d])commit\s+([0-9a-f]{7,40})\b|(?<![\p{L}\d&#/])#(\d+)\b/giu;
+
+/** The references of `text`, each once, in the order they appear. */
+export function foldRefs(text: string, isTask: (n: number) => boolean): FoldRef[] {
+	const out: FoldRef[] = [];
+	const seen = new Set<string>();
+	const add = (key: string, ref: FoldRef) => {
+		if (seen.has(key)) return;
+		seen.add(key);
+		out.push(ref);
+	};
+	for (const m of text.matchAll(REF)) {
+		const [whole, url, pr, task, sha, bare] = m;
+		if (url) add(`pr:${Number(url)}`, { kind: "pr", n: Number(url), url: whole });
+		else if (pr) add(`pr:${Number(pr)}`, { kind: "pr", n: Number(pr), url: null });
+		else if (task) add(`task:${Number(task)}`, { kind: "task", n: Number(task) });
+		else if (sha)
+			add(`commit:${sha.slice(0, 7).toLowerCase()}`, { kind: "commit", sha: sha.toLowerCase() });
+		else if (bare && isTask(Number(bare)))
+			add(`task:${Number(bare)}`, { kind: "task", n: Number(bare) });
+	}
+	return out;
 }

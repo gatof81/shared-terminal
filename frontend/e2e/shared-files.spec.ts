@@ -205,7 +205,9 @@ test.describe("shared files in a topic", () => {
 			await expect
 				.poll(() => t.evaluate((e) => e.scrollWidth - e.clientWidth), { message: `thread at ${w}` })
 				.toBeLessThanOrEqual(0);
-			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(w);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+				w,
+			);
 			for (const card of all) {
 				await card.scrollIntoViewIfNeeded();
 				const [box, type, name] = await Promise.all([

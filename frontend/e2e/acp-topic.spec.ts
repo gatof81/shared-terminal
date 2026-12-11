@@ -281,7 +281,7 @@ test.describe("a topic's recipients and their states", () => {
 		});
 		await app.login("alice", topic(CONV_IDS.ui));
 		const card = page.locator(`${THREAD} .acp-topic-consult`);
-		await expect(card.locator(".acp-msg-to").first()).toHaveText("consulta a @dev");
+		await expect(card.locator(".acp-msg-to").first()).toHaveText("pide a @dev");
 		const nested = card.locator(`[data-answer="${consult.id}"]`);
 		await expect(nested).toContainText(answer);
 		// The reference: who answered whom, when the consult was made — not the text.

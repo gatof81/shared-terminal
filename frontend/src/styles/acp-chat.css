@@ -298,18 +298,27 @@
 	margin-top: 2px;
 }
 /* An agent's body folded past its first block (#406, chatFold.ts): that
-   block shows at most 4 lines; the hidden ones open in place. */
+   block shows at most 4 lines on a phone, 6 on a wide screen (#418; read by
+   chatFold.measureFolds too); the hidden ones open in place. */
+.acp-fold {
+	--fold-lines: 4;
+}
+@media (min-width: 769px) {
+	.acp-fold {
+		--fold-lines: 6;
+	}
+}
 .acp-fold.is-folded > .chat-md > .acp-fold-head {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 4;
-	line-clamp: 4;
+	-webkit-line-clamp: var(--fold-lines);
+	line-clamp: var(--fold-lines);
 	overflow: hidden;
 }
 /* A first block that is not text (a list, code, a table): cut at 4 lines' height. */
 .acp-fold.is-folded > .chat-md > .acp-fold-head:not(p, h1, h2, h3, h4, h5, h6, blockquote) {
 	display: block;
-	max-height: calc(4 * var(--lh-read) * 1em);
+	max-height: calc(var(--fold-lines) * var(--lh-read) * 1em);
 }
 .acp-fold-btn {
 	/* Not part of a copied selection: it is not the message's text. */
@@ -344,7 +353,8 @@
 }
 /* The control reads as part of what is above it, as in the mock (396/397):
    no paragraph gap before it; its own height is the touch target. */
-.acp-fold > .chat-md > :has(+ .acp-fold-btn) {
+.acp-fold > .chat-md > :has(+ .acp-fold-btn),
+.acp-fold > .chat-md > :has(+ .acp-refs) {
 	margin-bottom: 0;
 }
 .acp-fold-mark {
@@ -881,4 +891,27 @@
 }
 .acp-pick-info > .acp-pick-state {
 	font-size: var(--fs-xs);
+}
+
+/* What agents say to each other (#418): a secondary card — no fill, a soft
+   border, the text one step back — so the answers to the person read first. */
+.acp-in.acp-between {
+	background: transparent;
+	border-color: var(--c-border-soft);
+}
+.acp-between .acp-msg-body {
+	color: var(--c-text-2);
+}
+/* The PRs, tasks and commits a folded message names (chatFold.foldRefs). */
+.acp-fold > .chat-md > .acp-refs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 6px;
+	margin: 4px 0 0;
+}
+.acp-refs > [hidden] {
+	display: none;
+}
+a.acp-ref {
+	text-decoration: none;
 }

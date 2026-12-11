@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { foldBody, foldLabel, setFold } from "./chatFold.js";
+import { foldBody, foldLabel, foldRefs, setFold } from "./chatFold.js";
 import { markdownBlock } from "./chatMarkdown.js";
 
 function body(text: string): HTMLElement {
@@ -107,5 +107,42 @@ describe("foldBody", () => {
 		const box = foldBody(body(LONG), "b3", true, () => {});
 		expect(box.classList.contains("is-folded")).toBe(false);
 		expect(box.querySelector<HTMLElement>(".acp-fold-rest")!.hidden).toBe(false);
+	});
+});
+
+describe("foldRefs", () => {
+	const known = new Set([21, 406]);
+	const refs = (t: string) => foldRefs(t, (n) => known.has(n));
+
+	it("PRs, tasks and commits by what names them, once each, in order", () => {
+		expect(
+			refs(
+				"Mergeé el PR #1083 (tarea #21), commit b93e7862abc. Ver https://github.com/o/r/pull/1083 y bug #77; otra vez PR #1083.",
+			),
+		).toEqual([
+			{ kind: "pr", n: 1083, url: null },
+			{ kind: "task", n: 21 },
+			{ kind: "commit", sha: "b93e7862abc" },
+			{ kind: "task", n: 77 },
+		]);
+	});
+
+	it("a bare #N is a task only when the project knows it; else nothing", () => {
+		expect(refs("Sigo con #406 y con #999.")).toEqual([{ kind: "task", n: 406 }]);
+	});
+
+	it("a PR URL alone gives its link; «pull request», «épica» and «historia» count", () => {
+		expect(
+			refs("https://github.com/o/r/pull/12 · pull request #13 · épica #268 · historia #275"),
+		).toEqual([
+			{ kind: "pr", n: 12, url: "https://github.com/o/r/pull/12" },
+			{ kind: "pr", n: 13, url: null },
+			{ kind: "task", n: 268 },
+			{ kind: "task", n: 275 },
+		]);
+	});
+
+	it("no paths, no anchors, no hex without «commit»", () => {
+		expect(refs("Ver docs/API.md#12, color &#35; y el hash b93e7862 suelto.")).toEqual([]);
 	});
 });
