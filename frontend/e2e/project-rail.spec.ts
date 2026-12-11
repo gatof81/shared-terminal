@@ -580,6 +580,46 @@ test.describe("project rail and topics", () => {
 		expect(app.errors).toEqual([]);
 	});
 
+	test("divider and pill on return: with only messages between agents after the line, «↓ N nuevos» (#442)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		for (let i = 0; i < 12; i++) {
+			backend.addAcpMessage({
+				from_id: "arq",
+				to_id: "dev",
+				body: `@dev punto ${i}: revisá esta parte del prototipo.\n\nCon detalle, línea por línea.`,
+				state: "done",
+				result_text: `Revisado el punto ${i}.\n\nTodo bien salvo un detalle de espaciado.`,
+				project_id: HZ,
+				conversation_id: CONV_IDS.ui,
+				created_at: at(1000 + i * 10),
+				finished_at: at(1000 + i * 10),
+			});
+			// Each pair closed by a message of the person's still unanswered:
+			// no run of 3 folds them into one row (#442).
+			if (i % 2 === 1)
+				backend.addAcpMessage({
+					to_id: "qa",
+					body: `@qa mirá el punto ${i}`,
+					state: "pending",
+					project_id: HZ,
+					conversation_id: CONV_IDS.ui,
+					created_at: at(1000 + i * 10),
+				});
+		}
+		// The seed's answer to the person (finished at 900) is already read.
+		backend.acpConversations.find((c) => c.id === CONV_IDS.ui)!.readAt = at(950);
+		await app.login("alice", topic(CONV_IDS.ui));
+		await expect(page.locator(`${THREAD} .acp-divider`)).toBeInViewport();
+		// Nothing for the person past the line: the news, as before.
+		const pill = page.locator("#project-view .ps-topic .chat-end");
+		await expect(pill).toContainText(/^\d+ nuevos?$/);
+		await expect(pill).toHaveAttribute("aria-label", /^Ir al final, /);
+		expect(app.errors).toEqual([]);
+	});
+
 	test("divider and pill on return; the read mark is only what was seen", async ({
 		app,
 		backend,
@@ -590,15 +630,16 @@ test.describe("project rail and topics", () => {
 		const divider = page.locator(`${THREAD} .acp-divider`);
 		await expect(divider).toHaveText("Nuevos desde tu última visita");
 		await expect(divider).toBeInViewport();
-		// What is new below the view: «↓ N nuevos».
+		// What is new below the view: answers to the person, so «↓ N para vos» (#442).
 		const pill = page.locator("#project-view .ps-topic .chat-end");
 		await expect(pill).toBeVisible();
-		await expect(pill).toContainText(/^\d+ nuevos$/);
+		await expect(pill).toContainText(/^\d+ para vos$/);
 		// Only what reached the screen was marked: not the newest answer.
 		const newest = at(1000 + 11 * 10);
 		await expect.poll(() => backend.readMarks[CONV_IDS.ui]?.length ?? 0).toBeGreaterThan(0);
 		expect(backend.readMarks[CONV_IDS.ui]!.every((m) => m < newest)).toBe(true);
-		await pill.click();
+		// Read down to the end: the newest is marked.
+		await scrollThread(page, 100_000);
 		await expect(pill).toBeHidden();
 		await expect.poll(() => backend.readMarks[CONV_IDS.ui]?.at(-1)).toBe(newest);
 		// A new message while the reader is further up never moves them.

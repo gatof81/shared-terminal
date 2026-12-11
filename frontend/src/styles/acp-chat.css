@@ -944,7 +944,11 @@ a.acp-ref {
    (`.is-for-you`, a topic only: never in the Archive). Not by
    colour alone, no smaller text, and no size change: the stripe takes the
    place of the bubble's own left rule (same width). */
-.acp-in.acp-voice.is-for-you {
+.acp-in.acp-voice.is-for-you,
+/* A card between agents with a «Para @owner:» paragraph (#442): the
+   stripe on its own edge too, where the thread is scanned — the paragraph's
+   sits ~15 px in. Only the edge: the card stays secondary. */
+.acp-in.acp-voice.acp-between:has(.acp-for-owner.is-for-you) {
 	border-left-color: var(--c-accent);
 }
 /* The nested answer's rule is 2 px: the third is drawn inside it, so the
@@ -1027,4 +1031,16 @@ a.acp-ref {
 		padding-block: 12px;
 		margin-block: -10px -12px;
 	}
+}
+
+/* «↓ N para vos» puts the focus on what it went to (#442): the app's ring
+   when it was pressed from the keyboard, none after a tap. */
+.acp-bubble[tabindex="-1"]:focus-visible,
+.acp-nested[tabindex="-1"]:focus-visible {
+	outline: 2px solid var(--c-accent);
+	outline-offset: 2px;
+}
+.acp-bubble[tabindex="-1"]:focus:not(:focus-visible),
+.acp-nested[tabindex="-1"]:focus:not(:focus-visible) {
+	outline: none;
 }
