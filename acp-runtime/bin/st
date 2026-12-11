@@ -23,6 +23,8 @@ const headers = { authorization: `Bearer ${process.env.ST_TOKEN ?? ""}`, "conten
 const ACTIVITY = { running: "en curso", queued: "en cola", uncertain: "interrumpido sin revisar", waitOwner: "pregunta abierta a la persona", work: "trabajo activo", externalWait: "espera externa" };
 // What an external wait waits for (st wait), as its line says it.
 const WAIT_KIND = { "pr-checks": "checks del PR", "pr-merged": "merge del PR", run: "corrida", deploy: "deploy de" };
+// What a refusal for «no project» means, by the command that got it.
+const NO_PROJECT = { task: "no hay tareas", secret: "no hay secretos", wait: "no hay esperas", share: "no hay dónde compartir" };
 // The backend's refusals, said in a line: the code's meaning and the details it sent.
 const REASONS = {
 	"unknown-recipient": "no hay un agente con ese nombre",
@@ -70,7 +72,6 @@ const REASONS = {
 	"bad-resolution": "resolución inválida: done, wontdo o duplicate",
 	"link-not-found": "no hay ese enlace",
 	"self-approval": "el responsable de una tarea no la aprueba: la aprueba su reviewer, el coordinador o la persona",
-	"no-project": "no estás en un proyecto: no hay tareas",
 	"not-in-project": "ese agente no es de este proyecto",
 	"not-a-root": "solo una raíz (un elemento sin padre) tiene coordinador",
 	"computed-by-backend": "el origen y el coordinador de un objetivo los fija el backend",
@@ -81,7 +82,8 @@ const REASONS = {
 	"message-not-person": "ese mensaje no es de la persona: solo un mensaje suyo aprueba el alcance",
 	"message-other-conversation": "ese mensaje es de otra conversación que la del objetivo",
 	"goal-budget": "el objetivo usó su presupuesto de pedidos entre agentes: no se envió nada; informá el estado y esperá a la persona",
-	"no-project": "no estás en un proyecto vivo: no hay secretos",
+	// Said per command below (NO_PROJECT): tasks, secrets and waits all answer it.
+	"no-project": "no estás en un proyecto vivo",
 	"chain-outside-project": "el mensaje en curso no es de una cadena de tu proyecto (lo pidió un agente de otro proyecto o empezó fuera de él): no hay secretos",
 	"secret-not-found": "el proyecto no tiene ese secreto",
 	"invalid-name": "nombre de secreto inválido (MAYÚSCULAS, dígitos y _, empieza con letra)",
@@ -126,7 +128,10 @@ function fail(res, text) {
 			.join("; ");
 		// A refusal that already says why and what to do instead (#335): one line, as is.
 		if (error === "access-unavailable" && typeof detail.message === "string") console.error(`st: ${detail.message}`);
-		else console.error(`st: ${REASONS[error] ?? error} (${error}${extra ? `; ${extra}` : ""})`);
+		else {
+			const why = error === "no-project" && NO_PROJECT[cmd] ? `${REASONS[error]}: ${NO_PROJECT[cmd]}` : (REASONS[error] ?? error);
+			console.error(`st: ${why} (${error}${extra ? `; ${extra}` : ""})`);
+		}
 		// A stale write answers with the task as it is now.
 		if (current && typeof current === "object") console.error(`  ahora: ${taskLine(current)}`);
 		if (lastEvent) console.error(`  último cambio: @${lastEvent.actor} ${lastEvent.kind} ${lastEvent.data ? JSON.stringify(lastEvent.data) : ""} (${lastEvent.at})`);
@@ -149,19 +154,31 @@ function idArg(flag, v) {
 	console.error(`st: ${flag} espera un id (entero positivo), no «${v}»`);
 	process.exit(2);
 }
-function usage() {
-	console.error(
-		'uso: st send @agente [--work <id>] [--task <id>] [--notice] "texto" | st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id> | st share <archivo> [--alt "texto"] | st shared get <id> [directorio] | st send @agente [--work <id>] [--task <id>] [--notice] -f archivo | st work new @agente <id> [--base <ref>] | st work list | st work close|clean <id> | st port check <puerto> | st agents | st list | st get <id> | st cancel <id> | st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff … (st task para el detalle) | st secret list | st secret run [--only A,B] -- <comando> [args…]',
-	);
-	process.exit(2);
+// The whole command list. Asked for (`--help`): stdout and exit 0; a usage
+// error: stderr and exit 2.
+function usage(asked = false) {
+	(asked ? console.log : console.error)(`uso:
+  st send @agente [--work <id>] [--task <id>] [--notice] "texto"     un pedido (o un aviso, --notice) a otro agente
+  st send @agente [--work <id>] [--task <id>] [--notice] -f archivo  el texto desde un archivo
+  st cancel <id>                                  cancelar un pedido tuyo que todavía no empezó
+  st list | st get <id> | st agents               tus mensajes, uno, y los agentes del proyecto
+  st work new @agente <id> [--base <ref>]         un trabajo aislado (worktree, rama work/<id>, puertos)
+  st work list | st work close <id> | st work clean <id>
+  st port check <puerto>                          si quien escucha es un proceso de tu trabajo
+  st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive|scope-approved|approve …
+                                                  el tablero (st task --help para el detalle)
+  st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id>
+  st share <archivo> [--alt "texto"] | st shared get <id> [directorio]
+  st secret list | st secret run [--only A,B] -- <comando> [args…]`);
+	process.exit(asked ? 0 : 2);
 }
 // `--help` / `-h` before a `--` asks for the usage and is never a value:
 // `st task new --help` used to create a task titled «--help» (#240, #259, #290).
 // After `--` it belongs to the command `st secret run` starts.
 const beforeSep = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
 if ([cmd, ...beforeSep].some((a) => a === "--help" || a === "-h")) {
-	if (cmd === "task") taskUsage();
-	usage();
+	if (cmd === "task") taskUsage(true);
+	usage(true);
 }
 
 const workLine = (w) =>
@@ -265,8 +282,8 @@ async function sharedGet(id, dir) {
 // Tasks of the caller's project (the backend decides who may change what).
 // Every change names the version it was decided on: `--version N` (what
 // `st task show` printed); without it, the version read right before.
-function taskUsage() {
-	console.error(`uso:
+function taskUsage(asked = false) {
+	(asked ? console.log : console.error)(`uso:
   st task goal "título" [-d "descripción"]          el objetivo (una épica) de la solicitud de la persona que estás atendiendo (uno por solicitud); también: st task epic
   st task new "título" [--type story|task|bug] [--parent <id>] [--assign @a] [--review @b] [--prio low|normal|high] [-d "…"]
                                                     tipo por defecto: task (bug bajo una tarea); el padre es de rango mayor: épica > historia > tarea > bug
@@ -288,7 +305,7 @@ function taskUsage() {
   st task archive <id> [--undo]                     archivar una épica terminada (la saca del tablero)
   st task scope-approved <id> [--question <id> | --message <id>]  (también: approve; el coordinador declara el alcance aprobado, por la pregunta que la persona respondió o por un mensaje suyo; queda su texto)
   cualquier cambio acepta --version N`);
-	process.exit(2);
+	process.exit(asked ? 0 : 2);
 }
 // A function (hoisted): the commands above run before this line is reached.
 function taskLine(t) {
