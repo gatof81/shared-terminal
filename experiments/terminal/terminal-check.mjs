@@ -205,6 +205,7 @@ function attach(sid, tab, { cols = 100, rows = 30 } = {}) {
 }
 // Terminal text without escape sequences (tmux redraws with them).
 const plain = (s) =>
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ESC sequences IS the point
 	s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[=>]|\r/g, "");
 
 // ── The run ──────────────────────────────────────────────────────────────────
