@@ -178,7 +178,8 @@ test.describe("cancelling", () => {
 		await expect(page.getByRole("menuitem")).toHaveText([
 			"Editar el mensaje",
 			"Cancelar el mensaje",
-			// Every topic message's own (#147).
+			// Every topic message's own (#147, #406).
+			"Copiar texto",
 			"Copiar enlace",
 			"Guardar",
 		]);
@@ -301,6 +302,7 @@ test.describe("cancelling", () => {
 			"Cancelar para @dev",
 			"Cancelar para @qa",
 			"Cancelar para los 3 pendientes",
+			"Copiar texto",
 			"Copiar enlace",
 			"Guardar",
 		]);
@@ -336,6 +338,7 @@ test.describe("cancelling", () => {
 		await menuOf(page, "ya la tomaron una vez").click();
 		await expect(page.getByRole("menuitem")).toHaveText([
 			"Cancelar el mensaje",
+			"Copiar texto",
 			"Copiar enlace",
 			"Guardar",
 		]);
