@@ -1992,6 +1992,26 @@ export class MockBackend {
 				});
 				return true;
 			}
+			// Done (not discarded) with a dep still open: 409 `open-dependencies` (#396).
+			const deps =
+				b.status === "done" && t.status !== "done" && (b.resolution ?? "done") === "done"
+					? t.links
+							.filter((l) => l.kind === "dep")
+							.map((l) => this.acpTasks.find((x) => x.id === Number(l.ref)))
+							.filter((x): x is NonNullable<typeof x> => !!x && x.status !== "done")
+					: [];
+			if (deps.length) {
+				await json(409, {
+					error: "open-dependencies",
+					dependencies: deps.map((x) => ({
+						id: x.id,
+						type: x.type,
+						title: x.title,
+						status: x.status,
+					})),
+				});
+				return true;
+			}
 			const data: Record<string, unknown> = {};
 			const row = t as unknown as Record<string, unknown>;
 			for (const k of ["status", "priority", "assignee", "coordinator", "type"]) {

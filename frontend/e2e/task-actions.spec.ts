@@ -151,6 +151,34 @@ test.describe("task actions", () => {
 		expect(backend.taskWrites).toEqual([{ id: 20, version: 1, status: "done" }]);
 	});
 
+	test("a task with an open dependency is not done: the dialog offers «Quitar dependencia» (#396)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await open(app, backend, page, `${BOARD}/23`);
+		await page.getByRole("button", { name: "Estado: Por hacer. Mover a…" }).click();
+		await menu(page).getByRole("menuitemradio", { name: "Terminado" }).click();
+		const ask = page.getByRole("dialog", { name: "Terminar #23" });
+		await ask.getByRole("button", { name: "Terminar" }).click();
+		const why = ask.locator(".tb-open-children");
+		await expect(why).toContainText("No se puede dar por hecha: depende de 1 abierta");
+		await expect(why).toContainText("#21 Callback OAuth en el backend");
+		await expect(page.locator(".tb-decl")).toContainText("Por hacer");
+		await why.getByRole("button", { name: "Quitar la dependencia de #21" }).click();
+		await expect(why).toContainText("Ya no depende de nada abierto");
+		// The focus does not fall to <body> with the removed row: «Terminar» has it.
+		await expect(ask.getByRole("button", { name: "Terminar" })).toBeFocused();
+		await ask.getByRole("button", { name: "Terminar" }).click();
+		await expect(page.locator(".tb-decl")).toContainText("Terminado");
+		// Refused, the dependency removed, then done with the version the removal left.
+		expect(backend.taskWrites).toEqual([
+			{ id: 23, version: 1, status: "done" },
+			{ id: 23, op: "links/remove", version: 1, kind: "dep", ref: "21" },
+			{ id: 23, version: 2, status: "done" },
+		]);
+	});
+
 	test("priority, from the detail", async ({ app, backend, page }) => {
 		await open(app, backend, page, `${BOARD}/23`);
 		const prio = page.getByRole("group", { name: "Prioridad" });

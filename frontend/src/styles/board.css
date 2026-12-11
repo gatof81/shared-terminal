@@ -910,6 +910,14 @@
   font-size: var(--fs-xs);
   color: var(--c-muted);
 }
+/* A dependency with «Quitar dependencia» (#396): when the three do not fit, the
+   title takes its own line and the state and the button go below it. */
+.tb-child.tb-dep {
+  flex-wrap: wrap;
+}
+.tb-dep .tb-child-main {
+  flex: 1 1 10rem;
+}
 .tb-warn {
   color: var(--c-warn);
 }
