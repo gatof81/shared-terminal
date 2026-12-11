@@ -181,6 +181,9 @@ span.files-crumb {
 .files-mobile-only {
   display: none;
 }
+.files-back-word {
+  white-space: pre;
+}
 /* The header's icons (fileIcons.ts), the size and line of the search's
    .view-icon: 16 px, its 1.8 stroke on a 24 box = 1.2 on these 16 ones. */
 #files-header .file-icon,

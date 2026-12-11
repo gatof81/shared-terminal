@@ -1086,12 +1086,14 @@ function previewHeader(
 ): HTMLElement {
 	const header = el("div", "files-preview-header");
 	const back = button(
-		"‹ ",
+		"‹",
 		"files-btn files-mobile-only",
 		routeBack,
 		"Volver a la lista de archivos",
 	);
-	back.append(el("span", "files-back-word", "Archivos"));
+	// The button is a flex box on a phone: its space goes in the word, kept with
+	// `pre`, or the flex item would drop it (editing hides the word, #387).
+	back.append(el("span", "files-back-word", " Archivos"));
 	header.appendChild(back);
 	const title = el("div", "files-preview-title");
 	title.appendChild(el("span", "files-preview-name", name));
