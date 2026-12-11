@@ -97,6 +97,7 @@ import {
 	landingFor,
 	landView,
 	leaveHome,
+	onViewChange,
 	reflectRoute,
 	registerRouteDetail,
 	setView,
@@ -1641,6 +1642,23 @@ function nameFloor(name: HTMLElement): void {
 
 // ── Tabs within the active session ──────────────────────────────────────────
 
+/**
+ * The plain-renderer notice speaks of the terminal: over Files or Git (a
+ * session opened there, its terminal attaching underneath) it would talk
+ * about something the person is not looking at (#413). It waits for the
+ * terminal's first showing and is said then, once.
+ */
+let rendererNotice: string | null = null;
+function noteRendererFallback(msg: string): void {
+	if (getView() === "terminal") showToast(msg);
+	else rendererNotice = msg;
+}
+onViewChange((next) => {
+	if (next !== "terminal" || rendererNotice === null) return;
+	showToast(rendererNotice);
+	rendererNotice = null;
+});
+
 export function renderTabBar() {
 	const active = document.activeElement;
 	const focusedTab =
@@ -1957,7 +1975,7 @@ function openTab(tabId: string) {
 					// Only when the GPU renderer is not coming back (terminal.ts
 					// recovers a lost context by itself and says nothing). Once
 					// per tab, informational: the terminal still works.
-					showToast(msg);
+					noteRendererFallback(msg);
 				},
 				onCopy: (ok: boolean) => {
 					// Identity guards mirror onStatus / onError above:
