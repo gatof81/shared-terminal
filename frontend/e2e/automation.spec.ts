@@ -572,9 +572,10 @@ test.describe("Ajustes › Esperas: time and detail (#337)", () => {
 		const parts = s.locator(".pset-wait-line .pset-wait-part");
 		expect(await parts.count()).toBeGreaterThan(0);
 		for (const part of await parts.all())
-			expect(await part.evaluate((e) => e.getClientRects().length), await part.textContent()).toBe(
-				1,
-			);
+			expect(
+				await part.evaluate((e) => e.getClientRects().length),
+				(await part.textContent()) ?? "",
+			).toBe(1);
 		const dl = s.locator('.pset-wait[data-wait="4"] .pset-wait-detail').first();
 		const [dt, dd] = await Promise.all([
 			dl.locator("dt").first().boundingBox(),
