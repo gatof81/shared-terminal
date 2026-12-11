@@ -1809,6 +1809,37 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		w = (await mk("cierre")).id;
 	});
 
+	it("requeue: a run of a work goes back only while the work is active; else 409 work-not-active, decided in the statement (R4 of #1019)", async () => {
+		const live = (await mk("rq-vivo")).id;
+		const gone = (await mk("rq-cerrado")).id;
+		const interrupted = async (work: string) => {
+			const m = (await call(owner, "POST", "/messages", { to: "cerrador", body: "x", work })).body;
+			db.prepare(
+				"UPDATE agent_messages SET state = 'uncertain', started_at = datetime('now'), finished_at = datetime('now') WHERE id = ?",
+			).run(m.id);
+			return m.id as number;
+		};
+		const a = await interrupted(live);
+		const b = await interrupted(gone);
+		for (const st of ["closed", "cleanup-pending", "cleaned"]) {
+			db.prepare("UPDATE agent_works SET state = ? WHERE id = ?").run(st, gone);
+			const r = await call(owner, "POST", `/messages/${b}/requeue`);
+			expect(r.status).toBe(409);
+			expect(r.body).toMatchObject({ error: "work-not-active", work: gone, workState: st });
+			expect(
+				(db.prepare("SELECT state FROM agent_messages WHERE id = ?").get(b) as { state: string })
+					.state,
+			).toBe("uncertain");
+		}
+		// The normal case: its work active, it goes back to pending.
+		const ok = await call(owner, "POST", `/messages/${a}/requeue`);
+		expect(ok.status).toBe(200);
+		expect(ok.body).toMatchObject({ id: a, state: "pending", context: live });
+		// Not uncertain any more: the old answer.
+		expect((await call(owner, "POST", `/messages/${a}/requeue`)).body.error).toBe("not-uncertain");
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id IN (?, ?)").run(a, b);
+	});
+
 	it("close: refused while a message of it is pending or running; then closed, and --work refuses it", async () => {
 		const m = (await call(owner, "POST", "/messages", { to: "cerrador", body: "x", work: w })).body;
 		expect((await act(owner, w, "close")).body).toMatchObject({

@@ -498,6 +498,19 @@ export class ConversationArchivedError extends Error {
 	}
 }
 
+/**
+ * A requeue of a run whose work is no longer active (closed, being cleaned or
+ * cleaned): pending again, it would carry a session key no slot can open.
+ */
+export class WorkNotActiveError extends Error {
+	constructor(
+		readonly work: string,
+		readonly state: string | null,
+	) {
+		super("work-not-active");
+	}
+}
+
 export class ClientIdConflictError extends Error {
 	constructor(readonly existingId: number) {
 		super("clientId already used for a different message");
@@ -1949,11 +1962,30 @@ export class AcpAgents {
 	 * reviewed interruption: if it is interrupted again, it needs a new review.
 	 */
 	async requeue(ownerUserId: string, id: number): Promise<MessageRow | null> {
+		// A run of a work goes back only while that work is active: checked in the
+		// statement, so a work closed in between is not raced (R4 of #1019). A
+		// context with no work row (named before v26 made contexts works) is not a
+		// work: it goes back as before.
 		const r = await dbQuery<MessageRow>(
-			"UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL, usage_json = NULL, requeues = requeues + 1 WHERE id = ? AND owner_user_id = ? AND state = 'uncertain' RETURNING *",
+			`UPDATE agent_messages SET state = 'pending', note = 'requeued by owner', reviewed_at = NULL, usage_json = NULL, requeues = requeues + 1
+			 WHERE id = ?1 AND owner_user_id = ?2 AND state = 'uncertain'
+				AND NOT EXISTS (SELECT 1 FROM agent_works w
+					WHERE w.owner_user_id = ?2 AND w.id = agent_messages.context AND w.state != 'active')
+			 RETURNING *`,
 			[id, ownerUserId],
 		);
-		return this.published(r.results[0]);
+		if (r.results[0]) return this.published(r.results[0]);
+		// Nothing written: say why when it is the work.
+		const why = await dbQuery<{ context: string | null; work_state: string | null }>(
+			`SELECT m.context, w.state AS work_state FROM agent_messages m
+			 JOIN agent_works w ON w.owner_user_id = m.owner_user_id AND w.id = m.context
+			 WHERE m.id = ? AND m.owner_user_id = ? AND m.state = 'uncertain' AND m.context IS NOT NULL`,
+			[id, ownerUserId],
+		);
+		const w = why.results[0];
+		if (w && w.work_state !== "active")
+			throw new WorkNotActiveError(w.context as string, w.work_state);
+		return null;
 	}
 
 	/**
