@@ -271,7 +271,7 @@ export function openReview(m: AcpMessage, ctx: ReviewContext = {}): void {
 				// Its work was closed or cleaned: pending again, no slot could open it (R4 of #1019).
 				status.textContent =
 					err.code === "work-not-active"
-						? `No se puede reencolar: el trabajo «${err.body?.work ?? "?"}» ya no está activo. Dala por revisada y, si hace falta, pedilo de nuevo en un trabajo activo.`
+						? `No se puede reencolar: el trabajo «${err.body?.work ?? "?"}» ya no está activo. Dala por revisada y, si hace falta, escribile un mensaje nuevo.`
 						: err.status === 409
 							? "Ya no está interrumpida (se reencoló o terminó)."
 							: "No se pudo reencolar. Volvé a intentar.";

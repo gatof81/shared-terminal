@@ -238,7 +238,7 @@ test.describe("readable interruptions in Pendientes", () => {
 		await review.getByText("Revisé el estado y acepto que puede repetir operaciones.").click();
 		await review.getByRole("button", { name: "Reencolar", exact: true }).click();
 		await expect(review.locator(".acp-review-status")).toHaveText(
-			"No se puede reencolar: el trabajo «oauth-callback» ya no está activo. Dala por revisada y, si hace falta, pedilo de nuevo en un trabajo activo.",
+			"No se puede reencolar: el trabajo «oauth-callback» ya no está activo. Dala por revisada y, si hace falta, escribile un mensaje nuevo.",
 		);
 		await expect(review.getByRole("button", { name: "Reencolar", exact: true })).toBeDisabled();
 		expect(backend.acpMessages.find((m) => m.id === dev)!.state).toBe("uncertain");
