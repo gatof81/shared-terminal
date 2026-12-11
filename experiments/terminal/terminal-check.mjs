@@ -7,7 +7,8 @@
 //
 //   ST=http://127.0.0.1:3101 LAB_LOGIN=1 [RESTART_CMD='…'] [DOCKER_CLI=1] node terminal-check.mjs
 //
-//   ST            backend base URL (a lab: it creates and hard-deletes one session)
+//   ST            backend base URL (a lab: it creates and hard-deletes one session);
+//                 a non-loopback ST needs I_KNOW_THIS_IS_A_LAB=1
 //   LAB_LOGIN=1   registers / logs in labowner (as acp-acceptance.mjs); or MINT_CMD prints a token
 //   ORIGIN        sent on REST and WS (must be in CORS_ORIGINS if set); default none
 //   RESTART_CMD   restarts the backend (1.13); unset ⇒ that check is SKIP
@@ -21,6 +22,17 @@
 import { execSync } from "node:child_process";
 
 const ST = process.env.ST ?? "http://127.0.0.1:3101";
+// It creates a session and hard-deletes it: a lab only. A non-loopback ST is refused
+// unless the operator says, explicitly, that it is a lab (as docker-real.mjs, #1133).
+if (
+	!["127.0.0.1", "localhost", "[::1]"].includes(new URL(ST).hostname) &&
+	process.env.I_KNOW_THIS_IS_A_LAB !== "1"
+) {
+	console.error(
+		`terminal-check: ST=${ST} is not loopback; set I_KNOW_THIS_IS_A_LAB=1 if it really is a lab`,
+	);
+	process.exit(2);
+}
 const ORIGIN = process.env.ORIGIN ?? "";
 const FLOOD = Number(process.env.FLOOD ?? 10_000_000);
 const nonce = Math.random().toString(36).slice(2, 8);
