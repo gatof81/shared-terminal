@@ -41,6 +41,6 @@ Composer-based project conversation, whose contract (`docs/PROJECT_CONVERSATION.
 from the tree and is in the git history.
 
 - **Code:** all of it was removed (#678).
-- **Data:** the tables and `<WORKSPACE_ROOT>/.projects` are still on disk but are no longer read or
-  written. They are removed only by a later, owner-approved migration, after a fresh backup.
+- **Data:** the tables were dropped by migration v51 (#412, owner-approved); backups taken before
+  it still carry them. `<WORKSPACE_ROOT>/.projects` is still on disk, no longer read or written.
 - **Old contract:** the previous version of this file is in the git history.

@@ -130,7 +130,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(19);
-		expect(r.schemaTo).toBe(50);
+		expect(r.schemaTo).toBe(51);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
 			rowsBefore: 2,
@@ -138,6 +138,21 @@ describe("db:migrate-check (release gate)", () => {
 			ok: true,
 		});
 		expect(by.sessions).toMatchObject({ rowsBefore: 2, rowsAfter: 2, ok: true });
+		// v51 (#412): the retired columns go as declared — the rest of every row unchanged —
+		// and so do the retired tables this schema had.
+		expect(by.sessions.droppedColumns).toEqual(
+			expect.arrayContaining(["ingest_token_hash", "conversation_requested", "revocation_seq"]),
+		);
+		for (const t of r.tables.filter((x) => x.dropped))
+			expect([
+				"claude_conversations",
+				"conversation_user_meta",
+				"project_agents",
+				"agent_bindings",
+				"project_agent_creations",
+			]).toContain(t.name);
+		expect(r.tables.filter((x) => x.dropped).length).toBeGreaterThan(0);
+		expect(formatReport(dir, r)).toMatch(/dropped as declared/);
 		expect(by.sessions?.hashAfter).toBe(by.sessions?.hashBefore);
 		expect(by.sessions?.hashBefore).toMatch(/^[0-9a-f]{64}$/);
 		expect(by.templates).toMatchObject({ rowsBefore: 0, ok: true });
@@ -241,13 +256,13 @@ describe("db:migrate-check (release gate)", () => {
 		]);
 	});
 
-	it("PASS from a v20 backup to the latest (v50): data unchanged, the ACP tables new and empty", async () => {
+	it("PASS from a v20 backup to the latest (v51): data unchanged, the ACP tables new and empty", async () => {
 		await writeBackup(fixture(), 20);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(20);
-		expect(r.schemaTo).toBe(50);
+		expect(r.schemaTo).toBe(51);
 		expect(r.newTables).toEqual(
 			expect.arrayContaining([
 				{ name: "acp_agents", rows: 0 },
@@ -258,7 +273,17 @@ describe("db:migrate-check (release gate)", () => {
 	});
 
 	it("refuses a backup already at the build's latest migration, a directory without a manifest, and a manifest or a database that is not what it says", async () => {
-		await writeBackup(fixture(), 50);
+		// At the latest schema the sessions columns v51 dropped no longer exist.
+		const f = fixture();
+		const { RETIRED_SESSION_COLUMNS } = await import("./db.js");
+		const retired = new Set<string>(RETIRED_SESSION_COLUMNS);
+		f.sessions = f.sessions.map(
+			(r) =>
+				Object.fromEntries(
+					Object.entries(r).filter(([k]) => !retired.has(k)),
+				) as (typeof f.sessions)[number],
+		);
+		await writeBackup(f, 51);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
 		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
@@ -310,7 +335,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(21);
-		expect(r.schemaTo).toBe(50);
+		expect(r.schemaTo).toBe(51);
 		const acp = r.tables.filter((x) => x.name === "acp_agents" || x.name === "agent_messages");
 		expect(
 			acp.map((x) => [x.name, x.rowsBefore, x.rowsAfter, x.hashBefore === x.hashAfter]),
@@ -360,7 +385,7 @@ describe("db:migrate-check (release gate)", () => {
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 50]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 51]);
 		const of = (n: string) => r.tables.find((x) => x.name === n);
 		for (const n of ["tasks", "task_links", "task_events"])
 			expect([
@@ -402,7 +427,7 @@ describe("db:migrate-check (release gate)", () => {
 		await writeBackup(t, 46);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 50]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 51]);
 		const w = r.tables.find((x) => x.name === "external_waits");
 		expect([w?.rowsBefore, w?.rowsAfter, w?.hashBefore === w?.hashAfter]).toEqual([2, 2, true]);
 		expect(r.newTables.map((x) => x.name)).toContain("automation_stop");
@@ -510,7 +535,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.migrateMs).toBeGreaterThanOrEqual(0);
 		const text = formatReport(dir, r);
 		expect(text).toContain("derived OK");
-		expect(text).toMatch(/schema v39 → v50 in \d+ ms/);
+		expect(text).toMatch(/schema v39 → v51 in \d+ ms/);
 		expect(text).not.toContain(SECRET);
 
 		// An index entry for a message that is not there: only the content check sees it.

@@ -254,6 +254,18 @@ interface SharedExec {
 	 * sweep is what reclaims it).
 	 */
 	clientPid: number | null;
+	/**
+	 * Input written before the sentinel is resolved, in order; null once it
+	 * is (the pid read, or the stream shown not to carry one). Until then
+	 * the exec's process is the wrapper, not tmux: the pty is still in
+	 * canonical mode, so a byte written now is echoed back ahead of the
+	 * sentinel (the pid is then never read and the client is orphaned until
+	 * the next spawn's sweep) and may be discarded when tmux switches the
+	 * terminal to raw. The attach answers `running` before that point, and
+	 * xterm answers queries in the replay on its own, so this window is
+	 * reached without anyone typing fast (#400).
+	 */
+	heldInput: string[] | null;
 }
 
 // ── Runtime readiness (#393) ─────────────────────────────────────────────────
@@ -293,6 +305,8 @@ function hostCpuNanoCap(): number {
 // listener.
 
 export const TMUX_CLIENT_SENTINEL = "__ST_TMUX_CLIENT__";
+// How long input waits for the sentinel before it is written anyway (#400).
+const INPUT_HOLD_MAX_MS = 3_000;
 
 /** Attach wrapper: argv is `bash -c <script> st-attach <tabId>`. */
 export const TMUX_ATTACH_SCRIPT = `printf '${TMUX_CLIENT_SENTINEL} %d\\n' "$$"; exec tmux new-session -A -s "$1" -c /home/developer/workspace`;
@@ -2531,7 +2545,8 @@ export class DockerManager {
 		// clears the slot above; pending would already be gone.
 		pending.then(
 			(s) => {
-				if (!s.stream.destroyed) s.stream.write(data);
+				if (s.heldInput) s.heldInput.push(data);
+				else if (!s.stream.destroyed) s.stream.write(data);
 			},
 			() => {
 				/* spawn failed; nothing to write to */
@@ -2716,7 +2731,20 @@ export class DockerManager {
 			// exec.resize — any real client size differs from this.
 			appliedSize: { cols: 0, rows: 0 },
 			clientPid: null,
+			heldInput: [],
 		};
+		// Once the sentinel is resolved (either way) the held input goes out in
+		// order. A stream that never sends a byte would hold it for ever, so
+		// it also goes after a bound: by then nothing better is coming.
+		const releaseInput = () => {
+			const held = s.heldInput;
+			if (!held) return;
+			s.heldInput = null;
+			clearTimeout(holdTimer);
+			if (!s.stream.destroyed) for (const d of held) s.stream.write(d);
+		};
+		const holdTimer = setTimeout(releaseInput, INPUT_HOLD_MAX_MS);
+		holdTimer.unref?.();
 
 		// Single fan-out for the entire session. Each byte from tmux fires this
 		// exactly once, regardless of how many clients are attached. StringDecoder
@@ -2748,11 +2776,13 @@ export class DockerManager {
 				if (want.startsWith(head)) return "";
 				const out = head;
 				head = null;
+				releaseInput();
 				return out;
 			}
 			if (!head.startsWith(want)) {
 				const out = head;
 				head = null;
+				releaseInput();
 				return out;
 			}
 			const nl = head.indexOf("\n");
@@ -2761,6 +2791,7 @@ export class DockerManager {
 				logger.warn(`[docker] tmux client sentinel for ${key} never ended; pid unknown`);
 				const out = head;
 				head = null;
+				releaseInput();
 				return out;
 			}
 			const digits = head.slice(want.length, nl).replace(/\r$/, "");
@@ -2773,6 +2804,7 @@ export class DockerManager {
 			} else {
 				logger.warn(`[docker] unparseable tmux client pid for ${key}: ${JSON.stringify(digits)}`);
 			}
+			releaseInput();
 			return rest;
 		};
 		stream.on("data", (chunk: Buffer) => {

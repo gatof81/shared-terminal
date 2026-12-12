@@ -23,6 +23,7 @@ import {
 	MIGRATIONS,
 	migrateDb,
 	openDb,
+	RETIRED_SESSION_COLUMNS,
 } from "./db.js";
 
 const { DatabaseSync } = createRequire(__filename)("node:sqlite") as typeof import("node:sqlite");
@@ -386,6 +387,69 @@ describe("migrateDb ledger (#349)", () => {
 		);
 		expect(await recorded()).toEqual(ALL);
 		for (const s of spies) s.mockRestore();
+	});
+
+	it("v51 drops the retired tables and sessions columns with their data; FKs and integrity clean; a second run is a no-op (#412)", async () => {
+		const tables = async () =>
+			(
+				await dbQuery<{ name: string }>(
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('agent_bindings', 'project_agent_creations', 'project_agents', 'conversation_user_meta', 'claude_conversations') ORDER BY name",
+				)
+			).results.map((r) => r.name);
+		const sessionCols = async () =>
+			(
+				await dbQuery<{ name: string }>("SELECT name FROM pragma_table_info('sessions')")
+			).results.map((r) => r.name);
+		// Back to v50, the retired tables and columns recreated as their migrations left them.
+		await forget(51);
+		await dbQuery(
+			"CREATE TABLE claude_conversations (st_session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, cid TEXT NOT NULL, PRIMARY KEY (st_session_id, cid))",
+		);
+		await dbQuery(
+			"CREATE TABLE conversation_user_meta (st_session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, cid TEXT NOT NULL, PRIMARY KEY (st_session_id, cid))",
+		);
+		await dbQuery("CREATE TABLE project_agents (agent_id TEXT PRIMARY KEY)");
+		await dbQuery(
+			"CREATE TABLE agent_bindings (agent_id TEXT NOT NULL REFERENCES project_agents(agent_id), st_session_id TEXT)",
+		);
+		await dbQuery("CREATE TABLE project_agent_creations (id INTEGER PRIMARY KEY)");
+		for (const c of [
+			"ingest_token_hash TEXT",
+			"ingest_token_hash_suspended TEXT",
+			"conversation_requested INTEGER NOT NULL DEFAULT 0",
+			"revocation_seq INTEGER NOT NULL DEFAULT 0",
+			"recreate_fence INTEGER NOT NULL DEFAULT 0",
+		])
+			await dbQuery(`ALTER TABLE sessions ADD COLUMN ${c}`);
+		await dbQuery("INSERT INTO users (id, username, password_hash) VALUES ('u', 'u', 'x')");
+		await dbQuery(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status, ingest_token_hash, conversation_requested, revocation_seq) VALUES ('s', 'u', 'n', 'st-s', 'stopped', 'h', 1, 3)",
+		);
+		await dbQuery("INSERT INTO claude_conversations VALUES ('s', 'c')");
+		await dbQuery("INSERT INTO conversation_user_meta VALUES ('s', 'c')");
+		await dbQuery("INSERT INTO project_agents VALUES ('a')");
+		await dbQuery("INSERT INTO agent_bindings VALUES ('a', 's')");
+		await dbQuery("INSERT INTO project_agent_creations VALUES (1)");
+		expect(await tables()).toHaveLength(5);
+
+		await migrateDb();
+		expect(await tables()).toEqual([]);
+		const cols = await sessionCols();
+		for (const c of RETIRED_SESSION_COLUMNS) expect(cols).not.toContain(c);
+		// The session itself is untouched, only those columns are gone.
+		expect((await dbQuery("SELECT session_id, name, status FROM sessions")).results).toEqual([
+			{ session_id: "s", name: "n", status: "stopped" },
+		]);
+		expect((await dbQuery("PRAGMA foreign_key_check")).results).toEqual([]);
+		expect((await dbQuery("PRAGMA integrity_check")).results).toEqual([{ integrity_check: "ok" }]);
+		expect(await recorded()).toEqual(ALL);
+
+		// A second run over the migrated base: nothing to drop, no error.
+		await forget(51);
+		await migrateDb();
+		expect(await tables()).toEqual([]);
+		expect(await sessionCols()).toEqual(cols);
+		expect(await recorded()).toEqual(ALL);
 	});
 
 	// Round-1 BLOCKER regression: a prior v11 crash between DROP and CREATE

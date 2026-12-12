@@ -62,6 +62,10 @@ export interface TableCheck {
 	hashAfter: string;
 	/** Columns the pending migrations declare they rewrite, left out of the hash. */
 	declared: string[];
+	/** Columns the pending migrations declare they drop (`drops`), left out of the hash. */
+	droppedColumns: string[];
+	/** The table itself is dropped by a pending migration's `drops`. */
+	dropped: boolean;
 	/** Rows whose pre-existing content changed; null when nothing is declared on the table. */
 	rowsChanged: number | null;
 	ok: boolean;
@@ -119,10 +123,16 @@ export async function runMigrateCheck(
 		// Only what the PENDING migrations declare is exempt: a declaration of
 		// an already-applied migration says nothing about this run.
 		const declared = new Map<string, Set<string>>();
+		const dropTables = new Set<string>();
+		const dropColumns = new Map<string, Set<string>>();
 		for (const m of migrations)
-			if (m.version > manifest.schemaVersion)
+			if (m.version > manifest.schemaVersion) {
 				for (const c of m.changes ?? [])
 					declared.set(c.table, (declared.get(c.table) ?? new Set()).add(c.column));
+				for (const t of m.drops?.tables ?? []) dropTables.add(t);
+				for (const [t, cs] of Object.entries(m.drops?.columns ?? {}))
+					for (const c of cs) dropColumns.set(t, (dropColumns.get(t) ?? new Set()).add(c));
+			}
 
 		// Before.
 		db = openSnapshot(file);
@@ -134,8 +144,9 @@ export async function runMigrateCheck(
 			columns.set(name, cols);
 			if (name === LEDGER) continue;
 			const exempt = cols.filter((c) => declared.get(name)?.has(c));
-			const { rows, hash } = digest(db, name, kept(cols, exempt));
-			if (exempt.length > 0) rowsBefore.set(name, rowDigests(db, name, cols));
+			const droppedColumns = cols.filter((c) => dropColumns.get(name)?.has(c));
+			const { rows, hash } = digest(db, name, kept(cols, [...exempt, ...droppedColumns]));
+			if (exempt.length > 0) rowsBefore.set(name, rowDigests(db, name, kept(cols, droppedColumns)));
 			tables.push({
 				name,
 				rowsBefore: rows,
@@ -143,6 +154,8 @@ export async function runMigrateCheck(
 				hashBefore: hash,
 				hashAfter: "",
 				declared: exempt,
+				droppedColumns,
+				dropped: dropTables.has(name),
 				rowsChanged: null,
 				ok: true,
 			});
@@ -178,15 +191,28 @@ export async function runMigrateCheck(
 		const after = new Set(tableNames(db));
 		for (const t of tables) {
 			if (!after.has(t.name)) {
+				// Gone as a pending migration declared: reported, not a failure.
+				if (t.dropped) continue;
 				t.ok = false;
 				failures.push(`${t.name}: the table is gone`);
 				continue;
 			}
+			if (t.dropped) {
+				t.ok = false;
+				failures.push(`${t.name}: declared dropped but still there`);
+				continue;
+			}
 			const now = columnsOf(db, t.name);
-			const cols = columns.get(t.name)!;
+			const cols = kept(columns.get(t.name)!, t.droppedColumns);
 			if (!cols.every((c) => now.includes(c))) {
 				t.ok = false;
 				failures.push(`${t.name}: a pre-existing column is gone`);
+				continue;
+			}
+			const lingering = t.droppedColumns.filter((c) => now.includes(c));
+			if (lingering.length) {
+				t.ok = false;
+				failures.push(`${t.name}: declared dropped but still there: ${lingering.join(",")}`);
 				continue;
 			}
 			const { rows, hash } = digest(db, t.name, kept(cols, t.declared));
@@ -349,8 +375,14 @@ export function formatReport(dir: string, r: CheckReport): string {
 	);
 	const w = Math.max(...r.tables.map((t) => t.name.length), 5);
 	for (const t of r.tables) {
+		if (t.dropped) {
+			out.push(
+				`  ${t.name.padEnd(w)}  rows ${t.rowsBefore} → dropped as declared  ${t.ok ? "OK" : "FAIL"}`,
+			);
+			continue;
+		}
 		out.push(
-			`  ${t.name.padEnd(w)}  rows ${t.rowsBefore} → ${t.rowsAfter}  sha256 ${t.hashBefore} → ${t.hashAfter === t.hashBefore ? "same" : t.hashAfter}${t.rowsChanged === null ? "" : `  declared ${t.declared.join(",")}: ${t.rowsChanged} row(s) changed`}  ${t.ok ? "OK" : "FAIL"}`,
+			`  ${t.name.padEnd(w)}  rows ${t.rowsBefore} → ${t.rowsAfter}  sha256 ${t.hashBefore} → ${t.hashAfter === t.hashBefore ? "same" : t.hashAfter}${t.rowsChanged === null ? "" : `  declared ${t.declared.join(",")}: ${t.rowsChanged} row(s) changed`}${t.droppedColumns.length ? `  dropped as declared: ${t.droppedColumns.join(",")}` : ""}  ${t.ok ? "OK" : "FAIL"}`,
 		);
 	}
 	out.push(`  schema_migrations: ${r.ledger.versions} version(s), max v${r.ledger.max}`);
