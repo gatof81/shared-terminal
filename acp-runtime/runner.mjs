@@ -79,8 +79,6 @@ const AUTH_RETRY_MS = 60_000; // without new credentials, the adapter is restart
 const API_TIMEOUT_MS = 30_000;
 const CONTRACT = 2; // of the claim: the backend gives messages to a runner that names its own (routes/acp.ts)
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
-const OPEN_ASK_MS = Number(env.OPEN_ASK_MS ?? 30_000); // how often a slot asks whether its open work is still active
-let openAskedAt = 0;
 const CREDENTIALS = `${env.HOME}/.claude/.credentials.json`;
 const SELF = new URL(import.meta.url).pathname;
 const selfMtime = () => {
@@ -1275,11 +1273,11 @@ async function main() {
 		// running) is not closed for another key: the slot takes only the
 		// messages of its own.
 		const keep = open && holding() ? open : null;
-		// Now and then the slot says which work's session it holds: a work no
-		// longer active gets its session closed (below) — with the tasks it still
-		// has open, which are ended (`closeWithTasks`, #373).
-		const ask = open && open.ctx !== null && Date.now() - openAskedAt >= OPEN_ASK_MS ? open.ctx : null;
-		if (ask) openAskedAt = Date.now();
+		// Every claim says which work's session the slot holds (one read by key
+		// in the backend; a close ends the wait, #507): a work no longer active
+		// gets its session closed (below) — with the tasks it still has open,
+		// which are ended (`closeWithTasks`, #373).
+		const ask = open && open.ctx !== null ? open.ctx : null;
 		// `wait`: with nothing to claim, the backend holds the answer until
 		// something may be claimable (≤ 20 s) instead of being asked every 2 s.
 		// Not while a task holds the session (`keep`): what frees the slot then

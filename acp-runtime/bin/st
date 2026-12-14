@@ -21,6 +21,8 @@ const headers = { authorization: `Bearer ${process.env.ST_TOKEN ?? ""}`, "conten
 // it run during the dispatch, and a `const` they read further down is still in
 // its temporal dead zone (once: `st task show` of a task with activity died).
 const ACTIVITY = { running: "en curso", queued: "en cola", uncertain: "interrumpido sin revisar", waitOwner: "pregunta abierta a la persona", work: "trabajo activo", externalWait: "espera externa" };
+// Between the tries of a `st work clean` refused with `session-closing`.
+const CLEAN_RETRY_MS = Number(process.env.ST_CLEAN_RETRY_MS ?? 10_000);
 // What an external wait waits for (st wait), as its line says it.
 const WAIT_KIND = { "pr-checks": "checks del PR", "pr-merged": "merge del PR", run: "corrida", deploy: "deploy de" };
 // What a refusal for «no project» means, by the command that got it.
@@ -44,6 +46,7 @@ const REASONS = {
 	"work-busy": "el trabajo tiene mensajes pendientes o en curso",
 	"work-not-closed": "primero cerralo (st work close)",
 	"cleanup-pending": "no se limpió: quedó pendiente",
+	"session-closing": "no se limpió todavía: la sesión del agente en este trabajo se está cerrando",
 	"not-pending": "ya no está en cola: no se canceló nada",
 	"not-cancellable": "no es un pedido que se pueda cancelar",
 	"not-sender": "no es un pedido tuyo",
@@ -220,7 +223,26 @@ if (cmd === "send") {
 	if (!all.length) console.log("no hay trabajos");
 	for (const w of all) console.log(workLine(w));
 } else if (cmd === "work" && (args[0] === "close" || args[0] === "clean") && args[1]) {
-	const w = await call("POST", `/works/${encodeURIComponent(args[1])}/${args[0]}`);
+	const path = `/works/${encodeURIComponent(args[1])}/${args[0]}`;
+	// `session-closing` (#507): only the agent's own session of the closed work
+	// holds it, and its slot lets go within seconds — the one refusal repeated
+	// here (3 more times, 10 s apart). Any other one is said as it is.
+	for (let retry = 0; args[0] === "clean" && retry < 3; retry++) {
+		const res = await fetch(API + path, { method: "POST", headers });
+		const text = await res.text();
+		let code = null;
+		try {
+			code = res.ok ? null : JSON.parse(text).error;
+		} catch {}
+		if (code !== "session-closing") {
+			if (!res.ok) fail(res, text);
+			console.log(`trabajo ${workLine(JSON.parse(text))} · worktree retirado; la rama queda`);
+			process.exit(0);
+		}
+		console.error(`st: la sesión del agente en ${args[1]} se está cerrando: reintento en 10 s`);
+		await new Promise((ok) => setTimeout(ok, CLEAN_RETRY_MS));
+	}
+	const w = await call("POST", path);
 	console.log(`trabajo ${workLine(w)}${args[0] === "clean" ? " · worktree retirado; la rama queda" : ""}`);
 } else if (cmd === "port" && args[0] === "check" && /^\d{1,5}$/.test(args[1] ?? "")) {
 	process.exit(portCheck(Number(args[1])));

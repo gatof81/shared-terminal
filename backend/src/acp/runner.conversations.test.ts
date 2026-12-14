@@ -816,7 +816,7 @@ describe("runner: a closed work's session is closed with its tasks (#373)", () =
 		db.prepare(
 			"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, 'w-grupo', ?, ?, 'work/w-grupo', 20000, 'active', 'owner')",
 		).run(OWNER, agent.agent_id, PID);
-		startRunner("rw", 1, undefined, undefined, { OPEN_ASK_MS: "500", KILL_GRACE_MS: "1000" });
+		startRunner("rw", 1, undefined, undefined, { KILL_GRACE_MS: "1000" });
 		const g = (
 			await call("POST", "/messages", {
 				to: "rw",
@@ -830,7 +830,7 @@ describe("runner: a closed work's session is closed with its tasks (#373)", () =
 			readFileSync(path.join(stateOf("rw"), "test-agent", "groups.ndjson"), "utf8").trim(),
 		).pgid;
 		const next = await post("rw", "después del trabajo", B);
-		// Active work: well past several OPEN_ASK_MS rounds, the group lives and the
+		// Active work: well past several claims (each one says `open`), the group lives and the
 		// slot keeps the work's key.
 		await new Promise((ok) => setTimeout(ok, 3_000));
 		expect(groupAlive(pgid)).toBe(true);

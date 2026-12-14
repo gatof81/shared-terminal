@@ -410,8 +410,9 @@ work's first message — never by the runner, which fails a message whose direct
   project): refused while a message of it is `pending`/`running`, or a request sent from it is still
   unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
-- **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
-  every 30 s); a work no longer `active` gets `X-ST-Release` back and the idle runner closes that
+- **Releasing the session.** A slot holding a work's ACP session says so in every claim (`open`;
+  a close ends the agent's waiting claims at once, #507); a work no longer `active` gets
+  `X-ST-Release` back (without waiting) and the idle runner closes that
   session — **with its open tasks** (#373): the one deliberate exception to «a session is never
   closed with an open task». Closing the work is the explicit act; a process the agent left there
   (`ST-PERSISTENT` or not: a dev server, a watcher) would otherwise hold the slot for good, since
@@ -434,7 +435,12 @@ work's first message — never by the runner, which fails a message whose direct
   remote-tracking ref, nor listed by `git ls-remote origin` (a squash-merged PR's `refs/pull/N/head`),
   nor still the base (a failing `ls-remote` is a doubt); an ignored path that is not a
   `node_modules/` or `dist/` directory (`--ignored=matching`; the list is fixed). Then
-  `git worktree remove` WITHOUT `--force` ⇒ `cleaned`. The branch `work/<id>`, `.st/acp` and the
+  `git worktree remove` WITHOUT `--force` ⇒ `cleaned`. A process that is the agent's own ACP session
+  in the work — its Claude process and the MCP servers it started, in the runner's process group up
+  to `…/st/runner.mjs` (a shell the agent started leads a group of its own and never is) — is a doubt
+  too; when it is the ONLY one, the 409 is `session-closing` (the session of a closed work is being
+  released: repeat in a few seconds) and `st work clean` repeats by itself, only for that code, up to
+  3 times in 30 s (#507). The branch `work/<id>`, `.st/acp` and the
   transcript are never deleted; there is no garbage collection of old works.
 - Lowering `max_concurrency` still leaves the extra slots' processes alive until the container
   restarts (an agent that runs works at once keeps its cap, e.g. 3).
