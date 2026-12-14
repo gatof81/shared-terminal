@@ -172,7 +172,9 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 			return w.kind === "pr-merged"
 				? "mergeado"
 				: w.kind === "deploy"
-					? "deploy en curso"
+					? // Met: a successful deployment of that commit (or a later one) exists —
+						// it already runs, it is not still deploying (#503).
+						"ya corre"
 					: passedText(w);
 		case "failure":
 			return w.kind === "run"
