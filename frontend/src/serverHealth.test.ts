@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DISK_WARN_FREE_BYTES, diskLow } from "./serverHealth.js";
+import { DISK_WARN_FREE_BYTES, diskLow, MEM_WARN_USED_BYTES, memHigh } from "./serverHealth.js";
 
 const GiB = 1024 ** 3;
 
@@ -14,5 +14,19 @@ describe("diskLow", () => {
 	it("an unread disk warns nothing", () => {
 		expect(diskLow(null)).toBe(false);
 		expect(diskLow(undefined)).toBe(false);
+	});
+});
+
+describe("memHigh", () => {
+	it("warns past 24 GiB used, not at it", () => {
+		expect(MEM_WARN_USED_BYTES).toBe(24 * GiB);
+		expect(memHigh({ totalMemBytes: 24 * GiB + 1 })).toBe(true);
+		expect(memHigh({ totalMemBytes: 24 * GiB })).toBe(false);
+		expect(memHigh({ totalMemBytes: 13.79 * GiB })).toBe(false);
+	});
+
+	it("no resources read warns nothing", () => {
+		expect(memHigh(null)).toBe(false);
+		expect(memHigh(undefined)).toBe(false);
 	});
 });

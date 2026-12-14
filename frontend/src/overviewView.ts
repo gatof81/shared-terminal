@@ -71,7 +71,7 @@ import {
 	pushSessionAddress,
 	routeHash,
 } from "./router.js";
-import { diskLow } from "./serverHealth.js";
+import { diskLow, memHigh, SERVER_MEM_BYTES } from "./serverHealth.js";
 import { setTitlePage } from "./tabTitle.js";
 import { summaryText } from "./taskModel.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
@@ -812,7 +812,7 @@ function serverList(s: AdminStats): HTMLElement {
 		const cpu = Math.round(r.totalCpuPercent / cores);
 		const dd = el("span");
 		dd.append(
-			`CPU ${cpu}\u00a0% de ${formatCpuCores(cores)}\u00a0${cores === 1 ? "núcleo" : "núcleos"} · memoria ${bytes(r.totalMemBytes)} de ${bytes(r.totalMemLimitBytes)} `,
+			`CPU ${cpu}\u00a0% de ${formatCpuCores(cores)}\u00a0${cores === 1 ? "núcleo" : "núcleos"} · memoria ${bytes(r.totalMemBytes)} (límites: ${bytes(r.totalMemLimitBytes)}) `,
 			el(
 				"span",
 				"ov-muted",
@@ -823,6 +823,15 @@ function serverList(s: AdminStats): HTMLElement {
 		);
 		fact("Recursos", dd);
 	}
+	if (r && memHigh(r))
+		fact(
+			"Memoria",
+			el(
+				"span",
+				"tone-warn",
+				`Las sesiones usan ${bytes(r.totalMemBytes)}; el servidor tiene ${bytes(SERVER_MEM_BYTES)}.`,
+			),
+		);
 	if (s.disk && diskLow(s.disk))
 		fact(
 			"Disco",

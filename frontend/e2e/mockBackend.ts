@@ -541,6 +541,9 @@ export class MockBackend {
 		freeBytes: 689 * 1024 ** 3,
 		totalBytes: 919 * 1024 ** 3,
 	};
+	/** `/admin/stats` → `resources`: what a test overrides (the memory the sessions use and their caps, how many were read). */
+	adminResources: { totalMemBytes?: number; totalMemLimitBytes?: number; statsAvailable?: number } =
+		{};
 	/** Every `PUT /fs/file` that reached the mock (#895), answered or not. */
 	fileWrites: Array<{ path: string; content: string; baseHash: string; work: string | null }> = [];
 	/** The download cap `fs/archive` reports (#895); a test lowers it to see the refusal. */
@@ -4992,6 +4995,7 @@ export class MockBackend {
 				totalMemBytes: 536_870_912,
 				totalCpuLimitNanos: 4e9,
 				totalMemLimitBytes: 4_294_967_296,
+				...this.adminResources,
 				limits: {
 					minCpuNanos: 250_000_000,
 					maxCpuNanos: 8e9,

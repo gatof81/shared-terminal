@@ -210,6 +210,40 @@ test.describe("Resumen", () => {
 		await expect(facts.locator("dt", { hasText: "Disco" })).toHaveCount(0);
 	});
 
+	test("an admin is warned when the sessions use most of the server's memory", async ({
+		app,
+		backend,
+		page,
+	}, info) => {
+		USERS.alice!.isAdmin = true;
+		await app.login("alice");
+		await openOverview(page, app.mobile);
+		const facts = page.locator(".ov-facts");
+		await expect(facts).toContainText("memoria 512\u00a0MiB (límites: 4\u00a0GiB)");
+		await expect(facts.locator("dt", { hasText: "Memoria" })).toHaveCount(0);
+		// 24 GiB is the line, not past it.
+		backend.adminResources = { totalMemBytes: 24 * 1024 ** 3, totalMemLimitBytes: 124 * 1024 ** 3 };
+		await page.locator(".ov-reread").click();
+		await expect(facts).toContainText("memoria 24\u00a0GiB (límites: 124\u00a0GiB)");
+		await expect(facts.locator("dt", { hasText: "Memoria" })).toHaveCount(0);
+		// Past it, with one session unread: the partial total is said as it is.
+		backend.adminResources = {
+			totalMemBytes: 26 * 1024 ** 3,
+			totalMemLimitBytes: 124 * 1024 ** 3,
+			statsAvailable: 1,
+		};
+		await page.locator(".ov-reread").click();
+		await expect(facts.locator("dd .tone-warn", { hasText: "Las sesiones" })).toHaveText(
+			"Las sesiones usan 26\u00a0GiB; el servidor tiene 32\u00a0GiB.",
+		);
+		await expect(facts).toContainText(/\(de 1 de \d+ sesiones en marcha\)/);
+		if (SHOTS)
+			await page.screenshot({
+				path: `${SHOTS}/${info.project.name}-overview-mem.png`,
+				fullPage: true,
+			});
+	});
+
 	test("over an open session it sends no resize and opens no socket (INV-1)", async ({
 		app,
 		backend,
