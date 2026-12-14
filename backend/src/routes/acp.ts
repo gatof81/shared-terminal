@@ -517,6 +517,7 @@ export function buildAcpRouter(
 				taskId = t.id;
 			}
 
+			let key: string | null = typeof clientId === "string" ? clientId : null;
 			let scope: string | null = conv?.project_id ?? null;
 			let convId: string | null = conv?.id ?? null;
 			let depth = 0;
@@ -567,6 +568,11 @@ export function buildAcpRouter(
 						message:
 							"the message this process was started for is no longer running: nothing was sent",
 					});
+				// An agent's `clientId` (`st send`, #509: a hash of what it sends) is
+				// scoped to this execution: a retry of the same command within it gets
+				// its first row back (`replayed`), and the same text sent in another
+				// execution (a later «LGTM») is a new message, never a replay.
+				if (typeof clientId === "string") key = `x${cur.id}-${clientId}`;
 				fromContext = cur.context;
 				depth = cur.depth + 1;
 				// The chain's root: the person's message it started from (a root
@@ -630,7 +636,7 @@ export function buildAcpRouter(
 						body,
 						projectId: scope,
 						depth,
-						clientId: typeof clientId === "string" ? clientId : null,
+						clientId: key,
 						context,
 						fromContext,
 						rootId,

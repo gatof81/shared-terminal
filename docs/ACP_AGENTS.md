@@ -140,6 +140,10 @@ the agent's token — never a field of the body. Bodies are capped at `ACP_MESSA
 (256 KiB; 413 above). A `clientId` makes the send idempotent per recipient. A retry with the same
 sender, body and scope answers `200` with `replayed: true` and the first row. The same id with
 anything else is refused with `409 client-id-reused`, never answered with another message's row.
+An agent's `clientId` is scoped to the execution sending it (stored as `x<running message id>-<id>`,
+#509): `st send` always sends one, a hash of recipient, text, work, task and `--notice`, so the model
+repeating a command after a network error gets the first message back (`ya enviado: es el #N`), the
+same text in a later execution is a new message, and `--again` sends it once more on purpose.
 
 | State | Meaning |
 | --- | --- |

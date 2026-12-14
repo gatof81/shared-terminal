@@ -1024,7 +1024,8 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 		expect((await call(owner, "POST", "/messages", { ...send, projectId: undefined })).status).toBe(
 			409,
 		);
-		// An agent of the same owner reusing the person's id gets no replay of the person's row.
+		// An agent of the same owner reusing the person's id gets no replay of the person's
+		// row: its key is its execution's (#509), a message of its own.
 		await call(owner, "POST", "/messages", { to: "arquitecto", body: "trabajá", projectId: "p-1" });
 		await drain("developer");
 		const a = await call(as("arquitecto"), "POST", "/runner/claim");
@@ -1033,13 +1034,59 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 			body: "una vez",
 			clientId: send.clientId,
 		});
-		expect(byAgent.status).toBe(409);
+		expect(byAgent.status).toBe(201);
+		expect(byAgent.body.id).not.toBe(all[0]!.body.id);
 		expect(count()).toBe(1);
 		await call(as("arquitecto"), "POST", `/runner/messages/${a.body.id}/result`, {
 			state: "done",
 			text: ".",
 		});
 		await drain("arquitecto", "developer");
+	});
+
+	// #509: `st send`'s key is scoped to the execution that sends it.
+	it("an agent's clientId: a retry in the same execution is the same row (secrets too); another execution, a new one", async () => {
+		const TOKEN = "tok-509-send-abcdefgh";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_509", value: TOKEN }))
+				.status,
+		).toBe(201);
+		try {
+			const run = async () => {
+				await call(owner, "POST", "/messages", {
+					to: "arquitecto",
+					body: "seguí",
+					projectId: "p-1",
+				});
+				return (await call(as("arquitecto"), "POST", "/runner/claim")).body.id as number;
+			};
+			const done = (id: number) =>
+				call(as("arquitecto"), "POST", `/runner/messages/${id}/result`, {
+					state: "done",
+					text: ".",
+				});
+			const send = { to: "developer", body: `LGTM (${TOKEN})`, clientId: "a".repeat(40) };
+			const first = await run();
+			const one = await call(as("arquitecto"), "POST", "/messages", send);
+			const again = await call(as("arquitecto"), "POST", "/messages", send);
+			expect([one.status, again.status]).toEqual([201, 200]);
+			expect(again.body).toMatchObject({ id: one.body.id, replayed: true });
+			expect(one.body.body).toBe("LGTM ([secreto:TOK_509])");
+			// The same key with other text in the same execution: refused, nothing written.
+			expect(
+				(await call(as("arquitecto"), "POST", "/messages", { ...send, body: "otra" })).body.error,
+			).toBe("client-id-reused");
+			await done(first);
+			await drain("developer");
+			const second = await run();
+			const later = await call(as("arquitecto"), "POST", "/messages", send);
+			expect(later.status).toBe(201);
+			expect(later.body.id).not.toBe(one.body.id);
+			await done(second);
+			await drain("arquitecto", "developer");
+		} finally {
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_509");
+		}
 	});
 
 	it("model: the owner changes it; the runner gets it with every claim and reports what the adapter applied", async () => {

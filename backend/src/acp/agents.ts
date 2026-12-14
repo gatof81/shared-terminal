@@ -1214,7 +1214,8 @@ export class AcpAgents {
 		// dropping it. Exact comparison only: no similarity-based deduplication.
 		if (
 			p.from_id !== m.from ||
-			p.body !== m.body ||
+			// What was stored: an agent's text redacted (the same send, redacted the same way).
+			p.body !== body ||
 			p.project_id !== (m.projectId ?? null) ||
 			p.context !== (m.context ?? null) ||
 			p.conversation_id !== (m.conversationId ?? null) ||
