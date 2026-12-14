@@ -182,6 +182,34 @@ test.describe("Resumen", () => {
 			});
 	});
 
+	test("an admin is warned of a disk short of room, and only then", async ({
+		app,
+		backend,
+		page,
+	}, info) => {
+		USERS.alice!.isAdmin = true;
+		await app.login("alice");
+		await openOverview(page, app.mobile);
+		const facts = page.locator(".ov-facts");
+		await expect(facts).toContainText("responde · en marcha desde el ");
+		// 689 GiB free of 919: nothing said.
+		await expect(facts.locator("dt", { hasText: "Disco" })).toHaveCount(0);
+		backend.adminDisk = { freeBytes: 24 * 1024 ** 3, totalBytes: 919 * 1024 ** 3 };
+		await page.locator(".ov-reread").click();
+		const warn = facts.locator("dd .tone-warn", { hasText: "Quedan" });
+		await expect(warn).toHaveText("Quedan 24\u00a0GiB libres de 919\u00a0GiB.");
+		await expect(facts.locator("dt", { hasText: "Disco" })).toBeVisible();
+		if (SHOTS)
+			await page.screenshot({
+				path: `${SHOTS}/${info.project.name}-overview-disk.png`,
+				fullPage: true,
+			});
+		// Unread by the server: nothing said, not a false alarm.
+		backend.adminDisk = null;
+		await page.locator(".ov-reread").click();
+		await expect(facts.locator("dt", { hasText: "Disco" })).toHaveCount(0);
+	});
+
 	test("over an open session it sends no resize and opens no socket (INV-1)", async ({
 		app,
 		backend,

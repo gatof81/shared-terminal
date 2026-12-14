@@ -1156,6 +1156,8 @@ export interface AdminStats {
 	};
 	/** `walBytes`: the database's write-ahead log, a warning past 64 MiB (a checkpoint that failed). */
 	db: { callsSinceBoot: number; walBytes?: number };
+	/** The filesystem of the workspaces; null when the server could not read it. */
+	disk?: { freeBytes: number; totalBytes: number } | null;
 	// #270: aggregate live CPU/RAM across running sessions + the bounds
 	// the "Edit caps" form needs to know about. `limits` carries the
 	// per-session min/max/default the backend will validate against, so

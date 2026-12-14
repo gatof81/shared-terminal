@@ -71,6 +71,7 @@ import {
 	pushSessionAddress,
 	routeHash,
 } from "./router.js";
+import { diskLow } from "./serverHealth.js";
 import { setTitlePage } from "./tabTitle.js";
 import { summaryText } from "./taskModel.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
@@ -822,6 +823,15 @@ function serverList(s: AdminStats): HTMLElement {
 		);
 		fact("Recursos", dd);
 	}
+	if (s.disk && diskLow(s.disk))
+		fact(
+			"Disco",
+			el(
+				"span",
+				"tone-warn",
+				`Quedan ${bytes(s.disk.freeBytes)} libres de ${bytes(s.disk.totalBytes)}.`,
+			),
+		);
 	const wal = s.db.walBytes;
 	if (wal !== undefined && wal > 64 * 1024 * 1024)
 		fact(
