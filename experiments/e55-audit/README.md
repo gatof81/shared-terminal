@@ -37,3 +37,20 @@ sin login, en escritorio y en dos perfiles de teléfono, y comprueba la página,
 login, el `connect-src` del CSP, `/api/auth/status` desde el origen de Pages y la consola.
 `URL` y `API` cambian el destino. Para atar la publicación a un commit, compará el `index-*.js` que
 informa con el de `vite build` de ese commit y el mismo `VITE_API_URL`.
+
+`stars.mjs` (cierre de la 5.5, #468; filas ★ 18.01, 6.15 y 3.01) usa el laboratorio de `5d-sim/local/lab.sh` y
+el frontend **de producción** de origen cruzado, como Pages → Tunnel. El `VITE_API_URL` va en el build y
+también en el preview, porque el preview sirve la CSP:
+
+```bash
+cd experiments/5d-sim && LAB=/tmp/e55c PORT_BASE=20000 local/lab.sh build HEAD ../../backend/node_modules
+LAB=/tmp/e55c PORT_BASE=20000 local/lab.sh reset
+cd ../../frontend && VITE_API_URL=http://localhost:20010 npx vite build --outDir /tmp/e55c/fe-dist
+VITE_API_URL=http://localhost:20010 npx vite preview --outDir /tmp/e55c/fe-dist --port 20020 --strictPort &
+cd ../experiments/e55-audit && ST=http://127.0.0.1:20010 BASE=http://localhost:20020 \
+  DB_PATH=/tmp/e55c/db/n.sqlite LAB=/tmp/e55c BE="env LAB=/tmp/e55c PORT_BASE=20000 $PWD/../5d-sim/local/lab.sh be" \
+  node stars.mjs [L] [R] [B]
+```
+
+`st-echo.mjs` es el servidor de eco del paso C de `docs/MANUAL-CHECKS.md`, para la cookie de #293. Muestra
+solo los nombres de las cookies que le llegan, por HTTP y por WebSocket.

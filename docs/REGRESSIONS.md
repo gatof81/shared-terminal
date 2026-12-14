@@ -146,7 +146,7 @@ final de su área con el siguiente número; los ids no se reusan.
 
 | ID | Funcionalidad | Esperado | Dep. | Precond. | Procedimiento | Cobertura | Cat. | ★ | Resultado | Evidencia | Bugs |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 3.01 | Crear agente | sesión + fila `acp_agents`; runner arranca después del bootstrap | BE DK RN DB | — | formulario «Nuevo agente» | `b/acp/agents.test.ts` «creation bootstrap»; `e2e/new-agent-form.spec.ts`; `lab/acp-acceptance.mjs` (inicio) | integración | ★ | NOT TESTED | parcial — Docker real, laboratorio de VM100, E55-M2 (#1067 c.7627145406; log completo c.7627146052) sobre el candidato de R40 `c2830b6a`, 2026-12-11 16:06–16:25Z, bloque B (`block-b.sh`, 0 FAIL): `acp-acceptance` «session with agent … created in the project» 201, «runner of … online» a los 4 s, «the project lists both agents». **No observado:** que el runner arranque recién al terminar el bootstrap (solo `b/acp/agents.test.ts`); hace falta crear el agente con un `postCreate` lento y mirar el orden | — |
+| 3.01 | Crear agente | sesión + fila `acp_agents`; runner arranca después del bootstrap | BE DK RN DB | — | formulario «Nuevo agente» | `b/acp/agents.test.ts` «creation bootstrap»; `e2e/new-agent-form.spec.ts`; `lab/acp-acceptance.mjs` (inicio); manual (`e55-audit/stars.mjs` B) | integración | ★ | PASS 2026-12-14 | **orden contra el bootstrap:** main `6d555a6e`, lab local (backend real con `NODE_ENV=production`, SQLite real, Docker simulado: `experiments/5d-sim/local/lab.sh`) y el frontend de producción (`vite build` + `vite preview`, de origen cruzado como Pages → Tunnel) en Chromium, 2026-12-14, `experiments/e55-audit/stars.mjs`, 27 PASS / 0 FAIL ([log](shared:477)), bloque B: agente creado con un `postCreate` de 12 s; el `postCreate` terminó a +12 044 ms y el proceso del runner arrancó a +12 065 ms (`/proc`); `runnerSeenAt` después; `session_configs.bootstrapped_at` en el mismo segundo (SQLite); el agente responde. El orden lo decide el backend (`bootstrapHold.ts`), no Docker · **creación con Docker real:** Docker real, laboratorio de VM100, E55-M2 (#1067 c.7627145406; log completo c.7627146052) sobre el candidato de R40 `c2830b6a`, 2026-12-11 16:06–16:25Z, bloque B (`block-b.sh`, 0 FAIL): `acp-acceptance` «session with agent … created in the project» 201, «runner of … online» a los 4 s, «the project lists both agents» | — |
 | 3.02 | Primer mensaje y respuesta | `pending` → `running` → `done` con resultado | BE RN | agente creado | mandar un mensaje | `b/acp/acp.sqlite.test.ts`; `lab/acp-acceptance.mjs` | integración | ★ | PASS 2026-12-11 | Docker real, laboratorio de VM100, E55-M2 (#1067 c.7627145406; log completo c.7627146052) sobre el candidato de R40 `c2830b6a`, 2026-12-11 16:06–16:25Z, bloque B (`block-b.sh`, 0 FAIL): `acp-acceptance` «message persisted at once (pending, in the conversation and its project)» → «@arq finished its turn» (y la respuesta de @dev a la consulta) | — |
 | 3.03 | Reanudar sesión ACP | tras reiniciar el contenedor el contexto sigue (misma sesión ACP) | RN DK | conversación con historia | detener/iniciar; mandar otro | `b/acp/runner.conversations.test.ts`; `lab/acp-acceptance.mjs` «ACP context kept» | recuperación | ★ | PASS 2026-12-11 | Docker real, laboratorio de VM100 (E55-T1, #1067 c.7623246217; backend `ebb59e96`, control sobre main `bc025b99`): stop/start retoma la misma sesión ACP (`counts 1,2,3`) | — |
 | 3.04 | Cancelar un mensaje en curso | no existe el verbo: solo se cancela lo `pending` (área 6); para cortar un turno se detiene la sesión (3.05) | — | — | — | — | — | | NOT APPLICABLE | sin ruta en `routes/acp.ts` (2026-12-10) | — |
@@ -217,7 +217,7 @@ final de su área con el siguiente número; los ids no se reusan.
 | 6.12 | Atribución por credencial | `st send` toma el mensaje en curso de su clave; sin mensaje, 409 | BE ST | — | `st send` desde un proceso viejo | `b/acp/acp.sqlite.test.ts` «st send is attributed» | seguridad | | PASS 2026-12-11 | Docker real, laboratorio de VM100, E55-M2 (#1067 c.7627145406; log completo c.7627146052) sobre el candidato de R40 `c2830b6a`, 2026-12-11 16:06–16:25Z, bloque B (`block-b.sh`, 0 FAIL): `acp-acceptance` un `st send` en segundo plano del trabajo `s1` se atribuye a su ejecución (`from_context s1`, profundidad 1) y la respuesta vuelve a `s1`; el `st send` posterior de un proceso que sobrevivió a su mensaje se rechaza sin escribir nada | — |
 | 6.13 | Plantillas de mensaje | `/` sugiere; usar, editar, ordenar | BE FE | — | crear y usar | `b/acp/messageTemplates.sqlite.test.ts`; `f/messageTemplateModel.test.ts`; `e2e/message-templates*.spec.ts` | e2e | | NOT TESTED | — | — |
 | 6.14 | Borradores | un borrador por chat, sobrevive al cambiar de tema | FE | — | escribir, cambiar, volver | `f/acpThread.test.ts` «drafts» | unit | | PASS 2026-12-11 | unitario del frontend contra el mock, CI de main `965c52e9` run 48875537571, 2026-12-11 (Frontend: vitest): `f/acpThread.test.ts` «drafts» (sin e2e propio) | — |
-| 6.15 | Tiempo real (`/ws/acp`) | cada escritura llega a las pestañas abiertas; al reconectar se recarga la página | BE FE | dos pestañas | mandar en una, mirar la otra; cortar la red | `b/wsUpgrade.test.ts` «/ws/acp»; `f/acpLive.test.ts`; `e2e/acp-live-banner.spec.ts` | integración | ★ | NOT TESTED | parcial — Docker real, laboratorio de VM100, E55-M2 (#1067 c.7627145406; log completo c.7627146052) sobre el candidato de R40 `c2830b6a`, 2026-12-11 16:06–16:25Z, bloque B (`block-b.sh`, 0 FAIL): `tasks-acceptance` S12: el socket del owner recibe exactamente un frame `task` por escritura, en orden (7/7), y el de otro owner ninguno. **No observado** contra el backend real: los frames de mensajes y la recarga de la página al reconectar (solo `e2e/acp-live-banner.spec.ts`, mock) | — |
+| 6.15 | Tiempo real (`/ws/acp`) | cada escritura llega a las pestañas abiertas; al reconectar se recarga la página | BE FE | dos pestañas | mandar en una, mirar la otra; cortar la red | `b/wsUpgrade.test.ts` «/ws/acp»; `f/acpLive.test.ts`; `e2e/acp-live-banner.spec.ts`; manual (`e55-audit/stars.mjs` R) | integración | ★ | PASS 2026-12-14 | **mensajes y reconexión:** main `6d555a6e`, lab local (backend real con `NODE_ENV=production`, SQLite real, Docker simulado: `experiments/5d-sim/local/lab.sh`) y el frontend de producción (`vite build` + `vite preview`, de origen cruzado como Pages → Tunnel) en Chromium, 2026-12-14, `experiments/e55-audit/stars.mjs`, 27 PASS / 0 FAIL ([log](shared:477)), bloque R: dos pestañas en dos contextos; lo que la 1 manda desde el compositor aparece en la 2 en 2,4 s, sin recargar, por frames `message` de `/ws/acp`; con el socket de la 2 cortado más de 3 s, la 2 muestra «Sin conexión en vivo · reintentando…» y no ve lo que la 1 manda mientras tanto; al reconectar (socket 1 → 2) recarga el tema y lo muestra sin navegar, dice «Conectado» y la línea se va; después de reiniciar el backend las dos muestran lo escrito; nada duplicado · **frames de tareas con Docker real:** Docker real, laboratorio de VM100, E55-M2 (#1067 c.7627145406; log completo c.7627146052) sobre el candidato de R40 `c2830b6a`, 2026-12-11 16:06–16:25Z, bloque B (`block-b.sh`, 0 FAIL): `tasks-acceptance` S12: el socket del owner recibe exactamente un frame `task` por escritura, en orden (7/7), y el de otro owner ninguno | — |
 
 ## 7. Temas, Project Chat, búsqueda, guardados, fijados, Archivo, borrado
 
@@ -392,7 +392,7 @@ final de su área con el siguiente número; los ids no se reusan.
 
 | ID | Funcionalidad | Esperado | Dep. | Precond. | Procedimiento | Cobertura | Cat. | ★ | Resultado | Evidencia | Bugs |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 18.01 | Login / logout | cookie httpOnly; logout vuelve al login | BE FE | — | entrar y salir | `b/auth.test.ts`; `b/routes.authValidation.test.ts`; `e2e/auth.spec.ts`; `e2e/auth-cookie.spec.ts` | seguridad | ★ | NOT TESTED | — | — |
+| 18.01 | Login / logout | cookie httpOnly; logout vuelve al login | BE FE | — | entrar y salir | `b/auth.test.ts`; `b/routes.authValidation.test.ts`; `e2e/auth.spec.ts`; `e2e/auth-cookie.spec.ts`; manual (`e55-audit/stars.mjs` L) | seguridad | ★ | PASS 2026-12-14 | main `6d555a6e`, lab local (backend real con `NODE_ENV=production`, SQLite real, Docker simulado: `experiments/5d-sim/local/lab.sh`) y el frontend de producción (`vite build` + `vite preview`, de origen cruzado como Pages → Tunnel) en Chromium, 2026-12-14, `experiments/e55-audit/stars.mjs`, 27 PASS / 0 FAIL ([log](shared:477)), bloque L (12 PASS): con una contraseña errónea sigue el login y no hay cookie; con la correcta abre la app; cookie `st_token` httpOnly, `SameSite=None`, `Secure`, 168 h, que `document.cookie` no ve y el backend acepta; recargar mantiene la sesión; «Salir» vuelve al login, borra la cookie del navegador, las peticiones de la página dan 401 y recargar sigue en el login; volver a entrar abre la app. **Observación, no es FAIL de esta fila:** salir no revoca el JWT; una copia de la cookie tomada antes de salir sigue valiendo hasta que vence (7 días). Va a C2 (#466) | — |
 | 18.02 | Cookie vencida | 401 en un sondeo ⇒ login con un mensaje | FE | — | expirar | `e2e/auth.spec.ts` «expired cookie»; `f/api.test.ts` «401» | e2e | | PASS 2026-12-11 | e2e contra el mock (sin backend real), CI de main `965c52e9` run 48875537571, 2026-12-11: e2e 1350 PASS / 0 FAIL / 0 flaky (desktop, mobile y webkit; 101 omitidos del subconjunto webkit): `e2e/auth.spec.ts` «an expired cookie (401 on a poll)…»; `f/api.test.ts` «401» | — |
 | 18.03 | Carreras de auth | respuesta de otra cuenta nunca pisa la actual (epoch, Web Locks) | FE | — | logout/login rápidos | `f/api.auth-race.test.ts`; `f/authLock.test.ts`; `f/sessionCore.auth-race.test.ts`; `e2e/races.spec.ts` | concurrencia | | PASS 2026-12-11 | e2e contra el mock (sin backend real), CI de main `965c52e9` run 48875537571, 2026-12-11: e2e 1350 PASS / 0 FAIL / 0 flaky (desktop, mobile y webkit; 101 omitidos del subconjunto webkit): `e2e/races.spec.ts`, `e2e/auth-cookie.spec.ts` (jarra de cookies real de Chromium contra un servidor propio); `f/api.auth-race.test.ts`, `f/authLock.test.ts`, `f/sessionCore.auth-race.test.ts` | — |
 | 18.04 | Rate limit de auth | por usuario e IP | BE | — | fuerza bruta | `b/rateLimit.test.ts` | seguridad | | NOT TESTED | — | — |
@@ -498,32 +498,113 @@ B y D necesitan el laboratorio de VM100 (OPS-REQUEST a A).
 
 ## Estado al cierre de la Etapa 5.5
 
-Recuento al 2026-12-14. Incluye los resultados de E55-T1, E55-M2, E55-M3, R40 y R41 volcados (#350), las
-filas solo de frontend con el e2e contra el mock (#7185) y el laboratorio `w350.mjs`: **251 escenarios: 182 PASS,
-58 NOT TESTED, 5 BLOCKED, 2 FAIL, 4 NOT APPLICABLE.** De las **53 filas ★, 48 tienen PASS**.
+Recuento al 2026-12-14, con las filas 3.01, 6.15 y 18.01 de la tarea #468 (`stars.mjs`):
+**252 escenarios: 185 PASS, 56 NOT TESTED, 5 BLOCKED, 2 FAIL, 4 NOT APPLICABLE.** De las **53 filas ★,
+51 tienen PASS**.
 
-Las ★ que **no** tienen PASS, y por qué:
+**Cómo cierra la cuenta** (pregunta del owner: 182 + 58 + 5 + 2 = 247, no 251). La diferencia son los 4 NOT
+APPLICABLE, que ese recuento no sumaba:
 
-| Fila | Estado | Motivo | Qué falta |
-| --- | --- | --- | --- |
-| 1.17 Teléfono | BLOCKED | necesita un teléfono real: el e2e corre en el perfil `mobile` y en WebKit con perfil de iPhone, que no es Safari en iOS | una pasada a mano en el teléfono del owner |
-| 3.01 Crear agente | NOT TESTED | falta automatizar una parte: el bloque B crea el agente y ve su runner en línea, pero no que arranque recién al terminar el bootstrap | un caso en `acp-acceptance` con un `postCreate` lento |
-| 6.15 Tiempo real | NOT TESTED | falta automatizar una parte: contra el backend real solo se vieron los frames de tareas (S12); los de mensajes y la recarga al reconectar, solo con el mock | `acp-ui-check.mjs` en el bloque B, o un caso de socket en `acp-acceptance` |
-| 18.01 Login / logout | NOT TESTED | solo unitarios y e2e contra el mock (`auth-cookie.spec.ts` usa un servidor propio, no el backend) | login, logout y relogin en un navegador contra el backend real |
-| 19.08 Deploy con sesiones activas | FAIL | el `verify` del kit nunca pasó entero en la 5.5. R40 falló por los paneles de tmux (#428, arreglado). R41 dio 80/81: falló solo «ACP runner installed», porque la release no cambiaba `acp-runtime` (#454, del kit). En las dos, el owner aceptó la release sin rollback y la `acceptance` del kit no corrió | arreglar #454 (kit, A) y un deploy con `verify` + `acceptance` completos |
+| Fila | Por qué no aplica |
+| --- | --- |
+| 3.04 Cancelar un mensaje en curso | el verbo no existe: se cancela solo lo `pending` (área 6); un turno se corta deteniendo la sesión (3.05) |
+| 15.09 Aislamiento entre sesiones en `sessions-net` | riesgo aceptado de un solo inquilino (gh#291 cerrado como not planned) |
+| 16.06 Modelo y esfuerzo | duplicado de 3.09 y 3.10 |
+| 16.08 Plantillas de agente/sesión | duplicado de 2.06 y 6.13 |
+
+Con ellos, 182 + 58 + 5 + 2 + 4 = 251, el recuento de #1172.
+
+Ese mismo día entró la 11.20 como NOT TESTED (#1174), y quedaron 252 escenarios y 59 NOT TESTED. Esta
+pasada lleva 3.01, 6.15 y 18.01 a PASS: 185 + 56 + 5 + 2 + 4 = 252. La 11.08 cuenta como PASS. Su
+resultado dice «PASS PARCIAL» porque lo que no cubrió está aparte, en la 11.20.
+
+### Las cinco ★ que no tenían PASS
+
+| Fila | Comportamiento evaluado | Estado | Motivo | Riesgo | Cobertura alternativa | Acción pendiente | ¿Impide el cierre? |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1.17 Teléfono | En un teléfono real: el teclado no tapa la línea de la terminal y la barra de teclas (Ctrl, Esc, Tab, flechas) funciona | BLOCKED | Necesita el teléfono del owner. El e2e corre el perfil `mobile` (Chromium) y WebKit con perfil de iPhone, pero eso no es Safari en iOS | Medio: el teléfono es un cliente diario. Una regresión deja la terminal inusable ahí, no pierde datos | `e2e/keyboard.spec.ts`, `phone-chrome.spec.ts` y `native-mobile.spec.ts` en `mobile` y `webkit`; `f/keys.test.ts` | Pasos 1 y 2 de [MANUAL-CHECKS.md](./MANUAL-CHECKS.md) (unos 5 min) | No. Lo decide el owner con esos dos pasos |
+| 3.01 Crear agente | Sesión y fila `acp_agents` creadas; el runner arranca recién cuando termina el bootstrap | **PASS** 2026-12-14 | Faltaba ver el orden contra un `postCreate` lento. Ya se vio: el runner arrancó 21 ms después del fin del `postCreate`, medido en `/proc` | Bajo: un runner antes de tiempo correría sin las herramientas que instala el `postCreate` | Unitario «ACP runner and the creation bootstrap» y bloque B con Docker real (creación y runner en línea) | Ninguna. Opcional: sumar `stars.mjs` B al bloque B, para tenerlo con Docker real | No |
+| 6.15 Tiempo real | Cada escritura llega a las pestañas abiertas; al reconectar, la pestaña recarga lo que se perdió | **PASS** 2026-12-14 | Contra el backend real faltaban los frames de mensajes y la recarga al reconectar. Ya se vieron: dos pestañas, corte del socket y reinicio del backend | Medio: una pestaña desactualizada muestra algo que no es (respuestas que faltan, estados viejos), sin perder datos | `f/acpLive.test.ts`, `e2e/acp-live-banner.spec.ts` y `b/wsUpgrade.test.ts`. Frames de tareas con Docker real (E55-M2) | Ninguna | No |
+| 18.01 Login / logout | Cookie httpOnly; salir vuelve al login; volver a entrar | **PASS** 2026-12-14 | Faltaba el navegador contra el backend real. Ya se vio con el frontend de producción, de origen cruzado | Alto (autenticación); queda cubierto. Queda la observación de que salir no revoca el JWT: la copia de una cookie vale hasta 7 días. Es de diseño y va a C2 (#466) | `b/auth.test.ts`, `e2e/auth*.spec.ts`, 18.03 (carreras), 18.05 (Origin) y 19.11 (`pages-smoke.mjs`: formulario de login y `/auth/status` de la app publicada) | Que C2 (#466) decida sobre la revocación al salir | No |
+| 19.08 Deploy con sesiones activas | Backend nuevo sin tocar sesiones ni runners, con los mensajes pendientes intactos, comprobado por el `verify` y la `acceptance` del kit | FAIL | El `verify` del kit nunca pasó entero. R40 falló por los paneles de tmux (#428, arreglado). R41 dio 80/81, por «ACP runner installed» (#454, del kit). La `acceptance` del kit no corrió en ninguna de las dos | Alto si se lee como «el deploy rompe sesiones», pero no es eso: en R40 y R41 no se perdió ninguna sesión ni panel, y el owner aceptó las dos releases con la aceptación hecha a mano (8.16). Sin el kit en verde, cada deploy depende de esa aceptación a mano | Aceptación manual por `st` (8.16), 4.11 en producción y las reglas nuevas del `verify` de R41 (paneles 16/16, esquema, ledger, pins) | Tarea #465 (C1): arreglar #454 y correr `verify` + `acceptance` completos en un entorno aislado | **Sí, por ahora.** Es la condición C1 de S14 y se cierra con #465 |
+
+### Los 56 NOT TESTED, por área
+
+Los tests `b/` corren con SQLite real (`sqliteDb.testutil.ts`) y Docker simulado. Una regla del backend con
+test `b/` tiene probada su lógica y sus consultas, pero no su paso por Docker, el Tunnel ni el navegador. Regla
+del owner: no se exige E2E de todo si el unitario alcanza. Abajo, por área, qué garantía hay y cuáles
+merecen una prueba real.
+
+- **1 · Terminal (1.16, observar como admin o líder).** `wsHandler` «observe-mode» y `observeLog`, más el
+  e2e de permisos. Con un solo usuario no hay a quién observar: el unitario alcanza.
+- **2 · Bootstrap, plantillas, cuotas, idle, exec, admin (14 de 14).** Cada fila tiene su suite `b/`. Un
+  `postCreate` ya corrió contra el backend real en 3.01. **Merecen
+  una prueba real:**
+  - **2.05 y 2.12, secretos en reposo (seguridad).** En el restore del bloque D, buscar en la copia de la
+    base el texto plano de un secreto conocido; tiene que no aparecer.
+  - **2.04, apagado con un bootstrap en curso (recuperación).** Pasa si se despliega mientras se crea una
+    sesión. Basta un caso en el laboratorio local.
+
+  El resto (plantillas, cuotas, idle, exec, límites, panel de admin, `externalRef`, subidas) tiene el
+  unitario suficiente para un solo usuario.
+- **3 · ACP (3.08, 3.12, 3.13, 3.14, 3.20).** 3.13, 3.14 y 3.20 tienen unitario, y 3.20 se ejerce en cada
+  deploy: en R39 los 20 slots se reconectaron solos a los 4 s. 3.08 (compactación) y **3.12 (errores
+  del proveedor, recuperación)** no tienen ningún test, y un 429 o 529 real no se provoca a pedido. **3.12
+  merece un unitario del runner con el adaptador simulado devolviendo esos errores:** el riesgo es un
+  mensaje colgado o reenviado a ciegas. No hace falta E2E.
+- **5 · Trabajos (5.08, 5.09).** `acp.sqlite` «works» y `routes.workroot` sobre disco real. 5.09 es de
+  seguridad, pero la misma regla ya pasó con el backend real en 12.09 ★. El unitario alcanza.
+- **6 · Mensajes y colas (6.10, 6.11, 6.13).** 6.10 y 6.11 tienen evidencia parcial con Docker real
+  (E55-M2) y unitario con SQLite real. 6.13 (plantillas de mensaje) es UI con su e2e. El unitario alcanza.
+- **7 · Temas, búsqueda, guardados, Archivo (7 de 13).** `search.sqlite` y `acp.sqlite` cubren el índice
+  FTS dañado (7.09), los guardados y los borrados definitivos (7.05 y 7.13, estos con evidencia parcial en
+  E55-M2). Los borrados son irreversibles, pero sus reglas («409 in-use», conservar las cadenas en curso)
+  están en el unitario con SQLite real. Alcanza.
+- **9 · Motivos de espera (9.05).** Unitario del frontend. Los motivos los arma el backend, y
+  `queue.sqlite.test.ts` compara las dos reglas (invariante de `waitReason.ts`). Alcanza.
+- **10 · Métricas (10.06).** `acp.sqlite` «agent metrics» y `usage`. Sin riesgo de seguridad ni de
+  recuperación. Alcanza.
+- **11 · Esperas (11.09, 11.20).** 11.09 es un texto «visto» desactualizado (#287), cosmético. 11.20 es lo
+  que falta en un repo privado real: depende de trabajo real con un repo privado, y está explicado en el
+  comentario de cierre de #1065.
+- **17 · Proyectos (17.02, 17.06).** e2e de renombrar y de automatización. Que un cambio de repo cancele las
+  esperas ya pasó en el laboratorio (11.06). Alcanza.
+- **18 · Auth (18.04, 18.06, 18.07, 18.08, 18.09, 18.11).** **Merecen una prueba real 18.04 y 18.06
+  juntas (autenticación):** el límite por IP depende de que `TRUST_PROXY` resuelva la IP real detrás del
+  Tunnel. Si la resuelve mal, el límite cuenta los intentos de todos como de una sola IP (la del
+  `cloudflared`): bloquea a todos o no frena a nadie. Prueba: A lee en el log del backend la IP del cliente
+  de un login del owner, y en el laboratorio se fuerza el límite. 18.07, 18.08 y 18.09 (invitaciones,
+  grupos, observar u operar) tienen unitarios de rutas; con un solo usuario, alcanza. 18.11 (base caída →
+  503, nunca el login) tiene unitario y e2e; alcanza.
+- **19 · Backup y deploy (19.03, 19.04, 19.07).** **Merecen una prueba real (recuperación), y ya hay
+  evidencia de producción para volcar en la próxima pasada:** cada deploy desde R39 hizo `offhost` OK, y en
+  R41 A copió al NAS y probó un restore (19.04); el backup de compartidos se validó en el laboratorio de #152, puntos 1 y 2 (19.03). 19.07
+  (motor SQLite) tiene `db.test.ts`; alcanza.
+- **20 · Matriz cruzada (9 de 14).** 20.01 y 20.07 (esperas con slots ocupados, entrega en su clave) ya
+  pasaron en el laboratorio como 11.10 y 11.14, pero sin volcar a estas filas. 20.02, 20.05, 20.06, 20.08 y
+  20.13 tienen unitario con SQLite real. 20.09 (previews de un trabajo) y 20.11 (instrucciones tras un
+  reinicio) necesitan Docker real; el dispatcher ya pasó en 15.x con Docker simulado. Ninguna es de
+  autenticación ni de seguridad nueva. Alcanza.
+
+**En resumen, merecen prueba real cuatro grupos:**
+1. 18.04 con 18.06 (autenticación detrás del Tunnel);
+2. 2.05 y 2.12 (secretos en reposo, en la copia del backup);
+3. 19.03 y 19.04 (volcar la evidencia que ya existe);
+4. un unitario para 3.12.
+
+**Lo que necesita un teléfono, push o tu navegador** (1.17, 14.04, 14.05 y 15.05 en producción) está en
+[MANUAL-CHECKS.md](./MANUAL-CHECKS.md): una página de pasos para el owner.
 
 **Para leer el resto con cuidado:**
-- **20.10** figura PASS con la corrida de `iso.mjs` del **2026-12-07**, sobre el código anterior a la 5.5 y con Docker simulado. No se repitió después.
-- **Donde se concentran los NOT TESTED de fuera del conjunto esencial:**
-  - área 2, bootstrap, plantillas, cuotas, idle, exec y admin: 14 de 14;
-  - área 20, matriz cruzada: 9 de 14;
-  - área 18, auth: 7 de 11;
-  - área 7, temas y búsqueda: 7 de 13;
-  - área 19, backup y deploy: 3 de 12 (19.03, 19.04, 19.07).
-
-  Todas nombran reglas del backend: tienen cobertura unitaria, pero ninguna corrida contra el backend real.
-- **Filas que pasaron con el e2e contra el mock** (regla de #7185, solo frontend): 6.14, 7.02, 7.06, 7.12, 8.09 (con el progreso verificado en producción), 8.10, 8.11, 9.04, 17.04, 18.02, 18.03 y 21.01–21.09. 6.14 y 21.09 tienen solo el unitario del frontend (aceptado, #7199); 9.05 quedó NOT TESTED porque sus motivos los deriva el backend.
-- **FAIL de fuera del conjunto:** 3.19, borrado de un agente activo. Es un FAIL del script en E55-T1 (#417); el comportamiento observado es correcto y no se repitió con el script corregido (pedido a A en E55-B2b, #1067 c.7709184149).
+- **20.10** figura PASS con la corrida de `iso.mjs` del **2026-12-07**, sobre el código anterior a la 5.5 y
+  con Docker simulado. No se repitió después.
+- **Filas que pasaron con el e2e contra el mock** (regla de #7185, solo frontend): 6.14, 7.02, 7.06, 7.12,
+  8.09 (con el progreso verificado en producción), 8.10, 8.11, 9.04, 17.04, 18.02, 18.03 y 21.01–21.09. 6.14
+  y 21.09 tienen solo el unitario del frontend (aceptado, #7199). 9.05 quedó NOT TESTED porque sus motivos
+  los arma el backend.
+- **FAIL de fuera del conjunto:** 3.19, borrado de un agente activo. Es un FAIL del script en E55-T1 (#417):
+  el comportamiento observado es correcto, y la corrida con el script corregido no se repitió (pedida a A en
+  E55-B2b, #1067 c.7709184149).
 
 ## Historial
 
@@ -538,3 +619,4 @@ Las ★ que **no** tienen PASS, y por qué:
 | 2026-12-11 | Resultados de E55-M2 (Docker real, candidato `c2830b6a`: bloque B 295/0, `docker-real` 8/0, migración v50 sobre una copia de producción), E55-R1 y del 2.º `verify` de R40, volcados fila por fila (#350): 28 filas pasan a PASS (13 ★, entre ellas 1.07; 20.10 con su corrida del 2026-12-07); 9 quedan NOT TESTED con su evidencia parcial; «Esperado» de 19.09 y 20.14 corregido (`running` termina una vez si el runner vive); conjunto esencial con el bloque B verde y medido (894 s); sección «Estado al cierre de la Etapa 5.5». | @qa |
 | 2026-12-11 | Regla de las filas solo de frontend (@architect #7185): 20 filas pasan con el e2e o el unitario del frontend contra el mock (21.01 y 21.02 ★); 9.05 no, por ser FE BE (#7199). Laboratorio `w350.mjs` sobre main `f99f303b`, 58/58: 8.12, 8.13 y 8.14 por `st` (#284), 17.01 y 18.05 ★; bug #443 (texto de `not-coordinator`). ★ con PASS: 46 de 53. | @qa |
 | 2026-12-14 | Resultados de E55-M3 (candidato de R41 `54e1156c`) y de R41 en producción (`8e38bf65`, v51): 19.06 ★ (`db:migrate-check` sobre un backup real), 19.10 (`rollback-proof`), 19.11 ★ (app publicada, `pages-smoke.mjs` nuevo) y 19.12 (kit con `MIGRATION_DROPS`) pasan a PASS; 19.08 sigue FAIL por el kit (#454; #428 arreglado); 1.21 con el experimento decisivo de #400 y el fix en producción; 8.16, 19.01, 19.02 y 19.05 con la evidencia de R41 y M3. Conjunto esencial: bloque E medido (≈ 3 min 23 s), total ≈ 18 min 23 s; el bloque D usa `db:migrate-check` en lugar de `f3-fp`. ★ con PASS: 48 de 53. | @qa |
+| 2026-12-14 | Cierre de la 5.5, tarea #468: 3.01, 6.15 y 18.01 ★ pasan a PASS contra el backend real (`experiments/e55-audit/stars.mjs`: bootstrap lento, dos pestañas con corte y reinicio, login/logout/relogin con el frontend de producción; 27/0). Recuento conciliado (los 4 NOT APPLICABLE, la 11.20), tabla de las cinco ★ sin PASS, los NOT TESTED por área con las pruebas reales que merecen y `MANUAL-CHECKS.md` para el owner (1.17, 14.04, 14.05, 15.05). ★ con PASS: 51 de 53. | @qa |
