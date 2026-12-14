@@ -71,7 +71,7 @@ import {
 	pushSessionAddress,
 	routeHash,
 } from "./router.js";
-import { diskLow } from "./serverHealth.js";
+import { diskLow, memHigh, SERVER_MEM_BYTES } from "./serverHealth.js";
 import { setTitlePage } from "./tabTitle.js";
 import { summaryText } from "./taskModel.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
@@ -823,6 +823,15 @@ function serverList(s: AdminStats): HTMLElement {
 		);
 		fact("Recursos", dd);
 	}
+	if (r && memHigh(r))
+		fact(
+			"Memoria",
+			el(
+				"span",
+				"tone-warn",
+				`Las sesiones usan ${bytes(r.totalMemBytes)}; el servidor tiene ${bytes(SERVER_MEM_BYTES)}.`,
+			),
+		);
 	if (s.disk && diskLow(s.disk))
 		fact(
 			"Disco",
