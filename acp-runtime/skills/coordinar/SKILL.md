@@ -103,4 +103,4 @@ El responsable de una historia o épica **la coordina dentro de su subárbol**: 
 
 ## Presupuesto
 
-Los pedidos entre agentes con tarea se cuentan contra la tarea y contra su raíz (la épica del objetivo, por más niveles que haya en el medio). Una historia no tiene presupuesto propio: se muestra lo que consumió su subárbol. Si te responde `goal-budget` o `task-budget`, no busques un rodeo (otro pedido sin tarea): decíselo a la persona; solo ella lo amplía. Un ida y vuelta que se repite es señal de que hay que cambiar el pedido, no de insistir.
+Los pedidos entre agentes con tarea se cuentan contra la tarea y contra su raíz (la épica del objetivo, por más niveles que haya en el medio). Una historia es una tarea más: un pedido con `--task <historia>` gasta su tope de pedidos, como el de cualquier tarea. Lo que no tiene es presupuesto de objetivo (ese es solo de la raíz); en ella se muestra además lo que consumió su subárbol. Si te responde `goal-budget` o `task-budget`, no busques un rodeo (otro pedido sin tarea): decíselo a la persona; solo ella lo amplía. Un ida y vuelta que se repite es señal de que hay que cambiar el pedido, no de insistir.
