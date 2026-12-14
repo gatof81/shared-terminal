@@ -812,7 +812,7 @@ function serverList(s: AdminStats): HTMLElement {
 		const cpu = Math.round(r.totalCpuPercent / cores);
 		const dd = el("span");
 		dd.append(
-			`CPU ${cpu}\u00a0% de ${formatCpuCores(cores)}\u00a0${cores === 1 ? "núcleo" : "núcleos"} · memoria ${bytes(r.totalMemBytes)} de ${bytes(r.totalMemLimitBytes)} `,
+			`CPU ${cpu}\u00a0% de ${formatCpuCores(cores)}\u00a0${cores === 1 ? "núcleo" : "núcleos"} · memoria ${bytes(r.totalMemBytes)} (límites: ${bytes(r.totalMemLimitBytes)}) `,
 			el(
 				"span",
 				"ov-muted",
