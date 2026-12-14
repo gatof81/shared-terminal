@@ -149,7 +149,7 @@ same text in a later execution is a new message, and `--again` sends it once mor
 | --- | --- |
 | `pending` | stored, waiting for the recipient |
 | `running` | claimed by one of the recipient's slots (at most one per agent and session key, §3b) |
-| `done` | the turn ended and every background task it started ended (or was declared persistent) |
+| `done` | the turn ended and every background task it started ended (or was kept with `st keep`) |
 | `failed` | the turn ended with an error — or, with `cancelled_at`, it was cancelled while it waited (§3a) |
 | `uncertain` | the run was interrupted (runner, adapter or container died mid-turn) |
 
@@ -268,11 +268,17 @@ cancelled, if the person cancels it again (accepted: the row does not say who ca
 A cancelled row that had an attempt keeps that attempt's `started_at`, and its `finished_at` is the
 cancellation: the span between them is no duration.
 
-> **Provisional.** A background process meant to keep running (a dev server) is declared by the agent
-> writing `ST-PERSISTENT: <task id> [description]` in its answer (the runner reads the id). It depends on the model writing that line, cannot
-> be revoked, and the process is not tracked after the message closes. Without it the message stays
-> `running` until the task ends (plus one check question after `BG_CHECK_MS`, 10 min). To be replaced
-> by a structured signal.
+> **`st keep` (#511).** A background process meant to keep running (a dev server) is declared by the
+> agent with `st keep <task id> "qué es"` (`st keep` lists the session's open background tasks with
+> their real ids; `st keep --drop <id>` undoes it: the running message waits for it again). No
+> backend: the runner gives each session `ST_KEEP` (`<state>/keep/<slot>.json`, on new and resume)
+> and writes next to it the session's open tasks (`<slot>.live.json`); `st keep` refuses an id that
+> is not one of them and writes by tmp + rename; the runner reads the file at every idle check. A
+> kept task never blocks; the message's note says `persistent (still running): <id> «qué es»`. The
+> declarations are the session's: emptied when the slot leaves it and when a runner starts (a kept
+> process dies with its adapter). Without it the message stays `running` until the task ends (plus
+> one `[st-check]` question after `BG_CHECK_MS`, 10 min, which names `st keep`). The old text line
+> `ST-PERSISTENT: <id>` has no effect.
 
 ### 3b. Slots and session keys (v24, v31)
 
@@ -320,7 +326,7 @@ key starves):
   waits (≤ 5 s) for that session to be closed. What each slot last started is one search per slot of
   `idx_agent_messages_slot` (v32), never the agent's history.
 - *Retention*: `session/close` (and a resume) stops what that session left running, so a slot whose
-  session still has an open task (a process declared `ST-PERSISTENT`) keeps that key and takes only
+  session still has an open task (a process kept with `st keep`) keeps that key and takes only
   its messages (`POST /runner/claim {context}` or `{conversation: <id>|null}`) until the task ends —
   or until its work is closed, which ends the task (§3c, #373).
   The other slots go on with everything else.
@@ -434,7 +440,7 @@ work's first message — never by the runner, which fails a message whose direct
   `X-ST-Release` back (without waiting) and the idle runner closes that
   session — **with its open tasks** (#373): the one deliberate exception to «a session is never
   closed with an open task». Closing the work is the explicit act; a process the agent left there
-  (`ST-PERSISTENT` or not: a dev server, a watcher) would otherwise hold the slot for good, since
+  (kept with `st keep` or not: a dev server, a watcher) would otherwise hold the slot for good, since
   the closed work's key gets no more messages. The runner takes the process groups led by
   descendants of its adapter (Claude Code starts each background shell in a group of its own; the
   adapter holds one session at a time), closes the session (`session/close` ends what the adapter
@@ -1594,7 +1600,7 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
 - Claude is the only adapter tested. Codex, Pi, OpenCode and others are planned, not implemented.
 - The runner sets `bypassPermissions`: the container is the sandbox, the workspace is not protected
   from the agent ([SECURITY.md](./SECURITY.md#acp-agents)).
-- `ST-PERSISTENT` is provisional (§3a).
+- A process kept with `st keep` is not tracked once its session closes (it dies with the adapter).
 - Activity and the "needs login" state are in backend memory; after a backend restart a runner
   waiting for login reports it again within about a minute.
 - A runner that is alive but stuck is not restarted automatically.
