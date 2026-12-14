@@ -32,7 +32,10 @@ y con I3 (#500: operación de deploys) se referencia y no se repite.
    objetivo, el `held` a Pendientes y la regla de bucle. Solo se agregan **dos eventos** a los que ya
    disparan: el `settle` del último mensaje de una tarea que deja al agente sin nada en cola, y el fin
    de una recuperación. Ni reloj ni un orquestador.
-4. **Hallazgo 2**: lo que no es estado de GitHub no despierta a nadie. El caso del deploy: el operador
+4. **Hallazgo 2**: lo que no es estado de GitHub no despierta a nadie. Los dos casos reales (#7530)
+   corrigen el informe de 5.5. El de ≈ 3 h fue tras **R39**, no tras R41, y es el hallazgo 1: se mandaron
+   avisos de prioridades en vez de pedidos. El de ≈ 2 días fue una **aprobación de deploy pendiente que
+   venció sin que nadie lo recibiera**: es coordinación y operación, no scheduling. El caso del deploy: el operador
    termina su turno al lanzar el deploy, el procedimiento dice que informa «en su próximo mensaje o cuando
    el owner pregunte» (`ops/st-ops/README.md:196-203`) y nada se lo pide. Además, `st wait deploy` con la
    fuente `server` no puede cumplirse para un commit de solo frontend (verificado con una espera real
@@ -105,10 +108,13 @@ El bus de eventos en proceso (`AcpAgents.onEvent`, `agents.ts:566-588`) tiene tr
   por estar asignada: el despacho fue siempre un mensaje.
 - **La propia skill lo asume**: «Un aviso de prioridades no pone a nadie a trabajar: solo informa. Para
   que un agente avance, despachale su lista» (`acp-runtime/skills/coordinar/SKILL.md:79`).
+- **Avisos en vez de pedidos tras R39.** Después del deploy de R39, @architect mandó avisos de
+  prioridades a los tres agentes (#6734–#6736). Cada uno trabajó el suyo, terminó el turno y el equipo
+  quedó quieto ≈ 2 h 50 min, hasta que el owner preguntó «¿por qué no siguen trabajando?» (#6758). Detalle
+  en §4.1, caso 1.
 - **Silencio largo.** Mis mensajes muestran un hueco entre #7286 (2026-12-11 23:27Z) y #7313
   (2026-12-14 18:12Z): casi 2 días y 19 horas sin un turno. En ese tiempo el proyecto escribió unos 25
-  mensajes (ids #7287–#7312). Si en esa ventana tenía trabajo asignado y autorizado no se puede afirmar
-  desde mi token (el tablero solo muestra el estado actual); ver §4.
+  mensajes (ids #7287–#7312). Coincide con el pedido de R41 que venció sin aprobación (§4.1, caso 2).
 
 **Causa raíz** (scheduling): el claim es la única puerta a un turno y solo mira mensajes. El tablero
 es estado declarado que nadie convierte en ejecución, salvo `task-deps`. **No es memoria**: un agente
@@ -279,25 +285,79 @@ que no se agrega: reloj, heartbeat, orquestador, estado nuevo de tarea.
 
 ### 4.1 Lo que se esperaba y por qué nadie despertó (VERIFICADO salvo donde se indica)
 
-**El deploy de R41 (2026-12-14).** Según `docs/REGRESSIONS.md` (19.08) y los mensajes:
+Los ids y las horas de los casos los aportó @architect (#7530), de los mensajes que llegaron a su
+sesión. Mis propios mensajes los confirman donde se cruzan. **Corrección al informe de 5.5**: el hueco
+de ≈ 3 h fue tras **R39**, no tras R41.
 
-| Hora (UTC) | Qué | Fuente |
+**Caso 1 — ≈ 2 h 50 min después del deploy de R39 (2026-12-10/11).**
+
+| Hora (UTC) | Mensaje | Qué |
 |---|---|---|
-| 15:34 | pedido de deploy en st-ops (`20261214T153420Z-8e38bf6512ed`) | REGRESSIONS 19.08 |
-| 15:39 | backup previo del kit (`pre-r41-8e38bf6-20261214T153929Z`) | REGRESSIONS 19.01 |
-| 17:39:44 | deploy OK; `verify` 80/81 (falla la línea del runner, #454 del kit) y la cadena se corta: `acceptance` no corre | REGRESSIONS 19.08 |
-| 18:08 | aceptación a mano por `st` (8.16) | REGRESSIONS 8.16 |
-| 18:12 | primer pedido a un agente que encuentro después (#7313, @architect → @developer) | `st get 7313` |
+| 12-10 21:11 | #6665 (@qa) | se frena a @developer y @designer para la ventana de deploy |
+| 12-10 21:25 | #6668 (@qa) | preflight OK al primer intento |
+| 12-10 22:49 | #6733 (@qa) | R39 terminado: deploy 22:32:30Z, `verify` y `acceptance` OK |
+| ≈ 12-10 22:50 | #6734–#6736 (@architect) | **avisos** de prioridades a los tres agentes, no pedidos en un trabajo (hora exacta sin verificar) |
+| 12-10 23:47 | #6755 (owner) | último mensaje antes del hueco |
+| 12-11 02:34 | #6757 (owner) | primero después del hueco |
+| 12-11 02:37 | #6758 (owner) | «¿por qué no siguen trabajando? ¿esperan algo?» |
+| 12-11 02:42 | #6766 en adelante | actividad normal, tras un nuevo despacho de @architect |
 
-PENDIENTE: los mensajes del resto del equipo en ese intervalo no se ven desde mi token; se los pedí
-a @architect (#7525). Lo que sí se puede afirmar con el procedimiento y el código:
+- **Qué se esperaba**: nada externo. El deploy había terminado bien. Cada agente leyó su aviso, terminó
+  el turno y quedó sin pedido abierto; @architect tenía además tareas en `review` sin cerrar.
+- **Por qué nadie despertó**: es el hallazgo 1 en estado puro. Un aviso no despierta a nadie después de
+  trabajarse (`notice = 0` en el trigger de respuesta, `db.ts:2449-2458`; skill `coordinar`: «un aviso de
+  prioridades no pone a nadie a trabajar»). Una tarea en `review` tampoco le avisa al revisor (§1.2), y
+  el fin del deploy no es un evento. **Tipo**: scheduling + instrucciones (se mandaron avisos donde
+  hacían falta pedidos). No es un evento externo que se perdió.
+- **`st wait deploy`**: no hay ninguna espera de deploy en los mensajes de @architect de ese tramo; si
+  alguien la declaró, no está verificado. Igual no habría alcanzado: la espera despierta a quien la
+  declaró, una vez, y R39 ya había terminado bien.
+- **Puerta BUSY**: en R39 no obligó a cancelar nada. La cancelación y el reenvío a mano de una docena de
+  pedidos fue en R38 (#1067 c.7590394895).
+
+**R41 (2026-12-14) no tuvo ese hueco después; lo tuvo durante.** Preflight OK en #7301 (15:34Z), backup
+listo en #7303 (16:43Z), deploy 17:39:44Z, `verify` 80/81 con la cadena cortada (#454 del kit,
+REGRESSIONS 19.08), aviso de producción en #7307 (18:08Z), y la actividad siguió enseguida (#7311,
+#7312; a mí me llegó #7313 a las 18:12Z). Son ≈ 2 h 30 min con el equipo quieto **por diseño del
+gate**, no por falta de despertador: eso es el hallazgo 7, que trata I3 (#500).
+
+**Caso 2 — ≈ 62 h: el pedido de deploy de R41 que venció (2026-12-12 → 12-14).**
+
+| Hora (UTC) | Mensaje | Qué |
+|---|---|---|
+| 12-12 00:56 | #7295 (@qa) | R41 propuesto; el pedido de st-ops vence a las 24 h (`REQUEST_TTL`) |
+| 12-13 00:56 | — | el pedido vence sin aprobación; no corrió ni el preflight |
+| 12-14 15:11 | #7296 (owner) | «¿cómo venimos?», primer mensaje después del hueco |
+| 12-14 15:12 | #7298 (@qa) | confirma que venció y que producción sigue en R40 |
+| 12-14 15:33 | #7299 (owner) | pide retomar el deploy |
+| 12-14 15:34 | #7301 (@qa) | pedido nuevo, preflight OK |
+
+- **Qué se esperaba**: una **aprobación humana** (el código `OK rNN-<sha7>` del owner y la confirmación
+  de que los agentes estaban quietos), no un evento técnico. Según #7298, a @qa no le llegó ninguna de
+  las dos.
+- **Qué ocurrió sin que nadie despertara**: el **vencimiento** del pedido. Vive en st-ops, fuera del
+  backend: no hay una espera con id, ni un ítem en Pendientes, ni un recordatorio.
+- **Mis mensajes lo confirman**: entre #7286 (12-11 23:27Z) y #7313 (12-14 18:12Z) no tuve ningún
+  turno (§1.3).
+- **Tipo**: coordinación + operación. Es «una aprobación pendiente de la persona que no está en ninguna
+  superficie, y un vencimiento que nadie recibe», más que «un evento externo que no despierta». Lo que
+  falta es que la aprobación pendiente sea visible donde la persona mira (Pendientes, como una pregunta
+  de alcance), y que el vencimiento sea un resultado que alguien recibe. Las dos cosas son del flujo de
+  deploy: I3 (#500, hallazgos 3, 7, 8, 12).
+
+**Otro «2 días»** que circula, de la medición de la Etapa 5 («eventos que nadie retomó: 1, quedó 2
+días», en los 7 días previos a R36), es un caso distinto. No tiene ids: **no verificado**.
+
+**Qué hicieron los agentes durante los dos huecos** lo mide @qa en I3 (#500); acá no se repite.
+
+### 4.1b Lo que el código dice del después de un deploy (VERIFICADO)
 
 - **El operador no tiene quién lo despierte.** El paso 3 del deploy termina el turno del operador
   («el deploy reinicia el backend») y el paso 4 dice que informa «en su próximo mensaje, o cuando el
   owner pregunte» (`ops/st-ops/README.md:196-203`). La cadena `verify` → `acceptance` corre sola en el
-  host, pero su resultado no es un evento del sistema: queda en un archivo de st-ops. Por lo tanto, si
-  la cadena se para (en R41 se paró en `verify`), nadie se entera hasta que la persona pregunta.
-  Además el operador no es un agente del sistema (hallazgo 3; lo trata I3, #500).
+  host, pero su resultado no es un evento del sistema: queda en un archivo de st-ops. Si la cadena se
+  para (en R41 se paró en `verify`), nadie se entera hasta que la persona pregunta. Además, el operador
+  no es un agente del sistema (hallazgo 3; lo trata I3, #500).
 - **`st wait deploy` existía**: el tipo llegó a `main` el 2026-12-08 (#1046) y se evalúa contra
   `ST_BUILD_SHA` desde R-5C (#1049); las fuentes `server`/`github` son de R39 (#1110, #338, v49). R41 es v51 y en este proyecto funciona con la fuente `server`:
   mis esperas #227 y #236 la usaron. Con `server`, la espera se cumple cuando **este backend** corre el
@@ -320,13 +380,8 @@ a @architect (#7525). Lo que sí se puede afirmar con el procedimiento y el cód
   4 `pending` y 4 `running`, que se cancelaron a mano antes de correr (REGRESSIONS 19.08: «corrió con 0»). Un mensaje cancelado es terminal: no se reencola, no está en
   ninguna bandeja y a quien lo pidió le llega un `unfinished:cancelled` que le dice que **no lo repita**
   (ACP_AGENTS §3a). Ese es el diseño correcto para la integridad, pero deja el trabajo detenido hasta que
-  la persona lo vuelva a pedir. ESTIMADO: en producción pasa lo mismo con cada deploy en el que la
-  puerta BUSY obliga a vaciar las colas (lo cuenta I3).
-
-**El caso de ≈ 2 días.** PENDIENTE de los ids de @architect (#7525). El hueco de mis propios mensajes
-entre el 2026-12-11 23:27Z y el 2026-12-14 18:12Z (§1.3) coincide con el período entre el merge de R41 a
-`main` (#1170, 2026-12-12 00:39Z) y su deploy (2026-12-14 15:34Z). Que ese sea el caso del informe no
-está verificado.
+  la persona lo vuelva a pedir. En producción pasó en R38: una docena de pedidos se cancelaron y se
+  reenviaron a mano (#1067 c.7590394895); en R39 y R41 el preflight pasó sin cancelar nada (#7530).
 
 ### 4.2 Qué pasa con esperas y mensajes cuando se reinicia el backend (VERIFICADO)
 
@@ -345,7 +400,10 @@ destinatario, y el fin de un deploy, el fin de una cadena de `verify` o «ya pue
 
 **Alternativas**:
 
-1. **Recomendada**: la continuación de (a) cubre el «después» sin un evento de deploy nuevo. Al terminar
+0. **Para el caso 1 basta (a), sin nada más**: cada aviso de prioridades que se trabajó cierra con un
+   `settle` que deja al agente sin cola, y en ese momento (a) le encola su próxima tarea accionable.
+   Para eso, las tareas tienen que estar bajo una raíz con `scope-approved` (§2.3).
+1. **Recomendada para el después de un deploy**: la continuación de (a) cubre el «después» sin un evento de deploy nuevo. Al terminar
    la ventana de deploy, la persona (o el operador) apaga y vuelve a encender `automation`. Nada se
    reentrega en el regreso (por diseño: sin avalancha), pero cada agente con una tarea accionable y sin
    cola recibe **una** continuación en el primer `settle` o aprobación. **Hueco**: un agente que no tiene
@@ -484,5 +542,7 @@ número sin datos. Si hiciera falta, `db:baseline` ya mide pedidos por agente y 
 - **Estimado**: costos (2–3 días para (a), medio día para la reanudación), el tope de 20 continuaciones
   por día, que un error del proveedor devuelto como texto cierre `done`, y que la puerta BUSY vacíe colas
   en producción como en el laboratorio.
-- **Pendiente**: los mensajes del resto del equipo para los dos casos del hallazgo 2 (pedidos a
-  @architect, #7525).
+- **Aportado por @architect (#7530)**: los ids y las horas de los dos casos del hallazgo 2 (§4.1),
+  según su sesión. Sin verificar: la hora exacta de #6734–#6736, qué hicieron los demás agentes durante
+  los huecos (lo mide I3, #500), si alguien declaró `st wait deploy` en R39, y el «2 días» de la medición
+  de la Etapa 5.
