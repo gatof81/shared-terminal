@@ -28,6 +28,7 @@ const CLEAN_RETRY_MS = Number(process.env.ST_CLEAN_RETRY_MS ?? 10_000);
 const WAIT_KIND = { "pr-checks": "checks del PR", "pr-merged": "merge del PR", run: "corrida", deploy: "deploy de" };
 // Why a queued message waits (waitReason.ts), for st status.
 const WAIT_REASON = {
+	"claims-paused": "en pausa por un deploy del servidor (nada empieza mientras dura, hasta 30 min)",
 	"runner-down": "el agente no está corriendo",
 	"login-needed": "el agente necesita iniciar sesión",
 	"waiting-owner": "espera una respuesta de la persona",
