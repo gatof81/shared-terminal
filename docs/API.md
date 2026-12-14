@@ -102,6 +102,8 @@ Cross-user observability + force-actions surfaced to the admin dashboard. All ro
 | GET    | /api/admin/observe-log          | Cross-user observe/operate log (who watched or drove whose session) |
 | GET    | /api/admin/automation           | The server-wide automation stop and what it holds (Stage 5C)        |
 | POST   | /api/admin/automation/stop\|resume | Stop / resume delivery of external-wait results on the whole server ([ACP_AGENTS.md §4h](./ACP_AGENTS.md)) |
+| GET    | /api/admin/claims/pause         | The deploy's claim pause (#513): `{claimPause: {since, until, by} \| null}` (also `claimPause` in `/admin/stats`) |
+| POST   | /api/admin/claims/pause\|resume | Order (or renew: 30 min from now, fixed) / lift it; lifting wakes the waiting claims. While it holds, no claim on the server takes anything; what runs ends, what waits stays `pending`. The deploy kit's way is `docker exec <app> node dist/claimPauseCli.js pause\|resume\|status` ([ops/st-ops/README.md](../ops/st-ops/README.md#pausa-de-claims-513-definida-no-adoptada)) |
 | GET    | /api/admin/sessions             | Cross-user session list (capped at 500 rows, includes `userId` + `ownerUsername`)            |
 | POST   | /api/admin/sessions/:id/stop    | Force-stop any session (no ownership gate). Returns 204                                      |
 | DELETE | /api/admin/sessions/:id         | Force soft-delete any session                                                                |

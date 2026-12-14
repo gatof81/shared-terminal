@@ -15,6 +15,7 @@ import { WebSocketServer } from "ws";
 import { AgentDisk } from "./acp/agentDisk.js";
 import { AgentSkills } from "./acp/agentSkills.js";
 import { AcpAgents, acpConfigFromEnv } from "./acp/agents.js";
+import { clearClaimPauseAtBoot } from "./acp/claimPause.js";
 import { WaitReader } from "./acp/externalWaits.js";
 import { startAcpPush } from "./acp/push.js";
 import { SharedStore } from "./acp/shared.js";
@@ -459,6 +460,8 @@ async function warnLeftoverRecreations(workspaceRoot: string): Promise<void> {
 }
 
 async function start() {
+	// A new backend starts without a deploy's claim pause (#513): before any claim.
+	clearClaimPauseAtBoot();
 	await openDb();
 	await migrateDb();
 	// #355 — configure Web Push from VAPID env (or warn + disable). Must run

@@ -262,6 +262,30 @@ Contrastado con el kit real (por quien lo mantiene):
 `message-info.sh <id>` sigue el contrato revisado. Existe una forma alternativa declarada,
 `message-info.sh <id> <agente>`, con exit 0 solo para un mensaje `running` a ese agente existente; todavía no está revisada.
 
+### Pausa de claims (#513): definida, no adoptada
+
+El backend tiene una pausa de claims para los deploys (spec v2 §7.3): mientras dura, ningún claim de ningún agente
+toma nada; lo que corre termina; lo que espera queda `pending`, sin cancelarse. Vence sola a los 30 min de la última
+orden (tope fijo) y un backend que arranca la borra: el nuevo arranca sin ella. **Ni la puerta ni el kit la usan
+todavía**: adoptarla (que 01 y 04 la ordenen y que la puerta pase de «nada pendiente» a «nada corriendo» con un tope
+de espera, y BUSY si no se cumple) es decisión del operador y de la persona, después de los escenarios 19.13 y 19.14
+en el laboratorio.
+
+Cómo la ordenaría el kit: el mismo `docker exec` fijo que ya usa `release-data` contra `APP_CONTAINER`, sin red ni
+cookie, una línea de salida:
+
+```
+docker exec <APP_CONTAINER> node dist/claimPauseCli.js pause    # CLAIM_PAUSE=on until=<ISO> by=kit (renueva 30 min)
+docker exec <APP_CONTAINER> node dist/claimPauseCli.js status   # CLAIM_PAUSE=on … | CLAIM_PAUSE=off
+docker exec <APP_CONTAINER> node dist/claimPauseCli.js resume   # CLAIM_PAUSE=off
+```
+
+La orden es un archivo en el `/tmp` del contenedor del backend (`/tmp/st-claim-pause.json`; nunca un volumen ni la
+base) que el backend lee en cada claim. Un backend anterior a #513 no lo lee: ordenarla ahí no hace nada (la puerta
+actual sigue siendo la garantía). Un `trap` de salida del kit que la levante es opcional: si el deploy se corta antes
+del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin la ve y la levanta desde
+`/api/admin/claims/pause|resume` (`claimPause` en `/admin/stats`).
+
 ## Límites conocidos
 
 - **El mensaje del owner es el único control que el operador no puede producir.** El operador escribe el código,

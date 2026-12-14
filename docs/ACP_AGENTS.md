@@ -747,6 +747,7 @@ applies:
 | --- | --- | --- |
 | `runner-down` | the agent's session is not running, or nothing runs and no runner has been heard for 90 s | — |
 | `login-needed` | the agent waits for its login | — |
+| `claims-paused` | a deploy's claim pause holds (#513): no claim takes anything until it is lifted or expires (30 min); nothing is cancelled | — |
 | `waiting-owner` | the run that holds it back (its session's, else the checkout's) has an open question | `questionId`, and that run |
 | `session-busy` | its session runs, or an older message of it waits: the nearest one ahead | that message |
 | `checkout-busy` | conversations do not run in parallel, and another has the main checkout (or an older message is about to take it) | that message |
