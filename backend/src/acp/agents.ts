@@ -2323,6 +2323,23 @@ export class AcpAgents {
 			if (match(w.agent, w.slot)) w.wake(true);
 	}
 
+	private readonly worksClosed = new Map<string, number>();
+
+	/**
+	 * A work of the agent was closed (#507): its waiting claims answer now — the
+	 * slot that holds the work's session reads `open` after the wait and is told
+	 * to release it — instead of when the wait runs out (≤ CLAIM_WAIT_MS).
+	 */
+	workClosed(agentId: string): void {
+		this.worksClosed.set(agentId, (this.worksClosed.get(agentId) ?? 0) + 1);
+		this.wakeWhere((a) => a.agent_id === agentId);
+	}
+
+	/** How many of the agent's works this backend saw closed: a change ends a waiting claim. */
+	closedWorks(agentId: string): number {
+		return this.worksClosed.get(agentId) ?? 0;
+	}
+
 	/** The agent's own row changed (model, effort, slots): its waiting claims answer with it. */
 	private wakeAgent(row: AgentRow): void {
 		this.wakeWhere((a) => a.agent_id === row.agent_id);

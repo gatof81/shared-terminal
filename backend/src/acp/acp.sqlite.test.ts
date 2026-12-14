@@ -1978,6 +1978,36 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		);
 	});
 
+	// #507: only the agent's own session holds it — the one refusal `st work clean` repeats.
+	it("clean: the agent's session alone is session-closing; with another doubt it is one more reason", async () => {
+		const id = (await mk("sesion-507")).id;
+		await act(owner, id, "close");
+		try {
+			fx.clean = ["session=7 (claude --output-format stream-json)"];
+			const alone = await act(owner, id, "clean");
+			expect(alone.status).toBe(409);
+			expect(alone.body).toEqual({
+				error: "session-closing",
+				reasons: [
+					"la sesión del agente en este trabajo se está cerrando; repetí st work clean en unos segundos",
+				],
+			});
+			expect(state(id).state).toBe("cleanup-pending");
+			fx.clean = ["session=7 (claude)", "reason=proceso 42 (vite) con cwd en el trabajo"];
+			expect((await act(owner, id, "clean")).body).toEqual({
+				error: "cleanup-pending",
+				reasons: [
+					"proceso 42 (vite) con cwd en el trabajo",
+					"proceso 7 (claude) de la sesión del agente en el trabajo",
+				],
+			});
+			fx.clean = ["removed"];
+			expect((await act(owner, id, "clean")).body.state).toBe("cleaned");
+		} finally {
+			fx.clean = ["removed"];
+		}
+	});
+
 	it("a cleaning whose removal was done but not confirmed finishes on the next try (absent)", async () => {
 		const id = (await mk("ausente")).id;
 		await act(owner, id, "close");
@@ -5710,6 +5740,35 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			state: "done",
 			text: "ok",
 		});
+	});
+
+	// #507: the slot holding a work's session hears of its close in about a second.
+	it("closing a work ends the waiting claim of the slot that holds it, with X-ST-Release", async () => {
+		db.prepare(
+			"INSERT INTO agent_works (owner_user_id, id, agent_id, branch, port_base, state, created_by) SELECT ?, ?, agent_id, ?, 20000, 'active', 'owner' FROM acp_agents WHERE name = 'espera'",
+		).run(OWNER, "w-507", "work/w-507");
+		const holding = () =>
+			realFetch(`${base}/runner/claim`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
+				body: JSON.stringify({ contract: 2, wait: true, open: "w-507" }),
+			});
+		const t0 = Date.now();
+		const pending = holding();
+		await until(() => acp.waitingClaims === 1);
+		expect(acp.waitingClaims).toBe(1);
+		expect((await call(owner, "POST", "/works/w-507/close")).body.state).toBe("closed");
+		const res = await pending;
+		expect(res.status).toBe(204);
+		expect(res.headers.get("x-st-release")).toBe("w-507");
+		expect(Date.now() - t0).toBeLessThan(5_000);
+		// Closed before the claim came in: told at once, without waiting.
+		const t1 = Date.now();
+		const again = await holding();
+		expect(again.headers.get("x-st-release")).toBe("w-507");
+		expect(again.headers.get("x-st-waited")).toBeNull();
+		expect(Date.now() - t1).toBeLessThan(5_000);
+		expect(acp.waitingClaims).toBe(0);
 	});
 
 	it("a model/effort change while the claim waits comes back in that claim's answer", async () => {

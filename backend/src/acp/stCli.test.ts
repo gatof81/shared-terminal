@@ -9,10 +9,35 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 let server: Server;
 let url = "";
 const seen: string[] = [];
+const closingTries = new Map<string, number>();
 
 beforeAll(async () => {
 	server = createServer((req, res) => {
 		seen.push(`${req.method} ${req.url}`);
+		// #507: `<id>` refused with session-closing until `closingTries[id]` runs out.
+		const clean = /^\/api\/acp\/works\/([a-z0-9-]+)\/clean$/.exec(req.url ?? "");
+		if (clean) {
+			const id = clean[1] as string;
+			const left = closingTries.get(id) ?? 0;
+			closingTries.set(id, left - 1);
+			if (left > 0)
+				return void res
+					.writeHead(409, { "content-type": "application/json" })
+					.end(JSON.stringify({ error: "session-closing", reasons: ["se está cerrando"] }));
+			if (id === "otro")
+				return void res
+					.writeHead(409, { "content-type": "application/json" })
+					.end(JSON.stringify({ error: "cleanup-pending", reasons: ["proceso 42 (vite)"] }));
+			return void res.writeHead(200, { "content-type": "application/json" }).end(
+				JSON.stringify({
+					id,
+					agent: "dev",
+					state: "cleaned",
+					branch: `work/${id}`,
+					portBase: 20000,
+				}),
+			);
+		}
 		// The refusal an agent with no live project gets from tasks, secrets and waits.
 		if (/^\/api\/acp\/(tasks|secrets|waits)/.test(req.url ?? ""))
 			res.writeHead(409, { "content-type": "application/json" }).end('{"error":"no-project"}');
@@ -31,7 +56,15 @@ const st = (...args: string[]) =>
 		execFile(
 			process.execPath,
 			[new URL("../../../acp-runtime/bin/st", import.meta.url).pathname, ...args],
-			{ env: { ...process.env, ST_URL: url, ST_TOKEN: "t", ST_AGENT: "dev" } },
+			{
+				env: {
+					...process.env,
+					ST_URL: url,
+					ST_TOKEN: "t",
+					ST_AGENT: "dev",
+					ST_CLEAN_RETRY_MS: "10",
+				},
+			},
 			(e, out, err) => resolve({ code: e ? Number(e.code ?? 1) : 0, out, err }),
 		),
 	);
@@ -169,5 +202,33 @@ describe("st usage (#323)", () => {
 		const r = await st(...(args as string[]));
 		expect(r.code).toBe(1);
 		expect(r.err).toContain(`no estás en un proyecto vivo: ${says} (no-project`);
+	});
+});
+
+// #507: `st work clean` repeats only a `session-closing` refusal, 3 times at most.
+describe("st work clean", () => {
+	const POST = (id: string) => `POST /api/acp/works/${id}/clean`;
+
+	it("repeats while the agent's session is closing, then says it cleaned", async () => {
+		closingTries.set("cierra", 2);
+		const r = await st("work", "clean", "cierra");
+		expect(r.code).toBe(0);
+		expect(r.out).toContain("cierra · @dev · cleaned");
+		expect(seen).toEqual([POST("cierra"), POST("cierra"), POST("cierra")]);
+	});
+
+	it("gives up after 3 repeats, with the refusal said as it is", async () => {
+		closingTries.set("terco", 9);
+		const r = await st("work", "clean", "terco");
+		expect(r.code).toBe(1);
+		expect(r.err).toContain("(session-closing; reasons:");
+		expect(seen).toHaveLength(4);
+	});
+
+	it("any other refusal is said at once, never repeated", async () => {
+		const r = await st("work", "clean", "otro");
+		expect(r.code).toBe(1);
+		expect(r.err).toContain("no se limpió: quedó pendiente (cleanup-pending");
+		expect(seen).toEqual([POST("otro")]);
 	});
 });

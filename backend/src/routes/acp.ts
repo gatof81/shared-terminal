@@ -785,6 +785,7 @@ export function buildAcpRouter(
 					{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
 					() => works.close(found.w),
 				);
+				acp.workClosed(found.w.agent_id);
 				res.json(workView({ ...closed, agent: found.agent.name }));
 			} catch (err) {
 				refuse(res, err);
@@ -2534,6 +2535,14 @@ export function buildAcpRouter(
 			const onlyKey =
 				held && sessionKey({ context: held.work, conversation_id: held.conversationId });
 			const claim = () => acp.claim(agent, slot, onlyKey);
+			// What this answer tells the runner besides a message: a change ends the
+			// wait. Read with the mark, before the first claim: a change in between
+			// (a work closed while this request came in) must not be taken as the start.
+			const told = () => {
+				const a = acp.current(agent);
+				return JSON.stringify([a.model, a.effort, a.max_concurrency, acp.closedWorks(a.agent_id)]);
+			};
+			const before = told();
 			let mark = acp.wakeMark();
 			let msg = await claim();
 			const running = msg ? null : await acp.runningInSlot(agent, slot);
@@ -2541,15 +2550,20 @@ export function buildAcpRouter(
 			// claiming again whenever something may be claimable by it
 			// (AcpAgents.waitForWork) — not when the time just ran out: the runner's next claim is that check. A runner
 			// that went away meanwhile gets nothing claimed for it.
-			if (!msg && !running && (req.body as { wait?: unknown } | undefined)?.wait === true) {
+			// The work whose session it holds is no longer active (closed before this
+			// claim came in, #507): told at once, not after the wait.
+			const closedOpen = async () =>
+				typeof open === "string" &&
+				CONTEXT_RE.test(open) &&
+				(await works.get(agent.owner_user_id, open))?.state !== "active";
+			if (
+				!msg &&
+				!running &&
+				(req.body as { wait?: unknown } | undefined)?.wait === true &&
+				!(await closedOpen())
+			) {
 				const gone = new AbortController();
 				res.on("close", () => gone.abort());
-				// What this answer tells the runner besides a message: a change ends the wait.
-				const told = () => {
-					const a = acp.current(agent);
-					return JSON.stringify([a.model, a.effort, a.max_concurrency]);
-				};
-				const before = told();
 				const end = Date.now() + CLAIM_WAIT_MS;
 				// A claim that lost (another slot took the place) waits on in this same
 				// request: the round trip would leave it behind the slots that just ended.
@@ -2577,10 +2591,8 @@ export function buildAcpRouter(
 			// A slot past a lowered cap claims nothing more, and any slot may take its
 			// key: it closes whatever session it keeps (idle, with no open task).
 			if (slot > now.max_concurrency) res.setHeader("X-ST-Release", "*");
-			else if (typeof open === "string" && CONTEXT_RE.test(open)) {
-				const w = await works.get(agent.owner_user_id, open);
-				if (w?.state !== "active") res.setHeader("X-ST-Release", open);
-			}
+			else if (typeof open === "string" && (await closedOpen()))
+				res.setHeader("X-ST-Release", open);
 			if (msg) return void res.json(await withContext(agent, msg));
 			if (running) return void res.status(409).json({ error: "running", id: running.id });
 			res.status(204).end();

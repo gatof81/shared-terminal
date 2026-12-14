@@ -144,4 +144,59 @@ describe("works: the cleaning's checks", () => {
 		await new Promise((ok) => setTimeout(ok, 200));
 		expect(clean("vivo")).toEqual(["removed"]);
 	});
+
+	// #507: a stand-in runner (`…/st/runner.mjs`, leading its own group like the
+	// real one under flock) with a child in its group (the session's Claude / MCP)
+	// and a detached one (a shell the agent started), both with cwd in the work.
+	it("the agent's own ACP session is a `session=` line; a detached process of the agent is a reason", async () => {
+		run(CREATE, "sesion", sha);
+		mkdirSync(path.join(root, "st"), { recursive: true });
+		const runner = path.join(root, "st/runner.mjs");
+		writeFileSync(
+			runner,
+			`import { spawn } from "node:child_process";
+const cwd = process.argv[2];
+const own = spawn("sleep", ["30"], { cwd, stdio: "ignore" });
+const shell = spawn("sleep", ["31"], { cwd, stdio: "ignore", detached: process.argv[3] === "shell" });
+console.log(JSON.stringify({ own: own.pid, shell: shell.pid }));
+setTimeout(() => {}, 30_000);`,
+		);
+		const start = async (mode: string) => {
+			const p = spawn(process.execPath, [runner, wt("sesion"), mode], { detached: true });
+			const line = await new Promise<string>((ok) => p.stdout.once("data", (b) => ok(String(b))));
+			return { p, ...(JSON.parse(line) as { own: number; shell: number }) };
+		};
+		const kill = (...pgids: number[]) => {
+			for (const g of pgids)
+				try {
+					process.kill(-g, "SIGKILL");
+				} catch {}
+		};
+		const only = await start("session");
+		try {
+			const out = clean("sesion");
+			expect(out).toEqual(
+				expect.arrayContaining([
+					`session=${only.own} (sleep 30 )`,
+					`session=${only.shell} (sleep 31 )`,
+				]),
+			);
+			expect(out.filter((l) => !l.startsWith("session="))).toEqual([]);
+		} finally {
+			kill(only.p.pid as number);
+		}
+		const mixed = await start("shell");
+		try {
+			expect(clean("sesion")).toEqual(
+				expect.arrayContaining([
+					`session=${mixed.own} (sleep 30 )`,
+					`reason=proceso ${mixed.shell} (sleep 31 ) con cwd en el trabajo`,
+				]),
+			);
+		} finally {
+			kill(mixed.p.pid as number, mixed.shell);
+		}
+		await new Promise((ok) => setTimeout(ok, 200));
+		expect(clean("sesion")).toEqual(["removed"]);
+	});
 });
