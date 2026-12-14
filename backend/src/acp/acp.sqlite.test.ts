@@ -2531,6 +2531,55 @@ describe("ACP sessions by key: parallel conversations (4.5)", () => {
 		expect((await claim(2)).body.id).toBe(third.id);
 		await settle(third.id);
 	});
+
+	it("§1.7: each claim names its task and the agent's other runs; /agents gives each run its task and since", async () => {
+		const task = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, ?, 'task', 'Estado entre sesiones', 'doing', 'owner', 'owner')",
+				)
+				.run(OWNER, PP).lastInsertRowid,
+		);
+		const x = await post(X);
+		const w = await post(Y, X);
+		db.prepare("UPDATE agent_messages SET task_id = ? WHERE id = ?").run(task, w.id);
+		const claims: Array<Record<string, unknown> & { id: number }> = [];
+		for (const s of [1, 2, 3]) {
+			const c = await claim(s);
+			if (c.status === 200) claims.push(c.body);
+		}
+		// The first claimed runs alone; the second's header names it, with its task.
+		const since = expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+		const ref = {
+			[x.id]: { id: x.id, taskId: null, work: null, conversation: { id: X, title: "T1" }, since },
+			[w.id]: { id: w.id, taskId: task, work: X, conversation: null, since },
+		};
+		expect(claims.map((c) => c.id).sort()).toEqual([x.id, w.id].sort());
+		expect(claims[0].alsoRunning).toEqual([]);
+		expect(claims[1].alsoRunning).toEqual([ref[claims[0].id]]);
+		expect(claims.find((c) => c.id === w.id)?.task).toEqual({
+			id: task,
+			title: "Estado entre sesiones",
+		});
+		expect(claims.find((c) => c.id === x.id)?.task).toBeNull();
+		const me = (await call(as("par"), "GET", "/agents")).body.find(
+			(a: { name: string }) => a.name === "par",
+		);
+		expect(me.runningIn).toEqual([
+			{ id: x.id, conversationId: X, work: null, taskId: null, since },
+			{ id: w.id, conversationId: Y, work: X, taskId: task, since },
+		]);
+		// Queued: since it was posted.
+		const q = await post(X);
+		const queued = (await call(as("par"), "GET", "/agents")).body.find(
+			(a: { name: string }) => a.name === "par",
+		).queue;
+		expect(queued).toMatchObject([{ id: q.id, taskId: null, since }]);
+		for (const m of [x, w]) await settle(m.id);
+		const c = await claim(1);
+		expect(c.body?.id ?? (await claim(2)).body.id).toBe(q.id);
+		await settle(q.id);
+	});
 });
 
 // v27: conversations — a project's topics. Agents of their own, in a project
@@ -3470,6 +3519,49 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			expect((await acp.claim(largo, 2))?.context).toBe("w");
 			db.prepare("DELETE FROM agent_messages WHERE to_id = 'largo'").run();
 			db.prepare("DELETE FROM sessions WHERE session_id = 's-largo'").run();
+		});
+
+		it("the claim's header (§1.7): the other runs by state, their topics and the task by primary key", async () => {
+			const ana = {
+				owner_user_id: OWNER,
+				name: "ana",
+				agent_id: "x-ana",
+			} as import("./agents.js").AgentRow;
+			const run = (conv: string) =>
+				Number(
+					db
+						.prepare(
+							"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, started_at) VALUES (?, 'owner', 'ana', 'request', 'x', 'running', ?, ?, ?)",
+						)
+						.run(OWNER, PD, conv, "2026-01-02T00:00:00.000Z").lastInsertRowid,
+				);
+			const ids = [run(convs[0]), run(convs[1]), run(convs[2])];
+			const task = Number(
+				db
+					.prepare(
+						"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, ?, 'task', 'T', 'doing', 'owner', 'owner')",
+					)
+					.run(OWNER, PD).lastInsertRowid,
+			);
+			try {
+				const msg = { id: ids[0], context: null } as import("./agents.js").MessageRow;
+				let others: unknown[] = [];
+				const plans = await plansOf(async () => {
+					others = (await acp.othersRunning(ana, msg)).others;
+					expect(await acp.taskTitle(OWNER, task)).toEqual({ id: task, title: "T" });
+				});
+				expect(others).toHaveLength(2);
+				expectBounded(plans);
+				const lines = plans.flatMap((p) => p.plan).join("\n");
+				expect(lines).toMatch(
+					/idx_agent_messages_running \(state=\? AND owner_user_id=\? AND to_id=\?\)/,
+				);
+				expect(lines).toMatch(/SEARCH c USING INDEX \w+ \(id=\?\) LEFT-JOIN/);
+				expect(lines).toMatch(/SEARCH tasks USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+			} finally {
+				db.prepare("DELETE FROM agent_messages WHERE id IN (?, ?, ?)").run(...ids);
+				db.prepare("DELETE FROM tasks WHERE id = ?").run(task);
+			}
 		});
 
 		it("a request's reply is found by reply_to, not through the owner's history", () => {

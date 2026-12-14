@@ -130,7 +130,7 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   It also carries three habits (#279): every message opens with a plain line for the person (the
   chat shows that paragraph and folds the rest); a turn that ends waiting on GitHub declares it with
   `st wait` in that same work; and each work/conversation is a separate session, so the real state
-  of a PR or task is checked (`gh pr view`, `st task show`) before asking about it or fixing it.
+  of a PR or task is checked (`st status`) before asking about it or fixing it.
 
 ## 3. Messages
 
@@ -353,6 +353,21 @@ installs, builds or tests goes in a work) and a warning in the prompt's header w
 starts, the agent has another message running there (`sharedCheckout` in the claim's answer: «otra
 conversación tuya está usando este checkout (#N): no cambies rama ni archivos»). Works keep their own
 isolation.
+
+**What the other sessions run (inv-sesiones-slots §1.7).** Each session sees only its own transcript;
+what its siblings run is in the backend, and reaches it two ways, both read-only:
+
+- **The prompt's header** (`acp-runtime/header.mjs`, from the claim's answer): the message's task,
+  `· tarea #T «título»` (`task: {id, title} | null`), and the agent's other messages running at that
+  moment, `· también corren: #N tarea #T en el trabajo W (desde 22:25 UTC); #M en la conversación «X» …`
+  (`alsoRunning: [{id, taskId, work, conversation: {id, title} | null, since}]`, at most
+  `max_concurrency − 1`). One read by `idx_agent_messages_running` with the topics' titles by primary
+  key, and the task by primary key (`acp.sqlite.test.ts`, «indexed reads»). Titles are cut to one short
+  line. It is a snapshot at claim time: a run that starts later is not in an earlier header.
+- **`st status`**: per agent (itself first, then its project's), each running message with its task
+  (id, title and the PRs linked to it), work and branch, and since when; the queue with why each one
+  waits; the requests it waits an answer for, its open questions and its external waits. Built from
+  `GET /agents`, `GET /works` and the board — no slots, and an agent of another project stays a name.
 
 **Who sent a `st send`.** Every ACP session gets its own credential —
 `acp1.<agentId>.w.<work>.<hmac>` or `acp1.<agentId>.c.<conversation|->.<hmac>` — in its environment on
@@ -717,8 +732,8 @@ cached rows, so a former member's live credential loses the project's tasks and 
 PROPUESTA §4 (never slots):
 
 ```json
-{ "runningIn":  [{"id": 12, "conversationId": "…", "work": null}],
-  "queue":      [{"id": 15, "conversationId": "…", "work": null,
+{ "runningIn":  [{"id": 12, "conversationId": "…", "work": null, "taskId": 508, "since": "…"}],
+  "queue":      [{"id": 15, "conversationId": "…", "work": null, "taskId": null, "since": "…",
                   "wait": {"reason": "session-busy", "by": {"messageId": 12, "conversationId": "…", "work": null}}}],
   "waitingFor": [{"id": 13, "agent": "qa", "conversationId": "…", "work": null}],
   "questions":  [{"id": 4, "messageId": 12, "conversationId": "…"}],
@@ -733,6 +748,9 @@ PROPUESTA §4 (never slots):
 agent left running there, so it cannot switch to another topic («ocupado en «X» · proceso en curso»).
 The runner reports it with every claim (the claim's own `conversation`/`context` restriction), a claim
 without it clears it; memory only, not shown past 60 s without a claim. Empty otherwise.
+
+Every message reference carries `taskId` (its task, or null) and `since` (ISO): when it started for a
+running one, when it was posted otherwise.
 
 `parallelConversations`: §3b. `queue` is in id order (position = index; the claim takes the oldest its slot may run). `waitingFor` =
 its requests to other agents not finished yet (pending or running), from a run that is open or closed.
@@ -1426,6 +1444,7 @@ Inside an agent session, `st` is on the runner's `PATH` and calls the same API w
 
 ```
 st agents                  st send @name "text"       st send @name -f file.md
+st status                  (what each session of yours and of your project runs, §3b)
 st list                    st get <id>                st send @name --task <id> "text"
 st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   (§4c)

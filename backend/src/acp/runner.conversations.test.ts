@@ -864,6 +864,8 @@ describe("runner: one of another build never runs a message", () => {
 		const dir = path.join(tmp, "rv-st");
 		mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "runner.mjs");
+		// What the runner imports goes beside it, as the package installs it.
+		writeFileSync(path.join(dir, "header.mjs"), readFileSync(path.join(RUNTIME, "header.mjs")));
 		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
 		// The claim of before: no contract.
 		const before = now.replace("\t\t\tcontract: CONTRACT,\n", "");

@@ -11,10 +11,17 @@ let url = "";
 const seen: string[] = [];
 const closingTries = new Map<string, number>();
 const sentKeys = new Map<string, number>();
+// Answers by path for the tests that read state (st status); everything else as below.
+const fixtures = new Map<string, unknown>();
 
 beforeAll(async () => {
 	server = createServer((req, res) => {
 		seen.push(`${req.method} ${req.url}`);
+		const fixture = fixtures.get(req.url ?? "");
+		if (fixture !== undefined)
+			return void res
+				.writeHead(200, { "content-type": "application/json" })
+				.end(JSON.stringify(fixture));
 		// #507: `<id>` refused with session-closing until `closingTries[id]` runs out.
 		const clean = /^\/api\/acp\/works\/([a-z0-9-]+)\/clean$/.exec(req.url ?? "");
 		if (clean) {
@@ -72,6 +79,7 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
 beforeEach(() => {
 	seen.length = 0;
+	fixtures.clear();
 });
 
 const st = (...args: string[]) =>
@@ -169,6 +177,7 @@ describe("st usage (#323)", () => {
 			"list",
 			"get",
 			"agents",
+			"status",
 			"work new",
 			"work list",
 			"work close",
@@ -273,5 +282,121 @@ describe("st send's clientId", () => {
 		expect(again.out).toMatch(/^mensaje #/);
 		expect(sentKeys.size).toBe(before + 3);
 		for (const k of sentKeys.keys()) expect(k).toMatch(/^[0-9a-f]{40}$/);
+	});
+});
+
+describe("st status (inv-sesiones-slots §1.7)", () => {
+	const idle = {
+		runningIn: [],
+		queue: [],
+		waitingFor: [],
+		questions: [],
+		externalWaits: [],
+		heldBy: [],
+	};
+	it("each session of the agent and its project: message, task with its PRs, work and branch, since; the queue with why; waits and questions", async () => {
+		fixtures.set("/api/acp/agents", [
+			{ name: "qa", ...idle },
+			{
+				name: "dev",
+				...idle,
+				runningIn: [
+					{
+						id: 7543,
+						conversationId: "c1aaaaaa-0000",
+						work: "e6-status",
+						taskId: 508,
+						since: "2026-12-14T22:40:05.000Z",
+					},
+					{
+						id: 7544,
+						conversationId: "c1aaaaaa-0000",
+						work: null,
+						taskId: null,
+						since: "2026-12-14T22:41:00.000Z",
+					},
+				],
+				queue: [
+					{
+						id: 7550,
+						conversationId: null,
+						work: "e6-close",
+						taskId: 503,
+						since: "2026-12-14T22:42:00.000Z",
+						wait: { reason: "agent-full" },
+					},
+				],
+				waitingFor: [
+					{
+						id: 7551,
+						conversationId: null,
+						work: null,
+						taskId: 508,
+						since: "2026-12-14T22:43:00.000Z",
+						agent: "architect",
+					},
+				],
+				questions: [{ id: 12, messageId: 7543, conversationId: "c1aaaaaa-0000" }],
+				externalWaits: [
+					{
+						id: 3,
+						kind: "pr-checks",
+						ref: "1181",
+						state: "open",
+						taskId: 508,
+						context: "e6-status",
+					},
+				],
+			},
+			// Another project's agent: a name only, left out.
+			{ name: "otro", projectId: "p2" },
+		]);
+		fixtures.set("/api/acp/works", [{ id: "e6-status", branch: "work/e6-status" }]);
+		fixtures.set("/api/acp/tasks", {
+			open: [
+				{
+					id: 508,
+					title: "Estado visible entre sesiones",
+					links: [
+						{ kind: "pr", ref: "1181" },
+						{ kind: "work", ref: "e6-status" },
+					],
+				},
+			],
+			done: [],
+		});
+		const r = await st("status");
+		expect(r.err).toBe("");
+		expect(r.code).toBe(0);
+		expect(r.out.split("\n")).toEqual([
+			"@dev (vos)",
+			"  corre #7543 · tarea #508 «Estado visible entre sesiones» · PRs #1181 · trabajo e6-status · rama work/e6-status · desde 2026-12-14 22:40 UTC",
+			"  corre #7544 · conversación c1aaaaaa · desde 2026-12-14 22:41 UTC",
+			"  en cola #7550 · tarea #503 · trabajo e6-close · rama work/e6-close · desde 2026-12-14 22:42 UTC · todas las sesiones del agente están ocupadas",
+			"  espera la respuesta de @architect a #7551 · tarea #508 «Estado visible entre sesiones» · PRs #1181 · checkout principal · desde 2026-12-14 22:43 UTC",
+			"  pregunta abierta #12 a la persona (mensaje #7543)",
+			"  espera #3 · checks del PR #1181 · abierta · tarea #508 · trabajo e6-status",
+			"@qa",
+			"  sin nada en curso",
+			"",
+		]);
+	});
+
+	it("with no project (no board): what runs, without titles", async () => {
+		fixtures.set("/api/acp/agents", [
+			{
+				name: "dev",
+				...idle,
+				runningIn: [
+					{ id: 1, conversationId: null, work: null, taskId: 9, since: "2026-12-14T22:40:05.000Z" },
+				],
+			},
+		]);
+		fixtures.set("/api/acp/works", []);
+		const r = await st("status");
+		expect(r.code).toBe(0);
+		expect(r.out).toBe(
+			"@dev (vos)\n  corre #1 · tarea #9 · checkout principal · desde 2026-12-14 22:40 UTC\n",
+		);
 	});
 });
