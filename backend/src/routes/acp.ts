@@ -39,7 +39,6 @@ import {
 	type MessageRow,
 	ofAgentLife,
 	sessionKey,
-	WorkNotActiveError,
 } from "../acp/agents.js";
 import {
 	AcpConversations,
@@ -1210,13 +1209,8 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const owner = ownerOnly(res);
 			if (!owner) return;
-			try {
-				const msg = await acp.requeue(owner, Number(req.params.id));
-				msg ? res.json(msg) : res.status(409).json({ error: "not-uncertain" });
-			} catch (e) {
-				if (!(e instanceof WorkNotActiveError)) throw e;
-				res.status(409).json({ error: "work-not-active", work: e.work, workState: e.state });
-			}
+			const msg = await acp.requeue(owner, Number(req.params.id));
+			msg ? res.json(msg) : res.status(409).json({ error: "not-uncertain" });
 		}),
 	);
 
