@@ -536,12 +536,12 @@ export class MockBackend {
 	current: MockUser | null = null;
 	sessions: MockSession[] = seedSessions();
 	fs: FsDir = seedFs();
-	/** Every `PUT /fs/file` that reached the mock (#895), answered or not. */
 	/** `/admin/stats` → `disk`: the workspaces' filesystem (plenty free unless a test says otherwise). */
 	adminDisk: { freeBytes: number; totalBytes: number } | null = {
 		freeBytes: 689 * 1024 ** 3,
 		totalBytes: 919 * 1024 ** 3,
 	};
+	/** Every `PUT /fs/file` that reached the mock (#895), answered or not. */
 	fileWrites: Array<{ path: string; content: string; baseHash: string; work: string | null }> = [];
 	/** The download cap `fs/archive` reports (#895); a test lowers it to see the refusal. */
 	archiveLimit = 512 * 1024 * 1024;
