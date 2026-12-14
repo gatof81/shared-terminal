@@ -130,6 +130,11 @@ describe("types and names", () => {
 	});
 	it("an iPhone's .mov is a video, with the video's cap, in the picker (#147)", () => {
 		expect(kindOf("IMG_0412.MOV")).toBe("video");
+		// No type in the name: the content's (#463).
+		expect(kindOf("informe final", "text/markdown; charset=utf-8")).toBe("md");
+		expect(kindOf("request.txt R33 (R-5A)", "text/plain;charset=utf-8")).toBe("text");
+		expect(kindOf("datos", "application/json")).toBe("json");
+		expect(kindOf("server.log", "text/markdown")).toBe("text");
 		expect(maxBytesFor("IMG_0412.mov")).toBe(95 * 1024 * 1024);
 		expect(ACCEPT_ATTR.split(",")).toContain(".mov");
 		expect(downloadName({ id: 7, name: "IMG_0412.mov" }, "video/quicktime")).toBe("IMG_0412.mov");

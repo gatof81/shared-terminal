@@ -144,6 +144,53 @@ test.describe("shared files in a topic", () => {
 		expect((await dl).suggestedFilename()).toBe("export.zip");
 	});
 
+	test("«Abrir» of a link whose text names no type: the text viewer, not a download (#463)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		const file = (name: string, mime: string, text: string) =>
+			backend.addShared({
+				name,
+				mime,
+				content: Buffer.from(text),
+				author: "dev",
+				conversationId: CONV_IDS.backend,
+			});
+		const md = file("informe-final.md", "text/markdown", "# Informe final\n\nTodo **verde**.\n");
+		const txt = file("request.txt", "text/plain", "pedido R33\n");
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: "@dev el informe",
+			state: "done",
+			result_text: `Listo: [informe final](shared:${md.id}) y [request.txt R33 (R-5A)](shared:${txt.id}).`,
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			client_id: "shared-no-ext",
+			finished_at: new Date().toISOString(),
+		});
+		await app.login("alice");
+		await openTopic(page);
+		const item = page.locator(`${THREAD} article`, { hasText: "Listo:" });
+		let downloads = 0;
+		page.on("download", () => downloads++);
+		const text = page.locator(".shared-text .modal-card");
+		const open = item.getByRole("button", { name: "Abrir informe final" });
+		await open.click();
+		await expect(text.locator(".st-title")).toHaveText("informe final");
+		await expect(text.locator(".st-body h1")).toHaveText("Informe final");
+		await expect(text.locator(".st-body strong")).toHaveText("verde");
+		// One read: the one that told its type is the one shown.
+		expect(backend.sharedReads.filter((id) => id === md.id)).toHaveLength(1);
+		await page.keyboard.press("Escape");
+		await expect(text).toBeHidden();
+		await expect(open).toBeFocused();
+		await item.getByRole("button", { name: "Abrir request.txt R33 (R-5A)" }).click();
+		await expect(text.locator(".st-pre")).toHaveText("pedido R33\n");
+		expect(downloads).toBe(0);
+	});
+
 	test("a failed read: «No se pudo cargar» and Reintentar, in the same frame", async ({
 		app,
 		backend,
