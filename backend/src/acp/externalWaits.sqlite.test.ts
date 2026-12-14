@@ -1322,6 +1322,25 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(String(row(again.id).delivery_note)).toMatch(/ya se entregó .*mensaje #/);
 	});
 
+	// #505: a result met while the backend was down is delivered at boot, not a poll later.
+	it("start() reads once right away: a merge met before the start is delivered without the interval", async () => {
+		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
+		const t = task("arranque");
+		running("dev", { taskId: t, root: 78 });
+		const d = (await declare("dev", "pr-merged", "505")).body;
+		gh.pr = { state: "MERGED", merged: true, head: HEAD, mergeCommit: HEAD2, contexts: [] };
+		const boot = new WaitReader(acp, fakeFetch, { ...waitConfigFromEnv(), pollMs: 3_600_000 });
+		boot.start();
+		try {
+			for (let i = 0; i < 100 && row(d.id).delivery !== "delivered"; i++)
+				await new Promise((ok) => setTimeout(ok, 20));
+			expect(row(d.id)).toMatchObject({ state: "met", outcome: "success", delivery: "delivered" });
+			expect(msgsOf(d.id)).toHaveLength(1);
+		} finally {
+			boot.stop();
+		}
+	});
+
 	it("private repo, fine-grained token: hidden check runs leave the project readable; merged delivers, checks stay open and marked (#1065)", async () => {
 		const t = task("private");
 		running("dev", { taskId: t, root: 78 });
