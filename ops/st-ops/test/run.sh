@@ -570,6 +570,8 @@ expect_out "^state: closed done$" "the chain closes the request"
 expect_out "^step verify: OK$" "verify recorded"
 expect_out "^step acceptance: OK$" "acceptance recorded"
 expect_out "^chain: done" "chain done"
+expect_rc 0 "result F acceptance shows its output" st qa result "$idF" acceptance
+expect_out "^RESULT 06-acp-acceptance OK rc=0$" "acceptance's output"
 expect_rc 2 "chain on a closed request" st qa chain "$idF"
 # verify on a closed request (R24): refused before the kit runs, rc ≠ a verification FAIL, the record untouched. fail-05
 # proves the kit is not reached: it would answer rc 1 and record FAIL.
@@ -595,6 +597,13 @@ rm "$T/fail-05"
 grep -q "06-acp-acceptance.sh $logG" "$T/kit.log" && ko "acceptance ran after a failed verify" || ok
 expect_rc 0 "result G" st qa result "$idG"
 expect_out "^step acceptance: NONE$" "no acceptance"
+# #510: the failed verify's output, as the kit printed it; read only (the records do not change); none for acceptance.
+stepsG=$(stepsum "$idG")
+expect_rc 0 "result G verify shows its output" st qa result "$idG" verify
+expect_out "^RESULT 05-verify FAIL rc=1$" "verify's output"
+[[ $(stepsum "$idG") == "$stepsG" ]] && ok || ko "result verify changed the steps' records"
+expect_rc 2 "result G acceptance before it ran" st qa result "$idG" acceptance
+expect_out "no output of acceptance yet" "acceptance has no output yet"
 expect_out "^chain: stopped: verify FAIL rc=1$" "chain says where it stopped"
 expect_out "^state: active$" "the request waits for the operator"
 expect_rc 0 "verify G by hand" st qa verify "$idG"
