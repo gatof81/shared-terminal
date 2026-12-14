@@ -240,7 +240,7 @@ if (cmd === "send") {
 			console.log(`trabajo ${workLine(JSON.parse(text))} · worktree retirado; la rama queda`);
 			process.exit(0);
 		}
-		console.error(`st: la sesión del agente en ${args[1]} se está cerrando: reintento en 10 s`);
+		console.error(`st: la sesión del agente en ${args[1]} se está cerrando: reintento en ${CLEAN_RETRY_MS / 1000} s`);
 		await new Promise((ok) => setTimeout(ok, CLEAN_RETRY_MS));
 	}
 	const w = await call("POST", path);
