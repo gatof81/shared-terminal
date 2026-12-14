@@ -100,6 +100,29 @@ export function waitConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WaitCon
 	};
 }
 
+/**
+ * Paths a backend deploy does not take (#504): the frontend ships to
+ * Cloudflare Pages, the rest is never in the image (root .dockerignore is an
+ * allowlist of backend/ and acp-runtime/). A denylist on purpose: a path
+ * missing here only lets a wait be declared, as before; never refuses one.
+ */
+const NOT_DEPLOYED = /^(frontend\/|docs\/|\.github\/|[^/]+\.md$)/;
+const NOT_DEPLOYED_SAID = "frontend/, docs/, .github/ o un .md de la raíz";
+/** GitHub lists at most 300 files in a compare: a list that long may be cut, and decides nothing. */
+const COMPARE_FILES_MAX = 300;
+
+/** The running build → the commit (`compare`): ahead, and every file changed is one no deploy takes. */
+function notDeployed(cmp: { status?: unknown; files?: Array<{ filename?: unknown }> } | null) {
+	const files = cmp?.files;
+	return (
+		cmp?.status === "ahead" &&
+		Array.isArray(files) &&
+		files.length > 0 &&
+		files.length < COMPARE_FILES_MAX &&
+		files.every((f) => typeof f.filename === "string" && NOT_DEPLOYED.test(f.filename))
+	);
+}
+
 /** `task-deps` is internal (#1022): written by a trigger, never declared. */
 /** `ST_BUILD_SHA` when it is a full commit id; anything else is «unknown» (a deploy wait then stays open). */
 export function buildShaFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -435,7 +458,7 @@ export class ExternalWaits {
 			.toLowerCase();
 		if (kind === "task-deps" || !REF_RE[kind].test(ref))
 			throw new WaitError(400, "bad-wait-ref", { kind });
-		if (kind === "deploy") await this.deployDeclarable(agent);
+		if (kind === "deploy") await this.deployDeclarable(agent, ref);
 		// A kind the project's last diagnosis says its token cannot read (#335): refused now.
 		const blocked = agent.project_id ? blockedBy(kind, access.get(agent.project_id)) : null;
 		if (blocked) throw accessRefusal(kind, ref, blocked);
@@ -513,10 +536,13 @@ export class ExternalWaits {
 	 * A deploy wait only where it can be met (#338): the agent's project has a
 	 * deploy source, and with `github` the token can read the environment's
 	 * deployments — a 401/403 there is refused now, naming the permission,
-	 * rather than an open wait no read will ever close. A network error or no
-	 * token yet does not refuse: the reader reports those on the project.
+	 * rather than an open wait no read will ever close. With `server`, a commit
+	 * that changes nothing this backend deploys (#504: only frontend/, docs/…
+	 * since the running build) is refused: no backend deploy will ever run it.
+	 * A network error, no token yet or any doubt does not refuse: the reader
+	 * reports those on the project.
 	 */
-	private async deployDeclarable(agent: AgentRow): Promise<void> {
+	private async deployDeclarable(agent: AgentRow, ref: string): Promise<void> {
 		const r = await dbQuery<ProjectRow>(
 			`SELECT ${PROJECT_COLS.split(", ")
 				.map((c) => `p.${c}`)
@@ -532,7 +558,9 @@ export class ExternalWaits {
 				message:
 					"este proyecto no tiene configurado cómo verificar un deploy; usá st wait run <id> o pedile al owner que lo configure (Ajustes › Automatización)",
 			});
-		if (p.deploy_source !== "github" || !p.repo || !p.deploy_env) return;
+		const build = this.config.buildSha;
+		if (!p.repo) return;
+		if (p.deploy_source === "github" ? !p.deploy_env : !build || build === ref) return;
 		const token = await new ProjectSecrets().reserved(
 			p.owner_user_id,
 			p.project_id,
@@ -549,9 +577,21 @@ export class ExternalWaits {
 			p.project_id,
 		);
 		try {
-			await gh.rest(`deployments?environment=${encodeURIComponent(p.deploy_env)}&per_page=1`);
+			if (p.deploy_source === "server") {
+				const cmp = await gh.rest<{ status?: unknown; files?: Array<{ filename?: unknown }> }>(
+					`compare/${build}...${ref}`,
+				);
+				if (notDeployed(cmp))
+					throw new WaitError(409, "deploy-not-backend", {
+						running: build?.slice(0, 7),
+						message: `ese commit no se despliega en el backend: respecto del que corre (${build?.slice(0, 7)}) solo cambia ${NOT_DEPLOYED_SAID}. Esperá su merge (st wait pr <n> merged) o su corrida (st wait run <id>)`,
+					});
+				return;
+			}
+			await gh.rest(`deployments?environment=${encodeURIComponent(p.deploy_env ?? "")}&per_page=1`);
 		} catch (err) {
-			if (err instanceof RejectedError)
+			if (err instanceof WaitError) throw err;
+			if (p.deploy_source === "github" && err instanceof RejectedError)
 				throw new WaitError(409, "deploy-permission", {
 					missing: "Deployments: read",
 					message:

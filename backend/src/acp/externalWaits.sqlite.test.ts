@@ -12,6 +12,7 @@ import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
+import type { AgentRow, MessageRow } from "./agents.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
@@ -520,6 +521,8 @@ const gh = {
 	during: null as null | (() => void),
 	/** `compare/<a>...<b>`'s status (deploy waits). */
 	compare: "ahead" as string,
+	/** The files of that compare (#504); null = none listed. */
+	compareFiles: null as string[] | null,
 	/** The head's Actions jobs (#263), latest attempt; `run` groups them in workflow runs. */
 	jobs: [] as Array<{
 		run: number;
@@ -674,7 +677,11 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 			? json({ message: "Resource not accessible by personal access token" }, 403)
 			: json({ total_count: 0, check_runs: [] });
 	if (/\/commits\/[0-9a-f]{40}\/status$/.test(url)) return json({ state: "success", statuses: [] });
-	if (url.includes("/compare/")) return json({ status: gh.compare });
+	if (url.includes("/compare/"))
+		return json({
+			status: gh.compare,
+			...(gh.compareFiles ? { files: gh.compareFiles.map((filename) => ({ filename })) } : {}),
+		});
 	if (url.includes("/deployments")) {
 		if (gh.deploymentsForbidden)
 			return json({ message: "Resource not accessible by personal access token" }, 403);
@@ -2214,6 +2221,42 @@ describe("delivery (5C, spec §7–§11)", () => {
 		dep.run(OWNER, own, String(d4));
 		unlink(own, d4, "dev");
 		expect(of(own)).toEqual([]);
+	});
+
+	// #504: a commit no backend deploy takes is refused when declared, not left open for 24 h.
+	it("deploy <sha> on «this server»: a commit that only changes frontend/ or docs/ since the build is refused", async () => {
+		const { ExternalWaits, waitConfigFromEnv } = await import("./externalWaits.js");
+		const waits = new ExternalWaits(acp, { ...waitConfigFromEnv({}), buildSha: HEAD }, fakeFetch);
+		useServerDeploys();
+		const agent = (await acp.list(OWNER)).find((a) => a.name === "dev");
+		const msgOf = () =>
+			db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(running("dev")) as MessageRow;
+		const declareDeploy = () =>
+			waits.declare(agent as AgentRow, msgOf(), { kind: "deploy", ref: HEAD2 }).then(
+				(r) => r.wait.state,
+				(e: { code?: string; detail?: Record<string, unknown> }) => e,
+			);
+		try {
+			gh.compare = "ahead";
+			gh.compareFiles = ["frontend/src/a.ts", "docs/X.md", "README.md"];
+			const refused = (await declareDeploy()) as { code: string; detail: { message: string } };
+			expect(refused.code).toBe("deploy-not-backend");
+			expect(refused.detail.message).toContain("st wait pr <n> merged");
+			// Anything the image takes, a list that may be cut, or another status: declared.
+			gh.compareFiles = ["frontend/src/a.ts", "backend/src/index.ts"];
+			expect(await declareDeploy()).toBe("open");
+			clear();
+			gh.compareFiles = Array.from({ length: 300 }, (_, i) => `docs/${i}.md`);
+			expect(await declareDeploy()).toBe("open");
+			clear();
+			gh.compareFiles = ["docs/X.md"];
+			gh.compare = "behind";
+			expect(await declareDeploy()).toBe("open");
+		} finally {
+			clear();
+			gh.compare = "ahead";
+			gh.compareFiles = null;
+		}
 	});
 
 	it("deploy <sha>: met when this backend runs it or a descendant, read once per process; expired is «deploy fallido»", async () => {

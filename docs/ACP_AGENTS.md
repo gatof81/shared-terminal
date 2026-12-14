@@ -1065,8 +1065,11 @@ only in an `active` project with the server not stopped (5C, below).
   project must have a repo — `409 no-repo`; a `deploy` needs the project's deploy source — `409
   deploy-not-configured` with a message to use `st wait run <id>` or ask the owner, never an open wait
   with no way to be met — and with `github` a token that can read the environment's deployments, tried
-  at declare: a 401/403 is `409 deploy-permission {missing: "Deployments: read"}`; a network error or
-  no token yet does not refuse): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
+  at declare: a 401/403 is `409 deploy-permission {missing: "Deployments: read"}`; with `server`, a
+  commit whose `compare` from the running build (`ST_BUILD_SHA`) is `ahead` and changes only
+  `frontend/`, `docs/`, `.github/` or a root `.md` is `409 deploy-not-backend` (#504: no backend deploy
+  takes it; the message says to use `st wait pr <n> merged` or `st wait run <id>`); a network error,
+  no token yet or any doubt — a list of 300 files, another status — does not refuse): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
   `pr-merged` (a PR number), `run` (a workflow run id), `deploy` (a 40-char sha) — `st wait pr <n>
   checks|merged`, `st wait run <id>`, `st wait deploy <sha>`; or with a task link: `POST
   /tasks/:id/links {kind: "pr", ref: <n>, wait: checks|merged}` (`st task link <id> pr <n> --wait …`;
