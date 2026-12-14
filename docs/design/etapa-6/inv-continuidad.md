@@ -82,7 +82,7 @@ que envíen solas.
 | Evento | ¿Turno? | A quién | Mecanismo |
 |---|---|---|---|
 | Tarea creada o asignada en `todo` (`st task assign`) | **No** | — | `PATCH` → `update()` escribe la fila y publica `{type:"task"}` (`tasks.ts:1065-1069`, `1188`): lo escuchan `/ws/acp` y push, no el claim |
-| Tarea pasa a `review` | **No**: el revisor no se entera | — | `tasks.ts:1149` + publish. Hoy lo resuelve una instrucción (skill `coordinar` §6: «se le pide al revisor con `st send`») |
+| Tarea pasa a `review` | **No**: el revisor no se entera | — | `tasks.ts:1149` + publish. Hoy lo resuelve una instrucción (skill `coordinar` §6: «se le pide al revisor con `st send`»). Propuesta: E3 en §3 (a.2) |
 | Tarea `done` | **No** para el responsable de «la siguiente», salvo que la cerrada fuera su **última** `dep` | — | publish; las esperas abiertas de la tarea se cancelan (`db.ts:1706-1712`). Push solo a la persona por una épica (`push.ts:170-193`) |
 | Se cierra la última `dep` abierta | **Sí**, con hasta 60 s de demora y solo en `active` | responsable, si es un agente del proyecto (si no, `held` / `no-assignee`) | `trg_task_deps_met` (`db.ts:1835-1858`) |
 | Se **quita** (`unlink`) la última `dep` abierta | **No** | — | el trigger solo mira `UPDATE OF status` (`db.ts:1836-1838`). Candidato a bug B3 |
@@ -236,6 +236,96 @@ Los eventos que la escriben, en la misma sentencia que el cambio:
   piloto en `observe`. (2) Gasto: cada continuación es un turno; se acota con §6. (3) Un `settle` muy
   frecuente: la consulta corre solo cuando el agente quedó sin cola.
 
+### (a.1) A qué sesión o trabajo llega la continuación
+
+**Hoy (VERIFICADO).** Una entrega va a la clave de sesión de la espera
+(`context` + `conversation_id`, `externalWaits.ts:2387-2420`):
+
+- Una espera de GitHub guarda el trabajo y la conversación del mensaje que la declaró. Vuelve al mismo
+  trabajo, siempre que siga activo: la guarda del INSERT lo exige (`WAIT_DELIVERY_GUARD`,
+  `agents.ts:483-492`). Si no, queda `held` (`work-inactive`).
+- `task-deps` nace con `context = NULL` y la conversación de la tarea (`db.ts:1840-1843`). O sea, llega
+  al **checkout principal**, en el tema donde nació la tarea, aunque la tarea tenga un trabajo enlazado.
+
+**El problema.** Una continuación de una tarea de código entregada al checkout principal no se puede
+ejecutar ahí: la regla del protocolo dice que lo que escribe va en un trabajo. El protocolo además le
+dice al agente que, si el trabajo es para él, «pida que se lo encarguen» (`runner.mjs:116`). En el
+código, en cambio, un agente **sí** puede crearse su propio trabajo: `POST /works` solo exige el mismo
+proyecto y un mensaje en curso, no que el destinatario sea otro (`routes/acp.ts:710-719`). La
+restricción es de instrucciones, no técnica.
+
+**Alternativas:**
+
+1. **Recomendada: el trabajo activo enlazado, si no la conversación de la tarea, y en ese caso que el
+   agente pueda crearse su trabajo.**
+   - Si la tarea tiene en `task_links` un `work` activo del responsable, la continuación va a ese
+     trabajo (`w:<id>`). Si hay más de uno, va al más reciente.
+   - Si no tiene, va a `c:<conversación de la tarea>` (el checkout principal), como `task-deps`. El
+     texto fijo dice: «si esta tarea escribe en el repo, creá tu trabajo (`st work new @vos <id>`),
+     enlazalo (`st task link <n> work <id>`) y seguí ahí con `st send @vos --work <id> --task <n>`».
+   - Requiere cambiar una línea del protocolo: «crearte un trabajo para una tarea tuya bajo un alcance
+     aprobado está permitido».
+   - Costo: una subconsulta en el INSERT de la continuación, el texto y la línea del protocolo.
+   - **Corrección para `task-deps`**: debería usar la misma regla (hoy ignora el trabajo enlazado). Se
+     suma a B4.
+2. **«Tiene un trabajo activo enlazado» como condición de «accionable».** Las tareas que no escriben
+   (investigación sin código, revisión, coordinación) nunca serían accionables, salvo con un dato nuevo
+   «necesita trabajo». Y una tarea de código recién aprobada tampoco lo sería hasta que alguien le cree
+   el trabajo: es el mismo despacho manual que se quiere evitar. **No recomendada.**
+3. **El backend crea el trabajo en el evento**, con lo que ya hace `POST /works`. Implica decidir
+   nombre y base, crear un worktree (disco, el tope de trabajos) por una continuación que tal vez no lo
+   necesite, y un estado más que limpiar si el agente la descarta. **No recomendada**: el agente sabe
+   mejor si la tarea escribe, y crearse el trabajo le cuesta un comando.
+
+La exclusión «una tarea ↔ una ejecución» entre sesiones del mismo agente (dos trabajos para la misma
+tarea, o el checkout principal y un trabajo a la vez) es de I2 (#499). La regla 1 la ayuda: con un
+trabajo enlazado, la continuación siempre cae en la misma clave, así que el claim la serializa.
+
+**Criterio de aceptación**: con un trabajo activo del responsable enlazado a la tarea, la continuación
+llega con `context = <trabajo>`. Sin trabajo, llega en la conversación de la tarea con el texto que
+indica cómo crearlo. Con el trabajo cerrado entre el evento y la entrega, queda `held`
+(`work-inactive`).
+
+### (a.2) Qué eventos disparan la continuación, incluido el paso a `review`
+
+Hay dos formas de mirar los eventos, y se pueden unificar en una sola regla:
+
+- **E1. La tarea pasa a ser accionable para su responsable.** Se crea, se asigna o se reabre bajo un
+  alcance aprobado; se cierra o se quita (B3) su última `dep`; se desbloquea; se aprueba el alcance de
+  su raíz o de su historia. Si el responsable **ya tiene algo `pending` o `running`**, no se escribe
+  nada: ni fila, ni `held`, ni Pendientes. Su próximo `settle` (E2) la va a encontrar. Así, un
+  coordinador que crea diez tareas no produce diez mensajes: produce uno, o ninguno si el agente
+  está ocupado.
+- **E2. El agente queda sin nada en cola** (el `settle` de su último mensaje): recibe una continuación
+  para su próxima tarea accionable, por prioridad y antigüedad.
+- **E3. Una tarea pasa a `review` con un revisor que es agente del proyecto**: recibe una entrega «revisá
+  #N (versión v)», con la misma guarda, la misma clave por versión, el mismo presupuesto (cuenta en la
+  tarea y en la raíz) y en la conversación de la tarea (un revisor no necesita trabajo).
+
+**Costo de E3 frente a hoy (VERIFICADO el mecanismo, ESTIMADO el conteo).** Hoy la skill exige que el
+responsable le pida la revisión al revisor (`st send @qa --task <id>`). Eso es un pedido (un turno del
+revisor y uno del presupuesto) y, como es un pedido y no un aviso, su respuesta automática despierta otra
+vez al responsable: **dos turnos por revisión**. Con E3 es **uno**, porque la entrega es de `system` y
+no genera respuesta (el trigger exige que quien envía sea un agente, `db.ts:2449-2458`). Además, la
+revisión deja de depender de que el responsable se acuerde: en la 5.5, @architect tuvo seis tareas en
+`review` sin cerrar tras R39 (#7530). **Recomendado**, con un cambio en la skill para que no haya doble
+pedido: «el paso a `review` ya le avisa al revisor; mandale un pedido solo si tenés que decirle algo
+que no está en la tarea».
+
+**Los simétricos:**
+
+| Evento | ¿Entrega? | Por qué |
+|---|---|---|
+| `review` → revisor agente | **Sí** (E3) | es el tiempo muerto medido; reemplaza un pedido manual y ahorra un turno |
+| `review` con revisor = la persona o sin revisor | **No** | ya está en Pendientes («espera tu aprobación», `GET /tasks/summary` → `awaitingOwner`) |
+| `done` → al responsable | **No** | `done` lo cierra; lo que sigue le llega por E2 (su próxima tarea) o por E1 a quien dependía de esta |
+| Reapertura o vuelta a `doing` por el revisor → al responsable | **Sí, pero es E1**: la tarea vuelve a ser accionable para él | no hace falta un evento aparte. Un defecto, según la skill, es un bug bajo la tarea asignado al responsable: también entra por E1 |
+| `review` → `doing` por el propio responsable | **No** | lo hizo él, en un turno propio |
+
+**Criterio de aceptación**: el paso a `review` de una tarea autorizada con revisor agente produce una
+entrega al revisor y solo una por versión; con revisor = la persona, ninguna; la entrega no genera
+respuesta al responsable.
+
 ### (b) El runner, al quedar ocioso, pide «la próxima tarea accionable»
 
 - El claim vacío (cada 20 s por slot) evaluaría la definición y fabricaría un mensaje. **Es un reloj
@@ -261,8 +351,9 @@ Los eventos que la escriben, en la misma sentencia que el cambio:
 
 ### Recomendación
 
-**(a)**, apoyada en el mecanismo `task-deps` existente, con dos eventos nuevos (el `settle` que deja al
-agente sin cola y la aprobación de alcance) y `st task next` de solo lectura. Lo que se reutiliza: esperas
+**(a)**, apoyada en el mecanismo `task-deps` existente, con los eventos de (a.2) (E1: la tarea pasa a
+ser accionable; E2: el agente queda sin cola; E3: `review` al revisor agente), entregada en el trabajo
+enlazado o en la conversación de la tarea (a.1), y `st task next` de solo lectura. Lo que se reutiliza: esperas
 internas, entrega, `clientId`, modos, parada global, presupuestos, `held`, Pendientes, regla de bucle. Lo
 que no se agrega: reloj, heartbeat, orquestador, estado nuevo de tarea.
 
@@ -495,12 +586,14 @@ número sin datos. Si hiciera falta, `db:baseline` ya mide pedidos por agente y 
 
 ### Candidatos a bug (no se arreglaron acá)
 
+B1–B3 ya están abiertos como bugs de la historia 6B (#504–#506). B4 se resuelve en la especificación, B5 espera a #499 y B6 es de #500.
+
 | # | Qué | Evidencia | Tipo |
 |---|---|---|---|
-| B1 | `st wait deploy <sha>` con la fuente `server` acepta un commit que no toca el backend (por ejemplo, de solo frontend) y no se cumple hasta el próximo release de backend: vence a las 24 h y queda en Pendientes. La skill no lo advierte | espera #227 (`observed: {running: 8e38bf6, compare: behind}`), `externalWaits.ts:2207-2235`, `coordinar` §4 | instrucciones (o validación al declarar) |
-| B2 | La primera ronda del lector de esperas tras el arranque llega a los 60 s: un `deploy` (y todo resultado ya cumplido) tarda un minuto de más tras cada reinicio | `externalWaits.ts:1971-1975` (`setInterval` sin una ronda inicial) | defecto menor |
-| B3 | Quitar (`unlink`) la última `dep` abierta de una tarea no dispara el aviso `task-deps`; solo lo hace un cambio de `status` de la dependencia | `db.ts:1835-1858` (`AFTER UPDATE OF status ON tasks`) | defecto, o regla que hay que documentar |
-| B4 | `task-deps` despierta al responsable aunque la tarea no tenga el alcance aprobado (por ejemplo, una tarea de backlog con una `dep`). Hoy es menor (el aviso dice que no es una instrucción), pero con la definición de §2.3 debería seguir la misma regla | `db.ts:1835-1858` | regla que hay que alinear en 6B |
+| B1 (#504) | `st wait deploy <sha>` con la fuente `server` acepta un commit que no toca el backend (por ejemplo, de solo frontend) y no se cumple hasta el próximo release de backend: vence a las 24 h y queda en Pendientes. La skill no lo advierte | espera #227 (`observed: {running: 8e38bf6, compare: behind}`), `externalWaits.ts:2207-2235`, `coordinar` §4 | instrucciones (o validación al declarar) |
+| B2 (#505) | La primera ronda del lector de esperas tras el arranque llega a los 60 s: un `deploy` (y todo resultado ya cumplido) tarda un minuto de más tras cada reinicio | `externalWaits.ts:1971-1975` (`setInterval` sin una ronda inicial) | defecto menor |
+| B3 (#506) | Quitar (`unlink`) la última `dep` abierta de una tarea no dispara el aviso `task-deps`; solo lo hace un cambio de `status` de la dependencia | `db.ts:1835-1858` (`AFTER UPDATE OF status ON tasks`) | defecto, o regla que hay que documentar |
+| B4 | `task-deps` despierta al responsable aunque la tarea no tenga el alcance aprobado (por ejemplo, una tarea de backlog con una `dep`). Hoy es menor (el aviso dice que no es una instrucción), pero con la definición de §2.3 debería seguir la misma regla | `db.ts:1835-1858` | regla que hay que alinear en 6B; además, que entregue en el trabajo enlazado (§3 a.1) |
 | B5 | Un mensaje `running` de un agente cuyo contenedor está detenido queda `running` sin plazo y ocupa su lugar en `ACP_MAX_RUNNING`; para la continuación, esa tarea nunca vuelve a ser accionable hasta que alguien arranque la sesión | `agents.ts:2601-2661` (retorno en `2637`) | defecto o límite conocido; se cruza con I2 (#499) |
 | B6 | El fin de una cadena `verify`/`acceptance` del kit no es un evento del sistema: si se corta, nadie se entera hasta que la persona pregunta | `ops/st-ops/README.md:196-203` | operación; corresponde a I3 (#500) |
 
