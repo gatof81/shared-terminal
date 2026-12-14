@@ -1539,6 +1539,39 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of TASK_DEPS_UNLINKED_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #512 (Etapa 6 spec v2 §3): the agent's note per task and the
+		// [st-contexto] block each message was given — see TASK_NOTE_V53_DDL.
+		version: 53,
+		description:
+			"ACP: agent note per task (st task note) and the context block sent with a message",
+		apply: async () => {
+			await addColumnIfMissing("tasks", "agent_note TEXT");
+			await addColumnIfMissing("tasks", "agent_note_at TEXT");
+			await addColumnIfMissing("tasks", "agent_note_by TEXT");
+			await addColumnIfMissing("tasks", "agent_note_message INTEGER");
+			await addColumnIfMissing("agent_messages", "context_block TEXT");
+			for (const sql of TASK_NOTE_V53_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v53 (#512). A task's note is replaced on every write; its history is
+ * `task_events` (kind `note`, the whole text), written by this trigger in the
+ * statement that wrote the note — `st task note` and `st task handoff` alike.
+ * The note is not a state change: it does not bump the task's version, so a
+ * note never makes a concurrent change of the task `stale`.
+ */
+const TASK_NOTE_V53_DDL = [
+	`CREATE TRIGGER IF NOT EXISTS trg_task_note
+	AFTER UPDATE OF agent_note ON tasks
+	WHEN NEW.agent_note IS NOT NULL AND (OLD.agent_note IS NOT NEW.agent_note OR OLD.agent_note_at IS NOT NEW.agent_note_at)
+	BEGIN
+		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, NEW.agent_note_by, 'note',
+			json_object('note', NEW.agent_note, 'messageId', NEW.agent_note_message), NEW.agent_note_at);
+	END`,
 ];
 
 /**

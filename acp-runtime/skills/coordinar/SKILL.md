@@ -102,7 +102,7 @@ El responsable de una historia o épica **la coordina dentro de su subárbol**: 
 - Antes de cerrar el objetivo, los trabajos que se abrieron para él quedan cerrados y limpios: en `st work list` ninguno sigue `active` ni `cleanup-pending` (uno trabado por archivos ignorados o procesos se le pide a su agente, que sabe si los necesita).
 - El objetivo se cierra cuando todo lo de abajo está `done` (o descartado con motivo) y verificaste el resultado de conjunto. Una épica terminada se puede archivar (`st task archive <id>`) para sacarla del tablero.
 - Respondé a la persona breve: qué se hizo, dónde (PRs, commits), qué se verificó y con qué evidencia, qué quedó pendiente o sin verificar, y qué necesita su decisión.
-- Si dejás de coordinar (te vas, cambia el foco): `st task handoff <objetivo> @agente` y avisale.
+- Si dejás de coordinar (te vas, cambia el foco): `st task handoff <objetivo> @agente -f nota.md` (la nota es obligatoria: Decisiones · Descartado · Próximo paso) y avisale.
 
 ## Presupuesto
 

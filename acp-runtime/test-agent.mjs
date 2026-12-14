@@ -14,6 +14,8 @@
 //                              with the session), then is only acknowledged
 //   esperá <N>               → a tool call that takes N seconds
 //   segundo plano <N>        → an async task that ends N seconds after the turn
+//   compactá en <N>          → N s after the turn, a «Compact conversation» tool
+//                              call with no turn open (the adapter's idle compaction)
 //   segundo plano <N>: consultá a @x: <texto>
 //                            → the same task runs `st send` when it ends (a
 //                              background process speaking for its message)
@@ -499,6 +501,12 @@ async function prompt(sessionId, text) {
 		update(sessionId, { sessionUpdate: "async_task_spawned", asyncTaskId: taskId, taskType: "shell", name: `trabajo de ${m[1]} s` });
 		setTimeout(() => update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" }), Number(m[1]) * 1000);
 		await say(`Dejé un trabajo en segundo plano (${taskId}, ${m[1]} s). ${ctx}`);
+	} else if ((m = /^compact[aá] en (\d+)\s*$/im.exec(body))) {
+		// The adapter's idle compaction: a tool call of its own, with no turn open.
+		await say(`Me compacto en ${m[1]} s, sin mensaje en curso. ${ctx}`);
+		later(sessionId, Number(m[1]) * 1000, () => {
+			update(sessionId, { sessionUpdate: "tool_call", toolCallId: `compact-${++tool}`, title: "Compact conversation", kind: "think", status: "in_progress" });
+		});
 	} else if (/^mor[ií]\s*$/im.test(body)) {
 		await say(`Me muero en reposo. ${ctx}`);
 		setTimeout(() => {
@@ -605,7 +613,11 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 			// tests read it from the session's file), never part of the message.
 			const update = params.prompt.filter((b) => b.text?.startsWith("[st-protocolo]"));
 			if (update.length) sessions[params.sessionId].protocolUpdates = (sessions[params.sessionId].protocolUpdates ?? 0) + update.length;
-			const text = params.prompt.filter((b) => !update.includes(b)).map((b) => b.text ?? "").join("\n");
+			// The runner's [st-contexto] blocks: kept in the session's file, in order, never part of the message.
+			const context = params.prompt.filter((b) => b.text?.startsWith("[st-contexto]"));
+			if (context.length) sessions[params.sessionId].contextBlocks = [...(sessions[params.sessionId].contextBlocks ?? []), ...context.map((b) => b.text)];
+			if (update.length || context.length) save();
+			const text = params.prompt.filter((b) => !update.includes(b) && !context.includes(b)).map((b) => b.text ?? "").join("\n");
 			result = await prompt(params.sessionId, text);
 		}
 		else throw Object.assign(new Error(`unsupported ${method}`), { code: -32601 });

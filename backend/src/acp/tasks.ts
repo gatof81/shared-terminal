@@ -41,6 +41,7 @@
 
 import { dbQuery, TASK_RANK_SQL } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
+import type { ContextFacts } from "./contextBlock.js";
 import { closingWaits, ExternalWaits, waitView } from "./externalWaits.js";
 import { sumTokens } from "./metrics.js";
 import { redactorFor } from "./projectSecrets.js";
@@ -119,6 +120,12 @@ export interface TaskRow {
 	resolution: Resolution | null;
 	duplicate_of: number | null;
 	archived_at: string | null;
+	/** The agent's note (v53, `st task note`): what only it knows — unverified. */
+	agent_note?: string | null;
+	agent_note_at?: string | null;
+	agent_note_by?: string | null;
+	/** The message that was running when it was written. */
+	agent_note_message?: number | null;
 }
 
 const rootOf = (t: TaskRow) => t.root_id ?? t.id;
@@ -243,6 +250,14 @@ export function taskView(t: TaskRow, links?: LinkRow[], derived?: Derived) {
 		resolution: t.resolution,
 		duplicateOf: t.duplicate_of,
 		archivedAt: t.archived_at,
+		note: t.agent_note
+			? {
+					text: t.agent_note,
+					at: t.agent_note_at ?? null,
+					by: t.agent_note_by ?? null,
+					messageId: t.agent_note_message ?? null,
+				}
+			: null,
 		...(derived ?? {}),
 		...(links
 			? {
@@ -310,6 +325,29 @@ async function agentText(
 	for (const k of ["title", "description", "blockedReason"])
 		if (typeof out[k] === "string") out[k] = redact(out[k] as string);
 	return out;
+}
+
+// ── The agent's note (v53, Etapa 6 spec v2 §3) ───────────────────────────
+/** A note is at most this long, in bytes (what the [st-contexto] block can carry). */
+export const NOTE_MAX_BYTES = 2048;
+/** Its three fixed sections, each a line that starts with its name. */
+export const NOTE_SECTIONS = ["Decisiones", "Descartado", "Próximo paso"] as const;
+const sectionRe = (name: string) => new RegExp(`(^|\\n)[\\s#*_-]*${name}\\b`, "iu");
+
+/**
+ * A note as written: required, ≤ NOTE_MAX_BYTES, with the three sections, and
+ * an agent's text through `redactSecrets` (ACP_AGENTS §4d) before it is stored.
+ */
+async function noteText(ownerUserId: string, actor: TaskActor, v: unknown): Promise<string> {
+	if (typeof v !== "string" || !v.trim())
+		throw new TaskError(400, "note-required", { sections: NOTE_SECTIONS });
+	const text = v.trim();
+	const bytes = Buffer.byteLength(text, "utf8");
+	if (bytes > NOTE_MAX_BYTES)
+		throw new TaskError(413, "note-too-large", { maxBytes: NOTE_MAX_BYTES, bytes });
+	const missing = NOTE_SECTIONS.filter((name) => !sectionRe(name).test(text));
+	if (missing.length) throw new TaskError(400, "note-sections", { missing });
+	return actor.kind === "agent" ? (await redactorFor(ownerUserId))(text) : text;
 }
 
 const actorName = (a: TaskActor) => (a.kind === "owner" ? "owner" : a.agent.name);
@@ -380,6 +418,48 @@ export class AcpTasks {
 			ownerUserId,
 		]);
 		return r.results[0] ?? null;
+	}
+
+	/**
+	 * What the [st-contexto] block says of a task (acp/contextBlock.ts): the
+	 * row, its parent, PRs, open dependencies and open waits — by primary key
+	 * and by the task's own links.
+	 */
+	async contextFacts(ownerUserId: string, taskId: number): Promise<ContextFacts["task"]> {
+		const t = await this.row(ownerUserId, taskId);
+		if (!t) return null;
+		const [parent, links, waits] = await Promise.all([
+			t.parent_id === null ? null : this.row(ownerUserId, t.parent_id),
+			this.linksOf(ownerUserId, [t.id]),
+			new ExternalWaits(this.acp).openOfTasks(ownerUserId, [t.id]),
+		]);
+		const depIds = links.filter((l) => l.kind === "dep").map((l) => Number(l.ref));
+		// One read by primary key per dependency (a task has few): a list read
+		// lets the planner pick a range of the owner's tasks or a scan.
+		const deps = (await Promise.all(depIds.map((d) => this.row(ownerUserId, d)))).flatMap((d) =>
+			d && d.status !== "done" ? [{ id: d.id, title: d.title, status: d.status }] : [],
+		);
+		return {
+			id: t.id,
+			type: t.type,
+			status: t.status,
+			title: t.title,
+			assignee: t.assignee,
+			reviewer: t.reviewer,
+			blockedReason: t.blocked_reason,
+			parent: parent ? { id: parent.id, type: parent.type, title: parent.title } : null,
+			prs: links.filter((l) => l.kind === "pr").map((l) => l.ref),
+			openDeps: deps,
+			waits: waits.map((w) => ({ id: w.id, kind: w.kind, ref: w.ref })),
+			note: t.agent_note
+				? {
+						text: t.agent_note,
+						at: t.agent_note_at ?? null,
+						by: t.agent_note_by ?? null,
+						messageId: t.agent_note_message ?? null,
+					}
+				: null,
+		};
 	}
 
 	/** The task if the caller may see it: the person's, or one of the calling agent's project. */
@@ -1023,6 +1103,35 @@ export class AcpTasks {
 	 * `status: "done"` takes a `resolution` (done / wontdo / duplicate, with
 	 * `duplicateOf`); `type` changes the type (`checkType`).
 	 */
+	/**
+	 * The agent's note on a task (`st task note`): it replaces the one before;
+	 * the history is `task_events` (trigger `trg_task_note`). Its assignee or
+	 * whoever controls it, or the person. No version: a note is no state change.
+	 */
+	async note(ownerUserId: string, actor: TaskActor, id: unknown, body: unknown): Promise<TaskRow> {
+		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+		const t = await this.mustSee(ownerUserId, actor, id);
+		if (actor.kind === "agent") {
+			const me = actor.agent.name;
+			if (me !== t.assignee && !(await this.controlsTask(t, me)))
+				throw new TaskError(403, "not-allowed", { field: "note", need: "assignee-or-coordinator" });
+		}
+		const text = await noteText(ownerUserId, actor, b.note);
+		const messageId =
+			actor.kind === "agent"
+				? ((await this.acp.runningIn(actor.agent, actor.key))?.id ?? null)
+				: null;
+		const r = await dbQuery<TaskRow>(
+			`UPDATE tasks SET agent_note = ?, agent_note_at = ${NOW}, agent_note_by = ?, agent_note_message = ?
+			 WHERE id = ? AND owner_user_id = ? RETURNING *`,
+			[text, actorName(actor), messageId, t.id, ownerUserId],
+		);
+		const row = r.results[0];
+		if (!row) throw new TaskError(404, "task-not-found");
+		this.publish(row);
+		return row;
+	}
+
 	async update(
 		ownerUserId: string,
 		actor: TaskActor,
@@ -1079,6 +1188,14 @@ export class AcpTasks {
 			// Only the person may leave a goal without an agent coordinating it.
 			if (next === null && actor.kind !== "owner") throw new TaskError(400, "coordinator-required");
 			put("coordinator", next);
+			// An agent hands a root over with its note: what the next coordinator
+			// cannot read anywhere else (spec v2 §3). In the same statement.
+			if (actor.kind === "agent") {
+				put("agent_note", await noteText(ownerUserId, actor, b.note));
+				set.push(`agent_note_at = ${NOW}`);
+				put("agent_note_by", actor.agent.name);
+				put("agent_note_message", (await this.acp.runningIn(actor.agent, actor.key))?.id ?? null);
+			}
 		}
 		if (has("blockedReason")) {
 			need(isAssignee, "blockedReason", "assignee");

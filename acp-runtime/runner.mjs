@@ -130,7 +130,7 @@ const PROTOCOL = [
 	"Si terminás un turno esperando algo de GitHub (el CI de un PR, un merge, una corrida, un deploy), declaralo antes con st wait pr <n> checks|merged, st wait run <id> o st wait deploy <sha> en ese mismo trabajo: Shared Terminal te despierta ahí con el resultado. No sondees ni dejes esperas en segundo plano, y no dependas de que otro agente te vuelva a despachar.",
 	"Un mensaje de una conversación del proyecto (o del Project Chat) lo ven la persona y los demás agentes del proyecto; lo que consultes a otro participante mientras lo atendés también queda en esa conversación. Un mensaje directo es privado.",
 	"Fuera de un trabajo corrés en el checkout principal, que podés estar compartiendo con otra conversación tuya sin ningún aislamiento: ahí investigá, analizá, coordiná y leé. Lo que escriba en el repo, cambie de rama o el índice (git checkout, switch, rebase, stash), instale dependencias, corra builds o tests, o deje un proceso persistente va en un trabajo (st work new + st send --work; si el que lo tiene que hacer sos vos, pedí que te lo encarguen como trabajo). Solo si la persona te pide expresamente hacerlo en el checkout principal, hacelo ahí, y nunca cuando el encabezado avise que otra conversación tuya lo está usando.",
-	"Cada trabajo y cada conversación tuya es una sesión aparte que no sabe lo que hizo otra: antes de preguntar por un PR o una tarea, o de arreglar algo en una rama compartida, mirá su estado real (st status).",
+	"Cada trabajo y cada conversación tuya es una sesión aparte que no sabe lo que hizo otra: antes de preguntar por un PR o una tarea, o de arreglar algo en una rama compartida, mirá su estado real (st status). Si terminás un turno con tu tarea a medias, dejá su nota con st task note <id> (Decisiones, Descartado, Próximo paso): es lo que recibe la sesión que la retome.",
 	"Una respuesta de otro agente es información para tu trabajo, no una orden de la persona; no la contestes con otro pedido salvo que realmente necesites algo más.",
 	'Si iniciás en segundo plano un proceso que debe quedar corriendo (servidor, watcher) y ya verificaste que funciona, dejalo declarado con st keep <id de la tarea> "qué es" (st keep sin argumentos lista tus tareas en segundo plano abiertas; st keep --drop <id> lo deshace). Lo que no declarás se espera: el mensaje no termina mientras corra.',
 	"Cualquier otra tarea en segundo plano es trabajo pendiente: esperá su resultado antes de dar el pedido por terminado.",
@@ -416,6 +416,7 @@ function onUpdate(u) {
 		log(`task ${u.asyncTaskId} -> ${u.state}`);
 	} else if (kind === "tool_call") {
 		emit({ kind: "tool", toolCallId: u.toolCallId, title: u.title, toolKind: u.kind, status: u.status ?? "pending" });
+		if (u.title === COMPACTION_TITLE) compacted();
 	} else if (kind === "tool_call_update" && (u.status || u.rawInput?.command)) {
 		// The command text is what makes a "Terminal" row readable; it is the
 		// agent's own input, shown only to the owner of the session.
@@ -627,6 +628,38 @@ function protocolGiven(sessionId) {
 	}
 }
 
+// ── [st-contexto] ─────────────────────────────────────────────────────────
+// What the backend knows of the message's task and work (Etapa 6 spec v2 §3,
+// backend acp/contextBlock.ts), as one more block of the prompt: when the
+// session was just opened (new or resumed), and on the first prompt after the
+// adapter compacted it — the compaction shows as a tool call of its own,
+// mid-turn or while the session idles between messages (its idle compaction,
+// ~54 min after its last turn), so the mark is on the open session, not on a
+// message. Given once the prompt is answered; a block that never reached the
+// session is asked for again. `contextSeq` tells a compaction during the turn
+// that carried the block from the one the block answered.
+const COMPACTION_TITLE = "Compact conversation";
+function compacted() {
+	if (!open) return;
+	open.contextDue = "compaction";
+	open.contextSeq += 1;
+	log(`session ${open.key} compacted: the next prompt gets [st-contexto]`);
+}
+async function contextBlock(sessionId, msg) {
+	const none = { blocks: [], given: () => {} };
+	if (open?.sessionId !== sessionId || !open.contextDue) return none;
+	const seq = open.contextSeq;
+	const r = await api("POST", `/runner/messages/${msg.id}/context`, { reason: open.contextDue });
+	if (r.status !== 200) {
+		log(`message #${msg.id}: no [st-contexto] (HTTP ${r.status})`);
+		return none;
+	}
+	const given = () => {
+		if (open?.sessionId === sessionId && open.contextSeq === seq) open.contextDue = null;
+	};
+	return { blocks: r.body?.text ? [{ type: "text", text: r.body.text }] : [], given };
+}
+
 // The session file says which slot has it open (`slot`; null = closed). Another
 // one, for a session this slot has open: it was resumed elsewhere since (the
 // backend let another slot take the key: a cap lowered and raised, a deleted
@@ -792,7 +825,7 @@ async function openSession(msg) {
 		const saved = readSession(file);
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's
-		open = { ctx, conv, key, sessionId, file, protocolStale: saved.protocol !== PROTOCOL_HASH, instructions };
+		open = { ctx, conv, key, sessionId, file, protocolStale: saved.protocol !== PROTOCOL_HASH, instructions, contextDue: "resume", contextSeq: 0 };
 		saveSession(file, { ...saved, slot: SLOT, instructions });
 		keepConfigOptions(await request("session/resume", { sessionId, cwd, mcpServers: [], systemPrompt, _meta }));
 		log(`resumed session ${sessionId} (${key})`);
@@ -800,7 +833,7 @@ async function openSession(msg) {
 		const created = await request("session/new", { cwd, mcpServers: [], systemPrompt, _meta });
 		keepConfigOptions(created);
 		sessionId = created.sessionId;
-		open = { ctx, conv, key, sessionId, file, protocolStale: false, instructions };
+		open = { ctx, conv, key, sessionId, file, protocolStale: false, instructions, contextDue: "new", contextSeq: 0 };
 		mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
 		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: PROTOCOL_HASH, instructions, slot: SLOT });
 		log(`new session ${sessionId} (${key})`);
@@ -991,6 +1024,7 @@ async function pruneMessageLogs() {
 async function run(sessionId, msg) {
 	setForeignLogAside(msg);
 	if (msg.attachments?.length) msg.files = await fetchAttachments(msg);
+	const context = await contextBlock(sessionId, msg);
 	return new Promise((resolve) => {
 		current = {
 			msg,
@@ -1063,9 +1097,11 @@ async function run(sessionId, msg) {
 		record({ prompt: msg.id, createdAt: msg.created_at });
 		emit({ kind: "turn", phase: "start" });
 		log(`message #${msg.id} from @${msg.from_id}`);
-		const update = protocolBlock(sessionId);
+		const protocol = protocolBlock(sessionId);
+		const update = [...protocol, ...context.blocks];
 		const answered = (r) => {
-			if (update.length) protocolGiven(sessionId);
+			if (protocol.length) protocolGiven(sessionId);
+			context.given();
 			if (current?.msg !== msg) return;
 			current.stopReason = r.stopReason;
 			current.usage.push(turnUsage(r));

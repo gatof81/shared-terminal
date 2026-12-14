@@ -224,6 +224,8 @@ export interface MessageRow {
 	recovery_of: number | null;
 	/** The task (v29) it is part of; NULL = none. */
 	task_id: number | null;
+	/** The [st-contexto] block its session was given (v53); NULL = none. */
+	context_block?: string | null;
 	/** Cancelled while it waited (v31): `failed` without having run from there. */
 	cancelled_at: string | null;
 	/** Last time the person changed its text while it waited (v31). */
@@ -1560,6 +1562,18 @@ export class AcpAgents {
 			})),
 			sharedCheckout,
 		};
+	}
+
+	/**
+	 * What [st-contexto] block a running message's session was given (v53):
+	 * the UI's «qué se recuperó al empezar». The last one sent, if several.
+	 */
+	async recordContextBlock(agent: AgentRow, messageId: number, text: string): Promise<void> {
+		const r = await dbQuery<MessageRow>(
+			"UPDATE agent_messages SET context_block = ? WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *",
+			[text, messageId, agent.owner_user_id, agent.name],
+		);
+		this.published(r.results[0]);
 	}
 
 	/**
