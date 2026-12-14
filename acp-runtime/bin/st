@@ -840,12 +840,12 @@ function keep(a) {
 	if (!a.length) {
 		if (!live.length) console.log("no hay tareas en segundo plano abiertas en esta sesión");
 		for (const t of live)
-			console.log(`${t.id} · ${t.taskType}${t.name ? ` · ${t.name}` : ""}${t.id in kept ? ` · retenida: «${kept[t.id]}»` : ""}`);
+			console.log(`${t.id} · ${t.taskType}${t.name ? ` · ${t.name}` : ""}${Object.hasOwn(kept, t.id) ? ` · retenida: «${kept[t.id]}»` : ""}`);
 		return 0;
 	}
 	if (a[0] === "--drop") {
 		if (a.length !== 2) usage();
-		if (!(a[1] in kept)) {
+		if (!Object.hasOwn(kept, a[1])) {
 			console.error(`st: ${a[1]} no está declarada con st keep: no se cambió nada`);
 			return 1;
 		}

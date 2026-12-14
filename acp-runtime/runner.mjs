@@ -458,7 +458,7 @@ function adoptKept() {
 		}
 	}
 	for (const id of [...persistent])
-		if (!(id in kept)) {
+		if (!Object.hasOwn(kept, id)) {
 			persistent.delete(id);
 			current.persistent.delete(id);
 			log(`task ${id} no longer kept`);
