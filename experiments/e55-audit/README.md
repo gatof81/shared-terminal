@@ -31,3 +31,9 @@ Límites del Docker simulado (filas que quedan BLOCKED): el pty no lleva el tecl
 el resize a tmux, y los scripts que corren dentro del contenedor con rutas del
 contenedor (git, disco del agente) ven las rutas del host. Para eso hace falta Docker
 real (#351).
+
+`pages-smoke.mjs` (S11 #349, bloque E; fila 19.11) no usa el laboratorio: abre la app **publicada**
+sin login, en escritorio y en dos perfiles de teléfono, y comprueba la página, el formulario de
+login, el `connect-src` del CSP, `/api/auth/status` desde el origen de Pages y la consola.
+`URL` y `API` cambian el destino. Para atar la publicación a un commit, compará el `index-*.js` que
+informa con el de `vite build` de ese commit y el mismo `VITE_API_URL`.
