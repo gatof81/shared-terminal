@@ -28,6 +28,21 @@ const cases: Case[] = [
 		["runner-down"],
 	],
 	[
+		"a claim pause (#513): everything waits for it, behind only down and login",
+		{ claimsPaused: true, maxConcurrency: 2, running: [run(1, "c:a", 1, 9)] },
+		[
+			[5, "c:a"],
+			[6, "w:x"],
+		],
+		["claims-paused", "claims-paused"],
+	],
+	[
+		"down before the pause",
+		{ claimsPaused: true, runnerDown: true },
+		[[5, "c:a"]],
+		["runner-down"],
+	],
+	[
 		"the login before anything the queue waits for",
 		{ loginNeeded: true, running: [run(1, "c:a", 1, 9)] },
 		[[5, "c:a"]],
@@ -158,6 +173,7 @@ describe("waitReasons", () => {
 			waitReasons(
 				queue.map(([id, where]) => msg(id, where)),
 				{
+					claimsPaused: false,
 					runnerDown: false,
 					loginNeeded: false,
 					parallelConversations: false,

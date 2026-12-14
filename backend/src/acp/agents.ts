@@ -26,6 +26,7 @@ import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
+import { claimPause } from "./claimPause.js";
 import { closingWaits } from "./externalWaits.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
 import { usageJson } from "./usage.js";
@@ -962,6 +963,7 @@ export class AcpAgents {
 		// The cap is the backend's: other owners' runs only this process knows of.
 		const globalFree = this.config.maxRunning - Math.max(busy.length, this.runningIds.size);
 		const waits = new Map<number, Wait>();
+		const paused = claimPause() !== null;
 		for (const a of agents.results) {
 			const queue = r.results.filter((m) => m.to_id === a.name && m.state === "pending");
 			if (!queue.length) continue;
@@ -969,6 +971,7 @@ export class AcpAgents {
 			const asks = questions.get(a.name) ?? [];
 			const seen = Math.max(Date.parse(this.runnerSeenAt(a.agent_id) ?? "") || 0, this.bootedAtMs);
 			const why = waitReasons(queue.map(placed), {
+				claimsPaused: paused,
 				runnerDown:
 					a.session_status !== "running" || (!running.length && Date.now() - seen > RUNNER_DOWN_MS),
 				loginNeeded: this.authRequired(a.agent_id),
@@ -1524,14 +1527,15 @@ export class AcpAgents {
 		onlyKey: string | null = null,
 	): Promise<MessageRow | null> {
 		this.touch(agent.agent_id);
-		if (this.waitingClosed) return null;
+		// The deploy's claim pause (#513): nothing starts, what waits stays pending.
+		if (this.waitingClosed || claimPause()) return null;
 		const queued = await dbQuery(
 			`SELECT 1 FROM agent_messages m WHERE m.owner_user_id = ? AND m.to_id = ? AND m.state = 'pending'
 			 ${onlyKey === null ? "" : `AND ${keySql("m")} = ?`} LIMIT 1`,
 			[agent.owner_user_id, agent.name, ...(onlyKey === null ? [] : [onlyKey])],
 		);
-		// Again: the shutdown may have started during the SELECT.
-		if (!queued.results.length || this.waitingClosed) return null;
+		// Again: the shutdown (or a pause) may have started during the SELECT.
+		if (!queued.results.length || this.waitingClosed || claimPause()) return null;
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, started_at = ${NOW}, slot = ?3
 			 WHERE id = (WITH ${LAST_OF_SLOT}
@@ -2338,6 +2342,11 @@ export class AcpAgents {
 	/** How many of the agent's works this backend saw closed: a change ends a waiting claim. */
 	closedWorks(agentId: string): number {
 		return this.worksClosed.get(agentId) ?? 0;
+	}
+
+	/** Every waiting claim claims again (a claim pause lifted, #513). */
+	wakeAll(): void {
+		this.wakeWhere(() => true);
 	}
 
 	/** The agent's own row changed (model, effort, slots): its waiting claims answer with it. */
