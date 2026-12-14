@@ -22,8 +22,6 @@
  */
 
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 
 /** How long a pause holds from its order: the deploy kit's window, fixed. */
 export const CLAIM_PAUSE_MS = 30 * 60_000;
@@ -37,8 +35,10 @@ export interface ClaimPause {
 	by: string;
 }
 
-export const claimPauseFile = () =>
-	process.env.ST_CLAIM_PAUSE_FILE || path.join(os.tmpdir(), "st-claim-pause.json");
+// A fixed path, never os.tmpdir(): the backend and the kit's `docker exec`
+// must name the same file whatever TMPDIR each one has. The variable is for tests.
+export const CLAIM_PAUSE_FILE = "/tmp/st-claim-pause.json";
+export const claimPauseFile = () => process.env.ST_CLAIM_PAUSE_FILE || CLAIM_PAUSE_FILE;
 
 /** The pause in force now, or null (none, expired, or a file that does not parse: no pause). */
 export function claimPause(now = Date.now()): ClaimPause | null {
