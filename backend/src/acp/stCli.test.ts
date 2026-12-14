@@ -400,3 +400,17 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 		);
 	});
 });
+
+describe("st status names every reason a message waits (#519)", () => {
+	it("WAIT_REASON has a text for each code of waitReason.ts, and none other", async () => {
+		const { readFileSync } = await import("node:fs");
+		const ts = readFileSync(new URL("./waitReason.ts", import.meta.url), "utf8");
+		const union = /export type WaitReason =([^;]+);/.exec(ts)?.[1] ?? "";
+		const codes = [...union.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]).sort();
+		const st = readFileSync(new URL("../../../acp-runtime/bin/st", import.meta.url), "utf8");
+		const table = /const WAIT_REASON = \{([^}]+)\}/.exec(st)?.[1] ?? "";
+		const keys = [...table.matchAll(/^\s*"?([a-z-]+)"?:/gm)].map((m) => m[1]).sort();
+		expect(codes.length).toBeGreaterThan(5);
+		expect(keys).toEqual(codes);
+	});
+});

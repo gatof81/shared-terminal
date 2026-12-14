@@ -82,13 +82,20 @@ const CONTRACT = 2; // of the claim: the backend gives messages to a runner that
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
 const CREDENTIALS = `${env.HOME}/.claude/.credentials.json`;
 const SELF = new URL(import.meta.url).pathname;
-const selfMtime = () => {
-	try {
-		return statSync(SELF).mtimeMs;
-	} catch {
-		return 0;
-	}
-};
+// What the runner loads at start: itself and its local modules (header.mjs).
+// A release that changes only one of them must restart it too, or the old
+// code keeps running with no sign of it (#519).
+const LOADED = [SELF, new URL("./header.mjs", import.meta.url).pathname];
+const selfMtime = () =>
+	Math.max(
+		...LOADED.map((f) => {
+			try {
+				return statSync(f).mtimeMs;
+			} catch {
+				return 0;
+			}
+		}),
+	);
 const credentialsMtime = () => {
 	try {
 		return statSync(CREDENTIALS).mtimeMs;

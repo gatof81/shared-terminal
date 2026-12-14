@@ -29,6 +29,7 @@ import { deriveSubkey } from "../secrets.js";
 import { claimPause } from "./claimPause.js";
 import { closingWaits } from "./externalWaits.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
+import { RUNNER_FILES } from "./runnerFiles.js";
 import { usageJson } from "./usage.js";
 import { type Wait, waitReasons } from "./waitReason.js";
 
@@ -624,13 +625,9 @@ export class AcpAgents {
 		);
 	}
 
-	// In this order: a runner restarts when runner.mjs changes, and on restart
-	// it imports header.mjs — which must already be the new one.
-	private static readonly RUNNER_FILES = ["header.mjs", "runner.mjs", "bin/st", "package.json"];
-
 	private async runnerPackageInstalled(dest: string): Promise<boolean> {
 		const src = this.config.runnerSrc;
-		for (const f of AcpAgents.RUNNER_FILES) {
+		for (const f of RUNNER_FILES) {
 			if (!(await sameFile(path.join(src, f), path.join(dest, f)))) return false;
 			// A file with the right bytes but not executable is not installed.
 			if (((await fs.stat(path.join(dest, f))).mode & 0o777) !== 0o755) return false;
@@ -648,7 +645,7 @@ export class AcpAgents {
 		await fs.cp(path.join(this.config.runnerSrc, "skills"), skillsTmp, { recursive: true });
 		await fs.rm(path.join(dest, "skills"), { recursive: true, force: true });
 		await fs.rename(skillsTmp, path.join(dest, "skills"));
-		for (const f of AcpAgents.RUNNER_FILES) {
+		for (const f of RUNNER_FILES) {
 			const tmp = path.join(dest, `${f}.tmp`);
 			await fs.copyFile(path.join(this.config.runnerSrc, f), tmp);
 			await fs.chmod(tmp, 0o755);
