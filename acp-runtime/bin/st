@@ -108,6 +108,7 @@ const REASONS = {
 	"wait-not-found": "no hay una espera tuya con ese id",
 	"wait-not-open": "esa espera ya no está abierta",
 	"deploy-not-configured": "este proyecto no tiene configurado cómo verificar un deploy; usá st wait run <id> o pedile al owner que lo configure (Ajustes › Automatización)",
+	"deploy-not-backend": "ese commit no se despliega en el backend",
 	"deploy-permission": "el token del proyecto no puede leer los deployments del repositorio: falta el permiso Deployments (lectura); pedile al owner que lo agregue, o usá st wait run <id>",
 };
 
@@ -239,7 +240,7 @@ if (cmd === "send") {
 			console.log(`trabajo ${workLine(JSON.parse(text))} · worktree retirado; la rama queda`);
 			process.exit(0);
 		}
-		console.error(`st: la sesión del agente en ${args[1]} se está cerrando: reintento en 10 s`);
+		console.error(`st: la sesión del agente en ${args[1]} se está cerrando: reintento en ${CLEAN_RETRY_MS / 1000} s`);
 		await new Promise((ok) => setTimeout(ok, CLEAN_RETRY_MS));
 	}
 	const w = await call("POST", path);
