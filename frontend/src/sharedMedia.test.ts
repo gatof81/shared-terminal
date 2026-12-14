@@ -9,6 +9,8 @@ vi.mock("./api.js", async (orig) => ({
 	fetchSharedProgress: (...a: unknown[]) => fetchSharedProgress(...a),
 	acpSharedMeta: (id: number) => acpSharedMeta(id),
 }));
+const saveBlob = vi.fn();
+vi.mock("./saveBlob.js", () => ({ saveBlob: (...a: unknown[]) => saveBlob(...a) }));
 
 const { markdownBlock } = await import("./chatMarkdown.js");
 const { personBody } = await import("./sharedMedia.js");
@@ -18,6 +20,7 @@ const { releaseShared } = await import("./sharedStore.js");
 beforeEach(() => {
 	releaseShared();
 	fetchSharedBlob.mockReset();
+	saveBlob.mockReset();
 	// A read that never ends would hold one of the 3 places for the next tests.
 	fetchSharedBlob.mockImplementation(() => Promise.reject(new Error("offline")));
 	globalThis.URL.createObjectURL ??= () => "blob:x";
@@ -194,5 +197,47 @@ describe("a video (Adjuntos II)", () => {
 		await tick();
 		expect(frame(root).dataset.state).toBe("gone");
 		expect(frame(root).textContent).toBe("a.webm ya no está disponible");
+	});
+});
+
+describe("«Abrir» of a link whose text names no type (#463)", () => {
+	const blob = (text: string, type: string) => new Blob([text], { type });
+	const openCard = async (markdown: string) => {
+		const md = markdownBlock(markdown);
+		document.body.append(md);
+		md.querySelector<HTMLButtonElement>(".shared-card-open")?.click();
+		await vi.waitFor(() => expect(fetchSharedBlob).toHaveBeenCalled());
+		return md;
+	};
+	beforeEach(() => {
+		document.body.replaceChildren();
+	});
+
+	it("a Markdown file: the text viewer, rendered, from the one read", async () => {
+		fetchSharedBlob.mockResolvedValue(blob("# Informe\n\nhola", "text/markdown; charset=utf-8"));
+		await openCard("[informe final](shared:31)");
+		await vi.waitFor(() =>
+			expect(document.querySelector(".shared-text .st-body h1")?.textContent).toBe("Informe"),
+		);
+		expect(document.querySelector(".shared-text .st-title")?.textContent).toBe("informe final");
+		expect(fetchSharedBlob).toHaveBeenCalledTimes(1);
+		expect(saveBlob).not.toHaveBeenCalled();
+	});
+	it("a TXT behind a sentence with a dot: the text viewer, in mono", async () => {
+		fetchSharedBlob.mockResolvedValue(blob("línea 1\nlínea 2\n", "text/plain;charset=utf-8"));
+		await openCard("[request.txt R33 (R-5A) 20261207T210505Z](shared:32)");
+		await vi.waitFor(() =>
+			expect(document.querySelector(".shared-text .st-pre")?.textContent).toBe(
+				"línea 1\nlínea 2\n",
+			),
+		);
+		expect(saveBlob).not.toHaveBeenCalled();
+	});
+	it("anything else is saved, as «Descargar» would", async () => {
+		fetchSharedBlob.mockResolvedValue(blob("PK", "application/zip"));
+		await openCard("[el export](shared:33)");
+		await vi.waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
+		expect(saveBlob.mock.calls[0]?.[1]).toBe("el export");
+		expect(document.querySelector(".shared-text")).toBeNull();
 	});
 });

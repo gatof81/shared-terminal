@@ -142,11 +142,28 @@ export function extOf(name: string): string {
 	return m ? (m[1] as string).toLowerCase() : "";
 }
 
+// The types the backend serves its text files with (acp/shared.ts SHARED_TYPES).
+const KIND_BY_MIME = new Map<string, SharedKind>([
+	["application/pdf", "pdf"],
+	["text/markdown", "md"],
+	["application/json", "json"],
+	["text/plain", "text"],
+	["text/csv", "text"],
+	["application/zip", "zip"],
+]);
+
+/**
+ * A file's kind by its name, else by `mime`. A reference's text is free
+ * (`st share --alt "informe final"`, `[request.txt R33 …](shared:254)`), so
+ * the name can say nothing; the content's type (a blob's, «text/markdown;
+ * charset=utf-8») is the server's, derived from the file's real name (#463).
+ */
 export function kindOf(name: string, mime?: string): SharedKind {
 	const ext = extOf(name);
-	if (IMAGE_EXT.has(ext) || mime?.startsWith("image/")) return "image";
-	if (VIDEO_EXT.has(ext) || mime?.startsWith("video/")) return "video";
-	return KIND_BY_EXT.get(ext) ?? "other";
+	const type = mime?.split(";")[0]?.trim().toLowerCase() ?? "";
+	if (IMAGE_EXT.has(ext) || type.startsWith("image/")) return "image";
+	if (VIDEO_EXT.has(ext) || type.startsWith("video/")) return "video";
+	return KIND_BY_EXT.get(ext) ?? KIND_BY_MIME.get(type) ?? "other";
 }
 
 /** The type label of a card or a library row: PDF, MD, PNG… (from the extension). */

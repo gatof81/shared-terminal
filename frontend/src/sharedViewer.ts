@@ -14,7 +14,7 @@ import { showToast } from "./components/toast.js";
 import { highlightCode } from "./highlight.js";
 import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
-import { downloadName, kindOf, type SharedRef } from "./sharedRefs.js";
+import { downloadName, kindOf, type SharedKind, type SharedRef } from "./sharedRefs.js";
 import { cachedImage, type SharedImage, sharedBlob, sharedImage } from "./sharedStore.js";
 import { el } from "./ui.js";
 import {
@@ -73,8 +73,30 @@ export function openShared(
 		if (at >= 0) openImageViewer(all, at, opener);
 		else openImageViewer([ref], 0, opener);
 	} else if (kind === "pdf") openPdf(ref);
-	else if (kind === "md" || kind === "json" || kind === "text") openTextViewer(ref, opener);
+	else if (isText(kind)) openTextViewer(ref, opener);
+	else if (kind === "other") void openByContent(ref, opener);
 	else void downloadShared(ref);
+}
+
+const isText = (kind: SharedKind) => kind === "md" || kind === "json" || kind === "text";
+
+/**
+ * A reference whose text names no type (an alt, a sentence: #463): the
+ * content is read once and its type decides — a text type to the text
+ * viewer, anything else saved as «Descargar» would. A PDF is saved too: its
+ * tab can only be opened inside the click, and the read is an await later.
+ */
+async function openByContent(ref: SharedRef, opener: HTMLElement | null): Promise<void> {
+	let blob: Blob;
+	try {
+		blob = await sharedBlob(ref.id);
+	} catch (err) {
+		showToast(readError(ref.name || "El archivo", err), true);
+		return;
+	}
+	const kind = kindOf(ref.name, blob.type);
+	if (isText(kind)) openTextViewer(ref, opener, { kind, blob });
+	else saveBlob(blob, downloadName(ref, blob.type));
 }
 
 function isImage(ref: SharedRef): boolean {
@@ -488,8 +510,15 @@ export const TEXT_VIEW_MAX = 2 * 1024 * 1024;
 /** Markdown past this shows its source, as the Files view does. */
 const MD_RENDER_MAX = 256 * 1024;
 
-/** MD rendered, JSON highlighted, TXT / LOG / CSV in mono — up to 2 MiB. */
-export function openTextViewer(ref: SharedRef, opener: HTMLElement | null): void {
+/**
+ * MD rendered, JSON highlighted, TXT / LOG / CSV in mono — up to 2 MiB.
+ * `known`: the kind and content already read (a name that says no type).
+ */
+export function openTextViewer(
+	ref: SharedRef,
+	opener: HTMLElement | null,
+	known?: { kind: SharedKind; blob: Blob },
+): void {
 	const { root, card } = shell("shared-text", ref.name);
 	card.classList.add("st-card");
 	const head = el("div", "modal-header st-head");
@@ -518,7 +547,7 @@ export function openTextViewer(ref: SharedRef, opener: HTMLElement | null): void
 		},
 	});
 	dialog.open(opener);
-	sharedBlob(ref.id).then(
+	(known ? Promise.resolve(known.blob) : sharedBlob(ref.id)).then(
 		async (blob) => {
 			if (!live) return;
 			if (blob.size > TEXT_VIEW_MAX) {
@@ -527,7 +556,7 @@ export function openTextViewer(ref: SharedRef, opener: HTMLElement | null): void
 			}
 			const text = await blob.text();
 			if (!live) return;
-			body.replaceChildren(textBody(ref.name, text));
+			body.replaceChildren(textBody(known?.kind ?? kindOf(ref.name), text));
 		},
 		(err) => {
 			if (live) state.textContent = readError(ref.name, err);
@@ -535,8 +564,7 @@ export function openTextViewer(ref: SharedRef, opener: HTMLElement | null): void
 	);
 }
 
-function textBody(name: string, text: string): HTMLElement {
-	const kind = kindOf(name);
+function textBody(kind: SharedKind, text: string): HTMLElement {
 	if (kind === "md" && text.length <= MD_RENDER_MAX) {
 		const md = renderMarkdown(text);
 		md.classList.add("chat-md", "st-md");
