@@ -1970,6 +1970,10 @@ export class WaitReader {
 
 	start(): void {
 		if (this.timer) return;
+		// A round now (#505): what was met while the backend was down — or
+		// settled by a round cut by the restart — is delivered at boot, not a
+		// whole interval later. Started after migrateDb (index.ts).
+		void this.tick();
 		this.timer = setInterval(() => void this.tick(), this.config.pollMs);
 		this.timer.unref();
 	}
