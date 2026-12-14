@@ -2397,7 +2397,7 @@ export class AcpThread {
 				"span",
 				undefined,
 				deps
-					? `Shared Terminal · terminaron las dependencias de #${d.ref} → @${m.to_id}`
+					? `Shared Terminal · #${d.ref} ya no tiene dependencias abiertas → @${m.to_id}`
 					: `Resultado de GitHub para @${m.to_id}`,
 			),
 			el("span", "acp-msg-time", time(m.created_at)),

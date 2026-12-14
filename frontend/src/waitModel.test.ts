@@ -343,7 +343,7 @@ describe("5C: delivery, held results and the delivered note", () => {
 	it("task-deps and not-started words", () => {
 		const deps = wait(1, { kind: "task-deps", ref: "210", state: "met", outcome: "success" });
 		expect(waitWhat(deps)).toBe("que terminen las dependencias de #210");
-		expect(waitOutcome(deps)).toBe("terminaron");
+		expect(waitOutcome(deps)).toBe("sin dependencias abiertas");
 		const ns = wait(1, {
 			state: "met",
 			outcome: "not-started",
