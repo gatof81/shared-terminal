@@ -63,6 +63,23 @@ describe("the prompt's header", () => {
 		);
 	});
 
+	it("warns, without refusing, when the task is already in review or done (#516)", async () => {
+		const { marker } = await load();
+		const at = (status: string, since: string | null) =>
+			marker(
+				{ ...base, task: { id: 508, title: "T", status, since }, alsoRunning: [] },
+				cwdOf,
+				NOW,
+			);
+		expect(at("review", "2026-12-14T22:50:00.000Z")).toContain(
+			" · tarea #508 «T» (ojo: #508 está en review desde 22:50 UTC; mirá si este pedido sigue vigente)",
+		);
+		expect(at("done", "2026-12-13T10:00:00.000Z")).toContain(
+			"(ojo: #508 está en done desde 2026-12-13 10:00 UTC;",
+		);
+		expect(at("doing", null)).toContain(" · tarea #508 «T» · trabajo");
+	});
+
 	it("says nothing of either when there is no task and nothing else runs", async () => {
 		const { marker } = await load();
 		const h = marker({ ...base, task: null, alsoRunning: [] }, cwdOf, NOW);
