@@ -10,6 +10,7 @@ let server: Server;
 let url = "";
 const seen: string[] = [];
 const closingTries = new Map<string, number>();
+const sentKeys = new Map<string, number>();
 
 beforeAll(async () => {
 	server = createServer((req, res) => {
@@ -37,6 +38,28 @@ beforeAll(async () => {
 					portBase: 20000,
 				}),
 			);
+		}
+		// #509: a message store keyed by clientId, as the backend's idempotency answers.
+		if (req.method === "POST" && req.url === "/api/acp/messages") {
+			let raw = "";
+			req.on("data", (c) => {
+				raw += c;
+			});
+			req.on("end", () => {
+				const b = JSON.parse(raw) as { to: string; clientId: string };
+				const prior = sentKeys.get(b.clientId);
+				const id = prior ?? sentKeys.size + 1;
+				sentKeys.set(b.clientId, id);
+				res.writeHead(prior ? 200 : 201, { "content-type": "application/json" }).end(
+					JSON.stringify({
+						id,
+						to_id: b.to.replace(/^@/, ""),
+						state: "pending",
+						replayed: Boolean(prior),
+					}),
+				);
+			});
+			return;
 		}
 		// The refusal an agent with no live project gets from tasks, secrets and waits.
 		if (/^\/api\/acp\/(tasks|secrets|waits)/.test(req.url ?? ""))
@@ -230,5 +253,25 @@ describe("st work clean", () => {
 		expect(r.code).toBe(1);
 		expect(r.err).toContain("no se limpió: quedó pendiente (cleanup-pending");
 		expect(seen).toEqual([POST("otro")]);
+	});
+});
+
+// #509: `st send` always sends a clientId from what it sends; a repeat is said, `--again` is new.
+describe("st send's clientId", () => {
+	it("the same send twice is one message, said as already sent; --again sends another", async () => {
+		const before = sentKeys.size;
+		const one = await st("send", "@qa", "revisá", "#12");
+		expect(one.code).toBe(0);
+		expect(one.out).toMatch(/^mensaje #(\d+) para @qa/);
+		const twice = await st("send", "@qa", "revisá", "#12");
+		expect(twice.code).toBe(0);
+		expect(twice.out).toContain("ya enviado: es el mensaje");
+		expect(twice.out).toContain("--again");
+		const other = await st("send", "@qa", "--task", "3", "revisá", "#12");
+		expect(other.out).toMatch(/^mensaje #/);
+		const again = await st("send", "@qa", "--again", "revisá", "#12");
+		expect(again.out).toMatch(/^mensaje #/);
+		expect(sentKeys.size).toBe(before + 3);
+		for (const k of sentKeys.keys()) expect(k).toMatch(/^[0-9a-f]{40}$/);
 	});
 });

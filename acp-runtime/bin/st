@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // st — the agent's side of the Shared Terminal message API (same API the person
 // uses from the web). The sender is the token (ST_TOKEN), never an argument.
-//   st send @agent [--work <id>] [--notice] "text"   st send @agent [--work <id>] -f file.md
+//   st send @agent [--work <id>] [--notice] [--again] "text"   st send @agent [--work <id>] -f file.md
 //   st work new @agent <id> [--base <ref>]   st work list   st work close|clean <id>
 //   st port check <port>   st agents   st list   st get <id>   st cancel <id>
 //   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive …   st send --task <id>
@@ -9,6 +9,7 @@
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait list   st wait cancel <id>
 import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
@@ -169,6 +170,7 @@ function usage(asked = false) {
 	(asked ? console.log : console.error)(`uso:
   st send @agente [--work <id>] [--task <id>] [--notice] "texto"     un pedido (o un aviso, --notice) a otro agente
   st send @agente [--work <id>] [--task <id>] [--notice] -f archivo  el texto desde un archivo
+                  repetir el mismo envío en la misma ejecución no manda otro (dice «ya enviado»); --again lo manda igual
   st cancel <id>                                  cancelar un pedido tuyo que todavía no empezó
   st list | st get <id> | st agents               tus mensajes, uno, y los agentes del proyecto
   st work new @agente <id> [--base <ref>]         un trabajo aislado (worktree, rama work/<id>, puertos)
@@ -200,16 +202,32 @@ if (cmd === "send") {
 	const taskId = task !== null ? idArg("--task", task) : null;
 	// --notice: a notice that needs no answer — no reply wakes you when it is done.
 	const notice = rest1.includes("--notice");
-	const rest = rest1.filter((a) => a !== "--notice");
+	// --again: the same text to the same agent once more, on purpose (#509).
+	const again = rest1.includes("--again");
+	const rest = rest1.filter((a) => a !== "--notice" && a !== "--again");
 	if (rest.length < 2) usage();
 	const body = rest[1] === "-f" ? readFileSync(rest[2], "utf8") : rest.slice(1).join(" ");
-	const m = await call("POST", "/messages", {
+	const sent = {
 		to: rest[0],
 		body,
 		...(work ? { work } : {}),
 		...(taskId !== null ? { task: taskId } : {}),
 		...(notice ? { notice: true } : {}),
-	});
+	};
+	// The send's key (#509): what it sends, hashed — the backend scopes it to the
+	// running execution. The model repeating the command after a network error
+	// gets the first message back, not a second one; `--again` is a new key.
+	const clientId = createHash("sha256")
+		.update(JSON.stringify([sent, again ? randomUUID() : null]))
+		.digest("hex")
+		.slice(0, 40);
+	const m = await call("POST", "/messages", { ...sent, clientId });
+	if (m.replayed) {
+		console.log(
+			`ya enviado: es el ${m.notice ? "aviso" : "mensaje"} #${m.id} para @${m.to_id} (${m.state}), el mismo texto al mismo destinatario en esta ejecución: no se mandó otro. Si querés mandarlo de nuevo a propósito, repetí con --again.`,
+		);
+		process.exit(0);
+	}
 	console.log(
 		`${m.notice ? "aviso" : "mensaje"} #${m.id} para @${m.to_id}${m.context ? ` en el trabajo ${m.context}` : ""}: ${m.state} (persistido${m.project_id ? ", en el proyecto" : ", directo"}${m.notice ? "; no se espera respuesta" : ""})`,
 	);
