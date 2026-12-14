@@ -38,10 +38,10 @@ instaladas.
 
 ## C · La cookie de Shared Terminal no llega a una app expuesta (15.05, #293)
 
-6. En la computadora, descargá `st-echo.mjs` del compartido que te mandó `@qa` (también está en
+6. En la computadora, descargá `st-echo.mjs.txt` del compartido que te mandó `@qa` (es
    `experiments/e55-audit/st-echo.mjs`). En una sesión de terminal que no sea de un agente,
    subilo con Files a la carpeta raíz y, en la terminal (arranca en esa carpeta), corré
-   `node st-echo.mjs 8081 8082`.
+   `mv st-echo.mjs.txt st-echo.mjs && node st-echo.mjs 8081 8082`.
    **Tenés que ver:** dos líneas «st-echo listening on 8081» y «… 8082».
 7. En esa sesión, «Exponer un puerto…»: el **8081 privado** y el **8082 público**. Abrí cada uno
    con ↗ y, en cada página, tocá **«Poner la cookie de prueba y recargar»**.
