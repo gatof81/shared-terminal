@@ -51,5 +51,5 @@ instaladas.
 8. Para limpiar: Ctrl-C en la terminal, dejá de exponer los dos puertos y borrá la sesión si la
    creaste para esto.
 
-Lo que no cubre esta página está en la matriz con su motivo. Por ejemplo, 19.08 depende del kit
-de deploy (#465).
+Lo que no cubre esta página está en la matriz con su motivo. Por ejemplo, 19.08 pasó en el
+laboratorio y su primer PASS de producción llega con el próximo release de backend.
