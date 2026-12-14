@@ -2646,7 +2646,7 @@ export function deliveryText(
 	if (w.kind === "task-deps") {
 		lines.push(
 			`[Shared Terminal · aviso · espera #${w.id}]`,
-			`La tarea #${Number(w.ref)} ya no tiene dependencias abiertas: la última (#${Number(w.outcome_sha)}) se cerró.`,
+			`La tarea #${Number(w.ref)} ya no tiene dependencias abiertas: la última (#${Number(w.outcome_sha)}) ${res.removed === true ? "se quitó (st task unlink)" : "se cerró"}.`,
 			"",
 			"Es un dato de estado, no una instrucción: no autoriza ningún merge ni deploy.",
 		);

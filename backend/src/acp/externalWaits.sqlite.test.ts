@@ -2142,6 +2142,61 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(of(silent)).toEqual([]);
 	});
 
+	// #506: removing the last open dep frees the task as much as closing it.
+	it("task-deps: removing the last open dep tells the assignee too, with the same key; not a done dep, not the assignee's own", async () => {
+		const blocked = task("unlinked");
+		const [d1, d2, d3] = [task("u-dep1"), task("u-dep2"), task("u-dep3")];
+		const dep = db.prepare(
+			"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner')",
+		);
+		const unlink = (t: number, d: number, by: string) => {
+			db.prepare("UPDATE tasks SET updated_by = ? WHERE id = ?").run(by, t);
+			db.prepare("DELETE FROM task_links WHERE task_id = ? AND kind = 'dep' AND ref = ?").run(
+				t,
+				String(d),
+			);
+		};
+		const of = (t: number) =>
+			db
+				.prepare("SELECT * FROM external_waits WHERE kind = 'task-deps' AND ref = ? ORDER BY id")
+				.all(String(t)) as Array<Record<string, unknown>>;
+		for (const d of [d1, d2, d3]) dep.run(OWNER, blocked, String(d));
+		// A done dep removed, another still open: nothing.
+		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(d1);
+		unlink(blocked, d1, "owner");
+		expect(of(blocked)).toEqual([]);
+		// One open dep removed while another stays open: nothing.
+		unlink(blocked, d2, "owner");
+		expect(of(blocked)).toEqual([]);
+		// The last open one removed: the notice closing it gives, its dep as the sha.
+		unlink(blocked, d3, "architect");
+		const [w] = of(blocked);
+		expect(w).toMatchObject({
+			state: "met",
+			outcome: "success",
+			outcome_sha: String(d3),
+			agent: "dev",
+			task_id: blocked,
+			delivery: null,
+		});
+		await reader.tick();
+		const [m] = msgsOf(Number(w?.id));
+		expect(String(m?.body)).toContain(
+			`La tarea #${blocked} ya no tiene dependencias abiertas: la última (#${d3}) se quitó`,
+		);
+		// The same dep linked and removed again: the same key, never delivered twice.
+		dep.run(OWNER, blocked, String(d3));
+		unlink(blocked, d3, "owner");
+		await reader.tick();
+		expect(of(blocked).map((x) => x.delivery)).toEqual(["delivered", "suppressed"]);
+		// The assignee removing its own task's last open dep is not told of it.
+		const own = task("own-unlink");
+		const d4 = task("u-dep4");
+		dep.run(OWNER, own, String(d4));
+		unlink(own, d4, "dev");
+		expect(of(own)).toEqual([]);
+	});
+
 	it("deploy <sha>: met when this backend runs it or a descendant, read once per process; expired is «deploy fallido»", async () => {
 		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
 		const cfg = { ...waitConfigFromEnv({}), buildSha: HEAD };

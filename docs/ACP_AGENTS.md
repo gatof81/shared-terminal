@@ -1189,7 +1189,11 @@ only in an `active` project with the server not stopped (5C, below).
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A
-  project in `off` gets no row (`observe` records it suppressed).
+  project in `off` gets no row (`observe` records it suppressed). Removing the last open `dep`
+  (`st task unlink <id> dep <otra>`) does the same from the DELETE (`trg_task_deps_unlinked`, v52,
+  #506): `outcome_sha` = the dep removed, so the delivery key is the same one (once per task and dep;
+  linked and removed again ⇒ suppressed), and the text says «se quitó». Not when the removed dep was
+  already done, another open one remains, or the one removing it is the task's assignee.
 - **Server-wide stop (admin):** `automation_stop` (one row = stopped). `GET /api/admin/automation`,
   `POST /api/admin/automation/stop|resume` → `{stop: {stopped, since, by}, activeProjects}`; the same
   two fields in `GET /admin/stats` → `automation` and in `GET /projects/:pid/automation`; frame

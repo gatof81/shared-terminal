@@ -1531,6 +1531,14 @@ export const MIGRATIONS: readonly Migration[] = [
 				if (have.has(c)) await dbQuery(`ALTER TABLE sessions DROP COLUMN ${c}`);
 		},
 	},
+	{
+		// #506: removing a task's last open dep tells its assignee like closing it — see TASK_DEPS_UNLINKED_DDL.
+		version: 52,
+		description: "ACP: removing a task's last open dependency is a task-deps notice too",
+		apply: async () => {
+			for (const sql of TASK_DEPS_UNLINKED_DDL) await dbQuery(sql);
+		},
+	},
 ];
 
 /**
@@ -1855,6 +1863,43 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 			AND t.status != 'done'
 			AND NOT EXISTS (SELECT 1 FROM task_links d JOIN tasks o ON o.id = CAST(d.ref AS INTEGER) AND o.owner_user_id = d.owner_user_id
 				WHERE d.task_id = t.id AND d.kind = 'dep' AND d.owner_user_id = t.owner_user_id AND o.status != 'done');
+	END`,
+];
+
+/**
+ * v52 (#506). `trg_task_deps_met` (v47) tells a task's assignee when its last
+ * open dep CLOSES; removing that dep (`st task unlink <id> dep <otra>`) left
+ * the task just as free and said nothing. The same internal wait now comes
+ * from the DELETE: same kind, ref and `outcome_sha` (the dep removed), so the
+ * delivery's `clientId` is the same key — once per task and dep — and the same
+ * pass delivers, holds or records it. Only when the removed dep was still open
+ * (a done one was not holding anything) and none is left. Not when the one who
+ * removed it is the assignee itself (`updated_by`, written by tasks.unlink just
+ * before the DELETE): it already knows, and the notice would spend a request of
+ * the task's budget to tell it. `removed` in `outcome_json` changes the text.
+ * A rebuild of `task_links` drops this trigger with the table: recreate it.
+ */
+const TASK_DEPS_UNLINKED_DDL: readonly string[] = [
+	`CREATE TRIGGER IF NOT EXISTS trg_task_deps_unlinked
+	AFTER DELETE ON task_links
+	WHEN OLD.kind = 'dep'
+	BEGIN
+		INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id,
+			kind, ref, state, outcome, outcome_sha, outcome_json, outcome_at, delivery, delivery_note, held_reason, held_detail, expires_at, closed_at)
+		SELECT t.owner_user_id, t.project_id, a.agent_id, a.name, NULL, t.conversation_id, t.id, NULL, NULL,
+			'task-deps', CAST(t.id AS TEXT), 'met', 'success', CAST(o.id AS TEXT),
+			json_object('task', t.id, 'unblockedBy', o.id, 'assignee', t.assignee, 'removed', json('true')),
+			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+			${TASK_DEPS_DELIVERY.delivery}, ${TASK_DEPS_DELIVERY.note}, NULL, NULL,
+			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		FROM tasks t
+		JOIN tasks o ON o.id = CAST(OLD.ref AS INTEGER) AND o.owner_user_id = OLD.owner_user_id AND o.status != 'done'
+		JOIN projects p ON p.project_id = t.project_id AND p.archived_at IS NULL AND p.automation != 'off'
+		LEFT JOIN acp_agents a ON a.owner_user_id = t.owner_user_id AND a.name = t.assignee AND a.project_id = t.project_id
+		WHERE t.id = OLD.task_id AND t.owner_user_id = OLD.owner_user_id AND t.status != 'done'
+			AND t.updated_by IS NOT t.assignee
+			AND NOT EXISTS (SELECT 1 FROM task_links d JOIN tasks q ON q.id = CAST(d.ref AS INTEGER) AND q.owner_user_id = d.owner_user_id
+				WHERE d.task_id = t.id AND d.kind = 'dep' AND d.owner_user_id = t.owner_user_id AND q.status != 'done');
 	END`,
 ];
 
