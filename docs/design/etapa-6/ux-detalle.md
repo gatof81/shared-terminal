@@ -510,7 +510,6 @@ Se resaltan las líneas con palabras como autorizar, permiso, aprobar o GO; revi
 
 | Estado | Qué se ve |
 |---|---|
-| Sesión detenida | La franja de `stoppedStrip`: «ℹ Leer la memoria corre dentro del contenedor de la sesión, que está detenida.» con «Poner en marcha». |
 | Cargando | El encabezado con «Leyendo…» y las filas reservadas. |
 | Vacía | «@arq todavía no guardó nada en su memoria.» |
 | Error | Un error único con «Reintentar»: «No se pudo leer la memoria» y la frase por código. |
@@ -518,7 +517,7 @@ Se resaltan las líneas con palabras como autorizar, permiso, aprobar o GO; revi
 | Sin permiso | Ajustes del agente es solo de la persona: no aplica. |
 
 - **Teléfono:** la hoja de Ajustes del agente con la vista adentro, filas de 44 px y «‹ Instrucciones» de 44 px.
-- **Datos:** lo que se lee del disco del agente, **dentro del contenedor** (como las instrucciones, invariante de git/Files): la carpeta `memory/` de su proyecto de Claude Code. Para cada archivo: `{path, size, mtime, frontmatter: {name, description, type}, text}`, con el texto pasado por `redactSecrets` (es texto de agente, §4d). Además, `dir` y `readAt`. No hay escritura.
+- **Datos:** lo que se lee del disco del agente, desde el bind mount del servidor y no dentro del contenedor (adenda 1 de #1180): la carpeta `memory/` de su proyecto de Claude Code. Por eso funciona con la sesión detenida, y la vista no tiene franja de `stoppedStrip` ni «Poner en marcha». Para cada archivo: `{path, size, mtime, frontmatter: {name, description, type}, text}`, con el texto pasado por `redactSecrets` (es texto de agente, §4d). Además, `dir` y `readAt`. No hay escritura.
 
 ---
 
