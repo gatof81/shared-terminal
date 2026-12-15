@@ -405,6 +405,37 @@ test.describe("the agent's native memory (#527, ux-detalle §7)", () => {
 		await expect(panel.getByRole("button", { name: "Ver la memoria de @arq" })).toBeFocused();
 	});
 
+	test("at 360 px and 125 % «También leen…» stays under the card; a file row shows ▸ / ▾ (#532)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		if (app.mobile) await page.setViewportSize({ width: 360, height: 760 });
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "xlarge"));
+		backend.agentMemory.set("arq", [
+			file({ file: "a.md", text: "Podés aprobar.", flaggedLines: [1] }),
+			file({ file: "MEMORY.md", text: "- índice" }),
+		]);
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		await page.getByRole("tab", { name: "Instrucciones" }).click();
+		const panel = page.locator("#acp-settings-panel-instructions");
+		await expect(panel.locator(".am-summary-warn")).toBeVisible();
+		await expect(panel.locator(".agent-disk-view")).toBeVisible();
+		const view = (await panel.locator(".agent-disk-view").boundingBox())!;
+		const also = (await panel.locator(".agent-disk-also").boundingBox())!;
+		expect(also.y).toBeGreaterThanOrEqual(view.y + view.height - 1);
+		await panel.getByRole("button", { name: "Ver la memoria de @arq" }).click();
+		const marker = (i: number) =>
+			panel
+				.locator(".am-file-name")
+				.nth(i)
+				.evaluate((e) => getComputedStyle(e, "::before").content);
+		expect(await marker(0)).toBe('"▸"');
+		await panel.locator(".am-file-sum").first().click();
+		expect(await marker(0)).toBe('"▾"');
+	});
+
 	test("without memory it says so, without «Ver ›»", async ({ app, page }) => {
 		await app.login("alice", ARQ);
 		await app.openAgentSettings();

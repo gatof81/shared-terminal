@@ -51,6 +51,15 @@
 .agent-disk:has(> .agent-disk-content > .files-edit, > .agent-disk-content > .agent-disk-view) {
   overflow: hidden;
 }
+/* Squeezed (360 px at 125 %, with the memory's lines above): the view keeps
+   its 12rem and the panel scrolls as a whole, the footer under the card, not
+   over it (#532). */
+.agent-disk-content:has(> .agent-disk-view) {
+  min-height: 12rem;
+}
+.agent-disk:has(> .agent-disk-content > .agent-disk-view) {
+  overflow: hidden auto;
+}
 /* A tab's head (agentDiskUi.fillHead): title · meta · ↻ · its action. */
 .agent-disk-head {
   display: flex;
@@ -497,6 +506,7 @@
   border-bottom: 1px solid var(--c-border-soft);
 }
 .am-file-sum {
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -505,8 +515,17 @@
   cursor: pointer;
   justify-content: center;
 }
-.am-file-sum::marker {
+/* As a flex box the summary loses its marker: the ▸ ▾ drawn (ux-detalle §7.2, #532). */
+.am-file-sum::-webkit-details-marker {
+  display: none;
+}
+.am-file-name::before {
+  content: "▸";
+  margin-right: var(--s-1);
   color: var(--c-muted);
+}
+.am-file[open] .am-file-name::before {
+  content: "▾";
 }
 .am-file-name code {
   font-family: var(--font-mono);
