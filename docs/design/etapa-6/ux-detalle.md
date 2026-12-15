@@ -4,6 +4,8 @@ Tarea #517 (historia #496, épica #489). Autor: @designer. Revisa: @architect. I
 
 Base: la especificación v2 del issue #1180 (comentario 7716463476: §1.6, §2.1, §3, §4, §5, §6 y §7.2) y la investigación `inv-ux.md` (#1181). Para cada pieza, este documento fija la ubicación, el componente, los textos exactos, los estados, cómo se ve en escritorio y en el teléfono, y qué datos tiene que dar el backend. Lo que no dice queda como lo resuelve hoy el componente que se reusa. Los IDs (`CMP-4`, `STA-14`…) son los de `DESIGN.md`.
 
+**Adenda 1 (2026-12-15, por cómo quedó el backend):** (1) el tope de continuaciones cuenta las últimas 24 h en ventana móvil, no el día de calendario (§4.3–§4.6); (2) la memoria del agente se lee del disco del servidor y funciona con la sesión detenida, así que ese estado no existe (§7); (3) una continuación retenida que la persona todavía no vio saca la tarea de la cola hasta «Dar por vista» y tiene su frase en «Ahora» (§4.3 b).
+
 **Evidencia.** Hay dos medidas de render, tomadas con una sonda Playwright descartable que no se commitea, sobre el mock del e2e (Chromium, `desktop` a 1280×800 y `mobile` a 360×760; tamaño de texto normal y grande, es decir 100 % y 125 %): el cuarto acceso del rail (§1.1) y una cuarta pestaña en Ajustes del agente (§7.1). El resto sale de leer el código en `4e3c47e7`, y no lo vi renderizado porque las piezas todavía no existen. No probé WebKit, Safari ni un teléfono real.
 
 ---
@@ -323,7 +325,7 @@ Ver el texto ▾
 | espera externa | «No sigue sola mientras espere ‹waitWhat›.» |
 | interrupción sin revisar | «No sigue sola hasta que revises la ejecución interrumpida.» |
 | responsable ocupado | «@dev la retoma cuando termine lo que tiene en curso.» |
-| continuación retenida | «Su continuación quedó retenida (‹motivo corto›) · Pendientes ›» |
+| continuación retenida sin ver | «No sigue sola hasta que des por vista su continuación retenida (‹motivo corto›) · Pendientes ›». ‹motivo corto›: «sin avances», «tope de 24 h» o «sin presupuesto». Mientras la persona no la da por vista, la tarea sale de la cola; después vale la razón siguiente del orden. |
 | continuidad apagada | «Nadie está trabajando en ella. La continuidad está apagada en este proyecto: @dev la empieza cuando se lo pidan.» |
 | continuidad observando | «Nadie está trabajando en ella. La continuidad está observando: registra que se la habría pedido a @dev, sin pedírsela.» |
 | accionable y libre | «Shared Terminal está por pedírsela a @dev.» |
@@ -341,8 +343,8 @@ Continuidad
 ( ) Observando   Registra qué tarea le habría pedido seguir a cada agente. No pide nada.
 ( ) Activa       Cuando un agente queda libre y tiene una tarea lista, Shared Terminal le pide seguir con ella.
 Solo tareas bajo un alcance que aprobaste, nunca después de una ejecución interrumpida.
-Hasta 20 por agente y día; las que pasan el tope quedan en Pendientes.
-Hoy: @dev 12 de 20 · @qa 3 de 20
+Hasta 20 por agente en las últimas 24 h; las que pasan el tope quedan en Pendientes.
+Últimas 24 h: @dev 12 de 20 · @qa 3 de 20
 ```
 
 - **Por defecto, Apagada** (1.1). Activa no pide confirmación (como Automatización).
@@ -351,8 +353,8 @@ Hoy: @dev 12 de 20 · @qa 3 de 20
   - «Ahora no pide nada: la Automatización está apagada.»
   - «Ahora no pide nada: se detuvo todo en el servidor.»
 - **Las dos líneas fijas** (`pset-help`) toman el tope del backend (`ACP_MAX_CONTINUATIONS`). El número nunca se escribe a mano en el frontend.
-- **«Hoy»:** una línea por proyecto con los agentes que tuvieron alguna continuación hoy (día de calendario en la zona del navegador), en `--c-muted`. Un agente que llegó al tope dice «@dev 20 de 20 (tope)», también en `--c-muted`: lo que espera a la persona ya está en Pendientes. Sin continuaciones, la línea no se dibuja.
-- **Registro · últimos 30 días** (el mismo de hoy): suma filas de continuación con la forma «@dev · seguir con #22 · se cerró #21 · ‹resultado›», donde el resultado es «entregada», «se habría entregado (observando)» o «retenida: tope diario» / «retenida: sin avances» / «retenida: sin presupuesto».
+- **«Últimas 24 h»:** una línea por proyecto con los agentes que tuvieron alguna continuación en las últimas 24 h (ventana móvil, como cuenta el backend; no el día de calendario), en `--c-muted`, con espacio duro entre «24» y «h». Un agente que llegó al tope dice «@dev 20 de 20 (tope)», también en `--c-muted`: lo que espera a la persona ya está en Pendientes. Sin continuaciones, la línea no se dibuja.
+- **Registro · últimos 30 días** (el mismo de hoy): suma filas de continuación con la forma «@dev · seguir con #22 · se cerró #21 · ‹resultado›», donde el resultado es «entregada», «se habría entregado (observando)» o «retenida: tope de 24 h» / «retenida: sin avances» / «retenida: sin presupuesto». El resultado va en un chip debajo: «entregada» en `tone-ok`, «retenida» en `tone-warn` y «se habría entregado (observando)» en `tone-off`, el mismo punto hueco que una espera que «se habría entregado».
 - **Errores y guardado:** los de `modeErr` (CMP-16): sin optimismo y con el error debajo del `fieldset`.
 - **Teléfono:** las filas de radio son de 44 px o más y su texto se parte en dos líneas.
 
@@ -366,19 +368,19 @@ Hoy: @dev 12 de 20 · @qa 3 de 20
 | Motivo | Frase |
 |---|---|
 | `loop` (para una continuación) | «No se le pidió a @dev: 3 continuaciones de #22 sin avances.» |
-| `agent-daily-cap` | «No se le pidió a @dev: llegó al tope de 20 continuaciones de hoy.» |
+| `agent-daily-cap` | «No se le pidió a @dev: llegó al tope de 20 continuaciones en las últimas 24 h.» |
 | `task-budget` / `goal-budget` | los textos de hoy («No se le entregó a @dev: la tarea #22 no tiene presupuesto.») |
 | `work-inactive` y los demás `no-recipient` | los textos de hoy |
 
 - **Acciones:** «Tarea ›» (enlace) y «Dar por vista». Si es por presupuesto, «Ampliar presupuesto…», como hoy. No hay «Pedírselo igual» (P4).
 - **Ayuda debajo** (`acp-ib-help`):
   - bucle: «Mirá la tarea antes de pedirle que siga: tres veces no avanzó.»
-  - tope: «Mañana se vuelven a pedir solas. Si es urgente, escribile en la tarea.»
+  - tope: «Se vuelven a pedir solas cuando @dev quede debajo del tope. Si es urgente, escribile en la tarea.»
   - presupuesto: la de hoy, «Ampliarlo no reenvía este resultado; lo que se cumpla después sí llega.», cambiando «resultado» por «pedido» cuando se trata de una continuación.
 
-### 4.6 El tope diario
+### 4.6 El tope de continuaciones
 
-No tiene superficie propia. Se ve en tres lugares: la línea «Hoy» y la ayuda fija de Automatización (§4.4), la retenida en Pendientes (§4.5) y el motivo en «Ahora» (§4.3). No hay medidor (CMP-19 mide espacio, no esto) ni números en el rail.
+No tiene superficie propia. Se ve en tres lugares: la línea «Últimas 24 h» y la ayuda fija de Automatización (§4.4), la retenida en Pendientes (§4.5) y el motivo en «Ahora» (§4.3). No hay medidor (CMP-19 mide espacio, no esto) ni números en el rail.
 
 ---
 
@@ -510,7 +512,6 @@ Se resaltan las líneas con palabras como autorizar, permiso, aprobar o GO; revi
 
 | Estado | Qué se ve |
 |---|---|
-| Sesión detenida | La franja de `stoppedStrip`: «ℹ Leer la memoria corre dentro del contenedor de la sesión, que está detenida.» con «Poner en marcha». |
 | Cargando | El encabezado con «Leyendo…» y las filas reservadas. |
 | Vacía | «@arq todavía no guardó nada en su memoria.» |
 | Error | Un error único con «Reintentar»: «No se pudo leer la memoria» y la frase por código. |
