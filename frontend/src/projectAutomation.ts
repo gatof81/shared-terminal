@@ -639,7 +639,7 @@ function renderContinuation(c: ContinuationInfo): HTMLElement {
 		r.why.classList.toggle("tone-warn", Boolean(why));
 	}
 	// «24 h» never broken between the number and its unit (a no-break space).
-	contCap.textContent = `Hasta ${c.dailyCap} por agente en las últimas ${c.windowHours}\u00a0h; las que pasan el tope quedan en Pendientes.`;
+	contCap.textContent = `Hasta ${c.dailyCap} por agente en ${c.windowHours}\u00a0h; las que pasan el tope quedan en Pendientes.`;
 	const usage = continuationUsage(c);
 	contUsage.textContent = usage ?? "";
 	contUsage.hidden = !usage;

@@ -86,7 +86,7 @@ describe("continuationModel (#526, ux-detalle §4)", () => {
 		expect(
 			continuationResult({ delivery: "held", heldReason: "agent-daily-cap", deliveryNote: null })
 				.text,
-		).toBe("retenida: tope diario");
+		).toBe("retenida: tope de 24\u00a0h");
 		expect(
 			continuationResult({ delivery: "held", heldReason: "task-budget", deliveryNote: null }).text,
 		).toBe("retenida: sin presupuesto");

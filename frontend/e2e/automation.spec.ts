@@ -153,7 +153,7 @@ test.describe("Ajustes › Automatización", () => {
 			"Solo tareas bajo un alcance que aprobaste, nunca después de una ejecución interrumpida.",
 		);
 		await expect(cont).toContainText(
-			"Hasta 20 por agente en las últimas 24\u00a0h; las que pasan el tope quedan en Pendientes.",
+			"Hasta 20 por agente en 24\u00a0h; las que pasan el tope quedan en Pendientes.",
 		);
 		await expect(cont).toContainText("Últimas 24\u00a0h: @dev 3 de 20");
 		// The record: a delivered one, an observed one, one held for no progress.

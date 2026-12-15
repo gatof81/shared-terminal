@@ -108,7 +108,7 @@ export function continuationResult(
 			return {
 				text:
 					w.heldReason === "agent-daily-cap"
-						? "retenida: tope diario"
+						? "retenida: tope de 24\u00a0h"
 						: w.heldReason === "loop"
 							? "retenida: sin avances"
 							: w.heldReason === "task-budget" || w.heldReason === "goal-budget"
