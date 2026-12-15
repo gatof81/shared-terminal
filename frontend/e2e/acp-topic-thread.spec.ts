@@ -2042,6 +2042,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			"Copiar respuesta",
 			"Copiar enlace",
 			"Guardar",
+			"Guardar como conocimiento…",
 		]);
 		await page.getByRole("menuitem", { name: "Copiar respuesta" }).click();
 		await expect(page.locator("#toast")).toContainText("Texto copiado.");

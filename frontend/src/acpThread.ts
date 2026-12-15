@@ -109,6 +109,8 @@ import {
 	deliveredContinuation,
 } from "./continuationModel.js";
 import { fileIcon } from "./fileIcons.js";
+import { openKnowledgeForm } from "./knowledgeForm.js";
+import { messageSourceLine, titleFromText } from "./knowledgeModel.js";
 import {
 	firstLine,
 	matchTemplateGroups,
@@ -123,7 +125,7 @@ import {
 	templatesNow,
 } from "./messageTemplates.js";
 import { projectName } from "./projectDirectory.js";
-import { projectRouteHash } from "./router.js";
+import { navigateProject, projectRouteHash } from "./router.js";
 import { personBody } from "./sharedMedia.js";
 import { personParts, refFor, withRefs } from "./sharedRefs.js";
 import { icon } from "./taskIcons.js";
@@ -2736,6 +2738,8 @@ export class AcpThread {
 						]
 					: [{ id: "copy", label: "Copiar texto", text: target.body }]
 		).filter((x) => x.text);
+		const knowledge =
+			topic && it.kind !== "system" && it.kind !== "reply" ? this.knowledgeOf(it) : null;
 		const common = topic
 			? [
 					...texts.map((x, i) => ({
@@ -2750,6 +2754,10 @@ export class AcpThread {
 						label: isSaved ? "Quitar de guardados" : "Guardar",
 						enabled: !this.saving.has(target.id),
 					},
+					// Knowledge (#527, ux-detalle §2): a message with text of a project's
+					// topic — the person's, an agent's answer, a consult (its answer when
+					// it has one). Never a Shared Terminal note.
+					...(knowledge ? [{ id: "knowledge", label: "Guardar como conocimiento…" }] : []),
 				]
 			: [];
 		const pending = !cancel.length
@@ -2787,6 +2795,35 @@ export class AcpThread {
 				else if (id === "link" && topic) void this.copyLink(topic, target.id, btn);
 				else if (id === "context" && ctxOf) openContextSent(ctxOf, btn);
 				else if (id === "save") void this.toggleSaved(target.id, !isSaved);
+				else if (id === "knowledge" && knowledge && topic)
+					openKnowledgeForm({
+						mode: {
+							kind: "message",
+							projectId: topic.projectId,
+							messageId: knowledge.id,
+							title: titleFromText(knowledge.text),
+							text: knowledge.text,
+							sourceLine: messageSourceLine(
+								knowledge.author,
+								this.conversation?.title ?? null,
+								knowledge.at,
+							),
+						},
+						opener: btn,
+						onSaved: (k) =>
+							showToastEx({
+								message: "Guardado en Conocimiento.",
+								action: {
+									label: "Ver ›",
+									run: () =>
+										navigateProject({
+											projectId: topic.projectId,
+											page: "knowledge",
+											knowledgeId: k.id,
+										}),
+								},
+							}),
+					});
 				else if (id === "edit") this.openEditor(ms, key);
 				else if (id === "all") void this.cancel(cancel, true);
 				else if (id === "consult") void this.cancelConsult(cancel[0]!);
@@ -2797,6 +2834,22 @@ export class AcpThread {
 					);
 			},
 		});
+	}
+
+	/**
+	 * What «Guardar como conocimiento…» takes from a timeline item: the text
+	 * the person reads there (a consult's answer, as «Copiar respuesta»), who
+	 * wrote it and when; null without text (a cancelled message).
+	 */
+	private knowledgeOf(
+		it: Exclude<TopicItem, { kind: "system" | "reply" }>,
+	): { id: number; text: string; author: string; at: string | null } | null {
+		const m = it.kind === "post" ? it.messages[0]! : it.message;
+		if (it.kind === "result" || (it.kind === "consult" && m.result_text))
+			return m.result_text
+				? { id: m.id, text: m.result_text, author: m.to_id, at: m.finished_at ?? m.created_at }
+				: null;
+		return m.body.trim() ? { id: m.id, text: m.body, author: m.from_id, at: m.created_at } : null;
 	}
 
 	private async copyBody(text: string, origin: HTMLElement): Promise<void> {

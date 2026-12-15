@@ -22,6 +22,13 @@ import {
 	stoppedStrip,
 } from "./agentDiskUi.js";
 import {
+	loadMemory,
+	memoryOpen,
+	memorySummary,
+	memoryView,
+	setMemoryOpen,
+} from "./agentMemoryView.js";
+import {
 	type AcpAgentInfo,
 	type AgentInstructions,
 	acpGetInstructions,
@@ -99,6 +106,7 @@ let parts: {
 	savedEl: HTMLElement;
 	strip: HTMLElement;
 	content: HTMLElement;
+	memory: HTMLElement;
 } | null = null;
 /** The editor's layout, kept across repaints so CodeMirror keeps focus and scroll. */
 let layout: {
@@ -122,6 +130,8 @@ export function showInstructions(host: HTMLElement, a: AcpAgentInfo): void {
 	agent = a;
 	lastRunning = sessionRunning(a.sessionId);
 	const s = stateOf(a.name);
+	// The memory is read with every opening too (from the host: no container).
+	void loadMemory(a.name, render);
 	// Every opening reads the disk again, unless a draft is open over it.
 	if (s.read.state !== "loading" && !s.draft) void load(a.name);
 	else render();
@@ -189,6 +199,25 @@ function render(): void {
 	if (!panel || !agent) return;
 	const a = agent;
 	const s = stateOf(a.name);
+	// The memory's view replaces the tab's content (‹ Instrucciones, NAV-6);
+	// a draft open meanwhile stays in memory (its editor unmounts).
+	if (memoryOpen(a.name)) {
+		if (layout) unmountEditor();
+		parts = null;
+		const name = a.name;
+		panel.replaceChildren(
+			memoryView(
+				name,
+				() => {
+					setMemoryOpen(name, false);
+					render();
+					panel?.querySelector<HTMLElement>(".am-open")?.focus();
+				},
+				() => void loadMemory(name, render),
+			),
+		);
+		return;
+	}
 	if (!parts) {
 		const head = el("div", "agent-disk-head");
 		const savedEl = el("div", "agent-disk-saved");
@@ -205,9 +234,22 @@ function render(): void {
 		link.href = routeHash({ sessionId: a.sessionId, view: "files", detail: FILE });
 		link.title = "Abre Files en el repo del agente: ese archivo se edita ahí";
 		also.append("También leen: ", link);
-		panel.replaceChildren(head, note, savedEl, strip, content, also);
-		parts = { head, savedEl, strip, content };
+		const memory = el("div", "am-summary-slot");
+		panel.replaceChildren(head, note, memory, savedEl, strip, content, also);
+		parts = { head, savedEl, strip, content, memory };
 	}
+	const name = a.name;
+	parts.memory.replaceChildren(
+		memorySummary(
+			name,
+			() => {
+				setMemoryOpen(name, true);
+				render();
+				panel?.querySelector<HTMLElement>(".am-back")?.focus();
+			},
+			() => void loadMemory(name, render),
+		),
+	);
 	renderHead(a, s);
 	parts.savedEl.textContent = s.saved ?? "";
 	parts.savedEl.hidden = s.saved === null;
