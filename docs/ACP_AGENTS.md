@@ -455,7 +455,9 @@ work's first message — never by the runner, which fails a message whose direct
   «Nada escucha en el puerto N» (docs/API.md → Port-exposure dispatcher).
 - **Close** (`POST /api/acp/works/:id/close`, `st work close`; the person or an agent of the work's
   project): refused while a message of it is `pending`/`running`, or a request sent from it is still
-  unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
+  unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both). A notice
+  (`--notice`) does not count (#518): it has no answer, and if it fails after the close, its
+  unfinished notice goes to the sender's topic instead of the closed work; `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
 - **Releasing the session.** A slot holding a work's ACP session says so in every claim (`open`;
   a close ends the agent's waiting claims at once, #507); a work no longer `active` gets
