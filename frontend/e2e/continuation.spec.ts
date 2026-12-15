@@ -172,9 +172,18 @@ test.describe("Contexto (§5)", () => {
 		await page.getByRole("menuitem", { name: "Contexto que recibió @dev…" }).click();
 		const dlg = page.getByRole("dialog", { name: "Contexto que recibió @dev" });
 		await expect(dlg).toContainText("Tarea #21 · task · doing");
-		await expect(dlg).toContainText(
+		// Markdown, not the raw «## …» (§5.2).
+		await expect(dlg.getByRole("heading", { name: "Decisiones" })).toBeVisible();
+		await expect(dlg).not.toContainText("## Decisiones");
+		const help = dlg.getByText(
 			"Esto es lo que Shared Terminal le agregó al mensaje; el resto de su contexto es la conversación.",
 		);
+		await expect(help).toBeVisible();
+		// The help ends above the actions, never under them (MOB-8 on a phone).
+		await help.scrollIntoViewIfNeeded();
+		const helpBox = (await help.boundingBox())!;
+		const copyBox = (await dlg.getByRole("button", { name: "Copiar" }).boundingBox())!;
+		expect(helpBox.y + helpBox.height).toBeLessThanOrEqual(copyBox.y);
 		await dlg.getByRole("button", { name: "Copiar" }).click();
 		await expect(page.getByText("Contexto copiado.")).toBeVisible();
 		await dlg.getByRole("button", { name: "Cerrar" }).last().click();

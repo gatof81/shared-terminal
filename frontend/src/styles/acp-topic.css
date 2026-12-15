@@ -1865,7 +1865,6 @@ h3.acp-inbox-proj {
 	font-size: var(--fs-s);
 	line-height: var(--lh-read);
 	color: var(--c-text-2);
-	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
 .acp-ctx-text:empty {
