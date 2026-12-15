@@ -24,6 +24,7 @@ const DB_PATH = `${LAB}/db/n.sqlite`;
 const FROM_SRC = process.env.FROM_SRC ?? "/tmp/e6q-from/src";
 const TO_SRC = process.env.TO_SRC ?? "/tmp/e6q-to/src";
 const TO_SHA = process.env.TO_SHA ?? "67c618b7f44fc6c99b9bc7b8d02c64178c106acb";
+const FROM_SHA = process.env.FROM_SHA ?? "6c7704c2bae12da935d7453e56d45023d12f0ef3";
 const LABSH = new URL("../5d-sim/local/lab.sh", import.meta.url).pathname;
 const STATE = `${LAB}/r43-state.json`;
 const PAUSE_FILE = `${LAB}/claim-pause.json`;
@@ -326,7 +327,7 @@ SC.setup = async () => {
 	await gh("/_sim/run", { repo: REPO, id: 501, status: "in_progress", conclusion: null, head_sha: randomBytes(20).toString("hex"), html_url: "https://github.com/st-lab/r43/actions/runs/501" });
 	S.DEPLOY_SHA = randomBytes(20).toString("hex");
 	await gh("/_sim/compare", { repo: REPO, base: TO_SHA, head: S.DEPLOY_SHA, status: "ahead", files: [{ filename: "backend/src/x.ts" }] });
-	await gh("/_sim/compare", { repo: REPO, base: "6c7704c2bae12da935d7453e56d45023d12f0ef3", head: S.DEPLOY_SHA, status: "ahead", files: [{ filename: "backend/src/x.ts" }] });
+	await gh("/_sim/compare", { repo: REPO, base: FROM_SHA, head: S.DEPLOY_SHA, status: "ahead", files: [{ filename: "backend/src/x.ts" }] });
 	for (const c of ["wait pr 11 checks", "wait pr 12 merged", "wait run 501", `wait deploy ${S.DEPLOY_SHA}`]) {
 		const r = await stCmd(X, c, { conv: S.C.c2 });
 		check(`open wait: st ${c}`, r.code === 0, short(r.text, 160));
@@ -1128,7 +1129,10 @@ SC.R = async () => {
 	await msgDone(h.id, 60_000);
 	await settle(8000);
 	const after2 = conts(T.id).map((x) => `${JSON.parse(x.outcome_json).event}:${x.delivery}`);
-	check("22.08 …the next event (a message of @v ends) resumes it without anyone re-dispatching by hand", after2.length > after.length && after2.slice(after.length).some((x) => x === "E2:delivered"), { after, after2 });
+	// Either «Revisar» itself already resumed the chain (E2 after the interrupted E1, up to the
+	// loop cut of 22.03: E1 + 2×E2 without progress ⇒ the 4th held) or the next event does.
+	const resumed = (xs) => xs.slice(1).some((x) => x === "E2:delivered");
+	check("22.08 …it resumes without anyone re-dispatching by hand (after «Revisar» or the next event)", resumed(after2) && after2.slice(1).every((x) => x === "E2:delivered" || x === "E2:held"), { after, after2 });
 	await patchTask(T.id, { status: "done" });
 };
 
@@ -1446,6 +1450,108 @@ SC.HELD = async () => {
 	const v = await view(T.id);
 	check("1214 a held continuation: continuation {reason: held, heldReason: loop, waitId = the held row}", !!h && v?.continuation?.reason === "held" && v.continuation.heldReason === "loop" && v.continuation.waitId === h.id, { held: h && [h.id, h.held_reason], cont: v?.continuation });
 	await patchTask(T.id, { status: "done" });
+};
+
+// ── UI data for the screen rows (final pass, #7953) ───────────────────────
+// UIP: an expired deploy wait (Pendientes «deploy de … · vencido», #1224): a short TTL
+// only for its declaration, then the normal one.
+SC.UIP = async () => {
+	const base = `ST_BUILD_SHA=${TO_SHA}\nST_CLAIM_PAUSE_FILE=${PAUSE_FILE}\n`;
+	writeFileSync(`${LAB}/env.extra`, `${base}ACP_WAIT_TTL_MS=40000\n`);
+	await restartBackend();
+	const sha = randomBytes(20).toString("hex");
+	await gh("/_sim/compare", { repo: REPO, base: TO_SHA, head: sha, status: "ahead", files: [{ filename: "backend/src/y.ts" }] });
+	const r = await stCmd(Y, `wait deploy ${sha}`, { conv: S.C.c5 });
+	check("UIP deploy wait declared", r.code === 0, short(r.text, 200));
+	const w = await until(async () => q("SELECT id, state, delivery FROM external_waits WHERE kind = 'deploy' AND ref LIKE ?", `%${sha}%`).find((x) => x.state === "expired") ?? null, 150_000, 1000);
+	check("UIP the deploy wait expired", !!w, w);
+	S.UI_DEPLOY = { sha, wait: w?.id, conv: S.C.c5, agent: Y };
+	save();
+	writeFileSync(`${LAB}/env.extra`, base);
+	await restartBackend();
+	await settle();
+};
+// UIPAUSE / UIRESUME: the claim pause with a message queued behind it (Equipo «1 en cola · pausa hasta …»).
+SC.UIRESUME = async () => {
+	pauseCli("resume");
+	const m = S.UI_PAUSE_MSG && (await msgDone(S.UI_PAUSE_MSG, 60_000));
+	check("UIRESUME the queued message ran once", m?.state === "done" && m.attempts === 1, m && { state: m.state, attempts: m.attempts });
+};
+SC.UIPAUSE = async () => {
+	await settle();
+	note("pause", pauseCli("pause"));
+	const m = await send(V, "hola durante la pausa", { conv: S.C.c6 });
+	S.UI_PAUSE_MSG = m.id;
+	save();
+	await sleep(3000);
+	check("UIPAUSE the message waits (pending)", row(m.id)?.state === "pending", row(m.id)?.state);
+};
+// UIREADY: continuity off, an agent with two ready tasks and one more waiting for a dependency
+// («Ahora» «No sigue sola: espera a #N.»).
+SC.UIREADY = async () => {
+	await setMode("off");
+	await settle();
+	const a = await task({ title: `UI lista uno ${P}`, parentId: S.RA, assignee: Z, priority: "high" });
+	const b = await task({ title: `UI lista dos ${P}`, parentId: S.RA, assignee: Z });
+	const c = await task({ title: `UI espera a la uno ${P}`, parentId: S.RA, assignee: Z });
+	const l = await api("POST", `/api/acp/tasks/${c.id}/links`, { version: taskRow(c.id).version, kind: "dep", ref: String(a.id) });
+	await idleAgent(Z);
+	const ag = (await api("GET", "/api/acp/agents")).body.find((x) => x.name === Z);
+	S.UI_READY = { agent: Z, tasks: [a.id, b.id], dep: c.id, on: a.id };
+	save();
+	check("UIREADY /agents readyTasks = 2 for the idle agent, continuity off", l.status === 200 && ag?.readyTasks === 2, { link: l.status, ready: ag?.readyTasks });
+};
+// UICONT: a continuation into a task's TOPIC (the root started from a person's message in c7),
+// kept running 25 s (hold-system) so «Ahora» says who started the run.
+SC.UICONT = async () => {
+	await setMode("active");
+	await idleAgent(X);
+	const om = await send(X, "hola, origen del objetivo UI", { conv: S.C.c7 });
+	await msgDone(om.id, 60_000);
+	const root = await task({ projectId: S.PA, title: `UI objetivo con tema ${P}`, originMessageId: om.id, type: "epic" });
+	check("UICONT the root inherits the message's topic", taskRow(root.id).conversation_id === S.C.c7, taskRow(root.id).conversation_id);
+	const ap = await approve(root.id);
+	const hold = `${stateDir(X)}/test-agent/hold-system`;
+	writeFileSync(hold, "");
+	await idleAgent(X);
+	const t = await task({ title: `UI sigue sola ${P}`, parentId: root.id, assignee: X, priority: "high" });
+	const w = await until(async () => conts(t.id).find((x) => x.delivered_message_id), 60_000);
+	const m = w && (await msgState(w.delivered_message_id, "running", 30_000));
+	S.UI_CONT = { root: root.id, task: t.id, wait: w?.id, msg: w?.delivered_message_id, conv: S.C.c7, hold };
+	save();
+	check("UICONT E1 delivered to the task's topic and running", [200, 201].includes(ap.status) && m?.conversation_id === S.C.c7 && m?.state === "running", { approve: ap.status, conv: m?.conversation_id, state: m?.state });
+};
+// UICONTEND: the run ends; continuity off; two ready tasks for @y (no open waits: Equipo says «2 tareas listas»).
+SC.UICONTEND = async () => {
+	execFileSync("rm", ["-f", S.UI_CONT.hold]);
+	const m = await msgDone(S.UI_CONT.msg, 60_000);
+	check("UICONTEND the continuation run ended", m?.state === "done", m?.state);
+	await setMode("off");
+	await settle();
+	await idleAgent(Y);
+	const a = await task({ title: `UI lista Y uno ${P}`, parentId: S.RA, assignee: Y, priority: "high" });
+	const b = await task({ title: `UI lista Y dos ${P}`, parentId: S.RA, assignee: Y });
+	const ag = (await api("GET", "/api/acp/agents")).body.find((x) => x.name === Y);
+	S.UI_READY_Y = [a.id, b.id];
+	save();
+	note("UICONTEND @y ready", { ready: ag?.readyTasks, waits: ag?.externalWaits?.length });
+};
+// UINEWS: a continuation into a read topic is no news (#1213 backend: UNSEEN_OTHERS).
+SC.UINEWS = async () => {
+	const c = S.UI_CONT;
+	await setMode("active");
+	await idleAgent(X);
+	await settle();
+	const unread = async () => (await api("GET", `/api/acp/projects/${S.PA}/conversations`)).body.find((x) => x.id === c.conv)?.unread;
+	const rd = await api("POST", "/api/acp/conversations/read", { ids: [c.conv] });
+	const u0 = await unread();
+	const t = await task({ title: `UI no es novedad ${P}`, parentId: c.root, assignee: X });
+	const w = await until(async () => conts(t.id).find((x) => x.delivered_message_id), 60_000);
+	const m = w && (await msgDone(w.delivered_message_id, 60_000));
+	const u1 = await unread();
+	check("UINEWS a continuation delivered and answered in a read topic: unread stays 0", rd.status < 300 && u0 === 0 && m?.conversation_id === c.conv && u1 === 0, { read: rd.status, u0, conv: m?.conversation_id, state: m?.state, u1 });
+	await setMode("off");
+	await settle();
 };
 
 // ── main ──────────────────────────────────────────────────────────────────
