@@ -406,6 +406,32 @@ describe("5C: delivery, held results and the delivered note", () => {
 			"El deploy de a1b2c3d no llegó en 24 h: ningún deployment exitoso de ese commit (o uno posterior) en «production». Se le avisó a @developer.",
 		);
 	});
+	it("Pendientes: a held continuation says why it was not asked (#526, §4.5)", () => {
+		const cont = (heldReason: ExternalWait["heldReason"]) =>
+			wait(3, {
+				kind: "continuation",
+				ref: "22",
+				state: "met",
+				delivery: "held",
+				heldReason,
+				taskId: 22,
+			});
+		expect(pendingText(cont("loop"))).toBe(
+			"No se le pidió a @developer: 3 continuaciones de #22 sin avances.",
+		);
+		expect(pendingText(cont("agent-daily-cap"), 20)).toBe(
+			"No se le pidió a @developer: llegó al tope de 20 continuaciones en las últimas 24\u00a0h.",
+		);
+		// Until the project's page is read, the sentence goes without the number.
+		expect(pendingText(cont("agent-daily-cap"))).toBe(
+			"No se le pidió a @developer: llegó al tope de continuaciones en las últimas 24\u00a0h.",
+		);
+		expect(pendingText(cont("task-budget"))).toBe(
+			"No se le entregó a @developer: la tarea #22 no tiene presupuesto.",
+		);
+		expect(pendingAction(cont("loop"))).toBe("task");
+		expect(pendingAction(cont("agent-daily-cap"))).toBe("task");
+	});
 	it("deliveredWait: only from system's structured field; malformed is null; only https links", () => {
 		const json = JSON.stringify({
 			id: 7,

@@ -559,7 +559,7 @@ test.describe("visual", () => {
 		await shot(page, "wait-note-open");
 	});
 
-	test("5C: Pendientes › «Resultados retenidos»", async ({ app, backend, page }) => {
+	test("5C: Pendientes › «Retenidos»", async ({ app, backend, page }) => {
 		withDeliveries(backend);
 		// The project cannot be read either: its row too.
 		const a = backend.automation.get(PROJECT_IDS.hz)!;

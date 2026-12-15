@@ -1596,6 +1596,18 @@ export class MockBackend {
 				heldReason: "loop",
 				closedAt: iso(1700),
 			}),
+			// @qa reached its cap of the last 24 h: the review of #23 was not asked (§4.5).
+			base({
+				id: 64,
+				kind: "continuation",
+				ref: "23",
+				agent: "qa",
+				taskId: 23,
+				result: { ...cont(23, "review", null, "E3"), version: 2 },
+				delivery: "held",
+				heldReason: "agent-daily-cap",
+				closedAt: iso(1750),
+			}),
 		);
 		// Equipo and «Ahora» (§4.2, §4.3): @dev has 2 ready tasks; #21's continuation was
 		// held (no progress, unseen); #22 is next.

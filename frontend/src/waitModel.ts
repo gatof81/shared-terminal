@@ -343,6 +343,8 @@ export function heldReasonText(w: ExternalWait): string {
 			return "esta conversación ya usó su tope de pedidos entre agentes";
 		case "loop":
 			return `3 resultados fallidos seguidos para ${task}: el cuarto no se le entregó a ${who}`;
+		case "agent-daily-cap":
+			return `${who} llegó a su tope de continuaciones de las últimas 24\u00a0h`;
 		case "no-recipient":
 			switch (w.heldDetail) {
 				case "work-inactive":
@@ -365,8 +367,16 @@ export function heldReasonText(w: ExternalWait): string {
 	}
 }
 
-/** Pendientes' sentence for a held result or an expired deploy. */
-export function pendingText(w: ExternalWait): string {
+/** Pendientes' sentence for a held result, a held continuation or an expired deploy. */
+export function pendingText(w: ExternalWait, cap: number | null = null): string {
+	// A continuation that was not asked (#526, ux-detalle §4.5 and @designer's 24 h adenda).
+	if (w.kind === "continuation") {
+		const who = w.agent ? `@${w.agent}` : "el agente";
+		if (w.heldReason === "loop")
+			return `No se le pidió a ${who}: 3 continuaciones de #${w.ref} sin avances.`;
+		if (w.heldReason === "agent-daily-cap")
+			return `No se le pidió a ${who}: llegó al tope de ${cap !== null ? `${cap} ` : ""}continuaciones en las últimas 24\u00a0h.`;
+	}
 	if (w.kind === "deploy" && w.state === "expired") {
 		const res = w.result as { running?: unknown; environment?: unknown } | null;
 		const runs =

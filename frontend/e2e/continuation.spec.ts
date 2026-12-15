@@ -91,3 +91,36 @@ test.describe("Equipo and «Ahora» (§4.2, §4.3)", () => {
 		await expect(now).toContainText("siguió solo: terminó lo anterior y es su próxima tarea lista");
 	});
 });
+
+test.describe("Pendientes: a held continuation (§4.5)", () => {
+	test("«Retenidos» with what, why and the way out; «Tarea ›» and «Dar por vista», no «pedírselo igual»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withContinuity(backend);
+		await app.login("alice", `#/projects/${HZ}`);
+		await page.locator("#inbox-btn").click();
+		const box = page.getByRole("dialog");
+		await expect(box.getByRole("heading", { name: /^Retenidos · \d+/ })).toBeVisible();
+		const loop = box.locator(".acp-ib-item.is-held", { hasText: "seguir con #21" });
+		await expect(loop).toContainText("No se le pidió a @dev: 3 continuaciones de #21 sin avances.");
+		await expect(loop).toContainText(
+			"Mirá la tarea antes de pedirle que siga: tres veces no avanzó.",
+		);
+		await expect(loop.getByRole("button")).toHaveText(["Tarea ›", "Dar por vista"]);
+		// The cap's number comes from the project's page, read on demand.
+		const cap = box.locator(".acp-ib-item.is-held", { hasText: "revisar #23" });
+		await expect(cap).toContainText(
+			"No se le pidió a @qa: llegó al tope de 20 continuaciones en las últimas 24 h.",
+		);
+		await expect(cap).toContainText(
+			"Se vuelven a pedir solas cuando @qa quede debajo del tope. Si es urgente, escribile en la tarea.",
+		);
+		await cap.getByRole("button", { name: "Dar por vista" }).click();
+		await expect(cap).toHaveCount(0);
+		expect(backend.automationWrites).toContainEqual({ review: 64 });
+		await loop.getByRole("button", { name: "Abrir la tarea #21" }).click();
+		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
+	});
+});

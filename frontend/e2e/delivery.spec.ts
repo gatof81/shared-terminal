@@ -1,5 +1,5 @@
 // Stage 5C (#1019 UX spec, Parte B): «Activa» and the server-wide stop in
-// Ajustes, «Resultados retenidos» in Pendientes, the delivered result in the
+// Ajustes, «Retenidos» in Pendientes, the delivered result in the
 // topic (the system's voice, from `wait_json` only) and «Ver en el tema ›».
 
 import { expect, test } from "./fixtures.js";
@@ -93,7 +93,7 @@ test.describe("5C: delivery", () => {
 		expect(backend.automationWrites).toContainEqual({ stop: "resume" });
 	});
 
-	test("Pendientes: «Resultados retenidos» says why, and «Dar por vista» waits for the answer", async ({
+	test("Pendientes: «Retenidos» says why, and «Dar por vista» waits for the answer", async ({
 		app,
 		backend,
 		page,
@@ -102,7 +102,7 @@ test.describe("5C: delivery", () => {
 		await app.login("alice", `#/projects/${HZ}`);
 		await page.locator("#inbox-btn").click();
 		const box = page.getByRole("dialog");
-		await expect(box.getByRole("heading", { name: /Resultados retenidos · 3/ })).toBeVisible();
+		await expect(box.getByRole("heading", { name: /Retenidos · 3/ })).toBeVisible();
 		const budget = box.locator(".acp-ib-item.is-held", { hasText: "checks del PR #416" });
 		await expect(budget).toContainText(
 			"No se le entregó a @dev: la tarea #21 no tiene presupuesto.",
