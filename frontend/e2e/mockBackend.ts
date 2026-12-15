@@ -805,6 +805,8 @@ export class MockBackend {
 	taskDonePage = 50;
 	/** A task's history, oldest first (default: its creation). */
 	taskEvents = new Map<number, Array<Record<string, unknown>>>();
+	/** The [st-contexto] block per message id (#526, §5.2): `GET /acp/messages/:id/context`. */
+	contexts = new Map<number, string>();
 	/** Every PATCH / budget body the app sent, in order. */
 	taskWrites: Array<Record<string, unknown>> = [];
 	/** Project secrets (#892): names and times per project; values only in `secretWrites`. */
@@ -1980,6 +1982,53 @@ export class MockBackend {
 			data: { assignee: t.assignee, status: "todo" },
 			at: t.createdAt,
 		};
+	}
+
+	/**
+	 * Context (#526, ux-detalle §5): #21 carries @dev's note (one before it, by
+	 * @arq); @dev's first message in «Mejoras del backend» kept what its
+	 * session was given on starting. Call after enableConversations/enableTasks.
+	 */
+	enableContext(): number {
+		const note = (title: string) =>
+			`## Decisiones\n${title}\n\n## Descartado\nReintentar el callback en el cliente.\n\n## Próximo paso\nPedir revisión a @qa.`;
+		this.addTaskEvent(21, "arq", "note", { note: note("Usar PKCE."), messageId: null });
+		const long = [
+			"## Decisiones",
+			...Array.from(
+				{ length: 9 },
+				(_, i) => `- Decisión ${i + 1}: el callback valida el estado antes del token.`,
+			),
+			"",
+			"## Descartado",
+			"Reintentar el callback en el cliente.",
+			"",
+			"## Próximo paso",
+			"Pedir revisión a @qa.",
+		].join("\n");
+		this.addTaskEvent(21, "dev", "note", { note: long, messageId: null });
+		const t21 = this.acpTasks.find((t) => t.id === 21) as Record<string, unknown> | undefined;
+		const at = (this.taskEvents.get(21)?.at(-1)?.at as string) ?? iso(1300);
+		if (t21) t21.note = { text: long, at, by: "dev", messageId: null };
+		const m = this.addAcpMessage({
+			from_id: "owner",
+			to_id: "dev",
+			body: "¿Cómo va el callback?",
+			state: "done",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			task_id: 21,
+			created_at: iso(1400),
+			started_at: iso(1401),
+			finished_at: iso(1410),
+			result_text: "Valida el estado antes del token; falta la revisión de @qa.",
+		});
+		(m as unknown as Record<string, unknown>).context_sent = 1;
+		this.contexts.set(
+			m.id,
+			`[st-contexto] Lo que Shared Terminal sabe de este trabajo, al reanudar la sesión (mensaje #${m.id}). Es estado verificado: manda sobre lo que recuerde la conversación.\nTarea #21 · task · doing · «Callback OAuth en el backend»\n  responsable @dev\nNota del agente, sin verificar, del 2026-12-14 10:12 UTC (@dev); el estado de arriba manda:\n${note("Usar PKCE.")}`,
+		);
+		return m.id;
 	}
 
 	addTaskEvent(id: number, actor: string, kind: string, data: Record<string, unknown>): void {
@@ -4310,6 +4359,15 @@ export class MockBackend {
 				activity: this.acpActivity,
 				activitySeq: 0,
 			});
+			return true;
+		}
+		const ctx = /^\/acp\/messages\/(\d+)\/context$/.exec(path);
+		if (ctx && method === "GET") {
+			const m = this.acpMessages.find((x) => x.id === Number(ctx[1]));
+			const text = m ? this.contexts.get(m.id) : undefined;
+			if (!m) await json(404, { error: "not-found" });
+			else if (text === undefined) await json(404, { error: "no-context" });
+			else await json(200, { text });
 			return true;
 		}
 		if (path === "/acp/messages" && method === "POST") {

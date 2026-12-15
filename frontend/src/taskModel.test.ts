@@ -24,12 +24,15 @@ import {
 	childrenOf,
 	countText,
 	declaredBy,
+	earlierNotes,
 	epicIds,
 	eventText,
 	flags,
 	joined,
 	lanes,
 	newest,
+	noteTitle,
+	noteWhen,
 	pathOf,
 	progress,
 	progressText,
@@ -864,5 +867,38 @@ describe("hierarchy (Etapa 5E, #1022)", () => {
 		expect(said(ev("owner", "archived", {}), "epic")).toBe("Vos archivaste la épica");
 		expect(typeNoun("bug")).toBe("el bug");
 		expect(TYPE.story).toBe("Historia");
+	});
+});
+
+describe("the agent's note (#526, ux-detalle §5.1)", () => {
+	const ev = (actor: string, at: string, note: unknown, kind = "note") => ({
+		id: 1,
+		actor,
+		kind,
+		data: { note, messageId: null },
+		at,
+	});
+	it("who wrote it, and whether it is still theirs", () => {
+		expect(noteTitle({ by: "dev" }, "dev")).toBe("Nota de @dev");
+		expect(noteTitle({ by: "arq" }, "dev")).toBe("Nota de @arq (responsable anterior)");
+		expect(noteTitle({ by: "dev" }, null)).toBe("Nota de @dev");
+		expect(noteTitle({ by: null }, "dev")).toBe("Nota del agente");
+	});
+	it("always «sin verificar», with its date when there is one", () => {
+		expect(noteWhen(null)).toBe("sin verificar");
+		expect(noteWhen("2026-12-14T10:12:00")).toBe("sin verificar · 14 dic 10:12");
+	});
+	it("the ones before: from the history, newest first, without the one in force", () => {
+		const events = [
+			ev("arq", "2026-12-12T09:00:00Z", "uno"),
+			ev("dev", "2026-12-14T10:12:00Z", "vigente"),
+			ev("dev", "2026-12-13T08:00:00Z", "dos"),
+			ev("dev", "2026-12-13T09:00:00Z", null),
+			ev("dev", "2026-12-13T09:30:00Z", "x", "updated"),
+		];
+		expect(earlierNotes(events, { at: "2026-12-14T10:12:00Z" }).map((n) => n.text)).toEqual([
+			"dos",
+			"uno",
+		]);
 	});
 });

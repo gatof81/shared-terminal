@@ -25,6 +25,7 @@ import type {
 	TaskType,
 } from "./api.js";
 import { continuationOf, continuationWhy, startedByText } from "./continuationModel.js";
+import { libraryDate } from "./format.js";
 import { cardWaitText, waitWhat } from "./waitModel.js";
 
 export const STATUS: Record<TaskStatus, string> = {
@@ -886,6 +887,8 @@ export function eventText(
 				text: `Shared Terminal ${verb} a ${to} seguir${c ? `: ${continuationWhy(c)}` : ""}${observing ? " (observando)" : ""}`,
 			};
 		}
+		case "note":
+			return { who: at(e.actor), text: "dejó una nota" };
 		case "budget-exhausted":
 			return {
 				who: null,
@@ -977,4 +980,31 @@ export function topicGoal(b: Board, conversationId: string): AcpTask | null {
 /** The direct children of `id`, as far as they are read. */
 export function childrenOf(b: Board, id: number): AcpTask[] {
 	return [...b.tasks.values()].filter((t) => t.parentId === id).sort(byPlace);
+}
+
+// ── The agent's note (#526, ux-detalle §5.1) ────────────────────────────
+
+type TaskNote = NonNullable<AcpTask["note"]>;
+
+/** «Nota de @dev», or «(responsable anterior)» when someone else has the task now. */
+export function noteTitle(note: Pick<TaskNote, "by">, assignee: string | null): string {
+	if (!note.by) return "Nota del agente";
+	return `Nota de @${note.by}${assignee !== null && note.by !== assignee ? " (responsable anterior)" : ""}`;
+}
+
+/** «sin verificar · 14 dic 10:12»: a model wrote it, the state above rules. */
+export function noteWhen(at: string | null): string {
+	const d = at ? libraryDate(at) : "";
+	return d ? `sin verificar · ${d}` : "sin verificar";
+}
+
+/** The notes before the one in force, newest first, from the task's history (`note` events). */
+export function earlierNotes(
+	events: readonly TaskEvent[],
+	current: Pick<TaskNote, "at"> | null,
+): Array<{ by: string; at: string; text: string }> {
+	return events
+		.filter((e) => e.kind === "note" && typeof e.data?.note === "string" && e.at !== current?.at)
+		.map((e) => ({ by: e.actor, at: e.at, text: e.data?.note as string }))
+		.sort((a, b) => (a.at < b.at ? 1 : -1));
 }

@@ -2840,6 +2840,11 @@ export async function acpSetAutomation(
 	});
 }
 
+/** The [st-contexto] block a message's session was given (#526, §5.2); 404 `no-context`. */
+export async function acpMessageContext(id: number): Promise<{ text: string }> {
+	return acpJson(`/messages/${id}/context`);
+}
+
 /** «Dar por vista» on a held result or an expired deploy. 409 `wait-not-held`. */
 export async function acpReviewWait(id: number): Promise<ExternalWait> {
 	return acpJson(`/waits/${id}/review`, { method: "POST" });

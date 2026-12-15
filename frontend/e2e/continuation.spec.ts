@@ -124,3 +124,68 @@ test.describe("Pendientes: a held continuation (§4.5)", () => {
 		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
 	});
 });
+
+test.describe("Contexto (§5)", () => {
+	test("the agent's note in the task: unverified, with its date, folded past 8 lines; the ones before at the foot", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withContinuity(backend);
+		backend.enableContext();
+		await app.login("alice", `#/projects/${HZ}/tasks/21`);
+		const note = page.locator(".tb-note");
+		await expect(note.locator(".tb-sec-h")).toContainText(
+			/Nota de @dev\s+sin verificar · \d+ \w+ \d\d:\d\d/,
+		);
+		const more = note.getByRole("button", { name: "Ver la nota entera ▾" });
+		await expect(more).toBeVisible();
+		await expect(note.getByText("Pedir revisión a @qa.").first()).not.toBeInViewport();
+		await more.click();
+		await expect(note.getByRole("button", { name: "Ocultar la nota ▴" })).toHaveAttribute(
+			"aria-expanded",
+			"true",
+		);
+		const old = note.locator(".tb-note-old");
+		await expect(old.locator("summary").first()).toHaveText("Notas anteriores (1)");
+		await old.locator("summary").first().click();
+		await expect(old.locator(".tb-note-one summary")).toContainText("@arq · ");
+		// Its place: after «Descripción»'s neighbours and before «Enlaces»; the history says it.
+		await expect(page.locator(".tb-history")).toContainText("@dev dejó una nota");
+		// A task without a note has no section.
+		await page.goto(`/#/projects/${HZ}/tasks/23`);
+		await expect(page.locator(".tb-now")).toBeVisible();
+		await expect(page.locator(".tb-note")).toHaveCount(0);
+	});
+
+	test("«Contexto que recibió @dev…» in the message's ⋯, only where it was kept; read on demand; Copiar", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withContinuity(backend);
+		const id = backend.enableContext();
+		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		const row = page.locator(`article[data-ids~="${id}"]`, { hasText: "Valida el estado" });
+		await row.hover();
+		await row.getByRole("button", { name: "Acciones del mensaje" }).click();
+		await page.getByRole("menuitem", { name: "Contexto que recibió @dev…" }).click();
+		const dlg = page.getByRole("dialog", { name: "Contexto que recibió @dev" });
+		await expect(dlg).toContainText("Tarea #21 · task · doing");
+		// Literal, as it went (no Markdown: the contract keeps it as text).
+		await expect(dlg.locator(".acp-ctx-text")).toContainText("## Decisiones");
+		const help = dlg.getByText(
+			"Esto es lo que Shared Terminal le agregó al mensaje; el resto de su contexto es la conversación.",
+		);
+		await expect(help).toBeVisible();
+		// The help ends above the actions, never under them (MOB-8 on a phone).
+		await help.scrollIntoViewIfNeeded();
+		const helpBox = (await help.boundingBox())!;
+		const copyBox = (await dlg.getByRole("button", { name: "Copiar" }).boundingBox())!;
+		expect(helpBox.y + helpBox.height).toBeLessThanOrEqual(copyBox.y);
+		await dlg.getByRole("button", { name: "Copiar" }).click();
+		await expect(page.getByText("Contexto copiado.")).toBeVisible();
+		await dlg.getByRole("button", { name: "Cerrar" }).last().click();
+		await expect(dlg).toHaveCount(0);
+	});
+});
