@@ -172,9 +172,8 @@ test.describe("Contexto (§5)", () => {
 		await page.getByRole("menuitem", { name: "Contexto que recibió @dev…" }).click();
 		const dlg = page.getByRole("dialog", { name: "Contexto que recibió @dev" });
 		await expect(dlg).toContainText("Tarea #21 · task · doing");
-		// Markdown, not the raw «## …» (§5.2).
-		await expect(dlg.getByRole("heading", { name: "Decisiones" })).toBeVisible();
-		await expect(dlg).not.toContainText("## Decisiones");
+		// Literal, as it went (no Markdown: the contract keeps it as text).
+		await expect(dlg.locator(".acp-ctx-text")).toContainText("## Decisiones");
 		const help = dlg.getByText(
 			"Esto es lo que Shared Terminal le agregó al mensaje; el resto de su contexto es la conversación.",
 		);
