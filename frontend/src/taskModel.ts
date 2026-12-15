@@ -24,7 +24,7 @@ import type {
 	TaskStatus,
 	TaskType,
 } from "./api.js";
-import { continuationOf, continuationWhy } from "./continuationModel.js";
+import { continuationOf, continuationWhy, startedByText } from "./continuationModel.js";
 import { cardWaitText, waitWhat } from "./waitModel.js";
 
 export const STATUS: Record<TaskStatus, string> = {
@@ -555,7 +555,9 @@ function lineText(a: TaskActivity, ctx: LineContext): string {
 		case "running": {
 			const topic = a.conversationId ? ctx.titleOf(a.conversationId) : null;
 			const since = when(a.since, ctx.now);
-			return `@${a.agent} trabajando${topic ? ` en «${topic}»` : ""}${since ? ` desde ${since}` : ""}`;
+			// Started by a continuation (§4.3 a): «· siguió solo: se cerró #21».
+			const by = startedByText(a.startedBy);
+			return `@${a.agent} trabajando${topic ? ` en «${topic}»` : ""}${since ? ` desde ${since}` : ""}${by ? ` · ${by}` : ""}`;
 		}
 		case "queued":
 			return ctx.waitOf(a);

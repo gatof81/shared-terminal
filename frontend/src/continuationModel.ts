@@ -177,3 +177,104 @@ export function deliveredContinuation(m: {
 		return null;
 	}
 }
+
+// ── Equipo and «Ahora» (§4.2, §4.3) ─────────────────────────────────────────
+
+/** «1 tarea lista», «3 tareas listas»; null when none (§4.2: a suffix of «disponible»). */
+export function readyText(n: number | undefined): string | null {
+	if (!n || n <= 0) return null;
+	return n === 1 ? "1 tarea lista" : `${n} tareas listas`;
+}
+
+/** A held continuation's short why, the record's words (§4.3 b, adenda of @designer). */
+export function heldShort(heldReason: string | null | undefined): string | null {
+	switch (heldReason) {
+		case "loop":
+			return "sin avances";
+		case "agent-daily-cap":
+			return "tope de 24 h";
+		case "task-budget":
+		case "goal-budget":
+			return "sin presupuesto";
+		default:
+			return null;
+	}
+}
+
+/** What a run started by a continuation adds to its line in «Ahora» (§4.3 a). */
+export function startedByText(
+	s:
+		| { kind: "continuation"; event: string | null; reasonCode: string | null; ref: string | null }
+		| { kind: "request"; from: string }
+		| undefined,
+): string | null {
+	if (s?.kind !== "continuation") return null;
+	const c = continuationOf({ ...s, taskId: 1 });
+	return c ? `siguió solo: ${continuationWhy(c)}` : null;
+}
+
+/**
+ * «Ahora» when nothing runs (§4.3 b): the line of the backend's reason code —
+ * the same rule the delivery uses. `pendientes`: the line ends in «Pendientes ›».
+ * null: the code has no line of its own (a container, not open, in progress).
+ */
+export function nowReasonText(
+	c: { reason: string; detail: number | null; heldReason?: string | null },
+	ctx: {
+		assignee: string | null;
+		titleOf: (taskId: number) => string | null;
+		waitText: string | null;
+	},
+): { text: string; pendientes: boolean } | null {
+	const who = ctx.assignee ? `@${ctx.assignee}` : "el responsable";
+	const t = (text: string) => ({ text, pendientes: false });
+	switch (c.reason) {
+		case "no-scope": {
+			const root = c.detail !== null ? ctx.titleOf(c.detail) : null;
+			return t(
+				root
+					? `No sigue sola: falta que apruebes el alcance de «${root}».`
+					: "No sigue sola: falta que apruebes su alcance.",
+			);
+		}
+		case "no-assignee":
+			return t("No sigue sola: no tiene responsable.");
+		case "blocked":
+			return t("No sigue sola mientras esté bloqueada.");
+		case "dependency":
+			return t(
+				c.detail !== null
+					? `No sigue sola: espera a #${c.detail}.`
+					: "No sigue sola: espera a otra tarea.",
+			);
+		case "budget":
+			return t("No sigue sola: no tiene presupuesto.");
+		case "question":
+			return t("No sigue sola mientras espere tu respuesta.");
+		case "external-wait":
+			return t(`No sigue sola mientras espere ${ctx.waitText ?? "algo externo"}.`);
+		case "interrupted":
+			return t("No sigue sola hasta que revises la ejecución interrumpida.");
+		case "held": {
+			const why = heldShort(c.heldReason);
+			return {
+				text: `No sigue sola hasta que des por vista su continuación retenida${why ? ` (${why})` : ""}`,
+				pendientes: true,
+			};
+		}
+		case "assignee-busy":
+			return t(`${who} la retoma cuando termine lo que tiene en curso.`);
+		case "off":
+			return t(
+				`Nadie está trabajando en ella. La continuidad está apagada en este proyecto: ${who} la empieza cuando se lo pidan.`,
+			);
+		case "observe":
+			return t(
+				`Nadie está trabajando en ella. La continuidad está observando: registra que se la habría pedido a ${who}, sin pedírsela.`,
+			);
+		case "ready":
+			return t(`Shared Terminal está por pedírsela a ${who}.`);
+		default:
+			return null;
+	}
+}

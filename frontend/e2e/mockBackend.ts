@@ -1560,6 +1560,29 @@ export class MockBackend {
 				closedAt: iso(1700),
 			}),
 		);
+		// Equipo and «Ahora» (§4.2, §4.3): @dev has 2 ready tasks; #21's continuation was
+		// held (no progress, unseen); #22 is next.
+		const dev = this.acpAgents.find((a) => a.name === "dev") as Record<string, unknown> | undefined;
+		if (dev) dev.readyTasks = 2;
+		const task = (id: number) => this.acpTasks.find((t) => t.id === id);
+		// #21 runs because Shared Terminal asked (§4.3 a): its line says so.
+		for (const a of task(21)?.activity ?? [])
+			if (a.kind === "running")
+				a.startedBy = { kind: "continuation", event: "E2", reasonCode: "next", ref: "180" };
+		// #31 (@dev, nothing running here): its continuation held for no progress, not seen yet.
+		const t31 = task(31);
+		if (t31) {
+			t31.activity = [];
+			(t31 as Record<string, unknown>).continuation = {
+				reason: "held",
+				detail: null,
+				heldReason: "loop",
+				waitId: 63,
+			};
+		}
+		// #23 (@qa) waits for #21.
+		const t23 = task(23) as Record<string, unknown> | undefined;
+		if (t23) t23.continuation = { reason: "dependency", detail: 21 };
 		// The delivered one (#61) in the topic, as the backend writes it (§4.1): Shared Terminal's note.
 		const w61 = this.waits.find((w) => w.id === 61);
 		if (w61 && this.acpMessages)

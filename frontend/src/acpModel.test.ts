@@ -406,6 +406,14 @@ describe("teamState (the seven words)", () => {
 		expect(label(q("global-full"))).toBe("1 en cola · espera lugar");
 		expect(label(q("claims-paused"))).toBe("1 en cola · pausa por deploy");
 		expect(label(q("starting"))).toBe("1 en cola");
+		// #526 (§4.2): ready tasks are a suffix of «disponible», with a short form for the rail.
+		expect(
+			teamState({ readyTasks: 2 }, { titleOf: () => null, here: null, interrupted: false }),
+		).toEqual({
+			label: "disponible · 2 tareas listas",
+			tone: "ok",
+			short: "2 tareas listas",
+		});
 		expect(label({ questions: [{ id: 1, messageId: 2, conversationId: "c9" }] })).toBe(
 			"espera tu decisión",
 		);

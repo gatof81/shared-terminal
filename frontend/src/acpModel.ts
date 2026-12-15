@@ -3,6 +3,7 @@
 // status words. No DOM, no network: unit-tested in acpModel.test.ts.
 
 import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
+import { readyText } from "./continuationModel.js";
 import { agentWaitShort, agentWaitText } from "./waitModel.js";
 
 /** The models offered for an ACP agent; the first is the default. */
@@ -188,7 +189,10 @@ export function agentStatus(a: AgentStatusInput, now: number, authRequired = fal
 			label: a.runnerSeenAt ? `runner sin señal${queued}` : `runner sin conectar${queued}`,
 			tone: "off",
 		};
-	return { label: a.pending ? `${a.pending} en cola` : "disponible", tone: "ok" };
+	if (a.pending) return { label: `${a.pending} en cola`, tone: "ok" };
+	// §4.2: a suffix of the word, never a new one — counted with continuity off too.
+	const ready = readyText(a.readyTasks);
+	return { label: ready ? `disponible · ${ready}` : "disponible", tone: "ok" };
 }
 
 /**
@@ -248,7 +252,8 @@ export function sidebarAgentStatus(
 					? "trabajando"
 					: st.tone === "off"
 						? "sin señal"
-						: "disponible";
+						: // The rail is narrow: «2 tareas listas» is the short form (§4.2).
+							(readyText(st.label.startsWith("disponible") ? a.readyTasks : 0) ?? "disponible");
 	return { ...st, word, asks: st.tone === "warn" };
 }
 
@@ -421,6 +426,7 @@ export function teamState(
 		| "waitingInput"
 		| "heldBy"
 		| "externalWaits"
+		| "readyTasks"
 	>,
 	ctx: {
 		here: string | null;
@@ -484,7 +490,10 @@ export function teamState(
 						: "";
 		return { label: `${queued} en cola${why}`, tone: "busy" };
 	}
-	return { label: "disponible", tone: "ok" };
+	const ready = readyText(a.readyTasks);
+	return ready
+		? { label: `disponible · ${ready}`, tone: "ok", short: ready }
+		: { label: "disponible", tone: "ok" };
 }
 
 /** Where a run is: a work, or a topic's (the Archive's) main checkout. */
