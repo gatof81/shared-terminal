@@ -174,11 +174,14 @@ export type OutcomeOf = Pick<
 export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | null {
 	switch (w.outcome) {
 		case "success":
-			if (w.kind === "task-deps") return "terminaron";
+			// Closed or removed (#506): what holds in both is that none is left open.
+			if (w.kind === "task-deps") return "sin dependencias abiertas";
 			return w.kind === "pr-merged"
 				? "mergeado"
 				: w.kind === "deploy"
-					? "deploy en curso"
+					? // Met: a successful deployment of that commit (or a later one) exists —
+						// it already runs, it is not still deploying (#503).
+						"ya corre"
 					: passedText(w);
 		case "failure":
 			return w.kind === "run"
