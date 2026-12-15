@@ -1558,7 +1558,7 @@ addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: 
   what is already in the repo; it informs, never authorises.
 - **The source, resolved (#527, detail only).** `show()` reads each kind once by primary key,
   filtered by owner and by the entry's project, never in the list. A task: `label` «#22 ‹title›». A
-  message: `label` «Mensaje de @x en «‹topic›»» (or «Mensaje tuyo»), `at` and `conversationId` — never
+  message: `label` «Mensaje de @x en «‹topic›»» (or «Mensaje tuyo»; from `system`, «Aviso de Shared Terminal»), `at` and `conversationId` — never
   its text; deleted, or not the caller's (an agent: only a message to or from it), it is `gone` with no
   label, the same answer either way. A PR or a file: `url` on the project's repo (`/pull/N`,
   `/blob/HEAD/<path>` with each segment escaped); without a repo, or for a global entry, `url` null and

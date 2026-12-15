@@ -18,6 +18,7 @@ import type {
 	AcpQuestion,
 	AcpTask,
 	ExternalWait,
+	KnowledgeEntry,
 	ProjectAccess,
 	ProjectAutomation,
 } from "./api.js";
@@ -46,6 +47,12 @@ export type AcpLiveEvent =
 	| { type: "task"; task: AcpTask }
 	/** The person saved a message, or unsaved it (#147). */
 	| { type: "saved"; messageId: number; saved: boolean }
+	/** Knowledge (#523): an entry written (its list view), or purged. */
+	| {
+			type: "knowledge";
+			knowledge?: KnowledgeEntry;
+			purged?: { id: number; projectId: string | null };
+	  }
 	/** Stage 5B: a wait changed (declared, read, met, expired, cancelled). */
 	| { type: "wait"; projectId: string; wait: ExternalWait }
 	/** Stage 5B: a project's mode, repo or read state changed. */
@@ -139,6 +146,7 @@ function connect(): void {
 			ev.type === "task" ||
 			ev.type === "deleted" ||
 			ev.type === "saved" ||
+			ev.type === "knowledge" ||
 			ev.type === "wait" ||
 			ev.type === "automation" ||
 			ev.type === "automation-access" ||
