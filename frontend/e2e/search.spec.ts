@@ -323,7 +323,7 @@ test.describe("saved messages", () => {
 		const first = page.locator(`${THREAD} > .acp-post`).first();
 		await first.hover();
 		await first.getByRole("button", { name: "Acciones del mensaje" }).click();
-		await page.getByRole("menuitem", { name: "Guardar" }).click();
+		await page.getByRole("menuitem", { name: "Guardar", exact: true }).click();
 		await expect(first.getByRole("img", { name: "Guardado" })).toBeVisible();
 		expect(backend.savedMessages.size).toBe(1);
 
