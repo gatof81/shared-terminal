@@ -84,3 +84,369 @@
 .kn-foot:empty {
   display: none;
 }
+
+/* The header: «Entrada nueva» on a wide screen, «Nueva» on a phone (its
+   accessible name stays «Entrada nueva»); a detail's actions in its place. */
+.kn-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: none;
+}
+.kn-new-short {
+  display: none;
+}
+.kn-head.is-detail .ps-back {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  font-size: var(--fs-title);
+}
+.kn-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.kn-filters {
+  margin-bottom: var(--s-3);
+}
+.kn-show-old {
+  margin: var(--s-3) 0;
+}
+.kn-title .sr-hit {
+  font-weight: 700;
+}
+
+/* ── The detail (§1.3): the task detail's shape, in the reading column. */
+.kn-d-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+}
+.kn-d-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.kn-d-title-skel {
+  height: 2.25rem;
+}
+.kn-d-ref {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-d-state {
+  margin: var(--s-1) 0 0;
+}
+.kn-d-offer {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.kn-d-verify-err {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-s);
+  color: var(--c-warn);
+}
+.kn-d-sec {
+  padding-top: 1.25rem;
+}
+.kn-d-sec .chat-md {
+  font-size: var(--fs-base);
+  line-height: var(--lh-read);
+}
+.kn-d-external {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-d-external svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--c-warn);
+}
+.kn-d-fields {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: var(--s-2) var(--s-3);
+  margin: 0;
+  font-size: var(--fs-s);
+}
+.kn-d-fields dt {
+  color: var(--c-muted);
+}
+.kn-d-fields dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A detail's actions in the column (a phone: the header has no room). */
+.kn-d-actions {
+  display: none;
+}
+.kn-d-path {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.kn-muted {
+  color: var(--c-muted);
+}
+.kn-d-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  font-size: var(--fs-s);
+}
+.kn-d-history li {
+  display: flex;
+  gap: var(--s-3);
+}
+.kn-d-when {
+  flex: none;
+  min-width: 3.5rem;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── The form (§1.4, CMP-25): a card of 40rem; a full-screen sheet at ≤ 600 px. */
+.kf .kf-card {
+  width: 40rem;
+  max-width: calc(100vw - 2rem);
+}
+.kf-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.kf-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-bottom: 0.75rem;
+}
+.kf-field[hidden] {
+  display: none;
+}
+.kf-field input,
+.kf-field select,
+.kf-field textarea {
+  font-size: var(--fs-base);
+}
+.modal-field textarea.kf-text {
+  font-family: var(--font-ui);
+  line-height: 1.45;
+  min-height: calc(4 * 1.45em + 1rem);
+  max-height: calc(var(--app-vh, 100dvh) * 0.4);
+  resize: vertical;
+}
+.kf-source-ref.is-mono {
+  font-family: var(--font-mono);
+}
+.kf-tip,
+.kf-count,
+.kf-line,
+.kf-foot-line {
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kf-line,
+.kf-foot-line {
+  margin: 0;
+}
+.kf-foot-line {
+  margin-bottom: 0.75rem;
+}
+.kf-count:empty,
+.kf-status:empty,
+.kf-why:empty,
+.kf-field-error:empty {
+  display: none;
+}
+.kf-count.is-over,
+.kf-field-error,
+.kf-status {
+  color: var(--c-err-text);
+}
+.kf-field-error,
+.kf-status {
+  margin: 0;
+  font-size: var(--fs-s);
+}
+.kf-why {
+  margin-right: auto;
+  align-self: center;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kf-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.kf-scope legend {
+  padding: 0;
+  margin-bottom: var(--s-1);
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+/* A radio of full row (as Automatización): the whole line is its target. */
+.kf-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  min-height: 40px;
+  padding: var(--s-2);
+  border-radius: var(--radius-s);
+  font-size: var(--fs-s);
+  cursor: pointer;
+}
+.kf-radio input {
+  margin-top: 0.2rem;
+}
+@media (hover: hover) and (pointer: fine) {
+  .kf-radio:hover {
+    background: var(--c-surface-2);
+  }
+}
+@media (pointer: coarse) {
+  .kf-radio {
+    min-height: 44px;
+  }
+}
+.kf-stale {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border-left: 2px solid var(--c-warn);
+  background: color-mix(in srgb, var(--c-warn) 8%, transparent);
+  font-size: var(--fs-s);
+}
+.kf-stale[hidden] {
+  display: none;
+}
+.kf-stale p {
+  margin: 0;
+}
+.kf-stale-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.kf-similar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-m);
+}
+.kf-similar[hidden] {
+  display: none;
+}
+.kf-similar-title {
+  margin: 0 0 var(--s-1);
+  font-weight: 600;
+}
+.kf-similar-row {
+  display: flex;
+  flex-direction: column;
+}
+.kf-similar-meta {
+  color: var(--c-muted);
+}
+.kf-similar-extra {
+  padding-left: calc(var(--s-2) + 1.25rem);
+}
+.kf-similar-excerpt {
+  margin: var(--s-1) 0;
+  white-space: pre-line;
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.kn-reason {
+  min-height: calc(3 * 1.45em + 1rem);
+}
+
+@media (max-width: 768px) {
+  .kn-new-long {
+    display: none;
+  }
+  .kn-new-short {
+    display: inline;
+  }
+  .kn-edit {
+    display: none;
+  }
+  .kn-d-title {
+    font-size: var(--fs-l);
+  }
+  .kn-d-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .kn-d-fields dd {
+    margin-bottom: var(--s-2);
+  }
+  .kn-d-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin-top: var(--s-3);
+  }
+  .kn-d-actions .btn {
+    min-height: 44px;
+  }
+  .kn-filters > .sl-selects {
+    display: none;
+  }
+  .kn-filters .sl-filters-btn {
+    display: inline-flex;
+  }
+  .kn-search {
+    font-size: var(--fs-base);
+  }
+}
+@media (max-width: 600px) {
+  .kf .kf-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    height: var(--app-vh, 100dvh);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+  }
+  .kf-form,
+  .kf-body {
+    flex: 1;
+  }
+  .kf .modal-actions {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

@@ -3190,6 +3190,88 @@ export interface KnowledgeFilters {
 	category?: KnowledgeCategory;
 	state?: KnowledgeStateFilter;
 }
+/** One entry whole (`GET /knowledge/:id`). */
+export interface KnowledgeDetail extends Omit<KnowledgeEntry, "supersededBy"> {
+	text: string;
+	source: {
+		kind: KnowledgeSourceKind;
+		ref: string | null;
+		/** Not yet in the contract (asked of @architect): the backend's sentence and link. */
+		label?: string;
+		url?: string | null;
+		gone?: boolean;
+	};
+	linkedTasks: number[];
+	invalidReason: string | null;
+	/** The entry that replaced it (its id alone if it was purged). */
+	supersededBy: { id: number; ref: string; title: string } | number | null;
+	offerReason:
+		| "verified-by-owner"
+		| "unverified"
+		| "verified-by-agent"
+		| "superseded"
+		| "invalidated";
+	offered: {
+		count: number;
+		last: { agent: string | null; taskId: number | null; at: string } | null;
+	};
+	history: Array<{
+		at: string;
+		actor: string;
+		kind: string;
+		detail: Record<string, unknown> | null;
+	}>;
+}
+/** What a form writes. The person names `projectId`, or `scope: "global"`. */
+export interface KnowledgeInput {
+	title: string;
+	text: string;
+	category: KnowledgeCategory;
+	source?: { kind: KnowledgeSourceKind; ref?: string };
+	projectId?: string;
+	scope?: "global";
+	/** Saved although similar entries exist (409 `similar`). */
+	distinct?: boolean;
+	/** Replaces this entry (with its `version`). */
+	supersedes?: number;
+	version?: number;
+}
+/** A candidate of 409 `similar`. */
+export interface KnowledgeSimilar {
+	id: number;
+	ref: string;
+	title: string;
+	state: KnowledgeState;
+	author: string;
+	verifiedBy: string | null;
+	updatedAt: string;
+	excerpt: string;
+}
+export const acpKnowledgeShow = (id: number) => acpJson<KnowledgeDetail>(`/knowledge/${id}`);
+export const acpKnowledgeCreate = (b: KnowledgeInput) =>
+	acpJson<KnowledgeEntry>("/knowledge", { method: "POST", body: JSON.stringify(b) });
+export const acpKnowledgeEdit = (
+	id: number,
+	b: {
+		version: number;
+		title?: string;
+		text?: string;
+		category?: KnowledgeCategory;
+		source?: KnowledgeInput["source"];
+	},
+) => acpJson<KnowledgeEntry>(`/knowledge/${id}`, { method: "PATCH", body: JSON.stringify(b) });
+export const acpKnowledgeVerify = (id: number, version: number) =>
+	acpJson<KnowledgeEntry>(`/knowledge/${id}/verify`, {
+		method: "POST",
+		body: JSON.stringify({ version }),
+	});
+export const acpKnowledgeInvalidate = (id: number, version: number, reason?: string) =>
+	acpJson<KnowledgeEntry>(`/knowledge/${id}/invalidate`, {
+		method: "POST",
+		body: JSON.stringify({ version, ...(reason ? { reason } : {}) }),
+	});
+export const acpKnowledgePurge = (id: number) =>
+	acpJson<unknown>(`/knowledge/${id}`, { method: "DELETE" });
 export const acpKnowledgeList = (
 	projectId: string,
 	f: KnowledgeFilters = {},

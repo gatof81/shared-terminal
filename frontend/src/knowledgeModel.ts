@@ -5,7 +5,7 @@
 // verification makes an entry reach the agents by itself (4.3) — and whether
 // it does is the backend's `offeredAutomatically`, never deduced here.
 
-import type { KnowledgeCategory, KnowledgeEntry, KnowledgeState } from "./api.js";
+import type { KnowledgeCategory, KnowledgeDetail, KnowledgeEntry, KnowledgeState } from "./api.js";
 import { libraryDate } from "./format.js";
 import { who } from "./searchResults.js";
 
@@ -76,3 +76,101 @@ export function countText(filtered: number, total: number, filteredView: boolean
 
 /** A row's date: the last change, short (`libraryDate` without the time). */
 export const rowDate = (k: Pick<KnowledgeEntry, "updatedAt">) => libraryDate(k.updatedAt, false);
+
+// ── The detail (§1.3) ───────────────────────────────────────────────────────
+
+/** «vos» or «@name». */
+const actor = (id: string | null | undefined) => (id === "owner" ? "vos" : who(id));
+
+/**
+ * Whether it reaches the agents by itself, in one sentence, by the backend's
+ * code (principle 6: the UI never deduces it). The superseded and the
+ * invalidated sentences are built by the detail (they carry a link, a reason).
+ */
+export function offerSentence(reason: KnowledgeDetail["offerReason"]): string | null {
+	if (reason === "verified-by-owner")
+		return "Se ofrece sola a los agentes cuando empiezan una tarea relacionada.";
+	if (reason === "unverified" || reason === "verified-by-agent")
+		return "Los agentes la ven solo si la buscan: no se ofrece sola hasta que la verifiques.";
+	return null;
+}
+
+/** «verificada por vos · 14 dic», «verificada por @qa · 14 dic» o «sin verificar». */
+export function verificationText(k: Pick<KnowledgeEntry, "verifiedBy" | "verifiedAt">): string {
+	if (!k.verifiedBy) return "sin verificar";
+	const when = k.verifiedAt ? ` · ${libraryDate(k.verifiedAt, false)}` : "";
+	return `verificada por ${actor(k.verifiedBy)}${when}`;
+}
+
+/** «Este proyecto» or the global sentence (Datos › Ámbito). */
+export const scopeText = (k: Pick<KnowledgeEntry, "scope">) =>
+	k.scope === "global" ? "Global: lo leen los agentes de todos tus proyectos" : "Este proyecto";
+
+/** «4 veces · la última a @dev al empezar #22, 14 dic» or «nunca» (25.07). */
+export function offeredText(o: KnowledgeDetail["offered"]): string {
+	if (!o.count || !o.last) return "nunca";
+	const times = o.count === 1 ? "1 vez" : `${o.count} veces`;
+	const to = o.last.agent ? ` a ${who(o.last.agent)}` : "";
+	const task = o.last.taskId ? ` al empezar #${o.last.taskId}` : "";
+	return `${times} · la última${to}${task}, ${libraryDate(o.last.at, false)}`;
+}
+
+/**
+ * A history line (§1.3): «@arq la creó» · «vos la editaste» · «@dev la editó:
+ * vuelve a por verificar» (P2) · «@qa la verificó» · «vos la reemplazaste por
+ * «título»» · «vos la invalidaste: ‹motivo›». The person speaks in «vos».
+ */
+export function eventText(
+	e: KnowledgeDetail["history"][number],
+	/** The replacement's title, when the detail knows it (the event keeps its id). */
+	replacement?: string | null,
+): string {
+	const me = e.actor === "owner";
+	const by = me ? "vos" : who(e.actor);
+	const d = e.detail ?? {};
+	const verb = (mine: string, theirs: string) => `${by} ${me ? mine : theirs}`;
+	switch (e.kind) {
+		case "created":
+			return verb("la creaste", "la creó");
+		case "edited": {
+			// The trigger writes `state: [before, after]` (backend db.ts v57).
+			const st = Array.isArray(d.state) ? d.state : [];
+			const back = !me && st[0] !== "unverified" && st[1] === "unverified";
+			return `${verb("la editaste", "la editó")}${back ? ": vuelve a por verificar" : ""}`;
+		}
+		case "verified":
+			return verb("la verificaste", "la verificó");
+		case "superseded": {
+			const title = replacement ? ` por «${replacement}»` : "";
+			return `${verb("la reemplazaste", "la reemplazó")}${title}`;
+		}
+		case "invalidated": {
+			const reason = typeof d.reason === "string" && d.reason ? `: ${d.reason}` : "";
+			return `${verb("la invalidaste", "la invalidó")}${reason}`;
+		}
+		default:
+			return `${by}: ${e.kind}`;
+	}
+}
+
+/** A URL's domain, shown as text: it says where a text taken as true comes from (§1.3). */
+export function urlDomain(url: string): string | null {
+	try {
+		const u = new URL(url);
+		return u.protocol === "https:" ? u.hostname : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Text over 4 KB in UTF-8 (the backend's TEXT_MAX_BYTES). */
+export const TEXT_MAX_BYTES = 4096;
+export const TITLE_MAX = 120;
+export const REASON_MAX = 300;
+export const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
+
+/** «3,1 de 4 KB» from 75 %; empty below it. */
+export function bytesCounter(bytes: number): string {
+	if (bytes < TEXT_MAX_BYTES * 0.75) return "";
+	return `${(bytes / 1024).toLocaleString("es-AR", { maximumFractionDigits: 1, minimumFractionDigits: 1 })} de 4 KB`;
+}

@@ -782,6 +782,17 @@ export class MockBackend {
 	knowledge: MockKnowledge[] = [];
 	/** A status `GET /acp/knowledge` answers instead (0: normal). */
 	knowledgeFailure = 0;
+	/** An entry's history (`GET /acp/knowledge/:id`), oldest first. */
+	knowledgeEvents = new Map<number, Array<Record<string, unknown>>>();
+	/** An entry's source and offers, as the detail gives them. */
+	knowledgeExtra = new Map<
+		number,
+		{ source?: Record<string, unknown>; offered?: Record<string, unknown>; invalidReason?: string }
+	>();
+	/** Every knowledge write the app made: method, path, body. */
+	knowledgeWrites: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
+	/** A secret's value a write must not carry (422 `contains-secret` with `KNOWLEDGE_SECRET`). */
+	knowledgeSecretValue: string | null = null;
 	/** Every search the app made (`/search` and a topic's), as its query string. */
 	searchQueries: string[] = [];
 	/** A status (e.g. 500) `/acp/search` answers instead (0: normal). */
@@ -2572,6 +2583,9 @@ export class MockBackend {
 		req: ReturnType<Route["request"]>,
 		json: (status: number, body: unknown) => Promise<void>,
 	): Promise<boolean> {
+		const one = /^\/acp\/knowledge\/(\d+)(\/verify|\/invalidate)?$/.exec(path);
+		if (one || (path === "/acp/knowledge" && method === "POST"))
+			return this.knowledgeWrite(method, path, one, req, json);
 		if (path !== "/acp/knowledge" || method !== "GET") return false;
 		if (this.knowledgeFailure) {
 			await json(this.knowledgeFailure, { error: "internal" });
@@ -2599,8 +2613,7 @@ export class MockBackend {
 			.filter((k) => !sp.get("author") || k.author === sp.get("author"))
 			.filter(
 				(k) =>
-					state !== "stale30" ||
-					Date.now() - Date.parse(k.verifiedAt ?? k.createdAt) > 30 * day,
+					state !== "stale30" || Date.now() - Date.parse(k.verifiedAt ?? k.createdAt) > 30 * day,
 			)
 			.filter((k) => !q || `${k.title}\n${k.text}`.toLowerCase().includes(q))
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id);
@@ -2617,6 +2630,182 @@ export class MockBackend {
 			authors: [...new Set(all.map((k) => k.author))],
 			next: from.length > 50 ? (page.at(-1)?.updatedAt ?? null) : null,
 		});
+		return true;
+	}
+
+	private knowledgeEvent(
+		k: MockKnowledge,
+		actor: string,
+		kind: string,
+		detail: Record<string, unknown> | null = null,
+	): void {
+		const list = this.knowledgeEvents.get(k.id) ?? [];
+		list.push({ at: new Date().toISOString(), actor, kind, detail });
+		this.knowledgeEvents.set(k.id, list);
+	}
+
+	/** One entry, and the writes (§4i), with the person as the writer. */
+	private async knowledgeWrite(
+		method: string,
+		path: string,
+		one: RegExpExecArray | null,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		const now = () => new Date().toISOString();
+		const b =
+			method === "GET" || method === "DELETE"
+				? {}
+				: ((req.postDataJSON() ?? {}) as Record<string, unknown>);
+		if (method !== "GET") this.knowledgeWrites.push({ method, path, body: b });
+		const secret = this.knowledgeSecretValue;
+		if (
+			secret &&
+			[b.title, b.text, b.reason].some((v) => typeof v === "string" && v.includes(secret))
+		) {
+			await json(422, { error: "contains-secret", secret: "KNOWLEDGE_SECRET" });
+			return true;
+		}
+		if (!one) {
+			// Create: similar titles answer 409 unless distinct or supersedes.
+			const title = String(b.title ?? "");
+			const pid = (b.projectId as string | undefined) ?? null;
+			const words = (t: string) =>
+				new Set(
+					t
+						.toLowerCase()
+						.split(/[^\p{L}\p{N}]+/u)
+						.filter((w) => w.length >= 3),
+				);
+			const mine = words(title);
+			const similar = this.knowledge.filter((k) => {
+				if (k.state !== "current" && k.state !== "unverified") return false;
+				if (k.projectId !== null && k.projectId !== pid) return false;
+				const theirs = words(k.title);
+				const shared = [...mine].filter((w) => theirs.has(w)).length;
+				return shared / Math.max(mine.size, theirs.size, 1) >= 0.5;
+			});
+			if (similar.length && !b.distinct && b.supersedes === undefined) {
+				await json(409, {
+					error: "similar",
+					similar: similar.slice(0, 5).map((k) => ({
+						id: k.id,
+						ref: `k${k.id}`,
+						title: k.title,
+						state: k.state,
+						author: k.author,
+						verifiedBy: k.verifiedBy,
+						updatedAt: k.updatedAt,
+						excerpt: k.text.split("\n").slice(0, 4).join("\n"),
+					})),
+				});
+				return true;
+			}
+			const at = now();
+			const k: MockKnowledge = {
+				id: Math.max(0, ...this.knowledge.map((x) => x.id)) + 1,
+				projectId: b.scope === "global" ? null : pid,
+				title,
+				text: String(b.text ?? ""),
+				category: b.category as MockKnowledge["category"],
+				state: "current",
+				author: "owner",
+				verifiedBy: "owner",
+				verifiedAt: at,
+				external: false,
+				supersededBy: null,
+				updatedAt: at,
+				createdAt: at,
+				version: 1,
+			};
+			const src = b.source as { kind: string; ref?: string } | undefined;
+			if (src) this.knowledgeExtra.set(k.id, { source: { kind: src.kind, ref: src.ref ?? null } });
+			this.knowledge.push(k);
+			this.knowledgeEvent(k, "owner", "created");
+			if (typeof b.supersedes === "number") {
+				const old = this.knowledge.find((x) => x.id === b.supersedes);
+				if (old) {
+					old.state = "superseded";
+					old.supersededBy = k.id;
+					old.version++;
+					old.updatedAt = at;
+					this.knowledgeEvent(old, "owner", "superseded", { supersededBy: k.id });
+					this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(old) });
+				}
+			}
+			this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(k) });
+			await json(201, this.knowledgeView(k));
+			return true;
+		}
+		const k = this.knowledge.find((x) => x.id === Number(one[1]));
+		if (!k) {
+			await json(404, { error: "not-found" });
+			return true;
+		}
+		if (method === "GET" && !one[2]) {
+			const next = k.supersededBy ? this.knowledge.find((x) => x.id === k.supersededBy) : null;
+			const extra = this.knowledgeExtra.get(k.id) ?? {};
+			const offerReason =
+				k.state === "superseded" || k.state === "invalidated"
+					? k.state
+					: k.state === "current" && k.verifiedBy === "owner"
+						? "verified-by-owner"
+						: k.state === "unverified"
+							? "unverified"
+							: "verified-by-agent";
+			await json(200, {
+				...this.knowledgeView(k),
+				text: k.text,
+				source: extra.source ?? { kind: "none", ref: null },
+				linkedTasks:
+					(extra.source as { kind?: string; ref?: string } | undefined)?.kind === "task"
+						? [Number((extra.source as { ref: string }).ref)]
+						: [],
+				invalidReason: extra.invalidReason ?? null,
+				supersededBy: next
+					? { id: next.id, ref: `k${next.id}`, title: next.title }
+					: k.supersededBy,
+				offerReason,
+				offered: extra.offered ?? { count: 0, last: null },
+				history: this.knowledgeEvents.get(k.id) ?? [
+					{ at: k.createdAt, actor: k.author, kind: "created", detail: null },
+				],
+			});
+			return true;
+		}
+		if (method === "DELETE") {
+			this.knowledge = this.knowledge.filter((x) => x.id !== k.id);
+			this.pushAcp({ type: "knowledge", purged: { id: k.id, projectId: k.projectId } });
+			await json(204, null);
+			return true;
+		}
+		if (b.version !== k.version) {
+			await json(409, { error: "stale", knowledge: this.knowledgeView(k) });
+			return true;
+		}
+		const at = now();
+		if (one[2] === "/verify") {
+			k.state = "current";
+			k.verifiedBy = "owner";
+			k.verifiedAt = at;
+			this.knowledgeEvent(k, "owner", "verified");
+		} else if (one[2] === "/invalidate") {
+			k.state = "invalidated";
+			this.knowledgeExtra.set(k.id, {
+				...this.knowledgeExtra.get(k.id),
+				invalidReason: (b.reason as string | undefined) ?? undefined,
+			});
+			this.knowledgeEvent(k, "owner", "invalidated", { reason: b.reason ?? null });
+		} else if (method === "PATCH") {
+			if (typeof b.title === "string") k.title = b.title;
+			if (typeof b.text === "string") k.text = b.text;
+			if (typeof b.category === "string") k.category = b.category as MockKnowledge["category"];
+			this.knowledgeEvent(k, "owner", "edited", { state: [k.state, k.state] });
+		} else return false;
+		k.version++;
+		k.updatedAt = at;
+		this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(k) });
+		await json(200, this.knowledgeView(k));
 		return true;
 	}
 

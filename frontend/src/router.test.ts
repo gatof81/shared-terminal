@@ -223,6 +223,20 @@ describe("project routes", () => {
 			`#/projects/${PID}/knowledge/12`,
 		);
 		expect(parseProjectRoute(`#/projects/${PID}/knowledge/k12`)).toBeNull();
+		// Its filters live in the query, kept by the detail (‹ comes back to them).
+		expect(parseProjectRoute(`#/projects/${PID}/knowledge/3?state=all&q=deploy`)).toEqual({
+			projectId: PID,
+			page: "knowledge",
+			knowledgeId: 3,
+			knowledge: { q: "deploy", state: "all" },
+		});
+		expect(
+			projectRouteHash({
+				projectId: PID,
+				page: "knowledge",
+				knowledge: { scope: "global", author: "dev" },
+			}),
+		).toBe(`#/projects/${PID}/knowledge?scope=global&author=dev`);
 		expect(parseProjectRoute(`#/projects/${PID}/c/c1/m/42`)).toEqual({
 			projectId: PID,
 			page: "conversation",
