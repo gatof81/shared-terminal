@@ -54,6 +54,7 @@ import {
 	type Recipients,
 } from "../acp/conversations.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
+import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
@@ -187,6 +188,7 @@ export function buildAcpRouter(
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
+	const knowledge = new AcpKnowledge(acp);
 	const waits = new ExternalWaits(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
@@ -913,6 +915,78 @@ export function buildAcpRouter(
 				return void res.status(404).json({ error: "not-found" });
 			const text = msg.context_sent ? await acp.contextBlockOf(owner, msg.id) : null;
 			text === null ? res.status(404).json({ error: "no-context" }) : res.json({ text });
+		}),
+	);
+
+	// ── Knowledge (v57, both callers; acp/knowledge.ts has who may do what) ──
+
+	// As the task routes: an agent's credential writes only while a message of
+	// its session runs (#295); reading is not acting.
+	const knowledgeRoute = (
+		fn: (owner: string, actor: TaskActor, req: Request, res: Response) => Promise<void>,
+	) =>
+		wrap(async (req, res) => {
+			const c = caller(res);
+			res.setHeader("Cache-Control", "no-store");
+			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
+				return void res.status(409).json({ error: "execution-ended" });
+			try {
+				await fn(ownerOf(c), actorOf(c), req, res);
+			} catch (err) {
+				if (err instanceof KnowledgeError)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
+				throw err;
+			}
+		});
+
+	// GET /knowledge?projectId=&q=&scope=project|global&author=&category=&state=live|current|unverified|stale30|superseded|invalidated|all&before=
+	// — a page, newest change first (an agent: its project's and the global ones).
+	router.get(
+		"/knowledge",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(await knowledge.list(owner, actor, req.query));
+		}),
+	);
+	router.get(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(await knowledge.show(owner, actor, req.params.id));
+		}),
+	);
+	// POST /knowledge {title, text, category, source?: {kind, ref}, external?, distinct?,
+	// supersedes? + version; the person: projectId | scope: "global"} — 201; 409 `similar`.
+	router.post(
+		"/knowledge",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.status(201).json(knowledgeListView(await knowledge.create(owner, actor, req.body)));
+		}),
+	);
+	router.patch(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(knowledgeListView(await knowledge.update(owner, actor, req.params.id, req.body)));
+		}),
+	);
+	router.post(
+		"/knowledge/:id/verify",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(knowledgeListView(await knowledge.verify(owner, actor, req.params.id, req.body)));
+		}),
+	);
+	router.post(
+		"/knowledge/:id/invalidate",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(
+				knowledgeListView(await knowledge.invalidate(owner, actor, req.params.id, req.body)),
+			);
+		}),
+	);
+	// DELETE /knowledge/:id — the person's purge (25.08): the entry and its history.
+	router.delete(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			await knowledge.purge(owner, actor, req.params.id);
+			res.status(204).end();
 		}),
 	);
 

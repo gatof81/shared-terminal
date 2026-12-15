@@ -284,6 +284,12 @@ export type AcpEvent =
 	| { type: "agents" }
 	| { type: "conversation"; conversation: Record<string, unknown> }
 	| { type: "task"; task: Record<string, unknown> }
+	/** A knowledge entry written (its list view), or purged (#523, acp/knowledge.ts). */
+	| {
+			type: "knowledge";
+			knowledge?: Record<string, unknown>;
+			purged?: { id: number; projectId: string | null };
+	  }
 	/** The person saved a message, or unsaved it (acp/search.ts). */
 	| { type: "saved"; messageId: number; saved: boolean }
 	/** Deleted for good (#13): a topic, or one part of the Archive. The client reloads. */
