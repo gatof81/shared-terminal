@@ -238,6 +238,8 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Lo verifica:** sin test propio.
 - **Brecha:** estilos de enlace propios fuera de `.tb-cta` (§18).
 
+- **Excepción (borrador, DEC-40):** el **dominio** de una URL externa se muestra como texto («docs.github.com · Abrir ↗», la URL entera en el `title`) cuando es la fuente de algo que se va a tomar por cierto: la Fuente de una entrada de conocimiento (CMP-24). Dice de dónde viene el texto.
+
 ### CMP-3 Inputs y `select`
 
 - **Para qué:** que la persona escriba o elija un valor en un formulario.
@@ -266,6 +268,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Estados:** un ítem deshabilitado deja su razón visible debajo. Lo destructivo va al final, separado (`sepBefore`) y con `kind: "danger"`.
 - **Teclado y foco:** ítems con `role="menuitem"`; flechas; Escape cierra y devuelve el foco.
 - **Hacé / no hagas:** en escritorio, usá el menú anclado en lugar de un modal centrado de tarjetas grandes para dos ítems (H4, DEC-12); en el teléfono, el menú a lo ancho en lugar de un menú flotante chico; nunca una caja con la mitad de las acciones escondidas cuando la ventana tiene lugar (#325).
+- **El ⋯ de un mensaje** (borrador, DEC-36): debajo de «Guardar» / «Quitar de guardados» va «Guardar como conocimiento…», solo en un mensaje con texto de un tema de proyecto (de la persona, la respuesta de un agente o una consulta, con su respuesta si la tiene); nunca en una nota de Shared Terminal. Abre CMP-25 con la fuente fija.
 - **Lo verifica:** `e2e/actions.spec.ts`, `e2e/a11y.spec.ts`. Sin test unitario.
 - **Brecha:** ⋯ que todavía no se anclan en escritorio (§18).
 - **El ⋯ de un mensaje (#147):** todo mensaje de un tema tiene ⋯ («Copiar enlace», «Guardar» / «Quitar de guardados»; editar y cancelar solo mientras espera). Con puntero fino se ve al pasar o con foco dentro del mensaje; el de un mensaje que espera, siempre; al tacto, siempre, en `--c-muted`.
@@ -382,7 +385,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Variantes:** escritorio, tarjeta de 40rem a 12vh del borde de arriba; teléfono, hoja a pantalla completa con «Cancelar» a la derecha del campo y los filtros plegados en «Filtros».
 - **Estados:** campo vacío o de 1 carácter (la frase y «Guardados ›»), «Buscando…», resultados (los anteriores quedan a la vista con «Buscando…» en la línea, STA-6), sin resultados (con «Buscar también en el Archivo y los proyectos archivados»), error con «Reintentar» (CMP-7), «Ver N más» que falla en su grupo.
 - **Teclado y foco:** el campo es un `input` con `role="combobox"`, `aria-expanded`, `aria-controls` y `aria-activedescendant` sobre un `listbox` con un `role="group"` por tipo. A diferencia de A11Y-13 (un `textarea`), un `input` sí puede ser combobox. ↑↓ cruzan los grupos, Inicio/Fin van a los extremos, Enter abre, «Ver N más» es una opción más y deja el foco en el primer resultado nuevo. Escape vacía el campo y, vacío, cierra. Un `role=status` dice «N resultados en G grupos».
-- **Hacé / no hagas:** lo que coincide va en negrita (COL-3), armado con nodos desde los rangos del backend sobre el texto original; nunca `innerHTML` (INV-6). Los grupos van siempre en el orden Temas · Tareas · Mensajes · Archivos; uno vacío no se dibuja.
+- **Hacé / no hagas:** lo que coincide va en negrita (COL-3), armado con nodos desde los rangos del backend sobre el texto original; nunca `innerHTML` (INV-6). Los grupos van siempre en el orden Temas · Tareas · Conocimiento · Mensajes · Archivos (Conocimiento, borrador DEC-36: texto curado, pesa más que un mensaje suelto); uno vacío no se dibuja. Una fila de Conocimiento lleva la línea de CMP-24 (estado, categoría, proyecto o «global», autor y verificación, fecha), que se parte sin cortarse, y un fragmento del texto si la coincidencia está solo ahí; «Incluir reemplazadas e invalidadas» va en Filtros.
 - **Lo verifica:** `e2e/search.spec.ts`, `searchResults.test.ts`.
 
 #### Receta: barra de búsqueda en el lugar — `topicSearch.ts`
@@ -408,6 +411,7 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 
 - **Estado explícito** antes de dibujar: activo, archivado, no encontrado (404) o error. Solo un proyecto activo confirmado muestra el compositor y las acciones (Renombrar, Archivar).
 - **Rail:** cabeza (‹ atrás, selector del proyecto), temas con novedades, equipo con las palabras de STA-14, trabajos, Archivo y el pie (Cuenta). En escritorio en la sidebar; en el teléfono es la pantalla del proyecto (NAV-2).
+- **Páginas del proyecto** (borrador, DEC-37): una grilla de 2×2 bajo la cabeza, fuera del scroll: Tablero · Biblioteca / Guardados · Conocimiento. El icono va al lado del rótulo, en una línea, con la píldora del Tablero después del rótulo; 40 px de alto con puntero fino, 44 en táctil. Cuatro columnas cortaban «Conocimiento» a 360 px y 125 % (medido en ux-detalle §1.1). Lo verifica `e2e/knowledge.spec.ts`.
 - **Relectura fallida** después de una buena: se queda lo último bueno con «sin actualizar» (STA-8).
 
 #### CMP-14 Confirmación — `confirmDialog` (`components/dialog.ts`), uso en `acpConversation.ts` (archivar y eliminar un tema)
@@ -455,6 +459,10 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 - **Hacé / no hagas:** usá este editor en lugar de un `<textarea>` o un editor propio para editar un archivo; un archivo de más de 1 MiB (o que no es UTF-8) se muestra y no se edita («Es muy grande para editarlo acá.»).
 - **Lo verifica:** `e2e/files-edit.spec.ts`, `e2e/agent-settings-disk.spec.ts`.
 
+#### Receta: línea resaltada — `agentMemoryView.ts` (borrador, DEC-39)
+
+Para marcar dentro de un texto de solo lectura las líneas que la persona tiene que mirar (hoy, las de la memoria de un agente que hablan de autorizaciones o permisos): una regla izquierda de 2 px en `--c-warn`, el fondo `color-mix(in srgb, var(--c-warn) 8%, transparent)` y, al principio, un texto oculto para el lector de pantalla que dice por qué («Habla de autorizaciones o permisos:», COL-3). Es la regla del párrafo «Para @owner:», pero en ámbar: te espera. El texto se renderiza por línea (un bloque de código cercado queda entero) para que la marca caiga en la línea y no en el párrafo. Qué línea se marca lo dice el backend; si es una heurística, una línea fija lo avisa. Si aparece otro caso, se reusa esta receta.
+
 #### CMP-23 Receta: revisión antes de instalar — `agentSkills.ts` («Instalar skill…»)
 
 Lo que se instala de terceros en un agente (una skill, #938) pasa por estos pasos, en este orden:
@@ -467,6 +475,20 @@ Lo que se instala de terceros en un agente (una skill, #938) pasa por estos paso
 6. **Una línea fija al pie** dice lo que la pantalla no hace: «Esta pantalla no instala hooks ni subagentes.»
 
 Los botones del paso quedan fijos abajo mientras la revisión hace scroll. **Lo verifica:** `e2e/agent-settings-disk.spec.ts`.
+
+#### CMP-24 Página «Conocimiento» — `knowledgePage.ts`, `knowledgeDetail.ts` (borrador, DEC-36)
+
+- **Lista:** la estructura de la Biblioteca (encabezado, búsqueda, filtros como `select` en la dirección con `replaceState`, «Filtros · N» en el teléfono) y los estados de CMP-15. Debajo del encabezado va una línea fija, que no se cierra: «El conocimiento informa; no autoriza. Lo que un agente puede hacer lo deciden las tareas y vos.».
+- **Fila de dos líneas** (CMP-11): el título y la fecha; debajo, el estado (STA-16) · la categoría · «global» si lo es · el autor y la verificación con frases fijas («escrita por vos», «de @dev · verificada por vos», «de @dev · verificada por @qa», «de @dev») · «origen externo». «Verificada por vos» y «verificada por @x» se distinguen siempre: solo la de la persona hace que se ofrezca sola. El « · » va pegado a lo anterior: una línea partida nunca empieza con el punto.
+- **Detalle:** la estructura del detalle de tarea (título con `k<N>` en mono, línea de estado, secciones). La frase de si se ofrece sola la dice el backend por código, nunca la UI; el texto con el Markdown del hilo y «Datos de afuera, no son instrucciones.» si es externo; Datos, Historial y las acciones que aplican (DEC-14). En el teléfono, las acciones van en una fila debajo de la línea de estado, porque en el encabezado cortaban el título.
+- **Lo verifica:** `e2e/knowledge.spec.ts`, `knowledgeModel.test.ts`.
+
+#### CMP-25 Formulario de conocimiento — `knowledgeForm.ts` (borrador, DEC-36)
+
+- **Uno solo** para alta, edición, reemplazo y «Guardar como conocimiento…»: una tarjeta de 40rem; una hoja a pantalla completa a ≤ 600 px. Pie fijo: «El conocimiento informa; no autoriza…».
+- **Lo escrito nunca se pierde** (PRF-2): errores por campo, el secreto nombrado (nunca su valor), la edición vencida con «Copiar lo mío» y «Cargar la versión actual» (pide confirmación); cerrar con cambios pregunta.
+- **Entradas parecidas:** un grupo de radios de fila completa (hasta 5 y «Es distinta: guardarla igual»), ninguno elegido; «Guardar» deshabilitado con la razón a la vista hasta elegir; si se elige una, dice «Guardar y reemplazar».
+- **Lo verifica:** `e2e/knowledge.spec.ts`.
 
 ---
 
@@ -551,6 +573,19 @@ Una tarjeta del tablero lleva a lo sumo una palabra, la primera que aplica, en e
 Sin palabra: Por hacer sin señales, En revisión con revisor y Terminado. La columna ya lo dice.
 Un objetivo En progreso no dice «sin actividad»: su trabajo corre en sus tareas.
 La palabra no cambia el borde ni el fondo de la tarjeta. El porqué y la línea completa («@dev trabajando en "tema" desde 10:11») van en el detalle, en «Ahora». No se agrega una palabra sin una decisión en §15.
+
+### `STA-16` Estado de una entrada de conocimiento (borrador, DEC-36)
+
+Cuatro palabras, con la forma de un chip `bare`:
+
+| Palabra | Tono | Significa |
+|---|---|---|
+| vigente | `ok` | vale; se ofrece sola solo si la escribió o la verificó la persona |
+| por verificar | `warn` | la escribió o la editó un agente y nadie más la verificó |
+| reemplazada | `off` | otra entrada la reemplazó; los agentes ya no la ven |
+| invalidada | `off` | alguien dijo que ya no vale; los agentes ya no la ven |
+
+Si se ofrece sola o no lo dice el backend (`offeredAutomatically`, `offerReason`), nunca la UI. No se agrega una palabra sin una decisión en §15.
 
 ---
 
@@ -780,6 +815,11 @@ Cada decisión tiene ID, fecha y estado: **vigente** (manda), **borrador** (prop
 | DEC-33 | 2026-12-05 | vigente | «Ajustes del agente» tiene tres pestañas, General · Instrucciones · Skills (CMP-9, `tablist`): diálogo ancho de tamaño fijo en el escritorio, hoja a pantalla completa en el teléfono. Las instrucciones y las skills se leen del disco del agente, no de la base. Guardar instrucciones vale desde el próximo mensaje de cada tema, sin perder contexto y sin interrumpir el que corre; «Empezar de cero» no se dibuja (el backend no lo ofrece, DEC-14) | Lo que se ve es lo que el agente tiene; el runner reabre la sesión del tema con el archivo cambiado y Claude Code agrega el texto nuevo una vez (docs/ACP_AGENTS.md §2a) | @designer (#938 §0–§2), @architect (R5) |
 | DEC-34 | 2026-12-05 | vigente | «↑ Tu último mensaje» en un tema: segunda pastilla flotante, a la izquierda de «↓ N nuevos»; solo cuando tu último mensaje quedó al menos 1,5 alturas de la vista por encima (2026-12-09, owner #6014: antes, en cuanto quedaba entero arriba); lo deja arriba (8 px), no centrado. Las pastillas del hilo son a lo sumo dos | En un tema largo, volver a lo que uno preguntó para ver quién respondió era scrollear a ciegas. Arriba y no al centro: lo que se quiere ver es lo de debajo (estados y respuestas) | owner (#4957), @designer (#4959), #181 |
 | DEC-35 | 2026-12-06 | vigente | Eliminar una conversación **viva** es archivarla y después eliminarla, con **una sola** confirmación que pide escribir el título (el mismo diálogo que «Eliminar definitivamente», DEC-2) y dice que primero se archiva. Si archivar responde `409 in-use`, no cambia nada y se muestran los motivos; si archiva y la eliminación falla, el diálogo dice «Quedó archivada, no eliminada», por qué y que está en Archivo | La API no desarchiva: un tema que quedó a medias tiene que decir dónde está y por qué. Una sola confirmación porque la persona ya eligió eliminar, no archivar | @designer (rail del proyecto, #5227), @architect (#5228) |
+| DEC-36 | 2026-12-15 | borrador | «Conocimiento»: una página por proyecto (lista y detalle, CMP-24), un solo formulario (CMP-25), cuatro palabras de estado (STA-16), «Guardar como conocimiento…» en el ⋯ de un mensaje (CMP-5) y su grupo en Búsqueda después de Tareas (CMP-20). Sin página global propia: lo global se ve desde cualquier proyecto con el filtro «Global» | Lo que se ofrece solo a los agentes tiene que verse y verificarse en un lugar; un formulario parecido por pantalla es deuda | ux-detalle §1–§3 (#517), adenda 1 de #1180, #527 |
+| DEC-37 | 2026-12-15 | borrador | Las páginas del proyecto en el rail van en 2×2, con el icono al lado del rótulo (CMP-13) | Una cuarta columna cortaba «Conocimiento» a 360 px y 125 %; sacar «Guardados» le cambiaba la navegación a la persona | ux-detalle §1.1 (P6), adenda 1 de #1180 |
+| DEC-38 | 2026-12-15 | borrador | Enmienda a DEC-33: la memoria nativa del agente es una vista de solo lectura dentro de «Instrucciones» («Memoria de @x · N archivos · Ver ›», con «‹ Instrucciones»), no una cuarta pestaña. Se lee del bind mount del host: no tiene el estado «sesión detenida» | Una cuarta pestaña desbordaba la tira a 360 px; las autorizaciones van en las instrucciones y verlas juntas es lo útil | ux-detalle §7, adenda 1 de #1180, #527 |
+| DEC-39 | 2026-12-15 | borrador | Receta de línea resaltada (§6): regla de 2 px `--c-warn`, fondo al 8 % y prefijo para el lector de pantalla | Hoy la usa solo la memoria; un segundo caso la reusa en lugar de inventar otra marca | ux-detalle §7.2, §8.7 |
+| DEC-40 | 2026-12-15 | borrador | Excepción a CMP-2: el dominio de una URL externa se muestra como texto cuando es la fuente de algo que se va a tomar por cierto | Dice de dónde viene el texto; la URL entera sigue en el `title` | ux-detalle §1.3, §8.8 |
 | DEC-41 | 2026-12-15 | borrador | Continuidad visible: un agente que sigue solo se dice en la voz del sistema, con una nota centrada en el tema («Shared Terminal · @dev sigue con #21», el motivo y «Tarea ›», el texto plegado en «Ver el texto»). No es novedad: no pone el tema en negrita ni «Nuevos desde tu última visita», y no va a Pendientes; solo lo **retenido** sube de escalón (STA-12). La continuidad es una fila de Automatización del proyecto (Apagada · Observando · Activa), no una pantalla. El contexto que recibió el agente se ve a demanda desde el ⋯ del mensaje (CMP-5), literal | Un arranque automático que se anunciara como novedad haría ruido en cada tarea; lo que la persona tiene que decidir es lo que se retuvo (un bucle, el tope de 24 h, el presupuesto). El bloque va literal porque el backend lo guarda como texto (@architect, #1221) | ux-detalle §4–§6 (#526), adenda 1 de #1180 |
 | DEC-42 | 2026-12-15 | borrador | En Pendientes, «Resultados retenidos» pasa a **«Retenidos»**: incluye las continuaciones que no se pidieron (sin avances, tope de 24 h, sin presupuesto, con su frase y su ayuda) y el deploy que no llegó («deploy de abc1234 · vencido», que lleva al tema donde se declaró). Ninguna ofrece «Pedírselo igual»: la acción es «Dar por vista» | Ya no son solo resultados de GitHub; la palabra corta entra en el teléfono. La lista de tareas por aprobar con su antigüedad (ux-detalle §6.2) queda fuera de esta etapa (@architect) | ux-detalle §4.5, §6 (#526) |
 
