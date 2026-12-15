@@ -4876,6 +4876,8 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 				conversationId: null,
 				since: m.body.created_at,
 				messageId: m.body.id,
+				// #526: who started it — here, the person.
+				startedBy: { kind: "request", from: "owner" },
 			},
 		]);
 		const run = await claim("tb");
@@ -4893,6 +4895,8 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 				conversationId: null,
 				since: run.started_at,
 				messageId: m.body.id,
+				// #526: who started it — here, the person.
+				startedBy: { kind: "request", from: "owner" },
 			},
 		]);
 		expect(re.body.previousRunActive).toEqual([{ messageId: m.body.id, agent: "tb" }]);

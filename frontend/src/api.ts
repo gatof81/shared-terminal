@@ -2471,6 +2471,13 @@ export interface TaskActivity {
 	messageId?: number;
 	questionId?: number;
 	workId?: string;
+	/**
+	 * `running` / `queued` (#526, «Ahora» §4.3 a): who started the run — a
+	 * continuation's codes, or whoever asked. Absent from an older backend.
+	 */
+	startedBy?:
+		| { kind: "continuation"; event: string | null; reasonCode: string | null; ref: string | null }
+		| { kind: "request"; from: string };
 	/** `externalWait` (Stage 5B): what the task waits for on GitHub. */
 	wait?: {
 		id: number;
@@ -2571,7 +2578,13 @@ export interface AcpTask {
 	 * Why nobody goes on with it by itself (#520, «Ahora»): only on a task or bug
 	 * in todo/doing. `detail`: the root (`no-scope`) or the open dep (`dependency`).
 	 */
-	continuation?: { reason: AcpContinuationReason; detail: number | null };
+	continuation?: {
+		reason: AcpContinuationReason;
+		detail: number | null;
+		/** `held`: why its continuation was held (loop, agent-daily-cap, task-budget…) and its wait, for Pendientes. */
+		heldReason?: string | null;
+		waitId?: number;
+	};
 	progress?: TaskProgress;
 }
 

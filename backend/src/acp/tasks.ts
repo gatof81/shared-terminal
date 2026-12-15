@@ -178,6 +178,13 @@ export interface Activity {
 	messageId?: number;
 	questionId?: number;
 	workId?: string;
+	/**
+	 * `running` / `queued` (#526, ux-detalle §4.3 a): who started this run — a
+	 * continuation (its structured codes, never its text) or whoever asked.
+	 */
+	startedBy?:
+		| { kind: "continuation"; event: string | null; reasonCode: string | null; ref: string | null }
+		| { kind: "request"; from: string };
 	/** `externalWait`: what the task waits for outside (externalWaits.ts) and what was last seen. */
 	wait?: {
 		id: number;
@@ -231,10 +238,40 @@ export interface Derived {
 	 * else `assignee-busy` (its agent runs or has something queued), else the
 	 * project's effective continuity: `off`, `observe` or `ready` (it is next).
 	 */
-	continuation?: { reason: ContinuationReason; detail: number | null };
+	continuation?: TaskContinuation;
+}
+
+/**
+ * `held` also says which held continuation and why (#526, «Ahora»: «… su
+ * continuación retenida (‹motivo corto›) · Pendientes ›»).
+ */
+export interface TaskContinuation {
+	reason: ContinuationReason;
+	detail: number | null;
+	heldReason?: string | null;
+	waitId?: number;
 }
 
 export type ContinuationReason = NotActionable | "assignee-busy" | "off" | "observe" | "ready";
+
+/** Who started a run (#526): a continuation's codes from its `wait_json`, else whoever asked. */
+function startedByOf(m: { from_id: string; wait_json: string | null }): Activity["startedBy"] {
+	if (m.from_id === "system" && m.wait_json) {
+		try {
+			const w = JSON.parse(m.wait_json) as Record<string, unknown>;
+			if (w.kind === "continuation") {
+				const s = (v: unknown) => (typeof v === "string" ? v : null);
+				return {
+					kind: "continuation",
+					event: s(w.event),
+					reasonCode: s(w.reasonCode),
+					ref: s(w.ref),
+				};
+			}
+		} catch {}
+	}
+	return { kind: "request", from: m.from_id };
+}
 
 export function taskView(t: TaskRow, links?: LinkRow[], derived?: Derived) {
 	return {
@@ -1923,8 +1960,8 @@ export class AcpTasks {
 	private async continuationsOf(
 		ownerUserId: string,
 		rows: TaskRow[],
-	): Promise<Map<number, { reason: ContinuationReason; detail: number | null }>> {
-		const out = new Map<number, { reason: ContinuationReason; detail: number | null }>();
+	): Promise<Map<number, TaskContinuation>> {
+		const out = new Map<number, TaskContinuation>();
 		const open = rows.filter(
 			(t) =>
 				(t.type === "task" || t.type === "bug") && (t.status === "todo" || t.status === "doing"),
@@ -1969,7 +2006,31 @@ export class AcpTasks {
 				effectiveContinuation(p.continuation, p.automation, Boolean(stop?.stop.stopped)).effective,
 			]),
 		);
+		// The held ones' why (#526): by the index of what Pendientes holds unseen, few rows.
+		const heldIds = [...rule.values()].filter((a) => a.reason === "held").map((a) => a.taskId);
+		const held = new Map<number, { id: number; held_reason: string | null }>();
+		if (heldIds.length)
+			for (const h of (
+				await dbQuery<{ id: number; task_id: number; held_reason: string | null }>(
+					`SELECT id, task_id, held_reason FROM external_waits INDEXED BY idx_external_waits_held
+					 WHERE owner_user_id = ? AND delivery = 'held' AND reviewed_at IS NULL AND kind = 'continuation'
+						AND task_id IN (SELECT value FROM json_each(?))
+					 ORDER BY id DESC`,
+					[ownerUserId, JSON.stringify(heldIds)],
+				)
+			).results)
+				if (!held.has(h.task_id)) held.set(h.task_id, h);
 		for (const [id, a] of rule) {
+			const h = held.get(id);
+			if (a.reason === "held") {
+				out.set(id, {
+					reason: "held",
+					detail: null,
+					heldReason: h?.held_reason ?? null,
+					...(h ? { waitId: h.id } : {}),
+				});
+				continue;
+			}
 			const mode = modes.get(a.projectId) ?? "off";
 			const reason: ContinuationReason =
 				a.reason ??
@@ -2000,6 +2061,8 @@ export class AcpTasks {
 			id: number;
 			task_id: number;
 			to_id: string;
+			from_id: string;
+			wait_json: string | null;
 			state: string;
 			conversation_id: string | null;
 			created_at: string;
@@ -2009,13 +2072,13 @@ export class AcpTasks {
 		const none = <T>() => Promise.resolve({ results: [] as T[] });
 		const [active, interrupted, questions, works, deps, progress, waits] = await Promise.all([
 			dbQuery<Msg>(
-				`SELECT id, task_id, to_id, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
+				`SELECT id, task_id, to_id, from_id, wait_json, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
 				 WHERE owner_user_id = ? AND task_id IN (SELECT value FROM json_each(?)) AND state IN ('pending', 'running')
 				 ORDER BY id`,
 				[ownerUserId, ids],
 			),
 			dbQuery<Msg>(
-				`SELECT id, task_id, to_id, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
+				`SELECT id, task_id, to_id, from_id, wait_json, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
 				 WHERE owner_user_id = ? AND task_id IN (SELECT value FROM json_each(?)) AND state = 'uncertain' AND reviewed_at IS NULL
 				 ORDER BY id`,
 				[ownerUserId, ids],
@@ -2080,6 +2143,7 @@ export class AcpTasks {
 					conversationId: m.conversation_id,
 					since: m.state === "running" ? m.started_at : m.created_at,
 					messageId: m.id,
+					startedBy: startedByOf(m),
 				})),
 				...of(interrupted.results).map((m) => ({
 					kind: "uncertain" as const,
