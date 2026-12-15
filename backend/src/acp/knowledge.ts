@@ -893,6 +893,9 @@ export class AcpKnowledge {
 		if (kind === "none" || ref === null) return { ...base, ref: null };
 		if (kind === "url") return { ...base, url: ref };
 		if (kind === "task") {
+			// `tasks.project_id` is NOT NULL: for a global entry (`project_id IS NULL`)
+			// this finds nothing and the source is `gone`, so no task title of one
+			// project reaches an agent of another through a global entry.
 			const t = await dbQuery<{ title: string }>(
 				"SELECT title FROM tasks WHERE id = ? AND owner_user_id = ? AND project_id IS ?",
 				[Number(ref), ownerUserId, k.project_id],
@@ -919,7 +922,13 @@ export class AcpKnowledge {
 				actor.kind !== "agent" ||
 				(msg && (msg.from_id === actor.agent.name || msg.to_id === actor.agent.name));
 			if (!msg || !mine) return { ...base, gone: true };
-			const who = msg.from_id === "owner" ? "Mensaje tuyo" : `Mensaje de @${msg.from_id}`;
+			// A GitHub result delivered by the system is not an agent's message.
+			const who =
+				msg.from_id === "owner"
+					? "Mensaje tuyo"
+					: msg.from_id === "system"
+						? "Aviso de Shared Terminal"
+						: `Mensaje de @${msg.from_id}`;
 			const where = msg.title ? ` en «${shortTitle(msg.title)}»` : "";
 			return {
 				...base,
