@@ -24,6 +24,7 @@ import type {
 	TaskStatus,
 	TaskType,
 } from "./api.js";
+import { continuationOf, continuationWhy } from "./continuationModel.js";
 import { cardWaitText, waitWhat } from "./waitModel.js";
 
 export const STATUS: Record<TaskStatus, string> = {
@@ -866,6 +867,23 @@ export function eventText(
 			return said(`${v("desarchivó", "desarchivaste")} ${what}`);
 		case "scope-approved":
 			return said(`${v("registró", "registraste")} la aprobación del alcance`);
+		case "continuation": {
+			// 6B (ux-detalle §4.1): from the event's codes, in the third person.
+			// The event is on its task: the id only satisfies the reader (it is not said).
+			const c = continuationOf({ ...d, taskId: 1 });
+			const to = typeof d.agent === "string" ? `@${d.agent}` : "el agente";
+			const observing = d.delivery === "suppressed";
+			const verb = observing ? "le habría pedido" : "le pidió";
+			if (c?.event === "E3")
+				return {
+					who: null,
+					text: `Shared Terminal ${verb} a ${to} revisar${c.version !== null ? ` la versión ${c.version}` : ""}${observing ? " (observando)" : ""}`,
+				};
+			return {
+				who: null,
+				text: `Shared Terminal ${verb} a ${to} seguir${c ? `: ${continuationWhy(c)}` : ""}${observing ? " (observando)" : ""}`,
+			};
+		}
 		case "budget-exhausted":
 			return {
 				who: null,

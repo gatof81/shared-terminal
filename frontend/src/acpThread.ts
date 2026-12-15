@@ -101,6 +101,12 @@ import { copyText } from "./clipboard.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
+import {
+	type Continuation,
+	continuationHead,
+	continuationLine,
+	deliveredContinuation,
+} from "./continuationModel.js";
 import { fileIcon } from "./fileIcons.js";
 import { openKnowledgeForm } from "./knowledgeForm.js";
 import { messageSourceLine, titleFromText } from "./knowledgeModel.js";
@@ -2141,6 +2147,8 @@ export class AcpThread {
 				return this.consultEl(it.message, it.key);
 			case "system": {
 				// The variant is chosen by the structured field, never by the text (5C B2).
+				const c = deliveredContinuation(it.message);
+				if (c) return this.continuationNoteEl(it.message, c);
 				const d = deliveredWait(it.message);
 				return d ? this.waitNoteEl(it.message, d) : this.noteEl(it.message);
 			}
@@ -2378,6 +2386,39 @@ export class AcpThread {
 			el("span", "acp-msg-time", time(m.created_at)),
 		);
 		art.append(line, this.collapsible(`b${m.id}`, "Ver el texto", agentText(m.body)));
+		if (!(m.state === "done" && m.result_text)) art.append(this.statusEl([m]));
+		return art;
+	}
+
+	/**
+	 * A continuation (6B, ux-detalle §4.1): Shared Terminal asked an agent to go on
+	 * with a task. The system's voice, like a delivered result: line 1 who and
+	 * what, line 2 why (only from `wait_json`'s codes, never the body) and «Tarea ›»;
+	 * the text the agent got, folded; the message's status row as always.
+	 */
+	private continuationNoteEl(m: AcpMessage, c: Continuation): HTMLElement {
+		const art = el("article", "acp-msg acp-system acp-topic-note acp-wait-note acp-cont-note");
+		nameArticle(art, "Shared Terminal", m.created_at);
+		art.dataset.state = m.state;
+		const head = el("div", "acp-note-line");
+		head.append(
+			el("span", undefined, continuationHead(c, m.to_id)),
+			el("span", "acp-msg-time", time(m.created_at)),
+		);
+		const why = el("div", "acp-note-line acp-cont-why");
+		const openTask = this.onOpenTask;
+		// Inline text, not flex items: «Tarea ›» follows the reason's last word.
+		// The separator ends the reason's text (a no-break space before it), so
+		// when «Tarea ›» does not fit it goes down alone, never a line starting with «·».
+		why.append(`${continuationLine(c)}${openTask ? "\u00a0· " : ""}`);
+		if (openTask) {
+			const b = el("button", "acp-link", "Tarea ›");
+			b.type = "button";
+			b.setAttribute("aria-label", `Abrir la tarea #${c.taskId}`);
+			b.addEventListener("click", () => openTask(c.taskId));
+			why.append(b);
+		}
+		art.append(head, why, this.collapsible(`b${m.id}`, "Ver el texto", agentText(m.body)));
 		if (!(m.state === "done" && m.result_text)) art.append(this.statusEl([m]));
 		return art;
 	}

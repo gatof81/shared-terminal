@@ -1597,6 +1597,21 @@ export class MockBackend {
 				closedAt: iso(1700),
 			}),
 		);
+		// The delivered one (#61) in the topic, as the backend writes it (§4.1): Shared Terminal's note.
+		const w61 = this.waits.find((w) => w.id === 61);
+		if (w61 && this.acpMessages)
+			w61.deliveredMessageId = this.addAcpMessage({
+				from_id: "system",
+				to_id: "dev",
+				body: "[Shared Terminal · continuación · espera #61]\nSeguí con la tarea #21: terminó lo anterior y es tu próxima tarea lista.",
+				state: "pending",
+				project_id: PROJECT_IDS.hz,
+				conversation_id: CONV_IDS.backend,
+				task_id: 21,
+				created_at: iso(1600),
+				wait_id: 61,
+				wait_json: JSON.stringify({ id: 61, ...(w61.result as object) }),
+			}).id;
 	}
 
 	/** 5C: `{stop, activeProjects}`, as the admin route and the automation page carry it. */
@@ -2365,7 +2380,13 @@ export class MockBackend {
 		const after = (t: string | null) =>
 			c.readAt === null || (t !== null && Date.parse(t) > Date.parse(c.readAt));
 		const unread =
-			rows.filter((m) => m.from_id !== "owner" && after(m.created_at)).length +
+			rows.filter(
+				(m) =>
+					m.from_id !== "owner" &&
+					after(m.created_at) &&
+					// UNSEEN_OTHERS (conversations.ts): a continuation is no news.
+					!(m.wait_json && (JSON.parse(m.wait_json) as { kind?: string }).kind === "continuation"),
+			).length +
 			rows.filter(
 				(m) => m.from_id === "owner" && m.state === "done" && m.result_text && after(m.finished_at),
 			).length;

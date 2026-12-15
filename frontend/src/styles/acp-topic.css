@@ -625,6 +625,19 @@ button.acp-rs-check {
 	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
+/* A continuation (6B, ux-detalle §4.1): one step larger than the other notes —
+   who and what in --c-text-2, why in --c-muted, both at --fs-s (TYP-2). */
+.acp-cont-note .acp-note-line {
+	font-size: var(--fs-s);
+}
+.acp-cont-note .acp-note-line:first-of-type > span:first-child {
+	color: var(--c-text-2);
+}
+.acp-cont-note .acp-cont-why {
+	display: block;
+	text-align: center;
+	color: var(--c-muted);
+}
 /* A result brought from GitHub (5C B2): the system's voice, its result as a chip. */
 /* The result wraps as text (not the chip's one-line box), and GitHub ↗ goes
    under it with the normal leading when it does not fit beside it. */
