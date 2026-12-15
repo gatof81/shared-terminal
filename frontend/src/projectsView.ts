@@ -60,6 +60,12 @@ import {
 } from "./api.js";
 import { confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import {
+	knowledgeHeader,
+	knowledgePage,
+	placeKnowledgeHeader,
+	suspendKnowledge,
+} from "./knowledgePage.js";
 import { resetMessageTemplates } from "./messageTemplates.js";
 import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
 import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
@@ -317,6 +323,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	if (page !== "settings") suspendSettings();
 	if (page !== "shared") suspendLibrary();
 	if (page !== "saved") suspendSaved();
+	if (page !== "knowledge") suspendKnowledge();
 	if (page === "tools") liftPageEl();
 	else {
 		hideTools({ fromHistory: fromHistory() });
@@ -331,12 +338,19 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 			page === "tasks" ||
 			page === "settings" ||
 			page === "shared" ||
-			page === "saved",
+			page === "saved" ||
+			page === "knowledge",
 	);
 	showRail(
 		r.projectId,
 		topic,
-		page === "archive" || page === "tasks" || page === "shared" || page === "saved" ? page : null,
+		page === "archive" ||
+			page === "tasks" ||
+			page === "shared" ||
+			page === "saved" ||
+			page === "knowledge"
+			? page
+			: null,
 	);
 	if (topic) rememberTopic(r.projectId, topic);
 	// «Seguir donde estabas» (recentTopics.ts): a topic or Herramientas.
@@ -382,6 +396,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	} else if (page === "saved") {
 		suspendTopic();
 		place(mainSlot, savedPage(r.projectId));
+	} else if (page === "knowledge") {
+		suspendTopic();
+		place(mainSlot, knowledgePage(r.projectId));
 	} else {
 		suspendTopic();
 		place(mainSlot, homeEl);
@@ -414,7 +431,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 							? libraryHeader.querySelector<HTMLElement>(".pv-title")
 							: page === "saved"
 								? savedHeader.querySelector<HTMLElement>(".pv-title")
-								: homeTitle;
+								: page === "knowledge"
+									? knowledgeHeader.querySelector<HTMLElement>(".pv-title")
+									: homeTitle;
 		if (target?.offsetParent) target.focus({ preventScroll: true });
 		if (!projectsLoaded()) void loadProjects();
 	}
@@ -500,6 +519,7 @@ function paintSpace(): void {
 	else if (shownPage === "settings") setTitlePage("Ajustes del proyecto");
 	else if (shownPage === "shared") setTitlePage("Biblioteca");
 	else if (shownPage === "saved") setTitlePage("Guardados");
+	else if (shownPage === "knowledge") setTitlePage("Conocimiento");
 	else if (!shownTopic && shownPage !== "archive") setTitlePage(name ?? "Proyecto");
 }
 
@@ -526,9 +546,11 @@ function placeSpace(): void {
 									? libraryHeader
 									: shownPage === "saved"
 										? savedHeader
-										: shownTopic
-											? topicHeader
-											: railHead,
+										: shownPage === "knowledge"
+											? knowledgeHeader
+											: shownTopic
+												? topicHeader
+												: railHead,
 				);
 			slot.hidden = shownPage === "tools";
 		}
@@ -538,6 +560,7 @@ function placeSpace(): void {
 		placeSettingsHeader(false);
 		placeLibraryHeader(false);
 		placeSavedHeader(false);
+		placeKnowledgeHeader(false);
 	} else {
 		railSlot.replaceChildren();
 		if (railEl.firstChild !== railHead || railEl.childNodes.length !== 2)
@@ -553,6 +576,7 @@ function placeSpace(): void {
 		placeSettingsHeader(true);
 		placeLibraryHeader(true);
 		placeSavedHeader(true);
+		placeKnowledgeHeader(true);
 	}
 }
 
@@ -566,6 +590,7 @@ function leaveSpace(): void {
 	suspendBoard();
 	suspendSettings();
 	suspendLibrary();
+	suspendKnowledge();
 	railEl.remove();
 	settingsHeader.remove();
 	railSlot.replaceChildren();

@@ -43,6 +43,8 @@
 @import "./shared.css";
 /* Search, saved messages (#147, design #141). */
 @import "./search.css";
+/* «Conocimiento» (Etapa 6, #527). */
+@import "./knowledge.css";
 /* Resumen (#148): a page over the session, or the wide empty area. */
 @import "./overview.css";
 /* The agents' metrics (#148): on Resumen's page frame. */

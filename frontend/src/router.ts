@@ -127,6 +127,9 @@ export function readRoute(): Route | null {
  *   #/projects/<pid>/tasks[/<id>]  the task board (4B), a task's detail over it
  *   #/projects/<pid>/settings      «Ajustes del proyecto» (R-B): its secrets
  *   #/projects/<pid>/shared        the Biblioteca: the project's shared files (#894)
+ *   #/projects/<pid>/knowledge[/<id>]
+ *                                  «Conocimiento» (Etapa 6, #527): the list, or
+ *                                  one entry's detail (<id> = the number of k<N>)
  *   #/projects/<pid>[/c/<cid>]/tools/<agent>/<ws>/<tool>[/<detail>]
  *                                  Herramientas (3B F4): an agent's Files, Git
  *                                  or Terminal, over the topic it was opened
@@ -142,7 +145,8 @@ export type ProjectPage =
 	| "tasks"
 	| "settings"
 	| "shared"
-	| "saved";
+	| "saved"
+	| "knowledge";
 
 export type ToolName = "terminal" | "files" | "git";
 const TOOLS: readonly ToolName[] = ["terminal", "files", "git"];
@@ -170,6 +174,8 @@ export interface ProjectRoute {
 	messageId?: number;
 	/** For `page: "tasks"`: the task whose detail is open over the board. */
 	taskId?: number;
+	/** For `page: "knowledge"`: the entry whose detail is open (the N of k<N>). */
+	knowledgeId?: number;
 	/** For `page: "archive"`: which of its chats (`project` or `@<agent>`); absent = the list. */
 	archive?: string;
 	/** For `page: "shared"`: the «Eliminados» tab and the filters (in the address's query). */
@@ -227,7 +233,7 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 		return { projectId, page: "shared", ...(plain ? {} : { library }) };
 	}
 	const m =
-		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)(?:\/m\/(\d{1,15}))?|settings|saved))?$/.exec(
+		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)(?:\/m\/(\d{1,15}))?|settings|saved|knowledge(?:\/(\d{1,15}))?))?$/.exec(
 			hash,
 		);
 	if (!m) return null;
@@ -236,6 +242,8 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 	if (m[2] === undefined) return { projectId, page: "home" };
 	if (m[2] === "settings") return { projectId, page: "settings" };
 	if (m[2] === "saved") return { projectId, page: "saved" };
+	if (m[2].startsWith("knowledge"))
+		return { projectId, page: "knowledge", ...(m[7] ? { knowledgeId: Number(m[7]) } : {}) };
 	if (m[2].startsWith("tasks"))
 		return { projectId, page: "tasks", ...(m[3] ? { taskId: Number(m[3]) } : {}) };
 	if (m[2].startsWith("archive")) {
@@ -270,6 +278,8 @@ export function projectRouteHash(route: ProjectRoute): string {
 	if (page === "tasks") return `${base}/tasks${route.taskId ? `/${route.taskId}` : ""}`;
 	if (page === "settings") return `${base}/settings`;
 	if (page === "saved") return `${base}/saved`;
+	if (page === "knowledge")
+		return `${base}/knowledge${route.knowledgeId ? `/${route.knowledgeId}` : ""}`;
 	if (page === "shared") {
 		const l = route.library;
 		const q = new URLSearchParams();

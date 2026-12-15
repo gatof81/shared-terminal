@@ -313,6 +313,24 @@ export interface MockProject {
 }
 
 /** A shared file (#894 R-C, docs/ACP_AGENTS.md §4e): its record and its bytes. */
+/** A knowledge entry (#523, docs/ACP_AGENTS.md §4i) as the list view gives it, plus its text. */
+export interface MockKnowledge {
+	id: number;
+	projectId: string | null;
+	title: string;
+	text: string;
+	category: "decision" | "procedure" | "fact" | "constraint" | "known-issue" | "preference";
+	state: "current" | "unverified" | "superseded" | "invalidated";
+	author: string;
+	verifiedBy: string | null;
+	verifiedAt: string | null;
+	external: boolean;
+	supersededBy: number | null;
+	updatedAt: string;
+	createdAt: string;
+	version: number;
+}
+
 export interface MockShared {
 	id: number;
 	name: string;
@@ -760,6 +778,10 @@ export class MockBackend {
 	acpTasks: MockTask[] = [];
 	/** Saved messages (#147): id → when. A deleted message stays listed. */
 	savedMessages = new Map<number, string>();
+	/** Knowledge entries (#523): none until a spec adds them. */
+	knowledge: MockKnowledge[] = [];
+	/** A status `GET /acp/knowledge` answers instead (0: normal). */
+	knowledgeFailure = 0;
 	/** Every search the app made (`/search` and a topic's), as its query string. */
 	searchQueries: string[] = [];
 	/** A status (e.g. 500) `/acp/search` answers instead (0: normal). */
@@ -2520,6 +2542,84 @@ export class MockBackend {
 		return true;
 	}
 
+	/** The list view of an entry, as `knowledgeListView` (backend acp/knowledge.ts) gives it. */
+	knowledgeView(k: MockKnowledge, matches?: Array<[number, number]>): Record<string, unknown> {
+		return {
+			id: k.id,
+			ref: `k${k.id}`,
+			projectId: k.projectId,
+			scope: k.projectId === null ? "global" : "project",
+			title: k.title,
+			category: k.category,
+			state: k.state,
+			author: k.author,
+			verifiedBy: k.verifiedBy,
+			verifiedAt: k.verifiedAt,
+			external: k.external,
+			supersededBy: k.supersededBy,
+			offeredAutomatically: k.state === "current" && k.verifiedBy === "owner",
+			updatedAt: k.updatedAt,
+			createdAt: k.createdAt,
+			version: k.version,
+			...(matches ? { matches } : {}),
+		};
+	}
+
+	/** Knowledge (#523, docs/ACP_AGENTS.md §4i): the person's list, a project's entries and the global ones. */
+	private async handleKnowledge(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		if (path !== "/acp/knowledge" || method !== "GET") return false;
+		if (this.knowledgeFailure) {
+			await json(this.knowledgeFailure, { error: "internal" });
+			return true;
+		}
+		const sp = new URL(req.url()).searchParams;
+		const pid = sp.get("projectId");
+		const scope = sp.get("scope");
+		const state = sp.get("state") || "live";
+		const q = (sp.get("q") ?? "").trim().toLowerCase();
+		const inScope = (k: MockKnowledge) =>
+			(pid !== null && scope !== "global" && k.projectId === pid) ||
+			(scope !== "project" && k.projectId === null);
+		const day = 86_400_000;
+		const states =
+			state === "all"
+				? ["current", "unverified", "superseded", "invalidated"]
+				: state === "live" || state === "stale30"
+					? ["current", "unverified"]
+					: [state];
+		const all = this.knowledge.filter(inScope);
+		const hits = all
+			.filter((k) => states.includes(k.state))
+			.filter((k) => !sp.get("category") || k.category === sp.get("category"))
+			.filter((k) => !sp.get("author") || k.author === sp.get("author"))
+			.filter(
+				(k) =>
+					state !== "stale30" ||
+					Date.now() - Date.parse(k.verifiedAt ?? k.createdAt) > 30 * day,
+			)
+			.filter((k) => !q || `${k.title}\n${k.text}`.toLowerCase().includes(q))
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id);
+		const before = sp.get("before");
+		const from = before ? hits.filter((k) => k.updatedAt < before) : hits;
+		const page = from.slice(0, 50);
+		await json(200, {
+			entries: page.map((k) => {
+				const at = q ? k.title.toLowerCase().indexOf(q) : -1;
+				return this.knowledgeView(k, q ? (at >= 0 ? [[at, at + q.length]] : []) : undefined);
+			}),
+			total: all.length,
+			filtered: hits.length,
+			authors: [...new Set(all.map((k) => k.author))],
+			next: from.length > 50 ? (page.at(-1)?.updatedAt ?? null) : null,
+		});
+		return true;
+	}
+
 	/** Search, saved messages (#147, docs/ACP_AGENTS.md §4f) — folded substrings, newest first. */
 	private async handleSearch(
 		method: string,
@@ -3593,6 +3693,7 @@ export class MockBackend {
 		if (await this.handleShared(method, path, json, route)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
 		if (await this.handleSearch(method, path, req, json)) return true;
+		if (await this.handleKnowledge(method, path, req, json)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.
 			const questions = this.acpQuestions
