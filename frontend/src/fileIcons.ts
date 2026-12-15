@@ -26,6 +26,12 @@ const PATHS = {
 	up: ["M4 10l4-4 4 4"],
 	down: ["M4 6l4 4 4-4"],
 	bookmark: ["M4.5 2.5h7v11L8 10.8l-3.5 2.7z"],
+	// The project's «Conocimiento» (Etapa 6, ux-detalle §1.1): an open book.
+	book: [
+		"M8 4.5C6.5 3.3 4.5 3 2 3v9.5c2.5 0 4.5.3 6 1.5",
+		"M8 4.5c1.5-1.2 3.5-1.5 6-1.5v9.5c-2.5 0-4.5.3-6 1.5",
+		"M8 4.5V14",
+	],
 	// The composer's «Insertar plantilla» (#938 §3): a card of text over another.
 	template: ["M5.5 1.5h8v9.5h-8z", "M2.5 4.5V14.5h8", "M7.5 4.5h4", "M7.5 7h4", "M7.5 9h2"],
 } as const;

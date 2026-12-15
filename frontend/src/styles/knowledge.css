@@ -1,0 +1,86 @@
+/* ── «Conocimiento» (knowledgePage.ts, Etapa 6 #527, ux-detalle §1.2): the
+   Biblioteca's page frame, one reading column, rows of two lines (CMP-11). */
+.kn-informs {
+  margin: 0.25rem 0 0.75rem;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-stale {
+  margin: 0 0 0.5rem;
+  font-size: var(--fs-s);
+  color: var(--c-warn);
+}
+.kn-count {
+  margin: 0 0 0.25rem;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.kn-row {
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.kn-open {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  padding: var(--s-2);
+  border-radius: var(--radius-s);
+  color: var(--c-text);
+  text-decoration: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .kn-open:hover {
+    background: var(--c-surface-2);
+  }
+}
+.kn-open:active {
+  background: var(--c-surface-2);
+}
+.kn-open:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
+.kn-line1 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.kn-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-m);
+  font-weight: 500;
+}
+.kn-date {
+  flex: none;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--c-muted);
+}
+/* Line 2 may wrap at 360 px and 125 %: the state and the author are never cut (RSP-3). */
+.kn-line2 {
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-line2 .chip {
+  height: auto;
+  font-size: var(--fs-s);
+  font-weight: 500;
+  vertical-align: baseline;
+}
+.kn-foot {
+  padding: var(--s-3) 0;
+  text-align: center;
+}
+.kn-foot:empty {
+  display: none;
+}
