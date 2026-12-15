@@ -345,7 +345,7 @@ describe("5C: delivery, held results and the delivered note", () => {
 	it("task-deps and not-started words", () => {
 		const deps = wait(1, { kind: "task-deps", ref: "210", state: "met", outcome: "success" });
 		expect(waitWhat(deps)).toBe("que terminen las dependencias de #210");
-		expect(waitOutcome(deps)).toBe("terminaron");
+		expect(waitOutcome(deps)).toBe("sin dependencias abiertas");
 		const ns = wait(1, {
 			state: "met",
 			outcome: "not-started",
@@ -537,5 +537,12 @@ describe("#337: a wait's time and its detail", () => {
 		expect(c.map((f) => f.label)).toEqual(["Desde", "Cerró", "Entrega"]);
 		expect(c[1]!.parts[0]!.text).toBe("11 dic, 15:00");
 		expect(c[2]!.parts[0]!.text).toBe("@dev ya no está en el proyecto.");
+	});
+});
+
+describe("a met deploy wait (#503)", () => {
+	it("says the commit already runs, never that the deploy is still going", () => {
+		const w = wait(1, { kind: "deploy", ref: "a1b2c3d4e5f6", state: "met", outcome: "success" });
+		expect(waitOutcome(w)).toBe("ya corre");
 	});
 });
