@@ -13,7 +13,7 @@
 import { createServer } from "node:http";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync, statSync, utimesSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 const LAB = process.env.LAB ?? "/tmp/e6q";
@@ -232,7 +232,7 @@ function runnerLines(re) {
 	const out = [];
 	for (const c of existsSync(`${LAB}/fk`) ? readdirSync(`${LAB}/fk`) : [])
 		for (const f of existsSync(`${LAB}/fk/${c}/tmp`) ? readdirSync(`${LAB}/fk/${c}/tmp`) : [])
-			if (/^st-acp-runner-\d\.log$/.test(f))
+			if (/^st-acp-runner(-\d)?\.log$/.test(f))
 				for (const l of readFileSync(`${LAB}/fk/${c}/tmp/${f}`, "utf8").split("\n")) if (re.test(l)) out.push(l);
 	return out;
 }
@@ -1350,6 +1350,102 @@ SC.BUDL = async () => {
 	const r1 = await reasonOf(L.id);
 	check("BUDL a loose task (root, no children) with its own scope-approved: no-scope before and after a raise, 0 continuations", ap.status === 201 && rb.status === 200 && r0 === "no-scope" && r1 === "no-scope" && conts(L.id).length === 0, { ap: ap.status, r0, r1, rows: conts(L.id).length });
 	await patchTask(L.id, { status: "done" });
+};
+
+// ── PR539 · slot 1 prunes /tmp/st-tmp and /tmp/st-attach at start (#539) ─────────
+const homeOf = (pid) => readFileSync(`/proc/${pid}/environ`, "latin1").split("\0").find((e) => e.startsWith("HOME="))?.slice(5);
+SC.PR539 = async () => {
+	const inst = `${RUNTIME}/prune.mjs`;
+	check("539 the installed runner carries prune.mjs = the build's", existsSync(inst) && sha256(inst) === sha256(`${TO_SRC}/acp-runtime/prune.mjs`));
+	const r1 = runners(X).find((r) => r.slot === 1);
+	const cdir = `${homeOf(r1.pid)}/..`;
+	const tmp = `${cdir}/tmp/st-tmp`;
+	const att = `${cdir}/tmp/st-attach`;
+	execFileSync("mkdir", ["-p", tmp, att]);
+	const old = (Date.now() - 8 * 86400_000) / 1000;
+	const mk = (dir, name, { age = old, deepNew = false } = {}) => {
+		execFileSync("mkdir", ["-p", `${dir}/${name}/sub`]);
+		writeFileSync(`${dir}/${name}/sub/f.txt`, "x".repeat(1000));
+		utimesSync(`${dir}/${name}/sub/f.txt`, deepNew ? Date.now() / 1000 : age, deepNew ? Date.now() / 1000 : age);
+		utimesSync(`${dir}/${name}/sub`, age, age);
+		utimesSync(`${dir}/${name}`, age, age);
+	};
+	// A message running in slot 2 during the start; a work of X open.
+	const w = await newWork(X, `${P}-p539`);
+	const M = await send(X, "esperá 60", { conv: S.C.c2 });
+	await msgState(M.id, "running", 30_000);
+	mk(tmp, "viejo");
+	mk(tmp, "nuevo", { age: Date.now() / 1000 });
+	mk(tmp, "profundo", { deepNew: true });
+	mk(tmp, String(M.id));
+	mk(tmp, w);
+	writeFileSync(`${LAB}/p539-target.txt`, "no me borres");
+	execFileSync("ln", ["-sfn", `${LAB}/p539-target.txt`, `${tmp}/enlace`]);
+	execFileSync("touch", ["-h", "-d", "8 days ago", `${tmp}/enlace`]);
+	mk(att, "777");
+	mk(att, String(M.id));
+	const before = readdirSync(tmp).sort();
+	// Restart slot 1 only: kill it; the backend relaunches it on the next start.
+	process.kill(r1.pid, "SIGKILL");
+	await restartBackend();
+	const back = await until(async () => runners(X).find((r) => r.slot === 1 && r.pid !== r1.pid), 60_000);
+	await sleep(4000);
+	const after = readdirSync(tmp).sort();
+	const lines = runnerLines(/older than 7 days removed|prune at start failed|nothing pruned/);
+	check("539 slot 1 start removes the old entry and the old symlink (as a link: its target intact)", !!back && !after.includes("viejo") && !after.includes("enlace") && existsSync(`${LAB}/p539-target.txt`), { before, after });
+	check("539 …keeps a new entry, an old dir with a new file deep inside, the running message's and the open work's", ["nuevo", "profundo", String(M.id), w].every((x) => after.includes(x)), after);
+	check("539 …st-attach: the old one gone, the running message's kept", !existsSync(`${att}/777`) && existsSync(`${att}/${M.id}`), readdirSync(att));
+	check("539 …the runner log says it (entries, bytes)", lines.some((l) => /st-tmp: 2 entries older than 7 days removed, \d+ bytes freed/.test(l)) && lines.some((l) => /st-attach: 1 entry older than 7 days removed/.test(l)), lines);
+	await msgDone(M.id, 90_000);
+};
+
+// ── CTR · contracts: claimPause in /agents (#1228), startedBy and the held reason (#1214) ──
+SC.CTR = async () => {
+	const ag0 = (await api("GET", "/api/acp/agents")).body;
+	check("1228 /agents claimPause null without a pause", ag0.every((a) => a.claimPause === null), ag0.map((a) => a.claimPause));
+	pauseCli("pause");
+	const p = JSON.parse(readFileSync(PAUSE_FILE, "utf8"));
+	const ag1 = (await api("GET", "/api/acp/agents")).body;
+	check("1228 …during a pause: {until} on every agent (the same), never `by`", ag1.every((a) => a.claimPause?.until === p.until && !("by" in a.claimPause)), ag1.map((a) => a.claimPause));
+	await api("POST", "/api/admin/claims/resume");
+	const ag2 = (await api("GET", "/api/acp/agents")).body;
+	check("1228 …after resume: null again", ag2.every((a) => a.claimPause === null));
+	// startedBy: a continuation running, and a request running.
+	await setMode("active");
+	await idleAgent(Y);
+	writeFileSync(`${stateDir(Y)}/test-agent/hold-system`, "");
+	const T = await task({ title: `CTR ${P}`, parentId: S.RA, assignee: Y });
+	const w = await until(async () => conts(T.id).find((x) => x.delivered_message_id), 30_000);
+	await msgState(w?.delivered_message_id, "running", 30_000);
+	const v = await view(T.id);
+	const act = (v?.activity ?? []).find((a) => a.kind === "running");
+	check("1214 activity of a running continuation: startedBy {kind: continuation, event E1, reasonCode created}", act?.startedBy?.kind === "continuation" && act.startedBy.event === "E1" && act.startedBy.reasonCode === "created", act);
+	execFileSync("rm", ["-f", `${stateDir(Y)}/test-agent/hold-system`]);
+	await settle(10000);
+	const v2 = await view(T.id);
+	check("1214 a held continuation: continuation {reason: held, heldReason: loop, waitId}", v2?.continuation?.reason === "held" && v2.continuation.heldReason === "loop" && Number.isInteger(v2.continuation.waitId) && conts(T.id).find((x) => x.id === v2.continuation.waitId)?.delivery === "held", v2?.continuation);
+	const T2 = await task({ title: `CTR pedido ${P}`, parentId: S.RN, assignee: X });
+	const M = await send(X, "esperá 8", { conv: S.C.c3, task: T2.id });
+	await msgState(M.id, "running", 30_000);
+	const a2 = ((await view(T2.id))?.activity ?? []).find((a) => a.kind === "running");
+	check("1214 activity of a request: startedBy {kind: request, from: owner}", a2?.startedBy?.kind === "request" && a2.startedBy.from === "owner", a2);
+	await msgDone(M.id, 60_000);
+	for (const t of [T, T2]) await patchTask(t.id, { status: "done" });
+	S.ctrHeldTask = T.id;
+	save();
+};
+
+// ── HELD · the held reason on a task (#1214) once a loop holds it ──
+SC.HELD = async () => {
+	await setMode("active");
+	await idleAgent(V);
+	await settle(5000);
+	const T = await task({ title: `HELD ${P}`, parentId: S.RA, assignee: V });
+	const h = await until(async () => conts(T.id).find((x) => x.delivery === "held"), 90_000, 500);
+	await settle(5000);
+	const v = await view(T.id);
+	check("1214 a held continuation: continuation {reason: held, heldReason: loop, waitId = the held row}", !!h && v?.continuation?.reason === "held" && v.continuation.heldReason === "loop" && v.continuation.waitId === h.id, { held: h && [h.id, h.held_reason], cont: v?.continuation });
+	await patchTask(T.id, { status: "done" });
 };
 
 // ── main ──────────────────────────────────────────────────────────────────

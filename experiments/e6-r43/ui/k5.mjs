@@ -1,0 +1,10 @@
+import { chromium, S, BASE, login, api } from "./lib.mjs";
+const b = await chromium.launch();
+const page = await login(b);
+await page.goto(`${BASE}/#/projects/${S.PA}/settings`);
+await page.waitForTimeout(2500);
+const t = (await page.locator("body").innerText()).replace(/\n+/g, " ¶ ");
+console.log(t.match(/.{0,300}Continuidad.{0,700}/s)?.[0] ?? t.slice(0, 600));
+console.log("api:", JSON.stringify((await api("GET", `/api/acp/projects/${S.PA}/automation`)).body?.continuation));
+await page.screenshot({ path: "/tmp/e6q/ui/automation.png", fullPage: true });
+await b.close();
