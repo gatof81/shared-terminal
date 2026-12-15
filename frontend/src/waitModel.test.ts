@@ -176,7 +176,7 @@ describe("waitState: the first rule that applies", () => {
 		expect(met("held")).toEqual({ text: "retenida: te espera en Pendientes", tone: "warn" });
 		expect(met(null).text).toBe("se cumplió · entregando…");
 		expect(waitState(wait(1, { state: "expired" }), reading, NOW).text).toBe(
-			"venció sin resultado (24 h)",
+			"venció sin resultado (24\u00a0h)",
 		);
 		const cancelled = (reason: string) =>
 			waitState(wait(1, { state: "cancelled", reason }), reading, NOW).text;
@@ -340,7 +340,7 @@ describe("5C: delivery, held results and the delivered note", () => {
 				reading,
 				NOW,
 			).text,
-		).toBe("venció sin resultado (24 h) · se le avisó a @developer");
+		).toBe("venció sin resultado (24\u00a0h) · se le avisó a @developer");
 	});
 	it("task-deps and not-started words", () => {
 		const deps = wait(1, { kind: "task-deps", ref: "210", state: "met", outcome: "success" });
@@ -401,14 +401,14 @@ describe("5C: delivery, held results and the delivered note", () => {
 		expect(pendingAction({ ...deploy, conversationId: "c1", taskId: 210 })).toBe("topic");
 		expect(pendingAction({ ...deploy, conversationId: null, taskId: 210 })).toBe("task");
 		expect(pendingText(deploy)).toBe(
-			"El deploy de a1b2c3d no llegó en 24 h: el backend corre e4f5a6b. Se le avisó a @developer.",
+			"El deploy de a1b2c3d no llegó en 24\u00a0h: el backend corre e4f5a6b. Se le avisó a @developer.",
 		);
 		expect(pendingText({ ...deploy, result: { running: null } })).toContain(
 			"no se sabe qué versión corre el backend",
 		);
 		// A project that verifies deploys on GitHub never shows this backend's build (#338).
 		expect(pendingText({ ...deploy, result: { environment: "production" } })).toBe(
-			"El deploy de a1b2c3d no llegó en 24 h: ningún deployment exitoso de ese commit (o uno posterior) en «production». Se le avisó a @developer.",
+			"El deploy de a1b2c3d no llegó en 24\u00a0h: ningún deployment exitoso de ese commit (o uno posterior) en «production». Se le avisó a @developer.",
 		);
 	});
 	it("Pendientes: a held continuation says why it was not asked (#526, §4.5)", () => {

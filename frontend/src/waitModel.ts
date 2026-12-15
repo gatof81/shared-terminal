@@ -137,8 +137,8 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 		case "expired":
 			if (w.delivery === "held" || w.delivery === "stopped") return heldOrStopped(w);
 			if (w.kind === "deploy" && w.delivery === "delivered")
-				return { text: `venció sin resultado (24 h) · se le avisó a @${w.agent}`, tone: "off" };
-			return { text: "venció sin resultado (24 h)", tone: "off" };
+				return { text: `venció sin resultado (24\u00a0h) · se le avisó a @${w.agent}`, tone: "off" };
+			return { text: "venció sin resultado (24\u00a0h)", tone: "off" };
 		default: {
 			const why = w.reason ? CANCELLED.get(w.reason)?.(w.agent ?? "") : undefined;
 			return { text: why ? `cancelada: ${why}` : "cancelada", tone: "off" };
@@ -387,7 +387,7 @@ export function pendingText(w: ExternalWait, cap: number | null = null): string 
 				: w.delivery === "held"
 					? ` No se le avisó: ${heldReasonText(w)}.`
 					: "";
-		return `El deploy de ${short(w.ref)} no llegó en 24 h: ${runs}.${told}`;
+		return `El deploy de ${short(w.ref)} no llegó en 24\u00a0h: ${runs}.${told}`;
 	}
 	// The row's bold line already says what and with what result: this one gives only the why.
 	return `${w.agent ? `No se le entregó a @${w.agent}` : "No se entregó"}: ${heldReasonText(w)}.`;
