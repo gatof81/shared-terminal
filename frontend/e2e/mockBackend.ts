@@ -1953,9 +1953,9 @@ export class MockBackend {
 	 * session was given on starting. Call after enableConversations/enableTasks.
 	 */
 	enableContext(): number {
-		const note = (by: string, title: string) =>
+		const note = (title: string) =>
 			`## Decisiones\n${title}\n\n## Descartado\nReintentar el callback en el cliente.\n\n## Próximo paso\nPedir revisión a @qa.`;
-		this.addTaskEvent(21, "arq", "note", { note: note("arq", "Usar PKCE."), messageId: null });
+		this.addTaskEvent(21, "arq", "note", { note: note("Usar PKCE."), messageId: null });
 		const long = [
 			"## Decisiones",
 			...Array.from(
@@ -1986,10 +1986,10 @@ export class MockBackend {
 			finished_at: iso(1410),
 			result_text: "Valida el estado antes del token; falta la revisión de @qa.",
 		});
-		(m as Record<string, unknown>).context_sent = 1;
+		(m as unknown as Record<string, unknown>).context_sent = 1;
 		this.contexts.set(
 			m.id,
-			`[st-contexto] Lo que Shared Terminal sabe de este trabajo, al reanudar la sesión (mensaje #${m.id}). Es estado verificado: manda sobre lo que recuerde la conversación.\nTarea #21 · task · doing · «Callback OAuth en el backend»\n  responsable @dev\nNota del agente, sin verificar, del 2026-12-14 10:12 UTC (@dev); el estado de arriba manda:\n${note("dev", "Usar PKCE.")}`,
+			`[st-contexto] Lo que Shared Terminal sabe de este trabajo, al reanudar la sesión (mensaje #${m.id}). Es estado verificado: manda sobre lo que recuerde la conversación.\nTarea #21 · task · doing · «Callback OAuth en el backend»\n  responsable @dev\nNota del agente, sin verificar, del 2026-12-14 10:12 UTC (@dev); el estado de arriba manda:\n${note("Usar PKCE.")}`,
 		);
 		return m.id;
 	}
