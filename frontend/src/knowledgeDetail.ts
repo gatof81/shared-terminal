@@ -97,6 +97,11 @@ export class KnowledgeDetailView {
 			this.k = null;
 			this.load = "loading";
 			this.verifyErr = "";
+		} else if (this.load === "loading" || this.load === "ready") {
+			// The same route applied again (the login's deep link, a filter in the
+			// address): what is read stays, the frames keep it current (#540). A
+			// second read landing late would paint an older answer over a newer one.
+			return;
 		}
 		void this.read();
 	}
