@@ -132,6 +132,9 @@ function isRestrictedFileName(lower: string): boolean {
  * Pass `kind: "dir"` only when the caller KNOWS the leaf is a directory.
  */
 export function isRestrictedPath(rel: string, kind: "file" | "dir" = "file"): boolean {
+	return isRestrictedPathOf(rel, kind);
+}
+function isRestrictedPathOf(rel: string, kind: "file" | "dir" = "file"): boolean {
 	if (rel === "") return false;
 	const segments = rel.split("/").map((s) => s.toLowerCase());
 	for (let i = 0; i < segments.length; i++) {
@@ -584,8 +587,17 @@ export interface WorkspaceListing {
 export async function listWorkspaceDir(
 	sessionId: string,
 	rawRel: string,
-	opts: { maxEntries: number } & FsRootOpts,
+	opts: {
+		maxEntries: number;
+		/**
+		 * Skip the credential denylist, as openWorkspaceFile's: backend-internal
+		 * reads only (the agent's native memory under `.st/claude-state`, #525);
+		 * never set from a request. Containment and the /proc proof still apply.
+		 */
+		allowRestricted?: boolean;
+	} & FsRootOpts,
 ): Promise<WorkspaceListing | WorkspaceFsError> {
+	const isRestrictedPath = opts.allowRestricted ? () => false : isRestrictedPathOf;
 	const resolved = resolveLexically(sessionId, rawRel, opts.work);
 	if ("ok" in resolved) return resolved;
 	const { joined } = resolved;

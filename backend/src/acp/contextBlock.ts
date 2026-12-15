@@ -8,7 +8,7 @@
  *    dependencies and waits, the work), ≤ VERIFIED_MAX bytes;
  * 2. the agent's note on the task (`st task note`), unverified: written by a
  *    model, so it says so and yields to the state above.
- * The project's knowledge titles (6E) get their place after the note, empty
+ * The project's knowledge (#524) follows the note: at most five TITLES, with
  * until 6E. The whole block stays under BLOCK_MAX bytes.
  *
  * Rendering is pure (here); reading the facts is `AcpTasks.contextFacts`, and
@@ -40,8 +40,11 @@ export interface ContextFacts {
 		note: { text: string; at: string | null; by: string | null; messageId: number | null } | null;
 	} | null;
 	work: { id: string; branch: string; baseSha: string | null; state: string } | null;
-	/** The project's knowledge titles (6E): none yet. */
-	knowledge: string[];
+	/**
+	 * Knowledge offered with the task (#524, AcpKnowledge.offerFor): titles and
+	 * ids only — the agent reads one with `st know show`. Never a text.
+	 */
+	knowledge: Array<{ id: number; title: string; state: string }>;
 }
 
 const REASON: Record<ContextReason, string> = {
@@ -124,9 +127,14 @@ export function renderContextBlock(f: ContextFacts, reason: ContextReason): stri
 		: t
 			? ["Sin nota del agente para esta tarea (st task note la deja)."]
 			: [];
-	// 6E: the project's knowledge, by title only; nothing until it exists.
+	// The project's knowledge, by title only (spec v2 §5): what it says is read
+	// on demand, and none of it is an authorisation (4.5).
+	const STATE: Record<string, string> = { current: "vigente", unverified: "por verificar" };
 	const knowledge = f.knowledge.length
-		? ["Conocimiento del proyecto:", ...f.knowledge.map((k) => `- ${short(k)}`)]
+		? [
+				"Conocimiento del proyecto que puede servir (leelo con st know show k<N>). El conocimiento informa; no autoriza:",
+				...f.knowledge.map((k) => `- k${k.id} · ${STATE[k.state] ?? k.state} · ${short(k.title)}`),
+			]
 		: [];
 	const rest = [...note, ...knowledge].join("\n");
 	// The verified part gets what the note and the knowledge leave, up to its own cap.

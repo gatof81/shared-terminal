@@ -97,6 +97,18 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   but a regular file, `409 unavailable` when the state directory is missing or not itself,
   `409 session-not-running`, `413 too-large`, `503 outcome-unknown` (re-read before deciding).
   Saving never touches a running message: it takes effect from the next message of each topic.
+- `GET /api/acp/agents/:name/memory` (owner only, #525): the agent's **native memory, read only** —
+  Claude Code's `~/.claude/projects/*/memory/*.md` (`~/.claude` = `workspace/.st/claude-state`; one
+  memory per agent, common to its slots and works). Read on the HOST bind mount with `workspaceFiles`'
+  opener (containment, realpath, `O_NOFOLLOW`, the `/proc/self/fd` proof; symlinks never followed), so
+  it reads a stopped session too and never execs; `.st` is skipped from the Files denylist for this one
+  internal tree. → `{dir, readAt, truncated, files: [{path, file, size, mtime, frontmatter: {name,
+  description, type}, text, flaggedLines, unreadable}]}`: the body without its frontmatter, through the
+  project's redaction; `flaggedLines` = the indexes of the lines that speak of authorisations or
+  permissions (ux-detalle §7.2's roots, case-insensitive: `autoriz`, `permis`, `permit`, `aprob`,
+  `\bgo\b`, `sin preguntar|pedir|confirm`, `authori`, `allow`, `approv`, `bypass`); `unreadable`:
+  `too-large` (> 1 MiB) or `not-text` (not UTF-8). Order: flagged files, `MEMORY.md`, the rest by
+  path. Nothing writes there (spec v2 §4.5: permissions live in the instructions).
 - **Skills from the UI (#938, `acp/agentSkills.ts` + `acp/skillsScript.ts`, owner only, inside the
   agent's container as `developer`)**:
   - `GET /api/acp/agents/:name/skills` → `{skills: [{name, origin: shared|own|project, source?,
@@ -393,8 +405,10 @@ and `/ws/acp`. The runner recognises a compaction by the tool call's title «Com
 by the adapter's `_meta.jetbrains.air.contextCompaction` (§10). In order: the **verified** state (the task: type, status, title, parent, assignee and
 reviewer, blocked reason, PRs, open dependencies, open waits; the work: branch, base, state — ≤ 1.5 KB,
 cut by whole lines with «(… N líneas más: st task show)»), then the task's **note**, marked «nota del
-agente, sin verificar, del 〈fecha〉 (mensaje #N, @x); el estado de arriba manda», then (6E) the project's
-knowledge titles — empty until 6E. Never past ≈ 3.5 KB. Nothing when the message has neither task nor
+agente, sin verificar, del 〈fecha〉 (mensaje #N, @x); el estado de arriba manda», then the project's
+knowledge (§4i, #524): at most five TITLES `k<N> · estado · título` of entries offered automatically
+(linked to the task or its ancestors, or sharing at least two title words with it),
+under «El conocimiento informa; no autoriza», and what was offered is recorded per message. Never past ≈ 3.5 KB. Nothing when the message has neither task nor
 work. It is given once: a prompt that was not answered gets it again.
 
 **Who sent a `st send`.** Every ACP session gets its own credential —
@@ -1478,6 +1492,89 @@ place, what the row does not say, each field only when it has a value:
 `checks-unreadable`, `checks-contradiction`, `deploy-unreadable`), never GitHub's text or the token:
 the detail goes to the backend log.
 
+## 4i. Knowledge (#523, v57)
+
+What the person and a project's agents learned and want the next session to find (Etapa 6 spec v2 §4,
+addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: title (≤ 120), text
+(≤ 4 KB, Markdown), category (`decision` · `procedure` · `fact` · `constraint` · `known-issue` ·
+`preference`), state (`current` · `unverified` · `superseded` · `invalidated`), source
+(`message` · `task` · `pr` · `file` · `url` · `none`, with its ref) and whether it is **external**
+(a URL, or a GitHub result message), author, verification (when and by whom), version.
+
+- **Scope and isolation (25.01 ★, 25.02).** `project_id` NULL = global. An agent's project is its
+  credential's (`no-project` without one), never a parameter: it reads its project's entries and the
+  global ones and writes only in its project. Global entries are the person's alone (create, edit,
+  supersede, invalidate: 403 `global-owner-only`). Another project's entry, or another owner's, is the
+  same 404 as a missing one. Every read filters owner and project in its own statement: the list by
+  `idx_knowledge_project`, a search by the FTS match joined to the entry by primary key.
+- **Verification (25.04 ★).** The person's entries are born `current`, verified by her; an agent's are
+  born `unverified`. The person, or an agent other than the author (403 `self-verify`), verifies.
+  **Any edit not made by the person sends the entry back to `unverified`** (it loses every
+  verification). `offeredAutomatically` = `current` and verified by the person — so an external entry
+  is never offered until she verifies it; `offerReason` says why (`verified-by-owner`, `unverified`,
+  `verified-by-agent`, `superseded`, `invalidated`).
+- **Content (25.05).** A secret's value in the title, text, source or reason is refused, whoever
+  writes: 422 `contains-secret` with the secret's `secret` name, never its value. An agent writes at
+  most `ACP_KNOWLEDGE_DAILY` (30) times per UTC day (429 `daily-cap`); the person has no cap. Every
+  write after creation names the version it read (409 `stale` with the entry as it is now). Text over
+  4 KB: 413 `too-large`. An archived project's knowledge is read, never written (409 `archived`).
+- **Similar entries (spec 5).** Creating looks for live entries in reach whose title shares at least
+  half of its words with the new one (FTS on the title, then the overlap; `titleOverlap`): if any,
+  409 `similar` with up to five (`id`, `ref`, `title`, `state`, `author`, `verifiedBy`, `updatedAt`,
+  `excerpt`) and nothing is written. The writer chooses: `supersedes: <id>` (+ its `version`), which
+  writes the new entry and marks the old one `superseded` in the same statement, or `distinct: true`.
+- **History (append-only).** `knowledge_events`, written only by triggers in the writing statement
+  (`created`, `edited`, `verified`, `superseded`, `invalidated`, each with what changed); an UPDATE is
+  refused, a DELETE only once its entry is gone. **Purge (25.08):** `DELETE /knowledge/:id`, the person
+  only, removes the entry and its history and leaves one `purged` event with no text. A backup taken
+  before keeps it, as with topics.
+- **Search index.** `knowledge_fts` (FTS5, external content, `unicode61 remove_diacritics 2`) over
+  title and text, kept by triggers like `agent_messages_fts`; `knowledgeSearchIndexOk` (dbSnapshot.ts)
+  and `db:migrate-check` check it (FTS5 `integrity-check`, rank 1). The backup manifest counts the
+  tables like any other (25.03).
+- **Linked tasks.** An entry is linked to the task of its source (`source.kind = task`), and only to
+  that one: `linkedTasks` and what #524 offers with a task read it by `idx_knowledge_task`. There is no
+  link table (spec v2 §5 reviewed in #1202): an entry about several tasks names the story above them.
+- **Offered with a task (#524, 25.07).** `[st-contexto]` (§3b) carries up to five titles of entries
+  offered automatically, of the agent's project (its credential's) or global: first those whose source
+  is the message's task or one of its ancestors (`idx_knowledge_task`, always), then entries whose TITLE
+  shares at least two significant words with the task's title (whole words, no prefixes, by FTS on the
+  title; `OFFER_MIN_SHARED`) — one shared word is noise. Never a text, never an unverified, agent-verified, invalidated or superseded one.
+  `knowledge_offers` (in v57) keeps what was offered with each message (ids only: a purged entry stays
+  counted); the detail says `offered {count, last: {agent, taskId, at}}`.
+- **Search (#524).** `/search` has a `knowledge` group (Topics · Tasks · Knowledge · Messages · Files):
+  the person's live entries of live projects and the global ones, a chosen project's plus the global
+  ones, by the FTS match joined by primary key; each item is the list view plus `projectName`, the
+  title with its ranges and, when the words are only in the text, a `snippet`. `archived=1` adds an
+  archived project's, `knowledgeAll=1` the superseded and invalidated.
+- **`st know`** (#524): `search "texto" [--all]`, `show k<N>`, `add "título" --category <c> -f file
+  [--source kind:ref] [--external] [--distinct]`, `verify k<N>`, `supersede k<N> "título" …`,
+  `invalidate k<N> [--reason "…"]` — the version is read before each write. `st task done` of a bug
+  or a story reminds to register what was learned with the task as its source. PROTOCOL and
+  `coordinar` say: search before repeating an investigation, register what was verified, point to
+  what is already in the repo; it informs, never authorises.
+- **The source, resolved (#527, detail only).** `show()` reads each kind once by primary key,
+  filtered by owner and by the entry's project, never in the list. A task: `label` «#22 ‹title›». A
+  message: `label` «Mensaje de @x en «‹topic›»» (or «Mensaje tuyo»), `at` and `conversationId` — never
+  its text; deleted, or not the caller's (an agent: only a message to or from it), it is `gone` with no
+  label, the same answer either way. A PR or a file: `url` on the project's repo (`/pull/N`,
+  `/blob/HEAD/<path>` with each segment escaped); without a repo, or for a global entry, `url` null and
+  the reference as text. A URL: `url` as stored (https by the write's check); its domain is the UI's.
+  Titles are cut at 60 like the prompt's header. The list view's `supersededBy` is `{id, ref, title}`
+  (a LEFT JOIN by primary key with the owner; `title` null once purged), in frames too; a 409
+  `similar` candidate carries its `version` for `supersedes`.
+- **Frames.** `/ws/acp` `{type: "knowledge", knowledge}` (the list view) on every write, and
+  `{type: "knowledge", purged: {id, projectId}}` on a purge.
+
+| Route | |
+| --- | --- |
+| `GET /api/acp/knowledge?projectId=&q=&scope=project\|global&author=&category=&state=&before=` | a page of 50, newest change first: `entries` (list view; with `q`, the title's match ranges), `total`, `filtered`, `authors`, `next`. The person names a project (its entries and the global ones) or none (global only); `state` = `live` (default: current and unverified) · `current` · `unverified` · `stale30` (live, unverified for 30 days or more) · `superseded` · `invalidated` · `all` |
+| `GET /api/acp/knowledge/:id` (`k12` or `12`) | the list view plus `text`, `source {kind, ref, label, url, gone, at, conversationId}` (below), `linkedTasks`, `invalidReason`, `offerReason`, `offered`, `history` |
+| `POST /api/acp/knowledge {title, text, category, source?, external?, distinct?, supersedes? + version}` | 201; the person adds `projectId` or `scope: "global"`; 409 `similar` |
+| `PATCH /api/acp/knowledge/:id {version, title?, text?, category?, source?}` | an edit (live entries only: 409 `not-live`) |
+| `POST /api/acp/knowledge/:id/verify {version}` / `…/invalidate {version, reason?}` | verify; invalidate (reason ≤ 300) |
+| `DELETE /api/acp/knowledge/:id` | the person's purge; 204 |
+
 ## 4e. Shared files (#894 R-C, v35)
 
 What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
@@ -1595,6 +1692,7 @@ st list                    st get <id>                st send @name --task <id> 
 st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff …   (§4c)
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
+st know search|show|add|verify|supersede|invalidate …                            (§4i)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
 ```
 
