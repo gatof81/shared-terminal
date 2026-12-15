@@ -93,7 +93,8 @@
   gap: var(--s-2);
   flex: none;
 }
-.kn-new-short {
+.kn-new-short,
+.kn-new-icon {
   display: none;
 }
 .kn-head.is-detail .ps-back {
@@ -111,6 +112,29 @@
 }
 .kn-filters {
   margin-bottom: var(--s-3);
+}
+/* A select as wide as its longest value: «Vigentes y por verificar» whole
+   at 125 % (#528), not the Biblioteca's one fixed width. */
+.kn-filters .sl-filter-select {
+  width: auto;
+  min-width: 10rem;
+}
+/* In the sheet: the name above, the select across (#528). */
+.kn-sheet .sl-filter {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-1);
+}
+.kn-sheet .sl-filter-select {
+  width: 100%;
+}
+/* Desktop: the header on the column's edge, as the body below it (#531).
+   The column is .pset-col's 44rem centred in .pset-scroll's 1.25rem frame,
+   so its edge is max(1.25rem, (100% - 44rem) / 2) from the page's. */
+@media (min-width: 769px) {
+  .pset > .kn-head {
+    padding-inline: max(1.25rem, calc((100% - 44rem) / 2));
+  }
 }
 .kn-show-old {
   margin: var(--s-3) 0;
@@ -252,8 +276,10 @@
 .modal-field textarea.kf-text {
   font-family: var(--font-ui);
   line-height: 1.45;
+  box-sizing: border-box;
   min-height: calc(4 * 1.45em + 1rem);
-  max-height: calc(var(--app-vh, 100dvh) * 0.4);
+  max-height: max(calc(4 * 1.45em + 1rem), calc(var(--app-vh, 100dvh) * 0.4));
+  field-sizing: content;
   resize: vertical;
 }
 .kf-source-ref.is-mono {
@@ -395,6 +421,22 @@
   .kn-new-short {
     display: inline;
   }
+  .kn-new {
+    padding-inline: var(--s-2);
+  }
+  /* Only when the title would be cut (knowledgePage.ts fitHead, #528). */
+  .kn-head.is-tight .kn-new-short {
+    display: none;
+  }
+  .kn-head.is-tight .kn-new-icon {
+    display: inline;
+    font-size: var(--fs-l);
+    line-height: 1;
+  }
+  .kn-head.is-tight .kn-new {
+    min-width: 44px;
+    justify-content: center;
+  }
   .kn-edit {
     display: none;
   }
@@ -448,5 +490,10 @@
   }
   .kf .modal-actions {
     padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* Why Guardar is disabled on its own line, the two buttons together (#529). */
+  .kf-why {
+    flex: 1 0 100%;
+    margin-right: 0;
   }
 }

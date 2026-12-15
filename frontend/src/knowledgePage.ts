@@ -65,7 +65,30 @@ titles.append(titleEl, subEl);
 const newBtn = el("button", "btn sm primary kn-new");
 newBtn.type = "button";
 newBtn.setAttribute("aria-label", "Entrada nueva");
-newBtn.append(el("span", "kn-new-long", "Entrada nueva"), el("span", "kn-new-short", "Nueva"));
+newBtn.append(
+	el("span", "kn-new-long", "Entrada nueva"),
+	el("span", "kn-new-short", "Nueva"),
+	el("span", "kn-new-icon", "+"),
+);
+newBtn.title = "Entrada nueva";
+// The page's title is never cut (RSP-3, #528): on a phone at 360 px and
+// 125 % «Conocimiento» and «Nueva» do not fit together, so the button falls
+// back to «+» only then. Measured with «Nueva» shown, on a change of size
+// (the viewport, the text size), never per frame.
+function fitHead(): void {
+	if (!knowledgeHeader.isConnected) return;
+	knowledgeHeader.classList.remove("is-tight");
+	if (titleEl.scrollWidth > titleEl.clientWidth) knowledgeHeader.classList.add("is-tight");
+}
+if (typeof ResizeObserver !== "undefined") {
+	let last = "";
+	new ResizeObserver(() => {
+		const key = `${knowledgeHeader.clientWidth}x${titleEl.offsetHeight}`;
+		if (key === last) return;
+		last = key;
+		fitHead();
+	}).observe(knowledgeHeader);
+}
 newBtn.addEventListener("click", () => {
 	if (!pid) return;
 	openKnowledgeForm({ mode: { kind: "new", projectId: pid }, opener: newBtn, onSaved: saved });
@@ -370,7 +393,7 @@ function openFiltersSheet(): void {
 	rootEl.setAttribute("aria-hidden", "true");
 	const backdrop = el("div", "modal-backdrop");
 	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card dialog-card sl-sheet");
+	const card = el("div", "modal-card dialog-card sl-sheet kn-sheet");
 	card.setAttribute("role", "dialog");
 	card.setAttribute("aria-modal", "true");
 	card.setAttribute("aria-labelledby", "kn-sheet-title");

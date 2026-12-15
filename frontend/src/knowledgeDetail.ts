@@ -63,6 +63,8 @@ export class KnowledgeDetailView {
 	private gen = 0;
 	private verifying = false;
 	private verifyErr = "";
+	/** The version `verifyErr` speaks of: any later one (a write, a frame) drops it (#530). */
+	private verifyErrVersion = 0;
 
 	private actionsInColumn = false;
 	private readonly actionsRow = el("div", "kn-d-actions");
@@ -158,6 +160,7 @@ export class KnowledgeDetailView {
 					"Cambió mientras la mirabas: se volvió a leer. Revisala y verificá de nuevo.";
 				await this.read();
 			} else this.verifyErr = "No se pudo verificar. Volvé a intentar.";
+			this.verifyErrVersion = this.k?.version ?? 0;
 		} finally {
 			this.verifying = false;
 			this.render();
@@ -389,12 +392,14 @@ export class KnowledgeDetailView {
 		head.append(h, el("span", "kn-d-ref", k.ref));
 		const stateLine = el("p", "kn-line2 kn-d-state");
 		stateLine.append(el("span", `chip bare tone-${STATE_TONE[k.state]}`, STATE_WORD[k.state]));
-		for (const part of [...rowParts(k), libraryDate(k.updatedAt)]) stateLine.append(" · ", part);
+		// The replacement is said (and linked) by the offer sentence below.
+		for (const part of [...rowParts({ ...k, supersededBy: null }), libraryDate(k.updatedAt)])
+			stateLine.append(" · ", part);
 		const offer = el("p", "kn-d-offer");
 		offer.append(...this.offerNodes(k));
 		const parts: HTMLElement[] = [head, stateLine, offer];
 		if (this.actionsInColumn) parts.push(this.actionsRow);
-		if (this.verifyErr) {
+		if (this.verifyErr && this.k?.version === this.verifyErrVersion) {
 			const v = el("p", "kn-d-verify-err", this.verifyErr);
 			v.setAttribute("role", "alert");
 			parts.push(v);

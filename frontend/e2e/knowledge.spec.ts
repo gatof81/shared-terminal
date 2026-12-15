@@ -172,6 +172,44 @@ test.describe("Conocimiento", () => {
 		await expect(rows(page)).toHaveCount(0);
 	});
 
+	test("the header at 125 %: the title whole (and on the column's edge), Estado's value whole", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		if (app.mobile) await page.setViewportSize({ width: 360, height: 760 });
+		await page.addInitScript(() => localStorage.setItem("st:text-size", "xlarge"));
+		seed(backend);
+		await app.login("alice", KN);
+		await expect(rows(page)).toHaveCount(4);
+		const title = page.locator(".kn-head .pv-title");
+		await expect(title).toHaveText("Conocimiento");
+		const cut = (sel: string) => page.locator(sel).evaluate((e) => e.scrollWidth > e.clientWidth);
+		expect(await cut(".kn-head .pv-title")).toBe(false);
+		// The select fits its value: the text's width plus its arrow.
+		const fits = (sel: string) =>
+			page.locator(sel).evaluate((e) => {
+				const s = e as HTMLSelectElement;
+				const ctx = document.createElement("canvas").getContext("2d")!;
+				const cs = getComputedStyle(s);
+				ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+				const text = ctx.measureText(s.selectedOptions[0]!.text).width;
+				return s.clientWidth >= text + Number.parseFloat(cs.paddingLeft) + 16;
+			});
+		if (app.mobile) {
+			await page.getByRole("button", { name: "Filtros" }).click();
+			const sheet = page.getByRole("dialog", { name: "Filtros" });
+			await expect(sheet.getByLabel("Estado")).toHaveValue("");
+			expect(await fits(".kn-sheet label:has-text('Estado') select")).toBe(true);
+		} else {
+			expect(await fits(".kn-filters label:has-text('Estado') select")).toBe(true);
+			// One edge for the header and the column under it (#531).
+			const head = await title.boundingBox();
+			const col = await page.locator(".kn-col").boundingBox();
+			expect(Math.abs(head!.x - col!.x)).toBeLessThanOrEqual(2);
+		}
+	});
+
 	test("filters in the address: state, search with its match in bold, «Quitar filtros», «Ver reemplazadas e invalidadas»", async ({
 		app,
 		backend,
@@ -391,6 +429,10 @@ test.describe("Conocimiento", () => {
 	test("invalidate with a reason, then purge typing the title", async ({ app, backend, page }) => {
 		seed(backend);
 		await app.login("alice", `${KN}/3`);
+		// A stale «Verificar» says so; the next write drops it (#530).
+		backend.knowledge.find((k) => k.id === 3)!.version = 7;
+		await page.getByRole("button", { name: "Verificar" }).click();
+		await expect(page.locator(".kn-d-verify-err")).toBeVisible();
 		await page.locator(".kn-more").click();
 		await page.getByRole("menuitem", { name: "Invalidar…" }).click();
 		const inv = page.getByRole("dialog", { name: /^Invalidar «/ });
@@ -398,6 +440,7 @@ test.describe("Conocimiento", () => {
 		await inv.getByRole("button", { name: "Invalidar" }).click();
 		await expect(inv).toBeHidden();
 		await expect(page.locator(".kn-d-state")).toContainText("invalidada");
+		await expect(page.locator(".kn-d-verify-err")).toHaveCount(0);
 		await expect(page.locator(".kn-d-offer")).toHaveText(
 			/^Invalidada por vos el \d+ \w+: Ahora es el 3002\. Los agentes ya no la ven\.$/,
 		);

@@ -19,6 +19,7 @@ import {
 	type KnowledgeSimilar,
 	type KnowledgeSourceKind,
 } from "./api.js";
+import { autoGrow } from "./autoGrow.js";
 import { copyText } from "./clipboard.js";
 import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToastEx } from "./components/toast.js";
@@ -137,8 +138,12 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 	const titleErr = errEl("title");
 	title.setAttribute("aria-describedby", titleErr.id);
 
+	// Starts at four lines and grows with its text up to the cap (ux-detalle
+	// §1.4): an empty one tall enough to push Categoría, Ámbito and Fuente
+	// below the fold hid their errors (#529).
 	const text = el("textarea", "kf-text");
-	text.rows = 8;
+	text.rows = 4;
+	const fitText = autoGrow(text);
 	text.value =
 		m.kind === "message" ? m.text : m.kind === "edit" || m.kind === "supersede" ? m.entry.text : "";
 	const counter = el("span", "kf-count");
@@ -441,6 +446,7 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 					base = fresh;
 					title.value = fresh.title;
 					text.value = fresh.text;
+					fitText();
 					category.value = fresh.category;
 					sourceKind.value = fresh.source.kind;
 					sourceRef.value = fresh.source.ref ?? "";
@@ -479,7 +485,10 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 		const p = problems();
 		if (p.title || p.text || p.category || p.source) {
 			paint();
-			(p.title ? title : p.text ? text : p.category ? category : sourceRef).focus();
+			const first = p.title ? title : p.text ? text : p.category ? category : sourceRef;
+			first.focus();
+			// The field and its error in view, not only the focus (#529).
+			(first.closest(".kf-field") ?? first).scrollIntoView({ block: "nearest" });
 			return;
 		}
 		saving = true;
