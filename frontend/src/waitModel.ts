@@ -29,6 +29,12 @@ export function waitWhat(w: Pick<ExternalWait, "kind" | "ref">): string {
 			return `deploy de ${short(w.ref)}`;
 		case "task-deps":
 			return `que terminen las dependencias de #${w.ref}`;
+		case "continuation":
+			return `seguir con #${w.ref}`;
+		case "comment": {
+			const [issue, mark] = w.ref.split("/");
+			return `el resultado «${mark ?? ""}» del issue #${issue}`;
+		}
 		default:
 			return "algo externo";
 	}

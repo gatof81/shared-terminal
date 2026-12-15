@@ -2660,14 +2660,25 @@ export interface AcpTaskShow {
 // ── External waits (Stage 5B, docs/ACP_AGENTS.md §4h) ─────────────────────
 
 /** `task-deps` (5C) is internal: written when a task's last dependency closes, never declared. */
-export type ExternalWaitKind = "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps";
+export type ExternalWaitKind =
+	| "pr-checks"
+	| "pr-merged"
+	| "run"
+	| "deploy"
+	| "task-deps"
+	/** 6B (#521): internal, written by the board's and the runs' events, never declared. */
+	| "continuation"
+	/** #522: an operator's `OPS-RESULT <marca>` line in a comment of an issue. */
+	| "comment";
 /** Why a result was held (5C): final, it goes to Pendientes. */
 export type WaitHeldReason =
 	| "no-recipient"
 	| "task-budget"
 	| "goal-budget"
 	| "chain-budget"
-	| "loop";
+	| "loop"
+	/** A continuation past the agent's cap of the last 24 h (#521). */
+	| "agent-daily-cap";
 export type WaitHeldDetail =
 	| "work-inactive"
 	| "agent-left"
@@ -2778,7 +2789,24 @@ export async function acpProbeAccess(projectId: string): Promise<ProjectAccess> 
 	});
 }
 
+/**
+ * Continuity in a project (#520, ux-detalle §4.4): the chosen mode, the one
+ * that holds (the lowest of it, the automation and the stop) and why, the cap
+ * and what each agent used — in the last `windowHours` (24, moving: never the
+ * calendar day).
+ */
+export interface ContinuationInfo {
+	mode: AutomationMode;
+	effective: AutomationMode;
+	limitedBy: "automation-off" | "automation-observe" | "stopped" | null;
+	dailyCap: number;
+	windowHours: number;
+	today: Array<{ agent: string; used: number }>;
+}
+
 export interface AutomationPage extends ProjectAutomation, Partial<AutomationStop> {
+	/** Continuity (#520); absent from an older backend. */
+	continuation?: ContinuationInfo;
 	/** The access diagnosis (#335); absent from an older backend. */
 	access?: ProjectAccess;
 	/** Open waits, newest first. */
@@ -2798,6 +2826,8 @@ export async function acpSetAutomation(
 	projectId: string,
 	body: {
 		automation?: AutomationMode;
+		/** Continuity's mode (#520): only the person changes it. */
+		continuation?: AutomationMode;
 		repo?: string | null;
 		deploySource?: DeploySource | null;
 		deployEnv?: string;

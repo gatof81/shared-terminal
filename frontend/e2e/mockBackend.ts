@@ -122,7 +122,7 @@ export interface MockWait {
 	conversationId: string | null;
 	taskId: number | null;
 	messageId: number | null;
-	kind: "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps";
+	kind: "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps" | "continuation" | "comment";
 	ref: string;
 	state: "open" | "met" | "expired" | "cancelled";
 	reason: string | null;
@@ -822,6 +822,11 @@ export class MockBackend {
 		by: null,
 	};
 	waits: MockWait[] = [];
+	/** #520: each project's continuity mode and its agents' use in the last 24 h (absent: off, none). */
+	continuity = new Map<
+		string,
+		{ mode: "off" | "observe" | "active"; today: Array<{ agent: string; used: number }> }
+	>();
 	/** Every automation PATCH and wait cancel the app sent, in order. */
 	automationWrites: Array<Record<string, unknown>> = [];
 	private eventSeq = 0;
@@ -1477,15 +1482,121 @@ export class MockBackend {
 			read: { state: null, reason: null, since: null, lastReadAt: null },
 		};
 		const mine = this.waits.filter((w) => w.projectId === pid).sort((x, y) => y.id - x.id);
+		const summary = this.automationSummary() as { stop: { stopped: boolean } };
 		return {
 			projectId: pid,
 			...a,
-			...this.automationSummary(),
+			...summary,
+			continuation: this.continuationInfo(pid, a.automation, summary.stop.stopped),
 			access: this.accessOf(pid),
 			open: mine.filter((w) => w.state === "open"),
-			log: mine.filter((w) => w.state !== "open" && w.delivery !== "delivered"),
+			// As the backend (#526): every continuation is in the record, delivered too.
+			log: mine.filter(
+				(w) => w.state !== "open" && (w.delivery !== "delivered" || w.kind === "continuation"),
+			),
 			nextBefore: null,
 		};
+	}
+
+	/** #520: the continuity block of the automation page — the effective mode is the lowest of the three. */
+	continuationInfo(pid: string, automation: "off" | "observe" | "active", stopped: boolean) {
+		const c = this.continuity.get(pid) ?? { mode: "off" as const, today: [] };
+		const rank = { off: 0, observe: 1, active: 2 } as const;
+		const limitedBy =
+			stopped && c.mode !== "off"
+				? "stopped"
+				: rank[automation] < rank[c.mode]
+					? automation === "off"
+						? "automation-off"
+						: "automation-observe"
+					: null;
+		return {
+			mode: c.mode,
+			effective:
+				limitedBy === "stopped" ? "off" : rank[automation] < rank[c.mode] ? automation : c.mode,
+			limitedBy,
+			dailyCap: 20,
+			windowHours: 24,
+			today: c.today,
+		};
+	}
+
+	/**
+	 * 6B (#526): «Horizonte» continues — active, @dev used 3 of 20 in 24 h; in the
+	 * record a delivered continuation of #21, one observed, one held for no
+	 * progress and a task-deps not delivered without an approved scope.
+	 */
+	enableContinuity(): void {
+		this.continuity.set(PROJECT_IDS.hz, { mode: "active", today: [{ agent: "dev", used: 3 }] });
+		const base = (over: Partial<MockWait> & Pick<MockWait, "id" | "kind" | "ref">): MockWait => ({
+			projectId: PROJECT_IDS.hz,
+			agent: "dev",
+			context: null,
+			conversationId: CONV_IDS.backend,
+			taskId: null,
+			messageId: null,
+			state: "met",
+			reason: null,
+			declaredSha: null,
+			headSha: null,
+			observed: null,
+			checkedAt: null,
+			readError: null,
+			outcome: "success",
+			outcomeSha: null,
+			outcomeAt: iso(1500),
+			failed: null,
+			total: null,
+			result: null,
+			delivery: "delivered",
+			deliveryNote: null,
+			reviewedAt: null,
+			createdAt: iso(1500),
+			expiresAt: iso(1500),
+			closedAt: iso(1500),
+			...over,
+		});
+		const cont = (taskId: number, reasonCode: string, ref: string | null, event = "E1") => ({
+			kind: "continuation",
+			event,
+			reasonCode,
+			ref,
+			actor: null,
+			taskId,
+			version: 4,
+			destination: "task-topic",
+			title: this.acpTasks.find((t) => t.id === taskId)?.title ?? null,
+		});
+		this.waits.push(
+			base({
+				id: 61,
+				kind: "continuation",
+				ref: "21",
+				taskId: 21,
+				result: cont(21, "next", "180", "E2"),
+				closedAt: iso(1600),
+			}),
+			base({
+				id: 62,
+				kind: "continuation",
+				ref: "22",
+				taskId: 22,
+				result: cont(22, "unblocked", null),
+				delivery: "suppressed",
+				deliveryNote: "continuidad observando: se habría entregado a @dev",
+				closedAt: iso(1650),
+			}),
+			base({
+				id: 63,
+				kind: "continuation",
+				ref: "21",
+				taskId: 21,
+				result: cont(21, "next", "181", "E2"),
+				delivery: "held",
+				heldReason: "loop",
+				closedAt: iso(1700),
+			}),
+		);
 	}
 
 	/** 5C: `{stop, activeProjects}`, as the admin route and the automation page carry it. */
@@ -3595,8 +3706,22 @@ export class MockBackend {
 			return true;
 		}
 		if (method !== "PATCH") return false;
-		const b = JSON.parse(req.postData() ?? "{}") as { automation?: string; repo?: string | null };
+		const b = JSON.parse(req.postData() ?? "{}") as {
+			automation?: string;
+			continuation?: string;
+			repo?: string | null;
+		};
 		this.automationWrites.push({ projectId: pid, ...b });
+		if (b.continuation !== undefined) {
+			if (!["off", "observe", "active"].includes(b.continuation)) {
+				await json(400, { error: "bad-continuation" });
+				return true;
+			}
+			const c = this.continuity.get(pid) ?? { mode: "off" as const, today: [] };
+			this.continuity.set(pid, { ...c, mode: b.continuation as "off" | "observe" | "active" });
+			await json(200, this.automationPage(pid));
+			return true;
+		}
 		if (
 			b.automation !== undefined &&
 			b.automation !== "off" &&

@@ -32,7 +32,7 @@ test.describe("5C: delivery", () => {
 		withDeliveries(backend);
 		await app.login("alice", SETTINGS);
 		const s = section(page);
-		const active = s.getByRole("radio", { name: /Activa/ });
+		const active = s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Activa/ });
 		await expect(active).toBeEnabled();
 		await expect(active).toBeChecked();
 		await expect(s).toContainText(
@@ -49,9 +49,15 @@ test.describe("5C: delivery", () => {
 		);
 		// What was delivered lives in the topic, not in the record.
 		await expect(log).not.toContainText("checks del PR #418");
-		await s.getByRole("radio", { name: /Observando/ }).click();
+		await s
+			.getByRole("group", { name: "Estado" })
+			.getByRole("radio", { name: /Observando/ })
+			.click();
 		await expect(page.getByText("Automatización: observando")).toBeVisible();
-		await s.getByRole("radio", { name: /Activa/ }).click();
+		await s
+			.getByRole("group", { name: "Estado" })
+			.getByRole("radio", { name: /Activa/ })
+			.click();
 		await expect(page.getByText("Automatización: activa")).toBeVisible();
 		expect(backend.automationWrites).toContainEqual({ projectId: HZ, automation: "active" });
 	});
@@ -74,7 +80,9 @@ test.describe("5C: delivery", () => {
 			"Detenida para todo el servidor: no entrega hasta que se reanude.",
 		);
 		// The radios keep the chosen mode.
-		await expect(s.getByRole("radio", { name: /Activa/ })).toBeChecked();
+		await expect(
+			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Activa/ }),
+		).toBeChecked();
 		await s.getByRole("button", { name: "Reanudar" }).click();
 		await expect(page.locator(".toast-text").getByText("Automatización reanudada")).toBeVisible();
 		await expect(s).toContainText("activa en 1 proyecto");

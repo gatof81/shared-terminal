@@ -241,6 +241,16 @@ describe("continuity's deliveries (#521)", () => {
 				.prepare("SELECT actor, kind FROM task_events WHERE task_id = ? AND kind = 'continuation'")
 				.all(t),
 		).toEqual([{ actor: "system", kind: "continuation" }]);
+		// In Automatización's record even delivered (#526: «entregada»), with its structured fields.
+		const log = (await call(OWNER, "GET", `/projects/${PID}/automation`)).body.log as Array<{
+			kind: string;
+			delivery: string;
+			result: { event: string; taskId: number };
+		}>;
+		expect(log.find((w) => w.kind === "continuation")).toMatchObject({
+			delivery: "delivered",
+			result: { event: "E1", taskId: t },
+		});
 		// Busy with it: another change of the same kind writes nothing (its E2 will find the rest).
 		await newTask("Otra", { parent: root });
 		expect(conts()).toHaveLength(1);
