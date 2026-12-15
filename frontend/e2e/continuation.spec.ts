@@ -189,3 +189,42 @@ test.describe("Contexto (§5)", () => {
 		await expect(dlg).toHaveCount(0);
 	});
 });
+
+test.describe("Deploy (§6)", () => {
+	test("an expired deploy says «vencido», goes to its topic and says what to do; Equipo: the pause wins over GitHub", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withContinuity(backend);
+		const dev = backend.acpAgents.find((a) => a.name === "dev") as unknown as Record<
+			string,
+			unknown
+		>;
+		Object.assign(dev, {
+			running: [],
+			runningIn: [],
+			pending: 1,
+			queue: [
+				{ id: 99, conversationId: CONV_IDS.backend, work: null, wait: { reason: "claims-paused" } },
+			],
+			// /agents says until when (#526 §6.1); the e2e runs in UTC.
+			claimPause: { until: "2026-12-15T10:42:00.000Z" },
+		});
+		await app.login("alice", `#/projects/${HZ}`);
+		// Equipo (the rail, desktop): @dev also waits for GitHub; the pause is what holds it.
+		if ((page.viewportSize()?.width ?? 0) > 768)
+			await expect(page.getByText("1 en cola · pausa hasta 10:42").first()).toBeVisible();
+		await page.locator("#inbox-btn").click();
+		const box = page.getByRole("dialog");
+		const deploy = box.locator(".acp-ib-item.is-held", { hasText: /^.*deploy de \w{7} · vencido/ });
+		await expect(deploy).toContainText("no llegó en 24 h");
+		await expect(deploy).toContainText(
+			/Si el deploy se hizo después, @\w+ no se enteró: avisale en el tema\./,
+		);
+		await expect(
+			deploy.getByRole("button", { name: "Abrir el tema donde se declaró" }),
+		).toBeVisible();
+		await expect(deploy.getByRole("button", { name: "Dar por vista" })).toBeVisible();
+	});
+});

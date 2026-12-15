@@ -157,6 +157,24 @@ test.describe("Resumen", () => {
 		await expect(tasks).toHaveText(/^Tareas: \d+ (abiertas?|esperan? tu aprobación)/);
 	});
 
+	test("a deploy's claim pause: the head line says until when, in muted, no band (#526 §6.3)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		USERS.alice!.isAdmin = true;
+		backend.adminClaimPause = {
+			since: "2026-12-15T10:12:00.000Z",
+			until: "2026-12-15T10:42:00.000Z",
+			by: "kit",
+		};
+		await app.login("alice");
+		await openOverview(page, app.mobile);
+		await expect(page.locator(".ov-server-line")).toHaveText(
+			"Pausa por deploy hasta 10:42: no empieza nada nuevo; lo que corre termina.",
+		);
+	});
+
 	test("an admin sees the server's line and state, read on entry and with ↻", async ({
 		app,
 		backend,

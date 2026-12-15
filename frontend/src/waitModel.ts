@@ -137,8 +137,11 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 		case "expired":
 			if (w.delivery === "held" || w.delivery === "stopped") return heldOrStopped(w);
 			if (w.kind === "deploy" && w.delivery === "delivered")
-				return { text: `venció sin resultado (24 h) · se le avisó a @${w.agent}`, tone: "off" };
-			return { text: "venció sin resultado (24 h)", tone: "off" };
+				return {
+					text: `venció sin resultado (24\u00a0h) · se le avisó a @${w.agent}`,
+					tone: "off",
+				};
+			return { text: "venció sin resultado (24\u00a0h)", tone: "off" };
 		default: {
 			const why = w.reason ? CANCELLED.get(w.reason)?.(w.agent ?? "") : undefined;
 			return { text: why ? `cancelada: ${why}` : "cancelada", tone: "off" };
@@ -175,11 +178,7 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 	switch (w.outcome) {
 		case "success":
 			if (w.kind === "task-deps") return "terminaron";
-			return w.kind === "pr-merged"
-				? "mergeado"
-				: w.kind === "deploy"
-					? "deploy en curso"
-					: passedText(w);
+			return w.kind === "pr-merged" ? "mergeado" : w.kind === "deploy" ? "ya corre" : passedText(w);
 		case "failure":
 			return w.kind === "run"
 				? "falló"
@@ -391,7 +390,7 @@ export function pendingText(w: ExternalWait, cap: number | null = null): string 
 				: w.delivery === "held"
 					? ` No se le avisó: ${heldReasonText(w)}.`
 					: "";
-		return `El deploy de ${short(w.ref)} no llegó en 24 h: ${runs}.${told}`;
+		return `El deploy de ${short(w.ref)} no llegó en 24\u00a0h: ${runs}.${told}`;
 	}
 	// The row's bold line already says what and with what result: this one gives only the why.
 	return `${w.agent ? `No se le entregó a @${w.agent}` : "No se entregó"}: ${heldReasonText(w)}.`;
@@ -401,6 +400,9 @@ export function pendingText(w: ExternalWait, cap: number | null = null): string 
 export function pendingAction(
 	w: ExternalWait,
 ): "budget-task" | "budget-goal" | "topic" | "task" | null {
+	// An expired deploy: the agent was told in its topic; that is where to follow it (§6.1).
+	if (w.kind === "deploy" && w.state === "expired")
+		return w.conversationId ? "topic" : w.taskId ? "task" : null;
 	if (w.heldReason === "task-budget" && w.taskId) return "budget-task";
 	if (w.heldReason === "goal-budget" && w.taskId) return "budget-goal";
 	if (w.heldReason === "chain-budget" || !w.taskId) return w.conversationId ? "topic" : null;
