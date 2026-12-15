@@ -497,3 +497,14 @@
     margin-right: 0;
   }
 }
+
+/* Búsqueda › Conocimiento (§3): its grey line wraps — the state, the author
+   and the verification say whether it is offered; never cut. */
+.search-row.is-knowledge .sr-meta {
+  white-space: normal;
+  overflow: visible;
+}
+.search-row.is-knowledge .sr-meta .chip {
+  height: auto;
+  vertical-align: baseline;
+}
