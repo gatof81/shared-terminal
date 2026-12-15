@@ -203,7 +203,7 @@ export class ContinuationEngine {
 		// A budget raise is keyed by its event, not by the task's version: a raise
 		// does not move the version, and the task it unblocks usually had its E1 at
 		// that same version already (before it spent the budget) — the version key
-		// would swallow it. Each raise is one event; re-evaluating it writes nothing.
+		// would swallow it. Each raise is one event: at most one delivery per task and raise.
 		const budgetKey = e.kind === "budget" ? `E1:budget:e${e.id}` : undefined;
 		// The goal's budget is on the root, which has no assignee (or not theirs):
 		// what it unblocks is its subtree — like an approved scope (#538, 22.01).
