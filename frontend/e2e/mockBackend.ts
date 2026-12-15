@@ -3192,8 +3192,32 @@ export class MockBackend {
 				archived: false,
 			}))
 			.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-		const all = { topics, tasks, messages, files } as Record<string, unknown[]>;
-		const first: Record<string, number> = { topics: 3, tasks: 3, messages: 5, files: 3 };
+		// Knowledge (#524): live entries of live projects and the global ones;
+		// `knowledgeAll=1` adds the superseded and invalidated.
+		const kAll = sp.get("knowledgeAll") === "1";
+		const knowledge = this.knowledge
+			.filter(
+				(k) =>
+					(k.projectId === null || inScope(k.projectId)) &&
+					(kAll || k.state === "current" || k.state === "unverified") &&
+					matches(`${k.title}\n${k.text}`, q),
+			)
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+			.map((k) => ({
+				...this.knowledgeView(k),
+				projectName: pname(k.projectId),
+				title: snippet(k.title, q),
+				snippet: matches(k.title, q) ? null : snippet(k.text, q),
+				archived: false,
+			}));
+		const all = { topics, tasks, knowledge, messages, files } as Record<string, unknown[]>;
+		const first: Record<string, number> = {
+			topics: 3,
+			tasks: 3,
+			knowledge: 3,
+			messages: 5,
+			files: 3,
+		};
 		const groupPage = (k: string, from: number, n: number) => {
 			const items = all[k]!.slice(from, from + n);
 			return {

@@ -3084,7 +3084,7 @@ export interface SearchFile {
 	createdAt: string;
 	archived: boolean;
 }
-/** A knowledge entry found (#524); the dialog shows the group with the Knowledge screens. */
+/** A knowledge entry found (#524, Etapa 6 ux-detalle §3). */
 export interface SearchKnowledge {
 	id: number;
 	ref: string;
@@ -3114,17 +3114,19 @@ export interface SearchResults {
 	messages: SearchGroup<SearchMessage>;
 	files: SearchGroup<SearchFile>;
 }
-/** The groups the dialog draws today (Knowledge comes with its screens). */
-export type SearchGroupName = Exclude<keyof SearchResults, "knowledge">;
+export type SearchGroupName = keyof SearchResults;
 export interface SearchScope {
 	projectId?: string | null;
 	archived?: boolean;
+	/** Knowledge: the superseded and invalidated entries too. */
+	knowledgeAll?: boolean;
 }
 
 function searchQuery(q: string, scope: SearchScope): URLSearchParams {
 	const p = new URLSearchParams({ q });
 	if (scope.projectId) p.set("projectId", scope.projectId);
 	if (scope.archived) p.set("archived", "1");
+	if (scope.knowledgeAll) p.set("knowledgeAll", "1");
 	return p;
 }
 export const acpSearch = (q: string, scope: SearchScope) =>

@@ -105,7 +105,7 @@ test.describe("global search", () => {
 		await dialog(page)
 			.getByRole("button", { name: "Buscar también en el Archivo y los proyectos archivados" })
 			.click();
-		await expect(dialog(page).locator(".search-filters input[type=checkbox]")).toBeChecked();
+		await expect(dialog(page).getByLabel("Incluir el Archivo y los proyectos archivados")).toBeChecked();
 		expect(backend.searchQueries.at(-1)).toContain("archived=1");
 		await field(page).press("Escape");
 		await expect(field(page)).toHaveValue("");
