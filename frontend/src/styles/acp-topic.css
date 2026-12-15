@@ -1854,3 +1854,21 @@ h3.acp-inbox-proj {
 .acp-chat-thread > .is-search-hit:not(:has(> .acp-bubble)) {
 	box-shadow: inset 2px 0 0 var(--c-accent);
 }
+
+/* «Contexto que recibió @dev» (#526, §5.2): the block as it went, wrapped, never cut. */
+.acp-ctx-text {
+	margin: 0 0 10px;
+	padding: 8px 10px;
+	border-left: 3px solid var(--c-border);
+	font-size: var(--fs-s);
+	line-height: var(--lh-read);
+	color: var(--c-text-2);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.acp-ctx-text:empty {
+	display: none;
+}
+.acp-ctx .acp-ib-help {
+	margin: 0 0 12px;
+}

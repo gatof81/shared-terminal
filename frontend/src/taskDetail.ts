@@ -19,8 +19,10 @@ import {
 	type TaskLink,
 } from "./api.js";
 import { automationOf, ensureAutomation, onAutomation } from "./automationStore.js";
+import { markdownBlock } from "./chatMarkdown.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
 import { nowReasonText } from "./continuationModel.js";
+import { libraryDate } from "./format.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
 import {
@@ -42,11 +44,14 @@ import {
 	type Board,
 	childrenOf,
 	declaredBy,
+	earlierNotes,
 	eventText,
 	type Flag,
 	GROUPS,
 	joined,
 	newest,
+	noteTitle,
+	noteWhen,
 	PRIORITY,
 	pathOf,
 	prUrl,
@@ -475,6 +480,9 @@ function render(p: string): void {
 					section("Descripción", el("div", "tb-desc", t.description)),
 				),
 			);
+		// Under what is verified («Ahora», the fields): the state above rules (§5.1).
+		const note = noteSection(t);
+		if (note) parts.push(note);
 		const links = linksSection(p, t, b.tasks.get(t.rootId) ?? null);
 		if (links) parts.push(links);
 		const waits = waitsSection(p);
@@ -560,6 +568,61 @@ function section(title: string, ...nodes: Array<HTMLElement | null>): HTMLElemen
 	s.append(el("h3", "tb-sec-h", title));
 	for (const n of nodes) if (n) s.append(n);
 	return s;
+}
+
+/** Notes opened whole, by task (they stay open while the detail repaints). */
+const notesOpen = new Set<number>();
+
+/**
+ * The agent's note (#526, ux-detalle §5.1): what only the agent knows, marked
+ * unverified, folded past 8 lines; the ones before it, folded at the foot.
+ * No note, no section: nothing asks the person for one.
+ */
+function noteSection(t: AcpTask): HTMLElement | null {
+	const note = t.note;
+	if (!note) return null;
+	const before = shown?.task.id === t.id ? earlierNotes(shown.events, note) : [];
+	const key = [note.text, note.at, note.by, t.assignee, before.map((n) => n.at)];
+	return part("note", key, () => {
+		const s = small(section(noteTitle(note, t.assignee)), noteWhen(note.at));
+		s.classList.add("tb-note");
+		const body = el("div", "tb-note-body");
+		body.append(markdownBlock(note.text));
+		const open = notesOpen.has(t.id);
+		body.classList.toggle("is-folded", !open);
+		const more = button("", "tb-link tb-note-more", () => {
+			const now = !notesOpen.has(t.id);
+			if (now) notesOpen.add(t.id);
+			else notesOpen.delete(t.id);
+			body.classList.toggle("is-folded", !now);
+			label(now);
+		});
+		const label = (on: boolean) => {
+			more.textContent = on ? "Ocultar la nota ▴" : "Ver la nota entera ▾";
+			more.setAttribute("aria-expanded", String(on));
+		};
+		label(open);
+		// Only when it passes its 8 lines: that takes layout.
+		more.hidden = true;
+		requestAnimationFrame(() => {
+			more.hidden = !open && body.scrollHeight <= body.clientHeight + 1;
+		});
+		s.append(body, more);
+		if (before.length) {
+			const old = el("details", "tb-note-old");
+			old.append(el("summary", undefined, `Notas anteriores (${before.length})`));
+			for (const n of before) {
+				const one = el("details", "tb-note-one");
+				one.append(
+					el("summary", undefined, `@${n.by} · ${libraryDate(n.at)}`),
+					markdownBlock(n.text),
+				);
+				old.append(one);
+			}
+			s.append(old);
+		}
+		return s;
+	});
 }
 
 function small(s: HTMLElement, text: string): HTMLElement {

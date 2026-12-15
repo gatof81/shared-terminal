@@ -14,6 +14,7 @@
 // its queue in order. DOM is built with textContent only.
 
 import { AttachTray } from "./acpAttach.js";
+import { hasContextSent, openContextSent } from "./acpContextSent.js";
 import { type EditDialog, openEdit } from "./acpEdit.js";
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
 import {
@@ -2719,6 +2720,8 @@ export class AcpThread {
 		const group = cancel.length > 1;
 		const target = ms[0]!;
 		const isSaved = this.savedOf(ms);
+		// What its session was given on starting (§5.2): only where the backend kept it.
+		const ctxOf = ms.find(hasContextSent) ?? null;
 		// The message's text whole, folded or not (#406): its Markdown as it
 		// came — an answer's result; a post's body.
 		// A consult: its body and its answer, each whole.
@@ -2740,6 +2743,7 @@ export class AcpThread {
 						sepBefore: i === 0 && cancel.length > 0,
 					})),
 					{ id: "link", label: "Copiar enlace", sepBefore: !texts.length && cancel.length > 0 },
+					...(ctxOf ? [{ id: "context", label: `Contexto que recibió @${ctxOf.to_id}…` }] : []),
 					{
 						id: "save",
 						label: isSaved ? "Quitar de guardados" : "Guardar",
@@ -2780,6 +2784,7 @@ export class AcpThread {
 				const copy = texts.find((x) => x.id === id);
 				if (copy) void this.copyBody(copy.text, btn);
 				else if (id === "link" && topic) void this.copyLink(topic, target.id, btn);
+				else if (id === "context" && ctxOf) openContextSent(ctxOf, btn);
 				else if (id === "save") void this.toggleSaved(target.id, !isSaved);
 				else if (id === "edit") this.openEditor(ms, key);
 				else if (id === "all") void this.cancel(cancel, true);
