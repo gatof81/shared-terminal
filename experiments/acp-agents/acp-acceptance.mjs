@@ -529,9 +529,13 @@ async function main() {
 	check("never more than max_concurrency running", peak.n <= 2, `peak ${peak.n}`);
 
 	// 6g. Works (v26): ports, close, clean. A server in s1's port range is s1's (st port check from
-	// s1: exit 0; from s2: exit 1, naming s1). Closing refuses --work; cleaning is held by the live
-	// server (a process of the work), and the slot releases s1's session only once it is gone; then
-	// the worktree is removed (without --force) and the branch stays. Uncommitted changes hold it.
+	// s1: exit 0; from s2: exit 1, naming s1). Closing refuses --work. A live process with its cwd in
+	// the worktree that is NOT the agent's session (started here by an exec, outside the runner's
+	// process group, like a dev server a shell of Claude Code leaves) holds the cleaning
+	// (cleanup-pending, the process named). The agent's own server is its session's (#507): closing
+	// the work ends it with the session (st keep included); until then a cleaning only says
+	// session-closing, and repeated it is cleaned. The worktree is removed (without --force) and
+	// the branch stays. Uncommitted changes hold it.
 	await api("PATCH", `/api/acp/agents/${DEV}`, { maxConcurrency: 3 });
 	const port = works[S1].portBase;
 	const srv = await waitMsg((await send(DEV, "servidor", pid, S1)).id);
@@ -540,16 +544,39 @@ async function main() {
 	check("st port check from s1: it is its own (exit 0)", own.result_text?.includes("exit 0"), short(own.result_text, 160));
 	const other = await waitMsg((await send(DEV, `st: port check ${port}`, pid, S2)).id);
 	check("st port check from s2: someone else's, naming s1 (exit 1)", other.result_text?.includes("exit 1") && other.result_text?.includes(`«${S1}»`), short(other.result_text, 160));
+	const foreign = "sleep 86399";
+	check(
+		"a process outside the agent's session left in s1's worktree",
+		(await execOut(sids[DEV], `cd /home/developer/workspace/.st/ctx/${S1} && setsid -f ${foreign} </dev/null >/dev/null 2>&1; sleep 0.3; pgrep -fx '${foreign}'`)).code === 0,
+	);
 	const closed = await api("POST", `/api/acp/works/${S1}/close`);
 	check("work s1 closed", closed.status === 200 && closed.body?.state === "closed", JSON.stringify(closed.body?.state));
 	const into = await api("POST", "/api/acp/messages", { to: DEV, body: "x", work: S1 });
 	check("--work into a closed work: 409 work-not-active", into.status === 409 && into.body?.error === "work-not-active", JSON.stringify(into.body));
 	const held = await api("POST", `/api/acp/works/${S1}/clean`);
-	check("cleaning s1 with its server alive: cleanup-pending, the process named", held.status === 409 && held.body?.error === "cleanup-pending" && held.body.reasons.some((r) => r.startsWith("proceso")), JSON.stringify(held.body));
-	await execIn(sids[DEV], ["sh", "-c", "pkill -f 'st-work-server$'; true"]);
-	const released = await waitFor("s1's session released", async () => (await execOut(sids[DEV], `grep -h 'released .*session w:${S1}$' /tmp/st-acp-runner*.log`)).code === 0, 90_000);
-	check("…with the server gone, the slot released s1's ACP session", !!released);
-	const cleaned = await api("POST", `/api/acp/works/${S1}/clean`);
+	check(
+		"cleaning s1 with a process outside the session alive: cleanup-pending, the process named",
+		held.status === 409 && held.body?.error === "cleanup-pending" && held.body.reasons.some((r) => r.includes(foreign) && r.includes("cwd en el trabajo")),
+		JSON.stringify(held.body),
+	);
+	await execIn(sids[DEV], ["sh", "-c", `pkill -fx '${foreign}'; true`]);
+	const heldSession = await api("POST", `/api/acp/works/${S1}/clean`);
+	check(
+		"…once it is gone, only the agent's session remains: session-closing (or already cleaned)",
+		(heldSession.status === 409 && heldSession.body?.error === "session-closing") || (heldSession.status === 200 && heldSession.body?.state === "cleaned"),
+		JSON.stringify(heldSession.body?.state ?? heldSession.body),
+	);
+	// The runner says which way it went: with a live task (the server, kept with st keep) it ends
+	// the tasks and closes the session; with none, it releases it.
+	const s1Closed = await waitFor(
+		"s1's session closed",
+		async () => (await execOut(sids[DEV], `grep -hE '(work closed: ended its open task\\(s\\) and closed|released \\(work no longer active\\)) the session w:${S1}$' /tmp/st-acp-runner*.log`)).code === 0,
+		90_000,
+	);
+	check("…the slot closed s1's ACP session", !!s1Closed);
+	const srvGone = await waitFor("s1's server ended", async () => (await execOut(sids[DEV], "pgrep -f 'st-work-server$'")).code === 1, 15_000);
+	check("…and its server (kept with st keep) ended with it", !!srvGone);
+	const cleaned = heldSession.status === 200 ? heldSession : await api("POST", `/api/acp/works/${S1}/clean`);
 	check("then s1 is cleaned", cleaned.status === 200 && cleaned.body?.state === "cleaned", JSON.stringify(cleaned.body?.state ?? cleaned.body));
 	const after = await execOut(sids[DEV], `cd /home/developer/workspace && test ! -e .st/ctx/${S1} && git rev-parse --verify --quiet work/${S1}`);
 	check("…the worktree is gone and branch work/s1 stays", after.code === 0, short(after.out));
