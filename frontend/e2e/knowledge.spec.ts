@@ -510,3 +510,60 @@ test.describe("«Guardar como conocimiento…» (ux-detalle §2)", () => {
 		await expect(page.locator(".kn-d-state")).toContainText("escrita por vos");
 	});
 });
+
+test.describe("the «Conocimiento» group in Búsqueda (ux-detalle §3)", () => {
+	test("after Tareas; its line; the text's match below; Enter opens the detail; reemplazadas only when asked", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		next = 1;
+		seed(backend);
+		entry(backend, {
+			title: "Cómo se publica una versión",
+			text: "Primero en el servidor de staging, después en producción.",
+			category: "procedure",
+			author: "dev",
+			verifiedBy: "owner",
+			updatedAt: "2026-12-11T09:00:00Z",
+		});
+		entry(backend, {
+			title: "Servidor viejo por SSH",
+			state: "superseded",
+			updatedAt: "2026-11-01T09:00:00Z",
+		});
+		await app.login("alice", `#/projects/${HZ}`);
+		await page.getByRole("button", { name: /^Buscar \((Ctrl\+K|⌘K)\)$/ }).click();
+		const d = page.getByRole("dialog", { name: "Buscar" });
+		await page.getByRole("combobox", { name: "Buscar" }).fill("servidor");
+		const group = d.getByRole("group", { name: "Conocimiento" });
+		await expect(group.getByRole("option")).toHaveCount(2);
+		const labels = await d
+			.getByRole("group")
+			.evaluateAll((gs) => gs.map((g) => g.getAttribute("aria-label")));
+		expect(labels.indexOf("Conocimiento")).toBe(
+			labels.includes("Tareas") ? labels.indexOf("Tareas") + 1 : 0,
+		);
+		const first = group.getByRole("option").first();
+		await expect(first.locator(".search-row-title")).toHaveText(
+			"El deploy se verifica con «Este servidor»",
+		);
+		await expect(first.locator(".search-row-title .sr-hit")).toHaveText("servidor");
+		await expect(first.locator(".sr-meta")).toHaveText(
+			"vigente · decisión · Educación HZ · escrita por vos · 12 dic",
+		);
+		const second = group.getByRole("option").nth(1);
+		await expect(second.locator(".search-kn-snippet .sr-hit")).toHaveText("servidor");
+		// Superseded entries only with the box.
+		if (app.mobile) await d.getByRole("button", { name: "Filtros" }).click();
+		await d.getByLabel("Incluir reemplazadas e invalidadas").check();
+		await expect(group.getByRole("option")).toHaveCount(3);
+		await first.click();
+		await expect(d).toBeHidden();
+		await expect(page).toHaveURL(new RegExp(`${KN}/1$`));
+		await expect(page.locator(".kn-d-title")).toHaveText(
+			"El deploy se verifica con «Este servidor»",
+		);
+	});
+});

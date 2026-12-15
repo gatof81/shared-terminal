@@ -19,10 +19,12 @@
 import {
 	acpSearch,
 	acpSearchMore,
+	type KnowledgeCategory,
 	type SavedMessage,
 	type SearchFile,
 	type SearchGroup,
 	type SearchGroupName,
+	type SearchKnowledge,
 	type SearchMessage,
 	type SearchResults,
 	type SearchTask,
@@ -31,6 +33,7 @@ import {
 import { createDialog, type Dialog } from "./components/dialog.js";
 import { fileIcon } from "./fileIcons.js";
 import { formatBytes, libraryDate } from "./format.js";
+import { authorText, CATEGORY_WORD, STATE_TONE, STATE_WORD } from "./knowledgeModel.js";
 import { currentProject, projectName, projects } from "./projectDirectory.js";
 import { navigateProject, readProjectRoute } from "./router.js";
 import { SavedList } from "./savedList.js";
@@ -45,10 +48,12 @@ import { button, el, swallowFollowUpPress } from "./ui.js";
 
 export const SEARCH_MIN = 2;
 const SEARCH_WAIT_MS = 250;
-const GROUPS: readonly SearchGroupName[] = ["topics", "tasks", "messages", "files"];
+// Knowledge after Tasks: curated text weighs more than a loose message (ux-detalle §3).
+const GROUPS: readonly SearchGroupName[] = ["topics", "tasks", "knowledge", "messages", "files"];
 const GROUP_LABEL: Record<SearchGroupName, string> = {
 	topics: "Temas",
 	tasks: "Tareas",
+	knowledge: "Conocimiento",
 	messages: "Mensajes",
 	files: "Archivos",
 };
@@ -86,6 +91,7 @@ const statusEl = el("div", "visually-hidden");
 const lineEl = el("div", "search-line");
 const projectSel = el("select", "search-project");
 const archivedBox = el("input");
+const knowledgeAllBox = el("input");
 const bodyEl = el("div", "search-body");
 const filtersEl = el("div", "search-filters");
 const filtersToggle = el("button", "search-filters-toggle", "Filtros");
@@ -121,8 +127,12 @@ export function openSearch(opener?: Element | null): void {
 	if (input.value.trim().length >= SEARCH_MIN) void run();
 }
 
-function scope(): { projectId: string | null; archived: boolean } {
-	return { projectId: projectSel.value || null, archived: archivedBox.checked };
+function scope(): { projectId: string | null; archived: boolean; knowledgeAll: boolean } {
+	return {
+		projectId: projectSel.value || null,
+		archived: archivedBox.checked,
+		knowledgeAll: knowledgeAllBox.checked,
+	};
 }
 
 function fillProjects(): void {
@@ -180,8 +190,14 @@ function build(): void {
 		archivedBox,
 		el("span", undefined, "Incluir el Archivo y los proyectos archivados"),
 	);
+	const knowledgeLabel = el("label", "search-filter dialog-check");
+	knowledgeAllBox.type = "checkbox";
+	knowledgeLabel.append(
+		knowledgeAllBox,
+		el("span", undefined, "Incluir reemplazadas e invalidadas"),
+	);
 	filtersEl.id = "search-filters";
-	filtersEl.append(projLabel, archLabel);
+	filtersEl.append(projLabel, archLabel, knowledgeLabel);
 	filtersToggle.type = "button";
 	filtersToggle.setAttribute("aria-controls", filtersEl.id);
 	filtersToggle.setAttribute("aria-expanded", "false");
@@ -212,6 +228,7 @@ function build(): void {
 		else void run();
 	});
 	archivedBox.addEventListener("change", () => void run());
+	knowledgeAllBox.addEventListener("change", () => void run());
 }
 
 // ── Searching ───────────────────────────────────────────────────────────────
@@ -253,6 +270,7 @@ async function run(): Promise<void> {
 		results = {
 			topics: g("topics"),
 			tasks: g("tasks"),
+			knowledge: g("knowledge"),
 			messages: g("messages"),
 			files: g("files"),
 		} as Results;
@@ -349,6 +367,16 @@ function openTopic(t: SearchTopic): void {
 
 function openTask(t: SearchTask): void {
 	go(() => navigateProject({ projectId: t.projectId, page: "tasks", taskId: t.id }));
+}
+
+/**
+ * An entry opens in its project's page; a global one in the project searched
+ * from or, without one, the first active project (ux-detalle §3).
+ */
+function openKnowledge(k: SearchKnowledge): void {
+	const pid = k.projectId ?? (projectSel.value || null) ?? projects()[0]?.projectId ?? null;
+	if (!pid) return;
+	go(() => navigateProject({ projectId: pid, page: "knowledge", knowledgeId: k.id }));
 }
 
 function openMessage(m: {
@@ -550,6 +578,7 @@ function option(key: string, content: HTMLElement, run: (opt: HTMLElement) => vo
 function openResult(k: SearchGroupName, item: unknown, opener: HTMLElement): void {
 	if (k === "topics") openTopic(item as SearchTopic);
 	else if (k === "tasks") openTask(item as SearchTask);
+	else if (k === "knowledge") openKnowledge(item as SearchKnowledge);
 	else if (k === "messages") openMessage(item as SearchMessage);
 	else openFile(item as SearchFile, opener);
 }
@@ -574,6 +603,26 @@ function resultEl(k: SearchGroupName, item: unknown): HTMLElement {
 			.concat(t.archived ? ["archivado"] : [])
 			.join(" · ");
 		text.append(title, meta);
+		row.append(text);
+	} else if (k === "knowledge") {
+		const kn = item as SearchKnowledge;
+		title.append(...snippetNodes(kn.title));
+		meta.append(el("span", `chip bare tone-${STATE_TONE[kn.state]}`, STATE_WORD[kn.state]));
+		const parts = [
+			CATEGORY_WORD[kn.category as KnowledgeCategory] ?? kn.category,
+			kn.scope === "global" ? "global" : (kn.projectName ?? ""),
+			authorText(kn),
+			libraryDate(kn.updatedAt, false),
+			...(kn.archived ? ["archivado"] : []),
+		].filter(Boolean);
+		for (const p of parts) meta.append("\u00a0· ", p);
+		text.append(title, meta);
+		// The words only in the text: one line of it, with the match.
+		if (kn.snippet) {
+			const snip = el("span", "sr-snippet search-kn-snippet");
+			snip.append(...snippetNodes(kn.snippet));
+			text.append(snip);
+		}
 		row.append(text);
 	} else if (k === "messages") {
 		const m = item as SearchMessage;
