@@ -1568,6 +1568,15 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of CONTINUATION_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// The last rebuild of `external_waits` for a new kind (#521, #522) — see rebuildExternalWaits.
+		version: 55,
+		description:
+			"ACP: external_waits rebuilt without closed lists in kind, outcome and held_reason (they live in code)",
+		apply: async () => {
+			await rebuildExternalWaits();
+		},
+	},
 ];
 
 /**
@@ -1604,6 +1613,107 @@ const TASK_NOTE_V53_DDL = [
 			json_object('note', NEW.agent_note, 'messageId', NEW.agent_note_message), NEW.agent_note_at);
 	END`,
 ];
+
+/**
+ * v55. `external_waits.kind`, `outcome` and `held_reason` had a closed list in
+ * a CHECK: a new kind of wait (`continuation` #521, `comment` #522), a new
+ * outcome (`partial`) or a new held reason (`agent-daily-cap`) cost a rebuild
+ * of the table, its 12 indexes and 6 triggers. Rebuilt ONCE more, with "not
+ * empty" instead: the lists live in code (externalWaits.ts WAIT_KINDS,
+ * WAIT_OUTCOMES, HELD_REASONS) and a test checks that every value a trigger or
+ * the code writes is in them. `state` and `delivery` keep their CHECK: they are
+ * the wait's state machine, which no new kind changes.
+ *
+ * Steps that can each be cut short and the migration run again (v45's
+ * pattern): (1) the table's own index and trigger SQL saved in a side table,
+ * BEFORE anything is dropped; (2) the copy built from the table's CURRENT SQL
+ * (every column added since v44 included), every row copied by name, the id
+ * sequence carried over (AUTOINCREMENT never hands out the id of a deleted
+ * wait again), then the old table dropped; (3) the copy renamed into place —
+ * with `legacy_alter_table` on for that statement only: the nine triggers of
+ * OTHER tables that write it (tasks, agent_works, projects, acp_agents,
+ * task_links) name `external_waits`, which does not exist between the drop
+ * and the rename, and a modern RENAME checks the whole schema and refuses;
+ * they need no rewrite (the new table has that name); (4) the saved indexes
+ * and triggers recreated exactly, and the side table dropped.
+ */
+async function rebuildExternalWaits(): Promise<void> {
+	const sqlOf = async (name: string) =>
+		(
+			await dbQuery<{ sql: string }>(
+				"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+				[name],
+			)
+		).results[0]?.sql ?? null;
+	const SIDE = "external_waits_v55_ddl";
+	const cur = await sqlOf("external_waits");
+	if (cur !== null && /kind\s+TEXT NOT NULL CHECK \(kind IN/.test(cur)) {
+		await dbQuery(
+			`CREATE TABLE IF NOT EXISTS ${SIDE} (name TEXT PRIMARY KEY, type TEXT NOT NULL, sql TEXT NOT NULL)`,
+		);
+		await dbQuery(
+			`INSERT OR IGNORE INTO ${SIDE} (name, type, sql)
+			 SELECT name, type, sql FROM sqlite_master
+			 WHERE tbl_name = 'external_waits' AND type IN ('index', 'trigger') AND sql IS NOT NULL`,
+		);
+		const relaxed = cur
+			.replace(
+				/^CREATE TABLE (?:IF NOT EXISTS )?"?external_waits"?/,
+				"CREATE TABLE external_waits_v55",
+			)
+			.replace(/CHECK \(kind IN \([^)]*\)\)/, "CHECK (kind != '')")
+			.replace(/CHECK \(outcome IN \([^)]*\)\)/, "CHECK (outcome != '')")
+			.replace(/CHECK \(held_reason IN \([^)]*\)\)/, "CHECK (held_reason != '')");
+		if (
+			/CHECK \((kind|outcome|held_reason) IN/.test(relaxed) ||
+			!relaxed.startsWith("CREATE TABLE external_waits_v55")
+		)
+			throw new Error("v55: external_waits is not the table this migration knows");
+		const cols = (
+			await dbQuery<{ name: string }>(
+				"SELECT name FROM pragma_table_info('external_waits') ORDER BY cid",
+			)
+		).results
+			.map((c) => `"${c.name}"`)
+			.join(", ");
+		await dbQuery("DROP TABLE IF EXISTS external_waits_v55");
+		await dbQuery(relaxed);
+		await dbQuery(`INSERT INTO external_waits_v55 (${cols}) SELECT ${cols} FROM external_waits`);
+		// The copy's sequence is the old one, never its own max(id): a deleted wait's id stays used.
+		await dbQuery(
+			`UPDATE sqlite_sequence SET seq = (SELECT MAX(seq) FROM sqlite_sequence WHERE name IN ('external_waits', 'external_waits_v55'))
+			 WHERE name = 'external_waits_v55'`,
+		);
+		// Every row was deleted at some point (no copy, no sequence row of its own): the old one, as is.
+		await dbQuery(
+			`INSERT INTO sqlite_sequence (name, seq) SELECT 'external_waits_v55', seq FROM sqlite_sequence
+			 WHERE name = 'external_waits' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'external_waits_v55')`,
+		);
+		await dbQuery("DROP TABLE external_waits");
+	}
+	if ((await sqlOf("external_waits")) === null && (await sqlOf("external_waits_v55")) !== null) {
+		await dbQuery("PRAGMA legacy_alter_table = ON");
+		try {
+			await dbQuery("ALTER TABLE external_waits_v55 RENAME TO external_waits");
+		} finally {
+			await dbQuery("PRAGMA legacy_alter_table = OFF");
+		}
+	}
+	if ((await sqlOf(SIDE)) !== null) {
+		const saved = await dbQuery<{ name: string; type: string; sql: string }>(
+			`SELECT name, type, sql FROM ${SIDE} ORDER BY type, name`,
+		);
+		// Exactly as they were (their stored SQL); one already back from a cut run is skipped.
+		for (const x of saved.results) {
+			const there = await dbQuery("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?", [
+				x.type,
+				x.name,
+			]);
+			if (!there.results.length) await dbQuery(x.sql);
+		}
+		await dbQuery(`DROP TABLE ${SIDE}`);
+	}
+}
 
 /**
  * v54 (#520, spec v2 §1.1–1.2). `projects.continuation`: whether an agent goes

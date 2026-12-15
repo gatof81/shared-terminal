@@ -1300,6 +1300,10 @@ only in an `active` project with the server not stopped (5C, below).
   | Met in `active`, mode changed before the send | Cut at once, by design: the INSERT's guard re-checks the mode, and a refusal is recorded by `refused()` as `suppressed` («la automatización del proyecto ya no está activa: no se entrega») or `stopped` — never delivered later. The delivery pass runs at the end of the same round, so the window is that round (longer only if sends keep failing). |
   | Mode changed during a send | The INSERT is one statement: it either wrote the message (delivered; the change comes after) or saw the new mode (as the row above). Never both; a retry is the same `clientId`. |
   | A delivery already written (its message `pending` or `running`) when the mode changes | It runs as any message until `done`: the mode decides only whether a result is written, never stops a message already sent. |
+- **Closed lists in code (v55):** `kind`, `outcome` and `held_reason` have no closed list in the
+  database any more (only «not empty»): `STORED_WAIT_KINDS`, `WAIT_OUTCOMES` and `HELD_REASONS` in
+  `acp/externalWaits.ts` are the lists, and a test checks every value a trigger or the code writes is
+  in them. A new kind of wait needs no migration of data. `state` and `delivery` keep their CHECK.
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A
