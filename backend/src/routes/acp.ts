@@ -23,6 +23,7 @@ import express, { type NextFunction, type Request, type Response, Router } from 
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
+import { readAgentMemory } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
 	type AcpAgents,
@@ -53,6 +54,7 @@ import {
 	type Recipients,
 } from "../acp/conversations.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
+import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
@@ -186,6 +188,7 @@ export function buildAcpRouter(
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
+	const knowledge = new AcpKnowledge(acp);
 	const waits = new ExternalWaits(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
@@ -915,6 +918,78 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// ── Knowledge (v57, both callers; acp/knowledge.ts has who may do what) ──
+
+	// As the task routes: an agent's credential writes only while a message of
+	// its session runs (#295); reading is not acting.
+	const knowledgeRoute = (
+		fn: (owner: string, actor: TaskActor, req: Request, res: Response) => Promise<void>,
+	) =>
+		wrap(async (req, res) => {
+			const c = caller(res);
+			res.setHeader("Cache-Control", "no-store");
+			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
+				return void res.status(409).json({ error: "execution-ended" });
+			try {
+				await fn(ownerOf(c), actorOf(c), req, res);
+			} catch (err) {
+				if (err instanceof KnowledgeError)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
+				throw err;
+			}
+		});
+
+	// GET /knowledge?projectId=&q=&scope=project|global&author=&category=&state=live|current|unverified|stale30|superseded|invalidated|all&before=
+	// — a page, newest change first (an agent: its project's and the global ones).
+	router.get(
+		"/knowledge",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(await knowledge.list(owner, actor, req.query));
+		}),
+	);
+	router.get(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(await knowledge.show(owner, actor, req.params.id));
+		}),
+	);
+	// POST /knowledge {title, text, category, source?: {kind, ref}, external?, distinct?,
+	// supersedes? + version; the person: projectId | scope: "global"} — 201; 409 `similar`.
+	router.post(
+		"/knowledge",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.status(201).json(knowledgeListView(await knowledge.create(owner, actor, req.body)));
+		}),
+	);
+	router.patch(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(knowledgeListView(await knowledge.update(owner, actor, req.params.id, req.body)));
+		}),
+	);
+	router.post(
+		"/knowledge/:id/verify",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(knowledgeListView(await knowledge.verify(owner, actor, req.params.id, req.body)));
+		}),
+	);
+	router.post(
+		"/knowledge/:id/invalidate",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(
+				knowledgeListView(await knowledge.invalidate(owner, actor, req.params.id, req.body)),
+			);
+		}),
+	);
+	// DELETE /knowledge/:id — the person's purge (25.08): the entry and its history.
+	router.delete(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			await knowledge.purge(owner, actor, req.params.id);
+			res.status(204).end();
+		}),
+	);
+
 	// ── Tasks (v29, both callers; acp/tasks.ts has who may do what) ───────
 
 	const taskRoute = (
@@ -1505,6 +1580,23 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// GET /agents/:name/memory — the agent's native memory, read only (#525):
+	// its `~/.claude/projects/*/memory/*.md` from the host bind mount (no exec:
+	// a stopped session reads too). The person only (acp/agentMemory.ts).
+	router.get(
+		"/agents/:name/memory",
+		ownerGate,
+		instructionsLimit,
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const agent = await acp.byName(owner, req.params.name);
+			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
+			res.json(await readAgentMemory(owner, agent.session_id));
+		}),
+	);
+
 	// ── The agent's skills (Release 5, #938) ────────────────────────────────
 	// Read from the agent's disk; install (review first: `dryRun`) and remove
 	// only its own. Everything inside its container (acp/agentSkills.ts).
@@ -2051,8 +2143,8 @@ export function buildAcpRouter(
 		return q;
 	};
 
-	// GET /search?q=[&projectId=][&archived=1] — every group's first page:
-	// {topics, tasks, messages, files}, each {items, total, next} (messages
+	// GET /search?q=[&projectId=][&archived=1][&knowledgeAll=1] — every group's first page:
+	// {topics, tasks, knowledge, messages, files}, each {items, total, next} (messages
 	// also `totalCapped`). GET /search?…&type=<group>&cursor=<next>[&limit=]
 	// — that group's next page ("Ver N más"). acp/search.ts has the contract.
 	router.get(
@@ -2074,6 +2166,7 @@ export function buildAcpRouter(
 			const scope = {
 				...(projectId ? { projectId: projectId as string } : {}),
 				archived: archived === "1",
+				knowledgeAll: req.query.knowledgeAll === "1",
 			};
 			const type = req.query.type;
 			if (type === undefined) return void res.json(await search.searchAll(owner, q, scope));
@@ -2775,9 +2868,12 @@ export function buildAcpRouter(
 			const msg = await acp.message(owner, Number(req.params.id));
 			if (!msg || msg.to_id !== agent.name || msg.state !== "running")
 				return void res.status(409).json({ error: "not-running" });
-			const [task, work] = await Promise.all([
+			// Knowledge from the agent's own project (its credential's) and the global one.
+			const project = acp.current(agent).project_id ?? null;
+			const [task, work, offered] = await Promise.all([
 				msg.task_id === null ? null : tasks.contextFacts(owner, msg.task_id),
 				msg.context === null ? null : works.get(owner, msg.context),
+				project === null ? [] : knowledge.offerFor(owner, project, msg.task_id),
 			]);
 			const text = renderContextBlock(
 				{
@@ -2786,11 +2882,20 @@ export function buildAcpRouter(
 					work: work
 						? { id: work.id, branch: work.branch, baseSha: work.base_sha, state: work.state }
 						: null,
-					knowledge: [],
+					knowledge: offered,
 				},
 				reason as ContextReason,
 			);
-			if (text) await acp.recordContextBlock(agent, msg.id, text);
+			if (text) {
+				await acp.recordContextBlock(agent, msg.id, text);
+				await knowledge.recordOffers(
+					owner,
+					msg.id,
+					agent.name,
+					msg.task_id,
+					offered.map((k) => k.id),
+				);
+			}
 			res.json({ text });
 		}),
 	);
