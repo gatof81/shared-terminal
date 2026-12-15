@@ -5,7 +5,7 @@
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { CONV_IDS, type MockBackend, PROJECT_IDS, solidPng } from "./mockBackend.js";
 
 const HZ = PROJECT_IDS.hz;
 const TOPIC = `#/projects/${HZ}/c/${CONV_IDS.backend}`;
@@ -144,27 +144,29 @@ test.describe("shared files in a topic", () => {
 		expect((await dl).suggestedFilename()).toBe("export.zip");
 	});
 
-	test("«Abrir» of a link whose text names no type: the text viewer, not a download (#463)", async ({
+	test("a link whose text names no type: the real name, and «Abrir» by the real type (#463, #598)", async ({
 		app,
 		backend,
 		page,
 	}) => {
 		seed(backend);
-		const file = (name: string, mime: string, text: string) =>
-			backend.addShared({
-				name,
-				mime,
-				content: Buffer.from(text),
-				author: "dev",
-				conversationId: CONV_IDS.backend,
-			});
-		const md = file("informe-final.md", "text/markdown", "# Informe final\n\nTodo **verde**.\n");
-		const txt = file("request.txt", "text/plain", "pedido R33\n");
+		const add = (name: string, mime: string, content: Buffer) =>
+			backend.addShared({ name, mime, content, author: "dev", conversationId: CONV_IDS.backend });
+		const md = add(
+			"informe-final.md",
+			"text/markdown",
+			Buffer.from("# Informe final\n\nTodo **verde**.\n"),
+		);
+		const txt = add("request.txt", "text/plain", Buffer.from("pedido R33\n"));
+		const png = add("login.png", "image/png", solidPng(48, 32, [200, 60, 60]));
+		const zip = add("export.zip", "application/zip", Buffer.from("PK\u0005\u0006"));
 		backend.addAcpMessage({
 			to_id: "dev",
 			body: "@dev el informe",
 			state: "done",
-			result_text: `Listo: [informe final](shared:${md.id}) y [request.txt R33 (R-5A)](shared:${txt.id}).`,
+			result_text:
+				`Listo: [informe final](shared:${md.id}), [request.txt R33 (R-5A)](shared:${txt.id}), ` +
+				`[captura del login](shared:${png.id}) y [el export](shared:${zip.id}).`,
 			project_id: PROJECT_IDS.hz,
 			conversation_id: CONV_IDS.backend,
 			client_id: "shared-no-ext",
@@ -175,20 +177,50 @@ test.describe("shared files in a topic", () => {
 		const item = page.locator(`${THREAD} article`, { hasText: "Listo:" });
 		let downloads = 0;
 		page.on("download", () => downloads++);
+		const cards = item.locator(".shared-card");
+		// The record is read when the card comes near the screen.
+		await cards.last().scrollIntoViewIfNeeded();
+		// Each card says the file's real name and type, the agent's text below.
+		await expect(cards.locator(".shared-card-type")).toHaveText(["MD", "TXT", "PNG", "ZIP"]);
+		await expect(cards.locator(".shared-card-name")).toHaveText([
+			"informe-final.md",
+			"request.txt",
+			"login.png",
+			"export.zip",
+		]);
+		await expect(cards.nth(2).locator(".shared-card-sub")).toHaveText(/ · captura del login$/);
+		// The record's line does not make the card taller (the reading anchor):
+		// the same height as a card whose name says its type (no such line).
+		const plain = answer(page).locator(".shared-card").first();
+		await plain.scrollIntoViewIfNeeded();
+		const h = Math.round((await plain.boundingBox())!.height);
+		await cards.nth(2).scrollIntoViewIfNeeded();
+		expect(Math.round((await cards.nth(2).boundingBox())!.height)).toBe(h);
+		// A ZIP: only «Descargar».
+		await expect(cards.nth(3).getByRole("button")).toHaveText(["Descargar"]);
+		// The PNG: «Abrir» shows it in the viewer, nothing is downloaded.
+		const openPng = cards.nth(2).getByRole("button", { name: "Abrir login.png" });
+		await openPng.click();
+		const viewer = page.locator(".shared-viewer .modal-card");
+		await expect(viewer.locator(".sv-caption")).toHaveText("login.png");
+		await expect(viewer.locator(".sv-img")).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(viewer).toBeHidden();
+		await expect(openPng).toBeFocused();
+		// Markdown: the text viewer, rendered.
 		const text = page.locator(".shared-text .modal-card");
-		const open = item.getByRole("button", { name: "Abrir informe final" });
-		await open.click();
-		await expect(text.locator(".st-title")).toHaveText("informe final");
+		await cards.nth(0).getByRole("button", { name: "Abrir informe-final.md" }).click();
+		await expect(text.locator(".st-title")).toHaveText("informe-final.md");
 		await expect(text.locator(".st-body h1")).toHaveText("Informe final");
 		await expect(text.locator(".st-body strong")).toHaveText("verde");
-		// One read: the one that told its type is the one shown.
-		expect(backend.sharedReads.filter((id) => id === md.id)).toHaveLength(1);
 		await page.keyboard.press("Escape");
-		await expect(text).toBeHidden();
-		await expect(open).toBeFocused();
-		await item.getByRole("button", { name: "Abrir request.txt R33 (R-5A)" }).click();
+		await cards.nth(1).getByRole("button", { name: "Abrir request.txt" }).click();
 		await expect(text.locator(".st-pre")).toHaveText("pedido R33\n");
 		expect(downloads).toBe(0);
+		// Each record read once, whatever re-rendered meanwhile.
+		for (const f of [md, txt, png, zip])
+			expect(backend.sharedMetaReads.filter((id) => id === f.id)).toHaveLength(1);
+		expect(backend.sharedReads.filter((id) => id === png.id)).toHaveLength(1);
 	});
 
 	test("a failed read: «No se pudo cargar» and Reintentar, in the same frame", async ({

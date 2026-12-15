@@ -10,10 +10,12 @@
  *     The cache is dropped when the person leaves the project or logs out
  *     (`releaseShared`), revoking every URL.
  * Other files (a PDF, a log) are read when the person opens or downloads
- * them, and not kept: they can be 25 MB.
+ * them, and not kept: they can be 25 MB. A file's record (`/meta`: its
+ * real name, type and size) is kept by id too: a card whose text names no
+ * type, and a video's frame, read it once.
  */
 
-import { fetchSharedBlob } from "./api.js";
+import { type AcpSharedFile, acpSharedMeta, fetchSharedBlob } from "./api.js";
 
 export interface SharedImage {
 	blob: Blob;
@@ -75,6 +77,47 @@ export function sharedImage(id: number): Promise<SharedImage> {
 	return p;
 }
 
+/**
+ * Content read for another reason that turned out to be an image («Abrir»
+ * of a name with no type): kept, so the viewer shows it without a second read.
+ */
+export function keepImage(id: number, blob: Blob): void {
+	if (images.has(id)) return;
+	images.set(id, { blob, url: URL.createObjectURL(blob) });
+}
+
+const metas = new Map<number, AcpSharedFile>();
+const metaLoading = new Map<number, Promise<AcpSharedFile>>();
+
+/** A file's record already read (its real name, type and size), if any. */
+export function cachedMeta(id: number): AcpSharedFile | null {
+	return metas.get(id) ?? null;
+}
+
+/** A file's record, read once per id through the same queue (a failure is not kept). */
+export function sharedMeta(id: number): Promise<AcpSharedFile> {
+	const have = metas.get(id);
+	if (have) return Promise.resolve(have);
+	const pending = metaLoading.get(id);
+	if (pending) return pending;
+	const g = gen;
+	const p = queued(() => acpSharedMeta(id)).then(
+		(m) => {
+			if (g === gen) {
+				metaLoading.delete(id);
+				metas.set(id, m);
+			}
+			return m;
+		},
+		(err) => {
+			if (g === gen) metaLoading.delete(id);
+			throw err;
+		},
+	);
+	metaLoading.set(id, p);
+	return p;
+}
+
 /** Any file's content (an image's from memory when it is there). */
 export function sharedBlob(id: number): Promise<Blob> {
 	const have = images.get(id);
@@ -95,6 +138,8 @@ export function releaseShared(): void {
 	for (const img of images.values()) URL.revokeObjectURL(img.url);
 	images.clear();
 	loading.clear();
+	metas.clear();
+	metaLoading.clear();
 }
 
 /** A deleted file: its image is forgotten so the thread shows it gone. */
@@ -102,4 +147,5 @@ export function forgetShared(id: number): void {
 	const img = images.get(id);
 	if (img) URL.revokeObjectURL(img.url);
 	images.delete(id);
+	metas.delete(id);
 }

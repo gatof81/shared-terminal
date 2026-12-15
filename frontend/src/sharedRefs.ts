@@ -172,6 +172,22 @@ export function typeLabel(name: string): string {
 	return ext ? ext.toUpperCase() : "ARCHIVO";
 }
 
+/**
+ * What «Abrir» does with a file: the image viewer, the text viewer, the
+ * PDF's tab, the video's own frame — or "none", only «Descargar» (a ZIP).
+ * Null: the name says no type and the type is not known yet (the card
+ * reads the record before it offers «Abrir»).
+ */
+export type OpenWith = "image" | "text" | "pdf" | "video" | "none";
+
+export function openWith(name: string, mime?: string): OpenWith | null {
+	const kind = kindOf(name, mime);
+	if (kind === "image" || kind === "pdf" || kind === "video") return kind;
+	if (kind === "md" || kind === "json" || kind === "text") return "text";
+	if (kind === "zip") return "none";
+	return mime ? "none" : null;
+}
+
 /** A reference to a video (by the extension of its name: the feed says nothing more). */
 export function isVideoRef(ref: { name: string; image: boolean }): boolean {
 	return !ref.image && VIDEO_EXT.has(extOf(ref.name));

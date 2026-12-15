@@ -756,6 +756,8 @@ export class MockBackend {
 	collects = 0;
 	/** Every `GET /acp/shared/:id` the app made, in order. */
 	sharedReads: number[] = [];
+	/** Every `GET /acp/shared/:id/meta` the app made, in order. */
+	sharedMetaReads: number[] = [];
 	/** v29 tasks (none until `enableTasks()`). */
 	acpTasks: MockTask[] = [];
 	/** Saved messages (#147): id → when. A deleted message stays listed. */
@@ -2860,7 +2862,7 @@ export class MockBackend {
 		if (one && method === "GET") {
 			const id = Number(one[1]);
 			const f = this.sharedFiles.find((x) => x.id === id && !x.deleted);
-			if (!one[2]) this.sharedReads.push(id);
+			(one[2] ? this.sharedMetaReads : this.sharedReads).push(id);
 			const fail = this.sharedFailures.get(id);
 			if (fail) await json(fail, { error: fail === 429 ? "rate-limited" : "internal" });
 			else if (!f) await json(404, { error: "not-found" });
