@@ -171,17 +171,23 @@ export class ContinuationEngine {
 	// ── E1 / E3: a task changed ───────────────────────────────────────────
 
 	private async taskChanged(ownerUserId: string, taskId: number): Promise<void> {
-		const last = await dbQuery<{ kind: string; actor: string; data: string | null }>(
-			`SELECT kind, actor, data FROM task_events INDEXED BY idx_task_events_task
+		const last = await dbQuery<{ id: number; kind: string; actor: string; data: string | null }>(
+			`SELECT id, kind, actor, data FROM task_events INDEXED BY idx_task_events_task
 			 WHERE owner_user_id = ? AND task_id = ? AND kind != 'continuation' ORDER BY id DESC LIMIT 1`,
 			[ownerUserId, taskId],
 		);
 		const e = last.results[0];
 		if (!e) return;
-		if (e.kind === "scope-approved") return this.scopeApproved(ownerUserId, taskId, e.actor);
+		if (e.kind === "scope-approved")
+			return this.subtree(ownerUserId, taskId, "scope-approved", e.actor, undefined);
 		const t = (
-			await dbQuery<{ status: string; reviewer: string | null; assignee: string | null }>(
-				"SELECT status, reviewer, assignee FROM tasks WHERE id = ? AND owner_user_id = ?",
+			await dbQuery<{
+				status: string;
+				reviewer: string | null;
+				assignee: string | null;
+				parent_id: number | null;
+			}>(
+				"SELECT status, reviewer, assignee, parent_id FROM tasks WHERE id = ? AND owner_user_id = ?",
 				[taskId, ownerUserId],
 			)
 		).results[0];
@@ -194,6 +200,15 @@ export class ContinuationEngine {
 			return;
 		}
 		const code = E1_EVENTS[e.kind];
+		// A budget raise is keyed by its event, not by the task's version: a raise
+		// does not move the version, and the task it unblocks usually had its E1 at
+		// that same version already (before it spent the budget) — the version key
+		// would swallow it. Each raise is one event: at most one delivery per task and raise.
+		const budgetKey = e.kind === "budget" ? `E1:budget:e${e.id}` : undefined;
+		// The goal's budget is on the root, which has no assignee (or not theirs):
+		// what it unblocks is its subtree — like an approved scope (#538, 22.01).
+		if (e.kind === "budget" && t.parent_id === null)
+			return this.subtree(ownerUserId, taskId, "budget", e.actor, budgetKey);
 		if (!code || !t.assignee) return;
 		if (e.kind === "status") {
 			const data = e.data ? (JSON.parse(e.data) as { status?: [string, string] }) : {};
@@ -201,11 +216,20 @@ export class ContinuationEngine {
 			if (!(data.status?.[0] === "review" && ["todo", "doing"].includes(data.status?.[1] ?? "")))
 				return;
 		}
-		await this.write(ownerUserId, taskId, t.assignee, "E1", code, null, e.actor);
+		await this.write(ownerUserId, taskId, t.assignee, "E1", code, null, e.actor, budgetKey);
 	}
 
-	/** E1 for a scope approved: one per assignee, its next actionable task in that subtree. */
-	private async scopeApproved(ownerUserId: string, rootId: number, actor: string): Promise<void> {
+	/**
+	 * E1 for what unblocks a whole subtree — a scope approved, a goal's budget
+	 * raised: one per assignee, its next actionable task in that subtree.
+	 */
+	private async subtree(
+		ownerUserId: string,
+		rootId: number,
+		code: "scope-approved" | "budget",
+		actor: string,
+		key: string | undefined,
+	): Promise<void> {
 		const sub = await dbQuery<{ id: number; assignee: string | null }>(
 			`WITH RECURSIVE s(id) AS (SELECT c.id FROM tasks c WHERE c.owner_user_id = ?1 AND c.parent_id = ?2
 				UNION ALL SELECT c.id FROM s CROSS JOIN tasks c ON c.owner_user_id = ?1 AND c.parent_id = s.id)
@@ -217,17 +241,7 @@ export class ContinuationEngine {
 		const done = new Set<string>();
 		for (const t of sub.results) {
 			if (!t.assignee || done.has(t.assignee)) continue;
-			if (
-				await this.write(
-					ownerUserId,
-					t.id,
-					t.assignee,
-					"E1",
-					"scope-approved",
-					String(rootId),
-					actor,
-				)
-			)
+			if (await this.write(ownerUserId, t.id, t.assignee, "E1", code, String(rootId), actor, key))
 				done.add(t.assignee);
 		}
 	}
@@ -286,6 +300,8 @@ export class ContinuationEngine {
 		reasonCode: ContinuationReasonCode,
 		ref: string | null,
 		actor: string | null,
+		/** Overrides the event's key (a budget raise: by its task event). */
+		keyOverride?: string,
 	): Promise<boolean> {
 		const a = await dbQuery<{ agent_id: string }>(
 			"SELECT agent_id FROM acp_agents WHERE owner_user_id = ? AND name = ?",
@@ -296,7 +312,8 @@ export class ContinuationEngine {
 		// E3 goes to the task's topic: a reviewer needs no work.
 		const work =
 			event === "E3" ? null : await continuationDestination(ownerUserId, taskId, agentId);
-		const key = event === "E2" ? `E2:m${ref}` : event === "E4" ? `E4:${ref}` : `${event}:v`; // E1/E3 + version, in SQL
+		const key =
+			keyOverride ?? (event === "E2" ? `E2:m${ref}` : event === "E4" ? `E4:${ref}` : `${event}:v`); // E1/E3 + version, in SQL
 		const r = await dbQuery<{ id: number }>(
 			`WITH cand(id) AS (SELECT ?4), act AS (${ACTIONABLE_SQL})
 			 INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id,
