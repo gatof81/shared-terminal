@@ -20,7 +20,7 @@
 //   POST /_sim/pr     {repo, n, ...fields}      merged into the PR (see newPr)
 //   POST /_sim/checks {repo, n, contexts[]}     replaces the head's rollup
 //   POST /_sim/run    {repo, id, ...fields}
-//   POST /_sim/compare {repo, base, head, status}
+//   POST /_sim/compare {repo, base, head, status, files?: [{filename}]}
 //   POST /_sim/fault  {match, mode, times, repo?} (times -1 = until cleared) mode: timeout|500|reset|401|403|quota|retry-after|graphql-forbidden
 //   POST /_sim/quota  {remaining, resetInS}
 //   GET  /_sim/log[?since=<seq>]                every read request: seq, t, method, path, token label, status
@@ -210,7 +210,7 @@ function read(req, res, body) {
 	else if ((x = /^actions\/runs\/(\d+)$/.exec(rest))) out = r.runs[x[1]];
 	else if ((x = /^compare\/([^.]+)\.\.\.(.+)$/.exec(rest))) {
 		const st = r.compare[`${x[1]}...${x[2]}`];
-		out = st ? { status: st } : undefined;
+		out = st ? (typeof st === "object" ? st : { status: st }) : undefined;
 	}
 	if (out === undefined) return send(res, 404, { message: "Not Found" });
 	const etag = `"${createHash("sha1").update(JSON.stringify(out)).digest("hex")}"`;
@@ -241,7 +241,7 @@ function control(path, body, res) {
 		const r = repoOf(body.repo);
 		const { repo: _r, id, ...fields } = body;
 		r.runs[id] = { id: Number(id), status: "queued", conclusion: null, head_sha: "0".repeat(40), name: "CI", html_url: null, ...(r.runs[id] ?? {}), ...fields };
-	} else if (path === "/_sim/compare") repoOf(body.repo).compare[`${body.base}...${body.head}`] = body.status;
+	} else if (path === "/_sim/compare") repoOf(body.repo).compare[`${body.base}...${body.head}`] = body.files ? { status: body.status, files: body.files } : body.status;
 	else if (path === "/_sim/fault") FAULTS.push({ match: body.match, mode: body.mode, times: body.times ?? 1, repo: body.repo ?? null });
 	else if (path === "/_sim/faults/clear") FAULTS = [];
 	else if (path === "/_sim/quota") QUOTA = { remaining: body.remaining, reset: Math.floor(Date.now() / 1000) + (body.resetInS ?? 3600) };
