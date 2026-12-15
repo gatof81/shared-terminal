@@ -174,7 +174,10 @@ test.describe("Deploy (§6)", () => {
 		page,
 	}) => {
 		withContinuity(backend);
-		const dev = backend.acpAgents.find((a) => a.name === "dev") as Record<string, unknown>;
+		const dev = backend.acpAgents.find((a) => a.name === "dev") as unknown as Record<
+			string,
+			unknown
+		>;
 		Object.assign(dev, {
 			running: [],
 			runningIn: [],
