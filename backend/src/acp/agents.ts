@@ -27,6 +27,7 @@ import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
 import { claimPause } from "./claimPause.js";
+import { maxContinuationsFromEnv } from "./continuation.js";
 import { closingWaits } from "./externalWaits.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
 import { RUNNER_FILES } from "./runnerFiles.js";
@@ -70,6 +71,8 @@ export interface AcpConfig {
 	taskBudget: number;
 	/** Install the deterministic test adapter as runtime `st-test-agent` (ACP_TEST_RUNTIME=1). */
 	testRuntime: boolean;
+	/** Continuations per agent and day (ACP_MAX_CONTINUATIONS, 20): past it, held (6B, #520). */
+	maxContinuations: number;
 }
 
 export function acpConfigFromEnv(workspaceRoot: string, port: number): AcpConfig {
@@ -85,6 +88,7 @@ export function acpConfigFromEnv(workspaceRoot: string, port: number): AcpConfig
 		maxChain: Number(env.ACP_MAX_CHAIN ?? 40),
 		goalBudget: Number(env.ACP_GOAL_BUDGET ?? 150),
 		taskBudget: Number(env.ACP_TASK_BUDGET ?? 40),
+		maxContinuations: maxContinuationsFromEnv(env),
 		// 20 GiB: the workspace shares its filesystem with everything else, and the
 		// nightly backup refuses to run under 15 GiB free — a lower floor would let
 		// works be created long after the host stopped getting backups.
