@@ -48,7 +48,10 @@ test.describe("Equipo and «Ahora» (§4.2, §4.3)", () => {
 		page,
 	}) => {
 		withContinuity(backend);
-		const dev = backend.acpAgents.find((a) => a.name === "dev") as Record<string, unknown>;
+		const dev = backend.acpAgents.find((a) => a.name === "dev") as unknown as Record<
+			string,
+			unknown
+		>;
 		// Idle with ready tasks: nothing running nor queued for @dev.
 		dev.running = [];
 		dev.runningIn = [];
