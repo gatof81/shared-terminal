@@ -327,7 +327,8 @@ fi
 # image never runs `claude`, so ~/.claude doesn't exist in a fresh
 # layer) — no rename-then-restore dance needed. The pre-existing-real-
 # dir guards below cover the stop+start path where a prior boot's ln
-# failed and the CLI then wrote real state into the container layer.
+# failed — or a tool replaced the link with a real file — and the CLI
+# then wrote real state into the container layer.
 # That state includes unrecoverable conversation transcripts, so where
 # the gh/vscode blocks above just drop the real dir (tokens are
 # re-obtainable via a device flow), this block first seeds the
@@ -378,11 +379,31 @@ if [ -f "$CLAUDE_JSON_WS_LEGACY" ] && [ ! -L "$CLAUDE_JSON_WS_LEGACY" ] && [ ! -
                 echo "[entrypoint] WARN: couldn't migrate legacy workspace/.claude.json to .st/claude.json." >&2
 fi
 
+# When the workspace copy already exists, the container-layer one is set
+# aside next to it (.local-<UTC stamp>), never merged and never "newest
+# wins" (#592): the two diverged and only a human can tell which edits
+# matter. The case seen in the wild: a tool rewrote ~/.claude.json with
+# its own atomic replace (os.replace onto the link path), which swaps the
+# symlink for a plain file in the container layer — the next stop+start
+# used to rm it and the change vanished without a trace. mv -T so a
+# same-second leftover target is an error, not a directory to nest into.
+# If the set-aside fails we still drop the local copy: the link below has
+# to land, or every later write keeps going to the container layer.
+CLAUDE_LOCAL_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 if [ -d "$CLAUDE_STATE_HOME" ] && [ ! -L "$CLAUDE_STATE_HOME" ]; then
         if [ ! -d "$CLAUDE_STATE_WS" ]; then
                 cp -a "$CLAUDE_STATE_HOME" "$CLAUDE_STATE_WS" || \
                         echo "[entrypoint] WARN: couldn't rescue container-layer ~/.claude into workspace; " \
                              "existing Claude auth/transcripts will be lost on the symlink swap." >&2
+        else
+                kept="$ST_STATE_ROOT/claude-state.local-$CLAUDE_LOCAL_STAMP"
+                if mv -T "$CLAUDE_STATE_HOME" "$kept"; then
+                        echo "[entrypoint] WARN: ~/.claude was a real directory while workspace/.st/claude-state exists; " \
+                             "kept the container-layer copy as workspace/.st/${kept##*/} (not merged)." >&2
+                else
+                        echo "[entrypoint] WARN: ~/.claude was a real directory while workspace/.st/claude-state exists " \
+                             "and couldn't be set aside; its container-layer contents are lost on the symlink swap." >&2
+                fi
         fi
         rm -rf "$CLAUDE_STATE_HOME" || true
 fi
@@ -390,6 +411,15 @@ if [ -f "$CLAUDE_JSON_HOME" ] && [ ! -L "$CLAUDE_JSON_HOME" ]; then
         if [ ! -f "$CLAUDE_JSON_WS" ]; then
                 cp -a "$CLAUDE_JSON_HOME" "$CLAUDE_JSON_WS" || \
                         echo "[entrypoint] WARN: couldn't rescue container-layer ~/.claude.json into workspace." >&2
+        else
+                kept="$ST_STATE_ROOT/claude.json.local-$CLAUDE_LOCAL_STAMP"
+                if mv -T "$CLAUDE_JSON_HOME" "$kept"; then
+                        echo "[entrypoint] WARN: ~/.claude.json was a real file (rewritten in place of its link?) while " \
+                             "workspace/.st/claude.json exists; kept it as workspace/.st/${kept##*/} (not merged)." >&2
+                else
+                        echo "[entrypoint] WARN: ~/.claude.json was a real file while workspace/.st/claude.json exists " \
+                             "and couldn't be set aside; its container-layer contents are lost on the symlink swap." >&2
+                fi
         fi
         rm -f "$CLAUDE_JSON_HOME" || true
 fi
