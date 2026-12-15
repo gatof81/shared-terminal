@@ -313,6 +313,24 @@ export interface MockProject {
 }
 
 /** A shared file (#894 R-C, docs/ACP_AGENTS.md §4e): its record and its bytes. */
+/** A knowledge entry (#523, docs/ACP_AGENTS.md §4i) as the list view gives it, plus its text. */
+export interface MockKnowledge {
+	id: number;
+	projectId: string | null;
+	title: string;
+	text: string;
+	category: "decision" | "procedure" | "fact" | "constraint" | "known-issue" | "preference";
+	state: "current" | "unverified" | "superseded" | "invalidated";
+	author: string;
+	verifiedBy: string | null;
+	verifiedAt: string | null;
+	external: boolean;
+	supersededBy: number | null;
+	updatedAt: string;
+	createdAt: string;
+	version: number;
+}
+
 export interface MockShared {
 	id: number;
 	name: string;
@@ -760,6 +778,21 @@ export class MockBackend {
 	acpTasks: MockTask[] = [];
 	/** Saved messages (#147): id → when. A deleted message stays listed. */
 	savedMessages = new Map<number, string>();
+	/** Knowledge entries (#523): none until a spec adds them. */
+	knowledge: MockKnowledge[] = [];
+	/** A status `GET /acp/knowledge` answers instead (0: normal). */
+	knowledgeFailure = 0;
+	/** An entry's history (`GET /acp/knowledge/:id`), oldest first. */
+	knowledgeEvents = new Map<number, Array<Record<string, unknown>>>();
+	/** An entry's source and offers, as the detail gives them. */
+	knowledgeExtra = new Map<
+		number,
+		{ source?: Record<string, unknown>; offered?: Record<string, unknown>; invalidReason?: string }
+	>();
+	/** Every knowledge write the app made: method, path, body. */
+	knowledgeWrites: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
+	/** A secret's value a write must not carry (422 `contains-secret` with `KNOWLEDGE_SECRET`). */
+	knowledgeSecretValue: string | null = null;
 	/** Every search the app made (`/search` and a topic's), as its query string. */
 	searchQueries: string[] = [];
 	/** A status (e.g. 500) `/acp/search` answers instead (0: normal). */
@@ -2687,6 +2720,281 @@ export class MockBackend {
 		return true;
 	}
 
+	/** The list view of an entry, as `knowledgeListView` (backend acp/knowledge.ts) gives it. */
+	knowledgeView(k: MockKnowledge, matches?: Array<[number, number]>): Record<string, unknown> {
+		return {
+			id: k.id,
+			ref: `k${k.id}`,
+			projectId: k.projectId,
+			scope: k.projectId === null ? "global" : "project",
+			title: k.title,
+			category: k.category,
+			state: k.state,
+			author: k.author,
+			verifiedBy: k.verifiedBy,
+			verifiedAt: k.verifiedAt,
+			external: k.external,
+			// The replacement's title by its key (a LEFT JOIN in the backend); null once purged.
+			supersededBy:
+				k.supersededBy === null
+					? null
+					: {
+							id: k.supersededBy,
+							ref: `k${k.supersededBy}`,
+							title: this.knowledge.find((x) => x.id === k.supersededBy)?.title ?? null,
+						},
+			offeredAutomatically: k.state === "current" && k.verifiedBy === "owner",
+			updatedAt: k.updatedAt,
+			createdAt: k.createdAt,
+			version: k.version,
+			...(matches ? { matches } : {}),
+		};
+	}
+
+	/** Knowledge (#523, docs/ACP_AGENTS.md §4i): the person's list, a project's entries and the global ones. */
+	private async handleKnowledge(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		const one = /^\/acp\/knowledge\/(\d+)(\/verify|\/invalidate)?$/.exec(path);
+		if (one || (path === "/acp/knowledge" && method === "POST"))
+			return this.knowledgeWrite(method, path, one, req, json);
+		if (path !== "/acp/knowledge" || method !== "GET") return false;
+		if (this.knowledgeFailure) {
+			await json(this.knowledgeFailure, { error: "internal" });
+			return true;
+		}
+		const sp = new URL(req.url()).searchParams;
+		const pid = sp.get("projectId");
+		const scope = sp.get("scope");
+		const state = sp.get("state") || "live";
+		const q = (sp.get("q") ?? "").trim().toLowerCase();
+		const inScope = (k: MockKnowledge) =>
+			(pid !== null && scope !== "global" && k.projectId === pid) ||
+			(scope !== "project" && k.projectId === null);
+		const day = 86_400_000;
+		const states =
+			state === "all"
+				? ["current", "unverified", "superseded", "invalidated"]
+				: state === "live" || state === "stale30"
+					? ["current", "unverified"]
+					: [state];
+		const all = this.knowledge.filter(inScope);
+		const hits = all
+			.filter((k) => states.includes(k.state))
+			.filter((k) => !sp.get("category") || k.category === sp.get("category"))
+			.filter((k) => !sp.get("author") || k.author === sp.get("author"))
+			.filter(
+				(k) =>
+					state !== "stale30" || Date.now() - Date.parse(k.verifiedAt ?? k.createdAt) > 30 * day,
+			)
+			.filter((k) => !q || `${k.title}\n${k.text}`.toLowerCase().includes(q))
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id);
+		const before = sp.get("before");
+		const from = before ? hits.filter((k) => k.updatedAt < before) : hits;
+		const page = from.slice(0, 50);
+		await json(200, {
+			entries: page.map((k) => {
+				const at = q ? k.title.toLowerCase().indexOf(q) : -1;
+				return this.knowledgeView(k, q ? (at >= 0 ? [[at, at + q.length]] : []) : undefined);
+			}),
+			total: all.length,
+			filtered: hits.length,
+			authors: [...new Set(all.map((k) => k.author))],
+			next: from.length > 50 ? (page.at(-1)?.updatedAt ?? null) : null,
+		});
+		return true;
+	}
+
+	private knowledgeEvent(
+		k: MockKnowledge,
+		actor: string,
+		kind: string,
+		detail: Record<string, unknown> | null = null,
+	): void {
+		const list = this.knowledgeEvents.get(k.id) ?? [];
+		list.push({ at: new Date().toISOString(), actor, kind, detail });
+		this.knowledgeEvents.set(k.id, list);
+	}
+
+	/** One entry, and the writes (§4i), with the person as the writer. */
+	private async knowledgeWrite(
+		method: string,
+		path: string,
+		one: RegExpExecArray | null,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		const now = () => new Date().toISOString();
+		const b =
+			method === "GET" || method === "DELETE"
+				? {}
+				: ((req.postDataJSON() ?? {}) as Record<string, unknown>);
+		if (method !== "GET") this.knowledgeWrites.push({ method, path, body: b });
+		const secret = this.knowledgeSecretValue;
+		if (
+			secret &&
+			[b.title, b.text, b.reason].some((v) => typeof v === "string" && v.includes(secret))
+		) {
+			await json(422, { error: "contains-secret", secret: "KNOWLEDGE_SECRET" });
+			return true;
+		}
+		if (!one) {
+			// Create: similar titles answer 409 unless distinct or supersedes.
+			const title = String(b.title ?? "");
+			const pid = (b.projectId as string | undefined) ?? null;
+			const words = (t: string) =>
+				new Set(
+					t
+						.toLowerCase()
+						.split(/[^\p{L}\p{N}]+/u)
+						.filter((w) => w.length >= 3),
+				);
+			const mine = words(title);
+			const similar = this.knowledge.filter((k) => {
+				if (k.state !== "current" && k.state !== "unverified") return false;
+				if (k.projectId !== null && k.projectId !== pid) return false;
+				const theirs = words(k.title);
+				const shared = [...mine].filter((w) => theirs.has(w)).length;
+				return shared / Math.max(mine.size, theirs.size, 1) >= 0.5;
+			});
+			if (similar.length && !b.distinct && b.supersedes === undefined) {
+				await json(409, {
+					error: "similar",
+					similar: similar.slice(0, 5).map((k) => ({
+						id: k.id,
+						ref: `k${k.id}`,
+						title: k.title,
+						state: k.state,
+						author: k.author,
+						verifiedBy: k.verifiedBy,
+						updatedAt: k.updatedAt,
+						excerpt: k.text.split("\n").slice(0, 4).join("\n"),
+						version: k.version,
+					})),
+				});
+				return true;
+			}
+			const at = now();
+			const k: MockKnowledge = {
+				id: Math.max(0, ...this.knowledge.map((x) => x.id)) + 1,
+				projectId: b.scope === "global" ? null : pid,
+				title,
+				text: String(b.text ?? ""),
+				category: b.category as MockKnowledge["category"],
+				state: "current",
+				author: "owner",
+				verifiedBy: "owner",
+				verifiedAt: at,
+				external: false,
+				supersededBy: null,
+				updatedAt: at,
+				createdAt: at,
+				version: 1,
+			};
+			const src = b.source as { kind: string; ref?: string } | undefined;
+			if (src) this.knowledgeExtra.set(k.id, { source: { kind: src.kind, ref: src.ref ?? null } });
+			this.knowledge.push(k);
+			this.knowledgeEvent(k, "owner", "created");
+			if (typeof b.supersedes === "number") {
+				const old = this.knowledge.find((x) => x.id === b.supersedes);
+				if (old) {
+					old.state = "superseded";
+					old.supersededBy = k.id;
+					old.version++;
+					old.updatedAt = at;
+					this.knowledgeEvent(old, "owner", "superseded", { supersededBy: k.id });
+					this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(old) });
+				}
+			}
+			this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(k) });
+			await json(201, this.knowledgeView(k));
+			return true;
+		}
+		const k = this.knowledge.find((x) => x.id === Number(one[1]));
+		if (!k) {
+			await json(404, { error: "not-found" });
+			return true;
+		}
+		if (method === "GET" && !one[2]) {
+			const extra = this.knowledgeExtra.get(k.id) ?? {};
+			const offerReason =
+				k.state === "superseded" || k.state === "invalidated"
+					? k.state
+					: k.state === "current" && k.verifiedBy === "owner"
+						? "verified-by-owner"
+						: k.state === "unverified"
+							? "unverified"
+							: "verified-by-agent";
+			await json(200, {
+				...this.knowledgeView(k),
+				text: k.text,
+				// Resolved as `source()` does (backend acp/knowledge.ts): a test names
+				// the label, url, gone… it wants; a URL opens as stored.
+				source: {
+					kind: "none",
+					ref: null,
+					label: null,
+					url:
+						(extra.source as { kind?: string } | undefined)?.kind === "url"
+							? (extra.source as { ref: string }).ref
+							: null,
+					gone: false,
+					at: null,
+					conversationId: null,
+					...extra.source,
+				},
+				linkedTasks:
+					(extra.source as { kind?: string; ref?: string } | undefined)?.kind === "task"
+						? [Number((extra.source as { ref: string }).ref)]
+						: [],
+				invalidReason: extra.invalidReason ?? null,
+				offerReason,
+				offered: extra.offered ?? { count: 0, last: null },
+				history: this.knowledgeEvents.get(k.id) ?? [
+					{ at: k.createdAt, actor: k.author, kind: "created", detail: null },
+				],
+			});
+			return true;
+		}
+		if (method === "DELETE") {
+			this.knowledge = this.knowledge.filter((x) => x.id !== k.id);
+			this.pushAcp({ type: "knowledge", purged: { id: k.id, projectId: k.projectId } });
+			await json(204, null);
+			return true;
+		}
+		if (b.version !== k.version) {
+			await json(409, { error: "stale", knowledge: this.knowledgeView(k) });
+			return true;
+		}
+		const at = now();
+		if (one[2] === "/verify") {
+			k.state = "current";
+			k.verifiedBy = "owner";
+			k.verifiedAt = at;
+			this.knowledgeEvent(k, "owner", "verified");
+		} else if (one[2] === "/invalidate") {
+			k.state = "invalidated";
+			this.knowledgeExtra.set(k.id, {
+				...this.knowledgeExtra.get(k.id),
+				invalidReason: (b.reason as string | undefined) ?? undefined,
+			});
+			this.knowledgeEvent(k, "owner", "invalidated", { reason: b.reason ?? null });
+		} else if (method === "PATCH") {
+			if (typeof b.title === "string") k.title = b.title;
+			if (typeof b.text === "string") k.text = b.text;
+			if (typeof b.category === "string") k.category = b.category as MockKnowledge["category"];
+			this.knowledgeEvent(k, "owner", "edited", { state: [k.state, k.state] });
+		} else return false;
+		k.version++;
+		k.updatedAt = at;
+		this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(k) });
+		await json(200, this.knowledgeView(k));
+		return true;
+	}
+
 	/** Search, saved messages (#147, docs/ACP_AGENTS.md §4f) — folded substrings, newest first. */
 	private async handleSearch(
 		method: string,
@@ -3774,6 +4082,7 @@ export class MockBackend {
 		if (await this.handleShared(method, path, json, route)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
 		if (await this.handleSearch(method, path, req, json)) return true;
+		if (await this.handleKnowledge(method, path, req, json)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.
 			const questions = this.acpQuestions
