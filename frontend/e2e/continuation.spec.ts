@@ -39,6 +39,21 @@ test.describe("the note in the topic (§4.1)", () => {
 		await note.getByRole("button", { name: "Abrir la tarea #21" }).click();
 		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
 	});
+
+	test("a continuation is no news: no «Nuevos desde tu última visita», the topic not bold", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withContinuity(backend);
+		await app.login("alice", `#/projects/${HZ}`);
+		const conv = page.locator(`.rail-conv[data-conversation="${CONV_IDS.backend}"]`);
+		await expect(conv).toBeVisible();
+		await expect(conv).not.toHaveClass(/\bhas-unread\b/);
+		await conv.click();
+		await expect(page.locator(".acp-cont-note")).toHaveCount(1);
+		await expect(page.locator(".acp-divider")).toHaveCount(0);
+	});
 });
 
 test.describe("Equipo and «Ahora» (§4.2, §4.3)", () => {
