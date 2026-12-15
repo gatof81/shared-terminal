@@ -60,7 +60,8 @@ export function effectiveContinuation(
  *   task's or the root's).
  * - `question` (open, on a message of it), `external-wait` (open, of it),
  *   `interrupted` (an `uncertain` run of it not reviewed), `in-progress` (a
- *   message of it pending or running).
+ *   message of it pending or running), `held` (a continuation of it held and
+ *   not seen by the person yet, #521).
  */
 export type NotActionable =
 	| "container"
@@ -73,7 +74,8 @@ export type NotActionable =
 	| "question"
 	| "external-wait"
 	| "interrupted"
-	| "in-progress";
+	| "in-progress"
+	| "held";
 
 export interface Actionability {
 	taskId: number;
@@ -118,6 +120,12 @@ export const ACTIONABLE_SQL = `
 				WHERE m.owner_user_id = ?1 AND m.task_id = t.id AND m.state = 'uncertain' AND m.reviewed_at IS NULL) THEN 'interrupted'
 			WHEN EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_task_active
 				WHERE m.owner_user_id = ?1 AND m.task_id = t.id AND m.state IN ('pending', 'running')) THEN 'in-progress'
+			-- A continuation of it held (loop, daily cap, budget…) that the person has
+			-- not seen: nothing goes on with it until then — else it would stay «the
+			-- next» and every event would write another held one (#1207 review).
+			WHEN EXISTS (SELECT 1 FROM external_waits h INDEXED BY idx_external_waits_task
+				WHERE h.owner_user_id = ?1 AND h.task_id = t.id AND h.kind = 'continuation'
+					AND h.delivery = 'held' AND h.reviewed_at IS NULL) THEN 'held'
 		END AS reason,
 		CASE WHEN NOT t.scoped THEN COALESCE(t.root_id, t.id) ELSE t.open_dep END AS detail
 	FROM (SELECT t.*,

@@ -462,7 +462,7 @@ async function warnLeftoverRecreations(workspaceRoot: string): Promise<void> {
 
 async function start() {
 	// A new backend starts without a deploy's claim pause (#513): before any claim.
-	const pausedForDeploy = clearClaimPauseAtBoot();
+	clearClaimPauseAtBoot();
 	await openDb();
 	await migrateDb();
 	// #355 — configure Web Push from VAPID env (or warn + disable). Must run
@@ -476,11 +476,12 @@ async function start() {
 		await acpAgents.ensureAllRunning();
 		acpAgents.startWatchdog();
 		waitReader.start();
-		// 6B (#521): continuations on the board's and the runs' events; E4 when
-		// this start ends a deploy's claim pause (its key: this start).
+		// 6B (#521): continuations on the board's and the runs' events, and E4 (its key: this start).
 		const continuations = new ContinuationEngine(acpAgents, () => waitReader.deliverPending());
 		continuations.start();
-		if (pausedForDeploy) void continuations.afterPause(new Date().toISOString());
+		// E4 on EVERY start: the deploy kit does not pause the claims yet, and the
+		// dead time after a deploy is the start itself (#1207 review).
+		void continuations.afterStart(new Date().toISOString());
 	} catch (err) {
 		logger.warn(`[server] ACP agents boot failed: ${(err as Error).message}`);
 	}

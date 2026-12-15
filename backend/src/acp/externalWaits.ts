@@ -53,6 +53,23 @@ import {
 	effectiveContinuation,
 } from "./continuation.js";
 
+/** Why a continuation or a task-deps notice was not sent (its `delivery_note`), from the rule's code. */
+const NOT_ACTIONABLE_SAID: Record<string, string> = {
+	gone: "la tarea no existe",
+	container: "es una épica o una historia: se coordina, no se continúa",
+	"not-open": "la tarea ya no está en todo/doing",
+	"no-scope":
+		"la tarea no está bajo un alcance aprobado (sin alcance aprobado no se entregan continuaciones ni el aviso de dependencias)",
+	"no-assignee": "la tarea no tiene un responsable agente del proyecto",
+	blocked: "la tarea está bloqueada",
+	dependency: "la tarea tiene otra dependencia abierta",
+	question: "hay una pregunta abierta a la persona en esa tarea",
+	"external-wait": "la tarea tiene una espera externa abierta",
+	interrupted: "hay una ejecución interrumpida de la tarea sin revisar",
+	"in-progress": "la tarea ya tiene un mensaje en curso o en cola",
+	held: "otra continuación de la tarea quedó retenida y la persona todavía no la vio",
+};
+
 /** Continuations of one task to one agent with no progress between them before the next is held (spec v2 §1.4). */
 const CONTINUATION_LOOP = 3;
 
@@ -2669,7 +2686,8 @@ export class WaitReader {
 				w,
 				"suppressed",
 				null,
-				`ya no corresponde: ${rule?.reason ?? "la tarea no existe"}`,
+				// Said in the record (Automatización) and the docs: why it was not sent.
+				`no se entregó: ${NOT_ACTIONABLE_SAID[rule?.reason ?? "gone"] ?? rule?.reason}`,
 			);
 			return null;
 		}
@@ -2830,7 +2848,7 @@ const CONTINUATION_WHY: Record<string, (ref: string) => string> = {
 	budget: () => "se le amplió el presupuesto",
 	next: () => "terminó lo anterior y es tu próxima tarea lista",
 	review: () => "pasó a revisión",
-	restart: () => "el servidor volvió después del deploy",
+	restart: () => "el servidor volvió a arrancar",
 };
 
 /**

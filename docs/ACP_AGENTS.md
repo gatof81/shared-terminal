@@ -1125,7 +1125,7 @@ An agent goes on by itself only with work already authorised, on an **event**, n
 | **E1** — a task becomes actionable: created or assigned under an approved scope, back from review to todo/doing, unblocked, budget raised, the scope of its root or a story above it approved (then one per assignee, its next actionable task there) | to its assignee, **only if it has nothing running or queued** (else nothing is written: its E2 finds it) |
 | **E2** — an agent's message ends and leaves it with nothing queued | its next actionable task (priority, then age). Never after a recovery report |
 | **E3** — an authorised task goes to `review` with an agent reviewer | «revisá #N» to the reviewer, once per version, in the task's topic |
-| **E4** — the backend starts after a deploy's claim pause (`clearClaimPauseAtBoot`) | one per agent with something actionable and nothing queued; the key is the start |
+| **E4** — the backend starts (every start: after a deploy, whether or not the kit paused the claims) | one per agent with something actionable and nothing queued; the key is the start |
 
 - **One internal wait** per continuation (`external_waits.kind = 'continuation'`, born `met`,
   `ref` = the task, `outcome_sha` = the event's key: `E1:v<version>`, `E3:v<version>`, `E2:m<message>`,
@@ -1148,8 +1148,14 @@ An agent goes on by itself only with work already authorised, on an **event**, n
   and why now; `st task show` / `st task next`. `wait_json` = `{id, kind: "continuation", event,
   reasonCode, ref, actor, taskId, version, destination}` — the UI builds its note from it, never
   from the text.
+- **A held continuation the person has not seen** takes its task out of «actionable» (reason `held`)
+  until «Dar por vista»: else the task would stay «the next» and every event would write another held
+  one. Past the daily cap, ONE held continuation per agent says so; no other is written while it is
+  unseen.
 - **task-deps** follows the same rule and destination at delivery (inv-continuidad B4): not actionable ⇒
-  `suppressed` with why; else to the assignee's work for the task when there is one. It stays the
+  `suppressed`, with why in its note — in the Automatización record («no se entregó: la tarea no está
+  bajo un alcance aprobado…»); so **without an approved scope a dependency's notice is no longer
+  delivered**. Actionable ⇒ to the assignee's work for the task when there is one. It stays the
   event of a dependency closed or removed (E1 does not repeat it).
 - **Known limit:** an approved scope cannot be withdrawn (the event stays in the history); what stops
   continuity is the project's mode, the automation mode or the server-wide stop, or blocking the task.

@@ -296,6 +296,18 @@ describe("continuity's deliveries (#521)", () => {
 		const all = conts();
 		expect(all.slice(0, 3).map((c) => c.delivery)).toEqual(["delivered", "delivered", "delivered"]);
 		expect(all[3]).toMatchObject({ task_id: t, delivery: "held", held_reason: "loop" });
+		// Held and not seen: the task is no longer «actionable» — nothing more is written for it.
+		const { actionability } = await import("./continuation.js");
+		expect((await actionability(OWNER, [t], acp.config)).get(t)?.reason).toBe("held");
+		// Something else ends for dev (its E2): nothing is written for the held task.
+		await call(OWNER, "POST", "/messages", { to: "dev", body: "otra cosa", projectId: PID });
+		await runNext("dev");
+		expect(conts()).toHaveLength(4);
+		// Seen («Dar por vista»): actionable again.
+		db.prepare(
+			"UPDATE external_waits SET reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+		).run(all[3]?.id);
+		expect((await actionability(OWNER, [t], acp.config)).get(t)?.reason).toBeNull();
 		// The cap: with 1 a day, the next one of another task is held.
 		db.exec("DELETE FROM external_waits");
 		db.exec("DELETE FROM agent_messages");
@@ -306,6 +318,11 @@ describe("continuity's deliveries (#521)", () => {
 			["delivered", null],
 			["held", "agent-daily-cap"],
 		]);
+		// Past the cap ONE held says so: another ready task writes nothing more while it is unseen.
+		const root2 = await newTask("Raíz 2", { type: "epic", assignee: null });
+		await approve(root2);
+		await newTask("Tercera", { parent: root2 });
+		expect(conts()).toHaveLength(2);
 	});
 
 	it("§3.6: an unreviewed interrupted run, an open question or an open wait ⇒ no continuation", async () => {
@@ -352,15 +369,15 @@ describe("continuity's deliveries (#521)", () => {
 		expect(conts().filter((c) => c.agent === "qa")).toHaveLength(1);
 	});
 
-	it("22.06 E4: after a claim pause, one per agent with something ready and nothing queued; the same start never twice", async () => {
+	it("22.06 E4: at a start of the backend, one per agent with something ready and nothing queued; the same start never twice", async () => {
 		delivering = false;
 		db.prepare("UPDATE projects SET continuation = 'off' WHERE project_id = ?").run(PID);
 		await approvedTask();
 		db.prepare("UPDATE projects SET continuation = 'active' WHERE project_id = ?").run(PID);
 		expect(conts()).toEqual([]);
 		delivering = true;
-		await engine.afterPause("2026-12-15T10:00:00.000Z");
-		await engine.afterPause("2026-12-15T10:00:00.000Z");
+		await engine.afterStart("2026-12-15T10:00:00.000Z");
+		await engine.afterStart("2026-12-15T10:00:00.000Z");
 		expect(conts().map((c) => [c.agent, c.outcome_sha, c.delivery])).toEqual([
 			["dev", "E4:2026-12-15T10:00:00.000Z", "delivered"],
 		]);
@@ -403,8 +420,13 @@ describe("continuity's deliveries (#521)", () => {
 		const deps = db
 			.prepare("SELECT delivery, delivery_note FROM external_waits WHERE kind = 'task-deps'")
 			.all() as Array<{ delivery: string; delivery_note: string }>;
+		// Why, said in the record (Automatización): no approved scope.
 		expect(deps).toEqual([
-			{ delivery: "suppressed", delivery_note: "ya no corresponde: no-scope" },
+			{
+				delivery: "suppressed",
+				delivery_note:
+					"no se entregó: la tarea no está bajo un alcance aprobado (sin alcance aprobado no se entregan continuaciones ni el aviso de dependencias)",
+			},
 		]);
 	});
 

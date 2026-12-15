@@ -76,9 +76,6 @@ export function resumeClaims(now = Date.now()): boolean {
 }
 
 /** A backend starts without a pause (spec v2 §7.3): whatever an earlier one left is gone. */
-export function clearClaimPauseAtBoot(): ClaimPause | null {
-	// What it ends: a start after a deploy's pause is continuity's E4 (#521).
-	const was = claimPause();
+export function clearClaimPauseAtBoot(): void {
 	rmSync(claimPauseFile(), { force: true });
-	return was;
 }

@@ -14,8 +14,9 @@
  *   with an `uncertain` run of it unreviewed.
  * - E3 — an authorised task goes to `review` with an agent reviewer: «revisá
  *   #N» to the reviewer, once per version, in the task's topic.
- * - E4 — the backend starts after a deploy's claim pause: one per agent with
- *   something actionable and nothing queued; the key is the start.
+ * - E4 — the backend starts (after a deploy, whether the kit paused the claims
+ *   or not — it does not yet): one per agent with something actionable and
+ *   nothing queued; the key is the start.
  *
  * Each is ONE internal wait row (`external_waits.kind = 'continuation'`, born
  * `met`), written by one INSERT that re-checks the rule (acp/continuation.ts),
@@ -253,10 +254,10 @@ export class ContinuationEngine {
 		return r.results.find((x) => x.reason === null)?.id ?? null;
 	}
 
-	// ── E4: the backend started after a claim pause ───────────────────────
+	// ── E4: the backend started ───────────────────────────────────────────
 
 	/** One per agent with something actionable and nothing queued; `startKey` makes a repeat a no-op. */
-	async afterPause(startKey: string): Promise<void> {
+	async afterStart(startKey: string): Promise<void> {
 		const agents = await dbQuery<{ owner_user_id: string; name: string }>(
 			"SELECT owner_user_id, name FROM acp_agents WHERE project_id IS NOT NULL ORDER BY owner_user_id, name",
 		);
@@ -318,6 +319,12 @@ export class ContinuationEngine {
 			 WHERE ${EFFECTIVE} > 0
 				AND (CASE WHEN ?7 = 'E3' THEN act.scoped AND act.status = 'review' AND act.reviewer = g.name
 					ELSE act.reason IS NULL AND act.assignee = g.name AND ${IDLE} END)
+				-- Past the daily cap, ONE held continuation says so: while the person has
+				-- not seen it, no other is written for that agent (#1207 review).
+				AND NOT EXISTS (SELECT 1 FROM external_waits c INDEXED BY idx_external_waits_held
+					WHERE c.owner_user_id = ?1 AND c.delivery = 'held' AND c.reviewed_at IS NULL
+						AND c.kind = 'continuation' AND c.held_reason = 'agent-daily-cap' AND c.agent_id = g.agent_id
+						AND c.closed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))
 				AND NOT EXISTS (SELECT 1 FROM external_waits x INDEXED BY idx_external_waits_task
 					WHERE x.owner_user_id = ?1 AND x.task_id = act.id AND x.kind = 'continuation' AND x.agent_id = g.agent_id
 						AND x.outcome_sha = k.key)
