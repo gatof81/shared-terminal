@@ -177,3 +177,32 @@ export function bytesCounter(bytes: number): string {
 	if (bytes < TEXT_MAX_BYTES * 0.75) return "";
 	return `${(bytes / 1024).toLocaleString("es-AR", { maximumFractionDigits: 1, minimumFractionDigits: 1 })} de 4 KB`;
 }
+
+// ── «Guardar como conocimiento…» (§2) ──────────────────────────────────────
+
+/** The entry's title from a message: its first line without Markdown, cut at 120 with «…». */
+export function titleFromText(text: string): string {
+	const line =
+		text
+			.split("\n")
+			.map((l) => l.trim())
+			.find((l) => l && !/^```/.test(l)) ?? "";
+	const plain = line
+		.replace(/^#{1,6}\s+/, "")
+		.replace(/^>\s*/, "")
+		.replace(/^([-*+]|\d+[.)])\s+/, "")
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/(\*\*|__|\*|_|~~|`)/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	const chars = [...plain];
+	return chars.length > TITLE_MAX ? `${chars.slice(0, TITLE_MAX - 1).join("")}…` : plain;
+}
+
+/** «Fuente: mensaje de @arq en «tema», 14 dic 10:15» (the person: «tuyo»). */
+export function messageSourceLine(author: string, topic: string | null, at: string | null): string {
+	const who_ = author === "owner" ? "mensaje tuyo" : `mensaje de ${who(author)}`;
+	const where = topic ? ` en «${topic}»` : "";
+	const when = at ? `, ${libraryDate(at)}` : "";
+	return `Fuente: ${who_}${where}${when}`;
+}
