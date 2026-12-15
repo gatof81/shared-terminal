@@ -131,16 +131,36 @@ export function buildShaFromEnv(env: NodeJS.ProcessEnv = process.env): string | 
 	return /^[0-9a-f]{40}$/.test(v) ? v : null;
 }
 
-export type WaitKind = "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps";
+// The closed lists of `external_waits` (v55: not in a CHECK any more — a new
+// kind no longer costs a rebuild of the table). Every value a trigger or this
+// code writes is one of these: a test (waitLists.sqlite.test.ts) checks it.
+/** Every kind a wait row may have (internal ones included). */
+export const STORED_WAIT_KINDS = ["pr-checks", "pr-merged", "run", "deploy", "task-deps"] as const;
+export type WaitKind = (typeof STORED_WAIT_KINDS)[number];
 /** What an agent can declare. */
 export const WAIT_KINDS: readonly WaitKind[] = ["pr-checks", "pr-merged", "run", "deploy"];
 export type Automation = "off" | "observe" | "active";
 /** `not-found`: the PR or run does not exist (a mistyped number) — not «the checks failed». */
 /** `not-started`: GitHub Actions did not start (`startup_failure`) — not a failed check. */
-type Outcome = "success" | "failure" | "closed" | "timeout" | "not-found" | "not-started";
+export const WAIT_OUTCOMES = [
+	"success",
+	"failure",
+	"closed",
+	"timeout",
+	"not-found",
+	"not-started",
+] as const;
+type Outcome = (typeof WAIT_OUTCOMES)[number];
 /** Why a result that should have gone to the agent went to Pendientes (v47). */
 /** `chain-budget`: a delivery outside any task whose chain (root) spent ACP_MAX_CHAIN. */
-export type HeldReason = "no-recipient" | "task-budget" | "goal-budget" | "chain-budget" | "loop";
+export const HELD_REASONS = [
+	"no-recipient",
+	"task-budget",
+	"goal-budget",
+	"chain-budget",
+	"loop",
+] as const;
+export type HeldReason = (typeof HELD_REASONS)[number];
 /** no-recipient's detail: why there is nobody safe to deliver to. */
 export type HeldDetail =
 	| "work-inactive"

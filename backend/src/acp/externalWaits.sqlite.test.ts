@@ -2883,3 +2883,21 @@ describe("reads by index (spec §12)", () => {
 		}
 	});
 });
+
+// v55: the closed lists live in code. After every path of this file wrote its
+// waits (declared, met, held, task-deps…), each value stored is one of them.
+describe("the lists of external_waits (v55)", () => {
+	it("every kind, outcome and held reason written here is in STORED_WAIT_KINDS / WAIT_OUTCOMES / HELD_REASONS", async () => {
+		const { STORED_WAIT_KINDS, WAIT_OUTCOMES, HELD_REASONS } = await import("./externalWaits.js");
+		const distinct = (col: string) =>
+			(
+				db
+					.prepare(`SELECT DISTINCT ${col} AS v FROM external_waits WHERE ${col} IS NOT NULL`)
+					.all() as Array<{ v: string }>
+			).map((r) => r.v);
+		expect(distinct("kind").length).toBeGreaterThan(2);
+		expect(STORED_WAIT_KINDS).toEqual(expect.arrayContaining(distinct("kind")));
+		expect(WAIT_OUTCOMES).toEqual(expect.arrayContaining(distinct("outcome")));
+		expect(HELD_REASONS).toEqual(expect.arrayContaining(distinct("held_reason")));
+	});
+});
