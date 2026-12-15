@@ -164,8 +164,8 @@ por la persona». Consecuencias VERIFICADAS:
 
 ### A3. La puerta BUSY
 
-**Qué comprueba.** VERIFICADO por la salida del preflight (archivos de R40 y R41 de QA). La consulta exacta queda
-pedida en el OPS-REQUEST E6-I3, 1a.
+**Qué comprueba.** VERIFICADO por la salida del preflight (archivos de R40 y R41 de QA) y por la respuesta de A
+(OPS-RESULT E6-I3, #1180 c.7719344878, §1, kit `d1bec87e`).
 
 ```
 ── operations gate ──
@@ -177,11 +177,21 @@ BUSY: an incompatible operation is in flight; …
 RESULT 01-preflight BUSY rc=3
 ```
 
-- **Qué cuenta como BUSY:** cualquier mensaje `running` o `pending` a un agente existente, de cualquier proyecto del
-  owner, salvo el mensaje del operador (`--exclude-message`), los `uncertain` ya revisados y los dirigidos a agentes
-  borrados.
+- **Qué cuenta como BUSY:** cualquier mensaje `pending`, `running` o `uncertain` sin revisar a un agente existente, de
+  cualquier proyecto del owner, salvo el mensaje del operador (`--exclude-message`), los `uncertain` ya revisados y los
+  dirigidos a agentes borrados. Una sola función (`ops_gate`) para 01 y 04; la consulta no filtra por proyecto, `kind`,
+  `notice` ni remitente: un aviso o una respuesta en esos estados bloquea igual que un pedido. Las esperas externas y
+  las preguntas no se consultan; cuentan solo por el estado de su mensaje (OPS-RESULT E6-I3, 1a).
+- **Otras condiciones de la misma puerta** (cualquiera da BUSY): un registro de recreación no `resolved` o ilegible,
+  un backup corriendo, la hora dentro de la ventana del backup nocturno, un contenedor de sesión creado hace menos de N
+  minutos, una sesión `running` de esa antigüedad sin `bootstrapped_at`, y un exec en curso en un contenedor de sesión
+  que no sea un attach de terminal ni un loop de runner. Si falla cualquier sonda, sale 1 «no pudo decidir»: falla
+  cerrado (1b).
 - **Sobre `pending`**, la regla escrita es «ningún mensaje pending/running de ningún agente» (@architect #7027, #7048).
-- **Dónde corre:** en 01 y en 04 (`STEP_EXCLUDABLE`, README de st-ops, «Un deploy, paso a paso»).
+- **Dónde corre:** en 01 y en 04 (`STEP_EXCLUDABLE`, README de st-ops, «Un deploy, paso a paso»). En 04 dos veces:
+  antes del checkout del TARGET y otra vez después del build, de los pins y del re-chequeo de `.env` y sesiones. Entre
+  el fin de la segunda puerta y la orden de reinicio solo hay un volcado del log: menos de 2 s en R40 y R41 (1c). La
+  carrera «un `pending` reclamado entre la puerta y el reinicio» existe, pero su ventana es de ese orden.
 
 **Por qué abarca todos los proyectos.** Hay un solo backend y un solo proceso: el reinicio corta la API para los
 runners de todos los proyectos a la vez. VERIFICADO en R40: los tres BUSY fueron de agentes de otro proyecto.
@@ -200,9 +210,12 @@ runners de todos los proyectos a la vez. VERIFICADO en R40: los tres BUSY fueron
 Entonces la hipótesis del hallazgo 7 («queda `uncertain`») es incorrecta. El riesgo real es otro. Mientras el
 backend está caído, las llamadas del **modelo** a `st` (send, task, wait, share) fallan sin reintento
 (`acp-runtime/bin/st:111-112`: un `fetch` sin manejo de red), y el agente decide con ese error. Además `st send` no
-manda `clientId`, así que si el modelo reintenta un envío cuya respuesta se perdió, puede duplicarlo (§A6). ESTIMADO:
-la ventana dura segundos (en R40 y R41 el 04 terminó menos de 1 min después de lanzarse). La medición exacta es la
-pregunta 2 del OPS-REQUEST.
+manda `clientId`, así que si el modelo reintenta un envío cuya respuesta se perdió, puede duplicarlo (§A6; R42 lo
+corrige, #509). VERIFICADO (OPS-RESULT E6-I3, §2): **el backend no escucha durante 3 s como máximo**, de la orden de
+reinicio a `listening`: 2,8 s en R40 (20:22:48 → 20:22:50.79) y 2,9 s en R41 (17:39:41 → 17:39:43.91). El arranque
+hasta `listening` incluye las migraciones (< 0,1 s en ambos) y la reconciliación (≈ 0,7 s). La hora exacta en que paró
+el contenedor viejo no está en los LOG (queda entre la orden y la primera línea del nuevo, 1,7 s y 1,9 s), y nadie midió
+cuándo volvió a hablar cada runner (05 los vio vivos unos 10 s después).
 
 **Lo que costó la puerta en la 5.5.** VERIFICADO con los mensajes.
 - **R38:** para vaciar la cola de QA se cancelaron **22 pedidos** (21 a las 14:55Z y #6392 a las 15:04Z). Se
@@ -272,7 +285,8 @@ Después de la aceptación, el equipo retomó en 2–5 min porque QA avisó (#73
 
 ### A5. Kit fuera del repo (hallazgo 12)
 
-**Estado.** VERIFICADO en `ops/README.md` y en el informe 5.5, §4.1. Los scripts del host (`01`–`08`, notas de
+**Estado.** VERIFICADO en `ops/README.md`, en el informe 5.5, §4.1, y por el inventario de A (OPS-RESULT E6-I3, §3).
+Los scripts del host (`01`–`08`, notas de
 rollback, manifiestos de dist) viven en un repo git privado en el host (root, 0700), **sin remoto**. Su `lib/checks.sh`
 es una copia del de este repo, y los valores reales van en `host.conf`. Las revisiones se hicieron sobre diffs pegados
 (LGTM c.7639830834, c.7713996454), y los tests del kit nunca los vio nadie más que A.
@@ -302,10 +316,35 @@ es una copia del de este repo, y los valores reales van en `host.conf`. Las revi
 **Recomendación:** *b* si la respuesta 3a muestra que los literales son pocos y están localizados. Si no, *a* como
 paso intermedio. La decisión es del owner y de A.
 
+**Lo que respondió A** (OPS-RESULT E6-I3, §3; sin valores del host):
+- **Archivos:** 29 (242 KB), todos versionados. Valores del host solo en `host.conf` (rutas, nombres de contenedor e
+  imagen, nombres de host públicos, ids de sesión y de usuario, nombres de las claves del `.env` sin valores, usuario y
+  gid, rutas del NAS, ventana del backup, umbrales) y en `releases/r13.conf` (datos de una release vieja). El resto es
+  genérico, salvo convenciones de ruta del producto escritas en el código (no secretas).
+- **Historial:** 48 commits, `HEAD` `d1bec87e`, ningún remoto, árbol limpio. Búsqueda por patrones: **ningún secreto**;
+  pero `host.conf` y `releases/r13.conf` están versionados desde el primer commit, así que el historial **no** se puede
+  publicar tal cual (3b).
+- **Tests:** `bash tests/run.sh [shellcheck]`, sin root, Docker, red ni copia de la base; 3,3 s; en `HEAD`, ALL PASS
+  (common 131/0, conf 85/0, retention 23/0, vars en 11 scripts, `bash -n` en todo). shellcheck no está en el host; A lo
+  corre aparte (0.10.0), sin registro del kit (3d).
+- **Preferencia de A: *b*** (`ops/kit/` en este repo) con historial nuevo y `host.conf` y los conf de release fuera del
+  árbol; hace falta un cambio del kit para leer `host.conf` desde fuera, porque su control de integridad exige árbol
+  limpio y sumas (3e).
+
+Con eso, la recomendación queda en ***b* con historial nuevo**: los literales están localizados en dos archivos y el
+historial no se publica. Sigue siendo decisión del owner (v2 §12.1); la fila 19.18 de `docs/REGRESSIONS.md` espera esa
+decisión.
+
 **Qué hay que pedirles, aparte de las preguntas:**
-1. Que la persona decida *a* o *b*.
-2. Que A haga un inventario sin valores (OPS-REQUEST 3a–3c).
-3. Que A diga cómo se corren los tests, con qué y cuánto tardan (3d), para fijar el criterio «reproducibles».
+1. Que la persona decida *a* o *b*. **Pendiente.**
+2. Que A haga un inventario sin valores (OPS-REQUEST 3a–3c). Hecho (arriba).
+3. Que A diga cómo se corren los tests, con qué y cuánto tardan (3d), para fijar el criterio «reproducibles». Hecho.
+
+**El canal** (OPS-RESULT E6-I3, §5). A no vigila issues entre turnos: se entera de un OPS-REQUEST porque la persona se
+lo dice en su sesión. Puede respetar una primera línea fija `OPS-RESULT <id> PASS|FAIL|PARTIAL`, que es lo que
+`st wait comment <issue> <marca>` (#522, fila 19.16) reconoce. Ojo: la propia respuesta de E6-I3 empezó con
+`OPS-RESULT E6-I3`, sin veredicto, y esa línea **no** cumpliría la espera; el formato tiene que pedirse en cada
+OPS-REQUEST.
 
 Los **criterios de aceptación** comprobables:
 - El kit desplegado en el host es byte a byte un commit con remoto: `git rev-parse HEAD` igual a un commit
