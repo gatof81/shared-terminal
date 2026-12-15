@@ -1573,7 +1573,7 @@ export class MockBackend {
 		const t31 = task(31);
 		if (t31) {
 			t31.activity = [];
-			(t31 as Record<string, unknown>).continuation = {
+			(t31 as unknown as Record<string, unknown>).continuation = {
 				reason: "held",
 				detail: null,
 				heldReason: "loop",
