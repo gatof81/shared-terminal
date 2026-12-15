@@ -3291,6 +3291,31 @@ export const acpKnowledgeList = (
 	return acpJson<KnowledgePage>(`/knowledge?${p}`);
 };
 
+// ── An agent's native memory, read only (#525, docs/ACP_AGENTS.md §2a) ──────
+
+export interface AgentMemoryFile {
+	/** Relative to `~/.claude`: `projects/<project>/memory/<file>.md`. */
+	path: string;
+	file: string;
+	size: number;
+	mtime: string;
+	frontmatter: { name: string | null; description: string | null; type: string | null };
+	/** The body without its frontmatter (redacted); null when not shown. */
+	text: string | null;
+	/** 0-based indexes of `text`'s lines that speak of authorisations or permissions. */
+	flaggedLines: number[];
+	unreadable: "too-large" | "not-text" | null;
+}
+export interface AgentMemory {
+	dir: string;
+	readAt: string;
+	truncated: boolean;
+	/** Flagged first, then MEMORY.md, then the rest by path (the backend's order). */
+	files: AgentMemoryFile[];
+}
+export const acpAgentMemory = (name: string) =>
+	acpJson<AgentMemory>(`/agents/${encodeURIComponent(name)}/memory`);
+
 /** The read mark: the newest event time the reader saw (the server keeps the max). */
 export const acpReadConversation = (id: string, at: string) =>
 	acpJson<AcpConversation>(`/conversations/${encodeURIComponent(id)}/read`, {

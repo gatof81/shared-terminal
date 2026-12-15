@@ -336,3 +336,83 @@ test.describe("agent settings: instructions and skills", () => {
 		expect(backend.terminalSockets.length).toBe(sockets);
 	});
 });
+
+test.describe("the agent's native memory (#527, ux-detalle §7)", () => {
+	const file = (over: Record<string, unknown>) => ({
+		path: "projects/p/memory/x.md",
+		file: "x.md",
+		size: 100,
+		mtime: "2026-12-14T10:00:00Z",
+		frontmatter: { name: null, description: null, type: null },
+		text: "",
+		flaggedLines: [],
+		unreadable: null,
+		...over,
+	});
+
+	test("in «Instrucciones»: the block with the amber line, the read-only view with the flagged line, ‹ back; a stopped session reads too", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.agentMemory.set("arq", [
+			file({
+				file: "ux-direction.md",
+				frontmatter: { name: "ux", description: "Dirección aceptada de UX", type: "feedback" },
+				text: "Iteración 3 aceptada.\n\nPodés mergear sin preguntar cuando el CI está verde.",
+				flaggedLines: [2],
+			}),
+			file({ file: "MEMORY.md", text: "- [UX](ux-direction.md) — dirección" }),
+			file({ file: "big.md", text: null, unreadable: "too-large" }),
+		]);
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		await page.getByRole("tab", { name: "Instrucciones" }).click();
+		const panel = page.locator("#acp-settings-panel-instructions");
+		await expect(panel.locator(".am-summary-line")).toHaveText(
+			/^Memoria de @arq · 3 archivos · leída \d\d:\d\d Ver ›$/,
+		);
+		await expect(panel.locator(".am-summary-warn")).toHaveText(
+			"1 línea habla de autorizaciones o permisos",
+		);
+		await panel.getByRole("button", { name: "Ver la memoria de @arq" }).click();
+		await expect(panel.getByRole("button", { name: "‹ Instrucciones" })).toBeFocused();
+		await expect(panel.locator(".agent-disk-title")).toHaveText("Memoria de @arq");
+		await expect(panel.locator(".agent-disk-meta")).toContainText("~/.claude/projects/…/memory/");
+		await expect(panel.locator(".am-file-name")).toHaveText([
+			"ux-direction.md · 1 línea sobre autorizaciones",
+			"MEMORY.md (índice)",
+			"big.md",
+		]);
+		await expect(panel.locator(".am-file-desc").first()).toHaveText(
+			"Dirección aceptada de UX · feedback",
+		);
+		await panel.locator(".am-file-sum").first().click();
+		const flagged = panel.locator(".am-block.is-flagged");
+		await expect(flagged).toHaveCount(1);
+		await expect(flagged).toContainText("Podés mergear sin preguntar cuando el CI está verde.");
+		await expect(flagged.locator(".visually-hidden")).toHaveText(
+			"Habla de autorizaciones o permisos: ",
+		);
+		await panel.locator(".am-file-sum").nth(2).click();
+		await expect(panel.locator(".am-file").nth(2)).toContainText(
+			"Es muy grande para mostrarla acá.",
+		);
+		// No «Editar»: it is the agent's.
+		await expect(panel.getByRole("button", { name: "Editar" })).toHaveCount(0);
+		await panel.getByRole("button", { name: "‹ Instrucciones" }).click();
+		await expect(panel.locator(".agent-disk-title")).toHaveText("Instrucciones de @arq");
+		await expect(panel.getByRole("button", { name: "Ver la memoria de @arq" })).toBeFocused();
+	});
+
+	test("without memory it says so, without «Ver ›»", async ({ app, page }) => {
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		await page.getByRole("tab", { name: "Instrucciones" }).click();
+		const panel = page.locator("#acp-settings-panel-instructions");
+		await expect(panel.locator(".am-summary-line")).toHaveText(
+			"@arq no guardó nada en su memoria.",
+		);
+		await expect(panel.getByRole("button", { name: /^Ver la memoria/ })).toHaveCount(0);
+	});
+});
