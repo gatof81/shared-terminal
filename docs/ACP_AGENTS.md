@@ -1087,7 +1087,8 @@ Nothing is delivered yet (that is #521): this is the rule and its reading.
   limitedBy, dailyCap, today: [{agent, used}]}`: the effective mode is the lowest of `continuation`,
   `automation` and the server-wide stop (`limitedBy`: `automation-off` | `automation-observe` |
   `stopped` | null); `dailyCap` = `ACP_MAX_CONTINUATIONS` (20); `today` counts each agent's
-  continuations of the last 24 h (kind `continuation`, written by #521).
+  continuations DELIVERED in the last 24 h (`windowHours: 24`, a moving window, not the calendar day;
+  one recorded while observing is not one used).
 - **«Actionable for @x»** — ONE query (`acp/continuation.ts`, `ACTIONABLE_SQL`), read by everything
   that needs it, so the interface never says something the backend does not do. A task or bug is
   actionable when, in this order (the first that fails is the reason): it is `todo`/`doing`
@@ -1150,6 +1151,8 @@ An agent goes on by itself only with work already authorised, on an **event**, n
 - **task-deps** follows the same rule and destination at delivery (inv-continuidad B4): not actionable ⇒
   `suppressed` with why; else to the assignee's work for the task when there is one. It stays the
   event of a dependency closed or removed (E1 does not repeat it).
+- **Known limit:** an approved scope cannot be withdrawn (the event stays in the history); what stops
+  continuity is the project's mode, the automation mode or the server-wide stop, or blocking the task.
 - **An agent dispatching itself** (`POST /messages` to itself, adenda 2 §1.5): only with `--work` = a
   work of its own, active, AND `--task` = a task it is the assignee of, under an approved scope (§4f-bis's
   authorisation alone, without the queue's conditions). Always a notice (its reply would wake the

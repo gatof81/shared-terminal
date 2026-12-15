@@ -444,6 +444,27 @@ describe("continuity's deliveries (#521)", () => {
 				}
 			).requests_used,
 		).toBe(before + 1);
+		// #516's rule applies to it too: T already queued for dev in another of its works ⇒ 409.
+		db.prepare(
+			"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, 'wk-other', ?, ?, 'work/wk-other', 20200, 'active', 'owner')",
+		).run(OWNER, ids.dev, PID);
+		const queued = db
+			.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, task_id, context) VALUES (?, 'owner', 'dev', 'request', 'q', 'pending', ?, ?, 'wk-other') RETURNING id",
+			)
+			.get(OWNER, PID, t) as { id: number };
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(self.body.id);
+		expect(
+			(
+				await call("devRun", "POST", "/messages", {
+					to: "dev",
+					body: "otra vez",
+					work: "wk-self",
+					task: t,
+				})
+			).body.error,
+		).toBe("task-running-elsewhere");
+		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(queued.id);
 		for (const body of [
 			{ to: "dev", body: "x" },
 			{ to: "dev", body: "x", work: "wk-self" },

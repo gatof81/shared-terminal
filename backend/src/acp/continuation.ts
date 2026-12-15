@@ -228,17 +228,21 @@ export async function continuationOf(
 	stopped: boolean,
 	dailyCap: number,
 ) {
-	// Continuations delivered or held by #521 (kind `continuation`), per agent, in the last 24 h.
+	// Continuations DELIVERED per agent in the last 24 h (a moving window, not the
+	// calendar day): what the daily cap counts. One recorded while observing is
+	// not one used — else observing would spend the cap and stop recording.
 	const used = await dbQuery<{ agent: string; n: number }>(
 		`SELECT agent, COUNT(*) AS n FROM external_waits INDEXED BY idx_external_waits_project
 		 WHERE owner_user_id = ? AND project_id = ? AND kind = 'continuation' AND agent IS NOT NULL
-			AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')
+			AND delivery = 'delivered' AND closed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')
 		 GROUP BY agent ORDER BY agent`,
 		[ownerUserId, p.project_id],
 	);
 	return {
 		...effectiveContinuation(p.continuation, p.automation, stopped),
 		dailyCap,
+		/** `today` is the last 24 h, moving: the interface says «últimas 24 h». */
+		windowHours: 24,
 		today: used.results.map((u) => ({ agent: u.agent, used: Number(u.n) })),
 	};
 }
