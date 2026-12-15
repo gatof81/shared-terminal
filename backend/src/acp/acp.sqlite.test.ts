@@ -3576,6 +3576,42 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			}
 		});
 
+		it("[st-contexto] (#512): the task, its parent, links, open deps and waits by key", async () => {
+			const ins = (parent: number | null, status: string) =>
+				Number(
+					db
+						.prepare(
+							"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, created_by, updated_by) VALUES (?, ?, ?, ?, 'T', ?, 'owner', 'owner')",
+						)
+						.run(OWNER, PD, parent, parent === null ? "story" : "task", status).lastInsertRowid,
+				);
+			const parent = ins(null, "doing");
+			const t = ins(parent, "doing");
+			const dep = ins(parent, "todo");
+			db.prepare(
+				"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner'), (?, ?, 'pr', '7', 'owner')",
+			).run(OWNER, t, String(dep), OWNER, t);
+			try {
+				let facts: unknown = null;
+				const plans = await plansOf(async () => {
+					facts = await new AcpTasks(acp, {} as never).contextFacts(OWNER, t);
+				});
+				expect(facts).toMatchObject({
+					id: t,
+					prs: ["7"],
+					openDeps: [{ id: dep }],
+					parent: { id: parent },
+				});
+				expectBounded(plans);
+				// By key: never a range of the owner's tasks.
+				for (const p of plans.filter((x) => /\b(tasks|task_links)\b/.test(x.sql)))
+					expect(p.plan.join("\n"), p.sql).not.toMatch(/ \(owner_user_id=\?\)$/m);
+			} finally {
+				db.prepare("DELETE FROM task_links WHERE task_id = ?").run(t);
+				db.prepare("DELETE FROM tasks WHERE id IN (?, ?, ?)").run(t, dep, parent);
+			}
+		});
+
 		it("a request's reply is found by reply_to, not through the owner's history", () => {
 			for (const sql of [
 				"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
@@ -4141,8 +4177,18 @@ describe("ACP tasks (v29)", () => {
 		expect(
 			(await patch(as("dev2"), goal, { version: g.body.task.version, coordinator: "dev2" })).status,
 		).toBe(403);
-		const h = await patch(as("coord"), goal, { version: g.body.task.version, coordinator: "@qa2" });
-		expect(h.body).toMatchObject({ coordinator: "qa2" });
+		// An agent hands a root over with its note (#512): without one, nothing changes.
+		expect(
+			(await patch(as("coord"), goal, { version: g.body.task.version, coordinator: "@qa2" })).body
+				.error,
+		).toBe("note-required");
+		const handNote = "Decisiones: CI en dos jobs.\nDescartado: cache global.\nPróximo paso: medir.";
+		const h = await patch(as("coord"), goal, {
+			version: g.body.task.version,
+			coordinator: "@qa2",
+			note: handNote,
+		});
+		expect(h.body).toMatchObject({ coordinator: "qa2", note: { text: handNote, by: "coord" } });
 		expect(
 			(await call(as("coord"), "POST", "/tasks", { parentId: goal, title: "x" })).body.error,
 		).toBe("not-coordinator");
@@ -4177,14 +4223,76 @@ describe("ACP tasks (v29)", () => {
 		const approved = shown.body.events.find((e: { kind: string }) => e.kind === "approved");
 		expect(approved).toMatchObject({ actor: "qa2", data: { status: ["review", "done"] } });
 		const goalEvents = (await task(owner, goal)).body.events;
-		expect(goalEvents.at(-1)).toMatchObject({
-			kind: "coordinator",
-			actor: "coord",
-			data: { coordinator: ["coord", "qa2"] },
-		});
+		expect(goalEvents.slice(-2)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					kind: "coordinator",
+					actor: "coord",
+					data: { coordinator: ["coord", "qa2"] },
+				}),
+				expect.objectContaining({
+					kind: "note",
+					actor: "coord",
+					data: expect.objectContaining({ note: handNote }),
+				}),
+			]),
+		);
 		expect((await task(owner, goal)).body.children.map((c: { id: number }) => c.id)).toContain(
 			child,
 		);
+	});
+
+	it("[st-contexto] (#512): its text apart from the row; read on demand by the person and by its recipient", async () => {
+		const t = (
+			await call(owner, "POST", "/tasks", { projectId: PT, title: "Ctx", assignee: "dev2" })
+		).body;
+		const sent = await teamRequest("ctx-0001", ["dev2"]);
+		const mine = sent.find((m) => m.to_id === "dev2") as MessageRowT;
+		db.prepare("UPDATE agent_messages SET task_id = ? WHERE id = ?").run(t.id, mine.id);
+		const path = `/runner/messages/${mine.id}/context`;
+		expect((await call(as("dev2"), "POST", path, { reason: "otra" })).status).toBe(400);
+		const r = await call(as("dev2"), "POST", path, { reason: "new" });
+		expect(r.body.text).toContain(`Tarea #${t.id} · task · todo · «Ctx»`);
+		const row = (await call(owner, "GET", `/messages/${mine.id}`)).body;
+		expect(row.context_sent).toBe(1);
+		expect(JSON.stringify(row)).not.toContain("[st-contexto]");
+		const read = (who: Who) => call(who, "GET", `/messages/${mine.id}/context`);
+		expect((await read(owner)).body).toEqual({ text: r.body.text });
+		expect((await read(as("dev2"))).body).toEqual({ text: r.body.text });
+		expect((await read(as("qa2"))).status).toBe(404);
+	});
+
+	it("st task note (#512): the assignee or the person; ≤ 2 KB, three sections; replaces the one before, kept as history, no version", async () => {
+		const t = (
+			await call(owner, "POST", "/tasks", { projectId: PT, title: "Con nota", assignee: "dev2" })
+		).body;
+		const note = (who: Who, text: unknown) =>
+			call(who, "POST", `/tasks/${t.id}/note`, { note: text });
+		const ok = "## Decisiones\n- A.\n## Descartado\n- B.\n## Próximo paso\n- C.";
+		expect((await note(owner, "")).body.error).toBe("note-required");
+		expect((await note(owner, "Decisiones: A.\nPróximo paso: C.")).body).toMatchObject({
+			error: "note-sections",
+			missing: ["Descartado"],
+		});
+		const big = await note(owner, `${ok}\n${"x".repeat(2048)}`);
+		expect([big.status, big.body.error]).toEqual([413, "note-too-large"]);
+		await teamRequest("note-0001", ["dev2", "qa2"]);
+		expect((await note(as("qa2"), ok)).status).toBe(403);
+		const mine = await note(as("dev2"), ok);
+		expect(mine.status).toBe(200);
+		expect(mine.body).toMatchObject({ version: t.version, note: { text: ok, by: "dev2" } });
+		expect(mine.body.note.messageId).toEqual(expect.any(Number));
+		const again = await note(owner, ok.replace("A.", "A2."));
+		expect(again.body.note).toMatchObject({
+			text: ok.replace("A.", "A2."),
+			by: "owner",
+			messageId: null,
+		});
+		const events = (await task(owner, t.id)).body.events.filter(
+			(e: { kind: string }) => e.kind === "note",
+		);
+		expect(events.map((e: { actor: string }) => e.actor)).toEqual(["dev2", "owner"]);
+		expect(events[0].data.note).toBe(ok);
 	});
 
 	it("st send --task: the task travels on the message; another project's is refused; live `task` events reach the owner only", async () => {
@@ -7580,6 +7688,19 @@ describe("project secrets (#892)", () => {
 		});
 		expect(blocked.status).toBe(200);
 		expect((blocked.body.task ?? blocked.body).blockedReason).toBe(want);
+		// …and its note (#512), with its history.
+		const noted = await call(as("sec"), "POST", `/tasks/${task.id}/note`, {
+			note: `Decisiones: ${said}\nDescartado: nada.\nPróximo paso: seguir.`,
+		});
+		expect(noted.status).toBe(200);
+		expect(noted.body.note.text).toBe(
+			`Decisiones: ${want}\nDescartado: nada.\nPróximo paso: seguir.`,
+		);
+		expect(
+			JSON.stringify(
+				db.prepare("SELECT data FROM task_events WHERE task_id = ? AND kind = 'note'").all(task.id),
+			),
+		).not.toContain(SECRET);
 		// 5. The result, before the UPDATE: the person's message and its row.
 		const res = await call(as("sec"), "POST", `/runner/messages/${run}/result`, {
 			state: "done",

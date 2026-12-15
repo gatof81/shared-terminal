@@ -42,6 +42,7 @@ import {
 	TaskRunningElsewhereError,
 	WorkNotActiveError,
 } from "../acp/agents.js";
+import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
 import {
 	AcpConversations,
 	BATCH_MAX,
@@ -864,6 +865,25 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// GET /messages/:id/context — the [st-contexto] block the message's session
+	// was given (v53; the row says only `context_sent`): {text}. The person, or
+	// the agent the message was for; 404 when there is none.
+	router.get(
+		"/messages/:id/context",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			const owner = ownerOf(c);
+			const msg = await acp.message(owner, Number(req.params.id));
+			if (
+				!msg ||
+				(c.kind === "agent" && (msg.to_id !== c.agent.name || !agentsMessage(c.agent, msg)))
+			)
+				return void res.status(404).json({ error: "not-found" });
+			const text = msg.context_sent ? await acp.contextBlockOf(owner, msg.id) : null;
+			text === null ? res.status(404).json({ error: "no-context" }) : res.json({ text });
+		}),
+	);
+
 	// ── Tasks (v29, both callers; acp/tasks.ts has who may do what) ───────
 
 	const taskRoute = (
@@ -929,9 +949,19 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// POST /tasks/:id/note {note} — the agent's note (v53): replaces the one
+	// before, ≤ 2 KB, with its three sections (acp/tasks.ts note).
+	router.post(
+		"/tasks/:id/note",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(taskView(await tasks.note(owner, actor, req.params.id, req.body)));
+		}),
+	);
+
 	// PATCH /tasks/:id {version, title?, description?, assignee?, reviewer?,
 	// priority?, status?, resolution?, duplicateOf?, type?, blockedReason?,
-	// coordinator?} — 409 stale with the row; hierarchy / open-children / parent-done.
+	// coordinator? (an agent's hand-over carries `note`)} — 409 stale with the
+	// row; hierarchy / open-children / parent-done.
 	router.patch(
 		"/tasks/:id",
 		taskRoute(async (owner, actor, req, res) => {
@@ -2686,6 +2716,43 @@ export function buildAcpRouter(
 				open === true,
 			);
 			msg ? res.json(msg) : res.status(409).json({ error: "not-running" });
+		}),
+	);
+
+	// POST /runner/messages/:id/context {reason: new|resume|compaction} — the
+	// [st-contexto] block for the prompt of a message of this agent that is
+	// running (acp/contextBlock.ts): built now from what the backend knows,
+	// recorded on the message (what that session was given) and answered
+	// {text}; null when there is nothing to say (no task and no work).
+	router.post(
+		"/runner/messages/:id/context",
+		wrap(async (req, res) => {
+			const agent = runnerOnly(res);
+			if (!agent) return;
+			const reason = (req.body as { reason?: unknown } | undefined)?.reason;
+			if (!CONTEXT_REASONS.includes(reason as ContextReason))
+				return void res.status(400).json({ error: "bad-reason" });
+			const owner = agent.owner_user_id;
+			const msg = await acp.message(owner, Number(req.params.id));
+			if (!msg || msg.to_id !== agent.name || msg.state !== "running")
+				return void res.status(409).json({ error: "not-running" });
+			const [task, work] = await Promise.all([
+				msg.task_id === null ? null : tasks.contextFacts(owner, msg.task_id),
+				msg.context === null ? null : works.get(owner, msg.context),
+			]);
+			const text = renderContextBlock(
+				{
+					messageId: msg.id,
+					task,
+					work: work
+						? { id: work.id, branch: work.branch, baseSha: work.base_sha, state: work.state }
+						: null,
+					knowledge: [],
+				},
+				reason as ContextReason,
+			);
+			if (text) await acp.recordContextBlock(agent, msg.id, text);
+			res.json({ text });
 		}),
 	);
 

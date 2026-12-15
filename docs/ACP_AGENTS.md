@@ -45,6 +45,8 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
 
 - An adapter upgrade is a new directory, not an image rebuild. Each agent keeps the runtime it was
   created with; `GET /api/acp/runtimes` lists the installed ones and the new-session form offers them.
+  Before offering a new version, check that its compaction still shows as §10 says (the
+  `[st-contexto]` re-send depends on it).
 - A backend upgrade replaces `st/`; a running runner restarts into the new version as soon as it is idle.
 - The session image still ships the Claude Code CLI, used for the Terminal (and for logging in from
   it). Nothing in Shared Terminal checks its version.
@@ -376,6 +378,24 @@ what its siblings run is in the backend, and reaches it two ways, both read-only
   (id, title and the PRs linked to it), work and branch, and since when; the queue with why each one
   waits; the requests it waits an answer for, its open questions and its external waits. Built from
   `GET /agents`, `GET /works` and the board — no slots, and an agent of another project stays a name.
+  Under each running message, its task's note (§4c), marked unverified.
+
+**`[st-contexto]` (v53, spec v2 §3).** What the backend knows of the message's task and work, given to
+the session as one more block of the prompt (like `[st-protocolo]`) — when the runner opens it (new or
+resume), and on the first prompt after the runner saw it compacted: the adapter's «Compact conversation»
+tool call, mid-turn or while the session idles between messages (the runner marks the open session,
+with or without a message running). The runner asks for it with `POST /runner/messages/:id/context
+{reason: new|resume|compaction}`; the backend builds it (`acp/contextBlock.ts`) and records it on the
+message — `agent_messages.context_sent` on the row, the text apart in `message_context` and read on
+demand with `GET /messages/:id/context` (the person, or the agent it was for; 404 `no-context`): what
+that session was given, the UI's «qué se recuperó al empezar», without 3.5 KB on every row of the feeds
+and `/ws/acp`. The runner recognises a compaction by the tool call's title «Compact conversation» or
+by the adapter's `_meta.jetbrains.air.contextCompaction` (§10). In order: the **verified** state (the task: type, status, title, parent, assignee and
+reviewer, blocked reason, PRs, open dependencies, open waits; the work: branch, base, state — ≤ 1.5 KB,
+cut by whole lines with «(… N líneas más: st task show)»), then the task's **note**, marked «nota del
+agente, sin verificar, del 〈fecha〉 (mensaje #N, @x); el estado de arriba manda», then (6E) the project's
+knowledge titles — empty until 6E. Never past ≈ 3.5 KB. Nothing when the message has neither task nor
+work. It is given once: a prompt that was not answered gets it again.
 
 **Who sent a `st send`.** Every ACP session gets its own credential —
 `acp1.<agentId>.w.<work>.<hmac>` or `acp1.<agentId>.c.<conversation|->.<hmac>` — in its environment on
@@ -814,7 +834,8 @@ is read with it (`state`, below) and never written over it.
 | `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`; the trees of archived epics left out) — ≤ 200 tasks a page, no cap per project —, with links, and `ancestors`: the elements above the page's that the page does not carry, so a tree has no false orphan; an agent: its project. `&archived=1[&archivedBefore=]`: the archived epics instead (`archived`, `nextArchived`) |
 | `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens`, the last 200 events |
 | `GET /api/acp/tasks/:id/tree` | the element and its descendants, shallowest first (≤ 500, `truncated`), each with its derived state; `ancestors`; the subtree's `tokens` |
-| `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s |
+| `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?, note?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s. An agent's hand-over (`coordinator`) carries its `note` (400 `note-required`), written as by `/note` in the same statement |
+| `POST /api/acp/tasks/:id/note {note}` | **the agent's note** (v53, `st task note <id> "…" \| -f file`): what only the agent knows — decisions, what it discarded, the next step. ≤ 2 KB (413 `note-too-large`), three sections each a line starting with `Decisiones`, `Descartado` and `Próximo paso` (400 `note-sections`, `missing`), an agent's text through `redactSecrets`. Its assignee or whoever controls it, or the person. It replaces the one before and bumps no version (a note is no state change); its history is `task_events` kind `note` with the whole text (trigger `trg_task_note`). The task's view carries it as `note: {text, at, by, messageId} \| null`; `st task show` and `st status` print it marked unverified |
 | `POST /api/acp/tasks/:id/parent {version, parentId \| null}` | move it (*Hierarchy*); answers `{task, moved: {requests, from, to}}` |
 | `POST /api/acp/tasks/:id/archive {version, archived}` | an epic root `done` out of (or back into) the default view; the person or its coordinator (409 `not-archivable`) |
 | `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (an element of the project this one is blocked by; never itself, never a cycle, never one of its own ancestors — 409 `dep-cycle`, `reason: "ancestor"` for the last; on a descendant it is allowed), `relates` (symmetric: one row, read from both ends), `duplicates`, `external` (a wait the system cannot see); the same link again changes nothing |
@@ -1469,7 +1490,7 @@ st agents                  st send @name "text"       st send @name -f file.md
 st status                  (what each session of yours and of your project runs, §3b)
 st list                    st get <id>                st send @name --task <id> "text"
 st cancel <id>             (a request of its own that still waits, §3a)
-st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   (§4c)
+st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff …   (§4c)
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
 ```
@@ -1617,6 +1638,9 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
 - The runner sets `bypassPermissions`: the container is the sandbox, the workspace is not protected
   from the agent ([SECURITY.md](./SECURITY.md#acp-agents)).
 - A process kept with `st keep` is not tracked once its session closes (it dies with the adapter).
+- The re-send of `[st-contexto]` after a compaction (§3b) depends on the adapter saying so: the tool
+  call titled «Compact conversation» or `_meta.jetbrains.air.contextCompaction` (claude-agent-acp
+  0.108.0). An adapter upgrade checks that one of the two still arrives.
 - Activity and the "needs login" state are in backend memory; after a backend restart a runner
   waiting for login reports it again within about a minute.
 - A runner that is alive but stuck is not restarted automatically.

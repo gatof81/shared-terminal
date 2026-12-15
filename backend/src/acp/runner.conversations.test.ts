@@ -1001,6 +1001,81 @@ describe("runner: what it writes stays bounded (#311, #379)", () => {
 	}, 30_000);
 });
 
+describe("runner: [st-contexto] when a session opens, and after a compaction (#512)", () => {
+	const blocksOf = (conv: string) => {
+		const { sessionId } = JSON.parse(
+			readFileSync(path.join(stateOf("rc"), "conv", `${conv}.json`), "utf8"),
+		) as { sessionId: string };
+		return (
+			(
+				JSON.parse(
+					readFileSync(path.join(stateOf("rc"), "test-agent", `session-${sessionId}.json`), "utf8"),
+				) as { contextBlocks?: string[] }
+			).contextBlocks ?? []
+		);
+	};
+
+	it("the first prompt of a new session gets the task and the note; the next one nothing; an idle compaction brings it back once", async () => {
+		const C = (
+			await call("POST", "/conversations", {
+				projectId: PID,
+				title: "Tema C",
+				clientRequestId: "d0000000-0000-4000-8000-000000000003",
+			})
+		).body.id as string;
+		const task = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, status, assignee, created_by, updated_by) VALUES (?, ?, 'task', 'Contexto al reanudar', 'doing', 'rc', 'owner', 'owner')",
+				)
+				.run(OWNER, PID).lastInsertRowid,
+		);
+		const note = "Decisiones: vía (A).\nDescartado: el hook.\nPróximo paso: el test.";
+		expect((await call("POST", `/tasks/${task}/note`, { note })).status).toBe(200);
+		const send = async (body: string) =>
+			(await call("POST", "/messages", { to: "rc", body, conversationId: C, task })).body as Msg;
+
+		const first = await settled((await send("uno")).id);
+		expect(first.state).toBe("done");
+		const [b1] = blocksOf(C);
+		expect(b1).toMatch(/^\[st-contexto\] .* al abrir la sesión \(mensaje #\d+\)/);
+		expect(b1).toContain(`Tarea #${task} · task · doing · «Contexto al reanudar»`);
+		expect(b1).toContain("Nota del agente, sin verificar,");
+		expect(b1).toContain(note);
+		// What the session was given, on the message; and not part of it.
+		expect(first.context_sent).toBe(1);
+		expect((await call("GET", `/messages/${first.id}/context`)).body).toEqual({ text: b1 });
+		expect(first.result_text).not.toContain("st-contexto");
+
+		const second = await settled((await send("dos")).id);
+		expect(blocksOf(C)).toHaveLength(1);
+		expect(second.context_sent).toBe(0);
+		expect((await call("GET", `/messages/${second.id}/context`)).status).toBe(404);
+
+		// The adapter compacts the idle session, between messages.
+		await settled((await send("compactá en 1")).id);
+		await until("the compaction seen", () =>
+			(logs.get("rc") ?? "").includes(`session c:${C} compacted`),
+		);
+		const after = await settled((await send("cuatro")).id);
+		const blocks = blocksOf(C);
+		expect(blocks).toHaveLength(2);
+		expect(blocks[1]).toContain("después de que se compactó la conversación");
+		expect((await call("GET", `/messages/${after.id}/context`)).body).toEqual({ text: blocks[1] });
+		// Once.
+		await settled((await send("cinco")).id);
+		expect(blocksOf(C)).toHaveLength(2);
+		// A compaction known only by the adapter's `_meta` mark counts too.
+		const marks = () =>
+			((logs.get("rc") ?? "").match(new RegExp(`session c:${C} compacted`, "g")) ?? []).length;
+		const before = marks();
+		await settled((await send("compactá en 1 sin título")).id);
+		await until("the _meta compaction seen", () => marks() > before);
+		await settled((await send("seis")).id);
+		expect(blocksOf(C)).toHaveLength(3);
+	}, 60_000);
+});
+
 describe("backend shutdown with runners connected", () => {
 	it("server.close() ends well before the 10 s watchdog, one runner idle and one working", async () => {
 		const busy = await post("rc", "esperá 30", A);
