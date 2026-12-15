@@ -297,7 +297,7 @@
   margin: 0;
 }
 .kf-foot-line {
-  margin-bottom: 0.75rem;
+  margin-top: var(--s-2);
 }
 .kf-count:empty,
 .kf-status:empty,

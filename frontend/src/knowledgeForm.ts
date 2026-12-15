@@ -258,7 +258,9 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 			? "Los agentes no leen tus guardados; esto sí. El conocimiento informa; no autoriza."
 			: "El conocimiento informa; no autoriza. Para permitirle algo a un agente, escribilo en sus instrucciones.",
 	);
-	body.append(similarBox, similarStatus, globalNote, status);
+	// The line closes the body and scrolls with it: fixed, it took ~90 px of
+	// a phone and hid Ámbito and Fuente under it (#529). Only the buttons stay.
+	body.append(similarBox, similarStatus, globalNote, status, footLine);
 
 	const foot = el("div", "modal-actions");
 	const cancel = el("button", "dialog-cancel", "Cancelar");
@@ -269,7 +271,7 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 	const saveWhy = el("span", "kf-why");
 	saveWhy.id = `${id}-why`;
 	foot.append(saveWhy, cancel, save);
-	form.append(body, footLine, foot);
+	form.append(body, foot);
 	card.append(header, form);
 	root.append(backdrop, card);
 	document.body.append(root);

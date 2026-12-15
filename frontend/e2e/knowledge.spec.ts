@@ -361,7 +361,8 @@ test.describe("Conocimiento", () => {
 		await app.login("alice", KN);
 		await page.getByRole("button", { name: "Entrada nueva" }).click();
 		const dialog = page.getByRole("dialog", { name: "Entrada nueva" });
-		await expect(dialog.locator(".kf-foot-line")).toHaveText(
+		// It closes the scrolling body: only the buttons stay fixed (#529).
+		await expect(dialog.locator(".kf-body > .kf-foot-line")).toHaveText(
 			"El conocimiento informa; no autoriza. Para permitirle algo a un agente, escribilo en sus instrucciones.",
 		);
 		await dialog.getByRole("button", { name: "Guardar" }).click();
