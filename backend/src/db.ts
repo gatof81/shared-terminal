@@ -1637,7 +1637,10 @@ const TASK_NOTE_V53_DDL = [
  * they need no rewrite (the new table has that name); (4) the saved indexes
  * and triggers recreated exactly, and the side table dropped.
  */
-async function rebuildExternalWaits(): Promise<void> {
+export async function rebuildExternalWaits(
+	/** Tests only: stop right after this step, as a cut run would (the next run must finish it). */
+	stopAfter?: "drop" | "rename",
+): Promise<void> {
 	const sqlOf = async (name: string) =>
 		(
 			await dbQuery<{ sql: string }>(
@@ -1690,6 +1693,7 @@ async function rebuildExternalWaits(): Promise<void> {
 			 WHERE name = 'external_waits' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'external_waits_v55')`,
 		);
 		await dbQuery("DROP TABLE external_waits");
+		if (stopAfter === "drop") return;
 	}
 	if ((await sqlOf("external_waits")) === null && (await sqlOf("external_waits_v55")) !== null) {
 		await dbQuery("PRAGMA legacy_alter_table = ON");
@@ -1698,6 +1702,7 @@ async function rebuildExternalWaits(): Promise<void> {
 		} finally {
 			await dbQuery("PRAGMA legacy_alter_table = OFF");
 		}
+		if (stopAfter === "rename") return;
 	}
 	if ((await sqlOf(SIDE)) !== null) {
 		const saved = await dbQuery<{ name: string; type: string; sql: string }>(
