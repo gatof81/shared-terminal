@@ -1327,6 +1327,31 @@ SC.ARC = async () => {
 	const n = (s) => (s.body?.knowledge?.items ?? s.body?.knowledge ?? []).length;
 	check("25.08 archived project: its knowledge stays (read 200), writes 409 archived; out of /search unless archived=1", ar.status < 300 && rd.status === 200 && wr.status === 409 && wr.body?.error === "archived" && n(s1) === 0 && n(s2) === 1, { archive: ar.status, read: rd.status, write: [wr.status, wr.body?.error], search: [n(s1), n(s2)] });
 };
+// ── CLEAN · close every open task (lab only), so C0 starts from nothing actionable ──
+SC.CLEAN = async () => {
+	for (const t of q("SELECT id FROM tasks WHERE status IN ('todo','doing','review') AND type IN ('task','bug') ORDER BY id")) await patchTask(t.id, { status: "done" });
+	await settle(6000);
+	note("open tasks left", q("SELECT count(*) n FROM tasks WHERE status IN ('todo','doing','review') AND type IN ('task','bug')")[0].n);
+};
+
+// ── BUDL · a loose task (a root with no children): never actionable, with or without a raise ──
+SC.BUDL = async () => {
+	await setMode("active");
+	await idleAgent(X);
+	await settle(5000);
+	const L = await task({ title: `BUDL suelta ${P}`, budgetLimit: 1 });
+	const ap = await approve(L.id);
+	await stCmd(Z, `send @${V} --notice --task ${L.id} gasto`, { conv: S.C.c4 });
+	await patchTask(L.id, { assignee: X });
+	await settle(6000);
+	const r0 = await reasonOf(L.id);
+	const rb = await api("POST", `/api/acp/tasks/${L.id}/budget`, { add: 5 });
+	await settle(8000);
+	const r1 = await reasonOf(L.id);
+	check("BUDL a loose task (root, no children) with its own scope-approved: no-scope before and after a raise, 0 continuations", ap.status === 201 && rb.status === 200 && r0 === "no-scope" && r1 === "no-scope" && conts(L.id).length === 0, { ap: ap.status, r0, r1, rows: conts(L.id).length });
+	await patchTask(L.id, { status: "done" });
+};
+
 // ── main ──────────────────────────────────────────────────────────────────
 const only = process.argv.slice(2);
 try {
