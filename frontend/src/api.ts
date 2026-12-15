@@ -3049,7 +3049,8 @@ export interface SearchKnowledge {
 	verifiedBy: string | null;
 	verifiedAt: string | null;
 	external: boolean;
-	supersededBy: number | null;
+	/** The replacement (its title null if it was purged). */
+	supersededBy: { id: number; ref: string; title: string | null } | null;
 	offeredAutomatically: boolean;
 	updatedAt: string;
 	createdAt: string;

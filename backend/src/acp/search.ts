@@ -40,7 +40,7 @@
 
 import { dbQuery } from "../db.js";
 import type { AcpAgents } from "./agents.js";
-import { type KnowledgeRow, knowledgeListView } from "./knowledge.js";
+import { type KnowledgeRow, knowledgeListView, NEXT_JOIN } from "./knowledge.js";
 
 export const QUERY_MIN = 2;
 export const QUERY_MAX = 200;
@@ -550,10 +550,11 @@ export class AcpSearch {
 		if (!scope.knowledgeAll) where.push("k.state IN ('current', 'unverified')");
 		const from = `knowledge_fts f CROSS JOIN knowledge k ON k.id = f.rowid
 			LEFT JOIN projects p ON p.project_id = k.project_id
+			${NEXT_JOIN}
 			WHERE knowledge_fts MATCH ? AND ${where.join(" AND ")}`;
 		const [page, count] = await Promise.all([
 			dbQuery<KnowledgeHitRow>(
-				`SELECT k.*, p.name AS project_name, p.archived_at AS project_archived_at,
+				`SELECT k.*, n.title AS next_title, p.name AS project_name, p.archived_at AS project_archived_at,
 					snippet(knowledge_fts, 1, char(57344), char(57345), '…', 24) AS text_snippet
 				 FROM ${from} ORDER BY k.updated_at DESC, k.id DESC LIMIT ? OFFSET ?`,
 				[match, ...params, limit, offset],

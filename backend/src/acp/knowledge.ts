@@ -35,6 +35,7 @@
 
 import { dbQuery } from "../db.js";
 import type { AcpAgents } from "./agents.js";
+import { repoHtml, waitConfigFromEnv } from "./externalWaits.js";
 import { redactorFor } from "./projectSecrets.js";
 import { fold, foldedMatches, ftsQuery, type Snippet, termsOf } from "./search.js";
 import type { TaskActor } from "./tasks.js";
@@ -104,6 +105,8 @@ export interface KnowledgeRow {
 	verified_at: string | null;
 	verified_by: string | null;
 	version: number;
+	/** The replacement's title, when the read joined it (the list, the search, a frame). */
+	next_title?: string | null;
 }
 
 interface EventRow {
@@ -129,6 +132,10 @@ function offerReason(k: KnowledgeRow): string {
 
 export const kid = (id: number) => `k${id}`;
 
+/** The replacement of a superseded entry, by primary key and the same owner (its title for the list). */
+export const NEXT_JOIN =
+	"LEFT JOIN knowledge n ON n.id = k.superseded_by AND n.owner_user_id = k.owner_user_id";
+
 /** The row as a list shows it (ux-detalle §9, «Lista»). */
 export function knowledgeListView(k: KnowledgeRow, matches?: Snippet["matches"]) {
 	return {
@@ -143,7 +150,12 @@ export function knowledgeListView(k: KnowledgeRow, matches?: Snippet["matches"])
 		verifiedBy: k.verified_by,
 		verifiedAt: k.verified_at,
 		external: k.external === 1,
-		supersededBy: k.superseded_by,
+		// The replacement's title for a row of the list (ux-detalle §1.2); null
+		// when it was purged or the read did not join it.
+		supersededBy:
+			k.superseded_by === null
+				? null
+				: { id: k.superseded_by, ref: kid(k.superseded_by), title: k.next_title ?? null },
 		offeredAutomatically: offeredAutomatically(k),
 		updatedAt: k.updated_at,
 		createdAt: k.created_at,
@@ -214,18 +226,46 @@ export function titleOverlap(a: string, b: string): number {
 	return shared / Math.max(wa.size, wb.size);
 }
 
+/** An entry's source as the detail shows it (`show`). */
+export interface KnowledgeSource {
+	kind: SourceKind;
+	ref: string | null;
+	/** The backend's sentence: «#22 título», «Mensaje de @arq en «tema»», «PR #12», a path; null for a URL or none. */
+	label: string | null;
+	/** Where it opens outside the app (GitHub, the URL); null when there is none. */
+	url: string | null;
+	/** The message or task is not there (deleted, or not the caller's to see). */
+	gone: boolean;
+	/** A message's time, for the reader's clock. */
+	at: string | null;
+	/** A message's topic, for its link in the app. */
+	conversationId: string | null;
+}
+
+/** A title in a label: one line, cut at 60 like the prompt's header (acp-runtime/header.mjs). */
+const TITLE_CUT = 60;
+export function shortTitle(t: string): string {
+	const one = t.replace(/\s+/g, " ").trim();
+	return one.length > TITLE_CUT ? `${one.slice(0, TITLE_CUT - 1)}…` : one;
+}
+
 export class AcpKnowledge {
 	constructor(
 		private readonly acp: AcpAgents,
 		/** Writes an agent may do per UTC day (ACP_KNOWLEDGE_DAILY). */
 		private readonly dailyCap = Number(process.env.ACP_KNOWLEDGE_DAILY ?? 30),
+		/** GitHub's API base (ACP_GITHUB_API_URL): a PR's or a file's address is its web host. */
+		private readonly githubApiUrl = waitConfigFromEnv().githubApiUrl,
 	) {}
 
-	private publish(
+	private async publish(
 		ownerUserId: string,
 		k: KnowledgeRow | null,
 		purged?: { id: number; projectId: string | null },
 	) {
+		// A frame carries the list view whole: a superseded entry its replacement's title.
+		if (k && k.superseded_by !== null && k.next_title === undefined)
+			k = { ...k, next_title: (await this.row(ownerUserId, k.superseded_by))?.title ?? null };
 		this.acp.emit(ownerUserId, {
 			type: "knowledge",
 			...(k ? { knowledge: knowledgeListView(k) } : { purged }),
@@ -413,6 +453,8 @@ export class AcpKnowledge {
 				author: k.author,
 				verifiedBy: k.verified_by,
 				updatedAt: k.updated_at,
+				// What «Guardar y reemplazar» names as the version it read (`supersedes` + `version`).
+				version: k.version,
 				excerpt: k.text.split("\n").slice(0, 4).join("\n").slice(0, 300),
 			}));
 	}
@@ -482,10 +524,10 @@ export class AcpKnowledge {
 		);
 		const k = r.results[0];
 		if (!k) throw await this.staleOf(ownerUserId, old as KnowledgeRow);
-		this.publish(ownerUserId, k);
+		await this.publish(ownerUserId, k);
 		if (old) {
 			const now = await this.row(ownerUserId, old.id);
-			if (now) this.publish(ownerUserId, now);
+			if (now) await this.publish(ownerUserId, now);
 		}
 		return k;
 	}
@@ -601,12 +643,12 @@ export class AcpKnowledge {
 		if (actor.kind !== "owner") throw new KnowledgeError(403, "owner-only");
 		const k = await this.visible(ownerUserId, actor, id);
 		await dbQuery("DELETE FROM knowledge WHERE id = ? AND owner_user_id = ?", [k.id, ownerUserId]);
-		this.publish(ownerUserId, null, { id: k.id, projectId: k.project_id });
+		await this.publish(ownerUserId, null, { id: k.id, projectId: k.project_id });
 	}
 
 	private async written(ownerUserId: string, before: KnowledgeRow, k: KnowledgeRow | undefined) {
 		if (!k) throw await this.staleOf(ownerUserId, before);
-		this.publish(ownerUserId, k);
+		await this.publish(ownerUserId, k);
 		return k;
 	}
 
@@ -683,7 +725,8 @@ export class AcpKnowledge {
 		const rows = q
 			? (
 					await dbQuery<KnowledgeRow>(
-						`SELECT k.* FROM knowledge_fts f CROSS JOIN knowledge k ON k.id = f.rowid
+						`SELECT k.*, n.title AS next_title FROM knowledge_fts f CROSS JOIN knowledge k ON k.id = f.rowid
+						 ${NEXT_JOIN}
 						 WHERE knowledge_fts MATCH ?9 AND ${filters} AND (?10 IS NULL OR k.updated_at < ?10)
 						 ORDER BY k.updated_at DESC, k.id DESC LIMIT ${PAGE + 1}`,
 						[...params, q, before],
@@ -691,7 +734,8 @@ export class AcpKnowledge {
 				).results
 			: (
 					await dbQuery<KnowledgeRow>(
-						`SELECT k.* FROM knowledge k INDEXED BY idx_knowledge_project
+						`SELECT k.*, n.title AS next_title FROM knowledge k INDEXED BY idx_knowledge_project
+						 ${NEXT_JOIN}
 						 WHERE ${filters} AND (?9 IS NULL OR k.updated_at < ?9)
 						 ORDER BY k.updated_at DESC, k.id DESC LIMIT ${PAGE + 1}`,
 						[...params, before],
@@ -788,7 +832,7 @@ export class AcpKnowledge {
 	/** One entry whole (ux-detalle §9 «Detalle»): its text, source, history and why it is offered. */
 	async show(ownerUserId: string, actor: TaskActor, id: unknown) {
 		const k = await this.visible(ownerUserId, actor, id);
-		const [events, next, offered] = await Promise.all([
+		const [events, next, offered, source] = await Promise.all([
 			dbQuery<EventRow>(
 				"SELECT id, actor, kind, data, created_at FROM knowledge_events WHERE owner_user_id = ? AND knowledge_id = ? ORDER BY id",
 				[ownerUserId, k.id],
@@ -799,15 +843,19 @@ export class AcpKnowledge {
 				 WHERE owner_user_id = ? AND knowledge_id = ?`,
 				[ownerUserId, k.id],
 			),
+			this.source(ownerUserId, actor, k),
 		]);
 		const o = offered.results[0];
 		return {
 			...knowledgeListView(k),
 			text: k.text,
-			source: { kind: k.source_kind, ref: k.source_ref },
+			source,
 			linkedTasks: k.source_kind === "task" && k.source_ref ? [Number(k.source_ref)] : [],
 			invalidReason: k.invalid_reason,
-			supersededBy: next ? { id: next.id, ref: kid(next.id), title: next.title } : k.superseded_by,
+			supersededBy:
+				k.superseded_by === null
+					? null
+					: { id: k.superseded_by, ref: kid(k.superseded_by), title: next?.title ?? null },
 			offerReason: offerReason(k),
 			offered: {
 				count: Number(o?.n ?? 0),
@@ -820,5 +868,83 @@ export class AcpKnowledge {
 				detail: e.data ? (JSON.parse(e.data) as Record<string, unknown>) : null,
 			})),
 		};
+	}
+
+	/**
+	 * The source as the detail says it (ux-detalle §1.3, §9; @architect #7689):
+	 * one read by primary key per kind, filtered by owner and by the entry's
+	 * project — only here, never in the list. A message's label is who wrote
+	 * it, its topic's title and when (`at`, for the reader's clock), never its
+	 * text; a message deleted, or one the caller may not see (an agent: only
+	 * its own), is `gone` with no label — the same answer, so it tells nothing
+	 * of another's. A PR or a file gets its GitHub address from the project's
+	 * repo; without one (or for a global entry) `url` is null and the
+	 * reference is shown as text. A URL goes back as it was stored (it is
+	 * https by the write's check); its domain is the UI's.
+	 */
+	private async source(
+		ownerUserId: string,
+		actor: TaskActor,
+		k: KnowledgeRow,
+	): Promise<KnowledgeSource> {
+		const kind = k.source_kind;
+		const ref = k.source_ref;
+		const base = { kind, ref, label: null, url: null, gone: false, at: null, conversationId: null };
+		if (kind === "none" || ref === null) return { ...base, ref: null };
+		if (kind === "url") return { ...base, url: ref };
+		if (kind === "task") {
+			const t = await dbQuery<{ title: string }>(
+				"SELECT title FROM tasks WHERE id = ? AND owner_user_id = ? AND project_id IS ?",
+				[Number(ref), ownerUserId, k.project_id],
+			);
+			const row = t.results[0];
+			return row ? { ...base, label: `#${ref} ${shortTitle(row.title)}` } : { ...base, gone: true };
+		}
+		if (kind === "message") {
+			const m = await dbQuery<{
+				from_id: string;
+				to_id: string;
+				created_at: string;
+				conversation_id: string | null;
+				title: string | null;
+			}>(
+				`SELECT m.from_id, m.to_id, m.created_at, m.conversation_id, c.title
+				 FROM agent_messages m
+				 LEFT JOIN conversations c ON c.id = m.conversation_id AND c.owner_user_id = m.owner_user_id
+				 WHERE m.id = ? AND m.owner_user_id = ? AND m.project_id IS ?`,
+				[Number(ref), ownerUserId, k.project_id],
+			);
+			const msg = m.results[0];
+			const mine =
+				actor.kind !== "agent" ||
+				(msg && (msg.from_id === actor.agent.name || msg.to_id === actor.agent.name));
+			if (!msg || !mine) return { ...base, gone: true };
+			const who = msg.from_id === "owner" ? "Mensaje tuyo" : `Mensaje de @${msg.from_id}`;
+			const where = msg.title ? ` en «${shortTitle(msg.title)}»` : "";
+			return {
+				...base,
+				label: `${who}${where}`,
+				at: msg.created_at,
+				conversationId: msg.conversation_id,
+			};
+		}
+		// pr · file: the project's repo.
+		const repo =
+			k.project_id === null
+				? null
+				: ((
+						await dbQuery<{ repo: string | null }>(
+							"SELECT repo FROM projects WHERE project_id = ? AND owner_user_id = ?",
+							[k.project_id, ownerUserId],
+						)
+					).results[0]?.repo ?? null);
+		const web = repo ? repoHtml(this.githubApiUrl, repo) : null;
+		if (kind === "pr") {
+			if (/^https:\/\//.test(ref)) return { ...base, label: "PR", url: ref };
+			return { ...base, label: `PR #${ref}`, url: web ? `${web}/pull/${ref}` : null };
+		}
+		// A file: its path was checked at the write (relative, no «..»); each segment escaped.
+		const path = ref.split("/").map(encodeURIComponent).join("/");
+		return { ...base, label: ref, url: web ? `${web}/blob/HEAD/${path}` : null };
 	}
 }

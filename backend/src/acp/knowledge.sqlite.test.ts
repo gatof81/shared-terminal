@@ -446,7 +446,7 @@ describe("knowledge (#523)", () => {
 		expect(twin.status).toBe(409);
 		expect(twin.body).toMatchObject({
 			error: "similar",
-			similar: [{ id: first.id, ref: `k${first.id}`, state: "current" }],
+			similar: [{ id: first.id, ref: `k${first.id}`, state: "current", version: first.version }],
 		});
 		// Negative: shares a word, not the subject.
 		expect(
@@ -485,6 +485,124 @@ describe("knowledge (#523)", () => {
 			(await call(owner, "PATCH", `/knowledge/${first.id}`, { version: old.version, text: "x" }))
 				.body.error,
 		).toBe("not-live");
+	});
+
+	it("the detail resolves its source (#7689): task, message (gone when deleted or not an agent's own), PR and file with the project's repo, URL as stored; the list names the replacement", async () => {
+		db.prepare("UPDATE projects SET repo = 'acme/app' WHERE project_id = 'p-1'").run();
+		// The topic and the message written straight: the source's read is what is under test.
+		const conv = "c-src-1";
+		db.prepare(
+			"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, 'p-1', 'Deploy R41', 'c-src-1', 'h')",
+		).run(conv, OWNER);
+		const msgId = Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id)
+					 VALUES (?, 'owner', 'qa', 'request', 'texto del mensaje que no va en la etiqueta', 'done', 'p-1', ?)`,
+				)
+				.run(OWNER, conv).lastInsertRowid,
+		);
+		const task = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, 'p-1', 'task', 'Optimizar el CI', 'doing', 'owner', 'owner')",
+				)
+				.run(OWNER).lastInsertRowid,
+		);
+		const make = async (title: string, source: Record<string, unknown>, projectId = "p-1") => {
+			const r = await call(owner, "POST", "/knowledge", {
+				...entry({ title }),
+				...(projectId ? { projectId } : { scope: "global" }),
+				source,
+				distinct: true,
+			});
+			expect(r.body).toMatchObject({ title });
+			return r.body.id as number;
+		};
+		const show = async (id: number, who: Who = owner) =>
+			(await call(who, "GET", `/knowledge/${id}`)).body.source;
+
+		expect(
+			await show(await make("Fuente tarea", { kind: "task", ref: String(task) })),
+		).toMatchObject({
+			kind: "task",
+			label: `#${task} Optimizar el CI`,
+			url: null,
+			gone: false,
+		});
+		const byMsg = await make("Fuente mensaje", { kind: "message", ref: String(msgId) });
+		const src = await show(byMsg);
+		expect(src).toMatchObject({
+			kind: "message",
+			label: "Mensaje tuyo en «Deploy R41»",
+			conversationId: conv,
+			gone: false,
+		});
+		expect(src.at).toBeTruthy();
+		expect(JSON.stringify(src)).not.toContain("texto del mensaje");
+		// An agent sees only a message of its own: another's is `gone`, the same as a deleted one.
+		expect(await show(byMsg, as("developer"))).toEqual({
+			...src,
+			label: null,
+			at: null,
+			conversationId: null,
+			gone: true,
+		});
+		expect((await show(byMsg, as("qa"))).gone).toBe(false);
+		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(msgId);
+		expect(await show(byMsg)).toMatchObject({ gone: true, label: null });
+
+		expect(await show(await make("Fuente PR", { kind: "pr", ref: "123" }))).toMatchObject({
+			label: "PR #123",
+			url: "https://github.com/acme/app/pull/123",
+		});
+		expect(
+			await show(await make("Fuente archivo", { kind: "file", ref: "docs/guía de uso.md" })),
+		).toMatchObject({
+			label: "docs/guía de uso.md",
+			url: "https://github.com/acme/app/blob/HEAD/docs/gu%C3%ADa%20de%20uso.md",
+		});
+		expect(
+			await show(await make("Fuente URL", { kind: "url", ref: "https://docs.github.com/es/rest" })),
+		).toMatchObject({ label: null, url: "https://docs.github.com/es/rest" });
+		// Without a repo (another project, or a global entry): the reference as text.
+		expect(await show(await make("PR sin repo", { kind: "pr", ref: "7" }, "p-2"))).toMatchObject({
+			label: "PR #7",
+			url: null,
+		});
+		expect(
+			await show(await make("Archivo global", { kind: "file", ref: "README.md" }, "")),
+		).toMatchObject({
+			label: "README.md",
+			url: null,
+		});
+		expect(await show(await make("Sin fuente", { kind: "none" }))).toMatchObject({
+			kind: "none",
+			ref: null,
+			label: null,
+			url: null,
+		});
+
+		// The list names the replacement of a superseded entry; the frame too.
+		const old = (await call(owner, "GET", `/knowledge/${byMsg}`)).body;
+		const next = await call(owner, "POST", "/knowledge", {
+			...entry({ title: "La fuente nueva" }),
+			projectId: "p-1",
+			supersedes: byMsg,
+			version: old.version,
+		});
+		expect(next.status).toBe(201);
+		const listed = (await call(owner, "GET", "/knowledge?projectId=p-1&state=superseded")).body;
+		expect(listed.entries).toMatchObject([
+			{
+				id: byMsg,
+				supersededBy: { id: next.body.id, ref: `k${next.body.id}`, title: "La fuente nueva" },
+			},
+		]);
+		const frame = frames
+			.filter((f) => (f as { knowledge?: { id: number } }).knowledge?.id === byMsg)
+			.at(-1) as { knowledge: { supersededBy: unknown } };
+		expect(frame.knowledge.supersededBy).toMatchObject({ title: "La fuente nueva" });
 	});
 
 	it("25.08: the person's purge removes the entry with its history, leaving one event without text; an agent cannot", async () => {
@@ -609,6 +727,10 @@ describe("knowledge (#523)", () => {
 			expect(p).toMatch(/idx_knowledge_project/);
 			expect(p).not.toMatch(/^SCAN k\b/m);
 		}
+		// The replacement's title (#7689): a LEFT JOIN by primary key, never a scan.
+		const page = listed.find((p) => /\bn\b/.test(p));
+		expect(page).toMatch(/SEARCH n USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+		expect(page).not.toMatch(/^SCAN n\b/m);
 		// The offer of [st-contexto] (every session that opens): the linked ones by
 		// idx_knowledge_task, the title's matches joined by primary key.
 		const t = Number(

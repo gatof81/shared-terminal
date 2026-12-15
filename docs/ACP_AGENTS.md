@@ -1553,13 +1553,23 @@ addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: 
   or a story reminds to register what was learned with the task as its source. PROTOCOL and
   `coordinar` say: search before repeating an investigation, register what was verified, point to
   what is already in the repo; it informs, never authorises.
+- **The source, resolved (#527, detail only).** `show()` reads each kind once by primary key,
+  filtered by owner and by the entry's project, never in the list. A task: `label` «#22 ‹title›». A
+  message: `label` «Mensaje de @x en «‹topic›»» (or «Mensaje tuyo»), `at` and `conversationId` — never
+  its text; deleted, or not the caller's (an agent: only a message to or from it), it is `gone` with no
+  label, the same answer either way. A PR or a file: `url` on the project's repo (`/pull/N`,
+  `/blob/HEAD/<path>` with each segment escaped); without a repo, or for a global entry, `url` null and
+  the reference as text. A URL: `url` as stored (https by the write's check); its domain is the UI's.
+  Titles are cut at 60 like the prompt's header. The list view's `supersededBy` is `{id, ref, title}`
+  (a LEFT JOIN by primary key with the owner; `title` null once purged), in frames too; a 409
+  `similar` candidate carries its `version` for `supersedes`.
 - **Frames.** `/ws/acp` `{type: "knowledge", knowledge}` (the list view) on every write, and
   `{type: "knowledge", purged: {id, projectId}}` on a purge.
 
 | Route | |
 | --- | --- |
 | `GET /api/acp/knowledge?projectId=&q=&scope=project\|global&author=&category=&state=&before=` | a page of 50, newest change first: `entries` (list view; with `q`, the title's match ranges), `total`, `filtered`, `authors`, `next`. The person names a project (its entries and the global ones) or none (global only); `state` = `live` (default: current and unverified) · `current` · `unverified` · `stale30` (live, unverified for 30 days or more) · `superseded` · `invalidated` · `all` |
-| `GET /api/acp/knowledge/:id` (`k12` or `12`) | the list view plus `text`, `source`, `linkedTasks`, `invalidReason`, `supersededBy {id, ref, title}`, `offerReason`, `history` |
+| `GET /api/acp/knowledge/:id` (`k12` or `12`) | the list view plus `text`, `source {kind, ref, label, url, gone, at, conversationId}` (below), `linkedTasks`, `invalidReason`, `offerReason`, `offered`, `history` |
 | `POST /api/acp/knowledge {title, text, category, source?, external?, distinct?, supersedes? + version}` | 201; the person adds `projectId` or `scope: "global"`; 409 `similar` |
 | `PATCH /api/acp/knowledge/:id {version, title?, text?, category?, source?}` | an edit (live entries only: 409 `not-live`) |
 | `POST /api/acp/knowledge/:id/verify {version}` / `…/invalidate {version, reason?}` | verify; invalidate (reason ≤ 300) |
