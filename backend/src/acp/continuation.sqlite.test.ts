@@ -7,8 +7,11 @@
  * and the reads by index. Nothing here delivers (that is #521).
  */
 
+import { mkdtempSync } from "node:fs";
 import type http from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,6 +60,11 @@ const tokens: Record<string, string> = {};
 
 beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+	// This file's own claim pause (#513), never another run's /tmp.
+	vi.stubEnv(
+		"ST_CLAIM_PAUSE_FILE",
+		path.join(mkdtempSync(path.join(tmpdir(), "cont-pause-")), "pause.json"),
+	);
 	testDb = await openTestDb();
 	db = testDb.db;
 	db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'owner', 'x')").run(OWNER);
@@ -258,6 +266,25 @@ describe("«actionable for @x» (#520, spec v2 §1.2)", () => {
 });
 
 describe("reading it (#520): /agents, st task next, the task's reason, the mode", () => {
+	it("claimPause on /agents: only `until` while a deploy's pause holds, null otherwise (#526 §6.1)", async () => {
+		const { pauseClaims, resumeClaims } = await import("./claimPause.js");
+		const pauses = async () =>
+			((await call(OWNER, "GET", "/agents")).body as Array<{ claimPause: unknown }>).map(
+				(a) => a.claimPause,
+			);
+		expect(new Set(await pauses())).toEqual(new Set([null]));
+		const p = pauseClaims("u-admin");
+		try {
+			for (const got of await pauses()) expect(got).toEqual({ until: p.until });
+			// The agent's own view says it too (its project's agents, whole).
+			const mine = (await call("dev", "GET", "/agents")).body as Array<Record<string, unknown>>;
+			expect(mine.find((a) => a.name === "dev")?.claimPause).toEqual({ until: p.until });
+		} finally {
+			resumeClaims();
+		}
+		expect(new Set(await pauses())).toEqual(new Set([null]));
+	});
+
 	it("readyTasks counts WITHOUT the mode; next is by priority, then age; «Ahora»'s reason adds busy and the mode", async () => {
 		const root = task("Raíz", { type: "epic", assignee: null });
 		approve(root);

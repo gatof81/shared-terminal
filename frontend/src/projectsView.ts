@@ -398,7 +398,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 		place(mainSlot, savedPage(r.projectId));
 	} else if (page === "knowledge") {
 		suspendTopic();
-		place(mainSlot, knowledgePage(r.projectId));
+		place(mainSlot, knowledgePage(r.projectId, r.knowledgeId, r.knowledge));
 	} else {
 		suspendTopic();
 		place(mainSlot, homeEl);
