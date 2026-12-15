@@ -1908,6 +1908,25 @@ const KNOWLEDGE_DDL = [
 		INSERT INTO knowledge_fts (rowid, title, text) VALUES (NEW.id, NEW.title, NEW.text);
 	END`,
 	"INSERT INTO knowledge_fts (knowledge_fts) VALUES ('rebuild')",
+	// What [st-contexto] offered with each message (#524, 25.07): ids only, so a
+	// purged entry stays counted («Entrada purgada») without its text.
+	`CREATE TABLE IF NOT EXISTS knowledge_offers (
+		owner_user_id TEXT NOT NULL,
+		message_id    INTEGER NOT NULL,
+		knowledge_id  INTEGER NOT NULL,
+		agent         TEXT NOT NULL,
+		task_id       INTEGER,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		PRIMARY KEY (owner_user_id, message_id, knowledge_id)
+	) WITHOUT ROWID`,
+	// An entry's «Ofrecida» (count and last), by the entry.
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_offers_entry ON knowledge_offers(owner_user_id, knowledge_id, created_at)",
+	// They go with their message (a definitive deletion, #13).
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_offers_message_delete AFTER DELETE ON agent_messages
+	WHEN OLD.context_sent = 1
+	BEGIN
+		DELETE FROM knowledge_offers WHERE owner_user_id = OLD.owner_user_id AND message_id = OLD.id;
+	END`,
 ];
 
 /**

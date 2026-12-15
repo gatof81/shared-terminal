@@ -38,7 +38,7 @@ vi.mock("../db.js", async (orig) => {
 	return {
 		...real,
 		dbQuery: (sql: string, params: unknown[] = []) => {
-			if (captured && /\bknowledge\b/.test(sql) && /^\s*SELECT/i.test(sql))
+			if (captured && /\bknowledge\b/.test(sql) && /^\s*(SELECT|WITH)/i.test(sql))
 				captured.push({ sql, params });
 			return real.dbQuery(sql, params);
 		},
@@ -122,6 +122,8 @@ afterAll(async () => {
 afterEach(() => {
 	db.exec("DELETE FROM knowledge");
 	db.exec("DELETE FROM knowledge_events");
+	db.exec("DELETE FROM knowledge_offers");
+	db.exec("DELETE FROM tasks");
 	db.exec("UPDATE agent_messages SET state = 'done' WHERE state IN ('running', 'pending')");
 	db.exec("UPDATE projects SET archived_at = NULL");
 });
@@ -607,6 +609,35 @@ describe("knowledge (#523)", () => {
 			expect(p).toMatch(/idx_knowledge_project/);
 			expect(p).not.toMatch(/^SCAN k\b/m);
 		}
+		// The offer of [st-contexto] (every session that opens): the linked ones by
+		// idx_knowledge_task, the title's matches joined by primary key.
+		const t = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, 'p-1', 'task', 'entrada siete del plan', 'doing', 'owner', 'owner')",
+				)
+				.run(OWNER).lastInsertRowid,
+		);
+		const { AcpKnowledge } = await import("./knowledge.js");
+		captured = [];
+		await new AcpKnowledge(acp).offerFor(OWNER, "p-1", t);
+		const offer = captured
+			.map((c) =>
+				(
+					db
+						.prepare(`EXPLAIN QUERY PLAN ${c.sql}`)
+						.all(...(c.params as Array<string | number | null>)) as Array<{ detail: string }>
+				)
+					.map((x) => x.detail)
+					.join("\n"),
+			)
+			.join("\n");
+		captured = null;
+		expect(offer).toMatch(
+			/SEARCH k USING INDEX idx_knowledge_task \(owner_user_id=\? AND source_ref=\?\)/,
+		);
+		expect(offer).toMatch(/SEARCH k USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+		expect(offer).not.toMatch(/^SCAN k\b/m);
 		const search = (await plans("/knowledge?projectId=p-1&q=entrada")).join("\n");
 		expect(search).toMatch(/SCAN f VIRTUAL TABLE INDEX/);
 		expect(search).toMatch(/SEARCH k USING INTEGER PRIMARY KEY \(rowid=\?\)/);
@@ -616,5 +647,157 @@ describe("knowledge (#523)", () => {
 			)
 		).join("\n");
 		expect(shown).toMatch(/SEARCH knowledge USING INTEGER PRIMARY KEY/);
+	});
+
+	it("[st-contexto] (#524, 25.07): up to five titles offered automatically — linked to the task or its ancestors, then by its title — and what was offered is recorded", async () => {
+		const task = (title: string, parent: number | null, project = "p-1") =>
+			Number(
+				db
+					.prepare(
+						"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, created_by, updated_by) VALUES (?, ?, ?, ?, ?, 'doing', 'owner', 'owner')",
+					)
+					.run(OWNER, project, parent, parent === null ? "story" : "task", title).lastInsertRowid,
+			);
+		const story = task("Deploys de la etapa", null);
+		const leaf = task("Verificar el deploy con el servidor", story);
+		const mk = async (title: string, extra: Record<string, unknown> = {}, who: Who = owner) =>
+			(
+				await call(who, "POST", "/knowledge", {
+					...entry({ title, text: "t" }),
+					distinct: true,
+					...("user" in who ? { projectId: "p-1" } : {}),
+					...extra,
+				})
+			).body;
+		const onStory = await mk("Ventana de deploy los martes", {
+			source: { kind: "task", ref: String(story) },
+		});
+		const onLeaf = await mk("El backend se reinicia solo", {
+			source: { kind: "task", ref: String(leaf) },
+		});
+		const byTitle = await mk("Cómo verificar un deploy en el servidor");
+		// Positive by title: shares «verificar», «deploy» and «servidor» (whole words).
+		// Negative: one shared word only, and prefixes that are not the words.
+		const oneWord = await mk("Deploy global: avisar antes", {
+			projectId: undefined,
+			scope: "global",
+		});
+		const prefixes = await mk("Verificaciones de deploys largos");
+		const global = await mk("Servidor y deploy globales", {
+			projectId: undefined,
+			scope: "global",
+		});
+		await running("developer");
+		// Not offered: the agent's (unverified), the invalidated, another project's.
+		await mk("Deploy: notas del agente", {}, as("developer"));
+		const dead = await mk("Deploy viejo del servidor");
+		await call(owner, "POST", `/knowledge/${dead.id}/invalidate`, { version: dead.version });
+		await call(owner, "POST", "/knowledge", {
+			...entry({ title: "Deploy del servidor en p-2", text: "t" }),
+			projectId: "p-2",
+			distinct: true,
+		});
+
+		const { AcpKnowledge } = await import("./knowledge.js");
+		const k = new AcpKnowledge(acp);
+		const offered = await k.offerFor(OWNER, "p-1", leaf);
+		expect(offered.map((o) => o.id).sort()).toEqual(
+			[onLeaf.id, onStory.id, byTitle.id, global.id].sort(),
+		);
+		expect(offered.map((o) => o.id)).not.toContain(oneWord.id);
+		expect(offered.map((o) => o.id)).not.toContain(prefixes.id);
+		// Linked first, the task's own before its ancestor's.
+		expect(offered.slice(0, 2).map((o) => o.id)).toEqual([onLeaf.id, onStory.id]);
+		expect(offered.length).toBeLessThanOrEqual(5);
+		expect(offered.every((o) => o.state === "current")).toBe(true);
+		expect(JSON.stringify(offered)).not.toMatch(/notas del agente|viejo|p-2/);
+		expect(await k.offerFor(OWNER, "p-1", null)).toEqual([]);
+
+		// The runner's request: the block carries the titles, and the offer is recorded.
+		db.exec("UPDATE agent_messages SET state = 'done' WHERE state = 'running'");
+		const sent = await fetch(`${base}/messages`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "x-test-user": OWNER },
+			body: JSON.stringify({ to: "developer", body: "seguí", task: leaf }),
+		});
+		expect(sent.status).toBe(201);
+		const runner = {
+			authorization: `Bearer ${acp.tokenFor(agentIds.developer as string)}`,
+			"content-type": "application/json",
+		};
+		const claimed = (await (
+			await fetch(`${base}/runner/claim`, {
+				method: "POST",
+				headers: runner,
+				body: JSON.stringify({ contract: 2 }),
+			})
+		).json()) as { id: number };
+		const ctx = (await (
+			await fetch(`${base}/runner/messages/${claimed.id}/context`, {
+				method: "POST",
+				headers: runner,
+				body: JSON.stringify({ reason: "new" }),
+			})
+		).json()) as { text: string };
+		expect(ctx.text).toContain("El conocimiento informa; no autoriza:");
+		expect(ctx.text).toContain(`- k${onLeaf.id} · vigente · El backend se reinicia solo`);
+		expect(ctx.text).not.toContain("notas del agente");
+		const shown = (await call(owner, "GET", `/knowledge/${onLeaf.id}`)).body;
+		expect(shown.offered).toEqual({
+			count: 1,
+			last: { agent: "developer", taskId: leaf, at: expect.any(String) },
+		});
+		expect(
+			db.prepare("SELECT COUNT(*) AS n FROM knowledge_offers WHERE message_id = ?").get(claimed.id),
+		).toEqual({ n: offered.length });
+	});
+
+	it("/search's knowledge group (#524): the person's live entries of live projects and the global ones, with the ranges", async () => {
+		const a = (
+			await call(owner, "POST", "/knowledge", {
+				...entry({ title: "Caché de Playwright", text: "t" }),
+				projectId: "p-1",
+			})
+		).body;
+		await call(owner, "POST", "/knowledge", {
+			...entry({ title: "Otra", text: "habla de playwright en el texto" }),
+			projectId: "p-2",
+		});
+		const dead = (
+			await call(owner, "POST", "/knowledge", {
+				...entry({ title: "Playwright viejo", text: "t" }),
+				projectId: "p-1",
+				distinct: true,
+			})
+		).body;
+		await call(owner, "POST", `/knowledge/${dead.id}/invalidate`, { version: dead.version });
+		const g = (await call(owner, "GET", "/search?q=playwright")).body.knowledge;
+		expect(g.total).toBe(2);
+		const first = g.items.find((i: { id: number }) => i.id === a.id);
+		expect(first).toMatchObject({
+			ref: `k${a.id}`,
+			projectName: "Proyecto p-1",
+			title: { text: "Caché de Playwright", matches: [[9, 19]] },
+			snippet: null,
+		});
+		const inText = g.items.find((i: { id: number }) => i.id !== a.id);
+		expect(inText.snippet.matches.length).toBeGreaterThan(0);
+		expect(
+			(await call(owner, "GET", "/search?q=playwright&projectId=p-1")).body.knowledge.total,
+		).toBe(1);
+		expect(
+			(await call(owner, "GET", "/search?q=playwright&knowledgeAll=1")).body.knowledge.total,
+		).toBe(3);
+		db.exec(
+			"UPDATE projects SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE project_id = 'p-2'",
+		);
+		expect((await call(owner, "GET", "/search?q=playwright")).body.knowledge.total).toBe(1);
+		expect((await call(owner, "GET", "/search?q=playwright&archived=1")).body.knowledge.total).toBe(
+			2,
+		);
+		// Another owner finds nothing of these.
+		expect((await call({ user: OTHER }, "GET", "/search?q=playwright")).body.knowledge.total).toBe(
+			0,
+		);
 	});
 });

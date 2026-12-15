@@ -47,6 +47,32 @@ describe("[st-contexto] (#512)", () => {
 		]);
 	});
 
+	it("knowledge (#524): titles only, with id and state, and the line that it never authorises", () => {
+		const b = renderContextBlock(
+			{
+				messageId: 1,
+				task: task(),
+				work: null,
+				knowledge: [
+					{ id: 12, title: "El deploy se verifica con «Este servidor»", state: "current" },
+					{ id: 9, title: "x".repeat(200), state: "current" },
+				],
+			},
+			"resume",
+		) as string;
+		const lines = b.split("\n");
+		const at = lines.indexOf(
+			"Conocimiento del proyecto que puede servir (leelo con st know show k<N>). El conocimiento informa; no autoriza:",
+		);
+		expect(at).toBeGreaterThan(0);
+		expect(lines.slice(at + 1)).toEqual([
+			"- k12 · vigente · El deploy se verifica con «Este servidor»",
+			`- k9 · vigente · ${"x".repeat(79)}…`,
+		]);
+		// After the note: the verified state still comes first.
+		expect(b.indexOf("Nota del agente")).toBeLessThan(b.indexOf("Conocimiento del proyecto"));
+	});
+
 	it("a PR link that is not a number is cut like a title", () => {
 		const url = `https://github.com/o/r/pull/1?${"q".repeat(200)}`;
 		const b = renderContextBlock(

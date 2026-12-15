@@ -40,13 +40,20 @@
 
 import { dbQuery } from "../db.js";
 import type { AcpAgents } from "./agents.js";
+import { type KnowledgeRow, knowledgeListView } from "./knowledge.js";
 
 export const QUERY_MIN = 2;
 export const QUERY_MAX = 200;
-export const GROUPS = ["topics", "tasks", "messages", "files"] as const;
+export const GROUPS = ["topics", "tasks", "knowledge", "messages", "files"] as const;
 export type Group = (typeof GROUPS)[number];
 /** The first answer's page per group (search.md §1: 3, or 5 for messages). */
-export const FIRST_PAGE: Record<Group, number> = { topics: 3, tasks: 3, messages: 5, files: 3 };
+export const FIRST_PAGE: Record<Group, number> = {
+	topics: 3,
+	tasks: 3,
+	knowledge: 3,
+	messages: 5,
+	files: 3,
+};
 /** A "Ver N más" page, at most. */
 export const MORE_PAGE_MAX = 50;
 /** Messages are counted up to this (each one counted is a match read). */
@@ -249,6 +256,8 @@ interface SavedRow {
 export interface SearchScope {
 	projectId?: string;
 	archived: boolean;
+	/** Knowledge: also superseded and invalidated entries (ux-detalle §3's checkbox). */
+	knowledgeAll?: boolean;
 }
 export type GroupPage<T> = {
 	items: T[];
@@ -282,6 +291,24 @@ function taskView(t: TaskRow, s: Snippet) {
 		blocked: Boolean(t.blocked),
 		updatedAt: t.updated_at,
 		archived: t.project_archived_at !== null,
+	};
+}
+
+type KnowledgeHitRow = KnowledgeRow & {
+	project_name: string | null;
+	project_archived_at: string | null;
+	text_snippet: string | null;
+};
+
+function knowledgeHitView(k: KnowledgeHitRow, terms: string[]) {
+	const title = { text: k.title, matches: foldedMatches(k.title, terms) ?? [] };
+	return {
+		...knowledgeListView(k),
+		projectName: k.project_name,
+		/** The title with its matches; `snippet`: the text's, when the words are not in the title. */
+		title,
+		snippet: title.matches.length ? null : snippetOf(k.text_snippet ?? ""),
+		archived: k.project_archived_at !== null,
 	};
 }
 
@@ -375,13 +402,14 @@ export class AcpSearch {
 	async searchAll(owner: string, text: string, scope: SearchScope) {
 		await this.checkScope(owner, scope);
 		const terms = termsOrThrow(text);
-		const [topics, tasks, messages, files] = await Promise.all([
+		const [topics, tasks, knowledge, messages, files] = await Promise.all([
 			this.topics(owner, terms, scope, 0, FIRST_PAGE.topics),
 			this.tasks(owner, terms, scope, 0, FIRST_PAGE.tasks),
+			this.knowledge(owner, text, terms, scope, 0, FIRST_PAGE.knowledge),
 			this.messages(owner, text, scope, null, FIRST_PAGE.messages),
 			this.files(owner, terms, scope, 0, FIRST_PAGE.files),
 		]);
-		return { topics, tasks, messages, files };
+		return { topics, tasks, knowledge, messages, files };
 	}
 
 	/**
@@ -406,6 +434,8 @@ export class AcpSearch {
 				return this.topics(owner, terms, scope, n, limit);
 			case "tasks":
 				return this.tasks(owner, terms, scope, n, limit);
+			case "knowledge":
+				return this.knowledge(owner, text, terms, scope, n, limit);
 			case "files":
 				return this.files(owner, terms, scope, n, limit);
 			case "messages":
@@ -491,6 +521,49 @@ export class AcpSearch {
 		);
 		// "#131 Desplegar…": the id is part of what matches and of what is shown.
 		return pageOf(r.results, (t) => `#${t.id} ${t.title}`, terms, offset, limit, taskView);
+	}
+
+	/**
+	 * Knowledge (#524, ux-detalle §3): by v57's FTS index over title and text,
+	 * each match joined to its entry by primary key where owner, project and
+	 * state are checked. A project chosen: its entries and the global ones.
+	 * Live entries of live projects (and global ones); `archived` adds an
+	 * archived project's, `knowledgeAll` the superseded and invalidated.
+	 */
+	private async knowledge(
+		owner: string,
+		text: string,
+		terms: string[],
+		scope: SearchScope,
+		offset: number,
+		limit: number,
+	): Promise<GroupPage<ReturnType<typeof knowledgeHitView>>> {
+		const match = ftsQuery(text);
+		if (match === null) throw new SearchError(400, "invalid-query");
+		const where = ["k.owner_user_id = ?"];
+		const params: unknown[] = [owner];
+		if (scope.projectId !== undefined) {
+			where.push("(k.project_id = ? OR k.project_id IS NULL)");
+			params.push(scope.projectId);
+		}
+		if (!scope.archived) where.push("(k.project_id IS NULL OR p.archived_at IS NULL)");
+		if (!scope.knowledgeAll) where.push("k.state IN ('current', 'unverified')");
+		const from = `knowledge_fts f CROSS JOIN knowledge k ON k.id = f.rowid
+			LEFT JOIN projects p ON p.project_id = k.project_id
+			WHERE knowledge_fts MATCH ? AND ${where.join(" AND ")}`;
+		const [page, count] = await Promise.all([
+			dbQuery<KnowledgeHitRow>(
+				`SELECT k.*, p.name AS project_name, p.archived_at AS project_archived_at,
+					snippet(knowledge_fts, 1, char(57344), char(57345), '…', 24) AS text_snippet
+				 FROM ${from} ORDER BY k.updated_at DESC, k.id DESC LIMIT ? OFFSET ?`,
+				[match, ...params, limit, offset],
+			),
+			dbQuery<{ n: number }>(`SELECT COUNT(*) AS n FROM ${from}`, [match, ...params]),
+		]);
+		const total = Number(count.results[0]?.n ?? 0);
+		const items = page.results.map((k) => knowledgeHitView(k, terms));
+		const end = offset + items.length;
+		return { items, total, next: end < total ? String(end) : null };
 	}
 
 	private async files(
