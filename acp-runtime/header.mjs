@@ -41,7 +41,13 @@ export function marker(msg, cwdOf, now = new Date()) {
 				? ""
 				: " · mensaje directo";
 	// The task the message runs for: what a send from this turn inherits.
-	const task = msg.task ? ` · tarea #${msg.task.id} «${short(msg.task.title)}»` : "";
+	// A task already in review or done: said, never refused — the request may
+	// have been made stale by the task's progress (#516). Its real state: st status.
+	const late =
+		msg.task && (msg.task.status === "review" || msg.task.status === "done")
+			? ` (ojo: #${msg.task.id} está en ${msg.task.status}${msg.task.since ? ` desde ${sinceText(msg.task.since, now)}` : ""}; mirá si este pedido sigue vigente)`
+			: "";
+	const task = msg.task ? ` · tarea #${msg.task.id} «${short(msg.task.title)}»${late}` : "";
 	const ctx = msg.context
 		? ` · trabajo «${msg.context}» · rama ${msg.work?.branch ?? `work/${msg.context}`} · directorio ${cwdOf(msg.context)}${msg.work ? ` · puertos ${msg.work.portBase}–${msg.work.portBase + 99}` : ""}`
 		: "";

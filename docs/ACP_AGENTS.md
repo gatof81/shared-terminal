@@ -364,7 +364,9 @@ isolation.
 what its siblings run is in the backend, and reaches it two ways, both read-only:
 
 - **The prompt's header** (`acp-runtime/header.mjs`, from the claim's answer): the message's task,
-  `· tarea #T «título»` (`task: {id, title} | null`), and the agent's other messages running at that
+  `· tarea #T «título»` (`task: {id, title, status, since} | null`) — warned, never refused, when it is
+  already in review or done: `(ojo: #T está en review desde …; mirá si este pedido sigue vigente)`,
+  `since` from its last status event or `done_at` (#516) —, and the agent's other messages running at that
   moment, `· también corren: #N tarea #T en el trabajo W (desde 22:25 UTC); #M en la conversación «X» …`
   (`alsoRunning: [{id, taskId, work, conversation: {id, title} | null, since}]`, at most
   `max_concurrency − 1`). One read by `idx_agent_messages_running` with the topics' titles by primary
@@ -920,6 +922,20 @@ requests in no task — but counts every request under the root, task requests i
 that spent its rounds inside tasks has none left outside them. That check is a read before the
 INSERT, not in it. Depth (`ACP_MAX_DEPTH`) applies to both. Creating tasks spends nothing; replies
 and the person's messages count nothing.
+
+**One task, one work at a time per agent (#516, spec v2 §2.2).** An agent's request of task T to work W
+is refused — 409 `task-running-elsewhere` (`task`, `messageId`, `work`, `state`, `since`, and a
+`message`: «la tarea #T ya corre / está en cola en el trabajo X (mensaje #M, desde …); mandalo ahí o
+usá una tarea hija») — while the same recipient has T `pending` or `running` in **another** work.
+Checked in the INSERT (by `idx_agent_messages_task_active`), so two concurrent sends to two works
+cannot both land; nothing is written or spent. Outside the rule: the person and Shared Terminal
+(deliveries, recovery reports), replies, sends to the main checkout (conversations), other recipients
+(the reviewer), and the same work (a correction). There is no override: intended parallel work goes in
+child tasks, one per work. A work is not linked to the task by sending (§4c links stay manual).
+Simulated on @developer's 2918 messages (2026-11-19 → 12-14): 21 refusals, one in 5.5 (#6531, the #373
+duplicate); the other 20 were the deliberate parallel of the UX releases (12-02 → 12-06), today child
+tasks. PROTOCOL and the `coordinar` skill ask for one task per request (a request covering several is
+tagged with their story, or split).
 
 ### Derived state (the board's reading contract, #794 third comment)
 

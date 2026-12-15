@@ -39,6 +39,7 @@ import {
 	type MessageRow,
 	ofAgentLife,
 	sessionKey,
+	TaskRunningElsewhereError,
 	WorkNotActiveError,
 } from "../acp/agents.js";
 import {
@@ -262,7 +263,7 @@ export function buildAcpRouter(
 				? await acp.projectContext(agent.owner_user_id, msg.project_id).catch(() => null)
 				: null,
 			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
-			task: msg.task_id === null ? null : await acp.taskTitle(agent.owner_user_id, msg.task_id),
+			task: msg.task_id === null ? null : await acp.taskHeader(agent.owner_user_id, msg.task_id),
 			alsoRunning: running.others,
 			sharedCheckout: running.sharedCheckout,
 			// The person's attachments (only the person's posts carry them: an agent
@@ -654,7 +655,8 @@ export function buildAcpRouter(
 						if (
 							err instanceof ClientIdConflictError ||
 							err instanceof BudgetError ||
-							err instanceof ConversationArchivedError
+							err instanceof ConversationArchivedError ||
+							err instanceof TaskRunningElsewhereError
 						)
 							return err;
 						throw err;
@@ -665,6 +667,18 @@ export function buildAcpRouter(
 					return void res.status(409).json({ error: "conversation-archived" });
 				if (r instanceof ClientIdConflictError)
 					return void res.status(409).json({ error: "client-id-reused", id: r.existingId });
+				if (r instanceof TaskRunningElsewhereError) {
+					const since = `${r.since.slice(0, 16).replace("T", " ")} UTC`;
+					return void res.status(409).json({
+						error: "task-running-elsewhere",
+						task: r.taskId,
+						messageId: r.messageId,
+						work: r.work,
+						state: r.state,
+						since: r.since,
+						message: `no se envió: la tarea #${r.taskId} ya ${r.state === "running" ? "corre" : "está en cola"} en el trabajo ${r.work} (mensaje #${r.messageId}, desde ${since}); mandalo ahí (--work ${r.work}) o usá una tarea hija`,
+					});
+				}
 				if (r instanceof BudgetError) {
 					await tasks.budgetExhausted(owner, from, r);
 					return void res.status(409).json({

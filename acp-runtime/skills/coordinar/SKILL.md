@@ -67,6 +67,8 @@ El responsable de una historia o épica **la coordina dentro de su subárbol**: 
 - Pedí con `st send @agente --task <id> "…"`: el pedido y su respuesta quedan asociados a la tarea (y cuentan contra su presupuesto). En el pedido: qué se espera, el criterio de terminado y lo que ya descartaste.
 - **El pedido empieza con una línea para la persona**: en lenguaje llano, qué pedís y para qué, sin comandos, rutas ni ids (salvo el número de PR o de tarea). El detalle técnico va después; el chat muestra ese primer párrafo y pliega el resto. Lo mismo vale para avisos y respuestas.
 - Si hay **código en paralelo**, cada uno en su trabajo: `st work new @agente <id>` y después `st send @agente --work <id> --task <tarea> "…"`. Dos ejecuciones nunca editan el mismo checkout.
+- **Una tarea por pedido.** Un pedido que cubre varias tareas se etiqueta con la historia que las contiene o se parte en uno por tarea.
+- **Una tarea, un trabajo a la vez por agente.** Si el agente ya tiene esa tarea en curso o en cola en otro trabajo suyo, el envío se rechaza (`task-running-elsewhere`, con el trabajo y el mensaje): mandalo a ese trabajo o, si el paralelo es a propósito (backend y frontend a la vez), creá tareas hijas y mandá cada una a su trabajo.
 - **Pedido o aviso.** Un pedido (`st send`) es para cuando necesitás el resultado: su respuesta te despierta. Decisiones, confirmaciones y avisos que no necesitan respuesta van con `st send @agente --notice "…"`: el destinatario lo trabaja igual y su resultado queda en el mensaje (`st get <id>`), pero no te despierta ningún acuse. Si falla o queda incierto, igual te llega el aviso. Cuenta presupuesto como un pedido.
 - No esperes la respuesta: terminá tu turno. Te llega como un mensaje nuevo.
 

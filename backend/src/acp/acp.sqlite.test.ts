@@ -2560,6 +2560,8 @@ describe("ACP sessions by key: parallel conversations (4.5)", () => {
 		expect(claims.find((c) => c.id === w.id)?.task).toEqual({
 			id: task,
 			title: "Estado entre sesiones",
+			status: "doing",
+			since: null,
 		});
 		expect(claims.find((c) => c.id === x.id)?.task).toBeNull();
 		const me = (await call(as("par"), "GET", "/agents")).body.find(
@@ -3539,16 +3541,24 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			const task = Number(
 				db
 					.prepare(
-						"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, ?, 'task', 'T', 'doing', 'owner', 'owner')",
+						"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, ?, 'task', 'T', 'review', 'owner', 'owner')",
 					)
 					.run(OWNER, PD).lastInsertRowid,
 			);
+			db.prepare(
+				"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at) VALUES (?, ?, 'owner', 'status', '{}', '2026-01-03T00:00:00.000Z')",
+			).run(OWNER, task);
 			try {
 				const msg = { id: ids[0], context: null } as import("./agents.js").MessageRow;
 				let others: unknown[] = [];
 				const plans = await plansOf(async () => {
 					others = (await acp.othersRunning(ana, msg)).others;
-					expect(await acp.taskTitle(OWNER, task)).toEqual({ id: task, title: "T" });
+					expect(await acp.taskHeader(OWNER, task)).toEqual({
+						id: task,
+						title: "T",
+						status: "review",
+						since: "2026-01-03T00:00:00.000Z",
+					});
 				});
 				expect(others).toHaveLength(2);
 				expectBounded(plans);
@@ -3558,8 +3568,10 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 				);
 				expect(lines).toMatch(/SEARCH c USING INDEX \w+ \(id=\?\) LEFT-JOIN/);
 				expect(lines).toMatch(/SEARCH tasks USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+				expect(lines).toMatch(/idx_task_events_task \(owner_user_id=\? AND task_id=\?\)/);
 			} finally {
 				db.prepare("DELETE FROM agent_messages WHERE id IN (?, ?, ?)").run(...ids);
+				db.prepare("DELETE FROM task_events WHERE task_id = ?").run(task);
 				db.prepare("DELETE FROM tasks WHERE id = ?").run(task);
 			}
 		});
@@ -8250,5 +8262,126 @@ describe("contract: what the frontend's types declare is what the routes answer 
 				r.body[group].items.length,
 				`search.${group} found nothing to compare`,
 			).toBeGreaterThan(0);
+	});
+});
+
+describe("one task, one work at a time per agent (#516)", () => {
+	const PX = "p-excl";
+	const [W1, W2, RW] = ["excl-uno", "excl-dos", "rev-uno"];
+	let task = 0;
+	const ids: Record<string, string> = {};
+	const send = (to: string, work: string | null, extra: Record<string, unknown> = {}) =>
+		call(as("jefe"), "POST", "/messages", {
+			to,
+			body: "x",
+			...(work ? { work } : {}),
+			task,
+			...extra,
+		});
+	const clear = () =>
+		db
+			.prepare("DELETE FROM agent_messages WHERE to_id IN ('excl', 'rev') AND task_id = ?")
+			.run(task);
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Excl', 'c-excl', 'h')",
+		).run(PX, OWNER);
+		for (const [i, name] of ["jefe", "excl", "rev"].entries()) {
+			const sid = `cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcd0${i}`;
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${name}`);
+			const a = await acp.create(sid, OWNER, name, { projectId: PX });
+			tokens[name] = acp.tokenFor(a.agent_id);
+			ids[name] = a.agent_id;
+		}
+		for (const [w, agent, port] of [
+			[W1, "excl", 20000],
+			[W2, "excl", 20100],
+			[RW, "rev", 20000],
+		] as const)
+			db.prepare(
+				"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, ?, ?, ?, ?, ?, 'active', 'owner')",
+			).run(OWNER, w, ids[agent], PX, `work/${w}`, port);
+		task = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, status, assignee, reviewer, created_by, updated_by) VALUES (?, ?, 'task', 'Una', 'doing', 'excl', 'rev', 'owner', 'owner')",
+				)
+				.run(OWNER, PX).lastInsertRowid,
+		);
+	});
+
+	it("#6524 + #6531 again: 201, then 409 naming the message, its work and since when; the same work, a conversation, the reviewer and the person go through", async () => {
+		await inRun("jefe", async () => {
+			const first = await send("excl", W1);
+			expect(first.status).toBe(201);
+			const second = await send("excl", W2);
+			expect(second.status).toBe(409);
+			expect(second.body).toMatchObject({
+				error: "task-running-elsewhere",
+				task,
+				messageId: first.body.id,
+				work: W1,
+				state: "pending",
+				since: first.body.created_at,
+			});
+			expect(second.body.message).toMatch(
+				new RegExp(
+					`ya está en cola en el trabajo ${W1} \\(mensaje #${first.body.id}, desde .+ UTC\\); mandalo ahí`,
+				),
+			);
+			// Nothing written, nothing spent.
+			expect(
+				db
+					.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE to_id = 'excl' AND context = ?")
+					.get(W2),
+			).toEqual({ n: 0 });
+			expect((await send("excl", W1)).status).toBe(201);
+			expect((await send("excl", null)).status).toBe(201);
+			expect((await send("rev", RW)).status).toBe(201);
+		});
+		const person = await call(owner, "POST", "/messages", {
+			to: "excl",
+			body: "x",
+			work: W2,
+			task,
+		});
+		expect(person.status).toBe(201);
+		clear();
+	});
+
+	it("two sends at once to two works: exactly one is written", async () => {
+		await inRun("jefe", async () => {
+			const both = await Promise.all([send("excl", W1), send("excl", W2)]);
+			expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+		});
+		expect(
+			db
+				.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE to_id = 'excl' AND task_id = ?")
+				.get(task),
+		).toEqual({ n: 1 });
+		clear();
+	});
+
+	it("once it ended, the task goes to another work; the rule reads by idx_agent_messages_task_active", async () => {
+		await inRun("jefe", async () => {
+			const first = await send("excl", W1);
+			db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(first.body.id);
+			expect((await send("excl", W2)).status).toBe(201);
+		});
+		clear();
+		const plan = (
+			db
+				.prepare(
+					`EXPLAIN QUERY PLAN SELECT 1 FROM agent_messages o WHERE o.owner_user_id = ? AND o.task_id = ?
+					 AND o.state IN ('pending', 'running') AND o.to_id = ? AND o.context IS NOT NULL AND o.context <> ?`,
+				)
+				.all(OWNER, task, "excl", W1) as Array<{ detail: string }>
+		).map((r) => r.detail);
+		expect(plan.join("\n")).toMatch(
+			/idx_agent_messages_task_active \(owner_user_id=\? AND task_id=\?\)/,
+		);
 	});
 });

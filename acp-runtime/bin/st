@@ -112,6 +112,7 @@ const REASONS = {
 	"bad-upload": "no se pudo leer el archivo enviado",
 	"content-missing": "el contenido de ese compartido no está en el almacén",
 	"rate-limited": "demasiados pedidos seguidos: esperá un minuto",
+	"task-running-elsewhere": "esa tarea ya corre o está en cola en otro trabajo del destinatario: mandalo ahí o usá una tarea hija",
 	"task-budget": "la tarea usó su presupuesto de pedidos entre agentes: no se envió nada; informá el estado y esperá a la persona",
 	"no-repo": "el proyecto no tiene un repo de GitHub configurado (lo fija la persona en Ajustes)",
 	"too-many-waits": "ya tenés el máximo de esperas abiertas: cancelá alguna (st wait cancel <id>)",
@@ -145,7 +146,7 @@ function fail(res, text) {
 			.map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
 			.join("; ");
 		// A refusal that already says why and what to do instead (#335): one line, as is.
-		if (error === "access-unavailable" && typeof detail.message === "string") console.error(`st: ${detail.message}`);
+		if ((error === "access-unavailable" || error === "task-running-elsewhere") && typeof detail.message === "string") console.error(`st: ${detail.message}`);
 		// Done with a dependency still open (#396): which ones, and the two ways out.
 		else if (error === "open-dependencies" && Array.isArray(detail.dependencies)) {
 			const ids = detail.dependencies.map((d) => `#${d.id}`);
