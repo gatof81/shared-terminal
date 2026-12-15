@@ -560,6 +560,7 @@ async function main() {
 		JSON.stringify(held.body),
 	);
 	await execIn(sids[DEV], ["sh", "-c", `pkill -fx '${foreign}'; true`]);
+	await waitFor("the outside process gone", async () => (await execOut(sids[DEV], `pgrep -fx '${foreign}'`)).code === 1, 15_000);
 	const heldSession = await api("POST", `/api/acp/works/${S1}/clean`);
 	check(
 		"…once it is gone, only the agent's session remains: session-closing (or already cleaned)",
