@@ -2378,7 +2378,13 @@ export class MockBackend {
 		const after = (t: string | null) =>
 			c.readAt === null || (t !== null && Date.parse(t) > Date.parse(c.readAt));
 		const unread =
-			rows.filter((m) => m.from_id !== "owner" && after(m.created_at)).length +
+			rows.filter(
+				(m) =>
+					m.from_id !== "owner" &&
+					after(m.created_at) &&
+					// UNSEEN_OTHERS (conversations.ts): a continuation is no news.
+					!(m.wait_json && (JSON.parse(m.wait_json) as { kind?: string }).kind === "continuation"),
+			).length +
 			rows.filter(
 				(m) => m.from_id === "owner" && m.state === "done" && m.result_text && after(m.finished_at),
 			).length;
