@@ -10,6 +10,10 @@ import {
 	continuationWhat,
 	continuationWhy,
 	deliveredContinuation,
+	heldShort,
+	nowReasonText,
+	readyText,
+	startedByText,
 } from "./continuationModel.js";
 
 const c = (over: Partial<Continuation> = {}): Continuation => ({
@@ -136,5 +140,75 @@ describe("continuationModel (#526, ux-detalle §4)", () => {
 		).toBeNull();
 		expect(deliveredContinuation({ from_id: "system", wait_json: "{roto" })).toBeNull();
 		expect(deliveredContinuation({ from_id: "system", wait_json: null })).toBeNull();
+	});
+
+	// «Ahora» (§4.3 b): one line per code, in the order of §1.2; the backend picks the code.
+	const ctx = {
+		assignee: "dev",
+		titleOf: (id: number) => (id === 18 ? "Etapa 6" : null),
+		waitText: "checks del PR #412",
+	};
+	it.each([
+		[
+			{ reason: "no-scope", detail: 18 },
+			"No sigue sola: falta que apruebes el alcance de «Etapa 6».",
+			false,
+		],
+		[{ reason: "no-assignee", detail: null }, "No sigue sola: no tiene responsable.", false],
+		[{ reason: "blocked", detail: null }, "No sigue sola mientras esté bloqueada.", false],
+		[{ reason: "dependency", detail: 21 }, "No sigue sola: espera a #21.", false],
+		[{ reason: "budget", detail: null }, "No sigue sola: no tiene presupuesto.", false],
+		[{ reason: "question", detail: null }, "No sigue sola mientras espere tu respuesta.", false],
+		[
+			{ reason: "external-wait", detail: null },
+			"No sigue sola mientras espere checks del PR #412.",
+			false,
+		],
+		[
+			{ reason: "interrupted", detail: null },
+			"No sigue sola hasta que revises la ejecución interrumpida.",
+			false,
+		],
+		[
+			{ reason: "held", detail: null, heldReason: "loop" },
+			"No sigue sola hasta que des por vista su continuación retenida (sin avances)",
+			true,
+		],
+		[
+			{ reason: "assignee-busy", detail: null },
+			"@dev la retoma cuando termine lo que tiene en curso.",
+			false,
+		],
+		[
+			{ reason: "off", detail: null },
+			"Nadie está trabajando en ella. La continuidad está apagada en este proyecto: @dev la empieza cuando se lo pidan.",
+			false,
+		],
+		[
+			{ reason: "observe", detail: null },
+			"Nadie está trabajando en ella. La continuidad está observando: registra que se la habría pedido a @dev, sin pedírsela.",
+			false,
+		],
+		// Once the held one is seen, the backend's next reason holds — usually this one.
+		[{ reason: "ready", detail: null }, "Shared Terminal está por pedírsela a @dev.", false],
+	])("Ahora: %j", (c, text, pendientes) => {
+		expect(nowReasonText(c, ctx)).toEqual({ text, pendientes });
+	});
+
+	it("codes with no line of their own; the short why of a held one; «N tareas listas»; a run started by a continuation", () => {
+		for (const reason of ["container", "not-open", "in-progress"])
+			expect(nowReasonText({ reason, detail: null }, ctx)).toBeNull();
+		expect(heldShort("agent-daily-cap")).toBe("tope de 24\u00a0h");
+		expect(heldShort("goal-budget")).toBe("sin presupuesto");
+		expect(heldShort("no-recipient")).toBeNull();
+		expect(readyText(0)).toBeNull();
+		expect(readyText(undefined)).toBeNull();
+		expect(readyText(1)).toBe("1 tarea lista");
+		expect(readyText(3)).toBe("3 tareas listas");
+		expect(
+			startedByText({ kind: "continuation", event: "E1", reasonCode: "unblocked", ref: null }),
+		).toBe("siguió solo: se desbloqueó");
+		expect(startedByText({ kind: "request", from: "owner" })).toBeNull();
+		expect(startedByText(undefined)).toBeNull();
 	});
 });

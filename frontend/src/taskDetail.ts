@@ -7,6 +7,7 @@
 // says the task, its goal or one of its tasks changed, and after a reconnect.
 
 import { revealInTopic } from "./acpConversation.js";
+import { openInbox } from "./acpInbox.js";
 import { onInbox } from "./acpInboxStore.js";
 import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
 import {
@@ -19,6 +20,7 @@ import {
 } from "./api.js";
 import { automationOf, ensureAutomation, onAutomation } from "./automationStore.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
+import { nowReasonText } from "./continuationModel.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
 import {
@@ -456,7 +458,7 @@ function render(p: string): void {
 		// A goal's «Ahora» only when there is something: its tasks have theirs.
 		const before = t.previousRunActive ?? [];
 		if (!goal || contra || signals.lines.length || before.length)
-			parts.push(now(p, contra, signals.lines, before));
+			parts.push(now(p, contra, signals.lines, before, reasonOf(t, b)));
 		parts.push(fields(p, t, goal, b));
 		if (t.parentId === null) {
 			const spent = budget(t);
@@ -571,10 +573,11 @@ function now(
 	contra: Flag | undefined,
 	lines: ActivityLine[],
 	before: NonNullable<AcpTask["previousRunActive"]>,
+	reason: { text: string; pendientes: boolean } | null,
 ): HTMLElement {
 	// The question's words come with Pendientes, read apart.
 	const built = lines.map((l) => activityEl(l, { go: (x) => leadsTo(p, x) }));
-	return part("now", [contra, lines, built.map((x) => x.textContent), before], () => {
+	return part("now", [contra, lines, built.map((x) => x.textContent), before, reason], () => {
 		const box = el("div", "tb-now");
 		if (contra)
 			box.append(
@@ -594,9 +597,34 @@ function now(
 					`@${r.agent} sigue con una ejecución de antes de la reasignación`,
 				),
 			);
+		// Why nobody goes on with it (§4.3 b), from the backend's code — the same
+		// rule the delivery uses; said only when nothing of it runs or is queued.
+		if (reason) {
+			const line = el("p", "tb-detail-note tb-now-why", reason.text);
+			if (reason.pendientes) {
+				line.append("\u00a0·\u00a0");
+				const go = el("button", "acp-link", "Pendientes ›");
+				go.type = "button";
+				go.addEventListener("click", () => openInbox(go));
+				line.append(go);
+			}
+			box.append(line);
+		}
 		if (!box.childNodes.length)
 			box.append(el("p", "tb-detail-note", "Nadie está trabajando en esta tarea ahora."));
 		return small(section("Ahora", box), "según mensajes y trabajos · no cambia el estado");
+	});
+}
+
+/** «Ahora»'s reason line (#526), when nothing of the task runs or is queued. */
+function reasonOf(t: AcpTask, b: Board): { text: string; pendientes: boolean } | null {
+	if (!t.continuation) return null;
+	if ((t.activity ?? []).some((a) => a.kind === "running" || a.kind === "queued")) return null;
+	const wait = (t.activity ?? []).find((a) => a.kind === "externalWait")?.wait;
+	return nowReasonText(t.continuation, {
+		assignee: t.assignee,
+		titleOf: (id) => b.tasks.get(id)?.title ?? null,
+		waitText: wait ? waitWhat(wait) : null,
 	});
 }
 
