@@ -96,8 +96,9 @@ export interface Actionability {
  * idx_agent_messages_task_active / _unreviewed, its waits by
  * idx_external_waits_open_task, its questions by idx_agent_questions_message.
  */
-const ACTIONABLE_SQL = `
+export const ACTIONABLE_SQL = `
 	SELECT t.id, t.assignee, t.version, t.priority, t.project_id, t.title, t.created_at,
+		t.scoped, t.status, t.reviewer, t.conversation_id,
 		CASE
 			WHEN t.type NOT IN ('task', 'bug') THEN 'container'
 			WHEN t.status NOT IN ('todo', 'doing') THEN 'not-open'
@@ -240,4 +241,23 @@ export async function continuationOf(
 		dailyCap,
 		today: used.results.map((u) => ({ agent: u.agent, used: Number(u.n) })),
 	};
+}
+
+/**
+ * Whether task `taskId` is under an approved scope (its root, or a story above
+ * it) — §1.2's first condition alone, without the queue's: what lets an agent
+ * dispatch itself into a work for it (#521, adenda 2 §1.5).
+ */
+export async function scopedTask(
+	ownerUserId: string,
+	taskId: number,
+	b: Budgets,
+): Promise<boolean> {
+	const r = await dbQuery<{ scoped: number }>(`WITH cand(id) AS (SELECT ?4) ${ACTIONABLE_SQL}`, [
+		ownerUserId,
+		b.taskBudget,
+		b.goalBudget,
+		taskId,
+	]);
+	return Boolean(r.results[0]?.scoped);
 }

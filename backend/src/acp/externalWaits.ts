@@ -45,7 +45,18 @@ import {
 	sessionKey,
 	WaitRefusedError,
 } from "./agents.js";
-import { CONTINUATION_MODES, type ContinuationMode, continuationOf } from "./continuation.js";
+import {
+	actionability,
+	CONTINUATION_MODES,
+	type ContinuationMode,
+	continuationOf,
+	effectiveContinuation,
+} from "./continuation.js";
+
+/** Continuations of one task to one agent with no progress between them before the next is held (spec v2 §1.4). */
+const CONTINUATION_LOOP = 3;
+
+import { continuationDestination } from "./continuationEngine.js";
 import { ProjectSecrets } from "./projectSecrets.js";
 import { WAIT_STOPPED_SQL, waitDeliverySql } from "./waitDelivery.js";
 
@@ -135,7 +146,14 @@ export function buildShaFromEnv(env: NodeJS.ProcessEnv = process.env): string | 
 // kind no longer costs a rebuild of the table). Every value a trigger or this
 // code writes is one of these: a test (waitLists.sqlite.test.ts) checks it.
 /** Every kind a wait row may have (internal ones included). */
-export const STORED_WAIT_KINDS = ["pr-checks", "pr-merged", "run", "deploy", "task-deps"] as const;
+export const STORED_WAIT_KINDS = [
+	"pr-checks",
+	"pr-merged",
+	"run",
+	"deploy",
+	"task-deps",
+	"continuation",
+] as const;
 export type WaitKind = (typeof STORED_WAIT_KINDS)[number];
 /** What an agent can declare. */
 export const WAIT_KINDS: readonly WaitKind[] = ["pr-checks", "pr-merged", "run", "deploy"];
@@ -159,6 +177,7 @@ export const HELD_REASONS = [
 	"goal-budget",
 	"chain-budget",
 	"loop",
+	"agent-daily-cap",
 ] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 /** no-recipient's detail: why there is nobody safe to deliver to. */
@@ -179,7 +198,7 @@ export const LOOP_FAILURES = 3;
 export type ReadState = "ok" | "unreadable" | "retrying";
 export type ReadReason = "no-repo" | "no-token" | "rejected" | "quota" | "network";
 
-const REF_RE: Record<Exclude<WaitKind, "task-deps">, RegExp> = {
+const REF_RE: Record<Exclude<WaitKind, "task-deps" | "continuation">, RegExp> = {
 	"pr-checks": /^[1-9]\d{0,8}$/,
 	"pr-merged": /^[1-9]\d{0,8}$/,
 	run: /^[1-9]\d{0,19}$/,
@@ -480,7 +499,7 @@ export class ExternalWaits {
 		const ref = String(body.ref ?? "")
 			.trim()
 			.toLowerCase();
-		if (kind === "task-deps" || !REF_RE[kind].test(ref))
+		if (kind === "task-deps" || kind === "continuation" || !REF_RE[kind].test(ref))
 			throw new WaitError(400, "bad-wait-ref", { kind });
 		if (kind === "deploy") await this.deployDeclarable(agent, ref);
 		// A kind the project's last diagnosis says its token cannot read (#335): refused now.
@@ -2450,6 +2469,16 @@ export class WaitReader {
 	 * the same message back (`replayed`): never a second delivery.
 	 */
 	async deliverPending(): Promise<void> {
+		// One pass at a time (the reader's round and continuity's events both call
+		// it): a continuation checked by two at once could be sent by one and
+		// recorded `suppressed` («ya tiene algo en curso») by the other.
+		const run = this.delivering.then(() => this.deliverPass());
+		this.delivering = run.catch(() => undefined);
+		return run;
+	}
+	private delivering: Promise<unknown> = Promise.resolve();
+
+	private async deliverPass(): Promise<void> {
 		const r = await dbQuery<WaitRow & { p_repo: string | null }>(
 			`SELECT w.*, p.repo AS p_repo FROM external_waits w INDEXED BY idx_external_waits_undelivered
 			 LEFT JOIN projects p ON p.project_id = w.project_id
@@ -2469,6 +2498,14 @@ export class WaitReader {
 	private async deliver(w: WaitRow, repo: string | null): Promise<void> {
 		if (!w.agent || !w.agent_id)
 			return this.hold(w, "no-recipient", "la tarea no tiene un responsable agente", "no-assignee");
+		// Continuity (#521) and task-deps (its B4): the same rule and destination, checked now.
+		let to = w.agent;
+		if (w.kind === "continuation" || w.kind === "task-deps") {
+			const go = await this.continuationGate(w);
+			if (go === null) return;
+			w = go;
+			to = go.agent ?? to;
+		}
 		if (w.outcome !== "success" && (await this.looping(w)))
 			return this.hold(
 				w,
@@ -2485,7 +2522,7 @@ export class WaitReader {
 			const { message, replayed } = await this.acp.send({
 				ownerUserId: w.owner_user_id,
 				from: "system",
-				to: w.agent,
+				to,
 				body: deliveryText(w, repo, this.config),
 				projectId: w.project_id,
 				depth: 0,
@@ -2610,6 +2647,129 @@ export class WaitReader {
 		logger.warn(`[waits] delivery of #${w.id} refused for no known reason; retried next round`);
 	}
 
+	/**
+	 * A continuation (or task-deps) about to be sent, checked again now (#521): the
+	 * rule still holds (E3: still in review), the agent is still idle (not E3), the
+	 * project's continuity still active (task-deps: automation, as before); then
+	 * the agent's daily cap and the loop. Settled and null when it is not sent;
+	 * else the row, with task-deps's destination filled in (adenda 2).
+	 */
+	private async continuationGate(w: WaitRow): Promise<WaitRow | null> {
+		const res = (parse(w.outcome_json) ?? {}) as { event?: string };
+		const taskId = w.task_id ?? Number(w.ref);
+		const rule = (await actionability(w.owner_user_id, [taskId], this.acp.config)).get(taskId);
+		const e3 = w.kind === "continuation" && res.event === "E3";
+		// Budget spent since it was written: on to the send, whose INSERT refuses
+		// it, and `refused` holds it (task-budget / goal-budget) in Pendientes.
+		const holds = e3
+			? rule?.reason === "not-open" && (await this.inReview(w, taskId))
+			: rule?.reason === null || rule?.reason === "budget";
+		if (!rule || !holds) {
+			await this.settle(
+				w,
+				"suppressed",
+				null,
+				`ya no corresponde: ${rule?.reason ?? "la tarea no existe"}`,
+			);
+			return null;
+		}
+		if (w.kind === "continuation") {
+			if (!e3 && (await this.busy(w.owner_user_id, w.agent as string))) {
+				await this.settle(w, "suppressed", null, `@${w.agent} ya tiene algo en curso o en cola`);
+				return null;
+			}
+			const mode = await dbQuery<{ continuation: Automation; automation: Automation }>(
+				"SELECT continuation, automation FROM projects WHERE project_id = ? AND owner_user_id = ?",
+				[w.project_id, w.owner_user_id],
+			);
+			const p = mode.results[0];
+			if (!p || effectiveContinuation(p.continuation, p.automation, false).effective !== "active") {
+				await this.settle(
+					w,
+					"suppressed",
+					null,
+					"la continuidad del proyecto ya no está activa: no se entrega",
+				);
+				return null;
+			}
+			const cap = this.acp.config.maxContinuations;
+			const today = await dbQuery<{ n: number }>(
+				`SELECT COUNT(*) AS n FROM external_waits INDEXED BY idx_external_waits_agent
+				 WHERE owner_user_id = ? AND agent_id = ? AND kind = 'continuation' AND delivery = 'delivered'
+					AND closed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')`,
+				[w.owner_user_id, w.agent_id],
+			);
+			if (Number(today.results[0]?.n ?? 0) >= cap) {
+				await this.hold(
+					w,
+					"agent-daily-cap",
+					`@${w.agent} llegó al tope de ${cap} continuaciones de hoy`,
+				);
+				return null;
+			}
+			if (await this.continuationLooping(w, taskId)) {
+				await this.hold(
+					w,
+					"loop",
+					`${CONTINUATION_LOOP} continuaciones de #${taskId} a @${w.agent} sin avances: esta no se entregó`,
+				);
+				return null;
+			}
+			return w;
+		}
+		// task-deps: to the assignee's work for the task, if there is one (the trigger cannot know it).
+		const work = await continuationDestination(w.owner_user_id, taskId, w.agent_id as string);
+		if (work === null) return w;
+		await dbQuery("UPDATE external_waits SET context = ? WHERE id = ? AND delivery IS NULL", [
+			work,
+			w.id,
+		]);
+		return { ...w, context: work };
+	}
+
+	private async inReview(w: WaitRow, taskId: number): Promise<boolean> {
+		const r = await dbQuery<{ ok: number }>(
+			"SELECT status = 'review' AND reviewer = ? AS ok FROM tasks WHERE id = ? AND owner_user_id = ?",
+			[w.agent, taskId, w.owner_user_id],
+		);
+		return Boolean(r.results[0]?.ok);
+	}
+
+	/** Something running or queued for it, or an interrupted run of it not reviewed. */
+	private async busy(ownerUserId: string, agent: string): Promise<boolean> {
+		const r = await dbQuery(
+			`SELECT 1 FROM agent_messages INDEXED BY idx_agent_messages_inbox
+			 WHERE owner_user_id = ? AND to_id = ?
+				AND (state IN ('pending', 'running') OR (state = 'uncertain' AND reviewed_at IS NULL)) LIMIT 1`,
+			[ownerUserId, agent],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * The last CONTINUATION_LOOP continuations of this task delivered to this agent
+	 * and no progress on the task since the first of them (spec v2 §1.4): a
+	 * status, a link, a block or unblock, an approval or a reopening.
+	 */
+	private async continuationLooping(w: WaitRow, taskId: number): Promise<boolean> {
+		const last = await dbQuery<{ closed_at: string }>(
+			`SELECT closed_at FROM external_waits INDEXED BY idx_external_waits_task
+			 WHERE owner_user_id = ? AND task_id = ? AND kind = 'continuation' AND agent_id = ? AND delivery = 'delivered'
+			 ORDER BY id DESC LIMIT ?`,
+			[w.owner_user_id, taskId, w.agent_id, CONTINUATION_LOOP],
+		);
+		if (last.results.length < CONTINUATION_LOOP) return false;
+		const since = last.results.at(-1)?.closed_at as string;
+		const progress = await dbQuery(
+			`SELECT 1 FROM task_events INDEXED BY idx_task_events_task
+			 WHERE owner_user_id = ? AND task_id = ? AND created_at >= ?
+				AND kind IN ('status', 'approved', 'resolution', 'reopened', 'assigned', 'blocked', 'unblocked', 'link', 'unlink')
+			 LIMIT 1`,
+			[w.owner_user_id, taskId, since],
+		);
+		return progress.results.length === 0;
+	}
+
 	/** The last LOOP_FAILURES deliveries of this reference to this task, by this agent, none a success. */
 	private async looping(w: WaitRow): Promise<boolean> {
 		const r = await dbQuery<{ outcome: string | null }>(
@@ -2660,12 +2820,64 @@ const short = (sha: unknown) =>
  * variant is chosen by it, never by the text (UX B2). Check names are already
  * one line ≤ 80 (externalText); links only into the project's repo.
  */
+/** Why now, in a few words (the reason code and its ref; never text of the task but its title). */
+const CONTINUATION_WHY: Record<string, (ref: string) => string> = {
+	"scope-approved": (ref) => `se aprobó el alcance de #${ref}`,
+	assigned: () => "te la asignaron",
+	created: () => "se creó asignada a vos",
+	reopened: () => "volvió a estar abierta",
+	unblocked: () => "se desbloqueó",
+	budget: () => "se le amplió el presupuesto",
+	next: () => "terminó lo anterior y es tu próxima tarea lista",
+	review: () => "pasó a revisión",
+	restart: () => "el servidor volvió después del deploy",
+};
+
+/**
+ * A continuation's text (#521): short; that it is the board's state and not a
+ * new order of the person; which task, why now, and where to read more. No text
+ * of the task but its title, quoted.
+ */
+function continuationText(id: number, res: Record<string, unknown>): string {
+	const task = Number(res.taskId);
+	const title = JSON.stringify(externalText(res.title ?? ""));
+	const why =
+		CONTINUATION_WHY[String(res.reasonCode)]?.(String(res.ref ?? "")) ?? "cambió su estado";
+	const lines = [`[Shared Terminal · continuación · espera #${id}]`];
+	if (res.event === "E3")
+		lines.push(`Revisá la tarea #${task} ${title} (versión ${Number(res.version)}): ${why}.`);
+	else lines.push(`Seguí con la tarea #${task} ${title} (v${Number(res.version)}): ${why}.`);
+	if (res.destination === "task-topic" && res.event !== "E3")
+		lines.push(
+			`No tiene un trabajo tuyo activo: si escribe en el repo, creá uno (st work new @vos <id>), enlazalo (st task link ${task} work <id>) y seguí ahí con st send @vos --work <id> --task ${task}.`,
+		);
+	lines.push(
+		"",
+		"Es el estado del tablero, no una orden nueva de la persona: hacé solo lo que ya está autorizado. st task show " +
+			`${task} / st task next para el detalle.`,
+	);
+	return lines.join("\n");
+}
+
 export function waitSummary(
 	w: Pick<WaitRow, "id" | "kind" | "ref" | "outcome" | "outcome_sha" | "outcome_json">,
 	repo: string | null,
 	config: Pick<WaitConfig, "githubApiUrl">,
 ) {
 	const res = (parse(w.outcome_json) ?? {}) as Record<string, unknown>;
+	// ux-detalle §9: the UI's note is built from these fields, never from the text.
+	if (w.kind === "continuation")
+		return {
+			id: w.id,
+			kind: "continuation" as const,
+			event: res.event ?? null,
+			reasonCode: res.reasonCode ?? null,
+			ref: res.ref ?? null,
+			actor: res.actor ?? null,
+			taskId: res.taskId ?? null,
+			version: res.version ?? null,
+			destination: res.destination ?? null,
+		};
 	const base = repo ? `${repoHtml(config.githubApiUrl, repo)}/` : null;
 	const list =
 		w.outcome === "failure"
@@ -2725,6 +2937,7 @@ export function deliveryText(
 		base && typeof u === "string" && u.startsWith(base) && !/[\s\p{C}"]/u.test(u) ? u : null;
 	const quoted = (s: unknown) => JSON.stringify(externalText(s));
 	const lines: string[] = [];
+	if (w.kind === "continuation") return continuationText(w.id, res);
 	if (w.kind === "task-deps") {
 		lines.push(
 			`[Shared Terminal · aviso · espera #${w.id}]`,

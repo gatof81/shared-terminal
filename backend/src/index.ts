@@ -16,6 +16,7 @@ import { AgentDisk } from "./acp/agentDisk.js";
 import { AgentSkills } from "./acp/agentSkills.js";
 import { AcpAgents, acpConfigFromEnv } from "./acp/agents.js";
 import { clearClaimPauseAtBoot } from "./acp/claimPause.js";
+import { ContinuationEngine } from "./acp/continuationEngine.js";
 import { WaitReader } from "./acp/externalWaits.js";
 import { startAcpPush } from "./acp/push.js";
 import { SharedStore } from "./acp/shared.js";
@@ -461,7 +462,7 @@ async function warnLeftoverRecreations(workspaceRoot: string): Promise<void> {
 
 async function start() {
 	// A new backend starts without a deploy's claim pause (#513): before any claim.
-	clearClaimPauseAtBoot();
+	const pausedForDeploy = clearClaimPauseAtBoot();
 	await openDb();
 	await migrateDb();
 	// #355 — configure Web Push from VAPID env (or warn + disable). Must run
@@ -475,6 +476,11 @@ async function start() {
 		await acpAgents.ensureAllRunning();
 		acpAgents.startWatchdog();
 		waitReader.start();
+		// 6B (#521): continuations on the board's and the runs' events; E4 when
+		// this start ends a deploy's claim pause (its key: this start).
+		const continuations = new ContinuationEngine(acpAgents, () => waitReader.deliverPending());
+		continuations.start();
+		if (pausedForDeploy) void continuations.afterPause(new Date().toISOString());
 	} catch (err) {
 		logger.warn(`[server] ACP agents boot failed: ${(err as Error).message}`);
 	}

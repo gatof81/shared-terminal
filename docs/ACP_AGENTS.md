@@ -1114,6 +1114,48 @@ Nothing is delivered yet (that is #521): this is the rule and its reading.
   `ready`, and its project's `continuation` (mode, effective, limitedBy). An agent asks for itself; the
   person names one (400 `agent-required` otherwise).
 
+### Continuations (6B, #521, v56)
+
+An agent goes on by itself only with work already authorised, on an **event**, never on a clock
+(`acp/continuationEngine.ts`, listening to the in-process task and message events):
+
+| Event | Delivery |
+|---|---|
+| **E1** — a task becomes actionable: created or assigned under an approved scope, back from review to todo/doing, unblocked, budget raised, the scope of its root or a story above it approved (then one per assignee, its next actionable task there) | to its assignee, **only if it has nothing running or queued** (else nothing is written: its E2 finds it) |
+| **E2** — an agent's message ends and leaves it with nothing queued | its next actionable task (priority, then age). Never after a recovery report |
+| **E3** — an authorised task goes to `review` with an agent reviewer | «revisá #N» to the reviewer, once per version, in the task's topic |
+| **E4** — the backend starts after a deploy's claim pause (`clearClaimPauseAtBoot`) | one per agent with something actionable and nothing queued; the key is the start |
+
+- **One internal wait** per continuation (`external_waits.kind = 'continuation'`, born `met`,
+  `ref` = the task, `outcome_sha` = the event's key: `E1:v<version>`, `E3:v<version>`, `E2:m<message>`,
+  `E4:<start>`), written by ONE INSERT that re-checks §4f-bis's rule, the idle agent (nothing
+  running or queued, no `uncertain` run unreviewed, no continuation still to deliver), the project's
+  effective continuity (`off` writes nothing; `observe` writes it `suppressed` with «continuidad
+  observando: se habría entregado a @x»; the stop, `stopped`) and the key. The delivery's `clientId`
+  comes from the key, so a repeated event never sends twice. The task's history gets a `continuation`
+  event (v56 trigger), which is no progress event.
+- **Delivered by the waits' delivery pass** (one pass at a time), checked again at that moment: the
+  rule (E3: still in review), the agent still idle, the continuity still `active`; then held
+  (Pendientes) at the agent's daily cap (`agent-daily-cap`, `ACP_MAX_CONTINUATIONS` delivered in 24 h)
+  or after three continuations of the task with no progress event (status, link, block, approval,
+  reopening) between them (`loop`); budget spent since: `task-budget`/`goal-budget`; its work closed:
+  `no-recipient`/`work-inactive`. Otherwise `suppressed` with why («ya no corresponde: …»).
+- **Destination** (adenda 2): the agent's active work linked by hand to the task (the newest); else the
+  active work of the task's last message to that agent; else the task's topic (`context` NULL), with
+  the text that says to make a work, link it and go on there. E3 always goes to the task's topic.
+- **The message** is `system`'s, short: the board's state, not a new order of the person; which task
+  and why now; `st task show` / `st task next`. `wait_json` = `{id, kind: "continuation", event,
+  reasonCode, ref, actor, taskId, version, destination}` — the UI builds its note from it, never
+  from the text.
+- **task-deps** follows the same rule and destination at delivery (inv-continuidad B4): not actionable ⇒
+  `suppressed` with why; else to the assignee's work for the task when there is one. It stays the
+  event of a dependency closed or removed (E1 does not repeat it).
+- **An agent dispatching itself** (`POST /messages` to itself, adenda 2 §1.5): only with `--work` = a
+  work of its own, active, AND `--task` = a task it is the assignee of, under an approved scope (§4f-bis's
+  authorisation alone, without the queue's conditions). Always a notice (its reply would wake the
+  sending session for nothing); it counts against the task's budget and the depth like any request.
+  Anything else stays 400 `self`.
+
 ## 4g. Message templates (#938, v42)
 
 The person's reusable texts for the composer (`acp/messageTemplates.ts`). Owner cookie only (an agent token gets 403 `owner-only`; another owner's id is 404).

@@ -43,7 +43,7 @@ import {
 	WorkNotActiveError,
 } from "../acp/agents.js";
 import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
-import { readyCounts } from "../acp/continuation.js";
+import { readyCounts, scopedTask } from "../acp/continuation.js";
 import {
 	AcpConversations,
 	BATCH_MAX,
@@ -524,6 +524,7 @@ export function buildAcpRouter(
 			// recipients' project. Without it, an agent's request inherits the task of
 			// the message it runs (below).
 			let taskId: number | null = null;
+			let taskAssignee: string | null = null;
 			if (task !== undefined && task !== null) {
 				const t = await tasks.visible(owner, actorOf(c), task);
 				if (!t) return void res.status(404).json({ error: "task-not-found", task });
@@ -533,7 +534,14 @@ export function buildAcpRouter(
 						.status(400)
 						.json({ error: "task-other-project", agent: away.name, task: t.id });
 				taskId = t.id;
+				taskAssignee = t.assignee;
 			}
+			// An agent dispatching ITSELF into a work (#521, adenda 2 §1.5): only with
+			// a work of its own (checked above as the recipient's, active) AND a task
+			// it is the assignee of, under an approved scope. Always as a notice: the
+			// reply of a request to itself would wake the session that sent it for
+			// nothing — the work's own run already reports.
+			let selfDispatch = false;
 
 			let key: string | null = typeof clientId === "string" ? clientId : null;
 			let scope: string | null = conv?.project_id ?? null;
@@ -575,7 +583,19 @@ export function buildAcpRouter(
 					scope = projectId;
 				}
 			} else {
-				if (target.name === c.agent.name) return void res.status(400).json({ error: "self" });
+				if (target.name === c.agent.name) {
+					selfDispatch =
+						hasWork &&
+						taskId !== null &&
+						taskAssignee === c.agent.name &&
+						(await scopedTask(owner, taskId, acp.config));
+					if (!selfDispatch)
+						return void res.status(400).json({
+							error: "self",
+							message:
+								"a vos mismo solo con --work <un trabajo tuyo activo> y --task <una tarea tuya bajo un alcance aprobado>",
+						});
+				}
 				// The sender is the execution the credential names: the message
 				// running in its session. None ⇒ that execution ended (a process
 				// that outlived its message): refused, never re-attributed.
@@ -661,7 +681,7 @@ export function buildAcpRouter(
 						conversationId: convId,
 						team: isTeam,
 						taskId,
-						notice: notice === true,
+						notice: notice === true || selfDispatch,
 					})
 					.catch((err: unknown) => {
 						if (
