@@ -115,12 +115,13 @@ body.ps-gone #project-rail {
   padding: 4px 8px 12px;
 }
 
-/* The project's pages (Tablero · Biblioteca · Guardados): three buttons in
-   one strip under the head, out of the scroll. */
+/* The project's pages (Tablero · Biblioteca / Guardados · Conocimiento): a
+   2×2 grid under the head, out of the scroll; the icon beside the label, in
+   one line (ux-detalle §1.1: four columns cut «Conocimiento» at 360 px). */
 .rail-pages {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s-1);
   padding: var(--s-2);
   border-bottom: 1px solid var(--c-border-soft);
@@ -128,25 +129,31 @@ body.ps-gone #project-rail {
 .rail-page {
   position: relative;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
+  gap: var(--s-2);
   min-width: 0;
-  min-height: 52px;
-  padding: 4px 2px;
+  min-height: 40px;
+  padding: 0 var(--s-3);
   border-radius: var(--radius-s);
   color: var(--c-text-2);
   font-size: var(--fs-xs);
   text-decoration: none;
 }
+@media (pointer: coarse) {
+  .rail-page {
+    min-height: 44px;
+  }
+}
 .rail-page-label {
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .rail-page-icon {
+  flex: none;
   display: grid;
   place-items: center;
   color: var(--c-muted);
@@ -175,11 +182,9 @@ body.ps-gone #project-rail {
   outline: 2px solid var(--c-accent);
   outline-offset: -2px;
 }
-/* Only what waits for the person's approval (STA-11). */
+/* Only what waits for the person's approval (STA-11): after the label. */
 .rail-page-pill {
-  position: absolute;
-  top: 3px;
-  right: 6px;
+  flex: none;
 }
 .rail-page-pill[hidden] {
   display: none;
@@ -917,7 +922,7 @@ a.rail-row:focus-visible,
     padding: var(--s-2) 12px;
   }
   .rail-page {
-    min-height: 56px;
+    min-height: 44px;
   }
   /* The head in the app's header: as tall as the session bar it replaces. */
   #header-project .rail-head {

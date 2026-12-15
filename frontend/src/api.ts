@@ -2471,6 +2471,13 @@ export interface TaskActivity {
 	messageId?: number;
 	questionId?: number;
 	workId?: string;
+	/**
+	 * `running` / `queued` (#526, «Ahora» §4.3 a): who started the run — a
+	 * continuation's codes, or whoever asked. Absent from an older backend.
+	 */
+	startedBy?:
+		| { kind: "continuation"; event: string | null; reasonCode: string | null; ref: string | null }
+		| { kind: "request"; from: string };
 	/** `externalWait` (Stage 5B): what the task waits for on GitHub. */
 	wait?: {
 		id: number;
@@ -2571,7 +2578,13 @@ export interface AcpTask {
 	 * Why nobody goes on with it by itself (#520, «Ahora»): only on a task or bug
 	 * in todo/doing. `detail`: the root (`no-scope`) or the open dep (`dependency`).
 	 */
-	continuation?: { reason: AcpContinuationReason; detail: number | null };
+	continuation?: {
+		reason: AcpContinuationReason;
+		detail: number | null;
+		/** `held`: why its continuation was held (loop, agent-daily-cap, task-budget…) and its wait, for Pendientes. */
+		heldReason?: string | null;
+		waitId?: number;
+	};
 	progress?: TaskProgress;
 }
 
@@ -3151,6 +3164,71 @@ export const acpSaved = (opts: { projectId?: string | null; before?: string | nu
 	if (opts.before) p.set("before", opts.before);
 	const qs = p.toString();
 	return acpJson<{ items: SavedMessage[]; next: string | null }>(`/saved${qs ? `?${qs}` : ""}`);
+};
+
+// ── Knowledge (Etapa 6, #523/#527, docs/ACP_AGENTS.md §4i) ───────────────────
+
+export type KnowledgeCategory =
+	| "decision"
+	| "procedure"
+	| "fact"
+	| "constraint"
+	| "known-issue"
+	| "preference";
+export type KnowledgeState = "current" | "unverified" | "superseded" | "invalidated";
+/** The list's state filter: `live` = current and unverified (the default). */
+export type KnowledgeStateFilter = "live" | KnowledgeState | "stale30" | "all";
+export type KnowledgeSourceKind = "message" | "task" | "pr" | "file" | "url" | "none";
+
+/** An entry as a list shows it. */
+export interface KnowledgeEntry {
+	id: number;
+	/** `k<N>`. */
+	ref: string;
+	/** null: global. */
+	projectId: string | null;
+	scope: "project" | "global";
+	title: string;
+	category: KnowledgeCategory;
+	state: KnowledgeState;
+	/** `owner` or an agent's name. */
+	author: string;
+	verifiedBy: string | null;
+	verifiedAt: string | null;
+	external: boolean;
+	supersededBy: number | null;
+	/** Reaches an agent's context by itself: the backend says it, never the UI. */
+	offeredAutomatically: boolean;
+	updatedAt: string;
+	createdAt: string;
+	version: number;
+	/** With `q`: the title's match ranges. */
+	matches?: Array<[number, number]>;
+}
+export interface KnowledgePage {
+	entries: KnowledgeEntry[];
+	total: number;
+	filtered: number;
+	authors: string[];
+	/** The `before` of the next page; null at the end. */
+	next: string | null;
+}
+export interface KnowledgeFilters {
+	q?: string;
+	scope?: "project" | "global";
+	author?: string;
+	category?: KnowledgeCategory;
+	state?: KnowledgeStateFilter;
+}
+export const acpKnowledgeList = (
+	projectId: string,
+	f: KnowledgeFilters = {},
+	before: string | null = null,
+) => {
+	const p = new URLSearchParams({ projectId });
+	for (const [k, v] of Object.entries(f)) if (v) p.set(k, v);
+	if (before) p.set("before", before);
+	return acpJson<KnowledgePage>(`/knowledge?${p}`);
 };
 
 /** The read mark: the newest event time the reader saw (the server keeps the max). */
