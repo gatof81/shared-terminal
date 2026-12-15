@@ -865,6 +865,25 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// GET /messages/:id/context — the [st-contexto] block the message's session
+	// was given (v53; the row says only `context_sent`): {text}. The person, or
+	// the agent the message was for; 404 when there is none.
+	router.get(
+		"/messages/:id/context",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			const owner = ownerOf(c);
+			const msg = await acp.message(owner, Number(req.params.id));
+			if (
+				!msg ||
+				(c.kind === "agent" && (msg.to_id !== c.agent.name || !agentsMessage(c.agent, msg)))
+			)
+				return void res.status(404).json({ error: "not-found" });
+			const text = msg.context_sent ? await acp.contextBlockOf(owner, msg.id) : null;
+			text === null ? res.status(404).json({ error: "no-context" }) : res.json({ text });
+		}),
+	);
+
 	// ── Tasks (v29, both callers; acp/tasks.ts has who may do what) ───────
 
 	const taskRoute = (

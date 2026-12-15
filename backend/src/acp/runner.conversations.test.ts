@@ -1043,12 +1043,14 @@ describe("runner: [st-contexto] when a session opens, and after a compaction (#5
 		expect(b1).toContain("Nota del agente, sin verificar,");
 		expect(b1).toContain(note);
 		// What the session was given, on the message; and not part of it.
-		expect(first.context_block).toBe(b1);
+		expect(first.context_sent).toBe(1);
+		expect((await call("GET", `/messages/${first.id}/context`)).body).toEqual({ text: b1 });
 		expect(first.result_text).not.toContain("st-contexto");
 
 		const second = await settled((await send("dos")).id);
 		expect(blocksOf(C)).toHaveLength(1);
-		expect(second.context_block).toBeNull();
+		expect(second.context_sent).toBe(0);
+		expect((await call("GET", `/messages/${second.id}/context`)).status).toBe(404);
 
 		// The adapter compacts the idle session, between messages.
 		await settled((await send("compactá en 1")).id);
@@ -1059,10 +1061,18 @@ describe("runner: [st-contexto] when a session opens, and after a compaction (#5
 		const blocks = blocksOf(C);
 		expect(blocks).toHaveLength(2);
 		expect(blocks[1]).toContain("después de que se compactó la conversación");
-		expect(after.context_block).toBe(blocks[1]);
+		expect((await call("GET", `/messages/${after.id}/context`)).body).toEqual({ text: blocks[1] });
 		// Once.
 		await settled((await send("cinco")).id);
 		expect(blocksOf(C)).toHaveLength(2);
+		// A compaction known only by the adapter's `_meta` mark counts too.
+		const marks = () =>
+			((logs.get("rc") ?? "").match(new RegExp(`session c:${C} compacted`, "g")) ?? []).length;
+		const before = marks();
+		await settled((await send("compactá en 1 sin título")).id);
+		await until("the _meta compaction seen", () => marks() > before);
+		await settled((await send("seis")).id);
+		expect(blocksOf(C)).toHaveLength(3);
 	}, 60_000);
 });
 

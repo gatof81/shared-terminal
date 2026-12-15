@@ -224,8 +224,8 @@ export interface MessageRow {
 	recovery_of: number | null;
 	/** The task (v29) it is part of; NULL = none. */
 	task_id: number | null;
-	/** The [st-contexto] block its session was given (v53); NULL = none. */
-	context_block?: string | null;
+	/** 1 = its session was given a [st-contexto] block (v53; the text: message_context). */
+	context_sent?: number;
 	/** Cancelled while it waited (v31): `failed` without having run from there. */
 	cancelled_at: string | null;
 	/** Last time the person changed its text while it waited (v31). */
@@ -1566,14 +1566,31 @@ export class AcpAgents {
 
 	/**
 	 * What [st-contexto] block a running message's session was given (v53):
-	 * the UI's «qué se recuperó al empezar». The last one sent, if several.
+	 * the UI's «qué se recuperó al empezar». The text apart (message_context),
+	 * the row only flagged (`context_sent`); the last one sent, if several.
 	 */
 	async recordContextBlock(agent: AgentRow, messageId: number, text: string): Promise<void> {
-		const r = await dbQuery<MessageRow>(
-			"UPDATE agent_messages SET context_block = ? WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING *",
+		const kept = await dbQuery<{ message_id: number }>(
+			`INSERT OR REPLACE INTO message_context (owner_user_id, message_id, text)
+			 SELECT owner_user_id, id, ? FROM agent_messages
+			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING message_id`,
 			[text, messageId, agent.owner_user_id, agent.name],
 		);
+		if (!kept.results.length) return;
+		const r = await dbQuery<MessageRow>(
+			"UPDATE agent_messages SET context_sent = 1 WHERE id = ? AND owner_user_id = ? AND context_sent = 0 RETURNING *",
+			[messageId, agent.owner_user_id],
+		);
 		this.published(r.results[0]);
+	}
+
+	/** The [st-contexto] block a message's session was given; null = none. */
+	async contextBlockOf(ownerUserId: string, messageId: number): Promise<string | null> {
+		const r = await dbQuery<{ text: string }>(
+			"SELECT text FROM message_context WHERE owner_user_id = ? AND message_id = ?",
+			[ownerUserId, messageId],
+		);
+		return r.results[0]?.text ?? null;
 	}
 
 	/**

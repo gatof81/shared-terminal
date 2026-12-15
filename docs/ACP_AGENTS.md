@@ -45,6 +45,8 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
 
 - An adapter upgrade is a new directory, not an image rebuild. Each agent keeps the runtime it was
   created with; `GET /api/acp/runtimes` lists the installed ones and the new-session form offers them.
+  Before offering a new version, check that its compaction still shows as §10 says (the
+  `[st-contexto]` re-send depends on it).
 - A backend upgrade replaces `st/`; a running runner restarts into the new version as soon as it is idle.
 - The session image still ships the Claude Code CLI, used for the Terminal (and for logging in from
   it). Nothing in Shared Terminal checks its version.
@@ -384,8 +386,11 @@ resume), and on the first prompt after the runner saw it compacted: the adapter'
 tool call, mid-turn or while the session idles between messages (the runner marks the open session,
 with or without a message running). The runner asks for it with `POST /runner/messages/:id/context
 {reason: new|resume|compaction}`; the backend builds it (`acp/contextBlock.ts`) and records it on the
-message (`agent_messages.context_block`, what that session was given — the UI's «qué se recuperó al
-empezar»). In order: the **verified** state (the task: type, status, title, parent, assignee and
+message — `agent_messages.context_sent` on the row, the text apart in `message_context` and read on
+demand with `GET /messages/:id/context` (the person, or the agent it was for; 404 `no-context`): what
+that session was given, the UI's «qué se recuperó al empezar», without 3.5 KB on every row of the feeds
+and `/ws/acp`. The runner recognises a compaction by the tool call's title «Compact conversation» or
+by the adapter's `_meta.jetbrains.air.contextCompaction` (§10). In order: the **verified** state (the task: type, status, title, parent, assignee and
 reviewer, blocked reason, PRs, open dependencies, open waits; the work: branch, base, state — ≤ 1.5 KB,
 cut by whole lines with «(… N líneas más: st task show)»), then the task's **note**, marked «nota del
 agente, sin verificar, del 〈fecha〉 (mensaje #N, @x); el estado de arriba manda», then (6E) the project's
@@ -1633,6 +1638,9 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
 - The runner sets `bypassPermissions`: the container is the sandbox, the workspace is not protected
   from the agent ([SECURITY.md](./SECURITY.md#acp-agents)).
 - A process kept with `st keep` is not tracked once its session closes (it dies with the adapter).
+- The re-send of `[st-contexto]` after a compaction (§3b) depends on the adapter saying so: the tool
+  call titled «Compact conversation» or `_meta.jetbrains.air.contextCompaction` (claude-agent-acp
+  0.108.0). An adapter upgrade checks that one of the two still arrives.
 - Activity and the "needs login" state are in backend memory; after a backend restart a runner
   waiting for login reports it again within about a minute.
 - A runner that is alive but stuck is not restarted automatically.

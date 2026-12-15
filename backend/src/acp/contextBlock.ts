@@ -100,7 +100,9 @@ export function renderContextBlock(f: ContextFacts, reason: ContextReason): stri
 		if (who.length) verified.push(`  ${who.join(" · ")}`);
 		if (t.blockedReason) verified.push(`  bloqueada: ${short(t.blockedReason)}`);
 		if (t.prs.length)
-			verified.push(`  PRs: ${t.prs.map((p) => (/^\d+$/.test(p) ? `#${p}` : p)).join(", ")}`);
+			verified.push(
+				`  PRs: ${t.prs.map((p) => (/^\d+$/.test(p) ? `#${p}` : short(p))).join(", ")}`,
+			);
 		for (const d of t.openDeps)
 			verified.push(`  depende de #${d.id} «${short(d.title)}» (${d.status})`);
 		for (const w of t.waits) verified.push(`  espera abierta #${w.id}: ${waitText(w)}`);

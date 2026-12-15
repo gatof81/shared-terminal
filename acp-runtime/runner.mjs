@@ -401,6 +401,10 @@ function onUpdate(u) {
 	lastActivity = Date.now();
 	const kind = u.sessionUpdate;
 	if (kind === "config_option_update") keepConfigOptions(u);
+	// The adapter's own mark of a finished compaction (AIR), whatever its tool
+	// call's title says: a later adapter renaming «Compact conversation» must
+	// not turn the re-send off silently.
+	else if (u._meta?.jetbrains?.air?.contextCompaction) compacted();
 	if (kind === "async_task_spawned") {
 		live.set(u.asyncTaskId, { taskType: u.taskType, name: u.name, msg: current?.msg.id ?? null });
 		writeLive();

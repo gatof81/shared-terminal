@@ -47,6 +47,16 @@ describe("[st-contexto] (#512)", () => {
 		]);
 	});
 
+	it("a PR link that is not a number is cut like a title", () => {
+		const url = `https://github.com/o/r/pull/1?${"q".repeat(200)}`;
+		const b = renderContextBlock(
+			{ messageId: 1, task: task({ prs: [url] }), work: null, knowledge: [] },
+			"new",
+		) as string;
+		expect(b).not.toContain(url);
+		expect(b).toMatch(/ {2}PRs: https:\/\/github\.com\/o\/r\/pull\/1\?q+…\n/);
+	});
+
 	it("nothing without a task or a work; a task without a note says how to leave one", () => {
 		expect(
 			renderContextBlock({ messageId: 1, task: null, work: null, knowledge: [] }, "new"),

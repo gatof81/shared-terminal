@@ -4242,6 +4242,26 @@ describe("ACP tasks (v29)", () => {
 		);
 	});
 
+	it("[st-contexto] (#512): its text apart from the row; read on demand by the person and by its recipient", async () => {
+		const t = (
+			await call(owner, "POST", "/tasks", { projectId: PT, title: "Ctx", assignee: "dev2" })
+		).body;
+		const sent = await teamRequest("ctx-0001", ["dev2"]);
+		const mine = sent.find((m) => m.to_id === "dev2") as MessageRowT;
+		db.prepare("UPDATE agent_messages SET task_id = ? WHERE id = ?").run(t.id, mine.id);
+		const path = `/runner/messages/${mine.id}/context`;
+		expect((await call(as("dev2"), "POST", path, { reason: "otra" })).status).toBe(400);
+		const r = await call(as("dev2"), "POST", path, { reason: "new" });
+		expect(r.body.text).toContain(`Tarea #${t.id} · task · todo · «Ctx»`);
+		const row = (await call(owner, "GET", `/messages/${mine.id}`)).body;
+		expect(row.context_sent).toBe(1);
+		expect(JSON.stringify(row)).not.toContain("[st-contexto]");
+		const read = (who: Who) => call(who, "GET", `/messages/${mine.id}/context`);
+		expect((await read(owner)).body).toEqual({ text: r.body.text });
+		expect((await read(as("dev2"))).body).toEqual({ text: r.body.text });
+		expect((await read(as("qa2"))).status).toBe(404);
+	});
+
 	it("st task note (#512): the assignee or the person; ≤ 2 KB, three sections; replaces the one before, kept as history, no version", async () => {
 		const t = (
 			await call(owner, "POST", "/tasks", { projectId: PT, title: "Con nota", assignee: "dev2" })

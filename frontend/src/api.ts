@@ -2237,8 +2237,8 @@ export interface AcpMessage {
 	wait_id?: number | null;
 	/** Its result, structured (`DeliveredWait`, JSON): the thread's variant reads this, never the text. */
 	wait_json?: string | null;
-	/** The [st-contexto] block its session was given (#512); the UI shows it later (6G). */
-	context_block?: string | null;
+	/** 1 = its session was given a [st-contexto] block (#512); the text: GET /messages/:id/context (6G). */
+	context_sent?: number;
 	// Columns of the row the backend sends and the UI does not read; declared so
 	// the contract test (#353) knows them and catches a rename of the rest.
 	owner_user_id?: string;

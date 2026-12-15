@@ -1540,8 +1540,9 @@ export const MIGRATIONS: readonly Migration[] = [
 		},
 	},
 	{
-		// #512 (Etapa 6 spec v2 §3): the agent's note per task and the
-		// [st-contexto] block each message was given — see TASK_NOTE_V53_DDL.
+		// #512 (Etapa 6 spec v2 §3): the agent's note per task, and whether each
+		// message's session was given a [st-contexto] block (its text apart) —
+		// see TASK_NOTE_V53_DDL.
 		version: 53,
 		description:
 			"ACP: agent note per task (st task note) and the context block sent with a message",
@@ -1550,7 +1551,7 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("tasks", "agent_note_at TEXT");
 			await addColumnIfMissing("tasks", "agent_note_by TEXT");
 			await addColumnIfMissing("tasks", "agent_note_message INTEGER");
-			await addColumnIfMissing("agent_messages", "context_block TEXT");
+			await addColumnIfMissing("agent_messages", "context_sent INTEGER NOT NULL DEFAULT 0");
 			for (const sql of TASK_NOTE_V53_DDL) await dbQuery(sql);
 		},
 	},
@@ -1564,6 +1565,23 @@ export const MIGRATIONS: readonly Migration[] = [
  * note never makes a concurrent change of the task `stale`.
  */
 const TASK_NOTE_V53_DDL = [
+	// What [st-contexto] block a message's session was given, apart from the
+	// row: up to 3.5 KB that the feeds and /ws/acp would otherwise carry on
+	// every message (the row says only `context_sent`); read on demand
+	// (GET /messages/:id/context) by primary key.
+	`CREATE TABLE IF NOT EXISTS message_context (
+		owner_user_id TEXT NOT NULL,
+		message_id    INTEGER NOT NULL,
+		text          TEXT NOT NULL,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		PRIMARY KEY (owner_user_id, message_id)
+	) WITHOUT ROWID`,
+	// It goes with its message (a definitive deletion, #13).
+	`CREATE TRIGGER IF NOT EXISTS trg_message_context_delete AFTER DELETE ON agent_messages
+	WHEN OLD.context_sent = 1
+	BEGIN
+		DELETE FROM message_context WHERE owner_user_id = OLD.owner_user_id AND message_id = OLD.id;
+	END`,
 	`CREATE TRIGGER IF NOT EXISTS trg_task_note
 	AFTER UPDATE OF agent_note ON tasks
 	WHEN NEW.agent_note IS NOT NULL AND (OLD.agent_note IS NOT NEW.agent_note OR OLD.agent_note_at IS NOT NEW.agent_note_at)
