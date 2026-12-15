@@ -1628,7 +1628,7 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   `attachments: [{id, name, mime, size}]` (only for the person's posts: an agent chooses its own client
   ids); the runner downloads them with the session's credential to `/tmp/st-attach/<msgId>/<name>`
   before the prompt and lists the paths in the header (` · adjuntos: …`; one that failed is named with
-  `st shared get <id>`); slot 1's runner removes downloads older than 7 days when it starts. An agent reads a file attached to a message addressed to it, a direct one too.
+  `st shared get <id>`); slot 1's runner removes downloads older than 7 days when it starts, never a running message's. An agent reads a file attached to a message addressed to it, a direct one too.
 - **CSRF**: the person's upload is multipart — a "simple" cross-site request that would carry the cookie
   without a preflight — so it requires `X-ST-Upload: 1`, which forces one (CORS allows it only from
   `CORS_ORIGINS`).
@@ -1810,7 +1810,7 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
   has, so the log's `prompt` line carries the message's `created_at`: a log whose last one names another
   is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`. A log
   with a line that does not parse is `uncertain`: the line is never skipped.
-- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container (a runner that starts with its log past 16 MiB keeps one previous copy, `.1`); backend lines prefixed `[acp]`. Per-message event logs (`workspace/.st/acp/log/m-<id>.ndjson`) untouched for 30 days are removed by slot 1 at start, except a message still `running` in any slot (its log decides how an interruption is judged).
+- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container (a runner that starts with its log past 16 MiB keeps one previous copy, `.1`); backend lines prefixed `[acp]`. Per-message event logs (`workspace/.st/acp/log/m-<id>.ndjson`) untouched for 30 days are removed by slot 1 at start, except a message still `running` in any slot (its log decides how an interruption is judged). At the same start it removes the first-level entries of `/tmp/st-tmp` (where the protocol puts an agent's temporary files) with nothing modified for 7 days anywhere inside, except an open work's (its worktree is still in the checkout) and a running message's; nothing is followed (a symlink is removed as a link), a failure is only logged, and the log line says how many entries and bytes went (`acp-runtime/prune.mjs`, #539).
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
