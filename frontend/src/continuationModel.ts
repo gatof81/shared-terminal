@@ -100,7 +100,7 @@ export function continuationLine(c: Continuation): string {
 /** What became of it, for the record's row (§4.4) and its tone. */
 export function continuationResult(
 	w: Pick<ExternalWait, "delivery" | "heldReason" | "deliveryNote">,
-): { text: string; tone: "ok" | "warn" | "muted" } {
+): { text: string; tone: "ok" | "warn" | "off" | "muted" } {
 	switch (w.delivery) {
 		case "delivered":
 			return { text: "entregada", tone: "ok" };
@@ -121,7 +121,8 @@ export function continuationResult(
 		case "suppressed":
 			// Observing: «continuidad observando: se habría entregado a @x».
 			if (w.deliveryNote?.startsWith("continuidad observando"))
-				return { text: "se habría entregado (observando)", tone: "muted" };
+				// The record's other «se habría entregado» uses the hollow dot: the same fact, the same sign.
+				return { text: "se habría entregado (observando)", tone: "off" };
 			// The backend's note already says why («no se entregó: la tarea no está bajo…»).
 			return { text: w.deliveryNote ?? "no se entregó", tone: "muted" };
 		default:

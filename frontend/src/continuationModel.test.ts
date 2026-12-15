@@ -78,8 +78,8 @@ describe("continuationModel (#526, ux-detalle §4)", () => {
 				delivery: "suppressed",
 				heldReason: null,
 				deliveryNote: "continuidad observando: se habría entregado a @dev",
-			}).text,
-		).toBe("se habría entregado (observando)");
+			}),
+		).toEqual({ text: "se habría entregado (observando)", tone: "off" });
 		expect(
 			continuationResult({ delivery: "held", heldReason: "loop", deliveryNote: null }).text,
 		).toBe("retenida: sin avances");
