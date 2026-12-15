@@ -38,6 +38,7 @@ import { closeDb, MIGRATIONS, type Migration, migrateDb, openDb } from "./db.js"
 import {
 	fkViolations,
 	integrityOk,
+	knowledgeSearchIndexOk,
 	messageSearchIndexOk,
 	openDatabase,
 	openSnapshot,
@@ -179,8 +180,10 @@ export async function runMigrateCheck(
 		// writable connection of its own: the check is an FTS5 command (INSERT).
 		const rw = openDatabase(file, {});
 		let searchIndex: boolean | null;
+		let knowledgeIndex: boolean | null;
 		try {
 			searchIndex = messageSearchIndexOk(rw);
+			knowledgeIndex = knowledgeSearchIndexOk(rw);
 		} finally {
 			rw.close();
 		}
@@ -257,6 +260,8 @@ export async function runMigrateCheck(
 			failures.push(`foreign_key_check: ${foreignKeys} violation(s) after the migration`);
 		if (searchIndex === false)
 			failures.push("agent_messages_fts: the index does not match agent_messages");
+		if (knowledgeIndex === false)
+			failures.push("knowledge_fts: the index does not match knowledge");
 		const integrity = integrityOk(db) ? "ok" : "not ok";
 		if (integrity !== "ok") failures.push("integrity_check: not ok");
 
