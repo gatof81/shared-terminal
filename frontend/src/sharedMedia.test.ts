@@ -23,6 +23,8 @@ beforeEach(() => {
 	saveBlob.mockReset();
 	// A read that never ends would hold one of the 3 places for the next tests.
 	fetchSharedBlob.mockImplementation(() => Promise.reject(new Error("offline")));
+	acpSharedMeta.mockReset();
+	acpSharedMeta.mockImplementation(() => Promise.reject(new Error("offline")));
 	globalThis.URL.createObjectURL ??= () => "blob:x";
 	globalThis.URL.revokeObjectURL ??= () => {};
 });
@@ -50,12 +52,15 @@ describe("an agent's answer", () => {
 		expect(tiles[1]?.getAttribute("aria-label")).toBe("Ver imagen 2 de 7: i2");
 		expect(md.querySelector(".md-tile-more")?.textContent).toBe("+4");
 	});
-	it("a link whose text is a sentence: ARCHIVO, the whole text as the name (#225)", () => {
+	it("a link whose text is a sentence: ARCHIVO, the text cut in the middle, whole in its title (#225, #598)", () => {
 		const text = "request.txt R33 (R-5A) 20261207T210505Z-767fc034e9fd";
 		const md = markdownBlock(`- [${text}](shared:254)`);
 		const card = md.querySelector("li .shared-card");
 		expect(card?.querySelector(".shared-card-type")?.textContent).toBe("ARCHIVO");
-		expect(card?.querySelector(".shared-card-name")?.textContent).toBe(text);
+		expect(card?.querySelector(".shared-card-name")?.textContent).toBe(
+			"request.txt R33 (…7fc034e9fd",
+		);
+		expect(card?.querySelector(".shared-card-name")?.getAttribute("title")).toBe(text);
 		expect(card?.querySelector(".file-icon")).not.toBeNull();
 	});
 	it("a ZIP has no «Abrir»", () => {
@@ -200,22 +205,91 @@ describe("a video (Adjuntos II)", () => {
 	});
 });
 
-describe("«Abrir» of a link whose text names no type (#463)", () => {
+describe("a link whose text names no type: the card reads the record (#463, #598)", () => {
 	const blob = (text: string, type: string) => new Blob([text], { type });
-	const openCard = async (markdown: string) => {
+	const meta = (id: number, name: string, mime: string, size = 2048) => ({
+		id,
+		ref: `shared:${id}`,
+		name,
+		mime,
+		size,
+	});
+	const card = (markdown: string) => {
 		const md = markdownBlock(markdown);
 		document.body.append(md);
-		md.querySelector<HTMLButtonElement>(".shared-card-open")?.click();
-		await vi.waitFor(() => expect(fetchSharedBlob).toHaveBeenCalled());
-		return md;
+		return md.querySelector<HTMLElement>(".shared-card") as HTMLElement;
 	};
+	const buttons = (c: HTMLElement) =>
+		[...c.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
 	beforeEach(() => {
 		document.body.replaceChildren();
+		acpSharedMeta.mockReset();
+		acpSharedMeta.mockImplementation(() => Promise.reject(new Error("offline")));
 	});
 
-	it("a Markdown file: the text viewer, rendered, from the one read", async () => {
+	it("before the record: the text as written and only «Descargar»", () => {
+		acpSharedMeta.mockImplementation(() => new Promise(() => {}));
+		const c = card("[captura del login](shared:40)");
+		expect(c.querySelector(".shared-card-type")?.textContent).toBe("ARCHIVO");
+		expect(c.querySelector(".shared-card-name")?.textContent).toBe("captura del login");
+		expect(buttons(c)).toEqual(["Descargar captura del login"]);
+	});
+	it("an image: its real name and type, the text and size below, «Abrir» to the viewer — never a download", async () => {
+		acpSharedMeta.mockResolvedValue(meta(41, "login.png", "image/png", 340 * 1024));
+		fetchSharedBlob.mockResolvedValue(blob("png", "image/png"));
+		const c = card("[captura del login](shared:41)");
+		await vi.waitFor(() => expect(c.querySelector(".shared-card-type")?.textContent).toBe("PNG"));
+		expect(c.querySelector(".shared-card-name")?.textContent).toBe("login.png");
+		expect(c.querySelector(".shared-card-sub")?.textContent).toBe("340 KB · captura del login");
+		expect(buttons(c)).toEqual(["Abrir login.png", "Descargar login.png"]);
+		c.querySelector<HTMLButtonElement>(".shared-card-open")?.click();
+		await vi.waitFor(() =>
+			expect(document.querySelector(".shared-viewer .sv-caption")?.textContent).toBe("login.png"),
+		);
+		expect(saveBlob).not.toHaveBeenCalled();
+	});
+	it("a ZIP: only «Descargar»; the same text as the name: no description", async () => {
+		acpSharedMeta.mockResolvedValue(meta(42, "export.zip", "application/zip", 100));
+		const c = card("[export.zip el de hoy](shared:42)");
+		await vi.waitFor(() => expect(c.querySelector(".shared-card-type")?.textContent).toBe("ZIP"));
+		expect(buttons(c)).toEqual(["Descargar export.zip"]);
+		acpSharedMeta.mockResolvedValue(meta(43, "informe final", "application/pdf"));
+		const same = card("[informe final](shared:43)");
+		await vi.waitFor(() =>
+			expect(same.querySelector(".shared-card-sub")?.textContent).toBe("2 KB"),
+		);
+	});
+	it("the record is read once per id: a re-render draws it at once", async () => {
+		acpSharedMeta.mockResolvedValue(meta(44, "notas.md", "text/markdown"));
+		const c = card("[las notas](shared:44)");
+		await vi.waitFor(() =>
+			expect(c.querySelector(".shared-card-name")?.textContent).toBe("notas.md"),
+		);
+		const again = markdownBlock("[las notas](shared:44)");
+		expect(again.querySelector(".shared-card-name")?.textContent).toBe("notas.md");
+		expect(acpSharedMeta).toHaveBeenCalledTimes(1);
+	});
+	it("a deleted file: «ya no está disponible» in place of the buttons", async () => {
+		acpSharedMeta.mockRejectedValue(new ApiCodeError("HTTP 404", "not-found", 404));
+		const c = card("[el viejo](shared:45)");
+		await vi.waitFor(() => expect(c.dataset.state).toBe("gone"));
+		expect(c.querySelector(".shared-card-acts")?.textContent).toBe(
+			"el viejo ya no está disponible",
+		);
+		expect(c.querySelectorAll("button")).toHaveLength(0);
+	});
+
+	// The record could not be read: «Abrir» reads the content and its type decides.
+	const openByContent = async (markdown: string) => {
+		const c = card(markdown);
+		await vi.waitFor(() => expect(c.querySelector(".shared-card-open")).not.toBeNull());
+		c.querySelector<HTMLButtonElement>(".shared-card-open")?.click();
+		await vi.waitFor(() => expect(fetchSharedBlob).toHaveBeenCalled());
+		return c;
+	};
+	it("no record, a Markdown file: the text viewer, rendered, from the one read", async () => {
 		fetchSharedBlob.mockResolvedValue(blob("# Informe\n\nhola", "text/markdown; charset=utf-8"));
-		await openCard("[informe final](shared:31)");
+		await openByContent("[informe final](shared:31)");
 		await vi.waitFor(() =>
 			expect(document.querySelector(".shared-text .st-body h1")?.textContent).toBe("Informe"),
 		);
@@ -223,9 +297,9 @@ describe("«Abrir» of a link whose text names no type (#463)", () => {
 		expect(fetchSharedBlob).toHaveBeenCalledTimes(1);
 		expect(saveBlob).not.toHaveBeenCalled();
 	});
-	it("a TXT behind a sentence with a dot: the text viewer, in mono", async () => {
+	it("no record, a TXT behind a sentence with a dot: the text viewer, in mono", async () => {
 		fetchSharedBlob.mockResolvedValue(blob("línea 1\nlínea 2\n", "text/plain;charset=utf-8"));
-		await openCard("[request.txt R33 (R-5A) 20261207T210505Z](shared:32)");
+		await openByContent("[request.txt R33 (R-5A) 20261207T210505Z](shared:32)");
 		await vi.waitFor(() =>
 			expect(document.querySelector(".shared-text .st-pre")?.textContent).toBe(
 				"línea 1\nlínea 2\n",
@@ -233,9 +307,18 @@ describe("«Abrir» of a link whose text names no type (#463)", () => {
 		);
 		expect(saveBlob).not.toHaveBeenCalled();
 	});
-	it("anything else is saved, as «Descargar» would", async () => {
+	it("no record, an image: the image viewer from the one read, not a download", async () => {
+		fetchSharedBlob.mockResolvedValue(blob("png", "image/png"));
+		await openByContent("[la captura](shared:34)");
+		await vi.waitFor(() =>
+			expect(document.querySelector(".shared-viewer .sv-img")?.getAttribute("src")).toBeTruthy(),
+		);
+		expect(fetchSharedBlob).toHaveBeenCalledTimes(1);
+		expect(saveBlob).not.toHaveBeenCalled();
+	});
+	it("no record, anything else is saved, as «Descargar» would", async () => {
 		fetchSharedBlob.mockResolvedValue(blob("PK", "application/zip"));
-		await openCard("[el export](shared:33)");
+		await openByContent("[el export](shared:33)");
 		await vi.waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
 		expect(saveBlob.mock.calls[0]?.[1]).toBe("el export");
 		expect(document.querySelector(".shared-text")).toBeNull();

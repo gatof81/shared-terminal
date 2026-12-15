@@ -8,14 +8,32 @@
  *     first frame on — loading, loaded, failed or gone take the same height,
  *     so the reading anchor and «↓ N nuevos» never move when an image
  *     arrives (only its width changes); several in a row: a strip of tiles;
- *   - anything else: a card with «Abrir» / «Descargar».
+ *   - anything else: a card with «Abrir» (when it shows the file) and
+ *     «Descargar»; a link whose text names no type reads its record first.
  * An image is read only when it comes near the screen (IntersectionObserver,
  * 300 px ahead), through sharedStore's queue of 3 and its cache by id.
  */
 
+import type { AcpSharedFile } from "./api.js";
 import { type FileIconName, fileIcon } from "./fileIcons.js";
-import { isVideoRef, kindOf, type PersonPart, type SharedRef, typeLabel } from "./sharedRefs.js";
-import { cachedImage, type SharedImage, sharedImage } from "./sharedStore.js";
+import {
+	formatBytes,
+	isVideoRef,
+	kindOf,
+	middleCut,
+	type OpenWith,
+	openWith,
+	type PersonPart,
+	type SharedRef,
+	typeLabel,
+} from "./sharedRefs.js";
+import {
+	cachedImage,
+	cachedMeta,
+	type SharedImage,
+	sharedImage,
+	sharedMeta,
+} from "./sharedStore.js";
 import { videoFrame } from "./sharedVideo.js";
 import { canOpen, downloadShared, isGone, openImageViewer, openShared } from "./sharedViewer.js";
 import { el } from "./ui.js";
@@ -267,28 +285,100 @@ function linkBtn(text: string, onClick: () => void): HTMLButtonElement {
 	return b;
 }
 
-/** A file that is not an image: type, name (never cut), «Abrir» (not for a ZIP) and «Descargar». */
+/**
+ * A file that is not an image: type, name (never cut), «Abrir» only when it
+ * shows the file (a viewer, the PDF's tab: never for a ZIP) and «Descargar».
+ *
+ * A link's text is free (`[captura del login](shared:7)`): when it names no
+ * type, the card reads the file's record when it comes near (once per id,
+ * sharedStore) and is redrawn by it — the real name and type, the size, the
+ * text the agent wrote as a description, and «Abrir» by the real type (an
+ * image to the viewer, never a download). Until then there is no «Abrir».
+ * Such a card never changes its height when the record arrives (the reading
+ * anchor): its name takes two lines' room from the first paint (CSS
+ * `.by-record`) and is cut in the middle past NAME_ROOM characters — the
+ * link's text before, the real name after, either can be the longer one —
+ * the whole name in its title and in the buttons' labels; the record's line
+ * is one line; «ya no está» keeps the buttons' height.
+ */
 export function fileCard(ref: SharedRef): HTMLElement {
 	const card = el("div", "shared-card");
 	const type = el("span", "shared-card-type");
 	type.setAttribute("aria-hidden", "true");
-	type.append(fileIcon(iconOf(ref.name)), el("span", undefined, typeLabel(ref.name)));
-	const name = ref.name || `compartido ${ref.id}`;
+	const nameEl = el("span", "shared-card-name");
+	const sub = el("span", "shared-card-sub");
+	const info = el("span", "shared-card-info");
+	info.append(nameEl, sub);
 	const acts = el("div", "shared-card-acts");
-	if (canOpen(ref)) {
-		const open = el("button", "btn sm shared-card-open", "Abrir");
-		open.type = "button";
-		open.setAttribute("aria-label", `Abrir ${name}`);
-		open.addEventListener("click", () => openShared(ref, open));
-		acts.append(open);
+	card.append(type, info, acts);
+	const byRecord = openWith(ref.name) === null;
+	if (byRecord) card.classList.add("by-record");
+
+	const draw = (shown: SharedRef, open: boolean, desc = "", size: number | null = null) => {
+		const name = shown.name || `compartido ${shown.id}`;
+		type.replaceChildren(
+			fileIcon(iconOf(shown.name)),
+			el("span", undefined, typeLabel(shown.name)),
+		);
+		nameEl.textContent = byRecord ? middleCut(name, NAME_ROOM) : name;
+		nameEl.title = nameEl.textContent === name ? "" : name;
+		const line = [size === null ? "" : formatBytes(size), desc].filter(Boolean).join(" · ");
+		sub.textContent = line;
+		sub.title = line;
+		sub.hidden = line === "";
+		acts.replaceChildren();
+		if (open) {
+			const b = el("button", "btn sm shared-card-open", "Abrir");
+			b.type = "button";
+			b.setAttribute("aria-label", `Abrir ${name}`);
+			b.addEventListener("click", () => openShared(shown, b));
+			acts.append(b);
+		}
+		const dl = el("button", "btn sm", "Descargar");
+		dl.type = "button";
+		dl.setAttribute("aria-label", `Descargar ${name}`);
+		dl.addEventListener("click", () => void downloadShared(shown));
+		acts.append(dl);
+	};
+	const drawMeta = (m: AcpSharedFile) => {
+		const real: SharedRef = { id: ref.id, name: m.name, image: m.mime.startsWith("image/") };
+		const desc = ref.name.trim() === m.name ? "" : ref.name.trim();
+		draw(real, opensByType(openWith(m.name, m.mime)), desc, m.size);
+	};
+
+	if (!byRecord) {
+		draw(ref, canOpen(ref));
+		return card;
 	}
-	const dl = el("button", "btn sm", "Descargar");
-	dl.type = "button";
-	dl.setAttribute("aria-label", `Descargar ${name}`);
-	dl.addEventListener("click", () => void downloadShared(ref));
-	acts.append(dl);
-	card.append(type, el("span", "shared-card-name", name), acts);
+	const have = cachedMeta(ref.id);
+	if (have) {
+		drawMeta(have);
+		return card;
+	}
+	// Not known yet: the text as written, and only «Descargar».
+	draw(ref, false);
+	whenNear(card, () => {
+		sharedMeta(ref.id).then(drawMeta, (err) => {
+			if (isGone(err)) {
+				card.dataset.state = "gone";
+				acts.replaceChildren(
+					el("span", "shared-card-gone", `${ref.name || "El archivo"} ya no está disponible`),
+				);
+			} else draw(ref, true); // «Abrir» reads the content and decides (openByContent).
+		});
+	});
 	return card;
+}
+
+/**
+ * What two lines of a card's name hold at 320 px (the narrowest phone, a
+ * list's indent included), with room for the breaks a name's words force.
+ */
+const NAME_ROOM = 28;
+
+/** «Abrir» by the real type: a viewer or the PDF's tab; a video plays in its frame, a ZIP only downloads. */
+function opensByType(w: OpenWith | null): boolean {
+	return w === "image" || w === "text" || w === "pdf";
 }
 
 /** The icon of a file by its name: image, video, archive (zip) or document. */

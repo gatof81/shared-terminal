@@ -6,6 +6,7 @@ import {
 	formatBytes,
 	kindOf,
 	maxBytesFor,
+	openWith,
 	parseSharedLine,
 	personParts,
 	refFor,
@@ -152,5 +153,40 @@ describe("types and names", () => {
 		expect(formatBytes(2.3 * 1024 * 1024)).toBe("2,3 MB");
 		expect(formatBytes(25 * 1024 * 1024)).toBe("25 MB");
 		expect(formatBytes(512)).toBe("512 B");
+	});
+});
+
+describe("openWith: what «Abrir» does, by the name or else the real type (#598)", () => {
+	const IMAGES: Array<[string, string]> = [
+		["png", "image/png"],
+		["jpg", "image/jpeg"],
+		["jpeg", "image/jpeg"],
+		["gif", "image/gif"],
+		["webp", "image/webp"],
+		["avif", "image/avif"],
+		["bmp", "image/bmp"],
+		["ico", "image/x-icon"],
+		["svg", "image/svg+xml"],
+	];
+	it("every image type the backend accepts: the image viewer, by name and by type", () => {
+		for (const [ext, mime] of IMAGES) {
+			expect(openWith(`a.${ext.toUpperCase()}`)).toBe("image");
+			expect(openWith("captura del login", mime)).toBe("image");
+		}
+	});
+	it("text types: the text viewer; a PDF: its tab; a video: its frame", () => {
+		expect(openWith("x", "text/markdown; charset=utf-8")).toBe("text");
+		expect(openWith("x", "application/json")).toBe("text");
+		expect(openWith("x", "text/csv")).toBe("text");
+		expect(openWith("server.log")).toBe("text");
+		expect(openWith("x", "application/pdf")).toBe("pdf");
+		expect(openWith("x", "video/quicktime")).toBe("video");
+	});
+	it("a ZIP or an unknown type: none (only «Descargar»); no name and no type: not known yet", () => {
+		expect(openWith("export.zip")).toBe("none");
+		expect(openWith("x", "application/zip")).toBe("none");
+		expect(openWith("x", "application/octet-stream")).toBe("none");
+		expect(openWith("informe final")).toBeNull();
+		expect(openWith("request.txt R33 (R-5A)")).toBeNull();
 	});
 });

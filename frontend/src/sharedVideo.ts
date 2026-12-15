@@ -13,10 +13,10 @@
  * blobs can close a phone's tab. Images keep their own cache (sharedStore).
  */
 
-import { type AcpSharedFile, acpSharedMeta, fetchSharedProgress } from "./api.js";
+import { fetchSharedProgress } from "./api.js";
 import { fileIcon } from "./fileIcons.js";
 import { formatBytes, middleCut, type SharedRef, VIDEO_MAX_BYTES } from "./sharedRefs.js";
-import { onSharedRelease } from "./sharedStore.js";
+import { cachedMeta, onSharedRelease, sharedMeta } from "./sharedStore.js";
 import { downloadShared, isGone } from "./sharedViewer.js";
 import { el } from "./ui.js";
 
@@ -32,9 +32,6 @@ function releaseCurrent(): void {
 // Leaving the project or the account drops the video with the images.
 onSharedRelease(releaseCurrent);
 
-/** Records already read, by id (a re-render does not read again). */
-const metas = new Map<number, AcpSharedFile>();
-
 function reducedMotion(): boolean {
 	return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -46,7 +43,7 @@ export function videoFrame(ref: SharedRef, whenNear: WhenNear): HTMLElement {
 	const frame = el("div", "md-video-frame");
 	fig.append(frame);
 	const name = ref.name || `compartido ${ref.id}`;
-	let size: number | null = metas.get(ref.id)?.size ?? null;
+	let size: number | null = cachedMeta(ref.id)?.size ?? null;
 	let abort: AbortController | null = null;
 	let url: string | null = null;
 
@@ -188,9 +185,8 @@ export function videoFrame(ref: SharedRef, whenNear: WhenNear): HTMLElement {
 	idle();
 	if (size === null)
 		whenNear(frame, () => {
-			acpSharedMeta(ref.id).then(
+			sharedMeta(ref.id).then(
 				(m) => {
-					metas.set(ref.id, m);
 					size = m.size;
 					if (frame.dataset.state === "idle") idle();
 				},

@@ -42,9 +42,9 @@ import { projectName, projectState } from "./projectDirectory.js";
 import { type LibraryRoute, navigateProject, projectRouteHash } from "./router.js";
 import { iconOf, lazyThumb } from "./sharedMedia.js";
 import { meterEl, type SharedSpace } from "./sharedMeter.js";
-import { formatBytes, isVideoRef, type SharedRef, typeLabel } from "./sharedRefs.js";
+import { formatBytes, type SharedRef, typeLabel } from "./sharedRefs.js";
 import { forgetShared } from "./sharedStore.js";
-import { downloadShared, openShared } from "./sharedViewer.js";
+import { canOpen, downloadShared, openShared } from "./sharedViewer.js";
 import { button, el, syncChildren } from "./ui.js";
 
 /** The batch routes' cap (acp/shared.ts SHARED_BATCH_MAX). */
@@ -1091,9 +1091,9 @@ function rowEl(f: AcpLibraryItem): HTMLElement {
 	open.type = "button";
 	open.dataset.label = ref.image
 		? `Ver imagen: ${f.name}`
-		: isVideoRef(ref)
-			? `Descargar ${f.name}`
-			: `Abrir ${f.name}`;
+		: canOpen(ref)
+			? `Abrir ${f.name}`
+			: `Descargar ${f.name}`;
 	const name = nameEl(f.name);
 	const kind = el("span", "sl-kind", `${typeLabel(f.name)} · ${formatBytes(f.size)}`);
 	const who = el("span", "sl-who", `${whoOf(f)} · ${topicOf(f)}`);
@@ -1180,7 +1180,8 @@ function openMenu(f: AcpSharedFile, opener: HTMLElement): void {
 		anchor: opener,
 		anchorAlign: "end",
 		items: [
-			...(isVideoRef(ref) ? [] : [{ id: "open", label: "Abrir" }]),
+			// Only what «Abrir» shows: not a video (its frame plays it), not a ZIP.
+			...(canOpen(ref) ? [{ id: "open", label: "Abrir" }] : []),
 			{ id: "download", label: "Descargar" },
 			...(goTo ? [{ id: "goto", label: goTo }] : []),
 			// Reversible («Deshacer», Eliminados): no confirmation, so no «…» (CMP-14).

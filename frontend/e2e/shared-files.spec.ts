@@ -5,7 +5,7 @@
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { CONV_IDS, type MockBackend, PROJECT_IDS, solidPng } from "./mockBackend.js";
 
 const HZ = PROJECT_IDS.hz;
 const TOPIC = `#/projects/${HZ}/c/${CONV_IDS.backend}`;
@@ -144,27 +144,29 @@ test.describe("shared files in a topic", () => {
 		expect((await dl).suggestedFilename()).toBe("export.zip");
 	});
 
-	test("«Abrir» of a link whose text names no type: the text viewer, not a download (#463)", async ({
+	test("a link whose text names no type: the real name, and «Abrir» by the real type (#463, #598)", async ({
 		app,
 		backend,
 		page,
 	}) => {
 		seed(backend);
-		const file = (name: string, mime: string, text: string) =>
-			backend.addShared({
-				name,
-				mime,
-				content: Buffer.from(text),
-				author: "dev",
-				conversationId: CONV_IDS.backend,
-			});
-		const md = file("informe-final.md", "text/markdown", "# Informe final\n\nTodo **verde**.\n");
-		const txt = file("request.txt", "text/plain", "pedido R33\n");
+		const add = (name: string, mime: string, content: Buffer) =>
+			backend.addShared({ name, mime, content, author: "dev", conversationId: CONV_IDS.backend });
+		const md = add(
+			"informe-final.md",
+			"text/markdown",
+			Buffer.from("# Informe final\n\nTodo **verde**.\n"),
+		);
+		const txt = add("request.txt", "text/plain", Buffer.from("pedido R33\n"));
+		const png = add("login.png", "image/png", solidPng(48, 32, [200, 60, 60]));
+		const zip = add("export.zip", "application/zip", Buffer.from("PK\u0005\u0006"));
 		backend.addAcpMessage({
 			to_id: "dev",
 			body: "@dev el informe",
 			state: "done",
-			result_text: `Listo: [informe final](shared:${md.id}) y [request.txt R33 (R-5A)](shared:${txt.id}).`,
+			result_text:
+				`Listo: [informe final](shared:${md.id}), [request.txt R33 (R-5A)](shared:${txt.id}), ` +
+				`[captura del login](shared:${png.id}) y [el export](shared:${zip.id}).`,
 			project_id: PROJECT_IDS.hz,
 			conversation_id: CONV_IDS.backend,
 			client_id: "shared-no-ext",
@@ -175,20 +177,107 @@ test.describe("shared files in a topic", () => {
 		const item = page.locator(`${THREAD} article`, { hasText: "Listo:" });
 		let downloads = 0;
 		page.on("download", () => downloads++);
+		const cards = item.locator(".shared-card");
+		// The record is read when the card comes near the screen.
+		await cards.last().scrollIntoViewIfNeeded();
+		// Each card says the file's real name and type, the agent's text below.
+		await expect(cards.locator(".shared-card-type")).toHaveText(["MD", "TXT", "PNG", "ZIP"]);
+		await expect(cards.locator(".shared-card-name")).toHaveText([
+			"informe-final.md",
+			"request.txt",
+			"login.png",
+			"export.zip",
+		]);
+		await expect(cards.nth(2).locator(".shared-card-sub")).toHaveText(/ · captura del login$/);
+		// A ZIP: only «Descargar».
+		await expect(cards.nth(3).getByRole("button")).toHaveText(["Descargar"]);
+		// The PNG: «Abrir» shows it in the viewer, nothing is downloaded.
+		const openPng = cards.nth(2).getByRole("button", { name: "Abrir login.png" });
+		await openPng.click();
+		const viewer = page.locator(".shared-viewer .modal-card");
+		await expect(viewer.locator(".sv-caption")).toHaveText("login.png");
+		await expect(viewer.locator(".sv-img")).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(viewer).toBeHidden();
+		await expect(openPng).toBeFocused();
+		// Markdown: the text viewer, rendered.
 		const text = page.locator(".shared-text .modal-card");
-		const open = item.getByRole("button", { name: "Abrir informe final" });
-		await open.click();
-		await expect(text.locator(".st-title")).toHaveText("informe final");
+		await cards.nth(0).getByRole("button", { name: "Abrir informe-final.md" }).click();
+		await expect(text.locator(".st-title")).toHaveText("informe-final.md");
 		await expect(text.locator(".st-body h1")).toHaveText("Informe final");
 		await expect(text.locator(".st-body strong")).toHaveText("verde");
-		// One read: the one that told its type is the one shown.
-		expect(backend.sharedReads.filter((id) => id === md.id)).toHaveLength(1);
 		await page.keyboard.press("Escape");
-		await expect(text).toBeHidden();
-		await expect(open).toBeFocused();
-		await item.getByRole("button", { name: "Abrir request.txt R33 (R-5A)" }).click();
+		await cards.nth(1).getByRole("button", { name: "Abrir request.txt" }).click();
 		await expect(text.locator(".st-pre")).toHaveText("pedido R33\n");
 		expect(downloads).toBe(0);
+		// Each record read once, whatever re-rendered meanwhile.
+		for (const f of [md, txt, png, zip])
+			expect(backend.sharedMetaReads.filter((id) => id === f.id)).toHaveLength(1);
+		expect(backend.sharedReads.filter((id) => id === png.id)).toHaveLength(1);
+	});
+
+	test("a card that reads its record never changes height, whatever the names' length (#598)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		const add = (name: string, mime: string) =>
+			backend.addShared({
+				name,
+				mime,
+				content: Buffer.from("x"),
+				author: "dev",
+				conversationId: CONV_IDS.backend,
+			});
+		const longName = add("Screenshot_2026-12-15_at_22.31.04_login_error_retry.png", "image/png");
+		const short = add("a.md", "text/markdown");
+		const longText = add("b.zip", "application/zip");
+		const broken = add("c.txt", "text/plain");
+		// A failed record keeps the drawing from before it: the text as written.
+		const brokenLong = add("d.txt", "text/plain");
+		backend.sharedFailures.set(broken.id, 500);
+		backend.sharedFailures.set(brokenLong.id, 500);
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: "@dev largos",
+			state: "done",
+			result_text:
+				`Largos:\n\n- [captura](shared:${longName.id})\n- [notas](shared:${short.id})\n` +
+				`- [captura del error al guardar la plantilla con adjuntos y la sesión vencida](shared:${longText.id})\n` +
+				`- [el roto](shared:${broken.id})\n` +
+				`- [registro del servidor durante la prueba de carga nocturna](shared:${brokenLong.id})`,
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			client_id: "shared-long",
+			finished_at: new Date().toISOString(),
+		});
+		// The narrowest phone: two lines of name must still hold the cut name.
+		if (app.mobile) await page.setViewportSize({ width: 320, height: 800 });
+		await app.login("alice");
+		await openTopic(page);
+		const cards = page.locator(`${THREAD} article`, { hasText: "Largos:" }).locator(".shared-card");
+		await cards.last().scrollIntoViewIfNeeded();
+		await expect(cards.locator(".shared-card-type")).toHaveText([
+			"PNG",
+			"MD",
+			"ZIP",
+			"ARCHIVO",
+			"ARCHIVO",
+		]);
+		// The failed record: «Abrir» (it reads the content), the text as written.
+		await expect(cards.nth(3).getByRole("button", { name: "Abrir el roto" })).toBeVisible();
+		// Cut in the middle, the whole name in the buttons' labels.
+		await expect(cards.nth(0).locator(".shared-card-name")).toHaveText(
+			/^Screenshot_2026.*….*_retry\.png$/,
+		);
+		await expect(
+			cards.nth(0).getByRole("button", { name: `Abrir ${longName.name}` }),
+		).toBeVisible();
+		const heights = new Set<number>();
+		await expect(cards.nth(4).getByRole("button", { name: /^Abrir registro/ })).toBeVisible();
+		for (let i = 0; i < 5; i++) heights.add(Math.round((await cards.nth(i).boundingBox())!.height));
+		expect([...heights]).toHaveLength(1);
 	});
 
 	test("a failed read: «No se pudo cargar» and Reintentar, in the same frame", async ({
@@ -243,7 +332,10 @@ test.describe("shared files in a topic", () => {
 		const item = page.locator(`${THREAD} article`, { hasText: "Listo:" });
 		const cards = item.locator("li .shared-card");
 		await expect(cards.locator(".shared-card-type")).toHaveText(["ARCHIVO", "TXT"]);
-		await expect(cards.locator(".shared-card-name")).toHaveText([sentence, long]);
+		// A text that names no type is cut in the middle (its card reads the record
+		// and keeps its height, #598); the whole of it in the title.
+		await expect(cards.locator(".shared-card-name")).toHaveText([/^request\.txt R33 .*…/, long]);
+		await expect(cards.first().locator(".shared-card-name")).toHaveAttribute("title", sentence);
 		const post = page.locator(`${THREAD} .acp-post`, { hasText: "el pedido" });
 		const all = [cards.nth(0), cards.nth(1), post.locator(".md-media-group .shared-card")];
 		for (const w of app.mobile ? [320, 390] : [1280]) {

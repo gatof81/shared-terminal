@@ -384,6 +384,20 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Hacé / no hagas:** lo que coincide va en negrita (COL-3), armado con nodos desde los rangos del backend sobre el texto original; nunca `innerHTML` (INV-6). Los grupos van siempre en el orden Temas · Tareas · Mensajes · Archivos; uno vacío no se dibuja.
 - **Lo verifica:** `e2e/search.spec.ts`, `searchResults.test.ts`.
 
+### CMP-21 Tarjeta de un archivo compartido — `sharedMedia.ts` (`fileCard`)
+
+- **Para qué:** un archivo compartido que no es imagen ni video en el hilo (un agente lo nombra `[texto](shared:<id>)`; la persona lo adjunta): qué es y qué se puede hacer con él.
+- **No se ocupa de:** las imágenes con `![…]` (marco de alto fijo, tira) ni los videos (su marco, `sharedVideo.ts`); la Biblioteca (filas, CMP-11).
+- **Variantes:** chip de tipo (icono de `fileIcons.ts` y la extensión: «PNG», «PDF»; «ARCHIVO» si no se sabe), el nombre a `--fs-m` que nunca se corta (parte en varias líneas; salvo la tarjeta que lee su registro, abajo), una línea a `--fs-xs` `--c-text-2` con el tamaño y el texto que escribió el agente (si no es el nombre), en ese orden para que el tamaño siempre entre, cortada con «…» y entera en su `title`; debajo, a lo ancho, «Abrir» y «Descargar» (`.btn sm`, 36 px; 44 en el teléfono).
+- **Estados:**
+  - **El texto nombra un tipo** (`informe.pdf`): se dibuja de una vez.
+  - **El texto no nombra un tipo** (`[captura del login](shared:7)`, #598): el texto tal cual, «ARCHIVO» y solo «Descargar» hasta que llega el registro (`GET /acp/shared/:id/meta`), leído cuando la tarjeta se acerca a la vista (300 px), una vez por id. Con él: el nombre real, su tipo y el tamaño, y «Abrir» según el tipo real.
+  - **«Abrir» solo si muestra el archivo** (`openWith`, `sharedRefs.ts`): imagen → visor de imágenes, MD/JSON/TXT/LOG/CSV → visor de texto, PDF → pestaña del navegador. Un ZIP (o lo que no tiene visor) lleva solo «Descargar»: nunca un «Abrir» que descarga. Lo mismo en la Biblioteca (la fila y el ⋯).
+  - **Ya no está** (404): «*nombre* ya no está disponible» en lugar de los botones.
+  - **El registro no se pudo leer:** queda «Abrir», que lee el contenido y su tipo decide (una imagen va al visor).
+- **Hacé / no hagas:** ningún estado cambia el alto de la tarjeta (el ancla de lectura, MOB-6). La que lee su registro (clase `by-record`) reserva desde el primer dibujo dos líneas de nombre y la línea del registro, y su nombre (el texto antes, el nombre real después: cualquiera puede ser el más largo) se corta en el medio pasados 28 caracteres (`middleCut`: el principio y la extensión a la vista; lo que entra en dos líneas a 320 px dentro de una lista), entero en su `title` y en las etiquetas de «Abrir» y «Descargar». Es la única excepción a «el nombre nunca se corta». El texto de «ya no está» ocupa el alto de los botones. Una tarjeta nunca se convierte en un marco de imagen al llegar su registro (sería otro alto): la imagen se ve con «Abrir».
+- **Lo verifica:** `e2e/shared-files.spec.ts` («a link whose text names no type…»), `sharedMedia.test.ts`, `sharedRefs.test.ts` (`openWith`).
+
 #### Receta: barra de búsqueda en el lugar — `topicSearch.ts`
 
 Para buscar dentro de lo que se está leyendo sin taparlo (un tema): una barra bajo la cabecera con el campo, «N de M» (`role=status`), Anterior/Siguiente (↑ ↓, 44 px en el teléfono) y ×. Enter va al siguiente y Shift+Enter al anterior; Escape o × la cierran y devuelven el foco a lo que la abrió, con el hilo donde quedó. La coincidencia actual lleva un anillo interior de 2 px `--c-accent` en su burbuja (nunca en toda la fila); no se marca la palabra dentro del texto (Markdown ya renderizado). El mismo criterio vale para el resalte de un mensaje al que se salta (enlace, resultado, «↑ Tu último mensaje»): la burbuja, sin cambiar su fondo ni sus esquinas.

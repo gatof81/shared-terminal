@@ -14,8 +14,14 @@ import { showToast } from "./components/toast.js";
 import { highlightCode } from "./highlight.js";
 import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
-import { downloadName, kindOf, type SharedKind, type SharedRef } from "./sharedRefs.js";
-import { cachedImage, type SharedImage, sharedBlob, sharedImage } from "./sharedStore.js";
+import { downloadName, kindOf, openWith, type SharedKind, type SharedRef } from "./sharedRefs.js";
+import {
+	cachedImage,
+	keepImage,
+	type SharedImage,
+	sharedBlob,
+	sharedImage,
+} from "./sharedStore.js";
 import { el } from "./ui.js";
 import {
 	clampZoom,
@@ -81,10 +87,12 @@ export function openShared(
 const isText = (kind: SharedKind) => kind === "md" || kind === "json" || kind === "text";
 
 /**
- * A reference whose text names no type (an alt, a sentence: #463): the
- * content is read once and its type decides — a text type to the text
- * viewer, anything else saved as «Descargar» would. A PDF is saved too: its
- * tab can only be opened inside the click, and the read is an await later.
+ * A reference whose text names no type (an alt, a sentence: #463) and whose
+ * record could not be read (the card reads it first and names the file by
+ * it): the content is read once and its type decides — an image to the
+ * image viewer, a text type to the text viewer, anything else saved as
+ * «Descargar» would. A PDF is saved too: its tab can only be opened inside
+ * the click, and the read is an await later.
  */
 async function openByContent(ref: SharedRef, opener: HTMLElement | null): Promise<void> {
 	let blob: Blob;
@@ -95,7 +103,10 @@ async function openByContent(ref: SharedRef, opener: HTMLElement | null): Promis
 		return;
 	}
 	const kind = kindOf(ref.name, blob.type);
-	if (isText(kind)) openTextViewer(ref, opener, { kind, blob });
+	if (kind === "image") {
+		keepImage(ref.id, blob);
+		openImageViewer([ref], 0, opener);
+	} else if (isText(kind)) openTextViewer(ref, opener, { kind, blob });
 	else saveBlob(blob, downloadName(ref, blob.type));
 }
 
@@ -103,10 +114,15 @@ function isImage(ref: SharedRef): boolean {
 	return ref.image || kindOf(ref.name) === "image";
 }
 
+/**
+ * Whether «Abrir» shows the file (a viewer, the PDF's tab). Never for a ZIP
+ * (it would only download) nor a video (it plays in its frame). A name that
+ * says no type: yes — «Abrir» reads the content and decides (openByContent).
+ */
 export function canOpen(ref: SharedRef): boolean {
-	const kind = kindOf(ref.name);
-	// A video plays in its frame (sharedVideo.ts), never in a viewer.
-	return ref.image || (kind !== "zip" && kind !== "video");
+	if (ref.image) return true;
+	const w = openWith(ref.name);
+	return w === null || w === "image" || w === "text" || w === "pdf";
 }
 
 function openPdf(ref: SharedRef): void {
