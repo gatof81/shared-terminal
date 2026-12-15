@@ -404,7 +404,16 @@ function paintServerLine(): void {
 		return;
 	}
 	// Read: the facts are said once, in «Estado del servidor» below (Estudio
-	// II); the line above is only for what needs saying — a failed read.
+	// II); the line above is only for what needs saying — a failed read, or a
+	// deploy's claim pause (#526 §6.3: a line, no band — it does not hold the view).
+	const until = stats.claimPause ? new Date(stats.claimPause.until) : null;
+	if (until && !Number.isNaN(until.getTime())) {
+		serverLine.hidden = false;
+		serverLine.replaceChildren(
+			`Pausa por deploy hasta ${clockTime(until)}: no empieza nada nuevo; lo que corre termina.`,
+		);
+		return;
+	}
 	serverLine.hidden = true;
 }
 

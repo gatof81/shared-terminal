@@ -559,6 +559,8 @@ export class MockBackend {
 		freeBytes: 689 * 1024 ** 3,
 		totalBytes: 919 * 1024 ** 3,
 	};
+	/** `/admin/stats` → `claimPause`: a deploy's claim pause (#513), set by a test. */
+	adminClaimPause: { since: string; until: string; by: string } | null = null;
 	/** `/admin/stats` → `resources`: what a test overrides (the memory the sessions use and their caps, how many were read). */
 	adminResources: { totalMemBytes?: number; totalMemLimitBytes?: number; statsAvailable?: number } =
 		{};
@@ -5584,6 +5586,7 @@ export class MockBackend {
 			},
 			db: { callsSinceBoot: 42 },
 			disk: this.adminDisk,
+			claimPause: this.adminClaimPause,
 			resources: {
 				runningCount: by.running,
 				statsAvailable: by.running,
