@@ -1585,6 +1585,23 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of CONTINUATION_EVENT_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #523 (Etapa 6 spec v2 §4): the project's knowledge — see KNOWLEDGE_DDL.
+		// v53 is #512's (#1199), v54 #1203's, v55 #1206's, v56 #1207's. The FTS index is built
+		// from an empty table.
+		version: 57,
+		description: "ACP: knowledge entries (project and global), their history and their FTS5 index",
+		derived: [
+			"knowledge_fts",
+			"knowledge_fts_config",
+			"knowledge_fts_data",
+			"knowledge_fts_docsize",
+			"knowledge_fts_idx",
+		],
+		apply: async () => {
+			for (const sql of KNOWLEDGE_DDL) await dbQuery(sql);
+		},
+	},
 ];
 
 /**
@@ -1764,6 +1781,133 @@ export async function rebuildExternalWaits(
 const CONTINUATION_DDL: readonly string[] = [
 	`CREATE INDEX IF NOT EXISTS idx_tasks_assignee_open ON tasks(owner_user_id, assignee, id)
 		WHERE status IN ('todo', 'doing')`,
+];
+
+/**
+ * v57 (#523, acp/knowledge.ts). KNOWLEDGE: what the person and a project's
+ * agents learned and want the next session to find.
+ *
+ * - `knowledge`: one entry. `project_id` NULL = global (only the person
+ *   writes it). `state`: current · unverified · superseded · invalidated.
+ *   `verified_by` 'owner' (the person) or an agent; the person's own entries
+ *   are born verified by her. `supersedes`: on the INSERT of a replacement,
+ *   the entry it replaces — `trg_knowledge_supersede` marks that one in the
+ *   same statement. `version` guards every write (409 `stale`).
+ * - `knowledge_events`: the history, written ONLY by triggers in the
+ *   statement that changed the entry (append-only: an UPDATE is refused, and
+ *   a DELETE only once its entry is gone). A purge (DELETE of the entry, the
+ *   person only) drops the history with it and leaves one `purged` event
+ *   with no text.
+ * - `knowledge_fts`: FTS5 with external content on title and text, kept by
+ *   three triggers in the writing statement, exactly like v40's
+ *   `agent_messages_fts` (a removal sends 'delete' with the OLD values);
+ *   `knowledgeSearchIndexOk` (dbSnapshot.ts) checks it, db:migrate-check too.
+ *   The filters (owner, project) are not in the index: every read joins the
+ *   entry by primary key and filters there, in the same statement.
+ */
+const KNOWLEDGE_DDL = [
+	`CREATE TABLE IF NOT EXISTS knowledge (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_user_id  TEXT NOT NULL,
+		project_id     TEXT,
+		title          TEXT NOT NULL,
+		text           TEXT NOT NULL,
+		category       TEXT NOT NULL CHECK (category IN ('decision', 'procedure', 'fact', 'constraint', 'known-issue', 'preference')),
+		state          TEXT NOT NULL CHECK (state IN ('current', 'unverified', 'superseded', 'invalidated')),
+		superseded_by  INTEGER,
+		supersedes     INTEGER,
+		invalid_reason TEXT,
+		source_kind    TEXT NOT NULL DEFAULT 'none' CHECK (source_kind IN ('message', 'task', 'pr', 'file', 'url', 'none')),
+		source_ref     TEXT,
+		external       INTEGER NOT NULL DEFAULT 0,
+		author         TEXT NOT NULL,
+		created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		updated_by     TEXT NOT NULL,
+		verified_at    TEXT,
+		verified_by    TEXT,
+		version        INTEGER NOT NULL DEFAULT 1
+	)`,
+	// A project's list (and the global one: project_id NULL), newest change first.
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_project ON knowledge(owner_user_id, project_id, updated_at)",
+	// Entries offered with a task (#524): by their source task.
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_task ON knowledge(owner_user_id, source_ref) WHERE source_kind = 'task'",
+	`CREATE TABLE IF NOT EXISTS knowledge_events (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_user_id TEXT NOT NULL,
+		knowledge_id  INTEGER NOT NULL,
+		project_id    TEXT,
+		actor         TEXT NOT NULL,
+		kind          TEXT NOT NULL,
+		data          TEXT,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+	)`,
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_events_entry ON knowledge_events(owner_user_id, knowledge_id, id)",
+	// An agent's writes today (the daily cap).
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_events_actor ON knowledge_events(owner_user_id, actor, created_at)",
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_events_no_update BEFORE UPDATE ON knowledge_events
+	BEGIN SELECT RAISE(ABORT, 'knowledge history is append-only'); END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_events_no_delete BEFORE DELETE ON knowledge_events
+	WHEN EXISTS (SELECT 1 FROM knowledge k WHERE k.id = OLD.knowledge_id)
+	BEGIN SELECT RAISE(ABORT, 'knowledge history is append-only'); END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_created AFTER INSERT ON knowledge
+	BEGIN
+		INSERT INTO knowledge_events (owner_user_id, knowledge_id, project_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, NEW.project_id, NEW.author, 'created',
+			json_object('title', NEW.title, 'text', NEW.text, 'category', NEW.category, 'state', NEW.state,
+				'supersedes', NEW.supersedes), NEW.created_at);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_supersede AFTER INSERT ON knowledge
+	WHEN NEW.supersedes IS NOT NULL
+	BEGIN
+		UPDATE knowledge SET state = 'superseded', superseded_by = NEW.id, updated_at = NEW.created_at,
+			updated_by = NEW.author, version = version + 1
+		WHERE id = NEW.supersedes AND owner_user_id = NEW.owner_user_id;
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_changed AFTER UPDATE ON knowledge
+	WHEN OLD.version IS NOT NEW.version
+	BEGIN
+		INSERT INTO knowledge_events (owner_user_id, knowledge_id, project_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, NEW.project_id, NEW.updated_by,
+			CASE
+				WHEN NEW.state = 'superseded' AND OLD.state != 'superseded' THEN 'superseded'
+				WHEN NEW.state = 'invalidated' AND OLD.state != 'invalidated' THEN 'invalidated'
+				WHEN NEW.verified_at IS NOT OLD.verified_at AND NEW.verified_at IS NOT NULL THEN 'verified'
+				ELSE 'edited'
+			END,
+			json_object('title', CASE WHEN NEW.title IS NOT OLD.title THEN NEW.title END,
+				'text', CASE WHEN NEW.text IS NOT OLD.text THEN NEW.text END,
+				'category', CASE WHEN NEW.category IS NOT OLD.category THEN NEW.category END,
+				'state', json_array(OLD.state, NEW.state),
+				'supersededBy', NEW.superseded_by, 'reason', NEW.invalid_reason),
+			NEW.updated_at);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_purged AFTER DELETE ON knowledge
+	BEGIN
+		DELETE FROM knowledge_events WHERE owner_user_id = OLD.owner_user_id AND knowledge_id = OLD.id;
+		INSERT INTO knowledge_events (owner_user_id, knowledge_id, project_id, actor, kind)
+		VALUES (OLD.owner_user_id, OLD.id, OLD.project_id, 'owner', 'purged');
+	END`,
+	`CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+		title, text,
+		content = 'knowledge', content_rowid = 'id',
+		tokenize = 'unicode61 remove_diacritics 2'
+	)`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_fts_insert AFTER INSERT ON knowledge
+	BEGIN
+		INSERT INTO knowledge_fts (rowid, title, text) VALUES (NEW.id, NEW.title, NEW.text);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_fts_delete AFTER DELETE ON knowledge
+	BEGIN
+		INSERT INTO knowledge_fts (knowledge_fts, rowid, title, text) VALUES ('delete', OLD.id, OLD.title, OLD.text);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_fts_update AFTER UPDATE OF title, text ON knowledge
+	WHEN OLD.title IS NOT NEW.title OR OLD.text IS NOT NEW.text
+	BEGIN
+		INSERT INTO knowledge_fts (knowledge_fts, rowid, title, text) VALUES ('delete', OLD.id, OLD.title, OLD.text);
+		INSERT INTO knowledge_fts (rowid, title, text) VALUES (NEW.id, NEW.title, NEW.text);
+	END`,
+	"INSERT INTO knowledge_fts (knowledge_fts) VALUES ('rebuild')",
 ];
 
 /**

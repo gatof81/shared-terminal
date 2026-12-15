@@ -1490,6 +1490,61 @@ place, what the row does not say, each field only when it has a value:
 `checks-unreadable`, `checks-contradiction`, `deploy-unreadable`), never GitHub's text or the token:
 the detail goes to the backend log.
 
+## 4i. Knowledge (#523, v57)
+
+What the person and a project's agents learned and want the next session to find (Etapa 6 spec v2 §4,
+addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: title (≤ 120), text
+(≤ 4 KB, Markdown), category (`decision` · `procedure` · `fact` · `constraint` · `known-issue` ·
+`preference`), state (`current` · `unverified` · `superseded` · `invalidated`), source
+(`message` · `task` · `pr` · `file` · `url` · `none`, with its ref) and whether it is **external**
+(a URL, or a GitHub result message), author, verification (when and by whom), version.
+
+- **Scope and isolation (25.01 ★, 25.02).** `project_id` NULL = global. An agent's project is its
+  credential's (`no-project` without one), never a parameter: it reads its project's entries and the
+  global ones and writes only in its project. Global entries are the person's alone (create, edit,
+  supersede, invalidate: 403 `global-owner-only`). Another project's entry, or another owner's, is the
+  same 404 as a missing one. Every read filters owner and project in its own statement: the list by
+  `idx_knowledge_project`, a search by the FTS match joined to the entry by primary key.
+- **Verification (25.04 ★).** The person's entries are born `current`, verified by her; an agent's are
+  born `unverified`. The person, or an agent other than the author (403 `self-verify`), verifies.
+  **Any edit not made by the person sends the entry back to `unverified`** (it loses every
+  verification). `offeredAutomatically` = `current` and verified by the person — so an external entry
+  is never offered until she verifies it; `offerReason` says why (`verified-by-owner`, `unverified`,
+  `verified-by-agent`, `superseded`, `invalidated`).
+- **Content (25.05).** A secret's value in the title, text, source or reason is refused, whoever
+  writes: 422 `contains-secret` with the secret's `secret` name, never its value. An agent writes at
+  most `ACP_KNOWLEDGE_DAILY` (30) times per UTC day (429 `daily-cap`); the person has no cap. Every
+  write after creation names the version it read (409 `stale` with the entry as it is now). Text over
+  4 KB: 413 `too-large`. An archived project's knowledge is read, never written (409 `archived`).
+- **Similar entries (spec 5).** Creating looks for live entries in reach whose title shares at least
+  half of its words with the new one (FTS on the title, then the overlap; `titleOverlap`): if any,
+  409 `similar` with up to five (`id`, `ref`, `title`, `state`, `author`, `verifiedBy`, `updatedAt`,
+  `excerpt`) and nothing is written. The writer chooses: `supersedes: <id>` (+ its `version`), which
+  writes the new entry and marks the old one `superseded` in the same statement, or `distinct: true`.
+- **History (append-only).** `knowledge_events`, written only by triggers in the writing statement
+  (`created`, `edited`, `verified`, `superseded`, `invalidated`, each with what changed); an UPDATE is
+  refused, a DELETE only once its entry is gone. **Purge (25.08):** `DELETE /knowledge/:id`, the person
+  only, removes the entry and its history and leaves one `purged` event with no text. A backup taken
+  before keeps it, as with topics.
+- **Search index.** `knowledge_fts` (FTS5, external content, `unicode61 remove_diacritics 2`) over
+  title and text, kept by triggers like `agent_messages_fts`; `knowledgeSearchIndexOk` (dbSnapshot.ts)
+  and `db:migrate-check` check it (FTS5 `integrity-check`, rank 1). The backup manifest counts the
+  tables like any other (25.03).
+- **Linked tasks.** An entry is linked to the task of its source (`source.kind = task`), and only to
+  that one: `linkedTasks` and what #524 offers with a task read it by `idx_knowledge_task`. There is no
+  link table (spec v2 §5 reviewed in #1202): an entry about several tasks names the story above them.
+- **Frames.** `/ws/acp` `{type: "knowledge", knowledge}` (the list view) on every write, and
+  `{type: "knowledge", purged: {id, projectId}}` on a purge.
+
+| Route | |
+| --- | --- |
+| `GET /api/acp/knowledge?projectId=&q=&scope=project\|global&author=&category=&state=&before=` | a page of 50, newest change first: `entries` (list view; with `q`, the title's match ranges), `total`, `filtered`, `authors`, `next`. The person names a project (its entries and the global ones) or none (global only); `state` = `live` (default: current and unverified) · `current` · `unverified` · `stale30` (live, unverified for 30 days or more) · `superseded` · `invalidated` · `all` |
+| `GET /api/acp/knowledge/:id` (`k12` or `12`) | the list view plus `text`, `source`, `linkedTasks`, `invalidReason`, `supersededBy {id, ref, title}`, `offerReason`, `history` |
+| `POST /api/acp/knowledge {title, text, category, source?, external?, distinct?, supersedes? + version}` | 201; the person adds `projectId` or `scope: "global"`; 409 `similar` |
+| `PATCH /api/acp/knowledge/:id {version, title?, text?, category?, source?}` | an edit (live entries only: 409 `not-live`) |
+| `POST /api/acp/knowledge/:id/verify {version}` / `…/invalidate {version, reason?}` | verify; invalidate (reason ≤ 300) |
+| `DELETE /api/acp/knowledge/:id` | the person's purge; 204 |
+
 ## 4e. Shared files (#894 R-C, v35)
 
 What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
