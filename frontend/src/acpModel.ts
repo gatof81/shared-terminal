@@ -4,6 +4,7 @@
 
 import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
 import { deliveredContinuation, readyText } from "./continuationModel.js";
+import { clockTime } from "./format.js";
 import { agentWaitShort, agentWaitText } from "./waitModel.js";
 
 /** The models offered for an ACP agent; the first is the default. */
@@ -427,6 +428,7 @@ export function teamState(
 		| "heldBy"
 		| "externalWaits"
 		| "readyTasks"
+		| "claimPause"
 	>,
 	ctx: {
 		here: string | null;
@@ -472,7 +474,7 @@ export function teamState(
 	// A deploy's pause wins over what it waits for (@qa, #526 §6.3): nothing of
 	// its queue starts until it ends, whatever else it waits for.
 	if (queued && a.queue?.[0]?.wait?.reason === "claims-paused")
-		return { label: `${queued} en cola · pausa por deploy`, tone: "busy" };
+		return { label: `${queued} en cola · pausa por deploy${pauseUntil(a)}`, tone: "busy" };
 	const waiting = a.waitingFor?.[0];
 	if (waiting) return { label: `esperando a @${waiting.agent}`, tone: "idle" };
 	// What it waits for on GitHub (5B), the one of the topic on screen first;
@@ -640,7 +642,7 @@ export interface WaitPart {
 
 export interface WaitContext {
 	/** The agent the message waits for, as last read. */
-	agent?: Pick<AcpAgentInfo, "runningIn">;
+	agent?: Pick<AcpAgentInfo, "runningIn" | "claimPause">;
 	name: string;
 	/** The message's own topic and work. */
 	here: string | null;
@@ -659,6 +661,13 @@ function quoted(title: string): string {
 }
 
 /** What comes after «en cola — » (empty: nothing to say); null: not «en cola» (a login). */
+/** « hasta 10:42» while a deploy's claim pause holds (#526 §6.1); "" when /agents did not say it. */
+export function pauseUntil(a: Pick<AcpAgentInfo, "claimPause"> | undefined, sep = ""): string {
+	const until = a?.claimPause?.until;
+	const d = until ? new Date(until) : null;
+	return d && !Number.isNaN(d.getTime()) ? `${sep} hasta ${clockTime(d)}` : "";
+}
+
 export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart[] | null {
 	if (!wait) return [];
 	const by = wait.by ?? {};
@@ -712,7 +721,7 @@ export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart
 		case "claims-paused":
 			return [
 				text(
-					"en pausa por un deploy",
+					`en pausa por un deploy${pauseUntil(ctx.agent, ",")}`,
 					"Mientras se actualiza el servidor no empieza nada nuevo. Lo que corre termina; lo que espera sigue en la cola.",
 				),
 			];

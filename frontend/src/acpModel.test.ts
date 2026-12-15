@@ -405,6 +405,10 @@ describe("teamState (the seven words)", () => {
 		expect(label(q("runner-down"), true)).toBe("1 en cola · sesión detenida");
 		expect(label(q("global-full"))).toBe("1 en cola · espera lugar");
 		expect(label(q("claims-paused"))).toBe("1 en cola · pausa por deploy");
+		const until = new Date(2026, 11, 15, 10, 42).toISOString();
+		expect(label({ ...q("claims-paused"), claimPause: { until } })).toBe(
+			"1 en cola · pausa por deploy hasta 10:42",
+		);
 		// The pause wins over a GitHub wait or another agent (@qa, §6.3).
 		const gh = { kind: "pr-checks", ref: "412", conversationId: "c1" };
 		expect(
@@ -643,6 +647,12 @@ describe("recipient rows (3B F2)", () => {
 		["agent-full, none in course yet", { reason: "agent-full" }, { runningIn: [] }, "en cola"],
 		["global-full", { reason: "global-full" }, {}, "en cola — espera lugar en el servidor"],
 		["claims-paused (#513)", { reason: "claims-paused" }, {}, "en cola — en pausa por un deploy"],
+		[
+			"claims-paused with its end (#526 §6.1)",
+			{ reason: "claims-paused" },
+			{ claimPause: { until: new Date(2026, 11, 15, 10, 42).toISOString() } },
+			"en cola — en pausa por un deploy, hasta 10:42",
+		],
 		[
 			"slot-held, a topic",
 			{ reason: "slot-held", by: { conversationId: "c2", work: null } },

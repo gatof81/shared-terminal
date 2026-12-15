@@ -1158,6 +1158,8 @@ export interface AdminStats {
 	db: { callsSinceBoot: number; walBytes?: number };
 	/** The filesystem of the workspaces; null when the server could not read it. */
 	disk?: { freeBytes: number; totalBytes: number } | null;
+	/** A deploy's claim pause in force (#513), or null. */
+	claimPause?: { since: string; until: string; by: string } | null;
 	// #270: aggregate live CPU/RAM across running sessions + the bounds
 	// the "Edit caps" form needs to know about. `limits` carries the
 	// per-session min/max/default the backend will validate against, so

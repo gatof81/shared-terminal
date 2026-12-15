@@ -208,11 +208,13 @@ test.describe("Deploy (§6)", () => {
 			queue: [
 				{ id: 99, conversationId: CONV_IDS.backend, work: null, wait: { reason: "claims-paused" } },
 			],
+			// /agents says until when (#526 §6.1); the e2e runs in UTC.
+			claimPause: { until: "2026-12-15T10:42:00.000Z" },
 		});
 		await app.login("alice", `#/projects/${HZ}`);
 		// Equipo (the rail, desktop): @dev also waits for GitHub; the pause is what holds it.
 		if ((page.viewportSize()?.width ?? 0) > 768)
-			await expect(page.getByText("1 en cola · pausa por deploy").first()).toBeVisible();
+			await expect(page.getByText("1 en cola · pausa por deploy hasta 10:42").first()).toBeVisible();
 		await page.locator("#inbox-btn").click();
 		const box = page.getByRole("dialog");
 		const deploy = box.locator(".acp-ib-item.is-held", { hasText: /^.*deploy de \w{7} · vencido/ });
