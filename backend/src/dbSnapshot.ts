@@ -67,14 +67,26 @@ export function integrityOk(db: DatabaseSyncT): boolean {
  * mismatch (SQLITE_CORRUPT_VTAB) would stop the backend.
  */
 export function messageSearchIndexOk(db: DatabaseSyncT): boolean | null {
-	const t = db
-		.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_messages_fts'")
-		.all();
+	return ftsIndexOk(db, "agent_messages_fts");
+}
+
+/** The same check for v57's `knowledge_fts` (acp/knowledge.ts). */
+export function knowledgeSearchIndexOk(db: DatabaseSyncT): boolean | null {
+	return ftsIndexOk(db, "knowledge_fts");
+}
+
+// An external-content FTS5 index against its content table: FTS5's own
+// 'integrity-check' with rank 1 compares the index with the content (rank 0
+// checks only the index's internal structure). null = no such index (a
+// database before its migration).
+function ftsIndexOk(
+	db: DatabaseSyncT,
+	table: "agent_messages_fts" | "knowledge_fts",
+): boolean | null {
+	const t = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").all(table);
 	if (t.length === 0) return null;
 	try {
-		db.prepare(
-			"INSERT INTO agent_messages_fts (agent_messages_fts, rank) VALUES ('integrity-check', 1)",
-		).run();
+		db.prepare(`INSERT INTO ${table} (${table}, rank) VALUES ('integrity-check', 1)`).run();
 		return true;
 	} catch (err) {
 		// SQLITE_CORRUPT_VTAB exactly: a plain CORRUPT (11) is the database itself,
