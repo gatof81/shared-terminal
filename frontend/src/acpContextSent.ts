@@ -1,10 +1,10 @@
 // acpContextSent.ts — «Contexto que recibió @dev» (#526, ux-detalle §5.2): the
 // [st-contexto] block Shared Terminal added to a message when the agent's
 // session started (opened, resumed or compacted), read on demand. Read-only;
-// the backend keeps the block as text: drawn as Markdown, like a task's note.
+// the backend keeps the block as text, so it is shown literally, as it went
+// (no Markdown: @architect, #1221).
 
 import { type AcpMessage, acpMessageContext } from "./api.js";
-import { markdownBlock } from "./chatMarkdown.js";
 import { copyText } from "./clipboard.js";
 import { createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
@@ -79,7 +79,7 @@ export function openContextSent(m: AcpMessage, opener: Element | null): void {
 		void acpMessageContext(m.id)
 			.then((r) => {
 				block = r.text;
-				text.replaceChildren(markdownBlock(r.text));
+				text.textContent = r.text;
 				status.textContent = "";
 				copy.disabled = false;
 			})
