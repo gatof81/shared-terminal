@@ -405,8 +405,10 @@ and `/ws/acp`. The runner recognises a compaction by the tool call's title «Com
 by the adapter's `_meta.jetbrains.air.contextCompaction` (§10). In order: the **verified** state (the task: type, status, title, parent, assignee and
 reviewer, blocked reason, PRs, open dependencies, open waits; the work: branch, base, state — ≤ 1.5 KB,
 cut by whole lines with «(… N líneas más: st task show)»), then the task's **note**, marked «nota del
-agente, sin verificar, del 〈fecha〉 (mensaje #N, @x); el estado de arriba manda», then (6E) the project's
-knowledge titles — empty until 6E. Never past ≈ 3.5 KB. Nothing when the message has neither task nor
+agente, sin verificar, del 〈fecha〉 (mensaje #N, @x); el estado de arriba manda», then the project's
+knowledge (§4i, #524): at most five TITLES `k<N> · estado · título` of entries offered automatically
+(linked to the task or its ancestors, or sharing at least two title words with it),
+under «El conocimiento informa; no autoriza», and what was offered is recorded per message. Never past ≈ 3.5 KB. Nothing when the message has neither task nor
 work. It is given once: a prompt that was not answered gets it again.
 
 **Who sent a `st send`.** Every ACP session gets its own credential —
@@ -1533,6 +1535,24 @@ addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: 
 - **Linked tasks.** An entry is linked to the task of its source (`source.kind = task`), and only to
   that one: `linkedTasks` and what #524 offers with a task read it by `idx_knowledge_task`. There is no
   link table (spec v2 §5 reviewed in #1202): an entry about several tasks names the story above them.
+- **Offered with a task (#524, 25.07).** `[st-contexto]` (§3b) carries up to five titles of entries
+  offered automatically, of the agent's project (its credential's) or global: first those whose source
+  is the message's task or one of its ancestors (`idx_knowledge_task`, always), then entries whose TITLE
+  shares at least two significant words with the task's title (whole words, no prefixes, by FTS on the
+  title; `OFFER_MIN_SHARED`) — one shared word is noise. Never a text, never an unverified, agent-verified, invalidated or superseded one.
+  `knowledge_offers` (in v57) keeps what was offered with each message (ids only: a purged entry stays
+  counted); the detail says `offered {count, last: {agent, taskId, at}}`.
+- **Search (#524).** `/search` has a `knowledge` group (Topics · Tasks · Knowledge · Messages · Files):
+  the person's live entries of live projects and the global ones, a chosen project's plus the global
+  ones, by the FTS match joined by primary key; each item is the list view plus `projectName`, the
+  title with its ranges and, when the words are only in the text, a `snippet`. `archived=1` adds an
+  archived project's, `knowledgeAll=1` the superseded and invalidated.
+- **`st know`** (#524): `search "texto" [--all]`, `show k<N>`, `add "título" --category <c> -f file
+  [--source kind:ref] [--external] [--distinct]`, `verify k<N>`, `supersede k<N> "título" …`,
+  `invalidate k<N> [--reason "…"]` — the version is read before each write. `st task done` of a bug
+  or a story reminds to register what was learned with the task as its source. PROTOCOL and
+  `coordinar` say: search before repeating an investigation, register what was verified, point to
+  what is already in the repo; it informs, never authorises.
 - **Frames.** `/ws/acp` `{type: "knowledge", knowledge}` (the list view) on every write, and
   `{type: "knowledge", purged: {id, projectId}}` on a purge.
 
@@ -1662,6 +1682,7 @@ st list                    st get <id>                st send @name --task <id> 
 st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff …   (§4c)
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
+st know search|show|add|verify|supersede|invalidate …                            (§4i)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
 ```
 

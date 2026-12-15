@@ -61,6 +61,10 @@ const SOURCE_REF_MAX = 500;
 const STALE_DAYS = 30;
 export const PAGE = 50;
 const SIMILAR_MAX = 5;
+/** Titles [st-contexto] offers at most (spec v2 §5). */
+export const OFFER_MAX = 5;
+/** Significant words an entry's title shares with the task's to be offered by title. */
+export const OFFER_MIN_SHARED = 2;
 /**
  * Two titles are «similar» when the words they share are at least this share
  * of the longer one's (folded, ≥ 3 letters, without the most common Spanish
@@ -195,6 +199,12 @@ const words = (t: string) =>
 			.split(/[^\p{L}\p{N}]+/u)
 			.filter((w) => w.length >= 3 && !STOP.has(w)),
 	);
+/** How many of `ws` (already folded words) the title `t` has, whole words. */
+export function sharedWords(ws: Set<string>, t: string): number {
+	let n = 0;
+	for (const w of words(t)) if (ws.has(w)) n++;
+	return n;
+}
 export function titleOverlap(a: string, b: string): number {
 	const wa = words(a);
 	const wb = words(b);
@@ -710,16 +720,87 @@ export class AcpKnowledge {
 		};
 	}
 
+	/**
+	 * The titles [st-contexto] offers with a task (spec v2 §5, #524): up to
+	 * five entries offered automatically (current, verified by the person) of
+	 * the agent's project or global — first those whose source is the task or
+	 * one of its ancestors (by idx_knowledge_task), then the best FTS matches
+	 * of the task's title. Never a text, never an invalidated one.
+	 */
+	async offerFor(
+		ownerUserId: string,
+		projectId: string | null,
+		taskId: number | null,
+	): Promise<Array<{ id: number; title: string; state: KnowledgeState }>> {
+		if (taskId === null) return [];
+		const scoped =
+			"k.owner_user_id = ?1 AND (k.project_id IS NULL OR k.project_id IS ?2) AND k.state = 'current' AND k.verified_by = 'owner'";
+		const linked = await dbQuery<{ id: number; title: string; state: KnowledgeState }>(
+			`WITH RECURSIVE up(id, depth) AS (
+				SELECT CAST(?3 AS INTEGER), 0
+				UNION ALL SELECT t.parent_id, up.depth + 1 FROM up CROSS JOIN tasks t ON t.id = up.id
+				WHERE t.owner_user_id = ?1 AND t.parent_id IS NOT NULL AND up.depth < 8)
+			 SELECT k.id, k.title, k.state FROM up CROSS JOIN knowledge k
+			 WHERE k.source_kind = 'task' AND k.source_ref = CAST(up.id AS TEXT) AND ${scoped}
+			 ORDER BY up.depth, k.updated_at DESC LIMIT ${OFFER_MAX}`,
+			[ownerUserId, projectId, taskId],
+		);
+		const out = linked.results;
+		if (out.length >= OFFER_MAX) return out;
+		const title = await dbQuery<{ title: string }>(
+			"SELECT title FROM tasks WHERE id = ? AND owner_user_id = ?",
+			[taskId, ownerUserId],
+		);
+		// By the task's title: entry TITLES sharing at least OFFER_MIN_SHARED of its
+		// significant words, whole words (no prefixes). One shared word is noise:
+		// with dozens of entries nearly every task would get five unrelated titles.
+		const taskWords = words(title.results[0]?.title ?? "");
+		if (taskWords.size < OFFER_MIN_SHARED) return out;
+		const q = [...taskWords].map((w) => `"${w.replace(/"/g, '""')}"`).join(" OR ");
+		const matched = await dbQuery<{ id: number; title: string; state: KnowledgeState }>(
+			`SELECT k.id, k.title, k.state FROM knowledge_fts f CROSS JOIN knowledge k ON k.id = f.rowid
+			 WHERE knowledge_fts MATCH ?3 AND ${scoped} AND k.id NOT IN (SELECT value FROM json_each(?4))
+			 ORDER BY rank LIMIT 50`,
+			[ownerUserId, projectId, `title : (${q})`, JSON.stringify(out.map((k) => k.id))],
+		);
+		const close = matched.results.filter(
+			(k) => sharedWords(taskWords, k.title) >= OFFER_MIN_SHARED,
+		);
+		return [...out, ...close.slice(0, OFFER_MAX - out.length)];
+	}
+
+	/** What was offered with a message (25.07): kept by id, whatever happens to the entries. */
+	async recordOffers(
+		ownerUserId: string,
+		messageId: number,
+		agent: string,
+		taskId: number | null,
+		ids: number[],
+	): Promise<void> {
+		if (!ids.length) return;
+		await dbQuery(
+			`INSERT OR IGNORE INTO knowledge_offers (owner_user_id, message_id, knowledge_id, agent, task_id)
+			 SELECT ?1, ?2, value, ?3, ?4 FROM json_each(?5)`,
+			[ownerUserId, messageId, agent, taskId, JSON.stringify(ids)],
+		);
+	}
+
 	/** One entry whole (ux-detalle §9 «Detalle»): its text, source, history and why it is offered. */
 	async show(ownerUserId: string, actor: TaskActor, id: unknown) {
 		const k = await this.visible(ownerUserId, actor, id);
-		const [events, next] = await Promise.all([
+		const [events, next, offered] = await Promise.all([
 			dbQuery<EventRow>(
 				"SELECT id, actor, kind, data, created_at FROM knowledge_events WHERE owner_user_id = ? AND knowledge_id = ? ORDER BY id",
 				[ownerUserId, k.id],
 			),
 			k.superseded_by === null ? null : this.row(ownerUserId, k.superseded_by),
+			dbQuery<{ n: number; agent: string | null; task_id: number | null; at: string | null }>(
+				`SELECT COUNT(*) AS n, agent, task_id, MAX(created_at) AS at FROM knowledge_offers
+				 WHERE owner_user_id = ? AND knowledge_id = ?`,
+				[ownerUserId, k.id],
+			),
 		]);
+		const o = offered.results[0];
 		return {
 			...knowledgeListView(k),
 			text: k.text,
@@ -728,6 +809,10 @@ export class AcpKnowledge {
 			invalidReason: k.invalid_reason,
 			supersededBy: next ? { id: next.id, ref: kid(next.id), title: next.title } : k.superseded_by,
 			offerReason: offerReason(k),
+			offered: {
+				count: Number(o?.n ?? 0),
+				last: o?.at ? { agent: o.agent, taskId: o.task_id, at: o.at } : null,
+			},
 			history: events.results.map((e) => ({
 				at: e.created_at,
 				actor: e.actor,

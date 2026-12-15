@@ -3034,13 +3034,37 @@ export interface SearchFile {
 	createdAt: string;
 	archived: boolean;
 }
+/** A knowledge entry found (#524); the dialog shows the group with the Knowledge screens. */
+export interface SearchKnowledge {
+	id: number;
+	ref: string;
+	projectId: string | null;
+	projectName: string | null;
+	scope: "project" | "global";
+	title: SearchSnippet;
+	snippet: SearchSnippet | null;
+	category: string;
+	state: "current" | "unverified" | "superseded" | "invalidated";
+	author: string;
+	verifiedBy: string | null;
+	verifiedAt: string | null;
+	external: boolean;
+	supersededBy: number | null;
+	offeredAutomatically: boolean;
+	updatedAt: string;
+	createdAt: string;
+	version: number;
+	archived: boolean;
+}
 export interface SearchResults {
 	topics: SearchGroup<SearchTopic>;
 	tasks: SearchGroup<SearchTask>;
+	knowledge: SearchGroup<SearchKnowledge>;
 	messages: SearchGroup<SearchMessage>;
 	files: SearchGroup<SearchFile>;
 }
-export type SearchGroupName = keyof SearchResults;
+/** The groups the dialog draws today (Knowledge comes with its screens). */
+export type SearchGroupName = Exclude<keyof SearchResults, "knowledge">;
 export interface SearchScope {
 	projectId?: string | null;
 	archived?: boolean;

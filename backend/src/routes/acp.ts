@@ -2143,8 +2143,8 @@ export function buildAcpRouter(
 		return q;
 	};
 
-	// GET /search?q=[&projectId=][&archived=1] — every group's first page:
-	// {topics, tasks, messages, files}, each {items, total, next} (messages
+	// GET /search?q=[&projectId=][&archived=1][&knowledgeAll=1] — every group's first page:
+	// {topics, tasks, knowledge, messages, files}, each {items, total, next} (messages
 	// also `totalCapped`). GET /search?…&type=<group>&cursor=<next>[&limit=]
 	// — that group's next page ("Ver N más"). acp/search.ts has the contract.
 	router.get(
@@ -2166,6 +2166,7 @@ export function buildAcpRouter(
 			const scope = {
 				...(projectId ? { projectId: projectId as string } : {}),
 				archived: archived === "1",
+				knowledgeAll: req.query.knowledgeAll === "1",
 			};
 			const type = req.query.type;
 			if (type === undefined) return void res.json(await search.searchAll(owner, q, scope));
@@ -2867,9 +2868,12 @@ export function buildAcpRouter(
 			const msg = await acp.message(owner, Number(req.params.id));
 			if (!msg || msg.to_id !== agent.name || msg.state !== "running")
 				return void res.status(409).json({ error: "not-running" });
-			const [task, work] = await Promise.all([
+			// Knowledge from the agent's own project (its credential's) and the global one.
+			const project = acp.current(agent).project_id ?? null;
+			const [task, work, offered] = await Promise.all([
 				msg.task_id === null ? null : tasks.contextFacts(owner, msg.task_id),
 				msg.context === null ? null : works.get(owner, msg.context),
+				project === null ? [] : knowledge.offerFor(owner, project, msg.task_id),
 			]);
 			const text = renderContextBlock(
 				{
@@ -2878,11 +2882,20 @@ export function buildAcpRouter(
 					work: work
 						? { id: work.id, branch: work.branch, baseSha: work.base_sha, state: work.state }
 						: null,
-					knowledge: [],
+					knowledge: offered,
 				},
 				reason as ContextReason,
 			);
-			if (text) await acp.recordContextBlock(agent, msg.id, text);
+			if (text) {
+				await acp.recordContextBlock(agent, msg.id, text);
+				await knowledge.recordOffers(
+					owner,
+					msg.id,
+					agent.name,
+					msg.task_id,
+					offered.map((k) => k.id),
+				);
+			}
 			res.json({ text });
 		}),
 	);
