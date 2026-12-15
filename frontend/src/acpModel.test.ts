@@ -409,6 +409,10 @@ describe("teamState (the seven words)", () => {
 		expect(label({ ...q("claims-paused"), claimPause: { until } })).toBe(
 			"1 en cola · pausa por deploy hasta 10:42",
 		);
+		expect(teamState({ ...q("claims-paused"), claimPause: { until } }, ctx).short).toBe(
+			"1 en cola · pausa hasta 10:42",
+		);
+		expect(teamState(q("claims-paused"), ctx).short).toBeUndefined();
 		// The pause wins over a GitHub wait or another agent (@qa, §6.3).
 		const gh = { kind: "pr-checks", ref: "412", conversationId: "c1" };
 		expect(

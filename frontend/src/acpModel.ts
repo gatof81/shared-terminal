@@ -473,8 +473,16 @@ export function teamState(
 	}
 	// A deploy's pause wins over what it waits for (@qa, #526 §6.3): nothing of
 	// its queue starts until it ends, whatever else it waits for.
-	if (queued && a.queue?.[0]?.wait?.reason === "claims-paused")
-		return { label: `${queued} en cola · pausa por deploy${pauseUntil(a)}`, tone: "busy" };
+	if (queued && a.queue?.[0]?.wait?.reason === "claims-paused") {
+		// The rail cuts the long form at 360 px and 125 %, and the hour is what
+		// matters (@designer, #1224): the short one keeps it.
+		const until = pauseUntil(a);
+		return {
+			label: `${queued} en cola · pausa por deploy${until}`,
+			tone: "busy",
+			...(until ? { short: `${queued} en cola · pausa${until}` } : {}),
+		};
+	}
 	const waiting = a.waitingFor?.[0];
 	if (waiting) return { label: `esperando a @${waiting.agent}`, tone: "idle" };
 	// What it waits for on GitHub (5B), the one of the topic on screen first;
