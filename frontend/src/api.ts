@@ -2264,6 +2264,8 @@ export interface AcpWait {
 export interface AcpAgentInfo {
 	/** Its tasks actionable now, WITHOUT the project's continuity mode (#520); only on `GET /agents`. */
 	readyTasks?: number;
+	/** A deploy's claim pause, server-wide: when it ends by itself (#526 §6.1); only on `GET /agents`. */
+	claimPause?: { until: string } | null;
 	name: string;
 	sessionId: string;
 	runtime: string;
