@@ -33,9 +33,13 @@ test.describe("Ajustes › Automatización", () => {
 		);
 		await expect(s).toContainText("gatof81/shared-terminal");
 		await expect(s).toContainText("leyendo · última lectura hace 30 s");
-		await expect(s.getByRole("radio", { name: /Observando/ })).toBeChecked();
+		await expect(
+			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Observando/ }),
+		).toBeChecked();
 		// 5C: with a repo, «Activa» can be chosen.
-		await expect(s.getByRole("radio", { name: /Activa/ })).toBeEnabled();
+		await expect(
+			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Activa/ }),
+		).toBeEnabled();
 		await expect(s.getByRole("heading", { name: "Esperas abiertas (2)" })).toBeVisible();
 		const open = s.locator(".pset-list").first().locator(".pset-wait");
 		await expect(open).toHaveCount(2);
@@ -116,13 +120,66 @@ test.describe("Ajustes › Automatización", () => {
 		withWaits(backend);
 		await app.login("alice", SETTINGS);
 		const s = section(page);
-		await s.getByRole("radio", { name: /Apagada/ }).click();
+		await s
+			.getByRole("group", { name: "Estado" })
+			.getByRole("radio", { name: /Apagada/ })
+			.click();
 		await expect(page.getByText("Automatización: apagada")).toBeVisible();
-		await expect(s.getByRole("radio", { name: /Apagada/ })).toBeChecked();
+		await expect(
+			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Apagada/ }),
+		).toBeChecked();
 		await expect(s).toContainText("sin leer: la automatización está apagada");
 		expect(backend.automationWrites).toContainEqual({ projectId: HZ, automation: "off" });
 		// The open waits say they are not read.
 		await expect(s.locator(".pset-wait").first()).toContainText("sin leer: automatización apagada");
+	});
+
+	// #526 (ux-detalle §4.4): Continuidad, right after «Estado»; the backend's cap and
+	// the use of the last 24 h; the record's continuations, delivered or not, with why.
+	test("Continuidad: the chosen mode and what limits it, the cap and the last 24 h, the record's continuations", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withWaits(backend);
+		backend.enableContinuity();
+		await app.login("alice", SETTINGS);
+		const s = section(page);
+		const cont = s.getByRole("group", { name: "Continuidad" });
+		await expect(cont.getByRole("radio", { name: /Activa/ })).toBeChecked();
+		// The automation observes: the chosen «Activa» only observes, and says so on its row.
+		await expect(cont).toContainText("Ahora solo observa: la Automatización está en Observando.");
+		await expect(cont).toContainText(
+			"Solo tareas bajo un alcance que aprobaste, nunca después de una ejecución interrumpida.",
+		);
+		await expect(cont).toContainText(
+			"Hasta 20 por agente en las últimas 24\u00a0h; las que pasan el tope quedan en Pendientes.",
+		);
+		await expect(cont).toContainText("Últimas 24\u00a0h: @dev 3 de 20");
+		// The record: a delivered one, an observed one, one held for no progress.
+		const log = s.locator(".pset-list").nth(1).locator(".pset-wait");
+		await expect(log.filter({ hasText: "seguir con #22" })).toContainText(
+			"@dev · seguir con #22 «",
+		);
+		await expect(log.filter({ hasText: "seguir con #22" })).toContainText(
+			"se habría entregado (observando)",
+		);
+		await expect(log.filter({ hasText: "retenida: sin avances" })).toContainText(
+			"terminó lo anterior y es su próxima tarea lista",
+		);
+		await expect(log.filter({ hasText: "entregada" }).first()).toBeVisible();
+		await expect(
+			log
+				.filter({ hasText: "retenida: sin avances" })
+				.getByRole("button", { name: "Abrir la tarea #21" }),
+		).toBeVisible();
+		// Never optimistic: the server's answer moves the radio, and a toast says it.
+		await cont.getByRole("radio", { name: /Apagada/ }).click();
+		await expect(page.getByText("Continuidad: apagada")).toBeVisible();
+		await expect(cont.getByRole("radio", { name: /Apagada/ })).toBeChecked();
+		// Off: no limit to say.
+		await expect(cont).not.toContainText("Ahora solo observa");
+		expect(backend.automationWrites).toContainEqual({ projectId: HZ, continuation: "off" });
 	});
 
 	test("without a repo: say it, offer it, and «Observando» waits for it", async ({
@@ -133,8 +190,12 @@ test.describe("Ajustes › Automatización", () => {
 		await app.login("alice", SETTINGS);
 		const s = section(page);
 		await expect(s).toContainText("Sin repositorio: los agentes no pueden declarar esperas.");
-		await expect(s.getByRole("radio", { name: /Apagada/ })).toBeChecked();
-		await expect(s.getByRole("radio", { name: /Observando/ })).toBeDisabled();
+		await expect(
+			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Apagada/ }),
+		).toBeChecked();
+		await expect(
+			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Observando/ }),
+		).toBeDisabled();
 		await expect(s).toContainText("Definí el repositorio primero.");
 		await expect(s).toContainText("Ninguna espera abierta.");
 		await expect(s).toContainText("Nada registrado en los últimos 30 días.");
@@ -148,7 +209,9 @@ test.describe("Ajustes › Automatización", () => {
 		await field.fill("gatof81/shared-terminal");
 		await s.getByRole("button", { name: "Guardar" }).click();
 		await expect(s).toContainText("gatof81/shared-terminal");
-		await expect(s.getByRole("radio", { name: /Observando/ })).toBeEnabled();
+		await expect(
+			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Observando/ }),
+		).toBeEnabled();
 		expect(backend.automationWrites).toEqual([{ projectId: HZ, repo: "gatof81/shared-terminal" }]);
 	});
 

@@ -916,7 +916,8 @@ export class ExternalWaits {
 	 * GET /projects/:pid/automation — the mode, the repo, the read state, the
 	 * open waits (newest first) and a page of the record: the waits CLOSED
 	 * WITHOUT DELIVERY in the last 30 days (met + suppressed/held, expired,
-	 * cancelled), newest first, 200 a page — a delivered one lives in its topic.
+	 * cancelled), and every continuation (delivered too, #526), newest first,
+	 * 200 a page — any other delivered one lives in its topic.
 	 */
 	async automation(ownerUserId: string, projectId: string, before: number | null) {
 		const p = await this.project(ownerUserId, projectId);
@@ -929,7 +930,9 @@ export class ExternalWaits {
 			dbQuery<WaitRow>(
 				`SELECT * FROM external_waits INDEXED BY idx_external_waits_project
 				 WHERE owner_user_id = ? AND project_id = ? AND id < ? AND state != 'open'
-				 AND (delivery IS NULL OR delivery != 'delivered')
+				 -- A continuation is in the record whatever became of it (ux-detalle §4.4,
+				 -- «entregada» too): the topic shows only the delivered ones.
+				 AND (delivery IS NULL OR delivery != 'delivered' OR kind = 'continuation')
 				 AND closed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${LOG_DAYS} days')
 				 ORDER BY id DESC LIMIT ?`,
 				[ownerUserId, projectId, before ?? Number.MAX_SAFE_INTEGER, LOG_PAGE + 1],
