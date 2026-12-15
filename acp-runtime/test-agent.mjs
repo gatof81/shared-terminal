@@ -18,7 +18,7 @@
 //                            → the same task runs `st send` when it ends (a
 //                              background process speaking for its message)
 //   persistente <N>: consultá a @x: <texto>
-//                            → the task is declared ST-PERSISTENT (the message
+//                            → the task is declared kept (st keep) (the message
 //                              closes) and runs `st send` N s later: a process
 //                              that outlived its message
 //   st: <args>               → runs `st <args>` (st work new|list|close|clean,
@@ -27,11 +27,11 @@
 //   servidor [n]             → starts an HTTP server on ST_PORT_BASE + n (n = 0
 //                              by default) in the session's cwd and environment
 //                              (argv ends in st-work-server, it answers its
-//                              ST_WORK), declared ST-PERSISTENT; it lives until
+//                              ST_WORK), declared kept (st keep); it lives until
 //                              it is killed or the session closes
 //   grupo                    → a shell in a process group of its own (two
 //                              processes, SIGTERM ignored), declared
-//                              ST-PERSISTENT, that `session/close` does NOT
+//                              kept (st keep), that `session/close` does NOT
 //                              end — what a Claude Code background shell can
 //                              leave behind; its pgid goes to groups.ndjson
 //   trabajo nuevo @x <id>    → st work new @x <id>
@@ -59,8 +59,10 @@
 //                              opens a `turn` task of its own that never ends
 //                              while the session is loaded
 //   proceso <N>              → starts a process that lives N s, declared
-//                              ST-PERSISTENT; how it ended (exit code or signal)
+//                              kept (st keep); how it ended (exit code or signal)
 //                              goes to <state>/test-agent/procs.ndjson
+//   línea vieja <N>          → a task of N s and, in the text, the retired
+//                              `ST-PERSISTENT: <id>` line (it keeps nothing, #511)
 //   tarea tardía <S> <N>     → answers, and S s later (the message settled, the
 //                              slot idle in its claim) opens a task of N s
 //   credencial               → a hash of the session's credential and what the
@@ -229,6 +231,15 @@ async function consult(sessionId, to, text) {
 	});
 	return result;
 }
+/** `st keep <task> "what"` as a tool call of the turn (#511), once the runner has seen the task. */
+async function keepTask(sessionId, taskId, what) {
+	await sleep(300);
+	const id = `t${++tool}`;
+	update(sessionId, { sessionUpdate: "tool_call", toolCallId: id, title: `st keep ${taskId}`, kind: "execute", status: "pending" });
+	const r = await stRun(sessionId, ["keep", taskId, what]);
+	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: id, status: r.code ? "failed" : "completed", rawInput: { command: `st keep ${taskId}` } });
+	return r;
+}
 const later = (sessionId, ms, fn) => {
 	const timers = loaded.get(sessionId)?.timers;
 	const t = setTimeout(() => {
@@ -366,7 +377,8 @@ async function prompt(sessionId, text) {
 			update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" });
 		});
 		await sleep(500);
-		await say(`Servidor en el puerto ${port} (pid ${srv.pid}). puerto ${port} ${ctx}\nST-PERSISTENT: ${taskId} servidor en ${port}`);
+		await keepTask(sessionId, taskId, `servidor en ${port}`);
+		await say(`Servidor en el puerto ${port} (pid ${srv.pid}). puerto ${port} ${ctx}`);
 	} else if ((m = /^proceso (\d+)\s*$/im.exec(body))) {
 		const l = loaded.get(sessionId);
 		const taskId = `proc-${randomUUID().slice(0, 8)}`;
@@ -378,7 +390,14 @@ async function prompt(sessionId, text) {
 			appendFileSync(`${DIR}/procs.ndjson`, `${JSON.stringify({ at: new Date().toISOString(), pid: p.pid, code, signal })}\n`);
 			update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" });
 		});
-		await say(`Proceso pid ${p.pid}. ${ctx}\nST-PERSISTENT: ${taskId} sleep`);
+		await keepTask(sessionId, taskId, "sleep");
+		await say(`Proceso pid ${p.pid}. ${ctx}`);
+	} else if ((m = /^l[ií]nea vieja (\d+)\s*$/im.exec(body))) {
+		// #511: the retired text convention — the line alone keeps nothing.
+		const taskId = `old-${randomUUID().slice(0, 8)}`;
+		update(sessionId, { sessionUpdate: "async_task_spawned", asyncTaskId: taskId, taskType: "shell", name: "línea vieja" });
+		later(sessionId, Number(m[1]) * 1000, () => update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" }));
+		await say(`Tarea ${taskId}. ${ctx}\nST-PERSISTENT: ${taskId} servidor`);
 	} else if (/^grupo\s*$/im.test(body)) {
 		const taskId = `grp-${randomUUID().slice(0, 8)}`;
 		// Detached = a group of its own; the ignored SIGTERM is inherited by the
@@ -387,8 +406,8 @@ async function prompt(sessionId, text) {
 		appendFileSync(`${DIR}/groups.ndjson`, `${JSON.stringify({ pgid: g.pid, session: sessionId })}\n`);
 		update(sessionId, { sessionUpdate: "async_task_spawned", asyncTaskId: taskId, taskType: "shell", name: "grupo" });
 		g.on("exit", () => update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" }));
-		await sleep(300);
-		await say(`Grupo ${g.pid}. ${ctx}\nST-PERSISTENT: ${taskId} grupo`);
+		await keepTask(sessionId, taskId, "grupo");
+		await say(`Grupo ${g.pid}. ${ctx}`);
 	} else if ((m = /^tarea tard[ií]a (\d+) (\d+)\s*$/im.exec(body))) {
 		await say(`En ${m[1]} s abro una tarea de ${m[2]} s. ${ctx}`);
 		later(sessionId, Number(m[1]) * 1000, () => {
@@ -427,9 +446,10 @@ async function prompt(sessionId, text) {
 			console.error(`[test-agent] ${taskId}: st send → ${result}`);
 			update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" });
 		});
+		if (how.toLowerCase() === "persistente") await keepTask(sessionId, taskId, "st send diferido");
 		await say(
 			how.toLowerCase() === "persistente"
-				? `Dejé un proceso corriendo que va a consultar a @${to}. ${ctx}\nST-PERSISTENT: ${taskId} st send diferido`
+				? `Dejé un proceso corriendo que va a consultar a @${to}. ${ctx}`
 				: `En segundo plano (${taskId}) voy a consultar a @${to} en ${secs} s. ${ctx}`,
 		);
 	} else if ((m = /consult[aá] a @([a-z][a-z0-9-]*):\s*([\s\S]+)$/i.exec(body))) {

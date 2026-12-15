@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // st — the agent's side of the Shared Terminal message API (same API the person
 // uses from the web). The sender is the token (ST_TOKEN), never an argument.
-//   st send @agent [--work <id>] [--notice] "text"   st send @agent [--work <id>] -f file.md
+//   st send @agent [--work <id>] [--notice] [--again] "text"   st send @agent [--work <id>] -f file.md
 //   st work new @agent <id> [--base <ref>]   st work list   st work close|clean <id>
-//   st port check <port>   st agents   st list   st get <id>   st cancel <id>
+//   st port check <port>   st keep [<id> "what" | --drop <id>]   st agents   st status   st list   st get <id>   st cancel <id>
 //   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive …   st send --task <id>
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait list   st wait cancel <id>
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -21,8 +22,23 @@ const headers = { authorization: `Bearer ${process.env.ST_TOKEN ?? ""}`, "conten
 // it run during the dispatch, and a `const` they read further down is still in
 // its temporal dead zone (once: `st task show` of a task with activity died).
 const ACTIVITY = { running: "en curso", queued: "en cola", uncertain: "interrumpido sin revisar", waitOwner: "pregunta abierta a la persona", work: "trabajo activo", externalWait: "espera externa" };
+// Between the tries of a `st work clean` refused with `session-closing`.
+const CLEAN_RETRY_MS = Number(process.env.ST_CLEAN_RETRY_MS ?? 10_000);
 // What an external wait waits for (st wait), as its line says it.
 const WAIT_KIND = { "pr-checks": "checks del PR", "pr-merged": "merge del PR", run: "corrida", deploy: "deploy de" };
+// Why a queued message waits (waitReason.ts), for st status.
+const WAIT_REASON = {
+	"claims-paused": "en pausa por un deploy del servidor (nada empieza mientras dura, hasta 30 min)",
+	"runner-down": "el agente no está corriendo",
+	"login-needed": "el agente necesita iniciar sesión",
+	"waiting-owner": "espera una respuesta de la persona",
+	"session-busy": "su sesión está ocupada",
+	"checkout-busy": "el checkout principal está ocupado",
+	"agent-full": "todas las sesiones del agente están ocupadas",
+	"global-full": "el servidor llegó a su tope de ejecuciones",
+	"slot-held": "un proceso que quedó corriendo retiene la sesión",
+	starting: "está por empezar",
+};
 // What a refusal for «no project» means, by the command that got it.
 const NO_PROJECT = { task: "no hay tareas", secret: "no hay secretos", wait: "no hay esperas", share: "no hay dónde compartir" };
 // The backend's refusals, said in a line: the code's meaning and the details it sent.
@@ -44,6 +60,7 @@ const REASONS = {
 	"work-busy": "el trabajo tiene mensajes pendientes o en curso",
 	"work-not-closed": "primero cerralo (st work close)",
 	"cleanup-pending": "no se limpió: quedó pendiente",
+	"session-closing": "no se limpió todavía: la sesión del agente en este trabajo se está cerrando",
 	"not-pending": "ya no está en cola: no se canceló nada",
 	"not-cancellable": "no es un pedido que se pueda cancelar",
 	"not-sender": "no es un pedido tuyo",
@@ -105,6 +122,7 @@ const REASONS = {
 	"wait-not-found": "no hay una espera tuya con ese id",
 	"wait-not-open": "esa espera ya no está abierta",
 	"deploy-not-configured": "este proyecto no tiene configurado cómo verificar un deploy; usá st wait run <id> o pedile al owner que lo configure (Ajustes › Automatización)",
+	"deploy-not-backend": "ese commit no se despliega en el backend",
 	"deploy-permission": "el token del proyecto no puede leer los deployments del repositorio: falta el permiso Deployments (lectura); pedile al owner que lo agregue, o usá st wait run <id>",
 };
 
@@ -166,11 +184,15 @@ function usage(asked = false) {
 	(asked ? console.log : console.error)(`uso:
   st send @agente [--work <id>] [--task <id>] [--notice] "texto"     un pedido (o un aviso, --notice) a otro agente
   st send @agente [--work <id>] [--task <id>] [--notice] -f archivo  el texto desde un archivo
+                  repetir el mismo envío en la misma ejecución no manda otro (dice «ya enviado»); --again lo manda igual
   st cancel <id>                                  cancelar un pedido tuyo que todavía no empezó
   st list | st get <id> | st agents               tus mensajes, uno, y los agentes del proyecto
+  st status                                       qué corre cada sesión tuya y del proyecto: tarea, trabajo, PRs, cola, esperas
   st work new @agente <id> [--base <ref>]         un trabajo aislado (worktree, rama work/<id>, puertos)
   st work list | st work close <id> | st work clean <id>
   st port check <puerto>                          si quien escucha es un proceso de tu trabajo
+  st keep | st keep <id> "qué es" | st keep --drop <id>
+                                                  tus tareas en segundo plano abiertas; dejar una corriendo a propósito (el mensaje termina igual), o deshacerlo
   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive|scope-approved|approve …
                                                   el tablero (st task --help para el detalle)
   st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id>
@@ -197,16 +219,32 @@ if (cmd === "send") {
 	const taskId = task !== null ? idArg("--task", task) : null;
 	// --notice: a notice that needs no answer — no reply wakes you when it is done.
 	const notice = rest1.includes("--notice");
-	const rest = rest1.filter((a) => a !== "--notice");
+	// --again: the same text to the same agent once more, on purpose (#509).
+	const again = rest1.includes("--again");
+	const rest = rest1.filter((a) => a !== "--notice" && a !== "--again");
 	if (rest.length < 2) usage();
 	const body = rest[1] === "-f" ? readFileSync(rest[2], "utf8") : rest.slice(1).join(" ");
-	const m = await call("POST", "/messages", {
+	const sent = {
 		to: rest[0],
 		body,
 		...(work ? { work } : {}),
 		...(taskId !== null ? { task: taskId } : {}),
 		...(notice ? { notice: true } : {}),
-	});
+	};
+	// The send's key (#509): what it sends, hashed — the backend scopes it to the
+	// running execution. The model repeating the command after a network error
+	// gets the first message back, not a second one; `--again` is a new key.
+	const clientId = createHash("sha256")
+		.update(JSON.stringify([sent, again ? randomUUID() : null]))
+		.digest("hex")
+		.slice(0, 40);
+	const m = await call("POST", "/messages", { ...sent, clientId });
+	if (m.replayed) {
+		console.log(
+			`ya enviado: es el ${m.notice ? "aviso" : "mensaje"} #${m.id} para @${m.to_id} (${m.state}), el mismo texto al mismo destinatario en esta ejecución: no se mandó otro. Si querés mandarlo de nuevo a propósito, repetí con --again.`,
+		);
+		process.exit(0);
+	}
 	console.log(
 		`${m.notice ? "aviso" : "mensaje"} #${m.id} para @${m.to_id}${m.context ? ` en el trabajo ${m.context}` : ""}: ${m.state} (persistido${m.project_id ? ", en el proyecto" : ", directo"}${m.notice ? "; no se espera respuesta" : ""})`,
 	);
@@ -220,8 +258,29 @@ if (cmd === "send") {
 	if (!all.length) console.log("no hay trabajos");
 	for (const w of all) console.log(workLine(w));
 } else if (cmd === "work" && (args[0] === "close" || args[0] === "clean") && args[1]) {
-	const w = await call("POST", `/works/${encodeURIComponent(args[1])}/${args[0]}`);
+	const path = `/works/${encodeURIComponent(args[1])}/${args[0]}`;
+	// `session-closing` (#507): only the agent's own session of the closed work
+	// holds it, and its slot lets go within seconds — the one refusal repeated
+	// here (3 more times, 10 s apart). Any other one is said as it is.
+	for (let retry = 0; args[0] === "clean" && retry < 3; retry++) {
+		const res = await fetch(API + path, { method: "POST", headers });
+		const text = await res.text();
+		let code = null;
+		try {
+			code = res.ok ? null : JSON.parse(text).error;
+		} catch {}
+		if (code !== "session-closing") {
+			if (!res.ok) fail(res, text);
+			console.log(`trabajo ${workLine(JSON.parse(text))} · worktree retirado; la rama queda`);
+			process.exit(0);
+		}
+		console.error(`st: la sesión del agente en ${args[1]} se está cerrando: reintento en ${CLEAN_RETRY_MS / 1000} s`);
+		await new Promise((ok) => setTimeout(ok, CLEAN_RETRY_MS));
+	}
+	const w = await call("POST", path);
 	console.log(`trabajo ${workLine(w)}${args[0] === "clean" ? " · worktree retirado; la rama queda" : ""}`);
+} else if (cmd === "keep") {
+	process.exit(keep(args));
 } else if (cmd === "port" && args[0] === "check" && /^\d{1,5}$/.test(args[1] ?? "")) {
 	process.exit(portCheck(Number(args[1])));
 } else if (cmd === "agents") {
@@ -232,6 +291,8 @@ if (cmd === "send") {
 		console.log(
 			`@${a.name}${a.name === me ? " (vos)" : ""}${mine && a.projectId === mine ? " · mismo proyecto" : ""}${a.skills ? ` · skills ${a.skills.hash ?? "-"}${a.skills.names.length ? ` (${a.skills.names.join(", ")})` : ""}${a.skills.error ? ` · ${a.skills.error}` : ""}` : ""}`,
 		);
+} else if (cmd === "status" && !args.length) {
+	await status();
 } else if (cmd === "list") {
 	for (const m of await call("GET", "/messages"))
 		console.log(`#${m.id} ${m.kind} @${m.from_id} -> @${m.to_id} ${m.cancelled_at ? "cancelado" : m.state}${m.reply_to ? ` (re #${m.reply_to})` : ""} | ${m.body.replace(/\s+/g, " ").slice(0, 70)}`);
@@ -254,6 +315,50 @@ if (cmd === "send") {
 } else if (cmd === "shared" && args[0] === "get" && /^\d+$/.test(args[1] ?? "") && args.length <= 3) {
 	await sharedGet(args[1], args[2]);
 } else usage();
+
+// ── st status ─────────────────────────────────────────────────────────────
+// What each session of the agent and of its project runs now, from what the
+// backend knows (inv-sesiones-slots §1.7): /agents (runs, queue, waits,
+// questions), the works (branch) and the board (task titles, PR links). An
+// agent of another project is only a name there, so it is left out.
+// A call that may be refused (no project: no board) without ending st.
+async function maybe(path) {
+	const res = await fetch(API + path, { headers });
+	return res.ok ? res.json() : null;
+}
+async function status() {
+	const me = process.env.ST_AGENT;
+	const [all, works, board] = await Promise.all([call("GET", "/agents"), call("GET", "/works"), maybe("/tasks")]);
+	const branchOf = new Map(works.map((w) => [w.id, w.branch]));
+	const tasks = new Map([...(board?.open ?? []), ...(board?.done ?? [])].map((t) => [t.id, t]));
+	const at = (iso) => (iso ? ` · desde ${iso.slice(0, 16).replace("T", " ")} UTC` : "");
+	const taskText = (id) => {
+		if (!id) return "";
+		const t = tasks.get(id);
+		const prs = (t?.links ?? []).filter((l) => l.kind === "pr").map((l) => `#${l.ref}`);
+		return ` · tarea #${id}${t ? ` «${t.title}»` : ""}${prs.length ? ` · PRs ${prs.join(", ")}` : ""}`;
+	};
+	const where = (r) =>
+		r.work ? ` · trabajo ${r.work} · rama ${branchOf.get(r.work) ?? `work/${r.work}`}` : r.conversationId ? ` · conversación ${r.conversationId.slice(0, 8)}` : " · checkout principal";
+	const ref = (r) => `#${r.id}${taskText(r.taskId)}${where(r)}${at(r.since)}`;
+	const full = all.filter((a) => Array.isArray(a.runningIn));
+	// You first, then your project's agents.
+	full.sort((a, b) => (b.name === me) - (a.name === me));
+	for (const a of full) {
+		console.log(`@${a.name}${a.name === me ? " (vos)" : ""}`);
+		if (!a.runningIn.length && !a.queue.length && !a.waitingFor.length && !a.questions.length && !a.externalWaits.length && !a.heldBy?.length)
+			console.log("  sin nada en curso");
+		for (const r of a.runningIn) console.log(`  corre ${ref(r)}`);
+		for (const r of a.queue) {
+			const by = r.wait.by?.messageId ? ` (#${r.wait.by.messageId})` : "";
+			console.log(`  en cola ${ref(r)} · ${WAIT_REASON[r.wait.reason] ?? r.wait.reason}${by}`);
+		}
+		for (const r of a.waitingFor) console.log(`  espera la respuesta de @${r.agent} a ${ref(r)}`);
+		for (const q of a.questions) console.log(`  pregunta abierta #${q.id} a la persona${q.messageId ? ` (mensaje #${q.messageId})` : ""}`);
+		for (const w of a.externalWaits) console.log(`  ${waitLine(w)}`);
+		for (const h of a.heldBy ?? []) console.log(`  un proceso que quedó corriendo retiene una sesión${where(h)}${at(h.since)}`);
+	}
+}
 
 // ── st share / st shared get ──────────────────────────────────────────────
 // A file to the project's store (while a message of this session runs); the
@@ -707,4 +812,58 @@ async function wait(list) {
 	const w = await call("POST", "/waits", body);
 	console.log(`${w.existing ? "ya estaba declarada: " : ""}${waitLine(w)}`);
 	console.log(deliveryLine(w.delivers, w.projectMode));
+}
+
+// `st keep` (#511): a background task of this session left running on purpose.
+// No backend: the runner gave the session ST_KEEP (its slot's file of kept
+// tasks) and keeps the session's open tasks next to it (`.live.json`); a
+// process kept dies with its adapter, so there is nothing to remember past it.
+function keep(a) {
+	const file = process.env.ST_KEEP;
+	if (!file || !file.endsWith(".json")) {
+		console.error("st: st keep solo funciona dentro de la sesión de un agente (falta ST_KEEP)");
+		return 1;
+	}
+	const read = (f, empty) => {
+		try {
+			return JSON.parse(readFileSync(f, "utf8"));
+		} catch {
+			return empty;
+		}
+	};
+	const live = read(`${file.slice(0, -5)}.live.json`, []);
+	const kept = read(file, {});
+	const write = (data) => {
+		writeFileSync(`${file}.st-tmp`, JSON.stringify(data));
+		renameSync(`${file}.st-tmp`, file);
+	};
+	if (!a.length) {
+		if (!live.length) console.log("no hay tareas en segundo plano abiertas en esta sesión");
+		for (const t of live)
+			console.log(`${t.id} · ${t.taskType}${t.name ? ` · ${t.name}` : ""}${Object.hasOwn(kept, t.id) ? ` · retenida: «${kept[t.id]}»` : ""}`);
+		return 0;
+	}
+	if (a[0] === "--drop") {
+		if (a.length !== 2) usage();
+		if (!Object.hasOwn(kept, a[1])) {
+			console.error(`st: ${a[1]} no está declarada con st keep: no se cambió nada`);
+			return 1;
+		}
+		const { [a[1]]: _, ...rest } = kept;
+		write(rest);
+		console.log(`${a[1]} ya no está retenida: el mensaje en curso la espera`);
+		return 0;
+	}
+	const [id, ...what] = a;
+	const text = what.join(" ").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 100);
+	if (!text) usage();
+	if (!live.some((t) => t.id === id)) {
+		console.error(
+			`st: ${id} no es una tarea en segundo plano abierta de esta sesión: no se declaró nada (st keep las lista)`,
+		);
+		return 1;
+	}
+	write({ ...kept, [id]: text });
+	console.log(`${id} retenida: «${text}». El mensaje termina aunque siga corriendo; st keep --drop ${id} lo deshace`);
+	return 0;
 }

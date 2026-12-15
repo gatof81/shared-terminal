@@ -9,12 +9,22 @@
  */
 
 import { execFile } from "node:child_process";
+import { mkdtempSync } from "node:fs";
 import type http from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 import type { MessageRow } from "./agents.js";
+import {
+	CLAIM_PAUSE_MS,
+	claimPause,
+	clearClaimPauseAtBoot,
+	pauseClaims,
+	resumeClaims,
+} from "./claimPause.js";
 
 vi.mock("../auth.js", async (orig) => ({
 	...((await orig()) as Record<string, unknown>),
@@ -47,6 +57,11 @@ const pushed: MessageRow[] = [];
 
 beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+	// This file's own claim pause (#513), never another run's /tmp.
+	vi.stubEnv(
+		"ST_CLAIM_PAUSE_FILE",
+		path.join(mkdtempSync(path.join(tmpdir(), "queue-pause-")), "pause.json"),
+	);
 	testDb = await openTestDb();
 	for (const u of [OWNER, "u-other"])
 		testDb.db
@@ -485,6 +500,8 @@ describe("why a message waits (wait)", () => {
 				id: second.id,
 				conversationId: conv,
 				work: null,
+				taskId: null,
+				since: second.created_at,
 				wait: { reason: "waiting-owner", by: { ...by, questionId: q.body.id } },
 			},
 		]);
@@ -595,6 +612,9 @@ describe("why a message waits (wait)", () => {
 				const pending = Array.from({ length: 1 + rnd(5) }, () =>
 					add(places[rnd(places.length)], "pending", null),
 				);
+				// #513: now and then a deploy's claim pause — every one waits for it, no claim takes.
+				if (rnd(6) === 0) pauseClaims("test");
+				else resumeClaims();
 				const reasons = (await waits("caro")) as Array<{ reason: string }>;
 				expect(reasons).toHaveLength(pending.length);
 				for (const w of reasons) seen[w.reason] = (seen[w.reason] ?? 0) + 1;
@@ -625,6 +645,7 @@ describe("why a message waits (wait)", () => {
 				for (const slot of free) expect(await tryClaim(slot), state).toBeNull();
 			}
 		} finally {
+			resumeClaims();
 			acp.config.maxRunning = caps;
 			for (const slot of [1, 2, 3, 4]) acp.setHeld(await agent("caro"), slot, null);
 		}
@@ -636,7 +657,39 @@ describe("why a message waits (wait)", () => {
 			"agent-full",
 			"global-full",
 			"slot-held",
+			"claims-paused",
 		])
 			expect(seen[r] ?? 0, r).toBeGreaterThan(5);
 	}, 30_000);
+
+	// #513: what runs ends, what waits stays pending; lifted (or expired), the claim takes it.
+	it("a claim pause: nothing starts, nothing is cancelled; it ends lifted or by itself", async () => {
+		testDb.db.prepare("DELETE FROM agent_messages").run();
+		const first = await post("ana");
+		expect((await claim("ana")).body).toMatchObject({ id: first.id });
+		const second = await post("ana", "otro");
+		pauseClaims("kit");
+		try {
+			expect(await waits("ana")).toEqual([{ reason: "claims-paused" }]);
+			await settle("ana", first.id);
+			expect((await claim("ana")).status).toBe(204);
+			expect(await waits("ana")).toEqual([{ reason: "claims-paused" }]);
+			const row = testDb.db
+				.prepare("SELECT state, attempts, cancelled_at FROM agent_messages WHERE id = ?")
+				.get(second.id);
+			expect(row).toEqual({ state: "pending", attempts: 0, cancelled_at: null });
+		} finally {
+			resumeClaims();
+		}
+		expect(await waits("ana")).toEqual([{ reason: "starting" }]);
+		// Expired: an order 30 min old no longer holds.
+		pauseClaims("kit", Date.now() - CLAIM_PAUSE_MS - 1);
+		expect(claimPause()).toBeNull();
+		expect((await claim("ana")).body).toMatchObject({ id: second.id });
+		await settle("ana", second.id);
+		// A new backend starts without it.
+		pauseClaims("kit");
+		clearClaimPauseAtBoot();
+		expect(claimPause()).toBeNull();
+	});
 });

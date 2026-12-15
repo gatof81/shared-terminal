@@ -243,13 +243,16 @@ export function buildAcpRouter(
 	// It also carries the credential its ACP session gets (recomputed, never
 	// stored): the runner cannot mint one — and, in a work, the work it is
 	// (branch, directory, ports) for the prompt's header and the session's
-	// environment. Its conversation (id and title). `sharedCheckout`: the agent's
-	// other messages running in the main checkout, for the header's warning.
+	// environment. Its conversation (id and title). Its task (id and title).
+	// `alsoRunning`: the agent's other messages running now, so a session knows
+	// what its siblings run (inv-sesiones-slots §1.7); `sharedCheckout`: those in
+	// the main checkout, for the header's warning.
 	const withContext = async (agent: AgentRow, msg: MessageRow) => {
 		const work = msg.context === null ? null : await works.get(agent.owner_user_id, msg.context);
 		const conv = msg.conversation_id
 			? await conversations.get(agent.owner_user_id, msg.conversation_id).catch(() => null)
 			: null;
+		const running = await acp.othersRunning(agent, msg);
 		return {
 			...msg,
 			conversation: msg.conversation_id
@@ -259,7 +262,9 @@ export function buildAcpRouter(
 				? await acp.projectContext(agent.owner_user_id, msg.project_id).catch(() => null)
 				: null,
 			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
-			sharedCheckout: await acp.othersInCheckout(agent, msg),
+			task: msg.task_id === null ? null : await acp.taskTitle(agent.owner_user_id, msg.task_id),
+			alsoRunning: running.others,
+			sharedCheckout: running.sharedCheckout,
 			// The person's attachments (only the person's posts carry them: an agent
 			// picks its own client ids): the runner downloads them before the prompt.
 			attachments: shared
@@ -517,6 +522,7 @@ export function buildAcpRouter(
 				taskId = t.id;
 			}
 
+			let key: string | null = typeof clientId === "string" ? clientId : null;
 			let scope: string | null = conv?.project_id ?? null;
 			let convId: string | null = conv?.id ?? null;
 			let depth = 0;
@@ -567,6 +573,11 @@ export function buildAcpRouter(
 						message:
 							"the message this process was started for is no longer running: nothing was sent",
 					});
+				// An agent's `clientId` (`st send`, #509: a hash of what it sends) is
+				// scoped to this execution: a retry of the same command within it gets
+				// its first row back (`replayed`), and the same text sent in another
+				// execution (a later «LGTM») is a new message, never a replay.
+				if (typeof clientId === "string") key = `x${cur.id}-${clientId}`;
 				fromContext = cur.context;
 				depth = cur.depth + 1;
 				// The chain's root: the person's message it started from (a root
@@ -630,7 +641,7 @@ export function buildAcpRouter(
 						body,
 						projectId: scope,
 						depth,
-						clientId: typeof clientId === "string" ? clientId : null,
+						clientId: key,
 						context,
 						fromContext,
 						rootId,
@@ -785,6 +796,7 @@ export function buildAcpRouter(
 					{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
 					() => works.close(found.w),
 				);
+				acp.workClosed(found.w.agent_id);
 				res.json(workView({ ...closed, agent: found.agent.name }));
 			} catch (err) {
 				refuse(res, err);
@@ -2534,6 +2546,14 @@ export function buildAcpRouter(
 			const onlyKey =
 				held && sessionKey({ context: held.work, conversation_id: held.conversationId });
 			const claim = () => acp.claim(agent, slot, onlyKey);
+			// What this answer tells the runner besides a message: a change ends the
+			// wait. Read with the mark, before the first claim: a change in between
+			// (a work closed while this request came in) must not be taken as the start.
+			const told = () => {
+				const a = acp.current(agent);
+				return JSON.stringify([a.model, a.effort, a.max_concurrency, acp.closedWorks(a.agent_id)]);
+			};
+			const before = told();
 			let mark = acp.wakeMark();
 			let msg = await claim();
 			const running = msg ? null : await acp.runningInSlot(agent, slot);
@@ -2541,15 +2561,20 @@ export function buildAcpRouter(
 			// claiming again whenever something may be claimable by it
 			// (AcpAgents.waitForWork) — not when the time just ran out: the runner's next claim is that check. A runner
 			// that went away meanwhile gets nothing claimed for it.
-			if (!msg && !running && (req.body as { wait?: unknown } | undefined)?.wait === true) {
+			// The work whose session it holds is no longer active (closed before this
+			// claim came in, #507): told at once, not after the wait.
+			const closedOpen = async () =>
+				typeof open === "string" &&
+				CONTEXT_RE.test(open) &&
+				(await works.get(agent.owner_user_id, open))?.state !== "active";
+			if (
+				!msg &&
+				!running &&
+				(req.body as { wait?: unknown } | undefined)?.wait === true &&
+				!(await closedOpen())
+			) {
 				const gone = new AbortController();
 				res.on("close", () => gone.abort());
-				// What this answer tells the runner besides a message: a change ends the wait.
-				const told = () => {
-					const a = acp.current(agent);
-					return JSON.stringify([a.model, a.effort, a.max_concurrency]);
-				};
-				const before = told();
 				const end = Date.now() + CLAIM_WAIT_MS;
 				// A claim that lost (another slot took the place) waits on in this same
 				// request: the round trip would leave it behind the slots that just ended.
@@ -2577,10 +2602,8 @@ export function buildAcpRouter(
 			// A slot past a lowered cap claims nothing more, and any slot may take its
 			// key: it closes whatever session it keeps (idle, with no open task).
 			if (slot > now.max_concurrency) res.setHeader("X-ST-Release", "*");
-			else if (typeof open === "string" && CONTEXT_RE.test(open)) {
-				const w = await works.get(agent.owner_user_id, open);
-				if (w?.state !== "active") res.setHeader("X-ST-Release", open);
-			}
+			else if (typeof open === "string" && (await closedOpen()))
+				res.setHeader("X-ST-Release", open);
 			if (msg) return void res.json(await withContext(agent, msg));
 			if (running) return void res.status(409).json({ error: "running", id: running.id });
 			res.status(204).end();

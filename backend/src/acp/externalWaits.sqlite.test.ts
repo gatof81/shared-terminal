@@ -12,6 +12,7 @@ import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
+import type { AgentRow, MessageRow } from "./agents.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
@@ -520,6 +521,8 @@ const gh = {
 	during: null as null | (() => void),
 	/** `compare/<a>...<b>`'s status (deploy waits). */
 	compare: "ahead" as string,
+	/** The files of that compare (#504); null = none listed. */
+	compareFiles: null as string[] | null,
 	/** The head's Actions jobs (#263), latest attempt; `run` groups them in workflow runs. */
 	jobs: [] as Array<{
 		run: number;
@@ -674,7 +677,11 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
 			? json({ message: "Resource not accessible by personal access token" }, 403)
 			: json({ total_count: 0, check_runs: [] });
 	if (/\/commits\/[0-9a-f]{40}\/status$/.test(url)) return json({ state: "success", statuses: [] });
-	if (url.includes("/compare/")) return json({ status: gh.compare });
+	if (url.includes("/compare/"))
+		return json({
+			status: gh.compare,
+			...(gh.compareFiles ? { files: gh.compareFiles.map((filename) => ({ filename })) } : {}),
+		});
 	if (url.includes("/deployments")) {
 		if (gh.deploymentsForbidden)
 			return json({ message: "Resource not accessible by personal access token" }, 403);
@@ -1320,6 +1327,25 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect(msgsOf(again.id)).toEqual([]);
 		expect(row(again.id)).toMatchObject({ state: "met", delivery: "suppressed" });
 		expect(String(row(again.id).delivery_note)).toMatch(/ya se entregó .*mensaje #/);
+	});
+
+	// #505: a result met while the backend was down is delivered at boot, not a poll later.
+	it("start() reads once right away: a merge met before the start is delivered without the interval", async () => {
+		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
+		const t = task("arranque");
+		running("dev", { taskId: t, root: 78 });
+		const d = (await declare("dev", "pr-merged", "505")).body;
+		gh.pr = { state: "MERGED", merged: true, head: HEAD, mergeCommit: HEAD2, contexts: [] };
+		const boot = new WaitReader(acp, fakeFetch, { ...waitConfigFromEnv(), pollMs: 3_600_000 });
+		boot.start();
+		try {
+			for (let i = 0; i < 100 && row(d.id).delivery !== "delivered"; i++)
+				await new Promise((ok) => setTimeout(ok, 20));
+			expect(row(d.id)).toMatchObject({ state: "met", outcome: "success", delivery: "delivered" });
+			expect(msgsOf(d.id)).toHaveLength(1);
+		} finally {
+			boot.stop();
+		}
 	});
 
 	it("private repo, fine-grained token: hidden check runs leave the project readable; merged delivers, checks stay open and marked (#1065)", async () => {
@@ -2140,6 +2166,97 @@ describe("delivery (5C, spec §7–§11)", () => {
 		dep.run(OWNER, silent, String(d5));
 		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(d5);
 		expect(of(silent)).toEqual([]);
+	});
+
+	// #506: removing the last open dep frees the task as much as closing it.
+	it("task-deps: removing the last open dep tells the assignee too, with the same key; not a done dep, not the assignee's own", async () => {
+		const blocked = task("unlinked");
+		const [d1, d2, d3] = [task("u-dep1"), task("u-dep2"), task("u-dep3")];
+		const dep = db.prepare(
+			"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner')",
+		);
+		const unlink = (t: number, d: number, by: string) => {
+			db.prepare("UPDATE tasks SET updated_by = ? WHERE id = ?").run(by, t);
+			db.prepare("DELETE FROM task_links WHERE task_id = ? AND kind = 'dep' AND ref = ?").run(
+				t,
+				String(d),
+			);
+		};
+		const of = (t: number) =>
+			db
+				.prepare("SELECT * FROM external_waits WHERE kind = 'task-deps' AND ref = ? ORDER BY id")
+				.all(String(t)) as Array<Record<string, unknown>>;
+		for (const d of [d1, d2, d3]) dep.run(OWNER, blocked, String(d));
+		// A done dep removed, another still open: nothing.
+		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(d1);
+		unlink(blocked, d1, "owner");
+		expect(of(blocked)).toEqual([]);
+		// One open dep removed while another stays open: nothing.
+		unlink(blocked, d2, "owner");
+		expect(of(blocked)).toEqual([]);
+		// The last open one removed: the notice closing it gives, its dep as the sha.
+		unlink(blocked, d3, "architect");
+		const [w] = of(blocked);
+		expect(w).toMatchObject({
+			state: "met",
+			outcome: "success",
+			outcome_sha: String(d3),
+			agent: "dev",
+			task_id: blocked,
+			delivery: null,
+		});
+		await reader.tick();
+		const [m] = msgsOf(Number(w?.id));
+		expect(String(m?.body)).toContain(
+			`La tarea #${blocked} ya no tiene dependencias abiertas: la última (#${d3}) se quitó`,
+		);
+		// The same dep linked and removed again: the same key, never delivered twice.
+		dep.run(OWNER, blocked, String(d3));
+		unlink(blocked, d3, "owner");
+		await reader.tick();
+		expect(of(blocked).map((x) => x.delivery)).toEqual(["delivered", "suppressed"]);
+		// The assignee removing its own task's last open dep is not told of it.
+		const own = task("own-unlink");
+		const d4 = task("u-dep4");
+		dep.run(OWNER, own, String(d4));
+		unlink(own, d4, "dev");
+		expect(of(own)).toEqual([]);
+	});
+
+	// #504: a commit no backend deploy takes is refused when declared, not left open for 24 h.
+	it("deploy <sha> on «this server»: a commit that only changes frontend/ or docs/ since the build is refused", async () => {
+		const { ExternalWaits, waitConfigFromEnv } = await import("./externalWaits.js");
+		const waits = new ExternalWaits(acp, { ...waitConfigFromEnv({}), buildSha: HEAD }, fakeFetch);
+		useServerDeploys();
+		const agent = (await acp.list(OWNER)).find((a) => a.name === "dev");
+		const msgOf = () =>
+			db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(running("dev")) as MessageRow;
+		const declareDeploy = () =>
+			waits.declare(agent as AgentRow, msgOf(), { kind: "deploy", ref: HEAD2 }).then(
+				(r) => r.wait.state,
+				(e: { code?: string; detail?: Record<string, unknown> }) => e,
+			);
+		try {
+			gh.compare = "ahead";
+			gh.compareFiles = ["frontend/src/a.ts", "docs/X.md", "README.md"];
+			const refused = (await declareDeploy()) as { code: string; detail: { message: string } };
+			expect(refused.code).toBe("deploy-not-backend");
+			expect(refused.detail.message).toContain("st wait pr <n> merged");
+			// Anything the image takes, a list that may be cut, or another status: declared.
+			gh.compareFiles = ["frontend/src/a.ts", "backend/src/index.ts"];
+			expect(await declareDeploy()).toBe("open");
+			clear();
+			gh.compareFiles = Array.from({ length: 300 }, (_, i) => `docs/${i}.md`);
+			expect(await declareDeploy()).toBe("open");
+			clear();
+			gh.compareFiles = ["docs/X.md"];
+			gh.compare = "behind";
+			expect(await declareDeploy()).toBe("open");
+		} finally {
+			clear();
+			gh.compare = "ahead";
+			gh.compareFiles = null;
+		}
 	});
 
 	it("deploy <sha>: met when this backend runs it or a descendant, read once per process; expired is «deploy fallido»", async () => {

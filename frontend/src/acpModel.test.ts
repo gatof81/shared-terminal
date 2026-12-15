@@ -404,6 +404,7 @@ describe("teamState (the seven words)", () => {
 		expect(label(q("runner-down"))).toBe("1 en cola · sin señal");
 		expect(label(q("runner-down"), true)).toBe("1 en cola · sesión detenida");
 		expect(label(q("global-full"))).toBe("1 en cola · espera lugar");
+		expect(label(q("claims-paused"))).toBe("1 en cola · pausa por deploy");
 		expect(label(q("starting"))).toBe("1 en cola");
 		expect(label({ questions: [{ id: 1, messageId: 2, conversationId: "c9" }] })).toBe(
 			"espera tu decisión",
@@ -616,6 +617,12 @@ describe("recipient rows (3B F2)", () => {
 		],
 		["agent-full, none in course yet", { reason: "agent-full" }, { runningIn: [] }, "en cola"],
 		["global-full", { reason: "global-full" }, {}, "en cola — espera lugar en el servidor"],
+		[
+			"claims-paused (#513)",
+			{ reason: "claims-paused" },
+			{},
+			"en cola — en pausa por un deploy del servidor",
+		],
 		[
 			"slot-held, a topic",
 			{ reason: "slot-held", by: { conversationId: "c2", work: null } },

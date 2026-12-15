@@ -11,6 +11,7 @@
  */
 
 export type WaitReason =
+	| "claims-paused"
 	| "runner-down"
 	| "login-needed"
 	| "waiting-owner"
@@ -43,6 +44,8 @@ export interface WaitMessage {
 }
 
 export interface WaitState {
+	/** The deploy's claim pause holds (#513): no claim takes anything. */
+	claimsPaused: boolean;
 	/** The agent's session is stopped, or no runner has given a sign of life. */
 	runnerDown: boolean;
 	loginNeeded: boolean;
@@ -68,6 +71,7 @@ export function waitReasons(queue: WaitMessage[], s: WaitState): Wait[] {
 	const reason = (m: WaitMessage, at: number): Wait => {
 		if (s.runnerDown) return { reason: "runner-down" };
 		if (s.loginNeeded) return { reason: "login-needed" };
+		if (s.claimsPaused) return { reason: "claims-paused" };
 		const by = (x: WaitMessage): WaitBy => ({
 			messageId: x.id,
 			conversationId: x.conversationId,

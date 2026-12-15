@@ -1,4 +1,6 @@
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 /**
  * routes.admin.test.ts — GET /api/admin/stats route tests for #241.
  *
@@ -342,6 +344,44 @@ describe("GET /api/admin/stats (#241a)", () => {
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toBe("Internal server error");
 		expect(body.error).not.toContain("database transient");
+	});
+});
+
+// ── Claim pause (#513) ───────────────────────────────────────────────────
+
+describe("the claim pause on /admin (#513)", () => {
+	beforeEach(() => {
+		dbStubs.dbQuery.mockReset();
+		__resetDispatcherStatsForTests();
+		vi.stubEnv("ST_CLAIM_PAUSE_FILE", join(mkdtempSync(join(tmpdir(), "pause-")), "p.json"));
+	});
+
+	it("pause and resume by an admin, shown in /admin/stats; a non-admin is refused", async () => {
+		vi.stubEnv("WORKSPACE_ROOT", tmpdir());
+		await spinUp(vi.fn(async () => ({})));
+		const stats = async () =>
+			((await (await fetch(`${baseUrl}/api/admin/stats`)).json()) as { claimPause: unknown })
+				.claimPause;
+		expect(await stats()).toBeNull();
+		const before = Date.now();
+		const paused = (await (
+			await fetch(`${baseUrl}/api/admin/claims/pause`, { method: "POST" })
+		).json()) as { claimPause: { until: string; since: string; by: string } };
+		expect(paused.claimPause.by).toBe("u1");
+		const window = Date.parse(paused.claimPause.until) - before;
+		expect(window).toBeGreaterThan(29 * 60_000);
+		expect(window).toBeLessThanOrEqual(30 * 60_000 + 1_000);
+		expect(await stats()).toEqual(paused.claimPause);
+		const lifted = await fetch(`${baseUrl}/api/admin/claims/resume`, { method: "POST" });
+		expect(await lifted.json()).toEqual({ claimPause: null, was: true });
+		expect(await stats()).toBeNull();
+		authStubs.requireAdmin.mockImplementationOnce((_req: unknown, res: unknown) => {
+			(res as { status: (n: number) => { json: (b: unknown) => void } })
+				.status(403)
+				.json({ error: "forbidden" });
+		});
+		expect((await fetch(`${baseUrl}/api/admin/claims/pause`, { method: "POST" })).status).toBe(403);
+		expect(await stats()).toBeNull();
 	});
 });
 

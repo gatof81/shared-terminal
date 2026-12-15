@@ -1,0 +1,93 @@
+/**
+ * acp/header.test.ts — the prompt's header (acp-runtime/header.mjs): what a
+ * session reads, before every message, about the message and the agent's
+ * other runs (inv-sesiones-slots §1.7).
+ */
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+type Marker = (msg: Record<string, unknown>, cwdOf: (ctx: string) => string, now?: Date) => string;
+// A path in a variable: the module is the runner's plain JS, with no types.
+const HEADER = path.resolve(__dirname, "../../../acp-runtime/header.mjs");
+const load = async () => (await import(HEADER)) as { marker: Marker };
+const cwdOf = (ctx: string) => `/home/agente/workspace/.st/ctx/${ctx}`;
+const NOW = new Date("2026-12-14T23:00:00.000Z");
+
+const base = {
+	id: 7543,
+	from_id: "architect",
+	kind: "request",
+	conversation: { id: "c1", title: "Etapa 6" },
+	project: { name: "Shared-Terminal", agents: ["architect", "designer", "developer", "qa"] },
+	context: "e6-status",
+	work: { branch: "work/e6-status", portBase: 20300 },
+};
+
+describe("the prompt's header", () => {
+	it("names the message's task and what else the agent runs, each with its task, place and start", async () => {
+		const { marker } = await load();
+		const h = marker(
+			{
+				...base,
+				task: { id: 508, title: "Estado visible entre sesiones" },
+				alsoRunning: [
+					{
+						id: 7521,
+						taskId: 498,
+						work: "e6-inv-cont",
+						conversation: null,
+						since: "2026-12-14T22:25:10.000Z",
+					},
+					{
+						id: 7530,
+						taskId: null,
+						work: null,
+						conversation: { id: "c2", title: "Etapa 6" },
+						since: "2026-12-13T09:05:00.000Z",
+					},
+					{
+						id: 7531,
+						taskId: null,
+						work: null,
+						conversation: null,
+						since: "2026-12-14T22:59:00.000Z",
+					},
+				],
+			},
+			cwdOf,
+			NOW,
+		);
+		expect(h).toContain(" · tarea #508 «Estado visible entre sesiones» · trabajo «e6-status»");
+		expect(h).toContain(
+			" · también corren: #7521 tarea #498 en el trabajo e6-inv-cont (desde 22:25 UTC); #7530 en la conversación «Etapa 6» (desde 2026-12-13 09:05 UTC); #7531 en el checkout principal (desde 22:59 UTC)",
+		);
+	});
+
+	it("says nothing of either when there is no task and nothing else runs", async () => {
+		const { marker } = await load();
+		const h = marker({ ...base, task: null, alsoRunning: [] }, cwdOf, NOW);
+		expect(h).not.toMatch(/tarea|también corren/);
+	});
+
+	it("stays bounded with four runs and the longest titles (one line, titles cut)", async () => {
+		const { marker } = await load();
+		const long = `${"título muy largo ".repeat(20)}\ncon salto`;
+		const other = (n: number) => ({
+			id: 9_999_990 + n,
+			taskId: 99_990 + n,
+			work: null,
+			conversation: { id: `c${n}`, title: long },
+			since: "2026-12-01T00:00:00.000Z",
+		});
+		const plain = marker({ ...base, task: null, alsoRunning: [] }, cwdOf, NOW);
+		const h = marker(
+			{ ...base, task: { id: 99_999, title: long }, alsoRunning: [1, 2, 3].map(other) },
+			cwdOf,
+			NOW,
+		);
+		expect(h).not.toContain("\n");
+		expect(h).toContain("…");
+		// What the task and the three other runs add, whatever their titles.
+		expect(h.length - plain.length).toBeLessThanOrEqual(500);
+	});
+});

@@ -130,7 +130,7 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   It also carries three habits (#279): every message opens with a plain line for the person (the
   chat shows that paragraph and folds the rest); a turn that ends waiting on GitHub declares it with
   `st wait` in that same work; and each work/conversation is a separate session, so the real state
-  of a PR or task is checked (`gh pr view`, `st task show`) before asking about it or fixing it.
+  of a PR or task is checked (`st status`) before asking about it or fixing it.
 
 ## 3. Messages
 
@@ -140,12 +140,16 @@ the agent's token — never a field of the body. Bodies are capped at `ACP_MESSA
 (256 KiB; 413 above). A `clientId` makes the send idempotent per recipient. A retry with the same
 sender, body and scope answers `200` with `replayed: true` and the first row. The same id with
 anything else is refused with `409 client-id-reused`, never answered with another message's row.
+An agent's `clientId` is scoped to the execution sending it (stored as `x<running message id>-<id>`,
+#509): `st send` always sends one, a hash of recipient, text, work, task and `--notice`, so the model
+repeating a command after a network error gets the first message back (`ya enviado: es el #N`), the
+same text in a later execution is a new message, and `--again` sends it once more on purpose.
 
 | State | Meaning |
 | --- | --- |
 | `pending` | stored, waiting for the recipient |
 | `running` | claimed by one of the recipient's slots (at most one per agent and session key, §3b) |
-| `done` | the turn ended and every background task it started ended (or was declared persistent) |
+| `done` | the turn ended and every background task it started ended (or was kept with `st keep`) |
 | `failed` | the turn ended with an error — or, with `cancelled_at`, it was cancelled while it waited (§3a) |
 | `uncertain` | the run was interrupted (runner, adapter or container died mid-turn) |
 
@@ -264,11 +268,17 @@ cancelled, if the person cancels it again (accepted: the row does not say who ca
 A cancelled row that had an attempt keeps that attempt's `started_at`, and its `finished_at` is the
 cancellation: the span between them is no duration.
 
-> **Provisional.** A background process meant to keep running (a dev server) is declared by the agent
-> writing `ST-PERSISTENT: <task id> [description]` in its answer (the runner reads the id). It depends on the model writing that line, cannot
-> be revoked, and the process is not tracked after the message closes. Without it the message stays
-> `running` until the task ends (plus one check question after `BG_CHECK_MS`, 10 min). To be replaced
-> by a structured signal.
+> **`st keep` (#511).** A background process meant to keep running (a dev server) is declared by the
+> agent with `st keep <task id> "qué es"` (`st keep` lists the session's open background tasks with
+> their real ids; `st keep --drop <id>` undoes it: the running message waits for it again). No
+> backend: the runner gives each session `ST_KEEP` (`<state>/keep/<slot>.json`, on new and resume)
+> and writes next to it the session's open tasks (`<slot>.live.json`); `st keep` refuses an id that
+> is not one of them and writes by tmp + rename; the runner reads the file at every idle check. A
+> kept task never blocks; the message's note says `persistent (still running): <id> «qué es»`. The
+> declarations are the session's: emptied when the slot leaves it and when a runner starts (a kept
+> process dies with its adapter). Without it the message stays `running` until the task ends (plus
+> one `[st-check]` question after `BG_CHECK_MS`, 10 min, which names `st keep`). The old text line
+> `ST-PERSISTENT: <id>` has no effect.
 
 ### 3b. Slots and session keys (v24, v31)
 
@@ -316,7 +326,7 @@ key starves):
   waits (≤ 5 s) for that session to be closed. What each slot last started is one search per slot of
   `idx_agent_messages_slot` (v32), never the agent's history.
 - *Retention*: `session/close` (and a resume) stops what that session left running, so a slot whose
-  session still has an open task (a process declared `ST-PERSISTENT`) keeps that key and takes only
+  session still has an open task (a process kept with `st keep`) keeps that key and takes only
   its messages (`POST /runner/claim {context}` or `{conversation: <id>|null}`) until the task ends —
   or until its work is closed, which ends the task (§3c, #373).
   The other slots go on with everything else.
@@ -349,6 +359,21 @@ installs, builds or tests goes in a work) and a warning in the prompt's header w
 starts, the agent has another message running there (`sharedCheckout` in the claim's answer: «otra
 conversación tuya está usando este checkout (#N): no cambies rama ni archivos»). Works keep their own
 isolation.
+
+**What the other sessions run (inv-sesiones-slots §1.7).** Each session sees only its own transcript;
+what its siblings run is in the backend, and reaches it two ways, both read-only:
+
+- **The prompt's header** (`acp-runtime/header.mjs`, from the claim's answer): the message's task,
+  `· tarea #T «título»` (`task: {id, title} | null`), and the agent's other messages running at that
+  moment, `· también corren: #N tarea #T en el trabajo W (desde 22:25 UTC); #M en la conversación «X» …`
+  (`alsoRunning: [{id, taskId, work, conversation: {id, title} | null, since}]`, at most
+  `max_concurrency − 1`). One read by `idx_agent_messages_running` with the topics' titles by primary
+  key, and the task by primary key (`acp.sqlite.test.ts`, «indexed reads»). Titles are cut to one short
+  line. It is a snapshot at claim time: a run that starts later is not in an earlier header.
+- **`st status`**: per agent (itself first, then its project's), each running message with its task
+  (id, title and the PRs linked to it), work and branch, and since when; the queue with why each one
+  waits; the requests it waits an answer for, its open questions and its external waits. Built from
+  `GET /agents`, `GET /works` and the board — no slots, and an agent of another project stays a name.
 
 **Who sent a `st send`.** Every ACP session gets its own credential —
 `acp1.<agentId>.w.<work>.<hmac>` or `acp1.<agentId>.c.<conversation|->.<hmac>` — in its environment on
@@ -410,11 +435,12 @@ work's first message — never by the runner, which fails a message whose direct
   project): refused while a message of it is `pending`/`running`, or a request sent from it is still
   unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
-- **Releasing the session.** A slot holding a work's ACP session says so in its claim (`open`,
-  every 30 s); a work no longer `active` gets `X-ST-Release` back and the idle runner closes that
+- **Releasing the session.** A slot holding a work's ACP session says so in every claim (`open`;
+  a close ends the agent's waiting claims at once, #507); a work no longer `active` gets
+  `X-ST-Release` back (without waiting) and the idle runner closes that
   session — **with its open tasks** (#373): the one deliberate exception to «a session is never
   closed with an open task». Closing the work is the explicit act; a process the agent left there
-  (`ST-PERSISTENT` or not: a dev server, a watcher) would otherwise hold the slot for good, since
+  (kept with `st keep` or not: a dev server, a watcher) would otherwise hold the slot for good, since
   the closed work's key gets no more messages. The runner takes the process groups led by
   descendants of its adapter (Claude Code starts each background shell in a group of its own; the
   adapter holds one session at a time), closes the session (`session/close` ends what the adapter
@@ -434,7 +460,12 @@ work's first message — never by the runner, which fails a message whose direct
   remote-tracking ref, nor listed by `git ls-remote origin` (a squash-merged PR's `refs/pull/N/head`),
   nor still the base (a failing `ls-remote` is a doubt); an ignored path that is not a
   `node_modules/` or `dist/` directory (`--ignored=matching`; the list is fixed). Then
-  `git worktree remove` WITHOUT `--force` ⇒ `cleaned`. The branch `work/<id>`, `.st/acp` and the
+  `git worktree remove` WITHOUT `--force` ⇒ `cleaned`. A process that is the agent's own ACP session
+  in the work — its Claude process and the MCP servers it started, in the runner's process group up
+  to `…/st/runner.mjs` (a shell the agent started leads a group of its own and never is) — is a doubt
+  too; when it is the ONLY one, the 409 is `session-closing` (the session of a closed work is being
+  released: repeat in a few seconds) and `st work clean` repeats by itself, only for that code, up to
+  3 times in 30 s (#507). The branch `work/<id>`, `.st/acp` and the
   transcript are never deleted; there is no garbage collection of old works.
 - Lowering `max_concurrency` still leaves the extra slots' processes alive until the container
   restarts (an agent that runs works at once keeps its cap, e.g. 3).
@@ -707,8 +738,8 @@ cached rows, so a former member's live credential loses the project's tasks and 
 PROPUESTA §4 (never slots):
 
 ```json
-{ "runningIn":  [{"id": 12, "conversationId": "…", "work": null}],
-  "queue":      [{"id": 15, "conversationId": "…", "work": null,
+{ "runningIn":  [{"id": 12, "conversationId": "…", "work": null, "taskId": 508, "since": "…"}],
+  "queue":      [{"id": 15, "conversationId": "…", "work": null, "taskId": null, "since": "…",
                   "wait": {"reason": "session-busy", "by": {"messageId": 12, "conversationId": "…", "work": null}}}],
   "waitingFor": [{"id": 13, "agent": "qa", "conversationId": "…", "work": null}],
   "questions":  [{"id": 4, "messageId": 12, "conversationId": "…"}],
@@ -724,6 +755,9 @@ agent left running there, so it cannot switch to another topic («ocupado en «X
 The runner reports it with every claim (the claim's own `conversation`/`context` restriction), a claim
 without it clears it; memory only, not shown past 60 s without a claim. Empty otherwise.
 
+Every message reference carries `taskId` (its task, or null) and `since` (ISO): when it started for a
+running one, when it was posted otherwise.
+
 `parallelConversations`: §3b. `queue` is in id order (position = index; the claim takes the oldest its slot may run). `waitingFor` =
 its requests to other agents not finished yet (pending or running), from a run that is open or closed.
 
@@ -737,6 +771,7 @@ applies:
 | --- | --- | --- |
 | `runner-down` | the agent's session is not running, or nothing runs and no runner has been heard for 90 s | — |
 | `login-needed` | the agent waits for its login | — |
+| `claims-paused` | a deploy's claim pause holds (#513): no claim takes anything until it is lifted or expires (30 min); nothing is cancelled | — |
 | `waiting-owner` | the run that holds it back (its session's, else the checkout's) has an open question | `questionId`, and that run |
 | `session-busy` | its session runs, or an older message of it waits: the nearest one ahead | that message |
 | `checkout-busy` | conversations do not run in parallel, and another has the main checkout (or an older message is about to take it) | that message |
@@ -1059,8 +1094,11 @@ only in an `active` project with the server not stopped (5C, below).
   project must have a repo — `409 no-repo`; a `deploy` needs the project's deploy source — `409
   deploy-not-configured` with a message to use `st wait run <id>` or ask the owner, never an open wait
   with no way to be met — and with `github` a token that can read the environment's deployments, tried
-  at declare: a 401/403 is `409 deploy-permission {missing: "Deployments: read"}`; a network error or
-  no token yet does not refuse): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
+  at declare: a 401/403 is `409 deploy-permission {missing: "Deployments: read"}`; with `server`, a
+  commit whose `compare` from the running build (`ST_BUILD_SHA`) is `ahead` and changes only
+  `frontend/`, `docs/`, `.github/` or a root `.md` is `409 deploy-not-backend` (#504: no backend deploy
+  takes it; the message says to use `st wait pr <n> merged` or `st wait run <id>`); a network error,
+  no token yet or any doubt — a list of 300 files, another status — does not refuse): `POST /api/acp/waits {kind, ref}` — `pr-checks` /
   `pr-merged` (a PR number), `run` (a workflow run id), `deploy` (a 40-char sha) — `st wait pr <n>
   checks|merged`, `st wait run <id>`, `st wait deploy <sha>`; or with a task link: `POST
   /tasks/:id/links {kind: "pr", ref: <n>, wait: checks|merged}` (`st task link <id> pr <n> --wait …`;
@@ -1189,7 +1227,11 @@ only in an `active` project with the server not stopped (5C, below).
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A
-  project in `off` gets no row (`observe` records it suppressed).
+  project in `off` gets no row (`observe` records it suppressed). Removing the last open `dep`
+  (`st task unlink <id> dep <otra>`) does the same from the DELETE (`trg_task_deps_unlinked`, v52,
+  #506): `outcome_sha` = the dep removed, so the delivery key is the same one (once per task and dep;
+  linked and removed again ⇒ suppressed), and the text says «se quitó». Not when the removed dep was
+  already done, another open one remains, or the one removing it is the task's assignee.
 - **Server-wide stop (admin):** `automation_stop` (one row = stopped). `GET /api/admin/automation`,
   `POST /api/admin/automation/stop|resume` → `{stop: {stopped, since, by}, activeProjects}`; the same
   two fields in `GET /admin/stats` → `automation` and in `GET /projects/:pid/automation`; frame
@@ -1408,6 +1450,7 @@ Inside an agent session, `st` is on the runner's `PATH` and calls the same API w
 
 ```
 st agents                  st send @name "text"       st send @name -f file.md
+st status                  (what each session of yours and of your project runs, §3b)
 st list                    st get <id>                st send @name --task <id> "text"
 st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   (§4c)
@@ -1557,7 +1600,7 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
 - Claude is the only adapter tested. Codex, Pi, OpenCode and others are planned, not implemented.
 - The runner sets `bypassPermissions`: the container is the sandbox, the workspace is not protected
   from the agent ([SECURITY.md](./SECURITY.md#acp-agents)).
-- `ST-PERSISTENT` is provisional (§3a).
+- A process kept with `st keep` is not tracked once its session closes (it dies with the adapter).
 - Activity and the "needs login" state are in backend memory; after a backend restart a runner
   waiting for login reports it again within about a minute.
 - A runner that is alive but stuck is not restarted automatically.

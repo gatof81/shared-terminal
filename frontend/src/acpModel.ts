@@ -479,7 +479,9 @@ export function teamState(
 					: " · sin señal"
 				: first === "global-full"
 					? " · espera lugar"
-					: "";
+					: first === "claims-paused"
+						? " · pausa por deploy"
+						: "";
 		return { label: `${queued} en cola${why}`, tone: "busy" };
 	}
 	return { label: "disponible", tone: "ok" };
@@ -691,6 +693,13 @@ export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart
 			const place = r.work !== null ? workLink(r.work) : topicLink(r.conversationId, r.id);
 			return busy(place, text("ocupado con otro mensaje", `Mensaje #${r.id}`));
 		}
+		case "claims-paused":
+			return [
+				text(
+					"en pausa por un deploy del servidor",
+					"Nada empieza mientras dura la pausa (hasta 30 min); lo que espera sigue en la cola",
+				),
+			];
 		case "global-full":
 			return [
 				text(

@@ -26,8 +26,10 @@ import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
+import { claimPause } from "./claimPause.js";
 import { closingWaits } from "./externalWaits.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
+import { RUNNER_FILES } from "./runnerFiles.js";
 import { usageJson } from "./usage.js";
 import { type Wait, waitReasons } from "./waitReason.js";
 
@@ -308,6 +310,19 @@ export interface MessageRef {
 	conversationId: string | null;
 	/** The work it runs in; null = the agent's main checkout. */
 	work: string | null;
+	/** The task it belongs to (`agent_messages.task_id`). */
+	taskId: number | null;
+	/** Since when: started (running) or posted (queued, unanswered), ISO. */
+	since: string;
+}
+
+/** Another message of the agent running now, for the prompt's header (st-msg «también corren»). */
+export interface OtherRun {
+	id: number;
+	taskId: number | null;
+	work: string | null;
+	conversation: { id: string; title: string | null } | null;
+	since: string;
 }
 
 export interface AgentLoad {
@@ -610,11 +625,9 @@ export class AcpAgents {
 		);
 	}
 
-	private static readonly RUNNER_FILES = ["runner.mjs", "bin/st", "package.json"];
-
 	private async runnerPackageInstalled(dest: string): Promise<boolean> {
 		const src = this.config.runnerSrc;
-		for (const f of AcpAgents.RUNNER_FILES) {
+		for (const f of RUNNER_FILES) {
 			if (!(await sameFile(path.join(src, f), path.join(dest, f)))) return false;
 			// A file with the right bytes but not executable is not installed.
 			if (((await fs.stat(path.join(dest, f))).mode & 0o777) !== 0o755) return false;
@@ -632,7 +645,7 @@ export class AcpAgents {
 		await fs.cp(path.join(this.config.runnerSrc, "skills"), skillsTmp, { recursive: true });
 		await fs.rm(path.join(dest, "skills"), { recursive: true, force: true });
 		await fs.rename(skillsTmp, path.join(dest, "skills"));
-		for (const f of AcpAgents.RUNNER_FILES) {
+		for (const f of RUNNER_FILES) {
 			const tmp = path.join(dest, `${f}.tmp`);
 			await fs.copyFile(path.join(this.config.runnerSrc, f), tmp);
 			await fs.chmod(tmp, 0o755);
@@ -921,10 +934,20 @@ export class AcpAgents {
 			dbQuery<
 				Pick<
 					MessageRow,
-					"id" | "from_id" | "to_id" | "kind" | "state" | "conversation_id" | "context" | "slot"
+					| "id"
+					| "from_id"
+					| "to_id"
+					| "kind"
+					| "state"
+					| "conversation_id"
+					| "context"
+					| "slot"
+					| "task_id"
+					| "created_at"
+					| "started_at"
 				>
 			>(
-				`SELECT id, from_id, to_id, kind, state, conversation_id, context, slot FROM agent_messages
+				`SELECT id, from_id, to_id, kind, state, conversation_id, context, slot, task_id, created_at, started_at FROM agent_messages
 				 WHERE owner_user_id = ? AND state IN ('pending', 'running') ORDER BY id`,
 				[ownerUserId],
 			),
@@ -953,15 +976,18 @@ export class AcpAgents {
 		};
 		for (const name of questions.keys()) of(name);
 		const busy = r.results.filter((m) => m.state === "running");
-		const refOf = (m: (typeof r.results)[number]) => ({
+		const refOf = (m: (typeof r.results)[number]): MessageRef => ({
 			id: m.id,
 			conversationId: m.conversation_id ?? null,
 			work: m.context ?? null,
+			taskId: m.task_id ?? null,
+			since: (m.state === "running" && m.started_at) || m.created_at,
 		});
 		const placed = (m: (typeof r.results)[number]) => ({ ...refOf(m), key: sessionKey(m) });
 		// The cap is the backend's: other owners' runs only this process knows of.
 		const globalFree = this.config.maxRunning - Math.max(busy.length, this.runningIds.size);
 		const waits = new Map<number, Wait>();
+		const paused = claimPause() !== null;
 		for (const a of agents.results) {
 			const queue = r.results.filter((m) => m.to_id === a.name && m.state === "pending");
 			if (!queue.length) continue;
@@ -969,6 +995,7 @@ export class AcpAgents {
 			const asks = questions.get(a.name) ?? [];
 			const seen = Math.max(Date.parse(this.runnerSeenAt(a.agent_id) ?? "") || 0, this.bootedAtMs);
 			const why = waitReasons(queue.map(placed), {
+				claimsPaused: paused,
 				runnerDown:
 					a.session_status !== "running" || (!running.length && Date.now() - seen > RUNNER_DOWN_MS),
 				loginNeeded: this.authRequired(a.agent_id),
@@ -1214,7 +1241,8 @@ export class AcpAgents {
 		// dropping it. Exact comparison only: no similarity-based deduplication.
 		if (
 			p.from_id !== m.from ||
-			p.body !== m.body ||
+			// What was stored: an agent's text redacted (the same send, redacted the same way).
+			p.body !== body ||
 			p.project_id !== (m.projectId ?? null) ||
 			p.context !== (m.context ?? null) ||
 			p.conversation_id !== (m.conversationId ?? null) ||
@@ -1433,14 +1461,60 @@ export class AcpAgents {
 		return r.results[0] ?? null;
 	}
 
-	/** The agent's other messages running in the main checkout (parallel conversations), for the prompt's header. */
-	async othersInCheckout(agent: AgentRow, msg: MessageRow): Promise<number[]> {
-		if (msg.context !== null || this.current(agent).parallel_conversations !== 1) return [];
-		const r = await dbQuery<{ id: number }>(
-			"SELECT id FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND context IS NULL AND id <> ? ORDER BY id",
+	/**
+	 * The agent's other messages running now (≤ max_concurrency − 1), for the
+	 * prompt's header: «también corren» names each one, and `sharedCheckout`
+	 * the ones in the main checkout when conversations run in parallel. One
+	 * read by `idx_agent_messages_running`, with their topics' titles.
+	 */
+	async othersRunning(
+		agent: AgentRow,
+		msg: MessageRow,
+	): Promise<{ others: OtherRun[]; sharedCheckout: number[] }> {
+		const r = await dbQuery<
+			Pick<
+				MessageRow,
+				"id" | "task_id" | "context" | "conversation_id" | "started_at" | "created_at"
+			> & {
+				title: string | null;
+			}
+		>(
+			// The topic's title by its primary key, per running row (≤ 3).
+			`SELECT m.id, m.task_id, m.context, m.conversation_id, m.started_at, m.created_at, c.title
+			 FROM agent_messages m LEFT JOIN conversations c ON c.id = m.conversation_id AND c.owner_user_id = m.owner_user_id
+			 WHERE m.state = 'running' AND m.owner_user_id = ? AND m.to_id = ? AND m.id <> ? ORDER BY m.id`,
 			[agent.owner_user_id, agent.name, msg.id],
 		);
-		return r.results.map((m) => m.id);
+		const sharedCheckout =
+			msg.context === null && this.current(agent).parallel_conversations === 1
+				? r.results.filter((m) => m.context === null).map((m) => m.id)
+				: [];
+		return {
+			others: r.results.map((m) => ({
+				id: m.id,
+				taskId: m.task_id ?? null,
+				work: m.context ?? null,
+				// A work's message runs in the work, whatever topic it came from.
+				conversation:
+					m.context === null && m.conversation_id
+						? { id: m.conversation_id, title: m.title ?? null }
+						: null,
+				since: m.started_at ?? m.created_at,
+			})),
+			sharedCheckout,
+		};
+	}
+
+	/** A task's id and title (the prompt's header names the message's task). */
+	async taskTitle(
+		ownerUserId: string,
+		taskId: number,
+	): Promise<{ id: number; title: string } | null> {
+		const r = await dbQuery<{ id: number; title: string }>(
+			"SELECT id, title FROM tasks WHERE id = ? AND owner_user_id = ?",
+			[taskId, ownerUserId],
+		);
+		return r.results[0] ?? null;
 	}
 
 	/**
@@ -1524,14 +1598,15 @@ export class AcpAgents {
 		onlyKey: string | null = null,
 	): Promise<MessageRow | null> {
 		this.touch(agent.agent_id);
-		if (this.waitingClosed) return null;
+		// The deploy's claim pause (#513): nothing starts, what waits stays pending.
+		if (this.waitingClosed || claimPause()) return null;
 		const queued = await dbQuery(
 			`SELECT 1 FROM agent_messages m WHERE m.owner_user_id = ? AND m.to_id = ? AND m.state = 'pending'
 			 ${onlyKey === null ? "" : `AND ${keySql("m")} = ?`} LIMIT 1`,
 			[agent.owner_user_id, agent.name, ...(onlyKey === null ? [] : [onlyKey])],
 		);
-		// Again: the shutdown may have started during the SELECT.
-		if (!queued.results.length || this.waitingClosed) return null;
+		// Again: the shutdown (or a pause) may have started during the SELECT.
+		if (!queued.results.length || this.waitingClosed || claimPause()) return null;
 		const r = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, started_at = ${NOW}, slot = ?3
 			 WHERE id = (WITH ${LAST_OF_SLOT}
@@ -2321,6 +2396,28 @@ export class AcpAgents {
 		this.wakes++;
 		for (const w of [...this.waiters].sort((x, y) => x.since - y.since))
 			if (match(w.agent, w.slot)) w.wake(true);
+	}
+
+	private readonly worksClosed = new Map<string, number>();
+
+	/**
+	 * A work of the agent was closed (#507): its waiting claims answer now — the
+	 * slot that holds the work's session reads `open` after the wait and is told
+	 * to release it — instead of when the wait runs out (≤ CLAIM_WAIT_MS).
+	 */
+	workClosed(agentId: string): void {
+		this.worksClosed.set(agentId, (this.worksClosed.get(agentId) ?? 0) + 1);
+		this.wakeWhere((a) => a.agent_id === agentId);
+	}
+
+	/** How many of the agent's works this backend saw closed: a change ends a waiting claim. */
+	closedWorks(agentId: string): number {
+		return this.worksClosed.get(agentId) ?? 0;
+	}
+
+	/** Every waiting claim claims again (a claim pause lifted, #513). */
+	wakeAll(): void {
+		this.wakeWhere(() => true);
 	}
 
 	/** The agent's own row changed (model, effort, slots): its waiting claims answer with it. */

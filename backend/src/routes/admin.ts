@@ -1,5 +1,6 @@
 import { statfs } from "node:fs/promises";
 import type { Request, Response, Router } from "express";
+import { claimPause, pauseClaims, resumeClaims } from "../acp/claimPause.js";
 import { automationSummary, closingWaits, setAutomationStop } from "../acp/externalWaits.js";
 import { requireAdmin } from "../auth.js";
 import { invalidateStatsCache } from "../containerStats.js";
@@ -123,6 +124,8 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 				resources: resourceSnapshot,
 				// 5C: the server-wide stop and how many projects deliver (Resumen).
 				automation: await automationSummary().catch(() => null),
+				// #513: the deploy's claim pause, while it holds (null: none).
+				claimPause: claimPause(),
 			});
 		} catch (err) {
 			logger.error(`[admin] stats failed: ${(err as Error).message}`);
@@ -156,6 +159,31 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 				res.status(500).json({ error: "Internal server error" });
 			}
 		});
+
+	// ── Claim pause (#513, acp/claimPause.ts) ──────────────────────────────
+	// The deploy kit orders it by `docker exec … claimPauseCli.js`; these are
+	// the same order for an admin (and the way to lift it by hand). Lifting
+	// wakes the waiting claims: they take what waits at once.
+	router.get("/admin/claims/pause", adminStatsIp, requireAdmin, (_req, res) => {
+		res.json({ claimPause: claimPause() });
+	});
+	router.post("/admin/claims/pause", adminActionIp, requireAdmin, (req: Request, res: Response) => {
+		const p = pauseClaims((req as Request & { userId: string }).userId);
+		logger.info(`[admin] claims paused until ${p.until} by ${p.by}`);
+		res.json({ claimPause: p });
+	});
+	router.post(
+		"/admin/claims/resume",
+		adminActionIp,
+		requireAdmin,
+		(req: Request, res: Response) => {
+			const was = resumeClaims();
+			if (was)
+				logger.info(`[admin] claims resumed by ${(req as Request & { userId: string }).userId}`);
+			ctx.acp?.wakeAll();
+			res.json({ claimPause: null, was });
+		},
+	);
 
 	// Cross-user sessions list for the admin dashboard (#241d). Returns
 	// every session row across every user (capped at ADMIN_LIST_LIMIT),

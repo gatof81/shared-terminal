@@ -39,7 +39,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `step <id> <paso> [<mensaje>]` | el siguiente paso, en orden y una vez: `backup` (02), `offhost` (02b `--detach`), `rollback-proof` (03), `deploy` (04 `--detach`), `acceptance` (06) | tras `approve` |
 | `verify <id>` | 05 (solo lectura), después de `deploy` OK; repetible mientras el pedido siga abierto (vale el último), obligatorio antes de `acceptance`. Con el pedido cerrado (`closed …` o `cancelled`) no corre: `ERROR closed: pedido cerrado (…): … resultado registrado: …`, exit 2, sin tocar lo registrado (06 pudo quitar del host el backup que 05 compara) | no |
 | `chain <id>` | lo que `step <id> deploy` arranca solo en una unidad `st-ops-chain-<id>` (`systemd-run`): espera el `.result` de 04 (hasta 2 h), corre `verify` y, solo si dio OK, `acceptance`; corta en el primer resultado que no sea OK y no reintenta, no cancela ni hace rollback. Repetible a mano (solo hace lo que falta, en orden) | tras `approve` |
-| `result <id> [<paso>]` | estado del pedido y de cada paso, y la línea `chain:` (dónde está o dónde paró la cadena); el `.result` de un paso desacoplado | no |
+| `result <id> [<paso>]` | estado del pedido y de cada paso, y la línea `chain:` (dónde está o dónde paró la cadena); con `verify` o `acceptance`, la salida que imprimió el kit (`steps/<paso>.out`, solo lectura); con un paso desacoplado, su `.result` | no |
 | `cancel <id>` | cierra un pedido activo, también después de pasos que escriben (no deshace nada; solo deja de aceptar pasos); se niega mientras un paso esté `RUNNING` | no |
 
 Un pedido activo a la vez. Termina con su primer paso fallido (`closed failed <paso>`), con `acceptance` OK
@@ -203,7 +203,7 @@ y el gate da BUSY.
    `APPROVAL_TTL` (24 h) desde el `approve`.
 4. **Informar** (el operador, en su próximo mensaje, o cuando el owner pregunte): `result <id>` muestra deploy,
    verify, acceptance y la línea `chain:`; con `chain: done` el pedido queda `closed done`. Si la cadena paró
-   (`chain: stopped: …`), el operador informa con la salida (`steps/verify.out`, `steps/acceptance.out`) y no
+   (`chain: stopped: …`), el operador informa con la salida (`result <id> verify`, `result <id> acceptance`) y no
    repite nada sin que el owner lo decida; `verify` y `step acceptance` a mano siguen existiendo para ese caso.
 
 **BUSY** no cambió nada: se repite el mismo paso, con a lo sumo **3 intentos por paso** (contando todos los
@@ -261,6 +261,30 @@ Contrastado con el kit real (por quien lo mantiene):
 
 `message-info.sh <id>` sigue el contrato revisado. Existe una forma alternativa declarada,
 `message-info.sh <id> <agente>`, con exit 0 solo para un mensaje `running` a ese agente existente; todavía no está revisada.
+
+### Pausa de claims (#513): definida, no adoptada
+
+El backend tiene una pausa de claims para los deploys (spec v2 §7.3): mientras dura, ningún claim de ningún agente
+toma nada; lo que corre termina; lo que espera queda `pending`, sin cancelarse. Vence sola a los 30 min de la última
+orden (tope fijo) y un backend que arranca la borra: el nuevo arranca sin ella. **Ni la puerta ni el kit la usan
+todavía**: adoptarla (que 01 y 04 la ordenen y que la puerta pase de «nada pendiente» a «nada corriendo» con un tope
+de espera, y BUSY si no se cumple) es decisión del operador y de la persona, después de los escenarios 19.13 y 19.14
+en el laboratorio.
+
+Cómo la ordenaría el kit: el mismo `docker exec` fijo que ya usa `release-data` contra `APP_CONTAINER`, sin red ni
+cookie, una línea de salida:
+
+```
+docker exec <APP_CONTAINER> node dist/claimPauseCli.js pause    # CLAIM_PAUSE=on until=<ISO> by=kit (renueva 30 min)
+docker exec <APP_CONTAINER> node dist/claimPauseCli.js status   # CLAIM_PAUSE=on … | CLAIM_PAUSE=off
+docker exec <APP_CONTAINER> node dist/claimPauseCli.js resume   # CLAIM_PAUSE=off
+```
+
+La orden es un archivo en el `/tmp` del contenedor del backend (`/tmp/st-claim-pause.json`; nunca un volumen ni la
+base) que el backend lee en cada claim. Un backend anterior a #513 no lo lee: ordenarla ahí no hace nada (la puerta
+actual sigue siendo la garantía). Un `trap` de salida del kit que la levante es opcional: si el deploy se corta antes
+del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin la ve y la levanta desde
+`/api/admin/claims/pause|resume` (`claimPause` en `/admin/stats`).
 
 ## Límites conocidos
 

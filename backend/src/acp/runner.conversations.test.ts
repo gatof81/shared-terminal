@@ -279,6 +279,46 @@ describe("runner: one ACP session per conversation (B2)", () => {
 		).toEqual({ n: 0 });
 	}, 60_000);
 
+	// #511: `st keep` replaces the ST-PERSISTENT line (a file the runner reads, no backend).
+	it("st keep: an unknown id is refused and writes nothing; a kept task closes the message; --drop waits for it again", async () => {
+		const keepFile = path.join(stateOf("rc"), "keep", "1.json");
+		const bad = await settled((await post("rc", 'st: keep no-existe "un servidor"', A)).id);
+		expect(String(bad.result_text)).toContain("no es una tarea en segundo plano abierta");
+		expect(String(bad.result_text)).toContain("exit 1");
+		expect(existsSync(keepFile)).toBe(false);
+		// Kept: the message closes once idle, with the task still running.
+		const p = await settled((await post("rc", "proceso 30", A)).id);
+		expect(p.state).toBe("done");
+		expect(Date.parse(p.finished_at as string) - Date.parse(p.started_at as string)).toBeLessThan(
+			5_000,
+		);
+		const [id] = Object.keys(JSON.parse(readFileSync(keepFile, "utf8")));
+		expect(String(p.note)).toContain(`persistent (still running): ${id} «sleep»`);
+		const listed = await settled((await post("rc", "st: keep", A)).id);
+		expect(String(listed.result_text)).toContain(`${id} · shell · sleep 30 · retenida: «sleep»`);
+		// Dropped: the message that drops it waits for the task again.
+		const drop = await post("rc", `st: keep --drop ${id}`, A);
+		await new Promise((ok) => setTimeout(ok, 4_000));
+		expect(msg(drop.id).state).toBe("running");
+		expect(JSON.parse(readFileSync(keepFile, "utf8"))).toEqual({});
+		const d = await settled(drop.id, 60_000);
+		expect(d.state).toBe("done");
+		expect(Date.parse(d.finished_at as string)).toBeGreaterThanOrEqual(
+			Date.parse(p.started_at as string) + 29_000,
+		);
+	}, 90_000);
+
+	it("the retired ST-PERSISTENT line keeps nothing: the message waits for the task", async () => {
+		const m = await post("rc", "línea vieja 5", A);
+		await new Promise((ok) => setTimeout(ok, 3_500));
+		expect(msg(m.id).state).toBe("running");
+		const d = await settled(m.id);
+		expect(d.state).toBe("done");
+		expect(
+			Date.parse(d.finished_at as string) - Date.parse(d.started_at as string),
+		).toBeGreaterThanOrEqual(5_000);
+	}, 60_000);
+
 	it("a consult and its reply stay in the conversation; the reply runs in that conversation's session", async () => {
 		const m = await settled((await post("rc", "consultá a @rd: ¿hola?", B)).id);
 		const consult = await until(
@@ -792,7 +832,7 @@ describe("runner: interchangeable slots, conversations in parallel (4.5)", () =>
 });
 
 // #373: a work closed while its session keeps a process the agent left
-// running (ST-PERSISTENT) — the slot ends that process, by process group, and
+// running (kept with st keep) — the slot ends that process, by process group, and
 // is free again; while the work is active, the process is never touched.
 describe("runner: a closed work's session is closed with its tasks (#373)", () => {
 	const groupAlive = (pgid: number) => {
@@ -816,7 +856,7 @@ describe("runner: a closed work's session is closed with its tasks (#373)", () =
 		db.prepare(
 			"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, 'w-grupo', ?, ?, 'work/w-grupo', 20000, 'active', 'owner')",
 		).run(OWNER, agent.agent_id, PID);
-		startRunner("rw", 1, undefined, undefined, { OPEN_ASK_MS: "500", KILL_GRACE_MS: "1000" });
+		startRunner("rw", 1, undefined, undefined, { KILL_GRACE_MS: "1000" });
 		const g = (
 			await call("POST", "/messages", {
 				to: "rw",
@@ -830,7 +870,7 @@ describe("runner: a closed work's session is closed with its tasks (#373)", () =
 			readFileSync(path.join(stateOf("rw"), "test-agent", "groups.ndjson"), "utf8").trim(),
 		).pgid;
 		const next = await post("rw", "después del trabajo", B);
-		// Active work: well past several OPEN_ASK_MS rounds, the group lives and the
+		// Active work: well past several claims (each one says `open`), the group lives and the
 		// slot keeps the work's key.
 		await new Promise((ok) => setTimeout(ok, 3_000));
 		expect(groupAlive(pgid)).toBe(true);
@@ -846,7 +886,7 @@ describe("runner: a closed work's session is closed with its tasks (#373)", () =
 		const log = logs.get("rw") ?? "";
 		expect(log).toContain(`process group ${pgid}: still alive after 1000 ms, SIGKILL`);
 		expect(log).toMatch(
-			/work w-grupo closed: ended 1 task\(s\) \[grp-\S+ \(ST-PERSISTENT\) grupo\], 1 process group\(s\)/,
+			/work w-grupo closed: ended 1 task\(s\) \[grp-\S+ \(st keep\) grupo\], 1 process group\(s\)/,
 		);
 		expect(
 			(await call("GET", "/agents")).body.find((x: { name: string }) => x.name === "rw").heldBy,
@@ -864,6 +904,8 @@ describe("runner: one of another build never runs a message", () => {
 		const dir = path.join(tmp, "rv-st");
 		mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "runner.mjs");
+		// What the runner imports goes beside it, as the package installs it.
+		writeFileSync(path.join(dir, "header.mjs"), readFileSync(path.join(RUNTIME, "header.mjs")));
 		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
 		// The claim of before: no contract.
 		const before = now.replace("\t\t\tcontract: CONTRACT,\n", "");

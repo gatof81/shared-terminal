@@ -1024,7 +1024,8 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 		expect((await call(owner, "POST", "/messages", { ...send, projectId: undefined })).status).toBe(
 			409,
 		);
-		// An agent of the same owner reusing the person's id gets no replay of the person's row.
+		// An agent of the same owner reusing the person's id gets no replay of the person's
+		// row: its key is its execution's (#509), a message of its own.
 		await call(owner, "POST", "/messages", { to: "arquitecto", body: "trabajá", projectId: "p-1" });
 		await drain("developer");
 		const a = await call(as("arquitecto"), "POST", "/runner/claim");
@@ -1033,13 +1034,59 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 			body: "una vez",
 			clientId: send.clientId,
 		});
-		expect(byAgent.status).toBe(409);
+		expect(byAgent.status).toBe(201);
+		expect(byAgent.body.id).not.toBe(all[0]!.body.id);
 		expect(count()).toBe(1);
 		await call(as("arquitecto"), "POST", `/runner/messages/${a.body.id}/result`, {
 			state: "done",
 			text: ".",
 		});
 		await drain("arquitecto", "developer");
+	});
+
+	// #509: `st send`'s key is scoped to the execution that sends it.
+	it("an agent's clientId: a retry in the same execution is the same row (secrets too); another execution, a new one", async () => {
+		const TOKEN = "tok-509-send-abcdefgh";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_509", value: TOKEN }))
+				.status,
+		).toBe(201);
+		try {
+			const run = async () => {
+				await call(owner, "POST", "/messages", {
+					to: "arquitecto",
+					body: "seguí",
+					projectId: "p-1",
+				});
+				return (await call(as("arquitecto"), "POST", "/runner/claim")).body.id as number;
+			};
+			const done = (id: number) =>
+				call(as("arquitecto"), "POST", `/runner/messages/${id}/result`, {
+					state: "done",
+					text: ".",
+				});
+			const send = { to: "developer", body: `LGTM (${TOKEN})`, clientId: "a".repeat(40) };
+			const first = await run();
+			const one = await call(as("arquitecto"), "POST", "/messages", send);
+			const again = await call(as("arquitecto"), "POST", "/messages", send);
+			expect([one.status, again.status]).toEqual([201, 200]);
+			expect(again.body).toMatchObject({ id: one.body.id, replayed: true });
+			expect(one.body.body).toBe("LGTM ([secreto:TOK_509])");
+			// The same key with other text in the same execution: refused, nothing written.
+			expect(
+				(await call(as("arquitecto"), "POST", "/messages", { ...send, body: "otra" })).body.error,
+			).toBe("client-id-reused");
+			await done(first);
+			await drain("developer");
+			const second = await run();
+			const later = await call(as("arquitecto"), "POST", "/messages", send);
+			expect(later.status).toBe(201);
+			expect(later.body.id).not.toBe(one.body.id);
+			await done(second);
+			await drain("arquitecto", "developer");
+		} finally {
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_509");
+		}
 	});
 
 	it("model: the owner changes it; the runner gets it with every claim and reports what the adapter applied", async () => {
@@ -1978,6 +2025,36 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		);
 	});
 
+	// #507: only the agent's own session holds it — the one refusal `st work clean` repeats.
+	it("clean: the agent's session alone is session-closing; with another doubt it is one more reason", async () => {
+		const id = (await mk("sesion-507")).id;
+		await act(owner, id, "close");
+		try {
+			fx.clean = ["session=7 (claude --output-format stream-json)"];
+			const alone = await act(owner, id, "clean");
+			expect(alone.status).toBe(409);
+			expect(alone.body).toEqual({
+				error: "session-closing",
+				reasons: [
+					"la sesión del agente en este trabajo se está cerrando; repetí st work clean en unos segundos",
+				],
+			});
+			expect(state(id).state).toBe("cleanup-pending");
+			fx.clean = ["session=7 (claude)", "reason=proceso 42 (vite) con cwd en el trabajo"];
+			expect((await act(owner, id, "clean")).body).toEqual({
+				error: "cleanup-pending",
+				reasons: [
+					"proceso 42 (vite) con cwd en el trabajo",
+					"proceso 7 (claude) de la sesión del agente en el trabajo",
+				],
+			});
+			fx.clean = ["removed"];
+			expect((await act(owner, id, "clean")).body.state).toBe("cleaned");
+		} finally {
+			fx.clean = ["removed"];
+		}
+	});
+
 	it("a cleaning whose removal was done but not confirmed finishes on the next try (absent)", async () => {
 		const id = (await mk("ausente")).id;
 		await act(owner, id, "close");
@@ -2453,6 +2530,55 @@ describe("ACP sessions by key: parallel conversations (4.5)", () => {
 		expect((await claim(3)).status).toBe(204);
 		expect((await claim(2)).body.id).toBe(third.id);
 		await settle(third.id);
+	});
+
+	it("§1.7: each claim names its task and the agent's other runs; /agents gives each run its task and since", async () => {
+		const task = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, ?, 'task', 'Estado entre sesiones', 'doing', 'owner', 'owner')",
+				)
+				.run(OWNER, PP).lastInsertRowid,
+		);
+		const x = await post(X);
+		const w = await post(Y, X);
+		db.prepare("UPDATE agent_messages SET task_id = ? WHERE id = ?").run(task, w.id);
+		const claims: Array<Record<string, unknown> & { id: number }> = [];
+		for (const s of [1, 2, 3]) {
+			const c = await claim(s);
+			if (c.status === 200) claims.push(c.body);
+		}
+		// The first claimed runs alone; the second's header names it, with its task.
+		const since = expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+		const ref = {
+			[x.id]: { id: x.id, taskId: null, work: null, conversation: { id: X, title: "T1" }, since },
+			[w.id]: { id: w.id, taskId: task, work: X, conversation: null, since },
+		};
+		expect(claims.map((c) => c.id).sort()).toEqual([x.id, w.id].sort());
+		expect(claims[0].alsoRunning).toEqual([]);
+		expect(claims[1].alsoRunning).toEqual([ref[claims[0].id]]);
+		expect(claims.find((c) => c.id === w.id)?.task).toEqual({
+			id: task,
+			title: "Estado entre sesiones",
+		});
+		expect(claims.find((c) => c.id === x.id)?.task).toBeNull();
+		const me = (await call(as("par"), "GET", "/agents")).body.find(
+			(a: { name: string }) => a.name === "par",
+		);
+		expect(me.runningIn).toEqual([
+			{ id: x.id, conversationId: X, work: null, taskId: null, since },
+			{ id: w.id, conversationId: Y, work: X, taskId: task, since },
+		]);
+		// Queued: since it was posted.
+		const q = await post(X);
+		const queued = (await call(as("par"), "GET", "/agents")).body.find(
+			(a: { name: string }) => a.name === "par",
+		).queue;
+		expect(queued).toMatchObject([{ id: q.id, taskId: null, since }]);
+		for (const m of [x, w]) await settle(m.id);
+		const c = await claim(1);
+		expect(c.body?.id ?? (await claim(2)).body.id).toBe(q.id);
+		await settle(q.id);
 	});
 });
 
@@ -3393,6 +3519,49 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			expect((await acp.claim(largo, 2))?.context).toBe("w");
 			db.prepare("DELETE FROM agent_messages WHERE to_id = 'largo'").run();
 			db.prepare("DELETE FROM sessions WHERE session_id = 's-largo'").run();
+		});
+
+		it("the claim's header (§1.7): the other runs by state, their topics and the task by primary key", async () => {
+			const ana = {
+				owner_user_id: OWNER,
+				name: "ana",
+				agent_id: "x-ana",
+			} as import("./agents.js").AgentRow;
+			const run = (conv: string) =>
+				Number(
+					db
+						.prepare(
+							"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, started_at) VALUES (?, 'owner', 'ana', 'request', 'x', 'running', ?, ?, ?)",
+						)
+						.run(OWNER, PD, conv, "2026-01-02T00:00:00.000Z").lastInsertRowid,
+				);
+			const ids = [run(convs[0]), run(convs[1]), run(convs[2])];
+			const task = Number(
+				db
+					.prepare(
+						"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, ?, 'task', 'T', 'doing', 'owner', 'owner')",
+					)
+					.run(OWNER, PD).lastInsertRowid,
+			);
+			try {
+				const msg = { id: ids[0], context: null } as import("./agents.js").MessageRow;
+				let others: unknown[] = [];
+				const plans = await plansOf(async () => {
+					others = (await acp.othersRunning(ana, msg)).others;
+					expect(await acp.taskTitle(OWNER, task)).toEqual({ id: task, title: "T" });
+				});
+				expect(others).toHaveLength(2);
+				expectBounded(plans);
+				const lines = plans.flatMap((p) => p.plan).join("\n");
+				expect(lines).toMatch(
+					/idx_agent_messages_running \(state=\? AND owner_user_id=\? AND to_id=\?\)/,
+				);
+				expect(lines).toMatch(/SEARCH c USING INDEX \w+ \(id=\?\) LEFT-JOIN/);
+				expect(lines).toMatch(/SEARCH tasks USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+			} finally {
+				db.prepare("DELETE FROM agent_messages WHERE id IN (?, ?, ?)").run(...ids);
+				db.prepare("DELETE FROM tasks WHERE id = ?").run(task);
+			}
 		});
 
 		it("a request's reply is found by reply_to, not through the owner's history", () => {
@@ -5710,6 +5879,35 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			state: "done",
 			text: "ok",
 		});
+	});
+
+	// #507: the slot holding a work's session hears of its close in about a second.
+	it("closing a work ends the waiting claim of the slot that holds it, with X-ST-Release", async () => {
+		db.prepare(
+			"INSERT INTO agent_works (owner_user_id, id, agent_id, branch, port_base, state, created_by) SELECT ?, ?, agent_id, ?, 20000, 'active', 'owner' FROM acp_agents WHERE name = 'espera'",
+		).run(OWNER, "w-507", "work/w-507");
+		const holding = () =>
+			realFetch(`${base}/runner/claim`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
+				body: JSON.stringify({ contract: 2, wait: true, open: "w-507" }),
+			});
+		const t0 = Date.now();
+		const pending = holding();
+		await until(() => acp.waitingClaims === 1);
+		expect(acp.waitingClaims).toBe(1);
+		expect((await call(owner, "POST", "/works/w-507/close")).body.state).toBe("closed");
+		const res = await pending;
+		expect(res.status).toBe(204);
+		expect(res.headers.get("x-st-release")).toBe("w-507");
+		expect(Date.now() - t0).toBeLessThan(5_000);
+		// Closed before the claim came in: told at once, without waiting.
+		const t1 = Date.now();
+		const again = await holding();
+		expect(again.headers.get("x-st-release")).toBe("w-507");
+		expect(again.headers.get("x-st-waited")).toBeNull();
+		expect(Date.now() - t1).toBeLessThan(5_000);
+		expect(acp.waitingClaims).toBe(0);
 	});
 
 	it("a model/effort change while the claim waits comes back in that claim's answer", async () => {

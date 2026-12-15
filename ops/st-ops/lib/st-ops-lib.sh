@@ -805,7 +805,7 @@ st-ops verbs:
   step <id> <step> [<message id>]     next step, in order: backup offhost rollback-proof deploy acceptance
   verify <id>                         kit 05 (read-only), after deploy OK, until the request closes; repeatable, required before acceptance
   chain <id>                          after deploy: wait for it, then verify, then acceptance (step deploy starts it)
-  result <id> [<step>]                state of a request; the .result of a detached step
+  result <id> [<step>]                state of a request; verify/acceptance: their output; a detached step: its .result
   cancel <id>                         close a request (refused while a step's outcome is unknown)
 TXT
 }
@@ -1074,7 +1074,14 @@ verb_result() {
 	for s in preflight backup offhost rollback-proof deploy verify acceptance; do echo "step $s: $(step_outcome "$d" "$s")"; done
 	[[ -f $d/steps/chain ]] && echo "chain: $(<"$d/steps/chain")"
 	if (($# == 2)); then
-		[[ $STEP_DETACHED == *" $2 "* ]] || die usage "only a detached step has a .result: $STEP_DETACHED"
+		# #510: verify and acceptance run attached; what the kit printed is their steps/<step>.out (run_kit, tee). Read
+		# only, as written: the operator reports a red verify with it.
+		if [[ $2 == verify || $2 == acceptance ]]; then
+			[[ -f $d/steps/$2.out ]] || die result "no output of $2 yet"
+			cat "$d/steps/$2.out"
+			return 0
+		fi
+		[[ $STEP_DETACHED == *" $2 "* ]] || die usage "only verify, acceptance or a detached step ($STEP_DETACHED) has an output"
 		[[ -f $d/log && -f $(<"$d/log")/$(step_result_name "$2").result ]] || die result "no .result yet"
 		cat "$(<"$d/log")/$(step_result_name "$2").result"
 	fi

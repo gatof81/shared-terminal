@@ -39,6 +39,8 @@ const PORT_SPAN = 100;
 /** The last block (…+99 = 59999): a work never gets a port past 60000. */
 const PORT_LAST_BLOCK = 59900;
 const EXEC_TIMEOUT_MS = 90_000;
+const SESSION_CLOSING =
+	"la sesión del agente en este trabajo se está cerrando; repetí st work clean en unos segundos";
 
 export type WorkState = "creating" | "active" | "closed" | "cleanup-pending" | "cleaned";
 
@@ -118,6 +120,12 @@ const REGENERABLE = ["node_modules", "dist"];
 // branch was deleted), or still the base. Ignored paths with --ignored=matching:
 // each ignored path itself, never a parent directory that only holds ignored
 // content (the default mode would report `web/` for `web/dist/`).
+// The agent's own ACP session in the work (#507) is told apart: its Claude
+// process and the MCP servers it started stay in the runner's process group
+// all the way up to `…/st/runner.mjs`, while Claude Code starts every shell
+// detached (a group of its own), so a dev server the agent left never passes.
+// Such a process is a `session=` line — still a doubt (nothing is removed), but
+// one that ends by itself once the slot closes the session of a closed work.
 // `git worktree remove` WITHOUT --force;
 // branch, ACP session file and transcript stay.
 export const CLEAN = String.raw`id=$1 base=$2 mode=$3 dir=${ws}/.st/ctx/$1
@@ -125,6 +133,18 @@ cd ${ws} || exit 3
 [ -e "$dir" ] || { echo absent; exit 0; }
 bad=0
 r() { echo "reason=$*"; bad=1; }
+grp() { sed -n 's/.*) . [0-9]* \([0-9]*\) .*/\1/p' "/proc/$1/stat" 2>/dev/null; }
+session() {
+	g=$(grp "$1") q=$1 n=0
+	while [ -n "$g" ] && [ "$n" -lt 16 ]; do
+		q=$(sed -n 's/.*) . \([0-9]*\) .*/\1/p' "/proc/$q/stat" 2>/dev/null)
+		[ -n "$q" ] && [ "$q" -gt 1 ] && [ "$(grp "$q")" = "$g" ] || return 1
+		case "$(tr '\0' ' ' < "/proc/$q/cmdline" 2>/dev/null)" in */st/runner.mjs*) return 0 ;; esac
+		n=$((n + 1))
+	done
+	return 1
+}
+held() { if session "$pid"; then echo "session=$pid ($cmd)"; bad=1; else r "$@"; fi; }
 # A zombie has no cwd and runs nothing.
 zombie() { [ "$(sed -n 's/.*) \(.\).*/\1/p' "$1/stat" 2>/dev/null)" = Z ]; }
 # Unreadable: a doubt — unless, a moment later, it has ended (it was exiting).
@@ -136,9 +156,9 @@ for p in /proc/[0-9]*; do
 	cwd=$(readlink "$p/cwd" 2>/dev/null)
 	if [ -z "$cwd" ]; then unreadable "$p"; continue; fi
 	cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | cut -c1-60)
-	case "$cwd" in "$dir" | "$dir"/*) r "proceso $pid ($cmd) con cwd en el trabajo"; continue ;; esac
+	case "$cwd" in "$dir" | "$dir"/*) held "proceso $pid ($cmd) con cwd en el trabajo"; continue ;; esac
 	if ! e=$(tr '\0' '\n' < "$p/environ" 2>/dev/null); then unreadable "$p"; continue; fi
-	printf '%s\n' "$e" | grep -qxF "ST_WORK=$id" && r "proceso $pid ($cmd) del trabajo (ST_WORK)"
+	printf '%s\n' "$e" | grep -qxF "ST_WORK=$id" && held "proceso $pid ($cmd) del trabajo (ST_WORK)"
 done
 st=$(git -C "$dir" status --porcelain 2>/dev/null) || r "git status falló"
 [ -n "$st" ] && r "cambios sin commitear: $(printf '%s\n' "$st" | head -5 | tr '\n' ' ')"
@@ -362,14 +382,16 @@ export class AcpWorks {
 			reasons.push(`mensajes pendientes o en curso: ${busy.map((id) => `#${id}`).join(", ")}`);
 		const sh = await this.shell(target);
 		let done = false;
+		let session: string[] = [];
 		if (!sh) reasons.push("la sesión del agente no está corriendo: no se puede comprobar");
 		else {
 			try {
 				const res = await sh(CLEAN, w.id, w.base_sha ?? "", reasons.length ? "check" : "remove");
 				const out = parse(res.stdout);
 				reasons.push(...(out.get("reason") ?? []));
+				session = out.get("session") ?? [];
 				done = out.has("removed") || out.has("absent");
-				if (!done && !reasons.length)
+				if (!done && !reasons.length && !session.length)
 					reasons.push(`no se pudo comprobar (exit ${res.exitCode ?? "desconocido"})`);
 			} catch (err) {
 				reasons.push(`no se pudo comprobar: ${(err as Error).message}`);
@@ -386,6 +408,13 @@ export class AcpWorks {
 				return r.results[0];
 			}
 		}
+		// Only the agent's own session holds it (#507): the slot closes it within
+		// seconds of the close, so the answer says to repeat — the one reason
+		// `st work clean` repeats by itself. With any other doubt it is one more.
+		const closing = !reasons.length && session.length > 0;
+		if (closing) reasons.push(SESSION_CLOSING);
+		else
+			for (const s of session) reasons.push(`proceso ${s} de la sesión del agente en el trabajo`);
 		// What the scripts found in the container — command lines, file names,
 		// git's own errors — is kept in `note` and said to an agent: redacted like
 		// agent text, each one line without control or format characters (#296).
@@ -400,7 +429,7 @@ export class AcpWorks {
 			"UPDATE agent_works SET state = 'cleanup-pending', note = ? WHERE owner_user_id = ? AND id = ? AND state IN ('closed', 'cleanup-pending')",
 			[note, w.owner_user_id, w.id],
 		);
-		throw new WorkError(409, "cleanup-pending", { reasons: said });
+		throw new WorkError(409, closing ? "session-closing" : "cleanup-pending", { reasons: said });
 	}
 
 	private async inspect(sh: Shell, id: string): Promise<{ state: string; sha: string | null }> {
