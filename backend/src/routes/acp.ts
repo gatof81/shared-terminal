@@ -243,13 +243,16 @@ export function buildAcpRouter(
 	// It also carries the credential its ACP session gets (recomputed, never
 	// stored): the runner cannot mint one — and, in a work, the work it is
 	// (branch, directory, ports) for the prompt's header and the session's
-	// environment. Its conversation (id and title). `sharedCheckout`: the agent's
-	// other messages running in the main checkout, for the header's warning.
+	// environment. Its conversation (id and title). Its task (id and title).
+	// `alsoRunning`: the agent's other messages running now, so a session knows
+	// what its siblings run (inv-sesiones-slots §1.7); `sharedCheckout`: those in
+	// the main checkout, for the header's warning.
 	const withContext = async (agent: AgentRow, msg: MessageRow) => {
 		const work = msg.context === null ? null : await works.get(agent.owner_user_id, msg.context);
 		const conv = msg.conversation_id
 			? await conversations.get(agent.owner_user_id, msg.conversation_id).catch(() => null)
 			: null;
+		const running = await acp.othersRunning(agent, msg);
 		return {
 			...msg,
 			conversation: msg.conversation_id
@@ -259,7 +262,9 @@ export function buildAcpRouter(
 				? await acp.projectContext(agent.owner_user_id, msg.project_id).catch(() => null)
 				: null,
 			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
-			sharedCheckout: await acp.othersInCheckout(agent, msg),
+			task: msg.task_id === null ? null : await acp.taskTitle(agent.owner_user_id, msg.task_id),
+			alsoRunning: running.others,
+			sharedCheckout: running.sharedCheckout,
 			// The person's attachments (only the person's posts carry them: an agent
 			// picks its own client ids): the runner downloads them before the prompt.
 			attachments: shared

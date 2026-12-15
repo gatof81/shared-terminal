@@ -500,6 +500,8 @@ describe("why a message waits (wait)", () => {
 				id: second.id,
 				conversationId: conv,
 				work: null,
+				taskId: null,
+				since: second.created_at,
 				wait: { reason: "waiting-owner", by: { ...by, questionId: q.body.id } },
 			},
 		]);

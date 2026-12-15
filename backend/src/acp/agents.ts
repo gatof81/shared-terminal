@@ -29,6 +29,7 @@ import { deriveSubkey } from "../secrets.js";
 import { claimPause } from "./claimPause.js";
 import { closingWaits } from "./externalWaits.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
+import { RUNNER_FILES } from "./runnerFiles.js";
 import { usageJson } from "./usage.js";
 import { type Wait, waitReasons } from "./waitReason.js";
 
@@ -309,6 +310,19 @@ export interface MessageRef {
 	conversationId: string | null;
 	/** The work it runs in; null = the agent's main checkout. */
 	work: string | null;
+	/** The task it belongs to (`agent_messages.task_id`). */
+	taskId: number | null;
+	/** Since when: started (running) or posted (queued, unanswered), ISO. */
+	since: string;
+}
+
+/** Another message of the agent running now, for the prompt's header (st-msg «también corren»). */
+export interface OtherRun {
+	id: number;
+	taskId: number | null;
+	work: string | null;
+	conversation: { id: string; title: string | null } | null;
+	since: string;
 }
 
 export interface AgentLoad {
@@ -611,11 +625,9 @@ export class AcpAgents {
 		);
 	}
 
-	private static readonly RUNNER_FILES = ["runner.mjs", "bin/st", "package.json"];
-
 	private async runnerPackageInstalled(dest: string): Promise<boolean> {
 		const src = this.config.runnerSrc;
-		for (const f of AcpAgents.RUNNER_FILES) {
+		for (const f of RUNNER_FILES) {
 			if (!(await sameFile(path.join(src, f), path.join(dest, f)))) return false;
 			// A file with the right bytes but not executable is not installed.
 			if (((await fs.stat(path.join(dest, f))).mode & 0o777) !== 0o755) return false;
@@ -633,7 +645,7 @@ export class AcpAgents {
 		await fs.cp(path.join(this.config.runnerSrc, "skills"), skillsTmp, { recursive: true });
 		await fs.rm(path.join(dest, "skills"), { recursive: true, force: true });
 		await fs.rename(skillsTmp, path.join(dest, "skills"));
-		for (const f of AcpAgents.RUNNER_FILES) {
+		for (const f of RUNNER_FILES) {
 			const tmp = path.join(dest, `${f}.tmp`);
 			await fs.copyFile(path.join(this.config.runnerSrc, f), tmp);
 			await fs.chmod(tmp, 0o755);
@@ -922,10 +934,20 @@ export class AcpAgents {
 			dbQuery<
 				Pick<
 					MessageRow,
-					"id" | "from_id" | "to_id" | "kind" | "state" | "conversation_id" | "context" | "slot"
+					| "id"
+					| "from_id"
+					| "to_id"
+					| "kind"
+					| "state"
+					| "conversation_id"
+					| "context"
+					| "slot"
+					| "task_id"
+					| "created_at"
+					| "started_at"
 				>
 			>(
-				`SELECT id, from_id, to_id, kind, state, conversation_id, context, slot FROM agent_messages
+				`SELECT id, from_id, to_id, kind, state, conversation_id, context, slot, task_id, created_at, started_at FROM agent_messages
 				 WHERE owner_user_id = ? AND state IN ('pending', 'running') ORDER BY id`,
 				[ownerUserId],
 			),
@@ -954,10 +976,12 @@ export class AcpAgents {
 		};
 		for (const name of questions.keys()) of(name);
 		const busy = r.results.filter((m) => m.state === "running");
-		const refOf = (m: (typeof r.results)[number]) => ({
+		const refOf = (m: (typeof r.results)[number]): MessageRef => ({
 			id: m.id,
 			conversationId: m.conversation_id ?? null,
 			work: m.context ?? null,
+			taskId: m.task_id ?? null,
+			since: (m.state === "running" && m.started_at) || m.created_at,
 		});
 		const placed = (m: (typeof r.results)[number]) => ({ ...refOf(m), key: sessionKey(m) });
 		// The cap is the backend's: other owners' runs only this process knows of.
@@ -1437,14 +1461,60 @@ export class AcpAgents {
 		return r.results[0] ?? null;
 	}
 
-	/** The agent's other messages running in the main checkout (parallel conversations), for the prompt's header. */
-	async othersInCheckout(agent: AgentRow, msg: MessageRow): Promise<number[]> {
-		if (msg.context !== null || this.current(agent).parallel_conversations !== 1) return [];
-		const r = await dbQuery<{ id: number }>(
-			"SELECT id FROM agent_messages WHERE owner_user_id = ? AND to_id = ? AND state = 'running' AND context IS NULL AND id <> ? ORDER BY id",
+	/**
+	 * The agent's other messages running now (≤ max_concurrency − 1), for the
+	 * prompt's header: «también corren» names each one, and `sharedCheckout`
+	 * the ones in the main checkout when conversations run in parallel. One
+	 * read by `idx_agent_messages_running`, with their topics' titles.
+	 */
+	async othersRunning(
+		agent: AgentRow,
+		msg: MessageRow,
+	): Promise<{ others: OtherRun[]; sharedCheckout: number[] }> {
+		const r = await dbQuery<
+			Pick<
+				MessageRow,
+				"id" | "task_id" | "context" | "conversation_id" | "started_at" | "created_at"
+			> & {
+				title: string | null;
+			}
+		>(
+			// The topic's title by its primary key, per running row (≤ 3).
+			`SELECT m.id, m.task_id, m.context, m.conversation_id, m.started_at, m.created_at, c.title
+			 FROM agent_messages m LEFT JOIN conversations c ON c.id = m.conversation_id AND c.owner_user_id = m.owner_user_id
+			 WHERE m.state = 'running' AND m.owner_user_id = ? AND m.to_id = ? AND m.id <> ? ORDER BY m.id`,
 			[agent.owner_user_id, agent.name, msg.id],
 		);
-		return r.results.map((m) => m.id);
+		const sharedCheckout =
+			msg.context === null && this.current(agent).parallel_conversations === 1
+				? r.results.filter((m) => m.context === null).map((m) => m.id)
+				: [];
+		return {
+			others: r.results.map((m) => ({
+				id: m.id,
+				taskId: m.task_id ?? null,
+				work: m.context ?? null,
+				// A work's message runs in the work, whatever topic it came from.
+				conversation:
+					m.context === null && m.conversation_id
+						? { id: m.conversation_id, title: m.title ?? null }
+						: null,
+				since: m.started_at ?? m.created_at,
+			})),
+			sharedCheckout,
+		};
+	}
+
+	/** A task's id and title (the prompt's header names the message's task). */
+	async taskTitle(
+		ownerUserId: string,
+		taskId: number,
+	): Promise<{ id: number; title: string } | null> {
+		const r = await dbQuery<{ id: number; title: string }>(
+			"SELECT id, title FROM tasks WHERE id = ? AND owner_user_id = ?",
+			[taskId, ownerUserId],
+		);
+		return r.results[0] ?? null;
 	}
 
 	/**

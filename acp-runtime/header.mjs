@@ -1,0 +1,72 @@
+// The prompt's header: one line, [st-msg …], before every message the runner
+// gives its session — what the message is, where it runs and what else the
+// agent runs now. Built only from the claim's answer (routes/acp.ts
+// withContext): nothing in it is written by a model. Apart from runner.mjs so
+// a test can render it (the runner is a process with side effects on import).
+
+// A title in the header: one line, cut, so a long one cannot stretch it.
+const TITLE_MAX = 60;
+const short = (t) => {
+	const one = String(t).replace(/\s+/g, " ").trim();
+	return one.length > TITLE_MAX ? `${one.slice(0, TITLE_MAX - 1)}…` : one;
+};
+
+// «desde 22:25 UTC», or with its date when it did not start today (UTC).
+export function sinceText(iso, now = new Date()) {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	const t = d.toISOString();
+	return t.slice(0, 10) === now.toISOString().slice(0, 10) ? `${t.slice(11, 16)} UTC` : `${t.slice(0, 10)} ${t.slice(11, 16)} UTC`;
+}
+
+// The agent's other runs, each in a few words: the message, its task, where.
+function otherRun(o, now) {
+	const task = o.taskId ? ` tarea #${o.taskId}` : "";
+	const where = o.work
+		? ` en el trabajo ${o.work}`
+		: o.conversation
+			? ` en la conversación «${short(o.conversation.title ?? o.conversation.id)}»`
+			: " en el checkout principal";
+	const since = sinceText(o.since, now);
+	return `#${o.id}${task}${where}${since ? ` (desde ${since})` : ""}`;
+}
+
+export function marker(msg, cwdOf, now = new Date()) {
+	const who = msg.project ? ` (participantes: ${msg.project.agents.map((a) => `@${a}`).join(", ")})` : "";
+	const where = msg.conversation
+		? ` · conversación «${msg.conversation.title ?? msg.conversation.id}»${msg.project ? ` del proyecto «${msg.project.name}»${who}` : ""}`
+		: msg.project
+			? ` · Project Chat «${msg.project.name}»${who}`
+			: msg.from_id === "system"
+				? ""
+				: " · mensaje directo";
+	// The task the message runs for: what a send from this turn inherits.
+	const task = msg.task ? ` · tarea #${msg.task.id} «${short(msg.task.title)}»` : "";
+	const ctx = msg.context
+		? ` · trabajo «${msg.context}» · rama ${msg.work?.branch ?? `work/${msg.context}`} · directorio ${cwdOf(msg.context)}${msg.work ? ` · puertos ${msg.work.portBase}–${msg.work.portBase + 99}` : ""}`
+		: "";
+	const shared = msg.sharedCheckout?.length
+		? ` · otra conversación tuya está usando este checkout (${msg.sharedCheckout.map((id) => `#${id}`).join(", ")}): no cambies rama ni archivos`
+		: "";
+	// Every session of the agent is apart and knows nothing of the others: this is
+	// what they run now, so two of them do not take the same task unknowingly
+	// (#373, inv-sesiones-slots §1.7). At most max_concurrency − 1 (≤ 3) entries.
+	const also = msg.alsoRunning?.length ? ` · también corren: ${msg.alsoRunning.map((o) => otherRun(o, now)).join("; ")}` : "";
+	// Where the sender wrote from: a correction goes back there with --work.
+	const from = msg.from_context && msg.kind === "request" ? ` · desde el trabajo «${msg.from_context}» de @${msg.from_id}` : "";
+	// The agent's final text on a reply is stored but delivered to nobody (a reply
+	// never produces a reply: the loop guard). Said on every reply, not only in the
+	// protocol: an agent that answered a reply in its final text believed it was
+	// delivered (2026-11-19, @architect's approval to @developer was lost that way).
+	// A notice (v46): worked as usual, but nobody is woken by its result.
+	const kind =
+		msg.kind === "reply"
+			? ` · respuesta a tu mensaje #${msg.reply_to}; tu texto final no se le entrega a @${msg.from_id}: si tenés que decirle algo, usá st send @${msg.from_id}`
+			: msg.notice
+				? ` · aviso: no se espera respuesta; tu texto final queda en el mensaje y no se le entrega a @${msg.from_id}`
+				: "";
+	const files = msg.files?.length
+		? ` · adjuntos: ${msg.files.map((f) => f.file ?? `«${f.name}» no se pudo bajar (st shared get ${f.id})`).join(", ")}`
+		: "";
+	return `[st-msg #${msg.id} de @${msg.from_id}${where}${task}${ctx}${shared}${also}${from}${kind}${files}]`;
+}

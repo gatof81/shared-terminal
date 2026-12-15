@@ -120,6 +120,18 @@ jobs:
           grep '\.js$' "$RUNNER_TEMP/img.txt" > "$RUNNER_TEMP/img-js.txt"
           echo "dist *.js: $(wc -l < "$RUNNER_TEMP/img-js.txt") $(sha256sum < "$RUNNER_TEMP/img-js.txt" | cut -c1-64)"
 
+      # #519: .dockerignore is an allowlist, so a file the runner package
+      # gained and nobody listed is missing in production — where the install
+      # of every runner fails. The list is the image's own (dist/acp/runnerFiles.js).
+      - name: The runner package is in the image
+        run: |
+          docker run --rm --network none --entrypoint node st-backend-hygiene -e '
+            const fs = require("node:fs");
+            const { RUNNER_FILES } = require("/app/dist/acp/runnerFiles.js");
+            for (const f of [...RUNNER_FILES, "test-agent.mjs", "skills"]) fs.statSync(`/acp-runtime/${f}`);
+            console.log(`runner package in the image: ${RUNNER_FILES.join(", ")}, test-agent.mjs, skills/`);
+          '
+
       - name: Build stage carries nothing from the host
         run: |
           docker run --rm --network none --entrypoint sh st-backend-hygiene-build \
