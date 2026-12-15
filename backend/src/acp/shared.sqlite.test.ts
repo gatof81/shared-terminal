@@ -482,7 +482,12 @@ describe("the real st CLI", () => {
 			await fs.writeFile(path.join(dir, "x.sh"), "echo");
 			const bad = await st("developer", "share", path.join(dir, "x.sh"));
 			expect(bad.code).toBe(1);
-			expect(bad.err).toContain("tipo de archivo no admitido (unsupported-type");
+			expect(bad.err).toMatch(
+				/tipo de archivo no admitido; se admiten: .*\bwebm\b.*\(unsupported-type\)/,
+			);
+			const missing = await st("developer", "share", path.join(dir, "no-esta.png"));
+			expect(missing.code).toBe(1);
+			expect(missing.err).toBe(`st: no existe el archivo ${path.join(dir, "no-esta.png")}\n`);
 		} finally {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
