@@ -300,7 +300,7 @@ describe("GET /search: groups, scope, ranges", () => {
 		c2 = await topic("p-2", "Dos");
 	});
 
-	it("four groups in their order, each {items, total, next}; matches folded, ranges on the original", async () => {
+	it("five groups in their order (#524: knowledge after tasks), each {items, total, next}; matches folded, ranges on the original", async () => {
 		const t = task("p-1", "Revisar la grabación");
 		const f = file("p-1", "grabacion-final.md");
 		const m = row(OWNER, "La canción quedó bien; falta la Grabación final.", {
@@ -308,7 +308,7 @@ describe("GET /search: groups, scope, ranges", () => {
 			conv: c1,
 		});
 		const r = await search("q=GRABACION");
-		expect(Object.keys(r.body)).toEqual(["topics", "tasks", "messages", "files"]);
+		expect(Object.keys(r.body)).toEqual(["topics", "tasks", "knowledge", "messages", "files"]);
 		const topicHit = r.body.topics.items.find((x: Hit) => x.id === c1);
 		expect(bold(topicHit.title)).toEqual(["Grabación"]);
 		expect(topicHit).toMatchObject({
