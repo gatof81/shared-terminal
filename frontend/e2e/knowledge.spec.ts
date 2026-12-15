@@ -238,6 +238,56 @@ test.describe("Conocimiento", () => {
 		await expect(rows(page)).toHaveCount(1);
 	});
 
+	test("sources as the backend resolves them, and the row that names its replacement", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		const old = entry(backend, {
+			title: "El deploy se verificaba a mano",
+			state: "superseded",
+			supersededBy: 1,
+			updatedAt: "2026-12-02T09:00:00Z",
+		});
+		backend.knowledgeExtra.set(1, {
+			source: {
+				kind: "message",
+				ref: "77",
+				label: "Mensaje de @arq en «Deploy R41»",
+				at: "2026-12-14T13:15:00Z",
+				conversationId: "c-r41",
+			},
+		});
+		backend.knowledgeExtra.set(3, { source: { kind: "message", ref: "78", gone: true } });
+		backend.knowledgeExtra.set(old.id, {
+			source: {
+				kind: "file",
+				ref: "docs/guía.md",
+				label: "docs/guía.md",
+				url: "https://github.com/acme/app/blob/HEAD/docs/gu%C3%ADa.md",
+			},
+		});
+		await app.login("alice", `${KN}?state=all`);
+		await expect(rows(page).filter({ hasText: "El deploy se verificaba a mano" })).toContainText(
+			"reemplazada por «El deploy se verifica con «Este servidor»»",
+		);
+		await page.goto(`/${KN}/1`);
+		const fields = page.locator(".kn-d-fields");
+		const msg = fields.getByRole("link", { name: /^Mensaje de @arq en «Deploy R41», 14 dic/ });
+		await expect(msg).toHaveAttribute("href", /\/c\/c-r41\/m\/77$/);
+		await page.goto(`/${KN}/3`);
+		await expect(page.locator(".kn-d-fields")).toContainText("Mensaje que ya no existe");
+		await page.goto(`/${KN}/${old.id}`);
+		await expect(page.locator(".kn-d-fields .kn-d-path")).toHaveText("docs/guía.md");
+		await expect(
+			page.locator(".kn-d-fields").getByRole("link", { name: "GitHub ↗" }),
+		).toHaveAttribute("href", "https://github.com/acme/app/blob/HEAD/docs/gu%C3%ADa.md");
+		await expect(page.locator(".kn-d-offer")).toContainText(
+			"Reemplazada por «El deploy se verifica",
+		);
+	});
+
 	test("verify: an agent's entry becomes «verificada por vos» and is offered; a stale one says so", async ({
 		app,
 		backend,

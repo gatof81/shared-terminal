@@ -438,7 +438,7 @@ export class KnowledgeDetailView {
 		const hist = el("section", "kn-d-sec");
 		hist.append(el("h4", "tb-sec-h", "Historial"));
 		const ul = el("ul", "kn-d-history");
-		const next = typeof k.supersededBy === "object" && k.supersededBy ? k.supersededBy.title : null;
+		const next = k.supersededBy?.title ?? null;
 		for (const e of k.history) {
 			const li = el("li");
 			const t = el("time", "kn-d-when", listTime(e.at));
@@ -456,8 +456,8 @@ export class KnowledgeDetailView {
 		const s = offerSentence(k.offerReason);
 		if (s) return [s];
 		if (k.offerReason === "superseded") {
-			const next = typeof k.supersededBy === "object" && k.supersededBy ? k.supersededBy : null;
-			if (!next) return ["Reemplazada: los agentes ya no la ven."];
+			const next = k.supersededBy;
+			if (!next?.title) return ["Reemplazada: los agentes ya no la ven."];
 			const a = el("a", "acp-link", `«${next.title}» ›`);
 			a.href = projectRouteHash({
 				projectId: this.host.projectId,
@@ -475,17 +475,14 @@ export class KnowledgeDetailView {
 		return [`${head}${/[.!?…]$/.test(head) ? "" : "."} Los agentes ya no la ven.`];
 	}
 
+	/** The «Fuente» row (ux-detalle §1.3): the backend's label and link, one route per kind. */
 	private sourceNodes(k: KnowledgeDetail): Array<string | Node> {
 		const s = k.source;
-		if (s.label) {
-			if (s.gone) return [s.label];
-			if (s.url) return [extLink(`${s.label} ↗`, s.url)];
-			return [s.label];
-		}
 		const ref = s.ref ?? "";
 		switch (s.kind) {
 			case "task": {
-				const a = el("a", "acp-link", `#${ref} ›`);
+				if (s.gone || !s.label) return [`Tarea #${ref} que ya no existe`];
+				const a = el("a", "acp-link", `${s.label} ›`);
 				a.href = projectRouteHash({
 					projectId: this.host.projectId,
 					page: "tasks",
@@ -493,22 +490,37 @@ export class KnowledgeDetailView {
 				});
 				return [a];
 			}
-			case "message":
-				return [`Mensaje #${ref}`];
-			case "pr":
-				return /^https:\/\//.test(ref) ? [extLink("PR ↗", ref)] : [`PR #${ref}`];
-			case "file":
-				return [el("code", "kn-d-path", ref)];
+			case "message": {
+				if (s.gone || !s.label) return ["Mensaje que ya no existe"];
+				const text = s.at ? `${s.label}, ${libraryDate(s.at)}` : s.label;
+				if (!s.conversationId) return [text];
+				const a = el("a", "acp-link", `${text} ›`);
+				a.href = projectRouteHash({
+					projectId: this.host.projectId,
+					page: "conversation",
+					conversationId: s.conversationId,
+					messageId: Number(ref),
+				});
+				return [a];
+			}
+			case "pr": {
+				const label = s.label ?? `PR #${ref}`;
+				return s.url ? [extLink(`${label} ↗`, s.url)] : [label];
+			}
+			case "file": {
+				const path = el("code", "kn-d-path", ref);
+				return s.url ? [path, " ", extLink("GitHub ↗", s.url)] : [path];
+			}
 			case "url": {
-				const domain = urlDomain(ref);
-				if (!domain) return [ref];
-				const a = extLink("Abrir ↗", ref);
-				a.title = ref;
+				const url = s.url ?? ref;
+				const domain = urlDomain(url);
+				if (!domain) return [url];
+				const a = extLink("Abrir ↗", url);
+				a.title = url;
 				return [domain, " ", a];
 			}
-			default: {
+			default:
 				return [el("span", "kn-muted", "sin fuente")];
-			}
 		}
 	}
 

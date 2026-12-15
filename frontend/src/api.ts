@@ -3166,7 +3166,8 @@ export interface KnowledgeEntry {
 	verifiedBy: string | null;
 	verifiedAt: string | null;
 	external: boolean;
-	supersededBy: number | null;
+	/** The entry that replaced it; `title` null when it was purged. */
+	supersededBy: { id: number; ref: string; title: string | null } | null;
 	/** Reaches an agent's context by itself: the backend says it, never the UI. */
 	offeredAutomatically: boolean;
 	updatedAt: string;
@@ -3191,20 +3192,25 @@ export interface KnowledgeFilters {
 	state?: KnowledgeStateFilter;
 }
 /** One entry whole (`GET /knowledge/:id`). */
-export interface KnowledgeDetail extends Omit<KnowledgeEntry, "supersededBy"> {
+export interface KnowledgeDetail extends KnowledgeEntry {
 	text: string;
+	/** Resolved by the backend (ACP_AGENTS §4i). */
 	source: {
 		kind: KnowledgeSourceKind;
 		ref: string | null;
-		/** Not yet in the contract (asked of @architect): the backend's sentence and link. */
-		label?: string;
-		url?: string | null;
-		gone?: boolean;
+		/** «#22 título», «Mensaje de @arq en «tema»», «PR #12», a path; null for a URL or none. */
+		label: string | null;
+		/** Outside the app (GitHub, the URL); null when there is none. */
+		url: string | null;
+		/** The message or task is not there, or not the caller's to see. */
+		gone: boolean;
+		/** A message's time. */
+		at: string | null;
+		/** A message's topic, for its link. */
+		conversationId: string | null;
 	};
 	linkedTasks: number[];
 	invalidReason: string | null;
-	/** The entry that replaced it (its id alone if it was purged). */
-	supersededBy: { id: number; ref: string; title: string } | number | null;
 	offerReason:
 		| "verified-by-owner"
 		| "unverified"
@@ -3246,6 +3252,8 @@ export interface KnowledgeSimilar {
 	verifiedBy: string | null;
 	updatedAt: string;
 	excerpt: string;
+	/** What «Guardar y reemplazar» names, 409 `stale` otherwise. */
+	version: number;
 }
 export const acpKnowledgeShow = (id: number) => acpJson<KnowledgeDetail>(`/knowledge/${id}`);
 export const acpKnowledgeCreate = (b: KnowledgeInput) =>

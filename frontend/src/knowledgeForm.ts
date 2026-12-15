@@ -504,10 +504,9 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 					input.supersedes = m.entry.id;
 					input.version = base!.version;
 				} else if (typeof similarChoice === "number") {
-					// A candidate comes without its version: read it now (a write
-					// names the version it read, 409 `stale` otherwise).
-					input.supersedes = similarChoice;
-					input.version = (await acpKnowledgeShow(similarChoice)).version;
+					const choice = similarChoice;
+					input.supersedes = choice;
+					input.version = similar?.find((x) => x.id === choice)?.version;
 				} else if (similarChoice === "distinct") input.distinct = true;
 				saved = await acpKnowledgeCreate(input);
 			}

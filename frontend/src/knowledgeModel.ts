@@ -48,11 +48,14 @@ export function authorText(k: Pick<KnowledgeEntry, "author" | "verifiedBy">): st
 
 /** Line 2 of a row after the chip: category · global · author · origen externo. */
 export function rowParts(
-	k: Pick<KnowledgeEntry, "category" | "scope" | "author" | "verifiedBy" | "external">,
+	k: Pick<KnowledgeEntry, "category" | "scope" | "author" | "verifiedBy" | "external"> &
+		Partial<Pick<KnowledgeEntry, "supersededBy">>,
 ): string[] {
 	const parts = [CATEGORY_WORD[k.category] ?? k.category];
 	if (k.scope === "global") parts.push("global");
 	parts.push(authorText(k));
+	// The new title as text: its link is in the detail (ux-detalle §1.2).
+	if (k.supersededBy?.title) parts.push(`reemplazada por «${k.supersededBy.title}»`);
 	if (k.external) parts.push("origen externo");
 	return parts;
 }

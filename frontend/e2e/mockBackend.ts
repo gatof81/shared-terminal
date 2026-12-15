@@ -2567,7 +2567,15 @@ export class MockBackend {
 			verifiedBy: k.verifiedBy,
 			verifiedAt: k.verifiedAt,
 			external: k.external,
-			supersededBy: k.supersededBy,
+			// The replacement's title by its key (a LEFT JOIN in the backend); null once purged.
+			supersededBy:
+				k.supersededBy === null
+					? null
+					: {
+							id: k.supersededBy,
+							ref: `k${k.supersededBy}`,
+							title: this.knowledge.find((x) => x.id === k.supersededBy)?.title ?? null,
+						},
 			offeredAutomatically: k.state === "current" && k.verifiedBy === "owner",
 			updatedAt: k.updatedAt,
 			createdAt: k.createdAt,
@@ -2697,6 +2705,7 @@ export class MockBackend {
 						verifiedBy: k.verifiedBy,
 						updatedAt: k.updatedAt,
 						excerpt: k.text.split("\n").slice(0, 4).join("\n"),
+						version: k.version,
 					})),
 				});
 				return true;
@@ -2743,7 +2752,6 @@ export class MockBackend {
 			return true;
 		}
 		if (method === "GET" && !one[2]) {
-			const next = k.supersededBy ? this.knowledge.find((x) => x.id === k.supersededBy) : null;
 			const extra = this.knowledgeExtra.get(k.id) ?? {};
 			const offerReason =
 				k.state === "superseded" || k.state === "invalidated"
@@ -2756,15 +2764,26 @@ export class MockBackend {
 			await json(200, {
 				...this.knowledgeView(k),
 				text: k.text,
-				source: extra.source ?? { kind: "none", ref: null },
+				// Resolved as `source()` does (backend acp/knowledge.ts): a test names
+				// the label, url, gone… it wants; a URL opens as stored.
+				source: {
+					kind: "none",
+					ref: null,
+					label: null,
+					url:
+						(extra.source as { kind?: string } | undefined)?.kind === "url"
+							? (extra.source as { ref: string }).ref
+							: null,
+					gone: false,
+					at: null,
+					conversationId: null,
+					...extra.source,
+				},
 				linkedTasks:
 					(extra.source as { kind?: string; ref?: string } | undefined)?.kind === "task"
 						? [Number((extra.source as { ref: string }).ref)]
 						: [],
 				invalidReason: extra.invalidReason ?? null,
-				supersededBy: next
-					? { id: next.id, ref: `k${next.id}`, title: next.title }
-					: k.supersededBy,
 				offerReason,
 				offered: extra.offered ?? { count: 0, last: null },
 				history: this.knowledgeEvents.get(k.id) ?? [

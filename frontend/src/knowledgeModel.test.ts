@@ -38,6 +38,16 @@ describe("knowledgeModel (ux-detalle §1.2)", () => {
 				external: false,
 			}),
 		).toEqual(["procedimiento", "global", "de @qa · verificada por vos"]);
+		expect(
+			rowParts({
+				category: "decision",
+				scope: "project",
+				author: "dev",
+				verifiedBy: null,
+				external: false,
+				supersededBy: { id: 9, ref: "k9", title: "Título nuevo" },
+			}),
+		).toEqual(["decisión", "de @dev", "reemplazada por «Título nuevo»"]);
 	});
 
 	it("counts the inventory, and «N de M» under a filter", () => {
