@@ -3,6 +3,7 @@
 // status words. No DOM, no network: unit-tested in acpModel.test.ts.
 
 import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
+import { deliveredContinuation } from "./continuationModel.js";
 import { agentWaitShort, agentWaitText } from "./waitModel.js";
 
 /** The models offered for an ACP agent; the first is the default. */
@@ -508,6 +509,9 @@ export function eventTime(m: AcpMessage): string {
 /** A row is news for a reader whose mark is `readAt` (null: never read). */
 export function isUnread(m: AcpMessage, readAt: string | null): boolean {
 	if (m.from_id === "owner" && !(m.state === "done" && m.result_text)) return false;
+	// The backend's UNSEEN_OTHERS (conversations.ts) leaves a continuation out
+	// (ux-detalle §4.1): an agent going on by itself is no news, what it says is.
+	if (deliveredContinuation(m)) return false;
 	return readAt === null || Date.parse(eventTime(m)) > Date.parse(readAt);
 }
 
