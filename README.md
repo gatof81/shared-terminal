@@ -174,7 +174,7 @@ Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the i
   Playwright's WebKit with an iPhone profile, which is not Safari on iOS).
 - **Known limits:** live agent activity is kept in backend memory and lost on a restart (messages,
   results and questions are kept); a runner that is alive but stuck is not restarted automatically;
-  an agent declares a long-running process with a provisional text marker (`ST-PERSISTENT`).
+  a process an agent keeps running on purpose (`st keep`) is not tracked once its session closes.
 
 ## Documentation
 

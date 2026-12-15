@@ -3,14 +3,14 @@
 // uses from the web). The sender is the token (ST_TOKEN), never an argument.
 //   st send @agent [--work <id>] [--notice] [--again] "text"   st send @agent [--work <id>] -f file.md
 //   st work new @agent <id> [--base <ref>]   st work list   st work close|clean <id>
-//   st port check <port>   st agents   st status   st list   st get <id>   st cancel <id>
+//   st port check <port>   st keep [<id> "what" | --drop <id>]   st agents   st status   st list   st get <id>   st cancel <id>
 //   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive …   st send --task <id>
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait list   st wait cancel <id>
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -191,6 +191,8 @@ function usage(asked = false) {
   st work new @agente <id> [--base <ref>]         un trabajo aislado (worktree, rama work/<id>, puertos)
   st work list | st work close <id> | st work clean <id>
   st port check <puerto>                          si quien escucha es un proceso de tu trabajo
+  st keep | st keep <id> "qué es" | st keep --drop <id>
+                                                  tus tareas en segundo plano abiertas; dejar una corriendo a propósito (el mensaje termina igual), o deshacerlo
   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|handoff|archive|scope-approved|approve …
                                                   el tablero (st task --help para el detalle)
   st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id>
@@ -277,6 +279,8 @@ if (cmd === "send") {
 	}
 	const w = await call("POST", path);
 	console.log(`trabajo ${workLine(w)}${args[0] === "clean" ? " · worktree retirado; la rama queda" : ""}`);
+} else if (cmd === "keep") {
+	process.exit(keep(args));
 } else if (cmd === "port" && args[0] === "check" && /^\d{1,5}$/.test(args[1] ?? "")) {
 	process.exit(portCheck(Number(args[1])));
 } else if (cmd === "agents") {
@@ -808,4 +812,58 @@ async function wait(list) {
 	const w = await call("POST", "/waits", body);
 	console.log(`${w.existing ? "ya estaba declarada: " : ""}${waitLine(w)}`);
 	console.log(deliveryLine(w.delivers, w.projectMode));
+}
+
+// `st keep` (#511): a background task of this session left running on purpose.
+// No backend: the runner gave the session ST_KEEP (its slot's file of kept
+// tasks) and keeps the session's open tasks next to it (`.live.json`); a
+// process kept dies with its adapter, so there is nothing to remember past it.
+function keep(a) {
+	const file = process.env.ST_KEEP;
+	if (!file || !file.endsWith(".json")) {
+		console.error("st: st keep solo funciona dentro de la sesión de un agente (falta ST_KEEP)");
+		return 1;
+	}
+	const read = (f, empty) => {
+		try {
+			return JSON.parse(readFileSync(f, "utf8"));
+		} catch {
+			return empty;
+		}
+	};
+	const live = read(`${file.slice(0, -5)}.live.json`, []);
+	const kept = read(file, {});
+	const write = (data) => {
+		writeFileSync(`${file}.st-tmp`, JSON.stringify(data));
+		renameSync(`${file}.st-tmp`, file);
+	};
+	if (!a.length) {
+		if (!live.length) console.log("no hay tareas en segundo plano abiertas en esta sesión");
+		for (const t of live)
+			console.log(`${t.id} · ${t.taskType}${t.name ? ` · ${t.name}` : ""}${Object.hasOwn(kept, t.id) ? ` · retenida: «${kept[t.id]}»` : ""}`);
+		return 0;
+	}
+	if (a[0] === "--drop") {
+		if (a.length !== 2) usage();
+		if (!Object.hasOwn(kept, a[1])) {
+			console.error(`st: ${a[1]} no está declarada con st keep: no se cambió nada`);
+			return 1;
+		}
+		const { [a[1]]: _, ...rest } = kept;
+		write(rest);
+		console.log(`${a[1]} ya no está retenida: el mensaje en curso la espera`);
+		return 0;
+	}
+	const [id, ...what] = a;
+	const text = what.join(" ").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 100);
+	if (!text) usage();
+	if (!live.some((t) => t.id === id)) {
+		console.error(
+			`st: ${id} no es una tarea en segundo plano abierta de esta sesión: no se declaró nada (st keep las lista)`,
+		);
+		return 1;
+	}
+	write({ ...kept, [id]: text });
+	console.log(`${id} retenida: «${text}». El mensaje termina aunque siga corriendo; st keep --drop ${id} lo deshace`);
+	return 0;
 }

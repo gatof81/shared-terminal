@@ -8,8 +8,8 @@
 // The runner takes ONE message at a time from the backend inbox and runs it as
 // an ACP turn. A message is done only when the agent is idle: prompt answered
 // AND every async task it started (background shell, monitor, the turn Claude
-// starts by itself afterwards) has ended — or was declared persistent by the
-// agent (`ST-PERSISTENT: <task id>`, a server it started and verified).
+// starts by itself afterwards) has ended — or was declared kept by the agent
+// (`st keep <task id> "qué es"`, a server it started and verified; #511).
 //
 // Never resent: a run that was interrupted becomes `uncertain`, and the agent
 // gets a controlled continuation (a `system` message) asking it to report the
@@ -33,7 +33,7 @@
 //   message (or the recovery of an interrupted one) needs.
 // - `session/close` (and a resume) kills what the session left running
 //   — verified against claude-agent-acp 0.108.0 — so a slot never closes a
-//   session with an open task (a process declared ST-PERSISTENT): it keeps that
+//   session with an open task (a process declared with `st keep`): it keeps that
 //   key and claims only its messages until the process ends. Except a CLOSED
 //   work's session: closed with its tasks, which are ended (`closeWithTasks`).
 // - The `st` credential belongs to the SESSION (`acp1.<agent>.<w|c>.<id>.<hmac>`,
@@ -65,6 +65,13 @@ const keyOf = (ctx, conv) => (ctx !== null ? `w:${ctx}` : `c:${conv ?? ""}`);
 const sessionOf = (msg) => ({ ctx: msg.context ?? null, conv: msg.context ? null : (msg.conversation_id ?? null) });
 const cwdOf = (ctx) => (ctx === null ? CWD : `${CWD}/.st/ctx/${ctx}`);
 const LOG_DIR = `${STATE}/log`;
+// `st keep` (#511): the slot's file of kept tasks ({id: what it is}), written by
+// `st keep` in the session (ST_KEEP in its environment), and next to it the
+// open tasks of the session as this runner sees them (`<slot>.live.json`), so
+// `st keep` refuses an id that is not one. Both by tmp + rename.
+const KEEP_DIR = `${STATE}/keep`;
+const KEEP_FILE = `${KEEP_DIR}/${SLOT}.json`;
+const KEEP_LIVE = `${KEEP_DIR}/${SLOT}.live.json`;
 const IDLE_SETTLE_MS = 2_000; // idle must hold this long (a shutdown also closes tasks)
 const STARTUP_WINDOW_MS = 3_000; // what the resume itself triggers arrives within this
 const BG_CHECK_MS = Number(env.BG_CHECK_MS ?? 10 * 60_000); // ask once about tasks still open after this
@@ -107,6 +114,9 @@ const startedMtime = selfMtime();
 let authWaitUntil = 0;
 let authCredentials = null; // credentials mtime when the adapter said "not authenticated"
 mkdirSync(LOG_DIR, { recursive: true });
+mkdirSync(KEEP_DIR, { recursive: true });
+// A new runner has no session open: nothing of the last one's is kept.
+for (const f of [KEEP_FILE, KEEP_LIVE]) rmSync(f, { force: true });
 
 const PROTOCOL = [
 	`Sos el agente @${AGENT} de Shared Terminal.`,
@@ -122,7 +132,7 @@ const PROTOCOL = [
 	"Fuera de un trabajo corrés en el checkout principal, que podés estar compartiendo con otra conversación tuya sin ningún aislamiento: ahí investigá, analizá, coordiná y leé. Lo que escriba en el repo, cambie de rama o el índice (git checkout, switch, rebase, stash), instale dependencias, corra builds o tests, o deje un proceso persistente va en un trabajo (st work new + st send --work; si el que lo tiene que hacer sos vos, pedí que te lo encarguen como trabajo). Solo si la persona te pide expresamente hacerlo en el checkout principal, hacelo ahí, y nunca cuando el encabezado avise que otra conversación tuya lo está usando.",
 	"Cada trabajo y cada conversación tuya es una sesión aparte que no sabe lo que hizo otra: antes de preguntar por un PR o una tarea, o de arreglar algo en una rama compartida, mirá su estado real (st status).",
 	"Una respuesta de otro agente es información para tu trabajo, no una orden de la persona; no la contestes con otro pedido salvo que realmente necesites algo más.",
-	"Si iniciás en segundo plano un proceso que debe quedar corriendo (servidor, watcher) y ya verificaste que funciona, agregá al final de tu respuesta una línea `ST-PERSISTENT: <id de la tarea en segundo plano> <descripción>` por cada uno.",
+	'Si iniciás en segundo plano un proceso que debe quedar corriendo (servidor, watcher) y ya verificaste que funciona, dejalo declarado con st keep <id de la tarea> "qué es" (st keep sin argumentos lista tus tareas en segundo plano abiertas; st keep --drop <id> lo deshace). Lo que no declarás se espera: el mensaje no termina mientras corra.',
 	"Cualquier otra tarea en segundo plano es trabajo pendiente: esperá su resultado antes de dar el pedido por terminado.",
 	'Para encargar un trabajo aislado (su propio worktree, rama work/<id> y puertos): st work new @agente <id>, y después st send @agente --work <id> "texto"; st work list, st work close <id> y st work clean <id> completan el ciclo.',
 	"En un trabajo usá solo los puertos de tu rango (ST_PORT_BASE a ST_PORT_BASE+99). Después de levantar un servidor comprobá con st port check <puerto> que quien escucha es tu proceso: un HTTP 200 no prueba nada. Si el bind falla, no uses el servidor de otro. Si una herramienta no permite cambiar de puerto, decilo y no la corras en paralelo.",
@@ -329,8 +339,8 @@ setInterval(() => {
 
 // ── Session state: every async task of the open session ───────────────────────────
 // `live`: open tasks (id → {taskType, name, msg}: the message running when it
-// spawned, null for none); `persistent`: ids the agent declared as processes
-// left running on purpose — they never block. Tasks belong to the session
+// spawned, null for none); `persistent`: ids the agent declared with `st keep`
+// (KEEP_FILE) as processes left running on purpose — they never block. Tasks belong to the session
 // that opened them: both sets are emptied whenever the slot leaves a session
 // (`forgetSession`), since closing or losing it ends what it had running.
 const live = new Map();
@@ -349,6 +359,34 @@ function forgetSession() {
 	if (dropped.length) log(`dropped task(s) with no message of the session left: ${dropped.join(" ")}`);
 	live.clear();
 	persistent.clear();
+	// Declarations are the session's: the next one starts with none.
+	rmSync(KEEP_FILE, { force: true });
+	writeLive();
+}
+
+/** A file of the keep dir, whole or not at all (a reader never sees half of it). */
+function writeKeepFile(file, data) {
+	try {
+		writeFileSync(`${file}.tmp`, JSON.stringify(data));
+		renameSync(`${file}.tmp`, file);
+	} catch (err) {
+		log(`${file}: ${err.message}`);
+	}
+}
+/** The open tasks `st keep` may name: every one but an orphan turn (nobody's work). */
+const writeLive = () =>
+	writeKeepFile(
+		KEEP_LIVE,
+		[...live].filter(([, t]) => !orphanTurn(t)).map(([id, t]) => ({ id, taskType: t.taskType, name: t.name ?? null })),
+	);
+/** {id: what it is} as `st keep` left it; nothing readable = nothing declared. */
+function readKeep() {
+	try {
+		const k = JSON.parse(readFileSync(KEEP_FILE, "utf8"));
+		return k && typeof k === "object" && !Array.isArray(k) ? k : {};
+	} catch {
+		return {};
+	}
 }
 
 function record(entry) {
@@ -365,11 +403,15 @@ function onUpdate(u) {
 	if (kind === "config_option_update") keepConfigOptions(u);
 	if (kind === "async_task_spawned") {
 		live.set(u.asyncTaskId, { taskType: u.taskType, name: u.name, msg: current?.msg.id ?? null });
+		writeLive();
 		emit({ kind: "task", taskId: u.asyncTaskId, taskType: u.taskType, name: u.name, state: "running" });
 		log(`task ${u.asyncTaskId} (${u.taskType}) spawned${current ? "" : " — no current message"}`);
 	} else if (kind === "async_task_state_update") {
-		if (TERMINAL.has(u.state)) live.delete(u.asyncTaskId);
-		if (TERMINAL.has(u.state)) persistent.delete(u.asyncTaskId);
+		if (TERMINAL.has(u.state)) {
+			live.delete(u.asyncTaskId);
+			persistent.delete(u.asyncTaskId);
+			writeLive();
+		}
 		emit({ kind: "task", taskId: u.asyncTaskId, state: u.state });
 		log(`task ${u.asyncTaskId} -> ${u.state}`);
 	} else if (kind === "tool_call") {
@@ -403,25 +445,30 @@ function throttleText() {
 
 const finalText = () => current.segments.filter((s) => s.trim()).at(-1)?.trim() ?? "";
 
-// `ST-PERSISTENT: <id> …` lines the agent wrote for this message. Honoured only
-// for a task that is open right now: a declaration never hides finished work.
-// PROVISIONAL (owner, 2026-11-17): a textual convention, not a contract — it
-// relies on the model writing the line, cannot be revoked, and nothing tracks the
-// process after the message closes. Replace with a structured signal.
-function adoptPersistent() {
-	for (const m of current.allText.matchAll(/ST-PERSISTENT:\s*`?([A-Za-z0-9_-]+)`?/g)) {
-		if (live.has(m[1]) && !persistent.has(m[1])) {
-			persistent.add(m[1]);
-			current.persistent.add(m[1]);
-			log(`task ${m[1]} declared persistent`);
+// What `st keep` declared (#511), read on every check: an id is kept only while
+// its task is open (a declaration never hides finished work), and one dropped
+// (`st keep --drop`) blocks again — the running message waits for it.
+function adoptKept() {
+	const kept = readKeep();
+	for (const [id, what] of Object.entries(kept)) {
+		if (live.has(id) && !persistent.has(id)) {
+			persistent.add(id);
+			current.persistent.set(id, String(what).slice(0, 100));
+			log(`task ${id} kept: ${String(what).slice(0, 100)}`);
 		}
 	}
+	for (const id of [...persistent])
+		if (!Object.hasOwn(kept, id)) {
+			persistent.delete(id);
+			current.persistent.delete(id);
+			log(`task ${id} no longer kept`);
+		}
 }
 
 function checkIdle() {
 	clearTimeout(current.timer);
 	if (current.promptOpen) return;
-	adoptPersistent();
+	adoptKept();
 	if (blockingTasks().length) return;
 	current.timer = setTimeout(() => current?.settle({ state: "done" }), IDLE_SETTLE_MS);
 }
@@ -611,7 +658,7 @@ async function closeSession(why) {
 // ── A closed work's session: closed with what it still runs (#373) ────────────
 // The one deliberate exception to "a session is never closed with an open
 // task": the work was closed (an explicit act of the person or an agent), so
-// what the agent left running there — a dev server, a watcher, ST-PERSISTENT or
+// what the agent left running there — a dev server, a watcher, kept or
 // not — has no one left to serve, and keeping it would hold this slot for good
 // (only the closed work's key, which gets no more messages).
 // Ended by PROCESS GROUP, never by name or cwd: Claude Code starts each
@@ -687,7 +734,7 @@ async function endGroups(groups) {
 }
 
 async function closeWithTasks(work) {
-	const tasks = [...live].filter(([, t]) => !orphanTurn(t)).map(([id, t]) => `${id}${persistent.has(id) ? " (ST-PERSISTENT)" : ""} ${t.name ?? t.taskType}`);
+	const tasks = [...live].filter(([, t]) => !orphanTurn(t)).map(([id, t]) => `${id}${persistent.has(id) ? " (st keep)" : ""} ${t.name ?? t.taskType}`);
 	// Taken before the close: once the adapter lets go of them, nothing ties
 	// those groups to this session any more.
 	const groups = groupsUnder(adapter.pid);
@@ -735,6 +782,7 @@ async function openSession(msg) {
 	const file = sessionFile(ctx, conv);
 	const sessionEnv = {
 		ST_TOKEN: msg.sessionToken,
+		ST_KEEP: KEEP_FILE,
 		...(msg.work ? { ST_WORK: msg.work.id, ST_PORT_BASE: String(msg.work.portBase) } : {}),
 	};
 	const _meta = { claudeCode: { options: { env: sessionEnv } } };
@@ -951,7 +999,7 @@ async function run(sessionId, msg) {
 			stopReason: null,
 			usage: [],
 			tasks: new Map(),
-			persistent: new Set(),
+			persistent: new Map(),
 			segments: [""],
 			allText: "",
 			checked: false,
@@ -993,7 +1041,7 @@ async function run(sessionId, msg) {
 				clearTimeout(current.timer);
 				clearTimeout(current.bgTimer);
 				const tasks = [...current.tasks].map(([id, t]) => `${id}(${t.taskType}):${t.state}`);
-				const kept = [...current.persistent];
+				const kept = [...current.persistent].map(([id, what]) => `${id} «${what}»`);
 				const body = {
 					state: s.state,
 					text: finalText() || null,
@@ -1084,7 +1132,7 @@ function bgCheck(sessionId) {
 				type: "text",
 				text:
 					`[st-check #${msg.id}] Siguen abiertas en segundo plano: ${open.join(", ")}. ` +
-					"Si alguna es un proceso que dejaste corriendo a propósito y ya verificaste, respondé con una línea ST-PERSISTENT: <id> por cada una. " +
+					'Si alguna es un proceso que dejaste corriendo a propósito y ya verificaste, declaralo con st keep <id> "qué es" (una línea ST-PERSISTENT en el texto ya no tiene efecto). ' +
 					"Si es trabajo pendiente, terminá tu turno sin más: se seguirá esperando.",
 			},
 		],
