@@ -493,6 +493,42 @@ describe("a task's detail", () => {
 		return who ? `${who} ${text}` : text;
 	};
 
+	// 6B (ux-detalle §4.1): a continuation in the task's history, third person, from its codes.
+	it("a continuation's event: who was asked, why, and whether it was only observed", () => {
+		expect(
+			said(
+				ev("system", "continuation", {
+					agent: "dev",
+					event: "E1",
+					reasonCode: "unblocked",
+					delivery: null,
+				}),
+			),
+		).toBe("Shared Terminal le pidió a @dev seguir: se desbloqueó");
+		expect(
+			said(
+				ev("system", "continuation", {
+					agent: "qa",
+					event: "E3",
+					reasonCode: "review",
+					version: 3,
+				}),
+			),
+		).toBe("Shared Terminal le pidió a @qa revisar la versión 3");
+		expect(
+			said(
+				ev("system", "continuation", {
+					agent: "dev",
+					event: "E2",
+					reasonCode: "next",
+					delivery: "suppressed",
+				}),
+			),
+		).toBe(
+			"Shared Terminal le habría pedido a @dev seguir: terminó lo anterior y es su próxima tarea lista (observando)",
+		);
+	});
+
 	it("the history in words, in the second person for the person", () => {
 		expect(said(ev("arq", "created", { assignee: "dev" }))).toBe(
 			"@arq creó la tarea y la asignó a @dev",

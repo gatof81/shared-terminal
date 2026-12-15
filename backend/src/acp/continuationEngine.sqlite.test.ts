@@ -247,6 +247,30 @@ describe("continuity's deliveries (#521)", () => {
 		expect(conts()).toHaveLength(1);
 	});
 
+	// ux-detalle §4.1: an agent going on by itself is no news — the topic is not left unread.
+	it("a continuation delivered into the task's topic does not make it unread", async () => {
+		const conv = "c1c1c1c1-0000-4000-8000-000000000001";
+		db.prepare(
+			"INSERT OR IGNORE INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, ?, 'Tema', 'c-tema', 'h')",
+		).run(conv, OWNER, PID);
+		db.prepare("UPDATE projects SET continuation = 'off' WHERE project_id = ?").run(PID);
+		const { t } = await approvedTask();
+		db.prepare("UPDATE tasks SET conversation_id = ? WHERE id = ?").run(conv, t);
+		db.prepare(
+			"UPDATE conversations SET read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+		).run(conv);
+		db.prepare("UPDATE projects SET continuation = 'active' WHERE project_id = ?").run(PID);
+		await patch(t, { blockedReason: "x" });
+		await patch(t, { blockedReason: null });
+		const c = conts().at(-1);
+		expect(msgOf(c?.delivered_message_id ?? null)).toMatchObject({ conversation_id: conv });
+		const list = (await call(OWNER, "GET", `/projects/${PID}/conversations`)).body as
+			| Array<{ id: string; unread: number }>
+			| { conversations: Array<{ id: string; unread: number }> };
+		const rows = Array.isArray(list) ? list : list.conversations;
+		expect(rows.find((x) => x.id === conv)?.unread).toBe(0);
+	});
+
 	it("22.04 E2: the last message ends with nothing queued ⇒ its next task (priority, then age); a repeated settle sends nothing more", async () => {
 		const { root } = await approvedTask("Primera");
 		const urgent = await newTask("Urgente", { parent: root });

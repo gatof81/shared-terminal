@@ -9,6 +9,7 @@ import {
 	continuationUsage,
 	continuationWhat,
 	continuationWhy,
+	deliveredContinuation,
 } from "./continuationModel.js";
 
 const c = (over: Partial<Continuation> = {}): Continuation => ({
@@ -118,5 +119,22 @@ describe("continuationModel (#526, ux-detalle §4)", () => {
 				windowHours: 24,
 			}),
 		).toBe("Últimas 24\u00a0h: @dev 12 de 20 · @qa 20 de 20 (tope)");
+	});
+
+	it("a message is a continuation only by its structured field, and only from Shared Terminal", () => {
+		const wait_json = JSON.stringify({
+			id: 9,
+			kind: "continuation",
+			event: "E1",
+			reasonCode: "assigned",
+			taskId: 4,
+		});
+		expect(deliveredContinuation({ from_id: "system", wait_json })?.taskId).toBe(4);
+		expect(deliveredContinuation({ from_id: "dev", wait_json })).toBeNull();
+		expect(
+			deliveredContinuation({ from_id: "system", wait_json: '{"kind":"pr-checks"}' }),
+		).toBeNull();
+		expect(deliveredContinuation({ from_id: "system", wait_json: "{roto" })).toBeNull();
+		expect(deliveredContinuation({ from_id: "system", wait_json: null })).toBeNull();
 	});
 });

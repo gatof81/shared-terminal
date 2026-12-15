@@ -1560,6 +1560,21 @@ export class MockBackend {
 				closedAt: iso(1700),
 			}),
 		);
+		// The delivered one (#61) in the topic, as the backend writes it (§4.1): Shared Terminal's note.
+		const w61 = this.waits.find((w) => w.id === 61);
+		if (w61 && this.acpMessages)
+			w61.deliveredMessageId = this.addAcpMessage({
+				from_id: "system",
+				to_id: "dev",
+				body: "[Shared Terminal · continuación · espera #61]\nSeguí con la tarea #21: terminó lo anterior y es tu próxima tarea lista.",
+				state: "pending",
+				project_id: PROJECT_IDS.hz,
+				conversation_id: CONV_IDS.backend,
+				task_id: 21,
+				created_at: iso(1600),
+				wait_id: 61,
+				wait_json: JSON.stringify({ id: 61, ...(w61.result as object) }),
+			}).id;
 	}
 
 	/** 5C: `{stop, activeProjects}`, as the admin route and the automation page carry it. */

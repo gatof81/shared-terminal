@@ -163,3 +163,17 @@ export function continuationUsage(
 export function modeWord(m: AutomationMode): string {
 	return m === "off" ? "apagada" : m === "observe" ? "observando" : "activa";
 }
+
+/** A delivered continuation of a `system` message (its `wait_json`), or null. */
+export function deliveredContinuation(m: {
+	from_id: string;
+	wait_json?: string | null;
+}): Continuation | null {
+	if (m.from_id !== "system" || !m.wait_json) return null;
+	try {
+		const o = JSON.parse(m.wait_json) as { kind?: unknown };
+		return o?.kind === "continuation" ? continuationOf(o) : null;
+	} catch {
+		return null;
+	}
+}
