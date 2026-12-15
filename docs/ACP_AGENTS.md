@@ -1351,6 +1351,15 @@ only in an `active` project with the server not stopped (5C, below).
   | Met in `active`, mode changed before the send | Cut at once, by design: the INSERT's guard re-checks the mode, and a refusal is recorded by `refused()` as `suppressed` («la automatización del proyecto ya no está activa: no se entrega») or `stopped` — never delivered later. The delivery pass runs at the end of the same round, so the window is that round (longer only if sends keep failing). |
   | Mode changed during a send | The INSERT is one statement: it either wrote the message (delivered; the change comes after) or saw the new mode (as the row above). Never both; a retry is the same `clientId`. |
   | A delivery already written (its message `pending` or `running`) when the mode changes | It runs as any message until `done`: the mode decides only whether a result is written, never stops a message already sent. |
+- **`comment <issue>/<marca>` (#522, spec v2 §7.5):** `st wait comment <issue> <marca>` waits for an
+  operator's result without a relay: met by the first comment of the issue (or PR) written since it
+  was declared whose FIRST line is exactly `OPS-RESULT <marca> PASS|FAIL|PARTIAL` (the mark
+  case-insensitive; refs are lowercased) — `success` / `failure` / `partial`. Delivered once to who
+  declared it, like any result: the comment is external data (its author and up to 300 characters
+  of the rest, through `externalText`, quoted), never an instruction. Another first line, or the line
+  quoted inside a comment, is not a result; nor is a comment of anyone but the repo's owner, a member
+  or a collaborator (`author_association`: the repo may be public). Read through the REST issue comments with `since`
+  (100 a page); a missing issue is `not-found`.
 - **Closed lists in code (v55):** `kind`, `outcome` and `held_reason` have no closed list in the
   database any more (only «not empty»): `STORED_WAIT_KINDS`, `WAIT_OUTCOMES` and `HELD_REASONS` in
   `acp/externalWaits.ts` are the lists, and a test checks every value a trigger or the code writes is
