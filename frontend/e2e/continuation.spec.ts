@@ -39,6 +39,21 @@ test.describe("the note in the topic (§4.1)", () => {
 		await note.getByRole("button", { name: "Abrir la tarea #21" }).click();
 		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
 	});
+
+	test("a continuation is no news: no «Nuevos desde tu última visita», the topic not bold", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withContinuity(backend);
+		await app.login("alice", `#/projects/${HZ}`);
+		const conv = page.locator(`.rail-conv[data-conversation="${CONV_IDS.backend}"]`);
+		await expect(conv).toBeVisible();
+		await expect(conv).not.toHaveClass(/\bhas-unread\b/);
+		await conv.click();
+		await expect(page.locator(".acp-cont-note")).toHaveCount(1);
+		await expect(page.locator(".acp-divider")).toHaveCount(0);
+	});
 });
 
 test.describe("Equipo and «Ahora» (§4.2, §4.3)", () => {
@@ -157,9 +172,18 @@ test.describe("Contexto (§5)", () => {
 		await page.getByRole("menuitem", { name: "Contexto que recibió @dev…" }).click();
 		const dlg = page.getByRole("dialog", { name: "Contexto que recibió @dev" });
 		await expect(dlg).toContainText("Tarea #21 · task · doing");
-		await expect(dlg).toContainText(
+		// Markdown, not the raw «## …» (§5.2).
+		await expect(dlg.getByRole("heading", { name: "Decisiones" })).toBeVisible();
+		await expect(dlg).not.toContainText("## Decisiones");
+		const help = dlg.getByText(
 			"Esto es lo que Shared Terminal le agregó al mensaje; el resto de su contexto es la conversación.",
 		);
+		await expect(help).toBeVisible();
+		// The help ends above the actions, never under them (MOB-8 on a phone).
+		await help.scrollIntoViewIfNeeded();
+		const helpBox = (await help.boundingBox())!;
+		const copyBox = (await dlg.getByRole("button", { name: "Copiar" }).boundingBox())!;
+		expect(helpBox.y + helpBox.height).toBeLessThanOrEqual(copyBox.y);
 		await dlg.getByRole("button", { name: "Copiar" }).click();
 		await expect(page.getByText("Contexto copiado.")).toBeVisible();
 		await dlg.getByRole("button", { name: "Cerrar" }).last().click();

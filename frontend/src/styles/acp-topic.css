@@ -634,6 +634,8 @@ button.acp-rs-check {
 	color: var(--c-text-2);
 }
 .acp-cont-note .acp-cont-why {
+	display: block;
+	text-align: center;
 	color: var(--c-muted);
 }
 /* A result brought from GitHub (5C B2): the system's voice, its result as a chip. */
@@ -1863,7 +1865,6 @@ h3.acp-inbox-proj {
 	font-size: var(--fs-s);
 	line-height: var(--lh-read);
 	color: var(--c-text-2);
-	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
 .acp-ctx-text:empty {

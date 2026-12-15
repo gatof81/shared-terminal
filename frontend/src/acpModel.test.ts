@@ -470,6 +470,15 @@ describe("read state", () => {
 			true,
 		);
 	});
+	it("a continuation Shared Terminal delivered is no news, as the backend counts it (§4.1)", () => {
+		const wait_json = JSON.stringify({
+			kind: "continuation",
+			event: "E1",
+			reasonCode: "done",
+			taskId: 21,
+		});
+		expect(isUnread(msg(3, { from_id: "system", wait_json }), null)).toBe(false);
+	});
 });
 
 describe("a topic's timeline (3B F2)", () => {
