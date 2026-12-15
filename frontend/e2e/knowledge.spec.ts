@@ -435,7 +435,11 @@ test.describe("Conocimiento", () => {
 	test("invalidate with a reason, then purge typing the title", async ({ app, backend, page }) => {
 		seed(backend);
 		await app.login("alice", `${KN}/3`);
-		// A stale «Verificar» says so; the next write drops it (#530).
+		// A stale «Verificar» says so; the next write drops it (#530). The
+		// entry read first: a change before the read is not a stale one (#540).
+		await expect(page.locator(".kn-d-title")).toHaveText(
+			"El puerto 3001 lo usa el backend de desarrollo",
+		);
 		backend.knowledge.find((k) => k.id === 3)!.version = 7;
 		await page.getByRole("button", { name: "Verificar" }).click();
 		await expect(page.locator(".kn-d-verify-err")).toBeVisible();
