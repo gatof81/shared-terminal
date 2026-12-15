@@ -52,12 +52,15 @@ describe("an agent's answer", () => {
 		expect(tiles[1]?.getAttribute("aria-label")).toBe("Ver imagen 2 de 7: i2");
 		expect(md.querySelector(".md-tile-more")?.textContent).toBe("+4");
 	});
-	it("a link whose text is a sentence: ARCHIVO, the whole text as the name (#225)", () => {
+	it("a link whose text is a sentence: ARCHIVO, the text cut in the middle, whole in its title (#225, #598)", () => {
 		const text = "request.txt R33 (R-5A) 20261207T210505Z-767fc034e9fd";
 		const md = markdownBlock(`- [${text}](shared:254)`);
 		const card = md.querySelector("li .shared-card");
 		expect(card?.querySelector(".shared-card-type")?.textContent).toBe("ARCHIVO");
-		expect(card?.querySelector(".shared-card-name")?.textContent).toBe(text);
+		expect(card?.querySelector(".shared-card-name")?.textContent).toBe(
+			"request.txt R33 (…7fc034e9fd",
+		);
+		expect(card?.querySelector(".shared-card-name")?.getAttribute("title")).toBe(text);
 		expect(card?.querySelector(".file-icon")).not.toBeNull();
 	});
 	it("a ZIP has no «Abrir»", () => {

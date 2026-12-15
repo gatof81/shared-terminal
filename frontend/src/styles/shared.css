@@ -221,6 +221,16 @@
 	font-size: var(--fs-m, 0.9375rem);
 	overflow-wrap: anywhere;
 }
+/* A card that reads its record (a link's text that names no type): two
+   lines of name and the record's line from the first paint, so neither the
+   real name nor that line makes it grow when they arrive (fileCard). */
+.shared-card.by-record .shared-card-info {
+	min-height: calc(2 * 1.4 * var(--fs-m, 0.9375rem) + 1.4 * var(--fs-xs, 0.8125rem) + 0.125rem);
+}
+.shared-card.by-record .shared-card-name,
+.shared-card.by-record .shared-card-sub {
+	line-height: 1.4;
+}
 /* The text the agent wrote and the size, read from the record: one line
    (the chip is taller than the name and this line together, so the card
    does not grow when it arrives); the whole text in its title. */

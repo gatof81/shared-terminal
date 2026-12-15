@@ -20,6 +20,7 @@ import {
 	formatBytes,
 	isVideoRef,
 	kindOf,
+	middleCut,
 	type OpenWith,
 	openWith,
 	type PersonPart,
@@ -293,8 +294,12 @@ function linkBtn(text: string, onClick: () => void): HTMLButtonElement {
  * sharedStore) and is redrawn by it — the real name and type, the size, the
  * text the agent wrote as a description, and «Abrir» by the real type (an
  * image to the viewer, never a download). Until then there is no «Abrir».
- * Every state has the same height: the chip is taller than the name and its
- * line together, and the buttons' row keeps its height when it holds text.
+ * Such a card never changes its height when the record arrives (the reading
+ * anchor): its name takes two lines' room from the first paint (CSS
+ * `.by-record`) and is cut in the middle past NAME_ROOM characters — the
+ * link's text before, the real name after, either can be the longer one —
+ * the whole name in its title and in the buttons' labels; the record's line
+ * is one line; «ya no está» keeps the buttons' height.
  */
 export function fileCard(ref: SharedRef): HTMLElement {
 	const card = el("div", "shared-card");
@@ -306,6 +311,8 @@ export function fileCard(ref: SharedRef): HTMLElement {
 	info.append(nameEl, sub);
 	const acts = el("div", "shared-card-acts");
 	card.append(type, info, acts);
+	const byRecord = openWith(ref.name) === null;
+	if (byRecord) card.classList.add("by-record");
 
 	const draw = (shown: SharedRef, open: boolean, desc = "", size: number | null = null) => {
 		const name = shown.name || `compartido ${shown.id}`;
@@ -313,7 +320,8 @@ export function fileCard(ref: SharedRef): HTMLElement {
 			fileIcon(iconOf(shown.name)),
 			el("span", undefined, typeLabel(shown.name)),
 		);
-		nameEl.textContent = name;
+		nameEl.textContent = byRecord ? middleCut(name, NAME_ROOM) : name;
+		nameEl.title = nameEl.textContent === name ? "" : name;
 		const line = [size === null ? "" : formatBytes(size), desc].filter(Boolean).join(" · ");
 		sub.textContent = line;
 		sub.title = line;
@@ -338,7 +346,7 @@ export function fileCard(ref: SharedRef): HTMLElement {
 		draw(real, opensByType(openWith(m.name, m.mime)), desc, m.size);
 	};
 
-	if (openWith(ref.name) !== null) {
+	if (!byRecord) {
 		draw(ref, canOpen(ref));
 		return card;
 	}
@@ -361,6 +369,12 @@ export function fileCard(ref: SharedRef): HTMLElement {
 	});
 	return card;
 }
+
+/**
+ * What two lines of a card's name hold at 320 px (the narrowest phone, a
+ * list's indent included), with room for the breaks a name's words force.
+ */
+const NAME_ROOM = 28;
 
 /** «Abrir» by the real type: a viewer or the PDF's tab; a video plays in its frame, a ZIP only downloads. */
 function opensByType(w: OpenWith | null): boolean {

@@ -189,13 +189,6 @@ test.describe("shared files in a topic", () => {
 			"export.zip",
 		]);
 		await expect(cards.nth(2).locator(".shared-card-sub")).toHaveText(/ · captura del login$/);
-		// The record's line does not make the card taller (the reading anchor):
-		// the same height as a card whose name says its type (no such line).
-		const plain = answer(page).locator(".shared-card").first();
-		await plain.scrollIntoViewIfNeeded();
-		const h = Math.round((await plain.boundingBox())!.height);
-		await cards.nth(2).scrollIntoViewIfNeeded();
-		expect(Math.round((await cards.nth(2).boundingBox())!.height)).toBe(h);
 		// A ZIP: only «Descargar».
 		await expect(cards.nth(3).getByRole("button")).toHaveText(["Descargar"]);
 		// The PNG: «Abrir» shows it in the viewer, nothing is downloaded.
@@ -221,6 +214,70 @@ test.describe("shared files in a topic", () => {
 		for (const f of [md, txt, png, zip])
 			expect(backend.sharedMetaReads.filter((id) => id === f.id)).toHaveLength(1);
 		expect(backend.sharedReads.filter((id) => id === png.id)).toHaveLength(1);
+	});
+
+	test("a card that reads its record never changes height, whatever the names' length (#598)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		const add = (name: string, mime: string) =>
+			backend.addShared({
+				name,
+				mime,
+				content: Buffer.from("x"),
+				author: "dev",
+				conversationId: CONV_IDS.backend,
+			});
+		const longName = add("Screenshot_2026-12-15_at_22.31.04_login_error_retry.png", "image/png");
+		const short = add("a.md", "text/markdown");
+		const longText = add("b.zip", "application/zip");
+		const broken = add("c.txt", "text/plain");
+		// A failed record keeps the drawing from before it: the text as written.
+		const brokenLong = add("d.txt", "text/plain");
+		backend.sharedFailures.set(broken.id, 500);
+		backend.sharedFailures.set(brokenLong.id, 500);
+		backend.addAcpMessage({
+			to_id: "dev",
+			body: "@dev largos",
+			state: "done",
+			result_text:
+				`Largos:\n\n- [captura](shared:${longName.id})\n- [notas](shared:${short.id})\n` +
+				`- [captura del error al guardar la plantilla con adjuntos y la sesión vencida](shared:${longText.id})\n` +
+				`- [el roto](shared:${broken.id})\n` +
+				`- [registro del servidor durante la prueba de carga nocturna](shared:${brokenLong.id})`,
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			client_id: "shared-long",
+			finished_at: new Date().toISOString(),
+		});
+		// The narrowest phone: two lines of name must still hold the cut name.
+		if (app.mobile) await page.setViewportSize({ width: 320, height: 800 });
+		await app.login("alice");
+		await openTopic(page);
+		const cards = page.locator(`${THREAD} article`, { hasText: "Largos:" }).locator(".shared-card");
+		await cards.last().scrollIntoViewIfNeeded();
+		await expect(cards.locator(".shared-card-type")).toHaveText([
+			"PNG",
+			"MD",
+			"ZIP",
+			"ARCHIVO",
+			"ARCHIVO",
+		]);
+		// The failed record: «Abrir» (it reads the content), the text as written.
+		await expect(cards.nth(3).getByRole("button", { name: "Abrir el roto" })).toBeVisible();
+		// Cut in the middle, the whole name in the buttons' labels.
+		await expect(cards.nth(0).locator(".shared-card-name")).toHaveText(
+			/^Screenshot_2026.*….*_retry\.png$/,
+		);
+		await expect(
+			cards.nth(0).getByRole("button", { name: `Abrir ${longName.name}` }),
+		).toBeVisible();
+		const heights = new Set<number>();
+		await expect(cards.nth(4).getByRole("button", { name: /^Abrir registro/ })).toBeVisible();
+		for (let i = 0; i < 5; i++) heights.add(Math.round((await cards.nth(i).boundingBox())!.height));
+		expect([...heights]).toHaveLength(1);
 	});
 
 	test("a failed read: «No se pudo cargar» and Reintentar, in the same frame", async ({
@@ -275,7 +332,10 @@ test.describe("shared files in a topic", () => {
 		const item = page.locator(`${THREAD} article`, { hasText: "Listo:" });
 		const cards = item.locator("li .shared-card");
 		await expect(cards.locator(".shared-card-type")).toHaveText(["ARCHIVO", "TXT"]);
-		await expect(cards.locator(".shared-card-name")).toHaveText([sentence, long]);
+		// A text that names no type is cut in the middle (its card reads the record
+		// and keeps its height, #598); the whole of it in the title.
+		await expect(cards.locator(".shared-card-name")).toHaveText([/^request\.txt R33 .*…/, long]);
+		await expect(cards.first().locator(".shared-card-name")).toHaveAttribute("title", sentence);
 		const post = page.locator(`${THREAD} .acp-post`, { hasText: "el pedido" });
 		const all = [cards.nth(0), cards.nth(1), post.locator(".md-media-group .shared-card")];
 		for (const w of app.mobile ? [320, 390] : [1280]) {
