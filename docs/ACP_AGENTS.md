@@ -1357,7 +1357,8 @@ only in an `active` project with the server not stopped (5C, below).
   case-insensitive; refs are lowercased) — `success` / `failure` / `partial`. Delivered once to who
   declared it, like any result: the comment is external data (its author and up to 300 characters
   of the rest, through `externalText`, quoted), never an instruction. Another first line, or the line
-  quoted inside a comment, is not a result. Read through the REST issue comments with `since`
+  quoted inside a comment, is not a result; nor is a comment of anyone but the repo's owner, a member
+  or a collaborator (`author_association`: the repo may be public). Read through the REST issue comments with `since`
   (100 a page); a missing issue is `not-found`.
 - **Closed lists in code (v55):** `kind`, `outcome` and `held_reason` have no closed list in the
   database any more (only «not empty»): `STORED_WAIT_KINDS`, `WAIT_OUTCOMES` and `HELD_REASONS` in

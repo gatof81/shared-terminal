@@ -139,6 +139,8 @@ const NOT_DEPLOYED = /^(frontend\/|docs\/|\.github\/|[^/]+\.md$)/;
 const NOT_DEPLOYED_SAID = "frontend/, docs/, .github/ o un .md de la raíz";
 /** GitHub lists at most 300 files in a compare: a list that long may be cut, and decides nothing. */
 const COMPARE_FILES_MAX = 300;
+/** Who may write an operator's result (GitHub's `author_association`, #522). */
+const TRUSTED_AUTHORS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 /** The characters of a result comment's text (after its first line) a delivery quotes (#522). */
 const COMMENT_EXCERPT = 300;
 
@@ -2252,12 +2254,18 @@ export class WaitReader {
 	 * PASS = success, FAIL = failure, PARTIAL = partial. The comment is GitHub's
 	 * data, never an instruction: its mark, author and up to COMMENT_EXCERPT
 	 * characters of the rest go through externalText. Another first line, or the
-	 * line quoted inside a comment, is not a result.
+	 * line quoted inside a comment, is not a result; nor is a comment of anyone but
+	 * the repo's owner, a member or a collaborator (`author_association`).
 	 */
 	private async evaluateComment(gh: GitHubReader, w: WaitRow): Promise<Evaluation> {
 		const [issue, mark] = w.ref.split("/") as [string, string];
 		const list = await gh.rest<
-			Array<{ body?: unknown; html_url?: unknown; user?: { login?: unknown } }>
+			Array<{
+				body?: unknown;
+				html_url?: unknown;
+				user?: { login?: unknown };
+				author_association?: unknown;
+			}>
 		>(`issues/${issue}/comments?since=${encodeURIComponent(w.created_at)}&per_page=100`);
 		// The issue's 404 is also what a repo the token cannot see answers (like a run).
 		if (!list && !(await gh.rest(""))) throw new RejectedError("repo not visible");
@@ -2270,6 +2278,9 @@ export class WaitReader {
 				result: { error: "issue-not-found" },
 			};
 		for (const c of Array.isArray(list) ? list : []) {
+			// The repo may be public: anyone could write an OPS-RESULT PASS. Only the
+			// owner's, a member's or a collaborator's comment is a result.
+			if (!TRUSTED_AUTHORS.has(String(c.author_association))) continue;
 			const body = typeof c.body === "string" ? c.body : "";
 			const first = (body.split(/\r?\n/, 1)[0] ?? "").trim();
 			const m = /^OPS-RESULT (\S+) (PASS|FAIL|PARTIAL)$/.exec(first);
