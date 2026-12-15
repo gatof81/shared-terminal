@@ -1961,6 +1961,42 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		expect((await act(owner, id, "close")).body.state).toBe("closed");
 	});
 
+	// #518: a notice has no answer; it does not keep its work open, and if it
+	// fails after the close, the notice of that goes to the sender's topic.
+	it("close: a notice sent from the work does not hold it; its unfinished notice goes to the topic once closed", async () => {
+		const id = (await mk("aviso-518")).id;
+		const m = (await call(owner, "POST", "/messages", { to: "cerrador", body: "x", work: id }))
+			.body;
+		expect((await call(as("cerrador"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(m.id);
+		const notice = await call(as("cerrador"), "POST", "/messages", {
+			to: "arquitecto",
+			body: "listo",
+			notice: true,
+		});
+		expect(notice.body).toMatchObject({ notice: 1, from_context: id });
+		await call(as("cerrador"), "POST", `/runner/messages/${m.id}/result`, {
+			state: "done",
+			text: ".",
+		});
+		expect((await act(owner, id, "close")).body.state).toBe("closed");
+		// It fails afterwards: told, in the sender's topic (not the closed work).
+		db.prepare(
+			"UPDATE agent_messages SET state = 'running', attempts = 1, slot = 4 WHERE id = ?",
+		).run(notice.body.id);
+		const arq = (await acp.byName(OWNER, "arquitecto"))!;
+		await acp.settle(arq, notice.body.id, attemptOf(notice.body.id), {
+			state: "failed",
+			text: "no",
+		});
+		const told = db
+			.prepare(
+				"SELECT context, to_id, note FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
+			)
+			.get(notice.body.id);
+		expect(told).toEqual({ context: null, to_id: "cerrador", note: "unfinished:failed" });
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE reply_to = ?").run(notice.body.id);
+	});
+
 	it("the claim tells a slot holding a work that is no longer active to release its session", async () => {
 		const open = (id: string) =>
 			call(as("cerrador"), "POST", "/runner/claim", { slot: 2, open: id });

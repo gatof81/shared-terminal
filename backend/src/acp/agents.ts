@@ -1909,7 +1909,13 @@ export class AcpAgents {
 				'No lo repitas ni lo reenvíes por tu cuenta: puede haber tenido efectos, y si se reintenta lo decide la persona. ' ||
 				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.'
 				END,
-				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || COALESCE(?3, m.state) END, m.from_context, m.root_id, m.conversation_id, m.task_id
+				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || COALESCE(?3, m.state) END,
+				-- A notice does not keep its work open (#518, works.ts busy): sent from a
+				-- work closed since, what it says back goes to the sender's topic instead.
+				CASE WHEN m.notice = 1 AND NOT EXISTS (SELECT 1 FROM agent_works w
+					WHERE w.owner_user_id = m.owner_user_id AND w.id = m.from_context AND w.state = 'active') THEN NULL
+					ELSE m.from_context END,
+				m.root_id, m.conversation_id, m.task_id
 			 FROM agent_messages m
 			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND (m.state IN ('failed', 'uncertain') OR (?3 IS NOT NULL AND m.state = 'running'))
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)
