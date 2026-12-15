@@ -137,7 +137,10 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 		case "expired":
 			if (w.delivery === "held" || w.delivery === "stopped") return heldOrStopped(w);
 			if (w.kind === "deploy" && w.delivery === "delivered")
-				return { text: `venció sin resultado (24\u00a0h) · se le avisó a @${w.agent}`, tone: "off" };
+				return {
+					text: `venció sin resultado (24\u00a0h) · se le avisó a @${w.agent}`,
+					tone: "off",
+				};
 			return { text: "venció sin resultado (24\u00a0h)", tone: "off" };
 		default: {
 			const why = w.reason ? CANCELLED.get(w.reason)?.(w.agent ?? "") : undefined;
