@@ -2262,6 +2262,8 @@ export interface AcpWait {
 }
 
 export interface AcpAgentInfo {
+	/** Its tasks actionable now, WITHOUT the project's continuity mode (#520); only on `GET /agents`. */
+	readyTasks?: number;
 	name: string;
 	sessionId: string;
 	runtime: string;
@@ -2500,6 +2502,24 @@ export interface TaskBudget {
  * A task as a read answers it. A live frame (`{type: "task"}`) carries the
  * declared part only — none of the optional fields, or just `links`.
  */
+/** acp/continuation.ts's reasons, then busy and the project's effective continuity. */
+export type AcpContinuationReason =
+	| "container"
+	| "not-open"
+	| "no-scope"
+	| "no-assignee"
+	| "blocked"
+	| "dependency"
+	| "budget"
+	| "question"
+	| "external-wait"
+	| "interrupted"
+	| "in-progress"
+	| "assignee-busy"
+	| "off"
+	| "observe"
+	| "ready";
+
 export interface AcpTask {
 	id: number;
 	projectId: string;
@@ -2546,6 +2566,11 @@ export interface AcpTask {
 	/** This task's own cap of agent requests. */
 	taskBudget?: TaskBudget;
 	/** Only on an element with children, and only in a read (a frame keeps the last one). */
+	/**
+	 * Why nobody goes on with it by itself (#520, «Ahora»): only on a task or bug
+	 * in todo/doing. `detail`: the root (`no-scope`) or the open dep (`dependency`).
+	 */
+	continuation?: { reason: AcpContinuationReason; detail: number | null };
 	progress?: TaskProgress;
 }
 

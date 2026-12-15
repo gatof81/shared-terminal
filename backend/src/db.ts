@@ -1555,6 +1555,19 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of TASK_NOTE_V53_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #520 (spec v2 §1.1): continuity's mode per project, off by default — see CONTINUATION_DDL.
+		version: 54,
+		description:
+			"ACP: projects.continuation (off|observe|active) and the index of open tasks by assignee",
+		apply: async () => {
+			await addColumnIfMissing(
+				"projects",
+				"continuation TEXT NOT NULL DEFAULT 'off' CHECK (continuation IN ('off', 'observe', 'active'))",
+			);
+			for (const sql of CONTINUATION_DDL) await dbQuery(sql);
+		},
+	},
 ];
 
 /**
@@ -1590,6 +1603,20 @@ const TASK_NOTE_V53_DDL = [
 		VALUES (NEW.owner_user_id, NEW.id, NEW.agent_note_by, 'note',
 			json_object('note', NEW.agent_note, 'messageId', NEW.agent_note_message), NEW.agent_note_at);
 	END`,
+];
+
+/**
+ * v54 (#520, spec v2 §1.1–1.2). `projects.continuation`: whether an agent goes
+ * on by itself with work already authorised — `off` (the default), `observe`
+ * (records what it would have asked) or `active`; the effective mode is the
+ * lowest of it, `automation` and the server-wide stop (acp/continuation.ts).
+ * The index: an agent's open tasks (todo/doing), what «actionable for @x»
+ * starts from on every `/agents` read — by owner AND assignee, not the
+ * project's whole board.
+ */
+const CONTINUATION_DDL: readonly string[] = [
+	`CREATE INDEX IF NOT EXISTS idx_tasks_assignee_open ON tasks(owner_user_id, assignee, id)
+		WHERE status IN ('todo', 'doing')`,
 ];
 
 /**

@@ -1075,6 +1075,43 @@ Owner only (an agent's credential gets 403). Design: #141 `search.md`; contract 
 - **A link to a message** opens the topic with `feed?around=<id>`: the message and up to 50 on each side,
   plus `page: {older, newer}`; `feed?after=<id>` reads forward from there.
 
+## 4f-bis. Continuity: protections and reading (6B, #520, v54)
+
+Nothing is delivered yet (that is #521): this is the rule and its reading.
+
+- **Mode per project** (`projects.continuation`, v54): `off` (the default) | `observe` | `active`,
+  changed only by the person with `PATCH /projects/:pid/automation {continuation}` (400
+  `bad-continuation`). `GET /projects/:pid/automation` answers `continuation: {mode, effective,
+  limitedBy, dailyCap, today: [{agent, used}]}`: the effective mode is the lowest of `continuation`,
+  `automation` and the server-wide stop (`limitedBy`: `automation-off` | `automation-observe` |
+  `stopped` | null); `dailyCap` = `ACP_MAX_CONTINUATIONS` (20); `today` counts each agent's
+  continuations of the last 24 h (kind `continuation`, written by #521).
+- **«Actionable for @x»** — ONE query (`acp/continuation.ts`, `ACTIONABLE_SQL`), read by everything
+  that needs it, so the interface never says something the backend does not do. A task or bug is
+  actionable when, in this order (the first that fails is the reason): it is `todo`/`doing`
+  (`not-open`); an ancestor — the root, or a story above it — has a `scope-approved` event
+  (`no-scope`, `detail` = the root; a root itself never is); its assignee is an agent of its project
+  (`no-assignee`); not blocked (`blocked`); no open `dep` (`dependency`, `detail` = the dep); budget
+  left in it and in its root (`budget`); no open question on a message of it (`question`), no open
+  external wait of it (`external-wait`), no `uncertain` run of it unreviewed (`interrupted`), no
+  message of it pending or running (`in-progress`). An epic or a story is never actionable
+  (`container`): it is coordinated, not carried out. Every test goes by key or by an index of the task
+  (its at most three ancestors by key, `idx_task_events_task`, the links' primary key,
+  `idx_agent_messages_task_active` / `_unreviewed`, `idx_external_waits_open_task`); its candidates
+  by `idx_tasks_assignee_open` (v54).
+- **`scope-approved` on a story** (`POST /tasks/:id/scope-approved`, the same body): a root or a
+  story (anything else: 400 `not-approvable`); an agent declares it as the root's coordinator or, on a
+  story, as its assignee or whoever controls it. A story's approval authorises its subtree only.
+- **`readyTasks`** per agent on `GET /agents`: its actionable tasks, WITHOUT the project's mode
+  (adenda 1: it informs most when continuity is off). The `agents` frame is the signal to read again.
+- **The reason on a task** (`continuation: {reason, detail}` in a task's view, only for a task or bug in
+  `todo`/`doing`): the rule's reason, else `assignee-busy` (its agent has something running or
+  queued), else the project's effective mode: `off`, `observe`, or `ready` (it is next).
+- **`GET /tasks/next[?agent=]`** — `st task next` (read only): the agent's next actionable task
+  (priority high → low, then the oldest) `{id, title, priority, version}` or null, how many are
+  `ready`, and its project's `continuation` (mode, effective, limitedBy). An agent asks for itself; the
+  person names one (400 `agent-required` otherwise).
+
 ## 4g. Message templates (#938, v42)
 
 The person's reusable texts for the composer (`acp/messageTemplates.ts`). Owner cookie only (an agent token gets 403 `owner-only`; another owner's id is 404).

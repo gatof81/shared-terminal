@@ -43,6 +43,7 @@ import {
 	WorkNotActiveError,
 } from "../acp/agents.js";
 import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
+import { readyCounts } from "../acp/continuation.js";
 import {
 	AcpConversations,
 	BATCH_MAX,
@@ -315,7 +316,11 @@ export function buildAcpRouter(
 		a: AgentRow,
 		loads: Map<string, AgentLoad>,
 		open: Map<string, unknown[]> = new Map(),
+		ready?: Map<string, number>,
 	) => ({
+		// #520: its tasks that are actionable now, WITHOUT the project's continuity
+		// mode (adenda 1) — «disponible · N tareas listas». Only `GET /agents` says it.
+		...(ready ? { readyTasks: ready.get(a.name) ?? 0 } : {}),
 		externalWaits: open.get(a.name) ?? [],
 		waitingInput: Boolean(loads.get(a.name)?.questions.length),
 		questions: loads.get(a.name)?.questions ?? [],
@@ -376,7 +381,13 @@ export function buildAcpRouter(
 				// names of another project's repo are not its business.
 				waits.openByAgent(owner, c.kind === "agent" ? acp.current(c.agent).project_id : undefined),
 			]);
-			if (c.kind === "owner") return void res.json(rows.map((a) => agentView(a, loads, open)));
+			const ready = await readyCounts(
+				owner,
+				rows.map((a) => a.name),
+				acp.config,
+			);
+			if (c.kind === "owner")
+				return void res.json(rows.map((a) => agentView(a, loads, open, ready)));
 			// An agent sees itself and its project's agents whole; of the rest only
 			// who they are and where (what `st agents` prints), never their queue,
 			// sessions or questions (#209).
@@ -384,7 +395,7 @@ export function buildAcpRouter(
 			res.json(
 				rows.map((a) =>
 					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
-						? agentView(a, loads, open)
+						? agentView(a, loads, open, ready)
 						: { name: a.name, projectId: a.project_id ?? null },
 				),
 			);
@@ -931,6 +942,14 @@ export function buildAcpRouter(
 		"/tasks/summary",
 		taskRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.summary(owner, actor, req.query));
+		}),
+	);
+
+	// GET /tasks/next[?agent=] — `st task next` (#520): read only.
+	router.get(
+		"/tasks/next",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.next(owner, actor, req.query));
 		}),
 	);
 

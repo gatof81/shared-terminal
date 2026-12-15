@@ -45,6 +45,7 @@ import {
 	sessionKey,
 	WaitRefusedError,
 } from "./agents.js";
+import { CONTINUATION_MODES, type ContinuationMode, continuationOf } from "./continuation.js";
 import { ProjectSecrets } from "./projectSecrets.js";
 import { WAIT_STOPPED_SQL, waitDeliverySql } from "./waitDelivery.js";
 
@@ -221,9 +222,11 @@ interface ProjectRow {
 	last_read_at: string | null;
 	deploy_source: DeploySource | null;
 	deploy_env: string | null;
+	/** v54 (#520): whether its agents go on by themselves (acp/continuation.ts). */
+	continuation: ContinuationMode;
 }
 const PROJECT_COLS =
-	"project_id, owner_user_id, repo, automation, read_state, read_reason, read_at, last_read_at, deploy_source, deploy_env";
+	"project_id, owner_user_id, repo, automation, read_state, read_reason, read_at, last_read_at, deploy_source, deploy_env, continuation";
 
 /**
  * How a project verifies `st wait deploy <sha>` (#338, v49), chosen by the
@@ -319,6 +322,7 @@ function projectView(p: ProjectRow) {
 	return {
 		projectId: p.project_id,
 		automation: p.automation,
+		continuation: p.continuation,
 		repo: p.repo,
 		deploy: { source: p.deploy_source, env: p.deploy_env },
 		read: {
@@ -861,9 +865,17 @@ export class ExternalWaits {
 			),
 		]);
 		const page = log.results.slice(0, LOG_PAGE);
+		const summary = await automationSummary();
 		return {
 			...projectView(p),
-			...(await automationSummary()),
+			...summary,
+			// #520: continuity's row — its mode, the effective one and why, the daily cap and today's use.
+			continuation: await continuationOf(
+				ownerUserId,
+				p,
+				summary.stop.stopped,
+				this.acp.config.maxContinuations,
+			),
 			access: await this.access(ownerUserId, projectId),
 			open: open.results.map(waitView),
 			log: page.map(waitView),
@@ -887,6 +899,12 @@ export class ExternalWaits {
 				throw new WaitError(400, "bad-automation", { allowed: ["off", "observe", "active"] });
 			sets.push("automation = ?");
 			params.push(b.automation);
+		}
+		if (b.continuation !== undefined) {
+			if (!CONTINUATION_MODES.includes(b.continuation as ContinuationMode))
+				throw new WaitError(400, "bad-continuation", { allowed: CONTINUATION_MODES });
+			sets.push("continuation = ?");
+			params.push(b.continuation);
 		}
 		if (b.repo !== undefined) {
 			const repo = cleanRepo(b.repo);

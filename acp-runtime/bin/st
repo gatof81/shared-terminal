@@ -4,7 +4,7 @@
 //   st send @agent [--work <id>] [--notice] [--again] "text"   st send @agent [--work <id>] -f file.md
 //   st work new @agent <id> [--base <ref>]   st work list   st work close|clean <id>
 //   st port check <port>   st keep [<id> "what" | --drop <id>]   st agents   st status   st list   st get <id>   st cancel <id>
-//   st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|note|handoff|archive …   st send --task <id>
+//   st task goal|epic|new|list|tree|show|next|move|assign|prio|block|unblock|link|unlink|parent|type|done|note|handoff|archive …   st send --task <id>
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait list   st wait cancel <id>
@@ -94,6 +94,7 @@ const REASONS = {
 	"self-approval": "el responsable de una tarea no la aprueba: la aprueba su reviewer, el coordinador o la persona",
 	"not-in-project": "ese agente no es de este proyecto",
 	"not-a-root": "solo una raíz (un elemento sin padre) tiene coordinador",
+	"not-approvable": "el alcance se aprueba en el objetivo (la raíz) o en una historia, no en una tarea",
 	"computed-by-backend": "el origen y el coordinador de un objetivo los fija el backend",
 	"question-not-found": "no hay una pregunta tuya respondida en este mensaje (o con ese id)",
 	"question-not-accepted": "la persona no respondió esa pregunta (la declinó, la canceló o sigue abierta)",
@@ -197,7 +198,7 @@ function usage(asked = false) {
   st port check <puerto>                          si quien escucha es un proceso de tu trabajo
   st keep | st keep <id> "qué es" | st keep --drop <id>
                                                   tus tareas en segundo plano abiertas; dejar una corriendo a propósito (el mensaje termina igual), o deshacerlo
-  st task goal|epic|new|list|tree|show|move|assign|prio|block|unblock|link|unlink|parent|type|done|note|handoff|archive|scope-approved|approve …
+  st task goal|epic|new|list|tree|show|next|move|assign|prio|block|unblock|link|unlink|parent|type|done|note|handoff|archive|scope-approved|approve …
                                                   el tablero (st task --help para el detalle)
   st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait list | st wait cancel <id>
   st share <archivo> [--alt "texto"] | st shared get <id> [directorio]
@@ -425,6 +426,7 @@ function taskUsage(asked = false) {
   st task list [--type epic|story|task|bug] [--epic <id>] [--assignee @a] [--blocked]   tablero del proyecto: abiertas y terminadas recientes
   st task tree [<id>]                               el árbol (del proyecto o de un elemento) con tipo, estado, responsable y progreso
   st task show <id>                                 con su ruta, hijos, bloquea / bloqueada por y relaciones
+  st task next                                      tu próxima tarea lista (alcance aprobado, libre, con presupuesto), por qué, y el modo de continuidad
   st task move <id> todo|doing|review               (el responsable)
   st task assign <id> @agente [--review @b]         (quien la controla: el coordinador de la raíz o el responsable de su épica/historia)
   st task prio <id> low|normal|high                 (quien la controla)
@@ -442,7 +444,7 @@ function taskUsage(asked = false) {
   st task handoff <id> @agente -f nota.md | --nota "texto"
                                                     (el coordinador pasa la raíz, con su nota: la misma forma que st task note)
   st task archive <id> [--undo]                     archivar una épica terminada (la saca del tablero)
-  st task scope-approved <id> [--question <id> | --message <id>]  (también: approve; el coordinador declara el alcance aprobado, por la pregunta que la persona respondió o por un mensaje suyo; queda su texto)
+  st task scope-approved <id> [--question <id> | --message <id>]  (también: approve; en el objetivo o en una historia: el coordinador —o el responsable de la historia— declara el alcance aprobado, por la pregunta que la persona respondió o por un mensaje suyo; queda su texto)
   cualquier cambio acepta --version N`);
 	process.exit(asked ? 0 : 2);
 }
@@ -528,6 +530,27 @@ async function task(list) {
 				? `ya existe el objetivo de esta solicitud: ${taskLine(t)} — coordina @${t.coordinator ?? "la persona"}; no se creó nada`
 				: `creada ${taskLine(t)}`,
 		);
+	} else if (sub === "next") {
+		// #520: read only — what Shared Terminal would ask you to go on with, and why.
+		const n = await call("GET", "/tasks/next");
+		const m = n.continuation;
+		const said = { off: "apagada", observe: "observando", active: "activa" };
+		const limits = {
+			"automation-off": "la Automatización está apagada",
+			"automation-observe": "la Automatización está en Observando",
+			stopped: "se detuvo todo en el servidor",
+		};
+		const mode = !m
+			? "sin proyecto: no hay continuidad"
+			: `continuidad del proyecto: ${said[m.effective]}${m.limitedBy ? ` (elegida: ${said[m.mode]}; ${limits[m.limitedBy]})` : ""}`;
+		if (!n.next) console.log(`no tenés tareas listas (alcance aprobado, sin bloqueo ni dependencias, con presupuesto, sin nada en curso) · ${mode}`);
+		else {
+			const p = { high: "prioridad alta", normal: "prioridad normal", low: "prioridad baja" }[n.next.priority];
+			console.log(`#${n.next.id} «${n.next.title}» (v${n.next.version})`);
+			console.log(`  la siguiente: ${p}, la más antigua con esa prioridad${n.ready > 1 ? ` de ${n.ready} listas` : ", la única lista"}`);
+			console.log(`  ${mode}`);
+			console.log(`  st task show ${n.next.id} para el detalle`);
+		}
 	} else if (sub === "list") {
 		const [type, l1] = option(list.slice(1), "--type");
 		const [epic, l2] = option(l1, "--epic");
