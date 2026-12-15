@@ -5,7 +5,7 @@
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { type MockBackend, type MockKnowledge, PROJECT_IDS } from "./mockBackend.js";
+import { CONV_IDS, type MockBackend, type MockKnowledge, PROJECT_IDS } from "./mockBackend.js";
 
 const HZ = PROJECT_IDS.hz;
 const KN = `#/projects/${HZ}/knowledge`;
@@ -463,5 +463,50 @@ test.describe("Conocimiento", () => {
 		await expect(page.locator("#toast")).toContainText("Entrada purgada.");
 		await expect(page).toHaveURL(new RegExp(`${KN}$`));
 		expect(backend.knowledge.some((k) => k.id === 3)).toBe(false);
+	});
+});
+
+test.describe("«Guardar como conocimiento…» (ux-detalle §2)", () => {
+	test("from an agent's answer: its project only, the source fixed, then «Ver ›»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableConversations();
+		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ci}`);
+		const answer = page.locator("#project-view .ps-topic .acp-chat-thread .acp-result").first();
+		await answer.hover();
+		await answer.getByRole("button", { name: "Acciones del mensaje" }).click();
+		await page.getByRole("menuitem", { name: "Guardar como conocimiento…" }).click();
+		const dialog = page.getByRole("dialog", { name: "Guardar como conocimiento" });
+		await expect(dialog.getByLabel("Título")).toHaveValue(
+			"Medí 5 corridas: 6 min son instalación de navegadores. Propongo caché.",
+		);
+		await expect(dialog.getByRole("radio")).toHaveCount(0);
+		await expect(dialog.locator(".kf-line").first()).toHaveText(
+			"Se guarda en Educación HZ. Lo global se escribe a mano desde Conocimiento.",
+		);
+		await expect(dialog.locator(".kf-line").nth(1)).toHaveText(
+			/^Fuente: mensaje de @dev en «Optimización de CI», \d+ \w+ \d\d:\d\d$/,
+		);
+		await expect(dialog.locator(".kf-foot-line")).toHaveText(
+			"Los agentes no leen tus guardados; esto sí. El conocimiento informa; no autoriza.",
+		);
+		await dialog.getByLabel("Categoría").selectOption("fact");
+		await dialog.getByRole("button", { name: "Guardar" }).click();
+		await expect(dialog).toBeHidden();
+		const w = backend.knowledgeWrites.at(-1)!;
+		expect(w.body).toMatchObject({
+			projectId: HZ,
+			category: "fact",
+			source: { kind: "message" },
+		});
+		expect(w.body.scope).toBeUndefined();
+		await page.locator("#toast").getByRole("button", { name: "Ver ›" }).click();
+		await expect(page).toHaveURL(new RegExp(`${KN}/\\d+$`));
+		await expect(page.locator(".kn-d-title")).toHaveText(
+			"Medí 5 corridas: 6 min son instalación de navegadores. Propongo caché.",
+		);
+		await expect(page.locator(".kn-d-state")).toContainText("escrita por vos");
 	});
 });

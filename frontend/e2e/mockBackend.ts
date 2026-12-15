@@ -639,6 +639,10 @@ export class MockBackend {
 		],
 	]);
 	instructionsWrites: Array<{ agent: string; content: string; baseHash: string | null }> = [];
+	/** An agent's native memory (#525), as `GET /acp/agents/:name/memory` gives its files. */
+	agentMemory = new Map<string, Array<Record<string, unknown>>>();
+	/** A status that read answers instead (0: normal). */
+	agentMemoryFailure = 0;
 	agentSkillsByName = new Map<string, Array<Record<string, unknown>>>([
 		[
 			"arq",
@@ -4322,6 +4326,26 @@ export class MockBackend {
 			});
 			this.pushAcp({ type: "message", message: row });
 			await json(201, row);
+			return true;
+		}
+		// The agent's native memory (#525): from the host's bind mount, a stopped session reads too.
+		const mem = /^\/acp\/agents\/([^/]+)\/memory$/.exec(path);
+		if (mem && method === "GET") {
+			const name = decodeURIComponent(mem[1]!);
+			if (!this.acpAgents.some((x) => x.name === name)) {
+				await json(404, { error: "agent-not-found" });
+				return true;
+			}
+			if (this.agentMemoryFailure) {
+				await json(this.agentMemoryFailure, { error: "internal" });
+				return true;
+			}
+			await json(200, {
+				dir: "~/.claude/projects/-home-developer-workspace/memory/",
+				readAt: new Date().toISOString(),
+				truncated: false,
+				files: this.agentMemory.get(name) ?? [],
+			});
 			return true;
 		}
 		// The agent's instructions and skills (#938), on its disk: the session must run.

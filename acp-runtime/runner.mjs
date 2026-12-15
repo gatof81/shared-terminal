@@ -47,6 +47,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { marker as headerOf } from "./header.mjs";
+import { pruneOld } from "./prune.mjs";
 
 const env = process.env;
 const SLOT = Number(process.argv[2] ?? 1);
@@ -89,10 +90,10 @@ const CONTRACT = 2; // of the claim: the backend gives messages to a runner that
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
 const CREDENTIALS = `${env.HOME}/.claude/.credentials.json`;
 const SELF = new URL(import.meta.url).pathname;
-// What the runner loads at start: itself and its local modules (header.mjs).
+// What the runner loads at start: itself and its local modules (header.mjs, prune.mjs).
 // A release that changes only one of them must restart it too, or the old
 // code keeps running with no sign of it (#519).
-const LOADED = [SELF, new URL("./header.mjs", import.meta.url).pathname];
+const LOADED = [SELF, new URL("./header.mjs", import.meta.url).pathname, new URL("./prune.mjs", import.meta.url).pathname];
 const selfMtime = () =>
 	Math.max(
 		...LOADED.map((f) => {
@@ -237,17 +238,15 @@ if (SLOT === 1) {
 	}
 }
 // Downloaded attachments (fetchAttachments) are kept for a retry of their
-// message; slot 1 drops those older than a week when it starts (the slots share
-// /tmp). The originals stay in the project's store: `st shared get <id>`.
-const ATTACH_DIR = "/tmp/st-attach";
-const ATTACH_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-if (SLOT === 1 && existsSync(ATTACH_DIR)) {
-	for (const d of readdirSync(ATTACH_DIR)) {
-		try {
-			if (Date.now() - statSync(`${ATTACH_DIR}/${d}`).mtimeMs > ATTACH_KEEP_MS) rmSync(`${ATTACH_DIR}/${d}`, { recursive: true, force: true });
-		} catch {}
-	}
-}
+// message; slot 1 drops those older than a week when it starts (pruneTmp). The
+// originals stay in the project's store: `st shared get <id>`.
+// RUNNER_TMP only for a test, which must not prune the /tmp of its host.
+const TMP_ROOT = env.RUNNER_TMP ?? "/tmp";
+const ATTACH_DIR = `${TMP_ROOT}/st-attach`;
+// Where the protocol tells the agents to leave what is temporary:
+// /tmp/st-tmp/<work or message number>/. Pruned the same way (#539).
+const TMP_DIR = `${TMP_ROOT}/st-tmp`;
+const TMP_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 // What the runner writes stays bounded (#379, #311): nothing else ever cleans it.
 // - Its own output: the restart loop appends it (`>>`) to a file in /tmp for the
@@ -999,19 +998,57 @@ function releaseMessage(msg, note) {
 	return api("POST", `/runner/messages/${msg.id}/release`, { note, open: open?.key === keyOf(ctx, conv), attempt: msg.attempts });
 }
 
+// The messages running now in any slot, or null when that is not known (an
+// answer that is not 200/204): a prune in doubt prunes nothing.
+async function runningOfAllSlots() {
+	const running = [];
+	for (let s = 1; s <= 4; s++) {
+		const r = await api("GET", `/runner/running?slot=${s}`);
+		if (r.status === 200) running.push(r.body);
+		else if (r.status !== 204) {
+			log(`nothing pruned: running of slot ${s} answered ${r.status}`);
+			return null;
+		}
+	}
+	return running;
+}
+
+// What slot 1 prunes when it starts (the slots share /tmp and the log dir).
+// Never in the way of the start: whatever fails is only logged.
+async function pruneAtStart() {
+	try {
+		const running = await runningOfAllSlots();
+		if (!running) return;
+		pruneMessageLogs(new Set(running.map((m) => m.id)));
+		pruneTmp(running);
+	} catch (err) {
+		log(`prune at start failed: ${err.message}`);
+	}
+}
+
+// /tmp/st-tmp and /tmp/st-attach: a first-level entry with nothing modified
+// for a week goes, except a running message's (by its number) and an open
+// work's (by its name: every work whose worktree is still in the checkout, or
+// the work of a running message).
+function pruneTmp(running) {
+	const ids = running.map((m) => String(m.id));
+	const works = running.map((m) => m.context).filter(Boolean);
+	try {
+		works.push(...readdirSync(`${CWD}/.st/ctx`));
+	} catch {}
+	const free = (dir, protect) => {
+		const r = pruneOld(dir, { keepMs: TMP_KEEP_MS, protect: new Set(protect) });
+		if (r.entries || r.errors) log(`${dir}: ${r.entries} entr${r.entries === 1 ? "y" : "ies"} older than 7 days removed, ${r.bytes} bytes freed${r.errors ? `, ${r.errors} failed` : ""}`);
+	};
+	free(TMP_DIR, [...ids, ...works]);
+	free(ATTACH_DIR, ids);
+}
+
 // Only a message still `running` needs its log (judgeInterrupted: without it a
 // prompt that left would be taken as never sent and run again). A log untouched
 // for 30 days is of a message long settled, unless that message still runs: a
-// turn can stay open for days on a task that writes nothing. So the running
-// messages of every slot are asked first, and any doubt (an answer that is not
-// 200/204) prunes nothing. Slot 1 does it at start; the slots share the dir.
-async function pruneMessageLogs() {
-	const keep = new Set();
-	for (let s = 1; s <= 4; s++) {
-		const r = await api("GET", `/runner/running?slot=${s}`);
-		if (r.status === 200) keep.add(r.body.id);
-		else if (r.status !== 204) return log(`message logs not pruned: running of slot ${s} answered ${r.status}`);
-	}
+// turn can stay open for days on a task that writes nothing.
+function pruneMessageLogs(keep) {
 	let n = 0;
 	for (const f of readdirSync(LOG_DIR)) {
 		const id = /^m-(\d+)\..*ndjson$/.exec(f)?.[1];
@@ -1308,7 +1345,7 @@ async function main() {
 	});
 	if (orphaned.body?.length) log(`${orphaned.body.length} question(s) of the previous run orphaned`);
 	const running = await api("GET", `/runner/running?slot=${SLOT}`);
-	if (SLOT === 1) await pruneMessageLogs();
+	if (SLOT === 1) await pruneAtStart();
 	if (running.status === 200) await recover(running.body, !!orphaned.body?.length);
 	for (;;) {
 		// After "not authenticated", the adapter (and the Claude process it

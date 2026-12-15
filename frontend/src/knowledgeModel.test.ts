@@ -4,9 +4,11 @@ import {
 	bytesCounter,
 	countText,
 	eventText,
+	messageSourceLine,
 	offeredText,
 	offerSentence,
 	rowParts,
+	titleFromText,
 	urlDomain,
 	verificationText,
 } from "./knowledgeModel.js";
@@ -113,5 +115,25 @@ describe("knowledgeModel: the detail (ux-detalle §1.3)", () => {
 		expect(urlDomain("http://x.y")).toBeNull();
 		expect(bytesCounter(1000)).toBe("");
 		expect(bytesCounter(3174)).toBe("3,1 de 4 KB");
+	});
+});
+
+describe("knowledgeModel: «Guardar como conocimiento…» (ux-detalle §2)", () => {
+	it("takes the first line without Markdown as the title, cut at 120 with «…»", () => {
+		expect(titleFromText("## El **deploy** se verifica\n\nCon `Este servidor`.")).toBe(
+			"El deploy se verifica",
+		);
+		expect(titleFromText("\n- Ver [la guía](https://x.y/z) antes\n")).toBe("Ver la guía antes");
+		const long = "a".repeat(130);
+		const t = titleFromText(long);
+		expect([...t]).toHaveLength(120);
+		expect(t.endsWith("…")).toBe(true);
+	});
+
+	it("says the fixed source", () => {
+		expect(messageSourceLine("arq", "Deploy R41", "2026-12-14T10:15:00")).toBe(
+			"Fuente: mensaje de @arq en «Deploy R41», 14 dic 10:15",
+		);
+		expect(messageSourceLine("owner", null, null)).toBe("Fuente: mensaje tuyo");
 	});
 });

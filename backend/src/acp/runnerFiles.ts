@@ -9,6 +9,12 @@
  * runner at deploy (#519). `runnerFiles.test.ts` ties the two.
  *
  * In this order: a runner restarts when runner.mjs changes, and on restart it
- * imports header.mjs — which must already be the new one.
+ * imports header.mjs and prune.mjs — which must already be the new ones.
  */
-export const RUNNER_FILES = ["header.mjs", "runner.mjs", "bin/st", "package.json"] as const;
+export const RUNNER_FILES = [
+	"header.mjs",
+	"prune.mjs",
+	"runner.mjs",
+	"bin/st",
+	"package.json",
+] as const;
