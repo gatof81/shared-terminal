@@ -1338,7 +1338,7 @@ function heldItem(w: ExternalWait): HTMLElement {
 				"acp-ib-what",
 				cont
 					? continuationWhat(cont)
-					: `${waitWhat(w)}${out && w.state !== "expired" ? ` · ${out}` : ""}`,
+					: `${waitWhat(w)}${w.state === "expired" ? " · vencido" : out ? ` · ${out}` : ""}`,
 			),
 		);
 		main.append(el("p", "acp-ib-quote", said));
@@ -1422,7 +1422,9 @@ function heldItem(w: ExternalWait): HTMLElement {
 					? "Mirá la tarea antes de pedirle que siga: tres veces no avanzó."
 					: cont && w.heldReason === "agent-daily-cap"
 						? `Se vuelven a pedir solas cuando @${agent} quede debajo del tope. Si es urgente, escribile en la tarea.`
-						: null;
+						: w.kind === "deploy" && w.state === "expired" && agent
+							? `Si el deploy se hizo después, @${agent} no se enteró: avisale en el tema.`
+							: null;
 		if (help) main.append(el("p", "acp-ib-help", help));
 		main.append(status);
 		return item;

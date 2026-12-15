@@ -42,6 +42,8 @@ describe("«pasaron» apart from skipped and neutral (#399)", () => {
 	it("never counts a skipped or neutral check as passed; an older result says «pasaron»", () => {
 		const ok = (o: Partial<ExternalWait>) =>
 			waitOutcome(wait(1, { state: "met", outcome: "success", ...o }));
+		// A met deploy: it runs now (§6.1), not «en curso».
+		expect(ok({ kind: "deploy", ref: SHA })).toBe("ya corre");
 		expect(ok({ total: 5, passed: 2, skipped: 3, neutral: 0 })).toBe(
 			"pasaron 2 · salteados 3 (de 5)",
 		);
@@ -395,6 +397,9 @@ describe("5C: delivery, held results and the delivered note", () => {
 			delivery: "delivered",
 			result: { running: SHA2 },
 		});
+		// Where it was declared, not the task (§6.1).
+		expect(pendingAction({ ...deploy, conversationId: "c1", taskId: 210 })).toBe("topic");
+		expect(pendingAction({ ...deploy, conversationId: null, taskId: 210 })).toBe("task");
 		expect(pendingText(deploy)).toBe(
 			"El deploy de a1b2c3d no llegó en 24 h: el backend corre e4f5a6b. Se le avisó a @developer.",
 		);

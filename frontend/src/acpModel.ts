@@ -469,6 +469,10 @@ export function teamState(
 			...(process ? { short: `ocupado${inQueue}` } : {}),
 		};
 	}
+	// A deploy's pause wins over what it waits for (@qa, #526 §6.3): nothing of
+	// its queue starts until it ends, whatever else it waits for.
+	if (queued && a.queue?.[0]?.wait?.reason === "claims-paused")
+		return { label: `${queued} en cola · pausa por deploy`, tone: "busy" };
 	const waiting = a.waitingFor?.[0];
 	if (waiting) return { label: `esperando a @${waiting.agent}`, tone: "idle" };
 	// What it waits for on GitHub (5B), the one of the topic on screen first;
@@ -705,8 +709,8 @@ export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart
 		case "claims-paused":
 			return [
 				text(
-					"en pausa por un deploy del servidor",
-					"Nada empieza mientras dura la pausa (hasta 30 min); lo que espera sigue en la cola",
+					"en pausa por un deploy",
+					"Mientras se actualiza el servidor no empieza nada nuevo. Lo que corre termina; lo que espera sigue en la cola.",
 				),
 			];
 		case "global-full":

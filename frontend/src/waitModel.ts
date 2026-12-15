@@ -175,11 +175,7 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 	switch (w.outcome) {
 		case "success":
 			if (w.kind === "task-deps") return "terminaron";
-			return w.kind === "pr-merged"
-				? "mergeado"
-				: w.kind === "deploy"
-					? "deploy en curso"
-					: passedText(w);
+			return w.kind === "pr-merged" ? "mergeado" : w.kind === "deploy" ? "ya corre" : passedText(w);
 		case "failure":
 			return w.kind === "run"
 				? "falló"
@@ -401,6 +397,9 @@ export function pendingText(w: ExternalWait, cap: number | null = null): string 
 export function pendingAction(
 	w: ExternalWait,
 ): "budget-task" | "budget-goal" | "topic" | "task" | null {
+	// An expired deploy: the agent was told in its topic; that is where to follow it (§6.1).
+	if (w.kind === "deploy" && w.state === "expired")
+		return w.conversationId ? "topic" : w.taskId ? "task" : null;
 	if (w.heldReason === "task-budget" && w.taskId) return "budget-task";
 	if (w.heldReason === "goal-budget" && w.taskId) return "budget-goal";
 	if (w.heldReason === "chain-budget" || !w.taskId) return w.conversationId ? "topic" : null;
