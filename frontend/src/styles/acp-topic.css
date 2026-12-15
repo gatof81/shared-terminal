@@ -636,9 +636,6 @@ button.acp-rs-check {
 .acp-cont-note .acp-cont-why {
 	color: var(--c-muted);
 }
-.acp-cont-go {
-	white-space: nowrap;
-}
 /* A result brought from GitHub (5C B2): the system's voice, its result as a chip. */
 /* The result wraps as text (not the chip's one-line box), and GitHub ↗ goes
    under it with the normal leading when it does not fit beside it. */

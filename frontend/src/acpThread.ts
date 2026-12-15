@@ -2404,17 +2404,16 @@ export class AcpThread {
 			el("span", "acp-msg-time", time(m.created_at)),
 		);
 		const why = el("div", "acp-note-line acp-cont-why");
-		why.append(el("span", undefined, continuationLine(c)));
 		const openTask = this.onOpenTask;
+		// The separator ends the reason's text (a no-break space before it): when
+		// «Tarea ›» does not fit it goes down alone, never a line starting with «·».
+		why.append(el("span", undefined, `${continuationLine(c)}${openTask ? "\u00a0·" : ""}`));
 		if (openTask) {
 			const b = el("button", "acp-link", "Tarea ›");
 			b.type = "button";
 			b.setAttribute("aria-label", `Abrir la tarea #${c.taskId}`);
 			b.addEventListener("click", () => openTask(c.taskId));
-			// «· Tarea ›» as one item: the separator never wraps alone (a no-break space).
-			const go = el("span", "acp-cont-go", "·\u00a0");
-			go.append(b);
-			why.append(go);
+			why.append(b);
 		}
 		art.append(head, why, this.collapsible(`b${m.id}`, "Ver el texto", agentText(m.body)));
 		if (!(m.state === "done" && m.result_text)) art.append(this.statusEl([m]));
