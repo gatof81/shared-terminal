@@ -97,6 +97,18 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   but a regular file, `409 unavailable` when the state directory is missing or not itself,
   `409 session-not-running`, `413 too-large`, `503 outcome-unknown` (re-read before deciding).
   Saving never touches a running message: it takes effect from the next message of each topic.
+- `GET /api/acp/agents/:name/memory` (owner only, #525): the agent's **native memory, read only** —
+  Claude Code's `~/.claude/projects/*/memory/*.md` (`~/.claude` = `workspace/.st/claude-state`; one
+  memory per agent, common to its slots and works). Read on the HOST bind mount with `workspaceFiles`'
+  opener (containment, realpath, `O_NOFOLLOW`, the `/proc/self/fd` proof; symlinks never followed), so
+  it reads a stopped session too and never execs; `.st` is skipped from the Files denylist for this one
+  internal tree. → `{dir, readAt, truncated, files: [{path, file, size, mtime, frontmatter: {name,
+  description, type}, text, flaggedLines, unreadable}]}`: the body without its frontmatter, through the
+  project's redaction; `flaggedLines` = the indexes of the lines that speak of authorisations or
+  permissions (ux-detalle §7.2's roots, case-insensitive: `autoriz`, `permis`, `permit`, `aprob`,
+  `\bgo\b`, `sin preguntar|pedir|confirm`, `authori`, `allow`, `approv`, `bypass`); `unreadable`:
+  `too-large` (> 1 MiB) or `not-text` (not UTF-8). Order: flagged files, `MEMORY.md`, the rest by
+  path. Nothing writes there (spec v2 §4.5: permissions live in the instructions).
 - **Skills from the UI (#938, `acp/agentSkills.ts` + `acp/skillsScript.ts`, owner only, inside the
   agent's container as `developer`)**:
   - `GET /api/acp/agents/:name/skills` → `{skills: [{name, origin: shared|own|project, source?,

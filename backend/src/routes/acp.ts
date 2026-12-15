@@ -23,6 +23,7 @@ import express, { type NextFunction, type Request, type Response, Router } from 
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
+import { readAgentMemory } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
 	type AcpAgents,
@@ -1502,6 +1503,23 @@ export function buildAcpRouter(
 			if (content.length > WRITE_MAX_BYTES)
 				return void res.status(413).json({ error: "too-large" });
 			res.json(await d.writeInstructions(agent, content, baseHash));
+		}),
+	);
+
+	// GET /agents/:name/memory — the agent's native memory, read only (#525):
+	// its `~/.claude/projects/*/memory/*.md` from the host bind mount (no exec:
+	// a stopped session reads too). The person only (acp/agentMemory.ts).
+	router.get(
+		"/agents/:name/memory",
+		ownerGate,
+		instructionsLimit,
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const agent = await acp.byName(owner, req.params.name);
+			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
+			res.json(await readAgentMemory(owner, agent.session_id));
 		}),
 	);
 
