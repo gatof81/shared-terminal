@@ -87,7 +87,7 @@ let pid: string | null = null;
 /** The topic on screen («trabajando aquí»; its row is the current one). */
 let here: string | null = null;
 /** The Archive or the task board is on screen (its row is the current one). */
-let page: "archive" | "tasks" | "shared" | "saved" | null = null;
+let page: "archive" | "tasks" | "shared" | "saved" | "knowledge" | null = null;
 let gen = 0;
 let convs: AcpConversation[] = [];
 let convsRead: "loading" | "ok" | "error" = "loading";
@@ -215,9 +215,10 @@ function chevronDown(): SVGSVGElement {
 /** A foldable heading's chevron (the sidebar's `.sgroup-toggle`). */
 const CHEVRON = "M6 4l4 4-4 4";
 
-// The project's pages (Tablero · Biblioteca · Guardados): a strip of three
-// under the head, out of the scroll — they are places, not a list. Only
-// the Tablero carries a number: its tasks waiting for the person (STA-11).
+// The project's pages (Tablero · Biblioteca / Guardados · Conocimiento): a
+// 2×2 grid under the head, out of the scroll — they are places, not a list.
+// Four in one row cut «Conocimiento» at 360 px and 125 % (ux-detalle §1.1).
+// Only the Tablero carries a number: its tasks waiting for the person (STA-11).
 const pagesNav = el("nav", "rail-pages");
 pagesNav.setAttribute("aria-label", "Páginas del proyecto");
 // The number is read as a word of the name («Tablero 1 espera tu
@@ -228,10 +229,11 @@ const boardLink = pageLink("tasks", "Tablero", icon("board"), "rail-board-row");
 boardLink.append(" ", boardPill, boardWaits);
 const libraryLink = pageLink("shared", "Biblioteca", fileIcon("clip"), "rail-library-row");
 const savedLink = pageLink("saved", "Guardados", fileIcon("bookmark"), "rail-saved-row");
-pagesNav.append(boardLink, libraryLink, savedLink);
+const knowledgeLink = pageLink("knowledge", "Conocimiento", fileIcon("book"), "rail-knowledge-row");
+pagesNav.append(boardLink, libraryLink, savedLink, knowledgeLink);
 
 function pageLink(
-	to: "tasks" | "shared" | "saved",
+	to: "tasks" | "shared" | "saved" | "knowledge",
 	label: string,
 	face: Element,
 	cls: string,
@@ -474,7 +476,7 @@ function paintFold(h: SectionHead, sum: string, tone = ""): void {
 export function showRail(
 	projectId: string,
 	topic: string | null,
-	on: "archive" | "tasks" | "shared" | "saved" | null = null,
+	on: "archive" | "tasks" | "shared" | "saved" | "knowledge" | null = null,
 ): void {
 	const changed = projectId !== pid;
 	here = topic;
@@ -819,6 +821,7 @@ function paint(): void {
 		[boardLink, "tasks"],
 		[libraryLink, "shared"],
 		[savedLink, "saved"],
+		[knowledgeLink, "knowledge"],
 	] as const) {
 		a.href = projectRouteHash({ projectId: p, page: to });
 		if (page === to) a.setAttribute("aria-current", "page");

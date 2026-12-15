@@ -226,6 +226,15 @@ describe("continuity's deliveries (#521)", () => {
 			event: "E1",
 			taskId: t,
 		});
+		// «Ahora» (#526): the queued run says it was a continuation, by its codes.
+		const show = (await call(OWNER, "GET", `/tasks/${t}`)).body;
+		const run = (show.task ?? show).activity.find((x: { kind: string }) => x.kind === "queued");
+		expect(run?.startedBy).toEqual({
+			kind: "continuation",
+			event: "E1",
+			reasonCode: "created",
+			ref: null,
+		});
 		// The task's history says so (v56), and it is no progress event.
 		expect(
 			db
@@ -337,6 +346,24 @@ describe("continuity's deliveries (#521)", () => {
 		await call(OWNER, "POST", "/messages", { to: "dev", body: "otra cosa", projectId: PID });
 		await runNext("dev");
 		expect(conts()).toHaveLength(4);
+		// «Ahora» (#526) says why it was held, and which wait (for Pendientes).
+		const shown = (await call(OWNER, "GET", `/tasks/${t}`)).body;
+		expect((shown.task ?? shown).continuation).toEqual({
+			reason: "held",
+			detail: null,
+			heldReason: "loop",
+			waitId: all[3]?.id,
+		});
+		const plan = (
+			db
+				.prepare(
+					`EXPLAIN QUERY PLAN SELECT id, task_id, held_reason FROM external_waits INDEXED BY idx_external_waits_held
+					 WHERE owner_user_id = ? AND delivery = 'held' AND reviewed_at IS NULL AND kind = 'continuation'
+						AND task_id IN (SELECT value FROM json_each(?)) ORDER BY id DESC`,
+				)
+				.all(OWNER, JSON.stringify([t])) as Array<{ detail: string }>
+		).map((r) => r.detail);
+		expect(plan.join(" | ")).toContain("USING INDEX idx_external_waits_held");
 		// Seen («Dar por vista»): actionable again.
 		db.prepare(
 			"UPDATE external_waits SET reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
