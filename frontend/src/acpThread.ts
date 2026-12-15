@@ -2405,9 +2405,10 @@ export class AcpThread {
 		);
 		const why = el("div", "acp-note-line acp-cont-why");
 		const openTask = this.onOpenTask;
-		// The separator ends the reason's text (a no-break space before it): when
-		// «Tarea ›» does not fit it goes down alone, never a line starting with «·».
-		why.append(el("span", undefined, `${continuationLine(c)}${openTask ? "\u00a0·" : ""}`));
+		// Inline text, not flex items: «Tarea ›» follows the reason's last word.
+		// The separator ends the reason's text (a no-break space before it), so
+		// when «Tarea ›» does not fit it goes down alone, never a line starting with «·».
+		why.append(`${continuationLine(c)}${openTask ? "\u00a0· " : ""}`);
 		if (openTask) {
 			const b = el("button", "acp-link", "Tarea ›");
 			b.type = "button";
