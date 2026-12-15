@@ -20,7 +20,7 @@
 //   POST /_sim/pr     {repo, n, ...fields}      merged into the PR (see newPr)
 //   POST /_sim/checks {repo, n, contexts[]}     replaces the head's rollup
 //   POST /_sim/run    {repo, id, ...fields}
-//   POST /_sim/compare {repo, base, head, status}
+//   POST /_sim/compare {repo, base, head, status, files?: [{filename}]}
 //   POST /_sim/fault  {match, mode, times, repo?} (times -1 = until cleared) mode: timeout|500|reset|401|403|quota|retry-after|graphql-forbidden
 //   POST /_sim/quota  {remaining, resetInS}
 //   GET  /_sim/log[?since=<seq>]                every read request: seq, t, method, path, token label, status
@@ -200,17 +200,27 @@ function read(req, res, body) {
 	const r = S.repos[repo];
 	let out;
 	let x;
-	if (rest === "") out = { full_name: repo, private: true };
+	if (rest === "") out = { full_name: repo, private: true, default_branch: "main" };
 	else if ((x = /^branches\/(.+)$/.exec(rest)))
 		out = {
 			name: x[1],
+			commit: { sha: "1".repeat(40) },
 			protection: { required_status_checks: { checks: r.required[x[1]] ?? [] } },
 		};
 	else if ((x = /^rules\/branches\/(.+)$/.exec(rest))) out = r.rules[x[1]] ?? [];
 	else if ((x = /^actions\/runs\/(\d+)$/.exec(rest))) out = r.runs[x[1]];
+	// What «Probar acceso» (#335) reads: lists the token can see (empty) and the branch head.
+	else if (rest === "pulls") out = [];
+	else if (rest === "actions/runs") out = { total_count: 0, workflow_runs: [] };
+	else if (/^commits\/[0-9a-f]{40}\/check-runs$/.test(rest)) out = { total_count: 0, check_runs: [] };
+	else if (/^commits\/[0-9a-f]{40}\/status$/.test(rest)) out = { state: "success", statuses: [] };
+	else if ((x = /^issues\/(\d+)\/comments$/.exec(rest))) {
+		const since = url.searchParams.get("since");
+		out = r.issues?.[x[1]] ? r.issues[x[1]].filter((c) => !since || Date.parse(c.updated_at) >= Date.parse(since)) : undefined;
+	}
 	else if ((x = /^compare\/([^.]+)\.\.\.(.+)$/.exec(rest))) {
 		const st = r.compare[`${x[1]}...${x[2]}`];
-		out = st ? { status: st } : undefined;
+		out = st ? (typeof st === "object" ? st : { status: st }) : undefined;
 	}
 	if (out === undefined) return send(res, 404, { message: "Not Found" });
 	const etag = `"${createHash("sha1").update(JSON.stringify(out)).digest("hex")}"`;
@@ -229,11 +239,23 @@ function control(path, body, res) {
 			prs: S.repos[body.repo]?.prs ?? {},
 			runs: S.repos[body.repo]?.runs ?? {},
 			compare: S.repos[body.repo]?.compare ?? {},
+			issues: S.repos[body.repo]?.issues ?? {},
 		};
 	} else if (path === "/_sim/pr") {
 		const r = repoOf(body.repo);
 		const { repo: _r, n, ...fields } = body;
 		r.prs[n] = { ...(r.prs[n] ?? newPr(n)), ...fields };
+	} else if (path === "/_sim/issue") {
+		const r = repoOf(body.repo);
+		r.issues ??= {};
+		r.issues[body.n] ??= [];
+	} else if (path === "/_sim/comment") {
+		// An issue comment (st wait comment, #522): {repo, n, body, login?, assoc?}.
+		const r = repoOf(body.repo);
+		r.issues ??= {};
+		const list = (r.issues[body.n] ??= []);
+		const at = body.at ?? new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+		list.push({ id: 1000 + list.length, body: body.body, user: { login: body.login ?? "owner" }, author_association: body.assoc ?? "OWNER", created_at: at, updated_at: at, html_url: `https://github.com/${body.repo}/issues/${body.n}#issuecomment-${1000 + list.length}` });
 	} else if (path === "/_sim/checks") {
 		const r = repoOf(body.repo);
 		r.prs[body.n] = { ...(r.prs[body.n] ?? newPr(body.n)), contexts: body.contexts };
@@ -241,7 +263,7 @@ function control(path, body, res) {
 		const r = repoOf(body.repo);
 		const { repo: _r, id, ...fields } = body;
 		r.runs[id] = { id: Number(id), status: "queued", conclusion: null, head_sha: "0".repeat(40), name: "CI", html_url: null, ...(r.runs[id] ?? {}), ...fields };
-	} else if (path === "/_sim/compare") repoOf(body.repo).compare[`${body.base}...${body.head}`] = body.status;
+	} else if (path === "/_sim/compare") repoOf(body.repo).compare[`${body.base}...${body.head}`] = body.files ? { status: body.status, files: body.files } : body.status;
 	else if (path === "/_sim/fault") FAULTS.push({ match: body.match, mode: body.mode, times: body.times ?? 1, repo: body.repo ?? null });
 	else if (path === "/_sim/faults/clear") FAULTS = [];
 	else if (path === "/_sim/quota") QUOTA = { remaining: body.remaining, reset: Math.floor(Date.now() / 1000) + (body.resetInS ?? 3600) };

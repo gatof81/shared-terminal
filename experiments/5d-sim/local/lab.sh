@@ -90,6 +90,8 @@ new = ('\tif (header.includes("de @system") && existsSync(`${DIR}/hold-system`) 
 	'\t\tawait sleep(2000);\n\t\tawait stTool(["wait", "pr", m[1], "checks"]);\n\t} else ' + old[1:])
 open(p, 'w').write(s.replace(old, new, 1))
 PY
+	# Lab-only: every prompt's header and body to <state>/test-agent/headers.ndjson.
+	python3 "$HERE/hdrpatch.py" "$LAB/src/acp-runtime/test-agent.mjs"
 	;;
 reset)
 	[ -f "$LAB/be.pid" ] && be stop || true
