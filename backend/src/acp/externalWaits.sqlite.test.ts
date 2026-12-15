@@ -132,6 +132,24 @@ function running(agent: string, opts: { taskId?: number; context?: string; root?
 	};
 	return r.id;
 }
+/** A task under an epic whose scope the person approved (#521: what task-deps is delivered for). */
+let approvedRoot = 0;
+function scoped(title: string): number {
+	if (!approvedRoot) {
+		approvedRoot = task("Raíz aprobada");
+		db.prepare("UPDATE tasks SET type = 'epic', assignee = NULL WHERE id = ?").run(approvedRoot);
+		db.prepare(
+			"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data) VALUES (?, ?, 'owner', 'scope-approved', '{}')",
+		).run(OWNER, approvedRoot);
+	}
+	const id = task(title);
+	db.prepare("UPDATE tasks SET parent_id = ?, root_id = ? WHERE id = ?").run(
+		approvedRoot,
+		approvedRoot,
+		id,
+	);
+	return id;
+}
 function task(title = "t"): number {
 	return (
 		db
@@ -2096,7 +2114,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 	});
 
 	it("task-deps: the last open dep closing tells the assignee once; no assignee is held; observe only records", async () => {
-		const blocked = task("blocked");
+		const blocked = scoped("blocked");
 		const [d1, d2] = [task("dep1"), task("dep2")];
 		const dep = db.prepare(
 			"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner')",
@@ -2170,7 +2188,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 
 	// #506: removing the last open dep frees the task as much as closing it.
 	it("task-deps: removing the last open dep tells the assignee too, with the same key; not a done dep, not the assignee's own", async () => {
-		const blocked = task("unlinked");
+		const blocked = scoped("unlinked");
 		const [d1, d2, d3] = [task("u-dep1"), task("u-dep2"), task("u-dep3")];
 		const dep = db.prepare(
 			"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner')",
@@ -2631,7 +2649,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 			const c = topic(5);
 			const x = queued(c);
 			expect(await claimIn(1)).toBe(x);
-			const t1 = task("blocked-376a");
+			const t1 = scoped("blocked-376a");
 			deps(t1);
 			const m1 = await deliveryOf(t1);
 			const person = queued(null);
@@ -2650,7 +2668,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 			await finish(person);
 			const w = queued(null, "w376");
 			expect(await claimIn(1)).toBe(w);
-			const t2 = task("blocked-376b");
+			const t2 = scoped("blocked-376b");
 			deps(t2);
 			const m2 = await deliveryOf(t2);
 			const other = queued(topic(6));

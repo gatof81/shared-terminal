@@ -60,7 +60,8 @@ export function effectiveContinuation(
  *   task's or the root's).
  * - `question` (open, on a message of it), `external-wait` (open, of it),
  *   `interrupted` (an `uncertain` run of it not reviewed), `in-progress` (a
- *   message of it pending or running).
+ *   message of it pending or running), `held` (a continuation of it held and
+ *   not seen by the person yet, #521).
  */
 export type NotActionable =
 	| "container"
@@ -73,7 +74,8 @@ export type NotActionable =
 	| "question"
 	| "external-wait"
 	| "interrupted"
-	| "in-progress";
+	| "in-progress"
+	| "held";
 
 export interface Actionability {
 	taskId: number;
@@ -96,8 +98,9 @@ export interface Actionability {
  * idx_agent_messages_task_active / _unreviewed, its waits by
  * idx_external_waits_open_task, its questions by idx_agent_questions_message.
  */
-const ACTIONABLE_SQL = `
+export const ACTIONABLE_SQL = `
 	SELECT t.id, t.assignee, t.version, t.priority, t.project_id, t.title, t.created_at,
+		t.scoped, t.status, t.reviewer, t.conversation_id,
 		CASE
 			WHEN t.type NOT IN ('task', 'bug') THEN 'container'
 			WHEN t.status NOT IN ('todo', 'doing') THEN 'not-open'
@@ -117,6 +120,12 @@ const ACTIONABLE_SQL = `
 				WHERE m.owner_user_id = ?1 AND m.task_id = t.id AND m.state = 'uncertain' AND m.reviewed_at IS NULL) THEN 'interrupted'
 			WHEN EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_task_active
 				WHERE m.owner_user_id = ?1 AND m.task_id = t.id AND m.state IN ('pending', 'running')) THEN 'in-progress'
+			-- A continuation of it held (loop, daily cap, budget…) that the person has
+			-- not seen: nothing goes on with it until then — else it would stay «the
+			-- next» and every event would write another held one (#1207 review).
+			WHEN EXISTS (SELECT 1 FROM external_waits h INDEXED BY idx_external_waits_task
+				WHERE h.owner_user_id = ?1 AND h.task_id = t.id AND h.kind = 'continuation'
+					AND h.delivery = 'held' AND h.reviewed_at IS NULL) THEN 'held'
 		END AS reason,
 		CASE WHEN NOT t.scoped THEN COALESCE(t.root_id, t.id) ELSE t.open_dep END AS detail
 	FROM (SELECT t.*,
@@ -227,17 +236,40 @@ export async function continuationOf(
 	stopped: boolean,
 	dailyCap: number,
 ) {
-	// Continuations delivered or held by #521 (kind `continuation`), per agent, in the last 24 h.
+	// Continuations DELIVERED per agent in the last 24 h (a moving window, not the
+	// calendar day): what the daily cap counts. One recorded while observing is
+	// not one used — else observing would spend the cap and stop recording.
 	const used = await dbQuery<{ agent: string; n: number }>(
 		`SELECT agent, COUNT(*) AS n FROM external_waits INDEXED BY idx_external_waits_project
 		 WHERE owner_user_id = ? AND project_id = ? AND kind = 'continuation' AND agent IS NOT NULL
-			AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')
+			AND delivery = 'delivered' AND closed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')
 		 GROUP BY agent ORDER BY agent`,
 		[ownerUserId, p.project_id],
 	);
 	return {
 		...effectiveContinuation(p.continuation, p.automation, stopped),
 		dailyCap,
+		/** `today` is the last 24 h, moving: the interface says «últimas 24 h». */
+		windowHours: 24,
 		today: used.results.map((u) => ({ agent: u.agent, used: Number(u.n) })),
 	};
+}
+
+/**
+ * Whether task `taskId` is under an approved scope (its root, or a story above
+ * it) — §1.2's first condition alone, without the queue's: what lets an agent
+ * dispatch itself into a work for it (#521, adenda 2 §1.5).
+ */
+export async function scopedTask(
+	ownerUserId: string,
+	taskId: number,
+	b: Budgets,
+): Promise<boolean> {
+	const r = await dbQuery<{ scoped: number }>(`WITH cand(id) AS (SELECT ?4) ${ACTIONABLE_SQL}`, [
+		ownerUserId,
+		b.taskBudget,
+		b.goalBudget,
+		taskId,
+	]);
+	return Boolean(r.results[0]?.scoped);
 }

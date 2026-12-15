@@ -1087,7 +1087,8 @@ Nothing is delivered yet (that is #521): this is the rule and its reading.
   limitedBy, dailyCap, today: [{agent, used}]}`: the effective mode is the lowest of `continuation`,
   `automation` and the server-wide stop (`limitedBy`: `automation-off` | `automation-observe` |
   `stopped` | null); `dailyCap` = `ACP_MAX_CONTINUATIONS` (20); `today` counts each agent's
-  continuations of the last 24 h (kind `continuation`, written by #521).
+  continuations DELIVERED in the last 24 h (`windowHours: 24`, a moving window, not the calendar day;
+  one recorded while observing is not one used).
 - **«Actionable for @x»** — ONE query (`acp/continuation.ts`, `ACTIONABLE_SQL`), read by everything
   that needs it, so the interface never says something the backend does not do. A task or bug is
   actionable when, in this order (the first that fails is the reason): it is `todo`/`doing`
@@ -1113,6 +1114,56 @@ Nothing is delivered yet (that is #521): this is the rule and its reading.
   (priority high → low, then the oldest) `{id, title, priority, version}` or null, how many are
   `ready`, and its project's `continuation` (mode, effective, limitedBy). An agent asks for itself; the
   person names one (400 `agent-required` otherwise).
+
+### Continuations (6B, #521, v56)
+
+An agent goes on by itself only with work already authorised, on an **event**, never on a clock
+(`acp/continuationEngine.ts`, listening to the in-process task and message events):
+
+| Event | Delivery |
+|---|---|
+| **E1** — a task becomes actionable: created or assigned under an approved scope, back from review to todo/doing, unblocked, budget raised, the scope of its root or a story above it approved (then one per assignee, its next actionable task there) | to its assignee, **only if it has nothing running or queued** (else nothing is written: its E2 finds it) |
+| **E2** — an agent's message ends and leaves it with nothing queued | its next actionable task (priority, then age). Never after a recovery report |
+| **E3** — an authorised task goes to `review` with an agent reviewer | «revisá #N» to the reviewer, once per version, in the task's topic |
+| **E4** — the backend starts (every start: after a deploy, whether or not the kit paused the claims) | one per agent with something actionable and nothing queued; the key is the start |
+
+- **One internal wait** per continuation (`external_waits.kind = 'continuation'`, born `met`,
+  `ref` = the task, `outcome_sha` = the event's key: `E1:v<version>`, `E3:v<version>`, `E2:m<message>`,
+  `E4:<start>`), written by ONE INSERT that re-checks §4f-bis's rule, the idle agent (nothing
+  running or queued, no `uncertain` run unreviewed, no continuation still to deliver), the project's
+  effective continuity (`off` writes nothing; `observe` writes it `suppressed` with «continuidad
+  observando: se habría entregado a @x»; the stop, `stopped`) and the key. The delivery's `clientId`
+  comes from the key, so a repeated event never sends twice. The task's history gets a `continuation`
+  event (v56 trigger), which is no progress event.
+- **Delivered by the waits' delivery pass** (one pass at a time), checked again at that moment: the
+  rule (E3: still in review), the agent still idle, the continuity still `active`; then held
+  (Pendientes) at the agent's daily cap (`agent-daily-cap`, `ACP_MAX_CONTINUATIONS` delivered in 24 h)
+  or after three continuations of the task with no progress event (status, link, block, approval,
+  reopening) between them (`loop`); budget spent since: `task-budget`/`goal-budget`; its work closed:
+  `no-recipient`/`work-inactive`. Otherwise `suppressed` with why («ya no corresponde: …»).
+- **Destination** (adenda 2): the agent's active work linked by hand to the task (the newest); else the
+  active work of the task's last message to that agent; else the task's topic (`context` NULL), with
+  the text that says to make a work, link it and go on there. E3 always goes to the task's topic.
+- **The message** is `system`'s, short: the board's state, not a new order of the person; which task
+  and why now; `st task show` / `st task next`. `wait_json` = `{id, kind: "continuation", event,
+  reasonCode, ref, actor, taskId, version, destination}` — the UI builds its note from it, never
+  from the text.
+- **A held continuation the person has not seen** takes its task out of «actionable» (reason `held`)
+  until «Dar por vista»: else the task would stay «the next» and every event would write another held
+  one. Past the daily cap, ONE held continuation per agent says so; no other is written while it is
+  unseen.
+- **task-deps** follows the same rule and destination at delivery (inv-continuidad B4): not actionable ⇒
+  `suppressed`, with why in its note — in the Automatización record («no se entregó: la tarea no está
+  bajo un alcance aprobado…»); so **without an approved scope a dependency's notice is no longer
+  delivered**. Actionable ⇒ to the assignee's work for the task when there is one. It stays the
+  event of a dependency closed or removed (E1 does not repeat it).
+- **Known limit:** an approved scope cannot be withdrawn (the event stays in the history); what stops
+  continuity is the project's mode, the automation mode or the server-wide stop, or blocking the task.
+- **An agent dispatching itself** (`POST /messages` to itself, adenda 2 §1.5): only with `--work` = a
+  work of its own, active, AND `--task` = a task it is the assignee of, under an approved scope (§4f-bis's
+  authorisation alone, without the queue's conditions). Always a notice (its reply would wake the
+  sending session for nothing); it counts against the task's budget and the depth like any request.
+  Anything else stays 400 `self`.
 
 ## 4g. Message templates (#938, v42)
 

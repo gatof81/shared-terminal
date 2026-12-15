@@ -2515,6 +2515,7 @@ export type AcpContinuationReason =
 	| "external-wait"
 	| "interrupted"
 	| "in-progress"
+	| "held"
 	| "assignee-busy"
 	| "off"
 	| "observe"

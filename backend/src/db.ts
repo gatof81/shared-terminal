@@ -1577,6 +1577,38 @@ export const MIGRATIONS: readonly Migration[] = [
 			await rebuildExternalWaits();
 		},
 	},
+	{
+		// #521: a continuation leaves its event in the task's history — see CONTINUATION_EVENT_DDL.
+		version: 56,
+		description: "ACP: a continuation (6B) is recorded in its task's history",
+		apply: async () => {
+			for (const sql of CONTINUATION_EVENT_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v56 (#521, ux-detalle §4.1 «Historial de la tarea»). `task_events` is written
+ * only by triggers: a continuation (acp/continuationEngine.ts, an internal wait
+ * of kind `continuation`) leaves `continuation` on its task in the same
+ * statement — who it went to, the event, why, the task's version and what the
+ * mode made of it (`delivery` NULL = to deliver, `suppressed` = observing,
+ * `stopped`). Not a progress event (the loop rule skips it), and it bumps no
+ * version.
+ */
+const CONTINUATION_EVENT_DDL: readonly string[] = [
+	`CREATE TRIGGER IF NOT EXISTS trg_continuation_event
+	AFTER INSERT ON external_waits
+	WHEN NEW.kind = 'continuation' AND NEW.task_id IS NOT NULL
+	BEGIN
+		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.task_id, 'system', 'continuation',
+			json_object('agent', NEW.agent, 'event', json_extract(NEW.outcome_json, '$.event'),
+				'reasonCode', json_extract(NEW.outcome_json, '$.reasonCode'), 'ref', json_extract(NEW.outcome_json, '$.ref'),
+				'version', json_extract(NEW.outcome_json, '$.version'), 'destination', json_extract(NEW.outcome_json, '$.destination'),
+				'delivery', NEW.delivery, 'wait', NEW.id),
+			NEW.created_at);
+	END`,
 ];
 
 /**
