@@ -1085,7 +1085,7 @@ h3.acp-inbox-proj {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* Resultados retenidos (5C B3): the why is a sentence, read whole. */
+/* Retenidos (5C B3): the why is a sentence, read whole. */
 .acp-ib-item.is-held .acp-ib-what {
 	font-weight: 600;
 }
