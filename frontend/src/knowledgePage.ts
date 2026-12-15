@@ -520,10 +520,14 @@ function paintHead(): void {
 	knowledgeHeader.classList.toggle("is-detail", detailId !== null);
 	back.setAttribute("aria-label", label);
 	back.title = label;
-	// A phone's header has no room for «Verificar» and ⋯ beside the title:
-	// they go to a row of the detail (still in view, ux-detalle §1.3).
+	// A phone's header has no room for «Verificar» beside the title: it goes
+	// to a row of the detail (still in view, ux-detalle §1.3); ⋯ stays in the
+	// header, 44 px, where it is on a wide screen (#537).
 	const phone = window.matchMedia?.("(max-width: 768px)").matches === true;
-	syncChildren(headActions, detailId ? (phone ? [] : [detail.actions]) : [newBtn]);
+	syncChildren(
+		headActions,
+		detailId ? (phone ? [detail.more] : [detail.actions, detail.more]) : [newBtn],
+	);
 	if (detailId && phone) detail.placeActions(true);
 	else detail.placeActions(false);
 }

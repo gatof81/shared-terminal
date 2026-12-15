@@ -270,6 +270,11 @@ test.describe("Conocimiento", () => {
 		);
 		await expect(fields).toContainText("nunca");
 		await expect(page.locator(".kn-d-history li")).toHaveText([/@arq la creó/]);
+		// ⋯ in the header on every width, 44 px to the touch (#537).
+		const more = page.locator(".kn-head .kn-more");
+		await expect(more).toBeVisible();
+		if (app.mobile) expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		await expect(page.locator(".kn-detail .kn-more")).toHaveCount(0);
 		// ‹ back to the list, its search kept.
 		await page.getByRole("link", { name: "Volver a Conocimiento" }).first().click();
 		await expect(page).toHaveURL(new RegExp(`${KN}\\?q=token$`));

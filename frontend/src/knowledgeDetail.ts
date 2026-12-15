@@ -56,6 +56,8 @@ export class KnowledgeDetailView {
 	readonly root = el("div", "kn-detail");
 	/** Verificar · Editar · ⋯ — for the page's header. */
 	readonly actions = el("div", "kn-actions");
+	/** ⋯: in the header on every width (on a phone too, #537), after `actions`. */
+	readonly more = el("button", "btn btn-icon kn-more", "⋯");
 	private id = 0;
 	private load: Load = "loading";
 	private err: { status: number; message: string } | null = null;
@@ -69,9 +71,15 @@ export class KnowledgeDetailView {
 	private actionsInColumn = false;
 	private readonly actionsRow = el("div", "kn-d-actions");
 
-	constructor(private readonly host: DetailHost) {}
+	constructor(private readonly host: DetailHost) {
+		this.more.type = "button";
+		this.more.setAttribute("aria-label", "Más acciones de la entrada");
+		this.more.setAttribute("aria-haspopup", "menu");
+		this.more.hidden = true;
+		this.more.addEventListener("click", () => this.openMore(this.more));
+	}
 
-	/** A phone: the actions go in a row under the state line, not in the header. */
+	/** A phone: «Verificar» goes in a row under the state line, not in the header (⋯ stays there). */
 	placeActions(inColumn: boolean): void {
 		if (inColumn === this.actionsInColumn) return;
 		this.actionsInColumn = inColumn;
@@ -398,7 +406,9 @@ export class KnowledgeDetailView {
 		const offer = el("p", "kn-d-offer");
 		offer.append(...this.offerNodes(k));
 		const parts: HTMLElement[] = [head, stateLine, offer];
-		if (this.actionsInColumn) parts.push(this.actionsRow);
+		// Only with something in it: Editar is not on a phone, ⋯ is in the header.
+		if (this.actionsInColumn && this.actions.querySelector(".btn:not(.kn-edit)"))
+			parts.push(this.actionsRow);
 		if (this.verifyErr && this.k?.version === this.verifyErrVersion) {
 			const v = el("p", "kn-d-verify-err", this.verifyErr);
 			v.setAttribute("role", "alert");
@@ -533,6 +543,7 @@ export class KnowledgeDetailView {
 		const k = this.k;
 		if (!k || this.load !== "ready") {
 			this.actions.replaceChildren();
+			this.more.hidden = true;
 			this.host.actionsChanged();
 			return;
 		}
@@ -557,12 +568,7 @@ export class KnowledgeDetailView {
 			const ed = button("Editar", "btn sm kn-edit", () => this.edit(ed));
 			nodes.push(ed);
 		}
-		const more = el("button", "btn btn-icon kn-more", "⋯");
-		more.type = "button";
-		more.setAttribute("aria-label", "Más acciones de la entrada");
-		more.setAttribute("aria-haspopup", "menu");
-		more.addEventListener("click", () => this.openMore(more));
-		nodes.push(more);
+		this.more.hidden = false;
 		this.actions.replaceChildren(...nodes);
 		this.host.actionsChanged();
 	}
