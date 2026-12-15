@@ -1,0 +1,499 @@
+/* ── «Conocimiento» (knowledgePage.ts, Etapa 6 #527, ux-detalle §1.2): the
+   Biblioteca's page frame, one reading column, rows of two lines (CMP-11). */
+.kn-informs {
+  margin: 0.25rem 0 0.75rem;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-stale {
+  margin: 0 0 0.5rem;
+  font-size: var(--fs-s);
+  color: var(--c-warn);
+}
+.kn-count {
+  margin: 0 0 0.25rem;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.kn-row {
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.kn-open {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  padding: var(--s-2);
+  border-radius: var(--radius-s);
+  color: var(--c-text);
+  text-decoration: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .kn-open:hover {
+    background: var(--c-surface-2);
+  }
+}
+.kn-open:active {
+  background: var(--c-surface-2);
+}
+.kn-open:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
+.kn-line1 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.kn-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-m);
+  font-weight: 500;
+}
+.kn-date {
+  flex: none;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--c-muted);
+}
+/* Line 2 may wrap at 360 px and 125 %: the state and the author are never cut (RSP-3). */
+.kn-line2 {
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-line2 .chip {
+  height: auto;
+  font-size: var(--fs-s);
+  font-weight: 500;
+  vertical-align: baseline;
+}
+.kn-foot {
+  padding: var(--s-3) 0;
+  text-align: center;
+}
+.kn-foot:empty {
+  display: none;
+}
+
+/* The header: «Entrada nueva» on a wide screen, «Nueva» on a phone (its
+   accessible name stays «Entrada nueva»); a detail's actions in its place. */
+.kn-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: none;
+}
+.kn-new-short,
+.kn-new-icon {
+  display: none;
+}
+.kn-head.is-detail .ps-back {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  font-size: var(--fs-title);
+}
+.kn-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.kn-filters {
+  margin-bottom: var(--s-3);
+}
+/* A select as wide as its longest value: «Vigentes y por verificar» whole
+   at 125 % (#528), not the Biblioteca's one fixed width. */
+.kn-filters .sl-filter-select {
+  width: auto;
+  min-width: 10rem;
+}
+/* In the sheet: the name above, the select across (#528). */
+.kn-sheet .sl-filter {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-1);
+}
+.kn-sheet .sl-filter-select {
+  width: 100%;
+}
+/* Desktop: the header on the column's edge, as the body below it (#531).
+   The column is .pset-col's 44rem centred in .pset-scroll's 1.25rem frame,
+   so its edge is max(1.25rem, (100% - 44rem) / 2) from the page's. */
+@media (min-width: 769px) {
+  .pset > .kn-head {
+    padding-inline: max(1.25rem, calc((100% - 44rem) / 2));
+  }
+}
+.kn-show-old {
+  margin: var(--s-3) 0;
+}
+.kn-title .sr-hit {
+  font-weight: 700;
+}
+
+/* ── The detail (§1.3): the task detail's shape, in the reading column. */
+.kn-d-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+}
+.kn-d-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.kn-d-title-skel {
+  height: 2.25rem;
+}
+.kn-d-ref {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-d-state {
+  margin: var(--s-1) 0 0;
+}
+.kn-d-offer {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.kn-d-verify-err {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-s);
+  color: var(--c-warn);
+}
+.kn-d-sec {
+  padding-top: 1.25rem;
+}
+.kn-d-sec .chat-md {
+  font-size: var(--fs-base);
+  line-height: var(--lh-read);
+}
+.kn-d-external {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kn-d-external svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--c-warn);
+}
+.kn-d-fields {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: var(--s-2) var(--s-3);
+  margin: 0;
+  font-size: var(--fs-s);
+}
+.kn-d-fields dt {
+  color: var(--c-muted);
+}
+.kn-d-fields dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A detail's actions in the column (a phone: the header has no room). */
+.kn-d-actions {
+  display: none;
+}
+.kn-d-path {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.kn-muted {
+  color: var(--c-muted);
+}
+.kn-d-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  font-size: var(--fs-s);
+}
+.kn-d-history li {
+  display: flex;
+  gap: var(--s-3);
+}
+.kn-d-when {
+  flex: none;
+  min-width: 3.5rem;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── The form (§1.4, CMP-25): a card of 40rem; a full-screen sheet at ≤ 600 px. */
+.kf .kf-card {
+  width: 40rem;
+  max-width: calc(100vw - 2rem);
+}
+.kf-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.kf-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-bottom: 0.75rem;
+}
+.kf-field[hidden] {
+  display: none;
+}
+.kf-field input,
+.kf-field select,
+.kf-field textarea {
+  font-size: var(--fs-base);
+}
+.modal-field textarea.kf-text {
+  font-family: var(--font-ui);
+  line-height: 1.45;
+  box-sizing: border-box;
+  min-height: calc(4 * 1.45em + 1rem);
+  max-height: max(calc(4 * 1.45em + 1rem), calc(var(--app-vh, 100dvh) * 0.4));
+  field-sizing: content;
+  resize: vertical;
+}
+.kf-source-ref.is-mono {
+  font-family: var(--font-mono);
+}
+.kf-tip,
+.kf-count,
+.kf-line,
+.kf-foot-line {
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kf-line,
+.kf-foot-line {
+  margin: 0;
+}
+.kf-foot-line {
+  margin-top: var(--s-2);
+}
+.kf-count:empty,
+.kf-status:empty,
+.kf-why:empty,
+.kf-field-error:empty {
+  display: none;
+}
+.kf-count.is-over,
+.kf-field-error,
+.kf-status {
+  color: var(--c-err-text);
+}
+.kf-field-error,
+.kf-status {
+  margin: 0;
+  font-size: var(--fs-s);
+}
+.kf-why {
+  margin-right: auto;
+  align-self: center;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.kf-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.kf-scope legend {
+  padding: 0;
+  margin-bottom: var(--s-1);
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+/* A radio of full row (as Automatización): the whole line is its target. */
+.kf-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  min-height: 40px;
+  padding: var(--s-2);
+  border-radius: var(--radius-s);
+  font-size: var(--fs-s);
+  cursor: pointer;
+}
+.kf-radio input {
+  margin-top: 0.2rem;
+}
+@media (hover: hover) and (pointer: fine) {
+  .kf-radio:hover {
+    background: var(--c-surface-2);
+  }
+}
+@media (pointer: coarse) {
+  .kf-radio {
+    min-height: 44px;
+  }
+}
+.kf-stale {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border-left: 2px solid var(--c-warn);
+  background: color-mix(in srgb, var(--c-warn) 8%, transparent);
+  font-size: var(--fs-s);
+}
+.kf-stale[hidden] {
+  display: none;
+}
+.kf-stale p {
+  margin: 0;
+}
+.kf-stale-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.kf-similar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-m);
+}
+.kf-similar[hidden] {
+  display: none;
+}
+.kf-similar-title {
+  margin: 0 0 var(--s-1);
+  font-weight: 600;
+}
+.kf-similar-row {
+  display: flex;
+  flex-direction: column;
+}
+.kf-similar-meta {
+  color: var(--c-muted);
+}
+.kf-similar-extra {
+  padding-left: calc(var(--s-2) + 1.25rem);
+}
+.kf-similar-excerpt {
+  margin: var(--s-1) 0;
+  white-space: pre-line;
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.kn-reason {
+  min-height: calc(3 * 1.45em + 1rem);
+}
+
+@media (max-width: 768px) {
+  .kn-new-long {
+    display: none;
+  }
+  .kn-new-short {
+    display: inline;
+  }
+  .kn-new {
+    padding-inline: var(--s-2);
+  }
+  /* Only when the title would be cut (knowledgePage.ts fitHead, #528). */
+  .kn-head.is-tight .kn-new-short {
+    display: none;
+  }
+  .kn-head.is-tight .kn-new-icon {
+    display: inline;
+    font-size: var(--fs-l);
+    line-height: 1;
+  }
+  .kn-head.is-tight .kn-new {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .kn-edit {
+    display: none;
+  }
+  .kn-d-title {
+    font-size: var(--fs-l);
+  }
+  .kn-d-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .kn-d-fields dd {
+    margin-bottom: var(--s-2);
+  }
+  .kn-d-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin-top: var(--s-3);
+  }
+  .kn-d-actions .btn {
+    min-height: 44px;
+  }
+  .kn-filters > .sl-selects {
+    display: none;
+  }
+  .kn-filters .sl-filters-btn {
+    display: inline-flex;
+  }
+  .kn-search {
+    font-size: var(--fs-base);
+  }
+}
+@media (max-width: 600px) {
+  .kf .kf-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    height: var(--app-vh, 100dvh);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+  }
+  .kf-form,
+  .kf-body {
+    flex: 1;
+  }
+  .kf .modal-actions {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* Why Guardar is disabled on its own line, the two buttons together (#529). */
+  .kf-why {
+    flex: 1 0 100%;
+    margin-right: 0;
+  }
+}

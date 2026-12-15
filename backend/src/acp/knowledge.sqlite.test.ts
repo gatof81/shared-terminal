@@ -549,6 +549,18 @@ describe("knowledge (#523)", () => {
 			gone: true,
 		});
 		expect((await show(byMsg, as("qa"))).gone).toBe(false);
+		// A result delivered by the system names no agent.
+		const sysMsg = Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id)
+					 VALUES (?, 'system', 'owner', 'request', 'resultado', 'done', 'p-1', ?)`,
+				)
+				.run(OWNER, conv).lastInsertRowid,
+		);
+		expect(
+			await show(await make("Fuente aviso", { kind: "message", ref: String(sysMsg) })),
+		).toMatchObject({ label: "Aviso de Shared Terminal en «Deploy R41»", gone: false });
 		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(msgId);
 		expect(await show(byMsg)).toMatchObject({ gone: true, label: null });
 

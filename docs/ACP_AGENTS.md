@@ -1121,6 +1121,9 @@ Nothing is delivered yet (that is #521): this is the rule and its reading.
   story, as its assignee or whoever controls it. A story's approval authorises its subtree only.
 - **`readyTasks`** per agent on `GET /agents`: its actionable tasks, WITHOUT the project's mode
   (adenda 1: it informs most when continuity is off). The `agents` frame is the signal to read again.
+- **`claimPause`** per agent on `GET /agents` (#526 §6.1): `{until}` while a deploy's claim pause holds
+  (server-wide, the same on every agent), else `null` — so Equipo says «hasta HH:MM». Never `by`: who
+  ordered it is `/admin/stats`' business.
 - **The reason on a task** (`continuation: {reason, detail}` in a task's view, only for a task or bug in
   `todo`/`doing`): the rule's reason, else `assignee-busy` (its agent has something running or
   queued), else the project's effective mode: `off`, `observe`, or `ready` (it is next).
@@ -1555,7 +1558,7 @@ addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: 
   what is already in the repo; it informs, never authorises.
 - **The source, resolved (#527, detail only).** `show()` reads each kind once by primary key,
   filtered by owner and by the entry's project, never in the list. A task: `label` «#22 ‹title›». A
-  message: `label` «Mensaje de @x en «‹topic›»» (or «Mensaje tuyo»), `at` and `conversationId` — never
+  message: `label` «Mensaje de @x en «‹topic›»» (or «Mensaje tuyo»; from `system`, «Aviso de Shared Terminal»), `at` and `conversationId` — never
   its text; deleted, or not the caller's (an agent: only a message to or from it), it is `gone` with no
   label, the same answer either way. A PR or a file: `url` on the project's repo (`/pull/N`,
   `/blob/HEAD/<path>` with each segment escaped); without a repo, or for a global entry, `url` null and
