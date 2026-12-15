@@ -43,6 +43,7 @@ import {
 	TaskRunningElsewhereError,
 	WorkNotActiveError,
 } from "../acp/agents.js";
+import { claimPause } from "../acp/claimPause.js";
 import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
 import { readyCounts, scopedTask } from "../acp/continuation.js";
 import {
@@ -320,10 +321,14 @@ export function buildAcpRouter(
 		loads: Map<string, AgentLoad>,
 		open: Map<string, unknown[]> = new Map(),
 		ready?: Map<string, number>,
+		pause?: { until: string } | null,
 	) => ({
 		// #520: its tasks that are actionable now, WITHOUT the project's continuity
 		// mode (adenda 1) — «disponible · N tareas listas». Only `GET /agents` says it.
 		...(ready ? { readyTasks: ready.get(a.name) ?? 0 } : {}),
+		// #526 §6.1: the deploy's claim pause (server-wide), so Equipo can say
+		// «hasta HH:MM». Only `until`: who ordered it is the admin's business.
+		...(pause !== undefined ? { claimPause: pause } : {}),
 		externalWaits: open.get(a.name) ?? [],
 		waitingInput: Boolean(loads.get(a.name)?.questions.length),
 		questions: loads.get(a.name)?.questions ?? [],
@@ -389,8 +394,10 @@ export function buildAcpRouter(
 				rows.map((a) => a.name),
 				acp.config,
 			);
+			const p = claimPause();
+			const pause = p && { until: p.until };
 			if (c.kind === "owner")
-				return void res.json(rows.map((a) => agentView(a, loads, open, ready)));
+				return void res.json(rows.map((a) => agentView(a, loads, open, ready, pause)));
 			// An agent sees itself and its project's agents whole; of the rest only
 			// who they are and where (what `st agents` prints), never their queue,
 			// sessions or questions (#209).
@@ -398,7 +405,7 @@ export function buildAcpRouter(
 			res.json(
 				rows.map((a) =>
 					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
-						? agentView(a, loads, open, ready)
+						? agentView(a, loads, open, ready, pause)
 						: { name: a.name, projectId: a.project_id ?? null },
 				),
 			);

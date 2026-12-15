@@ -209,6 +209,34 @@ describe("project routes", () => {
 		// Saved messages (#147) and a link to one message of a topic.
 		expect(parseProjectRoute(`#/projects/${PID}/saved`)).toEqual({ projectId: PID, page: "saved" });
 		expect(projectRouteHash({ projectId: PID, page: "saved" })).toBe(`#/projects/${PID}/saved`);
+		// «Conocimiento» (#527): the list and one entry.
+		expect(parseProjectRoute(`#/projects/${PID}/knowledge`)).toEqual({
+			projectId: PID,
+			page: "knowledge",
+		});
+		expect(parseProjectRoute(`#/projects/${PID}/knowledge/12`)).toEqual({
+			projectId: PID,
+			page: "knowledge",
+			knowledgeId: 12,
+		});
+		expect(projectRouteHash({ projectId: PID, page: "knowledge", knowledgeId: 12 })).toBe(
+			`#/projects/${PID}/knowledge/12`,
+		);
+		expect(parseProjectRoute(`#/projects/${PID}/knowledge/k12`)).toBeNull();
+		// Its filters live in the query, kept by the detail (‹ comes back to them).
+		expect(parseProjectRoute(`#/projects/${PID}/knowledge/3?state=all&q=deploy`)).toEqual({
+			projectId: PID,
+			page: "knowledge",
+			knowledgeId: 3,
+			knowledge: { q: "deploy", state: "all" },
+		});
+		expect(
+			projectRouteHash({
+				projectId: PID,
+				page: "knowledge",
+				knowledge: { scope: "global", author: "dev" },
+			}),
+		).toBe(`#/projects/${PID}/knowledge?scope=global&author=dev`);
 		expect(parseProjectRoute(`#/projects/${PID}/c/c1/m/42`)).toEqual({
 			projectId: PID,
 			page: "conversation",
