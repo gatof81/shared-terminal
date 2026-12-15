@@ -333,6 +333,31 @@ describe("continuity's deliveries (#521)", () => {
 		expect(JSON.stringify(inbox)).toContain("continuation");
 	});
 
+	it("22.01 / #538: the goal's budget raised on the root wakes the idle assignee below, once per raise", async () => {
+		const { root, t } = await approvedTask();
+		await runNext("dev"); // its E1 delivered and run: the task's version is unchanged
+		// The goal's budget spent: the message that ends writes no E2.
+		db.prepare("UPDATE tasks SET budget_used = ? WHERE id = ?").run(acp.config.goalBudget, root);
+		await runNext("dev");
+		const before = conts().length;
+		const raise = await call(OWNER, "POST", `/tasks/${root}/budget`, { add: 5 });
+		expect(raise.status, JSON.stringify(raise.body)).toBe(200);
+		await settled();
+		const after = conts().slice(before);
+		expect(after).toHaveLength(1);
+		expect(after[0]).toMatchObject({ task_id: t, agent: "dev", delivery: "delivered" });
+		expect(JSON.parse(after[0].outcome_json)).toMatchObject({
+			event: "E1",
+			reasonCode: "budget",
+			ref: String(root),
+		});
+		// The same event evaluated again writes nothing.
+		db.exec("UPDATE agent_messages SET state = 'done'");
+		acp.emit(OWNER, { type: "task", task: { id: root } } as never);
+		await settled();
+		expect(conts().slice(before)).toHaveLength(1);
+	});
+
 	it("§3.5 / 22.03: three continuations of a task with no progress ⇒ the fourth held (loop); the daily cap ⇒ held", async () => {
 		const { t } = await approvedTask();
 		for (let i = 0; i < 3; i++) await runNext("dev");

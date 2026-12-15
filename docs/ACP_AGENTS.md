@@ -1119,7 +1119,8 @@ Nothing is delivered yet (that is #521): this is the rule and its reading.
 - **`scope-approved` on a story** (`POST /tasks/:id/scope-approved`, the same body): a root or a
   story (anything else: 400 `not-approvable`); an agent declares it as the root's coordinator or, on a
   story, as its assignee or whoever controls it. A story's approval authorises its subtree only.
-- **`readyTasks`** per agent on `GET /agents`: its actionable tasks, WITHOUT the project's mode
+- **`readyTasks`** per agent on `GET /agents`: how many actionable tasks it has (a number, not the
+  tasks), WITHOUT the project's mode
   (adenda 1: it informs most when continuity is off). The `agents` frame is the signal to read again.
 - **`claimPause`** per agent on `GET /agents` (#526 §6.1): `{until}` while a deploy's claim pause holds
   (server-wide, the same on every agent), else `null` — so Equipo says «hasta HH:MM». Never `by`: who
@@ -1139,14 +1140,15 @@ An agent goes on by itself only with work already authorised, on an **event**, n
 
 | Event | Delivery |
 |---|---|
-| **E1** — a task becomes actionable: created or assigned under an approved scope, back from review to todo/doing, unblocked, budget raised, the scope of its root or a story above it approved (then one per assignee, its next actionable task there) | to its assignee, **only if it has nothing running or queued** (else nothing is written: its E2 finds it) |
+| **E1** — a task becomes actionable: created or assigned under an approved scope, back from review to todo/doing, unblocked, budget raised, the scope of its root or a story above it approved (then one per assignee, its next actionable task there). A goal's budget raised is on the root, so it goes like an approved scope: one per assignee, its next actionable task in the root's subtree (#538) | to its assignee, **only if it has nothing running or queued** (else nothing is written: its E2 finds it) |
 | **E2** — an agent's message ends and leaves it with nothing queued | its next actionable task (priority, then age). Never after a recovery report |
 | **E3** — an authorised task goes to `review` with an agent reviewer | «revisá #N» to the reviewer, once per version, in the task's topic |
 | **E4** — the backend starts (every start: after a deploy, whether or not the kit paused the claims) | one per agent with something actionable and nothing queued; the key is the start |
 
 - **One internal wait** per continuation (`external_waits.kind = 'continuation'`, born `met`,
   `ref` = the task, `outcome_sha` = the event's key: `E1:v<version>`, `E3:v<version>`, `E2:m<message>`,
-  `E4:<start>`), written by ONE INSERT that re-checks §4f-bis's rule, the idle agent (nothing
+  `E4:<start>`; a budget raised, `E1:budget:e<task event>` — a raise does not move the version and the
+  task it unblocks usually had its E1 at that version already), written by ONE INSERT that re-checks §4f-bis's rule, the idle agent (nothing
   running or queued, no `uncertain` run unreviewed, no continuation still to deliver), the project's
   effective continuity (`off` writes nothing; `observe` writes it `suppressed` with «continuidad
   observando: se habría entregado a @x»; the stop, `stopped`) and the key. The delivery's `clientId`
@@ -1169,6 +1171,13 @@ An agent goes on by itself only with work already authorised, on an **event**, n
   until «Dar por vista»: else the task would stay «the next» and every event would write another held
   one. Past the daily cap, ONE held continuation per agent says so; no other is written while it is
   unseen.
+- **A continuation held for a loop ends the agent's chain**, even if it has another task ready: the
+  held one is what the next E2 would have been, and nothing else ends to write another. Decided so:
+  the cut is the protection; the person sees it in Retenidos, and the next event (a task of it
+  becoming actionable, a message of it ending, a start) picks the agent up again.
+- **Reviewing an interruption starts E2** («Dar por revisada» publishes the `uncertain` message again,
+  now reviewed): its agent, idle, gets its next actionable task. Expected — it is the person's explicit
+  act, and the unreviewed interruption was the only thing holding the agent.
 - **task-deps** follows the same rule and destination at delivery (inv-continuidad B4): not actionable ⇒
   `suppressed`, with why in its note — in the Automatización record («no se entregó: la tarea no está
   bajo un alcance aprobado…»); so **without an approved scope a dependency's notice is no longer
@@ -1628,7 +1637,7 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   `attachments: [{id, name, mime, size}]` (only for the person's posts: an agent chooses its own client
   ids); the runner downloads them with the session's credential to `/tmp/st-attach/<msgId>/<name>`
   before the prompt and lists the paths in the header (` · adjuntos: …`; one that failed is named with
-  `st shared get <id>`); slot 1's runner removes downloads older than 7 days when it starts. An agent reads a file attached to a message addressed to it, a direct one too.
+  `st shared get <id>`); slot 1's runner removes downloads older than 7 days when it starts, never a running message's. An agent reads a file attached to a message addressed to it, a direct one too.
 - **CSRF**: the person's upload is multipart — a "simple" cross-site request that would carry the cookie
   without a preflight — so it requires `X-ST-Upload: 1`, which forces one (CORS allows it only from
   `CORS_ORIGINS`).
@@ -1810,7 +1819,7 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
   has, so the log's `prompt` line carries the message's `created_at`: a log whose last one names another
   is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`. A log
   with a line that does not parse is `uncertain`: the line is never skipped.
-- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container (a runner that starts with its log past 16 MiB keeps one previous copy, `.1`); backend lines prefixed `[acp]`. Per-message event logs (`workspace/.st/acp/log/m-<id>.ndjson`) untouched for 30 days are removed by slot 1 at start, except a message still `running` in any slot (its log decides how an interruption is judged).
+- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container (a runner that starts with its log past 16 MiB keeps one previous copy, `.1`); backend lines prefixed `[acp]`. Per-message event logs (`workspace/.st/acp/log/m-<id>.ndjson`) untouched for 30 days are removed by slot 1 at start, except a message still `running` in any slot (its log decides how an interruption is judged). At the same start it removes the first-level entries of `/tmp/st-tmp` (where the protocol puts an agent's temporary files) with nothing modified for 7 days anywhere inside, except an open work's (its worktree is still in the checkout) and a running message's; nothing is followed (a symlink is removed as a link), a failure is only logged, and the log line says how many entries and bytes went (`acp-runtime/prune.mjs`, #539).
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.

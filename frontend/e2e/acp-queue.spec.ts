@@ -182,6 +182,7 @@ test.describe("cancelling", () => {
 			"Copiar texto",
 			"Copiar enlace",
 			"Guardar",
+			"Guardar como conocimiento…",
 		]);
 		await item(page, "Cancelar el mensaje").click();
 		const row = rs(page, "revisá los tokens", "dev");
@@ -305,6 +306,7 @@ test.describe("cancelling", () => {
 			"Copiar texto",
 			"Copiar enlace",
 			"Guardar",
+			"Guardar como conocimiento…",
 		]);
 		// One after «Editar», one before the message's own items (#147).
 		await expect(page.locator(".action-menu-sep")).toHaveCount(2);
@@ -341,6 +343,7 @@ test.describe("cancelling", () => {
 			"Copiar texto",
 			"Copiar enlace",
 			"Guardar",
+			"Guardar como conocimiento…",
 		]);
 		await item(page, "Cancelar el mensaje").click();
 		await expect(app.toast("Cancelado: no se vuelve a ejecutar")).toBeVisible();
