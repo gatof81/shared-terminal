@@ -4,6 +4,10 @@ Tarea #517 (historia #496, épica #489). Autor: @designer. Revisa: @architect. I
 
 Base: la especificación v2 del issue #1180 (comentario 7716463476: §1.6, §2.1, §3, §4, §5, §6 y §7.2) y la investigación `inv-ux.md` (#1181). Para cada pieza, este documento fija la ubicación, el componente, los textos exactos, los estados, cómo se ve en escritorio y en el teléfono, y qué datos tiene que dar el backend. Lo que no dice queda como lo resuelve hoy el componente que se reusa. Los IDs (`CMP-4`, `STA-14`…) son los de `DESIGN.md`.
 
+**Adenda 1 (2026-12-15, por cómo quedó el backend):** (1) el tope de continuaciones cuenta las últimas 24 h en ventana móvil, no el día de calendario (§4.3–§4.6); (2) la memoria del agente se lee del disco del servidor y funciona con la sesión detenida, así que ese estado no existe (§7); (3) una continuación retenida que la persona todavía no vio saca la tarea de la cola hasta «Dar por vista» y tiene su frase en «Ahora» (§4.3 b). Por la revisión de la implementación: el pie del formulario de conocimiento va al final del cuerpo, no fijo (§1.4).
+
+**Adenda 2 (2026-12-15, decisiones de @architect en #1221 y #1224):** (1) «Contexto que recibió…» muestra el bloque literal, tal como lo recibió el agente: sin secciones, sin «Conocimiento ofrecido» aparte y sin subtítulo propio, porque el texto ya dice por qué se envió (§5.2); (2) la pausa por deploy muestra «hasta HH:MM» y la línea de Resumen queda, porque el backend va a exponer `{until}` (§6.3, sin cambios); (3) la fila de tareas por aprobar con nombre y antigüedad sale de la etapa y queda en backlog (§6.2, §11).
+
 **Evidencia.** Hay dos medidas de render, tomadas con una sonda Playwright descartable que no se commitea, sobre el mock del e2e (Chromium, `desktop` a 1280×800 y `mobile` a 360×760; tamaño de texto normal y grande, es decir 100 % y 125 %): el cuarto acceso del rail (§1.1) y una cuarta pestaña en Ajustes del agente (§7.1). El resto sale de leer el código en `4e3c47e7`, y no lo vi renderizado porque las piezas todavía no existen. No probé WebKit, Safari ni un teléfono real.
 
 ---
@@ -211,7 +215,7 @@ Es un diálogo (CMP-4): una tarjeta de 40rem en el escritorio y una hoja a panta
 | Ámbito | dos radios de fila completa (como Automatización) | «Este proyecto: la leen los agentes de ‹proyecto›.» · «Global: lo leen los agentes de todos tus proyectos.» Por defecto, Este proyecto. Editar no cambia el ámbito, así que el control no se dibuja y se ve como texto. |
 | Fuente | `select` (Ninguna · Tarea · PR · Archivo del repo · URL) y el campo que corresponde debajo | Tarea: un número, validado en el lugar contra el tablero («No hay una tarea #99 en este proyecto.»). PR: un número. Archivo: una ruta relativa, en mono. URL: `https://…` («Tiene que empezar con https://.»). |
 
-- **Pie fijo** (`--fs-s`, `--c-muted`), como el paso 6 de CMP-23: «El conocimiento informa; no autoriza. Para permitirle algo a un agente, escribilo en sus instrucciones.» (4.5).
+- **Pie** (`--fs-s`, `--c-muted`), como el paso 6 de CMP-23: «El conocimiento informa; no autoriza. Para permitirle algo a un agente, escribilo en sus instrucciones.» (4.5). Va **al final del cuerpo que hace scroll**, no fijo: fijos quedan solo los botones. Fijo se comía unos 90 px en el teléfono y escondía Ámbito y Fuente sin ninguna señal de que había más (revisión de #529).
 - **Botones:** «Cancelar» y «Guardar» (`.primary`). Mientras guarda, `aria-busy` y los campos deshabilitados (STA-13).
 - **Errores del servidor** (debajo del campo cuando el error es de un campo; si no, arriba de los botones con `role="alert"`). El texto escrito nunca se pierde (PRF-2):
   - un secreto en el texto (4.4): «Tiene el valor del secreto ‹NOMBRE›: sacalo antes de guardar.», sobre el campo Texto. El backend da el nombre y nunca el valor;
@@ -323,7 +327,7 @@ Ver el texto ▾
 | espera externa | «No sigue sola mientras espere ‹waitWhat›.» |
 | interrupción sin revisar | «No sigue sola hasta que revises la ejecución interrumpida.» |
 | responsable ocupado | «@dev la retoma cuando termine lo que tiene en curso.» |
-| continuación retenida | «Su continuación quedó retenida (‹motivo corto›) · Pendientes ›» |
+| continuación retenida sin ver | «No sigue sola hasta que des por vista su continuación retenida (‹motivo corto›) · Pendientes ›». ‹motivo corto›: «sin avances», «tope de 24 h» o «sin presupuesto». Mientras la persona no la da por vista, la tarea sale de la cola; después vale la razón siguiente del orden. |
 | continuidad apagada | «Nadie está trabajando en ella. La continuidad está apagada en este proyecto: @dev la empieza cuando se lo pidan.» |
 | continuidad observando | «Nadie está trabajando en ella. La continuidad está observando: registra que se la habría pedido a @dev, sin pedírsela.» |
 | accionable y libre | «Shared Terminal está por pedírsela a @dev.» |
@@ -341,8 +345,8 @@ Continuidad
 ( ) Observando   Registra qué tarea le habría pedido seguir a cada agente. No pide nada.
 ( ) Activa       Cuando un agente queda libre y tiene una tarea lista, Shared Terminal le pide seguir con ella.
 Solo tareas bajo un alcance que aprobaste, nunca después de una ejecución interrumpida.
-Hasta 20 por agente y día; las que pasan el tope quedan en Pendientes.
-Hoy: @dev 12 de 20 · @qa 3 de 20
+Hasta 20 por agente en las últimas 24 h; las que pasan el tope quedan en Pendientes.
+Últimas 24 h: @dev 12 de 20 · @qa 3 de 20
 ```
 
 - **Por defecto, Apagada** (1.1). Activa no pide confirmación (como Automatización).
@@ -351,8 +355,8 @@ Hoy: @dev 12 de 20 · @qa 3 de 20
   - «Ahora no pide nada: la Automatización está apagada.»
   - «Ahora no pide nada: se detuvo todo en el servidor.»
 - **Las dos líneas fijas** (`pset-help`) toman el tope del backend (`ACP_MAX_CONTINUATIONS`). El número nunca se escribe a mano en el frontend.
-- **«Hoy»:** una línea por proyecto con los agentes que tuvieron alguna continuación hoy (día de calendario en la zona del navegador), en `--c-muted`. Un agente que llegó al tope dice «@dev 20 de 20 (tope)», también en `--c-muted`: lo que espera a la persona ya está en Pendientes. Sin continuaciones, la línea no se dibuja.
-- **Registro · últimos 30 días** (el mismo de hoy): suma filas de continuación con la forma «@dev · seguir con #22 · se cerró #21 · ‹resultado›», donde el resultado es «entregada», «se habría entregado (observando)» o «retenida: tope diario» / «retenida: sin avances» / «retenida: sin presupuesto».
+- **«Últimas 24 h»:** una línea por proyecto con los agentes que tuvieron alguna continuación en las últimas 24 h (ventana móvil, como cuenta el backend; no el día de calendario), en `--c-muted`, con espacio duro entre «24» y «h». Un agente que llegó al tope dice «@dev 20 de 20 (tope)», también en `--c-muted`: lo que espera a la persona ya está en Pendientes. Sin continuaciones, la línea no se dibuja.
+- **Registro · últimos 30 días** (el mismo de hoy): suma filas de continuación con la forma «@dev · seguir con #22 · se cerró #21 · ‹resultado›», donde el resultado es «entregada», «se habría entregado (observando)» o «retenida: tope de 24 h» / «retenida: sin avances» / «retenida: sin presupuesto». El resultado va en un chip debajo: «entregada» en `tone-ok`, «retenida» en `tone-warn` y «se habría entregado (observando)» en `tone-off`, el mismo punto hueco que una espera que «se habría entregado».
 - **Errores y guardado:** los de `modeErr` (CMP-16): sin optimismo y con el error debajo del `fieldset`.
 - **Teléfono:** las filas de radio son de 44 px o más y su texto se parte en dos líneas.
 
@@ -366,19 +370,19 @@ Hoy: @dev 12 de 20 · @qa 3 de 20
 | Motivo | Frase |
 |---|---|
 | `loop` (para una continuación) | «No se le pidió a @dev: 3 continuaciones de #22 sin avances.» |
-| `agent-daily-cap` | «No se le pidió a @dev: llegó al tope de 20 continuaciones de hoy.» |
+| `agent-daily-cap` | «No se le pidió a @dev: llegó al tope de 20 continuaciones en las últimas 24 h.» |
 | `task-budget` / `goal-budget` | los textos de hoy («No se le entregó a @dev: la tarea #22 no tiene presupuesto.») |
 | `work-inactive` y los demás `no-recipient` | los textos de hoy |
 
 - **Acciones:** «Tarea ›» (enlace) y «Dar por vista». Si es por presupuesto, «Ampliar presupuesto…», como hoy. No hay «Pedírselo igual» (P4).
 - **Ayuda debajo** (`acp-ib-help`):
   - bucle: «Mirá la tarea antes de pedirle que siga: tres veces no avanzó.»
-  - tope: «Mañana se vuelven a pedir solas. Si es urgente, escribile en la tarea.»
+  - tope: «Se vuelven a pedir solas cuando @dev quede debajo del tope. Si es urgente, escribile en la tarea.»
   - presupuesto: la de hoy, «Ampliarlo no reenvía este resultado; lo que se cumpla después sí llega.», cambiando «resultado» por «pedido» cuando se trata de una continuación.
 
-### 4.6 El tope diario
+### 4.6 El tope de continuaciones
 
-No tiene superficie propia. Se ve en tres lugares: la línea «Hoy» y la ayuda fija de Automatización (§4.4), la retenida en Pendientes (§4.5) y el motivo en «Ahora» (§4.3). No hay medidor (CMP-19 mide espacio, no esto) ni números en el rail.
+No tiene superficie propia. Se ve en tres lugares: la línea «Últimas 24 h» y la ayuda fija de Automatización (§4.4), la retenida en Pendientes (§4.5) y el motivo en «Ahora» (§4.3). No hay medidor (CMP-19 mide espacio, no esto) ni números en el rail.
 
 ---
 
@@ -400,28 +404,20 @@ No tiene superficie propia. Se ve en tres lugares: la línea «Hoy» y la ayuda 
 
   ```
   Contexto que recibió @dev
-  al reanudar la sesión · 14 dic 10:11
 
-  Estado (lo armó Shared Terminal)
-    …texto del bloque, Markdown en --fs-s…
-
-  Nota de @dev · sin verificar · del 13 dic
-    …texto…
-
-  Conocimiento ofrecido (3)
-    ● vigente  El deploy se verifica con «Este servidor»   k12 ›
-    ● vigente  Los e2e corren en la imagen de Playwright   k9 ›
-    Entrada purgada                                        k4
+    …el bloque tal como lo recibió el agente, con sus saltos de línea…
 
   Esto es lo que Shared Terminal le agregó al mensaje; el resto de su contexto es la conversación.
                                                           [ Copiar ]  [ Cerrar ]
   ```
 
-- **Subtítulo**, según el disparo: «al abrir la sesión», «al reanudar la sesión» o «después de compactar la conversación» (3, `[st-contexto]`).
-- **Cada bloque** es una sección con un título en mayúsculas espaciadas (TYP-6, fuera del rail). Uno vacío no se dibuja.
-- **Conocimiento ofrecido:** filas con el chip de estado **actual** y el título, con un enlace al detalle que cierra el diálogo. Una entrada purgada dice «Entrada purgada», sin enlace.
+- **Sin subtítulo propio:** el texto ya dice por qué se envió («al abrir la sesión», «al reanudar la sesión», «después de compactar la conversación») y trae los títulos del conocimiento ofrecido.
+- **El bloque, literal:** no se interpreta como Markdown ni se parte en secciones; un `##` se ve como texto, porque así lo recibió el agente. Va en la tipografía de lectura (no en mono chica): `--fs-base`, `--lh-read`, `--c-text-2`, con los saltos conservados (`white-space: pre-wrap`) y cortando las líneas largas (`overflow-wrap: anywhere`), sin scroll horizontal.
+- **Botones:** a la derecha, separados con el `gap` de las acciones de CMP-4. A 360 px y 125 % la línea de ayuda queda visible arriba de los botones; el bloque es lo que hace scroll.
 - **Copiar:** copia el bloque tal como lo recibió el agente y avisa «Contexto copiado.».
-- **Datos:** por mensaje, `context = {trigger: "open"|"resume"|"compact", at, state, note: {author, at, text}|null, knowledge: [{id, title}]}`. El estado actual de cada entrada se lee a demanda al abrir el diálogo.
+- **Error:** el error único con «Reintentar»; un 404 `no-context` es definitivo y no ofrece reintento.
+- **25.07** se cumple con el texto del bloque (los títulos del conocimiento ofrecido) más la fila «Ofrecida» del detalle de la entrada («4 veces · la última…», §1.3).
+- **Datos:** por mensaje, `contextSent` (presencia) y `GET /messages/:id/context` → `{text}` a demanda, ya redactado.
 
 ---
 
@@ -436,16 +432,8 @@ No tiene superficie propia. Se ve en tres lugares: la línea «Hoy» y la ayuda 
 
 ### 6.2 La aprobación pendiente en Pendientes (7.2 iii)
 
-- Ya existe: una tarea en revisión sin revisor cuenta como «espera tu aprobación» y Pendientes tiene la fila «N tareas esperan tu aprobación · Abrir tablero ›».
-- **Cambio:** la fila nombra las tareas (hasta 3; después, «y N más») con su antigüedad, porque en 5.5 el problema fue un pedido que venció sin que nadie lo viera:
+Fuera de la Etapa 6 (decisión de @architect en #1224): la fila sigue como hoy, «N tareas esperan tu aprobación · Abrir tablero ›». Nombrar las tareas con su antigüedad queda en backlog (§11).
 
-  ```
-  ⊞ 2 tareas esperan tu aprobación                                 Abrir tablero ›
-     #530 Deploy R43 · aprobar el release · desde ayer 18:30       Tarea ›
-     #528 Diseño de detalle 6G·1 · desde hace 2 h                  Tarea ›
-  ```
-
-  La antigüedad cuenta desde que la tarea entró en revisión (`listTime` y la fecha completa en `title`) y va en `--c-muted`. No se pone en rojo por el tiempo: el ámbar ya dice «te espera».
 - Para que la persona sepa qué aprueba, la tarea de un deploy lleva un título que lo dice y, en la descripción, lo que se va a hacer. Eso es instrucción para la skill `coordinar` y no tiene componente.
 
 ### 6.3 La pausa de claims como motivo de espera (7.3)
@@ -456,7 +444,7 @@ No tiene superficie propia. Se ve en tres lugares: la línea «Hoy» y la ayuda 
   - **STA-14:** el sufijo «2 en cola · pausa por deploy» (como «· sin señal»).
 - **Resumen**, en la línea del servidor: «Pausa por deploy hasta 10:42: no empieza nada nuevo; lo que corre termina.», en `--c-muted`. No hay franja: no afecta a la vista entera (STA-12).
 - **Al vencer o al volver el backend** (que arranca sin la pausa), el motivo desaparece con el próximo frame.
-- **Datos:** el estado de la pausa (`{until}` o `null`) en `/agents`, en sus frames y en el estado del servidor de Resumen.
+- **Datos:** el estado de la pausa (`{until}` o `null`) en `/agents`, en sus frames y en el estado del servidor de Resumen. Lo expone el backend (decisión de #1224); hasta entonces, la fila dice «en cola — en pausa por un deploy», sin hora, y no hay línea en Resumen.
 
 ---
 
@@ -536,7 +524,7 @@ Va en el PR de documentación que acompaña a la implementación (DESIGN §17), 
 9. **CMP-20:** el grupo Conocimiento y el orden Temas · Tareas · Conocimiento · Mensajes · Archivos.
 10. **CMP-5 (el ⋯ de un mensaje):** «Guardar como conocimiento…» y «Contexto que recibió…».
 11. **DEC nueva, continuidad visible:** un arranque automático se dice en la voz del sistema, no es novedad ni va a Pendientes; solo lo retenido sube de escalón. La continuidad es una fila de Automatización.
-12. **Pendientes:** «Resultados retenidos» pasa a «Retenidos»; la fila de tareas por aprobar las nombra con su antigüedad.
+12. **Pendientes:** «Resultados retenidos» pasa a «Retenidos».
 
 ---
 
@@ -548,11 +536,11 @@ Va en el PR de documentación que acompaña a la implementación (DESIGN §17), 
 | Detalle | Lo anterior más `text` (redactado o `externalText`), `source {kind, ref, label, url?, gone?}`, `linkedTasks`, `offered {count, last: {agent, taskId, at}}`, `offeredAutomatically` + su motivo, `version` e historial (`[{at, actor, kind, detail}]`). |
 | Escrituras | Crear (devuelve `similar[]` si hay parecidas, con `id`, `title`, `state`, `author`, `verifiedBy`, `updatedAt` y un fragmento), editar (`version`, 409 `stale`), verificar, reemplazar (con origen y destino), invalidar (`reason?`) y purgar. Errores con código: `secret` (+ nombre), `too-large`, `stale`, `not-found` y `archived`. Regla P2 en la edición. |
 | Búsqueda | Grupo `knowledge` en `/search`, con los campos de la fila, el proyecto, el fragmento y los rangos. Parámetro para incluir reemplazadas e invalidadas. |
-| Mensaje | `contextSent` (presencia) y su contenido a demanda (§5.2). En los mensajes del sistema que son continuaciones: `{kind: "continuation", event, reasonCode, ref, actor?, taskId, version?, destination: "work"|"task-topic"}`. |
+| Mensaje | `contextSent` (presencia) y su contenido a demanda como texto, `{text}` (§5.2). En los mensajes del sistema que son continuaciones: `{kind: "continuation", event, reasonCode, ref, actor?, taskId, version?, destination: "work"|"task-topic"}`. |
 | Agentes | `readyTasks` por agente; el estado de la pausa de claims. |
 | Tarea | `continuation.reason` + `detail` (la misma función que la entrega), `startedBy` en la actividad, `note` y su historial, y eventos de continuación en `task_events`. |
 | Automatización | Modo `continuation`, el modo efectivo y por qué, el tope, el uso de hoy por agente y las filas de continuación en el registro. |
-| Pendientes | Las esperas de tipo `continuation` retenidas (`loop`, `agent-daily-cap` y las de siempre); las tareas por aprobar con `id`, `title` y desde cuándo están en revisión. |
+| Pendientes | Las esperas de tipo `continuation` retenidas (`loop`, `agent-daily-cap` y las de siempre). |
 | Memoria | Una lectura dentro del contenedor del agente (§7.2). |
 
 ## 10. Cómo se valida (para @developer y @qa)
@@ -563,7 +551,21 @@ Va en el PR de documentación que acompaña a la implementación (DESIGN §17), 
   - 25.04 ★: una entrada de un agente no se ofrece sola; con P2, tampoco después de editarla.
   - 25.06 ★: la línea fija y el pie del formulario.
   - 22.x: la nota y su motivo.
-  - 25.07: «Ofrecida» y «Conocimiento ofrecido».
+  - 25.07: la fila «Ofrecida» en el detalle de la entrada y los títulos en el texto de «Contexto que recibió…».
 - **Capturas** antes y después en las pantallas tocadas. Hay que regenerar las líneas base de la imagen de Playwright, porque el rail cambia en todas las capturas que lo muestran.
+
+---
+
+## 11. Backlog (fuera de la Etapa 6)
+
+- **Tareas por aprobar con nombre y antigüedad en Pendientes** (antes §6.2). La fila nombraría las tareas (hasta 3; después, «y N más») con su antigüedad, porque en 5.5 el problema fue un pedido que venció sin que nadie lo viera:
+
+  ```
+  ⊞ 2 tareas esperan tu aprobación                                 Abrir tablero ›
+     #530 Deploy R43 · aprobar el release · desde ayer 18:30       Tarea ›
+     #528 Diseño de detalle 6G·1 · desde hace 2 h                  Tarea ›
+  ```
+
+  La antigüedad contaría desde que la tarea entró en revisión (`listTime`, con la fecha completa en `title`) y va en `--c-muted`, sin rojo por el tiempo. Necesita que Pendientes reciba, por tarea, `id`, `title` y desde cuándo está en revisión (hoy recibe `tasksAwaiting: [{projectId, count}]`).
 
 — `@designer` (Shared Terminal)
