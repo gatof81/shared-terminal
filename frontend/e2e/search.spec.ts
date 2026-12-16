@@ -105,7 +105,7 @@ test.describe("global search", () => {
 		await dialog(page)
 			.getByRole("button", { name: "Buscar también en el Archivo y los proyectos archivados" })
 			.click();
-		await expect(dialog(page).locator(".search-filters input[type=checkbox]")).toBeChecked();
+		await expect(dialog(page).getByLabel("Incluir el Archivo y los proyectos archivados")).toBeChecked();
 		expect(backend.searchQueries.at(-1)).toContain("archived=1");
 		await field(page).press("Escape");
 		await expect(field(page)).toHaveValue("");
@@ -323,7 +323,7 @@ test.describe("saved messages", () => {
 		const first = page.locator(`${THREAD} > .acp-post`).first();
 		await first.hover();
 		await first.getByRole("button", { name: "Acciones del mensaje" }).click();
-		await page.getByRole("menuitem", { name: "Guardar" }).click();
+		await page.getByRole("menuitem", { name: "Guardar", exact: true }).click();
 		await expect(first.getByRole("img", { name: "Guardado" })).toBeVisible();
 		expect(backend.savedMessages.size).toBe(1);
 

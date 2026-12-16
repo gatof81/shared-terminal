@@ -14,6 +14,7 @@
 // its queue in order. DOM is built with textContent only.
 
 import { AttachTray } from "./acpAttach.js";
+import { hasContextSent, openContextSent } from "./acpContextSent.js";
 import { type EditDialog, openEdit } from "./acpEdit.js";
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
 import {
@@ -101,7 +102,15 @@ import { copyText } from "./clipboard.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
+import {
+	type Continuation,
+	continuationHead,
+	continuationLine,
+	deliveredContinuation,
+} from "./continuationModel.js";
 import { fileIcon } from "./fileIcons.js";
+import { openKnowledgeForm } from "./knowledgeForm.js";
+import { messageSourceLine, titleFromText } from "./knowledgeModel.js";
 import {
 	firstLine,
 	matchTemplateGroups,
@@ -116,7 +125,7 @@ import {
 	templatesNow,
 } from "./messageTemplates.js";
 import { projectName } from "./projectDirectory.js";
-import { projectRouteHash } from "./router.js";
+import { navigateProject, projectRouteHash } from "./router.js";
 import { personBody } from "./sharedMedia.js";
 import { personParts, refFor, withRefs } from "./sharedRefs.js";
 import { icon } from "./taskIcons.js";
@@ -2139,6 +2148,8 @@ export class AcpThread {
 				return this.consultEl(it.message, it.key);
 			case "system": {
 				// The variant is chosen by the structured field, never by the text (5C B2).
+				const c = deliveredContinuation(it.message);
+				if (c) return this.continuationNoteEl(it.message, c);
 				const d = deliveredWait(it.message);
 				return d ? this.waitNoteEl(it.message, d) : this.noteEl(it.message);
 			}
@@ -2376,6 +2387,39 @@ export class AcpThread {
 			el("span", "acp-msg-time", time(m.created_at)),
 		);
 		art.append(line, this.collapsible(`b${m.id}`, "Ver el texto", agentText(m.body)));
+		if (!(m.state === "done" && m.result_text)) art.append(this.statusEl([m]));
+		return art;
+	}
+
+	/**
+	 * A continuation (6B, ux-detalle §4.1): Shared Terminal asked an agent to go on
+	 * with a task. The system's voice, like a delivered result: line 1 who and
+	 * what, line 2 why (only from `wait_json`'s codes, never the body) and «Tarea ›»;
+	 * the text the agent got, folded; the message's status row as always.
+	 */
+	private continuationNoteEl(m: AcpMessage, c: Continuation): HTMLElement {
+		const art = el("article", "acp-msg acp-system acp-topic-note acp-wait-note acp-cont-note");
+		nameArticle(art, "Shared Terminal", m.created_at);
+		art.dataset.state = m.state;
+		const head = el("div", "acp-note-line");
+		head.append(
+			el("span", undefined, continuationHead(c, m.to_id)),
+			el("span", "acp-msg-time", time(m.created_at)),
+		);
+		const why = el("div", "acp-note-line acp-cont-why");
+		const openTask = this.onOpenTask;
+		// Inline text, not flex items: «Tarea ›» follows the reason's last word.
+		// The separator ends the reason's text (a no-break space before it), so
+		// when «Tarea ›» does not fit it goes down alone, never a line starting with «·».
+		why.append(`${continuationLine(c)}${openTask ? "\u00a0· " : ""}`);
+		if (openTask) {
+			const b = el("button", "acp-link", "Tarea ›");
+			b.type = "button";
+			b.setAttribute("aria-label", `Abrir la tarea #${c.taskId}`);
+			b.addEventListener("click", () => openTask(c.taskId));
+			why.append(b);
+		}
+		art.append(head, why, this.collapsible(`b${m.id}`, "Ver el texto", agentText(m.body)));
 		if (!(m.state === "done" && m.result_text)) art.append(this.statusEl([m]));
 		return art;
 	}
@@ -2679,6 +2723,8 @@ export class AcpThread {
 		const group = cancel.length > 1;
 		const target = ms[0]!;
 		const isSaved = this.savedOf(ms);
+		// What its session was given on starting (§5.2): only where the backend kept it.
+		const ctxOf = ms.find(hasContextSent) ?? null;
 		// The message's text whole, folded or not (#406): its Markdown as it
 		// came — an answer's result; a post's body.
 		// A consult: its body and its answer, each whole.
@@ -2692,6 +2738,8 @@ export class AcpThread {
 						]
 					: [{ id: "copy", label: "Copiar texto", text: target.body }]
 		).filter((x) => x.text);
+		const knowledge =
+			topic && it.kind !== "system" && it.kind !== "reply" ? this.knowledgeOf(it) : null;
 		const common = topic
 			? [
 					...texts.map((x, i) => ({
@@ -2700,11 +2748,16 @@ export class AcpThread {
 						sepBefore: i === 0 && cancel.length > 0,
 					})),
 					{ id: "link", label: "Copiar enlace", sepBefore: !texts.length && cancel.length > 0 },
+					...(ctxOf ? [{ id: "context", label: `Contexto que recibió @${ctxOf.to_id}…` }] : []),
 					{
 						id: "save",
 						label: isSaved ? "Quitar de guardados" : "Guardar",
 						enabled: !this.saving.has(target.id),
 					},
+					// Knowledge (#527, ux-detalle §2): a message with text of a project's
+					// topic — the person's, an agent's answer, a consult (its answer when
+					// it has one). Never a Shared Terminal note.
+					...(knowledge ? [{ id: "knowledge", label: "Guardar como conocimiento…" }] : []),
 				]
 			: [];
 		const pending = !cancel.length
@@ -2740,7 +2793,37 @@ export class AcpThread {
 				const copy = texts.find((x) => x.id === id);
 				if (copy) void this.copyBody(copy.text, btn);
 				else if (id === "link" && topic) void this.copyLink(topic, target.id, btn);
+				else if (id === "context" && ctxOf) openContextSent(ctxOf, btn);
 				else if (id === "save") void this.toggleSaved(target.id, !isSaved);
+				else if (id === "knowledge" && knowledge && topic)
+					openKnowledgeForm({
+						mode: {
+							kind: "message",
+							projectId: topic.projectId,
+							messageId: knowledge.id,
+							title: titleFromText(knowledge.text),
+							text: knowledge.text,
+							sourceLine: messageSourceLine(
+								knowledge.author,
+								this.conversation?.title ?? null,
+								knowledge.at,
+							),
+						},
+						opener: btn,
+						onSaved: (k) =>
+							showToastEx({
+								message: "Guardado en Conocimiento.",
+								action: {
+									label: "Ver ›",
+									run: () =>
+										navigateProject({
+											projectId: topic.projectId,
+											page: "knowledge",
+											knowledgeId: k.id,
+										}),
+								},
+							}),
+					});
 				else if (id === "edit") this.openEditor(ms, key);
 				else if (id === "all") void this.cancel(cancel, true);
 				else if (id === "consult") void this.cancelConsult(cancel[0]!);
@@ -2751,6 +2834,22 @@ export class AcpThread {
 					);
 			},
 		});
+	}
+
+	/**
+	 * What «Guardar como conocimiento…» takes from a timeline item: the text
+	 * the person reads there (a consult's answer, as «Copiar respuesta»), who
+	 * wrote it and when; null without text (a cancelled message).
+	 */
+	private knowledgeOf(
+		it: Exclude<TopicItem, { kind: "system" | "reply" }>,
+	): { id: number; text: string; author: string; at: string | null } | null {
+		const m = it.kind === "post" ? it.messages[0]! : it.message;
+		if (it.kind === "result" || (it.kind === "consult" && m.result_text))
+			return m.result_text
+				? { id: m.id, text: m.result_text, author: m.to_id, at: m.finished_at ?? m.created_at }
+				: null;
+		return m.body.trim() ? { id: m.id, text: m.body, author: m.from_id, at: m.created_at } : null;
 	}
 
 	private async copyBody(text: string, origin: HTMLElement): Promise<void> {

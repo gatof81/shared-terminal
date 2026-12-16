@@ -325,7 +325,10 @@ export class AcpWorks {
 	 * reply trigger's, or the unfinished notice) comes back INTO the work
 	 * (`from_context`), so closing before it lands would leave that answer
 	 * pending in a closed work — run in a worktree that may be gone, or
-	 * failed, i.e. lost (E5 #201).
+	 * failed, i.e. lost (E5 #201). Not a notice (`st send --notice`, #518): it
+	 * has no answer, and the only thing it can send back — its unfinished
+	 * notice — goes to the sender's topic once the work is no longer active
+	 * (AcpAgents.noticeUnfinished).
 	 */
 	private async busy(w: WorkRow): Promise<number[]> {
 		const r = await dbQuery<{ id: number }>(
@@ -333,7 +336,7 @@ export class AcpWorks {
 			 WHERE m.owner_user_id = ?1 AND a.agent_id = ?2 AND m.context = ?3 AND m.state IN ('pending', 'running')
 			 UNION
 			 SELECT m.id FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.from_id
-			 WHERE m.owner_user_id = ?1 AND a.agent_id = ?2 AND m.from_context = ?3 AND m.kind = 'request' AND m.state IN ('pending', 'running')
+			 WHERE m.owner_user_id = ?1 AND a.agent_id = ?2 AND m.from_context = ?3 AND m.kind = 'request' AND m.notice = 0 AND m.state IN ('pending', 'running')
 			 ORDER BY 1`,
 			[w.owner_user_id, w.agent_id, w.id],
 		);
@@ -353,7 +356,7 @@ export class AcpWorks {
 				AND NOT EXISTS (SELECT 1 FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id
 					WHERE m.owner_user_id = ?1 AND a.agent_id = ?3 AND m.context = ?2 AND m.state IN ('pending', 'running'))
 				AND NOT EXISTS (SELECT 1 FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.from_id
-					WHERE m.owner_user_id = ?1 AND a.agent_id = ?3 AND m.from_context = ?2 AND m.kind = 'request' AND m.state IN ('pending', 'running'))
+					WHERE m.owner_user_id = ?1 AND a.agent_id = ?3 AND m.from_context = ?2 AND m.kind = 'request' AND m.notice = 0 AND m.state IN ('pending', 'running'))
 			 RETURNING *`,
 			[w.owner_user_id, w.id, w.agent_id],
 		);

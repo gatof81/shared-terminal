@@ -24,6 +24,8 @@ import type {
 	TaskStatus,
 	TaskType,
 } from "./api.js";
+import { continuationOf, continuationWhy, startedByText } from "./continuationModel.js";
+import { libraryDate } from "./format.js";
 import { cardWaitText, waitWhat } from "./waitModel.js";
 
 export const STATUS: Record<TaskStatus, string> = {
@@ -554,7 +556,9 @@ function lineText(a: TaskActivity, ctx: LineContext): string {
 		case "running": {
 			const topic = a.conversationId ? ctx.titleOf(a.conversationId) : null;
 			const since = when(a.since, ctx.now);
-			return `@${a.agent} trabajando${topic ? ` en «${topic}»` : ""}${since ? ` desde ${since}` : ""}`;
+			// Started by a continuation (§4.3 a): «· siguió solo: se cerró #21».
+			const by = startedByText(a.startedBy);
+			return `@${a.agent} trabajando${topic ? ` en «${topic}»` : ""}${since ? ` desde ${since}` : ""}${by ? ` · ${by}` : ""}`;
 		}
 		case "queued":
 			return ctx.waitOf(a);
@@ -866,6 +870,25 @@ export function eventText(
 			return said(`${v("desarchivó", "desarchivaste")} ${what}`);
 		case "scope-approved":
 			return said(`${v("registró", "registraste")} la aprobación del alcance`);
+		case "continuation": {
+			// 6B (ux-detalle §4.1): from the event's codes, in the third person.
+			// The event is on its task: the id only satisfies the reader (it is not said).
+			const c = continuationOf({ ...d, taskId: 1 });
+			const to = typeof d.agent === "string" ? `@${d.agent}` : "el agente";
+			const observing = d.delivery === "suppressed";
+			const verb = observing ? "le habría pedido" : "le pidió";
+			if (c?.event === "E3")
+				return {
+					who: null,
+					text: `Shared Terminal ${verb} a ${to} revisar${c.version !== null ? ` la versión ${c.version}` : ""}${observing ? " (observando)" : ""}`,
+				};
+			return {
+				who: null,
+				text: `Shared Terminal ${verb} a ${to} seguir${c ? `: ${continuationWhy(c)}` : ""}${observing ? " (observando)" : ""}`,
+			};
+		}
+		case "note":
+			return { who: at(e.actor), text: "dejó una nota" };
 		case "budget-exhausted":
 			return {
 				who: null,
@@ -957,4 +980,31 @@ export function topicGoal(b: Board, conversationId: string): AcpTask | null {
 /** The direct children of `id`, as far as they are read. */
 export function childrenOf(b: Board, id: number): AcpTask[] {
 	return [...b.tasks.values()].filter((t) => t.parentId === id).sort(byPlace);
+}
+
+// ── The agent's note (#526, ux-detalle §5.1) ────────────────────────────
+
+type TaskNote = NonNullable<AcpTask["note"]>;
+
+/** «Nota de @dev», or «(responsable anterior)» when someone else has the task now. */
+export function noteTitle(note: Pick<TaskNote, "by">, assignee: string | null): string {
+	if (!note.by) return "Nota del agente";
+	return `Nota de @${note.by}${assignee !== null && note.by !== assignee ? " (responsable anterior)" : ""}`;
+}
+
+/** «sin verificar · 14 dic 10:12»: a model wrote it, the state above rules. */
+export function noteWhen(at: string | null): string {
+	const d = at ? libraryDate(at) : "";
+	return d ? `sin verificar · ${d}` : "sin verificar";
+}
+
+/** The notes before the one in force, newest first, from the task's history (`note` events). */
+export function earlierNotes(
+	events: readonly TaskEvent[],
+	current: Pick<TaskNote, "at"> | null,
+): Array<{ by: string; at: string; text: string }> {
+	return events
+		.filter((e) => e.kind === "note" && typeof e.data?.note === "string" && e.at !== current?.at)
+		.map((e) => ({ by: e.actor, at: e.at, text: e.data?.note as string }))
+		.sort((a, b) => (a.at < b.at ? 1 : -1));
 }

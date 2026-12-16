@@ -45,6 +45,8 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
 
 - An adapter upgrade is a new directory, not an image rebuild. Each agent keeps the runtime it was
   created with; `GET /api/acp/runtimes` lists the installed ones and the new-session form offers them.
+  Before offering a new version, check that its compaction still shows as §10 says (the
+  `[st-contexto]` re-send depends on it).
 - A backend upgrade replaces `st/`; a running runner restarts into the new version as soon as it is idle.
 - The session image still ships the Claude Code CLI, used for the Terminal (and for logging in from
   it). Nothing in Shared Terminal checks its version.
@@ -95,6 +97,18 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   but a regular file, `409 unavailable` when the state directory is missing or not itself,
   `409 session-not-running`, `413 too-large`, `503 outcome-unknown` (re-read before deciding).
   Saving never touches a running message: it takes effect from the next message of each topic.
+- `GET /api/acp/agents/:name/memory` (owner only, #525): the agent's **native memory, read only** —
+  Claude Code's `~/.claude/projects/*/memory/*.md` (`~/.claude` = `workspace/.st/claude-state`; one
+  memory per agent, common to its slots and works). Read on the HOST bind mount with `workspaceFiles`'
+  opener (containment, realpath, `O_NOFOLLOW`, the `/proc/self/fd` proof; symlinks never followed), so
+  it reads a stopped session too and never execs; `.st` is skipped from the Files denylist for this one
+  internal tree. → `{dir, readAt, truncated, files: [{path, file, size, mtime, frontmatter: {name,
+  description, type}, text, flaggedLines, unreadable}]}`: the body without its frontmatter, through the
+  project's redaction; `flaggedLines` = the indexes of the lines that speak of authorisations or
+  permissions (ux-detalle §7.2's roots, case-insensitive: `autoriz`, `permis`, `permit`, `aprob`,
+  `\bgo\b`, `sin preguntar|pedir|confirm`, `authori`, `allow`, `approv`, `bypass`); `unreadable`:
+  `too-large` (> 1 MiB) or `not-text` (not UTF-8). Order: flagged files, `MEMORY.md`, the rest by
+  path. Nothing writes there (spec v2 §4.5: permissions live in the instructions).
 - **Skills from the UI (#938, `acp/agentSkills.ts` + `acp/skillsScript.ts`, owner only, inside the
   agent's container as `developer`)**:
   - `GET /api/acp/agents/:name/skills` → `{skills: [{name, origin: shared|own|project, source?,
@@ -364,7 +378,9 @@ isolation.
 what its siblings run is in the backend, and reaches it two ways, both read-only:
 
 - **The prompt's header** (`acp-runtime/header.mjs`, from the claim's answer): the message's task,
-  `· tarea #T «título»` (`task: {id, title} | null`), and the agent's other messages running at that
+  `· tarea #T «título»` (`task: {id, title, status, since} | null`) — warned, never refused, when it is
+  already in review or done: `(ojo: #T está en review desde …; mirá si este pedido sigue vigente)`,
+  `since` from its last status event or `done_at` (#516) —, and the agent's other messages running at that
   moment, `· también corren: #N tarea #T en el trabajo W (desde 22:25 UTC); #M en la conversación «X» …`
   (`alsoRunning: [{id, taskId, work, conversation: {id, title} | null, since}]`, at most
   `max_concurrency − 1`). One read by `idx_agent_messages_running` with the topics' titles by primary
@@ -374,6 +390,26 @@ what its siblings run is in the backend, and reaches it two ways, both read-only
   (id, title and the PRs linked to it), work and branch, and since when; the queue with why each one
   waits; the requests it waits an answer for, its open questions and its external waits. Built from
   `GET /agents`, `GET /works` and the board — no slots, and an agent of another project stays a name.
+  Under each running message, its task's note (§4c), marked unverified.
+
+**`[st-contexto]` (v53, spec v2 §3).** What the backend knows of the message's task and work, given to
+the session as one more block of the prompt (like `[st-protocolo]`) — when the runner opens it (new or
+resume), and on the first prompt after the runner saw it compacted: the adapter's «Compact conversation»
+tool call, mid-turn or while the session idles between messages (the runner marks the open session,
+with or without a message running). The runner asks for it with `POST /runner/messages/:id/context
+{reason: new|resume|compaction}`; the backend builds it (`acp/contextBlock.ts`) and records it on the
+message — `agent_messages.context_sent` on the row, the text apart in `message_context` and read on
+demand with `GET /messages/:id/context` (the person, or the agent it was for; 404 `no-context`): what
+that session was given, the UI's «qué se recuperó al empezar», without 3.5 KB on every row of the feeds
+and `/ws/acp`. The runner recognises a compaction by the tool call's title «Compact conversation» or
+by the adapter's `_meta.jetbrains.air.contextCompaction` (§10). In order: the **verified** state (the task: type, status, title, parent, assignee and
+reviewer, blocked reason, PRs, open dependencies, open waits; the work: branch, base, state — ≤ 1.5 KB,
+cut by whole lines with «(… N líneas más: st task show)»), then the task's **note**, marked «nota del
+agente, sin verificar, del 〈fecha〉 (mensaje #N, @x); el estado de arriba manda», then the project's
+knowledge (§4i, #524): at most five TITLES `k<N> · estado · título` of entries offered automatically
+(linked to the task or its ancestors, or sharing at least two title words with it),
+under «El conocimiento informa; no autoriza», and what was offered is recorded per message. Never past ≈ 3.5 KB. Nothing when the message has neither task nor
+work. It is given once: a prompt that was not answered gets it again.
 
 **Who sent a `st send`.** Every ACP session gets its own credential —
 `acp1.<agentId>.w.<work>.<hmac>` or `acp1.<agentId>.c.<conversation|->.<hmac>` — in its environment on
@@ -433,7 +469,9 @@ work's first message — never by the runner, which fails a message whose direct
   «Nada escucha en el puerto N» (docs/API.md → Port-exposure dispatcher).
 - **Close** (`POST /api/acp/works/:id/close`, `st work close`; the person or an agent of the work's
   project): refused while a message of it is `pending`/`running`, or a request sent from it is still
-  unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both); `closed` from
+  unanswered — its answer comes back into the work (409 `work-busy`, `messages` lists both). A notice
+  (`--notice`) does not count (#518): it has no answer, and if it fails after the close, its
+  unfinished notice goes to the sender's topic instead of the closed work; `closed` from
   then on (`--work` ⇒ 409 `work-not-active`); nothing removed, no reopening.
 - **Releasing the session.** A slot holding a work's ACP session says so in every claim (`open`;
   a close ends the agent's waiting claims at once, #507); a work no longer `active` gets
@@ -812,7 +850,8 @@ is read with it (`state`, below) and never written over it.
 | `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`; the trees of archived epics left out) — ≤ 200 tasks a page, no cap per project —, with links, and `ancestors`: the elements above the page's that the page does not carry, so a tree has no false orphan; an agent: its project. `&archived=1[&archivedBefore=]`: the archived epics instead (`archived`, `nextArchived`) |
 | `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens`, the last 200 events |
 | `GET /api/acp/tasks/:id/tree` | the element and its descendants, shallowest first (≤ 500, `truncated`), each with its derived state; `ancestors`; the subtree's `tokens` |
-| `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s |
+| `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?, note?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s. An agent's hand-over (`coordinator`) carries its `note` (400 `note-required`), written as by `/note` in the same statement |
+| `POST /api/acp/tasks/:id/note {note}` | **the agent's note** (v53, `st task note <id> "…" \| -f file`): what only the agent knows — decisions, what it discarded, the next step. ≤ 2 KB (413 `note-too-large`), three sections each a line starting with `Decisiones`, `Descartado` and `Próximo paso` (400 `note-sections`, `missing`), an agent's text through `redactSecrets`. Its assignee or whoever controls it, or the person. It replaces the one before and bumps no version (a note is no state change); its history is `task_events` kind `note` with the whole text (trigger `trg_task_note`). The task's view carries it as `note: {text, at, by, messageId} \| null`; `st task show` and `st status` print it marked unverified |
 | `POST /api/acp/tasks/:id/parent {version, parentId \| null}` | move it (*Hierarchy*); answers `{task, moved: {requests, from, to}}` |
 | `POST /api/acp/tasks/:id/archive {version, archived}` | an epic root `done` out of (or back into) the default view; the person or its coordinator (409 `not-archivable`) |
 | `POST /api/acp/tasks/:id/links {version, kind, ref}` | `work` (a work of the project), `pr` (number or https URL — a link, not an approval), `dep` (an element of the project this one is blocked by; never itself, never a cycle, never one of its own ancestors — 409 `dep-cycle`, `reason: "ancestor"` for the last; on a descendant it is allowed), `relates` (symmetric: one row, read from both ends), `duplicates`, `external` (a wait the system cannot see); the same link again changes nothing |
@@ -920,6 +959,20 @@ requests in no task — but counts every request under the root, task requests i
 that spent its rounds inside tasks has none left outside them. That check is a read before the
 INSERT, not in it. Depth (`ACP_MAX_DEPTH`) applies to both. Creating tasks spends nothing; replies
 and the person's messages count nothing.
+
+**One task, one work at a time per agent (#516, spec v2 §2.2).** An agent's request of task T to work W
+is refused — 409 `task-running-elsewhere` (`task`, `messageId`, `work`, `state`, `since`, and a
+`message`: «la tarea #T ya corre / está en cola en el trabajo X (mensaje #M, desde …); mandalo ahí o
+usá una tarea hija») — while the same recipient has T `pending` or `running` in **another** work.
+Checked in the INSERT (by `idx_agent_messages_task_active`), so two concurrent sends to two works
+cannot both land; nothing is written or spent. Outside the rule: the person and Shared Terminal
+(deliveries, recovery reports), replies, sends to the main checkout (conversations), other recipients
+(the reviewer), and the same work (a correction). There is no override: intended parallel work goes in
+child tasks, one per work. A work is not linked to the task by sending (§4c links stay manual).
+Simulated on @developer's 2918 messages (2026-11-19 → 12-14): 21 refusals, one in 5.5 (#6531, the #373
+duplicate); the other 20 were the deliberate parallel of the UX releases (12-02 → 12-06), today child
+tasks. PROTOCOL and the `coordinar` skill ask for one task per request (a request covering several is
+tagged with their story, or split).
 
 ### Derived state (the board's reading contract, #794 third comment)
 
@@ -1037,6 +1090,106 @@ Owner only (an agent's credential gets 403). Design: #141 `search.md`; contract 
   project's archive too), and nothing re-pins. Changes go out as `{type: "conversation"}`.
 - **A link to a message** opens the topic with `feed?around=<id>`: the message and up to 50 on each side,
   plus `page: {older, newer}`; `feed?after=<id>` reads forward from there.
+
+## 4f-bis. Continuity: protections and reading (6B, #520, v54)
+
+Nothing is delivered yet (that is #521): this is the rule and its reading.
+
+- **Mode per project** (`projects.continuation`, v54): `off` (the default) | `observe` | `active`,
+  changed only by the person with `PATCH /projects/:pid/automation {continuation}` (400
+  `bad-continuation`). `GET /projects/:pid/automation` answers `continuation: {mode, effective,
+  limitedBy, dailyCap, today: [{agent, used}]}`: the effective mode is the lowest of `continuation`,
+  `automation` and the server-wide stop (`limitedBy`: `automation-off` | `automation-observe` |
+  `stopped` | null); `dailyCap` = `ACP_MAX_CONTINUATIONS` (20); `today` counts each agent's
+  continuations DELIVERED in the last 24 h (`windowHours: 24`, a moving window, not the calendar day;
+  one recorded while observing is not one used).
+- **«Actionable for @x»** — ONE query (`acp/continuation.ts`, `ACTIONABLE_SQL`), read by everything
+  that needs it, so the interface never says something the backend does not do. A task or bug is
+  actionable when, in this order (the first that fails is the reason): it is `todo`/`doing`
+  (`not-open`); an ancestor — the root, or a story above it — has a `scope-approved` event
+  (`no-scope`, `detail` = the root; a root itself never is); its assignee is an agent of its project
+  (`no-assignee`); not blocked (`blocked`); no open `dep` (`dependency`, `detail` = the dep); budget
+  left in it and in its root (`budget`); no open question on a message of it (`question`), no open
+  external wait of it (`external-wait`), no `uncertain` run of it unreviewed (`interrupted`), no
+  message of it pending or running (`in-progress`). An epic or a story is never actionable
+  (`container`): it is coordinated, not carried out. Every test goes by key or by an index of the task
+  (its at most three ancestors by key, `idx_task_events_task`, the links' primary key,
+  `idx_agent_messages_task_active` / `_unreviewed`, `idx_external_waits_open_task`); its candidates
+  by `idx_tasks_assignee_open` (v54).
+- **`scope-approved` on a story** (`POST /tasks/:id/scope-approved`, the same body): a root or a
+  story (anything else: 400 `not-approvable`); an agent declares it as the root's coordinator or, on a
+  story, as its assignee or whoever controls it. A story's approval authorises its subtree only.
+- **`readyTasks`** per agent on `GET /agents`: how many actionable tasks it has (a number, not the
+  tasks), WITHOUT the project's mode
+  (adenda 1: it informs most when continuity is off). The `agents` frame is the signal to read again.
+- **`claimPause`** per agent on `GET /agents` (#526 §6.1): `{until}` while a deploy's claim pause holds
+  (server-wide, the same on every agent), else `null` — so Equipo says «hasta HH:MM». Never `by`: who
+  ordered it is `/admin/stats`' business.
+- **The reason on a task** (`continuation: {reason, detail}` in a task's view, only for a task or bug in
+  `todo`/`doing`): the rule's reason, else `assignee-busy` (its agent has something running or
+  queued), else the project's effective mode: `off`, `observe`, or `ready` (it is next).
+- **`GET /tasks/next[?agent=]`** — `st task next` (read only): the agent's next actionable task
+  (priority high → low, then the oldest) `{id, title, priority, version}` or null, how many are
+  `ready`, and its project's `continuation` (mode, effective, limitedBy). An agent asks for itself; the
+  person names one (400 `agent-required` otherwise).
+
+### Continuations (6B, #521, v56)
+
+An agent goes on by itself only with work already authorised, on an **event**, never on a clock
+(`acp/continuationEngine.ts`, listening to the in-process task and message events):
+
+| Event | Delivery |
+|---|---|
+| **E1** — a task becomes actionable: created or assigned under an approved scope, back from review to todo/doing, unblocked, budget raised, the scope of its root or a story above it approved (then one per assignee, its next actionable task there). A goal's budget raised is on the root, so it goes like an approved scope: one per assignee, its next actionable task in the root's subtree (#538) | to its assignee, **only if it has nothing running or queued** (else nothing is written: its E2 finds it) |
+| **E2** — an agent's message ends and leaves it with nothing queued | its next actionable task (priority, then age). Never after a recovery report |
+| **E3** — an authorised task goes to `review` with an agent reviewer | «revisá #N» to the reviewer, once per version, in the task's topic |
+| **E4** — the backend starts (every start: after a deploy, whether or not the kit paused the claims) | one per agent with something actionable and nothing queued; the key is the start |
+
+- **One internal wait** per continuation (`external_waits.kind = 'continuation'`, born `met`,
+  `ref` = the task, `outcome_sha` = the event's key: `E1:v<version>`, `E3:v<version>`, `E2:m<message>`,
+  `E4:<start>`; a budget raised, `E1:budget:e<task event>` — a raise does not move the version and the
+  task it unblocks usually had its E1 at that version already), written by ONE INSERT that re-checks §4f-bis's rule, the idle agent (nothing
+  running or queued, no `uncertain` run unreviewed, no continuation still to deliver), the project's
+  effective continuity (`off` writes nothing; `observe` writes it `suppressed` with «continuidad
+  observando: se habría entregado a @x»; the stop, `stopped`) and the key. The delivery's `clientId`
+  comes from the key, so a repeated event never sends twice. The task's history gets a `continuation`
+  event (v56 trigger), which is no progress event.
+- **Delivered by the waits' delivery pass** (one pass at a time), checked again at that moment: the
+  rule (E3: still in review), the agent still idle, the continuity still `active`; then held
+  (Pendientes) at the agent's daily cap (`agent-daily-cap`, `ACP_MAX_CONTINUATIONS` delivered in 24 h)
+  or after three continuations of the task with no progress event (status, link, block, approval,
+  reopening) between them (`loop`); budget spent since: `task-budget`/`goal-budget`; its work closed:
+  `no-recipient`/`work-inactive`. Otherwise `suppressed` with why («ya no corresponde: …»).
+- **Destination** (adenda 2): the agent's active work linked by hand to the task (the newest); else the
+  active work of the task's last message to that agent; else the task's topic (`context` NULL), with
+  the text that says to make a work, link it and go on there. E3 always goes to the task's topic.
+- **The message** is `system`'s, short: the board's state, not a new order of the person; which task
+  and why now; `st task show` / `st task next`. `wait_json` = `{id, kind: "continuation", event,
+  reasonCode, ref, actor, taskId, version, destination}` — the UI builds its note from it, never
+  from the text.
+- **A held continuation the person has not seen** takes its task out of «actionable» (reason `held`)
+  until «Dar por vista»: else the task would stay «the next» and every event would write another held
+  one. Past the daily cap, ONE held continuation per agent says so; no other is written while it is
+  unseen.
+- **A continuation held for a loop ends the agent's chain**, even if it has another task ready: the
+  held one is what the next E2 would have been, and nothing else ends to write another. Decided so:
+  the cut is the protection; the person sees it in Retenidos, and the next event (a task of it
+  becoming actionable, a message of it ending, a start) picks the agent up again.
+- **Reviewing an interruption starts E2** («Dar por revisada» publishes the `uncertain` message again,
+  now reviewed): its agent, idle, gets its next actionable task. Expected — it is the person's explicit
+  act, and the unreviewed interruption was the only thing holding the agent.
+- **task-deps** follows the same rule and destination at delivery (inv-continuidad B4): not actionable ⇒
+  `suppressed`, with why in its note — in the Automatización record («no se entregó: la tarea no está
+  bajo un alcance aprobado…»); so **without an approved scope a dependency's notice is no longer
+  delivered**. Actionable ⇒ to the assignee's work for the task when there is one. It stays the
+  event of a dependency closed or removed (E1 does not repeat it).
+- **Known limit:** an approved scope cannot be withdrawn (the event stays in the history); what stops
+  continuity is the project's mode, the automation mode or the server-wide stop, or blocking the task.
+- **An agent dispatching itself** (`POST /messages` to itself, adenda 2 §1.5): only with `--work` = a
+  work of its own, active, AND `--task` = a task it is the assignee of, under an approved scope (§4f-bis's
+  authorisation alone, without the queue's conditions). Always a notice (its reply would wake the
+  sending session for nothing); it counts against the task's budget and the depth like any request.
+  Anything else stays 400 `self`.
 
 ## 4g. Message templates (#938, v42)
 
@@ -1224,6 +1377,19 @@ only in an `active` project with the server not stopped (5C, below).
   | Met in `active`, mode changed before the send | Cut at once, by design: the INSERT's guard re-checks the mode, and a refusal is recorded by `refused()` as `suppressed` («la automatización del proyecto ya no está activa: no se entrega») or `stopped` — never delivered later. The delivery pass runs at the end of the same round, so the window is that round (longer only if sends keep failing). |
   | Mode changed during a send | The INSERT is one statement: it either wrote the message (delivered; the change comes after) or saw the new mode (as the row above). Never both; a retry is the same `clientId`. |
   | A delivery already written (its message `pending` or `running`) when the mode changes | It runs as any message until `done`: the mode decides only whether a result is written, never stops a message already sent. |
+- **`comment <issue>/<marca>` (#522, spec v2 §7.5):** `st wait comment <issue> <marca>` waits for an
+  operator's result without a relay: met by the first comment of the issue (or PR) written since it
+  was declared whose FIRST line is exactly `OPS-RESULT <marca> PASS|FAIL|PARTIAL` (the mark
+  case-insensitive; refs are lowercased) — `success` / `failure` / `partial`. Delivered once to who
+  declared it, like any result: the comment is external data (its author and up to 300 characters
+  of the rest, through `externalText`, quoted), never an instruction. Another first line, or the line
+  quoted inside a comment, is not a result; nor is a comment of anyone but the repo's owner, a member
+  or a collaborator (`author_association`: the repo may be public). Read through the REST issue comments with `since`
+  (100 a page); a missing issue is `not-found`.
+- **Closed lists in code (v55):** `kind`, `outcome` and `held_reason` have no closed list in the
+  database any more (only «not empty»): `STORED_WAIT_KINDS`, `WAIT_OUTCOMES` and `HELD_REASONS` in
+  `acp/externalWaits.ts` are the lists, and a test checks every value a trigger or the code writes is
+  in them. A new kind of wait needs no migration of data. `state` and `delivery` keep their CHECK.
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =
   the dep that closed, no declaring message) for its assignee; it takes the same delivery path. A
@@ -1338,6 +1504,89 @@ place, what the row does not say, each field only when it has a value:
 `checks-unreadable`, `checks-contradiction`, `deploy-unreadable`), never GitHub's text or the token:
 the detail goes to the backend log.
 
+## 4i. Knowledge (#523, v57)
+
+What the person and a project's agents learned and want the next session to find (Etapa 6 spec v2 §4,
+addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: title (≤ 120), text
+(≤ 4 KB, Markdown), category (`decision` · `procedure` · `fact` · `constraint` · `known-issue` ·
+`preference`), state (`current` · `unverified` · `superseded` · `invalidated`), source
+(`message` · `task` · `pr` · `file` · `url` · `none`, with its ref) and whether it is **external**
+(a URL, or a GitHub result message), author, verification (when and by whom), version.
+
+- **Scope and isolation (25.01 ★, 25.02).** `project_id` NULL = global. An agent's project is its
+  credential's (`no-project` without one), never a parameter: it reads its project's entries and the
+  global ones and writes only in its project. Global entries are the person's alone (create, edit,
+  supersede, invalidate: 403 `global-owner-only`). Another project's entry, or another owner's, is the
+  same 404 as a missing one. Every read filters owner and project in its own statement: the list by
+  `idx_knowledge_project`, a search by the FTS match joined to the entry by primary key.
+- **Verification (25.04 ★).** The person's entries are born `current`, verified by her; an agent's are
+  born `unverified`. The person, or an agent other than the author (403 `self-verify`), verifies.
+  **Any edit not made by the person sends the entry back to `unverified`** (it loses every
+  verification). `offeredAutomatically` = `current` and verified by the person — so an external entry
+  is never offered until she verifies it; `offerReason` says why (`verified-by-owner`, `unverified`,
+  `verified-by-agent`, `superseded`, `invalidated`).
+- **Content (25.05).** A secret's value in the title, text, source or reason is refused, whoever
+  writes: 422 `contains-secret` with the secret's `secret` name, never its value. An agent writes at
+  most `ACP_KNOWLEDGE_DAILY` (30) times per UTC day (429 `daily-cap`); the person has no cap. Every
+  write after creation names the version it read (409 `stale` with the entry as it is now). Text over
+  4 KB: 413 `too-large`. An archived project's knowledge is read, never written (409 `archived`).
+- **Similar entries (spec 5).** Creating looks for live entries in reach whose title shares at least
+  half of its words with the new one (FTS on the title, then the overlap; `titleOverlap`): if any,
+  409 `similar` with up to five (`id`, `ref`, `title`, `state`, `author`, `verifiedBy`, `updatedAt`,
+  `excerpt`) and nothing is written. The writer chooses: `supersedes: <id>` (+ its `version`), which
+  writes the new entry and marks the old one `superseded` in the same statement, or `distinct: true`.
+- **History (append-only).** `knowledge_events`, written only by triggers in the writing statement
+  (`created`, `edited`, `verified`, `superseded`, `invalidated`, each with what changed); an UPDATE is
+  refused, a DELETE only once its entry is gone. **Purge (25.08):** `DELETE /knowledge/:id`, the person
+  only, removes the entry and its history and leaves one `purged` event with no text. A backup taken
+  before keeps it, as with topics.
+- **Search index.** `knowledge_fts` (FTS5, external content, `unicode61 remove_diacritics 2`) over
+  title and text, kept by triggers like `agent_messages_fts`; `knowledgeSearchIndexOk` (dbSnapshot.ts)
+  and `db:migrate-check` check it (FTS5 `integrity-check`, rank 1). The backup manifest counts the
+  tables like any other (25.03).
+- **Linked tasks.** An entry is linked to the task of its source (`source.kind = task`), and only to
+  that one: `linkedTasks` and what #524 offers with a task read it by `idx_knowledge_task`. There is no
+  link table (spec v2 §5 reviewed in #1202): an entry about several tasks names the story above them.
+- **Offered with a task (#524, 25.07).** `[st-contexto]` (§3b) carries up to five titles of entries
+  offered automatically, of the agent's project (its credential's) or global: first those whose source
+  is the message's task or one of its ancestors (`idx_knowledge_task`, always), then entries whose TITLE
+  shares at least two significant words with the task's title (whole words, no prefixes, by FTS on the
+  title; `OFFER_MIN_SHARED`) — one shared word is noise. Never a text, never an unverified, agent-verified, invalidated or superseded one.
+  `knowledge_offers` (in v57) keeps what was offered with each message (ids only: a purged entry stays
+  counted); the detail says `offered {count, last: {agent, taskId, at}}`.
+- **Search (#524).** `/search` has a `knowledge` group (Topics · Tasks · Knowledge · Messages · Files):
+  the person's live entries of live projects and the global ones, a chosen project's plus the global
+  ones, by the FTS match joined by primary key; each item is the list view plus `projectName`, the
+  title with its ranges and, when the words are only in the text, a `snippet`. `archived=1` adds an
+  archived project's, `knowledgeAll=1` the superseded and invalidated.
+- **`st know`** (#524): `search "texto" [--all]`, `show k<N>`, `add "título" --category <c> -f file
+  [--source kind:ref] [--external] [--distinct]`, `verify k<N>`, `supersede k<N> "título" …`,
+  `invalidate k<N> [--reason "…"]` — the version is read before each write. `st task done` of a bug
+  or a story reminds to register what was learned with the task as its source. PROTOCOL and
+  `coordinar` say: search before repeating an investigation, register what was verified, point to
+  what is already in the repo; it informs, never authorises.
+- **The source, resolved (#527, detail only).** `show()` reads each kind once by primary key,
+  filtered by owner and by the entry's project, never in the list. A task: `label` «#22 ‹title›». A
+  message: `label` «Mensaje de @x en «‹topic›»» (or «Mensaje tuyo»; from `system`, «Aviso de Shared Terminal»), `at` and `conversationId` — never
+  its text; deleted, or not the caller's (an agent: only a message to or from it), it is `gone` with no
+  label, the same answer either way. A PR or a file: `url` on the project's repo (`/pull/N`,
+  `/blob/HEAD/<path>` with each segment escaped); without a repo, or for a global entry, `url` null and
+  the reference as text. A URL: `url` as stored (https by the write's check); its domain is the UI's.
+  Titles are cut at 60 like the prompt's header. The list view's `supersededBy` is `{id, ref, title}`
+  (a LEFT JOIN by primary key with the owner; `title` null once purged), in frames too; a 409
+  `similar` candidate carries its `version` for `supersedes`.
+- **Frames.** `/ws/acp` `{type: "knowledge", knowledge}` (the list view) on every write, and
+  `{type: "knowledge", purged: {id, projectId}}` on a purge.
+
+| Route | |
+| --- | --- |
+| `GET /api/acp/knowledge?projectId=&q=&scope=project\|global&author=&category=&state=&before=` | a page of 50, newest change first: `entries` (list view; with `q`, the title's match ranges), `total`, `filtered`, `authors`, `next`. The person names a project (its entries and the global ones) or none (global only); `state` = `live` (default: current and unverified) · `current` · `unverified` · `stale30` (live, unverified for 30 days or more) · `superseded` · `invalidated` · `all` |
+| `GET /api/acp/knowledge/:id` (`k12` or `12`) | the list view plus `text`, `source {kind, ref, label, url, gone, at, conversationId}` (below), `linkedTasks`, `invalidReason`, `offerReason`, `offered`, `history` |
+| `POST /api/acp/knowledge {title, text, category, source?, external?, distinct?, supersedes? + version}` | 201; the person adds `projectId` or `scope: "global"`; 409 `similar` |
+| `PATCH /api/acp/knowledge/:id {version, title?, text?, category?, source?}` | an edit (live entries only: 409 `not-live`) |
+| `POST /api/acp/knowledge/:id/verify {version}` / `…/invalidate {version, reason?}` | verify; invalidate (reason ≤ 300) |
+| `DELETE /api/acp/knowledge/:id` | the person's purge; 204 |
+
 ## 4e. Shared files (#894 R-C, v35)
 
 What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
@@ -1388,7 +1637,7 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   `attachments: [{id, name, mime, size}]` (only for the person's posts: an agent chooses its own client
   ids); the runner downloads them with the session's credential to `/tmp/st-attach/<msgId>/<name>`
   before the prompt and lists the paths in the header (` · adjuntos: …`; one that failed is named with
-  `st shared get <id>`); slot 1's runner removes downloads older than 7 days when it starts. An agent reads a file attached to a message addressed to it, a direct one too.
+  `st shared get <id>`); slot 1's runner removes downloads older than 7 days when it starts, never a running message's. An agent reads a file attached to a message addressed to it, a direct one too.
 - **CSRF**: the person's upload is multipart — a "simple" cross-site request that would carry the cookie
   without a preflight — so it requires `X-ST-Upload: 1`, which forces one (CORS allows it only from
   `CORS_ORIGINS`).
@@ -1453,8 +1702,9 @@ st agents                  st send @name "text"       st send @name -f file.md
 st status                  (what each session of yours and of your project runs, §3b)
 st list                    st get <id>                st send @name --task <id> "text"
 st cancel <id>             (a request of its own that still waits, §3a)
-st task goal|new|list|show|move|assign|prio|block|unblock|link|done|handoff …   (§4c)
+st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff …   (§4c)
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
+st know search|show|add|verify|supersede|invalidate …                            (§4i)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
 ```
 
@@ -1569,7 +1819,7 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
   has, so the log's `prompt` line carries the message's `created_at`: a log whose last one names another
   is another message's — nothing of it is applied, and it is kept as `m-<id>.other-<time>.ndjson`. A log
   with a line that does not parse is `uncertain`: the line is never skipped.
-- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container (a runner that starts with its log past 16 MiB keeps one previous copy, `.1`); backend lines prefixed `[acp]`. Per-message event logs (`workspace/.st/acp/log/m-<id>.ndjson`) untouched for 30 days are removed by slot 1 at start, except a message still `running` in any slot (its log decides how an interruption is judged).
+- **Logs:** `/tmp/st-acp-runner.log` (slot 1) and `/tmp/st-acp-runner-<k>.log` (slot k) in the container (a runner that starts with its log past 16 MiB keeps one previous copy, `.1`); backend lines prefixed `[acp]`. Per-message event logs (`workspace/.st/acp/log/m-<id>.ndjson`) untouched for 30 days are removed by slot 1 at start, except a message still `running` in any slot (its log decides how an interruption is judged). At the same start it removes the first-level entries of `/tmp/st-tmp` (where the protocol puts an agent's temporary files) with nothing modified for 7 days anywhere inside, except an open work's (its worktree is still in the checkout) and a running message's; nothing is followed (a symlink is removed as a link), a failure is only logged, and the log line says how many entries and bytes went (`acp-runtime/prune.mjs`, #539).
 - **Backup & restore** include the whole database and the
   workspace (with the runner state). Restored sessions come back stopped; on their next start the
   runner settles whatever was `running`.
@@ -1601,6 +1851,9 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
 - The runner sets `bypassPermissions`: the container is the sandbox, the workspace is not protected
   from the agent ([SECURITY.md](./SECURITY.md#acp-agents)).
 - A process kept with `st keep` is not tracked once its session closes (it dies with the adapter).
+- The re-send of `[st-contexto]` after a compaction (§3b) depends on the adapter saying so: the tool
+  call titled «Compact conversation» or `_meta.jetbrains.air.contextCompaction` (claude-agent-acp
+  0.108.0). An adapter upgrade checks that one of the two still arrives.
 - Activity and the "needs login" state are in backend memory; after a backend restart a runner
   waiting for login reports it again within about a minute.
 - A runner that is alive but stuck is not restarted automatically.

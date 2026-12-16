@@ -41,7 +41,15 @@
 
 import { dbQuery, TASK_RANK_SQL } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
-import { closingWaits, ExternalWaits, waitView } from "./externalWaits.js";
+import type { ContextFacts } from "./contextBlock.js";
+import {
+	actionability,
+	type ContinuationMode,
+	effectiveContinuation,
+	type NotActionable,
+	nextFor,
+} from "./continuation.js";
+import { automationStop, closingWaits, ExternalWaits, waitView } from "./externalWaits.js";
 import { sumTokens } from "./metrics.js";
 import { redactorFor } from "./projectSecrets.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
@@ -119,6 +127,12 @@ export interface TaskRow {
 	resolution: Resolution | null;
 	duplicate_of: number | null;
 	archived_at: string | null;
+	/** The agent's note (v53, `st task note`): what only it knows — unverified. */
+	agent_note?: string | null;
+	agent_note_at?: string | null;
+	agent_note_by?: string | null;
+	/** The message that was running when it was written. */
+	agent_note_message?: number | null;
 }
 
 const rootOf = (t: TaskRow) => t.root_id ?? t.id;
@@ -164,6 +178,13 @@ export interface Activity {
 	messageId?: number;
 	questionId?: number;
 	workId?: string;
+	/**
+	 * `running` / `queued` (#526, ux-detalle §4.3 a): who started this run — a
+	 * continuation (its structured codes, never its text) or whoever asked.
+	 */
+	startedBy?:
+		| { kind: "continuation"; event: string | null; reasonCode: string | null; ref: string | null }
+		| { kind: "request"; from: string };
 	/** `externalWait`: what the task waits for outside (externalWaits.ts) and what was last seen. */
 	wait?: {
 		id: number;
@@ -211,6 +232,45 @@ export interface Derived {
 	budget: { used: number; limit: number; exhausted: boolean } | null;
 	/** Only on an element with children. */
 	progress?: Progress;
+	/**
+	 * #520 (ux-detalle §4.3 b): why nobody goes on with it by itself — only on a
+	 * task or bug in todo/doing. `reason`: acp/continuation.ts's NotActionable,
+	 * else `assignee-busy` (its agent runs or has something queued), else the
+	 * project's effective continuity: `off`, `observe` or `ready` (it is next).
+	 */
+	continuation?: TaskContinuation;
+}
+
+/**
+ * `held` also says which held continuation and why (#526, «Ahora»: «… su
+ * continuación retenida (‹motivo corto›) · Pendientes ›»).
+ */
+export interface TaskContinuation {
+	reason: ContinuationReason;
+	detail: number | null;
+	heldReason?: string | null;
+	waitId?: number;
+}
+
+export type ContinuationReason = NotActionable | "assignee-busy" | "off" | "observe" | "ready";
+
+/** Who started a run (#526): a continuation's codes from its `wait_json`, else whoever asked. */
+function startedByOf(m: { from_id: string; wait_json: string | null }): Activity["startedBy"] {
+	if (m.from_id === "system" && m.wait_json) {
+		try {
+			const w = JSON.parse(m.wait_json) as Record<string, unknown>;
+			if (w.kind === "continuation") {
+				const s = (v: unknown) => (typeof v === "string" ? v : null);
+				return {
+					kind: "continuation",
+					event: s(w.event),
+					reasonCode: s(w.reasonCode),
+					ref: s(w.ref),
+				};
+			}
+		} catch {}
+	}
+	return { kind: "request", from: m.from_id };
 }
 
 export function taskView(t: TaskRow, links?: LinkRow[], derived?: Derived) {
@@ -243,6 +303,14 @@ export function taskView(t: TaskRow, links?: LinkRow[], derived?: Derived) {
 		resolution: t.resolution,
 		duplicateOf: t.duplicate_of,
 		archivedAt: t.archived_at,
+		note: t.agent_note
+			? {
+					text: t.agent_note,
+					at: t.agent_note_at ?? null,
+					by: t.agent_note_by ?? null,
+					messageId: t.agent_note_message ?? null,
+				}
+			: null,
 		...(derived ?? {}),
 		...(links
 			? {
@@ -310,6 +378,29 @@ async function agentText(
 	for (const k of ["title", "description", "blockedReason"])
 		if (typeof out[k] === "string") out[k] = redact(out[k] as string);
 	return out;
+}
+
+// ── The agent's note (v53, Etapa 6 spec v2 §3) ───────────────────────────
+/** A note is at most this long, in bytes (what the [st-contexto] block can carry). */
+export const NOTE_MAX_BYTES = 2048;
+/** Its three fixed sections, each a line that starts with its name. */
+export const NOTE_SECTIONS = ["Decisiones", "Descartado", "Próximo paso"] as const;
+const sectionRe = (name: string) => new RegExp(`(^|\\n)[\\s#*_-]*${name}\\b`, "iu");
+
+/**
+ * A note as written: required, ≤ NOTE_MAX_BYTES, with the three sections, and
+ * an agent's text through `redactSecrets` (ACP_AGENTS §4d) before it is stored.
+ */
+async function noteText(ownerUserId: string, actor: TaskActor, v: unknown): Promise<string> {
+	if (typeof v !== "string" || !v.trim())
+		throw new TaskError(400, "note-required", { sections: NOTE_SECTIONS });
+	const text = v.trim();
+	const bytes = Buffer.byteLength(text, "utf8");
+	if (bytes > NOTE_MAX_BYTES)
+		throw new TaskError(413, "note-too-large", { maxBytes: NOTE_MAX_BYTES, bytes });
+	const missing = NOTE_SECTIONS.filter((name) => !sectionRe(name).test(text));
+	if (missing.length) throw new TaskError(400, "note-sections", { missing });
+	return actor.kind === "agent" ? (await redactorFor(ownerUserId))(text) : text;
 }
 
 const actorName = (a: TaskActor) => (a.kind === "owner" ? "owner" : a.agent.name);
@@ -380,6 +471,48 @@ export class AcpTasks {
 			ownerUserId,
 		]);
 		return r.results[0] ?? null;
+	}
+
+	/**
+	 * What the [st-contexto] block says of a task (acp/contextBlock.ts): the
+	 * row, its parent, PRs, open dependencies and open waits — by primary key
+	 * and by the task's own links.
+	 */
+	async contextFacts(ownerUserId: string, taskId: number): Promise<ContextFacts["task"]> {
+		const t = await this.row(ownerUserId, taskId);
+		if (!t) return null;
+		const [parent, links, waits] = await Promise.all([
+			t.parent_id === null ? null : this.row(ownerUserId, t.parent_id),
+			this.linksOf(ownerUserId, [t.id]),
+			new ExternalWaits(this.acp).openOfTasks(ownerUserId, [t.id]),
+		]);
+		const depIds = links.filter((l) => l.kind === "dep").map((l) => Number(l.ref));
+		// One read by primary key per dependency (a task has few): a list read
+		// lets the planner pick a range of the owner's tasks or a scan.
+		const deps = (await Promise.all(depIds.map((d) => this.row(ownerUserId, d)))).flatMap((d) =>
+			d && d.status !== "done" ? [{ id: d.id, title: d.title, status: d.status }] : [],
+		);
+		return {
+			id: t.id,
+			type: t.type,
+			status: t.status,
+			title: t.title,
+			assignee: t.assignee,
+			reviewer: t.reviewer,
+			blockedReason: t.blocked_reason,
+			parent: parent ? { id: parent.id, type: parent.type, title: parent.title } : null,
+			prs: links.filter((l) => l.kind === "pr").map((l) => l.ref),
+			openDeps: deps,
+			waits: waits.map((w) => ({ id: w.id, kind: w.kind, ref: w.ref })),
+			note: t.agent_note
+				? {
+						text: t.agent_note,
+						at: t.agent_note_at ?? null,
+						by: t.agent_note_by ?? null,
+						messageId: t.agent_note_message ?? null,
+					}
+				: null,
+		};
 	}
 
 	/** The task if the caller may see it: the person's, or one of the calling agent's project. */
@@ -1023,6 +1156,35 @@ export class AcpTasks {
 	 * `status: "done"` takes a `resolution` (done / wontdo / duplicate, with
 	 * `duplicateOf`); `type` changes the type (`checkType`).
 	 */
+	/**
+	 * The agent's note on a task (`st task note`): it replaces the one before;
+	 * the history is `task_events` (trigger `trg_task_note`). Its assignee or
+	 * whoever controls it, or the person. No version: a note is no state change.
+	 */
+	async note(ownerUserId: string, actor: TaskActor, id: unknown, body: unknown): Promise<TaskRow> {
+		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+		const t = await this.mustSee(ownerUserId, actor, id);
+		if (actor.kind === "agent") {
+			const me = actor.agent.name;
+			if (me !== t.assignee && !(await this.controlsTask(t, me)))
+				throw new TaskError(403, "not-allowed", { field: "note", need: "assignee-or-coordinator" });
+		}
+		const text = await noteText(ownerUserId, actor, b.note);
+		const messageId =
+			actor.kind === "agent"
+				? ((await this.acp.runningIn(actor.agent, actor.key))?.id ?? null)
+				: null;
+		const r = await dbQuery<TaskRow>(
+			`UPDATE tasks SET agent_note = ?, agent_note_at = ${NOW}, agent_note_by = ?, agent_note_message = ?
+			 WHERE id = ? AND owner_user_id = ? RETURNING *`,
+			[text, actorName(actor), messageId, t.id, ownerUserId],
+		);
+		const row = r.results[0];
+		if (!row) throw new TaskError(404, "task-not-found");
+		this.publish(row);
+		return row;
+	}
+
 	async update(
 		ownerUserId: string,
 		actor: TaskActor,
@@ -1079,6 +1241,14 @@ export class AcpTasks {
 			// Only the person may leave a goal without an agent coordinating it.
 			if (next === null && actor.kind !== "owner") throw new TaskError(400, "coordinator-required");
 			put("coordinator", next);
+			// An agent hands a root over with its note: what the next coordinator
+			// cannot read anywhere else (spec v2 §3). In the same statement.
+			if (actor.kind === "agent") {
+				put("agent_note", await noteText(ownerUserId, actor, b.note));
+				set.push(`agent_note_at = ${NOW}`);
+				put("agent_note_by", actor.agent.name);
+				put("agent_note_message", (await this.acp.runningIn(actor.agent, actor.key))?.id ?? null);
+			}
 		}
 		if (has("blockedReason")) {
 			need(isAssignee, "blockedReason", "assignee");
@@ -1618,7 +1788,10 @@ export class AcpTasks {
 		if (typeof version !== "number" || !Number.isSafeInteger(version))
 			throw new TaskError(400, "version-required");
 		const t = await this.mustSee(ownerUserId, actor, id);
-		if (t.parent_id !== null) throw new TaskError(400, "not-a-root", { rootId: t.parent_id });
+		// A root, or a story (#520: continuity is authorised by the root's scope or
+		// a story's above the task — the granularity 6B–6F are approved in).
+		if (t.parent_id !== null && t.type !== "story")
+			throw new TaskError(400, "not-approvable", { rootId: rootOf(t), type: t.type });
 		if (t.version !== version) throw await this.staleOrGone(ownerUserId, t.id);
 		if (b.messageId !== undefined && b.messageId !== null) {
 			if (b.questionId !== undefined && b.questionId !== null)
@@ -1639,8 +1812,7 @@ export class AcpTasks {
 			FROM agent_questions q LEFT JOIN agent_messages m ON m.id = q.message_id AND m.owner_user_id = q.owner_user_id`;
 		let q: Q | undefined;
 		if (actor.kind === "agent") {
-			if (actor.agent.name !== t.coordinator)
-				throw new TaskError(403, "not-coordinator", { coordinator: t.coordinator });
+			await this.mayDeclareScope(t, actor.agent.name);
 			let r: { results: Q[] };
 			if (qid === null) {
 				const cur = await this.acp.runningIn(actor.agent, actor.key);
@@ -1702,6 +1874,21 @@ export class AcpTasks {
 		};
 	}
 
+	/**
+	 * Who may record the person's approval as an agent: a root's coordinator; a
+	 * story's assignee, or whoever controls it (the root's coordinator, the
+	 * assignee of an epic above it).
+	 */
+	private async mayDeclareScope(t: TaskRow, me: string): Promise<void> {
+		if (t.parent_id === null) {
+			if (me !== t.coordinator)
+				throw new TaskError(403, "not-coordinator", { coordinator: t.coordinator });
+			return;
+		}
+		if (me !== t.assignee && !(await this.controlsTask(t, me)))
+			throw new TaskError(403, "not-coordinator", { assignee: t.assignee });
+	}
+
 	private async scopeApprovedByMessage(
 		ownerUserId: string,
 		actor: TaskActor,
@@ -1710,8 +1897,7 @@ export class AcpTasks {
 	) {
 		if (typeof messageId !== "number" || !Number.isSafeInteger(messageId))
 			throw new TaskError(400, "bad-message");
-		if (actor.kind === "agent" && actor.agent.name !== t.coordinator)
-			throw new TaskError(403, "not-coordinator", { coordinator: t.coordinator });
+		if (actor.kind === "agent") await this.mayDeclareScope(t, actor.agent.name);
 		const m = await this.acp.message(ownerUserId, messageId);
 		// A direct message or another project's is the same 404 as a missing one:
 		// an agent does not learn what exists outside its project.
@@ -1766,6 +1952,98 @@ export class AcpTasks {
 	 * open external waits (5B) and, on an element with children, its
 	 * `progress` (v45). Seven fixed statements whatever the number of rows; no N+1.
 	 */
+	/**
+	 * «Ahora»'s reason (#520) for the tasks and bugs in todo/doing among `rows`:
+	 * the rule first (acp/continuation.ts, the one the delivery uses), then
+	 * whether its agent is busy, then the project's effective continuity.
+	 */
+	private async continuationsOf(
+		ownerUserId: string,
+		rows: TaskRow[],
+	): Promise<Map<number, TaskContinuation>> {
+		const out = new Map<number, TaskContinuation>();
+		const open = rows.filter(
+			(t) =>
+				(t.type === "task" || t.type === "bug") && (t.status === "todo" || t.status === "doing"),
+		);
+		if (!open.length) return out;
+		const rule = await actionability(
+			ownerUserId,
+			open.map((t) => t.id),
+			this.acp.config,
+		);
+		const ready = [...rule.values()].filter((a) => a.reason === null);
+		const [busy, projects, stop] = await Promise.all([
+			ready.length
+				? dbQuery<{ to_id: string }>(
+						`SELECT DISTINCT to_id FROM agent_messages INDEXED BY idx_agent_messages_inbox
+						 WHERE owner_user_id = ? AND to_id IN (SELECT value FROM json_each(?)) AND state IN ('pending', 'running')`,
+						[ownerUserId, JSON.stringify([...new Set(ready.map((a) => a.assignee))])],
+					)
+				: Promise.resolve({ results: [] as { to_id: string }[] }),
+			ready.length
+				? dbQuery<{
+						project_id: string;
+						continuation: ContinuationMode;
+						automation: ContinuationMode;
+					}>(
+						"SELECT project_id, continuation, automation FROM projects WHERE owner_user_id = ? AND project_id IN (SELECT value FROM json_each(?))",
+						[ownerUserId, JSON.stringify([...new Set(ready.map((a) => a.projectId))])],
+					)
+				: Promise.resolve({
+						results: [] as {
+							project_id: string;
+							continuation: ContinuationMode;
+							automation: ContinuationMode;
+						}[],
+					}),
+			ready.length ? automationStop() : Promise.resolve(null),
+		]);
+		const busyAgents = new Set(busy.results.map((b) => b.to_id));
+		const modes = new Map(
+			projects.results.map((p) => [
+				p.project_id,
+				effectiveContinuation(p.continuation, p.automation, Boolean(stop?.stop.stopped)).effective,
+			]),
+		);
+		// The held ones' why (#526): by the index of what Pendientes holds unseen, few rows.
+		const heldIds = [...rule.values()].filter((a) => a.reason === "held").map((a) => a.taskId);
+		const held = new Map<number, { id: number; held_reason: string | null }>();
+		if (heldIds.length)
+			for (const h of (
+				await dbQuery<{ id: number; task_id: number; held_reason: string | null }>(
+					`SELECT id, task_id, held_reason FROM external_waits INDEXED BY idx_external_waits_held
+					 WHERE owner_user_id = ? AND delivery = 'held' AND reviewed_at IS NULL AND kind = 'continuation'
+						AND task_id IN (SELECT value FROM json_each(?))
+					 ORDER BY id DESC`,
+					[ownerUserId, JSON.stringify(heldIds)],
+				)
+			).results)
+				if (!held.has(h.task_id)) held.set(h.task_id, h);
+		for (const [id, a] of rule) {
+			const h = held.get(id);
+			if (a.reason === "held") {
+				out.set(id, {
+					reason: "held",
+					detail: null,
+					heldReason: h?.held_reason ?? null,
+					...(h ? { waitId: h.id } : {}),
+				});
+				continue;
+			}
+			const mode = modes.get(a.projectId) ?? "off";
+			const reason: ContinuationReason =
+				a.reason ??
+				(a.assignee && busyAgents.has(a.assignee)
+					? "assignee-busy"
+					: mode === "active"
+						? "ready"
+						: mode);
+			out.set(id, { reason, detail: a.detail });
+		}
+		return out;
+	}
+
 	private async derive(
 		ownerUserId: string,
 		rows: TaskRow[],
@@ -1783,6 +2061,8 @@ export class AcpTasks {
 			id: number;
 			task_id: number;
 			to_id: string;
+			from_id: string;
+			wait_json: string | null;
 			state: string;
 			conversation_id: string | null;
 			created_at: string;
@@ -1792,13 +2072,13 @@ export class AcpTasks {
 		const none = <T>() => Promise.resolve({ results: [] as T[] });
 		const [active, interrupted, questions, works, deps, progress, waits] = await Promise.all([
 			dbQuery<Msg>(
-				`SELECT id, task_id, to_id, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
+				`SELECT id, task_id, to_id, from_id, wait_json, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
 				 WHERE owner_user_id = ? AND task_id IN (SELECT value FROM json_each(?)) AND state IN ('pending', 'running')
 				 ORDER BY id`,
 				[ownerUserId, ids],
 			),
 			dbQuery<Msg>(
-				`SELECT id, task_id, to_id, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
+				`SELECT id, task_id, to_id, from_id, wait_json, state, conversation_id, created_at, started_at, finished_at FROM agent_messages
 				 WHERE owner_user_id = ? AND task_id IN (SELECT value FROM json_each(?)) AND state = 'uncertain' AND reviewed_at IS NULL
 				 ORDER BY id`,
 				[ownerUserId, ids],
@@ -1853,6 +2133,7 @@ export class AcpTasks {
 		const work = new Map(works.results.map((w) => [w.id, w]));
 		const dep = new Map(deps.results.map((d) => [d.id, d]));
 		const cfg = this.acp.config;
+		const continuations = await this.continuationsOf(ownerUserId, rows);
 		for (const t of rows) {
 			const of = <T extends { task_id: number }>(l: T[]) => l.filter((x) => x.task_id === t.id);
 			const activity: Activity[] = [
@@ -1862,6 +2143,7 @@ export class AcpTasks {
 					conversationId: m.conversation_id,
 					since: m.state === "running" ? m.started_at : m.created_at,
 					messageId: m.id,
+					startedBy: startedByOf(m),
 				})),
 				...of(interrupted.results).map((m) => ({
 					kind: "uncertain" as const,
@@ -1960,6 +2242,7 @@ export class AcpTasks {
 					t.parent_id === null
 						? { used: t.budget_used, limit: goalLimit, exhausted: t.budget_used >= goalLimit }
 						: null,
+				...(continuations.has(t.id) ? { continuation: continuations.get(t.id) } : {}),
 				...(progress.has(t.id)
 					? {
 							progress: {
@@ -2113,6 +2396,50 @@ export class AcpTasks {
 	 * with no reviewer: only the person can approve it). The `task` event of
 	 * /ws/acp carries the changed task, so a client keeps them without rereading.
 	 */
+	/**
+	 * GET /tasks/next[?agent=] — `st task next` (#520): read only. The agent's
+	 * next actionable task (acp/continuation.ts: priority, then age), how many
+	 * are ready, and the continuity mode of its project — the same rule the
+	 * delivery uses, so it never names a task that would not be delivered for
+	 * any reason but the mode. An agent asks for itself; the person names one.
+	 */
+	async next(ownerUserId: string, actor: TaskActor, q: { agent?: unknown }) {
+		const agent =
+			actor.kind === "agent"
+				? this.acp.current(actor.agent)
+				: typeof q.agent === "string"
+					? await this.acp.byName(ownerUserId, q.agent.replace(/^@/, ""))
+					: null;
+		if (!agent) throw new TaskError(actor.kind === "agent" ? 404 : 400, "agent-required");
+		const { next, ready } = await nextFor(ownerUserId, agent.name, this.acp.config);
+		let mode: ReturnType<typeof effectiveContinuation> | null = null;
+		if (agent.project_id) {
+			const p = await dbQuery<{ continuation: ContinuationMode; automation: ContinuationMode }>(
+				"SELECT continuation, automation FROM projects WHERE project_id = ? AND owner_user_id = ?",
+				[agent.project_id, ownerUserId],
+			);
+			const row = p.results[0];
+			if (row)
+				mode = effectiveContinuation(
+					row.continuation,
+					row.automation,
+					(await automationStop()).stop.stopped,
+				);
+		}
+		return {
+			agent: agent.name,
+			projectId: agent.project_id ?? null,
+			ready,
+			next: next && {
+				id: next.taskId,
+				title: next.title,
+				priority: next.priority,
+				version: next.version,
+			},
+			continuation: mode,
+		};
+	}
+
 	async summary(
 		ownerUserId: string,
 		actor: TaskActor,

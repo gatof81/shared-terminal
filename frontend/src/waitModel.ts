@@ -29,6 +29,12 @@ export function waitWhat(w: Pick<ExternalWait, "kind" | "ref">): string {
 			return `deploy de ${short(w.ref)}`;
 		case "task-deps":
 			return `que terminen las dependencias de #${w.ref}`;
+		case "continuation":
+			return `seguir con #${w.ref}`;
+		case "comment": {
+			const [issue, mark] = w.ref.split("/");
+			return `el resultado «${mark ?? ""}» del issue #${issue}`;
+		}
 		default:
 			return "algo externo";
 	}
@@ -131,8 +137,11 @@ export function waitState(w: ExternalWait, project: WaitProject | null, now: num
 		case "expired":
 			if (w.delivery === "held" || w.delivery === "stopped") return heldOrStopped(w);
 			if (w.kind === "deploy" && w.delivery === "delivered")
-				return { text: `venció sin resultado (24 h) · se le avisó a @${w.agent}`, tone: "off" };
-			return { text: "venció sin resultado (24 h)", tone: "off" };
+				return {
+					text: `venció sin resultado (24\u00a0h) · se le avisó a @${w.agent}`,
+					tone: "off",
+				};
+			return { text: "venció sin resultado (24\u00a0h)", tone: "off" };
 		default: {
 			const why = w.reason ? CANCELLED.get(w.reason)?.(w.agent ?? "") : undefined;
 			return { text: why ? `cancelada: ${why}` : "cancelada", tone: "off" };
@@ -340,6 +349,8 @@ export function heldReasonText(w: ExternalWait): string {
 			return "esta conversación ya usó su tope de pedidos entre agentes";
 		case "loop":
 			return `3 resultados fallidos seguidos para ${task}: el cuarto no se le entregó a ${who}`;
+		case "agent-daily-cap":
+			return `${who} llegó a su tope de continuaciones de las últimas 24\u00a0h`;
 		case "no-recipient":
 			switch (w.heldDetail) {
 				case "work-inactive":
@@ -362,8 +373,16 @@ export function heldReasonText(w: ExternalWait): string {
 	}
 }
 
-/** Pendientes' sentence for a held result or an expired deploy. */
-export function pendingText(w: ExternalWait): string {
+/** Pendientes' sentence for a held result, a held continuation or an expired deploy. */
+export function pendingText(w: ExternalWait, cap: number | null = null): string {
+	// A continuation that was not asked (#526, ux-detalle §4.5 and @designer's 24 h adenda).
+	if (w.kind === "continuation") {
+		const who = w.agent ? `@${w.agent}` : "el agente";
+		if (w.heldReason === "loop")
+			return `No se le pidió a ${who}: 3 continuaciones de #${w.ref} sin avances.`;
+		if (w.heldReason === "agent-daily-cap")
+			return `No se le pidió a ${who}: llegó al tope de ${cap !== null ? `${cap} ` : ""}continuaciones en las últimas 24\u00a0h.`;
+	}
 	if (w.kind === "deploy" && w.state === "expired") {
 		const res = w.result as { running?: unknown; environment?: unknown } | null;
 		const runs =
@@ -378,7 +397,7 @@ export function pendingText(w: ExternalWait): string {
 				: w.delivery === "held"
 					? ` No se le avisó: ${heldReasonText(w)}.`
 					: "";
-		return `El deploy de ${short(w.ref)} no llegó en 24 h: ${runs}.${told}`;
+		return `El deploy de ${short(w.ref)} no llegó en 24\u00a0h: ${runs}.${told}`;
 	}
 	// The row's bold line already says what and with what result: this one gives only the why.
 	return `${w.agent ? `No se le entregó a @${w.agent}` : "No se entregó"}: ${heldReasonText(w)}.`;
@@ -388,6 +407,9 @@ export function pendingText(w: ExternalWait): string {
 export function pendingAction(
 	w: ExternalWait,
 ): "budget-task" | "budget-goal" | "topic" | "task" | null {
+	// An expired deploy: the agent was told in its topic; that is where to follow it (§6.1).
+	if (w.kind === "deploy" && w.state === "expired")
+		return w.conversationId ? "topic" : w.taskId ? "task" : null;
 	if (w.heldReason === "task-budget" && w.taskId) return "budget-task";
 	if (w.heldReason === "goal-budget" && w.taskId) return "budget-goal";
 	if (w.heldReason === "chain-budget" || !w.taskId) return w.conversationId ? "topic" : null;

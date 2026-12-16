@@ -25,6 +25,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import {
 	closeSync,
 	existsSync,
+	lutimesSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -32,6 +33,7 @@ import {
 	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -100,6 +102,8 @@ function startRunner(
 			ACP_AGENT_CMD: path.join(tmp, "agent"),
 			AGENT_CWD: ws,
 			RUNNER_STATE: stateOf(name),
+			// /tmp/st-tmp and /tmp/st-attach of the test's own: slot 1 prunes them at start.
+			RUNNER_TMP: path.join(tmp, name, "tmp"),
 			PATH: `${path.join(RUNTIME, "bin")}:${process.env.PATH}`,
 			...extraEnv,
 		},
@@ -905,7 +909,8 @@ describe("runner: one of another build never runs a message", () => {
 		mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "runner.mjs");
 		// What the runner imports goes beside it, as the package installs it.
-		writeFileSync(path.join(dir, "header.mjs"), readFileSync(path.join(RUNTIME, "header.mjs")));
+		for (const f of ["header.mjs", "prune.mjs"])
+			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
 		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
 		// The claim of before: no contract.
 		const before = now.replace("\t\t\tcontract: CONTRACT,\n", "");
@@ -952,7 +957,7 @@ describe("runner: one of another build never runs a message", () => {
 
 // Last in the file: it closes the server, as index.ts does on SIGTERM.
 describe("runner: what it writes stays bounded (#311, #379)", () => {
-	it("its own log past 16 MiB keeps one copy; message logs untouched for 30 days go, never a running message's", async () => {
+	it("its own log past 16 MiB keeps one copy; message logs untouched for 30 days and /tmp entries for 7 go, never a running message's nor an open work's", async () => {
 		const dir = path.join(stateOf("rl"), "log");
 		mkdirSync(dir, { recursive: true });
 		const running = Number(
@@ -975,6 +980,31 @@ describe("runner: what it writes stays bounded (#311, #379)", () => {
 		const asideOld = file("m-900001.other-5.ndjson", old);
 		const recent = file("m-900002.ndjson");
 		const runningOld = file(`m-${running}.ndjson`, old);
+		// /tmp/st-tmp (#539): a week untouched goes, except an open work's (its
+		// worktree is in the checkout) and a running message's; nothing is followed.
+		const t = path.join(tmp, "rl", "tmp");
+		const outside = path.join(tmp, "rl", "outside");
+		mkdirSync(outside, { recursive: true });
+		writeFileSync(path.join(outside, "keep.txt"), "x");
+		mkdirSync(path.join(tmp, "rl", "workspace", ".st", "ctx", "w-open"), { recursive: true });
+		const entry = (root: string, n: string, link?: string) => {
+			const e = path.join(t, root, n);
+			mkdirSync(e, { recursive: true });
+			writeFileSync(path.join(e, "f"), "12345");
+			if (link) {
+				symlinkSync(link, path.join(e, "out"));
+				lutimesSync(path.join(e, "out"), old, old);
+			}
+			for (const f of [path.join(e, "f"), e]) utimesSync(f, old, old);
+			return e;
+		};
+		const tmpOld = entry("st-tmp", "900003", outside);
+		const tmpRecent = path.join(t, "st-tmp", "900004");
+		mkdirSync(tmpRecent);
+		const tmpWork = entry("st-tmp", "w-open");
+		const tmpRunning = entry("st-tmp", String(running));
+		const attachOld = entry("st-attach", "900003");
+		const attachRunning = entry("st-attach", String(running));
 		const own = path.join(tmp, "rl", "st-acp-runner.log");
 		writeFileSync(own, Buffer.alloc(17 * 1024 * 1024, 97));
 		const fd = openSync(own, "a");
@@ -990,15 +1020,101 @@ describe("runner: what it writes stays bounded (#311, #379)", () => {
 			});
 			expect(existsSync(recent)).toBe(true);
 			expect(existsSync(runningOld)).toBe(true);
+			await until(
+				"old tmp entries removed",
+				() => !existsSync(tmpOld) && !existsSync(attachOld),
+				20_000,
+			);
+			for (const kept of [tmpRecent, tmpWork, tmpRunning, attachRunning])
+				expect(existsSync(kept), kept).toBe(true);
+			expect(readFileSync(path.join(outside, "keep.txt"), "utf8")).toBe("x");
 			expect(statSync(`${own}.1`).size).toBe(17 * 1024 * 1024);
 			expect(statSync(own).size).toBeLessThan(1024 * 1024);
 			// It keeps writing at the new end of the emptied file.
 			expect(readFileSync(own, "utf8")).toContain("message log(s) older than 30 days removed");
+			expect(readFileSync(own, "utf8")).toContain(
+				"st-tmp: 1 entry older than 7 days removed, 5 bytes freed",
+			);
 		} finally {
 			p.kill("SIGKILL");
 			db.prepare("UPDATE agent_messages SET state = 'failed' WHERE id = ?").run(running);
 		}
 	}, 30_000);
+});
+
+describe("runner: [st-contexto] when a session opens, and after a compaction (#512)", () => {
+	const blocksOf = (conv: string) => {
+		const { sessionId } = JSON.parse(
+			readFileSync(path.join(stateOf("rc"), "conv", `${conv}.json`), "utf8"),
+		) as { sessionId: string };
+		return (
+			(
+				JSON.parse(
+					readFileSync(path.join(stateOf("rc"), "test-agent", `session-${sessionId}.json`), "utf8"),
+				) as { contextBlocks?: string[] }
+			).contextBlocks ?? []
+		);
+	};
+
+	it("the first prompt of a new session gets the task and the note; the next one nothing; an idle compaction brings it back once", async () => {
+		const C = (
+			await call("POST", "/conversations", {
+				projectId: PID,
+				title: "Tema C",
+				clientRequestId: "d0000000-0000-4000-8000-000000000003",
+			})
+		).body.id as string;
+		const task = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, status, assignee, created_by, updated_by) VALUES (?, ?, 'task', 'Contexto al reanudar', 'doing', 'rc', 'owner', 'owner')",
+				)
+				.run(OWNER, PID).lastInsertRowid,
+		);
+		const note = "Decisiones: vía (A).\nDescartado: el hook.\nPróximo paso: el test.";
+		expect((await call("POST", `/tasks/${task}/note`, { note })).status).toBe(200);
+		const send = async (body: string) =>
+			(await call("POST", "/messages", { to: "rc", body, conversationId: C, task })).body as Msg;
+
+		const first = await settled((await send("uno")).id);
+		expect(first.state).toBe("done");
+		const [b1] = blocksOf(C);
+		expect(b1).toMatch(/^\[st-contexto\] .* al abrir la sesión \(mensaje #\d+\)/);
+		expect(b1).toContain(`Tarea #${task} · task · doing · «Contexto al reanudar»`);
+		expect(b1).toContain("Nota del agente, sin verificar,");
+		expect(b1).toContain(note);
+		// What the session was given, on the message; and not part of it.
+		expect(first.context_sent).toBe(1);
+		expect((await call("GET", `/messages/${first.id}/context`)).body).toEqual({ text: b1 });
+		expect(first.result_text).not.toContain("st-contexto");
+
+		const second = await settled((await send("dos")).id);
+		expect(blocksOf(C)).toHaveLength(1);
+		expect(second.context_sent).toBe(0);
+		expect((await call("GET", `/messages/${second.id}/context`)).status).toBe(404);
+
+		// The adapter compacts the idle session, between messages.
+		await settled((await send("compactá en 1")).id);
+		await until("the compaction seen", () =>
+			(logs.get("rc") ?? "").includes(`session c:${C} compacted`),
+		);
+		const after = await settled((await send("cuatro")).id);
+		const blocks = blocksOf(C);
+		expect(blocks).toHaveLength(2);
+		expect(blocks[1]).toContain("después de que se compactó la conversación");
+		expect((await call("GET", `/messages/${after.id}/context`)).body).toEqual({ text: blocks[1] });
+		// Once.
+		await settled((await send("cinco")).id);
+		expect(blocksOf(C)).toHaveLength(2);
+		// A compaction known only by the adapter's `_meta` mark counts too.
+		const marks = () =>
+			((logs.get("rc") ?? "").match(new RegExp(`session c:${C} compacted`, "g")) ?? []).length;
+		const before = marks();
+		await settled((await send("compactá en 1 sin título")).id);
+		await until("the _meta compaction seen", () => marks() > before);
+		await settled((await send("seis")).id);
+		expect(blocksOf(C)).toHaveLength(3);
+	}, 60_000);
 });
 
 describe("backend shutdown with runners connected", () => {

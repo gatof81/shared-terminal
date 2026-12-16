@@ -23,6 +23,7 @@ import express, { type NextFunction, type Request, type Response, Router } from 
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
+import { readAgentMemory } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
 	type AcpAgents,
@@ -39,8 +40,12 @@ import {
 	type MessageRow,
 	ofAgentLife,
 	sessionKey,
+	TaskRunningElsewhereError,
 	WorkNotActiveError,
 } from "../acp/agents.js";
+import { claimPause } from "../acp/claimPause.js";
+import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
+import { readyCounts, scopedTask } from "../acp/continuation.js";
 import {
 	AcpConversations,
 	BATCH_MAX,
@@ -50,6 +55,7 @@ import {
 	type Recipients,
 } from "../acp/conversations.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
+import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
@@ -183,6 +189,7 @@ export function buildAcpRouter(
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
+	const knowledge = new AcpKnowledge(acp);
 	const waits = new ExternalWaits(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
@@ -262,7 +269,7 @@ export function buildAcpRouter(
 				? await acp.projectContext(agent.owner_user_id, msg.project_id).catch(() => null)
 				: null,
 			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
-			task: msg.task_id === null ? null : await acp.taskTitle(agent.owner_user_id, msg.task_id),
+			task: msg.task_id === null ? null : await acp.taskHeader(agent.owner_user_id, msg.task_id),
 			alsoRunning: running.others,
 			sharedCheckout: running.sharedCheckout,
 			// The person's attachments (only the person's posts carry them: an agent
@@ -313,7 +320,15 @@ export function buildAcpRouter(
 		a: AgentRow,
 		loads: Map<string, AgentLoad>,
 		open: Map<string, unknown[]> = new Map(),
+		ready?: Map<string, number>,
+		pause?: { until: string } | null,
 	) => ({
+		// #520: its tasks that are actionable now, WITHOUT the project's continuity
+		// mode (adenda 1) — «disponible · N tareas listas». Only `GET /agents` says it.
+		...(ready ? { readyTasks: ready.get(a.name) ?? 0 } : {}),
+		// #526 §6.1: the deploy's claim pause (server-wide), so Equipo can say
+		// «hasta HH:MM». Only `until`: who ordered it is the admin's business.
+		...(pause !== undefined ? { claimPause: pause } : {}),
 		externalWaits: open.get(a.name) ?? [],
 		waitingInput: Boolean(loads.get(a.name)?.questions.length),
 		questions: loads.get(a.name)?.questions ?? [],
@@ -374,7 +389,15 @@ export function buildAcpRouter(
 				// names of another project's repo are not its business.
 				waits.openByAgent(owner, c.kind === "agent" ? acp.current(c.agent).project_id : undefined),
 			]);
-			if (c.kind === "owner") return void res.json(rows.map((a) => agentView(a, loads, open)));
+			const ready = await readyCounts(
+				owner,
+				rows.map((a) => a.name),
+				acp.config,
+			);
+			const p = claimPause();
+			const pause = p && { until: p.until };
+			if (c.kind === "owner")
+				return void res.json(rows.map((a) => agentView(a, loads, open, ready, pause)));
 			// An agent sees itself and its project's agents whole; of the rest only
 			// who they are and where (what `st agents` prints), never their queue,
 			// sessions or questions (#209).
@@ -382,7 +405,7 @@ export function buildAcpRouter(
 			res.json(
 				rows.map((a) =>
 					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
-						? agentView(a, loads, open)
+						? agentView(a, loads, open, ready, pause)
 						: { name: a.name, projectId: a.project_id ?? null },
 				),
 			);
@@ -511,6 +534,7 @@ export function buildAcpRouter(
 			// recipients' project. Without it, an agent's request inherits the task of
 			// the message it runs (below).
 			let taskId: number | null = null;
+			let taskAssignee: string | null = null;
 			if (task !== undefined && task !== null) {
 				const t = await tasks.visible(owner, actorOf(c), task);
 				if (!t) return void res.status(404).json({ error: "task-not-found", task });
@@ -520,7 +544,14 @@ export function buildAcpRouter(
 						.status(400)
 						.json({ error: "task-other-project", agent: away.name, task: t.id });
 				taskId = t.id;
+				taskAssignee = t.assignee;
 			}
+			// An agent dispatching ITSELF into a work (#521, adenda 2 §1.5): only with
+			// a work of its own (checked above as the recipient's, active) AND a task
+			// it is the assignee of, under an approved scope. Always as a notice: the
+			// reply of a request to itself would wake the session that sent it for
+			// nothing — the work's own run already reports.
+			let selfDispatch = false;
 
 			let key: string | null = typeof clientId === "string" ? clientId : null;
 			let scope: string | null = conv?.project_id ?? null;
@@ -562,7 +593,19 @@ export function buildAcpRouter(
 					scope = projectId;
 				}
 			} else {
-				if (target.name === c.agent.name) return void res.status(400).json({ error: "self" });
+				if (target.name === c.agent.name) {
+					selfDispatch =
+						hasWork &&
+						taskId !== null &&
+						taskAssignee === c.agent.name &&
+						(await scopedTask(owner, taskId, acp.config));
+					if (!selfDispatch)
+						return void res.status(400).json({
+							error: "self",
+							message:
+								"a vos mismo solo con --work <un trabajo tuyo activo> y --task <una tarea tuya bajo un alcance aprobado>",
+						});
+				}
 				// The sender is the execution the credential names: the message
 				// running in its session. None ⇒ that execution ended (a process
 				// that outlived its message): refused, never re-attributed.
@@ -648,13 +691,14 @@ export function buildAcpRouter(
 						conversationId: convId,
 						team: isTeam,
 						taskId,
-						notice: notice === true,
+						notice: notice === true || selfDispatch,
 					})
 					.catch((err: unknown) => {
 						if (
 							err instanceof ClientIdConflictError ||
 							err instanceof BudgetError ||
-							err instanceof ConversationArchivedError
+							err instanceof ConversationArchivedError ||
+							err instanceof TaskRunningElsewhereError
 						)
 							return err;
 						throw err;
@@ -665,6 +709,18 @@ export function buildAcpRouter(
 					return void res.status(409).json({ error: "conversation-archived" });
 				if (r instanceof ClientIdConflictError)
 					return void res.status(409).json({ error: "client-id-reused", id: r.existingId });
+				if (r instanceof TaskRunningElsewhereError) {
+					const since = `${r.since.slice(0, 16).replace("T", " ")} UTC`;
+					return void res.status(409).json({
+						error: "task-running-elsewhere",
+						task: r.taskId,
+						messageId: r.messageId,
+						work: r.work,
+						state: r.state,
+						since: r.since,
+						message: `no se envió: la tarea #${r.taskId} ya ${r.state === "running" ? "corre" : "está en cola"} en el trabajo ${r.work} (mensaje #${r.messageId}, desde ${since}); mandalo ahí (--work ${r.work}) o usá una tarea hija`,
+					});
+				}
 				if (r instanceof BudgetError) {
 					await tasks.budgetExhausted(owner, from, r);
 					return void res.status(409).json({
@@ -850,6 +906,97 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// GET /messages/:id/context — the [st-contexto] block the message's session
+	// was given (v53; the row says only `context_sent`): {text}. The person, or
+	// the agent the message was for; 404 when there is none.
+	router.get(
+		"/messages/:id/context",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			const owner = ownerOf(c);
+			const msg = await acp.message(owner, Number(req.params.id));
+			if (
+				!msg ||
+				(c.kind === "agent" && (msg.to_id !== c.agent.name || !agentsMessage(c.agent, msg)))
+			)
+				return void res.status(404).json({ error: "not-found" });
+			const text = msg.context_sent ? await acp.contextBlockOf(owner, msg.id) : null;
+			text === null ? res.status(404).json({ error: "no-context" }) : res.json({ text });
+		}),
+	);
+
+	// ── Knowledge (v57, both callers; acp/knowledge.ts has who may do what) ──
+
+	// As the task routes: an agent's credential writes only while a message of
+	// its session runs (#295); reading is not acting.
+	const knowledgeRoute = (
+		fn: (owner: string, actor: TaskActor, req: Request, res: Response) => Promise<void>,
+	) =>
+		wrap(async (req, res) => {
+			const c = caller(res);
+			res.setHeader("Cache-Control", "no-store");
+			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
+				return void res.status(409).json({ error: "execution-ended" });
+			try {
+				await fn(ownerOf(c), actorOf(c), req, res);
+			} catch (err) {
+				if (err instanceof KnowledgeError)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
+				throw err;
+			}
+		});
+
+	// GET /knowledge?projectId=&q=&scope=project|global&author=&category=&state=live|current|unverified|stale30|superseded|invalidated|all&before=
+	// — a page, newest change first (an agent: its project's and the global ones).
+	router.get(
+		"/knowledge",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(await knowledge.list(owner, actor, req.query));
+		}),
+	);
+	router.get(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(await knowledge.show(owner, actor, req.params.id));
+		}),
+	);
+	// POST /knowledge {title, text, category, source?: {kind, ref}, external?, distinct?,
+	// supersedes? + version; the person: projectId | scope: "global"} — 201; 409 `similar`.
+	router.post(
+		"/knowledge",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.status(201).json(knowledgeListView(await knowledge.create(owner, actor, req.body)));
+		}),
+	);
+	router.patch(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(knowledgeListView(await knowledge.update(owner, actor, req.params.id, req.body)));
+		}),
+	);
+	router.post(
+		"/knowledge/:id/verify",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(knowledgeListView(await knowledge.verify(owner, actor, req.params.id, req.body)));
+		}),
+	);
+	router.post(
+		"/knowledge/:id/invalidate",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			res.json(
+				knowledgeListView(await knowledge.invalidate(owner, actor, req.params.id, req.body)),
+			);
+		}),
+	);
+	// DELETE /knowledge/:id — the person's purge (25.08): the entry and its history.
+	router.delete(
+		"/knowledge/:id",
+		knowledgeRoute(async (owner, actor, req, res) => {
+			await knowledge.purge(owner, actor, req.params.id);
+			res.status(204).end();
+		}),
+	);
+
 	// ── Tasks (v29, both callers; acp/tasks.ts has who may do what) ───────
 
 	const taskRoute = (
@@ -900,6 +1047,14 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// GET /tasks/next[?agent=] — `st task next` (#520): read only.
+	router.get(
+		"/tasks/next",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(await tasks.next(owner, actor, req.query));
+		}),
+	);
+
 	router.get(
 		"/tasks/:id",
 		taskRoute(async (owner, actor, req, res) => {
@@ -915,9 +1070,19 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// POST /tasks/:id/note {note} — the agent's note (v53): replaces the one
+	// before, ≤ 2 KB, with its three sections (acp/tasks.ts note).
+	router.post(
+		"/tasks/:id/note",
+		taskRoute(async (owner, actor, req, res) => {
+			res.json(taskView(await tasks.note(owner, actor, req.params.id, req.body)));
+		}),
+	);
+
 	// PATCH /tasks/:id {version, title?, description?, assignee?, reviewer?,
 	// priority?, status?, resolution?, duplicateOf?, type?, blockedReason?,
-	// coordinator?} — 409 stale with the row; hierarchy / open-children / parent-done.
+	// coordinator? (an agent's hand-over carries `note`)} — 409 stale with the
+	// row; hierarchy / open-children / parent-done.
 	router.patch(
 		"/tasks/:id",
 		taskRoute(async (owner, actor, req, res) => {
@@ -1419,6 +1584,23 @@ export function buildAcpRouter(
 			if (content.length > WRITE_MAX_BYTES)
 				return void res.status(413).json({ error: "too-large" });
 			res.json(await d.writeInstructions(agent, content, baseHash));
+		}),
+	);
+
+	// GET /agents/:name/memory — the agent's native memory, read only (#525):
+	// its `~/.claude/projects/*/memory/*.md` from the host bind mount (no exec:
+	// a stopped session reads too). The person only (acp/agentMemory.ts).
+	router.get(
+		"/agents/:name/memory",
+		ownerGate,
+		instructionsLimit,
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const agent = await acp.byName(owner, req.params.name);
+			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
+			res.json(await readAgentMemory(owner, agent.session_id));
 		}),
 	);
 
@@ -1968,8 +2150,8 @@ export function buildAcpRouter(
 		return q;
 	};
 
-	// GET /search?q=[&projectId=][&archived=1] — every group's first page:
-	// {topics, tasks, messages, files}, each {items, total, next} (messages
+	// GET /search?q=[&projectId=][&archived=1][&knowledgeAll=1] — every group's first page:
+	// {topics, tasks, knowledge, messages, files}, each {items, total, next} (messages
 	// also `totalCapped`). GET /search?…&type=<group>&cursor=<next>[&limit=]
 	// — that group's next page ("Ver N más"). acp/search.ts has the contract.
 	router.get(
@@ -1991,6 +2173,7 @@ export function buildAcpRouter(
 			const scope = {
 				...(projectId ? { projectId: projectId as string } : {}),
 				archived: archived === "1",
+				knowledgeAll: req.query.knowledgeAll === "1",
 			};
 			const type = req.query.type;
 			if (type === undefined) return void res.json(await search.searchAll(owner, q, scope));
@@ -2672,6 +2855,55 @@ export function buildAcpRouter(
 				open === true,
 			);
 			msg ? res.json(msg) : res.status(409).json({ error: "not-running" });
+		}),
+	);
+
+	// POST /runner/messages/:id/context {reason: new|resume|compaction} — the
+	// [st-contexto] block for the prompt of a message of this agent that is
+	// running (acp/contextBlock.ts): built now from what the backend knows,
+	// recorded on the message (what that session was given) and answered
+	// {text}; null when there is nothing to say (no task and no work).
+	router.post(
+		"/runner/messages/:id/context",
+		wrap(async (req, res) => {
+			const agent = runnerOnly(res);
+			if (!agent) return;
+			const reason = (req.body as { reason?: unknown } | undefined)?.reason;
+			if (!CONTEXT_REASONS.includes(reason as ContextReason))
+				return void res.status(400).json({ error: "bad-reason" });
+			const owner = agent.owner_user_id;
+			const msg = await acp.message(owner, Number(req.params.id));
+			if (!msg || msg.to_id !== agent.name || msg.state !== "running")
+				return void res.status(409).json({ error: "not-running" });
+			// Knowledge from the agent's own project (its credential's) and the global one.
+			const project = acp.current(agent).project_id ?? null;
+			const [task, work, offered] = await Promise.all([
+				msg.task_id === null ? null : tasks.contextFacts(owner, msg.task_id),
+				msg.context === null ? null : works.get(owner, msg.context),
+				project === null ? [] : knowledge.offerFor(owner, project, msg.task_id),
+			]);
+			const text = renderContextBlock(
+				{
+					messageId: msg.id,
+					task,
+					work: work
+						? { id: work.id, branch: work.branch, baseSha: work.base_sha, state: work.state }
+						: null,
+					knowledge: offered,
+				},
+				reason as ContextReason,
+			);
+			if (text) {
+				await acp.recordContextBlock(agent, msg.id, text);
+				await knowledge.recordOffers(
+					owner,
+					msg.id,
+					agent.name,
+					msg.task_id,
+					offered.map((k) => k.id),
+				);
+			}
+			res.json({ text });
 		}),
 	);
 

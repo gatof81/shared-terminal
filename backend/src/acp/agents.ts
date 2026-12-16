@@ -27,6 +27,7 @@ import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
 import { claimPause } from "./claimPause.js";
+import { maxContinuationsFromEnv } from "./continuation.js";
 import { closingWaits } from "./externalWaits.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
 import { RUNNER_FILES } from "./runnerFiles.js";
@@ -70,6 +71,8 @@ export interface AcpConfig {
 	taskBudget: number;
 	/** Install the deterministic test adapter as runtime `st-test-agent` (ACP_TEST_RUNTIME=1). */
 	testRuntime: boolean;
+	/** Continuations per agent and day (ACP_MAX_CONTINUATIONS, 20): past it, held (6B, #520). */
+	maxContinuations: number;
 }
 
 export function acpConfigFromEnv(workspaceRoot: string, port: number): AcpConfig {
@@ -85,6 +88,7 @@ export function acpConfigFromEnv(workspaceRoot: string, port: number): AcpConfig
 		maxChain: Number(env.ACP_MAX_CHAIN ?? 40),
 		goalBudget: Number(env.ACP_GOAL_BUDGET ?? 150),
 		taskBudget: Number(env.ACP_TASK_BUDGET ?? 40),
+		maxContinuations: maxContinuationsFromEnv(env),
 		// 20 GiB: the workspace shares its filesystem with everything else, and the
 		// nightly backup refuses to run under 15 GiB free — a lower floor would let
 		// works be created long after the host stopped getting backups.
@@ -224,6 +228,8 @@ export interface MessageRow {
 	recovery_of: number | null;
 	/** The task (v29) it is part of; NULL = none. */
 	task_id: number | null;
+	/** 1 = its session was given a [st-contexto] block (v53; the text: message_context). */
+	context_sent?: number;
 	/** Cancelled while it waited (v31): `failed` without having run from there. */
 	cancelled_at: string | null;
 	/** Last time the person changed its text while it waited (v31). */
@@ -278,6 +284,12 @@ export type AcpEvent =
 	| { type: "agents" }
 	| { type: "conversation"; conversation: Record<string, unknown> }
 	| { type: "task"; task: Record<string, unknown> }
+	/** A knowledge entry written (its list view), or purged (#523, acp/knowledge.ts). */
+	| {
+			type: "knowledge";
+			knowledge?: Record<string, unknown>;
+			purged?: { id: number; projectId: string | null };
+	  }
 	/** The person saved a message, or unsaved it (acp/search.ts). */
 	| { type: "saved"; messageId: number; saved: boolean }
 	/** Deleted for good (#13): a topic, or one part of the Archive. The client reloads. */
@@ -476,6 +488,22 @@ export class BudgetError extends Error {
 		readonly used: number,
 	) {
 		super(`${budget}-budget`);
+	}
+}
+
+/**
+ * An agent's request in task T to work W refused because the same recipient
+ * already has T pending or running in another work (#516, spec v2 §2.2).
+ */
+export class TaskRunningElsewhereError extends Error {
+	constructor(
+		readonly taskId: number,
+		readonly messageId: number,
+		readonly work: string,
+		readonly state: "pending" | "running",
+		readonly since: string,
+	) {
+		super("task-running-elsewhere");
 	}
 }
 
@@ -1200,6 +1228,16 @@ export class AcpAgents {
 				AND (SELECT g.budget_used < COALESCE(g.budget_limit, ?15) FROM tasks t JOIN tasks g ON g.id = COALESCE(t.root_id, t.id)
 					WHERE t.id = ?13 AND t.owner_user_id = ?1 AND g.owner_user_id = ?1)))
 			 AND (?17 IS NULL OR (${WAIT_DELIVERY_GUARD}))
+			 -- One task, one work at a time per agent (#516, spec v2 §2.2): an
+			 -- agent's request of task T to work W is refused while the same
+			 -- recipient has T pending or running in ANOTHER work. In the INSERT,
+			 -- so two concurrent sends to two works cannot both land. Outside it:
+			 -- the person and Shared Terminal, the main checkout (a conversation),
+			 -- other recipients (the reviewer). Intended parallel work goes in
+			 -- child tasks. By idx_agent_messages_task_active.
+			 AND (?13 IS NULL OR ?8 IS NULL OR ?2 IN ('owner', 'system') OR NOT EXISTS (
+				SELECT 1 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.task_id = ?13
+					AND o.state IN ('pending', 'running') AND o.to_id = ?3 AND o.context IS NOT NULL AND o.context <> ?8))
 			 -- Only into a live topic, checked in the INSERT: a route's earlier read
 			 -- would let an archive land in between (#347), and a delivery names the
 			 -- topic its wait was declared in (#345).
@@ -1232,6 +1270,10 @@ export class AcpAgents {
 		if (!p && waitId !== null) throw new WaitRefusedError(waitId);
 		if (!p && m.conversationId != null && !(await this.topicLive(m.ownerUserId, m.conversationId)))
 			throw new ConversationArchivedError(m.conversationId);
+		if (!p && m.taskId != null && m.context != null && m.from !== "owner" && m.from !== "system") {
+			const other = await this.taskRunningElsewhere(m.ownerUserId, m.to, m.taskId, m.context);
+			if (other) throw other;
+		}
 		if (!p && m.taskId != null) throw await this.budgetRefusal(m.ownerUserId, m.taskId);
 		if (!p) throw new Error("message insert returned nothing");
 		// A replay is the SAME send retried: same sender, text and scope. The key
@@ -1261,6 +1303,33 @@ export class AcpAgents {
 			[conversationId, ownerUserId],
 		);
 		return Number(r.results[0]?.n) > 0;
+	}
+
+	/** Where task `taskId` already runs for `to`, in a work other than `work` (#516's refusal). */
+	private async taskRunningElsewhere(
+		ownerUserId: string,
+		to: string,
+		taskId: number,
+		work: string,
+	): Promise<TaskRunningElsewhereError | null> {
+		const r = await dbQuery<
+			Pick<MessageRow, "id" | "context" | "state" | "created_at" | "started_at">
+		>(
+			`SELECT id, context, state, created_at, started_at FROM agent_messages
+			 WHERE owner_user_id = ? AND task_id = ? AND state IN ('pending', 'running') AND to_id = ?
+				AND context IS NOT NULL AND context <> ? ORDER BY id LIMIT 1`,
+			[ownerUserId, taskId, to, work],
+		);
+		const o = r.results[0];
+		return o
+			? new TaskRunningElsewhereError(
+					taskId,
+					o.id,
+					o.context as string,
+					o.state as "pending" | "running",
+					o.started_at ?? o.created_at,
+				)
+			: null;
 	}
 
 	/** Which budget refused a send in task `taskId` (the goal's first). */
@@ -1505,16 +1574,62 @@ export class AcpAgents {
 		};
 	}
 
-	/** A task's id and title (the prompt's header names the message's task). */
-	async taskTitle(
+	/**
+	 * What [st-contexto] block a running message's session was given (v53):
+	 * the UI's «qué se recuperó al empezar». The text apart (message_context),
+	 * the row only flagged (`context_sent`); the last one sent, if several.
+	 */
+	async recordContextBlock(agent: AgentRow, messageId: number, text: string): Promise<void> {
+		const kept = await dbQuery<{ message_id: number }>(
+			`INSERT OR REPLACE INTO message_context (owner_user_id, message_id, text)
+			 SELECT owner_user_id, id, ? FROM agent_messages
+			 WHERE id = ? AND owner_user_id = ? AND to_id = ? AND state = 'running' RETURNING message_id`,
+			[text, messageId, agent.owner_user_id, agent.name],
+		);
+		if (!kept.results.length) return;
+		const r = await dbQuery<MessageRow>(
+			"UPDATE agent_messages SET context_sent = 1 WHERE id = ? AND owner_user_id = ? AND context_sent = 0 RETURNING *",
+			[messageId, agent.owner_user_id],
+		);
+		this.published(r.results[0]);
+	}
+
+	/** The [st-contexto] block a message's session was given; null = none. */
+	async contextBlockOf(ownerUserId: string, messageId: number): Promise<string | null> {
+		const r = await dbQuery<{ text: string }>(
+			"SELECT text FROM message_context WHERE owner_user_id = ? AND message_id = ?",
+			[ownerUserId, messageId],
+		);
+		return r.results[0]?.text ?? null;
+	}
+
+	/**
+	 * What the prompt's header says of the message's task: id and title, and,
+	 * when it is already in review or done, since when — the header warns
+	 * without refusing (#516: a dispatch made stale by the task's progress).
+	 * By primary key, and the task's last status event by idx_task_events_task.
+	 */
+	async taskHeader(
 		ownerUserId: string,
 		taskId: number,
-	): Promise<{ id: number; title: string } | null> {
-		const r = await dbQuery<{ id: number; title: string }>(
-			"SELECT id, title FROM tasks WHERE id = ? AND owner_user_id = ?",
+	): Promise<{ id: number; title: string; status: string; since: string | null } | null> {
+		const r = await dbQuery<{ id: number; title: string; status: string; done_at: string | null }>(
+			"SELECT id, title, status, done_at FROM tasks WHERE id = ? AND owner_user_id = ?",
 			[taskId, ownerUserId],
 		);
-		return r.results[0] ?? null;
+		const t = r.results[0];
+		if (!t) return null;
+		let since: string | null = null;
+		if (t.status === "done") since = t.done_at;
+		else if (t.status === "review") {
+			const e = await dbQuery<{ created_at: string }>(
+				`SELECT created_at FROM task_events WHERE owner_user_id = ? AND task_id = ? AND kind IN ('status', 'reopened')
+				 ORDER BY id DESC LIMIT 1`,
+				[ownerUserId, taskId],
+			);
+			since = e.results[0]?.created_at ?? null;
+		}
+		return { id: t.id, title: t.title, status: t.status, since };
 	}
 
 	/**
@@ -1804,7 +1919,13 @@ export class AcpAgents {
 				'No lo repitas ni lo reenvíes por tu cuenta: puede haber tenido efectos, y si se reintenta lo decide la persona. ' ||
 				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.'
 				END,
-				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || COALESCE(?3, m.state) END, m.from_context, m.root_id, m.conversation_id, m.task_id
+				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || COALESCE(?3, m.state) END,
+				-- A notice does not keep its work open (#518, works.ts busy): sent from a
+				-- work closed since, what it says back goes to the sender's topic instead.
+				CASE WHEN m.notice = 1 AND NOT EXISTS (SELECT 1 FROM agent_works w
+					WHERE w.owner_user_id = m.owner_user_id AND w.id = m.from_context AND w.state = 'active') THEN NULL
+					ELSE m.from_context END,
+				m.root_id, m.conversation_id, m.task_id
 			 FROM agent_messages m
 			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND (m.state IN ('failed', 'uncertain') OR (?3 IS NOT NULL AND m.state = 'running'))
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)

@@ -23,6 +23,7 @@ import {
 	acpAutomation,
 	acpProbeAccess,
 	acpSetAutomation,
+	type ContinuationInfo,
 	type DeploySource,
 	type ExternalWait,
 	isAdmin,
@@ -31,6 +32,15 @@ import {
 import { landAutomation } from "./automationStore.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import {
+	continuationLimit,
+	continuationResult,
+	continuationUsage,
+	continuationWhat,
+	continuationWhy,
+	modeWord,
+	waitContinuation,
+} from "./continuationModel.js";
 import { navigateProject } from "./router.js";
 import { when } from "./taskModel.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
@@ -206,6 +216,59 @@ for (const m of MODES) {
 	modeSet.append(row);
 }
 modeSet.append(modeErr);
+
+// Continuidad (#526, ux-detalle §4.4): the same full-row radios as «Estado»,
+// right after it; the effective mode's limit on the chosen row, two fixed
+// lines with the backend's cap, and what each agent used in the last 24 h.
+const contSet = el("fieldset", "pset-auto-modes");
+contSet.append(el("legend", "pset-label", "Continuidad"));
+const contErr = el("p", "pset-err");
+contErr.id = "pset-cont-err";
+contErr.hidden = true;
+const CONT_MODES: ReadonlyArray<{ id: AutomationMode; title: string; effect: string }> = [
+	{
+		id: "off",
+		title: "Apagada",
+		effect: "Ningún agente sigue solo: empieza una tarea cuando alguien se lo pide.",
+	},
+	{
+		id: "observe",
+		title: "Observando",
+		effect: "Registra qué tarea le habría pedido seguir a cada agente. No pide nada.",
+	},
+	{
+		id: "active",
+		title: "Activa",
+		effect:
+			"Cuando un agente queda libre y tiene una tarea lista, Shared Terminal le pide seguir con ella.",
+	},
+];
+const contRadios = new Map<AutomationMode, { input: HTMLInputElement; why: HTMLElement }>();
+for (const m of CONT_MODES) {
+	const row = el("label", "pset-auto-mode");
+	const input = el("input");
+	input.type = "radio";
+	input.name = "pset-continuation";
+	input.value = m.id;
+	const text = el("span", "pset-auto-mode-text");
+	const why = el("span", "pset-why");
+	text.append(el("span", "pset-auto-mode-title", m.title), el("span", "pset-help", m.effect), why);
+	row.append(input, text);
+	input.addEventListener("change", () => {
+		if (input.checked) void setContinuation(m.id);
+	});
+	contRadios.set(m.id, { input, why });
+	contSet.append(row);
+}
+const contRule = el(
+	"p",
+	"pset-help",
+	"Solo tareas bajo un alcance que aprobaste, nunca después de una ejecución interrumpida.",
+);
+const contCap = el("p", "pset-help");
+const contUsage = el("p", "pset-help pset-auto-usage");
+contSet.append(contRule, contCap, contUsage, contErr);
+let contChoosing: AutomationMode | null = null;
 
 // Deploy (#338): how `st wait deploy` is verified — the same full-row radios
 // as «Estado»; GitHub needs an environment, typed in a one-line form like the repo's.
@@ -489,7 +552,10 @@ function render(): void {
 	const parts: HTMLElement[] = [];
 	if (p.stop) parts.push(renderStop(p));
 	renderDeploy(p);
-	parts.push(repoBox, renderAccess(p, nowMs), modeSet, deploySet, openHead);
+	parts.push(repoBox, renderAccess(p, nowMs), modeSet);
+	// An older backend has no continuity: nothing is drawn for it (no control without function).
+	if (p.continuation) parts.push(renderContinuation(p.continuation));
+	parts.push(deploySet, openHead);
 	if (p.open.length) {
 		syncChildren(
 			openList,
@@ -556,6 +622,28 @@ function renderModes(p: AutomationPage): void {
 		r.why.hidden = !why;
 		r.why.classList.toggle("tone-warn", stopped);
 	}
+}
+
+function renderContinuation(c: ContinuationInfo): HTMLElement {
+	const limit = continuationLimit(c);
+	for (const m of CONT_MODES) {
+		const r = contRadios.get(m.id);
+		if (!r) continue;
+		const chosen = (contChoosing ?? c.mode) === m.id;
+		r.input.checked = chosen;
+		r.input.disabled = saving;
+		// The limit only under the chosen row, in its tone: the person chose it, it holds less.
+		const why = chosen && m.id !== "off" ? limit : null;
+		r.why.textContent = why ?? "";
+		r.why.hidden = !why;
+		r.why.classList.toggle("tone-warn", Boolean(why));
+	}
+	// «24 h» never broken between the number and its unit (a no-break space).
+	contCap.textContent = `Hasta ${c.dailyCap} por agente en las últimas ${c.windowHours}\u00a0h; las que pasan el tope quedan en Pendientes.`;
+	const usage = continuationUsage(c);
+	contUsage.textContent = usage ?? "";
+	contUsage.hidden = !usage;
+	return contSet;
 }
 
 function renderAccess(p: AutomationPage, nowMs: number): HTMLElement {
@@ -671,7 +759,44 @@ const rowEls = new Map<string, { sig: string; li: HTMLLIElement }>();
  * only (a reload closes it).
  */
 const detailOpen = new Set<string>();
+/**
+ * A continuation in the record (ux-detalle §4.4): «@dev · seguir con #22 «…» ·
+ * se cerró #21» and what became of it — delivered, observed, held or not sent
+ * with the backend's why. Built only from the structured fields.
+ */
+function continuationRow(w: ExternalWait, nowMs: number): HTMLLIElement | null {
+	const c = waitContinuation(w);
+	if (!c) return null;
+	const res = continuationResult(w);
+	const key = `c${w.id}`;
+	const sig = JSON.stringify([w.delivery, w.heldReason, w.deliveryNote, w.closedAt, c, w.agent]);
+	const kept = rowEls.get(key);
+	if (kept?.sig === sig) return kept.li;
+	const li = el("li", "pset-row pset-wait");
+	li.dataset.wait = String(w.id);
+	const main = el("div", "pset-row-main");
+	const what = [
+		when(w.closedAt ?? w.createdAt, nowMs),
+		...(w.agent ? [`@${w.agent}`] : []),
+		continuationWhat(c),
+		continuationWhy(c),
+	];
+	main.append(el("span", "pset-wait-what", what.join(" · ")), el("span", "pset-wait-sub", ""));
+	(main.lastChild as HTMLElement).append(el("span", `chip bare tone-${res.tone}`, res.text));
+	li.append(main);
+	const go = goOf(w);
+	if (go) {
+		const acts = el("span", "pset-acts");
+		acts.append(go);
+		li.append(acts);
+	}
+	rowEls.set(key, { sig, li });
+	return li;
+}
+
 function waitRow(w: ExternalWait, words: WaitProject, nowMs: number, past: boolean): HTMLLIElement {
+	const cont = past ? continuationRow(w, nowMs) : null;
+	if (cont) return cont;
 	const s = waitState(w, words, nowMs);
 	const repo = page?.repo ?? null;
 	const out = past ? waitOutcome(w, repo) : null;
@@ -1052,6 +1177,45 @@ async function saveDeploy(
 			else if (done && page?.deploy?.source === "github") deployEnvBtn.focus();
 			else focusDeployRadio();
 		}
+	}
+}
+
+// ── Continuity ──────────────────────────────────────────────────────────────
+
+function setContError(text: string | null): void {
+	contErr.textContent = text ?? "";
+	contErr.hidden = !text;
+	if (text) contSet.setAttribute("aria-describedby", contErr.id);
+	else contSet.removeAttribute("aria-describedby");
+}
+
+/** No optimism (CMP-16): the radios show what the server holds once it answered. */
+async function setContinuation(mode: AutomationMode): Promise<void> {
+	const p = pid;
+	if (!p || !page?.continuation || saving || page.continuation.mode === mode) return;
+	saving = true;
+	contChoosing = mode;
+	setContError(null);
+	render();
+	try {
+		const r = await acpSetAutomation(p, { continuation: mode });
+		if (pid !== p) return;
+		page = r;
+		landAutomation(r);
+		showToast(`Continuidad: ${modeWord(r.continuation?.mode ?? mode)}`);
+	} catch (err) {
+		if (pid !== p) return;
+		const e = err as { status?: number; code?: string };
+		setContError(
+			e.status === undefined
+				? "No se pudo conectar. Volvé a intentar."
+				: `No se pudo cambiar la continuidad (${e.code ?? e.status}).`,
+		);
+	} finally {
+		saving = false;
+		contChoosing = null;
+		render();
+		contRadios.get(page?.continuation?.mode ?? "off")?.input.focus({ preventScroll: true });
 	}
 }
 

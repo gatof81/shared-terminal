@@ -625,6 +625,19 @@ button.acp-rs-check {
 	font-size: var(--fs-xs);
 	color: var(--c-muted);
 }
+/* A continuation (6B, ux-detalle §4.1): one step larger than the other notes —
+   who and what in --c-text-2, why in --c-muted, both at --fs-s (TYP-2). */
+.acp-cont-note .acp-note-line {
+	font-size: var(--fs-s);
+}
+.acp-cont-note .acp-note-line:first-of-type > span:first-child {
+	color: var(--c-text-2);
+}
+.acp-cont-note .acp-cont-why {
+	display: block;
+	text-align: center;
+	color: var(--c-muted);
+}
 /* A result brought from GitHub (5C B2): the system's voice, its result as a chip. */
 /* The result wraps as text (not the chip's one-line box), and GitHub ↗ goes
    under it with the normal leading when it does not fit beside it. */
@@ -1074,7 +1087,7 @@ h3.acp-inbox-proj {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* Resultados retenidos (5C B3): the why is a sentence, read whole. */
+/* Retenidos (5C B3): the why is a sentence, read whole. */
 .acp-ib-item.is-held .acp-ib-what {
 	font-weight: 600;
 }
@@ -1842,4 +1855,22 @@ h3.acp-inbox-proj {
 }
 .acp-chat-thread > .is-search-hit:not(:has(> .acp-bubble)) {
 	box-shadow: inset 2px 0 0 var(--c-accent);
+}
+
+/* «Contexto que recibió @dev» (#526, §5.2): the block as it went, wrapped, never cut. */
+.acp-ctx-text {
+	margin: 0 0 10px;
+	padding: 8px 10px;
+	border-left: 3px solid var(--c-border);
+	font-size: var(--fs-s);
+	line-height: var(--lh-read);
+	color: var(--c-text-2);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.acp-ctx-text:empty {
+	display: none;
+}
+.acp-ctx .acp-ib-help {
+	margin: 0 0 12px;
 }

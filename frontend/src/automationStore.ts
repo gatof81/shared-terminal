@@ -8,11 +8,18 @@ import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
 import { acpAutomation, type ProjectAutomation } from "./api.js";
 
 const known = new Map<string, ProjectAutomation>();
+/** The continuity cap of each project (#526), from the page: Pendientes says the number. */
+const caps = new Map<string, number>();
 const loading = new Set<string>();
 const listeners = new Set<() => void>();
 
 export function automationOf(projectId: string): ProjectAutomation | null {
 	return known.get(projectId) ?? null;
+}
+
+/** Continuations per agent in the last 24 h, as the project's page said it; null until read. */
+export function continuationCapOf(projectId: string): number | null {
+	return caps.get(projectId) ?? null;
 }
 
 /** Reads it once (nothing when known or on its way); a failure leaves it unknown. */
@@ -25,7 +32,11 @@ export function ensureAutomation(projectId: string): void {
 		.finally(() => loading.delete(projectId));
 }
 
-export function landAutomation(p: ProjectAutomation): void {
+export function landAutomation(
+	p: ProjectAutomation & { continuation?: { dailyCap: number } },
+): void {
+	// A frame carries no continuity block: the last page's cap stays.
+	if (p.continuation) caps.set(p.projectId, p.continuation.dailyCap);
 	known.set(p.projectId, {
 		projectId: p.projectId,
 		automation: p.automation,

@@ -192,6 +192,12 @@ describe("st usage (#323)", () => {
 			"shared get",
 			"secret list",
 			"secret run",
+			"know search",
+			"know show",
+			"know add",
+			"know verify",
+			"know supersede",
+			"know invalidate",
 		])
 			expect(out, c).toContain(`st ${c}`);
 		for (const t of [
@@ -211,6 +217,7 @@ describe("st usage (#323)", () => {
 			"parent",
 			"type",
 			"done",
+			"note",
 			"handoff",
 			"archive",
 			"scope-approved",
@@ -357,6 +364,12 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 				{
 					id: 508,
 					title: "Estado visible entre sesiones",
+					note: {
+						text: "Decisiones: a\nDescartado: b\nPróximo paso: c",
+						by: "dev",
+						messageId: 7540,
+						at: "2026-12-14T22:30:00.000Z",
+					},
 					links: [
 						{ kind: "pr", ref: "1181" },
 						{ kind: "work", ref: "e6-status" },
@@ -371,6 +384,10 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 		expect(r.out.split("\n")).toEqual([
 			"@dev (vos)",
 			"  corre #7543 · tarea #508 «Estado visible entre sesiones» · PRs #1181 · trabajo e6-status · rama work/e6-status · desde 2026-12-14 22:40 UTC",
+			"    nota del agente, sin verificar (@dev, mensaje #7540, 2026-12-14 22:30 UTC):",
+			"      Decisiones: a",
+			"      Descartado: b",
+			"      Próximo paso: c",
 			"  corre #7544 · conversación c1aaaaaa · desde 2026-12-14 22:41 UTC",
 			"  en cola #7550 · tarea #503 · trabajo e6-close · rama work/e6-close · desde 2026-12-14 22:42 UTC · todas las sesiones del agente están ocupadas",
 			"  espera la respuesta de @architect a #7551 · tarea #508 «Estado visible entre sesiones» · PRs #1181 · checkout principal · desde 2026-12-14 22:43 UTC",
@@ -412,5 +429,93 @@ describe("st status names every reason a message waits (#519)", () => {
 		const keys = [...table.matchAll(/^\s*"?([a-z-]+)"?:/gm)].map((m) => m[1]).sort();
 		expect(codes.length).toBeGreaterThan(5);
 		expect(keys).toEqual(codes);
+	});
+});
+
+describe("st task note / handoff with its note (#512)", () => {
+	it("a handoff without its note is a usage error and calls nothing", async () => {
+		const r = await st("task", "handoff", "7", "@qa");
+		expect(r.code).toBe(2);
+		expect(seen).toEqual([]);
+	});
+
+	it("st task note sends the text as is, and says it was kept", async () => {
+		fixtures.set("/api/acp/tasks/7/note", {
+			id: 7,
+			type: "task",
+			status: "doing",
+			priority: "normal",
+			title: "T",
+			note: {
+				text: "Decisiones: a\nDescartado: b\nPróximo paso: c",
+				by: "dev",
+				at: "2026-12-14T23:00:00.000Z",
+				messageId: 1,
+			},
+		});
+		const r = await st("task", "note", "7", "Decisiones: a\nDescartado: b\nPróximo paso: c");
+		expect(r.code).toBe(0);
+		expect(seen).toEqual(["POST /api/acp/tasks/7/note"]);
+		expect(r.out).toContain("nota guardada (");
+	});
+});
+
+describe("st know (#524) and the lesson at st task done", () => {
+	it("st know --help prints its usage and calls nothing", async () => {
+		const r = await st("know", "--help");
+		expect(r.code).toBe(0);
+		expect(r.out).toContain('st know add "título" --category <c> -f archivo');
+		expect(r.out).toContain("El conocimiento informa; no autoriza");
+		expect(seen).toEqual([]);
+	});
+
+	it("st know search prints each entry in one line, with its id, state and who wrote and verified it", async () => {
+		fixtures.set("/api/acp/knowledge?q=deploy&state=live", {
+			entries: [
+				{
+					id: 12,
+					title: "El deploy se verifica con «Este servidor»",
+					state: "current",
+					category: "decision",
+					projectId: "p",
+					author: "owner",
+					verifiedBy: "owner",
+					external: false,
+				},
+				{
+					id: 9,
+					title: "Token sin Deployments",
+					state: "unverified",
+					category: "known-issue",
+					projectId: null,
+					author: "qa",
+					verifiedBy: null,
+					external: true,
+				},
+			],
+			next: null,
+		});
+		const r = await st("know", "search", "deploy");
+		expect(r.code).toBe(0);
+		expect(r.out.split("\n")).toEqual([
+			"k12 · vigente · decisión · «El deploy se verifica con «Este servidor»» · escrita por la persona",
+			"k9 · por verificar · problema conocido · global · «Token sin Deployments» · de @qa · origen externo",
+			"",
+		]);
+	});
+
+	it("closing a bug reminds to register what was learned, with the task as its source", async () => {
+		fixtures.set("/api/acp/tasks/7", {
+			task: { version: 3 },
+			id: 7,
+			type: "bug",
+			status: "done",
+			priority: "normal",
+			title: "Falla",
+			resolution: "done",
+		});
+		const r = await st("task", "done", "7");
+		expect(r.code).toBe(0);
+		expect(r.out).toContain('st know add "título" --category … --source task:7 -f texto.md');
 	});
 });

@@ -1539,6 +1539,394 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of TASK_DEPS_UNLINKED_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #512 (Etapa 6 spec v2 §3): the agent's note per task, and whether each
+		// message's session was given a [st-contexto] block (its text apart) —
+		// see TASK_NOTE_V53_DDL.
+		version: 53,
+		description:
+			"ACP: agent note per task (st task note) and the context block sent with a message",
+		apply: async () => {
+			await addColumnIfMissing("tasks", "agent_note TEXT");
+			await addColumnIfMissing("tasks", "agent_note_at TEXT");
+			await addColumnIfMissing("tasks", "agent_note_by TEXT");
+			await addColumnIfMissing("tasks", "agent_note_message INTEGER");
+			await addColumnIfMissing("agent_messages", "context_sent INTEGER NOT NULL DEFAULT 0");
+			for (const sql of TASK_NOTE_V53_DDL) await dbQuery(sql);
+		},
+	},
+	{
+		// #520 (spec v2 §1.1): continuity's mode per project, off by default — see CONTINUATION_DDL.
+		version: 54,
+		description:
+			"ACP: projects.continuation (off|observe|active) and the index of open tasks by assignee",
+		apply: async () => {
+			await addColumnIfMissing(
+				"projects",
+				"continuation TEXT NOT NULL DEFAULT 'off' CHECK (continuation IN ('off', 'observe', 'active'))",
+			);
+			for (const sql of CONTINUATION_DDL) await dbQuery(sql);
+		},
+	},
+	{
+		// The last rebuild of `external_waits` for a new kind (#521, #522) — see rebuildExternalWaits.
+		version: 55,
+		description:
+			"ACP: external_waits rebuilt without closed lists in kind, outcome and held_reason (they live in code)",
+		apply: async () => {
+			await rebuildExternalWaits();
+		},
+	},
+	{
+		// #521: a continuation leaves its event in the task's history — see CONTINUATION_EVENT_DDL.
+		version: 56,
+		description: "ACP: a continuation (6B) is recorded in its task's history",
+		apply: async () => {
+			for (const sql of CONTINUATION_EVENT_DDL) await dbQuery(sql);
+		},
+	},
+	{
+		// #523 (Etapa 6 spec v2 §4): the project's knowledge — see KNOWLEDGE_DDL.
+		// v53 is #512's (#1199), v54 #1203's, v55 #1206's, v56 #1207's. The FTS index is built
+		// from an empty table.
+		version: 57,
+		description: "ACP: knowledge entries (project and global), their history and their FTS5 index",
+		derived: [
+			"knowledge_fts",
+			"knowledge_fts_config",
+			"knowledge_fts_data",
+			"knowledge_fts_docsize",
+			"knowledge_fts_idx",
+		],
+		apply: async () => {
+			for (const sql of KNOWLEDGE_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v56 (#521, ux-detalle §4.1 «Historial de la tarea»). `task_events` is written
+ * only by triggers: a continuation (acp/continuationEngine.ts, an internal wait
+ * of kind `continuation`) leaves `continuation` on its task in the same
+ * statement — who it went to, the event, why, the task's version and what the
+ * mode made of it (`delivery` NULL = to deliver, `suppressed` = observing,
+ * `stopped`). Not a progress event (the loop rule skips it), and it bumps no
+ * version.
+ */
+const CONTINUATION_EVENT_DDL: readonly string[] = [
+	`CREATE TRIGGER IF NOT EXISTS trg_continuation_event
+	AFTER INSERT ON external_waits
+	WHEN NEW.kind = 'continuation' AND NEW.task_id IS NOT NULL
+	BEGIN
+		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.task_id, 'system', 'continuation',
+			json_object('agent', NEW.agent, 'event', json_extract(NEW.outcome_json, '$.event'),
+				'reasonCode', json_extract(NEW.outcome_json, '$.reasonCode'), 'ref', json_extract(NEW.outcome_json, '$.ref'),
+				'version', json_extract(NEW.outcome_json, '$.version'), 'destination', json_extract(NEW.outcome_json, '$.destination'),
+				'delivery', NEW.delivery, 'wait', NEW.id),
+			NEW.created_at);
+	END`,
+];
+
+/**
+ * v53 (#512). A task's note is replaced on every write; its history is
+ * `task_events` (kind `note`, the whole text), written by this trigger in the
+ * statement that wrote the note — `st task note` and `st task handoff` alike.
+ * The note is not a state change: it does not bump the task's version, so a
+ * note never makes a concurrent change of the task `stale`.
+ */
+const TASK_NOTE_V53_DDL = [
+	// What [st-contexto] block a message's session was given, apart from the
+	// row: up to 3.5 KB that the feeds and /ws/acp would otherwise carry on
+	// every message (the row says only `context_sent`); read on demand
+	// (GET /messages/:id/context) by primary key.
+	`CREATE TABLE IF NOT EXISTS message_context (
+		owner_user_id TEXT NOT NULL,
+		message_id    INTEGER NOT NULL,
+		text          TEXT NOT NULL,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		PRIMARY KEY (owner_user_id, message_id)
+	) WITHOUT ROWID`,
+	// It goes with its message (a definitive deletion, #13).
+	`CREATE TRIGGER IF NOT EXISTS trg_message_context_delete AFTER DELETE ON agent_messages
+	WHEN OLD.context_sent = 1
+	BEGIN
+		DELETE FROM message_context WHERE owner_user_id = OLD.owner_user_id AND message_id = OLD.id;
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_task_note
+	AFTER UPDATE OF agent_note ON tasks
+	WHEN NEW.agent_note IS NOT NULL AND (OLD.agent_note IS NOT NEW.agent_note OR OLD.agent_note_at IS NOT NEW.agent_note_at)
+	BEGIN
+		INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, NEW.agent_note_by, 'note',
+			json_object('note', NEW.agent_note, 'messageId', NEW.agent_note_message), NEW.agent_note_at);
+	END`,
+];
+
+/**
+ * v55. `external_waits.kind`, `outcome` and `held_reason` had a closed list in
+ * a CHECK: a new kind of wait (`continuation` #521, `comment` #522), a new
+ * outcome (`partial`) or a new held reason (`agent-daily-cap`) cost a rebuild
+ * of the table, its 12 indexes and 6 triggers. Rebuilt ONCE more, with "not
+ * empty" instead: the lists live in code (externalWaits.ts WAIT_KINDS,
+ * WAIT_OUTCOMES, HELD_REASONS) and a test checks that every value a trigger or
+ * the code writes is in them. `state` and `delivery` keep their CHECK: they are
+ * the wait's state machine, which no new kind changes.
+ *
+ * Steps that can each be cut short and the migration run again (v45's
+ * pattern): (1) the table's own index and trigger SQL saved in a side table,
+ * BEFORE anything is dropped; (2) the copy built from the table's CURRENT SQL
+ * (every column added since v44 included), every row copied by name, the id
+ * sequence carried over (AUTOINCREMENT never hands out the id of a deleted
+ * wait again), then the old table dropped; (3) the copy renamed into place —
+ * with `legacy_alter_table` on for that statement only: the nine triggers of
+ * OTHER tables that write it (tasks, agent_works, projects, acp_agents,
+ * task_links) name `external_waits`, which does not exist between the drop
+ * and the rename, and a modern RENAME checks the whole schema and refuses;
+ * they need no rewrite (the new table has that name); (4) the saved indexes
+ * and triggers recreated exactly, and the side table dropped.
+ */
+export async function rebuildExternalWaits(
+	/** Tests only: stop right after this step, as a cut run would (the next run must finish it). */
+	stopAfter?: "drop" | "rename",
+): Promise<void> {
+	const sqlOf = async (name: string) =>
+		(
+			await dbQuery<{ sql: string }>(
+				"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+				[name],
+			)
+		).results[0]?.sql ?? null;
+	const SIDE = "external_waits_v55_ddl";
+	const cur = await sqlOf("external_waits");
+	if (cur !== null && /kind\s+TEXT NOT NULL CHECK \(kind IN/.test(cur)) {
+		await dbQuery(
+			`CREATE TABLE IF NOT EXISTS ${SIDE} (name TEXT PRIMARY KEY, type TEXT NOT NULL, sql TEXT NOT NULL)`,
+		);
+		await dbQuery(
+			`INSERT OR IGNORE INTO ${SIDE} (name, type, sql)
+			 SELECT name, type, sql FROM sqlite_master
+			 WHERE tbl_name = 'external_waits' AND type IN ('index', 'trigger') AND sql IS NOT NULL`,
+		);
+		const relaxed = cur
+			.replace(
+				/^CREATE TABLE (?:IF NOT EXISTS )?"?external_waits"?/,
+				"CREATE TABLE external_waits_v55",
+			)
+			.replace(/CHECK \(kind IN \([^)]*\)\)/, "CHECK (kind != '')")
+			.replace(/CHECK \(outcome IN \([^)]*\)\)/, "CHECK (outcome != '')")
+			.replace(/CHECK \(held_reason IN \([^)]*\)\)/, "CHECK (held_reason != '')");
+		if (
+			/CHECK \((kind|outcome|held_reason) IN/.test(relaxed) ||
+			!relaxed.startsWith("CREATE TABLE external_waits_v55")
+		)
+			throw new Error("v55: external_waits is not the table this migration knows");
+		const cols = (
+			await dbQuery<{ name: string }>(
+				"SELECT name FROM pragma_table_info('external_waits') ORDER BY cid",
+			)
+		).results
+			.map((c) => `"${c.name}"`)
+			.join(", ");
+		await dbQuery("DROP TABLE IF EXISTS external_waits_v55");
+		await dbQuery(relaxed);
+		await dbQuery(`INSERT INTO external_waits_v55 (${cols}) SELECT ${cols} FROM external_waits`);
+		// The copy's sequence is the old one, never its own max(id): a deleted wait's id stays used.
+		await dbQuery(
+			`UPDATE sqlite_sequence SET seq = (SELECT MAX(seq) FROM sqlite_sequence WHERE name IN ('external_waits', 'external_waits_v55'))
+			 WHERE name = 'external_waits_v55'`,
+		);
+		// Every row was deleted at some point (no copy, no sequence row of its own): the old one, as is.
+		await dbQuery(
+			`INSERT INTO sqlite_sequence (name, seq) SELECT 'external_waits_v55', seq FROM sqlite_sequence
+			 WHERE name = 'external_waits' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'external_waits_v55')`,
+		);
+		await dbQuery("DROP TABLE external_waits");
+		if (stopAfter === "drop") return;
+	}
+	if ((await sqlOf("external_waits")) === null && (await sqlOf("external_waits_v55")) !== null) {
+		await dbQuery("PRAGMA legacy_alter_table = ON");
+		try {
+			await dbQuery("ALTER TABLE external_waits_v55 RENAME TO external_waits");
+		} finally {
+			await dbQuery("PRAGMA legacy_alter_table = OFF");
+		}
+		if (stopAfter === "rename") return;
+	}
+	if ((await sqlOf(SIDE)) !== null) {
+		const saved = await dbQuery<{ name: string; type: string; sql: string }>(
+			`SELECT name, type, sql FROM ${SIDE} ORDER BY type, name`,
+		);
+		// Exactly as they were (their stored SQL); one already back from a cut run is skipped.
+		for (const x of saved.results) {
+			const there = await dbQuery("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?", [
+				x.type,
+				x.name,
+			]);
+			if (!there.results.length) await dbQuery(x.sql);
+		}
+		await dbQuery(`DROP TABLE ${SIDE}`);
+	}
+}
+
+/**
+ * v54 (#520, spec v2 §1.1–1.2). `projects.continuation`: whether an agent goes
+ * on by itself with work already authorised — `off` (the default), `observe`
+ * (records what it would have asked) or `active`; the effective mode is the
+ * lowest of it, `automation` and the server-wide stop (acp/continuation.ts).
+ * The index: an agent's open tasks (todo/doing), what «actionable for @x»
+ * starts from on every `/agents` read — by owner AND assignee, not the
+ * project's whole board.
+ */
+const CONTINUATION_DDL: readonly string[] = [
+	`CREATE INDEX IF NOT EXISTS idx_tasks_assignee_open ON tasks(owner_user_id, assignee, id)
+		WHERE status IN ('todo', 'doing')`,
+];
+
+/**
+ * v57 (#523, acp/knowledge.ts). KNOWLEDGE: what the person and a project's
+ * agents learned and want the next session to find.
+ *
+ * - `knowledge`: one entry. `project_id` NULL = global (only the person
+ *   writes it). `state`: current · unverified · superseded · invalidated.
+ *   `verified_by` 'owner' (the person) or an agent; the person's own entries
+ *   are born verified by her. `supersedes`: on the INSERT of a replacement,
+ *   the entry it replaces — `trg_knowledge_supersede` marks that one in the
+ *   same statement. `version` guards every write (409 `stale`).
+ * - `knowledge_events`: the history, written ONLY by triggers in the
+ *   statement that changed the entry (append-only: an UPDATE is refused, and
+ *   a DELETE only once its entry is gone). A purge (DELETE of the entry, the
+ *   person only) drops the history with it and leaves one `purged` event
+ *   with no text.
+ * - `knowledge_fts`: FTS5 with external content on title and text, kept by
+ *   three triggers in the writing statement, exactly like v40's
+ *   `agent_messages_fts` (a removal sends 'delete' with the OLD values);
+ *   `knowledgeSearchIndexOk` (dbSnapshot.ts) checks it, db:migrate-check too.
+ *   The filters (owner, project) are not in the index: every read joins the
+ *   entry by primary key and filters there, in the same statement.
+ */
+const KNOWLEDGE_DDL = [
+	`CREATE TABLE IF NOT EXISTS knowledge (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_user_id  TEXT NOT NULL,
+		project_id     TEXT,
+		title          TEXT NOT NULL,
+		text           TEXT NOT NULL,
+		category       TEXT NOT NULL CHECK (category IN ('decision', 'procedure', 'fact', 'constraint', 'known-issue', 'preference')),
+		state          TEXT NOT NULL CHECK (state IN ('current', 'unverified', 'superseded', 'invalidated')),
+		superseded_by  INTEGER,
+		supersedes     INTEGER,
+		invalid_reason TEXT,
+		source_kind    TEXT NOT NULL DEFAULT 'none' CHECK (source_kind IN ('message', 'task', 'pr', 'file', 'url', 'none')),
+		source_ref     TEXT,
+		external       INTEGER NOT NULL DEFAULT 0,
+		author         TEXT NOT NULL,
+		created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		updated_by     TEXT NOT NULL,
+		verified_at    TEXT,
+		verified_by    TEXT,
+		version        INTEGER NOT NULL DEFAULT 1
+	)`,
+	// A project's list (and the global one: project_id NULL), newest change first.
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_project ON knowledge(owner_user_id, project_id, updated_at)",
+	// Entries offered with a task (#524): by their source task.
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_task ON knowledge(owner_user_id, source_ref) WHERE source_kind = 'task'",
+	`CREATE TABLE IF NOT EXISTS knowledge_events (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_user_id TEXT NOT NULL,
+		knowledge_id  INTEGER NOT NULL,
+		project_id    TEXT,
+		actor         TEXT NOT NULL,
+		kind          TEXT NOT NULL,
+		data          TEXT,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+	)`,
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_events_entry ON knowledge_events(owner_user_id, knowledge_id, id)",
+	// An agent's writes today (the daily cap).
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_events_actor ON knowledge_events(owner_user_id, actor, created_at)",
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_events_no_update BEFORE UPDATE ON knowledge_events
+	BEGIN SELECT RAISE(ABORT, 'knowledge history is append-only'); END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_events_no_delete BEFORE DELETE ON knowledge_events
+	WHEN EXISTS (SELECT 1 FROM knowledge k WHERE k.id = OLD.knowledge_id)
+	BEGIN SELECT RAISE(ABORT, 'knowledge history is append-only'); END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_created AFTER INSERT ON knowledge
+	BEGIN
+		INSERT INTO knowledge_events (owner_user_id, knowledge_id, project_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, NEW.project_id, NEW.author, 'created',
+			json_object('title', NEW.title, 'text', NEW.text, 'category', NEW.category, 'state', NEW.state,
+				'supersedes', NEW.supersedes), NEW.created_at);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_supersede AFTER INSERT ON knowledge
+	WHEN NEW.supersedes IS NOT NULL
+	BEGIN
+		UPDATE knowledge SET state = 'superseded', superseded_by = NEW.id, updated_at = NEW.created_at,
+			updated_by = NEW.author, version = version + 1
+		WHERE id = NEW.supersedes AND owner_user_id = NEW.owner_user_id;
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_changed AFTER UPDATE ON knowledge
+	WHEN OLD.version IS NOT NEW.version
+	BEGIN
+		INSERT INTO knowledge_events (owner_user_id, knowledge_id, project_id, actor, kind, data, created_at)
+		VALUES (NEW.owner_user_id, NEW.id, NEW.project_id, NEW.updated_by,
+			CASE
+				WHEN NEW.state = 'superseded' AND OLD.state != 'superseded' THEN 'superseded'
+				WHEN NEW.state = 'invalidated' AND OLD.state != 'invalidated' THEN 'invalidated'
+				WHEN NEW.verified_at IS NOT OLD.verified_at AND NEW.verified_at IS NOT NULL THEN 'verified'
+				ELSE 'edited'
+			END,
+			json_object('title', CASE WHEN NEW.title IS NOT OLD.title THEN NEW.title END,
+				'text', CASE WHEN NEW.text IS NOT OLD.text THEN NEW.text END,
+				'category', CASE WHEN NEW.category IS NOT OLD.category THEN NEW.category END,
+				'state', json_array(OLD.state, NEW.state),
+				'supersededBy', NEW.superseded_by, 'reason', NEW.invalid_reason),
+			NEW.updated_at);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_purged AFTER DELETE ON knowledge
+	BEGIN
+		DELETE FROM knowledge_events WHERE owner_user_id = OLD.owner_user_id AND knowledge_id = OLD.id;
+		INSERT INTO knowledge_events (owner_user_id, knowledge_id, project_id, actor, kind)
+		VALUES (OLD.owner_user_id, OLD.id, OLD.project_id, 'owner', 'purged');
+	END`,
+	`CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+		title, text,
+		content = 'knowledge', content_rowid = 'id',
+		tokenize = 'unicode61 remove_diacritics 2'
+	)`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_fts_insert AFTER INSERT ON knowledge
+	BEGIN
+		INSERT INTO knowledge_fts (rowid, title, text) VALUES (NEW.id, NEW.title, NEW.text);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_fts_delete AFTER DELETE ON knowledge
+	BEGIN
+		INSERT INTO knowledge_fts (knowledge_fts, rowid, title, text) VALUES ('delete', OLD.id, OLD.title, OLD.text);
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_fts_update AFTER UPDATE OF title, text ON knowledge
+	WHEN OLD.title IS NOT NEW.title OR OLD.text IS NOT NEW.text
+	BEGIN
+		INSERT INTO knowledge_fts (knowledge_fts, rowid, title, text) VALUES ('delete', OLD.id, OLD.title, OLD.text);
+		INSERT INTO knowledge_fts (rowid, title, text) VALUES (NEW.id, NEW.title, NEW.text);
+	END`,
+	"INSERT INTO knowledge_fts (knowledge_fts) VALUES ('rebuild')",
+	// What [st-contexto] offered with each message (#524, 25.07): ids only, so a
+	// purged entry stays counted («Entrada purgada») without its text.
+	`CREATE TABLE IF NOT EXISTS knowledge_offers (
+		owner_user_id TEXT NOT NULL,
+		message_id    INTEGER NOT NULL,
+		knowledge_id  INTEGER NOT NULL,
+		agent         TEXT NOT NULL,
+		task_id       INTEGER,
+		created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		PRIMARY KEY (owner_user_id, message_id, knowledge_id)
+	) WITHOUT ROWID`,
+	// An entry's «Ofrecida» (count and last), by the entry.
+	"CREATE INDEX IF NOT EXISTS idx_knowledge_offers_entry ON knowledge_offers(owner_user_id, knowledge_id, created_at)",
+	// They go with their message (a definitive deletion, #13).
+	`CREATE TRIGGER IF NOT EXISTS trg_knowledge_offers_message_delete AFTER DELETE ON agent_messages
+	WHEN OLD.context_sent = 1
+	BEGIN
+		DELETE FROM knowledge_offers WHERE owner_user_id = OLD.owner_user_id AND message_id = OLD.id;
+	END`,
 ];
 
 /**

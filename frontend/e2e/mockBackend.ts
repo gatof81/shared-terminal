@@ -122,7 +122,7 @@ export interface MockWait {
 	conversationId: string | null;
 	taskId: number | null;
 	messageId: number | null;
-	kind: "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps";
+	kind: "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps" | "continuation" | "comment";
 	ref: string;
 	state: "open" | "met" | "expired" | "cancelled";
 	reason: string | null;
@@ -313,6 +313,24 @@ export interface MockProject {
 }
 
 /** A shared file (#894 R-C, docs/ACP_AGENTS.md §4e): its record and its bytes. */
+/** A knowledge entry (#523, docs/ACP_AGENTS.md §4i) as the list view gives it, plus its text. */
+export interface MockKnowledge {
+	id: number;
+	projectId: string | null;
+	title: string;
+	text: string;
+	category: "decision" | "procedure" | "fact" | "constraint" | "known-issue" | "preference";
+	state: "current" | "unverified" | "superseded" | "invalidated";
+	author: string;
+	verifiedBy: string | null;
+	verifiedAt: string | null;
+	external: boolean;
+	supersededBy: number | null;
+	updatedAt: string;
+	createdAt: string;
+	version: number;
+}
+
 export interface MockShared {
 	id: number;
 	name: string;
@@ -541,6 +559,8 @@ export class MockBackend {
 		freeBytes: 689 * 1024 ** 3,
 		totalBytes: 919 * 1024 ** 3,
 	};
+	/** `/admin/stats` → `claimPause`: a deploy's claim pause (#513), set by a test. */
+	adminClaimPause: { since: string; until: string; by: string } | null = null;
 	/** `/admin/stats` → `resources`: what a test overrides (the memory the sessions use and their caps, how many were read). */
 	adminResources: { totalMemBytes?: number; totalMemLimitBytes?: number; statsAvailable?: number } =
 		{};
@@ -621,6 +641,10 @@ export class MockBackend {
 		],
 	]);
 	instructionsWrites: Array<{ agent: string; content: string; baseHash: string | null }> = [];
+	/** An agent's native memory (#525), as `GET /acp/agents/:name/memory` gives its files. */
+	agentMemory = new Map<string, Array<Record<string, unknown>>>();
+	/** A status that read answers instead (0: normal). */
+	agentMemoryFailure = 0;
 	agentSkillsByName = new Map<string, Array<Record<string, unknown>>>([
 		[
 			"arq",
@@ -762,6 +786,21 @@ export class MockBackend {
 	acpTasks: MockTask[] = [];
 	/** Saved messages (#147): id → when. A deleted message stays listed. */
 	savedMessages = new Map<number, string>();
+	/** Knowledge entries (#523): none until a spec adds them. */
+	knowledge: MockKnowledge[] = [];
+	/** A status `GET /acp/knowledge` answers instead (0: normal). */
+	knowledgeFailure = 0;
+	/** An entry's history (`GET /acp/knowledge/:id`), oldest first. */
+	knowledgeEvents = new Map<number, Array<Record<string, unknown>>>();
+	/** An entry's source and offers, as the detail gives them. */
+	knowledgeExtra = new Map<
+		number,
+		{ source?: Record<string, unknown>; offered?: Record<string, unknown>; invalidReason?: string }
+	>();
+	/** Every knowledge write the app made: method, path, body. */
+	knowledgeWrites: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
+	/** A secret's value a write must not carry (422 `contains-secret` with `KNOWLEDGE_SECRET`). */
+	knowledgeSecretValue: string | null = null;
 	/** Every search the app made (`/search` and a topic's), as its query string. */
 	searchQueries: string[] = [];
 	/** A status (e.g. 500) `/acp/search` answers instead (0: normal). */
@@ -770,6 +809,8 @@ export class MockBackend {
 	taskDonePage = 50;
 	/** A task's history, oldest first (default: its creation). */
 	taskEvents = new Map<number, Array<Record<string, unknown>>>();
+	/** The [st-contexto] block per message id (#526, §5.2): `GET /acp/messages/:id/context`. */
+	contexts = new Map<number, string>();
 	/** Every PATCH / budget body the app sent, in order. */
 	taskWrites: Array<Record<string, unknown>> = [];
 	/** Project secrets (#892): names and times per project; values only in `secretWrites`. */
@@ -787,6 +828,11 @@ export class MockBackend {
 		by: null,
 	};
 	waits: MockWait[] = [];
+	/** #520: each project's continuity mode and its agents' use in the last 24 h (absent: off, none). */
+	continuity = new Map<
+		string,
+		{ mode: "off" | "observe" | "active"; today: Array<{ agent: string; used: number }> }
+	>();
 	/** Every automation PATCH and wait cancel the app sent, in order. */
 	automationWrites: Array<Record<string, unknown>> = [];
 	private eventSeq = 0;
@@ -1442,15 +1488,171 @@ export class MockBackend {
 			read: { state: null, reason: null, since: null, lastReadAt: null },
 		};
 		const mine = this.waits.filter((w) => w.projectId === pid).sort((x, y) => y.id - x.id);
+		const summary = this.automationSummary() as { stop: { stopped: boolean } };
 		return {
 			projectId: pid,
 			...a,
-			...this.automationSummary(),
+			...summary,
+			continuation: this.continuationInfo(pid, a.automation, summary.stop.stopped),
 			access: this.accessOf(pid),
 			open: mine.filter((w) => w.state === "open"),
-			log: mine.filter((w) => w.state !== "open" && w.delivery !== "delivered"),
+			// As the backend (#526): every continuation is in the record, delivered too.
+			log: mine.filter(
+				(w) => w.state !== "open" && (w.delivery !== "delivered" || w.kind === "continuation"),
+			),
 			nextBefore: null,
 		};
+	}
+
+	/** #520: the continuity block of the automation page — the effective mode is the lowest of the three. */
+	continuationInfo(pid: string, automation: "off" | "observe" | "active", stopped: boolean) {
+		const c = this.continuity.get(pid) ?? { mode: "off" as const, today: [] };
+		const rank = { off: 0, observe: 1, active: 2 } as const;
+		const limitedBy =
+			stopped && c.mode !== "off"
+				? "stopped"
+				: rank[automation] < rank[c.mode]
+					? automation === "off"
+						? "automation-off"
+						: "automation-observe"
+					: null;
+		return {
+			mode: c.mode,
+			effective:
+				limitedBy === "stopped" ? "off" : rank[automation] < rank[c.mode] ? automation : c.mode,
+			limitedBy,
+			dailyCap: 20,
+			windowHours: 24,
+			today: c.today,
+		};
+	}
+
+	/**
+	 * 6B (#526): «Horizonte» continues — active, @dev used 3 of 20 in 24 h; in the
+	 * record a delivered continuation of #21, one observed, one held for no
+	 * progress and a task-deps not delivered without an approved scope.
+	 */
+	enableContinuity(): void {
+		this.continuity.set(PROJECT_IDS.hz, { mode: "active", today: [{ agent: "dev", used: 3 }] });
+		const base = (over: Partial<MockWait> & Pick<MockWait, "id" | "kind" | "ref">): MockWait => ({
+			projectId: PROJECT_IDS.hz,
+			agent: "dev",
+			context: null,
+			conversationId: CONV_IDS.backend,
+			taskId: null,
+			messageId: null,
+			state: "met",
+			reason: null,
+			declaredSha: null,
+			headSha: null,
+			observed: null,
+			checkedAt: null,
+			readError: null,
+			outcome: "success",
+			outcomeSha: null,
+			outcomeAt: iso(1500),
+			failed: null,
+			total: null,
+			result: null,
+			delivery: "delivered",
+			deliveryNote: null,
+			reviewedAt: null,
+			createdAt: iso(1500),
+			expiresAt: iso(1500),
+			closedAt: iso(1500),
+			...over,
+		});
+		const cont = (taskId: number, reasonCode: string, ref: string | null, event = "E1") => ({
+			kind: "continuation",
+			event,
+			reasonCode,
+			ref,
+			actor: null,
+			taskId,
+			version: 4,
+			destination: "task-topic",
+			title: this.acpTasks.find((t) => t.id === taskId)?.title ?? null,
+		});
+		this.waits.push(
+			base({
+				id: 61,
+				kind: "continuation",
+				ref: "21",
+				taskId: 21,
+				result: cont(21, "next", "180", "E2"),
+				closedAt: iso(1600),
+			}),
+			base({
+				id: 62,
+				kind: "continuation",
+				ref: "22",
+				taskId: 22,
+				result: cont(22, "unblocked", null),
+				delivery: "suppressed",
+				deliveryNote: "continuidad observando: se habría entregado a @dev",
+				closedAt: iso(1650),
+			}),
+			base({
+				id: 63,
+				kind: "continuation",
+				ref: "21",
+				taskId: 21,
+				result: cont(21, "next", "181", "E2"),
+				delivery: "held",
+				heldReason: "loop",
+				closedAt: iso(1700),
+			}),
+			// @qa reached its cap of the last 24 h: the review of #23 was not asked (§4.5).
+			base({
+				id: 64,
+				kind: "continuation",
+				ref: "23",
+				agent: "qa",
+				taskId: 23,
+				result: { ...cont(23, "review", null, "E3"), version: 2 },
+				delivery: "held",
+				heldReason: "agent-daily-cap",
+				closedAt: iso(1750),
+			}),
+		);
+		// Equipo and «Ahora» (§4.2, §4.3): @dev has 2 ready tasks; #21's continuation was
+		// held (no progress, unseen); #22 is next.
+		const dev = this.acpAgents.find((a) => a.name === "dev") as Record<string, unknown> | undefined;
+		if (dev) dev.readyTasks = 2;
+		const task = (id: number) => this.acpTasks.find((t) => t.id === id);
+		// #21 runs because Shared Terminal asked (§4.3 a): its line says so.
+		for (const a of task(21)?.activity ?? [])
+			if (a.kind === "running")
+				a.startedBy = { kind: "continuation", event: "E2", reasonCode: "next", ref: "180" };
+		// #31 (@dev, nothing running here): its continuation held for no progress, not seen yet.
+		const t31 = task(31);
+		if (t31) {
+			t31.activity = [];
+			(t31 as unknown as Record<string, unknown>).continuation = {
+				reason: "held",
+				detail: null,
+				heldReason: "loop",
+				waitId: 63,
+			};
+		}
+		// #23 (@qa) waits for #21.
+		const t23 = task(23) as Record<string, unknown> | undefined;
+		if (t23) t23.continuation = { reason: "dependency", detail: 21 };
+		// The delivered one (#61) in the topic, as the backend writes it (§4.1): Shared Terminal's note.
+		const w61 = this.waits.find((w) => w.id === 61);
+		if (w61 && this.acpMessages)
+			w61.deliveredMessageId = this.addAcpMessage({
+				from_id: "system",
+				to_id: "dev",
+				body: "[Shared Terminal · continuación · espera #61]\nSeguí con la tarea #21: terminó lo anterior y es tu próxima tarea lista.",
+				state: "pending",
+				project_id: PROJECT_IDS.hz,
+				conversation_id: CONV_IDS.backend,
+				task_id: 21,
+				created_at: iso(1600),
+				wait_id: 61,
+				wait_json: JSON.stringify({ id: 61, ...(w61.result as object) }),
+			}).id;
 	}
 
 	/** 5C: `{stop, activeProjects}`, as the admin route and the automation page carry it. */
@@ -1784,6 +1986,53 @@ export class MockBackend {
 			data: { assignee: t.assignee, status: "todo" },
 			at: t.createdAt,
 		};
+	}
+
+	/**
+	 * Context (#526, ux-detalle §5): #21 carries @dev's note (one before it, by
+	 * @arq); @dev's first message in «Mejoras del backend» kept what its
+	 * session was given on starting. Call after enableConversations/enableTasks.
+	 */
+	enableContext(): number {
+		const note = (title: string) =>
+			`## Decisiones\n${title}\n\n## Descartado\nReintentar el callback en el cliente.\n\n## Próximo paso\nPedir revisión a @qa.`;
+		this.addTaskEvent(21, "arq", "note", { note: note("Usar PKCE."), messageId: null });
+		const long = [
+			"## Decisiones",
+			...Array.from(
+				{ length: 9 },
+				(_, i) => `- Decisión ${i + 1}: el callback valida el estado antes del token.`,
+			),
+			"",
+			"## Descartado",
+			"Reintentar el callback en el cliente.",
+			"",
+			"## Próximo paso",
+			"Pedir revisión a @qa.",
+		].join("\n");
+		this.addTaskEvent(21, "dev", "note", { note: long, messageId: null });
+		const t21 = this.acpTasks.find((t) => t.id === 21) as Record<string, unknown> | undefined;
+		const at = (this.taskEvents.get(21)?.at(-1)?.at as string) ?? iso(1300);
+		if (t21) t21.note = { text: long, at, by: "dev", messageId: null };
+		const m = this.addAcpMessage({
+			from_id: "owner",
+			to_id: "dev",
+			body: "¿Cómo va el callback?",
+			state: "done",
+			project_id: PROJECT_IDS.hz,
+			conversation_id: CONV_IDS.backend,
+			task_id: 21,
+			created_at: iso(1400),
+			started_at: iso(1401),
+			finished_at: iso(1410),
+			result_text: "Valida el estado antes del token; falta la revisión de @qa.",
+		});
+		(m as unknown as Record<string, unknown>).context_sent = 1;
+		this.contexts.set(
+			m.id,
+			`[st-contexto] Lo que Shared Terminal sabe de este trabajo, al reanudar la sesión (mensaje #${m.id}). Es estado verificado: manda sobre lo que recuerde la conversación.\nTarea #21 · task · doing · «Callback OAuth en el backend»\n  responsable @dev\nNota del agente, sin verificar, del 2026-12-14 10:12 UTC (@dev); el estado de arriba manda:\n${note("Usar PKCE.")}`,
+		);
+		return m.id;
 	}
 
 	addTaskEvent(id: number, actor: string, kind: string, data: Record<string, unknown>): void {
@@ -2219,7 +2468,13 @@ export class MockBackend {
 		const after = (t: string | null) =>
 			c.readAt === null || (t !== null && Date.parse(t) > Date.parse(c.readAt));
 		const unread =
-			rows.filter((m) => m.from_id !== "owner" && after(m.created_at)).length +
+			rows.filter(
+				(m) =>
+					m.from_id !== "owner" &&
+					after(m.created_at) &&
+					// UNSEEN_OTHERS (conversations.ts): a continuation is no news.
+					!(m.wait_json && (JSON.parse(m.wait_json) as { kind?: string }).kind === "continuation"),
+			).length +
 			rows.filter(
 				(m) => m.from_id === "owner" && m.state === "done" && m.result_text && after(m.finished_at),
 			).length;
@@ -2522,6 +2777,281 @@ export class MockBackend {
 		return true;
 	}
 
+	/** The list view of an entry, as `knowledgeListView` (backend acp/knowledge.ts) gives it. */
+	knowledgeView(k: MockKnowledge, matches?: Array<[number, number]>): Record<string, unknown> {
+		return {
+			id: k.id,
+			ref: `k${k.id}`,
+			projectId: k.projectId,
+			scope: k.projectId === null ? "global" : "project",
+			title: k.title,
+			category: k.category,
+			state: k.state,
+			author: k.author,
+			verifiedBy: k.verifiedBy,
+			verifiedAt: k.verifiedAt,
+			external: k.external,
+			// The replacement's title by its key (a LEFT JOIN in the backend); null once purged.
+			supersededBy:
+				k.supersededBy === null
+					? null
+					: {
+							id: k.supersededBy,
+							ref: `k${k.supersededBy}`,
+							title: this.knowledge.find((x) => x.id === k.supersededBy)?.title ?? null,
+						},
+			offeredAutomatically: k.state === "current" && k.verifiedBy === "owner",
+			updatedAt: k.updatedAt,
+			createdAt: k.createdAt,
+			version: k.version,
+			...(matches ? { matches } : {}),
+		};
+	}
+
+	/** Knowledge (#523, docs/ACP_AGENTS.md §4i): the person's list, a project's entries and the global ones. */
+	private async handleKnowledge(
+		method: string,
+		path: string,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		const one = /^\/acp\/knowledge\/(\d+)(\/verify|\/invalidate)?$/.exec(path);
+		if (one || (path === "/acp/knowledge" && method === "POST"))
+			return this.knowledgeWrite(method, path, one, req, json);
+		if (path !== "/acp/knowledge" || method !== "GET") return false;
+		if (this.knowledgeFailure) {
+			await json(this.knowledgeFailure, { error: "internal" });
+			return true;
+		}
+		const sp = new URL(req.url()).searchParams;
+		const pid = sp.get("projectId");
+		const scope = sp.get("scope");
+		const state = sp.get("state") || "live";
+		const q = (sp.get("q") ?? "").trim().toLowerCase();
+		const inScope = (k: MockKnowledge) =>
+			(pid !== null && scope !== "global" && k.projectId === pid) ||
+			(scope !== "project" && k.projectId === null);
+		const day = 86_400_000;
+		const states =
+			state === "all"
+				? ["current", "unverified", "superseded", "invalidated"]
+				: state === "live" || state === "stale30"
+					? ["current", "unverified"]
+					: [state];
+		const all = this.knowledge.filter(inScope);
+		const hits = all
+			.filter((k) => states.includes(k.state))
+			.filter((k) => !sp.get("category") || k.category === sp.get("category"))
+			.filter((k) => !sp.get("author") || k.author === sp.get("author"))
+			.filter(
+				(k) =>
+					state !== "stale30" || Date.now() - Date.parse(k.verifiedAt ?? k.createdAt) > 30 * day,
+			)
+			.filter((k) => !q || `${k.title}\n${k.text}`.toLowerCase().includes(q))
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id);
+		const before = sp.get("before");
+		const from = before ? hits.filter((k) => k.updatedAt < before) : hits;
+		const page = from.slice(0, 50);
+		await json(200, {
+			entries: page.map((k) => {
+				const at = q ? k.title.toLowerCase().indexOf(q) : -1;
+				return this.knowledgeView(k, q ? (at >= 0 ? [[at, at + q.length]] : []) : undefined);
+			}),
+			total: all.length,
+			filtered: hits.length,
+			authors: [...new Set(all.map((k) => k.author))],
+			next: from.length > 50 ? (page.at(-1)?.updatedAt ?? null) : null,
+		});
+		return true;
+	}
+
+	private knowledgeEvent(
+		k: MockKnowledge,
+		actor: string,
+		kind: string,
+		detail: Record<string, unknown> | null = null,
+	): void {
+		const list = this.knowledgeEvents.get(k.id) ?? [];
+		list.push({ at: new Date().toISOString(), actor, kind, detail });
+		this.knowledgeEvents.set(k.id, list);
+	}
+
+	/** One entry, and the writes (§4i), with the person as the writer. */
+	private async knowledgeWrite(
+		method: string,
+		path: string,
+		one: RegExpExecArray | null,
+		req: ReturnType<Route["request"]>,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		const now = () => new Date().toISOString();
+		const b =
+			method === "GET" || method === "DELETE"
+				? {}
+				: ((req.postDataJSON() ?? {}) as Record<string, unknown>);
+		if (method !== "GET") this.knowledgeWrites.push({ method, path, body: b });
+		const secret = this.knowledgeSecretValue;
+		if (
+			secret &&
+			[b.title, b.text, b.reason].some((v) => typeof v === "string" && v.includes(secret))
+		) {
+			await json(422, { error: "contains-secret", secret: "KNOWLEDGE_SECRET" });
+			return true;
+		}
+		if (!one) {
+			// Create: similar titles answer 409 unless distinct or supersedes.
+			const title = String(b.title ?? "");
+			const pid = (b.projectId as string | undefined) ?? null;
+			const words = (t: string) =>
+				new Set(
+					t
+						.toLowerCase()
+						.split(/[^\p{L}\p{N}]+/u)
+						.filter((w) => w.length >= 3),
+				);
+			const mine = words(title);
+			const similar = this.knowledge.filter((k) => {
+				if (k.state !== "current" && k.state !== "unverified") return false;
+				if (k.projectId !== null && k.projectId !== pid) return false;
+				const theirs = words(k.title);
+				const shared = [...mine].filter((w) => theirs.has(w)).length;
+				return shared / Math.max(mine.size, theirs.size, 1) >= 0.5;
+			});
+			if (similar.length && !b.distinct && b.supersedes === undefined) {
+				await json(409, {
+					error: "similar",
+					similar: similar.slice(0, 5).map((k) => ({
+						id: k.id,
+						ref: `k${k.id}`,
+						title: k.title,
+						state: k.state,
+						author: k.author,
+						verifiedBy: k.verifiedBy,
+						updatedAt: k.updatedAt,
+						excerpt: k.text.split("\n").slice(0, 4).join("\n"),
+						version: k.version,
+					})),
+				});
+				return true;
+			}
+			const at = now();
+			const k: MockKnowledge = {
+				id: Math.max(0, ...this.knowledge.map((x) => x.id)) + 1,
+				projectId: b.scope === "global" ? null : pid,
+				title,
+				text: String(b.text ?? ""),
+				category: b.category as MockKnowledge["category"],
+				state: "current",
+				author: "owner",
+				verifiedBy: "owner",
+				verifiedAt: at,
+				external: false,
+				supersededBy: null,
+				updatedAt: at,
+				createdAt: at,
+				version: 1,
+			};
+			const src = b.source as { kind: string; ref?: string } | undefined;
+			if (src) this.knowledgeExtra.set(k.id, { source: { kind: src.kind, ref: src.ref ?? null } });
+			this.knowledge.push(k);
+			this.knowledgeEvent(k, "owner", "created");
+			if (typeof b.supersedes === "number") {
+				const old = this.knowledge.find((x) => x.id === b.supersedes);
+				if (old) {
+					old.state = "superseded";
+					old.supersededBy = k.id;
+					old.version++;
+					old.updatedAt = at;
+					this.knowledgeEvent(old, "owner", "superseded", { supersededBy: k.id });
+					this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(old) });
+				}
+			}
+			this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(k) });
+			await json(201, this.knowledgeView(k));
+			return true;
+		}
+		const k = this.knowledge.find((x) => x.id === Number(one[1]));
+		if (!k) {
+			await json(404, { error: "not-found" });
+			return true;
+		}
+		if (method === "GET" && !one[2]) {
+			const extra = this.knowledgeExtra.get(k.id) ?? {};
+			const offerReason =
+				k.state === "superseded" || k.state === "invalidated"
+					? k.state
+					: k.state === "current" && k.verifiedBy === "owner"
+						? "verified-by-owner"
+						: k.state === "unverified"
+							? "unverified"
+							: "verified-by-agent";
+			await json(200, {
+				...this.knowledgeView(k),
+				text: k.text,
+				// Resolved as `source()` does (backend acp/knowledge.ts): a test names
+				// the label, url, gone… it wants; a URL opens as stored.
+				source: {
+					kind: "none",
+					ref: null,
+					label: null,
+					url:
+						(extra.source as { kind?: string } | undefined)?.kind === "url"
+							? (extra.source as { ref: string }).ref
+							: null,
+					gone: false,
+					at: null,
+					conversationId: null,
+					...extra.source,
+				},
+				linkedTasks:
+					(extra.source as { kind?: string; ref?: string } | undefined)?.kind === "task"
+						? [Number((extra.source as { ref: string }).ref)]
+						: [],
+				invalidReason: extra.invalidReason ?? null,
+				offerReason,
+				offered: extra.offered ?? { count: 0, last: null },
+				history: this.knowledgeEvents.get(k.id) ?? [
+					{ at: k.createdAt, actor: k.author, kind: "created", detail: null },
+				],
+			});
+			return true;
+		}
+		if (method === "DELETE") {
+			this.knowledge = this.knowledge.filter((x) => x.id !== k.id);
+			this.pushAcp({ type: "knowledge", purged: { id: k.id, projectId: k.projectId } });
+			await json(204, null);
+			return true;
+		}
+		if (b.version !== k.version) {
+			await json(409, { error: "stale", knowledge: this.knowledgeView(k) });
+			return true;
+		}
+		const at = now();
+		if (one[2] === "/verify") {
+			k.state = "current";
+			k.verifiedBy = "owner";
+			k.verifiedAt = at;
+			this.knowledgeEvent(k, "owner", "verified");
+		} else if (one[2] === "/invalidate") {
+			k.state = "invalidated";
+			this.knowledgeExtra.set(k.id, {
+				...this.knowledgeExtra.get(k.id),
+				invalidReason: (b.reason as string | undefined) ?? undefined,
+			});
+			this.knowledgeEvent(k, "owner", "invalidated", { reason: b.reason ?? null });
+		} else if (method === "PATCH") {
+			if (typeof b.title === "string") k.title = b.title;
+			if (typeof b.text === "string") k.text = b.text;
+			if (typeof b.category === "string") k.category = b.category as MockKnowledge["category"];
+			this.knowledgeEvent(k, "owner", "edited", { state: [k.state, k.state] });
+		} else return false;
+		k.version++;
+		k.updatedAt = at;
+		this.pushAcp({ type: "knowledge", knowledge: this.knowledgeView(k) });
+		await json(200, this.knowledgeView(k));
+		return true;
+	}
+
 	/** Search, saved messages (#147, docs/ACP_AGENTS.md §4f) — folded substrings, newest first. */
 	private async handleSearch(
 		method: string,
@@ -2666,8 +3196,32 @@ export class MockBackend {
 				archived: false,
 			}))
 			.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-		const all = { topics, tasks, messages, files } as Record<string, unknown[]>;
-		const first: Record<string, number> = { topics: 3, tasks: 3, messages: 5, files: 3 };
+		// Knowledge (#524): live entries of live projects and the global ones;
+		// `knowledgeAll=1` adds the superseded and invalidated.
+		const kAll = sp.get("knowledgeAll") === "1";
+		const knowledge = this.knowledge
+			.filter(
+				(k) =>
+					(k.projectId === null || inScope(k.projectId)) &&
+					(kAll || k.state === "current" || k.state === "unverified") &&
+					matches(`${k.title}\n${k.text}`, q),
+			)
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+			.map((k) => ({
+				...this.knowledgeView(k),
+				projectName: pname(k.projectId),
+				title: snippet(k.title, q),
+				snippet: matches(k.title, q) ? null : snippet(k.text, q),
+				archived: false,
+			}));
+		const all = { topics, tasks, knowledge, messages, files } as Record<string, unknown[]>;
+		const first: Record<string, number> = {
+			topics: 3,
+			tasks: 3,
+			knowledge: 3,
+			messages: 5,
+			files: 3,
+		};
 		const groupPage = (k: string, from: number, n: number) => {
 			const items = all[k]!.slice(from, from + n);
 			return {
@@ -3285,8 +3839,22 @@ export class MockBackend {
 			return true;
 		}
 		if (method !== "PATCH") return false;
-		const b = JSON.parse(req.postData() ?? "{}") as { automation?: string; repo?: string | null };
+		const b = JSON.parse(req.postData() ?? "{}") as {
+			automation?: string;
+			continuation?: string;
+			repo?: string | null;
+		};
 		this.automationWrites.push({ projectId: pid, ...b });
+		if (b.continuation !== undefined) {
+			if (!["off", "observe", "active"].includes(b.continuation)) {
+				await json(400, { error: "bad-continuation" });
+				return true;
+			}
+			const c = this.continuity.get(pid) ?? { mode: "off" as const, today: [] };
+			this.continuity.set(pid, { ...c, mode: b.continuation as "off" | "observe" | "active" });
+			await json(200, this.automationPage(pid));
+			return true;
+		}
 		if (
 			b.automation !== undefined &&
 			b.automation !== "off" &&
@@ -3595,6 +4163,7 @@ export class MockBackend {
 		if (await this.handleShared(method, path, json, route)) return true;
 		if (await this.handleConversations(method, path, req, json, page)) return true;
 		if (await this.handleSearch(method, path, req, json)) return true;
+		if (await this.handleKnowledge(method, path, req, json)) return true;
 		if (path === "/acp/inbox" && method === "GET") {
 			// Like the backend: a question carries its message's topic and project.
 			const questions = this.acpQuestions
@@ -3796,6 +4365,15 @@ export class MockBackend {
 			});
 			return true;
 		}
+		const ctx = /^\/acp\/messages\/(\d+)\/context$/.exec(path);
+		if (ctx && method === "GET") {
+			const m = this.acpMessages.find((x) => x.id === Number(ctx[1]));
+			const text = m ? this.contexts.get(m.id) : undefined;
+			if (!m) await json(404, { error: "not-found" });
+			else if (text === undefined) await json(404, { error: "no-context" });
+			else await json(200, { text });
+			return true;
+		}
 		if (path === "/acp/messages" && method === "POST") {
 			const b = JSON.parse(req.postData() ?? "{}") as {
 				to?: string | string[];
@@ -3869,6 +4447,26 @@ export class MockBackend {
 			});
 			this.pushAcp({ type: "message", message: row });
 			await json(201, row);
+			return true;
+		}
+		// The agent's native memory (#525): from the host's bind mount, a stopped session reads too.
+		const mem = /^\/acp\/agents\/([^/]+)\/memory$/.exec(path);
+		if (mem && method === "GET") {
+			const name = decodeURIComponent(mem[1]!);
+			if (!this.acpAgents.some((x) => x.name === name)) {
+				await json(404, { error: "agent-not-found" });
+				return true;
+			}
+			if (this.agentMemoryFailure) {
+				await json(this.agentMemoryFailure, { error: "internal" });
+				return true;
+			}
+			await json(200, {
+				dir: "~/.claude/projects/-home-developer-workspace/memory/",
+				readAt: new Date().toISOString(),
+				truncated: false,
+				files: this.agentMemory.get(name) ?? [],
+			});
 			return true;
 		}
 		// The agent's instructions and skills (#938), on its disk: the session must run.
@@ -4990,6 +5588,7 @@ export class MockBackend {
 			},
 			db: { callsSinceBoot: 42 },
 			disk: this.adminDisk,
+			claimPause: this.adminClaimPause,
 			resources: {
 				runningCount: by.running,
 				statsAvailable: by.running,

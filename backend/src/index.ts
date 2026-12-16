@@ -16,6 +16,7 @@ import { AgentDisk } from "./acp/agentDisk.js";
 import { AgentSkills } from "./acp/agentSkills.js";
 import { AcpAgents, acpConfigFromEnv } from "./acp/agents.js";
 import { clearClaimPauseAtBoot } from "./acp/claimPause.js";
+import { ContinuationEngine } from "./acp/continuationEngine.js";
 import { WaitReader } from "./acp/externalWaits.js";
 import { startAcpPush } from "./acp/push.js";
 import { SharedStore } from "./acp/shared.js";
@@ -475,6 +476,12 @@ async function start() {
 		await acpAgents.ensureAllRunning();
 		acpAgents.startWatchdog();
 		waitReader.start();
+		// 6B (#521): continuations on the board's and the runs' events, and E4 (its key: this start).
+		const continuations = new ContinuationEngine(acpAgents, () => waitReader.deliverPending());
+		continuations.start();
+		// E4 on EVERY start: the deploy kit does not pause the claims yet, and the
+		// dead time after a deploy is the start itself (#1207 review).
+		void continuations.afterStart(new Date().toISOString());
 	} catch (err) {
 		logger.warn(`[server] ACP agents boot failed: ${(err as Error).message}`);
 	}

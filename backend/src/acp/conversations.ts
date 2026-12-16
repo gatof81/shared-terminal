@@ -41,10 +41,12 @@ const INBOX_MAX = 200;
  * rows, not its whole history (these run on every change).
  */
 // Not the notice of a cancelled request (any reply to it since): nothing
-// happened that the person has to see.
+// happened that the person has to see. Nor a continuation (6B, ux-detalle
+// §4.1): an agent going on by itself is no news — what it then says is.
 const UNSEEN_OTHERS = `m.created_at > COALESCE(c.read_at, '') AND m.from_id != 'owner'
 	AND (m.kind = 'request' OR NOT EXISTS (SELECT 1 FROM agent_messages o WHERE o.id = m.reply_to
-		AND o.owner_user_id = m.owner_user_id AND o.cancelled_at <= m.created_at))`;
+		AND o.owner_user_id = m.owner_user_id AND o.cancelled_at <= m.created_at))
+	AND (m.wait_json IS NULL OR json_extract(m.wait_json, '$.kind') IS NOT 'continuation')`;
 const UNSEEN_RESULT = `m.finished_at > COALESCE(c.read_at, '') AND m.from_id = 'owner' AND m.state = 'done' AND m.result_text IS NOT NULL`;
 const UNREAD = `(SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_OTHERS})
 	+ (SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT})`;

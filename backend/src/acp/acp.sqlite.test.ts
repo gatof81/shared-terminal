@@ -1961,6 +1961,42 @@ describe("ACP works: close, clean, the slot's session (v26)", () => {
 		expect((await act(owner, id, "close")).body.state).toBe("closed");
 	});
 
+	// #518: a notice has no answer; it does not keep its work open, and if it
+	// fails after the close, the notice of that goes to the sender's topic.
+	it("close: a notice sent from the work does not hold it; its unfinished notice goes to the topic once closed", async () => {
+		const id = (await mk("aviso-518")).id;
+		const m = (await call(owner, "POST", "/messages", { to: "cerrador", body: "x", work: id }))
+			.body;
+		expect((await call(as("cerrador"), "POST", "/runner/claim", { slot: 2 })).body.id).toBe(m.id);
+		const notice = await call(as("cerrador"), "POST", "/messages", {
+			to: "arquitecto",
+			body: "listo",
+			notice: true,
+		});
+		expect(notice.body).toMatchObject({ notice: 1, from_context: id });
+		await call(as("cerrador"), "POST", `/runner/messages/${m.id}/result`, {
+			state: "done",
+			text: ".",
+		});
+		expect((await act(owner, id, "close")).body.state).toBe("closed");
+		// It fails afterwards: told, in the sender's topic (not the closed work).
+		db.prepare(
+			"UPDATE agent_messages SET state = 'running', attempts = 1, slot = 4 WHERE id = ?",
+		).run(notice.body.id);
+		const arq = (await acp.byName(OWNER, "arquitecto"))!;
+		await acp.settle(arq, notice.body.id, attemptOf(notice.body.id), {
+			state: "failed",
+			text: "no",
+		});
+		const told = db
+			.prepare(
+				"SELECT context, to_id, note FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
+			)
+			.get(notice.body.id);
+		expect(told).toEqual({ context: null, to_id: "cerrador", note: "unfinished:failed" });
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE reply_to = ?").run(notice.body.id);
+	});
+
 	it("the claim tells a slot holding a work that is no longer active to release its session", async () => {
 		const open = (id: string) =>
 			call(as("cerrador"), "POST", "/runner/claim", { slot: 2, open: id });
@@ -2560,6 +2596,8 @@ describe("ACP sessions by key: parallel conversations (4.5)", () => {
 		expect(claims.find((c) => c.id === w.id)?.task).toEqual({
 			id: task,
 			title: "Estado entre sesiones",
+			status: "doing",
+			since: null,
 		});
 		expect(claims.find((c) => c.id === x.id)?.task).toBeNull();
 		const me = (await call(as("par"), "GET", "/agents")).body.find(
@@ -3539,16 +3577,24 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 			const task = Number(
 				db
 					.prepare(
-						"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, ?, 'task', 'T', 'doing', 'owner', 'owner')",
+						"INSERT INTO tasks (owner_user_id, project_id, type, title, status, created_by, updated_by) VALUES (?, ?, 'task', 'T', 'review', 'owner', 'owner')",
 					)
 					.run(OWNER, PD).lastInsertRowid,
 			);
+			db.prepare(
+				"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at) VALUES (?, ?, 'owner', 'status', '{}', '2026-01-03T00:00:00.000Z')",
+			).run(OWNER, task);
 			try {
 				const msg = { id: ids[0], context: null } as import("./agents.js").MessageRow;
 				let others: unknown[] = [];
 				const plans = await plansOf(async () => {
 					others = (await acp.othersRunning(ana, msg)).others;
-					expect(await acp.taskTitle(OWNER, task)).toEqual({ id: task, title: "T" });
+					expect(await acp.taskHeader(OWNER, task)).toEqual({
+						id: task,
+						title: "T",
+						status: "review",
+						since: "2026-01-03T00:00:00.000Z",
+					});
 				});
 				expect(others).toHaveLength(2);
 				expectBounded(plans);
@@ -3558,9 +3604,47 @@ describe("indexed reads: the hot reads go by index, never through the owner's wh
 				);
 				expect(lines).toMatch(/SEARCH c USING INDEX \w+ \(id=\?\) LEFT-JOIN/);
 				expect(lines).toMatch(/SEARCH tasks USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+				expect(lines).toMatch(/idx_task_events_task \(owner_user_id=\? AND task_id=\?\)/);
 			} finally {
 				db.prepare("DELETE FROM agent_messages WHERE id IN (?, ?, ?)").run(...ids);
+				db.prepare("DELETE FROM task_events WHERE task_id = ?").run(task);
 				db.prepare("DELETE FROM tasks WHERE id = ?").run(task);
+			}
+		});
+
+		it("[st-contexto] (#512): the task, its parent, links, open deps and waits by key", async () => {
+			const ins = (parent: number | null, status: string) =>
+				Number(
+					db
+						.prepare(
+							"INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, created_by, updated_by) VALUES (?, ?, ?, ?, 'T', ?, 'owner', 'owner')",
+						)
+						.run(OWNER, PD, parent, parent === null ? "story" : "task", status).lastInsertRowid,
+				);
+			const parent = ins(null, "doing");
+			const t = ins(parent, "doing");
+			const dep = ins(parent, "todo");
+			db.prepare(
+				"INSERT INTO task_links (owner_user_id, task_id, kind, ref, created_by) VALUES (?, ?, 'dep', ?, 'owner'), (?, ?, 'pr', '7', 'owner')",
+			).run(OWNER, t, String(dep), OWNER, t);
+			try {
+				let facts: unknown = null;
+				const plans = await plansOf(async () => {
+					facts = await new AcpTasks(acp, {} as never).contextFacts(OWNER, t);
+				});
+				expect(facts).toMatchObject({
+					id: t,
+					prs: ["7"],
+					openDeps: [{ id: dep }],
+					parent: { id: parent },
+				});
+				expectBounded(plans);
+				// By key: never a range of the owner's tasks.
+				for (const p of plans.filter((x) => /\b(tasks|task_links)\b/.test(x.sql)))
+					expect(p.plan.join("\n"), p.sql).not.toMatch(/ \(owner_user_id=\?\)$/m);
+			} finally {
+				db.prepare("DELETE FROM task_links WHERE task_id = ?").run(t);
+				db.prepare("DELETE FROM tasks WHERE id IN (?, ?, ?)").run(t, dep, parent);
 			}
 		});
 
@@ -4129,8 +4213,18 @@ describe("ACP tasks (v29)", () => {
 		expect(
 			(await patch(as("dev2"), goal, { version: g.body.task.version, coordinator: "dev2" })).status,
 		).toBe(403);
-		const h = await patch(as("coord"), goal, { version: g.body.task.version, coordinator: "@qa2" });
-		expect(h.body).toMatchObject({ coordinator: "qa2" });
+		// An agent hands a root over with its note (#512): without one, nothing changes.
+		expect(
+			(await patch(as("coord"), goal, { version: g.body.task.version, coordinator: "@qa2" })).body
+				.error,
+		).toBe("note-required");
+		const handNote = "Decisiones: CI en dos jobs.\nDescartado: cache global.\nPróximo paso: medir.";
+		const h = await patch(as("coord"), goal, {
+			version: g.body.task.version,
+			coordinator: "@qa2",
+			note: handNote,
+		});
+		expect(h.body).toMatchObject({ coordinator: "qa2", note: { text: handNote, by: "coord" } });
 		expect(
 			(await call(as("coord"), "POST", "/tasks", { parentId: goal, title: "x" })).body.error,
 		).toBe("not-coordinator");
@@ -4165,14 +4259,76 @@ describe("ACP tasks (v29)", () => {
 		const approved = shown.body.events.find((e: { kind: string }) => e.kind === "approved");
 		expect(approved).toMatchObject({ actor: "qa2", data: { status: ["review", "done"] } });
 		const goalEvents = (await task(owner, goal)).body.events;
-		expect(goalEvents.at(-1)).toMatchObject({
-			kind: "coordinator",
-			actor: "coord",
-			data: { coordinator: ["coord", "qa2"] },
-		});
+		expect(goalEvents.slice(-2)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					kind: "coordinator",
+					actor: "coord",
+					data: { coordinator: ["coord", "qa2"] },
+				}),
+				expect.objectContaining({
+					kind: "note",
+					actor: "coord",
+					data: expect.objectContaining({ note: handNote }),
+				}),
+			]),
+		);
 		expect((await task(owner, goal)).body.children.map((c: { id: number }) => c.id)).toContain(
 			child,
 		);
+	});
+
+	it("[st-contexto] (#512): its text apart from the row; read on demand by the person and by its recipient", async () => {
+		const t = (
+			await call(owner, "POST", "/tasks", { projectId: PT, title: "Ctx", assignee: "dev2" })
+		).body;
+		const sent = await teamRequest("ctx-0001", ["dev2"]);
+		const mine = sent.find((m) => m.to_id === "dev2") as MessageRowT;
+		db.prepare("UPDATE agent_messages SET task_id = ? WHERE id = ?").run(t.id, mine.id);
+		const path = `/runner/messages/${mine.id}/context`;
+		expect((await call(as("dev2"), "POST", path, { reason: "otra" })).status).toBe(400);
+		const r = await call(as("dev2"), "POST", path, { reason: "new" });
+		expect(r.body.text).toContain(`Tarea #${t.id} · task · todo · «Ctx»`);
+		const row = (await call(owner, "GET", `/messages/${mine.id}`)).body;
+		expect(row.context_sent).toBe(1);
+		expect(JSON.stringify(row)).not.toContain("[st-contexto]");
+		const read = (who: Who) => call(who, "GET", `/messages/${mine.id}/context`);
+		expect((await read(owner)).body).toEqual({ text: r.body.text });
+		expect((await read(as("dev2"))).body).toEqual({ text: r.body.text });
+		expect((await read(as("qa2"))).status).toBe(404);
+	});
+
+	it("st task note (#512): the assignee or the person; ≤ 2 KB, three sections; replaces the one before, kept as history, no version", async () => {
+		const t = (
+			await call(owner, "POST", "/tasks", { projectId: PT, title: "Con nota", assignee: "dev2" })
+		).body;
+		const note = (who: Who, text: unknown) =>
+			call(who, "POST", `/tasks/${t.id}/note`, { note: text });
+		const ok = "## Decisiones\n- A.\n## Descartado\n- B.\n## Próximo paso\n- C.";
+		expect((await note(owner, "")).body.error).toBe("note-required");
+		expect((await note(owner, "Decisiones: A.\nPróximo paso: C.")).body).toMatchObject({
+			error: "note-sections",
+			missing: ["Descartado"],
+		});
+		const big = await note(owner, `${ok}\n${"x".repeat(2048)}`);
+		expect([big.status, big.body.error]).toEqual([413, "note-too-large"]);
+		await teamRequest("note-0001", ["dev2", "qa2"]);
+		expect((await note(as("qa2"), ok)).status).toBe(403);
+		const mine = await note(as("dev2"), ok);
+		expect(mine.status).toBe(200);
+		expect(mine.body).toMatchObject({ version: t.version, note: { text: ok, by: "dev2" } });
+		expect(mine.body.note.messageId).toEqual(expect.any(Number));
+		const again = await note(owner, ok.replace("A.", "A2."));
+		expect(again.body.note).toMatchObject({
+			text: ok.replace("A.", "A2."),
+			by: "owner",
+			messageId: null,
+		});
+		const events = (await task(owner, t.id)).body.events.filter(
+			(e: { kind: string }) => e.kind === "note",
+		);
+		expect(events.map((e: { actor: string }) => e.actor)).toEqual(["dev2", "owner"]);
+		expect(events[0].data.note).toBe(ok);
 	});
 
 	it("st send --task: the task travels on the message; another project's is refused; live `task` events reach the owner only", async () => {
@@ -4720,6 +4876,8 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 				conversationId: null,
 				since: m.body.created_at,
 				messageId: m.body.id,
+				// #526: who started it — here, the person.
+				startedBy: { kind: "request", from: "owner" },
 			},
 		]);
 		const run = await claim("tb");
@@ -4737,6 +4895,8 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 				conversationId: null,
 				since: run.started_at,
 				messageId: m.body.id,
+				// #526: who started it — here, the person.
+				startedBy: { kind: "request", from: "owner" },
 			},
 		]);
 		expect(re.body.previousRunActive).toEqual([{ messageId: m.body.id, agent: "tb" }]);
@@ -7568,6 +7728,19 @@ describe("project secrets (#892)", () => {
 		});
 		expect(blocked.status).toBe(200);
 		expect((blocked.body.task ?? blocked.body).blockedReason).toBe(want);
+		// …and its note (#512), with its history.
+		const noted = await call(as("sec"), "POST", `/tasks/${task.id}/note`, {
+			note: `Decisiones: ${said}\nDescartado: nada.\nPróximo paso: seguir.`,
+		});
+		expect(noted.status).toBe(200);
+		expect(noted.body.note.text).toBe(
+			`Decisiones: ${want}\nDescartado: nada.\nPróximo paso: seguir.`,
+		);
+		expect(
+			JSON.stringify(
+				db.prepare("SELECT data FROM task_events WHERE task_id = ? AND kind = 'note'").all(task.id),
+			),
+		).not.toContain(SECRET);
 		// 5. The result, before the UPDATE: the person's message and its row.
 		const res = await call(as("sec"), "POST", `/runner/messages/${run}/result`, {
 			state: "done",
@@ -8250,5 +8423,126 @@ describe("contract: what the frontend's types declare is what the routes answer 
 				r.body[group].items.length,
 				`search.${group} found nothing to compare`,
 			).toBeGreaterThan(0);
+	});
+});
+
+describe("one task, one work at a time per agent (#516)", () => {
+	const PX = "p-excl";
+	const [W1, W2, RW] = ["excl-uno", "excl-dos", "rev-uno"];
+	let task = 0;
+	const ids: Record<string, string> = {};
+	const send = (to: string, work: string | null, extra: Record<string, unknown> = {}) =>
+		call(as("jefe"), "POST", "/messages", {
+			to,
+			body: "x",
+			...(work ? { work } : {}),
+			task,
+			...extra,
+		});
+	const clear = () =>
+		db
+			.prepare("DELETE FROM agent_messages WHERE to_id IN ('excl', 'rev') AND task_id = ?")
+			.run(task);
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Excl', 'c-excl', 'h')",
+		).run(PX, OWNER);
+		for (const [i, name] of ["jefe", "excl", "rev"].entries()) {
+			const sid = `cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcd0${i}`;
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${name}`);
+			const a = await acp.create(sid, OWNER, name, { projectId: PX });
+			tokens[name] = acp.tokenFor(a.agent_id);
+			ids[name] = a.agent_id;
+		}
+		for (const [w, agent, port] of [
+			[W1, "excl", 20000],
+			[W2, "excl", 20100],
+			[RW, "rev", 20000],
+		] as const)
+			db.prepare(
+				"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, ?, ?, ?, ?, ?, 'active', 'owner')",
+			).run(OWNER, w, ids[agent], PX, `work/${w}`, port);
+		task = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, status, assignee, reviewer, created_by, updated_by) VALUES (?, ?, 'task', 'Una', 'doing', 'excl', 'rev', 'owner', 'owner')",
+				)
+				.run(OWNER, PX).lastInsertRowid,
+		);
+	});
+
+	it("#6524 + #6531 again: 201, then 409 naming the message, its work and since when; the same work, a conversation, the reviewer and the person go through", async () => {
+		await inRun("jefe", async () => {
+			const first = await send("excl", W1);
+			expect(first.status).toBe(201);
+			const second = await send("excl", W2);
+			expect(second.status).toBe(409);
+			expect(second.body).toMatchObject({
+				error: "task-running-elsewhere",
+				task,
+				messageId: first.body.id,
+				work: W1,
+				state: "pending",
+				since: first.body.created_at,
+			});
+			expect(second.body.message).toMatch(
+				new RegExp(
+					`ya está en cola en el trabajo ${W1} \\(mensaje #${first.body.id}, desde .+ UTC\\); mandalo ahí`,
+				),
+			);
+			// Nothing written, nothing spent.
+			expect(
+				db
+					.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE to_id = 'excl' AND context = ?")
+					.get(W2),
+			).toEqual({ n: 0 });
+			expect((await send("excl", W1)).status).toBe(201);
+			expect((await send("excl", null)).status).toBe(201);
+			expect((await send("rev", RW)).status).toBe(201);
+		});
+		const person = await call(owner, "POST", "/messages", {
+			to: "excl",
+			body: "x",
+			work: W2,
+			task,
+		});
+		expect(person.status).toBe(201);
+		clear();
+	});
+
+	it("two sends at once to two works: exactly one is written", async () => {
+		await inRun("jefe", async () => {
+			const both = await Promise.all([send("excl", W1), send("excl", W2)]);
+			expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+		});
+		expect(
+			db
+				.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE to_id = 'excl' AND task_id = ?")
+				.get(task),
+		).toEqual({ n: 1 });
+		clear();
+	});
+
+	it("once it ended, the task goes to another work; the rule reads by idx_agent_messages_task_active", async () => {
+		await inRun("jefe", async () => {
+			const first = await send("excl", W1);
+			db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(first.body.id);
+			expect((await send("excl", W2)).status).toBe(201);
+		});
+		clear();
+		const plan = (
+			db
+				.prepare(
+					`EXPLAIN QUERY PLAN SELECT 1 FROM agent_messages o WHERE o.owner_user_id = ? AND o.task_id = ?
+					 AND o.state IN ('pending', 'running') AND o.to_id = ? AND o.context IS NOT NULL AND o.context <> ?`,
+				)
+				.all(OWNER, task, "excl", W1) as Array<{ detail: string }>
+		).map((r) => r.detail);
+		expect(plan.join("\n")).toMatch(
+			/idx_agent_messages_task_active \(owner_user_id=\? AND task_id=\?\)/,
+		);
 	});
 });

@@ -56,9 +56,11 @@ import {
 	type BatchResult,
 	type ExternalWait,
 } from "./api.js";
+import { continuationCapOf, ensureAutomation, onAutomation } from "./automationStore.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { createDialog, type Dialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { continuationWhat, waitContinuation } from "./continuationModel.js";
 import { relativeDate } from "./format.js";
 import { projectName } from "./projectDirectory.js";
 import { navigateProject } from "./router.js";
@@ -218,12 +220,15 @@ export function openInbox(opener?: Element | null, opts: { question?: number } =
 	render();
 	refreshInbox(0);
 	const onInboxChange = onInbox(() => render());
+	// A held continuation's sentence says the project's cap once its page is read.
+	const onCaps = onAutomation(() => render());
 	// The registry (who exists, what each agent does now) repaints the rows too.
 	const onAgents = () => render();
 	window.addEventListener("st:acp-agents", onAgents);
 	window.addEventListener("st:acp-status", onAgents);
 	unsub = () => {
 		onInboxChange();
+		onCaps();
 		window.removeEventListener("st:acp-agents", onAgents);
 		window.removeEventListener("st:acp-status", onAgents);
 	};
@@ -669,7 +674,8 @@ function decideNodes(
 		nodes.push(
 			keep("h:held", nHeld, () => {
 				const h = el("div", "acp-inbox-sechead is-held");
-				h.append(el("h3", "acp-inbox-sec", `Resultados retenidos · ${nHeld}`));
+				// Results and continuations alike: what did not reach an agent (§4.5, principle 3).
+				h.append(el("h3", "acp-inbox-sec", `Retenidos · ${nHeld}`));
 				return h;
 			}),
 		);
@@ -1286,7 +1292,7 @@ function runBatch(which: number[] | "all"): void {
 	})();
 }
 
-// ── Resultados retenidos (5C B3) ────────────────────────────────────────────
+// ── Retenidos (5C B3; continuaciones, #526) ─────────────────────────────
 
 type Unreadable = NonNullable<AcpInbox["automation"]>["unreadable"][number];
 /** Reviewed here, until the read that no longer lists them (the row goes at once). */
@@ -1302,7 +1308,7 @@ function heldHead(pid: string): HTMLElement {
 	const name = projectLabel(pid);
 	return keep(`hh:${pid}`, name, () => {
 		const h = el("div", "acp-inbox-topic");
-		h.append(headLine(pid, "Resultados retenidos"));
+		h.append(headLine(pid, "Retenidos"));
 		return h;
 	});
 }
@@ -1311,7 +1317,10 @@ function heldHead(pid: string): HTMLElement {
 function heldItem(w: ExternalWait): HTMLElement {
 	const agent = w.agent ?? "";
 	const act = pendingAction(w);
-	return keep(`w:${w.id}`, [pendingText(w), act, w.closedAt, w.taskId, w.conversationId], () => {
+	const cont = waitContinuation(w);
+	if (cont) ensureAutomation(w.projectId);
+	const said = pendingText(w, cont ? continuationCapOf(w.projectId) : null);
+	return keep(`w:${w.id}`, [said, act, w.closedAt, w.taskId, w.conversationId], () => {
 		const { item, main } = itemShell(
 			"is-held",
 			agent || "?",
@@ -1322,11 +1331,17 @@ function heldItem(w: ExternalWait): HTMLElement {
 			main
 				.querySelector(".acp-ib-where")
 				?.append(el("span", "acp-ib-time", ` · ${clockTime(w.closedAt)}`));
-		const out = waitOutcome(w);
+		const out = cont ? null : waitOutcome(w);
 		main.append(
-			el("p", "acp-ib-what", `${waitWhat(w)}${out && w.state !== "expired" ? ` · ${out}` : ""}`),
+			el(
+				"p",
+				"acp-ib-what",
+				cont
+					? continuationWhat(cont)
+					: `${waitWhat(w)}${w.state === "expired" ? " · vencido" : out ? ` · ${out}` : ""}`,
+			),
 		);
-		main.append(el("p", "acp-ib-quote", pendingText(w)));
+		main.append(el("p", "acp-ib-quote", said));
 		const acts = el("div", "acp-ib-acts");
 		const status = el("p", "acp-ib-status");
 		status.setAttribute("role", "status");
@@ -1399,14 +1414,18 @@ function heldItem(w: ExternalWait): HTMLElement {
 		});
 		acts.append(seen);
 		main.append(acts);
-		if (act === "budget-task" || act === "budget-goal")
-			main.append(
-				el(
-					"p",
-					"acp-ib-help",
-					"Ampliarlo no reenvía este resultado; lo que se cumpla después sí llega.",
-				),
-			);
+		// No «pedírselo igual» for a continuation (adenda 1 §1.4): the person looks at the task.
+		const help =
+			act === "budget-task" || act === "budget-goal"
+				? `Ampliarlo no reenvía este ${cont ? "pedido" : "resultado"}; lo que se cumpla después sí llega.`
+				: cont && w.heldReason === "loop"
+					? "Mirá la tarea antes de pedirle que siga: tres veces no avanzó."
+					: cont && w.heldReason === "agent-daily-cap"
+						? `Se vuelven a pedir solas cuando @${agent} quede debajo del tope. Si es urgente, escribile en la tarea.`
+						: w.kind === "deploy" && w.state === "expired" && agent
+							? `Si el deploy se hizo después, @${agent} no se enteró: avisale en el tema.`
+							: null;
+		if (help) main.append(el("p", "acp-ib-help", help));
 		main.append(status);
 		return item;
 	});

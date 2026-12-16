@@ -1940,3 +1940,30 @@ button.tb-decl:focus-visible,
   position: relative;
   z-index: 1;
 }
+/* The agent's note (#526, ux-detalle §5.1): read as the agents' text, folded past 8 lines. */
+.tb-note-body {
+  font-size: var(--fs-base);
+  line-height: var(--lh-read);
+  color: var(--c-text-2);
+  overflow-wrap: anywhere;
+}
+.tb-note-body.is-folded {
+  max-height: calc(var(--fs-base) * var(--lh-read) * 8);
+  overflow: hidden;
+}
+.tb-note-old {
+  margin-top: 8px;
+}
+.tb-note-old summary,
+.tb-note-one summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.tb-note-one {
+  padding-left: 12px;
+  color: var(--c-text-2);
+}

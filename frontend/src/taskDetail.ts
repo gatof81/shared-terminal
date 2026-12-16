@@ -7,6 +7,7 @@
 // says the task, its goal or one of its tasks changed, and after a reconnect.
 
 import { revealInTopic } from "./acpConversation.js";
+import { openInbox } from "./acpInbox.js";
 import { onInbox } from "./acpInboxStore.js";
 import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
 import {
@@ -18,7 +19,10 @@ import {
 	type TaskLink,
 } from "./api.js";
 import { automationOf, ensureAutomation, onAutomation } from "./automationStore.js";
+import { markdownBlock } from "./chatMarkdown.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
+import { nowReasonText } from "./continuationModel.js";
+import { libraryDate } from "./format.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
 import {
@@ -40,11 +44,14 @@ import {
 	type Board,
 	childrenOf,
 	declaredBy,
+	earlierNotes,
 	eventText,
 	type Flag,
 	GROUPS,
 	joined,
 	newest,
+	noteTitle,
+	noteWhen,
 	PRIORITY,
 	pathOf,
 	prUrl,
@@ -456,7 +463,7 @@ function render(p: string): void {
 		// A goal's «Ahora» only when there is something: its tasks have theirs.
 		const before = t.previousRunActive ?? [];
 		if (!goal || contra || signals.lines.length || before.length)
-			parts.push(now(p, contra, signals.lines, before));
+			parts.push(now(p, contra, signals.lines, before, reasonOf(t, b)));
 		parts.push(fields(p, t, goal, b));
 		if (t.parentId === null) {
 			const spent = budget(t);
@@ -473,6 +480,9 @@ function render(p: string): void {
 					section("Descripción", el("div", "tb-desc", t.description)),
 				),
 			);
+		// Under what is verified («Ahora», the fields): the state above rules (§5.1).
+		const note = noteSection(t);
+		if (note) parts.push(note);
 		const links = linksSection(p, t, b.tasks.get(t.rootId) ?? null);
 		if (links) parts.push(links);
 		const waits = waitsSection(p);
@@ -560,6 +570,61 @@ function section(title: string, ...nodes: Array<HTMLElement | null>): HTMLElemen
 	return s;
 }
 
+/** Notes opened whole, by task (they stay open while the detail repaints). */
+const notesOpen = new Set<number>();
+
+/**
+ * The agent's note (#526, ux-detalle §5.1): what only the agent knows, marked
+ * unverified, folded past 8 lines; the ones before it, folded at the foot.
+ * No note, no section: nothing asks the person for one.
+ */
+function noteSection(t: AcpTask): HTMLElement | null {
+	const note = t.note;
+	if (!note) return null;
+	const before = shown?.task.id === t.id ? earlierNotes(shown.events, note) : [];
+	const key = [note.text, note.at, note.by, t.assignee, before.map((n) => n.at)];
+	return part("note", key, () => {
+		const s = small(section(noteTitle(note, t.assignee)), noteWhen(note.at));
+		s.classList.add("tb-note");
+		const body = el("div", "tb-note-body");
+		body.append(markdownBlock(note.text));
+		const open = notesOpen.has(t.id);
+		body.classList.toggle("is-folded", !open);
+		const more = button("", "tb-link tb-note-more", () => {
+			const now = !notesOpen.has(t.id);
+			if (now) notesOpen.add(t.id);
+			else notesOpen.delete(t.id);
+			body.classList.toggle("is-folded", !now);
+			label(now);
+		});
+		const label = (on: boolean) => {
+			more.textContent = on ? "Ocultar la nota ▴" : "Ver la nota entera ▾";
+			more.setAttribute("aria-expanded", String(on));
+		};
+		label(open);
+		// Only when it passes its 8 lines: that takes layout.
+		more.hidden = true;
+		requestAnimationFrame(() => {
+			more.hidden = !open && body.scrollHeight <= body.clientHeight + 1;
+		});
+		s.append(body, more);
+		if (before.length) {
+			const old = el("details", "tb-note-old");
+			old.append(el("summary", undefined, `Notas anteriores (${before.length})`));
+			for (const n of before) {
+				const one = el("details", "tb-note-one");
+				one.append(
+					el("summary", undefined, `@${n.by} · ${libraryDate(n.at)}`),
+					markdownBlock(n.text),
+				);
+				old.append(one);
+			}
+			s.append(old);
+		}
+		return s;
+	});
+}
+
 function small(s: HTMLElement, text: string): HTMLElement {
 	s.querySelector("h3")?.append(" ", el("small", undefined, text));
 	return s;
@@ -571,10 +636,11 @@ function now(
 	contra: Flag | undefined,
 	lines: ActivityLine[],
 	before: NonNullable<AcpTask["previousRunActive"]>,
+	reason: { text: string; pendientes: boolean } | null,
 ): HTMLElement {
 	// The question's words come with Pendientes, read apart.
 	const built = lines.map((l) => activityEl(l, { go: (x) => leadsTo(p, x) }));
-	return part("now", [contra, lines, built.map((x) => x.textContent), before], () => {
+	return part("now", [contra, lines, built.map((x) => x.textContent), before, reason], () => {
 		const box = el("div", "tb-now");
 		if (contra)
 			box.append(
@@ -594,9 +660,34 @@ function now(
 					`@${r.agent} sigue con una ejecución de antes de la reasignación`,
 				),
 			);
+		// Why nobody goes on with it (§4.3 b), from the backend's code — the same
+		// rule the delivery uses; said only when nothing of it runs or is queued.
+		if (reason) {
+			const line = el("p", "tb-detail-note tb-now-why", reason.text);
+			if (reason.pendientes) {
+				line.append("\u00a0·\u00a0");
+				const go = el("button", "acp-link", "Pendientes ›");
+				go.type = "button";
+				go.addEventListener("click", () => openInbox(go));
+				line.append(go);
+			}
+			box.append(line);
+		}
 		if (!box.childNodes.length)
 			box.append(el("p", "tb-detail-note", "Nadie está trabajando en esta tarea ahora."));
 		return small(section("Ahora", box), "según mensajes y trabajos · no cambia el estado");
+	});
+}
+
+/** «Ahora»'s reason line (#526), when nothing of the task runs or is queued. */
+function reasonOf(t: AcpTask, b: Board): { text: string; pendientes: boolean } | null {
+	if (!t.continuation) return null;
+	if ((t.activity ?? []).some((a) => a.kind === "running" || a.kind === "queued")) return null;
+	const wait = (t.activity ?? []).find((a) => a.kind === "externalWait")?.wait;
+	return nowReasonText(t.continuation, {
+		assignee: t.assignee,
+		titleOf: (id) => b.tasks.get(id)?.title ?? null,
+		waitText: wait ? waitWhat(wait) : null,
 	});
 }
 

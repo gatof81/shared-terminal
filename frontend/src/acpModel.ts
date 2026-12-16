@@ -3,6 +3,8 @@
 // status words. No DOM, no network: unit-tested in acpModel.test.ts.
 
 import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
+import { deliveredContinuation, readyText } from "./continuationModel.js";
+import { clockTime } from "./format.js";
 import { agentWaitShort, agentWaitText } from "./waitModel.js";
 
 /** The models offered for an ACP agent; the first is the default. */
@@ -188,7 +190,10 @@ export function agentStatus(a: AgentStatusInput, now: number, authRequired = fal
 			label: a.runnerSeenAt ? `runner sin señal${queued}` : `runner sin conectar${queued}`,
 			tone: "off",
 		};
-	return { label: a.pending ? `${a.pending} en cola` : "disponible", tone: "ok" };
+	if (a.pending) return { label: `${a.pending} en cola`, tone: "ok" };
+	// §4.2: a suffix of the word, never a new one — counted with continuity off too.
+	const ready = readyText(a.readyTasks);
+	return { label: ready ? `disponible · ${ready}` : "disponible", tone: "ok" };
 }
 
 /**
@@ -248,7 +253,8 @@ export function sidebarAgentStatus(
 					? "trabajando"
 					: st.tone === "off"
 						? "sin señal"
-						: "disponible";
+						: // The rail is narrow: «2 tareas listas» is the short form (§4.2).
+							(readyText(st.label.startsWith("disponible") ? a.readyTasks : 0) ?? "disponible");
 	return { ...st, word, asks: st.tone === "warn" };
 }
 
@@ -421,6 +427,8 @@ export function teamState(
 		| "waitingInput"
 		| "heldBy"
 		| "externalWaits"
+		| "readyTasks"
+		| "claimPause"
 	>,
 	ctx: {
 		here: string | null;
@@ -463,6 +471,18 @@ export function teamState(
 			...(process ? { short: `ocupado${inQueue}` } : {}),
 		};
 	}
+	// A deploy's pause wins over what it waits for (@qa, #526 §6.3): nothing of
+	// its queue starts until it ends, whatever else it waits for.
+	if (queued && a.queue?.[0]?.wait?.reason === "claims-paused") {
+		// The rail cuts the long form at 360 px and 125 %, and the hour is what
+		// matters (@designer, #1224): the short one keeps it.
+		const until = pauseUntil(a);
+		return {
+			label: `${queued} en cola · pausa por deploy${until}`,
+			tone: "busy",
+			...(until ? { short: `${queued} en cola · pausa${until}` } : {}),
+		};
+	}
 	const waiting = a.waitingFor?.[0];
 	if (waiting) return { label: `esperando a @${waiting.agent}`, tone: "idle" };
 	// What it waits for on GitHub (5B), the one of the topic on screen first;
@@ -484,7 +504,10 @@ export function teamState(
 						: "";
 		return { label: `${queued} en cola${why}`, tone: "busy" };
 	}
-	return { label: "disponible", tone: "ok" };
+	const ready = readyText(a.readyTasks);
+	return ready
+		? { label: `disponible · ${ready}`, tone: "ok", short: ready }
+		: { label: "disponible", tone: "ok" };
 }
 
 /** Where a run is: a work, or a topic's (the Archive's) main checkout. */
@@ -508,6 +531,9 @@ export function eventTime(m: AcpMessage): string {
 /** A row is news for a reader whose mark is `readAt` (null: never read). */
 export function isUnread(m: AcpMessage, readAt: string | null): boolean {
 	if (m.from_id === "owner" && !(m.state === "done" && m.result_text)) return false;
+	// The backend's UNSEEN_OTHERS (conversations.ts) leaves a continuation out
+	// (ux-detalle §4.1): an agent going on by itself is no news, what it says is.
+	if (deliveredContinuation(m)) return false;
 	return readAt === null || Date.parse(eventTime(m)) > Date.parse(readAt);
 }
 
@@ -624,7 +650,7 @@ export interface WaitPart {
 
 export interface WaitContext {
 	/** The agent the message waits for, as last read. */
-	agent?: Pick<AcpAgentInfo, "runningIn">;
+	agent?: Pick<AcpAgentInfo, "runningIn" | "claimPause">;
 	name: string;
 	/** The message's own topic and work. */
 	here: string | null;
@@ -643,6 +669,13 @@ function quoted(title: string): string {
 }
 
 /** What comes after «en cola — » (empty: nothing to say); null: not «en cola» (a login). */
+/** « hasta 10:42» while a deploy's claim pause holds (#526 §6.1); "" when /agents did not say it. */
+export function pauseUntil(a: Pick<AcpAgentInfo, "claimPause"> | undefined, sep = ""): string {
+	const until = a?.claimPause?.until;
+	const d = until ? new Date(until) : null;
+	return d && !Number.isNaN(d.getTime()) ? `${sep} hasta ${clockTime(d)}` : "";
+}
+
 export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart[] | null {
 	if (!wait) return [];
 	const by = wait.by ?? {};
@@ -696,8 +729,8 @@ export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart
 		case "claims-paused":
 			return [
 				text(
-					"en pausa por un deploy del servidor",
-					"Nada empieza mientras dura la pausa (hasta 30 min); lo que espera sigue en la cola",
+					`en pausa por un deploy${pauseUntil(ctx.agent, ",")}`,
+					"Mientras se actualiza el servidor no empieza nada nuevo. Lo que corre termina; lo que espera sigue en la cola.",
 				),
 			];
 		case "global-full":

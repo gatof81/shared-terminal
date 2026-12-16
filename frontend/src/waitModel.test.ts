@@ -42,6 +42,8 @@ describe("«pasaron» apart from skipped and neutral (#399)", () => {
 	it("never counts a skipped or neutral check as passed; an older result says «pasaron»", () => {
 		const ok = (o: Partial<ExternalWait>) =>
 			waitOutcome(wait(1, { state: "met", outcome: "success", ...o }));
+		// A met deploy: it runs now (§6.1), not «en curso».
+		expect(ok({ kind: "deploy", ref: SHA })).toBe("ya corre");
 		expect(ok({ total: 5, passed: 2, skipped: 3, neutral: 0 })).toBe(
 			"pasaron 2 · salteados 3 (de 5)",
 		);
@@ -174,7 +176,7 @@ describe("waitState: the first rule that applies", () => {
 		expect(met("held")).toEqual({ text: "retenida: te espera en Pendientes", tone: "warn" });
 		expect(met(null).text).toBe("se cumplió · entregando…");
 		expect(waitState(wait(1, { state: "expired" }), reading, NOW).text).toBe(
-			"venció sin resultado (24 h)",
+			"venció sin resultado (24\u00a0h)",
 		);
 		const cancelled = (reason: string) =>
 			waitState(wait(1, { state: "cancelled", reason }), reading, NOW).text;
@@ -338,7 +340,7 @@ describe("5C: delivery, held results and the delivered note", () => {
 				reading,
 				NOW,
 			).text,
-		).toBe("venció sin resultado (24 h) · se le avisó a @developer");
+		).toBe("venció sin resultado (24\u00a0h) · se le avisó a @developer");
 	});
 	it("task-deps and not-started words", () => {
 		const deps = wait(1, { kind: "task-deps", ref: "210", state: "met", outcome: "success" });
@@ -395,16 +397,45 @@ describe("5C: delivery, held results and the delivered note", () => {
 			delivery: "delivered",
 			result: { running: SHA2 },
 		});
+		// Where it was declared, not the task (§6.1).
+		expect(pendingAction({ ...deploy, conversationId: "c1", taskId: 210 })).toBe("topic");
+		expect(pendingAction({ ...deploy, conversationId: null, taskId: 210 })).toBe("task");
 		expect(pendingText(deploy)).toBe(
-			"El deploy de a1b2c3d no llegó en 24 h: el backend corre e4f5a6b. Se le avisó a @developer.",
+			"El deploy de a1b2c3d no llegó en 24\u00a0h: el backend corre e4f5a6b. Se le avisó a @developer.",
 		);
 		expect(pendingText({ ...deploy, result: { running: null } })).toContain(
 			"no se sabe qué versión corre el backend",
 		);
 		// A project that verifies deploys on GitHub never shows this backend's build (#338).
 		expect(pendingText({ ...deploy, result: { environment: "production" } })).toBe(
-			"El deploy de a1b2c3d no llegó en 24 h: ningún deployment exitoso de ese commit (o uno posterior) en «production». Se le avisó a @developer.",
+			"El deploy de a1b2c3d no llegó en 24\u00a0h: ningún deployment exitoso de ese commit (o uno posterior) en «production». Se le avisó a @developer.",
 		);
+	});
+	it("Pendientes: a held continuation says why it was not asked (#526, §4.5)", () => {
+		const cont = (heldReason: ExternalWait["heldReason"]) =>
+			wait(3, {
+				kind: "continuation",
+				ref: "22",
+				state: "met",
+				delivery: "held",
+				heldReason,
+				taskId: 22,
+			});
+		expect(pendingText(cont("loop"))).toBe(
+			"No se le pidió a @developer: 3 continuaciones de #22 sin avances.",
+		);
+		expect(pendingText(cont("agent-daily-cap"), 20)).toBe(
+			"No se le pidió a @developer: llegó al tope de 20 continuaciones en las últimas 24\u00a0h.",
+		);
+		// Until the project's page is read, the sentence goes without the number.
+		expect(pendingText(cont("agent-daily-cap"))).toBe(
+			"No se le pidió a @developer: llegó al tope de continuaciones en las últimas 24\u00a0h.",
+		);
+		expect(pendingText(cont("task-budget"))).toBe(
+			"No se le entregó a @developer: la tarea #22 no tiene presupuesto.",
+		);
+		expect(pendingAction(cont("loop"))).toBe("task");
+		expect(pendingAction(cont("agent-daily-cap"))).toBe("task");
 	});
 	it("deliveredWait: only from system's structured field; malformed is null; only https links", () => {
 		const json = JSON.stringify({

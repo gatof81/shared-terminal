@@ -127,6 +127,10 @@ export function readRoute(): Route | null {
  *   #/projects/<pid>/tasks[/<id>]  the task board (4B), a task's detail over it
  *   #/projects/<pid>/settings      «Ajustes del proyecto» (R-B): its secrets
  *   #/projects/<pid>/shared        the Biblioteca: the project's shared files (#894)
+ *   #/projects/<pid>/knowledge[/<id>][?q&scope&author&category&state]
+ *                                  «Conocimiento» (Etapa 6, #527): the list (its
+ *                                  filters in the query, as the Biblioteca's), or
+ *                                  one entry's detail (<id> = the number of k<N>)
  *   #/projects/<pid>[/c/<cid>]/tools/<agent>/<ws>/<tool>[/<detail>]
  *                                  Herramientas (3B F4): an agent's Files, Git
  *                                  or Terminal, over the topic it was opened
@@ -142,7 +146,8 @@ export type ProjectPage =
 	| "tasks"
 	| "settings"
 	| "shared"
-	| "saved";
+	| "saved"
+	| "knowledge";
 
 export type ToolName = "terminal" | "files" | "git";
 const TOOLS: readonly ToolName[] = ["terminal", "files", "git"];
@@ -170,6 +175,10 @@ export interface ProjectRoute {
 	messageId?: number;
 	/** For `page: "tasks"`: the task whose detail is open over the board. */
 	taskId?: number;
+	/** For `page: "knowledge"`: the entry whose detail is open (the N of k<N>). */
+	knowledgeId?: number;
+	/** For `page: "knowledge"`: the list's filters (in the address's query; each absent = not filtered). */
+	knowledge?: KnowledgeRoute;
 	/** For `page: "archive"`: which of its chats (`project` or `@<agent>`); absent = the list. */
 	archive?: string;
 	/** For `page: "shared"`: the «Eliminados» tab and the filters (in the address's query). */
@@ -185,6 +194,16 @@ export interface LibraryRoute {
 	topic?: string;
 }
 const LIBRARY_KEYS = ["q", "type", "author", "topic"] as const;
+
+/** «Conocimiento»'s filters, as the API names them (absent: all; `state` absent: live). */
+export interface KnowledgeRoute {
+	q?: string;
+	scope?: string;
+	author?: string;
+	category?: string;
+	state?: string;
+}
+export const KNOWLEDGE_KEYS = ["q", "scope", "author", "category", "state"] as const;
 
 export function parseProjectRoute(hash: string): ProjectRoute | null {
 	const t =
@@ -225,6 +244,23 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 		}
 		const plain = !library.deleted && LIBRARY_KEYS.every((k) => library[k] === undefined);
 		return { projectId, page: "shared", ...(plain ? {} : { library }) };
+	}
+	const kn = /^#\/projects\/([^/?#]+)\/knowledge(?:\/(\d{1,15}))?(?:\?([^#]*))?$/.exec(hash);
+	if (kn) {
+		const projectId = decode(kn[1]!);
+		if (projectId === null || projectId === "") return null;
+		const knowledge: KnowledgeRoute = {};
+		const q = new URLSearchParams(kn[3] ?? "");
+		for (const k of KNOWLEDGE_KEYS) {
+			const v = q.get(k);
+			if (v) knowledge[k] = v;
+		}
+		return {
+			projectId,
+			page: "knowledge",
+			...(kn[2] ? { knowledgeId: Number(kn[2]) } : {}),
+			...(Object.keys(knowledge).length ? { knowledge } : {}),
+		};
 	}
 	const m =
 		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)(?:\/m\/(\d{1,15}))?|settings|saved))?$/.exec(
@@ -270,6 +306,13 @@ export function projectRouteHash(route: ProjectRoute): string {
 	if (page === "tasks") return `${base}/tasks${route.taskId ? `/${route.taskId}` : ""}`;
 	if (page === "settings") return `${base}/settings`;
 	if (page === "saved") return `${base}/saved`;
+	if (page === "knowledge") {
+		const q = new URLSearchParams();
+		for (const k of KNOWLEDGE_KEYS)
+			if (route.knowledge?.[k]) q.set(k, route.knowledge[k] as string);
+		const qs = q.toString();
+		return `${base}/knowledge${route.knowledgeId ? `/${route.knowledgeId}` : ""}${qs ? `?${qs}` : ""}`;
+	}
 	if (page === "shared") {
 		const l = route.library;
 		const q = new URLSearchParams();
