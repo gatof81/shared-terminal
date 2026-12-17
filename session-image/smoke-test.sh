@@ -29,6 +29,9 @@
 #      resolve for the developer user, and fontconfig finds a font.
 #  11. Files writes (#895): backend/src/fsWrite.smoke.ts against this image —
 #      edit, create, rename, delete, upload and batches, inside the container.
+#  12. a ~/.claude.json (and ~/.claude) that stopped being a link while the
+#      workspace copy exists is set aside as .st/*.local-<stamp> on the next
+#      start, never dropped (#592).
 #
 # Phase 6 extracts the wrapper/kill scripts from backend/src/dockerManager.ts
 # via a tsx probe instead of keeping copies here: a copy would drift the day
@@ -50,18 +53,20 @@ C3="st-smoke-c-$SUFFIX"
 C4="st-smoke-d-$SUFFIX"
 C5="st-smoke-e-$SUFFIX"
 C6="st-smoke-f-$SUFFIX"
+C7="st-smoke-g-$SUFFIX"
 WS="$(mktemp -d)"
 WS2="$(mktemp -d)"
 WS3="$(mktemp -d)"
 WS4="$(mktemp -d)"
+WS5="$(mktemp -d)"
 FAILS=0
 
 cleanup() {
-	docker rm -f "$C1" "$C2" "$C3" "$C4" "$C5" "$C6" >/dev/null 2>&1
+	docker rm -f "$C1" "$C2" "$C3" "$C4" "$C5" "$C6" "$C7" >/dev/null 2>&1
 	# The workspace contents are uid-1000-owned (written from inside the
 	# containers), so the host user usually can't delete them directly —
 	# empty each dir from a throwaway container first, then drop the shell.
-	for ws in "$WS" "$WS2" "$WS3" "$WS4"; do
+	for ws in "$WS" "$WS2" "$WS3" "$WS4" "$WS5"; do
 		docker run --rm -v "$ws":/ws --entrypoint bash "$IMAGE" \
 			-c 'rm -rf /ws/* /ws/.[!.]* 2>/dev/null; true' >/dev/null 2>&1
 		rm -rf "$ws" 2>/dev/null
@@ -91,7 +96,7 @@ wait_ready() {
 
 # The backend chowns each workspace to WORKSPACE_UID (1000); the test host's
 # runner user usually isn't 1000, so open the dirs up instead.
-chmod 777 "$WS" "$WS2" "$WS3" "$WS4"
+chmod 777 "$WS" "$WS2" "$WS3" "$WS4" "$WS5"
 
 # ── Phase 1: fresh boot, entrypoint clean ────────────────────────────────────
 phase "Phase 1: fresh boot"
@@ -381,6 +386,39 @@ if (cd "$REPO_ROOT/backend" && npx tsx src/fsWrite.smoke.ts "$IMAGE"); then
 else
 	fail "fsWrite.smoke.ts failed (its output is above)"
 fi
+
+# ── Phase 12: a link replaced by a real file/dir is set aside (#592) ─────────
+phase "Phase 12: ~/.claude{,.json} replaced by real copies, then stop+start"
+# The shape from the wild: a tool rewrites ~/.claude.json with its own
+# atomic replace, so the link becomes a plain file in the container layer
+# while the workspace copy is still there. Same for the directory.
+docker run -d --name "$C7" -v "$WS5":/home/developer/workspace "$IMAGE" >/dev/null
+wait_ready "$C7" || exit 1
+docker exec "$C7" bash -c 'printf ws-json > ~/.claude.json && printf ws-cred > ~/.claude/.credentials.json \
+	&& rm ~/.claude.json ~/.claude && printf local-json > ~/.claude.json \
+	&& mkdir ~/.claude && printf local-cred > ~/.claude/.credentials.json'
+docker stop -t 1 "$C7" >/dev/null && docker start "$C7" >/dev/null
+i=0
+until [ "$(docker logs "$C7" 2>&1 | grep -c "container ready")" -ge 2 ]; do
+	i=$((i + 1))
+	if [ "$i" -gt 60 ]; then fail "$C7 never re-reached 'container ready'"; docker logs "$C7" 2>&1 | tail -20 >&2; exit 1; fi
+	sleep 0.5
+done
+for l in "/home/developer/.claude.json" "/home/developer/.claude"; do
+	docker exec "$C7" bash -c "[ -L $l ]" && ok "$l is a link again" || fail "$l is not a link after the restart"
+done
+got=$(docker exec "$C7" cat /home/developer/workspace/.st/claude.json 2>/dev/null)
+[ "$got" = "ws-json" ] && ok "workspace claude.json kept its content" || fail ".st/claude.json = '$got' (want 'ws-json')"
+got=$(docker exec "$C7" cat /home/developer/workspace/.st/claude-state/.credentials.json 2>/dev/null)
+[ "$got" = "ws-cred" ] && ok "workspace claude-state kept its content" || fail ".st/claude-state/.credentials.json = '$got' (want 'ws-cred')"
+got=$(docker exec "$C7" bash -c 'cat /home/developer/workspace/.st/claude.json.local-*' 2>/dev/null)
+[ "$got" = "local-json" ] && ok "local ~/.claude.json kept as .st/claude.json.local-*" \
+	|| fail ".st/claude.json.local-* = '$got' (want 'local-json')"
+got=$(docker exec "$C7" bash -c 'cat /home/developer/workspace/.st/claude-state.local-*/.credentials.json' 2>/dev/null)
+[ "$got" = "local-cred" ] && ok "local ~/.claude kept as .st/claude-state.local-*" \
+	|| fail ".st/claude-state.local-*/.credentials.json = '$got' (want 'local-cred')"
+WARNS=$(docker logs "$C7" 2>&1 | grep -c "\[entrypoint\] WARN: .*kept .*\.local-" || true)
+[ "$WARNS" -eq 2 ] && ok "both set-asides named in a WARN" || fail "$WARNS set-aside WARN(s) (want 2)"
 
 echo
 if [ "$FAILS" -eq 0 ]; then
