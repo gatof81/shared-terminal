@@ -182,6 +182,9 @@ function fail(res, text) {
 			console.error(
 				`st: no se puede dar por hecha: depende de ${ids.join(", ")}, que ${ids.length === 1 ? "sigue abierta" : "siguen abiertas"} — quitá la dependencia (st task unlink <id> dep <otra>) o cerrala como wontdo (open-dependencies)`,
 			);
+		} else if (error === "unsupported-type" && Array.isArray(detail.allowed)) {
+			// The list is the backend's (SHARED_TYPES): what to convert the file to.
+			console.error(`st: tipo de archivo no admitido; se admiten: ${detail.allowed.join(", ")} (unsupported-type)`);
 		} else {
 			const why = error === "no-project" && NO_PROJECT[cmd] ? `${REASONS[error]}: ${NO_PROJECT[cmd]}` : (REASONS[error] ?? error);
 			console.error(`st: ${why} (${error}${extra ? `; ${extra}` : ""})`);
@@ -498,6 +501,14 @@ async function status() {
 async function share(list) {
 	const [alt, rest] = option(list, "--alt");
 	if (rest.length !== 1) usage();
+	if (!existsSync(rest[0])) {
+		console.error(`st: no existe el archivo ${rest[0]}`);
+		process.exit(1);
+	}
+	if (!statSync(rest[0]).isFile()) {
+		console.error(`st: ${rest[0]} no es un archivo`);
+		process.exit(1);
+	}
 	const form = new FormData();
 	form.append("file", await openAsBlob(rest[0]), basename(rest[0]));
 	const res = await fetch(`${API}/shared`, { method: "POST", headers: { authorization: headers.authorization }, body: form });
