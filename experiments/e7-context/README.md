@@ -1,0 +1,20 @@
+# Etapa 7 · 7A·3 — sondas de modelo, effort y contexto
+
+Sondas descartables contra el adaptador ACP real (`/opt/st-acp/claude-acp-0.108.0`), por stdio, sin
+Docker y sin Shared Terminal: usan la cuenta de Claude del contenedor donde corren y consumen
+tokens (casi todo con `claude-haiku-5-5`). No tocan agentes, runners ni sesiones reales. Resultados
+y lectura en [`docs/design/etapa-7/inv-modelos-configuracion-contexto.md`](../../docs/design/etapa-7/inv-modelos-configuracion-contexto.md).
+
+| Script | Qué mide |
+| --- | --- |
+| `acp.mjs` | Cliente ACP mínimo; todo lo que escriben las sondas va a `$OUT` (por defecto `/tmp/st-tmp/e7-context`). |
+| `p1.mjs` | Capacidades, `session/options`, `configOptions` en `session/new`, filas de modelo. |
+| `p2.mjs <variante> [modelo]` | Tokens de un mensaje «vacío» por variante (`real`, `noproto`, `emptycwd`, `nosettings`, `useronly`, `projectonly`, `notools`). `WT` = directorio del repo (por defecto el actual); necesita `$OUT/protocol.txt`. |
+| `p3.mjs` | Cambio de modelo y effort a mitad de sesión (caché), opciones por modelo, reanudar con y sin `configOptions`, `/compact`. |
+| `p4.mjs` | Qué effort usa el CLI con «default»; modelo tras reanudar sin `configOptions`. |
+| `p5.mjs` | Ahorro de sacar herramientas (`disallowedTools` y `permissions.deny`). |
+| `tokcount.mjs <archivos…>` | Tokens de cada texto de `$OUT/pieces/`, pegado en una sesión mínima (crecimiento del turno menos el de un turno vacío). |
+| `mine-logs.py` | Sobre los logs propios del agente (`.st/acp/log/m-*.ndjson` y `/tmp/st-acp-runner*.log`): contexto al empezar un mensaje en sesión nueva, reanudada o la misma, y compactaciones. |
+
+Las sondas dejan transcripts en `~/.claude/projects/<cwd>/`: borralos por `sessionId` (están en los
+`.ndjson` de `$OUT`) junto con `$OUT`.
