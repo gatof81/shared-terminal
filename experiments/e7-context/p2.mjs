@@ -15,7 +15,7 @@ const V = {
 	nosugg: { cwd: WT, sp: true, o: { promptSuggestions: false } },
 	bare: { cwd: EMPTY, sp: false, o: { settingSources: [], tools: [] } },
 }[variant];
-const c = start(`/tmp/st-tmp/e7-modelos/p2-${variant}-${model}.ndjson`, { ANTHROPIC_MODEL: model });
+const c = start(`${OUT}/p2-${variant}-${model}.ndjson`, { ANTHROPIC_MODEL: model });
 await c.request("initialize", { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} }, _meta: { jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } } });
 const n = await c.request("session/new", { cwd: V.cwd, mcpServers: [], ...(V.sp ? { systemPrompt: { mode: "append", content: [{ type: "text", text: PROTOCOL }] } } : {}), _meta: { claudeCode: { options: V.o } }, configOptions: [{ configId: "model", value: model }] });
 await c.request("session/set_mode", { sessionId: n.sessionId, modeId: "bypassPermissions" });
