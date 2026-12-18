@@ -1,0 +1,66 @@
+{
+ "resumen": {
+  "n": 26,
+  "minPx": 13,
+  "sizes": {
+   "22.0": 1,
+   "13.0": 3,
+   "15.0": 10,
+   "14.0": 12
+  },
+  "lowContrast": [],
+  "small": []
+ },
+ "metricas": {
+  "n": 60,
+  "minPx": 13,
+  "sizes": {
+   "22.0": 1,
+   "14.0": 20,
+   "13.0": 24,
+   "15.0": 15
+  },
+  "lowContrast": [],
+  "small": []
+ },
+ "tablero": {
+  "n": 277,
+  "minPx": 13,
+  "sizes": {
+   "14.0": 8,
+   "16.0": 48,
+   "13.0": 170,
+   "15.0": 51
+  },
+  "lowContrast": [],
+  "small": []
+ },
+ "tarea21": {
+  "n": 67,
+  "minPx": 13,
+  "sizes": {
+   "22.0": 1,
+   "13.0": 55,
+   "15.0": 2,
+   "16.0": 1,
+   "14.0": 7,
+   "18.0": 1
+  },
+  "lowContrast": [],
+  "small": []
+ },
+ "pendientes": {
+  "n": 80,
+  "minPx": 13,
+  "sizes": {
+   "16.0": 1,
+   "13.0": 40,
+   "22.0": 1,
+   "14.0": 36,
+   "15.0": 2
+  },
+  "lowContrast": [],
+  "small": []
+ },
+ "inboxAria": "Pendientes: 8 — 1 pregunta, 1 interrupción, 1 tarea espera tu aprobación, 5 resultados retenidos"
+}
