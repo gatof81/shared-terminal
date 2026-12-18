@@ -355,15 +355,22 @@ Cambiar la configuración por trabajo es tema de 7A·3.
 > for (const r of rows) console.log(Object.values(r).join("\t"));
 > ```
 >
-> **Bloque 2.** `db:baseline` sobre la misma copia, una corrida por etapa:
+> **Bloque 2.** `db:baseline` sobre la misma copia, una corrida por etapa, **sin `--names`**. Con esa opción,
+> `backend/src/acp/baseline.ts:259-262` imprime los nombres de todos los proyectos y agentes del servidor, y el
+> #1246 es público:
 >
 > ```sh
-> cd backend && npm run -s db:baseline -- <copia.sqlite> --since 2026-12-10T13:50:00Z --until 2026-12-14T22:25:00Z --json --names
-> cd backend && npm run -s db:baseline -- <copia.sqlite> --since 2026-12-14T22:25:00Z --until 2026-12-18T21:40:00Z --json --names
+> cd backend && npm run -s db:baseline -- <copia.sqlite> --since 2026-12-10T13:50:00Z --until 2026-12-14T22:25:00Z --json
+> cd backend && npm run -s db:baseline -- <copia.sqlite> --since 2026-12-14T22:25:00Z --until 2026-12-18T21:40:00Z --json
 > ```
 >
-> **Resultado.** Las dos salidas, tal cual, en el issue #1246, empezando por `OPS-RESULT E7-A PASS|FAIL|PARTIAL`.
-> Indicar también la fecha de la copia.
+> **Resultado.** En el issue #1246, empezando por `OPS-RESULT E7-A PASS|FAIL|PARTIAL` e indicando la fecha de la
+> copia, se publican:
+> - la salida del bloque 1, tal cual: ya viene filtrada a este proyecto;
+> - del bloque 2, solo los totales y las filas del proyecto `3f88207c`.
+>
+> **Pedido vigente.** El que se corre es E7-DATOS (#1246 c.7854838752). Reúne E7-A, E7-M, E7-U y E7-R y ya está
+> publicado así; este bloque queda como su fuente.
 >
 > **Pruebas previas.**
 > - Probé el bloque 1 sobre una base de laboratorio v57 (`/tmp/e6q/n-run1.sqlite`).
