@@ -1740,7 +1740,10 @@ session.
   `/usr/(local/)bin` with plain arguments are accepted).
 - **From Terminal:** run `claude` and `/login`.
 - While not authenticated, messages stay `pending` (*esperando login*). The runner restarts its
-  adapter as soon as the credentials file changes, or every 60 s otherwise.
+  adapter as soon as the credentials file changes (it watches it every second); otherwise after 1, 2,
+  4… minutes, at most 60, by the releases for want of a login already in the message's log — each
+  check resends the message into the same session, whose transcript keeps every copy (#854). Known
+  cost: a login that does not change that file is noticed up to an hour late.
 
 ## 7a. Model
 
