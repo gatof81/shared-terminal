@@ -4859,6 +4859,33 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 		await drain(["solo", ...Object.keys(SIDS)]);
 	});
 
+	// #791: the history was cut to 10 without a word (a count by hand missed one).
+	it("st task show says when it cuts the history, and --all prints it all", async () => {
+		const goal = (
+			await call(owner, "POST", "/tasks", { projectId: P3, title: "Historia", coordinator: "ta" })
+		).body;
+		const ins = db.prepare(
+			"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data) VALUES (?, ?, 'ta', 'comment', NULL)",
+		);
+		for (let i = 0; i < 12; i++) ins.run(OWNER, goal.id);
+		const total = (
+			db.prepare("SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?").get(goal.id) as {
+				n: number;
+			}
+		).n;
+		const lines = (out: string) => out.split("\n").filter((l) => /^ {2}\d{4}-/.test(l));
+		const cut = await stCli("ta", "task", "show", String(goal.id));
+		expect(cut.code, cut.err).toBe(0);
+		expect(cut.out).toContain(
+			`historial: los últimos 10 de ${total} eventos (st task show ${goal.id} --all para verlos todos)`,
+		);
+		expect(lines(cut.out)).toHaveLength(10);
+		const whole = await stCli("ta", "task", "show", "--all", String(goal.id));
+		expect(whole.code, whole.err).toBe(0);
+		expect(whole.out).not.toContain("historial:");
+		expect(lines(whole.out)).toHaveLength(total);
+	});
+
 	it("the board's reading contract: activity[], contradiction, dependencies, budget on the root, the run after a reassignment, stale with the last event", async () => {
 		const goal = (
 			await call(owner, "POST", "/tasks", { projectId: P3, title: "Estado", coordinator: "ta" })
