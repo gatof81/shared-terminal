@@ -120,6 +120,37 @@ export async function continuationDestination(
 	return w.results[0]?.id ?? null;
 }
 
+/**
+ * The topic of the scope approval above a task that has none (#564): a root the
+ * person created from the Board has no conversation, and neither do its
+ * children, so their continuations went to no topic — only the task's history
+ * and «Esperas» showed them. The approval names the person's message or the
+ * question they answered, both of which live in a conversation: the nearest
+ * approved ancestor (a story before its root), its latest approval, if that
+ * topic is still open. Null when there is none (approved from the Board with
+ * neither), as before.
+ */
+export async function scopeApprovalTopic(
+	ownerUserId: string,
+	taskId: number,
+): Promise<string | null> {
+	const r = await dbQuery<{ conversation_id: string }>(
+		`WITH RECURSIVE up(id, depth) AS (SELECT ?2, 0
+			UNION ALL SELECT t.parent_id, up.depth + 1 FROM up CROSS JOIN tasks t ON t.owner_user_id = ?1 AND t.id = up.id
+			WHERE t.parent_id IS NOT NULL AND up.depth < 4)
+		 SELECT m.conversation_id FROM up
+		 CROSS JOIN task_events e INDEXED BY idx_task_events_task
+			ON e.owner_user_id = ?1 AND e.task_id = up.id AND e.kind = 'scope-approved'
+		 LEFT JOIN agent_questions q ON q.owner_user_id = ?1 AND q.id = json_extract(e.data, '$.question')
+		 CROSS JOIN agent_messages m ON m.owner_user_id = ?1
+			AND m.id = COALESCE(json_extract(e.data, '$.message'), q.message_id)
+		 CROSS JOIN conversations c ON c.owner_user_id = ?1 AND c.id = m.conversation_id AND c.archived_at IS NULL
+		 ORDER BY up.depth, e.id DESC LIMIT 1`,
+		[ownerUserId, taskId],
+	);
+	return r.results[0]?.conversation_id ?? null;
+}
+
 export class ContinuationEngine {
 	private readonly queue = new Map<string, Promise<void>>();
 
@@ -312,13 +343,15 @@ export class ContinuationEngine {
 		// E3 goes to the task's topic: a reviewer needs no work.
 		const work =
 			event === "E3" ? null : await continuationDestination(ownerUserId, taskId, agentId);
+		// Used only when the task has no topic of its own (COALESCE below).
+		const topic = await scopeApprovalTopic(ownerUserId, taskId);
 		const key =
 			keyOverride ?? (event === "E2" ? `E2:m${ref}` : event === "E4" ? `E4:${ref}` : `${event}:v`); // E1/E3 + version, in SQL
 		const r = await dbQuery<{ id: number }>(
 			`WITH cand(id) AS (SELECT ?4), act AS (${ACTIONABLE_SQL})
 			 INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, task_id, root_id, message_id,
 				kind, ref, state, outcome, outcome_sha, outcome_json, outcome_at, delivery, delivery_note, expires_at, closed_at)
-			 SELECT ?1, act.project_id, g.agent_id, g.name, ?6, act.conversation_id, act.id, NULL, NULL,
+			 SELECT ?1, act.project_id, g.agent_id, g.name, ?6, COALESCE(act.conversation_id, ?12), act.id, NULL, NULL,
 				'continuation', CAST(act.id AS TEXT), 'met', 'success', k.key,
 				json_object('kind', 'continuation', 'event', ?7, 'reasonCode', ?8, 'ref', ?9, 'actor', ?10,
 					'taskId', act.id, 'version', act.version, 'destination', CASE WHEN ?6 IS NULL THEN 'task-topic' ELSE 'work' END,
@@ -358,6 +391,7 @@ export class ContinuationEngine {
 				ref,
 				actor,
 				key,
+				topic,
 			],
 		);
 		const id = r.results[0]?.id;

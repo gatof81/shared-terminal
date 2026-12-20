@@ -1162,7 +1162,10 @@ An agent goes on by itself only with work already authorised, on an **event**, n
   `no-recipient`/`work-inactive`. Otherwise `suppressed` with why («ya no corresponde: …»).
 - **Destination** (adenda 2): the agent's active work linked by hand to the task (the newest); else the
   active work of the task's last message to that agent; else the task's topic (`context` NULL), with
-  the text that says to make a work, link it and go on there. E3 always goes to the task's topic.
+  the text that says to make a work, link it and go on there. E3 always goes to the task's topic. A
+  task with no topic (a root made from the Board, and its children) takes the topic of its scope
+  approval: the person's message or answered question that the nearest approved ancestor names, if
+  that topic is not archived; with neither, no topic (#564).
 - **The message** is `system`'s, short: the board's state, not a new order of the person; which task
   and why now; `st task show` / `st task next`. `wait_json` = `{id, kind: "continuation", event,
   reasonCode, ref, actor, taskId, version, destination}` — the UI builds its note from it, never
