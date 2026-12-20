@@ -280,6 +280,47 @@ describe("continuity's deliveries (#521)", () => {
 		expect(rows.find((x) => x.id === conv)?.unread).toBe(0);
 	});
 
+	// #564: a root made from the Board has no topic, nor its children; the
+	// continuation goes to the topic of the person's message that approved it.
+	it("a task with no topic: the continuation goes to the topic of the scope approval; archived ⇒ none", async () => {
+		const conv = "c1c1c1c1-0000-4000-8000-000000000564";
+		db.prepare(
+			"INSERT OR IGNORE INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash) VALUES (?, ?, ?, 'Alcance', 'c-564', 'h')",
+		).run(conv, OWNER, PID);
+		db.prepare("UPDATE conversations SET archived_at = NULL WHERE id = ?").run(conv);
+		const ok = db
+			.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, body, project_id, conversation_id, kind, state) VALUES (?, 'owner', 'dev', 'dale', ?, ?, 'request', 'done') RETURNING id",
+			)
+			.get(OWNER, PID, conv) as { id: number };
+		db.prepare("UPDATE projects SET continuation = 'off' WHERE project_id = ?").run(PID);
+		const root = await newTask("Raíz", { type: "epic", assignee: null });
+		const t = await newTask("T", { parent: root });
+		db.prepare("UPDATE projects SET continuation = 'active' WHERE project_id = ?").run(PID);
+		const r = await call(OWNER, "POST", `/tasks/${root}/scope-approved`, {
+			version: version(root),
+			messageId: ok.id,
+		});
+		expect(r.body.recorded, JSON.stringify(r.body)).toBe(true);
+		await settled();
+		const [c] = conts();
+		expect(c).toMatchObject({ task_id: t, context: null, delivery: "delivered" });
+		expect(msgOf(c?.delivered_message_id ?? null)).toMatchObject({
+			conversation_id: conv,
+			task_id: t,
+		});
+		// The topic archived: back to no topic (a send into it would be refused).
+		db.prepare("UPDATE agent_messages SET state = 'done' WHERE to_id = 'dev'").run();
+		db.prepare(
+			"UPDATE conversations SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+		).run(conv);
+		await patch(t, { blockedReason: "x" });
+		await patch(t, { blockedReason: null });
+		const last = conts().at(-1);
+		expect(last).toMatchObject({ task_id: t, delivery: "delivered" });
+		expect(msgOf(last?.delivered_message_id ?? null)).toMatchObject({ conversation_id: null });
+	});
+
 	it("22.04 E2: the last message ends with nothing queued ⇒ its next task (priority, then age); a repeated settle sends nothing more", async () => {
 		const { root } = await approvedTask("Primera");
 		const urgent = await newTask("Urgente", { parent: root });
