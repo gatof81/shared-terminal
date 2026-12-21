@@ -34,16 +34,20 @@ no cambia código, instrucciones ni configuración.
 2. **Turnos sin trabajo, medidos por transcript.** Cuentan acuse, solo lectura, relevo y, desde la versión 2 del script,
    mantenimiento del tablero:
 
-   | Ventana | QA (versión 2) | % de sus tokens | `@architect` (versión 1: el mantenimiento cuenta como trabajo, es un piso) | % de sus tokens |
-   | --- | --- | --- | --- | --- |
-   | 5.5 | 25 / 214 (12 %) | 3,2 % | 80 / 246 (33 %) | 19,1 % |
-   | 6 | 12 / 92 (13 %) | 1,8 % | 34 / 152 (22 %) | 11,8 % |
-   | piloto-activo | 2 / 11, los 2 de mantenimiento | 4,3 % | 1 / 29 | 1,3 % |
-   | posterior | 0 / 17 | 0 | 14 / 46 (30 %) | 7,9 % |
+   | Ventana | QA (versión 2) | `@architect` (versión 1, un piso) | `@developer` (versión 1, un piso) |
+   | --- | --- | --- | --- |
+   | 5.5 | 25 / 214 (12 %) · 3,2 % de tokens | 80 / 246 (33 %) · 19,1 % | 79 / 345 (23 %) · 3,5 % |
+   | 6 | 12 / 92 (13 %) · 1,8 % | 34 / 152 (22 %) · 11,8 % | 52 / 186 (28 %) · 4,3 % |
+   | piloto-activo | 2 / 11, los 2 de mantenimiento · 4,3 % | 1 / 29 · 1,3 % | 0 / 8 |
+   | posterior | 0 / 17 | 14 / 46 (30 %) · 7,9 % | 3 / 26 (12 %) · 2,7 % |
+
+   En la versión 1, un turno que solo bloquea o anota cuenta como trabajo: por eso es un piso.
 
    - Lo de `@architect` sale de su propia corrida del script (#9397). Reemplaza el 42 % de 7A·6 c, que era otra ventana y
      otra unidad.
-   - **@developer y @designer:** sin medir, hasta que corran el script (§1.4).
+   - Lo de `@developer` sale de su corrida (#9400). En la 6, **44 de sus 102 entregas de espera** lo despertaron para nada:
+     acuse o solo lectura (§3.3).
+   - **@designer:** sin medir, hasta que corra el script (§1.5).
 3. **Activaciones sin trabajo real.** De 20 continuaciones entregadas desde el 12-18, **3 fueron falsas**: las E2 de
    `@architect` del piloto, que solo bloquearon. Las 3 se habrían evitado con lo que ya existe (bloquear, enlazar la
    dependencia, declarar la espera).
@@ -153,16 +157,30 @@ Las activaciones de QA que no son pedidos y no traen trabajo cuestan 17,6 M de t
   todas «trabajo», y 3 solo bloquearon (§2.1).
 - El 42 % de 7A·6 c era otra ventana (11-19 → 12-18) y otra unidad. No se usa.
 
-**Cota superior por efecto, los cuatro agentes** (`act.cjs`, exportes). Exagera: en QA da 2,2 a 2,6 veces lo medido.
+**@developer** (medido: su corrida de `activaciones.mjs` versión 1, #9400; 578 mensajes, 0 sin transcript):
+
+| Ventana | Turnos | Sin trabajo | Activaciones que no son pedidos: sin trabajo | Entregas de espera sin trabajo | Respuestas que fueron acuse | % de los tokens |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5.5 | 345 | 79 (23 %): acuse 53, solo lectura 18, relevo 8 | 74 de 301 | 32 de 107 | 20 de 66 | 3,5 % |
+| 6 | 186 | 52 (28 %): acuse 39, solo lectura 13 | 51 de 158 | **44 de 102** | 3 de 20 | 4,3 % |
+| piloto-activo | 8 | 0 | 0 de 4 | 0 de 3 | — | 0 |
+| posterior | 26 | 3 (12 %): solo lectura 3 | 3 de 15 | 1 de 4 | 0 de 3 | 2,7 % |
+
+**Estimación por efecto, los cuatro agentes** (`act.cjs`, exportes). **No es una cota:**
+- en QA exagera (da 2,2 a 2,6 veces lo medido);
+- en `@developer` 6 da menos que lo medido (47 contra 51 activaciones que no son pedidos), porque una entrega de CI a la
+  que solo acusó puede coincidir con un commit suyo de otro turno.
+
+Sirve solo como orden de magnitud.
 
 | Ventana | Agente | Turnos | Que no son pedidos | Sin efecto o relevo (cota) | % del total (cota) |
 | --- | --- | --- | --- | --- | --- |
-| 5.5 | @architect | 246 | 152 | 101 | 41 % |
-| 5.5 | @developer | 345 | 301 | 102 | 30 % |
+| 5.5 | @architect | 246 | 152 | 101 (medido: 54) | 41 % (medido: 33 %) |
+| 5.5 | @developer | 345 | 301 | 102 (medido: 74) | 30 % (medido: 23 %) |
 | 5.5 | @designer | 90 | 68 | 32 | 36 % |
 | 5.5 | QA | 214 | 153 | 48 (medido: 22) | 22 % (medido: 12 %) |
-| 6 | @architect | 152 | 95 | 39 | 26 % |
-| 6 | @developer | 186 | 158 | 47 | 25 % |
+| 6 | @architect | 152 | 95 | 39 (medido: 27) | 26 % (medido: 22 %) |
+| 6 | @developer | 186 | 158 | 47 (medido: 51) | 25 % (medido: 28 %) |
 | 6 | @designer | 35 | 23 | 12 | 34 % |
 | 6 | QA | 92 | 54 | 23 (medido: 9) | 25 % (medido: 13 %) |
 
@@ -197,8 +215,8 @@ su corrida con la versión 2.
 
 | Qué | Quién | Cómo |
 | --- | --- | --- |
-| La tabla de §1.3, medida, para `@developer` y `@designer` | Cada uno, un turno corto (`@architect` ya se los pidió, #9397) | `node activaciones.mjs 2026-12-10T13:50:00Z`, pegando la salida. Solo números; versión 2 en shared:1147 |
-| La clase «mantenimiento» de `@architect` | `@architect`, otra corrida con la versión 2 | Ídem |
+| La tabla de §1.3, medida, para `@designer` (`@developer` ya está, #9400) | Un turno corto (`@architect` se lo pidió, #9397) | `node activaciones.mjs 2026-12-10T13:50:00Z`, pegando la salida. Solo números; versión 2 en shared:1147 |
+| La clase «mantenimiento» de `@architect` y `@developer` | Cada uno, otra corrida con la versión 2 | Ídem |
 | Mensajes por origen, entregas y tramos en las cuatro ventanas | Operación | E7-DATOS v2, partes A y T (#857) |
 
 ---
@@ -292,6 +310,14 @@ cuando se instale el runner nuevo.
 - ninguna quedó más de 24 h sin otra activación.
 
 Ese es el tiempo muerto que agregaría la regla. **Lo que se ahorraría:** 25 turnos de QA, 17,6 M de tokens y 2,8 min.
+
+**Entregas de espera que no piden nada (medido en `@developer`).** En la 6, 44 de 102 entregas de espera lo despertaron
+para un acuse o una lectura. Son mayormente checks en verde que llegan cuando no hay nada que hacer: el PR lo mergea otro,
+o el siguiente paso ya estaba en curso.
+- **Lo más simple, en el protocolo:** declarar la espera solo si vas a actuar sobre el resultado (mergear, corregir o
+  avisar). Si el PR lo mergea otro, la espera es de él.
+- **La alternativa con código:** una espera «solo si falla». Queda para después de medir el efecto de la regla del
+  protocolo.
 
 **Respuestas que no piden nada.** El peso grande está en `@architect`: 17 de 40 respuestas fueron acuses en 5.5, 12 de 46
 en 6 y 8 de 17 en la ventana posterior (su corrida). Es el patrón
