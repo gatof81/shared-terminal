@@ -31,32 +31,35 @@ no cambia código, instrucciones ni configuración.
 
    El método confiable es el de 7A·6 c. Va como un script que cada agente corre sobre sus propios datos y que solo
    imprime números (`activaciones.mjs`).
-2. **QA, medido:** turnos sin trabajo (acuse, solo lectura o relevo):
+2. **Turnos sin trabajo, medidos por transcript.** Cuentan acuse, solo lectura, relevo y, desde la versión 2 del script,
+   mantenimiento del tablero:
 
-   | Ventana | Turnos sin trabajo | % | % de sus tokens |
-   | --- | --- | --- | --- |
-   | 5.5 | 19 / 214 | 9 % | 2,1 % |
-   | 6 | 12 / 92 | 13 % | 1,8 % |
-   | piloto-activo | 0 / 11 | 0 % | — |
-   | posterior | 0 / 11 | 0 % | — |
+   | Ventana | QA (versión 2) | % de sus tokens | `@architect` (versión 1: el mantenimiento cuenta como trabajo, es un piso) | % de sus tokens |
+   | --- | --- | --- | --- | --- |
+   | 5.5 | 25 / 214 (12 %) | 3,2 % | 80 / 246 (33 %) | 19,1 % |
+   | 6 | 12 / 92 (13 %) | 1,8 % | 34 / 152 (22 %) | 11,8 % |
+   | piloto-activo | 2 / 11, los 2 de mantenimiento | 4,3 % | 1 / 29 | 1,3 % |
+   | posterior | 0 / 17 | 0 | 14 / 46 (30 %) | 7,9 % |
 
-   **@architect** (su nota 7A·6 c, sobre transcripts y 30 días): 42 % de sus turnos. **@developer y @designer:** sin
-   medir, hasta que corran el script (§1.4).
+   - Lo de `@architect` sale de su propia corrida del script (#9397). Reemplaza el 42 % de 7A·6 c, que era otra ventana y
+     otra unidad.
+   - **@developer y @designer:** sin medir, hasta que corran el script (§1.4).
 3. **Activaciones sin trabajo real.** De 20 continuaciones entregadas desde el 12-18, **3 fueron falsas**: las E2 de
    `@architect` del piloto, que solo bloquearon. Las 3 se habrían evitado con lo que ya existe (bloquear, enlazar la
    dependencia, declarar la espera).
    - La regla ya está escrita en el protocolo (#856, `acp-runtime/runner.mjs:132` y la skill `coordinar`).
    - **Todavía no está en producción:** R45 (`fcc37bb2`) no la incluye.
    - Queda el guion para medir el efecto después del deploy que la lleve (`cont.cjs`).
-4. **Información pasiva.** El hueco real es otro: la **respuesta** que llega a quien pidió y no le pide nada (el 43 % de
-   las respuestas de `@architect`, 7A·6 c). Se cierra **sin código**: si no vas a hacer nada con el resultado, pedilo como
+4. **Información pasiva.** El hueco real es otro: la **respuesta** que llega a quien pidió y no le pide nada. En
+   `@architect` fueron acuses 17 de 40 respuestas en 5.5, 12 de 46 en 6 y 8 de 17 en la ventana posterior (su corrida). Se cierra **sin código**: si no vas a hacer nada con el resultado, pedilo como
    aviso, que no genera respuesta.
    - Postergar los avisos en general **no conviene**: en QA, 100 de 106 traían trabajo.
    - Haberlos postergado hasta la próxima activación habría sumado **p50 14 min y p90 53 min** de demora, con un máximo de
      9 h.
 5. **Trabajos después del merge.** De 29 trabajos ya limpios con todo terminado, la mitad se limpió en el momento, pero
    **10 quedaron más de 24 h** abiertos (máximo 88 h).
-   - Hoy hay 2 abiertos y listos para cerrar, los dos míos: `cu1-browser-lab` 137 h y `r44` 66 h.
+   - Al medir había 2 abiertos y listos, los dos míos. `r44` ya se cerró. `cu1-browser-lab` queda abierto a propósito,
+     porque #576 sigue.
    - Otros dos siguen abiertos con razón, porque se reusaron: `e7-modelos` y `e7-ux`.
    - Propuesta mínima: un aviso, nunca un borrado.
 
@@ -106,7 +109,8 @@ Es el criterio de 7A·6 c, extendido. Para cada turno `[st-msg #N]`, las herrami
 | --- | --- |
 | acuse | Ninguna herramienta |
 | solo lectura | Solo consultas: `st get/list/status/task show…`, `gh pr view/checks`, `git log/status`, leer archivos |
-| relevo | Consultas y al menos un `st send` |
+| mantenimiento | Consultas, y solo `st task block/note/move/link…` o `st wait …`: dejó el tablero al día y nada más (versión 2, por la observación de `@architect`: así se ve una continuación que solo bloqueó) |
+| relevo | Consultas, quizá mantenimiento, y al menos un `st send` |
 | trabajo | Cualquier otra cosa |
 
 **Cómo funciona.** El tipo de activación sale del mensaje, leído con el token del agente: persona, pedido, aviso,
@@ -117,14 +121,14 @@ transcripts, y solo imprime números por ventana, activación y clase.
 
 ### 1.3 Resultados
 
-**QA (medido, `activaciones.mjs`; 367 mensajes, 0 sin transcript):**
+**QA (medido, `activaciones.mjs` versión 2; 0 turnos sin transcript):**
 
-| Ventana | Turnos | Sin trabajo | Activaciones que no son pedidos: sin trabajo | % de los tokens |
-| --- | --- | --- | --- | --- |
-| 5.5 | 214 | 19 (9 %) | 16 de 153 | 2,1 % |
-| 6 | 92 | 12 (13 %) | 9 de 54 | 1,8 % |
-| piloto-activo | 11 | 0 | 0 de 8 | 0 |
-| posterior | 11 | 0 | 0 de 5 | 0 |
+| Ventana | Turnos | Sin trabajo | Desglose | Activaciones que no son pedidos: sin trabajo | % de los tokens |
+| --- | --- | --- | --- | --- | --- |
+| 5.5 | 214 | 25 (12 %) | acuse 10 · solo lectura 6 · mantenimiento 6 · relevo 3 | 22 de 153 | 3,2 % |
+| 6 | 92 | 12 (13 %) | acuse 9 · solo lectura 3 | 9 de 54 | 1,8 % |
+| piloto-activo | 11 | 2 | mantenimiento 2: dos entregas de espera | 2 de 8 | 4,3 % |
+| posterior | 17 | 0 | — | 0 de 8 | 0 |
 
 **Por tipo, en 5.5 y 6 juntas:**
 
@@ -136,19 +140,27 @@ transcripts, y solo imprime números por ventana, activación y clase.
 
 Las activaciones de QA que no son pedidos y no traen trabajo cuestan 17,6 M de tokens y 2,8 min en todo el período (25 turnos). **El problema no está en QA.**
 
-**@architect** (su nota 7A·6 c, c.7854490129: transcripts del 11-19 al 12-18, otro período y otra vara de tiempo):
-- 340 de 782 respuestas fueron acuses (43 %);
-- 394 turnos fueron relevos;
-- en total, 734 de 1 740 turnos (42 %): unos $186 de equivalente de API de $609.
+**@architect** (medido: su corrida de `activaciones.mjs` versión 1, #9397; 483 mensajes, 0 sin transcript):
 
-**Cota superior por efecto, los cuatro agentes** (`act.cjs`, exportes). Exagera: en QA da 2,4 veces lo medido.
+| Ventana | Turnos | Sin trabajo (acuse + solo lectura) | Activaciones que no son pedidos: sin trabajo | Respuestas que fueron acuse | % de los tokens |
+| --- | --- | --- | --- | --- | --- |
+| 5.5 | 246 | 80 (33 %): acuse 66, solo lectura 14 | 54 de 152 | 17 de 40 | 19,1 % |
+| 6 | 152 | 34 (22 %): acuse 28, solo lectura 6 | 27 de 95 | 12 de 46 | 11,8 % |
+| piloto-activo | 29 | 1 | 1 de 20 | 1 de 7 | 1,3 % |
+| posterior | 46 | 14 (30 %): acuse 13, solo lectura 1 | 10 de 31 | 8 de 17 | 7,9 % |
+
+- **Es un piso.** Con la versión 1, un turno que solo bloqueó cuenta como trabajo: las 9 continuaciones del piloto salen
+  todas «trabajo», y 3 solo bloquearon (§2.1).
+- El 42 % de 7A·6 c era otra ventana (11-19 → 12-18) y otra unidad. No se usa.
+
+**Cota superior por efecto, los cuatro agentes** (`act.cjs`, exportes). Exagera: en QA da 2,2 a 2,6 veces lo medido.
 
 | Ventana | Agente | Turnos | Que no son pedidos | Sin efecto o relevo (cota) | % del total (cota) |
 | --- | --- | --- | --- | --- | --- |
 | 5.5 | @architect | 246 | 152 | 101 | 41 % |
 | 5.5 | @developer | 345 | 301 | 102 | 30 % |
 | 5.5 | @designer | 90 | 68 | 32 | 36 % |
-| 5.5 | QA | 214 | 153 | 48 (medido: 16) | 22 % (medido: 9 %) |
+| 5.5 | QA | 214 | 153 | 48 (medido: 22) | 22 % (medido: 12 %) |
 | 6 | @architect | 152 | 95 | 39 | 26 % |
 | 6 | @developer | 186 | 158 | 47 | 25 % |
 | 6 | @designer | 35 | 23 | 12 | 34 % |
@@ -157,11 +169,36 @@ Las activaciones de QA que no son pedidos y no traen trabajo cuestan 17,6 M de t
 Para `@architect`, `@developer` y `@designer`, el piloto activo y lo posterior **no se pueden medir con los exportes**,
 que llegan hasta el 12-18.
 
-### 1.4 Pendiente
+### 1.4 Los minutos: qué miden
+
+**Observación de `@architect`.** Sus 52 turnos de la persona con trabajo suman 55,9 min (≈ 1 min cada uno).
+
+**Qué mide la columna `minutos`.** Es `finished_at − started_at` del mensaje: lo que el mensaje ocupó su slot, desde que el
+runner lo tomó hasta que entregó el resultado.
+
+**Cotejo contra los transcripts de QA** (`durchk.cjs`, 374 turnos):
+
+| Medida | Valor |
+| --- | --- |
+| Transcript − API, por turno: p10 / p50 / p90 | −4 / −2 / −2 s: coinciden |
+| Turnos donde el transcript dura más de 10 min más | 15 |
+| Turnos de la persona, minutos API / transcript | 611 / 739 (+21 %) |
+| Toda la Etapa 5.5, minutos API / transcript | 810 / 1 143 (+41 %) |
+
+**Por qué difieren los 15.** La sesión siguió trabajando **después de cerrar el mensaje**, por una notificación de una
+tarea en segundo plano (como en 7A·1 §1.2): #7302 marca 65 min en la API y 120 en el transcript. Ese trabajo no se le
+atribuye a ningún mensaje.
+
+**Conclusión.** La columna es correcta para lo que mide, el tiempo de slot del mensaje. La versión 2 suma
+`minutos_transcript`, que incluye ese tramo. **Sin verificar para `@architect`:** si sus turnos tienen tramos así, sale de
+su corrida con la versión 2.
+
+### 1.5 Pendiente
 
 | Qué | Quién | Cómo |
 | --- | --- | --- |
-| La tabla de §1.3, medida, para `@architect`, `@developer` y `@designer` en las cuatro ventanas | Cada agente, un turno corto | `node activaciones.mjs 2026-12-10T13:50:00Z`, pegando la salida. Solo números; shared:1143 |
+| La tabla de §1.3, medida, para `@developer` y `@designer` | Cada uno, un turno corto (`@architect` ya se los pidió, #9397) | `node activaciones.mjs 2026-12-10T13:50:00Z`, pegando la salida. Solo números; versión 2 en shared:1147 |
+| La clase «mantenimiento» de `@architect` | `@architect`, otra corrida con la versión 2 | Ídem |
 | Mensajes por origen, entregas y tramos en las cuatro ventanas | Operación | E7-DATOS v2, partes A y T (#857) |
 
 ---
@@ -256,7 +293,8 @@ cuando se instale el runner nuevo.
 
 Ese es el tiempo muerto que agregaría la regla. **Lo que se ahorraría:** 25 turnos de QA, 17,6 M de tokens y 2,8 min.
 
-**Respuestas que no piden nada.** El peso grande está en `@architect`: 43 % de sus respuestas (7A·6 c). Es el patrón
+**Respuestas que no piden nada.** El peso grande está en `@architect`: 17 de 40 respuestas fueron acuses en 5.5, 12 de 46
+en 6 y 8 de 17 en la ventana posterior (su corrida). Es el patrón
 «hacé X y avisame»: la respuesta lo despierta y el turno no hace nada.
 
 ### 3.4 Alternativas
@@ -295,7 +333,12 @@ Los 10 que quedaron abiertos más de 24 h:
 - `e6-ux-review`, 88 h;
 - `e6-r42`, `e6-fix-538`, `e6-prune`, `e6-r42-accept`, `cu1-webm` y `cu1-entrypoint`, de 25 a 34 h.
 
-**Hoy, abiertos y listos para cerrar:** `cu1-browser-lab` (QA, 137 h) y `r44` (QA, 66 h). Son **míos**.
+**Abiertos y listos para cerrar al medir:** `cu1-browser-lab` (QA, 137 h) y `r44` (QA, 66 h). Son **míos**.
+- **`r44`:** lo cerré y limpié el 12-21, con el visto bueno de `@architect` (#9397). Antes comprobé que no tenía cambios
+  locales ni commits sin push, que su PR #1245 estaba mergeado, la tarea #625 en `done` y que no había archivos ignorados.
+  La rama queda.
+- **`cu1-browser-lab`:** sigue abierto a propósito. La historia del navegador (#576) está en curso y el laboratorio sirve
+  para la fase local. Es el caso «se va a reusar» de §4.2.
 
 **Abiertos con razón**, aunque sus PR están mergeados:
 
@@ -327,7 +370,7 @@ Los 10 que quedaron abiertos más de 24 h:
 | 3. Cerrar automáticamente al mergear | — | — | **Descartada** (pedido de la persona): `e7-medicion`, `e7-modelos` y `e7-ux` se habrían cerrado con trabajo pendiente o reusado |
 
 **Métrica:** los trabajos «listos» abiertos más de 24 h, por semana. Hoy son 10 de 29 en el período. Se mide con
-`trabajos.cjs` (shared:1143).
+`trabajos.cjs` (shared:1147).
 
 ---
 
@@ -337,7 +380,7 @@ Los 10 que quedaron abiertos más de 24 h:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | P1 | No hay medición confiable de acuses y relevos fuera de QA y `@architect` | Cotejo §1.1 · alta | Que cada agente corra `activaciones.mjs` (un turno corto, solo números) al cierre de cada ventana | Medir por la base (parte T): descartado por precisión | Ninguno: solo lectura | La tabla §1.3 completa para los cuatro | Nada |
 | P2 | E2 falsas: tareas que esperan algo sin decirlo | 3 de 4 E2 del piloto · alta (cotejado con la medición final) | **Ya hecho:** #856 en el protocolo. Falta el deploy que lo instale | Una guarda nueva en la continuidad: no hace falta | Que el agente no lo cumpla | Falsas por semana con `cont.cjs` frente a 3 de 4 | Instrucciones (ya mergeadas) |
-| P3 | Respuestas que despiertan sin pedir nada | 43 % de las respuestas de `@architect` (7A·6 c) · media: un solo agente, otro período | **A:** pedir como aviso cuando no se va a usar el resultado | B `--fyi`, si A no alcanza; C y D descartadas | Perder el aviso de un fallo: mitigado por el tablero | Acuses sobre respuestas de `@architect` antes y después, con `activaciones.mjs` | Instrucciones: PROTOCOL y `coordinar` |
+| P3 | Respuestas que despiertan sin pedir nada | Respuestas de `@architect` que fueron acuses: 17/40, 12/46, 8/17 por ventana · media: un solo agente | **A:** pedir como aviso cuando no se va a usar el resultado | B `--fyi`, si A no alcanza; C y D descartadas | Perder el aviso de un fallo: mitigado por el tablero | Acuses sobre respuestas de `@architect` antes y después, con `activaciones.mjs` | Instrucciones: PROTOCOL y `coordinar` |
 | P4 | Trabajos listos que quedan abiertos | 10 de 29 más de 24 h; 2 de QA abiertos hoy · alta | **Opción 1:** protocolo. Después, la 2 si sigue pasando | Cerrar automáticamente: descartado | Cerrar uno que se iba a reusar: por eso nunca es automático | Trabajos listos abiertos más de 24 h, por semana | Instrucciones; código S en la opción 2 |
 
 ---
@@ -352,7 +395,7 @@ Los 10 que quedaron abiertos más de 24 h:
 | Avisos y respuestas de los otros agentes después del 12-18 | Los exportes terminan ahí | E7-DATOS v2 (A, T, C) |
 | Trabajos anteriores al 12-11 | No hay exportes completos ni PR con firma | — |
 
-**Guiones,** en la biblioteca del proyecto (shared:1143), sin datos:
+**Guiones,** en la biblioteca del proyecto (shared:1147), sin datos:
 - `activaciones.mjs`: cada agente, sobre sus datos.
 - `act.cjs`: la cota por efecto.
 - `cont.cjs`: continuaciones y su efecto.
