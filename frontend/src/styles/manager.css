@@ -41,6 +41,32 @@
   }
 }
 
+/* The sidebar's «Manager» row: on the phone's home its word and the time
+   of its last activity under the name (@architect, #10130); wide, the
+   row is as compact as «Resumen». */
+.manager-row-sub {
+  display: none;
+}
+@media (max-width: 768px) {
+  .sidebar-tree .manager-row {
+    flex-wrap: wrap;
+  }
+  .manager-row-sub:not(:empty) {
+    display: block;
+    flex-basis: 100%;
+    padding-left: 2.75rem;
+    font-size: var(--fs-s);
+    font-weight: 400;
+    color: var(--c-muted);
+  }
+  .manager-row-sub.tone-ok {
+    color: var(--c-ok);
+  }
+  .manager-row-sub.tone-warn {
+    color: var(--c-warn);
+  }
+}
+
 /* Its head: «Manager» and its word (ux-manager §1, STA-11). */
 .rail-manager {
   display: flex;

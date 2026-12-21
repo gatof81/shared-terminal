@@ -36,8 +36,12 @@ test.describe("Manager", () => {
 		await app.login("alice");
 		await app.openSidebar();
 		const rows = page.locator("#session-list > a.project-row");
-		await expect(rows.first()).toHaveText("Manager");
+		await expect(rows.first().locator(".project-row-name")).toHaveText("Manager");
 		await expect(rows.nth(1)).toHaveText("Resumen");
+		// On the phone's home: its word and the time of its last activity — never its last line.
+		const sub = page.locator(`${ROW} .manager-row-sub`);
+		if (app.mobile) await expect(sub).toHaveText("disponible · 10:21");
+		else await expect(sub).toBeHidden();
 		// Proyectos lists the projects only: not its space (nor the archived one).
 		await expect(page.locator(".sgroup-projects a.project-row")).toHaveText(["Educación HZ"]);
 		// Its session is under no section: not Agentes sin proyecto, not Sesiones.

@@ -15,6 +15,7 @@ import { acpAgentsLoaded, acpAgentsReadAt, acpEntry } from "./acpRegistry.js";
 import { readAcpAgents, requestAcpAgentsRead, startAcpStatusFeed } from "./acpStatusFeed.js";
 import { openObserversModalFor } from "./admin.js";
 import {
+	acpConversations,
 	createTab,
 	deleteSession,
 	deleteTab,
@@ -34,7 +35,7 @@ import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
 import { serverMissing } from "./connectionBar.js";
-import { formatBytes, formatCpuCores, formatCpuPercent } from "./format.js";
+import { formatBytes, formatCpuCores, formatCpuPercent, listTime } from "./format.js";
 import { transformKeyInput } from "./keyBar.js";
 import {
 	activeSessionId,
@@ -856,13 +857,66 @@ function buildManagerRow(spaceId: string): HTMLElement {
 	const label = document.createElement("span");
 	label.className = "project-row-name";
 	label.textContent = MANAGER_LABEL;
-	a.append(icon, label);
+	// Its word and the time of its last activity (@architect, #10130): the
+	// phone's home shows it (manager.css); never its last line in 8B.
+	const sub = document.createElement("span");
+	sub.className = "manager-row-sub";
+	a.append(icon, label, sub);
 	a.addEventListener("click", (e) => {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
 		navigateProject({ projectId: spaceId });
 	});
 	return a;
+}
+
+/**
+ * The time of the Manager's last activity: the newest of its conversations,
+ * read at most once a minute while its row is painted (the same list its
+ * page reads; no field of its own, spec-8b-ajustes §9.3).
+ */
+const MANAGER_ACTIVITY_MS = 60_000;
+let managerActivity: { spaceId: string; at: string | null; readAt: number } | null = null;
+let managerActivityReading = false;
+
+function readManagerActivity(spaceId: string): void {
+	const known = managerActivity?.spaceId === spaceId ? managerActivity : null;
+	if (managerActivityReading || (known && Date.now() - known.readAt < MANAGER_ACTIVITY_MS)) return;
+	managerActivityReading = true;
+	void acpConversations(spaceId)
+		.then((list) => {
+			const at =
+				list
+					.map((c) => c.lastActivityAt)
+					.sort()
+					.at(-1) ?? null;
+			managerActivity = { spaceId, at, readAt: Date.now() };
+			// Through the rows' painter: it sets the accessible name this one extends.
+			paintProjectRows();
+		})
+		.catch(() => {
+			managerActivity = { spaceId, at: known?.at ?? null, readAt: Date.now() };
+		})
+		.finally(() => {
+			managerActivityReading = false;
+		});
+}
+
+/** «disponible · 10:21» under «Manager», and in its accessible name. */
+function paintManagerRow(): void {
+	const row = sessionList.querySelector<HTMLElement>("a.manager-row");
+	const sub = row?.querySelector<HTMLElement>(".manager-row-sub");
+	const m = managerRef();
+	if (!row || !sub || !m) return;
+	readManagerActivity(m.spaceId);
+	const e = acpEntry(m.sessionId);
+	const st = e ? sidebarAgentStatus(e, acpAgentsReadAt(), startedAt(m.sessionId)) : null;
+	const at = managerActivity?.spaceId === m.spaceId ? managerActivity.at : null;
+	const text = [st?.word ?? "", at ? listTime(at) : ""].filter(Boolean).join(" · ");
+	if (sub.textContent !== text) sub.textContent = text;
+	sub.className = `manager-row-sub${st ? ` tone-${st.tone}` : ""}`;
+	if (text)
+		row.setAttribute("aria-label", `${row.getAttribute("aria-label") ?? MANAGER_LABEL}, ${text}`);
 }
 
 /** Proyectos' "+": a new project (projectsView.ts listens). */
@@ -933,6 +987,7 @@ function paintProjectRows(): void {
 		waits += sig.waits;
 		a.setAttribute("aria-label", `${a.dataset.name ?? ""}${paintProjectSignals(a, sig)}`);
 	}
+	paintManagerRow();
 	const group = sessionList.querySelector<HTMLElement>(`.sgroup[data-group="${PROJECTS_GROUP}"]`);
 	const head = group?.querySelector<HTMLElement>(".sgroup-head");
 	if (!head) return;
