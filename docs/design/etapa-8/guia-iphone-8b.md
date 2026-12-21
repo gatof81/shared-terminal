@@ -229,8 +229,14 @@ Captura:
 
 **Qué tiene que pasar:**
 - Cada casilla se toca cómoda con el dedo, sin tocar la de al lado.
-- Al destildar aparece debajo un mensaje que empieza con «Quitaste…», con **Deshacer** e **Ir a Memoria ›**.
-  Deshacer vuelve a tildarlo.
+- Al destildar, sin pedir confirmación, aparece debajo un aviso parecido a este:
+  > Quitaste Proyecto B. Desde ahora el Manager no puede leerlo. **No olvida lo que ya leyó:** puede
+  > seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.
+  > **Deshacer** · **Ir a Memoria ›**
+- El aviso dice las dos cosas: que desde ahora no puede leerlo y que **no olvida lo que ya leyó**. En
+  ningún lado se ofrece «olvidar» como algo que se pueda hacer (ni un botón ni una frase como «hasta que
+  lo olvide»).
+- Deshacer vuelve a tildarlo.
 - La página es corta y en palabras simples: qué proyectos puede leer, si está en marcha y si su cuenta
   está conectada, y la línea de «Pantalla inicial».
 - **No** muestra modelo, esfuerzo, slots, paneles ni opciones técnicas o avanzadas.
@@ -241,25 +247,33 @@ Captura:
 
 ### Paso 14 · Memoria y sus dos reinicios
 
-**Qué hacer:** volvé con ‹ y entrá en **Memoria**. Mirá los bloques. En una línea de preferencias, tocá
-**Corregir…** y volvé sin enviar. Después:
-- **Reiniciar contexto:** ejecutalo. El Manager empieza de cero en sus próximas respuestas, pero **conserva
-  su memoria y lo que anotó**, y las conversaciones quedan.
-- **Reiniciar memoria completa:** abrí la confirmación, tocá el campo donde se escribe «reiniciar» y
-  **cancelá**. Este hace lo mismo que reiniciar contexto y además **borra su memoria** (tus preferencias y
-  datos) y **archiva lo que anotó**, que deja de usar; las conversaciones quedan. Ejecutalo solo si el
-  equipo te confirmó que ese Manager es de laboratorio y no tiene nada que quieras conservar.
+**Qué hacer:** volvé con ‹ y entrá en **Memoria**. Mirá los bloques y anotá cuál de las dos formas ves
+(abajo). Si está «Preferencias y datos tuyos», tocá **Corregir…** en una línea y volvé sin enviar. Después:
+- **Reiniciar contexto:** tocalo, leé la confirmación y confirmá. El Manager empieza cada conversación sin
+  recordar lo conversado, pero **conserva su memoria y lo que anotó**, y tus conversaciones quedan.
+- **Reiniciar memoria completa:** abrí la confirmación, leela, tocá el campo donde se escribe «reiniciar» y
+  **cancelá**. Ejecutalo solo si el equipo te confirmó que ese Manager es de laboratorio y no tiene nada
+  que quieras conservar.
 
 **Qué tiene que pasar:**
-- Se ven «Preferencias y datos tuyos», «Lo que anotó» y los reinicios, en ese orden, legibles sin zoom.
-- «Corregir…» abre una conversación con el pedido ya escrito en el campo, sin enviarlo, y el campo queda a
-  la vista con el teclado abierto.
-- Reiniciar contexto dice, antes de ejecutarlo, que conserva la memoria, lo que anotó y las conversaciones.
-- La confirmación de reiniciar memoria completa dice claramente qué borra (la memoria), qué archiva (lo
-  que anotó, que deja de usar) y qué conserva (las conversaciones), y pide escribir «reiniciar».
-- En esa confirmación, con el teclado abierto, se ven el campo, ese texto y los botones para confirmar y
-  cancelar. Sin zoom al tocar el campo.
+- Memoria se ve de una de estas dos formas; las dos están bien:
+  - **A:** «Preferencias y datos tuyos», «Lo que anotó» y los reinicios, en ese orden.
+  - **B:** sin «Preferencias y datos tuyos»: solo «Lo que anotó» y los reinicios.
+- Todo se lee sin zoom.
+- Si está «Preferencias y datos tuyos», «Corregir…» abre una conversación con el pedido ya escrito en el
+  campo, sin enviarlo, y el campo queda a la vista con el teclado abierto.
+- **Reiniciar contexto** pide una confirmación simple (un botón, sin escribir nada) que dice qué se
+  conserva: tus conversaciones, su memoria y lo que anotó.
+- **Reiniciar memoria completa** pide escribir «reiniciar», y su confirmación dice:
+  - qué **deja de usarse**: lo conversado, su memoria (se borra) y lo que anotó (se archiva, con tus ideas
+    y decisiones);
+  - qué **se conserva**: tus conversaciones, los proyectos que puede leer, sus ajustes y las copias de
+    seguridad.
+- En esa confirmación, con el teclado abierto, se ven el campo, el texto y los botones para confirmar y
+  cancelar, sin tener que adivinar qué quedó tapado. Sin zoom al tocar el campo.
 - Después de reiniciar contexto, Memoria sigue mostrando lo mismo que antes y las conversaciones siguen ahí.
+
+Forma que viste: ☐ A · ☐ B
 
 ☐ OK · ☐ Falla — nota:
 
@@ -348,7 +362,9 @@ Si algo te molestó aunque no figure en esta guía, agregalo al final: también 
   memoria, estados) y aceptación del piloto de la especificación de 8B; adenda 8B de la experiencia del
   Manager (fila, lista, hilo, procedencia, Ajustes, Memoria, estados, pantalla inicial en Cuenta); el
   pedido de la persona de una interfaz de chat natural, sin destinatarios, mensajes internos, herramientas
-  ni configuración avanzada (#10010, pasos 3, 12 y 13); los dos reinicios del GO #9993 (paso 14); y los
+  ni configuración avanzada (#10010, pasos 3, 12 y 13); los dos reinicios del GO #9993; y la adenda de ajustes a la especificación (§4.3 aviso al quitar un
+  proyecto, paso 13; §6.2 confirmaciones de los reinicios y §7 Memoria sin «Preferencias y datos tuyos»,
+  paso 14); y los
   criterios móviles del sistema de diseño: teclado abierto (`MOB-2`, pasos 4–9, 14 y 16), sin zoom en
   campos y áreas táctiles (`MOB-4`, pasos 4 y 18), base nativa (`MOB-5`, paso 2), scroll estable
   (`MOB-6`, pasos 6 y 11), gesto atrás (`MOB-7`, paso 17), áreas seguras (`MOB-8`), menús y diálogos
