@@ -152,17 +152,18 @@ Ruta de descarte: `POST /tasks/:id/budget-warning/dismiss` (o lo que `@architect
 **Desglose del gasto.** `GET /tasks/:id` suma `spend` para una raíz (todo su subárbol) y para una tarea (lo propio):
 
 ```
-spend: { work, coordination, waits, cancelled, other, top: [{id, title, used}] }   // top: solo en raíces, las 3 que más gastaron
+spend: { work, coordination, waits, other, top: [{id, title, used}] }   // top: solo en raíces, las 3 que más gastaron
 ```
 
 Cada fila que cuenta el trigger `trg_task_request_counted` va a **una sola** categoría, en este orden:
 
 1. `waits`: tiene `wait_id`, o sea entregas de espera y continuaciones (E1–E4).
-2. `cancelled`: se canceló sin llegar a correr.
-3. `coordination`: es un aviso (`--notice`).
-4. `work`: el resto de los pedidos de agentes.
+2. `coordination`: es un aviso (`--notice`).
+3. `work`: el resto de los pedidos de agentes.
 
-`other = used − (work + coordination + waits + cancelled)`. Lo cubre el caso de filas borradas, o de un contador que se desvió (el mismo cotejo de `baseline.ts`). Si `other` es 0, no se muestra.
+Un pedido cancelado **sin ningún intento** no entra en el desglose: desde D-4 (PR #1290, v58) su presupuesto se devuelve y ya no está en `used`. Uno cancelado **con** intento sí gastó, y va a su categoría de origen. Los cancelados sin intento anteriores a v58, que quedaron contados, caen en `other`.
+
+`other = used − (work + coordination + waits)`. Lo cubre el caso de filas borradas, o de un contador que se desvió (el mismo cotejo de `baseline.ts`). Si `other` es 0, no se muestra.
 
 La clasificación es la misma del guion `budget.cjs` de 7A·9, y se coteja con él en una prueba sobre una base de fixture.
 
@@ -176,10 +177,10 @@ La clasificación es la misma del guion `budget.cjs` de 7A·9, y se coteja con �
 
 **Criterios (backend).**
 
-- Prueba del umbral: la push sale una sola vez al pasar de 239 a 240 sobre 300, y no se repite en 241 ni tras un reinicio.
+- Prueba del umbral: la push sale una sola vez al pasar de 239 a 240 sobre 300, y no se repite en 241, ni tras un reinicio, ni si el contador baja por una cancelación devuelta (240 → 239) y vuelve a cruzar con el mismo tope.
 - Con un tope nuevo de 400, al llegar a 320 sale una push nueva.
 - El descarte es idempotente.
-- `spend` suma `used` en una base de fixture con las cuatro categorías y una fila borrada (`other = 1`).
+- `spend` suma `used` en una base de fixture con las tres categorías, una fila borrada (`other = 1`), un cancelado con intento (en su categoría) y uno sin intento posterior a v58 (fuera del desglose, sin mover `other`).
 - La ampliación en lote es atómica: si el `add` de uno es inválido, no se amplía ninguno.
 - `acp.sqlite.test.ts` cubre el plan de la lectura nueva de `/inbox`.
 
@@ -201,11 +202,10 @@ La clasificación es la misma del guion `budget.cjs` de 7A·9, y se coteja con �
 
 1. **Título:** «Ampliar el presupuesto de «Etapa 6»» (raíz) o «Ampliar los pedidos de «#32 Dividir la suite»» (tarea). Debajo, en `--fs-s`: «#489 · agotado» o «#489 · 80 % usado». No dice hora: no hay dato fiable de desde cuándo.
 2. **Usados:** «Usados **150 de 150** pedidos», en `--fs-m`. Ya no dice «entre agentes».
-3. **En qué se gastó**, una lista de definición con hasta cinco filas:
+3. **En qué se gastó**, una lista de definición con hasta cuatro filas:
    - «Trabajo pedido»;
    - «Coordinación (avisos)»;
    - «Esperas y CI»;
-   - «Cancelados sin correr»;
    - «Sin detalle», solo si `other > 0`.
 
    Cada fila lleva el número, y en el escritorio una barra neutra (`--c-text-2`, sin colores de alarma por categoría). Debajo, en `--fs-s`: «Los reintentos no cuentan.» En una raíz se suma: «Más gastaron: #526 (46) · #527 (38) · #520 (21)», cada número un enlace a la tarea, que cierra el diálogo y abre su detalle. Mientras se lee: «Leyendo en qué se gastó…». Si la lectura falla, la sección se oculta con «No se pudo leer el detalle del gasto.» y el resto del diálogo sigue funcionando.
@@ -277,10 +277,10 @@ Balance   Abierta hace 4 d 1 h                       (cerrada: «Se cerró en 6 
 - **Tiempo:** de `createdAt` a `doneAt`, o a ahora. Con el formato de duración que ya usa Métricas.
 - **Tokens:** `tokens.output` del subárbol, que ya viene en `GET /tasks/:id`, con el formato compacto de Métricas. Los mensajes son los que informaron tokens. Si `tokens.missing > 0`, se suma «· sin dato en N», en `--fs-s` y `--c-text-2`, sin esconderlo.
 - **Correcciones y hallazgos** (convención O6 de 7A·5):
-  - una **corrección** es un bug creado por el **revisor** de la tarea de la que cuelga;
+  - una **corrección** es un bug creado por el **revisor** de la tarea de la que cuelga, **o** por quien controla esa tarea (el coordinador de la raíz o el responsable de una épica o historia que la contiene), según el estado actual del árbol. Hoy el tablero no deja al revisor que no coordina abrir un bug bajo la tarea que revisa, y lo abre quien controla (bug #1097). Si no se contara a quien controla, el Balance diría «0 correcciones» donde hubo varias vueltas. La contracara: un bug que el coordinador abre por su cuenta también cuenta como corrección; se acepta;
   - un **hallazgo** es cualquier otro bug del subárbol.
 
-  Se cuentan sobre el árbol (`GET /tasks/:id/tree`). Si el árbol viene truncado, dice «al menos 24 bugs». Debajo, siempre, en `--fs-s`: «Corrección: un bug que abrió quien revisaba. No ve los cambios pedidos en GitHub.»
+  Se cuentan sobre el árbol (`GET /tasks/:id/tree`). Si el árbol viene truncado, dice «al menos 24 bugs». Debajo, siempre, en `--fs-s`: «Corrección: un bug que abrió quien revisaba o coordinaba. No ve los cambios pedidos en GitHub.»
 - **Nota fija** de tokens: es la de Métricas (`metricsView.ts`), reutilizada y no reescrita.
 - **Estados:** mientras se lee el árbol, «Contando bugs…» en esa línea, y el resto ya pintado; si falla, «No se pudieron contar los bugs.»
 
@@ -295,7 +295,7 @@ Balance   Abierta hace 4 d 1 h                       (cerrada: «Se cerró en 6 
 
 ### 5.3 Criterios de aceptación
 
-- Prueba unitaria: corrección y hallazgo. Un bug del revisor es corrección; uno del asignado, o de un tercero, es hallazgo. Un árbol truncado dice «al menos».
+- Prueba unitaria: corrección y hallazgo. Un bug del revisor es corrección; uno de quien controla la tarea, también; uno del asignado que no la controla, o de un tercero, es hallazgo. Un árbol truncado dice «al menos».
 - e2e (mock):
   - el detalle de la épica #30 muestra las tres líneas del Balance y la nota;
   - Resumen muestra una línea por objetivo abierto del mock, con el tope de 5 y «Ver los N»;
