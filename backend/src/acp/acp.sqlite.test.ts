@@ -5430,6 +5430,45 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		expect(bad.body.error).toBe("bad-type");
 	});
 
+	it("the reviewer opens a bug under what it reviews, and nothing else (#1097)", async () => {
+		const epic = await mk(owner, { title: "Revisión", type: "epic", coordinator: "harq" });
+		const story = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Historia",
+			type: "story",
+			assignee: "hdev",
+			reviewer: "hqa",
+		});
+		const task = await mk(as("hdev"), {
+			parentId: story.id,
+			title: "Tarea",
+			assignee: "hdev",
+			reviewer: "hqa",
+		});
+		const other = await mk(as("hdev"), { parentId: story.id, title: "Otra", assignee: "hdev" });
+		const post = (parentId: number, extra: Record<string, unknown> = {}) =>
+			call(as("hqa"), "POST", "/tasks", { parentId, title: "Falla", ...extra });
+		// Under the task it reviews: a bug, to the task's assignee, back to the reviewer.
+		const bug = await post(task.id);
+		expect(bug.status).toBe(201);
+		expect(bug.body).toMatchObject({
+			type: "bug",
+			parentId: task.id,
+			assignee: "hdev",
+			reviewer: "hqa",
+			createdBy: "hqa",
+		});
+		// Another assignee if it says so; under a story it reviews, a bug too.
+		expect((await post(task.id, { assignee: "harq" })).body.assignee).toBe("harq");
+		expect((await post(story.id)).body).toMatchObject({ type: "bug", parentId: story.id });
+		// Never a common task; under a task it neither reviews nor controls, still 403.
+		expect((await post(story.id, { type: "task" })).body.error).toBe("not-coordinator");
+		const foreign = await post(other.id, { type: "bug" });
+		expect([foreign.status, foreign.body.error]).toEqual([403, "not-coordinator"]);
+		// It opens the bug; it does not run the task.
+		expect((await patch(as("hqa"), task.id, { priority: "high" })).status).toBe(403);
+	});
+
 	it("delegation: the assignee of a story runs its subtree — create, assign, prioritize, link — and loses it when reassigned; done never on its own", async () => {
 		const epic = await mk(owner, { title: "Pagos", type: "epic", coordinator: "harq" });
 		const story = await mk(as("harq"), {

@@ -856,7 +856,7 @@ is read with it (`state`, below) and never written over it.
 
 | Route | |
 | --- | --- |
-| `POST /api/acp/tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?, priority?}` (an agent in no project: 409 `no-project` here and on every task route) | a child of `parentId` (whoever controls it, or the person; `type` default `task`, `bug` under a task; 409 `hierarchy` / `parent-done`) or a root in the caller's project (default `task`; a goal is an `epic`). The person adds `projectId`, `originMessageId?`, `coordinator?` |
+| `POST /api/acp/tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?, priority?}` (an agent in no project: 409 `no-project` here and on every task route) | a child of `parentId` (whoever controls it, the person, or its reviewer a `bug` — below; `type` default `task`, `bug` under a task; 409 `hierarchy` / `parent-done`) or a root in the caller's project (default `task`; a goal is an `epic`). The person adds `projectId`, `originMessageId?`, `coordinator?` |
 | `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`; the trees of archived epics left out) — ≤ 200 tasks a page, no cap per project —, with links, and `ancestors`: the elements above the page's that the page does not carry, so a tree has no false orphan; an agent: its project. `&archived=1[&archivedBefore=]`: the archived epics instead (`archived`, `nextArchived`) |
 | `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens` (as Métricas sums them; an interrupted run — still `uncertain`, or each requeued attempt — counts in `missing`), the last 200 events |
 | `GET /api/acp/tasks/:id/tree` | the element and its descendants, shallowest first (≤ 500, `truncated`), each with its derived state; `ancestors`; the subtree's `tokens` |
@@ -895,6 +895,10 @@ An agent writes (any route but `GET`) only with the credential of a session whos
   `dep`/`duplicates` links (`relates` too, like its assignee);
 - the root's own coordinator only: hand the root over (`coordinator`; to nobody only the person);
 - the **assignee**: `status` among todo/doing/review, `blockedReason` (set / `null`), `work`/`pr`/`external`/`relates` links;
+- the element's **reviewer** (#1097): create a `bug` under it, and nothing else of its subtree (`type`
+  defaults to `bug` there; another type is 403 `not-coordinator`). The bug goes by default to the
+  element's assignee, with the reviewer as its reviewer; `assignee`/`reviewer` in the body override
+  that. Checked in the INSERT like control;
 - `done`, and reopening a done task: an agent that is **not the assignee** (neither the current one,
   the one the same write sets, nor any it had before — its history says) and is the task's `reviewer` or controls it; the assignee
   never (403 `self-approval`). A status grants nothing else (no deploy, no merge).
