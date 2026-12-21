@@ -4,11 +4,14 @@ Guiones de solo lectura para sacar las cifras de una etapa por agente con una co
 sueltos (Etapa 7, I-2 en #1246). El método y la lectura de cada indicador están en
 [`docs/design/etapa-7/e7-datos-v2.md`](../../docs/design/etapa-7/e7-datos-v2.md) (base y rondas) e
 [`inv-activaciones-acuses-relevos.md`](../../docs/design/etapa-7/inv-activaciones-acuses-relevos.md) (activaciones y
-continuaciones). Node 22, sin dependencias.
+continuaciones). Node 22 o más (`node:sqlite`), sin dependencias: si el Node del host es más viejo, se corre con
+el de la imagen de la app.
 
 **Ventanas.** `datos.mjs` y `activaciones.mjs` reciben las mismas: `nombre=desde` en orden, contiguas (cada una termina
 donde empieza la siguiente; la última, en el fin de la copia o ahora). Fechas en UTC, p. ej.
-`6=2026-12-14T22:25Z 7=2026-12-21T00:00Z`. La fecha de cada etapa es la de su deploy a producción.
+`6=2026-12-14T22:25Z 7=2026-12-21T00:00Z`. La fecha de cada etapa es la de su deploy a producción. `datos.mjs` agrega siempre
+`30d` (los 30 días hasta el fin de la copia), que se solapa con las demás. La última ventana incluye el último instante
+de la copia.
 
 ## Qué corre cada uno
 
@@ -51,5 +54,7 @@ donde empieza la siguiente; la última, en el fin de la copia o ahora). Fechas e
 
 - Tokens por mensaje desde el 2026-12-04: una ventana anterior sale sin tokens.
 - Un agotamiento de presupuesto al retener una entrega no deja evento `budget-exhausted`: solo la espera retenida (parte B).
-- Las revisiones hechas por mensaje, fuera de GitHub, no cuentan como rondas.
+- Las revisiones hechas por mensaje, fuera de GitHub, no cuentan como rondas. `rondas.mjs` detectó 19 de 21 rondas
+  contadas a mano, sin falsos positivos (7A·7).
+- `rondas.mjs` toma como revisores a `architect`, `developer`, `qa` y `designer` (constante `AG`): un agente nuevo se agrega ahí.
 - `activaciones.mjs` necesita los transcripts del agente; un turno sin transcript sale contado aparte en la primera línea.
