@@ -844,6 +844,10 @@
   font-size: var(--fs-xs);
   color: var(--c-muted);
 }
+/* A field's value, «12 de 40 propios» included, reads at the field's size (I-17). */
+.tb-fields .tb-detail-note {
+  font-size: inherit;
+}
 .tb-fields dd {
   display: flex;
   align-items: center;
@@ -875,7 +879,7 @@
   background: var(--c-err);
 }
 .tb-budget-text {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-s);
 }
 .tb-children,
 .tb-links,

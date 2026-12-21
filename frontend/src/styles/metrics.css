@@ -70,10 +70,12 @@
   white-space: nowrap;
 }
 
+/* What qualifies a figure («pocos datos», «máx.», «2 interrumpidos»): one
+   step over the minimum (I-17), it is what says whether the figure holds. */
 .mx-sub {
   display: block;
   color: var(--c-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-s);
   font-weight: 400;
 }
 .mx-nodata {

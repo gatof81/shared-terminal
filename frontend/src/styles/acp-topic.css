@@ -1218,6 +1218,22 @@ h3.acp-inbox-proj {
 	.acp-ib-onebyone summary {
 		min-height: 44px;
 	}
+	/* Project over topic (I-17): on one line at 360 px and 125 % both were
+	   cut («Educació… › Archivo · …»). The project, dimmed context, still
+	   cuts on its line; the topic wraps, it is what says which thread. */
+	.acp-inbox-topic-line {
+		flex-direction: column;
+	}
+	.acp-inbox-topic-line .acp-inbox-proj {
+		max-width: none;
+	}
+	.acp-inbox-topic-sep {
+		display: none;
+	}
+	.acp-inbox-topic-title {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
 }
 
 /* ── «Revisar interrupción» ── */
