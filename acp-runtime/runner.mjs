@@ -824,7 +824,12 @@ async function openSession(msg) {
 		ST_KEEP: KEEP_FILE,
 		...(msg.work ? { ST_WORK: msg.work.id, ST_PORT_BASE: String(msg.work.portBase) } : {}),
 	};
-	const _meta = { claudeCode: { options: { env: sessionEnv } } };
+	// promptSuggestions off (#1171): the adapter turns it on by default, and each
+	// turn then ends with one more model call that rereads the whole context to
+	// guess the person's next prompt — nobody reads it here (E-2, measured in
+	// docs/design/etapa-7/medicion-e5-e2.md §2). Sent on new AND resume: the
+	// adapter takes its options from each request.
+	const _meta = { claudeCode: { options: { env: sessionEnv, promptSuggestions: false } } };
 	let sessionId;
 	if (existsSync(file)) {
 		await closedElsewhere(file);

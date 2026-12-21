@@ -77,6 +77,10 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   `PROTOCOL`), and a resumed session whose file names another one (or none: a session from before
   4A) gets the current text once, as a second `[st-protocolo]` block of its next prompt; the mark is
   written when that prompt is answered.
+- **No prompt suggestions (#1171)**: every `session/new` and `session/resume` sends
+  `_meta.claudeCode.options.promptSuggestions: false`. The adapter has them on by default, and each
+  turn then ends with one more model call that rereads the whole context to guess the next prompt —
+  which nobody here reads (E-2, `docs/design/etapa-7/medicion-e5-e2.md` §2).
 - **The agent's instructions (`~/.claude/CLAUDE.md`, #938) are not the system prompt**: Claude Code
   re-reads its CLAUDE.md files at every session start, a resume included, and adds a file that
   changed since to the conversation once (an `instructions` attachment, `changed: true`,
