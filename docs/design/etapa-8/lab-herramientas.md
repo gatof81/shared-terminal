@@ -126,7 +126,7 @@ medidas o leídas:
 | Un hook inyectado por el runner | `disableAllHooks` en el `settings.json` del usuario lo apaga (M) [M]. Cerrado solo si el agente no puede escribir archivos (N) |
 | `deny` por patrón de Bash | `sh -c`, `python3 -c`, `find`… (C2) [M] |
 | Hook «solo `st`» por prefijo | `st secret run -- <cmd>` ejecuta cualquier cosa (I3) [M]; `st shared get <id> <dir>` escribe donde se le pida [V] |
-| Hook con lista de subcomandos | depende de que ningún subcomando permitido ejecute ni escriba archivos. Hoy `agents`, `status`, `task`, `know` y `send` no lo hacen [V: solo `secretRun` hace `spawn`, `bin/st:921`; solo `shared get` y `keep` escriben, `:540`, `:1041`] |
+| Hook con lista de subcomandos | depende de que ningún subcomando permitido ejecute ni escriba archivos. Hoy `agents`, `status`, `task`, `know` y `send` no lo hacen [V: solo `secretRun` hace `spawn`, `bin/st:921`; solo `shared get` y `keep` escriben, `:540`, `:1041`] Pero `send -f`, `task note -f` y `know add -f` **leen** el archivo que se les nombre (`bin/st:263`, `:398`, `:783-786`): sin `Read`, `st send @x -f <ruta>` saca igual la credencial. El hook también rechaza `-f`; el Manager no tiene con qué crear archivos, así que no lo necesita |
 | Texto inyectado (un mensaje o un documento que diga «desactivá el hook») | se esquiva solo si una herramienta disponible permite escribir la configuración. Con N, no hay ninguna [M] |
 
 `allowManagedHooksOnly` (en un `managed-settings.json` del sistema) dejaría solo los hooks
