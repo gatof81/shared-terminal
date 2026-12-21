@@ -4845,6 +4845,44 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 		await drain();
 	});
 
+	it("a request cancelled before it ran gives its budget back; one with an attempt does not (#987)", async () => {
+		const goal = (
+			await call(owner, "POST", "/tasks", { projectId: P3, title: "Cancelados", coordinator: "ta" })
+		).body;
+		const child = (
+			await call(as("ta"), "POST", "/tasks", { parentId: goal.id, title: "Hija", assignee: "tb" })
+		).body;
+		const cfg = acp.config as { taskBudget: number };
+		const before = cfg.taskBudget;
+		cfg.taskBudget = 2;
+		try {
+			await call(owner, "POST", "/messages", { to: "tb", body: "hacé la hija", task: child.id });
+			const run = await claim("tb");
+			const ask = async (body: string) => call(as("tb"), "POST", "/messages", { to: "tc", body });
+			const q1 = (await ask("c1")).body;
+			const q2 = (await ask("c2")).body;
+			expect((await ask("c3")).body.error).toBe("task-budget");
+			expect([taskRow(child.id).requests_used, taskRow(goal.id).budget_used]).toEqual([2, 2]);
+			// Cancelled while pending, never attempted: both counters back, in the cancel itself.
+			expect((await call(as("tb"), "POST", `/messages/${q2.id}/cancel`, {})).status).toBe(200);
+			expect([taskRow(child.id).requests_used, taskRow(goal.id).budget_used]).toEqual([1, 1]);
+			// Again: already cancelled, nothing more back.
+			await call(as("tb"), "POST", `/messages/${q2.id}/cancel`, {});
+			expect([taskRow(child.id).requests_used, taskRow(goal.id).budget_used]).toEqual([1, 1]);
+			// The freed request is spent again; the cap still holds past it.
+			expect((await ask("c3")).status).toBe(201);
+			expect((await ask("c4")).body.error).toBe("task-budget");
+			// One that had an attempt (requeued back to pending) may have run: it keeps its cost.
+			db.prepare("UPDATE agent_messages SET attempts = 1 WHERE id = ?").run(q1.id);
+			expect((await call(as("tb"), "POST", `/messages/${q1.id}/cancel`, {})).status).toBe(200);
+			expect([taskRow(child.id).requests_used, taskRow(goal.id).budget_used]).toEqual([2, 2]);
+			await settle("tb", run.id);
+		} finally {
+			cfg.taskBudget = before;
+		}
+		await drain();
+	});
+
 	it("a recipient outside the task's project gets no task: its request spends nothing", async () => {
 		const goal = (
 			await call(owner, "POST", "/tasks", { projectId: P3, title: "Fuera", coordinator: "ta" })

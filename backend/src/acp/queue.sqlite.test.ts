@@ -384,7 +384,7 @@ describe("cancelling a message that waits (v31)", () => {
 		expect((await call("owner", "POST", `/messages/${top.id}/cancel`)).status).toBe(200);
 	});
 
-	it("a cancelled message leaves the board's activity and spends what it spent", async () => {
+	it("a cancelled message leaves the board's activity and, never attempted, gives its budget back", async () => {
 		const origin = await post("ana", "objetivo", { clientId: "cola-objetivo" });
 		await claim("ana");
 		const goal = (await call("ana", "POST", "/tasks", { title: "Cola", goal: true })).body;
@@ -402,7 +402,8 @@ describe("cancelling a message that waits (v31)", () => {
 		await call("owner", "POST", `/messages/${req.id}/cancel`);
 		const after = await task();
 		expect(queued(after)).toEqual([]);
-		expect(after.budget).toEqual(before.budget);
+		// v58 (#987): it never ran, so what its INSERT spent is back.
+		expect(after.budget).toEqual({ ...before.budget, used: before.budget.used - 1 });
 		// The notice is a reply in the task: the sender's run, not the cancelled one's.
 		expect(repliesTo(req.id)[0].task_id).toBe(goal.id);
 		await settle("ana", origin.id);

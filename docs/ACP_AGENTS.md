@@ -268,7 +268,9 @@ Answers:
 
 A cancelled message is terminal and quiet. A reader tells it by `cancelled_at`, never by `failed` alone.
 It is not requeued (that takes `uncertain`), is in no inbox, unread count or board `activity`, and a
-retry of its send (`client_id`) answers with the cancelled row. It gives no budget back. A `running`
+retry of its send (`client_id`) answers with the cancelled row. One with `attempts = 0` gives back the
+task's and the goal's budget its INSERT spent, in the cancel's own statement (v58 trigger); one with an
+attempt keeps it, and the round budget (`ACP_MAX_CHAIN`) still counts it. A `running`
 message is never cancelled. `attempts > 0` on one means an earlier attempt of it was interrupted and
 requeued, or given back before its prompt left, so "it never ran" may not be said of it (the notice says
 «pudo haberse ejecutado antes»). A changed text

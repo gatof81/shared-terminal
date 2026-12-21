@@ -1950,7 +1950,8 @@ export class AcpAgents {
 	 * sender and `client_id`) — while `pending`: the claim's own writer and the
 	 * claim's own condition, so a message is either claimed or cancelled, never
 	 * both. Terminal as `failed` + `cancelled_at`: it is not requeued (that
-	 * takes `uncertain`), needs no review, gives no budget back. Only a request,
+	 * takes `uncertain`) and needs no review. One never attempted gives its
+	 * budget back in the same UPDATE (v58 trigger, db.ts). Only a request,
 	 * and not Shared Terminal's own: a cancelled reply would leave its asker
 	 * waiting. The rest of the group is in `notPending`, as it is now.
 	 *
