@@ -310,23 +310,30 @@ APPROVAL_CLOCK_SLACK=120
 # own checks, the message must be newer than the request (an "OK" written before the proposal approves nothing)
 # and not already used by another request.
 owner_approves() { # $1 = message id, $2 = request dir, $3 = agent
-	local out rc code created d
+	local code created
 	code=$(approval_code "$2/request.txt") || return 1
 	created=$(request_field "$2/request.txt" created-epoch) || return 1
-	[[ $created =~ ^[0-9]+$ ]] || return 1
+	owner_signs "$1" "$3" "$code" "$created"
+}
+# The same proof for any code the owner signs (an approval, an acceptance of a failed verify): message $1 is the
+# owner's "OK $3" to agent $2, not older than epoch $4, and never used before — neither by an approval nor by an
+# acceptance, of this request or another.
+owner_signs() { # $1 = message id, $2 = agent, $3 = code, $4 = epoch
+	local out rc d at
+	[[ $4 =~ ^[0-9]+$ ]] || return 1
 	set +e
-	out=$(cd "$ST_OPS_KIT" && bash bin/owner-approval.sh "$1" "$3" "$code" </dev/null 2>/dev/null)
+	out=$(cd "$ST_OPS_KIT" && bash bin/owner-approval.sh "$1" "$2" "$3" </dev/null 2>/dev/null)
 	rc=$?
 	set -e
 	[[ $rc == 0 && $(tail -n 1 <<<"$out") == "RESULT owner-approval OK rc=0" ]] || return 1
-	[[ $(kv_field "$out" MESSAGE_ID) == "$1" && $(kv_field "$out" FROM) == owner && $(kv_field "$out" TO) == "$3" &&
+	[[ $(kv_field "$out" MESSAGE_ID) == "$1" && $(kv_field "$out" FROM) == owner && $(kv_field "$out" TO) == "$2" &&
 		$(kv_field "$out" KIND) == request && $(kv_field "$out" AGENT_EXISTS) == yes &&
 		$(kv_field "$out" OWNER_IS_TOKEN_OWNER) == yes && $(kv_field "$out" APPROVES_CODE) == yes ]] || return 1
-	local at
 	at=$(kv_field "$out" CREATED_EPOCH) && [[ $at =~ ^[0-9]+$ ]] || return 1
-	((at + APPROVAL_CLOCK_SLACK >= created)) || return 1
+	((at + APPROVAL_CLOCK_SLACK >= $4)) || return 1
 	for d in "$ST_OPS_STATE"/requests/*/; do
 		[[ -f $d/approved/message && $(<"$d/approved/message") == "$1" ]] && return 1
+		[[ -f $d/accepted/message && $(<"$d/accepted/message") == "$1" ]] && return 1
 	done
 	return 0
 }
@@ -391,7 +398,10 @@ settle() { # $1 = request dir
 	for s in preflight "${STEP_ORDER[@]}"; do
 		[[ $(step_outcome "$d" "$s") == FAIL ]] && { echo "failed $s" >"$d/closed"; return 0; }
 	done
-	[[ $(step_outcome "$d" acceptance) == OK ]] && echo "done" >"$d/closed"
+	if [[ $(step_outcome "$d" acceptance) == OK ]]; then
+		# 7P·2: a request whose failed verify the owner accepted never closes `done` — whatever verify says.
+		if [[ -e $d/accepted ]]; then echo "accepted-with-failure verify" >"$d/closed"; else echo "done" >"$d/closed"; fi
+	fi
 	return 0
 }
 
@@ -444,13 +454,14 @@ frozen_ok() { # $1 = LOG, $2 = the request's data sha256, $3 = its kit-head
 		[[ -f $1/run.conf && $(grep -cx "KIT_HEAD=$3" "$1/run.conf") == 1 && $(grep -cx "RELEASE_CONF_SHA256=$2" "$1/run.conf") == 1 ]]
 }
 
+KIT_MARK=''   # the run's mark (ST_CHECK_MARK): set only while run_verify runs 05
 run_kit() { # $1 = request dir, $2 = step, rest = extra args; sets STEP_RC and KIT_OUTCOME (OK|BUSY|FAIL)
 	local d=$1 s=$2 last
 	shift 2
 	step_argv "$s" "$d" || die usage "unknown step"
 	trap '' HUP
 	set +e
-	(cd "$ST_OPS_KIT" && "${STEP_ARGV[@]}" "$@" </dev/null 2>&1) | tee -p "$d/steps/$s.out"
+	(cd "$ST_OPS_KIT" && ST_CHECK_MARK=$KIT_MARK "${STEP_ARGV[@]}" "$@" </dev/null 2>&1) | tee -p "$d/steps/$s.out"
 	STEP_RC=${PIPESTATUS[0]}
 	set -e
 	last=$(tail -n 1 "$d/steps/$s.out")
@@ -481,6 +492,149 @@ run_step() { # $1 = request dir, $2 = step, rest = extra args
 with_lock() {
 	exec 9>"$ST_OPS_STATE/st-ops.lock"
 	flock -n 9 || die busy "another st-ops operation is running"
+}
+
+# 05 with a fresh mark: a random value per run, handed to the kit as ST_CHECK_MARK and kept in steps/verify.mark.
+# The kit's `chk <label> <got> <want> <id>` prints it inside the id (`ok[<id>@<mark>]`) and nowhere else, so a line
+# with that shape that a VALUE printed (a log line, a container name) carries another mark or none, and is refused by
+# classify_verify. A new run also voids a pending accept-request: it named the output that is being replaced.
+run_verify() { # $1 = request dir; sets STEP_RC and KIT_OUTCOME
+	local d=$1
+	rm -rf "$d/accept-request"
+	KIT_MARK=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+	[[ $KIT_MARK =~ ^[0-9a-f]{32}$ ]] || die mark "could not draw the run's mark"
+	# Before the run, so a run cut halfway leaves an output and a mark that belong together (and no RESULT line).
+	echo "$KIT_MARK" >"$d/steps/verify.mark"
+	run_kit "$d" verify
+	KIT_MARK=''
+	if [[ $KIT_OUTCOME == OK ]]; then echo OK >"$d/steps/verify"; else echo "FAIL rc=$STEP_RC" >"$d/steps/verify"; fi
+}
+
+# ── Accepting a failed verify (7P·2, #1246): accept-request, then the owner's OK, then accept ──
+# Everything is "never acceptable" except a closed list the kit versions next to 05: one line per check
+# `<id> requires=<id>[,<id>…]` — the check that may fail, and the state checks that must have passed in the same
+# run because they verify what it only announces. The CODE decides, from the ids 05 printed; the reason explains
+# and never enables anything. Any doubt is a refusal: a failure without id, an id not listed, one unlisted failure
+# among several, STOP or no failure line at all, a backup check missing or not ok, an id seen twice, a line with
+# another run's mark, a final rc that is not the recorded one, or a list that is missing or malformed.
+ACCEPT_LIST=bin/verify-acceptable.txt
+ACCEPT_REASON_MIN=30
+ACCEPT_REASON_MAX=4096
+# stdin: the list (bytes from the kit's commit); argv: verify.out, the run's mark, the recorded rc. Prints one
+# `<id> requires=<ids>` line per accepted failure and exits 0, or the reason (one line) and exits 1.
+CLASSIFY_PY='
+import re, sys
+out_path, mark, rc = sys.argv[1], sys.argv[2], sys.argv[3]
+ID = rb"[a-z0-9][a-z0-9._-]{0,63}"
+def no(why, line=None):
+    if line is not None:
+        txt = "".join(c if " " <= c <= "~" else "?" for c in line.decode("latin-1")).strip()
+        why += ": " + txt[:200]
+    print(why)
+    sys.exit(1)
+raw = sys.stdin.buffer.read(65537)
+if len(raw) > 65536:
+    no("lista ilegible: más de 64 KiB")
+entries, required = {}, set()
+for n, line in enumerate(raw.split(b"\n"), 1):
+    if line == b"" or re.fullmatch(rb"#[ -~]*", line):
+        continue
+    m = re.fullmatch(rb"(" + ID + rb") requires=(" + ID + rb"(?:," + ID + rb")*)", line)
+    if not m:
+        no("lista ilegible: línea %d mal formada" % n)
+    k, reqs = m.group(1).decode(), m.group(2).decode().split(",")
+    if k in entries:
+        no("lista ilegible: %s repetido" % k)
+    if len(set(reqs)) != len(reqs):
+        no("lista ilegible: %s nombra dos veces el mismo respaldo" % k)
+    entries[k] = reqs
+    required.update(reqs)
+both = sorted(required & entries.keys())
+if both:
+    no("lista inválida: %s es respaldo y también entrada" % both[0])
+if not re.fullmatch(r"[0-9a-f]{32}", mark):
+    no("sin marca de la corrida registrada (verify corrió antes de 7P·2): repetir verify")
+lines = open(out_path, "rb").read().split(b"\n")
+if lines and lines[-1] == b"":
+    lines.pop()
+if not lines or lines[-1] != b"RESULT 05-verify FAIL rc=" + rc.encode():
+    no("la salida no termina en RESULT 05-verify FAIL rc=%s, el código registrado" % rc)
+tagged = re.compile(rb"[ \t]*(ok|FAIL)\[")
+strict = re.compile(rb"  (ok|FAIL)\[(" + ID + rb")@([0-9a-f]+)\]: ")
+seen, fails = {}, []
+for line in lines[:-1]:
+    if re.match(rb"[ \t]*STOP:", line):
+        no("sin identificador: el paso se detuvo", line)
+    if tagged.match(line):
+        m = strict.match(line)
+        if not m or m.group(3) != mark.encode():
+            no("identificador sin la marca de esta corrida", line)
+        state, i = m.group(1).decode(), m.group(2).decode()
+        seen.setdefault(i, []).append(state)
+        if state == "FAIL":
+            fails.append((i, line))
+    elif re.match(rb"[ \t]*FAIL", line):
+        no("sin identificador", line)
+if not fails:
+    no("sin líneas FAIL[<id>]: no se sabe qué falló")
+for i, states in sorted(seen.items()):
+    if len(states) != 1:
+        no("%s: aparece %d veces (cada identificador, exactamente una)" % (i, len(states)))
+for i, line in fails:
+    if i not in entries:
+        no(i + ": no está en la lista", line)
+for i, line in fails:
+    for r in entries[i]:
+        if seen.get(r) != ["ok"]:
+            no("%s: su respaldo %s no está en ok en esta corrida" % (i, r), line)
+for i, _ in fails:
+    print(i + " requires=" + ",".join(entries[i]))
+'
+# Classifies steps/verify.out against the list of the kit AT THE REQUEST'S COMMIT (read from git, never from the
+# working tree, never executed). Sets ACCEPT_IDS, or refuses: `ERROR not-acceptable: <id or why>: <line>`.
+classify_verify() { # $1 = request dir
+	local d=$1 rec rc head mark out
+	rec=$(step_outcome "$d" verify)
+	[[ $rec =~ ^FAIL\ rc=([0-9]+)$ ]] || die order "verify is $rec: only a verify that failed can be accepted"
+	rc=${BASH_REMATCH[1]}
+	[[ -f $d/steps/verify.out ]] || die not-acceptable "no output of verify"
+	mark=$(cat "$d/steps/verify.mark" 2>/dev/null || true)
+	head=$(request_field "$d/request.txt" kit-head)
+	[[ $(git -C "$ST_OPS_KIT" ls-tree "$head" -- "$ACCEPT_LIST" 2>/dev/null | cut -c1-11) =~ ^100(644|755)\ blob$ ]] ||
+		die not-acceptable "lista ilegible: no hay $ACCEPT_LIST (un archivo) en el kit en ${head:0:12}"
+	set +e
+	out=$(git -C "$ST_OPS_KIT" cat-file blob "$head:$ACCEPT_LIST" 2>/dev/null | python3 -I -c "$CLASSIFY_PY" "$d/steps/verify.out" "$mark" "$rc")
+	rc=$?
+	set -e
+	((rc == 1)) && die not-acceptable "$out"
+	((rc == 0)) && [[ -n $out ]] || die not-acceptable "the classification did not run (rc=$rc)"
+	ACCEPT_IDS=$out
+}
+
+# The code the owner writes: release, exact commit, and 12 hex of (sha256 of verify.out, bug, sha256 of the reason).
+# "verify-fail" and the bug in plain sight: it cannot be mistaken for a deploy approval (`r<NN>-<sha7>`).
+accept_code() { # $1 = request dir, $2 = bug, $3 = reason file
+	local v r h
+	v=$(sha256sum <"$1/steps/verify.out" | cut -d' ' -f1)
+	r=$(sha256sum <"$3" | cut -d' ' -f1)
+	h=$(printf '%s\n%s\n%s\n' "$v" "$2" "$r" | sha256sum | cut -c1-12)
+	printf '%s-verify-fail-%s-bug%s' "$(approval_code "$1/request.txt")" "$h" "$2"
+}
+
+# What both verbs need before they look at the output. Sets D and ACCEPT_IDS.
+accept_gate() { # $1 = request id
+	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
+	[[ -n $ST_OPS_AGENT ]] || die message "identity $ST_OPS_IDENT has no agent: only an agent's owner can sign to it"
+	with_lock
+	open_request "$1"
+	[[ -e $D/approved ]] || die approval "request not approved by the owner"
+	approval_expired "$D" && die approval "the owner's approval lapsed"
+	[[ -e $D/accepted ]] && die request "already accepted: verify's recorded outcome stands"
+	any_running "$D" && die order "a step's outcome is still unknown (RUNNING): root reviews it"
+	[[ $(step_outcome "$D" deploy) == OK ]] || die order "deploy has not finished OK"
+	[[ $(step_outcome "$D" acceptance) == NONE ]] || die order "acceptance already ran"
+	assert_request_inputs "$D"
+	classify_verify "$D"
 }
 
 # ── The chain after deploy: verify, then acceptance, without the operator ──
@@ -571,11 +725,13 @@ app_facts() {
 		{ APP_WHY="unexpected docker inspect answer"; return 1; }
 }
 
-# The newest request closed `done` (request ids start with their UTC time: the glob is in order). Read as recorded.
+# The newest request closed `done` or `accepted-with-failure verify` (its deploy and acceptance passed; the owner
+# accepted its verify FAIL): request ids start with their UTC time, the glob is in order. Read as recorded.
 last_done_request() {
 	local d last=''
 	for d in "$ST_OPS_STATE"/requests/*/; do
-		[[ -f $d/closed && ! -e $d/cancelled && $(<"$d/closed") == "done" ]] && last=${d%/}
+		[[ -f $d/closed && ! -e $d/cancelled ]] || continue
+		[[ $(<"$d/closed") == "done" || $(<"$d/closed") == "accepted-with-failure verify" ]] && last=${d%/}
 	done
 	[[ -n $last ]] && echo "$last"
 }
@@ -648,6 +804,7 @@ verb_release_data() {
 	# running dist.
 	local dist=''
 	if d=$(last_done_request); then
+		[[ -f $d/accepted/bug ]] && rd_put FROM_ACCEPTED "$(basename "$d") verify-fail bug=$(<"$d/accepted/bug")"
 		target=$(request_field "$d/request.txt" target) && is_sha "$target" || target=''
 		log=$(cat "$d/log" 2>/dev/null || true)
 		f=$log/new-image-dist-all.txt
@@ -804,8 +961,10 @@ st-ops verbs:
   approve <id> <message id>           the owner's chat message "OK <code>" to this agent; enables the writing steps
   step <id> <step> [<message id>]     next step, in order: backup offhost rollback-proof deploy acceptance
   verify <id>                         kit 05 (read-only), after deploy OK, until the request closes; repeatable, required before acceptance
+  accept-request <id> <bug>           a failed verify whose failures are all on the kit's list; reason on stdin; prints the code
+  accept <id> <message id>            the owner's chat message "OK <that code>" to this agent; enables acceptance, never done
   chain <id>                          after deploy: wait for it, then verify, then acceptance (step deploy starts it)
-  result <id> [<step>]                state of a request; verify/acceptance: their output; a detached step: its .result
+  result <id> [<step>|accept]         state of a request; verify/acceptance: their output; a detached step: its .result; accept: the record
   cancel <id>                         close a request (refused while a step's outcome is unknown)
 TXT
 }
@@ -822,7 +981,10 @@ verb_status() {
 	local d last=''
 	# Request ids start with their UTC time: the glob's (sorted) last one is the newest.
 	for d in "$ST_OPS_STATE"/requests/*/; do [[ -d $d ]] && last=$(basename "$d"); done
-	if [[ -n $last ]]; then echo "last-request: $last $(request_state "$(request_dir "$last")")"; else echo "last-request: none"; fi
+	if [[ -n $last ]]; then
+		d=$(request_dir "$last")
+		echo "last-request: $last $(request_state "$d")$([[ -f $d/accepted/bug ]] && echo " (bug #$(<"$d/accepted/bug"))")"
+	else echo "last-request: none"; fi
 }
 
 verb_propose() {
@@ -831,6 +993,9 @@ verb_propose() {
 	with_lock
 	id=$(active_request) && die pending "request $id is active (cancel it or finish it first)"
 	mkdir -p "$ST_OPS_STATE/requests"
+	local prev accepted=''
+	prev=$(last_done_request) && [[ -f $prev/accepted/bug ]] &&
+		accepted="$(basename "$prev") verify FAIL, bug #$(<"$prev/accepted/bug")"
 	tmp=$(mktemp "$ST_OPS_STATE/propose.XXXXXX")
 	head -c 16385 >"$tmp"
 	n=$(wc -c <"$tmp")
@@ -866,6 +1031,8 @@ verb_propose() {
 		echo "release: r$rel"
 		echo "release-conf-sha256: $sum"
 		echo "from: $from"
+		# The release this one starts from closed with its verify FAIL accepted: said in the text the owner approves.
+		[[ -n $accepted ]] && echo "from-accepted: $accepted"
 		echo "target: $target"
 		echo "kit-head: $head"
 		echo "compare: ${REPO_URL%.git}/compare/$from...$target"
@@ -959,7 +1126,8 @@ verb_step() {
 	approval_expired "$D" && die approval "the owner's approval lapsed: propose a new request"
 	# 05 compares against 01's snapshots and 06 creates test data: verify must pass between deploy and acceptance.
 	[[ $s == acceptance ]] && prev=verify
-	[[ $(step_outcome "$D" "$prev") == OK ]] || die order "$prev has not finished OK"
+	# …or its FAIL was accepted by the owner (accept): verify is frozen from then on, so it is still the one signed.
+	[[ $(step_outcome "$D" "$prev") == OK || ($s == acceptance && -e $D/accepted) ]] || die order "$prev has not finished OK"
 	case $(step_outcome "$D" "$s") in
 	NONE) ;;
 	BUSY) forget_busy "$D" "$s" ;;
@@ -1018,11 +1186,11 @@ verb_chain() {
 		waited=$((waited + CHAIN_POLL))
 	done
 	[[ $out == OK ]] || { chain_note "$D" "stopped: deploy $out"; touch "$D/steps/chain.done"; settle "$D"; return 1; }
-	if [[ $(step_outcome "$D" verify) != OK ]]; then
+	# An accepted verify FAIL is never run again: the owner signed that output.
+	if [[ $(step_outcome "$D" verify) != OK && ! -e $D/accepted ]]; then
 		chain_note "$D" "running verify"
 		assert_request_inputs "$D"
-		run_kit "$D" verify
-		if [[ $KIT_OUTCOME == OK ]]; then echo OK >"$D/steps/verify"; else echo "FAIL rc=$STEP_RC" >"$D/steps/verify"; fi
+		run_verify "$D"
 		[[ $KIT_OUTCOME == OK ]] || { chain_note "$D" "stopped: verify $KIT_OUTCOME rc=$STEP_RC"; touch "$D/steps/chain.done"; return "$STEP_RC"; }
 	fi
 	case $(step_outcome "$D" acceptance) in
@@ -1038,7 +1206,11 @@ verb_chain() {
 		;;
 	*) chain_note "$D" "stopped: acceptance already $(step_outcome "$D" acceptance)"; touch "$D/steps/chain.done"; return 1 ;;
 	esac
-	chain_note "$D" "done: deploy OK, verify OK, acceptance OK"
+	if [[ -e $D/accepted ]]; then
+		chain_note "$D" "done: deploy OK, verify $(step_outcome "$D" verify) accepted by the owner (bug #$(<"$D/accepted/bug")), acceptance OK"
+	else
+		chain_note "$D" "done: deploy OK, verify OK, acceptance OK"
+	fi
 	touch "$D/steps/chain.done"
 }
 
@@ -1057,10 +1229,82 @@ verb_verify() {
 		[[ $out != NONE ]] || die closed "pedido cerrado ($st): verify no corrió antes del cierre; no hay resultado registrado"
 		die closed "pedido cerrado ($st): verify ya corrió antes del cierre; resultado registrado: $out"
 	fi
+	# Accepted: the owner signed that output; a new run would replace what was signed.
+	[[ -e $D/accepted ]] && die closed "aceptado por la persona: vale el resultado registrado: $(step_outcome "$D" verify)"
 	assert_request_inputs "$D"
-	run_kit "$D" verify
-	if [[ $KIT_OUTCOME == OK ]]; then echo OK >"$D/steps/verify"; else echo "FAIL rc=$STEP_RC" >"$D/steps/verify"; fi
+	run_verify "$D"
 	return "$STEP_RC"
+}
+
+# The operator asks to accept a failed verify. Changes nothing of the deploy: it only leaves the request (the last
+# one counts while nobody signed) and prints the code the owner signs, with what the owner signs it for.
+verb_accept_request() {
+	(($# == 2)) || die usage "accept-request <id> <bug>   (the reason on stdin)"
+	is_request_id "$1" || die usage "invalid request id"
+	[[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || die usage "bug: the number of the board's bug that explains the failure"
+	local tmp n code
+	accept_gate "$1"
+	tmp=$(mktemp -d "$D/accept-request.XXXXXX")
+	head -c $((ACCEPT_REASON_MAX + 1)) >"$tmp/reason"
+	n=$(wc -c <"$tmp/reason")
+	((n >= ACCEPT_REASON_MIN && n <= ACCEPT_REASON_MAX)) ||
+		{ rm -rf "$tmp"; die reason "the reason (stdin) must be $ACCEPT_REASON_MIN..$ACCEPT_REASON_MAX bytes"; }
+	# ASCII only, as the release data: no control bytes, no bidi or look-alike characters in a text the owner signs.
+	n=$(LC_ALL=C grep -nm1 '[^[:print:]]' "$tmp/reason" | cut -d: -f1 || true)
+	[[ -z $n ]] || { rm -rf "$tmp"; die reason "non-ASCII or control byte at line $n of the reason (it is ASCII)"; }
+	echo "$2" >"$tmp/bug"
+	step_outcome "$D" verify >"$tmp/verify-outcome"
+	sha256sum <"$D/steps/verify.out" | cut -d' ' -f1 >"$tmp/verify-sha256"
+	printf '%s\n' "$ACCEPT_IDS" >"$tmp/ids"
+	grep -E '^  FAIL\[' "$D/steps/verify.out" >"$tmp/fail-lines"
+	now_epoch >"$tmp/request-at"
+	echo "$ST_OPS_IDENT" >"$tmp/request-by"
+	echo "$ST_OPS_AGENT" >"$tmp/request-agent"
+	code=$(accept_code "$D" "$2" "$tmp/reason")
+	echo "$code" >"$tmp/code"
+	rm -rf "$D/accept-request"
+	mv -T "$tmp" "$D/accept-request"
+	echo "accept-request $1: verify $(<"$D/accept-request/verify-outcome"), bug #$2"
+	echo "failed checks, all on the kit's list, with their backup checks ok in the same run:"
+	sed 's/^/  /' "$D/accept-request/ids"
+	echo "failed lines (steps/verify.out sha256 $(<"$D/accept-request/verify-sha256")):"
+	cat "$D/accept-request/fail-lines"
+	echo "reason (signed as written):"
+	sed 's/^/  /' "$D/accept-request/reason"
+	echo "if 06 passes, the pre-deploy backup stays only on the NAS (06's retention); verify will never say OK nor the request done"
+	echo "Owner:            a chat message to the operator saying: OK $code"
+	echo "Operator:         ssh st-ops accept $1 <id of that message>"
+}
+
+# The owner's signature. Everything accept-request checked is checked again (the list at the request's kit commit,
+# the same output, reason and bug: the same code), then the record is written once and acceptance is enabled.
+verb_accept() {
+	(($# == 2)) || die usage "accept <id> <message id>   (the owner's chat message: OK <acceptance code>)"
+	is_request_id "$1" || die usage "invalid request id"
+	is_msg_id "$2" || die usage "invalid message id"
+	local r tmp code
+	accept_gate "$1"
+	r=$D/accept-request
+	[[ -d $r ]] || die request "no pending accept-request (a later verify voids it): run accept-request"
+	[[ $(sha256sum <"$D/steps/verify.out" | cut -d' ' -f1) == "$(<"$r/verify-sha256")" &&
+		$(step_outcome "$D" verify) == "$(<"$r/verify-outcome")" ]] || die request "verify's output is not the one requested"
+	[[ $ACCEPT_IDS == "$(<"$r/ids")" ]] || die not-acceptable "the classification changed since accept-request"
+	code=$(accept_code "$D" "$(<"$r/bug")" "$r/reason")
+	[[ $code == "$(<"$r/code")" ]] || die request "the request's code no longer matches what it names"
+	owner_signs "$2" "$ST_OPS_AGENT" "$code" "$(<"$r/request-at")" ||
+		die approval "message $2 is not the owner's \"OK $code\" to $ST_OPS_AGENT written after the accept-request"
+	tmp=$(mktemp -d "$D/accepted.XXXXXX")
+	cp -p "$r"/* "$tmp/"
+	echo "$2" >"$tmp/message"
+	now_epoch >"$tmp/at"
+	echo "$ST_OPS_IDENT" >"$tmp/by"
+	echo "$ST_OPS_AGENT" >"$tmp/agent"
+	echo "if 06 passes, the pre-deploy backup stays only on the NAS (06's retention)" >"$tmp/backup-note"
+	# -T: never INTO an existing accepted/ (the lock and accept_gate already exclude one; written once).
+	mv -T "$tmp" "$D/accepted"
+	rm -rf "$r"
+	echo "accepted $1 by the owner's message $2: verify stays $(<"$D/accepted/verify-outcome"), bug #$(<"$D/accepted/bug"); next: step $1 acceptance"
+	echo "with acceptance OK the request closes 'accepted-with-failure verify', never done"
 }
 
 verb_result() {
@@ -1073,7 +1317,28 @@ verb_result() {
 	[[ -f $d/log ]] && echo "log: $(<"$d/log")"
 	for s in preflight backup offhost rollback-proof deploy verify acceptance; do echo "step $s: $(step_outcome "$d" "$s")"; done
 	[[ -f $d/steps/chain ]] && echo "chain: $(<"$d/steps/chain")"
+	if [[ -d $d/accepted ]]; then
+		echo "accepted: verify $(<"$d/accepted/verify-outcome") · firmado por la persona (mensaje $(<"$d/accepted/message")) · $(date -u -d "@$(<"$d/accepted/at")" +%FT%TZ) · bug #$(<"$d/accepted/bug")"
+	elif [[ -d $d/accept-request ]]; then
+		echo "accept-request: pendiente de la firma de la persona · bug #$(<"$d/accept-request/bug") · OK $(<"$d/accept-request/code")"
+	fi
 	if (($# == 2)); then
+		if [[ $2 == accept ]]; then
+			local r=$d/accepted f
+			[[ -d $r ]] || r=$d/accept-request
+			[[ -d $r ]] || die result "no accept-request nor acceptance for this request"
+			[[ $r == */accepted ]] && echo "record: accepted (written once)" || echo "record: accept-request (pending, not signed)"
+			for f in code bug verify-outcome verify-sha256 request-by request-agent message by agent; do
+				[[ -f $r/$f ]] && echo "$f: $(<"$r/$f")"
+			done
+			[[ -f $r/request-at ]] && echo "requested: $(date -u -d "@$(<"$r/request-at")" +%FT%TZ)"
+			[[ -f $r/at ]] && echo "signed: $(date -u -d "@$(<"$r/at")" +%FT%TZ)"
+			echo "accepted-ids:"; sed 's/^/  /' "$r/ids"
+			echo "failed-lines:"; sed 's/^/  /' "$r/fail-lines"
+			echo "reason:"; sed 's/^/  /' "$r/reason"
+			[[ -f $r/backup-note ]] && echo "backup: $(<"$r/backup-note")"
+			return 0
+		fi
 		# #510: verify and acceptance run attached; what the kit printed is their steps/<step>.out (run_kit, tee). Read
 		# only, as written: the operator reports a red verify with it.
 		if [[ $2 == verify || $2 == acceptance ]]; then
@@ -1126,6 +1391,8 @@ st_ops_main() {
 	approve) verb_approve "$@" ;;
 	step) verb_step "$@" ;;
 	verify) verb_verify "$@" ;;
+	accept-request) verb_accept_request "$@" ;;
+	accept) verb_accept "$@" ;;
 	chain) verb_chain "$@" ;;
 	result) verb_result "$@" ;;
 	cancel) verb_cancel "$@" ;;
