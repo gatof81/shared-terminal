@@ -994,17 +994,18 @@ verb_propose() {
 	id=$(active_request) && die pending "request $id is active (cancel it or finish it first)"
 	mkdir -p "$ST_OPS_STATE/requests"
 	local prev accepted=''
-	prev=$(last_done_request) && [[ -f $prev/accepted/bug ]] &&
-		accepted="$(basename "$prev") verify FAIL, bug #$(<"$prev/accepted/bug")"
 	tmp=$(mktemp "$ST_OPS_STATE/propose.XXXXXX")
 	head -c 16385 >"$tmp"
 	n=$(wc -c <"$tmp")
 	((n > 0 && n <= 16384)) || { rm -f "$tmp"; die data "release data must be 1..16384 bytes"; }
 	# ASCII only: no control bytes, no bidi or look-alike characters in a text the owner signs.
-	n=$(LC_ALL=C grep -nm1 '[^[:print:]]' "$tmp" | cut -d: -f1 || true)
+	n=$(LC_ALL=C grep -anm1 '[^[:print:]]' "$tmp" | cut -d: -f1 || true)
 	[[ -z $n ]] || { rm -f "$tmp"; die data "non-ASCII or control byte at line $n (release data is ASCII)"; }
 	rel=$(data_value "$tmp" RELEASE '^[1-9][0-9]{0,3}$') || { rm -f "$tmp"; die data "need exactly one RELEASE=<1-9999>"; }
 	from=$(data_value "$tmp" FROM '^[0-9a-f]{40}$') || { rm -f "$tmp"; die data "need exactly one FROM=<40 hex>"; }
+	# Only when this release starts where that accepted one left the checkout: otherwise it is not this one's origin.
+	prev=$(last_done_request) && [[ -f $prev/accepted/bug && $(request_field "$prev/request.txt" target) == "$from" ]] &&
+		accepted="$(basename "$prev") verify FAIL, bug #$(<"$prev/accepted/bug")"
 	target=$(data_value "$tmp" TARGET '^[0-9a-f]{40}$') || { rm -f "$tmp"; die data "need exactly one TARGET=<40 hex>"; }
 	data_value "$tmp" P_DIST_FILE "$P_DIST_FILE_RE" >/dev/null || { rm -f "$tmp"; die data "P_DIST_FILE must be one line naming <kit LOG>/new-image-dist-all.txt"; }
 	sum=$(sha256sum <"$tmp" | cut -d' ' -f1)
@@ -1241,7 +1242,7 @@ verb_verify() {
 verb_accept_request() {
 	(($# == 2)) || die usage "accept-request <id> <bug>   (the reason on stdin)"
 	is_request_id "$1" || die usage "invalid request id"
-	[[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || die usage "bug: the number of the board's bug that explains the failure"
+	[[ $2 =~ ^[1-9][0-9]{0,5}$ ]] || die usage "bug: 1 to 6 digits, the number of the board's bug that explains the failure"
 	local tmp n code
 	accept_gate "$1"
 	tmp=$(mktemp -d "$D/accept-request.XXXXXX")
@@ -1250,7 +1251,7 @@ verb_accept_request() {
 	((n >= ACCEPT_REASON_MIN && n <= ACCEPT_REASON_MAX)) ||
 		{ rm -rf "$tmp"; die reason "the reason (stdin) must be $ACCEPT_REASON_MIN..$ACCEPT_REASON_MAX bytes"; }
 	# ASCII only, as the release data: no control bytes, no bidi or look-alike characters in a text the owner signs.
-	n=$(LC_ALL=C grep -nm1 '[^[:print:]]' "$tmp/reason" | cut -d: -f1 || true)
+	n=$(LC_ALL=C grep -anm1 '[^[:print:]]' "$tmp/reason" | cut -d: -f1 || true)
 	[[ -z $n ]] || { rm -rf "$tmp"; die reason "non-ASCII or control byte at line $n of the reason (it is ASCII)"; }
 	echo "$2" >"$tmp/bug"
 	step_outcome "$D" verify >"$tmp/verify-outcome"

@@ -248,6 +248,9 @@ expect_rc 2 "propose: no TARGET" st qa propose <<<"FROM=$base"
 expect_rc 2 "propose: two TARGET lines" st qa propose < <(release "$base" "$two"; echo "TARGET=$two")
 expect_rc 2 "propose: control bytes" st qa propose < <(release "$base" "$two"; printf 'X=\033[1m\n')
 expect_out "non-ASCII or control byte at line 8" "control byte line"
+# A NUL makes plain grep say "binary file matches" on stderr and print nothing: the check must still see it.
+expect_rc 2 "propose: a NUL byte" st qa propose < <(release "$base" "$two"; printf 'X=a\0b\n')
+expect_out "non-ASCII or control byte at line 8" "NUL line"
 expect_rc 2 "propose: UTF-8" st qa propose < <(release "$base" "$two"; echo 'PAGES_TEXT=Proyecto archivado · solo lectura')
 expect_out "non-ASCII or control byte at line 8 \(release data is ASCII\)" "non-ASCII line"
 expect_rc 2 "propose: oversized" st qa propose < <(release "$base" "$two"; head -c 17000 /dev/zero | tr '\0' a)
@@ -675,9 +678,20 @@ kdup=$(klist $'runner-log requires=runner-hash\nrunner-log requires=ledger\n')
 kreqentry=$(klist $'runner-log requires=runner-hash\nrunner-hash requires=ledger\n')
 kcrlf=$(klist $'runner-log requires=runner-hash\r\n')
 kempty=$(klist $'# nothing is acceptable yet\n')
-mkdir "$ST_OPS_KIT/bin/verify-acceptable.txt"; touch "$ST_OPS_KIT/bin/verify-acceptable.txt/x"
-kdir=$(klist -)
+kreqdup=$(klist $'runner-log requires=runner-hash,runner-hash\n')
+kbig=$(klist "$(printf 'runner-log requires=runner-hash\n'; for ((i = 0; i < 2200; i++)); do echo '# padding padding padding padding'; done)")
+# Not a regular file: a directory, a symlink (to a valid list).
+kcommit() { git -C "$ST_OPS_KIT" add -A && git -C "$ST_OPS_KIT" -c user.name=t -c user.email=t@t commit -q -m list && git -C "$ST_OPS_KIT" rev-parse HEAD; }
+rm -f "$ST_OPS_KIT/bin/verify-acceptable.txt"
+mkdir "$ST_OPS_KIT/bin/verify-acceptable.txt"; printf '%s' "$LIST" >"$ST_OPS_KIT/bin/verify-acceptable.txt/x"
+kdir=$(kcommit)
 rm -rf "$ST_OPS_KIT/bin/verify-acceptable.txt"
+printf '%s' "$LIST" >"$ST_OPS_KIT/bin/real-list.txt"; ln -s real-list.txt "$ST_OPS_KIT/bin/verify-acceptable.txt"
+klink=$(kcommit)
+[[ $(git -C "$ST_OPS_KIT" ls-tree "$kdir" -- bin/verify-acceptable.txt | cut -c1-11) == "040000 tree" &&
+	$(git -C "$ST_OPS_KIT" ls-tree "$klink" -- bin/verify-acceptable.txt | cut -c1-11) == "120000 blob" ]] && ok ||
+	ko "the directory and symlink fixtures are what they claim"
+[[ $(git -C "$ST_OPS_KIT" show "$kbig:bin/verify-acceptable.txt" | wc -c) -gt 65536 ]] && ok || ko "the big list is over 64 KiB"
 git -C "$ST_OPS_KIT" reset -q --hard "$kgood"
 M=0123456789abcdef0123456789abcdef
 cls() {
@@ -741,7 +755,10 @@ vo "$(okl runner-hash)" "$(fl runner-log)" "$(fl runner-log)" "$R"
 expect_cls 2 "the listed failure seen twice" 'runner-log: aparece 2 veces'
 vo "$(okl runner-hash)" "$(fl runner-log)" "$R"
 KH=$knone expect_cls 2 "no list in the kit" '^ERROR not-acceptable: lista ilegible: no hay bin/verify-acceptable.txt'
-KH=$kdir expect_cls 2 "the list is a directory" 'lista ilegible: no hay'
+KH=$kdir expect_cls 2 "the list is a directory" 'lista ilegible: no hay bin/verify-acceptable.txt \(un archivo\)'
+KH=$klink expect_cls 2 "the list is a symlink (to a valid list)" 'lista ilegible: no hay bin/verify-acceptable.txt \(un archivo\)'
+KH=$kreqdup expect_cls 2 "a backup named twice" 'lista ilegible: runner-log nombra dos veces el mismo respaldo'
+KH=$kbig expect_cls 2 "a list over 64 KiB" 'lista ilegible: más de 64 KiB'
 KH=$kbadline expect_cls 2 "a malformed line" 'lista ilegible: línea 2 mal formada'
 KH=$kdup expect_cls 2 "an id listed twice" 'lista ilegible: runner-log repetido'
 KH=$kreqentry expect_cls 2 "a backup that is also an entry" 'lista inválida: runner-hash es respaldo y también entrada'
@@ -786,6 +803,10 @@ expect_rc 2 "accept-request: identity without agent" ar 546 "" ops2
 expect_out "has no agent" "accept-request needs an agent"
 expect_rc 2 "accept-request: bug not a number" ar abc
 expect_rc 2 "accept-request: bug 0" ar 0
+expect_rc 2 "accept-request: bug of 7 digits" ar 1234567
+arnul() { { printf '%s' "$REASON"; printf '\0 then anything\n'; } | st qa accept-request "$idK" 546; }
+expect_rc 2 "accept-request: reason with a NUL byte" arnul
+expect_out "ERROR reason: non-ASCII or control byte at line 1" "NUL in the reason"
 expect_rc 2 "accept-request: no bug" st qa accept-request "$idK" </dev/null
 expect_rc 2 "accept-request: no reason" st qa accept-request "$idK" 546 </dev/null
 expect_out "ERROR reason" "no reason"
@@ -843,6 +864,21 @@ kit_move
 expect_rc 2 "accept: the kit moved" st qa accept "$idK" 6001
 expect_out "ERROR kit" "kit moved"
 git -C "$ST_OPS_KIT" reset -q --hard "$kgood"
+# The approval lapsed: neither verb runs (state expired (approval)).
+echo $(($(date -u +%s) + $(cat "$T/tick") + 21700)) >"$T/now"
+expect_rc 2 "accept-request: approval lapsed" ar 546
+expect_out "ERROR request: request is expired \(approval\)" "accept-request after the approval lapsed"
+expect_rc 2 "accept: approval lapsed" st qa accept "$idK" 6001
+expect_out "ERROR request: request is expired \(approval\)" "accept after the approval lapsed"
+rm "$T/now"
+# A step whose outcome is unknown (deploy's .result gone: RUNNING): neither verb runs.
+mv "$(cat "$dK/log")/04-deploy.result" "$T/keep-result"
+expect_rc 2 "accept-request: a step RUNNING" ar 546
+expect_out "ERROR order: a step's outcome is still unknown \(RUNNING\)" "accept-request with a step RUNNING"
+expect_rc 2 "accept: a step RUNNING" st qa accept "$idK" 6001
+expect_out "ERROR order: a step's outcome is still unknown \(RUNNING\)" "accept with a step RUNNING"
+mv "$T/keep-result" "$(cat "$dK/log")/04-deploy.result"
+[[ -d $dK/accept-request && ! -e $dK/accepted ]] && ok || ko "the refusals changed the pending request"
 expect_rc 0 "accept K" st qa accept "$idK" 6001
 expect_out "verify stays FAIL rc=1, bug #546; next: step $idK acceptance" "accept output"
 expect_out "never done" "accept says it never closes done"
@@ -888,6 +924,11 @@ expect_out "^last-request: $idK closed accepted-with-failure verify \(bug #546\)
 expect_no "closed done" "status never says done for K"
 expect_rc 0 "request-text K" st qa request-text "$idK"
 expect_no "done|verify: OK" "request-text never says done"
+expect_rc 2 "accept-request on K once closed" ar 546
+expect_out "ERROR request: request is closed accepted-with-failure verify" "closed: accept-request"
+appr 6004 owner qa request yes $((atK + 20))
+expect_rc 2 "accept on K once closed" st qa accept "$idK" 6004
+expect_out "ERROR request: request is closed accepted-with-failure verify" "closed: accept"
 expect_rc 2 "verify on K once closed" st qa verify "$idK"
 expect_out "^ERROR closed: pedido cerrado \(closed accepted-with-failure verify\)" "closed K"
 # The next release: no cancel needed, and the text the owner approves says where it starts from.
@@ -895,6 +936,10 @@ expect_rc 0 "propose after an accepted request" propose "$two" "$three"
 expect_out "^from-accepted: $idK verify FAIL, bug #546$" "propose: from-accepted"
 expect_rc 0 "request-text has from-accepted" st qa request-text "$(new_id)"
 expect_out "^from-accepted: $idK verify FAIL, bug #546$" "request-text: from-accepted"
+cancel_active
+# A release that does not start at K's target does not come from K: no from-accepted.
+expect_rc 0 "propose from another FROM" propose "$base" "$three"
+expect_no "^from-accepted:" "from-accepted only when FROM is the accepted request's target"
 cancel_active
 
 # accept-request and accept refuse what the output does not allow, end to end: a failure without id; a final rc
@@ -967,6 +1012,12 @@ expect_rc 0 "cancel O after accept" st qa cancel "$idO"
 expect_rc 0 "result O" st qa result "$idO"
 expect_out "^state: cancelled$" "cancelled as today"
 expect_out "^accepted: verify FAIL rc=1" "record kept after cancel"
+ar_o() { printf '%s\n' "$REASON" | st qa accept-request "$idO" 546; }
+expect_rc 2 "accept-request on a cancelled request" ar_o
+expect_out "ERROR request: request is cancelled" "cancelled: accept-request"
+appr 6202 owner qa request yes "$(($(cat "$ST_OPS_STATE/requests/$idO/accepted/request-at") + 20))"
+expect_rc 2 "accept on a cancelled request" st qa accept "$idO" 6202
+expect_out "ERROR request: request is cancelled" "cancelled: accept"
 rm -f "$T/v05.sh" "$T/fail-05"
 
 # The key's old name is refused (the install renames it).
