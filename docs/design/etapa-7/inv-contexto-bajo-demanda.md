@@ -250,7 +250,25 @@ misma es lo que el modelo compara **[M]**.
 | `engineering:deploy-checklist` | Plugin (laboratorio) | 244 | 39 | entero | Se usó 2/2 con el corte |
 | `animate` | Sin uso | 472 | 264 | **fuera** | «Build an animation from scratch…» (0/2 también sin corte) |
 | `anthropic-skills:pptx` | Sin uso | 960 | 548 | **fuera** | — |
-| Las 6 de `@designer` y `review-animations` de `@qa` | Especializadas | — | — | **[S]** | Pedido a esos agentes: `trigger-cut.py --skills` en su contenedor |
+| `impeccable` | Especializada (designer) | 188 | 0 | entero | Completa |
+| `hairline-adopt` | Especializada (designer) | 290 | 0 | entero | — |
+| `learn-taste` | Especializada (designer) | 111 | — | sin disparo | Completa |
+| `prototype` | Especializada (designer) | 175 | — | sin disparo | Completa |
+| `unslop` | Especializada (designer) | 670 | 299 | **fuera** | Sin otra vía: ni el PROTOCOL ni el `CLAUDE.md` la nombran |
+| `review-animations` | Especializada (qa) | 159 | — | sin disparo | Completa |
+
+**Corte a 250 en todas las skills propias de cada agente** (`trigger-cut.py --skills`, que corrió
+cada uno en su contenedor) **[M]**:
+
+| Agente | Entero | Cortado | Fuera | Sin disparo | Total |
+|---|---|---|---|---|---|
+| developer | 3 | 5 | 3 | 1 | 12 |
+| designer | 5 | 5 | 7 | 3 | 20 |
+| qa | 3 | 2 | 3 | 2 | 10 |
+
+En `@developer` las cuentas salen de la lista medida, que incluye `shared-terminal-design` y no la
+carpeta `synced`. El patrón del script no reconoce algunos disparos, como «when they ask questions
+like…» de `find-skills`, y los cuenta como «sin disparo».
 
 **Qué dice la tabla:**
 
@@ -259,7 +277,10 @@ misma es lo que el modelo compara **[M]**.
   - `coordinar` la nombra el PROTOCOL;
   - `mobile-native` se activó solo con el «qué» (2/2).
 - Las otras 2 no tienen uso.
-- Las 17 **cortadas** conservan el comienzo del disparo, no su lista completa de casos.
+- Entre las especializadas usadas de los cuatro agentes, la única que el corte deja sin disparo y
+  sin otra vía es **`unslop`** (`@designer`, 1 uso). Su caso habría que resolverlo antes de aplicar
+  P1 a `@designer`.
+- Las **cortadas** conservan el comienzo del disparo, no su lista completa de casos.
 
 ## 5. Propuestas
 
@@ -274,7 +295,7 @@ Todas son de **configuración**: ajustes de Claude Code, ningún código. Necesi
 | Impacto | ≈ −4,7 k tokens por sesión, en cada llamada al modelo [E: 9,7 k − 5 k del deny] |
 | Solución | `"skillListingMaxDescChars": 250` en el `~/.claude/settings.json` de cada agente. Se puede poner también en el `.claude/settings.json` del proyecto, pero entonces afecta a la terminal del owner |
 | Alternativas | `name-only` (pierde disponibilidad, §4); borrar skills (descartado por la persona); reescribir cada descripción (no se puede con las de la cuenta ni las del CLI) |
-| Complejidad y riesgo | Una línea, más reescribir dos descripciones que son del repo. Riesgo: las 4 «fuera» de §4.1; dos no tienen uso y las otras dos se sostienen por otra vía. Mitigación: poner el «cuándo» al principio de `coordinar` (`acp-runtime/skills`) y de `shared-terminal-design` (`.claude/skills`), que son del repo. Para las de terceros, si una «fuera» empieza a usarse, `skillListingMaxDescChars` es global: o se sube a 350 (3 fuera, ≈ +3,4 k caracteres) o se acepta. Antes de aplicarlo en un agente, correr `trigger-cut.py --skills` sobre las suyas |
+| Complejidad y riesgo | Una línea, más reescribir dos descripciones que son del repo. Riesgo: las 4 «fuera» de §4.1; dos no tienen uso y las otras dos se sostienen por otra vía. Mitigación: poner el «cuándo» al principio de `coordinar` (`acp-runtime/skills`) y de `shared-terminal-design` (`.claude/skills`), que son del repo. En `@designer`, `unslop` (disparo a los 299) pide reescribir su descripción, que es una skill propia del agente, o usar un corte de 350 solo en ese agente. Para las de terceros, si una «fuera» empieza a usarse, `skillListingMaxDescChars` es global: o se sube a 350 (3 fuera, ≈ +3,4 k caracteres) o se acepta. Antes de aplicarlo en un agente, correr `trigger-cut.py --skills` sobre las suyas |
 | Dependencias | Ninguna; ya está en 2.1.326 |
 | Métrica de éxito | Lista ≤ 14 k B en el transcript y el mismo uso de skills por agente en `capability-usage.py` |
 | Qué toca | Configuración |
@@ -354,5 +375,5 @@ Medición para repetir en cualquier proyecto:
 | Disponibilidad con más repeticiones y con Fable (`@architect`) | p6 con n ≥ 5 y `claude-fable-5-2` |
 | Reglas con `paths:` y subagentes con MCP propio | Una sonda cada una (P4, P5) |
 | Tiempo hasta la primera salida como métrica | n ≥ 10 por configuración |
-| Corte de las skills de `@designer` y `@qa` | `trigger-cut.py --skills 250` en cada contenedor (pedido) |
+| Si `unslop` se sigue usando con su descripción cortada | Una tarea de prueba en `@designer` antes y después del cambio |
 | Aplicarlo a un agente real | GO de la persona, primero en un solo agente, comparando `capability-usage.py` una semana antes y otra después |
