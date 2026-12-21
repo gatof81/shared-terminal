@@ -353,9 +353,12 @@ fallo corta ahí y lo informa; repetirla es seguro.
 > tus conversaciones, su memoria y lo que anotó.
 
 > **Reiniciar memoria completa.** **Deja de usarse:** lo conversado, su memoria (se borra) y lo que anotó
-> (se archiva: incluye tus ideas y decisiones personales). **Se conserva:** tus conversaciones, que el
-> Manager puede volver a leer; los proyectos que puede leer; sus ajustes; las copias de seguridad
-> anteriores. Escribí «reiniciar».
+> (se archiva, con tus ideas y decisiones). **Se conserva:** tus conversaciones, los proyectos que puede
+> leer, sus ajustes y las copias de seguridad. Escribí «reiniciar».
+
+El segundo es el texto corto de `@designer` (PR #1298): el anterior ocupaba unas 8 líneas y, en 375 px con
+el teclado abierto, empujaba el campo o los botones. Que el Manager puede releer las conversaciones
+conservadas no va en la confirmación: queda dicho en §4.3 y en `docs/SECURITY.md`.
 
 ### 6.3 El conocimiento archivado no vuelve [C]
 
@@ -410,9 +413,15 @@ Comprobado contra UX §11 (PR #1276):
 | Procedencia discreta y consultable | Marcas por línea y «Procedencia y fuentes ▾» (§3, §11.3) | ✔ |
 | Incertidumbres y contradicciones señaladas | `[incierto]`, `[contradicción]` (SPEC §4.5) | ✔ |
 | Navegación sencilla entre conversaciones | Lista + hilo (§11.3) | ✔ |
-| Sin paneles ni configuración avanzada | Ajustes tiene cuatro campos (§11.4); no se dibuja nada de 8C ni 8D (§11.0) | ✔ |
+| Sin paneles ni configuración avanzada | Ajustes tiene cuatro campos y nada más (§11.4): proyectos que puede leer, **Modelo**, **Esfuerzo** y su sesión. No se dibuja nada de 8C ni 8D (§11.0) | ✔ |
 | Escritorio y teléfono | e2e en los dos (SPEC §5, PRs 8–9) | pendiente de implementación |
 | iPhone real, teclado abierto | Sin inspeccionar (`MOB-2`) | **tarea #1092** |
+
+**Modelo y Esfuerzo se quedan en Ajustes del Manager.** No son configuración avanzada: están en el pedido
+original de la persona, y sin ellos no se puede hacer la evaluación del candidato inicial (Sonnet 5.5 con
+esfuerzo medio, GO §1 y §7 punto 8; la regla de SPEC §8.4 es subir primero el esfuerzo y después el
+modelo). Lo que **no** se muestra: slots, runtime, instrucciones, skills, conversaciones en paralelo ni
+ninguna otra opción de los ajustes de un agente común.
 
 Cambios de texto que esta adenda le pasa a `@designer`: §4.3 (revocación), §6.2 (dos confirmaciones), §7
 (sin bloque de memoria nativa si N′ falla).
