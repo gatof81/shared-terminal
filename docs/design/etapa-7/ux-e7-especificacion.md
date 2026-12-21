@@ -102,7 +102,7 @@ La regla es una sola. Lo único que cambia de una superficie a otra es el alcanc
 
 `GET /inbox` suma una lista `budgets`. Es lo único de backend en este PR, y la revisa `@architect`.
 
-- Contiene las raíces y las tareas con tope propio que están agotadas, no hechas, de proyectos vivos: `{taskId, projectId, title, scope: "goal"|"task", used, limit}`.
+- Contiene las raíces y las tareas con tope propio que están agotadas, no hechas, de proyectos vivos: `{taskId, projectId, title, scope: "goal"|"task", state: "exhausted"|"warn", used, limit}`. En este PR todas llevan `state: "exhausted"`; `"warn"` lo agrega #964 A (§4.1) sin cambiar la forma.
 - También suma su total a `totals` y al `count` que usan el push y la insignia.
 - La lectura va por el índice de tareas abiertas, como la de `tasksAwaiting`, y su plan se comprueba en `acp.sqlite.test.ts`.
 
