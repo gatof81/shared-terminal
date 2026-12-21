@@ -237,9 +237,10 @@ Captura:
   ningún lado se ofrece «olvidar» como algo que se pueda hacer (ni un botón ni una frase como «hasta que
   lo olvide»).
 - Deshacer vuelve a tildarlo.
-- La página es corta y en palabras simples: qué proyectos puede leer, si está en marcha y si su cuenta
-  está conectada, y la línea de «Pantalla inicial».
-- **No** muestra modelo, esfuerzo, slots, paneles ni opciones técnicas o avanzadas.
+- La página es corta y tiene solo cuatro cosas: **Proyectos que puede leer**, **Modelo**, **Esfuerzo** y
+  **Su sesión** (si está en marcha y si su cuenta está conectada). Modelo y Esfuerzo se ven igual que en
+  cualquier agente y se eligen tocando la fila.
+- **No** muestra configuración avanzada: ni slots, ni herramientas, ni perfil, ni topes.
 
 ☐ OK · ☐ Falla — nota:
 
