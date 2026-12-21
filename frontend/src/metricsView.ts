@@ -383,7 +383,7 @@ function timeCell(s: MetricsRow["waitMs"], why: string): { main: Node; sub: Node
 	const sub = few(s)
 		? el("span", "mx-sub", "pocos datos")
 		: s.max !== null
-			? el("span", "mx-sub", `máx. ${duration(s.max)}`)
+			? el("span", "mx-sub mx-nowrap", `máx. ${duration(s.max)}`)
 			: null;
 	const main = el("span", undefined, duration(m));
 	if (s.max !== null)
