@@ -10,7 +10,7 @@ n=$(git log --format='%s' "$R" | grep -vcE '\(#[0-9]+\)$' || true); [ "$n" = 0 ]
 echo; echo "### Qué despliega"
 f=$(git diff --name-only "$B" "$H")
 area(){ local c; c=$(grep -cE "$2" <<<"$f" || true); printf -- '- %s: %s\n' "$1" "$([ "$c" = 0 ] && echo no || echo "SÍ ($c archivos)")"; }
-area "Backend (deploy con GO de la persona)" '^(backend/|acp-runtime/|Dockerfile|docker-compose)'
+area "Backend (deploy con GO de la persona)" '^(backend/|acp-runtime/|Dockerfile|docker-compose|\.dockerignore$)'
 area "Runner / st / skills (reinicia runners al quedar ociosos)" '^acp-runtime/'
 area "Frontend (Cloudflare Pages)" '^frontend/'
 area "Imagen de sesión (rebuild por scripts/build-session-image.sh)" '^session-image/'

@@ -77,6 +77,6 @@ for (const p of P) {
     for (const e of [...reviews.map((r) => ({ at: r.at, s: `REV ${r.who} B${r.f.blocker} S${r.f.should} N${r.f.nit}` })), ...commits.map((c) => ({ at: c.at, s: `COM ${c.h.slice(0, 90)}` }))].sort((a, b) => (a.at < b.at ? -1 : 1))) console.error(`  ${e.at} ${e.s}`);
   }
 }
-const cols = Object.keys(rows[0]);
+const cols = ["pr", "autor", "estado", "lineas", "commits", "revisiones", "blocker", "should_fix", "diseno", "nit", "rondas", "hallazgo_sin_commit", "rondas_bot", "tarea", "bugs_hijos"];
 console.log(cols.join("\t"));
 for (const r of rows.sort((a, b) => a.pr - b.pr)) console.log(cols.map((c) => r[c]).join("\t"));
