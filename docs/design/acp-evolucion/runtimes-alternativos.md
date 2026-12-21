@@ -8,6 +8,8 @@ Origen de cada dato:
 - **[W]** leído en una página oficial del proveedor (precios, ayuda, términos), hoy, con su enlace en §6.
 - **[S]** fuente secundaria (prensa, foros), no confirmada en una oficial.
 - **[NV]** no verificado: se deduce o no se encontró.
+- **[L]** medido por @developer con la sonda sin credenciales (`sondas-runtimes.md`, #873, PR #1262).
+  Agregado en la revisión del 2026-12-21.
 
 Qué anuncia cada adaptador en `initialize` y cómo se porta con un cliente real es trabajo de laboratorio
 (#873), no de este documento.
@@ -44,7 +46,7 @@ Datos del registro público de ACP (46 agentes) y de cada repositorio [C]:
 | Licencia | Apache-2.0 | Apache-2.0 | MIT |
 | Ritmo | 8 versiones en 25 días; canal `preview` | Estable semanal, `preview` y `nightly` | 5 versiones en 4 días |
 | Repositorio | 650 estrellas, 189 issues abiertos, desde 2025-12 | 110 mil estrellas, 902 issues | 235 mil estrellas, 4.651 issues |
-| Protocolo | v1 y v2 | v1 | v1 |
+| Protocolo | v1 [L]; v2 documentado, no medido [C] | v1 [L] | v1, documentado, no medido [C] |
 | Modelos | Los de OpenAI (o un gateway compatible) | Los de Gemini (o Vertex, o un gateway) | Cualquiera: decenas de proveedores |
 
 La comparación que importa es contra lo que el runner usa del adaptador de Claude
@@ -55,7 +57,7 @@ La comparación que importa es contra lo que el runner usa del adaptador de Clau
 | `asyncTasks` de AIR: saber cuándo terminó de verdad, con lo de fondo | **Sí**, mismos nombres (`async_task_spawned`, `…_state_update`), para comandos de fondo (`taskType: "shell"`). No vi el tipo `turn` | No | No |
 | `session/resume` sin repetir la historia | Sí | **No**: solo `session/load`, que la repite | Sí |
 | `session/close` | Sí | Sí | Sí |
-| Prompt de sistema agregado (`systemPrompt` append) | Sí, solo texto | No | No lo encontré |
+| Prompt de sistema agregado (`systemPrompt` append) | Sí, solo texto: va a `developer_instructions` de Codex. Que se sume a las instrucciones de base y no las reemplace es probable, a verificar con un turno real (#999) | No | No lo encontré |
 | Entorno por sesión (la credencial de `st`) | **No lo encontré** | No | No lo encontré |
 | Modo sin confirmaciones | `agent-full-access` | Modo de aprobación automática (`setSessionMode`) | `session/set_mode` |
 | Preguntas a la persona (`elicitation` form) | Sí | No | Sí |
@@ -63,7 +65,7 @@ La comparación que importa es contra lo que el runner usa del adaptador de Clau
 | Modelo y razonamiento por `set_config_option` | Sí (modelo, esfuerzo, velocidad) | `unstable_setSessionModel` | Sí |
 | Señal de compactación | Sí, la misma clave `contextCompaction` | No la vi | Con la capacidad estándar `session.compaction` |
 | Error de cuota con hora de reposición | Sí (`account-quota`) | No lo vi | No lo vi |
-| Errores tipados de sesión perdida / sin login | `-32000` para login | Propios | Propios |
+| Errores tipados de sesión perdida / sin login | `-32000` para login | Sin clave, `-32000` al abrir sesión, como Claude y Codex [L]. Con clave inválida, el prompt devuelve el HTTP 400 del proveedor como código, no un error JSON-RPC [L] | No medido |
 
 Lectura:
 
@@ -83,13 +85,16 @@ Lectura:
 | | Codex | Gemini CLI | OpenCode |
 |---|---|---|---|
 | Con suscripción | Login de ChatGPT [W] | Ya no (ver §4) [C] | La del proveedor que se elija: ChatGPT, GitHub Copilot, Google AI Ultra (piloto), OpenCode Go [W] |
-| Con clave | `CODEX_API_KEY` u `OPENAI_API_KEY` en el entorno [C] | `GEMINI_API_KEY`; Vertex con cuenta de servicio [W] | La de cada proveedor |
+| Con clave | `CODEX_API_KEY` u `OPENAI_API_KEY` en el entorno [C]. `authenticate` con `api-key` no valida la clave y **la guarda en claro** en `~/.codex/auth.json`, modo 600 [L]; si pasa lo mismo cuando solo va por entorno, no verificado | `GEMINI_API_KEY`; Vertex con cuenta de servicio [W] | La de cada proveedor |
 | Sin navegador | `codex login --device-auth` (beta), o copiar `auth.json` desde otra máquina [W]. El adaptador ofrece código de dispositivo solo a un cliente con elicitation de URL, que el runner declina hoy [C] | Solo variables de entorno o una credencial ya guardada; no hay código de dispositivo documentado [W] | `opencode auth login` en la terminal; Copilot usa código de dispositivo [W] |
-| Qué debe persistir | `~/.codex/` (`auth.json` en texto plano; en contenedor, `cli_auth_credentials_store = file`) [W] | `~/.gemini/` (la ruta de la credencial no está en la documentación oficial) [NV] | `~/.local/share/opencode/` (credenciales, base y logs) y `~/.config/opencode/` [W]; la ruta de `auth.json` sale de un issue, no de la documentación actual [S] |
+| Qué debe persistir | `~/.codex/` (`auth.json` en texto plano; en contenedor, `cli_auth_credentials_store = file`) [W] | `~/.gemini/`: `oauth_creds.json` o `gemini-credentials.json`, o el llavero del sistema [L]. El llavero no funciona en la imagen (faltan `libsecret-1` y `glib`) [L]; que caiga solo al archivo, no verificado | `~/.local/share/opencode/` (credenciales, base y logs) y `~/.config/opencode/` [W]; la ruta de `auth.json` sale de un issue, no de la documentación actual [S] |
 
 Hoy la imagen solo persiste `~/.claude`, `~/.config/gh`, `~/.npm-global` y `~/.ssh`: cualquiera de los
 tres perdería su login al recrear el contenedor. Con clave de API ese problema no existe (va como secreto
 del proyecto), pero cambia el modelo de costo.
+
+Toda la columna de OpenCode de este documento es documentación y código leído, no medición: la sonda de
+#873 no lo incluyó.
 
 Para Codex, OpenAI pide «un `auth.json` por runner o por flujo serializado» y no compartir el archivo
 entre trabajos concurrentes [W]. Nuestros slots de un agente comparten HOME: con más de un slot habría

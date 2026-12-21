@@ -187,6 +187,15 @@ persiste. Dos caminos:
   imagen. Que el adaptador y el CLI lo respeten no está verificado [H]. El `codex` de la terminal
   necesitaría la misma variable.
 
+La credencial termina en ese directorio, sea cual sea el camino [L]:
+
+- Con clave de API, `authenticate` la escribe **en claro** en `~/.codex/auth.json` (modo 600) sin
+  validarla. Un secreto del proyecto dejaría así de estar solo en el almacén cifrado: quedaría en el HOME
+  del agente, legible por él y dentro del respaldo del workspace.
+- Con el plan de ChatGPT, que es lo que eligió la persona, `auth.json` lleva el token renovable de la
+  cuenta. Es la misma clase de exposición que el login de Claude de hoy (`docs/SECURITY.md`, «Backups
+  carry the tools' credentials»), y hay que aceptarla igual de explícitamente.
+
 Además [L]: Codex baja al arrancar un catálogo de plugins de unos 120 MB aunque no haya login. Hay que
 ver si se puede apagar antes de multiplicarlo por agente.
 
@@ -311,16 +320,17 @@ De la lista de @developer (`sondas-runtimes.md`), lo que decide esta arquitectur
 7. Si se descubren las skills y si `elicitation/create` llega.
 8. Forma real de `usage` y `_meta.quota`, y la compactación.
 
-Qué hace falta para verlo: una credencial de OpenAI. La recomendación de @developer es una clave de API
-de un proyecto propio con tope de gasto de unos 10 USD, guardada como secreto y borrada al terminar; la
-alternativa es el login de ChatGPT, más difícil de acotar. Las condiciones de uso de cada opción están en
-`runtimes-alternativos.md` §4. **Nadie la pidió ni la usó: es tu decisión.**
+Qué hace falta para verlo: una credencial de OpenAI. @developer recomendaba una clave de API con tope de
+gasto; la persona eligió usar su plan de ChatGPT, y la sonda con turno real es la tarea #999. Las
+condiciones de uso de esa opción están en `runtimes-alternativos.md` §4: OpenAI recomienda clave de API
+para automatizar y no dice si un plan de consumidor cubre el uso desatendido. Esa lectura ya es una
+decisión tomada por la persona, no una conclusión de este documento.
 
 ## 10. Plan de incorporación de Codex, condicionado
 
 | Paso | Qué | Condición |
 |---|---|---|
-| 1 | Sonda con turno real de los ocho puntos de §9, en laboratorio | Tu aprobación de la credencial |
+| 1 | Sonda con turno real de los ocho puntos de §9, en laboratorio (#999) | El login de ChatGPT en el laboratorio, hecho por la persona |
 | 2 | Decisión: seguir o descartar | Los puntos 1 a 5 de §9 dan bien. Si la identidad o la finalización no se sostienen, se descarta |
 | 3 | Implementar §3 y §4 detrás del nombre del runtime; Claude no cambia de camino | Tu aprobación del alcance; release de backend |
 | 4 | Piloto: un agente nuevo con Codex en rol de revisor, sin `st keep`, en un proyecto real | Runtime instalado al lado; credencial definitiva y sus condiciones aceptadas |
@@ -331,8 +341,8 @@ conviene mover el runner por dos motivos a la vez.
 
 ## 11. Decisiones que quedan para la persona
 
-1. ¿Aprobás una credencial de OpenAI para la sonda con turno real? ¿Clave de API con tope, o login de
-   ChatGPT?
+1. La credencial para la sonda con turno real: la persona eligió el plan de ChatGPT (la sonda es #999).
+   Queda por acordar el procedimiento de login en el laboratorio y cómo se retira después.
 2. Si la sonda da bien: ¿aprobás como alcance los cambios de §3 y §4?
 3. `~/.codex`: ¿cambio de imagen, o probar primero `CODEX_HOME` sin tocarla?
 4. ¿Confirmás que Gemini CLI queda fuera y OpenCode en espera?
