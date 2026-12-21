@@ -369,10 +369,13 @@ describe("sweep self-check (plan S0)", () => {
 describe("8B · PR 1 persistence [#1079]", () => {
 	it.todo("P1 migrating a database with data changes no existing row");
 	it.todo(
-		"P2 direct UPDATE of kind / profile, and of repo, automation, continuation, deploy_source on a personal row, aborts",
+		"P2 direct UPDATE of kind / profile / a Manager's project_id, and of repo, automation, continuation, deploy_source on a personal row, aborts",
 	);
 	it.todo(
 		"P3 a second personal space or Manager for one owner fails on the unique index; another owner's enters",
+	);
+	it.todo(
+		"P4 a Manager message to running with profile_attempt <> attempts aborts manager-profile-required (UPDATE and INSERT)",
 	);
 });
 
@@ -389,9 +392,7 @@ describe("8B · deny by default [#1080]", () => {
 });
 
 describe("8B · personal space and profile [#1081]", () => {
-	it.todo(
-		"F1 two concurrent Manager creations → one agent, one space; GET /projects unchanged (E1)",
-	);
+	it.todo("F1 two concurrent creations → one agent, one space; replayed: true; manager-no-project");
 	it.todo("E2 archiving every common project leaves the space intact");
 	it.todo("E5 create or move a common agent into the space → refused by route and by SQL");
 	it.todo("E7a GET /projects omits the space");
@@ -403,41 +404,69 @@ describe("8B · personal space and profile [#1081]", () => {
 	it.todo("D4 the space is not a message-template scope");
 	it.todo("N1 Manager reads secret names or values → 404 by profile, before any other check");
 	it.todo("N1b the space's secrets administration → 404");
-	it.todo("N2 Manager sends a request or notice to any agent → 403, no row");
+	it.todo("N2 Manager sends a request or notice to any agent → 403 manager-no-send, no row");
 	it.todo(
-		"N5 an agent of A sends to the Manager, with and without conversation or work → 403, no row, no claim",
+		"N5 an agent of A sends to the Manager, with and without conversation or work → 403 manager-owner-only, no row, no claim",
 	);
 	it.todo("N5b the person writes to the Manager in a conversation of the space → 201");
-	it.todo(
-		"N6 st share / work / wait / keep / cancel with the Manager's token → refused by the backend",
-	);
+	it.todo("SF-21 the Manager's ST_TOKEN does not open /ws/acp");
+	it.todo("SF-22 no claim of the Manager carries a message not from the person");
+	it.todo("B10e new backend + runner on contract 2 → 204 for every agent");
+	it.todo("B10g a developer agent claims as today on contract 3");
 });
 
-describe("8B · authorized reads and revocation [#1082]", () => {
-	it.todo("S3 sweep: Manager against an UNAUTHORIZED project — no sentinel, no row changed");
+describe("8B · authorized reads, marker and revocation [#1082]", () => {
+	it.todo("S3 sweep: Manager against an UNAUTHORIZED project (its name and id as sentinels too)");
 	it.todo(
 		"S4 sweep: Manager against an AUTHORIZED project — sentinels only on L1–L6, no row changed (N3)",
 	);
 	it.todo("S5 sweep: Manager right after revocation — as S3 (RV1)");
-	it.todo("L1–L6 each opened read: authorized / unauthorized / revoked");
+	it.todo(
+		"L1–L6 each opened read: authorized / unauthorized / revoked; L6 = only itself and authorized agents",
+	);
 	it.todo("L7 owner-only routes stay 403 owner-only for the Manager");
-	it.todo("L8 archived, personal, foreign or missing project: cannot be added; reads 404");
+	it.todo(
+		"L8 PUT /manager/projects with an archived, personal, foreign or missing project → 404 project-not-found, nothing written",
+	);
 	it.todo(
 		"L9 search, feeds, shared download, others' waits, inbox stay closed with an authorized project",
 	);
 	it.todo("N4 answer a question, approve scope, requeue, raise a budget → 403");
-	it.todo("C1 GET /changes: every oracle event exactly once, labelled by origin; plans by index");
+	it.todo("N7 /manager routes with any agent token → 403 owner-only");
+	it.todo("SF-01..SF-20 each surface of plan §3.1 in its three variants");
+	it.todo(
+		"C1 GET /changes: every oracle event once, labelled; bad-since; manager-only for other agents; plans by index",
+	);
 	it.todo("C7 7-day period over 100 000 task_events: median ≤ 50 ms, or the index enters");
-	it.todo("RV3 re-authorize: reads are back");
-	it.todo("RV4 archiving an authorized project revokes it");
-	it.todo("RV5 only the person reads or replaces the list");
-	it.todo("RV8 revoking deletes nothing of the space");
+	it.todo("MK1 the marker never writes the person's read marks");
+	it.todo("MK2 pending_cursor set by the read, cursor only on done of that message");
+	it.todo(
+		"MK3 failed / uncertain / requeued / cancelled / interruption report do not move the cursor",
+	);
+	it.todo("MK4 several reads in one turn: all from cursor, the last bound stays");
+	it.todo("MK5 a period and the overview neither read nor move the marker");
+	it.todo("MK6 no marker: current state and last 24 h, said so");
+	it.todo("MK7 invalid marker: marker invalid, repeated, not confirmed until next delivered");
+	it.todo("MK10 two turns at once: only the last pending_message_id confirms");
+	it.todo("MK11 two conversations: the second reads after the first and names it");
+	it.todo("MK12 re-authorizing starts the marker from zero");
+	it.todo("MK13 revoking deletes the row and its marker");
+	it.todo("RV2 revoked by direct SQL mid-turn: the next read of that turn is 404 (no cache)");
+	it.todo("RV6 re-authorize: reads are back");
+	it.todo("RV7 archiving an authorized project revokes it");
+	it.todo("RV8 only the person reads or replaces the list; a change publishes { type: agents }");
+	it.todo("RV9 revoking deletes nothing of the space");
 });
 
-describe("8B · account and memory [#1083]", () => {
-	it.todo("F5 home screen: default overview, stored per user, returned by /auth/status");
-	it.todo("M2 reset context: next answer opens a new ACP session; nothing else changes");
-	it.todo("M3 reset memory: exactly SPEC §4.6 and nothing more");
-	it.todo("M4 reset memory with the session stopped: refused, nothing deleted");
-	it.todo("M5 reset memory cut half-way: completes on retry or deleted nothing");
+describe("8B · account and the two resets [#1083]", () => {
+	it.todo(
+		"F5 home screen: default overview, PUT /auth/home-screen, bad-home-screen, 409 no-manager",
+	);
+	it.todo("M2 reset context: contextEpoch up; nothing else changes");
+	it.todo(
+		"M3 reset memory: native memory deleted, space knowledge invalidated (rows kept); nothing else",
+	);
+	it.todo("M4 busy / session-stopped / confirm-required / bad-scope / no-manager: nothing changed");
+	it.todo("M5 cut half-way: error reported, epoch not raised, retry completes");
+	it.todo("M7 after M3 nothing archived reaches [st-contexto] or st know search");
 });
