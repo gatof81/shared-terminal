@@ -14,12 +14,27 @@
 
 # ── Reporting ────────────────────────────────────────────────────────────────
 
-# chk <label> <got> <want> — prints ok/FAIL and sets FAIL=1 on a mismatch (never exits).
+# chk <label> <got> <want> [<id>] — prints ok/FAIL and sets FAIL=1 on a mismatch (never exits).
+# With an <id> and the run's mark in ST_CHECK_MARK (st-ops sets it for 05-verify, 7P·2), the line is
+# `  ok[<id>@<mark>]: …` / `  FAIL[<id>@<mark>]: …`: st-ops' accept-request reads only those lines to decide
+# whether a failed verify may be accepted. Two things keep a value from forging one:
+#   - every control byte of the label and values (\r, \n, …) becomes `?`: the line stays ONE line, so a value
+#     (a log line, a container name) can never start a line of its own that looks like `  ok[<id>@…]`;
+#   - the mark is random per run and printed nowhere else: a line with another mark, or none, is refused.
+# Without a mark (or with an id or mark that is not plain), the line is printed as before, with no id: the check
+# still runs, it just can never be accepted.
 chk() {
+	local tag='' l=$1 g=$2 w=$3
+	if [ -n "${4:-}" ] && [[ $4 =~ ^[a-z0-9][a-z0-9._-]{0,63}$ && ${ST_CHECK_MARK:-} =~ ^[0-9a-f]{16,64}$ ]]; then
+		tag="[$4@$ST_CHECK_MARK]"
+		l=$(printf '%s' "$l" | LC_ALL=C tr '[:cntrl:]' '?')
+		g=$(printf '%s' "$g" | LC_ALL=C tr '[:cntrl:]' '?')
+		w=$(printf '%s' "$w" | LC_ALL=C tr '[:cntrl:]' '?')
+	fi
 	if [ "$2" = "$3" ]; then
-		echo "  ok: $1 ($2)"
+		echo "  ok$tag: $l ($g)"
 	else
-		echo "  FAIL: $1 (got '$2', want '$3')"
+		echo "  FAIL$tag: $l (got '$g', want '$w')"
 		# shellcheck disable=SC2034 # read by the sourcing script
 		FAIL=1
 	fi

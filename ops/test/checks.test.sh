@@ -18,6 +18,18 @@ expect_false() { if eval "$2"; then bad "$1"; else ok; fi; }
 # ── chk / stop ──
 FAIL=0; out=$(chk "x" a a); expect_eq "chk ok line" "$out" "  ok: x (a)"; expect_eq "chk ok keeps FAIL=0" "$FAIL" 0
 FAIL=0; chk "x" a b >/dev/null; expect_eq "chk mismatch sets FAIL" "$FAIL" 1
+# chk with an id (7P·2): the run's mark from the environment; control bytes never split the line.
+M=0123456789abcdef
+FAIL=0; out=$(ST_CHECK_MARK=$M chk "x" a a runner-log); expect_eq "chk id ok line" "$out" "  ok[runner-log@$M]: x (a)"
+FAIL=0; out=$(ST_CHECK_MARK=$M chk "x" a b runner-log); expect_eq "chk id FAIL line" "$out" "  FAIL[runner-log@$M]: x (got 'a', want 'b')"
+FAIL=0; ST_CHECK_MARK=$M chk "x" a b runner-log >/dev/null; expect_eq "chk id mismatch sets FAIL" "$FAIL" 1
+FAIL=0; out=$(ST_CHECK_MARK=$M chk $'l\x01' $'v\n  ok[runner-hash@'"$M"$']: x\r\x1b[0m' "want" runner-log)
+expect_eq "chk id: \\n, \\r and control bytes become ? (one line)" "$out" "  FAIL[runner-log@$M]: l? (got 'v?  ok[runner-hash@$M]: x??[0m', want 'want')"
+expect_eq "chk id: exactly one line" "$(printf '%s\n' "$out" | wc -l)" 1
+out=$(ST_CHECK_MARK='' chk "x" a b runner-log); expect_eq "chk id without a mark: no id" "$out" "  FAIL: x (got 'a', want 'b')"
+out=$(ST_CHECK_MARK='zz' chk "x" a a runner-log); expect_eq "chk id with a mark that is not hex: no id" "$out" "  ok: x (a)"
+out=$(ST_CHECK_MARK=$M chk "x" a a 'Bad]id'); expect_eq "chk with an id that is not plain: no id" "$out" "  ok: x (a)"
+out=$(ST_CHECK_MARK=$M chk "x" $'a\nb' $'a\nb'); expect_eq "chk without an id prints as before" "$out" $'  ok: x (a\nb)'
 out=$( (stop "boom"); echo "rc=$?"); expect_eq "stop exits 1 with its reason" "$out" "STOP: boom
 rc=1"
 
