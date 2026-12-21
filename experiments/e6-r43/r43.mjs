@@ -1672,6 +1672,24 @@ SC.KNGH = async () => {
 	await ev2.release();
 };
 
+// PROTO · #856 (#1255): after the upgrade the runner restarts, a resumed session gets [st-protocolo] once, and slot 1 installs the skill with the new bullet.
+SC.PROTO = async () => {
+	const inst = `${RUNTIME}/runner.mjs`;
+	check("856 the installed runner carries the new PROTOCOL sentence", existsSync(inst) && readFileSync(inst, "utf8").includes("Antes de terminar un turno, cada tarea tuya que no podés avanzar queda dicha en el tablero"));
+	const before = sessionsOf(X);
+	const m1 = await msgDone((await send(X, "hola tras el deploy", { conv: S.C.c1 })).id, 90_000);
+	const after1 = sessionsOf(X);
+	const resumed = Object.keys(after1).filter((k) => before[k] && after1[k].prompts > before[k].prompts);
+	const upd1 = resumed.map((k) => after1[k].protocolUpdates - (before[k].protocolUpdates ?? 0));
+	check("856 a resumed session (same ACP session as before the upgrade) gets [st-protocolo] once", m1?.state === "done" && resumed.length === 1 && upd1[0] === 1, { state: m1?.state, resumed, upd1, before: Object.fromEntries(Object.entries(before).map(([k, v]) => [k.slice(0, 8), v])), after: Object.fromEntries(Object.entries(after1).map(([k, v]) => [k.slice(0, 8), v])) });
+	const m2 = await msgDone((await send(X, "hola otra vez", { conv: S.C.c1 })).id, 90_000);
+	const after2 = sessionsOf(X);
+	check("856 …and not again on the next message", m2?.state === "done" && resumed.every((k) => after2[k].protocolUpdates === after1[k].protocolUpdates), resumed.map((k) => [after1[k].protocolUpdates, after2[k].protocolUpdates]));
+	const r1 = runners(X).find((r) => r.slot === 1);
+	const skill = `${homeOf(r1.pid)}/.claude/skills/coordinar/SKILL.md`;
+	check("856 slot 1 installed the coordinar skill with the new bullet", existsSync(skill) && readFileSync(skill, "utf8").includes("**Antes de terminar un turno**, cada tarea tuya que no podés avanzar queda dicha así") && sha256(skill) === sha256(`${TO_SRC}/acp-runtime/skills/coordinar/SKILL.md`), skill);
+};
+
 // T791 · st task show says when it cuts the history; --all prints it all (#791).
 SC.T791 = async () => {
 	const t = await task({ title: `791 historia larga ${P}`, assignee: Y });
