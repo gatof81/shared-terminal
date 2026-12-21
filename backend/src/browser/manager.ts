@@ -11,6 +11,7 @@
 import { randomBytes } from "node:crypto";
 import type Dockerode from "dockerode";
 import { isNotFound } from "../dockerErrors.js";
+import { demuxDockerOutputAll } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import {
 	BROWSER_IMAGE,
@@ -71,6 +72,8 @@ export interface BrowserDocker {
 	/** Force-remove; an already-gone container is success. */
 	remove(id: string): Promise<void>;
 	memoryBytes(id: string): Promise<number | null>;
+	/** The container's last log lines (Chromium's stderr): why it did not start. */
+	logTail(id: string): Promise<string>;
 }
 
 /**
@@ -149,6 +152,12 @@ export function dockerodeBrowserDocker(docker: Dockerode): BrowserDocker {
 			} catch (err) {
 				if (!isNotFound(err)) throw err;
 			}
+		},
+		async logTail(id) {
+			const raw = (await docker
+				.getContainer(id)
+				.logs({ stdout: true, stderr: true, tail: 20, follow: false })) as unknown as Buffer;
+			return demuxDockerOutputAll(raw);
 		},
 		async memoryBytes(id) {
 			try {
@@ -263,6 +272,10 @@ export class BrowserManager {
 		} catch (err) {
 			logger.warn(`[browser] ${browserName(id)} readiness check failed: ${(err as Error).message}`);
 		}
+		// Chromium's own words (e.g. «No usable sandbox!») are the only record
+		// of why: the container goes next.
+		const tail = await this.deps.docker.logTail(containerId).catch(() => "");
+		logger.error(`[browser] ${browserName(id)} did not start:\n${tail.trim().slice(-2000)}`);
 		await this.deps.docker.remove(containerId).catch((err: Error) => {
 			logger.error(
 				`[browser] ${browserName(id)} did not start and was not removed: ${err.message}`,

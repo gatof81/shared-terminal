@@ -33,6 +33,7 @@ function fakeDocker(): BrowserDocker {
 		isRunning: async (id) => cs.has(id),
 		cdpReady: async () => true,
 		remove: async (id) => void cs.delete(id),
+		logTail: async () => "",
 		memoryBytes: async () => 0,
 	};
 }

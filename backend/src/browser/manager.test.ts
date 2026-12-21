@@ -36,6 +36,7 @@ function fakeDocker(opts: { image?: boolean; ready?: boolean; dies?: boolean } =
 			containers.delete(id);
 			removed.push(id);
 		},
+		logTail: async () => "",
 		memoryBytes: async () => 200 * 1024 * 1024,
 	};
 	return d;
