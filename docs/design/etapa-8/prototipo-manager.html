@@ -185,6 +185,9 @@ button { font: inherit; color: inherit; }
 .chk { display: flex; align-items: center; gap: var(--s-3); min-height: 40px; font-size: var(--fs-m); }
 .chk input { width: 18px; height: 18px; accent-color: var(--c-accent); margin: 0; }
 .chk .s { color: var(--c-muted); font-size: var(--fs-s); }
+.arch { display: flex; align-items: center; gap: var(--s-3); min-height: 32px; font-size: var(--fs-m); color: var(--c-muted); }
+.arch .gap { width: 18px; flex: none; }
+.phone .arch { min-height: 40px; }
 .result { border-left: 2px solid var(--c-border-control); padding: var(--s-1) var(--s-3); font-size: var(--fs-m); color: var(--c-text-2); display: flex; flex-direction: column; gap: var(--s-1); }
 .result .acts { display: flex; gap: var(--s-4); flex-wrap: wrap; }
 .result .acts a { font-size: var(--fs-s); min-height: 28px; display: inline-flex; align-items: center; }
@@ -654,7 +657,8 @@ button { font: inherit; color: inherit; }
     <span class="acts"><a class="ref">Deshacer</a><a class="ref">Ir a Memoria ›</a></span>
     <span class="placeholder">Detalle de qué deja de leer y qué pasa con un pedido en curso: adenda #930</span>
    </div>
-   <label class="chk"><input type="checkbox"> Proyecto C <span class="s">archivado: no se ofrece</span></label>
+   <div class="arch"><span class="gap" aria-hidden="true"></span><span>Proyecto C · Archivado · deja de leerse</span></div>
+   <div class="arch"><span class="gap" aria-hidden="true"></span><span>Proyecto D · Archivado</span></div>
   </div>
   <div class="card">
    <h2>Modelo</h2>

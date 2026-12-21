@@ -407,9 +407,13 @@ Como §1 y §2, con lo de 8B (`shared:1186`, `shared:1194`):
 
 Guardado por campo (`CMP-16`), en ese orden (`shared:1188`, `shared:1197`):
 
-1. **Proyectos que puede leer.** Una casilla por proyecto activo; un archivado se muestra sin casilla
-   activa («archivado: no se ofrece»). Ayuda fija: «Lee sus tareas, temas, conocimiento e historial. No
-   escribe en ellos».
+1. **Proyectos que puede leer.** Una casilla por proyecto activo. Ayuda fija: «Lee sus tareas, temas,
+   conocimiento e historial. No escribe en ellos».
+   **Un proyecto archivado no tiene casilla** (`shared:1312`, `shared:1313`): una casilla destildada diría «sin
+   autorizar», y uno archivado no se puede autorizar. Su fila va al final de la lista, sin control: el
+   nombre y la palabra **«Archivado»** en `--c-muted` (7.1:1 sobre `--c-surface`, legible aunque atenuada),
+   alineados con los nombres de arriba. Si estaba autorizado cuando se archivó, la fila suma **«· deja de
+   leerse»**. Es texto: no es una parada de Tab ni se anuncia como control. Si se desarchiva, vuelve con su casilla en el estado que tenía (#930).
 2. **Modelo y Esfuerzo:** las filas de los ajustes de un agente (`modelRow`, `effortRow`,
    `acpSettings.ts:472`), con sus estados de guardado. Ayuda: «Rige desde su próximo mensaje».
 3. **Su sesión:** «Cuenta del modelo: conectada | sin conectar · Conectar cuenta» y «Sesión: en marcha |
@@ -455,7 +459,7 @@ Como §8, con estas precisiones:
 | **Sin proyectos autorizados** (`shared:1191`) | el primer uso, con «Todavía no puede leer ningún proyecto · Elegí cuáles ›» y sugerencias que no piden encargar ni recordar |
 | **Error al leer** (`shared:1192`) | `stateBox("error")`: «No se pudo leer la conversación», «Lo que escribiste no se perdió», «Reintentar». Si ya había algo, queda lo último bueno con «sin actualizar» (`STA-8`) |
 | **Ocupado, detenido, envío fallido, interrumpido** | §8, sin cambios |
-| **Un proyecto autorizado se archiva o se elimina** | sale de la lista de Ajustes; el Manager deja de leerlo como si lo hubieras quitado. Qué ve la persona: la misma frase de §11.4, una sola vez, al abrir Ajustes (#930) |
+| **Un proyecto autorizado se archiva o se elimina** | el Manager deja de leerlo como si lo hubieras quitado. Archivado: queda en Ajustes como fila «Archivado · deja de leerse», sin casilla (§11.4). Eliminado: sale de la lista. El detalle, en #930 |
 
 ### 11.7 Lo que esta adenda le pasa a #932
 
