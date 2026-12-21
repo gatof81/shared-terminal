@@ -117,10 +117,15 @@ const KEY = (m: string) =>
 // depth: the hierarchy is one level in 4B and several in 5E.
 const DESCS = `WITH RECURSIVE descs(anc, id) AS (SELECT id, id FROM tasks
 	UNION ALL SELECT d.anc, c.id FROM descs d JOIN tasks c ON c.parent_id = d.id)`;
-// What trg_task_request_counted counts (besides `kind = 'request'`): an
-// agent's request and, since v47, a wait's result delivered from `system`.
+// What the budget counters hold (besides `kind = 'request'`): an agent's
+// request and, since v47, a wait's result delivered from `system`, as
+// trg_task_request_counted counts them at INSERT.
+// Minus what v58's trg_task_request_refunded gave back: one cancelled with no
+// attempt (#1094). A row cancelled so before v58 kept its spend: the counter
+// is then ahead of the rows, `budget-overcounted` (info), never a violation.
 const COUNTED = (m: string) =>
-	`(${m}.from_id NOT IN ('owner', 'system') OR ${m}.wait_id IS NOT NULL)`;
+	`(${m}.from_id NOT IN ('owner', 'system') OR ${m}.wait_id IS NOT NULL)
+	AND NOT (${m}.cancelled_at IS NOT NULL AND ${m}.attempts = 0)`;
 // An agent's row for a message addressed to it.
 const AGENT_OF = (m: string) =>
 	`acp_agents a ON a.owner_user_id = ${m}.owner_user_id AND a.name = ${m}.to_id`;
@@ -450,7 +455,7 @@ function checks(t: Thresholds): Check[] {
 		{
 			code: "budget-overcounted",
 			class: "info",
-			what: "a task's counter ahead of its recorded requests: legitimate when topics were deleted for good (their messages went, the spend stays)",
+			what: "a task's counter ahead of its recorded requests: legitimate when topics were deleted for good (their messages went, the spend stays) or a request was cancelled unrun before v58 (no refund then)",
 			sql: `SELECT t.id, t.requests_used AS counter,
 					(SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = t.owner_user_id AND m.task_id = t.id
 						AND m.kind = 'request' AND ${COUNTED("m")}) AS recorded, t.project_id AS project
