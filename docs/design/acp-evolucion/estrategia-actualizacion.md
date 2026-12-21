@@ -194,6 +194,8 @@ otro nombre de paquete y la misma comprobación de `initialize`. No se construye
 
 **No publicado.** Queda acá para que lo veas antes. Las partes A, B y D no escriben nada en los datos de
 producción; la C agrega un directorio en el host, y por eso necesita tu GO. La D depende de la C.
+**La D tiene un riesgo propio:** ejecuta comandos que estén escritos en los archivos de ajustes de los
+agentes, y por eso corre en un contenedor aislado. Conviene que la mires con atención antes de aprobarla.
 
 > **OPS-REQUEST — Claude ACP 0.119.0: comprobaciones previas e instalación lado a lado**
 >
@@ -233,17 +235,43 @@ producción; la C agrega un directorio en el host, y por eso necesita tu GO. La 
 > *Riesgo:* bajo. Agrega un directorio; no toca 0.108.0, la imagen, el backend ni ningún agente existente.
 > *Vuelta atrás:* borrar ese directorio, con aprobación del dueño, cuando ningún agente lo use.
 >
-> **Parte D — Esquema de los ajustes, con el adaptador ya instalado. Sin modelo y sin login.**
-> Por agente, y otra vez el día en que se le cambie el runtime: copiar **solo** los archivos de ajustes
-> de la parte A a un HOME y un directorio de trabajo temporales, con la misma disposición, y pedirle al
-> adaptador 0.119.0 un `initialize` y un `session/new` ahí (el escenario `settings` de
-> `experiments/acp-claude-lab/compat.mjs` hace eso). Abrir una sesión no necesita login ni gasta turnos.
-> Si algún archivo no pasa, la respuesta es `-32603` con `data.settingsErrors`: informar ruta y mensaje,
-> sin contenido. Borrar el temporal.
+> **Parte D — Esquema de los ajustes, con el runtime de la parte C. Sin modelo y sin login.**
+> Depende de la parte C: usa el `claude-acp-0.119.0` ya instalado lado a lado, montado de solo lectura.
+> No instalar otra copia suelta en `/tmp` del host.
+> Por agente, y otra vez el día en que se le cambie el runtime, pasar su workspace por
+> `experiments/acp-claude-lab/settings-check.mjs` (PR #1295), **dentro de un contenedor descartable, sin
+> red, con un usuario sin privilegios y el workspace montado de solo lectura**, desde un checkout que
+> tenga ese guion:
+>
+> ```bash
+> docker run --rm --network none --user 1000:1000 --entrypoint node \
+>   -v $WORKSPACE_ROOT/.acp-runtime/claude-acp-0.119.0:/rt:ro \
+>   -v "$PWD/experiments/acp-claude-lab/settings-check.mjs:/check.mjs:ro" \
+>   -v $WORKSPACE_ROOT/<id de sesión>:/ws:ro \
+>   shared-terminal-session /check.mjs --runtime /rt --workspace /ws
+> ```
+>
+> *Qué hace:* por cada archivo de ajustes del agente (el de `.st/claude-state/` y los `.claude/settings.json`
+> y `settings.local.json` de sus repos y worktrees) arma un HOME y un directorio temporales con solo una
+> **copia** de ese archivo, y le pide al adaptador `initialize` y `session/new`, sin prompt. Informa la
+> ruta original y lo que Claude Code rechaza (campo y mensaje), nunca el contenido. Salida 0: todos
+> aceptados; 1: alguno rechazado; 2: corrida inválida.
+> *Controles:* antes de los archivos corre tres casos propios (sintaxis rota y esquema inválido deben
+> rechazarse, `{}` debe aceptarse). Si alguno no da lo esperado, la corrida es inválida y no vale ningún
+> resultado.
+> *Qué está probado:* el guion, sin login, en el laboratorio de @qa: 0.119.0 rechaza sintaxis rota y
+> esquema inválido en el archivo del usuario, el del proyecto y `settings.local.json`, en 0,6 a 1 s por
+> archivo y sin gastar tokens (`lab-claude-acp.md` §4.1.1).
+> *Qué no está probado:* **el `docker run` de arriba.** @qa no tiene Docker. La primera corrida del
+> operador es la prueba, y los tres controles son los que la validan.
+> *Riesgo, y por qué el contenedor:* al abrir la sesión, Claude Code **ejecuta comandos que estén en los
+> archivos copiados**: el hook `SessionStart`, `apiKeyHelper` y los ayudantes de credenciales de AWS. Se
+> probaron dos formas de impedirlo desde el cliente (`disableAllHooks` y una credencial en el entorno) y
+> ninguna funcionó. Un agente puede escribir su propio archivo de ajustes, así que correr esto en el host
+> le daría a ese contenido los permisos del operador. Por eso: nunca en el host, nunca como root (el
+> guion se niega), sin red, y con el workspace de solo lectura. Dentro de ese contenedor el comando no
+> puede salir ni escribir en los datos del agente.
 > *Por qué:* es la única forma de ver lo que 0.119.0 va a rechazar; un validador de JSON no alcanza.
-> *Por qué con una copia:* el adaptador escribe en su HOME al abrir una sesión, y el `claude-state` real
-> de un agente no se toca.
-> *Riesgo:* ninguno para producción; la copia no sale del host.
 >
 > No incluye: cambiar el valor por defecto, cambiar el runtime de ningún agente, ni desplegar backend.
 
