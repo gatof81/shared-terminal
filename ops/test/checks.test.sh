@@ -124,6 +124,49 @@ else
 	bad "flock(1) missing: the real-lock test could not run"
 fi
 
+# ── kit tree: clean, ignored files included, no conf by name ──
+if command -v git >/dev/null; then
+	R="$T/clone"; mkdir -p "$R/ops/kit/bin" "$R/app"
+	git -C "$R" init -q
+	printf 'echo step\n' >"$R/ops/kit/bin/01-preflight"; printf 'KEY=<value>\n' >"$R/ops/kit/host.conf.example"
+	printf 'host.conf\n' >"$R/ops/kit/.gitignore"; printf 'x\n' >"$R/app/main.ts"
+	git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm init
+	expect_true "a committed kit with only its template is clean" 'kit_tree_clean "$R" ops/kit >/dev/null'
+	printf 'y\n' >"$R/app/main.ts"; printf 'n\n' >"$R/app/untracked"
+	expect_true "changes outside the kit do not count" 'kit_tree_clean "$R" ops/kit >/dev/null'
+	printf 'K=v\n' >"$R/ops/kit/host.conf"
+	out=$(kit_tree_clean "$R" ops/kit); rc=$?
+	expect_eq "an IGNORED host.conf fails (a .gitignore cannot hide it)" "$rc" 1
+	expect_true "it is named, by path, as host configuration" '[[ "$out" == *"host configuration by name: host.conf"* && "$out" == *"not clean: !! ops/kit/host.conf"* ]]'
+	expect_false "the conf's contents are never printed" '[[ "$out" == *K=v* ]]'
+	rm "$R/ops/kit/host.conf"
+	for name in releases/r13.conf host.conf.bak r13.conf~ .env KEEP_ROLLBACK_TAGS; do
+		mkdir -p "$(dirname "$R/ops/kit/$name")"; printf 'x\n' >"$R/ops/kit/$name"
+		expect_false "[$name] in the kit fails" 'kit_tree_clean "$R" ops/kit >/dev/null'
+		rm -f "$R/ops/kit/$name"
+	done
+	ln -s /etc/kit/host.conf "$R/ops/kit/host.conf"
+	expect_true "a SYMLINK named host.conf is caught by name" '[[ "$(kit_tree_clean "$R" ops/kit)" == *"host configuration by name: host.conf"* ]]'
+	rm "$R/ops/kit/host.conf"
+	printf 'x\n' >"$R/ops/kit/notes.txt"
+	expect_false "an untracked file fails" 'kit_tree_clean "$R" ops/kit >/dev/null'
+	rm "$R/ops/kit/notes.txt"; printf 'echo changed\n' >"$R/ops/kit/bin/01-preflight"
+	expect_false "a modified tracked file fails" 'kit_tree_clean "$R" ops/kit >/dev/null'
+	git -C "$R" checkout -q -- ops/kit; rm "$R/ops/kit/bin/01-preflight"
+	expect_false "a deleted tracked file fails" 'kit_tree_clean "$R" ops/kit >/dev/null'
+	git -C "$R" checkout -q -- ops/kit
+	mkdir -p "$R/ops/kit/releases"; printf 'K=v\n' >"$R/ops/kit/releases/r13.conf"
+	git -C "$R" add -f ops/kit/releases/r13.conf && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm oops
+	expect_false "a conf COMMITTED to the kit fails by name (status alone is clean)" 'kit_tree_clean "$R" ops/kit >/dev/null'
+	git -C "$R" rm -q ops/kit/releases/r13.conf && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm fix
+	expect_true "clean again after removing it" 'kit_tree_clean "$R" ops/kit >/dev/null'
+	kit_tree_clean "$T/nope" ops/kit >/dev/null; expect_eq "a missing clone is rc 2, never clean" "$?" 2
+	mkdir -p "$T/notgit/ops/kit"
+	kit_tree_clean "$T/notgit" ops/kit >/dev/null 2>&1; expect_eq "a directory that is not a git clone is rc 2" "$?" 2
+else
+	bad "git missing: the kit tree tests could not run"
+fi
+
 # ── docker: the --rm removal race ──
 mkdir "$T/bin"; cat >"$T/bin/docker" <<'STUB'
 #!/bin/bash

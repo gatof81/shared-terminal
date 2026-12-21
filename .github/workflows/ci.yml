@@ -262,3 +262,36 @@ jobs:
           bash ops/test/backup-nas.test.sh
           # st-ops: real git repos, a fake kit (its owner-approval.sh answers from fixtures), GitHub's API stubbed.
           bash ops/st-ops/test/run.sh
+
+  kit:
+    name: Kit checks (tests + shellcheck + shapes)
+    # ops/kit is the host's deploy kit, published in this public repo (#1246,
+    # 7P·1). Its own job, scoped to ops/kit, so the kit's state reads apart
+    # from the rest of ops/. Seconds, no root, no Docker, no network.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Layer 1: no host configuration inside the kit, by name (tracked files
+      # included). The exact values (layer 2) are only on the host.
+      - name: no host conf in the kit
+        run: bash -c 'source ops/lib/checks.sh && kit_tree_clean . ops/kit'
+
+      # Every shell file of the kit, by extension or shebang: the step scripts
+      # (bin/01…) have no extension. An empty list is a failure, not a pass.
+      - name: shellcheck
+        run: |
+          mapfile -t files < <( { find ops/kit -type f -name '*.sh'; grep -rlIE '^#!(/usr/bin/env |/bin/)(ba)?sh' ops/kit; } | sort -u)
+          [ "${#files[@]}" -gt 0 ] || { echo "no shell file found under ops/kit"; exit 1; }
+          shellcheck -x "${files[@]}"
+
+      # Includes layer 3 (tests/no-host-values.test.sh: nothing shaped like
+      # host data in ops/kit) and the tests of leak-check itself.
+      - name: tests
+        run: |
+          rc=0
+          for t in ops/kit/tests/*.test.sh; do bash "$t" || rc=1; done
+          exit "$rc"
