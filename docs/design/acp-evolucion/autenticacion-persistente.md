@@ -165,7 +165,7 @@ Qué cambia con el token de un año:
 |---|---|
 | Vida | Un año, fija. Una copia filtrada sirve hasta entonces |
 | Revocación | No documentada para un token suelto [D]. `/logout` «removes and revokes the credential this sign-in wrote» se refiere al login guardado. Si la única salida es cerrar sesión en la cuenta, cae también todo lo demás [H] |
-| Visible para el agente | **No en el entorno de sus comandos:** Claude Code ya quita `CLAUDE_CODE_OAUTH_TOKEN` de ahí sin configurar nada, y `ST_TOKEN`, `GH_TOKEN` y `PATH` siguen llegando [L: `scrub-unset`]. **Sí por `/proc/<pid>/environ`**, legible por el mismo usuario: en dos procesos (adaptador y CLI) si va en el entorno del adaptador, en uno (el CLI) si va por sesión [L: `env-tool`, `meta-tool`]. Es la misma clase de exposición que el archivo de hoy, no una peor |
+| Visible para el agente | **No en el entorno de sus comandos:** Claude Code ya quita `CLAUDE_CODE_OAUTH_TOKEN` de ahí sin configurar nada, y `ST_TOKEN`, `GH_TOKEN` y `PATH` siguen llegando [L: `scrub-unset`]. **Sí por `/proc/<pid>/environ`**, legible por el mismo usuario: en dos procesos (adaptador y CLI) si va en el entorno del adaptador, en uno (el CLI) si va por sesión [L: `env-tool`, `meta-tool`]. Eso es lo medido con el cliente de laboratorio. En producción se suma el runner si el valor le llega por su entorno: runner, adaptador y CLI (tres) por `ensureRunner`; runner y CLI (dos) si el runner lo saca de su entorno antes de lanzar el adaptador, como hace con su propio `ST_TOKEN` [C: `runner.mjs:542`]. Queda en uno solo si el runner no lo recibe por entorno (ver §8) Es la misma clase de exposición que el archivo de hoy, no una peor |
 | Otros agentes | Cada contenedor es de un agente. Si el token fuera un secreto de proyecto, **todos** los agentes del proyecto lo leerían con `st secret run`: descartado |
 | Base de datos | Como variable de sesión quedaría **en claro** en `sessions.env_vars` y la API la devuelve (#763). Como entrada `secret` de la configuración se cifra, pero solo se puede definir al crear la sesión (#763) |
 | Respaldos | En claro en el respaldo de la base mientras #763 no esté hecho |
@@ -185,7 +185,9 @@ sesión y que la API no devuelva, no hay dónde guardar este token de forma acep
    **Sin** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`: con esa variable la sesión no abre (`-32603`, «bubblewrap
    is required») porque la imagen no trae bubblewrap [L: `scrub-1`], y no hace falta para sacar el token
    del entorno de los comandos. Solo tendría sentido si se agrega bubblewrap a la imagen y se vuelve a
-   medir.
+   medir. Y el runner **no lo lleva en su propio entorno**: lo recibe como recibe hoy la credencial de
+   cada sesión, en la respuesta del reclamo [C: `runner.mjs:823`, `msg.sessionToken`], o lo lee de un
+   archivo, y lo pasa solo a la sesión. Así queda legible en un proceso, no en dos ni en tres.
 3. El runner distingue el origen: con token, «falta login» pide rotar el secreto y no ofrece «Conectar
    cuenta».
 4. Fecha de vencimiento registrada al cargarlo y aviso con un mes de margen (la misma pieza del aviso de
