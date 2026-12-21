@@ -57,7 +57,7 @@ sincronización y la proactividad, 8A·2 (#864); la interfaz, 8A·3 (#865).
   (`backend/src/routes/acp.ts:209-232`). No hay ninguna ruta de ACP en la que el admin vea datos de otro
   usuario: `is_admin` no aparece en `routes/acp.ts` ni en `backend/src/acp/`.
 - La persona se escribe como el literal `'owner'` en `from_id`. De ese literal dependen la respuesta
-  automática (`db.ts:2603`), la cadena que habilita secretos (`acp/agents.ts:1644-1654`) y la
+  automática (trigger vigente en `db.ts:2882-2891`), la cadena que habilita secretos (`acp/agents.ts:1644-1654`) y la
   aprobación de alcance (`acp/tasks.ts:1917`). Unas 70 apariciones.
 - Push va por `user_id` (`backend/src/pushSubscriptions.ts:63-150`); `/ws/acp` empuja a los navegadores
   del dueño (`backend/src/acp/agents.ts:279`).
@@ -128,12 +128,29 @@ Sigue siendo un agente normal en todo lo demás: sesión, contenedor, slots, mod
 configurables, instrucciones, skills, memoria nativa, cola, presupuestos, recuperación. No hace falta
 ninguna representación nueva.
 
+**Dónde viven sus conversaciones: costo de «sin proyecto» (VERIFICADO).** Un Manager sin proyecto no
+puede tener temas ni esperas con el esquema actual:
+
+- `conversations.project_id` es `NOT NULL REFERENCES projects` (`backend/src/db.ts:2940`); quitarlo es
+  reconstruir la tabla.
+- Las lecturas de temas exigen un proyecto vivo: el filtro `LIVE_PROJECT`
+  (`backend/src/acp/conversations.ts:143-144`), que atraviesa listas, Pendientes y lotes, y el JOIN de
+  `get` (`:295-297`). 8A·1 §5b las estima en unas 15 consultas.
+- `external_waits.project_id` también es `NOT NULL` (`backend/src/db.ts:2012`): los recordatorios por hora
+  de 8A·2 §4.3 no son «sin migración» para un agente sin proyecto.
+
+**Divergencia con 8A·1.** `inv-backend-runtime.md` §5a recomienda lo contrario para el piloto: un
+proyecto «personal» del Manager, oculto en la interfaz, que reutiliza temas, lectura, Pendientes, push y
+esperas sin migrar nada, al precio de que el Manager tenga `project_id`. La marca y la lista de proyectos
+autorizados de esta sección valen con cualquiera de las dos. Este documento no elige: la decisión se
+presenta en el informe (#867).
+
 ### 3.2 Alternativas descartadas
 
 | Alternativa | Por qué no |
 | --- | --- |
 | Proyecto artificial «Manager» | Aparece como un proyecto más; el Manager seguiría sin leer los otros (el alcance es un proyecto, no varios); la persona pidió expresamente evitarlo |
-| Un agente Manager dentro de cada proyecto | N contextos, N memorias y N costos; ninguna vista transversal; el nombre de agente es único por dueño (`db.ts:3141`) |
+| Un agente Manager dentro de cada proyecto | N contextos, N memorias y N costos; ninguna vista transversal; el nombre de agente es único por dueño (`db.ts:3142`) |
 | Función del backend sin agente (resúmenes por código) | No conversa ni delega; para hacerlo habría que construir el motor de orquestación que el pedido excluye. Sí sirve como complemento determinista para la proactividad (8A·2) |
 | Darle al Manager la sesión de la persona (cookie o un token equivalente) | Es entregar la credencial maestra al modelo: podría responder preguntas, aprobar alcances, borrar temas y leer secretos. Incompatible con 8.5 y 9 |
 | Resolverlo con instrucciones («solo consultá los proyectos X e Y») | El backend debe imponer el permiso; una instrucción no resiste una inyección de texto |
@@ -151,6 +168,11 @@ Tres decisiones de detalle:
 - **Tareas: lectura sí, escritura no** (salvo, a evaluar en 8C, crear una tarea raíz con coordinador = el
   Architect del proyecto). El Architect conserva la responsabilidad: recibe el pedido y lo convierte en
   tareas. Así un encargo hecho al Manager queda registrado en el proyecto por quien lo coordina.
+  **Dependencia verificada:** el origen de un objetivo es la raíz de la cadena
+  (`backend/src/acp/tasks.ts:668-669`) y es único por dueño; si el Manager reparte un mismo mensaje de
+  la persona a los Architects de dos proyectos, el segundo que abre su objetivo recibe
+  `409 origin-other-project` (`:882-883`; 8A·1 §3.2). Este flujo, y la decisión D4, necesitan que el
+  origen se identifique por mensaje y proyecto.
 - **Secretos: se mantiene cerrado.** La cadena que nace en el chat del Manager no abre secretos de ningún
   proyecto (regla actual, §1.3). Es una limitación real —un trabajo que necesite un secreto hay que pedirlo
   en el proyecto— y es la opción segura para el piloto. Abrirlo sería una decisión explícita (§7, D3).
@@ -208,8 +230,8 @@ El Manager de Ana es un agente del universo del dueño, con sesión y contenedor
 dueño, así que Ana no tiene terminal, archivos ni Git sobre ella: `assertOwnership` ya se lo niega.
 
 **Alternativa descartada: cada usuario con su universo y permisos cruzados.** Rompe el supuesto de que
-toda consulta filtra por un único dueño (unas 730 apariciones), los nombres de agente chocan entre
-dueños, hay que enrutar mensajes entre universos, y Ana sería dueña de la sesión de su Manager: tendría
+toda consulta filtra por un único dueño (unas 730 apariciones), un `@nombre` pasa a ser ambiguo
+entre usuarios (los nombres son únicos solo dentro de cada dueño, `db.ts:3142`), hay que enrutar mensajes entre universos, y Ana sería dueña de la sesión de su Manager: tendría
 terminal y, con ella, el token del agente y la red local.
 
 ### 4.2 Qué se aísla por usuario
@@ -270,9 +292,11 @@ garantizar a Ana privacidad técnica frente al dueño. Conviene que Ana lo sepa 
   después de crear la sesión: esa vía la deja en claro en la base y en los respaldos. Las variables
   tipadas como secreto al crear la sesión sí se cifran. Y es bloqueante para la Etapa 9 si alguna
   credencial administrativa fuera a vivir en una sesión (no debería: §5).
-- **HIPÓTESIS a confirmar por 8A·1:** si el runtime permite quitarle al Manager las herramientas que no
-  necesita (edición de archivos, shell general) dejándole `st`. Hoy el runner pone toda sesión en
-  `bypassPermissions` (`acp-runtime/runner.mjs:848`) y `st` se ejecuta por shell.
+- **Herramientas del Manager (respondido en 8A·1 §1):** hoy no se le puede quitar ninguna herramienta a
+  un agente en particular. El runner pone toda sesión en `bypassPermissions`
+  (`acp-runtime/runner.mjs:848`) y `st` se ejecuta por shell. La única vía existente sería un
+  `permissions.deny` en la configuración sembrada al crear la sesión; que ese modo lo respete dentro del
+  adaptador ACP sigue sin verificar (HIPÓTESIS).
 
 ## 5. Administración autónoma (Etapa 9)
 
@@ -327,10 +351,10 @@ personal.
 
 | | Decisión | Recomendación |
 | --- | --- | --- |
-| D1 | ¿El Manager como agente sin proyecto con marca y lista de proyectos autorizados? | Sí |
+| D1 | ¿El Manager como agente con marca y lista de proyectos autorizados? Dónde viven sus conversaciones (sin proyecto o proyecto personal, §3.1) se decide en el informe | Sí a la marca y la lista |
 | D2 | ¿Una aprobación de alcance dicha en el chat del Manager vale como evidencia? | No en el piloto: se aprueba con la tarjeta, que registra en el proyecto |
 | D3 | ¿Un encargo hecho por el Manager puede usar los secretos del proyecto destino? | No en el piloto; medir cuántas veces estorba |
-| D4 | ¿El Manager puede crear tareas raíz en un proyecto, o solo pedirle al Architect? | Solo pedir, en 8C; revisar con uso |
+| D4 | ¿El Manager puede crear tareas raíz en un proyecto, o solo pedirle al Architect? (depende de corregir `origin-other-project`, §3.3) | Solo pedir, en 8C; revisar con uso |
 | D5 | 8.5: al dar de baja a una colaboradora, ¿su chat privado se archiva o se borra? ¿Se le avisa que el dueño administra los datos? | Borrar con la sesión de su Manager; avisar al invitar |
 | D6 | 8.5: ¿con qué cuenta del modelo corre el Manager de una colaboradora, y quién paga ese consumo? | Sin recomendación técnica: es costo y condiciones del proveedor |
 | D7 | ¿Resolver #814 antes del piloto integral (8E) y, en todo caso, antes de 8.5? | Sí |
@@ -350,7 +374,7 @@ personal.
 
 ## 9. Qué no se verificó
 
-- Si el runtime permite limitar las herramientas del Manager (§4.6): lo responde 8A·1.
+- Si `permissions.deny` se respeta bajo `bypassPermissions` dentro del adaptador ACP (§4.6, 8A·1 §1).
 - Cuánta memoria y disco cuesta un contenedor de Manager por persona: hay datos de base en
   `docs/design/etapa-7/inv-recursos.md`; no se midió un Manager.
 - Los planes de consulta de las lecturas con lista de proyectos o membresía: se comprueban al implementar.
