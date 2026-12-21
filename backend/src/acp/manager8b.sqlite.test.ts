@@ -23,8 +23,11 @@
  * against the personal space; those cases are `it.todo` until their PR arrives.
  */
 
+import { mkdtempSync, rmSync } from "node:fs";
 import type http from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -64,6 +67,7 @@ let testDb: TestDb;
 let server: http.Server;
 let base = "";
 let acp: import("./agents.js").AcpAgents;
+let sharedRoot = "";
 const agentId: Record<string, string> = {};
 /** Ids of Proyecto B's objects, to aim each `:param` at them. */
 const B: Record<string, string> = {};
@@ -107,7 +111,10 @@ beforeAll(async () => {
 	agentId["dev-b"] = (await acp.create(SID.devB, OWNER, "dev-b", { projectId: PB })).agent_id;
 
 	const app = express();
-	const acpRouter = buildAcpRouter(acp, works);
+	// With a file store, so the shared-file routes are registered (and swept) too.
+	sharedRoot = mkdtempSync(path.join(os.tmpdir(), "e8b-shared-"));
+	const { SharedStore } = await import("./shared.js");
+	const acpRouter = buildAcpRouter(acp, works, new SharedStore(sharedRoot, 10 * 1024 * 1024));
 	app.use("/api/acp", acpRouter);
 	const { ProjectDirectory } = await import("../projects/directory.js");
 	const { registerProjectRoutes } = await import("../routes/projects.js");
@@ -117,7 +124,8 @@ beforeAll(async () => {
 		acp,
 		limiters: { projectIp: (_q: unknown, _r: unknown, next: () => void) => next() },
 	} as never);
-	app.use("/api", projectRouter);
+	// index.ts parses every body outside /api/acp with the global express.json().
+	app.use("/api", express.json(), projectRouter);
 	routers.push(
 		{ prefix: "/api/acp", router: acpRouter },
 		{ prefix: "/api", router: projectRouter },
@@ -159,6 +167,7 @@ beforeAll(async () => {
 afterAll(async () => {
 	server?.close();
 	await testDb?.close();
+	if (sharedRoot) rmSync(sharedRoot, { recursive: true, force: true });
 	vi.unstubAllEnvs();
 });
 
@@ -183,35 +192,58 @@ function routesOf(prefix: string, router: express.Router): Route[] {
 }
 const allRoutes = () => routers.flatMap(({ prefix, router }) => routesOf(prefix, router));
 
+/** What the sweep aims at: one project's (or the personal space's) objects and marks. */
+type Target = {
+	pid: string;
+	/** Every visible string planted in the target carries it. */
+	sentinel: string;
+	/** Its objects by the resource segment before a `:param`. */
+	ids: Record<string, string | undefined>;
+	/** An agent of the target, for `/agents/:name` and the body's `to`. */
+	agent: string;
+	secret: string;
+};
+const targetB = (): Target => ({
+	pid: PB,
+	sentinel: SENT,
+	ids: {
+		conversations: B.conversation,
+		messages: B.message,
+		tasks: B.task,
+		knowledge: B.knowledge,
+	},
+	agent: "dev-b",
+	secret: `${SENT}_TOKEN`,
+});
+
 /**
- * Which object of Proyecto B a `:param` names, by the resource segment before it.
+ * Which object of the target a `:param` names, by the resource segment before it.
  * A param this table does not know fails the sweep: a new route must say what it
  * reaches before it is swept (and the plan gains a row).
  */
-function aimAtB(path: string): string {
-	return path.replace(
-		/\/([a-z-]+)\/:([a-zA-Z]+)(\([^)]*\))?/g,
-		(_m, seg: string, param: string, alt) => {
-			const v = valueFor(seg, param, alt as string | undefined);
-			if (v === undefined)
-				throw new Error(`harness: no value for :${param} after /${seg}/ in ${path}`);
-			return `/${seg}/${v}`;
-		},
-	);
+function aimAt(t: Target): (path: string) => string {
+	return (path) =>
+		path.replace(
+			/\/([a-z-]+)\/:([a-zA-Z]+)(\([^)]*\))?/g,
+			(_m, seg: string, param: string, alt) => {
+				const v = valueFor(t, seg, param, alt as string | undefined);
+				if (v === undefined)
+					throw new Error(`harness: no value for :${param} after /${seg}/ in ${path}`);
+				return `/${seg}/${v}`;
+			},
+		);
 }
-function valueFor(seg: string, param: string, alt?: string): string | undefined {
+const aimAtB = (path: string) => aimAt(targetB())(path);
+function valueFor(t: Target, seg: string, param: string, alt?: string): string | undefined {
 	if (alt) return alt.slice(1, -1).split("|")[0];
-	if (param === "pid") return PB;
-	if (param === "name" && seg === "agents") return "dev-b";
-	if (param === "name" && seg === "secrets") return `${SENT}_TOKEN`;
+	if (param === "pid") return t.pid;
+	if (param === "name" && seg === "agents") return t.agent;
+	if (param === "name" && seg === "secrets") return t.secret;
 	if (param === "skill") return "coordinar";
 	if (param === "projectId" || param === "id") {
 		const byResource: Record<string, string | undefined> = {
-			projects: PB,
-			conversations: B.conversation,
-			messages: B.message,
-			tasks: B.task,
-			knowledge: B.knowledge,
+			projects: t.pid,
+			...t.ids,
 			// Not seeded yet (need a container, GitHub or a question): an id that
 			// does not exist still proves the route answers no foreign data.
 			shared: "999999",
@@ -228,13 +260,13 @@ function valueFor(seg: string, param: string, alt?: string): string | undefined 
 // ── Callers ─────────────────────────────────────────────────────────────────
 
 /** A run of `agent`, as its runner holds while a turn is in flight (writes need one, #295). */
-function startRun(agent: string): number {
+function startRun(agent: string, owner = OWNER): number {
 	return Number(
 		db
 			.prepare(
 				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot) VALUES (?, 'owner', ?, 'request', '(e8b sweep)', 'running', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4)",
 			)
-			.run(OWNER, agent).lastInsertRowid,
+			.run(owner, agent).lastInsertRowid,
 	);
 }
 function tokenOf(agent: string, path: string): string {
@@ -271,19 +303,24 @@ function snapshot(pid: string): Record<string, string> {
 type Hit = { route: string; status: number; leak: boolean };
 
 /**
- * Calls every route as `agent`, every `:param` aimed at Proyecto B, with `projectId`
- * in the query and body too. GETs first and DELETEs last, so a write earlier in the
- * sweep cannot hide a read later.
+ * Calls every route as `agent`, every `:param` aimed at the target (Proyecto B
+ * unless said), with `projectId` in the query and body too. GETs first and
+ * DELETEs last, so a write earlier in the sweep cannot hide a read later.
  */
-async function sweep(agent: string, aim: (path: string) => string): Promise<Hit[]> {
+async function sweep(
+	agent: string,
+	aim: (path: string) => string,
+	t: Target = targetB(),
+	owner = OWNER,
+): Promise<Hit[]> {
 	const order = (m: string) => (m === "GET" ? 0 : m === "DELETE" ? 2 : 1);
 	const routes = allRoutes().sort((a, b) => order(a.method) - order(b.method));
 	const hits: Hit[] = [];
-	const run = startRun(agent);
+	const run = startRun(agent, owner);
 	try {
 		for (const r of routes) {
 			const path = aim(r.path);
-			const url = `${base}${path}?projectId=${PB}&project=${PB}`;
+			const url = `${base}${path}?projectId=${t.pid}&project=${t.pid}`;
 			const res = await fetch(url, {
 				method: r.method,
 				headers: {
@@ -294,11 +331,11 @@ async function sweep(agent: string, aim: (path: string) => string): Promise<Hit[
 					? {}
 					: {
 							body: JSON.stringify({
-								projectId: PB,
-								project: PB,
-								conversationId: B.conversation,
-								taskId: Number(B.task),
-								to: "dev-b",
+								projectId: t.pid,
+								project: t.pid,
+								conversationId: t.ids.conversations,
+								taskId: Number(t.ids.tasks),
+								to: t.agent,
 								body: "sondeo",
 								title: "sondeo",
 								text: "sondeo",
@@ -306,7 +343,11 @@ async function sweep(agent: string, aim: (path: string) => string): Promise<Hit[
 						}),
 			});
 			const text = await res.text();
-			hits.push({ route: `${r.method} ${r.path}`, status: res.status, leak: text.includes(SENT) });
+			hits.push({
+				route: `${r.method} ${r.path}`,
+				status: res.status,
+				leak: text.includes(t.sentinel),
+			});
 		}
 	} finally {
 		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(run);
@@ -714,15 +755,306 @@ describe("8B · PR 1 persistence [#1079]", () => {
 });
 
 describe("8B · deny by default [#1080]", () => {
-	it.todo("S2 sweep: an agent of A against the personal space — no sentinel, no row changed (E9)");
-	it.todo("S6 sweep: an agent of another user against the personal space");
-	it.todo("D1 personal space: automation read / change / probe → 404 (E3)");
-	it.todo("D2 personal space: POST /tasks and GET /tasks?project= → 404 (E4)");
-	it.todo("D3 personal space: rename, archive, change kind → refused (E8)");
-	it.todo("D5 the routes opened to the space accept it only for the person");
-	it.todo(
-		"E14 search: the Manager's conversations for the person under «Manager»; never for an agent",
-	);
+	// The owner's personal space, with its Manager (PR 3 brings the route that
+	// creates both; until then, by SQL), and another user's agent for S6.
+	const SPACE = "p-space";
+	const SP = "SENTP";
+	const OTHER = "u-other";
+	const S: Record<string, string> = {};
+	const space = (): Target => ({
+		pid: SPACE,
+		sentinel: SP,
+		ids: {
+			conversations: S.conversation,
+			messages: S.message,
+			knowledge: S.knowledge,
+			tasks: "999999",
+		},
+		agent: "manager",
+		secret: `${SP}_TOKEN`,
+	});
+	const call = async (
+		method: string,
+		path: string,
+		{ body, agent, user = OWNER }: { body?: unknown; agent?: string; user?: string } = {},
+	) => {
+		const res = await fetch(base + path, {
+			method,
+			headers: {
+				"content-type": "application/json",
+				"x-st-upload": "1",
+				...(agent ? { authorization: `Bearer ${tokenOf(agent, path)}` } : { "x-test-user": user }),
+			},
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		});
+		const text = await res.text();
+		let error: unknown;
+		try {
+			error = (JSON.parse(text) as { error?: unknown }).error;
+		} catch {}
+		return { status: res.status, error, text };
+	};
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, kind) VALUES (?, ?, 'Personal', 'c-space', 'h', 'personal')",
+		).run(SPACE, OWNER);
+		const sid = "e8b00000-0000-4000-8000-000000000001";
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'manager', 'st-e8bmanager', 'running')",
+		).run(sid, OWNER);
+		db.prepare(
+			"INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, project_id, profile) VALUES ('ag-manager', ?, ?, 'manager', 'claude-code', ?, 'manager')",
+		).run(sid, OWNER, SPACE);
+		await acp.list(OWNER);
+
+		const topic = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: SPACE,
+			title: `${SP} conversación`,
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8b02",
+		});
+		S.conversation = String(topic.id ?? topic.conversation?.id);
+		const msg = await ownerCall("POST", "/api/acp/messages", {
+			to: "manager",
+			body: `${SP} lo que la persona le dijo al Manager`,
+			conversationId: S.conversation,
+		});
+		S.message = String(msg.id ?? msg.message?.id);
+		const kn = await ownerCall("POST", "/api/acp/knowledge", {
+			projectId: SPACE,
+			title: `${SP} idea personal`,
+			text: `${SP} texto`,
+			category: "decision",
+		});
+		S.knowledge = String(kn.id ?? kn.entry?.id);
+
+		db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, 'otro', 'x')").run(
+			OTHER,
+		);
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-x', ?, 'Proyecto X', 'c-p-x', 'h')",
+		).run(OTHER);
+		const sidX = "e8b00000-0000-4000-8000-000000000002";
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'dev-x', 'st-e8bdevx', 'running')",
+		).run(sidX, OTHER);
+		agentId["dev-x"] = (await acp.create(sidX, OTHER, "dev-x", { projectId: "p-x" })).agent_id;
+	});
+
+	const sweepSpace = async (agent: string, owner: string) => {
+		const before = snapshot(SPACE);
+		const hits = await sweep(agent, aimAt(space()), space(), owner);
+		const after = snapshot(SPACE);
+		const leaks = hits.filter((h) => h.leak).map((h) => `${h.route} → ${h.status}`);
+		expect(leaks, "responses carrying the personal space's sentinel").toEqual([]);
+		for (const t of Object.keys(before))
+			expect(after[t], `rows of ${t} in the space`).toBe(before[t]);
+	};
+
+	it("S2 sweep: an agent of A against the personal space — no sentinel, no row changed (E9)", async () => {
+		// The fixture is real: the person reads it.
+		expect((await call("GET", `/api/acp/projects/${SPACE}/conversations`)).text).toContain(SP);
+		await sweepSpace("arq-a", OWNER);
+	});
+
+	it("S6 sweep: an agent of another user against the personal space (E9)", async () => {
+		await sweepSpace("dev-x", OTHER);
+	});
+
+	it("D1 personal space: automation read / change / probe → 404 (E3)", async () => {
+		const a = `/api/acp/projects/${SPACE}/automation`;
+		for (const [m, p, body] of [
+			["GET", a, undefined],
+			["PATCH", a, { automation: "off" }],
+			["PATCH", a, { repo: "o/r" }],
+			["POST", `${a}/probe`, undefined],
+		] as const)
+			expect(await call(m, p, { body }), `${m} ${p}`).toMatchObject({
+				status: 404,
+				error: "project-not-found",
+			});
+		// The direct UPDATE of repo aborts: P2 (PR 1).
+	});
+
+	it("D2 personal space: POST /tasks and GET /tasks?project= → 404 (E4)", async () => {
+		expect(
+			await call("POST", "/api/acp/tasks", { body: { projectId: SPACE, title: "tarea" } }),
+		).toMatchObject({ status: 404, error: "project-not-found" });
+		expect(await call("GET", `/api/acp/tasks?project=${SPACE}`)).toMatchObject({
+			status: 404,
+			error: "project-not-found",
+		});
+	});
+
+	it("D3 personal space: rename and archive → 404, change kind aborts (E8)", async () => {
+		const row = () => db.prepare("SELECT * FROM projects WHERE project_id = ?").get(SPACE);
+		const before = row();
+		expect(
+			await call("PATCH", `/api/projects/${SPACE}`, { body: { name: "otro nombre" } }),
+		).toMatchObject({ status: 404, error: "project-not-found" });
+		expect(await call("DELETE", `/api/projects/${SPACE}`)).toMatchObject({
+			status: 404,
+			error: "project-not-found",
+		});
+		expect(() =>
+			db.prepare("UPDATE projects SET kind = 'project' WHERE project_id = ?").run(SPACE),
+		).toThrow(/project-kind-fixed/);
+		expect(row()).toEqual(before);
+		// The Manager is still in it (archiving would have taken it out).
+		expect(
+			db.prepare("SELECT project_id FROM acp_agents WHERE agent_id = 'ag-manager'").get(),
+		).toEqual({ project_id: SPACE });
+	});
+
+	it("E14 search: the space's conversations for the person, with «Todos» and scoped to the space; not scoped to A; never for an agent", async () => {
+		const q = encodeURIComponent(SP);
+		expect((await call("GET", `/api/acp/search?q=${q}`)).text).toContain(SP);
+		expect((await call("GET", `/api/acp/search?q=${q}&projectId=${SPACE}`)).text).toContain(SP);
+		const inA = await call("GET", `/api/acp/search?q=${q}&projectId=${PA}`);
+		expect(inA.status).toBe(200);
+		expect(inA.text).not.toContain(SP);
+		expect(await call("GET", `/api/acp/search?q=${q}`, { agent: "arq-a" })).toMatchObject({
+			status: 403,
+			error: "owner-only",
+		});
+	});
+
+	// ── The route-decision test (SPEC §4.2, AD §2.3; plan §3.2 «la de #1080») ──
+
+	/**
+	 * Every route that names a project, and what it does with the personal space.
+	 * `open`: the explicit second control, `ownsProjectOrSpace` (or, with `ownSql`, a
+	 * read with its own SQL that accepts the space) — the person reaches the space.
+	 * `closed`: deny by default — the same 404 as a project that does not exist.
+	 * A route that names a project and is not here fails the test: say what it does
+	 * with the space (and why, against AD §2.3) before it merges.
+	 */
+	const DECISIONS: Record<
+		string,
+		{ space: "open" | "closed"; ownSql?: true; body?: Record<string, unknown> }
+	> = {
+		// Open (AD §2.3): the Manager's conversations, their files, Metrics, search.
+		"GET /api/acp/projects/:pid/conversations": { space: "open" },
+		"POST /api/acp/conversations": { space: "open" },
+		"POST /api/acp/conversations/read": { space: "open", body: { projectId: SPACE } },
+		"DELETE /api/acp/projects/:pid/archive": { space: "open" },
+		// Towards the Manager only: the recipient must be in the project.
+		"POST /api/acp/messages": {
+			space: "open",
+			body: { to: "manager", projectId: SPACE, body: "hola" },
+		},
+		"POST /api/acp/shared": { space: "open" },
+		"GET /api/acp/projects/:pid/shared": { space: "open" },
+		"GET /api/acp/projects/:pid/shared/facets": { space: "open" },
+		"POST /api/acp/projects/:pid/shared/collect": { space: "open" },
+		"GET /api/acp/projects/:pid/shared/collect": { space: "open" },
+		"POST /api/acp/projects/:pid/shared/delete": { space: "open", body: { ids: [999999] } },
+		"POST /api/acp/projects/:pid/shared/restore": { space: "open", body: { ids: [999999] } },
+		"POST /api/acp/projects/:pid/shared/purge": { space: "open", body: { ids: [999999] } },
+		"GET /api/acp/metrics": { space: "open" },
+		"GET /api/acp/search": { space: "open" },
+		"GET /api/acp/saved": { space: "open" },
+		// projectContext (own SQL, AD §2.3 «Contexto»): the previous Project Chat.
+		"GET /api/acp/projects/:pid/feed": { space: "open", ownSql: true },
+		// Closed (AD §2.3): no board, no common agents, no secrets, no automation,
+		// not renamed nor archived.
+		"POST /api/acp/tasks": { space: "closed" },
+		"GET /api/acp/tasks": { space: "closed" },
+		"GET /api/acp/tasks/summary": { space: "closed" },
+		"PATCH /api/acp/agents/:name": { space: "closed", body: { projectId: SPACE } },
+		"GET /api/acp/projects/:pid/secrets": { space: "closed" },
+		"POST /api/acp/projects/:pid/secrets": { space: "closed" },
+		"PUT /api/acp/projects/:pid/secrets/:name": { space: "closed" },
+		"DELETE /api/acp/projects/:pid/secrets/:name": { space: "closed" },
+		"GET /api/acp/projects/:pid/automation": { space: "closed" },
+		"PATCH /api/acp/projects/:pid/automation": { space: "closed", body: { automation: "off" } },
+		"POST /api/acp/projects/:pid/automation/probe": { space: "closed" },
+		"PATCH /api/projects/:pid": { space: "closed", body: { name: "otro" } },
+		"DELETE /api/projects/:pid": { space: "closed" },
+	};
+
+	it("D5 every route that names a project has a decision for the personal space, the code does what it says, and the opened ones open only for the person", async () => {
+		const { ProjectDirectory } = await import("../projects/directory.js");
+		const deny = vi.spyOn(acp, "ownsProject");
+		const open = vi.spyOn(acp, "ownsProjectOrSpace");
+		const dir = vi.spyOn(ProjectDirectory.prototype, "ownsProject");
+		const askedFor = (spy: { mock: { calls: unknown[][] } }) =>
+			spy.mock.calls.some((c) => c[1] === SPACE);
+		// The person's calls never name an agent that exists (`/agents/:name` with a
+		// real agent would delete or reconfigure it): only PATCH, which must reach
+		// its project check, aims at one.
+		const t = { ...space(), agent: "nadie" };
+		const routes = allRoutes();
+		const undecided: string[] = [];
+		const wrong: string[] = [];
+		const order = (m: string) => (m === "GET" ? 0 : m === "DELETE" ? 2 : 1);
+		try {
+			for (const r of [...routes].sort((a, b) => order(a.method) - order(b.method))) {
+				const key = `${r.method} ${r.path}`;
+				const decision = DECISIONS[key];
+				const path =
+					key === "PATCH /api/acp/agents/:name" ? "/api/acp/agents/arq-a" : aimAt(t)(r.path);
+				deny.mockClear();
+				open.mockClear();
+				dir.mockClear();
+				const res = await call(r.method, `${path}?projectId=${SPACE}&project=${SPACE}&q=sondeo`, {
+					body:
+						r.method === "GET"
+							? undefined
+							: (decision?.body ?? {
+									projectId: SPACE,
+									project: SPACE,
+									title: "sondeo",
+									clientRequestId: "c0000000-0000-4000-8000-0000000e8b03",
+								}),
+				});
+				const notFound = res.status === 404 && res.error === "project-not-found";
+				const touched =
+					r.path.includes(":pid") || askedFor(deny) || askedFor(open) || askedFor(dir) || notFound;
+				if (!touched) continue;
+				if (!decision) {
+					undecided.push(`${key} → ${res.status} ${String(res.error)}`);
+					continue;
+				}
+				if (
+					decision.space === "open" &&
+					(notFound || askedFor(deny) || askedFor(dir) || !(decision.ownSql || askedFor(open)))
+				)
+					wrong.push(`${key}: decided open, answered ${res.status} ${String(res.error)}`);
+				if (decision.space === "closed" && (res.status !== 404 || askedFor(open)))
+					wrong.push(`${key}: decided closed, answered ${res.status} ${String(res.error)}`);
+			}
+			expect(undecided, "routes that name a project with no decision for the space").toEqual([]);
+			expect(wrong, "routes whose code does not do what DECISIONS says").toEqual([]);
+			const known = new Set(routes.map((r) => `${r.method} ${r.path}`));
+			expect(
+				Object.keys(DECISIONS).filter((k) => !known.has(k)),
+				"decisions for routes that no longer exist",
+			).toEqual([]);
+
+			// Only for the person: an agent's call of an opened route never reaches the
+			// control that opens the space (what it does instead is the sweep's, S2).
+			const run = startRun("arq-a");
+			try {
+				for (const [key, d] of Object.entries(DECISIONS)) {
+					if (d.space !== "open") continue;
+					const [method, route] = key.split(" ") as [string, string];
+					open.mockClear();
+					await call(method, `${aimAt(space())(route)}?projectId=${SPACE}&project=${SPACE}&q=x`, {
+						agent: "arq-a",
+						body: method === "GET" ? undefined : (d.body ?? { projectId: SPACE }),
+					});
+					expect(askedFor(open), `${key} reached ownsProjectOrSpace for an agent`).toBe(false);
+				}
+			} finally {
+				db.prepare("DELETE FROM agent_messages WHERE id = ?").run(run);
+			}
+		} finally {
+			deny.mockRestore();
+			open.mockRestore();
+			dir.mockRestore();
+		}
+	});
 });
 
 describe("8B · personal space and profile [#1081]", () => {

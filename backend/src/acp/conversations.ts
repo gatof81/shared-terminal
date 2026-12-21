@@ -318,7 +318,10 @@ export class AcpConversations {
 			throw new ConversationError(400, "invalid-client-request-id");
 		const title = cleanTitle(b.title);
 		const projectId = b.projectId;
-		if (typeof projectId !== "string" || !(await this.acp.ownsProject(ownerUserId, projectId)))
+		if (
+			typeof projectId !== "string" ||
+			!(await this.acp.ownsProjectOrSpace(ownerUserId, projectId))
+		)
 			throw new ConversationError(404, "project-not-found");
 		const hash = createHash("sha256")
 			.update(JSON.stringify([projectId, title]))
