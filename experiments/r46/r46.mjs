@@ -694,6 +694,72 @@ SC.RB = async () => {
 	save();
 };
 
+// ══ P46 · TARGET moved to c715f35e (#1292, #953): only the runner package changes ══
+// The PROTOCOL text (its hash) and the coordinar skill. $TO2_SRC: the c715f35e build.
+const TO2_SRC = process.env.TO2_SRC ?? "/tmp/st-tmp/r46/to2/src";
+const TO2_SHA = process.env.TO2_SHA ?? "c715f35e";
+const homeOf = (pid) => readFileSync(`/proc/${pid}/environ`, "latin1").split("\0").find((e) => e.startsWith("HOME="))?.slice(5);
+const convFile = (agent, conv) => `${stateDir(agent)}/conv/${conv}.json`;
+const protoOf = (agent, conv) => (existsSync(convFile(agent, conv)) ? JSON.parse(readFileSync(convFile(agent, conv), "utf8")).protocol : null);
+/** The runner's skills hash, the same algorithm as installSkills (runner.mjs). */
+function skillsHash(src) {
+	const root = `${src}/acp-runtime/skills/`;
+	const names = readdirSync(root).filter((n) => /^[a-z0-9][a-z0-9-]*$/.test(n)).sort();
+	const paths = names
+		.flatMap((n) => readdirSync(`${root}${n}`, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => `${d.parentPath}/${d.name}`.slice(root.length)))
+		.sort((x, y) => Buffer.compare(Buffer.from(x), Buffer.from(y)));
+	const h = createHash("sha256");
+	for (const f of paths) h.update(`${f}\0`).update(readFileSync(`${root}${f}`)).update("\0");
+	return h.digest("hex").slice(0, 12);
+}
+const stSkills = async (agent) => /@\S+ \(vos\)[^\n]*· skills ([0-9a-f]{12}|-)/.exec((await stCmd(agent, "agents", { conv: S.C.c1 })).text)?.[1] ?? null;
+SC.P46 = async () => {
+	// Before: X has used c1 on a21b61c1 (its conversation file records the old protocol).
+	await msgDone((await send(X, "hola antes de c715", { conv: S.C.c1 })).id, 90_000);
+	const oldProto = protoOf(X, S.C.c1);
+	const oldOther = protoOf(X, S.C.c2);
+	const skillsBefore = await stSkills(X);
+	const before = sessionsOf(X);
+	lab("be", "stop");
+	execFileSync("ln", ["-sfn", TO2_SRC, `${LAB}/src`]);
+	writeFileSync(`${LAB}/env.extra`, `ST_BUILD_SHA=${TO2_SHA}\nACP_MAX_CHAIN=4\n`);
+	const from = beLog().length;
+	lab("be", "start");
+	cookie = "";
+	const log = logMsgs(from);
+	check("P0 c715f35e boots on the v58 database: nothing to apply (same schema as a21b61c1)", log.some((l) => /migrations complete \(schema up to date\)/.test(l)) && !log.some((l) => /applying migration/.test(l)), log.filter((l) => /migration/.test(l)));
+	const inst = `${RUNTIME}/runner.mjs`;
+	const ok = await until(async () => existsSync(inst) && readFileSync(inst, "utf8").includes("Declará una sola espera por push"), 60_000);
+	check("P1 the installed runner is c715f35e's (sha256 = the source's; the new PROTOCOL sentences)", !!ok && sha256(inst) === sha256(`${TO2_SRC}/acp-runtime/runner.mjs`) && readFileSync(inst, "utf8").includes("cerralo y limpialo desde un turno que no corra en ese trabajo"), { inst: sha256(inst).slice(0, 12), src: sha256(`${TO2_SRC}/acp-runtime/runner.mjs`).slice(0, 12) });
+	// A resumed session: [st-protocolo] once, then not again.
+	const m1 = await msgDone((await send(X, "hola tras c715", { conv: S.C.c1 })).id, 90_000);
+	const after1 = sessionsOf(X);
+	const resumed = Object.keys(after1).filter((k) => before[k] && after1[k].prompts > before[k].prompts);
+	const upd1 = resumed.map((k) => after1[k].protocolUpdates - (before[k].protocolUpdates ?? 0));
+	const newProto = protoOf(X, S.C.c1);
+	check("P2 a resumed session (the same ACP session as before) gets [st-protocolo] once; its file records the new protocol hash", m1?.state === "done" && resumed.length === 1 && upd1[0] === 1 && !!newProto && newProto !== oldProto, { resumed: resumed.map((k) => k.slice(0, 8)), upd1, oldProto, newProto });
+	const m2 = await msgDone((await send(X, "hola otra vez", { conv: S.C.c1 })).id, 90_000);
+	const after2 = sessionsOf(X);
+	check("P3 …and not again on the next message", m2?.state === "done" && resumed.every((k) => after2[k].protocolUpdates === after1[k].protocolUpdates), resumed.map((k) => [after1[k].protocolUpdates, after2[k].protocolUpdates]));
+	// A new session: born with the new protocol (systemPrompt), no [st-protocolo] block.
+	const c9 = await newConv(`c9 ${P}`);
+	const b9 = sessionsOf(X);
+	const m3 = await msgDone((await send(X, "hola sesión nueva", { conv: c9 })).id, 90_000);
+	const a9 = sessionsOf(X);
+	const fresh = Object.keys(a9).filter((k) => !b9[k]);
+	check("P4 a new session is born with the new protocol (same hash, no update block)", m3?.state === "done" && fresh.length === 1 && (a9[fresh[0]].protocolUpdates ?? 0) === 0 && protoOf(X, c9) === newProto, { fresh: fresh.map((k) => k.slice(0, 8)), proto: protoOf(X, c9), newProto });
+	check("…a session not used since keeps the old hash until its next message (gets the update then)", oldOther === null || protoOf(X, S.C.c2) === oldOther, { oldOther, now: protoOf(X, S.C.c2) });
+	// The coordinar skill.
+	const r1 = runners(X).find((r) => r.slot === 1);
+	const skill = `${homeOf(r1.pid)}/.claude/skills/coordinar/SKILL.md`;
+	check("P5 slot 1 installed c715f35e's coordinar skill (sha256 = the source's)", existsSync(skill) && sha256(skill) === sha256(`${TO2_SRC}/acp-runtime/skills/coordinar/SKILL.md`) && sha256(skill) !== sha256(`${TO_SRC}/acp-runtime/skills/coordinar/SKILL.md`), skill);
+	const skillsAfter = await stSkills(X);
+	check("P6 st agents shows the new skills hash (= the runner's algorithm over c715f35e's package; changed from a21b61c1's)", skillsAfter === skillsHash(TO2_SRC) && skillsBefore === skillsHash(TO_SRC) && skillsAfter !== skillsBefore, { skillsBefore, skillsAfter, expectTo: skillsHash(TO_SRC), expectTo2: skillsHash(TO2_SRC) });
+	const inv = invariants(TO2_SRC);
+	check("P7 acp:invariants (c715f35e): no violation", inv.violations === 0, invSummary(inv));
+	save();
+};
+
 // ── main ──────────────────────────────────────────────────────────────────
 const only = process.argv.slice(2);
 try {
