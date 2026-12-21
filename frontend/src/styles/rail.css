@@ -7,7 +7,7 @@
 
 /* Wide: only the rail in the sidebar while the project's space is up. */
 @media (min-width: 769px) {
-  body.project-space-on:not(.ps-gone) #sidebar > :not(#project-rail) {
+  body.project-space-on:not(.ps-gone):not(.manager-on) #sidebar > :not(#project-rail) {
     display: none;
   }
 }

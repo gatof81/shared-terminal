@@ -124,6 +124,7 @@ import {
 	templatesLoaded,
 	templatesNow,
 } from "./messageTemplates.js";
+import { isManagerAgent, MANAGER_LABEL } from "./personalSpace.js";
 import { projectName } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { personBody } from "./sharedMedia.js";
@@ -492,6 +493,33 @@ export class AcpThread {
 	/** Pendientes (acpInbox.ts), from an Archive chat's open question («Responder en Pendientes»). */
 	onOpenInbox: (opener: HTMLElement) => void = () => {};
 
+	// ── The Manager's topics (Etapa 8B, ux-manager §2, §11.3) ────────────
+	/**
+	 * The one agent every message of this topic goes to: no «Para:», no `@`
+	 * menu, «Escribile al …» in the field. Null: a topic's recipients as
+	 * always. Set by the topic's page before `open`.
+	 */
+	fixedRecipient: { name: string; label: string } | null = null;
+	/** What an answer's body is drawn as (null: its Markdown). The Manager's marks its provenance. */
+	resultBody: ((m: AcpMessage) => HTMLElement) | null = null;
+	/** What an empty topic shows instead of the line about mentioning an agent. */
+	emptyContent: (() => HTMLElement | null) | null = null;
+
+	/**
+	 * A line over the field that says why an answer will wait (the Manager
+	 * stopped or without an account, ux-manager §8): the page fills it; the
+	 * field stays writable — the message waits in line.
+	 */
+	readonly composerNote = el("div", "acp-composer-note");
+
+	/** A suggestion into the field, not sent (ux-manager §8: «completan el campo»). */
+	fillDraft(text: string): void {
+		this.input.value = text;
+		this.input.setSelectionRange(text.length, text.length);
+		this.input.dispatchEvent(new Event("input", { bubbles: true }));
+		this.input.focus();
+	}
+
 	constructor() {
 		this.chipBox.addEventListener("scroll", () => this.paintChipsFade(), { passive: true });
 		// Laid out later than rendered (and on every width change): measure then.
@@ -555,7 +583,9 @@ export class AcpThread {
 		this.mentionStatus.setAttribute("role", "status");
 		this.mentionStatus.setAttribute("aria-live", "polite");
 		this.buildToRow();
+		this.composerNote.hidden = true;
 		this.composer.append(
+			this.composerNote,
 			this.toLine,
 			this.toRow,
 			this.tray.strip,
@@ -1542,7 +1572,9 @@ export class AcpThread {
 			this.moreBtn.disabled = false;
 			nodes.push(this.moreBtn);
 		}
-		if (this.messages.length === 0) {
+		const custom = this.messages.length === 0 ? (this.emptyContent?.() ?? null) : null;
+		if (custom) nodes.push(custom);
+		else if (this.messages.length === 0) {
 			this.emptyEl.textContent =
 				this.source?.kind === "archive"
 					? "Sin mensajes en este archivo."
@@ -2169,7 +2201,7 @@ export class AcpThread {
 		const said = el("div", "acp-bubble acp-out");
 		const head = el("div", "acp-msg-head");
 		const who = el("span", "acp-msg-who");
-		const to = ms.map((m) => `@${m.to_id}`).join(", ");
+		const to = ms.map((m) => who_(m.to_id)).join(", ");
 		who.append("Vos ");
 		if (isTeamPost(ms, this.sameSend(first).length)) {
 			const team = el("span", "acp-team-to", `→ Todo el equipo (${ms.length})`);
@@ -2198,10 +2230,10 @@ export class AcpThread {
 			const line = el("div", "acp-rs-all");
 			line.setAttribute("aria-label", "Respondieron todos");
 			for (const { m } of states) {
-				const mark = el(m.result_text ? "button" : "span", "acp-rs-check", `✓ @${m.to_id}`);
+				const mark = el(m.result_text ? "button" : "span", "acp-rs-check", `✓ ${who_(m.to_id)}`);
 				if (mark instanceof HTMLButtonElement) {
 					mark.type = "button";
-					mark.title = `Ir a la respuesta de @${m.to_id}`;
+					mark.title = `Ir a la respuesta de ${who_(m.to_id)}`;
 					mark.addEventListener("click", () => this.goToResult(m.id));
 				}
 				line.append(mark);
@@ -2237,9 +2269,9 @@ export class AcpThread {
 					state.append(" · ", use);
 				}
 			} else state.append(el("span", "acp-rs-dot"), label);
-			const name = el("span", "acp-rs-name", `@${m.to_id}`);
+			const name = el("span", "acp-rs-name", who_(m.to_id));
 			// The name may end in «…» (#907 M1): whole in its tooltip.
-			name.title = `@${m.to_id}`;
+			name.title = who_(m.to_id);
 			if (st.kind === "running" || st.kind === "waiting" || st.kind === "login") {
 				li.append(avatarOf(m.to_id), name, this.actsToggle(m, state, st.label));
 				ul.append(li);
@@ -2249,7 +2281,7 @@ export class AcpThread {
 			if (st.kind === "done" && m.result_text) {
 				const ver = el("button", "acp-link", "ver");
 				ver.type = "button";
-				ver.setAttribute("aria-label", `Ver la respuesta de @${m.to_id}`);
+				ver.setAttribute("aria-label", `Ver la respuesta de ${who_(m.to_id)}`);
 				ver.addEventListener("click", () => this.goToResult(m.id));
 				state.append(" · ", ver);
 			}
@@ -2595,7 +2627,7 @@ export class AcpThread {
 			...this.menuBtn([m], key, true),
 		);
 		const res = el("div", "acp-msg-result");
-		res.append(markdownBlock(m.result_text ?? ""));
+		res.append(this.resultBody ? this.resultBody(m) : markdownBlock(m.result_text ?? ""));
 		said.append(
 			head,
 			betweenAgents(m) ? this.agentFold(`r${m.id}`, res, m, m.result_text ?? "") : res,
@@ -2749,15 +2781,23 @@ export class AcpThread {
 					})),
 					{ id: "link", label: "Copiar enlace", sepBefore: !texts.length && cancel.length > 0 },
 					...(ctxOf ? [{ id: "context", label: `Contexto que recibió @${ctxOf.to_id}…` }] : []),
-					{
-						id: "save",
-						label: isSaved ? "Quitar de guardados" : "Guardar",
-						enabled: !this.saving.has(target.id),
-					},
+					// Not in the Manager's topics: there is no Guardados nor
+					// Conocimiento of its space to find them in (ux-manager §11.1).
+					...(this.fixedRecipient
+						? []
+						: [
+								{
+									id: "save",
+									label: isSaved ? "Quitar de guardados" : "Guardar",
+									enabled: !this.saving.has(target.id),
+								},
+							]),
 					// Knowledge (#527, ux-detalle §2): a message with text of a project's
 					// topic — the person's, an agent's answer, a consult (its answer when
 					// it has one). Never a Shared Terminal note.
-					...(knowledge ? [{ id: "knowledge", label: "Guardar como conocimiento…" }] : []),
+					...(knowledge && !this.fixedRecipient
+						? [{ id: "knowledge", label: "Guardar como conocimiento…" }]
+						: []),
 				]
 			: [];
 		const pending = !cancel.length
@@ -3524,8 +3564,9 @@ export class AcpThread {
 		this.syncSendBtn();
 		this.composer.classList.toggle("acp-composer-off", this.composerMode === "off");
 		const topic = this.source?.kind === "conversation";
-		this.toRow.hidden = !topic || this.composerMode === "off";
-		if (topic) this.renderChips();
+		this.toRow.hidden = !topic || this.composerMode === "off" || this.fixedRecipient !== null;
+		if (topic && !this.fixedRecipient) this.renderChips();
+		else if (topic) this.toNotes.hidden = true;
 		else this.toNotes.hidden = true;
 		if (!topic || !writable) {
 			this.closeMention();
@@ -3539,7 +3580,7 @@ export class AcpThread {
 		// combobox role, and never aria-expanded, which a textbox may not have.
 		if (topic && writable) this.input.setAttribute("aria-autocomplete", "list");
 		else this.input.removeAttribute("aria-autocomplete");
-		const picks = topic && writable && this.agents.size > 0;
+		const picks = topic && writable && this.agents.size > 0 && !this.fixedRecipient;
 		this.pickBtn.hidden = !picks;
 		// The surface's states (acp-chat.css): a refused send, locked.
 		this.surface.classList.toggle("is-error", Boolean(u?.error));
@@ -3706,7 +3747,9 @@ export class AcpThread {
 		const text =
 			this.composerMode === "disabled"
 				? "Cargando la conversación…"
-				: "Escribí un mensaje · @ para mencionar";
+				: this.fixedRecipient
+					? `Escribile al ${this.fixedRecipient.label}…`
+					: "Escribí un mensaje · @ para mencionar";
 		if (this.input.placeholder !== text) this.input.placeholder = text;
 	}
 
@@ -3738,6 +3781,8 @@ export class AcpThread {
 		unknown: string[];
 		error: string | null;
 	} {
+		if (this.fixedRecipient)
+			return { to: [this.fixedRecipient.name], team: false, unknown: [], error: null };
 		const names = [...this.agents.keys()];
 		// The chips, plus the agents named at the start of the text
 		// (typed without the menu) — never one named inside the instruction.
@@ -3998,7 +4043,11 @@ export class AcpThread {
 
 	/** The `@` menu follows the caret: open while an `@query` is being typed. */
 	private syncMention(): void {
-		if (this.source?.kind !== "conversation" || this.composerMode !== "on") {
+		if (
+			this.source?.kind !== "conversation" ||
+			this.composerMode !== "on" ||
+			this.fixedRecipient !== null
+		) {
 			this.closeMention();
 			return;
 		}
@@ -4582,14 +4631,21 @@ export class AcpThread {
 				this.sendStatus.textContent = "";
 				// Fixed words, never the server's code; sending the same text again
 				// keeps its client id, so whoever already got it does not get it twice.
-				giveBack(`No se envió a ${failed.join(", ")}.`, gone);
+				giveBack(
+					this.fixedRecipient
+						? `No se envió al ${this.fixedRecipient.label}.`
+						: `No se envió a ${failed.join(", ")}.`,
+					gone,
+				);
 			} else {
 				// Sent: its failure record (if this was its retry, or it was taken
 				// back into the field) is done; an unsent text not yet taken back stays offered.
 				const u = this.unsent.get(key);
 				if (u && (u.clientId === clientId || u.restored)) this.unsent.delete(key);
 				this.tray.release(files);
-				this.sendStatus.textContent = `Enviado a ${to.to.map((n) => `@${n}`).join(", ")}`;
+				this.sendStatus.textContent = this.fixedRecipient
+					? `Enviado al ${this.fixedRecipient.label}`
+					: `Enviado a ${to.to.map((n) => `@${n}`).join(", ")}`;
 			}
 		} finally {
 			this.sending--;
@@ -4748,6 +4804,11 @@ function forYouWho(...parts: HTMLElement[]): HTMLElement {
 	return who;
 }
 
+/** How an agent is named in a thread: «@name», and the Manager by what it is (ux-manager §7). */
+function who_(name: string): string {
+	return isManagerAgent(name) ? MANAGER_LABEL : `@${name}`;
+}
+
 function agentId(name: string): HTMLElement {
 	const id = el("span", "acp-msg-who acp-agent-id");
 	// The hook of an agent's menu in a topic (acpConversation.ts).
@@ -4755,7 +4816,7 @@ function agentId(name: string): HTMLElement {
 	// The initial is decorative: the @name beside it is what a reader says (#907 C2).
 	const face = el("span", "acp-avatar", name.slice(0, 1).toUpperCase());
 	face.setAttribute("aria-hidden", "true");
-	id.append(face, `@${name}`);
+	id.append(face, who_(name));
 	id.style.setProperty("--acp-hue", String(agentHue(name)));
 	return id;
 }

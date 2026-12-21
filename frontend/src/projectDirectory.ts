@@ -9,6 +9,7 @@
  */
 
 import type { ProjectSummary } from "./api.js";
+import { isPersonalSpace, MANAGER_LABEL } from "./personalSpace.js";
 
 // Keyed by projectId in a Map (ids are server strings: never `obj[id]`).
 let byId = new Map<string, ProjectSummary>();
@@ -45,7 +46,9 @@ export function projectsLoaded(): boolean {
 	return loaded;
 }
 
+/** The Manager's personal space is never in the list: it is named «Manager» (ux-manager §11.1). */
 export function projectName(projectId: string): string | null {
+	if (isPersonalSpace(projectId)) return MANAGER_LABEL;
 	return byId.get(projectId)?.name ?? null;
 }
 
@@ -91,7 +94,8 @@ export function projectsLoadFailed(): boolean {
  */
 export type ProjectState = "active" | "gone" | "loading" | "error";
 export function projectState(projectId: string): ProjectState {
-	if (byId.has(projectId)) return "active";
+	// The personal space lives as long as its Manager (the agents' read says so).
+	if (byId.has(projectId) || isPersonalSpace(projectId)) return "active";
 	if (loaded) return "gone";
 	return loadFailed ? "error" : "loading";
 }

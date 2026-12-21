@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
-import { CONV_IDS, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
+import { CONV_IDS, PROJECT_IDS, PROJECT_SESSION_IDS, SESSION_IDS } from "./mockBackend.js";
 
 /**
  * The terminal invariant (docs/design/ui-unificada.md §5.1): switching
@@ -176,6 +176,41 @@ test.describe("terminal invariant", () => {
 		// Back to the session.
 		await page.goBack();
 		if (!app.mobile) await page.goBack();
+		await page.waitForTimeout(400);
+
+		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);
+		expect(sock.closed, "the attach stayed open").toBe(false);
+		expect(sock.sent.length - framesBefore, "no frame of any kind (no resize)").toBe(0);
+		expect(await page.locator(".tab-pane.active .xterm-rows > div").count()).toBe(rowsBefore);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("the Manager ⇄ its conversations ⇄ the terminal: nothing touches the terminal", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableManager();
+		await app.login("alice");
+		await app.openSession("my-project");
+		await app.expectTerminalReady();
+		await page.waitForTimeout(400);
+		const sockets = backend.terminalSockets.length;
+		const sock = backend.terminalSockets[0]!;
+		const framesBefore = sock.sent.length;
+		const rowsBefore = await page.locator(".tab-pane.active .xterm-rows > div").count();
+
+		// Its page keeps the sidebar beside it (wide): a layout of its own, over the session.
+		await app.openSidebar();
+		await page.locator("#session-list a.manager-row").click();
+		await page.locator(".rail-convs a.rail-conv", { hasText: "Qué cambió" }).click();
+		await page.getByRole("button", { name: "Procedencia y fuentes ▾" }).click();
+		// A phone's stack: the list is the previous screen.
+		if (app.mobile) await page.locator(".ps-back").click();
+		await page.locator(".rail-convs a.rail-conv", { hasText: "Cómo prefiero" }).click();
+		await page.goBack();
+		// Back to the session by its row (the person's way out of the page).
+		await page.goto(`/#/sessions/${SESSION_IDS.running}`);
 		await page.waitForTimeout(400);
 
 		expect(backend.terminalSockets.length, "no new terminal socket").toBe(sockets);

@@ -56,6 +56,7 @@ import {
 import { renderSidebarObservables } from "./myGroups.js";
 import { openBootstrapLogModal } from "./newSession.js";
 import { openObserveModalFor } from "./observeModal.js";
+import { isManagerSession, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
 import { openPortsModalFor } from "./ports.js";
 import {
 	canCreateProject,
@@ -720,12 +721,18 @@ function renderGroupedSessions(): void {
 	// the agents without one: never hidden. Until the list has been read,
 	// "not in the list" says nothing — an agent with a project waits for it
 	// instead of showing under «Agentes sin proyecto» and jumping away.
+	// The Manager's session is in none of the lists: it has its own row
+	// (ux-manager §1; its session opens from its Ajustes).
 	const loose = sessions.filter((s) => {
+		if (isManagerSession(s.sessionId)) return false;
 		const pid = acpEntry(s.sessionId)?.projectId ?? "";
 		return pid === "" || (listed && !known.has(pid));
 	});
 	const agents = loose.filter((s) => acpEntry(s.sessionId) !== null);
 	const plain = loose.filter((s) => acpEntry(s.sessionId) === null);
+	// «Manager» first, above Resumen, on both formats (ux-manager §1) — only once it exists.
+	const mgr = managerRef();
+	if (mgr) sessionList.appendChild(buildManagerRow(mgr.spaceId));
 	sessionList.appendChild(overviewRow);
 	markOverviewRow();
 	sessionList.appendChild(
@@ -823,6 +830,41 @@ onAddressWrite(markOverviewRow);
 window.addEventListener("popstate", markOverviewRow);
 window.addEventListener("hashchange", markOverviewRow);
 
+/**
+ * «Manager» (Etapa 8B): a project row's shape at the sections' level, like
+ * «Resumen», over its personal space. Bold with something unseen, the dot
+ * while it works — never a number: what waits for the person is counted by
+ * Pendientes (ux-manager §1, STA-11). paintProjectRows paints it.
+ */
+function buildManagerRow(spaceId: string): HTMLElement {
+	const a = document.createElement("a");
+	a.className = "project-row overview-row manager-row";
+	a.dataset.projectId = spaceId;
+	a.dataset.role = "manager";
+	a.dataset.name = MANAGER_LABEL;
+	a.href = projectRouteHash({ projectId: spaceId });
+	if (currentProject() === spaceId) a.setAttribute("aria-current", "page");
+	const NS = "http://www.w3.org/2000/svg";
+	const icon = document.createElementNS(NS, "svg");
+	icon.setAttribute("viewBox", "0 0 16 16");
+	icon.setAttribute("aria-hidden", "true");
+	icon.classList.add("overview-row-icon");
+	// A speech bubble: the Manager is a conversation, not a project.
+	const path = document.createElementNS(NS, "path");
+	path.setAttribute("d", "M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z");
+	icon.append(path);
+	const label = document.createElement("span");
+	label.className = "project-row-name";
+	label.textContent = MANAGER_LABEL;
+	a.append(icon, label);
+	a.addEventListener("click", (e) => {
+		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		e.preventDefault();
+		navigateProject({ projectId: spaceId });
+	});
+	return a;
+}
+
 /** Proyectos' "+": a new project (projectsView.ts listens). */
 function newProjectButton(): HTMLElement {
 	const b = document.createElement("button");
@@ -885,7 +927,9 @@ function buildProjectRow(projectId: string, name: string): HTMLElement {
 function paintProjectRows(): void {
 	let waits = 0;
 	for (const a of sessionList.querySelectorAll<HTMLElement>("a.project-row[data-project-id]")) {
-		const sig = projectSignals(a.dataset.projectId!);
+		const pid = a.dataset.projectId!;
+		// The Manager's row never carries a number (ux-manager §1).
+		const sig = isPersonalSpace(pid) ? { ...projectSignals(pid), waits: 0 } : projectSignals(pid);
 		waits += sig.waits;
 		a.setAttribute("aria-label", `${a.dataset.name ?? ""}${paintProjectSignals(a, sig)}`);
 	}

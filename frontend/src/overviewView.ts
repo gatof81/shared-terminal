@@ -500,7 +500,8 @@ function orderedProjects(list: readonly AcpAgentInfo[]): string[] {
 }
 
 function paintAgents(): void {
-	const list = acpAgentsList();
+	// The Manager is no project's agent nor a loose one: it has its own row (ux-manager §11.1).
+	const list = acpAgentsList()?.filter((a) => a.profile !== "manager") ?? null;
 	if (!list || !projectsLoaded()) {
 		syncChildren(agentsBody, [
 			agentsFailed

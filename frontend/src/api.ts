@@ -2270,6 +2270,8 @@ export interface AcpAgentInfo {
 	claimPause?: { until: string } | null;
 	name: string;
 	sessionId: string;
+	/** Etapa 8B: `manager` is the person's Manager; its `projectId` is its personal space. */
+	profile?: "developer" | "manager";
 	runtime: string;
 	model: string | null;
 	/** What the agent's adapter reported after its runner last switched model (null: not reported yet). */
@@ -3874,6 +3876,17 @@ export const acpAnswer = (
 	body: { action: "accept" | "decline"; content?: Record<string, unknown> },
 ) =>
 	acpJson<AcpQuestion>(`/questions/${id}/answer`, { method: "POST", body: JSON.stringify(body) });
+/** `GET /api/acp/manager` (Etapa 8B, spec-8b-ajustes §9.3): the person's Manager. 404 `no-manager`. */
+export interface AcpManager {
+	name: string;
+	sessionId: string;
+	spaceId: string;
+	/** The projects it may read. */
+	projects: Array<{ projectId: string; name: string }>;
+	contextEpoch: number;
+	nativeMemory: boolean;
+}
+export const acpManager = () => acpJson<AcpManager>("/manager");
 export const acpLogin = (name: string, methodId: string) =>
 	acpJson<{ sessionId: string; tabId: string }>(`/agents/${encodeURIComponent(name)}/login`, {
 		method: "POST",

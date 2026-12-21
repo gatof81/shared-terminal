@@ -24,11 +24,21 @@ import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
+import { provenanceBlock } from "./managerProvenance.js";
+import {
+	composerNote,
+	firstUse,
+	managerProjects,
+	onManagerInfo,
+	readManagerInfo,
+} from "./managerTopic.js";
+import { isManagerAgent, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
 	agentState,
 	agentStopped,
 	dropConversation,
+	managerState,
 	mutedIcon,
 	onRailChange,
 	patchConversation,
@@ -148,7 +158,9 @@ thread.root.addEventListener("click", (e) => {
 	const t = e.target;
 	if (!(t instanceof Element)) return;
 	const who = t.closest<HTMLElement>(".acp-agent-id[data-agent]");
-	if (who?.dataset.agent) openAgentMenu(who.dataset.agent, who);
+	// The Manager has no Herramientas here: its session opens from its Ajustes.
+	if (who?.dataset.agent && !isManagerAgent(who.dataset.agent))
+		openAgentMenu(who.dataset.agent, who);
 });
 
 thread.titleOf = topicTitle;
@@ -216,6 +228,16 @@ export function topicPage(
 	pid = projectId;
 	cid = conversationId;
 	back.href = projectRouteHash({ projectId });
+	// The Manager's topics (Etapa 8B): one recipient and no «Para:», its
+	// answers with their provenance, a first use when empty.
+	const mgr = isPersonalSpace(projectId) ? managerRef() : null;
+	thread.fixedRecipient = mgr ? { name: mgr.name, label: MANAGER_LABEL } : null;
+	thread.resultBody = mgr ? (m) => provenanceBlock(m.result_text ?? "") : null;
+	thread.emptyContent = mgr ? firstUseEl : null;
+	const backLabel = mgr ? "Volver a las conversaciones" : "Volver al proyecto";
+	back.setAttribute("aria-label", backLabel);
+	back.title = backLabel;
+	if (mgr) void readManagerInfo();
 	if (messageId) {
 		// A link to a message (#147): opened once, then the address is the
 		// topic's (a reload does not jump again).
@@ -363,12 +385,18 @@ function paint(): void {
 	if (titleEl.textContent !== title) titleEl.textContent = title;
 	if (root.isConnected) setTitlePage(title);
 	titleEl.title = title;
+	const mgr = isPersonalSpace(pid);
+	paintManagerNote(mgr);
 	// "Proyecto · @a trabajando": who works here now, in the fixed words.
+	// The Manager's: «Manager · <its word>» (ux-manager §8, §11.6).
+	const word = mgr ? managerState() : null;
 	const here = railAgents()
 		.filter((a) => a.projectId === pid)
 		.filter((a) => agentState(a).label.startsWith("trabajando aquí"))
 		.map((a) => `@${a.name} trabajando`);
-	const sub = [projectName(pid) ?? "", ...here].filter(Boolean).join(" · ");
+	const sub = mgr
+		? [MANAGER_LABEL, word?.label ?? ""].filter(Boolean).join(" · ")
+		: [projectName(pid) ?? "", ...here].filter(Boolean).join(" · ");
 	if (subEl.textContent !== sub) subEl.textContent = sub;
 	paintGoal(pid, cid);
 	const isArchived = Boolean(c?.archivedAt);
@@ -393,7 +421,9 @@ function paint(): void {
 			: isArchived
 				? "Conversación archivada · solo lectura"
 				: state?.feed === "error"
-					? "No se pudo cargar la conversación."
+					? mgr
+						? "No se pudo leer la conversación. Lo que escribiste no se perdió."
+						: "No se pudo cargar la conversación."
 					: project === "error"
 						? "No se pudo leer la lista de proyectos; se vuelve a intentar sola."
 						: "";
@@ -442,6 +472,42 @@ function paintGoal(p: string, c: string): void {
 	goalPill.replaceChildren("◆ ", el("span", "ps-goal-name", g.title));
 	if (count) goalPill.append(el("span", "ps-goal-sep", " · "), el("span", "ps-goal-count", count));
 }
+
+/**
+ * The Manager's line over the field: rebuilt only when what it says changes
+ * (a rebuild would drop the focus from its button on every agents' read).
+ */
+let noteSaid = "";
+
+/** The first use, kept while what it says holds (a render must not drop its buttons' focus). */
+let firstUseKept: { key: string; el: HTMLElement } | null = null;
+function firstUseEl(): HTMLElement {
+	const key = JSON.stringify([cid, managerProjects()]);
+	if (firstUseKept?.key !== key)
+		firstUseKept = { key, el: firstUse((text) => thread.fillDraft(text)) };
+	return firstUseKept.el;
+}
+function paintManagerNote(on: boolean): void {
+	const a = on ? (railAgents().find((x) => isManagerAgent(x.name)) ?? null) : null;
+	const stopped = a ? agentStopped(a.name) : false;
+	const said = JSON.stringify([
+		a?.name,
+		a?.authRequired,
+		a?.loginMethods?.map((m) => m.id),
+		stopped,
+	]);
+	if (said === noteSaid) return;
+	noteSaid = said;
+	const note = composerNote(a, stopped, () => {
+		noteSaid = "";
+		paint();
+	});
+	thread.composerNote.replaceChildren(...(note ? [note] : []));
+	thread.composerNote.hidden = note === null;
+}
+onManagerInfo(() => {
+	if (root.isConnected && isPersonalSpace(pid)) thread.titlesChanged();
+});
 
 /**
  * Where the header row goes: on top of the topic (wide), or out of it — on
@@ -537,8 +603,9 @@ async function readTopic(c: AcpConversation): Promise<void> {
 	}
 }
 
-/** The project's agents, the ones working in this topic first. */
+/** The project's agents, the ones working in this topic first (none in the Manager's). */
 function teamForTools(): string[] {
+	if (isPersonalSpace(pid)) return [];
 	const team = railAgents().filter((a) => a.projectId === pid);
 	const here = (a: (typeof team)[number]) =>
 		a.runningIn?.some((r) => r.conversationId === cid) === true;
