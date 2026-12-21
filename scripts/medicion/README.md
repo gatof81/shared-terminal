@@ -21,6 +21,7 @@ de la copia.
 | Cada agente, en su sesión | `activaciones.mjs <ventanas…>` | Su token (`ST_URL`, `ST_TOKEN`, `ST_AGENT`, ya en el entorno) y sus transcripts | Turnos por ventana, tipo de activación y clase (acuse, solo lectura, mantenimiento, relevo, trabajo), con tokens y minutos |
 | Cualquier agente | `tareas.mjs` → `cont.cjs <tasks-full.json> --desde=<inicio>` | La API de tareas | Cada continuación entregada y su efecto: trabajo, solo bloqueó (falsa), sin efecto visible; revisiones hechas en 24 h |
 | Cualquier agente | `prs.sh <desde>` → `rondas.mjs <prs.json> [tasks-full.json]` | GitHub (`gh`) | Por PR: revisiones, hallazgos, rondas de corrección, hallazgos sin commit, rondas del bot, tarea y bugs hijos |
+| Cualquier agente | `gaps.cjs <desde> <hasta> msgs-*.json` | Los exportes de mensajes de cada agente (`GET /api/acp/messages` con su token): un agente solo ve los suyos | Por agente, horas en huecos de 30 min o más sin mensajes en ejecución, y cuáles duraron 2 h o más (E-5); mensajes de la persona por agente |
 
 ## Al cerrar una etapa
 
