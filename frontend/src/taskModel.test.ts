@@ -457,19 +457,19 @@ describe("what a card says", () => {
 			spent: true,
 		});
 		expect(budgetText({ used: 1, limit: null })).toBeNull();
-		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 2, archived: 0 })).toEqual({
-			text: "2 esperan tu aprobación",
+		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 0, archived: 0 }, 2)).toEqual({
+			text: "2 te esperan",
 			warn: true,
 		});
-		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 0, archived: 0 })).toEqual({
+		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 2, archived: 0 }, 0)).toEqual({
 			text: "9 abiertas · 1 bloqueada",
 			warn: false,
 		});
-		expect(summaryText({ open: 1, blocked: 0, awaitingOwner: 0, archived: 0 })).toEqual({
+		expect(summaryText({ open: 1, blocked: 0, awaitingOwner: 0, archived: 0 }, 0)).toEqual({
 			text: "1 abierta",
 			warn: false,
 		});
-		expect(summaryText({ open: 0, blocked: 0, awaitingOwner: 0, archived: 0 }).text).toBe(
+		expect(summaryText({ open: 0, blocked: 0, awaitingOwner: 0, archived: 0 }, 0).text).toBe(
 			"Sin tareas abiertas",
 		);
 	});

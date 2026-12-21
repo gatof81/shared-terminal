@@ -154,7 +154,7 @@ test.describe("Resumen", () => {
 		await expect(page.locator(".ov-name").first()).toHaveText("@arq");
 		await page.unroute(/\/api\/acp\/tasks\/summary/);
 		await tasks.getByRole("button", { name: "Reintentar" }).click();
-		await expect(tasks).toHaveText(/^Tareas: \d+ (abiertas?|esperan? tu aprobación)/);
+		await expect(tasks).toHaveText(/^Tareas: \d+ (abiertas?|te esperan?)/);
 	});
 
 	test("a deploy's claim pause: the head line says until when, in muted, no band (#526 §6.3)", async ({

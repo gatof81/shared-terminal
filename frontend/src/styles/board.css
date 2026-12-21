@@ -353,6 +353,16 @@
 .tb-wait-more {
   padding: 0;
 }
+/* The project's decisions with no task (I-15): a sentence, its link inline. */
+.tb-wait-out {
+  padding-top: 8px;
+  border-top: 1px solid var(--c-border-soft);
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.tb-wait-out[hidden] {
+  display: none;
+}
 /* A desktop board: one line per item — mark, title cut with «…», #id, who and
    why, the button (#236); the whole title is in the button's name and the
    detail. A phone keeps two lines: on one, the title would be lost. */

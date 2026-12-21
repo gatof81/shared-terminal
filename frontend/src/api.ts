@@ -2399,6 +2399,17 @@ export interface AcpConversation {
 }
 
 /** GET /api/acp/inbox: the global attention (§4b Inbox). */
+/** A budget in Pendientes (I-15); `warn` (80 %) arrives with I-14. */
+export interface AcpInboxBudget {
+	taskId: number;
+	projectId: string;
+	title: string;
+	scope: "goal" | "task";
+	state: "exhausted" | "warn";
+	used: number;
+	limit: number;
+}
+
 export interface AcpInbox {
 	/** The badge: questions + interrupted + tasks awaiting the person, from the real totals. */
 	count: number;
@@ -2408,10 +2419,13 @@ export interface AcpInbox {
 		interrupted: number;
 		results: number;
 		tasksAwaiting: number;
+		budgets: number;
 		automation?: number;
 	};
 	/** Per live project, its tasks in review with no reviewer (only the person approves them). */
 	tasksAwaiting?: Array<{ projectId: string; count: number }>;
+	/** Every spent cap of an open task of a live project: a root's (`goal`) or a task's own. */
+	budgets: AcpInboxBudget[];
 	action: {
 		questions: Array<AcpQuestion & { conversation_id: string | null; project_id: string | null }>;
 		interrupted: AcpMessage[];

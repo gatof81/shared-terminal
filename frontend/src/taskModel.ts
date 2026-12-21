@@ -744,16 +744,13 @@ export function budgetText(b: TaskBudget | null): { text: string; spent: boolean
 }
 
 /**
- * The rail's line under «Tablero» (#893 R-A §1): what waits for the person's
- * approval, in warn; else the open and blocked counts, muted.
+ * A project's line of tasks (#893 R-A §1): its decisions (`waits`, the
+ * same number as its pill — waitsModel, I-15), in warn; else the open and
+ * blocked counts, muted.
  */
-export function summaryText(s: AcpTaskSummary): { text: string; warn: boolean } {
-	// The Tablero's own words (STA-15 «espera tu aprobación»), not a second phrasing.
-	if (s.awaitingOwner > 0)
-		return {
-			text: `${s.awaitingOwner} ${s.awaitingOwner === 1 ? "espera" : "esperan"} tu aprobación`,
-			warn: true,
-		};
+export function summaryText(s: AcpTaskSummary, waits: number): { text: string; warn: boolean } {
+	if (waits > 0)
+		return { text: `${waits} ${waits === 1 ? "te espera" : "te esperan"}`, warn: true };
 	if (s.open === 0) return { text: "Sin tareas abiertas", warn: false };
 	const parts = [`${s.open} ${s.open === 1 ? "abierta" : "abiertas"}`];
 	if (s.blocked) parts.push(`${s.blocked} ${s.blocked === 1 ? "bloqueada" : "bloqueadas"}`);

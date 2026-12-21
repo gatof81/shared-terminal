@@ -56,6 +56,9 @@ export function startInbox(): void {
 			ev.type === "question" ||
 			ev.type === "conversation" ||
 			ev.type === "deleted" ||
+			// A task changed: one in review with no reviewer, or a budget spent or
+			// raised — decisions of the project's pill and the rail (I-15).
+			ev.type === "task" ||
 			// 5C: a project's read state changed (unreadable rows), or a held result
 			// / an expired deploy was born or reviewed — not every read of a wait.
 			ev.type === "automation" ||
