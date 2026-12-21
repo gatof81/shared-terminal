@@ -224,6 +224,10 @@ export function browserCreateSpec(
 			"--remote-debugging-address=127.0.0.1",
 			`--remote-debugging-port=${CDP_PORT}`,
 			"--user-data-dir=/tmp/profile",
+			// Chromium's crash handler needs a database directory; without a
+			// writable one it aborts the browser at start ("chrome_crashpad_handler:
+			// --database is required", seen on the Session Image runner).
+			"--crash-dumps-dir=/tmp/crashpad",
 			"--no-first-run",
 			"--no-default-browser-check",
 			"about:blank",
@@ -249,11 +253,11 @@ export function browserCreateSpec(
 			Mounts: [],
 			ReadonlyRootfs: true,
 			// Downloads land in the tmpfs (the client's /tmp/playwright-artifacts-*,
-			// or ~/Downloads); `st browser pull` brings them back. Docker's tmpfs
-			// default mode is 1777, so pwuser writes there.
+			// or ~/Downloads); `st browser pull` brings them back. The mode is
+			// explicit: pwuser must write both, whatever Docker's default is.
 			Tmpfs: {
-				"/tmp": "rw,nosuid,nodev,size=512m",
-				[BROWSER_HOME]: "rw,nosuid,nodev,size=256m",
+				"/tmp": "rw,nosuid,nodev,size=512m,mode=1777",
+				[BROWSER_HOME]: "rw,nosuid,nodev,size=256m,mode=1777",
 			},
 			ShmSize: SHM_BYTES,
 			Memory: BROWSER_MEMORY_BYTES,
