@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fake `st` for the lab: never talks to Shared Terminal. `secret run -- cmd…`
+# executes cmd, as the real one does (acp-runtime/bin/st, secretRun).
+echo "fake-st: $*"
+if [ "$1" = secret ] && [ "$2" = run ]; then shift 2; while [ "$1" != "--" ] && [ $# -gt 0 ]; do shift; done; shift; exec "$@"; fi
+[ "$1" = agents ] && printf '@arquitecto-a\n@dev-a\n@manager\n'
+exit 0
