@@ -10,7 +10,7 @@ Lo leído en el código del adaptador (sin ejecutar) está en el conocimiento k5
 - **La candidata es compatible con el runner actual sin cambiar una línea**: todo lo que el runner
   usa (initialize con `asyncTasks`, `session/new|resume|close`, `_meta.claudeCode.options.env`,
   `set_mode`, `set_config_option` de modelo y effort, `elicitation/create`, `async_task_*`,
-  compactación, `usage` y `_meta.quota`) responde igual. Probado por protocolo (23 escenarios × 2
+  compactación, `usage` y `_meta.quota`) responde igual. Probado por protocolo (24 escenarios × 2
   versiones) y con el runner y el backend reales (12 escenarios × 2 versiones).
 - **Reversibilidad (punto 4): sí, en los dos sentidos.** Una sesión abierta con 0.108.0 se continúa
   con 0.119.0 y vuelve a 0.108.0 (y al revés), dos idas y vueltas, conservando el contexto, también
@@ -103,12 +103,13 @@ cuenta, están en el archivo compartido #1163 de Shared Terminal (`a2-evidencia.
 | `asyncTasks` | `shell` → `completed` → `turn` autónomo → `completed` | Igual (mismos tipos y orden) | Ninguna | `async` [L]; R6 [L] |
 | Mensajes internos `[st-check]` | Prompt con la tarea de fondo abierta: responde, la tarea sigue, el mensaje termina al terminar ella | Igual | Ninguna | `stcheck` [L]; R6 [L] |
 | Mensaje en medio de un turno (0.117.0) | El 2.º `session/prompt` espera; el comando en curso termina; ambos `end_turn`; una sola respuesta (la del 2.º) | Igual | Ninguna: el cambio es de `_session/steering`, que el runner no usa | `midturn` [L]; k54 [C] |
+| Narración entre herramientas (0.119.0, #1885) y texto final que entrega el runner | La prosa entre herramientas ya llega como `agent_message_chunk` (0 caracteres de pensamiento); el runner entrega el último segmento: el cierre del turno | Igual con `claude-opus-5-5`, `claude-fable-5-2` y `claude-haiku-5-5` | Ninguna observada. No se pudo forzar un turno sin texto tras la última herramienta: los tres modelos cierran con texto aunque se les pida que no (solo Haiku con 0.108.0 terminó sin ningún texto: el runner entregaría vacío). Si pasara, en las dos versiones el runner entregaría la última frase de narración | `narration` [L] |
 | Cancelación (`session/cancel`) | `cancelled` en ~30 ms, mata el comando, la sesión sigue | Igual (~20 ms) | Ninguna. El runner hoy no cancela: interrumpir = reinicio (fila siguiente) | `cancel` [L] |
 | Interrupción: runner muerto a mitad de turno | `uncertain`, nunca se reenvía; informe de recuperación en la misma sesión | Igual | Ninguna | R9, `restart` [L] |
 | Preguntas a la persona | `elicitation/create` form (`question_0`, `question_0_custom`); respuesta entregada una vez y usada | Igual | Ninguna | `ask`, R7 [L] |
 | Variables e identidad por ejecución | `ST_*` por sesión vía `_meta…env`, también al reanudar; en un trabajo `ST_WORK` y `ST_PORT_BASE` | Igual | Ninguna | `life`, R3 [L] |
 | `st send`, `st task`, `st wait`, `st share`, `st know`, `st status` | Exit 0; `st send` sale del agente en su conversación; `st share` guarda el archivo del mensaje | Igual | Ninguna (`st` corre en el Bash de la sesión, no depende del adaptador) | R4 [L] |
-| `st keep` y procesos persistentes | Servidor de fondo declarado con `st keep`: el mensaje termina con «persistent (still running)», el servidor sigue, el slot queda retenido (`heldBy` = el trabajo) y otra conversación espera; al detenerlo, corre | Igual | Ninguna | R5 [L] |
+| `st keep` y procesos persistentes | Servidor de fondo declarado con `st keep`: el mensaje termina con «persistent (still running)», el servidor sigue, el slot queda retenido (`heldBy` = el trabajo) y otra conversación espera (~25 s con la sesión abierta y en reposo, el proceso sigue vivo); al detenerlo, corre | Igual (el cambio de 2.1.333 sobre comandos de fondo «once the host is gone» no lo afectó) | Ninguna | R5 [L] |
 | Selección de modelo | haiku/sonnet/opus/fable por id largo; id inexistente → -32602; el turno corre en el pedido; el runner lo informa | Igual (mismas filas de modelos) | Ninguna | `model`, p3, R8 [L] |
 | Razonamiento (effort) | `default…max` por modelo; inválido → -32602; «default» = medium (p4) | Igual | Ninguna | `model`, p4, R8 [L] |
 | Reporte de tokens (`usage`, `_meta.quota`) | Mismas claves; en el 1.er turno `model_usage` suma ~1,2 k tokens del título de la sesión | Mismas claves; `model_usage` = `token_count` (el título no se suma) | Las métricas de la Etapa 7 por `model_usage` verían ~1,2 k menos por sesión nueva | `usage`, R1 [L] |

@@ -1,7 +1,7 @@
 // A2 lab (#871): the same scenario against each adapter version, by protocol.
 //   VERSIONS=0.108.0,0.119.0 node compat.mjs <scenario…>
 // Scenarios: init life cross crossrich writer guardafter async midturn stcheck cancel ask model usage
-// settings settingsresume orphans orphanlife closekills mcpskill mcpuser restart nologin apierrors.
+// settings settingsresume orphans orphanlife closekills mcpskill mcpuser restart nologin apierrors narration.
 // `cross` and `crossrich` use the first two VERSIONS both ways.
 // Every line of results goes to $OUT/results.ndjson (see acp.mjs).
 import { execSync } from "node:child_process";
@@ -696,6 +696,51 @@ S.mcpuser = async (v) => {
 	await attempt(c.request("session/close", { sessionId: n.sessionId }));
 	await c.close();
 	rmSync(home, { recursive: true, force: true });
+};
+
+// Narration (0.119.0): prose between tool calls as agent_message_chunk. What the runner would
+// deliver (runner.mjs finalText: the last non-empty segment, a new segment at each tool_call),
+// per model, for a turn that ends right after its last tool and for one with a final answer.
+S.narration = async (v) => {
+	const models = (process.env.NARRATION_MODELS ?? "claude-opus-5-5,claude-fable-5-2,claude-haiku-5-5").split(",");
+	for (const model of models) {
+		const c = start(v, { tag: `narration-${v}-${model}`, env: { ANTHROPIC_MODEL: model } });
+		await init(c);
+		const n = await open(c, cwdFor(`narration-${v}`));
+		noteSession(n.sessionId);
+		await attempt(c.request("session/set_config_option", { sessionId: n.sessionId, configId: "model", value: model }));
+		const cases = {
+			noFinalText: "Ejecutá con Bash `ls /` y después `date -u`, contando brevemente entre uno y otro qué vas a hacer. Después del último comando terminá tu turno sin escribir nada más.",
+			finalAnswer: "Ejecutá con Bash `uname -s` y después `echo listo`, contando brevemente entre uno y otro qué vas a hacer. Al final respondé solo: FINAL=<salida de uname>",
+		};
+		const out = {};
+		for (const [k, text] of Object.entries(cases)) {
+			const t = c.t();
+			const r = await prompt(c, n.sessionId, text);
+			const ups = since(c, n.sessionId, t);
+			const segs = [""];
+			let thought = "";
+			for (const u of ups) {
+				const x = u.update;
+				if (x.sessionUpdate === "tool_call" || (x.sessionUpdate === "async_task_spawned" && x.taskType === "turn")) segs.push("");
+				if (x.sessionUpdate === "agent_message_chunk" && x.content?.type === "text") segs[segs.length - 1] += x.content.text;
+				if (x.sessionUpdate === "agent_thought_chunk") thought += x.content?.text ?? "";
+			}
+			const final = segs.filter((s) => s.trim()).at(-1)?.trim() ?? "";
+			out[k] = {
+				stop: r.stop ?? errOf(r),
+				tools: ups.filter((u) => u.update.sessionUpdate === "tool_call").length,
+				segments: segs.map((s) => s.trim().slice(0, 80)),
+				lastSegmentEmpty: !segs.at(-1).trim(),
+				runnerFinal: final.slice(0, 200),
+				thoughtChars: thought.length,
+				models: (r.quota?.model_usage ?? []).map((m) => m.model),
+			};
+		}
+		report("narration", v, { model, ...out });
+		await attempt(c.request("session/close", { sessionId: n.sessionId }));
+		await c.close();
+	}
 };
 
 const which = process.argv.slice(2);
