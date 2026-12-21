@@ -186,7 +186,7 @@ Flujo del owner desde 2026-11-23 (reemplaza al de R14 con firma). El operador es
 es el id del mensaje en el que el operador está trabajando **en ese momento**. Solo `preflight` y `deploy` aceptan
 `<msg>` (`STEP_EXCLUDABLE`: son los únicos pasos con gate de operaciones); con cualquier otro paso es `ERROR usage`
 sin consumir nada. Mientras el operador trabaja nadie le escribe: un mensaje nuevo para él es una operación abierta
-y el gate da BUSY.
+y el gate da BUSY. En el tablero hay una sola tarea de aprobación por release, que se reusa para cada pedido nuevo (skill `coordinar` → Operación).
 
 1. **Preparar** (el owner le pide el deploy al operador): el operador arma `rNN.conf`, corre `propose` y
    `preflight <id> <msg>`, y responde con un resumen corto — release, `compare`, commits, si trae migración, la
