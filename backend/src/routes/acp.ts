@@ -347,6 +347,7 @@ export function buildAcpRouter(
 		maxConcurrency: a.max_concurrency,
 		parallelConversations: a.parallel_conversations === 1,
 		projectId: a.project_id ?? null,
+		profile: a.profile,
 		runnerSeenAt: acp.runnerSeenAt(a.agent_id),
 		running: loads.get(a.name)?.running ?? [],
 		pending: loads.get(a.name)?.pending ?? 0,
@@ -400,13 +401,14 @@ export function buildAcpRouter(
 				return void res.json(rows.map((a) => agentView(a, loads, open, ready, pause)));
 			// An agent sees itself and its project's agents whole; of the rest only
 			// who they are and where (what `st agents` prints), never their queue,
-			// sessions or questions (#209).
+			// sessions or questions (#209). The Manager is nowhere (8B, E7c): its
+			// space is no project an agent may name.
 			const project = acp.current(c.agent).project_id;
 			res.json(
 				rows.map((a) =>
 					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
 						? agentView(a, loads, open, ready, pause)
-						: { name: a.name, projectId: a.project_id ?? null },
+						: { name: a.name, projectId: a.profile === "manager" ? null : (a.project_id ?? null) },
 				),
 			);
 		}),
@@ -455,6 +457,10 @@ export function buildAcpRouter(
 						"el campo context ya no existe: usá work (un trabajo creado con POST /api/acp/works)",
 				});
 			const owner = ownerOf(c);
+			// 8B: the Manager writes to nobody (ajustes §9.3, N2). Its answer to the
+			// person is the turn's result, which the runner delivers by another route.
+			if (c.kind === "agent" && c.agent.profile === "manager")
+				return void res.status(403).json({ error: "manager-no-send" });
 			// Attachments (#894): the person's own uploads; a message that carries
 			// some may have no text. An agent shares with `st share` and a reference.
 			const hasAttachments = attachments !== undefined && attachments !== null;
@@ -525,6 +531,11 @@ export function buildAcpRouter(
 					targets.push(a);
 				}
 			}
+			// …and only the person writes to the Manager (N5): an agent of a project
+			// could otherwise ask it about another project and read the answer, with
+			// or without a conversation (`recipient-other-project` needs one).
+			if (c.kind === "agent" && targets.some((a) => a.profile === "manager"))
+				return void res.status(403).json({ error: "manager-owner-only" });
 			const hasWork = work !== undefined && work !== null;
 			if (hasWork && targets.length > 1)
 				return void res.status(400).json({ error: "work-needs-one-recipient" });
@@ -1305,6 +1316,9 @@ export function buildAcpRouter(
 				return void res.status(400).json({ error: "model must be a model id" });
 			if (hasProject && projectId !== null && !(await acp.ownsProject(owner, projectId as string)))
 				return void res.status(404).json({ error: "project-not-found" });
+			// The Manager lives in its space for good (v59 trigger): say it, not a 500.
+			if (hasProject && (await acp.byName(owner, req.params.name))?.profile === "manager")
+				return void res.status(409).json({ error: "manager-project-fixed" });
 			let row = hasProject
 				? await acp.setProject(owner, req.params.name, projectId as string | null)
 				: null;
@@ -1804,6 +1818,18 @@ export function buildAcpRouter(
 	// only for that project's chains (403 `chain-outside-project`, #209): being
 	// in the project is not enough — an agent of another project could otherwise
 	// send it a direct request and have it run a command with the values.
+	//
+	// The Manager never reads secrets (8B, N1): refused by its profile before
+	// anything else, so this holds even if its space someday passed the
+	// project check below (that check, and a space that admits no secrets, are
+	// the other two locks). `managerSecrets` runs first in both routes.
+	const managerSecrets = (res: Response): boolean => {
+		const c = caller(res);
+		if (c.kind !== "agent" || c.agent.profile !== "manager") return false;
+		res.setHeader("Cache-Control", "no-store");
+		res.status(404).json({ error: "no-project" });
+		return true;
+	};
 	const agentSecrets = async (res: Response) => {
 		const c = caller(res);
 		if (c.kind !== "agent") {
@@ -1835,6 +1861,7 @@ export function buildAcpRouter(
 	router.get(
 		"/secrets",
 		wrap(async (_req, res) => {
+			if (managerSecrets(res)) return;
 			const a = await agentSecrets(res);
 			if (!a) return;
 			res.json(
@@ -1849,6 +1876,7 @@ export function buildAcpRouter(
 	router.get(
 		"/secrets/values",
 		wrap(async (req, res) => {
+			if (managerSecrets(res)) return;
 			let only: string[] | null = null;
 			if (req.query.only !== undefined) {
 				try {

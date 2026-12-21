@@ -185,6 +185,8 @@ export interface AgentRow {
 	max_concurrency: number;
 	/** 1 = conversations may run at once in the main checkout (v31); 0 = one at a time there. */
 	parallel_conversations: number;
+	/** `developer`, or `manager`: the person's Manager, in their personal space (v59, 8B). */
+	profile: string;
 }
 
 export type MessageState = "pending" | "running" | "done" | "failed" | "uncertain";
@@ -713,6 +715,8 @@ export class AcpAgents {
 			effort?: string | null;
 			runtime?: string;
 			projectId?: string | null;
+			/** The Manager (8B): born in its owner's personal space, created here if missing. */
+			profile?: "manager";
 		} = {},
 	): Promise<AgentRow> {
 		// Messages are addressed by name and outlive a hard-deleted agent: what
@@ -721,9 +725,12 @@ export class AcpAgents {
 		// fails when one does). The hard delete itself closes them (onPurged);
 		// this catches a delete whose close failed.
 		await this.failInbox(ownerUserId, name, { onlyIfUnheld: true });
+		const manager = opts.profile === "manager";
+		const projectId = manager ? await this.personalSpace(ownerUserId) : (opts.projectId ?? null);
 		const row = (
 			await dbQuery<AgentRow>(
-				"INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, model, project_id, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+				// `profile` named only for the Manager: an ordinary agent takes the column's default.
+				`INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, model, project_id, effort${manager ? ", profile" : ""}) VALUES (?, ?, ?, ?, ?, ?, ?, ?${manager ? ", 'manager'" : ""}) RETURNING *`,
 				[
 					randomUUID(),
 					sessionId,
@@ -731,7 +738,7 @@ export class AcpAgents {
 					name,
 					opts.runtime ?? this.config.defaultRuntime,
 					opts.model ?? this.config.defaultModel,
-					opts.projectId ?? null,
+					projectId,
 					opts.effort ?? null,
 				],
 			)
@@ -739,6 +746,35 @@ export class AcpAgents {
 		this.byId.set(row.agent_id, row);
 		this.publish(ownerUserId, { type: "agents" });
 		return row;
+	}
+
+	/**
+	 * The owner's personal space (8B, AD §2.2), created on first call. Its
+	 * `client_request_id` is not a UUID, so no `POST /projects` replay can ever
+	 * read it back as a project; one per owner by v59's partial unique index, so
+	 * two calls at once leave one row. Named «Manager»: the label that search
+	 * and push read from `projects.name` where it would otherwise say a project.
+	 */
+	private async personalSpace(ownerUserId: string): Promise<string> {
+		await dbQuery(
+			`INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, kind)
+			 VALUES (?, ?, 'Manager', 'personal', 'personal', 'personal') ON CONFLICT DO NOTHING`,
+			[randomUUID(), ownerUserId],
+		);
+		const r = await dbQuery<{ project_id: string }>(
+			"SELECT project_id FROM projects WHERE owner_user_id = ? AND kind = 'personal'",
+			[ownerUserId],
+		);
+		return r.results[0].project_id;
+	}
+
+	/** The owner's Manager, if they created one (at most one: v59's unique index). */
+	async managerOf(ownerUserId: string): Promise<AgentRow | null> {
+		const r = await dbQuery<AgentRow>(
+			"SELECT * FROM acp_agents WHERE owner_user_id = ? AND profile = 'manager'",
+			[ownerUserId],
+		);
+		return r.results[0] ?? null;
 	}
 
 	/** Adapter bundles installed in the runtime dir (one dir each, with an `agent` entry). */

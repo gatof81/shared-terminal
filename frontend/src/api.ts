@@ -2295,6 +2295,8 @@ export interface AcpAgentInfo {
 		at?: string;
 	} | null;
 	projectId?: string | null;
+	/** Etapa 8B: `manager` for the person's Manager, whose projectId is the personal space. */
+	profile?: "developer" | "manager";
 	runnerSeenAt: string | null;
 	/** Messages being worked on, oldest first (an agent with slots runs several at once). */
 	running?: number[];
