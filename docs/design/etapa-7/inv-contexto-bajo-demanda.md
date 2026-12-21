@@ -15,8 +15,10 @@ de ningún agente real.
   agentes.
 - **Documentación vigente de Claude Code** (code.claude.com, leída por context7), contrastada con el
   binario instalado: cada clave que se cita aparece en él.
-- **Sonda nueva** `experiments/e7-context/p6-bajo-demanda.mjs`. Corrió con **Opus 5.5**, el modelo
-  real, sobre una copia de laboratorio del `CLAUDE.md`, el `DESIGN.md` y `.claude/skills` del repo,
+- **Sonda nueva** `experiments/e7-context/p6-bajo-demanda.mjs`. Corrió con **Opus 5.5**, el modelo de
+  `@developer`, `@designer` y `@qa`; `@architect` corre con Fable 5.2, así que para él la
+  disponibilidad medida acá no vale sin repetirla (`acp_agents.model`, `GET /api/acp/agents`). La
+  sonda corrió sobre una copia de laboratorio del `CLAUDE.md`, el `DESIGN.md` y `.claude/skills` del repo,
   con el PROTOCOL real y los ajustes pasados por `_meta.claudeCode.options.settings`. Fueron 41
   sesiones nuevas, todas descartables.
 - **Uso real** de cada agente: `experiments/e7-context/capability-usage.py`, que cada uno corrió sobre
@@ -212,27 +214,67 @@ celda; cuenta cuántas invocaron la skill con la herramienta `Skill` **[M]**:
 
 1. **`name-only` pierde disponibilidad:** con solo el nombre, el modelo no reconoce cuándo aplica una
    skill (0/2 frente a 2/2). No cumple el pedido de la persona de no perder capacidades útiles.
-2. **Recortar la descripción a 250 caracteres la conserva** (2/2 y 2/2) y ahorra ≈ 4,7 k de la lista
-   (los otros 5 k son del `deny`). Las descripciones ponen primero el caso de uso, que es lo que el
-   modelo necesita para elegir; los 1 536 caracteres actuales repiten disparadores.
+2. **Con el corte a 250 no se observó pérdida en 2 skills × 2 repeticiones** (`mobile-native` y
+   `engineering:deploy-checklist`, 2/2 cada una). Ahorra ≈ 4,7 k de la lista; los otros 5 k son del
+   `deny`. La muestra es chica y poco sensible (`animate` da 0/2 incluso sin corte), así que no
+   alcanza para decir que ninguna skill se pierde. Para eso está la tabla de §4.1.
+   `mobile-native` tiene su «cuándo» fuera de los 250 y aun así se usó: el «qué» del principio
+   alcanzó en esa skill.
 3. **Apagar un plugin o un conector elimina la capacidad.** Corresponde solo para lo que el agente no
    usa nunca (0 llamadas), no para lo especializado.
 
+### 4.1 Qué pierde cada descripción con el corte
+
+Es una comprobación determinista, sin el modelo: `experiments/e7-context/trigger-cut.py` sobre la
+lista medida (53 skills de `@developer`). Busca el texto de disparo («Use when…», «Usala…»,
+«Triggers…»); si existe, informa si su oración termina antes del corte (**entero**), empieza antes y
+termina después (**cortado**) o empieza después (**fuera**). Si no hay disparo, la descripción
+misma es lo que el modelo compara **[M]**.
+
+| Corte | Entero | Cortado | Fuera | Sin disparo | Sin disparo, recortada | Lista (caracteres, ≈) |
+|---|---|---|---|---|---|---|
+| 250 | 19 | 17 | **4** | 6 | 7 | 13 834 |
+| 350 | 30 | 7 | 3 | 8 | 5 | 17 206 |
+| 500 | 36 | 3 | 1 | 9 | 4 | 20 659 |
+
+**Las de §3 con uso, y las del proyecto** (corte 250):
+
+| Skill | Clase | Largo | Disparo en | Con 250 | Qué queda dentro de los 250 |
+|---|---|---|---|---|---|
+| `coordinar` | Frecuente (ST) | 468 | 366 | **fuera** | «Cómo coordinar un pedido de la persona en Shared Terminal — decidir si se hace directo…». Además, el PROTOCOL la nombra («Para coordinar, usá la skill coordinar») |
+| `shared-terminal-design` | Frecuente (proyecto) | 334 | 208 | cortado | «…al crear, cambiar, revisar o validar cualquier UI del frontend… Usala antes de tocar frontend/src/styles…». Además, el `CLAUDE.md` del repo la nombra |
+| `mobile-native` | Especializada (3 agentes) | 738 | 453 | **fuera** | «Make a web app feel native on a phone — … the 100vh bug, inputs that zoom…». Se usó 2/2 con el corte (§4) |
+| `delegate-task` | Especializada (architect) | 421 | 0 | entero | — |
+| `claude-api` | Especializada (architect, del CLI) | 1 157 | 151 | cortado | El disparo empieza a los 151 caracteres |
+| `anthropic-skills:docs` | Especializada (architect, de la cuenta) | 1 004 | — | sin disparo (recortada) | «docs (editable docs people share…» |
+| `engineering:deploy-checklist` | Plugin (laboratorio) | 244 | 39 | entero | Se usó 2/2 con el corte |
+| `animate` | Sin uso | 472 | 264 | **fuera** | «Build an animation from scratch…» (0/2 también sin corte) |
+| `anthropic-skills:pptx` | Sin uso | 960 | 548 | **fuera** | — |
+| Las 6 de `@designer` y `review-animations` de `@qa` | Especializadas | — | — | **[S]** | Pedido a esos agentes: `trigger-cut.py --skills` en su contenedor |
+
+**Qué dice la tabla:**
+
+- A las 4 que quedan **fuera**, el corte les quita la frase de disparo. Las dos que importan
+  (`coordinar` y `mobile-native`) se sostienen por otra vía:
+  - `coordinar` la nombra el PROTOCOL;
+  - `mobile-native` se activó solo con el «qué» (2/2).
+- Las otras 2 no tienen uso.
+- Las 17 **cortadas** conservan el comienzo del disparo, no su lista completa de casos.
+
 ## 5. Propuestas
 
-Todas son de **configuración**: ajustes de Claude Code, ningún código. Necesitan el GO de la persona
-y esperar al fin del piloto.
+Todas son de **configuración**: ajustes de Claude Code, ningún código. Necesitan el GO de la persona.
 
 ### P1 — Descripciones cortas para toda la lista (`skillListingMaxDescChars`)
 
 | | |
 |---|---|
 | Problema | La lista de skills son 9,5 k tokens, el 23 % del contexto inicial [M, 7A·3] |
-| Evidencia y confianza | `corto`: lista de 27 936 a 14 010 B; disponibilidad 4/4 frente a 3/4 de `hoy` [M, n = 2 por tarea: confianza media] |
+| Evidencia y confianza | `corto`: lista de 27 936 a 14 010 B; no se observó pérdida en 2 skills × 2 repeticiones [M, confianza baja-media]. Con el corte a 250, 4 de 53 descripciones pierden su disparo y 17 lo pierden en parte (§4.1) [M] |
 | Impacto | ≈ −4,7 k tokens por sesión, en cada llamada al modelo [E: 9,7 k − 5 k del deny] |
 | Solución | `"skillListingMaxDescChars": 250` en el `~/.claude/settings.json` de cada agente. Se puede poner también en el `.claude/settings.json` del proyecto, pero entonces afecta a la terminal del owner |
 | Alternativas | `name-only` (pierde disponibilidad, §4); borrar skills (descartado por la persona); reescribir cada descripción (no se puede con las de la cuenta ni las del CLI) |
-| Complejidad y riesgo | Una línea. Riesgo: una skill cuya descripción dice el «cuándo» después del carácter 250. Mitigación: revisar las propias, que sí se pueden editar |
+| Complejidad y riesgo | Una línea, más reescribir dos descripciones que son del repo. Riesgo: las 4 «fuera» de §4.1; dos no tienen uso y las otras dos se sostienen por otra vía. Mitigación: poner el «cuándo» al principio de `coordinar` (`acp-runtime/skills`) y de `shared-terminal-design` (`.claude/skills`), que son del repo. Para las de terceros, si una «fuera» empieza a usarse, `skillListingMaxDescChars` es global: o se sube a 350 (3 fuera, ≈ +3,4 k caracteres) o se acepta. Antes de aplicarlo en un agente, correr `trigger-cut.py --skills` sobre las suyas |
 | Dependencias | Ninguna; ya está en 2.1.326 |
 | Métrica de éxito | Lista ≤ 14 k B en el transcript y el mismo uso de skills por agente en `capability-usage.py` |
 | Qué toca | Configuración |
@@ -312,5 +354,5 @@ Medición para repetir en cualquier proyecto:
 | Disponibilidad con más repeticiones y con Fable (`@architect`) | p6 con n ≥ 5 y `claude-fable-5-2` |
 | Reglas con `paths:` y subagentes con MCP propio | Una sonda cada una (P4, P5) |
 | Tiempo hasta la primera salida como métrica | n ≥ 10 por configuración |
-| Qué descripciones propias pierden su «cuándo» con 250 caracteres | Revisar las 11 skills propias y la del proyecto |
-| Aplicarlo a un agente real | GO de la persona después del piloto, primero en un solo agente, comparando `capability-usage.py` una semana antes y otra después |
+| Corte de las skills de `@designer` y `@qa` | `trigger-cut.py --skills 250` en cada contenedor (pedido) |
+| Aplicarlo a un agente real | GO de la persona, primero en un solo agente, comparando `capability-usage.py` una semana antes y otra después |
