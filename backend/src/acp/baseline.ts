@@ -312,16 +312,19 @@ export function computeBaseline(db: DatabaseSync, opts: BaselineOptions = {}): B
 	const byId = new Map(msgs.map((m) => [m.id, m]));
 
 	// ── Consistency: the budget counters against the rows they count ──
-	// trg_task_request_counted counts at INSERT, cancelled or not, an agent's
-	// request and (v47) a wait's result delivered from `system` (`wait_id`).
-	// A mismatch means rows were removed (a deleted topic) or the counter
+	// trg_task_request_counted counts at INSERT an agent's request and (v47) a
+	// wait's result delivered from `system` (`wait_id`); since v58 one
+	// cancelled with no attempt gives it back (#1094), so it is not a row the
+	// counters hold. A mismatch means rows were removed (a deleted topic), a
+	// request was cancelled unrun before v58 (no refund then) or the counter
 	// drifted: the count is then the counter's, not the rows'.
 	const reqRows = new Map<number, number>();
 	for (const m of msgs)
 		if (
 			m.task_id !== null &&
 			m.kind === "request" &&
-			((m.from_id !== "owner" && m.from_id !== "system") || m.wait_id !== null)
+			((m.from_id !== "owner" && m.from_id !== "system") || m.wait_id !== null) &&
+			!(m.cancelled_at !== null && m.attempts === 0)
 		)
 			reqRows.set(m.task_id, (reqRows.get(m.task_id) ?? 0) + 1);
 	let reqMismatch = 0;

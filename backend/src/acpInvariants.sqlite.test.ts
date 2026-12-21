@@ -313,6 +313,18 @@ describe("ACP invariants", () => {
 			wait_id: 1,
 			finished_at: ago(5),
 		});
+		// v58 (#1094): a request cancelled before any attempt gave its budget
+		// back in the cancel; it is no longer a row the counters hold.
+		const refunded = id(null, "todo", null, 0, 0, ago(10));
+		const cancelled = msg({ to_id: "ana", from_id: "beto", state: "pending", task_id: refunded });
+		t.db
+			.prepare(
+				"UPDATE agent_messages SET state = 'failed', cancelled_at = datetime('now'), finished_at = datetime('now') WHERE id = ?",
+			)
+			.run(cancelled);
+		expect(
+			t.db.prepare("SELECT requests_used, budget_used FROM tasks WHERE id = ?").get(refunded),
+		).toEqual({ requests_used: 0, budget_used: 0 });
 		const r = run();
 		expect(codes(r)).toEqual([
 			"blocked:task-blocked-deps-done:1",
