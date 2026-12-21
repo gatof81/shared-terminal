@@ -35,7 +35,7 @@ run() { "$LC" --conf "$T/conf" --public-keys "$T/public" "$@"; }
 # ── clean tree ──
 out=$(run tree "$T/kit"); rc=$?
 expect_eq "a clean tree is rc 0" "$rc" 0
-expect_true "the OK line counts values, keys and confs, and skips the public key" '[[ "$out" == "LEAK-CHECK OK values=10 keys=7 public-keys-skipped=1 confs=2 tree" ]]'
+expect_true "the OK line counts values, keys and confs, and skips the public key" '[[ "$out" == "LEAK-CHECK OK values=10 keys=7 public-keys-skipped=1 confs=2 other-files-not-read=0 tree" ]]'
 
 # ── each value form is found, by key, without the value ──
 printf 'url=https://nas-alpha.example.net/x\n' >"$T/kit/bin/02"
@@ -80,9 +80,64 @@ expect_eq "a diff with a value is rc 1" "$rc" 1
 expect_true "reported by diff line" '[[ "$out" == *"LEAK LOG_ROOT (diff):5"* ]]'
 printf -- '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n' >"$T/ok.diff"
 sha=$(sha256sum "$T/ok.diff" | cut -d' ' -f1)
-expect_eq "a clean diff prints its sha256 (what the PR checks)" "$(run diff "$T/ok.diff")" "LEAK-CHECK OK values=10 keys=7 public-keys-skipped=1 confs=2 diff sha256=$sha"
+expect_eq "a clean diff prints its sha256 (what the PR checks)" "$(run diff "$T/ok.diff")" "LEAK-CHECK OK values=10 keys=7 public-keys-skipped=1 confs=2 other-files-not-read=0 diff sha256=$sha"
 : >"$T/empty.diff"
 run diff "$T/empty.diff" >/dev/null; expect_eq "an empty diff is rc 2 (nothing checked)" "$?" 2
+
+# ── #1095: the four false OKs ──
+# (1) a binary file in a diff: git shows one line, the commit carries the bytes.
+printf -- 'diff --git a/x.bin b/x.bin\nBinary files /dev/null and b/x.bin differ\n' >"$T/bin.diff"
+out=$(run diff "$T/bin.diff"); rc=$?
+expect_eq "a diff with a binary file it does not show is rc 2" "$rc" 2
+expect_true "and it says to use --text" '[[ "$out" == *"git diff --text"* ]]'
+printf -- 'diff --git a/x.bin b/x.bin\nGIT binary patch\nliteral 4\n' >"$T/bin2.diff"
+run diff "$T/bin2.diff" >/dev/null; expect_eq "a binary patch is rc 2 too" "$?" 2
+if command -v git >/dev/null; then
+	G="$T/repo"; mkdir "$G"; git -C "$G" init -q
+	printf 'a\0b opsuser7\n' >"$G/x.bin"; git -C "$G" add x.bin
+	out=$(git -C "$G" diff --cached --text | run diff -); rc=$?
+	expect_eq "the documented hook (git diff --cached --text) finds a value in a binary" "$rc" 1
+	expect_true "reported by key" '[[ "$out" == *"LEAK BACKUP_USER (diff):"* ]]'
+	git -C "$G" diff --cached | run diff - >/dev/null; rc=$?
+	expect_eq "without --text the same staged binary is rc 2, never OK" "$rc" 2
+else
+	bad "git missing: the hook case could not run"
+fi
+# (2) a value the shell would expand is not the text that could leak: stop, never search it literally.
+mkdir "$T/conf3"
+for line in 'BACKUP_DIR="$ROOT_DIR/backups"' 'BACKUP_DIR=${ROOT_DIR}/b' 'X=`hostname`' 'L=(a "$HOME/x")'; do
+	printf 'ROOT_DIR=/srv/zz\n%s\n' "$line" >"$T/conf3/host.conf"
+	out=$("$LC" --conf "$T/conf3" --public-keys "$T/public" tree "$T/kit"); rc=$?
+	expect_eq "[$line] is rc 2" "$rc" 2
+	expect_true "[$line] names line 2" '[[ "$out" == *"unparsable line 2 in host.conf"* ]]'
+done
+printf 'ROOT_DIR=/srv/zz\nPATTERN='"'"'$literal'"'"'\n' >"$T/conf3/host.conf"
+expect_true "a single-quoted \$ is literal in shell, and accepted" '"$LC" --conf "$T/conf3" --public-keys "$T/public" tree "$T/kit" >/dev/null'
+# (3) a file it cannot read stops the check (as root this needs another failure; skip it then).
+if [ "$(id -u)" != 0 ]; then
+	printf 'opsuser7\n' >"$T/kit/unreadable"; chmod 000 "$T/kit/unreadable"
+	out=$(run tree "$T/kit" 2>/dev/null); rc=$?
+	expect_eq "an unreadable file is rc 2, never a clean file" "$rc" 2
+	expect_true "it is named" '[[ "$out" == *"cannot read [unreadable]"* ]]'
+	chmod 600 "$T/kit/unreadable"; rm "$T/kit/unreadable"
+fi
+# (4) host names are case-insensitive; long values are matched ignoring case, short ones exactly.
+printf 'see NAS-Alpha.Example.NET\n' >"$T/kit/case"
+expect_true "a host name in another case is found" '[[ "$(run tree "$T/kit")" == *"LEAK HOST_NAME case:1"* ]]'
+printf 'XY\n' >"$T/kit/case"
+expect_true "a short value in another case is not (exact, to keep the noise down)" 'run tree "$T/kit" >/dev/null'
+rm "$T/kit/case"
+
+# ── symlinks: the target path counts as a name ──
+ln -s /srv/zz-logs/x "$T/kit/logs"
+out=$(run tree "$T/kit")
+expect_true "a symlink whose target holds a value is found" '[[ "$out" == *"LEAK LOG_ROOT (file names):"* ]]'
+rm "$T/kit/logs"
+
+# ── the summary says what the conf dir had besides *.conf ──
+printf 'r1\nr2\n' >"$T/conf/KEEP_ROLLBACK_TAGS"
+expect_true "other files in the conf dir are counted as not read" '[[ "$(run tree "$T/kit")" == *"other-files-not-read=1 tree"* ]]'
+rm "$T/conf/KEEP_ROLLBACK_TAGS"
 
 # ── fail closed ──
 run tree "$T/nope" >/dev/null; expect_eq "a missing tree is rc 2" "$?" 2

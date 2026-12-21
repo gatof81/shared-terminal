@@ -126,8 +126,9 @@ kit_tree_clean() {
 		return 2
 	}
 	# host.conf, rNN.conf, their editor/backup copies (host.conf.bak, r13.conf~), an .env, the
-	# rollback-tag list; *.example is the versioned template and the only exception.
-	bad=$(cd "$1/$2" && find . -name .git -prune -o -type f \( -name '*.conf' -o -name '*.conf.*' -o -name '*.conf~' -o -name '.env*' -o -name KEEP_ROLLBACK_TAGS \) ! -name '*.example' -print | sed 's|^\./||' | LC_ALL=C sort)
+	# rollback-tag list; *.example is the versioned template and the only exception. Not only regular
+	# files: a symlink named host.conf pointing at the real one would publish its target path.
+	bad=$(cd "$1/$2" && find . -name .git -prune -o ! -type d \( -name '*.conf' -o -name '*.conf.*' -o -name '*.conf~' -o -name '.env*' -o -name KEEP_ROLLBACK_TAGS \) ! -name '*.example' -print | sed 's|^\./||' | LC_ALL=C sort)
 	if [ -z "$st" ] && [ -z "$bad" ]; then return 0; fi
 	[ -n "$st" ] && printf '%s\n' "$st" | sed 's/^/  not clean: /'
 	[ -n "$bad" ] && printf '%s\n' "$bad" | sed 's/^/  host configuration by name: /'

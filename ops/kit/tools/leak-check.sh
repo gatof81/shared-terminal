@@ -8,8 +8,10 @@
 # BEFORE a commit is created or a diff is published:
 #   (a) as the pre-commit hook of the operator's working clone (.git/hooks/pre-commit):
 #         #!/bin/sh
-#         git diff --cached | ops/kit/tools/leak-check.sh --conf <config-dir> diff - &&
+#         git diff --cached --text | ops/kit/tools/leak-check.sh --conf <config-dir> diff - &&
 #           ops/kit/tools/shape-check.sh ops/kit
+#       --text matters: without it a binary file is only "Binary files … differ" and its bytes,
+#       which the commit does carry, would never be searched (diff mode refuses such a diff).
 #   (b) on a diff about to be published:  leak-check.sh --conf <config-dir> diff change.diff
 #   (c) in 01-preflight, on the installed kit:  leak-check.sh --conf <config-dir> tree <kit>
 #
@@ -65,9 +67,13 @@ done <"$public_keys"
 # ── Values from the confs ────────────────────────────────────────────────────
 
 conf_files=()
+not_read=0
 for c in "${confs[@]}"; do
 	if [ -d "$c" ]; then
 		while IFS= read -r -d '' f; do conf_files+=("$f"); done < <(find "$c" -type f -name '*.conf' -print0 | LC_ALL=C sort -z)
+		# Said in the summary, so whoever reads the OK line knows what it covered (a rollback-tag list
+		# or a token file there gives no values).
+		not_read=$((not_read + $(find "$c" -name .git -prune -o ! -type d ! -name '*.conf' -print | wc -l)))
 	elif [ -r "$c" ]; then
 		conf_files+=("$c")
 	else
@@ -79,12 +85,15 @@ done
 # The confs are read as text, never sourced: this must not run whatever a conf contains.
 # Accepted (the shell assignments the kit's confs use): KEY=value, KEY="value", KEY='value',
 # KEY=(a "b c" d), with an optional `export`, comments and blank lines. Anything else stops the check
-# (exit 2): a value it cannot parse is a value it cannot look for. Lists are checked whole AND per
-# element, so a single path or host out of a list is found too.
+# (exit 2): a value it cannot parse is a value it cannot look for. That includes a value the shell
+# would expand ($VAR, ${VAR}, `cmd`) outside single quotes: the text after expansion is what could
+# leak, and searching the literal "$ROOT/backups" would be an OK on a value never looked for.
+# Lists are checked whole AND per element, so a single path or host out of a list is found too.
 # Output: "KEY<TAB>value" lines, one per value to look for.
 parse_conf() {
 	awk -v file="$1" '
 		function emit(k, v) { if (v != "") print k "\t" v }
+		function expands(s) { return s !~ /^\x27/ && s ~ /[$`]/ }
 		function unquote(s) {
 			if (s ~ /^".*"$/ || s ~ /^\x27.*\x27$/) return substr(s, 2, length(s) - 2)
 			return s
@@ -102,18 +111,18 @@ parse_conf() {
 					sub(/^[ \t]+/, "", body)
 					if (body == "") break
 					if (match(body, /^"[^"]*"/) || match(body, /^\x27[^\x27]*\x27/) || match(body, /^[^ \t"\x27]+/)) {
-						el = unquote(substr(body, 1, RLENGTH)); body = substr(body, RLENGTH + 1)
-						emit(key, el)
+						el = substr(body, 1, RLENGTH); body = substr(body, RLENGTH + 1)
+						if (expands(el)) { print "ERR\t" NR; next }
+						emit(key, unquote(el))
 					} else { print "ERR\t" NR; next }
 				}
 				next
 			}
-			if (match(rest, /^"[^"]*"/) || match(rest, /^\x27[^\x27]*\x27/)) {
-				val = unquote(substr(rest, 1, RLENGTH)); tail = substr(rest, RLENGTH + 1)
-			} else if (match(rest, /^[^ \t"\x27]*/)) {
-				val = substr(rest, 1, RLENGTH); tail = substr(rest, RLENGTH + 1)
+			if (match(rest, /^"[^"]*"/) || match(rest, /^\x27[^\x27]*\x27/) || match(rest, /^[^ \t"\x27]*/)) {
+				raw = substr(rest, 1, RLENGTH); tail = substr(rest, RLENGTH + 1)
 			}
-			if (tail !~ /^[ \t]*(#.*)?$/) { print "ERR\t" NR; next }
+			if (tail !~ /^[ \t]*(#.*)?$/ || expands(raw)) { print "ERR\t" NR; next }
+			val = unquote(raw)
 			emit(key, val)
 			# A quoted value with spaces or commas is a list: each element is a value of its own.
 			if (val ~ /[ \t,]/) {
@@ -161,8 +170,12 @@ tree)
 	# Every file on disk, ignored ones included: what .gitignore hides still gets published by a
 	# careless `git add -f` or a tarball. Only .git is skipped (the history is checked by not publishing it).
 	(cd "$root" && find . -name .git -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort) >"$T/files"
-	# File NAMES can carry a value too; they are checked as one more "file".
-	cp "$T/files" "$T/(file names)"
+	# File NAMES can carry a value too; they are checked as one more "file". So does a symlink's
+	# target (a link to the host's configuration publishes its path), listed as "link -> target".
+	{
+		cat "$T/files"
+		(cd "$root" && find . -name .git -prune -o -type l -printf '%P -> %l\n' | LC_ALL=C sort)
+	} >"$T/(file names)"
 	label="tree"
 	;;
 diff)
@@ -171,6 +184,10 @@ diff)
 		cat -- "$target" >"$T/(diff)"
 	fi
 	[ -s "$T/(diff)" ] || die "the diff is empty: nothing was checked"
+	# A binary file shows up as one line, not its bytes; the commit carries the bytes.
+	if grep -qaE '^(Binary files .* differ|GIT binary patch)$' "$T/(diff)"; then
+		die "the diff has a binary file whose contents it does not show: use git diff --text, or check the tree"
+	fi
 	root=$T
 	printf '(diff)\n' >"$T/files"
 	label="diff sha256=$(sha256sum "$T/(diff)" | cut -d' ' -f1)"
@@ -180,6 +197,13 @@ esac
 # ── Search ───────────────────────────────────────────────────────────────────
 
 findings=0
+# search <file> — line numbers of "$v" in it; grep's 1 is "none", anything above is "could not
+# read", which must stop the check, never count as a clean file.
+# The matched line never goes through a variable: it can hold binary (NUL) bytes.
+search() {
+	grep -naF "${opts[@]}" -- "$v" "$1" | cut -d: -f1
+	[ "${PIPESTATUS[0]}" -le 1 ]
+}
 report() { # <key> <file> <grep -n output>
 	local ln
 	while IFS= read -r ln; do
@@ -189,20 +213,22 @@ report() { # <key> <file> <grep -n output>
 }
 for i in "${!vals[@]}"; do
 	v=${vals[$i]} k=${keys[$i]}
-	# Values under 4 characters ("02", "ops") are matched as whole words only; longer ones anywhere,
-	# so an id prefix inside a full id or a host name inside a URL is still found.
-	word=()
-	[ "${#v}" -lt 4 ] && word=(-w)
+	# Values under 4 characters ("02", "ops") are matched exactly and as whole words only; longer
+	# ones anywhere and ignoring case, so an id prefix inside a full id or a host name inside a URL
+	# (host names and domains are case-insensitive) is still found.
+	opts=(-i)
+	[ "${#v}" -lt 4 ] && opts=(-w)
 	while IFS= read -r f; do
-		hits=$(grep -naF "${word[@]}" -- "$v" "$root/$f" | cut -d: -f1) || continue
-		report "$k" "$f" "$hits"
+		hits=$(search "$root/$f") || die "cannot read [$f]: nothing was checked there"
+		[ -n "$hits" ] && report "$k" "$f" "$hits"
 	done <"$T/files"
-	if [ "$mode" = tree ] && hits=$(grep -naF "${word[@]}" -- "$v" "$T/(file names)" | cut -d: -f1); then
-		report "$k" "(file names)" "$hits"
+	if [ "$mode" = tree ]; then
+		hits=$(search "$T/(file names)") || die "cannot read the file name list"
+		[ -n "$hits" ] && report "$k" "(file names)" "$hits"
 	fi
 done
 
-summary="values=${#vals[@]} keys=${#seen_key[@]} public-keys-skipped=${#skipped[@]} confs=${#conf_files[@]} $label"
+summary="values=${#vals[@]} keys=${#seen_key[@]} public-keys-skipped=${#skipped[@]} confs=${#conf_files[@]} other-files-not-read=$not_read $label"
 if [ "$findings" -gt 0 ]; then
 	echo "LEAK-CHECK FAILED findings=$findings $summary"
 	exit 1

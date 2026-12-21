@@ -133,6 +133,9 @@ if command -v git >/dev/null; then
 		expect_false "[$name] in the kit fails" 'kit_tree_clean "$R" ops/kit >/dev/null'
 		rm -f "$R/ops/kit/$name"
 	done
+	ln -s /etc/kit/host.conf "$R/ops/kit/host.conf"
+	expect_true "a SYMLINK named host.conf is caught by name" '[[ "$(kit_tree_clean "$R" ops/kit)" == *"host configuration by name: host.conf"* ]]'
+	rm "$R/ops/kit/host.conf"
 	printf 'x\n' >"$R/ops/kit/notes.txt"
 	expect_false "an untracked file fails" 'kit_tree_clean "$R" ops/kit >/dev/null'
 	rm "$R/ops/kit/notes.txt"; printf 'echo changed\n' >"$R/ops/kit/bin/01-preflight"
