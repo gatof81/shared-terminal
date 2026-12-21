@@ -53,8 +53,14 @@ createServer((q, r) => {
 
 // `tooluse`: any credential is accepted. The main loop's request (it carries tools) gets a Bash
 // tool_use first and, once a tool_result comes back, a closing text; side requests a short text.
-// Presence and counts only, never a value; the marker is never literally in the command.
-const PROBE = 'M="LABFAKE$((870 + 1))"; if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then echo CC_OAUTH_VAR=present; else echo CC_OAUTH_VAR=absent; fi; echo LAB_MARKER_IN_ENV=$(env | grep -c "$M"); echo LAB_PROC_ENVIRON_READABLE=$(for f in /proc/[0-9]*/environ; do tr "\\0" "\\n" < $f 2>/dev/null | grep -q "$M" && echo x; done | wc -l)';
+// Presence, counts and process names only, never a value; the marker is never literally in the command.
+const PROBE = [
+	'M="LABFAKE$((870 + 1))ENV"', // the OAuth variable's marker only (ST_TOKEN and GH_TOKEN carry others)
+	'for v in CLAUDE_CODE_OAUTH_TOKEN ST_TOKEN GH_TOKEN CLAUDE_CODE_SUBPROCESS_ENV_SCRUB; do if [ -n "$(printenv $v)" ]; then echo "VAR_$v=present"; else echo "VAR_$v=absent"; fi; done',
+	'case ":$PATH:" in *:/usr/bin:*) echo VAR_PATH=has-usr-bin;; *) echo VAR_PATH=other;; esac',
+	'echo LAB_MARKER_IN_ENV=$(env | grep -c "$M")',
+	'echo LAB_PROC_HITS=$(for d in /proc/[0-9]*; do tr "\\0" "\\n" < $d/environ 2>/dev/null | grep -q "$M" && basename "$(readlink $d/exe 2>/dev/null || echo unreadable)"; done | sort | tr "\\n" ",")',
+].join("; ");
 async function toolUse(q, r, u) {
 	const chunks = [];
 	for await (const c of q) chunks.push(c);

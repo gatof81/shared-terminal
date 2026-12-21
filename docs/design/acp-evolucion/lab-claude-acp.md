@@ -10,7 +10,7 @@ Lo leído en el código del adaptador (sin ejecutar) está en el conocimiento k5
 - **La candidata es compatible con el runner actual sin cambiar una línea**: todo lo que el runner
   usa (initialize con `asyncTasks`, `session/new|resume|close`, `_meta.claudeCode.options.env`,
   `set_mode`, `set_config_option` de modelo y effort, `elicitation/create`, `async_task_*`,
-  compactación, `usage` y `_meta.quota`) responde igual. Probado por protocolo (25 escenarios × 2
+  compactación, `usage` y `_meta.quota`) responde igual. Probado por protocolo (26 escenarios × 2
   versiones) y con el runner y el backend reales (12 escenarios × 2 versiones).
 - **Reversibilidad (punto 4): sí, en los dos sentidos.** Una sesión abierta con 0.108.0 se continúa
   con 0.119.0 y vuelve a 0.108.0 (y al revés), dos idas y vueltas, conservando el contexto, también
@@ -286,5 +286,23 @@ rechaza). Escenario `compat.mjs envtoken` (casos `none`, `env`, `file`, `both`, 
   en `/proc`. Con el archivo de hoy la puede leer directamente en `~/.claude/.credentials.json`. Es
   la misma clase de exposición, no una peor.
 
+### 10.1 Los cinco casos de #9413 (`autenticacion-persistente.md` §10, compartido #1145)
+
+Escenario `compat.mjs envtoken2` (más `envtoken` de arriba). La variable es una cadena inventada con
+forma de token (`sk-ant-oat01-FAKE…`). `ST_TOKEN` y `GH_TOKEN` también son inventados y van por
+sesión, como el runner pasa `ST_TOKEN`. El «modelo» es el turno guionado de la API simulada.
+
+| Caso | 0.108.0 | 0.119.0 | Diferencia | Evidencia |
+| --- | --- | --- | --- | --- |
+| 1. Variable ficticia, sin archivo: `session/new` / primer prompt | ok / -32000 `data: {}` (API real y API simulada 401) | Igual | Ninguna | `envtoken` [L] |
+| 1. `claude auth status --json` (el binario del SDK de cada versión) | `loggedIn: true`, `authMethod: "oauth_token"`, `loginExpiresAt: null`, exit 0: **no valida el valor**. Sin variable: `loggedIn: false`, `authMethod: "none"`, exit 1. El valor no sale en la salida | Igual (+ `consoleProfileSignInFirst` sin variable) | Ninguna | [L] |
+| 1. Qué hace el runner | El -32000 lo pone en la espera de login (#854) y en «Conectar cuenta», igual que sin login (ver arriba) | Igual | Ninguna | [C] |
+| 2. Variable ficticia + archivo de login **válido** (la copia de laboratorio) | **Gana la variable**: los 35 pedidos a la API simulada llevaron la variable, ninguno el login guardado; el archivo quedó intacto | Igual | Ninguna | `envtoken2` `validfile+env` [L] |
+| 3. Dónde queda la cadena | En ninguna parte: no está en stdout ni stderr del adaptador, ni en `~/.claude/projects` (transcripts), ni en `~/.claude.json`, ni en ningún archivo del HOME | Igual | Ninguna | [L]. La salida del runner y `m-<id>.ndjson` se arman solo con esas dos salidas del adaptador (stdout = las actualizaciones ACP; stderr = heredado al log del runner), así que tampoco: [L] por equivalencia, sin correr el runner |
+| 4. Comando del agente sin `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` | `CLAUDE_CODE_OAUTH_TOKEN` **ausente**; `ST_TOKEN`, `GH_TOKEN` y `PATH` presentes | Igual | Ninguna | `envtoken2` `scrub-unset` [L] |
+| 4. Con `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` | **No arranca**: `session/new` -32603, «Claude Code could not start: bubblewrap is required for subprocess env scrubbing and isolation…» | Igual | Ninguna | `envtoken2` `scrub-1` [L]. Qué ve un comando con el aislamiento activo: **[NV]**: ni este contenedor ni la imagen de sesión (`session-image/Dockerfile`) traen bubblewrap, y acá tampoco hay espacios de nombres de usuario (`unshare -U` → EPERM) |
+| 5. `/proc/<pid>/environ` leído desde el shell del agente | Legible con la variable en **dos** procesos: el CLI (`claude`) y el adaptador (`node`); con la variable por sesión, solo el CLI (`meta-tool`) | Igual | Ninguna | `envtoken2`, `envtoken` [L] |
+
 Pendiente de un experimento con credencial real (decisión de la persona en #877): duración y
 renovación del token de larga duración, y su comportamiento con la cuota y el 403 (§4.2–4.3).
+Pendiente de una imagen con bubblewrap: el aislamiento de `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`.

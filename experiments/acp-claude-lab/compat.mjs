@@ -1,7 +1,7 @@
 // A2 lab (#871): the same scenario against each adapter version, by protocol.
 //   VERSIONS=0.108.0,0.119.0 node compat.mjs <scenario…>
 // Scenarios: init life cross crossrich writer guardafter async midturn stcheck cancel ask model usage
-// settings settingsresume orphans orphanlife closekills mcpskill mcpuser restart nologin apierrors narration envtoken.
+// settings settingsresume orphans orphanlife closekills mcpskill mcpuser restart nologin apierrors narration envtoken envtoken2.
 // `cross` and `crossrich` use the first two VERSIONS both ways.
 // Every line of results goes to $OUT/results.ndjson (see acp.mjs).
 import { execSync } from "node:child_process";
@@ -838,6 +838,56 @@ function existsSyncSafe(f) {
 		return false;
 	}
 }
+
+// #9413 (@architect, #877): the invented variable next to the lab's VALID login (which wins), and
+// what an agent's command sees with and without CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1: the variable,
+// ST_TOKEN and GH_TOKEN (per session, as the runner passes ST_TOKEN; both invented) and PATH, and
+// which processes' /proc/<pid>/environ it can read. A scripted turn of the fake API (`tooluse`):
+// no model, nothing real sent anywhere but the lab login to the loopback fake API.
+S.envtoken2 = async (v) => {
+	const port = Number(process.env.FAKEAPI_PORT ?? 20520);
+	const ENV_TOKEN = "sk-ant-oat01-FAKELABFAKE871ENV0000000000000000000000000000";
+	const sessionEnv = { ST_TOKEN: "acp1.LABFAKE871ST.fake", GH_TOKEN: "ghp_LABFAKE871GH0000000000000000000000" };
+	const cases = [
+		["validfile+env", { file: true, env: true, scrub: null }],
+		["scrub-unset", { file: false, env: true, scrub: null }],
+		["scrub-1", { file: false, env: true, scrub: "1" }],
+	];
+	await fetch(`http://127.0.0.1:${port}/_mode?m=tooluse`);
+	for (const [name, k] of cases) {
+		const home = `${OUT}/home-envtoken2-${v}-${name}`;
+		rmSync(home, { recursive: true, force: true });
+		mkdirSync(`${home}/.claude`, { recursive: true });
+		if (k.file) cpSync(`${LAB_HOME}/.claude/.credentials.json`, `${home}/.claude/.credentials.json`);
+		const before = k.file ? readFileSync(`${home}/.claude/.credentials.json`, "utf8") : null;
+		rmSync(`${OUT}/envtoken2-${v}-${name}.ndjson`, { force: true });
+		const env = { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ...(k.env ? { CLAUDE_CODE_OAUTH_TOKEN: ENV_TOKEN } : {}), ...(k.scrub ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: k.scrub } : {}) };
+		const logStart = readFileSync("/tmp/st-tmp/acp-claude-lab/fakeapi.log", "utf8").length;
+		const c = start(v, { tag: `envtoken2-${v}-${name}`, home, env });
+		await init(c);
+		const n = await attempt(open(c, cwdFor(`envtoken2-${v}`), sessionEnv));
+		const p = n.ok ? await prompt(c, n.result.sessionId, "Respondé solo OK.", { timeoutMs: 90_000 }) : null;
+		await c.close();
+		const outputs = c.updates
+			.filter((x) => x.update.sessionUpdate === "tool_call_update" && x.update.status === "completed")
+			.flatMap((x) => (x.update.content ?? []).map((b) => b.content?.text ?? ""))
+			.join("\n");
+		const adapterOut = readFileSync(c.log, "utf8").split("\n").filter((l) => !l.includes('"dir":">>"')).join("\n");
+		const seen = readFileSync("/tmp/st-tmp/acp-claude-lab/fakeapi.log", "utf8").slice(logStart).match(/auth=\w+/g) ?? [];
+		const after = k.file ? readFileSync(`${home}/.claude/.credentials.json`, "utf8") : null;
+		report("envtoken2", v, {
+			case: name,
+			prompt: p ? (p.ok ? p.stop : errOf(p)) : errOf(n),
+			apiSawCredential: Object.fromEntries([...new Set(seen)].map((x) => [x, seen.filter((y) => y === x).length])),
+			toolShell: outputs.match(/VAR_\w+=[\w-]+|LAB_MARKER_IN_ENV=\d+|LAB_PROC_HITS=[\w,.-]*/g) ?? [],
+			markersInAdapterOutput: [...new Set(adapterOut.match(/LABFAKE871[A-Z]*/g) ?? [])],
+			markerInHomeFiles: execSync(`cd ${home} && grep -rlo LABFAKE871 . || true`, { encoding: "utf8" }).trim().split("\n").filter(Boolean),
+			...(k.file ? { loginFile: after === before ? "unchanged" : "CHANGED" } : {}),
+		});
+		for (const pr of claudeProcs(home)) process.kill(pr.pid, "SIGKILL");
+		rmSync(home, { recursive: true, force: true });
+	}
+};
 
 const which = process.argv.slice(2);
 for (const s of which) {
