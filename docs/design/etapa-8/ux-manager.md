@@ -245,6 +245,7 @@ Cada uno usa las formas existentes (`STA-6`…`STA-10`, `CMP-7`, `STA-14`) **[R]
 | **Sin proyectos autorizados** | el mismo estado vacío con «Todavía no puede leer ningún proyecto · Elegí cuáles ›». El compositor sigue activo: recordar y conversar no necesitan proyectos |
 | **Ocupado** | la palabra de `STA-14` en la cabeza: «trabajando aquí», «ocupado en «tema»», «N en cola · espera lugar». El compositor sigue activo: tu mensaje queda en cola y su fila lo dice |
 | **Sin sesión iniciada** (detenido) | «detenido» en la cabeza y, sobre el compositor, en línea (`STA-12` escalón 1): «El Manager está detenido: tu mensaje queda en cola · Ponelo en marcha». No se bloquea escribir |
+| **Sin cuenta conectada** (esperando login) | distinto de «detenido»: la sesión corre pero el modelo no tiene cuenta. En la cabeza «sin cuenta» y, sobre el compositor, en línea: «El Manager no puede responder hasta que conectes su cuenta · Conectar cuenta». Tu mensaje queda en cola; no se bloquea escribir |
 | **Sin Manager creado** | la fila «Manager» no aparece. Crearlo es una acción de administración (8A·4 §5), no de esta pantalla |
 | **Error al leer** | `stateBox("error")` con «Reintentar». Una relectura fallida conserva lo último bueno con «sin actualizar» (`STA-8`) |
 | **Envío fallido** | el borrador se queda: «No se envió al Manager.» (`STA-10`) |
