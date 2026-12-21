@@ -34,6 +34,7 @@ function fakeDocker(): BrowserDocker {
 		cdpReady: async () => true,
 		remove: async (id) => void cs.delete(id),
 		logTail: async () => "",
+		run: async () => ({ code: 0, out: '{"files":[],"skipped":0}' }),
 		memoryBytes: async () => 0,
 	};
 }

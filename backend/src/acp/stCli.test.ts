@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, connect as netConnect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 
@@ -86,6 +89,17 @@ beforeAll(async () => {
 			return void res
 				.writeHead(200, { "content-type": "application/json" })
 				.end(JSON.stringify(browsers));
+		if (req.url === "/api/acp/browsers/0123456789ab/downloads")
+			return void res.writeHead(200, { "content-type": "application/json" }).end(
+				JSON.stringify({
+					files: [
+						{ name: "informe.pdf", size: 3, data: Buffer.from("pdf").toString("base64") },
+						{ name: "../../.bashrc", size: 4, data: Buffer.from("evil").toString("base64") },
+						{ name: "informe.pdf", size: 3, data: Buffer.from("two").toString("base64") },
+					],
+					skipped: 1,
+				}),
+			);
 		if (req.url?.startsWith("/api/acp/browsers/") && req.method === "DELETE") {
 			browsers.length = 0;
 			return void res.writeHead(204).end();
@@ -233,6 +247,7 @@ describe("st usage (#323)", () => {
 			"browser open",
 			"browser list",
 			"browser close",
+			"browser pull",
 		])
 			expect(out, c).toContain(`st ${c}`);
 		for (const t of [
@@ -569,6 +584,20 @@ describe("st browser", () => {
 			expect(r.code, args.join(" ")).toBe(2);
 		}
 		expect(seen).toEqual([]);
+	});
+
+	it("pull writes the downloads under safe names, never outside the directory nor over a file", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "st-pull-"));
+		try {
+			const r = await st("browser", "pull", "0123456789ab", dir);
+			expect(r.code, r.err).toBe(0);
+			expect(readdirSync(dir).sort()).toEqual(["1-informe.pdf", "bashrc", "informe.pdf"]);
+			expect(readFileSync(join(dir, "informe.pdf"), "utf8")).toBe("pdf");
+			expect(readFileSync(join(dir, "1-informe.pdf"), "utf8")).toBe("two");
+			expect(r.out).toContain("1 archivo(s) quedaron afuera");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("outside a work it refuses before opening anything", async () => {

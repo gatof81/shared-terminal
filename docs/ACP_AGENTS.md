@@ -1601,13 +1601,16 @@ the Internet (phase 2, not approved). Design: issue #1240, comment «diseño fin
 | --- | --- | --- |
 | `POST /api/acp/browsers {ports?, ttlMs?}` | agent, with a **work's** session credential, while its message runs | `201 {id, work, ports, expiresAt, running}`. `ports`: of the work's range (`400 port-outside-work`); `ttlMs` 1 min–2 h, 30 min by default. One per work (`409 browser-work-limit`), `BROWSER_MAX_TOTAL` on the server (`409 browser-total-limit`; 0 = `503 browser-disabled`). It answers once CDP answers inside the container and the ports' forwarding runs: a browser whose Chromium cannot start with its sandbox, or whose ports cannot be forwarded, is removed (`503 browser-failed-to-start` / `browser-forward-failed`) — never one without its sandbox. The image is never pulled (`503 browser-image-missing`). The main checkout's credential gets `409 browser-needs-work` |
 | `GET /api/acp/browsers` | agent | its own browsers |
+| `GET /api/acp/browsers/:id/downloads` | agent, while its message runs | `{files: [{name, size, data (base64)}], skipped}`: the regular files of the browser's download directories (Playwright's `/tmp/playwright-artifacts-*`, `~/Downloads`), at most 20 and 25 MiB; symlinks and the rest are `skipped` |
 | `DELETE /api/acp/browsers/:id` | agent, while its message runs | `204`; another agent's is the same `404 browser-not-found` as a missing one |
 | `WS /ws/browser/<id>` | agent (`Authorization: Bearer acp1…` of the browser's work, its message running) | the control tunnel: one WebSocket = one TCP connection to Chromium's CDP, bytes as binary frames. Checked on every connection before any byte; refused = close 1008 |
 
 **`st browser`** (§5): `open` leaves a local CDP port in the agent's container — the first free one of the
 work's range — served by a detached `st browser _tunnel` (one WebSocket per connection); the agent points
 `chromium.connectOverCDP("http://127.0.0.1:<port>")`, or Playwright MCP / CLI `--cdp-endpoint`, at it.
-The local tunnel ends by itself when the browser is gone. `list`, `close <id>`.
+The local tunnel ends by itself when the browser is gone. `list`, `close <id>`, and `pull <id> [dir]`:
+the downloads into `dir` (`./browser-downloads/<id>`), each under a sanitised base name, never over an
+existing file.
 
 **Lifecycle.** Docker is the source of truth: no table. A browser is removed when it expires, when its
 work stops being active, when its agent's session stops, when its Chromium dies, and **every browser at
@@ -1738,7 +1741,7 @@ st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
 st know search|show|add|verify|supersede|invalidate …                            (§4i)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
-st browser open [--ports P,Q] [--ttl 30m] | list | close <id>                    (§4j)
+st browser open [--ports P,Q] [--ttl 30m] | list | close <id> | pull <id> [dir]  (§4j)
 ```
 
 The runner's protocol tells the agent that the answer to its request arrives later as a new message,

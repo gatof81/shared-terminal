@@ -99,6 +99,18 @@ export function registerBrowserRoutes(
 		}),
 	);
 
+	// GET /browsers/:id/downloads — its downloads, capped (`st browser pull`).
+	router.get(
+		"/browsers/:id/downloads",
+		wrap(async (req, res) => {
+			const c = agentOf(res);
+			if (!c) return;
+			if (!(await acp.runningIn(c.agent, c.key)))
+				return void res.status(409).json({ error: "execution-ended" });
+			res.json(await browsers.pull(c.agent.agent_id, String(req.params.id)));
+		}),
+	);
+
 	// DELETE /browsers/:id — the agent's own; another's is the same 404 as a missing one.
 	router.delete(
 		"/browsers/:id",
