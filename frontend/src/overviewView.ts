@@ -52,6 +52,7 @@ import {
 } from "./api.js";
 import { clockTime, formatBytes, formatCpuCores, libraryDate, relativeDate } from "./format.js";
 import { sessions } from "./main.js";
+import { isManagerAgent } from "./personalSpace.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects, projectsLoaded } from "./projectDirectory.js";
 import { topicTitle } from "./projectRail.js";
@@ -501,7 +502,7 @@ function orderedProjects(list: readonly AcpAgentInfo[]): string[] {
 
 function paintAgents(): void {
 	// The Manager is no project's agent nor a loose one: it has its own row (ux-manager §11.1).
-	const list = acpAgentsList()?.filter((a) => a.profile !== "manager") ?? null;
+	const list = acpAgentsList()?.filter((a) => !isManagerAgent(a.name)) ?? null;
 	if (!list || !projectsLoaded()) {
 		syncChildren(agentsBody, [
 			agentsFailed

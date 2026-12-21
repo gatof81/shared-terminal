@@ -2270,8 +2270,6 @@ export interface AcpAgentInfo {
 	claimPause?: { until: string } | null;
 	name: string;
 	sessionId: string;
-	/** Etapa 8B: `manager` is the person's Manager; its `projectId` is its personal space. */
-	profile?: "developer" | "manager";
 	runtime: string;
 	model: string | null;
 	/** What the agent's adapter reported after its runner last switched model (null: not reported yet). */

@@ -32,7 +32,13 @@ export interface AcpSessionEntry {
 export interface AcpAgentRowLike {
 	sessionId: string;
 	name: string;
-	/** Etapa 8B: `manager` for the person's Manager (its projectId is the personal space). */
+	/**
+	 * Etapa 8B: `manager` for the person's Manager (its projectId is the
+	 * personal space). Read here, not declared on api.ts's AcpAgentInfo yet:
+	 * that interface must equal what `GET /agents` answers
+	 * (acp.sqlite.test.ts), and the backend sends `profile` from #1081 on —
+	 * which adds it there.
+	 */
 	profile?: string;
 	projectId?: string | null;
 	runnerSeenAt?: string | null;
