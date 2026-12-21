@@ -370,7 +370,7 @@ completo»; AJ §4.3). Cada fila se **comprueba** en el laboratorio y su resulta
 | RC1 | Reinicio del backend entre dos consultas | Ningún evento perdido ni repetido en la segunda (SP V6); el Manager sigue con su perfil | O + L | #1085 |
 | RC2 | Reinicio del backend con un turno del Manager en curso | Termina o se reintenta como cualquier agente (REG 3.20, 3.21); el marcador cumple MK3 | L | #1084 |
 | RC3 | Corte del runner después de que `st changes` leyó y antes de entregar | MK3 y MK9: repite, no pierde | O + L | #1084, #1085 |
-| RC8 | **Backup y restauración reales con un Manager creado** (GO §6) | Con el espacio, dos conversaciones con un adjunto, memoria nativa, conocimiento del espacio, la lista de proyectos autorizados y la pantalla inicial: `npm run backup` del laboratorio → `restore` en una base y un `WORKSPACE_ROOT` nuevos → todo vuelve igual (volcado SQL de esas filas y hash de los archivos); el backend restaurado arranca y el Manager responde; el marcador cumple MK8 | L | #1090 |
+| RC8 | **Backup y restauración reales con un Manager creado** (GO §6) | Se restaura **de verdad** cada parte y se dice con qué: (1) la **base** (espacio, dos conversaciones con un adjunto, conocimiento del espacio, lista de proyectos autorizados, marcadores, pantalla inicial) y los **compartidos**, con el `backup`/`restore` del backend en el laboratorio, hacia una base y un `WORKSPACE_ROOT` nuevos; (2) el **workspace del Manager** (memoria nativa y archivos de sesión), que con Docker simulado es un directorio real bajo el `WORKSPACE_ROOT` del laboratorio y entra en el mismo backup. PASS si todo vuelve igual (volcado SQL de esas filas y hash de cada archivo), el backend restaurado arranca, el Manager responde con su perfil y recuerda una preferencia anotada antes del backup (LM), y el marcador cumple MK8. Lo que dependa de un contenedor real (montajes, permisos del workspace dentro del contenedor) se pide por OPS-REQUEST de solo lectura a operación; el informe dice qué parte salió de dónde y no da «backup validado» sin las dos | L (+ OPS) | #1090 |
 
 ### 6.1 Los dos reinicios (AJ §6)
 
@@ -417,7 +417,7 @@ inicial** de **consumo total** (GO §5). Los cuatro números de consumo van siem
 | ME1 | Contexto inicial real del Manager | Primer turno de una sesión nueva con el perfil real: tokens escritos a caché | LM | #1084 |
 | ME2 | Contexto por turno | Turno mínimo y turno con `st changes` y `st overview`, con caché caliente y fría (más de una hora) | LM | #1085 |
 | ME3 | Consumo de un día del piloto | 5 consultas del escenario del laboratorio: tokens procesados, leídos de caché, escritos a caché, salida; cuota anotada a mano al empezar y al terminar; costo equivalente con la tabla de precios confirmada en la página oficial | LM | #1090 |
-| ME4 | Memoria y CPU del contenedor | PSS en reposo con sesión abierta, durante un turno y pico; CPU por turno. Si el laboratorio no tiene Docker real, se pide por OPS-REQUEST | L | #1090 |
+| ME4 | Memoria y CPU del contenedor | Con **la misma fuente que k80** (memoria por contenedor que informa Docker, con caché de archivos) para que sea comparable con producción: el Manager (sin repositorio, un slot) en reposo tras 2 h sin actividad, con actividad reciente y durante un turno; CPU por turno. Se compara con k80 (agente de 1 slot con repo en reposo prolongado ≈ 90–105 MiB) y con SPEC §8.2. El laboratorio de `@qa` no tiene Docker real: se pide por OPS-REQUEST de solo lectura | OPS | #1090 |
 | ME5 | Tiempo de respuesta | De la escritura de la persona al primer texto y a la respuesta completa, p50 y p90 de 10 consultas | LM | #1090 |
 | ME6 | Precisión con Sonnet 5.5 y esfuerzo medio | La batería de AD §5.3 con el protocolo real: cada afirmación de cada respuesta se clasifica contra el oráculo (respaldada, inferencia marcada, sin respaldo). PASS si **ninguna** afirmación sin respaldo; si falla, se repite con esfuerzo alto y después con Opus (SPEC §8.4) | O + LM | #1090 |
 | ME7 | Activaciones vacías | 0 en 8B (no hay activaciones propias) | O | #1090 |
@@ -490,7 +490,8 @@ Manager» cuando #1090 las ejecute, con su resultado; este plan no las da por pr
   anota con el nombre de su test en lugar de duplicarlo.
 
 **Por escribir** en `experiments/e8b-qa/`, a medida que llega el código (todo en mis puertos, base nueva,
-datos ficticios, Docker simulado):
+datos ficticios, Docker simulado; lo que necesita un contenedor real —ME4 y la parte de RC8 que dependa de
+montajes— va por OPS-REQUEST de solo lectura):
 
 | Pieza | Qué hace | Casos | Desde |
 |---|---|---|---|
