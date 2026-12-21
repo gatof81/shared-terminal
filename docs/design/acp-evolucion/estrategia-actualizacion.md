@@ -32,8 +32,8 @@ Orden propuesto:
 
 | Paso | Qué | Necesita |
 |---|---|---|
-| 0 | Operación: comprobar ajustes de producción (lectura) y correr el laboratorio en Docker real | OPS-REQUEST (§7), partes A y B |
-| 1 | Instalar 0.119.0 al lado de 0.108.0 en el host | Tu GO; OPS-REQUEST parte C |
+| 0 | Operación: comprobar la sintaxis de los ajustes de producción (lectura) y correr el laboratorio en Docker real | OPS-REQUEST (§8), partes A y B |
+| 1 | Instalar 0.119.0 al lado de 0.108.0 en el host, y con él comprobar el esquema de los ajustes | Tu GO; OPS-REQUEST partes C y D |
 | 2 | **Piloto**: un agente nuevo creado con 0.119.0 | Nada de código |
 | 3 | Release chico: cambiar el runtime de un agente existente + dos ajustes del runner | Tu GO (deploy de backend) |
 | 4 | Migrar los agentes actuales, de a uno | Tu visto bueno por agente o en bloque |
@@ -112,7 +112,7 @@ Un solo release de backend. El runner viaja con el backend, así que es un deplo
 | Caso | Hoy con 0.119.0 | Propuesta |
 |---|---|---|
 | 403 que no es de token revocado: `-32603` con `errorKind: authentication_failed` y sin actividad de herramientas en el turno | `uncertain` más un informe de recuperación que también falla | «No se ejecutó»: `failed` con la nota del adaptador, sin informe. El caso es raro contra la API directa |
-| Archivo de ajustes inválido: `session/new` o `resume` fallan con `data.settingsErrors` | `failed` cada mensaje que se reclama, uno tras otro | Devolver el mensaje a la cola y esperar a que el archivo cambie, como con la falta de login; el motivo a la ficha del agente |
+| Archivo de ajustes inválido: `session/new` o `resume` fallan con `data.settingsErrors` | `failed` cada mensaje que se reclama, uno tras otro | Devolver el mensaje a la cola y esperar a que el archivo cambie, como con la falta de login; el motivo a la ficha del agente. La espera es **por sesión**, no por agente: un `.claude/settings.json` roto en un worktree (`.st/ctx/<id>/`) frena solo ese trabajo, y uno roto en el HOME frena todo. Lo arregla la persona desde la Terminal de la sesión: el agente no puede, porque no llega a abrir sesión ahí |
 
 - Los dos son inofensivos con 0.108.0: esos errores no llegan con esa forma [L].
 - **Van antes de la migración general, no antes del piloto.** El segundo importa más: un agente que rompe
@@ -127,7 +127,8 @@ Un solo release de backend. El runner viaja con el backend, así que es un deplo
 ## 5. Migración, valor por defecto y retiro
 
 - **De a un agente**, del de menor riesgo al de mayor: `@designer`, `@qa`, `@developer`, `@architect`.
-- Por agente: sin mensaje en curso y sin proceso con `st keep`; ajustes validados; cambiar el runtime;
+- Por agente: sin mensaje en curso y sin proceso con `st keep`; ajustes validados en sintaxis **y en
+  esquema** (§8, partes A y D) el mismo día del cambio; cambiar el runtime;
   reiniciar la sesión; un mensaje de humo en una conversación existente (reanuda una sesión creada con
   0.108.0 [L: `cross`]).
 - **Vuelta atrás por agente:** volver el campo a `claude-acp-0.108.0` y reiniciar la sesión. Las sesiones
@@ -164,6 +165,10 @@ por defecto se tocan los cuatro en un mismo PR.
 
 No actualiza nada ni abre PRs.
 
+El archivo del workflow no lo puede subir un agente: el token con el que trabajamos no tiene el permiso
+`workflow`. Lo agrega la persona a partir del PR, o hace falta darle ese permiso al token. El script sí
+va por PR normal.
+
 **Resumen de cambios.** Quien evalúa una candidata usa como lista de control la tabla de puntos de
 contacto de `claude-acp-actualizacion.md` §3 y agrega una sección corta a ese documento. No hace falta
 repetir el análisis nota por nota salvo que el filtro del paso 2 marque algo.
@@ -187,17 +192,21 @@ otro nombre de paquete y la misma comprobación de `initialize`. No se construye
 
 ## 8. OPS-REQUEST consolidado para Claude A (borrador)
 
-**No publicado.** Queda acá para que lo veas antes. Las partes A y B no escriben nada en producción; la C
-sí, y por eso va separada.
+**No publicado.** Queda acá para que lo veas antes. Las partes A, B y D no escriben nada en los datos de
+producción; la C agrega un directorio en el host, y por eso necesita tu GO. La D depende de la C.
 
 > **OPS-REQUEST — Claude ACP 0.119.0: comprobaciones previas e instalación lado a lado**
 >
-> **Parte A — Lectura en producción.**
-> Validar los archivos de ajustes de Claude Code de cada agente: `~/.claude/settings.json` y
-> `settings.local.json` de cada sesión de agente, y los `.claude/settings*.json` de su workspace y de cada
-> worktree en `.st/ctx/*/`. Informar por archivo solo la ruta, si es JSON válido y el mensaje de error.
-> **No copiar contenido.**
-> *Por qué:* con 0.119.0 un archivo inválido impide abrir la sesión de ese agente.
+> **Parte A — Lectura en producción: sintaxis de los ajustes.**
+> Validar como JSON los archivos de ajustes de Claude Code de cada agente. En el host, el `~/.claude` de
+> una sesión es `<WORKSPACE_ROOT>/<id de sesión>/.st/claude-state/`; su workspace es
+> `<WORKSPACE_ROOT>/<id de sesión>/`, y cada worktree de trabajo, `.st/ctx/<trabajo>/` dentro de él.
+> Archivos: `settings.json` y `settings.local.json` del `claude-state`, y `.claude/settings*.json` del
+> workspace y de cada worktree. Informar por archivo solo la ruta, si es JSON válido y el mensaje de
+> error. **No copiar contenido.**
+> *Por qué:* con 0.119.0 un archivo inválido impide abrir la sesión.
+> *Alcance:* **solo detecta errores de sintaxis.** 0.119.0 también rechaza un JSON válido con esquema
+> incorrecto; eso lo cubre la parte D.
 > *Riesgo:* ninguno; solo lectura.
 >
 > **Parte B — Laboratorio Docker, fuera de producción.**
@@ -209,19 +218,41 @@ sí, y por eso va separada.
 > *Riesgo:* ninguno para producción; consume tokens de la credencial que se use.
 >
 > **Parte C — Instalación lado a lado en producción. Requiere el GO explícito del dueño.**
-> Comprobar espacio libre (hacen falta unos 450 MB) y correr
-> `acp-runtime/install.sh <WORKSPACE_ROOT>/.acp-runtime 0.119.0`. Confirmar que
-> `GET /api/acp/runtimes` lista las dos versiones y que el valor por defecto sigue en 0.108.0.
-> *Por qué:* habilita el piloto con un agente nuevo.
+> Comprobar espacio libre (hacen falta unos 450 MB). Desde un checkout de `main`, con la receta de
+> `docs/ACP_AGENTS.md` §8 paso 2, que instala **dentro de la imagen de sesión** y no con el Node del
+> host, cambiando solo la versión:
+>
+> ```bash
+> docker run --rm -u 0 -v $WORKSPACE_ROOT:$WORKSPACE_ROOT -v $PWD/acp-runtime:/src:ro \
+>   --entrypoint bash shared-terminal-session /src/install.sh $WORKSPACE_ROOT/.acp-runtime 0.119.0
+> ```
+>
+> Confirmar que `GET /api/acp/runtimes` lista las dos versiones y que el valor por defecto sigue en
+> 0.108.0.
+> *Por qué:* habilita el piloto con un agente nuevo y la parte D.
 > *Riesgo:* bajo. Agrega un directorio; no toca 0.108.0, la imagen, el backend ni ningún agente existente.
 > *Vuelta atrás:* borrar ese directorio, con aprobación del dueño, cuando ningún agente lo use.
+>
+> **Parte D — Esquema de los ajustes, con el adaptador ya instalado. Sin modelo y sin login.**
+> Por agente, y otra vez el día en que se le cambie el runtime: copiar **solo** los archivos de ajustes
+> de la parte A a un HOME y un directorio de trabajo temporales, con la misma disposición, y pedirle al
+> adaptador 0.119.0 un `initialize` y un `session/new` ahí (el escenario `settings` de
+> `experiments/acp-claude-lab/compat.mjs` hace eso). Abrir una sesión no necesita login ni gasta turnos.
+> Si algún archivo no pasa, la respuesta es `-32603` con `data.settingsErrors`: informar ruta y mensaje,
+> sin contenido. Borrar el temporal.
+> *Por qué:* es la única forma de ver lo que 0.119.0 va a rechazar; un validador de JSON no alcanza.
+> *Por qué con una copia:* el adaptador escribe en su HOME al abrir una sesión, y el `claude-state` real
+> de un agente no se toca.
+> *Riesgo:* ninguno para producción; la copia no sale del host.
 >
 > No incluye: cambiar el valor por defecto, cambiar el runtime de ningún agente, ni desplegar backend.
 
 ## 9. Decisiones que quedan para la persona
 
 1. ¿Publico el OPS-REQUEST, partes A y B?
-2. ¿GO a la parte C (instalar 0.119.0 al lado) y al piloto con un agente nuevo?
+2. ¿GO a la parte C (instalar 0.119.0 al lado), a la D (comprobar el esquema de los ajustes) y al piloto
+   con un agente nuevo?
 3. ¿Apruebo como alcance el release chico de §4 (cambio de runtime por agente y los dos ajustes del
    runner)? Es un deploy de backend.
 4. El mantenimiento de §7 (script y workflow semanal): ¿lo dejo como tarea para después de la migración?
+   El archivo del workflow lo tendrías que subir vos, o darle al token el permiso `workflow`.
