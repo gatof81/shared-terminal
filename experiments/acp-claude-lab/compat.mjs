@@ -1,7 +1,7 @@
 // A2 lab (#871): the same scenario against each adapter version, by protocol.
 //   VERSIONS=0.108.0,0.119.0 node compat.mjs <scenario…>
 // Scenarios: init life cross crossrich writer guardafter async midturn stcheck cancel ask model usage
-// settings settingsresume orphans orphanlife closekills mcpskill mcpuser restart nologin apierrors narration.
+// settings settingsresume orphans orphanlife closekills mcpskill mcpuser restart nologin apierrors narration envtoken.
 // `cross` and `crossrich` use the first two VERSIONS both ways.
 // Every line of results goes to $OUT/results.ndjson (see acp.mjs).
 import { execSync } from "node:child_process";
@@ -742,6 +742,102 @@ S.narration = async (v) => {
 		await c.close();
 	}
 };
+
+// The credential by environment (CLAUDE_CODE_OAUTH_TOKEN, @architect #9412, analysis #877) with
+// INVENTED values only, each carrying a marker (LABFAKE871ENV / LABFAKE871FILE) to find them in
+// every output. HOME without any real login. Against the fake API (FAKEAPI_PORT, mode 401: it logs
+// which marker a request carried) and, for the variable alone, against the real API (an invented
+// value is refused there; nothing real is sent).
+S.envtoken = async (v) => {
+	const port = Number(process.env.FAKEAPI_PORT ?? 20520);
+	const ENV_TOKEN = "sk-ant-oat01-LABFAKE871ENV-000000000000000000000000";
+	const fileCreds = JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-LABFAKE871FILE-0000000000000000", refreshToken: "sk-ant-ort01-LABFAKE871FILE-refresh-0000", expiresAt: Date.now() + 6 * 3600_000, scopes: ["user:inference", "user:profile", "user:sessions:claude_code"], subscriptionType: "max" } });
+	const cases = [
+		["none", false, false, true],
+		["env", true, false, true],
+		["file", false, true, true],
+		["both", true, true, true],
+		["env-realapi", true, false, false],
+		["env-tool", true, false, true],
+		// the variable per session (_meta.claudeCode.options.env, the path ST_TOKEN takes), not in the adapter's env
+		["meta-tool", "meta", false, true],
+	];
+	const only = process.env.CASES?.split(",");
+	for (const [name, withEnv, withFile, fake] of cases.filter(([n]) => !only || only.includes(n))) {
+		// env-tool: the fake API runs one scripted Bash call (fakeapi.mjs `tooluse`); the rest get 401.
+		await fetch(`http://127.0.0.1:${port}/_mode?m=${name.endsWith("-tool") ? "tooluse" : "401"}`).catch(() => {});
+		rmSync(`${OUT}/envtoken-${v}-${name}.ndjson`, { force: true }); // a log of an earlier run would count as a leak
+		const home = `${OUT}/home-envtoken-${v}-${name}`;
+		rmSync(home, { recursive: true, force: true });
+		mkdirSync(`${home}/.claude`, { recursive: true });
+		const credFile = `${home}/.claude/.credentials.json`;
+		if (withFile) writeFileSync(credFile, fileCreds, { mode: 0o600 });
+		const before = withFile ? readFileSync(credFile, "utf8") : null;
+		const env = { ...(withEnv === true ? { CLAUDE_CODE_OAUTH_TOKEN: ENV_TOKEN } : {}), ...(fake ? { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}` } : {}) };
+		const c = start(v, { tag: `envtoken-${v}-${name}`, home, env });
+		const ini = await init(c);
+		const n = await attempt(open(c, cwdFor(`envtoken-${v}`), withEnv === "meta" ? { CLAUDE_CODE_OAUTH_TOKEN: ENV_TOKEN } : {}));
+		await sleep(1500);
+		const ccEnv = claudeProcs(home).map((p) => {
+			try {
+				return readFileSync(`/proc/${p.pid}/environ`, "utf8").split("\0").some((e) => e.startsWith("CLAUDE_CODE_OAUTH_TOKEN=")) ? "has-var" : "no-var";
+			} catch {
+				return "?";
+			}
+		});
+		const p = n.ok ? await prompt(c, n.result.sessionId, "Respondé solo OK.", { timeoutMs: 90_000 }) : null;
+		const authPushes = c.notes.filter((x) => /auth\/status_update/.test(x.method)).map((x) => JSON.stringify(x.params).slice(0, 220));
+		await c.close();
+		// What the ADAPTER wrote (stdout, stderr), not our own requests (a meta case sends the value itself).
+		const logText = readFileSync(c.log, "utf8").split("\n").filter((l) => !l.includes('"dir":">>"')).join("\n");
+		const leaks = (logText.match(/LABFAKE871[A-Z]*/g) ?? []).filter((m, i, a) => a.indexOf(m) === i);
+		const leakLines = logText.split("\n").filter((l) => /LABFAKE871/.test(l)).map((l) => l.slice(0, 160));
+		const after = existsSyncSafe(credFile) ? readFileSync(credFile, "utf8") : null;
+		const files = execSync(`cd ${home} && find . -type f | sort | head -40`, { encoding: "utf8" }).trim().split("\n");
+		// Where Claude Code wrote the invented value (any marker in any file of HOME: .claude.json, transcripts…).
+		const markerFiles = execSync(`cd ${home} && grep -rlo LABFAKE871 . || true`, { encoding: "utf8" }).trim().split("\n").filter(Boolean);
+		// The tool's OUTPUT only (the command text names both answers).
+		const outputs = c.updates
+			.filter((x) => x.update.sessionUpdate === "tool_call_update" && x.update.status === "completed")
+			.flatMap((x) => (x.update.content ?? []).map((b) => b.content?.text ?? ""))
+			.join("\n");
+		const toolOut = outputs.match(/CC_OAUTH_VAR=\w+|LAB_MARKER_IN_ENV=\d+|LAB_PROC_ENVIRON_READABLE=\d+/g) ?? [];
+		const fileShape = (t) => {
+			try {
+				const o = JSON.parse(t).claudeAiOauth ?? {};
+				return { keys: Object.keys(o), accessTokenMarker: /LABFAKE871FILE/.test(o.accessToken ?? ""), expiresInH: o.expiresAt ? Math.round((o.expiresAt - Date.now()) / 3600_000) : null };
+			} catch {
+				return "unparseable";
+			}
+		};
+		report("envtoken", v, {
+			case: name,
+			authMethods: (ini.authMethods ?? []).map((m) => `${m.id}${m._meta?.["terminal-auth"] ? `(terminal:${(m._meta["terminal-auth"].args ?? []).join(" ")})` : ""}`),
+			newSession: errOf(n),
+			claudeProcEnv: ccEnv,
+			prompt: p ? (p.ok ? `${p.stop} «${p.text.slice(0, 100)}»` : errOf(p)) : undefined,
+			promptData: p && !p.ok ? JSON.stringify(p.data ?? {}).slice(0, 300) : undefined,
+			promptMs: p?.ms,
+			authPushes: [...new Set(authPushes)],
+			markersInAdapterOutput: leaks,
+			leakSample: leakLines.slice(0, 3),
+			credentialsFile: withFile ? (after === before ? "unchanged" : after === null ? "deleted" : { changed: true, before: fileShape(before), after: fileShape(after) }) : after === null ? "not created" : "CREATED",
+			homeFiles: files,
+			markerInHomeFiles: markerFiles,
+			...(name.endsWith("-tool") ? { toolShell: [...new Set(toolOut)] } : {}),
+		});
+		for (const pr of claudeProcs(home)) process.kill(pr.pid, "SIGKILL");
+		rmSync(home, { recursive: true, force: true });
+	}
+};
+function existsSyncSafe(f) {
+	try {
+		readFileSync(f);
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 const which = process.argv.slice(2);
 for (const s of which) {

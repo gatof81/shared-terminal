@@ -10,7 +10,7 @@ Lo leído en el código del adaptador (sin ejecutar) está en el conocimiento k5
 - **La candidata es compatible con el runner actual sin cambiar una línea**: todo lo que el runner
   usa (initialize con `asyncTasks`, `session/new|resume|close`, `_meta.claudeCode.options.env`,
   `set_mode`, `set_config_option` de modelo y effort, `elicitation/create`, `async_task_*`,
-  compactación, `usage` y `_meta.quota`) responde igual. Probado por protocolo (24 escenarios × 2
+  compactación, `usage` y `_meta.quota`) responde igual. Probado por protocolo (25 escenarios × 2
   versiones) y con el runner y el backend reales (12 escenarios × 2 versiones).
 - **Reversibilidad (punto 4): sí, en los dos sentidos.** Una sesión abierta con 0.108.0 se continúa
   con 0.119.0 y vuelve a 0.108.0 (y al revés), dos idas y vueltas, conservando el contexto, también
@@ -242,3 +242,49 @@ runtimes instalados; también los directorios de tareas de fondo que Claude Code
 `/tmp/claude-1000/-tmp-st-tmp-acp-claude-lab*`. Nada quedó en `~/.claude/projects` del contenedor ni
 procesos con el HOME del laboratorio. Quedan, sin borrar por estar fuera del directorio de la
 prueba, sockets vacíos en `/tmp/cc-socks/` de procesos de Claude Code ya terminados.
+
+## 10. Credencial por variable de entorno (`CLAUDE_CODE_OAUTH_TOKEN`)
+
+Pedido de @architect #9412 para su análisis #877 (pedido de la persona #9410). **Solo valores
+inventados**, cada uno con una marca (`LABFAKE871ENV` en la variable, `LABFAKE871FILE` en un
+`~/.claude/.credentials.json` también ficticio) para buscarla en toda salida; HOME sin ningún login
+real; ningún token generado ni pedido. Contra la API simulada (`fakeapi.mjs`, que registra solo qué
+marca trajo cada pedido) y, para la variable sola, contra la API real (un valor inventado se
+rechaza). Escenario `compat.mjs envtoken` (casos `none`, `env`, `file`, `both`, `env-realapi`,
+`env-tool`, `meta-tool`).
+
+| Pregunta | 0.108.0 | 0.119.0 | Diferencia | Evidencia |
+| --- | --- | --- | --- | --- |
+| ¿Cambian los `authMethods` / `terminal-auth` del `initialize`? | No: `claude-ai-login` y `console-login`, mismos comandos | No | Ninguna | `envtoken` [L] |
+| `session/new` con la variable inválida | ok (no valida la credencial) | ok | Ninguna | [L] |
+| `session/prompt` con la variable inválida | -32000 «Authentication required», `data: {}`, en ~1,8 s (API falsa 401) o ~2,5 s (API real) | Igual (~1,6 s / ~2,4 s) | Ninguna | [L] |
+| ¿Se distingue de «no hay login»? | **No en el error**: sin login también es -32000 con `data: {}` (en ~0,1 s). Solo difiere la notificación `auth/status_update` («Claude subscription · OAuth token», `authenticated`, contra `unauthenticated`), que el runner ignora | Igual | Ninguna | [L] |
+| ¿El texto del error o alguna salida incluye el valor? | No: ninguna marca en stdout ni stderr del adaptador, ni en los transcripts, ni en `.claude.json` | Igual | Ninguna | [L] (búsqueda de la marca en toda salida y en todo archivo del HOME) |
+| ¿Crea o toca `~/.claude/.credentials.json`? | Solo la variable: no lo crea. Archivo solo (ficticio): Claude Code lo **reescribe**, vacía `accessToken` y `expiresAt`, sin mandar ningún pedido con ese token a la API simulada | Igual | Ninguna | [L] |
+| ¿Qué gana si están los dos? | **La variable**: todos los pedidos llevaron la marca de la variable; el archivo quedó intacto | Igual | Ninguna | [L] (registro de la API simulada) |
+| ¿Llega por sesión (`_meta.claudeCode.options.env`, el camino de `ST_TOKEN`)? | Sí: los pedidos la llevan y el turno corre | Sí | Ninguna | `meta-tool` [L] |
+| ¿La ve el shell de herramientas (proceso hijo)? | **No en su entorno**: `CLAUDE_CODE_OAUTH_TOKEN` ausente y ninguna variable con la marca (Claude Code la quita; `ST_TOKEN`, por el mismo camino, sí llega). **Pero sí puede leerla** de `/proc/<pid>/environ` de sus procesos padre, que son del mismo usuario: 2 procesos legibles con la variable en el entorno del adaptador (adaptador + Claude Code) y 1 si va por sesión | Igual | Ninguna | `env-tool`, `meta-tool` [L]: un turno guionado por la API simulada (una llamada a Bash que imprime solo presencia y conteos), sin modelo y sin credencial real |
+
+**Cómo lo vería nuestro runner** [C] (`acp-runtime/runner.mjs`, `backend/src/acp/agents.ts`):
+
+- El runner **no detecta el login por el archivo**: «necesita iniciar sesión» sale solo del -32000
+  del adaptador (`AUTH_REQUIRED`, `runner.mjs` `run()`), que pone el mensaje en pendiente, emite
+  `auth: required` (de ahí `authRequired` del backend y «Conectar cuenta» en la UI) y arranca la
+  espera creciente de #854. El archivo solo se vigila por `mtime` (`CREDENTIALS`,
+  `credentialsMtime`) para reiniciar el adaptador apenas cambia.
+- Así que con la variable presente y **válida** el runner no diría «necesita iniciar sesión» aunque
+  no haya archivo. Con la variable **inválida o vencida** diría «necesita iniciar sesión» igual que
+  sin login, y **«Conectar cuenta» no lo arreglaría**: el login por terminal escribe el archivo, la
+  variable le gana, y el reinicio por `mtime` volvería a fallar (cada vuelta, un turno del usuario
+  más en el transcript, como en #854).
+- Hoy la variable no puede llegar al adaptador: el backend lanza el runner con una lista fija de
+  variables (`ensureRunner` en `agents.ts`) y el runner pasa al adaptador su propio entorno menos
+  `ST_TOKEN`. Los dos caminos que funcionan son agregarla a esa lista (llega al adaptador y a
+  Claude Code) o al entorno de cada sesión (`sessionEnv` del runner, solo Claude Code); el segundo
+  deja un proceso menos donde leerla.
+- Exposición: con la variable, un comando del agente no la tiene en su entorno, pero la puede leer
+  en `/proc`. Con el archivo de hoy la puede leer directamente en `~/.claude/.credentials.json`. Es
+  la misma clase de exposición, no una peor.
+
+Pendiente de un experimento con credencial real (decisión de la persona en #877): duración y
+renovación del token de larga duración, y su comportamiento con la cuota y el 403 (§4.2–4.3).
