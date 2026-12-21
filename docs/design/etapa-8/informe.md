@@ -3,6 +3,9 @@
 Síntesis de `@architect` para la tarea #867 (épica #863). Responde los 15 puntos del pedido, en su orden.
 No cambia código, configuración ni producción, y se detiene antes de implementar.
 
+> **Adenda (2026-12-21).** Las decisiones de la persona sobre este informe y los ajustes que pidió
+> están en [`adenda-decisiones.md`](./adenda-decisiones.md). Donde difieren, vale la adenda.
+
 **Documentos de base** (este informe los cita y no los repite):
 
 | Sigla | Documento | Autor |

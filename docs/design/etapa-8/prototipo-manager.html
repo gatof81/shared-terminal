@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prototipo · Manager (Etapa 8, 8A·3)</title>
+<title>Prototipo · Manager (Etapa 8, 8A·3 y adenda 8B)</title>
 <!-- Prototipo estático, datos ficticios. Usa los tokens reales de la app: abrilo desde el repo. -->
 <link rel="stylesheet" href="../../../frontend/src/styles/tokens.css">
 <style>
@@ -94,10 +94,16 @@ button { font: inherit; color: inherit; }
 .chip.ok { color: var(--c-ok); border-color: rgba(var(--c-ok-rgb), .45); }
 .chip.busy { color: var(--c-accent); border-color: rgba(var(--c-accent-rgb), .45); }
 .chip.warn { color: var(--c-warn); border-color: rgba(var(--c-warn-rgb), .5); }
-/* Procedencia de una línea: palabra, no color (COL-3, COL-6) */
-.prov { flex: none; display: inline-flex; align-items: center; height: 1.25rem; padding: 0 6px; border-radius: var(--radius-xs); font-size: var(--fs-xs); color: var(--c-muted); border: 1px solid var(--c-border); white-space: nowrap; position: relative; top: -1px; }
-.prov.inf { border-style: dashed; }
-.mb .inf-text { color: var(--c-text-2); font-style: italic; }
+/* Procedencia (P13, adenda 8B): discreta; solo se marca lo que pide cuidado */
+.mb ul { padding-left: 1.25rem; list-style: disc; display: block; }
+.mb ul li { display: list-item; margin-bottom: var(--s-1); }
+.mb ul li::marker { color: var(--c-muted); }
+/* Marca clara: inferencia, no coincide, sin confirmar, dato viejo. Palabra + forma, sin color semántico (COL-3, COL-6) */
+.mark { display: inline-flex; align-items: center; height: 1.375rem; padding: 0 7px; margin-right: var(--s-2); border-radius: var(--radius-xs); font-size: var(--fs-s); font-weight: 600; color: var(--c-text); background: var(--c-surface-2); border: 1px solid var(--c-border-control); white-space: nowrap; vertical-align: 1px; line-height: 1; }
+/* Procedencia discreta: no se ve hasta «Procedencia y fuentes» */
+.pv { display: none; font-size: var(--fs-s); color: var(--c-muted); }
+.prov-on .pv { display: inline; }
+.prov-on .pv::before { content: " — "; }
 .ref { color: var(--c-accent); }
 /* Tarjeta de encargo (fila de destinatario de un tema, reutilizada) */
 .deleg { border: 1px solid var(--c-border); border-radius: var(--radius-s); background: var(--c-bg); padding: var(--s-2) var(--s-3); display: grid; grid-template-columns: auto 1fr auto; gap: 2px var(--s-2); align-items: center; margin: var(--s-2) 0; }
@@ -122,7 +128,7 @@ button { font: inherit; color: inherit; }
 .between .bb { font-size: var(--fs-base); line-height: var(--lh-read); }
 .nested { margin-top: var(--s-2); border-left: 2px solid var(--c-border); padding-left: var(--s-3); }
 .srcs { font-size: var(--fs-s); color: var(--c-muted); border-top: 1px solid var(--c-border-soft); padding-top: var(--s-2); }
-.srcs a { margin-right: var(--s-2); }
+.srcs a:not(:last-child)::after { content: " ·"; color: var(--c-muted); margin-right: 4px; }
 /* Mensaje que inicia el Manager */
 .kind { font-size: var(--fs-xs); font-weight: 600; color: var(--c-text); border: 1px solid var(--c-border); background: var(--c-surface-2); border-radius: var(--radius-xs); padding: 1px 6px; }
 .why { font-size: var(--fs-s); color: var(--c-muted); }
@@ -167,6 +173,69 @@ button { font: inherit; color: inherit; }
 .phone .q .opts .btn { height: 44px; }
 .phone .pages .row { min-height: 44px; }
 .phone .mfoot { gap: var(--s-1) var(--s-3); }
+
+/* ── 8B: Ajustes, Memoria, menú de la cuenta, avisos ─────────── */
+.page { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5) var(--s-6); }
+.page .in { max-width: 44rem; margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-4); }
+.page h1 { font-size: var(--fs-title); font-weight: 700; margin: 0; }
+.page .lead { color: var(--c-text-2); font-size: var(--fs-m); margin: 0; }
+.card { border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface); padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-2); }
+.card h2 { font-size: var(--fs-l); font-weight: 600; margin: 0; }
+.card .help { font-size: var(--fs-s); color: var(--c-muted); margin: 0; }
+.chk { display: flex; align-items: center; gap: var(--s-3); min-height: 40px; font-size: var(--fs-m); }
+.chk input { width: 18px; height: 18px; accent-color: var(--c-accent); margin: 0; }
+.chk .s { color: var(--c-muted); font-size: var(--fs-s); }
+.arch { display: flex; align-items: center; gap: var(--s-3); min-height: 32px; font-size: var(--fs-m); color: var(--c-muted); }
+.arch .gap { width: 18px; flex: none; }
+.phone .arch { min-height: 40px; }
+.result { border-left: 2px solid var(--c-border-control); padding: var(--s-1) var(--s-3); font-size: var(--fs-m); color: var(--c-text-2); display: flex; flex-direction: column; gap: var(--s-1); }
+.result .acts { display: flex; gap: var(--s-4); flex-wrap: wrap; }
+.result .acts a { font-size: var(--fs-s); min-height: 28px; display: inline-flex; align-items: center; }
+.placeholder { border: 1px dashed var(--c-border-control); border-radius: var(--radius-s); padding: var(--s-1) var(--s-2); font-size: var(--fs-s); color: var(--c-muted); }
+.frow { display: grid; grid-template-columns: 9rem 1fr; gap: var(--s-2) var(--s-3); align-items: center; min-height: 40px; }
+.frow .lbl { font-size: var(--fs-s); color: var(--c-text-2); }
+.sel-box { height: 36px; border: 1px solid var(--c-border-control); border-radius: var(--radius-s); background: var(--c-bg); padding: 0 var(--s-3); display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-m); max-width: 18rem; }
+.stline { font-size: var(--fs-m); display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
+.stline .ok { color: var(--c-ok); } .stline .warn { color: var(--c-warn); }
+.btn.danger { border-color: rgba(var(--c-err-rgb), .6); color: var(--c-err-text); background: var(--c-surface-2); }
+.memline { display: grid; grid-template-columns: 1fr auto; gap: var(--s-2); align-items: baseline; padding: var(--s-2) 0; border-top: 1px solid var(--c-border-soft); font-size: var(--fs-base); line-height: var(--lh-read); }
+.memline:first-of-type { border-top: 0; }
+.memline a { font-size: var(--fs-s); }
+.krow { padding: var(--s-2) 0; border-top: 1px solid var(--c-border-soft); }
+.krow .n { font-size: var(--fs-m); font-weight: 500; }
+.krow .s { font-size: var(--fs-s); color: var(--c-muted); }
+.later { font-size: var(--fs-s); color: var(--c-muted); }
+.inline-note { max-width: var(--chat-col); margin: 0 auto var(--s-2); border: 1px solid rgba(var(--c-warn-rgb), .5); border-radius: var(--radius-s); padding: var(--s-2) var(--s-3); font-size: var(--fs-m); color: var(--c-text); display: flex; flex-direction: column; gap: var(--s-2); background: var(--c-surface); }
+.inline-note .acts { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; }
+.state-box { margin: auto; max-width: 30rem; display: flex; flex-direction: column; gap: var(--s-2); align-items: flex-start; padding: var(--s-5); }
+.state-box h2 { font-size: var(--fs-l); margin: 0; }
+.state-box p { margin: 0; color: var(--c-text-2); }
+.stale { font-size: var(--fs-s); color: var(--c-muted); text-align: center; }
+.amenu { position: absolute; right: 12px; top: 52px; width: 15rem; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-m); box-shadow: 0 8px 24px rgba(0,0,0,.5); padding: var(--s-2); display: flex; flex-direction: column; gap: var(--s-2); z-index: 5; }
+.amenu .cap { font-size: var(--fs-xs); font-weight: 600; color: var(--c-muted); letter-spacing: .04em; text-transform: uppercase; padding: 0 var(--s-1); }
+.amenu .grp { display: flex; flex-direction: column; gap: var(--s-1); padding: 0 var(--s-1); }
+.amenu .gl { font-size: var(--fs-s); color: var(--c-text-2); }
+.amenu .note { font-size: var(--fs-xs); color: var(--c-muted); }
+.seg { display: flex; border: 1px solid var(--c-border); border-radius: var(--radius-s); background: var(--c-surface-2); padding: 2px; gap: 2px; }
+.seg span { flex: 1; text-align: center; font-size: var(--fs-s); padding: 4px 4px; white-space: nowrap; border-radius: var(--radius-xs); color: var(--c-text-2); }
+.seg span.on { background: var(--c-accent-bg); color: var(--c-text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--c-accent); }
+.amenu .it { padding: var(--s-2) var(--s-2); border-radius: var(--radius-s); font-size: var(--fs-m); }
+.amenu .it.danger { color: var(--c-err-text); border-top: 1px solid var(--c-border-soft); border-radius: 0; }
+.amenu .sep { border-top: 1px solid var(--c-border-soft); }
+.scrim { position: absolute; inset: 0; background: rgba(0,0,0,.35); z-index: 4; }
+.phone .page { padding: var(--s-3) var(--s-3) var(--s-5); }
+.phone .page h1 { display: none; }
+.phone .card { padding: var(--s-3); }
+.phone .chk { min-height: 48px; }
+.phone .frow { grid-template-columns: 1fr; gap: var(--s-1); }
+.phone .sel-box { height: 44px; max-width: none; }
+.phone .result .acts a { min-height: 44px; }
+.phone .memline a { min-height: 44px; display: inline-flex; align-items: center; }
+.phone .amenu { left: 8px; right: 8px; width: auto; top: 50px; }
+.phone .seg span { padding: 10px 6px; }
+.phone .amenu .it { min-height: 44px; display: flex; align-items: center; }
+.phone .inline-note .btn { height: 44px; }
+.phone .mfoot .linkbtn { min-height: 44px; }
 </style>
 </head>
 <body>
@@ -189,6 +258,13 @@ button { font: inherit; color: inherit; }
  <h1>Prototipo · Manager</h1>
  <p>Datos ficticios. Cada pantalla se abre con su ancla (escritorio 1280×800, teléfono 390×844).</p>
  <ul>
+  <li><strong>8B · el Manager lee</strong></li>
+  <li><a href="#d-8b-thread">Escritorio · hilo 8B, procedencia discreta</a> · <a href="#d-8b-prov">desplegada</a></li>
+  <li><a href="#d-8b-settings">Escritorio · Ajustes (quitar un proyecto)</a> · <a href="#d-8b-memory">Memoria</a></li>
+  <li><a href="#d-8b-login">Escritorio · sin cuenta conectada</a> · <a href="#d-8b-empty">sin proyectos</a> · <a href="#d-8b-error">error</a></li>
+  <li><a href="#d-8b-start">Escritorio · Cuenta › Pantalla inicial</a></li>
+  <li><a href="#p-8b-list">Teléfono · conversaciones 8B</a> · <a href="#p-8b-thread">hilo</a> · <a href="#p-8b-prov">procedencia</a> · <a href="#p-8b-settings">Ajustes</a> · <a href="#p-8b-memory">Memoria</a> · <a href="#p-8b-login">sin cuenta</a> · <a href="#p-8b-start">Pantalla inicial</a></li>
+  <li><strong>8C y 8D</strong> (propuesta 8A·3)</li>
   <li><a href="#d-entry">Escritorio · entrada y chat con lista de conversaciones</a></li>
   <li><a href="#d-trace">Escritorio · respuesta con «Cómo llegó a esto» desplegado</a></li>
   <li><a href="#d-proactive">Escritorio · mensaje que inicia el Manager</a></li>
@@ -258,10 +334,10 @@ button { font: inherit; color: inherit; }
   <div class="mb">
    <p>Desde tu última consulta (viernes 18-12, 14:00), en el Proyecto A:</p>
    <ul>
-    <li><span class="prov">comprobado</span><span>Se mergeó el <a class="ref">PR #41</a> «Filtro por fecha» (sábado 19-12).</span></li>
-    <li><span class="prov">comprobado</span><span>La tarea <a class="ref">#43</a> «Exportar a CSV» sigue en curso y no tiene eventos desde el 18-12.</span></li>
-    <li><span class="prov">según @arquitecto-a</span><span>#43 espera una decisión tuya sobre el formato de las fechas.</span></li>
-    <li><span class="prov inf">inferencia</span><span class="inf-text">No está trabada por un error: falta esa respuesta.</span></li>
+    <li>Se mergeó el <a class="ref">PR #41</a> «Filtro por fecha» (sábado 19-12).<span class="pv">comprobado en el tablero</span></li>
+    <li>La tarea <a class="ref">#43</a> «Exportar a CSV» sigue en curso, sin eventos desde el 18-12.<span class="pv">comprobado en el tablero</span></li>
+    <li>#43 espera una decisión tuya sobre el formato de las fechas.<span class="pv">según @arquitecto-a, en «Exportador» 18-12</span></li>
+    <li><span class="mark">inferencia</span>No está trabada por un error: falta esa respuesta.<span class="pv">deducido de las dos líneas anteriores</span></li>
    </ul>
    <div class="q" role="group" aria-label="Pregunta de @arquitecto-a">
     <div class="qh">Te espera · pregunta de <span class="aname a">@arquitecto-a</span> · Proyecto A</div>
@@ -340,13 +416,13 @@ button { font: inherit; color: inherit; }
    <p>Buen día. Desde ayer a las 09:00:</p>
    <p><b>Proyecto A</b></p>
    <ul>
-    <li><span class="prov">comprobado</span><span>Se cerraron 2 tareas (<a class="ref">#39</a>, <a class="ref">#40</a>), las dos con revisión.</span></li>
-    <li><span class="prov">según @arquitecto-a</span><span>El <a class="ref">PR #44</a> está listo para revisar.</span></li>
+    <li>Se cerraron 2 tareas (<a class="ref">#39</a>, <a class="ref">#40</a>), las dos con revisión.<span class="pv">comprobado en el tablero</span></li>
+    <li>El <a class="ref">PR #44</a> está listo para revisar.<span class="pv">según @arquitecto-a</span></li>
    </ul>
    <p><b>Proyecto B</b></p>
    <ul>
-    <li><span class="prov">comprobado</span><span>Sin eventos desde el 17-12; <span class="aname b">@arquitecto-b</span> tiene 1 tarea en curso.</span></li>
-    <li><span class="prov inf">inferencia</span><span class="inf-text">Parece detenido. ¿Querés que le pregunte qué lo frena?</span></li>
+    <li>Sin eventos desde el 17-12; <span class="aname b">@arquitecto-b</span> tiene 1 tarea en curso.<span class="pv">comprobado en el tablero</span></li>
+    <li><span class="mark">inferencia</span>Parece detenido. ¿Querés que le pregunte qué lo frena?</li>
    </ul>
    <p>Te esperan 2 decisiones en Pendientes. <a class="ref">Abrir Pendientes ›</a></p>
   </div>
@@ -492,6 +568,300 @@ button { font: inherit; color: inherit; }
  <div class="comp"><div class="hint">Para @arquitecto-a</div><div class="field"><svg class="ico" style="width:20px;height:20px"><use href="#i-clip"/></svg><span class="ph">Escribí un mensaje · @ para mencionar</span><span class="send"><svg width="16" height="16"><use href="#i-send"/></svg></span></div></div>
 </section>
 
+<!-- ═══════════════ 8B: EL MANAGER LEE (adenda #931) ═══════════════ -->
+<template id="t-dconvs8b">
+ <section class="convs" aria-label="Conversaciones con el Manager">
+  <div class="head"><span class="ttl">Manager</span><span class="ibtn" aria-label="Conversación nueva"><svg><use href="#i-plus"/></svg></span></div>
+  <div class="pages">
+   <div class="row c-mem"><svg class="ico"><use href="#i-book"/></svg>Memoria</div>
+   <div class="row c-set"><svg class="ico"><use href="#i-gear"/></svg>Ajustes</div>
+  </div>
+  <div class="row c-a"><span class="t"><span class="n">Qué cambió en Proyecto A</span><span class="s">Falta tu respuesta sobre el formato de fechas</span></span><span class="tm">10:06</span></div>
+  <div class="row c-b"><span class="t"><span class="n bold">Cómo va Proyecto B</span><span class="s">Sin eventos desde el 17-12</span></span><span class="tm">ayer</span></div>
+  <div class="row"><span class="t"><span class="n">Cómo prefiero los resúmenes</span><span class="s">Anotado: listas cortas, primero lo trabado</span></span><span class="tm">18-12</span></div>
+  <div class="more">Ver archivadas (1)</div>
+ </section>
+</template>
+
+<template id="t-answer8b">
+ <article class="msg in" aria-label="Manager, 10:06">
+  <div class="mh"><span class="av mgr sm" aria-hidden="true">M</span><span class="aname mgr">Manager</span><span class="tm">10:06</span></div>
+  <div class="mb">
+   <p>Desde tu última consulta (viernes 18-12, 14:00), en el Proyecto A:</p>
+   <ul>
+    <li>Se mergeó el <a class="ref">PR #41</a> «Filtro por fecha» (sábado 19-12).<span class="pv">comprobado en el tablero</span></li>
+    <li>La tarea <a class="ref">#43</a> «Exportar a CSV» sigue en curso, sin eventos desde el 18-12.<span class="pv">comprobado en el tablero</span></li>
+    <li>#43 espera una decisión tuya sobre el formato de las fechas.<span class="pv">según @arquitecto-a, en «Exportador» 18-12</span></li>
+    <li><span class="mark">no coincide</span>@arquitecto-a dio por terminada la tarea <a class="ref">#45</a> «Importar planillas», pero en el tablero sigue en revisión.<span class="pv">su mensaje del 19-12 y el tablero</span></li>
+    <li><span class="mark">dato del 12-12</span>El despliegue de prueba estaba caído; no hay nada más nuevo.<span class="pv">según @dev-a</span></li>
+    <li><span class="mark">sin confirmar</span>El exportador ya genera el CSV completo: lo dice @arquitecto-a y ninguna tarea ni PR lo respalda.<span class="pv">según @arquitecto-a</span></li>
+    <li><span class="mark">inferencia</span>#43 no está trabada por un error: falta tu respuesta.<span class="pv">deducido de las líneas 2 y 3</span></li>
+   </ul>
+   <p>La pregunta está en Pendientes. <a class="ref">Abrir Pendientes ›</a></p>
+  </div>
+  <div class="mfoot">
+   <button class="linkbtn PROVBTN" aria-expanded="false">Procedencia y fuentes ▾</button>
+   <span class="cnt">5 fuentes</span>
+  </div>
+  <div class="PROVSLOT"></div>
+ </article>
+</template>
+<template id="t-prov8b">
+ <div class="trace" aria-label="Procedencia y fuentes">
+  <div class="srcs" style="border-top:0;padding-top:0">Fuentes: <a>PR #41</a><a>tarea #43</a><a>tarea #45</a><a>mensaje de @arquitecto-a, 19-12</a><a>mensaje de @dev-a, 12-12</a></div>
+  <div class="why">Leyó lo que cambió en el Proyecto A desde el 18-12, 14:00 (12 eventos de tareas, 1 PR). Contexto que recibió: ⋯ del mensaje.</div>
+ </div>
+</template>
+
+<template id="t-thread8b">
+ <article class="msg me"><div class="mh">Vos → Manager<span class="tm">10:05</span></div><div class="mb">¿Qué cambió en el Proyecto A desde el viernes?</div><div class="rs"><span class="chip ok">✓ Manager</span></div></article>
+ <div data-t="t-answer8b"></div>
+</template>
+
+<section class="screen" id="d-8b-thread" data-dev="d">
+ <div data-t="t-dhdr"></div>
+ <div class="body">
+  <div data-t="t-dside"></div>
+  <div data-t="t-dconvs8b" data-sel="c-a"></div>
+  <main class="main">
+   <div class="thead"><div class="t"><div class="tt">Qué cambió en Proyecto A</div><div class="ts">Manager · disponible</div></div><span class="ibtn"><svg><use href="#i-search"/></svg></span><span class="ibtn">⋯</span></div>
+   <div class="thread"><div class="col"><div data-t="t-thread8b"></div></div></div>
+   <div data-t="t-dcomp"></div>
+  </main>
+ </div>
+</section>
+
+<section class="screen" id="d-8b-prov" data-dev="d">
+ <div data-t="t-dhdr"></div>
+ <div class="body">
+  <div data-t="t-dside"></div>
+  <div data-t="t-dconvs8b" data-sel="c-a"></div>
+  <main class="main">
+   <div class="thead"><div class="t"><div class="tt">Qué cambió en Proyecto A</div><div class="ts">Manager · disponible</div></div><span class="ibtn"><svg><use href="#i-search"/></svg></span><span class="ibtn">⋯</span></div>
+   <div class="thread scroll-trace"><div class="col"><div data-t="t-answer8b" data-prov="1"></div></div></div>
+   <div data-t="t-dcomp"></div>
+  </main>
+ </div>
+</section>
+
+<template id="t-settings">
+ <div class="in">
+  <h1>Ajustes del Manager</h1>
+  <div class="card">
+   <h2>Proyectos que puede leer</h2>
+   <p class="help">Lee sus tareas, temas, conocimiento e historial. No escribe en ellos.</p>
+   <label class="chk"><input type="checkbox" checked> Proyecto A</label>
+   <label class="chk"><input type="checkbox"> Proyecto B</label>
+   <div class="result" role="status">
+    <span>Quitaste Proyecto B. El Manager ya no puede leerlo ni lo usa en sus respuestas. Lo que ya leyó puede seguir en su memoria hasta que la reinicies.</span>
+    <span class="acts"><a class="ref">Deshacer</a><a class="ref">Ir a Memoria ›</a></span>
+    <span class="placeholder">Detalle de qué deja de leer y qué pasa con un pedido en curso: adenda #930</span>
+   </div>
+   <div class="arch"><span class="gap" aria-hidden="true"></span><span>Proyecto C · Archivado · deja de leerse</span></div>
+   <div class="arch"><span class="gap" aria-hidden="true"></span><span>Proyecto D · Archivado</span></div>
+  </div>
+  <div class="card">
+   <h2>Modelo</h2>
+   <div class="frow"><span class="lbl">Modelo</span><span class="sel-box">Predeterminado de la cuenta <span>⌄</span></span></div>
+   <div class="frow"><span class="lbl">Esfuerzo</span><span class="sel-box">Medio <span>⌄</span></span></div>
+   <p class="help">Se guarda al elegir. Rige desde su próximo mensaje.</p>
+  </div>
+  <div class="card">
+   <h2>Su sesión</h2>
+   <div class="stline">Cuenta del modelo: <span class="ok">conectada</span></div>
+   <div class="stline">Sesión: <span class="ok">en marcha</span> · <a class="ref">Abrir su sesión ›</a></div>
+  </div>
+  <p class="later">Pantalla inicial: Resumen · <a class="ref">Cambiar en Cuenta ›</a></p>
+ </div>
+</template>
+
+<section class="screen" id="d-8b-settings" data-dev="d">
+ <div data-t="t-dhdr"></div>
+ <div class="body">
+  <div data-t="t-dside"></div>
+  <div data-t="t-dconvs8b" data-sel="c-set"></div>
+  <main class="main"><div class="page"><div data-t="t-settings"></div></div></main>
+ </div>
+</section>
+
+<template id="t-memory">
+ <div class="in">
+  <h1>Memoria del Manager</h1>
+  <p class="lead">Lo que recuerda entre conversaciones. Para corregirlo, pedíselo: «Corregir…» te lleva a una conversación con el pedido escrito.</p>
+  <div class="card">
+   <h2>Preferencias y datos tuyos</h2>
+   <div class="memline"><span>Prefiere listas cortas, primero lo trabado.</span><a class="ref">Corregir…</a></div>
+   <div class="memline"><span>Trabaja de lunes a viernes; los fines de semana no espera respuestas.</span><a class="ref">Corregir…</a></div>
+   <div class="memline"><span>Fechas en formato 21-12.</span><a class="ref">Corregir…</a></div>
+  </div>
+  <div class="card">
+   <h2>Lo que anotó</h2>
+   <div class="krow"><div class="n">Proyecto B: los informes se revisan los jueves</div><div class="s">vigente · escrita por el Manager · 18-12</div></div>
+   <div class="krow"><div class="n">Proyecto A: el exportador va primero que la importación</div><div class="s">vigente · escrita por el Manager · verificada por vos · 15-12</div></div>
+  </div>
+  <div class="card">
+   <h2>Reiniciar la memoria</h2>
+   <p class="help">Borra sus preferencias y lo que anotó, también lo que leyó de proyectos que ya no puede leer. Las conversaciones quedan.</p>
+   <div><span class="btn danger sm">Reiniciar memoria…</span></div>
+  </div>
+ </div>
+</template>
+
+<section class="screen" id="d-8b-memory" data-dev="d">
+ <div data-t="t-dhdr"></div>
+ <div class="body">
+  <div data-t="t-dside"></div>
+  <div data-t="t-dconvs8b" data-sel="c-mem"></div>
+  <main class="main"><div class="page"><div data-t="t-memory"></div></div></main>
+ </div>
+</section>
+
+<template id="t-loginnote">
+ <div class="inline-note" role="status">
+  <span>El Manager no puede responder hasta que conectes su cuenta. Tu mensaje queda en cola y se responde solo al conectarla.</span>
+  <span class="acts"><span class="btn primary sm">Conectar cuenta · Claude</span><span class="later">Se abre la Terminal de su sesión.</span></span>
+ </div>
+</template>
+
+<section class="screen" id="d-8b-login" data-dev="d">
+ <div data-t="t-dhdr"></div>
+ <div class="body">
+  <div data-t="t-dside"></div>
+  <div data-t="t-dconvs8b" data-sel="c-b"></div>
+  <main class="main">
+   <div class="thead"><div class="t"><div class="tt">Cómo va Proyecto B</div><div class="ts">Manager · <span style="color:var(--c-warn)">esperando login</span></div></div><span class="ibtn"><svg><use href="#i-search"/></svg></span><span class="ibtn">⋯</span></div>
+   <div class="thread"><div class="col">
+    <article class="msg me"><div class="mh">Vos → Manager<span class="tm">10:12</span></div><div class="mb">¿Cómo va el Proyecto B?</div><div class="rs"><span class="av mgr sm" aria-hidden="true">M</span><span class="aname mgr">Manager</span><span class="chip warn">esperando login</span></div></article>
+   </div></div>
+   <div class="comp" style="border-top:0"><div data-t="t-loginnote"></div><div class="in"><div class="field"><svg class="ico" style="width:20px;height:20px"><use href="#i-clip"/></svg><span class="ph">Escribile al Manager…</span><span class="send"><svg width="16" height="16"><use href="#i-send"/></svg></span></div></div></div>
+  </main>
+ </div>
+</section>
+
+<section class="screen" id="d-8b-empty" data-dev="d">
+ <div data-t="t-dhdr"></div>
+ <div class="body">
+  <div data-t="t-dside"></div>
+  <section class="convs"><div class="head"><span class="ttl">Manager</span><span class="ibtn"><svg><use href="#i-plus"/></svg></span></div>
+   <div class="pages"><div class="row"><svg class="ico"><use href="#i-book"/></svg>Memoria</div><div class="row"><svg class="ico"><use href="#i-gear"/></svg>Ajustes</div></div>
+   <div class="more">Todavía no hay conversaciones.</div></section>
+  <main class="main">
+   <div class="thread"><div class="empty">
+    <h2>Hablá con el Manager</h2>
+    <p>Te cuenta qué pasa en los proyectos que le autorices y recuerda cómo preferís las cosas. Solo lee: no escribe en los proyectos ni decide por vos.</p>
+    <div class="notice">Todavía no puede leer ningún proyecto. <a class="ref">Elegí cuáles ›</a></div>
+    <div class="sugg">
+     <span class="btn">¿Qué cambió en mis proyectos desde ayer?</span>
+     <span class="btn">¿Qué quedó trabado en el Proyecto A?</span>
+     <span class="btn">Prefiero los resúmenes en listas cortas</span>
+    </div>
+    <p style="font-size:var(--fs-s);color:var(--c-muted)">Las sugerencias completan el campo; no se envían solas.</p>
+   </div></div>
+   <div data-t="t-dcomp"></div>
+  </main>
+ </div>
+</section>
+
+<section class="screen" id="d-8b-error" data-dev="d">
+ <div data-t="t-dhdr"></div>
+ <div class="body">
+  <div data-t="t-dside"></div>
+  <div data-t="t-dconvs8b" data-sel="c-b"></div>
+  <main class="main">
+   <div class="thead"><div class="t"><div class="tt">Cómo va Proyecto B</div><div class="ts">Manager · disponible</div></div><span class="ibtn"><svg><use href="#i-search"/></svg></span><span class="ibtn">⋯</span></div>
+   <div class="thread"><div class="state-box" role="alert">
+    <h2>No se pudo leer la conversación</h2>
+    <p>Puede ser la conexión. Lo que escribiste no se perdió.</p>
+    <span class="btn">Reintentar</span>
+   </div></div>
+   <div data-t="t-dcomp"></div>
+  </main>
+ </div>
+</section>
+
+<template id="t-amenu">
+ <div class="scrim"></div>
+ <div class="amenu" role="menu" aria-label="Cuenta">
+  <div class="cap">Cuenta</div>
+  <div class="grp"><span class="gl">Tamaño del texto</span><div class="seg"><span class="on">Normal</span><span>Grande</span><span>Muy grande</span></div></div>
+  <div class="grp"><span class="gl">Pantalla inicial</span><div class="seg START"><span class="on">Resumen</span><span>Manager</span></div><span class="note">Se guarda en tu cuenta.</span></div>
+  <div class="sep"></div>
+  <div class="it">Plantillas</div>
+  <div class="it">Notificaciones…</div>
+  <div class="it danger">Salir</div>
+ </div>
+</template>
+
+<section class="screen" id="d-8b-start" data-dev="d" style="position:relative">
+ <div data-t="t-dhdr"></div>
+ <div class="body">
+  <div data-t="t-dside" data-sel-side="res"></div>
+  <main class="main"><div class="page"><div class="in"><h1>Resumen</h1><p class="lead">Lo de hoy: tal cual, sin cambios.</p></div></div></main>
+ </div>
+ <div data-t="t-amenu"></div>
+</section>
+
+<!-- Teléfono 8B -->
+<template id="t-pcomp">
+ <div class="comp"><div class="field"><svg class="ico" style="width:20px;height:20px"><use href="#i-clip"/></svg><span class="ph">Escribile al Manager…</span><span class="send"><svg width="16" height="16"><use href="#i-send"/></svg></span></div></div>
+</template>
+
+<section class="screen phone" id="p-8b-list" data-dev="p">
+ <header class="hdr"><span class="ibtn">‹</span><span class="av mgr" aria-hidden="true">M</span><span class="t" style="flex:1"><span class="brand" style="display:block;line-height:1.1">Manager</span><span style="font-size:var(--fs-s);color:var(--c-ok)">disponible</span></span>
+  <span class="ibtn"><svg><use href="#i-search"/></svg></span><span class="ibtn"><svg><use href="#i-inbox"/></svg><span class="pill" style="top:4px;right:2px">2</span></span></header>
+ <div class="list">
+  <div class="pages"><div class="row"><svg class="ico"><use href="#i-book"/></svg>Memoria</div><div class="row"><svg class="ico"><use href="#i-gear"/></svg>Ajustes</div></div>
+  <div class="sgroup">Conversaciones</div>
+  <div class="row"><span class="t"><span class="n">Qué cambió en Proyecto A</span><span class="s">Falta tu respuesta sobre el formato de fechas</span></span><span class="tm">10:06</span></div>
+  <div class="row"><span class="t"><span class="n bold">Cómo va Proyecto B</span><span class="s">Sin eventos desde el 17-12</span></span><span class="tm">ayer</span></div>
+  <div class="row"><span class="t"><span class="n">Cómo prefiero los resúmenes</span><span class="s">Anotado: listas cortas, primero lo trabado</span></span><span class="tm">18-12</span></div>
+  <div class="more">Ver archivadas (1)</div>
+ </div>
+ <div class="pfoot"><span class="btn primary">+ Conversación nueva</span><span class="btn">Cuenta</span></div>
+</section>
+
+<section class="screen phone" id="p-8b-thread" data-dev="p">
+ <div class="thead"><span class="ibtn">‹</span><div class="t"><div class="tt">Qué cambió en Proyecto A</div><div class="ts">Manager · disponible</div></div><span class="ibtn"><svg><use href="#i-search"/></svg></span><span class="ibtn">⋯</span></div>
+ <div class="thread scroll-trace"><div data-t="t-thread8b"></div></div>
+ <div data-t="t-pcomp"></div>
+</section>
+
+<section class="screen phone" id="p-8b-prov" data-dev="p">
+ <div class="thead"><span class="ibtn">‹</span><div class="t"><div class="tt">Qué cambió en Proyecto A</div><div class="ts">Manager · disponible</div></div><span class="ibtn"><svg><use href="#i-search"/></svg></span><span class="ibtn">⋯</span></div>
+ <div class="thread scroll-trace"><div data-t="t-answer8b" data-prov="1"></div></div>
+ <div data-t="t-pcomp"></div>
+</section>
+
+<section class="screen phone" id="p-8b-settings" data-dev="p">
+ <div class="thead"><span class="ibtn">‹</span><div class="t"><div class="tt">Ajustes</div><div class="ts">Manager</div></div></div>
+ <div class="page"><div data-t="t-settings"></div></div>
+</section>
+
+<section class="screen phone" id="p-8b-memory" data-dev="p">
+ <div class="thead"><span class="ibtn">‹</span><div class="t"><div class="tt">Memoria</div><div class="ts">Manager</div></div></div>
+ <div class="page"><div data-t="t-memory"></div></div>
+</section>
+
+<section class="screen phone" id="p-8b-login" data-dev="p">
+ <div class="thead"><span class="ibtn">‹</span><div class="t"><div class="tt">Cómo va Proyecto B</div><div class="ts">Manager · <span style="color:var(--c-warn)">esperando login</span></div></div><span class="ibtn"><svg><use href="#i-search"/></svg></span><span class="ibtn">⋯</span></div>
+ <div class="thread">
+  <article class="msg me"><div class="mh">Vos → Manager<span class="tm">10:12</span></div><div class="mb">¿Cómo va el Proyecto B?</div><div class="rs"><span class="av mgr sm" aria-hidden="true">M</span><span class="aname mgr">Manager</span><span class="chip warn">esperando login</span></div></article>
+ </div>
+ <div class="comp" style="border-top:0"><div data-t="t-loginnote"></div><div class="field"><svg class="ico" style="width:20px;height:20px"><use href="#i-clip"/></svg><span class="ph">Escribile al Manager…</span><span class="send"><svg width="16" height="16"><use href="#i-send"/></svg></span></div></div>
+</section>
+
+<section class="screen phone" id="p-8b-start" data-dev="p" style="position:relative">
+ <div data-t="t-phdr"></div>
+ <div class="list">
+  <div class="row"><span class="av mgr" aria-hidden="true">M</span><span class="t"><span class="n bold">Manager</span><span class="s">Falta tu respuesta sobre el formato de fechas</span></span><span class="tm">10:06</span></div>
+  <div class="row"><svg class="ico"><use href="#i-grid"/></svg><span class="t"><span class="n">Resumen</span></span></div>
+  <div class="sgroup"><span class="chev">⌄</span>Proyectos</div>
+  <div class="indent"><div class="row"><span class="t"><span class="n">Proyecto A</span></span></div><div class="row"><span class="t"><span class="n">Proyecto B</span></span></div></div>
+ </div>
+ <div class="pfoot"><span class="btn primary">+ Sesión nueva</span><span class="btn">Cuenta</span></div>
+ <div data-t="t-amenu"></div>
+</section>
+
 <script>
 // Arma las pantallas desde las plantillas (clonando nodos, sin innerHTML con datos).
 function fill(root) {
@@ -504,6 +874,16 @@ function fill(root) {
 			btn.textContent = "Ocultar cómo llegó ▴";
 			btn.setAttribute("aria-expanded", "true");
 			frag.querySelector(".TRACESLOT").append(document.getElementById("t-trace").content.cloneNode(true));
+		}
+		const pbtn = frag.querySelector(".PROVBTN");
+		if (pbtn && slot.dataset.prov) {
+			pbtn.textContent = "Ocultar procedencia ▴";
+			pbtn.setAttribute("aria-expanded", "true");
+			pbtn.closest(".msg").classList.add("prov-on");
+			frag.querySelector(".PROVSLOT").append(document.getElementById("t-prov8b").content.cloneNode(true));
+		}
+		if (slot.dataset.selSide) {
+			for (const r of frag.querySelectorAll(".side > .row")) r.classList.toggle("sel", !r.classList.contains("mgr-row"));
 		}
 		fill(frag);
 		slot.replaceWith(frag);
