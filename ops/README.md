@@ -50,6 +50,22 @@ holds every host-specific value; the script's header lists the keys.
 `st-ops/` lets an operator session run the host's deploy kit (`<kit>`) over SSH without root, the
 docker group or another session's key; every writing step needs the owner's signature. See `st-ops/README.md`.
 
+## `kit/` — the deploy kit and its leak controls
+
+The host's deploy kit moves here, sanitised and with a new history (#1246, 7P·1). The host's values
+stay in its configuration directory, outside the repository. Three controls keep them out:
+
+1. **By name** — `kit_tree_clean` (`lib/checks.sh`): the kit is exactly a commit (nothing modified,
+   untracked or *ignored* under `ops/kit`) and has no `*.conf`, `.env` or `KEEP_ROLLBACK_TAGS` in it.
+2. **Exact values** — `kit/tools/leak-check.sh`, on the host only, against the real configuration:
+   the operator's pre-commit hook, every diff before it is published, and `01-preflight`. Every key
+   is private unless `kit/public-keys.txt` names it. It prints key, file and line, never the value.
+3. **Shapes** — `kit/tools/shape-check.sh` (`kit/tests/no-host-values.test.sh` in CI): addresses,
+   root-home paths, domains, e-mails, ids, private keys and tokens that look like host data.
+
+CI's `kit` job runs 1, `shellcheck` on every shell file of the kit and its tests (which include 3).
+CI runs after a push, and in a public repository a push is a publication: 2 is the guard, 3 the net.
+
 ## Run the tests
 
 ```bash
@@ -57,5 +73,6 @@ bash ops/test/checks.test.sh   # no network, no Docker (a stub stands in for `do
 bash ops/test/retention.test.sh
 bash ops/test/backup-nas.test.sh   # needs rsync; a local directory stands in for the NAS
 bash ops/st-ops/test/run.sh        # needs ssh-keygen, git, python3
+for t in ops/kit/tests/*.test.sh; do bash "$t"; done
 shellcheck -x ops/lib/checks.sh ops/test/checks.test.sh ops/backup/st-backup-nas.sh ops/test/*.test.sh
 ```

@@ -108,6 +108,32 @@ flock_held() {
 	awk -v id="$id" '$2 == "FLOCK" && $6 == id { c++ } END { print (c > 0) ? "held" : "not-held" }' "${2:-/proc/locks}"
 }
 
+# ── Kit tree ─────────────────────────────────────────────────────────────────
+
+# kit_tree_clean <repo> <subdir> — succeed iff <subdir> of the git clone <repo> is exactly a commit:
+# nothing modified, staged, untracked or IGNORED under it, and no host configuration in it by name.
+# This is what lets the deploy kit drop SHA256SUMS (#1246, 7P·1): "a clean commit of main" says the
+# same, but only if ignored files count, since a .gitignore naming host.conf would otherwise hide the
+# one file that must never be there. Scoped to <subdir>: the clone's other files are not the kit's.
+# The name check also covers tracked files, so a conf committed by mistake fails too.
+# Prints what is wrong (paths only; contents are never read). Returns 1 when not clean, 2 when git
+# cannot answer: an unreadable clone is not a clean one.
+kit_tree_clean() {
+	local st bad
+	[ -d "$1/$2" ] || { echo "kit_tree_clean: no directory [$1/$2]"; return 2; }
+	st=$(git -C "$1" status --porcelain=v1 --ignored=matching --untracked-files=all -- "$2") || {
+		echo "kit_tree_clean: git status failed in [$1]"
+		return 2
+	}
+	# host.conf, rNN.conf, their editor/backup copies (host.conf.bak, r13.conf~), an .env, the
+	# rollback-tag list; *.example is the versioned template and the only exception.
+	bad=$(cd "$1/$2" && find . -name .git -prune -o -type f \( -name '*.conf' -o -name '*.conf.*' -o -name '*.conf~' -o -name '.env*' -o -name KEEP_ROLLBACK_TAGS \) ! -name '*.example' -print | sed 's|^\./||' | LC_ALL=C sort)
+	if [ -z "$st" ] && [ -z "$bad" ]; then return 0; fi
+	[ -n "$st" ] && printf '%s\n' "$st" | sed 's/^/  not clean: /'
+	[ -n "$bad" ] && printf '%s\n' "$bad" | sed 's/^/  host configuration by name: /'
+	return 1
+}
+
 # ── Docker ───────────────────────────────────────────────────────────────────
 
 # wait_image_unused <image> [seconds] — wait until no container (any state) uses the image.
