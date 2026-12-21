@@ -30,6 +30,7 @@ on:
       - "backend/src/dockerManager.ts"
       - "backend/src/workspaceWrite.ts"
       - "backend/src/fsWrite.smoke.ts"
+      - "backend/src/browser/**"
       - ".github/workflows/session-image.yml"
   push:
     branches: [main]
@@ -38,6 +39,7 @@ on:
       - "backend/src/dockerManager.ts"
       - "backend/src/workspaceWrite.ts"
       - "backend/src/fsWrite.smoke.ts"
+      - "backend/src/browser/**"
       - ".github/workflows/session-image.yml"
 
 # Same shape as ci.yml: cancel superseded PR runs, never cancel main.
@@ -88,3 +90,16 @@ jobs:
       - name: tmux client release smoke test (#444, real Docker)
         working-directory: backend
         run: npx tsx src/tmuxClients.smoke.ts shared-terminal-session
+
+      # #576 phase 1: the agents' isolated browser against a real dockerd —
+      # Chromium with its sandbox under our seccomp profile, network none,
+      # nothing of ours inside, caps, 0 leftovers after a backend restart.
+      # The backend never pulls this image (it must be on the host); here
+      # the job pulls it, by the same digest spec.ts pins.
+      - name: Pull the browser image (by digest)
+        working-directory: backend
+        run: docker pull "$(npx tsx -e 'console.log(require("./src/browser/spec.ts").BROWSER_IMAGE)')"
+
+      - name: Isolated browser smoke test (#576, real Docker)
+        working-directory: backend
+        run: npx tsx src/browser/browser.smoke.ts
