@@ -350,6 +350,18 @@ describe("consistency against the trigger (#289)", () => {
 			ins.run(U, "gama", leaf, null);
 			ins.run(U, "system", leaf, 7);
 			ins.run(U, "owner", leaf, null);
+			// v58 (#1094): one cancelled with no attempt gives its count back, and
+			// the rows no longer hold it either.
+			const unrun = Number(
+				db
+					.prepare(
+						"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, task_id) VALUES (?, 'gama', 'gama', 'request', 'b', 'pending', 'p2', ?)",
+					)
+					.run(U, leaf).lastInsertRowid,
+			);
+			db.prepare(
+				"UPDATE agent_messages SET state = 'failed', cancelled_at = datetime('now'), finished_at = datetime('now') WHERE id = ?",
+			).run(unrun);
 			const counter = db.prepare(
 				"SELECT requests_used AS r, budget_used AS b FROM tasks WHERE id = ?",
 			);
