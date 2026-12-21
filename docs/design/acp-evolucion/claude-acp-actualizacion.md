@@ -7,18 +7,21 @@ Cada afirmación lleva su origen:
 - **[N]** leído en las notas de versión oficiales o en la descripción del PR que citan.
 - **[C]** verificado en código: `dist/` publicado de 0.108.0 (el instalado en `/opt/st-acp`) frente al de
   0.119.0 (tarball de npm), y `acp-runtime/runner.mjs` de `main` (d069249).
+- **[L]** probado en laboratorio por @qa (#871, `lab-claude-acp.md`, PR #1270), con el escenario entre
+  paréntesis. Agregado en la revisión del 2026-12-21 tras ese laboratorio.
 - **[H]** hipótesis: se deduce, nadie lo ejecutó. Va a la lista de pruebas de @qa (§7).
 
-Nada de este documento se probó contra un adaptador en marcha: eso es #871.
+La primera versión de este documento no se probó contra un adaptador en marcha. El laboratorio #871 lo
+hizo después y **corrigió una afirmación** (§4.4): donde difieren, vale el laboratorio.
 
 ## 1. Resumen
 
 - **No encontré ninguna incompatibilidad dura** en los puntos de contacto del runner: todos siguen
   presentes en 0.119.0 con el mismo nombre y forma [C] (§3).
-- **Cuatro cambios de comportamiento sí nos alcanzan** y hay que probarlos antes de cambiar el valor por
-  defecto (§4): un archivo de ajustes inválido ahora impide abrir la sesión; un 403 deja de ser «falta
-  login»; la cuota agotada llega con código propio y hora de reposición; el texto entre herramientas
-  ahora forma parte de la respuesta.
+- **Tres cambios de comportamiento nos alcanzan, los tres en caminos de error** (§4), confirmados en
+  laboratorio [L]: un archivo de ajustes inválido ahora impide abrir la sesión; un 403 deja de ser «falta
+  login»; la cuota agotada llega con código propio y hora de reposición. El cambio de la narración entre
+  herramientas (0.119.0) **no** es uno de ellos: sin diferencia observada en nuestro uso (§4.4).
 - **Dos riesgos del informe del 20-dic quedan descartados** [C]: el rechazo del «segundo escritor»
   (0.116.0) solo se aplica a un cliente que lo pide, y el cambio de «steer» (0.117.0) es de un método que
   el runner no usa. `[st-check]` no cambia por eso.
@@ -29,8 +32,8 @@ Nada de este documento se probó contra un adaptador en marcha: eso es #871.
 - **Lo más valioso que trae** está en el CLI que arrastra (Claude Code 2.1.326 → 2.1.353): arreglos de
   reanudación y de compactación en sesiones SDK, que es exactamente como lo usamos (§5).
 
-Recomendación para #875: actualizar, por el camino lado a lado, **después** de que R45 esté en producción
-y con dos ajustes chicos del runner decididos antes (§4.1 y §4.3). Sin urgencia.
+Recomendación: la de [`estrategia-actualizacion.md`](./estrategia-actualizacion.md) (#875), que ya
+incorpora el laboratorio.
 
 ## 2. Versiones y dependencias
 
@@ -69,16 +72,26 @@ Reconfirmado con `npm view` el 2026-12-21 [C]:
 | Entorno por sesión `_meta.claudeCode.options.env` (:827) | Se sigue aplicando en new y resume (`v1/acp-agent.js:8391`) |
 | `systemPrompt` en `session/new` y `session/resume` (:816) | Igual |
 | `session/set_mode` → `bypassPermissions` (:848) | Igual; `permissions/modes.js` solo agrega una constante |
-| `session/set_config_option` con `model` y `effort` (:882, :950) | Mismos ids. Cambia el orden de la lista y hay opciones nuevas (`fast`, `ultracode`); el runner busca por id |
+| `session/set_config_option` con `model` y `effort` (:882, :950) | Mismos ids. Cambia el orden de la lista y 0.119.0 quita la opción `agent`; `ultracode` ya estaba en 0.108.0 y `fast` no apareció con Haiku [L: `model`, p1]. El runner busca por id |
 | `elicitation/create` en modo `form` (:572) | Igual; agrega una clave `_meta` que no leemos |
 | `-32000` falta login (:1174) y `-32002` sesión perdida (:1181) | Siguen existiendo |
 | `terminal-auth` en `authMethods` (:607) | `auth-methods.js` sin diferencias |
 | `usage` y `_meta.quota.{token_count, model_usage}` (:1202) | Misma forma (`session-usage.js`) |
 | Compactación en reposo | `idle-compaction.js` sin diferencias en el adaptador |
 
-Que estén no prueba que se comporten igual: `session/close` y `session/resume` matando lo que la sesión
-dejó corriendo, y el prompt del sistema ignorado en un resume, son comportamientos del CLI que el runner
-da por ciertos «contra 0.108.0» y hay que volver a medir [H].
+Que estén no prueba que se comporten igual. El laboratorio midió después lo que importaba [L]:
+
+- `session/close` sigue terminando lo que la sesión dejó en segundo plano (`closekills`).
+- Un proceso con `st keep` sobrevive con la sesión abierta y en reposo, unos 25 s medidos, y retiene el
+  slot (R5). El cambio del CLI 2.1.333 no lo afectó.
+- Un segundo `session/prompt` a mitad de turno espera sin interrumpir, igual en las dos versiones
+  (`midturn`).
+- Dos escritores de una sesión siguen permitidos si el cliente no declara `sessionWriterGuard`, y el
+  turno del segundo se pierde del historial en las dos versiones (`writer`, `guardafter`).
+- Pedidos de sesión cruzados: 0.108.0 dejó un proceso de Claude Code vivo y 0.119.0 ninguno, en una sola
+  corrida (`orphans`).
+
+Sigue sin medir: el prompt del sistema ignorado en un resume [H].
 
 ## 4. Cambios de comportamiento que nos alcanzan
 
@@ -86,7 +99,10 @@ da por ciertos «contra 0.108.0» y hay que volver a medir [H].
 
 - Antes: Claude Code salteaba en silencio un `settings.json` con error y la sesión abría sin esos
   ajustes. Ahora `session/new` y `session/resume` fallan con `-32603` y el texto «Claude Code skipped the
-  invalid settings file …» [N][C: `startup-failure.js:59`].
+  invalid settings file …» [N][C: `startup-failure.js:59`]. Confirmado [L: `settings`, `settingsresume`,
+  R10]: el error trae `data.settingsErrors`, y pasa igual con un JSON válido de esquema incorrecto
+  (`permissions: "nada"`) y con el archivo del usuario o el del proyecto. Corregido el archivo, vuelve a
+  andar.
 - Efecto acá [C en el runner]: `openSession` lanza, y el bucle marca **`failed` cada mensaje que reclama**
   (`runner.mjs:1438–1450`), uno tras otro, hasta que alguien arregle el archivo. No hay espera ni se
   devuelve a la cola.
@@ -103,7 +119,8 @@ da por ciertos «contra 0.108.0» y hay que volver a medir [H].
   nosotros [N][C: `session-failure-extension.js:419`].
 - Efecto [C en el runner]: deja el camino de `-32000` (devolver + espera de login, `:1174`) y entra en
   `abandon` (`:1194`): el mensaje queda `uncertain` y sale un informe de recuperación, que también falla
-  si el 403 sigue.
+  si el 403 sigue. Confirmado [L: `apierrors`, R11]: el informe queda `uncertain` también, y la ficha del
+  agente queda con `authRequired: false`, así que no se ofrece «Conectar cuenta».
 - Es más correcto (no manda a loguearse por algo que el login no arregla) y saca casos del problema de
   #854 (copias del mismo mensaje en el transcript). El costo es un `uncertain` por mensaje mientras dure
   el 403. Contra `api.anthropic.com` directo un 403 es raro.
@@ -112,7 +129,9 @@ da por ciertos «contra 0.108.0» y hay que volver a medir [H].
 
 - En 0.108.0 un turno rechazado por límite de uso termina en `-32603` genérico. En 0.119.0 termina en
   **`-32003`** con `data.resetsAt` (cuándo puede pasar un reintento; nombra la ventana que se repone
-  última, #1821) [C: `quota-status.js:232`; no existe en el `dist` de 0.108.0].
+  última, #1821) [C: `quota-status.js:232`; no existe en el `dist` de 0.108.0]. Confirmado [L:
+  `apierrors` con login]: `data` trae además `poolId` y `meterId`, y antes del error llega un
+  `quota/status_update` con los medidores, que el runner ignora sin contestar.
 - Efecto hoy [C en el runner]: ninguno, los dos caen en `abandon` → `uncertain` + informe, por cada
   mensaje en cola mientras no haya cuota.
 - Lo que permite: que el runner reconozca `-32003`, deje de reclamar hasta `resetsAt` y lo muestre («sin
@@ -121,16 +140,21 @@ da por ciertos «contra 0.108.0» y hay que volver a medir [H].
 - También nuevo: `quota/status` y `quota/status_update`, el uso del plan por ventana (5 horas, semanal,
   por modelo) [C: `v1/acp-agent.js:590, 9531`]. Sirve para las métricas de consumo de la Etapa 7.
 
-### 4.4 El texto entre herramientas ahora es parte de la respuesta (0.119.0, #1885)
+### 4.4 Narración entre herramientas (0.119.0, #1885): sin diferencia observada — corregido
 
-- En Opus 5 y modelos posteriores, la prosa entre llamadas a herramientas llegaba como
-  `agent_thought_chunk`; ahora llega como `agent_message_chunk`. Y un bloque de pensamiento ya no llega
-  por partes sino entero al cerrarse [N][C: `sdk-to-acp.js:227`].
-- Efecto [C en el runner]: el runner abre un segmento nuevo en cada `tool_call` y entrega el último
-  segmento con texto (`:435–438`, `:453`). Si el turno termina con texto después de la última
-  herramienta, nada cambia. Si termina **sin** texto final, ahora se entrega la última narración en vez
-  de un texto anterior. La vista en vivo muestra más texto intermedio.
-- Hay que mirarlo con un mensaje real: es lo que se le entrega a otro agente como respuesta [H].
+**Corrección.** La primera versión daba esto como un cuarto cambio de comportamiento. El laboratorio lo
+contradice [L: `narration`]: con 0.108.0 la prosa entre herramientas **ya llega** como
+`agent_message_chunk`, con cero caracteres de pensamiento, igual que con 0.119.0, con `claude-opus-5-5`,
+`claude-fable-5-2` y `claude-haiku-5-5`.
+
+- Lo que dicen las notas [N][C: `sdk-to-acp.js:227`]: un bloque de «narración» que antes salía como
+  `agent_thought_chunk` ahora sale como `agent_message_chunk`. Es cierto para ese tipo de bloque; en
+  nuestros turnos no apareció.
+- El runner entrega el último segmento con texto (`:435–438`, `:453`), que en las dos versiones fue el
+  cierre del turno [L].
+- No se pudo forzar un turno sin texto tras la última herramienta: los tres modelos cierran con texto.
+  Si pasara, las dos versiones entregarían la última frase de narración [L]. No es una diferencia entre
+  versiones.
 
 ### 4.5 Menores
 
@@ -202,7 +226,7 @@ otro cliente). Todo es [N] salvo donde dice [C].
 | 0.118.1 | **Sin proceso de Claude Code huérfano cuando se cruzan pedidos de sesión (#1860)** | útil | §4.5 |
 | | Muestra el modelo que corre en una sesión nueva (#1832) | útil | §4.5 |
 | | Bloques de código en errores; texto anterior de un Write | — | |
-| 0.119.0 | **Narración entre herramientas como parte de la respuesta (#1885)** | cambio | §4.4 |
+| 0.119.0 | Narración entre herramientas como parte de la respuesta (#1885) | — | Sin diferencia observada en nuestro uso [L: `narration`]; §4.4 |
 | | Declara la versión mínima de Claude Code (#1884) | — | §2 |
 | | Listas de sesiones por `cwd`; comandos auxiliares en `session/options`; SDK 0.3.353 | — | |
 
@@ -238,11 +262,12 @@ reanudar, los dos hallazgos de costo de la Etapa 7.
 - **#564** (tema de la continuación) y **#791** (`st task show`): backend y CLI propios. Sin relación con
   el adaptador [C].
 - **#854** (espera creciente antes de reintentar el login): depende de que la falta de login siga
-  llegando como `-32000` antes de que corra el modelo. El código sigue [C]; el camino real no se probó ni
-  en R45 ni acá. La causa de fondo (el CLI guarda el turno del usuario antes de contestar «no hay login»,
+  llegando como `-32000` antes de que corra el modelo. El código sigue [C], y el laboratorio lo probó con
+  las dos versiones [L: `nologin`]: mismo `-32000`, y cada intento deja el turno del usuario en el
+  transcript. La causa de fondo (el CLI guarda el turno del usuario antes de contestar «no hay login»,
   y cada reintento suma una copia) no aparece arreglada en ninguna nota [N]. §4.2 le quita los 403.
-- **Orden:** que R45 llegue a producción con 0.108.0 antes de tocar el adaptador. Si se mezclan, una
-  regresión no se puede atribuir.
+- **Orden:** R45 ya está en producción con 0.108.0, así que una regresión del adaptador se puede
+  atribuir.
 
 ### 6.2 Etapa 7
 
@@ -252,7 +277,7 @@ reanudar, los dos hallazgos de costo de la Etapa 7.
 | Contexto base ≈ 40 mil tokens | Desconocido: el CLI nuevo puede traer otras definiciones de herramientas. Volver a medir con las sondas de `experiments/e7-context/` [H] |
 | 1 de cada 3 reanudaciones reescribe el contexto | Nada en las notas. Los arreglos de compactación en reposo (2.1.353, 2.1.332) pueden moverlo en cualquier dirección [H] |
 | Modelo y effort por trabajo | 0.110.0 da los niveles por modelo sin cambiar de modelo; §4.5 hace fiel lo informado |
-| Métricas de consumo | `quota/status` (§4.3): porcentaje del plan por ventana. `_meta.quota` no cambia [C] |
+| Métricas de consumo | `quota/status` (§4.3): porcentaje del plan por ventana. `_meta.quota` conserva las claves [C], pero `model_usage` da unos 1,2 mil tokens menos por sesión nueva: 0.108.0 sumaba ahí el título de la sesión y 0.119.0 no [L: `usage`]. Las series de la Etapa 7 por `model_usage` van a mostrar ese escalón |
 
 Capacidad opcional, sin recomendar todavía: declarar `sessionWriterGuard` haría que el adaptador rechace
 (`-32600`, `thread_active_writer`) abrir una sesión que otro proceso de Claude Code tiene tomada. Hoy eso
@@ -283,6 +308,10 @@ it». El adaptador sirve v1 a quien pide `protocolVersion: 1` y no hay aviso de 
 ## 7. Puntos a probar (#871)
 
 Contra 0.119.0 instalado lado a lado, en un agente de laboratorio, con 0.108.0 como referencia.
+
+**Estado tras el laboratorio #871** (`lab-claude-acp.md`, PR #1270): probados **1–10, 13–16, 19 y 21**;
+sin probar **11, 12, 17, 18 y 20**. Del 4, falta la lectura de los ajustes de producción (pedido a
+operación); del 15 y el 16, se probaron con una API simulada.
 
 **Bloqueantes: si alguno falla, no se actualiza sin arreglarlo.**
 

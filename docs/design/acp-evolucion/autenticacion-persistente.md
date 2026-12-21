@@ -8,8 +8,9 @@ Origen de cada afirmación:
 - **[D]** documentado: texto oficial de Anthropic, citado en inglés tal cual, con su enlace en §11.
 - **[C]** verificado en código: adaptador 0.108.0 y 0.119.0, `acp-runtime/runner.mjs`, backend, imagen.
 - **[M]** medido: en los registros que ya existen de mi propio agente (`@architect`), sin valores secretos.
-- **[H]** hipótesis: nadie lo ejecutó. Nada de este documento está «probado en laboratorio»; lo que hace
-  falta probar está en §9.
+- **[L]** probado en laboratorio por @qa con valores ficticios (`lab-claude-acp.md` §10, PR #1270).
+  Agregado en la revisión del 2026-12-21; corrigió dos afirmaciones de §7 y §8.
+- **[H]** hipótesis: nadie lo ejecutó. Nada se probó con una credencial real; ese experimento es §10.
 
 ## 1. Recomendación
 
@@ -117,7 +118,10 @@ Lectura, separando lo dicho de lo que no:
   `ensureRunner`, `agents.ts:2736–2757`) o el entorno por sesión (`_meta.claudeCode.options.env`,
   `runner.mjs:827`). El adaptador consulta el estado de login con el entorno de la sesión incluido
   (`v1/acp-agent.js:1075`).
-- Que una sesión abra y corra con el token no se ejecutó [H]; es el experimento de §10.
+- Con un valor ficticio, las dos versiones se comportan igual [L: `envtoken`, `envtoken2`]: la variable
+  gana sobre un login guardado válido (los 35 pedidos llevaron la variable y el archivo quedó intacto), y
+  llega tanto por el entorno del adaptador como por sesión. Que una sesión corra con un token **real** no
+  se ejecutó [H]; es el experimento de §10.
 
 ## 5. Qué pasa con cada pieza nuestra si la credencial llega por variable
 
@@ -125,7 +129,7 @@ Lectura, separando lo dicho de lo que no:
 |---|---|---|
 | «Conectar cuenta» (`terminal-auth`, `runner.mjs:602–610`) | Corre `claude auth login` en una terminal y escribe el archivo | Sigue escribiendo el archivo, pero **no tiene efecto**: la variable gana (precedencia 5 sobre 7) [D]. La persona se loguea y el agente sigue caído |
 | Detección de login nuevo (`runner.mjs:107–113`, `:1365–1372`) | Mira la fecha de `.credentials.json` cada segundo y reinicia el adaptador al cambiar | Un token nuevo no toca ese archivo: el runner solo vuelve a probar por la espera creciente, hasta 60 minutos [C] |
-| «Falta login» (`-32000`, `runner.mjs:1174`) | Devuelve el mensaje y espera | Igual si el token venció o se revocó [H]; pero lo que hay que hacer ya no es loguearse, es cambiar un secreto y reiniciar los runners |
+| «Falta login» (`-32000`, `runner.mjs:1174`) | Devuelve el mensaje y espera | Un valor inválido da `-32000` con `data: {}`, exactamente igual que sin login, en las dos versiones [L: `envtoken`]: el runner no puede distinguirlos. `claude auth status` tampoco valida el valor (`loggedIn: true`, `loginExpiresAt: null`) [L]. Lo que hay que hacer ya no es loguearse, es cambiar un secreto y reiniciar los runners |
 | Estado «necesita iniciar sesión» (`agents.ts:2685`) | Sale del último evento del runner | Igual; el texto de ayuda («iniciá sesión con `claude`») pasaría a ser falso |
 | Espera creciente de R45 (#854, `authWait.mjs`) | Reduce las copias del mensaje | Sigue sirviendo; no depende del origen de la credencial [C] |
 | #564 y #791 de R45 | Sin relación con el login | Sin relación [C] |
@@ -161,11 +165,11 @@ Qué cambia con el token de un año:
 |---|---|
 | Vida | Un año, fija. Una copia filtrada sirve hasta entonces |
 | Revocación | No documentada para un token suelto [D]. `/logout` «removes and revokes the credential this sign-in wrote» se refiere al login guardado. Si la única salida es cerrar sesión en la cuenta, cae también todo lo demás [H] |
-| Visible para el agente | Sí, si está en el entorno: `/proc/<pid>/environ` del adaptador y del CLI es legible por el mismo usuario [C: mismo uid]. Existe `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, que saca credenciales del entorno de los comandos, hooks y MCP [D]; no tapa `/proc` [H] |
+| Visible para el agente | **No en el entorno de sus comandos:** Claude Code ya quita `CLAUDE_CODE_OAUTH_TOKEN` de ahí sin configurar nada, y `ST_TOKEN`, `GH_TOKEN` y `PATH` siguen llegando [L: `scrub-unset`]. **Sí por `/proc/<pid>/environ`**, legible por el mismo usuario: en dos procesos (adaptador y CLI) si va en el entorno del adaptador, en uno (el CLI) si va por sesión [L: `env-tool`, `meta-tool`]. Es la misma clase de exposición que el archivo de hoy, no una peor |
 | Otros agentes | Cada contenedor es de un agente. Si el token fuera un secreto de proyecto, **todos** los agentes del proyecto lo leerían con `st secret run`: descartado |
 | Base de datos | Como variable de sesión quedaría **en claro** en `sessions.env_vars` y la API la devuelve (#763). Como entrada `secret` de la configuración se cifra, pero solo se puede definir al crear la sesión (#763) |
 | Respaldos | En claro en el respaldo de la base mientras #763 no esté hecho |
-| Logs y transcripts | La redacción de Shared Terminal tapa valores de secretos de proyecto conocidos, no patrones [C: `projectSecrets.ts`]: un token que un agente imprima no se taparía. Si el CLI lo escribe en su transcript, no verificado [H] |
+| Logs y transcripts | La redacción de Shared Terminal tapa valores de secretos de proyecto conocidos, no patrones [C: `projectSecrets.ts`]: un token que un agente imprima no se taparía. Por sí solo el valor no aparece en ninguna parte: ni en la salida del adaptador, ni en los transcripts, ni en `~/.claude.json`, ni en ningún archivo del HOME [L: búsqueda de la marca] |
 | Rotación | Generar otro, cambiar el secreto y reiniciar el adaptador de cada agente: «To replace an expired token, generate a new one and restart» [D, resumen de la página de variables] |
 | Vencimiento | Corte de todos los agentes a la vez, el mismo día, dentro de un año. Peor que el corte escalonado de hoy si nadie lo agenda |
 | Cambio de cuenta o de plan | No documentado [D]. Con el archivo, basta loguearse con la otra cuenta |
@@ -176,8 +180,12 @@ sesión y que la API no devuelva, no hay dónde guardar este token de forma acep
 ## 8. Si igual se adopta: condiciones mínimas
 
 1. #763 terminado; el token como variable cifrada **de la sesión**, nunca secreto de proyecto.
-2. Inyectado solo en el entorno del adaptador (`ensureRunner`), no en el del contenedor, con
-   `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` si §9 confirma que no rompe `gh`, `git` ni `st`.
+2. Inyectado **por sesión** (el camino de `ST_TOKEN`, `_meta.claudeCode.options.env`), no en el entorno
+   del adaptador ni en el del contenedor: llega igual y queda en un proceso menos [L: `meta-tool`].
+   **Sin** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`: con esa variable la sesión no abre (`-32603`, «bubblewrap
+   is required») porque la imagen no trae bubblewrap [L: `scrub-1`], y no hace falta para sacar el token
+   del entorno de los comandos. Solo tendría sentido si se agrega bubblewrap a la imagen y se vuelve a
+   medir.
 3. El runner distingue el origen: con token, «falta login» pide rotar el secreto y no ofrece «Conectar
    cuenta».
 4. Fecha de vencimiento registrada al cargarlo y aviso con un mes de margen (la misma pieza del aviso de
