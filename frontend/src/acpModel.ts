@@ -5,6 +5,7 @@
 import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
 import { deliveredContinuation, readyText } from "./continuationModel.js";
 import { clockTime } from "./format.js";
+import { isManagerAgent } from "./personalSpace.js";
 import { agentWaitShort, agentWaitText } from "./waitModel.js";
 
 /** The models offered for an ACP agent; the first is the default. */
@@ -758,8 +759,17 @@ export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart
 			];
 		}
 		case "runner-down":
+			// The Manager is named by what it is (ux-manager §7), as its head says.
 			return [
-				text(ctx.stopped ? `la sesión de @${ctx.name} está detenida` : `@${ctx.name} no da señal`),
+				text(
+					isManagerAgent(ctx.name)
+						? ctx.stopped
+							? "el Manager está detenido"
+							: "el Manager no da señal"
+						: ctx.stopped
+							? `la sesión de @${ctx.name} está detenida`
+							: `@${ctx.name} no da señal`,
+				),
 			];
 		case "login-needed":
 			return null;

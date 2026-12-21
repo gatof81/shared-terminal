@@ -164,6 +164,8 @@ thread.root.addEventListener("click", (e) => {
 });
 
 thread.titleOf = topicTitle;
+// paint() says a failed first read in the status line, with «Reintentar».
+thread.readErrorShown = true;
 thread.isStopped = agentStopped;
 thread.onOpenInbox = (opener) => openInbox(opener);
 thread.onOpenTopic = (conversationId, messageId) => {

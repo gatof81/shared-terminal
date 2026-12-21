@@ -47,14 +47,21 @@
 .manager-row-sub {
   display: none;
 }
+.manager-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* Something unseen: its one signal is the bold (STA-11, never a number).
+   overview.css sets the row's name at 600 after projects.css's .psig-news
+   rule, so the Manager's row says it again here. */
+.sidebar-tree .manager-row.psig-news .project-row-name {
+  font-weight: 700;
+}
 @media (max-width: 768px) {
-  .sidebar-tree .manager-row {
-    flex-wrap: wrap;
-  }
   .manager-row-sub:not(:empty) {
     display: block;
-    flex-basis: 100%;
-    padding-left: 2.75rem;
+    padding: 0 2px;
     font-size: var(--fs-s);
     font-weight: 400;
     color: var(--c-muted);
