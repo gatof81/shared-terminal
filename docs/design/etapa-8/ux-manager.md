@@ -41,8 +41,8 @@ No es Safari ni un teléfono real: el teclado abierto (`MOB-2`) queda **no inspe
 ## 0. Resumen
 
 1. **El Manager es la primera fila de la navegación**, encima de Resumen y de Proyectos, en escritorio y
-   en el teléfono. **Qué abre la app lo elige la persona** (Cuenta › «Pantalla inicial», por dispositivo;
-   por defecto, lo de hoy: §11.2). Resumen y Pendientes se
+   en el teléfono. **Qué abre la app lo elige la persona** (Cuenta › «Pantalla inicial», por usuario;
+   por defecto, «Resumen», lo de hoy: §11.2). Resumen y Pendientes se
    quedan como están: son gratis (no gastan un turno), funcionan aunque el Manager no esté, y el Manager
    los cita en lugar de copiarlos. **[R]**
 2. **El chat es un tema de proyecto sin «Para:»**: el mismo hilo, compositor, búsqueda, adjuntos, ⋯ del
@@ -287,7 +287,7 @@ Resueltas el 2026-12-21 (numeración del informe 8A·5, PR #1269):
 | 8A·3 | 8A·5 | Decisión |
 |---|---|---|
 | — | P1 | **Espacio personal oculto**: nunca aparece como proyecto (§11.1) |
-| D1 | P9 | **Pantalla inicial configurable** por la persona; por defecto, la de hoy (§11.2) |
+| D1 | P9 | **Pantalla inicial configurable por usuario**: «Resumen» (por defecto) o «Manager» (§11.2) |
 | D2 | P10 | Resumen se queda |
 | D3 | P11 | «Resúmenes» fija y el recordatorio donde se pidió (8D) |
 | D4 | P12 | Push del Manager solo para recordatorios por defecto (8D) |
@@ -300,6 +300,7 @@ Resueltas el 2026-12-21 (numeración del informe 8A·5, PR #1269):
 | Pieza | Depende de | Tamaño |
 |---|---|---|
 | Fila «Manager», página con lista + hilo, Ajustes y Memoria | conversaciones del Manager (8A·1 §5) | UI M |
+| «Pantalla inicial» por usuario (§11.2) | un campo del usuario, leído al arrancar | backend S + UI S |
 | Compositor sin «Para:», búsqueda con el lugar «Manager» | lo anterior | UI S |
 | Etiquetas de procedencia | prefijos del CLI (8A·2 §2.2) y la regla en el PROTOCOL del Manager | UI S |
 | «Cómo llegó a esto» | lectura de la cadena por `root_id` (8A·1 §6) | backend S + UI S |
@@ -326,7 +327,7 @@ desborde horizontal a 125 % **[M]**. No es Safari ni un teléfono real; el tecla
 | Sin cuenta conectada | `shared:1190` | `shared:1199` |
 | Sin proyectos autorizados (primer uso) | `shared:1191` | — (misma pieza) |
 | Error al leer | `shared:1192` | — (misma pieza) |
-| Cuenta › «Pantalla inicial» | `shared:1193` | `shared:1200` |
+| Cuenta › «Pantalla inicial» | `shared:1216` | `shared:1217` |
 
 ### 11.0 Qué entra en cada entrega
 
@@ -373,20 +374,26 @@ Dónde se listan o eligen proyectos hoy **[C]** y qué muestra cada lugar con el
 No hay pantalla para compartirlo, convertirlo en proyecto ni ver su tablero: esas acciones no existen en
 ninguna parte de la interfaz. Que el backend también las rechace es de #932.
 
-### 11.2 Pantalla inicial configurable (P9)
+### 11.2 Pantalla inicial configurable por usuario (P9)
+
+La persona pidió «pantalla inicial configurable por usuario» y no dijo más; lo que sigue es **[R] propuesta**.
 
 - **Dónde:** en el menú **Cuenta**, debajo de «Tamaño del texto» y con su misma forma (`TYP-8`: segmentado
-  en escritorio, radios de 44 px en el teléfono): **«Pantalla inicial»**, con dos opciones
-  (`shared:1193`, `shared:1200`). Ajustes del Manager repite el valor en una línea con «Cambiar en Cuenta ›»,
-  para quien lo busque ahí.
-- **Opciones:** en escritorio **Resumen · Manager**; en el teléfono **Lista · Manager**. Se guarda **en este
-  dispositivo**, como el tamaño del texto: elegir el Manager en la computadora y la lista en el teléfono es
-  el caso esperable, y no necesita backend.
-- **Por defecto: lo de hoy** (Resumen en escritorio, la lista en el teléfono). Nadie cambia de pantalla
-  inicial sin pedirlo, y en 8B el Manager puede estar sin cuenta o detenido; la fila «Manager» ya está
-  primera en ambos.
-- Con «Manager», `#/` abre su última conversación (escritorio) o su lista de conversaciones (teléfono, ‹
-  vuelve a la lista). Si no hay Manager, la opción no se muestra y vale lo de hoy.
+  en escritorio, radios de 44 px en el teléfono): **«Pantalla inicial»**, con la nota «Se guarda en tu
+  cuenta» (`shared:1216`, `shared:1217`). Ajustes del Manager repite el valor en una línea con «Cambiar en
+  Cuenta ›», para quien lo busque ahí.
+- **Un solo valor, dos opciones: «Resumen» · «Manager».** Se guarda **por usuario**: sigue a la cuenta en
+  todos sus dispositivos.
+  - **«Resumen»** (el nombre de lo de hoy) abre lo de hoy en cada formato: Resumen en escritorio, la lista en
+    el teléfono.
+  - **«Manager»** abre su última conversación en escritorio y su lista de conversaciones en el teléfono (‹
+    vuelve a la lista).
+- **Por defecto «Resumen».** Nadie cambia de pantalla inicial sin pedirlo, y en 8B el Manager puede estar
+  sin cuenta o detenido; la fila «Manager» ya está primera en ambos formatos.
+- **Si no hay Manager**, la opción no se muestra y vale «Resumen».
+- **Descartado:** «último lugar visitado» (la dirección ya restaura la vista dentro de la pestaña, y una
+  tercera opción no agrega un caso que la persona pidiera); guardarlo por dispositivo (contradice «por
+  usuario»).
 
 ### 11.3 Fila, lista de conversaciones e hilo
 
@@ -454,7 +461,7 @@ Como §8, con estas precisiones:
 
 - Dos etiquetas nuevas del CLI, `[contradicción]` e `[incierto]`, y la regla del PROTOCOL (§3).
 - Direcciones `#/manager…` y la redirección de la del espacio (§11.1).
-- «Pantalla inicial» en `localStorage`, como `st:text-size` (§11.2).
+- «Pantalla inicial» es una **preferencia del usuario en el backend**: un campo del usuario que el frontend lee al arrancar (con `/auth/status` o la carga inicial) y escribe desde Cuenta; no `localStorage` (§11.2).
 - Reiniciar la memoria: si existe en 8B y qué borra (§11.5, #930).
 - El espacio fuera de cada lista de §11.1 también en el backend (lecturas de proyectos, métricas, búsqueda).
 

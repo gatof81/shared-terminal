@@ -667,7 +667,7 @@ button { font: inherit; color: inherit; }
    <div class="stline">Cuenta del modelo: <span class="ok">conectada</span></div>
    <div class="stline">Sesión: <span class="ok">en marcha</span> · <a class="ref">Abrir su sesión ›</a></div>
   </div>
-  <p class="later">Pantalla inicial de este dispositivo: Resumen · <a class="ref">Cambiar en Cuenta ›</a></p>
+  <p class="later">Pantalla inicial: Resumen · <a class="ref">Cambiar en Cuenta ›</a></p>
  </div>
 </template>
 
@@ -780,7 +780,7 @@ button { font: inherit; color: inherit; }
  <div class="amenu" role="menu" aria-label="Cuenta">
   <div class="cap">Cuenta</div>
   <div class="grp"><span class="gl">Tamaño del texto</span><div class="seg"><span class="on">Normal</span><span>Grande</span><span>Muy grande</span></div></div>
-  <div class="grp"><span class="gl">Pantalla inicial</span><div class="seg START"><span class="on">Resumen</span><span>Manager</span></div><span class="note">Se guarda en este dispositivo.</span></div>
+  <div class="grp"><span class="gl">Pantalla inicial</span><div class="seg START"><span class="on">Resumen</span><span>Manager</span></div><span class="note">Se guarda en tu cuenta.</span></div>
   <div class="sep"></div>
   <div class="it">Plantillas</div>
   <div class="it">Notificaciones…</div>
@@ -855,7 +855,7 @@ button { font: inherit; color: inherit; }
   <div class="indent"><div class="row"><span class="t"><span class="n">Proyecto A</span></span></div><div class="row"><span class="t"><span class="n">Proyecto B</span></span></div></div>
  </div>
  <div class="pfoot"><span class="btn primary">+ Sesión nueva</span><span class="btn">Cuenta</span></div>
- <div data-t="t-amenu" data-phone="1"></div>
+ <div data-t="t-amenu"></div>
 </section>
 
 <script>
@@ -880,10 +880,6 @@ function fill(root) {
 		}
 		if (slot.dataset.selSide) {
 			for (const r of frag.querySelectorAll(".side > .row")) r.classList.toggle("sel", !r.classList.contains("mgr-row"));
-		}
-		if (slot.dataset.phone) {
-			const seg = frag.querySelector(".START");
-			if (seg) seg.firstElementChild.textContent = "Lista";
 		}
 		fill(frag);
 		slot.replaceWith(frag);
