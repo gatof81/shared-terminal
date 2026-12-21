@@ -20,6 +20,7 @@ en #860, y `@architect` la suma antes de publicar.
 | 4 | Algunas tablas daban un solo total de tokens | **Siempre cinco columnas:** entrada, salida, lectura de caché, escritura de caché y `reasoningOutputTokens`. Ningún total |
 | 5 | Nada decía qué hacer con el dinero | La v2 no pide dinero. §5 explica cómo se calcula el **equivalente de API** fuera de la base, y por qué no es la cuota de la suscripción |
 | 6 | `st agents` y `db:baseline --names` muestran otros proyectos | El script solo lista los agentes del proyecto resuelto, y la v2 **no corre `db:baseline`**: lo que daba sale del script, sin filas de otros proyectos (§1.4) |
+| 8 | `origin()` mandaba a «persona» a todo remitente que no fuera el sistema ni un agente del proyecto: un directo de un agente de otro proyecto del mismo dueño contaba como intervención humana (revisión de `@architect`, PR #1260) | «persona» es solo `owner`, como `baseline.ts:119-124`. Cualquier otro remitente es `otro-origen`, sin nombre. Con su trampa en el laboratorio |
 | 7 | Las partes M y U pedían `sqlite3`, que puede no estar en el host; A y B, Node | **Un solo script de Node 22, sin dependencias.** Rechaza una copia con `-wal` al lado y una base donde el id no da un único proyecto |
 
 ## 1. Convenciones (valen para todo el pedido)
@@ -104,7 +105,7 @@ Va como **un solo comentario** en #1246. `@architect` le suma la parte R (#860) 
 - **Solo lectura**, sobre una **copia cerrada**: la del backup nocturno más reciente, restaurada a un archivo sin `-wal`.
   Nunca sobre la base viva. El script rechaza una copia con `-wal` al lado (código 2).
 - **Un solo script**, con Node 22 y sin dependencias. Se corre desde cualquier directorio:
-  `node e7datos.mjs <copia.sqlite> 3f88207c > e7datos.tsv`. Tarda segundos: en el laboratorio, 0,12 s sobre 1 622
+  `node e7datos.mjs <copia.sqlite> 3f88207c > e7datos.tsv`. Tarda segundos: en el laboratorio, 0,15 s sobre 1 633
   mensajes.
 - **Qué publicar:** la salida **entera**, tal cual. Solo trae números, códigos, ids de tareas y los cuatro agentes de este
   proyecto. Ninguna consulta lee texto de mensajes. Si sale cualquier otro nombre, **no publicar** y avisar.
@@ -127,7 +128,7 @@ instante de la copia.
 | Parte | Qué da |
 | --- | --- |
 | 0 | Control: esquema, proyecto, agentes, fin de la copia, mensajes del proyecto y la tabla de ventanas |
-| A | Por ventana, agente y origen (persona, agente-pedido, agente-aviso, respuesta, sistema): mensajes, entregas de espera, estados, interrupciones (sin revisar y por límite de uso), reencolados, reintentos, con y sin tarea, con usage, prompts, filas de consumo, 5 columnas de tokens, horas de ejecución, cola y duración (p50, p90 y máximo, en s) |
+| A | Por ventana, agente y origen (persona = `owner`, agente-pedido, agente-aviso, respuesta, sistema, otro-origen): mensajes, entregas de espera, estados, interrupciones (sin revisar y por límite de uso), reencolados, reintentos, con y sin tarea, con usage, prompts, filas de consumo, 5 columnas de tokens, horas de ejecución, cola y duración (p50, p90 y máximo, en s) |
 | D | Tokens por agente y día UTC |
 | T | Mensajes `done` por tramos de duración (`<30s` … `>=30m`) × salida (`<200` … `>=20k` tokens) |
 | S | Ocupación por agente: horas de unión, suma, 2 o más a la vez, pico; re-trabajo (misma tarea solapada más de 5 min) |
@@ -137,7 +138,7 @@ instante de la copia.
 | C | Continuaciones por evento (E1–E4), razón y entrega |
 | P1 / P2 / P3 | Ampliaciones y agotamientos de presupuesto por raíz · tope y uso actuales de cada raíz · consumo por raíz y origen |
 
-**Script** (sha256 `f1835e36d18a7da2f3b01d8e53a92f7a540176f47cf31d5beeae5a66b11b96a4`):
+**Script** (sha256 `e5766148d4d6c40237c2e172c7b6beefc54eb63814fb9b2de7ba391809bfc3ab`):
 
 ```js
 // e7datos.mjs — OPS-REQUEST E7-DATOS v2, partes de base de datos (A, T, S, M, U, B, C, P).
@@ -214,7 +215,9 @@ function usageOf(raw) {
   }
   return out;
 }
-const origin = (m) => (m.kind === "reply" ? "respuesta" : m.from_id === "system" ? "sistema" : IS_AGENT.has(m.from_id) ? (m.notice ? "agente-aviso" : "agente-pedido") : "persona");
+// La persona es solo `owner` (como baseline.ts:119-124). Un remitente que no es la persona, ni el sistema, ni un agente de
+// este proyecto (p. ej. un directo de un agente de otro proyecto del mismo dueño) es «otro-origen»: nunca se nombra.
+const origin = (m) => (m.kind === "reply" ? "respuesta" : m.from_id === "system" ? "sistema" : IS_AGENT.has(m.from_id) ? (m.notice ? "agente-aviso" : "agente-pedido") : m.from_id === "owner" ? "persona" : "otro-origen");
 
 // ── Filas: solo columnas estructurales ──────────────────────────────────────────
 const msgs = q(`SELECT m.id, m.from_id, m.to_id, m.kind, m.notice, m.wait_id, m.state, m.attempts, m.requeues, m.recovery_of,
@@ -371,8 +374,8 @@ compilado. Después, `PRAGMA wal_checkpoint` y una copia cerrada.
 
 | Qué | Contenido |
 | --- | --- |
-| Mensajes | 1 622 reales: la unión de los exportes de los cuatro agentes (shared:520–522, 1018–1020) y un exporte de QA nuevo, del 12-09 al 12-21. Con `body` y `result_text` vacíos |
-| Tablero | 343 tareas con sus eventos y 413 esperas, de la API (`GET /api/acp/tasks/<id>`, #150–#900) |
+| Mensajes | 1 631 reales: la unión de los exportes de los cuatro agentes (shared:520–522, 1018–1020) y un exporte de QA nuevo, del 12-09 al 12-21. Con `body` y `result_text` vacíos |
+| Tablero | 357 tareas con sus eventos y 420 esperas, de la API (`GET /api/acp/tasks/<id>`, #150–#900) |
 | Preguntas | 5 sintéticas. Un agente no puede leerlas por la API |
 
 **Trampas** (tienen que quedar afuera):
@@ -384,14 +387,16 @@ compilado. Después, `PRAGMA wal_checkpoint` y una copia cerrada.
 | 24 mensajes en esos proyectos, con `project_id` NULL y de 999 000 tokens cada uno | Que un directo de otro proyecto no se atribuya |
 | Una raíz con eventos de presupuesto en cada proyecto trampa | Aislar P1 y P2 |
 | Una continuación retenida del otro dueño | Aislar B y C |
+| 2 directos de `designerx` (agente del otro proyecto del mismo dueño) a `qa`, con `project_id` NULL y con el del proyecto | Que entren como `otro-origen`, sin nombre, y no como «persona» ni en U4 |
 | 2 preguntas trampa | Aislar U1 |
 
 ### 3.2 Resultados
 
 | Prueba | Resultado |
 | --- | --- |
-| Corre sobre la v57 actual | **PASS:** código 0, 0,12 s, 887 líneas, 53 KB |
+| Corre sobre la v57 actual | **PASS:** código 0, 0,15 s, 1 026 líneas, 55 KB |
 | Trampas | **PASS:** 0 apariciones de `999000`, `designerx`, `aaaaaaaa`, `bbbbbbbb`, 990001 ni 990002 en la salida |
+| Directo de otro proyecto | **PASS:** los 2 salen en A como `6 · qa · otro-origen`, sin el nombre del remitente, y no cuentan en U4. En los datos reales, `otro-origen` = 0 |
 | Aislamiento al revés | **PASS:** con `aaaaaaaa` salen solo sus 8 mensajes; con `bbbbbbbb`, solo los 12 del otro dueño, su pregunta y su continuación |
 | Id que no existe | **PASS:** `proyecto cccccccc: 0 coincidencias`, código 2 |
 | Copia con `-wal` | **PASS:** `hay un -wal al lado: no es una copia cerrada`, código 2 |
@@ -401,7 +406,7 @@ la base.
 
 | Cifra | 7A·2 (exportes) | v2 (laboratorio) | Marca |
 | --- | --- | --- | --- |
-| Mensajes 5.5 / 6 | 936 / 477 | 936 / 477 | cotejado |
+| Mensajes 5.5 / 6 | 936 / 477 | 936 / 479 (477 reales + las 2 trampas de otro origen) | cotejado |
 | Pedidos entre agentes (cancelados) 5.5 / 6 | 143 (7) / 75 (0) | 143 (7) / 75 (0) | cotejado |
 | Avisos (cancelados) 5.5 / 6 | 385 (16) / 112 (0) | 385 (16) / 112 (0) | cotejado |
 | Respuestas 5.5 / 6 | 151 / 76 | 151 / 76 | cotejado |
@@ -418,9 +423,9 @@ la base.
 
 **Lo que el laboratorio no prueba:**
 - **U1:** las preguntas son sintéticas. Se prueba el aislamiento y el cálculo, no números reales.
-- **El tamaño:** sobre la copia real de producción, la ve operación. Con 1 622 mensajes tarda 0,12 s.
+- **El tamaño:** sobre la copia real de producción, la ve operación. Con 1 633 mensajes tarda 0,15 s.
 
-La salida completa del laboratorio está en un comentario del PR.
+La salida completa del laboratorio está en un comentario del PR (la de esta versión, en el último).
 
 ## 4. Indicador prometido → de dónde sale
 
@@ -587,7 +592,7 @@ campos trae ese evento y qué muestra exactamente cada pantalla.
 
 **Archivos.**
 - Scripts, sin datos: `seed.mjs`, `e7datos.mjs`, `rondas.mjs` y `tl.mjs` (línea de tiempo de un PR), en la biblioteca del
-  proyecto (shared:1138).
+  proyecto (shared:1158).
 - Los exportes tienen texto de mensajes: no se publican fuera de la biblioteca.
 
 — `@qa` (Shared Terminal)
