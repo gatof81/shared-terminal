@@ -9,7 +9,8 @@ vacía (`experiments/e8-seguimientos/plan.ts`, sin datos). Base: `main` en `eac9
 (`archivo:línea`, relativo a `backend/src/`). **[H]** hipótesis. **[R]** recomendación. Ejemplos ficticios
 («Proyecto A», «@arquitecto-a», tarea #42).
 
-**Qué doy por decidido o propuesto.** P1 aprobada: las conversaciones del Manager viven en un **espacio
+**Qué doy por decidido o propuesto.** Requisitos: el texto literal de la persona (#9605 §4.1, §4.2), en
+el conocimiento k63. P1, P11, P12 y P16 aprobadas. P1: las conversaciones del Manager viven en un **espacio
 personal oculto**, que es una fila de `projects` marcada (informe 8A·5 §3). La lista de proyectos autorizados
 `manager_projects` es de 8A·4 §3.1 y entra en 8B. La espera por hora `at` es de SP §4.3 y entra en 8D. La
 consulta `st changes` es de SP §2.1 y entra en 8B.
@@ -37,8 +38,8 @@ consulta `st changes` es de SP §2.1 y entra en 8B.
    que aprobó y su conocimiento. Sale con `st changes --actor persona` en una sola llamada. **No están** el
    GO de un deploy (vive en el kit de VM100; en la base es solo texto), los cambios de modo de un proyecto
    (no tienen historial) ni lo que es «una idea» (eso es interpretación). Lo que solo se dice conversando
-   se registra en el momento: con fecha va a `at`, sin fecha a la memoria nativa y si es sobre un proyecto a
-   su conocimiento. **[V][M][R]**
+   se registra en el momento: con fecha va a `at`, sin fecha a la memoria nativa, una decisión personal al
+   conocimiento del espacio personal y una sobre un proyecto al conocimiento de ese proyecto. **[V][M][R]**
 
 ---
 
@@ -180,9 +181,11 @@ Manager, así que pasa por `redactSecrets` (invariante ACP §4d). La entrega lo 
 mensaje que lo originó (`root_id`), de modo que el Manager no necesita recordar nada. La misma columna sirve
 para los seguimientos: «avisar cuando termine #42 · "para decidir el viaje"».
 
-**Lo que no tiene fecha** (ideas pendientes) va a la **memoria nativa** del Manager, como ya propone 8A·4
-§6. Si el piloto muestra que la persona pide «qué ideas dejé pendientes» y la memoria no alcanza, la
-extensión es el ámbito «personal» del conocimiento que deja abierto 8A·4 §6, no tareas.
+**Lo que no tiene fecha** (ideas pendientes, «quiero retomar…», «me comprometo a…» sin día) va a la
+**memoria nativa** del Manager (P16 aprobada: memoria nativa + conocimiento del espacio personal). No va
+al conocimiento del espacio personal porque ninguna categoría le corresponde: `knowledge.category` tiene
+CHECK (`db.ts:1815`) y una categoría «pendiente» obliga a reconstruir la tabla (D6). Las **decisiones
+personales**, en cambio, sí van ahí, como `decision` (§3.2). Ninguno de los dos casos usa tareas.
 
 **Después de entregado.** Un recordatorio cumplido se cierra (`met`). Si la persona contesta «mañana», el
 Manager declara otro. No existe el estado «recordado pero no hecho», a propósito: sería un tablero.
@@ -221,8 +224,9 @@ ese turno**, con el id del mensaje como fuente. No se reconstruye después de un
 | Qué dijo | Dónde va | Ya existe |
 |---|---|---|
 | Algo con fecha («el jueves…») | Espera `at` con `label` (§2) | El tipo `at` y `label` son de 8D |
-| Una idea o pendiente sin fecha | Memoria nativa del Manager, con fecha y mensaje | Sí (8A·4 §6) |
+| Una idea, algo para retomar o una acción prometida sin fecha | Memoria nativa del Manager, con fecha y mensaje | Sí (8A·4 §6, P16) |
 | Una decisión sobre un proyecto | Conocimiento de **ese** proyecto, con fuente `message` (nace sin verificar, como todo lo de un agente) | Sí |
+| Una decisión personal, que no es de ningún proyecto | Conocimiento del **espacio personal**, `decision`, con fuente `message`. Lo ven solo la persona y el Manager, entra en la búsqueda y tiene historial (P16) | Sí, con P1 |
 | Una preferencia («los resúmenes, cortos») | Memoria nativa | Sí |
 | Un seguimiento («cuando termine…») | Espera `task-*` (§1) | Es de 8D |
 
@@ -261,8 +265,10 @@ caracteres. Peor caso, 6 secciones llenas: unos 19 KB, alrededor de 5–6 k toke
 producción de solo lectura que propone el informe 8A·5 §13 (agregar `COUNT(*)` de los mensajes de la persona
 y de `task_events` con `actor = 'owner'` en 30 días). Es una sola llamada; el turno cuesta lo de SP §5.
 
-**Lo que no hace:** no reconstruye «qué ideas dejé». Esa pregunta se contesta leyendo la memoria nativa y
-las `at` abiertas (§3.2). La búsqueda de texto sobre los mensajes de la persona sirve de respaldo, y lo que
+**Lo que no hace:** no reconstruye «qué ideas dejé». Esa pregunta se contesta leyendo la memoria nativa,
+el conocimiento del espacio personal y las `at` abiertas (§3.2).
+El conocimiento del espacio personal ya entra en la sección «Conocimiento» de la consulta, porque es un
+proyecto más del alcance. La búsqueda de texto sobre los mensajes de la persona sirve de respaldo, y lo que
 encuentre se etiqueta `[inferencia]`.
 
 ---
@@ -314,7 +320,8 @@ Se suma a la V7 de SP §7, con el mismo laboratorio y el mismo oráculo SQL.
 | D1 | ¿Dos formas de entrega (aviso sin turno, turno con resumen) elegidas al declarar? | Sí. Hace falta una columna `on_met` (`ADD COLUMN`) o un tipo por forma. Prefiero la columna, que no duplica los tipos |
 | D2 | ¿Compromisos como `at` con `label` (opción a)? | Sí |
 | D3 | ¿`task-person` solo con pregunta abierta y review sin revisor? | Sí. `blocked_reason` es texto libre y no se usa |
-| D4 | ¿El aviso de un seguimiento se envía por push aunque «Mensajes del Manager» esté apagado? | Sí, como a un recordatorio, que UX D4 deja encendido por defecto: lo pidió la persona |
+| D4 | P12 aprobó «push del Manager solo para recordatorios por defecto». ¿El aviso de un seguimiento cuenta como recordatorio? | Sí: lo pidió la persona, igual que un recordatorio |
+| D6 | ¿Ideas y pendientes sin fecha en la memoria nativa, o una categoría nueva en el conocimiento del espacio personal (reconstruir `knowledge`)? | Memoria nativa en el piloto. Se reconsidera si la persona necesita listarlos o buscarlos |
 | D5 | ¿30 esperas abiertas y 30 días de vida para el Manager? | Sí, revisable con los datos del piloto |
 
 ---
