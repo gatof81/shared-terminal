@@ -213,11 +213,13 @@ cliente y ninguna funcionó: `managedSettings: {disableAllHooks: true}` en
 adelantarse a `apiKeyHelper`. Un agente puede escribir su propio archivo, así que correr el guion en
 el host le daría a ese contenido los permisos del operador. Por eso el guion se niega a correr como
 root, y el operador lo corre en un **contenedor descartable, sin red y con un usuario sin
-privilegios**. Por ejemplo, con la imagen de sesión (Node 22):
+privilegios**. Primero hay que instalar la 0.119.0 lado a lado con la receta de
+[`docs/ACP_AGENTS.md` §8 paso 2](../../ACP_AGENTS.md#8-setup), que la instala dentro de la imagen
+de sesión, nunca con el Node del host. Después se monta ese runtime en solo lectura, con la imagen
+de sesión (Node 22):
 
 ```bash
-acp-runtime/install.sh /tmp/st-check 0.119.0   # o el claude-acp-0.119.0 ya instalado lado a lado
-docker run --rm --network none --user 1000:1000 --entrypoint node -v /tmp/st-check/claude-acp-0.119.0:/rt:ro -v "$PWD/experiments/acp-claude-lab/settings-check.mjs:/check.mjs:ro" -v <WORKSPACE_ROOT>/<sid>:/ws:ro shared-terminal-session /check.mjs --runtime /rt --workspace /ws
+docker run --rm --network none --user 1000:1000 --entrypoint node -v <WORKSPACE_ROOT>/.acp-runtime/claude-acp-0.119.0:/rt:ro -v "$PWD/experiments/acp-claude-lab/settings-check.mjs:/check.mjs:ro" -v <WORKSPACE_ROOT>/<sid>:/ws:ro shared-terminal-session /check.mjs --runtime /rt --workspace /ws
 ```
 
 `--workspace` toma el archivo del usuario del agente
@@ -290,13 +292,13 @@ usa y que escriben entradas nuevas en el transcript (`session/rewind`, goals) no
    usuario de cada agente (`<WORKSPACE_ROOT>/<sid>/.st/claude-state/settings.json`) y los
    `.claude/settings.json` y `.claude/settings.local.json` de su workspace y sus worktrees
    (`--workspace <WORKSPACE_ROOT>/<sid>`), dentro de un contenedor descartable, sin red y con un
-   usuario sin privilegios. Las dos líneas están en §4.1.1. Validarlos como JSON no alcanza, porque
+   usuario sin privilegios. El comando está en §4.1.1. Validarlos como JSON no alcanza, porque
    un esquema incorrecto también hace fallar la sesión. **Por qué:** con 0.119.0 un archivo inválido
    deja a ese agente sin poder trabajar (§4.1). **Riesgo:** los archivos se montan en solo lectura
    y el guion trabaja sobre copias, sin login y sin consumir tokens. Claude Code ejecuta los hooks y
    los helpers de los archivos (§4.1.1), pero lo hace dentro de ese contenedor, sin red y sin
-   privilegios. Necesita la 0.119.0 instalada en algún directorio del host (`acp-runtime/install.sh`,
-   con red para npm).
+   privilegios. Antes, la 0.119.0 instalada lado a lado en `<WORKSPACE_ROOT>/.acp-runtime`
+   con la receta de `docs/ACP_AGENTS.md` §8 paso 2: primero la instalación, después la comprobación.
 
 ## 7. Punto 5 — los tres arreglos de R45
 
