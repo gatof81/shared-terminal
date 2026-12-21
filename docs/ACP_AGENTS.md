@@ -213,8 +213,15 @@ same text in a later execution is a new message, and `--again` sends it once mor
   loop) and `_meta.quota` (`token_count`, and `model_usage[]` per model, which also counts subagents and
   compaction, so it may add up to more). Stored in `usage_json` as one entry per prompt, known counters
   only (`acp/usage.ts`); a counter not sent is absent, a run with no answer (interrupted, released) is
-  NULL. Each entry also has `effort` (#984): the level the adapter reported as current when the turn ran
-  (`"default"` when none is pinned), null when the model offers none; absent from entries of before. Never stored: the money cost and the subscription limits the adapter also reports
+  NULL. Each entry also has `effort` (#984): the level the adapter reported as current when the turn ran,
+  null when the model offers none; absent from entries of before. `"default"` means no level was pinned,
+  so the CLI's own default for that model ran — which level that was the adapter does not say.
+  **Known limit (#988):** what the agent does after a background task's notification within the
+  message (an autonomous cycle Claude Code starts on its own) is in no figure, and cannot be: claude-agent-acp
+  (0.108.0, ACP v1) leaves autonomous results out of the prompt's `usage` and `model_usage` on purpose,
+  and reports them only in a `usage_update` notification with the context occupancy (`used`, `size`) and
+  the SDK's money cost — no token counter. Such a message's tokens are those of its first stretch only
+  (7A·1 measured 9 of 9 under-counted turns with a notification). Never stored: the money cost and the subscription limits the adapter also reports
   (`usage_update.cost`, `_claude/rateLimit`), nor the context-window occupancy. The Métricas view (`#/metrics`) reads it through `GET /api/acp/metrics` (below).
 - **Metrics (#148, v41).** `GET /api/acp/metrics?window=24h|7d|30d[&project=<pid>][&tz=<min>]` (owner
   only; 30/min) reads, per agent, the messages that finished in the window, cancelled ones excluded from
