@@ -32,6 +32,12 @@ const PATHS = {
 		"M8 4.5c1.5-1.2 3.5-1.5 6-1.5v9.5c-2.5 0-4.5.3-6 1.5",
 		"M8 4.5V14",
 	],
+	// The Manager's «Ajustes» (Etapa 8B, ux-manager §1): a gear of rays.
+	gear: [
+		"M6 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+		"M8 2v2M8 12v2M2 8h2M12 8h2",
+		"M3.7 3.7l1.4 1.4M10.9 10.9l1.4 1.4M3.7 12.3l1.4-1.4M10.9 5.1l1.4-1.4",
+	],
 	// The composer's «Insertar plantilla» (#938 §3): a card of text over another.
 	template: ["M5.5 1.5h8v9.5h-8z", "M2.5 4.5V14.5h8", "M7.5 4.5h4", "M7.5 7h4", "M7.5 9h2"],
 } as const;

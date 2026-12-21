@@ -86,9 +86,10 @@ test.describe("Manager", () => {
 		await openManager(page);
 		const list = page.locator(".rail-convs a.rail-conv .rail-row-title");
 		await expect(list).toHaveText(["Cómo prefiero los resúmenes", "Qué cambió en Educación HZ"]);
-		// No selector, pages, Equipo, Trabajos nor Archivo of agents (ux-manager §2).
+		// No selector, project pages, Equipo, Trabajos nor Archivo of agents
+		// (ux-manager §2): its strip has its own two pages only (8B·9).
 		await expect(page.locator(".rail-project")).toBeHidden();
-		await expect(page.locator(".rail-pages")).toBeHidden();
+		await expect(page.locator(".rail-pages a.rail-page:visible")).toHaveText(["Memoria", "Ajustes"]);
 		await expect(page.locator(".rail-section-team")).toBeHidden();
 		await expect(page.locator(".rail-archive-row")).toBeHidden();
 		if (app.mobile) {

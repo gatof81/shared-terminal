@@ -80,12 +80,19 @@ function byName(name: string): AcpAgentInfo | null {
 	return null;
 }
 
+/** Other places showing these rows (Ajustes del Manager): told of every save that landed. */
+const savedListeners = new Set<(info: AcpAgentInfo) => void>();
+export function onAgentSaved(fn: (info: AcpAgentInfo) => void): void {
+	savedListeners.add(fn);
+}
+
 /** A write answered: the copy here (and the registry, by the next read) follows it. */
 function patched(info: AcpAgentInfo): void {
 	const prev = agentsBySession.get(info.sessionId);
 	agentsBySession.set(info.sessionId, { ...prev, ...info } as AcpAgentInfo);
 	paintMenuFlag();
 	if (shown === info.name) render();
+	for (const fn of savedListeners) fn(info);
 }
 
 // ── The session's ⋯ ────────────────────────────────────────────────────────
@@ -469,7 +476,7 @@ function savedSelect(
  * live ACP session while idle (a message in progress finishes on the model
  * it started with): context, history and queue stay.
  */
-function modelRow(a: AcpAgentInfo): HTMLElement {
+export function modelRow(a: AcpAgentInfo): HTMLElement {
 	const options: Array<[string, string]> = ACP_MODELS.map((m) => [m.id, m.label]);
 	if (a.model && !ACP_MODELS.some((m) => m.id === a.model)) options.push([a.model, a.model]);
 	if (!a.model) options.push(["", "Por defecto"]);
@@ -503,7 +510,7 @@ function modelRow(a: AcpAgentInfo): HTMLElement {
  * idle). The levels are only the ones its adapter reported for the model in
  * use: nothing here knows which levels exist.
  */
-function effortRow(a: AcpAgentInfo): HTMLElement {
+export function effortRow(a: AcpAgentInfo): HTMLElement {
 	const stored = a.effort ?? "default";
 	const levels = a.effortApplied?.levels ?? [];
 	const values = levels.length > 0 ? [...levels] : ["default"];

@@ -88,7 +88,16 @@ let pid: string | null = null;
 /** The topic on screen («trabajando aquí»; its row is the current one). */
 let here: string | null = null;
 /** The Archive or the task board is on screen (its row is the current one). */
-let page: "archive" | "tasks" | "shared" | "saved" | "knowledge" | null = null;
+let page: RailPage | null = null;
+/** A page of the rail's strip; «memory» and «settings» are the Manager's (Etapa 8B). */
+export type RailPage =
+	| "archive"
+	| "tasks"
+	| "shared"
+	| "saved"
+	| "knowledge"
+	| "memory"
+	| "settings";
 /** The rail on screen is the Manager's (its personal space): conversations only. */
 let manager = false;
 let gen = 0;
@@ -256,10 +265,14 @@ boardLink.append(" ", boardPill, boardWaits);
 const libraryLink = pageLink("shared", "Biblioteca", fileIcon("clip"), "rail-library-row");
 const savedLink = pageLink("saved", "Guardados", fileIcon("bookmark"), "rail-saved-row");
 const knowledgeLink = pageLink("knowledge", "Conocimiento", fileIcon("book"), "rail-knowledge-row");
-pagesNav.append(boardLink, libraryLink, savedLink, knowledgeLink);
+// The Manager's two pages (ux-manager §1, CMP-13 with two cells): the only
+// ones its strip shows, and none of the project's.
+const memoryLink = pageLink("memory", "Memoria", fileIcon("book"), "rail-memory-row");
+const mgrSettingsLink = pageLink("settings", "Ajustes", fileIcon("gear"), "rail-mgr-settings-row");
+pagesNav.append(boardLink, libraryLink, savedLink, knowledgeLink, memoryLink, mgrSettingsLink);
 
 function pageLink(
-	to: "tasks" | "shared" | "saved" | "knowledge",
+	to: "tasks" | "shared" | "saved" | "knowledge" | "memory" | "settings",
 	label: string,
 	face: Element,
 	cls: string,
@@ -507,7 +520,7 @@ function paintFold(h: SectionHead, sum: string, tone = ""): void {
 export function showRail(
 	projectId: string,
 	topic: string | null,
-	on: "archive" | "tasks" | "shared" | "saved" | "knowledge" | null = null,
+	on: RailPage | null = null,
 ): void {
 	const changed = projectId !== pid;
 	here = topic;
@@ -855,6 +868,8 @@ function paint(): void {
 		[libraryLink, "shared"],
 		[savedLink, "saved"],
 		[knowledgeLink, "knowledge"],
+		[memoryLink, "memory"],
+		[mgrSettingsLink, "settings"],
 	] as const) {
 		a.href = projectRouteHash({ projectId: p, page: to });
 		if (page === to) a.setAttribute("aria-current", "page");
@@ -1012,7 +1027,9 @@ function paintManagerMode(): void {
 	railBody.setAttribute("aria-label", manager ? MANAGER_LABEL : "Proyecto");
 	selector.hidden = manager;
 	mgrHead.hidden = !manager;
-	pagesNav.hidden = manager;
+	pagesNav.setAttribute("aria-label", manager ? "Páginas del Manager" : "Páginas del proyecto");
+	for (const a of [boardLink, libraryLink, savedLink, knowledgeLink]) a.hidden = manager;
+	for (const a of [memoryLink, mgrSettingsLink]) a.hidden = !manager;
 	teamSection.hidden = manager;
 	archiveSection.hidden = manager;
 	if (manager && footNew.parentElement !== foot) foot.prepend(footNew);

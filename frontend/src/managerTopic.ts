@@ -13,6 +13,7 @@ import { button, el } from "./ui.js";
 // ── Its projects (GET /api/acp/manager) ─────────────────────────────────────
 
 let info: AcpManager | null = null;
+let failed = false;
 let reading: Promise<void> | null = null;
 const listeners: Array<() => void> = [];
 
@@ -21,14 +22,33 @@ export function managerProjects(): AcpManager["projects"] | null {
 	return info && info.name === managerRef()?.name ? info.projects : null;
 }
 
+/** All of it, as last read (null: not read yet, or the read failed). */
+export function managerInfo(): AcpManager | null {
+	return info && info.name === managerRef()?.name ? info : null;
+}
+
+/** The last read failed (its Ajustes and Memoria say so, with «Reintentar»). */
+export function managerInfoFailed(): boolean {
+	return failed;
+}
+
+/** A write answered (its projects, a reset): the copy follows it, and the listeners hear it. */
+export function patchManagerInfo(p: Partial<AcpManager>): void {
+	if (!info) return;
+	info = { ...info, ...p };
+	for (const l of listeners) l();
+}
+
 /** Read it again (once at a time); `onManagerInfo` listeners hear the answer. */
 export function readManagerInfo(): Promise<void> {
 	reading ??= acpManager()
 		.then((m) => {
 			info = m;
+			failed = false;
 		})
 		.catch(() => {
 			// The first use then says nothing of its projects; the next visit reads again.
+			failed = true;
 		})
 		.finally(() => {
 			reading = null;
@@ -43,6 +63,7 @@ export function onManagerInfo(fn: () => void): void {
 
 export function resetManagerInfo(): void {
 	info = null;
+	failed = false;
 }
 
 // ── The line over the field ─────────────────────────────────────────────────
