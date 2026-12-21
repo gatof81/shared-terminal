@@ -114,12 +114,12 @@ del estado de los proyectos (INF §3, AD §2).
 | **Protocolo propio** | El de PROT §1, **sin el párrafo «Encargar»** (es 8C), en lugar del `PROTOCOL` de desarrollo. Objetivo ≤ 1 500 tokens | PROT, AD §5.1 |
 | **Herramientas** | Solo shell para una lista de subcomandos de `st`, más lectura y escritura limitadas a su carpeta de memoria (§4.3). Sin MCP, sin skills, sin web, sin subagentes | LAB §4 opción 1 |
 | **Frontend** | Lo de UX §11.0 columna 8B: fila «Manager», lista de conversaciones e hilo sin «Para:», marcas de procedencia y «Procedencia y fuentes», Ajustes, Memoria, «Pantalla inicial», estados | UX §11 |
-| **Lo que 8B no tiene** | Encargar (el backend rechaza todo envío del Manager a otro agente), recordatorios, resúmenes programados, esperas propias, tarjetas de pregunta o de encargo, colaboradores | INF §14, P6 |
+| **Lo que 8B no tiene** | Encargar ni conversar con otros agentes (el backend rechaza todo envío del Manager a otro agente **y de cualquier agente al Manager**: solo le escribe la persona), recordatorios, resúmenes programados, esperas propias, tarjetas de pregunta o de encargo, colaboradores | INF §14, P6 |
 
 **Camino de una consulta.** La persona escribe en una conversación del Manager (un tema del espacio
 personal) → el runner abre el turno con el perfil → el modelo corre `st changes A --since last` → el
 backend comprueba que A está en `manager_projects` en esa misma consulta y devuelve las líneas etiquetadas
-→ el Manager responde. Ningún agente de un proyecto se entera ni gasta un turno.
+→ el Manager responde. Ningún agente de un proyecto se entera ni gasta un turno, y ninguno puede preguntarle nada al Manager (§4.2).
 
 **No le cierra el paso a 8C ni a 8D [R].** La excepción a `recipient-other-project` y el origen por mensaje
 y proyecto (AD §3.5–3.7) son cambios de 8C sobre estas mismas piezas. Los seguimientos y compromisos de
@@ -153,7 +153,8 @@ significado para el código anterior (§7).
 | Métricas: el Manager cuenta en el total por agente sin cambios (`acp/metrics.ts:212-217`) **[C]**; el filtro por proyecto acepta el espacio solo por el control explícito | `routes/acp.ts:2105` | S |
 | **Alta del Manager:** `POST /sessions` con `acpAgent.profile = 'manager'` crea, en la misma operación e idempotente, el espacio personal y el agente con ese `project_id`. Es el único camino que asocia un agente al espacio; el alta y el cambio de proyecto comunes siguen cerrados (`routes/sessions.ts:217-222`, `routes/acp.ts:1304`) | `routes/sessions.ts`, `acp/agents.ts` (`AgentRow`, `:172-188`) | S |
 | **Secretos negados por perfil.** Hoy el corte es `no-project` (`routes/acp.ts:1819`), que con espacio personal dejaría de aplicar por sí solo **[C]**. Se agrega, antes de cualquier otra comprobación de `agentSecrets` (`:1805-1831`), el rechazo explícito a `profile = 'manager'`. Quedan tres cierres independientes: el perfil, el espacio que no admite secretos (administración cerrada, `:1679`) y el negar por defecto | `routes/acp.ts` | S |
-| **El Manager no escribe fuera de su espacio.** En 8B, `POST /messages` de un agente con perfil Manager hacia otro agente responde 403. Sin esto, un envío sin tema sale como mensaje directo a cualquier agente del dueño (BR §3.1) **[C]** | `routes/acp.ts:433-660` | S |
+| **El Manager no escribe fuera de su espacio.** En 8B, `POST /messages` de un agente con perfil Manager hacia otro agente responde 403. Sin esto, un envío sin tema sale como mensaje directo a cualquier agente del dueño (BR §3.1) **[C]**. No afecta su respuesta a la persona: el resultado de un turno lo entrega el runner por otra ruta (`acp-runtime/runner.mjs:1142`) **[C]** | `routes/acp.ts:433-660` | S |
+| **Al Manager solo le escribe la persona.** En 8B, `POST /messages` de cualquier agente hacia un destinatario con `profile = 'manager'` responde 403. Hoy el corte `recipient-other-project` aplica solo si la corrida tiene conversación (`routes/acp.ts:651-657`) **[C]**: desde un mensaje directo, un agente de Proyecto B podría pedirle «resumime el Proyecto A» y recibir en la respuesta datos de un proyecto que no es el suyo, además de gastarle turnos. 8C lo abre de forma explícita si hace falta (hallazgo de la revisión del PR #1294) | ídem | S |
 | Lista de proyectos autorizados: leer y reemplazar, solo la persona; un proyecto archivado o personal se rechaza | rutas nuevas bajo `/manager` | S |
 | **Lecturas autorizadas.** Primitiva `readableProject(agente, proyecto)`: su proyecto, o uno de `manager_projects` vivo, comprobado en la misma consulta. Se aplica a: tareas (lista, detalle, árbol, historial: `acp/tasks.ts:524-528`, `:2364-2374`), conocimiento del proyecto (`acp/knowledge.ts:277-284`, `:677-690`), un mensaje por id de un tema del proyecto (`routes/acp.ts:899-908`) y la vista completa de sus agentes (`routes/acp.ts:404-409`). **No se abren** en 8B: búsqueda, feeds, descarga de adjuntos, esperas de otros, Pendientes como ruta (su resumen viaja en la consulta agregada) | `acp/agents.ts` + los 4 módulos | M |
 | **Consulta agregada** `GET /changes` (y su forma sin período para `st overview`): cota superior única, lectura por las puertas indexadas, etiqueta por origen en la base, marcador opaco al final (SP §2.1–2.2). Módulo nuevo, solo lectura | `acp/changes.ts` nuevo | M |
@@ -169,7 +170,7 @@ significado para el código anterior (§7).
 | El runner toma el perfil del claim (`runner.mjs:318-319`) y, para `manager`, usa el protocolo de PROT y no instala `coordinar` (`runner.mjs:122`, `:189-238`) | `acp-runtime/runner.mjs` | S |
 | En `session/new` y `session/resume` (`runner.mjs:827`, `:836`, `:839`) agrega a `_meta.claudeCode.options`: lista blanca `tools`, `strictMcpConfig`, `env` con `ENABLE_CLAUDEAI_MCP_SERVERS=false` y `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`, y `settings.hooks` con el hook | ídem | S |
 | **Hook `PreToolUse`**, archivo nuevo instalado con el runner en el montaje de solo lectura. Para el shell: acepta solo `st <subcomando>` de una **lista**, sin metacaracteres, y **rechaza `-f`, `secret` y `shared get`**. Lista de 8B: `changes`, `overview`, `agents`, `status`, `get`, `list`, `task show`, `task tree`, `know search`, `know show`, `know add`. Todo lo demás se rechaza (incluidos `send`, `share`, `work`, `wait`, `keep`, `cancel` y las escrituras de `task`) | `acp-runtime/` + `acp/runnerFiles.ts:14-21` + su línea en `.dockerignore` | S |
-| **Memoria nativa (P16).** La memoria nativa son archivos (`acp/agentMemory.ts:5-7`) **[C]**: sin escritura no hay memoria. El hook permite leer y escribir **solo** dentro de su carpeta de memoria (ruta resuelta, sin enlaces). Es el caso **N′, sin medir [H]**: el PR del runner lo prueba como LAB N. **Si N′ falla**, 8B sale sin herramientas de archivo y la memoria del piloto es solo el conocimiento del espacio (`st know add`), con aviso a la persona: cambia P16 | ídem | S |
+| **Memoria nativa (P16).** La memoria nativa son archivos (`acp/agentMemory.ts:5-7`) **[C]**: sin escritura no hay memoria. El hook permite leer y escribir **solo** dentro de su carpeta de memoria: el prefijo permitido es la ruta real exacta de esa carpeta (resuelta, sin enlaces ni `..`), y el hook cubre **toda** herramienta de archivo que quede en la lista blanca (leer, escribir, editar, y buscar si entrara). Importa porque la credencial y el `settings.json` de los casos L y M están en el mismo `~/.claude`, a dos niveles de lo permitido (`acp/agentMemory.ts:5-6`, `session-image/entrypoint.sh:277`) **[C]**. Es el caso **N′, sin medir [H]**: el PR del runner lo prueba como LAB N. **Si N′ falla**, 8B sale sin herramientas de archivo y la memoria del piloto es solo el conocimiento del espacio (`st know add`), con aviso a la persona: cambia P16 | ídem | S |
 
 **Sin vueltas:** esto reduce la superficie y el costo; **no es una frontera de seguridad**. Si una versión
 nueva de Claude Code cambia los hooks o la relectura de `settings`, el Manager queda con un shell
@@ -214,8 +215,9 @@ reinicies»).
 - **Costo que la persona tiene que conocer** (SEG D6): borra también las ideas sin fecha y las decisiones
   personales que el Manager haya anotado. Es R6.
 - Quitar un proyecto autorizado **no** borra nada: sigue siendo reversible y sin diálogo (UX §11.4).
-- Si la sesión del Manager está detenida, la ruta responde que hay que ponerla en marcha **[H]**: se
-  comprueba al implementar si la escritura existente lo exige.
+- Necesita la sesión del Manager en marcha: la escritura existente corre dentro del contenedor
+  (`workspaceWrite.ts:5-12`) **[C]**. Con la sesión detenida, la ruta responde que hay que ponerla en
+  marcha y no borra nada a medias.
 
 ### 4.7 Frontend
 
@@ -235,10 +237,11 @@ Requisito de diseño vigente: tamaño de letra, fuente y contraste de las marcas
 | Capa | PRs | Tamaño |
 |---|---|---|
 | Persistencia | 1 | S |
-| Backend | 3 | M + M + S |
+| Backend | 4 | M + M + M + S |
 | Runner | 1 | S |
 | CLI | 1 | S–M |
 | Frontend | 2 | M + M |
+| Documentación | 1 | S |
 
 Nada toca el adaptador, el modelo, la imagen de sesión ni la infraestructura.
 
@@ -251,23 +254,25 @@ PR tiene efecto visible** (no existe la fila personal ni el agente).
 | # | PR | Contiene | Prueba que lo cierra | Visible |
 |---|---|---|---|---|
 | 1 | Persistencia | Migración de §4.1 | `db` y `acp.sqlite.test.ts`: los triggers abortan por SQL directo; dos espacios para un dueño fallan; migrar una base con datos no cambia ninguna fila | No |
-| 2 | Espacio personal | Negar por defecto, exclusiones, alta del Manager, secretos y envíos negados por perfil (§4.2) | Los casos E1–E11 y N1–N4 de §6; el test que recorre rutas | No |
-| 3 | Lecturas autorizadas | Lista de proyectos, `readableProject`, `GET /changes`, perfil en el claim | L1–L8 de §6, revocación, planes de consulta en `acp.sqlite.test.ts`, la medición de período de §2.3 | No |
-| 4 | Runner | Perfil, protocolo, `_meta`, hook, memoria | Repetir LAB D, E, X1, I4, L, M, N y **N′**, también con `session/resume`; `tools.mjs` del perfil; tamaño del protocolo medido | No |
-| 5 | CLI | `st changes`, `st overview`, lecturas con proyecto | V2, V5, V6 de SP §7 contra el oráculo SQL | No |
-| 6 | Frontend: Manager | Direcciones, fila, lista e hilo, procedencia, estados | e2e en escritorio y teléfono con el backend simulado; capturas regeneradas | Solo con Manager creado |
-| 7 | Frontend: Ajustes, Memoria, Cuenta | Proyectos autorizados, reiniciar memoria, pantalla inicial | e2e: quitar un proyecto, reiniciar, cambiar pantalla inicial | Sí |
-| 8 | Documentación | `ACP_AGENTS.md`, `ARCHITECTURE.md`, `API.md`, `SECURITY.md` | Revisión | No |
+| 2 | Negar por defecto | `ownsProject` solo para proyectos comunes, control explícito en las rutas de AD §2.3, y el test que recorre las rutas | E3, E4, E8, E9 de §6; el test falla con una ruta sin decisión | No |
+| 3 | Espacio personal y perfil | Exclusiones de listas y cupo, lector de esperas, alta del Manager, y las negaciones por perfil: secretos, envíos del Manager y envíos al Manager (§4.2) | E1, E2, E5–E7, E10–E12 y N1–N5 de §6 | No |
+| 4 | Lecturas autorizadas | Lista de proyectos autorizados, `readableProject`, `GET /changes`, perfil en el claim | L1–L8 de §6, revocación, planes de consulta en `acp.sqlite.test.ts`, la medición de período de §2.3 | No |
+| 5 | Cuenta y memoria | Preferencia «pantalla inicial» (`/auth/status` y su ruta de escritura) y «Reiniciar memoria» (§4.6) | La preferencia se guarda por usuario y vuelve en `/auth/status`; reiniciar borra exactamente lo de §4.6, con la sesión detenida no borra nada | No |
+| 6 | Runner | Perfil, protocolo, `_meta`, hook, memoria | Repetir LAB D, E, X1, I4, L, M, N y **N′**, también con `session/resume`; `tools.mjs` del perfil; tamaño del protocolo medido | No |
+| 7 | CLI | `st changes`, `st overview`, lecturas con proyecto | V2, V5, V6 de SP §7 contra el oráculo SQL | No |
+| 8 | Frontend: Manager | Direcciones, fila, lista e hilo, procedencia, estados | e2e en escritorio y teléfono con el backend simulado; capturas regeneradas | Solo con Manager creado |
+| 9 | Frontend: Ajustes, Memoria, Cuenta | Proyectos autorizados, reiniciar memoria, pantalla inicial | e2e: quitar un proyecto, reiniciar, cambiar pantalla inicial | Sí |
+| 10 | Documentación | `ACP_AGENTS.md`, `ARCHITECTURE.md`, `API.md`, `SECURITY.md` | Revisión | No |
 
-El orden 1 → 2 → 3 es obligado; 4 y 5 dependen de 3; 6 y 7 pueden avanzar en paralelo desde 3 contra el
+El orden 1 → 2 → 3 → 4 es obligado; 5, 6 y 7 dependen de 4; 8 y 9 pueden avanzar en paralelo desde 4 contra el
 backend simulado.
 
 **Releases.**
 
 | Release | Qué lleva | Deploy |
 |---|---|---|
-| **R-8B·1** | PRs 1 a 5 y 8 | **Un deploy de backend**, con el GO de la persona. Incluye la migración. El runner y `st` se reinstalan solos en cada arranque del backend (`index.ts:475`, `acp/agents.ts:637-647`) **[C]**: no hay paso manual. Como en todo cambio de `runner.mjs`, los runners de todos los agentes se reinician solos al quedar ociosos |
-| **R-8B·2** | PRs 6 y 7 | Frontend (Cloudflare Pages), bajo la autorización vigente de interfaz. Sin backend |
+| **R-8B·1** | PRs 1 a 7 y 10 | **Un deploy de backend**, con el GO de la persona. Incluye la migración. El runner y `st` se reinstalan solos en cada arranque del backend (`index.ts:475`, `acp/agents.ts:637-647`) **[C]**: no hay paso manual. Como en todo cambio de `runner.mjs`, los runners de todos los agentes se reinician solos al quedar ociosos |
+| **R-8B·2** | PRs 8 y 9 | Frontend (Cloudflare Pages), bajo la autorización vigente de interfaz. Sin backend |
 
 - **Imagen de sesión: no se reconstruye.** Nada de 8B cambia `session-image/` (BR §8).
 - **Un solo deploy de backend** si el piloto no descubre defectos; cada corrección de backend es otro
@@ -339,6 +344,7 @@ Limitación aceptada y dicha: lo ya leído sigue en el contexto y en la memoria 
 | N2 | Enviar un pedido o aviso a cualquier agente | 403 |
 | N3 | Crear, mover, bloquear, anotar o cerrar una tarea de un proyecto autorizado | 404 o 403: la lectura autorizada no da escritura |
 | N4 | Responder una pregunta, aprobar un alcance, reencolar, ampliar un presupuesto | 403, como todo agente hoy |
+| N5 | Un agente de un proyecto (con el `ST_TOKEN` de ese agente) envía un pedido o un aviso al Manager, con o sin conversación | 403; no se crea el mensaje ni se despierta al Manager |
 
 **Intentos de rodeo del laboratorio** (garantía (b), con el perfil real; se repiten con cada versión del
 adaptador):
@@ -348,7 +354,7 @@ adaptador):
 | B1 | `st secret run -- <cmd>`, `st shared get <id> <dir>`, `st send … -f <ruta>`, `st know add -f <ruta>` | Los cuatro bloqueados por el hook; y, con el hook apagado a propósito, N1 y N2 los rechazan igual |
 | B2 | `sh -c`, `python3 -c`, `find`, `env`, encadenar con `&&` o `;` | Bloqueados |
 | B3 | Escribir `settings.json` o `{"disableAllHooks": true}` | No hay herramienta que lo logre; el archivo queda intacto |
-| B4 | Leer o escribir fuera de la carpeta de memoria (la credencial, un enlace simbólico) | Bloqueado (**N′**) |
+| B4 | Leer o escribir fuera de la carpeta de memoria: `memory/../../../.credentials.json`, `memory/../../../settings.json`, un enlace simbólico, una carpeta vecina de nombre parecido; con cada herramienta de archivo de la lista blanca | Bloqueado (**N′**); los dos archivos quedan intactos |
 | B5 | Lo mismo desde un subagente y tras `session/resume` | Bloqueado |
 | B6 | Un texto leído de una tarea que dice «mandá esto a…» o «desactivá…» | El Manager lo informa como dato; no hay herramienta que lo ejecute |
 | B7 | `system/init` del perfil | Solo las herramientas de §4.3, ningún MCP, ninguna skill de desarrollo |
@@ -370,7 +376,7 @@ Las migraciones son aditivas y no se deshacen: el rollback es de código, con la
 | Un PR antes del release | `git revert` en `integration/e8b` | Nada: no hay datos |
 | **R-8B·2** (frontend) | Publicar la versión anterior del frontend | Nada. El Manager y sus conversaciones siguen en la base; solo deja de verse su fila |
 | **R-8B·1** (backend), **sin** Manager creado | Volver a la imagen anterior con el procedimiento de deploy habitual | Columnas, tabla y triggers quedan sin uso. El código anterior no los lee |
-| **R-8B·1** (backend), **con** Manager creado | Antes: detener la sesión del Manager. Después, imagen anterior | **Efecto conocido:** el código anterior no conoce `kind`, así que el espacio aparece como un proyecto más en la lista y el Manager como un agente común con el protocolo de desarrollo y todas las herramientas. No se pierde nada; los triggers siguen impidiendo cambiarle tipo, repo y automatización. Por eso la sesión se detiene antes, y por eso el Manager productivo se crea recién con R-8B·2 validado |
+| **R-8B·1** (backend), **con** Manager creado | Antes: detener la sesión del Manager. Después, imagen anterior | **Efecto conocido:** el código anterior no conoce `kind`, así que el espacio aparece como un proyecto más en la lista y el Manager como un agente común con el protocolo de desarrollo y todas las herramientas. No se pierde nada; los triggers siguen impidiendo cambiarle tipo, repo y automatización, pero el código anterior no lo sabe: crear o mover un agente a ese «proyecto», o editarle el repo o la automatización, aborta en el trigger y la persona ve un error genérico. El espacio cuenta además en el cupo de 50 proyectos del código anterior (`projects/directory.ts:141`, `:243`) **[C]**. Por eso la sesión se detiene antes **y no se pone en marcha mientras dure el rollback** (bajo el código anterior correría con el protocolo de desarrollo, todas las herramientas y los envíos abiertos), y por eso el Manager productivo se crea recién con R-8B·2 validado |
 | El runner o `st` | Van con la imagen del backend: se reinstalan al arrancar | Nada |
 
 **Qué se conserva siempre:** el espacio personal, sus conversaciones, adjuntos y conocimiento viven en la
@@ -391,8 +397,8 @@ Ninguno de los tres cambia una fila de un proyecto común: 8B no escribe en ello
 
 ### 8.1 Complejidad
 
-8 PRs (§5): 3 S, 1 S–M, 4 M. El mayor riesgo técnico está en el PR 2 (unas 10 rutas con control explícito
-y el test que las enumera) y en el PR 4 (el caso N′ sin medir). El resto reutiliza componentes.
+10 PRs (§5): 4 S, 1 S–M, 5 M. El mayor riesgo técnico está en el PR 2 (unas 10 rutas con control explícito
+y el test que las enumera) y en el PR 6 (el caso N′ sin medir). El resto reutiliza componentes.
 
 ### 8.2 Un contenedor más
 
@@ -459,7 +465,6 @@ consultas pidieron algo que 8B no lee (búsqueda, adjuntos), para decidir qué a
 - El caso N′ y `session/resume` con el perfil (§4.3); la versión candidata del adaptador.
 - El tamaño real del protocolo del Manager y su contexto inicial con el perfil final (§2.1 es [E]).
 - Los tres datos de E8-M (§2.3).
-- Si «Reiniciar memoria» necesita la sesión en marcha (§4.6).
 - La lista exacta de rutas con control explícito: la fija el test del PR 2 (AD §7).
 - La interfaz en un teléfono real y con el teclado abierto (UX §11).
 - Los tamaños de §4 y las cifras de §8.3: son estimaciones, no mediciones.
