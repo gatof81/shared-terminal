@@ -103,10 +103,10 @@ La regla es una sola. Lo único que cambia de una superficie a otra es el alcanc
 `GET /inbox` suma una lista `budgets`. Es lo único de backend en este PR, y la revisa `@architect`.
 
 - Contiene las raíces y las tareas con tope propio que están agotadas, no hechas, de proyectos vivos: `{taskId, projectId, title, scope: "goal"|"task", state: "exhausted"|"warn", used, limit}`. En este PR todas llevan `state: "exhausted"`; `"warn"` lo agrega #964 A (§4.1) sin cambiar la forma.
-- También suma su total a `totals` y al `count` que usan el push y la insignia.
+- También suma su total a `totals`.
 - La lectura va por el índice de tareas abiertas, como la de `tasksAwaiting`, y su plan se comprueba en `acp.sqlite.test.ts`.
 
-El cliente toma `count` y `totals` del servidor cuando están, como hoy, y aplica la misma clasificación sobre las listas.
+La insignia, Resumen y las pastillas **no** usan `count` directamente: `count` mezcla decisiones con interrupciones que ya tienen informe (para ver). Usan el recuento de decisiones que calcula el helper sobre `totals` y las listas, con la regla de la página llena de §3.1. `count` queda para lo que ya lo usa del lado del servidor.
 
 ### 3.4 Aviso del cambio
 
