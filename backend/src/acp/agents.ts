@@ -1722,8 +1722,10 @@ export class AcpAgents {
 		);
 		// Again: the shutdown (or a pause) may have started during the SELECT.
 		if (!queued.results.length || this.waitingClosed || claimPause()) return null;
+		// `profile_attempt` is what lets the Manager's message pass the v58 profile
+		// guard (db.ts MANAGER_8B_DDL); the interruption report below writes it too.
 		const r = await dbQuery<MessageRow>(
-			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, started_at = ${NOW}, slot = ?3
+			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, profile_attempt = attempts + 1, started_at = ${NOW}, slot = ?3
 			 WHERE id = (WITH ${LAST_OF_SLOT}
 				SELECT m.id FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending'
 				AND (?4 IS NULL OR ${keySql("m")} = ?4)
@@ -1764,8 +1766,8 @@ export class AcpAgents {
 	): Promise<MessageRow | null> {
 		const body = await redactSecrets(agent.owner_user_id, rawBody);
 		await dbQuery(
-			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id, root_id, depth)
-			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id, COALESCE(o.root_id, o.id), o.depth
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot, context, recovery_of, conversation_id, project_id, task_id, root_id, depth)
+			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id, COALESCE(o.root_id, o.id), o.depth
 			 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?5
 			 AND o.state = 'running' AND o.slot = ?3
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.recovery_of = o.id AND r.state = 'running')`,

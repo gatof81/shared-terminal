@@ -1602,6 +1602,161 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of KNOWLEDGE_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Etapa 8B (#1079; spec-8b.md §4.1 and spec-8b-ajustes.md §3, §5, §6): the
+		// Manager's persistence — see MANAGER_8B_DDL. Additive only: every new
+		// column's default is what the existing rows already were.
+		version: 58,
+		description:
+			"ACP: the Manager (8B) — agent profile, personal space, authorised projects with their marker, home screen",
+		apply: async () => {
+			await addColumnIfMissing("projects", "kind TEXT NOT NULL DEFAULT 'project'");
+			await addColumnIfMissing("acp_agents", "profile TEXT NOT NULL DEFAULT 'developer'");
+			await addColumnIfMissing("acp_agents", "context_epoch INTEGER NOT NULL DEFAULT 0");
+			await addColumnIfMissing("agent_messages", "profile_attempt INTEGER");
+			await addColumnIfMissing("users", "home_screen TEXT NOT NULL DEFAULT 'overview'");
+			for (const sql of MANAGER_8B_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v58 (Etapa 8B, #1079). The Manager is an ACP agent with `profile = 'manager'`
+ * living in its owner's personal space, a `projects` row with
+ * `kind = 'personal'`; `manager_projects` is the list of common projects it may
+ * read, each row with its "what changed" marker. `profile` and `kind` carry no
+ * CHECK list: like `external_waits` since v55, the values live in code, and a
+ * value the code does not know is simply not a common project / not a profile
+ * it runs (deny by default).
+ *
+ * Most of this is not a business rule the routes could hold alone: it is what
+ * keeps a backend that predates 8B (a code rollback over the migrated database,
+ * spec-8b-ajustes §3) from running the Manager as an ordinary agent — the
+ * development protocol, every tool, sends open — or from turning its space into
+ * a common project. That code knows none of these columns, so the guards live
+ * in the data:
+ *
+ * - `kind` and `profile` never change, and a Manager never leaves its space
+ *   (`IS NOT`, not `<>`: archiving a project sets its agents' `project_id` to
+ *   NULL, and `<>` against NULL is not true — the old archive of the space
+ *   must abort whole).
+ * - Only its owner's Manager lives in a personal space, and a Manager is born
+ *   in its owner's space (its `project_id` is immutable, so it is set by the
+ *   INSERT). One space and one Manager per owner: the two partial unique
+ *   indexes, which also make the creation idempotent under concurrency.
+ * - A personal space has no repo, no deploy source, and its automation and
+ *   continuation stay `off`: nothing of the GitHub reader or the continuation
+ *   engine ever reaches it, under any code.
+ * - The profile guard (ajustes §3.2): a message to a non-developer agent passes
+ *   to `running` only if `profile_attempt` equals its `attempts`. The claim
+ *   and the interruption report (acp/agents.ts, the only two doors to
+ *   `running`) write it in the same statement; older code bumps `attempts`
+ *   without it, so they never match and its claim aborts — the message stays
+ *   queued, the error line in its log is the alarm. Compared with `attempts`,
+ *   not a fixed flag, so a message the new code claimed and requeued is not
+ *   "already marked" for an older claim. Never fires for the new code, so the
+ *   claim and `waitReason` still say the same (queue.sqlite.test.ts).
+ * - The marker (ajustes §5, M2/M3): `GET /changes?since=last` leaves its new
+ *   bound in `pending_cursor` with the id and attempt of the Manager's running
+ *   message; it becomes `cursor` in the very statement that marks that message
+ *   `done` with that same attempt. Failed, uncertain, cancelled, requeued and
+ *   finished in another attempt never confirm, and the interruption report is
+ *   another message, so it never matches either.
+ */
+const MANAGER_8B_DDL: readonly string[] = [
+	"CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_personal ON projects(owner_user_id) WHERE kind = 'personal'",
+	"CREATE UNIQUE INDEX IF NOT EXISTS idx_acp_agents_manager ON acp_agents(owner_user_id) WHERE profile = 'manager'",
+	`CREATE TRIGGER IF NOT EXISTS trg_project_kind_fixed
+	BEFORE UPDATE OF kind ON projects
+	WHEN NEW.kind IS NOT OLD.kind
+	BEGIN
+		SELECT RAISE(ABORT, 'project-kind-fixed');
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_personal_space_new
+	BEFORE INSERT ON projects
+	WHEN NEW.kind = 'personal' AND (NEW.repo IS NOT NULL OR NEW.deploy_source IS NOT NULL
+		OR NEW.automation IS NOT 'off' OR NEW.continuation IS NOT 'off')
+	BEGIN
+		SELECT RAISE(ABORT, 'personal-space-fixed');
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_personal_space_fixed
+	BEFORE UPDATE OF repo, automation, continuation, deploy_source ON projects
+	WHEN OLD.kind = 'personal' AND (NEW.repo IS NOT OLD.repo OR NEW.automation IS NOT OLD.automation
+		OR NEW.continuation IS NOT OLD.continuation OR NEW.deploy_source IS NOT OLD.deploy_source)
+	BEGIN
+		SELECT RAISE(ABORT, 'personal-space-fixed');
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_agent_profile_fixed
+	BEFORE UPDATE OF profile ON acp_agents
+	WHEN NEW.profile IS NOT OLD.profile
+	BEGIN
+		SELECT RAISE(ABORT, 'agent-profile-fixed');
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_manager_project_fixed
+	BEFORE UPDATE OF project_id ON acp_agents
+	WHEN OLD.profile = 'manager' AND NEW.project_id IS NOT OLD.project_id
+	BEGIN
+		SELECT RAISE(ABORT, 'manager-project-fixed');
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_personal_space_agent_new
+	BEFORE INSERT ON acp_agents
+	WHEN (NEW.profile = 'manager' AND NOT EXISTS (SELECT 1 FROM projects p
+			WHERE p.project_id = NEW.project_id AND p.owner_user_id = NEW.owner_user_id AND p.kind = 'personal'))
+		OR (NEW.profile IS NOT 'manager' AND EXISTS (SELECT 1 FROM projects p
+			WHERE p.project_id = NEW.project_id AND p.kind = 'personal'))
+	BEGIN
+		SELECT RAISE(ABORT, 'personal-space-manager-only');
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_personal_space_agent_moved
+	BEFORE UPDATE OF project_id ON acp_agents
+	WHEN NEW.profile IS NOT 'manager' AND EXISTS (SELECT 1 FROM projects p
+		WHERE p.project_id = NEW.project_id AND p.kind = 'personal')
+	BEGIN
+		SELECT RAISE(ABORT, 'personal-space-manager-only');
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_manager_profile_claim
+	BEFORE UPDATE OF state ON agent_messages
+	WHEN NEW.state = 'running' AND OLD.state IS NOT 'running' AND NEW.profile_attempt IS NOT NEW.attempts
+		AND EXISTS (SELECT 1 FROM acp_agents a
+			WHERE a.owner_user_id = NEW.owner_user_id AND a.name = NEW.to_id AND a.profile <> 'developer')
+	BEGIN
+		SELECT RAISE(ABORT, 'manager-profile-required');
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS trg_manager_profile_report
+	BEFORE INSERT ON agent_messages
+	WHEN NEW.state = 'running' AND NEW.profile_attempt IS NOT NEW.attempts
+		AND EXISTS (SELECT 1 FROM acp_agents a
+			WHERE a.owner_user_id = NEW.owner_user_id AND a.name = NEW.to_id AND a.profile <> 'developer')
+	BEGIN
+		SELECT RAISE(ABORT, 'manager-profile-required');
+	END`,
+	`CREATE TABLE IF NOT EXISTS manager_projects (
+		owner_user_id          TEXT NOT NULL REFERENCES users(id),
+		project_id             TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+		cursor                 TEXT,
+		cursor_at              TEXT,
+		cursor_conversation_id TEXT,
+		pending_cursor         TEXT,
+		pending_message_id     INTEGER,
+		pending_attempt        INTEGER,
+		PRIMARY KEY (owner_user_id, project_id)
+	)`,
+	// The confirmation below runs on every message that ends `done`: by this
+	// index it touches nothing unless a marker waits on exactly that message.
+	`CREATE INDEX IF NOT EXISTS idx_manager_projects_pending
+	ON manager_projects(owner_user_id, pending_message_id) WHERE pending_message_id IS NOT NULL`,
+	`CREATE TRIGGER IF NOT EXISTS trg_manager_cursor_confirm
+	AFTER UPDATE OF state ON agent_messages
+	WHEN NEW.state = 'done' AND OLD.state IS NOT 'done'
+	BEGIN
+		UPDATE manager_projects
+		SET cursor = pending_cursor,
+			cursor_at = COALESCE(NEW.finished_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			cursor_conversation_id = NEW.conversation_id,
+			pending_cursor = NULL, pending_message_id = NULL, pending_attempt = NULL
+		WHERE owner_user_id = NEW.owner_user_id AND pending_message_id = NEW.id
+			AND pending_attempt = NEW.attempts;
+	END`,
 ];
 
 /**
