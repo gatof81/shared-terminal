@@ -439,17 +439,278 @@ describe("busy-day generator (plan C8)", () => {
 // Ids are the plan's (docs/design/etapa-8/plan-pruebas-8b.md). The task that
 // brings the code is in brackets.
 
+// P1 (a v58 backup with data migrates with every existing row intact, the new
+// columns at their defaults) runs through the release gate itself, on a real
+// backup directory: migrateCheck.test.ts, "v59 (8B #1079, plan P1)".
 describe("8B · PR 1 persistence [#1079]", () => {
-	it.todo("P1 migrating a database with data changes no existing row");
-	it.todo(
-		"P2 direct UPDATE of kind / profile / a Manager's project_id, and of repo, automation, continuation, deploy_source on a personal row, aborts",
-	);
-	it.todo(
-		"P3 a second personal space or Manager for one owner fails on the unique index; another owner's enters",
-	);
-	it.todo(
-		"P4 a Manager message to running with profile_attempt <> attempts aborts in the profile guard, AJ §3.2 (UPDATE and INSERT)",
-	);
+	// Owners of their own: nothing here touches Proyecto A or B, which the sweep watches.
+	const U = "u-p1";
+	const U2 = "u-p1-other";
+	const SPACE = "p-p1-space";
+	const SPACE2 = "p-p1-space-other";
+	const COMMON = "p-p1-common";
+	let sid = 0;
+	const session = (owner: string) => {
+		const id = `c0000000-0000-4000-8000-${String(++sid).padStart(12, "0")}`;
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+		).run(id, owner, `s${sid}`, `st-p1-${sid}`);
+		return id;
+	};
+	const project = (id: string, owner: string, kind: string, extra = "") =>
+		db
+			.prepare(
+				`INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, kind${extra ? `, ${extra}` : ""})
+				 VALUES (?, ?, ?, ?, 'h', ?${extra ? ", 'x'" : ""})`,
+			)
+			.run(id, owner, id, `c-${id}`, kind);
+	const agent = (owner: string, name: string, projectId: string | null, profile = "developer") =>
+		db
+			.prepare(
+				"INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, project_id, profile) VALUES (?, ?, ?, ?, 'claude-code', ?, ?)",
+			)
+			.run(`ag-${owner}-${name}`, session(owner), owner, name, projectId, profile);
+	const message = (to: string, state = "pending", attempts = 0) =>
+		Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts) VALUES (?, 'owner', ?, 'request', 'hola', ?, ?)",
+				)
+				.run(U, to, state, attempts).lastInsertRowid,
+		);
+	const run =
+		(sql: string, ...params: Array<string | number | null>) =>
+		() =>
+			db.prepare(sql).run(...params);
+
+	beforeAll(() => {
+		for (const u of [U, U2])
+			db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'x')").run(u, u);
+		project(SPACE, U, "personal");
+		project(COMMON, U, "project");
+		agent(U, "manager", SPACE, "manager");
+		agent(U, "dev", COMMON);
+	});
+
+	it("P2 direct UPDATE of kind / profile / a Manager's project_id, and of repo, automation, continuation, deploy_source on a personal row, aborts", () => {
+		expect(run("UPDATE projects SET kind = 'project' WHERE project_id = ?", SPACE)).toThrow(
+			/project-kind-fixed/,
+		);
+		expect(run("UPDATE projects SET kind = 'personal' WHERE project_id = ?", COMMON)).toThrow(
+			/project-kind-fixed/,
+		);
+		for (const [col, v] of [
+			["repo", "o/r"],
+			["automation", "active"],
+			["continuation", "observe"],
+			["deploy_source", "server"],
+		])
+			expect(run(`UPDATE projects SET ${col} = ? WHERE project_id = ?`, v, SPACE)).toThrow(
+				/personal-space-fixed/,
+			);
+		// …and the space cannot be born with them either.
+		expect(() => project("p-p1-bad", U2, "personal", "repo")).toThrow(/personal-space-fixed/);
+		// A common project keeps every setting open, and a no-op UPDATE of the space passes.
+		run("UPDATE projects SET repo = 'o/r', automation = 'observe' WHERE project_id = ?", COMMON)();
+		run("UPDATE projects SET automation = 'off', name = 'otro' WHERE project_id = ?", SPACE)();
+
+		expect(
+			run("UPDATE acp_agents SET profile = 'manager' WHERE name = 'dev' AND owner_user_id = ?", U),
+		).toThrow(/agent-profile-fixed/);
+		expect(
+			run(
+				"UPDATE acp_agents SET profile = 'developer' WHERE name = 'manager' AND owner_user_id = ?",
+				U,
+			),
+		).toThrow(/agent-profile-fixed/);
+		// Moved, and archived the way the code before 8B does it (project_id = NULL): AJ §3.4.
+		for (const to of [COMMON, null])
+			expect(
+				run(
+					"UPDATE acp_agents SET project_id = ? WHERE name = 'manager' AND owner_user_id = ?",
+					to,
+					U,
+				),
+			).toThrow(/manager-project-fixed/);
+		// E5 by SQL: a common agent neither enters nor moves into a space, nor a Manager outside its own.
+		expect(() => agent(U, "intruso", SPACE)).toThrow(/personal-space-manager-only/);
+		expect(
+			run(
+				"UPDATE acp_agents SET project_id = ? WHERE name = 'dev' AND owner_user_id = ?",
+				SPACE,
+				U,
+			),
+		).toThrow(/personal-space-manager-only/);
+		expect(() => agent(U2, "manager", COMMON, "manager")).toThrow(/personal-space-manager-only/);
+		expect(() => agent(U2, "manager", null, "manager")).toThrow(/personal-space-manager-only/);
+		expect(() => agent(U2, "manager", SPACE, "manager")).toThrow(/personal-space-manager-only/);
+		const row = db
+			.prepare(
+				"SELECT project_id, profile FROM acp_agents WHERE owner_user_id = ? AND name = 'manager'",
+			)
+			.get(U);
+		expect(row).toEqual({ project_id: SPACE, profile: "manager" });
+	});
+
+	it("P3 a second personal space or Manager for one owner fails on the unique index; another owner's enters", () => {
+		expect(() => project("p-p1-space-2", U, "personal")).toThrow(/UNIQUE constraint failed/);
+		expect(() => agent(U, "manager2", SPACE, "manager")).toThrow(/UNIQUE constraint failed/);
+		project(SPACE2, U2, "personal");
+		agent(U2, "manager", SPACE2, "manager");
+		const n = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+		expect(
+			n("SELECT COUNT(*) AS n FROM projects WHERE kind = 'personal' AND project_id LIKE 'p-p1-%'"),
+		).toBe(2);
+		expect(n("SELECT COUNT(*) AS n FROM acp_agents WHERE profile = 'manager'")).toBe(2);
+	});
+
+	it("P4 a Manager message to running with profile_attempt <> attempts aborts in the profile guard, AJ §3.2 (UPDATE and INSERT)", async () => {
+		const managerRow = () =>
+			db
+				.prepare("SELECT * FROM acp_agents WHERE owner_user_id = ? AND name = 'manager'")
+				.get(U) as never;
+		// The claim of the code before 8B: attempts bumped, profile_attempt untouched.
+		const oldClaim = (id: number) =>
+			run(
+				"UPDATE agent_messages SET state = 'running', attempts = attempts + 1, slot = 1 WHERE id = ?",
+				id,
+			);
+		const oldReport = (to: string) =>
+			run(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, slot) VALUES (?, 'system', ?, 'request', 'informe', 'running', 1, 1)",
+				U,
+				to,
+			);
+		const state = (id: number) =>
+			(db.prepare("SELECT state FROM agent_messages WHERE id = ?").get(id) as { state: string })
+				.state;
+
+		const m = message("manager");
+		expect(oldClaim(m)).toThrow(/manager-profile-required/);
+		expect(state(m)).toBe("pending");
+		// The new claim passes; requeued, the older claim aborts again (attempts moved on).
+		const claimed = await acp.claim(managerRow(), 1);
+		expect(claimed?.id).toBe(m);
+		expect(
+			db.prepare("SELECT attempts, profile_attempt FROM agent_messages WHERE id = ?").get(m),
+		).toEqual({
+			attempts: 1,
+			profile_attempt: 1,
+		});
+		// The new interruption report passes too…
+		const report = await acp.interrupt(managerRow(), m, 1, "interrumpido", "informe");
+		expect(report?.state).toBe("running");
+		run("UPDATE agent_messages SET state = 'done' WHERE id = ?", Number(report?.id))();
+		run("UPDATE agent_messages SET state = 'pending' WHERE id = ?", m)();
+		expect(oldClaim(m)).toThrow(/manager-profile-required/);
+		// …and the older one does not.
+		expect(oldReport("manager")).toThrow(/manager-profile-required/);
+		// An ordinary agent never meets the guard.
+		const d = message("dev");
+		oldClaim(d)();
+		expect(state(d)).toBe("running");
+		oldReport("dev")();
+	});
+
+	it("MK2/MK3 at the data level: the marker is confirmed only by `done` of the same message and attempt", () => {
+		db.prepare(
+			"INSERT INTO manager_projects (owner_user_id, project_id, cursor) VALUES (?, ?, 'c0')",
+		).run(U, COMMON);
+		const mk = () =>
+			db
+				.prepare(
+					"SELECT cursor, cursor_conversation_id, pending_cursor, pending_message_id, pending_attempt, cursor_at IS NOT NULL AS at FROM manager_projects WHERE owner_user_id = ? AND project_id = ?",
+				)
+				.get(U, COMMON);
+		const pend = (cursor: string, id: number, attempt: number) =>
+			run(
+				"UPDATE manager_projects SET pending_cursor = ?, pending_message_id = ?, pending_attempt = ? WHERE owner_user_id = ? AND project_id = ?",
+				cursor,
+				id,
+				attempt,
+				U,
+				COMMON,
+			)();
+		const end = (id: number, st: string) =>
+			run(
+				"UPDATE agent_messages SET state = ?, finished_at = '2026-12-21T10:00:00.000Z' WHERE id = ?",
+				st,
+				id,
+			)();
+		const unconfirmed = { cursor: "c0", cursor_conversation_id: null, pending_cursor: "c1", at: 0 };
+
+		// Failed, uncertain: nothing moves.
+		for (const st of ["failed", "uncertain"]) {
+			const a = message("dev", "running", 1);
+			pend("c1", a, 1);
+			end(a, st);
+			expect(mk()).toMatchObject(unconfirmed);
+		}
+		// Done in another attempt (requeued and run again): nothing moves.
+		const b = message("dev", "running", 2);
+		pend("c1", b, 1);
+		end(b, "done");
+		expect(mk()).toMatchObject(unconfirmed);
+		// Another message's done (the interruption report): nothing moves.
+		const c = message("dev", "running", 1);
+		pend("c1", c, 1);
+		end(message("dev", "running", 1), "done");
+		expect(mk()).toMatchObject(unconfirmed);
+		// Its own done, same attempt: confirmed in that statement, the pending cleared.
+		end(c, "done");
+		expect(mk()).toEqual({
+			cursor: "c1",
+			cursor_conversation_id: null,
+			pending_cursor: null,
+			pending_message_id: null,
+			pending_attempt: null,
+			at: 1,
+		});
+		expect(
+			(
+				db.prepare("SELECT cursor_at FROM manager_projects WHERE owner_user_id = ?").get(U) as {
+					cursor_at: string;
+				}
+			).cursor_at,
+		).toBe("2026-12-21T10:00:00.000Z");
+	});
+
+	it("schema: the new columns' defaults, manager_projects cascades with its project, the confirmation goes by index", () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES ('p-p1-d', ?, 'd', 'c-d', 'h')",
+		).run(U);
+		expect(db.prepare("SELECT kind FROM projects WHERE project_id = 'p-p1-d'").get()).toEqual({
+			kind: "project",
+		});
+		expect(
+			db
+				.prepare(
+					"SELECT profile, context_epoch FROM acp_agents WHERE name = 'dev' AND owner_user_id = ?",
+				)
+				.get(U),
+		).toEqual({
+			profile: "developer",
+			context_epoch: 0,
+		});
+		expect(db.prepare("SELECT home_screen FROM users WHERE id = ?").get(U)).toEqual({
+			home_screen: "overview",
+		});
+		db.prepare("INSERT INTO manager_projects (owner_user_id, project_id) VALUES (?, 'p-p1-d')").run(
+			U,
+		);
+		db.prepare("DELETE FROM projects WHERE project_id = 'p-p1-d'").run();
+		expect(
+			db.prepare("SELECT COUNT(*) AS n FROM manager_projects WHERE project_id = 'p-p1-d'").get(),
+		).toEqual({ n: 0 });
+		const plan = db
+			.prepare(
+				"EXPLAIN QUERY PLAN UPDATE manager_projects SET cursor = pending_cursor WHERE owner_user_id = ? AND pending_message_id = ? AND pending_attempt = ?",
+			)
+			.all(U, 1, 1) as Array<{ detail: string }>;
+		expect(plan.map((p) => p.detail).join(" | ")).toMatch(
+			/USING INDEX idx_manager_projects_pending/,
+		);
+	});
 });
 
 describe("8B · deny by default [#1080]", () => {

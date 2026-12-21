@@ -2250,6 +2250,7 @@ export interface AcpMessage {
 	usage_json?: string | null;
 	requeues?: number;
 	notice?: number;
+	profile_attempt?: number | null;
 }
 
 /** Why a queued message waits (docs/ACP_AGENTS.md §4b), derived by the backend. */
