@@ -1152,11 +1152,15 @@ export class AcpTasks {
 		// a requeue clears its usage) spent tokens nobody reported: it is
 		// `missing`, «sin dato», never left out as if it cost nothing (#986).
 		// Its real usage cannot be recovered: the runner died mid-turn.
+		// A cancelled message is left out only if it never reached the agent
+		// (`attempts = 0`, the v58 refund's rule): one requeued and then
+		// cancelled while pending did run before, so its requeues still count.
 		const r = await dbQuery<{ usage_json: string | null; state: string; requeues: number }>(
 			`WITH RECURSIVE sub(id) AS (SELECT ?2 UNION ALL
 				SELECT c.id FROM sub CROSS JOIN tasks c ON c.owner_user_id = ?1 AND c.parent_id = sub.id LIMIT ${SUBTREE_MAX})
 			 SELECT m.usage_json, m.state, m.requeues FROM sub CROSS JOIN agent_messages m ON m.owner_user_id = ?1 AND m.task_id = sub.id
-			 WHERE (m.usage_json IS NOT NULL OR m.state = 'uncertain' OR m.requeues > 0) AND m.cancelled_at IS NULL LIMIT ?3`,
+			 WHERE (m.usage_json IS NOT NULL OR m.state = 'uncertain' OR m.requeues > 0)
+			   AND NOT (m.cancelled_at IS NOT NULL AND m.attempts = 0) LIMIT ?3`,
 			[ownerUserId, id, TOKEN_ROWS_MAX + 1],
 		);
 		const rows = r.results.slice(0, TOKEN_ROWS_MAX);
