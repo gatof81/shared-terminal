@@ -136,6 +136,35 @@ describe("BrowserManager.open — caps and fail-closed start (design §5, #9639)
 	});
 });
 
+describe("BrowserManager.open — the ports' setup", () => {
+	it("runs it once ready, and a failure removes the browser and fails open", async () => {
+		const d = fakeDocker();
+		const seen: string[] = [];
+		const ok = new BrowserManager({
+			docker: d,
+			maxTotal: 2,
+			workActive: async () => true,
+			sessionRunning: async () => true,
+			onReady: async (containerId, view) => void seen.push(`${containerId}:${view.ports}`),
+		});
+		await ok.open(owner("w1"), [20601], 60_000);
+		expect(seen).toEqual(["c1:20601"]);
+		const failing = new BrowserManager({
+			docker: d,
+			maxTotal: 2,
+			workActive: async () => true,
+			sessionRunning: async () => true,
+			onReady: async () => {
+				throw new Error("session stopped");
+			},
+		});
+		await expect(failing.open(owner("w2"), [20601], 60_000)).rejects.toMatchObject({
+			code: "browser-forward-failed",
+		});
+		expect(d.containers.size).toBe(1);
+	});
+});
+
 describe("BrowserManager.list / close — only the agent's own", () => {
 	it("lists and closes the agent's browsers; another agent's is not found", async () => {
 		const d = fakeDocker();

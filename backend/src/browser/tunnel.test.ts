@@ -198,7 +198,9 @@ describe("BrowserTunnel — the backend holds at most MAX_BUFFERED_BYTES per dir
 
 describe("relayScript", () => {
 	it("targets the loopback port it is given, and only a valid one", () => {
-		expect(relayScript(9222).join(" ")).toContain('connect(9222, "127.0.0.1")');
+		expect(relayScript(9222).join(" ")).toContain('port: 9222, host: "127.0.0.1"');
+		expect(relayScript(20601, "localhost").join(" ")).toContain('port: 20601, host: "localhost"');
+		expect(() => relayScript(20601, "10.0.0.1" as "localhost")).toThrow();
 		expect(() => relayScript(0)).toThrow();
 		expect(() => relayScript(1.5)).toThrow();
 	});
