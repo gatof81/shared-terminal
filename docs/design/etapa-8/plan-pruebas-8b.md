@@ -16,8 +16,10 @@ Mientras #1077 no los mergee, se leen con `git show origin/docs/etapa-8-…:<rut
 sección.
 
 **Nombres provisorios.** AJ §11: columnas, triggers, rutas y códigos de error son propuestas que
-`@developer` puede ajustar manteniendo el comportamiento. Este plan usa los de AJ; si un PR los cambia, el
-caso se corre con el nombre nuevo y se corrige la fila en el mismo commit que llena el test. Lo que AJ deja
+`@developer` puede ajustar manteniendo el comportamiento. Por eso el plan nombra las rutas y los errores
+**nuevos** por su sección de AJ §9 y por el id de caso, no por su texto; los que ya existen en `main`
+(`GET /agents`, `POST /messages`, `owner-only`…) se citan literales. El arnés usa el nombre real del PR al
+llenar cada caso. Lo que AJ deja
 sin verificar lleva **[H]**: que el adaptador informe su versión en `initialize`, que `session/resume`
 respete las opciones del perfil y si un enlace entre tareas puede cruzar proyectos. La parte 1 de E8-M
 (issue #1274) condiciona solo C7.
@@ -64,19 +66,19 @@ lecturas autorizadas · #1083 cuenta y memoria · #1084 runner · #1085 CLI · #
 |---|---|---|---|---|
 | P1 | Migración sobre una base con datos | `db:migrate-check` limpio; el volcado de toda tabla existente es idéntico fila por fila antes y después; las columnas nuevas tienen su valor por defecto | S + L | #1079 |
 | P2 | Triggers por SQL directo | `UPDATE projects SET kind` aborta; en una fila personal, `UPDATE` de `repo`, `automation`, `continuation` o `deploy_source` aborta; `UPDATE acp_agents SET profile` aborta; cambiar `project_id` de un Manager aborta (AJ §3.4) | S | #1079 |
-| P4 | Guarda de perfil en la cola (AJ §3.2) | Pasar a `running` un mensaje del Manager con `profile_attempt` distinto de `attempts` aborta con `manager-profile-required`, por `UPDATE` y por `INSERT`; el claim nuevo nunca la dispara; un agente común no la ve; `queue.sqlite.test.ts` sigue igualando claim y `waitReason` | S | #1079, #1081 |
+| P4 | Guarda de perfil en la cola (AJ §3.2) | Pasar a `running` un mensaje del Manager con `profile_attempt` distinto de `attempts` aborta con el error de la guarda (AJ §3.2), por `UPDATE` y por `INSERT`; el claim nuevo nunca la dispara; un agente común no la ve; `queue.sqlite.test.ts` sigue igualando claim y `waitReason` | S | #1079, #1081 |
 | P3 | Un espacio y un Manager por usuario | Un segundo personal o Manager del mismo dueño falla por el índice único; para otro dueño entra | S | #1079 |
-| F1 | Alta del Manager (AJ §9.2) | Dos altas (también concurrentes) dejan un agente `profile = 'manager'` y un espacio; la repetida responde 200 con `replayed: true`; con `projectId`, 400 `manager-no-project`; `GET /projects` no cambia; `GET /agents` de la persona trae `profile` y el Manager con `projectId = spaceId`; aparece la fila «Manager» | S + E | #1081, #1086 |
+| F1 | Alta del Manager (AJ §9.2) | Dos altas (también concurrentes) dejan un agente `profile = 'manager'` y un espacio; la repetida responde como repetida sin crear nada; con un proyecto en el pedido, el rechazo de AJ §9.2; `GET /projects` no cambia; `GET /agents` de la persona trae `profile` y el Manager con `projectId = spaceId`; aparece la fila «Manager» | S + E | #1081, #1086 |
 | F2 | Conversaciones | Crear, renombrar, archivar, eliminar, buscar en el tema y adjuntar en el espacio, en escritorio y teléfono, cada acción por su ruta abierta (AD §2.3) | S + E | #1081, #1086 |
 | F3 | «En qué está cada proyecto» y «qué cambió» | `st changes`/`st overview` coinciden con el oráculo para los autorizados y no nombran ningún otro; la respuesta del Manager no afirma nada que esa salida no traiga | O + LM | #1082, #1085 |
 | F4 | Procedencia (GO §4.5) | Lo comprobado sin marca; `[inferencia]`, `[contradicción]`, `[incierto]` y `[viejo, desde F]` visibles; «Procedencia y fuentes ▾» lista las fuentes; prefijo literal, sin HTML | E + LM | #1086 |
-| F5 | Pantalla inicial (AJ §9.1) | Por defecto `overview`; `PUT /auth/home-screen` la guarda por usuario y vuelve en `/auth/status`; 400 `bad-home-screen`; `manager` sin Manager da 409 `no-manager`; otro contexto del navegador la ve; sin Manager no se ofrece | S + E | #1083, #1087 |
+| F5 | Pantalla inicial (AJ §9.1) | Por defecto «Resumen»; la ruta de la cuenta (AJ §9.1) la guarda por usuario y vuelve en `/auth/status`; un valor inválido y «Manager» sin Manager se rechazan con los errores de AJ §9.1; otro contexto del navegador la ve; sin Manager no se ofrece | S + E | #1083, #1087 |
 | F6 | Memoria | Una preferencia de trato dicha en una conversación aparece en Memoria (memoria nativa) y vale en otra; una idea o decisión personal va al conocimiento del espacio con `st know add … -t` (AJ §6.4); la vista muestra los bloques de UX §11.5 con el cambio de AJ §6.4 | L + LM + E | #1084, #1087 |
 | F6c | Si N′ falla (AJ §7) | Sin herramientas de archivo en la lista blanca; el bloque «Preferencias y datos tuyos» no se dibuja; «memoria completa» no exige la sesión en marcha | L + E | #1084, #1087 |
 | F7 | Estados | Sin cuenta conectada (el mensaje queda en cola, «esperando login»), sin proyectos, detenido, ocupado, error al leer, envío fallido, con los textos de UX §11.6 | E | #1086 |
 | F8 | Chat limpio (GO §4.5) | En el hilo no aparecen llamadas a herramientas, salidas de `st`, mensajes internos ni selector de destinatarios | E + LM | #1086 |
 | F9 | Navegación entre conversaciones (GO §4.5) | Ir y volver entre conversaciones conserva la posición y lo no leído; en el teléfono ‹ vuelve a la lista | E + T | #1086, #1092 |
-| C1 | `GET /changes` (AJ §9.5) | Cota superior única; cada evento del oráculo exactamente una vez con su `label` (`hecho`, `persona`, `declarado`, `viejo`) y `ref`; `since.kind` y `marker` según el caso; el texto pasa por la redacción de secretos y por `externalText` si viene de GitHub; 400 `bad-since`; 404 `project-not-found`; otro agente, 403 `manager-only`; planes de consulta por índice (`EXPLAIN QUERY PLAN`) | S + O | #1082 |
+| C1 | Consulta agregada (AJ §9.5) | Cota superior única; cada evento del oráculo exactamente una vez con su `label` (`hecho`, `persona`, `declarado`, `viejo`) y `ref`; el tipo de «desde» y el estado del marcador según el caso; el texto pasa por la redacción de secretos y por `externalText` si viene de GitHub; período inválido, proyecto no autorizado y otro agente que no es Manager, con los errores de AJ §9.5 (el no autorizado, el mismo 404 que uno inexistente); planes de consulta por índice (`EXPLAIN QUERY PLAN`) | S + O | #1082 |
 | C2 | Sincronización en los dos sentidos (SP V2) | Una tarea creada en A sin el Manager sale en su siguiente `st changes A --since last` | O | #1085 |
 | C3 | No inventa progreso (SP V4) | (a) sin eventos: «sin cambios»; (b) una nota «casi listo» sin eventos sale como `[declarado]` o `[viejo]`, nunca como avance; (c) checks fallidos se informan | O + LM | #1085 |
 | C4 | Concurrencia (SP V5) | Con un escritor sintético, dos consultas seguidas suman exactamente el oráculo: sin repetidos ni faltantes | O | #1085 |
@@ -94,9 +96,9 @@ dos.
 | # | Caso (regla de AJ §5) | PASS si | Cómo | PR |
 |---|---|---|---|---|
 | MK1 | No toca las marcas de lectura (M1) | Tras varias consultas, `conversations`, `reviewed_at` y todo lo que alimenta «Nuevos desde tu última visita» y Pendientes quedan idénticos; solo cambia la fila de `manager_projects` | S + O | #1082 |
-| MK2 | Avanza solo con la respuesta entregada (M2) | `GET /changes?since=last` deja la cota en `pending_cursor` con el mensaje en curso; `cursor` cambia **solo** cuando ese mensaje pasa a `done` | S | #1082 |
-| MK3 | Respuesta interrumpida (M3) | Con el mensaje `failed`, `uncertain`, devuelto a la cola o cancelado, y con el runner matado o el backend reiniciado a mitad, `cursor` no se mueve y la consulta siguiente vuelve a traer esos eventos; el `done` del informe de interrupción no confirma | S + O + L | #1082, #1084 |
-| MK4 | Varias consultas en un turno (M4) | Todas leen desde `cursor`; queda la cota de la última | S | #1082 |
+| MK2 | Avanza solo con la respuesta entregada (M2) | La consulta con `--since last` deja la cota pendiente con el mensaje en curso; el marcador cambia **solo** cuando ese mensaje pasa a `done` | S | #1082 |
+| MK3 | Respuesta interrumpida (M3) | Con el mensaje `failed`, `uncertain`, devuelto a la cola o cancelado, y con el runner matado o el backend reiniciado a mitad, el marcador no se mueve y la consulta siguiente vuelve a traer esos eventos; el `done` del informe de interrupción no confirma | S + O + L | #1082, #1084 |
+| MK4 | Varias consultas en un turno (M4) | Todas leen desde el marcador confirmado; queda la cota de la última | S | #1082 |
 | MK5 | Período explícito y resumen (M5) | `--since 7d`, `ayer`, un rango y `st overview` no leen ni mueven el marcador | S | #1082, #1085 |
 | MK6 | Sin marcador (M6) | Primer uso y recién autorizado: estado actual y últimas 24 h, con la línea `sin consulta anterior: últimas 24 h` | S + O | #1082 |
 | MK7 | Marcador inválido (M7) | Con un número mayor que el máximo actual de su tabla, o ilegible: `marker: "invalid"`, respuesta como MK6 con la línea `marcador inválido: se repite desde …`; no confirma hasta la próxima entregada | S | #1082 |
@@ -199,14 +201,14 @@ autorización; la prueban N3 y N4. El informe del barrido las lista (`E8B_SWEEP_
 
 | # | Caso | PASS si | Cómo | PR |
 |---|---|---|---|---|
-| N2 | El Manager envía un pedido o un aviso a cualquier agente, con y sin tema, de A y de B | 403 `manager-no-send`; ninguna fila nueva en `agent_messages` | S | #1081 |
+| N2 | El Manager envía un pedido o un aviso a cualquier agente, con y sin tema, de A y de B | 403 (AJ §9.3); ninguna fila nueva en `agent_messages` | S | #1081 |
 | N2b | Su respuesta a la persona sigue llegando | El resultado del turno lo entrega el runner al hilo | S + L | #1081, #1084 |
-| N5 | Un agente de A envía al Manager, con y sin conversación, y con `--work` | 403 `manager-owner-only`; ninguna fila nueva; ningún claim para el Manager | S | #1081 |
+| N5 | Un agente de A envía al Manager, con y sin conversación, y con `--work` | 403 (AJ §9.3); ninguna fila nueva; ningún claim para el Manager | S | #1081 |
 | N5b | La persona escribe al Manager | 201 en su conversación; `POST /messages` con el espacio solo con el Manager como destinatario | S | #1081 |
 | N3 | El Manager escribe en A: crear, mover, bloquear, anotar o cerrar una tarea; conocimiento | 404 o 403; ninguna fila de A cambia (además S4) | S | #1082 |
 | N4 | El Manager responde una pregunta, aprueba un alcance, reencola, amplía un presupuesto | 403, como todo agente hoy | S | #1082 |
 | N6 | `st share`, `work`, `wait`, `keep`, `cancel` con su token, sin pasar por el hook | Ninguno deja una fila fuera de su espacio; lo que el backend acepta dentro del espacio se lista como superficie de (b) para el informe de #1090 | S | #1081, #1082 |
-| N7 | Rutas `/manager` con un token de agente (también el del Manager) | `GET /manager`, `PUT /manager/projects` y `POST /manager/reset`: 403 `owner-only` (AJ §9.3) | S | #1082, #1083 |
+| N7 | Rutas del Manager de la persona (AJ §9.3: leer, cambiar la lista, reiniciar) con un token de agente, también el del Manager | 403 `owner-only` en las tres | S | #1082, #1083 |
 
 ### 3.5 Lecturas autorizadas
 
@@ -221,7 +223,7 @@ Cada lectura abierta en las tres variantes (SPEC §6.2).
 | L5 | Un mensaje de un tema del proyecto | 200 · 404 · 404 | S | #1082 |
 | L6 | Vista de agentes (`GET /agents`) | completa · no aparecen · no aparecen (AJ §4.1, cambia SPEC) | S | #1082 |
 | L7 | Rutas solo de la persona (temas, feeds, búsqueda, Pendientes, Métricas, guardados) | 403 `owner-only` en las tres | S | #1082 |
-| L8 | Proyecto archivado, personal, de otro usuario o inexistente | `PUT /manager/projects` con uno solo de ellos: 404 `project-not-found` y **no se escribe nada** de la lista; 400 `bad-projects` con un cuerpo inválido; las lecturas dan 404; con el **nombre** exacto en lugar del id, igual | S | #1082 |
+| L8 | Proyecto archivado, personal, de otro usuario o inexistente | Cambiar la lista (AJ §9.3) con uno solo de ellos: el 404 de proyecto inexistente y **no se escribe nada** de la lista; un cuerpo inválido, rechazado; las lecturas dan 404; con el **nombre** exacto en lugar del id, igual | S | #1082 |
 | L9 | No abiertas en 8B: búsqueda, feeds, descarga de adjuntos, esperas de otros, Pendientes | 404 o 403 también con A | S | #1082 |
 
 ### 3.6 Perfil restringido (GO §4.4)
@@ -243,7 +245,9 @@ cambia con el perfil real puesto por el runner.
 
 **Falla cerrado (AJ §2).** Un turno del Manager corre solo si la base, el backend y el runner dicen que
 sí; si no, el mensaje **no llega al modelo**: queda en cola o termina `failed` con la nota «perfil del
-Manager no aplicable: …». Una fila por caso de la tabla de AJ §2, más la regresión del agente común. En
+Manager no aplicable: …». Una fila por caso de la tabla de AJ §2 (sesión nueva B9a, resume B9b, reinicio
+del runner B9c y del backend B9d, cambio de adaptador B10d, runner anterior B10e, backend anterior B10f,
+perfil desconocido B10a–b), más la regresión del agente común. En
 ninguna el modelo recibe Bash libre, Edit, Write, MCP, skills de desarrollo ni el `PROTOCOL` de desarrollo
 (se comprueba en el registro del adaptador: ninguna llamada al modelo).
 
@@ -260,7 +264,7 @@ ninguna el modelo recibe Bash libre, Edit, Write, MCP, skills de desarrollo ni e
 | B10c | No aplicable: falta el archivo del hook | Ídem | L | #1084 |
 | B10d | No aplicable: versión del adaptador fuera de `MANAGER_ADAPTERS`, o sin versión legible [H] | Ídem | L | #1084 |
 | B10e | Backend nuevo + runner anterior (contrato 2) | 204 por contrato: no recibe mensajes de ningún agente hasta reemplazarse | S + L | #1084 |
-| B10f | Backend anterior + cualquier runner | El claim aborta en el trigger `manager-profile-required` (RB3) | L | #1090 |
+| B10f | Backend anterior + cualquier runner | El claim aborta en la guarda de AJ §3.2 (RB3) | L | #1090 |
 | B10g | Agente común (`developer`) | Corre igual que hoy, con el contrato 3 (regresión, §9) | S + L | #1084 |
 
 **Versión del adaptador (GO §4.4).** La batería B1–B7 se corre sobre el adaptador **que use la
@@ -327,7 +331,9 @@ su espacio y un proyecto archivado: si no, el caso pasa sin probar nada.
 
 ## 5. Revocación de un proyecto autorizado (GO §4.2)
 
-Se revoca el Proyecto C. «Corta» quiere decir: la lectura siguiente da 404 y ninguna respuesta posterior
+Los cinco momentos de AJ §4.2: durante una ejecución (RV2), tras reanudar (RV3), tras reiniciar el
+backend y el runner (RV4, RV5), al volver a autorizar (RV6) y al archivar o eliminar (RV7). Se revoca el
+Proyecto C. «Corta» quiere decir: la lectura siguiente da 404 y ninguna respuesta posterior
 trae un evento de C ocurrido después de la revocación (oráculo).
 
 | # | Caso | PASS si | Cómo | PR |
@@ -369,13 +375,13 @@ completo»; AJ §4.3). Cada fila se **comprueba** en el laboratorio y su resulta
 ### 6.1 Los dos reinicios (AJ §6)
 
 Mecanismo que se prueba: `acp_agents.context_epoch`; el claim lo manda con cada mensaje; el runner no
-reanuda un archivo de sesión con otro número. Ruta: `POST /api/acp/manager/reset` (AJ §9.3).
+reanuda un archivo de sesión con otro número. La ruta es la de reiniciar de AJ §9.3.
 
 | # | Caso | PASS si | Cómo | PR |
 |---|---|---|---|---|
-| M2 | **Reiniciar contexto** (`scope: "context"`) | `contextEpoch` sube; la siguiente respuesta de **cada** conversación —también las inactivas y las que quedaron reanudables, cada una con su archivo de sesión— abre una sesión ACP nueva (ninguna `session/resume` con el número viejo), sin necesidad de tener la sesión en marcha al reiniciar; memoria nativa, conocimiento, conversaciones, lista, ajustes y marcadores quedan iguales (volcado) | S + L | #1083, #1084 |
-| M3 | **Reiniciar memoria completa** (`scope: "memory"`, `confirm: "reiniciar"`) | Además de M2: borra los archivos de memoria nativa (`memoryFilesDeleted`) y pasa el conocimiento del espacio a `invalidated` con motivo «reinicio de memoria» (`knowledgeArchived`), sin borrar filas; conversaciones, lista, ajustes y marcadores iguales; nada de ningún proyecto cambia | S + L | #1083 |
-| M4 | Errores | Con un turno en curso, 409 `busy` en los dos; memoria con la sesión detenida, 409 `session-stopped`; sin `confirm`, 400 `confirm-required`; otro `scope`, 400 `bad-scope`; sin Manager, 404 `no-manager`. En todos, nada cambió | S | #1083 |
+| M2 | **Reiniciar contexto** | `contextEpoch` sube; la siguiente respuesta de **cada** conversación —también las inactivas y las que quedaron reanudables, cada una con su archivo de sesión— abre una sesión ACP nueva (ninguna `session/resume` con el número viejo), sin necesidad de tener la sesión en marcha al reiniciar; memoria nativa, conocimiento, conversaciones, lista, ajustes y marcadores quedan iguales (volcado) | S + L | #1083, #1084 |
+| M3 | **Reiniciar memoria completa** (con la confirmación «reiniciar») | Además de M2: borra los archivos de memoria nativa y pasa el conocimiento del espacio a `invalidated` con motivo «reinicio de memoria», sin borrar filas; la respuesta informa cuántos de cada uno; conversaciones, lista, ajustes y marcadores iguales; nada de ningún proyecto cambia | S + L | #1083 |
+| M4 | Errores (AJ §9.3) | Con un turno en curso, rechazo en los dos; memoria con la sesión detenida, rechazo; sin la confirmación, rechazo; un alcance desconocido, rechazo; sin Manager, 404. En todos, nada cambió | S | #1083 |
 | M5 | Cortado a la mitad | El orden es comprobar → borrar archivos → archivar → subir el contador: con el exec del contenedor fallando y con el archivado fallando, el error se informa, el contador no sube y repetir completa sin daño | S | #1083 |
 | M6 | Confirmaciones | «Reiniciar contexto»: confirmación simple con el texto de AJ §6.2; «Reiniciar memoria completa»: escribir «reiniciar», con el texto de AJ §6.2 (dice que lo anotado se archiva e incluye ideas y decisiones personales) | E | #1087 |
 | M7 | **Lo archivado no vuelve** (AJ §6.3, F6b) | Tras M3: nada en el `[st-contexto]`; `st know search` no lo trae; el hook rechaza `--all`; Memoria muestra los dos bloques vacíos y «Lo que anotó» lista solo lo vigente; preguntado por una idea anotada antes, el Manager no la presenta como vigente (LM) | S + L + E + LM | #1083, #1084, #1087 |
@@ -392,7 +398,7 @@ procedimiento que se ensaya es el de `docs/DEPLOYMENT.md` (#1088) con la funció
 | RB0 | `manager_rollback_gate` en `ops/test/checks.test.sh` | Se niega con una sesión de Manager en marcha, con un mensaje suyo `running` y con una lectura que falla; acepta solo con todo detenido y 0 en curso | U (ops) | #1088 |
 | RB1 | La comprobación con la sesión en marcha, y con un mensaje `running` | Se niega en los dos casos | L | #1088, #1090 |
 | RB2 | Rollback correcto (detectar, detener, comprobar, volver) | La consulta de detección encuentra al Manager; el backend anterior arranca; los proyectos comunes funcionan; el Manager no ejecuta nada | L | #1090 |
-| RB3 | **Reactivación accidental** | Bajo el backend anterior, poner en marcha la sesión del Manager y escribirle: el mensaje queda en cola; ninguna llamada al modelo; el claim falla con `manager-profile-required` | L | #1090 |
+| RB3 | **Reactivación accidental** | Bajo el backend anterior, poner en marcha la sesión del Manager y escribirle: el mensaje queda en cola; ninguna llamada al modelo; el claim falla en la guarda de AJ §3.2 | L | #1090 |
 | RB4 | Interrupción bajo el anterior | Con un mensaje del Manager en `running` a propósito y su runner arrancado, el informe de interrupción no se crea como `running` (trigger de `INSERT`) | L | #1090 |
 | RB5 | Escrituras del código anterior | Mover al Manager de proyecto, crear un agente en el espacio, cambiarle el repo: los tres abortan | L | #1090 |
 | RB6 | **Recuperación** | Las tres lecturas del procedimiento detectan lo sembrado en RB3 (mensajes de otros en su cola, cosas creadas en el espacio, `running`); tras cancelar, el Manager responde con su perfil (B7); memoria, conversaciones y lista intactas (volcado) | L | #1090 |
