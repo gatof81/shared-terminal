@@ -163,6 +163,8 @@ export interface MockAcpAgent {
 	externalWaits?: MockWait[];
 	name: string;
 	sessionId: string;
+	/** Etapa 8B: absent reads `developer` (as the backend answers every agent). */
+	profile?: "developer" | "manager";
 	runtime: string;
 	model: string | null;
 	projectId: string | null;
@@ -310,7 +312,40 @@ export interface MockProject {
 	createdAt: string;
 	/** Archived like the backend: out of the list, its feed still answers. */
 	archivedAt?: string | null;
+	/** Etapa 8B: the Manager's personal space — never in `GET /projects` (spec-8b-ajustes §9.3). */
+	personal?: boolean;
 }
+
+/** Etapa 8B (`enableManager()`): alice's Manager, its personal space and topics. */
+export const MANAGER_IDS = {
+	space: "5ace0000-0000-4000-8000-0000000000a1",
+	session: "3a9e0000-0000-4000-8000-0000000000a2",
+	/** A project of alice's, archived: never a place the Manager can be pointed at. */
+	archived: "6b1f2c3d-0000-4000-8000-0000000000a9",
+	changes: "c0000000-0000-4000-8000-0000000000a1",
+	prefs: "c0000000-0000-4000-8000-0000000000a2",
+};
+
+/**
+ * The Manager's answer in «Qué cambió en Educación HZ»: one line per CLI
+ * label (ux-manager §3), each drawn as its prefix says — and one `[hecho]`
+ * without a reference, which reads «sin confirmar».
+ */
+export const MANAGER_ANSWER = [
+	"Desde tu última consulta (viernes 18-12, 14:00), en Educación HZ:",
+	"",
+	"- [hecho] Se mergeó el PR #41 «Filtro por fecha».",
+	"- [hecho] La tarea #43 «Exportar a CSV» sigue en curso.",
+	"- [declarado @arq] #43 espera una decisión tuya sobre el formato de las fechas.",
+	"- [contradicción] @arq dio por terminada la tarea #45, pero en el tablero sigue en revisión.",
+	"- [viejo, desde 2026-12-12] El despliegue de prueba estaba caído.",
+	"- [incierto] El exportador ya genera el CSV completo: lo dice @arq y nada lo respalda.",
+	"- [inferencia] #43 no está trabada por un error: falta tu respuesta.",
+	"- [hecho] El equipo terminó la revisión de accesibilidad.",
+	"- [persona] Preferís los resúmenes en listas cortas.",
+	"",
+	"La pregunta está en Pendientes.",
+].join("\n");
 
 /** A shared file (#894 R-C, docs/ACP_AGENTS.md §4e): its record and its bytes. */
 /** A knowledge entry (#523, docs/ACP_AGENTS.md §4i) as the list view gives it, plus its text. */
@@ -3118,8 +3153,11 @@ export class MockBackend {
 		const type = sp.get("type");
 		const live = (p: string | null) =>
 			p === null || !this.projects.find((x) => x.projectId === p)?.archivedAt;
-		const pname = (p: string | null) =>
-			p ? (this.projects.find((x) => x.projectId === p)?.name ?? null) : null;
+		// The Manager's space is named «Manager» (E14, the backend's #1080).
+		const pname = (p: string | null) => {
+			const x = p ? this.projects.find((y) => y.projectId === p) : undefined;
+			return x?.personal ? "Manager" : (x?.name ?? null);
+		};
 		const inScope = (p: string | null) => (!pid || p === pid) && (archived || live(p));
 		const topics = this.acpConversations
 			.filter((c) => inScope(c.projectId) && (archived || !c.archivedAt) && matches(c.title, q))
@@ -3268,6 +3306,92 @@ export class MockBackend {
 				createdAt: iso(-7200),
 			},
 		];
+	}
+
+	/** Whether alice has a Manager (`enableManager()`), and which projects it may read. */
+	manager = false;
+	managerProjects: string[] = [];
+
+	/**
+	 * Etapa 8B: alice's Manager (`profile: "manager"`) on a session of its own,
+	 * with its personal space (out of `GET /projects`), two topics — one with an
+	 * answer carrying every provenance label, one with news — Educación HZ
+	 * authorised, and an archived project of hers.
+	 */
+	enableManager(opts: { projects?: string[] } = {}): void {
+		this.manager = true;
+		this.managerProjects = opts.projects ?? [PROJECT_IDS.hz];
+		this.sessions.push({
+			sessionId: MANAGER_IDS.session,
+			ownerUserId: "u-alice",
+			name: "manager",
+			status: "running",
+			tabs: [{ tabId: "tab-1", label: "Tab 1", createdAt: T0 }],
+			createdAt: iso(-1200),
+		});
+		this.projects.push(
+			{
+				projectId: MANAGER_IDS.space,
+				ownerUserId: "u-alice",
+				name: "Espacio personal",
+				createdAt: iso(-1200),
+				personal: true,
+			},
+			{
+				projectId: MANAGER_IDS.archived,
+				ownerUserId: "u-alice",
+				name: "Proyecto viejo",
+				createdAt: iso(-7000),
+				archivedAt: iso(-100),
+			},
+		);
+		this.acpAgents.push({
+			name: "manager",
+			sessionId: MANAGER_IDS.session,
+			profile: "manager",
+			runtime: "claude-acp-0.108.0",
+			model: "claude-sonnet-5-5",
+			projectId: MANAGER_IDS.space,
+			runnerSeenAt: iso(1790),
+			running: [],
+			pending: 0,
+			maxConcurrency: 1,
+			parallelConversations: false,
+			effort: "medium",
+		});
+		const conv = (id: string, title: string, readAt: string | null): MockConversation => ({
+			id,
+			projectId: MANAGER_IDS.space,
+			title,
+			createdAt: iso(300),
+			archivedAt: null,
+			readAt,
+			recipients: { agents: ["manager"] },
+		});
+		this.acpConversations.push(
+			conv(MANAGER_IDS.changes, "Qué cambió en Educación HZ", iso(2000)),
+			conv(MANAGER_IDS.prefs, "Cómo prefiero los resúmenes", iso(300)),
+		);
+		this.addAcpMessage({
+			to_id: "manager",
+			body: "¿Qué cambió en Educación HZ desde el viernes?",
+			state: "done",
+			result_text: MANAGER_ANSWER,
+			project_id: MANAGER_IDS.space,
+			conversation_id: MANAGER_IDS.changes,
+			started_at: iso(1000),
+			finished_at: iso(1100),
+		});
+		this.addAcpMessage({
+			to_id: "manager",
+			body: "Prefiero los resúmenes en listas cortas, primero lo trabado.",
+			state: "done",
+			result_text: "Anotado: listas cortas, primero lo trabado.",
+			project_id: MANAGER_IDS.space,
+			conversation_id: MANAGER_IDS.prefs,
+			started_at: iso(1200),
+			finished_at: iso(1300),
+		});
 	}
 
 	private projectSummary(p: MockProject) {
@@ -3706,7 +3830,9 @@ export class MockBackend {
 		const mine = () => this.projects.filter((p) => p.ownerUserId === me.userId && !p.archivedAt);
 		if (path === "/projects" && method === "GET") {
 			await json(200, {
-				projects: mine().map((p) => this.projectSummary(p)),
+				projects: mine()
+					.filter((p) => !p.personal)
+					.map((p) => this.projectSummary(p)),
 				can: { createProject: { allowed: true } },
 			});
 			return true;
@@ -4149,7 +4275,29 @@ export class MockBackend {
 		if (await this.handleMessageTemplates(method, path, req, json, route)) return true;
 		if (path === "/acp/agents" && method === "GET") {
 			if (this.acpAgentsDelayMs) await new Promise((r) => setTimeout(r, this.acpAgentsDelayMs));
-			await json(200, this.acpAgents);
+			await json(
+				200,
+				this.acpAgents.map((a) => ({ ...a, profile: a.profile ?? "developer" })),
+			);
+			return true;
+		}
+		if (path === "/acp/manager" && method === "GET") {
+			const a = this.acpAgents.find((x) => x.profile === "manager");
+			if (!this.manager || !a) {
+				await json(404, { error: "no-manager" });
+				return true;
+			}
+			await json(200, {
+				name: a.name,
+				sessionId: a.sessionId,
+				spaceId: MANAGER_IDS.space,
+				projects: this.managerProjects.map((id) => ({
+					projectId: id,
+					name: this.projects.find((p) => p.projectId === id)?.name ?? "",
+				})),
+				contextEpoch: 0,
+				nativeMemory: true,
+			});
 			return true;
 		}
 		if (path === "/acp/runtimes" && method === "GET") {

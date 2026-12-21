@@ -1,0 +1,247 @@
+/* ── The Manager (Etapa 8B, ux-manager §1–§3, §11) ──
+   Its page is a project space over its personal space (projectsView.ts,
+   `body.manager-on`). Wide, the sidebar stays and the page splits into its
+   conversations (the rail's body, ≈ 18 rem) and the thread (RSP-2). On a
+   phone it is a project's stack: its list, then a conversation. Between
+   769 and 1099 px a third column would leave the thread too narrow: its list
+   takes the sidebar's place, as a project's rail does (projectsView.ts). */
+
+@media (min-width: 769px) and (max-width: 1099px) {
+  body.manager-on:not(.ps-gone) #sidebar > :not(#project-rail) {
+    display: none;
+  }
+}
+
+@media (min-width: 1100px) {
+  body.manager-on .ps-page {
+    display: grid;
+    grid-template-columns: 18rem minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  body.manager-on .ps-page > .acp-live-banner {
+    grid-column: 1 / -1;
+  }
+  body.manager-on .ps-rail-slot {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    grid-row: 2;
+    border-right: 1px solid var(--c-border);
+  }
+  body.manager-on .ps-rail-slot #project-rail {
+    min-height: 0;
+  }
+  body.manager-on .ps-main {
+    grid-row: 2;
+  }
+  /* The sidebar is beside it: no way back, no second «Cuenta». */
+  body.manager-on .rail-back,
+  body.manager-on .rail-foot {
+    display: none;
+  }
+}
+
+/* The sidebar's «Manager» row: on the phone's home its word and the time
+   of its last activity under the name (@architect, #10130); wide, the
+   row is as compact as «Resumen». */
+.manager-row-sub {
+  display: none;
+}
+@media (max-width: 768px) {
+  .sidebar-tree .manager-row {
+    flex-wrap: wrap;
+  }
+  .manager-row-sub:not(:empty) {
+    display: block;
+    flex-basis: 100%;
+    padding-left: 2.75rem;
+    font-size: var(--fs-s);
+    font-weight: 400;
+    color: var(--c-muted);
+  }
+  .manager-row-sub.tone-ok {
+    color: var(--c-ok);
+  }
+  .manager-row-sub.tone-warn {
+    color: var(--c-warn);
+  }
+}
+
+/* Its head: «Manager» and its word (ux-manager §1, STA-11). */
+.rail-manager {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 var(--s-2);
+}
+.rail-manager[hidden] {
+  display: none;
+}
+.rail-manager-name {
+  margin: 0;
+  font-size: var(--fs-m);
+  font-weight: 600;
+  color: var(--c-text);
+}
+.rail-manager-word {
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-manager-word.tone-ok {
+  color: var(--c-ok);
+}
+.rail-manager-word.tone-warn {
+  color: var(--c-warn);
+}
+.rail-manager-word.tone-busy {
+  color: var(--c-accent);
+}
+.rail-foot-new[hidden],
+.rail-project[hidden],
+.rail-pages[hidden],
+.rail-section[hidden] {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* «+ Conversación nueva» in the thumb's zone (MOB-3), «Cuenta» beside it. */
+  .rail-body.is-manager .rail-foot {
+    gap: var(--s-2);
+  }
+  .rail-foot-new {
+    flex: 1;
+    min-height: 44px;
+  }
+}
+
+/* ── Provenance (ux-manager §3) ──
+   The mark: the word in --fs-s, 600, --c-text on --c-surface-2 with a
+   control's border — no semantic colour (COL-6): the word is the signal. */
+.mgr-mark {
+  display: inline-block;
+  padding: 0 var(--s-1);
+  border: 1px solid var(--c-border-control);
+  border-radius: var(--radius-xs);
+  background: var(--c-surface-2);
+  color: var(--c-text);
+  font-size: var(--fs-s);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.mgr-prov {
+  display: none;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.mgr-answer.is-prov-open .mgr-prov {
+  display: inline;
+}
+.mgr-prov-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  margin-top: var(--s-2);
+}
+.mgr-prov-btn {
+  min-height: 2rem;
+}
+.mgr-prov-count {
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+/* Unfolded: a sunk block (DEC-21). */
+.mgr-prov-block {
+  margin-top: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  background: var(--c-bg);
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.mgr-prov-block p {
+  margin: 0;
+}
+.mgr-prov-head {
+  font-weight: 600;
+  color: var(--c-text);
+}
+@media (pointer: coarse) {
+  .mgr-prov-btn {
+    min-height: 44px;
+  }
+}
+
+/* ── Over the field: why the answer will wait (STA-12 step 1) ── */
+.acp-composer-note[hidden] {
+  display: none;
+}
+.mgr-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  margin-bottom: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  background: var(--c-surface);
+  font-size: var(--fs-s);
+  color: var(--c-text);
+}
+/* No account: it waits for the person — amber (COL-6). */
+.mgr-note-login {
+  border-color: rgba(var(--c-warn-rgb), 0.5);
+}
+.mgr-note p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+.mgr-note-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.mgr-note-hint {
+  color: var(--c-muted);
+}
+
+/* ── First use (ux-manager §8, `stateBox("empty")`'s place in the thread) ── */
+.mgr-first {
+  max-width: 34rem;
+  margin: var(--s-5) auto;
+  padding: 0 var(--s-3);
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+}
+.mgr-first-title {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-base);
+  color: var(--c-text);
+}
+.mgr-first p {
+  margin: 0 0 var(--s-3);
+}
+.mgr-first-projects {
+  color: var(--c-text);
+}
+.mgr-first-sugg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-bottom: var(--s-3);
+}
+.mgr-first-note {
+  color: var(--c-muted);
+}
+@media (max-width: 768px) {
+  .mgr-first-sugg .btn {
+    min-height: 44px;
+  }
+}

@@ -66,9 +66,11 @@ import {
 	placeKnowledgeHeader,
 	suspendKnowledge,
 } from "./knowledgePage.js";
+import { resetManagerInfo } from "./managerTopic.js";
 import { resetMessageTemplates } from "./messageTemplates.js";
 import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
 import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
+import { isPersonalSpace, MANAGER_LABEL, managerKnown } from "./personalSpace.js";
 import { resetPorts } from "./previewPorts.js";
 import {
 	clearProjects,
@@ -109,7 +111,9 @@ import {
 	disableProjectRoutes,
 	enableProjectRoutes,
 	fromHistory,
+	isManagerRoute,
 	lastPushFromHome,
+	MANAGER_PENDING,
 	navigateProject,
 	onAddressWrite,
 	type ProjectPage,
@@ -118,6 +122,7 @@ import {
 	pushHome,
 	pushSessionAddress,
 	readProjectRoute,
+	replaceWithHome,
 } from "./router.js";
 import { placeSavedHeader, savedHeader, savedPage, suspendSaved } from "./savedPage.js";
 import { configureSearch } from "./searchDialog.js";
@@ -219,8 +224,16 @@ function sync(): void {
 		renderRecents();
 		return;
 	}
-	// The address in its canonical form (an encoding written differently):
-	// in place, not a history entry; the write comes back here (onAddressWrite).
+	// `#/manager` before the agents were read: its space is not known yet —
+	// nothing changes until the read (st:acp-agents brings it back here). Read
+	// without a Manager, the address names nothing: the main level.
+	if (r.projectId === MANAGER_PENDING) {
+		if (managerKnown()) replaceWithHome();
+		return;
+	}
+	// The address in its canonical form (an encoding written differently;
+	// `#/projects/<space>` is `#/manager`, ux-manager §11.1): in place, not a
+	// history entry; the write comes back here (onAddressWrite).
 	if (window.location.hash !== projectRouteHash(r)) {
 		navigateProject(r, { replace: true });
 		return;
@@ -305,6 +318,9 @@ const homeAddAgent = button("Agregar agente", "btn sm primary", () => {
 homeEl.append(homeTitle, homeNote, homeNew, homeAddAgent);
 const phoneMq = typeof window !== "undefined" ? window.matchMedia?.("(max-width: 768px)") : null;
 phoneMq?.addEventListener?.("change", () => placeSpace());
+// manager.css's breakpoint for the Manager's own column.
+const splitMq = typeof window !== "undefined" ? window.matchMedia?.("(min-width: 1100px)") : null;
+splitMq?.addEventListener?.("change", () => placeSpace());
 
 function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPage | null): void {
 	const page = r.page ?? "home";
@@ -330,6 +346,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 		showPageEl();
 	}
 	document.body.classList.add("project-space-on");
+	// The Manager's page (Etapa 8B): its conversations beside the thread,
+	// the sidebar kept on a wide screen (ux-manager §1).
+	document.body.classList.toggle("manager-on", isManagerRoute(r));
 	// A phone's stack: the project's screen (the rail) → a topic / the board / the Archive.
 	document.body.classList.toggle(
 		"ps-on-topic",
@@ -354,7 +373,8 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	);
 	if (topic) rememberTopic(r.projectId, topic);
 	// «Seguir donde estabas» (recentTopics.ts): a topic or Herramientas.
-	if (page === "conversation" || page === "tools")
+	// Not the Manager's: its row already says its last line (ux-manager §11.1).
+	if ((page === "conversation" || page === "tools") && !isManagerRoute(r))
 		// (A link's `/m/<id>` is not a place to come back to: the topic is.)
 		rememberVisit(
 			projectRouteHash({ ...r, messageId: undefined }),
@@ -493,6 +513,10 @@ function paintSpace(): void {
 	const gone = projectsLoaded() && name === null;
 	const list = railConversations();
 	const empty = !gone && list?.length === 0;
+	if (isPersonalSpace(shown)) {
+		paintManagerHome(empty);
+		return;
+	}
 	const noTeam = empty && railTeamEmpty() === true;
 	homeTitle.textContent = gone
 		? "Proyecto no encontrado"
@@ -521,6 +545,22 @@ function paintSpace(): void {
 	else if (shownPage === "saved") setTitlePage("Guardados");
 	else if (shownPage === "knowledge") setTitlePage("Conocimiento");
 	else if (!shownTopic && shownPage !== "archive") setTitlePage(name ?? "Proyecto");
+}
+
+/**
+ * The Manager's page with no conversation open: wide, its first use when it
+ * has none (ux-manager §8) — opening one shows the rest; on a phone the list
+ * is the screen.
+ */
+function paintManagerHome(empty: boolean): void {
+	homeTitle.textContent = empty ? "Hablá con el Manager" : "";
+	homeNote.textContent = empty
+		? "Te cuenta qué pasa en los proyectos que le autorices y recuerda cómo preferís las cosas. Solo lee: no escribe en los proyectos ni decide por vos."
+		: "";
+	homeNew.hidden = !empty;
+	homeAddAgent.hidden = true;
+	document.body.classList.remove("ps-gone");
+	if (!shownTopic) setTitlePage(MANAGER_LABEL);
 }
 
 function placeSpace(): void {
@@ -562,10 +602,17 @@ function placeSpace(): void {
 		placeSavedHeader(false);
 		placeKnowledgeHeader(false);
 	} else {
-		railSlot.replaceChildren();
 		if (railEl.firstChild !== railHead || railEl.childNodes.length !== 2)
 			railEl.replaceChildren(railHead, railBody);
-		if (sidebar && railEl.parentElement !== sidebar) sidebar.prepend(railEl);
+		// The Manager's conversations are a column of its page from 1100 px
+		// (ux-manager §1); narrower, and for a project, the rail takes the
+		// sidebar's place — a third column would leave the thread too narrow.
+		if (isPersonalSpace(shown) && splitMq?.matches !== false) {
+			if (railSlot.firstChild !== railEl) railSlot.replaceChildren(railEl);
+		} else {
+			railSlot.replaceChildren();
+			if (sidebar && railEl.parentElement !== sidebar) sidebar.prepend(railEl);
+		}
 		if (slot) {
 			slot.hidden = true;
 			slot.replaceChildren();
@@ -597,7 +644,7 @@ function leaveSpace(): void {
 	topicHeader.remove();
 	archiveHeader.remove();
 	stopTasks();
-	document.body.classList.remove("project-space-on", "ps-on-topic", "ps-gone");
+	document.body.classList.remove("project-space-on", "ps-on-topic", "ps-gone", "manager-on");
 	// The header's project slot is only this space's: emptied AND hidden — an
 	// empty slot left shown covers the session bar's ⋯ on a phone. (Checking
 	// what it holds came too late: the headers above were already removed.)
@@ -808,6 +855,16 @@ function wire(): void {
 	window.addEventListener("popstate", () => sync());
 	window.addEventListener("hashchange", () => sync());
 	window.addEventListener("st:projects-changed", () => void loadProjects());
+	// The agents' read names the Manager and its space (personalSpace.ts): a
+	// `#/manager` waiting for it, or one whose Manager is gone, goes on now.
+	window.addEventListener("st:acp-agents", () => {
+		const r = readProjectRoute();
+		if (
+			r &&
+			(isManagerRoute(r) || isPersonalSpace(shown) || window.location.hash.startsWith("#/manager"))
+		)
+			sync();
+	});
 	onAddressWrite(() => sync());
 	onRailChange(() => {
 		paintSpace();
@@ -969,6 +1026,7 @@ export function resetProjects(): void {
 	resetMessageTemplates();
 	resetRail();
 	resetTopic();
+	resetManagerInfo();
 	resetArchive();
 	resetBoard();
 	resetSettings();

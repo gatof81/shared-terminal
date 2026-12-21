@@ -49,5 +49,7 @@
 @import "./overview.css";
 /* The agents' metrics (#148): on Resumen's page frame. */
 @import "./metrics.css";
+/* The Manager (Etapa 8B): its page, provenance and states, over the rail and topic. */
+@import "./manager.css";
 /* Motion (#123, DESIGN.md §12): last, over every surface it animates. */
 @import "./motion.css";

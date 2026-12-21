@@ -6,11 +6,15 @@
 // read of the list writes it (acpStatusFeed.ts — the one read a topic's
 // thread and the project's rail share, kept current on a budget — the
 // agent's settings and the session form). A leaf module (no imports), so the sidebar
-// (sessionCore.ts) can use it without importing the ACP modules.
+// (sessionCore.ts) can use it without importing the ACP modules. It also
+// names the person's Manager (personalSpace.ts, another leaf): the row with
+// `profile: "manager"`.
 //
 // Announced changes: `st:acp-agents` when who is an agent or their project
 // changed (the sidebar rebuilds), `st:acp-status` when only a state changed
 // (the sidebar repaints its rows in place).
+
+import { resetManager, setManager } from "./personalSpace.js";
 
 export interface AcpSessionEntry {
 	name: string;
@@ -28,6 +32,14 @@ export interface AcpSessionEntry {
 export interface AcpAgentRowLike {
 	sessionId: string;
 	name: string;
+	/**
+	 * Etapa 8B: `manager` for the person's Manager (its projectId is the
+	 * personal space). Read here, not declared on api.ts's AcpAgentInfo yet:
+	 * that interface must equal what `GET /agents` answers
+	 * (acp.sqlite.test.ts), and the backend sends `profile` from #1081 on —
+	 * which adds it there.
+	 */
+	profile?: string;
 	projectId?: string | null;
 	runnerSeenAt?: string | null;
 	running?: number[];
@@ -88,9 +100,13 @@ export function setAcpAgents(list: ReadonlyArray<AcpAgentRowLike>, ticket?: numb
 	bySession = next;
 	loaded = true;
 	readAt = Date.now();
+	const m = list.find((a) => a.profile === "manager" && a.projectId);
+	const managerChanged = setManager(
+		m ? { name: m.name, sessionId: m.sessionId, spaceId: m.projectId as string } : null,
+	);
 	// Every read is announced: a state judged against the clock ("iniciando"
 	// turning into "sin señal") is repainted even when no field changed.
-	if (!sameMembers) announce("st:acp-agents");
+	if (!sameMembers || managerChanged) announce("st:acp-agents");
 	else announce("st:acp-status");
 }
 
@@ -167,4 +183,5 @@ export function resetAcpAgents(): void {
 	readAt = 0;
 	staleSeq = 0;
 	freshThrough = 0;
+	resetManager();
 }
