@@ -34,12 +34,12 @@ no cambia código, instrucciones ni configuración.
 2. **Turnos sin trabajo, medidos por transcript.** Cuentan acuse, solo lectura, relevo y, desde la versión 2 del script,
    mantenimiento del tablero:
 
-   | Ventana | QA (versión 2) | `@architect` (versión 1, un piso) | `@developer` (versión 1, un piso) |
-   | --- | --- | --- | --- |
-   | 5.5 | 25 / 214 (12 %) · 3,2 % de tokens | 80 / 246 (33 %) · 19,1 % | 79 / 345 (23 %) · 3,5 % |
-   | 6 | 12 / 92 (13 %) · 1,8 % | 34 / 152 (22 %) · 11,8 % | 52 / 186 (28 %) · 4,3 % |
-   | piloto-activo | 2 / 11, los 2 de mantenimiento · 4,3 % | 1 / 29 · 1,3 % | 0 / 8 |
-   | posterior | 0 / 17 | 14 / 46 (30 %) · 7,9 % | 3 / 26 (12 %) · 2,7 % |
+   | Ventana | QA (versión 2) | `@designer` (versión 2) | `@architect` (versión 1, un piso) | `@developer` (versión 1, un piso) |
+   | --- | --- | --- | --- | --- |
+   | 5.5 | 25 / 214 (12 %) · 3,2 % de tokens | 26 / 90 (29 %) · 11,4 % | 80 / 246 (33 %) · 19,1 % | 79 / 345 (23 %) · 3,5 % |
+   | 6 | 12 / 92 (13 %) · 1,8 % | 7 / 35 (20 %) · 5,6 % | 34 / 152 (22 %) · 11,8 % | 52 / 186 (28 %) · 4,3 % |
+   | piloto-activo | 2 / 11, los 2 de mantenimiento · 4,3 % | 0 / 3 | 1 / 29 · 1,3 % | 0 / 8 |
+   | posterior | 0 / 17 | 0 / 4 | 14 / 46 (30 %) · 7,9 % | 3 / 26 (12 %) · 2,7 % |
 
    En la versión 1, un turno que solo bloquea o anota cuenta como trabajo: por eso es un piso.
 
@@ -47,7 +47,8 @@ no cambia código, instrucciones ni configuración.
      otra unidad.
    - Lo de `@developer` sale de su corrida (#9400). En la 6, **44 de sus 102 entregas de espera** lo despertaron para nada:
      acuse o solo lectura (§3.3).
-   - **@designer:** sin medir, hasta que corra el script (§1.5).
+   - Lo de `@designer` sale de su corrida (#9427, versiones 1 y 2). En la 5.5, la versión 2 encuentra **9 turnos de
+     mantenimiento** que la versión 1 contaba como trabajo: con la versión 1 daba 17 sin trabajo, con la 2 da 26.
 3. **Activaciones sin trabajo real.** De 20 continuaciones entregadas desde el 12-18, **3 fueron falsas**: las E2 de
    `@architect` del piloto, que solo bloquearon. Las 3 se habrían evitado con lo que ya existe (bloquear, enlazar la
    dependencia, declarar la espera).
@@ -166,6 +167,15 @@ Las activaciones de QA que no son pedidos y no traen trabajo cuestan 17,6 M de t
 | piloto-activo | 8 | 0 | 0 de 4 | 0 de 3 | — | 0 |
 | posterior | 26 | 3 (12 %): solo lectura 3 | 3 de 15 | 1 de 4 | 0 de 3 | 2,7 % |
 
+**@designer** (medido: su corrida de `activaciones.mjs` versión 2, #9427; 139 mensajes, 0 sin transcript):
+
+| Ventana | Turnos | Sin trabajo | Activaciones que no son pedidos: sin trabajo | Respuestas que fueron acuse | % de los tokens | Minutos API / transcript |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5.5 | 90 | 26 (29 %): mantenimiento 9, acuse 7, relevo 5, solo lectura 5 | 19 de 68 | 2 de 11 | 11,4 % | 67 / 227 |
+| 6 | 35 | 7 (20 %): acuse 3, solo lectura 3, mantenimiento 1 | 6 de 23 | 0 de 2 | 5,6 % | 42 / 150 |
+| piloto-activo | 3 | 0 | 0 de 1 | — | 0 | 10 / 10 |
+| posterior | 4 | 0 | 0 de 1 | — | 0 | 14 / 49 |
+
 **Estimación por efecto, los cuatro agentes** (`act.cjs`, exportes). **No es una cota:**
 - en QA exagera (da 2,2 a 2,6 veces lo medido);
 - en `@developer` 6 da menos que lo medido (47 contra 51 activaciones que no son pedidos), porque una entrega de CI a la
@@ -177,11 +187,11 @@ Sirve solo como orden de magnitud.
 | --- | --- | --- | --- | --- | --- |
 | 5.5 | @architect | 246 | 152 | 101 (medido: 54) | 41 % (medido: 33 %) |
 | 5.5 | @developer | 345 | 301 | 102 (medido: 74) | 30 % (medido: 23 %) |
-| 5.5 | @designer | 90 | 68 | 32 | 36 % |
+| 5.5 | @designer | 90 | 68 | 32 (medido: 19) | 36 % (medido: 29 %) |
 | 5.5 | QA | 214 | 153 | 48 (medido: 22) | 22 % (medido: 12 %) |
 | 6 | @architect | 152 | 95 | 39 (medido: 27) | 26 % (medido: 22 %) |
 | 6 | @developer | 186 | 158 | 47 (medido: 51) | 25 % (medido: 28 %) |
-| 6 | @designer | 35 | 23 | 12 | 34 % |
+| 6 | @designer | 35 | 23 | 12 (medido: 6) | 34 % (medido: 20 %) |
 | 6 | QA | 92 | 54 | 23 (medido: 9) | 25 % (medido: 13 %) |
 
 Para `@architect`, `@developer` y `@designer`, el piloto activo y lo posterior **no se pueden medir con los exportes**,
@@ -207,6 +217,16 @@ runner lo tomó hasta que entregó el resultado.
 tarea en segundo plano (como en 7A·1 §1.2): #7302 marca 65 min en la API y 120 en el transcript. Ese trabajo no se le
 atribuye a ningún mensaje.
 
+**En `@designer` la diferencia es mucho mayor** (su corrida con la versión 2):
+
+| Ventana | Minutos API | Minutos transcript |
+| --- | --- | --- |
+| 5.5 | 67 | 227 (×3,4) |
+| 6 | 42 | 150 (×3,6) |
+
+Un pedido de la 5.5 marca 8,9 min en la API y 117,8 en el transcript. La observación de `@architect` se confirma: para
+algunos agentes, buena parte del trabajo ocurre después de cerrar el mensaje y la base no lo ve.
+
 **Conclusión.** La columna es correcta para lo que mide, el tiempo de slot del mensaje. La versión 2 suma
 `minutos_transcript`, que incluye ese tramo. **Sin verificar para `@architect`:** si sus turnos tienen tramos así, sale de
 su corrida con la versión 2.
@@ -215,8 +235,7 @@ su corrida con la versión 2.
 
 | Qué | Quién | Cómo |
 | --- | --- | --- |
-| La tabla de §1.3, medida, para `@designer` (`@developer` ya está, #9400) | Un turno corto (`@architect` se lo pidió, #9397) | `node activaciones.mjs 2026-12-10T13:50:00Z`, pegando la salida. Solo números; versión 2 en shared:1147 |
-| La clase «mantenimiento» de `@architect` y `@developer` | Cada uno, otra corrida con la versión 2 | Ídem |
+| La clase «mantenimiento» y los minutos del transcript de `@architect` y `@developer` | Cada uno, otra corrida con la versión 2 (shared:1147). `@designer` y QA ya la tienen | `node activaciones.mjs 2026-12-10T13:50:00Z`, pegando la salida. Solo números |
 | Mensajes por origen, entregas y tramos en las cuatro ventanas | Operación | E7-DATOS v2, partes A y T (#857) |
 
 ---
