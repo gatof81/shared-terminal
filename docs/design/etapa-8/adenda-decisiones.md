@@ -85,13 +85,21 @@ Propuesta **[R]**, dos piezas en la base y una regla en el código:
 2. **Trigger sobre `acp_agents`** que rechaza poner `project_id` de un espacio personal en un
    agente que no sea el Manager de ese usuario.
 3. **Negar por defecto.** `ownsProject` (`acp/agents.ts:1516-1522` y `projects/directory.ts:307-314`)
-   pasa a significar «proyecto común vivo». Sus 17 usos **[C]** rechazan entonces el espacio
-   personal con el 404 de siempre, sin tocar cada uno. Las pocas rutas que sí lo necesitan usan un
-   segundo control explícito, «proyecto común o mi espacio personal». Una ruta nueva que nadie
-   revise queda cerrada, no abierta.
+   pasa a significar «proyecto común vivo». Todas las rutas que lo llaman rechazan entonces el
+   espacio personal con el 404 de siempre. Las que sí lo necesitan usan un segundo control
+   explícito, «proyecto común o mi espacio personal»; la lista está en §2.3. Una ruta nueva que
+   nadie revise queda cerrada, no abierta.
+4. **Trigger sobre `projects`** que rechaza cambiar `repo`, `automation`, `continuation` y
+   `deploy_source` en una fila personal. Hace falta porque negar por defecto **no alcanza a los
+   módulos que filtran con su propio SQL** en vez de llamar a `ownsProject` (§2.3).
 
 La alternativa de filtrar el espacio en cada consulta que lo lista queda descartada: una ruta
 olvidada lo mostraría.
+
+**Límite del punto 3 [C].** Cubre solo lo que pasa por `ownsProject`. Automatización
+(`acp/externalWaits.ts:695`, `:907`, `:1012`), plantillas (`acp/messageTemplates.ts:99`),
+conocimiento (`acp/knowledge.ts:288`) y el directorio (`projects/directory.ts`) comprueban la
+pertenencia con una consulta propia: cada uno necesita su decisión, y están en §2.3.
 
 ### 2.2 Requisitos
 
@@ -101,7 +109,7 @@ olvidada lo mostraría.
 | --- | --- | --- | --- | --- |
 | 1 | Creación automática | El espacio existe antes del primer uso del Manager y crearlo dos veces da la misma fila | No pasa por `POST /projects` (`routes/projects.ts:29`). Se crea junto con el agente Manager, con una clave de creación fija; el índice único de creación ya lo hace idempotente (`db.ts:3216`) **[C]** | `projects/directory.sqlite.test.ts`: dos creaciones concurrentes, una fila |
 | 2 | Independiente de los proyectos visibles | Archivar, renombrar o borrar cualquier proyecto no lo afecta, y a la inversa | Sin claves entre filas de `projects` **[C]**. La lista de proyectos autorizados (ID §3.1) es una tabla aparte | Mismo archivo: archivar todos los proyectos comunes deja el espacio intacto |
-| 3 | Sin repositorio obligatorio | Se crea y funciona con `repo` vacío; no admite configurarle uno | `repo` ya es opcional **[C]** (BR §1). `PATCH /projects/:pid/automation` (`routes/acp.ts:1697`, `acp/externalWaits.ts:1012`) lo rechaza por §2.1.3 | `acp/externalWaits.sqlite.test.ts`: 404 sobre el espacio |
+| 3 | Sin repositorio obligatorio | Se crea y funciona con `repo` vacío; no admite configurarle uno | `repo` ya es opcional **[C]** (BR §1). Las rutas de automatización (`routes/acp.ts:1689-1711`) **no** pasan por `ownsProject`: filtran con su propio SQL (`acp/externalWaits.ts:695`, `:907`; escritura en `:1012`) **[C]**. Se impone con el trigger de §2.1.4 y con `kind = 'project'` en esas dos lecturas, para que respondan 404 | `acp/externalWaits.sqlite.test.ts`: leer, cambiar y probar la automatización del espacio dan 404; el `UPDATE` directo de `repo` aborta |
 | 4 | Sin tablero propio visible | Ninguna ruta crea ni lista tareas en el espacio | Creación por la persona (`acp/tasks.ts:804-808`) y lecturas de tablero (`acp/tasks.ts:2364-2374`) pasan por `ownsProject`: quedan cerradas. El Manager no crea tareas (P5) | `acp/acp.sqlite.test.ts`: `POST /tasks` y `GET /tasks?project=` dan 404 |
 | 5 | Sin agentes comunes | Solo el Manager del usuario puede tener ese `project_id` | Trigger de §2.1.2. Además, alta (`routes/sessions.ts:217-222`) y cambio de proyecto (`routes/acp.ts:1304`) ya pasan por `ownsProject` | `acp/acp.sqlite.test.ts`: crear o mover un agente común al espacio falla, por ruta y por SQL directo |
 | 6 | No compartible | No existe operación que lo exponga a otro usuario | Hoy nada se comparte entre usuarios **[C]** (ID §1.2). Para 8.5: la tabla de miembros rechaza `kind = 'personal'` con un `CHECK` o trigger. Es requisito de 8.5, no de 8B | Se escribe con 8.5 |
@@ -121,24 +129,47 @@ que hacer con cada una:
 | Grupo | Sentencias | Acción |
 | --- | --- | --- |
 | Lista, cupo, renombrar, archivar | `projects/directory.ts:139-141`, `:228`, `:273`, `:302`, `:310` | Excluir (filas 7a, 7b, 8) |
-| Control de pertenencia | `acp/agents.ts:1518` y sus 17 usos | Negar por defecto (§2.1.3) |
-| Temas, Pendientes, archivo | `acp/conversations.ts:143`, `:295`, `:321`, `:722` | **Aceptar**: es lo que se reutiliza. `:321` (crear un tema) usa el control explícito |
-| Búsqueda | `acp/search.ts:477`, `:496-627`, `:705` | Aceptar para la persona: busca en sus conversaciones con el Manager. La interfaz nombra el resultado «Manager», no un proyecto |
-| Plantillas de mensaje | `acp/messageTemplates.ts:78`, `:99` | Cerrado por defecto; sin uso previsto |
-| Conocimiento | `acp/knowledge.ts:288`, `:946` | Aceptar para el Manager (P16) |
+| Control de pertenencia | `acp/agents.ts:1518` y las rutas que lo llaman | Negar por defecto (§2.1.3); el detalle por ruta está abajo |
+| Temas, Pendientes, archivo (consultas internas) | `acp/conversations.ts:143`, `:295`, `:722` | Aceptan sin cambios. **No alcanza:** varias rutas comprueban antes con `ownsProject` (tabla de abajo) |
+| Búsqueda (consultas internas) | `acp/search.ts:496-627` | Aceptan sin cambios; la entrada pasa por `ownsProject` (tabla de abajo) |
+| Plantillas de mensaje | `acp/messageTemplates.ts:78`, `:99` | SQL propio: hoy lo aceptaría. Agregar `kind = 'project'` en `:99`; sin uso previsto en el espacio |
+| Conocimiento | `acp/knowledge.ts:288`, `:946` | SQL propio: acepta sin cambios, que es lo buscado para el Manager (P16) |
 | Tareas y continuación | `acp/tasks.ts:1990`, `:2418`; `acp/continuationEngine.ts:368`; `db.ts:2248`, `:2285`; `acpInvariants.ts:471` | Sin efecto: el espacio no tiene tareas y su automatización nace en `off` (`db.ts:1425`, `:1566`) **[C]** |
-| Esperas y automatización | `acp/externalWaits.ts` (19 sentencias), `acp/waitDelivery.ts:18`, `acp/agents.ts:526`, `db.ts:1968` | Sin efecto mientras `automation = 'off'`. Qué pasa cuando el Manager tenga esperas propias lo define #933 |
+| Esperas y automatización | `acp/externalWaits.ts` (19 sentencias), `acp/waitDelivery.ts:18`, `acp/agents.ts:526`, `db.ts:1968` | SQL propio. Configuración: cerrada por el trigger de §2.1.4 y `kind = 'project'` en `:695` y `:907` (fila 3). El resto no tiene efecto mientras `automation = 'off'`. Qué pasa cuando el Manager tenga esperas propias lo define #933 |
 | Contexto y push | `acp/agents.ts:1503`, `acp/push.ts:139`, `:161` | Aceptar. El push no debe decir «Un proyecto»: nombra al Manager |
 | Línea base fuera de línea | `acp/baseline.ts:245` | Lee un backup cerrado y solo saca números: marcar la fila como personal en su salida |
 | Esquema y triggers | `db.ts:1319`, `:3207`, `:3263` | Sin cambios |
+
+**Rutas que llaman a `ownsProject`, una por una [C].** `@developer` contó 18 llamadas a la función de
+`acp/agents.ts` más la de archivar del directorio (revisión del PR #1286). Decisión para cada una:
+
+| Ruta | Control | Con el espacio personal |
+| --- | --- | --- |
+| Lista de temas | `routes/acp.ts:1901` | **Abrir** (control explícito): es la lista de conversaciones del Manager |
+| Crear un tema | `acp/conversations.ts:321` | **Abrir** |
+| Marcar todo como visto | `routes/acp.ts:1947` | **Abrir** |
+| Vaciar el archivo | `routes/acp.ts:1990` | **Abrir** |
+| `POST /messages` con `projectId` | `routes/acp.ts:589` | **Abrir**, solo con el Manager como destinatario |
+| Subir un adjunto sin tema | `routes/acp.ts:2442` | **Abrir** |
+| Biblioteca | `routes/acp.ts:2552` | **Abrir**: los adjuntos de las conversaciones con el Manager |
+| Filtro de Métricas | `routes/acp.ts:2105` | **Abrir** (fila 11) |
+| Búsqueda acotada | `acp/search.ts:477`, `:705` | **Abrir** para la persona |
+| Alta y cambio de proyecto de un agente | `routes/sessions.ts:219`, `routes/acp.ts:1304` | **Cerrada** (fila 5). El Manager se asocia por su propio camino de creación |
+| Crear tareas y leer el tablero | `acp/tasks.ts:808`, `:2371` | **Cerrada** (fila 4) |
+| Secretos del proyecto, administración | `routes/acp.ts:1679` | **Cerrada**: el espacio no tiene secretos |
+| Secretos, lectura por un agente | `routes/acp.ts:1819` | **Cerrada**: el Manager recibe `404 no-project` en `st secret`. Es lo que pide P4 y lo que dice su protocolo |
+| Archivar el proyecto | `projects/directory.ts:295` | **Cerrada** (fila 8) |
+
+Son unas 10 rutas con control explícito. La lista exacta se vuelve a contar al implementar, con un
+test que recorra las rutas con `:pid` o `projectId` y falle si aparece una sin decisión.
 
 **Frontend.** Tres lugares resuelven un nombre de proyecto a partir de la lista y hoy mostrarían
 «proyecto desconocido» para el espacio: Pendientes, resultados de búsqueda y el aviso push. Los tres
 muestran «Manager» **[R]**. Lo cubre un caso e2e por lugar.
 
 **Costo de la opción A, corregido.** El informe lo estimó «chico» (INF §3). Con esta revisión: una
-migración (columna, índice, dos triggers), el control explícito en unas 6 rutas y unos 12 casos de
-prueba. Sigue siendo bastante menor que reconstruir dos tablas (opción B).
+migración (columna, índice, tres triggers), el control explícito en unas 10 rutas, `kind` en tres
+consultas con SQL propio y unos 15 casos de prueba. Sigue siendo bastante menor que reconstruir dos tablas (opción B).
 
 ## 3. Privacidad de encargos entre proyectos
 
@@ -229,8 +260,12 @@ reparte un mensaje a los Architects de A y de B, el primero abre su objetivo y e
 
 **Corrección [R]:** el origen se identifica por mensaje **y proyecto**. El índice único pasa a
 `(owner_user_id, project_id, origin_key)` y la búsqueda del objetivo existente (`acp/tasks.ts:876-879`)
-agrega el proyecto. Es una migración nueva que reemplaza un índice, sin reconstruir la tabla; que
-ningún otro lector dependa de la unicidad por dueño se comprueba al implementar **[H]**.
+agrega el proyecto. Es una migración nueva que reemplaza un índice, sin reconstruir la tabla. Ningún
+otro lector depende de la unicidad por dueño **[C]** (verificado por `@developer` en la revisión del
+PR #1286): la inserción no nombra la columna en conflicto y el único lector es
+`acp/tasks.ts:876-884`. Con el proyecto en la clave, `origin-other-project` deja de tener camino y
+se borra. Cambia el contrato «One goal per request» de `docs/ACP_AGENTS.md:866-873`, que se
+actualiza en el mismo PR.
 
 Con eso, cada proyecto tiene su objetivo, y pedir dos veces el objetivo en el mismo proyecto
 devuelve el existente (`created: false`, `acp/tasks.ts:884`), como hoy **[C]**.
@@ -253,7 +288,7 @@ devuelve el existente (`created: false`, `acp/tasks.ts:884`), como hoy **[C]**.
 | La persona reencola el mensaje y el modelo redacta distinto | Otro hash |
 
 En los tres, el mensaje raíz es el mismo: el informe de recuperación hereda la raíz
-(`acp/agents.ts:1767`) **[C]**.
+(`acp/agents.ts:1767`) **[C]** (leído por dos revisores; no se corrió).
 
 **Propuesta [R]: un encargo por mensaje raíz y proyecto destino.**
 
@@ -291,7 +326,8 @@ Reemplaza las filas de 8C de INF §5:
 | --- | --- | --- |
 | Backend | Encargo del Manager escrito en un tema del proyecto destino; excepción a `recipient-other-project` (`routes/acp.ts:653-658`) solo para el Manager y un proyecto autorizado | Mediano |
 | Backend | Un encargo por raíz y proyecto, con `--again` | Chico |
-| Persistencia | Origen de objetivo por mensaje y proyecto | Chico, con migración |
+| Persistencia | Origen de objetivo por mensaje y proyecto; se borra `origin-other-project` | Chico, con migración |
+| Documentación | Contrato «One goal per request» (`docs/ACP_AGENTS.md:866-873`) | Chico |
 | Runner | Marca de procedencia en el encabezado del destinatario (`acp-runtime/header.mjs:77`), sin texto del mensaje raíz | Chico |
 | Backend + frontend | Lectura de la cadena por raíz para la persona; «Cómo llegó a esto»; tarjeta de encargo con el texto enviado | Chico + chico |
 | ~~Backend + runner~~ | ~~Raíz legible y citada para el destinatario~~ | Retirado |
@@ -439,7 +475,8 @@ Dos requisitos de esta adenda que ese diseño tiene que respetar:
 
 - El tamaño real en tokens del protocolo y el contexto inicial del Manager: los mide #928.
 - Que Sonnet 5.5 alcance para la precisión pedida: es la comparación de §5.3.
-- Que reemplazar `idx_tasks_origin` no afecte a otro lector de la unicidad por dueño (§3.5).
+- La lista exacta de rutas que comprueban un proyecto (§2.3): dos conteos dieron 17 y 19; se fija
+  con un test al implementar.
 - Cómo cerrar las sesiones del Manager al revocar con el runner actual (§4): no hace falta para el
   piloto.
 - Los planes de consulta de las lecturas con lista de proyectos: se comprueban al implementar, como
