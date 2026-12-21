@@ -580,7 +580,7 @@ describe("st browser", () => {
 
 	it("open leaves a local port whose bytes reach /ws/browser/<id> with the bearer; close stops it", async () => {
 		// This work's range when there is one (the local port is the first free one).
-		const base = Number(process.env.ST_PORT_BASE ?? 0) + 90 || 41090;
+		const base = (Number(process.env.ST_PORT_BASE) || 41000) + 90;
 		const env = { ST_PORT_BASE: String(base), ST_BROWSER_POLL_MS: "200" };
 		const open = await stEnv(env, "browser", "open", "--ttl", "45m");
 		expect(open.code, open.err).toBe(0);
