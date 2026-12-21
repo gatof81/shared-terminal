@@ -243,7 +243,6 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 	if (param === "projectId" || param === "id") {
 		const byResource: Record<string, string | undefined> = {
 			projects: t.pid,
-			...t.ids,
 			// Not seeded yet (need a container, GitHub or a question): an id that
 			// does not exist still proves the route answers no foreign data.
 			shared: "999999",
@@ -251,6 +250,7 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 			works: "nope",
 			questions: "999999",
 			"message-templates": "999999",
+			...t.ids,
 		};
 		return byResource[seg];
 	}
@@ -971,6 +971,19 @@ describe("8B · deny by default [#1080]", () => {
 		"POST /api/acp/projects/:pid/automation/probe": { space: "closed" },
 		"PATCH /api/projects/:pid": { space: "closed", body: { name: "otro" } },
 		"DELETE /api/projects/:pid": { space: "closed" },
+		// Knowledge checks the project with its own SQL and accepts the space (AD §2.3,
+		// P16): the ideas and decisions of the person's conversations with the Manager.
+		"POST /api/acp/knowledge": {
+			space: "open",
+			ownSql: true,
+			body: { projectId: SPACE, title: "idea", text: "texto", category: "decision" },
+		},
+		// Templates check the project with their own SQL (AD §2.3, k72): not a scope.
+		"POST /api/acp/message-templates": {
+			space: "closed",
+			body: { name: "plantilla del espacio", body: "texto", projectId: SPACE },
+		},
+		"PATCH /api/acp/message-templates/:id": { space: "closed", body: { projectId: SPACE } },
 	};
 
 	it("D5 every route that names a project has a decision for the personal space, the code does what it says, and the opened ones open only for the person", async () => {
@@ -983,7 +996,21 @@ describe("8B · deny by default [#1080]", () => {
 		// The person's calls never name an agent that exists (`/agents/:name` with a
 		// real agent would delete or reconfigure it): only PATCH, which must reach
 		// its project check, aims at one.
-		const t = { ...space(), agent: "nadie" };
+		const tpl = await ownerCall("POST", "/api/acp/message-templates", {
+			name: "plantilla e8b",
+			body: "texto",
+		});
+		const t = {
+			...space(),
+			agent: "nadie",
+			ids: { ...space().ids, "message-templates": String(tpl.id ?? tpl.template?.id) },
+		};
+		// A project id that does not exist: a write that answers the space differently
+		// from it decided something about the space, even through its own SQL with no
+		// spied control and no `project-not-found` (the templates were such a route).
+		const MISSING = "p-no-existe";
+		const withMissing = (v: unknown): unknown =>
+			v === undefined ? undefined : JSON.parse(JSON.stringify(v).replaceAll(SPACE, MISSING));
 		const routes = allRoutes();
 		const undecided: string[] = [];
 		const wrong: string[] = [];
@@ -994,23 +1021,47 @@ describe("8B · deny by default [#1080]", () => {
 				const decision = DECISIONS[key];
 				const path =
 					key === "PATCH /api/acp/agents/:name" ? "/api/acp/agents/arq-a" : aimAt(t)(r.path);
+				const query = `?projectId=${SPACE}&project=${SPACE}&q=sondeo`;
+				const body =
+					r.method === "GET"
+						? undefined
+						: (decision?.body ?? {
+								projectId: SPACE,
+								project: SPACE,
+								title: "sondeo",
+								name: "sondeo",
+								body: "sondeo",
+								clientRequestId: "c0000000-0000-4000-8000-0000000e8b03",
+							});
+				// The missing project before AND after the space: a write that changes the
+				// object it names (cancel, delete) makes the first call differ from the
+				// rest, so the space counts as different only if it differs from both.
+				const asMissing = () =>
+					r.method === "GET"
+						? null
+						: call(r.method, `${path}${query}`.replaceAll(SPACE, MISSING), {
+								body: withMissing(body),
+							});
+				const same = (
+					a: { status: number; error: unknown },
+					b: { status: number; error: unknown },
+				) => a.status === b.status && a.error === b.error;
+				const before = await asMissing();
 				deny.mockClear();
 				open.mockClear();
 				dir.mockClear();
-				const res = await call(r.method, `${path}?projectId=${SPACE}&project=${SPACE}&q=sondeo`, {
-					body:
-						r.method === "GET"
-							? undefined
-							: (decision?.body ?? {
-									projectId: SPACE,
-									project: SPACE,
-									title: "sondeo",
-									clientRequestId: "c0000000-0000-4000-8000-0000000e8b03",
-								}),
-				});
+				const res = await call(r.method, `${path}${query}`, { body });
 				const notFound = res.status === 404 && res.error === "project-not-found";
+				const after = await asMissing();
+				const differs =
+					before !== null && after !== null && !same(before, res) && !same(after, res);
 				const touched =
-					r.path.includes(":pid") || askedFor(deny) || askedFor(open) || askedFor(dir) || notFound;
+					r.path.includes(":pid") ||
+					askedFor(deny) ||
+					askedFor(open) ||
+					askedFor(dir) ||
+					notFound ||
+					differs;
 				if (!touched) continue;
 				if (!decision) {
 					undecided.push(`${key} → ${res.status} ${String(res.error)}`);
