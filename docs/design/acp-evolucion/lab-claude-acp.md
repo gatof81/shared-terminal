@@ -11,7 +11,9 @@ Lo leído en el código del adaptador (sin ejecutar) está en el conocimiento k5
   usa (initialize con `asyncTasks`, `session/new|resume|close`, `_meta.claudeCode.options.env`,
   `set_mode`, `set_config_option` de modelo y effort, `elicitation/create`, `async_task_*`,
   compactación, `usage` y `_meta.quota`) responde igual. Probado por protocolo (26 escenarios × 2
-  versiones) y con el runner y el backend reales (12 escenarios × 2 versiones).
+  versiones) y con el runner y el backend reales (12 escenarios × 2 versiones, en dos series: la
+  primera tuvo 10 fallos, todos del guion, de la consigna o arrastrados de otro escenario, ninguno
+  del adaptador; detalle en §2.1).
 - **Reversibilidad (punto 4): sí, en los dos sentidos.** Una sesión abierta con 0.108.0 se continúa
   con 0.119.0 y vuelve a 0.108.0 (y al revés), dos idas y vueltas, conservando el contexto, también
   con herramientas, una tarea de fondo, el turno que Claude abre solo y `/compact` en el medio.
@@ -74,10 +76,34 @@ La 0.108.0 del laboratorio tiene el mismo SDK que `/opt/st-acp/claude-acp-0.108.
   («verified against claude-agent-acp 0.108.0»). Las sondas p1, p3 y p4 se corrieron otra vez, con
   la misma metodología, contra las dos versiones (cliente con `ADAPTER=`), para comparar en el mismo
   momento y la misma cuenta.
-- Un escenario que depende de lo que el modelo decide se repitió con una consigna más precisa
-  cuando el modelo, no el adaptador, lo desvió (R5: con la primera consigna Haiku tomó «el id de la
-  tarea» por una tarea del tablero con 0.108.0, y con 0.119.0 se negó, como pide el protocolo, a
-  dejar un proceso persistente fuera de un trabajo). Lo que se compara es el adaptador.
+- El runner real corrió en **dos series**: la completa (R1–R12) y una repetición de R1, R3, R4, R5,
+  R6 y R12 con agentes nuevos y el guion corregido. La primera tuvo 10 fallos y la repetición 2; §2.1
+  dice cuáles, por qué y qué cambió.
+
+### 2.1 Las dos series del runner: fallos y qué cambió entre ellas
+
+Salidas completas en el compartido #1163: `runner-lab-full.txt` (serie completa, termina en
+`done: 10 failure(s)`) y `runner-lab-rerun.txt` (repetición, `done: 2 failure(s)`). La repetición
+no corrió R2 ni R7–R11, que no habían fallado. Ningún fallo vino del adaptador: donde fallaron las
+dos versiones, fallaron igual, y cada causa está identificada abajo.
+
+| Escenario | Serie completa (0.108.0 · 0.119.0) | Repetición (0.108.0 · 0.119.0) | Causa del fallo | Qué cambió entre las dos |
+| --- | --- | --- | --- | --- |
+| R1 mensaje, consumo, modelo | 4/4 · 4/4 | 4/4 · 4/4 | — | — |
+| R2 cambio de conversación | 3/3 · 3/3 | no corrió | — | — |
+| R3 trabajo y vuelta | 3/3 · 3/3 | 2/3 · 2/3 | **Chequeo del guion**: el último chequeo pregunta por la palabra que fija R2, y la repetición no corrió R2; los dos agentes contestaron, con razón, que no se la habían pedido | Nada (dependencia anotada en el encabezado de `runner-lab.mjs`) |
+| R4 comandos `st` | 2/3 · 2/3 (falla «st send: from the agent») | 3/3 · 3/3 | **Chequeo del guion**: buscaba el mensaje por el texto (`body LIKE`) y encontró primero el pedido de la persona (#25, #27), que cita ese texto. Los mensajes del agente (#26, #28) estaban bien: `from_id` el agente, en su conversación, `notice` 1 (consulta a la base del laboratorio) | La consulta agrega `AND from_id = <agente>` |
+| R5 `st keep` retiene el slot | 2/4 · 1/4 | 4/4 · 4/4 | **Consigna (y el modelo)**. 0.108.0: Haiku levantó y verificó el servidor pero tomó «el id de la tarea» por una tarea del tablero y no lo declaró; el runner hizo lo correcto (el mensaje siguió `running` esperando esa tarea de fondo) y el mensaje para detenerlo quedó en cola detrás: los dos chequeos agotaron el tiempo. 0.119.0: el agente se negó, como pide el protocolo, a dejar un proceso persistente fuera de un trabajo, así que no hubo servidor que retener | Consigna dentro del trabajo de R3, con el pedido expreso de la persona, un puerto del laboratorio y «el id que te devolvió `run_in_background`, no una tarea del tablero» |
+| R6 `[st-check]` | 1/2 · 2/2 | 2/2 · 2/2 | **Arrastrado de R5** (0.108.0): el servidor no declarado de R5 (tarea de fondo `bu2op067s`) mantenía `running` su mensaje (#29) y ocupada la conversación A, así que el mensaje de R6 esperó detrás más que los 90 s del chequeo. Lo destrabé matando ese servidor a mano (16:09:17); de ahí el `task bu2op067s -> failed` del log. Después R6 corrió y su segundo chequeo pasó | Nada en el guion: la repetición corrió con agentes nuevos y R5 ya corregido |
+| R7 pregunta a la persona | 2/2 · 2/2 | no corrió | — | — |
+| R8 modelo y effort | 3/3 · 3/3 | no corrió | — | — |
+| R9 runner muerto a mitad de turno | 2/2 · 2/2 | no corrió | — (la nota de procesos clasificaba por «claude» en la ruta; corregido para la próxima corrida, sin efecto en los chequeos) | Clasificación de procesos por binario |
+| R10 settings inválido | notas + 1/1 · notas + 1/1 | no corrió | — | — |
+| R11 403 | notas · notas | no corrió | — | — |
+| R12 dos slots | 0/1 · 0/1 («overlap false») | 1/1 · 1/1 | **Chequeo del guion**: subió `maxConcurrency` a 2 pero no `parallelConversations`, que vale 0 por defecto (`acp_agents.parallel_conversations`), y con 0 las conversaciones de un agente se serializan por diseño: corrieron en los slots 1 y 2, una después de la otra | El `PATCH` agrega `parallelConversations: true` (y lo vuelve a `false` al final) |
+
+En `asyncTasks` (R6) y slots (R5, R12), lo que más pesa para actualizar, las dos versiones dieron el
+mismo resultado en las dos series.
 
 ## 3. Tabla por capacidad
 

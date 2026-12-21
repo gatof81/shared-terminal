@@ -16,6 +16,13 @@ for v in 0.108.0 0.119.0; do acp-runtime/install.sh $L/rt $v; printf '#!/bin/sh\
 mkdir -p $L/home/.claude && (umask 077; cp ~/.claude/.credentials.json $L/home/.claude/)
 ```
 
+**Ojo con la copia del login:** si Claude Code la renueva dentro del laboratorio (cerca de su
+vencimiento, o ante un 401/403), el token renovado rota y el `~/.claude/.credentials.json` del
+contenedor queda viejo. Corré el laboratorio lejos del `expiresAt` de la copia, no le mandes 401/403
+al login real, y al terminar comprobá que el login del contenedor sigue válido: que el archivo no
+cambió (`mtime` y `expiresAt`), `claude auth status --json` → `loggedIn: true`, y que un turno real
+de tu sesión sigue andando.
+
 | Script | Qué hace |
 | --- | --- |
 | `acp.mjs` | Cliente ACP por stdio con el `initialize` exacto del runner; registra todo en `$OUT/<tag>.ndjson` y los resultados en `$OUT/results.ndjson`. |
