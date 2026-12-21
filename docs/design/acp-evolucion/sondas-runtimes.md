@@ -191,3 +191,59 @@ Claude no necesita credencial nueva: la línea base con turno puede usar la cuen
 sondas de la Etapa 7). OpenCode queda para después.
 
 **Ninguna de estas credenciales se usó ni se pidió**: requiere la aprobación de la persona.
+
+## Sonda de turno (tarea #999)
+
+La persona aprobó (#9671) probar Codex con su plan **ChatGPT Plus**, no con clave de API. El
+instrumento es `experiments/acp-compat/turn.mjs` (los 12 casos de arriba). El login lo hace ella con
+`codex-lab.sh` en un HOME de laboratorio; el procedimiento está en
+[`codex-login-laboratorio.md`](./codex-login-laboratorio.md).
+
+**Cómo hace el login: el CLI, no el ACP.** `codex-acp` ofrece `chat-gpt-device-code` solo si el
+cliente declara elicitation por URL. Lo comprobé: con `elicitation: { form: {}, url: {} }`, los
+métodos pasan a ser `api-key`, `chat-gpt` y `chat-gpt-device-code` [L]. Pero por ese camino el enlace y
+el código de un solo uso pasarían por la sonda y sus logs. En cambio, `codex login --device-auth`
+muestra el enlace y el código solo en la terminal de la persona. Llega hasta ahí sin cuenta: muestra
+`https://auth.openai.com/codex/device` y un código que vence en 15 minutos; el que generó la prueba se
+descartó sin usar [L]. Además, OpenAI pide activar antes el código de dispositivo en los ajustes de
+seguridad de la cuenta de ChatGPT [D, learn.chatgpt.com/docs/auth].
+
+**Dos detalles de Codex en el laboratorio [L].**
+- Con `CODEX_HOME` dentro del directorio temporal del sistema (`/tmp`), Codex avisa que no puede crear
+  sus binarios auxiliares. Se evita con un `TMPDIR` propio, que la sonda y `codex-lab.sh` ya fijan.
+- `cli_auth_credentials_store = "file"`, porque la imagen no tiene llavero del sistema. El
+  `auth.json` queda en modo 600.
+
+**Redacción.** Antes de publicar nada, `scan.mjs` busca en `report.json` y `acp.ndjson` cada valor del
+`auth.json` y cada valor dentro de sus JWT (id de cuenta, id de usuario, correo), además de las formas
+genéricas de un token. Muestra solo dónde y de qué tipo, nunca el valor, y `--fix` lo redacta.
+Funciona sobre un `auth.json` sintético con correo, id de cuenta y refresh token: los encuentra y los
+redacta [L]. La sonda tampoco guarda las etiquetas de `auth/status_update`, que pueden traer el correo.
+
+### Claude 0.108.0 como línea base del instrumento [L]
+
+La línea base corrió con la cuenta del contenedor (HOME real, así que cargó también la configuración
+de usuario de @developer), con `haiku` y razonamiento `low`. Fueron 15 turnos y unos 4 minutos. Todo
+**[L]**:
+
+| # | Caso | Resultado |
+| --- | --- | --- |
+| 1 | Herramientas | `read`, `edit` y `execute`; creó `uno.txt` con «hola» |
+| 2 | Permisos | en `default` pidió permiso para crear el archivo (`allow_once`, `allow_always`, `reject_once`); en `bypassPermissions` no preguntó |
+| 3 | Contexto | `session/close`, nuevo proceso, `session/resume` (0,6 s): recordó la palabra |
+| 4 | Tareas de fondo | `async_task_spawned` a 1,6 s y fin del turno a 2,4 s. Cuando la tarea terminó (≈ 40 s después), `async_task_state_update: completed` y **un turno nuevo sin prompt**: Claude retomó solo, con herramientas y texto |
+| 5 | Fin de un mensaje | `end_turn` en todos; después de la respuesta solo llega `session_info_update` (título), salvo el turno espontáneo del caso 4 |
+| 6 | Preguntas | `elicitation/create` en modo `form`, con `oneOf` y un campo libre «Other»; la respuesta llegó al modelo |
+| 7 | Cancelación | `stopReason: cancelled` 10 ms después del `session/cancel`; el `sleep 90` murió y el adaptador siguió vivo |
+| 8 | Recuperación | tras SIGKILL a mitad del `sleep 30`, el `resume` anduvo pero el turno cortado no quedó en la historia: el modelo contestó que todavía no había corrido nada |
+| 9 | Entorno | ve la variable por sesión (`_meta.claudeCode`), la del proceso y la del proceso con `TOKEN` en el nombre |
+| 10 | Instrucciones | cumple el `systemPrompt` y `CLAUDE.md`; no lee `AGENTS.md` ni `GEMINI.md` |
+| 11 | Skills | solo la de `.claude/skills`; además aparece como comando en `available_commands_update` |
+| 12 | Tokens | `usage` y `_meta.quota` (`token_count`, `model_usage`) en cada turno; 2 a 6 `usage_update`. `/compact` emite un tool call «Compact conversation» y el contexto bajó de ≈ 18 k a ≈ 5 k |
+
+### Codex con ChatGPT Plus
+
+**Pendiente del login de la persona.** Se corre con
+`turn.mjs codex-acp-2.16.1 --home /tmp/st-tmp/acp-sonda/codex-home --model gpt-6-luna --effort low`.
+Después siguen `scan.mjs` y `codex-lab.sh logout`, y la tabla de arriba se completa con una columna
+de Codex.
