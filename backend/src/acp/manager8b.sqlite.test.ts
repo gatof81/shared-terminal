@@ -439,9 +439,9 @@ describe("busy-day generator (plan C8)", () => {
 // Ids are the plan's (docs/design/etapa-8/plan-pruebas-8b.md). The task that
 // brings the code is in brackets.
 
-// P1 (a v57 backup with data migrates with every existing row intact, the new
+// P1 (a v58 backup with data migrates with every existing row intact, the new
 // columns at their defaults) runs through the release gate itself, on a real
-// backup directory: migrateCheck.test.ts, "v58 (8B #1079, plan P1)".
+// backup directory: migrateCheck.test.ts, "v59 (8B #1079, plan P1)".
 describe("8B · PR 1 persistence [#1079]", () => {
 	// Owners of their own: nothing here touches Proyecto A or B, which the sweep watches.
 	const U = "u-p1";

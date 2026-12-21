@@ -550,6 +550,7 @@ function taskUsage(asked = false) {
   st task goal "título" [-d "descripción"]          el objetivo (una épica) de la solicitud de la persona que estás atendiendo (uno por solicitud); también: st task epic
   st task new "título" [--type story|task|bug] [--parent <id>] [--assign @a] [--review @b] [--prio low|normal|high] [-d "…"]
                                                     tipo por defecto: task (bug bajo una tarea); el padre es de rango mayor: épica > historia > tarea > bug
+                                                    el revisor de una tarea o historia abre un bug bajo ella (va a su responsable)
   st task list [--type epic|story|task|bug] [--epic <id>] [--assignee @a] [--blocked]   tablero del proyecto: abiertas y terminadas recientes
   st task tree [<id>]                               el árbol (del proyecto o de un elemento) con tipo, estado, responsable y progreso
   st task show <id> [--all]                         con su ruta, hijos, bloquea / bloqueada por y relaciones;

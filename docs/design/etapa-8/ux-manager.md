@@ -1,6 +1,12 @@
 # Etapa 8 · 8A·3 — Experiencia del Manager
 
 Propuesta de `@designer` para la tarea #865 (épica #863). Solo diseño: no se tocó el frontend del producto.
+
+> **Adenda 8B (tarea #931, 2026-12-21).** La persona decidió P1 (espacio personal oculto), P9 (pantalla
+> inicial **configurable**), P13 (procedencia **discreta**; se marca solo lo que pide cuidado) y aprobó P10–P12,
+> P14 y P15 como estaban. Este documento ya está ajustado a esas decisiones: §0, §1, §3 y §9 cambian, y
+> **§11** define las pantallas del primer piloto (8B: el Manager solo lee). Cada sección dice a qué entrega
+> pertenece: **8B** lee · **8C** encarga · **8D** avisa.
 Base: `main` en `6413fda8`. Datos ficticios («Proyecto A», «@arquitecto-a»).
 
 **Marcas.** **[M]** medido o visto renderizado (con su evidencia). **[C]** verificado en código
@@ -10,9 +16,8 @@ Base: `main` en `6413fda8`. Datos ficticios («Proyecto A», «@arquitecto-a»).
 **Fuentes que no repito.** Qué puede hacer el Manager con el runtime, la lectura entre proyectos y el chat
 sin proyecto: 8A·1 (`inv-backend-runtime.md`). Marcador «desde la última consulta», etiquetas de
 procedencia y espera `at`: 8A·2 (`inv-sincronizacion-proactividad.md`, PR #1261). Identidad, autoridad
-delegada, memoria y 8.5: 8A·4 (`inv-identidad-aislamiento.md`, PR #1259). Este documento no elige entre
-«proyecto personal oculto» (8A·1 §5a) y «agente sin proyecto con temas propios» (8A·4 §3.2): la interfaz
-que propongo es la misma con cualquiera de las dos.
+delegada, memoria y 8.5: 8A·4 (`inv-identidad-aislamiento.md`, PR #1259). La persona eligió el
+«espacio personal oculto» (8A·1 §5a, P1): qué muestra cada lista de proyectos, en §11.1.
 
 **Prototipo** (estático, datos ficticios): [`prototipo-manager.html`](./prototipo-manager.html), armado
 con `frontend/src/styles/tokens.css` (abrilo desde el repo; cada pantalla tiene su ancla). Capturas
@@ -26,6 +31,9 @@ renderizadas en Chromium a 1280×800 y 390×844, también a 125 % sin desborde h
 | El encargo dentro del proyecto | `shared:1151` | `shared:1157` |
 | Primer uso | `shared:1152` | — |
 
+Las capturas de la tabla de arriba son de 8A·3 y muestran las etiquetas de procedencia anteriores; el
+prototipo ya dibuja las de §3. Las de 8B están en §11.
+
 No es Safari ni un teléfono real: el teclado abierto (`MOB-2`) queda **no inspeccionado**.
 
 ---
@@ -33,7 +41,8 @@ No es Safari ni un teléfono real: el teclado abierto (`MOB-2`) queda **no inspe
 ## 0. Resumen
 
 1. **El Manager es la primera fila de la navegación**, encima de Resumen y de Proyectos, en escritorio y
-   en el teléfono. En escritorio, `#/` abre el Manager en lugar de Resumen. Resumen y Pendientes se
+   en el teléfono. **Qué abre la app lo elige la persona** (Cuenta › «Pantalla inicial», por usuario;
+   por defecto, «Resumen», lo de hoy: §11.2). Resumen y Pendientes se
    quedan como están: son gratis (no gastan un turno), funcionan aunque el Manager no esté, y el Manager
    los cita en lugar de copiarlos. **[R]**
 2. **El chat es un tema de proyecto sin «Para:»**: el mismo hilo, compositor, búsqueda, adjuntos, ⋯ del
@@ -62,8 +71,9 @@ encabezado (`NAV-5`, `acpInbox.ts:207`). Capturas del mock del e2e, mismo tamañ
 | Lugar | Hoy | Con el Manager |
 |---|---|---|
 | Sidebar (escritorio) | Resumen · Proyectos · Agentes sin proyecto · Sesiones | **Manager** · Resumen · Proyectos · Agentes sin proyecto · Sesiones |
-| `#/` en escritorio | Resumen | **El Manager, en su última conversación** (fila «Manager» marcada). Resumen pasa a `#/overview` con su fila |
-| Inicio del teléfono | lista; Resumen primera fila | lista; **Manager primera fila**, con la última línea que escribió y su hora |
+| `#/` en escritorio | Resumen | **Resumen, salvo que la persona elija «Manager»** en Cuenta › «Pantalla inicial» (§11.2). Con «Manager», abre su última conversación |
+| Inicio del teléfono | lista; Resumen primera fila | lista; **Manager primera fila**, con la última línea que escribió y su hora. Con «Manager» elegido, abre su lista de conversaciones y ‹ vuelve a la lista |
+| El Manager en la dirección | — | `#/manager`, `#/manager/c/<cid>[/m/<id>]`, `#/manager/memory`, `#/manager/settings`. El espacio personal **no** tiene dirección de proyecto (§11.1) |
 | Dentro de un proyecto | el rail reemplaza la sidebar | igual. ‹ vuelve a la entrada desde la que se entró (`NAV-6`) |
 | Pendientes | diálogo + píldora | **igual**: es la única lista de lo que te espera |
 | Agentes sin proyecto | lista los agentes sueltos | **el Manager no aparece ahí** ni su sesión en Sesiones: tiene su fila. Su sesión se abre desde Ajustes › «Abrir su sesión» |
@@ -82,7 +92,7 @@ encabezado (`NAV-5`, `acpInbox.ts:207`). Capturas del mock del e2e, mismo tamañ
   quedó trabado?». Resumen sigue respondiendo «ahora» en vivo y sin costo. El Tablero no se duplica: el
   Manager enlaza tareas, no las lista (§2).
 - **Por qué no reemplazar Resumen.** Es la vista que funciona sin el Manager (principio «los proyectos
-  funcionan aunque el Manager no esté») y no gasta turnos. Quitarla es decisión de la persona (D2).
+  funcionan aunque el Manager no esté») y no gasta turnos. La persona decidió que se queda (P10).
 
 ## 2. El chat
 
@@ -112,7 +122,8 @@ siempre (8A·2 §3). El historial entre conversaciones lo lleva su memoria (§6)
 herramientas, ni las respuestas de los Architects. Hoy un pedido directo entre agentes ya no aparece en
 ningún tema (8A·1 §6) **[C]**.
 
-**«Cómo llegó a esto ▾»** (prototipo `shared:1149`, `shared:1155`) **[R]**:
+**«Cómo llegó a esto ▾»** — **8C** (prototipo `shared:1149`, `shared:1155`) **[R]**. En 8B ese lugar lo
+ocupa «Procedencia y fuentes ▾» (abajo), que en 8C pasa a llamarse «Cómo llegó a esto» y suma los pasos:
 - Una fila al pie de cada respuesta: el control y un inventario en `--c-muted` («1 consulta · 1 encargo
   · 4 fuentes», `STA-11`: inventario, no señal). Un `button` con `aria-expanded`, 44 px en táctil: la
   misma receta que «Ver detalle», con el mismo comportamiento al abrir y cerrar.
@@ -128,26 +139,44 @@ ningún tema (8A·1 §6) **[C]**.
 - **Lo que necesita el backend:** una lectura de la cadena por `root_id` (8A·1 §6, S). Sin ella, el
   bloque se reduce a «Fuentes».
 
-**Procedencia de cada afirmación [R].** El Manager escribe las afirmaciones como lista, cada línea con
-la etiqueta de 8A·2 §2.2 al principio. La interfaz la reconoce **solo como prefijo literal** (como «Para
-@owner:», no interpretando el texto) y la dibuja como una palabra en una etiqueta neutra:
+**Procedencia de cada afirmación (P13, 8B) [R].** La persona pidió: la procedencia **disponible de
+forma discreta, sin ruido**; marcado claramente **solo** lo que pide cuidado: inferencias, contradicciones
+y datos inciertos o viejos (`shared:1186`, `shared:1195`).
 
-| Etiqueta del CLI (8A·2) | Se lee | Forma |
+El Manager sigue escribiendo las afirmaciones como lista, cada línea con su etiqueta del CLI al principio
+(8A·2 §2.2). La interfaz la reconoce **solo como prefijo literal** (como «Para @owner:», sin interpretar el
+texto) y la dibuja de una de dos maneras:
+
+| Etiqueta del CLI | Cómo se ve | Palabra |
 |---|---|---|
-| `[hecho]` | comprobado | borde `--c-border`, texto `--c-muted` |
-| `[persona]` | lo dijiste vos | igual |
-| `[declarado @x]` | según @x | igual |
-| `[viejo, desde F]` | dato del 12-12 | igual |
-| `[inferencia]` | inferencia | **borde punteado**, y la línea en cursiva `--c-text-2` |
+| `[hecho]` | **nada a la vista**; la referencia de la línea ya es un enlace | «comprobado en el tablero» (al desplegar) |
+| `[persona]` | nada a la vista | «lo dijiste vos» (al desplegar) |
+| `[declarado @x]` | nada a la vista | «según @x» (al desplegar) |
+| `[inferencia]` | **marca** | **inferencia** |
+| `[contradicción]` *(nueva)* | **marca**, y la línea dice las dos versiones | **no coincide** |
+| `[incierto]` *(nueva)*, o un `[hecho]` sin ninguna referencia en su línea | **marca** | **sin confirmar** |
+| `[viejo, desde F]` | **marca** | **dato del 12-12** (la fecha F) |
 
-- **Sin color** (`COL-6`): verde es «vivo» y ámbar es «te espera»; ninguno significa «verificado». La
-  diferencia la dice la palabra (`COL-3`) y, para la inferencia, también la forma.
+- **La marca** va al principio de la línea, donde el ojo la encuentra al recorrer la lista: una etiqueta
+  con la palabra en `--fs-s` (no `--fs-xs`), peso 600, texto `--c-text` (13.7:1 sobre `--c-surface-2`),
+  fondo `--c-surface-2` y borde `--c-border-control` (≥ 3:1). La línea sigue en `--c-text`, sin cursiva ni
+  atenuar: lo dudoso se lee igual de bien; lo distingue la marca. **Sin color semántico** (`COL-6`: ámbar
+  es «te espera», rojo es «falló»; ninguno es «dudoso») y la palabra es la señal (`COL-3`). Las cuatro
+  marcas tienen la misma forma: no hay que aprender un código, se lee la palabra.
+- **Lo discreto** se abre con **«Procedencia y fuentes ▾»** al pie de la respuesta (`shared:1187`,
+  `shared:1196`), el mismo control y lugar que «Cómo llegó a esto» (un `button` con `aria-expanded`, 44 px en
+  táctil) y un inventario en `--c-muted` («5 fuentes»). Desplegado: cada línea suma al final su procedencia
+  en `--fs-s` `--c-muted` («— según @arquitecto-a, en «Exportador» 18-12»), y debajo va el bloque hundido
+  con «Fuentes:» y qué leyó. Cerrado por defecto y por mensaje; no se recuerda.
+- **Dos etiquetas nuevas del CLI** (`[contradicción]`, `[incierto]`) y la regla de usarlas van en el PROTOCOL
+  del Manager (8A·2 §2.2 tenía cinco). Es un cambio chico para #932. Sin ellas, la interfaz marca solo
+  inferencia, dato viejo y «sin confirmar» por falta de referencia.
 - **Límite honesto [H]:** la etiqueta la escribe el modelo. Lo que la hace comprobable es el enlace a la
-  fila que cita. Propuesta: un «comprobado» sin ninguna referencia en su línea se dibuja «sin fuente». Así
-  el error queda a la vista sin que la interfaz interprete el texto.
+  fila que cita; por eso un «comprobado» sin ninguna referencia se marca «sin confirmar». La interfaz no
+  interpreta el texto.
 - Fuera de una lista, el texto corrido del Manager no lleva etiqueta: es conversación.
 
-## 4. Del chat al proyecto
+## 4. Del chat al proyecto (8C)
 
 **En la respuesta del Manager** (`shared:1148`) **[R]**: un encargo se muestra como una **tarjeta de
 encargo**, que es la fila de destinatario de un tema (`STA-14`) con su contexto: «Proyecto A ›
@@ -170,7 +199,7 @@ proyecto (8A·1 §3.3):
 - En una tarea creada así, el detalle dice «Origen: tu mensaje al Manager ›» (el origen de un objetivo ya
   es la raíz de la cadena, 8A·1 §3.1 punto 6).
 
-## 5. Proactividad
+## 5. Proactividad (8D)
 
 **Dónde aparecen [R].**
 - **«Resúmenes»**: una conversación fija (`pinIcon`) que el Manager usa para lo que inicia sin que se lo
@@ -245,7 +274,7 @@ Cada uno usa las formas existentes (`STA-6`…`STA-10`, `CMP-7`, `STA-14`) **[R]
 | **Sin proyectos autorizados** | el mismo estado vacío con «Todavía no puede leer ningún proyecto · Elegí cuáles ›». El compositor sigue activo: recordar y conversar no necesitan proyectos |
 | **Ocupado** | la palabra de `STA-14` en la cabeza: «trabajando aquí», «ocupado en «tema»», «N en cola · espera lugar». El compositor sigue activo: tu mensaje queda en cola y su fila lo dice |
 | **Sin sesión iniciada** (detenido) | «detenido» en la cabeza y, sobre el compositor, en línea (`STA-12` escalón 1): «El Manager está detenido: tu mensaje queda en cola · Ponelo en marcha». No se bloquea escribir |
-| **Sin cuenta conectada** (esperando login) | distinto de «detenido»: la sesión corre pero el modelo no tiene cuenta. En la cabeza «sin cuenta» y, sobre el compositor, en línea: «El Manager no puede responder hasta que conectes su cuenta · Conectar cuenta». Tu mensaje queda en cola; no se bloquea escribir |
+| **Sin cuenta conectada** (esperando login) | distinto de «detenido»: la sesión corre pero el modelo no tiene cuenta. En la cabeza «esperando login» (la palabra de hoy, §11.6) y, sobre el compositor, en línea: «El Manager no puede responder hasta que conectes su cuenta · Conectar cuenta». Tu mensaje queda en cola; no se bloquea escribir |
 | **Sin Manager creado** | la fila «Manager» no aparece. Crearlo es una acción de administración (8A·4 §5), no de esta pantalla |
 | **Error al leer** | `stateBox("error")` con «Reintentar». Una relectura fallida conserva lo último bueno con «sin actualizar» (`STA-8`) |
 | **Envío fallido** | el borrador se queda: «No se envió al Manager.» (`STA-10`) |
@@ -253,28 +282,25 @@ Cada uno usa las formas existentes (`STA-6`…`STA-10`, `CMP-7`, `STA-14`) **[R]
 
 ## 9. Decisiones de la persona
 
-Una por vez, con mi recomendación:
+Resueltas el 2026-12-21 (numeración del informe 8A·5, PR #1269):
 
-- **D1. Qué abre `#/` en escritorio.** Recomiendo **el Manager**: es la entrada que pediste. Alternativa:
-  dejar Resumen y el Manager como fila.
-- **D2. Resumen se queda.** Recomiendo **sí**: no gasta turnos y funciona sin el Manager. Alternativa:
-  quitarlo y que el Manager responda «cómo está todo».
-- **D3. Dónde van los mensajes que inicia el Manager.** Recomiendo **«Resúmenes» fija, y el recordatorio
-  donde se pidió**. Alternativa: todo en la última conversación usada.
-- **D4. Push del Manager.** Recomiendo **solo recordatorios** por defecto. Alternativa: todos los
-  mensajes que inicia, o ninguno.
-- **D5. Etiquetas de procedencia siempre a la vista.** Recomiendo **sí**: te dicen en qué confiar sin
-  abrir nada. Alternativa: solo dentro de «Cómo llegó a esto».
-- **D6. Corregir la memoria.** Recomiendo **por la conversación** («Corregir…» rellena el compositor).
-  Alternativa: un editor de la memoria en la interfaz.
-- **D7. Nombre.** «Manager», como en el pedido. `TYP-7` pide castellano; si preferís otro («Asistente»),
-  es el mismo diseño.
+| 8A·3 | 8A·5 | Decisión |
+|---|---|---|
+| — | P1 | **Espacio personal oculto**: nunca aparece como proyecto (§11.1) |
+| D1 | P9 | **Pantalla inicial configurable por usuario**: «Resumen» (por defecto) o «Manager» (§11.2) |
+| D2 | P10 | Resumen se queda |
+| D3 | P11 | «Resúmenes» fija y el recordatorio donde se pidió (8D) |
+| D4 | P12 | Push del Manager solo para recordatorios por defecto (8D) |
+| D5 | P13 | **Procedencia discreta**; marcadas claramente inferencias, contradicciones, datos inciertos o viejos (§3) |
+| D6 | P14 | La memoria se corrige conversando, sin editor |
+| D7 | P15 | Nombre «Manager» |
 
 ## 10. Qué hace falta para construirlo
 
 | Pieza | Depende de | Tamaño |
 |---|---|---|
 | Fila «Manager», página con lista + hilo, Ajustes y Memoria | conversaciones del Manager (8A·1 §5) | UI M |
+| «Pantalla inicial» por usuario (§11.2) | un campo del usuario, leído al arrancar | backend S + UI S |
 | Compositor sin «Para:», búsqueda con el lugar «Manager» | lo anterior | UI S |
 | Etiquetas de procedencia | prefijos del CLI (8A·2 §2.2) y la regla en el PROTOCOL del Manager | UI S |
 | «Cómo llegó a esto» | lectura de la cadena por `root_id` (8A·1 §6) | backend S + UI S |
@@ -285,5 +311,162 @@ Una por vez, con mi recomendación:
 
 Las especificaciones y las validaciones (`A11Y`, 360 px, teclado abierto en un teléfono real) van con cada
 PR de la implementación, no acá.
+
+## 11. Adenda 8B: el primer piloto (el Manager solo lee)
+
+Pantallas renderizadas del prototipo (anclas `#d-8b-*` y `#p-8b-*`), Chromium a 1280×800 y 390×844, sin
+desborde horizontal a 125 % **[M]**. No es Safari ni un teléfono real; el teclado abierto (`MOB-2`) sigue
+**no inspeccionado**.
+
+| Pantalla | Escritorio | Teléfono |
+|---|---|---|
+| Hilo, procedencia cerrada (lista de conversaciones 8B a la izquierda) | `shared:1186` | `shared:1195`; lista `shared:1194` |
+| «Procedencia y fuentes» desplegado | `shared:1187` | `shared:1196` |
+| Ajustes, con un proyecto recién quitado | `shared:1188` | `shared:1197` |
+| Memoria | `shared:1189` | `shared:1198` |
+| Sin cuenta conectada | `shared:1190` | `shared:1199` |
+| Sin proyectos autorizados (primer uso) | `shared:1191` | — (misma pieza) |
+| Error al leer | `shared:1192` | — (misma pieza) |
+| Cuenta › «Pantalla inicial» | `shared:1216` | `shared:1217` |
+
+### 11.0 Qué entra en cada entrega
+
+| Pieza | 8B | 8C | 8D |
+|---|---|---|---|
+| Fila «Manager», página con lista de conversaciones + hilo, compositor sin «Para:» | ✔ | | |
+| Conversación nueva, renombrar, archivar, eliminar, buscar en el tema, adjuntos | ✔ | | |
+| Marcas de procedencia y «Procedencia y fuentes» (§3) | ✔ | | |
+| Ajustes: proyectos autorizados, modelo, esfuerzo, su sesión (§11.4) | ✔ | | |
+| Memoria: preferencias, lo que anotó, reiniciar (§11.5) | ✔ | | |
+| «Pantalla inicial» en Cuenta (§11.2) | ✔ | | |
+| Estados: vacío, sin proyectos, ocupado, detenido, sin cuenta, error, envío fallido (§11.6) | ✔ | | |
+| Tarjeta de pregunta dentro de la respuesta | | ✔ | |
+| Tarjeta de encargo, cita de origen en el proyecto, «Cómo llegó a esto» completo (§3, §4) | | ✔ | |
+| «Resúmenes», recordatorios, horario de silencio, «avisarme si se detiene», push, bloque Compromisos (§5, §6) | | | ✔ |
+
+En 8B **no se dibuja** nada de 8C ni 8D: ni la conversación «Resúmenes», ni campos de Ajustes apagados, ni
+«próximamente». Una pregunta abierta que el Manager menciona va como texto con «Abrir Pendientes ›»
+(`shared:1186`), no como tarjeta.
+
+### 11.1 El espacio personal no es un proyecto (P1)
+
+Dónde se listan o eligen proyectos hoy **[C]** y qué muestra cada lugar con el Manager **[R]**:
+
+| Lugar | Dónde | Con el espacio personal |
+|---|---|---|
+| Sidebar y lista de inicio del teléfono, «Proyectos» y su contador | `sessionCore.ts:734` | no aparece ni cuenta. El Manager tiene su fila arriba |
+| «Seguir en…» del inicio del teléfono | `recentsView.ts:1` | no aparece: la fila «Manager» ya muestra su última línea |
+| Resumen: tarjetas por proyecto y «Agentes sin proyecto» | `overviewView.ts:537`, `:631` | ni tarjeta ni el Manager entre los agentes sueltos |
+| Selector de proyecto del rail («Proyecto A ⌄») | `projectRail.ts:1348` | no aparece. La página del Manager no tiene ese selector |
+| Búsqueda global, filtro «Proyecto:» | `searchDialog.ts:138` | no es una opción. Con «Todos», sus conversaciones salen en Temas y Mensajes con el lugar «Manager» (§2); con un proyecto elegido, no salen |
+| Pendientes, agrupado por proyecto | `acpInbox.ts:471` | en 8B no le llega nada del Manager (no pregunta: conversa). Si en 8C algo llegara, el grupo se llama «Manager», nunca el del espacio |
+| Métricas, filtro «Proyecto» | `metricsView.ts:343` | no es una opción. Sus turnos cuentan en «Todos los proyectos» como el agente «Manager» (el costo del piloto se mide ahí) |
+| Plantillas: alcance y menú del compositor | `messageTemplates.ts:196`, `acpThread.ts:4294` | no es un alcance. En su compositor se ofrecen las globales |
+| Diálogo de agente nuevo, «Proyecto del agente» | `newSession.ts:371` | no es una opción |
+| Ajustes de un agente, «Proyecto» (mover) | `acpSettings.ts:641` | no es una opción; el Manager no tiene esa fila |
+| Sesiones del sidebar | `sessionCore.ts` | su sesión no aparece; se abre desde Ajustes › «Abrir su sesión» |
+| Cupos de la cuenta (sesiones, CPU, memoria) | `newSession.ts:1009`, `admin.ts:460` | ningún cupo nombra el espacio. Su sesión cuenta como una sesión más de la cuenta, igual que hoy la de cualquier agente |
+| Límite de la Biblioteca | `sharedLibrary.ts:375` | sin Biblioteca propia en 8B; si un adjunto choca con un límite, se dice al adjuntar (`STA-10`) |
+| Conocimiento: filtro «Este proyecto / Global» | `knowledgePage.ts:336` | lo que anotó el Manager no es global ni aparece en ningún proyecto: solo en su Memoria (§11.5) |
+| Guardados, Archivo, Equipo, Trabajos, Tablero | `savedPage.ts`, `acpArchive.ts`, `projectRail.ts` | no existen para el Manager. En 8B el ⋯ de su mensaje no ofrece «Guardar» (no habría dónde verlo) |
+| Direcciones `#/projects/<id>` | `router.ts` | la del espacio no abre un proyecto: lleva a `#/manager` |
+
+No hay pantalla para compartirlo, convertirlo en proyecto ni ver su tablero: esas acciones no existen en
+ninguna parte de la interfaz. Que el backend también las rechace es de #932.
+
+### 11.2 Pantalla inicial configurable por usuario (P9)
+
+La persona pidió «pantalla inicial configurable por usuario» y no dijo más; lo que sigue es **[R] propuesta**.
+
+- **Dónde:** en el menú **Cuenta**, debajo de «Tamaño del texto» y con su misma forma (`TYP-8`: segmentado
+  en escritorio, radios de 44 px en el teléfono): **«Pantalla inicial»**, con la nota «Se guarda en tu
+  cuenta» (`shared:1216`, `shared:1217`). Ajustes del Manager repite el valor en una línea con «Cambiar en
+  Cuenta ›», para quien lo busque ahí.
+- **Un solo valor, dos opciones: «Resumen» · «Manager».** Se guarda **por usuario**: sigue a la cuenta en
+  todos sus dispositivos.
+  - **«Resumen»** (el nombre de lo de hoy) abre lo de hoy en cada formato: Resumen en escritorio, la lista en
+    el teléfono.
+  - **«Manager»** abre su última conversación en escritorio y su lista de conversaciones en el teléfono (‹
+    vuelve a la lista).
+- **Por defecto «Resumen».** Nadie cambia de pantalla inicial sin pedirlo, y en 8B el Manager puede estar
+  sin cuenta o detenido; la fila «Manager» ya está primera en ambos formatos.
+- **Si no hay Manager**, la opción no se muestra y vale «Resumen».
+- **Descartado:** «último lugar visitado» (la dirección ya restaura la vista dentro de la pestaña, y una
+  tercera opción no agrega un caso que la persona pidiera); guardarlo por dispositivo (contradice «por
+  usuario»).
+
+### 11.3 Fila, lista de conversaciones e hilo
+
+Como §1 y §2, con lo de 8B (`shared:1186`, `shared:1194`):
+- **Lista:** sin «Resúmenes». La sublínea de cada conversación es la última línea del Manager (no «Encargado
+  a…», que es 8C). Negrita si hay algo sin ver.
+- **Hilo:** tu mensaje y la respuesta con las marcas de §3; al pie, «Procedencia y fuentes ▾».
+- **Compositor:** «Escribile al Manager…», adjuntos y plantillas globales; sin «Para:».
+
+### 11.4 Ajustes del Manager
+
+Guardado por campo (`CMP-16`), en ese orden (`shared:1188`, `shared:1197`):
+
+1. **Proyectos que puede leer.** Una casilla por proyecto activo. Ayuda fija: «Lee sus tareas, temas,
+   conocimiento e historial. No escribe en ellos».
+   **Un proyecto archivado no tiene casilla** (`shared:1312`, `shared:1313`): una casilla destildada diría «sin
+   autorizar», y uno archivado no se puede autorizar. Su fila va al final de la lista, sin control: el
+   nombre y la palabra **«Archivado»** en `--c-muted` (7.1:1 sobre `--c-surface`, legible aunque atenuada),
+   alineados con los nombres de arriba. Si estaba autorizado cuando se archivó, la fila suma **«· deja de
+   leerse»**. Es texto: no es una parada de Tab ni se anuncia como control. Si se desarchiva, vuelve con su casilla en el estado que tenía (#930).
+2. **Modelo y Esfuerzo:** las filas de los ajustes de un agente (`modelRow`, `effortRow`,
+   `acpSettings.ts:472`), con sus estados de guardado. Ayuda: «Rige desde su próximo mensaje».
+3. **Su sesión:** «Cuenta del modelo: conectada | sin conectar · Conectar cuenta» y «Sesión: en marcha |
+   detenida · Ponelo en marcha», más «Abrir su sesión ›».
+4. La línea de «Pantalla inicial» (§11.2).
+
+**Quitar un proyecto autorizado.** Destildarlo guarda en el acto; **sin diálogo**: volver a autorizarlo es
+un toque y nada se borra (`CMP-14`: no se confirma lo que se deshace en un toque). Debajo del proyecto
+aparece el resultado, en `role="status"`, hasta salir de la página:
+
+> Quitaste Proyecto B. El Manager ya no puede leerlo ni lo usa en sus respuestas. Lo que ya leyó puede
+> seguir en su memoria hasta que la reinicies.
+> **Deshacer** · **Ir a Memoria ›**
+
+- **Qué deja de poder leer** (sus tareas, temas, conocimiento e historial) y **qué pasa con una respuesta
+  que lo está leyendo en ese momento**: lo define la adenda de @architect (#930). En el prototipo es el
+  recuadro punteado «adenda #930»; el texto final reemplaza la segunda oración si hace falta.
+- Si #930 decide que quitar un proyecto **borra** algo (por ejemplo, lo que anotó sobre él), deja de ser
+  reversible y pasa a ser una confirmación `CMP-14` con el verbo «Quitar» y esta misma consecuencia.
+- Las conversaciones viejas que hablan de ese proyecto **quedan como están**: son historial tuyo.
+
+### 11.5 Memoria
+
+Tres bloques en 8B (`shared:1189`, `shared:1198`); Compromisos es 8D:
+
+| Bloque | Qué es (P14, P16) | Cómo se corrige |
+|---|---|---|
+| **Preferencias y datos tuyos** | su memoria nativa, solo lectura (`agentMemoryView.ts:116`) | «Corregir…» abre una conversación con el pedido escrito, sin enviarlo (§6) |
+| **Lo que anotó** | el conocimiento del espacio personal, con la línea de `CMP-24` («vigente · escrita por el Manager · verificada por vos») | como cualquier entrada de conocimiento: verificar, editar, archivar |
+| **Reiniciar la memoria** | borra los dos bloques de arriba; las conversaciones quedan | `.btn.danger`, «Reiniciar memoria…» → confirmación **irreversible** (`CMP-14`, `DEC-2`): escribir «reiniciar». Qué borra exactamente: #930 |
+
+Reiniciar es lo que vuelve verdadera la frase de §11.4: sin esta acción, «hasta que la reinicies» no
+tendría salida. Si el backend no la ofrece en 8B, la frase cambia a «… puede seguir en su memoria; pedile
+que lo olvide» y el bloque no se dibuja.
+
+### 11.6 Estados de 8B
+
+Como §8, con estas precisiones:
+
+| Estado | Qué se ve |
+|---|---|
+| **Sin cuenta conectada** (`shared:1190`, `shared:1199`) | la palabra de hoy, **«esperando login»** (`acpModel.ts:178`, `STA-11`), en la cabeza y en la fila de estado de tu mensaje. Sobre el compositor, un aviso en línea: «El Manager no puede responder hasta que conectes su cuenta. Tu mensaje queda en cola y se responde solo al conectarla» con **«Conectar cuenta · Claude»** (el `loginBox` de `acpSettings.ts:336`, que abre la Terminal de su sesión). No se bloquea escribir. Ámbar porque te espera a vos (`COL-6`) |
+| **Sin proyectos autorizados** (`shared:1191`) | el primer uso, con «Todavía no puede leer ningún proyecto · Elegí cuáles ›» y sugerencias que no piden encargar ni recordar |
+| **Error al leer** (`shared:1192`) | `stateBox("error")`: «No se pudo leer la conversación», «Lo que escribiste no se perdió», «Reintentar». Si ya había algo, queda lo último bueno con «sin actualizar» (`STA-8`) |
+| **Ocupado, detenido, envío fallido, interrumpido** | §8, sin cambios |
+| **Un proyecto autorizado se archiva o se elimina** | el Manager deja de leerlo como si lo hubieras quitado. Archivado: queda en Ajustes como fila «Archivado · deja de leerse», sin casilla (§11.4). Eliminado: sale de la lista. El detalle, en #930 |
+
+### 11.7 Lo que esta adenda le pasa a #932
+
+- Dos etiquetas nuevas del CLI, `[contradicción]` e `[incierto]`, y la regla del PROTOCOL (§3).
+- Direcciones `#/manager…` y la redirección de la del espacio (§11.1).
+- «Pantalla inicial» es una **preferencia del usuario en el backend**: un campo del usuario que el frontend lee al arrancar (con `/auth/status` o la carga inicial) y escribe desde Cuenta; no `localStorage` (§11.2).
+- Reiniciar la memoria: si existe en 8B y qué borra (§11.5, #930).
+- El espacio fuera de cada lista de §11.1 también en el backend (lecturas de proyectos, métricas, búsqueda).
 
 — `@designer` (Shared Terminal)

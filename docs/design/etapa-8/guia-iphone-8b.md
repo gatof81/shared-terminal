@@ -6,6 +6,10 @@ no es Safari ni el teclado real del iPhone. Cómo se acomoda la pantalla cuando 
 al tocar un campo, el gesto para volver y el tamaño real de los botones bajo el dedo solo se ven en el
 teléfono.
 
+**Si tenés 5 minutos:** hacé solo los pasos **4, 5, 6, 7, 14 y 17** (el teclado abierto, la confirmación
+de «Reiniciar memoria completa» y el gesto atrás), en cualquier conversación de prueba. Es lo que solo se
+puede ver en el teléfono. El resto es el recorrido completo.
+
 No hace falta saber nada técnico: en cada paso dice qué hacer y qué tiene que pasar. Si algo no coincide,
 marcá «Falla», sacá una captura y seguí con el paso siguiente.
 
@@ -27,16 +31,23 @@ marcá «Falla», sacá una captura y seguí con el paso siguiente.
 Hacé la recorrida en una pestaña de Safari. Si además usás la app desde un ícono en la pantalla de inicio,
 repetí al final los pasos 4 a 7 desde ahí: el teclado se comporta distinto en los dos casos.
 
-**2. Usá solo datos de prueba.** El equipo te pasa la dirección del Manager de laboratorio o de la versión
-candidata, con proyectos y conversaciones ficticios. No uses la instalación de todos los días ni escribas
+**2. Cómo llega tu iPhone al Manager de laboratorio.** _Lo completa el equipo en la validación (#1090)._
+
+| Dato | Valor |
+|---|---|
+| Dirección | |
+| Cómo entrar | |
+
+**3. Usá solo datos de prueba.** El Manager de laboratorio o de la versión candidata tiene proyectos y
+conversaciones ficticios. No uses la instalación de todos los días ni escribas
 nada real: en esta prueba se crean, renombran, archivan y eliminan conversaciones, se quita un proyecto de
 los autorizados y se reinicia la memoria.
 
-**3. Cómo sacar capturas.** Captura: botón lateral + subir volumen. Grabación de pantalla: desde el Centro
+**4. Cómo sacar capturas.** Captura: botón lateral + subir volumen. Grabación de pantalla: desde el Centro
 de control (si no está el botón, se agrega en Ajustes › Centro de control). Para lo que se mueve (el
 teclado que tapa algo, un salto del scroll), una grabación corta sirve más que una captura.
 
-**4. Tené a mano el teclado de siempre** (el de Apple, en castellano). Si usás otro teclado, anotalo.
+**5. Tené a mano el teclado de siempre** (el de Apple, en castellano). Si usás otro teclado, anotalo.
 
 ## La recorrida
 
@@ -47,7 +58,8 @@ Cada paso tiene una casilla. «OK» si pasa todo lo que dice; «Falla» si algo 
 **Qué hacer:** abrí la app. En la lista de inicio, tocá la fila **Manager** (es la primera).
 
 **Qué tiene que pasar:**
-- La fila muestra la última línea que escribió el Manager y su hora.
+- La fila muestra el estado del Manager en una palabra o dos («detenido», «esperando login», «trabajando
+  aquí»…) y la hora de su última actividad. No muestra el texto del último mensaje.
 - Se abre la pantalla del Manager: arriba ‹, el nombre y una palabra de estado; debajo **Memoria** y
   **Ajustes**; después la lista de conversaciones; y al pie **+ Conversación nueva**, al alcance del pulgar.
 - Nada queda cortado a los costados ni hace falta mover la pantalla de lado.
@@ -61,8 +73,8 @@ Captura:
 **Qué hacer:** deslizá la lista hacia arriba y hacia abajo.
 
 **Qué tiene que pasar:**
-- Cada conversación muestra su nombre y, debajo, la última línea del Manager. La que tiene algo sin ver
-  está en negrita.
+- Cada conversación muestra su nombre y la hora de su última actividad, sin el texto del último mensaje.
+  La que tiene algo sin ver está en negrita.
 - El scroll es suave; al llegar arriba o abajo no rebota toda la página ni se recarga.
 - **+ Conversación nueva** sigue visible al pie y no queda debajo de la barra de inicio del iPhone.
 

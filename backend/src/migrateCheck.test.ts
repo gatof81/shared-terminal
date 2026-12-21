@@ -123,6 +123,12 @@ afterEach(async () => {
 	await fs.rm(dir, { recursive: true, force: true });
 });
 
+// Each test runs whole migrations (v19/v35 → latest) on the CPU, several of
+// them per test: 0.3–1.2 s on an idle CI runner, past the default 5 s on a
+// loaded one (run 50885900869, #1101), and longer with every migration added.
+// A timeout here is worse than a slow test: vitest does not stop the body, which
+// keeps driving db.ts's single connection and fails the next tests with
+// "already exists", "database is closed" or "database is locked".
 describe("db:migrate-check (release gate)", () => {
 	it("PASS on intact v19 data: counts and hashes unchanged, every pending migration recorded, FKs clean", async () => {
 		await writeBackup(fixture());
@@ -130,7 +136,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(19);
-		expect(r.schemaTo).toBe(58);
+		expect(r.schemaTo).toBe(59);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
 			rowsBefore: 2,
@@ -256,13 +262,13 @@ describe("db:migrate-check (release gate)", () => {
 		]);
 	});
 
-	it("PASS from a v20 backup to the latest (v58): data unchanged, the ACP tables new and empty", async () => {
+	it("PASS from a v20 backup to the latest (v59): data unchanged, the ACP tables new and empty", async () => {
 		await writeBackup(fixture(), 20);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(20);
-		expect(r.schemaTo).toBe(58);
+		expect(r.schemaTo).toBe(59);
 		expect(r.newTables).toEqual(
 			expect.arrayContaining([
 				{ name: "acp_agents", rows: 0 },
@@ -283,7 +289,7 @@ describe("db:migrate-check (release gate)", () => {
 					Object.entries(r).filter(([k]) => !retired.has(k)),
 				) as (typeof f.sessions)[number],
 		);
-		await writeBackup(f, 58);
+		await writeBackup(f, 59);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
 		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
@@ -335,7 +341,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(21);
-		expect(r.schemaTo).toBe(58);
+		expect(r.schemaTo).toBe(59);
 		const acp = r.tables.filter((x) => x.name === "acp_agents" || x.name === "agent_messages");
 		expect(
 			acp.map((x) => [x.name, x.rowsBefore, x.rowsAfter, x.hashBefore === x.hashAfter]),
@@ -385,7 +391,7 @@ describe("db:migrate-check (release gate)", () => {
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 58]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 59]);
 		const of = (n: string) => r.tables.find((x) => x.name === n);
 		for (const n of ["tasks", "task_links", "task_events"])
 			expect([
@@ -427,7 +433,7 @@ describe("db:migrate-check (release gate)", () => {
 		await writeBackup(t, 46);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 58]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 59]);
 		const w = r.tables.find((x) => x.name === "external_waits");
 		expect([w?.rowsBefore, w?.rowsAfter, w?.hashBefore === w?.hashAfter]).toEqual([2, 2, true]);
 		expect(r.newTables.map((x) => x.name)).toContain("automation_stop");
@@ -535,7 +541,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.migrateMs).toBeGreaterThanOrEqual(0);
 		const text = formatReport(dir, r);
 		expect(text).toContain("derived OK");
-		expect(text).toMatch(/schema v39 → v58 in \d+ ms/);
+		expect(text).toMatch(/schema v39 → v59 in \d+ ms/);
 		expect(text).not.toContain(SECRET);
 
 		// An index entry for a message that is not there: only the content check sees it.
@@ -581,7 +587,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(g.failures).toEqual(["knowledge_fts: the index does not match knowledge"]);
 	});
 
-	it("v58 (8B #1079, plan P1): a v57 backup with projects, agents and messages migrates with every existing row intact and the new columns at their defaults", async () => {
+	it("v59 (8B #1079, plan P1): a v58 backup with projects, agents and messages migrates with every existing row intact and the new columns at their defaults", async () => {
 		const f = fixture();
 		const { RETIRED_SESSION_COLUMNS } = await import("./db.js");
 		const retired = new Set<string>(RETIRED_SESSION_COLUMNS);
@@ -628,7 +634,7 @@ describe("db:migrate-check (release gate)", () => {
 					},
 				],
 			} as never,
-			57,
+			58,
 		);
 		let after: Record<string, unknown> = {};
 		const { migrateDb, dbQuery } = await import("./db.js");
@@ -645,7 +651,7 @@ describe("db:migrate-check (release gate)", () => {
 			},
 		});
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([57, 58]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([58, 59]);
 		for (const name of ["projects", "acp_agents", "agent_messages", "users"])
 			expect(r.tables.find((t) => t.name === name)).toMatchObject({ ok: true, rowsChanged: null });
 		expect(r.newTables.find((t) => t.name === "manager_projects")).toEqual({
@@ -689,4 +695,4 @@ describe("db:migrate-check (release gate)", () => {
 		const after = await Promise.all(before.map((f) => fs.stat(path.join(dir, f))));
 		expect(after.map((s) => s.mtimeMs)).toEqual(stats.map((s) => s.mtimeMs));
 	});
-});
+}, 30_000);

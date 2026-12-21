@@ -213,8 +213,15 @@ same text in a later execution is a new message, and `--again` sends it once mor
   loop) and `_meta.quota` (`token_count`, and `model_usage[]` per model, which also counts subagents and
   compaction, so it may add up to more). Stored in `usage_json` as one entry per prompt, known counters
   only (`acp/usage.ts`); a counter not sent is absent, a run with no answer (interrupted, released) is
-  NULL. Each entry also has `effort` (#984): the level the adapter reported as current when the turn ran
-  (`"default"` when none is pinned), null when the model offers none; absent from entries of before. Never stored: the money cost and the subscription limits the adapter also reports
+  NULL. Each entry also has `effort` (#984): the level the adapter reported as current when the turn ran,
+  null when the model offers none; absent from entries of before. `"default"` means no level was pinned,
+  so the CLI's own default for that model ran — which level that was the adapter does not say.
+  **Known limit (#988):** what the agent does after a background task's notification within the
+  message (an autonomous cycle Claude Code starts on its own) is in no figure, and cannot be: claude-agent-acp
+  (0.108.0, ACP v1) leaves autonomous results out of the prompt's `usage` and `model_usage` on purpose,
+  and reports them only in a `usage_update` notification with the context occupancy (`used`, `size`) and
+  the SDK's money cost — no token counter. Such a message's tokens are those of its first stretch only
+  (7A·1 measured 9 of 9 under-counted turns with a notification). Never stored: the money cost and the subscription limits the adapter also reports
   (`usage_update.cost`, `_claude/rateLimit`), nor the context-window occupancy. The Métricas view (`#/metrics`) reads it through `GET /api/acp/metrics` (below).
 - **Metrics (#148, v41).** `GET /api/acp/metrics?window=24h|7d|30d[&project=<pid>][&tz=<min>]` (owner
   only; 30/min) reads, per agent, the messages that finished in the window, cancelled ones excluded from
@@ -268,7 +275,9 @@ Answers:
 
 A cancelled message is terminal and quiet. A reader tells it by `cancelled_at`, never by `failed` alone.
 It is not requeued (that takes `uncertain`), is in no inbox, unread count or board `activity`, and a
-retry of its send (`client_id`) answers with the cancelled row. It gives no budget back. A `running`
+retry of its send (`client_id`) answers with the cancelled row. One with `attempts = 0` gives back the
+task's and the goal's budget its INSERT spent, in the cancel's own statement (v58 trigger); one with an
+attempt keeps it, and the round budget (`ACP_MAX_CHAIN`) still counts it. A `running`
 message is never cancelled. `attempts > 0` on one means an earlier attempt of it was interrupted and
 requeued, or given back before its prompt left, so "it never ran" may not be said of it (the notice says
 «pudo haberse ejecutado antes»). A changed text
@@ -847,7 +856,7 @@ is read with it (`state`, below) and never written over it.
 
 | Route | |
 | --- | --- |
-| `POST /api/acp/tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?, priority?}` (an agent in no project: 409 `no-project` here and on every task route) | a child of `parentId` (whoever controls it, or the person; `type` default `task`, `bug` under a task; 409 `hierarchy` / `parent-done`) or a root in the caller's project (default `task`; a goal is an `epic`). The person adds `projectId`, `originMessageId?`, `coordinator?` |
+| `POST /api/acp/tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?, priority?}` (an agent in no project: 409 `no-project` here and on every task route) | a child of `parentId` (whoever controls it, the person, or its reviewer a `bug` — below; `type` default `task`, `bug` under a task; 409 `hierarchy` / `parent-done`) or a root in the caller's project (default `task`; a goal is an `epic`). The person adds `projectId`, `originMessageId?`, `coordinator?` |
 | `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`; the trees of archived epics left out) — ≤ 200 tasks a page, no cap per project —, with links, and `ancestors`: the elements above the page's that the page does not carry, so a tree has no false orphan; an agent: its project. `&archived=1[&archivedBefore=]`: the archived epics instead (`archived`, `nextArchived`) |
 | `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens` (as Métricas sums them; an interrupted run — still `uncertain`, or each requeued attempt — counts in `missing`), the last 200 events |
 | `GET /api/acp/tasks/:id/tree` | the element and its descendants, shallowest first (≤ 500, `truncated`), each with its derived state; `ancestors`; the subtree's `tokens` |
@@ -886,6 +895,10 @@ An agent writes (any route but `GET`) only with the credential of a session whos
   `dep`/`duplicates` links (`relates` too, like its assignee);
 - the root's own coordinator only: hand the root over (`coordinator`; to nobody only the person);
 - the **assignee**: `status` among todo/doing/review, `blockedReason` (set / `null`), `work`/`pr`/`external`/`relates` links;
+- the element's **reviewer** (#1097): create a `bug` under it, and nothing else of its subtree (`type`
+  defaults to `bug` there; another type is 403 `not-coordinator`). The bug goes by default to the
+  element's assignee, with the reviewer as its reviewer; `assignee`/`reviewer` in the body override
+  that. Checked in the INSERT like control;
 - `done`, and reopening a done task: an agent that is **not the assignee** (neither the current one,
   the one the same write sets, nor any it had before — its history says) and is the task's `reviewer` or controls it; the assignee
   never (403 `self-approval`). A status grants nothing else (no deploy, no merge).
