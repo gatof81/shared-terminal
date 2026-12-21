@@ -123,6 +123,12 @@ afterEach(async () => {
 	await fs.rm(dir, { recursive: true, force: true });
 });
 
+// Each test runs whole migrations (v19/v35 → latest) on the CPU, several of
+// them per test: 0.3–1.2 s on an idle CI runner, past the default 5 s on a
+// loaded one (run 50885900869, #1101), and longer with every migration added.
+// A timeout here is worse than a slow test: vitest does not stop the body, which
+// keeps driving db.ts's single connection and fails the next tests with
+// "already exists", "database is closed" or "database is locked".
 describe("db:migrate-check (release gate)", () => {
 	it("PASS on intact v19 data: counts and hashes unchanged, every pending migration recorded, FKs clean", async () => {
 		await writeBackup(fixture());
@@ -610,4 +616,4 @@ describe("db:migrate-check (release gate)", () => {
 		const after = await Promise.all(before.map((f) => fs.stat(path.join(dir, f))));
 		expect(after.map((s) => s.mtimeMs)).toEqual(stats.map((s) => s.mtimeMs));
 	});
-});
+}, 30_000);
