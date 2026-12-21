@@ -12,6 +12,7 @@
 !backend/package-lock.json
 !backend/tsconfig.json
 !backend/src/
+!acp-runtime/authWait.mjs
 !acp-runtime/header.mjs
 !acp-runtime/prune.mjs
 !acp-runtime/runner.mjs

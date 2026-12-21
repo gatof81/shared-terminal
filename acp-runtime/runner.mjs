@@ -46,6 +46,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { AUTH_NOTE, authReleases, authRetryMs } from "./authWait.mjs";
 import { marker as headerOf } from "./header.mjs";
 import { pruneOld } from "./prune.mjs";
 
@@ -84,7 +85,6 @@ const AUTH_REQUIRED = -32000; // ACP RequestError.authRequired()
 // because the Claude process behind it died while idle ("Claude Agent process
 // died", which evicts the session). The turn never ran.
 const SESSION_NOT_FOUND = -32002;
-const AUTH_RETRY_MS = 60_000; // without new credentials, the adapter is restarted anyway after this
 const API_TIMEOUT_MS = 30_000;
 const CONTRACT = 2; // of the claim: the backend gives messages to a runner that names its own (routes/acp.ts)
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
@@ -93,7 +93,7 @@ const SELF = new URL(import.meta.url).pathname;
 // What the runner loads at start: itself and its local modules (header.mjs, prune.mjs).
 // A release that changes only one of them must restart it too, or the old
 // code keeps running with no sign of it (#519).
-const LOADED = [SELF, new URL("./header.mjs", import.meta.url).pathname, new URL("./prune.mjs", import.meta.url).pathname];
+const LOADED = [SELF, new URL("./authWait.mjs", import.meta.url).pathname, new URL("./header.mjs", import.meta.url).pathname, new URL("./prune.mjs", import.meta.url).pathname];
 const selfMtime = () =>
 	Math.max(
 		...LOADED.map((f) => {
@@ -1088,7 +1088,14 @@ async function run(sessionId, msg) {
 				current = null;
 				if (auth) {
 					emit({ kind: "auth", state: "required" });
-					authWaitUntil = Date.now() + AUTH_RETRY_MS;
+					// Growing with this message's releases for want of a login, this one included (authWait.mjs).
+					let releases = 1;
+					try {
+						releases = authReleases(readFileSync(logFile(msg.id), "utf8"));
+					} catch {}
+					const wait = authRetryMs(releases);
+					authWaitUntil = Date.now() + wait;
+					log(`message #${msg.id}: not authenticated (${releases}); next check in ${Math.round(wait / 60_000)} min, or at once on new credentials`);
 					authCredentials = credentialsMtime();
 				}
 				await releaseMessage(msg, note);
@@ -1163,7 +1170,7 @@ async function run(sessionId, msg) {
 				// nothing — the message goes back to pending, not to `uncertain`, and
 				// the runner waits for a login (the session's ~/.claude, shared with
 				// the terminal's `claude`) before claiming again.
-				if (err.data?.code === AUTH_REQUIRED) return current.release("agent not authenticated: log in with `claude` in this session's terminal");
+				if (err.data?.code === AUTH_REQUIRED) return current.release(AUTH_NOTE);
 				// The adapter no longer has the session: refused before the turn was
 				// queued, so nothing ran. Forget it (the next claim reopens it with
 				// session/resume) and put the message back. Once per message: refused
@@ -1353,7 +1360,7 @@ async function main() {
 		// started without credentials) is replaced: the restart loop relaunches
 		// this runner in 3 s with the same ACP session. At once when the
 		// session's credentials change (a login from the Terminal or from
-		// "Conectar cuenta"), else after AUTH_RETRY_MS.
+		// "Conectar cuenta"), else after a wait that grows (authWait.mjs).
 		if (authCredentials !== null && !current) {
 			if (credentialsMtime() !== authCredentials || Date.now() >= authWaitUntil) {
 				log(credentialsMtime() !== authCredentials ? "credentials changed: restarting the adapter" : "still not authenticated: restarting the adapter to check again");

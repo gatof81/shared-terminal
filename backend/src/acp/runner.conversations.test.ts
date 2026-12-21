@@ -909,7 +909,7 @@ describe("runner: one of another build never runs a message", () => {
 		mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "runner.mjs");
 		// What the runner imports goes beside it, as the package installs it.
-		for (const f of ["header.mjs", "prune.mjs"])
+		for (const f of ["authWait.mjs", "header.mjs", "prune.mjs"])
 			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
 		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
 		// The claim of before: no contract.

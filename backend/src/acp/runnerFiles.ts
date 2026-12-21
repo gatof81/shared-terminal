@@ -9,9 +9,10 @@
  * runner at deploy (#519). `runnerFiles.test.ts` ties the two.
  *
  * In this order: a runner restarts when runner.mjs changes, and on restart it
- * imports header.mjs and prune.mjs — which must already be the new ones.
+ * imports authWait.mjs, header.mjs and prune.mjs — which must already be the new ones.
  */
 export const RUNNER_FILES = [
+	"authWait.mjs",
 	"header.mjs",
 	"prune.mjs",
 	"runner.mjs",
