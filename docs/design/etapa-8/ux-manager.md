@@ -72,7 +72,7 @@ encabezado (`NAV-5`, `acpInbox.ts:207`). Capturas del mock del e2e, mismo tamañ
 |---|---|---|
 | Sidebar (escritorio) | Resumen · Proyectos · Agentes sin proyecto · Sesiones | **Manager** · Resumen · Proyectos · Agentes sin proyecto · Sesiones |
 | `#/` en escritorio | Resumen | **Resumen, salvo que la persona elija «Manager»** en Cuenta › «Pantalla inicial» (§11.2). Con «Manager», abre su última conversación |
-| Inicio del teléfono | lista; Resumen primera fila | lista; **Manager primera fila**, con la última línea que escribió y su hora. Con «Manager» elegido, abre su lista de conversaciones y ‹ vuelve a la lista |
+| Inicio del teléfono | lista; Resumen primera fila | lista; **Manager primera fila**, con su estado (las palabras de §11.6) y la hora de su última actividad. Con «Manager» elegido, abre su lista de conversaciones y ‹ vuelve a la lista |
 | El Manager en la dirección | — | `#/manager`, `#/manager/c/<cid>[/m/<id>]`, `#/manager/memory`, `#/manager/settings`. El espacio personal **no** tiene dirección de proyecto (§11.1) |
 | Dentro de un proyecto | el rail reemplaza la sidebar | igual. ‹ vuelve a la entrada desde la que se entró (`NAV-6`) |
 | Pendientes | diálogo + píldora | **igual**: es la única lista de lo que te espera |
@@ -355,7 +355,7 @@ Dónde se listan o eligen proyectos hoy **[C]** y qué muestra cada lugar con el
 | Lugar | Dónde | Con el espacio personal |
 |---|---|---|
 | Sidebar y lista de inicio del teléfono, «Proyectos» y su contador | `sessionCore.ts:734` | no aparece ni cuenta. El Manager tiene su fila arriba |
-| «Seguir en…» del inicio del teléfono | `recentsView.ts:1` | no aparece: la fila «Manager» ya muestra su última línea |
+| «Seguir en…» del inicio del teléfono | `recentsView.ts:1` | no aparece: la fila «Manager» ya está primera, con su estado y su hora |
 | Resumen: tarjetas por proyecto y «Agentes sin proyecto» | `overviewView.ts:537`, `:631` | ni tarjeta ni el Manager entre los agentes sueltos |
 | Selector de proyecto del rail («Proyecto A ⌄») | `projectRail.ts:1348` | no aparece. La página del Manager no tiene ese selector |
 | Búsqueda global, filtro «Proyecto:» | `searchDialog.ts:138` | no es una opción. Con «Todos», sus conversaciones salen en Temas y Mensajes con el lugar «Manager» (§2); con un proyecto elegido, no salen |
@@ -398,8 +398,18 @@ La persona pidió «pantalla inicial configurable por usuario» y no dijo más; 
 ### 11.3 Fila, lista de conversaciones e hilo
 
 Como §1 y §2, con lo de 8B (`shared:1186`, `shared:1194`):
-- **Lista:** sin «Resúmenes». La sublínea de cada conversación es la última línea del Manager (no «Encargado
-  a…», que es 8C). Negrita si hay algo sin ver.
+- **Lista:** sin «Resúmenes». Cada conversación muestra su nombre, en negrita si hay algo sin ver, y la hora
+  de su última actividad; **sin vista previa del texto** (ni la última línea del Manager ni «Encargado a…»,
+  que es 8C).
+- **Fila «Manager» del inicio del teléfono:** su estado con las palabras de §11.6 («disponible», «detenido»,
+  «esperando login», «trabajando aquí»…) y la hora de su última actividad; tampoco muestra texto. En la
+  sidebar de escritorio la fila sigue en una línea: nombre, señales de §1 y hora.
+- **Por qué sin texto en 8B** (decisión de `@architect`, #10128): la lista que da el backend no trae texto
+  (contrato §9.3 de la adenda de ajustes a la especificación), y agregarlo costaría un campo y una consulta
+  en una lectura que corre en cada cambio. **Mejora posible después del piloto**, si la persona la echa de
+  menos.
+- Filas en el prototipo (`#d-8b-thread`, `#p-8b-list`, `#p-8b-start`): `shared:1331` (escritorio), `shared:1332`
+  y `shared:1333` (teléfono).
 - **Hilo:** tu mensaje y la respuesta con las marcas de §3; al pie, «Procedencia y fuentes ▾».
 - **Compositor:** «Escribile al Manager…», adjuntos y plantillas globales; sin «Para:».
 
