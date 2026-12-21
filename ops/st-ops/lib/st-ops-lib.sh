@@ -573,7 +573,10 @@ for line in lines[:-1]:
         seen.setdefault(i, []).append(state)
         if state == "FAIL":
             fails.append((i, line))
-    elif re.match(rb"[ \t]*FAIL", line):
+        elif b"FAIL" in line:
+            no(i + ": FAIL dentro de una línea ok", line)
+    # FAIL anywhere, not only at the start: 05 also reports failures as "  WS: FAIL" or "12:00 FAIL: …" (#1184).
+    elif b"FAIL" in line:
         no("sin identificador", line)
 if not fails:
     no("sin líneas FAIL[<id>]: no se sabe qué falló")
