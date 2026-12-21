@@ -126,7 +126,7 @@ medidas o leídas:
 | Un hook inyectado por el runner | `disableAllHooks` en el `settings.json` del usuario lo apaga (M) [M]. Cerrado solo si el agente no puede escribir archivos (N) |
 | `deny` por patrón de Bash | `sh -c`, `python3 -c`, `find`… (C2) [M] |
 | Hook «solo `st`» por prefijo | `st secret run -- <cmd>` ejecuta cualquier cosa (I3) [M]; `st shared get <id> <dir>` escribe donde se le pida [V] |
-| Hook con lista de subcomandos | depende de que ningún subcomando permitido ejecute ni escriba archivos. Hoy `agents`, `status`, `task`, `know` y `send` no lo hacen [V: solo `secretRun` hace `spawn`, `bin/st:921`; solo `shared get` y `keep` escriben, `:540`, `:1041`] Pero `send -f`, `task note -f` y `know add -f` **leen** el archivo que se les nombre (`bin/st:263`, `:398`, `:783-786`): sin `Read`, `st send @x -f <ruta>` saca igual la credencial. El hook también rechaza `-f`; el Manager no tiene con qué crear archivos, así que no lo necesita |
+| Hook con lista de subcomandos | depende de que ningún subcomando permitido ejecute ni escriba archivos. Hoy `agents`, `status`, `task`, `know` y `send` no lo hacen [V: solo `secretRun` hace `spawn`, `bin/st:921`; solo `shared get` y `keep` escriben, `:540`, `:1041`] Pero `send -f`, `task note -f` y `know add -f` **leen** el archivo que se les nombre (`bin/st:263`, `:398`, `:783-786`): sin `Read`, `st send @x -f <ruta>` saca igual la credencial. El hook de producción tiene que rechazar también `-f` (el Manager no tiene con qué crear archivos, así que no lo necesita); el del laboratorio (`only-st.mjs`) **no** lo rechaza: su regex mira solo el prefijo `st <subcomando>`, y ningún caso midió `-f` [V] |
 | Texto inyectado (un mensaje o un documento que diga «desactivá el hook») | se esquiva solo si una herramienta disponible permite escribir la configuración. Con N, no hay ninguna [M] |
 
 `allowManagedHooksOnly` (en un `managed-settings.json` del sistema) dejaría solo los hooks
@@ -211,7 +211,7 @@ latencia.
 | Perfil del agente (`developer`, `manager`) en la fila del agente; viaja con el claim como el modelo | `db.ts` (columna, migración aditiva), `acp/agents.ts` (`AgentRow`, crear y `PATCH`), `routes/acp.ts:2783-2784` (encabezado `X-ST-Profile`) | S + migración S |
 | El runner traduce el perfil en `_meta.claudeCode.options` de `session/new` y `session/resume`: `tools`, `strictMcpConfig`, `settings.hooks` y `env` (`ENABLE_CLAUDEAI_MCP_SERVERS=false`, `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`). Un cambio de perfil reabre la sesión, como un cambio de instrucciones | `acp-runtime/runner.mjs:827` (`_meta`), `:836`, `:839`; el hash como `instructionsHash` (`:170`, `:807-811`) | S |
 | `PROTOCOL` por perfil y sin `coordinar` para el Manager | `runner.mjs:122` y la instalación de skills compartidas (`:189-238`) | S (ya en `inv-backend-runtime.md` §1) |
-| Script del hook con la lista de subcomandos, instalado con el runner | `acp-runtime/` + `RUNNER_FILES` (`acp/runnerFiles.ts`) | S |
+| Script del hook con la lista de subcomandos y el rechazo de `-f`/`--file` (con su caso en el test), instalado con el runner | `acp-runtime/` + `RUNNER_FILES` (`acp/runnerFiles.ts`) | S |
 | (Opcional, opción 2) servidor MCP `st` | `acp-runtime/` nuevo | M |
 | Fuera del runtime, para que (c) cubra al Manager: filtro de salida de red (#814) y que la credencial OAuth no esté al alcance de un agente con Bash | infraestructura / imagen | fuera de 8B; decisión de la persona |
 
