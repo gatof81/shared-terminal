@@ -36,7 +36,7 @@ describe("computeStats", () => {
 			memory_stats: {
 				usage: 800 * 1024 * 1024,
 				limit: 2 * 1024 * 1024 * 1024,
-				stats: { cache: 100 * 1024 * 1024 },
+				stats: { inactive_file: 100 * 1024 * 1024 },
 			},
 			...overrides,
 		};
@@ -117,23 +117,38 @@ describe("computeStats", () => {
 		expect(got.cpuPercent).toBeCloseTo(10, 6);
 	});
 
-	it("subtracts memory_stats.stats.cache to match `docker stats`", () => {
+	it("subtracts inactive_file (cgroup v2) to match `docker stats`", () => {
 		const got = computeStats(sample());
-		// 800 MiB - 100 MiB cache = 700 MiB
+		// 800 MiB - 100 MiB inactive file cache = 700 MiB
 		expect(got.memBytes).toBe(700 * 1024 * 1024);
 		expect(got.memLimitBytes).toBe(2 * 1024 * 1024 * 1024);
 		// 700 / 2048 ≈ 34.18%
 		expect(got.memPercent).toBeCloseTo(34.18, 1);
 	});
 
-	it("clamps mem to 0 if a quirky kernel reports cache > usage", () => {
+	it("subtracts total_inactive_file on cgroup v1", () => {
+		const got = computeStats(
+			sample({ memory_stats: { usage: 1000, limit: 4000, stats: { total_inactive_file: 300 } } }),
+		);
+		expect(got.memBytes).toBe(700);
+	});
+
+	it("ignores `cache`: cgroup v2 hosts do not report it, and it is not what docker stats subtracts", () => {
+		const v1CacheOnly = { cache: 600 };
+		const got = computeStats(
+			sample({ memory_stats: { usage: 1000, limit: 4000, stats: v1CacheOnly } }),
+		);
+		expect(got.memBytes).toBe(1000);
+	});
+
+	it("shows the raw usage if a quirky sample reports inactive_file >= usage", () => {
 		const got = computeStats(
 			sample({
-				memory_stats: { usage: 50, limit: 1000, stats: { cache: 100 } },
+				memory_stats: { usage: 50, limit: 1000, stats: { inactive_file: 100 } },
 			}),
 		);
-		expect(got.memBytes).toBe(0);
-		expect(got.memPercent).toBe(0);
+		expect(got.memBytes).toBe(50);
+		expect(got.memPercent).toBeCloseTo(5, 6);
 	});
 
 	it("returns 0% mem when limit is missing", () => {
