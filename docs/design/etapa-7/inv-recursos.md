@@ -278,7 +278,7 @@ sobre eso.
 | M2 | Topes sobreasignados contra la RAM del host | Suma de topes de memoria > 1× la RAM y algún grupo con pico ≥ 90 % de su tope | Suma ≤ 1× | 4 |
 | M3 | Hubo OOM | `oom_kill` > 0 en algún contenedor u OOM del kernel desde el 12-01 > 0. Mío: 0 [V] | 0 en todos | 4, 5b |
 | C1 | Contención de CPU | Algún grupo con > 5 % de períodos con throttling o `cpu.pressure` avg300 > 10, o carga del host > núcleos. Antecedente: CPU ociosa 91–99 % por día [P: CU1-BROWSER-1] | Todo por debajo | 5, 5b |
-| S1 | Slots: cuánto se usan de verdad | Tiempo con k ≥ 2 corridas simultáneas contra el tope de cada agente (consulta para la parte de base, tarea #857) | — | base |
+| S1 | Slots: cuánto se usan de verdad | Por ventana y agente de este proyecto: horas con ≥ 1 corrida, con ≥ 2 y el pico (Parte S de `e7datos.mjs`, tarea #857). Sin comparar con `max_concurrency`: solo existe su valor actual, sin historia | — | base (Parte S) |
 
 ### 8.5 Series de crecimiento
 

@@ -86,8 +86,10 @@ host) y el costo real, calcular el tamaño de cada contenedor y volumen, ya lo p
 imprime los nombres de las imágenes, contenedores y volúmenes de otros proyectos: el paso 3 lee esa misma respuesta
 (`/system/df`) y la agrega.
 
-**Utilización de slots:** sale de la base y la pide la parte de base (tarea #857), sobre la misma copia: tiempo con
-k corridas simultáneas por agente contra su `max_concurrency`.
+**Utilización de slots:** no la mide esta parte. Sale de la Parte S de la parte de base (tarea #857), sobre la misma
+copia: por ventana y por agente de este proyecto, horas con al menos una corrida, con dos o más, y el pico. No se
+compara con `max_concurrency`: la base guarda solo su valor actual, sin historia, así que no sirve de tope para un
+período.
 
 Probado fuera del host: `bash -n`; el `awk` del paso 2 contra un árbol real y contra rutas de ejemplo (nombres de
 sistema, de producto y ajenos, hardlinks, backups por nombre); el bloque de Python de los pasos 3–5 contra un Docker y
