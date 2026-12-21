@@ -102,4 +102,9 @@ jobs:
 
       - name: Isolated browser smoke test (#576, real Docker)
         working-directory: backend
-        run: npx tsx src/browser/browser.smoke.ts
+        run: |
+          # What decides whether Chromium's sandbox can start on this runner
+          # (the host's values are in #1240): recorded next to the result.
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone || true
+          docker info --format '{{.SecurityOptions}}'
+          npx tsx src/browser/browser.smoke.ts
