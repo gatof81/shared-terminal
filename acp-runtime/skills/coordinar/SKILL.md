@@ -1,6 +1,6 @@
 ---
 name: coordinar
-description: Cómo coordinar un pedido de la persona en Shared Terminal — decidir si se hace directo, como objetivo con tareas o como plan con aprobación del alcance; crear tareas solo si aportan, con el tipo que corresponde (épica, historia, tarea, bug); delegar con st send --task y trabajos, o una historia entera a su responsable; dependencias; revisión/QA con bugs y cierre. Usala cuando un pedido involucra a otros agentes, varios pasos o un riesgo que conviene acordar antes.
+description: Usala cuando un pedido de la persona involucra a otros agentes, varios pasos o un riesgo que conviene acordar antes. Cómo coordinarlo en Shared Terminal — si va directo, como objetivo con tareas o como plan con aprobación del alcance; tareas con su tipo (épica, historia, tarea, bug); delegar con st send --task y trabajos, o una historia entera a su responsable; dependencias; revisión/QA con bugs y cierre.
 ---
 
 # Coordinar un pedido

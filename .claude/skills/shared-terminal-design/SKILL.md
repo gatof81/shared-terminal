@@ -1,6 +1,6 @@
 ---
 name: shared-terminal-design
-description: Cómo aplicar el sistema de diseño de Shared Terminal (DESIGN.md) al crear, cambiar, revisar o validar cualquier UI del frontend — CSS, componentes, textos, estados, responsive, móvil, accesibilidad o motion. Usala antes de tocar frontend/src/styles, components/, ui.ts o cualquier vista, y antes de dar por terminado un cambio visual.
+description: Usala antes de crear, cambiar, revisar o validar cualquier UI del frontend (frontend/src/styles, components/, ui.ts o una vista) y antes de dar por terminado un cambio visual. Cómo aplicar el sistema de diseño de Shared Terminal (DESIGN.md): CSS, componentes, textos, estados, responsive, móvil, accesibilidad y motion.
 ---
 
 # Shared Terminal — aplicar el sistema de diseño
