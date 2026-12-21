@@ -650,8 +650,10 @@ messages ended `done` with a result and `finished_at > read_at`.
 
 ```json
 { "count": 3,
-  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1, "automation": 0},
+  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1, "budgets": 1, "automation": 0},
   "tasksAwaiting": [{"projectId": "…", "count": 1}],
+  "budgets": [{"taskId": 30, "projectId": "…", "title": "…", "scope": "goal", "state": "exhausted",
+               "used": 150, "limit": 150}],
   "action": { "questions": [question rows + conversation_id, project_id],
               "interrupted": [uncertain message rows without reviewed_at] },
   "results": [the person's messages done with a result, unseen, in live conversations of live projects],
@@ -660,9 +662,13 @@ messages ended `done` with a result and `finished_at > read_at`.
 ```
 
 `count` = questions + interrupted + tasks awaiting the person + `totals.automation` (held results and
-unreadable projects of §4h) — the badge, from the real `totals`.
+unreadable projects of §4h), the server's (push). The app's badge does not use it: it counts
+decisions itself (`frontend/src/waitsModel.ts`, ux-e7-especificacion §3) — an interruption whose
+report is finished and a held result are only to see, a spent budget is a decision.
 `tasksAwaiting`: per live project, its tasks in review with no reviewer (only the person can approve
-them). `results` is informative. Every project, and the Archive too (an interruption there is no less
+them). `budgets`: every spent cap of an open task of a live project, one row per cap — a root's
+(`goal`, `budget_limit`) and a task's own (`task`, `requests_limit`), a NULL limit being the configured
+default; not in `count`. `state` is `exhausted` (`warn` arrives with I-14). `results` is informative. Every project, and the Archive too (an interruption there is no less
 one: `conversation_id` null). Each list is a page of up to 200; `totals` are the real sizes.
 
 ### Batches (#893)

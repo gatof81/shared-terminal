@@ -7480,6 +7480,94 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		expect((await call(owner, "POST", "/conversations/read", {})).body.done).not.toContain(old);
 	});
 
+	it("the inbox lists every spent budget of an open task of a live project, one row per cap (I-15)", async () => {
+		const ins = db.prepare(
+			`INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, done_at, budget_used,
+				budget_limit, requests_used, requests_limit, created_by, updated_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', 'owner')`,
+		);
+		const id = (r: { lastInsertRowid: number | bigint }) => Number(r.lastInsertRowid);
+		// A root spent on both caps, the configured default limits (NULL) for its own.
+		const root = id(
+			ins.run(OWNER, PB, null, "epic", "Raíz agotada", "doing", null, 150, null, 40, null),
+		);
+		const child = id(
+			ins.run(OWNER, PB, root, "task", "Hija agotada", "todo", null, 0, null, 12, 12),
+		);
+		const fine = id(
+			ins.run(OWNER, PB, root, "task", "Hija con margen", "todo", null, 0, null, 3, 12),
+		);
+		const done = id(
+			ins.run(
+				OWNER,
+				PB,
+				root,
+				"task",
+				"Hecha",
+				"done",
+				"2026-01-01T00:00:00.000Z",
+				0,
+				null,
+				12,
+				12,
+			),
+		);
+		const rows = async () =>
+			((await call(owner, "GET", "/inbox")).body.budgets as Array<{ taskId: number }>).filter((b) =>
+				[root, child, fine, done].includes(b.taskId),
+			);
+		expect(await rows()).toEqual([
+			{
+				taskId: root,
+				projectId: PB,
+				title: "Raíz agotada",
+				scope: "goal",
+				state: "exhausted",
+				used: 150,
+				limit: 150,
+			},
+			{
+				taskId: root,
+				projectId: PB,
+				title: "Raíz agotada",
+				scope: "task",
+				state: "exhausted",
+				used: 40,
+				limit: 40,
+			},
+			{
+				taskId: child,
+				projectId: PB,
+				title: "Hija agotada",
+				scope: "task",
+				state: "exhausted",
+				used: 12,
+				limit: 12,
+			},
+		]);
+		const box = (await call(owner, "GET", "/inbox")).body;
+		expect(box.totals.budgets).toBe(box.budgets.length);
+		// Not in the server's count (push): the app counts decisions itself.
+		expect(box.count).toBe(
+			box.totals.questions +
+				box.totals.interrupted +
+				box.totals.tasksAwaiting +
+				(box.totals.automation ?? 0),
+		);
+		// A raised limit takes it out; an archived project's tasks wait for no one.
+		db.prepare("UPDATE tasks SET budget_limit = 250 WHERE id = ?").run(root);
+		expect((await rows()).map((b) => [b.taskId, (b as { scope?: string }).scope])).toEqual([
+			[root, "task"],
+			[child, "task"],
+		]);
+		db.prepare(
+			"UPDATE projects SET archived_at = '2026-01-01T00:00:00.000Z' WHERE project_id = ?",
+		).run(PB);
+		expect(await rows()).toEqual([]);
+		db.prepare("UPDATE projects SET archived_at = NULL WHERE project_id = ?").run(PB);
+		db.prepare("DELETE FROM tasks WHERE id IN (?, ?, ?, ?)").run(done, fine, child, root);
+	});
+
 	it("the inbox: real totals past the page of 200, and the tasks awaiting the person per project", async () => {
 		const many = Array.from({ length: 205 }, () => msg(t[4], "uncertain"));
 		db.prepare(

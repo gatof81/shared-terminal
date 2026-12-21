@@ -277,6 +277,17 @@ function refusalOf(s: Skipped | undefined): ConversationError {
 	});
 }
 
+/** A spent budget in the inbox (`warn` arrives with #964). */
+export interface InboxBudget {
+	taskId: number;
+	projectId: string;
+	title: string;
+	scope: "goal" | "task";
+	state: "exhausted" | "warn";
+	used: number;
+	limit: number;
+}
+
 export class AcpConversations {
 	constructor(private readonly acp: AcpAgents) {}
 
@@ -681,9 +692,14 @@ export class AcpConversations {
 	 * is a page of `INBOX_MAX`; `totals` are the real sizes. `tasksAwaiting`:
 	 * per live project, the tasks in review with no reviewer — only the person
 	 * can approve them. `count` (the badge) = questions + interruptions + those.
+	 * `budgets`: every spent budget of an open task of a live project, one row
+	 * per spent cap — a root's (`goal`) and a task's own (`task`), so a root can
+	 * have two. Only the person raises one; not in `count`, which stays the
+	 * server's (push) — the app counts decisions itself (ux-e7-especificacion §3.3).
 	 */
 	async inbox(ownerUserId: string) {
-		const [questions, interrupted, results, totals, awaiting] = await Promise.all([
+		const cfg = this.acp.config;
+		const [questions, interrupted, results, totals, awaiting, spent] = await Promise.all([
 			dbQuery<QuestionRow & { conversation_id: string | null; project_id: string | null }>(
 				`SELECT q.*, m.conversation_id AS conversation_id, m.project_id AS project_id
 				 FROM agent_questions q LEFT JOIN agent_messages m ON m.id = q.message_id AND m.owner_user_id = q.owner_user_id
@@ -724,6 +740,27 @@ export class AcpConversations {
 				 GROUP BY t.project_id ORDER BY t.project_id`,
 				[ownerUserId],
 			),
+			// The same open-tasks index; a NULL limit is the configured default.
+			dbQuery<{
+				id: number;
+				project_id: string;
+				title: string;
+				parent_id: number | null;
+				requests_used: number;
+				requests_limit: number | null;
+				budget_used: number;
+				budget_limit: number | null;
+			}>(
+				`SELECT t.id, t.project_id, t.title, t.parent_id, t.requests_used, t.requests_limit,
+					t.budget_used, t.budget_limit FROM tasks t
+				 WHERE t.owner_user_id = ?1 AND t.status != 'done'
+				 AND ((t.parent_id IS NULL AND t.budget_used >= COALESCE(t.budget_limit, ?2))
+					OR t.requests_used >= COALESCE(t.requests_limit, ?3))
+				 AND EXISTS (SELECT 1 FROM projects p WHERE p.project_id = t.project_id
+					AND p.owner_user_id = t.owner_user_id AND p.archived_at IS NULL)
+				 ORDER BY t.project_id, t.id`,
+				[ownerUserId, cfg.goalBudget, cfg.taskBudget],
+			),
 		]);
 		const ids = interrupted.results.map((m) => m.id);
 		const reports = ids.length
@@ -740,16 +777,40 @@ export class AcpConversations {
 			projectId: x.project_id,
 			count: Number(x.n),
 		}));
+		const budgets: InboxBudget[] = [];
+		for (const x of spent.results) {
+			const base = { taskId: x.id, projectId: x.project_id, title: x.title };
+			const goalLimit = x.budget_limit ?? cfg.goalBudget;
+			const taskLimit = x.requests_limit ?? cfg.taskBudget;
+			if (x.parent_id === null && x.budget_used >= goalLimit)
+				budgets.push({
+					...base,
+					scope: "goal",
+					state: "exhausted",
+					used: x.budget_used,
+					limit: goalLimit,
+				});
+			if (x.requests_used >= taskLimit)
+				budgets.push({
+					...base,
+					scope: "task",
+					state: "exhausted",
+					used: x.requests_used,
+					limit: taskLimit,
+				});
+		}
 		const total = {
 			questions: Number(t?.questions ?? 0),
 			interrupted: Number(t?.interrupted ?? 0),
 			results: Number(t?.results ?? 0),
 			tasksAwaiting: tasksAwaiting.reduce((n, x) => n + x.count, 0),
+			budgets: budgets.length,
 		};
 		return {
 			count: total.questions + total.interrupted + total.tasksAwaiting,
 			totals: total,
 			tasksAwaiting,
+			budgets,
 			action: { questions: questions.results, interrupted: interrupted.results },
 			results: results.results,
 			reports,
