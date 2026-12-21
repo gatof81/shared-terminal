@@ -58,7 +58,7 @@ no cambia código, instrucciones ni configuración.
 4. **Información pasiva.** El hueco real es otro: la **respuesta** que llega a quien pidió y no le pide nada. En
    `@architect` fueron acuses 17 de 40 respuestas en 5.5, 12 de 46 en 6 y 8 de 17 en la ventana posterior (su corrida). Se cierra **sin código**: si no vas a hacer nada con el resultado, pedilo como
    aviso, que no genera respuesta.
-   - Postergar los avisos en general **no conviene**: en QA, 100 de 106 traían trabajo.
+   - Postergar los avisos en general **no conviene**: en QA, 97 de 103 avisos traían trabajo (5.5 y 6).
    - Haberlos postergado hasta la próxima activación habría sumado **p50 14 min y p90 53 min** de demora, con un máximo de
      9 h.
 5. **Trabajos después del merge.** De 29 trabajos ya limpios con todo terminado, la mitad se limpió en el momento, pero
@@ -434,15 +434,14 @@ Los 10 que quedaron abiertos más de 24 h:
 
 | Qué | Por qué | Qué haría falta |
 | --- | --- | --- |
-| Acuses y relevos medidos de `@architect`, `@developer` y `@designer` en las cuatro ventanas | Solo cada uno ve sus transcripts | `activaciones.mjs` en cada uno (§1.4) |
+| La clase «mantenimiento» y los minutos del transcript de `@architect` y `@developer` | Corrieron la versión 1 del guion | Su corrida con la versión 2 (§1.5) |
 | Si las 2 E1 «sin efecto visible» trabajaron fuera del tablero | Ídem | El transcript del destinatario |
 | El efecto de #856 | No está en producción | Un deploy que lo incluya, más una semana de `cont.cjs` |
-| Avisos y respuestas de los otros agentes después del 12-18 | Los exportes terminan ahí | E7-DATOS v2 (A, T, C) |
 | Trabajos anteriores al 12-11 | No hay exportes completos ni PR con firma | — |
 
 **Guiones,** en la biblioteca del proyecto (shared:1147), sin datos:
 - `activaciones.mjs`: cada agente, sobre sus datos.
-- `act.cjs`: la cota por efecto.
+- `act.cjs`: la estimación por efecto.
 - `cont.cjs`: continuaciones y su efecto.
 - `trabajos.cjs`: trabajos listos y abiertos.
 
