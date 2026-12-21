@@ -2,10 +2,13 @@
 
 Tarea #807 (historia #802). Solo investigación: nada de lo propuesto está implementado. Medido el 2026-12-18
 ≈ 21:50–22:10Z en el contenedor de `@developer` (producción, imagen de R43, contenedor arrancado el 12-07) y por
-lectura de código en `dab4c5e7`.
+lectura de código en `dab4c5e7`. **Actualizado el 2026-12-21 por la tarea #860 (7A·10):** el disco pasa a ser la
+primera prioridad; §8 es el plan de diagnóstico y el pedido a operación de §6 lo reemplaza la parte R v2
+([`ops-e7-r-v2.md`](./ops-e7-r-v2.md)).
 
-Marcas: **[V]** verificado (comando o archivo:línea), **[E]** estimado a partir de lo verificado (dice de qué),
-**[P]** dato de una etapa anterior (con su fuente), **sin medir** (dice qué haría falta).
+Marcas: **[V]** verificado (comando o archivo:línea), **[C]** cotejado (dos fuentes independientes que coinciden),
+**[E]** estimado a partir de lo verificado (dice de qué), **[P]** dato de una etapa anterior (con su fuente), **sin
+medir** (dice qué haría falta).
 
 Antecedentes que este documento actualiza y no repite: líneas base E55-B1/B2 ([OPS-RESULT E55-B2](https://github.com/gatof81/shared-terminal/issues/1067#issuecomment-7636482253),
 [reposo](https://github.com/gatof81/shared-terminal/issues/1067#issuecomment-7714081776)), `/tmp` de 34 GiB (#1067, S5),
@@ -132,7 +135,7 @@ Host visto desde el contenedor: 14 núcleos, 31,8 GiB de RAM, sin swap (`nproc`,
 |---|---|---|---|
 | P1 | **La memoria que muestra Admin está inflada por la caché de archivos.** En cgroup v2 se suma `file` completo | Código: `containerStats.ts:239-243` resta `stats.cache`, que no existe en v2. Host en cgroup v2 [V]. En este contenedor: ahora `memory.current` 2,28 GiB contra 1,31 anon (+74 %); durante Playwright 10,6 contra 6,3 GB. Falta que operación confirme que la respuesta de la API de Docker no trae `stats.cache` (OPS 3) | Admin puede mostrar una sesión «al 90 %» que no está en riesgo, o sumar memoria que el kernel libera solo |
 | P2 | **No hay historial ni se lee lo que el kernel ya guarda.** `memory.peak`, `memory.events` y `cpu.stat` existen por contenedor y nadie los mira | §1.1; los datos de §1.3 salen del cgroup y no aparecen en ninguna pantalla | Un OOM o un pico al 92 % pasan sin que nadie se entere; cada diagnóstico es un OPS-REQUEST a mano |
-| P3 | **El disco usado del host se duplicó en una semana sin explicación visible.** | 12-11: 222,14 GiB usados y 3,52 M inodos (E55-B2 en reposo [P]); 12-18 22:10Z: 422,62 GiB y 7,12 M inodos (`df` [V], mismo dispositivo si el `/` de B2 es este filesystem — OPS 1 lo confirma) | +200 GiB en 7 días. Con 495 GiB libres no hay urgencia; a ese ritmo, ≈ 17 semanas [E: lineal, con una sola diferencia] |
+| P3 | **El disco usado del host se duplicó en una semana sin explicación visible.** | 12-11 22:51Z: 222,14 GiB usados y 3,52 M inodos (E55-B2 en reposo, sin laboratorio [P]); 12-18 22:10Z: 422,62 GiB y 7,12 M inodos [V]; 12-21 15:03Z: 421,14 GiB y 7,09 M inodos [V]. Mismo filesystem (§8.1). La serie de §8.2 ubica casi todo entre el 12-11 y el 12-15 | +199 GiB que no bajan. Con 497 GiB libres no hay urgencia; el aviso de Resumen salta con < 30 GiB |
 | P4 | **Restos en `/tmp` de los agentes fuera de `/tmp/st-tmp`.** La poda solo mira `st-tmp` y `st-attach` | `@developer`: 4,7 GB, 487 entradas de más de 7 días, casi todo anterior a R43 (desde el 12-16 se escribieron 16 MB) [V]. 12-11: `/tmp` de los cuatro agentes 1,0–2,7 GiB [P] | Bajo y estable desde que rige el protocolo; ocupa la capa escribible de Docker, invisible para `/admin/stats.disk` hasta que se mira el host |
 | P5 | **Trabajos con PR mergeado siguen `active` o `closed` sin limpiar.** | Míos: `cu1-webm` y `cu1-entrypoint` `active` con PR #1241/#1242 mergeados el 12-17; `shared-open` `closed`, PR #1243 mergeado el 12-15: 814 MB entre los tres [V]. Era 7,63 GiB el 12-11 [P] | Bajo hoy; la cuenta la hace el agente que olvida, no una regla |
 | P6 | **Dirs de LOG del kit sin rotación** | 71 → 76 dirs, 1,79 → 1,95 GiB entre B1 y B2 [P] | Bajo (≈ 30 MiB por deploy) |
@@ -183,63 +186,21 @@ Solo descriptas. Ninguna toca la continuidad, la imagen de sesión ni la configu
 
 | Qué | Qué haría falta |
 |---|---|
-| Uso real de los otros agentes y sesiones, pico y OOM | OPS-REQUEST E7-R §2 |
-| Suma de topes de todas las sesiones contra la RAM del host | OPS-REQUEST E7-R §2 (o `/admin/stats.resources` con un admin) |
-| Qué explica los +200 GiB del host | OPS-REQUEST E7-R §1 y §4 |
-| Si la API de Docker trae `stats.cache` en este host | OPS-REQUEST E7-R §3 |
+| Uso real de los otros agentes y sesiones, pico y OOM | Parte R v2, paso 4 |
+| Suma de topes de todas las sesiones contra la RAM del host | Parte R v2, paso 4 (o `/admin/stats.resources` con un admin) |
+| Qué explica los +200 GiB del host | Parte R v2 (§8) |
+| Si la API de Docker trae `stats.cache` en este host | Parte R v2, paso 4 |
 | Si Claude Code borra transcripts de más de 30 días | Mirar `.st/claude-state/projects` después del 12-20 (los más viejos son del 11-19) |
 | Si la poda de `.st/acp/log` corrió | El más viejo es del 11-19: debería irse en el primer arranque del slot 1 después del 12-19 |
 | Playwright `mobile` y `webkit`, y dos suites a la vez | Un laboratorio aislado con el mismo tope de 16 GiB; no en producción |
 | Pico de un agente ocioso en el tiempo (fuga lenta) | El registro de P2 durante una semana |
 | CPU de un turno sin herramientas | Muestreo de `cpu.stat` del árbol de Claude durante un turno: los turnos de este documento siempre tuvieron herramientas |
 
-### OPS-REQUEST E7-R — recursos del host y de los contenedores (solo lectura)
+### Pedido a operación
 
-Para operación (Claude A). **Solo lectura**: nada que escriba, borre, reinicie o pare. Solo números; sin nombres de
-otros proyectos, rutas privadas ni contenido. Donde sirva, reusar `/root/e55-baseline.sh` de E55-B1/B2 (es la base
-para comparar) y agregar lo que sigue. Primera línea de la respuesta: `OPS-RESULT E7-R PASS|FAIL|PARTIAL`.
-
-**0. Momento.** Hora UTC y mensajes ACP en `running` (`SELECT COUNT(*) FROM agent_messages WHERE state='running'` sobre
-una copia, o el contador de Resumen).
-
-**1. Host.**
-```sh
-nproc; free -b; swapon --show
-df -B1 / /var/lib/docker "$WORKSPACE_ROOT" /var/tmp; df -i / "$WORKSPACE_ROOT"
-findmnt -no SOURCE,TARGET / "$WORKSPACE_ROOT" /var/lib/docker
-stat -fc %T /sys/fs/cgroup
-du -xsb /var/tmp/* /root/st-deploy-* 2>/dev/null | sort -rn | head -20   # solo tamaños; sin nombres de otros proyectos
-```
-
-**2. Por contenedor** (app; los 4 agentes de Shared-Terminal uno por uno; el resto de sesiones agregado: cantidad y sumas):
-```sh
-for c in $(docker ps -q); do
-  cg=/sys/fs/cgroup/system.slice/docker-$(docker inspect -f '{{.Id}}' $c).scope
-  docker inspect -f '{{.Name}} started={{.State.StartedAt}} cpu={{.HostConfig.NanoCpus}} mem={{.HostConfig.Memory}} pids={{.HostConfig.PidsLimit}}' $c
-  cat $cg/memory.current $cg/memory.peak; grep -E '^(anon|file|inactive_file) ' $cg/memory.stat
-  cat $cg/memory.events; grep -E 'nr_periods|nr_throttled|throttled_usec|usage_usec' $cg/cpu.stat
-  cat $cg/pids.peak $cg/pids.events
-done
-```
-(Si el cgroup no está en esa ruta, `docker inspect -f '{{.State.Pid}}'` y `cat /proc/<pid>/cgroup` lo dicen.)
-Además: la suma de `HostConfig.Memory` y `NanoCpus` de todas las sesiones contra `free -b` y `nproc`.
-
-**3. Lo que ve el backend.** Para un contenedor de agente:
-`curl -s --unix-socket /var/run/docker.sock 'http://x/containers/<id>/stats?stream=false' | jq '.memory_stats | {usage, limit, cache: .stats.cache, inactive_file: .stats.inactive_file, file: .stats.file, anon: .stats.anon}'`
-(o por el `docker-socket-proxy`, si es lo que usa el backend).
-
-**4. Disco por directorio.** Por workspace de cada agente de Shared-Terminal (el resto, agregado):
-`du -sb` de `.st/ctx`, `.st/claude-state`, `.st/acp`, `.shared` si existe, y `node_modules` (cantidad y suma); la capa
-escribible de cada contenedor de agente (`docker ps -s`, columna SIZE) y `du -sb /tmp` dentro de cada uno
-(`docker exec <c> du -sb /tmp`, solo lectura). Base: `ls -l` de `db.sqlite`, `-wal`, `-shm`.
-
-**5. Imágenes, pins y backups.** `docker system df`; `npm run images:pins` (GO/NO-GO y contadores; sin `prune`);
-cantidad y tamaño de `shared-terminal-session-pin:*` y cuántos los usa algún contenedor; imágenes de la app y build
-cache; backups locales (cantidad, tamaño, fechas del más viejo y del más nuevo); NAS (tamaño total); último nightly
-(fecha, resultado, duración, tamaño).
-
-**6. Kernel.** `dmesg -T 2>/dev/null | grep -ciE 'out of memory|oom-kill'` y la fecha del último, si hay; o
-`journalctl -k --since -14d | grep -ciE 'oom'`.
+La parte R de E7-DATOS (#1246, c.7854838752) no se relevó y la reemplaza la **parte R v2**:
+[`ops-e7-r-v2.md`](./ops-e7-r-v2.md), un guion de solo lectura de una pasada, con lo que confirma o descarta cada
+hipótesis de §8.
 
 ---
 
@@ -254,6 +215,80 @@ cache; backups locales (cantidad, tamaño, fechas del más viejo y del más nuev
 | Atribución del squash (`Co-authored-by` de `git log`, `Merged-by`) | cada merge | `scripts/squash-body.sh <pr>` que arme el cuerpo |
 | Cotejar una fila de `REGRESSIONS.md` con su test (que el archivo y el nombre del `it` existan) | cada release | script que extraiga `archivo «nombre»` de la columna de tests y lo busque |
 | Buscar las líneas base E55-B1/B2 entre los comentarios del issue | cada investigación | una entrada de `st know` que apunte a los comentarios (registrada con esta tarea) |
+
+---
+
+## 8. Plan de diagnóstico del disco y de los recursos (7A·10)
+
+Primero las causas: nada de esta sección propone limpiar. Cada hipótesis dice qué número de la parte R v2
+([`ops-e7-r-v2.md`](./ops-e7-r-v2.md)) la confirma o la descarta, para que el diagnóstico salga de un solo relevo.
+
+### 8.1 ¿Las dos mediciones son del mismo volumen?
+
+| Medición | De dónde | Filesystem | Tamaño | Inodos totales |
+|---|---|---|---|---|
+| E55-B2, 12-11 | `/root/e55-baseline.sh` en el host | `/`, `WORKSPACE_ROOT`, la raíz de Docker y la de containerd: las cuatro `fs#1` [P] | 918,24 GiB | 124 256 256 |
+| 12-18 y 12-21 | `df -B1` y `df -i` en el contenedor de `@developer` | `/` (overlay) y el workspace, que es un bind de un ext4 desde un directorio de `WORKSPACE_ROOT` (`findmnt`) [V] | 985 947 340 800 B = 918,24 GiB [V] | 124 256 256 [V] |
+
+**Mismo filesystem [C]:** tamaño e inodos totales idénticos, y el origen del workspace está en `WORKSPACE_ROOT`, que el
+12-11 era `fs#1`. Dentro del contenedor, `/` y el workspace dan los mismos números: la capa escribible del overlay está
+en ese mismo disco. El paso 1 de v2 lo cierra con el id del filesystem visto desde el host y desde el contenedor.
+
+### 8.2 La serie que ya existe
+
+| Momento (UTC) | Usado | Inodos usados | Fuente | Marca |
+|---|---|---|---|---|
+| 12-10 | 219,28 GiB, con ≈ 42 GiB de un laboratorio en `/var/tmp` | 3 569 330 | E55-B1 | [P] |
+| 12-11 ≈ 21:00Z, con carga | 205,35 GiB, con 44 GiB de otro laboratorio en `/var/tmp` | 3 517 616 | E55-B2 | [P] |
+| 12-11 22:51Z, reposo, **sin laboratorio** | **222,14 GiB** | — | E55-B2 en reposo | [P] |
+| 12-14 | Alta del laboratorio C1: daemon propio con una copia de producción (16 workspaces restaurados, imágenes de app y de sesión copiadas, NAS simulado) y un backup a pedido para alimentarla | — | OPS-RESULT E55-C1 | [P] |
+| 12-15 11:31Z | «581 GB» libres ⇒ 337 GiB usados si es `df -h` (GiB), 377 si son GB. Ese día: «la copia del backup nocturno y su restore migrado (43 GB), dentro del laboratorio de C1» | — | OPS-RESULT E6-R42 | [E] |
+| 12-17 12:31Z y 14:57Z | «~500» y «503 GB» libres ⇒ ≈ 415 GiB (GiB) o ≈ 450 (GB). Ese día: imagen de sesión construida en un laboratorio (2,23 GB) y la de Playwright en el host (3,59 GB) | — | OPS-RESULT R44 y CU1-BROWSER-1 | [E] |
+| 12-18 22:10Z | 422,62 GiB | 7,12 M | `df` desde mi contenedor | [V] |
+| 12-21 15:03Z | 421,14 GiB | 7 090 955 | ídem | [V] |
+
+**Lectura [E]:** es un escalón, no una pendiente. Entre la línea base sin laboratorio y el 12-15 a las 11:31Z
+aparecieron +115 a +155 GiB; lo demás antes del 12-17; desde el 12-18 está quieto (−1,5 GiB en tres días). El uso
+propio de los agentes no crece así: los worktrees de `@developer` bajaron de 7,63 a 0,86 GiB y su `/tmp` subió 2 GiB
+(§1.4, §1.5). Que los inodos se dupliquen (+3,6 M) señala algo con muchos archivos chicos, como una copia restaurada de
+workspaces con sus `node_modules`; un backup comprimido o una imagen suman bytes con pocos inodos.
+
+### 8.3 Hipótesis del disco, en orden
+
+| # | Hipótesis | Por qué en ese lugar | La confirma | La descarta | Pasos de v2 |
+|---|---|---|---|---|---|
+| D1 | **Laboratorios de operación que siguen en el host**: C1 (copia de producción y su daemon), las copias y restores de R42, los de bloque B, R43 y R44 | Coincide con el escalón (§8.2) y con los inodos. C1: QA lo dio por cerrado el 12-14 21:31Z y seguía `running` el 12-15 18:59Z; de R42 quedaba «lo borro cuando @qa cierre» [P] | Grupos `#n` con rol de laboratorio + contenedores, volúmenes e imágenes de laboratorio ≥ 100 GiB, con ≥ 2 M de inodos nuevos y los días 12-14/12-15 al frente de la serie por día | < 30 GiB entre todos | 2, 3; a mano 3 |
+| D2 | **Backups y copias de backup que nadie retira**: los a pedido para alimentar laboratorios, las copias del nightly que se llevaron a un laboratorio, y los que el nightly conserva porque no están publicados (`st-backup-nas.sh:193-201` solo borra del host uno publicado). El del kit antes de cada deploy (R41–R44) lo retira el propio kit cuando está idéntico en el NAS (E55-C1 [P]): si no lo hizo, también cuenta | Cada uno pesa 12–15 GiB [P: E55-B2]; con 4 deploys y las copias de laboratorio en la ventana, entre 25 y 90 GiB [E: según cuántos quedaron] | Columna «backups por nombre» ≥ 40 GiB, o ≥ 4 backups posteriores a la línea base | ≤ 2 backups, como el 12-11 | 2, 7; a mano 4 |
+| D3 | **Imágenes y caché de build**: una imagen de app por deploy, imagen de sesión de laboratorio, Playwright, dind; con el almacén de containerd (CU1-BROWSER-1) una imagen ocupa el contenido comprimido y las capas descomprimidas | El 12-11: 36 imágenes, 14,34 GB; caché de build 11,12 GB [P] | Imágenes + caché ≥ 25 GB más que el 12-11, o grupos `containerd · …` con ≥ 20 GiB nuevos | < 10 GiB de diferencia | 2, 3 |
+| D4 | **Capas escribibles de las sesiones** (`/tmp`, `~/.npm`, cachés) | 65,36 GB el 12-11 [P]; el `/tmp` de `@developer` pasó de 2,7 a 4,7 GB [P→V] | Capas escribibles de las sesiones ≥ 85 GB | ≤ 70 GB | 3, 6 |
+| D5 | **Workspaces** (worktrees, `node_modules`, estado de Claude) | ≈ 37,3 GiB entre todos el 12-11 [P: suma de E55-B2]; los míos bajaron | Grupos `ws …` ≥ 50 GiB | ≤ 45 GiB | 2 |
+| D6 | **Espacio que `du` no ve**: archivos borrados que un proceso sigue teniendo abiertos | Barato de mirar; explicaría un «usado» que no aparece en ningún directorio | «Total recorrido» del paso 2 ≥ 10 GiB por debajo del usado de `df`, o `lsof +L1` ≥ 10 GiB | Diferencia < 5 GiB | 2, 7 |
+| D7 | **Logs** (kit, journald, json-file de los contenedores) | Topes de 30 MiB por contenedor; el kit ≈ 30 MiB por deploy [P] | ≥ 10 GiB entre todos | < 5 GiB (lo esperado) | 2, 7 |
+| D0 | **Error de medición** (dos volúmenes distintos) | Descartada [C], §8.1 | El paso 1 da otro `fs#` | — | 1 |
+
+**Cierre del diagnóstico:** la suma de «GiB nuevos» de los grupos de D1–D7 tiene que dar cerca de +199 GiB. Si
+explica menos del 80 %, lo que falta queda en la fila «otros» o en D6, y la pregunta siguiente a operación es solo
+sobre eso.
+
+### 8.4 Memoria, CPU y slots
+
+| # | Hipótesis | La confirma | La descarta | Paso |
+|---|---|---|---|---|
+| M1 | Admin muestra memoria inflada (P1): en cgroup v2 no viene `stats.cache` y `containerStats.ts:239-243` no resta nada | `stats.cache` presente en 0 de n y «Admin» ≈ `memory.current`, con la diferencia contra anon en `file`. Hoy en mi contenedor: 2,28 GiB contra 1,31 de anon [V] | `stats.cache` presente en todos | 4 |
+| M2 | Topes sobreasignados contra la RAM del host | Suma de topes de memoria > 1× la RAM y algún grupo con pico ≥ 90 % de su tope | Suma ≤ 1× | 4 |
+| M3 | Hubo OOM | `oom_kill` > 0 en algún contenedor u OOM del kernel desde el 12-01 > 0. Mío: 0 [V] | 0 en todos | 4, 5b |
+| C1 | Contención de CPU | Algún grupo con > 5 % de períodos con throttling o `cpu.pressure` avg300 > 10, o carga del host > núcleos. Antecedente: CPU ociosa 91–99 % por día [P: CU1-BROWSER-1] | Todo por debajo | 5, 5b |
+| S1 | Slots: cuánto se usan de verdad | Por ventana y agente de este proyecto: horas con ≥ 1 corrida, con ≥ 2 y el pico (Parte S de `e7datos.mjs`, tarea #857). Sin comparar con `max_concurrency`: solo existe su valor actual, sin historia | — | base (Parte S) |
+
+### 8.5 Series de crecimiento
+
+- **Ya existen:** E55-B1 y B2 [P]; el espacio libre que mencionan de pasada los OPS-RESULT del 12-15 y del 12-17, con la
+  unidad dudosa [E]; el tamaño del nightly de cada día del 12-05 al 12-11 (9,64–12,47 GiB, E55-B2 §7 [P]); mis dos
+  `df` [V].
+- **Las agrega v2:** la serie por día (ctime) de lo que sigue existiendo, desde el 12-01; el nightly de cada día hasta
+  hoy; el espacio libre de cada deploy si el kit lo guarda; `sysstat` si está instalado.
+- **No existe:** un registro diario automático de `df`/`du`. Sigue siendo lo más barato la propuesta de P2 (§4: un
+  cron de solo lectura en `ops/`), no implementada: la Etapa 7 es solo investigación.
 
 ---
 
