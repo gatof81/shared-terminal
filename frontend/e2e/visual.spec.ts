@@ -755,6 +755,9 @@ test.describe("visual", () => {
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.prefs}`);
 		await expect(page.locator(".mgr-note-login")).toBeVisible();
 		await expect(page.locator(".acp-post .acp-rs").last()).toContainText("esperando login");
+		// What was on screen is marked read (wide, where the list shows): its row's
+		// bold goes at a time the read mark's answer decides — wait for it.
+		await expect(page.locator(".rail-conv[aria-current]")).not.toHaveClass(/\bhas-unread\b/);
 		await shot(page, "manager-login");
 	});
 
